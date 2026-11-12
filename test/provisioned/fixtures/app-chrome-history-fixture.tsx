@@ -67,6 +67,14 @@ async function proof(): Promise<void> {
   }
   await until(() => !back.disabled && !forward.disabled, 'refresh must restore both known directions');
   assert(location.search.includes('view=info') && history.state.mandibleAuthReview.info.outerOffset === 123, 'refresh must retain current selection and Auth payload');
+  const root = document.documentElement;
+  const frame = document.querySelector('.app-frame')!;
+  assert(getComputedStyle(frame).backgroundColor === 'rgb(34, 34, 34)', 'dark frame must use the shared chrome surface');
+  assert(getComputedStyle(frame).getPropertyValue('--accent-fg').trim() === '#4da3ff', 'dark frame must use Mandible’s accent');
+  root.dataset.theme = 'light';
+  assert(getComputedStyle(frame).backgroundColor === 'rgb(242, 242, 242)', 'light frame must use the shared chrome surface');
+  assert(getComputedStyle(frame).getPropertyValue('--accent-fg').trim() === '#0b63ce', 'light frame must use Mandible’s accent');
+  delete root.dataset.theme;
   const portal = document.querySelector<HTMLButtonElement>('[aria-label="Portaled action"]')!;
   const initial = portal.getBoundingClientRect();
   portal.focus();

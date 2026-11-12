@@ -1,4 +1,5 @@
 // @provisioned chromium
+import { bundleShellTokens } from '../helpers/shell-tokens';
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { createServer } from 'node:http';
@@ -58,8 +59,11 @@ it('keeps controls fixed, files on one line and native wheel input inside the it
   const directory = mkdtempSync(join(testRuntimeRoot, 'mandible-breakdown-browser-'));
   const bundled = buildSync({ entryPoints: [resolve('test/provisioned/fixtures/auth-breakdown-layout-fixture.tsx')],
     bundle: true, write: false, format: 'iife', platform: 'browser', target: 'es2020', jsx: 'automatic', jsxImportSource: 'preact' });
-  const styles = ['tokens.css', 'collapsible-panel.css', 'disclosure-chevron.css', 'auth.css']
-    .map(file => readFileSync(resolve('ui/src/styles', file), 'utf8')).join('\n');
+  const styles = [
+    bundleShellTokens(),
+    ...['collapsible-panel.css', 'disclosure-chevron.css', 'auth.css']
+      .map(file => readFileSync(resolve('ui/src/styles', file), 'utf8')),
+  ].join('\n');
   const html = join(directory, 'index.html');
   writeFileSync(html, `<!doctype html><style>${styles}
     *{box-sizing:border-box}html,body,#root{height:100%;margin:0}

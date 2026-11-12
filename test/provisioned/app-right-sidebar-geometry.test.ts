@@ -1,4 +1,5 @@
 // @provisioned chromium
+import { bundleShellTokens } from '../helpers/shell-tokens';
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { spawnSync } from 'node:child_process';
 import { createRequire } from 'node:module';
@@ -16,8 +17,8 @@ type Surface = 'chat' | 'graph' | 'timeline' | 'console';
 type Result = Record<string, unknown> & { surface: Surface; width: number; theme: string };
 
 const logoImage = `url("data:image/svg+xml;base64,${Buffer.from(readFileSync(resolve('ui/header-logo.svg'))).toString('base64')}")`;
-const styles = [
-  'ui/src/styles/tokens.css', 'ui/src/styles/base.css', 'ui/src/styles/app-frame.css', 'ui/src/styles/icon-tab-list.css', 'ui/src/styles/conversations.css',
+const styles = bundleShellTokens() + '\n' + [
+  'ui/src/styles/base.css', 'ui/src/styles/app-frame.css', 'ui/src/styles/icon-tab-list.css', 'ui/src/styles/conversations.css',
   'ui/src/styles/session-overview.css', 'ui/src/styles/console.css',
   'ui/src/styles/detail-pane-shell.css', 'ui/src/styles/graph.css', 'ui/src/styles/timeline.css',
 ].map((path) => readFileSync(resolve(path), 'utf8')).join('\n') + `\n.app-header__logo { mask-image: ${logoImage}; -webkit-mask-image: ${logoImage}; }`;

@@ -6,11 +6,15 @@ import { resolve } from 'node:path';
 import { buildSync } from 'esbuild';
 import { expect, it } from 'vitest';
 import { spawnChromium } from '../helpers/chromium';
+import { bundleShellTokens } from '../helpers/shell-tokens';
 
 it('keeps real browser traversal, reload, Auth origin state and shared chrome interactions coherent', async () => {
   const bundle = buildSync({ entryPoints: [resolve('test/provisioned/fixtures/app-chrome-history-fixture.tsx')], bundle: true, write: false,
     format: 'iife', platform: 'browser', jsx: 'automatic', jsxImportSource: 'preact', loader: { '.css': 'empty' } }).outputFiles[0]!.text;
-  const styles = ['tokens.css', 'base.css', 'app-frame.css', 'app-hover-tips.css'].map(name => readFileSync(resolve('ui/src/styles', name), 'utf8')).join('\n');
+  const styles = [
+    bundleShellTokens(),
+    ...['base.css', 'app-frame.css', 'app-hover-tips.css'].map(name => readFileSync(resolve('ui/src/styles', name), 'utf8')),
+  ].join('\n');
   const page = `<!doctype html><style>${styles}html,body,#root{margin:0;width:600px;height:400px}.app-shell{height:100%;--app-rail-width:46px}.app-frame__main-header button{margin-left:auto}.proof-main{padding:20px}</style><div id="root"></div><script>${bundle.replaceAll('</script', '<\\/script')}</script>`;
   // Every app path serves the same document, as the daemon does.
   const server = createServer((_request, response) => { response.writeHead(200, { 'content-type': 'text/html' }); response.end(page); });
