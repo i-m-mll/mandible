@@ -107,13 +107,10 @@ import {
   AppShellProvider,
   APP_RAIL_WIDTHS,
   AppRightSidebarSurface,
-  RIGHT_SIDEBAR_AUTO_COLLAPSE_WIDTH,
-  WIDE_RESPONSIVE_SIDEBAR_STATE,
-  responsiveSidebarThresholdTransition,
+  overlayDrawer,
   resolveAppFrameGeometry,
   type AppRightSidebarDescriptor,
   type AppShellContextValue,
-  type ResponsiveSidebarThresholdState,
 } from './app-shell';
 import { useAppRightSidebarState } from './right-sidebar-state';
 
@@ -346,7 +343,7 @@ const INACTIVE_APP_SHELL_CONTEXT: AppShellContextValue = {
   setViewSidebarWidth: () => undefined,
   // Keep keep-alive route sidebars in controlled mode while hidden so they
   // cannot republish a stale local hook value over the active route's storage.
-  viewSidebarWidth: null,
+  viewSidebarLayout: { open: false, size: 0, min: 0, max: 0, presentation: 'dock' },
   active: false,
 };
 
@@ -674,7 +671,10 @@ function App(): JSX.Element {
   const [viewportWidth, setViewportWidth] = useState(() => (
     typeof window === 'undefined' ? 1280 : window.innerWidth
   ));
-  const responsiveSidebarStateRef = useRef<ResponsiveSidebarThresholdState>(WIDE_RESPONSIVE_SIDEBAR_STATE);
+  const [navigationWidth, setNavigationWidth] = useState(0);
+  const [leftWidthPreview, setLeftWidthPreview] = useState<number | null>(null);
+  const [rightWidthPreview, setRightWidthPreview] = useState<number | null>(null);
+  const [revealedDrawer, setRevealedDrawer] = useState<{ side: 'left' | 'right'; owner: string } | null>(null);
   const rightSidebarToggleRef = useRef<HTMLButtonElement>(null);
   const { trafficLightReservation: nativeControlsReservation, liquidGlassRegular } = useNativeWindowPresentation();
   const [frameHeaderHost, setFrameHeaderHost] = useState<HTMLDivElement | null>(null);
@@ -760,26 +760,60 @@ function App(): JSX.Element {
     onWidthChange: (width) => updateFallbackRightSidebarState({ width }),
   }), [fallbackRightSidebarState, updateFallbackRightSidebarState]);
   const rightSidebar = registeredRightSidebar ?? fallbackRightSidebar;
-  const setRightSidebarOpen = useCallback((open: boolean) => {
-    if (!rightSidebar || rightSidebar.open === open) return;
-    if (open && viewportWidth < RIGHT_SIDEBAR_AUTO_COLLAPSE_WIDTH) {
-      responsiveSidebarStateRef.current = {
-        ...responsiveSidebarStateRef.current,
-        rightNarrow: true,
-      };
-    }
-    rightSidebar.onOpenChange(open);
-  }, [rightSidebar, viewportWidth]);
-
   const viewSidebarGeometry = viewSidebarGeometryForRoute(route.tab);
   const persistedViewSidebarWidth = viewSidebarGeometry
     ? viewSidebarWidths[route.tab as keyof ViewSidebarWidths] ?? viewSidebarGeometry.defaultWidth
     : null;
   const frameRailWidth = APP_RAIL_WIDTHS[state.settings.header_display_mode === 'both' ? 'both' : 'icons'];
-  const { viewSidebarWidth, rightSidebarLayout } = resolveAppFrameGeometry({
-    viewportWidth, railWidth: frameRailWidth, viewSidebarWidth: persistedViewSidebarWidth,
-    rightSidebar, rightSidebarOpen: route.tab !== 'settings' && rightSidebar.open, nativeControlsReservation,
-  });
+  const rightSidebarAvailable = route.tab !== 'settings';
+  const viewSidebarAvailable = Boolean(viewSidebarGeometry);
+  const viewSidebarHidden = isViewSidebarHidden(route);
+  const docked = useMemo(() => resolveAppFrameGeometry({
+    viewportWidth,
+    railWidth: frameRailWidth,
+    navigationWidth,
+    viewSidebar: viewSidebarGeometry ? {
+      open: !viewSidebarHidden,
+      width: leftWidthPreview ?? persistedViewSidebarWidth ?? viewSidebarGeometry.defaultWidth,
+      minWidth: viewSidebarGeometry.minWidth,
+    } : null,
+    rightSidebar: rightSidebarAvailable ? { ...rightSidebar, width: rightWidthPreview ?? rightSidebar.width } : null,
+  }), [viewportWidth, frameRailWidth, navigationWidth, viewSidebarGeometry, viewSidebarHidden, leftWidthPreview,
+    persistedViewSidebarWidth, rightSidebarAvailable, rightSidebar, rightWidthPreview]);
+  const overlayLeft = revealedDrawer?.side === 'left' && revealedDrawer.owner === route.tab;
+  const overlayRight = revealedDrawer?.side === 'right' && revealedDrawer.owner === rightSidebar.id;
+  const overlayWidth = viewportWidth - frameRailWidth;
+  const viewSidebarLayout = useMemo(() => overlayLeft && !viewSidebarHidden && !docked.left.open
+    ? overlayDrawer(persistedViewSidebarWidth ?? 0, overlayWidth)
+    : docked.left, [overlayLeft, viewSidebarHidden, docked.left, persistedViewSidebarWidth, overlayWidth]);
+  const rightSidebarLayout = overlayRight && rightSidebarAvailable && rightSidebar.open && !docked.right.open
+    ? overlayDrawer(rightSidebar.width, overlayWidth)
+    : docked.right;
+  const viewSidebarOpen = viewSidebarLayout.open;
+  const rightSidebarOpen = rightSidebarLayout.open;
+
+  useLayoutEffect(() => {
+    const update = () => setViewportWidth(window.innerWidth);
+    update();
+    window.addEventListener('resize', update);
+    return () => window.removeEventListener('resize', update);
+  }, []);
+  useEffect(() => {
+    if (!revealedDrawer) return;
+    const stillOverlay = revealedDrawer.side === 'left'
+      ? overlayLeft && viewSidebarLayout.presentation === 'overlay'
+      : overlayRight && rightSidebarLayout.presentation === 'overlay';
+    if (!stillOverlay) setRevealedDrawer(null);
+  }, [revealedDrawer, overlayLeft, overlayRight, viewSidebarLayout.presentation, rightSidebarLayout.presentation]);
+
+  const setRightSidebarOpen = useCallback((open: boolean) => {
+    if (overlayRight && !open) {
+      setRevealedDrawer(null);
+      return;
+    }
+    if (open && !docked.right.open) setRevealedDrawer({ side: 'right', owner: rightSidebar.id });
+    if (rightSidebar.open !== open) rightSidebar.onOpenChange(open);
+  }, [overlayRight, docked.right.open, rightSidebar]);
   const setViewSidebarWidth = useCallback((width: number | null) => {
     if (width === null || !viewSidebarGeometry) return;
     const tab = route.tab as keyof ViewSidebarWidths;
@@ -798,13 +832,14 @@ function App(): JSX.Element {
     registerInitialRouteLoad,
     setRightSidebarOpen,
     setViewSidebarWidth,
-    viewSidebarWidth,
+    viewSidebarLayout: viewSidebarAvailable ? viewSidebarLayout : undefined,
+    previewViewSidebarWidth: setLeftWidthPreview,
     active: true,
     noticeHost,
     frameHeaderHost,
     registerFrameHeader,
     registerMainNoticeHost,
-  }), [frameHeaderHost, registerFrameHeader, noticeHost, registerMainNoticeHost, registerInitialRouteLoad, rightSidebar, registerRightSidebar, setRightSidebarOpen, setViewSidebarWidth, updateRightSidebar, viewSidebarWidth]);
+  }), [frameHeaderHost, registerFrameHeader, noticeHost, registerMainNoticeHost, registerInitialRouteLoad, rightSidebar, registerRightSidebar, setRightSidebarOpen, setViewSidebarWidth, updateRightSidebar, viewSidebarAvailable, viewSidebarLayout]);
 
   const effectiveSettings = useMemo(() => (
     hostAppTheme === null ? state.settings : { ...state.settings, app_theme: hostAppTheme }
@@ -2409,30 +2444,16 @@ function App(): JSX.Element {
     );
   };
 
-  const rightSidebarAvailable = route.tab !== 'settings';
-  const rightSidebarOpen = Boolean(rightSidebarAvailable && rightSidebar?.open);
-  const viewSidebarAvailable = Boolean(viewSidebarGeometry);
-  const viewSidebarHidden = Boolean(viewSidebarAvailable && isViewSidebarHidden(route));
-  const viewSidebarOpen = Boolean(viewSidebarAvailable && !viewSidebarHidden);
-  useLayoutEffect(() => {
-    const reconcile = () => {
-      const width = window.innerWidth;
-      setViewportWidth((current) => current === width ? current : width);
-      const transition = responsiveSidebarThresholdTransition(
-        responsiveSidebarStateRef.current,
-        width,
-        { right: registeredRightSidebar !== null, view: viewSidebarAvailable },
-      );
-      responsiveSidebarStateRef.current = transition.state;
-      if (transition.closeRight) setRightSidebarOpen(false);
-      if (transition.closeView) hideViewSidebar();
-    };
-    reconcile();
-    window.addEventListener('resize', reconcile);
-    return () => {
-      window.removeEventListener('resize', reconcile);
-    };
-  }, [hideViewSidebar, registeredRightSidebar, setRightSidebarOpen, viewSidebarAvailable]);
+  const toggleViewSidebar = () => {
+    if (viewSidebarLayout.presentation === 'overlay') {
+      setRevealedDrawer(null);
+    } else if (viewSidebarOpen) {
+      hideViewSidebar();
+    } else if (route.tab) {
+      setRevealedDrawer({ side: 'left', owner: route.tab });
+      if (viewSidebarHidden) showViewSidebar();
+    }
+  };
   const appThemeMode = normalizeAppThemeMode(effectiveSettings.app_theme);
   const nextAppThemeMode = appThemeMode === 'system' ? 'light' : appThemeMode === 'light' ? 'dark' : 'system';
   const appThemeLabel = appThemeMode === 'system' ? 'System' : appThemeMode === 'light' ? 'Light' : 'Dark';
@@ -2468,10 +2489,11 @@ function App(): JSX.Element {
   const renderAppShell = (children: ComponentChildren): JSX.Element => (
     <div
       className={`app-shell app-shell--rail-${railDisplayMode}${viewSidebarOpen ? ' app-shell--view-sidebar-open' : ''}${instanceInfo?.role === 'preview' ? ' app-shell--preview' : ''}`}
+      data-right-drawer={rightSidebarLayout.presentation}
       style={{
         '--app-rail-width': `${frameRailWidth}px`,
-        '--app-view-sidebar-persisted-width': `${viewSidebarWidth ?? 0}px`,
-        '--app-right-sidebar-width': `${rightSidebarOpen ? rightSidebarLayout.effectiveWidth : 0}px`,
+        '--app-view-sidebar-width': `${docked.left.size}px`,
+        '--app-right-sidebar-width': `${docked.right.size}px`,
         ...appearanceCssVariables(appearance),
       } as JSX.CSSProperties}
     >
@@ -2555,13 +2577,14 @@ function App(): JSX.Element {
           hasMainHeader={frameHeaderOwners > 0}
           viewSidebarAvailable={viewSidebarAvailable}
           viewSidebarOpen={viewSidebarOpen}
-          onViewSidebarToggle={viewSidebarHidden ? showViewSidebar : hideViewSidebar}
+          onViewSidebarToggle={toggleViewSidebar}
           rightSidebar={rightSidebarAvailable ? rightSidebar : null}
           rightSidebarOpen={rightSidebarOpen}
           onRightSidebarOpenChange={setRightSidebarOpen}
           rightToggleRef={rightSidebarToggleRef}
+          onNavigationWidthChange={setNavigationWidth}
           rail={(
-          <aside className="app-rail" data-app-surface="chrome" data-tauri-drag-region>
+          <aside className="shell-frame__rail shell-scroll-rail app-rail" data-axis="y" data-app-surface="chrome" data-tauri-drag-region>
               <nav
                 ref={railNavRef}
                 className="app-rail__nav"
@@ -2830,7 +2853,7 @@ function App(): JSX.Element {
               closeFocusRef={rightSidebarToggleRef}
               onOpenChange={setRightSidebarOpen}
               layout={rightSidebarLayout}
-              open={rightSidebarOpen}
+              onPreviewWidth={setRightWidthPreview}
             />
           ) : null}
         </AppFrame>

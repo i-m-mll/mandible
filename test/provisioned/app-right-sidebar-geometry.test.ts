@@ -7,10 +7,6 @@ import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
 
-import {
-  RIGHT_SIDEBAR_AUTO_COLLAPSE_WIDTH,
-  VIEW_SIDEBAR_AUTO_COLLAPSE_WIDTH,
-} from '../../ui/src/app-shell';
 import { runChromium } from '../helpers/chromium';
 
 type Surface = 'chat' | 'graph' | 'timeline' | 'console';
@@ -37,7 +33,7 @@ function bundleFixture(directory: string): string {
 
 let fixtureBundle: string | undefined;
 
-function renderCase(surface: Surface, width: number, theme: 'light' | 'dark', native = false, fullRail = false, scale = 1): Result {
+function renderCase(surface: Surface, width: number, theme: 'light' | 'dark', native = false, fullRail = false, scale = 1, narrowProof = false): Result {
   const directory = mkdtempSync(join(tmpdir(), 'mandible-right-sidebar-'));
   try {
     const bundle = fixtureBundle ??= bundleFixture(directory);
@@ -76,6 +72,11 @@ function renderCase(surface: Surface, width: number, theme: 'light' | 'dark', na
         const toggles=()=>document.querySelectorAll('.app-right-sidebar-toggle');
         const sidebar=document.querySelector('.app-right-sidebar');
         const autoCollapsed={right:sidebar.hidden,rightDisplay:getComputedStyle(sidebar).display,view:!root.querySelector('.app-frame').classList.contains('app-frame--left-open')};
+        if (${narrowProof}) {
+          const stored=JSON.parse(localStorage.getItem('mandible_app_right_sidebar:native-${surface}:v1'));
+          document.title=btoa(JSON.stringify({autoCollapsed,stored}));
+          return;
+        }
         if(sidebar.hidden){ toggles()[0].click(); await wait(); await wait(); }
         if(!root.querySelector('.app-frame').classList.contains('app-frame--left-open')){ root.querySelector('.app-frame__navigation button:last-child').click(); await wait(); }
         let menuInteraction=null;
@@ -177,7 +178,7 @@ function renderCase(surface: Surface, width: number, theme: 'light' | 'dark', na
         document.querySelector('[aria-label=Back]').focus({preventScroll:true});
         document.title=btoa(JSON.stringify({surface:'${surface}',width:${width},theme:'${theme}',autoCollapsed,reopenedLayout,initial,tabResult,keyboardWidth,pointerWidth,beforeStream,afterStream,closed,reopened,frameStates,fullscreen,menuInteraction,controlPaint,historyActions,
           productionClass:body.querySelector('.detail-pane-shell')?.className||null,
-          chatGeometry:chat?{header:rect(document.querySelector('.app-frame__bar')),body:rect(chat.querySelector('.detail-pane-shell__body')),overlayControl:rect(chat.querySelector('.detail-pane-shell__overlay-control')),overlayPointerEvents:getComputedStyle(overlayControl).pointerEvents,composer:composerRect,composerPointerEvents:getComputedStyle(composer).pointerEvents,transcript:rect(transcript),transcriptViewport:rect(transcriptScroll),transcriptBottomInset:parseFloat(getComputedStyle(transcriptScroll).paddingBottom),transcriptScrollState,transcriptOuterState,finalContent:rect(finalContent),mask,mainBackground:getComputedStyle(document.querySelector('.app-content')).backgroundColor}:null,
+          chatGeometry:chat?{header:rect(document.querySelector('.app-frame__bar')),body:rect(chat.querySelector('.detail-pane-shell__body')),overlayControl:rect(chat.querySelector('.detail-pane-shell__overlay-control')),overlayPointerEvents:getComputedStyle(overlayControl).pointerEvents,composer:composerRect,composerPointerEvents:getComputedStyle(composer).pointerEvents,transcript:rect(transcript),transcriptViewport:rect(transcriptScroll),transcriptClearance:parseFloat(getComputedStyle(chat).getPropertyValue('--detail-pane-overlay-control-scroll-space')),transcriptPaddingBottom:parseFloat(getComputedStyle(transcriptScroll).paddingBottom),transcriptScrollState,transcriptOuterState,finalContent:rect(finalContent),mask,mainBackground:getComputedStyle(document.querySelector('.app-content')).backgroundColor}:null,
           runOptions,jumpControl,preservedScrollTop,
           stored:localStorage.getItem('mandible_app_right_sidebar:native-${surface}:v1'),
           deterministicRetry:titleErrors?.dataset.deterministicRetry,transientRetry:titleErrors?.dataset.transientRetry,titleCopy:titleErrors?.textContent}));
@@ -209,12 +210,12 @@ describe('production app right sidebar geometry and interaction', () => {
   const cases: Array<{ surface: Surface; width: number; theme: 'light' | 'dark'; native?: boolean; fullRail?: boolean; scale?: number }> = [
     { surface: 'chat', width: 1280, theme: 'light' },
     { surface: 'chat', width: 962, theme: 'dark' },
-    { surface: 'chat', width: 600, theme: 'light' },
+    { surface: 'chat', width: 830, theme: 'light' },
     { surface: 'graph', width: 1280, theme: 'dark' },
     { surface: 'timeline', width: 962, theme: 'light' },
-    { surface: 'console', width: 600, theme: 'dark' },
-    { surface: 'chat', width: 600, theme: 'dark', fullRail: true },
-    { surface: 'chat', width: 600, theme: 'dark', native: true },
+    { surface: 'console', width: 830, theme: 'dark' },
+    { surface: 'chat', width: 960, theme: 'dark', fullRail: true },
+    { surface: 'chat', width: 850, theme: 'dark', native: true },
     { surface: 'chat', width: 1280, theme: 'light', native: true, fullRail: true },
     { surface: 'chat', width: 1280, theme: 'dark', fullRail: true, scale: 1.25 },
   ];
@@ -225,11 +226,7 @@ describe('production app right sidebar geometry and interaction', () => {
       expect(control.edgeReachable).toBe(true);
       expect(control.decoration.pointerEvents).toBe('none');
     }
-    expect(result.autoCollapsed).toEqual({
-      right: result.width < RIGHT_SIDEBAR_AUTO_COLLAPSE_WIDTH,
-      rightDisplay: result.width < RIGHT_SIDEBAR_AUTO_COLLAPSE_WIDTH ? 'none' : 'grid',
-      view: result.width < VIEW_SIDEBAR_AUTO_COLLAPSE_WIDTH,
-    });
+    expect(result.autoCollapsed).toEqual({ right: false, rightDisplay: 'grid', view: false });
     expect(result.reopenedLayout).toMatchObject({
       right: true,
       view: true,
@@ -282,7 +279,8 @@ describe('production app right sidebar geometry and interaction', () => {
         composer: Rect;
         composerPointerEvents: string;
         transcriptViewport: Rect;
-        transcriptBottomInset: number;
+        transcriptClearance: number;
+        transcriptPaddingBottom: number;
         transcriptScrollState: { clientHeight: number; scrollHeight: number; scrollTop: number };
         transcriptOuterState: { clientHeight: number; scrollHeight: number; scrollTop: number };
         finalContent: Rect;
@@ -327,7 +325,7 @@ describe('production app right sidebar geometry and interaction', () => {
           expect(select.right).toBeLessThanOrEqual(result.runOptions.composer.right);
         }
       }
-      if (result.width >= RIGHT_SIDEBAR_AUTO_COLLAPSE_WIDTH) {
+      if (result.width >= 1100) {
         expect(geometry.composer.left).toBeGreaterThan(geometry.transcriptViewport.left);
         expect(geometry.composer.right).toBeLessThan(geometry.transcriptViewport.right);
         expect(geometry.transcriptViewport.left).toBeCloseTo(geometry.body.left, 0);
@@ -338,12 +336,13 @@ describe('production app right sidebar geometry and interaction', () => {
       const composerHeight = geometry.composer.bottom - geometry.composer.top;
       const composerBottomGap = geometry.transcriptViewport.bottom - geometry.composer.bottom;
       const transcriptMaxScroll = geometry.transcriptScrollState.scrollHeight - geometry.transcriptScrollState.clientHeight;
-      expect(geometry.transcriptBottomInset).toBeCloseTo(composerHeight + (2 * composerBottomGap), 5);
+      expect(geometry.transcriptClearance).toBeCloseTo(composerHeight + (2 * composerBottomGap), 0);
+      expect(geometry.transcriptPaddingBottom).toBe(0);
       expect(transcriptMaxScroll).toBeGreaterThan(0);
       expect(Math.abs(geometry.transcriptScrollState.scrollTop - transcriptMaxScroll)).toBeLessThanOrEqual(1);
       expect(geometry.transcriptOuterState.scrollHeight).toBe(geometry.transcriptOuterState.clientHeight);
       expect(geometry.transcriptOuterState.scrollTop).toBe(0);
-      if (result.width >= RIGHT_SIDEBAR_AUTO_COLLAPSE_WIDTH) {
+      if (result.width >= 1100) {
         expect(geometry.finalContent.left).toBeCloseTo(geometry.composer.left, 0);
         expect(geometry.finalContent.right).toBeCloseTo(geometry.composer.right, 0);
         expect(geometry.mask.left).toBeCloseTo(geometry.body.left, 0);
@@ -355,5 +354,11 @@ describe('production app right sidebar geometry and interaction', () => {
       expect(result).toMatchObject({ deterministicRetry: 'false', transientRetry: 'true' });
       expect(String(result.titleCopy)).not.toContain('provider_metadata_missing');
     }
+  });
+
+  it('folds a narrow startup drawer without persisting the fold', () => {
+    const result = renderCase('chat', 600, 'dark', false, false, 1, true);
+    expect(result.autoCollapsed).toEqual({ right: true, rightDisplay: 'none', view: false });
+    expect(result.stored).toEqual({ open: true, width: 380 });
   });
 });

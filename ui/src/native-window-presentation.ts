@@ -19,7 +19,7 @@ export function useNativeWindowPresentation(): NativeWindowPresentation {
       return getNativeWindowCapabilities().then(capabilities => {
         if (disposed || request !== revision) return;
         const { liquidGlassRegular, topBarHeight, trafficLightReservation } = capabilities;
-        root.style.setProperty('--app-frame-header-height', `${topBarHeight}px`);
+        if (topBarHeight !== null) root.style.setProperty('--app-frame-header-height', `${topBarHeight}px`);
         root.style.setProperty('--app-native-controls-reservation', `${trafficLightReservation}px`);
         if (liquidGlassRegular) root.dataset.nativeGlass = 'regular';
         else root.removeAttribute('data-native-glass');

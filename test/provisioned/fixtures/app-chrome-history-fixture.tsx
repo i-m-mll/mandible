@@ -16,7 +16,12 @@ if (!reloaded) {
 function Fixture(): JSX.Element {
   const navigation = useAppHistory();
   const [header, setHeader] = useState<HTMLDivElement | null>(null);
-  return <div className="app-shell"><AppHoverTips /><AppFrame navigation={navigation} nativeControlsReservation={0} rail={<aside className="app-rail"><button className="app-rail__item" {...appTip('Rail', 'right')}>Rail</button></aside>}
+  return <div className="app-shell"><AppHoverTips /><AppFrame navigation={navigation} nativeControlsReservation={0} rail={<aside className="shell-frame__rail shell-scroll-rail app-rail" data-axis="y">
+    <nav className="app-rail__nav"><div className="app-rail__group">
+      {Array.from({ length: 18 }, (_, index) => <button key={index} className="app-rail__item" {...appTip('Rail', 'right')}>Rail</button>)}
+    </div></nav>
+    <nav className="app-rail__footer"><button className="app-rail__item" id="rail-footer-action">Settings</button></nav>
+  </aside>}
     headerHostRef={setHeader} hasMainHeader viewSidebarAvailable viewSidebarOpen onViewSidebarToggle={() => undefined} rightSidebar={null} rightSidebarOpen={false} onRightSidebarOpenChange={() => undefined}>
     <aside className="view-sidebar"><span>Sidebar UI</span><input aria-label="Search" /></aside><main className="proof-main"><a id="app-link" href="/b"><span>App navigation</span></a><p>Selectable workspace content</p></main>
   </AppFrame>{header ? createPortal(<button {...appTip('Portaled action')} aria-label="Portaled action"><span>Action</span></button>, header) : null}</div>;
@@ -86,6 +91,13 @@ async function proof(): Promise<void> {
   await until(() => !document.querySelector('[role="tooltip"]'), 'Escape must dismiss tip');
   assert(getComputedStyle(document.querySelector('.app-frame__bar')!).userSelect === 'none', 'top bar must not select');
   assert(getComputedStyle(document.querySelector('.app-rail')!).userSelect === 'none', 'rail must not select');
+  const rail = document.querySelector<HTMLElement>('.app-rail')!;
+  const railItem = rail.querySelector<HTMLElement>('.app-rail__item')!;
+  const footerAction = document.getElementById('rail-footer-action')!;
+  assert(rail.scrollHeight > rail.clientHeight && getComputedStyle(rail).scrollbarWidth === 'none', 'short rail must scroll without a scrollbar');
+  assert(railItem.getBoundingClientRect().height >= 32, 'short rail must retain the control size');
+  footerAction.focus();
+  assert(footerAction.getBoundingClientRect().bottom <= rail.getBoundingClientRect().bottom, 'keyboard focus must reach and reveal the footer');
   assert(getComputedStyle(document.querySelector('.view-sidebar')!).userSelect === 'none', 'view sidebar must not select');
   assert(getComputedStyle(document.querySelector('input')!).userSelect === 'text', 'editable fields remain selectable');
   assert(getComputedStyle(document.querySelector('.proof-main')!).userSelect !== 'none', 'workspace content remains selectable');

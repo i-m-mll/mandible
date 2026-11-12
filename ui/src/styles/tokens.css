@@ -1,7 +1,11 @@
 @import "@window-shell/browser/tokens.css";
+@import "@window-shell/browser/frame.css";
 
 :root {
   color-scheme: dark;
+  --shell-tooltip-surface: rgba(12, 17, 24, 0.96);
+  --shell-tooltip-shadow: var(--shadow-soft);
+  --shell-focus-color: var(--accent-fg);
   --surface-glass-regular: transparent;
 
   /* Tier 1: primitives */
@@ -173,6 +177,7 @@
 
 [data-theme='light'] {
   color-scheme: light;
+  --shell-tooltip-surface: #fff;
 
   /* Tier 1 light remap */
 
