@@ -163,8 +163,15 @@ function renderCase(surface: Surface, width: number, theme: 'light' | 'dark', na
         if(transcriptScroll) transcriptScroll.scrollTop=transcriptScroll.scrollHeight;
         const transcriptScrollState=transcriptScroll?{clientHeight:transcriptScroll.clientHeight,scrollHeight:transcriptScroll.scrollHeight,scrollTop:transcriptScroll.scrollTop}:null;
         const transcriptOuterState=transcript?{clientHeight:transcript.clientHeight,scrollHeight:transcript.scrollHeight,scrollTop:transcript.scrollTop}:null;
+        const transcriptStyle=transcriptScroll?getComputedStyle(transcriptScroll):null;
+        const transcriptBorderLeft=transcriptStyle?parseFloat(transcriptStyle.borderLeftWidth):0;
+        const transcriptBorderRight=transcriptStyle?parseFloat(transcriptStyle.borderRightWidth):0;
+        const scrollbarGutter=transcriptScroll?Math.max(0,(transcriptScroll.offsetWidth-transcriptScroll.clientWidth-transcriptBorderLeft-transcriptBorderRight)/2):0;
+        const transcriptInlineInsets=transcriptStyle?{left:transcriptBorderLeft+scrollbarGutter+parseFloat(transcriptStyle.paddingLeft),right:transcriptBorderRight+scrollbarGutter+parseFloat(transcriptStyle.paddingRight)}:null;
         const overlayControl=document.querySelector('.detail-pane-shell__overlay-control');
         const maskStyle=overlayControl?getComputedStyle(overlayControl,'::before'):null; const overlayRect=overlayControl?rect(overlayControl):null; const composerRect=composer?rect(composer):null;
+        const composerStyle=composer?getComputedStyle(composer):null;
+        const composerMargins=composerStyle?{left:parseFloat(composerStyle.marginLeft),right:parseFloat(composerStyle.marginRight)}:null;
         const mask=maskStyle&&overlayRect?{left:overlayRect.left+parseFloat(maskStyle.left),right:overlayRect.right-parseFloat(maskStyle.right),
           top:overlayRect.top+parseFloat(maskStyle.top),bottom:overlayRect.bottom-parseFloat(maskStyle.bottom),background:maskStyle.backgroundColor,zIndex:maskStyle.zIndex}:null;
         const inline=document.querySelector('.conv-compose__run-options-inline'); const trigger=document.querySelector('.conv-compose__run-options-trigger');
@@ -178,7 +185,7 @@ function renderCase(surface: Surface, width: number, theme: 'light' | 'dark', na
         document.querySelector('[aria-label=Back]').focus({preventScroll:true});
         document.title=btoa(JSON.stringify({surface:'${surface}',width:${width},theme:'${theme}',autoCollapsed,reopenedLayout,initial,tabResult,keyboardWidth,pointerWidth,beforeStream,afterStream,closed,reopened,frameStates,fullscreen,menuInteraction,controlPaint,historyActions,
           productionClass:body.querySelector('.detail-pane-shell')?.className||null,
-          chatGeometry:chat?{header:rect(document.querySelector('.app-frame__bar')),body:rect(chat.querySelector('.detail-pane-shell__body')),overlayControl:rect(chat.querySelector('.detail-pane-shell__overlay-control')),overlayPointerEvents:getComputedStyle(overlayControl).pointerEvents,composer:composerRect,composerPointerEvents:getComputedStyle(composer).pointerEvents,transcript:rect(transcript),transcriptViewport:rect(transcriptScroll),transcriptClearance:parseFloat(getComputedStyle(chat).getPropertyValue('--detail-pane-overlay-control-scroll-space')),transcriptPaddingBottom:parseFloat(getComputedStyle(transcriptScroll).paddingBottom),transcriptScrollState,transcriptOuterState,finalContent:rect(finalContent),mask,mainBackground:getComputedStyle(document.querySelector('.app-content')).backgroundColor}:null,
+          chatGeometry:chat?{header:rect(document.querySelector('.app-frame__bar')),body:rect(chat.querySelector('.detail-pane-shell__body')),overlayControl:rect(chat.querySelector('.detail-pane-shell__overlay-control')),overlayPointerEvents:getComputedStyle(overlayControl).pointerEvents,composer:composerRect,composerMargins,composerPointerEvents:getComputedStyle(composer).pointerEvents,transcript:rect(transcript),transcriptViewport:rect(transcriptScroll),transcriptClearance:parseFloat(getComputedStyle(chat).getPropertyValue('--detail-pane-overlay-control-scroll-space')),transcriptPaddingBottom:parseFloat(transcriptStyle.paddingBottom),transcriptInlineInsets,transcriptScrollState,transcriptOuterState,finalContent:rect(finalContent),mask,mainBackground:getComputedStyle(document.querySelector('.app-content')).backgroundColor}:null,
           runOptions,jumpControl,preservedScrollTop,
           stored:localStorage.getItem('mandible_app_right_sidebar:native-${surface}:v1'),
           deterministicRetry:titleErrors?.dataset.deterministicRetry,transientRetry:titleErrors?.dataset.transientRetry,titleCopy:titleErrors?.textContent}));
@@ -277,10 +284,12 @@ describe('production app right sidebar geometry and interaction', () => {
         overlayControl: Rect;
         overlayPointerEvents: string;
         composer: Rect;
+        composerMargins: { left: number; right: number };
         composerPointerEvents: string;
         transcriptViewport: Rect;
         transcriptClearance: number;
         transcriptPaddingBottom: number;
+        transcriptInlineInsets: { left: number; right: number };
         transcriptScrollState: { clientHeight: number; scrollHeight: number; scrollTop: number };
         transcriptOuterState: { clientHeight: number; scrollHeight: number; scrollTop: number };
         finalContent: Rect;
@@ -343,8 +352,10 @@ describe('production app right sidebar geometry and interaction', () => {
       expect(geometry.transcriptOuterState.scrollHeight).toBe(geometry.transcriptOuterState.clientHeight);
       expect(geometry.transcriptOuterState.scrollTop).toBe(0);
       if (result.width >= 1100) {
-        expect(geometry.finalContent.left).toBeCloseTo(geometry.composer.left, 0);
-        expect(geometry.finalContent.right).toBeCloseTo(geometry.composer.right, 0);
+        expect(Math.abs(geometry.finalContent.left - geometry.transcriptViewport.left - geometry.transcriptInlineInsets.left)).toBeLessThanOrEqual(1);
+        expect(Math.abs(geometry.transcriptViewport.right - geometry.finalContent.right - geometry.transcriptInlineInsets.right)).toBeLessThanOrEqual(1);
+        expect(geometry.composer.left - geometry.overlayControl.left).toBeCloseTo(geometry.composerMargins.left, 0);
+        expect(geometry.overlayControl.right - geometry.composer.right).toBeCloseTo(geometry.composerMargins.right, 0);
         expect(geometry.mask.left).toBeCloseTo(geometry.body.left, 0);
         expect(geometry.mask.right).toBeCloseTo(geometry.composer.right, 0);
       }
