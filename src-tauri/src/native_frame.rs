@@ -1,8 +1,7 @@
 use serde::{Deserialize, Serialize};
 use std::sync::{Arc, Mutex, OnceLock};
 
-mod geometry;
-pub use geometry::Rect;
+pub use window_shell_geometry::Rect;
 
 pub const HEADER_HEIGHT: f64 = 42.0;
 
@@ -79,11 +78,15 @@ pub struct Observation {
 #[cfg(target_os = "macos")]
 mod macos {
     use super::*;
-    use geometry::{button_placement, controls_reservation, union};
+    use window_shell_geometry::{
+        self as geometry,
+        appkit::{rect_in_window as frame, standard_buttons as buttons},
+        button_placement, controls_reservation, union,
+    };
     use block2::RcBlock;
     use objc2::{rc::Retained, MainThreadMarker, Message};
     use objc2_app_kit::{
-        NSView, NSWindow, NSWindowButton, NSWindowDidEnterFullScreenNotification,
+        NSWindow, NSWindowButton, NSWindowDidEnterFullScreenNotification,
         NSWindowDidExitFullScreenNotification, NSWindowDidUpdateNotification, NSWindowStyleMask,
     };
     use objc2_foundation::{NSNotification, NSNotificationCenter, NSOperationQueue};
@@ -117,36 +120,6 @@ mod macos {
         receiver
             .recv_timeout(Duration::from_secs(5))
             .map_err(|error| error.to_string())?
-    }
-
-    fn frame(native: &NSWindow, view: &NSView) -> Result<Rect, String> {
-        let owner = view
-            .window()
-            .ok_or("Native view is not attached to a window")?;
-        let screen = owner.convertRectToScreen(view.convertRect_toView(view.bounds(), None));
-        let window = native.frame();
-        Ok(Rect {
-            left: screen.origin.x - window.origin.x,
-            top: window.origin.y + window.size.height - screen.origin.y - screen.size.height,
-            width: screen.size.width,
-            height: screen.size.height,
-        })
-    }
-
-    fn buttons(native: &NSWindow) -> Result<Vec<Rect>, String> {
-        [
-            NSWindowButton::CloseButton,
-            NSWindowButton::MiniaturizeButton,
-            NSWindowButton::ZoomButton,
-        ]
-        .into_iter()
-        .map(|kind| {
-            let button = native
-                .standardWindowButton(kind)
-                .ok_or("Missing native window button")?;
-            frame(native, &button)
-        })
-        .collect()
     }
 
     fn scale(webview: &WKWebView, dom: Option<&DomFrame>) -> f64 {
