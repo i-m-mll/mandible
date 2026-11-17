@@ -237,7 +237,7 @@ export async function launchNativePreview({ branch, bundle, project, workUnit, a
       try {
         child = spawn(receipt.executable, [], { detached: true, cwd: root,
           env: { ...env, MANDIBLE_HOME: profile, MANDIBLE_CONFIG_DIR: path.join(profile, 'config'),
-            MANDIBLE_NATIVE_PREVIEW: path.join(profile, 'native-preview.json') }, stdio: ['ignore', stdout, stderr] });
+            MANDIBLE_NATIVE_PREVIEW: path.join(profile, 'native-preview.json'), WINDOW_SHELL_BACKGROUND: '1' }, stdio: ['ignore', stdout, stderr] });
       } finally { fs.closeSync(stdout); fs.closeSync(stderr); }
       await new Promise((resolve, reject) => { child.once('spawn', resolve); child.once('error', reject); });
       receipt.pid = child.pid; receipt.processIdentity = processIdentity(child.pid);

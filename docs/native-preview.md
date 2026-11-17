@@ -40,7 +40,7 @@ Supported setup or exact backend refresh adopts older owned previews only after 
 
 ## Native isolation
 
-The copied app has a unique bundle identifier, executable name and window title, no production URL schemes, and an ad-hoc signature. It runs directly with an owned `MANDIBLE_HOME`, desktop config and separate WebKit store. Inherited Mandible runtime variables are removed from the child environment.
+The copied app has a unique bundle identifier, executable name and window title, no production URL schemes, and an ad-hoc signature. It runs directly with an owned `MANDIBLE_HOME`, desktop config and separate WebKit store. Inherited Mandible runtime variables are removed from the child environment. It launches in the window shell's background mode (`WINDOW_SHELL_BACKGROUND=1`): its window is shown and can be captured, but the app never activates or takes keyboard focus.
 
 Navigation stays on the selected preview origin. Its remote permissions allow window dragging, theme changes and native presentation queries. Daemon control, connection setup, production bootstrap and deep-link handling are unavailable.
 

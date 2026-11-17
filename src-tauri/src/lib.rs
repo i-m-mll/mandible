@@ -743,6 +743,10 @@ pub fn run() {
             }
         }
     }
+    let launch = window_shell_geometry::Launch::current();
+    for window in &mut context.config_mut().app.windows {
+        window.focus &= launch.takes_focus();
+    }
     let unattended = acceptance.is_some();
     #[allow(unused_mut)]
     let mut builder = tauri::Builder::default();
@@ -869,11 +873,11 @@ pub fn run() {
         ])
         .build(context)
         .expect("error while building Mandible app");
-    // Issue 7d83fe5 — an acceptance app may not activate: no Dock icon, no menu
-    // bar, and no focus taken at launch. The policy must be set before the
-    // event loop launches, because launch activates the app.
+    // Issue 7d83fe5 — an acceptance app or a background launch may not activate:
+    // no Dock icon, no menu bar, and no focus taken at launch. The policy must be
+    // set before the event loop launches, because launch activates the app.
     #[cfg(target_os = "macos")]
-    if unattended {
+    if unattended || launch == window_shell_geometry::Launch::Background {
         app.set_activation_policy(tauri::ActivationPolicy::Prohibited);
     }
     app.run(|_, _| {});
