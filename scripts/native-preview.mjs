@@ -243,7 +243,7 @@ export async function launchNativePreview({ branch, bundle, project, workUnit, a
       receipt.pid = child.pid; receipt.processIdentity = processIdentity(child.pid);
       receipt.ownership.state = 'active'; receipt.status = 'loading'; saveOwnedMetadata(receiptFile, receipt);
       const ready = await until(() => {
-        if (child.exitCode !== null || child.signalCode !== null) throw new Error(`Native preview exited; inspect ${receipt.stderr}`);
+        if (child.exitCode !== null || child.signalCode !== null) throw new Error(`Native preview exited (${child.exitCode ?? child.signalCode}):\n${fs.readFileSync(receipt.stderr, 'utf8').slice(-4000)}`);
         const file = path.join(profile, 'native-ready.json');
         if (!fs.existsSync(file)) return false;
         const evidence = read(file);
