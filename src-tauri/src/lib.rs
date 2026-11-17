@@ -32,50 +32,21 @@ use canonical_origin::PRODUCTION_ORIGIN;
 #[derive(Default)]
 struct NativeWindowCapabilityState {
     liquid_glass_regular: Arc<AtomicBool>,
-    frame: Arc<Mutex<native_frame::FrameState>>,
 }
 
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 struct NativeWindowCapabilities {
     liquid_glass_regular: bool,
-    frame_presentation: &'static str,
-    top_bar_height: f64,
-    traffic_light_reservation: f64,
-    traffic_light_bounds: Option<native_frame::Rect>,
-    native_frame: Option<serde_json::Value>,
 }
 
 #[command]
-async fn native_window_capabilities(
-    window: tauri::WebviewWindow,
+fn native_window_capabilities(
     state: tauri::State<'_, NativeWindowCapabilityState>,
-    dom_frame: Option<native_frame::DomFrame>,
-) -> Result<NativeWindowCapabilities, String> {
-    #[cfg(target_os = "macos")]
-    let observed = Some(native_frame::observe(window, state.frame.clone(), dom_frame).await?);
-    #[cfg(not(target_os = "macos"))]
-    let observed: Option<native_frame::Observation> = {
-        let _ = (window, dom_frame);
-        None
-    };
-    let applied = state
-        .frame
-        .lock()
-        .expect("native frame lock poisoned")
-        .applied;
-    Ok(NativeWindowCapabilities {
+) -> NativeWindowCapabilities {
+    NativeWindowCapabilities {
         liquid_glass_regular: state.liquid_glass_regular.load(Ordering::Acquire),
-        frame_presentation: native_frame::presentation(),
-        top_bar_height: native_frame::HEADER_HEIGHT,
-        traffic_light_reservation: if observed.as_ref().is_some_and(|frame| frame.fullscreen) {
-            0.0
-        } else {
-            applied.map_or(0.0, |layout| layout.reservation)
-        },
-        traffic_light_bounds: observed.as_ref().map(|observed| observed.bounds),
-        native_frame: observed.map(|observed| observed.snapshot),
-    })
+    }
 }
 
 #[cfg(target_os = "macos")]
@@ -801,6 +772,8 @@ pub fn run() {
             note_dashboard_page_load(webview.label(), payload.url(), payload.event());
             acceptance::page_loaded(webview, payload.url(), payload.event());
             native_preview::page_loaded(webview, payload.url(), payload.event());
+            #[cfg(target_os = "macos")]
+            native_frame::page_loaded(webview, payload.event());
         })
         .setup(move |app| {
             if let Some(config) = &acceptance {
@@ -838,10 +811,7 @@ pub fn run() {
                             .liquid_glass_regular
                             .clone(),
                     );
-                    native_frame::install(
-                        &window,
-                        app.state::<NativeWindowCapabilityState>().frame.clone(),
-                    )?;
+                    native_frame::install(&window)?;
                 }
             }
             if preview.is_some() {

@@ -26,7 +26,7 @@ const seeded = JSON.stringify({ version: 1, theme: 'dark', overrides: { dark: { 
 
 function Harness({ role = 'preview', instanceId = previewInstance.instance_id, open = true, glassAvailable = false }: { role?: string; instanceId?: string; open?: boolean; glassAvailable?: boolean }) {
   const preview = useChromeAppearancePreview({ role, instance_id: instanceId }, 'light', glassAvailable);
-  return <AppFrame navigation={{ canBack: true, canForward: true, href: '', entryId: 'fixture', revision: 0, back: () => window.history.back(), forward: () => window.history.forward() }} chromeAppearance={preview.themes} nativeControlsReservation={0} rail={null} headerHostRef={null} hasMainHeader={false}
+  return <AppFrame navigation={{ canBack: true, canForward: true, href: '', entryId: 'fixture', revision: 0, back: () => window.history.back(), forward: () => window.history.forward() }} chromeAppearance={preview.themes} rail={null} headerHostRef={null} hasMainHeader={false}
     viewSidebarAvailable={false} viewSidebarOpen={false} onViewSidebarToggle={() => undefined} rightSidebar={null} rightSidebarOpen={false} onRightSidebarOpenChange={() => undefined}>
     <span aria-label="theme override">{preview.themeOverride ?? 'none'}</span>
     {open && preview.controller ? <><ChromeAppearanceControls controller={preview.controller} /><ChromeAppearanceActions controller={preview.controller} /></> : null}
@@ -92,16 +92,14 @@ describe('preview chrome appearance controls', () => {
     expect(JSON.parse(window.localStorage.getItem(key)!).overrides).toEqual({ dark: { widthPx: 12, profile: 1, maxDarkness: 0.42, glassTransparency: 0.65, uiFontSizePt: 11 } });
   });
 
-  it('reacts to the existing native capability owner and removes the material when Regular glass becomes unavailable', async () => {
+  it('enables the glass control from the native capability owner', async () => {
     installMemoryLocalStorage();
     stubChromeSettingsFetch();
     stubEventSource();
     window.__MANDIBLE_BOOTSTRAP__ = { instance: previewInstance };
     window.history.replaceState(null, '', '/settings');
-    let regular = true;
-    let refresh!: () => void;
-    vi.spyOn(api, 'getNativeWindowCapabilities').mockImplementation(async () => ({ framePresentation: 'macos-overlay', liquidGlassRegular: regular, topBarHeight: 42, trafficLightReservation: 88 }));
-    vi.spyOn(api, 'listenNativeFrameChanges').mockImplementation(async callback => { refresh = callback; return () => undefined; });
+    document.documentElement.setAttribute('data-shell-host', 'native');
+    vi.spyOn(api, 'getNativeWindowCapabilities').mockResolvedValue({ liquidGlassRegular: true });
     const { container } = render(<App />);
     fireEvent.click(await screen.findByRole('button', { name: 'Preview appearance' }));
     const slider = await screen.findByRole('slider', { name: 'Liquid Glass transparency' }) as HTMLInputElement;
@@ -110,11 +108,7 @@ describe('preview chrome appearance controls', () => {
     fireEvent.input(slider, { target: { value: '0' } });
     expect(frame.style.getPropertyValue('--app-chrome-light-tint-percentage')).toBe('100%');
     expect(document.documentElement.dataset.nativeGlass).toBe('regular');
-    regular = false;
-    await act(async () => refresh());
-    await waitFor(() => expect(slider.disabled).toBe(true));
-    expect(document.documentElement.hasAttribute('data-native-glass')).toBe(false);
-    expect(container.querySelector('.app-frame')).toBe(frame);
+    document.documentElement.removeAttribute('data-shell-host');
     expect(JSON.parse((screen.getByLabelText('Chrome parameters') as HTMLTextAreaElement).value).light.glassTransparency).toBe(0);
     expect(vi.mocked(fetch).mock.calls.filter(([, init]) => init?.method && !['GET', 'HEAD'].includes(init.method))).toEqual([]);
   });

@@ -4,6 +4,7 @@ import { createContext, type ComponentChildren, type Ref, type RefObject } from 
 import { useCallback, useContext, useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks';
 import { createCoalescedRefresh, type CoalescedRefresh, type RefreshRun } from './lib/coalesced-refresh';
 import { IconTabList } from './components/shared/IconTabList';
+import type { WindowControls } from './native-window-presentation';
 
 type AppRightSidebarCommon = {
   id: string;
@@ -345,17 +346,17 @@ export function resolveAppRightSidebarLayout(
   };
 }
 
-export function resolveAppFrameGeometry({ viewportWidth, railWidth, viewSidebarWidth, rightSidebar, rightSidebarOpen, nativeControlsReservation = 0 }: {
+export function resolveAppFrameGeometry({ viewportWidth, railWidth, viewSidebarWidth, rightSidebar, rightSidebarOpen, windowControls }: {
   viewportWidth: number;
   railWidth: number;
   viewSidebarWidth: number | null;
   rightSidebar: Pick<AppRightSidebarCommon, 'width' | 'minWidth' | 'maxWidth'>;
   rightSidebarOpen: boolean;
-  nativeControlsReservation?: number;
+  windowControls: WindowControls;
 }): { viewSidebarWidth: number | null; rightSidebarLayout: AppRightSidebarLayout } {
   // Center the browser's 34px logo slot over the rail; native reserves its glyph inset.
   // Include the three 34px controls, 2px gaps and 8px trailing padding.
-  const minimumNavigationWidth = (nativeControlsReservation > 0 ? nativeControlsReservation + 144 : (railWidth - 34) / 2 + 34 + 116) + APP_FRAME_CONTROLS_OFFSET;
+  const minimumNavigationWidth = (windowControls.kind === 'overlay' ? windowControls.reservation + 144 : (railWidth - 34) / 2 + 34 + 116) + APP_FRAME_CONTROLS_OFFSET;
   const minimumLeft = Math.max(122, minimumNavigationWidth - railWidth);
   const rightSidebarLayout = resolveAppRightSidebarLayout(rightSidebar, viewportWidth, viewportWidth - railWidth - Math.max(0, minimumLeft - 122));
   return {

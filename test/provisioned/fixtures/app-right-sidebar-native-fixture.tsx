@@ -4,6 +4,7 @@ import { DetailPaneMenuTrigger } from '../../../ui/src/components/shared/DetailP
 import { render } from 'preact';
 import { useCallback } from 'preact/hooks';
 import { AppFrame } from '../../../ui/src/app-frame';
+import { useNativeWindowPresentation } from '../../../ui/src/native-window-presentation';
 import { CHROME_APPEARANCE_DEFAULTS, normalizeChromeAppearance } from '../../../ui/src/chrome-appearance';
 import { ViewSidebar } from '../../../ui/src/components/ViewSidebar';
 import { useLayoutEffect, useMemo, useRef, useState } from 'preact/hooks';
@@ -179,17 +180,22 @@ function Harness({ surface }: { surface: Surface }): JSX.Element {
   const chromeAppearance = shadowOverride || glassOverride !== null ? { light: normalizeChromeAppearance(appearanceOverride, CHROME_APPEARANCE_DEFAULTS.light), dark: normalizeChromeAppearance(appearanceOverride, CHROME_APPEARANCE_DEFAULTS.dark) } : undefined;
   const railMode = new URLSearchParams(location.search).has('fullRail') ? 'both' : 'icons';
   const railWidth = APP_RAIL_WIDTHS[railMode];
-  const [nativeControlsReservation, setNativeControlsReservation] = useState(document.documentElement.dataset.framePresentation === 'macos-overlay' ? 88 : 0);
+  const { windowControls } = useNativeWindowPresentation();
   useLayoutEffect(() => {
-    const changeReservation = (event: Event) => setNativeControlsReservation((event as CustomEvent<number>).detail);
+    // Acts as the native host, which reports each placement on the root.
+    const changeReservation = (event: Event) => {
+      const reservation = (event as CustomEvent<number>).detail;
+      document.documentElement.setAttribute('data-shell-window-controls', reservation > 0 ? 'overlay' : 'none');
+      document.documentElement.style.setProperty('--shell-window-controls-reservation', `${reservation}px`);
+    };
     window.addEventListener('fixture-native-reservation', changeReservation);
     return () => window.removeEventListener('fixture-native-reservation', changeReservation);
   }, []);
-  const { rightSidebarLayout: layout, viewSidebarWidth: effectiveLeft } = resolveAppFrameGeometry({ viewportWidth: window.innerWidth, railWidth, viewSidebarWidth: leftWidth, rightSidebar: descriptor, rightSidebarOpen: stored.open, nativeControlsReservation });
+  const { rightSidebarLayout: layout, viewSidebarWidth: effectiveLeft } = resolveAppFrameGeometry({ viewportWidth: window.innerWidth, railWidth, viewSidebarWidth: leftWidth, rightSidebar: descriptor, rightSidebarOpen: stored.open, windowControls });
   return (
-    <div className={`app-shell ${railMode === 'icons' ? 'app-shell--rail-icons' : ''} native-fixture native-fixture--${surface}`} style={{ '--app-native-controls-reservation': `${nativeControlsReservation}px`, '--app-rail-width': `${railWidth}px`, '--app-view-sidebar-width': `${effectiveLeft}px`, '--app-right-sidebar-width': `${stored.open ? layout.effectiveWidth : 0}px` }}>
+    <div className={`app-shell ${railMode === 'icons' ? 'app-shell--rail-icons' : ''} native-fixture native-fixture--${surface}`} style={{ '--app-rail-width': `${railWidth}px`, '--app-view-sidebar-width': `${effectiveLeft}px`, '--app-right-sidebar-width': `${stored.open ? layout.effectiveWidth : 0}px` }}>
       <AppShellProvider value={{ active: true, rightSidebar: descriptor, frameHeaderHost: host, registerFrameHeader, registerRightSidebar: () => () => undefined, updateRightSidebar: () => undefined, registerInitialRouteLoad: () => undefined, setViewSidebarWidth: setLeftWidth, viewSidebarWidth: effectiveLeft }}>
-      <AppFrame navigation={{ canBack: true, canForward: true, href: '', entryId: 'fixture', revision: 0, back: () => window.history.back(), forward: () => window.history.forward() }} chromeAppearance={chromeAppearance} nativeControlsReservation={nativeControlsReservation} headerHostRef={setHost} hasMainHeader={headerOwners > 0} viewSidebarAvailable viewSidebarOpen={viewSidebarOpen} onViewSidebarToggle={() => setViewSidebarOpen(open => !open)} rightSidebar={descriptor} rightSidebarOpen={stored.open} onRightSidebarOpenChange={setOpen} rightToggleRef={toggleRef} rail={<aside className="app-rail"><nav className="app-rail__nav" aria-label="Main navigation"><a className="app-rail__item" href="/console" aria-label="Chats"><TestIcon kind="chat" />{railMode === 'both' ? <span>Chats</span> : null}</a></nav></aside>}>
+      <AppFrame navigation={{ canBack: true, canForward: true, href: '', entryId: 'fixture', revision: 0, back: () => window.history.back(), forward: () => window.history.forward() }} chromeAppearance={chromeAppearance} headerHostRef={setHost} hasMainHeader={headerOwners > 0} viewSidebarAvailable viewSidebarOpen={viewSidebarOpen} onViewSidebarToggle={() => setViewSidebarOpen(open => !open)} rightSidebar={descriptor} rightSidebarOpen={stored.open} onRightSidebarOpenChange={setOpen} rightToggleRef={toggleRef} rail={<aside className="app-rail"><nav className="app-rail__nav" aria-label="Main navigation"><a className="app-rail__item" href="/console" aria-label="Chats"><TestIcon kind="chat" />{railMode === 'both' ? <span>Chats</span> : null}</a></nav></aside>}>
         <main className={`app-content app-content--${surface}`}>
           <div className="fixture-split">
           <ViewSidebar storageKey="fixture-left" defaultWidth={280} minWidth={118} hidden={!viewSidebarOpen} ariaLabel="Fixture"><div data-paint-probe-content>Left content</div></ViewSidebar>

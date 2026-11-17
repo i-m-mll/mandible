@@ -17,7 +17,7 @@ type Result = Record<string, unknown> & { surface: Surface; width: number; theme
 
 const logoImage = `url("data:image/svg+xml;base64,${Buffer.from(readFileSync(resolve('ui/header-logo.svg'))).toString('base64')}")`;
 const styles = [
-  'ui/src/styles/tokens.css', 'ui/src/styles/base.css', 'ui/src/styles/app-frame.css', 'ui/src/styles/icon-tab-list.css', 'ui/src/styles/conversations.css',
+  'vendor/window-shell/browser/tokens.css', 'ui/src/styles/tokens.css', 'ui/src/styles/base.css', 'vendor/window-shell/browser/titlebar.css', 'ui/src/styles/app-frame.css', 'ui/src/styles/icon-tab-list.css', 'ui/src/styles/conversations.css',
   'ui/src/styles/session-overview.css', 'ui/src/styles/console.css',
   'ui/src/styles/detail-pane-shell.css', 'ui/src/styles/graph.css', 'ui/src/styles/timeline.css',
 ].map((path) => readFileSync(resolve(path), 'utf8')).join('\n') + `\n.app-header__logo { mask-image: ${logoImage}; -webkit-mask-image: ${logoImage}; }`;
@@ -96,7 +96,7 @@ function renderCase(surface: Surface, width: number, theme: 'light' | 'dark', na
           const railButton=rail.querySelector('.app-rail__item'); const workspace=document.querySelector('.app-layout');
           const back=document.querySelector('[aria-label=Back]');
           const hit=node=>{const r=rect(node);return node.contains(document.elementFromPoint((r.left+r.right)/2,(r.top+r.bottom)/2));};
-          return {logo:rect(logo),rail:rect(rail),railButton:rect(railButton),workspace:rect(workspace),backReachable:hit(back),railReachable:hit(railButton),reservation:parseFloat(getComputedStyle(root).getPropertyValue('--app-native-controls-reservation')),leftOpen:Boolean(left),rightOpen:!sidebar.hidden,leftSeam:left?rect(left).right:null,main:rect(main),right:rect(right),dock:rect(sidebar),bar:rect(bar),buttons,glyphs};
+          return {logo:rect(logo),rail:rect(rail),railButton:rect(railButton),workspace:rect(workspace),backReachable:hit(back),railReachable:hit(railButton),reservation:parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--shell-window-controls-reservation')),leftOpen:Boolean(left),rightOpen:!sidebar.hidden,leftSeam:left?rect(left).right:null,main:rect(main),right:rect(right),dock:rect(sidebar),bar:rect(bar),buttons,glyphs};
         };
         if(root.classList.contains('native-fixture--chat')){
           frameStates.push(frameGeometry());
@@ -182,7 +182,7 @@ function renderCase(surface: Surface, width: number, theme: 'light' | 'dark', na
           deterministicRetry:titleErrors?.dataset.deterministicRetry,transientRetry:titleErrors?.dataset.transientRetry,titleCopy:titleErrors?.textContent}));
       })().catch(error=>document.title='fixture-error:'+btoa(String(error?.stack||error)));
     `;
-    const html = `<!doctype html><html data-theme="${theme}" data-frame-presentation="${native ? 'macos-overlay' : 'system'}"><head><style>${styles}</style><style>*{box-sizing:border-box}html,body,.app-shell{margin:0;width:100%;height:520px;overflow:clip}.native-main{padding:24px}.native-fixture .app-content{min-width:0;padding:0}.fixture-split{display:flex;min-width:0;height:100%}.fixture-split>.conv-detail{flex:1;min-width:0}.native-fixture .conv-detail{height:100%}.native-fixture--chat .chat-right-sidebar__content::after{content:'';display:block;height:900px}[data-title-errors]{display:none}</style></head><body><script>${bundle}</script><script>${measure}</script></body></html>`;
+    const html = `<!doctype html><html data-theme="${theme}"${native ? ' data-shell-host="native" data-shell-window-controls="overlay" style="--shell-window-controls-reservation: 88px"' : ''}><head><style>${styles}</style><style>*{box-sizing:border-box}html,body,.app-shell{margin:0;width:100%;height:520px;overflow:clip}.native-main{padding:24px}.native-fixture .app-content{min-width:0;padding:0}.fixture-split{display:flex;min-width:0;height:100%}.fixture-split>.conv-detail{flex:1;min-width:0}.native-fixture .conv-detail{height:100%}.native-fixture--chat .chat-right-sidebar__content::after{content:'';display:block;height:900px}[data-title-errors]{display:none}</style></head><body><script>${bundle}</script><script>${measure}</script></body></html>`;
     const evidenceDirectory = process.env.MANDIBLE_GEOMETRY_EVIDENCE_DIR;
     const evidenceName = `${surface}-${width}-${theme}-${native ? 'native' : 'browser'}-${fullRail ? 'expanded' : 'icons'}-${scale}`;
     if (evidenceDirectory) mkdirSync(evidenceDirectory, { recursive: true });

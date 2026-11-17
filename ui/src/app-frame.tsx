@@ -5,14 +5,14 @@ import type { ComponentChildren, Ref } from 'preact';
 import { chromeAppearanceFrameStyles, type ChromeAppearanceThemes } from './chrome-appearance';
 
 import { APP_FRAME_CONTROLS_OFFSET, AppRightSidebarHeaderControls, AppRightSidebarToggleButton, ViewSidebarIcon, type AppRightSidebarDescriptor } from './app-shell';
+import '../../vendor/window-shell/browser/titlebar.css';
 import './styles/app-frame.css';
 
 const HISTORY_ARROW_SIZE = 18;
 
-export function AppFrame({ navigation, chromeAppearance, nativeControlsReservation, rail, layoutClassName = '', children, headerHostRef, hasMainHeader, viewSidebarOpen, viewSidebarAvailable, onViewSidebarToggle, rightSidebar, rightSidebarOpen, onRightSidebarOpenChange, rightToggleRef }: {
+export function AppFrame({ navigation, chromeAppearance, rail, layoutClassName = '', children, headerHostRef, hasMainHeader, viewSidebarOpen, viewSidebarAvailable, onViewSidebarToggle, rightSidebar, rightSidebarOpen, onRightSidebarOpenChange, rightToggleRef }: {
   navigation: AppHistoryNavigation;
   chromeAppearance?: Readonly<ChromeAppearanceThemes>;
-  nativeControlsReservation: number;
   rail: ComponentChildren;
   layoutClassName?: string;
   children: ComponentChildren;
@@ -28,10 +28,9 @@ export function AppFrame({ navigation, chromeAppearance, nativeControlsReservati
 }): JSX.Element {
   const leftLabel = viewSidebarOpen ? 'Hide view sidebar' : 'Show view sidebar';
   return <div data-preview-typography={chromeAppearance ? 'absolute' : undefined} style={{ ...chromeAppearanceFrameStyles(chromeAppearance), '--app-frame-controls-offset': `${APP_FRAME_CONTROLS_OFFSET}px`, '--app-frame-history-icon-size': `${HISTORY_ARROW_SIZE}px` } as JSX.CSSProperties} className={`app-frame${hasMainHeader ? ' app-frame--main-header' : ''}${viewSidebarOpen ? ' app-frame--left-open' : ''}${rightSidebarOpen ? ' app-frame--right-open' : ''}`}>
-    <header className="app-frame__bar" aria-label="Application controls" data-app-surface="chrome" data-native-drag-boundary>
-      <div className="app-frame__navigation">
-        {nativeControlsReservation > 0 ? <span className="app-frame__native-controls" aria-hidden="true" /> : null}
-        <span className="app-frame__logo" aria-hidden="true"><span className="app-header__logo" style={{ '--app-header-logo-image': 'url("/header-logo.svg")' } as JSX.CSSProperties} /></span>
+    <header className="app-frame__bar" aria-label="Application controls" data-app-surface="chrome" data-shell-drag-region>
+      <div className="shell-titlebar__leading app-frame__navigation">
+        <span className="shell-titlebar__logo" aria-hidden="true"><span className="app-header__logo" style={{ '--app-header-logo-image': 'url("/header-logo.svg")' } as JSX.CSSProperties} /></span>
         <button type="button" className="app-frame__button app-frame__history-button" aria-label="Back" {...appTip("Back")} disabled={!navigation.canBack} onClick={navigation.back}><Icon name="historyBack" size={HISTORY_ARROW_SIZE} /></button>
         <button type="button" className="app-frame__button app-frame__history-button" aria-label="Forward" {...appTip("Forward")} disabled={!navigation.canForward} onClick={navigation.forward}><Icon name="historyForward" size={HISTORY_ARROW_SIZE} /></button>
         {viewSidebarAvailable ? <button type="button" className="app-frame__button" aria-label={leftLabel} {...appTip(leftLabel)} aria-pressed={viewSidebarOpen} onClick={onViewSidebarToggle}><ViewSidebarIcon open={viewSidebarOpen} /></button> : null}

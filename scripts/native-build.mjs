@@ -5,6 +5,7 @@ import { spawn, spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { nativeProcessGroupMembers } from './native-process-group.mjs';
 import { trackedSourceDigest } from './build-revision.mjs';
+import { stageWindowShell } from './window-shell-source.mjs';
 import { verifyInstalledRelease } from './installed-release.mjs';
 import { finalizeAppPayload } from './finalize-app-payload.mjs';
 import { resolveAppSigning, openAppSigner } from './app-signing.mjs';
@@ -68,6 +69,7 @@ export function stageNativeBuild({ worktree, root, candidate }) {
     fs.mkdirSync(path.dirname(destination), { recursive: true });
     fs.copyFileSync(path.join(worktree, file), destination);
   }
+  stageWindowShell(worktree, source);
   const configFile = path.join(crate, 'tauri.conf.json');
   const config = JSON.parse(fs.readFileSync(configFile, 'utf8'));
   const generated = path.join(buildRoot, 'generated');

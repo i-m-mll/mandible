@@ -29,6 +29,7 @@ const files = new Map([
       "core:default",
       "core:window:allow-set-theme",
       "core:window:allow-start-dragging",
+      "core:window:allow-toggle-maximize",
       "deep-link:default",
       "allow-desktop-commands",
     ],

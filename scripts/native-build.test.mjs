@@ -8,6 +8,7 @@ import { spawn, spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { nativeCandidate, verifyNativeBundle, verifyNativeSelection, stageNativeBuild, runNativeBuildPhase } from './native-build.mjs';
 import { trackedSourceDigest } from './build-revision.mjs';
+import { checkedWindowShell, stageWindowShell, WINDOW_SHELL } from './window-shell-source.mjs';
 import { createOwnedRun, saveOwnedMetadata, processIdentity } from './owned-run.mjs';
 import { nativeProcessGroupMembers } from './native-process-group.mjs';
 import { stopNativePreview, cleanupNativePreview, failNativePreviewAttempt } from './native-preview.mjs';
@@ -30,6 +31,32 @@ function git(root, ...args) {
   const result = spawnSync('git', args, { cwd: root, encoding: 'utf8', timeout: 5000 });
   assert.equal(result.status, 0, result.stderr); return result.stdout.trim();
 }
+
+test('stages the pinned window shell and refuses a modified or absent checkout', () => {
+  const f = fixture();
+  try {
+    const repo = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+    const pin = checkedWindowShell(repo);
+    assert.ok(pin);
+    git(f.root, 'init', '-q');
+    git(f.root, 'update-index', '--add', '--cacheinfo', `160000,${pin.commit},${WINDOW_SHELL}`);
+    assert.throws(() => checkedWindowShell(f.root), /Initialize the pinned/);
+    const shell = path.join(f.root, WINDOW_SHELL);
+    fs.mkdirSync(path.dirname(shell), { recursive: true });
+    git(f.root, 'clone', '-q', pin.directory, shell);
+    git(shell, 'checkout', '--detach', pin.commit);
+    const staged = path.join(f.root, 'staged');
+    stageWindowShell(f.root, staged);
+    const crate = 'native-geometry/src/lib.rs';
+    assert.deepEqual(fs.readFileSync(path.join(staged, WINDOW_SHELL, crate)),
+      fs.readFileSync(path.join(pin.directory, crate)));
+    const before = trackedSourceDigest(f.root);
+    fs.writeFileSync(path.join(shell, 'untracked'), 'uncommitted');
+    assert.throws(() => trackedSourceDigest(f.root), /clean and match/);
+    fs.unlinkSync(path.join(shell, 'untracked'));
+    assert.equal(trackedSourceDigest(f.root), before);
+  } finally { f.dispose(); }
+});
 
 test('native bundle must match current selected backend source bytes and exact commit', () => {
   const f = fixture();

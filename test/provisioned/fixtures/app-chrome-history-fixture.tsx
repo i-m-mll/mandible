@@ -16,7 +16,7 @@ if (!reloaded) {
 function Fixture(): JSX.Element {
   const navigation = useAppHistory();
   const [header, setHeader] = useState<HTMLDivElement | null>(null);
-  return <div className="app-shell"><AppHoverTips /><AppFrame navigation={navigation} nativeControlsReservation={0} rail={<aside className="app-rail"><button className="app-rail__item" {...appTip('Rail', 'right')}>Rail</button></aside>}
+  return <div className="app-shell"><AppHoverTips /><AppFrame navigation={navigation} rail={<aside className="app-rail"><button className="app-rail__item" {...appTip('Rail', 'right')}>Rail</button></aside>}
     headerHostRef={setHeader} hasMainHeader viewSidebarAvailable viewSidebarOpen onViewSidebarToggle={() => undefined} rightSidebar={null} rightSidebarOpen={false} onRightSidebarOpenChange={() => undefined}>
     <aside className="view-sidebar"><span>Sidebar UI</span><input aria-label="Search" /></aside><main className="proof-main"><a id="app-link" href="/b"><span>App navigation</span></a><p>Selectable workspace content</p></main>
   </AppFrame>{header ? createPortal(<button {...appTip('Portaled action')} aria-label="Portaled action"><span>Action</span></button>, header) : null}</div>;
@@ -27,6 +27,39 @@ const wait = () => new Promise<void>(resolve => setTimeout(resolve, 0));
 async function until(predicate: () => boolean, label: string): Promise<void> {
   for (let attempt = 0; attempt < 500; attempt++) { if (predicate()) return; await wait(); }
   throw new Error(label);
+}
+/** The shell's title-bar geometry, asserted with the same numbers in every app that uses it. */
+async function titleBarGeometry(): Promise<void> {
+  const root = document.documentElement;
+  const close = (actual: number, expected: number, tolerance: number, label: string) =>
+    assert(Math.abs(actual - expected) <= tolerance, `${label}: ${actual} is not ${expected}`);
+  const measure = () => {
+    const bar = document.querySelector('.app-frame__bar')!.getBoundingClientRect();
+    const rail = document.querySelector('.app-rail')!.getBoundingClientRect();
+    const box = document.querySelector('.shell-titlebar__logo')!.getBoundingClientRect();
+    const logo = document.querySelector('.shell-titlebar__logo > .app-header__logo')!.getBoundingClientRect();
+    const first = document.querySelector('.shell-titlebar__leading > button')!.getBoundingClientRect();
+    const leftmost = Math.min(...Array.from(document.querySelectorAll('.app-frame__bar :is(button, .app-header__logo)'), element => element.getBoundingClientRect())
+      .filter(rect => rect.width > 0).map(rect => rect.left));
+    return { barHeight: bar.height, railCentre: rail.left + rail.width / 2, logoLeft: logo.left, logoCentre: logo.left + logo.width / 2,
+      logoBoxRight: box.right, leftmost, firstLeft: first.left, offset: parseFloat(getComputedStyle(root).getPropertyValue('--shell-titlebar-offset')) };
+  };
+  const browser = measure();
+  assert(browser.barHeight === 42, `title bar height ${browser.barHeight}`);
+  close(browser.logoCentre, browser.railCentre, 0.5, 'logo centred over the rail');
+  assert(browser.leftmost === browser.logoLeft, 'logo is the leftmost element of the bar');
+  close(browser.firstLeft, browser.logoBoxRight + browser.offset, 0.05, 'first control follows the logo at the shell offset');
+  root.dataset.shellWindowControls = 'overlay';
+  root.style.setProperty('--shell-window-controls-reservation', '88px');
+  await wait();
+  const overlay = measure();
+  close(overlay.logoLeft, 88, 0.05, 'logo follows the overlay reservation');
+  close(overlay.firstLeft, overlay.logoBoxRight + overlay.offset, 0.05, 'first control follows the logo over the overlay');
+  root.dataset.shellWindowControls = 'none';
+  await wait();
+  close(measure().logoCentre, browser.railCentre, 0.5, 'logo returns over the rail');
+  root.removeAttribute('data-shell-window-controls');
+  root.style.removeProperty('--shell-window-controls-reservation');
 }
 async function proof(): Promise<void> {
   const owner = appHistory();
@@ -87,6 +120,7 @@ async function proof(): Promise<void> {
   assert(location.pathname === '/unowned', 'controls must not escape an unknown boundary');
   back.dispatchEvent(new PointerEvent('pointerover', { bubbles: true }));
   await until(() => document.querySelector('[role="tooltip"]')?.textContent === 'Back', 'disabled Back must retain its hover tip');
-  document.title = btoa(JSON.stringify({ ok: true, reload: true, history: 'known entries only', tips: 'pointer/focus/portal', selection: 'chrome only' }));
+  await titleBarGeometry();
+  document.title = btoa(JSON.stringify({ ok: true, reload: true, titleBar: 'shared geometry', history: 'known entries only', tips: 'pointer/focus/portal', selection: 'chrome only' }));
 }
 void proof().catch(error => { document.title = 'proof-error:' + btoa(String(error?.stack ?? error)); });
