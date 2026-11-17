@@ -747,8 +747,7 @@ pub fn run() {
     for window in &mut context.config_mut().app.windows {
         window.focus &= launch.takes_focus();
     }
-    // A background launch's windows open unfocused, which leaves them behind other applications until presented,
-    // and only after launch: AppKit orders out a prohibited app's windows when the policy is applied at launch.
+    // A background launch's windows open unfocused, which leaves them behind other applications until presented.
     #[cfg(target_os = "macos")]
     let present_main = launch == window_shell_geometry::Launch::Background
         && context.config().app.windows.iter().any(|window| window.label == "main" && window.visible);
@@ -821,6 +820,9 @@ pub fn run() {
                             .clone(),
                     );
                     native_frame::install(&window)?;
+                    if present_main {
+                        native_frame::present(&window)?;
+                    }
                 }
             }
             if preview.is_some() {
@@ -885,13 +887,7 @@ pub fn run() {
     if unattended || launch == window_shell_geometry::Launch::Background {
         app.set_activation_policy(tauri::ActivationPolicy::Prohibited);
     }
-    app.run(move |app, event| {
-        #[cfg(target_os = "macos")]
-        if present_main && matches!(event, tauri::RunEvent::Ready) {
-            let window = app.get_webview_window("main").expect("the main window exists once the app is ready");
-            native_frame::present(&window).expect("the main window can be presented");
-        }
-    });
+    app.run(|_, _| {});
 }
 
 #[cfg(target_os = "macos")]
