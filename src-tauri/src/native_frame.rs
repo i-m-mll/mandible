@@ -33,7 +33,7 @@ mod macos {
     use std::time::Duration;
     use tauri::Manager;
     use window_shell_geometry::{
-        appkit::{observe_controls, ControlsObserver},
+        appkit::{self, observe_controls, ControlsObserver},
         window_controls_script, PlacementError, WindowControls,
     };
 
@@ -96,6 +96,14 @@ mod macos {
         Ok(())
     }
 
+    /// Brings the window forward as the shell's launch mode allows.
+    pub fn present(window: &tauri::WebviewWindow) -> tauri::Result<()> {
+        window.with_webview(|platform| {
+            let main = MainThreadMarker::new().expect("webview tasks run on the main thread");
+            appkit::present(main, unsafe { &*(platform.ns_window() as *const NSWindow) });
+        })
+    }
+
     /// A page loses the attributes of the page before it, so each load receives the current placement again.
     pub fn page_loaded(webview: &tauri::Webview, event: tauri::webview::PageLoadEvent) {
         if !matches!(event, tauri::webview::PageLoadEvent::Finished) {
@@ -117,4 +125,4 @@ mod macos {
 }
 
 #[cfg(target_os = "macos")]
-pub use macos::{install, page_loaded};
+pub use macos::{install, page_loaded, present};

@@ -747,6 +747,10 @@ pub fn run() {
     for window in &mut context.config_mut().app.windows {
         window.focus &= launch.takes_focus();
     }
+    // A background launch's windows open unfocused, which leaves them behind other applications until presented.
+    #[cfg(target_os = "macos")]
+    let present_main = launch == window_shell_geometry::Launch::Background
+        && context.config().app.windows.iter().any(|window| window.label == "main" && window.visible);
     let unattended = acceptance.is_some();
     #[allow(unused_mut)]
     let mut builder = tauri::Builder::default();
@@ -816,6 +820,9 @@ pub fn run() {
                             .clone(),
                     );
                     native_frame::install(&window)?;
+                    if present_main {
+                        native_frame::present(&window)?;
+                    }
                 }
             }
             if preview.is_some() {
