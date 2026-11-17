@@ -16,6 +16,13 @@ fn position_evidence(run_id: &str, event: &str, position: tauri::PhysicalPositio
         "windowLabel": "main", "coordinateSpace": "screen-physical-pixels", "x": position.x, "y": position.y })
 }
 
+/// A preview's effect ceiling, as `effectsForInstance` in `src/security/effect-policy.ts` computes it: with
+/// `notes:source` exactly when the preview was copied from the live ledger.
+const PREVIEW_EFFECT_CEILINGS: [&[&str]; 2] = [
+    &["ledger:read", "ledger:write", "files:preview", "preferences:instance"],
+    &["ledger:read", "ledger:write", "files:preview", "preferences:instance", "notes:source"],
+];
+
 #[derive(Clone, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct NativePreview {
@@ -118,13 +125,9 @@ impl NativePreview {
             || instance["db_path"] != manifest["db"]
             || instance["db_path_source"] != "iab-preview-copy"
             || instance["source_db_path"] != manifest["sourceDb"]
-            || instance["allowed_effects"]
-                != serde_json::json!([
-                    "ledger:read",
-                    "ledger:write",
-                    "files:preview",
-                    "preferences:instance"
-                ])
+            || !PREVIEW_EFFECT_CEILINGS
+                .iter()
+                .any(|ceiling| instance["allowed_effects"] == serde_json::json!(ceiling))
             || health["startup_commit"]["hash"] != env["MANDIBLE_BACKEND_GENERATION"]
             || home != self.home
             || home.starts_with(&root)
@@ -303,6 +306,12 @@ mod tests {
                 "db_path": preview.join("ledger.db"), "source_db_path": base.join("source.db"), "db_path_source": "iab-preview-copy",
                 "allowed_effects": ["ledger:read", "ledger:write", "files:preview", "preferences:instance"] } });
         assert!(config.validate(&manifest, &health).is_ok());
+        let mut from_live_ledger = health.clone();
+        from_live_ledger["instance"]["allowed_effects"]
+            .as_array_mut()
+            .unwrap()
+            .push("notes:source".into());
+        assert!(config.validate(&manifest, &from_live_ledger).is_ok());
         let mut context = crate::native_context();
         let authority = context.runtime_authority_mut();
         authority.add_capability(capability(&config)).unwrap();

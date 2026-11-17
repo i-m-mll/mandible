@@ -24,10 +24,11 @@ pub fn host_initialization_script() -> String {
 
 #[cfg(target_os = "macos")]
 mod macos {
-    use objc2::MainThreadMarker;
+    use objc2::{rc::Retained, MainThreadMarker, Message};
     use objc2_app_kit::NSWindow;
+    use objc2_foundation::NSString;
     use objc2_web_kit::WKWebView;
-    use std::cell::RefCell;
+    use std::cell::{Cell, RefCell};
     use std::sync::mpsc::sync_channel;
     use std::time::Duration;
     use tauri::Manager;
@@ -36,18 +37,25 @@ mod macos {
         window_controls_script, PlacementError, WindowControls,
     };
 
+    struct Installed {
+        observer: ControlsObserver,
+        webview: Retained<WKWebView>,
+    }
+
     thread_local! {
-        static OBSERVER: RefCell<Option<ControlsObserver>> = const { RefCell::new(None) };
+        static INSTALLED: RefCell<Option<Installed>> = const { RefCell::new(None) };
     }
 
-    fn deliver(webview: &tauri::Webview, controls: WindowControls) {
-        webview
-            .eval(window_controls_script(controls))
-            .expect("window controls delivery failed");
+    /// Evaluates directly in WebKit: reports arrive inside AppKit notifications and Tauri webview tasks, where
+    /// dispatching through Tauri would re-enter its webview lock.
+    fn deliver(webview: &WKWebView, controls: WindowControls) {
+        eprintln!("window-controls {}", serde_json::json!(controls));
+        let script = NSString::from_str(&window_controls_script(controls));
+        unsafe { webview.evaluateJavaScript_completionHandler(&script, None) };
     }
 
-    fn report(webview: tauri::Webview) -> impl Fn(Result<WindowControls, PlacementError>) {
-        let placed = std::cell::Cell::new(false);
+    fn report(webview: Retained<WKWebView>) -> impl Fn(Result<WindowControls, PlacementError>) {
+        let placed = Cell::new(false);
         move |outcome| match outcome {
             Ok(controls) => {
                 placed.set(true);
@@ -61,16 +69,15 @@ mod macos {
 
     /// Places the window controls in the title bar and keeps them placed; fails when the first placement does not verify.
     pub fn install(window: &tauri::WebviewWindow) -> Result<(), String> {
-        let webview = window.as_ref().clone();
         let (sender, receiver) = sync_channel(1);
         window
             .with_webview(move |platform| {
                 let main = MainThreadMarker::new().expect("webview tasks run on the main thread");
                 let native = unsafe { &*(platform.ns_window() as *const NSWindow) };
-                let inner = unsafe { &*(platform.inner() as *const WKWebView) };
-                let observer = observe_controls(main, native, inner, report(webview));
+                let webview = unsafe { &*(platform.inner() as *const WKWebView) };
+                let observer = observe_controls(main, native, webview, report(webview.retain()));
                 let outcome = observer.current().map(|_| ()).map_err(|error| error.to_string());
-                OBSERVER.with(|slot| slot.replace(Some(observer)));
+                INSTALLED.with(|slot| slot.replace(Some(Installed { observer, webview: webview.retain() })));
                 // The caller may have timed out.
                 let _ = sender.send(outcome);
             })
@@ -82,7 +89,7 @@ mod macos {
         window.on_window_event(move |event| {
             if matches!(event, tauri::WindowEvent::Destroyed) {
                 handle
-                    .run_on_main_thread(|| OBSERVER.with(|slot| drop(slot.take())))
+                    .run_on_main_thread(|| INSTALLED.with(|slot| drop(slot.take())))
                     .expect("window controls observer cleanup dispatch failed");
             }
         });
@@ -94,15 +101,16 @@ mod macos {
         if !matches!(event, tauri::webview::PageLoadEvent::Finished) {
             return;
         }
-        let target = webview.clone();
         webview
-            .run_on_main_thread(move || {
-                let current = OBSERVER.with(|slot| slot.borrow().as_ref().map(ControlsObserver::current));
-                match current {
-                    Some(Ok(controls)) => deliver(&target, controls),
-                    Some(Err(error)) => panic!("window controls placement failed: {error}"),
-                    None => {}
-                }
+            .run_on_main_thread(|| {
+                INSTALLED.with(|slot| {
+                    if let Some(installed) = slot.borrow().as_ref() {
+                        match installed.observer.current() {
+                            Ok(controls) => deliver(&installed.webview, controls),
+                            Err(error) => panic!("window controls placement failed: {error}"),
+                        }
+                    }
+                })
             })
             .expect("window controls redelivery dispatch failed");
     }
