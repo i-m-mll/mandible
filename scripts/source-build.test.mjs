@@ -23,6 +23,7 @@ function fixture() {
   write('src/index.ts', 'export const value: number = 1;');
   write('src/obsolete.ts', 'export const obsolete = true;');
   write('ui/src/index.ts', 'export const ui = true;');
+  write('scripts/build-native-helpers.sh', 'exit 0\n');
   write('ui/esbuild.config.js', "import {build} from 'esbuild'; await build({entryPoints:['ui/src/index.ts'],outdir:'ui/dist'});");
   for (const args of [['init'], ['add', '.'], ['-c', 'user.name=Test', '-c', 'user.email=test@example.invalid', 'commit', '-m', 'fixture']]) {
     const result = spawnSync('git', args, { cwd: root, encoding: 'utf8', timeout: 10000 });

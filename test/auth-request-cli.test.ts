@@ -7,6 +7,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
 import { MERGE_CHANGE_MESSAGE_FLAGS } from "./helpers/auth-delivery-fixtures.js";
 import { MAIN_CLI_INSTANCE_RESPONSE } from "./helpers/cli-instance-response.js";
+import { answerProjectRef } from "./helpers/fake-project-registry.js";
 import { authCliRepo } from "./helpers/prepared-git-fixture.js";
 
 const CLI = path.join(process.cwd(), "bin", "mandible");
@@ -95,6 +96,8 @@ function listenForAuthRequest(
     status: 201,
     body: { request_id: "req_cli_close" },
   },
+  /** Ref -> project key; "/" keys the cwd checkout (default: its directory name). */
+  projects: Record<string, string> = {},
 ): Promise<{
   port: number;
   close: () => Promise<void>;
@@ -112,6 +115,7 @@ function listenForAuthRequest(
       res.end(JSON.stringify(MAIN_CLI_INSTANCE_RESPONSE));
       return;
     }
+    if (answerProjectRef(req, res, projects["/"] ?? localRepoName(), projects)) return;
     if (req.method === "POST" && req.url === "/api/auth/check") {
       let raw = "";
       req.setEncoding("utf8");
@@ -266,28 +270,50 @@ describe("action-specific request preparation", () => {
   });
 });
 
+// Issue bbb6c2e — the cwd checkout and --repo are compared as registered
+// projects, and the request carries the project key, not the directory name.
 describe("auth request repo context validation", () => {
   useGitRepo();
-  it("rejects explicit repo mismatches before request submission", () => {
-    const result = run([
-      "auth",
-      "request",
-      "feature/demo",
-      "--title",
-      "Merge feature/demo",
-      "--issue",
-      "25123f9",
-      "--repo",
-      "target-repo",
-      "--force",
-    ]);
+  const merge = ["auth", "request", "feature/demo", "--title", "Merge feature/demo", "--issue", "bbb6c2e"];
+  const differentKey = { "/": "demo-key", "demo-key": "demo-key", "other-key": "other-key" };
 
+  async function submit(args: string[]) {
+    const server = await listenForAuthRequest(undefined, differentKey);
+    try {
+      const result = await runAsync([...merge, ...args], tempDir, { MANDIBLE_BASE: `http://127.0.0.1:${server.port}` });
+      return { result, bodies: server.bodies, checkBodies: server.checkBodies };
+    } finally {
+      await server.close();
+    }
+  }
+
+  it.each([
+    { name: "with --repo naming the key", args: ["--repo", "demo-key"] },
+    { name: "without --repo", args: [] },
+  ])("submits the project key when the directory name differs from it, $name", async ({ args }) => {
+    expect(localRepoName()).not.toBe("demo-key");
+    const { result, bodies, checkBodies } = await submit(args);
+    expect(result.status, result.stderr).toBe(0);
+    expect(checkBodies[0]).toMatchObject({ repo: "demo-key" });
+    expect(bodies).toHaveLength(1);
+    expect(bodies[0]).toMatchObject({ repo: "demo-key" });
+  });
+
+  it("rejects a --repo naming another project before request submission", async () => {
+    const { result, bodies, checkBodies } = await submit(["--repo", "other-key"]);
     expect(result.status).toBe(1);
-    expect(result.stderr).toContain(
-      `cwd git repo '${localRepoName()}' does not match target repo 'target-repo'`,
-    );
+    expect(result.stderr).toContain("is project 'demo-key', which does not match target repo 'other-key'");
     expect(result.stderr).toContain("Run mandible auth request from the target repo worktree");
-    expect(result.stderr).not.toContain("Mandible unreachable");
+    expect(checkBodies).toEqual([]);
+    expect(bodies).toEqual([]);
+  });
+
+  it("rejects an unregistered --repo before request submission", async () => {
+    const { result, bodies } = await submit(["--repo", "target-repo"]);
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain("project not found: target-repo");
+    expect(result.stderr).toContain("cannot resolve target repo 'target-repo' to a registered Mandible project");
+    expect(bodies).toEqual([]);
   });
 });
 
@@ -362,10 +388,18 @@ describe("auth request duplicate refusal", () => {
 
 describe("auth request protected-root dirty policy", () => {
   useGitRepo();
-  it("blocks tracked dirty protected roots without restoring files", () => {
+  async function request(args: string[]) {
+    const server = await listenForAuthRequest();
+    try {
+      return await runAsync(args, tempDir, { MANDIBLE_BASE: `http://127.0.0.1:${server.port}` });
+    } finally {
+      await server.close();
+    }
+  }
+  it("blocks tracked dirty protected roots without restoring files", async () => {
     fs.writeFileSync(path.join(tempDir, "tracked.txt"), "dirty\n", "utf8");
 
-    const result = run([
+    const result = await request([
       "auth",
       "request",
       "feature/demo",
@@ -381,7 +415,7 @@ describe("auth request protected-root dirty policy", () => {
     expect(fs.readFileSync(path.join(tempDir, "tracked.txt"), "utf8")).toBe("dirty\n");
   });
 
-  it("moves dirty protected-root state to a shelve branch when configured", () => {
+  it("moves dirty protected-root state to a shelve branch when configured", async () => {
     fs.writeFileSync(
       path.join(tempDir, "mandible.toml"),
       [
@@ -400,7 +434,7 @@ describe("auth request protected-root dirty policy", () => {
     git(["add", "staged.txt"]);
     fs.writeFileSync(path.join(tempDir, "untracked.txt"), "local\n", "utf8");
 
-    const result = run([
+    const result = await request([
       "auth",
       "request",
       "feature/demo",
@@ -410,7 +444,7 @@ describe("auth request protected-root dirty policy", () => {
       "350817b",
     ]);
 
-    expect(result.status).toBe(1);
+    expect(result.status, result.stderr).toBe(0);
     expect(result.stderr).toContain("Protected-root changes were moved to branch");
     expect(fs.readFileSync(path.join(tempDir, "tracked.txt"), "utf8")).toBe("base\n");
     expect(fs.existsSync(path.join(tempDir, "untracked.txt"))).toBe(false);
@@ -427,13 +461,13 @@ describe("auth request protected-root dirty policy", () => {
     expect(git(["for-each-ref", "refs/mandible/"])).toBe("");
   });
 
-  it("preserves dirty protected-root state as a stash commit outside the shared stash", () => {
+  it("preserves dirty protected-root state as a stash commit outside the shared stash", async () => {
     fs.writeFileSync(path.join(tempDir, "tracked.txt"), "dirty\n", "utf8");
     fs.writeFileSync(path.join(tempDir, "staged.txt"), "staged\n", "utf8");
     git(["add", "staged.txt"]);
     fs.writeFileSync(path.join(tempDir, "untracked.txt"), "local\n", "utf8");
 
-    const result = run([
+    const result = await request([
       "auth",
       "request",
       "feature/demo",

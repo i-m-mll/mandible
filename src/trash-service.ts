@@ -7,12 +7,13 @@ import { execFile } from "node:child_process";
 import type { Db } from "./db.js";
 import { getDaemonLogger } from "./daemon-log.js";
 import { protectedBranchNames } from "./protected-branches.js";
-import { listProjects, resolveProjectRefAsync, type RegistryCheckout, type RegistryProject } from "./ledger/project-registry.js";
+import { listProjects, resolveProjectRef, resolveProjectRefAsync, type RegistryCheckout, type RegistryProject } from "./ledger/project-registry.js";
 import { withRepoMaintenancePaused } from "./repo-maintenance.js";
 import { sweepStaged, withStagedRemoval } from "./staged-deletion.js";
 import { isPreservedAppWorktreePath } from "./worktree-preservation.js";
 import { withPreviewLifecycle, previewWorktreeCustodyReason } from "../scripts/preview-custody.mjs";
 import { parseJsonObject } from "./row-coerce.js";
+import { mutateWorkUnit } from "./work-unit-history.js";
 import {
   classifyIgnored,
   ignoredStatusPaths,
@@ -137,7 +138,17 @@ export interface TrashCreateOutcome {
   worktree_path: string | null;
   merge_evidence: MergeEvidence | null;
   ignored: IgnoredCustody;
+  /** Units a superseded or abandoned trash abandoned; restore puts each back to `prior_state`. */
+  abandoned_units: AbandonedUnit[];
 }
+
+export interface AbandonedUnit {
+  id: string;
+  prior_state: "open" | "committed";
+}
+
+/** Trash reasons that close the branch's lane, so its unfinished work units end with it. */
+const LANE_CLOSING_REASONS: ReadonlySet<TrashReason> = new Set(["superseded", "abandoned"]);
 
 const IGNORED_PATH_REPORT_LIMIT = 50;
 const TRASH_IDENTITY = {
@@ -670,6 +681,46 @@ function linkedIssueRefs(db: Db, projectId: string, branch: string, explicit: st
 }
 
 
+/**
+ * Issue 75ae810 — a superseded or abandoned trash is the explicit proof the
+ * work-unit reconciler lacks while the trashing agent is the unit's live
+ * holder: abandon the project's open and committed units on the removed
+ * branch. Auth-bound units belong to the auth lifecycle and are left alone.
+ */
+function abandonBranchUnits(
+  db: Db,
+  projectId: string,
+  branch: string,
+  reason: TrashReason,
+  description: string,
+): AbandonedUnit[] {
+  if (!LANE_CLOSING_REASONS.has(reason)) return [];
+  const rows = db.prepare(
+    `SELECT id, state, repo_id FROM work_units
+      WHERE branch = ? AND state IN ('open', 'committed') AND auth_request_id IS NULL
+      ORDER BY id`,
+  ).all(branch) as Array<{ id: string; state: AbandonedUnit["prior_state"]; repo_id: string }>;
+  const abandon = db.prepare(
+    "UPDATE work_units SET state = 'abandoned' WHERE id = ? AND state = ? AND auth_request_id IS NULL",
+  );
+  const abandoned: AbandonedUnit[] = [];
+  for (const row of rows) {
+    const owner = resolveProjectRef(db, row.repo_id);
+    if (!owner.ok || owner.project.id !== projectId) continue;
+    const changed = mutateWorkUnit(db, row.id, () => abandon.run(row.id, row.state), null, { reason: description });
+    if (changed.changes > 0) abandoned.push({ id: row.id, prior_state: row.state });
+  }
+  return abandoned;
+}
+
+/** Put back each unit the entry's trash abandoned, if nothing has moved it since. */
+function reinstateAbandonedUnits(db: Db, entry: TrashEntry, actor: string): string[] {
+  const recorded = (entry.outcome.abandoned_units ?? []) as AbandonedUnit[];
+  const reinstate = db.prepare("UPDATE work_units SET state = ? WHERE id = ? AND state = 'abandoned'");
+  return recorded.filter((unit) => mutateWorkUnit(db, unit.id, () => reinstate.run(unit.prior_state, unit.id), null,
+    { reason: `restored from trash entry ${entry.id} by ${actor}` }).changes > 0).map((unit) => unit.id);
+}
+
 function mapRow(row: TrashRow): TrashEntry {
   const { issue_refs_json: issueRefsJson, outcome_json: outcomeJson, ...entry } = row;
   return {
@@ -933,7 +984,9 @@ async function trashInCheckout(
     worktree_path: worktree?.path ?? null,
     merge_evidence: evidence,
     ignored: ignoredPlan ? ignoredCustody(ignoredPlan, null, null) : NO_WORKTREE_IGNORED,
+    abandoned_units: [],
   };
+  const actor = input.actor?.trim() || "mandible";
 
   if (evidence && !captured?.dirty && (ignoredPlan?.kept.length ?? 0) === 0) {
     try {
@@ -945,6 +998,9 @@ async function trashInCheckout(
         outcome,
       });
     }
+    outcome.abandoned_units = db.transaction(() => abandonBranchUnits(
+      db, project.id, branch, input.reason, `trash ${input.reason} removal of ${branch} by ${actor}`,
+    ))();
     return { result: "removed", entry: null, outcome };
   }
 
@@ -973,7 +1029,6 @@ async function trashInCheckout(
       throw error;
     }
   }
-  const actor = input.actor?.trim() || "mandible";
   const issueRefs = linkedIssueRefs(db, project.id, branch, input.issue_refs ?? []);
   const expiresAt = now + retentionDays * 86_400_000;
   try {
@@ -1012,8 +1067,12 @@ async function trashInCheckout(
 
   try {
     await removeLocalBranch(checkout.root, worktree, branch, originalOid, outcome);
-    db.prepare("UPDATE trash_entries SET outcome_json = ? WHERE id = ?")
-      .run(JSON.stringify(outcome), id);
+    db.transaction(() => {
+      outcome.abandoned_units = abandonBranchUnits(
+        db, project.id, branch, input.reason, `trash entry ${id} (${input.reason}) by ${actor}`,
+      );
+      db.prepare("UPDATE trash_entries SET outcome_json = ? WHERE id = ?").run(JSON.stringify(outcome), id);
+    })();
   } catch (error) {
     if (error instanceof TrashServiceError && error.code === "removal_refused") {
       db.prepare("DELETE FROM trash_entries WHERE id = ?").run(id);
@@ -1055,6 +1114,28 @@ export async function restoreTrashEntry(
 ): Promise<TrashRestoreResult> {
   const entry = getEntry(db, id);
   return serializedInProject(entry.project_id, () => withRepoMaintenancePaused(entry.repo_root, () => restoreTrashEntryNow(db, id, input, now)));
+}
+
+/** Record the entry restored and reinstate the units its trash abandoned, in one transaction. */
+function markRestored(
+  db: Db,
+  entry: TrashEntry,
+  now: number,
+  actorInput: string | undefined,
+  outcome: Record<string, unknown>,
+): void {
+  const actor = actorInput?.trim() || "mandible";
+  db.transaction(() => {
+    const reinstated = reinstateAbandonedUnits(db, entry, actor);
+    db.prepare(
+      `UPDATE trash_entries
+          SET state = 'restored', restored_at = ?, last_error = NULL,
+              outcome_json = ?
+        WHERE id = ?`,
+    ).run(now, JSON.stringify({
+      restored_by: actor, ...outcome, abandoned_units: entry.outcome.abandoned_units ?? [], units_reinstated: reinstated,
+    }), entry.id);
+  })();
 }
 
 async function restoreTrashEntryNow(
@@ -1129,19 +1210,13 @@ async function restoreTrashEntryNow(
     const refilled = ignoredCustodyOf
       ? await materializeIgnored(entry.repo_root, ignoredCustodyOf, existingWorktree.path)
       : { restored: 0, present: 0 };
-    db.prepare(
-      `UPDATE trash_entries
-          SET state = 'restored', restored_at = ?, last_error = NULL,
-              outcome_json = ?
-        WHERE id = ?`,
-    ).run(now, JSON.stringify({
-      restored_by: input.actor?.trim() || "mandible",
+    markRestored(db, entry, now, input.actor, {
       worktree_path: existingWorktree.path,
       repaired_remove_failed: true,
       ignored: entry.outcome.ignored ?? null,
       ignored_restored: refilled.restored,
       ignored_present: refilled.present,
-    }), id);
+    });
     return { entry: getEntry(db, id), branch: entry.branch, worktree_path: existingWorktree.path };
   }
 
@@ -1180,19 +1255,13 @@ async function restoreTrashEntryNow(
         materialized = await materializeIgnored(entry.repo_root, ignoredCustodyOf, validatedRequestedPath);
       }
     }
-    db.prepare(
-      `UPDATE trash_entries
-          SET state = 'restored', restored_at = ?, last_error = NULL,
-              outcome_json = ?
-        WHERE id = ?`,
-    ).run(now, JSON.stringify({
-      restored_by: input.actor?.trim() || "mandible",
+    markRestored(db, entry, now, input.actor, {
       worktree_path: validatedRequestedPath,
       repaired_remove_failed: entry.state === "remove_failed",
       ignored: entry.outcome.ignored ?? null,
       ignored_restored: materialized.restored,
       ignored_present: materialized.present,
-    }), id);
+    });
   } catch (error) {
     if (validatedRequestedPath) {
       await git(entry.repo_root, ["worktree", "remove", "--force", validatedRequestedPath], {

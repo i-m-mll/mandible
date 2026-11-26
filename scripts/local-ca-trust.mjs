@@ -328,7 +328,7 @@ function nativeTrustHelper() {
   const helper = resources
     ? releaseFile(resources, readInstalledRelease(resources).native.trustHelper)
     : path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../src-tauri/resources/local-ca-trust-helper");
-  if (!existsEntry(helper)) throw new Error("Native macOS trust helper is missing; build it with scripts/build-native-helpers.sh.");
+  if (!existsEntry(helper)) throw new Error("Native macOS trust helper is missing; build it with `bun run build`.");
   const stat = fs.lstatSync(helper);
   if (!stat.isFile() || stat.isSymbolicLink() || !(stat.mode & 0o111)) throw new Error("Native macOS trust helper is not an executable regular file.");
   return helper;

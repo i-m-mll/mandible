@@ -11,6 +11,7 @@ import { resolveInstanceInfo } from "../../src/instance-policy.js";
 import { registerClientAuthRoutes } from "../../src/routes/client-auth.js";
 import { registerAuthRoutes } from "../../src/routes/auth.js";
 import { registerIssueRoutes } from "../../src/routes/issues.js";
+import { registerProjectRoutes } from "../../src/routes/projects.js";
 import { registerWorkUnitRoutes } from "../../src/routes/work-units.js";
 import { Router } from "../../src/server.js";
 import { SseManager, setSseManager } from "../../src/sse.js";
@@ -25,8 +26,8 @@ export interface CliRun {
 }
 
 /**
- * The approval rig served over HTTP by the real auth, issue and work-unit
- * routes and a real SSE manager, with the operator's CLI spawned against it.
+ * The approval rig served over HTTP by the real auth, issue, work-unit and
+ * project routes and a real SSE manager, with the operator's CLI spawned against it.
  */
 export interface OperatorCliRig {
   r: Rig;
@@ -58,6 +59,7 @@ export async function operatorCliRig({ browserPage }: { browserPage?: string } =
   registerAuthRoutes(router, r.queue, reader);
   registerIssueRoutes(router, { getRepos: () => [], getRepoById: () => undefined, getBranches: () => [] } as never, undefined, reader);
   registerWorkUnitRoutes(router, {} as never, undefined, { authQueue: r.queue });
+  registerProjectRoutes(router, null);
   const posts = new Map<string, number>();
   let gate: (() => Promise<unknown>) | null = null;
   const server = http.createServer(async (req, res) => {

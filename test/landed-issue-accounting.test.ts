@@ -117,6 +117,25 @@ describe("landed issue accounting", () => {
     });
   });
 
+  it("binds the delivery unit by a --keeps-open decision alone, leaving its issue open with the remainder (issue 68bd554)", async () => {
+    if (!getOperator(db)) setupOperator(db, { slug: "landed-operator" });
+    const operator = getOperator(db)!;
+    const partial = issue("Partly delivered", "blocked");
+    commitOnBranch(repo, "feature/kept", { "kept.txt": "kept\n" });
+    unit("wu-kept", partial, "feature/kept");
+    db.prepare("UPDATE work_units SET owner_user_id = ?, custody_generation = 1 WHERE id = 'wu-kept'").run(operator.id);
+
+    const request = await queue.submit({ ...AUTH_MERGE_REVIEW, type: "merge", title: "Merge feature/kept",
+      command: "mandible auth merge feature/kept --into main", repo: path.basename(repo), cwd: repo, target_repo_root: repo,
+      base_branch: "main", head_branch: "feature/kept", merge_head_sha: git(repo, ["rev-parse", "feature/kept"]), execution_mode: "daemon",
+      require_delivery_custody: true, actions: [keepOpen(partial, "Needs a production measurement")] }, operator.id);
+    expect(request.custody_work_unit_id).toBe("wu-kept");
+    expect(request.issue_accounting).toMatchObject({ closing: [], kept_open: [{ issue_id: partial.id }] });
+
+    await land(request.id);
+    expect(store.getIssue(partial.id)).toMatchObject({ status: "open", remainder: "Needs a production measurement" });
+  });
+
   describe("a held issue decided closed closes once the merge finds it released (issue 2927dd8)", () => {
     function twoRepositoryIssue() {
       const multi = issue("Two-repository issue", "done");

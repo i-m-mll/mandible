@@ -26,7 +26,7 @@ export async function sourceBuild(directory, mode = 'build', { timeout = 60_000 
   if (mode === 'build') commands.push({ name: 'ui-bundle', args: ['ui/esbuild.config.js'] });
   const stages = commands.map(({ name, args }) => ({ name, executable: process.execPath, args: ['--no-install', ...args] }));
   if (!checking && process.platform === 'darwin') {
-    stages.push({ name: 'project-folder-helper', executable: '/bin/sh', args: ['scripts/build-project-folder-helper.sh'] });
+    stages.push({ name: 'native-helpers', executable: '/bin/sh', args: ['scripts/build-native-helpers.sh'] });
   }
   const results = await Promise.all(stages.map(({ name, executable, args }) => new Promise(resolve => {
     const started = performance.now();

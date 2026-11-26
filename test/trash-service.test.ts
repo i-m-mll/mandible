@@ -19,7 +19,8 @@ import {
 } from "../src/trash-service.js";
 import { stagedDeletionsSettled } from "../src/staged-deletion.js";
 import { deriveReapingSafety, WorkScanner } from "../src/work-scanner.js";
-import { migratedMemoryDb } from "./helpers/ledger-fixtures.js";
+import { createLedgerIssue, migratedMemoryDb } from "./helpers/ledger-fixtures.js";
+import { currentHolds } from "../src/landed-issues.js";
 import { waitUntil } from "./helpers/wait-until.js";
 import { useCommandProbe } from "./helpers/event-loop-blocking.js";
 import { createOwnedRun, saveOwnedMetadata, finalizeOwnedRun } from "../scripts/owned-run.mjs";
@@ -148,6 +149,40 @@ describe.sequential("trash custody", () => {
     expect(restored.entry.state).toBe("restored");
     expect(fs.readFileSync(path.join(restoredPath, "tracked.txt"), "utf8")).toBe("dirty tracked\n");
     expect([...fs.readFileSync(path.join(restoredPath, "untracked.bin"))]).toEqual([0, 1, 2, 255]);
+  });
+
+  // Issue 75ae810 — a superseded trash closes the lane, so its committed unit
+  // stops holding the issue; restore reopens the lane; a merged trash does not.
+  it("abandons the branch's committed unit on a superseded trash and reinstates it on restore", async () => {
+    const issue = createLedgerIssue(db, { project_id: projectId, title: "Held issue" });
+    const unitState = (id: string) => (db.prepare("SELECT state FROM work_units WHERE id = ?").get(id) as { state: string }).state;
+    const insertUnit = (id: string, branch: string) => db.prepare(
+      `INSERT INTO work_units (id, issue_id, ledger_issue_id, repo_id, branch, kind, state, assigned_session_id, created_at)
+       VALUES (?, ?, ?, 'trash-test', ?, 'solo', 'committed', 'live-holder', 1)`,
+    ).run(id, issue.short_id, issue.id, branch);
+    insertUnit("unit-superseded", "feature/trash");
+    const held = {
+      issue_id: issue.id, short_id: issue.short_id, title: issue.title, open_children: [],
+      unmerged_units: [{ id: "unit-superseded", branch: "feature/trash" }],
+    } as unknown as Parameters<typeof currentHolds>[1];
+    expect(currentHolds(db, held)).toContain("unit-sup");
+
+    const created = await createTrashEntry(db, {
+      project: "trash-test", branch: "feature/trash", reason: "superseded", actor: "test-worker",
+    }, 1_000);
+    expect(created.outcome.abandoned_units).toEqual([{ id: "unit-superseded", prior_state: "committed" }]);
+    expect(created.entry.outcome.abandoned_units).toEqual([{ id: "unit-superseded", prior_state: "committed" }]);
+    expect(unitState("unit-superseded")).toBe("abandoned");
+    expect(currentHolds(db, held)).toBeNull();
+
+    await restoreTrashEntry(db, created.entry.id, { actor: "test-worker" }, 2_000);
+    expect(unitState("unit-superseded")).toBe("committed");
+
+    git(repoRoot, ["branch", "feature/merged"]);
+    insertUnit("unit-merged", "feature/merged");
+    const merged = await createTrashEntry(db, { project: "trash-test", branch: "feature/merged", reason: "merged" }, 3_000);
+    expect(merged.outcome.abandoned_units).toEqual([]);
+    expect(unitState("unit-merged")).toBe("committed");
   });
 
   it("keeps unique ignored files outside the branch and restores them as ignored files", async () => {

@@ -40,6 +40,7 @@ beforeEach(async () => {
   const elementRect = HTMLElement.prototype.getBoundingClientRect;
   restoreLayout = installReadingBrowserFixture();
   vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
+    if (this.classList.contains('detail-pane-shell__body')) return new DOMRect(0, 0, 1200, 4096);
     if (this.classList.contains('cm-content')) return new DOMRect(0, 0, 900, 4096);
     if (this.classList.contains('cm-line')) return new DOMRect(0, 0, 800, 16);
     return elementRect.call(this);

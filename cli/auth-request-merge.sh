@@ -206,11 +206,21 @@ safe_branch_component() {
   printf '%s' "$1" | tr '/: .' '____' | tr -cd 'A-Za-z0-9._-'
 }
 
-local_git_repo_name() {
-  local git_common repo_root
+# The root of the cwd's repository: the parent of its common Git dir, so a
+# linked worktree resolves to its main checkout.
+local_git_repo_root() {
+  local git_common
   git_common=$(git rev-parse --path-format=absolute --git-common-dir 2>/dev/null) || return 1
-  repo_root=$(dirname "$git_common")
-  basename "$repo_root"
+  dirname "$git_common"
+}
+
+# The registered project a ref (key, name, or absolute checkout path) resolves
+# to, as `<id>\t<key>`. The daemon's project registry is the only resolver;
+# an unknown or ambiguous ref fails after the API reports why.
+resolve_registered_project() {
+  local ref="$1" response
+  response=$(api_get "/api/projects/$(urlencode "$ref")") || return 1
+  printf '%s' "$response" | jq -er '.project | select(.id and .project_key) | "\(.id)\t\(.project_key)"'
 }
 
 git_status_for_json() {
@@ -425,19 +435,30 @@ fi
 
 # --- Validate local git context against requested repo ---
 
-local_repo=$(local_git_repo_name || true)
+# The cwd checkout and any --repo value must name one registered project, and
+# the request carries that project's key, never a directory name.
+local_repo_root=$(local_git_repo_root || true)
+if [[ -z "$local_repo_root" ]]; then
+  echo "Error: cannot resolve the cwd git repo${repo:+ while target repo '${repo}' was requested}." >&2
+  echo "Run mandible auth request from the target repo worktree, or submit through the daemon/API route when local git context is unavailable." >&2
+  exit 1
+fi
+if ! local_project=$(resolve_registered_project "$local_repo_root"); then
+  echo "Error: cannot resolve cwd git repo '${local_repo_root}' to a registered Mandible project." >&2
+  exit 1
+fi
 if [[ -n "$repo" ]]; then
-  if [[ -z "$local_repo" ]]; then
-    echo "Error: cannot resolve cwd git repo while target repo '${repo}' was requested." >&2
-    echo "Run mandible auth request from the target repo worktree, or submit through the daemon/API route when local git context is unavailable." >&2
+  if ! target_project=$(resolve_registered_project "$repo"); then
+    echo "Error: cannot resolve target repo '${repo}' to a registered Mandible project." >&2
     exit 1
   fi
-  if [[ "$local_repo" != "$repo" ]]; then
-    echo "Error: cwd git repo '${local_repo}' does not match target repo '${repo}'." >&2
+  if [[ "${target_project%%$'\t'*}" != "${local_project%%$'\t'*}" ]]; then
+    echo "Error: cwd git repo '${local_repo_root}' is project '${local_project#*$'\t'}', which does not match target repo '${repo}' (project '${target_project#*$'\t'}')." >&2
     echo "Run mandible auth request from the target repo worktree, or submit through the daemon/API route when local git context is unavailable." >&2
     exit 1
   fi
 fi
+repo="${local_project#*$'\t'}"
 
 # --- Auto-detect cwd (protected branch worktree) ---
 
@@ -475,14 +496,6 @@ if [[ "$force" != "true" ]]; then
     echo "Ensure you are submitting from the correct repository." >&2
     exit 1
   fi
-fi
-
-# --- Auto-detect repo name ---
-
-if [[ -z "$repo" ]]; then
-  # Bug: 72384c5 — use --git-common-dir instead of --show-toplevel so worktrees
-  # resolve to the real repo root, not the worktree directory.
-  repo="$local_repo"
 fi
 
 # --- Resolve protected-root dirty policy ---
@@ -554,12 +567,6 @@ printf -v command 'mandible auth merge %q --into %q' "$branch" "$base_branch"
 head_branch="$branch"
 execution_mode="daemon"
 
-target_repo_root=""
-if git_common=$(git rev-parse --path-format=absolute --git-common-dir 2>/dev/null); then
-  # --git-common-dir resolves to the main worktree's .git, so the repo root is
-  # its parent. This intentionally matches the same heuristic used to detect
-  # `repo` above (basename of that dirname), so the two values stay aligned.
-  target_repo_root=$(dirname "$git_common")
-fi
+target_repo_root="$local_repo_root"
 
 }
