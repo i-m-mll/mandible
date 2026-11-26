@@ -23,9 +23,9 @@ Native roles are `bun`, `sqlite`, `caddy`, `claude`, `trustHelper`, `approvalHel
 - `readInstalledRelease(root)`: validate the target, identity and declared files.
 - `releaseFile(root, relative)`: resolve a declared resource within native program roots; reject missing resources and links to another installation.
 - `verifyInstalledRelease(root)`: verify the complete shipped file inventory.
-- `installedRuntimeEnvironment(root, environment)`: produce the installed runtime/SQLite/Caddy/trust-helper/CLI environment and remove archive overrides.
+- `installedRuntimeEnvironment(root, environment, release)`: produce the installed runtime/SQLite/Caddy/trust-helper/CLI environment and remove archive overrides.
 - `leaveInstalledRuntime(environment)`: produce the environment for a process launched on someone's behalf (agent, terminal, `mandible wrap`, `mandible identity exec`), without the keys above or the native program directory on `PATH`. A source checkout reads these keys as selecting the installed release, and its dependency install then refuses its own SQLite library.
-- `installedResourceRoot()`: return explicit installed context or the installed module's own resource root; source modules return no installed context.
+- `installedRelease()`: return the explicit installed context or the installed module's own resource root, with its validated release; source modules return no installed context. `installedResourceRoot()` returns only the root.
 
 `MANDIBLE_RELEASE_ROOT` selects an installed release explicitly. The packaged module also has an installed build context, so removing its manifest fails instead of selecting the source runtime store. Native release builds require the manifest. Debug source development retains its explicit source paths.
 

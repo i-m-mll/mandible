@@ -73,20 +73,18 @@ export function assertInstalledApplicationVerification(resources, verification) 
 }
 
 /** Installed context is supplied by the native launcher or the installed module location. */
-export function installedResourceRoot() {
+export function installedRelease() {
   const explicit = process.env.MANDIBLE_RELEASE_ROOT;
   if (explicit) {
     if (!path.isAbsolute(explicit)) throw new Error('MANDIBLE_RELEASE_ROOT must be absolute.');
     const root = fs.realpathSync(explicit);
-    readInstalledRelease(root);
-    return root;
+    return { root, release: readInstalledRelease(root) };
   }
-  if (executionContext === 'installed') {
-    readInstalledRelease(moduleRoot);
-    return moduleRoot;
-  }
+  if (executionContext === 'installed') return { root: moduleRoot, release: readInstalledRelease(moduleRoot) };
   return null;
 }
+
+export function installedResourceRoot() { return installedRelease()?.root ?? null; }
 
 /** Layout adapters declare program roots; the resource root only locates the manifest. */
 export function installedProgramRoots(root, layout) {
@@ -165,9 +163,8 @@ export function verifyApplicationRelease(app) {
 
 const installedRuntimeKeys = ['MANDIBLE_RELEASE_ROOT', 'MANDIBLE_RUNTIME', 'MANDIBLE_SQLITE_LIBRARY', 'MANDIBLE_CADDY', 'MANDIBLE_CLI_DIR'];
 
-export function installedRuntimeEnvironment(root, environment = process.env) {
+export function installedRuntimeEnvironment(root, environment = process.env, release = readInstalledRelease(root)) {
   root = fs.realpathSync(root);
-  const release = readInstalledRelease(root);
   const native = Object.fromEntries(Object.entries(release.native).map(([key, relative]) => [key, releaseFile(root, relative, release.layout)]));
   const result = { ...environment, MANDIBLE_RELEASE_ROOT: root, MANDIBLE_RUNTIME: native.bun,
     MANDIBLE_SQLITE_LIBRARY: native.sqlite, MANDIBLE_CADDY: native.caddy,
