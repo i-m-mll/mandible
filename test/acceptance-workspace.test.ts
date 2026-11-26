@@ -2,14 +2,17 @@
 import fs from "node:fs";
 import path from "node:path";
 import { execFileSync } from "node:child_process";
-import { afterEach, expect, it } from "vitest";
+import { afterEach, expect, it, vi } from "vitest";
 import { testRuntimeRoot } from "./helpers/runtime-isolation.js";
 import { waitUntil } from "./helpers/wait-until.js";
 import { acceptanceCheckoutPath, runCandidateAcceptance } from "../src/candidate-acceptance.js";
+import { stagedDeletionsSettled } from "../src/staged-deletion.js";
 
 const roots: string[] = [];
 const previousHome = process.env.HOME;
-afterEach(() => {
+afterEach(async () => {
+  vi.restoreAllMocks();
+  await stagedDeletionsSettled();
   process.env.HOME = previousHome;
   for (const root of roots.splice(0)) fs.rmSync(root, { recursive: true, force: true });
 });
@@ -102,7 +105,8 @@ printf '{"status":"passed","candidate":"%s"}\\n' "$(git rev-parse HEAD)"
     cwd: checkout, encoding: "utf8", timeout: 10_000,
   }).trim().split("\n").sort();
   const retained = ["!! .cache/typescript/check", "!! node_modules/dependency", "!! src-tauri/service-helper/target/release/helper", "!! src-tauri/target/release/deps/compiled"].sort();
-  return { root, checkout, ready, stopped, scratch, checkpoint, git, run, add, remaining, retained };
+  const staged = () => fs.readdirSync(path.join(fs.realpathSync(repoRoot), ".git", "mandible-removing"));
+  return { root, checkout, staged, ready, stopped, scratch, checkpoint, git, run, add, remaining, retained };
 }
 
 it("recreates only the missing acceptance checkout and clears all package outputs on a pass", async () => {
@@ -117,6 +121,29 @@ it("recreates only the missing acceptance checkout and clears all package output
   expect(f.remaining()).toEqual(f.retained);
   expect(f.git("worktree", "list", "--porcelain")).toContain(`worktree ${unrelated}`);
   expect(f.git("worktree", "list", "--porcelain")).toContain(`worktree ${f.checkout}\nHEAD`);
+});
+
+it("passes while deleting the outputs stalls and then fails, and the next run deletes what was left", async () => {
+  const f = fixture();
+  await expect(f.run()).resolves.toMatchObject({ status: "passed" });
+  await stagedDeletionsSettled();
+  let release!: () => void;
+  const released = new Promise<void>(resolve => { release = resolve; });
+  const rm = vi.spyOn(fs.promises, "rm").mockImplementation(async () => {
+    await released;
+    throw Object.assign(new Error("EBUSY: resource busy"), { code: "EBUSY" });
+  });
+  await expect(f.run()).resolves.toMatchObject({ status: "passed" });
+  expect(f.remaining()).toEqual(f.retained);
+  expect(rm).toHaveBeenCalled();
+  release();
+  await stagedDeletionsSettled();
+  expect(f.staged()).not.toEqual([]);
+  rm.mockRestore();
+  await expect(f.run()).resolves.toMatchObject({ status: "passed" });
+  await stagedDeletionsSettled();
+  expect(f.staged()).toEqual([]);
+  expect(f.remaining()).toEqual(f.retained);
 });
 
 it("clears partial generated outputs when dependency preparation fails", async () => {

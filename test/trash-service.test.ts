@@ -12,12 +12,12 @@ import {
   gcTrashEntries,
   listTrashEntries,
   restoreTrashEntry,
-  stagedDeletionsSettled,
   startTrashGcScheduler,
   stopTrashGcScheduler,
   trashBranch,
   type TrashCreateInput,
 } from "../src/trash-service.js";
+import { stagedDeletionsSettled } from "../src/staged-deletion.js";
 import { deriveReapingSafety, WorkScanner } from "../src/work-scanner.js";
 import { migratedMemoryDb } from "./helpers/ledger-fixtures.js";
 import { waitUntil } from "./helpers/wait-until.js";

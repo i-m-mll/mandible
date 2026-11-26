@@ -24,6 +24,7 @@ import { acceptanceFailure, describeAcceptanceFailure, failureText, sentence, st
 import { runSupervisedCommand, type SupervisedCommandFailure } from "../scripts/process-group-supervisor.mjs";
 import { acceptanceBuildEnvironment, acceptanceBuildOutputs } from "../scripts/desktop-build-layout.mjs";
 import { withOwnedRunLock } from "../scripts/owned-run.mjs";
+import { removeInBackground, sweepStaged } from "./staged-deletion.js";
 import { reclaimAcceptanceScratch, requireIdleAcceptanceWorkspace } from "../scripts/acceptance-workspace.mjs";
 
 export const CANDIDATE_ACCEPTANCE_INTERRUPTED = failureText("environment", "Acceptance stopped because the Mandible daemon restarted while it was running");
@@ -366,7 +367,8 @@ function hasUnsettledGroup(error: unknown): boolean {
 }
 
 class AcceptanceWorkspace {
-  private identity: fs.Stats | null = null;
+  /** Set once the checkout is bound to its registration in this repository. */
+  private bound: { identity: fs.Stats; gitCommonDir: string } | null = null;
   private producersSettled = true;
 
   constructor(readonly checkout: string, private readonly input: CandidateAcceptanceInput) {}
@@ -397,11 +399,18 @@ class AcceptanceWorkspace {
         || fs.realpathSync(path.resolve(gitDirectory, fs.readFileSync(path.join(gitDirectory, "gitdir"), "utf8").trim())) !== path.join(this.checkout, ".git")) {
       throw acceptanceFailure("environment", `Git does not bind ${this.checkout} to the acceptance worktree registration in this repository`);
     }
-    this.identity = fs.lstatSync(this.checkout);
+    this.bound = { identity: fs.lstatSync(this.checkout), gitCommonDir: common };
+    sweepStaged(common);
     if (existing) {
+      this.removeBuildOutputs(common);
       await git(this.checkout, ["checkout", "--detach", "--force", pinSha], env, signal);
       await git(this.checkout, ["clean", "-ffd"], env, signal);
     }
+  }
+
+  /** Stage the build outputs out of the checkout; their deletion finishes in the background and decides nothing. */
+  private removeBuildOutputs(gitCommonDir: string): void {
+    removeInBackground(gitCommonDir, acceptanceBuildOutputs(this.checkout).map(relative => path.join(this.checkout, relative)));
   }
 
   observeFailure(error: unknown): void {
@@ -415,14 +424,14 @@ class AcceptanceWorkspace {
       const error = await reclaimAcceptanceScratch(path.dirname(this.checkout), recordId, this.input.env.MANDIBLE_HOME ?? getMandibleHome());
       if (error) return error;
     }
-    if (!this.identity) return null;
+    if (!this.bound) return null;
+    const { identity, gitCommonDir } = this.bound;
     try {
       const current = fs.lstatSync(this.checkout);
-      if (!current.isDirectory() || current.dev !== this.identity.dev || current.ino !== this.identity.ino) {
+      if (!current.isDirectory() || current.dev !== identity.dev || current.ino !== identity.ino) {
         throw new Error("The acceptance checkout changed during the run.");
       }
-      const paths = acceptanceBuildOutputs(this.checkout).map(relative => `:(literal)${relative}`);
-      await git(this.checkout, ["clean", "-ffdx", "--", ...paths], this.input.env, AbortSignal.timeout(ACCEPTANCE_CLEANUP_MS));
+      this.removeBuildOutputs(gitCommonDir);
       return null;
     } catch (error) {
       return `Could not remove the generated acceptance checkout outputs: ${error instanceof Error ? error.message : String(error)}`;

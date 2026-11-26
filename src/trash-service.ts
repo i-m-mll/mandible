@@ -9,6 +9,7 @@ import { getDaemonLogger } from "./daemon-log.js";
 import { protectedBranchNames } from "./protected-branches.js";
 import { listProjects, resolveProjectRefAsync, type RegistryCheckout, type RegistryProject } from "./ledger/project-registry.js";
 import { withRepoMaintenancePaused } from "./repo-maintenance.js";
+import { sweepStaged, withStagedRemoval } from "./staged-deletion.js";
 import { isPreservedAppWorktreePath } from "./worktree-preservation.js";
 import { withPreviewLifecycle, previewWorktreeCustodyReason } from "../scripts/preview-custody.mjs";
 import { parseJsonObject } from "./row-coerce.js";
@@ -769,14 +770,12 @@ export async function proveMergedInto(repoRoot: string, branch: string, branchTi
   );
 }
 
-const REMOVING_DIR = "mandible-removing";
-
 function errorText(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
 
-async function removingDir(repoRoot: string): Promise<string> {
-  return path.join(await git(repoRoot, ["rev-parse", "--path-format=absolute", "--git-common-dir"]), REMOVING_DIR);
+async function gitCommonDir(repoRoot: string): Promise<string> {
+  return git(repoRoot, ["rev-parse", "--path-format=absolute", "--git-common-dir"]);
 }
 
 function refused(worktreePath: string, cause: string, outcome: TrashCreateOutcome): TrashServiceError {
@@ -788,78 +787,9 @@ function refused(worktreePath: string, cause: string, outcome: TrashCreateOutcom
   );
 }
 
-/**
- * Staged paths whose removal has not committed yet. Deletion skips them, so a
- * refusal can still rename one back. The set is process-local: after a crash
- * nothing is uncommitted, and the next sweep deletes everything staged.
- */
-const uncommittedStaging = new Set<string>();
-
-interface DeletionJob { again: boolean; done: Promise<void> }
-
-/** One background deletion per staging directory, keyed by its path. */
-const deletionJobs = new Map<string, DeletionJob>();
-
-/**
- * Delete everything under the staging directory in the background, joining
- * the job already running there. Everything staged has left Git's custody, so
- * the rule needs no record, and a crash mid-delete leaves only more of the
- * same for the next sweep. A path whose delete fails, such as one a process
- * keeps writing into, is left for the next job.
- */
-function deleteStagedInBackground(dir: string): Promise<void> {
-  const running = deletionJobs.get(dir);
-  if (running) {
-    running.again = true;
-    return running.done;
-  }
-  const job: DeletionJob = { again: true, done: Promise.resolve() };
-  deletionJobs.set(dir, job);
-  job.done = (async () => {
-    const attempted = new Set<string>();
-    try {
-      while (job.again) {
-        job.again = false;
-        let names: string[];
-        try {
-          names = await fs.promises.readdir(dir);
-        } catch (error) {
-          const code = (error as NodeJS.ErrnoException).code;
-          if (code === "ENOENT" || code === "ENOTDIR") return;
-          throw error;
-        }
-        for (const name of names) {
-          const staged = path.join(dir, name);
-          if (attempted.has(staged) || uncommittedStaging.has(staged)) continue;
-          attempted.add(staged);
-          await deleteStaged(staged);
-        }
-      }
-    } catch (error) {
-      getDaemonLogger()("warn", "trash_staged_sweep_failed", { subsystem: "trash", path: dir, error: errorText(error) });
-    } finally {
-      deletionJobs.delete(dir);
-    }
-  })();
-  return job.done;
-}
-
 /** Start or join the background deletion of what earlier removals in this checkout staged. */
 async function sweepRemoving(repoRoot: string): Promise<void> {
-  void deleteStagedInBackground(await removingDir(repoRoot));
-}
-
-async function deleteStaged(staged: string): Promise<void> {
-  try {
-    await fs.promises.rm(staged, { recursive: true, force: true, maxRetries: 3, retryDelay: 100 });
-  } catch (error) {
-    getDaemonLogger()("warn", "trash_staged_delete_failed", { subsystem: "trash", path: staged, error: errorText(error) });
-  }
-}
-
-/** Resolves once every background deletion running now has finished. */
-export async function stagedDeletionsSettled(): Promise<void> {
-  await Promise.all([...deletionJobs.values()].map((job) => job.done));
+  sweepStaged(await gitCommonDir(repoRoot));
 }
 
 /**
@@ -881,12 +811,9 @@ async function removeLocalBranch(
     outcome.branch_removed = true;
     return;
   }
-  const dir = await removingDir(repoRoot);
-  const staged = path.join(dir, randomUUID());
-  uncommittedStaging.add(staged);
-  try {
+  await withStagedRemoval(await gitCommonDir(repoRoot), async (staged) => {
     try {
-      fs.mkdirSync(dir, { recursive: true });
+      fs.mkdirSync(path.dirname(staged), { recursive: true });
       fs.renameSync(worktree.path, staged);
     } catch (error) {
       throw refused(worktree.path, errorText(error), outcome);
@@ -904,10 +831,7 @@ async function removeLocalBranch(
     outcome.worktree_removed = true;
     await git(repoRoot, ["update-ref", "-d", `refs/heads/${branch}`, originalOid]);
     outcome.branch_removed = true;
-  } finally {
-    uncommittedStaging.delete(staged);
-  }
-  void deleteStagedInBackground(dir);
+  });
 }
 
 export function trashBranch(
