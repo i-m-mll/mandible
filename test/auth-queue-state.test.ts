@@ -202,7 +202,7 @@ describe("auth queue", () => {
       base_branch: "main",
       head_branch: "feature/foo",
       execution_mode: "remote",
-      issues: ["umbrella789"],
+      issue_closures: ["umbrella789"],
     }));
     (await seedHistoricalAuthCompletion(queue, request.id, "Not a git repository", 1, "cwd was wrong"));
 
@@ -215,7 +215,7 @@ describe("auth queue", () => {
       error: null,
       output: "",
       resolved_at: null,
-      issues: ["umbrella789"],
+      issue_closures: ["umbrella789"],
     });
     expect(events.some((event) => (
       event.event === "auth:new" && (event.data as { request: { id: string } }).request.id === updated.id

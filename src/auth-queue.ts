@@ -117,7 +117,7 @@ import {
   describeRecomputeRefusal,
   type RecomputeRefusal,
 } from "./auth-recompute-refusal.js";
-import { canonicalRepoKeyForPath, observeRepoIdentities, RepoIdentityReadSetChanged, requestRepoMatcher, type RepoIdentityObservation } from "./repo-identity.js";
+import { canonicalRepoKeyForPath, observeRepoIdentities, RepoIdentityReadSetChanged, requestRepoMatcher, type RepoIdentityObservation, type RequestRepoMatcher } from "./repo-identity.js";
 import { REMOVE_MERGED_BRANCHES_STEP } from "./notices/contract.js";
 import { checkoutTopLevel, isRetriedKeptBranch, listLandedBranches, removeLandedBranch, type BranchRemoval, type MergeLanding } from "./merged-branch-removal.js";
 import { branchHasOwnCommits } from "./trash-service.js";
@@ -140,13 +140,15 @@ import {
   applyAuthRequestLedgerClosure,
   applyWithheldAuthRequestClosures,
   recordAuthRequestMergeSucceededFact,
+  authRequestActionIssueCloseRefs,
   resolveOperationalIssueRef,
+  storedIssueClosures,
   syncAuthRequestLedgerLinks,
 } from "./ledger/operational-links.js";
 import { getLedgerIssueContentDigest } from "./ledger/issue-heads.js";
 import { resolveProjectRef } from "./ledger/project-registry.js";
 import {
-  SUBMISSION_DECISION_SYNTAX, accountLandedIssues, currentHolds, describeAccountingRefusals,
+  SUBMISSION_DECISION_SYNTAX, accountLandedIssues, branchTip, currentHolds, describeAccountingRefusals,
   type DecisionSyntax, type IssueAccounting, type IssueAccountingRefusal,
 } from "./landed-issues.js";
 import { LedgerStore } from "./ledger/store.js";
@@ -597,6 +599,16 @@ const MAX_BASE_TRANSITION_COMMITS = 32;
 type BaseTransitionResult =
   | { accounted: true }
   | { accounted: false; reason: string; detail: Record<string, unknown> };
+
+type ClosureWorkUnitCandidate = { id: string; repo_id: string; branch: string | null; auth_request_id: string | null };
+
+/**
+ * Whether a merge that closes a unit's issue landed that unit: the unit is in
+ * the merge's repo and no other request holds it (issue 618ae40).
+ */
+function workUnitLandedByClosure(row: ClosureWorkUnitCandidate, completed: AuthRequest, sameRepo: RequestRepoMatcher): boolean {
+  return (row.auth_request_id === null || row.auth_request_id === completed.id) && sameRepo.matches(row.repo_id);
+}
 
 /**
  * Issue 93d978e — batches merge-side work-unit ancestry checks.
@@ -2238,10 +2250,10 @@ export class AuthQueue {
         deletions: payload.deletions ?? 0,
         post_merge_handoff: payload.post_merge_handoff ?? null,
         issue_references: payload.issue_references ?? null,
-        issue_closures: accounted?.closures ?? payload.issue_closures ?? payload.issues ?? null,
+        issue_closures: accounted?.closures ?? payload.issue_closures ?? null,
         issue_accounting: accounted?.accounting ?? null,
         issue_ids: null,
-        issues: payload.issues ?? null,
+        issues: null,
         depends_on_ids: canonicalAuthDependencies(this.db, payload.depends_on_ids === undefined ? predecessor?.depends_on_ids ?? [] : payload.depends_on_ids, requestId),
         execution_mode: payload.execution_mode ?? "daemon",
         status: "pending",
@@ -2594,7 +2606,7 @@ export class AuthQueue {
     if (!headSha) throw new AuthQueueError("merge_check_failed", `Head branch ${payload.head_branch} does not resolve to a commit.`);
     const actions = normalizeAuthActionInputs(payload.actions);
     const closeRefs = new Set(actions.filter((action) => action.kind === "issue_close").map((action) => action.target_issue_ref));
-    const legacyCloses = (payload.issue_closures ?? payload.issues ?? []).filter((ref) => !closeRefs.has(ref))
+    const legacyCloses = (payload.issue_closures ?? []).filter((ref) => !closeRefs.has(ref))
       .map((ref): AuthRequestActionInput => ({ kind: "issue_close", target_issue_ref: ref, payload: {} }));
     const staged = await this.stageIssueDecisions({
       repo: payload.repo ?? null, cwd: payload.cwd, target_repo_root: payload.target_repo_root ?? null,
@@ -2732,7 +2744,7 @@ export class AuthQueue {
       throw new AuthQueueError("custody_required", "Merge project does not resolve uniquely in the project registry.");
     }
     const issueIds = new Set<string>();
-    for (const ref of [...(payload.issue_references ?? []), ...(payload.issue_closures ?? payload.issues ?? [])]) {
+    for (const ref of [...(payload.issue_references ?? []), ...(payload.issue_closures ?? [])]) {
       const resolved = resolveOperationalIssueRef(this.db, ref, payload.repo);
       if (resolved.ok) issueIds.add(resolved.issue_id);
     }
@@ -3707,7 +3719,7 @@ export class AuthQueue {
       }
       // Issue 9395f25 — the accounting decided every landed issue from these
       // fields; closures and the merge that lands follow only from it.
-      const accountedFields = ["issue_closures", "issues", "repo", "cwd", "base_branch", "head_branch", "merge_head_sha"];
+      const accountedFields = ["issue_closures", "repo", "cwd", "base_branch", "head_branch", "merge_head_sha"];
       if (request.issue_accounting && accountedFields.some((field) => field in fields)) {
         throw { status: 409, message: this.decisionEditMessage(request) };
       }
@@ -3837,13 +3849,6 @@ export class AuthQueue {
         const closures = payload.issue_closures as string[] | null | undefined;
         updates.push("issue_closures = ?");
         values.push(closures && Array.isArray(closures) ? JSON.stringify(closures) : null);
-      }
-
-      // Bug: 297677f — legacy issues is a close-on-merge JSON array.
-      if ("issues" in payload) {
-        const ci = payload.issues as string[] | null | undefined;
-        updates.push("issues = ?");
-        values.push(ci && Array.isArray(ci) ? JSON.stringify(ci) : null);
       }
 
       if (updates.length === 0) {
@@ -8585,7 +8590,7 @@ export class AuthQueue {
   }
 
   private legacyIssueCloseActions(request: AuthRequest): AuthRequestAction[] {
-    const refs = request.issue_closures ?? request.issues ?? [];
+    const refs = storedIssueClosures(request);
     return refs.map((ref, index) => ({
       id: `legacy:${request.id}:${index + 1}:${ref}`,
       auth_request_id: request.id,
@@ -8856,23 +8861,37 @@ export class AuthQueue {
    * that broadcast. Observe identity before the DB-only commit; no ancestry scan:
    * 1. Work units whose auth_request_id matches the completed request
    * 2. Work units whose branch matches the auth request's head_branch
-   * 4. Work units linked to explicit auth closure issue IDs
-   * 5. Work units linked by canonical ledger auth-issue links
+   * 4. Work units of the issues the request's applying closures name that it
+   *    landed (closureUnitsLanded, issue 618ae40)
    * The ancestry scan (original step 3) and retention sweep spawn git and move
    * to Stage 3 (resolveAncestryWorkUnitsOnMerge). Bug: 8a281b3.
    */
   private async resolveDirectWorkUnitsOnMerge(completed: AuthRequest): Promise<{ resolvedIds: string[]; observation: string }> {
     const observed = this.observationToken(completed.id, completed);
     const read = () => (completed.head_branch ? this.db.prepare("SELECT * FROM work_units WHERE branch = ? AND state IN ('open', 'committed', 'abandoned') ORDER BY id").all(completed.head_branch) as Record<string, unknown>[] : []).map(row => Object.fromEntries(["id", "repo_id", "branch", "state", "auth_request_id", "assigned_session_id", "owner_user_id", "responsibility_session_id", "custody_generation"].map(key => [key, row[key] ?? null]))) as Array<{ repo_id: string }>;
+    const readClosure = () => {
+      const candidates = this.closureWorkUnitCandidates(this.explicitClosureIssueRefs(completed));
+      const branches = [...new Set(candidates.flatMap(row => row.branch ? [row.branch] : []))];
+      const snapshots = branches.length === 0 ? [] : this.db.prepare(
+        `SELECT branch, repo_root, last_commit_hash FROM branches
+         WHERE last_commit_hash IS NOT NULL AND branch IN (SELECT value FROM json_each(?))
+         ORDER BY branch, repo_root`,
+      ).all(JSON.stringify(branches)) as Array<{ branch: string; repo_root: string; last_commit_hash: string }>;
+      return { candidates, snapshots };
+    };
     for (let attempt = 0; ; attempt++) {
       const rows = read();
-      const identity = await observeRepoIdentities(this.db, [completed.repo, ...rows.map(row => row.repo_id)], [completed.target_repo_root, completed.cwd, ...rows.map(row => row.repo_id)], this.phaseAbort.signal);
+      const closure = readClosure();
+      const readSet = JSON.stringify([rows, closure]);
+      const repoValues = [...rows.map(row => row.repo_id), ...closure.candidates.map(row => row.repo_id), ...closure.snapshots.map(row => row.repo_root)];
+      const identity = await observeRepoIdentities(this.db, [completed.repo, ...repoValues], [completed.target_repo_root, completed.cwd, ...repoValues], this.phaseAbort.signal);
+      const landedByClosure = await this.closureUnitsLanded(completed, closure, requestRepoMatcher(this.db, completed, identity));
       try {
         return this.db.transaction(() => {
           identity.assertCurrent();
           this.assertObservation(completed.id, observed);
-          if (JSON.stringify(read()) !== JSON.stringify(rows)) throw new RepoIdentityReadSetChanged("Work-unit authority changed during direct resolution");
-          const resolvedIds = this.resolveDirectWorkUnitsFromIdentities(completed, identity);
+          if (JSON.stringify([read(), readClosure()]) !== readSet) throw new RepoIdentityReadSetChanged("Work-unit authority changed during direct resolution");
+          const resolvedIds = this.resolveDirectWorkUnitsFromIdentities(completed, identity, landedByClosure);
           return { resolvedIds, observation: this.observationToken(completed.id) };
         })();
       } catch (error) {
@@ -8881,7 +8900,33 @@ export class AuthQueue {
     }
   }
 
-  private resolveDirectWorkUnitsFromIdentities(completed: AuthRequest, identity: RepoIdentityObservation): string[] {
+  /**
+   * The closure-matched units this merge landed, as submission accounting
+   * judges them: in the merge's repo, held by no other request, and either
+   * untraceable (no branch tip nor scanner snapshot) or with a tip the merge
+   * contains. A unit with a live tip outside the merge holds its issue open.
+   */
+  private async closureUnitsLanded(
+    completed: AuthRequest,
+    closure: { candidates: ClosureWorkUnitCandidate[]; snapshots: Array<{ branch: string; repo_root: string; last_commit_hash: string }> },
+    sameRepo: RequestRepoMatcher,
+  ): Promise<Set<string>> {
+    const landed = new Set<string>();
+    const mergeCommit = landedCommitOfMerge(completed.output);
+    const root = completed.cwd ?? completed.target_repo_root;
+    for (const row of closure.candidates) {
+      if (!workUnitLandedByClosure(row, completed, sameRepo)) continue;
+      const tip = row.branch
+        ? await branchTip(sameRepo.roots, row.branch)
+          ?? closure.snapshots.find(snapshot => snapshot.branch === row.branch && sameRepo.matches(snapshot.repo_root))?.last_commit_hash
+          ?? null
+        : null;
+      if (tip === null || (mergeCommit && root && await this.gitIsAncestor(root, tip, mergeCommit))) landed.add(row.id);
+    }
+    return landed;
+  }
+
+  private resolveDirectWorkUnitsFromIdentities(completed: AuthRequest, identity: RepoIdentityObservation, landedByClosure: ReadonlySet<string>): string[] {
     const now = this.now();
     const landed = landedCommitOfMerge(completed.output);
     const update = this.db.prepare(
@@ -8927,60 +8972,12 @@ export class AuthQueue {
       }
     }
 
-    // 4. Match by explicit close-on-merge issue IDs. Commit messages and
-    // issue_references are provenance links, not completion signals.
-    const allIssueIds = [...explicitClosureIssueRefs];
-
-    // Bug: f3dbb3e — bidirectional prefix match: the work unit may store a
-    // short prefix of the issue ID, or the auth request may have a short prefix.
-    // SQL LIKE only handles one direction, so we fetch all unresolved work units
-    // and filter in JS.
-    if (allIssueIds.length > 0) {
-      const allUnresolved = this.db.prepare(
-        "SELECT id, issue_id FROM work_units WHERE state IN ('open', 'committed')"
-      ).all() as Array<{ id: string; issue_id: string }>;
-
-      for (const issueId of allIssueIds) {
-        const matching = allUnresolved.filter(row =>
-          issueId.startsWith(row.issue_id) || row.issue_id.startsWith(issueId)
-        );
-        for (const row of matching) {
-          if (!resolvedIds.has(row.id)) {
-            mutateWorkUnit(this.db, row.id, () => resolveStmt.run(now, completed.id, row.id));
-            resolvedIds.add(row.id);
-          }
-        }
-      }
-    }
-
-    // 5. Match by canonical ledger links, covering auth requests linked by a
-    // ledger issue ID rather than by historical compatibility prefixes.
-    if (
-      this.tableExists("ledger_auth_issue_links") &&
-      this.tableExists("ledger_work_unit_issue_links")
-    ) {
-      const byLedgerIssue = this.db.prepare(
-        `SELECT DISTINCT wu.id
-         FROM ledger_auth_issue_links ail
-         JOIN work_units wu ON wu.ledger_issue_id = ail.issue_id
-         WHERE ail.auth_request_id = ?
-           AND ail.link_type IN ('resolves', 'fixed_by')
-           AND wu.state IN ('open', 'committed')
-         UNION
-         SELECT DISTINCT wu.id
-         FROM ledger_auth_issue_links ail
-         JOIN ledger_work_unit_issue_links wil ON wil.issue_id = ail.issue_id
-         JOIN work_units wu ON wu.id = wil.work_unit_id
-         WHERE ail.auth_request_id = ?
-           AND ail.link_type IN ('resolves', 'fixed_by')
-           AND wu.state IN ('open', 'committed')`
-      ).all(completed.id, completed.id) as Array<{ id: string }>;
-
-      for (const row of byLedgerIssue) {
-        if (!resolvedIds.has(row.id)) {
-          mutateWorkUnit(this.db, row.id, () => resolveStmt.run(now, completed.id, row.id));
-          resolvedIds.add(row.id);
-        }
+    // 4. Lane units of the issues this merge closes, whose branches
+    // integration cleanup may already have deleted.
+    for (const row of this.closureWorkUnitCandidates(explicitClosureIssueRefs)) {
+      if (!resolvedIds.has(row.id) && landedByClosure.has(row.id)) {
+        mutateWorkUnit(this.db, row.id, () => resolveStmt.run(now, completed.id, row.id));
+        resolvedIds.add(row.id);
       }
     }
 
@@ -8993,6 +8990,24 @@ export class AuthQueue {
       });
     }
     return [...resolvedIds];
+  }
+
+  /**
+   * Open or committed work units of the issues a merge closes, matched by their
+   * issue (bidirectional prefix, bug f3dbb3e), ledger issue, or ledger issue link.
+   */
+  private closureWorkUnitCandidates(closureIssueRefs: ReadonlySet<string>): ClosureWorkUnitCandidate[] {
+    if (closureIssueRefs.size === 0) return [];
+    const linked = new Set(this.tableExists("ledger_work_unit_issue_links")
+      ? (this.db.prepare("SELECT work_unit_id FROM ledger_work_unit_issue_links WHERE issue_id IN (SELECT value FROM json_each(?))")
+        .all(JSON.stringify([...closureIssueRefs])) as Array<{ work_unit_id: string }>).map(row => row.work_unit_id)
+      : []);
+    const refs = new Set(closureIssueRefs);
+    return (this.db.prepare(
+      "SELECT id, issue_id, ledger_issue_id, repo_id, branch, auth_request_id FROM work_units WHERE state IN ('open', 'committed') ORDER BY id"
+    ).all() as Array<ClosureWorkUnitCandidate & { issue_id: string | null; ledger_issue_id: string | null }>)
+      .filter(row => linked.has(row.id) || this.workUnitMatchesIssueRefs(row, refs))
+      .map(({ id, repo_id, branch, auth_request_id }) => ({ id, repo_id, branch, auth_request_id }));
   }
 
   /**
@@ -9236,9 +9251,16 @@ export class AuthQueue {
     } };
   }
 
+  /**
+   * The issues a merge closes, as submitted refs and the ledger ids they name:
+   * its `issue_close` actions that apply or will, so a conditional closure
+   * (issue 2927dd8) counts only once it applied. A row with no actions predates
+   * them and closes its stored refs.
+   */
   private explicitClosureIssueRefs(completed: AuthRequest): Set<string> {
     const refs = new Set<string>();
-    for (const value of completed.issue_closures ?? completed.issues ?? []) {
+    const persisted = this.tableExists("auth_request_actions") && listAuthRequestActions(this.db, completed.id).length > 0;
+    for (const value of persisted ? authRequestActionIssueCloseRefs(this.db, completed.id) : storedIssueClosures(completed)) {
       if (value) refs.add(value);
     }
     if (!this.tableExists("ledger_issues") || refs.size === 0) {

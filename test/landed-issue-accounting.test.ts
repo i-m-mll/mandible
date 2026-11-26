@@ -22,6 +22,7 @@ import {
 } from "./helpers/auth-queue-fixtures.js";
 import { fixtureOperatorSigning, operatorCaller } from "./helpers/operator-signing-fixtures.js";
 import { createLedgerIssue, SYSTEM_ACTOR } from "./helpers/ledger-fixtures.js";
+import { linkAuthRequestToLedgerIssue } from "../src/ledger/operational-links.js";
 
 let db: Db;
 let repo: string;
@@ -168,6 +169,64 @@ describe("landed issue accounting", () => {
       expect(store.getIssue(split.id).status).toBe("open");
       await land(requests[second]!.id);
       expect(store.getIssue(split.id).status).toBe("closed");
+    });
+
+    it("leaves the unit of another live lane of the issue committed when the first lane merges (issue 618ae40)", async () => {
+      const split = issue("Split over two branches", "done");
+      for (const name of ["one", "two"]) {
+        commitOnBranch(repo, `feature/${name}`, { [`${name}.txt`]: `${name}\n` });
+        unit(`wu-${name}`, split, `feature/${name}`);
+      }
+      const request = await submit("feature/one", { issue_closures: [split.short_id], actions: [{ kind: "issue_close", target_issue_ref: split.short_id, payload: {} }] });
+      // The CLI once also sent --closes-issue refs as legacy `issues`, which linked the request as resolving the issue.
+      linkAuthRequestToLedgerIssue(db, { auth_request_id: request.id, issue_ref: split.id, link_type: "resolves" });
+
+      await land(request.id);
+      expect(closures(request.id)).toEqual([[split.short_id, true, "skipped_held"]]);
+      expect(unitState("wu-two")).toEqual({ state: "committed", landed_commit: null });
+      expect(store.getIssue(split.id).status).toBe("open");
+    });
+
+    describe("an unconditional closure resolves only the units its merge landed (issue 618ae40)", () => {
+      async function closingFirstLane() {
+        const done = issue("Done when the first lane merges", "done");
+        commitOnBranch(repo, "feature/one", { "one.txt": "one\n" });
+        unit("wu-one", done, "feature/one");
+        const request = await submit("feature/one", { issue_closures: [done.short_id], actions: [{ kind: "issue_close", target_issue_ref: done.short_id, payload: {} }] });
+        expect(closures(request.id)).toEqual([[done.short_id, false, "staged"]]);
+        return { done, request };
+      }
+
+      it("leaves a unit another request holds in its custody", async () => {
+        const { done, request } = await closingFirstLane();
+        commitOnBranch(repo, "feature/two", { "two.txt": "two\n" });
+        unit("wu-two", done, "feature/two");
+        const holder = await submit("feature/two", { issue_closures: [done.short_id] });
+        db.prepare("UPDATE work_units SET auth_request_id = ? WHERE id = 'wu-two'").run(holder.id);
+        // With its branch gone only custody marks the unit as the holder's work.
+        git(repo, ["branch", "-D", "feature/two"]);
+
+        await land(request.id);
+        expect(db.prepare("SELECT state, landed_commit, auth_request_id FROM work_units WHERE id = 'wu-two'").get())
+          .toEqual({ state: "committed", landed_commit: null, auth_request_id: holder.id });
+      });
+
+      it("leaves a unit in another repository committed", async () => {
+        const { done, request } = await closingFirstLane();
+        unit("wu-there", done, "feature/one", "committed", "other-repository");
+
+        await land(request.id);
+        expect(unitState("wu-there")).toEqual({ state: "committed", landed_commit: null });
+      });
+
+      it("leaves an unheld lane whose live branch the merge does not contain committed", async () => {
+        const { done, request } = await closingFirstLane();
+        commitOnBranch(repo, "feature/two", { "two.txt": "two\n" });
+        unit("wu-two", done, "feature/two");
+
+        await land(request.id);
+        expect(unitState("wu-two")).toEqual({ state: "committed", landed_commit: null });
+      });
     });
 
     it("leaves a held issue with no decision open without asking, and --closes-issue makes its closure conditional", async () => {
@@ -353,7 +412,6 @@ describe("landed issue accounting", () => {
     expect(request.issue_accounting!.held).toEqual([expect.objectContaining({ issue_id: held.id })]);
 
     await expect(queue.update(request.id, { issue_closures: [held.short_id] })).rejects.toMatchObject({ status: 409 });
-    await expect(queue.update(request.id, { issues: [held.short_id] })).rejects.toMatchObject({ status: 409 });
     await land(request.id);
     expect(store.getIssue(held.id).status).toBe("open");
   });

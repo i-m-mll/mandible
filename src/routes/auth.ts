@@ -179,6 +179,7 @@ export function registerAuthRoutes(
       return;
     }
     if ("depends_on_id" in body) { res.status(400).json({ error: "'depends_on_id' is retired; use depends_on_ids as an array of request references." }); return; }
+    if ("issues" in body) { res.status(400).json({ error: ISSUES_REFUSAL }); return; }
     const payload = parseAuthRequestPayload(body);
     if (!payload) {
       res.status(400).json({ error: "Invalid auth request payload." });
@@ -1131,6 +1132,8 @@ function resolveAuthRequester(
 const CUSTODY_TRANSFER_SUBMISSION_REFUSAL =
   "Custody-transfer approvals are retired; explicitly assume responsibility instead.";
 
+const ISSUES_REFUSAL = "'issues' is retired; name close-on-merge issues in issue_closures.";
+
 const SPEC_CONTENT_REFUSAL =
   "'spec_content' is no longer accepted. Put intent in the change message (post-merge steps under Caveats) and link a substantial design to the issue as an artifact.";
 
@@ -1191,7 +1194,6 @@ function parseAuthRequestPayload(body: Record<string, unknown>): AuthRequestInpu
     post_merge_handoff: typeof body.post_merge_handoff === "string" ? body.post_merge_handoff : (body.post_merge_handoff === null ? null : undefined),
     issue_references: parseStringArray(body.issue_references),
     issue_closures: parseStringArray(body.issue_closures),
-    issues: parseStringArray(body.issues),
     depends_on_ids: body.depends_on_ids as string[] | undefined,
     execution_mode: executionMode,
     target_repo_root: typeof body.target_repo_root === "string" ? body.target_repo_root : null,
@@ -1512,14 +1514,7 @@ function parseAuthRequestUpdatePayload(
     payload.issue_closures = parsed;
   }
 
-  // Bug: 297677f — legacy issues: array of issue IDs to close on merge
-  if (hasKey("issues")) {
-    const parsed = parseStringArray(body.issues);
-    if (parsed === undefined) {
-      return { ok: false, error: "Invalid 'issues' — must be an array of strings or null" };
-    }
-    payload.issues = parsed;
-  }
+  if (hasKey("issues")) return { ok: false, error: ISSUES_REFUSAL };
 
   if (hasKey("depends_on_id")) return { ok: false, error: "'depends_on_id' is retired; use depends_on_ids as an array of request references." };
   if (hasKey("depends_on_ids")) {

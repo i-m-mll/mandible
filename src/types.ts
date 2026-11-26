@@ -406,8 +406,6 @@ export interface AuthRequestInput {
   post_merge_handoff?: string | null;
   issue_references?: string[] | null;
   issue_closures?: string[] | null;
-  /** @deprecated Legacy close-on-merge issue list. Use issue_closures. */
-  issues?: string[] | null;
   depends_on_ids?: string[];
   execution_mode?: AuthExecutionMode;
   target_repo_root?: string | null;

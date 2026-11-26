@@ -313,9 +313,7 @@ function* authRequestLedgerLinks(
   const refs = new Map<string, "references" | "resolves">();
   const actionIssueClosures = authRequestActionIssueCloseRefs(db, input.auth_request_id);
   for (const ref of input.issue_references ?? []) refs.set(ref, "references");
-  for (const ref of input.issue_closures ?? []) refs.set(ref, "resolves");
-  // Legacy issues were documented as close-on-merge; preserve that meaning.
-  for (const ref of input.issues ?? []) refs.set(ref, "resolves");
+  for (const ref of storedIssueClosures(input)) refs.set(ref, "resolves");
   for (const ref of actionIssueClosures) refs.set(ref, "resolves");
   for (const ref of extractMergeResultIssueRefs(input.merge_output)) refs.set(ref, "resolves");
 
@@ -968,10 +966,19 @@ function sourceFieldsForAuthRef(
 }
 
 /**
+ * The close-on-merge refs a stored request row carries. `issues` is the column
+ * of rows from before `issue_closures` existed; a row with `issue_closures`
+ * never reads it.
+ */
+export function storedIssueClosures(row: { issue_closures?: string[] | null; issues?: string[] | null }): string[] {
+  return row.issue_closures ?? row.issues ?? [];
+}
+
+/**
  * The issues a request's closures resolve. A conditional closure (issue
  * 2927dd8) resolves its issue only once it applies, which links it then.
  */
-function authRequestActionIssueCloseRefs(db: Db, authRequestId: string, issueRef?: string): string[] {
+export function authRequestActionIssueCloseRefs(db: Db, authRequestId: string, issueRef?: string): string[] {
   if (!tableExists(db, "auth_request_actions")) return [];
   const rows = db.prepare(
     `SELECT target_issue_ref
