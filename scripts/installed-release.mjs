@@ -173,7 +173,7 @@ export function installedRuntimeEnvironment(root, environment = process.env, rel
   root = fs.realpathSync(root);
   const native = new Set(Object.values(release.native));
   const variables = Object.fromEntries(Object.entries(installedRuntimePaths(release.native)).map(([key, relative]) =>
-    [key, native.has(relative) ? releaseFile(root, relative, release.layout) : path.resolve(root, relative)]));
+    [key, relative === undefined ? undefined : native.has(relative) ? releaseFile(root, relative, release.layout) : path.resolve(root, relative)]));
   const result = { ...environment, ...variables, MANDIBLE_INSTALLED_KEYS: installedRuntimeKeys.join(' '),
     PATH: [...new Set([path.dirname(variables.MANDIBLE_RUNTIME), path.join(root, 'bin'), ...(environment.PATH ?? '').split(path.delimiter)])].join(path.delimiter),
   };
