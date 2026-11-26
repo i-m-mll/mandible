@@ -1,4 +1,4 @@
-import { execFile, spawn, type ChildProcess } from "node:child_process";
+import { execFile, spawn } from "node:child_process";
 import { createHash } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
@@ -14,29 +14,27 @@ import { canonicalRepoKeyForPath } from "./repo-identity.js";
  * commit-graph and loose objects go stale. None of these tasks deletes an
  * unreachable object, so trash snapshots and other `refs/mandible/*` custody
  * stay intact; `gc` and `prune` are deliberately absent.
+ *
+ * A running pass is never stopped: a SIGTERM during `pack-objects` leaves a
+ * `tmp_pack_*` that only gc or prune deletes, and the next pass starts over.
+ * These tasks share no lock with merge, worktree or ref operations, so a pass
+ * may overlap them; holding a repository only keeps a new pass from starting.
  */
 export const MAINTENANCE_TASKS = ["commit-graph", "loose-objects", "incremental-repack"] as const;
 export const MAINTENANCE_INTERVAL_MS = 60 * 60 * 1000;
-const RUN_TIMEOUT_MS = 30 * 60 * 1000;
-
-type RunEnd = "completed" | "failed" | "preempted";
-
-interface Run {
-  child: ChildProcess;
-  preempted: boolean;
-  ended: Promise<void>;
-}
+const STALE_LOCK_MS = 24 * 60 * 60 * 1000;
 
 /** Per repository, keyed by the realpath of its Git common dir. */
 interface RepoState {
   holds: number;
-  run: Run | null;
+  run: Promise<void> | null;
   checkedAt: number;
   maintainedRefs: string | null;
 }
 
 const repos = new Map<string, RepoState>();
 let scanning = false;
+let stopped = false;
 
 function stateFor(key: string): RepoState {
   let state = repos.get(key);
@@ -52,23 +50,7 @@ function anyRunning(): boolean {
   return false;
 }
 
-async function stopRun(state: RepoState): Promise<void> {
-  const run = state.run;
-  if (!run) return;
-  run.preempted = true;
-  try {
-    process.kill(-run.child.pid!, "SIGTERM");
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code !== "ESRCH") throw error;
-  }
-  await run.ended;
-}
-
-/**
- * Run `operation` with no maintenance in the repository at `repoPath`: a
- * running pass is stopped first, and none starts until the operation ends.
- * A stopped pass is safe to interrupt and runs again on a later idle tick.
- */
+/** Run `operation` while no new maintenance pass starts in the repository at `repoPath`. */
 export async function withRepoMaintenancePaused<T>(repoPath: string, operation: () => Promise<T>): Promise<T> {
   const key = await canonicalRepoKeyForPath(repoPath);
   return key ? withRepoKeyMaintenancePaused(key, operation) : operation();
@@ -79,7 +61,6 @@ export async function withRepoKeyMaintenancePaused<T>(key: string, operation: ()
   const state = stateFor(key);
   state.holds++;
   try {
-    await stopRun(state);
     return await operation();
   } finally {
     state.holds--;
@@ -97,12 +78,12 @@ function refsFingerprint(root: string): Promise<string | null> {
 }
 
 /**
- * Clear a maintenance lock no live pass can hold. Git skips maintenance
- * silently, with exit 0, while `objects/maintenance.lock` exists, and a pass
- * killed with SIGKILL leaves it behind; issue e9ffa09 found a repository
- * whose months-old lock had kept it unmaintained. Mandible bounds its own passes by
- * RUN_TIMEOUT_MS, so a lock older than twice that is stale. Returns whether
- * the repository is free to maintain.
+ * Clear a maintenance lock no live pass plausibly holds. Git skips
+ * maintenance silently, with exit 0, while `objects/maintenance.lock` exists,
+ * and a pass killed with SIGKILL leaves it behind; issue e9ffa09 found a
+ * repository whose months-old lock had kept it unmaintained. The lock's mtime
+ * is its creation time, so the threshold must exceed any real pass, including
+ * one the user started. Returns whether the repository is free to maintain.
  */
 function clearStaleLock(key: string, now: number): boolean {
   const lock = path.join(key, "objects", "maintenance.lock");
@@ -113,7 +94,7 @@ function clearStaleLock(key: string, now: number): boolean {
     if ((error as NodeJS.ErrnoException).code === "ENOENT") return true;
     throw error;
   }
-  if (now - mtimeMs < 2 * RUN_TIMEOUT_MS) return false;
+  if (now - mtimeMs < STALE_LOCK_MS) return false;
   fs.rmSync(lock, { force: true });
   getDaemonLogger()("warn", "repo_maintenance_stale_lock_removed", {
     subsystem: "repo-maintenance", repo: key, lock_age_ms: now - mtimeMs,
@@ -126,23 +107,18 @@ function start(state: RepoState, key: string, root: string, refs: string): void 
   const child = spawn("nice", ["-n", "10", "git", "maintenance", "run", "--quiet", ...MAINTENANCE_TASKS.map((task) => `--task=${task}`)], {
     cwd: root, detached: true, stdio: ["ignore", "ignore", "pipe"],
   });
+  child.unref();
   let stderr = "";
   child.stderr!.on("data", (chunk: Buffer) => { stderr = (stderr + chunk.toString("utf8")).slice(-4096); });
-  const timeout = setTimeout(() => {
-    try { process.kill(-child.pid!, "SIGTERM"); } catch { /* already gone */ }
-  }, RUN_TIMEOUT_MS);
-  timeout.unref();
-  const run: Run = { child, preempted: false, ended: Promise.resolve() };
-  run.ended = new Promise<void>((resolve) => {
+  const run: Promise<void> = new Promise<void>((resolve) => {
     const finish = (code: number | null, signal: NodeJS.Signals | null, spawnError?: Error) => {
-      clearTimeout(timeout);
+      if (state.run !== run) return;
       state.run = null;
-      const end: RunEnd = run.preempted ? "preempted" : code === 0 ? "completed" : "failed";
-      if (end === "completed") state.maintainedRefs = refs;
-      if (end === "preempted") state.checkedAt = Number.NEGATIVE_INFINITY;
-      getDaemonLogger()(end === "failed" ? "warn" : "info", `repo_maintenance_${end}`, {
+      const completed = code === 0;
+      if (completed) state.maintainedRefs = refs;
+      getDaemonLogger()(completed ? "info" : "warn", completed ? "repo_maintenance_completed" : "repo_maintenance_failed", {
         subsystem: "repo-maintenance", repo: key, duration_ms: Date.now() - startedAt,
-        ...(end === "failed" ? { code, signal, error: spawnError?.message ?? stderr.trim() } : {}),
+        ...(completed ? {} : { code, signal, error: spawnError?.message ?? stderr.trim() }),
       });
       resolve();
     };
@@ -159,7 +135,7 @@ function start(state: RepoState, key: string, root: string, refs: string): void 
  * at a time across all repositories, as a detached child process.
  */
 export async function startDueRepoMaintenance(db: Db, now = Date.now()): Promise<void> {
-  if (scanning || anyRunning()) return;
+  if (stopped || scanning || anyRunning()) return;
   scanning = true;
   try {
     for (const project of listProjects(db)) {
@@ -171,6 +147,7 @@ export async function startDueRepoMaintenance(db: Db, now = Date.now()): Promise
         if (state.holds > 0 || now - state.checkedAt < MAINTENANCE_INTERVAL_MS) continue;
         state.checkedAt = now;
         const refs = await refsFingerprint(checkout.root);
+        if (stopped) return;
         if (!refs || refs === state.maintainedRefs) continue;
         if (state.holds > 0) {
           state.checkedAt = Number.NEGATIVE_INFINITY;
@@ -190,17 +167,19 @@ export async function startDueRepoMaintenance(db: Db, now = Date.now()): Promise
   }
 }
 
-/** Stop every running pass; used at daemon shutdown and in tests. */
-export async function stopRepoMaintenance(): Promise<void> {
-  await Promise.all([...repos.values()].map(stopRun));
+/** Start no further passes; one already running finishes on its own. Used at daemon shutdown. */
+export function stopRepoMaintenance(): void {
+  stopped = true;
 }
 
 /** Test hook: the pass running in the repository with this key, if any. */
 export function runningRepoMaintenance(key: string): Promise<void> | null {
-  return repos.get(key)?.run?.ended ?? null;
+  return repos.get(key)?.run ?? null;
 }
 
-/** Test hook: forget every repository's schedule. */
-export function resetRepoMaintenance(): void {
+/** Test hook: wait for every running pass, then forget every repository's schedule and start again. */
+export async function resetRepoMaintenance(): Promise<void> {
+  await Promise.all([...repos.values()].map((state) => state.run));
   repos.clear();
+  stopped = false;
 }

@@ -735,7 +735,7 @@ export async function startDaemon(options: StartOptions = {}): Promise<DaemonHan
     sse.closeAll();
     await stopIngestionGracefully();
     stopTrashGcScheduler();
-    await stopRepoMaintenance();
+    stopRepoMaintenance();
     stopManagedReminderScheduler();
     await daemonLogRetention.stop();
     await workUnitReconciler.stop();

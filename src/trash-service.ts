@@ -902,11 +902,7 @@ async function removeLocalBranch(
       throw refused(worktree.path, cause, outcome);
     }
     outcome.worktree_removed = true;
-    try {
-      await git(repoRoot, ["update-ref", "-d", `refs/heads/${branch}`, originalOid]);
-    } catch (error) {
-      throw new Error(`${errorText(error)}; the worktree's files are staged at ${staged}`);
-    }
+    await git(repoRoot, ["update-ref", "-d", `refs/heads/${branch}`, originalOid]);
     outcome.branch_removed = true;
   } finally {
     uncommittedStaging.delete(staged);
