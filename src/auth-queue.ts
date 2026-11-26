@@ -8473,6 +8473,10 @@ export class AuthQueue {
       if (action.state !== "staged") {
         return;
       }
+      if (withholdClosures && WITHHOLD_UNTIL_CONVERGED[action.kind]) {
+        withheld.push(action.target_issue_ref);
+        return;
+      }
       if (action.kind === "issue_close" && action.payload.when_released === true) {
         let holds: string | null;
         try {
@@ -8486,10 +8490,6 @@ export class AuthQueue {
           this.recordActionOutcome(action.id, "skipped_held", `Still held by ${holds}.`, null);
           return;
         }
-      }
-      if (withholdClosures && WITHHOLD_UNTIL_CONVERGED[action.kind]) {
-        withheld.push(action.target_issue_ref);
-        return;
       }
       if (action.kind === "preview_teardown") {
         teardownsDue = true;
