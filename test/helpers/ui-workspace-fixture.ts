@@ -1,6 +1,6 @@
 import { registerArtifactFixtureHistory } from './artifact-resolution-fixtures';
 
-import { render as testingRender, screen, fireEvent, waitFor, cleanup, act } from '@testing-library/preact';
+import { render as testingRender, screen, fireEvent, waitFor, cleanup, act, within } from '@testing-library/preact';
 import { afterEach, beforeEach, expect, vi } from 'vitest';
 import { h } from 'preact';
 import { fixtureView, finishUiFixtures, jsonFixture, StrictUiFixture, type FixtureHandler } from './strict-ui-fixture';
@@ -204,6 +204,31 @@ function changeSelect(select: HTMLElement, value: string): void {
     select.dispatchEvent(new Event('input', { bubbles: true }));
     select.dispatchEvent(new Event('change', { bubbles: true }));
   });
+}
+
+type RoleQueries = Pick<typeof screen, 'getByRole'>;
+
+/** The choice a closed `ChoiceDropdown` shows on its trigger. */
+function shownChoice(scope: RoleQueries, label: string): string {
+  return scope.getByRole('button', { name: label }).textContent ?? '';
+}
+
+/**
+ * Opens a `ChoiceDropdown` and awaits the labels it offers, then closes it.
+ * The check must not toggle the menu inside `waitFor`, whose DOM observer
+ * would rerun it on its own mutations without end.
+ */
+async function awaitOfferedChoices(scope: RoleQueries, label: string, expected: string[]): Promise<void> {
+  const trigger = await waitFor(() => scope.getByRole('button', { name: label }));
+  fireEvent.click(trigger);
+  await waitFor(() => expect(within(scope.getByRole('listbox', { name: label })).getAllByRole('option')
+    .map(option => option.textContent)).toEqual(expected));
+  fireEvent.click(trigger);
+}
+
+function chooseChoice(scope: RoleQueries, label: string, choice: string | RegExp): void {
+  fireEvent.click(scope.getByRole('button', { name: label }));
+  fireEvent.click(within(scope.getByRole('listbox', { name: label })).getByRole('option', { name: choice }));
 }
 
 function setViewportWidth(width: number): void {
@@ -674,4 +699,4 @@ function jsonResponse(body: unknown): Promise<Response> {
 }
 
 
-export { railReorderReady, ruleBody, changeSelect, setViewportWidth, readSharedSidebarWidth, mockLeftChromeRects, installMemoryLocalStorage, stubEventSource, stubRailSettingsFetch, railGroupLinks, mockRailRects, fireRailPointer, installPointerEventForTest, issueDetailProjection, makeArtifactVersion, makeArtifactFixture, makeArtifactSeries, jsonResponse, render, reactFlowMockState, previewInstance, mainInstance, writablePreviewInstance, preferenceWritablePreviewInstance };
+export { railReorderReady, ruleBody, changeSelect, shownChoice, awaitOfferedChoices, chooseChoice, setViewportWidth, readSharedSidebarWidth, mockLeftChromeRects, installMemoryLocalStorage, stubEventSource, stubRailSettingsFetch, railGroupLinks, mockRailRects, fireRailPointer, installPointerEventForTest, issueDetailProjection, makeArtifactVersion, makeArtifactFixture, makeArtifactSeries, jsonResponse, render, reactFlowMockState, previewInstance, mainInstance, writablePreviewInstance, preferenceWritablePreviewInstance };
