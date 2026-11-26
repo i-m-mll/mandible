@@ -2,14 +2,17 @@
 import fs from "node:fs";
 import path from "node:path";
 import { execFileSync } from "node:child_process";
-import { afterEach, expect, it } from "vitest";
+import { afterEach, expect, it, vi } from "vitest";
 import { testRuntimeRoot } from "./helpers/runtime-isolation.js";
 import { waitUntil } from "./helpers/wait-until.js";
 import { acceptanceCheckoutPath, runCandidateAcceptance } from "../src/candidate-acceptance.js";
+import { stagedDeletionsSettled } from "../src/staged-deletion.js";
 
 const roots: string[] = [];
 const previousHome = process.env.HOME;
-afterEach(() => {
+afterEach(async () => {
+  vi.restoreAllMocks();
+  await stagedDeletionsSettled();
   process.env.HOME = previousHome;
   for (const root of roots.splice(0)) fs.rmSync(root, { recursive: true, force: true });
 });
@@ -76,6 +79,7 @@ esac
 `);
   write(path.join(scripts, "candidate-acceptance.mjs"), `#!/bin/sh
 set -eu
+if [ -e dist/stale ]; then printf '{"status":"failed","error":"stale build output"}\\n'; exit 1; fi
 mkdir -p dist ui/dist src-tauri/dist src-tauri/gen src-tauri/resources/app-payload/Contents src-tauri/resources/bun-runtime src-tauri/binaries \\
   src-tauri/target/release/bundle/macos src-tauri/target/aarch64-apple-darwin/debug/bundle/dmg
 touch dist/daemon ui/dist/assets src-tauri/dist/bootstrap src-tauri/gen/schema src-tauri/resources/app-payload/Contents/staged \\
@@ -102,7 +106,9 @@ printf '{"status":"passed","candidate":"%s"}\\n' "$(git rev-parse HEAD)"
     cwd: checkout, encoding: "utf8", timeout: 10_000,
   }).trim().split("\n").sort();
   const retained = ["!! .cache/typescript/check", "!! node_modules/dependency", "!! src-tauri/service-helper/target/release/helper", "!! src-tauri/target/release/deps/compiled"].sort();
-  return { root, checkout, ready, stopped, scratch, checkpoint, git, run, add, remaining, retained };
+  const staged = () => fs.readdirSync(path.join(fs.realpathSync(repoRoot), ".git", "mandible-removing"));
+  const gitCommonDir = fs.realpathSync(path.join(repoRoot, ".git"));
+  return { root, checkout, staged, gitCommonDir, ready, stopped, scratch, checkpoint, git, run, add, remaining, retained };
 }
 
 it("recreates only the missing acceptance checkout and clears all package outputs on a pass", async () => {
@@ -117,6 +123,51 @@ it("recreates only the missing acceptance checkout and clears all package output
   expect(f.remaining()).toEqual(f.retained);
   expect(f.git("worktree", "list", "--porcelain")).toContain(`worktree ${unrelated}`);
   expect(f.git("worktree", "list", "--porcelain")).toContain(`worktree ${f.checkout}\nHEAD`);
+});
+
+it("passes while deleting the outputs stalls and then fails, and the next run deletes what was left", async () => {
+  const f = fixture();
+  await expect(f.run()).resolves.toMatchObject({ status: "passed" });
+  await stagedDeletionsSettled();
+  let release!: () => void;
+  const released = new Promise<void>(resolve => { release = resolve; });
+  const rm = vi.spyOn(fs.promises, "rm").mockImplementation(async () => {
+    await released;
+    throw Object.assign(new Error("EBUSY: resource busy"), { code: "EBUSY" });
+  });
+  await expect(f.run()).resolves.toMatchObject({ status: "passed" });
+  expect(f.remaining()).toEqual(f.retained);
+  expect(rm).toHaveBeenCalled();
+  release();
+  await stagedDeletionsSettled();
+  expect(f.staged()).not.toEqual([]);
+  rm.mockRestore();
+  await expect(f.run()).resolves.toMatchObject({ status: "passed" });
+  await stagedDeletionsSettled();
+  expect(f.staged()).toEqual([]);
+  expect(f.remaining()).toEqual(f.retained);
+});
+
+it("starts each run without the build outputs an earlier run left in the checkout", async () => {
+  const f = fixture();
+  await expect(f.run()).resolves.toMatchObject({ status: "passed" });
+  fs.mkdirSync(path.join(f.checkout, "dist"));
+  fs.writeFileSync(path.join(f.checkout, "dist", "stale"), "");
+  await expect(f.run()).resolves.toMatchObject({ status: "passed" });
+});
+
+it("fails as an environment fault, naming both paths, when the checkout and the Git directory are on different volumes", async () => {
+  const f = fixture();
+  const statSync = fs.statSync.bind(fs);
+  vi.spyOn(fs, "statSync").mockImplementation(((target: fs.PathLike, options?: fs.StatSyncOptions) => {
+    const stats = statSync(target, options) as fs.Stats;
+    return target === f.gitCommonDir ? Object.assign(Object.create(Object.getPrototypeOf(stats)), stats, { dev: stats.dev + 1 }) : stats;
+  }) as typeof fs.statSync);
+  const outcome = await f.run();
+  expect(outcome).toMatchObject({ status: "failed", result: { phases: { checkout: { status: "failed" } } } });
+  expect(outcome.error).toContain(f.checkout);
+  expect(outcome.error).toContain(f.gitCommonDir);
+  expect(outcome.error).toMatch(/environment/i);
 });
 
 it("clears partial generated outputs when dependency preparation fails", async () => {
