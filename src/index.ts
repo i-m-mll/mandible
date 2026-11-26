@@ -103,6 +103,7 @@ import {
 import { registerDesktopHandoffRoute } from "./routes/desktop-handoff.js";
 import { registerTrashRoutes } from "./routes/trash.js";
 import { startTrashGcScheduler, stopTrashGcScheduler } from "./trash-service.js";
+import { stopRepoMaintenance } from "./repo-maintenance.js";
 import { registerWorkflowRoutes } from "./routes/workflows.js";
 import { registerDashboardRoutes } from "./routes/dashboard.js";
 import { attachDashboardBadgePublisher, readDashboardBadgeCounts } from "./dashboard-badges.js";
@@ -734,6 +735,7 @@ export async function startDaemon(options: StartOptions = {}): Promise<DaemonHan
     sse.closeAll();
     await stopIngestionGracefully();
     stopTrashGcScheduler();
+    stopRepoMaintenance();
     stopManagedReminderScheduler();
     await daemonLogRetention.stop();
     await workUnitReconciler.stop();
