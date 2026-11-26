@@ -90,7 +90,6 @@ read-only.
 
 - `issue_references` — Issue IDs attached for review context/provenance; these do not close on merge.
 - `issue_closures` — Issue IDs to close on successful merge.
-- `issues` — Legacy close-on-merge issue list; prefer `issue_closures`.
 - `depends_on_ids` — The set of direct prerequisite requests that must succeed before approval.
 - `execution_mode` — `"daemon"` (default, Mandible executes locally) or `"remote"` (an external process manages execution).
 - `supersedes_request_id` — Exact pending predecessor replaced in the same transaction. The delivery work unit, canonical project, and protected target must match.

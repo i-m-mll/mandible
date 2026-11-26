@@ -22,6 +22,7 @@ import {
 } from "./helpers/auth-queue-fixtures.js";
 import { fixtureOperatorSigning, operatorCaller } from "./helpers/operator-signing-fixtures.js";
 import { createLedgerIssue, SYSTEM_ACTOR } from "./helpers/ledger-fixtures.js";
+import { linkAuthRequestToLedgerIssue } from "../src/ledger/operational-links.js";
 
 let db: Db;
 let repo: string;
@@ -168,6 +169,22 @@ describe("landed issue accounting", () => {
       expect(store.getIssue(split.id).status).toBe("open");
       await land(requests[second]!.id);
       expect(store.getIssue(split.id).status).toBe("closed");
+    });
+
+    it("leaves the unit of another live lane of the issue committed when the first lane merges (issue 618ae40)", async () => {
+      const split = issue("Split over two branches", "done");
+      for (const name of ["one", "two"]) {
+        commitOnBranch(repo, `feature/${name}`, { [`${name}.txt`]: `${name}\n` });
+        unit(`wu-${name}`, split, `feature/${name}`);
+      }
+      const request = await submit("feature/one", { issue_closures: [split.short_id], actions: [{ kind: "issue_close", target_issue_ref: split.short_id, payload: {} }] });
+      // The CLI once also sent --closes-issue refs as legacy `issues`, which linked the request as resolving the issue.
+      linkAuthRequestToLedgerIssue(db, { auth_request_id: request.id, issue_ref: split.id, link_type: "resolves" });
+
+      await land(request.id);
+      expect(closures(request.id)).toEqual([[split.short_id, true, "skipped_held"]]);
+      expect(unitState("wu-two")).toEqual({ state: "committed", landed_commit: null });
+      expect(store.getIssue(split.id).status).toBe("open");
     });
 
     it("leaves a held issue with no decision open without asking, and --closes-issue makes its closure conditional", async () => {
@@ -353,7 +370,6 @@ describe("landed issue accounting", () => {
     expect(request.issue_accounting!.held).toEqual([expect.objectContaining({ issue_id: held.id })]);
 
     await expect(queue.update(request.id, { issue_closures: [held.short_id] })).rejects.toMatchObject({ status: 409 });
-    await expect(queue.update(request.id, { issues: [held.short_id] })).rejects.toMatchObject({ status: 409 });
     await land(request.id);
     expect(store.getIssue(held.id).status).toBe("open");
   });

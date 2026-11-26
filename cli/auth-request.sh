@@ -415,7 +415,6 @@ payload=$(jq -nc \
     post_merge_handoff: (if $post_merge_handoff == "" then null else $post_merge_handoff end),
     issue_references: $issue_references,
     issue_closures: $issue_closures,
-    issues: $issue_closures,
     actions: $actions,
     supersedes_request_id: (if $supersedes_request_id == "" then null else $supersedes_request_id end),
     expected_revision: (if $expected_revision == "" then null else ($expected_revision | tonumber) end),

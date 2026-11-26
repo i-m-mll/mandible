@@ -38,6 +38,8 @@ import {
   writeFile,
 } from "./helpers/auth-queue-fixtures.js";
 import { SYSTEM_ACTOR } from "./helpers/ledger-fixtures.js";
+import { getOperator } from "../src/users/store.js";
+import { linkAuthRequestToLedgerIssue } from "../src/ledger/operational-links.js";
 import { waitUntil } from "./helpers/wait-until.js";
 
 function controlledFinalStep(queue: AuthQueue, action: () => Promise<void>): void {
@@ -593,6 +595,78 @@ describe("work-unit resolution on merge", () => {
       ]);
       (await queue.dispose());
     } finally {
+      db.close();
+    }
+  });
+
+  it.each([[0, 1], [1, 0]])("leaves the other repository's delivery unit of a closed issue in its request's custody (repo %i merges first)", async (first, second) => {
+    const db = createMigratedDb();
+    const operator = getOperator(db)!;
+    const branch = "feature/shared-name";
+    const repos = [createAuthCheckRepo(), createAuthCheckRepo()].map(repo => fs.realpathSync(repo));
+    const projects = repos.map(repo => createLedgerProject(db, repo).project);
+    const issue = createLedgerIssue(db, projects[0]!.id, "two1234", "Work in two repos");
+    const store = new LedgerStore(db);
+    const queue = new AuthQueue({
+      executor: async (options) => publishFixtureExecution(queue, options),
+      db,
+    });
+    const land = async (id: string) => {
+      await awaitFixtureResolution(queue, id, async () => {
+        await approveFixtureRequest(queue, id);
+        await waitForStatus(queue, id, "completed");
+      });
+      await queue.drainFinalizers();
+    };
+    const units = () => db.prepare("SELECT id, state, auth_request_id, landed_commit FROM work_units ORDER BY id").all();
+    const closureStates = (id: string) => queue.listActions(id).filter(action => action.kind === "issue_close").map(action => action.state);
+    try {
+      const requests: AuthRequest[] = [];
+      for (const [index, repo] of repos.entries()) {
+        registerWorkRepo(db, repo);
+        commitOnBranch(repo, branch, { [`part-${index}.txt`]: `${index}\n` });
+        db.prepare(
+          `INSERT INTO work_units (id, issue_id, ledger_issue_id, repo_id, branch, kind, state, created_at, activated_at,
+             owner_user_id, custody_generation)
+           VALUES (?, 'two1234', ?, ?, ?, 'solo', 'committed', 1, 1, ?, 1)`,
+        ).run(`wu-${index}`, issue.id, projects[index]!.project_key, branch, operator.id);
+      }
+      for (const [index, repo] of repos.entries()) {
+        // As `mandible auth request --closes-issue` sends it, with the custody the merge route requires.
+        requests.push(await queue.submit({ ...AUTH_MERGE_REVIEW,
+          type: "merge",
+          command: `mandible auth merge ${branch} --into main`,
+          title: `Merge part ${index}`,
+          repo: projects[index]!.project_key,
+          cwd: repo,
+          target_repo_root: repo,
+          base_branch: "main",
+          head_branch: branch,
+          merge_head_sha: git(repo, ["rev-parse", branch]),
+          require_delivery_custody: true,
+          issue_references: null,
+          issue_closures: ["two1234"],
+          actions: [{ kind: "issue_close", target_issue_ref: "two1234", payload: {} }],
+          execution_mode: "daemon",
+        }, operator.id));
+      }
+      expect(requests.map(request => request.custody_work_unit_id)).toEqual(["wu-0", "wu-1"]);
+      // The CLI once also sent --closes-issue refs as legacy `issues`, which linked every request as resolving the issue.
+      for (const request of requests) linkAuthRequestToLedgerIssue(db, { auth_request_id: request.id, issue_ref: issue.id, link_type: "resolves" });
+
+      await land(requests[first]!.id);
+      expect(units()).toContainEqual({ id: `wu-${second}`, state: "committed", auth_request_id: requests[second]!.id, landed_commit: null });
+      expect(units()).toContainEqual(expect.objectContaining({ id: `wu-${first}`, state: "resolved", auth_request_id: requests[first]!.id }));
+      expect(closureStates(requests[first]!.id)).toEqual(["skipped_held"]);
+      expect(store.getIssue(issue.id).status).toBe("open");
+      expect((await queue.getRequest(requests[second]!.id))?.status).toBe("pending");
+
+      await land(requests[second]!.id);
+      expect(units()).toEqual([0, 1].map(index => expect.objectContaining({ id: `wu-${index}`, state: "resolved", auth_request_id: requests[index]!.id })));
+      expect(closureStates(requests[second]!.id)).toEqual(["applied"]);
+      expect(store.getIssue(issue.id).status).toBe("closed");
+    } finally {
+      await queue.dispose();
       db.close();
     }
   });
