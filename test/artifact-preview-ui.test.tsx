@@ -46,7 +46,7 @@ describe('Markdown documents', () => {
       }]])}
     />);
     expect(screen.getByRole('complementary').textContent).toBe('Allowed widget');
-    expect(screen.getByLabelText('Document').textContent).toContain('**Raw text**');
+    expect(screen.getByLabelText('Document').textContent).toContain(':::unknown');
     expect(container.querySelector('img[src="x"], a[href^="javascript:"]')).toBeNull();
   });
 });

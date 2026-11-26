@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { describe, expect, it, vi } from 'vitest';
 import { act, fireEvent, screen, waitFor, within } from './helpers/dom';
-import { issueDetailProjection, makeArtifactFixture, makeArtifactSeries, render } from './helpers/ui-workspace-fixture';
+import { awaitOfferedChoices, chooseChoice, issueDetailProjection, makeArtifactFixture, makeArtifactSeries, render, shownChoice } from './helpers/ui-workspace-fixture';
 import { makeArtifactResolution } from './helpers/artifact-resolution-fixtures';
 import { AppShellProvider, useAppShell } from '../ui/src/app-shell';
 import { GraphDetailPane } from '../ui/src/views/graph';
@@ -183,7 +183,7 @@ describe('live artifact detail ownership', () => {
       await screen.findByText(/Old record unavailable/);
     }
     await act(async () => history.resolve(json({ history: published.history })));
-    await waitFor(() => expect(screen.getByRole('combobox', { name: 'Artifact version' }).querySelectorAll('option')).toHaveLength(3));
+    await awaitOfferedChoices(screen, 'Artifact version', ['Latest', 'v2', 'v1']);
     expect(screen.getByText('Restored preview')).toBeTruthy();
     expect(document.querySelector('.artifact-detail .detail-pane-shell__body')).toBe(body);
     expect(body.scrollTop).toBe(59);
@@ -255,7 +255,7 @@ describe('live artifact detail ownership', () => {
     current = published;
     backref = 'published-external-ref';
     await act(async () => invalidateDashboardApiCacheForEvent('artifact:version-published'));
-    await waitFor(() => expect(latest.getByRole('combobox', { name: 'Artifact version' }).querySelectorAll('option')).toHaveLength(3));
+    await awaitOfferedChoices(latest, 'Artifact version', ['Latest', 'v2', 'v1']);
     expect(latest.getByText('First preview')).toBeTruthy();
     const latestCopy = latest.getByRole('button', { name: 'Copy selected artifact-version reference' });
     fireEvent.click(latestCopy);
@@ -267,7 +267,7 @@ describe('live artifact detail ownership', () => {
     expect(clipboard).toHaveBeenLastCalledWith(first.id);
     secondContent = deferred<Response>();
     await act(async () => invalidateDashboardApiCacheForEvent('artifact:changed'));
-    fireEvent.change(latest.getByRole('combobox', { name: 'Artifact version' }), { target: { value: '1' } });
+    chooseChoice(latest, 'Artifact version', 'v1');
     secondContent.resolve(json({ content: {
       artifact_id: second.id, status: 'available', kind: 'text', media_type: 'text/markdown', size_bytes: 20,
       source: null, reason: null, preview: { encoding: 'utf-8', text: 'Second preview', truncated: false },
@@ -276,17 +276,17 @@ describe('live artifact detail ownership', () => {
     await act(async () => { await secondContent.promise; });
     expect(latest.getByText('First preview')).toBeTruthy();
     expect(latest.queryByText('Second preview')).toBeNull();
-    fireEvent.change(latest.getByRole('combobox', { name: 'Artifact version' }), { target: { value: '' } });
+    chooseChoice(latest, 'Artifact version', 'Latest');
     expect(await latest.findByText('Second preview')).toBeTruthy();
     fireEvent.click(latestCopy);
     expect(clipboard).toHaveBeenLastCalledWith(second.id);
     expect(pinned.getByText('First preview')).toBeTruthy();
     expect(pinned.queryByText('Second preview')).toBeNull();
-    await waitFor(() => expect(pinned.getByRole('combobox', { name: 'Artifact version' }).querySelectorAll('option')).toHaveLength(3));
+    await awaitOfferedChoices(pinned, 'Artifact version', ['Latest', 'v2', 'v1']);
     expect(await pinned.findByText('published-external-ref')).toBeTruthy();
     expect(await latest.findByText('published-external-ref')).toBeTruthy();
-    expect((latest.getByRole('combobox', { name: 'Artifact version' }) as HTMLSelectElement).value).toBe('');
-    expect((pinned.getByRole('combobox', { name: 'Artifact version' }) as HTMLSelectElement).value).toBe('1');
+    expect(shownChoice(latest, 'Artifact version')).toBe('Latest');
+    expect(shownChoice(pinned, 'Artifact version')).toBe('v1');
     view.rerender(pane(false));
     const beforeHidden = fetcher.mock.calls.length;
     backref = 'hidden-external-ref';

@@ -2,7 +2,7 @@
 import { writePersistedDetail } from '../ui/src/detail-cache';
 import { detailKeys } from '../ui/src/query/detailKeys';
 import { makeArtifactResolution } from "./helpers/artifact-resolution-fixtures";
-import { changeSelect, installMemoryLocalStorage, makeArtifactFixture, makeArtifactSeries, jsonResponse, render } from './helpers/ui-workspace-fixture';
+import { chooseChoice, installMemoryLocalStorage, shownChoice, makeArtifactFixture, makeArtifactSeries, jsonResponse, render } from './helpers/ui-workspace-fixture';
 import { screen, fireEvent, waitFor, act, within } from './helpers/dom.js';
 import { describe, expect, it, vi } from 'vitest';
 import { h } from 'preact';
@@ -322,8 +322,7 @@ describe('ArtifactsView', () => {
     render(h(ArtifactsView, routedArtifact(v1.id)));
 
     await waitFor(() => expect(selectedTitle()?.textContent).toBe('report-v1.md'));
-    const versionSelect = screen.getByRole('combobox', { name: 'Artifact version' }) as HTMLSelectElement;
-    await waitFor(() => expect(versionSelect.value).toBe('1'));
+    await waitFor(() => expect(shownChoice(screen, 'Artifact version')).toBe('v1'));
     fireEvent.click(screen.getByRole('button', { name: 'Artifact actions' }));
     expect(screen.getByRole('menuitem', { name: 'Jump to latest' })).toBeTruthy();
     expect(screen.queryByText('series_latest_not_pinned')).toBeNull();
@@ -415,7 +414,7 @@ describe('ArtifactsView', () => {
 
     await waitFor(() => expect(seriesCalls).toBeGreaterThan(2));
     expect(selectedTitle()?.textContent).toBe('pinned-report.md');
-    await waitFor(() => expect((screen.getByRole('combobox', { name: 'Artifact version' }) as HTMLSelectElement).value).toBe('1'));
+    await waitFor(() => expect(shownChoice(screen, 'Artifact version')).toBe('v1'));
     expect(screen.getAllByText('v1').length).toBeGreaterThan(0);
     const pinnedRow = screen.getByRole('button', { name: /pinned-report\.md/ });
     expect(pinnedRow.textContent).toContain('pinned-');
@@ -484,7 +483,7 @@ describe('ArtifactsView', () => {
     rerender(h(ArtifactsView, routedArtifact(firstSeries.summary.ref, 1)));
 
     await waitFor(() => expect(selectedTitle()?.textContent).toBe('hash-self-v1.md'));
-    await waitFor(() => expect((screen.getByRole('combobox', { name: 'Artifact version' }) as HTMLSelectElement).value).toBe('1'));
+    await waitFor(() => expect(shownChoice(screen, 'Artifact version')).toBe('v1'));
   });
 it('clears mounted ref detail during resolution, ignores stale targets and preserves row-choice context', async () => {
     const artifact = makeArtifactFixture('a', 'Selected A.md');
@@ -539,7 +538,7 @@ it('clears mounted ref detail during resolution, ignores stale targets and prese
       status: 'resolved', ref: 'artifact:pending-d', artifact, target_type: 'artifact_blob', warnings: [],
     }) }), { headers: { 'content-type': 'application/json' } })));
     expect(screen.getByRole('heading', { name: 'Selected A.md' })).toBeTruthy();
-    changeSelect(screen.getByRole('combobox', { name: 'Artifact version' }), '1');
+    chooseChoice(screen, 'Artifact version', 'v1');
     await waitFor(() => expect(window.location.pathname).toBe(`/artifact/${series.summary.ref}@1`));
     expect(new URLSearchParams(window.location.search).get('sentinel')).toBe('a+b&c');
   });
@@ -577,7 +576,7 @@ describe('authoritative series references', () => {
       });
       render(h(ArtifactsView, routedArtifact(ref, pin)));
       expect(await screen.findByRole('heading', { name: 'Resolved series' })).toBeTruthy();
-      expect((screen.getByRole('combobox', { name: 'Artifact version' }) as HTMLSelectElement).value).toBe(pin === null ? '' : '1');
+      expect(shownChoice(screen, 'Artifact version')).toBe(pin === null ? 'Latest' : 'v1');
       expect(document.querySelector('.artifact-detail')?.textContent).toContain(pin === null ? 'Latest.md' : 'First.md');
       expect(requests[0]).toBe(ref);
       expect(JSON.parse(window.localStorage.getItem('mandible:artifacts:list-controls:v1')!).selectedSeriesRef).toBe(series.summary.ref);
@@ -628,7 +627,7 @@ describe('authoritative series references', () => {
       })));
       expect(await screen.findByRole('heading', { name: 'Current series' })).toBeTruthy();
       expect(screen.queryByRole('heading', { name: 'Old series' })).toBeNull();
-      expect((screen.getByRole('combobox', { name: 'Artifact version' }) as HTMLSelectElement).value).toBe('1');
+      expect(shownChoice(screen, 'Artifact version')).toBe('v1');
     });
   });
 });

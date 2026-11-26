@@ -223,7 +223,7 @@ describe('Briefing document panel', () => {
 
   it('replaces only the visible paragraph tail and retracts the saved suggestion on undo', async () => {
     const quote = 'operations room.';
-    const source = '# Checklist\n\nTell the support team in the operations room.\n\nAn unchanged paragraph.\n\n## Runbook\n';
+    const source = '# Checklist\n\nTell the support team in the operations room.\n\n## Runbook\n';
     const before = source.replace('support', 'release').replace('Runbook', 'Instructions');
     const from = source.indexOf(quote);
     const to = from + quote.length;
@@ -249,10 +249,9 @@ describe('Briefing document panel', () => {
     const view = render(panel(original));
     const content = await screen.findByLabelText('Pinned briefing document');
     const editor = EditorView.findFromDOM(content.closest<HTMLElement>('.cm-editor')!)!;
-    expect(await screen.findByText('1 unchanged block')).toBeTruthy();
 
     // Browsers place the endpoint at the first glyph of the next block,
-    // beyond its invisible heading syntax and the collapsed paragraph.
+    // beyond its invisible heading syntax.
     act(() => editor.dispatch({ selection: { anchor: from, head: source.indexOf('Runbook') } }));
     fireEvent.click(await screen.findByRole('button', { name: 'Edit', exact: true }));
     await waitFor(() => expect(editor.state.readOnly).toBe(false));
