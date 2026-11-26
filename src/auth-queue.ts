@@ -2730,11 +2730,29 @@ export class AuthQueue {
       return unitProject.ok && unitProject.project.id === project.project!.id;
     }).map((row) => row.ledger_issue_id));
     if (issues.size <= 1) return [...issues][0] ?? null;
-    const named = actions.flatMap((action) => {
-      const resolved = resolveOperationalIssueRef(this.db, action.target_issue_ref, input.repo ?? undefined);
-      return resolved.ok && issues.has(resolved.issue_id) ? [resolved.issue_id] : [];
-    });
-    return new Set(named).size === 1 ? named[0]! : null;
+    const named = [...this.namedIssueIds({}, actions, input.repo ?? undefined)].filter((id) => issues.has(id));
+    return named.length === 1 ? named[0]! : null;
+  }
+
+  /**
+   * The issues a merge request names: its references and closures, and the
+   * targets of its issue decisions. Submission binds the delivery work unit
+   * by these, and `auth check` previews that binding by the same set.
+   */
+  private namedIssueIds(
+    refs: Pick<AuthRequestInput, "issue_references" | "issue_closures">,
+    actions: readonly AuthRequestActionInput[],
+    repo: string | undefined,
+  ): Set<string> {
+    const named = [
+      ...(refs.issue_references ?? []),
+      ...(refs.issue_closures ?? []),
+      ...actions.filter((action) => isIssueDecision(action.kind)).map((action) => action.target_issue_ref),
+    ];
+    return new Set(named.flatMap((ref) => {
+      const resolved = resolveOperationalIssueRef(this.db, ref, repo);
+      return resolved.ok ? [resolved.issue_id] : [];
+    }));
   }
 
   private resolveSubmissionCustody(payload: AuthRequestInput, actor: AuthLifecycleActor): WorkUnitCustody | null {
@@ -2747,11 +2765,7 @@ export class AuthQueue {
     if (!project.ok) {
       throw new AuthQueueError("custody_required", "Merge project does not resolve uniquely in the project registry.");
     }
-    const issueIds = new Set<string>();
-    for (const ref of [...(payload.issue_references ?? []), ...(payload.issue_closures ?? [])]) {
-      const resolved = resolveOperationalIssueRef(this.db, ref, payload.repo);
-      if (resolved.ok) issueIds.add(resolved.issue_id);
-    }
+    const issueIds = this.namedIssueIds(payload, normalizeAuthActionInputs(payload.actions), payload.repo);
     const onBranch = (this.db.prepare(
       `SELECT * FROM work_units
        WHERE state = 'committed' AND resolved_at IS NULL AND branch = ? AND auth_request_id IS NULL`,
@@ -2771,7 +2785,7 @@ export class AuthQueue {
           ? `No committed, unbound delivery work unit exists on ${where}. Run \`mandible work-unit activate --issue <id> --repo ${payload.repo} --branch ${payload.head_branch}\` first.`
           : owned.length === 0
             ? `The committed work units on ${where} are held by another session: ${units(onBranch)}. That session submits the request, or hands you responsibility with \`mandible work-unit custody-assume --session\`.`
-            : `The request names no issue linked to a committed work unit on ${where}; the branch's units are ${units(owned)}. Pass that issue with --issue or --closes-issue.`;
+            : `The request names no issue linked to a committed work unit on ${where}; the branch's units are ${units(owned)}. Pass that issue with --issue, --closes-issue or --keeps-open.`;
       throw new AuthQueueError("custody_required", `Merge request has no single delivery work unit. ${reason}`);
     }
     return matches[0]!;
