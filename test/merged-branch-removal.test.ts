@@ -321,4 +321,62 @@ describe("merged-branch removal", () => {
       await queue.dispose();
     }
   });
+
+  describe("a checkout the runner cannot reach", () => {
+    type Runner = { removeBranches(): Promise<void>; mergeLanding(request: unknown): Promise<unknown> };
+
+    /** A finalized merge whose branches are still pending, with the runner held off until the test drives it. */
+    async function pendingMerge(): Promise<{ id: string; queue: AuthQueue; runner: Runner }> {
+      lane("child");
+      const queue = new AuthQueue({ db, hookManager: createNoopHookManager(), backgroundMaintenance: false });
+      const runner = queue as unknown as Runner;
+      const held = vi.spyOn(runner, "removeBranches").mockResolvedValue();
+      const id = await merge(queue);
+      await queue.drainFinalizers();
+      held.mockRestore();
+      expect(results(id)).toEqual({ [HEAD]: "pending", [`${HEAD}__child`]: "pending" });
+      return { id, queue, runner };
+    }
+
+    function failures(id: string) {
+      return createOutcomeReporter(db)(id)!.steps.filter(step => step.kind === "branch_removal")
+        .map(step => ({ state: step.state, detail: "detail" in step ? step.detail : undefined }));
+    }
+
+    it("fails its branches at once when the checkout no longer exists", async () => {
+      const { id, queue, runner } = await pendingMerge();
+      try {
+        fs.rmSync(repo, { recursive: true, force: true });
+        await runner.removeBranches();
+        expect(failures(id)).toEqual([
+          { state: "failed", detail: `checkout ${repo} no longer exists` },
+          { state: "failed", detail: `checkout ${repo} no longer exists` },
+        ]);
+        const settled = finalizerState(id)[REMOVE_MERGED_BRANCHES_STEP];
+        await runner.removeBranches();
+        expect(finalizerState(id)[REMOVE_MERGED_BRANCHES_STEP]).toEqual(settled);
+      } finally {
+        await queue.dispose();
+      }
+    });
+
+    it("fails its branches once an existing checkout stays unreachable for the retry limit", async () => {
+      const { id, queue, runner } = await pendingMerge();
+      try {
+        vi.spyOn(runner, "mergeLanding").mockRejectedValue(new Error("git cannot read the checkout"));
+        await runner.removeBranches();
+        await runner.removeBranches();
+        expect(Object.values(results(id))).toEqual(["pending", "pending"]);
+        await runner.removeBranches();
+        expect(failures(id)).toEqual([
+          { state: "failed", detail: "git cannot read the checkout" },
+          { state: "failed", detail: "git cannot read the checkout" },
+        ]);
+        expect(branchExists(HEAD)).toBe(true);
+      } finally {
+        await queue.dispose();
+      }
+    });
+  });
 });
+

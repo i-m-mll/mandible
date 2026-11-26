@@ -274,6 +274,8 @@ type FinalizerStepState = {
   error?: string;
   at: number;
   output?: FinalizerStepOutput;
+  /** Consecutive removal-runner passes that could not reach the merge's checkout. */
+  removal_failures?: number;
 };
 type FinalizerState = Partial<Record<FinalizerStepName, FinalizerStepState>>;
 
@@ -7835,14 +7837,51 @@ export class AuthQueue {
   private async mergeCheckoutRoot(request: AuthRequest): Promise<string | null> {
     const known = this.mergeCheckoutRoots.get(request.id);
     if (known) return known;
-    try {
-      const root = (await this.mergeLanding(request)).checkoutRoot;
-      this.mergeCheckoutRoots.set(request.id, root);
-      return root;
-    } catch (error) {
-      authLog("warn", "auth_branch_removal_failed", { subsystem: "auth", auth_request_id: request.id, error: errorMessage(error) });
-      return null;
+    const landing = await this.removalLanding(request);
+    if (landing) this.mergeCheckoutRoots.set(request.id, landing.checkoutRoot);
+    return landing?.checkoutRoot ?? null;
+  }
+
+  /**
+   * The merge's landing, or null after recording why the runner cannot reach
+   * it. A checkout that no longer exists, or one unreachable for
+   * `FINALIZER_MAX_ATTEMPTS` passes in a row, fails every branch still to remove.
+   */
+  private async removalLanding(request: AuthRequest): Promise<MergeLanding | null> {
+    let landing: MergeLanding | null = null;
+    let failure: string | null = null;
+    try { landing = await this.mergeLanding(request); }
+    catch (error) { failure = errorMessage(error) ?? String(error); }
+    const state = this.readFinalizerState(request.id);
+    const entry = state[REMOVE_MERGED_BRANCHES_STEP];
+    const branches = entry?.output?.branches;
+    if (!entry || !branches) return landing;
+    if (landing) {
+      if (entry.removal_failures) {
+        const { removal_failures: _cleared, ...rest } = entry;
+        state[REMOVE_MERGED_BRANCHES_STEP] = rest;
+        this.writeFinalizerState(request.id, state);
+      }
+      return landing;
     }
+    const checkout = request.cwd ?? request.target_repo_root;
+    const missing = !checkout || !existsSync(checkout);
+    const detail = missing ? `checkout ${checkout ?? "(unrecorded)"} no longer exists` : failure ?? "checkout unreachable";
+    const failures = (entry.removal_failures ?? 0) + 1;
+    const terminal = missing || failures >= FINALIZER_MAX_ATTEMPTS;
+    authLog("warn", "auth_branch_removal_failed", { subsystem: "auth", auth_request_id: request.id, error: detail, failures, terminal });
+    state[REMOVE_MERGED_BRANCHES_STEP] = {
+      ...entry,
+      at: this.now(),
+      removal_failures: failures,
+      output: { branches: terminal
+        ? branches.map(branch => branch.result === "pending" || isRetriedKeptBranch(branch)
+          ? { ...branch, result: "failed" as const, reason: null, detail }
+          : branch)
+        : branches },
+    };
+    this.writeFinalizerState(request.id, state);
+    return null;
   }
 
   /**
@@ -7852,11 +7891,12 @@ export class AuthQueue {
   private async removeBranchesAt(root: string): Promise<void> {
     for (const request of this.branchRemovalRequests()) {
       if (this.mergeCheckoutRoots.get(request.id) !== root) continue;
+      const landing = await this.removalLanding(request);
+      if (!landing) continue;
       const state = this.readFinalizerState(request.id);
       const entry = state[REMOVE_MERGED_BRANCHES_STEP];
       const branches = entry?.output?.branches;
       if (!entry || !branches) continue;
-      const landing = await this.mergeLanding(request);
       for (const [index, branch] of branches.entries()) {
         if (branch.result !== "pending" && !isRetriedKeptBranch(branch)) continue;
         if (this.disposed || !this.isDbOpen()) return;
