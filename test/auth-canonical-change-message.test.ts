@@ -291,18 +291,15 @@ describe("auth request CLI change message composition", () => {
     const server = await submitServer();
     try {
       const releaseRoot = path.join(homeDir, "release", "Resources");
-      const nativeDir = path.join(homeDir, "release", "MacOS");
       fs.mkdirSync(releaseRoot, { recursive: true });
-      fs.mkdirSync(nativeDir, { recursive: true });
       const runtime = spawnSync(path.join(process.cwd(), "scripts", "bun-runtime.sh"), ["--bun-only"], {
         encoding: "utf8",
       });
       expect(runtime.status, runtime.stderr).toBe(0);
-      fs.symlinkSync(runtime.stdout.trim(), path.join(nativeDir, "mandible-bun"));
       // Supply the installed runtime lookup while exercising source CLI generation.
       fs.mkdirSync(path.join(releaseRoot, "scripts"));
-      fs.writeFileSync(path.join(releaseRoot, "scripts", "installed-command.mjs"),
-        `process.stdout.write(${JSON.stringify(runtime.stdout)});\n`);
+      fs.writeFileSync(path.join(releaseRoot, "scripts", "installed-environment.sh"),
+        `MANDIBLE_RUNTIME=${JSON.stringify(runtime.stdout.trim())}\n`);
       const messageFile = path.join(homeDir, "message.txt");
       fs.writeFileSync(
         messageFile,

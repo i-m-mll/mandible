@@ -11,10 +11,31 @@ if [ "${1-}" = git-guard ]; then
   case "${MANDIBLE_RELEASE_ROOT:-/}" in /*) ;; *) echo 'MANDIBLE_RELEASE_ROOT must be absolute' >&2; exit 1 ;; esac
   exec "${MANDIBLE_RELEASE_ROOT:-${script%/*}/..}/hooks/git/reference-transaction" "$@"
 fi
-root=$(CDPATH= cd -- "$(dirname "$script")/.." && pwd -P)
+case "${1-}:${2-}" in
+  hook:pre-tool-use) module=cli/claude-pre-tool-use ;;
+  hook:session-execution) module=cli/session-execution ;;
+  hook:notices) module=cli/hook-notices ;;
+  *) module= ;;
+esac
+case "$script" in */*) root=${script%/*}/.. ;; *) root=.. ;; esac
+root=$(CDPATH= cd -- "$root" && pwd -P)
+export GIT_OPTIONAL_LOCKS=0
 if [ -n "${MANDIBLE_RELEASE_ROOT:-}" ] || [ -f "$root/release.json" ] || [ -d "$root/../MacOS" ]; then
-  root=${MANDIBLE_RELEASE_ROOT:-$root}
-  case "$root" in /*) ;; *) echo 'MANDIBLE_RELEASE_ROOT must be absolute' >&2; exit 1 ;; esac
-  exec "$root/../MacOS/mandible-bun" --no-install "$root/scripts/installed-command.mjs" "$@"
+  case "${MANDIBLE_RELEASE_ROOT:-/}" in /*) ;; *) echo 'MANDIBLE_RELEASE_ROOT must be absolute' >&2; exit 1 ;; esac
+  if [ -n "${MANDIBLE_RELEASE_ROOT:-}" ]; then MANDIBLE_RELEASE_ROOT=$(CDPATH= cd -- "$MANDIBLE_RELEASE_ROOT" && pwd -P); else MANDIBLE_RELEASE_ROOT=$root; fi
+  [ -f "$MANDIBLE_RELEASE_ROOT/release.json" ] || { echo 'Incomplete Mandible installation' >&2; exit 1; }
+  . "$MANDIBLE_RELEASE_ROOT/scripts/installed-environment.sh"
+  if [ -n "$module" ]; then
+    shift 2
+    exec "$MANDIBLE_RUNTIME" --no-install "$MANDIBLE_RELEASE_ROOT/dist/$module.js" "$@"
+  fi
+  exec /bin/zsh -f "$MANDIBLE_CLI_DIR/main.zsh" "$@"
+fi
+if [ -n "$module" ]; then
+  shift 2
+  runtime=$("$root/scripts/bun-runtime.sh" --bun-only)
+  MANDIBLE_CLI_DIR=$root/cli
+  export MANDIBLE_CLI_DIR
+  exec "$runtime" --no-install "$root/src/$module.ts" "$@"
 fi
 exec /bin/zsh -f "$root/cli/main.zsh" "$@"

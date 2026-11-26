@@ -57,19 +57,10 @@ case "${1:-}" in
   hook)
     shift
     case "${1:-}" in
-      session-execution)
-        shift
-        source "$MANDIBLE_CLI_DIR/command-syntax.sh"
-        exec "$(mandible_bun_runtime)" --no-install "$(mandible_cli_module cli/session-execution)" "$@" ;;
-      notices)
-        shift
-        source "$MANDIBLE_CLI_DIR/command-syntax.sh"
-        exec "$(mandible_bun_runtime)" --no-install "$(mandible_cli_module cli/hook-notices)" "$@" ;;
       session-start|session-end|subagent-start|subagent-stop) hook=$1; shift; exec "$MANDIBLE_CLI_DIR/../hooks/$hook.sh" "$@" ;;
-      pre-tool-use|ingest-nudge|notification|statusline) hook=$1; shift; exec "$MANDIBLE_CLI_DIR/hooks/mandible-claude-$hook.sh" "$@" ;;
+      ingest-nudge|notification|statusline) hook=$1; shift; exec "$MANDIBLE_CLI_DIR/hooks/mandible-claude-$hook.sh" "$@" ;;
       *) echo "Usage: mandible hook <pre-tool-use|ingest-nudge|notification|statusline|session-execution|notices|session-start|session-end|subagent-start|subagent-stop>" >&2; exit 2 ;;
     esac ;;
-  git-guard) shift; exec "$MANDIBLE_CLI_DIR/../hooks/git/reference-transaction" "$@" ;;
 esac
 source "$MANDIBLE_CLI_DIR/canonical-origin.sh"
 export MANDIBLE_PORT="${MANDIBLE_PORT:-$MANDIBLE_DEFAULT_BACKEND_PORT}"
