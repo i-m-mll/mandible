@@ -1,9 +1,10 @@
 /**
  * @vitest-environment node
  *
- * The merge finalizer removes every branch a merge landed, records each
- * result in `BRANCH_REMOVAL_OUTPUT`, and retries a branch kept for a running
- * preview once the preview is finalized.
+ * The merge finalizer lists every branch a merge landed as pending; the
+ * checkout's removal runner removes them, records each result in
+ * `BRANCH_REMOVAL_OUTPUT`, and retries a branch kept for a running preview once
+ * the preview is finalized.
  */
 import fs from "node:fs";
 import path from "node:path";
@@ -13,6 +14,8 @@ import { AuthQueue } from "../src/auth-queue.js";
 import type { Db } from "../src/db.js";
 import { addOrUpdateCheckout, addProject } from "../src/ledger/project-registry.js";
 import { BRANCH_REMOVAL_OUTPUT, REMOVE_MERGED_BRANCHES_STEP, type BranchRemovalOutput } from "../src/notices/contract.js";
+import { createOutcomeReporter } from "../src/notices/report.js";
+import { trashBranch } from "../src/trash-service.js";
 import { createOwnedRun, finalizeOwnedRun, saveOwnedMetadata } from "../scripts/owned-run.mjs";
 import { previewPaths } from "../scripts/preview-custody.mjs";
 import {
@@ -27,6 +30,11 @@ import {
   writeFile,
 } from "./helpers/auth-queue-fixtures.js";
 import { waitUntil } from "./helpers/wait-until.js";
+
+vi.mock("../src/trash-service.js", async (actual) => {
+  const module = await actual<typeof import("../src/trash-service.js")>();
+  return { ...module, trashBranch: vi.fn(module.trashBranch) };
+});
 
 const HEAD = "feature/x";
 
@@ -81,17 +89,17 @@ function runningPreview(branch: string, worktree: string) {
   return () => finalizeOwnedRun(metadata, { expectedRevision: ownership.revision, outcome: "assessed", summary: "done", inspect: () => ({ idle: true }) });
 }
 
-async function merge(queue: AuthQueue): Promise<string> {
+async function merge(queue: AuthQueue, at = { root: repo, project: "removal-test" }): Promise<string> {
   const request = await queue.submit({
     ...AUTH_MERGE_REVIEW,
     type: "merge",
     command: `mandible auth merge ${HEAD} --into main`,
     title: "Branch removal",
-    repo: "removal-test",
-    cwd: repo,
+    repo: at.project,
+    cwd: at.root,
     base_branch: "main",
     head_branch: HEAD,
-    merge_head_sha: git(repo, ["rev-parse", HEAD]),
+    merge_head_sha: git(at.root, ["rev-parse", HEAD]),
     execution_mode: "daemon",
   });
   await approvePausedFixtureRequest(queue, request.id);
@@ -116,7 +124,7 @@ function branchExists(branch: string): boolean {
 /** A completed merge whose daemon stopped before the branch-removal step ran. */
 async function mergeStoppedBeforeRemoval(): Promise<string> {
   const stopped = new AuthQueue({ db, hookManager: createNoopHookManager(), backgroundMaintenance: false });
-  vi.spyOn(stopped as unknown as { removeLandedBranches(): Promise<unknown> }, "removeLandedBranches")
+  vi.spyOn(stopped as unknown as { landedBranches(): Promise<unknown> }, "landedBranches")
     .mockRejectedValue(new Error("daemon stopped"));
   const id = await merge(stopped);
   await stopped.drainFinalizers();
@@ -157,7 +165,7 @@ describe("merged-branch removal", () => {
       expect([clean.worktree, ignored.worktree].some(fs.existsSync)).toBe(false);
       expect(fs.existsSync(unmerged.worktree) && fs.existsSync(preview.worktree)).toBe(true);
 
-      const retry = () => (queue as unknown as { retryKeptBranches(): Promise<void> }).retryKeptBranches();
+      const retry = () => (queue as unknown as { removeBranches(): Promise<void> }).removeBranches();
       await retry();
       expect(results(id)[preview.branch]).toBe("kept preview_running");
 
@@ -237,7 +245,7 @@ describe("merged-branch removal", () => {
 
     const restarted = new AuthQueue({ db, hookManager: createNoopHookManager() });
     try {
-      await waitUntil(() => restarted.getRequestExact(id)?.merge_finalized_at, "the startup sweep to finalize the merge");
+      await waitUntil(() => Object.values(results(id)).every(result => result !== "pending"), "the runner to remove the pending branches");
       expect(results(id)).toEqual({ [HEAD]: "removed", [first.branch]: "removed", [second.branch]: "removed" });
       expect(fs.existsSync(second.worktree)).toBe(false);
     } finally {
@@ -261,11 +269,56 @@ describe("merged-branch removal", () => {
       const state = finalizerState(id);
       state[REMOVE_MERGED_BRANCHES_STEP] = { state: "done", attempts: 1, at: 0, output: kept } as never;
       db.prepare("UPDATE auth_requests SET merge_finalizer_state = ?, merge_finalized_at = 1 WHERE id = ?").run(JSON.stringify(state), id);
-      await (preview as unknown as { retryKeptBranches(): Promise<void> }).retryKeptBranches();
+      await (preview as unknown as { removeBranches(): Promise<void> }).removeBranches();
       expect(results(id)).toEqual({ [HEAD]: "kept preview_running", [child.branch]: "kept preview_running" });
       expect(branchExists(HEAD) && branchExists(child.branch) && fs.existsSync(child.worktree)).toBe(true);
     } finally {
       await preview.dispose();
+    }
+  });
+
+  it("finalizes a merge in one repository while a removal in another is held", async () => {
+    lane("held");
+    const other = fs.realpathSync(createAuthCheckRepo());
+    addProject(db, { project_key: "other-test", display_name: "Other Test" }, 3);
+    addOrUpdateCheckout(db, "other-test", { root: other, name: "other", default_branch: "main" }, 4);
+    registerWorkRepo(db, other);
+    git(other, ["checkout", "-b", HEAD, "main"]);
+    writeFile(other, "other.txt", "other\n");
+    git(other, ["add", "."]);
+    git(other, ["commit", "-m", HEAD]);
+    git(other, ["checkout", "main"]);
+
+    let release!: () => void;
+    const held = new Promise<void>(resolve => { release = resolve; });
+    const trash = vi.mocked(trashBranch);
+    const real = trash.getMockImplementation()!;
+    trash.mockImplementation(async (database, input) => {
+      if (input.checkout_root === repo) await held;
+      return real(database, input);
+    });
+
+    const queue = new AuthQueue({ db, hookManager: createNoopHookManager(), backgroundMaintenance: false });
+    try {
+      const blocked = await merge(queue);
+      await waitUntil(() => trash.mock.calls.some(([, input]) => input.checkout_root === repo), "the first removal to start");
+      const report = createOutcomeReporter(db)(blocked)!;
+      expect(queue.getRequestExact(blocked)?.merge_finalized_at).toEqual(expect.any(Number));
+      expect(report.steps.filter(step => step.kind === "finalizer").every(step => step.state === "done")).toBe(true);
+      expect(report.steps.filter(step => step.kind === "branch_removal").map(step => step.state)).toEqual(["pending", "pending"]);
+
+      const landed = await merge(queue, { root: other, project: "other-test" });
+      await waitUntil(() => queue.getRequestExact(landed)?.merge_finalized_at, "the other repository's merge to finalize");
+      expect(finalizerState(landed).revalidate_pending?.state).toBe("done");
+      await waitUntil(() => results(landed)[HEAD] === "removed", "the other repository's branch to be removed");
+      expect(Object.values(results(blocked))).toEqual(["pending", "pending"]);
+
+      release();
+      await queue.drainFinalizers();
+      expect(Object.values(results(blocked))).toEqual(["removed", "removed"]);
+    } finally {
+      release();
+      await queue.dispose();
     }
   });
 });
