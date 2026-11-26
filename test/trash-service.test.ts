@@ -453,6 +453,37 @@ describe.sequential("trash custody", () => {
     expect(fs.existsSync(featureWorktree)).toBe(false);
   });
 
+  it("removes a branch in one project while another project's removal holds its mutation", async () => {
+    const hooks = path.join(tempDir, "hooks");
+    const hold = path.join(tempDir, "hold");
+    const entered = path.join(tempDir, "entered");
+    fs.mkdirSync(hooks);
+    fs.writeFileSync(path.join(hooks, "reference-transaction"),
+      `#!/bin/sh\nif [ -f "${hold}" ]; then touch "${entered}"; while [ -f "${hold}" ]; do sleep 0.01; done; fi\n`, { mode: 0o755 });
+    git(repoRoot, ["config", "core.hooksPath", hooks]);
+    const otherRoot = path.join(tempDir, "other");
+    fs.mkdirSync(otherRoot);
+    git(otherRoot, ["init", "-b", "main"]);
+    git(otherRoot, ["config", "user.name", "Trash Test"]);
+    git(otherRoot, ["config", "user.email", "trash-test@example.invalid"]);
+    git(otherRoot, ["commit", "--allow-empty", "-m", "base"]);
+    git(otherRoot, ["branch", "feature/other"]);
+    addProject(db, { project_key: "trash-other", display_name: "Trash Other" }, 3);
+    addOrUpdateCheckout(db, "trash-other", { root: otherRoot, work_repo_id: "other-local-id", name: "other", default_branch: "main" }, 4);
+
+    fs.writeFileSync(hold, "");
+    const held = trashBranch(db, { project: "trash-test", branch: "feature/trash", reason: "manual" });
+    try {
+      await waitUntil(() => fs.existsSync(entered), "the first project's removal to hold its ref update");
+      const other = await trashBranch(db, { project: "trash-other", branch: "feature/other", reason: "manual" });
+      expect(other.result).toBe("trashed");
+      expect(fs.existsSync(featureWorktree)).toBe(true);
+    } finally {
+      fs.rmSync(hold, { force: true });
+    }
+    expect((await held).result).toBe("trashed");
+  });
+
   it("completes a removal while a process keeps writing into the worktree", async () => {
     const writer = spawn(process.execPath, ["-e", `
       const fs = require("node:fs");

@@ -194,16 +194,21 @@ async function git(
   return stdout.trim();
 }
 
-let trashMutations: Promise<unknown> = Promise.resolve();
+const projectMutations = new Map<string, Promise<unknown>>();
 
 /**
- * Run trash mutations one at a time. Each checks state, then runs Git, then
- * records the result; serializing them keeps that sequence atomic with
- * respect to every other create, restore and GC pass.
+ * Run a project's trash mutations one at a time. Each checks state, then runs
+ * Git, then records the result; serializing them keeps that sequence atomic
+ * with respect to every other create, restore and GC step in the project,
+ * while other projects' mutations proceed.
  */
-function serialized<T>(operation: () => Promise<T>): Promise<T> {
-  const result = trashMutations.then(operation);
-  trashMutations = result.catch(() => undefined);
+function serializedInProject<T>(projectId: string, operation: () => Promise<T>): Promise<T> {
+  const result = (projectMutations.get(projectId) ?? Promise.resolve()).then(operation);
+  const tail = result.then(() => undefined, () => undefined);
+  projectMutations.set(projectId, tail);
+  void tail.then(() => {
+    if (projectMutations.get(projectId) === tail) projectMutations.delete(projectId);
+  });
   return result;
 }
 
@@ -910,15 +915,17 @@ async function removeLocalBranch(
   void deleteStagedInBackground(dir);
 }
 
-export function trashBranch(
+export async function trashBranch(
   db: Db,
   input: TrashCreateInput,
   now = Date.now(),
 ): Promise<TrashRemoval> {
-  return serialized(async () => {
+  if (!input.project?.trim()) throw new TrashServiceError("project is required", "missing_project");
+  const project = await resolveProject(db, input.project);
+  return serializedInProject(project.id, async () => {
     let entered = false;
     try {
-      return await withPreviewLifecycle(input.branch, () => { entered = true; return trashBranchNow(db, input, now); });
+      return await withPreviewLifecycle(input.branch, () => { entered = true; return trashBranchNow(db, input, now, project); });
     } catch (error) {
       if (entered || error instanceof TrashServiceError) throw error;
       throw new TrashServiceError(`preview custody check failed: ${error instanceof Error ? error.message : String(error)}`, "preview_custody_unavailable", 409);
@@ -926,8 +933,7 @@ export function trashBranch(
   });
 }
 
-async function trashBranchNow(db: Db, input: TrashCreateInput, now: number): Promise<TrashRemoval> {
-  if (!input.project?.trim()) throw new TrashServiceError("project is required", "missing_project");
+async function trashBranchNow(db: Db, input: TrashCreateInput, now: number, project: RegistryProject): Promise<TrashRemoval> {
   if (!input.branch?.trim()) throw new TrashServiceError("branch is required", "missing_branch");
   if (!["superseded", "merged", "abandoned", "manual"].includes(input.reason)) {
     throw new TrashServiceError("invalid trash reason", "invalid_reason");
@@ -937,7 +943,6 @@ async function trashBranchNow(db: Db, input: TrashCreateInput, now: number): Pro
     throw new TrashServiceError("retention_days must be an integer between 1 and 3650", "invalid_retention");
   }
 
-  const project = await resolveProject(db, input.project);
   const checkout = await chooseCheckout(project, input.branch.trim(), input.checkout_root);
   return withRepoMaintenancePaused(checkout.root, () => trashInCheckout(db, input, now, retentionDays, project, checkout));
 }
@@ -1118,13 +1123,14 @@ async function trashInCheckout(
 
 export type TrashRestoreResult = { entry: TrashEntry; branch: string; worktree_path: string | null };
 
-export function restoreTrashEntry(
+export async function restoreTrashEntry(
   db: Db,
   id: string,
   input: TrashRestoreInput = {},
   now = Date.now(),
 ): Promise<TrashRestoreResult> {
-  return serialized(() => withRepoMaintenancePaused(getEntry(db, id).repo_root, () => restoreTrashEntryNow(db, id, input, now)));
+  const entry = getEntry(db, id);
+  return serializedInProject(entry.project_id, () => withRepoMaintenancePaused(entry.repo_root, () => restoreTrashEntryNow(db, id, input, now)));
 }
 
 async function restoreTrashEntryNow(
@@ -1332,7 +1338,7 @@ export function gcTrashEntries(
   db: Db,
   options: { now?: number; limit?: number; actor?: string } = {},
 ): Promise<TrashGcResult> {
-  gcInFlight ??= serialized(() => expireDueTrashEntries(db, options)).finally(() => {
+  gcInFlight ??= expireDueTrashEntries(db, options).finally(() => {
     gcInFlight = null;
   });
   return gcInFlight;
@@ -1364,76 +1370,86 @@ async function expireDueTrashEntries(
   const outcomes: TrashGcOutcome[] = [];
   for (const row of rows) {
     const entry = mapRow(row);
-    let refDeleted = false;
-    let pendingRecorded = entry.state === "gc_pending";
-    try {
-      if (!fs.existsSync(entry.repo_root)) {
-        throw new TrashServiceError("registered checkout is missing", "checkout_missing", 404);
-      }
-      const probe = await probeExactRef(entry.repo_root, entry.snapshot_ref);
-      const current = db.prepare("SELECT state FROM trash_entries WHERE id = ?").get(entry.id) as { state: string } | undefined;
-      if (current?.state !== entry.state) continue;
-      if (probe.status === "unknown") {
-        throw new TrashServiceError(
-          `cannot inspect trash snapshot ref: ${probe.error}`,
-          "snapshot_probe_unknown",
-          409,
-        );
-      }
-      if (probe.status === "absent" && entry.state !== "gc_pending") {
-        throw new TrashServiceError("trash snapshot ref is missing", "snapshot_missing", 404);
-      }
-      if (probe.status === "absent") {
-        if (entry.state === "gc_pending") {
-          await deleteIgnoredRef(entry.repo_root, entry.id);
-          db.prepare(
-            `UPDATE trash_entries
-                SET state = 'expired', expired_at = ?, last_error = NULL, outcome_json = ?
-              WHERE id = ? AND state = 'gc_pending'`,
-          ).run(now, JSON.stringify({
-            gc_actor: options.actor?.trim() || "mandible",
-            replayed_pending: true,
-          }), entry.id);
-          outcomes.push({ id: entry.id, status: "expired" });
-          continue;
-        }
-      } else if (probe.oid !== entry.snapshot_oid) {
-        throw new TrashServiceError("trash snapshot ref no longer matches its record", "snapshot_mismatch", 409);
-      }
-      if (entry.state !== "gc_pending") {
-        db.prepare(
-          "UPDATE trash_entries SET state = 'gc_pending', last_error = NULL WHERE id = ?",
-        ).run(entry.id);
-        pendingRecorded = true;
-      }
-      await deleteIgnoredRef(entry.repo_root, entry.id);
-      await git(entry.repo_root, ["update-ref", "-d", entry.snapshot_ref, entry.snapshot_oid]);
-      refDeleted = true;
-      db.prepare(
-        `UPDATE trash_entries
-            SET state = 'expired', expired_at = ?, last_error = NULL, outcome_json = ?
-          WHERE id = ? AND state = 'gc_pending'`,
-      ).run(now, JSON.stringify({ gc_actor: options.actor?.trim() || "mandible" }), entry.id);
-      outcomes.push({ id: entry.id, status: "expired" });
-    } catch (error) {
-      const message = error instanceof Error ? error.message : String(error);
-      if (pendingRecorded) {
-        try {
-          db.prepare("UPDATE trash_entries SET last_error = ? WHERE id = ? AND state = 'gc_pending'")
-            .run(message, entry.id);
-        } catch {
-          // The durable pending transition remains authoritative even if the
-          // diagnostic write also fails; a later GC pass can replay it.
-        }
-      } else if (!refDeleted) {
-        db.prepare("UPDATE trash_entries SET state = 'gc_failed', last_error = ? WHERE id = ?")
-          .run(message, entry.id);
-      }
-      outcomes.push({ id: entry.id, status: "failed", error: message });
-    }
+    const outcome = await serializedInProject(entry.project_id, () => expireEntry(db, entry, now, options));
+    if (outcome) outcomes.push(outcome);
   }
   const expired = outcomes.filter((outcome) => outcome.status === "expired").length;
   return { outcomes, expired, failed: outcomes.length - expired };
+}
+
+/** Expire one due entry; null when its state changed while its Git reads ran. */
+async function expireEntry(
+  db: Db,
+  entry: TrashEntry,
+  now: number,
+  options: { actor?: string },
+): Promise<TrashGcOutcome | null> {
+  let refDeleted = false;
+  let pendingRecorded = entry.state === "gc_pending";
+  try {
+    if (!fs.existsSync(entry.repo_root)) {
+      throw new TrashServiceError("registered checkout is missing", "checkout_missing", 404);
+    }
+    const probe = await probeExactRef(entry.repo_root, entry.snapshot_ref);
+    const current = db.prepare("SELECT state FROM trash_entries WHERE id = ?").get(entry.id) as { state: string } | undefined;
+    if (current?.state !== entry.state) return null;
+    if (probe.status === "unknown") {
+      throw new TrashServiceError(
+        `cannot inspect trash snapshot ref: ${probe.error}`,
+        "snapshot_probe_unknown",
+        409,
+      );
+    }
+    if (probe.status === "absent" && entry.state !== "gc_pending") {
+      throw new TrashServiceError("trash snapshot ref is missing", "snapshot_missing", 404);
+    }
+    if (probe.status === "absent") {
+      if (entry.state === "gc_pending") {
+        await deleteIgnoredRef(entry.repo_root, entry.id);
+        db.prepare(
+          `UPDATE trash_entries
+              SET state = 'expired', expired_at = ?, last_error = NULL, outcome_json = ?
+            WHERE id = ? AND state = 'gc_pending'`,
+        ).run(now, JSON.stringify({
+          gc_actor: options.actor?.trim() || "mandible",
+          replayed_pending: true,
+        }), entry.id);
+        return { id: entry.id, status: "expired" };
+      }
+    } else if (probe.oid !== entry.snapshot_oid) {
+      throw new TrashServiceError("trash snapshot ref no longer matches its record", "snapshot_mismatch", 409);
+    }
+    if (entry.state !== "gc_pending") {
+      db.prepare(
+        "UPDATE trash_entries SET state = 'gc_pending', last_error = NULL WHERE id = ?",
+      ).run(entry.id);
+      pendingRecorded = true;
+    }
+    await deleteIgnoredRef(entry.repo_root, entry.id);
+    await git(entry.repo_root, ["update-ref", "-d", entry.snapshot_ref, entry.snapshot_oid]);
+    refDeleted = true;
+    db.prepare(
+      `UPDATE trash_entries
+          SET state = 'expired', expired_at = ?, last_error = NULL, outcome_json = ?
+        WHERE id = ? AND state = 'gc_pending'`,
+    ).run(now, JSON.stringify({ gc_actor: options.actor?.trim() || "mandible" }), entry.id);
+    return { id: entry.id, status: "expired" };
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    if (pendingRecorded) {
+      try {
+        db.prepare("UPDATE trash_entries SET last_error = ? WHERE id = ? AND state = 'gc_pending'")
+          .run(message, entry.id);
+      } catch {
+        // The durable pending transition remains authoritative even if the
+        // diagnostic write also fails; a later GC pass can replay it.
+      }
+    } else if (!refDeleted) {
+      db.prepare("UPDATE trash_entries SET state = 'gc_failed', last_error = ? WHERE id = ?")
+        .run(message, entry.id);
+    }
+    return { id: entry.id, status: "failed", error: message };
+  }
 }
 
 let trashGcTimer: ReturnType<typeof setInterval> | null = null;
