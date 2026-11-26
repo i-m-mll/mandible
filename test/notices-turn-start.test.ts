@@ -150,7 +150,7 @@ it("raises a later notice only for a newly failed or kept step, or the last pend
   };
   const write = () => {
     const finalizer: Record<string, unknown> = Object.fromEntries(FINALIZER_STEP_NAMES.map((name) => [name, { state: "done", attempts: 1, at: 1 }]));
-    finalizer.remove_merged_branches = { state: "pending", attempts: 1, at: 1, output: { branches: Object.entries(results)
+    finalizer.remove_merged_branches = { state: "done", attempts: 1, at: 1, output: { branches: Object.entries(results)
       .map(([name, entry]) => ({ branch: name, ...entry, worktree_path: null })) } };
     db.prepare("UPDATE auth_requests SET merge_finalizer_state = ? WHERE id = ?").run(JSON.stringify(finalizer), id);
   };

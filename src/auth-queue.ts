@@ -274,6 +274,8 @@ type FinalizerStepState = {
   error?: string;
   at: number;
   output?: FinalizerStepOutput;
+  /** Consecutive removal-runner passes that could not reach the merge's checkout. */
+  removal_failures?: number;
 };
 type FinalizerState = Partial<Record<FinalizerStepName, FinalizerStepState>>;
 
@@ -1306,7 +1308,7 @@ export class AuthQueue {
         if (this.finalizerQueue.idle) {
           this.generatedStorage?.enqueue();
           (await this.sweepSuccessfulMergeFinalizers());
-          void this.retryKeptBranches();
+          void this.removeBranches("sweep");
           // Issue fbf2a58 — periodic backstop for merges whose finalization was
           // lost while the queue was idle (mirrors the startup reconciliation).
               // Issue 27241e6 — same backstop for unfinished hook convergence.
@@ -7242,6 +7244,12 @@ export class AuthQueue {
     const drainTargets = [...foreign, waitFor("finalizers", this.finalizerQueue.drain(), () => ({
       kind: "finalizers", ...this.finalizerQueue.pending(),
     }))];
+    // Issue 3ffe025 — branch removal runs outside the finalizer queue; let each
+    // runner finish the removal in hand, so no worktree is left half-trashed.
+    drainTargets.push(waitFor("branch_removals", this.finalizerQueue.drain().then(() => {
+      this.branchRemovalsStopping = true;
+      return Promise.allSettled([...this.branchRemovals, ...[...this.branchRemovalRunners.values()].map(runner => runner.done)]);
+    }), () => ({ kind: "branch_removals", checkout_roots: [...this.branchRemovalRunners.keys()] })));
     const acceptance = this.acceptanceRuns;
     if (acceptance) drainTargets.push(waitFor("acceptance", acceptance.pauseForRestart(), () => ({
       kind: "acceptance", ...acceptance.running(),
@@ -7269,6 +7277,7 @@ export class AuthQueue {
       if (!this.hookManager.runtimeHandoffOwnsRequest(selfRequestId) || this.convergenceForRequest(selfRequestId).state !== "pending") {
         this.reopenRestartAdmission(selfRequestId);
       }
+      this.branchRemovalsStopping = false;
       authLog("warn", "auth_handoff_drain_ownership_changed", { subsystem: "auth", auth_request_id: selfRequestId });
       return;
     }
@@ -7566,7 +7575,7 @@ export class AuthQueue {
       },
       {
         name: REMOVE_MERGED_BRANCHES_STEP,
-        run: async () => ({ branches: await this.removeLandedBranches(finalized, state) }),
+        run: async () => ({ branches: await this.landedBranches(finalized, state) }),
       },
     ];
 
@@ -7661,13 +7670,15 @@ export class AuthQueue {
       data: this.buildFinalizedPayload(finalizedRow, state),
     });
     this.markSuccessfulMergeFinalized(finalized, mergeHeadSha, finalizedAt);
+    void this.removeBranches({ merge: finalized });
   }
 
-  /** Test / self-merge restart hook — resolve once all enqueued finalizers settle. */
+  /** Test hook — resolve once all enqueued finalizers and the branch removals they started settle. */
   async drainFinalizers(): Promise<void> {
     const finishObservation = this.beginObservation();
     try {
       await this.finalizerQueue.drain();
+      await Promise.all(this.branchRemovals);
     } finally { finishObservation(); }
   }
 
@@ -7709,33 +7720,21 @@ export class AuthQueue {
   }
 
   /**
-   * The merge finalizer's branch-removal step. The candidate list is written
-   * before the first removal and each result as it lands, so a restart resumes
-   * the pending entries instead of rediscovering branches already removed.
+   * The merge finalizer's branch-removal step: the branches the merge landed,
+   * each `pending`. The checkout's removal runner removes them after the merge
+   * finalizes.
    */
-  private async removeLandedBranches(request: AuthRequest, state: FinalizerState): Promise<BranchRemoval[]> {
+  private async landedBranches(request: AuthRequest, state: FinalizerState): Promise<BranchRemoval[]> {
     if (request.type !== "merge") return [];
     this.requireExternalEffects("Merged-branch removal");
-    const landing = await this.mergeLanding(request);
-    const entry = state[REMOVE_MERGED_BRANCHES_STEP];
-    const branches = entry?.output?.branches ?? await listLandedBranches(
-      landing.checkoutRoot,
+    const listed = state[REMOVE_MERGED_BRANCHES_STEP]?.output?.branches;
+    if (listed) return listed;
+    return listLandedBranches(
+      (await this.mergeLanding(request)).checkoutRoot,
       request.head_branch ?? null,
       preservesHeadBranch(request),
       await this.landedWorkUnitBranches(request, state.resolve_ancestry_work_units?.output?.resolved_work_unit_ids ?? []),
     );
-    const record = () => {
-      state[REMOVE_MERGED_BRANCHES_STEP] = { state: "pending", attempts: entry?.attempts ?? 0, at: this.now(), output: { branches } };
-      this.writeFinalizerState(request.id, state);
-    };
-    record();
-    for (const [index, branch] of branches.entries()) {
-      if (branch.result !== "pending") continue;
-      if (this.disposed || !this.isDbOpen()) throw new Error("auth queue closed during merged-branch removal");
-      branches[index] = await this.removeLandedBranch(request, landing, branch);
-      record();
-    }
-    return branches;
   }
 
   private async removeLandedBranch(request: AuthRequest, landing: MergeLanding, branch: BranchRemoval): Promise<BranchRemoval> {
@@ -7769,61 +7768,171 @@ export class AuthQueue {
       .map(row => row.branch);
   }
 
-  private keptBranchRetry: Promise<void> | null = null;
+  /**
+   * One removal runner per checkout root. `again` asks a running one for
+   * another pass, and `sweep` makes that pass the idle tick's.
+   */
+  private readonly branchRemovalRunners = new Map<string, { again: boolean; sweep: boolean; done: Promise<void> }>();
+  private readonly mergeCheckoutRoots = new Map<string, string>();
+  private readonly branchRemovals = new Set<Promise<void>>();
+  /** Set by a self-merge restart: runners stop after the removal in hand, and no new one starts. */
+  private branchRemovalsStopping = false;
 
   /**
-   * Retry every finalized merge's branches kept for a running preview or a
-   * trash refusal, and rewrite the step's output through `writeFinalizerState`
-   * when a result changes. Runs from the idle maintenance tick.
+   * Remove pending branches and retry those kept for a running preview or a
+   * trash refusal, each checkout root in its own runner, so one slow removal
+   * holds up no other repository. A merge kicks the runner of its own
+   * checkout. The idle maintenance tick sweeps every checkout: it is the crash
+   * backstop, it also retries `failed` branches, and only its passes count
+   * toward failing a checkout the runner cannot reach.
    */
-  private retryKeptBranches(): Promise<void> {
-    if (!this.allowExternalEffects || this.disposed) return Promise.resolve();
-    this.keptBranchRetry ??= this.retryKeptBranchesNow()
-      .catch(error => { if (!this.disposed) authLog("warn", "auth_kept_branch_retry_failed", { subsystem: "auth", error: errorMessage(error) }); })
-      .finally(() => { this.keptBranchRetry = null; });
-    return this.keptBranchRetry;
+  private removeBranches(scope: { merge: AuthRequest } | "sweep"): Promise<void> {
+    if (!this.allowExternalEffects || this.disposed || this.branchRemovalsStopping) return Promise.resolve();
+    const removal = this.dispatchBranchRemovals(scope)
+      .catch(error => { if (!this.disposed) authLog("warn", "auth_branch_removal_failed", { subsystem: "auth", error: errorMessage(error) }); })
+      .finally(() => { this.branchRemovals.delete(removal); });
+    this.branchRemovals.add(removal);
+    return removal;
   }
 
-  private async retryKeptBranchesNow(): Promise<void> {
+  private async dispatchBranchRemovals(scope: { merge: AuthRequest } | "sweep"): Promise<void> {
     const finishObservation = this.beginObservation();
     try {
-      const rows = this.db.prepare(
-        `SELECT * FROM auth_requests
-          WHERE type = 'merge' AND status = 'completed' AND merge_finalized_at IS NOT NULL
-            AND json_valid(merge_finalizer_state)
-            AND EXISTS (
-              SELECT 1 FROM json_each(merge_finalizer_state, '$.${REMOVE_MERGED_BRANCHES_STEP}.output.branches') AS branch
-               WHERE json_extract(branch.value, '$.result') = 'kept'
-                 AND json_extract(branch.value, '$.reason') IN ('preview_running', 'trash_refused'))
-          ORDER BY created_at`,
-      ).all() as Record<string, unknown>[];
-      for (const row of rows) {
-        const request = mapRow(row);
-        const state = this.readFinalizerState(request.id);
-        const entry = state[REMOVE_MERGED_BRANCHES_STEP];
-        const branches = entry?.output?.branches;
-        if (!entry || !branches) continue;
-        let landing: MergeLanding;
-        try { landing = await this.mergeLanding(request); }
-        catch (error) {
-          authLog("warn", "auth_kept_branch_retry_failed", { subsystem: "auth", auth_request_id: request.id, error: errorMessage(error) });
-          continue;
-        }
-        let changed = false;
-        for (const [index, branch] of branches.entries()) {
-          if (!isRetriedKeptBranch(branch)) continue;
-          if (this.disposed || !this.isDbOpen()) return;
-          const next = await this.removeLandedBranch(request, landing, branch);
-          if (JSON.stringify(next) === JSON.stringify(branch)) continue;
-          branches[index] = next;
-          changed = true;
-        }
-        if (changed) {
-          state[REMOVE_MERGED_BRANCHES_STEP] = { ...entry, at: this.now(), output: { branches } };
-          this.writeFinalizerState(request.id, state);
-        }
+      const sweep = scope === "sweep";
+      const roots = new Set<string>();
+      for (const request of sweep ? this.branchRemovalRequests(true) : [scope.merge]) {
+        const root = await this.mergeCheckoutRoot(request, sweep);
+        if (root) roots.add(root);
       }
+      await Promise.all([...roots].map(root => this.runBranchRemovals(root, sweep)));
     } finally { finishObservation(); }
+  }
+
+  private runBranchRemovals(root: string, sweep: boolean): Promise<void> {
+    const running = this.branchRemovalRunners.get(root);
+    if (running) {
+      running.again = true;
+      running.sweep ||= sweep;
+      return running.done;
+    }
+    const runner = { again: true, sweep, done: Promise.resolve() };
+    this.branchRemovalRunners.set(root, runner);
+    runner.done = (async () => {
+      let finishObservation: (() => void) | null = null;
+      try {
+        finishObservation = this.beginObservation();
+        while (runner.again && !this.branchRemovalsHalted()) {
+          const passSweeps = runner.sweep;
+          runner.again = false;
+          runner.sweep = false;
+          await this.removeBranchesAt(root, passSweeps);
+        }
+      } finally {
+        // Synchronous with the last `again` check, so no kick lands on a runner that has stopped.
+        this.branchRemovalRunners.delete(root);
+        finishObservation?.();
+      }
+    })()
+      .catch(error => { if (!this.disposed) authLog("warn", "auth_branch_removal_failed", { subsystem: "auth", checkout_root: root, error: errorMessage(error) }); });
+    return runner.done;
+  }
+
+  private branchRemovalsHalted(): boolean {
+    return this.disposed || !this.isDbOpen() || this.branchRemovalsStopping;
+  }
+
+  /**
+   * Finalized merges with a branch still pending removal or kept for a reason
+   * that can clear, and on a sweep, one whose removal failed.
+   */
+  private branchRemovalRequests(sweep: boolean): AuthRequest[] {
+    return (this.db.prepare(
+      `SELECT * FROM auth_requests
+        WHERE type = 'merge' AND status = 'completed' AND merge_finalized_at IS NOT NULL
+          AND json_valid(merge_finalizer_state)
+          AND EXISTS (
+            SELECT 1 FROM json_each(merge_finalizer_state, '$.${REMOVE_MERGED_BRANCHES_STEP}.output.branches') AS branch
+             WHERE json_extract(branch.value, '$.result') = 'pending'
+                OR (? AND json_extract(branch.value, '$.result') = 'failed')
+                OR (json_extract(branch.value, '$.result') = 'kept'
+                    AND json_extract(branch.value, '$.reason') IN ('preview_running', 'trash_refused')))
+        ORDER BY created_at`,
+    ).all(sweep ? 1 : 0) as Record<string, unknown>[]).map(mapRow);
+  }
+
+  private async mergeCheckoutRoot(request: AuthRequest, sweep: boolean): Promise<string | null> {
+    const known = this.mergeCheckoutRoots.get(request.id);
+    if (known) return known;
+    const landing = await this.removalLanding(request, sweep);
+    if (landing) this.mergeCheckoutRoots.set(request.id, landing.checkoutRoot);
+    return landing?.checkoutRoot ?? null;
+  }
+
+  /**
+   * The merge's landing, or null after recording why the runner cannot reach
+   * it. Only sweeps count: a checkout missing or unreachable for
+   * `FINALIZER_MAX_ATTEMPTS` sweeps in a row fails every branch still to
+   * remove, once; a later sweep that reaches it clears the count.
+   */
+  private async removalLanding(request: AuthRequest, sweep: boolean): Promise<MergeLanding | null> {
+    let landing: MergeLanding | null = null;
+    let failure: string | null = null;
+    try { landing = await this.mergeLanding(request); }
+    catch (error) { failure = errorMessage(error) ?? String(error); }
+    const state = this.readFinalizerState(request.id);
+    const entry = state[REMOVE_MERGED_BRANCHES_STEP];
+    const branches = entry?.output?.branches;
+    if (!entry || !branches) return landing;
+    if (landing) {
+      if (entry.removal_failures) {
+        const { removal_failures: _cleared, ...rest } = entry;
+        state[REMOVE_MERGED_BRANCHES_STEP] = rest;
+        this.writeFinalizerState(request.id, state);
+      }
+      return landing;
+    }
+    if (!sweep) return null;
+    const checkout = request.cwd ?? request.target_repo_root;
+    const detail = !checkout || !existsSync(checkout)
+      ? `checkout ${checkout ?? "(unrecorded)"} no longer exists`
+      : failure ?? "checkout unreachable";
+    const failures = (entry.removal_failures ?? 0) + 1;
+    const next = failures >= FINALIZER_MAX_ATTEMPTS
+      ? branches.map(branch => branch.result === "pending" || isRetriedKeptBranch(branch)
+        ? { ...branch, result: "failed" as const, reason: null, detail }
+        : branch)
+      : branches;
+    if (failures > FINALIZER_MAX_ATTEMPTS && JSON.stringify(next) === JSON.stringify(branches)) return null;
+    authLog("warn", "auth_branch_removal_failed", { subsystem: "auth", auth_request_id: request.id, error: detail, failures });
+    state[REMOVE_MERGED_BRANCHES_STEP] = { ...entry, at: this.now(), removal_failures: failures, output: { branches: next } };
+    this.writeFinalizerState(request.id, state);
+    return null;
+  }
+
+  /**
+   * One pass over the merges landed in `root`. Each result is written as it
+   * lands, so a restart resumes the branches still pending, and a sweep's
+   * success rewrites a `failed` branch.
+   */
+  private async removeBranchesAt(root: string, sweep: boolean): Promise<void> {
+    for (const request of this.branchRemovalRequests(sweep)) {
+      if (await this.mergeCheckoutRoot(request, false) !== root) continue;
+      const landing = await this.removalLanding(request, sweep);
+      if (!landing) continue;
+      const state = this.readFinalizerState(request.id);
+      const entry = state[REMOVE_MERGED_BRANCHES_STEP];
+      const branches = entry?.output?.branches;
+      if (!entry || !branches) continue;
+      for (const [index, branch] of branches.entries()) {
+        if (branch.result !== "pending" && !isRetriedKeptBranch(branch) && !(sweep && branch.result === "failed")) continue;
+        if (this.branchRemovalsHalted()) return;
+        const next = await this.removeLandedBranch(request, landing, branch);
+        if (JSON.stringify(next) === JSON.stringify(branch)) continue;
+        branches[index] = next;
+        state[REMOVE_MERGED_BRANCHES_STEP] = { ...entry, at: this.now(), output: { branches } };
+        this.writeFinalizerState(request.id, state);
+      }
+    }
   }
 
   private beginObservation(): () => void {
@@ -8644,8 +8753,7 @@ export class AuthQueue {
       if (this.disposed || !this.isDbOpen()) return;
       this.recordActionOutcome(action.id, outcome.state, outcome.detail, outcome.state === "applied" ? this.now() : null);
     }
-    await this.keptBranchRetry;
-    await this.retryKeptBranches();
+    await this.removeBranches({ merge: request });
   }
 
   private recordActionOutcome(

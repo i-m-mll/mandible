@@ -115,10 +115,10 @@ export const REMOVE_MERGED_BRANCHES_STEP = "remove_merged_branches";
 export const BRANCH_REMOVAL_OUTPUT = z.object({
   branches: z.array(z.object({
     branch: z.string().min(1),
-    result: z.enum(["removed", "trashed", "kept", "pending"]),
+    result: z.enum(["removed", "trashed", "kept", "pending", "failed"]),
     reason: z.enum(BRANCH_KEPT_REASONS).nullable(),
     worktree_path: z.string().nullable(),
-    /** Why the trash service refused a `trash_refused` branch, in its own words. */
+    /** Why the trash service refused a `trash_refused` branch, or why a `failed` one could not be removed. */
     detail: z.string().optional(),
   })),
 });
