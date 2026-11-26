@@ -789,7 +789,7 @@ function refused(worktreePath: string, cause: string, outcome: TrashCreateOutcom
 
 /** Start or join the background deletion of what earlier removals in this checkout staged. */
 async function sweepRemoving(repoRoot: string): Promise<void> {
-  sweepStaged(await gitCommonDir(repoRoot));
+  sweepStaged(await gitCommonDir(repoRoot), "trash");
 }
 
 /**
@@ -811,7 +811,7 @@ async function removeLocalBranch(
     outcome.branch_removed = true;
     return;
   }
-  await withStagedRemoval(await gitCommonDir(repoRoot), async (staged) => {
+  await withStagedRemoval(await gitCommonDir(repoRoot), "trash", async (staged) => {
     try {
       fs.mkdirSync(path.dirname(staged), { recursive: true });
       fs.renameSync(worktree.path, staged);
@@ -1272,7 +1272,7 @@ async function expireDueTrashEntries(
       try {
         await sweepRemoving(checkout.root);
       } catch (error) {
-        getDaemonLogger()("warn", "trash_staged_sweep_failed", { subsystem: "trash", checkout: checkout.root, error: errorText(error) });
+        getDaemonLogger()("warn", "staged_sweep_failed", { subsystem: "trash", checkout: checkout.root, error: errorText(error) });
       }
     }
   }

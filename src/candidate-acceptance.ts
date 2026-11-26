@@ -24,7 +24,7 @@ import { acceptanceFailure, describeAcceptanceFailure, failureText, sentence, st
 import { runSupervisedCommand, type SupervisedCommandFailure } from "../scripts/process-group-supervisor.mjs";
 import { acceptanceBuildEnvironment, acceptanceBuildOutputs } from "../scripts/desktop-build-layout.mjs";
 import { withOwnedRunLock } from "../scripts/owned-run.mjs";
-import { removeInBackground, sweepStaged } from "./staged-deletion.js";
+import { removeInBackground } from "./staged-deletion.js";
 import { reclaimAcceptanceScratch, requireIdleAcceptanceWorkspace } from "../scripts/acceptance-workspace.mjs";
 
 export const CANDIDATE_ACCEPTANCE_INTERRUPTED = failureText("environment", "Acceptance stopped because the Mandible daemon restarted while it was running");
@@ -399,8 +399,11 @@ class AcceptanceWorkspace {
         || fs.realpathSync(path.resolve(gitDirectory, fs.readFileSync(path.join(gitDirectory, "gitdir"), "utf8").trim())) !== path.join(this.checkout, ".git")) {
       throw acceptanceFailure("environment", `Git does not bind ${this.checkout} to the acceptance worktree registration in this repository`);
     }
-    this.bound = { identity: fs.lstatSync(this.checkout), gitCommonDir: common };
-    sweepStaged(common);
+    const identity = fs.lstatSync(this.checkout);
+    if (fs.statSync(common).dev !== identity.dev) {
+      throw acceptanceFailure("environment", `The acceptance checkout at ${this.checkout} and the repository's Git directory at ${common} are on different volumes, so acceptance cannot move its build outputs out of the checkout`);
+    }
+    this.bound = { identity, gitCommonDir: common };
     if (existing) {
       this.removeBuildOutputs(common);
       await git(this.checkout, ["checkout", "--detach", "--force", pinSha], env, signal);
@@ -410,7 +413,7 @@ class AcceptanceWorkspace {
 
   /** Stage the build outputs out of the checkout; their deletion finishes in the background and decides nothing. */
   private removeBuildOutputs(gitCommonDir: string): void {
-    removeInBackground(gitCommonDir, acceptanceBuildOutputs(this.checkout).map(relative => path.join(this.checkout, relative)));
+    removeInBackground(gitCommonDir, "acceptance", acceptanceBuildOutputs(this.checkout).map(relative => path.join(this.checkout, relative)));
   }
 
   observeFailure(error: unknown): void {

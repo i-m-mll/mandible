@@ -79,6 +79,7 @@ esac
 `);
   write(path.join(scripts, "candidate-acceptance.mjs"), `#!/bin/sh
 set -eu
+if [ -e dist/stale ]; then printf '{"status":"failed","error":"stale build output"}\\n'; exit 1; fi
 mkdir -p dist ui/dist src-tauri/dist src-tauri/gen src-tauri/resources/app-payload/Contents src-tauri/resources/bun-runtime src-tauri/binaries \\
   src-tauri/target/release/bundle/macos src-tauri/target/aarch64-apple-darwin/debug/bundle/dmg
 touch dist/daemon ui/dist/assets src-tauri/dist/bootstrap src-tauri/gen/schema src-tauri/resources/app-payload/Contents/staged \\
@@ -106,7 +107,8 @@ printf '{"status":"passed","candidate":"%s"}\\n' "$(git rev-parse HEAD)"
   }).trim().split("\n").sort();
   const retained = ["!! .cache/typescript/check", "!! node_modules/dependency", "!! src-tauri/service-helper/target/release/helper", "!! src-tauri/target/release/deps/compiled"].sort();
   const staged = () => fs.readdirSync(path.join(fs.realpathSync(repoRoot), ".git", "mandible-removing"));
-  return { root, checkout, staged, ready, stopped, scratch, checkpoint, git, run, add, remaining, retained };
+  const gitCommonDir = fs.realpathSync(path.join(repoRoot, ".git"));
+  return { root, checkout, staged, gitCommonDir, ready, stopped, scratch, checkpoint, git, run, add, remaining, retained };
 }
 
 it("recreates only the missing acceptance checkout and clears all package outputs on a pass", async () => {
@@ -144,6 +146,28 @@ it("passes while deleting the outputs stalls and then fails, and the next run de
   await stagedDeletionsSettled();
   expect(f.staged()).toEqual([]);
   expect(f.remaining()).toEqual(f.retained);
+});
+
+it("starts each run without the build outputs an earlier run left in the checkout", async () => {
+  const f = fixture();
+  await expect(f.run()).resolves.toMatchObject({ status: "passed" });
+  fs.mkdirSync(path.join(f.checkout, "dist"));
+  fs.writeFileSync(path.join(f.checkout, "dist", "stale"), "");
+  await expect(f.run()).resolves.toMatchObject({ status: "passed" });
+});
+
+it("fails as an environment fault, naming both paths, when the checkout and the Git directory are on different volumes", async () => {
+  const f = fixture();
+  const statSync = fs.statSync.bind(fs);
+  vi.spyOn(fs, "statSync").mockImplementation(((target: fs.PathLike, options?: fs.StatSyncOptions) => {
+    const stats = statSync(target, options) as fs.Stats;
+    return target === f.gitCommonDir ? Object.assign(Object.create(Object.getPrototypeOf(stats)), stats, { dev: stats.dev + 1 }) : stats;
+  }) as typeof fs.statSync);
+  const outcome = await f.run();
+  expect(outcome).toMatchObject({ status: "failed", result: { phases: { checkout: { status: "failed" } } } });
+  expect(outcome.error).toContain(f.checkout);
+  expect(outcome.error).toContain(f.gitCommonDir);
+  expect(outcome.error).toMatch(/environment/i);
 });
 
 it("clears partial generated outputs when dependency preparation fails", async () => {

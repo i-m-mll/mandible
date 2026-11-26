@@ -14,8 +14,24 @@ import { getDaemonLogger } from "./daemon-log.js";
  */
 const STAGING_DIR = "mandible-removing";
 
+/** The component whose removal staged a path, for attributing its deletion in logs. */
+export type StagingSubsystem = "trash" | "acceptance";
+
+/**
+ * Staged names start with the subsystem that staged them. A name without a
+ * known prefix predates the prefix, when only trash staged.
+ */
+function stagedName(subsystem: StagingSubsystem): string {
+  return `${subsystem}.${randomUUID()}`;
+}
+
+function stagedSubsystem(name: string): StagingSubsystem {
+  return name.startsWith("acceptance.") ? "acceptance" : "trash";
+}
+
+/** Canonical, so every caller in one repository keys the same jobs and guards. */
 export function stagingDirectory(gitCommonDir: string): string {
-  return path.join(gitCommonDir, STAGING_DIR);
+  return path.join(fs.realpathSync(gitCommonDir), STAGING_DIR);
 }
 
 function errorText(error: unknown): string {
@@ -39,7 +55,7 @@ const deletionJobs = new Map<string, DeletionJob>();
  * the job already running there. A path whose delete fails, such as one a
  * process keeps writing into, is left for the next job.
  */
-function deleteStagedInBackground(dir: string): Promise<void> {
+function deleteStagedInBackground(dir: string, subsystem: StagingSubsystem): Promise<void> {
   const running = deletionJobs.get(dir);
   if (running) {
     running.again = true;
@@ -64,11 +80,11 @@ function deleteStagedInBackground(dir: string): Promise<void> {
           const staged = path.join(dir, name);
           if (attempted.has(staged) || uncommittedStaging.has(staged)) continue;
           attempted.add(staged);
-          await deleteStaged(staged);
+          await deleteStaged(staged, stagedSubsystem(name));
         }
       }
     } catch (error) {
-      getDaemonLogger()("warn", "trash_staged_sweep_failed", { subsystem: "trash", path: dir, error: errorText(error) });
+      getDaemonLogger()("warn", "staged_sweep_failed", { subsystem, path: dir, error: errorText(error) });
     } finally {
       deletionJobs.delete(dir);
     }
@@ -76,17 +92,17 @@ function deleteStagedInBackground(dir: string): Promise<void> {
   return job.done;
 }
 
-async function deleteStaged(staged: string): Promise<void> {
+async function deleteStaged(staged: string, subsystem: StagingSubsystem): Promise<void> {
   try {
     await fs.promises.rm(staged, { recursive: true, force: true, maxRetries: 3, retryDelay: 100 });
   } catch (error) {
-    getDaemonLogger()("warn", "trash_staged_delete_failed", { subsystem: "trash", path: staged, error: errorText(error) });
+    getDaemonLogger()("warn", "staged_delete_failed", { subsystem, path: staged, error: errorText(error) });
   }
 }
 
 /** Start or join the background deletion of what earlier removals in this repository staged. */
-export function sweepStaged(gitCommonDir: string): void {
-  void deleteStagedInBackground(stagingDirectory(gitCommonDir));
+export function sweepStaged(gitCommonDir: string, subsystem: StagingSubsystem): void {
+  void deleteStagedInBackground(stagingDirectory(gitCommonDir), subsystem);
 }
 
 /**
@@ -94,9 +110,9 @@ export function sweepStaged(gitCommonDir: string): void {
  * `remove` creates the staging directory. Nothing deletes the path while it
  * runs; once it resolves, the path is deleted in the background.
  */
-export async function withStagedRemoval<T>(gitCommonDir: string, remove: (staged: string) => Promise<T>): Promise<T> {
+export async function withStagedRemoval<T>(gitCommonDir: string, subsystem: StagingSubsystem, remove: (staged: string) => Promise<T>): Promise<T> {
   const dir = stagingDirectory(gitCommonDir);
-  const staged = path.join(dir, randomUUID());
+  const staged = path.join(dir, stagedName(subsystem));
   uncommittedStaging.add(staged);
   let result: T;
   try {
@@ -104,7 +120,7 @@ export async function withStagedRemoval<T>(gitCommonDir: string, remove: (staged
   } finally {
     uncommittedStaging.delete(staged);
   }
-  void deleteStagedInBackground(dir);
+  void deleteStagedInBackground(dir, subsystem);
   return result;
 }
 
@@ -114,19 +130,19 @@ export async function withStagedRemoval<T>(gitCommonDir: string, remove: (staged
  * own; a path that does not exist is skipped. The paths must be on the same
  * filesystem as the Git common dir.
  */
-export function removeInBackground(gitCommonDir: string, paths: readonly string[]): void {
+export function removeInBackground(gitCommonDir: string, subsystem: StagingSubsystem, paths: readonly string[]): void {
   const dir = stagingDirectory(gitCommonDir);
   fs.mkdirSync(dir, { recursive: true });
   try {
     for (const target of paths) {
       try {
-        fs.renameSync(target, path.join(dir, randomUUID()));
+        fs.renameSync(target, path.join(dir, stagedName(subsystem)));
       } catch (error) {
         if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
       }
     }
   } finally {
-    void deleteStagedInBackground(dir);
+    void deleteStagedInBackground(dir, subsystem);
   }
 }
 
