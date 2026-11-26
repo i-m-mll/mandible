@@ -16,6 +16,7 @@ import { AuthQueue } from "../src/auth-queue.js";
 import { setupOperator } from "../src/users/store.js";
 import { migratedMemoryDb } from "./helpers/ledger-fixtures.js";
 import { testRuntimeRoot } from "./helpers/runtime-isolation.js";
+import { answerProjectRef } from "./helpers/fake-project-registry.js";
 
 const CLI = path.join(process.cwd(), "bin", "mandible");
 
@@ -240,6 +241,7 @@ describe("auth request CLI change message composition", () => {
         res.end(JSON.stringify(MAIN_CLI_INSTANCE_RESPONSE));
         return;
       }
+      if (answerProjectRef(req, res, path.basename(repo))) return;
       if (req.method === "POST" && req.url === "/api/auth/check") {
         res.writeHead(200, { "Content-Type": "application/json" });
         res.end(

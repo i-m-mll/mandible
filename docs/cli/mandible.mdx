@@ -289,7 +289,7 @@ mandible auth request <branch> --title <text> --issue <id> (--message <text> | -
 | `--diff-summary <text>` | Override diff (auto-generated, truncated at 100KB) |
 | `--handoff <text>` | Post-merge handoff note for next session |
 | `--depends-on <id>` | Auth request ID that must complete first |
-| `--repo <name>` | Override auto-detected repo name |
+| `--repo <project>` | Registered project; must resolve to the cwd checkout's project |
 | `--cwd <path>` | Override auto-detected protected branch worktree path |
 | `--target <branch>` | Override auto-detected target branch |
 | `--json` | Print the submission response as JSON |
@@ -300,7 +300,7 @@ mandible auth request <branch> --title <text> --issue <id> (--message <text> | -
 The script auto-detects:
 - Protected branch (`develop` if it exists, otherwise `main`)
 - Protected branch worktree path (from `git worktree list`)
-- Repo name (from git common dir)
+- Project key (the registered project of the cwd checkout; `--repo` must resolve to the same project)
 
 The daemon captures merge counts and the unified diff from the exact reviewed
 commits. The CLI displays the returned counts rather than computing a second

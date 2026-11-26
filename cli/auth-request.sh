@@ -45,7 +45,7 @@
 #
 # Options:
 #   --diff-summary <text>   Unified diff for a non-merge request (the daemon captures a merge's own)
-#   --repo <name>           Repo name (auto-detected from git toplevel basename)
+#   --repo <project>        Registered project (merge: resolved from the cwd checkout and must match it)
 #   --cwd <path>            Merge: protected worktree override. Other types: required execution directory
 #   --target <branch>       Override auto-detected target/base branch (default: protected branch)
 #   --depends-on <id>       Repeat for each prerequisite that must finish before approval
