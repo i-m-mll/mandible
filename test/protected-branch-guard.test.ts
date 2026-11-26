@@ -25,7 +25,7 @@ import { addCredential, createUser, revokeCredential, setupOperator } from "../s
 // throwaway keys standing in for the operator's two signing keys and an
 // agent.
 const LAUNCHER = fileURLToPath(new URL("../bin/mandible", import.meta.url));
-const MAIN_ZSH = fileURLToPath(new URL("../cli/main.zsh", import.meta.url));
+const INSTALLED_COMMAND = fileURLToPath(new URL("../scripts/installed-command.mjs", import.meta.url));
 const GUARD_SCRIPT = fileURLToPath(new URL("../hooks/git/reference-transaction", import.meta.url));
 
 interface Key {
@@ -230,17 +230,6 @@ describe("protected-branch guard hook", () => {
     expect(gitOk(work, ["rev-parse", "main"])).toBe(gitOk(work, ["rev-parse", "origin/main"]));
   });
 
-  it("still guards through cli/main.zsh, the route of launchers that predate the launcher fast path", () => {
-    gitOk(worktree, ["commit", "-q", "--allow-empty", "-m", "unsigned"]);
-    const update = (ref: string) => `${"0".repeat(40)} ${gitOk(worktree, ["rev-parse", "HEAD"])} ${ref}\n`;
-    const viaMainZsh = (transaction: string) =>
-      spawnSync("/bin/zsh", [MAIN_ZSH, "git-guard", "prepared"], { cwd: work, input: transaction, encoding: "utf8", env: gitEnv() });
-    expect(viaMainZsh(update("refs/heads/scratch")).status).toBe(0);
-    const refused = viaMainZsh(update("refs/heads/main"));
-    expect(refused.status).not.toBe(0);
-    expect(refused.stderr).toContain("refusing to move protected branch 'main'");
-  });
-
   it("leaves unregistered repositories alone and warns once when the projection is missing", () => {
     const other = path.join(tempDir, "other");
     gitOk(tempDir, ["init", "-q", "-b", "main", other]);
@@ -315,5 +304,21 @@ describe("mandible git-guard in the installed layout", () => {
 
     fs.rmSync(path.join(resources, "hooks/git/reference-transaction"));
     expect(guard(unprotectedUpdate).status).not.toBe(0);
+  });
+
+  it("guards through scripts/installed-command.mjs, the route of launchers that predate the environment fragment", () => {
+    const runtime = spawnSync("/bin/sh", [fileURLToPath(new URL("../scripts/bun-runtime.sh", import.meta.url)), "--bun-only"], { encoding: "utf8" });
+    expect(runtime.status, runtime.stderr).toBe(0);
+    fs.mkdirSync(path.join(resources, "scripts"));
+    fs.copyFileSync(INSTALLED_COMMAND, path.join(resources, "scripts/installed-command.mjs"));
+    gitOk(worktree, ["commit", "-q", "--allow-empty", "-m", "unsigned"]);
+    const update = (ref: string) => `${"0".repeat(40)} ${gitOk(worktree, ["rev-parse", "HEAD"])} ${ref}\n`;
+    const viaOldLauncher = (transaction: string) =>
+      spawnSync(runtime.stdout.trim(), ["--no-install", path.join(resources, "scripts/installed-command.mjs"), "git-guard", "prepared"],
+        { cwd: work, input: transaction, encoding: "utf8", env: gitEnv() });
+    expect(viaOldLauncher(update("refs/heads/scratch")).status).toBe(0);
+    const refused = viaOldLauncher(update("refs/heads/main"));
+    expect(refused.status).not.toBe(0);
+    expect(refused.stderr).toContain("refusing to move protected branch 'main'");
   });
 });

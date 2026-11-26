@@ -6,7 +6,7 @@ import { fileURLToPath } from 'node:url';
 import { execFileSync } from 'node:child_process';
 import { stageCoworkRuntime } from './stage-cowork-runtime.mjs';
 import { installPinnedCaddy } from './pinned-caddy.mjs';
-import { RELEASE_SCHEMA, installedFileIdentity } from './installed-release.mjs';
+import { RELEASE_SCHEMA, installedEnvironmentFragment, installedFileIdentity } from './installed-release.mjs';
 import { trackedSourceDigest } from './build-revision.mjs';
 import { checkoutRepositoryIdentity } from '../src/ledger/projects.ts';
 import { buildBundleService, stageBundleServices } from './prepare-bundle-services.mjs';
@@ -139,6 +139,7 @@ case "\${1:-}" in
   *) echo 'Installed runtime selector supports --exec and --bun-only only' >&2; exit 1 ;;
 esac
 `, { mode: 0o755 });
+  fs.writeFileSync(path.join(resources, 'scripts/installed-environment.sh'), installedEnvironmentFragment(native), { mode: 0o644 });
   const commitInfo = run('git', ['show', '-s', '--format=%s%n%cI', provenance.commit]).split('\n');
   const release = { schema: RELEASE_SCHEMA, handoff_protocol: 2, version: JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8')).version,
     layout: { kind: 'macos-app', roots: { resources: '.', executables: '../MacOS', libraries: '../Frameworks', agents: '../Library/LaunchAgents', helpers: '../Helpers' } },
