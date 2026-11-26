@@ -187,6 +187,48 @@ describe("landed issue accounting", () => {
       expect(store.getIssue(split.id).status).toBe("open");
     });
 
+    describe("an unconditional closure resolves only the units its merge landed (issue 618ae40)", () => {
+      async function closingFirstLane() {
+        const done = issue("Done when the first lane merges", "done");
+        commitOnBranch(repo, "feature/one", { "one.txt": "one\n" });
+        unit("wu-one", done, "feature/one");
+        const request = await submit("feature/one", { issue_closures: [done.short_id], actions: [{ kind: "issue_close", target_issue_ref: done.short_id, payload: {} }] });
+        expect(closures(request.id)).toEqual([[done.short_id, false, "staged"]]);
+        return { done, request };
+      }
+
+      it("leaves a unit another request holds in its custody", async () => {
+        const { done, request } = await closingFirstLane();
+        commitOnBranch(repo, "feature/two", { "two.txt": "two\n" });
+        unit("wu-two", done, "feature/two");
+        const holder = await submit("feature/two", { issue_closures: [done.short_id] });
+        db.prepare("UPDATE work_units SET auth_request_id = ? WHERE id = 'wu-two'").run(holder.id);
+        // With its branch gone only custody marks the unit as the holder's work.
+        git(repo, ["branch", "-D", "feature/two"]);
+
+        await land(request.id);
+        expect(db.prepare("SELECT state, landed_commit, auth_request_id FROM work_units WHERE id = 'wu-two'").get())
+          .toEqual({ state: "committed", landed_commit: null, auth_request_id: holder.id });
+      });
+
+      it("leaves a unit in another repository committed", async () => {
+        const { done, request } = await closingFirstLane();
+        unit("wu-there", done, "feature/one", "committed", "other-repository");
+
+        await land(request.id);
+        expect(unitState("wu-there")).toEqual({ state: "committed", landed_commit: null });
+      });
+
+      it("leaves an unheld lane whose live branch the merge does not contain committed", async () => {
+        const { done, request } = await closingFirstLane();
+        commitOnBranch(repo, "feature/two", { "two.txt": "two\n" });
+        unit("wu-two", done, "feature/two");
+
+        await land(request.id);
+        expect(unitState("wu-two")).toEqual({ state: "committed", landed_commit: null });
+      });
+    });
+
     it("leaves a held issue with no decision open without asking, and --closes-issue makes its closure conditional", async () => {
       const unfinished = issue("Held, not done");
       commitOnBranch(repo, "feature/multi", { "multi.txt": "multi\n" });

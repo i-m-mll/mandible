@@ -148,7 +148,7 @@ import {
 import { getLedgerIssueContentDigest } from "./ledger/issue-heads.js";
 import { resolveProjectRef } from "./ledger/project-registry.js";
 import {
-  SUBMISSION_DECISION_SYNTAX, accountLandedIssues, currentHolds, describeAccountingRefusals,
+  SUBMISSION_DECISION_SYNTAX, accountLandedIssues, branchTip, currentHolds, describeAccountingRefusals,
   type DecisionSyntax, type IssueAccounting, type IssueAccountingRefusal,
 } from "./landed-issues.js";
 import { LedgerStore } from "./ledger/store.js";
@@ -600,7 +600,7 @@ type BaseTransitionResult =
   | { accounted: true }
   | { accounted: false; reason: string; detail: Record<string, unknown> };
 
-type ClosureWorkUnitCandidate = { id: string; repo_id: string; auth_request_id: string | null };
+type ClosureWorkUnitCandidate = { id: string; repo_id: string; branch: string | null; auth_request_id: string | null };
 
 /**
  * Whether a merge that closes a unit's issue landed that unit: the unit is in
@@ -8861,24 +8861,37 @@ export class AuthQueue {
    * that broadcast. Observe identity before the DB-only commit; no ancestry scan:
    * 1. Work units whose auth_request_id matches the completed request
    * 2. Work units whose branch matches the auth request's head_branch
-   * 4. Work units of the issues the request's applying closures name, in its
-   *    repo and held by no other request (issue 618ae40)
+   * 4. Work units of the issues the request's applying closures name that it
+   *    landed (closureUnitsLanded, issue 618ae40)
    * The ancestry scan (original step 3) and retention sweep spawn git and move
    * to Stage 3 (resolveAncestryWorkUnitsOnMerge). Bug: 8a281b3.
    */
   private async resolveDirectWorkUnitsOnMerge(completed: AuthRequest): Promise<{ resolvedIds: string[]; observation: string }> {
     const observed = this.observationToken(completed.id, completed);
     const read = () => (completed.head_branch ? this.db.prepare("SELECT * FROM work_units WHERE branch = ? AND state IN ('open', 'committed', 'abandoned') ORDER BY id").all(completed.head_branch) as Record<string, unknown>[] : []).map(row => Object.fromEntries(["id", "repo_id", "branch", "state", "auth_request_id", "assigned_session_id", "owner_user_id", "responsibility_session_id", "custody_generation"].map(key => [key, row[key] ?? null]))) as Array<{ repo_id: string }>;
-    const readClosure = () => this.closureWorkUnitCandidates(this.explicitClosureIssueRefs(completed));
+    const readClosure = () => {
+      const candidates = this.closureWorkUnitCandidates(this.explicitClosureIssueRefs(completed));
+      const branches = [...new Set(candidates.flatMap(row => row.branch ? [row.branch] : []))];
+      const snapshots = branches.length === 0 ? [] : this.db.prepare(
+        `SELECT branch, repo_root, last_commit_hash FROM branches
+         WHERE last_commit_hash IS NOT NULL AND branch IN (SELECT value FROM json_each(?))
+         ORDER BY branch, repo_root`,
+      ).all(JSON.stringify(branches)) as Array<{ branch: string; repo_root: string; last_commit_hash: string }>;
+      return { candidates, snapshots };
+    };
     for (let attempt = 0; ; attempt++) {
-      const rows = [...read(), ...readClosure()];
-      const identity = await observeRepoIdentities(this.db, [completed.repo, ...rows.map(row => row.repo_id)], [completed.target_repo_root, completed.cwd, ...rows.map(row => row.repo_id)], this.phaseAbort.signal);
+      const rows = read();
+      const closure = readClosure();
+      const readSet = JSON.stringify([rows, closure]);
+      const repoValues = [...rows.map(row => row.repo_id), ...closure.candidates.map(row => row.repo_id), ...closure.snapshots.map(row => row.repo_root)];
+      const identity = await observeRepoIdentities(this.db, [completed.repo, ...repoValues], [completed.target_repo_root, completed.cwd, ...repoValues], this.phaseAbort.signal);
+      const landedByClosure = await this.closureUnitsLanded(completed, closure, requestRepoMatcher(this.db, completed, identity));
       try {
         return this.db.transaction(() => {
           identity.assertCurrent();
           this.assertObservation(completed.id, observed);
-          if (JSON.stringify([...read(), ...readClosure()]) !== JSON.stringify(rows)) throw new RepoIdentityReadSetChanged("Work-unit authority changed during direct resolution");
-          const resolvedIds = this.resolveDirectWorkUnitsFromIdentities(completed, identity);
+          if (JSON.stringify([read(), readClosure()]) !== readSet) throw new RepoIdentityReadSetChanged("Work-unit authority changed during direct resolution");
+          const resolvedIds = this.resolveDirectWorkUnitsFromIdentities(completed, identity, landedByClosure);
           return { resolvedIds, observation: this.observationToken(completed.id) };
         })();
       } catch (error) {
@@ -8887,7 +8900,33 @@ export class AuthQueue {
     }
   }
 
-  private resolveDirectWorkUnitsFromIdentities(completed: AuthRequest, identity: RepoIdentityObservation): string[] {
+  /**
+   * The closure-matched units this merge landed, as submission accounting
+   * judges them: in the merge's repo, held by no other request, and either
+   * untraceable (no branch tip nor scanner snapshot) or with a tip the merge
+   * contains. A unit with a live tip outside the merge holds its issue open.
+   */
+  private async closureUnitsLanded(
+    completed: AuthRequest,
+    closure: { candidates: ClosureWorkUnitCandidate[]; snapshots: Array<{ branch: string; repo_root: string; last_commit_hash: string }> },
+    sameRepo: RequestRepoMatcher,
+  ): Promise<Set<string>> {
+    const landed = new Set<string>();
+    const mergeCommit = landedCommitOfMerge(completed.output);
+    const root = completed.cwd ?? completed.target_repo_root;
+    for (const row of closure.candidates) {
+      if (!workUnitLandedByClosure(row, completed, sameRepo)) continue;
+      const tip = row.branch
+        ? await branchTip(sameRepo.roots, row.branch)
+          ?? closure.snapshots.find(snapshot => snapshot.branch === row.branch && sameRepo.matches(snapshot.repo_root))?.last_commit_hash
+          ?? null
+        : null;
+      if (tip === null || (mergeCommit && root && await this.gitIsAncestor(root, tip, mergeCommit))) landed.add(row.id);
+    }
+    return landed;
+  }
+
+  private resolveDirectWorkUnitsFromIdentities(completed: AuthRequest, identity: RepoIdentityObservation, landedByClosure: ReadonlySet<string>): string[] {
     const now = this.now();
     const landed = landedCommitOfMerge(completed.output);
     const update = this.db.prepare(
@@ -8936,7 +8975,7 @@ export class AuthQueue {
     // 4. Lane units of the issues this merge closes, whose branches
     // integration cleanup may already have deleted.
     for (const row of this.closureWorkUnitCandidates(explicitClosureIssueRefs)) {
-      if (!resolvedIds.has(row.id) && workUnitLandedByClosure(row, completed, sameRepo)) {
+      if (!resolvedIds.has(row.id) && landedByClosure.has(row.id)) {
         mutateWorkUnit(this.db, row.id, () => resolveStmt.run(now, completed.id, row.id));
         resolvedIds.add(row.id);
       }
@@ -8960,15 +8999,15 @@ export class AuthQueue {
   private closureWorkUnitCandidates(closureIssueRefs: ReadonlySet<string>): ClosureWorkUnitCandidate[] {
     if (closureIssueRefs.size === 0) return [];
     const linked = new Set(this.tableExists("ledger_work_unit_issue_links")
-      ? (this.db.prepare("SELECT work_unit_id, issue_id FROM ledger_work_unit_issue_links").all() as Array<{ work_unit_id: string; issue_id: string }>)
-        .filter(row => closureIssueRefs.has(row.issue_id)).map(row => row.work_unit_id)
+      ? (this.db.prepare("SELECT work_unit_id FROM ledger_work_unit_issue_links WHERE issue_id IN (SELECT value FROM json_each(?))")
+        .all(JSON.stringify([...closureIssueRefs])) as Array<{ work_unit_id: string }>).map(row => row.work_unit_id)
       : []);
     const refs = new Set(closureIssueRefs);
     return (this.db.prepare(
-      "SELECT id, issue_id, ledger_issue_id, repo_id, auth_request_id FROM work_units WHERE state IN ('open', 'committed') ORDER BY id"
+      "SELECT id, issue_id, ledger_issue_id, repo_id, branch, auth_request_id FROM work_units WHERE state IN ('open', 'committed') ORDER BY id"
     ).all() as Array<ClosureWorkUnitCandidate & { issue_id: string | null; ledger_issue_id: string | null }>)
       .filter(row => linked.has(row.id) || this.workUnitMatchesIssueRefs(row, refs))
-      .map(({ id, repo_id, auth_request_id }) => ({ id, repo_id, auth_request_id }));
+      .map(({ id, repo_id, branch, auth_request_id }) => ({ id, repo_id, branch, auth_request_id }));
   }
 
   /**
