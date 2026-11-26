@@ -23,11 +23,18 @@ import { canonicalRepoKeyForPath } from "./repo-identity.js";
 export const MAINTENANCE_TASKS = ["commit-graph", "loose-objects", "incremental-repack"] as const;
 export const MAINTENANCE_INTERVAL_MS = 60 * 60 * 1000;
 const STALE_LOCK_MS = 24 * 60 * 60 * 1000;
+export const MAINTENANCE_OVERDUE_MS = 30 * 60 * 1000;
+
+interface Run {
+  done: Promise<void>;
+  startedAt: number;
+  overdue: boolean;
+}
 
 /** Per repository, keyed by the realpath of its Git common dir. */
 interface RepoState {
   holds: number;
-  run: Promise<void> | null;
+  run: Run | null;
   checkedAt: number;
   maintainedRefs: string | null;
 }
@@ -45,9 +52,26 @@ function stateFor(key: string): RepoState {
   return state;
 }
 
-function anyRunning(): boolean {
-  for (const state of repos.values()) if (state.run) return true;
-  return false;
+/**
+ * Whether a pass that is not overdue is running. An overdue pass is logged
+ * once and no longer blocks other repositories, so one hung pass cannot stop
+ * maintenance everywhere; it still blocks its own repository.
+ */
+function anyOnSchedule(now: number): boolean {
+  let onSchedule = false;
+  for (const [key, state] of repos) {
+    const run = state.run;
+    if (!run || run.overdue) continue;
+    if (now - run.startedAt < MAINTENANCE_OVERDUE_MS) {
+      onSchedule = true;
+      continue;
+    }
+    run.overdue = true;
+    getDaemonLogger()("warn", "repo_maintenance_overdue", {
+      subsystem: "repo-maintenance", repo: key, elapsed_ms: now - run.startedAt,
+    });
+  }
+  return onSchedule;
 }
 
 /** Run `operation` while no new maintenance pass starts in the repository at `repoPath`. */
@@ -110,7 +134,8 @@ function start(state: RepoState, key: string, root: string, refs: string): void 
   child.unref();
   let stderr = "";
   child.stderr!.on("data", (chunk: Buffer) => { stderr = (stderr + chunk.toString("utf8")).slice(-4096); });
-  const run: Promise<void> = new Promise<void>((resolve) => {
+  const run: Run = { startedAt, overdue: false, done: Promise.resolve() };
+  run.done = new Promise<void>((resolve) => {
     const finish = (code: number | null, signal: NodeJS.Signals | null, spawnError?: Error) => {
       if (state.run !== run) return;
       state.run = null;
@@ -135,7 +160,7 @@ function start(state: RepoState, key: string, root: string, refs: string): void 
  * at a time across all repositories, as a detached child process.
  */
 export async function startDueRepoMaintenance(db: Db, now = Date.now()): Promise<void> {
-  if (stopped || scanning || anyRunning()) return;
+  if (stopped || scanning || anyOnSchedule(Date.now())) return;
   scanning = true;
   try {
     for (const project of listProjects(db)) {
@@ -144,7 +169,7 @@ export async function startDueRepoMaintenance(db: Db, now = Date.now()): Promise
         const key = await canonicalRepoKeyForPath(checkout.root);
         if (!key) continue;
         const state = stateFor(key);
-        if (state.holds > 0 || now - state.checkedAt < MAINTENANCE_INTERVAL_MS) continue;
+        if (state.run || state.holds > 0 || now - state.checkedAt < MAINTENANCE_INTERVAL_MS) continue;
         state.checkedAt = now;
         const refs = await refsFingerprint(checkout.root);
         if (stopped) return;
@@ -174,12 +199,12 @@ export function stopRepoMaintenance(): void {
 
 /** Test hook: the pass running in the repository with this key, if any. */
 export function runningRepoMaintenance(key: string): Promise<void> | null {
-  return repos.get(key)?.run ?? null;
+  return repos.get(key)?.run?.done ?? null;
 }
 
 /** Test hook: wait for every running pass, then forget every repository's schedule and start again. */
 export async function resetRepoMaintenance(): Promise<void> {
-  await Promise.all([...repos.values()].map((state) => state.run));
+  await Promise.all([...repos.values()].map((state) => state.run?.done));
   repos.clear();
   stopped = false;
 }

@@ -2,12 +2,13 @@ import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { Db } from "../src/db.js";
 import { addOrUpdateCheckout, addProject } from "../src/ledger/project-registry.js";
 import {
   MAINTENANCE_INTERVAL_MS,
+  MAINTENANCE_OVERDUE_MS,
   resetRepoMaintenance,
   runningRepoMaintenance,
   startDueRepoMaintenance,
@@ -49,7 +50,9 @@ describe.sequential("repo maintenance", () => {
   });
 
   afterEach(async () => {
+    vi.restoreAllMocks();
     await resetRepoMaintenance();
+    vi.unstubAllEnvs();
     db.close();
     fs.rmSync(tempDir, { recursive: true, force: true });
   });
@@ -105,5 +108,31 @@ describe.sequential("repo maintenance", () => {
 
     await startDueRepoMaintenance(db, 10 * MAINTENANCE_INTERVAL_MS);
     expect(runningRepoMaintenance(key)).not.toBeNull();
+  });
+
+  it("lets other repositories start once a pass is overdue", async () => {
+    const realGit = spawnSync("sh", ["-c", "command -v git"], { encoding: "utf8" }).stdout.trim();
+    const bin = path.join(tempDir, "bin");
+    fs.mkdirSync(bin);
+    fs.writeFileSync(path.join(bin, "git"), `#!/bin/sh\nif [ "$1" = maintenance ]; then sleep 2; exit 0; fi\nexec ${realGit} "$@"\n`, { mode: 0o755 });
+    vi.stubEnv("PATH", `${bin}:${process.env.PATH}`);
+    const other = path.join(tempDir, "other");
+    fs.mkdirSync(other);
+    git(other, ["init", "-b", "main"]);
+    git(other, ["commit", "--allow-empty", "-m", "base"]);
+    addProject(db, { project_key: "other", display_name: "Other" }, 3);
+    addOrUpdateCheckout(db, "other", { root: other, work_repo_id: "other-local", name: "other", default_branch: "main" }, 4);
+    const otherKey = fs.realpathSync(path.join(other, ".git"));
+
+    await startDueRepoMaintenance(db, 10 * MAINTENANCE_INTERVAL_MS);
+    const [hung, waiting] = runningRepoMaintenance(key) ? [key, otherKey] : [otherKey, key];
+    await startDueRepoMaintenance(db, 10 * MAINTENANCE_INTERVAL_MS);
+    expect(runningRepoMaintenance(waiting)).toBeNull();
+
+    const now = Date.now();
+    vi.spyOn(Date, "now").mockReturnValue(now + MAINTENANCE_OVERDUE_MS);
+    await startDueRepoMaintenance(db, 10 * MAINTENANCE_INTERVAL_MS);
+    expect(runningRepoMaintenance(waiting)).not.toBeNull();
+    expect(runningRepoMaintenance(hung)).not.toBeNull();
   });
 });
