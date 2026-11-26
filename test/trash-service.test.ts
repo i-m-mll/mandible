@@ -12,6 +12,7 @@ import {
   gcTrashEntries,
   listTrashEntries,
   restoreTrashEntry,
+  stagedDeletionsSettled,
   startTrashGcScheduler,
   stopTrashGcScheduler,
   trashBranch,
@@ -476,6 +477,36 @@ describe.sequential("trash custody", () => {
       await new Promise((resolve) => writer.exitCode !== null || writer.signalCode !== null ? resolve(null) : writer.once("exit", resolve));
     }
     await gcTrashEntries(db);
+    await stagedDeletionsSettled();
+    expect(fs.readdirSync(removingDir())).toEqual([]);
+  });
+
+  it("returns once the worktree is staged and deletes the staged files in the background", async () => {
+    landFeatureCommit();
+    for (let i = 0; i < 20; i++) {
+      const dir = path.join(featureWorktree, "node_modules", `d${i}`);
+      fs.mkdirSync(dir, { recursive: true });
+      for (let j = 0; j < 250; j++) fs.writeFileSync(path.join(dir, `f${j}`), "x");
+    }
+    fs.appendFileSync(path.join(repoRoot, ".git", "info", "exclude"), "node_modules/\n");
+
+    const removal = await trashBranch(db, { project: "trash-test", branch: "feature/trash", reason: "merged", merged_into: "main" });
+    expect(removal.result).toBe("removed");
+    expect(fs.existsSync(featureWorktree)).toBe(false);
+    expect(branchPresent("feature/trash")).toBe(false);
+    expect(fs.readdirSync(removingDir())).toHaveLength(1);
+
+    await stagedDeletionsSettled();
+    expect(fs.readdirSync(removingDir())).toEqual([]);
+  });
+
+  it("deletes what an interrupted deletion left staged at the next sweep", async () => {
+    const leftover = path.join(removingDir(), "interrupted", "nested");
+    fs.mkdirSync(leftover, { recursive: true });
+    fs.writeFileSync(path.join(leftover, "file"), "x");
+
+    expect((await trashBranch(db, { project: "trash-test", branch: "feature/trash", reason: "manual" })).result).toBe("trashed");
+    await stagedDeletionsSettled();
     expect(fs.readdirSync(removingDir())).toEqual([]);
   });
 

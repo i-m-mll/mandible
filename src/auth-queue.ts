@@ -185,6 +185,7 @@ import { retireFailedDelivery } from './failed-delivery-retirement.js';
 import { authPublicationSnapshot, authRequestSnapshot, authSnapshotDigest } from "./auth-request-snapshot.js";
 import { NOTICE_STATUSES, type OutcomeReporter } from "./notices/contract.js";
 import { NoticeLog, type NoticeCause } from "./notices/log.js";
+import { startDueRepoMaintenance, withRepoKeyMaintenancePaused } from "./repo-maintenance.js";
 import type {
   AuthConvergence,
   AuthDependencyProjection,
@@ -1301,6 +1302,7 @@ export class AuthQueue {
           // Issue 7d83fe5 — then bring pending candidates current once no
           // runtime handoff lock is held.
           void this.convergeWhileIdle();
+          if (this.allowExternalEffects) void startDueRepoMaintenance(this.db);
         }
       } catch (error) {
         if (this.disposed || !this.isDbOpen()) {
@@ -6464,14 +6466,14 @@ export class AuthQueue {
                 this.broadcast({ event: DOMAIN_EVENTS.AUTH_UPDATED, data: { request: this.requireRequest(request.id) } });
               }
               const nativeResult = this.applyBriefingConversion(request);
-              const result = nativeResult ?? await this.executor({
+              const result = nativeResult ?? await withRepoKeyMaintenancePaused(chainKey, () => this.executor({
                 request_id: request.id,
                 command: request.command,
                 cwd: request.cwd,
                 onOutput: (chunk) => { if (execution && this.executionIsCurrent(request.id, execution)) this.handleOutput(chunk); },
                 env: executionEnv,
                 mandibleArgs: this.localMergeArguments(request),
-              });
+              }));
               executionResult = result;
               if (!this.executionIsCurrent(request.id, execution)) return;
               const durableAtomic = extractAtomicMergeState(this.requireRequest(request.id).output);
