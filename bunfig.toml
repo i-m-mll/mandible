@@ -3,3 +3,6 @@ auto = "disable"
 
 [run]
 bun = true
+
+[test]
+pathIgnorePatterns = ["worktrees/**"]
