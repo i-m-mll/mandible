@@ -46,7 +46,7 @@ Both are generated from the protection config and the user registry (`src/protec
 
 ## Cost
 
-Git runs the hook in every transaction state, and a plain `git fetch` opens one transaction per updated ref. The hook therefore reads small transactions with shell builtins and dismisses non-protected branches using the projection's `names` line, so its cost over an empty hook is well under a millisecond per call. Checking a protected update runs `git` and `ssh-keygen` and takes tens of milliseconds.
+Git runs the hook in every transaction state, and a plain `git fetch` opens one transaction per updated ref. The hook therefore reads small transactions with shell builtins and dismisses non-protected branches using the projection's `names` line, so its cost over an empty hook is well under a millisecond per call. Checking a protected update runs `git` and `ssh-keygen` and takes tens of milliseconds. `mandible git-guard` execs the hook from the launcher (`bin/mandible`) before any runtime starts, so in the `prepared` state the installed route costs three `sh` starts: the dotfiles dispatcher, the launcher and the hook, about 10 ms. The other states exit in the dispatcher.
 
 ## Installation and limits
 

@@ -24,7 +24,9 @@ import { addCredential, createUser, revokeCredential, setupOperator } from "../s
 // daemon writes for it. The guard runs against real repositories here, with
 // throwaway keys standing in for the operator's two signing keys and an
 // agent.
-const GUARD_HOOKS = fileURLToPath(new URL("../hooks/git", import.meta.url));
+const LAUNCHER = fileURLToPath(new URL("../bin/mandible", import.meta.url));
+const MAIN_ZSH = fileURLToPath(new URL("../cli/main.zsh", import.meta.url));
+const GUARD_SCRIPT = fileURLToPath(new URL("../hooks/git/reference-transaction", import.meta.url));
 
 interface Key {
   path: string;
@@ -59,7 +61,7 @@ function gitEnv(): NodeJS.ProcessEnv {
     GIT_COMMITTER_EMAIL: "guard-test@example.invalid",
   };
   for (const key of Object.keys(env)) {
-    if (/^GIT_CONFIG_(COUNT|PARAMETERS|KEY_\d+|VALUE_\d+)$/.test(key) || key === "GIT_DIR") delete env[key];
+    if (/^GIT_CONFIG_(COUNT|PARAMETERS|KEY_\d+|VALUE_\d+)$/.test(key) || key === "GIT_DIR" || key === "MANDIBLE_RELEASE_ROOT") delete env[key];
   }
   return env;
 }
@@ -89,6 +91,16 @@ function makeKey(name: string): Key {
       .trim()
       .split(/\s+/)[1]!,
   };
+}
+
+/** A hooks directory whose reference-transaction hook takes the dispatcher's route, `mandible git-guard`. */
+function guardHooksDir(): string {
+  const dir = path.join(tempDir, "hooks");
+  if (!fs.existsSync(dir)) {
+    fs.mkdirSync(dir);
+    fs.writeFileSync(path.join(dir, "reference-transaction"), `#!/bin/sh\nexec '${LAUNCHER}' git-guard "$@"\n`, { mode: 0o755 });
+  }
+  return dir;
 }
 
 function commonDirOf(repo: string): string {
@@ -185,7 +197,7 @@ describe("protected-branch guard projection", () => {
 describe("protected-branch guard hook", () => {
   beforeEach(() => {
     writeProtectedBranchGuardProjection(guardDir, buildProtectedBranchGuardProjection(db));
-    gitOk(work, ["config", "core.hooksPath", GUARD_HOOKS]);
+    gitOk(work, ["config", "core.hooksPath", guardHooksDir()]);
   });
 
   it("moves a protected branch only to operator-signed commits or upstream fast-forwards", () => {
@@ -218,10 +230,21 @@ describe("protected-branch guard hook", () => {
     expect(gitOk(work, ["rev-parse", "main"])).toBe(gitOk(work, ["rev-parse", "origin/main"]));
   });
 
+  it("still guards through cli/main.zsh, the route of launchers that predate the launcher fast path", () => {
+    gitOk(worktree, ["commit", "-q", "--allow-empty", "-m", "unsigned"]);
+    const update = (ref: string) => `${"0".repeat(40)} ${gitOk(worktree, ["rev-parse", "HEAD"])} ${ref}\n`;
+    const viaMainZsh = (transaction: string) =>
+      spawnSync("/bin/zsh", [MAIN_ZSH, "git-guard", "prepared"], { cwd: work, input: transaction, encoding: "utf8", env: gitEnv() });
+    expect(viaMainZsh(update("refs/heads/scratch")).status).toBe(0);
+    const refused = viaMainZsh(update("refs/heads/main"));
+    expect(refused.status).not.toBe(0);
+    expect(refused.stderr).toContain("refusing to move protected branch 'main'");
+  });
+
   it("leaves unregistered repositories alone and warns once when the projection is missing", () => {
     const other = path.join(tempDir, "other");
     gitOk(tempDir, ["init", "-q", "-b", "main", other]);
-    gitOk(other, ["config", "core.hooksPath", GUARD_HOOKS]);
+    gitOk(other, ["config", "core.hooksPath", guardHooksDir()]);
     const unregistered = git(other, signedBy(agentKey, ["commit", "-q", "--allow-empty", "-m", "elsewhere"]));
     expect(unregistered).toMatchObject({ status: 0, stderr: "" });
 
@@ -229,5 +252,68 @@ describe("protected-branch guard hook", () => {
     const unguarded = git(work, ["commit", "-q", "--allow-empty", "-m", "before setup"]);
     expect(unguarded.status).toBe(0);
     expect(unguarded.stderr.split("\n").filter((line) => line.includes("no data at"))).toHaveLength(1);
+  });
+});
+
+describe("mandible git-guard in the installed layout", () => {
+  let resources = "";
+  let runtimeMarker = "";
+
+  function writeExecutable(file: string, content: string): void {
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    fs.writeFileSync(file, content, { mode: 0o755 });
+  }
+
+  function guard(transaction: string, env: NodeJS.ProcessEnv = {}) {
+    const result = spawnSync(path.join(resources, "bin/mandible"), ["git-guard", "prepared"], {
+      cwd: work,
+      input: transaction,
+      encoding: "utf8",
+      env: { ...gitEnv(), ...env },
+    });
+    return { status: result.status, stderr: result.stderr };
+  }
+
+  beforeEach(() => {
+    resources = path.join(tempDir, "Mandible.app/Contents/Resources");
+    runtimeMarker = path.join(tempDir, "runtime-started");
+    writeExecutable(path.join(resources, "../MacOS/mandible-bun"), `#!/bin/sh\ntouch '${runtimeMarker}'\nexit 97\n`);
+    writeExecutable(path.join(resources, "bin/mandible"), fs.readFileSync(LAUNCHER, "utf8"));
+    writeExecutable(path.join(resources, "hooks/git/reference-transaction"), fs.readFileSync(GUARD_SCRIPT, "utf8"));
+    fs.writeFileSync(path.join(resources, "release.json"), "{}\n");
+    writeProtectedBranchGuardProjection(guardDir, buildProtectedBranchGuardProjection(db));
+  });
+
+  afterEach(() => {
+    expect(fs.existsSync(runtimeMarker)).toBe(false);
+  });
+
+  it("decides every transaction with the release's own guard and never starts the runtime", () => {
+    const zero = "0".repeat(40);
+    gitOk(worktree, ["commit", "-q", "--allow-empty", "-m", "unsigned"]);
+    const unsigned = gitOk(worktree, ["rev-parse", "HEAD"]);
+    const protectedUpdate = `${zero} ${unsigned} refs/heads/main\n`;
+    const unprotectedUpdate = `${zero} ${unsigned} refs/heads/scratch\n`;
+
+    expect(guard(`${zero} ${unsigned} refs/mandible/trash/x\n`).status).toBe(0);
+    expect(guard(unprotectedUpdate).status).toBe(0);
+    const linked = path.join(tempDir, "path-bin/mandible");
+    fs.mkdirSync(path.dirname(linked));
+    fs.symlinkSync(path.join(resources, "bin/mandible"), linked);
+    expect(spawnSync(linked, ["git-guard", "prepared"], { cwd: work, input: unprotectedUpdate, env: gitEnv() }).status).toBe(0);
+
+    for (const transaction of [protectedUpdate, unprotectedUpdate + protectedUpdate]) {
+      const refused = guard(transaction);
+      expect(refused.status).not.toBe(0);
+      expect(refused.stderr).toContain("refusing to move protected branch 'main'");
+    }
+
+    const otherRelease = path.join(tempDir, "other-release");
+    writeExecutable(path.join(otherRelease, "hooks/git/reference-transaction"), "#!/bin/sh\nexit 42\n");
+    expect(guard(unprotectedUpdate, { MANDIBLE_RELEASE_ROOT: otherRelease }).status).toBe(42);
+    expect(guard(unprotectedUpdate, { MANDIBLE_RELEASE_ROOT: path.relative(work, otherRelease) }).status).toBe(1);
+
+    fs.rmSync(path.join(resources, "hooks/git/reference-transaction"));
+    expect(guard(unprotectedUpdate).status).not.toBe(0);
   });
 });
