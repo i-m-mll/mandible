@@ -101,6 +101,11 @@ const resolvesLinks = (requestId: string) => db.prepare(
 
 const leftOpen = (requestId: string) => createOutcomeReporter(db)(requestId)!.left_open.map((entry) => entry.issue);
 
+/** The release the convergence settle path runs once hooks complete; the noop hook manager has no runs to settle. */
+const releaseWithheldClosures = async (requestId: string) =>
+  (queue as unknown as { releaseWithheldClosures(request: unknown): Promise<void> })
+    .releaseWithheldClosures((await queue.getRequest(requestId))!);
+
 const unitState = (id: string) => db.prepare("SELECT state, landed_commit FROM work_units WHERE id = ?").get(id);
 
 describe("landed issue accounting", () => {
@@ -309,16 +314,20 @@ describe("landed issue accounting", () => {
       expect([store.getIssue(lane.id).status, store.getIssue(umbrella.id).status]).toEqual(["closed", "closed"]);
     });
 
-    it("skips a still-held closure while convergence withholds closures, leaving the other unit alone", async () => {
+    it("keeps a conditional closure staged while convergence is pending and skips it as still held on release, leaving the other unit alone", async () => {
       await queue.dispose();
       const hooks = createNoopHookManager();
-      hooks.convergence = () => ({ state: "pending", hooks: [] });
+      let withheld = true;
+      hooks.convergence = () => ({ state: withheld ? "pending" : "complete", hooks: [] });
       hooks.listRuns = () => [];
       queue = new AuthQueue({ db, hookManager: hooks, executor: async (options) => publishFixtureExecution(queue, options) });
       const multi = twoRepositoryIssue();
       const request = await submit("feature/multi");
 
       await land(request.id);
+      expect(closures(request.id)).toEqual([[multi.short_id, true, "staged"]]);
+      withheld = false;
+      await releaseWithheldClosures(request.id);
       expect(closures(request.id)).toEqual([[multi.short_id, true, "skipped_held"]]);
       expect(unitState("wu-there")).toEqual({ state: "committed", landed_commit: null });
       expect(store.getIssue(multi.id).status).toBe("open");
@@ -346,8 +355,7 @@ describe("landed issue accounting", () => {
         [lanes[0].short_id]: [false, "staged"], [lanes[1].short_id]: [false, "staged"], [umbrella.short_id]: [true, "staged"],
       });
       withheld = false;
-      await (queue as unknown as { releaseWithheldClosures(request: unknown): Promise<void> })
-        .releaseWithheldClosures((await queue.getRequest(request.id))!);
+      await releaseWithheldClosures(request.id);
       expect(byIssue()).toEqual({
         [lanes[0].short_id]: [false, "applied"], [lanes[1].short_id]: [false, "applied"], [umbrella.short_id]: [true, "applied"],
       });
