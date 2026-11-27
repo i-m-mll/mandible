@@ -255,7 +255,7 @@ export async function reconcileAcceptedReleases(db, home, { apply = false, limit
       if (!apply) { results.push({ reference, action: 'dispose', reason: 'no operational references' }); continue; }
       const claim = mark => claimAcceptedReleaseDisposal(db, reference, receipt, mark);
       results.push({ reference, ...await disposeAcceptedRelease(reference, receipt.candidate, 'Operational references released.', { home, claim }) });
-    } catch (error) { results.push({ file, action: 'cleanup-pending', reason: String(error) }); }
+    } catch (error) { results.push({ file, action: error.code === 'PROCESS_LOCK_BUSY' ? 'dispose' : 'cleanup-pending', reason: String(error) }); }
   }
   return results;
 }

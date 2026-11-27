@@ -65,17 +65,17 @@ it('leaves no claim on any release when arming throws after building its binding
     const producer = await deadOwner();
     const frozen = await retainedRelease(home, db, 'frozen', 'withdrawn', producer, { bun: 'bin/bun', sqlite: 'lib/sqlite', helper: 'handoff/helper.mjs' });
     const unrelated = await retainedRelease(home, db, 'unrelated', 'withdrawn', producer);
-    db.prepare("INSERT INTO auth_hook_executions (id, auth_request_id, hook_id, command, command_digest, state, attempts, max_attempts, attempt_history, started_at, created_at, updated_at) VALUES ('execution-arming', 'frozen', 'builtin-mandible-rebuild', 'rebuild', ?, 'running', 1, 1, '[]', ?, 1, 1)").run('f'.repeat(64), Date.now());
+    db.prepare("INSERT INTO auth_hook_executions (id, auth_request_id, hook_id, command, command_digest, state, attempts, max_attempts, attempt_history, started_at, created_at, updated_at) VALUES ('6fa459ea-ee8a-4ca4-894e-db77e160355e', 'frozen', 'builtin-mandible-rebuild', 'rebuild', ?, 'running', 1, 1, '[]', ?, 1, 1)").run('f'.repeat(64), Date.now());
     fs.mkdirSync(path.join(root, 'src'), { recursive: true });
     fs.writeFileSync(path.join(root, 'src/sqlite.ts'), `export { default } from ${JSON.stringify(pathToFileURL(path.resolve('src/sqlite.ts')).href)};\n`);
     fs.writeFileSync(path.join(root, 'src/runtime-handoff-proof.ts'), `export async function freezeRuntimeHandoffPublication() { return { acceptedRelease: { reference: ${JSON.stringify(frozen.reference)} } }; }\n`);
     // A predecessor without an owned native application fails admission once the binding is built.
     vi.doMock('../scripts/local-runtime.mjs', () => ({ createHandoffContext: () => ({ accountHome: home }), captureRuntimeHandoff: async () => ({ home }) }));
-    for (const [key, value] of Object.entries({ MANDIBLE_HOME: home, MANDIBLE_DB: database, MANDIBLE_AUTH_REQUEST_ID: 'frozen-request', MANDIBLE_HOOK_EXECUTION_ID: 'execution-arming',
+    for (const [key, value] of Object.entries({ MANDIBLE_HOME: home, MANDIBLE_DB: database, MANDIBLE_AUTH_REQUEST_ID: '1b4e28ba-2fa1-41d2-883f-0016d3cca427', MANDIBLE_HOOK_EXECUTION_ID: '6fa459ea-ee8a-4ca4-894e-db77e160355e',
       MANDIBLE_HOOK_ID: 'builtin-mandible-rebuild', MANDIBLE_HOOK_COMMAND_DIGEST: 'f'.repeat(64) })) vi.stubEnv(key, value);
-    db.prepare("UPDATE auth_hook_executions SET auth_request_id = 'frozen-request'").run();
+    db.prepare("UPDATE auth_hook_executions SET auth_request_id = '1b4e28ba-2fa1-41d2-883f-0016d3cca427'").run();
     await expect(armRuntimeHandoff(root)).rejects.toThrow('currently owned native application');
-    const directory = handoffDirectory(home, 'frozen-request', 'execution-arming');
+    const directory = handoffDirectory(home, '1b4e28ba-2fa1-41d2-883f-0016d3cca427', '6fa459ea-ee8a-4ca4-894e-db77e160355e');
     expect(fs.existsSync(directory)).toBe(true);
     await generatedStorage({ home, cache: path.join(home, 'cache'), db, apply: true, limit: 100 });
     expect(fs.existsSync(directory)).toBe(false);

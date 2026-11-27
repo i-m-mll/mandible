@@ -166,7 +166,7 @@ it('serializes reference acquisition with disposal and protects sealed/running a
     const hold = withInstallationGatewayLock(home, async () => { entered(); await new Promise<void>(resolve => { releaseGateway = resolve; }); });
     await ready;
     const denied = await reconcileAcceptedReleases(db, home, { apply: true, limit: 100 });
-    expect(denied[0].action).toBe('cleanup-pending');
+    expect(denied[0].action).toBe('dispose');
     db.transaction(() => {
       assertAcceptedReleaseAvailable(pkg.reference);
       db.prepare("UPDATE auth_requests SET status = 'pending'").run();
@@ -411,15 +411,20 @@ it('lets an unsettled journal hold only the release it names', async () => {
     expect(fs.existsSync(named.root)).toBe(true);
     expect(fs.existsSync(other.root)).toBe(false);
     expect(fs.existsSync(directory)).toBe(true);
-    // A finished handoff may hold its release while settling, but not for a day.
+    // A finished handoff may hold its release while settling, but not for a day after its fence, however often cleanup retries rewrite it.
     const incident = new GeneratedStorageIncident(db, () => {});
-    const finished = (updatedAt: number) => fs.writeFileSync(path.join(directory, 'journal.json'), JSON.stringify({ schema: 'mandible-runtime-handoff@1', phase: 'complete', updatedAt,
-      attempt: { state: 'complete', fence: { reason: 'terminal-completion' } }, binding: { acceptedRelease: { reference: named.reference } } }));
-    const now = Date.now();
+    const journal = (fields: object) => fs.writeFileSync(path.join(directory, 'journal.json'), JSON.stringify({ schema: 'mandible-runtime-handoff@1',
+      binding: { acceptedRelease: { reference: named.reference } }, ...fields }));
+    const now = Date.now(); const dayAgo = now - 25 * 60 * 60 * 1000;
+    const stale = async () => (incident.observe({ outcome: 'completed', result: await storagePass(home, db) }, now)?.stale ?? []).map(root => root.name);
+    const finished = (fencedAt: number) => journal({ phase: 'complete', updatedAt: now, attempt: { state: 'complete', fence: { fencedAt, reason: 'terminal-completion' } } });
     finished(now - 60_000);
-    expect(incident.observe({ outcome: 'completed', result: await storagePass(home, db) }, now)).toBeNull();
-    finished(now - 25 * 60 * 60 * 1000);
-    expect(incident.observe({ outcome: 'completed', result: await storagePass(home, db) }, now)?.stale).toEqual([expect.objectContaining({ name: handoffName, releases: [named.reference] })]);
+    expect(await stale()).toEqual([]);
+    finished(dayAgo);
+    expect(await stale()).toEqual([handoffName]);
+    // An admission that failed before it published its owner pointer is never fenced and holds just as permanently.
+    journal({ phase: 'failed', updatedAt: now, deadline: dayAgo });
+    expect(await stale()).toEqual([handoffName]);
     expect(openDaemonIncident(db, GENERATED_STORAGE_TASK)).not.toBeNull();
   } finally { db.close(); fs.rmSync(home, { recursive: true, force: true }); }
 });
@@ -469,16 +474,40 @@ it('raises on accumulated payloads whatever stops cleanup, and resolves once the
   } finally { db.close(); fs.rmSync(home, { recursive: true, force: true }); }
 });
 
-it('ignores a plain file beside the handoffs: no hold, no defect, no sweep', async () => {
+it('ignores a plain file or a foreign directory beside the handoffs: no hold, no defect, no sweep', async () => {
   const home = temporary(); const db = retentionDb(path.join(home, 'db'));
   try {
     const pkg = await release(home, db, 'unreferenced', 'withdrawn', await deadOwner());
     const handoffs = path.join(home, 'config/local-sessions/handoff'); fs.mkdirSync(handoffs, { recursive: true });
     const finder = path.join(handoffs, '.DS_Store'); fs.writeFileSync(finder, 'finder');
+    const notes = path.join(handoffs, 'notes'); fs.mkdirSync(notes); fs.writeFileSync(path.join(notes, 'todo'), 'mine');
     const result = await storagePass(home, db, true);
     expect(result.defects).toEqual([]);
     expect(result.handoffs).toEqual([]);
     expect(fs.existsSync(pkg.root)).toBe(false);
     expect(fs.readFileSync(finder, 'utf8')).toBe('finder');
+    expect(fs.readFileSync(path.join(notes, 'todo'), 'utf8')).toBe('mine');
+  } finally { db.close(); fs.rmSync(home, { recursive: true, force: true }); }
+});
+
+it('leaves debris to a later pass while admission holds the gateway lock, without failing the pass or raising', async () => {
+  const home = temporary(); const db = retentionDb(path.join(home, 'db'));
+  const incident = new GeneratedStorageIncident(db, () => {});
+  try {
+    const pkg = await release(home, db, 'unreferenced', 'withdrawn', await deadOwner());
+    const directory = path.join(home, 'config/local-sessions/handoff', handoffName); fs.mkdirSync(directory, { recursive: true });
+    let releaseGateway!: () => void; let entered!: () => void;
+    const ready = new Promise<void>(resolve => { entered = resolve; });
+    const hold = withInstallationGatewayLock(home, async () => { entered(); await new Promise<void>(resolve => { releaseGateway = resolve; }); });
+    await ready;
+    const result = await storagePass(home, db, true);
+    expect(result.handoffs).toEqual([expect.objectContaining({ directory, action: 'sweep' })]);
+    expect(result.releases).toContainEqual(expect.objectContaining({ action: 'dispose' }));
+    expect(fs.existsSync(directory)).toBe(true);
+    expect(fs.existsSync(pkg.root)).toBe(true);
+    expect(incident.observe({ outcome: 'completed', result })).toBeNull();
+    expect(openDaemonIncident(db, GENERATED_STORAGE_TASK)).toBeNull();
+    releaseGateway(); await hold;
+    expect((await storagePass(home, db, true)).handoffs).toEqual([{ directory, action: 'swept' }]);
   } finally { db.close(); fs.rmSync(home, { recursive: true, force: true }); }
 });

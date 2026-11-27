@@ -48,6 +48,9 @@ export function handoffRetainedReleases(journal) {
 }
 
 const handoffRoot = home => path.join(home, 'config/local-sessions/handoff');
+const UUID = '[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}';
+/** Admission names a handoff directory `<request>-<execution>`; any other journal-less directory is not ours. */
+const ADMISSION_DIRECTORY = new RegExp(`^${UUID}-${UUID}$`);
 
 function readHandoffEntry(directory, name, active) {
   const entry = path.join(directory, name);
@@ -56,7 +59,7 @@ function readHandoffEntry(directory, name, active) {
   if (!stat.isDirectory()) return null;
   const file = path.join(entry, 'journal.json');
   const journalStat = fs.lstatSync(file, { throwIfNoEntry: false });
-  if (!journalStat) return { kind: 'debris', name, directory: entry };
+  if (!journalStat) return ADMISSION_DIRECTORY.test(name) ? { kind: 'debris', name, directory: entry } : null;
   if (!journalStat.isFile()) return { kind: 'defect', name, reason: 'journal is not a regular file' };
   let bytes, journal;
   try { bytes = fs.readFileSync(file); journal = JSON.parse(bytes); }
@@ -69,8 +72,10 @@ function readHandoffEntry(directory, name, active) {
   const releases = handoffRetainedReleases(journal);
   if (releases.some(reference => typeof reference !== 'string')) return { kind: 'defect', name, reason: 'release reference is not a string' };
   if (!releases.length) return { kind: 'settled', name };
-  return { kind: 'root', name, releases, fenced: Boolean(journal.attempt?.fence || journal.mutationFence),
-    updatedAt: Number.isFinite(journal.updatedAt) ? journal.updatedAt : null };
+  const fence = journal.attempt?.fence ?? journal.mutationFence;
+  const since = fence ? fence.fencedAt : journal.deadline;
+  return { kind: 'root', name, releases, active: active?.journalPath === file, fenced: Boolean(fence),
+    since: Number.isFinite(since) ? since : null };
 }
 
 /**
@@ -119,12 +124,18 @@ export function acceptedReleaseFilesystemReferences(home, reference, roots = rea
 export async function reconcileHandoffDebris(home, { apply = false } = {}) {
   const debris = roots => roots.entries.filter(entry => entry.kind === 'debris');
   if (!apply) return debris(readHandoffRoots(home)).map(({ directory }) => ({ directory, action: 'sweep' }));
-  if (!debris(readHandoffRoots(home)).length) return [];
-  return withInstallationGatewayLock(home, (_token, assertHeld) => debris(readHandoffRoots(home)).map(({ directory }) => {
-    assertHeld();
-    fs.rmSync(directory, { recursive: true });
-    return { directory, action: 'swept' };
-  }));
+  const planned = debris(readHandoffRoots(home));
+  if (!planned.length) return [];
+  try {
+    return await withInstallationGatewayLock(home, (_token, assertHeld) => debris(readHandoffRoots(home)).map(({ directory }) => {
+      assertHeld();
+      fs.rmSync(directory, { recursive: true });
+      return { directory, action: 'swept' };
+    }));
+  } catch (error) {
+    if (error.code !== 'PROCESS_LOCK_BUSY') throw error;
+    return planned.map(({ directory }) => ({ directory, action: 'sweep', reason: 'installation gateway lock is busy' }));
+  }
 }
 
 export function readImmutableAcceptedRelease(reference, expectedCandidate) {

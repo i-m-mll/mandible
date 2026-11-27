@@ -5,11 +5,15 @@ import type { Logger } from "./types.js";
 export const GENERATED_STORAGE_TASK = "generated-storage-cleanup";
 export const ACCEPTED_PAYLOAD_ALARM = 16;
 const HEALTHY_PASSES_TO_RESOLVE = 2;
-/** A finished handoff older than this that still holds a release is stuck, not settling. */
+/**
+ * A handoff that has finished, or that no longer owns the update, and still
+ * holds a release this long after its fence (or, unfenced, its admission
+ * deadline) is stuck, not settling.
+ */
 export const FINISHED_HANDOFF_GRACE_MS = 24 * 60 * 60 * 1000;
 
 type Row = { action: string };
-export type HandoffRoot = { kind: 'root'; name: string; releases: string[]; fenced: boolean; updatedAt: number | null };
+export type HandoffRoot = { kind: 'root'; name: string; releases: string[]; active: boolean; fenced: boolean; since: number | null };
 export type GeneratedStorageResult = { scratch: Row[]; releases: Row[]; defects: unknown[]; roots: HandoffRoot[]; payloads: number };
 export type GeneratedStoragePass = { outcome: "failed"; error: unknown } | { outcome: "completed"; result: GeneratedStorageResult };
 export type GeneratedStorageFindings = { failed: unknown; defects: unknown[]; pending: Row[]; stale: HandoffRoot[]; payloads: number | null };
@@ -18,15 +22,15 @@ function findings(pass: GeneratedStoragePass, observedAt: number): GeneratedStor
   if (pass.outcome === "failed") return { failed: pass.error instanceof Error ? pass.error.message : pass.error, defects: [], pending: [], stale: [], payloads: null };
   const { scratch, releases, defects, roots, payloads } = pass.result;
   const pending = [...scratch, ...releases].filter(row => row.action === "cleanup-pending");
-  const stale = roots.filter(root => root.fenced && (root.updatedAt === null || observedAt - root.updatedAt > FINISHED_HANDOFF_GRACE_MS));
+  const stale = roots.filter(root => (root.fenced || !root.active) && (root.since === null || observedAt - root.since > FINISHED_HANDOFF_GRACE_MS));
   if (!defects.length && !pending.length && !stale.length && payloads <= ACCEPTED_PAYLOAD_ALARM) return null;
   return { failed: null, defects, pending, stale, payloads };
 }
 
 /**
  * One daemon incident while generated-storage cleanup cannot do its job: the
- * pass failed, a handoff entry is a defect, a disposal is stuck, a finished
- * handoff still holds a release a day later, or accepted
+ * pass failed, a handoff entry is a defect, a disposal is stuck, a finished or
+ * ownerless handoff still holds a release a day later, or accepted
  * payloads accumulate past the alarm whatever the cause. Consecutive healthy
  * passes resolve it; an incident left open by a previous process is adopted.
  */
