@@ -871,6 +871,19 @@ async function readRuntimeObservationAcceptance(journal) {
   } finally { db.close(); }
 }
 
+/**
+ * What lets a fenced terminal delivery clean up: its own accepted receipt, or a
+ * go-live supersession the ledger recorded once a later install contained it.
+ * Both are read from the journal's own ledger, never taken from a caller.
+ */
+async function cleanupAuthority(journal) {
+  if (await readRuntimeObservationAcceptance(journal) === 'accepted') return 'accepted';
+  const db = new SqliteDatabase(journal.database, { readonly: true, fileMustExist: true });
+  try {
+    return db.prepare('SELECT 1 FROM auth_go_live_supersessions WHERE auth_request_id = ?').get(journal.binding.requestId) ? 'superseded' : null;
+  } finally { db.close(); }
+}
+
 const verifiedReceipts = new WeakMap();
 function observationOwnership(journal) {
   assertObservationLease(journal);
@@ -1299,7 +1312,7 @@ export async function cleanupRuntimeHandoff(file) {
     const journal = readRuntimeHandoff(raw.binding.home, raw.binding.requestId, raw.binding.executionId);
     const receipt = currentReceipt(journal);
     if (receipt.schema !== 'mandible-runtime-receipt@2' || !journal.attempt.fence
-        || await readRuntimeObservationAcceptance(journal) !== 'accepted') throw new Error('Cleanup requires an accepted terminal delivery.');
+        || !await cleanupAuthority(journal)) throw new Error('Cleanup requires an accepted or superseded terminal delivery.');
     if (journal.cleanup?.state === 'complete') return { cleanup: 'complete' };
     clearOwnPointer(journal);
     return cleanupHandoff(journal);
@@ -1310,7 +1323,8 @@ export async function cleanupRuntimeHandoff(file) {
   }
 }
 export async function scheduleRuntimeHandoffCleanup(journal) {
-  if (currentReceipt(journal).schema !== 'mandible-runtime-receipt@2' || !journal.attempt.fence) throw new Error('Only terminal delivery cleanup can be scheduled.');
+  if (currentReceipt(journal).schema !== 'mandible-runtime-receipt@2' || !journal.attempt.fence
+      || !await cleanupAuthority(journal)) throw new Error('Only accepted or superseded terminal delivery cleanup can be scheduled.');
   const resources = installedResourceRoot();
   if (!resources) throw new Error('Cleanup requires the current trusted installed runtime.');
   const release = readInstalledRelease(resources);

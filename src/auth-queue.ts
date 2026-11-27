@@ -176,7 +176,7 @@ import {
 } from "./ledger/types.js";
 import { broadcast as defaultBroadcast } from "./sse.js";
 import { actorHolder, custodyGate, recordResponsibilityTransfer, type ResponsibilityActor, type ResponsibilityHolder } from "./responsibility.js";
-import { raiseDaemonIncident, resolveDaemonIncident } from "./operational-incidents.js";
+import { openDaemonIncident, raiseDaemonIncident, resolveDaemonIncident } from "./operational-incidents.js";
 import { promoteBriefingGroupProposal } from "./feedback/briefing-groups.js";
 import { appendAuthLifecycleEvent, listAuthLifecycleEvents, authRequestInitiatingOrigin } from "./auth-lifecycle.js";
 import { authRequestHasRetryableStatus, authRequestCanRepeatExecution } from "./auth-retry.js";
@@ -884,10 +884,17 @@ export class AuthQueue {
         },
         (id) => {
           authLog("info", "auth_runtime_handoff_reconcile_settled", { subsystem: "auth", auth_request_id: id });
-          const incidentId = this.handoffIncidents.get(id);
-          this.handoffIncidents.delete(id);
-          try { if (incidentId) resolveDaemonIncident(this.db, { incidentId, task: `runtime-handoff-reconcile/${id}` }); }
-          catch (incidentError) { authLog("error", "auth_runtime_handoff_incident_resolve_failed", { subsystem: "auth", auth_request_id: id, error: errorMessage(incidentError) ?? String(incidentError) }); }
+          const task = `runtime-handoff-reconcile/${id}`;
+          try {
+            // An earlier daemon may have raised the incident this one now clears.
+            const incidentId = this.handoffIncidents.get(id) ?? openDaemonIncident(this.db, task);
+            if (incidentId) resolveDaemonIncident(this.db, { incidentId, task });
+          } catch (incidentError) { authLog("error", "auth_runtime_handoff_incident_resolve_failed", { subsystem: "auth", auth_request_id: id, error: errorMessage(incidentError) ?? String(incidentError) }); }
+          finally { this.handoffIncidents.delete(id); }
+        },
+        async (id) => {
+          const request = this.getRequestById(id);
+          return !!request && (await this.settleSupersededGoLive(request)).kind === "superseded";
         },
       );
       for (const id of ids) {
