@@ -2,19 +2,22 @@ import { approvePausedFixtureRequest, completeFixturePublication, createAuthChec
 
 import fs from "node:fs";
 import path from "node:path";
-import { randomUUID } from "node:crypto";
-import { afterEach, describe, expect, it } from "vitest";
+import { createHash, randomUUID } from "node:crypto";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { AuthQueue } from "../src/auth-queue.js";
-import { AuthHookManager } from "../src/auth-hooks.js";
+import { AuthHookManager, type RuntimeHandoffClient, type RuntimeHandoffJournal } from "../src/auth-hooks.js";
 import { MANDIBLE_REBUILD_HOOK_ID } from "../src/runtime-build-scope.js";
 import type { Db } from "../src/db.js";
-import { getOperator } from "../src/users/store.js";
+import { addAttributionEvidence, getOperator } from "../src/users/store.js";
+import { openDaemonIncident, raiseDaemonIncident } from "../src/operational-incidents.js";
+import { testRuntimeRoot } from "./helpers/runtime-isolation.js";
+import { waitUntil } from "./helpers/wait-until.js";
 import { LedgerStore } from "../src/ledger/store.js";
 import { SYSTEM_ACTOR, createLedgerIssue, createLedgerProject, createMigratedDb } from "./helpers/ledger-fixtures.js";
 
 const tempDirs: string[] = [];
-afterEach(() => { for (const dir of tempDirs.splice(0)) fs.rmSync(dir, { recursive: true, force: true }); });
+afterEach(() => { vi.unstubAllEnvs(); for (const dir of tempDirs.splice(0)) fs.rmSync(dir, { recursive: true, force: true }); });
 
 const recovery = (db: Db) => ({ mode: "verify-current" as const,
   actor: { user_id: getOperator(db)!.id, evidence_method: "local_socket" as const, authority_path: "operator" as const } });
@@ -35,6 +38,51 @@ function rebuild(db: Db, requestId: string, state: "complete" | "failed" | "reti
       state, attempts, max_attempts, exit_code, output, attempt_history, started_at, finished_at, created_at, updated_at)
     VALUES (?, ?, ?, 'Rebuild', 'rebuild', ?, 0, 1, ?, 1, 1, ?, 'Terminal installed root changed.', '[]', 1, ?, 1, ?)`)
     .run(randomUUID(), requestId, MANDIBLE_REBUILD_HOOK_ID, "0".repeat(64), state, state === "complete" ? 0 : 1, finishedAt, finishedAt);
+}
+
+const sha256 = (text: string) => createHash("sha256").update(text).digest("hex");
+
+/**
+ * A self-update's runtime handoff that completed and was fenced, whose receipt
+ * names an installed root a later install has since replaced: the hook row is
+ * still pending and receipt verification can never succeed.
+ */
+function replacedHandoff(db: Db, requestId: string): RuntimeHandoffJournal {
+  const executionId = randomUUID();
+  const commandDigest = "c".repeat(64);
+  db.prepare("DELETE FROM auth_hook_executions WHERE auth_request_id = ? AND hook_id = ?").run(requestId, MANDIBLE_REBUILD_HOOK_ID);
+  db.prepare(`INSERT INTO auth_hook_executions (id, auth_request_id, hook_id, command, command_digest, state, attempts, exit_code, output, created_at, updated_at)
+    VALUES (?, ?, ?, 'rebuild', ?, 'pending', 1, 75, ?, 1, 1)`).run(executionId, requestId, MANDIBLE_REBUILD_HOOK_ID, commandDigest, `MANDIBLE_RUNTIME_HANDOFF_PENDING:${"a".repeat(64)}`);
+  const binding = { requestId, executionId, hookId: MANDIBLE_REBUILD_HOOK_ID, commandDigest, root: "/fixture" };
+  const publication = { schema: "mandible-runtime-publication@1", ...binding };
+  const digest = sha256(JSON.stringify(publication));
+  const evidence = addAttributionEvidence(db, { evidence_method: "credential_signature", details: { runtime_publication: publication, runtime_publication_digest: digest } });
+  const receipt = { schema: "mandible-runtime-receipt@2", bindingDigest: "a".repeat(64), attemptId: "attempt",
+    installed: { root: "/Applications/Mandible.app", identity: { dev: 1, ino: 5509928 } } };
+  return { schema: "mandible-runtime-handoff@1", binding: { ...binding, publicationEvidence: { evidenceId: evidence.id, digest } },
+    bindingDigest: receipt.bindingDigest, phase: "complete", cleanup: { state: "pending" },
+    attempt: { id: "attempt", actor: {}, enteredAt: 1, deadline: 2, state: "complete", effects: {}, receipt,
+      receiptDigest: sha256(JSON.stringify(receipt)), fence: { fencedAt: 1, reason: "terminal-completion" } } } as unknown as RuntimeHandoffJournal;
+}
+
+/** Handoff runtime whose receipts all name a replaced root; cleanup records each journal it ran for. */
+function replacedRootRuntime(journals: Map<string, RuntimeHandoffJournal>) {
+  const cleaned: string[] = [];
+  const client: RuntimeHandoffClient = {
+    readRuntimeHandoff: (_home, requestId) => journals.get(requestId) ?? null,
+    readRuntimeHandoffPhase: (_home, requestId) => journals.get(requestId)?.phase,
+    verifyRuntimeHandoffReceipt: async () => { throw new Error("Terminal installed root changed."); },
+    acknowledgeRuntimeHandoff: async () => { throw new Error("A replaced handoff is never acknowledged."); },
+    runtimeHandoffNeedsAcknowledgment: () => false,
+    scheduleRuntimeHandoffCleanup: async journal => {
+      cleaned.push(journal.binding.requestId);
+      journal.cleanup = { state: "complete" };
+      return { cleanup: "complete" };
+    },
+    runtimeHandoffCleanupWake: () => "unchanged",
+    retireFailedRuntimeHandoff: () => { throw new Error("A replaced handoff is never retired."); },
+  };
+  return { client, cleaned };
 }
 
 async function merge(queue: AuthQueue, repoRoot: string, branch: string, actions: Array<{ target: string }>, before?: (id: string) => void) {
@@ -93,6 +141,56 @@ describe("superseded go-live", () => {
       await merge(queue, repoRoot, "live", [], id => rebuild(db, id, "complete"));
       expect(new LedgerStore(db).getIssue(target.id)).toMatchObject({ status: "closed", resolution: "delivered" });
       expect(queue.listActions(predecessor)[0].outcome_detail).toContain("Settled by the verified go-live");
+    } finally { await queue?.dispose(); db.close(); }
+  });
+
+  it("ends a replaced handoff whose request has no withheld actions, cleaning it up and resolving its stuck incident", async () => {
+    vi.stubEnv("MANDIBLE_HOME", fs.mkdtempSync(path.join(testRuntimeRoot, "replaced-handoff-")));
+    const { db, repoRoot } = fixture();
+    let queue: AuthQueue | undefined;
+    try {
+      queue = new AuthQueue({ db, hookManager: new AuthHookManager(db), backgroundMaintenance: false });
+      const predecessor = await merge(queue, repoRoot, "replaced", []);
+      const successor = await merge(queue, repoRoot, "replacing", []);
+      rebuild(db, successor, "complete");
+      await queue.dispose();
+      const journals = new Map([[predecessor, replacedHandoff(db, predecessor)]]);
+      const task = `runtime-handoff-reconcile/${predecessor}`;
+      raiseDaemonIncident(db, { task, exitClass: "runner" });
+
+      const runtime = replacedRootRuntime(journals);
+      queue = new AuthQueue({ db, hookManager: new AuthHookManager(db, { handoffClient: runtime.client }), backgroundMaintenance: true });
+      await (queue as unknown as { startupRecovery: Promise<void> }).startupRecovery;
+
+      expect(queue.convergenceForRequest(predecessor)).toMatchObject({ state: "complete", superseded_by: { successor_request_id: successor } });
+      await waitUntil(() => runtime.cleaned.length > 0, "the replaced handoff's cleanup to run");
+      expect(runtime.cleaned).toEqual([predecessor]);
+      expect(openDaemonIncident(db, task)).toBeNull();
+      expect(db.prepare("SELECT state FROM auth_hook_executions WHERE auth_request_id = ? AND hook_id = ?").get(predecessor, MANDIBLE_REBUILD_HOOK_ID))
+        .toEqual({ state: "pending" });
+    } finally { await queue?.dispose(); db.close(); }
+  });
+
+  it("keeps a replaced handoff stuck, without cleanup, when the live version does not contain its merge", async () => {
+    vi.stubEnv("MANDIBLE_HOME", fs.mkdtempSync(path.join(testRuntimeRoot, "uncontained-handoff-")));
+    const { db, repoRoot } = fixture();
+    let queue: AuthQueue | undefined;
+    try {
+      queue = new AuthQueue({ db, hookManager: new AuthHookManager(db), backgroundMaintenance: false });
+      const earlier = await merge(queue, repoRoot, "earlier", []);
+      const later = await merge(queue, repoRoot, "later", []);
+      rebuild(db, earlier, "complete", Date.now() + 60_000);
+      await queue.dispose();
+      const journals = new Map([[later, replacedHandoff(db, later)]]);
+
+      const runtime = replacedRootRuntime(journals);
+      queue = new AuthQueue({ db, hookManager: new AuthHookManager(db, { handoffClient: runtime.client }), backgroundMaintenance: true });
+      await (queue as unknown as { startupRecovery: Promise<void> }).startupRecovery;
+      await queue.resumeHookConvergence();
+
+      expect(queue.convergenceForRequest(later).superseded_by).toBeUndefined();
+      expect(openDaemonIncident(db, `runtime-handoff-reconcile/${later}`)).not.toBeNull();
+      expect(runtime.cleaned).toEqual([]);
     } finally { await queue?.dispose(); db.close(); }
   });
 
