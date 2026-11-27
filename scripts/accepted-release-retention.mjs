@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { createHash } from 'node:crypto';
-import { readImmutableAcceptedRelease, acceptedReleaseDisposition, acceptedReleaseFilesystemReferences, disposeAcceptedRelease } from './accepted-release.mjs';
+import { readImmutableAcceptedRelease, acceptedReleaseDisposition, acceptedReleaseFilesystemReferences, disposeAcceptedRelease, readHandoffRoots } from './accepted-release.mjs';
 import { ownedRunReceipt, recoverOwnedRunDisposition, ownedRunIdentityMatches, inspectRunConsumers, saveOwnedMetadata, finalizeOwnedRun, cleanupOwnedRun } from './owned-run.mjs';
 import { withInstallationGatewayLock } from './lifecycle-lock.mjs';
 import { acceptedReleaseHome, retireAcceptedReleaseRunLock, withAcceptedReleaseRunLock } from './accepted-release-lock.mjs';
@@ -188,6 +188,7 @@ export async function reconcileAcceptedReleases(db, home, { apply = false, limit
   const directory = path.join(storage, '.receipts');
   const start = cursors.get(directory) ?? 0;
   const results = [];
+  const roots = readHandoffRoots(home);
   for (let index = 0; index < files.length && results.length < limit && Date.now() < until; index++) {
     const { file, root: pendingRoot, recovery, storage: entryStorage } = files[(start + index) % files.length];
     cursors.set(directory, (start + index + 1) % files.length);
@@ -238,7 +239,7 @@ export async function reconcileAcceptedReleases(db, home, { apply = false, limit
       }
       if (!hasRoot && !outcome) { results.push({ reference, action: 'skip', reason: 'missing payload without cleanup evidence' }); continue; }
       if (outcome) {
-        const reasons = [...acceptedReleaseFilesystemReferences(home, reference), ...acceptedReleaseDatabaseReferences(db, reference, receipt)];
+        const reasons = [...acceptedReleaseFilesystemReferences(home, reference, roots), ...acceptedReleaseDatabaseReferences(db, reference, receipt)];
         if (reasons.length) { results.push({ reference, action: 'retain', reasons }); continue; }
         const claim = mark => claimAcceptedReleaseDisposal(db, reference, receipt, mark);
         const result = apply ? await disposeAcceptedRelease(reference, receipt.candidate, 'Resume recorded disposition.', { home, claim })
@@ -248,13 +249,13 @@ export async function reconcileAcceptedReleases(db, home, { apply = false, limit
       }
       const metadata = JSON.parse(fs.readFileSync(path.join(root, 'metadata.json'), 'utf8'));
       const run = metadata.ownership;
-      const reasons = [...acceptedReleaseFilesystemReferences(home, reference), ...acceptedReleaseDatabaseReferences(db, reference, receipt)];
+      const reasons = [...acceptedReleaseFilesystemReferences(home, reference, roots), ...acceptedReleaseDatabaseReferences(db, reference, receipt)];
       if (run.state !== 'terminal') reasons.push(...acceptedReleaseProducerReferences(metadata));
       if (reasons.length) { results.push({ reference, action: 'retain', reasons }); continue; }
       if (!apply) { results.push({ reference, action: 'dispose', reason: 'no operational references' }); continue; }
       const claim = mark => claimAcceptedReleaseDisposal(db, reference, receipt, mark);
       results.push({ reference, ...await disposeAcceptedRelease(reference, receipt.candidate, 'Operational references released.', { home, claim }) });
-    } catch (error) { results.push({ file, action: 'cleanup-pending', reason: String(error) }); }
+    } catch (error) { results.push({ file, action: error.code === 'PROCESS_LOCK_BUSY' ? 'dispose' : 'cleanup-pending', reason: String(error) }); }
   }
   return results;
 }

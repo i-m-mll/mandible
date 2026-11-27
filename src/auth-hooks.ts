@@ -321,6 +321,8 @@ export class AuthHookManager {
    * still retried on every sweep; only the report is deduplicated.
    */
   private readonly reportedHandoffFailures = new Map<string, Set<string>>();
+  /** Superseded deliveries whose stuck state this daemon has already cleared. */
+  private readonly supersededDeliveries = new Set<string>();
   private reconciliationInFlight = false;
   private readonly verificationInFlight = new Set<string>();
 
@@ -599,11 +601,34 @@ export class AuthHookManager {
     } finally { this.verificationInFlight.delete(request.id); }
   }
 
+  private goLiveSuperseded(requestId: string): boolean {
+    return !!this.db.prepare("SELECT 1 FROM auth_go_live_supersessions WHERE auth_request_id = ?").get(requestId);
+  }
+
+  /**
+   * A recorded go-live supersession ends a fenced terminal delivery as an
+   * accepted receipt would: its receipt names an installed root that a later
+   * install replaced, so cleanup proceeds on the ledger's record instead.
+   */
+  private async cleanupSupersededDelivery(
+    runtime: RuntimeHandoffClient, run: AuthHookRun, journal: RuntimeHandoffJournal,
+    onStuckCleared: (requestId: string) => void | Promise<void>,
+  ): Promise<void> {
+    const disposalError = this.reconcileDeliveryCleanup(runtime, journal, runtimeHandoffDisposition(journal)!.receiptDigest!, false);
+    if (disposalError) throw disposalError;
+    const reported = this.reportedHandoffFailures.delete(run.auth_request_id);
+    if (reported || !this.supersededDeliveries.has(run.auth_request_id)) {
+      this.supersededDeliveries.add(run.auth_request_id);
+      await onStuckCleared(run.auth_request_id);
+    }
+  }
+
   async reconcileRuntimeHandoffs(
     adopt: (binding: RuntimePublicationBinding, proof: Awaited<ReturnType<typeof verifyRuntimeHandoffAuthority>>) => Promise<() => void>,
     onFailed: (requestId: string, handoffError: string) => void | Promise<void>,
     onStuck: (requestId: string, error: string) => void | Promise<void> = () => {},
     onStuckCleared: (requestId: string) => void | Promise<void> = () => {},
+    settleSupersession: (requestId: string) => boolean | Promise<boolean> = () => false,
   ): Promise<string[]> {
     if (this.reconciliationInFlight || !this.hasDurableTables()) return [];
     this.reconciliationInFlight = true;
@@ -631,7 +656,20 @@ export class AuthHookManager {
               truncateOutput(`${run.output}\nRuntime update failed: ${reason}`), now, now, run.id);
             if (changed.changes) { failed = reason; this.cleanupEpoch += 1; }
           } else {
-            const result = await this.consumeRuntimeDelivery(runtime, run, journal, adopt, () => {});
+            const current = runtimeHandoffDisposition(journal);
+            const supersedable = current?.mutation === 'fenced' && current.runtime === 'complete'
+              && runtimeObservationAcceptance(run, journal) === 'unaccepted';
+            if (supersedable && this.goLiveSuperseded(run.auth_request_id)) {
+              await this.cleanupSupersededDelivery(runtime, run, journal, onStuckCleared);
+              continue;
+            }
+            let result: RuntimeVerificationResult & { adopted?: boolean; disposalError?: unknown };
+            try { result = await this.consumeRuntimeDelivery(runtime, run, journal, adopt, () => {}); }
+            catch (error) {
+              if (!supersedable || observationPending(error) || !(await settleSupersession(run.auth_request_id))) throw error;
+              await this.cleanupSupersededDelivery(runtime, run, journal, onStuckCleared);
+              continue;
+            }
             if (result.outcome === 'confirmed') {
               if (result.adopted) this.cleanupEpoch += 1;
               const request = this.db.prepare('SELECT merge_finalized_at FROM auth_requests WHERE id = ?').get(run.auth_request_id) as { merge_finalized_at: number | null } | undefined;

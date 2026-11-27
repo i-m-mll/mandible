@@ -540,14 +540,7 @@ async function armRuntimeHandoffOwned(root) {
   if (!Number.isFinite(hookStartedAt)) throw new Error('The admitting hook execution has no recorded start.');
   const accepted = verifyUpdaterClosure(approved.acceptedRelease.reference);
   const runtime = releaseFile(accepted.resources, accepted.release.native.bun, accepted.release.layout);
-  const dir = handoffDirectory(home, requestId, executionId);
-  fs.mkdirSync(path.dirname(dir), { recursive: true, mode: 0o700 });
   const runtimeHash = accepted.release.files[accepted.release.native.bun].sha256;
-  const preparation = { requestId, executionId, root, runtime, runtimeHash };
-  const preparationFile = path.join(dir, 'preparation.json');
-  if (fs.existsSync(preparationFile)) {
-    if (JSON.stringify(JSON.parse(fs.readFileSync(preparationFile, 'utf8'))) !== JSON.stringify(preparation)) throw new Error('Preparation belongs to different handoff bytes.');
-  } else atomic(preparationFile, preparation);
   const environment = installedRuntimeEnvironment(accepted.resources, runtimeEnvironment({ runtime, root }));
   for (const key of Object.keys(environment)) if (/TOKEN|SECRET|KEYCHAIN|API_KEY/.test(key)) delete environment[key];
   const binding = { ...captured, accountHome: context.accountHome, handoffProtocol: 2,
@@ -875,6 +868,19 @@ async function readRuntimeObservationAcceptance(journal) {
     const state = runtimeObservationAcceptance(run, journal);
     if (state === 'inconsistent') throw new Error('Runtime observation acceptance is unresolved or inconsistent; preserving its evidence and owner.');
     return state;
+  } finally { db.close(); }
+}
+
+/**
+ * What lets a fenced terminal delivery clean up: its own accepted receipt, or a
+ * go-live supersession the ledger recorded once a later install contained it.
+ * Both are read from the journal's own ledger, never taken from a caller.
+ */
+async function cleanupAuthority(journal) {
+  if (await readRuntimeObservationAcceptance(journal) === 'accepted') return 'accepted';
+  const db = new SqliteDatabase(journal.database, { readonly: true, fileMustExist: true });
+  try {
+    return db.prepare('SELECT 1 FROM auth_go_live_supersessions WHERE auth_request_id = ?').get(journal.binding.requestId) ? 'superseded' : null;
   } finally { db.close(); }
 }
 
@@ -1306,7 +1312,7 @@ export async function cleanupRuntimeHandoff(file) {
     const journal = readRuntimeHandoff(raw.binding.home, raw.binding.requestId, raw.binding.executionId);
     const receipt = currentReceipt(journal);
     if (receipt.schema !== 'mandible-runtime-receipt@2' || !journal.attempt.fence
-        || await readRuntimeObservationAcceptance(journal) !== 'accepted') throw new Error('Cleanup requires an accepted terminal delivery.');
+        || !await cleanupAuthority(journal)) throw new Error('Cleanup requires an accepted or superseded terminal delivery.');
     if (journal.cleanup?.state === 'complete') return { cleanup: 'complete' };
     clearOwnPointer(journal);
     return cleanupHandoff(journal);
@@ -1317,7 +1323,8 @@ export async function cleanupRuntimeHandoff(file) {
   }
 }
 export async function scheduleRuntimeHandoffCleanup(journal) {
-  if (currentReceipt(journal).schema !== 'mandible-runtime-receipt@2' || !journal.attempt.fence) throw new Error('Only terminal delivery cleanup can be scheduled.');
+  if (currentReceipt(journal).schema !== 'mandible-runtime-receipt@2' || !journal.attempt.fence
+      || !await cleanupAuthority(journal)) throw new Error('Only accepted or superseded terminal delivery cleanup can be scheduled.');
   const resources = installedResourceRoot();
   if (!resources) throw new Error('Cleanup requires the current trusted installed runtime.');
   const release = readInstalledRelease(resources);

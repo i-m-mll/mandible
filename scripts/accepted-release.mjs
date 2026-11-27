@@ -33,13 +33,6 @@ export function assertAcceptedReleaseAvailable(reference) {
   acceptedReleaseOwner(readImmutableAcceptedRelease(reference));
 }
 
-export function emptyPreAdmissionHandoff(directory) {
-  const uuid = '[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}';
-  const stat = fs.lstatSync(directory);
-  return new RegExp(`^${uuid}-${uuid}$`).test(path.basename(directory)) && stat.isDirectory() && !stat.isSymbolicLink()
-    && fs.readdirSync(directory).length === 0;
-}
-
 /**
  * The accepted releases a handoff journal still needs. Its predecessor's release
  * matters only while the journal holds mutation authority. Its own release holds
@@ -54,42 +47,95 @@ export function handoffRetainedReleases(journal) {
   ].filter(Boolean);
 }
 
-export function acceptedReleaseFilesystemReferences(home, reference) {
-  const reasons = [];
-  const locator = /^accepted-release:[a-f0-9]{64}(:[A-Za-z0-9_-]+)$/.exec(reference)?.[1];
-  const retains = binding => binding === reference
-    || !!locator && typeof binding === 'string' && binding.startsWith('accepted-release:') && binding.endsWith(locator);
-  const installed = readBundleOwner({ runtimeDir: path.join(home, 'config/local-sessions') })?.acceptedRelease;
-  if (retains(installed)) reasons.push('The installed release still owns these bytes.');
-  else if (installed != null && typeof installed !== 'string') reasons.push('unreadable installed release ownership');
-  const directory = path.join(home, 'config/local-sessions/handoff');
+const handoffRoot = home => path.join(home, 'config/local-sessions/handoff');
+const UUID = '[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}';
+/** Admission names a handoff directory `<request>-<execution>`; any other journal-less directory is not ours. */
+const ADMISSION_DIRECTORY = new RegExp(`^${UUID}-${UUID}$`);
+
+function readHandoffEntry(directory, name, active) {
+  const entry = path.join(directory, name);
+  const stat = fs.lstatSync(entry);
+  if (stat.isSymbolicLink()) return { kind: 'defect', name, reason: 'symlink entry' };
+  if (!stat.isDirectory()) return null;
+  const file = path.join(entry, 'journal.json');
+  const journalStat = fs.lstatSync(file, { throwIfNoEntry: false });
+  if (!journalStat) return ADMISSION_DIRECTORY.test(name) ? { kind: 'debris', name, directory: entry } : null;
+  if (!journalStat.isFile()) return { kind: 'defect', name, reason: 'journal is not a regular file' };
+  let bytes, journal;
+  try { bytes = fs.readFileSync(file); journal = JSON.parse(bytes); }
+  catch (error) { return { kind: 'defect', name, reason: `unreadable journal: ${error.message}` }; }
+  if (journal?.schema !== 'mandible-runtime-handoff@1' || !journal.binding || typeof journal.phase !== 'string') return { kind: 'defect', name, reason: 'journal lacks schema, binding or phase' };
+  let retired;
+  try { retired = readRuntimeHandoffRetirement(file, bytes, journal); }
+  catch (error) { return { kind: 'defect', name, reason: error.message }; }
+  if (retired && active?.journalPath !== file) return { kind: 'settled', name };
+  const releases = handoffRetainedReleases(journal);
+  if (releases.some(reference => typeof reference !== 'string')) return { kind: 'defect', name, reason: 'release reference is not a string' };
+  if (!releases.length) return { kind: 'settled', name };
+  const fence = journal.attempt?.fence ?? journal.mutationFence;
+  const since = fence ? fence.fencedAt : journal.deadline;
+  return { kind: 'root', name, releases, active: active?.journalPath === file, fenced: Boolean(fence),
+    since: Number.isFinite(since) ? since : null };
+}
+
+/**
+ * Every root that can hold an accepted release, read once. A handoff holds a
+ * release only through its journal, which is admission's first durable write;
+ * a directory without one is debris, and a plain file is not a handoff at all. A defect cannot name the release it
+ * concerns, so it holds them all and must be surfaced.
+ */
+export function readHandoffRoots(home) {
+  const entries = [];
+  const installed = readBundleOwner({ runtimeDir: path.join(home, 'config/local-sessions') })?.acceptedRelease ?? null;
+  if (typeof installed !== 'string' && installed !== null) entries.push({ kind: 'defect', name: 'bundle-owner.json', reason: 'unreadable installed release ownership' });
+  const directory = handoffRoot(home);
   const active = readRuntimeHandoffLock(home);
   if (active && (active.state === 'unreadable' || !active.journalPath || !active.bindingDigest || !active.requestId
       || !active.executionId || active.journalPath !== path.join(directory, path.basename(path.dirname(active.journalPath)), 'journal.json'))) {
-    reasons.push('unreadable handoff ownership');
+    entries.push({ kind: 'defect', name: 'handoff-active.json', reason: 'unreadable handoff ownership' });
   }
   const handoffs = fs.lstatSync(directory, { throwIfNoEntry: false });
-  if (!handoffs) return reasons;
+  const result = { installed: typeof installed === 'string' ? installed : null, entries };
+  if (!handoffs) return result;
   if (!handoffs.isDirectory() || fs.realpathSync(directory) !== path.join(fs.realpathSync(home), 'config/local-sessions/handoff')) {
-    return [...reasons, 'unclassified handoff directory'];
+    entries.push({ kind: 'defect', name: 'handoff', reason: 'non-canonical handoff root' });
+    return result;
   }
-  for (const entry of fs.readdirSync(directory, { withFileTypes: true })) {
-    if (entry.isSymbolicLink()) reasons.push(`unclassified handoff entry ${entry.name}`);
-    if (!entry.isDirectory()) continue;
-    const file = path.join(directory, entry.name, 'journal.json');
-    if (!fs.existsSync(file)) {
-      if (!emptyPreAdmissionHandoff(path.dirname(file))) reasons.push('unclassified handoff directory');
-      continue;
-    }
-    const bytes = fs.readFileSync(file);
-    const journal = JSON.parse(bytes);
-    if (journal.schema !== 'mandible-runtime-handoff@1' || !journal.binding || typeof journal.phase !== 'string') { reasons.push(`unclassified handoff journal ${entry.name}`); continue; }
-    if (readRuntimeHandoffRetirement(file, bytes, journal) && active?.journalPath !== file) continue;
-    const references = handoffRetainedReleases(journal);
-    if (references.some(reference => typeof reference !== 'string')) reasons.push(`unclassified handoff journal ${entry.name}`);
-    else if (references.some(retains)) reasons.push(`unresolved handoff ${entry.name}`);
+  for (const name of fs.readdirSync(directory).sort()) {
+    const entry = readHandoffEntry(directory, name, active);
+    if (entry) entries.push(entry);
+  }
+  return result;
+}
+
+export function acceptedReleaseFilesystemReferences(home, reference, roots = readHandoffRoots(home)) {
+  const locator = /^accepted-release:[a-f0-9]{64}(:[A-Za-z0-9_-]+)$/.exec(reference)?.[1];
+  const retains = binding => binding === reference
+    || !!locator && binding.startsWith('accepted-release:') && binding.endsWith(locator);
+  const reasons = roots.installed !== null && retains(roots.installed) ? ['The installed release still owns these bytes.'] : [];
+  for (const entry of roots.entries) {
+    if (entry.kind === 'root' && entry.releases.some(retains)) reasons.push(`unresolved handoff ${entry.name}`);
+    if (entry.kind === 'defect') reasons.push(`handoff defect ${entry.name}: ${entry.reason}`);
   }
   return reasons;
+}
+
+/** Sweep handoff directories that never wrote a journal, under the lock admission holds before its first journal. */
+export async function reconcileHandoffDebris(home, { apply = false } = {}) {
+  const debris = roots => roots.entries.filter(entry => entry.kind === 'debris');
+  if (!apply) return debris(readHandoffRoots(home)).map(({ directory }) => ({ directory, action: 'sweep' }));
+  const planned = debris(readHandoffRoots(home));
+  if (!planned.length) return [];
+  try {
+    return await withInstallationGatewayLock(home, (_token, assertHeld) => debris(readHandoffRoots(home)).map(({ directory }) => {
+      assertHeld();
+      fs.rmSync(directory, { recursive: true });
+      return { directory, action: 'swept' };
+    }));
+  } catch (error) {
+    if (error.code !== 'PROCESS_LOCK_BUSY') throw error;
+    return planned.map(({ directory }) => ({ directory, action: 'sweep', reason: 'installation gateway lock is busy' }));
+  }
 }
 
 export function readImmutableAcceptedRelease(reference, expectedCandidate) {

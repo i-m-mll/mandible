@@ -1,5 +1,6 @@
 import { fileURLToPath } from 'node:url';
 import { runSupervisedCommand } from '../scripts/process-group-supervisor.mjs';
+import type { GeneratedStoragePass } from './generated-storage-incident.js';
 
 /** Coalesced lifecycle hints; retries reconcile cleanup alone, never replay delivery. */
 export class GeneratedStorageMaintenance {
@@ -8,7 +9,7 @@ export class GeneratedStorageMaintenance {
   private stopped = false;
   private cursors: unknown = {};
   private readonly controller = new AbortController();
-  constructor(private readonly home: string, private readonly db: string, private readonly failed: (error: unknown) => void) {}
+  constructor(private readonly home: string, private readonly db: string, private readonly observe: (pass: GeneratedStoragePass) => void) {}
 
   enqueue(): void {
     if (this.stopped) return;
@@ -22,9 +23,8 @@ export class GeneratedStorageMaintenance {
             '--apply', '--home', this.home, '--db', this.db, '--cursor', JSON.stringify(this.cursors)], { capture: true, timeout: 7000, graceMs: 500, signal: this.controller.signal });
           const result = JSON.parse(stdout);
           this.cursors = result.cursors;
-          const failures = [...result.scratch, ...result.releases].filter((item: { action: string }) => item.action === 'cleanup-pending');
-          if (failures.length) this.failed(failures);
-        } catch (error) { if (!this.stopped) this.failed(error); }
+          this.observe({ outcome: 'completed', result });
+        } catch (error) { if (!this.stopped) this.observe({ outcome: 'failed', error }); }
       }
     }).finally(() => { this.active = null; });
   }

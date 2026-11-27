@@ -16,6 +16,7 @@ import { waitUntil } from './helpers/wait-until.js';
 import { assessRuntimeLogs } from '../scripts/runtime-log-assessment.mjs';
 import { RuntimeObservationError, withRuntimeCommands } from '../scripts/runtime-observation.mjs';
 import { readRuntimeHandoffLock } from '../scripts/runtime-handoff-lock.mjs';
+import { acceptedReleaseFilesystemReferences, handoffRetainedReleases } from '../scripts/accepted-release.mjs';
 import { runtimeReceiptAcceptanceMarker } from '../scripts/runtime-observation.mjs';
 import { createHash } from 'node:crypto';
 import * as childProcess from 'node:child_process';
@@ -460,9 +461,15 @@ it('releases the lock at the terminal fence without acknowledgment, and cleanup 
 
 it('runs historical cleanup with current installed code and reports only the real child outcome', async () => {
   const f = fixture();
-  const receipt = { schema: 'mandible-runtime-receipt@2', bindingDigest: f.journal.bindingDigest, attemptId: 'attempt' };
-  const journal = { ...f.journal, attempt: { id: 'attempt', state: 'complete', receipt,
-    receiptDigest: createHash('sha256').update(JSON.stringify(receipt)).digest('hex'), fence: { reason: 'terminal-completion' } }, cleanup: { state: 'pending' } };
+  const binding = { ...f.binding, hookId: 'hook', commandDigest: 'command' };
+  const receipt = { schema: 'mandible-runtime-receipt@2', bindingDigest: bindingDigest(binding), attemptId: 'attempt' };
+  const journal = { ...f.journal, binding, bindingDigest: receipt.bindingDigest, database: path.join(f.home, 'acceptance.db'),
+    attempt: { id: 'attempt', state: 'complete', receipt,
+      receiptDigest: createHash('sha256').update(JSON.stringify(receipt)).digest('hex'), fence: { reason: 'terminal-completion' } }, cleanup: { state: 'pending' } };
+  const db = new SqliteDatabase(journal.database);
+  db.exec('CREATE TABLE auth_hook_executions (id TEXT, auth_request_id TEXT, hook_id TEXT, state TEXT, output TEXT, command_digest TEXT)');
+  db.prepare('INSERT INTO auth_hook_executions VALUES (?,?,?,?,?,?)').run(binding.executionId, binding.requestId, binding.hookId, 'complete', runtimeReceiptAcceptanceMarker(journal), binding.commandDigest);
+  db.close();
   fs.writeFileSync(f.file, JSON.stringify(journal));
   fs.rmSync(f.binding.nativeApp, { recursive: true });
   const resources = path.join(f.home, 'current/Contents/Resources');
@@ -571,6 +578,63 @@ it.each([false, true])('settles cleanup independently while a process holds the 
     expect(await cleanupRuntimeHandoff(f.file)).toEqual({ cleanup: 'complete' });
     expect(fs.existsSync(previous)).toBe(false);
   } finally { holder.kill(); }
+});
+
+it('cleans up a superseded delivery whose installed root a later install replaced, touching only its own objects', async () => {
+  const f = fixture();
+  const { runtimeDir, verification, packageSha256 } = verifiedCleanupInstallation(f);
+  const database = path.join(f.home, 'superseded.db');
+  const db = new SqliteDatabase(database);
+  db.exec(`CREATE TABLE auth_hook_executions (id TEXT, auth_request_id TEXT, hook_id TEXT, state TEXT, output TEXT, command_digest TEXT);
+    CREATE TABLE auth_go_live_supersessions (auth_request_id TEXT PRIMARY KEY, successor_request_id TEXT)`);
+  const terminal = (requestId: string) => {
+    const binding = { ...f.binding, requestId, hookId: 'hook', commandDigest: 'command', domain: `gui/${process.getuid!()}`, installationId: 'installation' };
+    const { previous, staging } = stagedInstallPaths(binding);
+    fs.mkdirSync(previous); fs.mkdirSync(staging);
+    const prepare = { stagePath: staging, stageIdentity: applicationRootIdentity(staging) };
+    const bound = { ...binding, priorAppIdentity: applicationRootIdentity(previous) };
+    const digest = bindingDigest(bound);
+    const receipt = { schema: 'mandible-runtime-receipt@2', bindingDigest: digest, attemptId: 'attempt',
+      installed: { root: bound.nativeApp, identity: prepare.stageIdentity }, approved: { reference: bound.acceptedRelease.reference, packageSha256 } };
+    const journal = { ...f.journal, binding: bound, bindingDigest: digest, database, phase: 'complete', helperLabel: `fixture-${requestId}`,
+      attempt: { id: 'attempt', state: 'complete', effects: { prepare, replace: { completedAt: 1, previous, packageSha256 } },
+        receipt, receiptDigest: createHash('sha256').update(JSON.stringify(receipt)).digest('hex'), fence: { reason: 'terminal-completion' } },
+      cleanup: { state: 'pending' } };
+    const file = path.join(handoffDirectory(f.home, requestId, bound.executionId), 'journal.json');
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    fs.writeFileSync(file, JSON.stringify(journal));
+    return { binding: bound, journal, file, previous, staging };
+  };
+  fs.rmSync(path.dirname(f.file), { recursive: true });
+  const superseded = terminal('superseded-request');
+  const current = terminal('current-request');
+  db.prepare('INSERT INTO auth_hook_executions VALUES (?,?,?,?,?,?)').run(superseded.binding.executionId, superseded.binding.requestId,
+    'hook', 'pending', `MANDIBLE_RUNTIME_HANDOFF_PENDING:${superseded.journal.bindingDigest}`, 'command');
+  const active = path.join(runtimeDir, 'handoff-active.json');
+  const activeBytes = JSON.stringify({ journal: current.file, bindingDigest: current.journal.bindingDigest });
+  fs.writeFileSync(active, activeBytes);
+  vi.mocked(childProcess.spawnSync).mockImplementation((program, args, options) => {
+    if (program === '/bin/launchctl') return { status: 113, stdout: '', stderr: 'Could not find service' } as any;
+    return originalSpawn(program, args, options);
+  });
+  const ownRelease = superseded.binding.acceptedRelease.reference;
+  expect(acceptedReleaseFilesystemReferences(f.home, ownRelease)).toContain(`unresolved handoff ${path.basename(path.dirname(superseded.file))}`);
+
+  await expect(cleanupRuntimeHandoff(superseded.file)).rejects.toThrow('Cleanup requires an accepted or superseded terminal delivery.');
+  for (const bundle of [superseded.previous, superseded.staging]) expect(fs.existsSync(bundle)).toBe(true);
+
+  db.prepare('INSERT INTO auth_go_live_supersessions VALUES (?, ?)').run(superseded.binding.requestId, current.binding.requestId);
+  db.close();
+  expect(await cleanupRuntimeHandoff(superseded.file)).toEqual({ cleanup: 'complete' });
+  const settled = readRuntimeHandoff(f.home, superseded.binding.requestId, superseded.binding.executionId)!;
+  expect(settled.helperFencedAt).toEqual(expect.any(Number));
+  expect(handoffRetainedReleases(settled)).toEqual([]);
+  expect(acceptedReleaseFilesystemReferences(f.home, ownRelease).filter(reason => reason.includes('superseded-request'))).toEqual([]);
+  for (const bundle of [superseded.previous, superseded.staging]) expect(fs.existsSync(bundle)).toBe(false);
+  for (const bundle of [current.previous, current.staging]) expect(fs.existsSync(bundle)).toBe(true);
+  expect(applicationRootIdentity(f.binding.nativeApp)).toEqual(verification.identity);
+  expect(fs.readFileSync(active, 'utf8')).toBe(activeBytes);
+  expect(readRuntimeHandoff(f.home, current.binding.requestId, current.binding.executionId)).toEqual(current.journal);
 });
 
 it('previews terminal bundle cleanup, preserves a held installation, and reclaims retired stages without adopting historical hooks', async () => {

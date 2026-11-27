@@ -176,13 +176,14 @@ import {
 } from "./ledger/types.js";
 import { broadcast as defaultBroadcast } from "./sse.js";
 import { actorHolder, custodyGate, recordResponsibilityTransfer, type ResponsibilityActor, type ResponsibilityHolder } from "./responsibility.js";
-import { raiseDaemonIncident, resolveDaemonIncident } from "./operational-incidents.js";
+import { openDaemonIncident, raiseDaemonIncident, resolveDaemonIncident } from "./operational-incidents.js";
 import { promoteBriefingGroupProposal } from "./feedback/briefing-groups.js";
 import { appendAuthLifecycleEvent, listAuthLifecycleEvents, authRequestInitiatingOrigin } from "./auth-lifecycle.js";
 import { authRequestHasRetryableStatus, authRequestCanRepeatExecution } from "./auth-retry.js";
 import { acceptedReleaseSelection, bindAcceptedRelease } from "./accepted-release-selection.js";
 import { LegacyAcceptanceEvidenceMissing } from "../scripts/accepted-release.mjs";
 import { GeneratedStorageMaintenance } from './generated-storage.js';
+import { GeneratedStorageIncident } from './generated-storage-incident.js';
 import { retireFailedDelivery } from './failed-delivery-retirement.js';
 import { authPublicationSnapshot, authRequestSnapshot, authSnapshotDigest } from "./auth-request-snapshot.js";
 import { NOTICE_STATUSES, type OutcomeReporter } from "./notices/contract.js";
@@ -800,7 +801,7 @@ export class AuthQueue {
     this.allowExternalEffects = options.allowExternalEffects !== false;
     this.backgroundMaintenance = options.backgroundMaintenance !== false && this.allowExternalEffects;
     this.generatedStorage = this.backgroundMaintenance && this.db.name !== ':memory:'
-      ? new GeneratedStorageMaintenance(getMandibleHome(), this.db.name, error => authLog('warn', 'generated_storage_cleanup_pending', { subsystem: 'auth', error: error instanceof Error ? error.message : JSON.stringify(error) })) : null;
+      ? this.generatedStorageMaintenance() : null;
     const broadcast = options.broadcast ?? defaultBroadcast;
     this.broadcast = (event) => {
       broadcast(projectAuthAttributionEvent(this.db, event));
@@ -883,10 +884,17 @@ export class AuthQueue {
         },
         (id) => {
           authLog("info", "auth_runtime_handoff_reconcile_settled", { subsystem: "auth", auth_request_id: id });
-          const incidentId = this.handoffIncidents.get(id);
-          this.handoffIncidents.delete(id);
-          try { if (incidentId) resolveDaemonIncident(this.db, { incidentId, task: `runtime-handoff-reconcile/${id}` }); }
-          catch (incidentError) { authLog("error", "auth_runtime_handoff_incident_resolve_failed", { subsystem: "auth", auth_request_id: id, error: errorMessage(incidentError) ?? String(incidentError) }); }
+          const task = `runtime-handoff-reconcile/${id}`;
+          try {
+            // An earlier daemon may have raised the incident this one now clears.
+            const incidentId = this.handoffIncidents.get(id) ?? openDaemonIncident(this.db, task);
+            if (incidentId) resolveDaemonIncident(this.db, { incidentId, task });
+          } catch (incidentError) { authLog("error", "auth_runtime_handoff_incident_resolve_failed", { subsystem: "auth", auth_request_id: id, error: errorMessage(incidentError) ?? String(incidentError) }); }
+          finally { this.handoffIncidents.delete(id); }
+        },
+        async (id) => {
+          const request = this.getRequestById(id);
+          return !!request && (await this.settleSupersededGoLive(request)).kind === "superseded";
         },
       );
       for (const id of ids) {
@@ -1362,6 +1370,14 @@ export class AuthQueue {
   }
 
   /** Daemon incidents this queue raised and resolves once their condition clears. */
+  private generatedStorageMaintenance(): GeneratedStorageMaintenance {
+    const incident = new GeneratedStorageIncident(this.db, authLog);
+    return new GeneratedStorageMaintenance(getMandibleHome(), this.db.name, pass => {
+      const found = incident.observe(pass);
+      if (found) authLog('warn', 'generated_storage_cleanup_pending', { subsystem: 'auth', ...found });
+    });
+  }
+
   private readonly handoffIncidents = new Map<string, string>();
   private idleConvergenceIncident: string | null = null;
   private noticeIncident: string | null = null;

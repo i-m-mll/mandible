@@ -94,7 +94,10 @@ async function fixture(db = createMigratedDb(), reviewed = candidate, requesterH
 it('retires once without rewriting failure, then ordinary cleanup resumes interrupted legacy disposal', async () => {
   const f = await fixture();
   try {
+    // Debris a crash before the first journal can leave does not block retirement.
     fs.mkdirSync(f.journal, { recursive: true });
+    fs.writeFileSync(path.join(f.journal, 'preparation.json'), '{}');
+    fs.writeFileSync(path.join(f.journal, `journal.json.${process.pid}.tmp`), '{');
     const failure = f.hook();
     const receiptFile = Buffer.from(f.accepted.reference.split(':')[2], 'base64url').toString();
     const receiptBytes = fs.readFileSync(receiptFile);
@@ -135,7 +138,7 @@ it('retires once without rewriting failure, then ordinary cleanup resumes interr
   } finally { f.close(); }
 });
 
-it('refuses admission, installed, unknown material and live consumers without changing failed history', async () => {
+it('refuses admission, installed, journaled handoffs and live consumers without changing failed history', async () => {
   const f = await fixture(createMigratedDb(), candidate, 'e'.repeat(40));
   try {
     const original = f.hook(); const count = listAuthLifecycleEvents(f.db, f.id).length;
@@ -149,8 +152,8 @@ it('refuses admission, installed, unknown material and live consumers without ch
     edit.run(candidate.head_sha, report, f.id);
     f.refresh();
     const runtime = path.join(f.home, 'config/local-sessions'); fs.mkdirSync(f.journal, { recursive: true });
-    const unknown = path.join(f.journal, 'unknown'); fs.writeFileSync(unknown, 'preserve');
-    await expect(f.run()).rejects.toThrow('handoff material'); fs.unlinkSync(unknown);
+    const journal = path.join(f.journal, 'journal.json'); fs.writeFileSync(journal, '{}');
+    await expect(f.run()).rejects.toThrow('handoff journal exists'); fs.unlinkSync(journal);
     fs.writeFileSync(path.join(runtime, 'bundle-owner.json'), JSON.stringify({ acceptedRelease: f.accepted.reference }));
     await expect(f.run()).rejects.toThrow('installed release'); fs.unlinkSync(path.join(runtime, 'bundle-owner.json'));
     await expect(f.run({ inspect: async () => ({ idle: false, reason: 'live consumer' }) })).rejects.toThrow('live consumer');
