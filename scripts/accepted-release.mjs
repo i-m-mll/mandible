@@ -52,7 +52,8 @@ const handoffRoot = home => path.join(home, 'config/local-sessions/handoff');
 function readHandoffEntry(directory, name, active) {
   const entry = path.join(directory, name);
   const stat = fs.lstatSync(entry);
-  if (!stat.isDirectory()) return { kind: 'defect', name, reason: stat.isSymbolicLink() ? 'symlink entry' : 'non-directory entry' };
+  if (stat.isSymbolicLink()) return { kind: 'defect', name, reason: 'symlink entry' };
+  if (!stat.isDirectory()) return null;
   const file = path.join(entry, 'journal.json');
   const journalStat = fs.lstatSync(file, { throwIfNoEntry: false });
   if (!journalStat) return { kind: 'debris', name, directory: entry };
@@ -75,7 +76,7 @@ function readHandoffEntry(directory, name, active) {
 /**
  * Every root that can hold an accepted release, read once. A handoff holds a
  * release only through its journal, which is admission's first durable write;
- * a directory without one is debris. A defect cannot name the release it
+ * a directory without one is debris, and a plain file is not a handoff at all. A defect cannot name the release it
  * concerns, so it holds them all and must be surfaced.
  */
 export function readHandoffRoots(home) {
@@ -95,7 +96,10 @@ export function readHandoffRoots(home) {
     entries.push({ kind: 'defect', name: 'handoff', reason: 'non-canonical handoff root' });
     return result;
   }
-  for (const name of fs.readdirSync(directory).sort()) entries.push(readHandoffEntry(directory, name, active));
+  for (const name of fs.readdirSync(directory).sort()) {
+    const entry = readHandoffEntry(directory, name, active);
+    if (entry) entries.push(entry);
+  }
   return result;
 }
 

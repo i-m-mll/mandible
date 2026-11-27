@@ -468,3 +468,17 @@ it('raises on accumulated payloads whatever stops cleanup, and resolves once the
     expect(openDaemonIncident(db, GENERATED_STORAGE_TASK)).toBeNull();
   } finally { db.close(); fs.rmSync(home, { recursive: true, force: true }); }
 });
+
+it('ignores a plain file beside the handoffs: no hold, no defect, no sweep', async () => {
+  const home = temporary(); const db = retentionDb(path.join(home, 'db'));
+  try {
+    const pkg = await release(home, db, 'unreferenced', 'withdrawn', await deadOwner());
+    const handoffs = path.join(home, 'config/local-sessions/handoff'); fs.mkdirSync(handoffs, { recursive: true });
+    const finder = path.join(handoffs, '.DS_Store'); fs.writeFileSync(finder, 'finder');
+    const result = await storagePass(home, db, true);
+    expect(result.defects).toEqual([]);
+    expect(result.handoffs).toEqual([]);
+    expect(fs.existsSync(pkg.root)).toBe(false);
+    expect(fs.readFileSync(finder, 'utf8')).toBe('finder');
+  } finally { db.close(); fs.rmSync(home, { recursive: true, force: true }); }
+});
