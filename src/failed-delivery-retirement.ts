@@ -48,13 +48,16 @@ export async function retireFailedDelivery(db: Db, request: AuthRequest, reason:
   const initial = binding(db, request);
   const { receipt } = readAcceptedReleaseDispositionSelection(db, request, initial.selection);
   const root = receipt.package.handle.root;
-  const journal = path.join(home, 'config/local-sessions/handoff', `${request.id}-${initial.hook.id}`);
-  if (fs.existsSync(journal) && (!fs.lstatSync(journal).isDirectory() || fs.lstatSync(journal).isSymbolicLink() || fs.readdirSync(journal).length)) fail('handoff material exists; use handoff lifecycle');
+  const handoff = path.join(home, 'config/local-sessions/handoff', `${request.id}-${initial.hook.id}`);
+  const journal = path.join(handoff, 'journal.json');
+  const entry = fs.lstatSync(handoff, { throwIfNoEntry: false });
+  if (entry && !entry.isDirectory()) fail('handoff path is not a directory');
+  if (entry && fs.lstatSync(journal, { throwIfNoEntry: false })) fail('handoff journal exists; use handoff lifecycle');
   const recheck = () => {
     const current = authorize();
     const observed = binding(db, current);
     if (observed.fingerprint !== initial.fingerprint) fail('hook or selection changed during observation');
-    if (fs.existsSync(journal) && fs.readdirSync(journal).length) fail('handoff material appeared during observation');
+    if (fs.lstatSync(journal, { throwIfNoEntry: false })) fail('handoff journal appeared during observation');
     return current;
   };
   if (!fs.existsSync(root) || !fs.existsSync(path.join(root, 'metadata.json'))) {

@@ -8,15 +8,27 @@ import Database from '../src/sqlite.ts';
 import { reconcileGeneratedScratch, scratchCursors, restoreScratchCursors } from './generated-scratch.mjs';
 import { reconcileAcceptedReleases, releaseCursors, restoreReleaseCursors } from './accepted-release-retention.mjs';
 import { withAcceptedReleaseRunLock } from './accepted-release-lock.mjs';
-import { ACCEPTED_RELEASE_DIRECTORY, isVersionedReleaseStorage } from './accepted-release-storage.mjs';
+import { ACCEPTED_RELEASE_DIRECTORY, VERSIONED_RELEASE_DIRECTORY, isVersionedReleaseStorage } from './accepted-release-storage.mjs';
+import { readHandoffRoots, reconcileHandoffDebris } from './accepted-release.mjs';
 import { withOwnedRunLock, finalizeOwnedRun, saveOwnedMetadata, ownedRunIdentityMatches } from './owned-run.mjs';
 
 export async function generatedStorage({ home, cache, db, apply = false, limit = 8, cursors, until = Date.now() + 5000 }) {
   restoreScratchCursors(cursors?.scratch); restoreReleaseCursors(cursors?.releases);
   const scratch = [];
   for (const name of ['acceptance', 'route-cost-sweep']) scratch.push(...await reconcileGeneratedScratch(path.join(cache, name), { apply, limit, until }));
+  const handoffs = await reconcileHandoffDebris(home, { apply });
   const releases = await reconcileAcceptedReleases(db, home, { apply, limit, until, acceptanceCache: path.join(cache, 'acceptance') });
-  return { apply, scratch, releases, cursors: { scratch: scratchCursors(), releases: releaseCursors() } };
+  const { entries } = readHandoffRoots(home);
+  const defects = entries.filter(entry => entry.kind === 'defect');
+  const roots = entries.filter(entry => entry.kind === 'root');
+  return { apply, scratch, releases, handoffs, defects, roots, payloads: acceptedPayloads(home), cursors: { scratch: scratchCursors(), releases: releaseCursors() } };
+}
+
+/** Payload directories present in both accepted-release stores; receipts and locks are dot entries. */
+export function acceptedPayloads(home) {
+  const storage = path.join(home, ACCEPTED_RELEASE_DIRECTORY);
+  return [storage, path.join(storage, VERSIONED_RELEASE_DIRECTORY)].reduce((count, directory) => count
+    + (fs.existsSync(directory) ? fs.readdirSync(directory, { withFileTypes: true }).filter(entry => entry.isDirectory() && !entry.name.startsWith('.')).length : 0), 0);
 }
 
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {

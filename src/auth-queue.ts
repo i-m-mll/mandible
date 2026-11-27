@@ -183,6 +183,7 @@ import { authRequestHasRetryableStatus, authRequestCanRepeatExecution } from "./
 import { acceptedReleaseSelection, bindAcceptedRelease } from "./accepted-release-selection.js";
 import { LegacyAcceptanceEvidenceMissing } from "../scripts/accepted-release.mjs";
 import { GeneratedStorageMaintenance } from './generated-storage.js';
+import { GeneratedStorageIncident } from './generated-storage-incident.js';
 import { retireFailedDelivery } from './failed-delivery-retirement.js';
 import { authPublicationSnapshot, authRequestSnapshot, authSnapshotDigest } from "./auth-request-snapshot.js";
 import { NOTICE_STATUSES, type OutcomeReporter } from "./notices/contract.js";
@@ -800,7 +801,7 @@ export class AuthQueue {
     this.allowExternalEffects = options.allowExternalEffects !== false;
     this.backgroundMaintenance = options.backgroundMaintenance !== false && this.allowExternalEffects;
     this.generatedStorage = this.backgroundMaintenance && this.db.name !== ':memory:'
-      ? new GeneratedStorageMaintenance(getMandibleHome(), this.db.name, error => authLog('warn', 'generated_storage_cleanup_pending', { subsystem: 'auth', error: error instanceof Error ? error.message : JSON.stringify(error) })) : null;
+      ? this.generatedStorageMaintenance() : null;
     const broadcast = options.broadcast ?? defaultBroadcast;
     this.broadcast = (event) => {
       broadcast(projectAuthAttributionEvent(this.db, event));
@@ -1362,6 +1363,14 @@ export class AuthQueue {
   }
 
   /** Daemon incidents this queue raised and resolves once their condition clears. */
+  private generatedStorageMaintenance(): GeneratedStorageMaintenance {
+    const incident = new GeneratedStorageIncident(this.db, authLog);
+    return new GeneratedStorageMaintenance(getMandibleHome(), this.db.name, pass => {
+      const found = incident.observe(pass);
+      if (found) authLog('warn', 'generated_storage_cleanup_pending', { subsystem: 'auth', ...found });
+    });
+  }
+
   private readonly handoffIncidents = new Map<string, string>();
   private idleConvergenceIncident: string | null = null;
   private noticeIncident: string | null = null;

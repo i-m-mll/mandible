@@ -540,14 +540,7 @@ async function armRuntimeHandoffOwned(root) {
   if (!Number.isFinite(hookStartedAt)) throw new Error('The admitting hook execution has no recorded start.');
   const accepted = verifyUpdaterClosure(approved.acceptedRelease.reference);
   const runtime = releaseFile(accepted.resources, accepted.release.native.bun, accepted.release.layout);
-  const dir = handoffDirectory(home, requestId, executionId);
-  fs.mkdirSync(path.dirname(dir), { recursive: true, mode: 0o700 });
   const runtimeHash = accepted.release.files[accepted.release.native.bun].sha256;
-  const preparation = { requestId, executionId, root, runtime, runtimeHash };
-  const preparationFile = path.join(dir, 'preparation.json');
-  if (fs.existsSync(preparationFile)) {
-    if (JSON.stringify(JSON.parse(fs.readFileSync(preparationFile, 'utf8'))) !== JSON.stringify(preparation)) throw new Error('Preparation belongs to different handoff bytes.');
-  } else atomic(preparationFile, preparation);
   const environment = installedRuntimeEnvironment(accepted.resources, runtimeEnvironment({ runtime, root }));
   for (const key of Object.keys(environment)) if (/TOKEN|SECRET|KEYCHAIN|API_KEY/.test(key)) delete environment[key];
   const binding = { ...captured, accountHome: context.accountHome, handoffProtocol: 2,

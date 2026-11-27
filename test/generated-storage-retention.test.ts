@@ -7,23 +7,19 @@ import Database from '../src/sqlite.ts';
 import { createOwnedRun, saveOwnedMetadata, finalizeOwnedRun, cleanupOwnedRun, withOwnedRunLock, recoverOwnedRunDisposition } from '../scripts/owned-run.mjs';
 import { processIdentity, withInstallationGatewayLock } from '../scripts/lifecycle-lock.mjs';
 import { reconcileGeneratedScratch } from '../scripts/generated-scratch.mjs';
-import { createPendingRelease, disposePendingRelease, retainAcceptedRelease, applicationIdentity, assertAcceptedReleaseAvailable, disposeAcceptedRelease, acceptedReleaseFilesystemReferences } from '../scripts/accepted-release.mjs';
+import { createPendingRelease, disposePendingRelease, retainAcceptedRelease, applicationIdentity, assertAcceptedReleaseAvailable, disposeAcceptedRelease, acceptedReleaseFilesystemReferences, readHandoffRoots } from '../scripts/accepted-release.mjs';
 import { reconcileAcceptedReleases, acceptedReleaseDatabaseReferences } from '../scripts/accepted-release-retention.mjs';
 import { retireAcceptedReleaseRunLock, withAcceptedReleaseRunLock } from '../scripts/accepted-release-lock.mjs';
 import { installedFileIdentity } from '../scripts/installed-release.mjs';
 import { addAuthRequestAction, updateAuthRequestAction, setAuthRequestActionVeto } from '../src/auth-actions.js';
 import { createMigratedDb } from './helpers/ledger-fixtures.js';
 import { runSupervisedCommand } from '../scripts/process-group-supervisor.mjs';
+import { generatedStorage, acceptedPayloads } from '../scripts/generated-storage.mjs';
+import { ACCEPTED_PAYLOAD_ALARM, GeneratedStorageIncident, GENERATED_STORAGE_TASK, type GeneratedStorageResult } from '../src/generated-storage-incident.js';
+import { openDaemonIncident } from '../src/operational-incidents.js';
+import { candidate, deadOwner, retainedRelease as release } from './helpers/accepted-release-fixture.js';
 
 const idle = { inspect: () => ({ idle: true }) };
-const candidate = { pin_sha: 'a'.repeat(40), tree_sha: 'b'.repeat(40), base_sha: 'c'.repeat(40), head_sha: 'd'.repeat(40) };
-async function deadOwner() {
-  const child = spawn('/bin/sleep', ['60']);
-  await new Promise<void>((resolve, reject) => { child.once('spawn', resolve); child.once('error', reject); });
-  const record = { pid: child.pid, identity: processIdentity(child.pid) };
-  const exited = new Promise(resolve => child.once('exit', resolve)); child.kill(); await exited;
-  return record;
-}
 const temporary = () => fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'mandible-storage-')));
 
 it('recovers dead disposable scratch and interrupted deletion; live, unknown, and explicitly retained material survives', async () => {
@@ -68,20 +64,6 @@ it('recovers dead disposable scratch and interrupted deletion; live, unknown, an
     expect(JSON.parse(fs.readFileSync(final.ownership.receipt, 'utf8')).cleanup).toBe('completed');
   } finally { fs.rmSync(parent, { recursive: true, force: true }); }
 });
-
-async function release(home: string, db: Database, id: string, status: string, producer: Awaited<ReturnType<typeof deadOwner>>) {
-  const pending = await createPendingRelease({ storage: path.join(home, 'accepted-releases'), ownership: { runId: id, instanceId: id, project: 'project', workUnit: 'unit' } });
-  fs.mkdirSync(pending.resources, { recursive: true });
-  const program = path.join(pending.resources, 'program'); fs.writeFileSync(program, 'accepted');
-  const shipped = { schema: 'mandible-installed-release@1', version: '1', target: `${process.platform}-${process.arch}`, layout: { kind: 'macos-app', roots: { resources: '.' } }, provenance: { commit: candidate.pin_sha, source_digest: 'e'.repeat(64) }, entrypoints: { daemon: 'program' }, native: {}, files: { program: installedFileIdentity(program) } } as any;
-  fs.writeFileSync(path.join(pending.resources, 'release.json'), JSON.stringify(shipped));
-  const accepted = await retainAcceptedRelease({ pending, candidate, shipped, acceptance: { record_id: id, request_id: id }, evidence: Buffer.from('{}'), expectedDigest: applicationIdentity(pending.app) });
-  const metadataFile = path.join(pending.root, 'metadata.json');
-  const metadata = JSON.parse(fs.readFileSync(metadataFile, 'utf8')); metadata.ownership.processOwner = producer; saveOwnedMetadata(metadataFile, metadata);
-  db.prepare("INSERT INTO auth_requests (id, status, merge_candidate_pin_sha, merge_candidate_tree_sha, merge_preflight_base_sha, merge_head_sha, command, title, created_at, updated_at, expires_at) VALUES (?, ?, ?, ?, ?, ?, 'true', 'fixture', 1, 1, 100)").run(id, status, candidate.pin_sha, candidate.tree_sha, candidate.base_sha, candidate.head_sha);
-  db.prepare('INSERT INTO auth_candidate_acceptances (id, auth_request_id, pin_sha, tree_sha, base_sha, head_sha, status, started_at, finished_at, result_json) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 2, ?)').run(id, id, ...Object.values(candidate), 'passed', 1, JSON.stringify({ receipt: accepted.reference }));
-  return { ...accepted, metadataFile, evidence: accepted.receipt.evidence.receipt };
-}
 
 function stageSelection(db: Database, request: string, pkg: Awaited<ReturnType<typeof release>>) {
   return addAuthRequestAction(db, { id: request } as any, { kind: 'checkpoint_add', target_issue_ref: 'issue',
@@ -164,7 +146,8 @@ it('retains operational roots and evidence while reclaiming abandoned payloads i
     await reconcileAcceptedReleases(db, home, { apply: true, limit: 100 });
     expect(JSON.parse(fs.readFileSync(unsealedOutcome, 'utf8')).cleanup).toBe('completed');
     fs.writeFileSync(path.join(runtime, 'handoff-active.json'), '{');
-    expect(acceptedReleaseFilesystemReferences(home, 'unreferenced')).toContain('unreadable handoff ownership');
+    expect(readHandoffRoots(home).entries).toContainEqual({ kind: 'defect', name: 'handoff-active.json', reason: 'unreadable handoff ownership' });
+    expect(acceptedReleaseFilesystemReferences(home, 'unreferenced')).toHaveLength(1);
   } finally { db.close(); fs.rmSync(home, { recursive: true, force: true }); }
 });
 
@@ -388,5 +371,100 @@ it('reconciles accepted dispositions without cached admission proof and only com
     expect(JSON.parse(fs.readFileSync(priorOutcome, 'utf8')).cleanup).toBe('pending');
     await reconcileAcceptedReleases(db, home, { apply: true, limit: 100 });
     expect(JSON.parse(fs.readFileSync(priorOutcome, 'utf8')).cleanup).toBe('completed');
+  } finally { db.close(); fs.rmSync(home, { recursive: true, force: true }); }
+});
+
+const handoffName = '65c24abe-1ca0-4bf4-907f-57e6d152c104-f06ef5e5-468e-45e6-af0f-8649713a7ef5';
+const storagePass = (home: string, db: Database, apply = false) => generatedStorage({ home, cache: path.join(home, 'cache'), db, apply, limit: 100 });
+const healthy = (result: Partial<GeneratedStorageResult> = {}) => ({ outcome: 'completed' as const, result: { scratch: [], releases: [], defects: [], roots: [], payloads: 0, ...result } });
+
+it.each([
+  ['empty', {}],
+  ['an interrupted journal write', { [`journal.json.${process.pid}.tmp`]: '{' }],
+  ['protocol-1 verification locks', { '.verification.lock.process': '', '.verification.lock.process.owner': '{}' }],
+  ['a stray pre-journal record', { 'preparation.json': '{"requestId":"r"}' }],
+])('sweeps a handoff directory holding %s and disposes the release it never claimed', async (_label, contents) => {
+  const home = temporary(); const db = retentionDb(path.join(home, 'db'));
+  try {
+    const pkg = await release(home, db, 'unreferenced', 'withdrawn', await deadOwner());
+    const directory = path.join(home, 'config/local-sessions/handoff', handoffName); fs.mkdirSync(directory, { recursive: true });
+    for (const [name, bytes] of Object.entries(contents)) fs.writeFileSync(path.join(directory, name), bytes);
+    const plan = await storagePass(home, db);
+    expect(plan.releases).toContainEqual(expect.objectContaining({ reference: pkg.reference, action: 'dispose' }));
+    expect(plan.handoffs).toEqual([{ directory, action: 'sweep' }]);
+    expect(plan.defects).toEqual([]);
+    const applied = await storagePass(home, db, true);
+    expect(applied.handoffs).toEqual([{ directory, action: 'swept' }]);
+    expect(fs.existsSync(directory)).toBe(false);
+    expect(fs.existsSync(pkg.root)).toBe(false);
+  } finally { db.close(); fs.rmSync(home, { recursive: true, force: true }); }
+});
+
+it('lets an unsettled journal hold only the release it names', async () => {
+  const home = temporary(); const db = retentionDb(path.join(home, 'db')); const producer = await deadOwner();
+  try {
+    const named = await release(home, db, 'named', 'withdrawn', producer);
+    const other = await release(home, db, 'other', 'withdrawn', producer);
+    const directory = path.join(home, 'config/local-sessions/handoff', handoffName); fs.mkdirSync(directory, { recursive: true });
+    fs.writeFileSync(path.join(directory, 'journal.json'), JSON.stringify({ schema: 'mandible-runtime-handoff@1', phase: 'failed', binding: { acceptedRelease: { reference: named.reference } } }));
+    await storagePass(home, db, true);
+    expect(fs.existsSync(named.root)).toBe(true);
+    expect(fs.existsSync(other.root)).toBe(false);
+    expect(fs.existsSync(directory)).toBe(true);
+    // A finished handoff may hold its release while settling, but not for a day.
+    const incident = new GeneratedStorageIncident(db, () => {});
+    const finished = (updatedAt: number) => fs.writeFileSync(path.join(directory, 'journal.json'), JSON.stringify({ schema: 'mandible-runtime-handoff@1', phase: 'complete', updatedAt,
+      attempt: { state: 'complete', fence: { reason: 'terminal-completion' } }, binding: { acceptedRelease: { reference: named.reference } } }));
+    const now = Date.now();
+    finished(now - 60_000);
+    expect(incident.observe({ outcome: 'completed', result: await storagePass(home, db) }, now)).toBeNull();
+    finished(now - 25 * 60 * 60 * 1000);
+    expect(incident.observe({ outcome: 'completed', result: await storagePass(home, db) }, now)?.stale).toEqual([expect.objectContaining({ name: handoffName, releases: [named.reference] })]);
+    expect(openDaemonIncident(db, GENERATED_STORAGE_TASK)).not.toBeNull();
+  } finally { db.close(); fs.rmSync(home, { recursive: true, force: true }); }
+});
+
+it('holds every release on an unreadable journal and keeps one incident open until two clean passes', async () => {
+  const home = temporary(); const db = retentionDb(path.join(home, 'db'));
+  const incident = new GeneratedStorageIncident(db, () => {});
+  try {
+    const pkg = await release(home, db, 'held', 'withdrawn', await deadOwner());
+    const directory = path.join(home, 'config/local-sessions/handoff', handoffName); fs.mkdirSync(directory, { recursive: true });
+    fs.writeFileSync(path.join(directory, 'journal.json'), '{');
+    for (let pass = 0; pass < 2; pass++) {
+      const result = await storagePass(home, db, true);
+      expect(result.defects).toEqual([expect.objectContaining({ kind: 'defect', name: handoffName })]);
+      expect(result.releases).toContainEqual(expect.objectContaining({ reference: pkg.reference, action: 'retain' }));
+      expect(incident.observe({ outcome: 'completed', result })).not.toBeNull();
+    }
+    expect(fs.existsSync(pkg.root)).toBe(true);
+    const raised = openDaemonIncident(db, GENERATED_STORAGE_TASK);
+    expect(raised).not.toBeNull();
+    expect(db.prepare('SELECT COUNT(*) AS n FROM operational_incidents').get()).toEqual({ n: 1 });
+    fs.unlinkSync(path.join(directory, 'journal.json'));
+    expect(incident.observe({ outcome: 'completed', result: await storagePass(home, db, true) })).toBeNull();
+    expect(openDaemonIncident(db, GENERATED_STORAGE_TASK)).toBe(raised);
+    expect(incident.observe({ outcome: 'completed', result: await storagePass(home, db, true) })).toBeNull();
+    expect(openDaemonIncident(db, GENERATED_STORAGE_TASK)).toBeNull();
+    expect(fs.existsSync(pkg.root)).toBe(false);
+  } finally { db.close(); fs.rmSync(home, { recursive: true, force: true }); }
+});
+
+it('raises on accumulated payloads whatever stops cleanup, and resolves once the count falls', () => {
+  const home = temporary(); const db = retentionDb(path.join(home, 'db'));
+  const incident = new GeneratedStorageIncident(db, () => {});
+  try {
+    const storage = path.join(home, 'accepted-releases');
+    for (let index = 0; index <= ACCEPTED_PAYLOAD_ALARM; index++) fs.mkdirSync(path.join(storage, index % 2 ? '.v2' : '', `payload-${index}`), { recursive: true });
+    fs.mkdirSync(path.join(storage, '.receipts'));
+    expect(acceptedPayloads(home)).toBe(ACCEPTED_PAYLOAD_ALARM + 1);
+    incident.observe(healthy({ payloads: acceptedPayloads(home) }));
+    const raised = openDaemonIncident(db, GENERATED_STORAGE_TASK);
+    expect(raised).not.toBeNull();
+    fs.rmSync(storage, { recursive: true });
+    incident.observe(healthy({ payloads: acceptedPayloads(home) }));
+    expect(openDaemonIncident(db, GENERATED_STORAGE_TASK)).toBe(raised);
+    incident.observe(healthy({ payloads: acceptedPayloads(home) }));
+    expect(openDaemonIncident(db, GENERATED_STORAGE_TASK)).toBeNull();
   } finally { db.close(); fs.rmSync(home, { recursive: true, force: true }); }
 });
