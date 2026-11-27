@@ -133,7 +133,7 @@ mandible auth retire-delivery <request> --reason <text> \
   --expected-revision <n> --expected-custody-generation <n>
 ```
 
-The request must record a successful finalized merge and an unchanged approved acceptance selection. Every recorded attempt must be a settled nonzero failure; timeout, interruption, missing settlement evidence, an admitted publication, handoff/preparation material, live consumers or producers, installed ownership, or another live selection refuse the operation. An exactly empty canonical pre-admission directory carries no payload reference.
+The request must record a successful finalized merge and an unchanged approved acceptance selection. Every recorded attempt must be a settled nonzero failure; timeout, interruption, missing settlement evidence, an admitted publication, a handoff journal, live consumers or producers, installed ownership, or another live selection refuse the operation. A handoff's journal is the first durable write of its admission, so a handoff directory without `journal.json` holds no release; whatever else it contains is debris that storage maintenance sweeps.
 
 Once an exact handoff retirement is archived, the daemon reconciles the corresponding hook to retired. Retirement preserves exit status, output and attempt history, keeps convergence failed and issue closures withheld until a later go-live supersedes it (below), and prevents retry or subsequent publication. One audited lifecycle revision records the execution, command digest, accepted reference, reason, actor and custody. The same guarded transaction releases only that hook's operational reference and claims disposable custody. Recursive cleanup runs through ordinary supervised storage maintenance after the commit.
 
