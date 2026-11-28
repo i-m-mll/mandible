@@ -3,6 +3,7 @@ import { INTERFACE_NOTES_EMBED, type EmbedGrant } from '../../../src/interface-n
 import { AgentIntegrations } from '../components/AgentIntegrations';
 import { currentRoute, subscribeRouteChanges, viewHref } from '../routing';
 import { NativeSelect } from '../components/shared/NativeSelect';
+import { CommitInput } from '../components/shared/CommitInput';
 import { Icon } from '../components/icons/Icon';
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode, type ReactElement, type ChangeEvent } from 'react';
 import { AppOperationalNoticeOutlet } from '../app-shell';
@@ -1809,7 +1810,7 @@ export function SettingsView(props: SettingsViewProps): JSX.Element {
                 <span className={key === 'chat_stream_max_width_px' ? 'sr-only' : 'settings-view__text-desc'} id={`settings-${key}-description`}>{desc}</span>
               </div>
               <div className="settings-view__number-controls">
-                <input
+                <CommitInput
                   id={`settings-${key}`}
                   className="settings-view__number-input"
                   type="number"
@@ -1820,8 +1821,7 @@ export function SettingsView(props: SettingsViewProps): JSX.Element {
                   aria-describedby={`settings-${key}-description`}
                   value={appearanceSettingValue(appearance, key)}
                   disabled={!canSaveAppearance(key) || saving === key}
-                  onChange={(event) => {
-                    const value = (event.target as HTMLInputElement).value;
+                  onCommit={(value) => {
                     if (key === 'chat_stream_max_width_px' ? parseChatStreamMaxWidthPx(value) !== null : Number.isInteger(Number(value)) && Number(value) >= 10 && Number(value) <= 20) {
                       void handleAppearanceField(key, value);
                     }
