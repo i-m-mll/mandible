@@ -62,9 +62,9 @@ export async function inspectLifecycleLock(root) {
   finally { await guard.release(); }
 }
 
-export async function withLifecycleLock(root, operation, { recoverStale = false, deadOwnerGraceMs, lock = lockPath(root), reacquireLost = true } = {}) {
+export async function withLifecycleLock(root, operation, { recoverStale = false, deadOwnerGraceMs, lock = lockPath(root), reacquireLost = true, waitMs = 0 } = {}) {
   const ancestor = ownershipScope.getStore();
-  const guard = await acquireOwnershipGuard(lock, { deadOwnerGraceMs });
+  const guard = await acquireOwnershipGuard(lock, { deadOwnerGraceMs, waitMs });
   let published;
   let temporary;
   try {
@@ -149,7 +149,8 @@ export async function retireLifecycleLock(lock, assertTerminal) {
   } finally { await guard.release(); }
 }
 
-export async function withInstallationGatewayLock(home, operation) {
+/** `waitMs` waits that long for another holder instead of refusing at once. */
+export async function withInstallationGatewayLock(home, operation, { waitMs = 0 } = {}) {
   const root = path.join(home, 'config', 'local-sessions', 'gateway');
   const token = process.env.MANDIBLE_GATEWAY_LOCK_TOKEN;
   if (token) {
@@ -174,5 +175,5 @@ export async function withInstallationGatewayLock(home, operation) {
     assertHeld();
     return result;
   }
-  return withLifecycleLock(root, operation, { recoverStale: true });
+  return withLifecycleLock(root, operation, { recoverStale: true, waitMs });
 }

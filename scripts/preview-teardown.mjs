@@ -1,6 +1,4 @@
 import fs from 'node:fs';
-import http from 'node:http';
-import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
@@ -9,6 +7,7 @@ import { parseArgs } from 'node:util';
 import { withOwnedRunLock, saveOwnedMetadata, finalizeOwnedRun, cleanupOwnedRun, ownedRunIdentityMatches, ownedRunReceipt, processIdentity } from './owned-run.mjs';
 import { previewBaseDir, previewPaths, recordedPreview } from './preview-custody.mjs';
 import { reconcilePreviewRegistration } from './preview-registration.mjs';
+import { classifyPortConsumer, isPortOpen, readHealth } from './preview-port.mjs';
 import { serviceInstallationContext } from './service-definitions.mjs';
 import { readBundleOwner, readBundleLaunch, admitBundleOwner } from './bundle-services.mjs';
 import { installedRuntimeEnvironment, readInstalledRelease, releaseFile } from './installed-release.mjs';
@@ -185,7 +184,7 @@ export async function previewConsumerReason(metadata, root) {
   if (metadata.ownership?.consumers?.some(child => child.state !== 'released')) return 'attached or pending native/build consumer requires explicit cleanup';
   const pids = [metadata.pidFile, path.join(root, "mandible.pid")].filter(Boolean).map(readPidFile);
   if (pids.some(pid => pid && isProcessAlive(pid))) return "recorded pid is live; identity or ownership may be shared";
-  if (metadata.port && await isPortOpen(metadata.port)) return "recorded port has a consumer; health is not deletion authority";
+  if (await classifyPortConsumer(metadata) === 'own') return "recorded port is served by this run";
   if (metadata.launchLabel) return 'recorded respawn authority requires explicit exact retirement';
   return null;
 }
@@ -197,7 +196,7 @@ export async function stopPreviewProcess(metadata, timeoutMs = 10_000) {
   if (filePid && filePid !== launch?.pid && isProcessAlive(filePid)) throw new Error('Preview pid file identity changed; refusing to signal');
   const pid = launch?.pid;
   if (!pid || processIdentity(pid) === null) {
-    if (metadata.port && await isPortOpen(metadata.port)) throw new Error('Stopped preview backend port has a conflicting consumer');
+    if (await classifyPortConsumer(metadata) === 'own') throw new Error('Stopped preview backend port is still served by this run');
     return { pid: pid ?? null, outcome: 'already-stopped' };
   }
   const verify = async () => {
@@ -307,56 +306,6 @@ export function mandibleHome() {
   return process.env.MANDIBLE_HOME?.trim()
     ? path.resolve(expandHome(process.env.MANDIBLE_HOME.trim()))
     : path.join(os.homedir(), ".mandible");
-}
-
-export function readHealth(port) {
-  return new Promise((resolve) => {
-    const req = http.get({
-      hostname: "127.0.0.1",
-      port,
-      path: "/api/health",
-      timeout: 1_000,
-    }, (res) => {
-      if (res.statusCode !== 200) {
-        res.resume();
-        resolve(null);
-        return;
-      }
-      let body = "";
-      res.setEncoding("utf8");
-      res.on("data", (chunk) => {
-        body += chunk;
-      });
-      res.on("end", () => {
-        try {
-          resolve(JSON.parse(body));
-        } catch {
-          resolve(null);
-        }
-      });
-    });
-    req.on("timeout", () => {
-      req.destroy();
-      resolve(null);
-    });
-    req.on("error", () => resolve(null));
-  });
-}
-
-export function isPortOpen(port) {
-  return new Promise((resolve) => {
-    const socket = net.createConnection({ host: "127.0.0.1", port });
-    socket.setTimeout(500);
-    socket.on("connect", () => {
-      socket.destroy();
-      resolve(true);
-    });
-    socket.on("timeout", () => {
-      socket.destroy();
-      resolve(false);
-    });
-    socket.on("error", () => resolve(false));
-  });
 }
 
 export function readPidFile(filePath) {
