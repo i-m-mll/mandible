@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { appReducer, authEventRequiresProjectionRefresh, applySSEEvent, initialState, selectBadgeCounts, parseAuthOutputEvent, parseAuthResolvedId, MAX_AUTH_OUTPUT_CHARS } from '../ui/src/state';
+import { appReducer, authEventRequiresProjectionRefresh, applySSEEvent, initialState, selectBadgeCounts, parseAuthOutputEvent, parseAuthResolvedId } from '../ui/src/state';
+import { consoleLines, consoleRowKey, MAX_CONSOLE_LINES } from '../ui/src/components/console/console-output';
 
 describe('SSE handling', () => {
   it('refetches canonical auth projections for every dependency transition event', () => {
@@ -25,56 +26,32 @@ describe('SSE handling', () => {
     expect(badges.work).toBe(1);
   });
 
-  it('appends streaming output', () => {
-    let state = appReducer(initialState, {
-      type: 'authOutput',
-      requestId: 'a1',
-      chunk: 'line1\n',
-    });
-    state = appReducer(state, {
-      type: 'authOutput',
-      requestId: 'a1',
-      chunk: 'line2\n',
-    });
-    expect(state.authOutputs.a1).toBe('line1\nline2\n');
+  it('appends streaming output as lines, joining a line split across chunks', () => {
+    let state = initialState;
+    for (const chunk of ['line1\nli', 'ne2\n', 'progress 10%\rprogress 90%\r\n', 'tail']) {
+      state = appReducer(state, { type: 'authOutput', requestId: 'a1', chunk });
+    }
+    expect([...consoleLines(state.authOutputs.a1)]).toEqual(['line1', 'line2', 'progress 90%', 'tail']);
   });
 
-  it('strips ANSI escape sequences from appended output', () => {
-    let state = appReducer(initialState, {
-      type: 'authOutput',
-      requestId: 'a1',
-      chunk: '\x1b[32mgreen\x1b[0m\n',
-    });
-    state = appReducer(state, {
-      type: 'authOutput',
-      requestId: 'a1',
-      chunk: '\x1b[1mbold\x1b[0m done\n',
-    });
-    expect(state.authOutputs.a1).toBe('green\nbold done\n');
+  it('keeps the tail of a very long output and each kept line keeps its key', () => {
+    let state = appReducer(initialState, { type: 'authOutput', requestId: 'a1', chunk: 'first\n' });
+    const before = state.authOutputs.a1;
+    const keyOfFirst = consoleRowKey(before, 0);
+    state = appReducer(state, { type: 'authOutput', requestId: 'a1', chunk: 'x\n'.repeat(MAX_CONSOLE_LINES * 2) + 'TAIL\n' });
+    const lines = [...consoleLines(state.authOutputs.a1)];
+    expect(lines).toHaveLength(MAX_CONSOLE_LINES);
+    expect(lines.at(-1)).toBe('TAIL');
+    expect(consoleRowKey(state.authOutputs.a1, lines.length - 1)).toBe(keyOfFirst + MAX_CONSOLE_LINES * 2 + 1);
+    expect([...consoleLines(before)]).toEqual(['first']);
   });
 
-  it('bounds retained output to the tail when it exceeds the cap', () => {
-    const head = 'H'.repeat(MAX_AUTH_OUTPUT_CHARS);
-    let state = appReducer(initialState, {
-      type: 'authOutput',
-      requestId: 'a1',
-      chunk: head,
-    });
-    state = appReducer(state, {
-      type: 'authOutput',
-      requestId: 'a1',
-      chunk: 'TAIL',
-    });
-    expect(state.authOutputs.a1.length).toBe(MAX_AUTH_OUTPUT_CHARS);
-    expect(state.authOutputs.a1.endsWith('TAIL')).toBe(true);
-  });
-
-  it('routes auth:output SSE events through the reducer with ANSI stripped', () => {
+  it('routes auth:output SSE events through the reducer', () => {
     const state = applySSEEvent(initialState, {
       type: 'auth:output',
       data: { request_id: 'a1', text: '\x1b[31mred\x1b[0m line\n' },
     });
-    expect(state.authOutputs.a1).toBe('red line\n');
+    expect([...consoleLines(state.authOutputs.a1)]).toEqual(['\x1b[31mred\x1b[0m line']);
   });
 
   it('parses auth:output and auth:resolved event shapes', () => {
