@@ -31,6 +31,7 @@ import type {
 import { AgentDispatchDialog } from '../agent-dispatch/AgentDispatchDialog';
 import { LedgerRenderedBody } from './LedgerRenderedBody';
 import { AttributionIdentity } from '../shared/DetailHeaderIdentity';
+import { AgentProviderMark } from '../shared/OfficialProviderMark';
 import { DetailPaneHeader } from '../shared/DetailPaneHeader';
 import { DetailPaneMenuTrigger } from '../shared/DetailPaneMenuTrigger';
 import { DetailPaneModal } from '../shared/DetailPaneModal';
@@ -1613,15 +1614,15 @@ function SessionRow({
       onClick={() => onOpenEntity?.(session.has_conversation ? 'conversation' : 'session', session.id)}
     >
       <StatusIndicator entry={sessionState(session.liveness)} display="icon" />
-      <strong>{session.provider ?? session.agent ?? 'session'}</strong>
+      <AgentProviderMark
+        provider={session.provider}
+        className="ledger-session-row__provider"
+        fallback={<strong>{session.provider ?? session.agent ?? 'session'}</strong>}
+      />
       <code>{session.branch ?? session.id}</code>
       {session.owner && (
-        <span className="ledger-session-row__owner">
-          {session.owner.display_name}
-          <small>{session.owner.kind}</small>
-        </span>
+        <span className="ledger-session-row__owner">{session.owner.display_name}</span>
       )}
-      <em>{session.liveness}</em>
     </button>
   );
 }
