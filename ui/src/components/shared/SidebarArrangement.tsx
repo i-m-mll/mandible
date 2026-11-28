@@ -1,6 +1,7 @@
-import { useCallback, useMemo, useState, type ReactNode } from 'react';
+import { useCallback, useMemo, useState, type DragEvent as ReactDragEvent, type ReactNode } from 'react';
 
-import type { SidebarPinView } from '../../api';
+import type { SidebarCategory, SidebarPinView } from '../../api';
+import { command, unless, useRegisterCommands, type MandibleCommand } from '../../commands';
 import { useSidebarOrderPreference, type SidebarOrder } from '../../hooks/useSidebarOrderPreference';
 import { useSidebarReorder } from '../../hooks/useSidebarReorder';
 import {
@@ -17,6 +18,8 @@ import { appTip } from './AppHoverTips';
 import {
   arrangeSidebarItems,
   normalizeSidebarGroupBy,
+  placeInSidebarCategory,
+  sidebarCategoryOf,
   sidebarGroupByOptions,
   sidebarSectionRows,
   togglePinnedId,
@@ -25,9 +28,14 @@ import {
   type SidebarItemSection,
 } from './sidebar-arrangement';
 import type { SidebarFold } from './sidebar-fold';
-import { mergeSidebarSubsetOrder, type SidebarReorderBinding } from './sidebar-order';
+import {
+  mergeSidebarSubsetOrder,
+  type SidebarDragSource,
+  type SidebarDropTarget,
+  type SidebarReorderBinding,
+} from './sidebar-order';
 import { SidebarGroupNode } from './SidebarGroupNode';
-import { SidebarItemPinAction } from './SidebarItemRow';
+import { SidebarItemOverflowMenu, SidebarItemPinAction } from './SidebarItemRow';
 
 const NO_PROJECTS = (): readonly string[] => [];
 
@@ -103,6 +111,186 @@ export function pinsOf(order: SidebarOrder, view: SidebarPinView) {
   };
 }
 
+const SIDEBAR_ITEM_DRAG_TYPE = 'application/x-mandible-sidebar-item';
+
+function newCategoryId(): string {
+  return crypto.randomUUID();
+}
+
+function askCategoryLabel(title: string, current = ''): string | null {
+  const label = window.prompt(title, current)?.trim();
+  return label ? label : null;
+}
+
+/**
+ * A view's categories: making, renaming, deleting and reordering them, placing items in them by menu or by dragging a
+ * row onto one, and the palette's New category. Placing a pinned item unpins it, so it shows where it was placed.
+ */
+export function useSidebarCategories({ view, order, searching, rowLabel }: {
+  view: SidebarPinView;
+  order: SidebarOrder;
+  searching: boolean;
+  rowLabel(id: string): string;
+}) {
+  const list = order.value.categories[view] ?? [];
+  const categoryOf = useMemo(() => sidebarCategoryOf(list), [list]);
+  const update = useCallback((change: (categories: SidebarCategory[], pins: string[]) => {
+    categories: SidebarCategory[]; pins?: string[];
+  }) => order.patch((current) => {
+    const next = change(current.categories[view] ?? [], current.pins[view] ?? []);
+    return {
+      ...current,
+      categories: { ...current.categories, [view]: next.categories },
+      ...next.pins && { pins: { ...current.pins, [view]: next.pins } },
+    };
+  }), [order.patch, view]);
+
+  const place = useCallback((itemId: string, categoryId: string | null) => update((categories, pins) => ({
+    categories: placeInSidebarCategory(categories, itemId, categoryId),
+    ...categoryId !== null && pins.includes(itemId) && { pins: pins.filter((id) => id !== itemId) },
+  })), [update]);
+  const create = useCallback((itemId?: string) => {
+    const label = askCategoryLabel('New category');
+    if (label === null) return;
+    const id = newCategoryId();
+    update((categories, pins) => ({
+      categories: [
+        ...itemId === undefined ? categories : placeInSidebarCategory(categories, itemId, null),
+        { id, label, itemIds: itemId === undefined ? [] : [itemId] },
+      ],
+      ...itemId !== undefined && pins.includes(itemId) && { pins: pins.filter((pinned) => pinned !== itemId) },
+    }));
+  }, [update]);
+  const rename = (category: SidebarCategory) => {
+    const label = askCategoryLabel('Rename category', category.label);
+    if (label === null) return;
+    update((categories) => ({
+      categories: categories.map((candidate) => (candidate.id === category.id ? { ...candidate, label } : candidate)),
+    }));
+  };
+  const remove = (category: SidebarCategory) => update((categories) => ({
+    categories: categories.filter((candidate) => candidate.id !== category.id),
+  }));
+
+  const ids = list.map((category) => category.id);
+  const reorder = useSidebarReorder({
+    ids,
+    disabled: !order.ready || searching,
+    label: (id) => list.find((category) => category.id === id)?.label ?? id,
+    onCommit: (reordered) => update((categories) => {
+      const position = new Map(mergeSidebarSubsetOrder(categories.map((category) => category.id), ids, reordered)
+        .map((id, index) => [id, index]));
+      return { categories: [...categories].sort((left, right) => position.get(left.id)! - position.get(right.id)!) };
+    }),
+  });
+
+  const [dragged, setDragged] = useState<string | null>(null);
+  const [over, setOver] = useState<string | null>(null);
+  const dragSource = (itemId: string): SidebarDragSource | undefined => (order.ready ? {
+    draggable: true,
+    onDragStart: (event) => {
+      event.dataTransfer.setData(SIDEBAR_ITEM_DRAG_TYPE, itemId);
+      event.dataTransfer.effectAllowed = 'move';
+      setDragged(itemId);
+    },
+    onDragEnd: () => { setDragged(null); setOver(null); },
+  } : undefined);
+  /** Where a dragged row lands: in a category, or, for `null`, out of its category. */
+  const dropTarget = (categoryId: string | null): SidebarDropTarget => {
+    const key = categoryId ?? '';
+    const accepts = (event: ReactDragEvent<HTMLElement>) => dragged !== null
+      && event.dataTransfer.types.includes(SIDEBAR_ITEM_DRAG_TYPE)
+      && (categoryId !== null || categoryOf.has(dragged));
+    return {
+      active: dragged !== null && over === key && categoryId !== null,
+      handlers: {
+        onDragOver: (event) => {
+          if (!accepts(event)) return;
+          event.preventDefault();
+          event.stopPropagation();
+          event.dataTransfer.dropEffect = 'move';
+          if (over !== key) setOver(key);
+        },
+        onDragLeave: (event) => {
+          if (!event.currentTarget.contains(event.relatedTarget as Node | null) && over === key) setOver(null);
+        },
+        onDrop: (event) => {
+          if (!accepts(event)) return;
+          event.preventDefault();
+          event.stopPropagation();
+          place(dragged!, categoryId);
+          setDragged(null);
+          setOver(null);
+        },
+      },
+    };
+  };
+
+  /** The category commands of an item's menu. */
+  const itemCommands = (itemId: string): MandibleCommand[] => {
+    if (!order.ready) return [];
+    const current = categoryOf.get(itemId) ?? null;
+    const label = rowLabel(itemId);
+    return [
+      ...list.filter((category) => category.id !== current).map((category) => ({
+        id: `sidebar.category.place:${category.id}`,
+        title: `Move to ${category.label}`,
+        label: `Move ${label} to ${category.label}`,
+        enabled: true as const,
+        run: () => place(itemId, category.id),
+      })),
+      { id: 'sidebar.category.create', title: 'Move to new category…', enabled: true as const, run: () => create(itemId) },
+      ...current === null ? [] : [{
+        id: 'sidebar.category.remove',
+        title: `Remove from ${list.find((category) => category.id === current)!.label}`,
+        enabled: true as const,
+        run: () => place(itemId, null),
+      }],
+    ];
+  };
+  const nodeCommands = (category: SidebarCategory): MandibleCommand[] => [
+    { id: 'sidebar.category.rename', title: 'Rename', label: `Rename ${category.label}`, enabled: true, run: () => rename(category) },
+    { id: 'sidebar.category.delete', title: 'Delete', label: `Delete ${category.label}`, enabled: true, run: () => remove(category) },
+  ];
+
+  const ready = order.ready;
+  const paletteCommands = useMemo(() => [command('sidebar.newCategory', {
+    ...unless(!ready && 'Sidebar order is unavailable'),
+    run: () => create(),
+  })], [create, ready]);
+  useRegisterCommands(paletteCommands);
+
+  return { list, categoryOf, place, create, reorder, dragSource, dropTarget, itemCommands, nodeCommands, dragging: dragged !== null };
+}
+
+export type SidebarCategoriesState = ReturnType<typeof useSidebarCategories>;
+
+/** A category's node: always shown, even empty, so it can take a dropped row. */
+export function SidebarCategoryNode({ categories, category, fold, bodyAs, children }: {
+  categories: SidebarCategoriesState;
+  category: SidebarCategory;
+  fold: SidebarFold;
+  bodyAs?: 'div' | 'ul';
+  children: ReactNode;
+}): JSX.Element {
+  const key = `category:${category.id}`;
+  return (
+    <SidebarGroupNode
+      id={`sidebar-${key.replace(/[^A-Za-z0-9_-]/g, '-')}`}
+      presentation="category"
+      label={category.label}
+      bodyAs={bodyAs}
+      expanded={fold.expanded(key)}
+      onToggle={() => fold.toggle(key)}
+      reorder={categories.reorder.binding(category.id)}
+      drop={categories.dropTarget(category.id)}
+      overflow={{ label: `Category actions for ${category.label}`, commands: categories.nodeCommands(category) }}
+    >
+      {children}
+    </SidebarGroupNode>
+  );
+}
+
 /** Reorder the visible subset of the shared project order. */
 export function reorderProjects(order: SidebarOrder, visibleIds: readonly string[], reorderedIds: readonly string[]): void {
   order.patch((current) => ({
@@ -123,6 +311,8 @@ type ArrangementOptions<T> = {
   rowLabel(row: T): string;
   /** While searching, nodes cannot be reordered. */
   searching: boolean;
+  /** Whether a search or filter narrows the rows, so that an empty category hides. */
+  filtered: boolean;
 };
 
 export type SidebarArrangementState<T> = ReturnType<typeof useSidebarArrangement<T>>;
@@ -142,16 +332,28 @@ export function useSidebarArrangement<T>(options: ArrangementOptions<T>) {
     () => sortEntityRows(options.declaration, sort.value, options.rows),
     [options.declaration, options.rows, sort.value],
   );
+  const rowById = useMemo(() => new Map(options.rows.map((row) => [options.getId(row), row])), [options.getId, options.rows]);
+  const categories = useSidebarCategories({
+    view: options.view,
+    order,
+    searching: options.searching,
+    rowLabel: (id) => {
+      const row = rowById.get(id);
+      return row ? options.rowLabel(row) : id;
+    },
+  });
   const sections = useMemo(() => arrangeSidebarItems({
     rows: sortedRows,
     getId: options.getId,
     pinnedIds: pins.ids,
+    categories: categories.list,
+    filtered: options.filtered,
     groupBy,
     projects,
     fields: options.declaration.fields as never,
     projectOrder: order.value.projectOrder,
     projectLabel: options.projectLabel,
-  }), [groupBy, options.declaration, options.getId, options.projectLabel, sortedRows, order.value.projectOrder, pins.ids, projects]);
+  }), [groupBy, options.declaration, options.getId, options.projectLabel, options.filtered, sortedRows, order.value.projectOrder, pins.ids, categories.list, projects]);
 
   const pinnedRows = sections.find((section) => section.kind === 'pinned')?.rows ?? [];
   const pinnedIds = pinnedRows.map(options.getId);
@@ -183,6 +385,7 @@ export function useSidebarArrangement<T>(options: ArrangementOptions<T>) {
     pins,
     pinReorder,
     projectReorder,
+    categories,
     getId: options.getId,
     rowLabel: options.rowLabel,
   };
@@ -261,9 +464,11 @@ export type SidebarArrangedRowContext<T> = {
   key: string;
   section: SidebarItemSection<T>;
   pinned: boolean;
-  /** The row's Pin action. */
-  pinAction: ReactNode;
+  /** The row's actions: Pin, then its overflow menu, named `menuLabel`, holding `commands` and then the category commands. */
+  actions(commands?: readonly MandibleCommand[], menuLabel?: string): ReactNode;
   reorder?: SidebarReorderBinding;
+  /** Dragging the row onto a category places it there. */
+  drag?: SidebarDragSource;
 };
 
 /** The arranged sidebar body: Pinned, then the Group-by nodes, then the ungrouped items. */
@@ -290,32 +495,52 @@ export function SidebarArrangedList<T>({
   restAttributes?: { 'data-sidebar-reorder-list': string };
   testId?: string;
 }): JSX.Element {
-  const { getId, rowLabel, pins, pinReorder, projectReorder } = arrangement;
+  const { getId, rowLabel, pins, pinReorder, projectReorder, categories } = arrangement;
   const row = (section: SidebarItemSection<T>, item: T) => {
     const id = getId(item);
     const pinned = section.kind === 'pinned';
+    const label = rowLabel(item);
     return renderRow(item, {
       key: `${section.key}/${id}`,
       section,
       pinned,
-      pinAction: (
-        <SidebarItemPinAction
-          label={rowLabel(item)}
-          pressed={pinned}
-          disabled={!pins.ready}
-          onPress={() => pins.toggle(id)}
-        />
+      actions: (commands = [], menuLabel = `Actions for ${label}`) => (
+        <>
+          <SidebarItemPinAction label={label} pressed={pinned} disabled={!pins.ready} onPress={() => pins.toggle(id)} />
+          <SidebarItemOverflowMenu label={menuLabel} commands={[...commands, ...categories.itemCommands(id)]} />
+        </>
       ),
       reorder: pinned ? pinReorder.binding(id) : undefined,
+      drag: pinned ? undefined : categories.dragSource(id),
     });
   };
   const Rows = bodyAs;
+  const categorySections = arrangement.sections.filter((section) => section.kind === 'category');
   return (
-    <div className={className} data-testid={testId} {...projectReorder.list}>
+    <div className={className} data-testid={testId} {...projectReorder.list} {...categories.dropTarget(null).handlers}>
       {leading}
       {arrangement.sections.some((section) => section.kind === 'group' && section.projectId !== null) ? projectReorder.assistive : null}
       {arrangement.sections.some((section) => section.kind === 'pinned') ? pinReorder.assistive : null}
       {arrangement.sections.map((section) => {
+        if (section.kind === 'category') {
+          if (section !== categorySections[0]) return null;
+          return (
+            <div key="categories" {...categories.reorder.list}>
+              {categories.reorder.assistive}
+              {categorySections.map((category) => (
+                <SidebarCategoryNode
+                  key={category.key}
+                  categories={categories}
+                  category={categories.list.find((candidate) => candidate.id === category.categoryId)!}
+                  fold={fold}
+                  bodyAs={bodyAs}
+                >
+                  {category.rows.map((item) => row(category, item))}
+                </SidebarCategoryNode>
+              ))}
+            </div>
+          );
+        }
         if (section.kind === 'rest') {
           return <Rows key={section.key} className="sidebar-arranged-list__rest" {...restAttributes}>{section.rows.map((item) => row(section, item))}</Rows>;
         }

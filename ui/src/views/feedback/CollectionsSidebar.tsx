@@ -1,4 +1,4 @@
-import { type Dispatch, type ReactNode, type SetStateAction, useMemo, useState } from 'react';
+import { type Dispatch, type SetStateAction, useMemo, useState } from 'react';
 
 import { ViewSidebar } from '../../components/ViewSidebar';
 import { VIEW_SIDEBAR_GEOMETRY } from '../../view-sidebar-geometry';
@@ -25,7 +25,7 @@ import { indexBriefingGroupBundleOwners, resolveBriefingGroupProjection } from '
 import { mergeSidebarSubsetOrder, reconcileSidebarOrder, type SidebarReorderBinding } from '../../components/shared/sidebar-order';
 import { useSidebarReorder } from '../../hooks/useSidebarReorder';
 import { Icon } from '../../components/icons/Icon';
-import { SidebarArrangedList, useSidebarArrangement } from '../../components/shared/SidebarArrangement';
+import { SidebarArrangedList, useSidebarArrangement, type SidebarArrangedRowContext } from '../../components/shared/SidebarArrangement';
 import { EntityFilterMenu, entityFilterCount, useEntityQuery } from '../../components/shared/EntityFilterMenu';
 import { matchesEntityFilter, type EntityFilter } from '../../query/entity-filter';
 import { useProjectLabels } from '../../hooks/useProjectLabels';
@@ -230,6 +230,7 @@ export function CollectionsSidebar({
     projectLabel,
     rowLabel: topLevelLabel,
     searching,
+    filtered: searching || briefingQuery.constrained > 0,
   });
   const sidebarOrder = arrangement.order;
   const sections = useMemo(() => arrangement.sections.map((section) => {
@@ -309,7 +310,11 @@ export function CollectionsSidebar({
     },
   });
 
-  const renderCollection = (occurrence: BriefingSidebarOccurrence, reorder?: SidebarReorderBinding, pinAction?: ReactNode) => {
+  const renderCollection = (
+    occurrence: BriefingSidebarOccurrence,
+    reorder?: SidebarReorderBinding,
+    place?: SidebarArrangedRowContext<TopLevelEntry>,
+  ) => {
     const collection = occurrence.collection;
     const navigation = listNavigation.getItemNavigationProps(
       occurrence,
@@ -351,16 +356,14 @@ export function CollectionsSidebar({
               {collection.unansweredDirectiveCount}
             </SidebarItemBadge>
           ) : undefined}
-          actions={(
-            <>
-              {pinAction}
-              <SidebarItemOverflowMenu
-                label={`Briefing actions for ${collection.label}`}
-                commands={overflowCommands}
-              />
-            </>
+          actions={place ? place.actions(overflowCommands, `Briefing actions for ${collection.label}`) : (
+            <SidebarItemOverflowMenu
+              label={`Briefing actions for ${collection.label}`}
+              commands={overflowCommands}
+            />
           )}
           reorder={reorder}
+          drag={place?.drag}
         />
       </li>
     );
@@ -435,7 +438,7 @@ export function CollectionsSidebar({
     >
       <div data-testid="feedback-collections-sidebar">
         {topLevelReorder.assistive}
-        {!confirmedLoaded ? null : visibleGroups.length === 0 && visibleBundles.length === 0 && unbundled.length === 0 ? (
+        {!confirmedLoaded ? null : sections.length === 0 ? (
           <div className="feedback-collections-sidebar__list">
             <p className="feedback-collections-sidebar__empty" role="status">
               {collections.length === 0
@@ -458,6 +461,7 @@ export function CollectionsSidebar({
                 icon: <Icon name={pinned ? 'unpin' : 'pin'} size={14} />,
                 onPress: () => arrangement.pins.toggle(top.id),
               };
+              const nodeCategoryCommands = arrangement.categories.itemCommands(top.id);
               if (top.kind === 'group') {
               const { group, projection, layout } = top.entry;
               const expanded = groupExpanded(group.id);
@@ -484,7 +488,10 @@ export function CollectionsSidebar({
                   action={pinNodeAction}
                   overflow={{
                     label: `Briefing group actions for ${group.name}`,
-                    commands: [lifecycleCommand({ kind: 'group', id: group.id, label: group.name, archived: group.archivedAt != null })],
+                    commands: [
+                      lifecycleCommand({ kind: 'group', id: group.id, label: group.name, archived: group.archivedAt != null }),
+                      ...nodeCategoryCommands,
+                    ],
                   }}
                 >
                   {layout.map((entry, index) => {
@@ -547,6 +554,7 @@ export function CollectionsSidebar({
                   leadingIcon={<SidebarBriefingBundleIcon expanded={expanded} />}
                   reorder={place.reorder ?? (reorderable ? topLevelReorder.binding(top.id) : undefined)}
                   action={pinNodeAction}
+                  overflow={{ label: `Actions for ${topLevelLabel(top)}`, commands: nodeCategoryCommands }}
                 >
                   {bundle.members.map((member) => renderCollection(
                     { key: `${prefix}bundle:${bundle.id}:${member.briefing.id}`, collection: member.briefing },
@@ -559,7 +567,7 @@ export function CollectionsSidebar({
                   {renderCollection(
                     { key: `${prefix}${top.id}`, collection: top.entry },
                     place.reorder ?? (reorderable ? topLevelReorder.binding(top.id) : undefined),
-                    place.pinAction,
+                    place,
                   )}
                 </ul>
               );

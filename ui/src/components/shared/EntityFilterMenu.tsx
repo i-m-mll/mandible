@@ -161,7 +161,7 @@ export function EntityFilterMenu<Row>({ state, query, onQueryChange, groupBy, so
         />
       ))}
       {children}
-      {groupBy ? <SidebarGroupBySection options={groupBy.options} value={groupBy.value} onChange={groupBy.onChange} /> : null}
+      {groupBy && groupBy.options.length > 1 ? <SidebarGroupBySection options={groupBy.options} value={groupBy.value} onChange={groupBy.onChange} /> : null}
       {sort ? <SidebarSortSection sort={sort} /> : null}
     </>
   );

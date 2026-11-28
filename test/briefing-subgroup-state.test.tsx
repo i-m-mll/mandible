@@ -39,7 +39,7 @@ beforeEach(() => {
     clear: () => values.clear(),
   } });
   vi.spyOn(api, 'getSidebarOrderPreference').mockResolvedValue({
-    version: 1, key: 'sidebar_order', value: { pins: {}, briefingTopLevelIds: null, projectOrder: [] }, revision: 0,
+    version: 1, key: 'sidebar_order', value: { pins: {}, briefingTopLevelIds: null, projectOrder: [], categories: {} }, revision: 0,
   });
 });
 afterEach(() => {

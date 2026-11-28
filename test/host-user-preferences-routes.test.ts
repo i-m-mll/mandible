@@ -77,14 +77,14 @@ function tempRoot(): string {
   return root;
 }
 
-const EMPTY = { pins: {}, briefingTopLevelIds: null, projectOrder: [] };
+const EMPTY = { pins: {}, briefingTopLevelIds: null, projectOrder: [], categories: {} };
 
 describe("host user sidebar order", () => {
   it("rejects stale and malformed sidebar order writes without losing the durable value", async () => {
     const root = tempRoot();
     const routes = new TestRoutes();
     registerHostUserPreferencesRoutes(routes, new HostUserPreferencesStore(root));
-    const value = { pins: { issues: ["b", "a"] }, briefingTopLevelIds: null, projectOrder: ["prj-two", "prj-one"] };
+    const value = { pins: { issues: ["b", "a"] }, briefingTopLevelIds: null, projectOrder: ["prj-two", "prj-one"], categories: {} };
     await callSidebarOrder(routes, "PUT", { value, expected_revision: 0 });
 
     expect(await callSidebarOrder(routes, "PUT", {
@@ -98,6 +98,8 @@ describe("host user sidebar order", () => {
       { ...value, pins: { issues: ["duplicate", "duplicate"] } },
       { ...value, pins: { timeline: ["a"] } },
       { ...value, projectOrder: null },
+      { ...value, categories: { issues: [{ id: "c1", label: "Now", itemIds: ["a"] }, { id: "c2", label: "Later", itemIds: ["a"] }] } },
+      { ...value, categories: { issues: [{ id: "c1", label: " ", itemIds: [] }] } },
     ]) {
       expect(await callSidebarOrder(routes, "PUT", { value: invalid, expected_revision: 1 }))
         .toMatchObject({ statusCode: 400, payload: { code: "invalid_sidebar_order" } });
@@ -111,7 +113,7 @@ describe("host user sidebar order", () => {
     });
   });
 
-  it("keeps each view's pin order and the shared project order across independently constructed stores", async () => {
+  it("keeps each view's pins, categories and the shared project order across independently constructed stores", async () => {
     const root = tempRoot();
     const first = new HostUserPreferencesStore(root);
     const second = new HostUserPreferencesStore(root);
@@ -123,6 +125,13 @@ describe("host user sidebar order", () => {
       pins: { issues: ["issue-c", "issue-a"], spaces: ["space-b"] },
       briefingTopLevelIds: null,
       projectOrder: ["prj-two", "prj-one"],
+      categories: {
+        issues: [
+          { id: "cat-later", label: "Later", itemIds: ["issue-d"] },
+          { id: "cat-empty", label: "Empty", itemIds: [] },
+        ],
+        chat: [{ id: "cat-reading", label: "Reading", itemIds: ["chat-a", "chat-b"] }],
+      },
     };
     await first.writeSidebarOrder("user-stable-1", 0, value);
     expect(await second.readSidebarOrder("user-stable-1")).toEqual({

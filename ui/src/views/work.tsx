@@ -1,4 +1,14 @@
 import { NativeSelect } from '../components/shared/NativeSelect';
+import { EntityFilterMenu, entityFilterCount, useEntityQuery } from '../components/shared/EntityFilterMenu';
+import { SidebarArrangedList, useSidebarArrangement } from '../components/shared/SidebarArrangement';
+import { useSidebarFold } from '../components/shared/sidebar-fold';
+import { entityQueryModel, matchesEntityFilter, parseEntityFilter } from '../query/entity-filter';
+import { WORK_PROJECT_DECLARATION, type WorkProjectRow } from '../types/entity-metadata';
+
+const WORK_PROJECT_MODEL = entityQueryModel(WORK_PROJECT_DECLARATION);
+const workProjectId = (project: WorkProjectRow) => project.repoId;
+const workProjectTitle = (project: WorkProjectRow) => project.repoTitle;
+const workProjectLabel = (projectId: string) => projectId;
 import { Icon } from '../components/icons/Icon';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import {
@@ -165,8 +175,6 @@ function getBranchTimestamp(branch: WorkBranch): number {
 }
 
 type BranchSortKey = 'recency' | 'name' | 'ahead';
-type RepoSortKey = 'name' | 'activity';
-type SortDirection = 'asc' | 'desc';
 type CommitLoadState = {
   loading: boolean;
   error: string | null;
@@ -624,13 +632,15 @@ export function WorkOverviewView({
   paramsRef.current = params;
 
   // Outer-level filters
-  const [repoFilterInput, setRepoFilterInput] = useState('');
-  const [globalBranchFilterInput, setGlobalBranchFilterInput] = useState('');
-  const repoFilter = useDebounce(repoFilterInput, 300).toLowerCase();
-  const globalBranchFilter = useDebounce(globalBranchFilterInput, 300).toLowerCase();
+  const [queryInput, setQueryInput] = useState('');
+  const query = useDebounce(queryInput, 300);
+  const queryFilter = useMemo(() => parseEntityFilter(WORK_PROJECT_MODEL, query), [query]);
+  const branchNeedles = useMemo(
+    () => (queryFilter.values.branch ?? []).map((value) => value.toLowerCase()),
+    [queryFilter],
+  );
+  const showExcluded = (queryFilter.values.excluded?.[0] ?? 'no') !== 'no';
   const [advancedFiltersOpen, setAdvancedFiltersOpen] = useState(false);
-  const [repoSortKey, setRepoSortKey] = useState<RepoSortKey>('activity');
-  const [repoSortDirection, setRepoSortDirection] = useState<SortDirection>('desc');
 
   // Per-project filters and sorts
   const [perRepoFilters, setPerRepoFilters] = useState<Record<string, string>>({});
@@ -640,7 +650,6 @@ export function WorkOverviewView({
   const [settingsOpenFor, setSettingsOpenFor] = useState<string | null>(null);
   const [addingRepo, setAddingRepo] = useState(false);
   const [addError, setAddError] = useState<string | null>(null);
-  const [showExcluded, setShowExcluded] = useState(false);
   const [confirmRemove, setConfirmRemove] = useState<string | null>(null);
   const [editName, setEditName] = useState<Record<string, string>>({});
 
@@ -787,14 +796,16 @@ export function WorkOverviewView({
         const repoTitle = getRepoTitle(repo, repoId);
         return { repo, repoId, repoTitle };
       })
-      .map(({ repo, repoId, repoTitle }) => {
+      .map(({ repo, repoId, repoTitle }): WorkProjectRow & {
+        repo: typeof repo; branches: typeof branchesByRepo[string]; sortKey: BranchSortKey;
+      } => {
         const branches = branchesByRepo[repoId] || [];
         const localFilter = (perRepoFilters[repoId] ?? '').trim().toLowerCase();
         const sortKey = perRepoSorts[repoId] ?? 'recency';
 
         const filtered = branches.filter((branch) => {
           const name = getBranchName(branch).toLowerCase();
-          if (globalBranchFilter && !name.includes(globalBranchFilter)) return false;
+          if (branchNeedles.length > 0 && !branchNeedles.some((needle) => name.includes(needle))) return false;
           if (localFilter && !name.includes(localFilter)) return false;
           return true;
         });
@@ -803,33 +814,34 @@ export function WorkOverviewView({
           repo,
           repoId,
           repoTitle,
+          repoPath: getRepoPath(repo) || null,
+          excluded: Boolean(repo.excluded),
+          branchNames: branches.map(getBranchName),
           branches: sorted,
           sortKey,
           activity: getRepoActivity(branches),
           totalBranches: branches.length,
         };
-      })
-      .sort((a, b) => {
-        const direction = repoSortDirection === 'asc' ? 1 : -1;
-        if (repoSortKey === 'name') {
-          return direction * a.repoTitle.localeCompare(b.repoTitle);
-        }
-        const delta = a.activity - b.activity;
-        if (delta !== 0) {
-          return direction * delta;
-        }
-        return a.repoTitle.localeCompare(b.repoTitle);
       });
-  }, [
-    repos,
-    branchesByRepo,
-    globalBranchFilter,
-    perRepoFilters,
-    perRepoSorts,
-    repoSortDirection,
-    repoSortKey,
-  ]);
-  const repoRows = useMemo(() => allRepoRows.filter(({ repoTitle }) => !repoFilter || repoTitle.toLowerCase().includes(repoFilter)), [allRepoRows, repoFilter]);
+  }, [repos, branchesByRepo, branchNeedles, perRepoFilters, perRepoSorts]);
+  const workQuery = useEntityQuery(WORK_PROJECT_DECLARATION, query, allRepoRows);
+  const filteredRepoRows = useMemo(
+    () => allRepoRows.filter((row) => matchesEntityFilter(workQuery.model, workQuery.filter, row)),
+    [allRepoRows, workQuery.filter, workQuery.model],
+  );
+  const searchingProjects = Boolean(workQuery.filter.text.trim());
+  const fold = useSidebarFold('work', searchingProjects);
+  const arrangement = useSidebarArrangement<typeof allRepoRows[number]>({
+    view: 'work',
+    declaration: WORK_PROJECT_DECLARATION,
+    rows: filteredRepoRows,
+    getId: workProjectId,
+    projectLabel: workProjectLabel,
+    rowLabel: workProjectTitle,
+    searching: searchingProjects,
+    filtered: searchingProjects || workQuery.constrained > 0,
+  });
+  const repoRows = filteredRepoRows;
   const explicitRepo = Boolean(params.repo && selectedRepoId === params.repo);
 
   useEffect(() => {
@@ -1156,7 +1168,7 @@ export function WorkOverviewView({
     }
   };
 
-  const hasActiveFilters = Boolean(globalBranchFilter || repoFilter);
+  const hasActiveFilters = searchingProjects || workQuery.constrained > 0;
   return (
     <div className="view work-view">
       {repoLoadState === 'error' ? (
@@ -1188,8 +1200,9 @@ export function WorkOverviewView({
           className="work-sidebar"
           bodyClassName="work-repo-list"
           header={<SidebarSearchFilterHeader
-            value={repoFilterInput}
-            onValueChange={setRepoFilterInput}
+            value={queryInput}
+            onValueChange={setQueryInput}
+            complete={workQuery.complete}
             placeholder="Search projects..."
             searchAriaLabel="Search projects"
             clearAriaLabel="Clear project search"
@@ -1197,6 +1210,7 @@ export function WorkOverviewView({
               ariaLabel: 'Advanced filters',
               title: 'Advanced filters',
               open: advancedFiltersOpen,
+              count: entityFilterCount(workQuery, arrangement.sort),
               onToggle: () => setAdvancedFiltersOpen((open) => !open),
             }}
             actions={[
@@ -1218,49 +1232,18 @@ export function WorkOverviewView({
               },
             ]}
             panel={advancedFiltersOpen ? {
-              variant: 'inline',
+              id: 'work-filter-panel',
+              variant: 'popover',
+              ariaLabel: 'Project filter and sort controls',
+              onDismiss: () => setAdvancedFiltersOpen(false),
               children: (
-                <>
-              <label className="work-filter-panel__field">
-                <span>Branch filter</span>
-                <input
-                  type="search"
-                  className="work-search"
-                  placeholder="Any branch..."
-                  value={globalBranchFilterInput}
-                  onChange={(event) => setGlobalBranchFilterInput(event.currentTarget.value)}
+                <EntityFilterMenu
+                  state={workQuery}
+                  query={queryInput}
+                  onQueryChange={setQueryInput}
+                  groupBy={{ options: arrangement.groupByOptions, value: arrangement.groupBy, onChange: arrangement.setGroupBy }}
+                  sort={arrangement.sort}
                 />
-              </label>
-              <label className="work-filter-panel__check">
-                <input
-                  type="checkbox"
-                  checked={showExcluded}
-                  onChange={(e) => setShowExcluded(e.currentTarget.checked)}
-                />
-                Show excluded
-              </label>
-              <div className="work-filter-panel__sort">
-                <label>
-                  <span>Sort</span>
-                  <NativeSelect
-                    className="work-sort"
-                    value={repoSortKey}
-                    onChange={(event) => setRepoSortKey(event.currentTarget.value as RepoSortKey)}
-                  >
-                    <option value="activity">Last activity</option>
-                    <option value="name">A-Z</option>
-                  </NativeSelect>
-                </label>
-                <button
-                  type="button"
-                  className="work-filter-panel__direction"
-                  onClick={() => setRepoSortDirection((direction) => direction === 'asc' ? 'desc' : 'asc')}
-                  title="Reverse sort direction"
-                >
-                  <Icon name={repoSortDirection === 'asc' ? 'sortAscending' : 'sortDescending'} />
-                </button>
-              </div>
-                </>
               ),
             } : undefined}
           />}
@@ -1275,15 +1258,17 @@ export function WorkOverviewView({
             </div>
           ) : undefined}
         >
-          <div role="list">
-            {repoRows.length === 0 ? (
+            {arrangement.sections.length === 0 ? (
               repoLoadState === 'ready' ? <div className="empty-state">
                 {hasActiveFilters
                   ? 'No projects match these filters.'
                   : 'No projects found. Register a session or add a project.'}
               </div> : null
             ) : (
-              repoRows.map(({ repo, repoId, repoTitle, branches, activity, totalBranches }) => {
+              <SidebarArrangedList
+                arrangement={arrangement}
+                fold={fold}
+                renderRow={({ repo, repoId, repoTitle, branches, activity, totalBranches }, place) => {
                 const repoPath = getRepoPath(repo);
                 const isExcluded = Boolean(repo.excluded);
                 const selected = selectedRepo?.repoId === repoId;
@@ -1295,9 +1280,12 @@ export function WorkOverviewView({
                   .filter(Boolean)
                   .join('. ');
                 return (
-                  <div key={repoId} role="listitem">
                     <SidebarItemRow
+                      key={place.key}
                       label={repoTitle}
+                      actions={place.actions()}
+                      reorder={place.reorder}
+                      drag={place.drag}
                       selectionLabel={`Select project ${repoTitle}`}
                       selectionDescription={selectionDescription}
                       selected={selected}
@@ -1327,11 +1315,10 @@ export function WorkOverviewView({
                         </>
                       )}
                     />
-                  </div>
                 );
-              })
+                }}
+              />
             )}
-          </div>
         </ViewSidebar>
         <section className="work-detail" data-app-surface="main" aria-label="Repository details">
           {selectedRepo === null ? (

@@ -31,6 +31,7 @@ import type {
   ConversationPositionWindow,
   ConversationSource,
   ConversationSidebarGroup,
+  SidebarCategory,
   ConversationSidebarConversation,
   CanonicalProject,
   WorkflowRun,
@@ -171,8 +172,8 @@ import { FullTextSearchError, type SearchSnapshot } from '../query/fullTextSearc
 import { queryClient as appQueryClient } from '../query/client';
 import { useSidebarOrderPreference } from '../hooks/useSidebarOrderPreference';
 import { useSidebarReorder } from '../hooks/useSidebarReorder';
-import { reconcileSidebarOrder, type SidebarReorderBinding } from '../components/shared/sidebar-order';
-import { reorderProjects, storedSidebarGroupBy, storedSidebarSort, useSidebarGroupBy, useSidebarSort } from '../components/shared/SidebarArrangement';
+import { reconcileSidebarOrder, type SidebarDragSource, type SidebarReorderBinding } from '../components/shared/sidebar-order';
+import { reorderProjects, SidebarCategoryNode, storedSidebarGroupBy, storedSidebarSort, useSidebarCategories, useSidebarGroupBy, useSidebarSort } from '../components/shared/SidebarArrangement';
 import { EntityFilterMenu, entityFilterCount, useEntityQuery } from '../components/shared/EntityFilterMenu';
 import { entityQueryModel, matchesEntityFilter, parseEntityFilter, type EntityFilter } from '../query/entity-filter';
 import { entitySortDirection, entitySortKey, type EntitySort } from '../query/entity-sort';
@@ -394,6 +395,8 @@ type ConversationSidebarRequestState = {
   limit: number;
   groupBy: SidebarGroupBy;
   pinnedConversationIds: string[] | null;
+  /** Every chat in a category, so each loads whichever page its group is on. */
+  placedConversationIds: string[];
   previewPinOverrides: Record<string, boolean>;
   previewMutationsRejected: boolean;
   query: string;
@@ -435,6 +438,7 @@ function buildConversationSidebarFilters(state: ConversationSidebarRequestState)
   } else if (state.pinnedConversationIds !== null) {
     params.pinned_ids = state.pinnedConversationIds;
   }
+  if (state.placedConversationIds.length > 0) params.placed_ids = state.placedConversationIds;
   const sources = filter.values.source ?? [];
   if (sources.length === 1) params.source = sources[0];
   if (filter.values.starred?.[0] === 'yes') params.starred = true;
@@ -497,6 +501,7 @@ export async function warmInitialData(
     limit: context.sidebarGroupLimit ?? normalizeSidebarGroupLimit(undefined),
     groupBy: storedSidebarGroupBy('chat', CHAT_GROUP_BY_OPTIONS),
     pinnedConversationIds: sidebarOrder?.value.pins.chat ?? null,
+    placedConversationIds: (sidebarOrder?.value.categories.chat ?? []).flatMap((category) => category.itemIds),
     previewPinOverrides: storedViewState.previewPinOverrides,
     previewMutationsRejected,
     query: storedViewState.sidebarQuery,
@@ -643,6 +648,8 @@ type ChatProjectGroup = {
 };
 type ChatSidebarSections = {
   pinned: ChatProjectGroup | null;
+  /** The user's categories, in their order. */
+  categories: Array<{ category: SidebarCategory; entries: ChatEntry[] }>;
   /** The Group-by nodes: projects in the shared project order, or one node per field value. */
   groups: ChatProjectGroup[];
   /** Chats with no group, which follow the nodes. */
@@ -2818,6 +2825,8 @@ function ChatEntryItem({
   onRenameSession,
   onOpenExternally,
   onToggleArchived,
+  categoryCommands = [],
+  drag,
   reorder,
 }: {
   entry: ChatEntry;
@@ -2830,6 +2839,8 @@ function ChatEntryItem({
   onRenameSession?: (label: string | null) => void;
   onOpenExternally?: () => void;
   onToggleArchived?: () => void;
+  categoryCommands?: readonly MandibleCommand[];
+  drag?: SidebarDragSource;
   reorder?: SidebarReorderBinding;
 }): JSX.Element {
   const conversation = entry.conversation;
@@ -2838,7 +2849,8 @@ function ChatEntryItem({
   const source = conversation?.source ?? (session ? sourceFromSession(session) : null);
   const providerLabel = source ? SIDEBAR_PROVIDER_LABELS[source] : null;
   const title = conversation ? getConversationTitle(conversation) : getConsoleSessionTitle(session);
-  const canShowActions = Boolean(onTogglePin || onEditTags || onRenameSession || onOpenExternally || onToggleArchived);
+  const canShowActions = Boolean(onTogglePin || onEditTags || onRenameSession || onOpenExternally || onToggleArchived
+    || categoryCommands.length > 0);
   const isPinned = pinned ?? Boolean(conversation?.starred || session?.pinned);
   const hasBadges = Boolean(conversation?.tags.length || session?.owner);
 
@@ -2871,6 +2883,7 @@ function ChatEntryItem({
       enabled: true as const,
       run: onToggleArchived,
     }] : [],
+    ...categoryCommands,
   ];
 
   return (
@@ -2883,6 +2896,7 @@ function ChatEntryItem({
       ariaCurrent={isSelected ? 'true' : undefined}
       className={`chat-history-item${isSubAgent ? ' chat-history-item--subagent' : ''}`}
       reorder={reorder}
+      drag={drag}
       onSelect={onClick}
       leading={isSubAgent ? <span className="conv-subagent-indicator" title="Sub-agent"><Icon name="subagent" /></span> : undefined}
       badges={hasBadges ? (
@@ -3081,6 +3095,11 @@ export function ConversationsView({
   const [retainedSelection, setRetainedSelection] = useState<ConversationSidebarConversation | null>(null);
   const sidebarOrder = useSidebarOrderPreference();
   const chatPins = sidebarOrder.value.pins.chat ?? null;
+  const chatCategoryList = sidebarOrder.value.categories.chat;
+  const placedConversationIds = useMemo(
+    () => (chatCategoryList ?? []).flatMap((category) => category.itemIds),
+    [chatCategoryList],
+  );
   const [groupBy, setGroupBy] = useSidebarGroupBy('chat', CHAT_GROUP_BY_OPTIONS);
   const sidebarGroupLimit = normalizeSidebarGroupLimit(rawSidebarGroupLimit);
   const [canonicalProjects, setCanonicalProjects] = useState<CanonicalProject[]>([]);
@@ -3242,13 +3261,14 @@ export function ConversationsView({
       limit,
       groupBy,
       pinnedConversationIds: chatPins,
+      placedConversationIds,
       previewPinOverrides: chatViewState.previewPinOverrides,
       previewMutationsRejected,
       query: search,
       searchMode,
       sort,
     });
-  }, [chatViewState.previewPinOverrides, previewMutationsRejected, groupBy, chatPins, sort, search, searchMode]);
+  }, [chatViewState.previewPinOverrides, previewMutationsRejected, groupBy, chatPins, placedConversationIds, sort, search, searchMode]);
 
   const registerInitialSidebarLoad = useRegisterInitialRouteLoad();
   const sidebarFiltersJson = JSON.stringify(sidebarRequestParams(sidebarGroupLimit));
@@ -3509,6 +3529,15 @@ export function ConversationsView({
     return map;
   }, [liveSessions]);
 
+  const chatFiltered = Boolean(chatFilter.text.trim()) || chatQuery.constrained > 0;
+  const chatCategories = useSidebarCategories({
+    view: 'chat',
+    order: sidebarOrder,
+    searching: Boolean(chatFilter.text.trim()),
+    rowLabel: (id) => getConversationTitle(displayedConversations
+      .flatMap((group) => group.conversations).find((conversation) => conversation.id === id)),
+  });
+
   const chatSections = useMemo<ChatSidebarSections>(() => {
     type WorkingGroup = ChatProjectGroup & { kind: ConversationSidebarGroup['kind'] };
     const registeredById = new Map(registeredProjects.map((project) => [project.id, project]));
@@ -3569,19 +3598,27 @@ export function ConversationsView({
       return ensureKindGroup('chats', 'Chats');
     };
 
+    const categoryEntries = new Map<string, ChatEntry[]>();
     for (const sourceGroup of displayedConversations) {
       const source = groupByKey.get(sourceGroup.key)!;
       for (const conversation of sourceGroup.conversations) {
-        const target = isConversationPinned(conversation)
+        const pinned = isConversationPinned(conversation);
+        const category = pinned ? undefined : chatCategories.categoryOf.get(conversation.id);
+        const target = pinned
           ? ensureKindGroup('pinned', 'Pinned')
-          : source.kind === 'pinned'
-            ? groupFor(getCanonicalConversationProjectId(conversation), conversation.source)
-            : source;
-        if (source.key !== target.key) {
+          : category !== undefined
+            ? null
+            : source.kind === 'pinned'
+              ? groupFor(getCanonicalConversationProjectId(conversation), conversation.source)
+              : source;
+        if (source.key !== target?.key) {
           source.total = Math.max(0, source.total - 1);
-          target.total += 1;
+          if (target) target.total += 1;
         }
-        target.entries.push({
+        const entries = target?.entries
+          ?? categoryEntries.get(category!)
+          ?? (categoryEntries.set(category!, []), categoryEntries.get(category!)!);
+        entries.push({
           key: conversation.spawn
             ? `conversation:${conversation.id}`
             : liveByProviderSession.has(conversation.session_id)
@@ -3658,13 +3695,17 @@ export function ConversationsView({
     ).map((id, index) => [id, index]));
     return {
       pinned: visibleGroups.find((group) => group.kind === 'pinned') ?? null,
+      categories: chatCategories.list.flatMap((category) => {
+        const entries = sortEntries(categoryEntries.get(category.id) ?? []);
+        return entries.length === 0 && chatFiltered ? [] : [{ category, entries }];
+      }),
       groups: [
         ...projects.sort((left, right) => projectPosition.get(left.canonicalProjectId!)! - projectPosition.get(right.canonicalProjectId!)!),
         ...visibleGroups.filter((group) => group.kind === 'field'),
       ],
       chats: visibleGroups.find((group) => group.kind === 'chats') ?? null,
     };
-  }, [chatViewState.pinnedConversationIds, conversationLifecycle, displayedConversations, groupBy, isConversationPinned, liveByProviderSession, liveSessions, registeredProjects, chatPins, sidebarOrder.value.projectOrder, sort]);
+  }, [chatViewState.pinnedConversationIds, chatCategories.categoryOf, chatCategories.list, chatFiltered, conversationLifecycle, displayedConversations, groupBy, isConversationPinned, liveByProviderSession, liveSessions, registeredProjects, chatPins, sidebarOrder.value.projectOrder, sort]);
 
   useEffect(() => {
     if (routeIntentActive || selection?.type !== 'session') return;
@@ -3693,6 +3734,7 @@ export function ConversationsView({
 
   const firstChatEntry =
     chatSections.pinned?.entries[0] ??
+    chatSections.categories.find((section) => section.entries.length > 0)?.entries[0] ??
     chatSections.groups[0]?.entries[0] ??
     chatSections.chats?.entries[0] ??
     null;
@@ -3993,6 +4035,8 @@ export function ConversationsView({
         ? () => { void handleOpenExternally(entry); }
         : undefined}
       onToggleArchived={entry.conversation ? () => { void handleToggleArchived(entry); } : undefined}
+      categoryCommands={entry.conversation ? chatCategories.itemCommands(entry.conversation.id) : undefined}
+      drag={entry.conversation && !reorder ? chatCategories.dragSource(entry.conversation.id) : undefined}
       reorder={reorder}
       onClick={() => {
         if (newChatDraft?.state === 'choosing') discardDraft();
@@ -4011,6 +4055,7 @@ export function ConversationsView({
 
   const totalVisibleEntries =
     (chatSections.pinned?.entries.length ?? 0) +
+    chatSections.categories.reduce((sum, section) => sum + section.entries.length, 0) +
     chatSections.groups.reduce((sum, group) => sum + group.entries.length, 0) +
     (chatSections.chats?.entries.length ?? 0);
 
@@ -4136,7 +4181,18 @@ export function ConversationsView({
               );
             })() : null}
 
-            <div {...projectReorder.list}>
+            {chatSections.categories.length > 0 ? (
+              <div {...chatCategories.reorder.list}>
+                {chatCategories.reorder.assistive}
+                {chatSections.categories.map(({ category, entries }) => (
+                  <SidebarCategoryNode key={category.id} categories={chatCategories} category={category} fold={fold}>
+                    {entries.map((entry) => renderEntry(entry))}
+                  </SidebarCategoryNode>
+                ))}
+              </div>
+            ) : null}
+
+            <div {...projectReorder.list} {...chatCategories.dropTarget(null).handlers}>
               {chatSections.groups.some((group) => group.canonicalProjectId) ? projectReorder.assistive : null}
               {chatSections.groups.map((group, index) => {
                 const project = group.canonicalProjectId ?? null;
@@ -4207,7 +4263,7 @@ export function ConversationsView({
               const target = visibleTargets.get(group.key) ?? sidebarGroupLimit;
               const canShowMore = !showingPriorResults && !terminalSearch && (group.entries.length > target || group.nextCursor !== null);
               return (
-                <div className="chat-sidebar-rest">
+                <div className="chat-sidebar-rest" {...chatCategories.dropTarget(null).handlers}>
                   {newChatDraft
                     && newChatDraft.state !== 'abandoned'
                     && newChatDraft.state !== 'accepted'
@@ -4241,7 +4297,7 @@ export function ConversationsView({
                       </button>
                     </div>
                   ) : null}
-                  {totalVisibleEntries === 0 && sidebarLoaded && !loading && !searchError && !showingPriorResults ? (
+                  {totalVisibleEntries === 0 && chatSections.categories.length === 0 && sidebarLoaded && !loading && !searchError && !showingPriorResults ? (
                     <div className="sidebar-group-node__placeholder">No chats</div>
                   ) : null}
                 </div>

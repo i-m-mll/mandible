@@ -8,7 +8,7 @@ import { appTip } from './AppHoverTips';
 import { ContextualAction } from './ContextualAction';
 import { OfficialProviderMark, type OfficialProviderMarkKind } from './OfficialProviderMark';
 import { SidebarReorderHandle } from './SidebarReorderHandle';
-import type { SidebarReorderBinding } from './sidebar-order';
+import type { SidebarDragSource, SidebarReorderBinding } from './sidebar-order';
 
 type SidebarItemRowProps = {
   /** The row's title as plain text. */
@@ -34,6 +34,8 @@ type SidebarItemRowProps = {
   onSelect(): void;
   onKeyDown?: KeyboardEventHandler<HTMLButtonElement>;
   reorder?: SidebarReorderBinding;
+  /** Dragging the row onto a category places it there. */
+  drag?: SidebarDragSource;
 };
 
 type SidebarLeadingActionRowProps = {
@@ -83,6 +85,7 @@ export function SidebarItemRow({
   onSelect,
   onKeyDown,
   reorder,
+  drag,
 }: SidebarItemRowProps): JSX.Element {
   const rowRef = useRef<HTMLDivElement>(null);
   const trailingRef = useRef<HTMLSpanElement>(null);
@@ -113,7 +116,7 @@ export function SidebarItemRow({
   return (
     <div
       ref={rowRef}
-      {...reorder?.root}
+      {...reorder ? reorder.root : drag}
       className={`sidebar-item-row contextual-action-owner${selected ? ' sidebar-item-row--selected' : ''}${hasProviderSlot ? ' sidebar-item-row--has-provider-slot' : ''}${trailingReveal === 'persistent-pin' ? ' sidebar-item-row--persistent-pin' : ''}${reorder ? ' sidebar-reorder-item' : ''}${reorder?.dragging ? ' sidebar-reorder-item--dragging' : ''}${reorder?.dropTarget ? ' sidebar-reorder-item--drop-target' : ''}${className ? ` ${className}` : ''}`}
       data-provider={provider?.mark ?? undefined}
     >

@@ -7,7 +7,7 @@ import { SidebarDisclosureRegion } from './SidebarDisclosureRegion';
 import { SidebarItemOverflowMenu } from './SidebarItemRow';
 import { SidebarReorderHandle } from './SidebarReorderHandle';
 import type { MandibleCommand } from '../../commands';
-import type { SidebarReorderBinding } from './sidebar-order';
+import type { SidebarDropTarget, SidebarReorderBinding } from './sidebar-order';
 
 type SidebarGroupNodeCommonProps = {
   id: string;
@@ -50,6 +50,7 @@ type SidebarGroupNodeCommonProps = {
   /** The node's overflow menu; it is absent while it has no commands. */
   overflow?: { label: string; commands: readonly MandibleCommand[] };
   reorder?: SidebarReorderBinding;
+  drop?: SidebarDropTarget;
 };
 
 type SidebarGroupNodeProps = SidebarGroupNodeCommonProps & (
@@ -114,6 +115,7 @@ function SidebarGroupNodeFrame({
   action,
   overflow,
   reorder,
+  drop,
 }: SidebarGroupNodeProps): JSX.Element {
   const headingId = `${id}-heading`;
   const disclosureId = `${id}-disclosure`;
@@ -152,9 +154,10 @@ function SidebarGroupNodeFrame({
 
   return (
     <section
-      className={`sidebar-group-node sidebar-group-node--${presentation}${expanded ? ' sidebar-group-node--expanded' : ''}${selection ? ' sidebar-group-node--selectable' : ''}${leadingIcon ? ' sidebar-group-node--with-icon' : ''}${count === undefined ? ' sidebar-group-node--without-count' : ''}${countVisibility === 'interaction' ? ' sidebar-group-node--interaction-count' : ''}${reorder ? ' sidebar-reorder-item' : ''}${reorder?.dragging ? ' sidebar-reorder-item--dragging' : ''}${reorder?.dropTarget ? ' sidebar-reorder-item--drop-target' : ''}${className ? ` ${className}` : ''}`}
+      className={`sidebar-group-node sidebar-group-node--${presentation}${expanded ? ' sidebar-group-node--expanded' : ''}${selection ? ' sidebar-group-node--selectable' : ''}${leadingIcon ? ' sidebar-group-node--with-icon' : ''}${count === undefined ? ' sidebar-group-node--without-count' : ''}${countVisibility === 'interaction' ? ' sidebar-group-node--interaction-count' : ''}${reorder ? ' sidebar-reorder-item' : ''}${reorder?.dragging ? ' sidebar-reorder-item--dragging' : ''}${reorder?.dropTarget ? ' sidebar-reorder-item--drop-target' : ''}${drop?.active ? ' sidebar-group-node--drop-target' : ''}${className ? ` ${className}` : ''}`}
       aria-labelledby={headingId}
       data-testid={testIds?.root}
+      {...drop?.handlers}
     >
       <div
         className={`sidebar-group-node__header contextual-action-owner${selection?.selected ? ' sidebar-group-node__header--selected' : ''}`}

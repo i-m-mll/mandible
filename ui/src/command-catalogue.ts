@@ -52,6 +52,7 @@ export const COMMAND_CATALOGUE = {
   'view.find': {
     title: 'Find', scope: 'views', shortcut: { key: 'F', primary: true }, display: (search: string) => search,
   },
+  'sidebar.newCategory': { title: 'New category', scope: 'views' },
   'detail.copyId': { title: 'Copy ID', scope: 'views' },
   'detail.copyLink': { title: 'Copy link', scope: 'views' },
   'detail.pinVersion': { title: 'Pin version', scope: 'views', display: (version: number) => `Pin v${version}` },

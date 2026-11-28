@@ -1,6 +1,6 @@
 import { AUTH_REQUEST_STATUSES, AUTH_REQUEST_TYPES, SPACE_RENDERERS, type Space } from '../../../src/contracts';
 import { CONVERSATION_SOURCES } from '../../../src/parsers/types';
-import type { ArtifactSeriesSummary, BriefingGroup, ConversationSidebarConversation } from '../api';
+import type { ArtifactSeriesSummary, BriefingGroup, ConversationSidebarConversation, TaskInventoryItem } from '../api';
 import type { EntitySort } from '../query/entity-sort';
 import type { AuthRequest } from '../views/auth';
 import type { FeedbackCollection } from '../views/feedback/collection-model';
@@ -48,15 +48,16 @@ export type EnumField<Row> = FieldBase & {
 /** A filter on an open field selects one value or any of several; by default, several. */
 type OpenSelect = { select?: 'one' | 'many' };
 
-export type TagsField<Row> = FieldBase & OpenSelect & {
+/** Whether a filter value need only occur within a value of an open field; by default it is the whole value. */
+type OpenMatch = { match?: 'exact' | 'contains' };
+
+export type TagsField<Row> = FieldBase & OpenSelect & OpenMatch & {
   type: 'tags';
   value: (row: Row) => readonly string[];
 };
 
-export type TextField<Row> = FieldBase & OpenSelect & {
+export type TextField<Row> = FieldBase & OpenSelect & OpenMatch & {
   type: 'text';
-  /** Whether a filter value need only occur within the field; by default it is the whole value. */
-  match?: 'exact' | 'contains';
   value: (row: Row) => string | null;
 };
 
@@ -78,19 +79,26 @@ export type EntityField<Row> =
   | TimestampField<Row>
   | NumberField<Row>;
 
-export type EntityKind = 'issue' | 'approval' | 'briefing' | 'briefing-group' | 'conversation' | 'artifact' | 'space';
+export type EntityKind =
+  | 'issue' | 'approval' | 'briefing' | 'briefing-group' | 'conversation' | 'artifact' | 'space' | 'task' | 'work-project';
 
 export type EntityDeclaration<Row> = {
   entity: EntityKind;
   fields: readonly EntityField<Row>[];
   /** The strings free search text is matched against. */
   search: (row: Row) => readonly (string | null | undefined)[];
-  /** The ids of the projects the row belongs to: none, one, or several. */
-  projects: (row: Row) => readonly string[];
+  /**
+   * The ids of the projects the row belongs to: none, one, or several. An entity that is not kept in projects has
+   * none, and offers neither a `project:` token nor Group by Project.
+   */
+  projects?: (row: Row) => readonly string[];
   /** The name of the order a view gives its rows itself, where it has one; it is then a Sort choice. */
   naturalOrder?: string;
   defaultSort: EntitySort;
 };
+
+/** The declaration of an entity kept in projects. */
+export type ProjectEntityDeclaration<Row> = EntityDeclaration<Row> & Required<Pick<EntityDeclaration<Row>, 'projects'>>;
 
 function epochMs(value: string | number | null | undefined): number | null {
   if (value == null) return null;
@@ -109,7 +117,7 @@ function pathBasename(value: string | null | undefined): string {
 
 export type IssueRow = { issue: IssueSummary; repo: IssueRepoSummary };
 
-export const ISSUE_DECLARATION: EntityDeclaration<IssueRow> = {
+export const ISSUE_DECLARATION: ProjectEntityDeclaration<IssueRow> = {
   entity: 'issue',
   fields: [
     {
@@ -152,7 +160,7 @@ export function isHistoricalApprovalStatus(status: string): boolean {
   return HISTORICAL_APPROVAL_STATUSES.has(status);
 }
 
-export const APPROVAL_DECLARATION: EntityDeclaration<AuthRequest> = {
+export const APPROVAL_DECLARATION: ProjectEntityDeclaration<AuthRequest> = {
   entity: 'approval',
   fields: [
     {
@@ -198,7 +206,7 @@ function lifecycleField<Row>(archivedAt: (row: Row) => number | null | undefined
 
 const PUBLICATION_MODES = ['reviewed-document', 'published-report'] as const;
 
-export const BRIEFING_DECLARATION: EntityDeclaration<FeedbackCollection> = {
+export const BRIEFING_DECLARATION: ProjectEntityDeclaration<FeedbackCollection> = {
   entity: 'briefing',
   fields: [
     lifecycleField((briefing) => briefing.archivedAt, { any: 'all' }),
@@ -234,7 +242,7 @@ function briefingGroupProjects(group: BriefingGroup): string[] {
 }
 
 
-export const BRIEFING_GROUP_DECLARATION: EntityDeclaration<BriefingGroup> = {
+export const BRIEFING_GROUP_DECLARATION: ProjectEntityDeclaration<BriefingGroup> = {
   entity: 'briefing-group',
   fields: [
     lifecycleField((group) => group.archivedAt, { any: 'all' }),
@@ -256,7 +264,7 @@ export const CONVERSATION_SOURCE_LABELS: Readonly<Record<(typeof CONVERSATION_SO
   antigravity: 'Antigravity',
 };
 
-export const CONVERSATION_DECLARATION: EntityDeclaration<ConversationSidebarConversation> = {
+export const CONVERSATION_DECLARATION: ProjectEntityDeclaration<ConversationSidebarConversation> = {
   entity: 'conversation',
   fields: [
     lifecycleField((conversation) => conversation.archived_at),
@@ -300,7 +308,7 @@ function artifactSchemes(artifact: ArtifactSeriesSummary): string[] {
   ])];
 }
 
-export const ARTIFACT_DECLARATION: EntityDeclaration<ArtifactSeriesSummary> = {
+export const ARTIFACT_DECLARATION: ProjectEntityDeclaration<ArtifactSeriesSummary> = {
   entity: 'artifact',
   fields: [
     {
@@ -331,7 +339,7 @@ export const ARTIFACT_DECLARATION: EntityDeclaration<ArtifactSeriesSummary> = {
   defaultSort: 'updated:desc',
 };
 
-export const SPACE_DECLARATION: EntityDeclaration<Space> = {
+export const SPACE_DECLARATION: ProjectEntityDeclaration<Space> = {
   entity: 'space',
   fields: [
     {
@@ -347,4 +355,69 @@ export const SPACE_DECLARATION: EntityDeclaration<Space> = {
   projects: (space) => (space.project_id ? [space.project_id] : []),
   naturalOrder: 'Project order',
   defaultSort: 'natural',
+};
+
+export function taskName(task: TaskInventoryItem): string {
+  return task.source_kind === 'executor' ? task.task.display_name : task.reminder.revision.payload.message;
+}
+
+/** Executor tasks and Mandible's reminders. Neither is kept in projects: a reminder names its project as a badge. */
+export const TASK_DECLARATION: EntityDeclaration<TaskInventoryItem> = {
+  entity: 'task',
+  fields: [
+    {
+      key: 'source', label: 'Source', type: 'enum', values: ['executor', 'mandible'], select: 'one', any: 'all',
+      valueLabels: { executor: 'Executor', mandible: 'Reminders' },
+      filter: true, group: true, sort: false,
+      value: (task) => task.source_kind,
+    },
+    {
+      key: 'freshness', label: 'Executor freshness', type: 'enum', values: ['current', 'stale', 'unknown'], select: 'one',
+      any: 'all', filter: true, group: true, sort: false,
+      value: (task) => (task.source_kind === 'executor' ? task.freshness : null),
+    },
+    { key: 'name', label: 'Name', type: 'text', ...SORT_ONLY, value: taskName },
+  ],
+  search: (task) => (task.source_kind === 'executor'
+    ? [task.task.display_name, task.task.task_id, task.executor, task.task.management_mode]
+    : [task.reminder.revision.payload.message, task.reminder.project_key, task.reminder.lifecycle]),
+  naturalOrder: 'Inventory order',
+  defaultSort: 'natural',
+};
+
+/** A project as Work lists it: its checkout, branches and last activity. */
+export type WorkProjectRow = {
+  repoId: string;
+  repoTitle: string;
+  repoPath: string | null;
+  excluded: boolean;
+  branchNames: readonly string[];
+  /** Milliseconds since the epoch of its latest branch activity. */
+  activity: number;
+  totalBranches: number;
+};
+
+/**
+ * Work's projects. Each row is a project, so the declaration has no project resolver and Work offers no Group by
+ * Project; `excluded` is read by the server, which lists excluded projects only when asked to.
+ */
+export const WORK_PROJECT_DECLARATION: EntityDeclaration<WorkProjectRow> = {
+  entity: 'work-project',
+  fields: [
+    {
+      key: 'excluded', label: 'Excluded', type: 'enum', values: ['yes', 'no'], select: 'one', any: 'all', default: 'no',
+      valueLabels: { yes: 'Excluded', no: 'Included' },
+      filter: true, group: false, sort: false,
+      value: (project) => (project.excluded ? 'yes' : 'no'),
+    },
+    {
+      key: 'branch', label: 'Branch', type: 'tags', match: 'contains', filter: true, group: false, sort: false,
+      value: (project) => project.branchNames,
+    },
+    { key: 'name', label: 'Name', type: 'text', ...SORT_ONLY, value: (project) => project.repoTitle },
+    { key: 'activity', label: 'Last activity', type: 'timestamp', ...SORT_ONLY, value: (project) => project.activity || null },
+    { key: 'branches', label: 'Branches', type: 'number', ...SORT_ONLY, value: (project) => project.totalBranches },
+  ],
+  search: (project) => [project.repoTitle, project.repoPath],
+  defaultSort: 'activity:desc',
 };

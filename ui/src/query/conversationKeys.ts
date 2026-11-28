@@ -20,6 +20,7 @@ export function normalizeSidebarFilters(filters: ConversationSidebarFilters): Co
     exclude_subagents: filters.exclude_subagents,
     group_by: filters.group_by,
     pinned_ids: filters.pinned_ids === undefined ? undefined : ordered(filters.pinned_ids),
+    placed_ids: filters.placed_ids === undefined ? undefined : ordered(filters.placed_ids),
     limit: filters.limit,
   };
 }

@@ -5,6 +5,7 @@ import { randomUUID } from "node:crypto";
 import { getMandibleHomePath } from "./platform-paths.js";
 import {
   SIDEBAR_PIN_VIEWS,
+  type SidebarCategory,
   type SidebarOrderPreference,
   type SidebarOrderPreferenceValue,
   type SidebarPinView,
@@ -86,6 +87,29 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return Boolean(value) && typeof value === "object" && !Array.isArray(value);
 }
 
+export const MAX_SIDEBAR_CATEGORIES = 100;
+const MAX_SIDEBAR_CATEGORY_LABEL = 200;
+
+/** A view's categories, or null when malformed: ids are unique, labels non-empty, and an item is in at most one. */
+function normalizeSidebarCategories(value: unknown): SidebarCategory[] | null {
+  if (!Array.isArray(value) || value.length > MAX_SIDEBAR_CATEGORIES) return null;
+  const ids = new Set<string>();
+  const placed = new Set<string>();
+  const result: SidebarCategory[] = [];
+  for (const candidate of value) {
+    if (!isRecord(candidate) || typeof candidate.id !== "string" || typeof candidate.label !== "string") return null;
+    const id = candidate.id.trim();
+    const label = candidate.label.trim();
+    const itemIds = normalizeOrderedSidebarIds(candidate.itemIds);
+    if (!id || ids.has(id) || !label || label.length > MAX_SIDEBAR_CATEGORY_LABEL || itemIds === null) return null;
+    if (itemIds.some((itemId) => placed.has(itemId))) return null;
+    ids.add(id);
+    itemIds.forEach((itemId) => placed.add(itemId));
+    result.push({ id, label, itemIds });
+  }
+  return result;
+}
+
 export function normalizeSidebarOrderPreferenceValue(value: unknown): SidebarOrderPreferenceValue | null {
   if (!isRecord(value) || !isRecord(value.pins)) return null;
   const pins: Partial<Record<SidebarPinView, string[]>> = {};
@@ -101,7 +125,18 @@ export function normalizeSidebarOrderPreferenceValue(value: unknown): SidebarOrd
   const projectOrder = normalizeOrderedSidebarIds(value.projectOrder);
   if (briefingTopLevelIds === null && value.briefingTopLevelIds !== null) return null;
   if (projectOrder === null) return null;
-  return { pins, briefingTopLevelIds, projectOrder };
+  // Categories arrived within version 2; a file written before them has none.
+  const categories: Partial<Record<SidebarPinView, SidebarCategory[]>> = {};
+  if (value.categories !== undefined) {
+    if (!isRecord(value.categories)) return null;
+    for (const [view, list] of Object.entries(value.categories)) {
+      if (!(SIDEBAR_PIN_VIEWS as readonly string[]).includes(view)) return null;
+      const normalized = normalizeSidebarCategories(list);
+      if (normalized === null) return null;
+      categories[view as SidebarPinView] = normalized;
+    }
+  }
+  return { pins, briefingTopLevelIds, projectOrder, categories };
 }
 
 type SidebarOrderFile = {
@@ -116,7 +151,7 @@ function emptySidebarOrderFile(userId: string): SidebarOrderFile {
     version: 2,
     userId,
     revision: 0,
-    value: { pins: {}, briefingTopLevelIds: null, projectOrder: [] },
+    value: { pins: {}, briefingTopLevelIds: null, projectOrder: [], categories: {} },
   };
 }
 

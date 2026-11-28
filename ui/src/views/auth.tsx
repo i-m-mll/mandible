@@ -30,7 +30,7 @@ import { SidebarItemBadge, SidebarItemRow } from '../components/shared/SidebarIt
 import { SidebarArrangedList, useSidebarArrangement } from '../components/shared/SidebarArrangement';
 import { useProjectLabels } from '../hooks/useProjectLabels';
 import { useSidebarFold } from '../components/shared/sidebar-fold';
-import type { SidebarReorderBinding } from '../components/shared/sidebar-order';
+import type { SidebarDragSource, SidebarReorderBinding } from '../components/shared/sidebar-order';
 import { APPROVAL_DECLARATION, isHistoricalApprovalStatus } from '../types/entity-metadata';
 import { matchesEntityFilter } from '../query/entity-filter';
 import { EntityFilterMenu, entityFilterCount, useEntityQuery } from '../components/shared/EntityFilterMenu';
@@ -1676,7 +1676,7 @@ function AuthRequestDetail({
 }
 
 /** Compact sidebar list item for the auth queue sidebar layout. */
-function AuthSidebarRow({ request, selected, onSelect, showRepo, actions, reorder }: {
+function AuthSidebarRow({ request, selected, onSelect, showRepo, actions, reorder, drag }: {
   request: AuthRequest;
   selected: boolean;
   onSelect: (id: string) => void;
@@ -1684,6 +1684,7 @@ function AuthSidebarRow({ request, selected, onSelect, showRepo, actions, reorde
   showRepo: boolean;
   actions: ReactNode;
   reorder?: SidebarReorderBinding;
+  drag?: SidebarDragSource;
 }): JSX.Element {
   const id = getAuthId(request);
   const title = getAuthTitle(request);
@@ -1705,6 +1706,7 @@ function AuthSidebarRow({ request, selected, onSelect, showRepo, actions, reorde
       </>}
       actions={actions}
       reorder={reorder}
+      drag={drag}
     />
   );
 }
@@ -2709,6 +2711,7 @@ export function AuthQueueView({
     projectLabel,
     rowLabel: (request) => stripMarkdownText(getAuthTitle(request)),
     searching: searchingApprovals,
+    filtered: searchingApprovals || authQuery.constrained > 0,
   });
 
   // Find the selected request from whichever loaded list contains it. The
@@ -3061,7 +3064,7 @@ export function AuthQueueView({
         }
         bodyClassName="auth-sidebar__list"
       >
-              {filteredSidebarItems.length === 0 ? (
+              {arrangement.sections.length === 0 ? (
                 <div className="auth-sidebar__empty">
                   {authQuery.filter.text.trim() || authQuery.constrained > 0
                     ? 'No requests match the filter.'
@@ -3082,8 +3085,9 @@ export function AuthQueueView({
                       selected={getAuthId(request) === selectedId}
                       onSelect={handleSelect}
                       showRepo={arrangement.groupBy !== 'project'}
-                      actions={place.pinAction}
+                      actions={place.actions()}
                       reorder={place.reorder}
+                      drag={place.drag}
                     />
                   )}
                 />
