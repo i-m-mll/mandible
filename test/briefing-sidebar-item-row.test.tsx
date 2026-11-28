@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 
-import { cleanup, fireEvent, render, screen, within } from './helpers/dom.js';
+import { cleanup, fireEvent, render, screen, waitFor, within } from './helpers/dom.js';
 import { useState } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -331,6 +331,68 @@ describe('Briefing sidebar row actions', () => {
     expect(within(sara()).queryByRole('button', { name: /Research/ })).toBeNull();
     expect(within(sara()).getAllByRole('button', { name: /Select briefing/ })
       .map((button) => button.getAttribute('aria-label'))).toEqual(['Select briefing Third briefing']);
+  });
+
+  it('archives and restores a Briefing and a group from their menus, showing archived ones only under Archived', async () => {
+    let applyLifecycle: (target: { kind: 'briefing' | 'group'; id: string }, archived: boolean) => void = () => undefined;
+    const lifecycle = vi.spyOn(api, 'setBriefingLifecycle').mockImplementation(async (target, archived) => applyLifecycle(target, archived));
+    function LifecycleHarness(): JSX.Element {
+      const [rows, setRows] = useState<FeedbackCollection[]>(collections.map((entry) => ({ ...entry, archivedAt: null })));
+      const [group, setGroup] = useState<BriefingGroup>({ ...groupedUpdates, updates: [], archivedAt: null });
+      const [viewState, setViewState] = useState<BriefingCollectionViewState>(DEFAULT_BRIEFING_COLLECTION_VIEW_STATE);
+      applyLifecycle = (target, archived) => {
+        const archivedAt = archived ? 5 : null;
+        if (target.kind === 'group') setGroup((current) => ({ ...current, archivedAt }));
+        else setRows((current) => current.map((entry) => entry.collectionId === target.id ? { ...entry, archivedAt } : entry));
+      };
+      return (
+        <CollectionsSidebar
+          confirmedLoaded
+          collections={rows}
+          groups={[group]}
+          selectedCollectionId={null}
+          viewState={viewState}
+          setViewState={setViewState}
+          onSelect={() => undefined}
+        />
+      );
+    }
+    render(<LifecycleHarness />);
+    const shown = () => screen.queryAllByRole('button', { name: /^Select (briefing|Briefing group) / })
+      .map((button) => button.getAttribute('aria-label'));
+    const choose = async (menu: string, item: string) => {
+      fireEvent.click(screen.getByRole('button', { name: menu }));
+      fireEvent.click(await screen.findByRole('menuitem', { name: item }));
+    };
+    const search = (query: string) => fireEvent.input(screen.getByRole('combobox', { name: 'Search briefings' }), { target: { value: query } });
+    await screen.findByRole('button', { name: 'Select Briefing group Release review' });
+    expect(shown()).toEqual([
+      'Select Briefing group Release review', 'Select briefing First briefing', 'Select briefing Second briefing', 'Select briefing Third briefing',
+    ]);
+
+    await choose('Briefing actions for Second briefing', 'Archive Second briefing');
+    await choose('Briefing group actions for Release review', 'Archive Release review');
+    await waitFor(() => expect(shown()).toEqual(['Select briefing Third briefing']));
+
+    search('lifecycle:archived');
+    await waitFor(() => expect(shown()).toEqual([
+      'Select Briefing group Release review', 'Select briefing First briefing', 'Select briefing Second briefing',
+    ]));
+
+    await choose('Briefing actions for Second briefing', 'Restore Second briefing');
+    await choose('Briefing group actions for Release review', 'Restore Release review');
+    await waitFor(() => expect(shown()).toEqual([]));
+    expect(lifecycle.mock.calls).toEqual([
+      [{ kind: 'briefing', id: secondId }, true],
+      [{ kind: 'group', id: groupedUpdates.id }, true],
+      [{ kind: 'briefing', id: secondId }, false],
+      [{ kind: 'group', id: groupedUpdates.id }, false],
+    ]);
+
+    search('');
+    await waitFor(() => expect(shown()).toEqual([
+      'Select Briefing group Release review', 'Select briefing First briefing', 'Select briefing Second briefing', 'Select briefing Third briefing',
+    ]));
   });
 
   it('normalizes persisted Briefing filters, carrying an older search and lifecycle into the query', () => {

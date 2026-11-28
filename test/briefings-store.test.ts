@@ -251,7 +251,7 @@ describe("roundless Briefings", () => {
     const published = publishBriefingRun(db, request(), publisherId, 1_000);
     const viewer = { userId: humanId, operator: true };
     setBriefingArchived(db, published.briefing_id, true, viewer, 1_100);
-    expect(listBriefings(db, viewer)).toEqual([]);
+    expect(listBriefings(db, viewer)).toMatchObject([{ id: published.briefing_id, archived_at: 1_100 }]);
     expect(readBriefing(db, published.briefing_id, { actorUserId: humanId, operator: true }))
       .toMatchObject({ briefing: { id: published.briefing_id, archived_at: 1_100 } });
     setBriefingArchived(db, published.briefing_id, false, viewer, 1_200);
@@ -367,7 +367,7 @@ describe("artifact-backed Briefing rounds", () => {
     expect(setBriefingArchived(db, first.briefing_id, true, viewer, 1_500)).toEqual({
       briefing_id: first.briefing_id, archived_at: 1_500, changed: true,
     });
-    expect(listBriefings(db, viewer).map((entry) => entry.id)).not.toContain(first.briefing_id);
+    expect(listBriefings(db, viewer)).toContainEqual(expect.objectContaining({ id: first.briefing_id, archived_at: 1_500 }));
     expect(readBriefingBundle(db, bundles[0].id, viewer).members).toEqual([]);
     expect(readBriefing(db, first.briefing_id, { actorUserId: humanId, operator: true }))
       .toMatchObject({ briefing: { id: first.briefing_id, archived_at: 1_500 } });

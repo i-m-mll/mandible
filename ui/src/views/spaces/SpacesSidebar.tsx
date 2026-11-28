@@ -105,6 +105,8 @@ type SpacesSidebarProps = {
   refreshToken?: number;
   /** Notify the shell when grouped state already knows the selected Space. */
   onSelectedSpaceResolved?: (space: Space) => void;
+  /** Reports how many Spaces exist, each time a read of the list completes. */
+  onListed?: (spaceCount: number) => void;
 };
 
 type CreateTarget =
@@ -222,6 +224,7 @@ export function SpacesSidebar({
   loadProjectsFn = listProjectsForPicker,
   refreshToken,
   onSelectedSpaceResolved,
+  onListed,
 }: SpacesSidebarProps): JSX.Element | null {
   const [groups, setGroups] = useState<SpaceGroup[]>(() => loadCachedGroups());
   const [loaded, setLoaded] = useState(false);
@@ -267,6 +270,11 @@ export function SpacesSidebar({
   }, [internalRefresh, loadGroups, refreshToken]);
 
   const refresh = useCallback(() => setInternalRefresh((n) => n + 1), []);
+
+  const spaceCount = groups.reduce((total, group) => total + group.spaces.length, 0);
+  useEffect(() => {
+    if (loaded) onListed?.(spaceCount);
+  }, [loaded, onListed, spaceCount]);
 
   useEffect(() => {
     if (!selectedSpaceId || !onSelectedSpaceResolved) return;

@@ -3909,6 +3909,7 @@ function normalizeBriefingRow(entry: unknown): { briefing: FeedbackCollection } 
     latestRoundId,
     createdAt: briefingOptionalNumber(row.created_at) ?? 0,
     updatedAt: briefingOptionalNumber(row.updated_at) ?? 0,
+    archivedAt: briefingOptionalNumber(row.archived_at),
     projectIds: Array.isArray(row.project_ids)
       ? row.project_ids.filter((id): id is string => typeof id === 'string')
       : [],
@@ -4300,6 +4301,14 @@ export async function dismissBriefingGroupProposal(group: BriefingGroup, proposa
   invalidateApiGetCache(BRIEFING_GROUPS_PATH);
   void refreshBrowserResources(queryClient, browserResourceKeysForEvent('briefing:group-configuration-updated'));
   return updated;
+}
+
+/** Archive or restore a Briefing or a Briefing group, by its stored id. */
+export async function setBriefingLifecycle(target: { kind: 'briefing' | 'group'; id: string }, archived: boolean): Promise<void> {
+  const path = target.kind === 'briefing' ? BRIEFINGS_PATH : BRIEFING_GROUPS_PATH;
+  await apiPost(`${path}/${encodeURIComponent(target.id)}/${archived ? 'archive' : 'restore'}`);
+  for (const family of [BRIEFINGS_PATH, BRIEFING_BUNDLES_PATH, BRIEFING_GROUPS_PATH]) invalidateApiGetCache(family);
+  await refreshBrowserResources(queryClient, browserResourceKeysForEvent(archived ? 'briefing:archived' : 'briefing:restored'));
 }
 
 export function canReadBriefingLayouts(instance: Pick<InstanceInfo, 'allowed_effects'> | null | undefined): boolean {

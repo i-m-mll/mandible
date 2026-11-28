@@ -107,6 +107,7 @@ export function SpacesViewShell({
 }: SpacesViewShellProps): JSX.Element {
   const appShell = useAppShell();
   const [discardedSavedRef, setDiscardedSavedRef] = useState<string | null>(null);
+  const [spaceCount, setSpaceCount] = useState<number | null>(null);
   const explicitRef = explicitSpaceId?.trim() || null;
   const restoringSaved = Boolean(!explicitRef && savedSelection && savedSelection.spaceId !== discardedSavedRef);
   const spaceId = explicitRef ?? (restoringSaved ? savedSelection!.spaceId : null);
@@ -155,6 +156,7 @@ export function SpacesViewShell({
         hidden={sidebarHidden}
         selectionActive={appShell.active}
         selectedSpaceId={canonicalSpaceId}
+        onListed={setSpaceCount}
         onSelectSpace={(args) => {
           if (!appShell.active) return;
           onNavigate?.({
@@ -217,13 +219,13 @@ export function SpacesViewShell({
           </DetailPaneNotice>
         )}
         <div className="spaces-shell__body" data-testid="spaces-shell-body">
-          {!spaceId ? (
+          {!spaceId ? (spaceCount === 0 ? (
             <div className="spaces-shell__empty" data-testid="spaces-shell-empty">
               <p className="spaces-shell__empty-text">
                 No spaces yet. Create one with the <strong>+</strong> in the sidebar.
               </p>
             </div>
-          ) : spaceLoadError && !selectedFactPacket ? (
+          ) : null) : spaceLoadError && !selectedFactPacket ? (
             <div className="spaces-shell__empty" data-testid="spaces-shell-empty">
               <p className="spaces-shell__empty-text">Space unavailable.</p>
             </div>

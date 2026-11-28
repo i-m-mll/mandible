@@ -20,7 +20,7 @@ import {
 } from './collection-model';
 import { briefingSubgroupKey, migrateBriefingFold, type BriefingCollectionViewState } from './collection-view-state';
 import { useSidebarFold } from '../../components/shared/sidebar-fold';
-import type { BriefingBundle, BriefingBundleLayoutEntry, BriefingGroup } from '../../api';
+import { setBriefingLifecycle, type BriefingBundle, type BriefingBundleLayoutEntry, type BriefingGroup } from '../../api';
 import { indexBriefingGroupBundleOwners, resolveBriefingGroupProjection } from './briefing-group-projection';
 import { mergeSidebarSubsetOrder, reconcileSidebarOrder, type SidebarReorderBinding } from '../../components/shared/sidebar-order';
 import { useSidebarReorder } from '../../hooks/useSidebarReorder';
@@ -90,6 +90,12 @@ function fieldsOnly(filter: EntityFilter): EntityFilter {
   return { ...filter, text: '' };
 }
 
+/** A query without its lifecycle: a group's members take the lifecycle of the group they are shown in. */
+function withoutLifecycle(filter: EntityFilter): EntityFilter {
+  const { lifecycle: _lifecycle, ...values } = filter.values;
+  return { ...filter, values };
+}
+
 type CollectionsSidebarProps = {
   collections: readonly FeedbackCollection[];
   bundles?: readonly BriefingBundle[];
@@ -118,6 +124,7 @@ export function CollectionsSidebar({
   onSelectGroup,
 }: CollectionsSidebarProps): JSX.Element {
   const [filterPanelOpen, setFilterPanelOpen] = useState(false);
+  const [lifecycleError, setLifecycleError] = useState<string | null>(null);
   const projectLabel = useProjectLabels();
   const allTopLevel = useMemo(() => [
     ...groups.map(groupEntry),
@@ -132,6 +139,12 @@ export function CollectionsSidebar({
   );
   const ordered = useMemo(() => orderFeedbackCollections(filtered), [filtered]);
   const filteredIds = useMemo(() => new Set(filtered.map((collection) => collection.id)), [filtered]);
+  const memberIds = useMemo(() => {
+    const filter = withoutLifecycle(briefingQuery.filter);
+    return new Set(collections
+      .filter((entry) => matchesEntityFilter(briefingQuery.model, filter, { kind: 'briefing', id: entry.id, entry }))
+      .map((collection) => collection.id));
+  }, [briefingQuery.filter, briefingQuery.model, collections]);
   const containedBriefingIds = useMemo(() => new Set([
     ...bundles,
     ...groups.flatMap((group) => [
@@ -182,18 +195,18 @@ export function CollectionsSidebar({
     type SidebarEntry = Exclude<BriefingBundleLayoutEntry, { kind: 'tracked' }>;
     const layout = (layoutSource?.layout ?? []).flatMap((entry): SidebarEntry[] => {
       if (entry.kind === 'briefing') {
-        return groupMatches || filteredIds.has(entry.briefing.id) ? [entry] : [];
+        return groupMatches || memberIds.has(entry.briefing.id) ? [entry] : [];
       }
       if (entry.kind === 'tracked') return [];
       const briefings = groupMatches
         ? entry.briefings
-        : entry.briefings.filter((briefing) => filteredIds.has(briefing.id));
+        : entry.briefings.filter((briefing) => memberIds.has(briefing.id));
       return briefings.length > 0 ? [{ ...entry, briefings }] : [];
     });
     return { group, projection, layout, groupMatches };
   }).filter((entry) => entry.layout.length > 0), [
     lifecycleGroups,
-    filteredIds,
+    memberIds,
     briefingQuery.filter,
     briefingQuery.model,
     searchText,
@@ -279,6 +292,23 @@ export function CollectionsSidebar({
     navigator.clipboard?.writeText(target).catch(() => {});
   };
 
+  const lifecycleCommand = (
+    target: { kind: 'briefing' | 'group'; id: string; label: string; archived: boolean },
+  ): MandibleCommand => ({
+    id: target.archived ? `${target.kind}.restore` : `${target.kind}.archive`,
+    title: target.archived ? 'Restore' : 'Archive',
+    label: `${target.archived ? 'Restore' : 'Archive'} ${target.label}`,
+    enabled: true,
+    run: async () => {
+      setLifecycleError(null);
+      try {
+        await setBriefingLifecycle({ kind: target.kind, id: target.id }, !target.archived);
+      } catch (error) {
+        setLifecycleError(error instanceof Error ? error.message : String(error));
+      }
+    },
+  });
+
   const renderCollection = (occurrence: BriefingSidebarOccurrence, reorder?: SidebarReorderBinding, pinAction?: ReactNode) => {
     const collection = occurrence.collection;
     const navigation = listNavigation.getItemNavigationProps(
@@ -291,7 +321,9 @@ export function CollectionsSidebar({
       label: `Copy link to ${collection.label}`,
       enabled: true,
       run: () => copyBriefingLink(collection.collectionId),
-    }];
+    }, lifecycleCommand({
+      kind: 'briefing', id: collection.collectionId, label: collection.label, archived: collection.archivedAt != null,
+    })];
     return (
       <li
         key={occurrence.key}
@@ -373,6 +405,18 @@ export function CollectionsSidebar({
             ),
           } : undefined}
         />
+        {lifecycleError ? (
+          <DetailPaneNotice
+            source="briefing:lifecycle"
+            severity="error"
+            density="compact"
+            title="Archive or restore failed"
+            testId="briefing-lifecycle-notice"
+            actions={<button type="button" className="btn btn--ghost btn--sm" onClick={() => setLifecycleError(null)}>Dismiss</button>}
+          >
+            {lifecycleError}
+          </DetailPaneNotice>
+        ) : null}
         {sidebarOrder.notice ? (
           <DetailPaneNotice
             source="briefing:sidebar-order"
@@ -438,6 +482,10 @@ export function CollectionsSidebar({
                   headingDescription={`${count} Briefing${count === 1 ? '' : 's'} in ${projection.selectedUpdate ? 'selected proposed update' : 'current layout'}`}
                   reorder={reorderable ? topLevelReorder.binding(top.id, { handleOnly: true }) : undefined}
                   action={pinNodeAction}
+                  overflow={{
+                    label: `Briefing group actions for ${group.name}`,
+                    commands: [lifecycleCommand({ kind: 'group', id: group.id, label: group.name, archived: group.archivedAt != null })],
+                  }}
                 >
                   {layout.map((entry, index) => {
                     if (entry.kind === 'briefing') {
