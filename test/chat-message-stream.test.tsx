@@ -36,6 +36,10 @@ function installBrowserStubs(): void {
   });
 }
 
+/** Chat measures rows in a hidden copy; queries must reach the visible rows. */
+const visible = { ignore: '[data-reading-measurement-host] *' };
+const visibleRows = '.stream-renderer__row-strip';
+
 function canonicalItem<T extends ChatItem>(item: Omit<T, 'identity' | 'provenance' | 'content_completion'> & {
   ordinal: number;
   turn?: string;
@@ -86,13 +90,13 @@ it.each(['user', 'assistant', 'system'] as const)('copies an exact %s message li
   const item = canonicalItem({ type: 'message', role, parts: [{ type: 'text', text: 'Live message' }], ordinal: 0 });
   const copyMessageLink = (blockId: string) => { void navigator.clipboard.writeText(messageLinkUrl(window.location.href, 'copy-conversation', blockId)); };
   const view = render(<ChatSurface events={[{ type: 'chat:item', item }]} streaming={true} onCopyMessageLink={copyMessageLink} />);
-  fireEvent.contextMenu(await screen.findByText('Live message'));
+  fireEvent.contextMenu(await screen.findByText('Live message', visible));
   expect((screen.getByRole('menuitem', { name: 'Copy link' }) as HTMLButtonElement).disabled).toBe(true);
 
   fireEvent.keyDown(screen.getByRole('menu'), { key: 'Escape' });
   view.rerender(<ChatSurface events={[canonicalEvent(item, 'cblk:copy-conversation:42', { position: 42 })]} streaming={false} onCopyMessageLink={copyMessageLink} />);
-  await waitFor(() => expect(view.container.querySelector('[data-block-id="cblk:copy-conversation:42"]')).not.toBeNull());
-  fireEvent.contextMenu(screen.getByText('Live message'));
+  await waitFor(() => expect(view.container.querySelector(`${visibleRows} [data-block-id="cblk:copy-conversation:42"]`)).not.toBeNull());
+  fireEvent.contextMenu(screen.getByText('Live message', visible));
   fireEvent.click(screen.getByRole('menuitem', { name: 'Copy link' }));
   await waitFor(() => expect(navigator.clipboard.writeText).toHaveBeenCalledOnce());
   const url = new URL(vi.mocked(navigator.clipboard.writeText).mock.calls[0][0]);
@@ -128,10 +132,10 @@ it('keeps complete-run actions on the confirmed final footer and exact links on 
   const view = render(<ChatSurface events={events} streaming={false} onCopyMessageLink={copyLink} />);
   await screen.findByRole('button', { name: 'Copy all messages' });
   expect(screen.getAllByRole('button', { name: 'Copy all messages' })).toHaveLength(1);
-  fireEvent.contextMenu(screen.getByText('first'));
+  fireEvent.contextMenu(screen.getByText('first', visible));
   fireEvent.click(screen.getByRole('menuitem', { name: 'Copy link' }));
   expect(copyLink).toHaveBeenLastCalledWith('message-first');
-  const rail = view.container.querySelector('[data-block-id="message-second"] .message-actions')!;
+  const rail = view.container.querySelector(`${visibleRows} [data-block-id="message-second"] .message-actions`)!;
   const buttons = Array.from(rail.querySelectorAll('button'));
   fireEvent.click(buttons[0]);
   await waitFor(() => expect(navigator.clipboard.writeText).toHaveBeenCalledOnce());
@@ -153,9 +157,9 @@ it('keeps a paired result inline and copies the result source independently of i
     streaming={false} onCopyMessageLink={copyLink} />);
   const disclosure = await screen.findByRole('button', { name: /read/i });
   fireEvent.click(disclosure);
-  await screen.findByText('exact result body');
-  const resultBox = view.container.querySelector<HTMLElement>('[data-block-id="result-source"]')!;
-  fireEvent.contextMenu(screen.getByText('exact result body'));
+  await screen.findByText('exact result body', visible);
+  const resultBox = view.container.querySelector<HTMLElement>(`${visibleRows} [data-block-id="result-source"]`)!;
+  fireEvent.contextMenu(screen.getByText('exact result body', visible));
   fireEvent.click(screen.getByRole('menuitem', { name: 'Copy link' }));
   expect(copyLink).toHaveBeenCalledWith('result-source');
 });
