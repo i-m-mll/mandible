@@ -11,14 +11,14 @@ import { ViewSidebar } from '../components/ViewSidebar';
 import { VIEW_SIDEBAR_GEOMETRY } from '../view-sidebar-geometry';
 import { IssuePill } from '../components/shared/IssuePill';
 import { AttributionIdentity, IdentityEvidenceMark, type IdentityEvidence } from '../components/shared/DetailHeaderIdentity';
-import { DetailPaneHeader, DetailPaneMetadataItems } from '../components/shared/DetailPaneHeader';
+import { DetailPaneHeader } from '../components/shared/DetailPaneHeader';
 import { DetailPaneFooter, type DetailPaneFooterTab } from '../components/shared/DetailPaneFooter';
 import { DetailPaneIconAction } from '../components/shared/DetailPaneIconAction';
 import { command, useRegisterCommands, type RegistryCommand } from '../commands';
 import { appTip } from '../components/shared/AppHoverTips';
 import { DetailPaneModal } from '../components/shared/DetailPaneModal';
 import { DetailPaneNotice } from '../components/shared/DetailPaneNotice';
-import { DetailPaneShell } from '../components/shared/DetailPaneShell';
+import { DetailPaneReadingColumn, DetailPaneShell, metadataItems } from '../components/shared/DetailPaneShell';
 import { ContextualAction } from '../components/shared/ContextualAction';
 import { EntityTimestamps } from '../components/shared/EntityTimestamps';
 import { CollapsiblePanel } from '../components/shared/CollapsiblePanel';
@@ -89,7 +89,7 @@ import { useEntityRoute } from '../hooks/useEntityRoute';
 import { EntityRouteState, isUnopenedEntityRoute } from '../components/shared/EntityRouteState';
 import { authChangeBreakdownStorageKey } from './auth-change-breakdown-state';
 import { AUTH_TYPE_META, isFailedLikeStatus } from './auth-presentation';
-import { ActivityIndicator, StatusIndicator } from '@window-shell/react/indicators';
+import { StatusIndicator } from '@window-shell/react/indicators';
 import { authState, relabel, STATES, stepState, type StatusEntry } from '../components/shared/status';
 import { navigateAuthFile, navigateAuthReviewView, useAuthReviewNavigation, type AuthBreakdownSnapshot, type AuthReviewNavigation, type AuthReviewView } from './auth-review-navigation';
 
@@ -454,29 +454,14 @@ function isActiveApprovalStatus(status: string): boolean {
   return status === 'approved' || status === 'executing';
 }
 
-type AuthExecutionCallout = {
-  text: string;
-  spinner: boolean;
-};
-
 const MERGE_CONFLICT_MARKERS = ['merge conflict', 'conflicts remain', 'manual resolution'];
-const MERGE_CONFLICT_CALLOUT: AuthExecutionCallout = { text: 'Merge needs attention in the terminal', spinner: false };
-const PREPARING_CALLOUT: AuthExecutionCallout = { text: 'Preparing auth merge', spinner: true };
-const AUTH_EXECUTION_PHASES: ReadonlyArray<{ markers: readonly string[]; callout: AuthExecutionCallout }> = [
-  { markers: ['checking git locks'], callout: { text: 'Checking git lock state', spinner: true } },
-  { markers: ['running merge preflight'], callout: { text: 'Running merge preflight checks', spinner: true } },
-  { markers: ['reusing submit-time merge preflight'], callout: { text: 'Using submit-time merge check', spinner: true } },
-  { markers: ['publishing approval-signed merge commit'], callout: { text: 'Publishing the signed merge commit', spinner: true } },
-  { markers: ['signed merge complete', '[hook:'], callout: { text: 'Signed merge complete; running follow-up actions', spinner: true } },
-];
 
-/** The banner shows the latest phase the output has announced; a merge conflict holds it once reported. */
-function advanceExecutionCallout(current: AuthExecutionCallout, line: string): AuthExecutionCallout {
-  if (current === MERGE_CONFLICT_CALLOUT) return current;
+/** Once the output reports a merge conflict, the merge needs attention for the rest of the run. */
+function foldMergeConflict(reported: boolean, line: string): boolean {
+  if (reported) return true;
   // eslint-disable-next-line no-control-regex
   const text = line.replace(/\x1b\[[0-9;]*[a-zA-Z]/g, '').toLowerCase();
-  if (MERGE_CONFLICT_MARKERS.some(marker => text.includes(marker))) return MERGE_CONFLICT_CALLOUT;
-  return AUTH_EXECUTION_PHASES.find(phase => phase.markers.some(marker => text.includes(marker)))?.callout ?? current;
+  return MERGE_CONFLICT_MARKERS.some(marker => text.includes(marker));
 }
 
 type ApprovalPhase = 'updating_candidate' | 'awaiting_signature';
@@ -900,7 +885,6 @@ async function copyAuthText(value: string): Promise<void> {
 
 type AuthDescriptionViewState = {
   descriptionExpanded: boolean;
-  referencesExpanded: boolean;
 };
 
 const AUTH_DESCRIPTION_PREVIEW: MarkdownPreviewPolicy = { softBreaks: 'preserve' };
@@ -908,7 +892,6 @@ const MERGE_DESCRIPTION_PREVIEW: MarkdownPreviewPolicy = { softBreaks: 'preserve
 
 const DEFAULT_AUTH_DESCRIPTION_VIEW_STATE: AuthDescriptionViewState = {
   descriptionExpanded: true,
-  referencesExpanded: true,
 };
 
 function normalizeAuthDescriptionViewState(value: unknown, defaults: Readonly<AuthDescriptionViewState>): AuthDescriptionViewState {
@@ -916,7 +899,6 @@ function normalizeAuthDescriptionViewState(value: unknown, defaults: Readonly<Au
     ? value as Record<string, unknown> : {};
   return {
     descriptionExpanded: typeof stored.descriptionExpanded === 'boolean' ? stored.descriptionExpanded : defaults.descriptionExpanded,
-    referencesExpanded: typeof stored.referencesExpanded === 'boolean' ? stored.referencesExpanded : defaults.referencesExpanded,
   };
 }
 
@@ -1120,8 +1102,8 @@ function AuthRequestDetail({
   const acceptance = request.candidate_acceptance ?? null;
   const acceptanceSummary = useAcceptanceSummary(acceptance);
   const baseAudit = status === 'pending' ? request.base_audit ?? null : null;
-  const foldExecutionCallout = useMemo(() => createConsoleFold(advanceExecutionCallout, PREPARING_CALLOUT), []);
-  const executionCallout = status === 'executing' ? foldExecutionCallout(consoleOutput) : null;
+  const foldConflict = useMemo(() => createConsoleFold(foldMergeConflict, false), []);
+  const mergeConflict = status === 'executing' && foldConflict(consoleOutput);
   const executionAttempts = visibleExecutionAttempts(request);
   const prerequisites = requestPrerequisites(request);
   const failedLike = isFailedLikeStatus(status);
@@ -1315,13 +1297,13 @@ function AuthRequestDetail({
     </span>
   );
   const resolvedAtMs = isHistoryStatus(status) ? getTimestampMs(request.resolved_at ?? null) : null;
-  const infoMetadata = [
+  const infoMetadata = metadataItems(
     branchMetadata,
-    ...(statsSummary ? [statsSummary] : []),
+    statsSummary,
     resolvedAtMs !== null
       ? `${statusEntry.label} ${formatRelativeTime(resolvedAtMs, { style: 'recent' })}`
       : <EntityTimestamps createdAt={request.created_at} updatedAt={request.updated_at} createdBy={requesterDisplayName} />,
-  ];
+  );
   const seal = (approver || approvalEvidence) && status !== 'pending' && (
     <span className="auth-detail__attribution" aria-label="Approval attribution">
       {approver ? (
@@ -1357,6 +1339,14 @@ function AuthRequestDetail({
       id: 'prerequisites', label: 'Prerequisites', icon: 'auth', summary: prerequisitesSummary(prerequisites),
       panel: <AuthPrerequisiteRows prerequisites={prerequisites} findRequest={findPrerequisiteRequest} onSelect={onSelectRequest} />,
     },
+    ...(canIssueLink ? [{
+      id: 'references', label: 'References', icon: 'issues' as const, summary: { text: String(referenceRefs.length) },
+      panel: (
+        <div className="auth-detail__reference-rows">
+          {referenceRefs.map(ref => <IssuePill key={ref} issueRef={ref} context={repoId} layout="compact-row" />)}
+        </div>
+      ),
+    }] : []),
   ];
 
   const sourceShown = viewMode === 'abstract' || viewMode === 'diff';
@@ -1402,6 +1392,7 @@ function AuthRequestDetail({
       footer={{ content: <DetailPaneFooter view="auth" tabs={footerTabs} controls={footerControls} ariaLabel="Approval footer" />, ariaLabel: 'Approval footer' }}
       notice={<>
         {notice}
+        {mergeConflict && <DetailPaneNotice severity="warning" density="compact">Merge needs attention in the terminal</DetailPaneNotice>}
         {review.error && !review.rejecting &&
           <DetailPaneNotice density="compact" severity="error">{review.error}</DetailPaneNotice>}
         {review.data?.returned && <DetailPaneNotice severity={review.data.returned.delivered ? 'info' : 'warning'}
@@ -1459,38 +1450,6 @@ function AuthRequestDetail({
         />
       )}
     >
-        {executionAttempts.length > 0 && (
-          <section className="auth-executions" aria-label="Executions">
-            <h3 className="auth-executions__title">Executions</h3>
-            <ol className="auth-executions__list">
-              {executionAttempts.map((attempt) => (
-                <li
-                  key={attempt.revision}
-                  className={`auth-executions__item auth-executions__item--${attempt.result}`}
-                >
-                  <span className="auth-executions__result">
-                    {attempt.result === 'failed' ? 'Failed' : 'Succeeded'}
-                    {attempt.exit_code != null && attempt.exit_code !== 0 ? ` (exit ${attempt.exit_code})` : ''}
-                  </span>
-                  <span className="auth-executions__time">{formatMetadataTimestamp(attempt.occurred_at)}</span>
-                  {attempt.failure_reason && (
-                    <span className="auth-executions__reason">{attempt.failure_reason}</span>
-                  )}
-                </li>
-              ))}
-            </ol>
-          </section>
-        )}
-
-        {executionCallout && (
-          <div className="auth-execution-callout">
-            {executionCallout.spinner && <ActivityIndicator />}
-            <span className="auth-execution-callout__text">
-              {executionCallout.text}
-            </span>
-          </div>
-        )}
-
         {viewMode === 'console' ? (
           <div id="auth-detail-panel-console" role="tabpanel" aria-labelledby="auth-detail-tab-console" className="auth-detail__console-view">
             {hasConsoleOutput ? (
@@ -1583,66 +1542,74 @@ function AuthRequestDetail({
         </div>
       ) : (
           <div id="auth-detail-panel-abstract" role="tabpanel" aria-labelledby="auth-detail-tab-abstract">
-          <div className="auth-detail__info-metadata"><DetailPaneMetadataItems items={infoMetadata} /></div>
-          <div className="auth-detail__panels collapsible-panel-region--persistent-disclosures">
-            <div className="auth-detail__left-col">
+          <DetailPaneReadingColumn metadata={infoMetadata} className="collapsible-panel-region--persistent-disclosures">
+            {executionAttempts.length > 0 && (
+              <section className="auth-executions" aria-label="Executions">
+                <h3 className="auth-executions__title">Executions</h3>
+                <ol className="auth-executions__list">
+                  {executionAttempts.map((attempt) => (
+                    <li
+                      key={attempt.revision}
+                      className={`auth-executions__item auth-executions__item--${attempt.result}`}
+                    >
+                      <span className="auth-executions__result">
+                        {attempt.result === 'failed' ? 'Failed' : 'Succeeded'}
+                        {attempt.exit_code != null && attempt.exit_code !== 0 ? ` (exit ${attempt.exit_code})` : ''}
+                      </span>
+                      <span className="auth-executions__time">{formatMetadataTimestamp(attempt.occurred_at)}</span>
+                      {attempt.failure_reason && (
+                        <span className="auth-executions__reason">{attempt.failure_reason}</span>
+                      )}
+                    </li>
+                  ))}
+                </ol>
+              </section>
+            )}
+            <CollapsiblePanel
+              title={request.merge_effective_head_sha && request.merge_head_sha
+                ? `Description · verification at ${request.merge_head_sha.slice(0, 12)}` : "Description"}
+              availability={displayedDescription === undefined ? 'unknown' : displayedDescription ? 'available' : 'unavailable'}
+              expanded={descriptionView.descriptionExpanded}
+              onExpandedChange={descriptionExpanded => setDescriptionView(current => ({ ...current, descriptionExpanded }))}
+              bodyClassName="spec-panel"
+            >
+              <AuthReviewMarkdown review={review} binding={review.readOnly ? undefined : description}
+                value={typeof displayedDescription === 'string' ? displayedDescription : ''}
+                label="Request description" previewPolicy={getAuthType(request) === 'merge' ? MERGE_DESCRIPTION_PREVIEW : AUTH_DESCRIPTION_PREVIEW} />
+            </CollapsiblePanel>
+            {dirtyAction && (
               <CollapsiblePanel
-                title={request.merge_effective_head_sha && request.merge_head_sha
-                  ? `Description · verification at ${request.merge_head_sha.slice(0, 12)}` : "Description"}
-                availability={displayedDescription === undefined ? 'unknown' : displayedDescription ? 'available' : 'unavailable'}
-                expanded={descriptionView.descriptionExpanded}
-                onExpandedChange={descriptionExpanded => setDescriptionView(current => ({ ...current, descriptionExpanded }))}
+                title="Protected-root changes"
+                expanded={showDirtyNote}
+                onExpandedChange={setShowDirtyNote}
                 bodyClassName="spec-panel"
               >
-                <AuthReviewMarkdown review={review} binding={review.readOnly ? undefined : description}
-                  value={typeof displayedDescription === 'string' ? displayedDescription : ''}
-                  label="Request description" previewPolicy={getAuthType(request) === 'merge' ? MERGE_DESCRIPTION_PREVIEW : AUTH_DESCRIPTION_PREVIEW} />
+                <p>{dirtyAction.message}</p>
+                {dirtyAction.files.length > 0 && (
+                  <ul className="protected-root-files">
+                    {dirtyAction.files.map((file) => (
+                      <li key={file.path}><code>{file.status}</code> {file.path}</li>
+                    ))}
+                  </ul>
+                )}
               </CollapsiblePanel>
-              {referenceRefs.length > 0 && canIssueLink && (
-                <CollapsiblePanel
-                  title="References"
-                  expanded={descriptionView.referencesExpanded}
-                  onExpandedChange={referencesExpanded => setDescriptionView(current => ({ ...current, referencesExpanded }))}
-                >
-                  <div className="auth-detail__reference-rows">
-                    {referenceRefs.map(ref => <IssuePill key={ref} issueRef={ref} context={repoId} layout="row" />)}
-                  </div>
-                </CollapsiblePanel>
-              )}
-              {dirtyAction && (
-                <CollapsiblePanel
-                  title="Protected-root changes"
-                  expanded={showDirtyNote}
-                  onExpandedChange={setShowDirtyNote}
-                  bodyClassName="spec-panel"
-                >
-                  <p>{dirtyAction.message}</p>
-                  {dirtyAction.files.length > 0 && (
-                    <ul className="protected-root-files">
-                      {dirtyAction.files.map((file) => (
-                        <li key={file.path}><code>{file.status}</code> {file.path}</li>
-                      ))}
-                    </ul>
-                  )}
-                </CollapsiblePanel>
-              )}
-              {/* Issue 8ae6b5f — new requests carry no spec. A spec stored by an
-                  older request stays visible, read-only, as reviewed history. */}
-              {specHtml && (
-                <CollapsiblePanel
-                  title="Specification"
-                  expanded={showSpec}
-                  onExpandedChange={setShowSpec}
-                  bodyClassName="spec-panel"
-                >
-                  <div
-                    className="rendered-markdown"
-                    dangerouslySetInnerHTML={{ __html: specHtml }}
-                  />
-                </CollapsiblePanel>
-              )}
-            </div>
-          </div>
+            )}
+            {/* Issue 8ae6b5f — new requests carry no spec. A spec stored by an
+                older request stays visible, read-only, as reviewed history. */}
+            {specHtml && (
+              <CollapsiblePanel
+                title="Specification"
+                expanded={showSpec}
+                onExpandedChange={setShowSpec}
+                bodyClassName="spec-panel"
+              >
+                <div
+                  className="rendered-markdown"
+                  dangerouslySetInnerHTML={{ __html: specHtml }}
+                />
+              </CollapsiblePanel>
+            )}
+          </DetailPaneReadingColumn>
           </div>
         )}
         </>
@@ -2995,7 +2962,6 @@ export function AuthQueueView({
             } : undefined}
           />
         }
-        bodyClassName="auth-sidebar__list"
       >
               {arrangement.sections.length === 0 ? (
                 <div className="auth-sidebar__empty">

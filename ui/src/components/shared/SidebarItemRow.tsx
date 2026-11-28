@@ -23,7 +23,6 @@ type SidebarItemRowProps = {
   selected?: boolean;
   className?: string;
   provider?: SidebarItemProvider;
-  reserveProviderSlot?: boolean;
   leading?: ReactNode;
   badges?: ReactNode;
   detail?: ReactNode;
@@ -75,7 +74,6 @@ export function SidebarItemRow({
   selected = false,
   className,
   provider,
-  reserveProviderSlot = false,
   leading,
   badges,
   detail,
@@ -90,13 +88,11 @@ export function SidebarItemRow({
   drag,
 }: SidebarItemRowProps): JSX.Element {
   const tree = useSidebarTreeRow();
-  const hasProviderSlot = reserveProviderSlot || Boolean(provider?.mark);
 
   return (
     <div
       {...reorder ? reorder.root : drag}
-      className={`sidebar-item-row contextual-action-owner${selected ? ' sidebar-item-row--selected' : ''}${hasProviderSlot ? ' sidebar-item-row--has-provider-slot' : ''}${reorder ? ' sidebar-reorder-item' : ''}${reorder?.dragging ? ' sidebar-reorder-item--dragging' : ''}${reorder?.dropTarget ? ' sidebar-reorder-item--drop-target' : ''}${className ? ` ${className}` : ''}`}
-      data-provider={provider?.mark ?? undefined}
+      className={`sidebar-item-row contextual-action-owner${selected ? ' sidebar-item-row--selected' : ''}${reorder ? ' sidebar-reorder-item' : ''}${reorder?.dragging ? ' sidebar-reorder-item--dragging' : ''}${reorder?.dropTarget ? ' sidebar-reorder-item--drop-target' : ''}${className ? ` ${className}` : ''}`}
     >
       <button
         ref={selectRef}
@@ -120,28 +116,24 @@ export function SidebarItemRow({
         <span className="sidebar-item-row__content">
           {leading ? <span className="sidebar-item-row__leading">{leading}</span> : null}
           <FadeText className="sidebar-item-row__label">{content ?? label}</FadeText>
-          {badges ? <span className="sidebar-item-row__badges">{badges}</span> : null}
         </span>
+        {badges ? <span className="sidebar-item-row__badges">{badges}</span> : null}
         {detail !== undefined ? <span className="sidebar-item-row__detail">{detail}</span> : null}
       </button>
-      {hasProviderSlot || actions || reorder?.handleOnly ? (
-        <span className="sidebar-item-row__trailing contextual-action-scope">
+      {provider?.mark || actions || reorder?.handleOnly ? (
+        <span className="sidebar-item-row__hover contextual-action-scope">
           {reorder?.handleOnly ? (
             <span className="sidebar-item-row__reorder contextual-action-group">
               <SidebarReorderHandle binding={reorder} />
             </span>
           ) : null}
           {actions ? <span className="sidebar-item-row__actions contextual-action-group">{actions}</span> : null}
-          {hasProviderSlot ? (
-            <span className="sidebar-item-row__provider">
-              {provider?.mark ? (
-                <OfficialProviderMark
-                  kind={provider.mark}
-                  className="sidebar-item-row__provider-mark"
-                  accessibleLabel={`Provider: ${provider.label}`}
-                />
-              ) : null}
-            </span>
+          {provider?.mark ? (
+            <OfficialProviderMark
+              kind={provider.mark}
+              className="sidebar-item-row__provider-mark"
+              accessibleLabel={`Provider: ${provider.label}`}
+            />
           ) : null}
         </span>
       ) : null}
@@ -149,7 +141,7 @@ export function SidebarItemRow({
   );
 }
 
-/** A trailing badge. `tip` is for a badge whose text alone does not say what it counts or means. */
+/** A badge at the row's right edge, for a category or count. `tip` is for a badge whose text alone does not say what it counts or means. */
 export function SidebarItemBadge({
   children,
   className,
@@ -163,7 +155,7 @@ export function SidebarItemBadge({
 }): JSX.Element {
   return (
     <span className={`sidebar-item-row__badge${className ? ` ${className}` : ''}`} aria-label={ariaLabel} {...(tip ? appTip(tip) : {})}>
-      <FadeText>{children}</FadeText>
+      {children}
     </span>
   );
 }

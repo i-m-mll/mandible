@@ -104,16 +104,6 @@ export type DetailPaneHeaderMenu = {
   metadata?: readonly { label: string; value: ReactNode }[];
 };
 
-/** Up to three metadata items, spread left, middle and right across the pane row; a view with tabs has no such row. */
-export type DetailPaneMetadata = readonly [ReactNode] | readonly [ReactNode, ReactNode] | readonly [ReactNode, ReactNode, ReactNode];
-
-/** The present items among `items`, as pane-row metadata; more than three present is a defect in the caller. */
-export function metadataItems(...items: ReactNode[]): DetailPaneMetadata | undefined {
-  const present = items.filter(item => item !== null && item !== undefined && item !== false && item !== '');
-  if (present.length > 3) throw new Error(`A pane row holds at most three metadata items, not ${present.length}`);
-  return present.length === 0 ? undefined : present as unknown as DetailPaneMetadata;
-}
-
 type EntityDetailPaneHeaderProps = {
   variant: 'entity';
   presentation?: DetailPanePresentation;
@@ -124,7 +114,6 @@ type EntityDetailPaneHeaderProps = {
   state?: DetailPaneHeaderState;
   versions?: DetailPaneHeaderVersions;
   menu?: DetailPaneHeaderMenu;
-  metadata?: DetailPaneMetadata;
   /** The pane row's icon actions. */
   actions?: ReactNode;
   actionsLabel?: string;
@@ -158,7 +147,8 @@ function renderIdentity(identity: DetailPaneHeaderIdentity): JSX.Element {
 
 /**
  * Canonical header composition for DetailPaneShell. The compact variant is a titled row. The entity variant renders
- * its data: title, state pill, version selector and ellipsis in the top bar, and metadata and actions in the pane row.
+ * its data: title, state pill, version selector and ellipsis in the top bar, and actions in the pane row. Its metadata
+ * line is the first row of the view's `DetailPaneReadingColumn`.
  */
 export function DetailPaneHeader(props: DetailPaneHeaderProps): JSX.Element {
   return props.variant === 'compact' ? <CompactHeader {...props} /> : <EntityHeader {...props} />;
@@ -243,7 +233,6 @@ function EntityHeader({
   state,
   versions,
   menu,
-  metadata,
   actions,
   actionsLabel = 'Detail actions',
   className,
@@ -272,7 +261,7 @@ function EntityHeader({
         {versions && versions.items.length > 0 && <VersionSelector versions={versions} />}
         <EntityMenu identity={identity} versions={versions} menu={menu} registered={frameHeader && presentation === 'main'} />
       </div>
-      <PaneRowParts metadata={metadata} actions={actions} actionsLabel={actionsLabel} />
+      <PaneRowActions actions={actions} actionsLabel={actionsLabel} />
     </>
   );
 }
@@ -298,30 +287,13 @@ function VersionSelector({ versions }: { versions: DetailPaneHeaderVersions }): 
   );
 }
 
-/**
- * An entity's metadata as up to three items, spread left, middle and right across the pane row, and stacked one per
- * line when the row is very narrow.
- */
-export function DetailPaneMetadataItems({ items }: { items: readonly ReactNode[] }): JSX.Element {
-  return <div className="detail-pane-metadata-items">{items.map((item, index) => <span key={index}>{item}</span>)}</div>;
-}
-
-/** Places an entity header's metadata and view actions in the pane row of the shell or row that encloses it. */
-function PaneRowParts({ metadata, actions, actionsLabel }: {
-  metadata: DetailPaneMetadata | undefined;
-  actions: ReactNode;
-  actionsLabel: string;
-}): JSX.Element | null {
+/** Places an entity header's view actions in the pane row of the shell or row that encloses it. */
+function PaneRowActions({ actions, actionsLabel }: { actions: ReactNode; actionsLabel: string }): JSX.Element | null {
   const hosts = useContext(DetailPaneRowContext);
   if (!hosts) throw new Error('An entity DetailPaneHeader must be inside a DetailPaneShell or DetailPaneRow');
-  return (
-    <>
-      {metadata && hosts.metadata
-        && createPortal(<div className="detail-pane-header__metadata"><DetailPaneMetadataItems items={metadata} /></div>, hosts.metadata)}
-      {actions !== undefined && actions !== null && hosts.actions
-        && createPortal(<div className="detail-pane-header__actions" role="group" aria-label={actionsLabel}>{actions}</div>, hosts.actions)}
-    </>
-  );
+  return actions !== undefined && actions !== null && hosts.actions
+    ? createPortal(<div className="detail-pane-header__actions" role="group" aria-label={actionsLabel}>{actions}</div>, hosts.actions)
+    : null;
 }
 
 /**

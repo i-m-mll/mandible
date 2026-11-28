@@ -302,47 +302,39 @@ describe('Auth Description disclosure persistence', () => {
   });
   const expanded = (name: string) => screen.getByRole('button', { name }).getAttribute('aria-expanded');
 
-  it('preserves explicit Description and References toggles across refetch, request switches and remount', async () => {
+  it('preserves an explicit Description toggle across refetch, request switches and remount', async () => {
     const view = render(<AuthQueueView {...props()} />);
     expect(expanded('Description')).toBe('true');
-    expect(expanded('References')).toBe('true');
     expect(localStorage.getItem('auth-description-view:req-1')).toBeNull();
     fireEvent.click(screen.getByRole('button', { name: 'Description' }));
-    fireEvent.click(screen.getByRole('button', { name: 'References' }));
     await waitFor(() => expect(localStorage.getItem('auth-description-view:req-1'))
-      .toBe(JSON.stringify({ descriptionExpanded: false, referencesExpanded: false })));
+      .toBe(JSON.stringify({ descriptionExpanded: false })));
 
     view.rerender(<AuthQueueView {...props()} queue={[{ ...first, updated_at: 2 }, second]} />);
     expect(expanded('Description')).toBe('false');
-    expect(expanded('References')).toBe('false');
     view.rerender(<AuthQueueView {...props('req-2')} />);
     await waitFor(() => expect(expanded('Description')).toBe('true'));
-    expect(expanded('References')).toBe('true');
     expect(localStorage.getItem('auth-description-view:req-2')).toBeNull();
     view.rerender(<AuthQueueView {...props('req-1')} />);
     await waitFor(() => expect(expanded('Description')).toBe('false'));
-    expect(expanded('References')).toBe('false');
     view.unmount();
     render(<AuthQueueView {...props()} />);
     expect(expanded('Description')).toBe('false');
-    expect(expanded('References')).toBe('false');
     fireEvent.click(screen.getByRole('button', { name: 'Description' }));
     expect(screen.getAllByText(/Preserve the reviewed explanation/)).toHaveLength(1);
     expect(screen.getAllByText(/Private checks pass\./)).toHaveLength(1);
   });
 
-  it('uses independent strict boolean defaults without rewriting malformed storage on initial read', async () => {
-    const invalid = JSON.stringify({ descriptionExpanded: 'false', referencesExpanded: 1 });
+  it('uses a strict boolean default without rewriting malformed storage on initial read', async () => {
+    const invalid = JSON.stringify({ descriptionExpanded: 'false' });
     localStorage.setItem('auth-description-view:req-1', invalid);
     const view = render(<AuthQueueView {...props()} />);
     expect(expanded('Description')).toBe('true');
-    expect(expanded('References')).toBe('true');
     await waitFor(() => expect(localStorage.getItem('auth-description-view:req-1')).toBe(invalid));
     view.unmount();
-    localStorage.setItem('auth-description-view:req-1', JSON.stringify({ descriptionExpanded: false, referencesExpanded: 'true' }));
+    localStorage.setItem('auth-description-view:req-1', JSON.stringify({ descriptionExpanded: false }));
     render(<AuthQueueView {...props()} />);
     expect(expanded('Description')).toBe('false');
-    expect(expanded('References')).toBe('true');
   });
 });
 
@@ -416,22 +408,22 @@ describe('Approval review issue and action composition', () => {
       onApprove: () => undefined, onReject: () => undefined, onRetry: () => undefined, onDismiss: () => undefined,
     };
     const view = render(<AuthQueueView {...props} />);
+    fireEvent.click(screen.getByRole('tab', { name: 'References' }));
     await screen.findByText(titles['ref-9b1']);
-    const references = within(screen.getByRole('region', { name: 'References', exact: true }));
-    fireEvent.click(screen.getByRole('tab', { name: 'Actions on merge' }));
-    const actions = within(screen.getByRole('tabpanel', { name: 'Actions on merge' }));
+    const references = within(screen.getByRole('tabpanel', { name: 'References' }));
     for (const ref of request.issue_references!) {
       references.getByRole('link', { name: new RegExp(titles[ref]) });
     }
+    fireEvent.click(screen.getByRole('tab', { name: 'Actions on merge' }));
+    const actions = within(screen.getByRole('tabpanel', { name: 'Actions on merge' }));
     for (const ref of request.issue_closures!) {
-      actions.getByRole('link', { name: new RegExp(titles[ref]) });
+      await actions.findByRole('link', { name: new RegExp(titles[ref]) });
     }
     expect(screen.getAllByRole('button', { name: 'Expand Close issue action' })).toHaveLength(1);
     fireEvent.click(screen.getByRole('button', { name: 'Expand Close issue action' }));
     expect(screen.getByText('Closed after the reviewed target changed.')).toBeTruthy();
-    fireEvent.click(screen.getByRole('button', { name: 'References', exact: true }));
     view.rerender(<AuthQueueView {...props} historyQueue={[{ ...request, updated_at: 2 }]} />);
-    expect(screen.getByRole('button', { name: 'References', exact: true }).getAttribute('aria-expanded')).toBe('false');
+    expect(screen.getByText('Closed after the reviewed target changed.')).toBeTruthy();
     view.unmount();
     render(<AuthQueueView {...props} />);
     expect(screen.getByRole('tab', { name: 'Actions on merge' }).getAttribute('aria-selected')).toBe('true');
@@ -513,25 +505,23 @@ describe('Approval body reading position', () => {
   });
 });
 
-it('shows the latest execution phase a real merge output has reached, and holds a reported conflict', () => {
+it('narrates no merge progress, and holds a reported conflict as a notice', () => {
   const executing = { ...pendingRequest, status: 'executing' };
   const props = { queue: [executing], historyQueue: [], selectedAuthId: 'req-1', daemonReady: true, instance: authMainInstance,
     onApprove: () => undefined, onReject: () => undefined };
-  const stages: Array<[string, string]> = [
-    ['Executing merge command…\n', 'Preparing auth merge'],
-    ['Auth phase: \x1b[1mchecking git locks\x1b[0m...\n', 'Checking git lock state'],
-    ['Auth phase: reusing submit-time merge preflight; target main is still 6ef412f.\nAuth phase: reusing retained submit-time merge tree 262a34b.\n', 'Using submit-time merge check'],
-    ['Auth phase: publishing approval-signed merge commit 0c1fd85; atomically advancing main...\nGood "git" signature for 01M7 with ECDSA key\n', 'Publishing the signed merge commit'],
-    ['MANDIBLE_MERGE_RESULT {"merge_sha":"0c1fd85"}\n[hook: Git post-merge] dependency files changed\n', 'Signed merge complete; running follow-up actions'],
-    ['CONFLICT (content): merge conflict in a.ts\n', 'Merge needs attention in the terminal'],
-    ['[hook: Compile agent instructions] Compiled agent projections.\n', 'Merge needs attention in the terminal'],
+  const stages: Array<[string, boolean]> = [
+    ['Executing merge command…\n', false],
+    ['Auth phase: \x1b[1mchecking git locks\x1b[0m...\n', false],
+    ['Auth phase: publishing approval-signed merge commit 0c1fd85; atomically advancing main...\n', false],
+    ['CONFLICT (content): \x1b[31mmerge conflict\x1b[0m in a.ts\n', true],
+    ['[hook: Compile agent instructions] Compiled agent projections.\n', true],
   ];
   let output = consoleOutputFromText('');
   const view = render(<AuthQueueView {...props} outputs={{}} />);
-  for (const [chunk, banner] of stages) {
+  for (const [chunk, conflicted] of stages) {
     output = appendConsoleOutput(output, chunk);
     view.rerender(<AuthQueueView {...props} outputs={{ 'req-1': output }} />);
-    expect(screen.getByText(banner)).toBeTruthy();
+    expect(Boolean(screen.queryByRole('status'))).toBe(conflicted);
   }
 });
 

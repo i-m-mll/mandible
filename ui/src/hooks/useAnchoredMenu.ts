@@ -16,6 +16,8 @@ type UseAnchoredMenuOptions = {
   gutter?: number;
   anchorInset?: number;
   matchAnchorWidth?: boolean;
+  /** Caps the menu's height below the space the viewport leaves it. */
+  maxHeight?: number;
   anchorPoint?: { x: number; y: number };
 };
 
@@ -45,6 +47,7 @@ export function useAnchoredMenu({
   gutter = 8,
   anchorInset = 0,
   matchAnchorWidth = false,
+  maxHeight: maxHeightCap = Infinity,
   anchorPoint,
 }: UseAnchoredMenuOptions): CSSProperties | undefined {
   const { active } = useAppShell();
@@ -81,6 +84,7 @@ export function useAnchoredMenu({
       const menuBounds = menu.getBoundingClientRect();
       const width = intendedWidth ?? menuBounds.width;
       const height = menuBounds.height;
+      const fitHeight = Math.min(height, maxHeightCap);
       const viewportRight = window.innerWidth - gutter;
       const viewportBottom = window.innerHeight - gutter;
       const anchorLeft = anchorBounds.left + anchorInset;
@@ -95,9 +99,9 @@ export function useAnchoredMenu({
       const availableAbove = Math.max(0, aboveBottom - gutter);
       const preferTop = placement.startsWith('top');
       const placeAbove = preferTop
-        ? height <= availableAbove || availableAbove >= availableBelow
-        : !(height <= availableBelow || availableBelow >= availableAbove);
-      const maxHeight = Math.max(0, placeAbove ? availableAbove : availableBelow);
+        ? fitHeight <= availableAbove || availableAbove >= availableBelow
+        : !(fitHeight <= availableBelow || availableBelow >= availableAbove);
+      const maxHeight = Math.min(maxHeightCap, Math.max(0, placeAbove ? availableAbove : availableBelow));
       const top = placeAbove
         ? Math.max(gutter, aboveBottom - Math.min(height, maxHeight))
         : belowTop;
@@ -138,9 +142,13 @@ export function useAnchoredMenu({
     };
     const handleKeyDown = (event: KeyboardEvent) => {
       if (event.key !== 'Escape' || event.defaultPrevented) return;
-      // A nested popover owns Escape before its containing menu does.
-      const focusedMenu = (event.composedPath()[0] as Element | undefined)?.closest?.('.app-anchored-menu');
-      if (focusedMenu && focusedMenu !== menu && menu.contains(focusedMenu)) return;
+      // A nested popover owns Escape before its containing menu does, whether focus is in it or on the control that owns it.
+      const target = event.composedPath()[0];
+      if (target instanceof Element) {
+        const focusedMenu = target.closest('.app-anchored-menu');
+        if (focusedMenu && focusedMenu !== menu && menu.contains(focusedMenu)) return;
+        if (target !== anchor && menu.contains(target) && target.matches('[aria-haspopup][aria-expanded="true"]')) return;
+      }
       event.preventDefault();
       if (escapeRef.current) {
         escapeRef.current();
@@ -166,7 +174,7 @@ export function useAnchoredMenu({
       document.removeEventListener('mousedown', handlePointerDown, true);
       window.removeEventListener('keydown', handleKeyDown, true);
     };
-  }, [active, anchorInset, anchorRef, anchorPoint?.x, anchorPoint?.y, focusRef, gap, gutter, matchAnchorWidth, menuRef, open, placement]);
+  }, [active, anchorInset, anchorRef, anchorPoint?.x, anchorPoint?.y, focusRef, gap, gutter, matchAnchorWidth, maxHeightCap, menuRef, open, placement]);
 
   return open && active ? style : undefined;
 }

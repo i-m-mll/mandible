@@ -34,12 +34,12 @@ import {
 import { useRouteLoad, useViewActive } from '../../app-shell';
 import { appTip } from '../../components/shared/AppHoverTips';
 import { DetailHeaderIdentity } from '../../components/shared/DetailHeaderIdentity';
-import { DetailPaneHeader, type DetailPaneMetadata } from '../../components/shared/DetailPaneHeader';
+import { DetailPaneHeader } from '../../components/shared/DetailPaneHeader';
 import { DetailPaneFooter } from '../../components/shared/DetailPaneFooter';
 import { STATES } from '../../components/shared/status';
 import { DetailPaneMenuTrigger } from '../../components/shared/DetailPaneMenuTrigger';
 import { DetailPaneModal } from '../../components/shared/DetailPaneModal';
-import { DetailPaneShell } from '../../components/shared/DetailPaneShell';
+import { DetailPaneReadingColumn, DetailPaneShell, metadataItems } from '../../components/shared/DetailPaneShell';
 import { DetailPaneNotice } from '../../components/shared/DetailPaneNotice';
 import { useAnchoredMenu } from '../../hooks/useAnchoredMenu';
 
@@ -669,8 +669,7 @@ export function BriefingDocumentRenderer({
   );
   const published = publishedAt === null ? null : `Published ${publishedFormatter.format(publishedAt)}`;
   const projects = projectIds.length > 0 ? projectIds.map(projectLabel).join(', ') : null;
-  const paneRowItems = [projects, artifactLink || null, published].filter((item) => item !== null);
-  const paneRowMetadata = paneRowItems.length > 0 ? paneRowItems as unknown as DetailPaneMetadata : undefined;
+  const metadata = metadataItems(projects, artifactLink, published);
   const menuMetadata = [
     ...description ? [{ label: 'Description', value: description }] : [],
     ...round ? [{
@@ -737,7 +736,6 @@ export function BriefingDocumentRenderer({
           identity={{ ref: shortIdentityRef(briefingId), link: { entity: 'briefing', ref: shortRouteId(briefingId) } }}
           title={<span {...appTip(title)}>{title}</span>}
           state={round && round.publication_mode !== 'published-report' ? { entry: STATES.briefingRound[round.state] } : undefined}
-          metadata={paneRowMetadata}
           menu={{ metadata: menuMetadata }}
           versions={round ? {
             label: round.publication_mode === 'published-report' ? 'Report history' : 'Round occurrence',
@@ -843,7 +841,7 @@ export function BriefingDocumentRenderer({
         </>
       )}
     >
-      {body}
+      <DetailPaneReadingColumn metadata={metadata}>{body}</DetailPaneReadingColumn>
     </DetailPaneShell>
   );
 }

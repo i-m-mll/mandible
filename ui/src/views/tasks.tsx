@@ -53,10 +53,11 @@ import { ViewSidebar } from '../components/ViewSidebar';
 import { SidebarSearchFilterHeader } from '../components/shared/SidebarSearchFilterHeader';
 import { SidebarItemBadge, SidebarItemRow } from '../components/shared/SidebarItemRow';
 import { DetailPaneHeader } from '../components/shared/DetailPaneHeader';
-import { STATES } from '../components/shared/status';
+import { STATES, type StatusEntry } from '../components/shared/status';
+import { StatusIndicator } from '@window-shell/react/indicators';
 import { shortIdentityRef } from '../identity-refs';
 import { DetailPaneNotice } from '../components/shared/DetailPaneNotice';
-import { DetailPaneShell } from '../components/shared/DetailPaneShell';
+import { DetailPaneReadingColumn, DetailPaneShell } from '../components/shared/DetailPaneShell';
 import { VIEW_SIDEBAR_GEOMETRY } from '../view-sidebar-geometry';
 import { formatAbsoluteTime, formatRelativeTime } from '../lib/format';
 import { readPersistedViewState, usePersistedViewState } from '../hooks/usePersistedViewState';
@@ -111,12 +112,11 @@ function activationHealth(
   return 'state' in activation ? activation : null;
 }
 
-const ACTIVATION_STATE_LABEL: Record<TaskActivationHealthFacts['state'], string> = {
-  never_activated: 'Never activated',
-  activated: 'Activated',
-  operator_disabled: 'Disabled by operator',
-  deployment_invalidated: 'Invalidated by deployment',
-};
+/** A task's lifecycle: an executor task's activation state, or a reminder's lifecycle. */
+function taskState(item: TaskInventoryItem): StatusEntry {
+  if (item.source_kind === 'mandible') return STATES.reminder[item.reminder.lifecycle];
+  return STATES.taskActivation[activationHealth(item.task.activation)?.state ?? 'unknown'];
+}
 
 const EXECUTOR_HEALTH_LABEL = {
   healthy: 'Healthy',
@@ -200,7 +200,7 @@ function ActivationSection({ activation }: { activation: TaskActivationFacts }):
             the disagreement that matters: configured on, not running here. */}
         <Fact label="Enabled in config" value={activation.config_enabled} />
         <Fact label="Activated on this host" value={activation.locally_activated} />
-        {health ? <Fact label="Activation state" value={ACTIVATION_STATE_LABEL[health.state]} /> : null}
+        {health ? <Fact label="Activation state" value={STATES.taskActivation[health.state].label} /> : null}
         {health ? <Fact label="Changed" value={health.changed_at} format={formatActivationMs} /> : null}
         {health ? <Fact label="Previous execution hash" value={health.previous_execution_hash} mono /> : null}
         {health ? <Fact label="Required execution hash" value={health.required_execution_hash} mono /> : null}
@@ -591,7 +591,7 @@ function ExecutorTaskDetail({
           <ol className="tasks-activation-history">
             {item.activation_history.map((entry) => (
               <li key={entry.id}>
-                <strong>{ACTIVATION_STATE_LABEL[entry.state]}</strong>
+                <strong>{STATES.taskActivation[entry.state].label}</strong>
                 <span>{formatAbsoluteTime(entry.observed_at)}</span>
               </li>
             ))}
@@ -1259,7 +1259,6 @@ export function TasksView({ sidebarHidden, initialTaskKey }: TasksViewProps): JS
             } : undefined}
           />
         }
-        bodyClassName="tasks-sidebar__list"
       >
         {!inventory ? null : neverRegistered ? (
           <div className="tasks-sidebar__empty">No executor has registered an inventory.</div>
@@ -1287,20 +1286,12 @@ export function TasksView({ sidebarHidden, initialTaskKey }: TasksViewProps): JS
               selected={selected?.key === item.key}
               ariaCurrent={selected?.key === item.key ? 'true' : undefined}
               onSelect={() => selectTask(item)}
+              leading={<StatusIndicator entry={taskState(item)} display="icon" />}
               badges={item.source_kind === 'mandible' ? (
-                <>
-                  <SidebarItemBadge>
-                    {item.reminder.project_key}
-                  </SidebarItemBadge>
-                  <SidebarItemBadge>{item.reminder.lifecycle}</SidebarItemBadge>
-                </>
+                <SidebarItemBadge>{item.reminder.project_key}</SidebarItemBadge>
               ) : item.activation_condition ? (
                 <SidebarItemBadge tip="Important activation recovery required">
                   important
-                </SidebarItemBadge>
-              ) : activationHealth(item.task.activation) ? (
-                <SidebarItemBadge>
-                  {ACTIVATION_STATE_LABEL[activationHealth(item.task.activation)!.state]}
                 </SidebarItemBadge>
               ) : undefined}
             />
@@ -1320,7 +1311,6 @@ export function TasksView({ sidebarHidden, initialTaskKey }: TasksViewProps): JS
               identity={{ ref: shortIdentityRef(selected.key) }}
               title={selected.task.display_name}
               state={{ entry: STATES.freshness[selected.freshness] }}
-              metadata={[`Executor ${selected.executor}`, freshnessTitle(selected)]}
               menu={{ commands: selectedTaskCommands }}
             />
           ) : (
@@ -1329,7 +1319,6 @@ export function TasksView({ sidebarHidden, initialTaskKey }: TasksViewProps): JS
               identity={{ ref: shortIdentityRef(selected.reminder.id) }}
               title={selected.reminder.revision.payload.message}
               state={{ entry: STATES.reminder[selected.reminder.lifecycle] }}
-              metadata={[`Mandible reminder · ${selected.reminder.project_key}`]}
             />
           )
         ) : (
@@ -1376,17 +1365,21 @@ export function TasksView({ sidebarHidden, initialTaskKey }: TasksViewProps): JS
           </div>
         ) : (
           selected.source_kind === 'executor' ? (
-            <ExecutorTaskDetail
-              item={selected}
-              executor={selectedExecutor}
-              commands={selectedCommands}
-              commandAvailable={commandAvailable}
-              disableBusy={disableBusy}
-              commandError={commandError}
-              onCancelDisable={(commandId) => { void cancelDisable(commandId); }}
-            />
+            <DetailPaneReadingColumn metadata={[`Executor ${selected.executor}`, freshnessTitle(selected)]}>
+              <ExecutorTaskDetail
+                item={selected}
+                executor={selectedExecutor}
+                commands={selectedCommands}
+                commandAvailable={commandAvailable}
+                disableBusy={disableBusy}
+                commandError={commandError}
+                onCancelDisable={(commandId) => { void cancelDisable(commandId); }}
+              />
+            </DetailPaneReadingColumn>
           ) : (
-            <MandibleReminderDetail item={selected} />
+            <DetailPaneReadingColumn metadata={[`Mandible reminder · ${selected.reminder.project_key}`]}>
+              <MandibleReminderDetail item={selected} />
+            </DetailPaneReadingColumn>
           )
         )}
       </DetailPaneShell>

@@ -4,11 +4,12 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import http from 'node:http';
+import net from 'node:net';
 import { spawn, spawnSync } from 'node:child_process';
 import SqliteDatabase from '../src/sqlite.ts';
 import { createOwnedRun, saveOwnedMetadata, finalizeOwnedRun, cleanupOwnedRun, processIdentity, recoverLifecycleLock, withOwnedRunLock } from './owned-run.mjs';
 import { acquirePreviewConsumer, publishPreviewConsumer, releasePreviewConsumer } from './preview-custody.mjs';
-import { reconcilePreviewRegistration, retirePreviewRegistration } from './preview-registration.mjs';
+import { reconcilePreviewRegistration, retirePreviewRegistration, claimPreviewRegistration } from './preview-registration.mjs';
 import { main, refreshPreview, previewStatus, stopPreview, healthyExistingPreview } from './iab-preview.mjs';
 import { finalizePreview, stopPreviewProcess } from './preview-teardown.mjs';
 import { trackedSourceDigest } from './build-revision.mjs';
@@ -70,8 +71,8 @@ test('exact registration retirement retries a failed gateway reload and preserve
   const row = { instance_id: 'preview-1111111111111111', installation_id: 'fixture-installation', role: 'preview', public_origin: 'https://fixture',
     backend_origin: 'http://127.0.0.1:12345', backend_generation: 'a'.repeat(40), effect_ceiling_json: '[]', writable_roots_json: '[]' };
   const insert = candidate => db.prepare(`INSERT INTO instance_registrations VALUES (?, ?, ?, ?, ?, ?, ?, ?, 1)`).run(...Object.values(candidate));
-  const main = { ...row, instance_id: 'production', role: 'main', public_origin: 'https://main' };
-  const survivor = { ...row, instance_id: 'preview-2222222222222222', public_origin: 'https://survivor' };
+  const main = { ...row, instance_id: 'production', role: 'main', public_origin: 'https://main', backend_origin: 'http://127.0.0.1:12346' };
+  const survivor = { ...row, instance_id: 'preview-2222222222222222', public_origin: 'https://survivor', backend_origin: 'http://127.0.0.1:12347' };
   insert(main); insert(survivor);
   let routes = new Set();
   const gateway = http.createServer((req, res) => { res.statusCode = routes.has(req.url) ? 200 : 404; res.end('fixture'); });
@@ -157,7 +158,8 @@ test('lifecycle lock recovery verifies the recorded owner rather than its age', 
   } finally { fs.rmSync(base, { recursive: true, force: true }); }
 });
 
-async function exercisePreviewLifecycle(legacy = false) {
+/** A fixture repository, gateway authority, gateway and launch fakes for in-process launches; `restore` undoes all of it. */
+async function launchFixture() {
   const base = temporary(); const repository = path.join(base, 'repo'); fs.mkdirSync(repository);
   const oldCwd = process.cwd(); const oldHome = process.env.MANDIBLE_HOME; const oldBase = process.env.MANDIBLE_PREVIEW_BASE_DIR;
   const oldRuntime = process.env.MANDIBLE_RUNTIME;
@@ -198,7 +200,7 @@ async function exercisePreviewLifecycle(legacy = false) {
   git(['init', '-b', 'main']); git(['config', 'user.name', 'Fixture']); git(['config', 'user.email', 'fixture@example.invalid']); git(['config', 'commit.gpgsign', 'false']);
   git(['add', '.']); git(['commit', '-m', 'fixture']); git(['checkout', '-b', 'feature/owned-fixture']);
   const sourceDb = path.join(base, 'source.db'); const source = new SqliteDatabase(sourceDb); source.exec('CREATE TABLE settings(key TEXT PRIMARY KEY,value TEXT)'); source.close();
-  let routes = new Map(); let failReload = false;
+  let routes = new Map();
   const gateway = http.createServer(async (req, res) => {
     const [, id, ...parts] = req.url.split('/'); const backend = routes.get(id);
     if (!backend) { res.writeHead(404); res.end(); return; }
@@ -207,17 +209,18 @@ async function exercisePreviewLifecycle(legacy = false) {
   });
   await new Promise(resolve => gateway.listen(0, '127.0.0.1', resolve));
   const publicRoot = `http://127.0.0.1:${gateway.address().port}`;
-  let snapshots = 0; const legacyChildren = []; let foreignProcess;
+  const fixture = { snapshots: 0, failReload: 0 };
   const nativeBase = path.join(base, 'native-previews'); fs.mkdirSync(nativeBase);
   const effects = {
     nativeBase, resolveOwner: () => ({ project: 'fixture', workUnit: 'fixture-unit' }),
     build: async worktree => {
+      await new Promise(resolve => setImmediate(resolve));
       fs.mkdirSync(path.join(worktree, 'dist'), { recursive: true });
       saveOwnedMetadata(path.join(worktree, 'dist/build-revision.json'), { commit: git(['rev-parse', 'HEAD']), source_digest: trackedSourceDigest(worktree) });
     },
-    projectSnapshot: async ({ sourceDb, dbCopy }) => { snapshots++; fs.copyFileSync(sourceDb, dbCopy); return { fixture: true }; },
+    projectSnapshot: async ({ sourceDb, dbCopy }) => { await new Promise(resolve => setImmediate(resolve)); fixture.snapshots++; fs.copyFileSync(sourceDb, dbCopy); return { fixture: true }; },
     reloadGateway: async () => {
-      if (failReload) { failReload--; throw new Error('Interrupted gateway refresh'); }
+      if (fixture.failReload) { fixture.failReload--; throw new Error('Interrupted gateway refresh'); }
       routes = new Map(db.prepare('SELECT instance_id, backend_origin FROM instance_registrations').all().map(row => [row.instance_id, row.backend_origin]));
     },
     verifyPublic: async metadata => {
@@ -229,10 +232,24 @@ async function exercisePreviewLifecycle(legacy = false) {
       assert.equal((await fetch(`${route}/app.js`)).status, 200);
     },
   };
+  process.env.MANDIBLE_HOME = home; process.env.MANDIBLE_PREVIEW_BASE_DIR = cache; delete process.env.MANDIBLE_RUNTIME; process.chdir(repository);
+  const restore = async () => {
+    process.chdir(oldCwd);
+    for (const [key, value] of [['MANDIBLE_HOME', oldHome], ['MANDIBLE_PREVIEW_BASE_DIR', oldBase], ['MANDIBLE_RUNTIME', oldRuntime]]) {
+      if (value === undefined) delete process.env[key]; else process.env[key] = value;
+    }
+    await new Promise(resolve => gateway.close(resolve)); db.close(); fs.rmSync(base, { recursive: true, force: true });
+  };
+  const options = { db: sourceDb, ownerProject: 'fixture', ownerWorkUnit: 'fixture-unit', effects };
+  return Object.assign(fixture, { base, repository, sourceRoot, home, authority, db, git, nativeBase, publicRoot, effects, options, restore });
+}
+
+async function exercisePreviewLifecycle(legacy = false) {
+  const fixture = await launchFixture();
+  const { repository, sourceRoot, authority, db, git, nativeBase, publicRoot, effects, options } = fixture;
+  const legacyChildren = []; let foreignProcess;
   let last; let original;
   try {
-    process.env.MANDIBLE_HOME = home; process.env.MANDIBLE_PREVIEW_BASE_DIR = cache; delete process.env.MANDIBLE_RUNTIME; process.chdir(repository);
-    const options = { db: sourceDb, ownerProject: 'fixture', ownerWorkUnit: 'fixture-unit', effects };
     last = await main(options);
     original = last;
     const staleRefresh = spawnSync(process.execPath, [path.join(sourceRoot, 'scripts/iab-preview.mjs'), 'refresh', '--root', last.previewRoot,
@@ -268,7 +285,7 @@ async function exercisePreviewLifecycle(legacy = false) {
       assert.deepEqual(legacyChildren.map(child => fs.readFileSync(child.file, 'utf8')), childBytes);
       assert.equal(fs.existsSync(bindingFile), false);
       assert.deepEqual([oldLaunch.pid, current.pid, foreignProcess.pid].map(processIdentity), processBefore);
-      assert.equal(snapshots, 1);
+      assert.equal(fixture.snapshots, 1);
       const status = await previewStatus({ ...original.handle, revision: 12 });
       assert.equal(status.status, 'legacy-owned-runtime'); assert.equal(fs.readFileSync(file, 'utf8'), unchanged);
       await assert.rejects(stopPreview({ ...original.handle, revision: 12 }), /Adopt legacy runtime custody/);
@@ -348,10 +365,10 @@ async function exercisePreviewLifecycle(legacy = false) {
     fs.appendFileSync(path.join(repository, 'src', 'index.ts'), '\n// candidate edit\n');
     await assert.rejects(main(options), /commit these changes in .* first: src\/index\.ts, src\/candidate\.txt$/);
     git(['add', '.']); git(['commit', '-m', 'next candidate']);
-    failReload = 2;
+    fixture.failReload = 2;
     await assert.rejects(main(options), /Refresh failed/);
     last = read(path.join(original.previewRoot, 'metadata.json'));
-    assert.equal(last.ownership.lifecycle.phase, 'refresh-failed'); assert.equal(snapshots, 1);
+    assert.equal(last.ownership.lifecycle.phase, 'refresh-failed'); assert.equal(fixture.snapshots, 1);
     assert.equal(last.status, 'refresh-failed'); assert.equal(last.ok, false);
     for (const key of ['message', 'previousStartupCommit', 'refreshedAt']) assert.equal(Object.hasOwn(last, key), false);
     last = await refreshPreview({ ...original.handle, revision: last.ownership.revision, effects });
@@ -372,7 +389,7 @@ async function exercisePreviewLifecycle(legacy = false) {
     assertCurrentRefresh(last); assertCurrentRefresh(read(metadataFile));
     assert.notEqual(last.ownership.source.commit, priorSource);
     assert.equal(last.status, 'refreshed'); assert.equal(last.db, original.db); assert.equal(last.port, original.port);
-    assert.equal(last.ownership.runId, original.ownership.runId); assert.equal(snapshots, 1);
+    assert.equal(last.ownership.runId, original.ownership.runId); assert.equal(fixture.snapshots, 1);
     assert.equal(fs.readFileSync(preference, 'utf8'), 'private preference');
     const retained = new SqliteDatabase(last.db); assert.equal(retained.prepare('SELECT value FROM settings WHERE key = ?').get('private-edit').value, 'keep'); retained.close();
     const route = `${publicRoot}/${last.ownership.instanceId}/api/health`;
@@ -397,11 +414,7 @@ async function exercisePreviewLifecycle(legacy = false) {
     if (foreignProcess && foreignProcess.exitCode === null && foreignProcess.signalCode === null) {
       const exited = new Promise(resolve => foreignProcess.once('exit', resolve)); foreignProcess.kill(); await exited;
     }
-    process.chdir(oldCwd);
-    for (const [key, value] of [['MANDIBLE_HOME', oldHome], ['MANDIBLE_PREVIEW_BASE_DIR', oldBase], ['MANDIBLE_RUNTIME', oldRuntime]]) {
-      if (value === undefined) delete process.env[key]; else process.env[key] = value;
-    }
-    await new Promise(resolve => gateway.close(resolve)); db.close(); fs.rmSync(base, { recursive: true, force: true });
+    await fixture.restore();
   }
 }
 
@@ -439,3 +452,148 @@ async function legacyNative(parent, root, live) {
   if (!live) await stopNativePreview(file);
   return { root, file, process, pid: process.pid, runId: ownership.runId, profile };
 }
+
+function registrationAuthority() {
+  const home = temporary();
+  const authority = path.join(home, 'config', 'local-sessions');
+  fs.mkdirSync(authority, { recursive: true }); fs.mkdirSync(path.join(home, 'config', 'client-auth'));
+  fs.writeFileSync(path.join(home, 'config', 'client-auth', 'authority-id'), 'fixture-installation');
+  const db = new SqliteDatabase(path.join(authority, 'sessions.db'));
+  db.exec(`CREATE TABLE instance_registrations (instance_id TEXT PRIMARY KEY, installation_id TEXT, role TEXT,
+    public_origin TEXT, backend_origin TEXT, backend_generation TEXT, effect_ceiling_json TEXT, writable_roots_json TEXT, updated_at INTEGER)`);
+  const rows = () => db.prepare('SELECT * FROM instance_registrations ORDER BY instance_id').all();
+  return { home, db, rows, dispose: () => { db.close(); fs.rmSync(home, { recursive: true, force: true }); } };
+}
+
+const fixtureRegistration = (instance, port) => ({ instance_id: `preview-${instance}`, installation_id: 'fixture-installation', role: 'preview',
+  public_origin: `https://preview-${instance}.fixture`, backend_origin: `http://127.0.0.1:${port}`, backend_generation: 'a'.repeat(40),
+  effect_ceiling_json: '[]', writable_roots_json: '[]' });
+
+async function closedPorts(count) {
+  const servers = await Promise.all(Array.from({ length: count }, () => new Promise(resolve => { const server = net.createServer(); server.listen(0, '127.0.0.1', () => resolve(server)); })));
+  const ports = servers.map(server => server.address().port);
+  await Promise.all(servers.map(server => new Promise(resolve => server.close(resolve))));
+  return ports;
+}
+
+test('registration claims skip registered and listening ports and refuse a backend port held by another instance', async () => {
+  const authority = registrationAuthority();
+  const listener = net.createServer();
+  await new Promise(resolve => listener.listen(0, '127.0.0.1', resolve));
+  try {
+    const [registeredPort, freePort] = await closedPorts(2);
+    const holder = fixtureRegistration('1111111111111111', registeredPort);
+    await reconcilePreviewRegistration({ home: authority.home, runId: 'holder-run', expected: null, desired: holder, reload: async () => {} });
+    const before = authority.rows();
+    await assert.rejects(reconcilePreviewRegistration({ home: authority.home, runId: 'other-run', expected: null,
+      desired: fixtureRegistration('2222222222222222', registeredPort), reload: async () => {} }), /registered to preview-1111111111111111/);
+    assert.deepEqual(authority.rows(), before);
+    const claim = await claimPreviewRegistration({ home: authority.home, runId: 'claim-run', ports: [registeredPort, listener.address().port, freePort],
+      intend: port => fixtureRegistration('3333333333333333', port), reload: async () => {} });
+    assert.equal(claim.port, freePort);
+    assert.deepEqual(authority.rows().map(row => row.backend_origin).sort(), [holder.backend_origin, `http://127.0.0.1:${freePort}`].sort());
+  } finally { await new Promise(resolve => listener.close(resolve)); authority.dispose(); }
+});
+
+test('the gateway lock serializes registration claims made by separate processes', async () => {
+  const authority = registrationAuthority();
+  try {
+    const ports = await closedPorts(3);
+    const script = `import { claimPreviewRegistration } from ${JSON.stringify(path.join(import.meta.dirname, 'preview-registration.mjs'))};
+      const [home, instance, ports] = process.argv.slice(-3);
+      const claim = await claimPreviewRegistration({ home, runId: 'run-' + instance, ports: JSON.parse(ports),
+        intend: async port => { await new Promise(resolve => setTimeout(resolve, 300)); return {
+          instance_id: 'preview-' + instance, installation_id: 'fixture-installation', role: 'preview', public_origin: 'https://' + instance,
+          backend_origin: 'http://127.0.0.1:' + port, backend_generation: 'g', effect_ceiling_json: '[]', writable_roots_json: '[]' }; },
+        reload: async () => {} });
+      console.log(claim.port);`;
+    const claims = await Promise.all(['aaaaaaaaaaaaaaaa', 'bbbbbbbbbbbbbbbb'].map(instance => new Promise((resolve, reject) => {
+      const child = spawn(process.execPath, ['-e', script, authority.home, instance, JSON.stringify(ports)], { stdio: ['ignore', 'pipe', 'pipe'] });
+      let stdout = ''; let stderr = '';
+      child.stdout.on('data', chunk => { stdout += chunk; }); child.stderr.on('data', chunk => { stderr += chunk; });
+      child.once('exit', code => code === 0 ? resolve(Number(stdout.trim())) : reject(new Error(stderr)));
+    })));
+    assert.deepEqual(claims.sort(), ports.slice(0, 2).sort());
+    assert.equal(authority.rows().length, 2);
+  } finally { authority.dispose(); }
+});
+
+function addLane(fixture, name) {
+  const worktree = path.join(fixture.base, 'lanes', name);
+  fixture.git(['worktree', 'add', '-b', `feature/${name}`, worktree]);
+  return worktree;
+}
+
+async function stopLaunches(fixture) {
+  const cache = process.env.MANDIBLE_PREVIEW_BASE_DIR;
+  for (const entry of fs.existsSync(cache) ? fs.readdirSync(cache) : []) {
+    const metadata = path.join(cache, entry, 'metadata.json');
+    if (fs.existsSync(metadata)) await stopPreviewProcess(read(metadata));
+  }
+}
+
+test('concurrent launches claim distinct backend ports and registrations', async () => {
+  const fixture = await launchFixture();
+  try {
+    const lanes = Array.from({ length: 8 }, (_, index) => addLane(fixture, `lane-${index}`));
+    const launched = await Promise.all(lanes.map(cwd => main({ ...fixture.options, cwd })));
+    const ports = launched.map(result => result.port);
+    assert.equal(new Set(ports).size, lanes.length);
+    const rows = fixture.db.prepare("SELECT instance_id, backend_origin FROM instance_registrations").all();
+    assert.equal(rows.length, lanes.length);
+    assert.deepEqual(rows.map(row => Number(new URL(row.backend_origin).port)).sort(), [...ports].sort());
+  } finally { await stopLaunches(fixture); await fixture.restore(); }
+});
+
+async function launchWithDeadDaemon(fixture, name) {
+  const launched = await main({ ...fixture.options, cwd: addLane(fixture, name) });
+  const pid = launched.ownership.lifecycle.launch.pid;
+  process.kill(pid, 'SIGKILL');
+  while (processIdentity(pid) !== null) await new Promise(resolve => setTimeout(resolve, 20));
+  return launched;
+}
+
+function healthListener(port, instanceId) {
+  const server = http.createServer((req, res) => { res.setHeader('content-type', 'application/json'); res.end(JSON.stringify({ instance: { instance_id: instanceId } })); });
+  return new Promise((resolve, reject) => { server.once('error', reject); server.listen(port, '127.0.0.1', () => resolve(server)); });
+}
+
+test('teardown of a dead run whose port another instance serves completes; a listener of the run itself blocks it', async () => {
+  const fixture = await launchFixture();
+  const listeners = [];
+  try {
+    const wedged = await launchWithDeadDaemon(fixture, 'wedged');
+    const foreign = await healthListener(wedged.port, 'preview-ffffffffffffffff'); listeners.push(foreign);
+    const teardown = run => ({ ...run.handle, revision: read(path.join(run.previewRoot, 'metadata.json')).ownership.revision,
+      outcome: 'abandoned', disposition: 'discard', summary: 'Fixture teardown', effects: fixture.effects });
+    assert.equal((await finalizePreview(teardown(wedged))).status, 'cleaned');
+    assert.equal(fs.existsSync(wedged.previewRoot), false);
+    const relaunched = await main({ ...fixture.options, cwd: wedged.worktree });
+    assert.equal(relaunched.status, 'started'); assert.notEqual(relaunched.port, wedged.port);
+    assert.equal(JSON.parse(await fetch(`http://127.0.0.1:${wedged.port}/api/health`).then(response => response.text())).instance.instance_id, 'preview-ffffffffffffffff');
+
+    const protectedRun = await launchWithDeadDaemon(fixture, 'protected');
+    listeners.push(await healthListener(protectedRun.port, protectedRun.ownership.instanceId));
+    await assert.rejects(finalizePreview(teardown(protectedRun)), /still served by this run/);
+    assert.equal(fs.existsSync(protectedRun.db), true);
+    assert.equal(fixture.db.prepare('SELECT COUNT(*) AS count FROM instance_registrations WHERE instance_id = ?').get(protectedRun.ownership.instanceId).count, 1);
+  } finally {
+    await Promise.all(listeners.map(server => new Promise(resolve => server.close(resolve))));
+    await stopLaunches(fixture); await fixture.restore();
+  }
+});
+
+test('a launch that never becomes ready removes its root and registration, and the next launch succeeds', async () => {
+  const fixture = await launchFixture();
+  try {
+    const cwd = addLane(fixture, 'unready');
+    const verifyPublic = fixture.effects.verifyPublic;
+    const effects = { ...fixture.effects, verifyPublic: async () => { throw new Error('Fixture preview never became ready'); } };
+    await assert.rejects(main({ ...fixture.options, cwd, effects }), /never became ready/);
+    const root = path.join(process.env.MANDIBLE_PREVIEW_BASE_DIR, 'feature-unready');
+    assert.equal(fs.existsSync(root), false);
+    assert.equal(fixture.db.prepare('SELECT COUNT(*) AS count FROM instance_registrations').get().count, 0);
+    const launched = await main({ ...fixture.options, cwd, effects: { ...fixture.effects, verifyPublic } });
+    assert.equal(launched.status, 'started'); assert.equal(launched.previewRoot, root);
+  } finally { await stopLaunches(fixture); await fixture.restore(); }
+});

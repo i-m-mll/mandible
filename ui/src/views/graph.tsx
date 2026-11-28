@@ -38,9 +38,9 @@ import { graphOptions } from "../query/graph";
 import { useProjectionQuery } from "../query/useProjectionQuery";
 import { invalidateProjectionQueries } from "../query/projectionRefresh";
 import { LoadingSkeleton } from '../components/LoadingSkeleton';
-import { DetailPaneHeader, metadataItems } from '../components/shared/DetailPaneHeader';
+import { DetailPaneHeader } from '../components/shared/DetailPaneHeader';
 import { command, RegisteredCommands, type RegistryCommand } from '../commands';
-import { DetailPaneShell, type DetailPanePresentation } from '../components/shared/DetailPaneShell';
+import { DetailPaneReadingColumn, DetailPaneShell, metadataItems, type DetailPanePresentation } from '../components/shared/DetailPaneShell';
 import { currentRoute, replaceRoute, routeWithParams } from '../routing';
 import { unlisted } from '../components/shared/status';
 import { shortIdentityRef } from '../identity-refs';
@@ -850,58 +850,59 @@ export function GraphDetailPane({
           identity={{ ref: shortIdentityRef(node.id) }}
           title={node.label}
           state={node.status ? { entry: unlisted(node.status) } : undefined}
-          metadata={metadataItems(node.type, node.repo, node.branch)}
           menu={{ commands: nodeCommands, metadata: menuMetadata }}
         />
       )}
     >
       {presentation === 'main' && <RegisteredCommands commands={nodeCommands} />}
-      {(summaryEntries.length > 0 || detailEntries.length > 0) && (
-        <div className="graph-detail-pane__section">
-          <div className="graph-detail-pane__section-title">Fields</div>
-          <div className="graph-detail-pane__kv">
-            {summaryEntries.map(([key, value]) => (
-              <><span key={`${key}-k`}>{key}</span><code key={`${key}-v`}>{String(value)}</code></>
-            ))}
-            {detailEntries.map(([key, value]) => (
-              <><span key={`${key}-k`}>{key}</span><code key={`${key}-v`}>{String(value)}</code></>
-            ))}
-          </div>
-        </div>
-      )}
-
-      {annotations.length > 0 && (
-        <div className="graph-detail-pane__section">
-          <div className="graph-detail-pane__section-title">Evidence</div>
-          <div className="graph-detail-pane__edges">
-            {annotations.map((annotation) => (
-              <button
-                key={annotation.id}
-                type="button"
-                className="graph-detail-pane__edge"
-                disabled={!annotation.target}
-                onClick={() => navigateAnnotation(annotation)}
-              >
-                <span>{annotation.link_type ?? typeLabel(annotation.type)}</span>
-                <code>{annotation.status ? `${annotation.label} (${annotation.status})` : annotation.label}</code>
-              </button>
-            ))}
-          </div>
-        </div>
-      )}
-
-      <div className="graph-detail-pane__section">
-        <div className="graph-detail-pane__section-title">Connected</div>
-        <div className="graph-detail-pane__edges">
-          {connected.length === 0 && <span className="text-muted">No visible edges</span>}
-          {connected.map((edge) => (
-            <div key={edge.id} className="graph-detail-pane__edge">
-              <span>{edge.type.replace(/_/g, ' ')}</span>
-              <code>{edge.source === node.id ? edge.target : edge.source}</code>
+      <DetailPaneReadingColumn metadata={metadataItems(node.type, node.repo, node.branch)}>
+        {(summaryEntries.length > 0 || detailEntries.length > 0) && (
+          <div className="graph-detail-pane__section">
+            <div className="graph-detail-pane__section-title">Fields</div>
+            <div className="graph-detail-pane__kv">
+              {summaryEntries.map(([key, value]) => (
+                <><span key={`${key}-k`}>{key}</span><code key={`${key}-v`}>{String(value)}</code></>
+              ))}
+              {detailEntries.map(([key, value]) => (
+                <><span key={`${key}-k`}>{key}</span><code key={`${key}-v`}>{String(value)}</code></>
+              ))}
             </div>
-          ))}
+          </div>
+        )}
+
+        {annotations.length > 0 && (
+          <div className="graph-detail-pane__section">
+            <div className="graph-detail-pane__section-title">Evidence</div>
+            <div className="graph-detail-pane__edges">
+              {annotations.map((annotation) => (
+                <button
+                  key={annotation.id}
+                  type="button"
+                  className="graph-detail-pane__edge"
+                  disabled={!annotation.target}
+                  onClick={() => navigateAnnotation(annotation)}
+                >
+                  <span>{annotation.link_type ?? typeLabel(annotation.type)}</span>
+                  <code>{annotation.status ? `${annotation.label} (${annotation.status})` : annotation.label}</code>
+                </button>
+              ))}
+            </div>
+          </div>
+        )}
+
+        <div className="graph-detail-pane__section">
+          <div className="graph-detail-pane__section-title">Connected</div>
+          <div className="graph-detail-pane__edges">
+            {connected.length === 0 && <span className="text-muted">No visible edges</span>}
+            {connected.map((edge) => (
+              <div key={edge.id} className="graph-detail-pane__edge">
+                <span>{edge.type.replace(/_/g, ' ')}</span>
+                <code>{edge.source === node.id ? edge.target : edge.source}</code>
+              </div>
+            ))}
+          </div>
         </div>
-      </div>
+      </DetailPaneReadingColumn>
     </DetailPaneShell>
   );
 }

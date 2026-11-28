@@ -258,6 +258,8 @@ a {
 .app-right-sidebar__body {
   height: 100%;
   overflow: auto;
+  /* Scroll anchoring misplaces the retained offset when a hidden sidebar is shown again. */
+  overflow-anchor: none;
   overscroll-behavior: contain;
 }
 
@@ -642,7 +644,6 @@ a {
   flex: 1;
   min-height: 0;
   overflow: hidden;
-  padding: 28px 32px 48px;
   min-width: 0;
   background: var(--surface-main);
 }
@@ -684,6 +685,8 @@ a {
 }
 
 .app-tab-panel {
+  display: flex;
+  flex-direction: column;
   height: 100%;
   min-height: 0;
   min-width: 0;
@@ -692,13 +695,6 @@ a {
 
 .app-tab-panel[hidden] {
   display: none !important;
-}
-
-.app-content--console .app-tab-panel,
-.app-content--view-sidebar .app-tab-panel {
-  flex: 1;
-  display: flex;
-  flex-direction: column;
 }
 
 .loading-skeleton {
@@ -766,9 +762,7 @@ a {
   .loading-skeleton__surface span { animation: none; }
 }
 
-/* Full-bleed layout for console tab — no padding, internal overflow only */
 .app-content--console {
-  padding: 0;
   overflow: hidden;
   flex: 1;
   min-height: 0;
@@ -776,15 +770,6 @@ a {
   flex-direction: column;
 }
 
-/* Any tab that hosts a split/rail layout is full-bleed: the inner layout owns
-   its own gutters. Added by app.tsx for the resize-rail view-sidebar tabs
-   (issues, graph, timeline, spaces). A new full-bleed view can never forget it.
-   Shared container refactor — issue e29a8c5. */
-.app-content--view-sidebar {
-  padding: 0;
-}
-
-.app-content--view-sidebar .auth-sidebar-layout,
 .app-content--view-sidebar .artifacts-view {
   height: 100%;
   margin: 0;

@@ -2,12 +2,12 @@
 import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
-import { buildSync } from 'esbuild';
+import { bundleFixture } from '../helpers/fixture-bundle';
 import { expect, it } from 'vitest';
 import { runChromium } from '../helpers/chromium';
 import { injectStartupFrame } from '../../src/startup-frame';
 
-it('places the proof return link above the actual splash and leaves the overridden document through real navigation', () => {
+it('places the proof return link above the actual splash and leaves the overridden document through real navigation', async () => {
   const directory = mkdtempSync(join(tmpdir(), 'mandible-splash-return-'));
   try {
     mkdirSync(join(directory, 'proof'));
@@ -19,8 +19,7 @@ it('places the proof return link above the actual splash and leaves the overridd
       const rect = link.getBoundingClientRect();
       if (document.elementFromPoint(rect.left + rect.width / 2, rect.top + rect.height / 2) !== link) throw new Error('Return link is covered by splash');
       link.click();`;
-    const bundle = buildSync({ stdin: { contents, resolveDir: resolve('.'), sourcefile: 'native-splash-return-proof.ts' }, bundle: true,
-      write: false, format: 'iife', platform: 'browser' }).outputFiles[0]!.text;
+    const bundle = (await bundleFixture({ stdin: { contents, resolveDir: resolve('.'), sourcefile: 'native-splash-return-proof.ts' } })).js;
     const page = injectStartupFrame(`<!doctype html><head><!-- mandible-startup-frame-style --></head>
       <body><!-- mandible-startup-frame --><script>${bundle.replaceAll('</script', '<\\/script')}</script></body>`);
     writeFileSync(join(directory, 'proof/index.html'), page);

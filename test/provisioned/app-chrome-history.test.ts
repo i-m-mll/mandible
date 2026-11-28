@@ -3,14 +3,13 @@ import { readFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { resolve } from 'node:path';
-import { buildSync } from 'esbuild';
 import { expect, it } from 'vitest';
 import { spawnChromium } from '../helpers/chromium';
+import { bundleFixture } from '../helpers/fixture-bundle';
 import { bundleShellTokens } from '../helpers/shell-tokens';
 
 it('keeps real browser traversal, reload, Auth origin state and shared chrome interactions coherent', async () => {
-  const bundle = buildSync({ entryPoints: [resolve('test/provisioned/fixtures/app-chrome-history-fixture.tsx')], bundle: true, write: false,
-    format: 'iife', platform: 'browser', jsx: 'automatic', loader: { '.css': 'empty' } }).outputFiles[0]!.text;
+  const bundle = (await bundleFixture({ entryPoints: [resolve('test/provisioned/fixtures/app-chrome-history-fixture.tsx')], loader: { '.css': 'empty' } })).js;
   const styles = [
     bundleShellTokens(),
     ...['ui/src/styles/base.css', 'vendor/window-shell/browser/titlebar.css', 'ui/src/styles/app-frame.css'].map(path => readFileSync(resolve(path), 'utf8')),

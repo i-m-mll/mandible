@@ -31,10 +31,6 @@
   border-right: 1px solid var(--neutral-alpha-06);
 }
 
-.feedback-collections-sidebar .view-sidebar__body {
-  padding: var(--space-3);
-}
-
 .feedback-collections-sidebar__list {
   list-style: none;
   margin: 0;
@@ -362,8 +358,7 @@
 .briefing-document__content {
   display: grid;
   gap: var(--space-4);
-  width: min(100%, 820px);
-  margin: 0 auto;
+  min-width: 0;
 }
 
 .briefing-document {

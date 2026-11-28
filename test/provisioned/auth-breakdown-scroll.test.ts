@@ -4,9 +4,9 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { createServer } from 'node:http';
 import type { AddressInfo } from 'node:net';
-import { buildSync } from 'esbuild';
 import { expect, it } from 'vitest';
 import { spawnChromium } from '../helpers/chromium';
+import { bundleAppStyles, bundleFixture } from '../helpers/fixture-bundle';
 import { testRuntimeRoot } from '../helpers/runtime-isolation';
 
 class ChromeSession {
@@ -57,28 +57,24 @@ class ChromeSession {
 
 it('keeps controls fixed, files on one line and native wheel input inside the item viewport at both widths', async () => {
   const directory = mkdtempSync(join(testRuntimeRoot, 'mandible-breakdown-browser-'));
-  const bundled = buildSync({ entryPoints: [resolve('test/provisioned/fixtures/auth-breakdown-layout-fixture.tsx')], outdir: join(directory, 'layout-assets'),
-    bundle: true, write: false, format: 'iife', platform: 'browser', target: 'es2020', jsx: 'automatic' });
+  const bundled = await bundleFixture({ entryPoints: [resolve('test/provisioned/fixtures/auth-breakdown-layout-fixture.tsx')] });
   const styles = [
     bundleShellTokens(),
     ...['collapsible-panel.css', 'disclosure-chevron.css', 'auth.css']
       .map(file => readFileSync(resolve('ui/src/styles', file), 'utf8')),
-    ...bundled.outputFiles.filter(file => file.path.endsWith('.css')).map(file => file.text),
+    bundled.css,
   ].join('\n');
   const html = join(directory, 'index.html');
   writeFileSync(html, `<!doctype html><style>${styles}
     *{box-sizing:border-box}html,body,#root{height:100%;margin:0}
     .auth-detail-pane{height:100%}.auth-detail__body{height:100%;overflow:auto}
     .auth-detail__body>*{flex:none}.additional-context{height:1100px}
-  </style><div id="root"></div><script>${bundled.outputFiles.find(file => file.path.endsWith('.js'))!.text.replaceAll('</script', '<\\/script')}</script>`);
-  const navigationBundle = buildSync({ entryPoints: [resolve('test/provisioned/fixtures/auth-file-navigation-fixture.tsx')], outdir: join(directory, 'navigation-assets'),
-    bundle: true, write: false, format: 'iife', platform: 'browser', target: 'es2020', jsx: 'automatic',
-    external: ['@pierre/diffs/worker/worker-portable.js?url'] });
-  const navigationStyles = buildSync({ entryPoints: [resolve('ui/src/style.css')], bundle: true, write: false, loader: { '.woff': 'empty', '.woff2': 'empty', '.ttf': 'empty' } }).outputFiles[0]!.text.replace(/@import[^;]+;/g, '');
+  </style><div id="root"></div><script>${bundled.js.replaceAll('</script', '<\\/script')}</script>`);
+  const navigationBundle = await bundleFixture({ entryPoints: [resolve('test/provisioned/fixtures/auth-file-navigation-fixture.tsx')] });
   const navigationHtml = join(directory, 'navigation.html');
-  writeFileSync(navigationHtml, `<!doctype html><style>${navigationStyles}${navigationBundle.outputFiles.filter(file => file.path.endsWith('.css')).map(file => file.text).join('\n')}
+  writeFileSync(navigationHtml, `<!doctype html><style>${bundleAppStyles()}${navigationBundle.css}
     html,body,#root,.auth-sidebar-layout{height:100%;margin:0}#root{display:flex;flex-direction:column}
-  </style><div id="root"></div><script>${navigationBundle.outputFiles.find(file => file.path.endsWith('.js'))!.text.replaceAll('</script', '<\\/script')}</script>`);
+  </style><div id="root"></div><script>${navigationBundle.js.replaceAll('</script', '<\\/script')}</script>`);
   // The layout page has its own path; every other path is an app path and serves the review fixture, as the daemon does.
   const server = createServer((request, response) => {
     response.writeHead(200, { 'content-type': 'text/html' });

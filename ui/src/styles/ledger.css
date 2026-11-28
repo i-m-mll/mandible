@@ -51,10 +51,6 @@
   justify-content: flex-end;
 }
 
-.issues-detail .ledger-issue-detail__body > .ledger-issue-detail__section {
-  max-width: 720px;
-}
-
 .issues-detail .ledger-issue-detail > .detail-pane-modal {
   max-width: none;
 }
@@ -345,7 +341,12 @@
   font-size: 12px;
 }
 
-.ledger-comment-list,
+.ledger-comment-list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--reading-column-gap);
+}
+
 .ledger-child-list,
 .ledger-evidence-list,
 .ledger-kv-list {
@@ -361,25 +362,6 @@
   padding: 10px;
 }
 
-.ledger-comment-card {
-  border: 1px solid var(--neutral-alpha-06);
-  border-radius: var(--radius-panel);
-  background: var(--surface-content);
-  padding: 10px;
-}
-
-.ledger-comment-card__body.spec-panel {
-  background: var(--surface-content);
-}
-
-/* LIGHT-THEME OVERRIDE — candidate for token remap */
-:root[data-theme='light'] .ledger-comment-card {
-  background: #ffffff;
-}
-
-:root[data-theme='light'] .ledger-comment-card__body.spec-panel {
-  background: #ffffff;
-}
 
 .ledger-timeline-event {
   display: flex;
@@ -465,16 +447,9 @@
 }
 
 .ledger-comment-card__header {
-  display: flex;
-  align-items: center;
   flex-wrap: wrap;
-  gap: 7px;
-  margin-bottom: 8px;
+  justify-content: flex-start;
   font-size: 12px;
-}
-
-.ledger-comment-card__header:last-child {
-  margin-bottom: 0;
 }
 
 .ledger-comment-card__header span {
@@ -501,7 +476,7 @@
 
 .attribution-identity__trigger {
   display: inline-flex;
-  align-items: center;
+  align-items: baseline;
   gap: 6px;
   min-width: 0;
   padding: 0;
@@ -521,14 +496,15 @@
 
 .attribution-identity__provider,
 .issue-footer__provider {
-  width: 12px;
-  height: 12px;
+  height: 10px;
   flex: none;
+  align-self: center;
   color: var(--text-secondary);
 }
 
 .attribution-identity__seal {
   display: inline-flex;
+  align-self: center;
   color: var(--accent-green);
 }
 

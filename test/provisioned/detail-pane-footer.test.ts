@@ -1,23 +1,14 @@
 // @provisioned chromium
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
-import { buildSync } from 'esbuild';
 import { chromium, type Page } from 'playwright-core';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { launchTestBrowser } from '../helpers/chromium';
+import { bundleFixture } from '../helpers/fixture-bundle';
 import { bundleShellTokens } from '../helpers/shell-tokens';
 
 const root = (path: string) => fileURLToPath(new URL(`../../${path}`, import.meta.url));
 
-function bundle(): { js: string; css: string } {
-  const built = buildSync({
-    entryPoints: [root('test/provisioned/fixtures/detail-pane-footer-fixture.tsx')],
-    bundle: true, write: false, outdir: '/fixture', format: 'iife', platform: 'browser', jsx: 'automatic',
-    define: { 'process.env.NODE_ENV': '"production"' }, logLevel: 'silent',
-  });
-  const text = (extension: string) => built.outputFiles.find(file => file.path.endsWith(extension))?.text ?? '';
-  return { js: text('.js'), css: text('.css') };
-}
 
 type Visibility = { fit: string; clipped: string[] };
 
@@ -44,7 +35,9 @@ describe('detail pane footer', () => {
   let page: Page;
 
   beforeAll(async () => {
-    const { js, css } = bundle();
+    const { js, css } = await bundleFixture({
+      entryPoints: [root('test/provisioned/fixtures/detail-pane-footer-fixture.tsx')], define: { 'process.env.NODE_ENV': '"production"' },
+    });
     const styles = [bundleShellTokens(), readFileSync(root('ui/src/styles/base.css'), 'utf8'), readFileSync(root('ui/src/styles/shared.css'), 'utf8'), readFileSync(root('ui/src/styles/detail-pane-shell.css'), 'utf8'), css].join('\n');
     browser = await launchTestBrowser(chromium);
     page = await browser.newPage({ viewport: { width: 1440, height: 600 } });
@@ -55,20 +48,24 @@ describe('detail pane footer', () => {
 
   afterAll(async () => { await browser?.close(); });
 
-  it('narrows from full labels to icons, keeping every summary and control whole', async () => {
+  it('narrows from full labels to icons and widens back through the same fits, keeping every summary and control whole', async () => {
     await page.evaluate(() => { localStorage.clear(); window.footerFixture.mount(1090); });
-    const fits: string[] = [];
-    for (const width of [1090, 700, 535, 400, 320]) {
+    const widths = [1090, 700, 535, 400, 320];
+    const fitAt = async (width: number) => {
       await page.evaluate((next) => window.footerFixture.resize(next), width);
       await page.waitForFunction(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve(true)))));
       const seen = await visibility(page);
       expect(seen.clipped, `at ${width}px (${seen.fit})`).toEqual([]);
-      fits.push(seen.fit);
-    }
+      return seen.fit;
+    };
+    const narrowing: string[] = [];
+    for (const width of widths) narrowing.push(await fitAt(width));
+    const widening: string[] = [];
+    for (const width of [...widths].reverse()) widening.unshift(await fitAt(width));
     const order = ['labels', 'active-label', 'controls-above', 'icons'];
-    expect(fits.map(fit => order.indexOf(fit))).toEqual([...fits.map(fit => order.indexOf(fit))].sort());
-    expect(fits[0]).toBe('labels');
-    expect(fits.at(-1)).toBe('icons');
+    expect(narrowing.map(fit => order.indexOf(fit))).toEqual([...narrowing.map(fit => order.indexOf(fit))].sort());
+    expect(new Set(narrowing)).toEqual(new Set(order));
+    expect(widening).toEqual(narrowing);
     await page.evaluate(() => window.footerFixture.unmount());
   });
 

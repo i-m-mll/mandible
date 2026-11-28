@@ -57,7 +57,7 @@ import { ViewSidebar } from '../components/ViewSidebar';
 import { VIEW_SIDEBAR_GEOMETRY } from '../view-sidebar-geometry';
 import { AddToSpace, type AddToSpaceTarget } from '../components/spaces/AddToSpace';
 import { DetailPaneModal } from '../components/shared/DetailPaneModal';
-import { DetailPaneHeader, metadataItems } from '../components/shared/DetailPaneHeader';
+import { DetailPaneHeader } from '../components/shared/DetailPaneHeader';
 import { command, useRegisterCommands, type RegistryCommand } from '../commands';
 import { SidebarSearchFilterHeader } from '../components/shared/SidebarSearchFilterHeader';
 import { SidebarItemBadge, SidebarItemRow } from '../components/shared/SidebarItemRow';
@@ -68,7 +68,7 @@ import { sortEntityRows } from '../query/entity-sort';
 import { useProjectLabels } from '../hooks/useProjectLabels';
 import { useSidebarFold } from '../components/shared/sidebar-fold';
 import { ARTIFACT_DECLARATION } from '../types/entity-metadata';
-import { DetailPaneShell, type DetailPanePresentation } from '../components/shared/DetailPaneShell';
+import { DetailPaneReadingColumn, DetailPaneShell, metadataItems, type DetailPanePresentation } from '../components/shared/DetailPaneShell';
 import { DetailPaneNotice } from '../components/shared/DetailPaneNotice';
 import { useViewActive, useRegisterInitialRouteLoad } from '../app-shell';
 import { artifactLinkBadgeLabel } from '../lib/format';
@@ -1062,7 +1062,6 @@ export function ArtifactDetail({
           variant="entity"
           identity={{ ref: shortIdentityRef(headerCopyValue), link: { entity: 'artifact', ref: seriesRefValue || shortRouteId(artifact.id) } }}
           title={detailIdentity.title}
-          metadata={metadataItems(detailIdentity.filename, custodyRole, `Updated ${formatTime(createdUpdated.updated)}`)}
           menu={{
             commands: artifactCommands,
             metadata: [{ label: 'Created', value: formatTime(createdUpdated.created) }],
@@ -1097,6 +1096,7 @@ export function ArtifactDetail({
       )}
       overlays={overlays}
     >
+        <DetailPaneReadingColumn metadata={metadataItems(detailIdentity.filename, custodyRole, `Updated ${formatTime(createdUpdated.updated)}`)} />
         {resolution?.warnings?.includes('series_latest_not_pinned') && (
           <DetailPaneNotice severity="warning" density="compact">This reference names no version; it shows the latest.</DetailPaneNotice>
         )}

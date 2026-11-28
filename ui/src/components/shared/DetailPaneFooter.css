@@ -70,10 +70,16 @@
 .detail-pane-footer__controls {
   grid-area: controls;
   display: flex;
-  align-items: center;
   justify-content: flex-end;
-  gap: 8px;
   min-width: 0;
+}
+
+.detail-pane-footer__controls-content {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 8px;
+  width: max-content;
   white-space: nowrap;
 }
 

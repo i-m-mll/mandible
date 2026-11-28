@@ -1,11 +1,11 @@
 import fs from 'node:fs/promises';
 import { createHash } from 'node:crypto';
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
 import { build, context } from 'esbuild';
 import { frontendBuildOutput, uiStaticFiles } from '../scripts/desktop-build-layout.mjs';
 import { injectStartupFrame } from '../src/startup-frame.ts';
 import { embedBuildOptions } from './embed-build.mjs';
+import { sourcePlugins } from './source-plugins.ts';
 
 const isWatch = process.argv.includes('--watch');
 const outdir = outdirArgument(process.argv) ?? frontendBuildOutput;
@@ -111,21 +111,6 @@ const assetManifestPlugin = {
   },
 };
 
-const diffWorkerAssetPlugin = {
-  name: 'mandible-diff-worker',
-  setup(buildApi) {
-    buildApi.onResolve({ filter: /^@pierre\/diffs\/worker\/worker-portable\.js\?url$/ }, () => ({
-      path: fileURLToPath(import.meta.resolve('@pierre/diffs/worker/worker-portable.js')),
-      namespace: 'diff-worker-asset',
-    }));
-    buildApi.onLoad({ filter: /.*/, namespace: 'diff-worker-asset' }, async ({ path: workerPath }) => ({
-      contents: await fs.readFile(workerPath),
-      loader: 'file',
-      watchFiles: [workerPath],
-    }));
-  },
-};
-
 const buildOptions = {
   entryPoints: ['ui/src/app.tsx'],
   bundle: true,
@@ -148,7 +133,7 @@ const buildOptions = {
   minify: !isWatch,
   logLevel: 'info',
   metafile: true,
-  plugins: [assetManifestPlugin, diffWorkerAssetPlugin],
+  plugins: [assetManifestPlugin, ...sourcePlugins],
 };
 
 const embedOptions = embedBuildOptions({ outdir, isWatch });

@@ -19,7 +19,8 @@ import { DetailPaneIconAction } from '../shared/DetailPaneIconAction';
 import { DetailPaneNotice } from '../shared/DetailPaneNotice';
 import { IssueReferenceRow } from '../shared/IssuePill';
 import { AgentProviderMark } from '../shared/OfficialProviderMark';
-import { issueState, sessionState, workUnitState } from '../shared/status';
+import { issueState, sessionState, STATES, workUnitState } from '../shared/status';
+import { AssociatedArtifactList } from './AssociatedArtifactList';
 
 type OpenIssue = (displayId: string, projectRef: string) => void;
 type OpenSession = (session: LedgerIssueDetailSession) => void;
@@ -28,7 +29,8 @@ type OpenSession = (session: LedgerIssueDetailSession) => void;
 export type IssueChild = LedgerIssueDetailRelationship & { related_issue: LedgerIssueSummaryRef };
 
 /**
- * The issue's footer: its work units and sessions, the issues it references and is referenced by, and its children.
+ * The issue's footer: its work units and sessions, its prerequisites, the issues it references and is referenced by,
+ * its children, and its associated artifacts.
  */
 export function IssueFooter({ view, detail, relationships, issueChildren, onOpenIssue, onOpenSession }: {
   view: string;
@@ -40,6 +42,8 @@ export function IssueFooter({ view, detail, relationships, issueChildren, onOpen
   onOpenSession?: OpenSession;
 }): JSX.Element {
   const live = detail.sessions.filter((session) => session.liveness === 'live').length;
+  const prerequisites = detail.dependencies ?? [];
+  const artifacts = detail.associated_artifacts ?? [];
   const tabs: DetailPaneFooterTab[] = [
     {
       id: 'sessions', label: 'Sessions', icon: 'chat',
@@ -47,6 +51,16 @@ export function IssueFooter({ view, detail, relationships, issueChildren, onOpen
         ? { state: sessionState('live'), text: `${live} live · ${detail.sessions.length}` }
         : { text: String(detail.sessions.length) },
       panel: <SessionsPanel workUnits={detail.work_units} sessions={detail.sessions} onOpenSession={onOpenSession} />,
+    },
+    {
+      id: 'prerequisites', label: 'Prerequisites', icon: 'workflow', summary: prerequisitesSummary(prerequisites),
+      panel: (
+        <div className="issue-footer__issue-rows">
+          {prerequisites.map((prerequisite) => (
+            <IssueRow key={prerequisite.id} issue={prerequisite} projectId={detail.project.id} state onOpenIssue={onOpenIssue} />
+          ))}
+        </div>
+      ),
     },
     {
       id: 'relationships', label: 'Relationships', icon: 'graph', summary: { text: String(relationships.length) },
@@ -62,8 +76,22 @@ export function IssueFooter({ view, detail, relationships, issueChildren, onOpen
         </div>
       ),
     },
+    {
+      id: 'artifacts', label: 'Artifacts', icon: 'artifacts', summary: { text: String(artifacts.length) },
+      panel: <AssociatedArtifactList artifacts={artifacts} />,
+    },
   ];
   return <DetailPaneFooter view={view} tabs={tabs} ariaLabel="Issue footer" />;
+}
+
+/** Closed prerequisites out of all, done once every one is closed. */
+function prerequisitesSummary(prerequisites: readonly LedgerIssueSummaryRef[]): DetailPaneFooterTab['summary'] {
+  if (!prerequisites.length) return { text: '0' };
+  const closed = prerequisites.filter((prerequisite) => prerequisite.status !== 'open').length;
+  return {
+    state: closed === prerequisites.length ? STATES.step.done : STATES.step.waiting,
+    text: `${closed}/${prerequisites.length}`,
+  };
 }
 
 function IssueRow({ issue, projectId, state = false, onOpenIssue }: {

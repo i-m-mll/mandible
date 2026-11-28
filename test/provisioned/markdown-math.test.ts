@@ -1,22 +1,19 @@
 // @provisioned chromium
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
-import { spawnSync } from 'node:child_process';
-import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { expect, it } from 'vitest';
 import { runChromium } from '../helpers/chromium';
+import { bundleFixture } from '../helpers/fixture-bundle';
 
-it('measures the shared visible math row only after its local fonts are ready', () => {
+it('measures the shared visible math row only after its local fonts are ready', async () => {
   const directory = mkdtempSync(join(tmpdir(), 'mandible-math-'));
   try {
-    const output = join(directory, 'fixture.js');
-    const bundled = spawnSync(createRequire(import.meta.url).resolve('esbuild/bin/esbuild'), [
-      resolve('test/provisioned/fixtures/markdown-math-fixture.tsx'), '--bundle', `--outfile=${output}`,
-      '--format=iife', '--platform=browser', '--target=es2020', '--jsx=automatic',
-      '--loader:.woff2=file', '--loader:.woff=file', '--loader:.ttf=file', '--minify', '--log-level=silent',
-    ], { encoding: 'utf8', timeout: 10000 });
-    expect(bundled.status, bundled.stderr).toBe(0);
+    const bundled = await bundleFixture({
+      entryPoints: [resolve('test/provisioned/fixtures/markdown-math-fixture.tsx')], outfile: join(directory, 'fixture.js'),
+      loader: { '.woff2': 'file', '.woff': 'file', '.ttf': 'file' }, minify: true,
+    });
+    for (const file of bundled.files) writeFileSync(file.path, file.contents);
     const file = join(directory, 'fixture.html');
     writeFileSync(file, `<!doctype html><html data-theme="codex"><head><style>${readFileSync(join(directory, 'fixture.css'), 'utf8')}</style></head><body><div id="root"></div><script src="fixture.js"></script></body></html>`);
     const rendered = runChromium(['--virtual-time-budget=2000', '--dump-dom', '--window-size=1200,900', `file://${file}`], { encoding: 'utf8', maxBuffer: 2_000_000 });

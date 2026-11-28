@@ -1,6 +1,6 @@
 import fs from 'node:fs';
-import net from 'node:net';
 import os from 'node:os';
+import { classifyPortConsumer } from './preview-port.mjs';
 import path from 'node:path';
 import { withOwnedRunLock, validateOwnedRunFinalization, ownedRunIdentityMatches, saveOwnedMetadata, ownedRunReceipt, processReleaseBlocked } from './owned-run.mjs';
 
@@ -180,12 +180,6 @@ export async function previewWorktreeCustodyReason(branch, worktree) {
     try { process.kill(pid, 0); return 'preview still has a live recorded process'; }
     catch (error) { if (error.code !== 'ESRCH') return 'preview process ownership cannot be verified'; }
   }
-  if (Number.isInteger(metadata.port) && await new Promise(resolve => {
-    const socket = net.createConnection({ host: '127.0.0.1', port: metadata.port });
-    socket.setTimeout(500);
-    socket.on('connect', () => { socket.destroy(); resolve(true); });
-    socket.on('timeout', () => { socket.destroy(); resolve(true); });
-    socket.on('error', error => resolve(error.code !== 'ECONNREFUSED'));
-  })) return 'preview still has a port consumer';
+  if (await classifyPortConsumer(metadata) === 'own') return 'preview still has a port consumer';
   return null;
 }

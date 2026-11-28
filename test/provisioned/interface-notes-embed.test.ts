@@ -15,10 +15,11 @@ import { createServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { join, resolve } from 'node:path';
-import { build, buildSync } from 'esbuild';
+import { build } from 'esbuild';
 import { chromium, type Browser, type Page } from 'playwright-core';
 import { afterAll, beforeAll, expect, it } from 'vitest';
 import { launchTestBrowser } from '../helpers/chromium';
+import { bundleFixture } from '../helpers/fixture-bundle';
 import { testRuntimeRoot } from '../helpers/runtime-isolation';
 // @ts-expect-error The build module is plain JavaScript.
 import { embedBuildOptions } from '../../ui/embed-build.mjs';
@@ -71,10 +72,9 @@ beforeAll(async () => {
     } else res.writeHead(404).end();
   }), '127.0.0.1');
 
-  const host = buildSync({
-    entryPoints: [resolve('test/provisioned/fixtures/interface-notes-react-host.tsx')], bundle: true, write: false, format: 'iife',
-    jsx: 'automatic', define: { 'process.env.NODE_ENV': '"development"' },
-  }).outputFiles[0].text;
+  const { js: host } = await bundleFixture({
+    entryPoints: [resolve('test/provisioned/fixtures/interface-notes-react-host.tsx')], define: { 'process.env.NODE_ENV': '"development"' },
+  });
   const page = `<!doctype html><body><div id="root"></div><script src="/host.js"></script>`
     + `<script type="module" src="http://127.0.0.1:${daemonPort}/embed/notes.js"></script></body>`;
   const hostPort = await listen(createServer((req, res) => {

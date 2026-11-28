@@ -4,9 +4,13 @@ import { isDeepStrictEqual } from 'node:util';
 import SqliteDatabase from '../src/sqlite.ts';
 import { withInstallationGatewayLock } from './lifecycle-lock.mjs';
 import { saveOwnedMetadata } from './owned-run.mjs';
+import { isPortOpen } from './preview-port.mjs';
 
 const fields = ['instance_id', 'installation_id', 'role', 'public_origin', 'backend_origin', 'backend_generation', 'effect_ceiling_json', 'writable_roots_json'];
 const tuple = row => row ? Object.fromEntries(fields.map(key => [key, row[key]])) : null;
+const originPort = origin => { try { return Number(new URL(origin).port) || null; } catch { return null; } };
+/** Preview registration waits for a concurrent holder of the gateway lock; each hold is one reconciliation and gateway reload. */
+const GATEWAY_WAIT_MS = 60_000;
 
 export function previewRegistration(env) {
   return { instance_id: env.MANDIBLE_INSTANCE_ID, installation_id: env.MANDIBLE_INSTALLATION_ID,
@@ -28,7 +32,7 @@ export async function retirePreviewRegistration({ home, runId, registrations, re
       throw new Error('Failed refresh registration custody differs from its recorded intent');
     }
     return reconcilePreviewRegistrationLocked({ home, runId, expected: binding.registration, desired: null, reload }, token);
-  });
+  }, { waitMs: GATEWAY_WAIT_MS });
 }
 
 /** Adopt an existing serving tuple without changing or reloading its route. */
@@ -55,11 +59,32 @@ export async function withLegacyPreviewRegistration({ home, runId, registration 
         saveOwnedMetadata(file, { runId, registration: tuple(registration), state: 'registered', adoptedAt: new Date().toISOString() });
       }
     });
-  });
+  }, { waitMs: GATEWAY_WAIT_MS });
 }
 
 export async function reconcilePreviewRegistration(options) {
-  return withInstallationGatewayLock(options.home, token => reconcilePreviewRegistrationLocked(options, token));
+  return withInstallationGatewayLock(options.home, token => reconcilePreviewRegistrationLocked(options, token), { waitMs: GATEWAY_WAIT_MS });
+}
+
+/**
+ * Claim the first of `ports` that no registration uses and nothing accepts
+ * connections on, by registering it: the registration row is the claim. Runs
+ * under the installation gateway lock, so concurrent launches see each other's
+ * rows. `intend(port)` records the run's registration intent and returns it.
+ */
+export async function claimPreviewRegistration({ home, runId, ports, intend, reload }) {
+  return withInstallationGatewayLock(home, async token => {
+    const db = new SqliteDatabase(path.join(home, 'config', 'local-sessions', 'sessions.db'), { readonly: true, fileMustExist: true });
+    let registered;
+    try { registered = new Set(db.prepare('SELECT backend_origin FROM instance_registrations').all().map(row => originPort(row.backend_origin))); }
+    finally { db.close(); }
+    for (const port of ports) {
+      if (registered.has(port) || await isPortOpen(port)) continue;
+      const registration = await intend(port);
+      return { port, registration, binding: await reconcilePreviewRegistrationLocked({ home, runId, expected: null, desired: registration, reload }, token) };
+    }
+    throw new Error(`No preview backend port is free: ${ports.length === 1 ? ports[0] : `${ports[0]}-${ports.at(-1)}`} is registered or in use`);
+  }, { waitMs: GATEWAY_WAIT_MS });
 }
 
 async function reconcilePreviewRegistrationLocked({ home, runId, expected, desired, reload }, token) {
@@ -79,6 +104,10 @@ async function reconcilePreviewRegistrationLocked({ home, runId, expected, desir
       if (binding && binding.runId !== runId && (binding.state !== 'retired' || current)) throw new Error('Preview registration is held by another run');
       if (current && (!binding || binding.runId !== runId)) throw new Error('Preview registration lacks this run acquisition binding');
       if (!isDeepStrictEqual(current, tuple(expected)) && !isDeepStrictEqual(current, tuple(desired))) throw new Error('Preview registration identity changed; refusing mutation');
+      const port = desired && originPort(desired.backend_origin);
+      const holder = port && db.prepare('SELECT instance_id, backend_origin FROM instance_registrations WHERE instance_id != ?').all(desired.instance_id)
+        .find(row => originPort(row.backend_origin) === port);
+      if (holder) throw new Error(`Preview backend port ${port} is registered to ${holder.instance_id}; refusing registration`);
       if (binding?.runId === runId && !(binding.state === 'retired' && current === null)
         && ![expected, desired].some(row => isDeepStrictEqual(tuple(row), binding.registration))) throw new Error('Preview registration custody changed');
       saveOwnedMetadata(file, { runId, registration: tuple(desired ?? expected), state: 'pending', desired: tuple(desired) });

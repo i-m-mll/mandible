@@ -3,11 +3,12 @@ import fs from "node:fs";
 import { withOwnedRunLock, createOwnedRun, saveOwnedMetadata, finalizeOwnedRun, cleanupOwnedRun, ownedRunIdentityMatches, ownedRunHandle, processIdentity } from "./owned-run.mjs";
 import { previewPaths, previewBaseDir, nativePreviewBaseDir, verifyPreviewConsumerStopped } from "./preview-custody.mjs";
 import { adoptLegacyPreview } from './preview-legacy.mjs';
-import { previewRegistration, retirePreviewRegistration } from './preview-registration.mjs';
+import { previewRegistration, retirePreviewRegistration, claimPreviewRegistration } from './preview-registration.mjs';
+import { readHealth, previewPorts } from './preview-port.mjs';
 import { PREVIEW_SPACE_POLICY, PREVIEW_SPACE_MARGIN_BYTES, assertStageFits, freeSpaceFloorBytes, sqliteFamilyBytes, volumeSpace } from './preview-space-policy.mjs';
 import {
   finalizePreview, selectedPreviewRun, persistPreview, retirePreviewRuntime, previewConsumerReason, stopPreviewProcess, reconcileRegistration,
-  reloadLocalFrontDoor, assertOrdinaryPreviewLifecycleAllowed, localSessionAuthorityDir, mandibleHome, readHealth, isPortOpen, readPidFile,
+  reloadLocalFrontDoor, assertOrdinaryPreviewLifecycleAllowed, localSessionAuthorityDir, mandibleHome, readPidFile,
   canonicalPath, isPathWithin, expandHome, run, git, readJsonFile, delay, describeError,
 } from './preview-teardown.mjs';
 import { probeJson } from './local-runtime.mjs';
@@ -31,8 +32,6 @@ import { localApiSocketPath } from "../src/local-api-socket.ts";
 import { conversationStructureCachePath, CONVERSATION_STRUCTURE_CACHE_VERSION } from "../src/conversations/structure-cache-path.ts";
 import { projectConversationCache } from "../src/conversations/structure-cache.ts";
 
-const DEFAULT_PORT_START = 29421;
-const DEFAULT_PORT_END = 29499;
 const DEFAULT_DB_PATH = liveDbPath();
 const HEALTH_TIMEOUT_MS = 30_000;
 const APPLICATION_SHELL_MARKER_RE = /<script\b[^>]*\bid=["']mandible-bootstrap["'][^>]*>/i;
@@ -43,6 +42,8 @@ const DB_SNAPSHOT_PATTERN = /^mandible-\d{8}-\d{6}\.db$/;
 // be removed. Deliberately anchored so no label outside it can ever match.
 const LEGACY_PREVIEW_LABEL_PATTERN = /^bio\.mll\.mandible\.preview\./;
 const DB_SNAPSHOT_ARTIFACT_PATTERN = /^mandible-\d{8}-\d{6}\.db(?:-(?:wal|shm)|\.manifest\.json|\.partial-\d+(?:-(?:journal|wal|shm))?|\.manifest\.json\.partial-\d+)?$/;
+/** Phases of a run that has not yet reached `ready` on its first launch. */
+const LAUNCH_PHASES = new Set(['allocating', 'projecting', 'registering', 'failed']);
 const LIFECYCLE_REQUIRED = {
   status: ['--root', '--run-id'],
   stop: ['--root', '--run-id', '--revision'],
@@ -116,26 +117,30 @@ async function runCli() {
 
 export async function main(options) {
   assertOrdinaryPreviewLifecycleAllowed();
-  const selected = selectPreviewBranch(git(["rev-parse", "--show-toplevel"]).stdout.trim(), options).branch;
+  const cwd = options.cwd ?? process.cwd();
+  const selected = selectPreviewBranch(git(["rev-parse", "--show-toplevel"], { cwd }).stdout.trim(), options).branch;
   const root = previewPaths(selected).root;
-  if (options.dryRun) return createOrReusePreview({ ...options, branch: selected });
+  if (options.dryRun) return createOrReusePreview({ ...options, cwd, branch: selected });
   const result = await withOwnedRunLock(root, async token => {
-    try { return await createOrReusePreview({ ...options, branch: selected, lifecycleLockToken: token }); }
+    try { return await createOrReusePreview({ ...options, cwd, branch: selected, lifecycleLockToken: token }); }
     catch (error) {
       const file = path.join(root, "metadata.json");
       const metadata = readJsonFile(file);
-      if (metadata?.ownership?.lifecycle && (metadata.ownership.state === "creating" || metadata.ownership.disposable)) {
-        const active = await previewConsumerReason(metadata, root);
-        if (!active) {
-          try {
-          if (metadata.ownership.lifecycle?.registration) await reconcileRegistration(metadata, metadata.ownership.lifecycle.registration, null, options.effects?.reloadGateway);
-            metadata.ownership.lifecycle.phase = 'retired';
-            saveOwnedMetadata(file, metadata);
-            finalizeOwnedRun(file, { expectedRevision: metadata.ownership.revision, outcome: "failed", summary: String(error).slice(0, 2000) });
-            const cleanup = cleanupOwnedRun(file, { apply: true });
-            if (cleanup.action !== "delete-owned" || cleanup.remaining?.length) throw new Error(cleanup.reason);
-          } catch (cleanupError) { throw new AggregateError([error, cleanupError], "Preview failed; cleanup is pending owner action"); }
-        }
+      const lifecycle = metadata?.ownership?.lifecycle;
+      const neverReady = LAUNCH_PHASES.has(lifecycle?.phase);
+      if (lifecycle && (neverReady || metadata.ownership.disposable)) {
+        try {
+          if (neverReady && lifecycle.launch) await stopPreviewProcess(metadata);
+          const active = await previewConsumerReason(metadata, root);
+          if (active) throw new Error(active);
+          if (lifecycle.registration) await reconcileRegistration(metadata, lifecycle.registration, null, options.effects?.reloadGateway);
+          lifecycle.phase = 'retired';
+          saveOwnedMetadata(file, metadata);
+          finalizeOwnedRun(file, { expectedRevision: metadata.ownership.revision, outcome: "failed",
+            disposition: neverReady ? 'discard' : undefined, summary: String(error).slice(0, 2000) });
+          const cleanup = cleanupOwnedRun(file, { apply: true });
+          if (cleanup.action !== "delete-owned" || cleanup.remaining?.length) throw new Error(cleanup.reason);
+        } catch (cleanupError) { throw new AggregateError([error, cleanupError], "Preview failed; cleanup is pending owner action"); }
       }
       throw error;
     }
@@ -178,7 +183,7 @@ function selectPreviewBranch(repoRoot, options) {
 }
 
 async function createOrReusePreview(options) {
-  const cwd = process.cwd();
+  const { cwd } = options;
   const repoRoot = git(["rev-parse", "--show-toplevel"], { cwd }).stdout.trim();
   const worktreeHostRoot = resolveWorktreeHostRoot(repoRoot);
   const selection = selectPreviewBranch(repoRoot, options);
@@ -272,18 +277,6 @@ async function createOrReusePreview(options) {
   // Checked before anything is allocated. A worktree that does not exist yet is created from a commit.
   if (fs.existsSync(worktree)) assertCommittedSource(worktree);
 
-  // A dead preview is replaceable, but its port is browser identity: keeping
-  // it preserves origin-scoped UI state and lets the existing IAB tab recover
-  // on reload. Capture that identity before stale-cache cleanup removes bytes.
-  const priorMetadata = readJsonFile(preview.metadata);
-  const priorPort = priorMetadata?.branch === branch
-    && priorMetadata?.worktree
-    && canonicalPath(priorMetadata.worktree) === canonicalPath(worktree)
-    && Number.isInteger(priorMetadata.port)
-    ? priorMetadata.port
-    : null;
-
-
   const launchingBranch = git(['branch', '--show-current'], { cwd: repoRoot }).stdout.trim();
   const owner = resolvePreviewOwner(fs.existsSync(worktree) ? worktree : repoRoot,
     fs.existsSync(worktree) || launchingBranch === protectedBranch ? branch : launchingBranch, options);
@@ -292,21 +285,10 @@ async function createOrReusePreview(options) {
   for (const prerequisite of [path.join(localSessionAuthorityDir(), 'sessions.db'), path.join(localSessionAuthorityDir(), 'Caddyfile'), path.join(mandibleHome(), 'runtime', 'caddy', '2.11.3', 'caddy')]) {
     if (!fs.existsSync(prerequisite)) throw new Error(`Preview gateway prerequisite is missing: ${prerequisite}`);
   }
-  const port = options.port ?? (
-    priorPort !== null && !await isPortOpen(priorPort)
-      ? priorPort
-      : await findFreePort(DEFAULT_PORT_START, DEFAULT_PORT_END)
-  );
-  if (await isPortOpen(port)) {
-    throw new Error(
-      `Refusing preview start: port ${port} is already occupied and no verified reusable preview owns it.`,
-    );
-  }
-
   bunRuntime(repoRoot);
   fs.mkdirSync(preview.root, { recursive: true });
   if (fs.existsSync(preview.metadata)) {
-    const active = await previewConsumerReason(priorMetadata ?? {}, preview.root);
+    const active = await previewConsumerReason(readJsonFile(preview.metadata) ?? {}, preview.root);
     if (active) throw new Error(`Existing preview has an active consumer but failed reuse validation: ${active}. No relaunch or cleanup occurred.`);
     throw new Error(`Stopped preview material requires finalization before relaunch: ${preview.root}`);
   }
@@ -356,34 +338,28 @@ async function createOrReusePreview(options) {
     previewRoot: preview.root,
     sourceRoot: path.join(mandibleHome(), "settings", "users"),
   });
-  const instanceEnv = previewInstanceEnv({ port, dbCopy, sourceDb, pidFile, generation: currentHead });
-  writeRunScript(runScript, {
-    worktree,
-    port,
-    dbCopy,
-    sourceDb,
-    pidFile,
-    nodePath: bunRuntime(worktree),
-    stdoutLog,
-    stderrLog,
-    generation: currentHead,
-  });
-
   fs.writeFileSync(stdoutLog, "");
   fs.writeFileSync(stderrLog, "");
-  ownership.lifecycle = { ...ownership.lifecycle, phase: 'registering', registration: previewRegistration(instanceEnv), priorRegistration: null };
-  ownership.revision++;
-  const creating = { branch, worktree, previewRoot: preview.root, sourceDb, db: dbCopy, pidFile, port, instanceEnv, runScript, stdoutLog, stderrLog, ownership };
-  saveOwnedMetadata(preview.metadata, creating);
-  let started = null;
+  ownership.lifecycle = { ...ownership.lifecycle, phase: 'registering', registration: null, priorRegistration: null };
+  const creating = { branch, worktree, previewRoot: preview.root, sourceDb, db: dbCopy, pidFile, port: null, instanceEnv: null, runScript, stdoutLog, stderrLog, ownership };
   let health;
   try {
-    await reconcileRegistration(creating, null, ownership.lifecycle.registration, options.effects?.reloadGateway);
+    const { port } = await claimPreviewRegistration({ home: mandibleHome(), runId: ownership.runId, ports: options.port ? [options.port] : previewPorts(),
+      intend: port => {
+        creating.port = port;
+        creating.instanceEnv = previewInstanceEnv({ port, dbCopy, sourceDb, pidFile, generation: currentHead });
+        ownership.lifecycle.registration = previewRegistration(creating.instanceEnv);
+        ownership.revision++;
+        saveOwnedMetadata(preview.metadata, creating);
+        return ownership.lifecycle.registration;
+      },
+      reload: token => (options.effects?.reloadGateway ?? reloadLocalFrontDoor)(token) });
+    writeRunScript(runScript, { worktree, port, dbCopy, sourceDb, pidFile, nodePath: bunRuntime(worktree), stdoutLog, stderrLog, generation: currentHead });
     ownership.outputs = previewOwnedOutputs(path.basename(dbCopy), previewLogSegments(dbCopy)).map(output => ({ ...output, disposition: "pending" }));
     ownership.state = "active";
     ownership.revision += 1;
     saveOwnedMetadata(preview.metadata, creating);
-    started = await startPreviewProcess({
+    await startPreviewProcess({
       runScript,
       worktree,
       port,
@@ -411,18 +387,11 @@ async function createOrReusePreview(options) {
     ownership.lifecycle.phase = 'ready';
     ownership.revision++;
   } catch (error) {
-    const recoveryFailures = [];
-    if (started) {
-      try { await stopPreviewProcess(creating); } catch (recoveryError) { recoveryFailures.push(recoveryError); }
-    }
     ownership.lifecycle.phase = 'failed'; ownership.lifecycle.failure = String(error);
     saveOwnedMetadata(preview.metadata, creating);
-    try { await reconcileRegistration(creating, ownership.lifecycle.registration, null, options.effects?.reloadGateway); ownership.lifecycle.phase = 'retired'; saveOwnedMetadata(preview.metadata, creating); } catch (recoveryError) { recoveryFailures.push(recoveryError); }
-    if (recoveryFailures.length > 0) {
-      throw new AggregateError([error, ...recoveryFailures], "Preview startup and registration rollback both failed.");
-    }
     throw error;
   }
+  const { port, instanceEnv } = creating;
   replaceSymlink(dbCopy, path.join(preview.root, "current.db"));
   const metadata = {
     ok: true,
@@ -2080,13 +2049,6 @@ function describePreviewPolicy(health) {
   const role = health?.instance?.role ?? "unknown";
   const policy = health?.instance?.allowed_effects?.join(",") ?? "unknown";
   return `role=${role}, allowed_effects=${policy}`;
-}
-
-async function findFreePort(start, end) {
-  for (let port = start; port <= end; port += 1) {
-    if (!await isPortOpen(port)) return port;
-  }
-  throw new Error(`No free TCP port found in ${start}-${end}`);
 }
 
 

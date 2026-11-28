@@ -1,6 +1,7 @@
 import { createContext, type ReactNode, type Ref, useCallback, useId, useLayoutEffect, useMemo, useRef, useState, type DragEvent as ReactDragEvent } from 'react';
 import { AppOperationalNoticeOutlet } from '../../app-shell';
 import { FrameHeaderPortal, useFrameHeaderHost } from './FrameHeader';
+import { OverflowEdgeFades } from './OverflowFade';
 
 type DetailPaneShellAs = 'article' | 'section' | 'div' | 'aside';
 type DetailPaneShellVariant = 'default' | 'compact';
@@ -59,12 +60,8 @@ type DetailPaneOverlayContextValue = {
 
 export const DetailPaneOverlayContext = createContext<DetailPaneOverlayContextValue | null>(null);
 
-/**
- * Where an entity header places its parts outside the top bar: view actions at the right of the pane row, and
- * metadata at its left. A pane row whose left holds the view's tabs has no metadata host; such a view shows its
- * metadata in its own first tab.
- */
-export type DetailPaneRowHosts = { metadata: HTMLElement | null; actions: HTMLElement | null };
+/** Where an entity header places its view actions outside the top bar: the right of the pane row. */
+export type DetailPaneRowHosts = { actions: HTMLElement | null };
 
 export const DetailPaneRowContext = createContext<DetailPaneRowHosts | null>(null);
 
@@ -79,43 +76,67 @@ function useHostNode(): [HTMLDivElement | null, (node: HTMLDivElement | null) =>
   return [node, assign];
 }
 
-function usePaneRowHosts(hasTabs: boolean) {
-  const [rowMetadata, setRowMetadata] = useHostNode();
+function usePaneRowHosts() {
   const [actions, setActions] = useHostNode();
-  const hosts = useMemo<DetailPaneRowHosts>(
-    () => ({ metadata: hasTabs ? null : rowMetadata, actions }),
-    [hasTabs, rowMetadata, actions],
-  );
-  return { hosts, setRowMetadata, setActions };
+  const hosts = useMemo<DetailPaneRowHosts>(() => ({ actions }), [actions]);
+  return { hosts, setActions };
 }
 
-function PaneRowElement({ tabs, className, setRowMetadata, setActions }: {
+/** The pane row: the view's tabs on the left, its actions on the right; absent when it has neither. */
+function PaneRowElement({ tabs, className, setActions }: {
   tabs: ReactNode;
   className?: string;
-  setRowMetadata(node: HTMLDivElement | null): void;
   setActions(node: HTMLDivElement | null): void;
 }): JSX.Element {
   return (
     <div className={classNames('detail-pane-row', className)} data-detail-pane-slot="pane-row">
-      <div className="detail-pane-row__leading">
-        {tabs !== undefined && tabs !== null ? tabs : <div className="detail-pane-row__metadata" ref={setRowMetadata} />}
-      </div>
+      {tabs !== undefined && tabs !== null && <div className="detail-pane-row__leading">{tabs}</div>}
       <div className="detail-pane-row__actions" ref={setActions} />
     </div>
   );
 }
 
-/**
- * A pane row for an entity header rendered outside a DetailPaneShell: the row, then `children`, which the header's
- * metadata and actions are placed from.
- */
+/** A pane row for an entity header rendered outside a DetailPaneShell: the row, then `children`, which the header's actions are placed from. */
 export function DetailPaneRow({ children }: { children: ReactNode }): JSX.Element {
-  const { hosts, setRowMetadata, setActions } = usePaneRowHosts(false);
+  const { hosts, setActions } = usePaneRowHosts();
   return (
     <DetailPaneRowContext.Provider value={hosts}>
       {children}
-      <PaneRowElement tabs={null} setRowMetadata={setRowMetadata} setActions={setActions} />
+      <PaneRowElement tabs={null} setActions={setActions} />
     </DetailPaneRowContext.Provider>
+  );
+}
+
+/** Up to three metadata items, spread left, middle and right across the metadata line. */
+export type DetailPaneMetadata = readonly [ReactNode] | readonly [ReactNode, ReactNode] | readonly [ReactNode, ReactNode, ReactNode];
+
+/** The present items among `items`, as a metadata line; more than three present is a defect in the caller. */
+export function metadataItems(...items: ReactNode[]): DetailPaneMetadata | undefined {
+  const present = items.filter(item => item !== null && item !== undefined && item !== false && item !== '');
+  if (present.length > 3) throw new Error(`A metadata line holds at most three items, not ${present.length}`);
+  return present.length === 0 ? undefined : present as unknown as DetailPaneMetadata;
+}
+
+/** An entity's metadata line: up to three items spread left, middle and right, each wrapping onto the next line when it does not fit. */
+function DetailPaneMetadataItems({ items }: { items: DetailPaneMetadata }): JSX.Element {
+  return <div className="detail-pane-metadata-items">{items.map((item, index) => <span key={index}>{item}</span>)}</div>;
+}
+
+/**
+ * The centred reading column of a detail body or tab panel: the entity's metadata line as its first row, then
+ * `children`, all at one maximum width and one vertical gap. Wide content such as diffs, consoles and timelines
+ * belongs outside it.
+ */
+export function DetailPaneReadingColumn({ metadata, className, children }: {
+  metadata?: DetailPaneMetadata;
+  className?: string;
+  children?: ReactNode;
+}): JSX.Element {
+  return (
+    <div className={classNames('detail-pane-reading-column', className)}>
+      {metadata && <DetailPaneMetadataItems items={metadata} />}
+      {children}
+    </div>
   );
 }
 
@@ -195,8 +216,7 @@ export function DetailPaneShell({
     overlayHostRef.current = node;
     setOverlayHost(node);
   }, []);
-  const hasTabs = subheader !== undefined && subheader !== null;
-  const paneRow = usePaneRowHosts(hasTabs);
+  const paneRow = usePaneRowHosts();
   const scrollOwner = registeredScrollOwner ?? bodyScrollOwner;
   const overlayContext = useMemo(() => ({
     host: overlayHost,
@@ -218,6 +238,37 @@ export function DetailPaneShell({
     observer.observe(scrollOwner);
     return () => observer.disconnect();
   }, [footer?.mode, scrollOwner]);
+
+  useLayoutEffect(() => {
+    const shell = shellRef.current;
+    if (!shell || !scrollOwner) return undefined;
+    const updateGeometry = () => {
+      const outer = shell.getBoundingClientRect();
+      const inner = scrollOwner.getBoundingClientRect();
+      const top = inner.top - outer.top + scrollOwner.clientTop;
+      shell.style.setProperty('--detail-pane-scroll-top', `${top}px`);
+      shell.style.setProperty('--detail-pane-scroll-bottom', `${outer.bottom - (outer.top + top + scrollOwner.clientHeight)}px`);
+      shell.style.setProperty('--detail-pane-scroll-left', `${inner.left - outer.left + scrollOwner.clientLeft}px`);
+      shell.style.setProperty('--detail-pane-scroll-width', `${scrollOwner.clientWidth}px`);
+    };
+    const observer = new ResizeObserver(updateGeometry);
+    const mutation = new MutationObserver(() => observe());
+    // The scroller moves when anything before it on its path from the shell changes size.
+    const observe = () => {
+      observer.disconnect();
+      mutation.disconnect();
+      observer.observe(shell);
+      observer.observe(scrollOwner);
+      for (let node: HTMLElement = scrollOwner; node !== shell && node.parentElement; node = node.parentElement) {
+        const parent = node.parentElement;
+        mutation.observe(parent, { childList: true });
+        for (let sibling = node.previousElementSibling; sibling; sibling = sibling.previousElementSibling) observer.observe(sibling);
+      }
+      updateGeometry();
+    };
+    observe();
+    return () => { observer.disconnect(); mutation.disconnect(); };
+  }, [scrollOwner]);
 
   useLayoutEffect(() => {
     const bodyViewport = bodyScrollOwnerRef.current;
@@ -289,8 +340,7 @@ export function DetailPaneShell({
             </div>
           </header>
         ) : null}
-        <PaneRowElement tabs={subheader} className={subheaderClassName}
-          setRowMetadata={paneRow.setRowMetadata} setActions={paneRow.setActions} />
+        <PaneRowElement tabs={subheader} className={subheaderClassName} setActions={paneRow.setActions} />
         <AppOperationalNoticeOutlet
           className="detail-pane-shell__notice"
           detailPaneSlot
@@ -305,6 +355,7 @@ export function DetailPaneShell({
         >
           {children}
         </div>
+        <OverflowEdgeFades scroller={scrollOwner} below={overlayControl === undefined || overlayControl === null} className="detail-pane-shell__fade" />
         {footer !== undefined && footer !== null && (
           <footer
             className={classNames('detail-pane-shell__footer', footerClassName)}

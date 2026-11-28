@@ -665,7 +665,7 @@
 }
 
 .graph-detail-pane__body {
-  padding: 0 14px 14px;
+  padding: 14px;
 }
 
 .graph-detail-pane__empty {
@@ -679,7 +679,7 @@
 
 
 .graph-detail-pane__section {
-  padding: 13px 0;
+  padding-bottom: 13px;
   border-bottom: 1px solid var(--neutral-alpha-05);
 }
 

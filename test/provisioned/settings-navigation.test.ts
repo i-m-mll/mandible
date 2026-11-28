@@ -2,22 +2,19 @@
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { buildSync } from 'esbuild';
 import { expect, it } from 'vitest';
 import { spawnChromium } from '../helpers/chromium';
+import { bundleAppStyles, bundleFixture } from '../helpers/fixture-bundle';
 import { testRuntimeRoot } from '../helpers/runtime-isolation';
 
 it('keeps actual Settings navigation aligned through movement, filtering and layout changes', async () => {
   const directory = mkdtempSync(join(testRuntimeRoot, 'settings-navigation-'));
-  const bundle = buildSync({ entryPoints: [resolve('test/provisioned/fixtures/settings-navigation-fixture.tsx')],
-    outdir: directory, bundle: true, write: false, format: 'iife', platform: 'browser', target: 'es2020',
-    jsx: 'automatic' });
-  const styles = buildSync({ entryPoints: [resolve('ui/src/style.css')], bundle: true, write: false }).outputFiles[0]!.text;
+  const bundle = await bundleFixture({ entryPoints: [resolve('test/provisioned/fixtures/settings-navigation-fixture.tsx')] });
   const html = join(directory, 'index.html');
-  writeFileSync(html, `<!doctype html><style>${styles.replace(/@import[^;]+;/g, '')}
+  writeFileSync(html, `<!doctype html><style>${bundleAppStyles()}
     html,body,#root{height:100%;margin:0}#root{display:flex;flex-direction:column}
     .settings-view{height:100%;overflow:auto}
-  </style><div id="root"></div><script>${bundle.outputFiles.find(file => file.path.endsWith('.js'))!.text.replaceAll('</script', '<\\/script')}</script>`);
+  </style><div id="root"></div><script>${bundle.js.replaceAll('</script', '<\\/script')}</script>`);
   const child = spawnChromium(['--remote-debugging-port=0', `--user-data-dir=${join(directory, 'profile')}`, 'about:blank'], { stdio: ['ignore', 'pipe', 'pipe'] });
   let socket: WebSocket | undefined;
   const pending = new Map<number, { resolve(value: any): void; reject(error: Error): void; timer: ReturnType<typeof setTimeout> }>();

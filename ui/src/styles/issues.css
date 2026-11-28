@@ -16,10 +16,6 @@
   overflow: hidden;
 }
 
-.issues-tree__body {
-  padding: 0 12px 12px;
-}
-
 .issues-detail {
   flex: 1;
   display: flex;
@@ -81,9 +77,6 @@
   gap: 6px;
   overflow-y: auto;
   min-height: 0;
-  padding-right: 12px;
-  padding-bottom: 12px;
-  padding-left: 12px;
 }
 
 .artifacts-sidebar__empty,
@@ -229,6 +222,7 @@
   display: grid;
   flex: 1;
   grid-template-columns: minmax(0, 1120px);
+  justify-content: center;
   gap: 18px;
   align-content: start;
   min-height: 0;
@@ -682,12 +676,6 @@
 }
 
 /* Flat issue list */
-.issues-list {
-  overflow-y: auto;
-  flex: 1;
-  padding-top: 6px;
-}
-
 /* Small button variant for inline use */
 .btn--sm {
   padding: 2px 8px;

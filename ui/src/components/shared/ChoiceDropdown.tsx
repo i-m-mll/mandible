@@ -1,5 +1,6 @@
 import { useId, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { type AnchoredMenuPlacement, useAnchoredMenu } from '../../hooks/useAnchoredMenu';
+import { Icon } from '../icons/Icon';
 import { appTip } from './AppHoverTips';
 import { CopyRefButton } from './DetailHeaderIdentity';
 import { DisclosureChevronIcon } from './DisclosureChevronIcon';
@@ -8,17 +9,58 @@ import './ChoiceDropdown.css';
 /** One choice. `state` follows its label; `copy` is a reference a hover action copies from its row. */
 export type Choice = { value: string; label: string; state?: ReactNode; copy?: { value: string; label: string } };
 
-/**
- * A single-choice popover sharing the app's top-layer positioning and dismissal. `triggerText` replaces the selected
- * label on the trigger with a compact form, such as a version's position.
- */
-export function ChoiceDropdown({ label, prompt, value, choices, disabled = false, hint, triggerIcon, triggerText, placement = 'top-start', onChange }: {
-  label: string; prompt: string; value: string; choices: Choice[]; disabled?: boolean; hint?: string;
-  triggerIcon?: ReactNode;
-  triggerText?: string;
+type Common = {
+  label: string; prompt: string; choices: Choice[]; disabled?: boolean;
   placement?: AnchoredMenuPlacement;
+  /** Reports the choice the user picked, or, in a filter, the selected value the user removed. */
   onChange: (value: string) => void;
+};
+
+/**
+ * A button that opens a single-choice listbox. `triggerText` replaces the selected label on the trigger with a
+ * compact form, such as a version's position.
+ */
+type ButtonDropdown = Common & {
+  filter?: false; value: string; hint?: string; triggerIcon?: ReactNode; triggerText?: string;
+};
+
+/**
+ * A combobox: a text input that narrows the listbox, with the selected values as removable chips beside it. An array
+ * `value` keeps the listbox open after a pick, for choosing several.
+ */
+type FilterDropdown = Common & { filter: true; value: string | readonly string[] };
+
+/** A choice popover sharing the app's top-layer positioning and dismissal. */
+export function ChoiceDropdown(props: ButtonDropdown | FilterDropdown) {
+  return props.filter ? <FilterChoiceDropdown {...props} /> : <ButtonChoiceDropdown {...props} />;
+}
+
+function ChoiceOptions({ choices, selected, optionId, active, onSelect }: {
+  choices: readonly Choice[];
+  selected: (value: string) => boolean;
+  optionId?: (index: number) => string;
+  active?: number;
+  onSelect: (choice: Choice) => void;
 }) {
+  return <>{choices.map((choice, index) => {
+    const option = <button key={choice.value} id={optionId?.(index)} type="button" role="option" aria-selected={selected(choice.value)}
+      tabIndex={-1} data-active={index === active || undefined}
+      onMouseDown={optionId && (event => event.preventDefault())} onClick={() => onSelect(choice)}>
+      <span className="choice-dropdown__option-label">{choice.label}</span>
+      {choice.state !== undefined && <span className="choice-dropdown__option-state">{choice.state}</span>}
+    </button>;
+    return choice.copy
+      ? <div key={choice.value} role="none" className="choice-dropdown__row contextual-action-owner">
+        {option}
+        <span className="choice-dropdown__row-actions contextual-action-group">
+          <CopyRefButton value={choice.copy.value} label={choice.copy.label} />
+        </span>
+      </div>
+      : option;
+  })}</>;
+}
+
+function ButtonChoiceDropdown({ label, prompt, value, choices, disabled = false, hint, triggerIcon, triggerText, placement = 'top-start', onChange }: ButtonDropdown) {
   const [open, setOpen] = useState(false);
   const triggerRef = useRef<HTMLButtonElement>(null);
   const menuRef = useRef<HTMLDivElement>(null);
@@ -87,21 +129,96 @@ export function ChoiceDropdown({ label, prompt, value, choices, disabled = false
           if (match >= 0) focusOption(match);
         }
       }}>
-      {choices.map(choice => {
-        const option = <button key={choice.value} type="button" role="option" aria-selected={choice.value === value}
-          tabIndex={-1} onClick={() => select(choice)}>
-          <span className="choice-dropdown__option-label">{choice.label}</span>
-          {choice.state !== undefined && <span className="choice-dropdown__option-state">{choice.state}</span>}
-        </button>;
-        return choice.copy
-          ? <div key={choice.value} role="none" className="choice-dropdown__row contextual-action-owner">
-            {option}
-            <span className="choice-dropdown__row-actions contextual-action-group">
-              <CopyRefButton value={choice.copy.value} label={choice.copy.label} />
-            </span>
-          </div>
-          : option;
-      })}
+      <ChoiceOptions choices={choices} selected={choiceValue => choiceValue === value} onSelect={select} />
+    </div>}
+  </span>;
+}
+
+function FilterChoiceDropdown({ label, prompt, value, choices, disabled = false, placement = 'bottom-start', onChange }: FilterDropdown) {
+  const [open, setOpen] = useState(false);
+  const [text, setText] = useState('');
+  const [active, setActive] = useState(0);
+  const fieldRef = useRef<HTMLDivElement>(null);
+  const inputRef = useRef<HTMLInputElement>(null);
+  const menuRef = useRef<HTMLDivElement>(null);
+  const menuId = useId();
+  const many = typeof value !== 'string';
+  const selected: readonly string[] = typeof value === 'string' ? (value ? [value] : []) : value;
+  const needle = text.trim().toLocaleLowerCase();
+  const matches = needle
+    ? choices.filter(choice => choice.label.toLocaleLowerCase().includes(needle) || choice.value.toLocaleLowerCase().includes(needle))
+    : choices;
+  const shown = open && !disabled && matches.length > 0;
+  const activeIndex = Math.min(active, matches.length - 1);
+  const optionId = (index: number) => `${menuId}-${index}`;
+  const close = () => setOpen(false);
+  const menuStyle = useAnchoredMenu({ open: shown, anchorRef: fieldRef, menuRef, focusRef: inputRef, onDismiss: close, placement, gap: 4, matchAnchorWidth: true, maxHeight: 280 });
+  useLayoutEffect(() => {
+    if (shown) document.getElementById(optionId(activeIndex))?.scrollIntoView?.({ block: 'nearest' });
+  }, [shown, activeIndex]);
+  const select = (choice: Choice) => {
+    onChange(choice.value);
+    setText('');
+    if (!many) close();
+  };
+  const move = (step: number) => {
+    if (!shown) {
+      setOpen(true);
+      setActive(Math.max(0, matches.findIndex(choice => selected.includes(choice.value))));
+      return;
+    }
+    setActive((activeIndex + step + matches.length) % matches.length);
+  };
+  const labelOf = (selectedValue: string) => choices.find(choice => choice.value === selectedValue)?.label ?? selectedValue;
+  return <span className="choice-dropdown choice-dropdown--filter" onBlur={event => {
+    if (!event.currentTarget.contains(event.relatedTarget as Node | null)) close();
+  }}>
+    <div ref={fieldRef} className="choice-dropdown__field" data-disabled={disabled || undefined}
+      onMouseDown={event => {
+        if (event.target === event.currentTarget) {
+          event.preventDefault();
+          inputRef.current?.focus();
+        }
+      }}>
+      {selected.map(selectedValue => <span key={selectedValue} className="choice-dropdown__chip">
+        <span className="choice-dropdown__chip-label">{labelOf(selectedValue)}</span>
+        <button type="button" className="choice-dropdown__chip-remove" disabled={disabled}
+          aria-label={`Remove ${labelOf(selectedValue)}`} {...appTip(`Remove ${labelOf(selectedValue)}`)}
+          onClick={() => {
+            onChange(selectedValue);
+            inputRef.current?.focus({ preventScroll: true });
+          }}>
+          <Icon name="close" />
+        </button>
+      </span>)}
+      <input ref={inputRef} className="choice-dropdown__input" type="text" role="combobox" disabled={disabled}
+        aria-label={label} placeholder={selected.length ? undefined : prompt} autoComplete="off" spellCheck={false}
+        aria-autocomplete="list" aria-haspopup="listbox" aria-expanded={shown} aria-controls={menuId}
+        aria-activedescendant={shown ? optionId(activeIndex) : undefined}
+        value={text}
+        onChange={event => {
+          setText(event.currentTarget.value);
+          setActive(0);
+          setOpen(true);
+        }}
+        onClick={() => setOpen(true)}
+        onKeyDown={event => {
+          if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+            event.preventDefault();
+            move(event.key === 'ArrowDown' ? 1 : -1);
+          } else if (event.key === 'Enter' && shown) {
+            event.preventDefault();
+            const choice = matches[activeIndex];
+            if (choice) select(choice);
+          } else if (event.key === 'Backspace' && text === '' && selected.length > 0) {
+            event.preventDefault();
+            onChange(selected[selected.length - 1]!);
+          }
+        }} />
+    </div>
+    {shown && <div ref={menuRef} id={menuId} role="listbox" aria-label={label} aria-multiselectable={many || undefined} popover="manual"
+      className="choice-dropdown__menu choice-dropdown__menu--filter app-anchored-menu" style={menuStyle}>
+      <ChoiceOptions choices={matches} selected={choiceValue => selected.includes(choiceValue)} optionId={optionId} active={activeIndex} onSelect={select} />
     </div>}
   </span>;
 }

@@ -147,7 +147,6 @@
   gap: 4px;
   min-height: 0;
   overflow-y: auto;
-  padding: 8px;
 }
 
 .work-project-row--excluded {
@@ -194,58 +193,20 @@
   padding: 14px 32px 24px;
 }
 
-.work-audit {
-  margin-bottom: 18px;
-  padding: 0;
-  border: 1px solid var(--neutral-alpha-08);
-  border-radius: 10px;
-  background: var(--neutral-alpha-02);
-  overflow: hidden;
-}
-
-.work-audit__header {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-  padding: 10px 12px;
-  border-bottom: 1px solid var(--neutral-alpha-06);
-}
-
-.work-audit__toggle {
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
-  border: 0;
-  background: transparent;
-  color: var(--text-primary);
-  cursor: pointer;
-  font: inherit;
-  font-weight: 650;
-}
-
-.work-audit__toggle > span:first-child {
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
-}
-
-.work-audit__count {
-  min-width: 20px;
-  padding: 1px 6px;
-  border-radius: 999px;
-  background: var(--neutral-alpha-08);
-  color: var(--text-muted);
-  font-size: 11px;
-  text-align: center;
-}
-
 .work-audit__content {
   display: grid;
   gap: 14px;
-  margin-top: 0;
-  padding: 12px;
+  padding-top: 8px;
 }
+
+.work-audit__actions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 12px;
+}
+
+.work-audit__actions > .detail-pane-notice { flex: 1; }
 
 .work-audit__intro,
 .work-audit__maintenance-note,
