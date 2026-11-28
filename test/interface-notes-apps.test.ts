@@ -30,13 +30,18 @@ let db: Db;
 let root: string;
 let router: Router;
 /** What the machine shows the daemon: listeners by port, and each directory's checkout and remote. */
-let machine: { listeners: Map<number, Array<{ pid: number; cwd: string | null }>>; checkouts: Map<string, { root: string; remote: string }> };
+let machine: {
+  listeners: Map<number, Array<{ pid: number; cwd: string | null; executable?: string }>>;
+  checkouts: Map<string, { root: string; remote: string }>;
+};
+const listener = (pid: number) => [...machine.listeners.values()].flat().find((entry) => entry.pid === pid);
 
 const probe: EmbedProcessProbe = {
   listeners: async (port) => (machine.listeners.get(port) ?? []).map((listener) => listener.pid),
-  cwd: async (pid) => [...machine.listeners.values()].flat().find((listener) => listener.pid === pid)?.cwd ?? null,
+  cwd: async (pid) => listener(pid)?.cwd ?? null,
   checkoutRoot: async (directory) => [...machine.checkouts].find(([dir]) => dir === directory)?.[1].root ?? null,
   originRemote: async (checkout) => [...machine.checkouts.values()].find((entry) => entry.root === checkout)?.remote ?? "",
+  executable: async (pid) => listener(pid)?.executable ?? null,
 };
 
 beforeEach(() => {
@@ -194,6 +199,50 @@ it("covers an allowed app's server in every checkout of its project, on any port
   machine.checkouts.set(path.join(mandibleRoot, "web"), { root: mandibleRoot, remote: "git@github.com:example/mandible.git" });
   machine.listeners.set(6006, [{ pid: 13, cwd: path.join(mandibleRoot, "web") }]);
   expect(await identity("http://127.0.0.1:6006")).toMatchObject({ status: 403, body: { grant: { app: "mandible:web", state: "pending" } } });
+});
+
+/** A packaged app's bundle in the test's directory, with the source declaration given (raw text, or none), and its Python. */
+function bundle(name: string, declaration?: string | Record<string, unknown>): string {
+  const app = path.join(root, "Applications", name);
+  const python = path.join(app, "Contents", "Resources", "python", "bin", "python3.12");
+  fs.mkdirSync(path.dirname(python), { recursive: true });
+  fs.writeFileSync(python, "");
+  if (declaration !== undefined) {
+    fs.writeFileSync(path.join(app, "Contents", "Resources", "mandible-source.json"),
+      typeof declaration === "string" ? declaration : JSON.stringify(declaration));
+  }
+  return python;
+}
+
+it("names an installed app served from outside any checkout as the app its bundle declares, under the dev server's grant", async () => {
+  const commit = "0123456789abcdef0123456789abcdef01234567";
+  const workspace = path.join(root, "home", ".feedbax", "workspace");
+  const web = path.join(root, "feedbax", "web");
+  machine.checkouts.set(web, { root: path.join(root, "feedbax"), remote: STUDIO_REMOTE });
+  machine.listeners.set(5173, [{ pid: 11, cwd: web }]);
+  await identity(EMBED_ORIGIN);
+  await allow("feedbax:web");
+
+  // The same repository written as an https remote, as the build records it.
+  const studio = bundle("Feedbax Studio.app", { remote: "https://github.com/example/feedbax.git", commit, path: "web/" });
+  machine.listeners.set(55129, [{ pid: 21, cwd: workspace, executable: studio }, { pid: 22, cwd: workspace, executable: studio }]);
+  expect(await identity("http://127.0.0.1:55129")).toMatchObject({ status: 200, body: { app: "feedbax:web", project: { key: "feedbax" } } });
+  expect((await grantList()).map((grant) => [grant.app, grant.directory])).toEqual([["feedbax:web", path.join(root, "Applications", "Feedbax Studio.app")]]);
+
+  const refusals: Array<[string, Array<{ pid: number; cwd: string; executable?: string }>]> = [
+    ["no declaration", [{ pid: 31, cwd: workspace, executable: bundle("Plain.app") }]],
+    ["an unregistered remote", [{ pid: 32, cwd: workspace, executable: bundle("Other.app", { remote: "git@github.com:example/other.git", commit, path: "web" }) }]],
+    ["a path outside the checkout", [{ pid: 33, cwd: workspace, executable: bundle("Escape.app", { remote: STUDIO_REMOTE, commit, path: "../web" }) }]],
+    ["a malformed declaration", [{ pid: 34, cwd: workspace, executable: bundle("Broken.app", "{\"remote\":") }]],
+    ["an executable outside any bundle", [{ pid: 35, cwd: workspace, executable: path.join(root, "bin", "python3") }]],
+    ["listeners from two bundles", [{ pid: 36, cwd: workspace, executable: studio }, { pid: 37, cwd: workspace, executable: bundle("Copy.app", { remote: STUDIO_REMOTE, commit, path: "web" }) }]],
+  ];
+  let port = 56000;
+  for (const [, listeners] of refusals) {
+    port += 1;
+    machine.listeners.set(port, listeners);
+    expect(await identity(`http://127.0.0.1:${port}`)).toMatchObject({ status: 404, body: { error: "origin_not_registered" } });
+  }
 });
 
 it("ties a grant to its project, not to the key its app is written with", () => {

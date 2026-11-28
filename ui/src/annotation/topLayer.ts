@@ -74,8 +74,8 @@ function raise(layer: HTMLElement, into?: HTMLElement): void {
   restore?.focus({ preventScroll: true });
 }
 
-/** Mounts the embed's shadow host in the top layer and keeps it there. */
-export function keepOnTop(host: HTMLElement): void {
+/** Mounts the embed's shadow host in the top layer and keeps it there; returns the function that stops. */
+export function keepOnTop(host: HTMLElement): () => void {
   host.setAttribute('popover', 'manual');
   host.style.cssText = LAYER_STYLE;
   seal(host, () => true);
@@ -83,15 +83,15 @@ export function keepOnTop(host: HTMLElement): void {
   listeners.add(place);
   place();
   trackModals();
-  new MutationObserver(trackModals)
-    .observe(document, { subtree: true, childList: true, attributes: true, attributeFilter: ['open'] });
+  const observer = new MutationObserver(trackModals);
+  observer.observe(document, { subtree: true, childList: true, attributes: true, attributeFilter: ['open'] });
   const raiseAll = () => {
     const portal = document.querySelector<HTMLElement>(PORTAL);
     // The portal's own toggle raises the host after it.
     if (portal?.matches(':popover-open')) raise(portal);
     else raise(host);
   };
-  document.addEventListener('toggle', (event) => {
+  const onToggle = (event: Event) => {
     const target = event.target;
     if (!(target instanceof HTMLElement) || target === host || (event as ToggleEvent).newState !== 'open') return;
     if (target.matches(PORTAL)) {
@@ -99,8 +99,16 @@ export function keepOnTop(host: HTMLElement): void {
       raise(host);
     }
     else raiseAll();
-  }, true);
+  };
+  document.addEventListener('toggle', onToggle, true);
   document.addEventListener('fullscreenchange', raiseAll);
+  return () => {
+    listeners.delete(place);
+    observer.disconnect();
+    document.removeEventListener('toggle', onToggle, true);
+    document.removeEventListener('fullscreenchange', raiseAll);
+    modals = [];
+  };
 }
 
 /** Where Agentation mounts: the host's newest modal dialog, or the body. */

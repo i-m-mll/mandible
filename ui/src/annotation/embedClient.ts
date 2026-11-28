@@ -5,7 +5,7 @@ import { InterfaceNotesApiError, type InterfaceNotesTransport } from './notesTra
 const HANDSHAKE_TIMEOUT_MS = 10_000;
 
 export type EmbedConnection =
-  | { kind: 'granted'; identity: EmbedIdentity; transport: InterfaceNotesTransport }
+  | { kind: 'granted'; identity: EmbedIdentity; transport: InterfaceNotesTransport; close(): void }
   /** The operator has not allowed this origin yet. */
   | { kind: 'pending' };
 
@@ -25,9 +25,11 @@ export function connectToBridge(daemonOrigin: string): Promise<EmbedConnection |
   const pending = new Map<number, { resolve(value: unknown): void; reject(error: Error): void }>();
   const changeHandlers = new Set<{ changed(payload: InterfaceNoteChangedPayload): void; reconnected(): void }>();
   let nextId = 0;
+  let closed = false;
 
   const post = (message: EmbedToBridge) => frame.contentWindow?.postMessage(message, daemonOrigin);
   const call = <T>(operation: BridgeOperation, ...args: unknown[]): Promise<T> => new Promise((resolve, reject) => {
+    if (closed) return reject(new Error('The interface-notes bridge is closed.'));
     const id = (nextId += 1);
     pending.set(id, { resolve: resolve as (value: unknown) => void, reject });
     post({ kind: BRIDGE_MESSAGE, type: 'call', id, operation, args });
@@ -47,23 +49,30 @@ export function connectToBridge(daemonOrigin: string): Promise<EmbedConnection |
     },
   };
 
+  const close = () => {
+    closed = true;
+    window.removeEventListener('message', onMessage);
+    frame.remove();
+    changeHandlers.clear();
+    for (const waiting of pending.values()) waiting.reject(new Error('The interface-notes bridge is closed.'));
+    pending.clear();
+  };
+  let onMessage: (event: MessageEvent) => void = () => {};
+
   return new Promise((resolve) => {
     let settled = false;
     const finish = (connection: EmbedConnection | null) => {
       if (settled) return;
       settled = true;
       clearTimeout(timer);
-      if (connection?.kind !== 'granted') {
-        window.removeEventListener('message', onMessage);
-        frame.remove();
-      }
+      if (connection?.kind !== 'granted') close();
       resolve(connection);
     };
-    const onMessage = (event: MessageEvent) => {
+    onMessage = (event: MessageEvent) => {
       if (event.source !== frame.contentWindow || event.origin !== daemonOrigin || !isBridgeMessage(event.data)) return;
       const message = event.data as BridgeToEmbed;
       if (message.type === 'identity') {
-        finish(message.identity ? { kind: 'granted', identity: message.identity, transport } : message.pending ? { kind: 'pending' } : null);
+        finish(message.identity ? { kind: 'granted', identity: message.identity, transport, close } : message.pending ? { kind: 'pending' } : null);
       }
       else if (message.type === 'result') {
         const waiting = pending.get(message.id);

@@ -173,6 +173,30 @@ export function configureInterfaceNotes(next: InterfaceNotesEnvironment): void {
   emit();
 }
 
+/**
+ * Lets the page configure the store afresh, once the writes already queued have settled:
+ * the embed calls it when it is removed from the page. Unsent writes stay persisted for the next configuration.
+ */
+export async function releaseInterfaceNotes(): Promise<void> {
+  // A settled write may queue another run, which lengthens the chain.
+  for (let settled: Promise<unknown> | null = null; settled !== chain;) {
+    settled = chain;
+    await settled.catch(() => undefined);
+  }
+  environment = null;
+  daemonUnfiled = [];
+  daemonLoaded = null;
+  loaded = null;
+  pending.clear();
+  failed.clear();
+  filed.clear();
+  view = null;
+  ready = false;
+  queuedReconcile = null;
+  queuedFlush = false;
+  snapshot = buildSnapshot();
+}
+
 function cachedPageKeys(): string[] {
   const keys: string[] = [];
   for (let index = 0; index < window.localStorage.length; index += 1) {
