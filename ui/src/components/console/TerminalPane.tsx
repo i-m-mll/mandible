@@ -1,4 +1,4 @@
-import { useState } from 'preact/hooks';
+import { useState } from 'react';
 import type { ConsoleSession } from '../../state';
 import { useTerminalView } from './useTerminalView';
 import { DetailPaneNotice } from '../shared/DetailPaneNotice';

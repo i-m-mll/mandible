@@ -1,6 +1,5 @@
-import type { ComponentChildren } from 'preact';
-import { createPortal } from 'preact/compat';
-import { useId } from 'preact/hooks';
+import { type ReactNode, useId } from 'react';
+import { createPortal } from 'react-dom';
 import { useAppShell } from '../../app-shell';
 
 import './DetailPaneNotice.css';
@@ -11,9 +10,9 @@ type DetailPaneNoticeDensity = 'default' | 'compact';
 type DetailPaneNoticeProps = {
   severity: DetailPaneNoticeSeverity;
   density?: DetailPaneNoticeDensity;
-  title?: ComponentChildren;
-  children: ComponentChildren;
-  actions?: ComponentChildren;
+  title?: ReactNode;
+  children: ReactNode;
+  actions?: ReactNode;
   className?: string;
   testId?: string;
   /** Stable producer identity for the operational notice lifecycle. */

@@ -3,24 +3,46 @@
  * give up after one second by default, which a loaded machine exceeds; here
  * they share the state deadline in ./wait-until.ts instead.
  */
-import { configure, createEvent, fireEvent as libraryFireEvent } from '@testing-library/preact';
-import { STATE_DEADLINE_MS } from './wait-until.js';
+import { act, configure } from '@testing-library/react';
+import { vi } from 'vitest';
+import { STATE_DEADLINE_MS, waitUntilPasses as waitUntilPassesOutsideReact } from './wait-until.js';
 import { guardFixtureWork } from './strict-ui-fixture.js';
 import { getConfig } from '@testing-library/dom';
 
-const preactAsyncWrapper = getConfig().asyncWrapper;
-configure({ asyncUtilTimeout: STATE_DEADLINE_MS, asyncWrapper: callback => guardFixtureWork(() => preactAsyncWrapper(callback)) });
+// What Testing Library sets up itself only under Vitest globals: React flushes
+// updates inside act() and reports state changes that escape it.
+Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
 
-export * from '@testing-library/preact';
+const actAsyncWrapper = getConfig().asyncWrapper;
+configure({ asyncUtilTimeout: STATE_DEADLINE_MS, asyncWrapper: callback => guardFixtureWork(() => actAsyncWrapper(callback)) });
 
 // jsdom has no layout, so it ships no ResizeObserver; the app frame observes its controls on mount.
 globalThis.ResizeObserver ??= class { observe() {} unobserve() {} disconnect() {} };
 
-// The library redirects change to input under compat even for native selects.
-export const fireEvent: typeof libraryFireEvent = Object.assign(
-  ((...args: Parameters<typeof libraryFireEvent>) => libraryFireEvent(...args)),
-  libraryFireEvent,
-  { change: (...[node, init]: Parameters<typeof libraryFireEvent.change>) => node instanceof HTMLSelectElement
-    ? libraryFireEvent(node, createEvent.change(node, init))
-    : libraryFireEvent.change(node, init) },
-);
+export * from '@testing-library/react';
+
+/**
+ * Advance fake timers inside act, so the renders and effects their callbacks
+ * schedule flush before the test observes the DOM. React's scheduler runs on
+ * the real event loop, which fake timers do not drive.
+ */
+export async function advanceTimers(ms: number): Promise<void> {
+  await act(() => vi.advanceTimersByTimeAsync(ms));
+}
+
+/**
+ * `waitUntilPasses` for DOM tests. Like `waitFor`, it leaves the act
+ * environment while it polls, so updates that land during the wait are expected
+ * rather than reported as escaping act. Testing Library's own wrapper cannot
+ * serve here: it drains on `setTimeout`, which fake timers freeze.
+ */
+export async function waitUntilPasses<T>(assertion: () => T | Promise<T>): Promise<T> {
+  const scope = globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean };
+  const previous = scope.IS_REACT_ACT_ENVIRONMENT;
+  scope.IS_REACT_ACT_ENVIRONMENT = false;
+  try {
+    return await guardFixtureWork(() => waitUntilPassesOutsideReact(assertion));
+  } finally {
+    scope.IS_REACT_ACT_ENVIRONMENT = previous;
+  }
+}

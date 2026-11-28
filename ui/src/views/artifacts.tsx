@@ -7,10 +7,9 @@ import { ContextualAction } from '../components/shared/ContextualAction';
 import { ChoiceDropdown } from '../components/shared/ChoiceDropdown';
 import { Icon } from '../components/icons/Icon';
 import { resolvedArtifactRecord } from "../../../src/artifact-identity.js";
-import type { ComponentChildren } from 'preact';
-import { useCallback, useEffect, useMemo, useRef, useState } from 'preact/hooks';
+import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { highlightCode, MAX_HIGHLIGHT_CHARS, type HighlightLanguage as ArtifactHighlightLanguage } from '../lib/codeHighlight';
-import { useQuery } from "@tanstack/preact-query";
+import { useQuery } from "@tanstack/react-query";
 import { queryClient } from "../query/client";
 import { detailKeys } from "../query/detailKeys";
 import { artifactListOptions, artifactResolutionOptions, artifactVersionsOptions, artifactRecordOptions, artifactContentOptions, artifactTextOptions, artifactBackrefsOptions, queryErrorMessage } from "../query/details";
@@ -424,7 +423,7 @@ export function ArtifactsView({
                 <FacetSelect label="Role" value={filters.role} options={facetOptions.roles} onChange={(value) => updateFilter('role', value)} />
                 <label className="sidebar-search-filter__field">
                   <span>Path or locator</span>
-                  <input value={filters.location} placeholder="Path or locator" onInput={(e) => updateFilter('location', e.currentTarget.value)} />
+                  <input value={filters.location} placeholder="Path or locator" onChange={(e) => updateFilter('location', e.currentTarget.value)} />
                 </label>
                 </div>
                 </>
@@ -1526,7 +1525,7 @@ function ArtifactEditorSection({
   onClose,
 }: {
   draft: ArtifactDraftRecord | null;
-  children: ComponentChildren;
+  children: ReactNode;
   label: string;
   note: string;
   saving: boolean;
@@ -1566,11 +1565,11 @@ function ArtifactEditorSection({
           <div className="artifact-editor__fields">
             <label>
               <span>Version label</span>
-              <input value={label} onInput={(event) => onLabelChange(event.currentTarget.value)} placeholder="Optional label" />
+              <input value={label} onChange={(event) => onLabelChange(event.currentTarget.value)} placeholder="Optional label" />
             </label>
             <label>
               <span>Version note</span>
-              <input value={note} onInput={(event) => onNoteChange(event.currentTarget.value)} placeholder="Optional note" />
+              <input value={note} onChange={(event) => onNoteChange(event.currentTarget.value)} placeholder="Optional note" />
             </label>
           </div>
         </>

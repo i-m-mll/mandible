@@ -1,5 +1,4 @@
-import { useState } from 'preact/hooks';
-import type { ComponentChildren } from 'preact';
+import { useState, type ReactNode } from 'react';
 import { CompactActivityRow } from '../shared/ChatDisclosure';
 import type { ToolResultContentBlock } from '../stream-renderer/types';
 import { extractResultText } from './ToolUseBlock';
@@ -23,7 +22,7 @@ export function SemanticEventBlock({
   detailsAvailable?: boolean;
   expanded?: boolean;
   onExpandedChange?: (expanded: boolean, trigger?: HTMLElement) => void;
-  headerMetadata?: ComponentChildren;
+  headerMetadata?: ReactNode;
 }): JSX.Element {
   const [localExpanded, setLocalExpanded] = useState(false);
   const isExpanded = expanded ?? localExpanded;
@@ -48,7 +47,7 @@ export function UnmatchedToolResultBlock({ result, expanded, onExpandedChange, u
   unmatched?: boolean;
   expanded?: boolean;
   onExpandedChange?: (expanded: boolean, trigger?: HTMLElement) => void;
-  headerMetadata?: ComponentChildren;
+  headerMetadata?: ReactNode;
 }): JSX.Element {
   return (
     <SemanticEventBlock

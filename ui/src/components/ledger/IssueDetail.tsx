@@ -1,5 +1,5 @@
 import { Icon } from '../icons/Icon';
-import { useEffect, useRef, useState } from 'preact/hooks';
+import { useEffect, useRef, useState } from 'react';
 import { artifactLinkBadgeLabel, formatAbsoluteTime, formatRelativeTime } from '../../lib/format';
 import { renderInlineMarkdown } from '../../lib/markdown';
 import { isApiErrorStatus } from '../../api';
@@ -421,7 +421,7 @@ export function LedgerIssueDetail({
                   aria-label="Working notes"
                   rows={compact ? 4 : 7}
                   value={workNotesDraft}
-                  onInput={(event) => {
+                  onChange={(event) => {
                     const draft = event.currentTarget.value;
                     setWorkNotesDraft(draft);
                     workNotesDraftsRef.current.set(detail.id, { draft, baseRevision: workNotesBaseRevision });
@@ -630,7 +630,7 @@ export function LedgerIssueDetail({
                     placeholder="Write a comment..."
                     rows={compact ? 3 : 4}
                     value={commentText}
-                    onInput={(event) => setCommentText(event.currentTarget.value)}
+                    onChange={(event) => setCommentText(event.currentTarget.value)}
                   />
                   <div className="ledger-comment-composer__actions">
                     <button type="button" className="btn btn--active" disabled={busy || !commentText.trim()} onClick={submitComment}>

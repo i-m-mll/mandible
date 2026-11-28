@@ -1,5 +1,4 @@
-import type { ComponentChildren, JSX, Ref } from 'preact';
-import { useId } from 'preact/hooks';
+import { type ReactNode, type Ref, useId } from 'react';
 import { useAppShell } from '../app-shell';
 import { useSidebarResize } from '../hooks/useSidebarResize';
 import { ResizeSeparator } from './shared/ResizeSeparator';
@@ -57,7 +56,7 @@ type ViewSidebarProps = {
    * `children`. When omitted, `children` fill the frame directly unless
    * `scrollBody` opts a headerless sidebar into the shared body scroll owner.
    */
-  header?: ComponentChildren;
+  header?: ReactNode;
 
   /** Optional class added to the shared scroll-owner body wrapper. */
   bodyClassName?: string;
@@ -73,13 +72,13 @@ type ViewSidebarProps = {
   scrollBody?: boolean;
 
   /** Optional fixed footer slot rendered below the scroll-owner body. */
-  footer?: ComponentChildren;
+  footer?: ReactNode;
 
   /** Optional class added to the shared fixed footer wrapper. */
   footerClassName?: string;
 
   /** Scrollable body content, or direct frame content without a body wrapper. */
-  children: ComponentChildren;
+  children: ReactNode;
 };
 
 export function ViewSidebar(props: ViewSidebarProps): JSX.Element | null {

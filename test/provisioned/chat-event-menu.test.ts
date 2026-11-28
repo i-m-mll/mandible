@@ -13,7 +13,7 @@ it.each([chromium, webkit].map(engine => ({ name: engine.name(), engine })))('ke
   const directory = mkdtempSync(join(testRuntimeRoot, 'event-menu-'));
   const browser = await launchTestBrowser(engine);
   try {
-    const bundled = buildSync({ entryPoints: [resolve('test/provisioned/fixtures/chat-event-menu-fixture.tsx')], bundle: true, write: false, format: 'iife', platform: 'browser', target: 'es2020', jsx: 'automatic', jsxImportSource: 'preact', alias: { react: 'preact/compat', 'react-dom': 'preact/compat', 'react/jsx-runtime': 'preact/jsx-runtime' }, loader: { '.css': 'empty' } });
+    const bundled = buildSync({ entryPoints: [resolve('test/provisioned/fixtures/chat-event-menu-fixture.tsx')], bundle: true, write: false, format: 'iife', platform: 'browser', target: 'es2020', jsx: 'automatic', loader: { '.css': 'empty' } });
     const styles = [bundleShellTokens(), ...['base', 'contextual-action', 'message-blocks', 'console'].map(name => readFileSync(resolve(`ui/src/styles/${name}.css`), 'utf8'))].join('\n');
     const file = join(directory, 'fixture.html');
     writeFileSync(file, `<!doctype html><style>${styles}#root{width:700px;transform:translate(90px,70px)}#parent{padding:10px}#parent>span{display:block;padding:5px}</style><div id="root"></div><script>${bundled.outputFiles[0].text.replaceAll('</script', '<\\/script')}</script>`);

@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { afterEach, expect, it, vi } from 'vitest';
 import { waitFor } from './helpers/dom.js';
-import { QueryClient } from '@tanstack/preact-query';
+import { QueryClient } from '@tanstack/react-query';
 import { createSSEClient, type SseStateHandler, type SSEPayload } from '../ui/src/sse-client';
 import { __resetBrowserSessionForTests } from '../ui/src/client-auth-token';
 import { browserResourceKeys, browserResourceKeysForEvent, refreshBrowserResources } from '../ui/src/query/browserResources';

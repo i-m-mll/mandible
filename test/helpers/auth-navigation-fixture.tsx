@@ -1,5 +1,5 @@
 import { useAppHistory } from '../../ui/src/hooks/useAppHistory';
-import { useCallback, useMemo, useRef, useState } from 'preact/hooks';
+import { useCallback, useMemo, useRef, useState } from 'react';
 import { AppShellProvider } from '../../ui/src/app-shell';
 import { AuthQueueView, type AuthRequest } from '../../ui/src/views/auth';
 import { entityRouteKey, rememberEntityRoute } from '../../ui/src/query/entityRoute';

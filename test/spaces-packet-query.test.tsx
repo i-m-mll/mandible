@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { beforeEach, afterEach, it, expect, vi } from 'vitest';
 import { render, screen, fireEvent, waitFor, cleanup, act } from './helpers/dom';
-import { useState } from 'preact/hooks';
+import { useState } from 'react';
 import { AppShellProvider } from '../ui/src/app-shell';
 import { clearApiGetCache, invalidateDashboardApiCacheForEvent, invalidateDashboardCaches, type SpaceFactPacket } from '../ui/src/api';
 import { queryClient } from '../ui/src/query/client';

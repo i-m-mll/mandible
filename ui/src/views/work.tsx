@@ -1,6 +1,6 @@
 import { NativeSelect } from '../components/shared/NativeSelect';
 import { Icon } from '../components/icons/Icon';
-import { useEffect, useMemo, useRef, useState } from 'preact/hooks';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   createTrashEntry,
   canPerformOperation,
@@ -1225,7 +1225,7 @@ export function WorkOverviewView({
                   className="work-search"
                   placeholder="Any branch..."
                   value={globalBranchFilterInput}
-                  onInput={(event) => setGlobalBranchFilterInput(event.currentTarget.value)}
+                  onChange={(event) => setGlobalBranchFilterInput(event.currentTarget.value)}
                 />
               </label>
               <label className="work-filter-panel__check">
@@ -1450,9 +1450,10 @@ export function WorkOverviewView({
                             className="repo-settings-strip__input"
                             aria-label="Name"
                             value={currentEditName}
-                            onInput={(e) =>
-                              setEditName((prev) => ({ ...prev, [repoId]: e.currentTarget.value }))
-                            }
+                            onChange={(e) => {
+                              const name = e.currentTarget.value;
+                              setEditName((prev) => ({ ...prev, [repoId]: name }));
+                            }}
                           />
                           <button
                             type="button"
@@ -1552,21 +1553,25 @@ export function WorkOverviewView({
                       className="repo-card__filter"
                       placeholder="Filter branches..."
                       value={perRepoFilters[repoId] ?? ''}
-                      onInput={(event) =>
+                      onChange={(event) => {
+                        const filter = event.currentTarget.value;
                         setPerRepoFilters((prev) => ({
                           ...prev,
-                          [repoId]: event.currentTarget.value,
-                        }))
+                          [repoId]: filter,
+                        }));
+                      }
                       }
                     />
                     <NativeSelect
                       className="repo-card__sort"
                       value={sortKey}
-                      onChange={(event) =>
+                      onChange={(event) => {
+                        const sort = event.currentTarget.value as BranchSortKey;
                         setPerRepoSorts((prev) => ({
                           ...prev,
-                          [repoId]: event.currentTarget.value as BranchSortKey,
-                        }))
+                          [repoId]: sort,
+                        }));
+                      }
                       }
                     >
                       <option value="recency">Recent activity</option>

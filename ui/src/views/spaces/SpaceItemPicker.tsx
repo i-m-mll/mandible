@@ -1,7 +1,7 @@
 // SpaceItemPicker - shared in-Space picker for adding refs or existing members
 // to a Space renderer.
 
-import { useCallback, useEffect, useMemo, useRef, useState } from 'preact/hooks';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { DetailPaneNotice } from '../../components/shared/DetailPaneNotice';
 
 import {
@@ -493,7 +493,7 @@ export function SpaceItemPicker({
         aria-label="Search items to add"
         data-testid="space-item-picker-search"
         value={query}
-        onInput={(event) => setQuery((event.currentTarget as HTMLInputElement).value)}
+        onChange={(event) => setQuery((event.currentTarget as HTMLInputElement).value)}
       />
 
       <div className="space-item-picker__results" data-testid="space-item-picker-results">

@@ -1,4 +1,5 @@
-import { render } from 'preact';
+import { createRoot } from 'react-dom/client';
+import { flushSync } from 'react-dom';
 import { MessageActions, MessagePrimaryActionsContext } from '../../../ui/src/components/shared/MessageActions';
 import { CompactActivityRow } from '../../../ui/src/components/shared/ChatDisclosure';
 const call = (name: string) => { document.body.dataset.called = name; };
@@ -7,7 +8,7 @@ window.addEventListener('contextmenu', event => {
   document.body.dataset.contextSelection = document.getSelection()?.toString();
   queueMicrotask(() => { document.body.dataset.prevented = String(event.defaultPrevented); });
 }, true);
-render(<MessagePrimaryActionsContext.Provider value={[{ id: 'copy', title: 'Copy all', label: 'Copy all', icon: 'copyMessage', onAction: () => call('copy') }]}>
+flushSync(() => createRoot(document.getElementById('root')!).render(<MessagePrimaryActionsContext.Provider value={[{ id: 'copy', title: 'Copy all', label: 'Copy all', icon: 'copyMessage', onAction: () => call('copy') }]}>
   <div className="message-block-wrapper" id="parent">
     <div className="msg-text-block"><p id="plain">Plain event source text with a native selection.</p></div>
     <span id="prevented" onContextMenu={event => event.preventDefault()}>Specific prevented menu</span>
@@ -26,4 +27,4 @@ render(<MessagePrimaryActionsContext.Provider value={[{ id: 'copy', title: 'Copy
     <div className="message-block-wrapper" id="code-message"><div className="msg-text-block"><div className="msg-text-block__prose"><pre style={{ overflowX: 'auto' }}><code>{'ordinary_unwrapped_code_line_'.repeat(100)}</code></pre></div></div><MessageActions onInfo={() => call('code')} /></div>
     <div id="paint-neighbor">Following event stays in place.</div>
   </section>
-</MessagePrimaryActionsContext.Provider>, document.getElementById('root')!);
+</MessagePrimaryActionsContext.Provider>));

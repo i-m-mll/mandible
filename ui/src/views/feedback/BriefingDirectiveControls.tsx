@@ -1,5 +1,4 @@
-import { useId, useState } from 'preact/hooks';
-import type { Ref } from 'preact';
+import { useId, useState, type Ref, type FormEvent } from 'react';
 import { Icon } from '../../components/icons/Icon';
 import { ContextualAction } from '../../components/shared/ContextualAction';
 import { appTip } from '../../components/shared/AppHoverTips';
@@ -61,7 +60,7 @@ export function BriefingDirectiveControls({ item, source, current, canInteract, 
                 value={option.key}
                 checked={selected.has(option.key)}
                 disabled={!canInteract}
-                onInput={() => {
+                onChange={() => {
                   if (type === 'single_choice') onDirectiveValue?.(item.id, { option_key: option.key });
                   else {
                     const next = new Set(selected);
@@ -89,7 +88,7 @@ export function BriefingDirectiveControls({ item, source, current, canInteract, 
         'aria-required': item.revision.required,
         'aria-invalid': Boolean(error),
         'aria-describedby': describedBy,
-        onInput: (event: Event & { currentTarget: HTMLInputElement | HTMLTextAreaElement }) => {
+        onInput: (event: FormEvent<HTMLInputElement | HTMLTextAreaElement>) => {
           const value = event.currentTarget.value;
           setTextEdit(value);
           if (!onTextBlur) onDirectiveValue?.(item.id, value.trim() ? { text: value } : null);

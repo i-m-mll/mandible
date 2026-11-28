@@ -1,6 +1,5 @@
-import { createPortal } from 'preact/compat';
-import type { RefObject } from 'preact';
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'preact/hooks';
+import { createPortal } from 'react-dom';
+import { type RefObject, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import {
   postBriefingAnnotations, type BriefingAnnotation, type BriefingAnnotationOperation,
   type BriefingDirectiveItem, type BriefingResponseValue, type BriefingRoundProjection,
@@ -21,7 +20,7 @@ type BriefingDocumentPanelProps = {
   canMutate: boolean;
   draftIdentity: string | null;
   comments: ReturnType<typeof useDocumentComments>;
-  documentRef: RefObject<MarkdownDocumentHandle>;
+  documentRef: RefObject<MarkdownDocumentHandle | null>;
   showChanges: boolean;
   showSource: boolean;
   suggesting: boolean;

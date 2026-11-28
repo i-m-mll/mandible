@@ -1,5 +1,5 @@
-import { createPortal } from 'preact/compat';
-import { useEffect, useMemo, useRef, useState } from 'preact/hooks';
+import { createPortal } from 'react-dom';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import type { AuthChangeReport, DiffFilePair } from '../../../src/contracts';
 import {
   narrativeHunks, requestNarrativeChanges, resolveNarrativeChange,

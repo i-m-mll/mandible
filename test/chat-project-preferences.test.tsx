@@ -1,7 +1,6 @@
 // @vitest-environment jsdom
-import { act, cleanup, render, screen, waitFor } from './helpers/dom.js';
+import { act, cleanup, render, screen, waitFor, advanceTimers, waitUntilPasses, fireEvent } from './helpers/dom.js';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { waitUntilPasses } from './helpers/wait-until.js';
 
 import * as api from '../ui/src/api.js';
 import { useChatProjectSelection } from '../ui/src/views/conversation-view-state.js';
@@ -53,7 +52,7 @@ describe('Chat project preference migration', () => {
       .mockImplementation(() => new Promise((resolve) => { finishSave = resolve; }));
     render(<Probe />);
     await waitFor(() => expect(screen.getByRole('status').getAttribute('data-ready')).toBe('true'));
-    screen.getByRole('button', { name: 'Change' }).click();
+    fireEvent.click(screen.getByRole('button', { name: 'Change' }));
     await waitFor(() => expect(save).toHaveBeenCalledTimes(1));
     window.dispatchEvent(new Event('focus'));
     await waitFor(() => expect(read).toHaveBeenCalledTimes(2));
@@ -76,7 +75,7 @@ describe('Chat project preference migration', () => {
     const save = vi.spyOn(api, 'updateChatShownProjectsPreference').mockImplementation(async (value) => ({ ...original, value, revision: 2 }));
     render(<Probe />);
     await waitFor(() => expect(screen.getByRole('status').getAttribute('data-ready')).toBe('true'));
-    screen.getByRole('button', { name: 'Change' }).click();
+    fireEvent.click(screen.getByRole('button', { name: 'Change' }));
     await waitFor(() => expect(save).toHaveBeenCalled());
     await act(async () => { finish(original); });
     expect(JSON.parse(screen.getByRole('status').textContent!)).toEqual([{ projectId: 'prj-next', checkoutId: 'checkout-next' }]);
@@ -93,7 +92,7 @@ describe('Chat project preference migration', () => {
 
     render(<Probe />);
     await waitFor(() => expect(JSON.parse(screen.getByRole('status').textContent ?? '[]')).toEqual(original));
-    screen.getByRole('button', { name: 'Change' }).click();
+    fireEvent.click(screen.getByRole('button', { name: 'Change' }));
 
     await waitFor(() => expect(JSON.parse(screen.getByRole('status').textContent ?? '[]')).toEqual(winning));
     expect(read).toHaveBeenCalledTimes(2);
@@ -112,7 +111,7 @@ describe('Chat project preference migration', () => {
     await waitUntilPasses(() => {
       expect(screen.getByRole('status').getAttribute('data-notice')).toBeTruthy();
     });
-    await vi.advanceTimersByTimeAsync(1500);
+    await advanceTimers(1500);
     expect(api.getChatShownProjectsPreference).toHaveBeenCalledTimes(1);
     window.dispatchEvent(new Event('focus'));
     await waitUntilPasses(() => expect(screen.getByRole('status').getAttribute('data-ready')).toBe('true'));

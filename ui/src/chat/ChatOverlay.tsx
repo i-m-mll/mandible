@@ -1,13 +1,11 @@
-import type { ComponentChildren } from 'preact';
-import type { JSX } from 'preact/jsx-runtime';
-import { useEffect, useRef } from 'preact/hooks';
+import { type ReactNode, useEffect, useRef } from 'react';
 
 type ChatOverlayProps = {
   open: boolean;
   titleId: string;
   className?: string;
   onClose: () => void;
-  children: ComponentChildren;
+  children: ReactNode;
 };
 
 export function ChatOverlay({

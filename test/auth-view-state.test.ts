@@ -3,7 +3,7 @@ import { render, mainInstance } from './helpers/ui-workspace-fixture';
 
 import { screen, fireEvent, waitFor, cleanup } from './helpers/dom.js';
 import { beforeEach, describe, expect, it } from 'vitest';
-import { h } from 'preact';
+import { createElement } from 'react';
 import { bindAuthUiOperations } from './helpers/auth-ui-fixture';
 
 beforeEach(() => bindAuthUiOperations(mainInstance));
@@ -28,12 +28,12 @@ describe('AuthQueueView', () => {
       base_branch: 'main', head_branch: 'feature/next', status: 'pending',
       diff_summary: '', spec_content: '', output: '',
     };
-    const view = render(h(AuthQueueView, {
+    const view = render(createElement(AuthQueueView, {
       queue: [completed, pending], outputs: {}, entityRef: routedAuth(completed.id),
       onApprove: () => undefined, onReject: () => undefined,
     }));
     await waitFor(() => expect(document.querySelector('[data-request-id="req-retained-final"]')?.getAttribute('aria-current')).toBe('true'));
-    view.rerender(h(AuthQueueView, {
+    view.rerender(createElement(AuthQueueView, {
       queue: [{ ...completed, status: 'completed' }, pending], outputs: {}, entityRef: routedAuth(completed.id),
       onApprove: () => undefined, onReject: () => undefined,
     }));
@@ -48,17 +48,17 @@ describe('AuthQueueView', () => {
   it('clears finalized retention when a new deep link selects another request', async () => {
     const finalized = { id: 'req-deep-final', title: 'Deep final', repo: 'mandible', status: 'pending' };
     const next = { id: 'req-deep-next', title: 'Deep next', repo: 'mandible', status: 'pending' };
-    const view = render(h(AuthQueueView, {
+    const view = render(createElement(AuthQueueView, {
       queue: [finalized, next], outputs: {}, entityRef: routedAuth(finalized.id),
       onApprove: () => undefined, onReject: () => undefined,
     }));
-    view.rerender(h(AuthQueueView, {
+    view.rerender(createElement(AuthQueueView, {
       queue: [{ ...finalized, status: 'completed' }, next], outputs: {}, entityRef: routedAuth(finalized.id),
       onApprove: () => undefined, onReject: () => undefined,
     }));
     await waitFor(() => expect(window.sessionStorage.getItem('mandible.auth.retained-finalized-selection')).toBe(finalized.id));
 
-    view.rerender(h(AuthQueueView, {
+    view.rerender(createElement(AuthQueueView, {
       queue: [{ ...finalized, status: 'completed' }, next], outputs: {}, entityRef: routedAuth(next.id),
       onApprove: () => undefined, onReject: () => undefined,
     }));
@@ -70,11 +70,11 @@ describe('AuthQueueView', () => {
   it('clears finalized retention on filter-driven selection without losing All-filter history', async () => {
     const finalized = { id: 'req-filter-final', title: 'Filter final', repo: 'mandible', status: 'pending' };
     const next = { id: 'req-filter-next', title: 'Filter next', repo: 'mandible', status: 'pending' };
-    const view = render(h(AuthQueueView, {
+    const view = render(createElement(AuthQueueView, {
       queue: [finalized, next], historyQueue: [], outputs: {}, entityRef: routedAuth(finalized.id),
       onApprove: () => undefined, onReject: () => undefined,
     }));
-    view.rerender(h(AuthQueueView, {
+    view.rerender(createElement(AuthQueueView, {
       queue: [{ ...finalized, status: 'completed' }, next],
       historyQueue: [{ ...finalized, status: 'completed' }],
       outputs: {}, entityRef: routedAuth(finalized.id),
@@ -96,7 +96,7 @@ describe('AuthQueueView', () => {
 
   it('keeps canonical approval Description references navigable and authored HTML inert', () => {
     render(
-      h(AuthQueueView, {
+      createElement(AuthQueueView, {
         queue: [{
           id: 'req-canonical-markdown',
           title: 'Canonical Markdown auth',
@@ -137,7 +137,7 @@ describe('AuthQueueView', () => {
       '<img src=x onerror="window.compromised = true">',
     ].join('\n');
     render(
-      h(AuthQueueView, {
+      createElement(AuthQueueView, {
         queue: [{
           id: 'req-multiline-spec',
           title: 'Multiline specification',
@@ -164,7 +164,7 @@ describe('AuthQueueView', () => {
 
     cleanup();
     render(
-      h(AuthQueueView, {
+      createElement(AuthQueueView, {
         queue: [{
           id: 'req-legacy-spec',
           title: 'Legacy specification',

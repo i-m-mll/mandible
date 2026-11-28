@@ -1,5 +1,5 @@
 import { Icon, type IconName } from '../components/icons/Icon';
-import type { ComponentChildren } from 'preact';
+import type { ReactNode } from 'react';
 import { DetailPaneShell } from '../components/shared/DetailPaneShell';
 import { SessionOverviewView } from '../views/session-overview';
 import { ReferenceDetailContent } from '../views/reference-detail';
@@ -17,7 +17,7 @@ export type ChatActivityItem = {
   onActivate(): void;
 };
 
-function ChatSidebarDetail({ children }: { children: ComponentChildren }): JSX.Element {
+function ChatSidebarDetail({ children }: { children: ReactNode }): JSX.Element {
   return (
     <DetailPaneShell
       as="section"

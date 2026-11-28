@@ -1,4 +1,4 @@
-import type { JSX } from 'preact';
+import type { MouseEvent as ReactMouseEvent, KeyboardEvent as ReactKeyboardEvent, PointerEvent as ReactPointerEvent } from 'react';
 
 export type SidebarReorderBinding = {
   handleOnly: boolean;
@@ -6,7 +6,7 @@ export type SidebarReorderBinding = {
   dropTarget: boolean;
   root: {
     'data-sidebar-reorder-id': string;
-    onClickCapture(event: JSX.TargetedMouseEvent<HTMLElement>): void;
+    onClickCapture(event: ReactMouseEvent<HTMLElement>): void;
     onPointerDown?: SidebarReorderBinding['handle']['onPointerDown'];
     onPointerMove?: SidebarReorderBinding['handle']['onPointerMove'];
     onPointerUp?: SidebarReorderBinding['handle']['onPointerUp'];
@@ -16,19 +16,19 @@ export type SidebarReorderBinding = {
   control: {
     'aria-describedby': string;
     'aria-keyshortcuts': string;
-    onKeyDown(event: JSX.TargetedKeyboardEvent<HTMLElement>): void;
+    onKeyDown(event: ReactKeyboardEvent<HTMLElement>): void;
   };
   handle: {
     'aria-label': string;
     'aria-describedby': string;
     'aria-keyshortcuts': string;
     'data-sidebar-reorder-handle': string;
-    onKeyDown(event: JSX.TargetedKeyboardEvent<HTMLElement>): void;
-    onPointerDown(event: JSX.TargetedPointerEvent<HTMLElement>): void;
-    onPointerMove(event: JSX.TargetedPointerEvent<HTMLElement>): void;
-    onPointerUp(event: JSX.TargetedPointerEvent<HTMLElement>): void;
-    onPointerCancel(event: JSX.TargetedPointerEvent<HTMLElement>): void;
-    onLostPointerCapture(event: JSX.TargetedPointerEvent<HTMLElement>): void;
+    onKeyDown(event: ReactKeyboardEvent<HTMLElement>): void;
+    onPointerDown(event: ReactPointerEvent<HTMLElement>): void;
+    onPointerMove(event: ReactPointerEvent<HTMLElement>): void;
+    onPointerUp(event: ReactPointerEvent<HTMLElement>): void;
+    onPointerCancel(event: ReactPointerEvent<HTMLElement>): void;
+    onLostPointerCapture(event: ReactPointerEvent<HTMLElement>): void;
   };
 };
 

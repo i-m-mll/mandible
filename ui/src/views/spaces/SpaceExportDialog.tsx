@@ -1,8 +1,8 @@
 import { NativeSelect } from '../../components/shared/NativeSelect';
-import { useQuery } from '@tanstack/preact-query';
+import { useQuery } from '@tanstack/react-query';
 import { queryClient } from '../../query/client';
 import { browserResourceKeys } from '../../query/browserResources';
-import { useEffect, useState } from 'preact/hooks';
+import { useEffect, useState } from 'react';
 import { DetailPaneShell } from '../../components/shared/DetailPaneShell';
 import { DetailPaneHeader } from '../../components/shared/DetailPaneHeader';
 import { DetailPaneNotice } from '../../components/shared/DetailPaneNotice';
@@ -56,13 +56,13 @@ export function SpaceExportDialog({ spaceId,projectId,onClose,onImported,savedGe
       </>}}
     >
       <p>Editing continues in Spaces. A publication freezes the saved revision, then creates a signed proposal for protected delivery.</p>
-      <label className="space-export-dialog__field">Destination checkout<NativeSelect value={view.checkoutId} onChange={event=>setView(current=>({...current,checkoutId:event.currentTarget.value}))}>
+      <label className="space-export-dialog__field">Destination checkout<NativeSelect value={view.checkoutId} onChange={event=>{const checkoutId=event.currentTarget.value;setView(current=>({...current,checkoutId}));}}>
         <option value="">{projectId ? 'Default project checkout':'Choose a checkout'}</option>
         {destinations.map(destination=><option key={destination.id} value={destination.id}>{destination.project_name} / {destination.name}</option>)}
       </NativeSelect></label>
-      <label className="space-export-dialog__field">Destination path<input value={view.path} placeholder="docs/document.md" onInput={event=>setView(current=>({...current,path:event.currentTarget.value}))}/></label>
-      <label className="space-export-dialog__field">Issue<input value={issue} onInput={event=>setIssue(event.currentTarget.value)}/></label>
-      <label className="space-export-dialog__field">Change message<input value={view.message} onInput={event=>setView(current=>({...current,message:event.currentTarget.value}))}/></label>
+      <label className="space-export-dialog__field">Destination path<input value={view.path} placeholder="docs/document.md" onChange={event=>{const path=event.currentTarget.value;setView(current=>({...current,path}));}}/></label>
+      <label className="space-export-dialog__field">Issue<input value={issue} onChange={event=>setIssue(event.currentTarget.value)}/></label>
+      <label className="space-export-dialog__field">Change message<input value={view.message} onChange={event=>{const message=event.currentTarget.value;setView(current=>({...current,message}));}}/></label>
       {selected && <section aria-label="Selected immutable material">
         <h3>{'state' in selected ? `Publication: ${selected.state}`:selected.kind}</h3>
         {selected.content !== null ? <pre style={{whiteSpace:'pre-wrap'}}>{selected.content}</pre>
@@ -87,13 +87,13 @@ export function SpaceExportDialog({ spaceId,projectId,onClose,onImported,savedGe
         {history.map(value=><p key={value.id}><button onClick={()=>setSelected(value)}>{value.kind}</button></p>)}
       </>}
       <h3>Import immutable material</h3>
-      <label className="space-export-dialog__field">Git commit<input value={gitCommit} onInput={event=>setGitCommit(event.currentTarget.value)}/></label>
-      <label className="space-export-dialog__field">Git path<input value={gitPath} onInput={event=>setGitPath(event.currentTarget.value)}/></label>
+      <label className="space-export-dialog__field">Git commit<input value={gitCommit} onChange={event=>setGitCommit(event.currentTarget.value)}/></label>
+      <label className="space-export-dialog__field">Git path<input value={gitPath} onChange={event=>setGitPath(event.currentTarget.value)}/></label>
       <button disabled={busy || !projectId || !gitCommit.trim() || !gitPath.trim() || !title.trim()} onClick={()=>void action(async()=> {
         await importSpaceDocument({project:projectId,commit:gitCommit.trim(),path:gitPath.trim(),title:title.trim(),project_id:projectId});onImported?.();
       })}>Import Git version as separate managed copy</button>
-      <label className="space-export-dialog__field">Artifact version reference<input value={ref} onInput={event=>setRef(event.currentTarget.value)}/></label>
-      <label className="space-export-dialog__field">New document title<input value={title} onInput={event=>setTitle(event.currentTarget.value)}/></label>
+      <label className="space-export-dialog__field">Artifact version reference<input value={ref} onChange={event=>setRef(event.currentTarget.value)}/></label>
+      <label className="space-export-dialog__field">New document title<input value={title} onChange={event=>setTitle(event.currentTarget.value)}/></label>
       <button disabled={busy || !ref.trim() || !title.trim()} onClick={()=>void action(async()=> {
         await importSpaceDocument({ref:ref.trim(),title:title.trim(),project_id:projectId});onImported?.();
       })}>Import as separate managed copy</button>

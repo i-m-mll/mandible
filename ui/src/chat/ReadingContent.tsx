@@ -1,5 +1,4 @@
 import { readingContentBlockDisclosureKey, readingNodeDisclosures, readingThinkingDefaultExpanded, readingToolExecutionActive } from '../../../src/presentation/reading-disclosures';
-import type { JSX } from 'preact/jsx-runtime';
 import type { PersistedBlockSource, RenderNode } from '../components/stream-renderer/types';
 import { MessageGroup } from '../components/stream-renderer/MessageGroup';
 import { MessageActions, MessageActionsVariantContext, MessageLinkContext, MessagePrimaryActionsContext, type MessagePrimaryAction } from '../components/shared/MessageActions';

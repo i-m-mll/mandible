@@ -5,7 +5,7 @@
 
 import { render, screen, cleanup, act, waitFor } from './helpers/dom.js';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { h } from 'preact';
+import { createElement } from 'react';
 
 import type { SpaceItem, SpaceOccurrence } from '../ui/src/api';
 
@@ -39,9 +39,9 @@ vi.mock('@xyflow/react', async () => {
   }) => {
     lastOnNodesChange = props.onNodesChange ?? null;
     lastOnConnect = props.onConnect ?? null;
-    return h('div', { 'data-testid': 'rf-mock' }, [
+    return createElement('div', { 'data-testid': 'rf-mock' }, [
       ...props.nodes.map((node) =>
-        h(
+        createElement(
           'div',
           {
             key: node.id,
@@ -55,12 +55,12 @@ vi.mock('@xyflow/react', async () => {
             'data-measured-height': String(node.measured?.height ?? ''),
           },
           props.nodeTypes?.[node.type ?? ''] && node.data
-            ? h(props.nodeTypes[node.type ?? '']!, { data: node.data, selected: node.selected })
+            ? createElement(props.nodeTypes[node.type ?? '']!, { data: node.data, selected: node.selected })
             : node.id,
         ),
       ),
       ...(props.edges ?? []).map((edge) =>
-        h(
+        createElement(
           'div',
           {
             key: edge.id,
@@ -75,10 +75,10 @@ vi.mock('@xyflow/react', async () => {
       ),
     ]);
   };
-  const Background = () => h('div', { 'data-testid': 'rf-bg' });
-  const Controls = () => h('div', { 'data-testid': 'rf-controls' });
+  const Background = () => createElement('div', { 'data-testid': 'rf-bg' });
+  const Controls = () => createElement('div', { 'data-testid': 'rf-controls' });
   const Handle = (props: { type?: string; className?: string; position?: string }) =>
-    h('div', {
+    createElement('div', {
       'data-testid': 'rf-handle',
       'data-handle-type': props.type ?? '',
       'data-position': props.position ?? '',
@@ -156,8 +156,8 @@ function edge(id: string, source: string, target: string, label: string | null =
 }
 
 function mountCanvas(props: SpaceCanvasProps) {
-  const view = render(h(SpaceCanvas, props));
-  return { ...view, update: (model: SpaceCanvasModel) => view.rerender(h(SpaceCanvas, { ...props, model })) };
+  const view = render(createElement(SpaceCanvas, props));
+  return { ...view, update: (model: SpaceCanvasModel) => view.rerender(createElement(SpaceCanvas, { ...props, model })) };
 }
 
 // ============================================================================
@@ -210,7 +210,7 @@ describe('SpaceCanvas drag persistence + autosave', () => {
     };
     const batchWrite = vi.fn().mockResolvedValue({ occurrences: [], created: 0, updated: 1 });
     render(
-      h(SpaceCanvas, {
+      createElement(SpaceCanvas, {
         ...baseProps,
         spaceId: 'sp1',
         model: model,
@@ -249,7 +249,7 @@ describe('SpaceCanvas drag persistence + autosave', () => {
     };
     const batchWrite = vi.fn().mockRejectedValue(new Error('boom'));
     render(
-      h(SpaceCanvas, {
+      createElement(SpaceCanvas, {
         ...baseProps,
         spaceId: 'sp1',
         model: model,

@@ -1,8 +1,6 @@
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'preact/hooks';
-import type { ComponentChildren, RefObject } from 'preact';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type RefObject, lazy, Suspense } from 'react';
 import { useAuthReviewDrafts, type AuthReviewFileDraft } from './useAuthReviewDrafts';
 import type { ChangeTextFileView } from '../components/ChangeList';
-import { lazy, Suspense } from 'preact/compat';
 import { CollapsiblePanel } from '../components/shared/CollapsiblePanel';
 import { narrativeDraftSpan, narrativeHunkPair, type NarrativeHunk, type TextSpan } from '../../../src/feedback/request-narrative';
 import type { RequestReviewComment } from '../../../src/feedback/request-review';
@@ -51,7 +49,7 @@ export function useAuthRequestReview(id: string, status: string, updatedAt: unkn
   const reportFileChangePosition = useCallback((next: MarkdownChangePosition) => {
     setFileChangePosition(current => current.index === next.index && current.total === next.total ? current : next);
   }, []);
-  const request = useRef<AbortController>();
+  const request = useRef<AbortController>(undefined);
   const refresh = useCallback(async () => {
     request.current?.abort();
     const controller = new AbortController();
@@ -300,7 +298,7 @@ export function AuthReviewMarkdown({
   const document = headerControls ? review.fileDocument : localDocument;
   const container = useRef<HTMLDivElement>(null);
   const [selected, setSelected] = useState<MarkdownSelection | null>(null);
-  const editSelection = useRef<MarkdownSelection>();
+  const editSelection = useRef<MarkdownSelection>(undefined);
   useLayoutEffect(() => {
     if (!draft?.writable || !editSelection.current) return;
     const selection = editSelection.current;
@@ -410,7 +408,7 @@ export function authReviewSelector(review: AuthRequestReviewState, id: string, o
   };
 }
 
-export function AuthReviewRejectComposer({ review, anchor }: { review: AuthRequestReviewState; anchor: RefObject<HTMLButtonElement> }) {
+export function AuthReviewRejectComposer({ review, anchor }: { review: AuthRequestReviewState; anchor: RefObject<HTMLButtonElement | null> }) {
   const menuRef = useRef<HTMLFormElement>(null);
   const inputRef = useRef<HTMLTextAreaElement>(null);
   const style = useAnchoredMenu({ open: review.rejecting, anchorRef: anchor, menuRef, focusRef: inputRef, onDismiss: review.closeReject });
@@ -419,7 +417,7 @@ export function AuthReviewRejectComposer({ review, anchor }: { review: AuthReque
     aria-label="Reject request"
     popover="manual" style={style} onSubmit={event => { event.preventDefault(); review.submitReject(); }}>
     <textarea ref={inputRef} className="app-multiline-input" aria-label="Reason (optional)" placeholder="Reason (optional)" value={review.text}
-      onInput={event => review.setText(event.currentTarget.value)} />
+      onChange={event => review.setText(event.currentTarget.value)} />
     {review.error && <DetailPaneNotice severity="error" density="compact">{review.error}</DetailPaneNotice>}
     <button type="submit" className="btn btn--danger btn--sm" disabled={review.busy}>Reject</button>
   </form>;
@@ -531,7 +529,7 @@ function AuthReviewLineDiff({ review, pair, shown, index, view, section }: {
 
 export function AuthReviewTextFile({ review, pair, index, view, section, headerControls }: {
   review: AuthRequestReviewState; pair: TextPair; index: number;
-  view: Omit<ChangeTextFileView, 'defaultContent'> & { defaultContent?: ComponentChildren };
+  view: Omit<ChangeTextFileView, 'defaultContent'> & { defaultContent?: ReactNode };
   section?: NarrativeHunk;
   headerControls?: boolean;
 }) {

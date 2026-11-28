@@ -1,11 +1,11 @@
 // @vitest-environment jsdom
-import { useLayoutEffect, useState } from 'preact/hooks';
+import { useLayoutEffect, useState } from 'react';
 import * as ScrollPersistence from '../ui/src/hooks/usePersistedScrollPosition';
 import { establishTestClientAccess } from './helpers/local-client-access';
 // Bug: 645f8a8 — auth view mutation gate. While the daemon is not ready
 // (rebuilding / starting), the Approve button must be disabled and NO approval
 // action may fire. Once ready, Approve works normally.
-import { act, screen, cleanup, fireEvent, waitFor, within } from './helpers/dom.js';
+import { act, screen, cleanup, fireEvent, waitFor, within, advanceTimers } from './helpers/dom.js';
 import { render } from './helpers/notice-test-render';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -179,7 +179,7 @@ describe('AuthQueueView daemon readiness gate', () => {
     expect(refresh).toHaveBeenCalledOnce();
     expect(screen.getByText('Checkout state blocks approval')).toBeTruthy();
     window.dispatchEvent(new Event('focus'));
-    await act(async () => { await vi.advanceTimersByTimeAsync(1_000); });
+    await advanceTimers(1_000);
     expect((screen.getByRole('button', { name: /^Approve/ }) as HTMLButtonElement).disabled).toBe(false);
     expect(refresh).toHaveBeenCalledTimes(2);
     expect(screen.queryByText('Checkout state blocks approval')).toBeNull();

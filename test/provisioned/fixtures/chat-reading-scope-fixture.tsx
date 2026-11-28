@@ -1,4 +1,4 @@
-import { render } from 'preact';
+import { render } from './host-render';
 import { ChatSurface } from '../../../ui/src/chat/ChatSurface';
 import type { CanonicalChatItemEvent } from '../../../src/presentation/types';
 

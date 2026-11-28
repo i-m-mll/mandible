@@ -1,6 +1,5 @@
 import { NativeSelect } from '../../components/shared/NativeSelect';
-import type { Dispatch, StateUpdater } from 'preact/hooks';
-import { useEffect, useMemo, useState } from 'preact/hooks';
+import { type Dispatch, type SetStateAction, useEffect, useMemo, useState } from 'react';
 
 import { ViewSidebar } from '../../components/ViewSidebar';
 import { VIEW_SIDEBAR_GEOMETRY } from '../../view-sidebar-geometry';
@@ -42,7 +41,7 @@ type CollectionsSidebarProps = {
   selectedCollectionId: string | null;
   selectedGroupId?: string | null;
   viewState: BriefingCollectionViewState;
-  setViewState: Dispatch<StateUpdater<BriefingCollectionViewState>>;
+  setViewState: Dispatch<SetStateAction<BriefingCollectionViewState>>;
   onSelect(collection: FeedbackCollection): void;
   onSelectGroup?(group: BriefingGroup): void;
 };
@@ -337,15 +336,15 @@ export function CollectionsSidebar({
             children: (
               <>
                 <div className="sidebar-search-filter__section">
-                  <label className="sidebar-search-filter__label" for="briefing-lifecycle">Collection</label>
+                  <label className="sidebar-search-filter__label" htmlFor="briefing-lifecycle">Collection</label>
                   <NativeSelect
                     id="briefing-lifecycle"
                     aria-label="Briefing collection lifecycle"
                     value={viewState.collectionLifecycle}
-                    onInput={(event) => setViewState((current) => ({
-                      ...current,
-                      collectionLifecycle: event.currentTarget.value as BriefingCollectionViewState['collectionLifecycle'],
-                    }))}
+                    onChange={(event) => {
+                      const collectionLifecycle = event.currentTarget.value as BriefingCollectionViewState['collectionLifecycle'];
+                      setViewState((current) => ({ ...current, collectionLifecycle }));
+                    }}
                   >
                     <option value="active">Active</option>
                     <option value="all">All</option>
@@ -353,15 +352,15 @@ export function CollectionsSidebar({
                   </NativeSelect>
                 </div>
                 <div className="sidebar-search-filter__section">
-                  <label className="sidebar-search-filter__label" for="briefing-sort">Sort</label>
+                  <label className="sidebar-search-filter__label" htmlFor="briefing-sort">Sort</label>
                   <NativeSelect
                     id="briefing-sort"
                     aria-label="Sort briefings"
                     value={viewState.collectionSort}
-                    onInput={(event) => setViewState((current) => ({
-                      ...current,
-                      collectionSort: event.currentTarget.value as BriefingCollectionViewState['collectionSort'],
-                    }))}
+                    onChange={(event) => {
+                      const collectionSort = event.currentTarget.value as BriefingCollectionViewState['collectionSort'];
+                      setViewState((current) => ({ ...current, collectionSort }));
+                    }}
                   >
                     <option value="activity">Recent activity</option>
                     <option value="name">Name</option>

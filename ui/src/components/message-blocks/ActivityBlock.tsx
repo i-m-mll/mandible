@@ -1,8 +1,7 @@
 import { Icon } from '../icons/Icon';
-import type { ComponentChildren } from 'preact';
+import { type ReactNode, useContext } from 'react';
 import { CompactActivityRow } from '../shared/ChatDisclosure';
 import { ReasoningDetails } from '../shared/ReasoningDetails';
-import { useContext } from 'preact/hooks';
 import { activityDirectiveTargets } from '../../../../src/presentation/activity-targets';
 import { ActivityTargetLink, ActivityTargetLinks, ActivityTargetLabelsContext, activityTargetLabel } from '../shared/ActivityTargetLinks';
 import type { DisplayActivityItem } from '../stream-renderer/types';
@@ -42,7 +41,7 @@ export function ActivityRow({ item, expanded, onExpandedChange, memberRefs, deta
   onExpandedChange?: (expanded: boolean, trigger?: HTMLElement) => void;
   memberRefs?: string;
   detailsAvailable?: boolean;
-  headerMetadata?: ComponentChildren;
+  headerMetadata?: ReactNode;
 }): JSX.Element {
   const labels = useContext(ActivityTargetLabelsContext);
   const presentation = presentActivityItems([item])[0];
@@ -100,7 +99,7 @@ export function ActivityGroup({
 }: {
   items: readonly DisplayActivityItem[];
   active?: boolean;
-  actions?: import('preact').ComponentChildren;
+  actions?: import('react').ReactNode;
   expanded?: boolean;
   onExpandedChange?: (expanded: boolean, trigger?: HTMLElement) => void;
   memberRefs?: readonly (string | undefined)[];
@@ -108,7 +107,7 @@ export function ActivityGroup({
   /** Complete canonical run facts when member bodies are loaded independently. */
   presentation?: ReturnType<typeof import('../../../../src/presentation/activity-presentation').presentActivityRunFacts>;
   externalMembers?: boolean;
-  headerMetadata?: ComponentChildren;
+  headerMetadata?: ReactNode;
 }): JSX.Element {
   const presentations = presentActivityItems(items);
   const summary = presentation?.summary ?? summarizeActivityRun(items, presentations);

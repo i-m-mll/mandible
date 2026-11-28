@@ -149,7 +149,6 @@ export class ReadingMeasurementService {
       try { release(); } catch (error) { cleanupError = error; }
       finally { try { releaseMaterialized(); } catch (error) { cleanupError ??= error; } finally { host?.remove(); } }
     };
-    signal.addEventListener('abort', cleanup, { once: true });
     let phase: 'layout' | 'materialize' | 'render' | 'readiness' | 'geometry' = 'materialize';
     try {
       if (signal.aborted) return cancelled();
@@ -283,7 +282,6 @@ export class ReadingMeasurementService {
       // Retire any remaining asset/readiness callbacks owned by this job.
       controller.abort();
       cleanup();
-      signal.removeEventListener('abort', cleanup);
       request.signal?.removeEventListener('abort', abort);
       if (this.active === controller) this.active = undefined;
       if (cleanupError) return { status: 'error', reason: 'render', detail: String(cleanupError), measurements: partial() };

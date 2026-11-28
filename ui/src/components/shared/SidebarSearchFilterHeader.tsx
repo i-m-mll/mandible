@@ -1,6 +1,5 @@
 import { Icon, type IconName } from '../icons/Icon';
-import type { ComponentChildren, JSX } from 'preact';
-import { useEffect, useRef } from 'preact/hooks';
+import { type ReactNode, useEffect, useRef, type FocusEventHandler } from 'react';
 import { appTip } from './AppHoverTips';
 import { useAnchoredMenu } from '../../hooks/useAnchoredMenu';
 
@@ -10,7 +9,7 @@ type SidebarSearchFilterHeaderPanel = {
   role?: 'dialog' | 'menu';
   ariaLabel?: string;
   onDismiss?: () => void;
-  children: ComponentChildren;
+  children: ReactNode;
 };
 
 type SidebarSearchFilterHeaderFilterTrigger = {
@@ -40,13 +39,13 @@ type SidebarSearchFilterHeaderProps = {
   searchAriaLabel: string;
   clearAriaLabel: string;
   inputType?: 'text' | 'search';
-  searchSlot?: ComponentChildren;
-  leadingAction?: ComponentChildren;
+  searchSlot?: ReactNode;
+  leadingAction?: ReactNode;
   actions?: readonly SidebarSearchFilterHeaderAction[];
   filterTrigger?: SidebarSearchFilterHeaderFilterTrigger;
-  summarySlot?: ComponentChildren;
+  summarySlot?: ReactNode;
   panel?: SidebarSearchFilterHeaderPanel;
-  onBlurWithin?: JSX.FocusEventHandler<HTMLDivElement>;
+  onBlurWithin?: FocusEventHandler<HTMLDivElement>;
   className?: string;
   testId?: string;
   inputTestId?: string;
@@ -105,7 +104,7 @@ export function SidebarSearchFilterHeader(props: SidebarSearchFilterHeaderProps)
   }, [props.captureFindShortcut]);
 
   return (
-    <div ref={rootRef} className={rootClass} onFocusOut={props.onBlurWithin} data-testid={props.testId}>
+    <div ref={rootRef} className={rootClass} onBlur={props.onBlurWithin} data-testid={props.testId}>
       <div className="sidebar-search-filter__row">
         {props.leadingAction !== undefined ? (
           <div className="sidebar-search-filter__leading">{props.leadingAction}</div>
@@ -119,7 +118,7 @@ export function SidebarSearchFilterHeader(props: SidebarSearchFilterHeaderProps)
             aria-label={props.searchAriaLabel}
             value={props.value}
             data-testid={props.inputTestId}
-            onInput={(event) => props.onValueChange(event.currentTarget.value)}
+            onChange={(event) => props.onValueChange(event.currentTarget.value)}
           />}
           {props.searchSlot === undefined && props.value ? (
             <button

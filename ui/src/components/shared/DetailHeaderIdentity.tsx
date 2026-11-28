@@ -1,6 +1,5 @@
 import { Icon } from '../icons/Icon';
-import type { ComponentChildren } from 'preact';
-import { useState } from 'preact/hooks';
+import { type ReactNode, useState } from 'react';
 import { appTip } from './AppHoverTips';
 import type { AttributionReadProjection, ReadUserIdentity } from '../../api';
 
@@ -12,7 +11,7 @@ type DetailHeaderIdentityProps = {
   className?: string;
   contextClassName?: string;
   shortIdClassName?: string;
-  children?: ComponentChildren;
+  children?: ReactNode;
 };
 
 export function DetailHeaderIdentity({

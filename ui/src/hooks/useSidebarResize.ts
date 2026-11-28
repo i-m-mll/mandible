@@ -1,5 +1,5 @@
 import { fitPanes } from '@window-shell/browser/layout';
-import { useEffect, useState } from 'preact/hooks';
+import { useEffect, useState } from 'react';
 import { readInitialViewSidebarWidth, type ViewSidebarGeometry } from '../view-sidebar-geometry';
 
 export function useSidebarResize(geometry: ViewSidebarGeometry, standalone: boolean) {

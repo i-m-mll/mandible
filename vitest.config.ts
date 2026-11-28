@@ -51,21 +51,5 @@ export default defineConfig({
     coverage: {
       provider: 'v8',
     },
-    server: {
-      deps: {
-        inline: ['@tanstack/react-virtual', 'agentation'],
-      },
-    },
-  },
-  esbuild: {
-    jsx: 'automatic',
-    jsxImportSource: 'preact',
-  },
-  resolve: {
-    alias: {
-      react: 'preact/compat',
-      'react-dom': 'preact/compat',
-      'react/jsx-runtime': 'preact/jsx-runtime',
-    },
   },
 });

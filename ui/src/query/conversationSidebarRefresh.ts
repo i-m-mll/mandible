@@ -1,4 +1,4 @@
-import { hashKey, type Query, type QueryClient, type QueryKey } from '@tanstack/preact-query';
+import { hashKey, type Query, type QueryClient, type QueryKey } from '@tanstack/react-query';
 import { createCoalescedRefresh, RefreshDeadlineError } from '../lib/coalesced-refresh';
 import { conversationKeys, normalizeSidebarFilters, type ConversationSidebarFilters } from './conversationKeys';
 import { FullTextSearchError } from './fullTextSearch';

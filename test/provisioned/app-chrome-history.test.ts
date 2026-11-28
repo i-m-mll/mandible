@@ -10,7 +10,7 @@ import { bundleShellTokens } from '../helpers/shell-tokens';
 
 it('keeps real browser traversal, reload, Auth origin state and shared chrome interactions coherent', async () => {
   const bundle = buildSync({ entryPoints: [resolve('test/provisioned/fixtures/app-chrome-history-fixture.tsx')], bundle: true, write: false,
-    format: 'iife', platform: 'browser', jsx: 'automatic', jsxImportSource: 'preact', loader: { '.css': 'empty' } }).outputFiles[0]!.text;
+    format: 'iife', platform: 'browser', jsx: 'automatic', loader: { '.css': 'empty' } }).outputFiles[0]!.text;
   const styles = [
     bundleShellTokens(),
     ...['ui/src/styles/base.css', 'vendor/window-shell/browser/titlebar.css', 'ui/src/styles/app-frame.css'].map(path => readFileSync(resolve(path), 'utf8')),

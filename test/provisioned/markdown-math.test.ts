@@ -13,8 +13,7 @@ it('measures the shared visible math row only after its local fonts are ready', 
     const output = join(directory, 'fixture.js');
     const bundled = spawnSync(createRequire(import.meta.url).resolve('esbuild/bin/esbuild'), [
       resolve('test/provisioned/fixtures/markdown-math-fixture.tsx'), '--bundle', `--outfile=${output}`,
-      '--format=iife', '--platform=browser', '--target=es2020', '--jsx=automatic', '--jsx-import-source=preact',
-      '--alias:react=preact/compat', '--alias:react-dom=preact/compat', '--alias:react/jsx-runtime=preact/jsx-runtime',
+      '--format=iife', '--platform=browser', '--target=es2020', '--jsx=automatic',
       '--loader:.woff2=file', '--loader:.woff=file', '--loader:.ttf=file', '--minify', '--log-level=silent',
     ], { encoding: 'utf8', timeout: 10000 });
     expect(bundled.status, bundled.stderr).toBe(0);

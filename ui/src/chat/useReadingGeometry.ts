@@ -1,7 +1,7 @@
 import { readingPayloadKey } from './useCompleteReading';
 import { nativeReadingCapacity } from './readingCapacity';
 import { isReadingPublicationChanged } from '../query/readingPresentation';
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'preact/hooks';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { ReadingMeasurementService, measurementLayoutIdentity, type MeasurementLayout, type MeasurementRow, type RowMeasurement, type MeasurementRequest } from './readingMeasurement';
 import type { ReadingRow } from './readingProjection';
 import type { ReadingContentProps } from './ReadingContent';

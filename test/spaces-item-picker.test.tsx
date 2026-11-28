@@ -11,7 +11,7 @@ import { establishTestClientAccess } from './helpers/local-client-access';
 // handling.
 import { render, screen, cleanup, fireEvent, waitFor } from './helpers/dom.js';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { h } from 'preact';
+import { createElement } from 'react';
 
 import {
   SpaceItemPicker,
@@ -19,7 +19,7 @@ import {
 } from '../ui/src/views/spaces/SpaceItemPicker';
 
 vi.mock('@xyflow/react', async () => {
-  const { h } = await import('preact');
+  const { createElement } = await import('react');
   const ReactFlow = (props: {
     nodes: Array<{
       id: string;
@@ -30,23 +30,23 @@ vi.mock('@xyflow/react', async () => {
     nodeTypes?: Record<string, (props: { data: { label: string; kind: string }; selected?: boolean }) => unknown>;
     children?: unknown;
   }) =>
-    h(
+    createElement(
       'div',
       { 'data-testid': 'rf-mock' },
       props.nodes.map((node) =>
-        h(
+        createElement(
           'div',
           { key: node.id, 'data-testid': 'rf-node', 'data-node-id': node.id },
           props.nodeTypes?.[node.type ?? ''] && node.data
-            ? h(props.nodeTypes[node.type ?? '']!, { data: node.data, selected: node.selected })
+            ? createElement(props.nodeTypes[node.type ?? '']!, { data: node.data, selected: node.selected })
             : node.id,
         ),
       ),
     );
-  const Background = () => h('div', { 'data-testid': 'rf-bg' });
-  const Controls = () => h('div', { 'data-testid': 'rf-controls' });
+  const Background = () => createElement('div', { 'data-testid': 'rf-bg' });
+  const Controls = () => createElement('div', { 'data-testid': 'rf-controls' });
   const Handle = (props: { type?: string }) =>
-    h('div', { 'data-testid': 'rf-handle', 'data-handle-type': props.type ?? '' });
+    createElement('div', { 'data-testid': 'rf-handle', 'data-handle-type': props.type ?? '' });
   const Position = { Left: 'left', Right: 'right', Top: 'top', Bottom: 'bottom' };
   const MarkerType = { ArrowClosed: 'arrowclosed', Arrow: 'arrow' };
   return { ReactFlow, Background, Controls, Handle, Position, MarkerType };
@@ -91,7 +91,7 @@ describe('SpaceItemPicker component', () => {
     const onAdded = vi.fn();
 
     render(
-      h(SpaceItemPicker, { spaceId: 'sp1', projectId: 'prj1', loadIssues, loadArtifacts, addItem, afterAdd, onAdded }),
+      createElement(SpaceItemPicker, { spaceId: 'sp1', projectId: 'prj1', loadIssues, loadArtifacts, addItem, afterAdd, onAdded }),
     );
     fireEvent.click(await screen.findByText('Auth flow'));
     fireEvent.click(screen.getByText('Benchmark chart'));
@@ -110,7 +110,7 @@ describe('SpaceItemPicker component', () => {
     const addItem = vi.fn();
     const afterAdd = vi.fn();
     render(
-      h(SpaceItemPicker, {
+      createElement(SpaceItemPicker, {
         spaceId: 'sp1',
         projectId: 'prj1',
         loadIssues: async () => [],
@@ -136,7 +136,7 @@ describe('SpaceItemPicker component', () => {
 
   it('still lists the artifacts when the issue load fails', async () => {
     render(
-      h(SpaceItemPicker, {
+      createElement(SpaceItemPicker, {
         spaceId: 'sp1',
         projectId: 'prj1',
         loadIssues: async () => {
@@ -213,7 +213,7 @@ describe('SpaceCanvas afterAdd placement round trip', () => {
     };
 
     render(
-      h(SpaceCanvas, {
+      createElement(SpaceCanvas, {
         spaceId: 'sp1',
         projectId: 'prj1',
         renderer: 'canvas' as const,

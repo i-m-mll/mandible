@@ -1,14 +1,14 @@
-import { ArrowUp, Check, ChevronLeft, ChevronRight, Pencil } from 'lucide-preact';
+import { ArrowUp, Check, ChevronLeft, ChevronRight, Pencil } from 'lucide-react';
 import { ChoiceDropdown } from '../../components/shared/ChoiceDropdown';
 import { DetailPaneIconAction } from '../../components/shared/DetailPaneIconAction';
 import { DocumentChangeActions } from '../../components/shared/DocumentChangeActions';
 import { DocumentCommentsButton, useDocumentComments } from '../../components/shared/DocumentComments';
 import { isLargeMarkdownDocument, type MarkdownChangePosition, type MarkdownDocumentHandle } from '../../components/MarkdownDocument';
-import { useQuery } from '@tanstack/preact-query';
+import { useQuery } from '@tanstack/react-query';
 import { queryClient } from '../../query/client';
 import { ROUTE_DATA_FRESH_MS } from '../../query/policy';
 import { browserResourceKeys } from '../../query/browserResources';
-import { useCallback, useEffect, useMemo, useRef, useState } from 'preact/hooks';
+import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
 
 import {
   getBriefing,
@@ -562,7 +562,7 @@ export function BriefingDocumentRenderer({
     setRenameOpen(true);
   };
 
-  const renameBriefing = async (event: Event) => {
+  const renameBriefing = async (event: FormEvent) => {
     event.preventDefault();
     const nextTitle = renameTitle.trim();
     if (!nextTitle || nextTitle === title || renameBusy) return;
@@ -847,7 +847,7 @@ export function BriefingDocumentRenderer({
             <form className="briefing-detail__rename-form" onSubmit={(event) => void renameBriefing(event)}>
               <label htmlFor="briefing-rename-input">Briefing title</label>
               <input id="briefing-rename-input" autoFocus value={renameTitle}
-                disabled={renameBusy} onInput={(event) => setRenameTitle(event.currentTarget.value)} />
+                disabled={renameBusy} onChange={(event) => setRenameTitle(event.currentTarget.value)} />
               {renameError ? <DetailPaneNotice severity="error" title="Briefing rename failed">{renameError}</DetailPaneNotice> : null}
               <div className="briefing-detail__rename-actions">
                 <button type="button" className="btn btn--ghost btn--sm" disabled={renameBusy} onClick={() => setRenameOpen(false)}>Cancel</button>

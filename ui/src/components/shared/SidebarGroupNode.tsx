@@ -1,5 +1,5 @@
 import { Icon } from '../icons/Icon';
-import type { ComponentChildren, JSX } from 'preact';
+import type { ReactNode, MouseEvent as ReactMouseEvent } from 'react';
 import { ContextualAction } from './ContextualAction';
 import { DisclosureChevronIcon } from './DisclosureChevronIcon';
 import { SidebarDisclosureRegion } from './SidebarDisclosureRegion';
@@ -17,7 +17,7 @@ type SidebarGroupNodeCommonProps = {
     label: string;
     onSelect(): void;
   };
-  children: ComponentChildren;
+  children: ReactNode;
   bodyAs?: 'div' | 'ul';
   className?: string;
   bodyClassName?: string;
@@ -34,7 +34,7 @@ type SidebarGroupNodeCommonProps = {
   };
   action?: {
     label: string;
-    icon: ComponentChildren;
+    icon: ReactNode;
     onPress(): void;
     /** Keep the action visible while this group is expanded. */
     persistentWhenExpanded?: boolean;
@@ -59,7 +59,7 @@ type SidebarGroupNodeProps = SidebarGroupNodeCommonProps & (
   }
   | {
     presentation: 'folder';
-    leadingIcon: ComponentChildren;
+    leadingIcon: ReactNode;
     count?: number;
     countLabel?: string;
     countVisibility?: 'always' | 'interaction';
@@ -116,7 +116,7 @@ export function SidebarGroupNode({
       {showMore ? <div className="sidebar-group-node__show-more-row">{showMore}</div> : null}
     </>
   );
-  const toggleFromHeader = (event: JSX.TargetedMouseEvent<HTMLDivElement>) => {
+  const toggleFromHeader = (event: ReactMouseEvent<HTMLDivElement>) => {
     const target = event.target as Element;
     if (target.closest('button, a, input, select, textarea, [role="button"]')) return;
     onToggle();

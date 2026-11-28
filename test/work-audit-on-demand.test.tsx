@@ -4,7 +4,7 @@ import { establishTestClientAccess } from './helpers/local-client-access';
 import { bindTestInstanceCatalog } from './helpers/instance-operation-fixtures';
 import { act, cleanup, fireEvent, screen, waitFor } from './helpers/dom.js';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import { h } from 'preact';
+import { createElement } from 'react';
 
 import { __resetBrowserSessionForTests } from '../ui/src/client-auth-token';
 import type { InstanceInfo } from '../ui/src/api';

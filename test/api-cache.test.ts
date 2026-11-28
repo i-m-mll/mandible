@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { setImmediate } from 'node:timers/promises';
 import { clearPersistedDetailCache, readPersistedDetail, writePersistedDetail } from '../ui/src/detail-cache';
-import { QueryObserver } from '@tanstack/preact-query';
+import { QueryObserver } from '@tanstack/react-query';
 import { waitFor } from './helpers/dom';
 import { artifactBackrefsOptions } from '../ui/src/query/details';
 import * as api from '../ui/src/api';

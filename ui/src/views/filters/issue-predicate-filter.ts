@@ -11,7 +11,7 @@
 // unchanged. The Timeline consumes these helpers directly, so any change here
 // changes both surfaces in lockstep — there is no second copy to drift.
 //
-// This file is pure logic only (no Preact/DOM); the chip-editing UI lives in
+// This file is pure logic only (no React/DOM); the chip-editing UI lives in
 // `./IssuePredicateFilter.tsx`. Keeping the AST-building logic framework-free
 // makes it trivially unit-testable for the round-trip assertion.
 

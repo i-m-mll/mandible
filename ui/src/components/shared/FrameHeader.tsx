@@ -1,6 +1,5 @@
-import { createContext, type ComponentChildren, type Ref } from 'preact';
-import { createPortal } from 'preact/compat';
-import { useContext, useLayoutEffect } from 'preact/hooks';
+import { createContext, type ReactNode, type Ref, useContext, useLayoutEffect } from 'react';
+import { createPortal } from 'react-dom';
 import { useAppShell } from '../../app-shell';
 
 const FrameHeaderContext = createContext(false);
@@ -17,7 +16,7 @@ export function FrameHeaderPortal({ host, headerRef, labelId, children }: {
   host: HTMLElement;
   headerRef?: Ref<HTMLDivElement>;
   labelId?: string;
-  children: ComponentChildren;
+  children: ReactNode;
 }): JSX.Element {
   const { active } = useAppShell();
   return createPortal(<FrameHeaderContext.Provider value>

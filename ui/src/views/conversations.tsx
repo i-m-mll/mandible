@@ -1,9 +1,8 @@
 import { readingManifestOptions } from '../query/readingPresentation';
 import { NativeSelect } from '../components/shared/NativeSelect';
 import { Icon } from '../components/icons/Icon';
-import type { ComponentChildren, Ref } from 'preact';
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'preact/hooks';
-import { CancelledError, isCancelledError, useQuery, useQueryClient } from '@tanstack/preact-query';
+import { type ReactNode, type Ref, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type DragEvent as ReactDragEvent, type KeyboardEvent as ReactKeyboardEvent, type SyntheticEvent } from 'react';
+import { CancelledError, isCancelledError, useQuery, useQueryClient } from '@tanstack/react-query';
 import { ViewSidebar } from '../components/ViewSidebar';
 import { VIEW_SIDEBAR_GEOMETRY } from '../view-sidebar-geometry';
 import { SidebarSearchFilterHeader } from '../components/shared/SidebarSearchFilterHeader';
@@ -278,16 +277,16 @@ type ChatDetailFrameProps = {
   state: ChatDetailState;
   className?: string;
   bodyClassName?: string;
-  header: ComponentChildren;
+  header: ReactNode;
   headerRef?: Ref<HTMLElement>;
-  subheader?: ComponentChildren;
-  notice?: ComponentChildren;
-  overlayControl?: ComponentChildren;
-  overlays?: ComponentChildren;
+  subheader?: ReactNode;
+  notice?: ReactNode;
+  overlayControl?: ReactNode;
+  overlays?: ReactNode;
   ariaBusy?: boolean;
-  onDragOverCapture?: (event: JSX.TargetedDragEvent<HTMLElement>) => void;
-  onDropCapture?: (event: JSX.TargetedDragEvent<HTMLElement>) => void;
-  children: ComponentChildren;
+  onDragOverCapture?: (event: ReactDragEvent<HTMLElement>) => void;
+  onDropCapture?: (event: ReactDragEvent<HTMLElement>) => void;
+  children: ReactNode;
 };
 
 export function ChatDetailFrame({
@@ -999,7 +998,7 @@ function WorkflowRunDialog({
     }
   };
 
-  const handleKeyDown = (event: JSX.TargetedKeyboardEvent<HTMLDivElement>): void => {
+  const handleKeyDown = (event: ReactKeyboardEvent<HTMLDivElement>): void => {
     if (event.key === 'Escape') {
       event.preventDefault();
       onClose();
@@ -1097,7 +1096,7 @@ function WorkflowRunDialog({
                   setSelectedWorkerIndex(index);
                   setFocusColumn('workers');
                 }}
-                onDblClick={() => {
+                onDoubleClick={() => {
                   if (worker.conversation_id) onNavigate(worker.conversation_id);
                 }}
               >
@@ -1249,7 +1248,7 @@ export function ConversationDetail({
   creationReceipt?: ConversationSpawnReceipt | null;
   onRetryCreation?: () => void;
   onUnavailable?: (conversationId: string) => void;
-  externalNotice?: ComponentChildren;
+  externalNotice?: ReactNode;
 }): JSX.Element {
   const queryClient = useQueryClient(appQueryClient);
   // The sidebar descriptor is published back through the app shell. Keep its
@@ -2211,10 +2210,10 @@ export function ConversationDetail({
     attachmentImportQueueRef.current = attachmentImportQueueRef.current.then(runBatch, runBatch);
   }, [canImportAttachments, continueBusy, conversationId, submitIntent?.state]);
 
-  const handleFileDragOver = useCallback((event: JSX.TargetedDragEvent<HTMLElement>) => {
+  const handleFileDragOver = useCallback((event: ReactDragEvent<HTMLElement>) => {
     if (event.dataTransfer?.types.includes('Files')) event.preventDefault();
   }, []);
-  const handleFileDrop = useCallback((event: JSX.TargetedDragEvent<HTMLElement>) => {
+  const handleFileDrop = useCallback((event: ReactDragEvent<HTMLElement>) => {
     if (!event.dataTransfer?.types.includes('Files')) return;
     event.preventDefault();
     event.stopPropagation();
@@ -2326,7 +2325,7 @@ export function ConversationDetail({
     if (submitIntent?.state === 'waiting') void dispatchSubmitIntent(submitIntent);
   }, [dispatchSubmitIntent, submitIntent]);
 
-  const handleContinueSubmit = useCallback((event: JSX.TargetedEvent<HTMLFormElement, Event>) => {
+  const handleContinueSubmit = useCallback((event: SyntheticEvent<HTMLFormElement>) => {
     event.preventDefault();
     if (pendingAttachmentImportsRef.current) {
       setContinueError('Wait for attachments to finish importing before sending.');
@@ -2369,7 +2368,7 @@ export function ConversationDetail({
     setSubmitIntent(intent);
   }, [sendBlocked, continueDraft, draftAttachments, control?.capability.kind, latestDagUuid, projectPendingIntent, submitIntent, conversationId, managedControlState.draft]);
 
-  const handleComposerKeyDown = useCallback((event: JSX.TargetedKeyboardEvent<HTMLTextAreaElement>) => {
+  const handleComposerKeyDown = useCallback((event: ReactKeyboardEvent<HTMLTextAreaElement>) => {
     if (event.key !== 'Enter') return;
     if (event.shiftKey && !event.metaKey && !event.ctrlKey) return;
     event.preventDefault();
@@ -2612,7 +2611,7 @@ export function ConversationDetail({
           <textarea
             className="conv-compose__input"
             value={continueDraft}
-            onInput={(event) => { const result = setDraftText(conversationId, event.currentTarget.value); if (!result.ok) setContinueError(result.error); }}
+            onChange={(event) => { const result = setDraftText(conversationId, event.currentTarget.value); if (!result.ok) setContinueError(result.error); }}
             onKeyDown={handleComposerKeyDown}
             placeholder="Message..."
             disabled={!canEditDraft}
@@ -2991,7 +2990,7 @@ function LiveSessionDetail({
   onNavigateConversation,
 }: {
   session: ConsoleSession;
-  notice?: ComponentChildren;
+  notice?: ReactNode;
   onNavigateConversation: (conversationId: string) => void;
 }): JSX.Element {
   const queryClient = useQueryClient(appQueryClient);
@@ -4373,7 +4372,7 @@ export function ConversationsView({
               {projectReorder.assistive}
               {projectChooserOpen ? (
                 <div className="chat-project-chooser" role="group" aria-label="Choose a shown project">
-                  <NativeSelect aria-label="Registered project" value={projectChooserSelection} onInput={(event) => setProjectChooserSelection(event.currentTarget.value)}>
+                  <NativeSelect aria-label="Registered project" value={projectChooserSelection} onChange={(event) => setProjectChooserSelection(event.currentTarget.value)}>
                     {registeredProjects.map((project) => (
                       <option key={project.id} value={registeredProjectSelectionValue(project)}>
                         {project.label}

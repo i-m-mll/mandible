@@ -1,5 +1,5 @@
 import { Icon } from '../icons/Icon';
-import type { ComponentChildren } from 'preact';
+import type { ReactNode } from 'react';
 import { CompactActivityRow } from '../shared/ChatDisclosure';
 import { presentReasoning } from '../../../../src/presentation/activity-presentation';
 import { ReasoningDetails } from '../shared/ReasoningDetails';
@@ -11,7 +11,7 @@ type ThinkingBlockProps = {
   onExpandedChange?: (expanded: boolean, trigger?: HTMLElement) => void;
   memberRefs?: string;
   detailsAvailable?: boolean;
-  headerMetadata?: ComponentChildren;
+  headerMetadata?: ReactNode;
 };
 
 export function ThinkingBlock({

@@ -13,7 +13,7 @@
  */
 import { cleanup, fireEvent, render, screen } from "./helpers/dom.js";
 import { afterEach, describe, expect, it } from "vitest";
-import { h } from "preact";
+import { createElement } from 'react';
 
 import {
   LedgerIssueDetail,
@@ -158,14 +158,14 @@ describe("umbrella children shelf", () => {
     screen.queryAllByRole("button").filter((el) => (el.textContent ?? "").includes(displayId));
 
   it("is wired into the pane: an umbrella lists its child exactly once", () => {
-    render(h(LedgerIssueDetail, { detail: detail() }));
+    render(createElement(LedgerIssueDetail, { detail: detail() }));
 
     fireEvent.click(screen.getByText("Children").closest("button")!);
     expect(rowsNaming("d894231")).toHaveLength(1);
   });
 
   it("keeps a mixed umbrella's non-child edges in Relationships, still exactly once each", () => {
-    render(h(LedgerIssueDetail, {
+    render(createElement(LedgerIssueDetail, {
       detail: detail({
         relationships: [
           relationship({ id: "rel-child" }),
@@ -185,7 +185,7 @@ describe("umbrella children shelf", () => {
   });
 
   it("shows the children shelf for any kind with canonical children", () => {
-    render(h(LedgerIssueDetail, { detail: detail({ labels: ["ui"] }) }));
+    render(createElement(LedgerIssueDetail, { detail: detail({ labels: ["ui"] }) }));
 
     fireEvent.click(screen.getByText("Children").closest("button")!);
     expect(rowsNaming("d894231")).toHaveLength(1);

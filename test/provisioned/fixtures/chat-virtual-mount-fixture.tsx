@@ -1,5 +1,6 @@
-import { render } from 'preact';
-import { useCallback, useEffect, useMemo, useRef, useState } from 'preact/hooks';
+import { createRoot } from 'react-dom/client';
+import { flushSync } from 'react-dom';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import { AppShellProvider, type AppRightSidebarDescriptor } from '../../../ui/src/app-shell';
 import { ConversationDetail } from '../../../ui/src/views/conversations';
@@ -273,4 +274,4 @@ function Fixture(): JSX.Element {
   );
 }
 
-render(<Fixture />, document.getElementById('root')!);
+flushSync(() => createRoot(document.getElementById('root')!).render(<Fixture />));

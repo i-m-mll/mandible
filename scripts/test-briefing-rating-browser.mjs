@@ -85,7 +85,8 @@ const contextualActionCssPath = path.join(repoRoot, 'ui/src/styles/contextual-ac
 const tokensCssPath = path.join(repoRoot, 'ui/src/styles/tokens.css');
 
 const entry = `
-  import { render } from 'preact';
+  import { flushSync } from 'react-dom';
+  import { createRoot } from 'react-dom/client';
   import { AppShellProvider } from ${JSON.stringify(appShellPath)};
   import { BriefingDocumentRenderer } from ${JSON.stringify(rendererPath)};
   import ${JSON.stringify(tokensCssPath)};
@@ -140,7 +141,7 @@ const entry = `
   const shell = { active: true, bottomPanel: null, registerBottomPanel: () => () => undefined, setViewSidebarWidth: () => undefined };
   const instance = { role: 'preview', operational_mutations: 'reject', operational_mutations_overridden: true,
     briefing_response_mutations: 'allow', db_path: '/private/browser.db', db_path_source: 'start_options' };
-  const mountRenderer = (root) => render(<AppShellProvider value={shell}><BriefingDocumentRenderer briefingId="briefing-browser" roundId="round-browser" instance={instance} /></AppShellProvider>, root);
+  const mountRenderer = (host) => flushSync(() => createRoot(host).render(<AppShellProvider value={shell}><BriefingDocumentRenderer briefingId="briefing-browser" roundId="round-browser" instance={instance} /></AppShellProvider>));
   mountRenderer(document.getElementById('root'));
   window.__mountDuplicateRenderer = () => mountRenderer(document.getElementById('duplicate-root'));
 `;
@@ -264,8 +265,7 @@ try {
   await build({
     stdin: { contents: entry, loader: 'tsx', resolveDir: repoRoot, sourcefile: 'briefing-rating-browser.tsx' },
     outfile: path.join(temporaryRoot, 'bundle.js'), bundle: true, format: 'iife', target: 'chrome120',
-    jsx: 'automatic', jsxImportSource: 'preact', nodePaths: [dependencyRoot],
-    alias: { react: 'preact/compat', 'react-dom': 'preact/compat', 'react/jsx-runtime': 'preact/jsx-runtime' },
+    jsx: 'automatic', nodePaths: [dependencyRoot],
     logLevel: 'silent',
   });
   await writeFile(path.join(temporaryRoot, 'index.html'), '<!doctype html><meta charset="utf-8"><link rel="stylesheet" href="/bundle.css"><div id="root"></div><div id="duplicate-root" hidden></div><script src="/bundle.js"></script>');

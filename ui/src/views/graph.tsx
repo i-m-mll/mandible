@@ -1,5 +1,5 @@
 import { Icon } from '../components/icons/Icon';
-import { useEffect, useMemo, useRef, useState } from 'preact/hooks';
+import { useEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from 'react';
 import {
   Background,
   Controls,
@@ -534,7 +534,7 @@ function TokenMultiSelect({
     inputRef.current?.focus();
   };
 
-  const handleKeyDown = (event: KeyboardEvent) => {
+  const handleKeyDown = (event: ReactKeyboardEvent<HTMLInputElement>) => {
     if (event.key === 'ArrowDown') {
       event.preventDefault();
       setOpen(true);
@@ -595,7 +595,7 @@ function TokenMultiSelect({
           onBlur={() => {
             setTimeout(() => setOpen(false), 110);
           }}
-          onInput={(event) => {
+          onChange={(event) => {
             setInput((event.target as HTMLInputElement).value);
             setOpen(true);
             setActiveIndex(0);

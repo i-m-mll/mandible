@@ -19,7 +19,7 @@
 // After confirmation the dialog stays open and reports the outcome, including
 // an honest failure: a spawn that could not start is shown as a failure with
 // the daemon's reason, never as a silent close.
-import { useEffect, useState } from 'preact/hooks';
+import { useEffect, useState } from 'react';
 import { DetailPaneNotice } from '../shared/DetailPaneNotice';
 
 import {

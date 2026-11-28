@@ -1,4 +1,4 @@
-import { hashKey } from '@tanstack/preact-query';
+import { hashKey } from '@tanstack/react-query';
 import { projectionKeys } from '../ui/src/query/projectionKeys';
 // @vitest-environment jsdom
 import { AppShellProvider } from '../ui/src/app-shell';

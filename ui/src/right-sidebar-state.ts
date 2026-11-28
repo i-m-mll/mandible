@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'preact/hooks';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 export const APP_RIGHT_SIDEBAR_DEFAULT_MIN_WIDTH = 300;
 export const APP_RIGHT_SIDEBAR_DEFAULT_MAX_WIDTH = 720;

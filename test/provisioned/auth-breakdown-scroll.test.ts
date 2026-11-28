@@ -58,7 +58,7 @@ class ChromeSession {
 it('keeps controls fixed, files on one line and native wheel input inside the item viewport at both widths', async () => {
   const directory = mkdtempSync(join(testRuntimeRoot, 'mandible-breakdown-browser-'));
   const bundled = buildSync({ entryPoints: [resolve('test/provisioned/fixtures/auth-breakdown-layout-fixture.tsx')],
-    bundle: true, write: false, format: 'iife', platform: 'browser', target: 'es2020', jsx: 'automatic', jsxImportSource: 'preact' });
+    bundle: true, write: false, format: 'iife', platform: 'browser', target: 'es2020', jsx: 'automatic' });
   const styles = [
     bundleShellTokens(),
     ...['collapsible-panel.css', 'disclosure-chevron.css', 'auth.css']
@@ -71,7 +71,7 @@ it('keeps controls fixed, files on one line and native wheel input inside the it
     .auth-detail__body>*{flex:none}.additional-context{height:1100px}
   </style><div id="root"></div><script>${bundled.outputFiles[0]!.text.replaceAll('</script', '<\\/script')}</script>`);
   const navigationBundle = buildSync({ entryPoints: [resolve('test/provisioned/fixtures/auth-file-navigation-fixture.tsx')], outdir: join(directory, 'navigation-assets'),
-    bundle: true, write: false, format: 'iife', platform: 'browser', target: 'es2020', jsx: 'automatic', jsxImportSource: 'preact',
+    bundle: true, write: false, format: 'iife', platform: 'browser', target: 'es2020', jsx: 'automatic',
     external: ['@pierre/diffs/worker/worker-portable.js?url'] });
   const navigationStyles = buildSync({ entryPoints: [resolve('ui/src/style.css')], bundle: true, write: false, loader: { '.woff': 'empty', '.woff2': 'empty', '.ttf': 'empty' } }).outputFiles[0]!.text.replace(/@import[^;]+;/g, '');
   const navigationHtml = join(directory, 'navigation.html');

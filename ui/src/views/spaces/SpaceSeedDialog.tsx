@@ -18,7 +18,7 @@ import { Icon } from '../../components/icons/Icon';
 // Per the project Dataful UX State rule the dialog is pure local view state:
 // the only canonical mutation is the explicit user-triggered seed POST.
 
-import { useCallback, useMemo, useState } from 'preact/hooks';
+import { useCallback, useMemo, useState } from 'react';
 import { graphOptions } from "../../query/graph";
 import { useProjectionQuery } from "../../query/useProjectionQuery";
 import { detailQueryData } from "../../query/snapshots";
@@ -255,7 +255,7 @@ export function SpaceSeedDialog({
             <input
               value={issueId}
               data-testid="seed-issue-input"
-              onInput={(event) => setIssueId((event.currentTarget as HTMLInputElement).value)}
+              onChange={(event) => setIssueId((event.currentTarget as HTMLInputElement).value)}
               placeholder="e.g. 27a5026"
               list="space-seed-issue-options"
             />
@@ -271,7 +271,7 @@ export function SpaceSeedDialog({
             <input
               value={labelValue}
               data-testid="seed-label-input"
-              onInput={(event) => setLabelValue((event.currentTarget as HTMLInputElement).value)}
+              onChange={(event) => setLabelValue((event.currentTarget as HTMLInputElement).value)}
               placeholder="e.g. feature"
               list="space-seed-label-options"
             />

@@ -9,7 +9,7 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-it('mounts the bundled Agentation toolbar through Mandible Preact compatibility', () => {
+it('mounts the bundled Agentation toolbar', () => {
   const entries = new Map<string, string>();
   vi.stubGlobal('localStorage', {
     getItem: (key: string) => entries.get(key) ?? null,

@@ -1,5 +1,4 @@
-import { useLayoutEffect, useState } from 'preact/hooks';
-import type { ComponentType } from 'preact';
+import { useLayoutEffect, useState, type ComponentType } from 'react';
 
 import {
   ApiError,

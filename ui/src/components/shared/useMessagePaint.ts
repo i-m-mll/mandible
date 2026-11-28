@@ -1,4 +1,4 @@
-import { useLayoutEffect, useState } from 'preact/hooks';
+import { useLayoutEffect, useState } from 'react';
 
 /** One visible-content paint boundary for message menus and source-owner focus. */
 export function useMessagePaint(actionRoot: { current: HTMLElement | null }, menuOpen: boolean) {

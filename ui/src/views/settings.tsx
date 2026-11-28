@@ -3,9 +3,9 @@ import { INTERFACE_NOTES_EMBED, type EmbedGrant } from '../../../src/interface-n
 import { AgentIntegrations } from '../components/AgentIntegrations';
 import { currentRoute, subscribeRouteChanges, viewHref } from '../routing';
 import { NativeSelect } from '../components/shared/NativeSelect';
+import { CommitInput } from '../components/shared/CommitInput';
 import { Icon } from '../components/icons/Icon';
-import { useCallback, useEffect, useMemo, useRef, useState } from 'preact/hooks';
-import type { ComponentChildren, VNode } from 'preact';
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode, type ReactElement, type ChangeEvent } from 'react';
 import { AppOperationalNoticeOutlet } from '../app-shell';
 import { appTip } from '../components/shared/AppHoverTips';
 import { DetailPaneNotice } from '../components/shared/DetailPaneNotice';
@@ -152,7 +152,7 @@ const SETTINGS_SECTIONS = {
 
 function SettingsSectionShell(props: {
   section: SettingsSectionDefinition;
-  children: ComponentChildren;
+  children: ReactNode;
   testId?: string;
 }): JSX.Element {
   return (
@@ -394,7 +394,7 @@ function NumberInput(props: {
           aria-label={props.label}
           aria-invalid={saveState.error != null || (value !== '' && normalizeValue(value) == null)}
           value={value}
-          onInput={(e) => {
+          onChange={(e) => {
             initialized.current = true;
             setValue((e.target as HTMLInputElement).value);
           }}
@@ -424,7 +424,7 @@ function SelectInput(props: {
   const [saving, setSaving] = useState(false);
   const current = props.settings[props.settingKey] ?? props.options[0];
 
-  const handleChange = useCallback(async (e: Event) => {
+  const handleChange = useCallback(async (e: ChangeEvent<HTMLSelectElement>) => {
     const newValue = (e.target as HTMLSelectElement).value;
     setSaving(true);
     try {
@@ -756,7 +756,7 @@ function InstructionsDeliverySection(props: {
                   type="text"
                   className="settings-view__input settings-view__input--wide"
                   value={targetPathDrafts[target.path] ?? target.path}
-                  onInput={(e) => {
+                  onChange={(e) => {
                     const value = (e.target as HTMLInputElement).value;
                     setTargetPathDrafts((drafts) => ({ ...drafts, [target.path]: value }));
                   }}
@@ -802,7 +802,7 @@ function InstructionsDeliverySection(props: {
             type="text"
             className="settings-view__input settings-view__input--wide"
             value={targetPath}
-            onInput={(e) => setTargetPath((e.target as HTMLInputElement).value)}
+            onChange={(e) => setTargetPath((e.target as HTMLInputElement).value)}
             disabled={!props.settingsAllowed || saving === 'instructions.delivery'}
             aria-label="New instruction target path"
           />
@@ -844,7 +844,7 @@ function InstructionsDeliverySection(props: {
               type="text"
               className="settings-view__input settings-view__input--wide"
               value={postExport}
-              onInput={(e) => setPostExport((e.target as HTMLInputElement).value)}
+              onChange={(e) => setPostExport((e.target as HTMLInputElement).value)}
               disabled={!props.settingsAllowed || saving === 'instructions.delivery'}
               aria-label="Instructions post-export hook"
             />
@@ -994,7 +994,7 @@ function DesktopDaemonSection(props: { section: SettingsSectionDefinition; insta
     };
   }, [desktopShell, hostStatusAllowed]);
 
-  const handleLaunchModeChange = useCallback(async (e: Event) => {
+  const handleLaunchModeChange = useCallback(async (e: ChangeEvent<HTMLSelectElement>) => {
     if (!hostActionsAllowed) return;
     const value = (e.target as HTMLSelectElement).value as DesktopDaemonLaunchMode;
     setAction('mode');
@@ -1258,7 +1258,7 @@ function BackupSection(props: { section: SettingsSectionDefinition; instance?: I
     }
   }, [settingsAllowed, status]);
 
-  const handleIntervalChange = useCallback(async (e: Event) => {
+  const handleIntervalChange = useCallback(async (e: ChangeEvent<HTMLSelectElement>) => {
     if (!settingsAllowed) return;
     const hours = parseInt((e.target as HTMLSelectElement).value, 10);
     if (!Number.isFinite(hours)) return;
@@ -1369,7 +1369,7 @@ function BackupSection(props: { section: SettingsSectionDefinition; instance?: I
               className="settings-view__input settings-view__input--wide"
               type="text"
               value={destinationInput}
-              onInput={(e) => setDestinationInput((e.target as HTMLInputElement).value)}
+              onChange={(e) => setDestinationInput((e.target as HTMLInputElement).value)}
               aria-label="Backup destination"
               aria-invalid={destinationSaveState.error != null || normalizeBackupDestination(destinationInput) == null}
               disabled={!settingsAllowed}
@@ -1547,7 +1547,7 @@ export function SettingsView(props: SettingsViewProps): JSX.Element {
     }
   }, [instance, saveAppearanceSetting, showFeedback]);
 
-  const sectionViews: VNode<{ section: SettingsSectionDefinition }>[] = [
+  const sectionViews: ReactElement<{ section: SettingsSectionDefinition }>[] = [
       <SettingsSectionShell key={SETTINGS_SECTIONS.notifications.id} section={SETTINGS_SECTIONS.notifications}>
         <SettingsSectionHeader
           section={SETTINGS_SECTIONS.notifications}
@@ -1587,7 +1587,7 @@ export function SettingsView(props: SettingsViewProps): JSX.Element {
                 type="text"
                 className="settings-view__input settings-view__input--narrow"
                 value={quietHours}
-                onInput={(e) => {
+                onChange={(e) => {
                   quietInitialized.current = true;
                   setQuietHours((e.target as HTMLInputElement).value);
                 }}
@@ -1748,7 +1748,7 @@ export function SettingsView(props: SettingsViewProps): JSX.Element {
                 type="text"
                 className="settings-view__input settings-view__input--wide"
                 value={issueDefaultFilter}
-                onInput={(e) => {
+                onChange={(e) => {
                   issueFilterInitialized.current = true;
                   setIssueDefaultFilter((e.target as HTMLInputElement).value);
                 }}
@@ -1782,7 +1782,7 @@ export function SettingsView(props: SettingsViewProps): JSX.Element {
           ] as const).map(([key, label, desc, options]) => (
             <div className="settings-view__select-row" data-settings-searchable key={key}>
               <div className="settings-view__select-info">
-                <label className="settings-view__select-label" for={`settings-${key}`}>{label}</label>
+                <label className="settings-view__select-label" htmlFor={`settings-${key}`}>{label}</label>
                 <span className="settings-view__select-desc" id={`settings-${key}-description`}>{desc}</span>
               </div>
               <div className="settings-view__number-controls">
@@ -1806,11 +1806,11 @@ export function SettingsView(props: SettingsViewProps): JSX.Element {
           ] as const).map(([key, label, desc]) => (
             <div className="settings-view__text-row" data-settings-searchable key={key}>
               <div className="settings-view__text-info">
-                <label className="settings-view__text-label" for={`settings-${key}`}>{label}</label>
+                <label className="settings-view__text-label" htmlFor={`settings-${key}`}>{label}</label>
                 <span className={key === 'chat_stream_max_width_px' ? 'sr-only' : 'settings-view__text-desc'} id={`settings-${key}-description`}>{desc}</span>
               </div>
               <div className="settings-view__number-controls">
-                <input
+                <CommitInput
                   id={`settings-${key}`}
                   className="settings-view__number-input"
                   type="number"
@@ -1821,8 +1821,7 @@ export function SettingsView(props: SettingsViewProps): JSX.Element {
                   aria-describedby={`settings-${key}-description`}
                   value={appearanceSettingValue(appearance, key)}
                   disabled={!canSaveAppearance(key) || saving === key}
-                  onChange={(event) => {
-                    const value = (event.target as HTMLInputElement).value;
+                  onCommit={(value) => {
                     if (key === 'chat_stream_max_width_px' ? parseChatStreamMaxWidthPx(value) !== null : Number.isInteger(Number(value)) && Number(value) >= 10 && Number(value) <= 20) {
                       void handleAppearanceField(key, value);
                     }
@@ -2002,7 +2001,7 @@ export function SettingsView(props: SettingsViewProps): JSX.Element {
             type="text"
             className="settings-view__input"
             value={protectedBranches}
-            onInput={(e) => {
+            onChange={(e) => {
               initialized.current = true;
               setProtectedBranches((e.target as HTMLInputElement).value);
             }}
@@ -2170,7 +2169,7 @@ export function SettingsView(props: SettingsViewProps): JSX.Element {
               type="search"
               className="settings-view__input"
               value={searchQuery}
-              onInput={(event) => setSearchQuery((event.target as HTMLInputElement).value)}
+              onChange={(event) => setSearchQuery((event.target as HTMLInputElement).value)}
               aria-label="Search individual settings"
               placeholder="Find a setting"
             />

@@ -1,5 +1,4 @@
-import type { ComponentChildren } from 'preact';
-import { useState } from 'preact/hooks';
+import { type ReactNode, useState } from 'react';
 import type { TrackedBriefingDocument } from '../../../../src/contracts';
 import { isMarkdownFile } from '../../../../src/presentation/markdown-file';
 import { MarkdownDocument, PlainTextDocument } from '../../components/MarkdownDocument';
@@ -7,7 +6,7 @@ import { CollapsiblePanel } from '../../components/shared/CollapsiblePanel';
 import { DetailPaneNotice } from '../../components/shared/DetailPaneNotice';
 import { BRIEFING_MARKDOWN_PREVIEW } from './BriefingDirectiveControls';
 
-export function TrackedBriefingDisclosure({ title, children }: { title: ComponentChildren; children: ComponentChildren }) {
+export function TrackedBriefingDisclosure({ title, children }: { title: ReactNode; children: ReactNode }) {
   const [expanded, setExpanded] = useState(false);
   return <CollapsiblePanel title={title} expanded={expanded} onExpandedChange={setExpanded}>{children}</CollapsiblePanel>;
 }
@@ -16,7 +15,7 @@ export function TrackedBriefingDocumentPanel({ document, showCommit, pending, ch
   document: TrackedBriefingDocument;
   showCommit?: boolean;
   pending?: number;
-  children?: ComponentChildren;
+  children?: ReactNode;
 }) {
   const { path, project_key, commit_sha } = document;
   return (

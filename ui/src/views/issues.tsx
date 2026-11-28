@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'preact/hooks';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   addLedgerIssueComment,
   getIssueRepos,
@@ -20,7 +20,7 @@ import { rememberEntityRoute } from '../query/entityRoute';
 import { useEntityRoute } from '../hooks/useEntityRoute';
 import { EntityRouteState, isUnopenedEntityRoute } from '../components/shared/EntityRouteState';
 import { renderInlineMarkdown } from '../lib/markdown';
-import { hashKey } from "@tanstack/preact-query";
+import { hashKey } from "@tanstack/react-query";
 import { queryClient } from "../query/client";
 import { issueDetailOptions, issueInitialDetailOptions, publishIssueDetail, refreshIssueDetail, detailQueryData } from "../query/details";
 import { removeInterfaceNoteFromComment } from "../annotation/interfaceNotesApi";

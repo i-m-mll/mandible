@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef } from 'preact/hooks';
+import { useEffect, useMemo, useRef } from 'react';
 
 import { parseCommentRefTarget, parseIssueRefTarget } from '../../../../src/ledger/authored-references';
 import { renderMarkdown } from '../../lib/markdown';

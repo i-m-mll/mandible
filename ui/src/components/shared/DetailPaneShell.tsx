@@ -1,5 +1,4 @@
-import { createContext, type ComponentChildren, type Ref } from 'preact';
-import { useCallback, useId, useLayoutEffect, useMemo, useRef, useState } from 'preact/hooks';
+import { createContext, type ReactNode, type Ref, useCallback, useId, useLayoutEffect, useMemo, useRef, useState, type DragEvent as ReactDragEvent } from 'react';
 import { AppOperationalNoticeOutlet } from '../../app-shell';
 import { FrameHeaderPortal, useFrameHeaderHost } from './FrameHeader';
 
@@ -13,7 +12,7 @@ export type DetailPanePresentation = 'main' | 'sidebar';
  * the shell still renders exactly one outer footer boundary.
  */
 type DetailPaneShellFooter = {
-  content: ComponentChildren;
+  content: ReactNode;
   ariaLabel?: string;
   /** Overlay keeps the body as the full-height scroll owner and masks beneath the footer. */
   mode?: 'anchored' | 'overlay';
@@ -32,21 +31,21 @@ type DetailPaneShellProps = {
   headerRef?: Ref<HTMLElement>;
   bodyRef?: Ref<HTMLDivElement>;
   /** One anchored header composition. Omit for a headerless detail view. */
-  header?: ComponentChildren;
+  header?: ReactNode;
   /** Explicit primary compact-header placement; embedded/modal headers remain in the pane. */
   headerPlacement?: 'pane' | 'frame';
-  subheader?: ComponentChildren;
+  subheader?: ReactNode;
   /** One anchored notice boundary between the header region and scrolling body. */
-  notice?: ComponentChildren;
+  notice?: ReactNode;
   /** Selection-driven anchored content. Omit or pass null to hide the slot. */
   footer?: DetailPaneShellFooter | null;
   /** A floating control above the scrolling body, such as the Chat composer. */
-  overlayControl?: ComponentChildren;
-  overlays?: ComponentChildren;
-  children: ComponentChildren;
+  overlayControl?: ReactNode;
+  overlays?: ReactNode;
+  children: ReactNode;
   ariaBusy?: boolean;
-  onDragOverCapture?: (event: JSX.TargetedDragEvent<HTMLElement>) => void;
-  onDropCapture?: (event: JSX.TargetedDragEvent<HTMLElement>) => void;
+  onDragOverCapture?: (event: ReactDragEvent<HTMLElement>) => void;
+  onDropCapture?: (event: ReactDragEvent<HTMLElement>) => void;
 };
 
 type DetailPaneOverlayContextValue = {
@@ -115,7 +114,7 @@ export function DetailPaneShell({
   const shellRef = useRef<HTMLElement | null>(null);
   const footerRef = useRef<HTMLElement | null>(null);
   const overlayControlRef = useRef<HTMLDivElement | null>(null);
-  // Preact may replay callback refs during a descendant-driven render. DOM
+  // A callback ref may be replayed during a descendant-driven render. DOM
   // ownership is state only when the node identity actually changes; writing
   // the same node back here otherwise queues the shell forever.
   const setBodyNode = useCallback((node: HTMLDivElement | null) => {

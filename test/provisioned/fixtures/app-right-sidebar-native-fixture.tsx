@@ -1,12 +1,12 @@
 import { Icon } from '../../../ui/src/components/icons/Icon';
 import { useAnchoredMenu } from '../../../ui/src/hooks/useAnchoredMenu';
 import { DetailPaneMenuTrigger } from '../../../ui/src/components/shared/DetailPaneMenuTrigger';
-import { render } from 'preact';
-import { useCallback } from 'preact/hooks';
+import { createRoot } from 'react-dom/client';
+import { flushSync } from 'react-dom';
+import { useCallback, useContext, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { AppFrame } from '../../../ui/src/app-frame';
 import { CHROME_APPEARANCE_DEFAULTS, normalizeChromeAppearance } from '../../../ui/src/chrome-appearance';
 import { ViewSidebar } from '../../../ui/src/components/ViewSidebar';
-import { useContext, useLayoutEffect, useMemo, useRef, useState } from 'preact/hooks';
 
 import { ApiError } from '../../../ui/src/api';
 import {
@@ -212,5 +212,5 @@ function Harness({ surface }: { surface: Surface }): JSX.Element {
 }
 
 const surface = (new URLSearchParams(location.search).get('surface') ?? 'chat') as Surface;
-render(<Harness surface={surface} />, document.body);
+flushSync(() => createRoot(document.body).render(<Harness surface={surface} />));
 document.title = 'ready';

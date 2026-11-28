@@ -1,5 +1,5 @@
-import { useQuery } from '@tanstack/preact-query';
-import { useState } from 'preact/hooks';
+import { useQuery } from '@tanstack/react-query';
+import { useState } from 'react';
 import { resolvedArtifactRecord } from '../../../src/artifact-identity';
 import { useViewActive } from '../app-shell';
 import { isApiErrorStatus } from '../api';

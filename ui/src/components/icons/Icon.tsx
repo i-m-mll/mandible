@@ -1,4 +1,3 @@
-import type { JSX } from 'preact';
 import { appIcons } from './config';
 import type { IconName, IconSourceProps } from './types';
 

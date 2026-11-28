@@ -1,8 +1,7 @@
-import type { ComponentChildren } from 'preact';
-import { useCallback, useLayoutEffect, useRef, useState } from 'preact/hooks';
+import { type ReactNode, useCallback, useLayoutEffect, useRef, useState } from 'react';
 
 export function OverflowFade({ children, className = '', lines = 10, direction = 'vertical', scroller }: {
-  children: ComponentChildren;
+  children: ReactNode;
   className?: string;
   lines?: number;
   direction?: 'vertical' | 'horizontal';

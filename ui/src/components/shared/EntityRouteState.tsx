@@ -1,4 +1,4 @@
-import type { ComponentChildren } from 'preact';
+import type { ReactNode } from 'react';
 import type { EntityKind } from '../../../../src/app-routes';
 import type { AuthRequestType, ResolverMatch } from '../../../../src/contracts';
 import type { EntityRouteResolution } from '../../hooks/useEntityRoute';
@@ -23,7 +23,7 @@ export function isUnopenedEntityRoute(resolution: EntityRouteResolution): resolu
   return resolution.status !== 'none' && resolution.status !== 'resolved';
 }
 
-function RouteStatePane({ children }: { children?: ComponentChildren }): JSX.Element {
+function RouteStatePane({ children }: { children?: ReactNode }): JSX.Element {
   return (
     <DetailPaneShell className="entity-route-state" bodyClassName="entity-route-state__body">
       <div className="entity-route-state__content">{children}</div>
@@ -32,7 +32,7 @@ function RouteStatePane({ children }: { children?: ComponentChildren }): JSX.Ele
 }
 
 /** The card an unopened entity path presents, headed by its one-sentence explanation. */
-function RouteStateCard({ heading, children }: { heading: ComponentChildren; children?: ComponentChildren }): JSX.Element {
+function RouteStateCard({ heading, children }: { heading: ReactNode; children?: ReactNode }): JSX.Element {
   return (
     <section className="ledger-comment-card">
       <div className="ledger-comment-card__header"><span>{heading}</span></div>

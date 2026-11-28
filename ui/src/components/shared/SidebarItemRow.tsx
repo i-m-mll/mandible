@@ -1,6 +1,5 @@
 import { Icon } from '../icons/Icon';
-import type { ComponentChildren, JSX } from 'preact';
-import { useCallback, useLayoutEffect, useRef, useState } from 'preact/hooks';
+import { type ReactNode, useCallback, useLayoutEffect, useRef, useState, type KeyboardEventHandler } from 'react';
 import { useAnchoredMenu } from '../../hooks/useAnchoredMenu';
 import { ContextualAction } from './ContextualAction';
 import { appTip } from './AppHoverTips';
@@ -17,21 +16,21 @@ type SidebarItemRowProps = {
   provider?: SidebarItemProvider;
   reserveProviderSlot?: boolean;
   trailingReveal?: 'interaction' | 'persistent-pin';
-  leading?: ComponentChildren;
-  badges?: ComponentChildren;
-  detail?: ComponentChildren;
-  actions?: ComponentChildren;
+  leading?: ReactNode;
+  badges?: ReactNode;
+  detail?: ReactNode;
+  actions?: ReactNode;
   selectRef?: (element: HTMLButtonElement | null) => void;
   tabIndex?: number;
   ariaCurrent?: 'true';
   onSelect(): void;
-  onKeyDown?: JSX.KeyboardEventHandler<HTMLButtonElement>;
+  onKeyDown?: KeyboardEventHandler<HTMLButtonElement>;
   reorder?: SidebarReorderBinding;
 };
 
 type SidebarLeadingActionRowProps = {
   label: string;
-  icon: ComponentChildren;
+  icon: ReactNode;
   onPress(): void;
   testId?: string;
 };
@@ -169,7 +168,7 @@ export function SidebarItemBadge({
   title,
   ariaLabel,
 }: {
-  children: ComponentChildren;
+  children: ReactNode;
   className?: string;
   title?: string;
   ariaLabel?: string;

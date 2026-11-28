@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, expect, it } from 'vitest';
-import { useState } from 'preact/hooks';
+import { useState } from 'react';
 import { cleanup, fireEvent, render } from './helpers/dom';
 import { CodexParser } from '../src/parsers/codex';
 import type { ActivityItem } from '../src/parsers/types';

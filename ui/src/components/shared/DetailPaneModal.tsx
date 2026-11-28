@@ -1,6 +1,5 @@
-import type { ComponentChildren } from 'preact';
-import { createPortal } from 'preact/compat';
-import { useContext, useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks';
+import { type ReactNode, useContext, useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from 'react';
+import { createPortal } from 'react-dom';
 import { DetailPaneOverlayContext } from './DetailPaneShell';
 import { OverlayCloseButton } from './OverlayCloseButton';
 
@@ -23,8 +22,8 @@ export type DetailPaneModalProps = {
   className?: string;
   panelClassName?: string;
   /** Controls placed in the header before the close control. */
-  headerActions?: ComponentChildren;
-  children: ComponentChildren;
+  headerActions?: ReactNode;
+  children: ReactNode;
 };
 
 type PaneBounds = {
@@ -151,7 +150,7 @@ export function DetailPaneModal({
         '--detail-pane-modal-right': `${bounds.right}px`,
         '--detail-pane-modal-bottom': `${bounds.bottom}px`,
         '--detail-pane-modal-left': `${bounds.left}px`,
-      } as JSX.CSSProperties
+      } as CSSProperties
     : undefined;
 
   const modal = (

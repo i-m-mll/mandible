@@ -1,6 +1,6 @@
-import { render } from 'preact';
-import { createPortal } from 'preact/compat';
-import { useState } from 'preact/hooks';
+import { createRoot } from 'react-dom/client';
+import { flushSync, createPortal } from 'react-dom';
+import { useState } from 'react';
 import { AppFrame } from '../../../ui/src/app-frame';
 import { appHistory } from '../../../ui/src/app-history';
 import { useAppHistory } from '../../../ui/src/hooks/useAppHistory';
@@ -26,7 +26,7 @@ function Fixture(): JSX.Element {
     <aside className="view-sidebar"><span>Sidebar UI</span><input aria-label="Search" /></aside><main className="proof-main"><a id="app-link" href="/b"><span>App navigation</span></a><p>Selectable workspace content</p></main>
   </AppFrame>{header ? createPortal(<button {...appTip('Portaled action')} aria-label="Portaled action"><span>Action</span></button>, header) : null}</div>;
 }
-render(<Fixture />, document.getElementById('root')!);
+flushSync(() => createRoot(document.getElementById('root')!).render(<Fixture />));
 const assert = (condition: unknown, label: string) => { if (!condition) throw new Error(label); };
 const wait = () => new Promise<void>(resolve => setTimeout(resolve, 0));
 async function until(predicate: () => boolean, label: string): Promise<void> {

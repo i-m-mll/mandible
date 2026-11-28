@@ -1,4 +1,3 @@
-import type { JSX } from 'preact/jsx-runtime';
 import { OverlayCloseButton } from '../components/shared/OverlayCloseButton';
 import type { ChatUsageSummary } from './contextUsage';
 import { getContextSeverity } from './contextUsage';

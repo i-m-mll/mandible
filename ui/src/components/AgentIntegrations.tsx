@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'preact/hooks';
+import { useEffect, useState } from 'react';
 import { getOptionalIntegrations, updateOptionalIntegration, canPerformOperation, type InstanceInfo } from '../api';
 import type { OptionalIntegrations, OptionalIntegration } from '../../../src/optional-integrations';
 import { viewHref } from '../routing';

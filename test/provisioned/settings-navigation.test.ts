@@ -11,7 +11,7 @@ it('keeps actual Settings navigation aligned through movement, filtering and lay
   const directory = mkdtempSync(join(testRuntimeRoot, 'settings-navigation-'));
   const bundle = buildSync({ entryPoints: [resolve('test/provisioned/fixtures/settings-navigation-fixture.tsx')],
     outdir: directory, bundle: true, write: false, format: 'iife', platform: 'browser', target: 'es2020',
-    jsx: 'automatic', jsxImportSource: 'preact' });
+    jsx: 'automatic' });
   const styles = buildSync({ entryPoints: [resolve('ui/src/style.css')], bundle: true, write: false }).outputFiles[0]!.text;
   const html = join(directory, 'index.html');
   writeFileSync(html, `<!doctype html><style>${styles.replace(/@import[^;]+;/g, '')}

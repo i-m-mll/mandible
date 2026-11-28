@@ -1,13 +1,13 @@
 // @vitest-environment jsdom
 import { readPersistedDetail, writePersistedDetail } from '../ui/src/detail-cache';
-import { hashKey } from '@tanstack/preact-query';
+import { hashKey } from '@tanstack/react-query';
 import { detailKeys } from '../ui/src/query/detailKeys';
 import { queryClient } from '../ui/src/query/client';
 import { invalidateDashboardApiCacheForEvent } from '../ui/src/api';
 import { issueDetailProjection, render } from './helpers/ui-workspace-fixture';
 import { screen, fireEvent, waitFor, cleanup, act } from './helpers/dom.js';
 import { describe, expect, it, vi } from 'vitest';
-import { h } from 'preact';
+import { createElement } from 'react';
 import { IssuesView, type IssueRepoSummary } from '../ui/src/views/issues';
 import { rememberEntityRoute } from '../ui/src/query/entityRoute';
 
@@ -62,7 +62,7 @@ describe('issue deep links', () => {
     vi.stubGlobal('fetch', vi.fn((input: RequestInfo) => new Promise<Response>((resolve) => {
       pending.set(String(input).includes('stage=initial') ? 'initial' : 'full', resolve);
     })));
-    render(h(IssuesView, { repos, onRescan: async () => undefined, ...routed('4c26383') }));
+    render(createElement(IssuesView, { repos, onRescan: async () => undefined, ...routed('4c26383') }));
     await waitFor(() => expect(pending.size).toBe(2));
     await act(async () => pending.get('full')!(Response.json(issueDetailProjection({ displayId: '4c26383', title: 'Complete detail', comments: ['Complete timeline'] }))));
     expect(await screen.findByRole('heading', { name: 'Complete detail' })).toBeTruthy();
@@ -83,7 +83,7 @@ describe('issue deep links', () => {
       reads += 1;
       return reads === 1 ? Promise.resolve(Response.json(before)) : new Promise<Response>((resolve) => { finishOld = resolve; });
     }));
-    render(h(IssuesView, { repos, onRescan: async () => undefined, ...routed('4c26383'), defaultFilter: 'status:all' }));
+    render(createElement(IssuesView, { repos, onRescan: async () => undefined, ...routed('4c26383'), defaultFilter: 'status:all' }));
     expect(await screen.findByRole('heading', { name: 'Comment race' })).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: 'Add Comment' }));
     const draft = screen.getByPlaceholderText('Write a comment...') as HTMLTextAreaElement;
@@ -110,7 +110,7 @@ describe('issue deep links', () => {
       }
       return Promise.resolve(Response.json(conflicted ? latest : before));
     }));
-    render(h(IssuesView, { repos, onRescan: async () => undefined, ...routed('4c26383') }));
+    render(createElement(IssuesView, { repos, onRescan: async () => undefined, ...routed('4c26383') }));
     expect(await screen.findByRole('heading', { name: 'Notes conflict' })).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: 'Issue actions' }));
     fireEvent.click(screen.getByRole('menuitem', { name: 'Working notes' }));
@@ -136,7 +136,7 @@ describe('issue deep links', () => {
         provenance: 'manual' as const, confidence: 'observed' as const,
       }],
     };
-    render(h(IssuesView, {
+    render(createElement(IssuesView, {
       repos: [{ ...repos[0], issues: [child, { ...child, id: 'other', title: 'Not a child', parent_ids: [], parent_relationships: [] }] }],
       onRescan: async () => undefined,
     }));
@@ -147,7 +147,7 @@ describe('issue deep links', () => {
   it('migrates legacy typed filters to canonical status, resolution, and priority', () => {
     stubIssuesLocalStorage();
     vi.stubGlobal('fetch', vi.fn(() => new Promise<Response>(() => undefined)));
-    render(h(IssuesView, {
+    render(createElement(IssuesView, {
       repos,
       onRescan: async () => undefined,
       defaultFilter: 'status:merged priority:important',
@@ -191,7 +191,7 @@ describe('issue deep links', () => {
       })), { status: 200, headers: { 'Content-Type': 'application/json' } }));
     }));
 
-    render(h(IssuesView, {
+    render(createElement(IssuesView, {
       repos: multiRepos,
       onRescan: async () => undefined,
       ...routed('4c26383'),
@@ -220,7 +220,7 @@ describe('issue deep links', () => {
       }),
     });
 
-    render(h(IssuesView, {
+    render(createElement(IssuesView, {
       repos,
       onRescan: async () => undefined,
     }));
@@ -241,7 +241,7 @@ describe('issue deep links', () => {
     });
 
     cleanup();
-    render(h(IssuesView, {
+    render(createElement(IssuesView, {
       repos,
       onRescan: async () => undefined,
     }));
@@ -261,7 +261,7 @@ describe('issue deep links', () => {
       }),
     });
 
-    render(h(IssuesView, {
+    render(createElement(IssuesView, {
       repos,
       onRescan: async () => undefined,
     }));
@@ -284,7 +284,7 @@ describe('issue deep links', () => {
     });
     vi.stubGlobal('fetch', vi.fn(() => new Promise<Response>(() => undefined)));
 
-    const { rerender } = render(h(IssuesView, {
+    const { rerender } = render(createElement(IssuesView, {
       repos,
       onRescan: async () => undefined,
       ...routed('4c26383'),
@@ -296,7 +296,7 @@ describe('issue deep links', () => {
     expect(document.querySelector('.issues-detail h2')).toBeNull();
     expect(screen.queryByText('stored-selection-must-not-restore')).toBeNull();
 
-    rerender(h(IssuesView, {
+    rerender(createElement(IssuesView, {
       repos: repos.map((repo) => ({ ...repo, issues: [...repo.issues] })),
       onRescan: async () => undefined,
       ...routed('4c26383'),
@@ -336,7 +336,7 @@ describe('issue deep links', () => {
       pending.set(id + (url.searchParams.get("stage") === "initial" ? ":initial" : ":full"), resolve);
     })));
 
-    render(h(IssuesView, {
+    render(createElement(IssuesView, {
       repos: multiRepos,
       onRescan: async () => undefined,
       ...routed('4c26383'),
@@ -388,7 +388,7 @@ it('replaces mounted targets synchronously, ignores late responses and preserves
       return new Promise<Response>((resolve) => waiting.set(url, [...waiting.get(url) ?? [], resolve]));
     }));
     const props = { repos, onRescan: async () => undefined };
-    const { rerender } = render(h(IssuesView, { ...props, ...routed('aaaaaaa') }));
+    const { rerender } = render(createElement(IssuesView, { ...props, ...routed('aaaaaaa') }));
     await waitFor(() => expect(waiting.size).toBe(2));
     const release = async (id: string, title: string) => {
       await act(async () => {
@@ -402,18 +402,18 @@ it('replaces mounted targets synchronously, ignores late responses and preserves
     };
     await release('aaaaaaa', 'Target A');
     expect(await screen.findByRole('heading', { name: 'Target A' })).toBeTruthy();
-    rerender(h(IssuesView, { ...props, ...routed('bbbbbbb') }));
+    rerender(createElement(IssuesView, { ...props, ...routed('bbbbbbb') }));
     expect(screen.queryByRole('heading', { name: 'Target A' })).toBeNull();
     await waitFor(() => expect(waiting.size).toBe(4));
-    rerender(h(IssuesView, { ...props, ...routed('ccccccc') }));
+    rerender(createElement(IssuesView, { ...props, ...routed('ccccccc') }));
     await waitFor(() => expect(waiting.size).toBe(6));
     await release('ccccccc', 'Target C');
     expect(await screen.findByRole('heading', { name: 'Target C' })).toBeTruthy();
     await release('bbbbbbb', 'Stale B');
     expect(screen.queryByRole('heading', { name: 'Stale B' })).toBeNull();
-    rerender(h(IssuesView, { ...props, repos: [], ...routed('ccccccc') }));
+    rerender(createElement(IssuesView, { ...props, repos: [], ...routed('ccccccc') }));
     expect(screen.getByRole('heading', { name: 'Target C' })).toBeTruthy();
-    rerender(h(IssuesView, { ...props, ...routed('ccccccc') }));
+    rerender(createElement(IssuesView, { ...props, ...routed('ccccccc') }));
   });
 
 it('resolves an unloaded closed issue and its comment without selecting the saved issue', async () => {
@@ -429,12 +429,12 @@ it('resolves an unloaded closed issue and its comment without selecting the save
       headers: { 'content-type': 'application/json' },
     }))));
     try {
-      const { rerender } = render(h(IssuesView, { repos, onRescan: async () => undefined, ...routed('bbbbbbb'), initialCommentId: '1' }));
+      const { rerender } = render(createElement(IssuesView, { repos, onRescan: async () => undefined, ...routed('bbbbbbb'), initialCommentId: '1' }));
       expect(await screen.findByRole('heading', { name: 'Unloaded closed B' })).toBeTruthy();
       await waitFor(() => expect(scroll).toHaveBeenCalledWith({ block: 'center' }));
       expect(screen.queryByRole('heading', { name: 'Daemon reload toast link' })).toBeNull();
       expect(document.querySelector('.issues-list [aria-current="true"]')).toBeNull();
-      rerender(h(IssuesView, { repos: [], onRescan: async () => undefined, ...routed('bbbbbbb'), initialCommentId: '1' }));
+      rerender(createElement(IssuesView, { repos: [], onRescan: async () => undefined, ...routed('bbbbbbb'), initialCommentId: '1' }));
       expect(screen.getByRole('heading', { name: 'Unloaded closed B' })).toBeTruthy();
     } finally {
       HTMLElement.prototype.scrollIntoView = previousScroll;
@@ -450,7 +450,7 @@ it.each([404, 409, 503])('reconciles cached issue prefix identity with authorita
     writePersistedDetail('issue-detail-query-snapshot', 'unrelated', { id: 'unrelated' });
     let finish!: (response: Response) => void;
     vi.stubGlobal('fetch', vi.fn(() => new Promise<Response>((resolve) => { finish = resolve; })));
-    render(h(IssuesView, { repos, onRescan: async () => undefined, ...routed(prefix) }));
+    render(createElement(IssuesView, { repos, onRescan: async () => undefined, ...routed(prefix) }));
     expect(await screen.findByRole('heading', { name: 'Cached unique A' })).toBeTruthy();
     await waitFor(() => expect(finish).toBeTypeOf('function'));
     await act(async () => finish(new Response(JSON.stringify({ error: `Authoritative ${status}` }), {
@@ -474,7 +474,7 @@ it('does not restore an invalid issue identity from a late initial projection', 
       if (String(input).includes('stage=initial')) initial = resolve;
       else full = resolve;
     })));
-    render(h(IssuesView, { repos, onRescan: async () => undefined, ...routed('4c26383') }));
+    render(createElement(IssuesView, { repos, onRescan: async () => undefined, ...routed('4c26383') }));
     await waitFor(() => expect(full).toBeTypeOf('function'));
     await act(async () => full(new Response(JSON.stringify({ error: 'Ambiguous prefix' }), {
       status: 409, headers: { 'content-type': 'application/json' },

@@ -1,4 +1,4 @@
-import { useLayoutEffect, useRef } from 'preact/hooks';
+import { useLayoutEffect, useRef } from 'react';
 import type { PaneLayout } from '@window-shell/browser/layout';
 import { installSeparator, separatorValues } from '@window-shell/browser/separator';
 

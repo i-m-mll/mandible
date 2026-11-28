@@ -27,7 +27,6 @@ export {
 export {
   conversationBlocksToStreamEvents,
   deriveStreamingState,
-  flushPendingSSE,
   reconcileProviderProjection,
 } from './conversationEvents';
 export * from './readingProjection';

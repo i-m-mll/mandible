@@ -1,4 +1,4 @@
-import { useRef } from 'preact/hooks';
+import { useRef } from 'react';
 import type { DiffFileIdentity } from '../components/diff-file-identity';
 import { navigateTo, replaceRoute, routeWithParams, shortRouteId } from '../routing';
 import { rememberEntityRoute } from '../query/entityRoute';

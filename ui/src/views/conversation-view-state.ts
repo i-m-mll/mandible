@@ -1,6 +1,5 @@
 import { normalizeOrderedPinIds } from '../components/shared/orderedPins';
-import { useCallback, useEffect, useRef, useState } from 'preact/hooks';
-import type { Dispatch, StateUpdater } from 'preact/hooks';
+import { useCallback, useEffect, useRef, useState, type Dispatch, type SetStateAction } from 'react';
 import { usePersistedViewState } from '../hooks/usePersistedViewState';
 import type { CanonicalProject, CanonicalProjectCheckout, ChatShownProjectsPreference } from '../api';
 import {
@@ -173,7 +172,7 @@ function removeLegacyShownProjects(): void {
  */
 export function useChatProjectSelection(): [
   ShownChatProject[],
-  Dispatch<StateUpdater<ShownChatProject[]>>,
+  Dispatch<SetStateAction<ShownChatProject[]>>,
   ChatProjectSelectionState,
 ] {
   const legacyRef = useRef<ShownChatProject[] | null>(null);
@@ -270,7 +269,7 @@ export function useChatProjectSelection(): [
     };
   }, []);
 
-  const update = useCallback<Dispatch<StateUpdater<ShownChatProject[]>>>((next) => {
+  const update = useCallback<Dispatch<SetStateAction<ShownChatProject[]>>>((next) => {
     if (!state.ready) return;
     const previous = desiredRef.current;
     const value = typeof next === 'function'

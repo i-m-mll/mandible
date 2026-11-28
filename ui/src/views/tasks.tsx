@@ -18,8 +18,7 @@
 // The one judgment the page adds is FRESHNESS, and it is the server's: how old
 // the executor's snapshot is. It is shown next to the executor, not next to the
 // task, because it describes the age of the picture rather than the task.
-import { useCallback, useEffect, useMemo, useRef, useState } from 'preact/hooks';
-import type { JSX } from 'preact';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import {
   ApiError,

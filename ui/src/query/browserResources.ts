@@ -1,4 +1,4 @@
-import type { Query, QueryClient, QueryKey } from '@tanstack/preact-query';
+import type { Query, QueryClient, QueryKey } from '@tanstack/react-query';
 import { isBriefingEvent } from '../../../src/contracts';
 import { isSpaceEvent, SPACE_EVENTS } from '../../../src/spaces/events';
 

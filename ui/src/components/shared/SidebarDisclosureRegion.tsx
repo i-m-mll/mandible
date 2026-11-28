@@ -1,11 +1,10 @@
-import type { ComponentChildren } from 'preact';
-import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks';
+import { type ReactNode, useEffect, useLayoutEffect, useRef, useState } from 'react';
 
 type SidebarDisclosureRegionProps = {
   id: string;
   controllerId: string;
   expanded: boolean;
-  children: ComponentChildren;
+  children: ReactNode;
   contentAs?: 'div' | 'ul';
   className?: string;
   contentClassName?: string;

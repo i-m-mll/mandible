@@ -1,5 +1,5 @@
-import { skipToken, useQuery } from '@tanstack/preact-query';
-import { useCallback, useEffect, useMemo, useRef, useState } from 'preact/hooks';
+import { skipToken, useQuery } from '@tanstack/react-query';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { queryClient } from '../query/client';
 import { readingManifestOptions, acquirePresentationRows, type ReadingRowsLease, isReadingPublicationChanged, ReadingPresentationError } from '../query/readingPresentation';
 import { composeConversationReading, readingCompositionRequests, materializeConversationReading, reprojectHydratedReadingRow, retainedReadingProvenance, type RetainedReadingProvenance } from '../../../src/presentation/reading-composition';

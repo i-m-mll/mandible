@@ -2,7 +2,7 @@
 import { appStartupFixtures, installMemoryLocalStorage, issueDetailProjection, makeArtifactFixture, makeArtifactSeries, stubEventSource, render, writablePreviewInstance } from './helpers/ui-workspace-fixture';
 import { act, cleanup, screen, waitFor } from './helpers/dom.js';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { h } from 'preact';
+import { createElement } from 'react';
 import { App } from '../ui/src/app';
 import { bindOperationCatalog, clearApiGetCache, type InstanceInfo } from '../ui/src/api';
 import { clearPersistedDetailCache, readPersistedDetail, writePersistedDetail } from '../ui/src/detail-cache';
@@ -279,7 +279,7 @@ describe('startup route warmup', () => {
       return interval(handler, delay, ...args);
     });
     window.history.replaceState(null, '', '/graph');
-    render(h(App, {}));
+    render(createElement(App, {}));
     await harness.settle(false);
     expect((await screen.findAllByText('Warm graph node', { exact: false })).length).toBeGreaterThan(0);
     const reads = () => harness.requested.filter((request) => request.startsWith('GET /api/graph?')).length;
@@ -303,7 +303,7 @@ describe('startup route warmup', () => {
     harness.install();
     harness.health = health;
     window.history.replaceState(null, '', '/settings');
-    render(h(App, {}));
+    render(createElement(App, {}));
     await harness.settle(false);
     const activeRequests = harness.routeRequests();
     await harness.settle();
@@ -316,7 +316,7 @@ describe('startup route warmup', () => {
     harness.install();
     const intervals = vi.spyOn(window, 'setInterval');
     window.history.replaceState(null, '', '/settings');
-    render(h(App, {}));
+    render(createElement(App, {}));
     await harness.settle();
     writePersistedDetail('timeline', 'poll-test', { rows: [] });
     queryClient.setQueryData(['poll-test'], { rows: [] });
@@ -333,7 +333,7 @@ describe('startup route warmup', () => {
     const harness = new Harness();
     harness.install();
     window.history.replaceState(null, '', '/timeline');
-    render(h(App, {}));
+    render(createElement(App, {}));
     await harness.settle();
     const timelineReads = () => harness.requested.filter((request) => request === 'POST /api/timeline/project').length;
     for (const type of ['ledger:issue:updated', 'ledger:comment:created', 'ledger:comment:updated']) {
@@ -349,7 +349,7 @@ describe('startup route warmup', () => {
     const harness = new Harness();
     harness.install();
     window.history.replaceState(null, '', '/settings');
-    render(h(App, {}));
+    render(createElement(App, {}));
     await harness.settle();
     expect(harness.routeRequests()).not.toEqual([]);
     const afterWarm = harness.requested.length;
@@ -368,14 +368,14 @@ describe('startup route warmup', () => {
     harness.install();
 
     globalThis.window.history.replaceState(null, '', `/${tab}`);
-    render(h(App, {}));
+    render(createElement(App, {}));
     await harness.settle(false);
     const activation = harness.routeRequests();
     resetBrowserState();
 
     const beforeWarm = harness.requested.length;
     globalThis.window.history.replaceState(null, '', '/settings');
-    render(h(App, {}));
+    render(createElement(App, {}));
     await harness.settle();
     const warm = harness.routeRequests(beforeWarm).filter(request => activation.includes(request));
     expect(warm.length).toBeGreaterThan(0);
