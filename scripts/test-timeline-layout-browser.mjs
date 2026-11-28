@@ -1,4 +1,5 @@
 import { spawnChromium } from '../test/helpers/chromium.ts';
+import { bundleShellTokens } from '../test/helpers/shell-tokens.ts';
 import { createReadStream, existsSync } from 'node:fs';
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import http from 'node:http';
@@ -95,8 +96,13 @@ function assert(condition, message, observed) {
 
 try {
   await writeFile(path.join(temporaryRoot, 'index.html'), html);
+  const tokens = bundleShellTokens();
   server = http.createServer((request, response) => {
     const requestPath = request.url === '/' ? '/index.html' : request.url;
+    if (requestPath === '/ui/src/styles/tokens.css') {
+      response.writeHead(200, { 'content-type': 'text/css' }).end(tokens);
+      return;
+    }
     const filePath = requestPath === '/index.html' ? path.join(temporaryRoot, 'index.html') : path.join(repoRoot, requestPath);
     const relativePath = path.relative(repoRoot, filePath);
     if (requestPath !== '/index.html' && (relativePath.startsWith('..') || path.isAbsolute(relativePath))) {

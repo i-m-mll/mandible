@@ -35,9 +35,7 @@ export function viewSidebarGeometryForRoute(tab: ViewTab | null): ViewSidebarGeo
 
 export function readInitialViewSidebarWidth(
   geometry: ViewSidebarGeometry,
-  viewportWidth = typeof window === 'undefined' ? Number.POSITIVE_INFINITY : window.innerWidth,
-): number | null {
-  if (viewportWidth <= 700) return null;
+): number {
   if (typeof localStorage !== 'undefined' && typeof localStorage.getItem === 'function') {
     const stored = localStorage.getItem(geometry.storageKey);
     if (stored) {
@@ -57,7 +55,7 @@ export function readInitialViewSidebarWidths(): ViewSidebarWidths {
   return Object.fromEntries(
     Object.entries(VIEW_SIDEBAR_GEOMETRY).map(([route, geometry]) => [
       route,
-      readInitialViewSidebarWidth(geometry, Number.POSITIVE_INFINITY) ?? geometry.defaultWidth,
+      readInitialViewSidebarWidth(geometry),
     ]),
   ) as ViewSidebarWidths;
 }

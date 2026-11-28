@@ -6,7 +6,7 @@ import { useCallback } from 'preact/hooks';
 import { AppFrame } from '../../../ui/src/app-frame';
 import { CHROME_APPEARANCE_DEFAULTS, normalizeChromeAppearance } from '../../../ui/src/chrome-appearance';
 import { ViewSidebar } from '../../../ui/src/components/ViewSidebar';
-import { useLayoutEffect, useMemo, useRef, useState } from 'preact/hooks';
+import { useContext, useLayoutEffect, useMemo, useRef, useState } from 'preact/hooks';
 
 import { ApiError } from '../../../ui/src/api';
 import {
@@ -14,14 +14,13 @@ import {
   APP_RAIL_WIDTHS,
   AppShellProvider,
   CHAT_DETAIL_PREVIEW_MIN_WIDTH,
-  WIDE_RESPONSIVE_SIDEBAR_STATE,
-  responsiveSidebarThresholdTransition,
   resolveAppFrameGeometry,
   type AppRightSidebarDescriptor,
 } from '../../../ui/src/app-shell';
 import { ChatActivity, ChatPreview, ChatSessionOverview } from '../../../ui/src/chat/ChatRightSidebar';
 
 import { DetailPaneHeader } from '../../../ui/src/components/shared/DetailPaneHeader';
+import { DetailPaneOverlayContext } from '../../../ui/src/components/shared/DetailPaneShell';
 import { useIntrinsicOverflowGroup } from '../../../ui/src/hooks/useIntrinsicOverflowGroup';
 import { useAppRightSidebarState } from '../../../ui/src/right-sidebar-state';
 import { ChatDetailFrame, conversationLoadFailure } from '../../../ui/src/views/conversations';
@@ -73,13 +72,15 @@ function NativeComposer({ layoutKey }: { layoutKey: string }): JSX.Element {
 }
 
 function NativeTranscript(): JSX.Element {
+  const overlay = useContext(DetailPaneOverlayContext);
   return (
     <div className="conv-transcript">
       <div className="chat-entity-link-boundary">
         <div className="stream-renderer">
-          <div className="stream-renderer__scroll">
+          <div className="stream-renderer__scroll" ref={overlay?.registerScrollOwner}>
             <div style={{ height: 900 }} />
             <div data-transcript-final-content style={{ height: 24 }}>Final transcript line</div>
+            <div aria-hidden="true" style={{ height: overlay?.scrollClearance ?? 0 }} />
           </div>
           <button type="button" className="chat-circle-action stream-renderer__scroll-btn" aria-label="Jump to latest" title="Jump to latest">
             <Icon name="jumpToLatest" />
@@ -120,7 +121,10 @@ function Harness({ surface }: { surface: Surface }): JSX.Element {
   const [tab, setTab] = useState(surface === 'console' ? 'settings' : 'overview');
   const [streamRevision, setStreamRevision] = useState(0);
   const [viewSidebarOpen, setViewSidebarOpen] = useState(true);
-  const responsiveState = useRef(WIDE_RESPONSIVE_SIDEBAR_STATE);
+  const [viewportWidth, setViewportWidth] = useState(window.innerWidth);
+  const [navigationWidth, setNavigationWidth] = useState(0);
+  const [leftPreview, setLeftPreview] = useState<number | null>(null);
+  const [rightPreview, setRightPreview] = useState<number | null>(null);
   const toggleRef = useRef<HTMLButtonElement>(null);
   const [host, setHost] = useState<HTMLDivElement | null>(null);
   const [headerOwners, setHeaderOwners] = useState(0);
@@ -128,16 +132,10 @@ function Harness({ surface }: { surface: Surface }): JSX.Element {
   const [leftWidth, setLeftWidth] = useState(280);
   const setOpen = (open: boolean) => updateStored({ open });
   useLayoutEffect(() => {
-    const reconcile = () => {
-      const transition = responsiveSidebarThresholdTransition(responsiveState.current, window.innerWidth);
-      responsiveState.current = transition.state;
-      if (transition.closeRight) updateStored({ open: false });
-      if (transition.closeView) setViewSidebarOpen(false);
-    };
-    reconcile();
-    window.addEventListener('resize', reconcile);
-    return () => window.removeEventListener('resize', reconcile);
-  }, [updateStored]);
+    const resize = () => setViewportWidth(window.innerWidth);
+    window.addEventListener('resize', resize);
+    return () => window.removeEventListener('resize', resize);
+  }, []);
   const descriptor = useMemo<AppRightSidebarDescriptor>(() => {
     if (surface === 'chat') return {
       id: scope, ariaLabel: 'Chat sidebar', kind: 'tabs', open: stored.open, width: stored.width,
@@ -179,17 +177,25 @@ function Harness({ surface }: { surface: Surface }): JSX.Element {
   const chromeAppearance = shadowOverride || glassOverride !== null ? { light: normalizeChromeAppearance(appearanceOverride, CHROME_APPEARANCE_DEFAULTS.light), dark: normalizeChromeAppearance(appearanceOverride, CHROME_APPEARANCE_DEFAULTS.dark) } : undefined;
   const railMode = new URLSearchParams(location.search).has('fullRail') ? 'both' : 'icons';
   const railWidth = APP_RAIL_WIDTHS[railMode];
-  const [nativeControlsReservation, setNativeControlsReservation] = useState(document.documentElement.dataset.framePresentation === 'macos-overlay' ? 88 : 0);
   useLayoutEffect(() => {
-    const changeReservation = (event: Event) => setNativeControlsReservation((event as CustomEvent<number>).detail);
+    // Acts as the native host, which reports each placement on the root.
+    const changeReservation = (event: Event) => {
+      const reservation = (event as CustomEvent<number>).detail;
+      document.documentElement.setAttribute('data-shell-window-controls', reservation > 0 ? 'overlay' : 'none');
+      document.documentElement.style.setProperty('--shell-window-controls-reservation', `${reservation}px`);
+    };
     window.addEventListener('fixture-native-reservation', changeReservation);
     return () => window.removeEventListener('fixture-native-reservation', changeReservation);
   }, []);
-  const { rightSidebarLayout: layout, viewSidebarWidth: effectiveLeft } = resolveAppFrameGeometry({ viewportWidth: window.innerWidth, railWidth, viewSidebarWidth: leftWidth, rightSidebar: descriptor, rightSidebarOpen: stored.open, nativeControlsReservation });
+  const { right: layout, left } = resolveAppFrameGeometry({
+    viewportWidth, railWidth, navigationWidth,
+    viewSidebar: { open: viewSidebarOpen, width: leftPreview ?? leftWidth, minWidth: 118 },
+    rightSidebar: { ...descriptor, width: rightPreview ?? descriptor.width },
+  });
   return (
-    <div className={`app-shell ${railMode === 'icons' ? 'app-shell--rail-icons' : ''} native-fixture native-fixture--${surface}`} style={{ '--app-native-controls-reservation': `${nativeControlsReservation}px`, '--app-rail-width': `${railWidth}px`, '--app-view-sidebar-width': `${effectiveLeft}px`, '--app-right-sidebar-width': `${stored.open ? layout.effectiveWidth : 0}px` }}>
-      <AppShellProvider value={{ active: true, rightSidebar: descriptor, frameHeaderHost: host, registerFrameHeader, registerRightSidebar: () => () => undefined, updateRightSidebar: () => undefined, registerInitialRouteLoad: () => undefined, setViewSidebarWidth: setLeftWidth, viewSidebarWidth: effectiveLeft }}>
-      <AppFrame navigation={{ canBack: true, canForward: true, href: '', entryId: 'fixture', revision: 0, back: () => window.history.back(), forward: () => window.history.forward() }} chromeAppearance={chromeAppearance} nativeControlsReservation={nativeControlsReservation} headerHostRef={setHost} hasMainHeader={headerOwners > 0} viewSidebarAvailable viewSidebarOpen={viewSidebarOpen} onViewSidebarToggle={() => setViewSidebarOpen(open => !open)} rightSidebar={descriptor} rightSidebarOpen={stored.open} onRightSidebarOpenChange={setOpen} rightToggleRef={toggleRef} rail={<aside className="app-rail"><nav className="app-rail__nav" aria-label="Main navigation"><a className="app-rail__item" href="/console" aria-label="Chats"><TestIcon kind="chat" />{railMode === 'both' ? <span>Chats</span> : null}</a></nav></aside>}>
+    <div className={`app-shell ${railMode === 'icons' ? 'app-shell--rail-icons' : ''} native-fixture native-fixture--${surface}`} style={{ '--app-rail-width': `${railWidth}px`, '--app-view-sidebar-width': `${left.size}px`, '--app-right-sidebar-width': `${layout.size}px` }}>
+      <AppShellProvider value={{ active: true, rightSidebar: descriptor, frameHeaderHost: host, registerFrameHeader, registerRightSidebar: () => () => undefined, updateRightSidebar: () => undefined, registerInitialRouteLoad: () => undefined, setViewSidebarWidth: (width) => { if (width !== null) setLeftWidth(width); }, viewSidebarLayout: left, previewViewSidebarWidth: setLeftPreview }}>
+      <AppFrame navigation={{ canBack: true, canForward: true, href: '', entryId: 'fixture', revision: 0, back: () => window.history.back(), forward: () => window.history.forward() }} chromeAppearance={chromeAppearance} headerHostRef={setHost} hasMainHeader={headerOwners > 0} viewSidebarAvailable viewSidebarOpen={left.open} onViewSidebarToggle={() => setViewSidebarOpen(open => !open)} rightSidebar={descriptor} rightSidebarOpen={layout.open} onRightSidebarOpenChange={setOpen} rightToggleRef={toggleRef} onNavigationWidthChange={setNavigationWidth} rail={<aside className="shell-frame__rail shell-scroll-rail app-rail" data-axis="y"><nav className="app-rail__nav" aria-label="Main navigation"><a className="app-rail__item" href="/console" aria-label="Chats"><TestIcon kind="chat" />{railMode === 'both' ? <span>Chats</span> : null}</a></nav></aside>}>
         <main className={`app-content app-content--${surface}`}>
           <div className="fixture-split">
           <ViewSidebar storageKey="fixture-left" defaultWidth={280} minWidth={118} hidden={!viewSidebarOpen} ariaLabel="Fixture"><div data-paint-probe-content>Left content</div></ViewSidebar>
@@ -198,7 +204,7 @@ function Harness({ surface }: { surface: Surface }): JSX.Element {
           {surface === 'console' ? <button type="button" data-stream-update onClick={() => setStreamRevision(value => value + 1)}>Stream update {streamRevision}</button> : null}
           {surface === 'chat' ? <div data-title-errors data-deterministic-retry={String(deterministic.retryable)} data-transient-retry={String(transient.retryable)}>{deterministic.message}|{transient.message}</div> : null}
         </main>
-        <AppRightSidebarSurface closeFocusRef={toggleRef} descriptor={descriptor} onOpenChange={setOpen} layout={layout} open={stored.open} />
+        <AppRightSidebarSurface closeFocusRef={toggleRef} descriptor={descriptor} onOpenChange={setOpen} layout={layout} onPreviewWidth={setRightPreview} />
       </AppFrame>
       </AppShellProvider>
     </div>

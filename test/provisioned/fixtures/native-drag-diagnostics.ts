@@ -1,11 +1,11 @@
 type ProofWindow = Window & {
-  __MANDIBLE_NATIVE_HOST__?: { kind: string; platform: string; framePresentation: string };
+  __MANDIBLE_NATIVE_HOST__?: { kind: string; platform: string; sessionId: string };
   __TAURI__?: { core?: { invoke?: unknown }; window?: { getCurrentWindow?: () => { label?: string; startDragging?: unknown } } };
   __TAURI_INTERNALS__?: { invoke?: unknown; metadata?: { currentWindow?: { label?: string } } };
 };
 
 // Diagnostic reflection of the current delegate exclusions; this never authorizes a drag.
-const INTERACTIVE = 'a,button,input,textarea,select,option,summary,[role="button"],[role="link"],[role="menuitem"],[role="tab"],[role="slider"],[role="separator"],[tabindex]:not([tabindex="-1"]),[contenteditable]:not([contenteditable="false"]),[data-native-drag-exclude]';
+const INTERACTIVE = 'a,button,input,textarea,select,option,summary,[role="button"],[role="link"],[role="menuitem"],[role="tab"],[role="slider"],[role="separator"],[tabindex]:not([tabindex="-1"]),[contenteditable]:not([contenteditable="false"]),[data-shell-drag-exclude]';
 const describe = (element: Element | null): string | null => element
   ? `${element.tagName.toLowerCase()}${element.id ? '#' + element.id : ''}${element.classList.length ? '.' + Array.from(element.classList).join('.') : ''}`
   : null;
@@ -25,7 +25,7 @@ export function installNativeDragDiagnostics(): () => void {
   const state: Record<string, unknown> = { pointerCapture: null, mouseCapture: null, mouseBubble: null, error: null };
   const hit = (x: number, y: number) => describe(document.elementFromPoint?.(x, y) ?? null);
   const paint = () => {
-    const band = document.querySelector('.app-native-top-bar-band, #mandible-startup-frame:not([hidden]) [data-native-drag-boundary]');
+    const band = document.querySelector('.app-native-top-bar-band, #mandible-startup-frame:not([hidden]) [data-shell-drag-region]');
     const rect = band?.getBoundingClientRect();
     let handle: unknown;
     try {
@@ -38,13 +38,13 @@ export function installNativeDragDiagnostics(): () => void {
     const bandState = rect ? { rect: { left: rect.left, top: rect.top, width: rect.width, height: rect.height },
       centerHit: hit(rect.left + rect.width / 2, rect.top + rect.height / 2),
       computedHeight: getComputedStyle(band!).height, pointerEvents: getComputedStyle(band!).pointerEvents,
-      rootHeaderHeight: getComputedStyle(document.documentElement).getPropertyValue('--app-frame-header-height').trim() } : null;
+      rootHeaderHeight: getComputedStyle(document.documentElement).getPropertyValue('--shell-header-height').trim() } : null;
     panel.textContent = ['Native drag diagnostics (nonshipping)', `bridge ${JSON.stringify(bridge)}`,
       `band ${JSON.stringify(bandState)}`, ...Object.entries(state).map(([key, value]) => `${key} ${JSON.stringify(value)}`)].join('\n');
   };
   const observeMouse = (key: string) => (event: MouseEvent) => {
     const target = event.target instanceof Element ? event.target : null;
-    state[key] = { target: describe(target), boundary: describe(target?.closest('[data-native-drag-boundary]') ?? null),
+    state[key] = { target: describe(target), boundary: describe(target?.closest('[data-shell-drag-region]') ?? null),
       interactive: describe(target?.closest(INTERACTIVE) ?? null), defaultPrevented: event.defaultPrevented,
       button: event.button, buttons: event.buttons, detail: event.detail, trusted: event.isTrusted,
       client: [event.clientX, event.clientY], screen: [event.screenX, event.screenY], hit: hit(event.clientX, event.clientY) };

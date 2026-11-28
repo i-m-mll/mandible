@@ -40,6 +40,7 @@
         "@types/node": "22.19.11",
         "@types/ws": "8.18.1",
         "@vitest/coverage-v8": "4.1.8",
+        "@window-shell/browser": "file:./vendor/window-shell/browser",
         "@xterm/addon-fit": "0.10.0",
         "@xterm/xterm": "5.5.0",
         "@xyflow/react": "12.10.2",
@@ -363,6 +364,8 @@
     "@vitest/spy": ["@vitest/spy@4.1.8", "", {}, "sha512-6EevtBp6OZOPF7bmz36HrGMeP3txgVSrgebWxHOafDXGkhIzfXK14f8KF6MuFfgXXUeHxmpD3BQxkV00/3s5mA=="],
 
     "@vitest/utils": ["@vitest/utils@4.1.8", "", { "dependencies": { "@vitest/pretty-format": "4.1.8", "convert-source-map": "^2.0.0", "tinyrainbow": "^3.1.0" } }, "sha512-uOJamYALNhfJ6iolExyQM40yIQwDqYnkKtQ5VCiSe17E33H0aQ/u+1GlRuz4LZBk6Mm3sg90G9hEbmEt37C1Zg=="],
+
+    "@window-shell/browser": ["@window-shell/browser@file:vendor/window-shell/browser", {}],
 
     "@xterm/addon-fit": ["@xterm/addon-fit@0.10.0", "", { "peerDependencies": { "@xterm/xterm": "^5.0.0" } }, "sha512-UFYkDm4HUahf2lnEyHvio51TNGiLK66mqP2JoATy7hRZeXaGMRDr00JiSF7m63vR5WKATF605yEggJKsw0JpMQ=="],
 

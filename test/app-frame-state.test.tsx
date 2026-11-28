@@ -5,24 +5,26 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen, waitFor, within } from './helpers/dom';
 import { AppFrame } from '../ui/src/app-frame';
 import { useNativeWindowPresentation } from '../ui/src/native-window-presentation';
-import { getNativeWindowCapabilities, listenNativeFrameChanges, type NativeHost, type NativeWindowCapabilities } from '../ui/src/api';
+import { getNativeWindowCapabilities, startDesktopWindowDrag, toggleDesktopWindowZoom } from '../ui/src/api';
 
 vi.mock('../ui/src/api', async importOriginal => ({
   ...await importOriginal<typeof import('../ui/src/api')>(),
   getNativeWindowCapabilities: vi.fn(),
-  listenNativeFrameChanges: vi.fn(),
+  startDesktopWindowDrag: vi.fn(),
+  toggleDesktopWindowZoom: vi.fn(),
 }));
 
-const windowed: NativeWindowCapabilities = { framePresentation: 'macos-overlay', topBarHeight: 42, trafficLightReservation: 95, liquidGlassRegular: true };
-function nativeHost() {
-  Object.assign(window, {
-    __TAURI_INTERNALS__: { invoke: vi.fn() },
-    __MANDIBLE_NATIVE_HOST__: { kind: 'tauri', platform: 'macos', framePresentation: 'macos-overlay', sessionId: 'native-test' } satisfies NativeHost,
-  });
+const root = document.documentElement;
+/** What the native host's scripts set on the root: its identity before the page runs, then each placement it reports. */
+function nativeHost() { root.setAttribute('data-shell-host', 'native'); }
+function reportControls(controls: { kind: 'overlay'; reservation: number } | { kind: 'none' }) {
+  root.setAttribute('data-shell-window-controls', controls.kind);
+  root.style.setProperty('--shell-window-controls-reservation', `${controls.kind === 'overlay' ? controls.reservation : 0}px`);
 }
 beforeEach(() => {
-  vi.mocked(getNativeWindowCapabilities).mockReset().mockResolvedValue({ ...windowed, framePresentation: 'system', trafficLightReservation: 0, liquidGlassRegular: false });
-  vi.mocked(listenNativeFrameChanges).mockReset().mockResolvedValue(() => {});
+  vi.mocked(getNativeWindowCapabilities).mockReset().mockResolvedValue({ liquidGlassRegular: false });
+  vi.mocked(startDesktopWindowDrag).mockReset().mockResolvedValue(undefined);
+  vi.mocked(toggleDesktopWindowZoom).mockReset().mockResolvedValue(undefined);
 });
 import { AppShellProvider, type AppShellContextValue, type AppRightSidebarDescriptor } from '../ui/src/app-shell';
 import { DetailPaneHeader } from '../ui/src/components/shared/DetailPaneHeader';
@@ -34,7 +36,7 @@ function HeaderAction({ onChoose }: { onChoose(value: string): void }) {
   return <button onClick={() => onChoose(selected)}>Choose current item</button>;
 }
 function Harness() {
-  const { trafficLightReservation: reservation, liquidGlassRegular } = useNativeWindowPresentation();
+  const { liquidGlassRegular } = useNativeWindowPresentation();
   const [route, setRoute] = useState('chat');
   const [revision, setRevision] = useState(0);
   const [chosen, setChosen] = useState('');
@@ -49,7 +51,7 @@ function Harness() {
     <button onClick={() => setRevision(n => n + 1)}>Reconcile</button>
     <span aria-label="Liquid Glass available">{String(liquidGlassRegular)}</span>
     <output aria-label="Chosen item">{chosen}</output>
-    <AppFrame navigation={{ canBack: true, canForward: true, href: '', entryId: 'fixture', revision: 0, back: () => window.history.back(), forward: () => window.history.forward() }} nativeControlsReservation={reservation} rail={null} headerHostRef={setHost} hasMainHeader={owners > 0} viewSidebarAvailable={false} viewSidebarOpen={false} onViewSidebarToggle={() => undefined} rightSidebar={descriptor} rightSidebarOpen={open} onRightSidebarOpenChange={setOpen}>
+    <AppFrame navigation={{ canBack: true, canForward: true, href: '', entryId: 'fixture', revision: 0, back: () => window.history.back(), forward: () => window.history.forward() }} rail={null} headerHostRef={setHost} hasMainHeader={owners > 0} viewSidebarAvailable={false} viewSidebarOpen={false} onViewSidebarToggle={() => undefined} rightSidebar={descriptor} rightSidebarOpen={open} onRightSidebarOpenChange={setOpen}>
       <section hidden={route !== 'chat'}>
         <AppShellProvider value={{ ...context, active: route === 'chat' }}>
           <Selection.Provider value={`selected-${revision}`}>
@@ -69,14 +71,14 @@ function Harness() {
 }
 afterEach(() => {
   cleanup();
-  Reflect.deleteProperty(window, '__TAURI_INTERNALS__');
-  Reflect.deleteProperty(window, '__MANDIBLE_NATIVE_HOST__');
+  root.removeAttribute('data-shell-host');
+  root.removeAttribute('data-shell-window-controls');
+  root.style.removeProperty('--shell-window-controls-reservation');
   vi.restoreAllMocks();
 });
 
 it('keeps the active primary header connected to its view and preserves mounted view intent', async () => {
   render(<Harness />);
-  expect(document.documentElement.dataset.framePresentation).toBe('system');
   const bar = screen.getByRole('banner', { name: 'Application controls' });
   await waitFor(() => expect(within(bar).getByRole('heading', { name: 'Current conversation' })).toBeTruthy());
   expect(within(bar).queryByRole('heading', { name: 'Nested inspector' })).toBeNull();
@@ -110,55 +112,49 @@ it('retains the focused dock toggle while its open state changes', async () => {
 });
 
 
-it('establishes the native frame from host identity while capability and event access are unavailable', async () => {
+it('drags and zooms the native window from the bar outside its controls, and not in a browser', async () => {
+  const pressBar = (target: Element, clicks: 1 | 2) => {
+    fireEvent.mouseDown(target, { button: 0, detail: clicks, clientX: 300, clientY: 20 });
+    fireEvent.mouseUp(target, { button: 0, detail: clicks, clientX: 300, clientY: 20 });
+  };
+  const browser = render(<Harness />);
+  pressBar(screen.getByRole('banner', { name: 'Application controls' }), 1);
+  expect(startDesktopWindowDrag).not.toHaveBeenCalled();
+  browser.unmount();
   nativeHost();
   const errors = vi.spyOn(console, 'error').mockImplementation(() => {});
-  let rejectRead!: (error: Error) => void;
-  vi.mocked(getNativeWindowCapabilities).mockImplementation(() => new Promise((_resolve, reject) => { rejectRead = reject; }));
-  vi.mocked(listenNativeFrameChanges).mockRejectedValue(new Error('Event listen denied'));
+  vi.mocked(getNativeWindowCapabilities).mockRejectedValue(new Error('Capability read unavailable'));
   render(<Harness />);
   const bar = screen.getByRole('banner', { name: 'Application controls' });
   const back = within(bar).getByRole('button', { name: 'Back' });
-  await waitFor(() => expect(document.documentElement.dataset.framePresentation).toBe('macos-overlay'));
-  await waitFor(() => expect(errors).toHaveBeenCalledTimes(1));
-  rejectRead(new Error('Capability read unavailable'));
-  await waitFor(() => expect(errors).toHaveBeenCalledTimes(2));
-  expect(document.documentElement.dataset.framePresentation).toBe('macos-overlay');
+  await waitFor(() => expect(errors).toHaveBeenCalledOnce());
+  pressBar(bar, 1);
+  expect(startDesktopWindowDrag).toHaveBeenCalledOnce();
+  pressBar(back, 1);
+  expect(startDesktopWindowDrag).toHaveBeenCalledOnce();
+  pressBar(bar, 1); pressBar(bar, 2);
+  expect(toggleDesktopWindowZoom).toHaveBeenCalledOnce();
   expect(within(bar).getByRole('button', { name: 'Back' })).toBe(back);
 });
 
-it('changes only the native reservation through fullscreen entry and exit while preserving the frame and view intent', async () => {
+it('follows the host through fullscreen entry and exit while preserving the frame and view intent', async () => {
   nativeHost();
-  let capabilities = windowed;
-  let refresh!: () => void;
-  const unsubscribe = vi.fn();
-  vi.mocked(getNativeWindowCapabilities).mockImplementation(async () => capabilities);
-  vi.mocked(listenNativeFrameChanges).mockImplementation(async callback => { refresh = callback; return unsubscribe; });
+  reportControls({ kind: 'overlay', reservation: 95 });
+  vi.mocked(getNativeWindowCapabilities).mockResolvedValue({ liquidGlassRegular: true });
   const view = render(<Harness />);
   const bar = screen.getByRole('banner', { name: 'Application controls' });
   const back = within(bar).getByRole('button', { name: 'Back' });
   const draft = screen.getByRole('textbox', { name: 'Draft' });
   fireEvent.input(draft, { target: { value: 'Unsent native work' } });
-  await waitFor(() => expect(document.documentElement.dataset.nativeGlass).toBe('regular'));
-  expect(document.documentElement.dataset.framePresentation).toBe('macos-overlay');
-  expect(document.documentElement.dataset.nativeGlass).toBe('regular');
+  await waitFor(() => expect(root.dataset.nativeGlass).toBe('regular'));
   expect(screen.getByLabelText('Liquid Glass available').textContent).toBe('true');
-  capabilities = { ...windowed, trafficLightReservation: 0, liquidGlassRegular: false };
-  refresh();
-  await waitFor(() => expect(document.documentElement.hasAttribute('data-native-glass')).toBe(false));
-  expect(document.documentElement.hasAttribute('data-native-glass')).toBe(false);
-  expect(screen.getByLabelText('Liquid Glass available').textContent).toBe('false');
-  expect(document.documentElement.dataset.framePresentation).toBe('macos-overlay');
+  reportControls({ kind: 'none' });
   expect(within(bar).getByRole('button', { name: 'Back' })).toBe(back);
-  capabilities = windowed;
-  refresh();
-  await waitFor(() => expect(document.documentElement.dataset.nativeGlass).toBe('regular'));
-  expect(document.documentElement.dataset.framePresentation).toBe('macos-overlay');
+  reportControls({ kind: 'overlay', reservation: 95 });
   expect(screen.getByRole('banner', { name: 'Application controls' })).toBe(bar);
   expect((screen.getByRole('textbox', { name: 'Draft' }) as HTMLTextAreaElement).value).toBe('Unsent native work');
   view.unmount();
-  expect(unsubscribe).toHaveBeenCalledOnce();
-  expect(document.documentElement.hasAttribute('data-native-glass')).toBe(false);
+  expect(root.hasAttribute('data-native-glass')).toBe(false);
 });
 
 it('keeps the logo decorative and history controls connected to browser history', () => {

@@ -108,7 +108,7 @@ printf '{"status":"passed","candidate":"%s"}\\n' "$(git rev-parse HEAD)"
   const retained = ["!! .cache/typescript/check", "!! node_modules/dependency", "!! src-tauri/service-helper/target/release/helper", "!! src-tauri/target/release/deps/compiled"].sort();
   const staged = () => fs.readdirSync(path.join(fs.realpathSync(repoRoot), ".git", "mandible-removing"));
   const gitCommonDir = fs.realpathSync(path.join(repoRoot, ".git"));
-  return { root, checkout, staged, gitCommonDir, ready, stopped, scratch, checkpoint, git, run, add, remaining, retained };
+  return { root, repoRoot, env, checkout, staged, gitCommonDir, ready, stopped, scratch, checkpoint, git, run, add, remaining, retained };
 }
 
 it("recreates only the missing acceptance checkout and clears all package outputs on a pass", async () => {
@@ -146,6 +146,33 @@ it("passes while deleting the outputs stalls and then fails, and the next run de
   await stagedDeletionsSettled();
   expect(f.staged()).toEqual([]);
   expect(f.remaining()).toEqual(f.retained);
+});
+
+it("checks out each candidate's pinned submodule commit before installing", async () => {
+  const f = fixture();
+  const env = { ...f.env, GIT_ALLOW_PROTOCOL: "file" };
+  const shell = path.join(f.root, "shell");
+  const inShell = (...args: string[]) => execFileSync("git", args, { cwd: shell, env, encoding: "utf8", timeout: 10_000 }).trim();
+  const inRepo = (...args: string[]) => execFileSync("git", args, { cwd: f.repoRoot, env, encoding: "utf8", timeout: 10_000 }).trim();
+  const commit = (run: typeof inRepo, message: string) => run("-c", "user.name=Fixture", "-c", "user.email=fixture@example.com", "-c", "commit.gpgsign=false", "commit", "-qam", message);
+  fs.mkdirSync(shell);
+  inShell("init", "-q");
+  fs.writeFileSync(path.join(shell, "tokens.css"), "first");
+  inShell("add", ".");
+  commit(inShell, "first");
+  inRepo("submodule", "add", "-q", shell, "vendor/shell");
+  commit(inRepo, "pin first");
+  const candidate = (pinSha: string) => runCandidateAcceptance({ repoRoot: f.repoRoot, pinSha, projectId: "fixture", workUnitId: "fixture", env, signal: new AbortController().signal });
+  await expect(candidate(inRepo("rev-parse", "HEAD"))).resolves.toMatchObject({ status: "passed" });
+  expect(fs.readFileSync(path.join(f.checkout, "vendor/shell/tokens.css"), "utf8")).toBe("first");
+  fs.writeFileSync(path.join(f.checkout, "vendor/shell/tokens.css"), "edited");
+  fs.writeFileSync(path.join(shell, "tokens.css"), "second");
+  commit(inShell, "second");
+  execFileSync("git", ["pull", "-q", "--ff-only"], { cwd: path.join(f.repoRoot, "vendor/shell"), env, timeout: 10_000 });
+  inRepo("add", "vendor/shell");
+  commit(inRepo, "pin second");
+  await expect(candidate(inRepo("rev-parse", "HEAD"))).resolves.toMatchObject({ status: "passed" });
+  expect(fs.readFileSync(path.join(f.checkout, "vendor/shell/tokens.css"), "utf8")).toBe("second");
 });
 
 it("starts each run without the build outputs an earlier run left in the checkout", async () => {
