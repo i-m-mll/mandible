@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { describe, expect, it, vi } from 'vitest';
-import { act, render, screen, waitFor } from './helpers/dom';
+import { act, render, screen, waitFor, advanceTimers } from './helpers/dom';
 import './helpers/ui-workspace-fixture';
 import { useProjectionQuery } from '../ui/src/query/useProjectionQuery';
 import { projectionKeys } from '../ui/src/query/projectionKeys';
@@ -70,7 +70,7 @@ describe('shared projection Query lifecycle', () => {
     try {
       render(<Frame />);
       expect(barrierSettled).toBe(false);
-      await act(async () => { await vi.advanceTimersByTimeAsync(LIVE_REFRESH_DEADLINE_MS + 1); });
+      await advanceTimers(LIVE_REFRESH_DEADLINE_MS + 1);
       expect(screen.getByText('RefreshDeadlineError')).toBeTruthy();
       expect(signal?.aborted).toBe(true);
       expect(barrierSettled).toBe(true);

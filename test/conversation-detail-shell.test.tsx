@@ -3,7 +3,7 @@ import { sparseConversationBlockId } from '../src/conversations/structure-cache'
 import { mockChatViewport, mockManagedSettings, mockConversationMetadataTransport } from './helpers/conversation-ui-transport';
 import { installReadingBrowserFixture } from './helpers/reading-browser-fixture';
 import { establishTestClientAccess } from './helpers/local-client-access';
-import { act, cleanup, fireEvent, screen, waitFor } from './helpers/dom.js';
+import { act, cleanup, fireEvent, screen, waitFor, within, advanceTimers } from './helpers/dom.js';
 import { render } from './helpers/notice-test-render';
 import { CancelledError } from '@tanstack/react-query';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -578,8 +578,10 @@ describe('compact detail pane shell', () => {
       .mockResolvedValueOnce(positionPayload(scopedConversation, [transcriptBlock]))
       .mockImplementationOnce(() => refresh.promise);
 
+    // The hidden measurement host renders the same rows; only the row strip is what the reader sees.
+    const visible = () => within(document.querySelector<HTMLElement>('.stream-renderer__row-strip')!);
     renderConversationDetail(scopedConversation);
-    expect(await screen.findByText(transcriptBlock.content)).toBeTruthy();
+    await waitFor(() => expect(visible().getByText(transcriptBlock.content)).toBeTruthy());
 
     act(() => {
       applyConversationSse(queryClient, 'conversation:updated', {
@@ -588,15 +590,15 @@ describe('compact detail pane shell', () => {
         append: { from_position: 1, blocks: [appendedBlock] },
       });
     });
-    expect(screen.getByText(transcriptBlock.content)).toBeTruthy();
+    expect(visible().getByText(transcriptBlock.content)).toBeTruthy();
     expect(screen.queryByText('Live content stays visible')).toBeNull();
 
     await waitFor(() => expect(api.getConversationWindow).toHaveBeenCalledTimes(2));
-    expect(screen.getByText(transcriptBlock.content)).toBeTruthy();
+    expect(visible().getByText(transcriptBlock.content)).toBeTruthy();
     expect(screen.getByPlaceholderText('Message...')).toBeTruthy();
 
     await act(async () => refresh.resolve(positionPayload(scopedConversation, [transcriptBlock, appendedBlock])));
-    expect(await screen.findByText('Live content stays visible')).toBeTruthy();
+    await waitFor(() => expect(visible().getByText('Live content stays visible')).toBeTruthy());
   });
 
   it('keeps Codex provisional assistant content until its durable replacement arrives', async () => {
@@ -881,7 +883,7 @@ describe('open transcript liveness follows the active view', () => {
       </AppShellProvider>
     );
     const mounted = render(view(true));
-    for (let step = 0; step < 10; step += 1) await act(() => vi.advanceTimersByTimeAsync(100));
+    for (let step = 0; step < 10; step += 1) await advanceTimers(100);
     const row = screen.getByText(/Earlier turn/);
     const windowReads = () => vi.mocked(api.getConversationWindow).mock.calls.length;
     const before = windowReads();
@@ -898,12 +900,12 @@ describe('open transcript liveness follows the active view', () => {
       applyConversationSse(queryClient, 'conversation:updated', second % 2 === 0
         ? { id: live.id, block_count: 4 }
         : { id: live.id, block_count: 4, append: { from_position: 3, blocks: [grown[3]] } });
-      await act(() => vi.advanceTimersByTimeAsync(1_000));
+      await advanceTimers(1_000);
     }
     expect(windowReads()).toBe(before);
 
     mounted.rerender(view(true));
-    await act(() => vi.advanceTimersByTimeAsync(5_000));
+    await advanceTimers(5_000);
     expect(windowReads()).toBe(before + 1);
     expect(screen.getByText(/Earlier turn/)).toBe(row);
     expect(screen.getByText(/Hidden follow-up/)).toBeTruthy();

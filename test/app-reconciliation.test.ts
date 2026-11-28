@@ -88,8 +88,10 @@ describe('app shell', () => {
     expect(widths()).toEqual(applied);
     fail = false; value = '0'; revision = 3;
     act(() => events.emit({ type: 'user-setting:updated', data: { version: 1, key: 'chat_stream_max_width_px', revision: 3 } }));
-    await waitFor(() => expect(widths()[0]).not.toBe(applied[0]));
-    expect(widths()[1]).toBe(widths()[0]);
+    await waitFor(() => {
+      expect(widths()[0]).not.toBe(applied[0]);
+      expect(widths()[1]).toBe(widths()[0]);
+    });
   });
 
   it('converges two simultaneous same-user clients on one event revision', async () => {

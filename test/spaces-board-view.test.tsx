@@ -11,7 +11,7 @@ import { establishTestClientAccess } from './helpers/local-client-access';
 // criteria: worker_status default columns, custom-column add persisted to
 // spaces.metadata, drag/keyboard moves that write section_id/sort_key, and SSE
 // reconciliation that does not reset selection.
-import { act, render, screen, cleanup, fireEvent, waitFor, within } from './helpers/dom.js';
+import { act, render, screen, cleanup, fireEvent, waitFor, within, advanceTimers } from './helpers/dom.js';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { SpaceBoardRenderer as Surface } from '../ui/src/views/spaces/SpaceBoard';
@@ -567,7 +567,7 @@ describe('SpaceBoardRenderer', () => {
     await act(async () => { invalidateDashboardApiCacheForEvent('ledger:issue:created', { issue_id: 'new-identity' }); await vi.advanceTimersByTimeAsync(LIVE_REFRESH_MIN_INTERVAL_MS + 1); });
     const replacement = structuredClone(packet); replacement.items[0].ref_uri = 'issue:replacement';
     ui.rerender(<WithNotices packet={replacement as unknown as SpaceFactPacket} />);
-    await act(async () => { await vi.advanceTimersByTimeAsync(1); });
+    await advanceTimers(1);
     expect(oldSignal?.aborted).toBe(true);
     expect(location()).toBe('worker_status:done');
     await act(async () => { pending.resolve(new Response(JSON.stringify({ resolution: { status: 'resolved', kind: 'issue', entity: { worker_status: 'blocked' } } }))); await vi.advanceTimersByTimeAsync(1); });

@@ -1,8 +1,7 @@
 // @vitest-environment jsdom
 import { readFileSync } from "node:fs";
-import { act, cleanup, render, screen, waitFor } from "./helpers/dom.js";
+import { act, cleanup, render, screen, waitFor, waitUntilPasses } from "./helpers/dom.js";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { waitUntilPasses } from "./helpers/wait-until.js";
 import { __resetSharedSseForTests } from "../ui/src/sse-shared";
 import { __resetBrowserSessionForTests } from "../ui/src/client-auth-token";
 import { createElement } from 'react';
