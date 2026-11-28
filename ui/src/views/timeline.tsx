@@ -1,4 +1,5 @@
 import { NativeSelect } from '../components/shared/NativeSelect';
+import { CommitInput } from '../components/shared/CommitInput';
 import { Icon } from '../components/icons/Icon';
 import { entityHref, navigateTo, routeWithParams } from '../routing';
 import { Fragment, type ReactNode, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type MouseEvent as ReactMouseEvent, type PointerEvent as ReactPointerEvent, type UIEvent as ReactUIEvent, type CSSProperties } from 'react';
@@ -1699,9 +1700,9 @@ export function TimelineView({ repos, params, sidebarHidden = false, refreshToke
               </label>
               <label className="timeline-control timeline-control--wide">
                 <span>Explicit</span>
-                <input
+                <CommitInput
                   value={serializeCsv(viewState.explicitRootIssueIds)}
-                  onChange={(event) => updateState({ explicitRootIssueIds: parseCsv((event.currentTarget as HTMLInputElement).value) })}
+                  onCommit={(value) => updateState({ explicitRootIssueIds: parseCsv(value) })}
                   placeholder="issue ids"
                 />
               </label>
@@ -1718,18 +1719,18 @@ export function TimelineView({ repos, params, sidebarHidden = false, refreshToke
               </label>
               <label className="timeline-control">
                 <span>From</span>
-                <input
+                <CommitInput
                   type="date"
                   value={dateInputValue(viewport.from)}
-                  onChange={(event) => editDateBoundary('from', (event.currentTarget as HTMLInputElement).value)}
+                  onCommit={(value) => editDateBoundary('from', value)}
                 />
               </label>
               <label className="timeline-control">
                 <span>To</span>
-                <input
+                <CommitInput
                   type="date"
                   value={dateInputValue(viewport.to)}
-                  onChange={(event) => editDateBoundary('to', (event.currentTarget as HTMLInputElement).value)}
+                  onCommit={(value) => editDateBoundary('to', value)}
                 />
               </label>
               <div className="timeline-toggle-group" aria-label="Event types">

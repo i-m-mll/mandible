@@ -847,7 +847,7 @@ export function BriefingDocumentRenderer({
             <form className="briefing-detail__rename-form" onSubmit={(event) => void renameBriefing(event)}>
               <label htmlFor="briefing-rename-input">Briefing title</label>
               <input id="briefing-rename-input" autoFocus value={renameTitle}
-                disabled={renameBusy} onInput={(event) => setRenameTitle(event.currentTarget.value)} />
+                disabled={renameBusy} onChange={(event) => setRenameTitle(event.currentTarget.value)} />
               {renameError ? <DetailPaneNotice severity="error" title="Briefing rename failed">{renameError}</DetailPaneNotice> : null}
               <div className="briefing-detail__rename-actions">
                 <button type="button" className="btn btn--ghost btn--sm" disabled={renameBusy} onClick={() => setRenameOpen(false)}>Cancel</button>

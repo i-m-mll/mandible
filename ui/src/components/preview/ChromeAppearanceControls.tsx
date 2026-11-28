@@ -27,10 +27,10 @@ function ParameterInput({ name, field, controller, percent = false, helper, disa
     <label htmlFor={`chrome-appearance-${field}`}>{name}</label>
     <div className="preview-appearance-controls__inputs">
       <input id={`chrome-appearance-${field}`} type="range" min={limits.min * scale} max={limits.max * scale} step={limits.step * scale}
-        disabled={disabled} value={value} aria-describedby={hintId} onInput={(event) => update(event.currentTarget.value)} />
+        disabled={disabled} value={value} aria-describedby={hintId} onChange={(event) => update(event.currentTarget.value)} />
       <input className="preview-appearance-controls__number" type="number" aria-label={`${name} value`} aria-describedby={hintId}
         min={limits.min * scale} max={limits.max * scale} step={limits.step * scale} disabled={disabled}
-        value={draft} onInput={(event) => update(event.currentTarget.value)} onBlur={() => setDraft(String(value))} />
+        value={draft} onChange={(event) => update(event.currentTarget.value)} onBlur={() => setDraft(String(value))} />
       <span aria-hidden="true">{percent ? '%' : field === 'widthPx' ? 'px' : field === 'uiFontSizePt' ? 'pt' : ''}</span>
     </div>
     {helper ? <p className="preview-appearance-controls__hint" id={hintId}>{helper}</p> : null}

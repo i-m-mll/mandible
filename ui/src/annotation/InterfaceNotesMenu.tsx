@@ -262,7 +262,7 @@ function OpenMenu({ request: opened, ports }: { request: MenuRequest; ports: Int
             aria-label="New issue title"
             value={title}
             disabled={busy}
-            onInput={(event) => setTitle((event.target as HTMLInputElement).value)}
+            onChange={(event) => setTitle((event.target as HTMLInputElement).value)}
           />
         </form>
       ) : (

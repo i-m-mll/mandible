@@ -151,7 +151,7 @@ export function IssuePredicateFilter({
         <span>Filter</span>
         <input
           value={draftToken}
-          onInput={(event) => setDraftToken((event.currentTarget as HTMLInputElement).value)}
+          onChange={(event) => setDraftToken((event.currentTarget as HTMLInputElement).value)}
           onKeyDown={(event) => {
             if (event.key === 'Enter' && draftToken.trim()) {
               event.preventDefault();

@@ -2611,7 +2611,7 @@ export function ConversationDetail({
           <textarea
             className="conv-compose__input"
             value={continueDraft}
-            onInput={(event) => { const result = setDraftText(conversationId, event.currentTarget.value); if (!result.ok) setContinueError(result.error); }}
+            onChange={(event) => { const result = setDraftText(conversationId, event.currentTarget.value); if (!result.ok) setContinueError(result.error); }}
             onKeyDown={handleComposerKeyDown}
             placeholder="Message..."
             disabled={!canEditDraft}
@@ -4372,7 +4372,7 @@ export function ConversationsView({
               {projectReorder.assistive}
               {projectChooserOpen ? (
                 <div className="chat-project-chooser" role="group" aria-label="Choose a shown project">
-                  <NativeSelect aria-label="Registered project" value={projectChooserSelection} onInput={(event) => setProjectChooserSelection(event.currentTarget.value)}>
+                  <NativeSelect aria-label="Registered project" value={projectChooserSelection} onChange={(event) => setProjectChooserSelection(event.currentTarget.value)}>
                     {registeredProjects.map((project) => (
                       <option key={project.id} value={registeredProjectSelectionValue(project)}>
                         {project.label}

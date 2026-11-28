@@ -333,7 +333,7 @@ function BoardColumnView({
             value={draftTitle}
             disabled={busy}
             autoFocus
-            onInput={(event) => setDraftTitle((event.target as HTMLInputElement).value)}
+            onChange={(event) => setDraftTitle((event.target as HTMLInputElement).value)}
             onBlur={saveRename}
             onKeyDown={(event) => {
               if (event.key === 'Enter') saveRename();
@@ -775,9 +775,10 @@ export function SpaceBoardRenderer({ projectId, spaceId, factPacket }: SpaceRend
           placeholder="Filter cards…"
           aria-label="Filter board cards"
           value={viewState.cardFilter}
-          onInput={(event) =>
-            setViewState((prior) => ({ ...prior, cardFilter: (event.target as HTMLInputElement).value }))
-          }
+          onChange={(event) => {
+            const cardFilter = event.currentTarget.value;
+            setViewState((prior) => ({ ...prior, cardFilter }));
+          }}
         />
         <div className="space-board__toolbar-actions">
           <button

@@ -107,6 +107,7 @@ export function usePersistedViewState<T>(
   defaultsRef.current = defaults;
 
   const loadedRef = useRef<LoadedState<T> | null>(null);
+  const latestRef = useRef<KeyedState<T> | null>(null);
   if (loadedRef.current?.storageKey !== storageKey) {
     loadedRef.current = loadState(
       storageKey,
@@ -114,6 +115,7 @@ export function usePersistedViewState<T>(
       defaultsRef.current,
     );
     if (initialValue !== undefined) loadedRef.current.value = normalizeOrDefault(initialValue, normalize, defaults);
+    latestRef.current = { storageKey, value: loadedRef.current.value };
   }
   const loaded = loadedRef.current;
 
@@ -133,17 +135,16 @@ export function usePersistedViewState<T>(
   }, [storageKey]);
 
   const setState = useCallback<Dispatch<SetStateAction<T>>>((next) => {
-    setKeyedState((current) => {
-      const base = current.storageKey === storageKey
-        ? current.value
-        : loadedRef.current!.value;
-      const value = typeof next === 'function'
-        ? (next as (previous: T) => T)(base)
-        : next;
-      const saved = writePersistedViewState(storageKey, value);
-      persistenceResultRef.current?.(saved);
-      return { storageKey, value };
-    });
+    const base = latestRef.current!.storageKey === storageKey
+      ? latestRef.current!.value
+      : loadedRef.current!.value;
+    const value = typeof next === 'function'
+      ? (next as (previous: T) => T)(base)
+      : next;
+    latestRef.current = { storageKey, value };
+    const saved = writePersistedViewState(storageKey, value);
+    persistenceResultRef.current?.(saved);
+    setKeyedState({ storageKey, value });
   }, [storageKey]);
 
   const value = keyedState.storageKey === storageKey

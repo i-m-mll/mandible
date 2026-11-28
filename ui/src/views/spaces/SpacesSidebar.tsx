@@ -276,6 +276,7 @@ export function SpacesSidebar({
   const [filterMenuOpen, setFilterMenuOpen] = useState(false);
   const [spaceSort, setSpaceSort] = useState<SpaceSort>(() => loadSpaceSort());
   const [collapsed, setCollapsed] = useState<Record<string, boolean>>(() => loadCollapseState());
+  useEffect(() => persistCollapseState(collapsed), [collapsed]);
   const [order, setOrder] = useState<string[]>(() => loadOrder());
   const [popover, setPopover] = useState<CreatePopover | null>(null);
   const [blankTitle, setBlankTitle] = useState('');
@@ -425,11 +426,7 @@ export function SpacesSidebar({
   }, []);
 
   const toggleCollapse = useCallback((key: string) => {
-    setCollapsed((prev) => {
-      const next = { ...prev, [key]: !prev[key] };
-      persistCollapseState(next);
-      return next;
-    });
+    setCollapsed((prev) => ({ ...prev, [key]: !prev[key] }));
   }, []);
 
   const projectReorder = useSidebarReorder({
@@ -581,7 +578,7 @@ export function SpacesSidebar({
             autoFocus
             data-testid="space-create-title"
             placeholder="Space title"
-            onInput={(event) => setBlankTitle((event.currentTarget as HTMLInputElement).value)}
+            onChange={(event) => setBlankTitle((event.currentTarget as HTMLInputElement).value)}
             onKeyDown={(event) => {
               if (event.key === 'Enter' && blankTitle.trim()) {
                 void doCreate(popover.target, blankTitle, createRenderer, createWithSeed);
@@ -632,7 +629,7 @@ export function SpacesSidebar({
               className="spaces-tree__chooser-select"
               data-testid="space-create-project"
               value={chooserProjectId ?? ''}
-              onInput={(event) => {
+              onChange={(event) => {
                 const val = (event.currentTarget as HTMLSelectElement).value;
                 setChooserProjectId(val || null);
                 chooserProjectKeyRef.current =

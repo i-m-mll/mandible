@@ -341,10 +341,10 @@ export function CollectionsSidebar({
                     id="briefing-lifecycle"
                     aria-label="Briefing collection lifecycle"
                     value={viewState.collectionLifecycle}
-                    onInput={(event) => setViewState((current) => ({
-                      ...current,
-                      collectionLifecycle: event.currentTarget.value as BriefingCollectionViewState['collectionLifecycle'],
-                    }))}
+                    onChange={(event) => {
+                      const collectionLifecycle = event.currentTarget.value as BriefingCollectionViewState['collectionLifecycle'];
+                      setViewState((current) => ({ ...current, collectionLifecycle }));
+                    }}
                   >
                     <option value="active">Active</option>
                     <option value="all">All</option>
@@ -357,10 +357,10 @@ export function CollectionsSidebar({
                     id="briefing-sort"
                     aria-label="Sort briefings"
                     value={viewState.collectionSort}
-                    onInput={(event) => setViewState((current) => ({
-                      ...current,
-                      collectionSort: event.currentTarget.value as BriefingCollectionViewState['collectionSort'],
-                    }))}
+                    onChange={(event) => {
+                      const collectionSort = event.currentTarget.value as BriefingCollectionViewState['collectionSort'];
+                      setViewState((current) => ({ ...current, collectionSort }));
+                    }}
                   >
                     <option value="activity">Recent activity</option>
                     <option value="name">Name</option>
