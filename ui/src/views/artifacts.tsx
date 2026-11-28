@@ -1114,7 +1114,7 @@ export function ArtifactDetail({
       overlays={overlays}
     >
         {resolution?.warnings?.includes('series_latest_not_pinned') && (
-          <div className="artifact-detail__warning">series_latest_not_pinned</div>
+          <DetailPaneNotice severity="warning" density="compact">This reference names no version; it shows the latest.</DetailPaneNotice>
         )}
         <ArtifactEditorSection
           draft={editMode ? draft : null}
@@ -1385,12 +1385,16 @@ function ArtifactEditorSection({
             </div>
           </div>
           {draft.stale && (
-            <div className="artifact-detail__warning artifact-editor__stale">
-              <span>Draft based on v{draft.base_version_no}; v{draft.latest_version_no} exists.</span>
-              <button type="button" onClick={onPublishStale}>Publish anyway</button>
-              <button type="button" onClick={onRebase}>Rebase draft</button>
-              <button type="button" onClick={onDiscard}>Discard draft</button>
-            </div>
+            <DetailPaneNotice
+              severity="warning"
+              density="compact"
+              title={`v${draft.latest_version_no} exists`}
+              actions={<>
+                <button type="button" className="btn btn--ghost btn--sm" onClick={onPublishStale}>Publish anyway</button>
+                <button type="button" className="btn btn--ghost btn--sm" onClick={onRebase}>Rebase draft</button>
+                <button type="button" className="btn btn--ghost btn--sm" onClick={onDiscard}>Discard draft</button>
+              </>}
+            >Draft based on v{draft.base_version_no}.</DetailPaneNotice>
           )}
           <div className="artifact-editor__fields">
             <label>
@@ -1461,7 +1465,7 @@ function PreviewSection({
         {!showPreview && contentLoading && <div className="artifacts-empty" role="status">Loading preview...</div>}
         {!showPreview && !contentLoading && contentError && <div className="artifacts-empty">Content unavailable.</div>}
         {showPreview && content?.warnings?.map((warning) => (
-        <div key={warning} className="artifact-detail__warning">{warning}</div>
+          <DetailPaneNotice key={warning} severity="warning" density="compact">{warning}</DetailPaneNotice>
         ))}
         {showPreview && preview.kind === 'bundle' && <BundlePreview preview={preview} />}
         {showPreview && preview.kind === 'json' && (

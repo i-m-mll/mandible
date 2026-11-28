@@ -15,7 +15,6 @@ import { command, useRegisterCommands } from '../../commands';
 import { DetailPaneModal } from '../../components/shared/DetailPaneModal';
 import { DetailPaneNotice } from '../../components/shared/DetailPaneNotice';
 import { DetailPaneShell } from '../../components/shared/DetailPaneShell';
-import { RequestListRow } from '../../components/shared/RequestListRow';
 import { SidebarBriefingBundleIcon, SidebarGroupNode } from '../../components/shared/SidebarGroupNode';
 import { SidebarItemBadge, SidebarItemRow } from '../../components/shared/SidebarItemRow';
 import { useAnchoredMenu } from '../../hooks/useAnchoredMenu';
@@ -99,8 +98,8 @@ function mergedCounts(files: TrackedBriefingProposal['files']) {
   return { additions: sum('additions'), deletions: sum('deletions') };
 }
 
-function DocumentCount({ count, className }: { count: number; className?: string }) {
-  return <span className={className}>{count} {count === 1 ? 'document' : 'documents'}</span>;
+function DocumentCount({ count }: { count: number }) {
+  return <span>{count} {count === 1 ? 'document' : 'documents'}</span>;
 }
 
 function CustodyChangeCount({ change }: { change: BriefingGroupDocumentChange }) {
@@ -316,10 +315,11 @@ export function BriefingGroupDetail({
               const href = authReviewHref(proposal.request_ref, 'diff');
               return (
                 <li key={proposal.request_id} className="feedback-collection-row">
-                  <RequestListRow leading={<Icon name="mergeRequest" />} title={proposal.title}
-                    selected={selectedUpdateId === proposal.request_id} selection="toggle"
+                  <SidebarItemRow label={proposal.title} selectionLabel={proposal.title}
+                    leading={<Icon name="mergeRequest" />}
+                    selected={selectedUpdateId === proposal.request_id} ariaPressed={selectedUpdateId === proposal.request_id}
                     onSelect={() => selectPending(proposal.request_id)}
-                    metadata={<><DocumentCount className="auth-sidebar-item__metadata-text" count={proposal.members.length} />
+                    badges={<><SidebarItemBadge><DocumentCount count={proposal.members.length} /></SidebarItemBadge>
                       <LinesChanged {...mergedCounts(proposal.files ?? [])} /></>}
                     actions={<ContextualAction presentation="compact" aria-label="Open the request"
                       {...appTip('Open the request')} onClick={() => navigateTo(href)}><Icon name="openLink" /></ContextualAction>}
@@ -329,11 +329,14 @@ export function BriefingGroupDetail({
             })}
             {group.updates.map(update => (
               <li key={update.id} className="feedback-collection-row">
-                <RequestListRow leading={<Icon name="custodyPackage" />} title={update.name}
-                  selected={selectedUpdateId === update.id} selection="toggle" onSelect={() => selectPending(update.id)}
-                  metadata={<><time className="auth-sidebar-item__metadata-text" dateTime={new Date(update.createdAt).toISOString()}>
-                    {formatRelativeTime(update.createdAt, { style: 'recent' })}</time>
-                    <DocumentCount className="auth-sidebar-item__metadata-text" count={changesByProposal.get(update.id)?.length ?? 0} /></>}
+                <SidebarItemRow label={update.name} selectionLabel={update.name}
+                  leading={<Icon name="custodyPackage" />}
+                  selected={selectedUpdateId === update.id} ariaPressed={selectedUpdateId === update.id}
+                  onSelect={() => selectPending(update.id)}
+                  badges={<>
+                    <SidebarItemBadge><DocumentCount count={changesByProposal.get(update.id)?.length ?? 0} /></SidebarItemBadge>
+                    <SidebarItemBadge><time dateTime={new Date(update.createdAt).toISOString()}>{formatRelativeTime(update.createdAt, { style: 'recent' })}</time></SidebarItemBadge>
+                  </>}
                   actions={(['Accept', 'Dismiss'] as const).map(decision => {
                     const reason = decisionReason(update.id, decision);
                     return (

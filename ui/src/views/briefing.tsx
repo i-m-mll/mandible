@@ -344,6 +344,11 @@ export function BriefingView({ instance, entityRef = null, initialRoundId, initi
         <DetailPaneNotice source="briefing:refresh" severity="error" density="compact" title="Briefings could not be refreshed">{error}</DetailPaneNotice>
       ) : null}
       <InvalidBriefingsNotice rows={invalidBriefings} />
+      {canReadBriefingLayouts(instance) ? null : (
+        <DetailPaneNotice source="briefing:layouts" severity="warning" density="compact" title="Briefing groups and bundles unavailable">
+          This instance does not allow external processes, which reading them requires.
+        </DetailPaneNotice>
+      )}
     </>}>
       {isUnopenedEntityRoute(routeResolution) && routeResolution.status !== 'resolving' ? (
         <EntityRouteState kind="briefing" resolution={routeResolution} />

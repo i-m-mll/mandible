@@ -25,7 +25,6 @@ import { CollapsiblePanel } from '../components/shared/CollapsiblePanel';
 import { DisclosureChevronIcon } from '../components/shared/DisclosureChevronIcon';
 import { SidebarSearchFilterHeader } from '../components/shared/SidebarSearchFilterHeader';
 import { IconTabList, type IconTab } from '../components/shared/IconTabList';
-import { RequestListRow } from '../components/shared/RequestListRow';
 import { SidebarItemBadge, SidebarItemRow } from '../components/shared/SidebarItemRow';
 import { SidebarArrangedList, useSidebarArrangement } from '../components/shared/SidebarArrangement';
 import { useProjectLabels } from '../hooks/useProjectLabels';
@@ -248,9 +247,25 @@ function AuthPrerequisiteRow({ prerequisite, findRequest, onSelect }: {
   const entity = resolved.status === 'resolved' ? resolved.entity : undefined;
   const short = typeof (known?.short_id ?? entity?.short_id) === 'string' ? String(known?.short_id ?? entity?.short_id) : shortRouteId(reference);
   const title = known ? getAuthTitle(known) : typeof entity?.title === 'string' && entity.title ? entity.title : short;
-  return <AuthRequestRow request={{
-    ...(known ?? entity), id: reference, title, status: dependency?.status ?? state,
-  }} selected={false} onSelect={onSelect} showStatus unresolved={!dependency?.request_id} />;
+  const request: AuthRequest = { ...(known ?? entity), id: reference, title, status: dependency?.status ?? state };
+  const lifecycle = getStatusEntry(request);
+  const unresolved = !dependency?.request_id;
+  const typeMeta = AUTH_TYPE_META[getAuthType(request)];
+  const repo = request.repo?.trim() || null;
+  return (
+    <SidebarItemRow
+      itemId={reference}
+      label={stripMarkdownText(title)}
+      content={<span dangerouslySetInnerHTML={{ __html: linkifyArtifactRefs(renderInlineMarkdown(title)) }} />}
+      selectionLabel={stripMarkdownText(title)}
+      onSelect={() => onSelect(reference)}
+      leading={<StatusIndicator entry={unresolved ? relabel(STATES.step.failed, lifecycle.label) : lifecycle} display="icon" />}
+      badges={unresolved ? null : <>
+        <SidebarItemBadge className={typeMeta.cssClass}>{typeMeta.label}</SidebarItemBadge>
+        {repo ? <SidebarItemBadge>{repo}</SidebarItemBadge> : null}
+      </>}
+    />
+  );
 }
 
 function AuthPrerequisiteRows({ prerequisites, findRequest, onSelect }: {
@@ -418,10 +433,6 @@ function getTimestampMs(value?: string | number | null): number | null {
 
 function getCreatedAtMs(request: AuthRequest): number | null {
   return getTimestampMs(request.created_at ?? null);
-}
-
-function getLastExecutedAtMs(request: AuthRequest): number | null {
-  return getTimestampMs(request.last_executed_at ?? null);
 }
 
 function getResolvedAtMs(request: AuthRequest): number {
@@ -859,29 +870,6 @@ function isBranchMerged(
 function getRequestHash(request: AuthRequest): string {
   const id = getAuthId(request);
   return id ? id.slice(0, 8) : '';
-}
-
-function getSubmissionTimestampLabel(request: AuthRequest): string {
-  const createdAtMs = getCreatedAtMs(request);
-  const lastExecutedAtMs = getLastExecutedAtMs(request);
-  const showLastAttempt =
-    lastExecutedAtMs != null &&
-    (createdAtMs == null || lastExecutedAtMs !== createdAtMs);
-
-  const submissionLabel = createdAtMs != null
-    ? formatRelativeTime(createdAtMs, { style: 'recent' })
-    : 'unknown';
-  const lastAttemptLabel = showLastAttempt && lastExecutedAtMs != null
-    ? `last attempt: ${formatRelativeTime(lastExecutedAtMs, { style: 'recent' })}`
-    : null;
-  return lastAttemptLabel
-    ? `${submissionLabel} · ${lastAttemptLabel}`
-    : submissionLabel;
-}
-
-function getResolvedTimestampLabel(request: AuthRequest): string {
-  const resolvedAtMs = getResolvedAtMs(request);
-  return `resolved ${formatRelativeTime(resolvedAtMs, { style: 'recent' })}`;
 }
 
 function formatMetadataTimestamp(value?: string | number | null): string | null {
@@ -1709,47 +1697,6 @@ function AuthSidebarRow({ request, selected, onSelect, showRepo, actions, reorde
       drag={drag}
     />
   );
-}
-
-function AuthRequestRow({
-  request,
-  selected,
-  onSelect,
-  showStatus = false,
-  unresolved = false,
-}: {
-  request: AuthRequest;
-  selected: boolean;
-  onSelect: (id: string) => void;
-  showStatus?: boolean;
-  unresolved?: boolean;
-}): JSX.Element {
-  const id = getAuthId(request);
-  const status = getAuthStatus(request);
-  const lifecycle = getStatusEntry(request);
-  const statusEntry = unresolved ? relabel(STATES.step.failed, lifecycle.label) : lifecycle;
-
-  const authType = getAuthType(request);
-  const sidebarTypeMeta = AUTH_TYPE_META[authType];
-
-  const isHistory = isHistoryStatus(status);
-  const timestampLabel = isHistory
-    ? getResolvedTimestampLabel(request)
-    : getSubmissionTimestampLabel(request);
-
-  const repo = request.repo && request.repo.trim() ? request.repo.trim() : null;
-
-  return <RequestListRow requestId={id} selection="current" selected={selected} onSelect={() => onSelect(id)}
-    leading={<StatusIndicator entry={statusEntry} display="icon" />}
-    title={<span dangerouslySetInnerHTML={{ __html: linkifyArtifactRefs(renderInlineMarkdown(getAuthTitle(request))) }} />}
-    metadata={<>
-      {repo && <span className="auth-sidebar-item__repo" {...appTip(repo)}>{repo}</span>}
-      {!unresolved && <span className={`type-badge type-badge--sm ${sidebarTypeMeta.cssClass}`}>{sidebarTypeMeta.label}</span>}
-      {showStatus || status === 'approved' ? <span className="auth-sidebar-item__metadata-text">
-        {statusEntry.label}
-      </span> : null}
-      {!unresolved && <span className="auth-sidebar-item__metadata-text">{timestampLabel}</span>}
-    </>} />;
 }
 
 /** Hooks management panel for auth hook settings. */

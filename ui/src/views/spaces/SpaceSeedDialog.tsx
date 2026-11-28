@@ -224,11 +224,11 @@ export function SpaceSeedDialog({
         ) : null}
       </header>
 
-      {((source === 'graph' && graphError) || submitError) && (
-        <DetailPaneNotice severity="error" density="compact" title={submitError ? 'Could not seed Space' : 'Graph issues unavailable'} testId={submitError ? 'seed-error' : undefined}>
-          {source === 'graph' && graphError && <div>{graphError}</div>}
-          {submitError && <div>{submitError}</div>}
-        </DetailPaneNotice>
+      {source === 'graph' && graphError && (
+        <DetailPaneNotice severity="error" density="compact" placement="inline" title="Graph issues unavailable">{graphError}</DetailPaneNotice>
+      )}
+      {submitError && (
+        <DetailPaneNotice severity="error" density="compact" placement="inline" title="Could not seed Space" testId="seed-error">{submitError}</DetailPaneNotice>
       )}
 
       <div className="space-seed-dialog__sources" role="tablist" aria-label="Seed source">
@@ -316,9 +316,7 @@ export function SpaceSeedDialog({
             </label>
             {graphLoading ? (
               <p className="space-seed-dialog__hint">Loading graph issues…</p>
-            ) : graphError && graphNodes.length === 0 ? (
-              <p className="space-seed-dialog__hint">Graph issues unavailable.</p>
-            ) : graphNodes.length === 0 ? (
+            ) : graphError && graphNodes.length === 0 ? null : graphNodes.length === 0 ? (
               <p className="space-seed-dialog__hint">No issue nodes in the graph.</p>
             ) : (
               <ul className="space-seed-dialog__graph-list">

@@ -1735,7 +1735,7 @@ export function WorkOverviewView({
                                   Commit history is {capabilityReason.toLowerCase()}
                                 </div>
                               ) : loadState?.error ? (
-                                <div className="empty-state">{loadState.error}</div>
+                                <DetailPaneNotice severity="error" title="Commits could not be loaded">{loadState.error}</DetailPaneNotice>
                               ) : loadState?.loading && !commitPage ? (
                                 <div className="empty-state">Loading commits...</div>
                               ) : (
@@ -1825,7 +1825,7 @@ export function WorkOverviewView({
                                 ) : compareLoading ? (
                                   <div className="empty-state">Loading diff...</div>
                                 ) : compareError ? (
-                                  <div className="empty-state">{compareError}</div>
+                                  <DetailPaneNotice severity="error" title="Comparison could not be loaded">{compareError}</DetailPaneNotice>
                                 ) : compareResult && selectedRepo ? (
                                   <ChangeList
                                     files={compareResult.files}

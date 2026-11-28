@@ -713,10 +713,10 @@ for (const history of [false, true]) {
     fireEvent.click(prerequisitesTab());
     const popover = () => within(screen.getByRole('group', { name: 'Request prerequisites' }));
     const rows = popover().getAllByRole('button');
+    const rowStates = () => popover().getAllByRole('button')
+      .map(row => row.querySelector('.shell-status')?.getAttribute('aria-description'));
     expect(rows).toHaveLength(5);
-    for (const [index, state] of ['Merged', 'Pending', 'Failed', 'Missing', 'Ambiguous'].entries()) {
-      expect(within(rows[index]).getByText(state)).toBeTruthy();
-    }
+    expect(rowStates()).toEqual(['Merged', 'Pending', 'Failed', 'Missing', 'Ambiguous']);
     if (!history) expect((screen.getByRole('button', { name: /^Approve/ }) as HTMLButtonElement).disabled).toBe(true);
     onSelectAuth.mockClear();
     const updated = { ...request, dependencies: dependencies.map(dependency => ({ ...dependency,
@@ -724,7 +724,7 @@ for (const history of [false, true]) {
       request_id: dependency.requested_id, exit_code: 0 })) };
     view.rerender(<AuthQueueView {...props} queue={history ? [] : [updated]} historyQueue={history ? [updated] : []} />);
     expect(onSelectAuth).not.toHaveBeenCalled();
-    expect(popover().getAllByText('Merged')).toHaveLength(5);
+    expect(rowStates()).toEqual(Array(5).fill('Merged'));
     expect(prerequisitesTab().textContent).toContain('5/5');
     if (!history) expect((screen.getByRole('button', { name: /^Approve/ }) as HTMLButtonElement).disabled).toBe(false);
     fireEvent.click(popover().getByRole('button', { name: /^source/ }));

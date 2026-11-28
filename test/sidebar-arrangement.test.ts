@@ -20,6 +20,7 @@ const rows: Row[] = [
 
 const priority: EntityField<Row> = {
   key: 'priority', label: 'Priority', type: 'enum', values: ['low', 'normal', 'urgent'], select: 'many',
+  valueLabels: { low: 'Can wait', normal: 'Normal', urgent: 'Now' },
   filter: true, group: true, sort: true, value: (row) => row.priority,
 };
 
@@ -67,6 +68,14 @@ describe('sidebar arrangement', () => {
       ['field:priority:urgent', ['b', 'e']],
       ['rest', ['c']],
     ]);
+  });
+
+  it('heads an enum group with the value\'s declared name', () => {
+    const sections = arrangeSidebarItems({
+      rows, getId: (row) => row.id, pinnedIds: [], groupBy: 'field:priority', projects: (row) => row.projects,
+      fields: [priority], projectOrder: [], projectLabel: (id) => id,
+    });
+    expect(sections.flatMap((section) => (section.kind === 'group' ? [section.label] : []))).toEqual(['Can wait', 'Now']);
   });
 
   it('lists everything unpinned in one run when not grouped', () => {

@@ -1,5 +1,5 @@
 import type { SidebarCategory } from '../../api';
-import type { EntityDeclaration, EntityField } from '../../types/entity-metadata';
+import { fieldValueLabel, type EntityDeclaration, type EntityField } from '../../types/entity-metadata';
 import { reconcileSidebarOrder } from './sidebar-order';
 
 /** How a view arranges the items it has not pinned: in one list, by project, or by a field the entity declares. */
@@ -148,7 +148,7 @@ export function arrangeSidebarItems<T>(input: SidebarArrangementInput<T>): Sideb
     sections.push({
       kind: 'group',
       key: `${project ? 'project' : input.groupBy}:${group}`,
-      label: project ? input.projectLabel(group) : group,
+      label: project ? input.projectLabel(group) : field ? fieldValueLabel(field, group) : group,
       projectId: project ? group : null,
       rows: members.get(group)!,
     });

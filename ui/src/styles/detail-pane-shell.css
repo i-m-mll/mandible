@@ -426,7 +426,6 @@
 .detail-pane-row__metadata {
   flex: 1 1 auto;
   min-width: 0;
-  container: detail-pane-metadata / inline-size;
 }
 
 .detail-pane-row__actions {
@@ -446,12 +445,13 @@
   line-height: 1.4;
 }
 
-/* Metadata given as items spreads them left, middle and right, and stacks them when the row is very narrow. */
+/* Metadata given as items spreads them left, middle and right, and wraps an item that does not fit onto the next line. */
 .detail-pane-metadata-items {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
-  gap: 14px;
+  gap: 2px 14px;
   min-width: 0;
   white-space: nowrap;
 }
@@ -460,15 +460,6 @@
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
-}
-
-@container detail-pane-metadata (max-width: 360px) {
-  .detail-pane-metadata-items {
-    flex-direction: column;
-    align-items: stretch;
-    gap: 2px;
-    padding-block: 6px;
-  }
 }
 
 .detail-pane-header :is(button, a):focus-visible {

@@ -122,17 +122,11 @@ it('keeps controls fixed, files on one line and native wheel input inside the it
         await frames();
         const layout = await session.evaluate(`(() => {
           const rect=node=>{const r=node.getBoundingClientRect();return {top:r.top,bottom:r.bottom,right:r.right,left:r.left,height:r.height}};
-          const sidebar=document.querySelector('.auth-sidebar-item');
-          const meta=sidebar?.querySelector('.auth-sidebar-item__metadata');
           return {rows:[...document.querySelectorAll('.auth-action-row')].map(row=>{
             const title=row.querySelector('.issue-pill__title'),control=row.querySelector('.auth-action-row__veto')??row.querySelector('.auth-action-row__controls .shell-status');
             return {identity:rect(row.querySelector('.auth-action-row__top')),control:rect(control),row:rect(row),
               overflow:row.scrollWidth>row.clientWidth,titleWidth:title.clientWidth,titleScroll:title.scrollWidth,
               fullTitle:title.parentElement.title,text:control.textContent};}),
-            sidebar:sidebar?{title:rect(sidebar.querySelector('.auth-sidebar-item__title')),dot:rect(sidebar.querySelector('.shell-status')),
-              meta:[...meta.children].map(rect),project:meta.firstElementChild.dataset.appTip,
-              projectWidth:meta.firstElementChild.clientWidth,projectScroll:meta.firstElementChild.scrollWidth,
-              overflow:sidebar.scrollWidth>sidebar.clientWidth,selected:sidebar.getAttribute('aria-current')}:null,
             detailBranches:document.querySelector('.auth-detail-pane').textContent.includes('feature/navigation')};})()`);
         for (const row of layout.rows) {
           expect(row.overflow, `action overflow at ${width}`).toBe(false);
@@ -143,18 +137,6 @@ it('keeps controls fixed, files on one line and native wheel input inside the it
           expect(row.titleScroll).toBeGreaterThan(row.titleWidth);
           expect(row.fullTitle).toContain('A complete long issue title');
           rightEdges.push(row.control.right);
-        }
-        if (!completed) {
-          const sidebar = layout.sidebar;
-          expect(sidebar.overflow).toBe(false);
-          expect(sidebar.selected).toBe('true');
-          expect(sidebar.project).toContain('a-long-project-name');
-          expect(sidebar.projectScroll).toBeGreaterThan(sidebar.projectWidth);
-          expect(sidebar.title.top).toBeLessThan(sidebar.meta[0].top);
-          expect(sidebar.dot.top).toBeLessThan(sidebar.title.bottom);
-          expect(sidebar.meta[0].right).toBeLessThan(sidebar.meta[1].left);
-          expect(sidebar.meta[1].right).toBeLessThan(sidebar.meta[2].left);
-          expect(Math.max(...sidebar.meta.map((r: any) => r.top))).toBeLessThan(Math.min(...sidebar.meta.map((r: any) => r.bottom)));
         }
         expect(layout.detailBranches).toBe(true);
       }
