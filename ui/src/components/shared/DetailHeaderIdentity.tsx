@@ -3,6 +3,7 @@ import { type ReactNode, useState } from 'react';
 import { appTip } from './AppHoverTips';
 import { AgentProviderMark } from './OfficialProviderMark';
 import type { AttributionReadProjection, ReadUserIdentity } from '../../api';
+import type { StoredEvidenceMethod } from '../../../../src/users/types';
 
 type DetailHeaderIdentityProps = {
   contextLabel?: string | null;
@@ -35,37 +36,49 @@ export function DetailHeaderIdentity({
   );
 }
 
-/** Ordinary evidence shows as the seal, with the evidence in its hover tip; an exception is also said in text. */
+/**
+ * How an identity's evidence shows: verified evidence as the seal, a claim quietly
+ * (its evidence only in the name's hover tip), and an exception also in text.
+ */
 export type IdentityEvidence =
   | { kind: 'seal'; tip: string }
+  | { kind: 'quiet'; tip: string }
   | { kind: 'exception'; label: string; tip: string };
 
-/**
- * The evidence shown beside an attributed author, from its stored evidence_method.
- * system_internal (the daemon system user) and NULL/unattributed rows show none:
- * an unattributed row must never grow a false identity affordance.
- */
-function evidenceFor(method: string | null | undefined): IdentityEvidence | null {
+function evidenceFor(method: StoredEvidenceMethod): IdentityEvidence {
   switch (method) {
     case 'api_token':
       return { kind: 'seal', tip: 'Verified by API token' };
     case 'credential_signature':
       return { kind: 'seal', tip: 'Verified by credential signature' };
+    case 'hardware_presence':
+      return { kind: 'seal', tip: 'Verified by hardware presence' };
+    case 'delegated_lease':
+      return { kind: 'seal', tip: 'Verified by a delegated signing lease' };
     case 'session_claim':
-      return { kind: 'exception', label: 'Claimed', tip: 'Taken from the session binding, not verified' };
-    default:
-      return null;
+      return { kind: 'quiet', tip: 'Taken from the session binding, not verified' };
+    case 'local_default':
+      return { kind: 'quiet', tip: 'Attributed to the local operator by default, not verified' };
+    case 'external_import':
+      return { kind: 'quiet', tip: 'Imported from an external source, not verified' };
+    case 'system_internal':
+      return { kind: 'quiet', tip: 'Written by Mandible itself' };
   }
 }
 
-export function IdentityEvidenceMark({ evidence }: { evidence: IdentityEvidence }): JSX.Element {
-  return evidence.kind === 'seal' ? (
-    <span className="attribution-identity__seal" {...appTip(evidence.tip)}>
-      <Icon name="identitySeal" size={13} label={evidence.tip} />
-    </span>
-  ) : (
-    <span className="attribution-identity__exception" {...appTip(evidence.tip)}>{evidence.label}</span>
-  );
+export function IdentityEvidenceMark({ evidence }: { evidence: IdentityEvidence }): JSX.Element | null {
+  switch (evidence.kind) {
+    case 'seal':
+      return (
+        <span className="attribution-identity__seal" {...appTip(evidence.tip)}>
+          <Icon name="identitySeal" size={13} label={evidence.tip} />
+        </span>
+      );
+    case 'exception':
+      return <span className="attribution-identity__exception" {...appTip(evidence.tip)}>{evidence.label}</span>;
+    case 'quiet':
+      return null;
+  }
 }
 
 export function AttributionIdentity({
@@ -86,11 +99,9 @@ export function AttributionIdentity({
 }): JSX.Element {
   const [open, setOpen] = useState(false);
   const resolvedUser = attribution?.user ?? user ?? null;
-  const evidence = evidenceOverride !== undefined ? evidenceOverride : evidenceFor(attribution?.evidence_method);
-  const hasProvenance = Boolean(
-    resolvedUser || attribution?.evidence_method || attribution?.credential || source,
-  );
-  if (!hasProvenance) return <span className={className || undefined}>{display}</span>;
+  const methodEvidence = attribution?.evidence_method ? evidenceFor(attribution.evidence_method) : null;
+  const evidence = evidenceOverride !== undefined ? evidenceOverride : methodEvidence;
+  if (!attribution && !user) return <span className={className || undefined}>{display}</span>;
 
   return (
     <span className={`attribution-identity${className ? ` ${className}` : ''}`}>
@@ -102,7 +113,7 @@ export function AttributionIdentity({
         onClick={() => setOpen((value) => !value)}
       >
         <AgentProviderMark provider={resolvedUser?.provider} className="attribution-identity__provider" />
-        <span className="attribution-identity__name">{display}</span>
+        <span className="attribution-identity__name" {...appTip((evidence ?? methodEvidence)?.tip)}>{display}</span>
         {evidence && <IdentityEvidenceMark evidence={evidence} />}
       </button>
       {open && (

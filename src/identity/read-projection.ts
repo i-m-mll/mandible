@@ -1,7 +1,7 @@
 import type { Db } from "../db.js";
 import { isAuthMergeCommand } from "../auth-context.js";
 import { agentUserProvider } from "../users/store.js";
-import type { UserKind } from "../users/types.js";
+import { storedEvidenceMethod, type UserKind } from "../users/types.js";
 
 import type {
   ReadUserIdentity,
@@ -69,7 +69,8 @@ export class AttributionReadResolver {
   }): AttributionReadProjection | null {
     const user = this.user(input.user_id);
     const evidence = this.evidenceRow(input.evidence_id);
-    const evidenceMethod = evidence?.evidence_method ?? input.evidence_method ?? null;
+    const storedMethod = evidence?.evidence_method ?? input.evidence_method ?? null;
+    const evidenceMethod = storedMethod === null ? null : storedEvidenceMethod(storedMethod);
     const evidenceId = evidence?.id ?? input.evidence_id ?? null;
     const credential = this.credential(evidence?.credential_id);
     if (!user && !evidenceMethod && !evidenceId && !credential) return null;
