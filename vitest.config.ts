@@ -51,13 +51,5 @@ export default defineConfig({
     coverage: {
       provider: 'v8',
     },
-    server: {
-      deps: {
-        inline: ['@tanstack/react-virtual', 'agentation'],
-      },
-    },
-  },
-  esbuild: {
-    jsx: 'automatic',
   },
 });

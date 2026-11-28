@@ -1,5 +1,3 @@
-import { fireEvent as nativeEvent } from '@testing-library/dom';
-import { act } from '@testing-library/react';
 import { vi } from 'vitest';
 import { conversationRunOptions } from '../../src/conversation-control/runtime-options';
 import * as api from '../../ui/src/api';
@@ -29,11 +27,6 @@ export function mockManagedSettings(runtime_options: api.ConversationRuntimeOpti
       { headers: { 'content-type': 'application/json' } });
     throw new Error(`Unmocked UI request: ${String(path)}`);
   }));
-}
-
-/** The Preact test helper rewrites select change to input once any compat vnode renders. */
-export function changeNativeSelect(element: HTMLSelectElement, value: string): void {
-  act(() => nativeEvent.change(element, { target: { value } }));
 }
 
 /** Existing native window fixtures also supply the separate body-free metadata projection. */

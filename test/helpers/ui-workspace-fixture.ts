@@ -79,7 +79,8 @@ vi.mock('@xyflow/react', async () => {
       reactFlowMockState.unmountCount += 1;
     }
 
-    render(props: ReactFlowMockProps): JSX.Element {
+    render(): JSX.Element {
+      const props = this.props;
       const nodes = props.nodes ?? props.defaultNodes ?? [];
       return createElement(
         'div',
@@ -438,15 +439,7 @@ function fireRailPointer(
   type: 'pointerdown' | 'pointermove' | 'pointerup' | 'pointercancel',
   init: MouseEventInit & { pointerId: number },
 ): void {
-  // jsdom lacks onpointer* element properties, so Preact retains JSX event
-  // casing instead of normalizing to the browser's lowercase event names.
-  const jsdomPreactType = {
-    pointerdown: 'PointerDown',
-    pointermove: 'PointerMove',
-    pointerup: 'PointerUp',
-    pointercancel: 'PointerCancel',
-  }[type];
-  const event = new PointerEvent(jsdomPreactType, { bubbles: true, cancelable: true, ...init });
+  const event = new PointerEvent(type, { bubbles: true, cancelable: true, ...init });
   fireEvent(target, event);
 }
 
