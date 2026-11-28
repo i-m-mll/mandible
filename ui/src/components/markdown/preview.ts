@@ -346,7 +346,9 @@ function previewDecorations(state: EditorState, focused: boolean, tree = syntaxT
         if (!showSource && title && heading[2] === '1'
           && !state.sliceDoc(frontmatter?.end ?? 0, node.from).trim()
           && text(node).replace(/^#+\s*|\s*#*\s*$/g, '').replace(/\n[=-]+$/, '').trim() === title) {
-          marks.push(Decoration.replace({ markdownPreviewReplacement: true, block: true }).range(node.from, node.to));
+          let end = state.doc.lineAt(node.to);
+          while (end.number < state.doc.lines && !state.doc.line(end.number + 1).text.trim()) end = state.doc.line(end.number + 1);
+          marks.push(Decoration.replace({ markdownPreviewReplacement: true, block: true }).range(node.from, end.to));
           return false;
         }
         lineMark(node.from, `markdown-document__heading--${heading[2]}`, state.readOnly

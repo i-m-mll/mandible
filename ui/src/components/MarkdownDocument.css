@@ -18,10 +18,7 @@
   font-size: var(--md-h4);
   font-weight: var(--md-heading-weight);
   line-height: var(--md-heading-line-height);
-  padding-block: var(--md-heading-space-before) var(--md-heading-space-after);
 }
-
-.markdown-document .cm-line[class*="markdown-document__heading--"]:first-child { padding-block-start: 0; }
 .markdown-document .cm-line.markdown-document__heading--1 { font-size: var(--md-h1); }
 .markdown-document .cm-line.markdown-document__heading--2 { font-size: var(--md-h2); }
 .markdown-document .cm-line.markdown-document__heading--3 { font-size: var(--md-h3); }
