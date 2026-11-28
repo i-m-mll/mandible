@@ -1,4 +1,4 @@
-import { render } from 'preact';
+import { render } from './host-render';
 import { RoutedAuthReview, navigationRequest, navigationRequestId } from '../../helpers/auth-navigation-fixture';
 
 window.fetch = () => Promise.reject(new Error('Offline review fixture'));

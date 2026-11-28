@@ -151,7 +151,7 @@ const buildOptions = {
   plugins: [assetManifestPlugin, diffWorkerAssetPlugin],
 };
 
-const embedOptions = embedBuildOptions({ outdir, isWatch, alias: buildOptions.alias });
+const embedOptions = embedBuildOptions({ outdir, isWatch });
 
 if (isWatch) {
   const ctx = await context(buildOptions);

@@ -1,4 +1,5 @@
-import { render } from 'preact';
+import { flushSync } from 'react-dom';
+import { createRoot } from 'react-dom/client';
 import { INTERFACE_NOTES_EMBED, type EmbedControl } from '../../../src/interface-notes/contract';
 import embedStyles from 'mandible-embed-styles';
 import { AgentationHost } from './AgentationHost';
@@ -65,8 +66,7 @@ async function mount(): Promise<void> {
 
   const root = createHost(current);
   const ports: InterfaceNotesMenuPorts = { transport, Notice };
-  render(<><EmbedToolbar appName={identity.project.name} /><InterfaceNotesMenu ports={ports} /></>, root);
-  current.cleanups.push(() => render(null, root));
+  mountTree(current, root, <><EmbedToolbar appName={identity.project.name} /><InterfaceNotesMenu ports={ports} /></>);
   const stop = startInterfaceNotes();
   current.cleanups.push(() => { stop(); });
 }
@@ -87,14 +87,17 @@ function showGrantLink(current: Mounted, daemonOrigin: string): void {
   const url = new URL(INTERFACE_NOTES_EMBED.grantView, daemonOrigin);
   url.searchParams.set('section', 'settings-issues');
   url.searchParams.set('embed_origin', window.location.origin);
-  render(
+  mountTree(current, root,
     <a className="interface-notes-grant-link" href={url.href} target="_blank" rel="noopener noreferrer"
       title="This page asked to show Mandible's interface-notes toolbar. Allow it in Mandible's Settings.">
       Allow Mandible notes
-    </a>,
-    root,
-  );
-  current.cleanups.push(() => render(null, root));
+    </a>);
+}
+
+function mountTree(current: Mounted, host: ShadowRoot, tree: JSX.Element): void {
+  const root = createRoot(host);
+  flushSync(() => root.render(tree));
+  current.cleanups.push(() => root.unmount());
 }
 
 function createHost(current: Mounted): ShadowRoot {
@@ -104,9 +107,9 @@ function createHost(current: Mounted): ShadowRoot {
   // marker is on the host as well as on the menu.
   host.setAttribute('data-feedback-toolbar', '');
   // Agentation names React components only on a page where it finds a React fiber on
-  // the body, the root or one of the body's children (`isReactPage`). Rendered by
-  // React it supplies one itself; rendered by Preact it does not, and a React 18
-  // createRoot app has only `__reactContainer$` on its root. This key is what it looks for.
+  // the body, the root or one of the body's children (`isReactPage`). This embed's root
+  // is inside the host's shadow root, and a React 18 or later createRoot app has only
+  // `__reactContainer$` on its root, so neither marks the page. This key is what it looks for.
   (host as unknown as Record<string, unknown>)['__reactProps$mandibleInterfaceNotes'] = {};
   const light = window.matchMedia('(prefers-color-scheme: light)');
   const theme = () => host.setAttribute('data-theme', light.matches ? 'light' : 'dark');

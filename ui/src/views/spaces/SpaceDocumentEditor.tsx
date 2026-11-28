@@ -1,5 +1,6 @@
-import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { render } from 'preact';
+import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type DragEvent as ReactDragEvent } from 'react';
+import { flushSync } from 'react-dom';
+import { createRoot } from 'react-dom/client';
 import {
   addSpaceNote, addressSpaceDocumentBlock, canPerformOperation, getSpaceDocument, getSpaceLegacyDraftBases,
   getSpaceReview, spaceDocumentPath, updateSpaceNote, type SpaceItem,
@@ -195,13 +196,14 @@ function SavedSpaceEditor({ spaceId, projectId, factPacket, instance = null, fet
         return element;
       }
       const editBody = () => editor.current?.select({ start: directive.body!.start, end: directive.body!.start });
-      render(<SpaceDirective directive={directive} span={span}
+      const root = createRoot(element);
+      flushSync(() => root.render(<SpaceDirective directive={directive} span={span}
         onDetach={() => setDetachItem(span.block.item_id)}
         onInspect={ref => setInspector(referenceDetailTargetFromResourceRef(ref))}
         editable={latest.current.editable} onEditBody={editBody}
         onTodo={body => editor.current?.edit([{ start: directive.start, end: directive.end,
-          text: writeSpaceBlock({ ...span.block, markdown: body, updated_at: Date.now() }) }])} />, element);
-      return { element, destroy: () => render(null, element) };
+          text: writeSpaceBlock({ ...span.block, markdown: body, updated_at: Date.now() }) }])} />));
+      return { element, destroy: () => root.unmount() };
     };
     return new Map([...SPACE_DIRECTIVE_TYPES].map(([name, kind]) => [name,
       kind === 'paragraph' || kind === 'heading' ? 'transparent' as const : renderer]));
@@ -330,7 +332,7 @@ function SavedSpaceEditor({ spaceId, projectId, factPacket, instance = null, fet
     try { recovery?.setPosition(selection, scroller.current?.scrollTop ?? 0, commentsOpen); }
     catch (error) { setActionError(errorMessage(error)); }
   };
-  const placeDrop = (event: DragEvent) => {
+  const placeDrop = (event: ReactDragEvent) => {
     const from = dragged.current;
     const at = editor.current?.positionAt(event.clientX, event.clientY);
     if (!from || at == null) return;

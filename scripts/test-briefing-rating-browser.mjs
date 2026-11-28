@@ -85,7 +85,8 @@ const contextualActionCssPath = path.join(repoRoot, 'ui/src/styles/contextual-ac
 const tokensCssPath = path.join(repoRoot, 'ui/src/styles/tokens.css');
 
 const entry = `
-  import { render } from 'preact';
+  import { flushSync } from 'react-dom';
+  import { createRoot } from 'react-dom/client';
   import { AppShellProvider } from ${JSON.stringify(appShellPath)};
   import { BriefingDocumentRenderer } from ${JSON.stringify(rendererPath)};
   import ${JSON.stringify(tokensCssPath)};
@@ -140,7 +141,7 @@ const entry = `
   const shell = { active: true, bottomPanel: null, registerBottomPanel: () => () => undefined, setViewSidebarWidth: () => undefined };
   const instance = { role: 'preview', operational_mutations: 'reject', operational_mutations_overridden: true,
     briefing_response_mutations: 'allow', db_path: '/private/browser.db', db_path_source: 'start_options' };
-  const mountRenderer = (root) => render(<AppShellProvider value={shell}><BriefingDocumentRenderer briefingId="briefing-browser" roundId="round-browser" instance={instance} /></AppShellProvider>, root);
+  const mountRenderer = (host) => flushSync(() => createRoot(host).render(<AppShellProvider value={shell}><BriefingDocumentRenderer briefingId="briefing-browser" roundId="round-browser" instance={instance} /></AppShellProvider>));
   mountRenderer(document.getElementById('root'));
   window.__mountDuplicateRenderer = () => mountRenderer(document.getElementById('duplicate-root'));
 `;

@@ -23,7 +23,6 @@ import { testRuntimeRoot } from '../helpers/runtime-isolation';
 // @ts-expect-error The build module is plain JavaScript.
 import { embedBuildOptions } from '../../ui/embed-build.mjs';
 
-const PREACT_ALIAS = { react: 'preact/compat', 'react-dom': 'preact/compat', 'react-dom/client': 'preact/compat/client', 'react/jsx-runtime': 'preact/jsx-runtime' };
 const directory = mkdtempSync(join(testRuntimeRoot, 'notes-embed-'));
 const servers: Server[] = [];
 let browser: Browser;
@@ -62,7 +61,7 @@ async function listen(server: Server, host: string): Promise<number> {
 }
 
 beforeAll(async () => {
-  await build({ ...embedBuildOptions({ outdir: directory, alias: PREACT_ALIAS }), logLevel: 'silent', minify: false });
+  await build({ ...embedBuildOptions({ outdir: directory }), logLevel: 'silent', minify: false });
   const embed = readFileSync(join(directory, 'interface-notes-embed.js'));
   const daemonPort = await listen(createServer((req, res) => {
     if (req.url === '/embed/notes.js') {

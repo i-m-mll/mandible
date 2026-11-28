@@ -26,7 +26,7 @@ const embedStylesPlugin = {
   },
 };
 
-export function embedBuildOptions({ outdir, isWatch = false, alias }) {
+export function embedBuildOptions({ outdir, isWatch = false }) {
   return {
   entryPoints: {
       'interface-notes-embed': path.join(UI_SRC, 'annotation/embed.tsx'),
@@ -39,7 +39,6 @@ export function embedBuildOptions({ outdir, isWatch = false, alias }) {
   sourcemap: isWatch,
   target: 'es2020',
   jsx: 'automatic',
-  alias,
   define: { 'process.env.NODE_ENV': '"development"' },
   loader: { '.css': 'empty' },
   minify: !isWatch,
