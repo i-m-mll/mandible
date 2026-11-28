@@ -98,7 +98,7 @@ it('keeps copied project metadata writable while gating host Git operations', as
   fireEvent.input(screen.getByRole('textbox', { name: 'Name' }), {
     target: { value: 'Renamed copied repo' },
   });
-  view.rerender(createElement(WorkOverviewView, { ...props, params: { ...props.params, sidebar: 'hidden' } }));
+  view.rerender(createElement(WorkOverviewView, { ...props, sidebarHidden: true }));
   expect(screen.queryByRole('complementary', { name: 'Projects' })).toBeNull();
   expect((screen.getByRole('textbox', { name: 'Name' }) as HTMLInputElement).value).toBe('Renamed copied repo');
   view.rerender(createElement(WorkOverviewView, props));

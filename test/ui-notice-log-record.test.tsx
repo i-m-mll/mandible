@@ -18,6 +18,8 @@ import { render } from './helpers/notice-test-render';
 import { testRuntimeRoot } from './helpers/runtime-isolation';
 import { waitUntil } from './helpers/wait-until';
 
+vi.unmock('../ui/src/ui-notice-log');
+
 let tempDir = '';
 let ledgerDb: Db;
 let logDb: Db;
