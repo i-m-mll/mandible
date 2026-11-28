@@ -1091,11 +1091,14 @@ function printResult(result, json) {
   console.log(`Mandible IAB preview ${result.status}`);
   if (result.status === 'refreshed') console.log(`Serving commit: ${result.ownership.source.commit}`);
   else if (result.message) console.log(result.message);
-  console.log(`URL: ${result.freshUrl ?? result.url}`);
+  const url = result.freshUrl ?? result.url;
+  if (url) console.log(`URL: ${url}`);
   if (result.pairingUrl) console.log(`Pair new browser: ${result.pairingUrl}`);
   console.log(`Branch: ${result.branch}`);
-  console.log(`Worktree: ${result.worktree}`);
-  console.log(`DB: ${result.db ?? result.previewRoot}`);
+  const worktree = typeof result.worktree === "string" ? result.worktree : result.worktree?.path;
+  if (worktree) console.log(`Worktree: ${worktree}`);
+  const db = result.db ?? result.previewRoot;
+  if (db) console.log(`DB: ${db}`);
   if (result.port) console.log(`Port: ${result.port}`);
   if (result.stderrLog) console.log(`Logs: ${result.stderrLog}`);
 }
