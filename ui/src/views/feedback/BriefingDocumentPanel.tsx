@@ -267,9 +267,11 @@ export function BriefingDocumentPanel({
         ? workingReplacements.get(annotation.annotation_event_id) ?? null
         : toWorking({ start: annotation.start_offset, end: annotation.end_offset }),
       annotation.presentation?.source === 'current_draft')),
-    ...(round.carried_annotations ?? []).map(annotation => select(annotation,
-      annotation.anchor.status === 'detached' ? null
-        : toWorking({ start: annotation.anchor.start_offset, end: annotation.anchor.end_offset }), false)),
+    ...(round.carried_annotations ?? []).map(annotation => ({
+      ...select(annotation, annotation.anchor.status === 'detached' ? null
+        : toWorking({ start: annotation.anchor.start_offset, end: annotation.anchor.end_offset }), false),
+      origin: { label: `Round ${annotation.source_round_ordinal}`, tip: `Carried from round ${annotation.source_round_ordinal}` },
+    })),
   ];
   const decorations = threads.flatMap(thread => thread.range
     ? [{ ...thread.range, id: thread.id, className: workingReplacements.has(thread.id) ? 'suggestion-range' : 'review-range' }]

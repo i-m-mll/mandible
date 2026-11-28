@@ -155,6 +155,11 @@
   font-size: var(--text-xs);
 }
 
+.document-comment__meta .document-comment__origin::before {
+  content: '·';
+  margin-inline-end: var(--space-1);
+}
+
 .document-comment__actions {
   position: absolute;
   inset-block-start: var(--space-1);

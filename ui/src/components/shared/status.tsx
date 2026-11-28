@@ -9,6 +9,7 @@ import {
   type TaskExecutorFreshness,
   type WorkUnitState,
 } from '../../../../src/contracts';
+import type { BriefingRoundProjection } from '../../api';
 import { Icon, type IconName } from '../icons/Icon';
 
 export type { StatusEntry } from '@window-shell/react/indicators';
@@ -100,6 +101,10 @@ export const STATES = {
     clean: state('Clean', 'success', 'stateStopped'),
     dirty: state('Dirty', 'warning', 'stateOpen'),
   } satisfies StatusTable<BranchState>,
+  briefingRound: {
+    open: state('Awaiting review', 'waiting', 'stateWaiting'),
+    submitted: state('Submitted', 'success', 'stateDone'),
+  } satisfies StatusTable<BriefingRoundProjection['state']>,
 } as const;
 
 /** A table entry under a more specific label, such as the step it describes. */

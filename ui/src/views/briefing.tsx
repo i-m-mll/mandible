@@ -2,7 +2,7 @@ import { useQuery } from '@tanstack/react-query';
 import { queryClient } from '../query/client';
 import { ROUTE_DATA_FRESH_MS } from '../query/policy';
 import { browserResourceKeys } from '../query/browserResources';
-import { useEffect, useLayoutEffect, useMemo, useRef } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 
 import {
   canReadBriefingLayouts,
@@ -281,8 +281,10 @@ export function BriefingView({ instance, entityRef = null, initialRoundId, initi
     });
   };
 
-  const selectRound = (roundId: string | null) => {
+  const [openingSet, setOpeningSet] = useState<{ round: string; overlayId: string } | null>(null);
+  const selectRound = (roundId: string | null, overlayId?: string) => {
     if (!selected) return;
+    setOpeningSet(overlayId ? { round: `${selected.collectionId}:${roundId ?? 'latest'}`, overlayId } : null);
     setViewState((current) => {
       const selectedRoundIds = { ...current.selectedRoundIds };
       if (roundId) selectedRoundIds[selected.id] = roundId;
@@ -365,6 +367,7 @@ export function BriefingView({ instance, entityRef = null, initialRoundId, initi
           briefingTitle={selected.label}
           briefingDescription={selected.description}
           roundId={explicitRoundId}
+          initialOverlayId={openingSet?.round === `${selected.collectionId}:${explicitRoundId ?? 'latest'}` ? openingSet.overlayId : null}
           displayContext={selectedDisplayContext}
           instance={instance}
           onRoundChange={selectRound}
