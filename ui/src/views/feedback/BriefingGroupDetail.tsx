@@ -216,7 +216,6 @@ export function BriefingGroupDetail({
     return (
       <li key={leafId} className={`feedback-collection-row${dimmed ? ' briefing-group-detail__document--dimmed' : ''}`}>
         <SidebarItemRow
-          className="sidebar-item-row--fixed-badges"
           label={label}
           selectionLabel={`Open ${label}`}
           selectionDescription={hasDraft ? 'Unsent comments' : undefined}

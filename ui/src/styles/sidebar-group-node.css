@@ -305,6 +305,7 @@
 .sidebar-tree {
   flex: 1 1 auto;
   min-height: 0;
+  padding-inline: 6px;
   overflow-y: auto;
   overflow-anchor: none;
 }
