@@ -1,5 +1,6 @@
 @import "@window-shell/browser/tokens.css";
 @import "@window-shell/browser/frame.css";
+@import "@window-shell/browser/indicators.css";
 
 :root {
   color-scheme: dark;

@@ -27,6 +27,8 @@ import { removeInterfaceNoteFromComment } from "../annotation/interfaceNotesApi"
 import { useProjectionQuery } from "../query/useProjectionQuery";
 import { useSidebarListNavigation } from '../hooks/useSidebarListNavigation';
 import { useAppShell, useViewActive } from '../app-shell';
+import { StatusIndicator } from '@window-shell/react/indicators';
+import { issueState } from '../components/shared/status';
 import {
   LEDGER_ISSUE_KINDS,
   LEDGER_ISSUE_RESOLUTIONS,
@@ -1071,9 +1073,7 @@ export function IssuesView({
                   onKeyDown={navigation.onKeyDown}
                   onClick={() => selectIssue(item.repo, item.issue.id)}
                 >
-                  <span
-                    className={`issue-status-dot issue-status-dot--${getVisualState(item.issue)}`}
-                  />
+                  <span aria-hidden="true"><StatusIndicator entry={issueState(item.issue.status, item.issue.resolution)} display="icon" /></span>
                   <span
                     className="issues-item__title"
                     dangerouslySetInnerHTML={{ __html: renderInlineMarkdown(item.issue.title) }}

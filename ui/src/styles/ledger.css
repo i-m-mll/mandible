@@ -1,11 +1,5 @@
 /* Ledger detail surfaces */
 
-/* Large status pill variant */
-.status-pill--lg {
-  font-size: calc(13px + var(--chrome-text-increment, 0px));
-  padding: 4px 14px;
-}
-
 /* ── Ledger issue detail ── */
 
 .ledger-issue-detail {
@@ -78,9 +72,12 @@
 }
 
 .ledger-status-button {
+  display: inline-flex;
+  padding: 0;
   border: none;
+  background: none;
   cursor: pointer;
-  font-family: var(--font-sans);
+  font: inherit;
 }
 
 .ledger-status-button:hover {
@@ -807,21 +804,6 @@
   align-items: center;
   gap: 6px;
   min-width: 0;
-}
-
-.ledger-session-row__dot {
-  width: 8px;
-  height: 8px;
-  border-radius: 50%;
-  background: var(--text-muted);
-}
-
-.ledger-session-row__dot--live {
-  background: #32d296;
-}
-
-.ledger-session-row__dot--unknown {
-  background: #f5c25c;
 }
 
 .ledger-session-history__historical summary {

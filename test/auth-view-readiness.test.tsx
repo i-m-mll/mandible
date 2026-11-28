@@ -449,7 +449,7 @@ describe('Approval closure targets without recorded actions', () => {
       const panel = screen.getByRole('button', { name: 'Actions on merge', exact: true }).closest('section')!;
       expect(panel.querySelectorAll('a')).toHaveLength(2);
       expect(panel.querySelector('a')?.getAttribute('href')).toContain('legacy-9b1');
-      expect(panel.querySelector('.auth-action-row__state')).toBeNull();
+      expect(panel.querySelector('.auth-action-row .shell-status')).toBeNull();
       expect(screen.queryByRole('switch')).toBeNull();
 
     });

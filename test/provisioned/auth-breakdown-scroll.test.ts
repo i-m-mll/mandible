@@ -125,11 +125,11 @@ it('keeps controls fixed, files on one line and native wheel input inside the it
           const sidebar=document.querySelector('.auth-sidebar-item');
           const meta=sidebar?.querySelector('.auth-sidebar-item__metadata');
           return {rows:[...document.querySelectorAll('.auth-action-row')].map(row=>{
-            const title=row.querySelector('.issue-pill__title'),control=row.querySelector('.auth-action-row__veto')??row.querySelector('.auth-action-row__state');
+            const title=row.querySelector('.issue-pill__title'),control=row.querySelector('.auth-action-row__veto')??row.querySelector('.auth-action-row__controls .shell-status');
             return {identity:rect(row.querySelector('.auth-action-row__top')),control:rect(control),row:rect(row),
               overflow:row.scrollWidth>row.clientWidth,titleWidth:title.clientWidth,titleScroll:title.scrollWidth,
               fullTitle:title.parentElement.title,text:control.textContent};}),
-            sidebar:sidebar?{title:rect(sidebar.querySelector('.auth-sidebar-item__title')),dot:rect(sidebar.querySelector('.auth-sidebar-item__dot')),
+            sidebar:sidebar?{title:rect(sidebar.querySelector('.auth-sidebar-item__title')),dot:rect(sidebar.querySelector('.shell-status')),
               meta:[...meta.children].map(rect),project:meta.firstElementChild.dataset.appTip,
               projectWidth:meta.firstElementChild.clientWidth,projectScroll:meta.firstElementChild.scrollWidth,
               overflow:sidebar.scrollWidth>sidebar.clientWidth,selected:sidebar.getAttribute('aria-current')}:null,

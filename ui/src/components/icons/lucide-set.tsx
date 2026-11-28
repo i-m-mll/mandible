@@ -1,4 +1,4 @@
-import { Activity, ArrowDown, ArrowRightLeft, ArrowUp, ArrowUpRight, Bell, Bot, Bug, Check, CheckCheck, Columns2, CornerUpLeft, ChevronDown, ChevronRight, ChevronUp, ChevronsUp, Circle, CircleDot, CloudDownload, CloudUpload, Code, Copy, Download, Ellipsis, FilePenLine, FilePlus2, FileText, FileX2, Fingerprint, GitFork, GitPullRequest, Globe, History, Image, Info, Lightbulb, Link, ListTodo, Menu, MessageSquare, MousePointer2, Package, Paintbrush, Pencil, Play, Plus, Rows2, Search, Settings, ShieldAlert, Square, SquareCheck, SquareTerminal, TriangleAlert, User, Workflow, WrapText, X, type LucideIcon } from 'lucide-react';
+import { Activity, ArrowDown, ArrowRightLeft, ArrowUp, ArrowUpRight, Ban, Bell, Bot, Bug, Check, CheckCheck, Clock, Columns2, CornerUpLeft, ChevronDown, ChevronRight, ChevronUp, ChevronsUp, Circle, CircleDashed, CircleDot, GitCommitHorizontal, Replace, Undo2, CloudDownload, CloudUpload, Code, Copy, Download, Ellipsis, FilePenLine, FilePlus2, FileText, FileX2, Fingerprint, GitFork, GitPullRequest, Globe, History, Image, Info, Lightbulb, Link, ListTodo, Menu, MessageSquare, MousePointer2, Package, Paintbrush, Pencil, Play, Plus, Rows2, Search, Settings, ShieldAlert, Square, SquareCheck, SquareTerminal, TriangleAlert, User, Workflow, WrapText, X, type LucideIcon } from 'lucide-react';
 import type { IconSourceProps } from './types';
 
 function PaintbrushIcon({ size = 16, ...props }: IconSourceProps) {
@@ -12,6 +12,19 @@ function lucideIcon(Source: LucideIcon) {
 }
 
 export const lucideSet = {
+  stateDone: lucideIcon(Check),
+  stateFailed: lucideIcon(X),
+  stateWaiting: lucideIcon(CircleDashed),
+  stateOpen: lucideIcon(CircleDot),
+  stateStopped: lucideIcon(Circle),
+  stateBlocked: lucideIcon(Ban),
+  stateQueued: lucideIcon(Clock),
+  stateWarning: lucideIcon(TriangleAlert),
+  stateCommitted: lucideIcon(GitCommitHorizontal),
+  stateReturned: lucideIcon(CornerUpLeft),
+  stateWithdrawn: lucideIcon(Undo2),
+  stateSuperseded: lucideIcon(Replace),
+  stateDuplicate: lucideIcon(Copy),
   notifications: lucideIcon(Bell),
   notificationUser: lucideIcon(User),
   markRead: lucideIcon(Check),
@@ -38,8 +51,6 @@ export const lucideSet = {
   remoteBehind: lucideIcon(CloudDownload),
   pushAll: lucideIcon(ChevronsUp),
   push: lucideIcon(ArrowUp),
-  pushCompleted: lucideIcon(Check),
-  pushFailed: lucideIcon(X),
   plan: lucideIcon(ListTodo),
   add: lucideIcon(Plus),
   openLink: lucideIcon(ArrowUpRight),

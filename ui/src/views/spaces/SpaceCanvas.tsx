@@ -81,6 +81,8 @@ import {
 import { promoteEdgeToLedger, type PromoteEdgeDeps } from './edgePromote';
 import './SpaceCanvas.css';
 import { spacesRoute } from '../../routing';
+import { StatusIndicator } from '@window-shell/react/indicators';
+import { STATES, type StatusEntry } from '../../components/shared/status';
 
 // ---------------------------------------------------------------------------
 // Pure model helpers (exported for unit tests). These carry the load-bearing
@@ -1180,7 +1182,7 @@ export function SpaceCanvas(props: SpaceCanvasProps): JSX.Element {
               role="status"
               aria-live="polite"
             >
-              <span className="space-canvas__autosave-dot" aria-hidden="true" />
+              <StatusIndicator entry={AUTOSAVE_STEP[autosave]} display="icon" />
               {autosaveLabel(autosave)}
             </span>
           ) : null}
@@ -1601,6 +1603,12 @@ function OccurrenceSummary({ node }: { node: CanvasNode }): JSX.Element {
     </div>
   );
 }
+
+const AUTOSAVE_STEP: Record<Exclude<AutosaveStatus, 'idle' | 'saved'>, StatusEntry> = {
+  saving: STATES.step.running,
+  error: STATES.step.failed,
+  disabled: STATES.step.warning,
+};
 
 function autosaveLabel(status: Exclude<AutosaveStatus, 'idle' | 'saved'>): string {
   switch (status) {

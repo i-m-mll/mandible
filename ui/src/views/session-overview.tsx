@@ -33,6 +33,8 @@ import type { SessionRecord } from '../types/session';
 import { CollapsiblePanel } from '../components/shared/CollapsiblePanel';
 import { DetailPaneHeader } from '../components/shared/DetailPaneHeader';
 import { DetailPaneModal } from '../components/shared/DetailPaneModal';
+import { StatusIndicator } from '@window-shell/react/indicators';
+import { issueState, sessionState, workUnitState } from '../components/shared/status';
 
 export type ManagedConversationOverview = {
   conversation: Pick<Conversation, 'id' | 'title' | 'source' | 'cwd' | 'branch' | 'model' | 'started_at'> & { source_path?: string };
@@ -114,7 +116,7 @@ function ExecutionObservation({ session }: { session: SessionSummary }): JSX.Ele
 }
 
 function LivenessBadge({ liveness }: { liveness: SessionSummary['liveness'] }): JSX.Element {
-  return <span className={`session-overview-badge session-overview-badge--${liveness}`}>{liveness}</span>;
+  return <StatusIndicator entry={sessionState(liveness)} display="state" />;
 }
 
 function sessionLabel(session: SessionSummary): string {
@@ -133,9 +135,7 @@ function IssueRow({ issue }: { issue: SessionOverviewLinkedIssue }): JSX.Element
       </td>
       <td className="session-overview__cell-grow">{issue.title}</td>
       <td>
-        <span className={`session-overview-badge session-overview-badge--${issue.status}`}>
-          {issue.status}
-        </span>
+        <StatusIndicator entry={issueState(issue.status, null)} display="state" />
       </td>
       <td>{issue.link_type}</td>
       <td>{formatTimestamp(issue.last_seen_at ?? issue.created_at)}</td>
@@ -150,9 +150,7 @@ function WorkUnitRow({ unit }: { unit: SessionOverviewWorkUnit }): JSX.Element {
       <td>{unit.repo_id}</td>
       <td className="session-overview__cell-grow">{unit.branch ?? '—'}</td>
       <td>
-        <span className={`session-overview-badge session-overview-badge--${unit.state}`}>
-          {unit.state}
-        </span>
+        <StatusIndicator entry={workUnitState(unit.state)} display="state" />
       </td>
       <td>{unit.kind}</td>
       <td>{formatTimestamp(unit.created_at)}</td>
@@ -277,9 +275,7 @@ function SessionPicker({
             <button type="button" onClick={() => onSelect(id)}>
               <span className="session-overview__picker-id">{shortUuid(id)}</span>
               <span className="session-overview__picker-app">{session.app ?? '?'}</span>
-              <span className={`session-overview-badge session-overview-badge--${session.status ?? 'unknown'}`}>
-                {session.status ?? '?'}
-              </span>
+              <StatusIndicator entry={sessionState(session.status ?? 'unknown')} display="icon" />
               <span className="session-overview__picker-task">
                 {session.task ?? session.branch ?? session.cwd ?? ''}
               </span>
