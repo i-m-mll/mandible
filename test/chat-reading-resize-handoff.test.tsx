@@ -9,7 +9,7 @@ vi.hoisted(() => { Object.defineProperty(window, 'onscrollend', { configurable: 
 let viewport: ReturnType<typeof useReadingViewport>;
 const rows = Array.from({ length: 100 }, (_, index) => ({ key: `row:${index}`, revision: 'same' }));
 const provisional: ReadingGeometry = { scope: 'chat', rows, sizes: rows.map(() => 80), exact: false, serial: 1,
-  layout: { width: 853, styleIdentity: 'same-layout', fonts: [] }, membership: new Map(), rowMembers: new Map(), renderProps: () => ({} as any) };
+  layout: { width: 853, styleIdentity: 'same-layout', fonts: [] }, membership: new Map(), rowMembers: new Map(), presentation: { props: { events: [], streaming: false }, expandedBlocks: {}, actionRuns: new Map() } };
 const exact: ReadingGeometry = { ...provisional, sizes: rows.map(() => 100), exact: true, serial: 2 };
 function Harness({ geometry, clearance = 16 }: { geometry: ReadingGeometry; clearance?: number }) {
   viewport = useReadingViewport({ scope: 'chat', positionSpaceId: 'space', geometry, clearance, disclosures: {}, protectedKeys: new Set(),

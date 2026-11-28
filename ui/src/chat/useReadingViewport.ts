@@ -626,7 +626,7 @@ export function useReadingViewport(input: {
       || (current.current.commandToken !== undefined && owner.token !== current.current.commandToken)
       || targetCoordinateKey(owner.coordinate) !== targetCoordinateKey(target)) return;
     targets.current.get(targetRegistrationKey(target, owner.rowKey))?.element?.focus({ preventScroll: true });
-  }, renderProps: applied?.renderProps, scrollRef, register, registerRow, rowOffset, reveal, cancel, showLatest,
+  }, presentation: applied?.presentation, scrollRef, register, registerRow, rowOffset, reveal, cancel, showLatest,
     inputHandlers: { onPointerDownCapture: ownInput(onPointerDownCapture), onClickCapture: ownInput(onClickCapture),
       onTouchStart: ownInput(() => { drag.current = true; inputCancel(); }), onTouchEnd: ownInput(() => { drag.current = false; applyPending.current(); }),
       onTouchCancel: ownInput(() => { drag.current = false; applyPending.current(); }), onKeyDown: ownInput(onKeyDown), onPointerDown: ownInput(onPointerDown) } };

@@ -2,19 +2,17 @@ import { flushSync } from 'react-dom';
 import { createRoot } from 'react-dom/client';
 import { MessageLinkContext } from '../components/shared/MessageActions';
 import { ReadingRowView } from './ReadingRowView';
-import type { ReadingContentProps } from './ReadingContent';
+import { readingContentProps, type ReadingPresentation } from './readingContentProps';
 import type { ReadingRow } from './readingProjection';
-import type { MeasurementRequest, MeasurementRow } from './readingMeasurement';
+import type { MeasurementRequest } from './readingMeasurement';
 
-/** Uses the same frame/content as visible Chat; callers supply the same rendering props. */
-export function createReadingRowBatchRenderer(
-  props: (row: ReadingRow, ref?: MeasurementRow) => ReadingContentProps,
-): MeasurementRequest<ReadingRow>['renderBatch'] {
+/** Uses the same frame, content and props as visible Chat. */
+export function createReadingRowBatchRenderer(presentation: ReadingPresentation): MeasurementRequest<ReadingRow>['renderBatch'] {
   return (host, rows, _layout, refs) => {
     const root = createRoot(host);
     try {
       flushSync(() => root.render(<>{rows.map((row, index) => {
-        const rowProps = props(row, refs[index]);
+        const rowProps = readingContentProps(presentation, row, refs[index]);
         return <MessageLinkContext.Provider key={row.key} value={rowProps.onCopyMessageLink ?? null}><ReadingRowView {...rowProps} row={row} /></MessageLinkContext.Provider>;
       })}</>));
     } catch (error) {
