@@ -172,7 +172,8 @@ export interface InstanceInfo {
 
 export type LogLevel = "debug" | "info" | "warn" | "error";
 
-export type Logger = (level: LogLevel, message: string, details?: Record<string, unknown>) => void;
+/** `id`, when given, is the id the record is stored under; otherwise the logger assigns one. A record whose id is already stored is dropped. */
+export type Logger = (level: LogLevel, message: string, details?: Record<string, unknown>, id?: string) => void;
 
 // --- Session types (P2) ---
 

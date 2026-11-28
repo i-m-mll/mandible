@@ -15,6 +15,6 @@ createRoot(document.getElementById('root')!).render(
 // Outside React, as on a production build: what the host stamps is all the note can learn of the element's origin.
 const stamped = document.createElement('div');
 stamped.setAttribute('data-source', 'studio/ErrorBox.tsx:42');
-stamped.setAttribute('data-note-ref', 'error-7');
+stamped.setAttribute('data-error-id', 'error-7');
 stamped.innerHTML = '<p><span id="error-text">Run failed</span></p>';
 document.body.appendChild(stamped);

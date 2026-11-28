@@ -5,7 +5,8 @@ import path from "node:path";
 import type { Db } from "../db.js";
 import { globalCapabilityRoute } from "../permissions/routes.js";
 import { tableExists } from "../db-introspection.js";
-import { daemonStderrLogPath } from "../daemon-log.js";
+import { daemonStderrLogPath, getDaemonLogger } from "../daemon-log.js";
+import { parseUiNoticePost } from "../ui-notice.js";
 import { broadcast } from "../sse.js";
 import type { RequestLike, RouteRegistrar } from "../server.js";
 import type { WorkScanner } from "../work-scanner.js";
@@ -233,6 +234,20 @@ export function registerSystemRoutes(server: RouteRegistrar, workScanner: WorkSc
       source: "stderr_file",
     });
   }, { operation: { id: "get:/api/system/logs", effects: ["ledger:read"], requestSchema: null, reportingCategory: null }, fileRpc: "allow" });
+
+  // Errors and warnings the UI showed, each kept under the id its element carries as `data-error-id`.
+  server.post("/api/ui/notices", (req, res) => {
+    const parsed = parseUiNoticePost(req.body);
+    if (!parsed.ok) {
+      sendJson(res, 400, { error: parsed.error });
+      return;
+    }
+    const log = getDaemonLogger();
+    for (const { id, severity, ...fields } of parsed.value) {
+      log(severity === "error" ? "error" : "warn", "ui_notice", { subsystem: "ui", ...fields }, id);
+    }
+    sendJson(res, 200, { ok: true });
+  }, { operation: { id: "post:/api/ui/notices", effects: ["ledger:write"], requestSchema: null, reportingCategory: "system" }, fileRpc: "deny" });
 
   // Legacy administrative announcement. The owned exit path emits the shutdown signal.
   server.post("/api/admin/rebuilding", (_req, res) => {

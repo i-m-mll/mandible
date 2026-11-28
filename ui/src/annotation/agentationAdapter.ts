@@ -17,8 +17,8 @@ export function annotationElement(annotation: AgentationAnnotation): Element | n
   return document.elementsFromPoint(x, y).find((element) => !closestCrossingShadow(element, TOOLBAR)) ?? null;
 }
 
-/** What the host page declares about `element` on it or its nearest ancestors: a `path:line` source and a reference into the host's own diagnostics. */
-function hostDeclared(element: Element | null, attribute: 'data-source' | 'data-note-ref'): string | undefined {
+/** What the host page declares about `element` on it or its nearest ancestors: a `path:line` source, and the id of the log record of the error it shows. */
+function hostDeclared(element: Element | null, attribute: 'data-source' | 'data-error-id'): string | undefined {
   return element ? closestCrossingShadow(element, `[${attribute}]`)?.getAttribute(attribute) ?? undefined : undefined;
 }
 
@@ -30,7 +30,7 @@ export function agentationAttachment(annotation: AgentationAnnotation, ordinal: 
   const box = annotation.boundingBox;
   const field = (value: string | undefined): string | undefined => value?.trim().slice(0, 2_000) || undefined;
   const sourceFile = field(annotation.sourceFile) ?? field(hostDeclared(element, 'data-source'));
-  const reference = field(hostDeclared(element, 'data-note-ref'));
+  const errorId = field(hostDeclared(element, 'data-error-id'));
   return {
     kind: 'annotation',
     id: annotation.id,
@@ -42,7 +42,7 @@ export function agentationAttachment(annotation: AgentationAnnotation, ordinal: 
       ...(annotation.selectedText || annotation.nearbyText ? { element_text: (annotation.selectedText || annotation.nearbyText || '').slice(0, 240) } : {}),
       ...(field(annotation.element) ? { element: field(annotation.element) } : {}),
       ...(sourceFile ? { source_file: sourceFile } : {}),
-      ...(reference ? { reference } : {}),
+      ...(errorId ? { error_id: errorId } : {}),
       ...(field(annotation.reactComponents) ? { react_components: field(annotation.reactComponents) } : {}),
       ...(field(annotation.cssClasses) ? { css_classes: field(annotation.cssClasses) } : {}),
       ...(field(annotation.computedStyles) ? { computed_styles: field(annotation.computedStyles) } : {}),
