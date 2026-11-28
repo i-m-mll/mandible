@@ -90,6 +90,14 @@ function createFixture(): { root: string; source: string } {
       workflow_id TEXT NOT NULL REFERENCES workflow_runs(id),
       conversation_id TEXT REFERENCES conversations(id)
     );
+    CREATE TABLE conversation_sources (
+      id TEXT PRIMARY KEY,
+      conversation_id TEXT NOT NULL REFERENCES conversations(id) ON DELETE CASCADE
+    );
+    CREATE TABLE conversation_source_versions (
+      id TEXT PRIMARY KEY,
+      source_id TEXT NOT NULL REFERENCES conversation_sources(id) ON DELETE CASCADE
+    );
     CREATE INDEX idx_conv_source_path ON conversations(source_path);
   `);
 
@@ -123,6 +131,10 @@ function createFixture(): { root: string; source: string } {
       source_path: `/source/${conversation.id}.jsonl`,
       session_id: `session-${conversation.id}`,
     });
+    db.prepare("INSERT INTO conversation_sources VALUES (?, ?)").run(`source-${conversation.id}`, conversation.id);
+    for (const version of [1, 2]) {
+      db.prepare("INSERT INTO conversation_source_versions VALUES (?, ?)").run(`version-${conversation.id}-${version}`, `source-${conversation.id}`);
+    }
 
   }
 
@@ -233,14 +245,14 @@ function runSnapshotWithAutomaticCutoff(source: string, output: string) {
 }
 
 describe("project-db-snapshot", () => {
-  it("refuses an over-budget snapshot before publication and removes owned partial staging", () => {
+  it("refuses a snapshot that would breach the free-space floor before publication and removes owned partial staging", () => {
     const { root, source } = createFixture();
     const output = path.join(root, "preview.db");
     const staging = path.join(root, "staging");
     const before = crypto.createHash("sha256").update(fs.readFileSync(source)).digest("hex");
-    const result = runSnapshot(source, output, ["--max-output-bytes", "1", "--reserve-bytes", "536870912", "--staging-dir", staging]);
+    const result = runSnapshot(source, output, ["--free-space-floor-bytes", String(Number.MAX_SAFE_INTEGER), "--staging-dir", staging]);
     expect(result.status).toBe(1);
-    expect(result.stderr).toContain("output_budget=1");
+    expect(result.stderr).toContain("Insufficient free space for projected snapshot");
     expect(fs.existsSync(output)).toBe(false);
     expect(fs.readdirSync(staging)).toEqual([]);
     expect(crypto.createHash("sha256").update(fs.readFileSync(source)).digest("hex")).toBe(before);
@@ -256,6 +268,8 @@ describe("project-db-snapshot", () => {
     expect(manifest.projection.cutoff_ms).toBe(CUTOFF_MS - DAY_MS);
     expect(manifest.tables.projected_counts).toEqual({
       conversations: 6,
+      conversation_sources: 6,
+      conversation_source_versions: 12,
     });
     expect(manifest.tables.copied_rows).not.toHaveProperty("daemon_log");
     expect(manifest.tables.complete_table_count).toBe(5);
@@ -282,6 +296,8 @@ describe("project-db-snapshot", () => {
     expect(manifest.projection.cutoff_ms).toBe(CUTOFF_MS);
     expect(manifest.tables.projected_counts).toEqual({
       conversations: 6,
+      conversation_sources: 6,
+      conversation_source_versions: 12,
     });
     expect(manifest.safety.integrity).toBe("ok");
     expect(manifest.safety.foreign_key_violations).toBe(0);
@@ -291,6 +307,9 @@ describe("project-db-snapshot", () => {
     const projected = new SqliteDatabase(output, { readonly: true });
     expect(projected.prepare("SELECT id FROM canonical_records ORDER BY id").all().map((row: { id: string }) => row.id))
       .toEqual(["canonical-1", "canonical-2"]);
+    expect(projected.prepare("SELECT conversation_id FROM conversation_sources ORDER BY conversation_id").all()
+      .map((row: { conversation_id: string }) => row.conversation_id))
+      .toEqual(["newest-b", "old-parent", "recent-child", "session-old", "starred-old", "workflow-old"]);
     expect(projected.prepare("SELECT id FROM conversations ORDER BY id").all().map((row: { id: string }) => row.id))
       .toEqual(["newest-b", "old-parent", "recent-child", "session-old", "starred-old", "workflow-old"]);
     expect(projected.prepare("PRAGMA quick_check").get()?.quick_check).toBe("ok");
