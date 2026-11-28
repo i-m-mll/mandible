@@ -40,7 +40,7 @@ type FieldBase = FieldUses & {
 export type EnumField<Row> = FieldBase & Vocabulary & {
   type: 'enum';
   select: 'one' | 'many';
-  any?: string;
+  any?: 'all';
   /** The value a one-value filter has while the query names none. */
   default?: string;
   value: (row: Row) => string | null;

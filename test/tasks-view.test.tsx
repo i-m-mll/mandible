@@ -317,7 +317,7 @@ describe('TasksView', () => {
     fireEvent.input(search, { target: { value: 'source:mandible' } });
     expect(within(sidebar).getByRole('button', { name: 'Select Review reminder filters' })).toBeTruthy();
     fireEvent.click(within(screen.getByRole('group', { name: 'Source' }))
-      .getByRole('button', { name: 'all' }));
+      .getByRole('button', { name: 'All' }));
     expect(within(sidebar).getByRole('button', { name: 'Select Daily digest' }).getAttribute('aria-current'))
       .toBe('true');
   });
@@ -554,7 +554,7 @@ describe('TasksView task-command v2', () => {
     const search = await screen.findByRole('combobox', { name: 'Search tasks' });
     fireEvent.input(search, { target: { value: 'daily' } });
     fireEvent.click(screen.getByRole('button', { name: 'Task filters' }));
-    fireEvent.click(screen.getByRole('button', { name: 'current' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Current' }));
     fireEvent.click(await waitFor(() => taskCommand('Enable task')));
     const before = stub.inventoryReads();
     await waitFor(() => expect(intervalSpy.mock.calls
@@ -565,7 +565,7 @@ describe('TasksView task-command v2', () => {
     await waitFor(() => expect(stub.inventoryReads()).toBeGreaterThan(before));
     expect(screen.getByText((text) => text.includes('stale_target'))).toBeTruthy();
     expect((search as HTMLInputElement).value).toBe('daily freshness:current');
-    expect(screen.getByRole('button', { name: 'current' }).getAttribute('aria-pressed')).toBe('true');
+    expect(screen.getByRole('button', { name: 'Current' }).getAttribute('aria-pressed')).toBe('true');
     expect(screen.getByRole('button', { name: 'Select Daily digest' }).getAttribute('aria-current'))
       .toBe('true');
   });

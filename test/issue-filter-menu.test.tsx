@@ -24,12 +24,12 @@ it('narrows the issue list through the filter menu and writes the selection into
 
   fireEvent.click(screen.getByRole('button', { name: 'Advanced issue filters' }));
   const panel = screen.getByLabelText('Issue filter controls');
-  fireEvent.click(within(panel).getByRole('button', { name: 'bug' }));
+  fireEvent.click(within(panel).getByRole('button', { name: 'Bug' }));
   expect((screen.getByLabelText('Filter issues') as HTMLInputElement).value).toBe('status:open kind:bug');
   expect(row('Broken sidebar')).toBeTruthy();
   expect(row('New sidebar')).toBeNull();
 
-  fireEvent.click(within(panel).getAllByRole('button', { name: 'all' })[0]);
+  fireEvent.click(within(panel).getAllByRole('button', { name: 'All' })[0]);
   expect((screen.getByLabelText('Filter issues') as HTMLInputElement).value).toBe('status:all kind:bug');
   expect(row('Old bug')).toBeTruthy();
 });

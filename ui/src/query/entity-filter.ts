@@ -12,7 +12,7 @@ export type QueryField<Row> = {
   values: readonly string[];
   select: 'one' | 'many';
   /** A token value that selects every row. */
-  any?: string;
+  any?: 'all';
   /** The value in effect while the query has no token for the field. */
   default?: string;
   /** How a menu names each value; a value without one is named by its spelling. */
