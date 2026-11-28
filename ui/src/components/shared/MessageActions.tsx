@@ -130,9 +130,10 @@ export function MessageActions({
     const clearGesture = () => { gesture = null; };
     owner.ownerDocument.addEventListener('pointerdown', observePointer, true); owner.ownerDocument.addEventListener('mousedown', observePointer, true);
     owner.ownerDocument.addEventListener('keydown', clearGesture, true);
-    owner.addEventListener('contextmenu', context); owner.addEventListener('keydown', keyboard);
+    // Listen at the document so the menu is decided after React, which delegates at its root container, has dispatched handlers in the owner's subtree: their preventDefault and stopPropagation then hold the menu back.
+    owner.ownerDocument.addEventListener('contextmenu', context); owner.ownerDocument.addEventListener('keydown', keyboard);
     return () => {
-      owner.removeEventListener('contextmenu', context); owner.removeEventListener('keydown', keyboard); owner.removeAttribute('data-event-menu-owner');
+      owner.ownerDocument.removeEventListener('contextmenu', context); owner.ownerDocument.removeEventListener('keydown', keyboard); owner.removeAttribute('data-event-menu-owner');
       owner.ownerDocument.removeEventListener('pointerdown', observePointer, true); owner.ownerDocument.removeEventListener('mousedown', observePointer, true);
       owner.ownerDocument.removeEventListener('keydown', clearGesture, true);
       if (owner.getAttribute('tabindex') === '0') { if (previousTabIndex === null) owner.removeAttribute('tabindex'); else owner.setAttribute('tabindex', previousTabIndex); }
