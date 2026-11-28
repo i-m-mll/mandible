@@ -824,6 +824,7 @@ export const BRIEFING_HAS_ROUND_SQL = `EXISTS (
    WHERE listed_round.id = b.latest_round_id AND listed_round.briefing_id = b.id
 )`;
 
+/** Every listable Briefing the viewer may read, archived ones included with their `archived_at`. */
 export function listBriefings(db: Db, viewer: { userId: string; operator: boolean }) {
   return db.prepare(
     `SELECT b.id, b.briefing_key, b.logical_artifact_id, b.title, b.description,
@@ -851,7 +852,7 @@ export function listBriefings(db: Db, viewer: { userId: string; operator: boolea
                      )
                 )) ELSE 0 END AS unanswered_directive_count
        FROM briefings b
-      WHERE b.archived_at IS NULL AND ${BRIEFING_HAS_ROUND_SQL} AND (? = 1 OR EXISTS (
+      WHERE ${BRIEFING_HAS_ROUND_SQL} AND (? = 1 OR EXISTS (
         SELECT 1 FROM briefing_members m WHERE m.briefing_id = b.id AND m.user_id = ?
       ))
       ORDER BY b.updated_at DESC, b.id`,

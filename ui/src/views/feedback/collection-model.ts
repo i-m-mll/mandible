@@ -9,6 +9,7 @@ export type FeedbackCollection = {
   latestRoundId: string;
   createdAt: number;
   updatedAt: number;
+  archivedAt: number | null;
   /** The projects of the Briefing's logical Artifact. */
   projectIds: string[];
 };

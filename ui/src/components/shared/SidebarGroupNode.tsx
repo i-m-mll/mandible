@@ -4,7 +4,9 @@ import { Children, isValidElement, type ReactNode, type MouseEvent as ReactMouse
 import { ContextualAction } from './ContextualAction';
 import { DisclosureChevronIcon } from './DisclosureChevronIcon';
 import { SidebarDisclosureRegion } from './SidebarDisclosureRegion';
+import { SidebarItemOverflowMenu } from './SidebarItemRow';
 import { SidebarReorderHandle } from './SidebarReorderHandle';
+import type { MandibleCommand } from '../../commands';
 import type { SidebarReorderBinding } from './sidebar-order';
 
 type SidebarGroupNodeCommonProps = {
@@ -45,6 +47,8 @@ type SidebarGroupNodeCommonProps = {
     /** Keep the action visible while this group is expanded. */
     persistentWhenExpanded?: boolean;
   };
+  /** The node's overflow menu; it is absent while it has no commands. */
+  overflow?: { label: string; commands: readonly MandibleCommand[] };
   reorder?: SidebarReorderBinding;
 };
 
@@ -108,6 +112,7 @@ function SidebarGroupNodeFrame({
   onShowMore,
   testIds,
   action,
+  overflow,
   reorder,
 }: SidebarGroupNodeProps): JSX.Element {
   const headingId = `${id}-heading`;
@@ -193,17 +198,20 @@ function SidebarGroupNodeFrame({
             <SidebarReorderHandle binding={reorder} testId={testIds?.dragHandle} />
           </span>
         ) : null}
-        {action ? (
+        {action || overflow?.commands.length ? (
           <span className={`sidebar-group-node__action-slot contextual-action-group${action?.persistentWhenExpanded && expanded ? ' contextual-action-group--persistent' : ''}`}>
-            <ContextualAction
-              className="sidebar-group-node__action"
-              aria-label={action.label}
-              title={action.label}
-              data-testid={testIds?.action}
-              onClick={action.onPress}
-            >
-              {action.icon}
-            </ContextualAction>
+            {action ? (
+              <ContextualAction
+                className="sidebar-group-node__action"
+                aria-label={action.label}
+                title={action.label}
+                data-testid={testIds?.action}
+                onClick={action.onPress}
+              >
+                {action.icon}
+              </ContextualAction>
+            ) : null}
+            {overflow ? <SidebarItemOverflowMenu label={overflow.label} commands={overflow.commands} /> : null}
           </span>
         ) : null}
       </div>

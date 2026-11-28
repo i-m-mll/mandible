@@ -1,5 +1,5 @@
-import { entityQueryModel, matchesEntityFilter, parseEntityFilter } from '../query/entity-filter';
-import { BRIEFING_GROUP_DECLARATION } from '../types/entity-metadata';
+import { entityQueryModel, matchesEntityFilter, parseEntityFilter, type EntityQueryModel } from '../query/entity-filter';
+import { BRIEFING_DECLARATION, BRIEFING_GROUP_DECLARATION } from '../types/entity-metadata';
 import { useQuery } from '@tanstack/react-query';
 import { queryClient } from '../query/client';
 import { ROUTE_DATA_FRESH_MS } from '../query/policy';
@@ -78,13 +78,14 @@ function briefingTargetQuery(ref: string, roundId: string | null, displayContext
   };
 }
 
+const BRIEFING_QUERY = entityQueryModel(BRIEFING_DECLARATION);
 const BRIEFING_GROUP_QUERY = entityQueryModel(BRIEFING_GROUP_DECLARATION);
 
-/** The first group the sidebar's query keeps by lifecycle. */
-function defaultBriefingGroup(groups: readonly BriefingGroup[], query: string): BriefingGroup | null {
-  const { values } = parseEntityFilter(BRIEFING_GROUP_QUERY, query);
+/** The first row the sidebar's query keeps by lifecycle. */
+function firstByLifecycle<Row>(model: EntityQueryModel<Row>, rows: readonly Row[], query: string): Row | null {
+  const { values } = parseEntityFilter(model, query);
   const lifecycle = { text: '', values: { lifecycle: values.lifecycle ?? [] } };
-  return groups.find((group) => matchesEntityFilter(BRIEFING_GROUP_QUERY, lifecycle, group)) ?? null;
+  return rows.find((row) => matchesEntityFilter(model, lifecycle, row)) ?? null;
 }
 
 function resolveBriefingSelection(
@@ -110,9 +111,9 @@ function resolveBriefingSelection(
     };
   }
 
-  const fallbackGroup = defaultBriefingGroup(sidebar.groups, viewState.query);
+  const fallbackGroup = firstByLifecycle(BRIEFING_GROUP_QUERY, sidebar.groups, viewState.query);
   if (fallbackGroup) return { status: 'resolved', briefing: null, group: fallbackGroup, roundId: null };
-  const fallbackBriefing = sidebar.briefings[0] ?? null;
+  const fallbackBriefing = firstByLifecycle(BRIEFING_QUERY, sidebar.briefings, viewState.query);
   return {
     status: fallbackBriefing ? 'resolved' : 'empty',
     briefing: fallbackBriefing,
@@ -208,7 +209,7 @@ export function BriefingView({ instance, entityRef = null, initialRoundId, initi
     ? briefings.find((entry) => entry.collectionId === projection.briefing_id) ?? {
       id: feedbackCollectionIdentity(projection.briefing_id), collectionId: projection.briefing_id,
       label: projection.title, description: projection.description, publicationMode: projection.publication_mode,
-      latestRoundId: projection.latest_round_id, unansweredDirectiveCount: 0, createdAt: 0, updatedAt: 0, projectIds: [],
+      latestRoundId: projection.latest_round_id, unansweredDirectiveCount: 0, createdAt: 0, updatedAt: 0, archivedAt: null, projectIds: [],
     } : null;
   const selection = initialBriefingId
     ? { briefing: explicitBriefing, group: null, roundId: initialRoundId ?? null, status: explicitBriefing ? 'resolved' : 'not-found' }
