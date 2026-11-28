@@ -9,7 +9,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import * as api from '../ui/src/api';
 import { __resetBrowserSessionForTests } from '../ui/src/client-auth-token';
-import { CommandRegistryProvider } from '../ui/src/commands';
+import { TestCommandRegistry } from './helpers/command-registry';
 import { SidebarGroupNode } from '../ui/src/components/shared/SidebarGroupNode';
 import { SidebarItemRow } from '../ui/src/components/shared/SidebarItemRow';
 import { useHiddenViewSidebars } from '../ui/src/view-sidebar-visibility';
@@ -80,7 +80,7 @@ function NavigableList() {
 }
 
 function renderWithCommands(ui: JSX.Element) {
-  return render(<CommandRegistryProvider overrides={{}}>{ui}</CommandRegistryProvider>);
+  return render(<TestCommandRegistry>{ui}</TestCommandRegistry>);
 }
 
 function SearchHeader({ label, value = '' }: { label: string; value?: string }) {

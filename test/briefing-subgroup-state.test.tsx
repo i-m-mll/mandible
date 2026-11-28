@@ -56,7 +56,7 @@ it('keeps the last disclosure choice across replacement, reordering, search, and
   view.rerender(<Harness groups={[next]} />);
   expect(screen.getByRole('button', { name: 'Expand Skills' }).getAttribute('aria-expanded')).toBe('false');
   // Searching reveals matches without changing the stored choice.
-  const search = screen.getByRole('searchbox');
+  const search = screen.getByRole('combobox', { name: 'Search briefings' });
   fireEvent.input(search, { target: { value: 'Three' } });
   expect(screen.getByRole('button', { name: 'Collapse Skills' })).toBeTruthy();
   fireEvent.input(search, { target: { value: '' } });

@@ -79,7 +79,7 @@ describe('issue entity paths', () => {
     const resolved = serve((ref) => ({ kind: 'issue', ref, status: 'resolved', entity: { project_key: 'mandible', short_id: '4c26383' } }));
     open('/issue/4c26383?agent_session=s&sidebar=hidden');
     expect(await screen.findByRole('heading', { name: 'Detail 4c26383' })).toBeTruthy();
-    fireEvent.click(screen.getByRole('button', { name: /Second issue/ }));
+    fireEvent.click(screen.getByRole('button', { name: 'Second issue' }));
     await waitFor(() => expect(window.location.pathname).toBe('/issue/9f0e111'));
     expect(Object.fromEntries(new URLSearchParams(window.location.search))).toEqual({ agent_session: 's', sidebar: 'hidden' });
     expect(await screen.findByRole('heading', { name: 'Detail 9f0e111' })).toBeTruthy();

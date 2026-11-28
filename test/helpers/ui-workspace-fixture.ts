@@ -348,6 +348,11 @@ function stubEventSource(): { emit: (payload: unknown) => void } {
   };
 }
 
+export const SIDEBAR_ORDER_PATH = '/api/host-preferences/sidebar-order';
+export const EMPTY_SIDEBAR_ORDER_PREFERENCE = {
+  version: 1, key: 'sidebar_order', value: { pins: {}, briefingTopLevelIds: null, projectOrder: [], categories: {} }, revision: 0,
+} as const;
+
 export function userSettingFixture(key: UserSettingKey, value: string | null = null, revision = 0): UserSettingSnapshot {
   return { version: 1, key, value, revision };
 }
@@ -410,9 +415,7 @@ function stubRailSettingsFetch(initialSetting?: string, failPut = false, additio
     { name: 'empty approval history', method: 'GET', path: '/api/auth/history', respond: () => jsonFixture([]) },
     { name: 'empty work repositories', method: 'GET', path: '/api/work/repos', respond: () => jsonFixture([]) },
     { name: 'empty projects', method: 'GET', path: '/api/projects', respond: () => jsonFixture({ projects: [] }) },
-    { name: 'empty sidebar order', method: 'GET', path: '/api/host-preferences/sidebar-order', respond: () => jsonFixture({
-      version: 1, key: 'sidebar_order', value: { pins: {}, briefingTopLevelIds: null, projectOrder: [] }, revision: 0,
-    }) },
+    { name: 'empty sidebar order', method: 'GET', path: SIDEBAR_ORDER_PATH, respond: () => jsonFixture(EMPTY_SIDEBAR_ORDER_PREFERENCE) },
     ...appStartupFixtures(),
   ]).install();
   return {
