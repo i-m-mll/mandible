@@ -817,7 +817,6 @@ function parseArgs(argv, commandName) {
       case "--pair-browser":
         options.pairBrowser = true;
         break;
-        break;
       case "--port":
         options.port = Number.parseInt(requireValue(argv, ++index, arg), 10);
         if (!Number.isInteger(options.port) || options.port <= 0) {
