@@ -50,6 +50,15 @@ function rowAt(rows: readonly SidebarTreeRow<unknown>[], offset: number): number
   return low;
 }
 
+/** The row under the top edge at scroll offset `scrollTop`, and how far its top sits from that edge. */
+type Anchor = { key: string; offset: number; scrollTop: number };
+
+function anchorAt(rows: readonly SidebarTreeRow<unknown>[], scrollTop: number): Anchor | null {
+  if (rows.length === 0) return null;
+  const first = rows[rowAt(rows, scrollTop)]!;
+  return { key: first.key, offset: first.start + PADDING_START_PX - scrollTop, scrollTop };
+}
+
 /**
  * A windowed tree of sidebar rows: it mounts the rows near its viewport, plus the selected row and the row last
  * focused, pressed or dragged. It owns its scrolling, the roving tab stop, and keyboard navigation: Up, Down, Home and
@@ -113,23 +122,22 @@ export function SidebarTree<T>({
     rangeExtractor,
   });
 
-  const anchorRef = useRef<{ key: string; offset: number } | null>(null);
-  const rowsRef = useRef(rows);
-  rowsRef.current = rows;
+  const anchorRef = useRef<Anchor | null>(null);
+  const anchoredRowsRef = useRef(rows);
   const recordAnchor = useCallback(() => {
     const scroller = scrollerRef.current;
-    const current = rowsRef.current;
-    if (!scroller || current.length === 0) {
-      anchorRef.current = null;
-      return;
-    }
-    const first = current[rowAt(current, scroller.scrollTop)]!;
-    anchorRef.current = { key: first.key, offset: first.start + PADDING_START_PX - scroller.scrollTop };
+    anchorRef.current = scroller ? anchorAt(anchoredRowsRef.current, scroller.scrollTop) : null;
   }, []);
 
   useLayoutEffect(() => {
     const scroller = scrollerRef.current;
-    const anchor = anchorRef.current;
+    let anchor = anchorRef.current;
+    if (scroller && anchor && Math.abs(scroller.scrollTop - anchor.scrollTop) >= 1) {
+      const clamped = scroller.scrollTop < anchor.scrollTop
+        && scroller.scrollTop >= scroller.scrollHeight - scroller.clientHeight - 1;
+      if (!clamped) anchor = anchorAt(anchoredRowsRef.current, scroller.scrollTop);
+    }
+    anchoredRowsRef.current = rows;
     if (scroller && anchor) {
       const row = rows.find((candidate) => candidate.key === anchor.key);
       const top = row ? row.start + PADDING_START_PX - anchor.offset : null;

@@ -65,6 +65,10 @@ beforeEach(() => {
   vi.spyOn(HTMLElement.prototype, 'clientHeight', 'get').mockImplementation(function (this: HTMLElement) {
     return this.classList.contains('sidebar-tree') ? VIEWPORT_PX : 0;
   });
+  vi.spyOn(Element.prototype, 'scrollHeight', 'get').mockImplementation(function (this: Element) {
+    const rows = this.querySelector<HTMLElement>(':scope > .sidebar-tree__rows');
+    return rows ? parseFloat(rows.style.height) : 0;
+  });
   vi.spyOn(Element.prototype, 'scrollTop', 'get').mockImplementation(function (this: Element) {
     return scrollTops.get(this) ?? 0;
   });
@@ -128,7 +132,8 @@ describe('sidebar tree at ledger scale', () => {
 
   it('moves focus to the last row with End and keeps it at the first row with Up', async () => {
     const fixture = sidebarScaleFixture(ROW_COUNT);
-    const view = render(<Harness rows={rowsOf(fixture.repos)} selectedId={null} />);
+    const rows = rowsOf(fixture.repos);
+    const view = render(<Harness rows={rows} selectedId={null} />);
     const first = await waitFor(() => view.container.querySelector<HTMLElement>('[data-tree-index="0"] [data-sidebar-tree-primary]')!);
     act(() => first.focus());
 
@@ -137,11 +142,18 @@ describe('sidebar tree at ledger scale', () => {
     expect(up.defaultPrevented).toBe(true);
     expect(document.activeElement).toBe(first);
 
-    fireEvent.keyDown(first, { key: 'End' });
+    // Selecting the row refetches, so the rows change before the scroll event of moving to it arrives.
+    act(() => {
+      fireEvent.keyDown(first, { key: 'End' });
+      view.rerender(<Harness rows={[...rows]} selectedId={null} />);
+    });
     const lastIndex = fixture.repos.length + ROW_COUNT - 1;
     await waitFor(() => expect(document.activeElement?.closest('[data-tree-index]')?.getAttribute('data-tree-index')).toBe(String(lastIndex)));
     const last = document.activeElement!.closest<HTMLElement>('[role="treeitem"]')!;
     expect(attr(last, 'aria-posinset')).toBe(attr(last, 'aria-setsize'));
+    const scroller = tree(view.container);
+    expect(offsetOf(last)).toBeGreaterThanOrEqual(scroller.scrollTop);
+    expect(offsetOf(last) + parseFloat(last.style.height)).toBeLessThanOrEqual(scroller.scrollTop + VIEWPORT_PX);
     expect(treeItems(view.container).length).toBeLessThanOrEqual(MOUNTED_ROW_BOUND);
   });
 
