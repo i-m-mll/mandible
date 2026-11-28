@@ -710,6 +710,7 @@
 
 .issue-footer__lists {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 10px;
   padding-top: 8px;
 }
@@ -720,6 +721,8 @@
   gap: 12px;
   padding-top: 10px;
 }
+
+.issue-footer__group { min-width: 0; }
 
 .issue-footer__relationships > .issue-footer__group {
   padding: 8px 12px 10px;

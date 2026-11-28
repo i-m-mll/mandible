@@ -130,6 +130,22 @@ function useSessionTargets(onOpenSession: OpenSession | undefined, onError: (mes
   };
 }
 
+/**
+ * The session that holds the unit, or held it last: its assignment while it is open, else the session responsible for
+ * it, else the identity that executed it. `session` is that session when the issue lists it.
+ */
+function unitHolder(unit: LedgerIssueDetailWorkUnit, sessions: readonly LedgerIssueDetailSession[]) {
+  const key = unit.assigned_session_id ?? unit.responsibility_session_id;
+  const execution = unit.execution_identity;
+  const executionId = execution && (execution.agent_id ?? execution.session_id);
+  const session = sessions.find((candidate) => key
+    ? candidate.id === key || candidate.provider_session_id === key
+    : Boolean(executionId) && candidate.provider === execution?.provider && candidate.provider_session_id === executionId);
+  if (session) return { session, provider: session.provider, name: sessionName(session) };
+  const id = key ?? executionId;
+  return id ? { session: undefined, provider: unit.provider ?? execution?.provider ?? null, name: id.split(':').at(-1)!.slice(0, 8) } : null;
+}
+
 function sessionName(session: LedgerIssueDetailSession): string {
   return session.title ?? session.branch ?? session.id;
 }
@@ -141,9 +157,6 @@ function SessionsPanel({ workUnits, sessions, onOpenSession }: {
 }): JSX.Element {
   const [openError, setOpenError] = useState<string | null>(null);
   const targets = useSessionTargets(onOpenSession, setOpenError);
-  const holder = (unit: LedgerIssueDetailWorkUnit) => unit.assigned_session_id
-    ? sessions.find((session) => session.id === unit.assigned_session_id || session.provider_session_id === unit.assigned_session_id)
-    : undefined;
   return (
     <div className="issue-footer__lists">
       {openError && (
@@ -157,17 +170,17 @@ function SessionsPanel({ workUnits, sessions, onOpenSession }: {
           <h4 className="issue-footer__heading">Work units</h4>
           <div className="issue-footer__rows">
             {workUnits.map((unit) => {
-              const session = holder(unit);
-              const target = session && targets(session).primary;
+              const holder = unitHolder(unit, sessions);
+              const target = holder?.session && targets(holder.session).primary;
               return (
                 <div key={unit.id} className="issue-footer__row">
                   <StatusIndicator entry={workUnitState(unit.state)} display="icon" />
                   <span className="issue-footer__row-kind">{unit.kind}</span>
-                  {unit.assigned_session_id ? (
+                  {holder ? (
                     <button type="button" className="issue-footer__row-main" disabled={!target}
                       {...appTip(target?.label)} onClick={target?.run}>
-                      <AgentProviderMark provider={session?.provider ?? unit.provider} className="issue-footer__provider" />
-                      <span className="issue-footer__row-label">{session ? sessionName(session) : unit.assigned_session_id}</span>
+                      <AgentProviderMark provider={holder.provider} className="issue-footer__provider" />
+                      <span className="issue-footer__row-label">{holder.session ? sessionName(holder.session) : holder.name}</span>
                     </button>
                   ) : <span className="issue-footer__row-meta">unheld</span>}
                 </div>

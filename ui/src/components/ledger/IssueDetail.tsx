@@ -1189,7 +1189,6 @@ function issueMetadata(detail: LedgerIssueDetailProjection): { label: string; va
     { label: 'Updated', value: formatAbsoluteTime(detail.updated_at, LEDGER_TIME_OPTIONS) },
   ];
   if (detail.closed_at) rows.push({ label: 'Closed', value: formatAbsoluteTime(detail.closed_at, LEDGER_TIME_OPTIONS) });
-  if (detail.id !== detail.display_id) rows.push({ label: 'Canonical ID', value: detail.id });
   if (alternateRefs.length > 0) rows.push({ label: 'Alternate refs', value: alternateRefs.join(', ') });
   return rows;
 }
