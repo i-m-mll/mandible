@@ -11,6 +11,8 @@ const PROVIDER_ENV = {
   antigravity: ["ANTIGRAVITY_CONVERSATION_ID"],
 } as const;
 
+export type AgentProvider = keyof typeof PROVIDER_ENV;
+
 export const MANAGED_SESSION_ENV_MARKERS: readonly string[] = [
   "MANDIBLE_MANAGED_CLIENT", "MANDIBLE_SESSION_ID", "MANDIBLE_EXECUTION_CONTEXT",
   ...Object.values(PROVIDER_ENV).flat(),

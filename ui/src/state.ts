@@ -4,6 +4,7 @@ import type { IssueRepoSummary } from './views/issues';
 import type { SessionIdentityMismatch } from './types/session';
 import type { WorkBranch, WorkRepo } from './views/work';
 import type { SSEPayload } from './sse-client';
+import { appendConsoleOutput, type ConsoleOutput, EMPTY_CONSOLE_OUTPUT } from './components/console/console-output';
 
 type BugRef = {
   repo_id: string;
@@ -114,7 +115,7 @@ type AppState = {
   selectedAuthId: string | null;
   workRepos: WorkRepo[];
   workBranches: Record<string, WorkBranch[]>;
-  authOutputs: Record<string, string>;
+  authOutputs: Record<string, ConsoleOutput>;
   issueRepos: IssueRepoSummary[];
   daemonReload: DaemonReloadInfo | null;
   settings: Record<string, string>;
@@ -221,19 +222,6 @@ function upsertById<T>(items: T[], getId: (item: T) => string, nextItem: T): T[]
 }
 
 /**
- * Maximum retained streamed auth output per request, in characters. A merge can
- * emit a very long transcript; the console only shows the tail, so the reducer
- * keeps a bounded window rather than growing without limit.
- */
-const MAX_AUTH_OUTPUT_CHARS = 262_144;
-
-/** Strip ANSI escape sequences so streamed output stores clean display text. */
-function stripAnsi(text: string): string {
-  // eslint-disable-next-line no-control-regex
-  return text.replace(/\x1b\[[0-9;]*[a-zA-Z]/g, '');
-}
-
-/**
  * Extract the request id and text from an `auth:output` SSE payload.
  * Bug: f690657 — the payload shape is { type, data: { request_id, stream, text,
  * timestamp } }, so request_id and text are nested under `data`, not top-level.
@@ -274,25 +262,14 @@ function appReducer(state: AppState, action: AppAction): AppState {
       const updated = upsertById(state.authQueue, getAuthId, action.request);
       return { ...state, authQueue: updated };
     }
-    case 'authOutput': {
-      const existing = state.authOutputs[action.requestId] || '';
-      // Incremental ANSI-strip: strip only the appended chunk, not the whole
-      // accumulated buffer, so streaming stays O(total) instead of O(n^2).
-      let combined = `${existing}${stripAnsi(action.chunk)}`;
-      // Bounded buffer: cap retained output so a very long merge cannot grow
-      // the reducer state without limit. The console shows the tail, so drop
-      // from the front when the cap is exceeded.
-      if (combined.length > MAX_AUTH_OUTPUT_CHARS) {
-        combined = combined.slice(combined.length - MAX_AUTH_OUTPUT_CHARS);
-      }
+    case 'authOutput':
       return {
         ...state,
         authOutputs: {
           ...state.authOutputs,
-          [action.requestId]: combined,
+          [action.requestId]: appendConsoleOutput(state.authOutputs[action.requestId] ?? EMPTY_CONSOLE_OUTPUT, action.chunk),
         },
       };
-    }
     case 'authAccepted': {
       const authQueue = state.authQueue.map(request =>
         getAuthId(request) === action.requestId && request.status === 'pending'
@@ -731,5 +708,4 @@ export {
   selectBadgeCounts,
   parseAuthOutputEvent,
   parseAuthResolvedId,
-  MAX_AUTH_OUTPUT_CHARS,
 };

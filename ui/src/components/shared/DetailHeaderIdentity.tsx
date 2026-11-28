@@ -1,6 +1,7 @@
 import { Icon } from '../icons/Icon';
 import { type ReactNode, useState } from 'react';
 import { appTip } from './AppHoverTips';
+import { AgentProviderMark } from './OfficialProviderMark';
 import type { AttributionReadProjection, ReadUserIdentity } from '../../api';
 
 type DetailHeaderIdentityProps = {
@@ -34,43 +35,37 @@ export function DetailHeaderIdentity({
   );
 }
 
-type EvidenceStrength = 'verified' | 'claimed';
-
-type EvidenceBadge = {
-  strength: EvidenceStrength;
-  label: string;
-  title: string;
-};
+/** Ordinary evidence shows as the seal, with the evidence in its hover tip; an exception is also said in text. */
+export type IdentityEvidence =
+  | { kind: 'seal'; tip: string }
+  | { kind: 'exception'; label: string; tip: string };
 
 /**
- * Map a stored attribution evidence_method to the small inline badge shown next
- * to an attributed author. Verified methods (a bearer token or a credential
- * signature) read as trustworthy identity; a session_claim is an unverified
- * ambient claim and reads as such. system_internal (the daemon system user) and
- * NULL/unattributed rows return null: the system user is already conveyed by its
- * kind badge, and an unattributed row must never grow a false identity affordance.
+ * The evidence shown beside an attributed author, from its stored evidence_method.
+ * system_internal (the daemon system user) and NULL/unattributed rows show none:
+ * an unattributed row must never grow a false identity affordance.
  */
-function evidenceBadgeFor(
-  method: string | null | undefined,
-): EvidenceBadge | null {
+function evidenceFor(method: string | null | undefined): IdentityEvidence | null {
   switch (method) {
     case 'api_token':
-      return { strength: 'verified', label: 'verified', title: 'Verified by API token' };
+      return { kind: 'seal', tip: 'Verified by API token' };
     case 'credential_signature':
-      return {
-        strength: 'verified',
-        label: 'verified',
-        title: 'Verified by credential signature',
-      };
+      return { kind: 'seal', tip: 'Verified by credential signature' };
     case 'session_claim':
-      return {
-        strength: 'claimed',
-        label: 'claimed',
-        title: 'Claimed from session binding, not verified',
-      };
+      return { kind: 'exception', label: 'Claimed', tip: 'Taken from the session binding, not verified' };
     default:
       return null;
   }
+}
+
+export function IdentityEvidenceMark({ evidence }: { evidence: IdentityEvidence }): JSX.Element {
+  return evidence.kind === 'seal' ? (
+    <span className="attribution-identity__seal" {...appTip(evidence.tip)}>
+      <Icon name="identitySeal" size={13} label={evidence.tip} />
+    </span>
+  ) : (
+    <span className="attribution-identity__exception" {...appTip(evidence.tip)}>{evidence.label}</span>
+  );
 }
 
 export function AttributionIdentity({
@@ -78,20 +73,20 @@ export function AttributionIdentity({
   user,
   attribution,
   source,
-  evidenceBadge: badgeOverride,
+  evidence: evidenceOverride,
   className = '',
 }: {
   display: string;
   user?: ReadUserIdentity | null;
   attribution?: AttributionReadProjection | null;
   source?: string | null;
-  /** Replaces the badge derived from the evidence method, when the context says more than the method does. */
-  evidenceBadge?: EvidenceBadge;
+  /** Replaces the evidence derived from the evidence method, when the context says more than the method does. */
+  evidence?: IdentityEvidence | null;
   className?: string;
 }): JSX.Element {
   const [open, setOpen] = useState(false);
   const resolvedUser = attribution?.user ?? user ?? null;
-  const evidenceBadge = badgeOverride ?? evidenceBadgeFor(attribution?.evidence_method);
+  const evidence = evidenceOverride !== undefined ? evidenceOverride : evidenceFor(attribution?.evidence_method);
   const hasProvenance = Boolean(
     resolvedUser || attribution?.evidence_method || attribution?.credential || source,
   );
@@ -106,21 +101,9 @@ export function AttributionIdentity({
         aria-expanded={open}
         onClick={() => setOpen((value) => !value)}
       >
+        <AgentProviderMark provider={resolvedUser?.provider} className="attribution-identity__provider" />
         <span className="attribution-identity__name">{display}</span>
-        {resolvedUser?.kind === 'agent' && (
-          <span className={`attribution-identity__kind attribution-identity__kind--${resolvedUser.kind}`}>
-            {resolvedUser.kind}
-          </span>
-        )}
-        {evidenceBadge && (
-          <span
-            className={`attribution-identity__evidence attribution-identity__evidence--${evidenceBadge.strength}`}
-            title={evidenceBadge.title}
-            aria-label={evidenceBadge.title}
-          >
-            {evidenceBadge.label}
-          </span>
-        )}
+        {evidence && <IdentityEvidenceMark evidence={evidence} />}
       </button>
       {open && (
         <dl className="attribution-identity__popover">

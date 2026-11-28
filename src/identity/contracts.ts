@@ -1,9 +1,12 @@
+import type { AgentProvider } from "../ambient-provider-identity.js";
 import type { UserKind } from "../users/types.js";
 
 export interface ReadUserIdentity {
   id: string;
   display_name: string;
   kind: UserKind;
+  /** The provider a built-in agent user stands for; null for every other user. */
+  provider: AgentProvider | null;
 }
 
 export interface ReadCredentialIdentity {

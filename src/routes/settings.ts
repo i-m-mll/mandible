@@ -19,6 +19,8 @@ import { CHILD_RETENTION_SETTINGS_SCHEMA, CHILD_RETENTION_SETTINGS_KEY } from ".
 import { readChildRetentionSettings, writeChildRetentionSettings } from "../conversations/retention-state.js";
 
 import { INTEGRATION_ACTION, readOptionalIntegrations, applyOptionalIntegration } from "../optional-integrations.js";
+import { EXTERNAL_EDITOR_SETTING } from "../contracts.js";
+import { isExternalEditor } from "../external-editor.js";
 
 const { ownershipConflict } = createRequire(import.meta.url)("../../cli/integration-files.cjs") as { ownershipConflict(target: string): string | null };
 
@@ -394,6 +396,10 @@ export function registerSettingsRoutes(server: RouteRegistrar, instanceRole: Ins
     const body = readBody<{ value?: unknown }>(req);
     if (typeof body.value !== "string") {
       sendJson(res, 400, { error: "Missing or invalid value (must be string)" });
+      return;
+    }
+    if (key === EXTERNAL_EDITOR_SETTING && !isExternalEditor(body.value)) {
+      sendJson(res, 400, { error: "Choose a listed external editor" });
       return;
     }
     if (key === CHILD_RETENTION_SETTINGS_KEY) {

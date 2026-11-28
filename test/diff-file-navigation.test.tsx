@@ -33,14 +33,14 @@ it('opens a collapsed exact pair once, preserves sibling choices, and waits for 
   const props = { scope: 'auth:request-1', ariaLabel: 'Changes', onTargetReady: ready };
   const target = { oldPath: 'two/file.ts', newPath: 'two/file.ts', navigationToken: 'visit-1' };
   const view = render(<ChangeList {...props} files={files} />);
-  fireEvent.click(screen.getByRole('button', { name: 'one/file.ts' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Modified one/file.ts' }));
   view.rerender(<ChangeList {...props} files={files} target={target} />);
-  expect(screen.getByRole('button', { name: 'two/file.ts' }).getAttribute('aria-expanded')).toBe('true');
-  expect(screen.getByRole('button', { name: 'one/file.ts' }).getAttribute('aria-expanded')).toBe('false');
-  expect(ready.mock.calls).toEqual([['visit-1', { kind: 'file', element: screen.getByRole('button', { name: 'two/file.ts' }) }]]);
-  fireEvent.click(screen.getByRole('button', { name: 'two/file.ts' }));
+  expect(screen.getByRole('button', { name: 'Modified two/file.ts' }).getAttribute('aria-expanded')).toBe('true');
+  expect(screen.getByRole('button', { name: 'Modified one/file.ts' }).getAttribute('aria-expanded')).toBe('false');
+  expect(ready.mock.calls).toEqual([['visit-1', { kind: 'file', element: screen.getByRole('button', { name: 'Modified two/file.ts' }) }]]);
+  fireEvent.click(screen.getByRole('button', { name: 'Modified two/file.ts' }));
   view.rerender(<ChangeList {...props} files={[...files]} target={target} />);
-  expect(screen.getByRole('button', { name: 'two/file.ts' }).getAttribute('aria-expanded')).toBe('false');
+  expect(screen.getByRole('button', { name: 'Modified two/file.ts' }).getAttribute('aria-expanded')).toBe('false');
   expect(ready).toHaveBeenCalledTimes(1);
 
   const newTarget = { ...target, navigationToken: 'visit-2' };
@@ -56,7 +56,7 @@ it('opens a collapsed exact pair once, preserves sibling choices, and waits for 
   expect(ready).toHaveBeenCalledTimes(3);
   const rename = [{ ...files[0]!, new_path: 'two/file.ts', change_kind: 'renamed' as const }];
   view.rerender(<ChangeList {...props} files={rename} target={mismatched} />);
-  expect(ready.mock.calls[3]).toEqual(['visit-3', { kind: 'file', element: screen.getByRole('button', { name: 'one/file.ts → two/file.ts' }) }]);
+  expect(ready.mock.calls[3]).toEqual(['visit-3', { kind: 'file', element: screen.getByRole('button', { name: 'Renamed one/file.ts → two/file.ts' }) }]);
 });
 
 it('opens a Markdown file pair as one read-only document with its captured comparison', async () => {

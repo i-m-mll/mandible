@@ -7,11 +7,12 @@ import { establishTestClientAccess } from './helpers/local-client-access';
 // action may fire. Once ready, Approve works normally.
 import { act, screen, cleanup, fireEvent, waitFor, within, advanceTimers } from './helpers/dom.js';
 import { render } from './helpers/notice-test-render';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 
 import { authMainInstance, bindAuthUiOperations } from './helpers/auth-ui-fixture';
 
 import { AuthQueueView, type AuthRequest } from '../ui/src/views/auth';
+import { appendConsoleOutput, consoleOutputFromText } from '../ui/src/components/console/console-output';
 import { CollapsiblePanel, type CollapsiblePanelAvailability } from '../ui/src/components/shared/CollapsiblePanel';
 import { usePersistedViewState } from '../ui/src/hooks/usePersistedViewState';
 import { AuthChangeBreakdown } from '../ui/src/views/AuthChangeBreakdown';
@@ -463,9 +464,20 @@ describe('Approval body reading position', () => {
       return this.textContent?.includes('Tail append') ? 5000 : 2000;
     });
     vi.spyOn(HTMLElement.prototype, 'clientHeight', 'get').mockReturnValue(300);
+    const nativeScrollTo = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'scrollTo');
+    onTestFinished(() => {
+      if (nativeScrollTo) Object.defineProperty(HTMLElement.prototype, 'scrollTo', nativeScrollTo);
+      else delete (HTMLElement.prototype as { scrollTo?: unknown }).scrollTo;
+    });
+    Object.defineProperty(HTMLElement.prototype, 'scrollTo', { configurable: true, value(this: HTMLElement, options: ScrollToOptions) {
+      this.scrollTop = Math.max(0, Math.min(Number(options.top ?? this.scrollTop), this.scrollHeight - this.clientHeight));
+      this.dispatchEvent(new Event('scroll'));
+    } });
     const second = { ...pendingRequest, id: 'req-scroll-b', title: 'Second reading position' };
+    const initialOutput = consoleOutputFromText('Initial console output');
+    const readingOutput = appendConsoleOutput(initialOutput, '\nNew output while reading\n');
     const props = {
-      queue: [pendingRequest, second], historyQueue: [], outputs: { 'req-1': 'Initial console output' },
+      queue: [pendingRequest, second], historyQueue: [], outputs: { 'req-1': initialOutput },
       selectedAuthId: 'req-1', daemonReady: true, instance: authMainInstance,
       onApprove: () => undefined, onReject: () => undefined,
     };
@@ -488,18 +500,31 @@ describe('Approval body reading position', () => {
     fireEvent.click(screen.getByRole('tab', { name: 'Info' }));
     expect(body().scrollTop).toBe(184);
     fireEvent.click(screen.getByRole('tab', { name: 'Console' }));
+    expect(body().scrollTop).toBe(1700);
     body().scrollTop = 61;
     fireEvent.scroll(body());
-    vi.mocked(Element.prototype.scrollIntoView).mockClear();
-    view.rerender(<AuthQueueView {...props} outputs={{ 'req-1': 'Initial console output\nNew output while reading' }} />);
+    view.rerender(<AuthQueueView {...props} outputs={{ 'req-1': readingOutput }} />);
     expect(body().scrollTop).toBe(61);
-    expect(Element.prototype.scrollIntoView).not.toHaveBeenCalled();
     body().scrollTop = 1700;
     fireEvent.scroll(body());
-    view.rerender(<AuthQueueView {...props} outputs={{ 'req-1': 'Tail append with enough output to grow the scroll range' }} />);
+    view.rerender(<AuthQueueView {...props} outputs={{ 'req-1': appendConsoleOutput(readingOutput, 'Tail append that grows the scroll range\n') }} />);
     expect(body().scrollHeight).toBe(5000);
-    expect(Element.prototype.scrollIntoView).toHaveBeenCalledOnce();
+    await waitFor(() => expect(body().scrollTop).toBe(4700));
   });
+});
+
+it('shows the highest-precedence execution phase the streamed output has reached', () => {
+  const executing = { ...pendingRequest, status: 'executing' };
+  const locks = consoleOutputFromText('Executing merge command\nAuth phase: \x1b[1mchecking git locks\x1b[0m...\n');
+  const props = { queue: [executing], historyQueue: [], selectedAuthId: 'req-1', daemonReady: true, instance: authMainInstance,
+    onApprove: () => undefined, onReject: () => undefined };
+  const view = render(<AuthQueueView {...props} outputs={{ 'req-1': locks }} />);
+  expect(screen.getByText('Checking git lock state')).toBeTruthy();
+  const preflight = appendConsoleOutput(locks, 'Auth phase: reusing submit-time merge preflight; target main is still abc.\nunrelated line\n');
+  view.rerender(<AuthQueueView {...props} outputs={{ 'req-1': preflight }} />);
+  expect(screen.getByText('Using submit-time merge check')).toBeTruthy();
+  view.rerender(<AuthQueueView {...props} outputs={{ 'req-1': appendConsoleOutput(preflight, 'CONFLICT: merge conflict in a.ts\n') }} />);
+  expect(screen.getByText('Merge needs attention in the terminal')).toBeTruthy();
 });
 
 for (const savedOffset of [0, 184]) {
@@ -512,6 +537,7 @@ it(`restores saved Console${savedOffset} when delayed output becomes reachable (
     constructor(callback: ResizeObserverCallback) { resizeCallbacks.push(() => callback([], this as unknown as ResizeObserver)); }
     observe() {}
     disconnect() {}
+    unobserve() {}
   });
   let outputReady = false;
   if (settleBeforeTailEffect) {
@@ -525,7 +551,7 @@ it(`restores saved Console${savedOffset} when delayed output becomes reachable (
     });
   }
   vi.spyOn(HTMLElement.prototype, 'scrollHeight', 'get').mockImplementation(function(this: HTMLElement) {
-    return this.querySelector('.console-output__pre') ? 2000 : 300;
+    return this.querySelector('.console-output') ? 2000 : 300;
   });
   vi.spyOn(HTMLElement.prototype, 'clientHeight', 'get').mockReturnValue(300);
   const props = { queue: [pendingRequest], historyQueue: [], outputs: {}, selectedAuthId: 'req-1',
@@ -535,7 +561,7 @@ it(`restores saved Console${savedOffset} when delayed output becomes reachable (
   expect(body.scrollTop).toBe(0);
   expect(Element.prototype.scrollIntoView).not.toHaveBeenCalled();
   outputReady = true;
-  view.rerender(<AuthQueueView {...props} outputs={{ 'req-1': 'Long console output arrived after the saved reading position was loaded.' }} />);
+  view.rerender(<AuthQueueView {...props} outputs={{ 'req-1': consoleOutputFromText('Long console output arrived after the saved reading position was loaded.') }} />);
   await waitFor(() => expect(body.scrollTop).toBe(savedOffset));
   expect(localStorage.getItem('auth-review-scroll:req-1:console')).toBe(String(savedOffset));
   expect(Element.prototype.scrollIntoView).not.toHaveBeenCalled();

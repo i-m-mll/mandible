@@ -14,7 +14,7 @@ function attributedActor(): LedgerIssueDetailActor {
     display: 'Projection Agent',
     legacy_display: 'Mandible',
     attribution: {
-      user: { id: 'user-1', display_name: 'Projection Agent', kind: 'agent' },
+      user: { id: 'user-1', display_name: 'Projection Agent', kind: 'agent', provider: null },
       evidence_method: 'credential_signature',
       evidence_id: 'evidence-1',
       credential: { id: 'credential-1', type: 'ssh_key', label: 'Agent signing key' },

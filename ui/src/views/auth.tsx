@@ -10,7 +10,7 @@ import { ChangeList, type DiffTargetReady } from '../components/ChangeList';
 import { ViewSidebar } from '../components/ViewSidebar';
 import { VIEW_SIDEBAR_GEOMETRY } from '../view-sidebar-geometry';
 import { IssuePill } from '../components/shared/IssuePill';
-import { AttributionIdentity } from '../components/shared/DetailHeaderIdentity';
+import { AttributionIdentity, IdentityEvidenceMark, type IdentityEvidence } from '../components/shared/DetailHeaderIdentity';
 import { DetailPaneHeader } from '../components/shared/DetailPaneHeader';
 import { appTip } from '../components/shared/AppHoverTips';
 import { DetailPaneMenuTrigger } from '../components/shared/DetailPaneMenuTrigger';
@@ -34,6 +34,8 @@ import { formatRelativeTime } from '../lib/format';
 import { createCoalescedRefresh } from '../lib/coalesced-refresh';
 import { renderInlineMarkdown, renderMarkdown, stripMarkdownText } from '../lib/markdown';
 import { usePersistedScrollPosition } from '../hooks/usePersistedScrollPosition';
+import { ConsoleOutput } from '../components/console/ConsoleOutput';
+import { type ConsoleOutput as ConsoleOutputData, consoleOutputFromText, consoleRowCount, createConsoleFold } from '../components/console/console-output';
 import { readPersistedViewState, writePersistedViewState, usePersistedViewState } from '../hooks/usePersistedViewState';
 import { useAnchoredMenu } from '../hooks/useAnchoredMenu';
 import { useLiveLoad } from '../app-shell';
@@ -44,6 +46,7 @@ import {
   getAuthRequestActions,
   getAuthRequestDetail,
   getAuthDiffFile,
+  openAuthFileInEditor,
   changeAuthResponsibility,
   isApiErrorStatus,
   createAuthHook,
@@ -219,7 +222,7 @@ function publicationBlockerTitle(blocker: AuthPublicationBlocker): string {
     case 'unreadable_state': return 'Service state blocks approval';
     case 'missing_definition': return 'Service definition blocks approval';
     case 'starting': return 'Service startup blocks approval';
-    default: return exhausted(blocker.code, 'Approval is blocked');
+    default: return exhausted(blocker, 'Approval is blocked');
   }
 }
 
@@ -285,7 +288,7 @@ function AuthPrerequisites({ request, findRequest, onSelect }: { request: AuthRe
 type AuthQueueViewProps = {
   queue: AuthRequest[];
   historyQueue?: AuthRequest[];
-  outputs: Record<string, string>;
+  outputs: Record<string, ConsoleOutputData>;
   /** Known branch names per repo — used to detect stale entries whose branch was merged & deleted. */
   branchesByRepo?: Record<string, string[]>;
   selectedAuthId?: string | null;
@@ -349,12 +352,32 @@ function getApprovalTier(request: AuthRequest): ApprovalTier {
   return request.approval_tier ?? 'courtesy';
 }
 
-const COURTESY_APPROVER_BADGE = {
-  strength: 'claimed',
-  label: 'courtesy',
-  title: 'Courtesy approval: recorded as an interface action, not operator-verified',
-} as const;
-
+/**
+ * What the request itself says about its approval, which outranks the execution
+ * evidence's method; undefined leaves the evidence to that method.
+ */
+function approverEvidence(request: AuthRequest, signature: MergeSignatureClaim): IdentityEvidence | undefined {
+  if (getApprovalTier(request) === 'courtesy') {
+    if (!request.approver) return undefined;
+    return {
+      kind: 'exception',
+      label: 'Courtesy approval',
+      tip: "Not operator-verified: any process running as you can perform a courtesy approval through Mandible's local API.",
+    };
+  }
+  switch (signature.state) {
+    case 'verified':
+      return { kind: 'seal', tip: 'The approval key signed this merge after a Touch ID match.' };
+    case 'unverified':
+      return {
+        kind: 'exception',
+        label: 'Signature not verified',
+        tip: signature.reason ? `The merge signature did not verify: ${signature.reason}` : 'The merge signature did not verify.',
+      };
+    case 'none':
+      return undefined;
+  }
+}
 
 /** Returns true when the request type has meaningful diff stats to display. */
 function typeHasDiffStats(type: AuthRequestType): boolean {
@@ -437,28 +460,29 @@ type AuthExecutionCallout = {
   spinner: boolean;
 };
 
-function getAuthExecutionCallout(status: string, consoleText: string): AuthExecutionCallout | null {
-  if (status !== 'executing') return null;
-  const text = consoleText.toLowerCase();
-  if (text.includes('merge conflict') || text.includes('conflicts remain') || text.includes('manual resolution')) {
-    return { text: 'Merge needs attention in the terminal', spinner: false };
+/** Execution phases by precedence: the banner shows the highest-precedence phase any line has reached. */
+const AUTH_EXECUTION_PHASES: ReadonlyArray<{ markers: readonly string[]; callout: AuthExecutionCallout }> = [
+  { markers: ['merge conflict', 'conflicts remain', 'manual resolution'], callout: { text: 'Merge needs attention in the terminal', spinner: false } },
+  { markers: ['reusing submit-time merge preflight'], callout: { text: 'Using submit-time merge check', spinner: true } },
+  { markers: ['running merge preflight'], callout: { text: 'Running merge preflight checks', spinner: true } },
+  { markers: ['checking git locks'], callout: { text: 'Checking git lock state', spinner: true } },
+  { markers: ['publishing approval-signed merge commit'], callout: { text: 'Publishing the signed merge commit', spinner: true } },
+  { markers: ['signed merge complete', '[hook:'], callout: { text: 'Signed merge complete; running follow-up actions', spinner: true } },
+];
+const PREPARING_CALLOUT: AuthExecutionCallout = { text: 'Preparing auth merge', spinner: true };
+
+function reachedExecutionPhase(reached: number, line: string): number {
+  if (reached === 0) return 0;
+  // eslint-disable-next-line no-control-regex
+  const text = line.replace(/\x1b\[[0-9;]*[a-zA-Z]/g, '').toLowerCase();
+  for (let phase = 0; phase < reached; phase += 1) {
+    if (AUTH_EXECUTION_PHASES[phase].markers.some(marker => text.includes(marker))) return phase;
   }
-  if (text.includes('reusing submit-time merge preflight')) {
-    return { text: 'Using submit-time merge check', spinner: true };
-  }
-  if (text.includes('running merge preflight')) {
-    return { text: 'Running merge preflight checks', spinner: true };
-  }
-  if (text.includes('checking git locks')) {
-    return { text: 'Checking git lock state', spinner: true };
-  }
-  if (text.includes('publishing approval-signed merge commit')) {
-    return { text: 'Publishing the signed merge commit', spinner: true };
-  }
-  if (text.includes('signed merge complete') || text.includes('[hook:')) {
-    return { text: 'Signed merge complete; running follow-up actions', spinner: true };
-  }
-  return { text: 'Preparing auth merge', spinner: true };
+  return reached;
+}
+
+function executionCalloutFor(reached: number): AuthExecutionCallout {
+  return AUTH_EXECUTION_PHASES[reached]?.callout ?? PREPARING_CALLOUT;
 }
 
 type ApprovalPhase = 'updating_candidate' | 'awaiting_signature';
@@ -799,11 +823,6 @@ function AuthActionBundle({
   );
 }
 
-/** Strip ANSI escape sequences from a string for clean console display. */
-function stripAnsi(text: string): string {
-  return text.replace(/\x1b\[[0-9;]*[a-zA-Z]/g, '');
-}
-
 /** Check if the request's head_branch no longer exists in the repo's known branches. */
 function isBranchMerged(
   request: AuthRequest,
@@ -931,7 +950,7 @@ function AuthRequestDetail({
   onReject: (id: string, reason: string) => void | Promise<void>;
   onReturned?: (signal: AbortSignal) => Promise<void>;
   canWriteReview: boolean;
-  executionOutput?: string;
+  executionOutput?: ConsoleOutputData;
   notice?: JSX.Element | null;
   autoShowConsoleOnApproval?: boolean;
   autoReturnToAbstractOnSuccess?: boolean;
@@ -964,12 +983,22 @@ function AuthRequestDetail({
     navigateAuthReviewView(getAuthId(request), view === 'abstract' ? 'info' : view);
   };
   const bodyRef = useRef<HTMLDivElement>(null);
+  const [bodyElement, setBodyElement] = useState<HTMLDivElement | null>(null);
+  const attachBody = useCallback((node: HTMLDivElement | null) => { bodyRef.current = node; setBodyElement(node); }, []);
   const targetToken = navigation.file ? `${getAuthId(request)}:${navigation.token}` : undefined;
   const targetReady = useRef<{ token: string; result: DiffTargetReady } | null>(null);
   const [unmatchedTarget, setUnmatchedTarget] = useState<string | null>(null);
+  const hasConsoleReadingPosition = readPersistedViewState<number | null>(
+    `auth-review-scroll:${getAuthId(request)}:console`,
+    value => typeof value === 'number' && Number.isFinite(value) && value >= 0 ? value : null,
+    null,
+  ) !== null;
   const scrollRestoring = usePersistedScrollPosition(bodyRef, `auth-review-scroll:${getAuthId(request)}:${viewMode}`, {
     initialPosition: viewMode === 'breakdown' ? restoredBreakdown?.outerOffset : undefined,
-    target: viewMode === 'diff' && targetToken ? {
+    target: viewMode === 'console' && !hasConsoleReadingPosition ? {
+      token: `${getAuthId(request)}:console-tail`,
+      resolve: () => bodyRef.current ? bodyRef.current.scrollHeight - bodyRef.current.clientHeight : null,
+    } : viewMode === 'diff' && targetToken ? {
       token: targetToken,
       resolve: () => {
         if (targetReady.current?.token !== targetToken || !bodyRef.current) return null;
@@ -989,7 +1018,6 @@ function AuthRequestDetail({
   }, [targetToken, viewMode]);
   const [metadataOpen, setMetadataOpen] = useState(false);
   const [actionsOpen, setActionsOpen] = useState(false);
-  const consoleEndRef = useRef<HTMLDivElement>(null);
   const [responsibilityDialog, setResponsibilityDialog] = useState<Record<string, unknown> | null>(null);
   const [responsibilityReason, setResponsibilityReason] = useState('');
   const [responsibilityError, setResponsibilityError] = useState<string | null>(null);
@@ -1035,14 +1063,12 @@ function AuthRequestDetail({
     () => specContent ? linkifyArtifactRefs(renderMarkdown(specContent)) : '',
     [specContent],
   );
-  // Streamed output is already ANSI-stripped in the reducer; only strip the
-  // persisted fallback here.
-  const consoleText = useMemo(() => {
-    if (executionOutput) return executionOutput;
-    const fallback = typeof request.output === 'string' ? request.output : '';
-    return stripAnsi(fallback);
-  }, [executionOutput, request.output]);
-  const hasConsoleOutput = consoleText.trim().length > 0;
+  const persistedOutput = typeof request.output === 'string' ? request.output : '';
+  const consoleOutput = useMemo(
+    () => executionOutput ?? consoleOutputFromText(persistedOutput),
+    [executionOutput, persistedOutput],
+  );
+  const hasConsoleOutput = consoleRowCount(consoleOutput) > 0;
 
   const stats = getStats(request);
   const fullId = getAuthId(request);
@@ -1101,7 +1127,8 @@ function AuthRequestDetail({
     || (acceptance.state === 'passed' && acceptance.warnings.length > 0));
   const baseAudit = status === 'pending' ? request.base_audit ?? null : null;
   const failedLike = isFailedLikeStatus(status);
-  const executionCallout = getAuthExecutionCallout(status, consoleText);
+  const foldExecutionPhase = useMemo(() => createConsoleFold(reachedExecutionPhase, AUTH_EXECUTION_PHASES.length), []);
+  const executionCallout = status === 'executing' ? executionCalloutFor(foldExecutionPhase(consoleOutput)) : null;
   const showFailure = failedLike;
   const executionAttempts = visibleExecutionAttempts(request);
   const attemptLabel = executionAttempts.length > 1 ? `Attempt ${executionAttempts.length}` : null;
@@ -1142,27 +1169,6 @@ function AuthRequestDetail({
     previousStatusRef.current = status;
   }, [autoReturnToAbstractOnSuccess, autoShowConsoleOnApproval, fullId, status]);
 
-  const previousConsole = useRef<{ key: string; text: string } | null>(null);
-  const consoleKey = `${fullId}:${viewMode}`;
-  const sameConsole = previousConsole.current?.key === consoleKey;
-  const wasRestoringScroll = scrollRestoring.current;
-  const consoleWasAtTail = bodyRef.current
-    ? bodyRef.current.scrollHeight - bodyRef.current.scrollTop - bodyRef.current.clientHeight < 48
-    : true;
-  const hasConsoleReadingPosition = readPersistedViewState<number | null>(
-    `auth-review-scroll:${fullId}:console`,
-    value => typeof value === 'number' && Number.isFinite(value) && value >= 0 ? value : null,
-    null,
-  ) !== null;
-  useLayoutEffect(() => {
-    const freshOutput = sameConsole && previousConsole.current?.text !== consoleText;
-    const hydratingSavedConsole = hasConsoleReadingPosition && !previousConsole.current?.text.trim();
-    previousConsole.current = { key: consoleKey, text: consoleText };
-    if (viewMode === 'console' && consoleEndRef.current
-      && ((!sameConsole && !hasConsoleReadingPosition) || (freshOutput && !hydratingSavedConsole && consoleWasAtTail && !wasRestoringScroll && !scrollRestoring.current))) {
-      consoleEndRef.current.scrollIntoView({ behavior: 'smooth' });
-    }
-  }, [consoleKey, consoleText]);
 
   const typeMeta = AUTH_TYPE_META[authType];
   const showDiffStats = typeHasDiffStats(authType);
@@ -1181,7 +1187,7 @@ function AuthRequestDetail({
   const latestLifecycle = request.lifecycle_events?.at(-1) ?? null;
   // A daemon that predates `merge_signature` sends nothing; absent evidence is
   // "none", never "verified".
-  const signatureClaim: MergeSignatureClaim = request.merge_signature ?? { state: 'none' };
+  const approvalEvidence = approverEvidence(request, request.merge_signature ?? { state: 'none' });
 
   const createdAt = formatMetadataTimestamp(request.created_at ?? null);
   const lastExecutedAt = formatMetadataTimestamp(request.last_executed_at ?? null);
@@ -1232,6 +1238,7 @@ function AuthRequestDetail({
               review.target?.kind === 'against' ? review.target.id : undefined, undefined, historical ? review.target?.id : undefined)}
             target={commentTarget ?? (navigation.file && targetToken ? { ...navigation.file, navigationToken: targetToken } : undefined)}
             lineTarget={lineTarget}
+            openInEditor={authType === 'merge' && request.head_branch ? path => openAuthFileInEditor(fullId, path) : undefined}
             renderFileStatus={file => {
               const status = review.readOnly ? null : review.drafts.fileStatus(file.new_path);
               const label = status === 'conflict' ? 'Draft conflict' : status === 'draft' ? 'Review draft' : file.operator_edited ? 'Operator edit' : null;
@@ -1351,9 +1358,9 @@ function AuthRequestDetail({
                   <AuthPrerequisites request={request} findRequest={findPrerequisiteRequest} onSelect={onSelectRequest} />
                 </div>
               </div>
-              {(approver || signatureClaim.state !== 'none') && (
+              {(approver || approvalEvidence) && (
                 <div className="auth-detail__attribution" aria-label="Approval attribution">
-                  {approver && (
+                  {approver ? (
                     <div>
                       Approved by{' '}
                       <AttributionIdentity
@@ -1361,27 +1368,10 @@ function AuthRequestDetail({
                         user={approver}
                         attribution={request.execution_evidence}
                         source="auth_queue"
-                        evidenceBadge={getApprovalTier(request) === 'courtesy' ? COURTESY_APPROVER_BADGE : undefined}
+                        evidence={approvalEvidence}
                       />
                     </div>
-                  )}
-                  {signatureClaim.state === 'verified' && (
-                    <span className="auth-detail__verified-signature" {...appTip('The approval key signed this merge after a Touch ID match.')}>
-                      Signed
-                    </span>
-                  )}
-                  {approver && getApprovalTier(request) === 'courtesy' && (
-                    <span className="auth-detail__courtesy-approval" {...appTip("Not operator-verified: any process running as you can perform a courtesy approval through Mandible's local API.")}>
-                      Courtesy approval
-                    </span>
-                  )}
-                  {signatureClaim.state === 'unverified' && (
-                    <span className="auth-detail__unverified-signature">
-                      {signatureClaim.reason
-                        ? `Signature NOT verified: ${signatureClaim.reason}`
-                        : 'Signature NOT verified'}
-                    </span>
-                  )}
+                  ) : approvalEvidence && <IdentityEvidenceMark evidence={approvalEvidence} />}
                 </div>
               )}
             </div>
@@ -1393,7 +1383,7 @@ function AuthRequestDetail({
       headerClassName="auth-detail__header"
       headerPrimaryClassName="auth-detail__header-primary"
       subheaderClassName="auth-detail__aux-header"
-      bodyRef={bodyRef}
+      bodyRef={attachBody}
       bodyClassName={`auth-detail__body${viewMode === 'console' ? ' auth-detail__body--console' : ''}`}
       headerRef={headerRef}
       subheader={subheader}
@@ -1600,7 +1590,7 @@ function AuthRequestDetail({
         {viewMode === 'console' ? (
           <div id="auth-detail-panel-console" role="tabpanel" aria-labelledby="auth-detail-tab-console" className="auth-detail__console-view">
             {hasConsoleOutput ? (
-              <pre className="console-output__pre">{consoleText}<div ref={consoleEndRef} /></pre>
+              <ConsoleOutput key={fullId} output={consoleOutput} scroller={bodyElement} holdFollow={scrollRestoring.current} />
             ) : (
               <div className="auth-detail__console-empty">No console output.</div>
             )}
