@@ -90,7 +90,7 @@ describe('AuthQueueView', () => {
 
     fireEvent.input(screen.getByLabelText('Search approval requests'), { target: { value: '' } });
     fireEvent.click(screen.getByRole('button', { name: 'Advanced approval filters' }));
-    fireEvent.click(screen.getByRole('button', { name: 'all' }));
+    fireEvent.click(screen.getByRole('button', { name: 'All' }));
     await waitFor(() => expect(document.querySelector('[data-sidebar-item="req-filter-final"]')).toBeTruthy());
   });
 

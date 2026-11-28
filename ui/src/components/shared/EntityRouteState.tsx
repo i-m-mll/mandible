@@ -50,7 +50,7 @@ function MatchFacets({ match }: { match: ResolverMatch }): JSX.Element | null {
       return (
         <span className="ledger-issue-detail__labels">
           {match.project ? <SidebarItemBadge>{match.project}</SidebarItemBadge> : null}
-          <StatusIndicator entry={issueState(match.status, match.resolution)} display="state" />
+          <StatusIndicator entry={issueState(match.status, match.resolution)} display="icon" />
         </span>
       );
     case 'auth': {
@@ -60,7 +60,7 @@ function MatchFacets({ match }: { match: ResolverMatch }): JSX.Element | null {
         <span className="ledger-issue-detail__labels">
           {match.repo ? <SidebarItemBadge>{match.repo}</SidebarItemBadge> : null}
           {type ? <span className={`type-badge type-badge--sm ${type.cssClass}`}>{type.label}</span> : null}
-          <StatusIndicator entry={authState(match.status, authType)} display="state" />
+          <StatusIndicator entry={authState(match.status, authType)} display="icon" />
         </span>
       );
     }

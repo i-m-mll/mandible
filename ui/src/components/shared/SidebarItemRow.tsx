@@ -31,6 +31,8 @@ type SidebarItemRowProps = {
   selectRef?: (element: HTMLButtonElement | null) => void;
   tabIndex?: number;
   ariaCurrent?: 'true';
+  /** Whether the row's toggle is on, for a row that selects by toggling. */
+  ariaPressed?: boolean;
   onSelect(): void;
   onKeyDown?: KeyboardEventHandler<HTMLButtonElement>;
   reorder?: SidebarReorderBinding;
@@ -82,6 +84,7 @@ export function SidebarItemRow({
   selectRef,
   tabIndex,
   ariaCurrent,
+  ariaPressed,
   onSelect,
   onKeyDown,
   reorder,
@@ -128,6 +131,7 @@ export function SidebarItemRow({
         aria-label={selectionLabel}
         aria-description={selectionDescription ?? (provider ? `Provider: ${provider.label}` : undefined)}
         aria-current={ariaCurrent}
+        aria-pressed={ariaPressed}
         tabIndex={tabIndex}
         onClick={onSelect}
         aria-describedby={reorder?.control['aria-describedby']}

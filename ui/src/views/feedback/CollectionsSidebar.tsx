@@ -4,6 +4,7 @@ import { ViewSidebar } from '../../components/ViewSidebar';
 import { VIEW_SIDEBAR_GEOMETRY } from '../../view-sidebar-geometry';
 import { SidebarSearchFilterHeader } from '../../components/shared/SidebarSearchFilterHeader';
 import { DetailPaneNotice } from '../../components/shared/DetailPaneNotice';
+import { copyText } from '../../components/shared/DetailHeaderIdentity';
 import { SidebarBriefingBundleIcon, SidebarGroupNode } from '../../components/shared/SidebarGroupNode';
 import {
   SidebarItemBadge,
@@ -125,6 +126,7 @@ export function CollectionsSidebar({
 }: CollectionsSidebarProps): JSX.Element {
   const [filterPanelOpen, setFilterPanelOpen] = useState(false);
   const [lifecycleError, setLifecycleError] = useState<string | null>(null);
+  const [copyFailure, setCopyFailure] = useState<string | null>(null);
   const projectLabel = useProjectLabels();
   const allTopLevel = useMemo(() => [
     ...groups.map(groupEntry),
@@ -290,7 +292,10 @@ export function CollectionsSidebar({
 
   const copyBriefingLink = (briefingId: string) => {
     const target = new URL(appPath({ kind: 'entity', entity: 'briefing', ref: shortRouteId(briefingId) }), window.location.origin).href;
-    navigator.clipboard?.writeText(target).catch(() => {});
+    copyText(target).then(
+      () => setCopyFailure(null),
+      (error: unknown) => setCopyFailure(`Copy link failed: ${error instanceof Error ? error.message : String(error)}`),
+    );
   };
 
   const lifecycleCommand = (
@@ -418,6 +423,16 @@ export function CollectionsSidebar({
             actions={<button type="button" className="btn btn--ghost btn--sm" onClick={() => setLifecycleError(null)}>Dismiss</button>}
           >
             {lifecycleError}
+          </DetailPaneNotice>
+        ) : null}
+        {copyFailure ? (
+          <DetailPaneNotice
+            source="briefing:copy-link"
+            severity="error"
+            density="compact"
+            actions={<button type="button" className="btn btn--ghost btn--sm" onClick={() => setCopyFailure(null)}>Dismiss</button>}
+          >
+            {copyFailure}
           </DetailPaneNotice>
         ) : null}
         {sidebarOrder.notice ? (

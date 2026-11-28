@@ -116,10 +116,6 @@ function ExecutionObservation({ session }: { session: SessionSummary }): JSX.Ele
   </div>;
 }
 
-function LivenessBadge({ liveness }: { liveness: SessionSummary['liveness'] }): JSX.Element {
-  return <StatusIndicator entry={sessionState(liveness)} display="state" />;
-}
-
 function sessionLabel(session: SessionSummary): string {
   if (session.title) return session.title;
   if (session.cwd) return session.cwd.replace(/\\/g, '/').replace(/\/+$/, '').split('/').at(-1) || 'Session';
@@ -136,7 +132,7 @@ function IssueRow({ issue }: { issue: SessionOverviewLinkedIssue }): JSX.Element
       </td>
       <td className="session-overview__cell-grow">{issue.title}</td>
       <td>
-        <StatusIndicator entry={issueState(issue.status, null)} display="state" />
+        <StatusIndicator entry={issueState(issue.status, null)} display="icon" />
       </td>
       <td>{issue.link_type}</td>
       <td>{formatTimestamp(issue.last_seen_at ?? issue.created_at)}</td>
@@ -151,7 +147,7 @@ function WorkUnitRow({ unit }: { unit: SessionOverviewWorkUnit }): JSX.Element {
       <td>{unit.repo_id}</td>
       <td className="session-overview__cell-grow">{unit.branch ?? '—'}</td>
       <td>
-        <StatusIndicator entry={workUnitState(unit.state)} display="state" />
+        <StatusIndicator entry={workUnitState(unit.state)} display="icon" />
       </td>
       <td>{unit.kind}</td>
       <td>{formatTimestamp(unit.created_at)}</td>
@@ -166,7 +162,7 @@ function ChildRow({ child }: { child: SessionDescendant }): JSX.Element {
         <a href={overviewHref(child.id)}>{shortUuid(child.id)}</a>
       </td>
       <td>{child.provider ?? '—'}</td>
-      <td><LivenessBadge liveness={child.liveness} /><ExecutionObservation session={child} /></td>
+      <td><StatusIndicator entry={sessionState(child.liveness)} display="icon" /><ExecutionObservation session={child} /></td>
       <td className="session-overview__cell-grow">{child.agent ? `${child.agent} · ` : ''}{child.title ?? child.branch ?? '—'}</td>
       <td>{child.depth}</td>
       <td>{formatTimestamp(child.last_activity ?? child.started_at)}</td>
@@ -291,7 +287,7 @@ function SessionPicker({
 function SessionFacts({ session }: { session: SessionSummary }): JSX.Element {
   return (
     <dl className="session-overview__facts">
-      <div><dt>Status</dt><dd><LivenessBadge liveness={session.liveness} /></dd></div>
+      <div><dt>Status</dt><dd><StatusIndicator entry={sessionState(session.liveness)} display="state" /></dd></div>
       <div><dt>Execution</dt><dd><ExecutionObservation session={session} /></dd></div>
       <div><dt>Provider</dt><dd>{session.provider ?? '—'}</dd></div>
       <div><dt>Branch</dt><dd>{overviewBranch(session.branch)}</dd></div>
@@ -503,7 +499,7 @@ export function SessionOverviewView({
                 <button type="button" onClick={() => handleSelect(candidate.id)}>
                   <span className="session-overview__picker-id">{shortUuid(candidate.id)}</span>
                   <span className="session-overview__picker-app">{candidate.provider ?? '?'}</span>
-                  <LivenessBadge liveness={candidate.liveness} />
+                  <StatusIndicator entry={sessionState(candidate.liveness)} display="icon" />
                   <span className="session-overview__picker-task">{candidate.title ?? candidate.cwd ?? ''}</span>
                 </button>
               </li>

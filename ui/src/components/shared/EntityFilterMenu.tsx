@@ -68,19 +68,19 @@ function FieldSection<Row>({ model, field, query, onChange, domain }: {
       />
     );
   } else if (field.select === 'one' && field.domain === 'closed') {
-    const unconstrained = field.any ?? (field.default === undefined ? 'all' : null);
+    const unconstrained = field.any !== undefined || field.default === undefined;
     body = (
       <div className="sidebar-search-filter__options sidebar-search-filter__options--segmented" role="group" aria-label={field.label}>
-        {unconstrained === null ? null : (
+        {unconstrained ? (
           <button
             type="button"
             aria-pressed={current.length === 0 || current[0] === field.any}
             className={optionClass(current.length === 0 || current[0] === field.any)}
             onClick={() => set(field.any === undefined ? [] : [field.any])}
           >
-            {unconstrained}
+            All
           </button>
-        )}
+        ) : null}
         {field.values.map((value) => (
           <button key={value} type="button" aria-pressed={current[0] === value} className={optionClass(current[0] === value)} onClick={() => set([value])}>
             {field.valueLabels[value] ?? value}

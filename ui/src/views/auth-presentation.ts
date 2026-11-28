@@ -13,7 +13,3 @@ export const AUTH_TYPE_META: Record<AuthRequestType, { label: string; cssClass: 
 export function isFailedLikeStatus(status: string): boolean {
   return status === 'failed' || status === 'needs_rebase' || status === 'expired';
 }
-
-export function authStatusPillClass(status: string): string {
-  return `status-pill status-pill--${isFailedLikeStatus(status) ? 'failed' : status.toLowerCase()}`;
-}

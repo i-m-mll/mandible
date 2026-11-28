@@ -208,7 +208,6 @@
   color: var(--text-muted);
   font-size: calc(12px + var(--chrome-text-increment, 0px));
   line-height: 1.4;
-  container: detail-pane-metadata / inline-size;
 }
 
 .auth-footer__rows {
@@ -483,18 +482,6 @@
 
 .type-detail-summary .type-badge {
   margin-right: 8px;
-}
-
-.auth-sidebar-item__title-row {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  min-width: 0;
-}
-
-.auth-sidebar-item__title-row .auth-sidebar-item__title {
-  flex: 1;
-  min-width: 0;
 }
 
 .auth-sidebar__type-filter {
@@ -1298,102 +1285,6 @@
   padding: 20px 14px;
   color: var(--text-muted);
   font-size: calc(13px + var(--chrome-text-increment, 0px));
-}
-
-/* Compact sidebar item */
-.auth-sidebar-item {
-  display: flex;
-  align-items: flex-start;
-  gap: 8px;
-  width: 100%;
-  padding: 8px 12px;
-  background: transparent;
-  border: none;
-  cursor: pointer;
-  text-align: left;
-  color: var(--text-primary);
-  font-size: calc(13px + var(--chrome-text-increment, 0px));
-  transition: background 0.12s ease;
-  border-left: 3px solid transparent;
-}
-
-.auth-sidebar-item:hover {
-  background: var(--neutral-alpha-04);
-}
-
-.auth-sidebar-item--selected {
-  background: rgba(77, 163, 255, 0.1);
-  border-left-color: var(--accent-blue);
-}
-
-.request-list-row {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
-}
-
-.request-list-row--selected {
-  background: var(--surface-selected);
-}
-
-.request-list-row--selected > .auth-sidebar-item--selected {
-  background: transparent;
-}
-
-.request-list-row__actions {
-  display: flex;
-  align-items: center;
-  gap: var(--space-1);
-  padding-inline: var(--space-3);
-}
-
-.auth-sidebar-item__body {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-  min-width: 0;
-  flex: 1;
-}
-
-.auth-sidebar-item__title {
-  font-weight: 500;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  line-height: 1.3;
-}
-
-.auth-sidebar-item__metadata {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  min-width: 0;
-}
-
-.auth-sidebar-item__metadata > .type-badge,
-.auth-sidebar-item__metadata-text {
-  flex: none;
-  white-space: nowrap;
-}
-
-.auth-sidebar-item__metadata-text {
-  font-size: calc(11px + var(--chrome-text-increment, 0px));
-  color: var(--text-muted);
-}
-
-.auth-sidebar-item__repo {
-  min-width: 0;
-  flex: 0 1 auto;
-  display: inline-block;
-  font-size: calc(10px + var(--chrome-text-increment, 0px));
-  color: var(--text-muted);
-  background: var(--neutral-alpha-06);
-  border-radius: 3px;
-  padding: 1px 5px;
-  align-self: flex-start;
-  max-width: 100%;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
 
 /* Auth detail panel */

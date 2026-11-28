@@ -1059,7 +1059,7 @@ function WorkflowRunDialog({
                 <span className="workflow-phase__title">{phase.title}</span>
                 <span className="workflow-phase__meta">
                   {phase.completed_count}/{phase.worker_count}
-                  <StatusIndicator entry={stepState(phase.status)} display="state" />
+                  <StatusIndicator entry={stepState(phase.status)} display="icon" />
                 </span>
               </button>
             ))}
@@ -1083,7 +1083,7 @@ function WorkflowRunDialog({
               >
                 <span className="workflow-worker__top">
                   <span className="workflow-worker__label">{worker.label}</span>
-                  <StatusIndicator entry={stepState(worker.status)} display="state" />
+                  <StatusIndicator entry={stepState(worker.status)} display="icon" />
                 </span>
                 <span className="workflow-worker__meta">
                   {worker.model && <span>{worker.model}</span>}

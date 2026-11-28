@@ -1,8 +1,12 @@
+import type { StatusTable } from '@window-shell/react/indicators';
 import { AUTH_REQUEST_STATUSES, AUTH_REQUEST_TYPES, SPACE_RENDERERS, type Space } from '../../../src/contracts';
 import { CONVERSATION_SOURCES } from '../../../src/parsers/types';
 import type { ArtifactSeriesSummary, BriefingGroup, ConversationSidebarConversation, TaskInventoryItem } from '../api';
 import type { EntitySort } from '../query/entity-sort';
+import { STATES } from '../components/shared/status';
 import type { AuthRequest } from '../views/auth';
+import { AUTH_TYPE_META } from '../views/auth-presentation';
+import { spaceTypeLabel } from '../views/spaces/SpaceTypeIndicator';
 import type { FeedbackCollection } from '../views/feedback/collection-model';
 import type { IssueRepoSummary, IssueSummary } from '../views/issues';
 import {
@@ -33,17 +37,31 @@ type FieldBase = FieldUses & {
  * A closed vocabulary. A filter selects one value or any of several. `any`
  * names a token value that selects every row and is kept as written.
  */
-export type EnumField<Row> = FieldBase & {
+export type EnumField<Row> = FieldBase & Vocabulary & {
   type: 'enum';
-  values: readonly string[];
   select: 'one' | 'many';
-  any?: string;
+  any?: 'all';
   /** The value a one-value filter has while the query names none. */
   default?: string;
-  /** How a menu names a value, where its token spelling is not a name. */
-  valueLabels?: Readonly<Record<string, string>>;
   value: (row: Row) => string | null;
 };
+
+/** A closed field's values in declared order, and the name menus and group headings give each. */
+type Vocabulary = { values: readonly string[]; valueLabels: Readonly<Record<string, string>> };
+
+function vocabulary<Value extends string>(values: readonly Value[], labels: Readonly<Record<Value, string>>): Vocabulary {
+  return { values, valueLabels: labels };
+}
+
+/** A status field's values named as its state table names them. */
+function stateVocabulary<Value extends string>(values: readonly Value[], table: StatusTable<Value>): Vocabulary {
+  return vocabulary(values, Object.fromEntries(values.map((value) => [value, table[value].label])) as Record<Value, string>);
+}
+
+/** How a list names a field's value: a closed field's declared name, or the value as the rows hold it. */
+export function fieldValueLabel<Row>(field: EntityField<Row>, value: string): string {
+  return field.type === 'enum' ? field.valueLabels[value] ?? value : value;
+}
 
 /** A filter on an open field selects one value or any of several; by default, several. */
 type OpenSelect = { select?: 'one' | 'many' };
@@ -115,28 +133,38 @@ function pathBasename(value: string | null | undefined): string {
   return parts[parts.length - 1] ?? value.trim();
 }
 
+const ISSUE_KIND_LABELS = {
+  bug: 'Bug', feature: 'Feature', maintenance: 'Maintenance', experiment: 'Experiment', tracker: 'Tracker', umbrella: 'Umbrella',
+  unknown: 'Unknown',
+} as const;
+
+const PRIORITY_LABELS = { low: 'Low', normal: 'Normal', high: 'High', urgent: 'Urgent' } as const;
+
+const YES_NO = ['yes', 'no'] as const;
+const YES_NO_LABELS = { yes: 'Yes', no: 'No' } as const;
+
 export type IssueRow = { issue: IssueSummary; repo: IssueRepoSummary };
 
 export const ISSUE_DECLARATION: ProjectEntityDeclaration<IssueRow> = {
   entity: 'issue',
   fields: [
     {
-      key: 'status', label: 'Status', type: 'enum', values: LEDGER_ISSUE_STATUSES, select: 'one', any: 'all',
+      key: 'status', label: 'Status', type: 'enum', ...stateVocabulary(LEDGER_ISSUE_STATUSES, STATES.issue), select: 'one', any: 'all',
       filter: true, group: true, sort: false,
       value: ({ issue }) => (issue.status === 'open' ? 'open' : 'closed'),
     },
     {
-      key: 'resolution', label: 'Resolution', type: 'enum', values: LEDGER_ISSUE_RESOLUTIONS, select: 'one',
+      key: 'resolution', label: 'Resolution', type: 'enum', ...stateVocabulary(LEDGER_ISSUE_RESOLUTIONS, STATES.issue), select: 'one',
       filter: true, group: true, sort: false,
       value: ({ issue }) => issue.resolution ?? null,
     },
     {
-      key: 'kind', label: 'Kind', type: 'enum', values: LEDGER_ISSUE_KINDS, select: 'many',
+      key: 'kind', label: 'Kind', type: 'enum', ...vocabulary(LEDGER_ISSUE_KINDS, ISSUE_KIND_LABELS), select: 'many',
       filter: true, group: true, sort: false,
       value: ({ issue }) => normalizeLedgerIssueKind(issue.kind),
     },
     {
-      key: 'priority', label: 'Priority', type: 'enum', values: LEDGER_PRIORITIES, select: 'many',
+      key: 'priority', label: 'Priority', type: 'enum', ...vocabulary(LEDGER_PRIORITIES, PRIORITY_LABELS), select: 'many',
       filter: true, group: true, sort: true,
       value: ({ issue }) => normalizeLedgerIssuePriority(issue.priority),
     },
@@ -164,17 +192,17 @@ export const APPROVAL_DECLARATION: ProjectEntityDeclaration<AuthRequest> = {
   entity: 'approval',
   fields: [
     {
-      key: 'queue', label: 'Queue', type: 'enum', values: APPROVAL_QUEUES, select: 'one', any: 'all', default: 'active',
+      key: 'queue', label: 'Queue', type: 'enum', ...vocabulary(APPROVAL_QUEUES, { active: 'Active', historical: 'Historical' }), select: 'one', any: 'all', default: 'active',
       filter: true, group: false, sort: false,
       value: (request) => (isHistoricalApprovalStatus(request.status ?? request.state ?? '') ? 'historical' : 'active'),
     },
     {
-      key: 'status', label: 'Status', type: 'enum', values: AUTH_REQUEST_STATUSES, select: 'many',
+      key: 'status', label: 'Status', type: 'enum', ...stateVocabulary(AUTH_REQUEST_STATUSES, STATES.auth), select: 'many',
       filter: true, group: true, sort: true,
       value: (request) => request.status ?? request.state ?? null,
     },
     {
-      key: 'type', label: 'Type', type: 'enum', values: AUTH_REQUEST_TYPES, select: 'many',
+      key: 'type', label: 'Type', type: 'enum', ...vocabulary(AUTH_REQUEST_TYPES, Object.fromEntries(AUTH_REQUEST_TYPES.map((type) => [type, AUTH_TYPE_META[type].label])) as Record<(typeof AUTH_REQUEST_TYPES)[number], string>), select: 'many',
       filter: true, group: true, sort: false,
       value: (request) => request.type ?? 'merge',
     },
@@ -198,7 +226,7 @@ const LIFECYCLES = ['active', 'archived'] as const;
 /** A row is archived while it has an archive time. `all` is the token that keeps both. */
 function lifecycleField<Row>(archivedAt: (row: Row) => number | null | undefined, options: { any?: 'all' } = {}): EnumField<Row> {
   return {
-    key: 'lifecycle', label: 'Lifecycle', type: 'enum', values: LIFECYCLES, select: 'one', default: 'active', ...options,
+    key: 'lifecycle', label: 'Lifecycle', type: 'enum', ...vocabulary(LIFECYCLES, { active: 'Active', archived: 'Archived' }), select: 'one', default: 'active', ...options,
     filter: true, group: false, sort: false,
     value: (row) => (archivedAt(row) == null ? 'active' : 'archived'),
   };
@@ -211,7 +239,7 @@ export const BRIEFING_DECLARATION: ProjectEntityDeclaration<FeedbackCollection> 
   fields: [
     lifecycleField((briefing) => briefing.archivedAt, { any: 'all' }),
     {
-      key: 'publication', label: 'Publication', type: 'enum', values: PUBLICATION_MODES, select: 'many',
+      key: 'publication', label: 'Publication', type: 'enum', ...vocabulary(PUBLICATION_MODES, { 'reviewed-document': 'Reviewed document', 'published-report': 'Published report' }), select: 'many',
       filter: true, group: true, sort: false,
       value: (briefing) => briefing.publicationMode,
     },
@@ -256,8 +284,6 @@ export const BRIEFING_GROUP_DECLARATION: ProjectEntityDeclaration<BriefingGroup>
   defaultSort: 'natural',
 };
 
-const YES_NO = ['yes', 'no'] as const;
-
 export const CONVERSATION_SOURCE_LABELS: Readonly<Record<(typeof CONVERSATION_SOURCES)[number], string>> = {
   claude_code: 'Claude',
   codex: 'Codex',
@@ -269,17 +295,17 @@ export const CONVERSATION_DECLARATION: ProjectEntityDeclaration<ConversationSide
   fields: [
     lifecycleField((conversation) => conversation.archived_at),
     {
-      key: 'source', label: 'Provider', type: 'enum', values: CONVERSATION_SOURCES, select: 'many', valueLabels: CONVERSATION_SOURCE_LABELS,
+      key: 'source', label: 'Provider', type: 'enum', ...vocabulary(CONVERSATION_SOURCES, CONVERSATION_SOURCE_LABELS), select: 'many',
       filter: true, group: true, sort: false,
       value: (conversation) => conversation.source,
     },
     {
-      key: 'starred', label: 'Starred', type: 'enum', values: YES_NO, select: 'one',
+      key: 'starred', label: 'Starred', type: 'enum', ...vocabulary(YES_NO, YES_NO_LABELS), select: 'one',
       filter: true, group: false, sort: false,
       value: (conversation) => (conversation.starred ? 'yes' : 'no'),
     },
     {
-      key: 'empty', label: 'Empty', type: 'enum', values: YES_NO, select: 'one', any: 'all', default: 'no',
+      key: 'empty', label: 'Empty', type: 'enum', ...vocabulary(YES_NO, YES_NO_LABELS), select: 'one', any: 'all', default: 'no',
       filter: true, group: false, sort: false,
       value: (conversation) => (conversation.block_count > 0 ? 'no' : 'yes'),
     },
@@ -312,7 +338,7 @@ export const ARTIFACT_DECLARATION: ProjectEntityDeclaration<ArtifactSeriesSummar
   entity: 'artifact',
   fields: [
     {
-      key: 'source', label: 'Source', type: 'enum', values: ARTIFACT_SOURCE_KINDS, select: 'many',
+      key: 'source', label: 'Source', type: 'enum', ...vocabulary(ARTIFACT_SOURCE_KINDS, { tracked_repo: 'Tracked', local_only: 'Local', managed: 'Managed', mixed: 'Mixed' }), select: 'many',
       filter: true, group: true, sort: false,
       value: (artifact) => artifact.source_kind,
     },
@@ -343,7 +369,7 @@ export const SPACE_DECLARATION: ProjectEntityDeclaration<Space> = {
   entity: 'space',
   fields: [
     {
-      key: 'renderer', label: 'Type', type: 'enum', values: SPACE_RENDERERS, select: 'many',
+      key: 'renderer', label: 'Type', type: 'enum', ...vocabulary(SPACE_RENDERERS, Object.fromEntries(SPACE_RENDERERS.map((renderer) => [renderer, spaceTypeLabel(renderer)])) as Record<(typeof SPACE_RENDERERS)[number], string>), select: 'many',
       filter: true, group: true, sort: false,
       value: (space) => space.default_renderer,
     },
@@ -366,13 +392,12 @@ export const TASK_DECLARATION: EntityDeclaration<TaskInventoryItem> = {
   entity: 'task',
   fields: [
     {
-      key: 'source', label: 'Source', type: 'enum', values: ['executor', 'mandible'], select: 'one', any: 'all',
-      valueLabels: { executor: 'Executor', mandible: 'Reminders' },
+      key: 'source', label: 'Source', type: 'enum', ...vocabulary(['executor', 'mandible'], { executor: 'Executor', mandible: 'Reminders' }), select: 'one', any: 'all',
       filter: true, group: true, sort: false,
       value: (task) => task.source_kind,
     },
     {
-      key: 'freshness', label: 'Executor freshness', type: 'enum', values: ['current', 'stale', 'unknown'], select: 'one',
+      key: 'freshness', label: 'Executor freshness', type: 'enum', ...stateVocabulary(['current', 'stale', 'unknown'], STATES.freshness), select: 'one',
       any: 'all', filter: true, group: true, sort: false,
       value: (task) => (task.source_kind === 'executor' ? task.freshness : null),
     },
@@ -405,8 +430,7 @@ export const WORK_PROJECT_DECLARATION: EntityDeclaration<WorkProjectRow> = {
   entity: 'work-project',
   fields: [
     {
-      key: 'excluded', label: 'Excluded', type: 'enum', values: ['yes', 'no'], select: 'one', any: 'all', default: 'no',
-      valueLabels: { yes: 'Excluded', no: 'Included' },
+      key: 'excluded', label: 'Excluded', type: 'enum', ...vocabulary(YES_NO, { yes: 'Excluded', no: 'Included' }), select: 'one', any: 'all', default: 'no',
       filter: true, group: false, sort: false,
       value: (project) => (project.excluded ? 'yes' : 'no'),
     },
