@@ -104,6 +104,12 @@ export function useRegisterCommands(commands: readonly MandibleCommand[]): void 
   useLayoutEffect(() => () => registry?.delete(owner), [registry, owner]);
 }
 
+/** Offers `commands` while mounted, for a component that cannot call the hook where it decides them. */
+export function RegisteredCommands({ commands }: { commands: readonly MandibleCommand[] }): null {
+  useRegisterCommands(commands);
+  return null;
+}
+
 /**
  * The window's one shortcut dispatcher and command palette. While `suspended`, no shortcut runs; while the palette is
  * open, only the palette's own shortcut does.

@@ -84,8 +84,15 @@ export type DetailPaneHeaderVersions = {
   /** Accessible name of the selector, for example `Artifact version`. */
   label: string;
   items: readonly DetailPaneHeaderVersion[];
+  /** The shown version: the pinned one, or the newest while the view follows it. */
   selected: string;
+  /** Pins a version, the newest included. */
   onSelect(id: string): void;
+  /**
+   * Present when the view can follow the newest version as it changes. The ellipsis then offers Pin while following and
+   * Follow latest while pinned.
+   */
+  follow?: { following: boolean; onFollow(): void };
 };
 
 /**
@@ -99,6 +106,13 @@ export type DetailPaneHeaderMenu = {
 
 /** Up to three metadata items, spread left, middle and right across the pane row; a view with tabs has no such row. */
 export type DetailPaneMetadata = readonly [ReactNode] | readonly [ReactNode, ReactNode] | readonly [ReactNode, ReactNode, ReactNode];
+
+/** The present items among `items`, as pane-row metadata; more than three present is a defect in the caller. */
+export function metadataItems(...items: ReactNode[]): DetailPaneMetadata | undefined {
+  const present = items.filter(item => item !== null && item !== undefined && item !== false && item !== '');
+  if (present.length > 3) throw new Error(`A pane row holds at most three metadata items, not ${present.length}`);
+  return present.length === 0 ? undefined : present as unknown as DetailPaneMetadata;
+}
 
 type EntityDetailPaneHeaderProps = {
   variant: 'entity';
@@ -256,7 +270,7 @@ function EntityHeader({
           </div>
         )}
         {versions && versions.items.length > 0 && <VersionSelector versions={versions} />}
-        <EntityMenu identity={identity} menu={menu} registered={frameHeader && presentation === 'main'} />
+        <EntityMenu identity={identity} versions={versions} menu={menu} registered={frameHeader && presentation === 'main'} />
       </div>
       <PaneRowParts metadata={metadata} actions={actions} actionsLabel={actionsLabel} />
     </>
@@ -271,6 +285,7 @@ function VersionSelector({ versions }: { versions: DetailPaneHeaderVersions }): 
   return (
     <div className="detail-pane-header__selector" role="group" aria-label={versions.label}>
       <ChoiceDropdown label={versions.label} prompt={versions.label} placement="bottom-end" value={versions.selected}
+        hint={versions.follow && (versions.follow.following ? 'Following latest' : 'Pinned')}
         triggerText={selected ? `v${selected.number}/${latest}` : undefined}
         choices={ordered.map(version => ({
           value: version.id,
@@ -313,8 +328,9 @@ function PaneRowParts({ metadata, actions, actionsLabel }: {
  * The entity's ellipsis: Copy ID, Copy link, the view's commands, then the entity's metadata. In the main top bar the
  * copy commands are also the view's commands. A failed copy shows as an error notice until the next copy succeeds.
  */
-function EntityMenu({ identity, menu, registered }: {
+function EntityMenu({ identity, versions, menu, registered }: {
   identity: EntityDetailPaneHeaderProps['identity'];
+  versions: DetailPaneHeaderVersions | undefined;
   menu: DetailPaneHeaderMenu | undefined;
   registered: boolean;
 }): JSX.Element {
@@ -341,7 +357,9 @@ function EntityMenu({ identity, menu, registered }: {
       ...(link ? [copy('detail.copyLink', 'Copy link', `Copy link to ${id}`, link)] : []),
     ];
   }, [id, link]);
-  useRegisterCommands(registered ? copyCommands : NO_COMMANDS);
+  const versionCommands = useVersionFollowCommands(versions);
+  const ownCommands = useMemo(() => [...copyCommands, ...versionCommands], [copyCommands, versionCommands]);
+  useRegisterCommands(registered ? ownCommands : NO_COMMANDS);
   const metadata = menu?.metadata ?? [];
   return (
     <div className="detail-pane-header__menu">
@@ -349,6 +367,10 @@ function EntityMenu({ identity, menu, registered }: {
       {open && (
         <div ref={menuRef} className="detail-pane-menu app-anchored-menu" role="menu" popover="manual" style={style}>
           <CommandMenuItems commands={copyCommands} onClose={close} />
+          {versionCommands.length > 0 && <>
+            <div className="detail-pane-menu__separator" role="separator" />
+            <CommandMenuItems commands={versionCommands} onClose={close} />
+          </>}
           {menu?.commands && menu.commands.length > 0 && <>
             <div className="detail-pane-menu__separator" role="separator" />
             <CommandMenuItems commands={menu.commands} onClose={close} />
@@ -372,3 +394,30 @@ function EntityMenu({ identity, menu, registered }: {
 }
 
 const NO_COMMANDS: readonly MandibleCommand[] = [];
+
+/**
+ * Pin the shown version while following the newest; follow the newest again while pinned. The commands change only when
+ * what they offer changes, and always act through the latest `versions`.
+ */
+function useVersionFollowCommands(versions: DetailPaneHeaderVersions | undefined): readonly MandibleCommand[] {
+  const latest = useRef(versions);
+  latest.current = versions;
+  const following = versions?.follow?.following;
+  const shown = versions?.items.find(version => version.id === versions.selected);
+  const label = versions?.label.toLowerCase();
+  return useMemo(() => {
+    if (following === undefined || label === undefined) return NO_COMMANDS;
+    if (following) {
+      if (!shown) return NO_COMMANDS;
+      const { id, number } = shown;
+      return [{
+        id: 'detail.pinVersion', title: `Pin v${number}`, label: `Pin ${label} v${number}`,
+        context: 'view', enabled: true, run: () => latest.current?.onSelect(id),
+      }];
+    }
+    return [{
+      id: 'detail.followLatest', title: 'Follow latest', label: `Follow the latest ${label}`,
+      context: 'view', enabled: true, run: () => latest.current?.follow?.onFollow(),
+    }];
+  }, [following, shown?.id, shown?.number, label]);
+}

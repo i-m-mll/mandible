@@ -2,7 +2,7 @@ import { IntegrationIntroduction } from './components/AgentIntegrations';
 import { SESSION_OPEN_TARGET_SETTING, SessionOpenTargetContext, sessionOpenTarget } from './session-open-target';
 import { Icon, type IconName } from './components/icons/Icon';
 import { AppHoverTips, appTip } from './components/shared/AppHoverTips';
-import { CommandRegistryProvider, useRegisterCommands, useShortcutOverrides, type MandibleCommand } from './commands';
+import { CommandRegistryProvider, RegisteredCommands, useShortcutOverrides, type MandibleCommand } from './commands';
 import { NativeTopBarBand } from './components/NativeTopBarBand';
 import { useAppHistory } from './hooks/useAppHistory';
 import { AppFrame } from './app-frame';
@@ -2531,11 +2531,6 @@ function App(): JSX.Element {
       {agentationVisible && <AgentationHost appName="Mandible" />}
     </>
   );
-}
-
-function RegisteredCommands({ commands }: { commands: readonly MandibleCommand[] }): null {
-  useRegisterCommands(commands);
-  return null;
 }
 
 const mountNode = typeof document !== 'undefined' ? document.getElementById('app') : null;

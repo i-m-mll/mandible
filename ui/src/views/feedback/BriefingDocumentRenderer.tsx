@@ -703,7 +703,8 @@ export function BriefingDocumentRenderer({
             items: roundOptions.map(({ round: summary, label }, index) => ({
               id: summary.id, number: roundOptions.length - index, label, copyRef: shortIdentityRef(summary.id),
             })),
-            onSelect: value => onRoundChange?.(value === round.latest_round_id ? null : value),
+            onSelect: value => onRoundChange?.(value),
+            follow: onRoundChange && { following: roundId === null, onFollow: () => onRoundChange(null) },
           } : undefined}
           actions={round ? (
             <>

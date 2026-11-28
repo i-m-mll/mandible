@@ -28,3 +28,24 @@ it.each([
   fireEvent.click(trigger);
   expect(within(screen.getByRole('listbox')).getAllByRole('option').map(option => option.textContent)).toEqual(['v3', 'v2', 'v1']);
 });
+
+it.each([
+  ['following', true, 'Pin artifact version v3'],
+  ['pinned', false, 'Follow the latest artifact version'],
+])('offers to leave the %s state from the ellipsis', (_state, following, command) => {
+  const selections: string[] = [];
+  let followed = 0;
+  render(
+    <DetailPaneShell header={(
+      <DetailPaneHeader variant="entity" identity={{ ref: 'artifact:1234567' }} title="Report"
+        versions={{
+          label: 'Artifact version', items: VERSIONS, selected: 'c', onSelect: id => selections.push(id),
+          follow: { following, onFollow: () => { followed += 1; } },
+        }} />
+    )}>Body</DetailPaneShell>,
+  );
+  fireEvent.click(screen.getByRole('button', { name: 'More' }));
+  expect(screen.queryByRole('menuitem', { name: following ? 'Follow the latest artifact version' : 'Pin artifact version v3' })).toBeNull();
+  fireEvent.click(screen.getByRole('menuitem', { name: command }));
+  expect(following ? selections : followed).toEqual(following ? ['c'] : 1);
+});

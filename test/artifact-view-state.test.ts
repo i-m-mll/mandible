@@ -264,7 +264,7 @@ describe('ArtifactsView', () => {
 
     await waitFor(() => expect(selectedTitle()?.textContent).toBe('deep-link.md'));
     expect(await screen.findByText('sidebar-first.md')).toBeTruthy();
-    fireEvent.click(screen.getByRole('button', { name: 'Artifact actions' }));
+    fireEvent.click(screen.getByRole('button', { name: 'More' }));
     fireEvent.click(screen.getByRole('menuitem', { name: 'Show metadata' }));
     expect(within(screen.getByRole('dialog', { name: 'Artifact metadata' })).getByText(ref)).toBeTruthy();
   });
@@ -323,8 +323,8 @@ describe('ArtifactsView', () => {
 
     await waitFor(() => expect(selectedTitle()?.textContent).toBe('report-v1.md'));
     await awaitShownChoice(screen, 'Artifact version', 'v1');
-    fireEvent.click(screen.getByRole('button', { name: 'Artifact actions' }));
-    expect(screen.getByRole('menuitem', { name: 'Jump to latest' })).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'More' }));
+    expect(screen.getByRole('menuitem', { name: 'Follow the latest artifact version' })).toBeTruthy();
     expect(screen.queryByText('series_latest_not_pinned')).toBeNull();
     // The resolver supplies the exact saved version; history is fetched once by its logical identity.
     expect(versionRefs).toEqual([artifactSeries.summary.ref]);
@@ -406,7 +406,7 @@ describe('ArtifactsView', () => {
     render(createElement(ArtifactsView, routedArtifact('artifact-series:pinned-series', 1)));
 
     await waitFor(() => expect(selectedTitle()?.textContent).toBe('pinned-report.md'));
-    fireEvent.click(screen.getByRole('button', { name: 'Artifact actions' }));
+    fireEvent.click(screen.getByRole('button', { name: 'More' }));
     fireEvent.click(screen.getByRole('menuitem', { name: 'Version history' }));
     expect(screen.getAllByText('v1').length).toBeGreaterThan(0);
 
@@ -538,8 +538,11 @@ it('clears mounted ref detail during resolution, ignores stale targets and prese
       status: 'resolved', ref: 'artifact:pending-d', artifact, target_type: 'artifact_blob', warnings: [],
     }) }), { headers: { 'content-type': 'application/json' } })));
     expect(screen.getByRole('heading', { name: 'Selected A.md' })).toBeTruthy();
-    // Choosing the latest version follows the series rather than pinning it.
+    // Choosing the latest version pins it; following the series again is the ellipsis's Follow latest.
     chooseChoice(screen, 'Artifact version', 'v1');
+    await waitFor(() => expect(window.location.pathname).toBe(`/artifact/${series.summary.ref}@1`));
+    fireEvent.click(screen.getByRole('button', { name: 'More' }));
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Follow the latest artifact version' }));
     await waitFor(() => expect(window.location.pathname).toBe(`/artifact/${series.summary.ref}`));
     expect(new URLSearchParams(window.location.search).get('sentinel')).toBe('a+b&c');
   });

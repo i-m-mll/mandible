@@ -62,6 +62,7 @@ import { VIEW_SIDEBAR_GEOMETRY } from '../view-sidebar-geometry';
 import { formatAbsoluteTime, formatRelativeTime } from '../lib/format';
 import { readPersistedViewState, usePersistedViewState } from '../hooks/usePersistedViewState';
 import { useLiveLoad } from '../app-shell';
+import { useRegisterCommands, type MandibleCommand } from '../commands';
 import { refreshAbandoned } from '../lib/coalesced-refresh';
 import { currentRoute, replaceRoute, routeWithParams } from '../routing';
 
@@ -453,7 +454,10 @@ function knownExecutionHash(item: ExecutorTaskInventoryItem): string | null {
   return typeof hash === 'string' && /^[0-9a-f]{64}$/.test(hash) ? hash : null;
 }
 
-function ExecutorTaskHeaderActions({
+const NO_TASK_COMMANDS: readonly MandibleCommand[] = [];
+
+/** The executor task's commands: request its disable, and with behavioral activation, a dry run and enabling. */
+function executorTaskCommands({
   item,
   executor,
   commands,
@@ -473,34 +477,22 @@ function ExecutorTaskHeaderActions({
   onRequestDisable: () => void;
   onDryRun: () => void;
   onEnable: () => void;
-}): JSX.Element {
+}): MandibleCommand[] {
   const activeDisable = commands.find((command) => command.verb === 'disable'
     && (command.state === 'requested' || command.state === 'accepted')) ?? null;
-  const disableExpectedNoOp = item.task.activation.locally_activated === false;
   const executionHash = knownExecutionHash(item);
   const supportsV2 = executor?.capabilities.includes('task-command@2') === true && executionHash !== null;
-  return (
-    <>
-      <button
-        type="button"
-        className={disableExpectedNoOp ? 'btn btn--ghost' : 'btn btn--danger'}
-        disabled={disableBusy || activeDisable !== null || !commandAvailable}
-        onClick={onRequestDisable}
-      >
-        {disableBusy ? 'Recording…' : 'Request disable'}
-      </button>
-      {supportsV2 && !item.activation_condition ? (
-        <>
-          <button type="button" className="btn" disabled={v2Busy} onClick={onDryRun}>
-            Dry run
-          </button>
-          <button type="button" className="btn" disabled={v2Busy} onClick={onEnable}>
-            Enable task
-          </button>
-        </>
-      ) : null}
-    </>
-  );
+  const disableReason = disableBusy ? 'Recording' : activeDisable ? 'A disable request is pending'
+    : !commandAvailable ? 'Commands are unavailable' : null;
+  const v2 = (id: string, title: string, run: () => void): MandibleCommand => v2Busy
+    ? { id, title, context: 'view', enabled: false, reason: 'A request is being recorded', run }
+    : { id, title, context: 'view', enabled: true, run };
+  return [
+    disableReason
+      ? { id: 'task.requestDisable', title: disableBusy ? 'Recording…' : 'Request disable', context: 'view', enabled: false, reason: disableReason, run: onRequestDisable }
+      : { id: 'task.requestDisable', title: 'Request disable', context: 'view', enabled: true, run: onRequestDisable },
+    ...(supportsV2 && !item.activation_condition ? [v2('task.dryRun', 'Dry run', onDryRun), v2('task.enable', 'Enable task', onEnable)] : []),
+  ];
 }
 
 function V2CommandSection({
@@ -1216,6 +1208,18 @@ export function TasksView({ sidebarHidden, initialTaskKey }: TasksViewProps): JS
       ledger records; neither row type implies external execution.
     </DetailPaneNotice>
   );
+  const selectedTaskCommands = selected?.source_kind === 'executor' ? executorTaskCommands({
+    item: selected,
+    executor: selectedExecutor,
+    commands: selectedCommands,
+    commandAvailable,
+    disableBusy,
+    v2Busy,
+    onRequestDisable: () => { void requestDisable(); },
+    onDryRun: () => { void requestV2('dry_run'); },
+    onEnable: () => { void requestV2('enable'); },
+  }) : NO_TASK_COMMANDS;
+  useRegisterCommands(selectedTaskCommands);
 
   return (
     <div className={`tasks-layout${sidebarHidden ? ' tasks-layout--sidebar-hidden' : ''}`}>
@@ -1364,20 +1368,7 @@ export function TasksView({ sidebarHidden, initialTaskKey }: TasksViewProps): JS
               title={selected.task.display_name}
               state={{ entry: STATES.freshness[selected.freshness] }}
               metadata={[`Executor ${selected.executor}`, freshnessTitle(selected)]}
-              actionsLabel="Task actions"
-              actions={(
-                <ExecutorTaskHeaderActions
-                  item={selected}
-                  executor={selectedExecutor}
-                  commands={selectedCommands}
-                  commandAvailable={commandAvailable}
-                  disableBusy={disableBusy}
-                  v2Busy={v2Busy}
-                  onRequestDisable={() => { void requestDisable(); }}
-                  onDryRun={() => { void requestV2('dry_run'); }}
-                  onEnable={() => { void requestV2('enable'); }}
-                />
-              )}
+              menu={{ commands: selectedTaskCommands }}
             />
           ) : (
             <DetailPaneHeader
