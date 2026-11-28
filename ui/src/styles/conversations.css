@@ -289,33 +289,6 @@
   flex-shrink: 0;
 }
 
-.conv-actions__menu {
-  min-width: 180px;
-  padding: 6px;
-  border: 1px solid var(--neutral-alpha-10);
-  border-radius: 8px;
-  background: var(--bg-card);
-  box-shadow: var(--shadow-soft);
-}
-
-.conv-actions__menu button {
-  width: 100%;
-  display: block;
-  padding: 7px 9px;
-  border: 0;
-  border-radius: 6px;
-  background: transparent;
-  color: var(--text-primary);
-  cursor: pointer;
-  text-align: left;
-  font-family: var(--font-sans);
-  font-size: 13px;
-}
-
-.conv-actions__menu button:hover {
-  background: var(--neutral-alpha-06);
-}
-
 .chat-live-detail__pane {
   flex: 1;
   min-height: 0;
@@ -1258,7 +1231,7 @@
   border-bottom: 1px solid var(--neutral-alpha-10);
 }
 .composer-request { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
-.composer-request p, .composer-request-shelf__error { margin: 0; }
+.composer-request p { margin: 0; }
 .composer-request fieldset { border: 0; padding: 0; margin: 0; min-width: 0; }
 .composer-request legend { font-weight: 600; margin-bottom: 8px; }
 .composer-request__choices { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 8px; }
@@ -1269,5 +1242,4 @@
 .composer-request__actions { display: flex; gap: 8px; }
 .composer-request pre { max-height: 140px; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; }
 .composer-request > button { align-self: flex-start; }
-.composer-request-shelf__error { color: var(--status-danger-fg); }
 .conv-compose__stop .app-icon { width: 20px; height: 20px; }

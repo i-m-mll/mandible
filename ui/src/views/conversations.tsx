@@ -1,4 +1,5 @@
-import { useRegisterCommands } from '../commands';
+import { command, unless, useRegisterCommands, type RegistryCommand } from '../commands';
+import { CommandMenuItems } from '../components/shared/CommandMenuItems';
 import { readingManifestOptions } from '../query/readingPresentation';
 import { Icon } from '../components/icons/Icon';
 import { type ReactNode, type Ref, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type DragEvent as ReactDragEvent, type KeyboardEvent as ReactKeyboardEvent, type SyntheticEvent } from 'react';
@@ -1141,7 +1142,7 @@ function ConversationMetadataModal({
           <div><span className="conv-info-grid__label">Conversation</span><span>{conversation.title}</span></div>
           {status && <div><span className="conv-info-grid__label">Status</span><span>{status}</span></div>}
           {conversation.cwd && <div><span className="conv-info-grid__label">Cwd</span><span className="conv-info-grid__mono">{conversation.cwd}</span></div>}
-          {failure && <div role="alert"><span className="conv-info-grid__label">Failure</span><span>{failure}</span></div>}
+          {failure && <div><span className="conv-info-grid__label">Failure</span><span>{failure}</span></div>}
           <div>
             <span className="conv-info-grid__label">Provider</span>
             <span>{SOURCE_LABELS[conversation.source] ?? conversation.source}</span>
@@ -2028,10 +2029,9 @@ export function ConversationDetail({
   );
 
   const parentConversationId = conversation?.parent_conversation_id;
-  useRegisterCommands(parentConversationId ? [{
-    id: 'chat.parent', title: 'Go to parent chat', context: 'view', shortcut: { key: 'Escape' }, enabled: true,
-    run: () => onNavigate(parentConversationId),
-  }] : []);
+  useRegisterCommands(parentConversationId ? [command('chat.parent', {
+    enabled: true, run: () => onNavigate(parentConversationId),
+  })] : []);
 
   const handleStarToggle = async () => {
     if (!conversation) return;
@@ -2357,6 +2357,29 @@ export function ConversationDetail({
     navigateTo(viewHref('graph', { mode: 'activity', focus: sessionId ? `session:${sessionId}` : null }));
   }, [conversation?.session_id, linkedConsoleSession?.id]);
 
+  const resumable = control?.capability.kind === 'provider-session-resume'
+    || control?.capability.kind === 'message-anchor-resume';
+  const chatCommands: readonly RegistryCommand[] = conversation ? [
+    command('chat.showMetadata', { enabled: true, run: () => setInfoOpen(true) }),
+    command('chat.toggleArchived', {
+      display: Boolean(conversation.archived_at), ...unless(archiveBusy && 'Archiving'), run: () => { void handleArchive(); },
+    }),
+    command('chat.copyMarkdown', {
+      display: exportLoading && exportIntent === 'copy', ...unless(exportLoading && 'Exporting'),
+      run: () => { void runMarkdownAction('copy'); },
+    }),
+    command('chat.openMarkdown', {
+      display: exportLoading && exportIntent === 'open', ...unless(exportLoading && 'Exporting'),
+      run: () => { void runMarkdownAction('open'); },
+    }),
+    command('chat.toggleStar', { display: conversation.starred, enabled: true, run: () => { void handleStarToggle(); } }),
+    command('chat.showInGraph', { enabled: true, run: navigateToGraph }),
+    ...linkedConsoleSession && resumable ? [command('chat.resumeInMandible', {
+      enabled: true, run: () => navigateTo(viewHref('console', { session: linkedConsoleSession.id })),
+    })] : [],
+  ] : NO_CHAT_COMMANDS;
+  useRegisterCommands(chatCommands);
+
   const retryLoad = useCallback(() => {
     if (error) setNavigationError(error);
     const operation = error?.operation === 'source-unavailable' ? error.retryOperation : error?.operation;
@@ -2500,55 +2523,9 @@ export function ConversationDetail({
             onClick={() => setActionsOpen((prev) => !prev)}
           />
           {actionsOpen && (
-            <div
-                ref={actionsMenuRef}
-                className="conv-actions__menu app-anchored-menu"
-                role="menu"
-                popover="manual"
-                style={actionsMenuStyle}
-              >
-                <button type="button" role="menuitem" onClick={() => { setInfoOpen(true); setActionsOpen(false); }}>
-                  View metadata
-                </button>
-                <button type="button" role="menuitem" disabled={archiveBusy} onClick={() => { void handleArchive(); setActionsOpen(false); }}>
-                  {conversation.archived_at ? 'Restore' : 'Archive'}
-                </button>
-                <button
-                  type="button"
-                  role="menuitem"
-                  disabled={exportLoading}
-                  onClick={() => { void runMarkdownAction('copy'); }}
-                >
-                  {exportLoading && exportIntent === 'copy' ? 'Copying markdown…' : 'Copy markdown'}
-                </button>
-                <button
-                  type="button"
-                  role="menuitem"
-                  disabled={exportLoading}
-                  onClick={() => { void runMarkdownAction('open'); }}
-                >
-                  {exportLoading && exportIntent === 'open' ? 'Opening markdown…' : 'Open markdown'}
-                </button>
-                <button type="button" role="menuitem" onClick={() => { void handleStarToggle(); setActionsOpen(false); }}>
-                  {conversation.starred ? 'Unstar' : 'Star'}
-                </button>
-                <button type="button" role="menuitem" onClick={() => { navigateToGraph(); setActionsOpen(false); }}>
-                  Show in graph
-                </button>
-                {linkedConsoleSession
-                  && (control?.capability.kind === 'provider-session-resume'
-                    || control?.capability.kind === 'message-anchor-resume') && (
-                  <button
-                    type="button"
-                    role="menuitem"
-                    onClick={() => {
-                      navigateTo(viewHref('console', { session: linkedConsoleSession.id }));
-                      setActionsOpen(false);
-                    }}
-                  >
-                    Resume in Mandible
-                  </button>
-                )}
+            <div ref={actionsMenuRef} className="detail-pane-menu app-anchored-menu" role="menu" popover="manual"
+              style={actionsMenuStyle}>
+              <CommandMenuItems commands={chatCommands} onClose={() => setActionsOpen(false)} />
             </div>
           )}
         </div>
@@ -4344,3 +4321,5 @@ export function ConversationsView({
     </div>
   );
 }
+
+const NO_CHAT_COMMANDS: readonly RegistryCommand[] = [];

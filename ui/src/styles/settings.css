@@ -768,3 +768,76 @@
   flex: none;
   gap: 6px;
 }
+
+.keyboard-shortcuts {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+}
+
+.keyboard-shortcuts__group {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.keyboard-shortcuts__scope {
+  margin: 0 0 var(--space-1);
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text-muted);
+}
+
+.keyboard-shortcuts__row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-4);
+  min-height: 32px;
+}
+
+.keyboard-shortcuts__title {
+  min-width: 0;
+  font-size: 14px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.keyboard-shortcuts__controls {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1);
+  flex: none;
+}
+
+.keyboard-shortcuts__key {
+  min-inline-size: 96px;
+  min-block-size: 28px;
+  padding: 2px var(--space-2);
+  border: 1px solid var(--neutral-alpha-10);
+  border-radius: 6px;
+  background: transparent;
+  color: var(--text-primary);
+  font-family: var(--font-mono);
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.keyboard-shortcuts__key:hover:not(:disabled) {
+  background: var(--neutral-alpha-06);
+}
+
+.keyboard-shortcuts__key[aria-pressed='true'] {
+  border-color: var(--border-focus);
+  box-shadow: 0 0 0 1px var(--border-focus);
+}
+
+.keyboard-shortcuts__key:disabled {
+  cursor: not-allowed;
+  opacity: 0.6;
+}
+
+.keyboard-shortcuts__key kbd {
+  font: inherit;
+}

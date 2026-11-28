@@ -14,6 +14,7 @@
 // promoted from local state.
 
 import { type RefObject, useEffect, useMemo, useRef, useState } from 'react';
+import { CommandMenuItems } from '../shared/CommandMenuItems';
 import { DetailPaneNotice } from '../shared/DetailPaneNotice';
 
 import {
@@ -254,7 +255,7 @@ export function AddToSpace({
       {pickerOpen && (
         <div
           ref={popoverRef}
-          className="add-to-space__popover app-anchored-menu"
+          className="detail-pane-menu add-to-space__popover app-anchored-menu"
           role="menu"
           popover="manual"
           style={popoverStyle}
@@ -275,19 +276,9 @@ export function AddToSpace({
                 {section.label ? (
                   <div className="add-to-space__section-label">{section.label}</div>
                 ) : null}
-                {section.spaces.map((space) => (
-                  <button
-                    key={space.id}
-                    type="button"
-                    className="add-to-space__option"
-                    role="menuitem"
-                    disabled={pendingSpaceId !== null}
-                    onClick={() => void addToSpace(space)}
-                  >
-                    <span className="add-to-space__option-title">{space.title}</span>
-                    {pendingSpaceId === space.id && <span className="add-to-space__option-busy">adding…</span>}
-                  </button>
-                ))}
+                <CommandMenuItems onClose={() => setPickerOpen(false)} commands={section.spaces.map((space) => ({
+                  id: `space.add:${space.id}`, title: space.title, enabled: true, run: () => void addToSpace(space),
+                }))} />
               </div>
             ))}
         </div>

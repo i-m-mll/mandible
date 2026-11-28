@@ -2,16 +2,38 @@
 // The command registry: one dispatcher runs every registered command's shortcut, a view's commands apply only while
 // the view is active, typing in a text field runs nothing, and the palette and menus run what the dispatcher runs.
 
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ShortcutOverrides } from '@window-shell/browser/commands';
-import { cleanup, fireEvent, render, screen } from './helpers/dom.js';
-import { AppShellProvider, useAppShell } from '../ui/src/app-shell';
-import { CommandRegistryProvider, useRegisterCommands, type MandibleCommand } from '../ui/src/commands';
-import { CommandMenuItems } from '../ui/src/components/shared/CommandMenuItems';
+import { cleanup, fireEvent, render, screen, waitFor } from './helpers/dom.js';
 
+const stored = { value: null as string | null, revision: 0 };
+const updateUserSetting = vi.fn(async (key: string, value: string) => {
+  stored.value = value;
+  stored.revision += 1;
+  return { version: 1, key, ...stored };
+});
+vi.mock('../ui/src/api', async (importActual) => ({
+  ...await importActual<typeof import('../ui/src/api')>(),
+  getUserSetting: async (key: string) => ({ version: 1, key, ...stored }),
+  updateUserSetting: (key: string, value: string) => updateUserSetting(key, value),
+}));
+
+import { AppShellProvider, useAppShell } from '../ui/src/app-shell';
+import {
+  command as catalogueCommand, CommandRegistryProvider, useRegisterCommands, useShortcutOverrides,
+  type MandibleCommand, type RegistryCommand,
+} from '../ui/src/commands';
+import { CommandMenuItems } from '../ui/src/components/shared/CommandMenuItems';
+import { KeyboardShortcuts } from '../ui/src/components/settings/KeyboardShortcuts';
+
+beforeEach(() => {
+  stored.value = null;
+  stored.revision = 0;
+  updateUserSetting.mockClear();
+});
 afterEach(cleanup);
 
-function Commands({ commands }: { commands: readonly MandibleCommand[] }): null {
+function Commands({ commands }: { commands: readonly RegistryCommand[] }): null {
   useRegisterCommands(commands);
   return null;
 }
@@ -21,8 +43,8 @@ function View({ active, children }: { active: boolean; children: JSX.Element }) 
   return <AppShellProvider value={{ ...shell, active }}>{children}</AppShellProvider>;
 }
 
-function command(id: string, runs: string[], extra: Partial<MandibleCommand> = {}): MandibleCommand {
-  return { id, title: id, enabled: true, run: () => runs.push(id), ...extra } as MandibleCommand;
+function command(id: string, runs: string[], extra: Partial<MandibleCommand> = {}): RegistryCommand {
+  return { id, title: id, enabled: true, run: () => runs.push(id), ...extra } as RegistryCommand;
 }
 
 const press = (target: EventTarget, init: KeyboardEventInit) => {
@@ -32,7 +54,7 @@ const press = (target: EventTarget, init: KeyboardEventInit) => {
 };
 
 function renderRegistry(ui: JSX.Element, overrides: ShortcutOverrides = {}) {
-  return render(<CommandRegistryProvider overrides={overrides}>{ui}<input aria-label="Field" /></CommandRegistryProvider>);
+  return render(<CommandRegistryProvider shortcuts={{ overrides }}>{ui}<input aria-label="Field" /></CommandRegistryProvider>);
 }
 
 describe('command shortcuts', () => {
@@ -110,5 +132,50 @@ describe('command menu items', () => {
     expect(copy.getAttribute('aria-keyshortcuts')).toBe('Control+Alt+C');
     fireEvent.click(copy);
     expect([runs, closed]).toEqual([['Copy link'], 1]);
+  });
+});
+
+describe('keyboard shortcut editor', () => {
+  function Window({ runs }: { runs: string[] }) {
+    const shortcuts = useShortcutOverrides(true);
+    const back = catalogueCommand('history.back', { enabled: true, run: () => runs.push('back') });
+    const forward = catalogueCommand('history.forward', { enabled: true, run: () => runs.push('forward') });
+    return <CommandRegistryProvider shortcuts={shortcuts}>
+      <Commands commands={[back, forward]} />
+      <div role="menu"><CommandMenuItems commands={[back]} onClose={() => undefined} /></div>
+      <KeyboardShortcuts />
+    </CommandRegistryProvider>;
+  }
+  const rebind = (name: string, init: KeyboardEventInit) => {
+    const key = screen.getByRole('button', { name: `Shortcut for ${name}` });
+    fireEvent.click(key);
+    fireEvent.keyDown(key, init);
+  };
+  const saved = () => JSON.parse(stored.value ?? '{}') as ShortcutOverrides;
+
+  it('rebinds a command at once, saves it, and shows it in menus', async () => {
+    const runs: string[] = [];
+    render(<Window runs={runs} />);
+    rebind('Back', { key: 'B', code: 'KeyB', ctrlKey: true, shiftKey: true });
+    await waitFor(() => expect(saved()).toEqual({ 'history.back': { key: 'B', primary: true, shift: true } }));
+    await waitFor(() => expect(screen.getByRole('menuitem', { name: 'Back' }).getAttribute('aria-keyshortcuts'))
+      .toBe('Control+Shift+B'));
+    expect(press(document.body, { key: '[', code: 'BracketLeft', ctrlKey: true })).toBe(false);
+    press(document.body, { key: 'B', code: 'KeyB', ctrlKey: true, shiftKey: true });
+    expect(runs).toEqual(['back']);
+  });
+
+  it('offers a taken shortcut for reassignment, and resets to the default', async () => {
+    render(<Window runs={[]} />);
+    rebind('Back', { key: ']', code: 'BracketRight', ctrlKey: true });
+    expect(updateUserSetting).not.toHaveBeenCalled();
+    fireEvent.click(await screen.findByRole('button', { name: 'Reassign' }));
+    await waitFor(() => expect(saved()).toEqual({ 'history.back': { key: ']', primary: true }, 'history.forward': null }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Reset Forward' }));
+    expect(await screen.findByRole('button', { name: 'Reassign' })).toBeTruthy();
+    fireEvent.click(await screen.findByRole('button', { name: 'Reset Back' }));
+    await waitFor(() => expect(saved()).toEqual({ 'history.forward': null }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Reset Forward' }));
+    await waitFor(() => expect(saved()).toEqual({}));
   });
 });

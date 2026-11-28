@@ -348,11 +348,11 @@ export function BriefingView({ instance, entityRef = null, initialRoundId, initi
         <EntityRouteState kind="briefing" resolution={routeResolution} />
       ) : groupUnavailable ? null
       : hasExplicitTarget && routeStatus !== 'resolved' && routeStatus !== 'resolving' ? (
-        <div role="alert" data-route-state={routeStatus}>
+        <DetailPaneNotice severity="error" source="briefing:route">
           {routeStatus === 'ambiguous' ? 'This Briefing reference matches more than one item. Open a link with a longer reference.'
               : routeStatus === 'error' ? `The Briefing link could not be resolved: ${(initialBriefingId ? explicitError : sidebarQuery.error)?.message}`
                 : 'The linked Briefing could not be found.'}
-        </div>
+        </DetailPaneNotice>
       ) : selectedGroup ? (
         <BriefingGroupDetail
           key={selectedGroup.id}

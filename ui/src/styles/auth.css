@@ -230,40 +230,6 @@
   padding-left: 18px;
 }
 
-.auth-detail__actions-menu {
-  position: fixed;
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-  width: max-content;
-  min-width: min(190px, calc(100vw - 16px));
-  padding: 4px;
-  border-radius: 8px;
-  border: 1px solid var(--neutral-alpha-10);
-  background: var(--bg-card);
-  box-shadow: 0 12px 32px rgba(0,0,0,0.36);
-}
-
-.auth-detail__actions-item {
-  display: block;
-  width: 100%;
-  border: none;
-  border-radius: 6px;
-  padding: 7px 10px;
-  background: transparent;
-  color: var(--text-primary);
-  cursor: pointer;
-  font-family: var(--font-sans);
-  font-size: 13px;
-  line-height: 1.35;
-  text-align: left;
-  overflow-wrap: anywhere;
-}
-
-.auth-detail__actions-item:hover {
-  background: var(--neutral-alpha-06);
-}
-
 .auth-detail__aux-header {
   display: flex;
   align-items: center;

@@ -58,7 +58,7 @@ import { VIEW_SIDEBAR_GEOMETRY } from '../view-sidebar-geometry';
 import { AddToSpace, type AddToSpaceTarget } from '../components/spaces/AddToSpace';
 import { DetailPaneModal } from '../components/shared/DetailPaneModal';
 import { DetailPaneHeader, metadataItems } from '../components/shared/DetailPaneHeader';
-import { useRegisterCommands, type MandibleCommand } from '../commands';
+import { command, useRegisterCommands, type RegistryCommand } from '../commands';
 import { SidebarSearchFilterHeader } from '../components/shared/SidebarSearchFilterHeader';
 import { SidebarItemBadge, SidebarItemRow } from '../components/shared/SidebarItemRow';
 import { arrangedNavigationRows, SidebarArrangedList, storedSidebarSort, useSidebarArrangement } from '../components/shared/SidebarArrangement';
@@ -1013,27 +1013,34 @@ export function ArtifactDetail({
   );
 
   const custodyRole = [artifact.custody_mode, artifact.role].filter(Boolean).join(' · ');
-  const artifactCommands: MandibleCommand[] = [
-    artifactCommand('artifact.openExternally', openingExternally ? 'Opening…' : 'Open externally',
-      openingExternally ? { enabled: false, reason: 'Opening' } : externalOpenState,
-      () => void openSelectedArtifactExternally()),
-    artifactCommand('artifact.createBriefing', briefingCreating ? 'Creating briefing…' : 'Create briefing',
-      briefingCreating ? { enabled: false, reason: 'Creating' } : briefingCreateState, () => void createBriefing()),
-    artifactCommand('artifact.addToSpace', 'Add to Space',
-      spaceActionDisabled ? { enabled: false, reason: 'No project context for Spaces' } : ENABLED,
-      () => setSpacePickerOpen(true)),
-    artifactCommand('artifact.showMetadata', 'Show metadata', ENABLED, () => setMetadataOpen(true)),
-    ...(formattedPreviewAvailable ? [artifactCommand('artifact.toggleJsonView',
-      jsonView === 'formatted' ? 'Show raw JSON' : 'Show formatted JSON', ENABLED,
-      () => setJsonView(view => view === 'formatted' ? 'raw' : 'formatted'))] : []),
-    artifactCommand('artifact.edit', draft ? 'Resume draft' : 'Edit content',
-      !editableState.editable ? { enabled: false, reason: editableState.reason }
+  const artifactCommands: RegistryCommand[] = [
+    command('artifact.openExternally', {
+      display: openingExternally, ...openingExternally ? { enabled: false, reason: 'Opening' } : externalOpenState,
+      run: () => void openSelectedArtifactExternally(),
+    }),
+    command('artifact.createBriefing', {
+      display: briefingCreating, ...briefingCreating ? { enabled: false, reason: 'Creating' } : briefingCreateState,
+      run: () => void createBriefing(),
+    }),
+    command('artifact.addToSpace', {
+      ...spaceActionDisabled ? { enabled: false, reason: 'No project context for Spaces' } : ENABLED,
+      run: () => setSpacePickerOpen(true),
+    }),
+    command('artifact.showMetadata', { ...ENABLED, run: () => setMetadataOpen(true) }),
+    ...(formattedPreviewAvailable ? [command('artifact.toggleJsonView', {
+      display: jsonView === 'formatted', ...ENABLED, run: () => setJsonView(view => view === 'formatted' ? 'raw' : 'formatted'),
+    })] : []),
+    command('artifact.edit', {
+      display: Boolean(draft),
+      ...!editableState.editable ? { enabled: false, reason: editableState.reason }
         : draftSaving ? { enabled: false, reason: 'Saving draft' } : ENABLED,
-      () => void startEdit()),
-    artifactCommand('artifact.versionHistory', 'Version history', ENABLED, onToggleVersionHistory),
-    artifactCommand('artifact.diffPrevious', diffOpen ? 'Hide diff' : 'Diff vs previous',
-      selectedVersion && previousVersion ? ENABLED : { enabled: false, reason: 'No previous version' },
-      () => setDiffOpen(open => !open)),
+      run: () => void startEdit(),
+    }),
+    command('artifact.versionHistory', { ...ENABLED, run: onToggleVersionHistory }),
+    command('artifact.diffPrevious', {
+      display: diffOpen, ...selectedVersion && previousVersion ? ENABLED : { enabled: false, reason: 'No previous version' },
+      run: () => setDiffOpen(open => !open),
+    }),
   ];
   useRegisterCommands(presentation === 'main' ? artifactCommands : NO_ARTIFACT_COMMANDS);
 
@@ -1273,18 +1280,7 @@ type ArtifactEditableState = {
 };
 
 const ENABLED = { enabled: true } as const;
-const NO_ARTIFACT_COMMANDS: readonly MandibleCommand[] = [];
-
-function artifactCommand(
-  id: string,
-  title: string,
-  state: { enabled: boolean; reason?: string },
-  run: () => void,
-): MandibleCommand {
-  return state.enabled
-    ? { id, title, context: 'view', enabled: true, run }
-    : { id, title, context: 'view', enabled: false, reason: state.reason || undefined, run };
-}
+const NO_ARTIFACT_COMMANDS: readonly RegistryCommand[] = [];
 
 function artifactEditableState(
   artifact: ArtifactRecord,

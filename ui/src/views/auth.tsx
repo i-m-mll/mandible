@@ -14,7 +14,7 @@ import { AttributionIdentity, IdentityEvidenceMark, type IdentityEvidence } from
 import { DetailPaneHeader, DetailPaneMetadataItems } from '../components/shared/DetailPaneHeader';
 import { DetailPaneFooter, type DetailPaneFooterTab } from '../components/shared/DetailPaneFooter';
 import { DetailPaneIconAction } from '../components/shared/DetailPaneIconAction';
-import { useRegisterCommands, type MandibleCommand } from '../commands';
+import { command, useRegisterCommands, type RegistryCommand } from '../commands';
 import { appTip } from '../components/shared/AppHoverTips';
 import { DetailPaneModal } from '../components/shared/DetailPaneModal';
 import { DetailPaneNotice } from '../components/shared/DetailPaneNotice';
@@ -934,7 +934,9 @@ function normalizeAuthDescriptionViewState(value: unknown, defaults: Readonly<Au
 
 type AuthDetailView = Exclude<AuthReviewView, 'info'> | 'abstract';
 
-function viewCommand(id: string, title: string, run: () => void, disabled = false): MandibleCommand {
+function draftDiscardCommand(path: string, run: () => void, disabled: boolean): RegistryCommand {
+  const id = `auth.discardDraft:${path}` as const;
+  const title = `Discard edits to ${path}`;
   return disabled ? { id, title, context: 'view', enabled: false, run } : { id, title, context: 'view', enabled: true, run };
 }
 
@@ -1371,17 +1373,20 @@ function AuthRequestDetail({
 
   const sourceShown = viewMode === 'abstract' || viewMode === 'diff';
   const activeDraft = review.activeDraft;
-  const menuCommands: MandibleCommand[] = [
-    viewCommand('auth.showMetadata', 'Show metadata', () => setMetadataOpen(true)),
-    viewCommand('auth.responsibility', 'Responsibility', () => { void openResponsibility(); }),
-    ...(sourceShown ? [viewCommand('auth.toggleSource', review.showSource ? 'Hide source' : 'Show source',
-      () => review.setShowSource(shown => !shown))] : []),
-    ...(sourceShown && review.activeFile?.format === 'lines' && activeDraft && !activeDraft.editing ? [viewCommand('auth.editFile', 'Edit',
-      () => { review.setNavigation(null); review.clearSelection(); activeDraft.toggle(); })] : []),
-    ...(sourceShown && activeDraft?.edited ? [viewCommand('auth.discardEdits', 'Discard edits', () => activeDraft.revert(),
-      activeDraft.busy || activeDraft.writeConflict)] : []),
-    ...(review.available ? review.drafts.detached.map(draft => viewCommand(`auth.discardDraft:${draft.path}`,
-      `Discard edits to ${draft.path}`, draft.revert, draft.busy || draft.writeConflict)) : []),
+  const menuCommands: RegistryCommand[] = [
+    command('auth.showMetadata', { enabled: true, run: () => setMetadataOpen(true) }),
+    command('auth.responsibility', { enabled: true, run: () => { void openResponsibility(); } }),
+    ...(sourceShown ? [command('auth.toggleSource', {
+      display: review.showSource, enabled: true, run: () => review.setShowSource(shown => !shown),
+    })] : []),
+    ...(sourceShown && review.activeFile?.format === 'lines' && activeDraft && !activeDraft.editing ? [command('auth.editFile', {
+      enabled: true, run: () => { review.setNavigation(null); review.clearSelection(); activeDraft.toggle(); },
+    })] : []),
+    ...(sourceShown && activeDraft?.edited ? [command('auth.discardEdits', {
+      enabled: !activeDraft.busy && !activeDraft.writeConflict, run: () => activeDraft.revert(),
+    })] : []),
+    ...(review.available ? review.drafts.detached.map(draft => draftDiscardCommand(draft.path, draft.revert,
+      draft.busy || draft.writeConflict)) : []),
   ];
   useRegisterCommands(menuCommands);
   const menuMetadata = [
@@ -1659,7 +1664,7 @@ function AuthRequestDetail({
         titleId="auth-responsibility-title" title="Request responsibility" closeLabel="Close responsibility">
         <p>Taking responsibility preserves authorship and existing execution. Protected effects still require human approval.</p>
         <label>Reason<textarea value={responsibilityReason} onChange={event => setResponsibilityReason(event.currentTarget.value)} /></label>
-        {responsibilityError && <p role="alert">{responsibilityError}</p>}
+        {responsibilityError && <DetailPaneNotice severity="error" density="compact" placement="inline">{responsibilityError}</DetailPaneNotice>}
         <div className="auth-detail__header-actions">
           {(['assume', 'release', 'withdraw'] as const).map(action => <button type="button"
             disabled={responsibilityBusy || !responsibilityReason.trim()}
@@ -2071,9 +2076,7 @@ export function AuthHooksPanel({
               aria-label="Hook command"
             />
             {editId && (editSaveError ? (
-              <span className="auth-hooks-panel__save-status auth-hooks-panel__save-status--error" role="alert">
-                {editSaveError}
-              </span>
+              <DetailPaneNotice severity="error" density="compact">{editSaveError}</DetailPaneNotice>
             ) : (
               <span className="auth-hooks-panel__save-status" role="status" aria-live="polite">
                 {editSaveState === 'saving' ? 'Saving…' : editSaveState === 'saved' ? 'Saved' : editSaveState === 'incomplete' ? 'Enter a repository pattern and command to save' : 'Changes save automatically'}

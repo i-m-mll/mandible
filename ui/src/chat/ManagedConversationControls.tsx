@@ -6,6 +6,7 @@ import type { ManagedPermissionRequest, ConversationRunOption, RuntimeSettingsAp
 import { ChoiceDropdown } from '../components/shared/ChoiceDropdown';
 import { conversationExecutionState } from './conversationControl';
 import { browserSessionFetch } from '../client-auth-token';
+import { DetailPaneNotice } from '../components/shared/DetailPaneNotice';
 
 type Permission = ManagedPermissionRequest;
 type Settings = { application?: RuntimeSettingsApplication; revision: number; runtime_options: ConversationRuntimeOptions; usage: { generation: number; snapshot: Record<string, unknown> }[] };
@@ -258,12 +259,12 @@ export function ManagedConversationControlActions({ state }: { state: ReturnType
     setPermissions(current => current.filter(item => item.id !== permission.id));
   });
   return <div className="composer-request-shelf" aria-label="Pending requests">
-    {error && <p className="composer-request-shelf__error" role="alert">{error}</p>}
-    {settingsError && <section className="composer-request"><p className="composer-request-shelf__error" role="alert">{settingsError}</p>
-      <button type="button" onClick={state.retrySettings} disabled={state.settingsSaving || busy}>Retry settings</button></section>}
+    {error && <DetailPaneNotice severity="error" density="compact" source="chat-composer-request">{error}</DetailPaneNotice>}
+    {settingsError && <DetailPaneNotice severity="error" density="compact" source="chat-composer-settings"
+      actions={<button type="button" className="btn btn--ghost btn--sm" onClick={state.retrySettings} disabled={state.settingsSaving || busy}>Retry settings</button>}>{settingsError}</DetailPaneNotice>}
     {permissions.map(permission => permission.questions?.length
       ? <QuestionRequest key={`${control.ownership.generation}:${permission.id}`} permission={permission} busy={busy || control.ownership.kind !== 'mandible'} onAnswer={answers => respond(permission, 'answer', answers)} />
-      : ['AskUserQuestion', 'item/tool/requestUserInput'].includes(permission.tool_name) ? <p key={permission.id} role="alert">This question could not be read. Stop the turn and retry.</p> : <section key={permission.id} className="composer-request" aria-label="Permission request">
+      : ['AskUserQuestion', 'item/tool/requestUserInput'].includes(permission.tool_name) ? <DetailPaneNotice key={permission.id} severity="error" density="compact">This question could not be read. Stop the turn and retry.</DetailPaneNotice> : <section key={permission.id} className="composer-request" aria-label="Permission request">
         <strong>{permission.title ?? permission.tool_name}</strong>
         <p>Changing permissions affects subsequent checks. This request still needs your decision.</p>
         {permission.description && <p>{permission.description}</p>}

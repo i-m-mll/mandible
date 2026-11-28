@@ -33,7 +33,7 @@ import { resourceRefHref } from '../resource-refs';
 import type { SessionRecord } from '../types/session';
 import { CollapsiblePanel } from '../components/shared/CollapsiblePanel';
 import { DetailPaneHeader, metadataItems } from '../components/shared/DetailPaneHeader';
-import { useRegisterCommands, type MandibleCommand } from '../commands';
+import { command, useRegisterCommands, type RegistryCommand } from '../commands';
 import { StatusIndicator } from '@window-shell/react/indicators';
 import { issueState, sessionState, workUnitState } from '../components/shared/status';
 
@@ -306,7 +306,7 @@ function SessionFacts({ session }: { session: SessionSummary }): JSX.Element {
   );
 }
 
-const NO_SESSION_COMMANDS: readonly MandibleCommand[] = [];
+const NO_SESSION_COMMANDS: readonly RegistryCommand[] = [];
 
 /** The session's metadata for its header's ellipsis. */
 function sessionMetadata(session: SessionSummary, agentBinding: string | null): { label: string; value: ReactNode }[] {
@@ -456,8 +456,8 @@ export function SessionOverviewView({
   }, [routeRef]);
 
   const session = state.kind === 'resolved' ? state.overview.session : null;
-  const sessionCommands: readonly MandibleCommand[] = session && !embedded ? [
-    { id: 'session.change', title: 'Change session', context: 'view', enabled: true, run: handleClearSelection },
+  const sessionCommands: readonly RegistryCommand[] = session && !embedded ? [
+    command('session.change', { enabled: true, run: handleClearSelection }),
   ] : NO_SESSION_COMMANDS;
   useRegisterCommands(sessionCommands);
   const sharedHeader = !embedded && session ? (

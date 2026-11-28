@@ -10,6 +10,8 @@ import { appTip } from '../../components/shared/AppHoverTips';
 import { ContextualAction } from '../../components/shared/ContextualAction';
 import { DetailPaneHeader } from '../../components/shared/DetailPaneHeader';
 import { DetailPaneMenuTrigger } from '../../components/shared/DetailPaneMenuTrigger';
+import { CommandMenuItems } from '../../components/shared/CommandMenuItems';
+import { command, useRegisterCommands } from '../../commands';
 import { DetailPaneModal } from '../../components/shared/DetailPaneModal';
 import { DetailPaneNotice } from '../../components/shared/DetailPaneNotice';
 import { DetailPaneShell } from '../../components/shared/DetailPaneShell';
@@ -241,6 +243,9 @@ export function BriefingGroupDetail({
     );
   };
 
+  const groupCommands = [command('briefing.details', { enabled: true, run: () => setDetailsOpen(true) })];
+  useRegisterCommands(groupCommands);
+
   return (
     <DetailPaneShell
       className="briefing-group-detail"
@@ -259,10 +264,9 @@ export function BriefingGroupDetail({
             <DetailPaneMenuTrigger buttonRef={moreButton} label="More" expanded={moreOpen}
               onClick={() => setMoreOpen(open => !open)} />
             {moreOpen ? (
-              <div ref={moreMenu} className="auth-detail__actions-menu app-anchored-menu" role="menu" aria-label="More"
+              <div ref={moreMenu} className="detail-pane-menu app-anchored-menu" role="menu" aria-label="More"
                 popover="manual" style={moreStyle}>
-                <button type="button" className="auth-detail__actions-item" role="menuitem"
-                  onClick={() => { setMoreOpen(false); setDetailsOpen(true); }}>Details</button>
+                <CommandMenuItems commands={groupCommands} onClose={() => setMoreOpen(false)} />
               </div>
             ) : null}
           </>}
