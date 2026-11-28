@@ -495,7 +495,8 @@ export function IssuesView({
     projectLabel,
     rowLabel: (item) => stripMarkdownText(item.issue.title),
     searching: Boolean(filterText.trim()),
-    filtered: Boolean(filterText.trim()) || issueQuery.constrained > 0 || parentFilter !== null,
+    filtered: parentFilter !== null || formatEntityFilter(issueQuery.model, issueQuery.filter)
+      !== formatEntityFilter(issueQuery.model, parseEntityFilter(issueQuery.model, DEFAULT_ISSUES_FILTER)),
   });
   const showRepoLabels = arrangement.groupBy !== 'project' && new Set(items.map((item) => item.repo.repo_id)).size > 1;
   const navigationRows = arrangedNavigationRows(arrangement, fold);
