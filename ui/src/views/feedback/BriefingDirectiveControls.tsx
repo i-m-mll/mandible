@@ -129,7 +129,7 @@ export function BriefingDirectiveControls({ item, source, current, canInteract, 
     return (
       <div className="briefing-directive__response">
         {control}
-        {error ? <span id={errorId} className="briefing-directive__error" role="alert" aria-describedby={promptId}>{error}</span> : null}
+        {error ? <span id={errorId} className="briefing-directive__error" aria-describedby={promptId}>{error}</span> : null}
       </div>
     );
   };

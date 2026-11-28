@@ -1,6 +1,7 @@
 import { createRoot } from 'react-dom/client';
 import { INTERFACE_NOTES_EMBED, type EmbedControl } from '../../../src/interface-notes/contract';
 import embedStyles from 'mandible-embed-styles';
+import { NoticeBox } from '../components/shared/NoticeBox';
 import { AgentationHost } from './AgentationHost';
 import { connectToBridge } from './embedClient';
 import { InterfaceNotesMenu, type InterfaceNotesMenuPorts } from './InterfaceNotesMenu';
@@ -19,7 +20,7 @@ import { keepOnTop, useTopLayerContainer } from './topLayer';
 const HOST_ELEMENT = 'mandible-interface-notes';
 
 function Notice({ children }: { children: string }): JSX.Element {
-  return <div className="interface-notes-menu__error" role="alert">{children}</div>;
+  return <NoticeBox severity="error" density="compact">{children}</NoticeBox>;
 }
 
 function EmbedToolbar({ appName }: { appName: string }): JSX.Element | null {

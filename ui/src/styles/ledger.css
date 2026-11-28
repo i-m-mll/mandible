@@ -328,10 +328,6 @@
   font: inherit;
 }
 
-.ledger-work-notes-error {
-  margin: 8px 0 0;
-}
-
 .ledger-collapsible-panel__count {
   padding: 1px 5px;
   border-radius: 999px;

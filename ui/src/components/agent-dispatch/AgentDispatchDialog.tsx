@@ -156,9 +156,9 @@ export function AgentDispatchDialog({
             ) : (
               <>
                 <h4>The agent did not start</h4>
-                <p className="agent-dispatch-dialog__error" role="alert">
+                <DetailPaneNotice severity="error" density="compact" placement="inline">
                   {event.error ?? 'The dispatch did not settle into a running session.'}
-                </p>
+                </DetailPaneNotice>
                 <p className="agent-dispatch-dialog__note">
                   Your note was still recorded, and the failed attempt is on the record.
                 </p>
@@ -168,7 +168,7 @@ export function AgentDispatchDialog({
         ) : null}
 
         {error ? (
-          <DetailPaneNotice severity="error" title="Agent dispatch failed" testId="agent-dispatch-error">
+          <DetailPaneNotice severity="error" title="Agent dispatch failed" testId="agent-dispatch-error" placement="inline">
             {error}
           </DetailPaneNotice>
         ) : null}

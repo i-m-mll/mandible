@@ -514,7 +514,7 @@ function EmbedGrantRows(props: { allowed: boolean }): JSX.Element {
           server in every checkout of the project, on any local port, and those pages file notes in your name, so allow
           only apps of projects whose code you trust.
         </span>
-        {error && <span className="settings-view__warning" role="alert">{error}</span>}
+        {error && <DetailPaneNotice severity="error" density="compact">{error}</DetailPaneNotice>}
         {grants?.length === 0 && <span className="settings-view__text-desc">No page has asked yet.</span>}
         {grants && grants.length > 0 && (
           <ul className="settings-view__embed-grant-list">
@@ -1376,7 +1376,7 @@ function BackupSection(props: { section: SettingsSectionDefinition; instance?: I
               disabled={!settingsAllowed}
             />
             {destinationSaveState.saving && <span className="settings-view__text-desc" role="status">Saving</span>}
-            {destinationSaveState.error && <span className="settings-view__warning" role="alert">{destinationSaveState.error}</span>}
+            {destinationSaveState.error && <DetailPaneNotice severity="error" density="compact">{destinationSaveState.error}</DetailPaneNotice>}
             {!destinationSaveState.error && normalizeBackupDestination(destinationInput) == null && (
               <span className="settings-view__warning" role="status">Enter a backup destination.</span>
             )}
@@ -1596,7 +1596,7 @@ export function SettingsView(props: SettingsViewProps): JSX.Element {
                 aria-invalid={quietHoursSaveState.error != null || normalizeQuietHours(quietHours) == null}
               />
               {quietHoursSaveState.saving && <span className="settings-view__text-desc" role="status">Saving</span>}
-              {quietHoursSaveState.error && <span className="settings-view__warning" role="alert">{quietHoursSaveState.error}</span>}
+              {quietHoursSaveState.error && <DetailPaneNotice severity="error" density="compact">{quietHoursSaveState.error}</DetailPaneNotice>}
               {!quietHoursSaveState.error && normalizeQuietHours(quietHours) == null && (
                 <span className="settings-view__warning" role="status">Use HH:MM-HH:MM with valid times.</span>
               )}
@@ -1765,7 +1765,7 @@ export function SettingsView(props: SettingsViewProps): JSX.Element {
                 aria-invalid={issueFilterSaveState.error != null || normalizeIssueDefaultFilter(issueDefaultFilter) == null}
               />
               {issueFilterSaveState.saving && <span className="settings-view__text-desc" role="status">Saving</span>}
-              {issueFilterSaveState.error && <span className="settings-view__warning" role="alert">{issueFilterSaveState.error}</span>}
+              {issueFilterSaveState.error && <DetailPaneNotice severity="error" density="compact">{issueFilterSaveState.error}</DetailPaneNotice>}
               {!issueFilterSaveState.error && normalizeIssueDefaultFilter(issueDefaultFilter) == null && (
                 <span className="settings-view__warning" role="status">Complete any status, kind, or priority token.</span>
               )}
@@ -2036,7 +2036,7 @@ export function SettingsView(props: SettingsViewProps): JSX.Element {
             Save
           </button>
           {protectedBranchesSaveState.saving && <span className="settings-view__text-desc" role="status">Waiting for Touch ID</span>}
-          {protectedBranchesSaveState.error && <span className="settings-view__warning" role="alert">{protectedBranchesSaveState.error}</span>}
+          {protectedBranchesSaveState.error && <DetailPaneNotice severity="error" density="compact">{protectedBranchesSaveState.error}</DetailPaneNotice>}
           {!protectedBranchesSaveState.error && normalizeProtectedBranches(protectedBranches) == null && (
             <span className="settings-view__warning" role="status">Complete each branch name between commas.</span>
           )}

@@ -76,16 +76,6 @@
 
 /* --- artifact-backed Briefing documents ---------------------------------- */
 
-.briefing-document__validation {
-  color: var(--status-danger-fg);
-}
-
-.briefing-document__validation {
-  padding: var(--space-3);
-  border: 1px solid var(--border-muted);
-  border-radius: var(--radius-sm);
-}
-
 
 .briefing-document__popover {
   width: min(26rem, 100%);
@@ -419,11 +409,6 @@
   border: 0;
   border-radius: 0;
   background: transparent;
-}
-
-.briefing-document__validation {
-  padding: 0;
-  border: 0;
 }
 
 .briefing-document__review-toolbar,

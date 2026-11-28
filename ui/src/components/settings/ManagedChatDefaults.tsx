@@ -2,6 +2,7 @@ import { NativeSelect } from '../shared/NativeSelect';
 import { useEffect, useState } from 'react';
 import { getManagedChatDefaults, updateManagedChatDefaults } from '../../api';
 import { MANAGED_CHAT_PROVIDERS, managedChatDefaultDescriptors, type ManagedChatDefaults as Defaults } from '../../../../src/managed-chat-defaults';
+import { DetailPaneNotice } from '../shared/DetailPaneNotice';
 
 export function ManagedChatDefaults({ canSave }: { canSave: boolean }): JSX.Element {
   const [draft, setDraft] = useState<Defaults | null>(null);
@@ -44,7 +45,7 @@ export function ManagedChatDefaults({ canSave }: { canSave: boolean }): JSX.Elem
           })}
         </fieldset>;
       }) : null}
-      {error ? <p className="settings-view__warning" role="alert">{error}</p> : null}
+      {error ? <DetailPaneNotice severity="error" density="compact">{error}</DetailPaneNotice> : null}
       {draft ? <button type="button" disabled={!canSave || saving || JSON.stringify(saved) === JSON.stringify(draft)} onClick={() => { void save(); }}>Save chat defaults</button> : null}
     </div>
   );

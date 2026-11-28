@@ -1214,22 +1214,6 @@
   display: none;
 }
 
-.stream-renderer__history-error {
-  position: absolute;
-  z-index: 2;
-  top: var(--space-3);
-  left: var(--space-5);
-  right: var(--space-5);
-  display: flex;
-  align-items: center;
-  gap: var(--space-3);
-  padding: var(--space-3);
-  background: var(--surface-raised);
-  color: var(--text-primary);
-  border: 1px solid var(--border-default);
-  border-radius: var(--radius-md);
-}
-
 .composer__usage-popover {
   position: absolute;
   right: 0;
