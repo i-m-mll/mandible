@@ -75,9 +75,13 @@ const CONTENT_TYPES: Record<string, string> = { '.js': 'text/javascript', '.css'
 
 type Run = Record<string, unknown> & { rows: number; failures: string[] };
 
-async function benchmark(baseUrl: string, rows: number): Promise<Run> {
-  const page = await openCdpPage(`${baseUrl}/?n=${rows}`, ['--window-size=1280,800']);
-  const run: Run = { rows, failures: [] };
+/** `capped` is the Issues view as it opens; `search` matches every row, so every section shows all its rows. */
+const LAYOUTS = ['capped', 'search'] as const;
+type Layout = (typeof LAYOUTS)[number];
+
+async function benchmark(baseUrl: string, rows: number, layout: Layout): Promise<Run> {
+  const page = await openCdpPage(`${baseUrl}/?n=${rows}&layout=${layout}`, ['--window-size=1280,800']);
+  const run: Run = { rows, layout, failures: [] };
   const step = async <T>(name: string, expression: string, timeoutMs = 20_000): Promise<T | null> => {
     try {
       const value = await page.evaluate<T>(expression, timeoutMs);
@@ -98,6 +102,7 @@ async function benchmark(baseUrl: string, rows: number): Promise<Run> {
     const mount = await step<{ rowsToFirstPaintMs: number; mountedRows: number }>('mount', 'window.sidebarBench.mount()', MOUNT_DEADLINE_MS);
     if (!mount) return run;
     await step('fold', 'window.sidebarBench.fold()');
+    await step('motion', 'window.sidebarBench.motion()');
     await step('select', 'window.sidebarBench.select()');
     await step('scroll', `window.sidebarBench.scroll(${scrollStep})`, 50_000);
     await step('keystroke', 'window.sidebarBench.keystroke()');
@@ -109,6 +114,7 @@ async function benchmark(baseUrl: string, rows: number): Promise<Run> {
 }
 
 type Timed = { ms: number };
+type Motion = { frames: number; worstFrameMs: number; mostMounted: number; longTasks: number[] };
 
 function budgetFailures(run: Run): string[] {
   const failures: string[] = [];
@@ -126,6 +132,14 @@ function budgetFailures(run: Run): string[] {
   over('filter keystroke ms', (run.keystroke as Timed | undefined)?.ms, BUDGETS.interactionMs);
   over('scroll longest task ms', (run.scroll as { longestTaskMs?: number } | undefined)?.longestTaskMs, BUDGETS.scrollLongTaskMs);
   over('arrange + flatten ms', (run.arrange as { totalMs?: number } | undefined)?.totalMs, BUDGETS.arrangeMs);
+  const motion = run.motion as Record<string, Motion> | undefined;
+  for (const [phase, sample] of Object.entries(motion ?? {})) {
+    if (typeof sample !== 'object' || Array.isArray(sample)) continue;
+    if (sample.frames < 2) failures.push(`${phase} did not animate`);
+    over(`${phase} mounted rows`, sample.mostMounted, MOUNTED_ROW_BOUND);
+    over(`${phase} frame ms`, sample.worstFrameMs, BUDGETS.scrollLongTaskMs);
+    over(`${phase} longest task ms`, Math.max(0, ...sample.longTasks), BUDGETS.scrollLongTaskMs);
+  }
   return failures;
 }
 
@@ -178,10 +192,12 @@ try {
   let failed = false;
   for (const rows of rowCounts) {
     sidebarOrder = sidebarScaleFixture(rows).sidebarOrder;
-    const run = await benchmark(`http://127.0.0.1:${address.port}`, rows);
-    const failures = [...run.failures, ...budgetFailures(run)];
-    console.log(JSON.stringify({ source, ...run, failures }, null, 2));
-    failed ||= failures.length > 0;
+    for (const layout of LAYOUTS) {
+      const run = await benchmark(`http://127.0.0.1:${address.port}`, rows, layout);
+      const failures = [...run.failures, ...budgetFailures(run)];
+      console.log(JSON.stringify({ source, ...run, failures }, null, 2));
+      failed ||= failures.length > 0;
+    }
   }
   if (failed && !options.observe) process.exitCode = 1;
 } finally {

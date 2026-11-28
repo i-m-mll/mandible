@@ -201,6 +201,76 @@ describe('sidebar tree at ledger scale', () => {
   });
 });
 
+/** Stand-in Web Animations: each animation holds at its start until `finish`. */
+function fakeAnimations() {
+  const running: Array<() => void> = [];
+  vi.spyOn(Element.prototype, 'animate').mockImplementation(() => {
+    let resolve!: () => void;
+    const finished = new Promise<void>((done) => { resolve = done; });
+    running.push(resolve);
+    return { finished, effect: { getComputedTiming: () => ({ progress: 0 }) }, cancel: () => undefined } as unknown as Animation;
+  });
+  return { finish: () => act(async () => { running.splice(0).forEach((resolve) => resolve()); }) };
+}
+
+describe('sidebar tree fold motion', () => {
+  const fixture = sidebarScaleFixture(ROW_COUNT);
+  const rows = rowsOf(fixture.repos);
+  const motionRows = (container: HTMLElement) => container.querySelectorAll('[data-motion-key]').length;
+  const disclosure = (container: HTMLElement) => container.querySelector<HTMLElement>('.sidebar-tree__row--section .sidebar-group-node__disclosure')!;
+
+  beforeEach(() => {
+    const { animate } = Element.prototype;
+    const { matchMedia } = window;
+    Element.prototype.animate = () => { throw new Error('Element.animate is not stubbed'); };
+    const tokens = document.head.appendChild(document.createElement('style'));
+    tokens.textContent = '.sidebar-tree { --sidebar-disclosure-duration: 180ms; --sidebar-disclosure-easing: ease; }';
+    window.matchMedia = vi.fn((query: string) => ({ matches: false, media: query }) as MediaQueryList);
+    return () => {
+      tokens.remove();
+      Element.prototype.animate = animate;
+      window.matchMedia = matchMedia;
+    };
+  });
+
+  it('keeps the rows of a folded section of thousands mounted only within the viewport until its motion ends', async () => {
+    expect(fixture.repos[0]!.issues.length).toBeGreaterThan(2000);
+    const motion = fakeAnimations();
+    const view = render(<Harness rows={rows} selectedId={null} />);
+    await waitFor(() => expect(disclosure(view.container)).toBeTruthy());
+
+    fireEvent.click(disclosure(view.container));
+    expect(motionRows(view.container)).toBeGreaterThan(0);
+    const leaving = view.container.querySelectorAll('[data-sidebar-item]').length - treeItems(view.container).filter((row) => attr(row, 'aria-level') === 2).length;
+    expect(leaving).toBeGreaterThan(0);
+    expect(view.container.querySelectorAll('.sidebar-tree__row').length).toBeLessThanOrEqual(MOUNTED_ROW_BOUND);
+
+    await motion.finish();
+    expect(motionRows(view.container)).toBe(0);
+    expect(treeItems(view.container).filter((row) => row.querySelector(`[data-sidebar-item^="${fixture.repos[0]!.repo_id}:"]`))).toHaveLength(0);
+
+    fireEvent.click(disclosure(view.container));
+    expect(motionRows(view.container)).toBeGreaterThan(0);
+    expect(view.container.querySelectorAll('.sidebar-tree__row').length).toBeLessThanOrEqual(MOUNTED_ROW_BOUND);
+    await motion.finish();
+
+    const top = fixture.repos[0]!;
+    const added = Array.from({ length: 50 }, (_, index) => ({ repo: top, issue: { ...top.issues[0]!, id: `new${index}`, created_at: '2030-01-01T00:00:00Z' } }));
+    view.rerender(<Harness rows={[...added, ...rows]} selectedId={null} />);
+    expect(motionRows(view.container)).toBe(0);
+  });
+
+  it('folds at once when the user prefers reduced motion', async () => {
+    fakeAnimations();
+    window.matchMedia = vi.fn((query: string) => ({ matches: query.includes('reduce'), media: query }) as MediaQueryList);
+    const view = render(<Harness rows={rows} selectedId={null} />);
+    await waitFor(() => expect(disclosure(view.container)).toBeTruthy());
+    fireEvent.click(disclosure(view.container));
+    expect(motionRows(view.container)).toBe(0);
+    expect(view.container.querySelectorAll(`[data-sidebar-item^="${fixture.repos[0]!.repo_id}:"]`)).toHaveLength(0);
+  });
+});
+
 /** The mounted rows in tree order: a section header, an item by its id, or a Show more row. */
 function layout(container: HTMLElement): string[] {
   return [...container.querySelectorAll<HTMLElement>('[data-tree-index]')]
