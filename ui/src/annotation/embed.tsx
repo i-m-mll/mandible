@@ -1,4 +1,3 @@
-import { flushSync } from 'react-dom';
 import { createRoot } from 'react-dom/client';
 import { INTERFACE_NOTES_EMBED, type EmbedControl } from '../../../src/interface-notes/contract';
 import embedStyles from 'mandible-embed-styles';
@@ -96,7 +95,7 @@ function showGrantLink(current: Mounted, daemonOrigin: string): void {
 
 function mountTree(current: Mounted, host: ShadowRoot, tree: JSX.Element): void {
   const root = createRoot(host);
-  flushSync(() => root.render(tree));
+  root.render(tree);
   current.cleanups.push(() => root.unmount());
 }
 
