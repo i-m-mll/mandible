@@ -36,7 +36,8 @@ import { DetailPaneMenuTrigger } from '../shared/DetailPaneMenuTrigger';
 import { DetailPaneModal } from '../shared/DetailPaneModal';
 import { DetailPaneShell, type DetailPanePresentation } from '../shared/DetailPaneShell';
 import { CollapsiblePanel } from '../shared/CollapsiblePanel';
-import { StatusPill } from './StatusPill';
+import { StatusIndicator } from '@window-shell/react/indicators';
+import { issueState, sessionState } from '../shared/status';
 import { useAnchoredMenu } from '../../hooks/useAnchoredMenu';
 import {
   LEDGER_ISSUE_RESOLUTIONS,
@@ -505,14 +506,11 @@ export function LedgerIssueDetail({
           }}
           title={<span dangerouslySetInnerHTML={{ __html: renderInlineMarkdown(detail.title) }} />}
           status={(
-            <>
-              <StatusPill
-                status={detail.status}
-                resolution={detail.resolution}
-                linkedAuth={resolvingAuth}
-                onOpenAuth={onOpenEntity ? (auth) => onOpenEntity('auth_request', auth.id) : undefined}
-              />
-            </>
+            resolvingAuth && onOpenEntity ? (
+              <button type="button" className="ledger-status-button" onClick={() => onOpenEntity('auth_request', resolvingAuth.id)}>
+                <StatusIndicator entry={issueState(detail.status, detail.resolution)} display="state" />
+              </button>
+            ) : <StatusIndicator entry={issueState(detail.status, detail.resolution)} display="state" />
           )}
           actions={hasIssueActions ? (
             <IssueActionsMenu
@@ -1465,7 +1463,7 @@ function DependencyList({
         >
           <code>{relatedIssueId(dependency, projectId)}</code>
           <strong>{dependency.title}</strong>
-          <StatusPill status={dependency.status} resolution={dependency.resolution} size="sm" />
+          <StatusIndicator entry={issueState(dependency.status, dependency.resolution)} display="icon" />
           {dependency.status === 'open' && <span className="ledger-dependency-row__warning">Open prerequisite</span>}
         </button>
       ))}
@@ -1496,7 +1494,7 @@ function UmbrellaChildrenShelf({
           >
             <code>{relatedIssueId(related, projectId)}</code>
             <strong>{related.title}</strong>
-            <StatusPill status={related.status} resolution={related.resolution} size="sm" />
+            <StatusIndicator entry={issueState(related.status, related.resolution)} display="icon" />
           </button>
         );
       })}
@@ -1614,7 +1612,7 @@ function SessionRow({
       disabled={!onOpenEntity}
       onClick={() => onOpenEntity?.(session.has_conversation ? 'conversation' : 'session', session.id)}
     >
-      <span className={`ledger-session-row__dot ledger-session-row__dot--${session.liveness}`} />
+      <StatusIndicator entry={sessionState(session.liveness)} display="icon" />
       <strong>{session.provider ?? session.agent ?? 'session'}</strong>
       <code>{session.branch ?? session.id}</code>
       {session.owner && (

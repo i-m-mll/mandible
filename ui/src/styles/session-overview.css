@@ -198,36 +198,6 @@
   overflow-wrap: anywhere;
 }
 
-.session-overview-badge {
-  display: inline-block;
-  padding: 1px 7px;
-  border-radius: 999px;
-  border: 1px solid var(--neutral-alpha-12);
-  font-size: 11px;
-  line-height: 16px;
-  color: var(--text-muted);
-}
-
-.session-overview-badge--live,
-.session-overview-badge--active,
-.session-overview-badge--open {
-  color: var(--accent-success, #2da44e);
-  border-color: currentColor;
-}
-
-.session-overview-badge--stopped,
-.session-overview-badge--resolved,
-.session-overview-badge--closed,
-.session-overview-badge--ended {
-  color: var(--text-muted);
-}
-
-.session-overview-badge--dead,
-.session-overview-badge--abandoned {
-  color: var(--accent-danger, #cf222e);
-  border-color: currentColor;
-}
-
 .session-overview__error {
   color: var(--accent-danger, #cf222e);
 }

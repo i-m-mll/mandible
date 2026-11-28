@@ -174,6 +174,8 @@ import { useSidebarOrderPreference } from '../hooks/useSidebarOrderPreference';
 import { useSidebarReorder } from '../hooks/useSidebarReorder';
 import type { SidebarReorderBinding } from '../components/shared/sidebar-order';
 import { ROUTE_DATA_FRESH_MS } from '../query/policy';
+import { StatusIndicator } from '@window-shell/react/indicators';
+import { stepState } from '../components/shared/status';
 
 // ── Toast notification ──
 
@@ -944,10 +946,6 @@ function buildWorkflowActivityItems(
   });
 }
 
-function statusClass(status: string): string {
-  return status.replace(/[^a-z0-9_-]/gi, '').toLowerCase() || 'pending';
-}
-
 function WorkflowRunDialog({
   workflow,
   onClose,
@@ -1047,7 +1045,7 @@ function WorkflowRunDialog({
             <h3 id="workflow-modal-title" className="workflow-modal__title">{workflow.workflow_name}</h3>
             <div className="workflow-modal__meta">
               <span>{workflow.completed_workers}/{workflow.total_workers}</span>
-              <span className={`workflow-status workflow-status--${statusClass(workflow.status)}`}>{workflow.status}</span>
+              <StatusIndicator entry={stepState(workflow.status)} display="state" />
               {workflow.total_tokens != null && <span>{workflow.total_tokens.toLocaleString()} tokens</span>}
             </div>
           </div>
@@ -1078,7 +1076,7 @@ function WorkflowRunDialog({
                 <span className="workflow-phase__title">{phase.title}</span>
                 <span className="workflow-phase__meta">
                   {phase.completed_count}/{phase.worker_count}
-                  <span className={`workflow-status workflow-status--${statusClass(phase.status)}`}>{phase.status}</span>
+                  <StatusIndicator entry={stepState(phase.status)} display="state" />
                 </span>
               </button>
             ))}
@@ -1091,7 +1089,7 @@ function WorkflowRunDialog({
               <button
                 key={worker.id}
                 type="button"
-                className={`workflow-worker workflow-worker--${statusClass(worker.status)}${index === selectedWorkerIndex ? ' workflow-worker--selected' : ''}`}
+                className={`workflow-worker${index === selectedWorkerIndex ? ' workflow-worker--selected' : ''}`}
                 onClick={() => {
                   setSelectedWorkerIndex(index);
                   setFocusColumn('workers');
@@ -1102,7 +1100,7 @@ function WorkflowRunDialog({
               >
                 <span className="workflow-worker__top">
                   <span className="workflow-worker__label">{worker.label}</span>
-                  <span className={`workflow-status workflow-status--${statusClass(worker.status)}`}>{worker.status}</span>
+                  <StatusIndicator entry={stepState(worker.status)} display="state" />
                 </span>
                 <span className="workflow-worker__meta">
                   {worker.model && <span>{worker.model}</span>}

@@ -787,33 +787,6 @@
   margin-bottom: 14px;
 }
 
-.issues-status-pill {
-  border: none;
-  padding: 4px 12px;
-  border-radius: 999px;
-  font-size: 12px;
-  font-family: var(--font-sans);
-  cursor: pointer;
-  background: var(--neutral-alpha-04);
-  color: var(--text-muted);
-  transition: background 0.2s ease, color 0.2s ease;
-}
-
-.issues-status-pill:hover {
-  background: var(--neutral-alpha-08);
-  color: var(--text-primary);
-}
-
-.issues-status-pill--active {
-  background: rgba(77, 163, 255, 0.2);
-  color: var(--accent-blue);
-}
-
-.issues-status-pill--active.issues-status-pill--merged {
-  background: rgba(187, 134, 252, 0.2);
-  color: #bb86fc;
-}
-
 /* Label filter pills */
 .issues-label-filters {
   display: flex;
@@ -944,27 +917,6 @@
 }
 
 /* Status dots */
-.issue-status-dot {
-  width: 8px;
-  height: 8px;
-  min-width: 8px;
-  border-radius: 50%;
-  margin-top: 4px;
-  background: var(--text-muted);
-}
-
-.issue-status-dot--open {
-  background: var(--accent-green);
-}
-
-.issue-status-dot--merged {
-  background: #bb86fc;
-}
-
-.issue-status-dot--closed {
-  background: var(--text-muted);
-}
-
 /* Tree empty state */
 .issues-tree__empty {
   padding: 16px 4px;
