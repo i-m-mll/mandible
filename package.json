@@ -72,6 +72,7 @@
   },
   "devDependencies": {
     "@window-shell/browser": "file:./vendor/window-shell/browser",
+    "@window-shell/react": "file:./vendor/window-shell/react",
     "@codemirror/commands": "6.10.4",
     "@codemirror/lang-markdown": "6.5.2",
     "@codemirror/language": "6.13.1",
