@@ -579,8 +579,6 @@ describe('app shell', () => {
 
     render(createElement(App, {}));
 
-    await waitFor(() => expect(screen.getByLabelText('Show Graph detail')).toBeTruthy());
-    fireEvent.click(screen.getByLabelText('Show Graph detail'));
     await waitFor(() => expect(
       within(screen.getByLabelText('Graph detail')).getByRole('heading', { name: 'alpha' }),
     ).toBeTruthy());
