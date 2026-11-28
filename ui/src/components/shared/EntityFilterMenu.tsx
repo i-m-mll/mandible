@@ -14,10 +14,12 @@ import {
   type QueryField,
 } from '../../query/entity-filter';
 import type { EntityDeclaration } from '../../types/entity-metadata';
+import { ChoiceDropdown } from './ChoiceDropdown';
 import { SidebarGroupBySection, SidebarSortSection, type SidebarSortState } from './SidebarArrangement';
 import type { SidebarGroupBy, SidebarGroupByOption } from './sidebar-arrangement';
 
-const OPEN_VALUE_LIMIT = 8;
+/** The most values a field shows as buttons; a field with more offers them through a combobox. */
+const BUTTON_LIMIT = 12;
 
 /**
  * A list's query read against its entity declaration: the parsed filter, the values each field can take among
@@ -89,11 +91,21 @@ function FieldSection<Row>({ model, field, query, onChange, domain }: {
       </div>
     );
   } else {
-    const values = field.domain === 'closed'
-      ? field.values
-      : [...new Set([...current, ...domain.slice(0, OPEN_VALUE_LIMIT)])];
+    const values = field.domain === 'closed' ? field.values : [...new Set([...current, ...domain])];
     if (values.length === 0) return null;
-    body = (
+    const pick = (value: string) => onChange(field.select === 'one'
+      ? withFieldValues(model, query, field.key, current.includes(value) ? [] : [value])
+      : toggleFieldValue(model, query, field.key, value));
+    body = values.length > BUTTON_LIMIT ? (
+      <ChoiceDropdown
+        filter
+        label={field.label}
+        prompt={`Filter ${field.label.toLocaleLowerCase()}`}
+        value={field.select === 'one' ? current[0] ?? '' : current}
+        choices={values.map((value) => ({ value, label: field.valueLabels[value] ?? value }))}
+        onChange={pick}
+      />
+    ) : (
       <div className="sidebar-search-filter__options" role="group" aria-label={field.label}>
         {values.map((value) => (
           <button
@@ -101,9 +113,7 @@ function FieldSection<Row>({ model, field, query, onChange, domain }: {
             type="button"
             aria-pressed={current.includes(value)}
             className={optionClass(current.includes(value))}
-            onClick={() => onChange(field.select === 'one'
-              ? withFieldValues(model, query, field.key, current.includes(value) ? [] : [value])
-              : toggleFieldValue(model, query, field.key, value))}
+            onClick={() => pick(value)}
           >
             {field.valueLabels[value] ?? value}
           </button>
