@@ -185,11 +185,23 @@ export const APPROVAL_DECLARATION: EntityDeclaration<AuthRequest> = {
   defaultSort: 'natural',
 };
 
+const LIFECYCLES = ['active', 'archived'] as const;
+
+/** A row is archived while it has an archive time. `all` is the token that keeps both. */
+function lifecycleField<Row>(archivedAt: (row: Row) => number | null | undefined, options: { any?: 'all' } = {}): EnumField<Row> {
+  return {
+    key: 'lifecycle', label: 'Lifecycle', type: 'enum', values: LIFECYCLES, select: 'one', default: 'active', ...options,
+    filter: true, group: false, sort: false,
+    value: (row) => (archivedAt(row) == null ? 'active' : 'archived'),
+  };
+}
+
 const PUBLICATION_MODES = ['reviewed-document', 'published-report'] as const;
 
 export const BRIEFING_DECLARATION: EntityDeclaration<FeedbackCollection> = {
   entity: 'briefing',
   fields: [
+    lifecycleField((briefing) => briefing.archivedAt, { any: 'all' }),
     {
       key: 'publication', label: 'Publication', type: 'enum', values: PUBLICATION_MODES, select: 'many',
       filter: true, group: true, sort: false,
@@ -221,16 +233,11 @@ function briefingGroupProjects(group: BriefingGroup): string[] {
   return [...projects].sort();
 }
 
-const LIFECYCLES = ['active', 'archived'] as const;
 
 export const BRIEFING_GROUP_DECLARATION: EntityDeclaration<BriefingGroup> = {
   entity: 'briefing-group',
   fields: [
-    {
-      key: 'lifecycle', label: 'Lifecycle', type: 'enum', values: LIFECYCLES, select: 'one', any: 'all', default: 'active',
-      filter: true, group: false, sort: false,
-      value: (group) => (group.archivedAt == null ? 'active' : 'archived'),
-    },
+    lifecycleField((group) => group.archivedAt, { any: 'all' }),
     { key: 'title', label: 'Name', type: 'text', ...SORT_ONLY, value: (group) => group.name },
     { key: 'created', label: 'Created', type: 'timestamp', ...SORT_ONLY, value: (group) => epochMs(group.createdAt) },
     { key: 'updated', label: 'Updated', type: 'timestamp', ...SORT_ONLY, value: (group) => epochMs(group.updatedAt) },
@@ -252,11 +259,7 @@ export const CONVERSATION_SOURCE_LABELS: Readonly<Record<(typeof CONVERSATION_SO
 export const CONVERSATION_DECLARATION: EntityDeclaration<ConversationSidebarConversation> = {
   entity: 'conversation',
   fields: [
-    {
-      key: 'lifecycle', label: 'Lifecycle', type: 'enum', values: LIFECYCLES, select: 'one', default: 'active',
-      filter: true, group: false, sort: false,
-      value: (conversation) => (conversation.archived_at == null ? 'active' : 'archived'),
-    },
+    lifecycleField((conversation) => conversation.archived_at),
     {
       key: 'source', label: 'Provider', type: 'enum', values: CONVERSATION_SOURCES, select: 'many', valueLabels: CONVERSATION_SOURCE_LABELS,
       filter: true, group: true, sort: false,

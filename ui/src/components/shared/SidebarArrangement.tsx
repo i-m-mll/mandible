@@ -284,7 +284,7 @@ export function SidebarCategoryNode({ categories, category, fold, bodyAs, childr
       onToggle={() => fold.toggle(key)}
       reorder={categories.reorder.binding(category.id)}
       drop={categories.dropTarget(category.id)}
-      menu={{ label: `Category actions for ${category.label}`, commands: categories.nodeCommands(category) }}
+      overflow={{ label: `Category actions for ${category.label}`, commands: categories.nodeCommands(category) }}
     >
       {children}
     </SidebarGroupNode>
