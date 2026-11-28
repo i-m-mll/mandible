@@ -501,7 +501,7 @@
 
 .attribution-identity__trigger {
   display: inline-flex;
-  align-items: center;
+  align-items: baseline;
   gap: 6px;
   min-width: 0;
   padding: 0;
@@ -521,14 +521,15 @@
 
 .attribution-identity__provider,
 .issue-footer__provider {
-  width: 12px;
-  height: 12px;
+  height: 10px;
   flex: none;
+  align-self: center;
   color: var(--text-secondary);
 }
 
 .attribution-identity__seal {
   display: inline-flex;
+  align-self: center;
   color: var(--accent-green);
 }
 
