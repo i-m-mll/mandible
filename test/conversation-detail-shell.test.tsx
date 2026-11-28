@@ -3,7 +3,7 @@ import { sparseConversationBlockId } from '../src/conversations/structure-cache'
 import { mockChatViewport, mockManagedSettings, mockConversationMetadataTransport } from './helpers/conversation-ui-transport';
 import { installReadingBrowserFixture } from './helpers/reading-browser-fixture';
 import { establishTestClientAccess } from './helpers/local-client-access';
-import { act, cleanup, fireEvent, screen, waitFor } from './helpers/dom.js';
+import { act, cleanup, fireEvent, screen, waitFor, advanceTimers } from './helpers/dom.js';
 import { render } from './helpers/notice-test-render';
 import { CancelledError } from '@tanstack/react-query';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -881,7 +881,7 @@ describe('open transcript liveness follows the active view', () => {
       </AppShellProvider>
     );
     const mounted = render(view(true));
-    for (let step = 0; step < 10; step += 1) await act(() => vi.advanceTimersByTimeAsync(100));
+    for (let step = 0; step < 10; step += 1) await advanceTimers(100);
     const row = screen.getByText(/Earlier turn/);
     const windowReads = () => vi.mocked(api.getConversationWindow).mock.calls.length;
     const before = windowReads();
@@ -898,12 +898,12 @@ describe('open transcript liveness follows the active view', () => {
       applyConversationSse(queryClient, 'conversation:updated', second % 2 === 0
         ? { id: live.id, block_count: 4 }
         : { id: live.id, block_count: 4, append: { from_position: 3, blocks: [grown[3]] } });
-      await act(() => vi.advanceTimersByTimeAsync(1_000));
+      await advanceTimers(1_000);
     }
     expect(windowReads()).toBe(before);
 
     mounted.rerender(view(true));
-    await act(() => vi.advanceTimersByTimeAsync(5_000));
+    await advanceTimers(5_000);
     expect(windowReads()).toBe(before + 1);
     expect(screen.getByText(/Earlier turn/)).toBe(row);
     expect(screen.getByText(/Hidden follow-up/)).toBeTruthy();

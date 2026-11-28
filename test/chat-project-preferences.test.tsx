@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { act, cleanup, render, screen, waitFor } from './helpers/dom.js';
+import { act, cleanup, render, screen, waitFor, advanceTimers } from './helpers/dom.js';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { waitUntilPasses } from './helpers/wait-until.js';
 
@@ -112,7 +112,7 @@ describe('Chat project preference migration', () => {
     await waitUntilPasses(() => {
       expect(screen.getByRole('status').getAttribute('data-notice')).toBeTruthy();
     });
-    await vi.advanceTimersByTimeAsync(1500);
+    await advanceTimers(1500);
     expect(api.getChatShownProjectsPreference).toHaveBeenCalledTimes(1);
     window.dispatchEvent(new Event('focus'));
     await waitUntilPasses(() => expect(screen.getByRole('status').getAttribute('data-ready')).toBe('true'));

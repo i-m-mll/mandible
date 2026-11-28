@@ -1,7 +1,7 @@
 import { mockConversationMetadataTransport } from './helpers/conversation-ui-transport';
 // @vitest-environment jsdom
 import { establishTestClientAccess } from './helpers/local-client-access';
-import { act, cleanup, fireEvent, render, screen, within } from "./helpers/dom.js";
+import { act, cleanup, fireEvent, render, screen, within, advanceTimers } from "./helpers/dom.js";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import * as api from "../ui/src/api.js";
@@ -105,7 +105,7 @@ function sidebar() {
 }
 async function tick(ms = 25) {
   await act(async () => {});
-  await act(async () => { await vi.advanceTimersByTimeAsync(ms); });
+  await advanceTimers(ms);
   await act(async () => {});
 }
 function search(value: string) {
@@ -316,7 +316,7 @@ describe("conversation full-text UI request path", () => {
     fireEvent.input(screen.getByRole("textbox", { name: "Search chats" }), {
       target: { value: " body needle " },
     });
-    await vi.advanceTimersByTimeAsync(350);
+    await advanceTimers(350);
 
     expect(getConversationSidebar).toHaveBeenLastCalledWith(expect.objectContaining({
       search: "body needle",

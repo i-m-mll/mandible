@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { act, cleanup, render, screen } from './helpers/dom.js';
+import { act, cleanup, render, screen, advanceTimers } from './helpers/dom.js';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import type { ReactNode } from 'react';
 import { AppShellProvider, useAppShell, useLiveLoad, useRouteLoad } from '../ui/src/app-shell';
@@ -89,15 +89,15 @@ it('runs a live load on activation, on its interval and on signals, only while a
 
   const rendered = render(view(true));
   expect(load).toHaveBeenCalledTimes(1);
-  await act(() => vi.advanceTimersByTimeAsync(30_000));
+  await advanceTimers(30_000);
   expect(load).toHaveBeenCalledTimes(3);
   act(() => signal());
-  await act(() => vi.advanceTimersByTimeAsync(1_000));
+  await advanceTimers(1_000);
   expect(load).toHaveBeenCalledTimes(4);
 
   rendered.rerender(view(false));
   act(() => signal());
-  await act(() => vi.advanceTimersByTimeAsync(TEN_MINUTES_MS));
+  await advanceTimers(TEN_MINUTES_MS);
   expect(load).toHaveBeenCalledTimes(4);
 
   rendered.rerender(view(true));
@@ -122,11 +122,11 @@ it('releases the warmup barrier when a hung route load is abandoned', async () =
   expect(entries).toHaveLength(1);
   let settled = false;
   void entries[0].then(() => { settled = true; });
-  await act(() => vi.advanceTimersByTimeAsync(TEN_MINUTES_MS));
+  await advanceTimers(TEN_MINUTES_MS);
   expect(settled).toBe(false);
 
   rendered.rerender(<BarrierShell active={false} />);
-  await act(() => vi.advanceTimersByTimeAsync(0));
+  await advanceTimers(0);
   expect(settled).toBe(true);
 });
 
@@ -142,14 +142,14 @@ it('coalesces a burst of live signals into the in-flight load and one trailing r
   expect(load).toHaveBeenCalledTimes(1);
 
   act(() => { for (let event = 0; event < 100; event += 1) signal(); });
-  await act(() => vi.advanceTimersByTimeAsync(5_000));
+  await advanceTimers(5_000);
   expect(load).toHaveBeenCalledTimes(1);
 
   await act(async () => { finish(); });
-  await act(() => vi.advanceTimersByTimeAsync(0));
+  await advanceTimers(0);
   expect(load).toHaveBeenCalledTimes(2);
   await act(async () => { finish(); });
-  await act(() => vi.advanceTimersByTimeAsync(5_000));
+  await advanceTimers(5_000);
   expect(load).toHaveBeenCalledTimes(2);
 });
 
@@ -167,10 +167,10 @@ it('aborts a hung live load at its deadline, logs it, and keeps serving signals'
   }
   render(<Shell active><Probe /></Shell>);
   act(() => signal());
-  await act(() => vi.advanceTimersByTimeAsync(LIVE_REFRESH_DEADLINE_MS - 1));
+  await advanceTimers(LIVE_REFRESH_DEADLINE_MS - 1);
   expect(load).toHaveBeenCalledTimes(1);
 
-  await act(() => vi.advanceTimersByTimeAsync(1));
+  await advanceTimers(1);
   expect(signals[0].reason).toBeInstanceOf(RefreshDeadlineError);
   expect(consoleError).toHaveBeenCalledWith(expect.any(RefreshDeadlineError));
   expect(load).toHaveBeenCalledTimes(2);
@@ -185,20 +185,20 @@ it('Logs makes no requests while hidden, whatever the event stream does, and rel
   );
 
   const rendered = render(view(true));
-  await act(() => vi.advanceTimersByTimeAsync(0));
+  await advanceTimers(0);
   expect(loadLogs).toHaveBeenCalledTimes(1);
   const row = screen.getAllByText('kept-entry')[0];
 
   rendered.rerender(view(false));
   for (let second = 0; second < TEN_MINUTES_MS / 1_000; second += 1) {
     emit();
-    await act(() => vi.advanceTimersByTimeAsync(1_000));
+    await advanceTimers(1_000);
   }
   expect(loadLogs).toHaveBeenCalledTimes(1);
 
   rendered.rerender(view(true));
   expect(screen.getAllByText('kept-entry')[0]).toBe(row);
-  await act(() => vi.advanceTimersByTimeAsync(0));
+  await advanceTimers(0);
   expect(loadLogs).toHaveBeenCalledTimes(2);
   expect(screen.getAllByText('kept-entry')[0]).toBe(row);
 });
@@ -211,11 +211,11 @@ it('starts no load for a view mounted while the document is hidden, and loads on
       <LogsView loadLogs={loadLogs as typeof import('../ui/src/api').getLogs} createSse={() => client} />
     </Shell>,
   );
-  await act(() => vi.advanceTimersByTimeAsync(TEN_MINUTES_MS));
+  await advanceTimers(TEN_MINUTES_MS);
   expect(loadLogs).not.toHaveBeenCalled();
 
   act(() => setDocumentVisibility('visible'));
-  await act(() => vi.advanceTimersByTimeAsync(0));
+  await advanceTimers(0);
   expect(loadLogs).toHaveBeenCalledTimes(1);
   expect(screen.getAllByText('kept-entry').length).toBeGreaterThan(0);
 });
@@ -227,14 +227,14 @@ it('Logs reads at most once per second while shown, however many events arrive',
       <LogsView loadLogs={loadLogs as typeof import('../ui/src/api').getLogs} createSse={() => client} />
     </Shell>,
   );
-  await act(() => vi.advanceTimersByTimeAsync(0));
+  await advanceTimers(0);
   expect(loadLogs).toHaveBeenCalledTimes(1);
 
   for (let repo = 0; repo < 100; repo += 1) {
     emit();
-    await act(() => vi.advanceTimersByTimeAsync(10));
+    await advanceTimers(10);
   }
-  await act(() => vi.advanceTimersByTimeAsync(2_000));
+  await advanceTimers(2_000);
   expect(loadLogs.mock.calls.length).toBeGreaterThan(1);
   expect(loadLogs.mock.calls.length).toBeLessThanOrEqual(4);
 });
@@ -251,12 +251,12 @@ it('Logs shows a read that hangs past the deadline as a failed load, then reads 
       <LogsView loadLogs={loadLogs as typeof import('../ui/src/api').getLogs} createSse={() => client} />
     </Shell>,
   );
-  await act(() => vi.advanceTimersByTimeAsync(LIVE_REFRESH_DEADLINE_MS));
+  await advanceTimers(LIVE_REFRESH_DEADLINE_MS);
   expect(loadLogs).toHaveBeenCalledTimes(1);
   expect(screen.getAllByText(/did not finish within 20 s/).length).toBeGreaterThan(0);
 
   emit();
-  await act(() => vi.advanceTimersByTimeAsync(0));
+  await advanceTimers(0);
   expect(loadLogs).toHaveBeenCalledTimes(2);
   expect(screen.getAllByText('kept-entry').length).toBeGreaterThan(0);
 });

@@ -3,7 +3,8 @@
  * give up after one second by default, which a loaded machine exceeds; here
  * they share the state deadline in ./wait-until.ts instead.
  */
-import { configure } from '@testing-library/react';
+import { act, configure } from '@testing-library/react';
+import { vi } from 'vitest';
 import { STATE_DEADLINE_MS } from './wait-until.js';
 import { guardFixtureWork } from './strict-ui-fixture.js';
 import { getConfig } from '@testing-library/dom';
@@ -16,3 +17,12 @@ const actAsyncWrapper = getConfig().asyncWrapper;
 configure({ asyncUtilTimeout: STATE_DEADLINE_MS, asyncWrapper: callback => guardFixtureWork(() => actAsyncWrapper(callback)) });
 
 export * from '@testing-library/react';
+
+/**
+ * Advance fake timers inside act, so the renders and effects their callbacks
+ * schedule flush before the test observes the DOM. React's scheduler runs on
+ * the real event loop, which fake timers do not drive.
+ */
+export async function advanceTimers(ms: number): Promise<void> {
+  await act(() => vi.advanceTimersByTimeAsync(ms));
+}

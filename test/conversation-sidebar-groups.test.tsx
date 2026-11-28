@@ -3,7 +3,7 @@ import { installReadingBrowserFixture } from './helpers/reading-browser-fixture'
 import { installReadingPresentationFixture } from './helpers/reading-presentation-fixture';
 import { mockChatViewport, mockManagedSettings, mockConversationMetadataTransport } from './helpers/conversation-ui-transport';
 import { establishTestClientAccess } from './helpers/local-client-access';
-import { cleanup, fireEvent, render, renderHook, act, screen, waitFor, within } from './helpers/dom.js';
+import { cleanup, fireEvent, render, renderHook, act, screen, waitFor, within, advanceTimers } from './helpers/dom.js';
 import { QueryClientProvider } from '@tanstack/react-query';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -604,24 +604,24 @@ describe('Chat sidebar liveness follows the active view', () => {
     vi.useFakeTimers();
     const sidebar = mockSidebar();
     const setActive = renderShell(true);
-    await vi.advanceTimersByTimeAsync(350);
+    await advanceTimers(350);
     const pinnedRows = () => screen.getAllByRole('button', { name: /^Open conversation Pinned/ });
     const order = pinnedRows().map((row) => row.getAttribute('aria-label'));
     const selected = screen.getByRole('button', { name: 'Open conversation Project one' });
     fireEvent.click(selected);
-    await vi.advanceTimersByTimeAsync(350);
+    await advanceTimers(350);
     expect(selected.getAttribute('aria-current')).toBe('true');
     const before = sidebar.calls();
 
     setActive(false);
     for (let index = 0; index < 600; index += 1) {
       applyConversationSse(queryClient, index % 100 === 0 ? 'conversation:new' : 'conversation:updated', unlisted(index));
-      await vi.advanceTimersByTimeAsync(1_000);
+      await advanceTimers(1_000);
     }
     expect(sidebar.calls()).toBe(before);
 
     setActive(true);
-    await vi.advanceTimersByTimeAsync(5_000);
+    await advanceTimers(5_000);
     expect(sidebar.calls()).toBe(before + 1);
     expect(pinnedRows().map((row) => row.getAttribute('aria-label'))).toEqual(order);
     expect(screen.getByRole('button', { name: 'Open conversation Project one' })).toBe(selected);
@@ -632,7 +632,7 @@ describe('Chat sidebar liveness follows the active view', () => {
     vi.useFakeTimers();
     const sidebar = mockSidebar();
     renderShell(true);
-    await vi.advanceTimersByTimeAsync(350);
+    await advanceTimers(350);
     const before = sidebar.calls();
 
     for (let index = 0; index < 100; index += 1) {
@@ -640,15 +640,15 @@ describe('Chat sidebar liveness follows the active view', () => {
         id: `old-${index}`, block_count: 40, append: { from_position: 39, blocks: [] },
       });
       applyConversationSse(queryClient, 'conversation:updated', { id: pinnedOne.id, block_count: 3 + index });
-      await vi.advanceTimersByTimeAsync(50);
+      await advanceTimers(50);
     }
     expect(sidebar.calls()).toBe(before);
 
     for (let index = 0; index < 100; index += 1) {
       applyConversationSse(queryClient, 'conversation:updated', unlisted(index));
-      await vi.advanceTimersByTimeAsync(50);
+      await advanceTimers(50);
     }
-    await vi.advanceTimersByTimeAsync(1_000);
+    await advanceTimers(1_000);
     const refetches = sidebar.calls() - before;
     expect(refetches).toBeGreaterThan(0);
     expect(refetches).toBeLessThanOrEqual(6);
@@ -660,7 +660,7 @@ describe('Chat sidebar liveness follows the active view', () => {
     const sidebar = mockSidebar();
     const respond = vi.mocked(api.getConversationSidebar).getMockImplementation()!;
     renderShell(true);
-    await vi.advanceTimersByTimeAsync(350);
+    await advanceTimers(350);
     const before = sidebar.calls();
     vi.mocked(api.getConversationSidebar).mockImplementationOnce(async (params) => {
       await new Promise<void>((resolve) => { release = resolve; });
@@ -668,11 +668,11 @@ describe('Chat sidebar liveness follows the active view', () => {
     });
 
     applyConversationSse(queryClient, 'conversation:updated', unlisted(0));
-    await vi.advanceTimersByTimeAsync(1_000);
+    await advanceTimers(1_000);
     expect(sidebar.calls()).toBe(before + 1);
     applyConversationSse(queryClient, 'conversation:updated', unlisted(1));
     release!();
-    await vi.advanceTimersByTimeAsync(2_000);
+    await advanceTimers(2_000);
     expect(sidebar.calls()).toBe(before + 2);
   });
 });
