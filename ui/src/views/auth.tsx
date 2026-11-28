@@ -27,11 +27,13 @@ import { SidebarSearchFilterHeader } from '../components/shared/SidebarSearchFil
 import { IconTabList, type IconTab } from '../components/shared/IconTabList';
 import { RequestListRow } from '../components/shared/RequestListRow';
 import { SidebarItemBadge, SidebarItemRow } from '../components/shared/SidebarItemRow';
-import { SidebarArrangedList, SidebarGroupBySection, useSidebarArrangement } from '../components/shared/SidebarArrangement';
+import { SidebarArrangedList, useSidebarArrangement } from '../components/shared/SidebarArrangement';
 import { useProjectLabels } from '../hooks/useProjectLabels';
 import { useSidebarFold } from '../components/shared/sidebar-fold';
 import type { SidebarReorderBinding } from '../components/shared/sidebar-order';
-import { APPROVAL_DECLARATION } from '../types/entity-metadata';
+import { APPROVAL_DECLARATION, isHistoricalApprovalStatus } from '../types/entity-metadata';
+import { matchesEntityFilter } from '../query/entity-filter';
+import { EntityFilterMenu, entityFilterCount, useEntityQuery } from '../components/shared/EntityFilterMenu';
 import type { MarkdownPreviewPolicy } from '../components/markdown/preview';
 
 import { linkifyResourceRefs as linkifyArtifactRefs } from '../resource-refs';
@@ -72,7 +74,6 @@ import {
 import { exhausted } from '../../../src/exhaustive';
 import type { AuthConvergence } from '../../../src/types';
 import {
-  AUTH_REQUEST_TYPES,
   type AuthRequestType,
   describeHolds,
   isAuthDependencyReady,
@@ -89,7 +90,7 @@ import { useEntityRoute } from '../hooks/useEntityRoute';
 import { EntityRouteState, isUnopenedEntityRoute } from '../components/shared/EntityRouteState';
 import { authChangeBreakdownStorageKey } from './auth-change-breakdown-state';
 import { AUTH_TYPE_META, isFailedLikeStatus } from './auth-presentation';
-import { ActivityIndicator, FadeText, StatusIndicator } from '@window-shell/react/indicators';
+import { ActivityIndicator, StatusIndicator } from '@window-shell/react/indicators';
 import { authState, relabel, STATES, stepState, type StatusEntry } from '../components/shared/status';
 import { navigateAuthFile, navigateAuthReviewView, useAuthReviewNavigation, type AuthBreakdownSnapshot, type AuthReviewNavigation, type AuthReviewView } from './auth-review-navigation';
 
@@ -436,10 +437,7 @@ function visibleExecutionAttempts(request: AuthRequest): AuthExecutionAttempt[] 
   return attempts.length > 1 || attempts.some((attempt) => attempt.result === 'failed') ? attempts : [];
 }
 
-function isHistoryStatus(status: string): boolean {
-  return status === 'completed' || status === 'rejected' || status === 'withdrawn' || status === 'superseded'
-    || status === 'returned' || status === 'dismissed' || status === 'error';
-}
+const isHistoryStatus = isHistoricalApprovalStatus;
 
 function isActiveApprovalStatus(status: string): boolean {
   return status === 'approved' || status === 'executing';
@@ -861,14 +859,6 @@ function isBranchMerged(
 function getRequestHash(request: AuthRequest): string {
   const id = getAuthId(request);
   return id ? id.slice(0, 8) : '';
-}
-
-function getStatusOrder(request: AuthRequest): number {
-  const status = getAuthStatus(request);
-  if (status === 'pending') return 0;
-  if (status === 'approved' || status === 'executing') return 1;
-  if (isFailedLikeStatus(status)) return 2;
-  return 3;
 }
 
 function getSubmissionTimestampLabel(request: AuthRequest): string {
@@ -2190,12 +2180,6 @@ export function AuthHooksPanel({
   );
 }
 
-const AUTH_TYPE_OPTIONS: { value: AuthRequestType | 'all'; label: string }[] = [
-  { value: 'all', label: 'All types' },
-  ...AUTH_REQUEST_TYPES.map(value => ({ value, label: AUTH_TYPE_META[value].label })),
-];
-
-type AuthFilterMode = 'active' | 'all' | 'historical';
 
 export function AuthQueueView({
   queue,
@@ -2223,21 +2207,8 @@ export function AuthQueueView({
   const routeResolution = useEntityRoute('auth', entityRef);
   const initialRequestId = routeResolution.status === 'resolved' && typeof routeResolution.entity.id === 'string'
     ? routeResolution.entity.id : undefined;
-  // Sidebar filter: Active (default) | All | Historical
-  const [filterMode, setFilterMode] = useState<AuthFilterMode>('active');
-
-  // Type filter: 'all' = show all types
-  const [typeFilter, setTypeFilter] = useState<AuthRequestType | 'all'>('all');
-
-  // Repo filter: null = show all repos
-  const [repoFilter, setRepoFilter] = useState<string | null>(null);
-
-  // Branch filter: null = show all branches within the selected repo
-  const [branchFilter, setBranchFilter] = useState<string | null>(null);
-
-  // Branch autocomplete input text (separate from the committed filter value)
-  const [branchInput, setBranchInput] = useState<string>('');
   const [authSearch, setAuthSearch] = useState('');
+  const projectLabel = useProjectLabels();
   const [filterMenuOpen, setFilterMenuOpen] = useState(false);
 
   // Local selection state — mirrors app state via onSelectAuth
@@ -2443,42 +2414,10 @@ export function AuthQueueView({
       .sort((a, b) => getResolvedAtMs(b) - getResolvedAtMs(a));
   }, [queue, historyQueue, recentlyResolved, activeIds]);
 
-  type SortMode = 'newest' | 'oldest' | 'status';
-  const [sortMode, setSortMode] = useState<SortMode>('newest');
-  const [customOrder, setCustomOrder] = useState<string[] | null>(null);
-
-  const sortedActiveQueue = useMemo(() => {
-    const sorted = [...activeQueue];
-    switch (sortMode) {
-      case 'oldest':
-        return sorted.sort((a, b) => (getCreatedAtMs(a) ?? 0) - (getCreatedAtMs(b) ?? 0));
-      case 'status':
-        return sorted.sort((a, b) => getStatusOrder(a) - getStatusOrder(b));
-      case 'newest':
-      default:
-        return sorted.sort((a, b) => (getCreatedAtMs(b) ?? 0) - (getCreatedAtMs(a) ?? 0));
-    }
-  }, [activeQueue, sortMode]);
-
-  const orderedActiveQueue = useMemo(() => {
-    if (!customOrder) return sortedActiveQueue;
-    const byId = new Map(sortedActiveQueue.map((request) => [getAuthId(request), request]));
-    const ordered = customOrder
-      .map((id) => byId.get(id))
-      .filter((request): request is AuthRequest => Boolean(request));
-    for (const request of sortedActiveQueue) {
-      const id = getAuthId(request);
-      if (!customOrder.includes(id)) {
-        ordered.push(request);
-      }
-    }
-    return ordered;
-  }, [customOrder, sortedActiveQueue]);
-
-  const handleSortChange = useCallback((nextMode: SortMode) => {
-    setSortMode(nextMode);
-    setCustomOrder(null);
-  }, []);
+  const orderedActiveQueue = useMemo(
+    () => [...activeQueue].sort((a, b) => (getCreatedAtMs(b) ?? 0) - (getCreatedAtMs(a) ?? 0)),
+    [activeQueue],
+  );
 
   const hasActiveList = orderedActiveQueue.length + lingeringQueue.length > 0;
   const [, setTimeTick] = useState(0);
@@ -2724,7 +2663,11 @@ export function AuthQueueView({
     }
   }, [handleApprove, handleRetry, handleToggleActionVeto]);
 
-  // Build the sidebar list based on the active filter mode
+  const queueRows = useMemo(() => [...queue, ...(historyQueue ?? [])], [queue, historyQueue]);
+  const authQuery = useEntityQuery(APPROVAL_DECLARATION, authSearch, queueRows, projectLabel);
+  const filterMode = authQuery.filter.values.queue?.[0] ?? 'active';
+
+  // The queue chooses the source list, which keeps recently resolved requests in the active queue for a while.
   const sidebarItems = useMemo((): AuthRequest[] => {
     if (filterMode === 'active') {
       // Active = pending, queued, executing, recently-failed — plus lingering
@@ -2748,115 +2691,19 @@ export function AuthQueueView({
     return [...allActive, ...allHistory];
   }, [filterMode, orderedActiveQueue, lingeringQueue, historyRequests]);
 
-  // Derive unique repo names from all sidebar items (before repo filtering),
-  // sorted by most recent activity (most-recently-touched repo first).
-  // Bug: 74dd78b — sort repos by recency instead of alphabetically
-  const uniqueRepos = useMemo((): string[] => {
-    // Track the latest timestamp per repo
-    const repoLatest = new Map<string, number>();
-    for (const r of sidebarItems) {
-      const repo = r.repo && r.repo.trim() ? r.repo.trim() : null;
-      if (!repo) continue;
-      const ts =
-        getTimestampMs(r.resolved_at ?? null) ??
-        getTimestampMs(r.last_executed_at ?? null) ??
-        getTimestampMs(r.created_at ?? null) ??
-        0;
-      const existing = repoLatest.get(repo) ?? 0;
-      if (ts > existing) repoLatest.set(repo, ts);
-    }
-    return Array.from(repoLatest.entries())
-      .sort(([, a], [, b]) => b - a)
-      .map(([repo]) => repo)
-      // Bug: bdcc1f5 — filter out old worktree directory artifacts and non-canonical names
-      .filter((repo) =>
-        !repo.toLowerCase().startsWith('feature') &&
-        !repo.includes('__') &&
-        repo !== 'main' &&
-        repo !== 'Main' &&
-        repo !== 'test' &&
-        repo !== 'tmp'
-      );
-  }, [sidebarItems]);
-
-  // Derive unique head-branch names for the currently selected repo (for autocomplete).
-  // Bug: 74dd78b — branch autocomplete within selected repo
-  const uniqueBranchesForRepo = useMemo((): string[] => {
-    if (!repoFilter) return [];
-    const branchLatest = new Map<string, number>();
-    for (const r of sidebarItems) {
-      const repo = r.repo && r.repo.trim() ? r.repo.trim() : null;
-      if (repo !== repoFilter) continue;
-      const branch = (r.head_branch ?? r.head ?? '').trim();
-      if (!branch) continue;
-      const ts =
-        getTimestampMs(r.resolved_at ?? null) ??
-        getTimestampMs(r.last_executed_at ?? null) ??
-        getTimestampMs(r.created_at ?? null) ??
-        0;
-      const existing = branchLatest.get(branch) ?? 0;
-      if (ts > existing) branchLatest.set(branch, ts);
-    }
-    return Array.from(branchLatest.entries())
-      .sort((a, b) => b[1] - a[1])
-      .map(([branch]) => branch);
-  }, [sidebarItems, repoFilter]);
-
-  // Reset repoFilter if it no longer exists in the current list;
-  // also reset branchFilter whenever repoFilter changes.
-  useEffect(() => {
-    if (repoFilter && !uniqueRepos.includes(repoFilter)) {
-      setRepoFilter(null);
-      setBranchFilter(null);
-      setBranchInput('');
-    }
-  }, [uniqueRepos, repoFilter]);
-
-  // Apply type, repo, and branch filters on top of the mode-filtered list
   const filteredSidebarItems = useMemo((): AuthRequest[] => {
-    let items = sidebarItems;
-    const query = authSearch.trim().toLowerCase();
-    if (query) {
-      items = items.filter((r) => {
-        const values = [
-          getAuthId(r),
-          getAuthTitle(r),
-          getAuthStatus(r),
-          getAuthType(r),
-          r.repo ?? '',
-          r.head_branch ?? r.head ?? '',
-          r.base_branch ?? r.base ?? '',
-          r.commit_message ?? '',
-        ];
-        return values.some((value) => String(value).toLowerCase().includes(query));
-      });
-    }
-    if (typeFilter !== 'all') {
-      items = items.filter((r) => getAuthType(r) === typeFilter);
-    }
-    if (repoFilter) {
-      items = items.filter((r) => {
-        const repo = r.repo && r.repo.trim() ? r.repo.trim() : null;
-        return repo === repoFilter;
-      });
-    }
-    if (branchFilter) {
-      items = items.filter((r) => {
-        const branch = (r.head_branch ?? r.head ?? '').trim();
-        return branch === branchFilter;
-      });
-    }
-    return items;
-  }, [sidebarItems, authSearch, typeFilter, repoFilter, branchFilter]);
+    const rowFilter = { ...authQuery.filter, values: { ...authQuery.filter.values, queue: ['all'] } };
+    return sidebarItems.filter((request) => matchesEntityFilter(authQuery.model, rowFilter, request));
+  }, [authQuery.filter, authQuery.model, sidebarItems]);
 
-  const searchingApprovals = Boolean(authSearch.trim());
+  const searchingApprovals = Boolean(authQuery.filter.text.trim());
   const fold = useSidebarFold('auth', searchingApprovals);
   const arrangement = useSidebarArrangement<AuthRequest>({
     view: 'approvals',
     declaration: APPROVAL_DECLARATION,
     rows: filteredSidebarItems,
     getId: getAuthId,
-    projectLabel: useProjectLabels(),
+    projectLabel,
     rowLabel: (request) => stripMarkdownText(getAuthTitle(request)),
     searching: searchingApprovals,
   });
@@ -3043,28 +2890,8 @@ export function AuthQueueView({
       onSelectAuth?.(firstId);
     }
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [filterMode, authSearch, typeFilter, repoFilter, branchFilter, filteredSidebarItems]);
+  }, [authSearch, filteredSidebarItems]);
 
-  const clearAuthFilters = useCallback(() => {
-    releaseDeepLink();
-    setFilterMode('active');
-    setTypeFilter('all');
-    setRepoFilter(null);
-    setBranchFilter(null);
-    setBranchInput('');
-    setSortMode('newest');
-    setCustomOrder(null);
-  }, [releaseDeepLink]);
-
-  const activeFilterSummary = useMemo(() => {
-    const labels: string[] = [];
-    if (filterMode !== 'active') labels.push(filterMode);
-    if (typeFilter !== 'all') labels.push(AUTH_TYPE_META[typeFilter].label);
-    if (repoFilter) labels.push(repoFilter.includes('/') ? repoFilter.split('/')[1] : repoFilter);
-    if (branchFilter) labels.push(branchFilter.split('/').pop() ?? branchFilter);
-    if (filterMode === 'active' && sortMode !== 'newest') labels.push(sortMode);
-    return labels.join(' · ');
-  }, [branchFilter, filterMode, repoFilter, sortMode, typeFilter]);
 
   // Render the action buttons for the selected request in the detail panel
   const renderDetailActions = (request: AuthRequest, review: AuthRequestReviewState, openCandidate: () => void, rejectButton: RefObject<HTMLButtonElement | null>): JSX.Element | null => {
@@ -3204,146 +3031,27 @@ export function AuthQueueView({
                   setFilterMenuOpen(false);
                 }
               }}
+            complete={authQuery.complete}
             filterTrigger={{
               ariaLabel: 'Advanced approval filters',
               title: 'Advanced approval filters',
               open: filterMenuOpen,
-              active: Boolean(activeFilterSummary),
+              count: entityFilterCount(authQuery, arrangement.sort),
               onToggle: () => setFilterMenuOpen((prev) => !prev),
             }}
-            summarySlot={activeFilterSummary ? <FadeText>{activeFilterSummary}</FadeText> : undefined}
             panel={filterMenuOpen ? {
               id: 'auth-filter-panel',
               variant: 'popover',
               ariaLabel: 'Approval filter and sort controls',
               onDismiss: () => setFilterMenuOpen(false),
               children: (
-                <>
-              <div className="sidebar-search-filter__section sidebar-search-filter__section--header">
-                <span>Filters</span>
-                <button type="button" className="sidebar-search-filter__clear-action" onClick={clearAuthFilters}>Clear</button>
-              </div>
-              <div className="sidebar-search-filter__section">
-                <span className="sidebar-search-filter__label">Queue</span>
-                <div className="sidebar-search-filter__options sidebar-search-filter__options--segmented">
-                  {(['active', 'all', 'historical'] as AuthFilterMode[]).map((mode) => (
-                    <button key={mode} type="button" className={`sidebar-search-filter__option${filterMode === mode ? ' sidebar-search-filter__option--active' : ''}`} onClick={() => { releaseDeepLink(); setFilterMode(mode); }}>
-                      {mode}
-                    </button>
-                  ))}
-                </div>
-              </div>
-              {filterMode === 'active' && (
-                <div className="sidebar-search-filter__section">
-                  <span className="sidebar-search-filter__label">Sort</span>
-                  <div className="sidebar-search-filter__options sidebar-search-filter__options--segmented">
-                    {(['newest', 'oldest', 'status'] as SortMode[]).map((mode) => (
-                      <button key={mode} type="button" className={`sidebar-search-filter__option${sortMode === mode ? ' sidebar-search-filter__option--active' : ''}`} onClick={() => handleSortChange(mode)}>
-                        {mode}
-                      </button>
-                    ))}
-                  </div>
-                </div>
-              )}
-              <div className="sidebar-search-filter__section">
-                <span className="sidebar-search-filter__label">Type</span>
-                <div className="sidebar-search-filter__options">
-                  {AUTH_TYPE_OPTIONS.map((opt) => (
-                    <button key={opt.value} type="button" className={`sidebar-search-filter__option${typeFilter === opt.value ? ' sidebar-search-filter__option--active' : ''}`} onClick={() => { releaseDeepLink(); setTypeFilter(opt.value); }}>
-                      {opt.label}
-                    </button>
-                  ))}
-                </div>
-              </div>
-              {uniqueRepos.length > 1 && (
-                <div className="sidebar-search-filter__section">
-                  <span className="sidebar-search-filter__label">Repo</span>
-                  <div className="sidebar-search-filter__options">
-                    <button
-                      type="button"
-                      className={`sidebar-search-filter__option${repoFilter === null ? ' sidebar-search-filter__option--active' : ''}`}
-                      onClick={() => {
-                        releaseDeepLink();
-                        setRepoFilter(null);
-                        setBranchFilter(null);
-                        setBranchInput('');
-                      }}
-                    >
-                      All repos
-                    </button>
-                    {uniqueRepos.map((repo) => {
-                      const displayName = repo.includes('/') && repo.split('/').length === 2 ? repo.split('/')[1] : repo;
-                      return (
-                        <button
-                          key={repo}
-                          type="button"
-                          className={`sidebar-search-filter__option${repoFilter === repo ? ' sidebar-search-filter__option--active' : ''}`}
-                          onClick={() => {
-                            releaseDeepLink();
-                            setRepoFilter(repoFilter === repo ? null : repo);
-                            setBranchFilter(null);
-                            setBranchInput('');
-                          }}
-                        >
-                          {displayName}
-                        </button>
-                      );
-                    })}
-                  </div>
-                </div>
-              )}
-              {repoFilter && uniqueBranchesForRepo.length > 1 && (
-                <div className="sidebar-search-filter__section">
-                  <span className="sidebar-search-filter__label">Branch</span>
-                  <div className="auth-sidebar__branch-filter-row">
-                    <input
-                      type="text"
-                      className="auth-sidebar__branch-input"
-                      placeholder="Filter by branch..."
-                      value={branchInput}
-                      list="auth-branch-list"
-                      onChange={(e) => {
-                        releaseDeepLink();
-                        const val = (e.target as HTMLInputElement).value;
-                        setBranchInput(val);
-                        setBranchFilter(uniqueBranchesForRepo.includes(val) ? val : null);
-                      }}
-                    />
-                    {branchInput && (
-                      <button type="button" className="auth-sidebar__branch-clear" onClick={() => { releaseDeepLink(); setBranchInput(''); setBranchFilter(null); }} aria-label="Clear branch filter">
-                        <Icon name="dismiss" />
-                        </button>
-                    )}
-                  </div>
-                  <datalist id="auth-branch-list">
-                    {uniqueBranchesForRepo.map((branch) => <option key={branch} value={branch} />)}
-                  </datalist>
-                  <div className="auth-sidebar__branch-tags">
-                    {uniqueBranchesForRepo.slice(0, 5).map((branch) => (
-                      <button
-                        key={branch}
-                        type="button"
-                        className={`auth-sidebar__branch-tag${branchFilter === branch ? ' auth-sidebar__branch-tag--active' : ''}`}
-                        onClick={() => {
-                          releaseDeepLink();
-                          if (branchFilter === branch) {
-                            setBranchFilter(null);
-                            setBranchInput('');
-                          } else {
-                            setBranchFilter(branch);
-                            setBranchInput(branch);
-                          }
-                        }}
-                        title={branch}
-                      >
-                        {branch.split('/').pop() ?? branch}
-                      </button>
-                    ))}
-                  </div>
-                </div>
-              )}
-              <SidebarGroupBySection options={arrangement.groupByOptions} value={arrangement.groupBy} onChange={arrangement.setGroupBy} />
-                </>
+                <EntityFilterMenu
+                  state={authQuery}
+                  query={authSearch}
+                  onQueryChange={(value) => { releaseDeepLink(); setAuthSearch(value); }}
+                  groupBy={{ options: arrangement.groupByOptions, value: arrangement.groupBy, onChange: arrangement.setGroupBy }}
+                  sort={arrangement.sort}
+                />
               ),
             } : undefined}
           />
@@ -3352,19 +3060,13 @@ export function AuthQueueView({
       >
               {filteredSidebarItems.length === 0 ? (
                 <div className="auth-sidebar__empty">
-                  {authSearch
-                    ? 'No requests match the search.'
-                    : typeFilter !== 'all'
-                      ? `No ${AUTH_TYPE_META[typeFilter].label.toLowerCase()} requests.`
-                      : branchFilter
-                        ? `No requests for branch ${branchFilter.split('/').pop() ?? branchFilter}.`
-                        : repoFilter
-                          ? `No requests for ${repoFilter.includes('/') ? repoFilter.split('/')[1] : repoFilter}.`
-                          : filterMode === 'active'
-                            ? 'No active requests.'
-                            : filterMode === 'historical'
-                              ? 'No historical requests.'
-                              : 'No approval requests.'}
+                  {authQuery.filter.text.trim() || authQuery.constrained > 0
+                    ? 'No requests match the filter.'
+                    : filterMode === 'active'
+                      ? 'No active requests.'
+                      : filterMode === 'historical'
+                        ? 'No historical requests.'
+                        : 'No approval requests.'}
                 </div>
               ) : (
                 <SidebarArrangedList

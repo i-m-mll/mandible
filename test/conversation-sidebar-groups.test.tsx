@@ -387,7 +387,7 @@ describe('conversation sidebar groups', () => {
     await waitFor(() => expect(first.getAttribute('aria-current')).toBe('true'));
     fireEvent.click(screen.getByRole('button', { name: 'Show more' }));
     await waitFor(() => expect(screen.getByRole('button', { name: 'Open conversation Pinned two' })).toBeTruthy());
-    fireEvent.input(screen.getByRole('textbox', { name: 'Search chats' }), { target: { value: 'Pinned' } });
+    fireEvent.input(screen.getByRole('combobox', { name: 'Search chats' }), { target: { value: 'Pinned' } });
     await waitFor(() => expect(request).toHaveBeenCalledWith(expect.objectContaining({
       group_key: 'opaque:chats', cursor: 'pin-cursor', search: 'Pinned', limit: 1,
     })));

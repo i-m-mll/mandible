@@ -131,7 +131,7 @@ describe('ArtifactsView', () => {
     await waitFor(() => expect(selectedTitle()?.textContent).toBe('early-one.md'));
     await waitFor(() => expect(contentCalls.some((url) => url.includes(encodeURIComponent(firstArtifact.id)))).toBe(true));
 
-    fireEvent.click(screen.getByRole('button', { name: /early-two\.md/ }));
+    fireEvent.click(screen.getByRole('button', { name: /^early-two\.md/ }));
 
     await waitFor(() => expect(selectedTitle()?.textContent).toBe('early-two.md'));
     await waitFor(() => expect(contentCalls.some((url) => url.includes(encodeURIComponent(secondArtifact.id)))).toBe(true));
@@ -416,7 +416,7 @@ describe('ArtifactsView', () => {
     expect(selectedTitle()?.textContent).toBe('pinned-report.md');
     await awaitShownChoice(screen, 'Artifact version', 'v1');
     expect(screen.getAllByText('v1').length).toBeGreaterThan(0);
-    const pinnedRow = screen.getByRole('button', { name: /pinned-report\.md/ });
+    const pinnedRow = screen.getByRole('button', { name: /^pinned-report\.md/ });
     expect(pinnedRow.textContent).toContain('pinned-');
     expect(pinnedRow.textContent).toContain('report');
     expect(pinnedRow.textContent).not.toContain('v3');
@@ -470,7 +470,7 @@ describe('ArtifactsView', () => {
     const { rerender } = render(createElement(ArtifactsView, {}));
 
     await waitFor(() => expect(selectedTitle()?.textContent).toBe('hash-self-v1.md'));
-    fireEvent.click(screen.getByRole('button', { name: /hash-self-v2\.md/ }));
+    fireEvent.click(screen.getByRole('button', { name: /^hash-self-v2\.md/ }));
     await waitFor(() => expect(selectedTitle()?.textContent).toBe('hash-self-v2.md'));
     expect(window.location.pathname).toBe(`/artifact/${secondSeries.summary.ref}`);
 
@@ -526,13 +526,13 @@ it('clears mounted ref detail during resolution, ignores stale targets and prese
     }) }), { headers: { 'content-type': 'application/json' } })));
     expect(screen.queryByRole('heading', { name: 'Selected A.md' })).toBeNull();
     window.history.replaceState(null, '', '/artifact/artifact:missing-c?sidebar=hidden&agent_session=agent&sentinel=a%2Bb%26c');
-    fireEvent.click(screen.getByRole('button', { name: /Selected A.md/ }));
+    fireEvent.click(screen.getByRole('button', { name: /^Selected A.md/ }));
     expect(await screen.findByRole('heading', { name: 'Selected A.md' })).toBeTruthy();
     expect(window.location.pathname).toBe(`/artifact/${series.summary.ref}`);
     expect(Object.fromEntries(new URLSearchParams(window.location.search))).toEqual({ sidebar: 'hidden', agent_session: 'agent', sentinel: 'a+b&c' });
     rerender(createElement(ArtifactsView, routedArtifact('artifact:pending-d')));
     await waitFor(() => expect(waiting.has('artifact:pending-d')).toBe(true));
-    fireEvent.click(screen.getByRole('button', { name: /Selected A.md/ }));
+    fireEvent.click(screen.getByRole('button', { name: /^Selected A.md/ }));
     expect(await screen.findByRole('heading', { name: 'Selected A.md' })).toBeTruthy();
     await act(async () => waiting.get('artifact:pending-d')!(new Response(JSON.stringify({ resolution: makeArtifactResolution({
       status: 'resolved', ref: 'artifact:pending-d', artifact, target_type: 'artifact_blob', warnings: [],

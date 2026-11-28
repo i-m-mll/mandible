@@ -156,9 +156,8 @@ describe('SpacesSidebar live filter', () => {
     const input = screen.getByTestId('spaces-filter-input') as HTMLInputElement;
     fireEvent.input(input, { target: { value: 'a' } });
     fireEvent.click(screen.getByRole('button', { name: 'Space filter and sort options' }));
-    const menu = screen.getByRole('menu', { name: 'Space filter and sort options' });
-    expect(menu).toBeTruthy();
-    fireEvent.click(screen.getByRole('menuitemradio', { name: 'Name' }));
+    const sort = within(screen.getByRole('group', { name: 'Sort' }));
+    fireEvent.click(sort.getByRole('button', { name: 'Title' }));
     expect(input.value).toBe('a');
 
     const alpha = projectNode('Alpha');
@@ -177,7 +176,7 @@ describe('SpacesSidebar live filter', () => {
     expect(spaceOrder(projectNode('Alpha')))
       .toEqual(['Backlog', 'Roadmap']);
     fireEvent.click(screen.getByRole('button', { name: 'Space filter and sort options' }));
-    expect(screen.getByRole('menuitemradio', { name: 'Name' }).getAttribute('aria-checked')).toBe('true');
+    expect(within(screen.getByRole('group', { name: 'Sort' })).getByRole('button', { name: 'Title' }).getAttribute('aria-pressed')).toBe('true');
   });
 });
 

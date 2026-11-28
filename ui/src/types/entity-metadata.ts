@@ -1,6 +1,7 @@
-import { AUTH_REQUEST_STATUSES, AUTH_REQUEST_TYPES } from '../../../src/contracts';
+import { AUTH_REQUEST_STATUSES, AUTH_REQUEST_TYPES, SPACE_RENDERERS, type Space } from '../../../src/contracts';
 import { CONVERSATION_SOURCES } from '../../../src/parsers/types';
 import type { ArtifactSeriesSummary, BriefingGroup, ConversationSidebarConversation } from '../api';
+import type { EntitySort } from '../query/entity-sort';
 import type { AuthRequest } from '../views/auth';
 import type { FeedbackCollection } from '../views/feedback/collection-model';
 import type { IssueRepoSummary, IssueSummary } from '../views/issues';
@@ -37,16 +38,25 @@ export type EnumField<Row> = FieldBase & {
   values: readonly string[];
   select: 'one' | 'many';
   any?: string;
+  /** The value a one-value filter has while the query names none. */
+  default?: string;
+  /** How a menu names a value, where its token spelling is not a name. */
+  valueLabels?: Readonly<Record<string, string>>;
   value: (row: Row) => string | null;
 };
 
-export type TagsField<Row> = FieldBase & {
+/** A filter on an open field selects one value or any of several; by default, several. */
+type OpenSelect = { select?: 'one' | 'many' };
+
+export type TagsField<Row> = FieldBase & OpenSelect & {
   type: 'tags';
   value: (row: Row) => readonly string[];
 };
 
-export type TextField<Row> = FieldBase & {
+export type TextField<Row> = FieldBase & OpenSelect & {
   type: 'text';
+  /** Whether a filter value need only occur within the field; by default it is the whole value. */
+  match?: 'exact' | 'contains';
   value: (row: Row) => string | null;
 };
 
@@ -68,7 +78,7 @@ export type EntityField<Row> =
   | TimestampField<Row>
   | NumberField<Row>;
 
-export type EntityKind = 'issue' | 'approval' | 'briefing' | 'briefing-group' | 'conversation' | 'artifact';
+export type EntityKind = 'issue' | 'approval' | 'briefing' | 'briefing-group' | 'conversation' | 'artifact' | 'space';
 
 export type EntityDeclaration<Row> = {
   entity: EntityKind;
@@ -77,6 +87,9 @@ export type EntityDeclaration<Row> = {
   search: (row: Row) => readonly (string | null | undefined)[];
   /** The ids of the projects the row belongs to: none, one, or several. */
   projects: (row: Row) => readonly string[];
+  /** The name of the order a view gives its rows itself, where it has one; it is then a Sort choice. */
+  naturalOrder?: string;
+  defaultSort: EntitySort;
 };
 
 function epochMs(value: string | number | null | undefined): number | null {
@@ -119,7 +132,7 @@ export const ISSUE_DECLARATION: EntityDeclaration<IssueRow> = {
       filter: true, group: true, sort: true,
       value: ({ issue }) => normalizeLedgerIssuePriority(issue.priority),
     },
-    { key: 'label', label: 'Label', type: 'tags', filter: false, group: true, sort: false, value: ({ issue }) => issue.labels },
+    { key: 'label', label: 'Label', type: 'tags', filter: true, group: true, sort: false, value: ({ issue }) => issue.labels },
     { key: 'title', label: 'Title', type: 'text', ...SORT_ONLY, value: ({ issue }) => issue.title },
     { key: 'created', label: 'Created', type: 'timestamp', ...SORT_ONLY, value: ({ issue }) => epochMs(issue.created_at) },
   ],
@@ -128,14 +141,28 @@ export const ISSUE_DECLARATION: EntityDeclaration<IssueRow> = {
     issue.title, issue.id,
   ],
   projects: ({ repo }) => (repo.project_id ? [repo.project_id] : []),
+  defaultSort: 'created:desc',
 };
+
+const APPROVAL_QUEUES = ['active', 'historical'] as const;
+const HISTORICAL_APPROVAL_STATUSES = new Set(['completed', 'rejected', 'withdrawn', 'superseded', 'returned', 'dismissed', 'error']);
+
+/** Whether an approval status is final, which puts the request in the historical queue. */
+export function isHistoricalApprovalStatus(status: string): boolean {
+  return HISTORICAL_APPROVAL_STATUSES.has(status);
+}
 
 export const APPROVAL_DECLARATION: EntityDeclaration<AuthRequest> = {
   entity: 'approval',
   fields: [
     {
+      key: 'queue', label: 'Queue', type: 'enum', values: APPROVAL_QUEUES, select: 'one', any: 'all', default: 'active',
+      filter: true, group: false, sort: false,
+      value: (request) => (isHistoricalApprovalStatus(request.status ?? request.state ?? '') ? 'historical' : 'active'),
+    },
+    {
       key: 'status', label: 'Status', type: 'enum', values: AUTH_REQUEST_STATUSES, select: 'many',
-      filter: true, group: true, sort: false,
+      filter: true, group: true, sort: true,
       value: (request) => request.status ?? request.state ?? null,
     },
     {
@@ -143,7 +170,7 @@ export const APPROVAL_DECLARATION: EntityDeclaration<AuthRequest> = {
       filter: true, group: true, sort: false,
       value: (request) => request.type ?? 'merge',
     },
-    { key: 'branch', label: 'Branch', type: 'text', filter: false, group: true, sort: false, value: (request) => request.head_branch ?? request.head ?? null },
+    { key: 'branch', label: 'Branch', type: 'text', filter: true, group: true, sort: false, value: (request) => request.head_branch ?? request.head ?? null },
     { key: 'title', label: 'Title', type: 'text', ...SORT_ONLY, value: (request) => request.title ?? null },
     { key: 'created', label: 'Created', type: 'timestamp', ...SORT_ONLY, value: (request) => epochMs(request.created_at) },
     { key: 'updated', label: 'Updated', type: 'timestamp', ...SORT_ONLY, value: (request) => epochMs(request.updated_at) },
@@ -154,6 +181,8 @@ export const APPROVAL_DECLARATION: EntityDeclaration<AuthRequest> = {
     request.repo, request.head_branch ?? request.head, request.base_branch ?? request.base, request.commit_message,
   ],
   projects: (request) => request.project_ids ?? [],
+  naturalOrder: 'Queue',
+  defaultSort: 'natural',
 };
 
 const PUBLICATION_MODES = ['reviewed-document', 'published-report'] as const;
@@ -173,6 +202,8 @@ export const BRIEFING_DECLARATION: EntityDeclaration<FeedbackCollection> = {
   ],
   search: (briefing) => [briefing.label, briefing.description, briefing.collectionId],
   projects: (briefing) => briefing.projectIds,
+  naturalOrder: 'Activity',
+  defaultSort: 'natural',
 };
 
 /** A group belongs to every project of a member of its current layout, tracked members included. */
@@ -190,34 +221,81 @@ function briefingGroupProjects(group: BriefingGroup): string[] {
   return [...projects].sort();
 }
 
+const LIFECYCLES = ['active', 'archived'] as const;
+
 export const BRIEFING_GROUP_DECLARATION: EntityDeclaration<BriefingGroup> = {
   entity: 'briefing-group',
   fields: [
+    {
+      key: 'lifecycle', label: 'Lifecycle', type: 'enum', values: LIFECYCLES, select: 'one', any: 'all', default: 'active',
+      filter: true, group: false, sort: false,
+      value: (group) => (group.archivedAt == null ? 'active' : 'archived'),
+    },
     { key: 'title', label: 'Name', type: 'text', ...SORT_ONLY, value: (group) => group.name },
     { key: 'created', label: 'Created', type: 'timestamp', ...SORT_ONLY, value: (group) => epochMs(group.createdAt) },
     { key: 'updated', label: 'Updated', type: 'timestamp', ...SORT_ONLY, value: (group) => epochMs(group.updatedAt) },
   ],
   search: (group) => [group.name, group.key],
   projects: briefingGroupProjects,
+  naturalOrder: 'Activity',
+  defaultSort: 'natural',
+};
+
+const YES_NO = ['yes', 'no'] as const;
+
+export const CONVERSATION_SOURCE_LABELS: Readonly<Record<(typeof CONVERSATION_SOURCES)[number], string>> = {
+  claude_code: 'Claude',
+  codex: 'Codex',
+  antigravity: 'Antigravity',
 };
 
 export const CONVERSATION_DECLARATION: EntityDeclaration<ConversationSidebarConversation> = {
   entity: 'conversation',
   fields: [
     {
-      key: 'source', label: 'Provider', type: 'enum', values: CONVERSATION_SOURCES, select: 'many',
+      key: 'lifecycle', label: 'Lifecycle', type: 'enum', values: LIFECYCLES, select: 'one', default: 'active',
+      filter: true, group: false, sort: false,
+      value: (conversation) => (conversation.archived_at == null ? 'active' : 'archived'),
+    },
+    {
+      key: 'source', label: 'Provider', type: 'enum', values: CONVERSATION_SOURCES, select: 'many', valueLabels: CONVERSATION_SOURCE_LABELS,
       filter: true, group: true, sort: false,
       value: (conversation) => conversation.source,
     },
-    { key: 'title', label: 'Title', type: 'text', ...SORT_ONLY, value: (conversation) => conversation.title },
+    {
+      key: 'starred', label: 'Starred', type: 'enum', values: YES_NO, select: 'one',
+      filter: true, group: false, sort: false,
+      value: (conversation) => (conversation.starred ? 'yes' : 'no'),
+    },
+    {
+      key: 'empty', label: 'Empty', type: 'enum', values: YES_NO, select: 'one', any: 'all', default: 'no',
+      filter: true, group: false, sort: false,
+      value: (conversation) => (conversation.block_count > 0 ? 'no' : 'yes'),
+    },
+    { key: 'title', label: 'Title', type: 'text', filter: false, group: false, sort: false, value: (conversation) => conversation.title },
     { key: 'started', label: 'Started', type: 'timestamp', ...SORT_ONLY, value: (conversation) => epochMs(conversation.started_at) },
     { key: 'blocks', label: 'Blocks', type: 'number', ...SORT_ONLY, value: (conversation) => conversation.block_count },
   ],
   search: (conversation) => [conversation.title, conversation.summary, conversation.id],
   projects: (conversation) => (conversation.canonical_project_id ? [conversation.canonical_project_id] : []),
+  defaultSort: 'started:desc',
 };
 
 const ARTIFACT_SOURCE_KINDS = ['tracked_repo', 'local_only', 'managed', 'mixed'] as const;
+
+/** A filter the artifact list request applies; the rows hold the values it filters on. */
+const SERVER_FILTER = { filter: true, group: false, sort: false, select: 'one' } as const;
+
+function artifactSchemes(artifact: ArtifactSeriesSummary): string[] {
+  const latest = artifact.latest_artifact;
+  if (!latest) return [];
+  const uriScheme = latest.uri.match(/^([a-z][a-z0-9+.-]*):/i)?.[1]?.toLowerCase();
+  return [...new Set([
+    ...(latest.aliases ?? []).map((alias) => alias.scheme),
+    ...(latest.alias_schemes ?? []),
+    ...(uriScheme ? [uriScheme] : []),
+  ])];
+}
 
 export const ARTIFACT_DECLARATION: EntityDeclaration<ArtifactSeriesSummary> = {
   entity: 'artifact',
@@ -227,6 +305,19 @@ export const ARTIFACT_DECLARATION: EntityDeclaration<ArtifactSeriesSummary> = {
       filter: true, group: true, sort: false,
       value: (artifact) => artifact.source_kind,
     },
+    { key: 'scheme', label: 'Location', type: 'tags', ...SERVER_FILTER, value: artifactSchemes },
+    { key: 'custody', label: 'Custody', type: 'text', ...SERVER_FILTER, value: (artifact) => artifact.latest_artifact?.custody_mode ?? null },
+    { key: 'availability', label: 'Availability', type: 'text', ...SERVER_FILTER, value: (artifact) => artifact.latest_artifact?.availability ?? null },
+    {
+      key: 'repo', label: 'Repo', type: 'text', ...SERVER_FILTER,
+      value: (artifact) => (artifact.latest_artifact ? artifact.latest_artifact.home_repo_id ?? null : artifact.repo_id),
+    },
+    { key: 'provider', label: 'Provider', type: 'text', ...SERVER_FILTER, value: (artifact) => artifact.latest_artifact?.provider_id ?? null },
+    { key: 'role', label: 'Role', type: 'text', ...SERVER_FILTER, value: (artifact) => artifact.latest_artifact?.role ?? null },
+    {
+      key: 'location', label: 'Path or locator', type: 'text', match: 'contains', ...SERVER_FILTER,
+      value: (artifact) => artifact.latest_artifact?.uri ?? null,
+    },
     { key: 'title', label: 'Title', type: 'text', ...SORT_ONLY, value: (artifact) => artifact.title ?? artifact.logical_name },
     { key: 'versions', label: 'Versions', type: 'number', ...SORT_ONLY, value: (artifact) => artifact.version_count },
     { key: 'created', label: 'Created', type: 'timestamp', ...SORT_ONLY, value: (artifact) => epochMs(artifact.created_at) },
@@ -234,4 +325,23 @@ export const ARTIFACT_DECLARATION: EntityDeclaration<ArtifactSeriesSummary> = {
   ],
   search: (artifact) => [artifact.title, artifact.logical_name, artifact.ref, artifact.series_key],
   projects: (artifact) => artifact.project_ids,
+  defaultSort: 'updated:desc',
+};
+
+export const SPACE_DECLARATION: EntityDeclaration<Space> = {
+  entity: 'space',
+  fields: [
+    {
+      key: 'renderer', label: 'Type', type: 'enum', values: SPACE_RENDERERS, select: 'many',
+      filter: true, group: true, sort: false,
+      value: (space) => space.default_renderer,
+    },
+    { key: 'title', label: 'Title', type: 'text', ...SORT_ONLY, value: (space) => space.title },
+    { key: 'created', label: 'Created', type: 'timestamp', ...SORT_ONLY, value: (space) => space.created_at },
+    { key: 'updated', label: 'Updated', type: 'timestamp', ...SORT_ONLY, value: (space) => space.updated_at },
+  ],
+  search: (space) => [space.title, space.description, space.id],
+  projects: (space) => (space.project_id ? [space.project_id] : []),
+  naturalOrder: 'Project order',
+  defaultSort: 'natural',
 };

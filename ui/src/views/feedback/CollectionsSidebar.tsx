@@ -1,5 +1,3 @@
-import { NativeSelect } from '../../components/shared/NativeSelect';
-import { FadeText } from '@window-shell/react/indicators';
 import { type Dispatch, type ReactNode, type SetStateAction, useMemo, useState } from 'react';
 
 import { ViewSidebar } from '../../components/ViewSidebar';
@@ -17,7 +15,6 @@ import { useSidebarListNavigation } from '../../hooks/useSidebarListNavigation';
 import { appPath } from '../../../../src/app-routes';
 import { shortRouteId } from '../../routing';
 import {
-  filterFeedbackCollections,
   orderFeedbackCollections,
   type FeedbackCollection,
 } from './collection-model';
@@ -28,7 +25,9 @@ import { indexBriefingGroupBundleOwners, resolveBriefingGroupProjection } from '
 import { mergeSidebarSubsetOrder, reconcileSidebarOrder, type SidebarReorderBinding } from '../../components/shared/sidebar-order';
 import { useSidebarReorder } from '../../hooks/useSidebarReorder';
 import { Icon } from '../../components/icons/Icon';
-import { SidebarArrangedList, SidebarGroupBySection, useSidebarArrangement } from '../../components/shared/SidebarArrangement';
+import { SidebarArrangedList, useSidebarArrangement } from '../../components/shared/SidebarArrangement';
+import { EntityFilterMenu, entityFilterCount, useEntityQuery } from '../../components/shared/EntityFilterMenu';
+import { matchesEntityFilter, type EntityFilter } from '../../query/entity-filter';
 import { useProjectLabels } from '../../hooks/useProjectLabels';
 import { BRIEFING_DECLARATION, BRIEFING_GROUP_DECLARATION, type EntityDeclaration, type EntityField } from '../../types/entity-metadata';
 
@@ -48,23 +47,48 @@ function topLevelLabel(top: TopLevelEntry): string {
   return top.kind === 'group' ? top.entry.group.name : top.kind === 'bundle' ? top.entry.name : top.entry.label;
 }
 
+function topLevelField(key: string): EntityField<TopLevelEntry> | null {
+  const briefing = BRIEFING_DECLARATION.fields.find((field) => field.key === key);
+  const group = BRIEFING_GROUP_DECLARATION.fields.find((field) => field.key === key);
+  const base = briefing ?? group;
+  if (!base) return null;
+  const value = (top: TopLevelEntry) => {
+    if (key === 'title') return topLevelLabel(top);
+    if (top.kind === 'bundle' && (key === 'created' || key === 'updated')) return key === 'created' ? top.entry.createdAt : top.entry.updatedAt;
+    if (top.kind === 'briefing') return briefing ? briefing.value(top.entry) : key === 'lifecycle' ? 'active' : null;
+    if (top.kind === 'group') return group ? group.value(top.entry.group) : null;
+    return key === 'lifecycle' ? 'active' : null;
+  };
+  return { ...base, value } as EntityField<TopLevelEntry>;
+}
+
 /**
- * The Briefing declaration read through the sidebar's top-level entries: a group belongs to its members' projects and
- * a bundle to its members', and only a Briefing has the Briefing fields.
+ * The Briefing and Briefing-group declarations read through the sidebar's top-level entries: a group or bundle
+ * belongs to its members' projects, a Briefing outside a group is active, and only a Briefing has the Briefing fields.
  */
-const TOP_LEVEL_DECLARATION: Pick<EntityDeclaration<TopLevelEntry>, 'fields' | 'projects'> = {
-  fields: BRIEFING_DECLARATION.fields.map((field) => ({
-    ...field,
-    value: (top: TopLevelEntry) => (top.kind === 'briefing'
-      ? field.value(top.entry)
-      : field.type === 'tags' ? [] : null),
-  }) as EntityField<TopLevelEntry>),
+const TOP_LEVEL_DECLARATION: EntityDeclaration<TopLevelEntry> = {
+  entity: 'briefing',
+  fields: [...new Set([...BRIEFING_GROUP_DECLARATION.fields, ...BRIEFING_DECLARATION.fields].map((field) => field.key))]
+    .flatMap((key) => topLevelField(key) ?? []),
+  search: (top) => (top.kind === 'briefing' ? BRIEFING_DECLARATION.search(top.entry) : [topLevelLabel(top)]),
   projects: (top) => top.kind === 'group'
     ? BRIEFING_GROUP_DECLARATION.projects(top.entry.group)
     : top.kind === 'bundle'
       ? [...new Set(top.entry.members.flatMap((member) => BRIEFING_DECLARATION.projects(member.briefing)))]
       : BRIEFING_DECLARATION.projects(top.entry),
+  naturalOrder: BRIEFING_DECLARATION.naturalOrder,
+  defaultSort: BRIEFING_DECLARATION.defaultSort,
 };
+
+/** A group as a top-level entry, for reading its fields: they depend on the group alone. */
+function groupEntry(group: BriefingGroup): TopLevelEntry {
+  return { kind: 'group', id: `group:${group.id}`, entry: { group } } as Extract<TopLevelEntry, { kind: 'group' }>;
+}
+
+/** A query's field constraints alone, for entries whose name the search text is matched against separately. */
+function fieldsOnly(filter: EntityFilter): EntityFilter {
+  return { ...filter, text: '' };
+}
 
 type CollectionsSidebarProps = {
   collections: readonly FeedbackCollection[];
@@ -94,17 +118,19 @@ export function CollectionsSidebar({
   onSelectGroup,
 }: CollectionsSidebarProps): JSX.Element {
   const [filterPanelOpen, setFilterPanelOpen] = useState(false);
+  const projectLabel = useProjectLabels();
+  const allTopLevel = useMemo(() => [
+    ...groups.map(groupEntry),
+    ...collections.map((entry): TopLevelEntry => ({ kind: 'briefing', id: `briefing:${entry.id}`, entry })),
+  ], [collections, groups]);
+  const briefingQuery = useEntityQuery(TOP_LEVEL_DECLARATION, viewState.query, allTopLevel, projectLabel);
+  const lifecycle = briefingQuery.filter.values.lifecycle?.[0] ?? 'active';
+  const searchText = briefingQuery.filter.text.trim().toLocaleLowerCase();
   const filtered = useMemo(
-    () => filterFeedbackCollections(collections, viewState.collectionSourceFilter),
-    [collections, viewState.collectionSourceFilter],
+    () => collections.filter((entry) => matchesEntityFilter(briefingQuery.model, briefingQuery.filter, { kind: 'briefing', id: entry.id, entry })),
+    [briefingQuery.filter, briefingQuery.model, collections],
   );
-  const ordered = useMemo(() => orderFeedbackCollections(
-    filtered,
-    viewState.collectionSort,
-  ), [
-    filtered,
-    viewState.collectionSort,
-  ]);
+  const ordered = useMemo(() => orderFeedbackCollections(filtered), [filtered]);
   const filteredIds = useMemo(() => new Set(filtered.map((collection) => collection.id)), [filtered]);
   const containedBriefingIds = useMemo(() => new Set([
     ...bundles,
@@ -130,18 +156,19 @@ export function CollectionsSidebar({
     ]),
   ), [groups]);
   const groupBundleOwners = useMemo(() => indexBriefingGroupBundleOwners(groups), [groups]);
-  const lifecycleGroups = useMemo(() => groups.filter((group) => viewState.collectionLifecycle === 'all'
-    || (viewState.collectionLifecycle === 'archived' ? group.archivedAt != null : group.archivedAt == null)),
-  [groups, viewState.collectionLifecycle]);
-  const visibleBundles = useMemo(() => viewState.collectionLifecycle === 'archived' ? [] : bundles.filter((bundle) => !groupedBundleIds.has(bundle.id)).map((bundle) => ({
+  const lifecycleGroups = useMemo(() => groups.filter((group) => matchesEntityFilter(
+    briefingQuery.model,
+    { text: '', values: { lifecycle: [lifecycle] } },
+    groupEntry(group),
+  )), [briefingQuery.model, groups, lifecycle]);
+  const visibleBundles = useMemo(() => lifecycle === 'archived' ? [] : bundles.filter((bundle) => !groupedBundleIds.has(bundle.id)).map((bundle) => ({
     ...bundle,
     members: bundle.members.filter((member) => filteredIds.has(member.briefing.id)),
   })).filter((bundle) => bundle.members.length > 0), [
     bundles,
     filteredIds,
     groupedBundleIds,
-    viewState.collectionSourceFilter,
-    viewState.collectionLifecycle,
+    lifecycle,
   ]);
   const visibleGroups = useMemo(() => lifecycleGroups.map((group) => {
     const projection = resolveBriefingGroupProjection(
@@ -150,7 +177,8 @@ export function CollectionsSidebar({
       groupBundleOwners,
     );
     const { layoutSource } = projection;
-    const groupMatches = group.name.toLocaleLowerCase().includes(viewState.collectionSourceFilter.trim().toLocaleLowerCase());
+    const groupMatches = group.name.toLocaleLowerCase().includes(searchText)
+      && matchesEntityFilter(briefingQuery.model, fieldsOnly(briefingQuery.filter), groupEntry(group));
     type SidebarEntry = Exclude<BriefingBundleLayoutEntry, { kind: 'tracked' }>;
     const layout = (layoutSource?.layout ?? []).flatMap((entry): SidebarEntry[] => {
       if (entry.kind === 'briefing') {
@@ -166,43 +194,44 @@ export function CollectionsSidebar({
   }).filter((entry) => entry.layout.length > 0), [
     lifecycleGroups,
     filteredIds,
-    viewState.collectionSourceFilter,
+    briefingQuery.filter,
+    briefingQuery.model,
+    searchText,
     viewState.selectedGroupUpdateIds,
     groupBundleOwners,
   ]);
-  const unbundled = useMemo(() => viewState.collectionLifecycle === 'archived' ? []
-    : ordered.filter((collection) => !containedBriefingIds.has(collection.id)),
-  [ordered, containedBriefingIds, viewState.collectionLifecycle]);
+  const unbundled = useMemo(() => ordered.filter((collection) => !containedBriefingIds.has(collection.id)),
+    [ordered, containedBriefingIds]);
   const canonicalTopLevel = useMemo(() => [
     ...visibleGroups.map((entry) => ({ kind: 'group' as const, id: `group:${entry.group.id}`, entry })),
     ...visibleBundles.map((entry) => ({ kind: 'bundle' as const, id: `bundle:${entry.id}`, entry })),
     ...unbundled.map((entry) => ({ kind: 'briefing' as const, id: `briefing:${entry.id}`, entry })),
   ], [unbundled, visibleBundles, visibleGroups]);
-  const searching = Boolean(viewState.collectionSourceFilter.trim());
+  const searching = Boolean(searchText);
   const fold = useSidebarFold('briefing', searching, migrateBriefingFold);
   const arrangement = useSidebarArrangement<TopLevelEntry>({
     view: 'briefings',
     declaration: TOP_LEVEL_DECLARATION,
     rows: canonicalTopLevel,
     getId: topLevelId,
-    projectLabel: useProjectLabels(),
+    projectLabel,
     rowLabel: topLevelLabel,
     searching,
   });
   const sidebarOrder = arrangement.order;
   const sections = useMemo(() => arrangement.sections.map((section) => {
-    if (viewState.collectionSort !== 'activity') return section;
+    if (arrangement.sort.value !== 'natural') return section;
     const byId = new Map(section.rows.map((entry) => [entry.id, entry]));
     const rows = reconcileSidebarOrder(section.rows.map((entry) => entry.id), sidebarOrder.value.briefingTopLevelIds)
       .flatMap((id) => byId.get(id) ?? []);
     return { ...section, rows };
-  }), [arrangement.sections, sidebarOrder.value.briefingTopLevelIds, viewState.collectionSort]);
+  }), [arrangement.sections, arrangement.sort.value, sidebarOrder.value.briefingTopLevelIds]);
   const orderedArrangement = { ...arrangement, sections };
   const rest = sections.find((section) => section.kind === 'rest')?.rows ?? [];
   const topLevelReorder = useSidebarReorder({
     ids: rest.map((entry) => entry.id),
     disabled: !sidebarOrder.ready || searching
-      || viewState.collectionLifecycle !== 'active' || viewState.collectionSort !== 'activity',
+      || lifecycle !== 'active' || arrangement.sort.value !== 'natural',
     label: (id) => {
       const target = rest.find((entry) => entry.id === id);
       return target ? topLevelLabel(target) : id;
@@ -244,8 +273,6 @@ export function CollectionsSidebar({
     onSelect: (row) => onSelect(row.collection),
   });
   const navigationIndex = new Map(navigationRows.map((row, index) => [row.key, index]));
-  const activeFilterCount = Number(viewState.collectionSort !== 'activity')
-    + Number(viewState.collectionLifecycle !== 'active');
 
   const copyBriefingLink = (briefingId: string) => {
     const target = new URL(appPath({ kind: 'entity', entity: 'briefing', ref: shortRouteId(briefingId) }), window.location.origin).href;
@@ -316,72 +343,33 @@ export function CollectionsSidebar({
       header={(
         <>
         <SidebarSearchFilterHeader
-          value={viewState.collectionSourceFilter}
-          onValueChange={(value) => setViewState((current) => ({
-            ...current,
-            collectionSourceFilter: value,
-          }))}
+          value={viewState.query}
+          onValueChange={(value) => setViewState((current) => ({ ...current, query: value }))}
           placeholder="Search briefings"
           searchAriaLabel="Search briefings"
           clearAriaLabel="Clear briefing search"
           captureFindShortcut
+          complete={briefingQuery.complete}
           filterTrigger={{
             ariaLabel: 'Briefing filters',
             title: 'Briefing filters',
             open: filterPanelOpen,
-            active: activeFilterCount > 0,
-            count: activeFilterCount,
+            count: entityFilterCount(briefingQuery, arrangement.sort),
             onToggle: () => setFilterPanelOpen((open) => !open),
           }}
-          summarySlot={activeFilterCount > 0 ? (
-            <>
-              {viewState.collectionSort === 'name' ? <FadeText>By name</FadeText> : null}
-              {viewState.collectionSort === 'unanswered-count' ? <FadeText>Needs response</FadeText> : null}
-              {viewState.collectionLifecycle === 'all' ? <FadeText>All</FadeText> : null}
-              {viewState.collectionLifecycle === 'archived' ? <FadeText>Archived</FadeText> : null}
-            </>
-          ) : undefined}
           panel={filterPanelOpen ? {
             id: 'briefing-filter-panel',
             variant: 'popover',
             ariaLabel: 'Briefing filter controls',
             onDismiss: () => setFilterPanelOpen(false),
             children: (
-              <>
-                <div className="sidebar-search-filter__section">
-                  <label className="sidebar-search-filter__label" htmlFor="briefing-lifecycle">Collection</label>
-                  <NativeSelect
-                    id="briefing-lifecycle"
-                    aria-label="Briefing collection lifecycle"
-                    value={viewState.collectionLifecycle}
-                    onChange={(event) => {
-                      const collectionLifecycle = event.currentTarget.value as BriefingCollectionViewState['collectionLifecycle'];
-                      setViewState((current) => ({ ...current, collectionLifecycle }));
-                    }}
-                  >
-                    <option value="active">Active</option>
-                    <option value="all">All</option>
-                    <option value="archived">Archived</option>
-                  </NativeSelect>
-                </div>
-                <div className="sidebar-search-filter__section">
-                  <label className="sidebar-search-filter__label" htmlFor="briefing-sort">Sort</label>
-                  <NativeSelect
-                    id="briefing-sort"
-                    aria-label="Sort briefings"
-                    value={viewState.collectionSort}
-                    onChange={(event) => {
-                      const collectionSort = event.currentTarget.value as BriefingCollectionViewState['collectionSort'];
-                      setViewState((current) => ({ ...current, collectionSort }));
-                    }}
-                  >
-                    <option value="activity">Recent activity</option>
-                    <option value="name">Name</option>
-                    <option value="unanswered-count">Needs response</option>
-                  </NativeSelect>
-                </div>
-                <SidebarGroupBySection options={arrangement.groupByOptions} value={arrangement.groupBy} onChange={arrangement.setGroupBy} />
-              </>
+              <EntityFilterMenu
+                state={briefingQuery}
+                query={viewState.query}
+                onQueryChange={(value) => setViewState((current) => ({ ...current, query: value }))}
+                groupBy={{ options: arrangement.groupByOptions, value: arrangement.groupBy, onChange: arrangement.setGroupBy }}
+                sort={arrangement.sort}
+              />
             ),
           } : undefined}
         />

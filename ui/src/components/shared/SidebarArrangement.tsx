@@ -3,8 +3,17 @@ import { useCallback, useMemo, useState, type ReactNode } from 'react';
 import type { SidebarPinView } from '../../api';
 import { useSidebarOrderPreference, type SidebarOrder } from '../../hooks/useSidebarOrderPreference';
 import { useSidebarReorder } from '../../hooks/useSidebarReorder';
+import {
+  entitySortFor,
+  entitySortKey as entitySortKeyOf,
+  entitySortOptions,
+  normalizeEntitySort,
+  sortEntityRows,
+  type EntitySort,
+} from '../../query/entity-sort';
 import type { EntityDeclaration } from '../../types/entity-metadata';
 import { Icon } from '../icons/Icon';
+import { appTip } from './AppHoverTips';
 import {
   arrangeSidebarItems,
   normalizeSidebarGroupBy,
@@ -22,35 +31,59 @@ import { SidebarItemPinAction } from './SidebarItemRow';
 
 const NO_PROJECTS = (): readonly string[] => [];
 
-const groupByStorageKey = (view: SidebarPinView) => `mandible.sidebar.group-by:v1:${view}`;
+type ViewChoice = 'group-by' | 'sort';
 
-function readGroupBy(view: SidebarPinView): unknown {
+const choiceStorageKey = (choice: ViewChoice, view: SidebarPinView) => `mandible.sidebar.${choice}:v1:${view}`;
+
+function readChoice(choice: ViewChoice, view: SidebarPinView): unknown {
   try {
-    return window.localStorage.getItem(groupByStorageKey(view));
+    return window.localStorage.getItem(choiceStorageKey(choice, view));
   } catch {
     return null;
   }
 }
 
+/** A choice a view keeps in the browser, read through `normalize` so a stale value reads as the default. */
+function useStoredChoice<T extends string>(choice: ViewChoice, view: SidebarPinView, normalize: (value: unknown) => T) {
+  const [stored, setStored] = useState(() => readChoice(choice, view));
+  const value = normalize(stored);
+  const setValue = useCallback((next: T) => {
+    setStored(next);
+    try {
+      window.localStorage.setItem(choiceStorageKey(choice, view), next);
+    } catch {
+      // The in-memory choice stays usable when browser storage is unavailable.
+    }
+  }, [choice, view]);
+  return [value, setValue] as const;
+}
+
 /** A view's stored Group-by choice, for reads outside a component, such as route warmup. */
 export function storedSidebarGroupBy(view: SidebarPinView, options: readonly SidebarGroupByOption[]): SidebarGroupBy {
-  return normalizeSidebarGroupBy(readGroupBy(view), options);
+  return normalizeSidebarGroupBy(readChoice('group-by', view), options);
 }
 
 /** A view's Group-by choice, kept in the browser per view. */
 export function useSidebarGroupBy(view: SidebarPinView, options: readonly SidebarGroupByOption[]) {
-  const [stored, setStored] = useState(() => readGroupBy(view));
-  const groupBy = normalizeSidebarGroupBy(stored, options);
-  const setGroupBy = useCallback((next: SidebarGroupBy) => {
-    setStored(next);
-    try {
-      window.localStorage.setItem(groupByStorageKey(view), next);
-    } catch {
-      // The in-memory choice stays usable when browser storage is unavailable.
-    }
-  }, [view]);
-  return [groupBy, setGroupBy] as const;
+  return useStoredChoice('group-by', view, (value) => normalizeSidebarGroupBy(value, options));
 }
+
+// eslint-disable-next-line @typescript-eslint/no-explicit-any -- any row type's declaration reads the same way here
+type SortDeclaration = Pick<EntityDeclaration<any>, 'fields' | 'naturalOrder' | 'defaultSort'>;
+
+/** A view's stored Sort choice, for reads outside a component, such as route warmup. */
+export function storedSidebarSort(view: SidebarPinView, declaration: SortDeclaration): EntitySort {
+  return normalizeEntitySort(declaration, readChoice('sort', view));
+}
+
+/** A view's Sort choice, kept in the browser per view, with the choices its declaration offers. */
+export function useSidebarSort(view: SidebarPinView, declaration: SortDeclaration) {
+  const [sort, setSort] = useStoredChoice('sort', view, (value) => normalizeEntitySort(declaration, value));
+  const options = useMemo(() => entitySortOptions(declaration), [declaration]);
+  return { value: sort, options, onChange: setSort, isDefault: sort === declaration.defaultSort, reset: () => setSort(declaration.defaultSort) };
+}
+
+export type SidebarSortState = ReturnType<typeof useSidebarSort>;
 
 /** Pin and unpin in one view, and reorder its pins. */
 export function pinsOf(order: SidebarOrder, view: SidebarPinView) {
@@ -81,7 +114,7 @@ export function reorderProjects(order: SidebarOrder, visibleIds: readonly string
 type ArrangementOptions<T> = {
   view: SidebarPinView;
   /** The entity's declaration, whose grouping fields become Group-by choices. */
-  declaration: Pick<EntityDeclaration<T>, 'fields' | 'projects'> | null;
+  declaration: Pick<EntityDeclaration<T>, 'fields' | 'projects' | 'naturalOrder' | 'defaultSort'>;
   rows: readonly T[];
   getId(row: T): string;
   /** The projects of a row; defaults to the declaration's resolver. */
@@ -101,22 +134,24 @@ export type SidebarArrangementState<T> = ReturnType<typeof useSidebarArrangement
 export function useSidebarArrangement<T>(options: ArrangementOptions<T>) {
   const order = useSidebarOrderPreference();
   const pins = pinsOf(order, options.view);
-  const projects = options.projects ?? options.declaration?.projects ?? NO_PROJECTS;
-  const groupByOptions = useMemo(
-    () => sidebarGroupByOptions(options.declaration, Boolean(options.projects ?? options.declaration?.projects)),
-    [options.declaration, options.projects],
-  );
+  const projects = options.projects ?? options.declaration.projects ?? NO_PROJECTS;
+  const groupByOptions = useMemo(() => sidebarGroupByOptions(options.declaration), [options.declaration]);
   const [groupBy, setGroupBy] = useSidebarGroupBy(options.view, groupByOptions);
+  const sort = useSidebarSort(options.view, options.declaration as SortDeclaration);
+  const sortedRows = useMemo(
+    () => sortEntityRows(options.declaration, sort.value, options.rows),
+    [options.declaration, options.rows, sort.value],
+  );
   const sections = useMemo(() => arrangeSidebarItems({
-    rows: options.rows,
+    rows: sortedRows,
     getId: options.getId,
     pinnedIds: pins.ids,
     groupBy,
     projects,
-    fields: options.declaration?.fields as never,
+    fields: options.declaration.fields as never,
     projectOrder: order.value.projectOrder,
     projectLabel: options.projectLabel,
-  }), [groupBy, options.declaration, options.getId, options.projectLabel, options.rows, order.value.projectOrder, pins.ids, projects]);
+  }), [groupBy, options.declaration, options.getId, options.projectLabel, sortedRows, order.value.projectOrder, pins.ids, projects]);
 
   const pinnedRows = sections.find((section) => section.kind === 'pinned')?.rows ?? [];
   const pinnedIds = pinnedRows.map(options.getId);
@@ -144,6 +179,7 @@ export function useSidebarArrangement<T>(options: ArrangementOptions<T>) {
     groupBy,
     setGroupBy,
     groupByOptions,
+    sort,
     pins,
     pinReorder,
     projectReorder,
@@ -177,6 +213,44 @@ export function SidebarGroupBySection({
             {option.label}
           </button>
         ))}
+      </div>
+    </div>
+  );
+}
+
+/** The Sort section of a view's filter menu: one choice per sortable field, and its direction. */
+export function SidebarSortSection({ sort }: { sort: SidebarSortState }): JSX.Element | null {
+  if (sort.options.length === 0) return null;
+  const key = entitySortKeyOf(sort.value);
+  const descending = sort.value.endsWith(':desc');
+  return (
+    <div className="sidebar-search-filter__section">
+      <span className="sidebar-search-filter__label">Sort</span>
+      <div className="sidebar-search-filter__sort">
+        <div className="sidebar-search-filter__options sidebar-search-filter__options--segmented" role="group" aria-label="Sort">
+          {sort.options.map((option) => (
+            <button
+              key={option.key}
+              type="button"
+              aria-pressed={key === option.key}
+              className={`sidebar-search-filter__option${key === option.key ? ' sidebar-search-filter__option--active' : ''}`}
+              onClick={() => sort.onChange(entitySortFor(option, sort.value))}
+            >
+              {option.label}
+            </button>
+          ))}
+        </div>
+        {key === 'natural' ? null : (
+          <button
+            type="button"
+            className="sidebar-search-filter__direction"
+            aria-label={descending ? 'Descending' : 'Ascending'}
+            {...appTip(descending ? 'Descending' : 'Ascending')}
+            onClick={() => sort.onChange(`${key}:${descending ? 'asc' : 'desc'}`)}
+          >
+            <Icon name={descending ? 'sortDescending' : 'sortAscending'} />
+          </button>
+        )}
       </div>
     </div>
   );

@@ -4,7 +4,6 @@ import { useStandingNoteComments } from '../components/shared/StandingNoteCommen
 import { DocumentCommentsButton, DocumentCommentSurface } from '../components/shared/DocumentComments';
 import { appTip } from '../components/shared/AppHoverTips';
 import { ContextualAction } from '../components/shared/ContextualAction';
-import { ChoiceDropdown } from '../components/shared/ChoiceDropdown';
 import { Icon } from '../components/icons/Icon';
 import { resolvedArtifactRecord } from "../../../src/artifact-identity.js";
 import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from 'react';
@@ -62,7 +61,10 @@ import { DetailPaneHeader, metadataItems } from '../components/shared/DetailPane
 import { useRegisterCommands, type MandibleCommand } from '../commands';
 import { SidebarSearchFilterHeader } from '../components/shared/SidebarSearchFilterHeader';
 import { SidebarItemBadge, SidebarItemRow } from '../components/shared/SidebarItemRow';
-import { arrangedNavigationRows, SidebarArrangedList, SidebarGroupBySection, useSidebarArrangement } from '../components/shared/SidebarArrangement';
+import { arrangedNavigationRows, SidebarArrangedList, storedSidebarSort, useSidebarArrangement } from '../components/shared/SidebarArrangement';
+import { EntityFilterMenu, entityFilterCount, useEntityQuery } from '../components/shared/EntityFilterMenu';
+import { entityQueryModel, matchesEntityFilter, parseEntityFilter, withFieldValues } from '../query/entity-filter';
+import { sortEntityRows } from '../query/entity-sort';
 import { useProjectLabels } from '../hooks/useProjectLabels';
 import { useSidebarFold } from '../components/shared/sidebar-fold';
 import { ARTIFACT_DECLARATION } from '../types/entity-metadata';
@@ -81,64 +83,42 @@ type ArtifactsViewProps = {
   sidebarHidden?: boolean;
 };
 
-type ArtifactFilters = {
-  q: string;
-  repo: string;
-  provider: string;
-  role: string;
-  custody: string;
-  availability: string;
-  scheme: string;
-  location: string;
-};
+/** The filters the list request applies; every other field of the query filters the rows it returns. */
+const ARTIFACT_REQUEST_FIELDS = ['repo', 'provider', 'role', 'custody', 'availability', 'scheme', 'location'] as const;
 
-type ArtifactSortField = 'updated' | 'title' | 'created' | 'versions';
-type ArtifactSortDirection = 'asc' | 'desc';
+const ARTIFACT_QUERY_MODEL = entityQueryModel(ARTIFACT_DECLARATION);
+
+const EMPTY_SERIES: ArtifactSeriesSummary[] = [];
 
 type ArtifactListViewState = {
-  filters: ArtifactFilters;
-  sortField: ArtifactSortField;
-  sortDirection: ArtifactSortDirection;
+  query: string;
   selectedSeriesRef: string | null;
   selectedVersionNo: number | null;
 };
 
-const EMPTY_FILTERS: ArtifactFilters = {
-  q: '',
-  repo: '',
-  provider: '',
-  role: '',
-  custody: '',
-  availability: '',
-  scheme: '',
-  location: '',
-};
-
 const DEFAULT_ARTIFACT_LIST_STATE: ArtifactListViewState = {
-  filters: EMPTY_FILTERS,
-  sortField: 'updated',
-  sortDirection: 'desc',
+  query: '',
   selectedSeriesRef: null,
   selectedVersionNo: null,
 };
 
 const ARTIFACT_LIST_STATE_KEY = 'mandible:artifacts:list-controls:v1';
 
+/** The query of a state saved before the list kept one: its search text, then a token per facet. */
+function legacyArtifactQuery(filters: Record<string, unknown>): string {
+  return [
+    typeof filters.q === 'string' ? filters.q.trim() : '',
+    ...ARTIFACT_REQUEST_FIELDS.map((key) => (typeof filters[key] === 'string' && filters[key] && !/\s/.test(filters[key] as string)
+      ? `${key}:${filters[key] as string}` : '')),
+  ].filter(Boolean).join(' ');
+}
+
+
 function normalizeArtifactListViewState(value: unknown): ArtifactListViewState {
   const record = value && typeof value === 'object' ? value as Record<string, unknown> : {};
-  const rawFilters = record.filters && typeof record.filters === 'object'
-    ? record.filters as Record<string, unknown>
-    : {};
-  const filters = Object.fromEntries(
-    Object.keys(EMPTY_FILTERS).map((key) => [key, typeof rawFilters[key] === 'string' ? rawFilters[key] : '']),
-  ) as ArtifactFilters;
-  const sortFields: ArtifactSortField[] = ['updated', 'title', 'created', 'versions'];
   return {
-    filters,
-    sortField: sortFields.includes(record.sortField as ArtifactSortField)
-      ? record.sortField as ArtifactSortField
-      : 'updated',
-    sortDirection: record.sortDirection === 'asc' ? 'asc' : 'desc',
+    query: typeof record.query === 'string' ? record.query
+      : record.filters && typeof record.filters === 'object' ? legacyArtifactQuery(record.filters as Record<string, unknown>) : '',
     selectedSeriesRef: typeof record.selectedSeriesRef === 'string' && record.selectedSeriesRef.trim()
       ? record.selectedSeriesRef
       : null,
@@ -181,19 +161,20 @@ function seedArtifactRouteResolution(resolution: EntityRouteResolution): void {
   if (detail && queryClient.getQueryData(queryKey) === undefined) queryClient.setQueryData(queryKey, detail as unknown as ArtifactResolveResult);
 }
 
-function artifactSeriesListRequest(filters: ArtifactFilters): ArtifactQueryParams {
+function artifactSeriesListRequest(query: string): ArtifactQueryParams {
+  const filter = parseEntityFilter(ARTIFACT_QUERY_MODEL, query);
   return {
-    q: filters.q || undefined,
-    repo: filters.repo || undefined,
-    provider: filters.provider || undefined,
-    role: filters.role || undefined,
-    custody: filters.custody || undefined,
-    availability: filters.availability || undefined,
-    scheme: filters.scheme || undefined,
-    location: filters.location || undefined,
+    q: filter.text || undefined,
+    ...Object.fromEntries(ARTIFACT_REQUEST_FIELDS.map((key) => [key, filter.values[key]?.[0]])),
     limit: 200,
     summary: true,
   };
+}
+
+/** The search text and location of a query, which bound the rows its facet values come from. */
+function artifactFacetRequest(query: string): ArtifactQueryParams {
+  const filter = parseEntityFilter(ARTIFACT_QUERY_MODEL, query);
+  return { q: filter.text || undefined, location: filter.values.location?.[0], limit: 500, summary: true };
 }
 
 type BundleMemberPreview = {
@@ -255,7 +236,7 @@ export function ArtifactsView({
     normalizeArtifactListViewState,
     DEFAULT_ARTIFACT_LIST_STATE,
   );
-  const { filters, sortField, sortDirection } = listViewState;
+  const { query } = listViewState;
   const active = useViewActive();
   const [selection, setSelection] = useState(() => ({
     reference: initialRef ?? null,
@@ -282,26 +263,45 @@ export function ArtifactsView({
   }
   useEffect(() => {
     setListViewState((current) => {
-      const repo = initialRepo || current.filters.repo;
-      const role = initialRole || current.filters.role;
-      return repo === current.filters.repo && role === current.filters.role ? current
-        : { ...current, filters: { ...current.filters, repo, role } };
+      let next = current.query;
+      if (initialRepo) next = withFieldValues(ARTIFACT_QUERY_MODEL, next, 'repo', [initialRepo]);
+      if (initialRole) next = withFieldValues(ARTIFACT_QUERY_MODEL, next, 'role', [initialRole]);
+      return next === current.query ? current : { ...current, query: next };
     });
   }, [initialRepo, initialRole, setListViewState]);
 
-  const listQuery = useQuery({ ...artifactListOptions(artifactSeriesListRequest(filters)), enabled: active }, queryClient);
-  const facetQuery = useQuery({ ...artifactListOptions({
-    q: filters.q || undefined, location: filters.location || undefined, limit: 500, summary: true,
-  }), enabled: active }, queryClient);
-  const series = useMemo(() => sortArtifactSeries(listQuery.data ?? [], sortField, sortDirection), [listQuery.data, sortField, sortDirection]);
-  const facetOptions = useMemo(() => buildFacetOptions(facetQuery.data ?? []), [facetQuery.data]);
+  const setQuery = (next: string) => setListViewState((current) => ({ ...current, query: next }));
+  const listQuery = useQuery({ ...artifactListOptions(artifactSeriesListRequest(query)), enabled: active }, queryClient);
+  const facetQuery = useQuery({ ...artifactListOptions(artifactFacetRequest(query)), enabled: active }, queryClient);
+  const projectLabel = useProjectLabels();
+  const artifactQuery = useEntityQuery(ARTIFACT_DECLARATION, query, facetQuery.data ?? EMPTY_SERIES, projectLabel);
+  const series = useMemo(() => {
+    const rowFilter = {
+      text: '',
+      values: Object.fromEntries(Object.entries(artifactQuery.filter.values)
+        .filter(([key]) => !(ARTIFACT_REQUEST_FIELDS as readonly string[]).includes(key))),
+    };
+    return (listQuery.data ?? []).filter((entry) => matchesEntityFilter(artifactQuery.model, rowFilter, entry));
+  }, [artifactQuery.filter, artifactQuery.model, listQuery.data]);
   const registerInitialRead = useRegisterInitialRouteLoad();
   useEffect(() => {
-    if (active) registerInitialRead(queryClient.fetchQuery(artifactListOptions(artifactSeriesListRequest(filters))));
+    if (active) registerInitialRead(queryClient.fetchQuery(artifactListOptions(artifactSeriesListRequest(query))));
   }, [active, registerInitialRead]);
 
-  const defaultSeriesRef = !selection.reference && !routeSelection.hasDeepLink && series[0]
-    ? seriesRef(series[0]) : null;
+  const searchingArtifacts = Boolean(artifactQuery.filter.text.trim());
+  const fold = useSidebarFold('artifacts', searchingArtifacts);
+  const arrangement = useSidebarArrangement<ArtifactSeriesSummary>({
+    view: 'artifacts',
+    declaration: ARTIFACT_DECLARATION,
+    rows: series,
+    getId: seriesRef,
+    projectLabel,
+    rowLabel: seriesTitle,
+    searching: searchingArtifacts,
+  });
+  const firstSeries = arrangement.sections[0]?.rows[0];
+  const defaultSeriesRef = !selection.reference && !routeSelection.hasDeepLink && firstSeries
+    ? seriesRef(firstSeries) : null;
   useEffect(() => {
     if (!defaultSeriesRef) return;
     setSelection((current) => current.reference || current.seriesRef ? current
@@ -340,17 +340,6 @@ export function ArtifactsView({
     setSelection({ reference: null, seriesRef: ref, versionNo: null });
     writeArtifactRoute(ref, null, lastWrittenRouteRef);
   }, []);
-  const searchingArtifacts = Boolean(filters.q.trim());
-  const fold = useSidebarFold('artifacts', searchingArtifacts);
-  const arrangement = useSidebarArrangement<ArtifactSeriesSummary>({
-    view: 'artifacts',
-    declaration: ARTIFACT_DECLARATION,
-    rows: series,
-    getId: seriesRef,
-    projectLabel: useProjectLabels(),
-    rowLabel: seriesTitle,
-    searching: searchingArtifacts,
-  });
   const navigationRows = arrangedNavigationRows(arrangement, fold);
   const navigationIndex = new Map(navigationRows.map((entry, index) => [entry.key, index]));
   const artifactListNavigation = useSidebarListNavigation({
@@ -372,24 +361,6 @@ export function ArtifactsView({
     void queryClient.invalidateQueries({ queryKey: detailKeys.artifacts });
   }, []);
 
-  const updateFilter = (key: keyof ArtifactFilters, value: string) => {
-    setListViewState((current) => ({
-      ...current,
-      filters: { ...current.filters, [key]: value },
-    }));
-  };
-
-  const clearFilters = () => {
-    setListViewState((current) => ({
-      ...DEFAULT_ARTIFACT_LIST_STATE,
-      selectedSeriesRef: current.selectedSeriesRef,
-      selectedVersionNo: current.selectedVersionNo,
-    }));
-  };
-
-  const activeFilterCount = Object.values(filters).filter(Boolean).length
-    + Number(sortField !== DEFAULT_ARTIFACT_LIST_STATE.sortField)
-    + Number(sortDirection !== DEFAULT_ARTIFACT_LIST_STATE.sortDirection);
   return (
     <div className="artifacts-view">
       <ViewSidebar
@@ -399,8 +370,9 @@ export function ArtifactsView({
         hidden={sidebarHidden}
         header={
           <SidebarSearchFilterHeader
-            value={filters.q}
-            onValueChange={(value) => updateFilter('q', value)}
+            value={query}
+            onValueChange={setQuery}
+            complete={artifactQuery.complete}
             placeholder="Search artifacts"
             searchAriaLabel="Search artifacts"
             clearAriaLabel="Clear artifact search"
@@ -408,8 +380,7 @@ export function ArtifactsView({
               ariaLabel: 'Artifact filters',
               title: 'Artifact filters',
               open: advancedOpen,
-              active: activeFilterCount > 0,
-              count: activeFilterCount,
+              count: entityFilterCount(artifactQuery, arrangement.sort),
               onToggle: () => setAdvancedOpen((open) => !open),
             }}
             panel={advancedOpen ? {
@@ -418,37 +389,13 @@ export function ArtifactsView({
               ariaLabel: 'Artifact filter and sort controls',
               onDismiss: () => setAdvancedOpen(false),
               children: (
-                <>
-                <div className="sidebar-search-filter__section sidebar-search-filter__section--header">
-                  <span>Filters and sorting</span>
-                  <button type="button" className="sidebar-search-filter__clear-action" onClick={clearFilters}>Reset</button>
-                </div>
-                <div className="sidebar-search-filter__section">
-                  <span className="sidebar-search-filter__label">Sort</span>
-                  <FacetSelect label="Field" value={sortField} options={['updated', 'title', 'created', 'versions']} onChange={(value) => setListViewState((current) => ({ ...current, sortField: value as ArtifactSortField }))} />
-                  <div className="sidebar-search-filter__options sidebar-search-filter__options--segmented">
-                    {(['asc', 'desc'] as ArtifactSortDirection[]).map((direction) => (
-                      <button key={direction} type="button" className={`sidebar-search-filter__option${sortDirection === direction ? ' sidebar-search-filter__option--active' : ''}`} aria-pressed={sortDirection === direction} onClick={() => setListViewState((current) => ({ ...current, sortDirection: direction }))}>
-                        {direction === 'asc' ? 'Ascending' : 'Descending'}
-                      </button>
-                    ))}
-                  </div>
-                </div>
-                <div className="sidebar-search-filter__section">
-                <span className="sidebar-search-filter__label">Facets</span>
-                <FacetSelect label="Location" value={filters.scheme} options={facetOptions.schemes} onChange={(value) => updateFilter('scheme', value)} />
-                <FacetSelect label="Custody" value={filters.custody} options={facetOptions.custodies} onChange={(value) => updateFilter('custody', value)} />
-                <FacetSelect label="Availability" value={filters.availability} options={facetOptions.availabilities} onChange={(value) => updateFilter('availability', value)} />
-                <FacetSelect label="Repo" value={filters.repo} options={facetOptions.repos} onChange={(value) => updateFilter('repo', value)} />
-                <FacetSelect label="Provider" value={filters.provider} options={facetOptions.providers} onChange={(value) => updateFilter('provider', value)} />
-                <FacetSelect label="Role" value={filters.role} options={facetOptions.roles} onChange={(value) => updateFilter('role', value)} />
-                <label className="sidebar-search-filter__field">
-                  <span>Path or locator</span>
-                  <input value={filters.location} placeholder="Path or locator" onChange={(e) => updateFilter('location', e.currentTarget.value)} />
-                </label>
-                </div>
-                <SidebarGroupBySection options={arrangement.groupByOptions} value={arrangement.groupBy} onChange={arrangement.setGroupBy} />
-                </>
+                <EntityFilterMenu
+                  state={artifactQuery}
+                  query={query}
+                  onQueryChange={setQuery}
+                  groupBy={{ options: arrangement.groupByOptions, value: arrangement.groupBy, onChange: arrangement.setGroupBy }}
+                  sort={arrangement.sort}
+                />
               ),
             } : undefined}
           />
@@ -531,45 +478,6 @@ export function ArtifactsView({
   );
 }
 
-function FacetSelect({ label, value, options, onChange }: {
-  label: string;
-  value: string;
-  options: string[];
-  onChange: (value: string) => void;
-}): JSX.Element {
-  const renderedOptions = value && !options.includes(value)
-    ? [...options, value].sort()
-    : options;
-  return (
-    <label className="sidebar-search-filter__field">
-      <span>{label}</span>
-      <ChoiceDropdown label={label} prompt="Any" value={value}
-        choices={[{ value: '', label: 'Any' }, ...renderedOptions.map(option => ({ value: option, label: option }))]}
-        onChange={onChange} />
-    </label>
-  );
-}
-
-function sortArtifactSeries(
-  entries: ArtifactSeriesSummary[],
-  field: ArtifactSortField,
-  direction: ArtifactSortDirection,
-): ArtifactSeriesSummary[] {
-  const multiplier = direction === 'asc' ? 1 : -1;
-  return [...entries].sort((left, right) => {
-    let comparison: number;
-    if (field === 'title') {
-      comparison = seriesTitle(left).localeCompare(seriesTitle(right), undefined, { sensitivity: 'base' });
-    } else if (field === 'created') {
-      comparison = left.created_at - right.created_at;
-    } else if (field === 'versions') {
-      comparison = left.version_count - right.version_count;
-    } else {
-      comparison = left.updated_at - right.updated_at;
-    }
-    return comparison * multiplier || seriesRef(left).localeCompare(seriesRef(right));
-  });
-}
 
 export type ArtifactDetailProps = {
   presentation?: DetailPanePresentation;
@@ -1805,49 +1713,6 @@ function KeyValue({ rows }: { rows: Array<[string, string]> }): JSX.Element {
   return <MetadataKeyValue rows={rows} />;
 }
 
-function buildFacetOptions(series: ArtifactSeriesSummary[]): {
-  schemes: string[];
-  custodies: string[];
-  availabilities: string[];
-  repos: string[];
-  providers: string[];
-  roles: string[];
-} {
-  const schemes = new Set<string>();
-  const custodies = new Set<string>();
-  const availabilities = new Set<string>();
-  const repos = new Set<string>();
-  const providers = new Set<string>();
-  const roles = new Set<string>();
-  for (const entry of series) {
-    const artifact = entry.latest_artifact;
-    if (!artifact) {
-      if (entry.repo_id) repos.add(entry.repo_id);
-      continue;
-    }
-    if (artifact.custody_mode) custodies.add(artifact.custody_mode);
-    availabilities.add(artifact.availability);
-    if (artifact.home_repo_id) repos.add(artifact.home_repo_id);
-    if (artifact.provider_id) providers.add(artifact.provider_id);
-    if (artifact.role) roles.add(artifact.role);
-    for (const alias of artifact.aliases ?? []) {
-      schemes.add(alias.scheme);
-    }
-    for (const scheme of artifact.alias_schemes ?? []) {
-      schemes.add(scheme);
-    }
-    const uriScheme = artifact.uri.match(/^([a-z][a-z0-9+.-]*):/i)?.[1];
-    if (uriScheme) schemes.add(uriScheme.toLowerCase());
-  }
-  return {
-    schemes: [...schemes].sort(),
-    custodies: [...custodies].sort(),
-    availabilities: [...availabilities].sort(),
-    repos: [...repos].sort(),
-    providers: [...providers].sort(),
-    roles: [...roles].sort(),
-  };
-}
 
 function seriesRef(series: ArtifactSeriesSummary): string {
   return series.ref || canonicalArtifactSeriesRef(series.id);
@@ -2203,15 +2068,13 @@ export async function warmInitialData(params: Record<string, string>): Promise<v
     normalizeArtifactListViewState,
     DEFAULT_ARTIFACT_LIST_STATE,
   );
-  const listFilters = {
-    ...viewState.filters,
-    repo: params.repo || viewState.filters.repo,
-    role: params.role || viewState.filters.role,
-  };
-  const ordered = sortArtifactSeries(
-    await queryClient.fetchQuery(artifactListOptions(artifactSeriesListRequest(listFilters))),
-    viewState.sortField,
-    viewState.sortDirection,
+  let listQuery = viewState.query;
+  if (params.repo) listQuery = withFieldValues(ARTIFACT_QUERY_MODEL, listQuery, 'repo', [params.repo]);
+  if (params.role) listQuery = withFieldValues(ARTIFACT_QUERY_MODEL, listQuery, 'role', [params.role]);
+  const ordered = sortEntityRows(
+    ARTIFACT_DECLARATION,
+    storedSidebarSort('artifacts', ARTIFACT_DECLARATION),
+    await queryClient.fetchQuery(artifactListOptions(artifactSeriesListRequest(listQuery))),
   );
 
   const selectedSeriesRef = viewState.selectedSeriesRef ?? (ordered[0] ? seriesRef(ordered[0]) : null);

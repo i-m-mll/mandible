@@ -1,6 +1,5 @@
 import { useRegisterCommands } from '../commands';
 import { readingManifestOptions } from '../query/readingPresentation';
-import { NativeSelect } from '../components/shared/NativeSelect';
 import { Icon } from '../components/icons/Icon';
 import { type ReactNode, type Ref, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type DragEvent as ReactDragEvent, type KeyboardEvent as ReactKeyboardEvent, type SyntheticEvent } from 'react';
 import { CancelledError, isCancelledError, useQuery, useQueryClient } from '@tanstack/react-query';
@@ -172,11 +171,15 @@ import { queryClient as appQueryClient } from '../query/client';
 import { useSidebarOrderPreference } from '../hooks/useSidebarOrderPreference';
 import { useSidebarReorder } from '../hooks/useSidebarReorder';
 import { reconcileSidebarOrder, type SidebarReorderBinding } from '../components/shared/sidebar-order';
-import { reorderProjects, SidebarGroupBySection, storedSidebarGroupBy, useSidebarGroupBy } from '../components/shared/SidebarArrangement';
+import { reorderProjects, storedSidebarGroupBy, storedSidebarSort, useSidebarGroupBy, useSidebarSort } from '../components/shared/SidebarArrangement';
+import { EntityFilterMenu, entityFilterCount, useEntityQuery } from '../components/shared/EntityFilterMenu';
+import { entityQueryModel, matchesEntityFilter, parseEntityFilter, type EntityFilter } from '../query/entity-filter';
+import { entitySortDirection, entitySortKey, type EntitySort } from '../query/entity-sort';
+import { useProjectLabels } from '../hooks/useProjectLabels';
 import { sidebarGroupByOptions, type SidebarGroupBy } from '../components/shared/sidebar-arrangement';
-import { CONVERSATION_DECLARATION } from '../types/entity-metadata';
+import { CONVERSATION_DECLARATION, CONVERSATION_SOURCE_LABELS } from '../types/entity-metadata';
 import { ROUTE_DATA_FRESH_MS } from '../query/policy';
-import { FadeText, StatusIndicator } from '@window-shell/react/indicators';
+import { StatusIndicator } from '@window-shell/react/indicators';
 import { stepState } from '../components/shared/status';
 
 // ── Toast notification ──
@@ -343,11 +346,7 @@ function Toast({ toast, onDismiss }: { toast: ToastState; onDismiss: () => void 
 
 // ── Constants ──
 
-const SOURCE_LABELS: Record<ConversationSource, string> = {
-  claude_code: 'Claude',
-  codex: 'Codex',
-  antigravity: 'Antigravity',
-};
+const SOURCE_LABELS = CONVERSATION_SOURCE_LABELS;
 
 const SIDEBAR_PROVIDER_LABELS: Record<ConversationSource, string> = {
   claude_code: 'Claude',
@@ -393,25 +392,38 @@ export function applyConversationSearchParams(
 type ConversationSidebarRequestState = {
   limit: number;
   groupBy: SidebarGroupBy;
-  lifecycle: 'active' | 'archived';
   pinnedConversationIds: string[] | null;
   previewPinOverrides: Record<string, boolean>;
   previewMutationsRejected: boolean;
-  sourceFilter: ConversationSource | 'all';
-  starredOnly: boolean;
-  hideEmpty: boolean;
-  search: string;
+  query: string;
   searchMode: 'title' | 'full';
-  sort: 'date' | 'blocks';
+  sort: EntitySort;
 };
 
+const CHAT_QUERY_MODEL = entityQueryModel(CONVERSATION_DECLARATION);
+
+/** The lifecycle a Chat query shows; the sidebar request reads one lifecycle at a time. */
+function chatLifecycle(filter: EntityFilter): 'active' | 'archived' {
+  return filter.values.lifecycle?.[0] === 'archived' ? 'archived' : 'active';
+}
+
+/**
+ * The constraints the loaded rows are filtered by: those the sidebar request cannot express. The request applies the
+ * lifecycle and, by default, hides empty chats; a spawned chat stays visible while empty.
+ */
+function loadedChatFilter(filter: EntityFilter): EntityFilter {
+  const empty = filter.values.empty?.[0] === 'yes' ? ['yes'] : ['all'];
+  return { text: '', values: { ...filter.values, lifecycle: [chatLifecycle(filter)], empty } };
+}
+
 function buildConversationSidebarFilters(state: ConversationSidebarRequestState): ConversationSidebarFilters {
+  const filter = parseEntityFilter(CHAT_QUERY_MODEL, state.query);
   const params: Parameters<typeof getConversationSidebar>[0] = {
     limit: state.limit,
-    sort: state.sort === 'blocks' ? 'block_count' : 'started_at',
+    sort: entitySortKey(state.sort) === 'blocks' ? 'block_count' : 'started_at',
     exclude_subagents: true,
     group_by: state.groupBy === 'project' ? 'project' : state.groupBy === 'field:source' ? 'source' : 'none',
-    lifecycle: state.lifecycle,
+    lifecycle: chatLifecycle(filter),
   };
   if (state.previewMutationsRejected) {
     const pinnedIds = new Set(state.pinnedConversationIds ?? []);
@@ -422,10 +434,11 @@ function buildConversationSidebarFilters(state: ConversationSidebarRequestState)
   } else if (state.pinnedConversationIds !== null) {
     params.pinned_ids = state.pinnedConversationIds;
   }
-  if (state.sourceFilter !== 'all') params.source = state.sourceFilter;
-  if (state.starredOnly) params.starred = true;
-  if (state.hideEmpty) params.min_blocks = 1;
-  applyConversationSearchParams(params, state.search, state.searchMode);
+  const sources = filter.values.source ?? [];
+  if (sources.length === 1) params.source = sources[0];
+  if (filter.values.starred?.[0] === 'yes') params.starred = true;
+  if (!filter.values.empty?.length) params.min_blocks = 1;
+  applyConversationSearchParams(params, filter.text, state.searchMode);
   return params;
 }
 
@@ -482,16 +495,12 @@ export async function warmInitialData(
   const filters = buildConversationSidebarFilters({
     limit: context.sidebarGroupLimit ?? normalizeSidebarGroupLimit(undefined),
     groupBy: storedSidebarGroupBy('chat', CHAT_GROUP_BY_OPTIONS),
-    lifecycle: storedViewState.conversationLifecycle,
     pinnedConversationIds: sidebarOrder?.value.pins.chat ?? null,
     previewPinOverrides: storedViewState.previewPinOverrides,
     previewMutationsRejected,
-    sourceFilter: 'all',
-    starredOnly: false,
-    hideEmpty: true,
-    search: '',
+    query: storedViewState.sidebarQuery,
     searchMode: 'title',
-    sort: 'date',
+    sort: storedSidebarSort('chat', CONVERSATION_DECLARATION),
   });
   const warmResults = await Promise.allSettled([
     appQueryClient.fetchQuery({
@@ -3083,15 +3092,15 @@ export function ConversationsView({
     navigateChatRoute({ type: 'conversation', id: conversationId }, target);
   }, [navigateChatRoute, queryClient, setSelection]);
   const detailPortalRef = useRef<HTMLDivElement>(null);
-  const [search, setSearch] = useState('');
+  const search = chatViewState.sidebarQuery;
+  const setSearch = useCallback((sidebarQuery: string) => setChatViewState((current) => ({ ...current, sidebarQuery })), [setChatViewState]);
+  const chatFilter = useMemo(() => parseEntityFilter(CHAT_QUERY_MODEL, search), [search]);
   const [searchMode, setSearchMode] = useState<'title' | 'full'>('title');
-  const [sourceFilter, setSourceFilter] = useState<ConversationSource | 'all'>('all');
-  const [starredOnly, setStarredOnly] = useState(false);
-  const [hideEmpty, setHideEmpty] = useState(true);
-  const [sort, setSort] = useState<'date' | 'blocks'>('date');
+  const chatSort = useSidebarSort('chat', CONVERSATION_DECLARATION);
+  const sort = chatSort.value;
   const [filterPanelOpen, setFilterPanelOpen] = useState(false);
-  const fold = useSidebarFold('console', Boolean(search.trim()));
-  const conversationLifecycle = chatViewState.conversationLifecycle;
+  const fold = useSidebarFold('console', Boolean(chatFilter.text.trim()));
+  const conversationLifecycle = chatLifecycle(chatFilter);
   const [retainedSelection, setRetainedSelection] = useState<ConversationSidebarConversation | null>(null);
   const sidebarOrder = useSidebarOrderPreference();
   const chatPins = sidebarOrder.value.pins.chat ?? null;
@@ -3255,18 +3264,14 @@ export function ConversationsView({
     return buildConversationSidebarFilters({
       limit,
       groupBy,
-      lifecycle: conversationLifecycle,
       pinnedConversationIds: chatPins,
       previewPinOverrides: chatViewState.previewPinOverrides,
       previewMutationsRejected,
-      sourceFilter,
-      starredOnly,
-      hideEmpty,
-      search,
+      query: search,
       searchMode,
       sort,
     });
-  }, [chatViewState.previewPinOverrides, conversationLifecycle, hideEmpty, previewMutationsRejected, groupBy, chatPins, sourceFilter, starredOnly, sort, search, searchMode]);
+  }, [chatViewState.previewPinOverrides, previewMutationsRejected, groupBy, chatPins, sort, search, searchMode]);
 
   const registerInitialSidebarLoad = useRegisterInitialRouteLoad();
   const sidebarFiltersJson = JSON.stringify(sidebarRequestParams(sidebarGroupLimit));
@@ -3460,12 +3465,17 @@ export function ConversationsView({
   // Client-side title-only filter (when searchMode === 'title', server already
   // searched summary too, so we narrow here to title-only for the title mode).
   // When searchMode === 'full', server search is sufficient — show all results.
+  const loadedConversations = useMemo(() => conversationGroups.flatMap((group) => group.conversations), [conversationGroups]);
+  const projectLabel = useProjectLabels();
+  const chatQuery = useEntityQuery(CONVERSATION_DECLARATION, search, loadedConversations, projectLabel);
   const displayedConversations = useMemo(() => {
     const displayFilters = completed?.filters ?? sidebarFilters;
+    const loadedFilter = loadedChatFilter(chatQuery.filter);
     const base = conversationGroups.map((group) => ({
       ...group,
       conversations: group.conversations.filter((conv) =>
         !isSubagentConversation(conv) && (!displayFilters.min_blocks || conv.block_count > 0 || Boolean(conv.spawn))
+        && matchesEntityFilter(chatQuery.model, loadedFilter, conv)
       ),
     }));
     if (!displayFilters.search || displayFilters.full_text) return base;
@@ -3474,7 +3484,7 @@ export function ConversationsView({
       ...group,
       conversations: group.conversations.filter((conv) => getConversationTitle(conv).toLowerCase().includes(needle)),
     }));
-  }, [conversationGroups, completed?.filters, sidebarFilters]);
+  }, [conversationGroups, completed?.filters, sidebarFilters, chatQuery.filter, chatQuery.model]);
 
   useEffect(() => {
     const aliases = new Map(conversationGroups.flatMap((group) => group.conversations.flatMap(
@@ -3642,10 +3652,11 @@ export function ConversationsView({
       started_at: Number.isFinite(entry.time) ? new Date(entry.time).toISOString() : '',
       block_count: 0,
     };
-    const compareEntries = (a: ChatEntry, b: ChatEntry) => compareConversationSidebarRows(
+    const direction = entitySortDirection(sort) === 'asc' ? -1 : 1;
+    const compareEntries = (a: ChatEntry, b: ChatEntry) => direction * compareConversationSidebarRows(
       entryOrderRow(a),
       entryOrderRow(b),
-      sort === 'blocks' ? 'block_count' : 'started_at',
+      entitySortKey(sort) === 'blocks' ? 'block_count' : 'started_at',
     );
     const sortEntries = (items: ChatEntry[]) => [...items].sort(compareEntries);
 
@@ -3714,14 +3725,7 @@ export function ConversationsView({
       current?.type === 'conversation' && current.id === conversationId ? null : current
     ));
   }, [routeIntentActive, setSelection]);
-  const activeFilterCount = [
-    sourceFilter !== 'all',
-    starredOnly,
-    !hideEmpty,
-    sort !== 'date',
-    searchMode !== 'title',
-    conversationLifecycle !== 'active',
-  ].filter(Boolean).length;
+  const activeFilterCount = entityFilterCount(chatQuery, chatSort) + Number(searchMode !== 'title');
 
   const selectedLiveSession = useMemo(() => {
     if (!selectedSessionId) return null;
@@ -3985,7 +3989,7 @@ export function ConversationsView({
   const visibleProjectIds = chatSections.groups.flatMap((group) => group.canonicalProjectId ? [group.canonicalProjectId] : []);
   const projectReorder = useSidebarReorder({
     ids: visibleProjectIds,
-    disabled: !sidebarOrder.ready || Boolean(search.trim()),
+    disabled: !sidebarOrder.ready || Boolean(chatFilter.text.trim()),
     label: (id) => chatSections.groups.find((group) => group.canonicalProjectId === id)?.label ?? id,
     onCommit: (ids) => reorderProjects(sidebarOrder, visibleProjectIds, ids),
   });
@@ -4059,104 +4063,35 @@ export function ConversationsView({
               count: activeFilterCount,
               onToggle: () => setFilterPanelOpen((prev) => !prev),
             }}
-            summarySlot={activeFilterCount > 0 ? (
-              <>
-                {sourceFilter !== 'all' && <FadeText>{SOURCE_LABELS[sourceFilter]}</FadeText>}
-                {starredOnly && <FadeText>Starred</FadeText>}
-                {!hideEmpty && <FadeText>Empty shown</FadeText>}
-                {sort !== 'date' && <FadeText>By blocks</FadeText>}
-                {searchMode === 'full' && <FadeText>Full text</FadeText>}
-                {conversationLifecycle === 'archived' && <FadeText>Archived</FadeText>}
-              </>
-            ) : undefined}
+            complete={chatQuery.complete}
             panel={filterPanelOpen ? {
               variant: 'popover',
               children: (
-                <>
-                <div className="sidebar-search-filter__section">
-                  <div className="sidebar-search-filter__label">Chats</div>
-                  <div className="sidebar-search-filter__options">
-                    {(['active', 'archived'] as const).map((lifecycle) => (
-                      <button
-                        key={lifecycle}
-                        type="button"
-                        className={`conv-filter-btn${conversationLifecycle === lifecycle ? ' conv-filter-btn--active' : ''}`}
-                        onClick={() => { overrideRouteWithFilter(); setChatViewState((current) => ({ ...current, conversationLifecycle: lifecycle })); }}
-                      >
-                        {lifecycle === 'active' ? 'Active' : 'Archived'}
-                      </button>
-                    ))}
+                <EntityFilterMenu
+                  state={chatQuery}
+                  query={search}
+                  onQueryChange={(value) => { overrideRouteWithFilter(); setSearch(value); }}
+                  groupBy={{ options: CHAT_GROUP_BY_OPTIONS, value: groupBy, onChange: (next) => { overrideRouteWithFilter(); setGroupBy(next); } }}
+                  sort={{ ...chatSort, onChange: (next) => { overrideRouteWithFilter(); chatSort.onChange(next); } }}
+                  onClear={() => setSearchMode('title')}
+                >
+                  <div className="sidebar-search-filter__section">
+                    <span className="sidebar-search-filter__label">Search</span>
+                    <div className="sidebar-search-filter__options sidebar-search-filter__options--segmented" role="group" aria-label="Search">
+                      {(['title', 'full'] as const).map((mode) => (
+                        <button
+                          key={mode}
+                          type="button"
+                          aria-pressed={searchMode === mode}
+                          className={`sidebar-search-filter__option${searchMode === mode ? ' sidebar-search-filter__option--active' : ''}`}
+                          onClick={() => { overrideRouteWithFilter(); setSearchMode(mode); }}
+                        >
+                          {mode === 'title' ? 'Title' : 'Full text'}
+                        </button>
+                      ))}
+                    </div>
                   </div>
-                </div>
-                <div className="sidebar-search-filter__section">
-                  <div className="sidebar-search-filter__label">Agent</div>
-                  <div className="sidebar-search-filter__options">
-                    {(['all', 'claude_code', 'codex'] as const).map((src) => (
-                      <button
-                        key={src}
-                        type="button"
-                        className={`conv-filter-btn${sourceFilter === src ? ' conv-filter-btn--active' : ''}`}
-                        onClick={() => { overrideRouteWithFilter(); setSourceFilter(src); }}
-                      >
-                        {src === 'all' ? 'All' : SOURCE_LABELS[src]}
-                      </button>
-                    ))}
-                  </div>
-                </div>
-                <div className="sidebar-search-filter__section">
-                  <label className="chat-filter-popover__toggle">
-                    <input
-                      type="checkbox"
-                      checked={starredOnly}
-                      onChange={() => { overrideRouteWithFilter(); setStarredOnly((prev) => !prev); }}
-                    />
-                    <span>Starred only</span>
-                  </label>
-                  <label className="chat-filter-popover__toggle">
-                    <input
-                      type="checkbox"
-                      checked={hideEmpty}
-                      onChange={() => { overrideRouteWithFilter(); setHideEmpty((prev) => !prev); }}
-                    />
-                    <span>Hide empty chats</span>
-                  </label>
-                </div>
-                <div className="sidebar-search-filter__section">
-                  <div className="sidebar-search-filter__label">Search</div>
-                  <div className="sidebar-search-filter__options">
-                    <button
-                      type="button"
-                      className={`conv-filter-btn${searchMode === 'title' ? ' conv-filter-btn--active' : ''}`}
-                      onClick={() => { overrideRouteWithFilter(); setSearchMode('title'); }}
-                    >
-                      Title
-                    </button>
-                    <button
-                      type="button"
-                      className={`conv-filter-btn${searchMode === 'full' ? ' conv-filter-btn--active' : ''}`}
-                      onClick={() => { overrideRouteWithFilter(); setSearchMode('full'); }}
-                    >
-                      Full text
-                    </button>
-                  </div>
-                </div>
-                <SidebarGroupBySection
-                  options={CHAT_GROUP_BY_OPTIONS}
-                  value={groupBy}
-                  onChange={(next) => { overrideRouteWithFilter(); setGroupBy(next); }}
-                />
-                <label className="chat-filter-popover__select">
-                  <span>Sort</span>
-                  <NativeSelect
-                    className="conv-sort"
-                    value={sort}
-                    onChange={(e) => { overrideRouteWithFilter(); setSort((e.target as HTMLSelectElement).value as 'date' | 'blocks'); }}
-                  >
-                    <option value="date">Recent activity</option>
-                    <option value="blocks">Message count</option>
-                  </NativeSelect>
-              </label>
-                </>
+                </EntityFilterMenu>
               ),
             } : undefined}
           />
