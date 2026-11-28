@@ -8,7 +8,6 @@ import { useAnchoredMenu } from '../../hooks/useAnchoredMenu';
 type SidebarSearchFilterHeaderPanel = {
   id?: string;
   variant?: 'popover' | 'inline';
-  role?: 'dialog' | 'menu';
   ariaLabel?: string;
   onDismiss?: () => void;
   children: ReactNode;
@@ -17,7 +16,6 @@ type SidebarSearchFilterHeaderPanel = {
 type SidebarSearchFilterHeaderFilterTrigger = {
   ariaLabel: string;
   title?: string;
-  kind?: 'filter' | 'menu';
   open: boolean;
   active?: boolean;
   count?: number;
@@ -184,16 +182,15 @@ export function SidebarSearchFilterHeader(props: SidebarSearchFilterHeaderProps)
             ref={filterTriggerRef}
             type="button"
             className={`sidebar-search-filter__trigger${
-              props.filterTrigger.open || props.filterTrigger.active ? ' sidebar-search-filter__trigger--active' : ''
+              props.filterTrigger.open || props.filterTrigger.active || (props.filterTrigger.count ?? 0) > 0 ? ' sidebar-search-filter__trigger--active' : ''
             }`}
             aria-label={props.filterTrigger.ariaLabel}
             title={props.filterTrigger.title ?? props.filterTrigger.ariaLabel}
             aria-expanded={props.filterTrigger.open}
-            aria-haspopup={props.filterTrigger.kind === 'menu' ? 'menu' : undefined}
             aria-controls={props.panel?.id}
             onClick={props.filterTrigger.onToggle}
           >
-            {props.filterTrigger.kind === 'menu' ? <Icon name="sidebarMenu" /> : <Icon name="filter" />}
+            <Icon name="filter" />
             <SidebarCountBadge count={props.filterTrigger.count} />
           </button>
         ) : null}
@@ -220,7 +217,7 @@ export function SidebarSearchFilterHeader(props: SidebarSearchFilterHeaderProps)
         <div
           ref={panelRef}
           id={props.panel.id}
-          role={props.panel.role ?? 'dialog'}
+          role="dialog"
           popover="manual"
           aria-label={props.panel.ariaLabel ?? props.filterTrigger?.ariaLabel}
           className={`sidebar-search-filter__panel sidebar-search-filter__panel--${panelVariant}${panelVariant === 'popover' ? ' app-anchored-menu' : ''}`}
