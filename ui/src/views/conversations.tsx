@@ -43,7 +43,6 @@ import {
   exportConversationBlocks,
   getConversationControl,
   getConversationLiveProjection,
-  getChatShownProjectsPreference,
   getProviderChat,
   getConversationSidebar,
   getConversations,
@@ -120,11 +119,9 @@ import { acquireSharedSse } from '../sse-shared';
 
 import {
   preferredProjectCheckout,
-  reconcileShownProjects,
   DEFAULT_CHAT_VIEW_STATE,
   CHAT_VIEW_STATE_KEY,
   normalizeChatViewState,
-  useChatProjectSelection,
   useChatViewState,
 } from './conversation-view-state';
 import { readPersistedViewState } from '../hooks/usePersistedViewState';
@@ -174,7 +171,10 @@ import { FullTextSearchError, type SearchSnapshot } from '../query/fullTextSearc
 import { queryClient as appQueryClient } from '../query/client';
 import { useSidebarOrderPreference } from '../hooks/useSidebarOrderPreference';
 import { useSidebarReorder } from '../hooks/useSidebarReorder';
-import type { SidebarReorderBinding } from '../components/shared/sidebar-order';
+import { reconcileSidebarOrder, type SidebarReorderBinding } from '../components/shared/sidebar-order';
+import { reorderProjects, SidebarGroupBySection, storedSidebarGroupBy, useSidebarGroupBy } from '../components/shared/SidebarArrangement';
+import { sidebarGroupByOptions, type SidebarGroupBy } from '../components/shared/sidebar-arrangement';
+import { CONVERSATION_DECLARATION } from '../types/entity-metadata';
 import { ROUTE_DATA_FRESH_MS } from '../query/policy';
 import { FadeText, StatusIndicator } from '@window-shell/react/indicators';
 import { stepState } from '../components/shared/status';
@@ -392,7 +392,7 @@ export function applyConversationSearchParams(
 
 type ConversationSidebarRequestState = {
   limit: number;
-  projectIds: string[];
+  groupBy: SidebarGroupBy;
   lifecycle: 'active' | 'archived';
   pinnedConversationIds: string[] | null;
   previewPinOverrides: Record<string, boolean>;
@@ -410,7 +410,7 @@ function buildConversationSidebarFilters(state: ConversationSidebarRequestState)
     limit: state.limit,
     sort: state.sort === 'blocks' ? 'block_count' : 'started_at',
     exclude_subagents: true,
-    project_ids: state.projectIds,
+    group_by: state.groupBy === 'project' ? 'project' : state.groupBy === 'field:source' ? 'source' : 'none',
     lifecycle: state.lifecycle,
   };
   if (state.previewMutationsRejected) {
@@ -469,43 +469,21 @@ export async function warmInitialData(
   params: Record<string, string>,
   context: ConversationWarmupContext = {},
 ): Promise<void> {
-  const [projectSnapshot, shownPreference, sidebarOrder] = await Promise.all([
-    listCanonicalProjects({ warm: true })
-      .then((projects) => ({ projects, loaded: true }))
-      .catch(() => ({ projects: [] as CanonicalProject[], loaded: false })),
-    getChatShownProjectsPreference({ warm: true }),
-    getSidebarOrderPreference({ warm: true }).catch(() => null),
-  ]);
-  const { projects, loaded: projectsLoaded } = projectSnapshot;
+  const sidebarOrder = await getSidebarOrderPreference({ warm: true }).catch(() => null);
   const storedViewState = readPersistedViewState(
     CHAT_VIEW_STATE_KEY,
     normalizeChatViewState,
-    { ...DEFAULT_CHAT_VIEW_STATE, shownProjects: [] },
+    DEFAULT_CHAT_VIEW_STATE,
   );
-  const shownProjects = shownPreference.revision === 0 && storedViewState.shownProjects.length > 0
-    ? storedViewState.shownProjects
-    : shownPreference.value;
-  const reconciledShownProjects = projectsLoaded
-    ? reconcileShownProjects(shownProjects, projects)
-    : shownProjects;
-  const registeredSelections = new Set(projects.flatMap((project) => {
-    const checkout = preferredProjectCheckout(project);
-    return checkout ? [`${project.id}\0${checkout.id}`] : [];
-  }));
-  const projectIds = [...new Set(projectsLoaded
-    ? reconciledShownProjects
-      .filter((shown) => registeredSelections.has(`${shown.projectId}\0${shown.checkoutId}`))
-      .map((shown) => shown.projectId)
-    : reconciledShownProjects.map((shown) => shown.projectId))];
   const previewMutationsRejected = Boolean(
     context.instanceInfo
     && context.instanceInfo.allowed_effects?.includes('ledger:write') !== true,
   );
   const filters = buildConversationSidebarFilters({
     limit: context.sidebarGroupLimit ?? normalizeSidebarGroupLimit(undefined),
-    projectIds,
+    groupBy: storedSidebarGroupBy('chat', CHAT_GROUP_BY_OPTIONS),
     lifecycle: storedViewState.conversationLifecycle,
-    pinnedConversationIds: sidebarOrder?.value.pinnedConversationIds ?? null,
+    pinnedConversationIds: sidebarOrder?.value.pins.chat ?? null,
     previewPinOverrides: storedViewState.previewPinOverrides,
     previewMutationsRejected,
     sourceFilter: 'all',
@@ -590,10 +568,6 @@ function registeredChatProjects(projects: CanonicalProject[]): RegisteredChatPro
       || left.checkoutId.localeCompare(right.checkoutId));
 }
 
-function registeredProjectSelectionValue(project: RegisteredChatProject): string {
-  return `${encodeURIComponent(project.id)}:${encodeURIComponent(project.checkoutId)}`;
-}
-
 function isSubagentConversation(conversation: Conversation): boolean {
   const sourcePath = normalizePathish(conversation.source_path).toLowerCase();
   const projectPath = normalizePathish(conversation.project_path).toLowerCase();
@@ -645,6 +619,8 @@ function getCanonicalConversationProjectId(conversation: Conversation): string |
   const projectId = (conversation as Partial<ConversationSidebarConversation>).canonical_project_id;
   return typeof projectId === 'string' && projectId ? projectId : null;
 }
+const CHAT_GROUP_BY_OPTIONS = sidebarGroupByOptions(CONVERSATION_DECLARATION);
+
 type ChatProjectGroup = {
   key: string;
   label: string;
@@ -657,7 +633,9 @@ type ChatProjectGroup = {
 };
 type ChatSidebarSections = {
   pinned: ChatProjectGroup | null;
-  projects: ChatProjectGroup[];
+  /** The Group-by nodes: projects in the shared project order, or one node per field value. */
+  groups: ChatProjectGroup[];
+  /** Chats with no group, which follow the nodes. */
   chats: ChatProjectGroup | null;
 };
 function conversationShell(conversation: Conversation): ConversationWithDetails {
@@ -3105,8 +3083,6 @@ export function ConversationsView({
     navigateChatRoute({ type: 'conversation', id: conversationId }, target);
   }, [navigateChatRoute, queryClient, setSelection]);
   const detailPortalRef = useRef<HTMLDivElement>(null);
-  const [projectChooserOpen, setProjectChooserOpen] = useState(false);
-  const [projectChooserSelection, setProjectChooserSelection] = useState('');
   const [search, setSearch] = useState('');
   const [searchMode, setSearchMode] = useState<'title' | 'full'>('title');
   const [sourceFilter, setSourceFilter] = useState<ConversationSource | 'all'>('all');
@@ -3117,12 +3093,11 @@ export function ConversationsView({
   const fold = useSidebarFold('console', Boolean(search.trim()));
   const conversationLifecycle = chatViewState.conversationLifecycle;
   const [retainedSelection, setRetainedSelection] = useState<ConversationSidebarConversation | null>(null);
-  const [shownProjects, setShownProjects, shownProjectsState] = useChatProjectSelection();
   const sidebarOrder = useSidebarOrderPreference();
+  const chatPins = sidebarOrder.value.pins.chat ?? null;
+  const [groupBy, setGroupBy] = useSidebarGroupBy('chat', CHAT_GROUP_BY_OPTIONS);
   const sidebarGroupLimit = normalizeSidebarGroupLimit(rawSidebarGroupLimit);
   const [canonicalProjects, setCanonicalProjects] = useState<CanonicalProject[]>([]);
-  const [canonicalProjectsReady, setCanonicalProjectsReady] = useState(false);
-  const [canonicalProjectsLoaded, setCanonicalProjectsLoaded] = useState(false);
   const [visibleTargets, setVisibleTargets] = useState<Map<string, number>>(new Map());
   const [continuationRequests, setContinuationRequests] = useState<Array<{
     group: string;
@@ -3190,8 +3165,6 @@ export function ConversationsView({
     const showProjects = (projects: CanonicalProject[]) => {
       if (!active) return;
       setCanonicalProjects(projects);
-      setCanonicalProjectsLoaded(true);
-      setCanonicalProjectsReady(true);
     };
     const loadProjects = async () => {
       if (loadingProjects) return;
@@ -3201,10 +3174,8 @@ export function ConversationsView({
       try {
         showProjects(await listCanonicalProjects({ warm, onCached: warm ? showProjects : undefined }));
       } catch {
-        if (!active) return;
         // Keep the last good registry snapshot visible while authentication or
         // the daemon reconnects; an empty response is not authoritative here.
-        setCanonicalProjectsReady(true);
       } finally {
         loadingProjects = false;
       }
@@ -3251,12 +3222,12 @@ export function ConversationsView({
     if (previewMutationsRejected && Object.prototype.hasOwnProperty.call(chatViewState.previewPinOverrides, conversation.id)) {
       return chatViewState.previewPinOverrides[conversation.id];
     }
-    if (sidebarOrder.value.pinnedConversationIds !== null) {
-      return sidebarOrder.value.pinnedConversationIds.includes(conversation.id);
+    if (chatPins !== null) {
+      return chatPins.includes(conversation.id);
     }
     if (previewMutationsRejected && chatViewState.pinnedConversationIds.includes(conversation.id)) return true;
     return conversation.starred;
-  }, [chatViewState.previewPinOverrides, chatViewState.pinnedConversationIds, previewMutationsRejected, sidebarOrder.value.pinnedConversationIds]);
+  }, [chatViewState.previewPinOverrides, chatViewState.pinnedConversationIds, previewMutationsRejected, chatPins]);
 
   const liveSessions = useMemo(() => {
     return consoleSessions
@@ -3280,37 +3251,12 @@ export function ConversationsView({
 
   const registeredProjects = useMemo(() => registeredChatProjects(canonicalProjects), [canonicalProjects]);
 
-  useEffect(() => {
-    if (!canonicalProjectsLoaded || !shownProjectsState.ready) return;
-    const reconciled = reconcileShownProjects(shownProjects, canonicalProjects);
-    const unchanged = reconciled.length === shownProjects.length
-      && reconciled.every((shown, index) => (
-        shown.projectId === shownProjects[index].projectId
-        && shown.checkoutId === shownProjects[index].checkoutId
-      ));
-    if (unchanged) return;
-    setShownProjects(reconciled);
-  }, [canonicalProjects, canonicalProjectsLoaded, setShownProjects, shownProjects, shownProjectsState.ready]);
-
-  const selectedProjectIds = useMemo(() => {
-    if (!canonicalProjectsReady || !shownProjectsState.ready) return [];
-    if (!canonicalProjectsLoaded) {
-      return [...new Set(shownProjects.map((shown) => shown.projectId))];
-    }
-    const registeredSelections = new Set(registeredProjects.map((project) => (
-      `${project.id}\0${project.checkoutId}`
-    )));
-    return [...new Set(shownProjects
-      .filter((shown) => registeredSelections.has(`${shown.projectId}\0${shown.checkoutId}`))
-      .map((shown) => shown.projectId))];
-  }, [canonicalProjectsLoaded, canonicalProjectsReady, registeredProjects, shownProjects, shownProjectsState.ready]);
-
-  const sidebarRequestParams = useCallback((limit: number, projectIds = selectedProjectIds) => {
+  const sidebarRequestParams = useCallback((limit: number) => {
     return buildConversationSidebarFilters({
       limit,
-      projectIds,
+      groupBy,
       lifecycle: conversationLifecycle,
-      pinnedConversationIds: sidebarOrder.value.pinnedConversationIds,
+      pinnedConversationIds: chatPins,
       previewPinOverrides: chatViewState.previewPinOverrides,
       previewMutationsRejected,
       sourceFilter,
@@ -3320,7 +3266,7 @@ export function ConversationsView({
       searchMode,
       sort,
     });
-  }, [chatViewState.previewPinOverrides, conversationLifecycle, hideEmpty, previewMutationsRejected, selectedProjectIds, sidebarOrder.value.pinnedConversationIds, sourceFilter, starredOnly, sort, search, searchMode]);
+  }, [chatViewState.previewPinOverrides, conversationLifecycle, hideEmpty, previewMutationsRejected, groupBy, chatPins, sourceFilter, starredOnly, sort, search, searchMode]);
 
   const registerInitialSidebarLoad = useRegisterInitialRouteLoad();
   const sidebarFiltersJson = JSON.stringify(sidebarRequestParams(sidebarGroupLimit));
@@ -3328,10 +3274,6 @@ export function ConversationsView({
     () => JSON.parse(sidebarFiltersJson) as ConversationSidebarFilters,
     [sidebarFiltersJson],
   );
-  // A preference outage must not blank the entire Chat sidebar. Until the
-  // per-user order is available, render the durable conversation projection
-  // with its legacy starred grouping and keep reordering disabled.
-  const sidebarEnabled = canonicalProjectsReady && shownProjectsState.ready;
   const sidebarQueryKey = useMemo(() => conversationKeys.sidebarInitial(sidebarFilters), [sidebarFilters]);
   const fetchSidebarInitial = useCallback(
     ({ signal }: { signal: AbortSignal }) => {
@@ -3341,7 +3283,7 @@ export function ConversationsView({
     },
     [registerInitialSidebarLoad, sidebarFilters],
   );
-  const sidebarLive = sidebarEnabled && viewActive;
+  const sidebarLive = viewActive;
   const cachedSnapshot = queryClient.getQueryData<import('../api').ConversationSidebarResponse>(sidebarQueryKey)?.snapshot_id;
   const terminalRead = queryClient.getQueryState(sidebarQueryKey)?.error instanceof FullTextSearchError
     || continuationRequests.some((request) => JSON.stringify(request.filters) === sidebarFiltersJson
@@ -3463,14 +3405,14 @@ export function ConversationsView({
     setSidebarToast({ message: 'Chats could not be refreshed.', type: 'error' });
   }, [searchError, terminalSearch]);
 
-  const fetchConversationGroups = useCallback(async (projectIds = selectedProjectIds) => {
-    const filters = sidebarRequestParams(sidebarGroupLimit, projectIds) as ConversationSidebarFilters;
+  const fetchConversationGroups = useCallback(async () => {
+    const filters = sidebarRequestParams(sidebarGroupLimit) as ConversationSidebarFilters;
     await queryClient.fetchQuery({
       queryKey: conversationKeys.sidebarInitial(filters),
       queryFn: ({ signal }) => getConversationSidebar({ ...filters, signal }),
       staleTime: 0,
     });
-  }, [queryClient, selectedProjectIds, sidebarGroupLimit, sidebarRequestParams]);
+  }, [queryClient, sidebarGroupLimit, sidebarRequestParams]);
 
   const acceptedConversation = useMemo(() => newChatDraft?.state === 'accepted'
     ? conversationFromSpawn(newChatDraft.spawn, newChatDraft.placement)
@@ -3582,12 +3524,7 @@ export function ConversationsView({
 
   const chatSections = useMemo<ChatSidebarSections>(() => {
     type WorkingGroup = ChatProjectGroup & { kind: ConversationSidebarGroup['kind'] };
-    const selectedCheckoutByProject = new Map(shownProjects.flatMap((shown) => {
-      const registered = registeredProjects.find((project) => (
-        project.id === shown.projectId && project.checkoutId === shown.checkoutId
-      ));
-      return registered ? [[shown.projectId, registered] as const] : [];
-    }));
+    const registeredById = new Map(registeredProjects.map((project) => [project.id, project]));
     const groups = displayedConversations.map((group): WorkingGroup => ({
       key: group.key,
       label: group.label,
@@ -3596,7 +3533,7 @@ export function ConversationsView({
       kind: group.kind,
       entries: [],
       exactRoot: group.kind === 'project' && group.project_id
-        ? selectedCheckoutByProject.get(group.project_id)?.root
+        ? registeredById.get(group.project_id)?.root
         : undefined,
       canonicalProjectId: group.kind === 'project' ? group.project_id : undefined,
       canonicalProjectKey: group.kind === 'project' ? group.project_key : undefined,
@@ -3621,18 +3558,38 @@ export function ConversationsView({
       return created;
     };
 
+    /** The group an unpinned item belongs to under the current Group-by, made when the server sent none. */
+    const groupFor = (projectId: string | null, source: string | null): WorkingGroup => {
+      if (groupBy === 'project' && projectId) {
+        const existing = groups.find((group) => group.kind === 'project' && group.canonicalProjectId === projectId);
+        const registered = registeredById.get(projectId);
+        if (existing || !registered) return existing ?? ensureKindGroup('chats', 'Chats');
+        const created: WorkingGroup = {
+          key: `project:${projectId}`, kind: 'project', label: registered.label, total: 0, nextCursor: null, entries: [],
+          exactRoot: registered.root, canonicalProjectId: projectId, canonicalProjectKey: registered.key,
+        };
+        groups.push(created);
+        return created;
+      }
+      if (groupBy === 'field:source' && source) {
+        const key = `source:${source}`;
+        const existing = groups.find((group) => group.key === key);
+        if (existing) return existing;
+        const created: WorkingGroup = { key, kind: 'field', label: source, total: 0, nextCursor: null, entries: [] };
+        groups.push(created);
+        return created;
+      }
+      return ensureKindGroup('chats', 'Chats');
+    };
+
     for (const sourceGroup of displayedConversations) {
       const source = groupByKey.get(sourceGroup.key)!;
       for (const conversation of sourceGroup.conversations) {
-        const canonicalProjectId = getCanonicalConversationProjectId(conversation);
-        const canonicalProjectGroup = canonicalProjectId && selectedProjectIds.includes(canonicalProjectId)
-          ? groups.find((group) => (
-            group.kind === 'project' && group.canonicalProjectId === canonicalProjectId
-          ))
-          : undefined;
         const target = isConversationPinned(conversation)
           ? ensureKindGroup('pinned', 'Pinned')
-          : source.kind === 'pinned' ? canonicalProjectGroup ?? ensureKindGroup('chats', 'Chats') : source;
+          : source.kind === 'pinned'
+            ? groupFor(getCanonicalConversationProjectId(conversation), conversation.source)
+            : source;
         if (source.key !== target.key) {
           source.total = Math.max(0, source.total - 1);
           target.total += 1;
@@ -3667,15 +3624,9 @@ export function ConversationsView({
           || (session.provider_session_id && conversationProviderIds.has(session.provider_session_id))) {
         continue;
       }
-      const canonicalProjectGroup = session.canonical_project_id
-        && selectedProjectIds.includes(session.canonical_project_id)
-        ? groups.find((group) => (
-          group.kind === 'project' && group.canonicalProjectId === session.canonical_project_id
-        ))
-        : undefined;
       const group = session.pinned
         ? ensureKindGroup('pinned', 'Pinned')
-        : canonicalProjectGroup ?? ensureKindGroup('chats', 'Chats');
+        : groupFor(session.canonical_project_id ?? null, sourceFromSession(session));
       group.total += 1;
       group.entries.push({
         key: `session:${session.id}`,
@@ -3702,7 +3653,7 @@ export function ConversationsView({
       group.entries = group.kind === 'pinned'
         ? orderByPinnedIds(
           group.entries,
-          sidebarOrder.value.pinnedConversationIds ?? chatViewState.pinnedConversationIds,
+          chatPins ?? chatViewState.pinnedConversationIds,
           (entry) => entry.conversation?.id ?? `session:${entry.session?.id ?? entry.key}`,
           compareEntries,
         )
@@ -3710,17 +3661,22 @@ export function ConversationsView({
     }
     ensureKindGroup('chats', 'Chats');
     const visibleGroups = groups.filter((group) => (
-      group.kind === 'chats' || group.kind === 'project' || group.total > 0 || group.entries.length > 0
+      group.kind === 'chats' || group.total > 0 || group.entries.length > 0
     ));
+    const projects = visibleGroups.filter((group) => group.kind === 'project');
+    const projectPosition = new Map(reconcileSidebarOrder(
+      projects.map((group) => group.canonicalProjectId!),
+      sidebarOrder.value.projectOrder,
+    ).map((id, index) => [id, index]));
     return {
       pinned: visibleGroups.find((group) => group.kind === 'pinned') ?? null,
-      projects: visibleGroups
-        .filter((group) => group.kind === 'project')
-        .sort((left, right) => shownProjects.findIndex((entry) => entry.projectId === left.canonicalProjectId)
-          - shownProjects.findIndex((entry) => entry.projectId === right.canonicalProjectId)),
+      groups: [
+        ...projects.sort((left, right) => projectPosition.get(left.canonicalProjectId!)! - projectPosition.get(right.canonicalProjectId!)!),
+        ...visibleGroups.filter((group) => group.kind === 'field'),
+      ],
       chats: visibleGroups.find((group) => group.kind === 'chats') ?? null,
     };
-  }, [chatViewState.pinnedConversationIds, conversationLifecycle, displayedConversations, isConversationPinned, liveByProviderSession, liveSessions, registeredProjects, selectedProjectIds, shownProjects, sidebarOrder.value.pinnedConversationIds, sort]);
+  }, [chatViewState.pinnedConversationIds, conversationLifecycle, displayedConversations, groupBy, isConversationPinned, liveByProviderSession, liveSessions, registeredProjects, chatPins, sidebarOrder.value.projectOrder, sort]);
 
   useEffect(() => {
     if (routeIntentActive || selection?.type !== 'session') return;
@@ -3733,7 +3689,7 @@ export function ConversationsView({
   }, [displayedConversations, handleNavigateConversation, liveSessions, routeIntentActive, selection]);
 
   useEffect(() => {
-    if (sidebarOrder.value.pinnedConversationIds !== null) return;
+    if (chatPins !== null) return;
     const effectivePinnedIds = displayedConversations
       .flatMap((group) => group.conversations)
       .filter((conversation) => pendingPinIntents.current.get(conversation.id) ?? isConversationPinned(conversation))
@@ -3745,11 +3701,11 @@ export function ConversationsView({
         ? current
         : { ...current, pinnedConversationIds: reconciled };
     });
-  }, [displayedConversations, isConversationPinned, setChatViewState, sidebarOrder.value.pinnedConversationIds]);
+  }, [displayedConversations, isConversationPinned, setChatViewState, chatPins]);
 
   const firstChatEntry =
     chatSections.pinned?.entries[0] ??
-    chatSections.projects[0]?.entries[0] ??
+    chatSections.groups[0]?.entries[0] ??
     chatSections.chats?.entries[0] ??
     null;
   const handleUnavailableConversation = useCallback((conversationId: string) => {
@@ -3849,7 +3805,7 @@ export function ConversationsView({
     }
     const conversationId = entry.conversation.id;
     try {
-      let current = sidebarOrder.value.pinnedConversationIds;
+      let current = chatPins;
       if (current === null) {
         const first = await getConversations({ starred: true, exclude_subagents: true, limit: 200 });
         if (first.total > 1000) throw new Error('Too many legacy stars to migrate safely');
@@ -3868,11 +3824,10 @@ export function ConversationsView({
       const pinned = !current.includes(conversationId);
       pendingPinIntents.current.set(conversationId, pinned);
       pendingPinFocusKey.current = entry.key;
-      sidebarOrder.patch({
-        pinnedConversationIds: pinned
-          ? reconcileOrderedPinIds(current, [conversationId])
-          : current.filter((id) => id !== conversationId),
-      });
+      const next = pinned
+        ? reconcileOrderedPinIds(current, [conversationId])
+        : current.filter((id) => id !== conversationId);
+      sidebarOrder.patch((value) => ({ ...value, pins: { ...value.pins, chat: next } }));
     } catch {
       setSidebarToast({ message: 'Pinned chats could not be migrated without losing unseen entries.', type: 'error' });
     }
@@ -4016,68 +3971,23 @@ export function ConversationsView({
         projectLabel: requested?.label ?? 'Chats',
       },
     });
-    if (requested) {
-      setShownProjects((current) => current.some((shown) => (
-        shown.projectId === requested.id && shown.checkoutId === requested.checkoutId
-      )) ? current : [...current, { projectId: requested.id, checkoutId: requested.checkoutId }]);
-    }
     setSelection({ type: 'draft', id });
   };
 
-  const openProjectChooser = () => {
-    setProjectChooserSelection((current) => (
-      registeredProjects.some((project) => registeredProjectSelectionValue(project) === current)
-        ? current
-        : registeredProjects[0] ? registeredProjectSelectionValue(registeredProjects[0]) : ''
-    ));
-    setProjectChooserOpen(true);
-    fold.reveal('section:projects');
-  };
-
-  const addShownProject = () => {
-    if (!shownProjectsState.ready) {
-      setSidebarToast({
-        message: shownProjectsState.notice ?? 'Project selection is still reconnecting.',
-        type: 'error',
-      });
-      return;
-    }
-    const project = registeredProjects.find((candidate) => (
-      registeredProjectSelectionValue(candidate) === projectChooserSelection
-    ));
-    if (!project) return;
-    const isNewProject = !selectedProjectIds.includes(project.id);
-    setShownProjects((current) => {
-      const nextSelection = { projectId: project.id, checkoutId: project.checkoutId };
-      const existingIndex = current.findIndex((shown) => shown.projectId === project.id);
-      if (existingIndex < 0) {
-        return [...current, nextSelection];
-      }
-      if (current[existingIndex].checkoutId === project.checkoutId) return current;
-      return current.map((shown, index) => index === existingIndex ? nextSelection : shown);
-    });
-    setProjectChooserOpen(false);
-    if (isNewProject) {
-      void fetchConversationGroups([...selectedProjectIds, project.id]);
-    }
-  };
-
   const pinnedReorder = useSidebarReorder({
-    ids: sidebarOrder.value.pinnedConversationIds
+    ids: chatPins
       ?? chatSections.pinned?.entries.flatMap((entry) => entry.conversation ? [entry.conversation.id] : [])
       ?? [],
     disabled: !sidebarOrder.ready,
     label: (id) => getConversationTitle(chatSections.pinned?.entries.find((entry) => entry.conversation?.id === id)?.conversation),
-    onCommit: (ids) => sidebarOrder.patch({ pinnedConversationIds: ids }),
+    onCommit: (ids) => sidebarOrder.patch((current) => ({ ...current, pins: { ...current.pins, chat: ids } })),
   });
+  const visibleProjectIds = chatSections.groups.flatMap((group) => group.canonicalProjectId ? [group.canonicalProjectId] : []);
   const projectReorder = useSidebarReorder({
-    ids: shownProjects.map((project) => project.projectId),
-    disabled: !shownProjectsState.ready,
-    label: (id) => registeredProjects.find((project) => project.id === id)?.label ?? id,
-    onCommit: (ids) => setShownProjects((current) => ids.flatMap((id) => {
-      const project = current.find((candidate) => candidate.projectId === id);
-      return project ? [project] : [];
-    })),
+    ids: visibleProjectIds,
+    disabled: !sidebarOrder.ready || Boolean(search.trim()),
+    label: (id) => chatSections.groups.find((group) => group.canonicalProjectId === id)?.label ?? id,
+    onCommit: (ids) => reorderProjects(sidebarOrder, visibleProjectIds, ids),
   });
 
   const renderEntry = (entry: ChatEntry, reorder?: SidebarReorderBinding) => (
@@ -4120,7 +4030,7 @@ export function ConversationsView({
 
   const totalVisibleEntries =
     (chatSections.pinned?.entries.length ?? 0) +
-    chatSections.projects.reduce((sum, group) => sum + group.entries.length, 0) +
+    chatSections.groups.reduce((sum, group) => sum + group.entries.length, 0) +
     (chatSections.chats?.entries.length ?? 0);
 
   return (
@@ -4230,6 +4140,11 @@ export function ConversationsView({
                     </button>
                   </div>
                 </div>
+                <SidebarGroupBySection
+                  options={CHAT_GROUP_BY_OPTIONS}
+                  value={groupBy}
+                  onChange={(next) => { overrideRouteWithFilter(); setGroupBy(next); }}
+                />
                 <label className="chat-filter-popover__select">
                   <span>Sort</span>
                   <NativeSelect
@@ -4311,112 +4226,78 @@ export function ConversationsView({
               );
             })() : null}
 
-            {chatSections.projects.length > 0 || registeredProjects.length > 0 ? (
-              <SidebarGroupNode
-                id="chat-projects"
-                presentation="category"
-                label="Projects"
-                expanded={fold.expanded('section:projects')}
-                onToggle={() => fold.toggle('section:projects')}
-                action={{
-                  label: 'Add project',
-                  icon: <Icon name="addProject" data-sidebar-action-icon="add-project" size={14} />,
-                  onPress: openProjectChooser,
-                  persistentWhenExpanded: chatSections.projects.length === 0,
-                }}
-                bodyAttributes={projectReorder.list}
-              >
-              {projectReorder.assistive}
-              {projectChooserOpen ? (
-                <div className="chat-project-chooser" role="group" aria-label="Choose a shown project">
-                  <NativeSelect aria-label="Registered project" value={projectChooserSelection} onChange={(event) => setProjectChooserSelection(event.currentTarget.value)}>
-                    {registeredProjects.map((project) => (
-                      <option key={project.id} value={registeredProjectSelectionValue(project)}>
-                        {project.label}
-                      </option>
-                    ))}
-                  </NativeSelect>
-                  <button
-                    type="button"
-                    onClick={addShownProject}
-                    disabled={!projectChooserSelection || !shownProjectsState.ready}
-                  >
-                    {shownProjectsState.ready ? 'Add' : 'Connecting…'}
-                  </button>
-                  <button type="button" onClick={() => setProjectChooserOpen(false)}>Cancel</button>
-                </div>
-              ) : null}
-              {chatSections.projects.length === 0 && registeredProjects.length > 0 ? (
-                <div className="sidebar-group-node__placeholder">No projects included</div>
-              ) : null}
-              {chatSections.projects.map((group, index) => {
-                const disclosureId = group.canonicalProjectId ?? group.key;
-                const collapsed = !fold.expanded(`project:${disclosureId}`, false);
+            <div {...projectReorder.list}>
+              {chatSections.groups.some((group) => group.canonicalProjectId) ? projectReorder.assistive : null}
+              {chatSections.groups.map((group, index) => {
+                const project = group.canonicalProjectId ?? null;
+                const foldKey = project ? `project:${project}` : group.key;
+                const expanded = fold.expanded(foldKey, project === null);
                 const target = visibleTargets.get(group.key) ?? sidebarGroupLimit;
+                const label = project ? group.label : SOURCE_LABELS[group.label as ConversationSource] ?? group.label;
+                const common = {
+                  id: `chat-group-${index}`,
+                  derived: true,
+                  bodyClassName: 'chat-project-group__items',
+                  label,
+                  expanded,
+                  onToggle: () => fold.toggle(foldKey, project === null),
+                  canShowMore: !showingPriorResults && !terminalSearch && (group.entries.length > target || group.nextCursor !== null),
+                  loadingMore: loadingMoreKeys.has(group.key),
+                  onShowMore: () => { void showMore(group); },
+                  children: (
+                    <>
+                      {project
+                        && newChatDraft
+                        && newChatDraft.state !== 'abandoned'
+                        && newChatDraft.state !== 'accepted'
+                        && newChatDraft.placement.kind === 'project'
+                        && newChatDraft.placement.projectId === project ? (
+                          <SidebarItemRow
+                        label="New chat"
+                        selectionLabel="Open new chat draft"
+                        selected={selection?.type === 'draft' && selection.id === newChatDraft.id}
+                        ariaCurrent={selection?.type === 'draft' && selection.id === newChatDraft.id ? 'true' : undefined}
+                        provider={newChatDraft.state === 'choosing'
+                          ? undefined
+                          : {
+                              label: newChatDraft.provider === 'codex' ? 'Codex' : 'Claude',
+                              mark: newChatDraft.provider === 'codex' ? 'openai' : 'anthropic',
+                            }}
+                        onSelect={() => setSelection((current) => current?.type === 'draft' && current.id === newChatDraft.id
+                          ? current
+                          : { type: 'draft', id: newChatDraft.id })}
+                      />
+                        ) : null}
+                      {group.entries.slice(0, target).map((entry) => renderEntry(entry))}
+                    </>
+                  ),
+                };
+                if (!project) return <SidebarGroupNode key={group.key} {...common} presentation="category" />;
                 return (
                   <SidebarGroupNode
-                    key={group.key}
-                    id={`chat-project-${index}`}
+                    key={foldKey}
+                    {...common}
                     presentation="folder"
-                    bodyClassName="chat-project-group__items"
-                    label={group.label}
                     count={group.total}
                     countLabel={`${group.total} chat${group.total === 1 ? '' : 's'} in ${group.label}`}
                     countVisibility="interaction"
-                    expanded={!collapsed}
-                    onToggle={() => fold.toggle(`project:${disclosureId}`, false)}
                     showDisclosure={false}
                     action={group.exactRoot
                       ? { label: `New chat in ${group.label}`, icon: <Icon name="newChat" data-sidebar-action-icon="new-chat" size={14} />, onPress: () => openNewSession(group.exactRoot) }
                       : undefined}
-                    leadingIcon={<FolderIcon open={!collapsed} />}
-                    canShowMore={!showingPriorResults && !terminalSearch && (group.entries.length > target || group.nextCursor !== null)}
-                    loadingMore={loadingMoreKeys.has(group.key)}
-                    onShowMore={() => { void showMore(group); }}
-                    reorder={group.canonicalProjectId ? projectReorder.binding(group.canonicalProjectId) : undefined}
-                  >
-                    {newChatDraft
-                      && newChatDraft.state !== 'abandoned'
-                      && newChatDraft.state !== 'accepted'
-                      && newChatDraft.placement.kind === 'project'
-                      && newChatDraft.placement.projectId === group.canonicalProjectId ? (
-                        <SidebarItemRow
-                          label="New chat"
-                          selectionLabel="Open new chat draft"
-                          selected={selection?.type === 'draft' && selection.id === newChatDraft.id}
-                          ariaCurrent={selection?.type === 'draft' && selection.id === newChatDraft.id ? 'true' : undefined}
-                          provider={newChatDraft.state === 'choosing'
-                            ? undefined
-                            : {
-                                label: newChatDraft.provider === 'codex' ? 'Codex' : 'Claude',
-                                mark: newChatDraft.provider === 'codex' ? 'openai' : 'anthropic',
-                              }}
-                          onSelect={() => setSelection({ type: 'draft', id: newChatDraft.id })}
-                        />
-                      ) : null}
-                    {group.entries.slice(0, target).map((entry) => renderEntry(entry))}
-                  </SidebarGroupNode>
+                    leadingIcon={<FolderIcon open={expanded} />}
+                    reorder={projectReorder.binding(project)}
+                  />
                 );
               })}
-              </SidebarGroupNode>
-            ) : null}
+            </div>
 
             {chatSections.chats ? (() => {
               const group = chatSections.chats;
               const target = visibleTargets.get(group.key) ?? sidebarGroupLimit;
+              const canShowMore = !showingPriorResults && !terminalSearch && (group.entries.length > target || group.nextCursor !== null);
               return (
-                <SidebarGroupNode
-                  id="chat-chats"
-                  presentation="category"
-                  label={group.label}
-                  headingDescription={`${group.total} chat${group.total === 1 ? '' : 's'}`}
-                  expanded={fold.expanded('section:chats')}
-                  onToggle={() => fold.toggle('section:chats')}
-                  action={{ label: 'New chat', icon: <Icon name="newChat" data-sidebar-action-icon="new-chat" size={14} />, onPress: () => openNewSession() }}
-                  canShowMore={!showingPriorResults && !terminalSearch && (group.entries.length > target || group.nextCursor !== null)}
-                  loadingMore={loadingMoreKeys.has(group.key)}
-                  onShowMore={() => { void showMore(group); }}
-                >
+                <div className="chat-sidebar-rest">
                   {newChatDraft
                     && newChatDraft.state !== 'abandoned'
                     && newChatDraft.state !== 'accepted'
@@ -4438,10 +4319,22 @@ export function ConversationsView({
                       />
                     ) : null}
                   {group.entries.slice(0, target).map((entry) => renderEntry(entry))}
+                  {canShowMore ? (
+                    <div className="sidebar-group-node__show-more-row">
+                      <button
+                        type="button"
+                        className="sidebar-group-node__show-more"
+                        onClick={() => { void showMore(group); }}
+                        disabled={loadingMoreKeys.has(group.key)}
+                      >
+                        Show more
+                      </button>
+                    </div>
+                  ) : null}
                   {totalVisibleEntries === 0 && sidebarLoaded && !loading && !searchError && !showingPriorResults ? (
                     <div className="sidebar-group-node__placeholder">No chats</div>
                   ) : null}
-                </SidebarGroupNode>
+                </div>
               );
             })() : null}
       </ViewSidebar>

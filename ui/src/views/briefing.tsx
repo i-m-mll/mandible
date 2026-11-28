@@ -366,6 +366,7 @@ export function BriefingView({ instance, entityRef = null, initialRoundId, initi
           briefingId={selected.collectionId}
           briefingTitle={selected.label}
           briefingDescription={selected.description}
+          projectIds={selected.projectIds}
           roundId={explicitRoundId}
           initialOverlayId={openingSet?.round === `${selected.collectionId}:${explicitRoundId ?? 'latest'}` ? openingSet.overlayId : null}
           displayContext={selectedDisplayContext}

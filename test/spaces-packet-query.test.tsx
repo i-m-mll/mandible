@@ -15,7 +15,7 @@ import { BOARD_METADATA_KEY } from '../ui/src/views/spaces/boardModel';
 import { spacePacketOptions } from '../ui/src/query/spaces';
 
 vi.mock('../ui/src/views/spaces/SpacesSidebar', () => ({
-  SpacesSidebar: () => null, persistGroups: () => undefined, defaultInitialSpaceId: () => null,
+  SpacesSidebar: () => null, persistGroups: () => undefined, defaultInitialSpaceId: () => null, readSpacesSidebarOrder: async () => null,
 }));
 
 const noop = () => undefined;

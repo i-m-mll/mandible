@@ -27,9 +27,9 @@ const thirdId = '5d186de4-075e-4228-a070-e6c5be9dcbf8';
 const roundId = '9fe126c4-74c5-4aa5-af9e-48e4f3a637c6';
 
 const collections: FeedbackCollection[] = [
-  { id: feedbackCollectionIdentity(firstId), collectionId: firstId, label: 'First briefing', unansweredDirectiveCount: 0, latestRoundId: 'round-1', createdAt: 1, updatedAt: 3 },
-  { id: feedbackCollectionIdentity(secondId), collectionId: secondId, label: 'Second briefing', unansweredDirectiveCount: 2, latestRoundId: 'round-2', createdAt: 1, updatedAt: 2 },
-  { id: feedbackCollectionIdentity(thirdId), collectionId: thirdId, label: 'Third briefing', unansweredDirectiveCount: 0, latestRoundId: 'round-3', createdAt: 1, updatedAt: 1 },
+  { id: feedbackCollectionIdentity(firstId), collectionId: firstId, label: 'First briefing', unansweredDirectiveCount: 0, latestRoundId: 'round-1', createdAt: 1, updatedAt: 3, projectIds: [] },
+  { id: feedbackCollectionIdentity(secondId), collectionId: secondId, label: 'Second briefing', unansweredDirectiveCount: 2, latestRoundId: 'round-2', createdAt: 1, updatedAt: 2, projectIds: [] },
+  { id: feedbackCollectionIdentity(thirdId), collectionId: thirdId, label: 'Third briefing', unansweredDirectiveCount: 0, latestRoundId: 'round-3', createdAt: 1, updatedAt: 1, projectIds: [] },
 ];
 
 function Harness({
@@ -140,8 +140,9 @@ function GroupHarness(): JSX.Element {
 }
 
 beforeEach(() => {
+  vi.spyOn(api, 'listCanonicalProjects').mockResolvedValue([]);
   vi.spyOn(api, 'getSidebarOrderPreference').mockResolvedValue({
-    version: 1, key: 'sidebar_order', value: { pinnedConversationIds: null, briefingTopLevelIds: null }, revision: 0,
+    version: 1, key: 'sidebar_order', value: { pins: {}, briefingTopLevelIds: null, projectOrder: [] }, revision: 0,
   });
   vi.spyOn(api, 'updateSidebarOrderPreference').mockImplementation(async (value, revision) => ({
     version: 1, key: 'sidebar_order', value, revision: revision + 1,

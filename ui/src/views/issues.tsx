@@ -14,6 +14,8 @@ import { LedgerIssueDetail, type LedgerIssueCloseResolution } from '../component
 import { DetailPaneNotice } from '../components/shared/DetailPaneNotice';
 import { SidebarSearchFilterHeader } from '../components/shared/SidebarSearchFilterHeader';
 import { SidebarItemBadge, SidebarItemRow } from '../components/shared/SidebarItemRow';
+import { arrangedNavigationRows, SidebarArrangedList, SidebarGroupBySection, useSidebarArrangement } from '../components/shared/SidebarArrangement';
+import { useSidebarFold } from '../components/shared/sidebar-fold';
 import { readPersistedViewState, usePersistedViewState } from '../hooks/usePersistedViewState';
 import { navigateTo, routeWithParams, shortRouteId, viewHref } from '../routing';
 import { appPath } from '../../../src/app-routes';
@@ -256,6 +258,11 @@ function issueRouteRef(repos: IssueRepoSummary[], repoId: string, issueId: strin
 
 type ListItem = { kind: 'issue'; issue: IssueSummary; repo: IssueRepoSummary };
 
+/** The id an issue is pinned by: its id within its repository. */
+function issueItemId(item: Pick<ListItem, 'issue' | 'repo'>): string {
+  return `${item.repo.repo_id}:${item.issue.id}`;
+}
+
 // --- Components ---
 
 
@@ -471,9 +478,23 @@ export function IssuesView({
     return buildIssueItems(filteredRepos);
   }, [filteredRepos, sortField]);
 
-  const showRepoLabels = useMemo(() => {
-    return new Set(items.map((item) => item.repo.repo_id)).size > 1;
-  }, [items]);
+  const fold = useSidebarFold('issues', Boolean(filterText.trim()));
+  const projectNames = useMemo(() => new Map(repos.flatMap((repo) => (
+    repo.project_id ? [[repo.project_id, repo.repo_name] as const] : []
+  ))), [repos]);
+  const projectLabel = useCallback((id: string) => projectNames.get(id) ?? id, [projectNames]);
+  const arrangement = useSidebarArrangement<ListItem>({
+    view: 'issues',
+    declaration: ISSUE_DECLARATION,
+    rows: items,
+    getId: issueItemId,
+    projectLabel,
+    rowLabel: (item) => stripMarkdownText(item.issue.title),
+    searching: Boolean(filterText.trim()),
+  });
+  const showRepoLabels = arrangement.groupBy !== 'project' && new Set(items.map((item) => item.repo.repo_id)).size > 1;
+  const navigationRows = arrangedNavigationRows(arrangement, fold);
+  const navigationIndex = new Map(navigationRows.map((entry, index) => [entry.key, index]));
 
   const selectedIssueSummary = useMemo(() => {
     if (!selectedIssueId) return null;
@@ -591,11 +612,12 @@ export function IssuesView({
     setSelectedIssueId(first.issue.id);
   }, [appShell.active, entityRef, items, selectedIssueSummary]);
 
+  const selectedItemId = selectedIssueSummary ? issueItemId(selectedIssueSummary) : null;
   const issueListNavigation = useSidebarListNavigation({
-    items,
-    getKey: (item) => `${item.repo.repo_id}:${item.issue.id}`,
-    selectedKey: selectedIssueSummary ? `${selectedIssueSummary.repo.repo_id}:${selectedIssueSummary.issue.id}` : null,
-    onSelect: (item) => selectIssue(item.repo, item.issue.id),
+    items: navigationRows,
+    getKey: (entry) => entry.key,
+    selectedKey: navigationRows.find((entry) => issueItemId(entry.row) === selectedItemId)?.key ?? null,
+    onSelect: (entry) => selectIssue(entry.row.repo, entry.row.issue.id),
   });
 
   const handleIssueActionFailure = useCallback(async (
@@ -802,6 +824,7 @@ export function IssuesView({
                 </button>
               </div>
               <EntityFilterSections declaration={ISSUE_DECLARATION} query={filter} onChange={setIssueFilter} />
+              <SidebarGroupBySection options={arrangement.groupByOptions} value={arrangement.groupBy} onChange={arrangement.setGroupBy} />
                   </>
                 ),
               } : undefined}
@@ -841,14 +864,20 @@ export function IssuesView({
               : 'No issues match the current filter.'}
           </div>
         ) : (
-          <div className="issues-list">
-            {items.map((item, index) => {
-              const navigation = issueListNavigation.getItemNavigationProps(item, index);
-              const selected = selectedIssueSummary?.repo.repo_id === item.repo.repo_id && selectedIssueSummary.issue.id === item.issue.id;
+          <SidebarArrangedList
+            className="issues-list"
+            arrangement={arrangement}
+            fold={fold}
+            renderRow={(item, place) => {
+              const navigation = issueListNavigation.getItemNavigationProps(
+                { key: place.key, row: item, section: place.section },
+                navigationIndex.get(place.key) ?? 0,
+              );
+              const selected = selectedItemId === issueItemId(item);
               const title = stripMarkdownText(item.issue.title);
               return (
                 <SidebarItemRow
-                  key={`${item.repo.repo_id}:${item.issue.id}`}
+                  key={place.key}
                   selectRef={navigation.ref}
                   tabIndex={navigation.tabIndex}
                   ariaCurrent={navigation['aria-current']}
@@ -860,10 +889,12 @@ export function IssuesView({
                   onSelect={() => selectIssue(item.repo, item.issue.id)}
                   leading={<StatusIndicator entry={issueState(item.issue.status, item.issue.resolution)} display="icon" />}
                   badges={showRepoLabels ? <SidebarItemBadge>{item.repo.repo_name}</SidebarItemBadge> : undefined}
+                  actions={place.pinAction}
+                  reorder={place.reorder}
                 />
               );
-            })}
-          </div>
+            }}
+          />
         )}
       </ViewSidebar>
 

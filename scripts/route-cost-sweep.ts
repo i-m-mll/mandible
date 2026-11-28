@@ -438,7 +438,6 @@ const WRITES: Record<string, RouteEntry> = {
   "PUT /api/settings/child-retention": () => [post("child retention defaults", "/api/settings/child-retention", DEFAULT_CHILD_RETENTION_SETTINGS)],
   "PUT /api/settings/instructions-delivery": () => "exports instruction files to their delivery targets",
   "PUT /api/user-settings/:key": () => `${NOT_DRIVEN}needs a per-user setting key`,
-  "PUT /api/host-preferences/chat-shown-projects": () => `${NOT_DRIVEN}needs the preference's current revision`,
   "PUT /api/host-preferences/sidebar-order": () => `${NOT_DRIVEN}needs the preference's current revision`,
   "PUT /api/host-preferences/app-theme": () => `${NOT_DRIVEN}needs the preference's current revision`,
 

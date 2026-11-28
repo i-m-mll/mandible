@@ -12,7 +12,7 @@ import {
 
 const rows: FeedbackCollection[] = ['One', 'Two', 'Three'].map((label, index) => ({
   id: `briefing:${index}`, collectionId: String(index), label,
-  unansweredDirectiveCount: 0, latestRoundId: `round-${index}`, createdAt: 1, updatedAt: 1,
+  unansweredDirectiveCount: 0, latestRoundId: `round-${index}`, createdAt: 1, updatedAt: 1, projectIds: [],
 }));
 const bundle = (id: string, name = 'Skills', position = 0): BriefingBundle => ({
   id, name: id, createdAt: 1, updatedAt: 1, members: [],
@@ -39,7 +39,7 @@ beforeEach(() => {
     clear: () => values.clear(),
   } });
   vi.spyOn(api, 'getSidebarOrderPreference').mockResolvedValue({
-    version: 1, key: 'sidebar_order', value: { pinnedConversationIds: null, briefingTopLevelIds: null }, revision: 0,
+    version: 1, key: 'sidebar_order', value: { pins: {}, briefingTopLevelIds: null, projectOrder: [] }, revision: 0,
   });
 });
 afterEach(() => {

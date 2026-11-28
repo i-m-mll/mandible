@@ -243,9 +243,19 @@ export type UserSettingUpdatedEvent = {
   revision: number;
 };
 
+/** The views whose sidebar lists entities a user can pin. */
+export const SIDEBAR_PIN_VIEWS = ["chat", "issues", "approvals", "briefings", "artifacts", "spaces"] as const;
+export type SidebarPinView = (typeof SIDEBAR_PIN_VIEWS)[number];
+
 export type SidebarOrderPreferenceValue = {
-  pinnedConversationIds: string[] | null;
+  /**
+   * Each view's pinned item ids, in the user's order. A view without an entry has never been pinned in; Chat then
+   * reads its legacy stars.
+   */
+  pins: Partial<Record<SidebarPinView, string[]>>;
   briefingTopLevelIds: string[] | null;
+  /** The user's project order, shared by every view's project nodes. */
+  projectOrder: string[];
 };
 
 export type SidebarOrderPreference = {

@@ -8,9 +8,10 @@ import { Icon } from '../../components/icons/Icon';
 // see SpacesViewShell). Top-to-bottom it provides:
 //   - a FIXED header row (outside the scroll region): a live search filter
 //     input + the shared advanced filter/sort menu.
-//   - a SCROLLING region: a leading New space action, then a top-level group
-//     (null-project spaces) above the per-project foldable, drag-reorderable
-//     headers, each with its own contextual create action.
+//   - a SCROLLING region: a leading New space action, then the shared sidebar
+//     arrangement: Pinned, the Group-by nodes (foldable, drag-reorderable
+//     project nodes, each with its own contextual create action), then the
+//     spaces with no project.
 //
 // Create flow: each creation action opens the same typed create modal. Compatible types can opt
 // into opening the seed dialog after creation. On success the new space is
@@ -19,13 +20,11 @@ import { Icon } from '../../components/icons/Icon';
 // Per the project Dataful UX State rule:
 //   - SELECTION is URL-canonical (driven from the `selectedSpaceId` prop, never
 //     a separate local selection state).
-//   - COLLAPSE state and project-header ORDER are browser-local view state
-//     (localStorage, per workspace). They are deliberately NOT promoted to the
-//     ledger — there is no project-order ledger field, and collapse is pure view
-//     intent. Backend refreshes reconcile data without resetting them.
+//   - COLLAPSE state is browser-local view state. Pins and the project order are
+//     the per-user sidebar order shared by every view. Backend refreshes
+//     reconcile data without resetting them.
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { useSidebarReorder } from '../../hooks/useSidebarReorder';
 import { useRouteLoad } from '../../app-shell';
 
 import {
@@ -44,19 +43,30 @@ import { VIEW_SIDEBAR_GEOMETRY } from '../../view-sidebar-geometry';
 import { SidebarSearchFilterHeader } from '../../components/shared/SidebarSearchFilterHeader';
 import { DetailPaneNotice } from '../../components/shared/DetailPaneNotice';
 import { SidebarItemRow, SidebarLeadingActionRow } from '../../components/shared/SidebarItemRow';
-import { SidebarGroupNode } from '../../components/shared/SidebarGroupNode';
 import { useSidebarFold, type SidebarFoldState } from '../../components/shared/sidebar-fold';
+import {
+  SidebarArrangedList,
+  SidebarGroupBySection,
+  type SidebarArrangedRowContext,
+  storedSidebarGroupBy,
+  useSidebarArrangement,
+} from '../../components/shared/SidebarArrangement';
+import { arrangeSidebarItems, sidebarGroupByOptions } from '../../components/shared/sidebar-arrangement';
+import { reconcileOrderedPinIds } from '../../components/shared/orderedPins';
+import { getSidebarOrderPreference, type SidebarOrderPreferenceValue } from '../../api';
 
 import { SpaceTypeIndicator, spaceTypeLabel } from './SpaceTypeIndicator';
 import './SpacesSidebar.css';
 
 const LEGACY_COLLAPSE_STORAGE_KEY = 'spaces-tree:collapsed';
-const ORDER_STORAGE_KEY = 'spaces-tree:project-order';
+/** Where Spaces kept its own project order before the shared one; carried into the shared order once. */
+const LEGACY_ORDER_STORAGE_KEY = 'spaces-tree:project-order';
 const SORT_STORAGE_KEY = 'spaces-tree:space-sort';
 const GROUPS_CACHE_KEY = 'spaces-tree:groups:v1';
 
-/** Stable sentinel id for the top-level (null project) group. */
-const TOP_LEVEL_GROUP_ID = '__top_level__';
+const spaceProjects = (space: Space): readonly string[] => (space.project_id ? [space.project_id] : []);
+const spaceId = (space: Space): string => space.id;
+const SPACE_GROUP_BY_OPTIONS = sidebarGroupByOptions(null);
 
 type SpacesSidebarProps = {
   /** Hide the whole sidebar (the shared view-sidebar toggle). */
@@ -129,24 +139,15 @@ function migrateSpacesFold(): SidebarFoldState {
   }
 }
 
-function loadOrder(): string[] {
-  if (typeof localStorage === 'undefined') return [];
+function takeLegacyOrder(): string[] {
   try {
-    const raw = localStorage.getItem(ORDER_STORAGE_KEY);
-    if (!raw) return [];
-    const parsed = JSON.parse(raw);
-    return Array.isArray(parsed) ? (parsed as string[]).filter((v) => typeof v === 'string') : [];
+    const raw = localStorage.getItem(LEGACY_ORDER_STORAGE_KEY);
+    if (raw === null) return [];
+    localStorage.removeItem(LEGACY_ORDER_STORAGE_KEY);
+    const parsed: unknown = JSON.parse(raw);
+    return Array.isArray(parsed) ? parsed.filter((value): value is string => typeof value === 'string') : [];
   } catch {
     return [];
-  }
-}
-
-function persistOrder(order: string[]): void {
-  if (typeof localStorage === 'undefined') return;
-  try {
-    localStorage.setItem(ORDER_STORAGE_KEY, JSON.stringify(order));
-  } catch {
-    // best-effort view state
   }
 }
 
@@ -209,45 +210,32 @@ export function persistGroups(groups: SpaceGroup[]): void {
   }
 }
 
-/** A group keyed for stable per-group state (collapse, order, drag). */
-type KeyedGroup = { key: string; group: SpaceGroup };
-
-function groupKey(group: SpaceGroup): string {
-  return group.project_id ?? TOP_LEVEL_GROUP_ID;
+function projectNames(groups: readonly SpaceGroup[]): Map<string, string> {
+  return new Map(groups.flatMap((group) => (
+    group.project_id ? [[group.project_id, group.project_name ?? 'Project'] as const] : []
+  )));
 }
 
-/**
- * Apply the local drag-reorder ordering to the project groups (top-level group
- * is pinned first and never reordered). Unknown ids fall back to server order.
- */
-function applyOrder(projectGroups: KeyedGroup[], order: string[]): KeyedGroup[] {
-  if (order.length === 0) return projectGroups;
-  const byKey = new Map(projectGroups.map((kg) => [kg.key, kg]));
-  const ordered: KeyedGroup[] = [];
-  for (const key of order) {
-    const kg = byKey.get(key);
-    if (kg) {
-      ordered.push(kg);
-      byKey.delete(key);
-    }
-  }
-  // Append any groups not present in the persisted order (new projects) in
-  // their server order.
-  for (const kg of projectGroups) {
-    if (byKey.has(kg.key)) ordered.push(kg);
-  }
-  return ordered;
+/** The space the sidebar lists first, which Spaces opens when nothing else is selected. */
+export function defaultInitialSpaceId(
+  groups: readonly SpaceGroup[],
+  order: SidebarOrderPreferenceValue | null,
+): string | null {
+  const names = projectNames(groups);
+  return arrangeSidebarItems({
+    rows: groups.flatMap((group) => group.spaces),
+    getId: spaceId,
+    pinnedIds: order?.pins.spaces ?? [],
+    groupBy: storedSidebarGroupBy('spaces', SPACE_GROUP_BY_OPTIONS),
+    projects: spaceProjects,
+    projectOrder: order?.projectOrder ?? [],
+    projectLabel: (id) => names.get(id) ?? id,
+  })[0]?.rows[0]?.id ?? null;
 }
 
-export function defaultInitialSpaceId(groups: readonly SpaceGroup[]): string | null {
-  const topLevel = groups.find((group) => group.project_id === null);
-  const projectGroups = groups
-    .filter((group) => group.project_id !== null)
-    .map((group) => ({ key: groupKey(group), group }));
-  const orderedProjects = applyOrder(projectGroups, loadOrder());
-  return topLevel?.spaces[0]?.id
-    ?? orderedProjects.flatMap(({ group }) => group.spaces)[0]?.id
-    ?? null;
+/** The sidebar order Spaces warms with, read before its view mounts. */
+export function readSpacesSidebarOrder(): Promise<SidebarOrderPreferenceValue | null> {
+  return getSidebarOrderPreference({ warm: true }).then((preference) => preference.value, () => null);
 }
 
 export function SpacesSidebar({
@@ -267,7 +255,6 @@ export function SpacesSidebar({
   const [filter, setFilter] = useState('');
   const [filterMenuOpen, setFilterMenuOpen] = useState(false);
   const [spaceSort, setSpaceSort] = useState<SpaceSort>(() => loadSpaceSort());
-  const [order, setOrder] = useState<string[]>(() => loadOrder());
   const [popover, setPopover] = useState<CreatePopover | null>(null);
   const [blankTitle, setBlankTitle] = useState('');
   const [createError, setCreateError] = useState<string | null>(null);
@@ -339,92 +326,59 @@ export function SpacesSidebar({
     };
   }, [popover]);
 
-  // Split the server groups into the top-level group + the project groups.
-  const { topLevelGroup, projectGroups } = useMemo(() => {
-    let top: SpaceGroup | null = null;
-    const projects: KeyedGroup[] = [];
-    for (const group of groups) {
-      if (group.project_id === null) {
-        top = group;
-      } else {
-        projects.push({ key: groupKey(group), group });
-      }
-    }
-    return { topLevelGroup: top, projectGroups: projects };
-  }, [groups]);
+  // --- live filter (case-insensitive substring over project + space names) ---
+  const needle = filter.trim().toLowerCase();
+  const fold = useSidebarFold('spaces', Boolean(needle), migrateSpacesFold);
+  const names = useMemo(() => projectNames(groups), [groups]);
+  const projectLabel = useCallback((id: string) => names.get(id) ?? id, [names]);
+  const visibleSpaces = useMemo(() => sortSpaces(groups.flatMap((group) => {
+    // A project's spaces all stay visible when its name matches the filter.
+    const projectMatches = Boolean(needle) && (group.project_name ?? '').toLowerCase().includes(needle);
+    return !needle || projectMatches
+      ? group.spaces
+      : group.spaces.filter((space) => space.title.toLowerCase().includes(needle));
+  }), spaceSort), [groups, needle, spaceSort]);
+  const arrangement = useSidebarArrangement<Space>({
+    view: 'spaces',
+    declaration: null,
+    rows: visibleSpaces,
+    getId: spaceId,
+    projects: spaceProjects,
+    projectLabel,
+    rowLabel: (space) => space.title || 'Untitled space',
+    searching: Boolean(needle),
+  });
 
-  const orderedProjectGroups = useMemo(
-    () => applyOrder(projectGroups, order),
-    [projectGroups, order],
-  );
+  const { ready: orderReady, patch: patchOrder } = arrangement.order;
+  useEffect(() => {
+    if (!orderReady) return;
+    const legacy = takeLegacyOrder();
+    if (legacy.length === 0) return;
+    patchOrder((current) => ({ ...current, projectOrder: reconcileOrderedPinIds(current.projectOrder, legacy) }));
+  }, [orderReady, patchOrder]);
 
+  const firstSpace = arrangement.sections[0]?.rows[0] ?? null;
   useEffect(() => {
     if (!loaded || !selectionActive) return;
-    const allSpaces = [
-      ...(topLevelGroup?.spaces ?? []),
-      ...orderedProjectGroups.flatMap(({ group }) => group.spaces),
-    ];
     if (selectedSpaceId) {
       lastFallbackSelectionRef.current = null;
       return;
     }
-    if (allSpaces.length === 0) return;
-    const fallback = allSpaces[0];
-    if (lastFallbackSelectionRef.current === fallback.id) return;
-    lastFallbackSelectionRef.current = fallback.id;
-    const owner = fallback.project_id === null
-      ? null
-      : orderedProjectGroups.find(({ group }) => group.project_id === fallback.project_id)?.group ?? null;
+    if (!firstSpace || needle) return;
+    if (lastFallbackSelectionRef.current === firstSpace.id) return;
+    lastFallbackSelectionRef.current = firstSpace.id;
     onSelectSpace({
-      projectId: fallback.project_id,
-      projectKey: owner?.project_key ?? null,
-      spaceId: fallback.id,
+      projectId: firstSpace.project_id,
+      projectKey: groups.find((group) => group.project_id === firstSpace.project_id)?.project_key ?? null,
+      spaceId: firstSpace.id,
       renderer: null,
     });
-  }, [loaded, onSelectSpace, orderedProjectGroups, selectedSpaceId, selectionActive, topLevelGroup]);
-
-  // --- live filter (case-insensitive substring over project + space names) ---
-  const needle = filter.trim().toLowerCase();
-  const fold = useSidebarFold('spaces', Boolean(needle), migrateSpacesFold);
-  const matchSpace = useCallback(
-    (space: Space) => !needle || space.title.toLowerCase().includes(needle),
-    [needle],
-  );
-
-  const filteredTopLevel = useMemo(() => {
-    if (!topLevelGroup) return [] as Space[];
-    const spaces = needle ? topLevelGroup.spaces.filter(matchSpace) : topLevelGroup.spaces;
-    return sortSpaces(spaces, spaceSort);
-  }, [topLevelGroup, needle, matchSpace, spaceSort]);
-
-  const filteredProjectGroups = useMemo(() => {
-    return orderedProjectGroups
-      .map((kg) => {
-        const projectMatches = (kg.group.project_name ?? '').toLowerCase().includes(needle);
-        // A project header stays visible if its name matches (then show all its
-        // spaces) or any of its spaces match (then show only the matches).
-        const visibleSpaces = !needle || projectMatches ? kg.group.spaces : kg.group.spaces.filter(matchSpace);
-        const spaces = sortSpaces(visibleSpaces, spaceSort);
-        if (!projectMatches && spaces.length === 0) return null;
-        return { key: kg.key, group: { ...kg.group, spaces } } as KeyedGroup;
-      })
-      .filter((kg): kg is KeyedGroup => kg !== null);
-  }, [orderedProjectGroups, needle, matchSpace, spaceSort]);
+  }, [firstSpace, groups, loaded, needle, onSelectSpace, selectedSpaceId, selectionActive]);
 
   const updateSpaceSort = useCallback((next: SpaceSort) => {
     setSpaceSort(next);
     persistSpaceSort(next);
   }, []);
-
-  const projectReorder = useSidebarReorder({
-    ids: orderedProjectGroups.map((group) => group.key),
-    disabled: Boolean(needle),
-    label: (id) => orderedProjectGroups.find((group) => group.key === id)?.group.project_name ?? id,
-    onCommit: (ids) => {
-      setOrder(ids);
-      persistOrder(ids);
-    },
-  });
 
   // --- create affordance ---
   const openChooser = useCallback(
@@ -513,12 +467,15 @@ export function SpacesSidebar({
     refresh();
   }, [refresh]);
 
-  const renderSpaceRow = (space: Space, projectKey: string | null = null): JSX.Element => {
+  const renderSpaceRow = (space: Space, place: SidebarArrangedRowContext<Space>): JSX.Element => {
     const active = selectedSpaceId === space.id;
     const title = space.title || 'Untitled space';
+    const projectKey = groups.find((group) => group.project_id === space.project_id)?.project_key ?? null;
     return (
       <SidebarItemRow
-        key={space.id}
+        key={place.key}
+        actions={place.pinAction}
+        reorder={place.reorder}
         className="spaces-tree__space"
         label={title}
         selectionLabel={`${title} (${spaceTypeLabel(space.default_renderer)})`}
@@ -711,6 +668,7 @@ export function SpacesSidebar({
                 </button>
               ))}
             </div>
+            <SidebarGroupBySection options={arrangement.groupByOptions} value={arrangement.groupBy} onChange={arrangement.setGroupBy} />
           </div>
         ),
       } : undefined}
@@ -733,74 +691,36 @@ export function SpacesSidebar({
     >
       {/* SCROLLING region — the `.view-sidebar__body` owns overflow; this just
           carries the test-id + content padding (no own scroll, no double bar). */}
-      <div className="spaces-tree__scroll" data-testid="spaces-tree-scroll" {...projectReorder.list}>
-        {/* keep test-id + content; scroll lives on .view-sidebar__body */}
-        <SidebarLeadingActionRow
-          label="New space"
-          icon={<Icon name="newChat" data-sidebar-action-icon="new-chat" size={16} />}
-          testId="create-top-level"
-          onPress={() => openChooser({ kind: 'top-level' })}
-        />
-        {projectReorder.assistive}
-
-        {/* TOP-LEVEL GROUP (null-project spaces) above the project headers. */}
-        {filteredTopLevel.length > 0 ? (
-          <div className="spaces-tree__group spaces-tree__group--top" data-testid="spaces-group-top-level">
-            <div className="spaces-tree__group-label">Top level</div>
-            <div className="spaces-tree__group-spaces">
-              {filteredTopLevel.map((space) => renderSpaceRow(space))}
-            </div>
-          </div>
-        ) : null}
-
-        {/* FOLDABLE, DRAG-REORDERABLE PROJECT HEADERS */}
-        {filteredProjectGroups.map((kg) => {
-          const expanded = fold.expanded(`project:${kg.key}`);
-          const projectName = kg.group.project_name ?? 'Project';
-          return (
-            <SidebarGroupNode
-              key={kg.key}
-              id={`spaces-group-${kg.key}`}
-              derived
-              presentation="folder"
-              label={projectName}
-              count={kg.group.spaces.length}
-              countLabel={`${kg.group.spaces.length} space${kg.group.spaces.length === 1 ? '' : 's'} in ${projectName}`}
-              countVisibility="interaction"
-              expanded={expanded}
-              onToggle={() => fold.toggle(`project:${kg.key}`)}
-              leadingIcon={<Icon name="projects" size={13} />}
-              testIds={{
-                root: `spaces-group-${kg.key}`,
-                heading: `spaces-group-toggle-${kg.key}`,
-                action: `create-in-${kg.key}`,
-              }}
-              action={{
-                label: `Create space in ${projectName}`,
-                icon: <Icon name="addSpace" size={14} />,
-                onPress: () => openChooser({
-                  kind: 'project',
-                  projectId: kg.key,
-                  projectKey: kg.group.project_key,
-                  projectName,
-                }),
-              }}
-              reorder={projectReorder.binding(kg.key)}
-            >
-              {kg.group.spaces.map((space) => renderSpaceRow(space, kg.group.project_key))}
-            </SidebarGroupNode>
-          );
+      <SidebarArrangedList
+        className="spaces-tree__scroll"
+        testId="spaces-tree-scroll"
+        arrangement={arrangement}
+        fold={fold}
+        leading={(
+          <SidebarLeadingActionRow
+            label="New space"
+            icon={<Icon name="newChat" data-sidebar-action-icon="new-chat" size={16} />}
+            testId="create-top-level"
+            onPress={() => openChooser({ kind: 'top-level' })}
+          />
+        )}
+        renderRow={renderSpaceRow}
+        projectAction={(projectId, projectName) => ({
+          label: `Create space in ${projectName}`,
+          icon: <Icon name="addSpace" size={14} />,
+          onPress: () => openChooser({
+            kind: 'project',
+            projectId,
+            projectKey: groups.find((group) => group.project_id === projectId)?.project_key ?? null,
+            projectName,
+          }),
         })}
-
-        {loaded
-          && !loadError
-          && filteredTopLevel.length === 0
-          && filteredProjectGroups.length === 0 ? (
-          <p className="spaces-tree__status" data-testid="spaces-tree-empty">
-            {needle ? 'No spaces match.' : 'No spaces yet. Create one to get started.'}
-          </p>
-        ) : null}
-      </div>
+      />
+      {loaded && !loadError && arrangement.sections.length === 0 ? (
+        <p className="spaces-tree__status" data-testid="spaces-tree-empty">
+          {needle ? 'No spaces match.' : 'No spaces yet. Create one to get started.'}
+        </p>
+      ) : null}
 
       {/* Popover/overlay stay INSIDE the frame so the containerRef-based
           outside-click handler treats clicks within them as "inside". */}
