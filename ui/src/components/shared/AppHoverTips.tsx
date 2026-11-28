@@ -1,5 +1,5 @@
 import { installTooltips } from "@window-shell/browser/tooltip";
-import { useLayoutEffect } from "preact/hooks";
+import { useLayoutEffect } from 'react';
 
 export { appTip } from "@window-shell/browser/tooltip";
 

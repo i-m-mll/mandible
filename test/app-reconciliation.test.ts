@@ -2,7 +2,7 @@
 import { railReorderReady, installMemoryLocalStorage, stubEventSource, stubRailSettingsFetch, railGroupLinks, mockRailRects, fireRailPointer, installPointerEventForTest, issueDetailProjection, render, reactFlowMockState, previewInstance, writablePreviewInstance } from './helpers/ui-workspace-fixture';
 import { screen, fireEvent, waitFor, act, within } from './helpers/dom.js';
 import { describe, expect, it, vi } from 'vitest';
-import { h } from 'preact';
+import { createElement } from 'react';
 import { App } from '../ui/src/app';
 import { APP_RAIL_PREVIEW_ORDER_STORAGE_KEY } from '../ui/src/app-rail-order';
 import { type InstanceInfo } from '../ui/src/api';
@@ -18,7 +18,7 @@ describe('app shell', () => {
     stubRailSettingsFetch();
     stubEventSource();
     window.history.replaceState(null, '', '/spaces');
-    render(h(App, {}));
+    render(createElement(App, {}));
     const settings = await screen.findByRole('link', { name: 'Settings' });
     settings.focus();
     fireEvent.click(settings);
@@ -41,7 +41,7 @@ describe('app shell', () => {
     const events = stubEventSource();
     window.history.replaceState(null, '', '/spaces');
 
-    const { container } = render(h(App, {}));
+    const { container } = render(createElement(App, {}));
     await waitFor(() => expect(railGroupLinks(container, 'primary')[0]?.dataset.railItem).toBe('issues'));
     expect(settings.getCalls).toHaveBeenCalledTimes(1);
 
@@ -77,7 +77,7 @@ describe('app shell', () => {
       return fetchDefault(input, init);
     }));
     const events = stubEventSource(); window.history.replaceState(null, '', '/spaces');
-    const shells = [render(h(App, {})).container, render(h(App, {})).container];
+    const shells = [render(createElement(App, {})).container, render(createElement(App, {})).container];
     const widths = () => shells.map(shell => shell.querySelector<HTMLElement>('.app-shell')!.style.getPropertyValue('--chat-stream-max-width'));
     await waitFor(() => expect(reads).toBe(2));
     await act(async () => Promise.resolve());
@@ -105,7 +105,7 @@ describe('app shell', () => {
     const settings = stubRailSettingsFetch(firstOrder);
     const events = stubEventSource();
     window.history.replaceState(null, '', '/spaces');
-    const shells = [render(h(App, {})).container, render(h(App, {})).container];
+    const shells = [render(createElement(App, {})).container, render(createElement(App, {})).container];
 
     await waitFor(() => {
       expect(railGroupLinks(shells[0]!, 'primary')[0]?.dataset.railItem).toBe('issues');
@@ -140,7 +140,7 @@ describe('app shell', () => {
     const settings = stubRailSettingsFetch(firstOrder);
     stubEventSource();
     window.history.replaceState(null, '', '/spaces');
-    const { container } = render(h(App, {}));
+    const { container } = render(createElement(App, {}));
 
     await waitFor(() => expect(railGroupLinks(container, 'primary')[0]?.dataset.railItem).toBe('issues'));
     expect(settings.getCalls).toHaveBeenCalledTimes(1);
@@ -201,7 +201,7 @@ describe('app shell', () => {
     }));
     const events = stubEventSource();
     window.history.replaceState(null, '', '/spaces');
-    const { container } = render(h(App, {}));
+    const { container } = render(createElement(App, {}));
     await railReorderReady();
 
     const spaces = screen.getByRole('link', { name: 'Spaces' });
@@ -285,7 +285,7 @@ describe('app shell', () => {
     }));
     stubEventSource();
     window.history.replaceState(null, '', '/spaces');
-    render(h(App, {}));
+    render(createElement(App, {}));
 
     expect(screen.queryByRole('button', { name: 'Reorder navigation' })).toBeNull();
     expect(screen.getAllByRole('link')[0]?.getAttribute('data-rail-item')).toBe('console');
@@ -319,7 +319,7 @@ describe('app shell', () => {
     vi.stubGlobal('fetch', fetchMock);
     stubEventSource();
     window.history.replaceState(null, '', '/spaces');
-    render(h(App, {}));
+    render(createElement(App, {}));
 
     const spaces = await screen.findByRole('link', { name: 'Spaces' });
     spaces.focus();
@@ -359,7 +359,7 @@ describe('app shell', () => {
     }));
     stubEventSource();
     window.history.replaceState(null, '', '/spaces');
-    const { container } = render(h(App, {}));
+    const { container } = render(createElement(App, {}));
 
     await waitFor(() => expect(railGroupLinks(container, 'primary')[0]?.dataset.railItem).toBe('console'));
     const spaces = screen.getByRole('link', { name: 'Spaces' });
@@ -382,7 +382,7 @@ describe('app shell', () => {
     const settings = stubRailSettingsFetch();
     stubEventSource();
     window.history.replaceState(null, '', '/spaces');
-    const mounted = render(h(App, {}));
+    const mounted = render(createElement(App, {}));
     await railReorderReady();
     const primary = railGroupLinks(mounted.container, 'primary');
     expect(primary[0]?.dataset.railItem).toBe('console');
@@ -423,7 +423,7 @@ describe('app shell', () => {
 
     mounted.unmount();
     window.history.replaceState(null, '', '/spaces');
-    const remounted = render(h(App, {}));
+    const remounted = render(createElement(App, {}));
     await waitFor(() => expect(railGroupLinks(remounted.container, 'primary').slice(0, 3)
       .map((link) => link.dataset.railItem)).toEqual(['work', 'auth', 'console']));
     expect(settings.getStored()).toContain('"primary":["work","auth","console"');
@@ -449,7 +449,7 @@ describe('app shell', () => {
     const settings = stubRailSettingsFetch(serverOrder);
     stubEventSource();
     window.history.replaceState(null, '', '/spaces');
-    const { container } = render(h(App, {}));
+    const { container } = render(createElement(App, {}));
 
     await waitFor(() => expect(railGroupLinks(container, 'primary')[0]?.dataset.railItem).toBe('console'));
     expect(railGroupLinks(container, 'primary').slice(-3).map((link) => link.dataset.railItem))
@@ -463,7 +463,7 @@ describe('app shell', () => {
     const settings = stubRailSettingsFetch(undefined, true);
     stubEventSource();
     window.history.replaceState(null, '', '/spaces');
-    const { container } = render(h(App, {}));
+    const { container } = render(createElement(App, {}));
     await railReorderReady();
     const original = railGroupLinks(container, 'secondary').map((link) => link.dataset.railItem);
     const spaces = screen.getByRole('link', { name: 'Spaces' });
@@ -526,7 +526,7 @@ describe('app shell', () => {
       }));
     }));
 
-    render(h(App, {}));
+    render(createElement(App, {}));
 
     expect(await screen.findByRole('heading', { name: 'Route detail before list' })).toBeTruthy();
     expect(screen.getByText('Detail loaded before sidebar list')).toBeTruthy();
@@ -577,7 +577,7 @@ describe('app shell', () => {
     }));
     window.history.replaceState(null, '', '/graph');
 
-    render(h(App, {}));
+    render(createElement(App, {}));
 
     await waitFor(() => expect(screen.getByLabelText('Show Graph detail')).toBeTruthy());
     fireEvent.click(screen.getByLabelText('Show Graph detail'));
@@ -606,10 +606,10 @@ describe('app shell', () => {
       registerInitialRouteLoad: () => undefined,
       updateRightSidebar: () => undefined,
     };
-    render(h(AppShellProvider, { value: inactive }, [
-      h(DetailPaneNotice, { severity: 'error', title: 'Detail unavailable' }, 'Hidden failure.'),
-      h(DetailPaneNotice, { severity: 'warning', source: 'local-access' }, 'Connecting.'),
-      h(DetailPaneNotice, { severity: 'success' }, 'Saved.'),
+    render(createElement(AppShellProvider, { value: inactive }, [
+      createElement(DetailPaneNotice, { severity: 'error', title: 'Detail unavailable' }, 'Hidden failure.'),
+      createElement(DetailPaneNotice, { severity: 'warning', source: 'local-access' }, 'Connecting.'),
+      createElement(DetailPaneNotice, { severity: 'success' }, 'Saved.'),
     ]));
     expect(screen.queryByRole('alert')).toBeNull();
     expect(screen.queryByRole('status')).toBeNull();

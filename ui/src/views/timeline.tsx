@@ -1,8 +1,7 @@
 import { NativeSelect } from '../components/shared/NativeSelect';
 import { Icon } from '../components/icons/Icon';
 import { entityHref, navigateTo, routeWithParams } from '../routing';
-import { Fragment, type ComponentChildren } from 'preact';
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'preact/hooks';
+import { Fragment, type ReactNode, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type MouseEvent as ReactMouseEvent, type PointerEvent as ReactPointerEvent, type UIEvent as ReactUIEvent, type CSSProperties } from 'react';
 
 import { getWorkRepos } from '../api';
 import { queryClient } from '../query/client';
@@ -114,7 +113,7 @@ export type TimelineViewProps = {
   sidebarHidden?: boolean;
 };
 
-export function TimelineInspectorFrame({ children }: { children: ComponentChildren }): JSX.Element {
+export function TimelineInspectorFrame({ children }: { children: ReactNode }): JSX.Element {
   return (
     <section className="timeline-inspector">
       {children}
@@ -1369,7 +1368,7 @@ export function TimelineView({ repos, params, sidebarHidden = false, refreshToke
   ]);
 
   const beginRowListResize = useCallback((
-    event: JSX.TargetedMouseEvent<HTMLDivElement> | JSX.TargetedPointerEvent<HTMLDivElement>,
+    event: ReactMouseEvent<HTMLDivElement> | ReactPointerEvent<HTMLDivElement>,
   ) => {
     event.preventDefault();
     if (rowListResizeRef.current) return;
@@ -1461,7 +1460,7 @@ export function TimelineView({ repos, params, sidebarHidden = false, refreshToke
     updateState({ timeWindow: { from: Math.round(next.from), to: Math.round(next.to) } });
   }, [renderDomain, updateState, viewState.timeWindow, viewport]);
 
-  const handleTimeScroll = useCallback((event: JSX.TargetedUIEvent<HTMLDivElement>) => {
+  const handleTimeScroll = useCallback((event: ReactUIEvent<HTMLDivElement>) => {
     if (suppressProgrammaticScrollRef.current) return;
     const next = viewportFromTimelineScroll(
       renderDomain,
@@ -1803,7 +1802,7 @@ export function TimelineView({ repos, params, sidebarHidden = false, refreshToke
 
           <div
             className={`timeline-grid timeline-grid--${viewState.density}`}
-            style={{ '--timeline-row-list-width': `${viewState.panes.rowListWidth}px` } as JSX.CSSProperties}
+            style={{ '--timeline-row-list-width': `${viewState.panes.rowListWidth}px` } as CSSProperties}
           >
         <div className="timeline-main" ref={timelineMainRef} role="grid" aria-rowcount={visibleRows.length}>
           <div
@@ -1854,13 +1853,13 @@ export function TimelineView({ repos, params, sidebarHidden = false, refreshToke
           </div>
           <div
             className="timeline-axis__viewport"
-            style={{ width: `${scrollMetrics.surfaceWidthPx}px` } as JSX.CSSProperties}
+            style={{ width: `${scrollMetrics.surfaceWidthPx}px` } as CSSProperties}
           >
             <div
               className="timeline-axis__surface"
               style={{
                 width: `${scrollMetrics.surfaceWidthPx}px`,
-              } as JSX.CSSProperties}
+              } as CSSProperties}
             >
               <div className="timeline-axis__track">
                 {axisTicks.map((tick) => (
@@ -1899,7 +1898,7 @@ export function TimelineView({ repos, params, sidebarHidden = false, refreshToke
                     className="timeline-gutter-row-shell"
                     style={{
                       height: `${rowLayout?.heightPx ?? layoutMetrics.rowMinHeightPx}px`,
-                    } as JSX.CSSProperties}
+                    } as CSSProperties}
                   >
                     <button
                       type="button"
@@ -1907,7 +1906,7 @@ export function TimelineView({ repos, params, sidebarHidden = false, refreshToke
                       style={{
                         '--depth': row.depth,
                         height: `${rowLayout?.heightPx ?? layoutMetrics.rowMinHeightPx}px`,
-                      } as JSX.CSSProperties}
+                      } as CSSProperties}
                       onClick={() => group ? toggleGroupRow(row) : selectRow(row)}
                       aria-expanded={group ? groupExpanded : undefined}
                       aria-label={`${rowPrimaryLabel(row)} ${rowTitle(row)}. ${group ? `${groupExpanded ? 'Expanded' : 'Collapsed'} group with ${memberCount} ${memberCount === 1 ? 'member' : 'members'}.` : `${rowKindLabel(row.kind)} row.`} Status ${rowStatus(row)}.`}
@@ -1978,7 +1977,7 @@ export function TimelineView({ repos, params, sidebarHidden = false, refreshToke
           >
             <div
               className="timeline-time-surface"
-              style={{ width: `${scrollMetrics.surfaceWidthPx}px` } as JSX.CSSProperties}
+              style={{ width: `${scrollMetrics.surfaceWidthPx}px` } as CSSProperties}
             >
             <div className="timeline-row-stack">
               {visibleRows.length === 0 ? (
@@ -2021,7 +2020,7 @@ export function TimelineView({ repos, params, sidebarHidden = false, refreshToke
                       '--source-parent-x': expandedSourceMark ? `${expandedSourceMark.xPx}px` : undefined,
                       '--source-parent-start-y': sourceParentStartYPx === null ? undefined : `${sourceParentStartYPx}px`,
                       height: `${rowLayout?.heightPx ?? layoutMetrics.rowMinHeightPx}px`,
-                    } as JSX.CSSProperties}
+                    } as CSSProperties}
                   >
                   <div className="timeline-row-canvas" role="gridcell">
                     {earlier > 0 ? <span className="timeline-boundary timeline-boundary--left">{earlier} earlier</span> : null}
@@ -2037,7 +2036,7 @@ export function TimelineView({ repos, params, sidebarHidden = false, refreshToke
                           width: `${Math.max(cluster.widthPx, 28)}px`,
                         }}
                         onClick={() => selectCluster(cluster)}
-                        onDblClick={() => {
+                        onDoubleClick={() => {
                           selectCluster(cluster);
                           zoomToCluster(cluster);
                         }}
@@ -2086,7 +2085,7 @@ export function TimelineView({ repos, params, sidebarHidden = false, refreshToke
                           width: `${cluster.widthPx}px`,
                         }}
                         onClick={() => selectCluster(cluster)}
-                        onDblClick={() => {
+                        onDoubleClick={() => {
                           selectCluster(cluster);
                           zoomToCluster(cluster);
                         }}
@@ -2105,7 +2104,7 @@ export function TimelineView({ repos, params, sidebarHidden = false, refreshToke
                       const eventPosition = {
                         left: `${mark.xPx}px`,
                         top: `${markLaneTopPx(mark, layoutMetrics.laneHeightPx)}px`,
-                      } as JSX.CSSProperties;
+                      } as CSSProperties;
                       return (
                         <Fragment key={event.id}>
                           <button

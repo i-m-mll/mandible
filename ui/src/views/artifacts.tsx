@@ -7,10 +7,9 @@ import { ContextualAction } from '../components/shared/ContextualAction';
 import { ChoiceDropdown } from '../components/shared/ChoiceDropdown';
 import { Icon } from '../components/icons/Icon';
 import { resolvedArtifactRecord } from "../../../src/artifact-identity.js";
-import type { ComponentChildren } from 'preact';
-import { useCallback, useEffect, useMemo, useRef, useState } from 'preact/hooks';
+import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { highlightCode, MAX_HIGHLIGHT_CHARS, type HighlightLanguage as ArtifactHighlightLanguage } from '../lib/codeHighlight';
-import { useQuery } from "@tanstack/preact-query";
+import { useQuery } from "@tanstack/react-query";
 import { queryClient } from "../query/client";
 import { detailKeys } from "../query/detailKeys";
 import { artifactListOptions, artifactResolutionOptions, artifactVersionsOptions, artifactRecordOptions, artifactContentOptions, artifactTextOptions, artifactBackrefsOptions, queryErrorMessage } from "../query/details";
@@ -1526,7 +1525,7 @@ function ArtifactEditorSection({
   onClose,
 }: {
   draft: ArtifactDraftRecord | null;
-  children: ComponentChildren;
+  children: ReactNode;
   label: string;
   note: string;
   saving: boolean;

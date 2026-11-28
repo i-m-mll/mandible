@@ -39,7 +39,6 @@ export function embedBuildOptions({ outdir, isWatch = false, alias }) {
   sourcemap: isWatch,
   target: 'es2020',
   jsx: 'automatic',
-  jsxImportSource: 'preact',
   alias,
   define: { 'process.env.NODE_ENV': '"development"' },
   loader: { '.css': 'empty' },

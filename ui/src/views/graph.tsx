@@ -1,5 +1,5 @@
 import { Icon } from '../components/icons/Icon';
-import { useEffect, useMemo, useRef, useState } from 'preact/hooks';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Background,
   Controls,

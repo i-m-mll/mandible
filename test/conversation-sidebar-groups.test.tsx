@@ -4,7 +4,7 @@ import { installReadingPresentationFixture } from './helpers/reading-presentatio
 import { mockChatViewport, mockManagedSettings, mockConversationMetadataTransport } from './helpers/conversation-ui-transport';
 import { establishTestClientAccess } from './helpers/local-client-access';
 import { cleanup, fireEvent, render, renderHook, act, screen, waitFor, within } from './helpers/dom.js';
-import { QueryClientProvider } from '@tanstack/preact-query';
+import { QueryClientProvider } from '@tanstack/react-query';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import * as api from '../ui/src/api.js';
@@ -25,7 +25,7 @@ import { reconcileShownProjects } from '../ui/src/views/conversation-view-state.
 import { queryClient } from '../ui/src/query/client.js';
 import { applyConversationSse } from '../ui/src/query/conversationSse.js';
 import { AppShellProvider, useAppShell } from '../ui/src/app-shell.js';
-import type { ComponentChildren } from 'preact';
+import type { ReactNode } from 'react';
 
 class FakeEventSource {
   static instances: FakeEventSource[] = [];
@@ -562,7 +562,7 @@ it('starts folders folded, preserves independent choices on remount, and resets 
 });
 
 describe('Chat sidebar liveness follows the active view', () => {
-  function Shell({ active, children }: { active: boolean; children: ComponentChildren }): JSX.Element {
+  function Shell({ active, children }: { active: boolean; children: ReactNode }): JSX.Element {
     const parent = useAppShell();
     return <AppShellProvider value={{ ...parent, active }}>{children}</AppShellProvider>;
   }

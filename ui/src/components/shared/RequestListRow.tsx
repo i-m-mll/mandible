@@ -1,15 +1,15 @@
-import type { ComponentChildren } from 'preact';
+import type { ReactNode } from 'react';
 
 type RequestListRowProps = {
-  leading: ComponentChildren;
-  title: ComponentChildren;
-  metadata: ComponentChildren;
+  leading: ReactNode;
+  title: ReactNode;
+  metadata: ReactNode;
   selected: boolean;
   selection: 'current' | 'toggle';
   onSelect(): void;
   label?: string;
   requestId?: string;
-  actions?: ComponentChildren;
+  actions?: ReactNode;
 };
 
 export function RequestListRow({ leading, title, metadata, selected, selection,

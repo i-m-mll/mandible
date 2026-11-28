@@ -2,7 +2,7 @@ import { queryClient } from '../ui/src/query/client';
 import { useAppHistory } from '../ui/src/hooks/useAppHistory';
 // @vitest-environment jsdom
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import { useCallback, useEffect, useState } from 'preact/hooks';
+import { useCallback, useEffect, useState } from 'react';
 import { act, cleanup, fireEvent, render, screen, waitFor } from './helpers/dom.js';
 import { ApiError, listSpacesGrouped, type Space, type SpaceFactPacket } from '../ui/src/api';
 import { AppShellProvider } from '../ui/src/app-shell';

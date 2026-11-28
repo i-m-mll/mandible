@@ -1,7 +1,6 @@
 import { isAppPath } from '../app-history';
 import { navigateTo } from '../routing';
-import type { ComponentChildren } from 'preact';
-import { useEffect, useRef, useState } from 'preact/hooks';
+import { type ReactNode, useEffect, useRef, useState } from 'react';
 import type { ChatEntityClickAction } from '../../../src/contracts';
 import {
   previewableResourceFromAnchor,
@@ -47,7 +46,7 @@ export function ChatEntityLinkBoundary({
   resolveTarget = previewableResourceFromAnchor,
   onOpenNormally = openChatEntityNormally,
 }: {
-  children: ComponentChildren;
+  children: ReactNode;
   defaultAction: ChatEntityClickAction | null;
   onPreview: (target: ChatPreviewTarget) => void;
   resolveTarget?: ChatPreviewTargetResolver;

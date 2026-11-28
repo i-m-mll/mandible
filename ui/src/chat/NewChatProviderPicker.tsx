@@ -1,5 +1,5 @@
-import { createPortal } from 'preact/compat';
-import { useContext, useEffect, useRef } from 'preact/hooks';
+import { createPortal } from 'react-dom';
+import { useContext, useEffect, useRef } from 'react';
 import { DetailPaneOverlayContext } from '../components/shared/DetailPaneShell';
 import { OfficialProviderMark } from '../components/shared/OfficialProviderMark';
 import { ChatFailureNotice, chatSpawnFailureNotice } from './ChatFailureNotice';

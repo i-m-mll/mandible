@@ -1,8 +1,6 @@
-import { createContext, type ComponentChildren } from 'preact';
-import { useContext } from 'preact/hooks';
+import { createContext, type ReactNode, useContext, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { authReviewHref } from './auth-review-navigation';
 import type { DiffFileIdentity } from '../components/diff-file-identity';
-import { useLayoutEffect, useMemo, useRef, useState } from 'preact/hooks';
 
 import type { AuthChangeFile, AuthChangeFileRole, AuthChangeKind, AuthChangeReport } from '../../../src/contracts';
 import { DisclosureChevronIcon } from '../components/shared/DisclosureChevronIcon';
@@ -297,7 +295,7 @@ function ChangeFiles({ files, totalLines }: { files: AuthChangeFile[]; totalLine
 }
 
 function ItemViewport({ storageKey, label, groupId, id, children, initialOffsets }: {
-  storageKey: string; label: string; groupId?: string; id?: string; children: ComponentChildren; initialOffsets?: Map<string, number>;
+  storageKey: string; label: string; groupId?: string; id?: string; children: ReactNode; initialOffsets?: Map<string, number>;
 }): JSX.Element {
   const ref = useRef<HTMLDivElement>(null);
   const [initialPosition] = useState(() => {

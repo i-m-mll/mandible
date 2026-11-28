@@ -1,4 +1,3 @@
-import type { JSX } from 'preact';
 
 export type OfficialProviderMarkKind = 'anthropic' | 'openai';
 

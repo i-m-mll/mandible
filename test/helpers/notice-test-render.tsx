@@ -1,9 +1,8 @@
-import { render as testingRender } from '@testing-library/preact';
-import type { ComponentChildren } from 'preact';
-import { useState } from 'preact/hooks';
+import { render as testingRender } from '@testing-library/react';
+import { type ReactNode, useState } from 'react';
 import { AppShellProvider } from '../../ui/src/app-shell';
 
-function NoticeHarness({ children }: { children: ComponentChildren }): JSX.Element {
+function NoticeHarness({ children }: { children: ReactNode }): JSX.Element {
   const [noticeHost, setNoticeHost] = useState<HTMLElement | null>(null);
   return <AppShellProvider value={{
     active: true,

@@ -11,7 +11,7 @@ import { __resetSharedSseForTests } from '../ui/src/sse-shared';
 import { StrictUiFixture, finishUiFixtures, jsonFixture, PENDING_RESPONSE, type FixtureHandler } from './helpers/strict-ui-fixture';
 import type { FullTextSearchPending, FullTextSearchTerminal } from '../src/conversations/full-text-search-contract';
 import { AppShellProvider, useAppShell } from '../ui/src/app-shell';
-import type { ComponentChildren } from 'preact';
+import type { ReactNode } from 'react';
 import { waitUntilPasses } from './helpers/wait-until';
 
 vi.mock("@xterm/xterm", () => ({
@@ -96,7 +96,7 @@ function view(active = true) {
   return <Shell active={active}><ConversationsView consoleSessions={[]} initialConversationId={null} initialSessionId={null}
     sidebarGroupLimit={1} onSelectSession={() => {}} onNewConversation={vi.fn()} /></Shell>;
 }
-function Shell({ active, children }: { active: boolean; children: ComponentChildren }) {
+function Shell({ active, children }: { active: boolean; children: ReactNode }) {
   const parent = useAppShell();
   return <AppShellProvider value={{ ...parent, active, noticeHost }}>{children}</AppShellProvider>;
 }

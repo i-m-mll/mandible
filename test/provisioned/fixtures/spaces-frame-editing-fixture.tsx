@@ -1,4 +1,5 @@
-import { render } from 'preact';
+import { createRoot } from 'react-dom/client';
+import { flushSync } from 'react-dom';
 import { EditorView } from '@codemirror/view';
 import { bindOperationCatalog, type InstanceInfo } from '../../../ui/src/api';
 import { markdownEditorRange, markdownValue } from '../../../ui/src/components/markdown/source';
@@ -14,7 +15,7 @@ declare global {
 
 const { spaceId, instance, operations } = window.spaceFixture;
 if (!bindOperationCatalog(instance, operations)) throw new Error('Incompatible fixture operation catalog');
-render(<SpaceDocumentEditor spaceId={spaceId} projectId="" renderer="document" instance={instance} />, document.getElementById('root')!);
+flushSync(() => createRoot(document.getElementById('root')!).render(<SpaceDocumentEditor spaceId={spaceId} projectId="" renderer="document" instance={instance} />));
 
 window.selectSpaceFrame = (id, bodyOffset) => {
   const view = EditorView.findFromDOM(document.querySelector<HTMLElement>('.cm-editor')!)!;

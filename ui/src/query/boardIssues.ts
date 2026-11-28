@@ -1,5 +1,5 @@
-import { hashKey, queryOptions, useQueries, type QueryClient } from '@tanstack/preact-query';
-import { useLayoutEffect, useMemo, useRef } from 'preact/hooks';
+import { hashKey, queryOptions, useQueries, type QueryClient } from '@tanstack/react-query';
+import { useLayoutEffect, useMemo, useRef } from 'react';
 import PQueue from 'p-queue';
 import { useRegisterInitialRouteLoad, useViewActive } from '../app-shell';
 import { resolveResourceRef } from '../resource-refs';

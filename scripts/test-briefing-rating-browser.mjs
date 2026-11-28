@@ -264,8 +264,7 @@ try {
   await build({
     stdin: { contents: entry, loader: 'tsx', resolveDir: repoRoot, sourcefile: 'briefing-rating-browser.tsx' },
     outfile: path.join(temporaryRoot, 'bundle.js'), bundle: true, format: 'iife', target: 'chrome120',
-    jsx: 'automatic', jsxImportSource: 'preact', nodePaths: [dependencyRoot],
-    alias: { react: 'preact/compat', 'react-dom': 'preact/compat', 'react/jsx-runtime': 'preact/jsx-runtime' },
+    jsx: 'automatic', nodePaths: [dependencyRoot],
     logLevel: 'silent',
   });
   await writeFile(path.join(temporaryRoot, 'index.html'), '<!doctype html><meta charset="utf-8"><link rel="stylesheet" href="/bundle.css"><div id="root"></div><div id="duplicate-root" hidden></div><script src="/bundle.js"></script>');

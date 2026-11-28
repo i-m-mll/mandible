@@ -3,7 +3,7 @@
  * give up after one second by default, which a loaded machine exceeds; here
  * they share the state deadline in ./wait-until.ts instead.
  */
-import { configure, createEvent, fireEvent as libraryFireEvent } from '@testing-library/preact';
+import { configure, createEvent, fireEvent as libraryFireEvent } from '@testing-library/react';
 import { STATE_DEADLINE_MS } from './wait-until.js';
 import { guardFixtureWork } from './strict-ui-fixture.js';
 import { getConfig } from '@testing-library/dom';
@@ -11,7 +11,7 @@ import { getConfig } from '@testing-library/dom';
 const preactAsyncWrapper = getConfig().asyncWrapper;
 configure({ asyncUtilTimeout: STATE_DEADLINE_MS, asyncWrapper: callback => guardFixtureWork(() => preactAsyncWrapper(callback)) });
 
-export * from '@testing-library/preact';
+export * from '@testing-library/react';
 
 // The library redirects change to input under compat even for native selects.
 export const fireEvent: typeof libraryFireEvent = Object.assign(

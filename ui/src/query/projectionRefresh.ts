@@ -1,4 +1,4 @@
-import type { Query, QueryClient, QueryKey } from '@tanstack/preact-query';
+import type { Query, QueryClient, QueryKey } from '@tanstack/react-query';
 import { createCoalescedRefresh } from '../lib/coalesced-refresh';
 import { isProjectionKey } from './projectionKeys';
 

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'preact/hooks';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { DOMAIN_EVENTS } from '../../../src/contracts';
 import type { NotificationTarget } from '../../../src/notices/notification-log';
 import {

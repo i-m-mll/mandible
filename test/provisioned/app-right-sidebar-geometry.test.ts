@@ -23,8 +23,7 @@ function bundleFixture(directory: string): string {
   const output = join(directory, 'fixture.js');
   const bundled = spawnSync(createRequire(import.meta.url).resolve('esbuild/bin/esbuild'), [
     resolve('test/provisioned/fixtures/app-right-sidebar-native-fixture.tsx'), '--bundle', `--outfile=${output}`,
-    '--format=iife', '--platform=browser', '--target=es2020', '--jsx=automatic', '--jsx-import-source=preact',
-    '--alias:react=preact/compat', '--alias:react-dom=preact/compat', '--alias:react/jsx-runtime=preact/jsx-runtime',
+    '--format=iife', '--platform=browser', '--target=es2020', '--jsx=automatic',
     '--loader:.css=empty', '--minify', '--log-level=silent',
   ], { encoding: 'utf8', timeout: 10000 });
   if (bundled.status !== 0) throw new Error(`Native sidebar fixture bundle failed: ${bundled.stderr || bundled.stdout}`);

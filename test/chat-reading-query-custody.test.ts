@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { h } from 'preact';
+import { createElement } from 'react';
 import { act, cleanup, render, waitFor } from './helpers/dom';
 import { useCompleteReading } from '../ui/src/chat/useCompleteReading';
 import { afterEach, expect, it, vi } from 'vitest';
@@ -43,7 +43,7 @@ it('publishes ready visible source rows while another shared group remains pendi
   const local={rows:[],membership:new Map(),viewMembership:new Map(),actionRuns:new Map()};
   function Harness(){reading=useCompleteReading({scope:'partial',space:'space',events:empty,extraRows:empty,expanded,
     disclosureRevisions:revisions,local,enabled:true,initial:false,actionIdentity:''});return null;}
-  render(h(Harness,{}));
+  render(createElement(Harness,{}));
   await waitFor(()=>expect(transport.calls.find(call=>!call.request)).toBeTruthy());
   await act(async()=>transport.calls.find(call=>!call.request)!.finish(new Response(JSON.stringify({status:'source',manifest:source.manifest}))));
   await waitFor(()=>expect(reading.rows).toHaveLength(2));
@@ -87,9 +87,9 @@ it('keeps abandoned partial bodies out of the visible error and preserves a curr
   function Harness() {
     reading = useCompleteReading({scope: 'consumer', space: 'space', events: empty, extraRows: empty, expanded,
       disclosureRevisions: disclosures, local, enabled: true, initial: false, actionIdentity: ''});
-    return reading.error?h('div',{role:'alert'},reading.error):null;
+    return reading.error?createElement('div',{role:'alert'},reading.error):null;
   }
-  const view = render(h(Harness, {}));
+  const view = render(createElement(Harness, {}));
   await waitFor(() => expect(transport.calls.find(call=>!call.request)).toBeTruthy());
   await act(async () => transport.calls.find(call=>!call.request)!.finish(new Response(JSON.stringify({status: 'source', manifest: publication('obsolete').manifest}))));
   await waitFor(() => expect(reading.rows[0]&&callFor('consumer',reading.rows[0])).toBeTruthy());

@@ -24,7 +24,7 @@ import { Icon } from '../../components/icons/Icon';
 //     ledger — there is no project-order ledger field, and collapse is pure view
 //     intent. Backend refreshes reconcile data without resetting them.
 
-import { useCallback, useEffect, useMemo, useRef, useState } from 'preact/hooks';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useSidebarReorder } from '../../hooks/useSidebarReorder';
 import { useRouteLoad } from '../../app-shell';
 

@@ -1,5 +1,4 @@
-import { useId, useState } from 'preact/hooks';
-import type { Ref } from 'preact';
+import { useId, useState, type Ref } from 'react';
 import { Icon } from '../../components/icons/Icon';
 import { ContextualAction } from '../../components/shared/ContextualAction';
 import { appTip } from '../../components/shared/AppHoverTips';

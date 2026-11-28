@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { saveSpaceDocument } from '../../api';
 import { DocumentDraftControl, type DocumentRevision } from '../../components/markdown/draft';
 import { browserResourceKeys } from '../../query/browserResources';

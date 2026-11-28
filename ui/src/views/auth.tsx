@@ -1,8 +1,7 @@
 import { TrackedBriefingDisclosure, TrackedBriefingDocumentPanel } from './feedback/TrackedBriefingDocumentPanel';
 import { NativeSelect } from '../components/shared/NativeSelect';
 import { Icon } from '../components/icons/Icon';
-import type { RefObject } from 'preact';
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'preact/hooks';
+import { type RefObject, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { AuthReviewRejectComposer, AuthReviewMarkdown, AuthReviewTextFile, AuthReviewDetachedDrafts, AuthReviewComments, AuthReviewCommentsButton, authReviewComparisonChoices, authReviewSelector,
   useAuthRequestReview, type AuthRequestReviewState } from './AuthRequestReview';
 import { AuthReviewNarrative } from './AuthReviewNarrative';
@@ -951,7 +950,7 @@ function AuthRequestDetail({
   history?: boolean;
   branchMerged?: boolean;
   actionBundle?: JSX.Element | null;
-  renderActions: (review: AuthRequestReviewState, openCandidate: () => void, rejectButton: RefObject<HTMLButtonElement>) => JSX.Element | null;
+  renderActions: (review: AuthRequestReviewState, openCandidate: () => void, rejectButton: RefObject<HTMLButtonElement | null>) => JSX.Element | null;
   onReject: (id: string, reason: string) => void | Promise<void>;
   onReturned?: (signal: AbortSignal) => Promise<void>;
   canWriteReview: boolean;
@@ -3165,7 +3164,7 @@ export function AuthQueueView({
   }, [branchFilter, filterMode, repoFilter, sortMode, typeFilter]);
 
   // Render the action buttons for the selected request in the detail panel
-  const renderDetailActions = (request: AuthRequest, review: AuthRequestReviewState, openCandidate: () => void, rejectButton: RefObject<HTMLButtonElement>): JSX.Element | null => {
+  const renderDetailActions = (request: AuthRequest, review: AuthRequestReviewState, openCandidate: () => void, rejectButton: RefObject<HTMLButtonElement | null>): JSX.Element | null => {
     const id = getAuthId(request);
     const status = getAuthStatus(request);
     const isFailed = isFailedLikeStatus(status);

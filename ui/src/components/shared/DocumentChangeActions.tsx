@@ -1,4 +1,4 @@
-import { ChevronLeft, ChevronRight, FileDiff } from 'lucide-preact';
+import { ChevronLeft, ChevronRight, FileDiff } from 'lucide-react';
 import type { MarkdownChangePosition } from '../MarkdownDocument';
 import { DetailPaneIconAction } from './DetailPaneIconAction';
 

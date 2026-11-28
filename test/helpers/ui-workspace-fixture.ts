@@ -1,8 +1,8 @@
 import { registerArtifactFixtureHistory } from './artifact-resolution-fixtures';
 
-import { render as testingRender, screen, fireEvent, waitFor, cleanup, act, within } from '@testing-library/preact';
+import { render as testingRender, screen, fireEvent, waitFor, cleanup, act, within } from '@testing-library/react';
 import { afterEach, beforeEach, expect, vi } from 'vitest';
-import { h } from 'preact';
+import { createElement } from 'react';
 import { fixtureView, finishUiFixtures, jsonFixture, StrictUiFixture, type FixtureHandler } from './strict-ui-fixture';
 import { USER_SETTING_KEYS, type UserSettingKey } from '../../src/contracts';
 import { INTERFACE_NOTE_ROUTES } from '../../src/interface-notes/contract';
@@ -68,7 +68,7 @@ const reactFlowMockState = vi.hoisted(() => ({
 let restoreTestLocalStorage: (() => void) | null = null;
 
 vi.mock('@xyflow/react', async () => {
-  const { Component, h } = await vi.importActual<typeof import('preact')>('preact');
+  const { Component, createElement } = await vi.importActual<typeof import('react')>('react');
 
   class MockReactFlow extends Component<ReactFlowMockProps> {
     componentDidMount(): void {
@@ -81,10 +81,10 @@ vi.mock('@xyflow/react', async () => {
 
     render(props: ReactFlowMockProps): JSX.Element {
       const nodes = props.nodes ?? props.defaultNodes ?? [];
-      return h(
+      return createElement(
         'div',
         { 'data-testid': 'react-flow-mock' },
-        ...nodes.map((node) => h(
+        ...nodes.map((node) => createElement(
           'button',
           {
             type: 'button',
@@ -133,7 +133,7 @@ vi.mock('@xterm/addon-fit', () => ({
 
 const render: typeof testingRender = (view, options) => {
   const noticeHost = document.getElementById('app-operational-notices');
-  const wrap = (content: typeof view) => h(AppShellProvider, { value: {
+  const wrap = (content: typeof view) => createElement(AppShellProvider, { value: {
     active: true,
     noticeHost,
     rightSidebar: null,

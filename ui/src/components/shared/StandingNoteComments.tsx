@@ -1,4 +1,4 @@
-import { useRef, useState } from 'preact/hooks';
+import { useRef, useState } from 'react';
 import { artifactReviewSource, reviewRangeFromSelection, reviewSelectionFromRange } from '../../../../src/feedback/review-ranges';
 import type { StandingNoteMutation } from '../../../../src/feedback/standing-notes';
 import type { ReviewRange, ReviewRangeKind, StandingNotePresentation } from '../../../../src/feedback/review-types';

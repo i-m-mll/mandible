@@ -1,5 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'preact/hooks';
-import type { Dispatch, StateUpdater } from 'preact/hooks';
+import { useCallback, useEffect, useRef, useState, type Dispatch, type SetStateAction } from 'react';
 
 export type PersistedViewStateNormalizer<T> = (
   value: unknown,
@@ -99,7 +98,7 @@ export function usePersistedViewState<T>(
   defaults: T,
   initialValue?: T,
   onPersistenceResult?: (saved: boolean) => void,
-): [T, Dispatch<StateUpdater<T>>] {
+): [T, Dispatch<SetStateAction<T>>] {
   const normalizeRef = useRef(normalize);
   const defaultsRef = useRef(defaults);
   const persistenceResultRef = useRef(onPersistenceResult);
@@ -133,7 +132,7 @@ export function usePersistedViewState<T>(
     ));
   }, [storageKey]);
 
-  const setState = useCallback<Dispatch<StateUpdater<T>>>((next) => {
+  const setState = useCallback<Dispatch<SetStateAction<T>>>((next) => {
     setKeyedState((current) => {
       const base = current.storageKey === storageKey
         ? current.value

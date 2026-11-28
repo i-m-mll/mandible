@@ -1,5 +1,4 @@
-import type { JSX } from 'preact';
-import { useRef } from 'preact/hooks';
+import { useRef, type KeyboardEventHandler } from 'react';
 
 type SidebarListNavigationOptions<T> = {
   items: readonly T[];
@@ -12,7 +11,7 @@ type SidebarListItemNavigationProps = {
   ref: (element: HTMLElement | null) => void;
   tabIndex: number;
   'aria-current': 'true' | undefined;
-  onKeyDown: JSX.KeyboardEventHandler<HTMLElement>;
+  onKeyDown: KeyboardEventHandler<HTMLElement>;
 };
 
 export function useSidebarListNavigation<T>(

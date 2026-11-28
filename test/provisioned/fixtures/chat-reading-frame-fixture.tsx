@@ -1,8 +1,8 @@
 import { CollapsiblePanel } from '../../../ui/src/components/shared/CollapsiblePanel';
 import { OverflowTopFade } from '../../../ui/src/components/shared/OverflowFade';
 import { appearanceCssVariables, DEFAULT_APPEARANCE_SETTINGS } from '../../../ui/src/appearance-settings';
+import { useCallback, useMemo, useState } from 'react';
 import { render } from 'preact';
-import { useCallback, useMemo, useState } from 'preact/hooks';
 import { useReadingGeometry } from '../../../ui/src/chat/useReadingGeometry';
 import { useReadingViewport } from '../../../ui/src/chat/useReadingViewport';
 import { ReadingRowView, ReadingRowBody } from '../../../ui/src/chat/ReadingRowView';

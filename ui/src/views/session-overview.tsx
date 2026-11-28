@@ -7,8 +7,7 @@ import { acquireSharedSse } from "../sse-shared";
 // /overview?session=<ref> selection, else the tab-local agent_session
 // binding. A prefix naming several sessions lists them to pick from. The
 // binding is display/navigation-only: it is never attached to a mutation.
-import type { ComponentChildren } from 'preact';
-import { useCallback, useEffect, useRef, useState } from 'preact/hooks';
+import { type ReactNode, useCallback, useEffect, useRef, useState } from 'react';
 import { AppOperationalNoticeOutlet, useLiveLoad, useRouteLoad } from '../app-shell';
 import { refreshAbandoned } from '../lib/coalesced-refresh';
 import { DetailPaneNotice } from '../components/shared/DetailPaneNotice';
@@ -203,7 +202,7 @@ function SectionTable({
   columns: string[];
   count: number;
   emptyText: string;
-  children?: ComponentChildren;
+  children?: ReactNode;
 }): JSX.Element {
   const [expanded, setExpanded] = useState(true);
   return (

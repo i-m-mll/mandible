@@ -1,4 +1,4 @@
-import type { QueryClient, QueryKey } from '@tanstack/preact-query';
+import type { QueryClient, QueryKey } from '@tanstack/react-query';
 import type { ConversationSidebarResponse, ConversationPositionWindow } from '../api';
 import {
   mergeConversationSummaryIntoList,

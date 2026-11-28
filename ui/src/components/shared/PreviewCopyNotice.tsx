@@ -1,10 +1,10 @@
 import { Icon } from '../icons/Icon';
 import type { InstanceInfo } from '../../api';
-import type { ComponentChildren } from 'preact';
+import type { ReactNode } from 'react';
 
 import './PreviewCopyNotice.css';
 
-export function PreviewCopyNotice({ instance, action }: { instance: InstanceInfo | null; action?: ComponentChildren }): JSX.Element | null {
+export function PreviewCopyNotice({ instance, action }: { instance: InstanceInfo | null; action?: ReactNode }): JSX.Element | null {
   if (instance?.role !== 'preview') return null;
   const scope = instance.allowed_effects.includes('notes:source')
     ? 'edits do not mutate the main DB, external files, or user settings, except interface notes, which are saved to the main instance'

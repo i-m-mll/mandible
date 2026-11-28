@@ -1,4 +1,4 @@
-import { useLayoutEffect, useState } from 'preact/hooks';
+import { useLayoutEffect, useState } from 'react';
 import { installTitleBarDrag, shellHost } from '@window-shell/browser/titlebar';
 import { getNativeWindowCapabilities, startDesktopWindowDrag, toggleDesktopWindowZoom } from './api';
 

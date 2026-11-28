@@ -1,5 +1,6 @@
-import { render } from 'preact';
-import { useEffect, useState } from 'preact/hooks';
+import { createRoot } from 'react-dom/client';
+import { flushSync } from 'react-dom';
+import { useEffect, useState } from 'react';
 import { approveAuthRequest, bindOperationCatalog, getAuthRequestDetail } from '../../../ui/src/api';
 import type { AuthRequest } from '../../../ui/src/views/auth';
 import type { InstanceInfo } from '../../../src/types';
@@ -54,4 +55,4 @@ function PrivateReview() {
   </>;
 }
 
-render(<PrivateReview />, document.getElementById('root')!);
+flushSync(() => createRoot(document.getElementById('root')!).render(<PrivateReview />));

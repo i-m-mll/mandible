@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'preact/hooks';
+import { useEffect, useState } from 'react';
 import { getChildRetentionSettings, updateChildRetentionSettings } from '../../api';
 import { CHILD_RETENTION_SETTINGS_SCHEMA, type ChildRetentionSettings as Settings } from '../../../../src/conversations/retention-contract';
 import { SettingsToggle } from './SettingsToggle';

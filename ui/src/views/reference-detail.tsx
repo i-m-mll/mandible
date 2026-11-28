@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "preact/hooks";
+import { useEffect, useMemo, useState } from 'react';
 import { useViewActive } from "../app-shell";
 import { useProjectionQuery } from '../query/useProjectionQuery';
 import { issueDetailOptions, queryErrorMessage, detailQueryData } from "../query/details";

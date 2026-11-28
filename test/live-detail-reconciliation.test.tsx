@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import type { ReactNode } from 'react';
 import { describe, expect, it, vi } from 'vitest';
 import { act, fireEvent, screen, waitFor, within } from './helpers/dom';
 import { awaitOfferedChoices, chooseChoice, issueDetailProjection, makeArtifactFixture, makeArtifactSeries, render, shownChoice } from './helpers/ui-workspace-fixture';
@@ -22,7 +23,7 @@ function deferred<T>() {
   return { promise, resolve };
 }
 
-function Active({ active, children }: { active: boolean; children: preact.ComponentChildren }) {
+function Active({ active, children }: { active: boolean; children: ReactNode }) {
   const shell = useAppShell();
   return <AppShellProvider value={{ ...shell, active }}>{children}</AppShellProvider>;
 }

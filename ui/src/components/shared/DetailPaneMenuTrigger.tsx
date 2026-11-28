@@ -1,4 +1,4 @@
-import type { JSX, Ref } from 'preact';
+import type { Ref, HTMLAttributes } from 'react';
 import { Icon } from '../icons/Icon';
 import { DetailPaneIconAction } from './DetailPaneIconAction';
 
@@ -7,7 +7,7 @@ type DetailPaneMenuTriggerProps = {
   label: string;
   title?: string;
   expanded: boolean;
-  onClick: NonNullable<JSX.HTMLAttributes<HTMLButtonElement>['onClick']>;
+  onClick: NonNullable<HTMLAttributes<HTMLButtonElement>['onClick']>;
 };
 
 export function DetailPaneMenuTrigger({

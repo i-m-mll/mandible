@@ -1,8 +1,8 @@
 import { NativeSelect } from '../../components/shared/NativeSelect';
-import { useQuery } from '@tanstack/preact-query';
+import { useQuery } from '@tanstack/react-query';
 import { queryClient } from '../../query/client';
 import { browserResourceKeys } from '../../query/browserResources';
-import { useEffect, useState } from 'preact/hooks';
+import { useEffect, useState } from 'react';
 import { DetailPaneShell } from '../../components/shared/DetailPaneShell';
 import { DetailPaneHeader } from '../../components/shared/DetailPaneHeader';
 import { DetailPaneNotice } from '../../components/shared/DetailPaneNotice';

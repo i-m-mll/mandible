@@ -1,4 +1,4 @@
-import { hashKey, queryOptions, type UseQueryOptions } from "@tanstack/preact-query";
+import { hashKey, queryOptions, type UseQueryOptions } from "@tanstack/react-query";
 import { isApiErrorStatus } from "../api";
 import { readPersistedDetail, writePersistedDetail, removePersistedDetail } from "../detail-cache";
 import { ROUTE_DATA_FRESH_MS } from './policy';

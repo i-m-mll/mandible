@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'preact/hooks';
+import { useEffect, useRef, useState } from 'react';
 import {
   CHROME_APPEARANCE_DEFAULTS, CHROME_APPEARANCE_PREVIEW_DEFAULTS, chromeAppearancePreviewKey,
   effectiveChromeAppearances, normalizeChromeAppearance, normalizeChromeAppearancePreview,

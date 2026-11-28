@@ -1,5 +1,5 @@
-import { useQuery } from '@tanstack/preact-query';
-import { useId, useRef, useState } from 'preact/hooks';
+import { useQuery } from '@tanstack/react-query';
+import { useId, useRef, useState } from 'react';
 import type { BriefingGroupDocumentChange, TrackedBriefingProposal } from '../../../../src/contracts';
 import {
   dismissBriefingGroupProposal, dispositionBriefingGroupProposal, getArtifactDiff,

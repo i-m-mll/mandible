@@ -4,8 +4,7 @@ import { AgentIntegrations } from '../components/AgentIntegrations';
 import { currentRoute, subscribeRouteChanges, viewHref } from '../routing';
 import { NativeSelect } from '../components/shared/NativeSelect';
 import { Icon } from '../components/icons/Icon';
-import { useCallback, useEffect, useMemo, useRef, useState } from 'preact/hooks';
-import type { ComponentChildren, VNode } from 'preact';
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode, type ReactElement } from 'react';
 import { AppOperationalNoticeOutlet } from '../app-shell';
 import { appTip } from '../components/shared/AppHoverTips';
 import { DetailPaneNotice } from '../components/shared/DetailPaneNotice';
@@ -152,7 +151,7 @@ const SETTINGS_SECTIONS = {
 
 function SettingsSectionShell(props: {
   section: SettingsSectionDefinition;
-  children: ComponentChildren;
+  children: ReactNode;
   testId?: string;
 }): JSX.Element {
   return (
@@ -1547,7 +1546,7 @@ export function SettingsView(props: SettingsViewProps): JSX.Element {
     }
   }, [instance, saveAppearanceSetting, showFeedback]);
 
-  const sectionViews: VNode<{ section: SettingsSectionDefinition }>[] = [
+  const sectionViews: ReactElement<{ section: SettingsSectionDefinition }>[] = [
       <SettingsSectionShell key={SETTINGS_SECTIONS.notifications.id} section={SETTINGS_SECTIONS.notifications}>
         <SettingsSectionHeader
           section={SETTINGS_SECTIONS.notifications}
@@ -1782,7 +1781,7 @@ export function SettingsView(props: SettingsViewProps): JSX.Element {
           ] as const).map(([key, label, desc, options]) => (
             <div className="settings-view__select-row" data-settings-searchable key={key}>
               <div className="settings-view__select-info">
-                <label className="settings-view__select-label" for={`settings-${key}`}>{label}</label>
+                <label className="settings-view__select-label" htmlFor={`settings-${key}`}>{label}</label>
                 <span className="settings-view__select-desc" id={`settings-${key}-description`}>{desc}</span>
               </div>
               <div className="settings-view__number-controls">
@@ -1806,7 +1805,7 @@ export function SettingsView(props: SettingsViewProps): JSX.Element {
           ] as const).map(([key, label, desc]) => (
             <div className="settings-view__text-row" data-settings-searchable key={key}>
               <div className="settings-view__text-info">
-                <label className="settings-view__text-label" for={`settings-${key}`}>{label}</label>
+                <label className="settings-view__text-label" htmlFor={`settings-${key}`}>{label}</label>
                 <span className={key === 'chat_stream_max_width_px' ? 'sr-only' : 'settings-view__text-desc'} id={`settings-${key}-description`}>{desc}</span>
               </div>
               <div className="settings-view__number-controls">

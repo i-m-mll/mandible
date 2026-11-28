@@ -1,14 +1,14 @@
-import { ArrowUp, Check, ChevronLeft, ChevronRight, Pencil } from 'lucide-preact';
+import { ArrowUp, Check, ChevronLeft, ChevronRight, Pencil } from 'lucide-react';
 import { ChoiceDropdown } from '../../components/shared/ChoiceDropdown';
 import { DetailPaneIconAction } from '../../components/shared/DetailPaneIconAction';
 import { DocumentChangeActions } from '../../components/shared/DocumentChangeActions';
 import { DocumentCommentsButton, useDocumentComments } from '../../components/shared/DocumentComments';
 import { isLargeMarkdownDocument, type MarkdownChangePosition, type MarkdownDocumentHandle } from '../../components/MarkdownDocument';
-import { useQuery } from '@tanstack/preact-query';
+import { useQuery } from '@tanstack/react-query';
 import { queryClient } from '../../query/client';
 import { ROUTE_DATA_FRESH_MS } from '../../query/policy';
 import { browserResourceKeys } from '../../query/browserResources';
-import { useCallback, useEffect, useMemo, useRef, useState } from 'preact/hooks';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import {
   getBriefing,

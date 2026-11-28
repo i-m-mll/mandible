@@ -1,4 +1,4 @@
-import { createContext } from 'preact';
+import { createContext } from 'react';
 import { parseChatStreamMaxWidthPx } from '../../src/contracts';
 import type { UserAppearanceSetting, UserAppearanceSettingKey } from './api';
 

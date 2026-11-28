@@ -1,6 +1,6 @@
 import { useIsFrameHeader } from './FrameHeader';
 import { appTip } from './AppHoverTips';
-import type { ComponentChildren } from 'preact';
+import type { ReactNode } from 'react';
 import { shortIdentityRef } from '../../identity-refs';
 import { CopyRefButton, DetailHeaderIdentity } from './DetailHeaderIdentity';
 import type { DetailPanePresentation } from './DetailPaneShell';
@@ -21,7 +21,7 @@ type DetailPaneHeaderSelector = {
   /** Accessible name for the selection and selected-reference copy controls. */
   label: string;
   /** Bare selection control; the header owns its shared wrapper and preset. */
-  control: ComponentChildren;
+  control: ReactNode;
   /** Exact canonical authority for the currently selected item. */
   selectedCanonicalRef: string;
   /** Ordinary ambiguity-safe clipboard ref. Defaults to compacting selectedCanonicalRef. */
@@ -33,17 +33,17 @@ type DetailPaneHeaderSelector = {
 
 type DetailPaneHeaderBaseProps = {
   presentation?: DetailPanePresentation;
-  title: ComponentChildren;
+  title: ReactNode;
   titleId?: string;
   titleTooltip?: string;
   /** Supporting context rendered with the title without adding another header row. */
-  supportingMetadata?: ComponentChildren;
+  supportingMetadata?: ReactNode;
   selector?: DetailPaneHeaderSelector;
   className?: string;
 };
 
 type DetailPaneHeaderActionFields = {
-  actions?: ComponentChildren;
+  actions?: ReactNode;
   actionsLabel?: string;
   menu?: never;
   menuLabel?: never;
@@ -51,9 +51,9 @@ type DetailPaneHeaderActionFields = {
 };
 
 type StandardOrCompactDetailPaneHeaderFields = {
-  status?: ComponentChildren;
+  status?: ReactNode;
   state?: never;
-  secondaryMetadata?: ComponentChildren;
+  secondaryMetadata?: ReactNode;
 };
 
 type StandardDetailPaneHeaderProps = DetailPaneHeaderBaseProps & DetailPaneHeaderActionFields & StandardOrCompactDetailPaneHeaderFields & {
@@ -65,12 +65,12 @@ type CompactDetailPaneHeaderProps = DetailPaneHeaderBaseProps & {
   variant: 'compact';
   identity?: DetailPaneHeaderIdentity;
   /** Title-adjacent overflow or context menu. */
-  menu?: ComponentChildren;
+  menu?: ReactNode;
   menuLabel?: string;
   /** Fixed right-aligned provider, status, pill, or supporting control region. */
-  metadata?: ComponentChildren;
+  metadata?: ReactNode;
   /** Fixed trailing actions. The shared row always places these after metadata. */
-  actions?: ComponentChildren;
+  actions?: ReactNode;
   actionsLabel?: string;
   status?: never;
   state?: never;
@@ -81,7 +81,7 @@ type VersionedDetailPaneHeaderProps = DetailPaneHeaderBaseProps & DetailPaneHead
   variant: 'versioned';
   identity: DetailPaneHeaderIdentity;
   /** Subdued logical/version state, for example `Latest`. */
-  state?: ComponentChildren;
+  state?: ReactNode;
   status?: never;
   /** Versioned headers have exactly two rows. */
   secondaryMetadata?: never;

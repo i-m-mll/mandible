@@ -21,7 +21,7 @@ import { Icon } from '../../components/icons/Icon';
 // Item refs render through the shared C6 unresolved-ref UI; raw ref text is
 // never injected as HTML (renderer-security standing AC).
 
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type StateUpdater } from 'preact/hooks';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type SetStateAction } from 'react';
 import { DetailPaneNotice } from '../../components/shared/DetailPaneNotice';
 
 import {
@@ -348,7 +348,7 @@ function BoardColumnView({
             type="button"
             className="space-board__column-title"
             disabled={!custom || busy}
-            onDblClick={() => custom && !busy && setRenaming(true)}
+            onDoubleClick={() => custom && !busy && setRenaming(true)}
             onKeyDown={(event) => {
               if (custom && !busy && event.key === 'Enter') setRenaming(true);
             }}
@@ -433,7 +433,7 @@ function AddColumnMenu({
 }: {
   busy: boolean;
   draft: BoardViewState['filterDraft'];
-  onDraft: (draft: StateUpdater<BoardViewState['filterDraft']>) => void;
+  onDraft: (draft: SetStateAction<BoardViewState['filterDraft']>) => void;
   onAddManual: () => void;
   onAddFilter: (chips: TimelineFilterChip[]) => void;
 }): JSX.Element {

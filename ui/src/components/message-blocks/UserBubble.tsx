@@ -5,11 +5,10 @@ import { NativeDisclosureIcon } from '../icons/NativeDisclosureIcon';
 
 // Bug: bce7370 — User message bubble
 
-import type { ComponentChildren } from 'preact';
-import { useLayoutEffect, useMemo, useRef, useState } from 'preact/hooks';
+import { type ReactNode, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { flushSync } from 'react-dom';
 import { DisclosureFooter } from '../shared/DisclosureFooter';
 import { registerReadingLayoutReadiness } from '../shared/readingLayoutReadiness';
-import { flushSync } from 'preact/compat';
 import { renderMarkdown } from '../../lib/markdown';
 import { linkifyResourceRefs } from '../../resource-refs';
 import { codexUserMessageParts } from './codexUserMessage';
@@ -23,7 +22,7 @@ type UserBubbleProps = {
 
 const previewRem = 18;
 
-function BoundedUserBubble({ children, className = '', getDisclosureExpanded, onDisclosureExpandedChange }: Omit<UserBubbleProps, 'text' | 'provider'> & { children: ComponentChildren; className?: string }): JSX.Element {
+function BoundedUserBubble({ children, className = '', getDisclosureExpanded, onDisclosureExpandedChange }: Omit<UserBubbleProps, 'text' | 'provider'> & { children: ReactNode; className?: string }): JSX.Element {
   const [localExpanded, setLocalExpanded] = useState(false);
   const [overflow, setOverflow] = useState(false);
   const content = useRef<HTMLDivElement>(null);
@@ -97,7 +96,7 @@ export function UserBubble({ text, provider, getDisclosureExpanded, onDisclosure
   const html = useMemo(() => {
     return instruction && !instructionsExpanded ? '' : linkifyResourceRefs(renderMarkdown(text));
   }, [text, Boolean(instruction), instructionsExpanded]);
-  const bounded = (children: ComponentChildren, className = '') => <BoundedUserBubble className={className} getDisclosureExpanded={getDisclosureExpanded} onDisclosureExpandedChange={onDisclosureExpandedChange}>{children}</BoundedUserBubble>;
+  const bounded = (children: ReactNode, className = '') => <BoundedUserBubble className={className} getDisclosureExpanded={getDisclosureExpanded} onDisclosureExpandedChange={onDisclosureExpandedChange}>{children}</BoundedUserBubble>;
 
   if (replies) {
     return bounded(<>

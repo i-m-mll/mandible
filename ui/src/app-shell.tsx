@@ -2,8 +2,7 @@ import { fitPanes, type PaneLayout } from '@window-shell/browser/layout';
 import { Icon } from './components/icons/Icon';
 import { appTip } from './components/shared/AppHoverTips';
 import { ResizeSeparator } from './components/shared/ResizeSeparator';
-import { createContext, type ComponentChildren, type Ref, type RefObject } from 'preact';
-import { useCallback, useContext, useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks';
+import { createContext, type ReactNode, type Ref, type RefObject, useCallback, useContext, useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from 'react';
 import { createCoalescedRefresh, type CoalescedRefresh, type RefreshRun } from './lib/coalesced-refresh';
 import { IconTabList } from './components/shared/IconTabList';
 import { APP_RIGHT_SIDEBAR_DEFAULT_MIN_WIDTH, APP_RIGHT_SIDEBAR_DEFAULT_MAX_WIDTH } from './right-sidebar-state';
@@ -26,15 +25,15 @@ export const APP_RAIL_WIDTHS = { icons: 44.8, both: 208 } as const;
 export const CHAT_DETAIL_PREVIEW_MIN_WIDTH = 360;
 
 export type AppRightSidebarDescriptor = AppRightSidebarCommon & (
-  | { kind: 'panel'; title: string; icon?: ComponentChildren; content: ComponentChildren }
+  | { kind: 'panel'; title: string; icon?: ReactNode; content: ReactNode }
   | {
       kind: 'tabs';
       tabs: readonly {
         id: string;
         label: string;
         tooltip: string;
-        icon: ComponentChildren;
-        content: ComponentChildren;
+        icon: ReactNode;
+        content: ReactNode;
         /** Detail content owns vertical scrolling; tabs and nested header remain anchored. */
         scrollOwner?: 'sidebar' | 'detail';
       }[];
@@ -74,7 +73,7 @@ const noopContext: AppShellContextValue = {
 const AppShellContext = createContext<AppShellContextValue>(noopContext);
 const noopUpdateRightSidebar = () => undefined;
 
-export function AppShellProvider({ value, children }: { value: AppShellContextValue; children: ComponentChildren }): JSX.Element {
+export function AppShellProvider({ value, children }: { value: AppShellContextValue; children: ReactNode }): JSX.Element {
   const parent = useContext(AppShellContext);
   return <AppShellContext.Provider value={{
     ...value,
@@ -215,7 +214,7 @@ export function AppOperationalNoticeOutlet({
   /** Main-view registration is explicit so embedded surfaces cannot claim it by default. */
   registerAsMain: boolean;
   testId?: string;
-  children?: ComponentChildren;
+  children?: ReactNode;
 }): JSX.Element {
   const { active, registerMainNoticeHost } = useAppShell();
   const [host, setHost] = useState<HTMLDivElement | null>(null);
@@ -378,7 +377,7 @@ export function AppRightSidebarSurface({
   onOpenChange(open: boolean): void;
   layout: DrawerLayout;
   onPreviewWidth(width: number | null): void;
-  closeFocusRef?: RefObject<HTMLButtonElement>;
+  closeFocusRef?: RefObject<HTMLButtonElement | null>;
 }): JSX.Element {
   const detailOwnsScroll = descriptor.kind === 'tabs'
     && descriptor.tabs.find(tab => tab.id === descriptor.activeTab)?.scrollOwner === 'detail';
@@ -389,7 +388,7 @@ export function AppRightSidebarSurface({
       aria-label={descriptor.ariaLabel}
       hidden={!layout.open}
       data-presentation={layout.presentation}
-      style={{ '--app-right-sidebar-effective-width': `${layout.size}px` } as JSX.CSSProperties}
+      style={{ '--app-right-sidebar-effective-width': `${layout.size}px` } as CSSProperties}
       onKeyDown={(event) => {
         if (event.key !== 'Escape') return;
         event.preventDefault();

@@ -12,8 +12,8 @@ import { BRIEFING_VIEW_STATE_KEY } from '../ui/src/views/feedback/collection-vie
 
 const query = vi.hoisted(() => ({ data: undefined as BriefingSidebarSnapshot | undefined,
   error: null as Error | null, isFetching: true, refetch: vi.fn(async () => undefined) }));
-vi.mock('@tanstack/preact-query', async (importOriginal) => {
-  const actual = await importOriginal<typeof import('@tanstack/preact-query')>();
+vi.mock('@tanstack/react-query', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@tanstack/react-query')>();
   return { ...actual, useQuery: (options: Parameters<typeof actual.useQuery>[0], client: Parameters<typeof actual.useQuery>[1]) =>
     options.queryKey[1] === 'sidebar' ? query : actual.useQuery(options, client) };
 });

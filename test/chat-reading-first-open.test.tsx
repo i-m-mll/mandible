@@ -18,7 +18,7 @@ vi.mock('../ui/src/query/readingPresentation', () => ({
   },
 }));
 vi.mock('../ui/src/chat/useReadingGeometry', async () => {
-  const { useMemo, useLayoutEffect } = await import('preact/hooks');
+  const { useMemo, useLayoutEffect } = await import('react');
   return { useReadingGeometry: (input: any) => {
     const geometry = useMemo(() => ({ scope: input.scope, rows: input.rows, sizes: input.rows.map(() => 100), serial: 1, exact: true,
       membership: input.membership, rowMembers: input.rowMembers, layout: { width: 600, styleIdentity: 'fixture', fonts: [] }, renderProps: input.renderProps }), [input.scope, input.rows]);

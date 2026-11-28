@@ -4,7 +4,7 @@ import { establishTestClientAccess } from './helpers/local-client-access';
 import { bindTestInstanceCatalog } from './helpers/instance-operation-fixtures';
 import { cleanup, fireEvent, screen, waitFor } from './helpers/dom.js';
 import { beforeEach, afterEach, expect, it, vi } from 'vitest';
-import { h } from 'preact';
+import { createElement } from 'react';
 
 import { __resetBrowserSessionForTests } from '../ui/src/client-auth-token';
 import type { InstanceInfo } from '../ui/src/api';
@@ -81,7 +81,7 @@ it('keeps copied project metadata writable while gating host Git operations', as
     instance: copiedPreview,
     params: { compare: 'base..feature' },
   };
-  const view = render(h(WorkOverviewView, props));
+  const view = render(createElement(WorkOverviewView, props));
 
   const addProject = screen.getByRole('button', { name: 'Add project' }) as HTMLButtonElement;
   const pushAll = screen.getByRole('button', { name: 'Push all' }) as HTMLButtonElement;
@@ -98,10 +98,10 @@ it('keeps copied project metadata writable while gating host Git operations', as
   fireEvent.input(screen.getByRole('textbox', { name: 'Name' }), {
     target: { value: 'Renamed copied repo' },
   });
-  view.rerender(h(WorkOverviewView, { ...props, params: { ...props.params, sidebar: 'hidden' } }));
+  view.rerender(createElement(WorkOverviewView, { ...props, params: { ...props.params, sidebar: 'hidden' } }));
   expect(screen.queryByRole('complementary', { name: 'Projects' })).toBeNull();
   expect((screen.getByRole('textbox', { name: 'Name' }) as HTMLInputElement).value).toBe('Renamed copied repo');
-  view.rerender(h(WorkOverviewView, props));
+  view.rerender(createElement(WorkOverviewView, props));
   expect(screen.getByRole('complementary', { name: 'Projects' })).toBeTruthy();
   fireEvent.click(screen.getByRole('button', { name: 'Save' }));
   await waitFor(() => expect(requests).toContainEqual({ path: '/api/work/repos/copied-repo', method: 'PUT' }));

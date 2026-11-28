@@ -21,7 +21,7 @@ import { Icon } from '../../components/icons/Icon';
 // SSE `space:*` events are RECONCILIATION inputs — they refetch the packet but
 // never reset selection/filter/collapse (Dataful-UX contract).
 
-import { useCallback, useEffect, useMemo, useState } from 'preact/hooks';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import { DetailPaneNotice } from '../../components/shared/DetailPaneNotice';
 
 import {

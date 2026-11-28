@@ -1,5 +1,5 @@
-import { keepPreviousData, type UseQueryOptions } from '@tanstack/preact-query';
-import { useMemo } from 'preact/hooks';
+import { keepPreviousData, type UseQueryOptions } from '@tanstack/react-query';
+import { useMemo } from 'react';
 import type { EntityKind } from '../../../src/app-routes';
 import type { ResolverMatch, ResolverResult } from '../../../src/contracts';
 import { resolveEntityRoute } from '../api';

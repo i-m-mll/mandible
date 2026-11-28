@@ -1,5 +1,4 @@
 import { Icon } from '../icons/Icon';
-import type { JSX } from 'preact/jsx-runtime';
 import type {
   ConsoleBackendType,
   ConsolePermissionDecision,

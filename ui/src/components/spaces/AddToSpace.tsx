@@ -13,8 +13,7 @@
 // user click, and Space membership is read back from the C2 API — never
 // promoted from local state.
 
-import type { RefObject } from 'preact';
-import { useEffect, useMemo, useRef, useState } from 'preact/hooks';
+import { type RefObject, useEffect, useMemo, useRef, useState } from 'react';
 import { DetailPaneNotice } from '../shared/DetailPaneNotice';
 
 import {
@@ -77,7 +76,7 @@ type AddToSpaceProps = {
   /** Notified after a successful add so the host can surface a toast/refresh if it wants. */
   onAdded?: (space: Space, results: AddToSpaceResult[]) => void;
   /** Anchor supplied by a parent action menu when this picker hides its own trigger. */
-  anchorRef?: RefObject<HTMLElement>;
+  anchorRef?: RefObject<HTMLElement | null>;
 };
 
 type AddToSpaceResult = {

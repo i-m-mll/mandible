@@ -1,6 +1,5 @@
-import { type ComponentChildren, type RefObject } from 'preact';
-import { useId, useLayoutEffect, useRef, useState } from 'preact/hooks';
-import { ArrowUp, Check, History, Link, MessageSquare, Pencil, Trash2, UserRound } from 'lucide-preact';
+import { type ReactNode, type RefObject, useId, useLayoutEffect, useRef, useState } from 'react';
+import { ArrowUp, Check, History, Link, MessageSquare, Pencil, Trash2, UserRound } from 'lucide-react';
 import { useAnchoredMenu } from '../../hooks/useAnchoredMenu';
 import { usePersistedViewState } from '../../hooks/usePersistedViewState';
 import { formatRelativeTime } from '../../lib/format';
@@ -14,7 +13,7 @@ import { SidebarCountBadge, SidebarSearchFilterHeader } from './SidebarSearchFil
 import '../../styles/review-comments.css';
 
 type CommentMessage = {
-  body: ComponentChildren;
+  body: ReactNode;
   author: string | null;
   createdAt?: number;
   provider?: OfficialProviderMarkKind;
@@ -291,12 +290,12 @@ export function DocumentCommentSurface({ controller, threads, selection, documen
   selection: DocumentCommentSelection | null;
   gutterSelection?: { range: MarkdownSourceRange; send: CommentWrite };
   readingMeasure?: 'prose' | 'document';
-  documentRef?: RefObject<MarkdownDocumentHandle>;
+  documentRef?: RefObject<MarkdownDocumentHandle | null>;
   position?: (range: MarkdownSourceRange, id?: string) => DOMRect | null;
   drawer?: boolean;
   navigationKey?: string;
   onNavigate?: (range: MarkdownSourceRange) => void;
-  children: ComponentChildren;
+  children: ReactNode;
 }) {
   const surface = useRef<HTMLDivElement>(null);
   const documentContent = useRef<HTMLDivElement>(null);
@@ -305,7 +304,7 @@ export function DocumentCommentSurface({ controller, threads, selection, documen
   const [{ geometry, pane }, setPlacement] = useState<{ geometry: Record<string, Geometry>; pane: PaneGeometry | null }>({
     geometry: {}, pane: null,
   });
-  const refreshGeometry = useRef<() => void>();
+  const refreshGeometry = useRef<() => void>(undefined);
   const [composer, setComposer] = useState<Composer | null>(null);
   const [contextMenu, setContextMenu] = useState<{ x: number; y: number } | null>(null);
   const [selecting, setSelecting] = useState(false);

@@ -14,8 +14,7 @@ import { programResults, projectToolResult, framedToolResult } from '../../../..
 import { projectExecution, type ExecutionResultPresentation } from '../../../../src/presentation/execution-presentation';
 import { ExecutionInput } from './ExecutionInput';
 import { Icon } from '../icons/Icon';
-import type { ComponentChildren } from 'preact';
-import { useContext, useMemo } from 'preact/hooks';
+import { type ReactNode, useContext, useMemo } from 'react';
 import { computeDiffStats, FileEditBlock } from './FileEditBlock';
 import { MessageActions } from '../shared/MessageActions';
 import { OverflowFade } from '../shared/OverflowFade';
@@ -47,7 +46,7 @@ type ToolUseBlockProps = {
   onForkResult?: () => void;
   onResumeResult?: () => void;
   memberRefs?: string;
-  headerMetadata?: ComponentChildren;
+  headerMetadata?: ReactNode;
   resultPresentation?: ExecutionResultPresentation;
   withinCollection?: boolean;
   getDisclosureExpanded?: (key:string,defaultExpanded:boolean)=>boolean;

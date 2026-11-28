@@ -13,7 +13,7 @@
 // byte-for-byte while the Spaces seed dialog uses the locally-owned
 // `./issue-predicate-filter.css`. The shell never edits the global stylesheet.
 
-import { useCallback, useMemo, useState } from 'preact/hooks';
+import { useCallback, useMemo, useState } from 'react';
 
 import {
   FILTER_FIELD_PREFIXES,

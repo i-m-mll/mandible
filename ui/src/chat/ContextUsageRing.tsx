@@ -1,4 +1,3 @@
-import type { JSX } from 'preact/jsx-runtime';
 import type { ChatUsageSummary, ContextUsage } from './contextUsage';
 import { getContextSeverity } from './contextUsage';
 

@@ -1,11 +1,10 @@
-import { forwardRef } from 'preact/compat';
-import type { ComponentChildren, JSX } from 'preact';
+import { forwardRef, type ReactNode, type ButtonHTMLAttributes } from 'react';
 import { appTip } from './AppHoverTips';
 
-type DetailPaneIconActionProps = Omit<JSX.ButtonHTMLAttributes<HTMLButtonElement>, 'type'> & {
+type DetailPaneIconActionProps = Omit<ButtonHTMLAttributes<HTMLButtonElement>, 'type'> & {
   label: string;
   tip?: string;
-  children: ComponentChildren;
+  children: ReactNode;
 };
 
 export const DetailPaneIconAction = forwardRef<HTMLButtonElement, DetailPaneIconActionProps>(

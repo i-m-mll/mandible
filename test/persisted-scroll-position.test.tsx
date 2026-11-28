@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { useRef } from 'preact/hooks';
+import { useRef } from 'react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { render, cleanup, fireEvent, waitFor } from './helpers/dom';
 import { usePersistedScrollPosition, type ScrollRestoration } from '../ui/src/hooks/usePersistedScrollPosition';

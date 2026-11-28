@@ -40,7 +40,7 @@ it('recovers a legacy draft and saves caret edits, pasted addresses and orphaned
   const script = await build({
     entryPoints: ['test/provisioned/fixtures/spaces-frame-editing-fixture.tsx'],
     outfile: join(directory, 'fixture.js'), write: false, bundle: true, format: 'esm',
-    platform: 'browser', jsx: 'automatic', jsxImportSource: 'preact',
+    platform: 'browser', jsx: 'automatic',
     plugins: [{ name: 'unused-diff-worker', setup(context) {
       context.onResolve({ filter: /worker-portable\.js\?url$/ }, () => ({ path: 'worker', namespace: 'test' }));
       context.onLoad({ filter: /.*/, namespace: 'test' }, () => ({ contents: 'export default "/unused-diff-worker.js";' }));

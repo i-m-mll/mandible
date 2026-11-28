@@ -1,6 +1,6 @@
 import { boardIssueAffectedByEvent } from './boardIssueInvalidation';
 import type { ResolverResult } from '../../../src/contracts';
-import type { Query } from '@tanstack/preact-query';
+import type { Query } from '@tanstack/react-query';
 import { detailKeysForEvent } from './detailKeys';
 
 export function spacePacketMatches(query: Query, spaceId: string): boolean {

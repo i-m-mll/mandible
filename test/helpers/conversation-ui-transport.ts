@@ -1,5 +1,5 @@
 import { fireEvent as nativeEvent } from '@testing-library/dom';
-import { act } from '@testing-library/preact';
+import { act } from '@testing-library/react';
 import { vi } from 'vitest';
 import { conversationRunOptions } from '../../src/conversation-control/runtime-options';
 import * as api from '../../ui/src/api';

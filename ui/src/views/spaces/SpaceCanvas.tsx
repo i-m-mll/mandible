@@ -24,7 +24,7 @@ import { Icon } from '../../components/icons/Icon';
 // `../../graph/layout` (`layoutGraph`) for the seed path only and must NOT
 // modify `graph.tsx`.
 
-import { useCallback, useEffect, useMemo, useRef, useState } from 'preact/hooks';
+import { useCallback, useEffect, useMemo, useRef, useState, type MouseEvent as ReactMouseEvent, type PointerEvent as ReactPointerEvent, type CSSProperties } from 'react';
 import { DetailPaneNotice } from '../../components/shared/DetailPaneNotice';
 import {
   Background,
@@ -1003,7 +1003,7 @@ export function SpaceCanvas(props: SpaceCanvasProps): JSX.Element {
   );
 
   const beginInspectorResize = useCallback((
-    event: JSX.TargetedMouseEvent<HTMLDivElement> | JSX.TargetedPointerEvent<HTMLDivElement>,
+    event: ReactMouseEvent<HTMLDivElement> | ReactPointerEvent<HTMLDivElement>,
   ) => {
     event.preventDefault();
     if (inspectorResizeRef.current) return;
@@ -1386,7 +1386,7 @@ type CanvasSelectionInspectorProps = {
   promoteLinkType: Record<string, LedgerLinkType>;
   onPromoteLinkTypeChange: (next: Record<string, LedgerLinkType>) => void;
   onResizeStart: (
-    event: JSX.TargetedMouseEvent<HTMLDivElement> | JSX.TargetedPointerEvent<HTMLDivElement>,
+    event: ReactMouseEvent<HTMLDivElement> | ReactPointerEvent<HTMLDivElement>,
   ) => void;
   onEdgeLabelEdit: (edgeId: string, label: string) => Promise<void>;
   onEdgeDelete: (edgeId: string) => Promise<void>;
@@ -1408,7 +1408,7 @@ function CanvasSelectionInspector({
   onPromoteEdge,
 }: CanvasSelectionInspectorProps): JSX.Element {
   const selectedNodes = placed.filter((node) => selectedNodeIds.has(node.occurrence.id));
-  const style = height !== null ? ({ flexBasis: `${height}px` } as JSX.CSSProperties) : undefined;
+  const style = height !== null ? ({ flexBasis: `${height}px` } as CSSProperties) : undefined;
   return (
     <aside
       className="space-canvas__inspector"

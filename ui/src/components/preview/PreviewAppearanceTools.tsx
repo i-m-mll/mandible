@@ -1,5 +1,4 @@
-import type { JSX } from 'preact';
-import { useEffect, useId, useLayoutEffect, useRef, useState } from 'preact/hooks';
+import { useEffect, useId, useLayoutEffect, useRef, useState, type PointerEvent as ReactPointerEvent, type KeyboardEvent as ReactKeyboardEvent } from 'react';
 import type { InstanceInfo } from '../../api';
 import type { ChromeAppearancePreviewController } from '../../hooks/useChromeAppearancePreview';
 import { usePersistedViewState } from '../../hooks/usePersistedViewState';
@@ -108,21 +107,21 @@ function AppearancePanel({ instance, controller }: { instance: InstanceInfo; con
     const next = place(point);
     setState(current => ({ ...current, position: next }));
   };
-  const startDrag = (event: JSX.TargetedPointerEvent<HTMLButtonElement>) => {
+  const startDrag = (event: ReactPointerEvent<HTMLButtonElement>) => {
     if (event.button !== 0 || !event.isPrimary || drag.current) return;
     const handle = event.currentTarget;
     drag.current = { pointerId: event.pointerId, start: { x: event.clientX, y: event.clientY }, origin: position, current: position, handle };
     handle.setPointerCapture(event.pointerId);
   };
-  const moveDrag = (event: JSX.TargetedPointerEvent<HTMLButtonElement>) => {
+  const moveDrag = (event: ReactPointerEvent<HTMLButtonElement>) => {
     const current = drag.current;
     if (!current || current.pointerId !== event.pointerId) return;
     current.current = place({ x: current.origin.x + event.clientX - current.start.x, y: current.origin.y + event.clientY - current.start.y });
   };
-  const endDrag = (event: JSX.TargetedPointerEvent<HTMLButtonElement>) => {
+  const endDrag = (event: ReactPointerEvent<HTMLButtonElement>) => {
     if (drag.current?.pointerId === event.pointerId) finishDrag();
   };
-  const moveKeys = (event: JSX.TargetedKeyboardEvent<HTMLButtonElement>) => {
+  const moveKeys = (event: ReactKeyboardEvent<HTMLButtonElement>) => {
     const delta = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] }[event.key];
     if (!delta) return;
     event.preventDefault();

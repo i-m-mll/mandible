@@ -1,10 +1,9 @@
-import type { ComponentChildren, JSX } from 'preact';
-import { useEffect, useId, useRef, useState } from 'preact/hooks';
+import { type ReactNode, useEffect, useId, useRef, useState } from 'react';
 import { DisclosureChevronIcon } from './DisclosureChevronIcon';
 import { ActivityEventItem } from './ActivityEventItem';
 
 type CompactActivityDisclosure = {
-  content: ComponentChildren;
+  content: ReactNode;
   regionLabel: string;
   expanded?: boolean;
   defaultExpanded?: boolean;
@@ -14,14 +13,14 @@ type CompactActivityDisclosure = {
 type CompactActivityRowProps = {
   icon?: JSX.Element;
   summary: string;
-  summaryContent?: ComponentChildren;
+  summaryContent?: ReactNode;
   expandedSummary?: string;
   href?: string;
   disclosure?: CompactActivityDisclosure;
   className?: string;
   memberRefs?: string;
-  actions?: ComponentChildren;
-  metadata?: ComponentChildren;
+  actions?: ReactNode;
+  metadata?: ReactNode;
   collection?: boolean;
 };
 
@@ -73,7 +72,7 @@ export function CompactActivityRow({
   );
   const heading = (row: JSX.Element) => actions
     ? <div className="compact-activity__heading contextual-action-owner">{row}{actions}</div> : row;
-  const compose = (header: ComponentChildren, payload?: ComponentChildren) => collection
+  const compose = (header: ReactNode, payload?: ReactNode) => collection
     ? <><ActivityEventItem header={header} />{payload}</>
     : <ActivityEventItem header={header}>{payload}</ActivityEventItem>;
 

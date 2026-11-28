@@ -1,8 +1,8 @@
-import { useQuery } from '@tanstack/preact-query';
+import { useQuery } from '@tanstack/react-query';
 import { queryClient } from '../query/client';
 import { ROUTE_DATA_FRESH_MS } from '../query/policy';
 import { browserResourceKeys } from '../query/browserResources';
-import { useEffect, useLayoutEffect, useMemo, useRef } from 'preact/hooks';
+import { useEffect, useLayoutEffect, useMemo, useRef } from 'react';
 
 import {
   canReadBriefingLayouts,

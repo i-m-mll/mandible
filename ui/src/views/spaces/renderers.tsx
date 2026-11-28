@@ -1,4 +1,4 @@
-import { useMemo } from 'preact/hooks';
+import { useMemo } from 'react';
 import type { SpaceRendererMountPoint, SpaceRendererMountProps } from './SpacesViewShell';
 import type { SpaceRenderer } from '../../api';
 import { type SpaceFactPacket } from '../../api';

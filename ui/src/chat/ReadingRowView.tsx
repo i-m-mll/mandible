@@ -1,5 +1,4 @@
-import type { ComponentChildren, Ref, JSX } from 'preact';
-import { memo } from 'preact/compat';
+import { type ReactNode, type Ref, memo, type CSSProperties } from 'react';
 import { PermissionApprovalCard } from '../components/console/PermissionApprovalCard';
 import { TurnGroup } from '../components/message-blocks/TurnGroup';
 import { ReadingContent, type ReadingContentProps } from './ReadingContent';
@@ -12,8 +11,8 @@ type ReadingRowFrameProps = {
   busy?: boolean;
   index?: number;
   elementRef?: Ref<HTMLDivElement>;
-  children: ComponentChildren;
-  style?: JSX.CSSProperties;
+  children: ReactNode;
+  style?: CSSProperties;
 };
 
 export function ReadingRowFrame({ row, index, busy, elementRef, children, style }: ReadingRowFrameProps) {

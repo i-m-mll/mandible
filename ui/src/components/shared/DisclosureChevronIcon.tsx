@@ -1,5 +1,4 @@
 import { Icon } from '../icons/Icon';
-import type { JSX } from 'preact';
 
 type DisclosureChevronIconProps = {
   expanded: boolean;

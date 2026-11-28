@@ -1,4 +1,4 @@
-import { useMemo, useRef } from 'preact/hooks';
+import { useMemo, useRef } from 'react';
 import { getSpaceFactPacket, isApiErrorStatus } from '../api';
 import { useViewActive } from '../app-shell';
 import { projectionKeys } from './projectionKeys';

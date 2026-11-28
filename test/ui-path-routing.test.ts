@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { h } from 'preact';
+import { createElement } from 'react';
 import { describe, expect, it, vi } from 'vitest';
 import type { ResolverResult } from '../src/contracts';
 import { __resetAgentPageBindingForTests, adoptAgentSessionFromLocation, getAgentPageBinding } from '../ui/src/agent-page-binding';
@@ -72,7 +72,7 @@ describe('issue entity paths', () => {
     window.history.replaceState(null, '', path);
     adoptAgentSessionFromLocation();
     const route = currentRoute();
-    return render(h(IssuesView, { repos, onRescan: async () => undefined, entityRef: route.entity?.ref ?? null }));
+    return render(createElement(IssuesView, { repos, onRescan: async () => undefined, entityRef: route.entity?.ref ?? null }));
   }
 
   it('opens the resolved issue and keeps agent_session and sidebar through an in-app selection', async () => {

@@ -18,7 +18,7 @@ import { Icon } from '../../components/icons/Icon';
 // Per the project Dataful UX State rule the dialog is pure local view state:
 // the only canonical mutation is the explicit user-triggered seed POST.
 
-import { useCallback, useMemo, useState } from 'preact/hooks';
+import { useCallback, useMemo, useState } from 'react';
 import { graphOptions } from "../../query/graph";
 import { useProjectionQuery } from "../../query/useProjectionQuery";
 import { detailQueryData } from "../../query/snapshots";

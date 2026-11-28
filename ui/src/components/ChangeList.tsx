@@ -1,6 +1,4 @@
-import { lazy, Suspense } from 'preact/compat';
-import type { ComponentChild } from 'preact';
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'preact/hooks';
+import { lazy, Suspense, type ReactNode, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { DiffFilePair, GitChangeFile } from '../../../src/contracts';
 import { quoteReviewLines } from '../../../src/feedback/review-ranges';
 import { isMarkdownFile } from '../../../src/presentation/markdown-file';
@@ -31,7 +29,7 @@ function ChangeFileDisclosure({ file, titleRef, ...panel }: Pick<CollapsiblePane
 }) {
   const name = file.new_path ?? file.old_path ?? 'Changes';
   return <CollapsiblePanel {...panel} className="change-list__file" toggleClassName="change-list__file-toggle"
-    title={<span class="change-list__path" {...appTip(name)} ref={titleRef}>
+    title={<span className="change-list__path" {...appTip(name)} ref={titleRef}>
       {file.old_path && file.new_path && file.old_path !== file.new_path ? `${file.old_path} → ${file.new_path}` : name}
     </span>} />;
 }
@@ -40,7 +38,7 @@ export type ChangeTextFileView = {
   wholeFile: boolean;
   mode: DiffMode;
   wrap: boolean;
-  defaultContent: ComponentChild;
+  defaultContent: ReactNode;
 };
 
 export type ChangeListProps = {
@@ -58,8 +56,8 @@ export type ChangeListProps = {
   onTargetReady?: (token: string, result: DiffTargetReady) => void;
   onLineSelection?: (file: ChangeListFile, index: number, range: DiffLineRange | null, quote?: string) => void;
   lineTarget?: DiffLineRange & { token: string };
-  renderFileStatus?: (file: ChangeListFile) => ComponentChild;
-  renderTextFile?: (file: ChangeListFile, pair: Extract<DiffFilePair, { kind: 'text' }>, index: number, view: ChangeTextFileView) => ComponentChild;
+  renderFileStatus?: (file: ChangeListFile) => ReactNode;
+  renderTextFile?: (file: ChangeListFile, pair: Extract<DiffFilePair, { kind: 'text' }>, index: number, view: ChangeTextFileView) => ReactNode;
 };
 
 type ViewState = {
@@ -109,7 +107,7 @@ function ChangeBody({ name, markdown, inputKey, load, mode, wrap, wholeFile, onL
   wholeFile: boolean;
   onLineSelection?: (range: DiffLineRange | null, quote?: string) => void;
   lineTarget?: DiffLineRange & { token: string };
-  renderTextFile?: (pair: Extract<DiffFilePair, { kind: 'text' }>, view: ChangeTextFileView) => ComponentChild;
+  renderTextFile?: (pair: Extract<DiffFilePair, { kind: 'text' }>, view: ChangeTextFileView) => ReactNode;
   knownWhitespace?: boolean;
 }) {
   const [result, setResult] = useState<DiffFilePair | PierreDiffInput | null>(null);
@@ -129,11 +127,11 @@ function ChangeBody({ name, markdown, inputKey, load, mode, wrap, wholeFile, onL
   const input = useMemo(() => result?.kind === 'text' ? { ...result, kind: 'contents' as const } : result, [result]);
   if (failed) return <DetailPaneNotice severity="error" density="compact">File changes unavailable</DetailPaneNotice>;
   if (!input) return null;
-  if (input.kind === 'binary') return <span class="change-list__badge">Binary</span>;
+  if (input.kind === 'binary') return <span className="change-list__badge">Binary</span>;
   const whitespaceOnly = knownWhitespace === undefined && input.kind === 'contents' && input.before.contents !== input.after.contents
     && input.before.contents.replace(/\s/g, '') === input.after.contents.replace(/\s/g, '');
   const defaultContent = <>
-    {whitespaceOnly && <span class="change-list__badge">Whitespace only</span>}
+    {whitespaceOnly && <span className="change-list__badge">Whitespace only</span>}
     <Suspense fallback={null}>
       {input.kind === 'contents' && markdown ? (
         <MarkdownDiff value={input.after.contents} comparison={input.before.contents}
@@ -161,7 +159,7 @@ export function ChangeInventoryList({
 }: ChangeListProps) {
   const [view, setView] = usePersistedViewState(`mandible:changes:${scope}`, viewState, defaultView);
   const headings = useRef(new Map<string, HTMLElement>());
-  const handled = useRef<{ token: string; kind: DiffTargetReady['kind'] }>();
+  const handled = useRef<{ token: string; kind: DiffTargetReady['kind'] }>(undefined);
   const targetKey = target ? diffFileKey(target) : undefined;
   const targetIndex = targetKey ? files.findIndex(file => diffFileKey({ oldPath: file.old_path, newPath: file.new_path }) === targetKey) : -1;
 
@@ -191,12 +189,12 @@ export function ChangeInventoryList({
     return { ...current, viewed };
   });
   const counts = (file: ChangeListFile) => file.additions == null || file.deletions == null ? null : <>
-    <span class="change-list__add">+{file.additions}</span>
-    <span class="change-list__del">−{file.deletions}</span>
+    <span className="change-list__add">+{file.additions}</span>
+    <span className="change-list__del">−{file.deletions}</span>
   </>;
   return (
-    <section class="change-list" aria-label={ariaLabel} data-diff-mode={view.mode}>
-      {files.length > 0 && <div class="change-list__toolbar">
+    <section className="change-list" aria-label={ariaLabel} data-diff-mode={view.mode}>
+      {files.length > 0 && <div className="change-list__toolbar">
         <div role="group" aria-label="Diff layout">
           {(['unified', 'split'] as const).map(mode => {
             const label = mode === 'unified' ? 'Unified' : 'Split';
@@ -231,14 +229,14 @@ export function ChangeInventoryList({
           titleRef={node => { if (node) headings.current.set(key, node); else headings.current.delete(key); }}
           actions={<>
             {renderFileStatus?.(file)}
-            {status && <span class="change-list__badge">{status}</span>}
-            {file.whitespace_only && <span class="change-list__badge">Whitespace only</span>}
-            {modeChanged && <span class="change-list__badge">Mode {file.old_object!.mode} → {file.new_object!.mode}</span>}
-            {gitlink ? <span class="change-list__badge">Gitlink</span>
-              : binary ? <span class="change-list__badge">Binary</span>
+            {status && <span className="change-list__badge">{status}</span>}
+            {file.whitespace_only && <span className="change-list__badge">Whitespace only</span>}
+            {modeChanged && <span className="change-list__badge">Mode {file.old_object!.mode} → {file.new_object!.mode}</span>}
+            {gitlink ? <span className="change-list__badge">Gitlink</span>
+              : binary ? <span className="change-list__badge">Binary</span>
               : !modeOnly && counts(file)}
-            {viewed !== undefined && viewed !== fileRevision && <span class="change-list__badge">Changed since viewed</span>}
-            <button type="button" class="change-list__viewed" {...appTip("Mark viewed")}
+            {viewed !== undefined && viewed !== fileRevision && <span className="change-list__badge">Changed since viewed</span>}
+            <button type="button" className="change-list__viewed" {...appTip("Mark viewed")}
               aria-label={`Viewed ${name}`} aria-pressed={viewed === fileRevision}
               onClick={() => toggleViewed(key, fileRevision)}>
               <Icon name="menuSelected" size={14} />
@@ -262,7 +260,7 @@ export function ChangeInventoryList({
             onLineSelection={onLineSelection ? (range, quote) => onLineSelection(file, index, range, quote) : undefined} />}
         </ChangeFileDisclosure>;
       })}
-      {!files.length && contentReady && <div class="change-list__empty">{emptyLabel}</div>}
+      {!files.length && contentReady && <div className="change-list__empty">{emptyLabel}</div>}
     </section>
   );
 }

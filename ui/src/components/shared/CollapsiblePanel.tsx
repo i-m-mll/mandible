@@ -1,5 +1,4 @@
-import type { ComponentChildren, JSX } from 'preact';
-import { useId, useState } from 'preact/hooks';
+import { type ReactNode, useId, useState } from 'react';
 import { DisclosureChevronIcon } from './DisclosureChevronIcon';
 import { OverflowFade } from './OverflowFade';
 
@@ -7,12 +6,12 @@ export type CollapsiblePanelAvailability = 'available' | 'unknown' | 'unavailabl
 
 export type CollapsiblePanelProps = {
   availability?: CollapsiblePanelAvailability;
-  title: ComponentChildren;
+  title: ReactNode;
   expanded: boolean;
   onExpandedChange(expanded: boolean): void;
-  actions?: ComponentChildren;
-  persistentContent?: ComponentChildren;
-  children: ComponentChildren;
+  actions?: ReactNode;
+  persistentContent?: ReactNode;
+  children: ReactNode;
   className?: string;
   headerClassName?: string;
   toggleClassName?: string;

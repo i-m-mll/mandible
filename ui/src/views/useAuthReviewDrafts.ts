@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'preact/hooks';
+import { useEffect, useMemo, useState } from 'react';
 import {
   REVIEW_EDIT_MAX_BYTES, type RequestReviewDraft, type ReviewDraftMutation, type ReviewDraftStamp,
 } from '../../../src/feedback/request-draft-types';

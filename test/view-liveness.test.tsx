@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { act, cleanup, render, screen } from './helpers/dom.js';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import type { ComponentChildren } from 'preact';
+import type { ReactNode } from 'react';
 import { AppShellProvider, useAppShell, useLiveLoad, useRouteLoad } from '../ui/src/app-shell';
 import { LIVE_REFRESH_DEADLINE_MS, RefreshDeadlineError } from '../ui/src/lib/coalesced-refresh';
 import { LogsView } from '../ui/src/views/logs';
@@ -30,7 +30,7 @@ function silentLogs() {
   return { client, emit, loadLogs };
 }
 
-function Shell({ active, children }: { active: boolean; children: ComponentChildren }): JSX.Element {
+function Shell({ active, children }: { active: boolean; children: ReactNode }): JSX.Element {
   const parent = useAppShell();
   return <AppShellProvider value={{ ...parent, active }}>{children}</AppShellProvider>;
 }

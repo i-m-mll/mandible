@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { waitUntilPasses } from "./helpers/wait-until.js";
 import { __resetSharedSseForTests } from "../ui/src/sse-shared";
 import { __resetBrowserSessionForTests } from "../ui/src/client-auth-token";
-import { h } from "preact";
+import { createElement } from 'react';
 import { DEFAULT_CHILD_RETENTION_SETTINGS } from "../src/conversations/retention-contract";
 
 import { App } from "../ui/src/app";
@@ -99,7 +99,7 @@ describe("visible-first dashboard boot", () => {
       return jsonResponse([]);
     }));
 
-    render(h(App, {}));
+    render(createElement(App, {}));
     await waitFor(() => expect(requests).toContain("/api/dashboard/badges"));
     await waitFor(() => expect(screen.getByLabelText("Approvals").textContent).toContain("3"));
     expect(screen.getByLabelText("Notifications").textContent).toContain("2");
@@ -146,7 +146,7 @@ describe("visible-first dashboard boot", () => {
     const settingsReads = () => count((url) => url.startsWith("/api/user-settings/"));
     const badgeReads = () => count((url) => url === "/api/dashboard/badges");
 
-    render(h(App, {}));
+    render(createElement(App, {}));
     await waitUntilPasses(() => expect(MockEventSource.instances).toHaveLength(1));
     const source = MockEventSource.instances[0];
     source.onopen?.();
@@ -223,7 +223,7 @@ describe("visible-first dashboard boot", () => {
       .replace("__MANDIBLE_ACCEPTANCE_STEP_IDLE_MS__", "3000");
     const runAcceptance = new Function("window", "document", "location", "sessionStorage", "fetch", `return ${script}`);
     try {
-      render(h(App, {}));
+      render(createElement(App, {}));
       const proof = runAcceptance(
         { __TAURI__: { core: { invoke: report } } }, document,
         { get pathname() { return window.location.pathname; }, reload }, window.sessionStorage, fetchFixture,
@@ -277,7 +277,7 @@ describe("visible-first dashboard boot", () => {
       return <main>Dashboard</main>;
     }
     try {
-      render(h(Dashboard, {}));
+      render(createElement(Dashboard, {}));
       await act(async () => undefined);
       expect(frame.hidden).toBe(true);
       expect(invoke).toHaveBeenCalledExactlyOnceWith("desktop_frame_ready", { dashboard: true, daemonStartupEpoch: "boot-epoch" });
@@ -296,7 +296,7 @@ describe("visible-first dashboard boot", () => {
       return jsonResponse({});
     }));
 
-    const { container } = render(h(App, {}));
+    const { container } = render(createElement(App, {}));
     await act(async () => { await vi.advanceTimersByTimeAsync(50); });
     const shell = container.querySelector(".app-shell")!;
     const content = container.querySelector("main.app-content")!;
@@ -336,7 +336,7 @@ describe("visible-first dashboard boot", () => {
       return jsonResponse({});
     }));
 
-    render(h(App, {}));
+    render(createElement(App, {}));
     await vi.runAllTicks();
     await Promise.resolve();
     await waitUntilPasses(() => expect(MockEventSource.instances).toHaveLength(1));

@@ -1,9 +1,8 @@
-import type { JSX } from 'preact';
-import { forwardRef } from 'preact/compat';
+import { forwardRef, type SelectHTMLAttributes } from 'react';
 import { Icon } from '../icons/Icon';
 import './NativeSelect.css';
 
-type NativeSelectProps = JSX.SelectHTMLAttributes<HTMLSelectElement>;
+type NativeSelectProps = SelectHTMLAttributes<HTMLSelectElement>;
 
 export const NativeSelect = forwardRef<HTMLSelectElement, NativeSelectProps>(function NativeSelect(
   { className, class: classAttribute, children, ...props },

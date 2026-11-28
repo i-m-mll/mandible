@@ -10,10 +10,10 @@ import { useNativeWindowPresentation } from './native-window-presentation';
 import { browserResourceKeys, refreshBrowserResources } from './query/browserResources';
 import { invalidateActivityTargets } from './query/activityTargets';
 import { BRIEFING_EVENT_VALUES, DASHBOARD_BADGE_COUNTS, DOMAIN_EVENTS } from '../../src/contracts';
-import { render, type ComponentChildren } from 'preact';
-import { lazy, Suspense } from 'preact/compat';
-import { useCallback, useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState } from 'preact/hooks';
-import { QueryClientProvider } from '@tanstack/preact-query';
+import { createRoot } from 'react-dom/client';
+import { flushSync } from 'react-dom';
+import { type ReactNode, lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState, type PointerEvent as ReactPointerEvent, type KeyboardEvent as ReactKeyboardEvent, type CSSProperties } from 'react';
+import { QueryClientProvider } from '@tanstack/react-query';
 
 import {
   approveAuthRequest, type ShownAuthApproval,
@@ -1979,7 +1979,7 @@ function App(): JSX.Element {
   };
 
   const beginRailPointer = (
-    event: JSX.TargetedPointerEvent<HTMLAnchorElement>,
+    event: ReactPointerEvent<HTMLAnchorElement>,
     itemId: string,
   ) => {
     if (
@@ -2007,7 +2007,7 @@ function App(): JSX.Element {
     event.currentTarget.setPointerCapture?.(event.pointerId);
   };
 
-  const moveRailPointer = (event: JSX.TargetedPointerEvent<HTMLAnchorElement>) => {
+  const moveRailPointer = (event: ReactPointerEvent<HTMLAnchorElement>) => {
     const current = railDragRef.current;
     if (!current || current.pointerId !== event.pointerId) return;
     const distance = Math.hypot(event.clientX - current.startX, event.clientY - current.startY);
@@ -2038,7 +2038,7 @@ function App(): JSX.Element {
     setRailDrag(next);
   };
 
-  const finishRailPointer = (event: JSX.TargetedPointerEvent<HTMLAnchorElement>) => {
+  const finishRailPointer = (event: ReactPointerEvent<HTMLAnchorElement>) => {
     const current = railDragRef.current;
     if (!current || current.pointerId !== event.pointerId) return;
     railDragRef.current = null;
@@ -2053,7 +2053,7 @@ function App(): JSX.Element {
     suppressedRailClickRef.current = { itemId: current.itemId, until: Date.now() + 500 };
   };
 
-  const cancelRailPointer = (event: JSX.TargetedPointerEvent<HTMLAnchorElement>) => {
+  const cancelRailPointer = (event: ReactPointerEvent<HTMLAnchorElement>) => {
     const current = railDragRef.current;
     if (!current || current.pointerId !== event.pointerId) return;
     railDragRef.current = null;
@@ -2061,7 +2061,7 @@ function App(): JSX.Element {
   };
 
   const handleRailItemKeyDown = (
-    event: JSX.TargetedKeyboardEvent<HTMLAnchorElement>,
+    event: ReactKeyboardEvent<HTMLAnchorElement>,
     item: NavItem,
   ) => {
     const directCommand = (
@@ -2166,7 +2166,7 @@ function App(): JSX.Element {
     : appThemeMode === 'light'
       ? <Icon name="themeLight" size={18} />
       : <Icon name="themeDark" size={18} />;
-  const renderTabPanel = (tab: RenderableTab, children: ComponentChildren): JSX.Element | null => {
+  const renderTabPanel = (tab: RenderableTab, children: ReactNode): JSX.Element | null => {
     if (startupDestinationPending || !accessEverReady || !visitedTabs.has(tab)) return null;
     const active = route.tab === tab;
     return (
@@ -2187,7 +2187,7 @@ function App(): JSX.Element {
     );
   };
 
-  const renderAppShell = (children: ComponentChildren): JSX.Element => (
+  const renderAppShell = (children: ReactNode): JSX.Element => (
     <>
       <div
         className={`app-shell app-shell--rail-${railDisplayMode}${viewSidebarOpen ? ' app-shell--view-sidebar-open' : ''}${instanceInfo?.role === 'preview' ? ' app-shell--preview' : ''}`}
@@ -2198,7 +2198,7 @@ function App(): JSX.Element {
           '--app-view-sidebar-width': `${docked.left.size}px`,
           '--app-right-sidebar-width': `${docked.right.size}px`,
           ...appearanceCssVariables(appearance),
-        } as JSX.CSSProperties}
+        } as CSSProperties}
       >
         <AppearanceSettingsContext.Provider value={{ ready: appearanceReady, error: appearanceError, retry: refreshAppearance }}><div className="app-shell__workspace">{children}</div></AppearanceSettingsContext.Provider>
         <AppHoverTips />
@@ -2334,7 +2334,7 @@ function App(): JSX.Element {
         <main
           className={`app-content${route.tab === 'console' ? ' app-content--console' : ''}${route.tab === 'graph' ? ' app-content--graph' : ''}${route.tab === 'timeline' ? ' app-content--timeline' : ''}${route.tab === 'spaces' ? ' app-content--spaces' : ''}${RESIZE_RAIL_TABS.has(route.tab) ? ' app-content--view-sidebar' : ''}`}
           data-app-surface="main"
-          style={{ '--app-operational-notice-height': `${mainNoticeHosts.length > 0 ? 0 : noticeHeight}px` } as JSX.CSSProperties}
+          style={{ '--app-operational-notice-height': `${mainNoticeHosts.length > 0 ? 0 : noticeHeight}px` } as CSSProperties}
         >
         <div
           id="app-operational-notices"
@@ -2558,12 +2558,9 @@ if (mountNode) {
   if (isRenderableTab(initialRoute.tab)) {
     void ROUTE_CHUNK_LOADERS[initialRoute.tab]?.();
   }
-  render(
-    <QueryClientProvider client={queryClient}>
+  flushSync(() => createRoot(mountNode).render(<QueryClientProvider client={queryClient}>
       <App />
-    </QueryClientProvider>,
-    mountNode,
-  );
+    </QueryClientProvider>));
 }
 
 export { App };

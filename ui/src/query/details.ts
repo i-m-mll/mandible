@@ -1,4 +1,4 @@
-import { hashKey, keepPreviousData, queryOptions, type QueryKey } from '@tanstack/preact-query';
+import { hashKey, keepPreviousData, queryOptions, type QueryKey } from '@tanstack/react-query';
 import {
   getLedgerIssueDetailByIssueId, getLedgerIssueDetailByRef,
   getLedgerIssueInitialDetailByIssueId, getLedgerIssueInitialDetailByRef, type LedgerIssueDetailProjection,

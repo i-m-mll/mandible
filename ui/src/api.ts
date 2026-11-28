@@ -28,7 +28,7 @@ export type { SessionDescendant, SessionSummary } from '../../src/contracts';
 import { browserSessionFetch } from './client-auth-token';
 import { INTERFACE_NOTES_EMBED, type EmbedGrant } from '../../src/interface-notes/contract';
 import { ROUTE_DATA_FRESH_MS } from './query/policy';
-import type { Query } from '@tanstack/preact-query';
+import type { Query } from '@tanstack/react-query';
 import type { FullTextSearchPending, FullTextSearchResponse } from '../../src/conversations/full-text-search-contract';
 import { FullTextSearchError, isFullTextSearchTerminal, readFullTextSearch, type SearchReadOptions, type SearchSnapshot } from './query/fullTextSearch';
 import type { ChatAttachment } from '../../src/conversation-control/attachments';

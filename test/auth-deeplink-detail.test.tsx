@@ -7,7 +7,7 @@ import { establishTestClientAccess } from './helpers/local-client-access';
 // of falling through to the empty-view placeholder (or having the sidebar
 // reconciliation effect steal the selection).
 import { act, render, screen, cleanup, fireEvent, waitFor } from './helpers/dom.js';
-import { useEffect, useState } from 'preact/hooks';
+import { useEffect, useState } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { __resetBrowserSessionForTests } from '../ui/src/client-auth-token';

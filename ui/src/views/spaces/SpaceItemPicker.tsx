@@ -1,7 +1,7 @@
 // SpaceItemPicker - shared in-Space picker for adding refs or existing members
 // to a Space renderer.
 
-import { useCallback, useEffect, useMemo, useRef, useState } from 'preact/hooks';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { DetailPaneNotice } from '../../components/shared/DetailPaneNotice';
 
 import {

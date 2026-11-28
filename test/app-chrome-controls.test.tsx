@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, expect, it, vi } from 'vitest';
-import { useState } from 'preact/hooks';
+import { useState } from 'react';
 import { act, cleanup, fireEvent, render, screen } from './helpers/dom';
 import { AppHoverTips, appTip } from '../ui/src/components/shared/AppHoverTips';
 import { AppRightSidebarHeaderControls } from '../ui/src/app-shell';

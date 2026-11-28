@@ -4,7 +4,7 @@ import { bindTestInstanceCatalog } from './helpers/instance-operation-fixtures';
 import { changeSelect, render, previewInstance, mainInstance, preferenceWritablePreviewInstance } from './helpers/ui-workspace-fixture';
 import { screen, fireEvent, waitFor, within } from './helpers/dom.js';
 import { describe, expect, it, vi } from 'vitest';
-import { h } from 'preact';
+import { createElement } from 'react';
 
 import { SettingsView } from '../ui/src/views/settings';
 import { AgentIntegrations, IntegrationIntroduction } from '../ui/src/components/AgentIntegrations';
@@ -25,8 +25,8 @@ describe('SettingsView', () => {
     });
     vi.stubGlobal('fetch', fetchMock);
     const onSave = vi.fn(async () => undefined);
-    const content = (settings: Record<string, string>) => h('div', {}, [
-      h(IntegrationIntroduction, { settings, onSave }), h(AgentIntegrations, { instance: mainInstance }),
+    const content = (settings: Record<string, string>) => createElement('div', {}, [
+      createElement(IntegrationIntroduction, { settings, onSave }), createElement(AgentIntegrations, { instance: mainInstance }),
     ]);
     const view = render(content({}));
     fireEvent.click(await screen.findByRole('button', { name: 'Install' }));
@@ -42,7 +42,7 @@ describe('SettingsView', () => {
   it('exposes and saves every app theme mode through the labelled Appearance select', async () => {
     const onSave = vi.fn(async () => undefined);
 
-    render(h(SettingsView, { instance: mainInstance, settings: { app_theme: 'system' }, onSave }));
+    render(createElement(SettingsView, { instance: mainInstance, settings: { app_theme: 'system' }, onSave }));
 
     const themeSelect = screen.getByRole('combobox', { name: 'App theme' });
     const themeDescriptionId = themeSelect.getAttribute('aria-describedby');
@@ -65,7 +65,7 @@ describe('SettingsView', () => {
   it('disables host appearance while preserving writable copied terminal preferences', async () => {
     const onSave = vi.fn(async () => undefined);
 
-    render(h(SettingsView, {
+    render(createElement(SettingsView, {
       settings: { app_theme: 'system' },
       onSave,
       instance: previewInstance,
@@ -106,7 +106,7 @@ describe('SettingsView', () => {
     const onSave = vi.fn(async () => undefined);
     const onAppearanceSave = vi.fn(async () => undefined);
 
-    render(h(SettingsView, {
+    render(createElement(SettingsView, {
       settings: { app_theme: 'system' },
       onSave,
       onAppearanceSave,
@@ -184,7 +184,7 @@ describe('SettingsView', () => {
     });
     vi.stubGlobal('fetch', fetchMock);
 
-    render(h(SettingsView, {
+    render(createElement(SettingsView, {
       settings: {},
       onSave,
       instance: preferenceWritablePreviewInstance,

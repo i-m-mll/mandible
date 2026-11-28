@@ -2,7 +2,7 @@
 import { render } from './helpers/ui-workspace-fixture';
 import { screen } from './helpers/dom.js';
 import { describe, expect, it } from 'vitest';
-import { h } from 'preact';
+import { createElement } from 'react';
 import { LedgerIssueDetail } from '../ui/src/components/ledger/IssueDetail';
 
 describe('LedgerIssueDetail', () => {
@@ -70,7 +70,7 @@ describe('LedgerIssueDetail', () => {
       ],
     } as const;
 
-    render(h(LedgerIssueDetail, { detail }));
+    render(createElement(LedgerIssueDetail, { detail }));
 
     expect(screen.getByText('Merge feature/x')).toBeTruthy();
     expect(document.body.innerHTML).not.toContain('onerror');
@@ -141,7 +141,7 @@ describe('LedgerIssueDetail', () => {
       ],
     } as const;
 
-    render(h(LedgerIssueDetail, { detail }));
+    render(createElement(LedgerIssueDetail, { detail }));
 
     const codeBlocks = Array.from(document.querySelectorAll('code'));
     expect(codeBlocks.some((node) => node.innerHTML.includes('#deadbee'))).toBe(true);
@@ -192,7 +192,7 @@ describe('LedgerIssueDetail', () => {
       auth_requests: [],
     } as const;
 
-    render(h(LedgerIssueDetail, { detail }));
+    render(createElement(LedgerIssueDetail, { detail }));
 
     expect(document.body.textContent).not.toContain('\\n');
     expect(screen.getByText('Commit:')).toBeTruthy();

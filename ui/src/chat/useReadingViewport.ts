@@ -1,5 +1,5 @@
 import { defaultRangeExtractor, useVirtualizer, type Virtualizer } from '@tanstack/react-virtual';
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'preact/hooks';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { ConversationSourceCoordinate } from '../query/conversationData';
 import type { ReadingRevealCommand, ReadingRevealResult, ReadingTargetRegistration } from './readingProjection';
 import type { ReadingBodyDemand } from './readingBodyDemand';
@@ -82,7 +82,7 @@ export function useReadingViewport(input: {
   const current = useRef({ ...input, rows, applied, indexed }); current.current = { ...input, rows, applied, indexed };
   const targets = useRef(new Map<string, ReadingTargetRegistration>());
   const command = useRef<Command | null>(null);
-  const completed = useRef<string | undefined>();
+  const completed = useRef<string | undefined>(undefined);
   const completedTarget = useRef<{ coordinate: ConversationSourceCoordinate; rowKey: string; token: string } | null>(null);
   const rowBoxes = useRef(new Map<string, HTMLElement>());
   const pinPosition = useCallback((pin: ReadingDomAnchor): number | undefined => {

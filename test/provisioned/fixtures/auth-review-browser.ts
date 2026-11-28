@@ -10,7 +10,7 @@ export async function startAuthReviewBrowser() {
   const bundle = buildSync({ entryPoints: ['test/provisioned/fixtures/auth-return-fixture.tsx'], outdir: 'fixture-assets',
     bundle: true, write: false, format: 'iife', platform: 'browser', target: 'es2020',
     logOverride: { 'empty-import-meta': 'silent' },
-    jsx: 'automatic', jsxImportSource: 'preact', external: ['@pierre/diffs/worker/worker-portable.js?url'] });
+    jsx: 'automatic', external: ['@pierre/diffs/worker/worker-portable.js?url'] });
   const styles = buildSync({ entryPoints: ['ui/src/style.css'], bundle: true, write: false,
     loader: { '.woff': 'empty', '.woff2': 'empty', '.ttf': 'empty' } }).outputFiles[0]!.text.replace(/^@import[^\n]*\n/gm, '');
   const script = bundle.outputFiles.find(file => file.path.endsWith('.js'))!.text.replaceAll('</script', '<\\/script');

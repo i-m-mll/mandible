@@ -5,7 +5,7 @@ import { getManagedChatDefaults, updateManagedChatDefaults } from '../ui/src/api
 vi.mock('../ui/src/api', () => ({ getManagedChatDefaults: vi.fn(), updateManagedChatDefaults: vi.fn() }));
 import { act, cleanup, fireEvent, render, screen } from './helpers/dom.js';
 import { waitUntilPasses } from './helpers/wait-until.js';
-import { useRef, useState } from 'preact/hooks';
+import { useRef, useState } from 'react';
 import { ChoiceDropdown } from '../ui/src/components/shared/ChoiceDropdown';
 import { useAnchoredMenu } from '../ui/src/hooks/useAnchoredMenu';
 import { afterEach, expect, it, vi } from 'vitest';

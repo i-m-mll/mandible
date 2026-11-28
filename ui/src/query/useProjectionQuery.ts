@@ -1,5 +1,5 @@
-import { hashKey, useQuery, type QueryKey, type UseQueryOptions } from '@tanstack/preact-query';
-import { useLayoutEffect, useMemo } from 'preact/hooks';
+import { hashKey, useQuery, type QueryKey, type UseQueryOptions } from '@tanstack/react-query';
+import { useLayoutEffect, useMemo } from 'react';
 import { useRegisterInitialRouteLoad } from '../app-shell';
 import { queryClient } from './client';
 

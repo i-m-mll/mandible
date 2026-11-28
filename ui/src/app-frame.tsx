@@ -1,8 +1,7 @@
 import { Icon } from './components/icons/Icon';
 import { appTip } from './components/shared/AppHoverTips';
 import type { AppHistoryNavigation } from './app-history';
-import type { ComponentChildren, Ref } from 'preact';
-import { useLayoutEffect, useRef } from 'preact/hooks';
+import { type ReactNode, type Ref, useLayoutEffect, useRef, type CSSProperties } from 'react';
 import { chromeAppearanceFrameStyles, type ChromeAppearanceThemes } from './chrome-appearance';
 
 import { AppRightSidebarHeaderControls, AppRightSidebarToggleButton, ViewSidebarIcon, type AppRightSidebarDescriptor } from './app-shell';
@@ -12,9 +11,9 @@ import './styles/app-frame.css';
 export function AppFrame({ navigation, chromeAppearance, rail, layoutClassName = '', children, headerHostRef, hasMainHeader, viewSidebarOpen, viewSidebarAvailable, onViewSidebarToggle, rightSidebar, rightSidebarOpen, onRightSidebarOpenChange, rightToggleRef, onNavigationWidthChange }: {
   navigation: AppHistoryNavigation;
   chromeAppearance?: Readonly<ChromeAppearanceThemes>;
-  rail: ComponentChildren;
+  rail: ReactNode;
   layoutClassName?: string;
-  children: ComponentChildren;
+  children: ReactNode;
   headerHostRef: Ref<HTMLDivElement>;
   hasMainHeader: boolean;
   viewSidebarOpen: boolean;
@@ -43,10 +42,10 @@ export function AppFrame({ navigation, chromeAppearance, rail, layoutClassName =
     return () => observer.disconnect();
   }, [onNavigationWidthChange, viewSidebarAvailable]);
   const leftLabel = viewSidebarOpen ? 'Hide view sidebar' : 'Show view sidebar';
-  return <div data-preview-typography={chromeAppearance ? 'absolute' : undefined} style={chromeAppearanceFrameStyles(chromeAppearance) as JSX.CSSProperties} className={`shell-frame app-frame${hasMainHeader ? ' app-frame--main-header' : ''}${viewSidebarOpen ? ' app-frame--left-open' : ''}${rightSidebarOpen ? ' app-frame--right-open' : ''}`}>
+  return <div data-preview-typography={chromeAppearance ? 'absolute' : undefined} style={chromeAppearanceFrameStyles(chromeAppearance) as CSSProperties} className={`shell-frame app-frame${hasMainHeader ? ' app-frame--main-header' : ''}${viewSidebarOpen ? ' app-frame--left-open' : ''}${rightSidebarOpen ? ' app-frame--right-open' : ''}`}>
     <header className="shell-frame__bar app-frame__bar" aria-label="Application controls" data-app-surface="chrome" data-shell-drag-region>
       <div className="shell-titlebar__leading app-frame__navigation" ref={navigationRef}>
-        <span className="shell-titlebar__logo" aria-hidden="true"><span className="app-header__logo" style={{ '--app-header-logo-image': 'url("/header-logo.svg")' } as JSX.CSSProperties} /></span>
+        <span className="shell-titlebar__logo" aria-hidden="true"><span className="app-header__logo" style={{ '--app-header-logo-image': 'url("/header-logo.svg")' } as CSSProperties} /></span>
         <button type="button" className="app-frame__button app-frame__history-button" aria-label="Back" {...appTip("Back")} disabled={!navigation.canBack} onClick={navigation.back}><Icon name="historyBack" /></button>
         <button type="button" className="app-frame__button app-frame__history-button" aria-label="Forward" {...appTip("Forward")} disabled={!navigation.canForward} onClick={navigation.forward}><Icon name="historyForward" /></button>
         {viewSidebarAvailable ? <button type="button" className="app-frame__button" aria-label={leftLabel} {...appTip(leftLabel)} aria-pressed={viewSidebarOpen} onClick={onViewSidebarToggle}><ViewSidebarIcon open={viewSidebarOpen} /></button> : null}

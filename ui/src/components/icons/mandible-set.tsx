@@ -1,11 +1,11 @@
-import { cloneElement, type ComponentType, type JSX, type VNode } from 'preact';
+import { cloneElement, type ComponentType, type ReactElement, type SVGAttributes, type CSSProperties } from 'react';
 import type { IconSourceProps } from './types';
 
-function svgIcon(artwork: VNode<JSX.SVGAttributes<SVGSVGElement>>): ComponentType<IconSourceProps> {
+function svgIcon(artwork: ReactElement<SVGAttributes<SVGSVGElement>>): ComponentType<IconSourceProps> {
   return function SvgIcon({ size = 16, style, ...props }: IconSourceProps): JSX.Element {
     return cloneElement(artwork, {
       ...props, width: size, height: size,
-      style: { ...(artwork.props.style as JSX.CSSProperties), ...style },
+      style: { ...(artwork.props.style as CSSProperties), ...style },
     });
   };
 }
@@ -50,13 +50,13 @@ export const mandibleSet = {
       <path d="m18 6-12 12" />
       <path d="m6 6 12 12" />
     </svg>),
-  addHook: svgIcon(<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round">
+  addHook: svgIcon(<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round">
               <path d="M8 2.5v11M2.5 8h11" />
             </svg>),
-  editHook: svgIcon(<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
+  editHook: svgIcon(<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round">
                       <path d="m10.8 2.5 2.7 2.7M3 13l2.5-.5L13 5a1.9 1.9 0 0 0-2.7-2.7L2.8 9.8 2.3 12.3 3 13Z" />
                     </svg>),
-  removeHook: svgIcon(<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
+  removeHook: svgIcon(<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round">
                       <path d="M2.5 4h11M6 4V2.5h4V4m2.5 0-.6 9H4.1l-.6-9m3 2.5v4m3-4v4" />
                     </svg>),
   conversationOverview: svgIcon(<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M4 5h16v14H4z" /><path d="M8 9h8M8 13h5" /></svg>),
@@ -69,8 +69,8 @@ export const mandibleSet = {
   addAttachment: svgIcon(<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round">
               <path d="M12 4v16M4 12h16" />
             </svg>),
-  addSetting: svgIcon(<svg viewBox="0 0 16 16"><path d="M8 3v10M3 8h10" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" /></svg>),
-  removeSetting: svgIcon(<svg viewBox="0 0 16 16"><path d="M3 8h10" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" /></svg>),
+  addSetting: svgIcon(<svg viewBox="0 0 16 16"><path d="M8 3v10M3 8h10" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" /></svg>),
+  removeSetting: svgIcon(<svg viewBox="0 0 16 16"><path d="M3 8h10" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" /></svg>),
   zoomOut: svgIcon(<svg fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" viewBox="0 0 24 24">
       <circle cx="11" cy="11" r="7" />
       <path d="M8 11h6" />
@@ -97,27 +97,27 @@ export const mandibleSet = {
       <path d="M15 12h6" />
     </svg>),
   spaceDocument: svgIcon(<svg viewBox="0 0 20 20">
-          <path d="M5 2.75h6.2L15 6.55v10.7H5z" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round" />
-          <path d="M11 2.9v4h4" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round" />
-          <path d="M7.4 10.1h5.2M7.4 13h5.2" stroke="currentColor" stroke-width="1.35" stroke-linecap="round" />
+          <path d="M5 2.75h6.2L15 6.55v10.7H5z" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinejoin="round" />
+          <path d="M11 2.9v4h4" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinejoin="round" />
+          <path d="M7.4 10.1h5.2M7.4 13h5.2" stroke="currentColor" strokeWidth="1.35" strokeLinecap="round" />
         </svg>),
   spaceBoard: svgIcon(<svg viewBox="0 0 20 20">
-          <path d="M3.2 4.1h13.6v11.8H3.2z" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round" />
-          <path d="M7.7 4.3v11.3M12.3 4.3v11.3" stroke="currentColor" stroke-width="1.35" stroke-linecap="round" />
-          <path d="M4.9 7h1.5M9.3 9.7h1.5M14 7.8h1.3" stroke="currentColor" stroke-width="1.25" stroke-linecap="round" />
+          <path d="M3.2 4.1h13.6v11.8H3.2z" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinejoin="round" />
+          <path d="M7.7 4.3v11.3M12.3 4.3v11.3" stroke="currentColor" strokeWidth="1.35" strokeLinecap="round" />
+          <path d="M4.9 7h1.5M9.3 9.7h1.5M14 7.8h1.3" stroke="currentColor" strokeWidth="1.25" strokeLinecap="round" />
         </svg>),
   spaceCollection: svgIcon(<svg viewBox="0 0 20 20">
-          <path d="M6.8 5.3h9M6.8 10h9M6.8 14.7h9" stroke="currentColor" stroke-width="1.55" stroke-linecap="round" />
-          <path d="M3.9 5.3h.1M3.9 10h.1M3.9 14.7h.1" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" />
+          <path d="M6.8 5.3h9M6.8 10h9M6.8 14.7h9" stroke="currentColor" strokeWidth="1.55" strokeLinecap="round" />
+          <path d="M3.9 5.3h.1M3.9 10h.1M3.9 14.7h.1" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" />
         </svg>),
   spaceCanvas: svgIcon(<svg viewBox="0 0 20 20">
-          <path d="M7.1 6.2l5.7 2.8M7.1 13.8l5.7-4.8" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" />
-          <circle cx="5.1" cy="5.3" r="2.2" fill="none" stroke="currentColor" stroke-width="1.45" />
-          <circle cx="14.9" cy="9.8" r="2.2" fill="none" stroke="currentColor" stroke-width="1.45" />
-          <circle cx="5.1" cy="14.7" r="2.2" fill="none" stroke="currentColor" stroke-width="1.45" />
+          <path d="M7.1 6.2l5.7 2.8M7.1 13.8l5.7-4.8" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" />
+          <circle cx="5.1" cy="5.3" r="2.2" fill="none" stroke="currentColor" strokeWidth="1.45" />
+          <circle cx="14.9" cy="9.8" r="2.2" fill="none" stroke="currentColor" strokeWidth="1.45" />
+          <circle cx="5.1" cy="14.7" r="2.2" fill="none" stroke="currentColor" strokeWidth="1.45" />
         </svg>),
   addSpace: svgIcon(<svg viewBox="0 0 14 14">
-    <path d="M7 2v10M2 7h10" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" fill="none" />
+    <path d="M7 2v10M2 7h10" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" fill="none" />
   </svg>),
   keep: svgIcon(<svg fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" viewBox="0 0 16 16"><path d="m3 8.5 3 3 7-7" /></svg>),
   discard: svgIcon(<svg fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" viewBox="0 0 16 16"><path d="m4 4 8 8M12 4l-8 8" /></svg>),

@@ -1,5 +1,5 @@
 import { Icon } from '../components/icons/Icon';
-import { useEffect, useRef, useState } from 'preact/hooks';
+import { useEffect, useRef, useState } from 'react';
 import type { ConversationControlSnapshot, ConversationRuntimeOptions } from '../api';
 import type { ManagedPermissionRequest, ConversationRunOption, RuntimeSettingsApplication } from '../../../src/conversation-control/types';
 import { ChoiceDropdown } from '../components/shared/ChoiceDropdown';

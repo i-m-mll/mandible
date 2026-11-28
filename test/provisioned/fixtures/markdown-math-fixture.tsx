@@ -1,4 +1,5 @@
-import { render } from 'preact';
+import { createRoot } from 'react-dom/client';
+import { flushSync } from 'react-dom';
 import { ReadingRowView } from '../../../ui/src/chat/ReadingRowView';
 import type { ReadingRow } from '../../../ui/src/chat/readingProjection';
 import { createReadingRowBatchRenderer } from '../../../ui/src/chat/renderReadingMeasurementBatch';
@@ -35,7 +36,7 @@ void (async () => {
   });
   service.dispose();
   if (measurement.status !== 'complete') throw new Error(JSON.stringify(measurement));
-  render(<ReadingRowView {...props} row={row} />, parent);
+  flushSync(() => createRoot(parent).render(<ReadingRowView {...props} row={row} />));
   const visible = parent.firstElementChild as HTMLElement;
   const visibleHeight = visible.getBoundingClientRect().height;
   const result = {

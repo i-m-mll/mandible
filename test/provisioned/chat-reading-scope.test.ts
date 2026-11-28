@@ -12,7 +12,7 @@ it.each([chromium, webkit].map(engine => ({ name: engine.name(), engine })))('re
   const directory = mkdtempSync(join(testRuntimeRoot, 'reading-scope-'));
   const browser = await launchTestBrowser(engine);
   try {
-    const bundled = buildSync({ entryPoints: [resolve('test/provisioned/fixtures/chat-reading-scope-fixture.tsx')], bundle: true, write: false, format: 'iife', platform: 'browser', target: 'es2020', jsx: 'automatic', jsxImportSource: 'preact', alias: { react: 'preact/compat', 'react-dom': 'preact/compat', 'react/jsx-runtime': 'preact/jsx-runtime' }, loader: { '.css': 'empty' } });
+    const bundled = buildSync({ entryPoints: [resolve('test/provisioned/fixtures/chat-reading-scope-fixture.tsx')], bundle: true, write: false, format: 'iife', platform: 'browser', target: 'es2020', jsx: 'automatic', loader: { '.css': 'empty' } });
     const styles = ['tokens', 'base', 'contextual-action', 'message-blocks', 'console'].map(name => readFileSync(resolve(`ui/src/styles/${name}.css`), 'utf8')).join('\n');
     const file = join(directory, 'fixture.html');
     writeFileSync(file, `<!doctype html><html data-theme="codex"><style>${styles}#root{width:700px;height:500px}.stream-renderer{height:100%}</style><div id="root"></div><script>${bundled.outputFiles[0].text.replaceAll('</script', '<\\/script')}</script></html>`);

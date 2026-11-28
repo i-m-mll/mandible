@@ -1,5 +1,5 @@
 import { NativeSelect } from '../shared/NativeSelect';
-import { useEffect, useState } from 'preact/hooks';
+import { useEffect, useState } from 'react';
 import { getManagedChatDefaults, updateManagedChatDefaults } from '../../api';
 import { MANAGED_CHAT_PROVIDERS, managedChatDefaultDescriptors, type ManagedChatDefaults as Defaults } from '../../../../src/managed-chat-defaults';
 

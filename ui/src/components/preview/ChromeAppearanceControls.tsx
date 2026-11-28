@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'preact/hooks';
+import { useEffect, useState } from 'react';
 import { NativeSelect } from '../shared/NativeSelect';
 import { CHROME_APPEARANCE_LIMITS, exportChromeAppearances, type ChromeAppearanceParameters } from '../../chrome-appearance';
 import type { ChromeAppearancePreviewController } from '../../hooks/useChromeAppearancePreview';

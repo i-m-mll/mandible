@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'preact/hooks';
+import { useEffect, useState } from 'react';
 import { parseIssueRefTarget } from '../../../../src/ledger/authored-references';
 import { issueRouteHref, resolveResourceRef } from '../../resource-refs';
 

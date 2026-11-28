@@ -1,4 +1,4 @@
-import { Component, h, type ComponentChildren } from 'preact';
+import { Component, createElement, type ReactNode } from 'react';
 import { vi } from 'vitest';
 
 export interface FixtureRequest {
@@ -37,17 +37,17 @@ export function finishUiFixtures(): void {
   if (fault) throw fault;
 }
 
-class FixtureRenderBoundary extends Component<{ fixture: StrictUiFixture; children?: ComponentChildren }, { failed: boolean }> {
+class FixtureRenderBoundary extends Component<{ fixture: StrictUiFixture; children?: ReactNode }, { failed: boolean }> {
   state = { failed: false };
   componentDidCatch(cause: unknown): void {
     this.props.fixture.fail('render failed', cause);
     this.setState({ failed: true });
   }
-  render(): ComponentChildren { return this.state.failed ? null : this.props.children; }
+  render(): ReactNode { return this.state.failed ? null : this.props.children; }
 }
 
-export function fixtureView(view: ComponentChildren): ComponentChildren {
-  return active ? h(FixtureRenderBoundary, { fixture: active }, view) : view;
+export function fixtureView(view: ReactNode): ReactNode {
+  return active ? createElement(FixtureRenderBoundary, { fixture: active }, view) : view;
 }
 
 /** A fixture fault survives application catches and is checked again at test completion. */

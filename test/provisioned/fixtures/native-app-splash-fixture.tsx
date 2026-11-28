@@ -1,5 +1,6 @@
-import { render } from 'preact';
-import { QueryClientProvider } from '@tanstack/preact-query';
+import { createRoot } from 'react-dom/client';
+import { flushSync } from 'react-dom';
+import { QueryClientProvider } from '@tanstack/react-query';
 import { App } from '../../../ui/src/app';
 import { adoptAgentSessionFromLocation } from '../../../ui/src/agent-page-binding';
 import { queryClient } from '../../../ui/src/query/client';
@@ -22,5 +23,5 @@ window.EventSource = FixtureEvents as unknown as typeof EventSource;
 if ('__TAURI__' in window || '__TAURI_INTERNALS__' in window) document.body.classList.add('tauri-window');
 installNativeDragDiagnostics();
 adoptAgentSessionFromLocation();
-render(<QueryClientProvider client={queryClient}><App /></QueryClientProvider>, document.getElementById('proof-root')!);
+flushSync(() => createRoot(document.getElementById('proof-root')!).render(<QueryClientProvider client={queryClient}><App /></QueryClientProvider>));
 appendNativeSplashReturnLink();

@@ -1,4 +1,4 @@
-import { useCallback, useState } from 'preact/hooks';
+import { useCallback, useState } from 'react';
 
 const STORAGE_KEY = 'mandible.chat.expandedProjects:v1';
 

@@ -1,5 +1,4 @@
-import { useId, useLayoutEffect, useRef, useState } from 'preact/hooks';
-import type { ComponentChildren } from 'preact';
+import { useId, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { useAnchoredMenu } from '../../hooks/useAnchoredMenu';
 import { appTip } from './AppHoverTips';
 import { DisclosureChevronIcon } from './DisclosureChevronIcon';
@@ -10,7 +9,7 @@ type Choice = { value: string; label: string };
 /** A single-choice popover sharing the app's top-layer positioning and dismissal. */
 export function ChoiceDropdown({ label, prompt, value, choices, disabled = false, hint, triggerIcon, onChange }: {
   label: string; prompt: string; value: string; choices: Choice[]; disabled?: boolean; hint?: string;
-  triggerIcon?: ComponentChildren;
+  triggerIcon?: ReactNode;
   onChange: (value: string) => void;
 }) {
   const [open, setOpen] = useState(false);

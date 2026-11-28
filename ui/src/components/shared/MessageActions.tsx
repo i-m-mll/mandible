@@ -3,9 +3,8 @@ import type { IconName } from '../icons/Icon';
 // Bug: a0963df — Unified hover-revealed action bar for messages
 // Bug: 02d701a — P3: overflow menu and onInfo callback
 
-import { createContext } from 'preact';
-import { createPortal } from 'preact/compat';
-import { useContext, useLayoutEffect, useRef, useState } from 'preact/hooks';
+import { createContext, useContext, useLayoutEffect, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { useAnchoredMenu } from '../../hooks/useAnchoredMenu';
 import { ContextualAction } from './ContextualAction';
 import { useMessagePaint } from './useMessagePaint';

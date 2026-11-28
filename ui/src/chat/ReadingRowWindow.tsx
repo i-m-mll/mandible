@@ -1,5 +1,4 @@
-import type { ComponentChildren } from 'preact';
-import { useCallback, useLayoutEffect, useRef } from 'preact/hooks';
+import { type ReactNode, useCallback, useLayoutEffect, useRef } from 'react';
 import type { VirtualItem } from '@tanstack/react-virtual';
 import type { ReadingRow, ReadingTargetRegistration } from './readingProjection';
 import type { MeasurementRow } from './readingMeasurement';
@@ -7,7 +6,7 @@ import { ReadingRowFrame } from './ReadingRowView';
 import { readingBodyKey, readingPayloadKey } from './useCompleteReading';
 
 /** Consecutive mounted rows share browser flow; only absent index ranges need geometry gaps. */
-export function ReadingRowStrip({ items, endOffset, children }: { items: readonly VirtualItem[]; endOffset?: number; children: (item: VirtualItem) => ComponentChildren }) {
+export function ReadingRowStrip({ items, endOffset, children }: { items: readonly VirtualItem[]; endOffset?: number; children: (item: VirtualItem) => ReactNode }) {
   return <div className="stream-renderer__row-strip" style={endOffset === undefined ? { transform: `translateY(${items[0]?.start ?? 0}px)` } : { top: 'auto', bottom: `${endOffset}px` }}>
     {items.flatMap((item, index) => {
       const previous = items[index - 1];
@@ -23,7 +22,7 @@ export function MeasuredReadingBox({ row, index, measurement, pendingHeight, rep
   reportHeight: (row: MeasurementRow, height: number, width: number) => void;
   register: (target: ReadingTargetRegistration) => () => void;
   registerRow: (key: string, element: HTMLElement) => () => void;
-  scope: string; space: string; children?: ComponentChildren;
+  scope: string; space: string; children?: ReactNode;
 }) {
   const element = useRef<HTMLDivElement | null>(null);
   const payloadKey = readingPayloadKey(measurement);

@@ -1,5 +1,5 @@
+import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { render } from 'preact';
-import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'preact/hooks';
 import {
   addSpaceNote, addressSpaceDocumentBlock, canPerformOperation, getSpaceDocument, getSpaceLegacyDraftBases,
   getSpaceReview, spaceDocumentPath, updateSpaceNote, type SpaceItem,

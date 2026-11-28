@@ -4,12 +4,12 @@
 
 // Bug: bce7370 — Shared turn layout with two-column grid
 
-import type { ComponentChildren } from 'preact';
+import type { ReactNode } from 'react';
 
 type TurnGroupProps = {
   speaker: 'user' | 'assistant' | 'system';
-  children: ComponentChildren;
-  footer?: ComponentChildren;
+  children: ReactNode;
+  footer?: ReactNode;
 };
 
 export function TurnGroup({

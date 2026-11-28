@@ -1,6 +1,5 @@
 // @vitest-environment jsdom
-import { createContext } from 'preact';
-import { useCallback, useContext, useState } from 'preact/hooks';
+import { createContext, useCallback, useContext, useState } from 'react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen, waitFor, within } from './helpers/dom';
 import { AppFrame } from '../ui/src/app-frame';

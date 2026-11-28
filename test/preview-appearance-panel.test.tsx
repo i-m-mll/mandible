@@ -2,7 +2,7 @@
 import { installMemoryLocalStorage, previewInstance, mainInstance, render } from './helpers/ui-workspace-fixture';
 import { act, cleanup, fireEvent, screen, waitFor } from './helpers/dom';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import { useState } from 'preact/hooks';
+import { useState } from 'react';
 import { useChromeAppearancePreview } from '../ui/src/hooks/useChromeAppearancePreview';
 import { PreviewAppearanceTools } from '../ui/src/components/preview/PreviewAppearanceTools';
 

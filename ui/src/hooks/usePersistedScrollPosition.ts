@@ -1,5 +1,4 @@
-import type { RefObject } from 'preact';
-import { useLayoutEffect, useMemo, useRef } from 'preact/hooks';
+import { type RefObject, useLayoutEffect, useMemo, useRef } from 'react';
 import { readPersistedViewState, writePersistedViewState } from './usePersistedViewState';
 
 function normalizeOffset(value: unknown): number {
@@ -12,7 +11,7 @@ export type ScrollRestoration = {
 };
 
 /** Preserve one scroll owner's position, or resolve an explicit destination after hydration. */
-export function usePersistedScrollPosition(ref: RefObject<HTMLElement>, storageKey: string, restoration?: ScrollRestoration): Readonly<{ current: boolean; resolveTarget(): void }> {
+export function usePersistedScrollPosition(ref: RefObject<HTMLElement | null>, storageKey: string, restoration?: ScrollRestoration): Readonly<{ current: boolean; resolveTarget(): void }> {
   const restoring = useRef(false);
   const resolveTarget = useRef(() => {});
   const restorationRef = useRef(restoration);

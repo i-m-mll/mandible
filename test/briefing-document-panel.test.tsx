@@ -3,7 +3,7 @@ import { EditorView } from '@codemirror/view';
 import { undo } from '@codemirror/commands';
 import { createHash } from 'node:crypto';
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from './helpers/dom.js';
-import { useRef, useState } from 'preact/hooks';
+import { useRef, useState } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { establishTestClientAccess } from './helpers/local-client-access';

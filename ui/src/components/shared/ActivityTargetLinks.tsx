@@ -1,5 +1,4 @@
-import { createContext, type JSX } from 'preact';
-import { useContext } from 'preact/hooks';
+import { createContext, useContext } from 'react';
 import { activityTargetKey, type ActivityTarget } from '../../../../src/presentation/activity-targets';
 import type { ChatRouteTarget } from '../../api';
 import { chatRouteHref } from '../../chat/messageLinks';

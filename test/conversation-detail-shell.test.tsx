@@ -5,7 +5,7 @@ import { installReadingBrowserFixture } from './helpers/reading-browser-fixture'
 import { establishTestClientAccess } from './helpers/local-client-access';
 import { act, cleanup, fireEvent, screen, waitFor } from './helpers/dom.js';
 import { render } from './helpers/notice-test-render';
-import { CancelledError } from '@tanstack/preact-query';
+import { CancelledError } from '@tanstack/react-query';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import * as api from '../ui/src/api.js';
