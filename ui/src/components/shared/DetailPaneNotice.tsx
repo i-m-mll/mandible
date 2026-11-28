@@ -1,6 +1,7 @@
-import { type ReactNode, useId } from 'react';
+import { type ReactNode, useId, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { useAppShell } from '../../app-shell';
+import { type ShownNotice, useNoticeLogRecord } from './useNoticeLogRecord';
 
 import './DetailPaneNotice.css';
 
@@ -26,6 +27,12 @@ const semantics: Record<DetailPaneNoticeSeverity, { role: 'status' | 'alert'; li
   error: { role: 'alert', live: 'assertive' },
 };
 
+function shownNotice(element: HTMLElement): ShownNotice {
+  const title = element.querySelector('.detail-pane-notice__title')?.textContent?.trim();
+  const text = element.querySelector('.detail-pane-notice__body')?.textContent?.trim() ?? '';
+  return title ? { title, text } : { text };
+}
+
 function classNames(...values: Array<string | undefined>): string {
   return values.filter(Boolean).join(' ');
 }
@@ -43,9 +50,12 @@ export function DetailPaneNotice({
 }: DetailPaneNoticeProps): JSX.Element | null {
   const { active, noticeHost } = useAppShell();
   const generatedSource = useId();
+  const [element, setElement] = useState<HTMLDivElement | null>(null);
+  useNoticeLogRecord(element, severity === 'error' || severity === 'warning' ? severity : null, source, shownNotice);
   const semantic = semantics[severity];
   const notice = (
     <div
+      ref={setElement}
       className={classNames(
         'detail-pane-notice',
         `detail-pane-notice--${severity}`,

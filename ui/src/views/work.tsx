@@ -33,6 +33,8 @@ import { browserSessionFetch } from '../client-auth-token';
 import { VIEW_SIDEBAR_HIDDEN_VALUE, VIEW_SIDEBAR_QUERY_PARAM, currentRoute, replaceRoute, routeWithParams } from '../routing';
 import { useViewActive } from '../app-shell';
 import { WORK_SCAN_SKIP_WINDOW_MS } from '../../../src/contracts';
+import { StatusIndicator } from '@window-shell/react/indicators';
+import { relabel, STATES } from '../components/shared/status';
 
 export type WorkRepo = {
   id?: string;
@@ -1392,13 +1394,13 @@ export function WorkOverviewView({
                           <span className="work-badge-excluded" title="Excluded from scans">excluded</span>
                         )}
                         {pushState.repoProgress.get(repoId) === 'pushing' && (
-                          <span className="work-push-spinner" aria-label="Pushing" />
+                          <StatusIndicator entry={relabel(STATES.step.running, 'Pushing')} display="icon" />
                         )}
                         {pushState.repoProgress.get(repoId) === 'done' && (
-                          <span className="work-push-done" title="Push complete"><Icon name="pushCompleted" label="Push complete" /></span>
+                          <StatusIndicator entry={relabel(STATES.step.done, 'Push complete')} display="icon" />
                         )}
                         {pushState.repoProgress.get(repoId) === 'error' && (
-                          <span className="work-push-error" title="Push failed"><Icon name="pushFailed" label="Push failed" /></span>
+                          <StatusIndicator entry={relabel(STATES.step.failed, 'Push failed')} display="icon" />
                         )}
                         <button
                           type="button"
@@ -1654,7 +1656,7 @@ export function WorkOverviewView({
                                   className={`work-branch-button${selected ? ' work-branch-button--active' : ''}`}
                                   onClick={() => selectBranch(name)}
                                 >
-                                  <span className={`work-status-dot work-status-dot--${status}`} aria-hidden="true" />
+                                  <StatusIndicator entry={STATES.branch[status]} display="icon" />
                                   <span className="work-branch-button__main">
                                     <span className="work-branch-button__name">{name}</span>
                                     <span className="work-branch-button__meta">

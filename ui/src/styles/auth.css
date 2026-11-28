@@ -425,10 +425,6 @@
   margin-inline-end: 2px;
 }
 
-.auth-prerequisites__pill > .auth-sidebar-item__dot {
-  margin: 0;
-}
-
 .auth-prerequisites > .issue-pill {
   line-height: normal;
 }
@@ -735,107 +731,6 @@
   word-break: break-word;
 }
 
-.status-pill {
-  display: inline-flex;
-  align-items: center;
-  padding: 2px 10px;
-  border-radius: 999px;
-  font-size: calc(12px + var(--chrome-text-increment, 0px));
-  text-transform: capitalize;
-  background: var(--neutral-alpha-06);
-  transition: background 0.3s ease, color 0.3s ease;
-}
-
-.status-pill--pending {
-  color: var(--accent-yellow);
-}
-
-/*
- * Issue 27241e6 — convergence pill. "Completed" means the reviewed bytes are on
- * the protected branch; it does not mean the machine is running them. This pill
- * carries that second fact so the row never silently overstates delivery.
- */
-.convergence-pill {
-  display: inline-flex;
-  align-items: center;
-  padding: 2px 10px;
-  border-radius: 999px;
-  font-size: 12px;
-  background: var(--neutral-alpha-06);
-  color: var(--text-muted);
-}
-
-.convergence-pill--complete {
-  background: rgba(50, 210, 150, 0.14);
-  color: var(--accent-green);
-}
-
-.convergence-pill--pending {
-  background: rgba(245, 194, 92, 0.2);
-  color: var(--accent-yellow);
-}
-
-.convergence-pill--failed {
-  background: rgba(242, 107, 107, 0.2);
-  color: var(--accent-red);
-}
-
-.status-pill--approved,
-.status-pill--success {
-  background: rgba(50, 210, 150, 0.2);
-  color: var(--accent-green);
-}
-
-.status-pill--returned {
-  background: var(--status-warning-bg);
-  color: var(--status-warning-fg);
-}
-
-.status-pill--rejected,
-.status-pill--failed {
-  background: rgba(242, 107, 107, 0.2);
-  color: var(--accent-red);
-}
-
-.status-pill--expired {
-  background: rgba(245, 194, 92, 0.2);
-  color: var(--accent-yellow);
-}
-
-.status-pill--warning {
-  background: var(--status-warning-bg);
-  color: var(--status-warning-fg);
-  border: 1px solid var(--status-warning-border);
-}
-
-.status-pill--merged {
-  background: rgba(187, 134, 252, 0.2);
-  color: #bb86fc;
-}
-
-.status-pill--dismissed {
-  background: var(--neutral-alpha-06);
-  color: var(--text-muted);
-}
-
-.status-pill--completed {
-  background: rgba(50, 210, 150, 0.2);
-  color: var(--accent-green);
-}
-
-.status-pill--error {
-  background: rgba(245, 194, 92, 0.2);
-  color: var(--accent-yellow);
-}
-
-.status-pill--dirty {
-  color: var(--accent-yellow);
-}
-
-.status-pill--clean {
-  color: var(--accent-green);
-}
-
 .auth-card__panels {
   display: grid;
   grid-template-columns: 1fr 1.5fr;
@@ -852,12 +747,6 @@
 
 .auth-card__right-col {
   align-self: stretch;
-}
-
-/* Spec panel: rendered markdown prose */
-.spec-panel {
-  font-family: var(--font-sans);
-  line-height: 1.6;
 }
 
 .spec-panel--empty {
@@ -1219,69 +1108,6 @@
   color: var(--text-primary);
 }
 
-.spec-panel h1,
-.spec-panel h2,
-.spec-panel h3,
-.spec-panel h4 {
-  margin: 0.8em 0 0.4em;
-  font-weight: 600;
-}
-
-.spec-panel p {
-  margin: 0.5em 0;
-}
-
-.spec-panel ul,
-.spec-panel ol {
-  padding-left: 1.5em;
-  margin: 0.5em 0;
-}
-
-.spec-panel li {
-  margin: 0.2em 0;
-}
-
-.spec-panel code {
-  font-family: var(--font-mono);
-  font-size: 0.85em;
-  background: var(--neutral-alpha-06);
-  padding: 0.15em 0.4em;
-  border-radius: 4px;
-}
-
-.ledger-comment-card__body.spec-panel code:not(pre code) {
-  background: transparent;
-  padding: 0;
-  border-radius: 0;
-}
-
-.spec-panel pre {
-  background: rgba(0, 0, 0, 0.3);
-  padding: 12px;
-  border-radius: 8px;
-  overflow-x: auto;
-  font-family: var(--font-mono);
-  line-height: 1.4;
-  margin: 0.5em 0;
-}
-
-.spec-panel pre code {
-  background: none;
-  padding: 0;
-}
-
-.spec-panel blockquote {
-  border-left: 3px solid var(--neutral-alpha-15);
-  margin: 0.5em 0;
-  padding: 0.25em 0 0.25em 1em;
-  color: var(--text-muted);
-}
-
-.spec-panel a {
-  color: var(--accent-blue);
-  text-decoration: underline;
-}
-
 /* Auth card cross-reference links (session, issues) */
 .auth-card__row--links {
   gap: 8px;
@@ -1370,36 +1196,6 @@
   font-weight: 500;
 }
 
-.auth-action-row__state {
-  display: inline-flex;
-  align-items: center;
-  padding: 2px 7px;
-  border-radius: 999px;
-  font-size: 10px;
-  font-weight: 600;
-  text-transform: uppercase;
-  letter-spacing: 0.04em;
-  background: var(--neutral-alpha-06);
-  color: var(--text-muted);
-}
-
-.auth-action-row__state--applied {
-  background: rgba(50, 210, 150, 0.16);
-  color: var(--accent-green);
-}
-
-.auth-action-row__state--failed {
-  background: rgba(242, 107, 107, 0.22);
-  color: var(--accent-red);
-}
-
-.auth-action-row__state--skipped_stale,
-.auth-action-row__state--skipped_held,
-.auth-action-row__state--vetoed {
-  background: rgba(245, 194, 92, 0.18);
-  color: var(--accent-yellow);
-}
-
 .auth-action-row__summary {
   min-width: 0;
   flex: 1;
@@ -1467,26 +1263,11 @@
   gap: 10px;
   padding: 10px 14px;
   margin-bottom: 12px;
-  background: rgba(50, 210, 150, 0.08);
-  border: 1px solid rgba(50, 210, 150, 0.2);
+  background: var(--status-info-bg-soft);
+  border: 1px solid var(--status-info-border);
   border-radius: 8px;
-  color: var(--accent-green);
+  color: var(--status-info-fg);
   font-size: 13px;
-}
-
-.auth-execution-callout__spinner {
-  display: inline-block;
-  width: 14px;
-  height: 14px;
-  border: 2px solid rgba(50, 210, 150, 0.3);
-  border-top-color: var(--accent-green);
-  border-radius: 50%;
-  animation: execution-callout-spin 0.8s linear infinite;
-  flex-shrink: 0;
-}
-
-@keyframes execution-callout-spin {
-  to { transform: rotate(360deg); }
 }
 
 .auth-execution-callout__text {
@@ -1751,40 +1532,6 @@
   align-items: center;
   gap: var(--space-1);
   padding-inline: var(--space-3);
-}
-
-.auth-sidebar-item__dot {
-  width: 8px;
-  height: 8px;
-  border-radius: 50%;
-  flex-shrink: 0;
-  margin-top: 4px;
-}
-
-.auth-sidebar-item__dot--pending {
-  background: #f5c25c;
-}
-
-.auth-sidebar-item__dot--approved {
-  background: #4da3ff;
-}
-
-.auth-sidebar-item__dot--completed {
-  background: #32d296;
-}
-
-.auth-sidebar-item__dot--failed {
-  background: #f26b6b;
-}
-
-.auth-sidebar-item__dot--rejected,
-.auth-sidebar-item__dot--dismissed,
-.auth-sidebar-item__dot--expired {
-  background: var(--text-muted);
-}
-
-.auth-sidebar-item__dot--error {
-  background: #f26b6b;
 }
 
 .auth-sidebar-item__body {

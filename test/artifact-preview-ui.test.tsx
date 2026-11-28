@@ -49,6 +49,22 @@ describe('Markdown documents', () => {
     expect(screen.getByLabelText('Document').textContent).toContain(':::unknown');
     expect(container.querySelector('img[src="x"], a[href^="javascript:"]')).toBeNull();
   });
+
+  it('hides only a leading level-1 heading that repeats the document title', () => {
+    render(<MarkdownDocument value={'# Plan\n\nBody\n\n# Plan'} readOnly ariaLabel="Titled" previewPolicy={{ documentTitle: 'Plan' }} />);
+    expect(screen.getAllByRole('heading').map(heading => heading.textContent)).toEqual(['Plan']);
+    expect(screen.getByLabelText('Titled').textContent?.startsWith('Body')).toBe(true);
+    cleanup();
+    render(<MarkdownDocument value={'# Other\n\nBody'} readOnly ariaLabel="Untitled" previewPolicy={{ documentTitle: 'Plan' }} />);
+    expect(screen.getAllByRole('heading').map(heading => heading.textContent)).toEqual(['Other']);
+  });
+
+  it('reads plain-text section labels as headings while keeping the stored text', () => {
+    const value = 'Merge feature/x: outcome.\n\nVerification:\nbun run check passed.\nNote: inline label.';
+    render(<MarkdownDocument value={value} readOnly ariaLabel="Description" previewPolicy={{ softBreaks: 'preserve', sectionLabels: true }} />);
+    expect(screen.getAllByRole('heading').map(heading => heading.textContent)).toEqual(['Verification:']);
+    expect(screen.getByLabelText('Description').textContent).toContain('Verification:bun run check passed.');
+  });
 });
 
 beforeEach(establishTestClientAccess);

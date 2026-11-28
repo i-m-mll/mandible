@@ -20,6 +20,8 @@ import { MessageActions } from '../shared/MessageActions';
 import { OverflowFade } from '../shared/OverflowFade';
 import { CompactActivityRow } from '../shared/ChatDisclosure';
 import { presentTool, toolInputObject, type ToolPresentation } from './toolPresentation';
+import { StatusIndicator } from '@window-shell/react/indicators';
+import { STATES } from '../shared/status';
 
 type ToolUseBlockProps = {
   toolName: string;
@@ -330,7 +332,7 @@ function ToolCard({
     >
       {nestedProgram && withinCollection ? details : <CompactActivityRow
         collection={nestedProgram}
-        icon={<Icon name={visual.icon} />}
+        icon={active ? <StatusIndicator entry={STATES.step.running} display="icon" /> : <Icon name={visual.icon} />}
         summary={summary}
         expandedSummary={executionFacts?.kind === 'command' && executionFacts.count === 1 ? `${operationPhrase({...presentation,phrase:'Ran command'},state,projectedResult)}${state === 'failed' ? ' · Failed' : ''}` : undefined}
         metadata={<>{resultBody.kind==='prose'&&projectedResult.wallTimeSeconds!==undefined&&projectedResult.wallTimeSeconds>0?<small>{projectedResult.wallTimeSeconds} s</small>:null}{headerMetadata}</>}

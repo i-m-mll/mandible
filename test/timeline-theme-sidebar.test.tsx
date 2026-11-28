@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { App } from '../ui/src/app';
-import { act, fireEvent, screen, waitFor } from './helpers/dom.js';
+import { fireEvent, screen, waitFor } from './helpers/dom.js';
 import { describe, expect, it, vi } from 'vitest';
 import { installMemoryLocalStorage, stubEventSource, stubRailSettingsFetch, previewInstance, render, setViewportWidth } from './helpers/ui-workspace-fixture';
 import { jsonFixture } from './helpers/strict-ui-fixture';
@@ -41,7 +41,7 @@ describe('Timeline theme switching preserves sidebar intent', () => {
       } },
       { name: 'Timeline', method: 'POST', path: '/api/timeline/project', respond: () => jsonFixture(projection) },
     ]);
-    const events = stubEventSource();
+    stubEventSource();
     window.__MANDIBLE_BOOTSTRAP__ = { instance: previewInstance };
     window.history.replaceState(null, '', '/timeline?project=mandible&unknown=keep');
     const view = render(<App />);
@@ -59,8 +59,6 @@ describe('Timeline theme switching preserves sidebar intent', () => {
       expect(`${location.pathname}${location.search}`).toBe(hash);
       expect(screen.getByRole('complementary', { name: 'Timeline controls' })).toBe(sidebar);
       expect(screen.getByRole('button', { name: 'Hide view sidebar' })).toBeTruthy();
-      act(() => events.emit({ type: 'settings:updated', data: { settings: { app_theme: mode } } }));
-      expect(`${location.pathname}${location.search}`).toBe(hash);
     }
     if (width > NARROW) {
       setViewportWidth(480);

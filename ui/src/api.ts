@@ -3960,6 +3960,9 @@ function normalizeBriefingRow(entry: unknown): { briefing: FeedbackCollection } 
     latestRoundId,
     createdAt: briefingOptionalNumber(row.created_at) ?? 0,
     updatedAt: briefingOptionalNumber(row.updated_at) ?? 0,
+    projectIds: Array.isArray(row.project_ids)
+      ? row.project_ids.filter((id): id is string => typeof id === 'string')
+      : [],
   } };
 }
 

@@ -75,6 +75,8 @@ import {
 } from './filters/issue-predicate-filter';
 import { IssuePredicateFilter } from './filters/IssuePredicateFilter';
 import { LoadingSkeleton } from '../components/LoadingSkeleton';
+import { ActivityIndicator, StatusIndicator } from '@window-shell/react/indicators';
+import { issueState } from '../components/shared/status';
 
 const STORAGE_PREFIX = 'mandible_timeline_view_state:v1';
 const EVENT_TYPES: TimelineEventKind[] = ['body', 'comment', 'state'];
@@ -1757,9 +1759,9 @@ export function TimelineView({ repos, params, sidebarHidden = false, refreshToke
               </button>
               <div className="timeline-status-row" aria-live="polite">
                 {timelineLoading ? (
-                  <div className="timeline-status" role="status" aria-label="Loading timeline" />
+                  <span className="timeline-status" role="status" aria-label="Loading timeline"><ActivityIndicator /></span>
                 ) : null}
-                {status === 'syncing' ? <div className="timeline-status" role="status" aria-label="Updating timeline" /> : null}
+                {status === 'syncing' ? <span className="timeline-status" role="status" aria-label="Updating timeline"><ActivityIndicator /></span> : null}
               </div>
             </div>
 
@@ -2269,10 +2271,8 @@ function TimelineInspector({
               </div>
             ) : null}
           </dl>
-          {selectedEvent.state ? (
-            <div className="timeline-state-pill">
-              {selectedEvent.state.event_type}: {selectedEvent.state.status ?? 'none'}
-            </div>
+          {selectedEvent.state?.status ? (
+            <StatusIndicator entry={issueState(selectedEvent.state.status, selectedEvent.state.resolution)} display="state" />
           ) : null}
           <div className="timeline-action-row timeline-action-row--event">
             {expandedEventIds.includes(selectedEvent.id) ? (

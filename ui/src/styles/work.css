@@ -743,24 +743,6 @@
   padding-right: 4px;
 }
 
-.work-status-dot {
-  display: inline-block;
-  width: 9px;
-  height: 9px;
-  border-radius: 999px;
-  vertical-align: middle;
-}
-
-.work-status-dot--clean {
-  background: var(--accent-green);
-  box-shadow: 0 0 0 3px rgba(43, 217, 164, 0.12);
-}
-
-.work-status-dot--dirty {
-  background: var(--accent-yellow, #f5c25c);
-  box-shadow: 0 0 0 3px rgba(245, 194, 92, 0.14);
-}
-
 .work-actions {
   position: relative;
   display: inline-block;
@@ -1080,23 +1062,6 @@
   color: var(--accent-blue);
 }
 
-@keyframes work-push-spin {
-  from { transform: rotate(0deg); }
-  to { transform: rotate(360deg); }
-}
-
-.work-push-spinner {
-  display: inline-block;
-  width: 12px;
-  height: 12px;
-  border: 2px solid rgba(77, 163, 255, 0.24);
-  border-top-color: var(--accent-blue);
-  border-radius: 50%;
-  animation: work-push-spin 1s linear infinite;
-}
-
-.work-push-done { color: var(--accent-green); font-size: 11px; }
-.work-push-error { color: var(--accent-red, #f26b6b); font-size: 11px; }
 
 .remote-ahead-badge {
   font-size: 10px;

@@ -141,7 +141,8 @@ class DaemonLogger {
         `INSERT INTO main.daemon_log (
           id, ts, level, event, subsystem, fields_json,
           issue_id, auth_request_id, artifact_id, session_id, repo_id
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        ON CONFLICT(id) DO NOTHING`,
       ) as InsertStatement;
     const insert = this.insert;
     this.insertMany = insert
@@ -160,7 +161,7 @@ class DaemonLogger {
     this.startTimers();
   }
 
-  log: Logger = (level, event, fields = {}) => {
+  log: Logger = (level, event, fields = {}, id) => {
     const normalizedLevel = normalizeLevel(level) ?? "info";
     const ts = Date.now();
     const subsystem = stringField(fields.subsystem) ?? "daemon";
@@ -169,7 +170,7 @@ class DaemonLogger {
 
     if (this.insertMany && LEVELS.indexOf(normalizedLevel) >= PERSIST_MIN_INDEX) {
       this.queue.push([
-        randomUUID(),
+        id ?? randomUUID(),
         ts,
         normalizedLevel,
         event,

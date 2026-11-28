@@ -575,21 +575,10 @@ a {
   right: 16px;
   bottom: 16px;
   z-index: 999;
-  width: 18px;
-  height: 18px;
-  border: 2px solid var(--border-default);
-  border-top-color: var(--text-muted);
-  border-radius: 50%;
+  display: flex;
+  color: var(--text-muted);
+  font-size: 18px;
   pointer-events: none;
-  animation: daemon-outage-spin 0.9s linear infinite;
-}
-
-@keyframes daemon-outage-spin {
-  to { transform: rotate(360deg); }
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .daemon-outage-indicator { animation: none; }
 }
 
 .error-toast {

@@ -6,6 +6,8 @@ import { activityDirectiveTargets } from '../../../../src/presentation/activity-
 import { ActivityTargetLink, ActivityTargetLinks, ActivityTargetLabelsContext, activityTargetLabel } from '../shared/ActivityTargetLinks';
 import type { DisplayActivityItem } from '../stream-renderer/types';
 import { activityIconName, presentActivityItems, presentReasoning, activityDetailLines, summarizeActivityRun, type ActivityDetail } from '../../../../src/presentation/activity-presentation';
+import { StatusIndicator } from '@window-shell/react/indicators';
+import { STATES } from '../shared/status';
 
 function activityIcon(item: DisplayActivityItem): JSX.Element {
   return <Icon name={activityIconName(item)} />;
@@ -115,12 +117,11 @@ export function ActivityGroup({
     || item.activity_kind === 'thinking'
     || item.activity_kind === 'reasoning-summary')
     || activityDetailLines(presentations).length > 0);
-  const activeTool = active && items.find((item) => item.type === 'tool-call-activity' && item.executionActive);
   return (
     <CompactActivityRow
       className={`activity-group${active ? ' activity-group--active' : ''}`}
       collection
-      icon={activeTool ? activityIcon(activeTool) : presentation ? <Icon name={presentation.icon} /> : activityIcon(items[0])}
+      icon={active ? <StatusIndicator entry={STATES.step.running} display="icon" /> : presentation ? <Icon name={presentation.icon} /> : activityIcon(items[0])}
       summary={summary}
       metadata={headerMetadata}
       actions={actions}

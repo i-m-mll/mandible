@@ -1,5 +1,6 @@
 @import "@window-shell/browser/tokens.css";
 @import "@window-shell/browser/frame.css";
+@import "@window-shell/browser/indicators.css";
 
 :root {
   color-scheme: dark;
@@ -36,8 +37,8 @@
 
   --message-menu-backdrop: rgba(255, 255, 255, 0.025);
 
-  --font-detail: system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
-  --font-detail-size: 12px;
+  --font-reading: system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+  --font-reading-size: 14px;
   --font-sans: 'Space Grotesk', system-ui, sans-serif;
   --font-mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, monospace;
   --shadow-soft: 0 16px 40px rgba(0, 0, 0, 0.35);

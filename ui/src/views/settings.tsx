@@ -1776,7 +1776,7 @@ export function SettingsView(props: SettingsViewProps): JSX.Element {
             ['ui_font_face', 'UI font', 'Chrome, lists, controls, and headers.', [
               ['system-ui', 'System UI'], ['space-grotesk', 'Space Grotesk'],
             ]],
-            ['detail_font_face', 'Detail content font', 'Ordinary entity-detail prose, excluding Timeline.', [
+            ['detail_font_face', 'Reading font', 'Chat, Briefings, descriptions, comments, and other prose.', [
               ['system-ui', 'System UI'], ['space-grotesk', 'Space Grotesk'],
             ]],
           ] as const).map(([key, label, desc, options]) => (
@@ -1801,7 +1801,7 @@ export function SettingsView(props: SettingsViewProps): JSX.Element {
           ))}
           {([
             ['ui_font_size', 'UI size', 'Base size for chrome and controls.'],
-            ['detail_font_size', 'Detail content size', 'Base size for ordinary entity-detail prose.'],
+            ['detail_font_size', 'Reading size', 'Base size for chat, Briefings, descriptions, comments, and other prose.'],
             ['chat_stream_max_width_px', 'Chat stream maximum width (px)', '0 uses all available width.'],
           ] as const).map(([key, label, desc]) => (
             <div className="settings-view__text-row" data-settings-searchable key={key}>

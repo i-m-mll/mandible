@@ -17,6 +17,7 @@ type BriefingDocumentPanelProps = {
   briefingId: string;
   roundId: string;
   round: BriefingRoundProjection;
+  title: string;
   canMutate: boolean;
   draftIdentity: string | null;
   comments: ReturnType<typeof useDocumentComments>;
@@ -67,7 +68,7 @@ async function verifyDirectives(source: string, items: readonly BriefingDirectiv
 }
 
 export function BriefingDocumentPanel({
-  briefingId, roundId, round, canMutate, draftIdentity, comments, documentRef, showChanges, showSource, suggesting,
+  briefingId, roundId, round, title, canMutate, draftIdentity, comments, documentRef, showChanges, showSource, suggesting,
   onSuggest, onChangePosition, onRefresh, draft = EMPTY_VALUES, validationErrors = EMPTY_VALUES,
   onDirectiveValue, onContentGateChange, onDocumentFailureChange, onPendingSuggestionChange,
 }: BriefingDocumentPanelProps): JSX.Element | null {
@@ -282,6 +283,7 @@ export function BriefingDocumentPanel({
   const directiveRefs = useRef(new Map<string, { view: MarkdownDocumentHandle; start: number; end: number }>()).current;
   const directiveRefCallbacks = useRef(new Map<string, (view: MarkdownDocumentHandle | null) => void>()).current;
   const [, setHostsRevision] = useState(0);
+  const previewPolicy = useMemo(() => ({ ...BRIEFING_MARKDOWN_PREVIEW, documentTitle: title }), [title]);
   const allowlist = useMemo(() => {
     const locate = (node: Parameters<MarkdownDirectiveRenderer>[0]) => {
       const { directives, toWorking } = latestDirectives.current;
@@ -349,7 +351,7 @@ export function BriefingDocumentPanel({
           comparisonLayout="full-document"
           operatorComparison={workingText === source ? undefined : source} operatorAnnotations={operatorAnnotations}
           showSource={showSource} readOnly={!editing} ariaLabel="Pinned briefing document"
-          directives={allowlist} previewPolicy={BRIEFING_MARKDOWN_PREVIEW} decorations={decorations}
+          directives={allowlist} previewPolicy={previewPolicy} decorations={decorations}
           onChange={(text, edits) => {
             setWorking(previous => {
               const base = previous && previous.text !== persistedText ? previous : persisted;

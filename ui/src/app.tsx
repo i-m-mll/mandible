@@ -12,6 +12,8 @@ import { browserResourceKeys, refreshBrowserResources } from './query/browserRes
 import { invalidateActivityTargets } from './query/activityTargets';
 import { BRIEFING_EVENT_VALUES, DASHBOARD_BADGE_COUNTS, DOMAIN_EVENTS } from '../../src/contracts';
 import { createRoot } from 'react-dom/client';
+import { applyActivityForm } from '@window-shell/browser/activity';
+import { ActivityIndicator } from '@window-shell/react/indicators';
 import { type ReactNode, lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState, type PointerEvent as ReactPointerEvent, type KeyboardEvent as ReactKeyboardEvent, type CSSProperties } from 'react';
 import { QueryClientProvider } from '@tanstack/react-query';
 
@@ -2213,7 +2215,7 @@ function App(): JSX.Element {
         <PreviewAppearanceTools instance={instanceInfo} controller={chromeAppearancePreview.controller} />
       </div>
       {daemonUnavailable && <NativeTopBarBand />}
-      {outageIndicator && <div className="daemon-outage-indicator" role="status" aria-label="Restarting Mandible" />}
+      {outageIndicator && <div className="daemon-outage-indicator" role="status" aria-label="Restarting Mandible"><ActivityIndicator /></div>}
     </CommandRegistryProvider>
   );
 
@@ -2552,6 +2554,7 @@ if (mountNode) {
   // Adopt the page-local binding before the first route parse. The parameter
   // deliberately remains in the query and is preserved through navigation.
   adoptAgentSessionFromLocation();
+  applyActivityForm();
   const initialRoute = currentRoute();
   if (isRenderableTab(initialRoute.tab)) {
     void ROUTE_CHUNK_LOADERS[initialRoute.tab]?.();

@@ -78,7 +78,9 @@ import { AuthChangeBreakdown } from './AuthChangeBreakdown';
 import { useEntityRoute } from '../hooks/useEntityRoute';
 import { EntityRouteState, isUnopenedEntityRoute } from '../components/shared/EntityRouteState';
 import { authChangeBreakdownStorageKey } from './auth-change-breakdown-state';
-import { AUTH_TYPE_META, authStatusPillClass, isFailedLikeStatus } from './auth-presentation';
+import { AUTH_TYPE_META, isFailedLikeStatus } from './auth-presentation';
+import { ActivityIndicator, StatusIndicator } from '@window-shell/react/indicators';
+import { authState, relabel, STATES, stepState, type StatusEntry } from '../components/shared/status';
 import { navigateAuthFile, navigateAuthReviewView, useAuthReviewNavigation, type AuthBreakdownSnapshot, type AuthReviewNavigation, type AuthReviewView } from './auth-review-navigation';
 
 function TrackedReviewDocuments({ documents }: { documents: import('../../../src/contracts').TrackedBriefingDocument[] }) {
@@ -110,6 +112,8 @@ export type AuthRequest = {
   title?: string;
   summary?: string;
   repo?: string;
+  /** The registered project `repo` resolves to; none when it names no single project. */
+  project_ids?: string[];
   base?: string;
   head?: string;
   base_branch?: string;
@@ -236,7 +240,7 @@ function AuthPrerequisiteItem({ prerequisite, findRequest, onSelect, row }: {
   const short = typeof shortId === 'string' ? shortId : shortRouteId(reference);
   const title = known ? getAuthTitle(known) : typeof entity?.title === 'string' && entity.title ? entity.title : short;
   const stateLabel = ready ? 'Complete' : state[0].toUpperCase() + state.slice(1);
-  const dotStatus = ready ? 'completed' : state === 'pending' ? 'pending' : 'failed';
+  const step = ready ? STATES.step.done : state === 'pending' ? STATES.step.waiting : STATES.step.failed;
   const tip = `${title} · ${stateLabel}`;
   if (row) return <AuthSidebarItem request={{
     ...(known ?? entity), id: reference, title, status: dependency?.status ?? state,
@@ -246,7 +250,7 @@ function AuthPrerequisiteItem({ prerequisite, findRequest, onSelect, row }: {
       if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
       event.preventDefault();
       onSelect(reference);
-    }}><span className={`auth-sidebar-item__dot auth-sidebar-item__dot--${dotStatus}`} aria-hidden="true" />
+    }}><StatusIndicator entry={relabel(step, stateLabel)} display="icon" />
     <span className="issue-pill__id">{short}</span></a>;
 }
 
@@ -466,29 +470,8 @@ function approvalPhaseLabel(phase: ApprovalPhase | undefined): string {
   }
 }
 
-function getStatusLabel(request: AuthRequest): string {
-  const status = getAuthStatus(request);
-  if (status === 'approved') return getAuthType(request) === 'merge' ? 'Signed and queued' : 'Queued';
-  if (status === 'executing') return 'Executing';
-  if (status === 'needs_rebase') return 'Needs rebase';
-  if (status === 'completed') {
-    const type = getAuthType(request);
-    if (type === 'merge') {
-      const convergence = getConvergence(request);
-      if (convergence?.state === 'pending') return 'Converging';
-      if (convergence?.state === 'failed') return 'Merged, not live';
-      return 'Merged';
-    }
-    return {
-      commit: 'Committed',
-      'force-push': 'Force-pushed',
-      'branch-delete': 'Deleted',
-      'config-change': 'Updated',
-      'data-delete': 'Deleted',
-      'custody-transfer': 'Transferred',
-    }[type];
-  }
-  return status.charAt(0).toUpperCase() + status.slice(1);
+function getStatusEntry(request: AuthRequest): StatusEntry {
+  return authState(getAuthStatus(request), getAuthType(request));
 }
 
 /**
@@ -508,6 +491,12 @@ function getConvergence(request: AuthRequest): ConvergenceSummary | null {
   return { ...raw, state, hooks: Array.isArray(raw.hooks) ? raw.hooks : [] };
 }
 
+const CONVERGENCE_STEP: Record<ConvergenceSummary['state'], StatusEntry> = {
+  complete: STATES.step.done,
+  pending: STATES.step.running,
+  failed: STATES.step.failed,
+};
+
 function convergenceTitle(convergence: ConvergenceSummary): string {
   const hooks = convergence.hooks
     .map((hook) => {
@@ -526,19 +515,23 @@ function convergenceTitle(convergence: ConvergenceSummary): string {
   return hooks ? `${heading}\n\n${hooks}` : heading;
 }
 
-/** Issue 7d83fe5 — label and pill class of a pending runtime self-update's acceptance, which approval requires. */
-const ACCEPTANCE_PILLS: Record<CandidateAcceptanceProjection['state'], [string, string]> = {
-  none: ['Package/runtime acceptance not run', 'status-pill--dismissed'],
-  running: ['Package/runtime acceptance running', 'status-pill--pending'],
-  passed: ['Package/runtime acceptance passed', 'status-pill--success'],
-  failed: ['Package/runtime acceptance failed', 'status-pill--failed'],
-  stale: ['Package/runtime acceptance stale', 'status-pill--expired'],
+/** Issue 7d83fe5 — the step state of a pending runtime self-update's acceptance, which approval requires. */
+const ACCEPTANCE_STEPS: Record<CandidateAcceptanceProjection['state'], StatusEntry> = {
+  none: relabel(STATES.step.waiting, 'Package/runtime acceptance not run'),
+  running: relabel(STATES.step.running, 'Package/runtime acceptance running'),
+  passed: relabel(STATES.step.done, 'Package/runtime acceptance passed'),
+  failed: relabel(STATES.step.failed, 'Package/runtime acceptance failed'),
+  stale: relabel(STATES.step.warning, 'Package/runtime acceptance stale'),
 };
 const ACCEPTANCE_SCOPE = 'Checks the packaged app in an isolated instance. Installed upgrade qualification is separate.';
-const ACCEPTANCE_SLOW_PILL: [string, string] = ['Package/runtime acceptance passed, slower than expected', 'status-pill--warning'];
+const ACCEPTANCE_SLOW_STEP = relabel(STATES.step.warning, 'Package/runtime acceptance passed, slower than expected');
 
-function acceptancePill(acceptance: CandidateAcceptanceProjection): [string, string] {
-  return acceptance.state === 'passed' && acceptance.warnings.length > 0 ? ACCEPTANCE_SLOW_PILL : ACCEPTANCE_PILLS[acceptance.state];
+function acceptanceStep(acceptance: CandidateAcceptanceProjection): StatusEntry {
+  return acceptance.state === 'passed' && acceptance.warnings.length > 0 ? ACCEPTANCE_SLOW_STEP : ACCEPTANCE_STEPS[acceptance.state];
+}
+
+function acceptanceTip(acceptance: CandidateAcceptanceProjection, step: StatusEntry): string {
+  return [step.label, ACCEPTANCE_SCOPE, acceptance.reason, ...acceptance.warnings].filter(Boolean).join(' ');
 }
 
 const acceptanceSeconds = (ms: number) => `${(ms / 1000).toFixed(1)} s`;
@@ -558,7 +551,7 @@ function AcceptanceTimings({ acceptance }: { acceptance: CandidateAcceptanceProj
             {acceptance.phases.map(phase => (
               <tr key={phase.name} className={phase.status === 'failed' ? 'auth-acceptance__phase--failed' : undefined}>
                 <th scope="row">{phase.name.replaceAll('_', ' ')}</th>
-                <td>{phase.status}</td>
+                <td><StatusIndicator entry={stepState(phase.status)} display="icon" /></td>
                 <td>{phase.elapsed_ms === null ? '' : acceptanceSeconds(phase.elapsed_ms)}</td>
                 <td>{phase.expected_ms === null ? '' : `expected ${acceptanceSeconds(phase.expected_ms)}`}</td>
               </tr>
@@ -568,10 +561,6 @@ function AcceptanceTimings({ acceptance }: { acceptance: CandidateAcceptanceProj
       )}
     </>
   );
-}
-
-function getStatusClass(request: AuthRequest): string {
-  return authStatusPillClass(getAuthStatus(request));
 }
 
 function getInlineActionList(request: AuthRequest): AuthRequestAction[] | undefined {
@@ -638,18 +627,6 @@ function actionPayloadSummary(action: AuthRequestAction, preview = true): string
       return String(payload.branch ?? '');
     default:
       return exhausted(action.kind, JSON.stringify(payload));
-  }
-}
-
-function actionStateLabel(state: AuthRequestAction['state']): string {
-  switch (state) {
-    case 'staged': return 'Staged';
-    case 'applied': return 'Done';
-    case 'failed': return 'Failed';
-    case 'skipped_stale': return 'Skipped stale';
-    case 'skipped_held': return 'Still held';
-    case 'vetoed': return 'Vetoed';
-    default: return exhausted(state, String(state));
   }
 }
 
@@ -779,9 +756,7 @@ function AuthActionBundle({
                   </button>
                 )}
                 {action.state !== 'staged' && !canToggle && (
-                  <span className={`auth-action-row__state auth-action-row__state--${action.state}`}>
-                    {actionStateLabel(action.state)}
-                  </span>
+                  <StatusIndicator entry={STATES.action[action.state]} display="icon" />
                 )}
                 {canToggle && (
                   <button
@@ -910,6 +885,7 @@ type AuthDescriptionViewState = {
 };
 
 const AUTH_DESCRIPTION_PREVIEW: MarkdownPreviewPolicy = { softBreaks: 'preserve' };
+const MERGE_DESCRIPTION_PREVIEW: MarkdownPreviewPolicy = { softBreaks: 'preserve', sectionLabels: true };
 
 const DEFAULT_AUTH_DESCRIPTION_VIEW_STATE: AuthDescriptionViewState = {
   descriptionExpanded: true,
@@ -1112,15 +1088,14 @@ function AuthRequestDetail({
   const lineTarget = targetFile?.format === 'lines' && targetComment && targetComment.anchor.status !== 'detached' && review.navigation
     ? { side: targetFile.side, startLine: targetComment.anchor.start_offset + 1, endLine: targetComment.anchor.end_offset, token: review.navigation.token }
     : undefined;
-  const statusLabel = getStatusLabel(request);
+  const statusEntry = getStatusEntry(request);
   const completedConvergence = status === 'completed'
     ? getConvergence(request)
     : null;
   const runtimeVerification = completedConvergence?.runtime_verification;
-  const statusClass = getStatusClass(request);
   const publicationBlocker = request.publication_blocker ?? null;
   const acceptance = status === 'pending' ? request.candidate_acceptance ?? null : null;
-  const [acceptanceLabel, acceptancePillClass] = acceptance ? acceptancePill(acceptance) : [];
+  const acceptanceEntry = acceptance ? acceptanceStep(acceptance) : null;
   const acceptanceDetail = acceptance && (acceptance.state === 'failed' || acceptance.state === 'stale'
     || (acceptance.state === 'passed' && acceptance.warnings.length > 0));
   const baseAudit = status === 'pending' ? request.base_audit ?? null : null;
@@ -1339,19 +1314,13 @@ function AuthRequestDetail({
 
   const headerState = (
             <>
-              <span
-                className={statusClass}
-                {...appTip(completedConvergence ? convergenceTitle(completedConvergence) : undefined)}
-              >
-                {statusLabel}
-              </span>
-              {acceptance && (
-                <span className={`status-pill ${acceptancePillClass}`} {...appTip([ACCEPTANCE_SCOPE, acceptance.reason, ...acceptance.warnings].filter(Boolean).join(' '))}>
-                  {acceptanceLabel}
-                </span>
+              <StatusIndicator entry={statusEntry} display="state" />
+              {completedConvergence && (
+                <StatusIndicator entry={relabel(CONVERGENCE_STEP[completedConvergence.state], convergenceTitle(completedConvergence))} display="icon" />
               )}
+              {acceptance && acceptanceEntry && <StatusIndicator entry={relabel(acceptanceEntry, acceptanceTip(acceptance, acceptanceEntry))} display="icon" />}
               {baseAudit?.status === 'unexpected' && (
-                <span className="status-pill status-pill--expired">Unexpected base history</span>
+                <StatusIndicator entry={relabel(STATES.step.warning, 'Unexpected base history')} display="icon" />
               )}
               {attemptLabel && <span className="attempt-tag">{attemptLabel}</span>}
             </>
@@ -1579,7 +1548,7 @@ function AuthRequestDetail({
         {acceptance && acceptanceDetail && (
           <div className={`auth-failure${acceptance.state === 'failed' ? '' : ' auth-failure--expired'}`}>
             <div className="auth-failure__header">
-              <span className="auth-failure__title">{acceptanceLabel}</span>
+              <span className="auth-failure__title">{acceptanceEntry?.label}</span>
             </div>
             {acceptance.reason && <p className="auth-failure__summary">{acceptance.reason}</p>}
             <AcceptanceTimings acceptance={acceptance} />
@@ -1620,9 +1589,7 @@ function AuthRequestDetail({
 
         {executionCallout && (
           <div className="auth-execution-callout">
-            {executionCallout.spinner && (
-              <span className="auth-execution-callout__spinner" aria-hidden="true" />
-            )}
+            {executionCallout.spinner && <ActivityIndicator />}
             <span className="auth-execution-callout__text">
               {executionCallout.text}
             </span>
@@ -1733,7 +1700,7 @@ function AuthRequestDetail({
               >
                 <AuthReviewMarkdown review={review} binding={review.readOnly ? undefined : description}
                   value={typeof displayedDescription === 'string' ? displayedDescription : ''}
-                  label="Request description" previewPolicy={AUTH_DESCRIPTION_PREVIEW} />
+                  label="Request description" previewPolicy={getAuthType(request) === 'merge' ? MERGE_DESCRIPTION_PREVIEW : AUTH_DESCRIPTION_PREVIEW} />
               </CollapsiblePanel>
               {referenceRefs.length > 0 && canIssueLink && (
                 <CollapsiblePanel
@@ -1817,21 +1784,8 @@ function AuthSidebarItem({
 }): JSX.Element {
   const id = getAuthId(request);
   const status = getAuthStatus(request);
-  const failedLike = isFailedLikeStatus(status);
-
-  // Determine dot class for status indicator
-  let dotStatus: string;
-  if (failedLike || unresolved) {
-    dotStatus = 'failed';
-  } else if (status === 'completed') {
-    dotStatus = 'completed';
-  } else if (isActiveApprovalStatus(status)) {
-    dotStatus = 'approved';  // Keep CSS class as 'approved' for now
-  } else if (status === 'rejected' || status === 'withdrawn' || status === 'superseded' || status === 'returned' || status === 'dismissed') {
-    dotStatus = 'dismissed';
-  } else {
-    dotStatus = status;
-  }
+  const lifecycle = getStatusEntry(request);
+  const statusEntry = unresolved ? relabel(STATES.step.failed, lifecycle.label) : lifecycle;
 
   const authType = getAuthType(request);
   const sidebarTypeMeta = AUTH_TYPE_META[authType];
@@ -1844,13 +1798,13 @@ function AuthSidebarItem({
   const repo = request.repo && request.repo.trim() ? request.repo.trim() : null;
 
   return <RequestListRow requestId={id} selection="current" selected={selected} onSelect={() => onSelect(id)}
-    leading={<span className={`auth-sidebar-item__dot auth-sidebar-item__dot--${dotStatus}`} />}
+    leading={<StatusIndicator entry={statusEntry} display="icon" />}
     title={<span dangerouslySetInnerHTML={{ __html: linkifyArtifactRefs(renderInlineMarkdown(getAuthTitle(request))) }} />}
     metadata={<>
       {repo && <span className="auth-sidebar-item__repo" {...appTip(repo)}>{repo}</span>}
       {!unresolved && <span className={`type-badge type-badge--sm ${sidebarTypeMeta.cssClass}`}>{sidebarTypeMeta.label}</span>}
       {showStatus || status === 'approved' ? <span className="auth-sidebar-item__metadata-text">
-        {status === 'approved' ? 'Queued' : getStatusLabel(request)}
+        {statusEntry.label}
       </span> : null}
       {!unresolved && <span className="auth-sidebar-item__metadata-text">{timestampLabel}</span>}
     </>} />;

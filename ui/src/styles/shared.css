@@ -151,7 +151,3 @@ tr:last-child td {
 :root[data-theme='light'] pre {
   background: var(--surface-code);
 }
-
-:root[data-theme='light'] .spec-panel pre {
-  background: var(--surface-code);
-}
