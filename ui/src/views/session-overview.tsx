@@ -1,4 +1,5 @@
 import { FrameHeaderPortal, useFrameHeaderHost } from '../components/shared/FrameHeader';
+import { DetailPaneRow } from '../components/shared/DetailPaneShell';
 import { formatSessionExecution } from "../../../src/session-execution-format";
 import { acquireSharedSse } from "../sse-shared";
 // Session Overview: one page per agent session, for every provider. The page
@@ -463,12 +464,12 @@ export function SessionOverviewView({
     />
   ) : !embedded ? <DetailPaneHeader variant="compact" title="Session Overview" /> : null;
 
-  const frameHeaderHost = useFrameHeaderHost(!embedded && !session);
+  const frameHeaderHost = useFrameHeaderHost(!embedded);
   const errorMessage = state.kind === 'error' ? state.message : (result.ref === selectedRef ? result.error : null) ?? pickerError;
 
   return (
     <div ref={scrollOwnerRef} className={`view session-overview${embedded ? ' session-overview--embedded' : ''}`}>
-      {frameHeaderHost ? <FrameHeaderPortal host={frameHeaderHost}>{sharedHeader}</FrameHeaderPortal> : sharedHeader}
+      <DetailPaneRow>{frameHeaderHost ? <FrameHeaderPortal host={frameHeaderHost}>{sharedHeader}</FrameHeaderPortal> : sharedHeader}</DetailPaneRow>
       <AppOperationalNoticeOutlet registerAsMain={!embedded} />
       {errorMessage ? (
         <DetailPaneNotice severity="error" density="compact" title="Session overview unavailable">

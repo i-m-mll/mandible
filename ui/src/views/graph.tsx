@@ -845,6 +845,7 @@ export function GraphDetailPane({
     <DetailPaneShell
       presentation={presentation}
       as="aside"
+      headerPlacement={presentation === 'main' ? 'frame' : 'pane'}
       className="graph-detail-pane"
       bodyClassName="graph-detail-pane__body"
       header={(

@@ -889,6 +889,7 @@ export function IssuesView({
               </DetailPaneNotice>
             ) : null}
             <LedgerIssueDetail
+              headerPlacement="frame"
               detail={visibleLedgerIssueDetail}
               hydrating={detailLoading}
               fullLoadFailed={detailLoadFailed}

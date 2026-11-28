@@ -22,6 +22,8 @@ import { ContextualAction } from '../components/shared/ContextualAction';
 import { appTip } from '../components/shared/AppHoverTips';
 import { Icon } from '../components/icons/Icon';
 import { ChoiceDropdown } from '../components/shared/ChoiceDropdown';
+import { StatusIndicator } from '@window-shell/react/indicators';
+import { STATES } from '../components/shared/status';
 import { useAnchoredMenu } from '../hooks/useAnchoredMenu';
 import { quoteReviewLines } from '../../../src/feedback/review-ranges';
 import type { DiffLineRange, PierreLineHandle } from '../components/PierreFileDiff';
@@ -384,13 +386,22 @@ export function authReviewSelector(review: AuthRequestReviewState, id: string, o
   if (!versions || versions.length < 2) return undefined;
   const value = review.target?.kind === 'revision' ? review.target.id : id;
   const selected = versions.find(version => version.id === value);
-  const choices = versions.map((version, index) => ({ value: version.id, label: `${index + 1} · ${version.short_id} · ${version.status}` }));
+  const choices = versions.map((version, index) => {
+    const ref = `auth:${version.short_id}${version.id.includes('@') ? version.id.slice(version.id.indexOf('@')) : ''}`;
+    return {
+      value: version.id, label: `v${index + 1} · ${version.short_id}`,
+      state: <StatusIndicator entry={STATES.auth[version.status]} display="icon" />,
+      copy: { value: ref, label: `Copy ${ref}` },
+    };
+  });
+  const position = versions.findIndex(version => version.id === value) + 1;
   return {
     label: 'Request revision',
     selectedCanonicalRef: value,
     selectedCopyRef: selected && `auth:${selected.short_id}${value.includes('@') ? value.slice(value.indexOf('@')) : ''}`,
     control: <div className="auth-review__versions">
       <ChoiceDropdown label="Request revision" prompt="Request revision" value={value} choices={choices}
+        placement="bottom-end" triggerText={`v${position}/${versions.length}`}
         onChange={revision => {
           if (revision.includes('@')) {
             review.selectComparison({ kind: 'revision', id: revision });

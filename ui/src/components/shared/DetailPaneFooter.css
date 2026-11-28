@@ -1,0 +1,99 @@
+.detail-pane-footer {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto auto;
+  grid-template-areas:
+    'tabs controls fold'
+    'panel panel panel';
+  align-items: center;
+  column-gap: 12px;
+  padding: 0 8px 0 16px;
+  border-top: 1px solid var(--neutral-alpha-08);
+}
+
+.detail-pane-footer:is([data-fit='controls-above'], [data-fit='icons']) {
+  grid-template-areas:
+    'controls controls controls'
+    'tabs tabs fold'
+    'panel panel panel';
+}
+
+.detail-pane-footer__tabs {
+  grid-area: tabs;
+  display: flex;
+  align-self: stretch;
+  align-items: stretch;
+  min-width: 0;
+  min-height: 40px;
+  overflow: hidden;
+}
+
+.detail-pane-footer__tab {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  padding: 0 10px;
+  border: 0;
+  border-top: 2px solid transparent;
+  background: transparent;
+  color: var(--text-muted);
+  font: inherit;
+  font-size: calc(12px + var(--chrome-text-increment, 0px));
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.detail-pane-footer__tab:hover { color: var(--text-primary); }
+.detail-pane-footer__tab[aria-selected='true'] { border-top-color: var(--accent-blue); color: var(--text-primary); }
+.detail-pane-footer__tab:focus-visible { outline: 2px solid var(--border-focus); outline-offset: -2px; }
+
+.detail-pane-footer__tab-icon { display: inline-flex; flex: none; }
+.detail-pane-footer__tab-icon .app-icon { width: 15px; height: 15px; }
+
+.detail-pane-footer__tab-label {
+  display: inline-block;
+  max-width: 0;
+  overflow: hidden;
+}
+
+.detail-pane-footer__tab-label > span { padding-left: 6px; }
+.detail-pane-footer__tab[data-labelled] .detail-pane-footer__tab-label { max-width: none; }
+
+.detail-pane-footer__tab-summary {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 3px;
+  margin-left: 6px;
+  font-variant-numeric: tabular-nums;
+}
+
+.detail-pane-footer__controls {
+  grid-area: controls;
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+  min-width: 0;
+  white-space: nowrap;
+}
+
+/* Above the tabs, the controls sit on the footer's own surface, separated from the tab line by the same hairline
+   that separates the panel, so the active tab's marker does not point at them. */
+.detail-pane-footer:is([data-fit='controls-above'], [data-fit='icons']) .detail-pane-footer__controls {
+  padding-block: 6px;
+  border-bottom: 1px solid var(--neutral-alpha-05);
+  margin-inline: -16px -8px;
+  padding-inline: 16px 8px;
+}
+
+.detail-pane-footer__fold { grid-area: fold; }
+
+.detail-pane-footer__panel {
+  grid-area: panel;
+  max-height: 240px;
+  overflow-y: auto;
+  margin-inline: -16px -8px;
+  padding: 4px 16px 14px;
+  border-top: 1px solid var(--neutral-alpha-05);
+  font-size: calc(13px + var(--chrome-text-increment, 0px));
+}

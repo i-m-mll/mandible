@@ -40,6 +40,7 @@ import { useAnchoredMenu } from '../../hooks/useAnchoredMenu';
 
 import { artifactDetailHref, displayResourceRef } from '../../resource-refs';
 import { shortRouteId } from '../../routing';
+import { shortIdentityRef } from '../../identity-refs';
 import {
   effectiveDraft,
   loadBriefingDraft,
@@ -662,6 +663,7 @@ export function BriefingDocumentRenderer({
   return (
     <DetailPaneShell
       as="section"
+      headerPlacement="frame"
       className="briefing-detail"
       headerClassName="briefing-detail__header"
       bodyClassName="briefing-detail__body"
@@ -686,6 +688,7 @@ export function BriefingDocumentRenderer({
             displayRef: shortRouteId(briefingId).replace(/^briefing:/i, ''),
             canonicalRef: briefingId,
             copyLabel: 'Copy Briefing reference',
+            link: { entity: 'briefing', ref: shortRouteId(briefingId) },
           }}
           title={<span {...appTip(title)}>{title}</span>}
           supportingMetadata={description ? <p className="briefing-detail__description">{description}</p> : undefined}
@@ -697,8 +700,11 @@ export function BriefingDocumentRenderer({
             control: (
               <ChoiceDropdown
                 label={round.publication_mode === 'published-report' ? 'Report history' : 'Round occurrence'}
-                prompt="History" value={round.selected_round_id}
-                choices={roundOptions.map(({ round: summary, label }) => ({ value: summary.id, label }))}
+                prompt="History" value={round.selected_round_id} placement="bottom-end"
+                triggerText={`v${roundOptions.length - roundOptions.findIndex(option => option.round.id === round.selected_round_id)}/${roundOptions.length}`}
+                choices={roundOptions.map(({ round: summary, label }) => ({
+                  value: summary.id, label, copy: { value: shortIdentityRef(summary.id), label: `Copy ${shortIdentityRef(summary.id)}` },
+                }))}
                 onChange={value => onRoundChange?.(value === round.latest_round_id ? null : value)}
               />
             ),

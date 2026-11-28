@@ -235,19 +235,6 @@
   height: 18px;
 }
 
-.detail-pane-header--standard .detail-pane-header__topline-controls {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  min-width: 0;
-  margin-left: auto;
-  max-width: 100%;
-}
-
-.detail-pane-header--standard .detail-pane-header__selector {
-  margin-left: 0;
-}
-
 .detail-pane-header__selector {
   gap: 8px;
   margin-left: auto;
@@ -289,13 +276,6 @@
   position: relative;
   flex: none;
   gap: 6px;
-}
-
-.detail-pane-header__metadata {
-  min-width: 0;
-  color: var(--text-muted);
-  font-size: calc(12px + var(--chrome-text-increment, 0px));
-  line-height: 1.4;
 }
 
 .detail-pane-header__supporting-metadata {
@@ -363,42 +343,124 @@
   margin-left: 0;
 }
 
-.detail-pane-header--versioned .detail-pane-header__main {
-  gap: 8px;
-}
-
-.detail-pane-header--versioned .detail-pane-header__topline {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
-  gap: 12px;
-}
-
-.detail-pane-header--versioned .detail-pane-header__topline-controls {
+/* Entity header: one top-bar row of title, lifecycle state, version selector and ellipsis. */
+.detail-pane-header--entity {
   display: flex;
   align-items: center;
-  justify-content: flex-end;
-  gap: 10px;
+  gap: 8px;
+  min-height: var(--app-header-height);
+  padding: 0 8px 0 var(--app-header-inline-inset);
+  border-bottom: 1px solid var(--neutral-alpha-06);
+}
+
+.app-frame__main-header .detail-pane-header--entity {
+  height: 100%;
+  padding-inline: 12px 8px;
+  border-bottom: 0;
+}
+
+.detail-pane-header--entity .detail-pane-header__title {
+  flex: 1 1 auto;
+  min-width: 48px;
+  margin: 0;
+  color: var(--text-header-title, var(--text-primary));
+  font-size: calc(13px + var(--chrome-text-increment, 0px));
+  font-weight: 600;
+  line-height: 1.3;
+}
+
+.detail-pane-header--entity .detail-pane-header__state,
+.detail-pane-header--entity .detail-pane-header__selector,
+.detail-pane-header--entity .detail-pane-header__menu {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 6px;
+  margin: 0;
+  white-space: nowrap;
+}
+
+.detail-pane-header--entity .detail-pane-header__selector .choice-dropdown__trigger {
+  min-height: 26px;
+  padding: 3px 6px;
+  color: var(--text-secondary);
+}
+
+/* Pane row: the view's tabs or the entity's metadata on the left, the view's actions on the right. */
+.detail-pane-row {
+  display: flex;
+  flex: none;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  min-height: var(--app-header-height);
+  padding: 0 8px 0 var(--detail-content-inline-inset);
+  border-bottom: 1px solid var(--neutral-alpha-06);
+}
+
+.detail-pane-row:not(:has(> .detail-pane-row__leading > :not(.detail-pane-row__metadata), .detail-pane-row__metadata > *, .detail-pane-row__actions > *)) {
+  display: none;
+}
+
+.detail-pane-row__leading {
+  display: flex;
+  flex: 1 1 auto;
+  align-items: center;
+  align-self: stretch;
   min-width: 0;
 }
 
-.detail-pane-header--versioned .detail-pane-header__state {
+.detail-pane-row__metadata {
+  flex: 1 1 auto;
+  min-width: 0;
+  container: detail-pane-metadata / inline-size;
+}
+
+.detail-pane-row__actions {
+  display: flex;
   flex: none;
+  align-items: center;
+}
+
+.detail-pane-row__actions:empty,
+.detail-pane-shell__metadata:empty {
+  display: none;
+}
+
+.detail-pane-shell__metadata {
+  padding: 12px var(--detail-content-inline-inset) 0;
+}
+
+.detail-pane-header__metadata {
+  min-width: 0;
   color: var(--text-muted);
-  font-size: calc(11px + var(--chrome-text-increment, 0px));
-  font-weight: 500;
+  font-size: calc(12px + var(--chrome-text-increment, 0px));
+  line-height: 1.4;
 }
 
-.detail-pane-header--versioned .detail-pane-header__selector {
-  margin-left: 0;
-}
-
-.detail-pane-header--versioned .detail-pane-header__selector-control :is(select, .native-select) {
-  height: 30px;
-  max-width: 180px;
-}
-
-.detail-pane-header--versioned .detail-pane-header__title-row {
+/* Metadata given as items spreads them left, middle and right, and stacks them when the row is very narrow. */
+.detail-pane-metadata-items {
+  display: flex;
+  align-items: center;
   justify-content: space-between;
+  gap: 14px;
+  min-width: 0;
+  white-space: nowrap;
+}
+
+.detail-pane-metadata-items > * {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+@container detail-pane-metadata (max-width: 360px) {
+  .detail-pane-metadata-items {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 2px;
+    padding-block: 6px;
+  }
 }
 
 .detail-pane-header :is(button, a):focus-visible {

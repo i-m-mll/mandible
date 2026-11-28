@@ -1374,6 +1374,7 @@ function AuthRequestDetail({
 
   return (
     <DetailPaneShell
+      headerPlacement="frame"
       className={`auth-detail__pane auth-detail-pane${history ? ' auth-detail-pane--history' : ''}`}
       headerClassName="auth-detail__header"
       headerPrimaryClassName="auth-detail__header-primary"
@@ -1413,6 +1414,7 @@ function AuthRequestDetail({
             canonicalRef: fullId,
             copyRef: `auth:${shortRef}`,
             copyLabel: `Copy auth:${shortRef}`,
+            link: { entity: 'auth', ref: shortRef },
           }}
           title={<span dangerouslySetInnerHTML={{
             __html: linkifyArtifactRefs(renderInlineMarkdown(getAuthTitle(request))),

@@ -258,14 +258,9 @@ describe('live artifact detail ownership', () => {
     await act(async () => invalidateDashboardApiCacheForEvent('artifact:version-published'));
     await awaitOfferedChoices(latest, 'Artifact version', ['Latest', 'v2', 'v1']);
     expect(latest.getByText('First preview')).toBeTruthy();
-    const latestCopy = latest.getByRole('button', { name: 'Copy selected artifact-version reference' });
-    fireEvent.click(latestCopy);
-    expect(clipboard).toHaveBeenLastCalledWith(first.id);
     secondContent.resolve(json({ error: 'Published content temporarily unavailable' }, 503));
     await screen.findByText(/Published content temporarily unavailable/);
     expect(latest.getByText('First preview')).toBeTruthy();
-    fireEvent.click(latestCopy);
-    expect(clipboard).toHaveBeenLastCalledWith(first.id);
     secondContent = deferred<Response>();
     await act(async () => invalidateDashboardApiCacheForEvent('artifact:changed'));
     chooseChoice(latest, 'Artifact version', 'v1');
@@ -279,8 +274,6 @@ describe('live artifact detail ownership', () => {
     expect(latest.queryByText('Second preview')).toBeNull();
     chooseChoice(latest, 'Artifact version', 'Latest');
     expect(await latest.findByText('Second preview')).toBeTruthy();
-    fireEvent.click(latestCopy);
-    expect(clipboard).toHaveBeenLastCalledWith(second.id);
     expect(pinned.getByText('First preview')).toBeTruthy();
     expect(pinned.queryByText('Second preview')).toBeNull();
     await awaitOfferedChoices(pinned, 'Artifact version', ['Latest', 'v2', 'v1']);

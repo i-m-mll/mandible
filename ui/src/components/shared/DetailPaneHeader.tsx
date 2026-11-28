@@ -1,9 +1,16 @@
-import { useIsFrameHeader } from './FrameHeader';
-import { appTip } from './AppHoverTips';
-import type { ReactNode } from 'react';
+import { FadeText } from '@window-shell/react/indicators';
+import { useContext, useMemo, useRef, useState, type ReactNode } from 'react';
+import { createPortal } from 'react-dom';
+import { entityHref, type EntityKind } from '../../../../src/app-routes';
+import { useRegisterCommands, type MandibleCommand } from '../../commands';
+import { useAnchoredMenu } from '../../hooks/useAnchoredMenu';
 import { shortIdentityRef } from '../../identity-refs';
-import { CopyRefButton, DetailHeaderIdentity } from './DetailHeaderIdentity';
-import type { DetailPanePresentation } from './DetailPaneShell';
+import { appTip } from './AppHoverTips';
+import { CommandMenuItems } from './CommandMenuItems';
+import { copyText, CopyRefButton, DetailHeaderIdentity } from './DetailHeaderIdentity';
+import { DetailPaneMenuTrigger } from './DetailPaneMenuTrigger';
+import { DetailPaneRowContext, type DetailPanePresentation } from './DetailPaneShell';
+import { useIsFrameHeader } from './FrameHeader';
 
 type DetailPaneHeaderIdentity = {
   /** Human entity kind or owning context, for example `Issue` or `mandible`. */
@@ -15,6 +22,8 @@ type DetailPaneHeaderIdentity = {
   /** Ordinary ambiguity-safe clipboard ref. Defaults to compacting canonicalRef. */
   copyRef?: string;
   copyLabel?: string;
+  /** The entity's own route, which "Copy link" copies; omit for an entity without one. */
+  link?: { entity: EntityKind; ref: string };
 };
 
 type DetailPaneHeaderSelector = {
@@ -195,81 +204,85 @@ export function DetailPaneHeader({
     );
   }
 
-  const toplineState = variant === 'versioned' ? state : status;
+  const lifecycle = variant === 'versioned' ? state : status;
+  const metadataNode = secondaryMetadata ?? supportingMetadata;
   return (
-    <div
-      className={classNames(
-        'detail-pane-header',
-        `detail-pane-header--${variant}`,
-        className,
-      )}
-      data-detail-pane-header-variant={variant}
-      data-detail-pane-presentation={presentation}
-    >
-      <div className="detail-pane-header__main">
-        {(identity || (toplineState !== undefined && toplineState !== null) || selector) && (
-          <div className="detail-pane-header__topline">
-            {identity && renderIdentity(identity)}
-            {((toplineState !== undefined && toplineState !== null) || selector) && (
-              <div className="detail-pane-header__topline-controls">
-                {toplineState !== undefined && toplineState !== null && (
-                  <div
-                    className={variant === 'versioned'
-                      ? 'detail-pane-header__state'
-                      : 'detail-pane-header__status'}
-                  >
-                    {toplineState}
-                  </div>
-                )}
-                {selector && (
-                  <div
-                    className="detail-pane-header__selector"
-                    role="group"
-                    aria-label={selector.label}
-                  >
-                    <div className="detail-pane-header__selector-control">
-                      {selector.control}
-                    </div>
-                    {selector.copyReference !== false && <CopyRefButton
-                      value={selector.selectedCopyRef ?? shortIdentityRef(selector.selectedCanonicalRef)}
-                      label={
-                        selector.copyLabel
-                        ?? `Copy selected ${selector.label.toLowerCase()} reference`
-                      }
-                    />}
-                  </div>
-                )}
-              </div>
-            )}
+    <>
+      <div
+        className={classNames('detail-pane-header', 'detail-pane-header--entity', className)}
+        data-detail-pane-header-variant={variant}
+        data-detail-pane-presentation={presentation}
+      >
+        <FadeText as="h2" className="detail-pane-header__title">
+          <span id={titleId}>{title}</span>
+        </FadeText>
+        {lifecycle !== undefined && lifecycle !== null && <div className="detail-pane-header__state">{lifecycle}</div>}
+        {selector && (
+          <div className="detail-pane-header__selector" role="group" aria-label={selector.label}>
+            {selector.control}
           </div>
         )}
-        <div className="detail-pane-header__title-row">
-          {supportingMetadata !== undefined && supportingMetadata !== null ? (
-            <div className="detail-pane-header__title-block">
-              <h2 id={titleId} className="detail-pane-header__title" {...(frameHeader ? appTip(titleTooltip) : { title: titleTooltip })}>
-                {title}
-              </h2>
-              <div className="detail-pane-header__supporting-metadata">{supportingMetadata}</div>
-            </div>
-          ) : (
-            <h2 id={titleId} className="detail-pane-header__title" {...(frameHeader ? appTip(titleTooltip) : { title: titleTooltip })}>
-              {title}
-            </h2>
-          )}
-          {actions !== undefined && actions !== null ? (
-            <div
-              className="detail-pane-header__actions"
-              role="group"
-              aria-label={actionsLabel}
-            >
-              {actions}
-            </div>
-          ) : null}
-        </div>
-        {secondaryMetadata !== undefined && secondaryMetadata !== null && (
-          <div className="detail-pane-header__metadata">{secondaryMetadata}</div>
-        )}
+        <EntityMenu identity={identity} registered={frameHeader && presentation === 'main'} />
       </div>
+      <PaneRowParts metadata={metadataNode} actions={actions} actionsLabel={actionsLabel} />
+    </>
+  );
+}
+
+/**
+ * An entity's metadata as up to three items, spread left, middle and right across the pane row, and stacked one per
+ * line when the row is very narrow.
+ */
+export function DetailPaneMetadataItems({ items }: { items: readonly ReactNode[] }): JSX.Element {
+  return <div className="detail-pane-metadata-items">{items.map((item, index) => <span key={index}>{item}</span>)}</div>;
+}
+
+/** Places an entity header's metadata and view actions in the pane row of the shell or row that encloses it. */
+function PaneRowParts({ metadata, actions, actionsLabel }: {
+  metadata: ReactNode;
+  actions: ReactNode;
+  actionsLabel: string;
+}): JSX.Element | null {
+  const hosts = useContext(DetailPaneRowContext);
+  if (!hosts) throw new Error('An entity DetailPaneHeader must be inside a DetailPaneShell or DetailPaneRow');
+  return (
+    <>
+      {metadata !== undefined && metadata !== null && hosts.metadata
+        && createPortal(<div className="detail-pane-header__metadata">{metadata}</div>, hosts.metadata)}
+      {actions !== undefined && actions !== null && hosts.actions
+        && createPortal(<div className="detail-pane-header__actions" role="group" aria-label={actionsLabel}>{actions}</div>, hosts.actions)}
+    </>
+  );
+}
+
+function copyCommand(id: string, title: string, label: string, value: string): MandibleCommand {
+  return { id, title, label, context: 'view', enabled: true, run: () => { void copyText(value).catch(() => undefined); } };
+}
+
+/** The entity's ellipsis: copying its ID and its link. In the main top bar these are also the view's commands. */
+function EntityMenu({ identity, registered }: { identity: DetailPaneHeaderIdentity; registered: boolean }): JSX.Element {
+  const [open, setOpen] = useState(false);
+  const triggerRef = useRef<HTMLButtonElement>(null);
+  const menuRef = useRef<HTMLDivElement>(null);
+  const close = () => setOpen(false);
+  const style = useAnchoredMenu({ open, anchorRef: triggerRef, menuRef, onDismiss: close, placement: 'bottom-end' });
+  const id = identity.copyRef ?? shortIdentityRef(identity.canonicalRef);
+  const link = identity.link && new URL(entityHref(identity.link.entity, identity.link.ref), window.location.origin).href;
+  const commands = useMemo(() => [
+    copyCommand('detail.copyId', 'Copy ID', `Copy ${id}`, id),
+    ...(link ? [copyCommand('detail.copyLink', 'Copy link', `Copy link to ${id}`, link)] : []),
+  ], [id, link]);
+  useRegisterCommands(registered ? commands : NO_COMMANDS);
+  return (
+    <div className="detail-pane-header__menu">
+      <DetailPaneMenuTrigger buttonRef={triggerRef} label="More" expanded={open} onClick={() => setOpen(current => !current)} />
+      {open && (
+        <div ref={menuRef} className="detail-pane-menu app-anchored-menu" role="menu" popover="manual" style={style}>
+          <CommandMenuItems commands={commands} onClose={close} />
+        </div>
+      )}
     </div>
   );
 }
+
+const NO_COMMANDS: readonly MandibleCommand[] = [];

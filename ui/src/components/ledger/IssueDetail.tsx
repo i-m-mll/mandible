@@ -125,6 +125,8 @@ export function partitionUmbrellaChildren(detail: LedgerIssueDetailProjection): 
 type LedgerIssueDetailProps = {
   detail: LedgerIssueDetailProjection;
   compact?: boolean;
+  /** 'frame' puts the entity header in the window's top bar; for the view's own detail pane. */
+  headerPlacement?: 'pane' | 'frame';
   presentation?: DetailPanePresentation;
   hydrating?: boolean;
   fullLoadFailed?: boolean;
@@ -152,6 +154,7 @@ export function LedgerIssueDetail({
   detail,
   compact = false,
   presentation = 'main',
+  headerPlacement = 'pane',
   hydrating = false,
   fullLoadFailed = false,
   actionInFlight = false,
@@ -489,6 +492,7 @@ export function LedgerIssueDetail({
   return (
     <DetailPaneShell
       presentation={presentation}
+      headerPlacement={headerPlacement}
       className={`ledger-issue-detail${compact ? ' ledger-issue-detail--compact' : ''}`}
       headerClassName="ledger-issue-detail__header"
       headerPrimaryClassName="ledger-issue-detail__header-primary"
@@ -504,6 +508,7 @@ export function LedgerIssueDetail({
             canonicalRef: `${projectRef}/${detail.id}`,
             copyRef: `${projectRef}/${detail.display_id}`,
             copyLabel: `Copy ${projectRef}/${detail.display_id}`,
+            link: { entity: 'issue', ref: `${projectRef}/${detail.display_id}` },
           }}
           title={<span dangerouslySetInnerHTML={{ __html: renderInlineMarkdown(detail.title) }} />}
           status={(

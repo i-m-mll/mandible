@@ -346,10 +346,11 @@ describe('artifact-backed Briefing rounds', () => {
     expect(`${window.location.pathname}${window.location.search}`).toBe('/briefing/briefing:65db040');
 
     expect(screen.queryByText(FULL_BRIEFING_ID)).toBeNull();
-    const roundCopy = await screen.findByRole('button', { name: 'Copy selected round reference' });
-    fireEvent.click(roundCopy);
+    fireEvent.click(await screen.findByRole('button', { name: 'Round occurrence' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Copy briefing-round:c76f940' }));
     await waitFor(() => expect(writeText).toHaveBeenCalledWith('briefing-round:c76f940'));
-    fireEvent.click(screen.getByRole('button', { name: 'Copy Briefing reference' }));
+    fireEvent.click(screen.getByRole('button', { name: 'More' }));
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Copy briefing:65db040' }));
     await waitFor(() => expect(writeText).toHaveBeenCalledWith('briefing:65db040'));
 
     fireEvent.click(screen.getByRole('button', { name: 'Briefing actions' }));
