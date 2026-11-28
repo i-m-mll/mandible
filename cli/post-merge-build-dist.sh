@@ -83,7 +83,7 @@ fi
 
 if [[ "$build_needed" == "true" || "$desktop_build_needed" == "true" ]]; then
   err "[post-merge-build] checking out the pinned window shell"
-  "$runtime" "$repo_root/scripts/window-shell-source.mjs"
+  "$runtime" "$repo_root/scripts/window-shell-checkout.mjs"
 fi
 
 # Keep the daemon-selected runtime PATH. A login shell can silently switch

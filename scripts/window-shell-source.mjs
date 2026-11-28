@@ -1,7 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
-import { fileURLToPath } from 'node:url';
 
 export const WINDOW_SHELL = 'vendor/window-shell';
 
@@ -49,8 +48,4 @@ export function obtainWindowShell(root) {
   if (!entry) return undefined;
   run('git', ['submodule', 'update', '--init', '--', WINDOW_SHELL], root, undefined, 120_000);
   return entry.split(/\s/)[1];
-}
-
-if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
-  obtainWindowShell(path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..'));
 }
