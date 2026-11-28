@@ -4,6 +4,7 @@ import {
   useCallback,
   useContext,
   useLayoutEffect,
+  useMemo,
   useRef,
   useState,
   type CSSProperties,
@@ -19,9 +20,11 @@ const OVERSCAN_ROWS = 10;
 const PADDING_START_PX = 4;
 const PADDING_END_PX = 8;
 
-type SidebarTreeRowState = { tabIndex: 0 | -1 };
-const TAB_STOP: SidebarTreeRowState = { tabIndex: 0 };
-const NOT_TAB_STOP: SidebarTreeRowState = { tabIndex: -1 };
+type SidebarTreeRowState = {
+  tabIndex: 0 | -1;
+  /** Move focus to the row `key`, once it is mounted. */
+  focusRow(key: string): void;
+};
 
 const SidebarTreeRowContext = createContext<SidebarTreeRowState | null>(null);
 
@@ -206,6 +209,13 @@ export function SidebarTree<T>({
     if (next !== null && next !== index && next >= 0) moveTo(next);
   };
 
+  const focusRow = useCallback((key: string) => {
+    setActiveKey(key);
+    pendingFocusRef.current = key;
+  }, []);
+  const tabStop = useMemo(() => ({ tabIndex: 0 as const, focusRow }), [focusRow]);
+  const notTabStop = useMemo(() => ({ tabIndex: -1 as const, focusRow }), [focusRow]);
+
   const items = virtualizer.getVirtualItems();
   return (
     <div
@@ -244,7 +254,7 @@ export function SidebarTree<T>({
               onDragStartCapture={hold}
               {...rowAttributes?.(row)}
             >
-              <SidebarTreeRowContext.Provider value={item.index === tabStopIndex ? TAB_STOP : NOT_TAB_STOP}>
+              <SidebarTreeRowContext.Provider value={item.index === tabStopIndex ? tabStop : notTabStop}>
                 {renderRow(row)}
               </SidebarTreeRowContext.Provider>
             </div>
