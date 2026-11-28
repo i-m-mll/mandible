@@ -14,7 +14,7 @@ import {
   type ViewTab,
 } from '../../src/app-routes';
 
-export type { AppRoute, EntityKind, ParsedAppPath, ViewTab };
+export type { ParsedAppPath, ViewTab };
 export { entityHref, viewHref };
 
 export type EntityTarget = { kind: EntityKind; ref: string };
@@ -40,7 +40,7 @@ export const VIEW_SIDEBAR_HIDDEN_VALUE = 'hidden';
 // consumers resolve prefixes with honest zero/one/many handling. UUIDs keep
 // the established 8-char form, while typed long-hex refs reuse the common
 // 7-char resource-ref display contract.
-export const SHORT_ROUTE_ID_LENGTH = 8;
+const SHORT_ROUTE_ID_LENGTH = 8;
 const FULL_UUID_RE = /^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$/;
 const TYPED_LONG_HEX_REF_RE = /^[a-z][a-z0-9-]*:[0-9a-f]{12,64}$/i;
 const FULL_PROJECT_ID_RE = /^prj_[a-z0-9_]{12,}$/i;

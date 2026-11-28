@@ -1,13 +1,13 @@
 import { Icon, type IconName } from '../icons/Icon';
-export type PlanEntryStatus = 'pending' | 'in_progress' | 'completed';
+type PlanEntryStatus = 'pending' | 'in_progress' | 'completed';
 
-export type PlanEntry = {
+type PlanEntry = {
   text: string;
   status: PlanEntryStatus;
   priority?: string;
 };
 
-export type PlanBlockProps = {
+type PlanBlockProps = {
   content: string;
 };
 
@@ -84,7 +84,7 @@ function parseMarkdownPlan(content: string): PlanEntry[] {
     .filter((entry): entry is PlanEntry => entry !== null);
 }
 
-export function parsePlanEntries(content: string): PlanEntry[] {
+function parsePlanEntries(content: string): PlanEntry[] {
   const jsonEntries = parseJsonPlan(content);
   if (jsonEntries && jsonEntries.length > 0) {
     return jsonEntries;

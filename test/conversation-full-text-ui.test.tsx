@@ -38,7 +38,6 @@ beforeEach(async () => {
   mockConversationMetadataTransport();
   vi.stubGlobal('ResizeObserver', class { observe() {} unobserve() {} disconnect() {} });
   vi.spyOn(api, 'getConversationWindow').mockImplementation(() => new Promise(() => {}));
-  vi.spyOn(api, 'getConversationStructure').mockImplementation(() => new Promise(() => {}));
   vi.spyOn(api, 'getConversationControl').mockImplementation(() => new Promise(() => {}));
   vi.spyOn(api, 'getConversationLiveProjection').mockImplementation(() => new Promise(() => {}));
   vi.spyOn(api, 'listWorkflows').mockResolvedValue([]);

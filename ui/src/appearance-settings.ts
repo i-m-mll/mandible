@@ -29,7 +29,7 @@ export const DEFAULT_APPEARANCE_SETTINGS: AppearanceSettings = Object.freeze({
   detailFontSize: 12,
 });
 
-export function normalizeAppearanceSetting(
+function normalizeAppearanceSetting(
   key: UserAppearanceSettingKey,
   value: string | null | undefined,
 ): string {

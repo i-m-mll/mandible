@@ -43,14 +43,14 @@ export type LedgerLinkType = (typeof LEDGER_LINK_TYPES)[number];
 export const DEFAULT_LINK_TYPE: LedgerLinkType = 'references';
 
 /** True for the entity ref types the ledger relationship route accepts. */
-export function isLedgerEndpointRefType(
+function isLedgerEndpointRefType(
   refType: SpaceItemRefType | null | undefined,
 ): refType is 'issue' | 'comment' {
   return refType === 'issue' || refType === 'comment';
 }
 
 /** True if `value` is one of the 9 valid ledger link types. */
-export function isLedgerLinkType(value: unknown): value is LedgerLinkType {
+function isLedgerLinkType(value: unknown): value is LedgerLinkType {
   return (
     typeof value === 'string' && (LEDGER_LINK_TYPES as readonly string[]).includes(value)
   );
@@ -96,7 +96,7 @@ export type ResolvedSpaceEdge = {
  * endpoint, unbound occurrence, or self-loop) — matching the C4 CLI's "not
  * promotable" result.
  */
-export type PromotionVerdict =
+type PromotionVerdict =
   | {
       promotable: true;
       sourceRef: string;
@@ -114,7 +114,7 @@ function endpointLabel(occurrence: SpaceOccurrence | null, item: SpaceItem | nul
 }
 
 /** Resolve one edge endpoint (occurrence id) against the occurrence/item indices. */
-export function resolveEndpoint(
+function resolveEndpoint(
   occurrenceId: string,
   occurrencesById: Record<string, SpaceOccurrence>,
   itemsById: Record<string, SpaceItem>,
@@ -258,13 +258,4 @@ function sameSpaceEdge(left: SpaceEdge, right: SpaceEdge): boolean {
     left.updated_at === right.updated_at &&
     sameUnknownRecord(left.metadata, right.metadata)
   );
-}
-
-/** Apply an optimistic label edit to one edge in a list (edit preview). */
-export function applyOptimisticLabel(
-  edges: SpaceEdge[],
-  id: string,
-  label: string | null,
-): SpaceEdge[] {
-  return edges.map((e) => (e.id === id ? { ...e, label } : e));
 }

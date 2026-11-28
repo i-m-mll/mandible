@@ -76,7 +76,7 @@ import {
   shouldPersistSettingValue,
 } from './settings-behavior';
 
-export type SettingsViewProps = {
+type SettingsViewProps = {
   settings: Record<string, string>;
   onSave: (key: string, value: string) => Promise<void>;
   loadError?: string | null;

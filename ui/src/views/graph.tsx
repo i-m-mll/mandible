@@ -1316,4 +1316,3 @@ export async function warmInitialData(params: Record<string, string>): Promise<v
   await queryClient.fetchQuery(issueDetailOptions(issueId));
 }
 
-export default GraphView;

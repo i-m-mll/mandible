@@ -864,5 +864,3 @@ export function SpaceBoardRenderer({ projectId, spaceId, factPacket }: SpaceRend
     </div>
   );
 }
-
-export default SpaceBoardRenderer;

@@ -44,13 +44,11 @@ export const appColors = {
   textPrimaryMuted: 'var(--text-primary-muted)',
   textPrimarySoft: 'var(--text-primary-soft)',
 } as const;
-
-export type AppColor = keyof typeof appColors;
 export const APP_THEME_MODES = ['system', 'dark', 'light'] as const;
-export type AppThemeMode = typeof APP_THEME_MODES[number];
-export type ResolvedAppTheme = 'dark' | 'light';
+type AppThemeMode = typeof APP_THEME_MODES[number];
+type ResolvedAppTheme = 'dark' | 'light';
 export const TERMINAL_THEME_IDS = ['mandible', 'github', 'solarized', 'one', 'high-contrast'] as const;
-export type TerminalThemeId = typeof TERMINAL_THEME_IDS[number];
+type TerminalThemeId = typeof TERMINAL_THEME_IDS[number];
 
 export const TERMINAL_THEME_LABELS: Record<TerminalThemeId, string> = {
   mandible: 'Mandible',
@@ -60,7 +58,7 @@ export const TERMINAL_THEME_LABELS: Record<TerminalThemeId, string> = {
   'high-contrast': 'High contrast',
 };
 
-export type TerminalTheme = {
+type TerminalTheme = {
   background: string;
   foreground: string;
   cursor: string;

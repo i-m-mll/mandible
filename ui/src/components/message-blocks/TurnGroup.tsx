@@ -6,7 +6,7 @@
 
 import type { ComponentChildren } from 'preact';
 
-export type TurnGroupProps = {
+type TurnGroupProps = {
   speaker: 'user' | 'assistant' | 'system';
   children: ComponentChildren;
   footer?: ComponentChildren;

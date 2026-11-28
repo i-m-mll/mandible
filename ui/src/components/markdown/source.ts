@@ -162,7 +162,7 @@ export function replaceMarkdownSource(state: EditorState, value: string) {
   };
 }
 
-export function textReplacement(document: Text, replacement: string) {
+function textReplacement(document: Text, replacement: string) {
   const previous = document.toString();
   let from = 0;
   const prefixLimit = Math.min(previous.length, replacement.length);

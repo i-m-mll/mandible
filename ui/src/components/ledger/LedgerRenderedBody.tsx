@@ -4,7 +4,7 @@ import { parseCommentRefTarget, parseIssueRefTarget } from '../../../../src/ledg
 import { renderMarkdown } from '../../lib/markdown';
 import { attachResourceRefResolution, issueRouteHref, linkifyResourceRefs } from '../../resource-refs';
 
-export type LedgerRenderedBodyContext = {
+type LedgerRenderedBodyContext = {
   id: string;
   display_id: string;
   project: {

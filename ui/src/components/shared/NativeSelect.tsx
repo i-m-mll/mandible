@@ -3,7 +3,7 @@ import { forwardRef } from 'preact/compat';
 import { Icon } from '../icons/Icon';
 import './NativeSelect.css';
 
-export type NativeSelectProps = JSX.SelectHTMLAttributes<HTMLSelectElement>;
+type NativeSelectProps = JSX.SelectHTMLAttributes<HTMLSelectElement>;
 
 export const NativeSelect = forwardRef<HTMLSelectElement, NativeSelectProps>(function NativeSelect(
   { className, class: classAttribute, children, ...props },

@@ -1,16 +1,16 @@
 import { useMemo, useState } from 'preact/hooks';
 import { DisclosureFooter } from '../shared/DisclosureFooter';
 
-export type DiffLineKind = 'context' | 'add' | 'remove';
+type DiffLineKind = 'context' | 'add' | 'remove';
 
-export type DiffLine = {
+type DiffLine = {
   kind: DiffLineKind;
   text: string;
   oldLine?: number;
   newLine?: number;
 };
 
-export type DiffHunk = {
+type DiffHunk = {
   oldStart: number;
   oldLines: number;
   newStart: number;
@@ -18,14 +18,14 @@ export type DiffHunk = {
   lines: DiffLine[];
 };
 
-export type StructuredDiff = {
+type StructuredDiff = {
   filePath: string;
   additions: number;
   deletions: number;
   hunks: DiffHunk[];
 };
 
-export type FileEditBlockProps = {
+type FileEditBlockProps = {
   filePath: string;
   oldString: string;
   newString: string;
@@ -120,7 +120,7 @@ function hunkFromOps(lines: DiffLine[]): DiffHunk {
   };
 }
 
-export function computeStructuredDiff(
+function computeStructuredDiff(
   filePath: string,
   oldString: string,
   newString: string,

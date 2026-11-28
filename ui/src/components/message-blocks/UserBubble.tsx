@@ -14,7 +14,7 @@ import { renderMarkdown } from '../../lib/markdown';
 import { linkifyResourceRefs } from '../../resource-refs';
 import { codexUserMessageParts } from './codexUserMessage';
 
-export type UserBubbleProps = {
+type UserBubbleProps = {
   text: string;
   provider?: string;
   getDisclosureExpanded?: (key: string) => boolean | undefined;
@@ -64,13 +64,13 @@ function codexQuestionReplies(text: string): QuestionReply[] | null {
   }
 }
 
-export type InstructionMessageMeta = {
+type InstructionMessageMeta = {
   filename: 'AGENTS.md' | 'CLAUDE.md';
   scope: 'Project' | 'Global';
   path: string;
 };
 
-export function getInstructionMessageMeta(content: string): InstructionMessageMeta | null {
+function getInstructionMessageMeta(content: string): InstructionMessageMeta | null {
   const firstLine = content.split(/\r?\n/, 1)[0]?.trim() ?? '';
   const match = firstLine.match(/^#?\s*(AGENTS\.md|CLAUDE\.md) instructions for (.+)$/i);
   if (!match) return null;
@@ -78,16 +78,6 @@ export function getInstructionMessageMeta(content: string): InstructionMessageMe
   const path = match[2].trim();
   const scope = /\/(\.claude|\.dotfiles)(\/|$)|^~\/\.claude\//.test(path) ? 'Global' : 'Project';
   return { filename, scope, path };
-}
-
-export function userMessageVisibleText(text: string, provider?: string): string {
-  const instruction = getInstructionMessageMeta(text);
-  if (instruction) return `${instruction.scope} ${instruction.filename} ${instruction.path}`;
-  const replies = provider === 'codex' ? codexQuestionReplies(text) : null;
-  if (replies) return replies.map(({ question, answer }) => `${question}\n${answer}`).join('\n');
-  const parts = provider === 'codex' ? codexUserMessageParts(text) : null;
-  return parts ? parts.map((part) => part.kind === 'text' ? part.text
-    : ['Browser comments', ...part.comments.map(({ number, comment }) => `User Comment ${number}\n${comment}\nBrowser evidence`)].join('\n')).join('\n') : text;
 }
 
 export function UserBubble({ text, provider, getDisclosureExpanded, onDisclosureExpandedChange }: UserBubbleProps): JSX.Element {

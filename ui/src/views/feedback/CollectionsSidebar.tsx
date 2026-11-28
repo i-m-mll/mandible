@@ -33,7 +33,7 @@ type BriefingSidebarOccurrence = {
   collection: FeedbackCollection;
 };
 
-export type CollectionsSidebarProps = {
+type CollectionsSidebarProps = {
   collections: readonly FeedbackCollection[];
   bundles?: readonly BriefingBundle[];
   groups?: readonly BriefingGroup[];
@@ -503,5 +503,3 @@ export function CollectionsSidebar({
     </ViewSidebar>
   );
 }
-
-export default CollectionsSidebar;

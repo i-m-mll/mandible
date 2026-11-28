@@ -57,7 +57,7 @@ const GROUPS_CACHE_KEY = 'spaces-tree:groups:v1';
 /** Stable sentinel id for the top-level (null project) group. */
 const TOP_LEVEL_GROUP_ID = '__top_level__';
 
-export type SpacesSidebarProps = {
+type SpacesSidebarProps = {
   /** Hide the whole sidebar (the shared view-sidebar toggle). */
   hidden?: boolean;
   /** Reconcile route selection only while the owning Spaces view is active. */
@@ -824,5 +824,3 @@ export function SpacesSidebar({
     </ViewSidebar>
   );
 }
-
-export default SpacesSidebar;

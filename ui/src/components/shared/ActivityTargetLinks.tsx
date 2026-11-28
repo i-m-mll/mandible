@@ -8,7 +8,7 @@ export type ActivityTargetLabel = { label: string; selection?: ChatRouteTarget }
 export type ActivityTargetLabels = Readonly<Record<string, ActivityTargetLabel>>;
 export const ActivityTargetLabelsContext = createContext<ActivityTargetLabels>({});
 
-export function activityTargetFallbackLabel(target: ActivityTarget): string {
+function activityTargetFallbackLabel(target: ActivityTarget): string {
   const nativeId = target.kind === 'thread' ? target.sessionId : target.kind === 'pending-thread' ? target.clientThreadId : target.agentId;
   return target.labelHint || nativeId.slice(0, 8);
 }

@@ -53,7 +53,7 @@ export type SpaceRendererMountProps = {
   factPacket?: SpaceFactPacket | null;
 };
 
-export type SpacesViewShellProps = {
+type SpacesViewShellProps = {
   /** Project scope threaded down to whichever renderer is mounted. */
   projectId: string;
   /** Canonical ledger Space id, or null when no Space is selected yet. */
@@ -257,5 +257,3 @@ export function SpacesViewShell({
     </section>
   );
 }
-
-export default SpacesViewShell;

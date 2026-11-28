@@ -403,4 +403,3 @@ export async function warmInitialData(params: Record<string, string>, { instance
   });
 }
 
-export default BriefingView;

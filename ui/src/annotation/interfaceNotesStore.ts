@@ -18,7 +18,7 @@ import { interfaceNoteWriteSettled, InterfaceNotesApiError, type InterfaceNoteDr
  * One app's notes per page: Mandible's own, or the embedding app's.
  */
 
-export type InterfaceNotesEnvironment = {
+type InterfaceNotesEnvironment = {
   /** The app whose unfiled notes this page shows. */
   app: string;
   /** The embedding page's origin, recorded on its notes; null on Mandible's own interface. */
@@ -32,7 +32,7 @@ export type InterfaceNotesEnvironment = {
   storageScope: string;
 };
 
-export type InterfaceNotesSnapshot = {
+type InterfaceNotesSnapshot = {
   ready: boolean;
   unfiled: InterfaceNote[];
   loadedIssue: { id: string; notes: InterfaceNote[] } | null;
@@ -40,7 +40,7 @@ export type InterfaceNotesSnapshot = {
   epoch: number;
 };
 
-export type ReconcileResult = { ok: true } | { ok: false; error: string };
+type ReconcileResult = { ok: true } | { ok: false; error: string };
 
 type PendingWrite =
   | { kind: 'create'; input: InterfaceNoteDraft; at: number }
@@ -458,7 +458,7 @@ export function getInterfaceNotesSnapshot(): InterfaceNotesSnapshot {
   return snapshot;
 }
 
-export function subscribeInterfaceNotes(listener: () => void): () => void {
+function subscribeInterfaceNotes(listener: () => void): () => void {
   listeners.add(listener);
   return () => listeners.delete(listener);
 }

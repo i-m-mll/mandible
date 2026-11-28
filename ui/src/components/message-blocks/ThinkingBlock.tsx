@@ -4,7 +4,7 @@ import { CompactActivityRow } from '../shared/ChatDisclosure';
 import { presentReasoning } from '../../../../src/presentation/activity-presentation';
 import { ReasoningDetails } from '../shared/ReasoningDetails';
 
-export type ThinkingBlockProps = {
+type ThinkingBlockProps = {
   content: string;
   defaultCollapsed?: boolean;
   expanded?: boolean;

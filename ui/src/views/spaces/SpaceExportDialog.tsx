@@ -100,4 +100,3 @@ export function SpaceExportDialog({ spaceId,projectId,onClose,onImported,savedGe
     </DetailPaneShell>
   </section>;
 }
-export default SpaceExportDialog;

@@ -3,7 +3,7 @@ import { useEffect, useId, useRef, useState } from 'preact/hooks';
 import { DisclosureChevronIcon } from './DisclosureChevronIcon';
 import { ActivityEventItem } from './ActivityEventItem';
 
-export type CompactActivityDisclosure = {
+type CompactActivityDisclosure = {
   content: ComponentChildren;
   regionLabel: string;
   expanded?: boolean;
@@ -11,7 +11,7 @@ export type CompactActivityDisclosure = {
   onExpandedChange?: (expanded: boolean, trigger?: HTMLElement) => void;
 };
 
-export type CompactActivityRowProps = {
+type CompactActivityRowProps = {
   icon?: JSX.Element;
   summary: string;
   summaryContent?: ComponentChildren;

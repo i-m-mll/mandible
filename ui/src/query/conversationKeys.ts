@@ -1,4 +1,4 @@
-import type { ConversationSidebarResponse, ConversationWindowRequest } from '../api';
+import type { ConversationWindowRequest } from '../api';
 
 type SidebarRequest = Parameters<typeof import('../api').getConversationSidebar>[0];
 
@@ -28,7 +28,7 @@ export function normalizeSidebarFilters(filters: ConversationSidebarFilters): Co
   };
 }
 
-export type ConversationWindowTarget = { expected_position_space_id?: string } & (
+type ConversationWindowTarget = { expected_position_space_id?: string } & (
   | { kind: 'initial' | 'latest'; value: null; limit: number | null; view?: 'display' }
   | { kind: 'block' | 'turn'; value: string; limit: number | null; view?: 'display' }
   | { kind: 'position'; value: number; limit: number | null; view?: 'display' });
@@ -72,5 +72,3 @@ export const conversationKeys = {
     ['chat', 'conversation', id, 'window', target] as const
   ),
 };
-
-export type ConversationSidebarQueryData = ConversationSidebarResponse;

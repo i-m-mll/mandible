@@ -1,7 +1,7 @@
 import type { ConversationSpawnFailure, ConversationSpawnReceipt } from '../api.js';
 
 export type NewChatProvider = 'codex' | 'claude_code';
-export type NewChatPlacement = {
+type NewChatPlacement = {
   kind: 'projectless' | 'project';
   projectId: string | null;
   checkoutId: string | null;
@@ -16,7 +16,7 @@ export type NewChatDraft =
   | (DraftIdentity & { state: 'accepted'; provider: NewChatProvider; conversationId: string; spawn: ConversationSpawnReceipt })
   | (DraftIdentity & { state: 'abandoned' });
 
-export type NewChatDraftAction =
+type NewChatDraftAction =
   | { type: 'choose'; provider: NewChatProvider }
   | { type: 'fail'; failure: ConversationSpawnFailure }
   | { type: 'retry' }

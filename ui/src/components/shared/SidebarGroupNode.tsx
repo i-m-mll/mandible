@@ -42,7 +42,7 @@ type SidebarGroupNodeCommonProps = {
   reorder?: SidebarReorderBinding;
 };
 
-export type SidebarGroupNodeProps = SidebarGroupNodeCommonProps & (
+type SidebarGroupNodeProps = SidebarGroupNodeCommonProps & (
   | {
     presentation: 'category';
     leadingIcon?: never;

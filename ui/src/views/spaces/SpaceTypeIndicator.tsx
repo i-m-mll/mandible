@@ -6,14 +6,14 @@ const SPACE_TYPE_ICONS = {
   canvas: 'spaceCanvas', document: 'spaceDocument', board: 'spaceBoard', collection: 'spaceCollection',
 } satisfies Record<SpaceRenderer, IconName>;
 
-export const SPACE_TYPE_LABELS: Record<SpaceRenderer, string> = {
+const SPACE_TYPE_LABELS: Record<SpaceRenderer, string> = {
   canvas: 'Canvas',
   document: 'Document',
   board: 'Board',
   collection: 'Collection',
 };
 
-export function isSpaceRenderer(value: unknown): value is SpaceRenderer {
+function isSpaceRenderer(value: unknown): value is SpaceRenderer {
   return (
     value === 'canvas' ||
     value === 'document' ||

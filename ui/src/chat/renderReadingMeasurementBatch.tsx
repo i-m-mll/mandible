@@ -28,5 +28,3 @@ export function createReadingRowBatchRenderer(
     return { elements, dispose: () => render(null, host) };
   };
 }
-
-export { readingRowPrimaryActions, readingRowTurnId } from './readingRowActions';

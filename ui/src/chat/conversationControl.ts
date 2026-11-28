@@ -1,6 +1,6 @@
 import type { ConversationControlSnapshot } from '../api';
 
-export type ConversationExecutionState = {
+type ConversationExecutionState = {
   phase: 'idle' | 'starting' | 'queued' | 'running' | 'waiting' | 'stopping' | 'terminal' | 'unknown';
   isExecuting: boolean;
   canInterrupt: boolean;
@@ -31,14 +31,14 @@ export function conversationExecutionState(snapshot: ConversationControlSnapshot
 }
 
 /** A state that keeps Send blocked until something outside the composer changes. */
-export type ConversationControlBlocker = {
+type ConversationControlBlocker = {
   key: string;
   severity: 'info' | 'warning';
   title: string;
   detail: string;
 };
 
-export type ConversationControlPresentation = {
+type ConversationControlPresentation = {
   sendable: boolean;
   /** Reported once in the Chat header; transient transitions have none. */
   blocker: ConversationControlBlocker | null;

@@ -1,4 +1,4 @@
-export type SettingSave = (key: string, value: string) => Promise<void>;
+type SettingSave = (key: string, value: string) => Promise<void>;
 
 export function shouldPersistSettingValue(
   value: string,

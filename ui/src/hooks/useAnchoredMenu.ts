@@ -4,7 +4,7 @@ import { useLayoutEffect, useRef, useState } from 'preact/hooks';
 
 export type AnchoredMenuPlacement = 'bottom-start' | 'bottom-end' | 'top-start' | 'top-end';
 
-export type UseAnchoredMenuOptions = {
+type UseAnchoredMenuOptions = {
   open: boolean;
   anchorRef: RefObject<HTMLElement>;
   menuRef: RefObject<HTMLElement>;

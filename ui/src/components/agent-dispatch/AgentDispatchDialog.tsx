@@ -30,7 +30,7 @@ import {
   type AgentDispatchSubject,
 } from '../../api';
 
-export type AgentDispatchDialogProps = {
+type AgentDispatchDialogProps = {
   subject: AgentDispatchSubject;
   /** The human instruction. Shown verbatim; the server stores it verbatim. */
   instruction: string;
@@ -196,5 +196,3 @@ export function AgentDispatchDialog({
     </div>
   );
 }
-
-export default AgentDispatchDialog;

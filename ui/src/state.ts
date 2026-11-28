@@ -722,8 +722,6 @@ function saveCachedState(state: AppState): void {
     // Ignore storage quota errors (private browsing, etc.)
   }
 }
-
-export type { AppState, AppAction };
 export {
   appReducer,
   applySSEEvent,

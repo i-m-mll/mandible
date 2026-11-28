@@ -9,7 +9,7 @@
 
 import type { SpaceSelection } from './types';
 
-export type CollectionViewState = {
+type CollectionViewState = {
   /** Free-text item filter applied across the tree + shelf. */
   itemFilter: string;
   /** Currently selected occurrence/item ids (UI selection, not persisted to the ledger). */

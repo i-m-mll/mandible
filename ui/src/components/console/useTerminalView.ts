@@ -6,7 +6,7 @@ import { restartConsoleSession, startConsoleSession } from '../../api';
 import { getTerminalTheme } from '../../theme';
 import { browserSessionFetch } from '../../client-auth-token';
 
-export type TerminalViewState = {
+type TerminalViewState = {
   containerRef: { current: HTMLDivElement | null };
   wsStatus: 'connecting' | 'open' | 'closed' | 'error';
   showDebugTerminal: boolean;

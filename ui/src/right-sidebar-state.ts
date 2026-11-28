@@ -3,7 +3,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'preact/hooks'
 export const APP_RIGHT_SIDEBAR_DEFAULT_MIN_WIDTH = 300;
 export const APP_RIGHT_SIDEBAR_DEFAULT_MAX_WIDTH = 720;
 
-export type AppRightSidebarState = { open: boolean; width: number };
+type AppRightSidebarState = { open: boolean; width: number };
 const storageKey = (scope: string) => `mandible_app_right_sidebar:${scope}:v1`;
 
 function normalize(value: unknown, fallback: AppRightSidebarState, minWidth: number, maxWidth: number): AppRightSidebarState {

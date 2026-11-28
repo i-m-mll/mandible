@@ -95,7 +95,7 @@ export function MessageGroup({
             input={block.input}
             active={Boolean(block.executionActive && !result)}
             detailsAvailable={block.source?.detailsLoaded === false}
-            result={result as import('../message-blocks/ToolUseBlock').ToolResultContentBlock | null}
+            result={result as import('../../../../src/presentation/types').ToolResultContentBlock | null}
             defaultExpanded={defaultExpanded}
             withinCollection={withinCollection}
             getDisclosureExpanded={getDisclosureExpanded ? (key,defaultExpanded)=>getDisclosureExpanded(`tool:${block.id}:${key}`,defaultExpanded) : undefined}

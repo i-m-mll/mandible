@@ -2,7 +2,7 @@ import { useLayoutEffect, useState } from 'preact/hooks';
 import { installTitleBarDrag, shellHost } from '@window-shell/browser/titlebar';
 import { getNativeWindowCapabilities, startDesktopWindowDrag, toggleDesktopWindowZoom } from './api';
 
-export interface NativeWindowActions {
+interface NativeWindowActions {
   startDrag(): Promise<void>;
   toggleZoom(): Promise<void>;
 }

@@ -2,7 +2,7 @@ import type { ComponentChildren } from 'preact';
 import type { JSX } from 'preact/jsx-runtime';
 import { useEffect, useRef } from 'preact/hooks';
 
-export type ChatOverlayProps = {
+type ChatOverlayProps = {
   open: boolean;
   titleId: string;
   className?: string;

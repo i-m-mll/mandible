@@ -28,7 +28,7 @@ export function suggestionEdits(length: number, edits: readonly MarkdownSourceEd
 
 const graphemes = new Intl.Segmenter();
 
-export function briefingSuggestionSegments(source: string, working: string, composition: ChangeSet): Segment[] {
+function briefingSuggestionSegments(source: string, working: string, composition: ChangeSet): Segment[] {
   const changes: Change[] = [];
   composition.iterChangedRanges((start, end, newStart, newEnd) => changes.push(new Change(start, end, newStart, newEnd)));
   const anchors = graphemes.segment(source);

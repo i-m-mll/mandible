@@ -5,7 +5,7 @@ import type { ReviewRange, ReviewRangeKind, StandingNotePresentation } from '../
 import type { MarkdownDocumentHandle, MarkdownSelection, MarkdownSourceRange } from '../MarkdownDocument';
 import { useDocumentComments, type DocumentCommentSelection, type DocumentCommentThread } from './DocumentComments';
 
-export function standingNoteThread(note: StandingNotePresentation, range: MarkdownSourceRange | null): DocumentCommentThread {
+function standingNoteThread(note: StandingNotePresentation, range: MarkdownSourceRange | null): DocumentCommentThread {
   return { id: note.id, quote: note.quote, author: note.author, createdAt: note.created_at, range,
     body: note.body, resolved: note.resolved };
 }

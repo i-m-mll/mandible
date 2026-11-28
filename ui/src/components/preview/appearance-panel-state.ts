@@ -1,5 +1,5 @@
 export type PanelPoint = { x: number; y: number };
-export type AppearancePanelState = { version: 1; open: boolean; collapsed: boolean; position: PanelPoint | null };
+type AppearancePanelState = { version: 1; open: boolean; collapsed: boolean; position: PanelPoint | null };
 export const APPEARANCE_PANEL_DEFAULTS: AppearancePanelState = { version: 1, open: false, collapsed: false, position: null };
 
 export function normalizeAppearancePanelState(value: unknown): AppearancePanelState {

@@ -33,15 +33,13 @@ import type { FullTextSearchPending, FullTextSearchResponse } from '../../src/co
 import { FullTextSearchError, isFullTextSearchTerminal, readFullTextSearch, type SearchReadOptions, type SearchSnapshot } from './query/fullTextSearch';
 import type { ChatAttachment } from '../../src/conversation-control/attachments';
 import type { NotificationListItem, NotificationListResponse, ReadAllResult } from '../../src/notices/notification-log';
-import type { GraphEdge, GraphNode, GraphMode, GraphPayload } from './types/graph';
+import type { GraphNode, GraphMode, GraphPayload } from './types/graph';
 import type { ProjectTimelineInput, ProjectTimelinePage, ProjectTimelineProjection } from './types/timeline';
 import { mergeTimelinePages, sameTimelineRows } from '../../src/timeline-pages';
 import { feedbackCollectionIdentity, type FeedbackCollection } from './views/feedback/collection-model';
 import type {
   ApiList,
   ListEnvelopeKey,
-  ArtifactAliasRecord as ContractArtifactAliasRecord,
-  ArtifactAliasResolutionStatus as ContractArtifactAliasResolutionStatus,
   ArtifactLinkRecord as ContractArtifactLinkRecord,
   ArtifactRecord as ContractArtifactRecord,
   ArtifactIdentityResolution as ContractArtifactResolveResult,
@@ -51,27 +49,12 @@ import type {
   ArtifactDraftRecord as ContractArtifactDraftRecord,
   ArtifactVersionRecord as ContractArtifactVersionRecord,
   AuthRequestAction as ContractAuthRequestAction,
-  BlockType as ContractBlockType,
   Conversation as ContractConversation,
   ConversationChild as ContractConversationChild,
-  ConversationParent as ContractConversationParent,
-  ConversationPositionTarget as ContractConversationPositionTarget,
-  ConversationPositionTargetKind as ContractConversationPositionTargetKind,
   ConversationPositionWindow as ContractConversationPositionWindow,
   ConversationSource as ContractConversationSource,
-  Role as ContractRole,
   StoredConversationBlock as ContractConversationBlock,
-  WorkUnit as ContractWorkUnit,
-  WorkUnitKind as ContractWorkUnitKind,
-  WorkUnitLiveness as ContractWorkUnitLiveness,
-  WorkUnitState as ContractWorkUnitState,
-  WorkUnitWithLiveness as ContractWorkUnitWithLiveness,
   WorkflowRun as ContractWorkflowRun,
-  WorkflowPhase as ContractWorkflowPhase,
-  WorkflowWorker as ContractWorkflowWorker,
-  WorkflowRunStatus as ContractWorkflowRunStatus,
-  WorkflowWorkerStatus as ContractWorkflowWorkerStatus,
-  WorkflowWarning as ContractWorkflowWarning,
   Space as ContractSpace,
   SpaceGroup as ContractSpaceGroup,
   SpaceItem as ContractSpaceItem,
@@ -80,7 +63,6 @@ import type {
   CreateSpaceRequest,
   UpdateSpaceRequest,
   AddSpaceItemRequest,
-  UpdateSpaceItemRequest,
   CreateSpaceOccurrenceRequest,
   UpdateSpaceOccurrenceRequest,
   BatchSpaceOccurrenceEntry,
@@ -109,26 +91,15 @@ export type {
   SpaceItem,
   SpaceOccurrence,
   SpaceEdge,
-  SpaceBlock,
-  SpaceExport,
-  SpaceExportStatus,
-  SpaceExportAuthority,
   SpaceRenderer,
   SpaceOccurrenceRenderer,
   SpaceItemRefType,
-  CreateSpaceRequest,
-  UpdateSpaceRequest,
   AddSpaceItemRequest,
-  UpdateSpaceItemRequest,
-  CreateSpaceOccurrenceRequest,
-  UpdateSpaceOccurrenceRequest,
   BatchSpaceOccurrenceEntry,
   CreateSpaceEdgeRequest,
   UpdateSpaceEdgeRequest,
   SeedSpaceRequest,
   SeedSpaceResult,
-  ResolverResult,
-  ResolverRefKind,
 } from '../../src/contracts';
 export type AuthRequestAction = ContractAuthRequestAction;
 
@@ -205,23 +176,11 @@ export function canPerformOperation(
   return Boolean(route && (route.effects === null || route.effects.every(effect => instance.allowed_effects.includes(effect))));
 }
 
-export function allowsInstanceEffect(
+function allowsInstanceEffect(
   instance: Pick<InstanceInfo, 'allowed_effects'> | null | undefined,
   effect: string,
 ): boolean {
   return !instance || instance.allowed_effects.includes(effect);
-}
-
-export function canWriteLedger(instance: InstanceInfo | null | undefined): boolean {
-  return allowsInstanceEffect(instance, 'ledger:write');
-}
-
-export function canWritePreviewFiles(instance: InstanceInfo | null | undefined): boolean {
-  return canWriteLedger(instance) && allowsInstanceEffect(instance, 'files:preview');
-}
-
-export function canWriteProductionFiles(instance: InstanceInfo | null | undefined): boolean {
-  return allowsInstanceEffect(instance, 'files:production');
 }
 
 export function canEditUserPreferences(instance: InstanceInfo | null | undefined): boolean {
@@ -352,7 +311,7 @@ export type TrashCreateOutcome = {
   worktree_path: string | null;
 };
 
-export type TrashCreateBody = {
+type TrashCreateBody = {
   entry?: Record<string, unknown>;
   outcome?: TrashCreateOutcome;
   error?: string;
@@ -363,7 +322,7 @@ export type TrashCreateBody = {
   };
 };
 
-export type TrashCreateResult = {
+type TrashCreateResult = {
   ok: boolean;
   status: number;
   body: TrashCreateBody;
@@ -402,7 +361,7 @@ export type WorkRepoAudit = {
   entries: WorkAuditEntry[];
 };
 
-export type UpdateInstructionDeliveryRequest = {
+type UpdateInstructionDeliveryRequest = {
   targets?: InstructionTarget[];
   postExport?: string;
   cleanupRemovedTargets?: boolean;
@@ -546,7 +505,7 @@ async function parseMaybeJson(response: Response): Promise<unknown> {
  * receives the retained value of the same path, however old or invalidated, synchronously
  * before the network answers, and the read revalidates, joining a read already in flight.
  */
-export type CachedRead<T> = {
+type CachedRead<T> = {
   signal?: AbortSignal;
   onCached?: (value: T) => void;
 };
@@ -556,7 +515,7 @@ export type CachedRead<T> = {
  * `warm: true` reads (the startup warmup and a view's first load) may take a cached value;
  * every other read goes to the network, which keeps refreshes on focus authoritative.
  */
-export type WarmableRead<T> = CachedRead<T> & { warm?: boolean };
+type WarmableRead<T> = CachedRead<T> & { warm?: boolean };
 
 type CachedJsonOptions<T> = CachedRead<T> & {
   ttlMs?: number;
@@ -772,7 +731,7 @@ export function invalidateDashboardCaches(): void {
 }
 
 /** Exact cache families affected by a Briefing lifecycle event. */
-export function briefingApiCacheFamiliesForEvent(type: string): readonly string[] {
+function briefingApiCacheFamiliesForEvent(type: string): readonly string[] {
   if (isBriefingEvent(type)) {
     return ['/api/briefings', '/api/briefing-bundles', '/api/briefing-groups'];
   }
@@ -867,49 +826,6 @@ export async function getSessions<T>(query?: string, read: CachedRead<T[]> = {})
   return normalizeList(payload);
 }
 
-// Paginated sessions listing (issue 21502ff). The list endpoint now returns a
-// bounded page by default with a stable cursor and an unfiltered total; pass
-// { scope: 'all' } for full history, or a cursor to page. History is never
-// hidden — total reflects every matching session and direct-id lookups plus
-// deep links continue to resolve unchanged.
-export interface SessionsPage<T> {
-  sessions: T[];
-  total: number;
-  returned: number;
-  nextCursor: string | null;
-  scope: 'all' | 'default';
-  limit: number | null;
-}
-
-export async function getSessionsPage<T>(params?: {
-  status?: string;
-  app?: string;
-  parentId?: string | null;
-  scope?: 'all';
-  limit?: number;
-  cursor?: string | null;
-}): Promise<SessionsPage<T>> {
-  const query = buildQuery({
-    status: params?.status,
-    app: params?.app,
-    parent_id: params?.parentId === null ? 'null' : params?.parentId,
-    scope: params?.scope,
-    limit: params?.limit,
-    cursor: params?.cursor ?? undefined,
-  });
-  const payload = await cachedApiGetJson<ApiList<T> & Partial<SessionsPage<T>>>(
-    `/api/sessions${query}`,
-  );
-  return {
-    sessions: normalizeList(payload),
-    total: payload.total ?? 0,
-    returned: payload.returned ?? 0,
-    nextCursor: payload.nextCursor ?? null,
-    scope: payload.scope ?? 'default',
-    limit: payload.limit ?? null,
-  };
-}
-
 // The Session Overview of any session alias, or of an alias prefix naming
 // several sessions, which answers with the candidates.
 export type SessionOverviewLinkedIssue = {
@@ -986,31 +902,8 @@ export async function getSessionOverview(
   );
 }
 
-export async function navigateSession(sessionId: string): Promise<void> {
-  const path = `/api/sessions/${encodeURIComponent(sessionId)}/navigate`;
-  const response = await browserSessionFetch(path, {
-    method: 'POST',
-    headers: { ...DEFAULT_HEADERS, 'Content-Type': 'application/json' },
-  });
-  if (!response.ok) {
-    let message = `POST ${path} failed: ${response.status}`;
-    try {
-      const body = await response.json() as { error?: string; message?: string };
-      if (body.message) message = body.message;
-      else if (body.error) message = body.error;
-    } catch {
-      // ignore parse errors — keep the generic message
-    }
-    throw new Error(message);
-  }
-}
-
 export async function openConversationExternally(conversationId: string): Promise<void> {
   await apiPost(`/api/conversations/${encodeURIComponent(conversationId)}/open-external`);
-}
-
-export async function killSession(sessionId: string): Promise<void> {
-  await apiPost(`/api/sessions/${encodeURIComponent(sessionId)}/kill`);
 }
 
 export async function patchSession(sessionId: string, body: Record<string, unknown>): Promise<unknown> {
@@ -1138,7 +1031,7 @@ export async function returnAuthReview(requestId: string, review: AuthReviewProj
   });
 }
 
-export type RequestResponsibilitySnapshot = {
+type RequestResponsibilitySnapshot = {
   owner_user_id: string | null; responsibility_session_id: string | null; custody_generation: number;
 };
 export async function changeAuthResponsibility(requestId: string, action: 'assume' | 'release' | 'withdraw',
@@ -1407,37 +1300,10 @@ async function getProjectTimelinePage(
   return (await parseMaybeJson(response)) as ProjectTimelinePage;
 }
 
-export async function getIssueDetail(
-  repoId: string,
-  issueId: string,
-): Promise<unknown> {
-  const response = await apiGet(
-    `/api/issues/${encodeURIComponent(repoId)}/${encodeURIComponent(issueId)}`,
-  );
-  return parseMaybeJson(response);
-}
-
-export async function issueAction(
-  repoId: string,
-  issueId: string,
-  action: string,
-  body: unknown,
-): Promise<void> {
-  await apiPost(
-    `/api/issues/${encodeURIComponent(repoId)}/${encodeURIComponent(issueId)}/${action}`,
-    body,
-  );
-}
-
 export async function scanIssues<T>(): Promise<T[]> {
   const response = await apiPost('/api/issues/scan');
   const payload = (await parseMaybeJson(response)) as ApiList<T>;
   return normalizeList(payload);
-}
-
-/** Force-scan a single repo by ID. Used to unblock deep-link 404s on daemon reload. */
-export async function scanIssueRepo(repoId: string): Promise<void> {
-  await apiPost(`/api/issues/${encodeURIComponent(repoId)}/scan`);
 }
 
 export async function chooseAndAddWorkProject(): Promise<import('../../src/work-scanner').RepoInfo | null> {
@@ -1452,12 +1318,6 @@ export async function triggerWorkScan(): Promise<void> {
   invalidateApiGetCache('/api/work/');
 }
 
-export async function openPath(targetPath: string): Promise<void> {
-  await apiPost('/api/system/open-path', { path: targetPath });
-}
-
-export { buildQuery };
-
 // ── Push/Sync API ── Bug: b5abaea
 
 export async function pushRepos(scope: "current" | "all_ahead", repoIds?: string[]): Promise<unknown> {
@@ -1470,14 +1330,9 @@ export async function pushRepo(repoId: string, scope: "current" | "all_ahead"): 
   return parseMaybeJson(response);
 }
 
-export async function getPushStatus(): Promise<unknown> {
-  const response = await apiGet("/api/work/push/status");
-  return parseMaybeJson(response);
-}
-
 // ── Notifications API ──
 
-export type { NotificationListItem, NotificationListResponse, ReadAllResult };
+export type { NotificationListItem, NotificationListResponse };
 
 export async function getNotifications(
   options: { before?: number; signal?: AbortSignal } = {},
@@ -1504,136 +1359,30 @@ export async function getSessionIssues(sessionId: string): Promise<unknown[]> {
   return Array.isArray(payload) ? payload : [];
 }
 
-// Bug: 84cd5ae — issue context hub aggregation
-export type IssueContextLiveness = {
-  /** `unknown`: a liveness check could not complete; never read it as stopped. */
-  state: 'live' | 'stopped' | 'unknown';
-  agent_status: string | null;
-  is_processing: boolean;
-  last_activity: string | null;
-};
-
-export type IssueContextWorkUnit = {
-  branch: string | null;
-  state: string;
-  assigned_session_id: string | null;
-  liveness: IssueContextLiveness;
-};
-
-export type IssueContextSession = SessionSummary & { has_conversation: boolean };
-
-export type IssueContextAuthRequest = {
-  id: string;
-  title: string;
-  status: string;
-  head_branch: string | null;
-  created_at: number | null;
-};
-
-export type IssueContextBranchInfo = {
-  ahead: number;
-  behind: number;
-  last_commit_date: string | null;
-};
-
-export type IssueContext = {
-  issue: unknown;
-  work_unit: IssueContextWorkUnit | null;
-  sessions: IssueContextSession[];
-  auth_requests: IssueContextAuthRequest[];
-  branch_info: IssueContextBranchInfo | null;
-};
-
-export async function getIssueContext(repoId: string, issueId: string): Promise<IssueContext> {
-  const response = await apiGet(
-    `/api/issues/${encodeURIComponent(repoId)}/${encodeURIComponent(issueId)}/context`
-  );
-  return (await parseMaybeJson(response)) as IssueContext;
-}
-
 import type {
   LedgerIssueDetailProjection,
 } from '../../src/issue-detail-contract';
 export type {
-  LedgerIssueDetailAlias,
   LedgerIssueDetailActor,
-  LedgerIssueDetailComment,
-  LedgerIssueDetailCheckpoint,
-  LedgerIssueDetailBranch,
   LedgerIssueTimelineEntry,
   LedgerIssueSummaryRef,
-  LedgerIssueWorkMetadata,
   LedgerIssueDetailRelationship,
-  LedgerIssueDetailProject,
-  LedgerIssueDetailWorkUnit,
   LedgerIssueDetailSession,
   LedgerIssueDetailAuthRequest,
   LedgerIssueDetailArtifactLink,
   LedgerIssueDetailAssociatedArtifact,
   LedgerIssueDetailProjection,
 } from '../../src/issue-detail-contract';
-export type { LedgerActorType } from '../../src/ledger/types';
 export type {
   ReadUserIdentity,
   MergeSignatureClaim,
   ApprovalTier,
   AttributionReadProjection,
 } from '../../src/identity/contracts';
-export type { WorkUnitLiveness as LedgerIssueDetailLiveness } from '../../src/contracts';
-
-export type LedgerBodyRevision = {
-  id: string;
-  entity_type: 'issue_body' | 'comment_body' | 'issue_work_notes';
-  entity_id: string;
-  issue_id: string;
-  project_id: string;
-  revision_no: number;
-  event_id: string | null;
-  actor_id: string | null;
-  actor_type: string;
-  source: string;
-  reason: string;
-  occurred_at: number;
-  observed_at: number;
-  base_revision_id: string | null;
-  base_hash: string | null;
-  new_hash: string;
-  snapshot_body: string;
-  patch_format: string | null;
-  patch_text: string | null;
-  metadata_json: string;
-  redacted_at: number | null;
-  redacted_by_actor_id: string | null;
-  redaction_reason: string | null;
-};
 
 export async function getLedgerIssueDetail(issueId: string, options: { signal?: AbortSignal } = {}): Promise<LedgerIssueDetailProjection> {
   const response = await apiGet(`/api/ledger/issues/${encodeURIComponent(issueId)}`, options);
   return (await parseMaybeJson(response)) as LedgerIssueDetailProjection;
-}
-
-export async function getLedgerIssueBodyRevisions(issueId: string): Promise<LedgerBodyRevision[]> {
-  const response = await apiGet(`/api/ledger/issues/${encodeURIComponent(issueId)}/body/revisions`);
-  const payload = (await parseMaybeJson(response)) as { revisions?: LedgerBodyRevision[] };
-  return payload.revisions ?? [];
-}
-
-export async function getLedgerIssueWorkNotesRevisions(issueId: string): Promise<LedgerBodyRevision[]> {
-  const response = await apiGet(`/api/ledger/issues/${encodeURIComponent(issueId)}/work-notes/history`);
-  const payload = (await parseMaybeJson(response)) as { revisions?: LedgerBodyRevision[] };
-  return payload.revisions ?? [];
-}
-
-export async function getLedgerCommentBodyRevisions(commentId: string): Promise<LedgerBodyRevision[]> {
-  const response = await apiGet(`/api/ledger/comments/${encodeURIComponent(commentId)}/revisions`);
-  const payload = (await parseMaybeJson(response)) as { revisions?: LedgerBodyRevision[] };
-  return payload.revisions ?? [];
-}
-
-export async function getLedgerBodyRevision(revisionId: string): Promise<LedgerBodyRevision> {
-  const response = await apiGet(`/api/ledger/body-revisions/${encodeURIComponent(revisionId)}`);
-  const payload = (await parseMaybeJson(response)) as { revision?: LedgerBodyRevision };
-  return payload.revision as LedgerBodyRevision;
 }
 
 export async function getLedgerIssueDetailByRef(
@@ -1686,14 +1435,6 @@ export async function addLedgerIssueComment(
   return (await parseMaybeJson(response)) as LedgerIssueDetailProjection;
 }
 
-export async function patchLedgerComment(
-  commentId: string,
-  body: Record<string, unknown>,
-): Promise<LedgerIssueDetailProjection> {
-  const response = await apiPatch(`/api/ledger/comments/${encodeURIComponent(commentId)}`, body);
-  return (await parseMaybeJson(response)) as LedgerIssueDetailProjection;
-}
-
 export async function patchLedgerIssue(
   issueId: string,
   body: Record<string, unknown>,
@@ -1702,25 +1443,8 @@ export async function patchLedgerIssue(
   return (await parseMaybeJson(response)) as LedgerIssueDetailProjection;
 }
 
-export async function setLedgerIssueLabel(
-  issueId: string,
-  label: string,
-  present: boolean,
-): Promise<LedgerIssueDetailProjection> {
-  const response = await apiPost(`/api/ledger/issues/${encodeURIComponent(issueId)}/labels`, { label, present });
-  return (await parseMaybeJson(response)) as LedgerIssueDetailProjection;
-}
-
-export async function getIssueSessions(repoId: string, issueId: string): Promise<unknown[]> {
-  const response = await apiGet(
-    `/api/issues/${encodeURIComponent(repoId)}/${encodeURIComponent(issueId)}/sessions`
-  );
-  const payload = await parseMaybeJson(response);
-  return Array.isArray(payload) ? payload : [];
-}
-
 // Bug: cbbb3d9 — spawn SDK console session from issue hub
-export type SpawnIssueAgentResult = {
+type SpawnIssueAgentResult = {
   conversation_id: string;
   branch: string | null;
   cwd: string | null;
@@ -1751,7 +1475,7 @@ export async function getSettings(): Promise<Record<string, string>> {
   return {};
 }
 
-export type UserAppRailOrderSetting = {
+type UserAppRailOrderSetting = {
   version: 1;
   key: 'app_rail_order';
   value: string | null;
@@ -1838,7 +1562,7 @@ export async function getManagedChatDefaults(): Promise<ManagedChatDefaults> {
   return parseManagedChatDefaults(snapshot.value);
 }
 
-export type ChildRetentionSettings = import('../../src/conversations/retention-contract').ChildRetentionSettings;
+type ChildRetentionSettings = import('../../src/conversations/retention-contract').ChildRetentionSettings;
 
 export async function getChildRetentionSettings(): Promise<ChildRetentionSettings> {
   const response = await apiGet('/api/settings/child-retention');
@@ -1856,10 +1580,6 @@ export async function updateManagedChatDefaults(value: ManagedChatDefaults): Pro
   const snapshot = await parseMaybeJson(response) as { value: string };
   return parseManagedChatDefaults(snapshot.value);
 }
-
-export type {
-  ChatEntityClickAction,
-} from '../../src/contracts';
 
 export type ChatShownProjectPreferenceValue = {
   projectId: string;
@@ -2006,21 +1726,6 @@ export async function updateAppThemePreference(
   return parseAppThemePreference(await parseMaybeJson(response));
 }
 
-/**
- * Issue 8aadf70 — which Claude lanes this daemon ships. The Claude PTY lane
- * (terminal driving) is local-only and off by default, and the gate is
- * resolvable from an environment override as well as the settings table, so the
- * dialog asks the daemon instead of reading the setting directly.
- */
-export type ConsoleLanePolicy = {
-  terminal_backend_type: 'pty';
-  managed_providers: ('claude_code' | 'codex')[];
-};
-
-export async function getConsoleLanePolicy(): Promise<ConsoleLanePolicy> {
-  return cachedApiGetJson<ConsoleLanePolicy>('/api/console/lane-policy');
-}
-
 export async function updateSetting(key: string, value: string): Promise<void> {
   const response = await browserSessionFetch(`/api/settings/${encodeURIComponent(key)}`, {
     method: 'PUT',
@@ -2087,7 +1792,6 @@ export async function startConsoleSession(sessionId: string): Promise<void> {
 }
 
 export type ConsoleBackendType = 'pty' | 'sdk' | 'spawn' | 'acp';
-export type ConsoleTransportLane = 'sdk' | 'pty' | 'acp' | 'spawn';
 export type ConsolePermissionDecision =
   | 'deny'
   | 'allow'
@@ -2095,25 +1799,6 @@ export type ConsolePermissionDecision =
   | 'reject_once'
   | 'reject_always'
   | `option:${string}`;
-export type ConsoleThinkingEffort = 'low' | 'medium' | 'high' | 'max';
-export type SessionRunOptionValue = string | number | boolean | string[] | null;
-export type SessionRunOptionChoice = { value: string | number | boolean; label: string; description?: string };
-export type SessionRunOptionState = {
-  id: string; label: string; description?: string; category: string;
-  kind: 'select' | 'multi_select' | 'boolean' | 'integer' | 'number' | 'text';
-  nullable: boolean; source: 'backend' | 'provider' | 'composed';
-  availability: 'available' | 'awaiting_provider' | 'unavailable';
-  currentValue: SessionRunOptionValue; allowedValues: readonly SessionRunOptionChoice[] | null;
-  enforcement: { status: 'unsupported'; reason: string } | {
-    status: 'awaiting_provider' | 'pending' | 'enforced' | 'indeterminate';
-    owner: 'backend' | 'provider'; effectiveFrom: 'immediate' | 'next_prompt'; detail?: string;
-  };
-};
-export type SessionRunOptionsSnapshot = {
-  backendType: ConsoleBackendType; command: string;
-  phase: 'declared' | 'discovering' | 'configuring' | 'ready' | 'blocked';
-  revision: number; options: readonly SessionRunOptionState[];
-};
 
 export type ConsolePermissionRequest = {
   id: string;
@@ -2133,17 +1818,6 @@ export type ConsolePermissionRequest = {
     label: string;
     decision?: ConsolePermissionDecision;
   }>;
-};
-
-export type ConsoleSessionOptions = {
-  runOptions?: Record<string, SessionRunOptionValue>;
-  model?: string;
-  thinkingEffort?: ConsoleThinkingEffort;
-  systemPrompt?: string;
-  permissionMode?: 'default' | 'acceptEdits' | 'bypassPermissions';
-  allowedTools?: string[];
-  maxTurns?: number;
-  maxCostUsd?: number;
 };
 
 export async function startProviderChat(
@@ -2204,10 +1878,6 @@ export async function getProviderChat(id: string): Promise<ContractConversationS
   return result.value;
 }
 
-export async function closeConsoleSession(sessionId: string): Promise<void> {
-  await apiDelete(`/api/console/sessions/${encodeURIComponent(sessionId)}`);
-}
-
 export async function retryProviderChat(id: string, expectedGeneration: number): Promise<ContractConversationSpawnReceipt> {
   const response = await apiPost(`/api/conversation-spawns/${encodeURIComponent(id)}/retry`, {
     expected_generation: expectedGeneration,
@@ -2228,98 +1898,12 @@ export async function cancelProviderChat(id: string, expectedGeneration: number)
   return payload.value;
 }
 
-export async function getConsoleStreamEvents<T = unknown>(
-  sessionId: string,
-  limit = 500,
-): Promise<T[]> {
-  const response = await apiGet(
-    `/api/console/sessions/${encodeURIComponent(sessionId)}/events?limit=${encodeURIComponent(String(limit))}`
-  );
-  const payload = await parseMaybeJson(response) as { events?: T[] } | T[];
-  if (Array.isArray(payload)) return payload;
-  return payload.events ?? [];
-}
-
-/**
- * Send a prompt to a console session via the non-PTY subprocess mechanism.
- * Bug: a97f54b — --output-format stream-json requires -p; the PTY emits no JSON.
- * This spawns a separate `claude -p --continue --output-format stream-json` process
- * on the server and feeds its output through the SSE console:stream_event pipeline.
- * Returns immediately (202); events arrive asynchronously via SSE.
- */
-export async function sendConsolePrompt(
-  sessionId: string,
-  prompt: string,
-): Promise<void> {
-  await apiPost(
-    `/api/console/sessions/${encodeURIComponent(sessionId)}/prompt`,
-    { prompt },
-  );
-}
-
-export async function cancelConsolePrompt(
-  sessionId: string,
-): Promise<void> {
-  await apiPost(`/api/console/sessions/${encodeURIComponent(sessionId)}/cancel`);
-}
-
 export async function updateConsoleSession(
   sessionId: string,
   body: { model?: string; label?: string },
 ): Promise<unknown> {
   const response = await apiPatch(`/api/console/sessions/${encodeURIComponent(sessionId)}`, body);
   return parseMaybeJson(response);
-}
-
-export async function getConsolePermissions(
-  sessionId: string,
-): Promise<ConsolePermissionRequest[]> {
-  const response = await apiGet(`/api/console/sessions/${encodeURIComponent(sessionId)}/permissions`);
-  const payload = await parseMaybeJson(response) as {
-    requests?: ConsolePermissionRequest[];
-  } | ConsolePermissionRequest[];
-  if (Array.isArray(payload)) {
-    return payload;
-  }
-  return payload.requests ?? [];
-}
-
-export async function respondToConsolePermission(
-  sessionId: string,
-  requestId: string,
-  decision: ConsolePermissionDecision,
-): Promise<void> {
-  await apiPost(
-    `/api/console/sessions/${encodeURIComponent(sessionId)}/permission/${encodeURIComponent(requestId)}`,
-    { decision },
-  );
-}
-
-export async function updateConsoleSessionOptions(
-  sessionId: string,
-  body: ConsoleSessionOptions,
-): Promise<unknown> {
-  const response = await apiPatch(`/api/console/sessions/${encodeURIComponent(sessionId)}/options`, body);
-  return parseMaybeJson(response);
-}
-
-export async function getConsoleRunOptions(
-  backendType: ConsoleBackendType,
-  command: string,
-): Promise<SessionRunOptionsSnapshot> {
-  const response = await apiGet(`/api/console/run-options?backend_type=${encodeURIComponent(backendType)}&command=${encodeURIComponent(command)}`);
-  return (await parseMaybeJson(response) as { runOptions: SessionRunOptionsSnapshot }).runOptions;
-}
-
-export async function getConsoleSessionOptions(sessionId: string): Promise<{
-  runOptions: SessionRunOptionsSnapshot;
-  mandibleControls: { allowedTools: string[] | null };
-}> {
-  const response = await apiGet(`/api/console/sessions/${encodeURIComponent(sessionId)}/options`);
-  return parseMaybeJson(response) as Promise<{
-    runOptions: SessionRunOptionsSnapshot;
-    mandibleControls: { allowedTools: string[] | null };
-  }>;
 }
 
 export async function getConsoleSessionUsage<T = Record<string, unknown>>(
@@ -2344,37 +1928,6 @@ export async function getStatuslineTelemetry<T = Record<string, unknown>>(params
   const response = await apiGet(`/api/hooks/statusline?${query.toString()}`,{signal:params.signal});
   const payload = await parseMaybeJson(response) as { telemetry?: T | null };
   return payload.telemetry ?? null;
-}
-
-// ── Message params API (Bug: 790433d) ──
-
-export type MessageParams = {
-  id: number;
-  session_id: string;
-  message_index: number;
-  model: string | null;
-  thinking_effort: string | null;
-  permission_mode: string | null;
-  max_turns: number | null;
-  max_cost_usd: number | null;
-  allowed_tools: string | null;
-  created_at: number;
-};
-
-/**
- * Keyframe lookup: returns the effective parameters at a given message index.
- * If no message_index is provided, returns all snapshots for the session.
- */
-export async function getMessageParams(
-  sessionId: string,
-  messageIndex?: number,
-): Promise<MessageParams | MessageParams[] | null> {
-  const qs = messageIndex !== undefined ? `?message_index=${messageIndex}` : '';
-  const response = await apiGet(
-    `/api/console/sessions/${encodeURIComponent(sessionId)}/params${qs}`,
-  );
-  const payload = await parseMaybeJson(response) as { params: MessageParams | MessageParams[] | null };
-  return payload.params;
 }
 
 // ── Backup API ──
@@ -2574,14 +2127,6 @@ export type ConversationWindowRequest = { expected_position_space_id?: string } 
   | { turn: string; limit?: number; view?: 'display'; signal?: AbortSignal }
   | { position: number; limit?: number; view?: 'display'; signal?: AbortSignal });
 
-export type ConversationStructure = import('../../src/contracts').ConversationStructure;
-
-export async function getConversationStructure(id: string, signal?: AbortSignal, expectedPositionSpaceId?: string): Promise<ConversationStructure> {
-  const query = expectedPositionSpaceId ? `?expected_position_space_id=${encodeURIComponent(expectedPositionSpaceId)}` : '';
-  const resp = await apiGet(`/api/conversations/${encodeURIComponent(id)}/structure${query}`, { signal });
-  return (await parseMaybeJson(resp)) as ConversationStructure;
-}
-
 function conversationWindowSuffix(request:ConversationWindowRequest):string {
   const query = new URLSearchParams();
   if ('target' in request && request.target) query.set('target', request.target);
@@ -2594,7 +2139,7 @@ function conversationWindowSuffix(request:ConversationWindowRequest):string {
   return query.size > 0 ? `?${query.toString()}` : '';
 }
 
-export type ConversationMetadata=import('../../src/contracts').ConversationMetadata;
+type ConversationMetadata=import('../../src/contracts').ConversationMetadata;
 async function readConversationProjection<T extends ConversationPositionWindow|ConversationMetadata>(id:string,request:ConversationWindowRequest,projection:'window'|'metadata'):Promise<T>{
   const query=new URLSearchParams(conversationWindowSuffix(request).slice(1));if(projection==='metadata')query.set('view','metadata');
   const response=await apiGet(`/api/conversations/${encodeURIComponent(id)}${query.size?'?'+query.toString():''}`,{signal:request.signal});
@@ -2641,41 +2186,6 @@ export async function exportConversationBlocks(id: string, data: {
   return (await parseMaybeJson(resp)) as { content: string; block_count: number; body_source: 'source'; covered_member_keys: string[] };
 }
 
-export async function transformExport(data: {
-  content: string;
-  prompt: string;
-}): Promise<{ transformed: string }> {
-  const resp = await apiPost('/api/conversations/export/transform', data);
-  return (await parseMaybeJson(resp)) as { transformed: string };
-}
-
-export async function triggerIngestion(source?: string): Promise<{ ingested: number; updated: number; errors: string[] }> {
-  const resp = await apiPost('/api/conversations/ingest', source ? { source } : {});
-  return (await parseMaybeJson(resp)) as { ingested: number; updated: number; errors: string[] };
-}
-
-// Bug: 40f0298 — DAG branching: fork points, fork, and resume API
-
-export type ForkBranch = {
-  dag_uuid: string;
-  first_text: string;
-  block_count: number;
-};
-
-export type ForkPoint = {
-  parent_dag_uuid: string;
-  branches: ForkBranch[];
-};
-
-export type ForkData = {
-  forks: ForkPoint[];
-};
-
-export async function getConversationForks(conversationId: string): Promise<ForkData> {
-  const resp = await apiGet(`/api/conversations/${encodeURIComponent(conversationId)}/forks`);
-  return (await parseMaybeJson(resp)) as ForkData;
-}
-
 export async function forkConversation(
   conversationId: string,
   messageDagUuid: string,
@@ -2687,10 +2197,10 @@ export async function forkConversation(
 }
 
 export type ConversationControlSnapshot = ContractConversationControlSnapshot;
-export type ConversationControlOperation = ContractConversationControlOperation;
+type ConversationControlOperation = ContractConversationControlOperation;
 export type ConversationRuntimeOptions = ContractConversationRuntimeOptions;
 export type ConversationControlError = ContractConversationControlError;
-export type AcceptedConversationSubmission = ContractAcceptedConversationSubmission;
+type AcceptedConversationSubmission = ContractAcceptedConversationSubmission;
 export type ProviderAdapterEvent = ContractProviderAdapterEvent;
 export type ProviderLiveProjection = ContractProviderLiveProjection;
 
@@ -2788,17 +2298,6 @@ export async function submitConversationControl(
   if (!accepted.ok) throw new Error(accepted.error.kind);
   return accepted.value;
 }
-
-// ── Work Units API — Bug: 8a281b3 ──
-
-export type WorkUnitKind = ContractWorkUnitKind;
-export type WorkUnitState = ContractWorkUnitState;
-
-export type WorkUnitLiveness = ContractWorkUnitLiveness;
-
-export type WorkUnit = ContractWorkUnit;
-
-export type WorkUnitWithLiveness = ContractWorkUnitWithLiveness;
 
 // ── Logs API — Bug: af91bdd ──
 
@@ -2905,7 +2404,7 @@ type TauriInvoke = <T>(command: string, args?: Record<string, unknown>) => Promi
 type DesktopWindowTheme = 'light' | 'dark' | null;
 type TauriDesktopWindow = { setTheme: (theme: DesktopWindowTheme) => Promise<void>; startDragging: () => Promise<void>; toggleMaximize: () => Promise<void> };
 
-export type NativeHost = {
+type NativeHost = {
   kind: 'tauri';
   handoverRoute?: boolean;
   platform: string;
@@ -2913,7 +2412,7 @@ export type NativeHost = {
   startupTrace?: boolean;
 };
 
-export type WindowHost = NativeHost | { kind: 'browser' };
+type WindowHost = NativeHost | { kind: 'browser' };
 
 type TauriGlobalWindow = Window & {
   __MANDIBLE_NATIVE_HOST__?: NativeHost;
@@ -2959,7 +2458,7 @@ export function isDesktopShell(): boolean {
   return hasTauriRuntime();
 }
 
-export type NativeWindowCapabilities = {
+type NativeWindowCapabilities = {
   liquidGlassRegular: boolean;
 };
 
@@ -3072,15 +2571,6 @@ export async function navigateToDesktopBootstrap(skipAutoStart = false): Promise
   }
   await invokeDesktop<void>('navigate_to_desktop_bootstrap', { skipAutoStart });
 }
-
-export async function navigateToDesktopDashboard(): Promise<void> {
-  await invokeDesktop<void>('navigate_to_desktop_dashboard');
-}
-
-// ── Conversation types ──
-
-export type BlockType = ContractBlockType;
-export type Role = ContractRole;
 export type ConversationSource = ContractConversationSource;
 
 export type ConversationBlock = ContractConversationBlock;
@@ -3088,16 +2578,8 @@ export type ConversationBlock = ContractConversationBlock;
 export type Conversation = ContractConversation;
 
 export type ConversationChild = ContractConversationChild;
-export type ConversationParent = ContractConversationParent;
-export type ConversationPositionTarget = ContractConversationPositionTarget;
-export type ConversationPositionTargetKind = ContractConversationPositionTargetKind;
 export type ConversationPositionWindow = ContractConversationPositionWindow;
 export type WorkflowRun = ContractWorkflowRun;
-export type WorkflowPhase = ContractWorkflowPhase;
-export type WorkflowWorker = ContractWorkflowWorker;
-export type WorkflowRunStatus = ContractWorkflowRunStatus;
-export type WorkflowWorkerStatus = ContractWorkflowWorkerStatus;
-export type WorkflowWarning = ContractWorkflowWarning;
 
 export async function listWorkflows(params: {
   session_id?: string | null;
@@ -3109,16 +2591,6 @@ export async function listWorkflows(params: {
     `/api/workflows${qs ? '?' + qs : ''}`,
   );
   return Array.isArray(payload.workflows) ? payload.workflows : [];
-}
-
-export async function getWorkflow(id: string): Promise<WorkflowRun> {
-  const payload = await cachedApiGetJson<{ workflow?: WorkflowRun }>(
-    `/api/workflows/${encodeURIComponent(id)}`,
-  );
-  if (!payload.workflow) {
-    throw new Error('Workflow run not found');
-  }
-  return payload.workflow;
 }
 
 // ── Graph API ──
@@ -3134,7 +2606,7 @@ export type GraphQueryParams = {
   edgeTypes?: string[];
 };
 
-export type { GraphNode, GraphEdge };
+export type { GraphNode };
 
 export async function getGraph(
   params: GraphQueryParams = {},
@@ -3153,12 +2625,6 @@ export async function getGraph(
   const response = await apiGet(`/api/graph${qs ? '?' + qs : ''}`, options);
   return await parseMaybeJson(response) as GraphPayload;
 }
-
-// ── Artifact API ──
-
-export type ArtifactAliasResolutionStatus = ContractArtifactAliasResolutionStatus;
-
-export type ArtifactAliasRecord = ContractArtifactAliasRecord;
 
 export type ArtifactLinkRecord = Omit<
   ContractArtifactLinkRecord,
@@ -3186,7 +2652,7 @@ export type ArtifactDraftRecord = ContractArtifactDraftRecord;
 
 export type ArtifactDraftPublishResult = ContractArtifactDraftPublishResult;
 
-export type ArtifactVersionHistory = {
+type ArtifactVersionHistory = {
   series: ArtifactSeriesRecord;
   versions: ArtifactVersionRecord[];
   links: ArtifactLinkRecord[];
@@ -3252,7 +2718,7 @@ export type ArtifactDiffResult = {
   reason?: string;
 };
 
-export type ArtifactBriefingCandidate = {
+type ArtifactBriefingCandidate = {
   briefing_id: string;
   title: string;
   archived_at: number | null;
@@ -3261,7 +2727,7 @@ export type ArtifactBriefingCandidate = {
   guidance: 'reuse_round' | 'add_round';
 };
 
-export type CreateBriefingFromArtifactVersionResult = {
+type CreateBriefingFromArtifactVersionResult = {
   outcome: 'created' | 'created_distinct' | 'round_added' | 'round_reused';
   receipt_id: string;
   briefing_id: string;
@@ -3489,7 +2955,7 @@ export type AuthHook = {
   updated_at: number;
 };
 
-export type AuthHookInput = {
+type AuthHookInput = {
   repo_pattern: string;
   auth_type?: string;
   command: string;
@@ -3540,14 +3006,6 @@ export async function listSpaces(projectId: string): Promise<ContractSpace[]> {
 export async function listSpacesGrouped(): Promise<ContractSpaceGroup[]> {
   const payload = await cachedApiGetJson<{ groups?: ContractSpaceGroup[] }>('/api/spaces', WARMED_ROUTE_GET_OPTIONS);
   return payload.groups ?? [];
-}
-
-/** List only the top-level / global Spaces (project_id IS NULL, issue 812df41). */
-export async function listTopLevelSpaces(): Promise<ContractSpace[]> {
-  const payload = await cachedApiGetJson<{ spaces: ContractSpace[] }>(
-    `/api/spaces${buildQuery({ scope: 'top-level' })}`,
-  );
-  return payload.spaces;
 }
 
 /**
@@ -3639,10 +3097,6 @@ export async function listCanonicalProjects(read: WarmableRead<CanonicalProject[
   }));
 }
 
-export async function getSpace(spaceId: string): Promise<ContractSpace> {
-  return (await getSpaceFactPacket(spaceId)).space;
-}
-
 /**
  * Full Space fact packet (space + items/occurrences/edges) read from
  * `GET /api/spaces/:id` (umbrella plan §5.1). The renderers (C8 collection,
@@ -3679,11 +3133,6 @@ export async function updateSpace(spaceId: string, body: UpdateSpaceRequest): Pr
   return payload.space;
 }
 
-export async function deleteSpace(spaceId: string): Promise<void> {
-  await apiDelete(`/api/spaces/${encodeURIComponent(spaceId)}`);
-  invalidateSpaceCaches(spaceId);
-}
-
 // --- items ---
 
 export async function addSpaceItem(spaceId: string, body: AddSpaceItemRequest): Promise<AddSpaceItemResponse> {
@@ -3696,20 +3145,6 @@ export async function addSpaceItem(spaceId: string, body: AddSpaceItemRequest): 
       : [...packet.items, payload.item],
   }));
   return payload;
-}
-
-export async function updateSpaceItem(
-  spaceId: string,
-  itemId: string,
-  body: UpdateSpaceItemRequest,
-): Promise<ContractSpaceItem> {
-  const response = await apiPatch(
-    `/api/spaces/${encodeURIComponent(spaceId)}/items/${encodeURIComponent(itemId)}`,
-    body,
-  );
-  const payload = (await parseMaybeJson(response)) as { item: ContractSpaceItem };
-  invalidateSpaceCaches(spaceId);
-  return payload.item;
 }
 
 export async function deleteSpaceItem(spaceId: string, itemId: string): Promise<void> {
@@ -3802,14 +3237,6 @@ export async function seedSpace(spaceId: string, body: SeedSpaceRequest): Promis
   const payload = (await parseMaybeJson(response)) as SeedSpaceResult;
   invalidateSpaceCaches(spaceId);
   return payload;
-}
-
-// --- unified ref resolver ---
-
-export async function resolveSpaceRef(ref: string): Promise<ResolverResult> {
-  const response = await apiGet(`/api/refs/resolve${buildQuery({ ref })}`);
-  const payload = (await parseMaybeJson(response)) as { resolution: ResolverResult };
-  return payload.resolution;
 }
 
 export type SpacePublication = import('../../src/spaces/publication').SpacePublication;
@@ -3956,7 +3383,7 @@ export type BriefingDirectiveItem = {
 export const BRIEFING_DOCUMENT_PROFILES = ['mandible-briefing.v2', 'mandible-briefing.v3'] as const;
 export type BriefingDocumentProfile = (typeof BRIEFING_DOCUMENT_PROFILES)[number];
 
-export const BRIEFING_DIRECTIVE_BINDING_STATUSES = ['valid', 'invalid', 'unavailable'] as const;
+const BRIEFING_DIRECTIVE_BINDING_STATUSES = ['valid', 'invalid', 'unavailable'] as const;
 export type BriefingDirectiveBindingStatus = (typeof BRIEFING_DIRECTIVE_BINDING_STATUSES)[number];
 
 type BriefingComparisonDocument = {
@@ -4027,7 +3454,7 @@ export type BriefingProjection = BriefingRoundProjection & {
   selected_submission_overlay: BriefingSubmissionOverlaySummary | null;
 };
 
-export type ClientAuthWhoami = {
+type ClientAuthWhoami = {
   authenticated: boolean;
   user: null | { id: string; slug: string; kind: string | null; display_name: string | null };
 };
@@ -4510,7 +3937,7 @@ function briefingRows(payload: unknown, key: string): unknown[] {
 /** A row the Briefing service returned that the view cannot show, kept so the view can report it. */
 export type InvalidBriefingRow = { id: string | null; title: string | null; reason: string };
 
-export type BriefingList = { briefings: FeedbackCollection[]; invalid: InvalidBriefingRow[] };
+type BriefingList = { briefings: FeedbackCollection[]; invalid: InvalidBriefingRow[] };
 
 function normalizeBriefingRow(entry: unknown): { briefing: FeedbackCollection } | { invalid: InvalidBriefingRow } {
   const row = briefingRecord(entry);
@@ -4597,7 +4024,7 @@ export type BriefingGroup = {
   history?: BriefingGroupDisposition[];
 };
 
-export type BriefingGroupReviewItem = {
+type BriefingGroupReviewItem = {
   position: number;
   layoutPosition: number;
   subgroupPosition: number;
@@ -4716,7 +4143,7 @@ function normalizeBriefingBundle(entry: unknown, invalid: InvalidBriefingRow[]):
   } : null;
 }
 
-export function normalizeBriefingBundles(payload: unknown, invalid: InvalidBriefingRow[]): BriefingBundle[] {
+function normalizeBriefingBundles(payload: unknown, invalid: InvalidBriefingRow[]): BriefingBundle[] {
   const rows = briefingRows(payload, 'bundles');
   return rows.map((entry) => normalizeBriefingBundle(entry, invalid)).filter((bundle): bundle is BriefingBundle => {
     if (!bundle) throw new Error('The Briefing service returned an invalid bundle.');
@@ -4724,7 +4151,7 @@ export function normalizeBriefingBundles(payload: unknown, invalid: InvalidBrief
   });
 }
 
-export function normalizeBriefingGroups(payload: unknown, invalid: InvalidBriefingRow[]): BriefingGroup[] {
+function normalizeBriefingGroups(payload: unknown, invalid: InvalidBriefingRow[]): BriefingGroup[] {
   const rows = briefingRows(payload, 'groups');
   return rows.map((entry): BriefingGroup | null => {
     const group = briefingRecord(entry);
@@ -4872,7 +4299,7 @@ export async function getBriefingBundles(invalid: InvalidBriefingRow[], signal?:
   return normalizeBriefingBundles(await parseMaybeJson(await apiGet(BRIEFING_BUNDLES_PATH, { signal })), invalid);
 }
 
-export async function getBriefingGroups(invalid: InvalidBriefingRow[], signal?: AbortSignal): Promise<BriefingGroup[]> {
+async function getBriefingGroups(invalid: InvalidBriefingRow[], signal?: AbortSignal): Promise<BriefingGroup[]> {
   return normalizeBriefingGroups(await parseMaybeJson(await apiGet(BRIEFING_GROUPS_PATH, { signal })), invalid);
 }
 
@@ -5141,7 +4568,7 @@ export async function getBriefing(
   return normalizeBriefingProjection(await parseMaybeJson(response));
 }
 
-export type BriefingTitleUpdate = {
+type BriefingTitleUpdate = {
   briefing_id: string;
   title: string;
   changed: boolean;
@@ -5334,7 +4761,7 @@ export type AgentDispatchEvent = {
   created_at: number | null;
 };
 
-export type AgentDispatchResult = {
+type AgentDispatchResult = {
   ok: boolean;
   event: AgentDispatchEvent;
   /**
@@ -5350,7 +4777,7 @@ export type AgentDispatchResult = {
  * required for an incident confirm; sending a stale pair is a 409 that the
  * caller must resolve by taking a fresh preview.
  */
-export type AgentDispatchConfirmation = {
+type AgentDispatchConfirmation = {
   expected_prompt_sha256?: string | null;
   expected_incident_telemetry_sha256?: string | null;
 };
@@ -5453,22 +4880,6 @@ export async function dispatchAgent(
   };
 }
 
-/** Read the recorded dispatch chain for one issue. */
-export async function getAgentDispatchEvents(
-  filter: { issueId?: string },
-  signal?: AbortSignal,
-): Promise<AgentDispatchEvent[]> {
-  const query = new URLSearchParams();
-  if (filter.issueId) query.set('issue_id', filter.issueId);
-  const response = await apiGet(
-    `/api/agent-dispatch/events?${query.toString()}`,
-    signal ? { signal } : {},
-  );
-  const payload = briefingRecord(await parseMaybeJson(response));
-  const events = Array.isArray(payload.events) ? payload.events : [];
-  return events.map(normalizeAgentDispatchEvent);
-}
-
 // ===========================================================================
 // Executor task inventory — client section (issue 0bc2279).
 //
@@ -5529,17 +4940,13 @@ export {
 };
 export type {
   TaskActivationFacts,
-  TaskActivationCondition,
   TaskActivationHealthFacts,
-  TaskActivationObservation,
   TaskBundleFacts,
   TaskConfigFacts,
   TaskExecutorFreshness,
   TaskGuardFacts,
-  TaskInventoryEntry,
   TaskRunFacts,
   TaskRunSlot,
-  ManagedReminder,
   ManagedReminderPredicate,
 };
 
@@ -5550,7 +4957,7 @@ export type MandibleTaskInventoryItem = MandibleTaskInventoryView;
 export type TaskInventory = ContractTaskInventoryResponse;
 export type TaskCommand = ContractTaskCommand;
 export type TaskCommandList = ContractTaskCommandListResponse;
-export type TaskCommandMutation = ContractTaskCommandMutationResult;
+type TaskCommandMutation = ContractTaskCommandMutationResult;
 
 const TASK_CIRCUIT_STATES: readonly TaskCircuitState[] = ['closed', 'open', 'half_open'];
 const TASK_KILL_SWITCH_STATES: readonly TaskKillSwitchState[] = ['engaged', 'clear'];
@@ -5569,7 +4976,7 @@ const TASK_EXECUTOR_HEALTH_CONDITIONS = [
 ] as const;
 
 /** Default horizon used only when the server omits `stale_after_ms`. */
-export const TASK_INVENTORY_DEFAULT_STALE_AFTER_MS = 3 * 60 * 60 * 1000;
+const TASK_INVENTORY_DEFAULT_STALE_AFTER_MS = 3 * 60 * 60 * 1000;
 
 function taskMaybeString(value: unknown): string | typeof TASK_INVENTORY_UNKNOWN {
   return typeof value === 'string' && value !== '' ? value : TASK_INVENTORY_UNKNOWN;
@@ -5902,7 +5309,7 @@ function normalizeTaskCommand(value: unknown): TaskCommand | null {
   };
 }
 
-export function normalizeTaskCommands(payload: unknown): TaskCommandList {
+function normalizeTaskCommands(payload: unknown): TaskCommandList {
   const row = briefingContractRecord<ContractTaskCommandListResponse>(payload);
   const commands = Array.isArray(row.commands) ? row.commands : [];
   return {

@@ -6,13 +6,7 @@ import { useContext } from 'preact/hooks';
 import { activityDirectiveTargets } from '../../../../src/presentation/activity-targets';
 import { ActivityTargetLink, ActivityTargetLinks, ActivityTargetLabelsContext, activityTargetLabel } from '../shared/ActivityTargetLinks';
 import type { DisplayActivityItem } from '../stream-renderer/types';
-
-import { plainActivityHeader } from './activityText';
 import { activityIconName, presentActivityItems, presentReasoning, activityDetailLines, summarizeActivityRun, type ActivityDetail } from '../../../../src/presentation/activity-presentation';
-export { plainActivityParts, presentActivityItems } from '../../../../src/presentation/activity-presentation';
-export type { ActivityPresentation } from '../../../../src/presentation/activity-presentation';
-
-export { plainActivityHeader };
 
 function activityIcon(item: DisplayActivityItem): JSX.Element {
   return <Icon name={activityIconName(item)} />;

@@ -4,7 +4,7 @@ import { useState } from 'preact/hooks';
 import { appTip } from './AppHoverTips';
 import type { AttributionReadProjection, ReadUserIdentity } from '../../api';
 
-export type DetailHeaderIdentityProps = {
+type DetailHeaderIdentityProps = {
   contextLabel?: string | null;
   shortId: string;
   copyValue: string;
@@ -35,9 +35,9 @@ export function DetailHeaderIdentity({
   );
 }
 
-export type EvidenceStrength = 'verified' | 'claimed';
+type EvidenceStrength = 'verified' | 'claimed';
 
-export type EvidenceBadge = {
+type EvidenceBadge = {
   strength: EvidenceStrength;
   label: string;
   title: string;
@@ -51,7 +51,7 @@ export type EvidenceBadge = {
  * NULL/unattributed rows return null: the system user is already conveyed by its
  * kind badge, and an unattributed row must never grow a false identity affordance.
  */
-export function evidenceBadgeFor(
+function evidenceBadgeFor(
   method: string | null | undefined,
 ): EvidenceBadge | null {
   switch (method) {

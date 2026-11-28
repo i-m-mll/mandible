@@ -4,7 +4,7 @@ import { InterfaceNotesApiError, type InterfaceNotesTransport } from './notesTra
 
 const HANDSHAKE_TIMEOUT_MS = 10_000;
 
-export type EmbedConnection =
+type EmbedConnection =
   | { kind: 'granted'; identity: EmbedIdentity; transport: InterfaceNotesTransport; close(): void }
   /** The operator has not allowed this origin yet. */
   | { kind: 'pending' };

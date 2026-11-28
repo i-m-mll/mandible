@@ -21,17 +21,17 @@ export type MessagePrimaryAction = {
 };
 
 export const MessagePrimaryActionsContext = createContext<readonly MessagePrimaryAction[]>([]);
-export type MessageActionsVariant = 'menu' | 'reply-footer';
+type MessageActionsVariant = 'menu' | 'reply-footer';
 export const MessageActionsVariantContext = createContext<MessageActionsVariant>('menu');
 
-export type MessageActionsMeta = {
+type MessageActionsMeta = {
   tokenCount?: number;
   elapsedMs?: number;
   model?: string;
   timestamp?: string;
 };
 
-export type MessageActionsProps = {
+type MessageActionsProps = {
   variant?: MessageActionsVariant;
   blockId?: string;
   onCopy?: () => void;

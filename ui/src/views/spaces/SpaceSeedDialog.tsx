@@ -42,9 +42,9 @@ import { IssuePredicateFilter } from '../filters/IssuePredicateFilter';
 import './SpaceSeedDialog.css';
 
 /** The §6.2 seed sources offered by the dialog. */
-export type SpaceSeedSource = 'issue' | 'graph' | 'label' | 'filter';
+type SpaceSeedSource = 'issue' | 'graph' | 'label' | 'filter';
 
-export const SPACE_SEED_SOURCES: readonly SpaceSeedSource[] = ['issue', 'graph', 'label', 'filter'];
+const SPACE_SEED_SOURCES: readonly SpaceSeedSource[] = ['issue', 'graph', 'label', 'filter'];
 
 const SOURCE_LABELS: Record<SpaceSeedSource, string> = {
   issue: 'This issue + its artifacts',
@@ -53,7 +53,7 @@ const SOURCE_LABELS: Record<SpaceSeedSource, string> = {
   filter: 'A saved filter',
 };
 
-export type SpaceSeedDialogProps = {
+type SpaceSeedDialogProps = {
   /** The Space being seeded; the predicate posts to `/api/spaces/:spaceId/seed`. */
   spaceId: string;
   /** Project scope (used to pre-filter the graph-selection issue list). */
@@ -383,5 +383,3 @@ export function SpaceSeedDialog({
     </section>
   );
 }
-
-export default SpaceSeedDialog;

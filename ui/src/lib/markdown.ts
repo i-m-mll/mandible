@@ -114,13 +114,3 @@ export function renderInlineMarkdown(source: string): string {
   inlineCache.set(source, html);
   return html;
 }
-
-/**
- * Clear the render caches. Exposed for tests and for any future consumer that
- * needs to force re-rendering (e.g. if the sanitizer configuration changes at
- * runtime). Not used on the normal render path.
- */
-export function __clearMarkdownRenderCache(): void {
-  blockCache.clear();
-  inlineCache.clear();
-}
