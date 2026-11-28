@@ -16,7 +16,7 @@ let geometry: ReturnType<typeof useReadingGeometry>;
 let resize: () => void;
 function Harness({ parent, rows }: { parent: HTMLElement; rows: readonly MeasurementRow[] }) {
   geometry = useReadingGeometry({ scope: 'chat', parent, rows, chrome: 48, membership: new Map(), rowMembers: new Map(),
-    materialize: async () => [], renderProps: () => ({} as any), scale: () => 2, onMeasuring: () => {}, onPrepared: () => {} });
+    materialize: async () => [], presentation: { props: { events: [], streaming: false }, expandedBlocks: {}, actionRuns: new Map() }, scale: () => 2, onMeasuring: () => {}, onPrepared: () => {} });
   return null;
 }
 function complete(index: number) {

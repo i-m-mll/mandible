@@ -4,17 +4,17 @@ import { isReadingPublicationChanged } from '../query/readingPresentation';
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { ReadingMeasurementService, measurementLayoutIdentity, type MeasurementLayout, type MeasurementRow, type RowMeasurement, type MeasurementRequest } from './readingMeasurement';
 import type { ReadingRow } from './readingProjection';
-import type { ReadingContentProps } from './ReadingContent';
+import type { ReadingPresentation } from './readingContentProps';
 import { createReadingRowBatchRenderer } from './renderReadingMeasurementBatch';
 
 type GeometryMembership = ReadonlyMap<string, { rowKey: string; position?: number | null }>;
 export type ReadingBoundaryMeasurement = { anchor: number; offset: number };
-export type ReadingGeometry = { membership: GeometryMembership; rowMembers: ReadonlyMap<string, readonly string[]>; scope: string; rows: readonly MeasurementRow[]; sizes: readonly number[]; boundaryOffsets?: ReadonlyMap<string, ReadingBoundaryMeasurement>; layout: MeasurementLayout; exact: boolean; serial: number; renderProps: (row: ReadingRow, ref?: MeasurementRow) => ReadingContentProps };
+export type ReadingGeometry = { membership: GeometryMembership; rowMembers: ReadonlyMap<string, readonly string[]>; scope: string; rows: readonly MeasurementRow[]; sizes: readonly number[]; boundaryOffsets?: ReadonlyMap<string, ReadingBoundaryMeasurement>; layout: MeasurementLayout; exact: boolean; serial: number; presentation: ReadingPresentation };
 /** One current width, one compatible complete basis, and reusable current-width facts. */
 export function useReadingGeometry(input: {
   scope: string; chrome: number; rows: readonly MeasurementRow[]; parent: HTMLElement | null;
   materialize: MeasurementRequest<ReadingRow>['materialize'];
-  renderProps: (row: ReadingRow, ref?: MeasurementRow) => ReadingContentProps;
+  presentation: ReadingPresentation;
   membership: GeometryMembership; rowMembers: ReadonlyMap<string, readonly string[]>;
   onLayoutChange?: (layout: MeasurementLayout) => void;
   onMeasuring: (rows: readonly MeasurementRow[]) => void;
@@ -169,7 +169,7 @@ export function useReadingGeometry(input: {
         snapshot.onMeasuring(rows);
         startedScope.current = input.scope;
         const result = await service.measure({ rows, layouts: [layout], materialize: snapshot.materialize,
-          renderBatch: createReadingRowBatchRenderer(snapshot.renderProps), reuse: facts.current,
+          renderBatch: createReadingRowBatchRenderer(snapshot.presentation), reuse: facts.current,
           signal: controller.signal, batchSize: 16, materializeBatchSize: 128,maxSynchronousMs: 8,
           isCurrent:()=>rows.length===latest.current.rows.length&&rows.every((row,index)=>row.key===latest.current.rows[index].key&&row.revision===latest.current.rows[index].revision&&row.disclosureIdentity===latest.current.rows[index].disclosureIdentity),
           onMeasured:(additions,elements,bodies)=>{
@@ -196,7 +196,7 @@ export function useReadingGeometry(input: {
         if (vector.totalHeight + latest.current.chrome > capacity.totalHeight || vector.maxRowHeight > capacity.maxRowHeight) {
           setError(`This conversation exceeds this browser's native scroll capacity (${vector.totalHeight}px total; ${vector.maxRowHeight}px maximum row).`); break;
         }
-        const next = { scope: input.scope, membership: snapshot.membership, rowMembers: snapshot.rowMembers, rows, sizes: vector.heights, boundaryOffsets, layout, exact: true, serial: ++serial.current, renderProps: snapshot.renderProps };
+        const next = { scope: input.scope, membership: snapshot.membership, rowMembers: snapshot.rowMembers, rows, sizes: vector.heights, boundaryOffsets, layout, exact: true, serial: ++serial.current, presentation: snapshot.presentation };
         basis.current = next; publish.current(next); setError(null); completedPlan = rows;
       }
       running = false;

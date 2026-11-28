@@ -3,6 +3,7 @@ import { flushSync } from 'react-dom';
 import { ReadingRowView } from '../../../ui/src/chat/ReadingRowView';
 import type { ReadingRow } from '../../../ui/src/chat/readingProjection';
 import { createReadingRowBatchRenderer } from '../../../ui/src/chat/renderReadingMeasurementBatch';
+import { readingContentProps, type ReadingPresentation } from '../../../ui/src/chat/readingContentProps';
 import { ReadingMeasurementService } from '../../../ui/src/chat/readingMeasurement';
 import '../../../ui/src/styles/math.css';
 import '../../../ui/src/styles/tokens.css';
@@ -21,14 +22,14 @@ const row: ReadingRow = { key: 'math', kind: 'content', isFinalResponse: false, 
     type: 'assistant', session_id: 'fixture', parent_tool_use_id: null, message: { role: 'assistant', content: [{ type: 'text', text: source }] },
   } } }],
 };
-const props = { events: [], streaming: false, expandedBlocks: {}, setBlockExpanded: () => {}, preparing: false, primaryActions: [], onActivityGroupExpandedChange: () => {} };
+const presentation: ReadingPresentation = { props: { events: [], streaming: false }, expandedBlocks: {}, actionRuns: new Map() };
 void (async () => {
   const parent = document.getElementById('root')!;
   const width = 423.203125;
   parent.style.width = `${width}px`;
   const service = new ReadingMeasurementService(parent);
   let loadedAtGeometry: string[] = [];
-  const renderer = createReadingRowBatchRenderer(() => props);
+  const renderer = createReadingRowBatchRenderer(presentation);
   const measurement = await service.measure({ rows: [{ key: row.key, revision: '1' }], layouts: [{ width, styleIdentity: 'math', fonts: [] }],
     materialize: async () => [row],
     renderBatch: renderer,
@@ -36,7 +37,7 @@ void (async () => {
   });
   service.dispose();
   if (measurement.status !== 'complete') throw new Error(JSON.stringify(measurement));
-  flushSync(() => createRoot(parent).render(<ReadingRowView {...props} row={row} />));
+  flushSync(() => createRoot(parent).render(<ReadingRowView {...readingContentProps(presentation, row)} />));
   const visible = parent.firstElementChild as HTMLElement;
   const visibleHeight = visible.getBoundingClientRect().height;
   const result = {

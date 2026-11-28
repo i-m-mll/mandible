@@ -14,7 +14,8 @@ import { projectReadingRows, type ReadingRow, type ReadingProjection } from './r
 import { ReadingRowBody } from './ReadingRowView';
 import { MeasuredReadingBox, ReadingRowStrip } from './ReadingRowWindow';
 import { readingRowPrimaryActions, readingRowTurnId } from './readingRowActions';
-import { useCompleteReading, readingBodyKey, readingTargetLabels } from './useCompleteReading';
+import { useCompleteReading, readingBodyKey } from './useCompleteReading';
+import { readingContentProps } from './readingContentProps';
 import { useReadingGeometry } from './useReadingGeometry';
 import { getReadingResizeScale } from './readingResizeProfile';
 import { useReadingViewport, type ReadingSummaryTarget } from './useReadingViewport';
@@ -95,9 +96,7 @@ export function ChatSurface(props: ChatSurfaceProps): JSX.Element {
   const measureBoundary = useRef<(row: import('./readingMeasurement').MeasurementRow, element: HTMLElement) => import('./useReadingGeometry').ReadingBoundaryMeasurement | undefined>(() => undefined);
   const measurementCoverage = useRef<(rows: readonly import('./readingMeasurement').MeasurementRow[], sizes: readonly number[]) => readonly import('./readingMeasurement').MeasurementRow[]>(() => []);
   const geometry = useReadingGeometry({ scope: `${scope}:${space}`, chrome: 32 + clearance, onLayoutChange: () => layoutChange.current(), rows: complete.rows, parent: appearance.ready && complete.ready && !initialDisclosurePending ? scrollNode : null,
-    materialize: complete.acquireMeasurement, measurementCoverage: (rows,sizes)=>measurementCoverage.current(rows,sizes), transferMeasured: complete.transferMeasured, measureBoundary: (row, element) => measureBoundary.current(row,element), membership: complete.membership, rowMembers: complete.rowMembers, onMeasuring: complete.retainMeasurement, onPrepared: complete.retainGeometry, renderProps: (row, ref) => ({ ...props, row, targetLabels: readingTargetLabels(ref), expandedBlocks, setBlockExpanded: () => {},
-      preparing: row.sources.some(source => expandedBlocks[`reveal:${source.position}`]), primaryActions: readingRowPrimaryActions({ copy: () => {}, open: () => {}, turnId: readingRowTurnId(row, complete.actionRuns), selectedMessageId: props.selectedMessageId, select: props.onSelectMessageInfo }),
-      lastAssistantTurnId: complete.lastAssistantTurnId, onActivityGroupExpandedChange: () => {} }), scale: getReadingResizeScale });
+    materialize: complete.acquireMeasurement, measurementCoverage: (rows,sizes)=>measurementCoverage.current(rows,sizes), transferMeasured: complete.transferMeasured, measureBoundary: (row, element) => measureBoundary.current(row,element), membership: complete.membership, rowMembers: complete.rowMembers, onMeasuring: complete.retainMeasurement, onPrepared: complete.retainGeometry, presentation: { props, expandedBlocks, actionRuns: complete.actionRuns, lastAssistantTurnId: complete.lastAssistantTurnId }, scale: getReadingResizeScale });
   const latest = useRef({ scope, space, projection, transcript, props, complete, geometry }); latest.current = { scope, space, projection, transcript, props, complete, geometry };
   const observeNotice = (origin: ReadingNavigationOrigin, result: import('./readingProjection').ReadingRevealResult, target?: ConversationSourceCoordinate) => {
     observeNavigation?.({ event: 'notice', origin, token: result.token, scope, positionSpaceId: space, target, status: result.status,
@@ -288,20 +287,20 @@ export function ChatSurface(props: ChatSurfaceProps): JSX.Element {
         <div className="stream-renderer__virtual-canvas" style={{ height: `${viewport.engine.getTotalSize()}px`, visibility: initialVisible ? 'visible' : 'hidden' }}>
           <ReadingRowStrip items={viewport.engine.getVirtualItems()} endOffset={viewport.endOffset}>{item => {
             const ref = viewport.rows[item.index];
-            if (!ref) return null;
+            const presentation = viewport.presentation;
+            if (!ref || !presentation) return null;
             const row = complete.getBody(ref);
             if (!row || ('revision' in row && row.revision !== ref.revision)) return <MeasuredReadingBox key={ref.key} index={item.index} pendingHeight={item.size} measurement={ref} reportHeight={geometry.reportHeight} register={viewport.register} registerRow={viewport.registerRow} scope={scope} space={space} />;
-            const bodyProps = viewport.renderProps?.(row, ref);
-            const primaryActions = (bodyProps?.primaryActions ?? []).map(action => action.id === 'select-group' ? action
+            const bodyProps = readingContentProps(presentation, row, ref);
+            const primaryActions = bodyProps.primaryActions.map(action => action.id === 'select-group' ? action
               : { ...action, onAction: actions.get(readingBodyKey(ref))?.find(current => current.id === action.id)?.onAction ?? action.onAction });
             return <MeasuredReadingBox key={row.key} row={row} index={item.index} pendingHeight={item.size} measurement={ref} reportHeight={geometry.reportHeight} register={viewport.register} registerRow={viewport.registerRow} scope={scope} space={space}>
-              <MessageLinkContext.Provider value={bodyProps?.onCopyMessageLink ?? null}><ReadingRowBody {...(bodyProps ?? props)} row={row} expandedBlocks={bodyProps?.expandedBlocks ?? expandedBlocks} setBlockExpanded={(key, next, sources, trigger) => {
+              <MessageLinkContext.Provider value={bodyProps.onCopyMessageLink ?? null}><ReadingRowBody {...bodyProps} setBlockExpanded={(key, next, sources, trigger) => {
                   viewport.pinDisclosure(row.key, trigger);
                   setDisclosureRevisions(current => ({ ...current, [row.key]: (current[row.key] ?? 0) + 1 }));
                   setBlockExpanded(key, next, sources);
                 }}
-                preparing={bodyProps?.preparing ?? false}
-                primaryActions={primaryActions} lastAssistantTurnId={bodyProps?.lastAssistantTurnId}
+                primaryActions={primaryActions}
                 onActivityGroupExpandedChange={(next, trigger) => revealDisclosure(row, next, trigger)} /></MessageLinkContext.Provider>
             </MeasuredReadingBox>;
           }}</ReadingRowStrip>
