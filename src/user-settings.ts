@@ -3,6 +3,7 @@ import type { Db } from "./db.js";
 import {
   USER_SETTING_KEYS,
   parseChatStreamMaxWidthPx,
+  parseShortcutOverrides,
   type UserSettingKey,
 } from "./contracts.js";
 
@@ -28,6 +29,10 @@ export function normalizeUserSettingValue(key: UserSettingKey, value: string): s
     return width === null ? null : String(width);
   }
   if (key === USER_SETTING_KEYS.appRailOrder) return value;
+  if (key === USER_SETTING_KEYS.shortcutOverrides) {
+    const overrides = parseShortcutOverrides(value);
+    return overrides === null ? null : JSON.stringify(overrides);
+  }
   if (key === USER_SETTING_KEYS.uiFontFace || key === USER_SETTING_KEYS.detailFontFace) {
     return value === "system-ui" || value === "space-grotesk" ? value : null;
   }

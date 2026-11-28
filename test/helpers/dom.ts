@@ -19,6 +19,12 @@ configure({ asyncUtilTimeout: STATE_DEADLINE_MS, asyncWrapper: callback => guard
 // jsdom has no layout, so it ships no ResizeObserver; the app frame observes its controls on mount.
 globalThis.ResizeObserver ??= class { observe() {} unobserve() {} disconnect() {} };
 
+// jsdom has no top layer, so it ships no modal dialogs; the command palette opens one.
+if (typeof HTMLDialogElement !== 'undefined' && !HTMLDialogElement.prototype.showModal) {
+  HTMLDialogElement.prototype.showModal = function showModal(this: HTMLDialogElement) { this.open = true; };
+  HTMLDialogElement.prototype.close = function close(this: HTMLDialogElement) { this.open = false; };
+}
+
 export * from '@testing-library/react';
 
 /**

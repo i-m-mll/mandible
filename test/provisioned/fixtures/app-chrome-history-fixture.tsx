@@ -1,3 +1,4 @@
+import { frameCommands } from '../../helpers/frame-commands';
 import { createRoot } from 'react-dom/client';
 import { flushSync, createPortal } from 'react-dom';
 import { useState } from 'react';
@@ -16,13 +17,13 @@ if (!reloaded) {
 function Fixture(): JSX.Element {
   const navigation = useAppHistory();
   const [header, setHeader] = useState<HTMLDivElement | null>(null);
-  return <div className="app-shell"><AppHoverTips /><AppFrame navigation={navigation} rail={<aside className="shell-frame__rail shell-scroll-rail app-rail" data-axis="y">
+  return <div className="app-shell"><AppHoverTips /><AppFrame commands={frameCommands({ navigation, viewSidebarOpen: true })} rail={<aside className="shell-frame__rail shell-scroll-rail app-rail" data-axis="y">
     <nav className="app-rail__nav"><div className="app-rail__group">
       {Array.from({ length: 18 }, (_, index) => <button key={index} className="app-rail__item" {...appTip('Rail', 'right')}>Rail</button>)}
     </div></nav>
     <nav className="app-rail__footer"><button className="app-rail__item" id="rail-footer-action">Settings</button></nav>
   </aside>}
-    headerHostRef={setHeader} hasMainHeader viewSidebarAvailable viewSidebarOpen onViewSidebarToggle={() => undefined} rightSidebar={null} rightSidebarOpen={false} onRightSidebarOpenChange={() => undefined}>
+    headerHostRef={setHeader} hasMainHeader viewSidebarAvailable viewSidebarOpen rightSidebar={null} rightSidebarOpen={false}>
     <aside className="view-sidebar"><span>Sidebar UI</span><input aria-label="Search" /></aside><main className="proof-main"><a id="app-link" href="/b"><span>App navigation</span></a><p>Selectable workspace content</p></main>
   </AppFrame>{header ? createPortal(<button {...appTip('Portaled action')} aria-label="Portaled action"><span>Action</span></button>, header) : null}</div>;
 }

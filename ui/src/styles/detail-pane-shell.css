@@ -570,3 +570,25 @@ button.detail-pane-menu__item > .app-icon {
   inline-size: var(--space-4);
   block-size: var(--space-4);
 }
+
+.detail-pane-menu__command {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+}
+
+.detail-pane-menu__command[aria-disabled='true'] {
+  cursor: not-allowed;
+  color: var(--text-muted);
+  opacity: 0.65;
+}
+
+.detail-pane-menu__command[aria-disabled='true']:hover {
+  background: transparent;
+}
+
+.detail-pane-menu__shortcut {
+  color: var(--text-muted);
+  font: inherit;
+}

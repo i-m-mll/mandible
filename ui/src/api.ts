@@ -1517,17 +1517,19 @@ export type UserAppearanceSettingKey =
   | 'detail_font_face'
   | 'detail_font_size';
 
-export type UserAppearanceSetting = {
+/** A per-user preference held by the user-settings contract. */
+export type UserSettingKey = UserAppearanceSettingKey | 'shortcut_overrides';
+
+export type UserSetting<K extends UserSettingKey = UserSettingKey> = {
   version: 1;
-  key: UserAppearanceSettingKey;
+  key: K;
   value: string | null;
   revision: number;
 };
 
-function parseUserAppearanceSetting(
-  key: UserAppearanceSettingKey,
-  payload: unknown,
-): UserAppearanceSetting {
+export type UserAppearanceSetting = UserSetting<UserAppearanceSettingKey>;
+
+function parseUserSetting<K extends UserSettingKey>(key: K, payload: unknown): UserSetting<K> {
   const record = payload && typeof payload === 'object'
     ? payload as Record<string, unknown>
     : null;
@@ -1538,22 +1540,17 @@ function parseUserAppearanceSetting(
     || !Number.isSafeInteger(record.revision)
     || (record.revision as number) < 0
   ) throw new Error(`Invalid authenticated ${key} response`);
-  return record as UserAppearanceSetting;
+  return record as UserSetting<K>;
 }
 
-export async function getUserAppearanceSetting(
-  key: UserAppearanceSettingKey,
-): Promise<UserAppearanceSetting> {
+export async function getUserSetting<K extends UserSettingKey>(key: K): Promise<UserSetting<K>> {
   const response = await apiGet(`/api/user-settings/${key}`);
-  return parseUserAppearanceSetting(key, await parseMaybeJson(response));
+  return parseUserSetting(key, await parseMaybeJson(response));
 }
 
-export async function updateUserAppearanceSetting(
-  key: UserAppearanceSettingKey,
-  value: string,
-): Promise<UserAppearanceSetting> {
+export async function updateUserSetting<K extends UserSettingKey>(key: K, value: string): Promise<UserSetting<K>> {
   const response = await apiPut(`/api/user-settings/${key}`, { value });
-  return parseUserAppearanceSetting(key, await parseMaybeJson(response));
+  return parseUserSetting(key, await parseMaybeJson(response));
 }
 
 export async function getManagedChatDefaults(): Promise<ManagedChatDefaults> {

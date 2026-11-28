@@ -205,6 +205,7 @@ describe("authenticated user settings routes", () => {
         ["detail_font_face", "system-ui", "serif"],
         ["ui_font_size", "14", "21"],
         ["detail_font_size", "12", "9"],
+        ["shortcut_overrides", '{"palette":{"key":"P","primary":true,"shift":true},"back":null}', '{"palette":{"key":"P","meta":true}}'],
       ] as const) {
         expect(await call(routes, "PUT", request("PUT", identity(user.id, user.slug), valid, key)))
           .toMatchObject({ statusCode: 200, payload: { key, value: valid, revision: 1 } });

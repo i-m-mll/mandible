@@ -194,11 +194,42 @@ export const USER_SETTING_KEYS = Object.freeze({
   uiFontSize: "ui_font_size",
   detailFontFace: "detail_font_face",
   detailFontSize: "detail_font_size",
+  shortcutOverrides: "shortcut_overrides",
 } as const);
 export type UserSettingKey = (typeof USER_SETTING_KEYS)[keyof typeof USER_SETTING_KEYS];
 
 export function parseChatStreamMaxWidthPx(value: string): number | null {
   return /^\d+$/.test(value) && Number.isSafeInteger(Number(value)) ? Number(value) : null;
+}
+
+/** A key chord, as window-shell's command registry declares it. */
+export type ShortcutPreference = {
+  key: string;
+  primary?: true;
+  control?: true;
+  alt?: true;
+  shift?: true;
+};
+
+/** The user's shortcuts by command id; null removes a command's default shortcut. */
+export type ShortcutOverridesPreference = Record<string, ShortcutPreference | null>;
+
+const SHORTCUT_MODIFIERS = new Set(["primary", "control", "alt", "shift"]);
+
+function isShortcutPreference(value: unknown): value is ShortcutPreference {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return false;
+  return Object.entries(value).every(([field, flag]) => field === "key"
+    ? typeof flag === "string" && flag.length > 0
+    : SHORTCUT_MODIFIERS.has(field) && flag === true) && "key" in value;
+}
+
+export function parseShortcutOverrides(value: string): ShortcutOverridesPreference | null {
+  let parsed: unknown;
+  try { parsed = JSON.parse(value); } catch { return null; }
+  if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return null;
+  return Object.values(parsed).every(shortcut => shortcut === null || isShortcutPreference(shortcut))
+    ? parsed as ShortcutOverridesPreference
+    : null;
 }
 
 export type ChatEntityClickAction = "preview" | "open";

@@ -1,6 +1,5 @@
 import { Icon } from './components/icons/Icon';
-import { appTip } from './components/shared/AppHoverTips';
-import type { AppHistoryNavigation } from './app-history';
+import { commandControl, useEffectiveCommand, type MandibleCommand } from './commands';
 import { type ReactNode, type Ref, useLayoutEffect, useRef, type CSSProperties } from 'react';
 import { chromeAppearanceFrameStyles, type ChromeAppearanceThemes } from './chrome-appearance';
 
@@ -8,8 +7,8 @@ import { AppRightSidebarHeaderControls, AppRightSidebarToggleButton, ViewSidebar
 import '@window-shell/browser/titlebar.css';
 import './styles/app-frame.css';
 
-export function AppFrame({ navigation, chromeAppearance, rail, layoutClassName = '', children, headerHostRef, hasMainHeader, viewSidebarOpen, viewSidebarAvailable, onViewSidebarToggle, rightSidebar, rightSidebarOpen, onRightSidebarOpenChange, rightToggleRef, onNavigationWidthChange }: {
-  navigation: AppHistoryNavigation;
+export function AppFrame({ commands, chromeAppearance, rail, layoutClassName = '', children, headerHostRef, hasMainHeader, viewSidebarOpen, viewSidebarAvailable, rightSidebar, rightSidebarOpen, rightToggleRef, onNavigationWidthChange }: {
+  commands: Readonly<Record<'back' | 'forward' | 'viewSidebar' | 'rightSidebar', MandibleCommand>>;
   chromeAppearance?: Readonly<ChromeAppearanceThemes>;
   rail: ReactNode;
   layoutClassName?: string;
@@ -18,10 +17,8 @@ export function AppFrame({ navigation, chromeAppearance, rail, layoutClassName =
   hasMainHeader: boolean;
   viewSidebarOpen: boolean;
   viewSidebarAvailable: boolean;
-  onViewSidebarToggle(): void;
   rightSidebar: AppRightSidebarDescriptor | null;
   rightSidebarOpen: boolean;
-  onRightSidebarOpenChange(open: boolean): void;
   rightToggleRef?: Ref<HTMLButtonElement>;
   onNavigationWidthChange?(width: number): void;
 }): JSX.Element {
@@ -41,19 +38,22 @@ export function AppFrame({ navigation, chromeAppearance, rail, layoutClassName =
     measure();
     return () => observer.disconnect();
   }, [onNavigationWidthChange, viewSidebarAvailable]);
-  const leftLabel = viewSidebarOpen ? 'Hide view sidebar' : 'Show view sidebar';
+  const back = useEffectiveCommand(commands.back);
+  const forward = useEffectiveCommand(commands.forward);
+  const viewSidebar = useEffectiveCommand(commands.viewSidebar);
+  const rightSidebarCommand = useEffectiveCommand(commands.rightSidebar);
   return <div data-preview-typography={chromeAppearance ? 'absolute' : undefined} style={chromeAppearanceFrameStyles(chromeAppearance) as CSSProperties} className={`shell-frame app-frame${hasMainHeader ? ' app-frame--main-header' : ''}${viewSidebarOpen ? ' app-frame--left-open' : ''}${rightSidebarOpen ? ' app-frame--right-open' : ''}`}>
     <header className="shell-frame__bar app-frame__bar" aria-label="Application controls" data-app-surface="chrome" data-shell-drag-region>
       <div className="shell-titlebar__leading app-frame__navigation" ref={navigationRef}>
         <span className="shell-titlebar__logo" aria-hidden="true"><span className="app-header__logo" style={{ '--app-header-logo-image': 'url("/header-logo.svg")' } as CSSProperties} /></span>
-        <button type="button" className="app-frame__button app-frame__history-button" aria-label="Back" {...appTip("Back")} disabled={!navigation.canBack} onClick={navigation.back}><Icon name="historyBack" /></button>
-        <button type="button" className="app-frame__button app-frame__history-button" aria-label="Forward" {...appTip("Forward")} disabled={!navigation.canForward} onClick={navigation.forward}><Icon name="historyForward" /></button>
-        {viewSidebarAvailable ? <button type="button" className="app-frame__button" aria-label={leftLabel} {...appTip(leftLabel)} aria-pressed={viewSidebarOpen} onClick={onViewSidebarToggle}><ViewSidebarIcon open={viewSidebarOpen} /></button> : null}
+        <button type="button" className="app-frame__button app-frame__history-button" {...commandControl(back)}><Icon name="historyBack" /></button>
+        <button type="button" className="app-frame__button app-frame__history-button" {...commandControl(forward)}><Icon name="historyForward" /></button>
+        {viewSidebarAvailable ? <button type="button" className="app-frame__button" aria-pressed={viewSidebarOpen} {...commandControl(viewSidebar)}><ViewSidebarIcon open={viewSidebarOpen} /></button> : null}
       </div>
       <div className="shell-frame__cell app-frame__main-header" data-separated={hasMainHeader || undefined} ref={headerHostRef} />
       {rightSidebar ? <div className="shell-frame__cell app-frame__right" data-separated={hasMainHeader || rightSidebarOpen || undefined}>
         {rightSidebarOpen ? <AppRightSidebarHeaderControls descriptor={rightSidebar} /> : null}
-        <AppRightSidebarToggleButton descriptor={rightSidebar} buttonRef={rightToggleRef} open={rightSidebarOpen} onOpenChange={onRightSidebarOpenChange} />
+        <AppRightSidebarToggleButton command={rightSidebarCommand} buttonRef={rightToggleRef} open={rightSidebarOpen} />
       </div> : null}
     </header>
     {rail}

@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { frameCommands } from './helpers/frame-commands';
 import { installMemoryLocalStorage, stubEventSource, stubRailSettingsFetch, previewInstance, mainInstance, render } from './helpers/ui-workspace-fixture';
 import { cleanup, fireEvent, screen, waitFor, act } from './helpers/dom.js';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -29,8 +30,8 @@ const seeded = JSON.stringify({ version: 1, theme: 'dark', overrides: { dark: { 
 
 function Harness({ role = 'preview', instanceId = previewInstance.instance_id, open = true, glassAvailable = false }: { role?: string; instanceId?: string; open?: boolean; glassAvailable?: boolean }) {
   const preview = useChromeAppearancePreview({ role, instance_id: instanceId }, 'light', glassAvailable);
-  return <AppFrame navigation={{ canBack: true, canForward: true, href: '', entryId: 'fixture', revision: 0, back: () => window.history.back(), forward: () => window.history.forward() }} chromeAppearance={preview.themes} rail={null} headerHostRef={null} hasMainHeader={false}
-    viewSidebarAvailable={false} viewSidebarOpen={false} onViewSidebarToggle={() => undefined} rightSidebar={null} rightSidebarOpen={false} onRightSidebarOpenChange={() => undefined}>
+  return <AppFrame commands={frameCommands()} chromeAppearance={preview.themes} rail={null} headerHostRef={null} hasMainHeader={false}
+    viewSidebarAvailable={false} viewSidebarOpen={false} rightSidebar={null} rightSidebarOpen={false}>
     <span aria-label="theme override">{preview.themeOverride ?? 'none'}</span>
     {open && preview.controller ? <><ChromeAppearanceControls controller={preview.controller} /><ChromeAppearanceActions controller={preview.controller} /></> : null}
   </AppFrame>;

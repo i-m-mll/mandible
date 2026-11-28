@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 // Shared sidebar behaviour: a reorder never loses hidden or new rows, the
 // durable order preference survives rejected, concurrent and stale writes, and
-// keyboard and Command-F ownership stays with the control the user is in.
+// keyboard and find-shortcut ownership stays with the control the user is in.
 
 import { act, cleanup, fireEvent, render, renderHook, screen, waitFor } from './helpers/dom.js';
 import { useState } from 'react';
@@ -9,6 +9,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import * as api from '../ui/src/api';
 import { __resetBrowserSessionForTests } from '../ui/src/client-auth-token';
+import { CommandRegistryProvider } from '../ui/src/commands';
 import { SidebarItemRow } from '../ui/src/components/shared/SidebarItemRow';
 import { SidebarSearchFilterHeader } from '../ui/src/components/shared/SidebarSearchFilterHeader';
 import { mergeSidebarSubsetOrder, reconcileSidebarOrder } from '../ui/src/components/shared/sidebar-order';
@@ -74,6 +75,10 @@ function NavigableList() {
       })}
     </div>
   );
+}
+
+function renderWithCommands(ui: JSX.Element) {
+  return render(<CommandRegistryProvider overrides={{}}>{ui}</CommandRegistryProvider>);
 }
 
 function SearchHeader({ label, value = '' }: { label: string; value?: string }) {
@@ -185,30 +190,26 @@ describe('sidebar keyboard ownership', () => {
     expect(document.activeElement).toBe(first);
   });
 
-  it('captures Command-F and Control-F for the view search, but not from another editable control', () => {
-    render(
+  it('captures the find shortcut for the view search, but not from an editable control', () => {
+    renderWithCommands(
       <div>
         <textarea aria-label="Document editor" />
         <SearchHeader label="Search artifacts" value="artifact" />
       </div>,
     );
     const input = screen.getByRole('searchbox', { name: 'Search artifacts' }) as HTMLInputElement;
-    fireEvent.keyDown(window, { key: 'f', metaKey: true });
+    fireEvent.keyDown(window, { key: 'f', ctrlKey: true });
     expect(document.activeElement).toBe(input);
     expect([input.selectionStart, input.selectionEnd]).toEqual([0, 'artifact'.length]);
 
-    input.blur();
-    fireEvent.keyDown(window, { key: 'f', ctrlKey: true });
-    expect(document.activeElement).toBe(input);
-
     const editor = screen.getByRole('textbox', { name: 'Document editor' });
     editor.focus();
-    fireEvent.keyDown(editor, { key: 'f', metaKey: true });
+    fireEvent.keyDown(editor, { key: 'f', ctrlKey: true });
     expect(document.activeElement).toBe(editor);
   });
 
   it('lets only a visible header own find, and leaves native find alone when none is visible', () => {
-    const view = render(
+    const view = renderWithCommands(
       <div>
         <section hidden aria-hidden="true">
           <SearchHeader label="Search auth requests" />
@@ -218,16 +219,16 @@ describe('sidebar keyboard ownership', () => {
         </section>
       </div>,
     );
-    fireEvent.keyDown(window, { key: 'f', metaKey: true });
+    fireEvent.keyDown(window, { key: 'f', ctrlKey: true });
     expect(document.activeElement).toBe(screen.getByRole('searchbox', { name: 'Filter issues' }));
     view.unmount();
 
-    render(
+    renderWithCommands(
       <section hidden aria-hidden="true">
         <SearchHeader label="Search artifacts" />
       </section>,
     );
-    const event = new KeyboardEvent('keydown', { key: 'f', metaKey: true, bubbles: true, cancelable: true });
+    const event = new KeyboardEvent('keydown', { key: 'f', ctrlKey: true, bubbles: true, cancelable: true });
     window.dispatchEvent(event);
     expect(event.defaultPrevented).toBe(false);
     expect(document.activeElement).toBe(document.body);

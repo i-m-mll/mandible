@@ -1,3 +1,4 @@
+import { useRegisterCommands } from '../commands';
 import { readingManifestOptions } from '../query/readingPresentation';
 import { NativeSelect } from '../components/shared/NativeSelect';
 import { Icon } from '../components/icons/Icon';
@@ -2054,17 +2055,11 @@ export function ConversationDetail({
     [activeWorkflowId, workflows],
   );
 
-  useEffect(() => {
-    if (!conversation?.parent_conversation_id) return undefined;
-    const parentId = conversation.parent_conversation_id;
-    const handleKeyDown = (event: KeyboardEvent) => {
-      if (event.key !== 'Escape') return;
-      event.preventDefault();
-      onNavigate(parentId);
-    };
-    window.addEventListener('keydown', handleKeyDown);
-    return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [conversation?.parent_conversation_id, onNavigate]);
+  const parentConversationId = conversation?.parent_conversation_id;
+  useRegisterCommands(parentConversationId ? [{
+    id: 'chat.parent', title: 'Go to parent chat', context: 'view', shortcut: { key: 'Escape' }, enabled: true,
+    run: () => onNavigate(parentConversationId),
+  }] : []);
 
   const handleStarToggle = async () => {
     if (!conversation) return;

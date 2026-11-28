@@ -1,6 +1,7 @@
 import { IntegrationIntroduction } from './components/AgentIntegrations';
 import { Icon, type IconName } from './components/icons/Icon';
 import { AppHoverTips, appTip } from './components/shared/AppHoverTips';
+import { CommandRegistryProvider, useRegisterCommands, useShortcutOverrides, type MandibleCommand } from './commands';
 import { NativeTopBarBand } from './components/NativeTopBarBand';
 import { useAppHistory } from './hooks/useAppHistory';
 import { AppFrame } from './app-frame';
@@ -27,7 +28,7 @@ import {
   getRepoBranches,
   getSettings,
   getUserAppRailOrderSetting,
-  getUserAppearanceSetting,
+  getUserSetting,
   getWorkRepos,
   invalidateDashboardCaches,
   normalizeInstanceInfo,
@@ -40,7 +41,7 @@ import {
   updateAppThemePreference,
   updateSetting,
   updateUserAppRailOrderSetting,
-  updateUserAppearanceSetting,
+  updateUserSetting,
   canEditUserPreferences,
   canPerformOperation,
   type UserAppearanceSettingKey,
@@ -914,36 +915,6 @@ function App(): JSX.Element {
     settingsReturnPathRef.current = `${window.location.pathname}${window.location.search}`;
   }, [route]);
 
-  // Keyboard shortcuts for top-level tabs (Ctrl+1–9).
-  // Order matches the left app rail: chat(1), graph(2), auth(3), issues(4),
-  // notifications(5), projects(6), instruction artifacts(7), settings(9), logs(0).
-  // Settings UI for key bindings is deferred — Bug: 9082b2c
-  useEffect(() => {
-    const tabRoutes: Record<string, string> = {
-      '1': viewHref('console'),
-      '2': viewHref('graph'),
-      '3': viewHref('auth'),
-      '4': viewHref('issues'),
-      '5': viewHref('notifications'),
-      '6': viewHref('work'),
-      '7': viewHref('artifacts', { role: 'instructions' }),
-      '9': viewHref('settings'),
-      '0': viewHref('logs'),
-    };
-    const handleKeyDown = (e: KeyboardEvent) => {
-      if (!daemonUnavailable && e.ctrlKey && !e.metaKey && !e.altKey && tabRoutes[e.key]) {
-        e.preventDefault();
-        if (e.key === '9') {
-          navigateToSettings();
-        } else {
-          navigate(tabRoutes[e.key]);
-        }
-      }
-    };
-    window.addEventListener('keydown', handleKeyDown);
-    return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [navigate, navigateToSettings, daemonUnavailable]);
-
   // The daemon pushes `dashboard:badges` on every change; this GET resyncs only
   // on mount and SSE reconnect. A push that lands while it is in flight is newer.
   const dashboardBadgePushesRef = useRef(0);
@@ -1082,7 +1053,7 @@ function App(): JSX.Element {
   const refreshAppearance = useCallback(async (): Promise<void> => {
     if (!instanceInfo || !canEditUserPreferences(instanceInfo)) return;
     try {
-      const snapshots = await Promise.all(APPEARANCE_SETTING_KEYS.map(getUserAppearanceSetting));
+      const snapshots = await Promise.all(APPEARANCE_SETTING_KEYS.map(getUserSetting));
       const revisions = appearanceRevisionRef.current;
       appearanceRevisionRef.current = reconcileAppearanceSettings(DEFAULT_APPEARANCE_SETTINGS, revisions, snapshots).revisions;
       setAppearance((current) => reconcileAppearanceSettings(current, revisions, snapshots).settings);
@@ -1092,6 +1063,10 @@ function App(): JSX.Element {
       setAppearanceError('Appearance preferences could not be loaded.');
     }
   }, [instanceInfo?.allowed_effects]);
+
+  const { overrides: shortcutOverrides, refresh: refreshShortcutOverrides } = useShortcutOverrides(
+    Boolean(instanceInfo && canEditUserPreferences(instanceInfo)),
+  );
 
   useEffect(() => {
     if (instanceInfo && canEditUserPreferences(instanceInfo)) void refreshAppearance();
@@ -1112,7 +1087,7 @@ function App(): JSX.Element {
     const revisionAtStart = appearanceRevisionRef.current[key];
     setAppearance((current) => withAppearanceSetting(current, key, value));
     try {
-      const snapshot = await updateUserAppearanceSetting(key, value);
+      const snapshot = await updateUserSetting(key, value);
       if (snapshot.revision >= appearanceRevisionRef.current[key]) {
         appearanceRevisionRef.current[key] = snapshot.revision;
         setAppearance((current) => withAppearanceSetting(current, key, snapshot.value));
@@ -1356,6 +1331,10 @@ function App(): JSX.Element {
         if ((data.revision as number) > railRevisionRef.current) void refreshRailOrder();
         return;
       }
+      if (data.key === 'shortcut_overrides') {
+        refreshShortcutOverrides(data.revision as number);
+        return;
+      }
       if (
         APPEARANCE_SETTING_KEYS.includes(data.key as UserAppearanceSettingKey)
         && (data.revision as number) > appearanceRevisionRef.current[data.key as UserAppearanceSettingKey]
@@ -1542,7 +1521,7 @@ function App(): JSX.Element {
       outputCoalescer.dispose();
       client.close();
     };
-  }, [accessReady, daemonMonitor, loadDashboardBadges, refreshRailOrder, refreshAppearance]);
+  }, [accessReady, daemonMonitor, loadDashboardBadges, refreshRailOrder, refreshAppearance, refreshShortcutOverrides]);
 
   // Fallback polling: periodically fetch fresh data so the UI stays current
   // even if the SSE connection drops events or disconnects silently.
@@ -1839,13 +1818,6 @@ function App(): JSX.Element {
       icon: 'tasks',
     },
   ];
-  const logsNavItem: NavItem = {
-    tab: 'logs',
-    label: 'Logs',
-    title: 'Logs',
-    icon: 'logs',
-  };
-
   const previewMutationsRejected = Boolean(instanceInfo && instanceInfo.allowed_effects?.includes('maintenance:shared') !== true);
   const railOrderPreference = previewMutationsRejected && instanceInfo?.role === 'preview' && previewRailOrder
     ? previewRailOrder
@@ -2155,14 +2127,52 @@ function App(): JSX.Element {
     }
   };
   const appThemeMode = normalizeAppThemeMode(effectiveSettings.app_theme);
-  const nextAppThemeMode = appThemeMode === 'system' ? 'light' : appThemeMode === 'light' ? 'dark' : 'system';
-  const appThemeLabel = appThemeMode === 'system' ? 'System' : appThemeMode === 'light' ? 'Light' : 'Dark';
-  const nextAppThemeLabel = nextAppThemeMode === 'system' ? 'System' : nextAppThemeMode === 'light' ? 'Light' : 'Dark';
-  const appThemeIcon = appThemeMode === 'system'
-    ? <Icon name="themeSystem" size={18} />
-    : appThemeMode === 'light'
-      ? <Icon name="themeLight" size={18} />
-      : <Icon name="themeDark" size={18} />;
+  const goToView = (tab: ViewTab) => tab === 'settings' ? navigateToSettings() : navigate(viewHref(tab));
+  const railNavItems = [
+    ...orderedRailItems(false),
+    ...state.settings.show_experimental_features !== 'false' ? orderedRailItems(true) : [],
+  ];
+  const viewCommand = (tab: ViewTab, title: string, key?: string): MandibleCommand => ({
+    id: `view.${tab}`, title: `Go to ${title}`, shortcut: key === undefined ? undefined : { key, control: true },
+    enabled: true, run: () => goToView(tab),
+  });
+  const historyCommands = {
+    back: {
+      id: 'history.back', title: 'Back', shortcut: { key: '[', primary: true },
+      ...navigation.canBack ? { enabled: true } : { enabled: false, reason: 'No earlier page' },
+      run: navigation.back,
+    },
+    forward: {
+      id: 'history.forward', title: 'Forward', shortcut: { key: ']', primary: true },
+      ...navigation.canForward ? { enabled: true } : { enabled: false, reason: 'No later page' },
+      run: navigation.forward,
+    },
+  } satisfies Record<string, MandibleCommand>;
+  const sidebarCommands = {
+    view: {
+      id: 'sidebar.view', title: viewSidebarOpen ? 'Hide view sidebar' : 'Show view sidebar',
+      shortcut: { key: 'B', primary: true },
+      ...viewSidebarAvailable ? { enabled: true } : { enabled: false, reason: 'This view has no sidebar' },
+      run: () => toggleViewSidebar(),
+    },
+    right: {
+      id: 'sidebar.right', title: `${rightSidebarOpen ? 'Hide' : 'Show'} ${rightSidebar.ariaLabel}`,
+      shortcut: { key: 'B', primary: true, alt: true },
+      ...rightSidebarAvailable ? { enabled: true } : { enabled: false, reason: 'Settings has no right sidebar' },
+      run: () => setRightSidebarOpen(!rightSidebarOpen),
+    },
+  } satisfies Record<string, MandibleCommand>;
+  const themeCommands = (['system', 'light', 'dark'] as const).map((mode): MandibleCommand => ({
+    id: `theme.${mode}`, title: `Use ${mode} theme`,
+    ...mode === appThemeMode ? { enabled: false, reason: 'Already in use' } : { enabled: true },
+    run: () => { void saveAppTheme(mode); },
+  }));
+  const windowCommands: MandibleCommand[] = [
+    ...railNavItems.map((item, index) => viewCommand(item.tab, item.title, index < 8 ? String(index + 1) : undefined)),
+    viewCommand('settings', 'Settings', '9'),
+    viewCommand('logs', 'Logs', '0'),
+    historyCommands.back, historyCommands.forward, sidebarCommands.view, sidebarCommands.right, ...themeCommands,
+  ];
   const renderTabPanel = (tab: RenderableTab, children: ReactNode): JSX.Element | null => {
     if (startupDestinationPending || !accessEverReady || !visitedTabs.has(tab)) return null;
     const active = route.tab === tab;
@@ -2185,7 +2195,8 @@ function App(): JSX.Element {
   };
 
   const renderAppShell = (children: ReactNode): JSX.Element => (
-    <>
+    <CommandRegistryProvider overrides={shortcutOverrides} suspended={daemonUnavailable}>
+      <RegisteredCommands commands={windowCommands} />
       <div
         className={`app-shell app-shell--rail-${railDisplayMode}${viewSidebarOpen ? ' app-shell--view-sidebar-open' : ''}${instanceInfo?.role === 'preview' ? ' app-shell--preview' : ''}`}
         data-right-drawer={rightSidebarLayout.presentation}
@@ -2203,7 +2214,7 @@ function App(): JSX.Element {
       </div>
       {daemonUnavailable && <NativeTopBarBand />}
       {outageIndicator && <div className="daemon-outage-indicator" role="status" aria-label="Restarting Mandible" />}
-    </>
+    </CommandRegistryProvider>
   );
 
   return renderAppShell(
@@ -2258,24 +2269,23 @@ function App(): JSX.Element {
       )}
       <AppShellProvider value={appShellContext}>
         <AppFrame
-          navigation={navigation}
+          commands={{ ...historyCommands, viewSidebar: sidebarCommands.view, rightSidebar: sidebarCommands.right }}
           chromeAppearance={chromeAppearancePreview.controller?.themes}
           layoutClassName={`app-layout--route-${route.tab}`}
           headerHostRef={setFrameHeaderHost}
           hasMainHeader={frameHeaderOwners > 0}
           viewSidebarAvailable={viewSidebarAvailable}
           viewSidebarOpen={viewSidebarOpen}
-          onViewSidebarToggle={toggleViewSidebar}
           rightSidebar={rightSidebarAvailable ? rightSidebar : null}
           rightSidebarOpen={rightSidebarOpen}
-          onRightSidebarOpenChange={setRightSidebarOpen}
           rightToggleRef={rightSidebarToggleRef}
           onNavigationWidthChange={setNavigationWidth}
           rail={(
-          <aside className="shell-frame__rail shell-scroll-rail app-rail" data-axis="y" data-app-surface="chrome" data-tauri-drag-region>
+          <aside className="shell-frame__rail app-rail" data-app-surface="chrome" data-tauri-drag-region>
               <nav
                 ref={railNavRef}
-                className="app-rail__nav"
+                className="app-rail__nav shell-scroll-rail"
+                data-axis="y"
                 aria-label="Main navigation"
               >
                 <div className="app-rail__group" data-rail-group="upper">
@@ -2299,20 +2309,6 @@ function App(): JSX.Element {
                 </span>
               </nav>
               <nav className="app-rail__footer" aria-label="Settings">
-                <button
-                  type="button"
-                  className="app-rail__item app-rail__theme-toggle"
-                  aria-label={`App theme: ${appThemeLabel}. Switch to ${nextAppThemeLabel}`}
-                  {...appTip(`App theme: ${appThemeLabel}. Switch to ${nextAppThemeLabel}`, 'right')}
-                  onClick={() => {
-                    void saveAppTheme(nextAppThemeMode);
-                  }}
-                >
-                  <span className="app-rail__icon">{appThemeIcon}</span>
-                  {railDisplayMode === 'both' && <span className="app-rail__label">{appThemeLabel}</span>}
-
-                </button>
-                {renderRailItem(logsNavItem)}
                 <AgentationToggleButton
                   visible={agentationVisible}
                   expandedRail={railDisplayMode === 'both'}
@@ -2544,6 +2540,11 @@ function App(): JSX.Element {
       {agentationVisible && <AgentationHost appName="Mandible" />}
     </>
   );
+}
+
+function RegisteredCommands({ commands }: { commands: readonly MandibleCommand[] }): null {
+  useRegisterCommands(commands);
+  return null;
 }
 
 const mountNode = typeof document !== 'undefined' ? document.getElementById('app') : null;
