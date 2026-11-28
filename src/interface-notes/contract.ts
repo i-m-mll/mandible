@@ -189,9 +189,23 @@ export const INTERFACE_NOTES_EMBED = {
    * a revocation stops an open page at once; 403 `origin_not_granted` otherwise.
    */
   originParam: "embed_origin",
+  /**
+   * The page global the embed exposes, `EmbedControl`, so a host can remove the
+   * toolbar and show it again: a module script runs once per page, so loading it a
+   * second time mounts nothing.
+   */
+  control: "mandibleInterfaceNotes",
 } as const;
 
-/** The app a loopback dev origin serves: the registered project whose checkout the listening process runs in. */
+/** `window[INTERFACE_NOTES_EMBED.control]`. Both calls are idempotent and run in the order made. */
+export interface EmbedControl {
+  /** Shows the toolbar, or the grant link, as loading the script does; resolves once the bridge has answered. */
+  mount(): Promise<void>;
+  /** Removes everything the embed added to the page; resolves once its pending note writes have settled. */
+  unmount(): Promise<void>;
+}
+
+/** The app a loopback origin serves: the registered project whose checkout the listening process runs in, or whose source a packaged app's bundle declares. */
 export interface EmbedIdentity {
   /** `<project key>:<path>` for a directory within the checkout, `<project key>:.` for its root. */
   app: string;

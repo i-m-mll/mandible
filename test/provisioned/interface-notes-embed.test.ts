@@ -9,6 +9,7 @@
  * The toolbar and the menu stay above whatever the host page opens over itself:
  * a modal dialog, a fixed overlay at the highest z-index, a later popover.
  * Keys typed into the embed never reach the host's own key handling.
+ * The host can remove the embed and show it again.
  */
 import { createServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
@@ -134,6 +135,27 @@ it('takes Source and Reference from the nearest stamped ancestor of an element R
   await expect.poll(() => created.find((note) => note.text === 'Where is this from?')).toBeTruthy();
   expect(created.find((note) => note.text === 'Where is this from?')!.target)
     .toMatchObject({ source_file: 'studio/ErrorBox.tsx:42', reference: 'error-7' });
+  await tab.close();
+});
+
+it('removes everything it added when the host unmounts it, and works again once mounted again', async () => {
+  const { tab, created } = await openHost();
+  const added = () => tab.evaluate(() => ['mandible-interface-notes', '[data-agentation-portal]', 'iframe']
+    .map((selector) => document.querySelectorAll(selector).length));
+  const control = (call: 'mount' | 'unmount') => tab.evaluate((name) =>
+    (window as unknown as Record<string, Record<string, () => Promise<void>>>).mandibleInterfaceNotes[name](), call);
+  await control('unmount');
+  expect(await added()).toEqual([0, 0, 0]);
+  // A second unmount, and a mount made while an unmount is still running, act in order.
+  await control('unmount');
+  await tab.evaluate(() => {
+    const embed = (window as unknown as Record<string, Record<string, () => Promise<void>>>).mandibleInterfaceNotes;
+    void embed.mount();
+    void embed.unmount();
+    return embed.mount();
+  });
+  expect(await added()).toEqual([1, 1, 1]);
+  await noteAndSend(tab, created, '#panel-title', 'After a remount');
   await tab.close();
 });
 

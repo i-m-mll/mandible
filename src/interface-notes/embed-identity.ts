@@ -1,15 +1,20 @@
 import { execFile } from "node:child_process";
+import fs from "node:fs/promises";
 import path from "node:path";
+import * as z from "zod";
 import type { Db } from "../db.js";
-import { resolveProjectForCheckoutReadOnly } from "../ledger/projects.js";
+import { normalizeRemoteIdentity, resolveProjectForCheckoutReadOnly } from "../ledger/projects.js";
 import type { EmbedIdentity } from "./contract.js";
 
 /**
- * Which app a loopback dev origin serves. The daemon finds the process listening
- * on the origin's port, takes its working directory, and resolves that directory's
+ * Which app a loopback origin serves. The daemon finds the process listening on
+ * the origin's port, takes its working directory, and resolves that directory's
  * checkout to a registered project without registering anything: a registered
  * checkout root, or any checkout (a worktree, a clone) whose origin remote is a
- * registered project's identity.
+ * registered project's identity. A listener whose directory is outside any
+ * checkout is a packaged app's when its executable is inside a `.app` bundle that
+ * carries a source declaration (`BUNDLE_SOURCE_DECLARATION`): the bundle's remote
+ * names the project and its path the app, as the dev server's directory would.
  */
 
 /** What the resolution reads from the machine; tests substitute it. */
@@ -20,7 +25,22 @@ export interface EmbedProcessProbe {
   /** The checkout root containing the directory, or null outside a checkout. */
   checkoutRoot(directory: string): Promise<string | null>;
   originRemote(root: string): Promise<string>;
+  /** The path of the process's executable, or null when it cannot be read. */
+  executable(pid: number): Promise<string | null>;
 }
+
+/** Where a packaged app's bundle declares the checkout it was built from, relative to the `.app` directory. */
+export const BUNDLE_SOURCE_DECLARATION = "Contents/Resources/mandible-source.json";
+
+const SourceDeclaration = z.object({
+  /** The origin remote of the checkout the bundle was built from. */
+  remote: z.string().min(1),
+  /** The commit the bundle was built from. */
+  commit: z.string().regex(/^[0-9a-f]{40}(?:[0-9a-f]{24})?$/),
+  /** The directory, relative to the checkout root, whose app the bundle serves. */
+  path: z.string(),
+});
+export type SourceDeclaration = z.infer<typeof SourceDeclaration>;
 
 const PROBE_TIMEOUT_MS = 3_000;
 
@@ -48,7 +68,44 @@ export const systemEmbedProbe: EmbedProcessProbe = {
   async originRemote(root) {
     return (await run("git", ["-C", root, "remote", "get-url", "origin"]))?.trim() ?? "";
   },
+  async executable(pid) {
+    // The first text file lsof lists for a process is its executable.
+    return lsofField(await run("lsof", ["-a", "-p", String(pid), "-d", "txt", "-Fn"]), "n")[0] ?? null;
+  },
 };
+
+/** The innermost `.app` bundle containing the file, or null. */
+export function enclosingAppBundle(file: string): string | null {
+  for (let directory = path.dirname(path.resolve(file)); directory !== path.dirname(directory); directory = path.dirname(directory)) {
+    if (directory.endsWith(".app")) return directory;
+  }
+  return null;
+}
+
+/** The bundle's source declaration, or null when it has none or it is malformed. */
+export async function readSourceDeclaration(bundle: string): Promise<SourceDeclaration | null> {
+  let text: string;
+  try {
+    text = await fs.readFile(path.join(bundle, BUNDLE_SOURCE_DECLARATION), "utf8");
+  } catch {
+    return null;
+  }
+  let value: unknown;
+  try {
+    value = JSON.parse(text);
+  } catch {
+    return null;
+  }
+  const parsed = SourceDeclaration.safeParse(value);
+  return parsed.success ? parsed.data : null;
+}
+
+/** The app path a declaration's `path` names, `.` for the checkout root; null for one outside the checkout. */
+function declaredAppPath(declared: string): string | null {
+  if (path.posix.isAbsolute(declared)) return null;
+  const normalized = path.posix.normalize(declared || ".").replace(/\/+$/, "") || ".";
+  return normalized === ".." || normalized.startsWith("../") ? null : normalized;
+}
 
 const LOOPBACK_HOSTNAME = /^(?:localhost|(?:[a-z0-9-]+\.)+localhost|127(?:\.\d{1,3}){3}|\[::1\])$/i;
 
@@ -64,17 +121,32 @@ export function loopbackOriginPort(origin: string): number | null {
   return url.port ? Number(url.port) : url.protocol === "https:" ? 443 : 80;
 }
 
-/** A resolved page: its identity and the directory its listener runs in. */
+/** A resolved page: its identity and where its listener was found, the directory of a checkout or the packaged app's bundle. */
 export type ResolvedEmbedPage = EmbedIdentity & { directory: string };
 
 export type EmbedIdentityFailure = "origin_not_loopback" | "origin_not_registered";
 export type EmbedIdentityResult = { ok: true; value: ResolvedEmbedPage } | { ok: false; error: EmbedIdentityFailure };
 
+type ProjectRow = { id: string; project_key: string; display_name: string };
+
+const NOT_REGISTERED: EmbedIdentityResult = { ok: false, error: "origin_not_registered" };
+
+function projectById(db: Db, id: string | undefined): ProjectRow | undefined {
+  return id ? db.prepare("SELECT id, project_key, display_name FROM ledger_projects WHERE id = ?").get(id) as ProjectRow | undefined : undefined;
+}
+
+function page(project: ProjectRow, appPath: string, directory: string): EmbedIdentityResult {
+  return {
+    ok: true,
+    value: { app: `${project.project_key}:${appPath}`, project: { id: project.id, key: project.project_key, name: project.display_name }, directory },
+  };
+}
+
 /**
  * Names the app a loopback origin serves. The name is a label, not authentication:
- * a process chooses its working directory, and this assumes every loopback listener
- * belongs to the owner. Whether a page may use the name is the operator's grant
- * (`EmbedGrants`).
+ * a process chooses its working directory and a bundle its declaration, and this
+ * assumes every loopback listener belongs to the owner. Whether a page may use the
+ * name is the operator's grant (`EmbedGrants`).
  */
 export async function resolveEmbedPage(db: Db, probe: EmbedProcessProbe, origin: string): Promise<EmbedIdentityResult> {
   const port = loopbackOriginPort(origin);
@@ -82,24 +154,28 @@ export async function resolveEmbedPage(db: Db, probe: EmbedProcessProbe, origin:
   const pids = await probe.listeners(port);
   const directories = await Promise.all(pids.map((pid) => probe.cwd(pid)));
   // An unreadable directory, or listeners in different directories (one on 127.0.0.1, another on ::1), leave the page's server unknown.
-  const distinct = new Set(directories);
-  if (pids.length === 0 || directories.includes(null) || distinct.size !== 1) return { ok: false, error: "origin_not_registered" };
+  if (pids.length === 0 || directories.includes(null) || new Set(directories).size !== 1) return NOT_REGISTERED;
   const directory = directories[0]!;
   const root = await probe.checkoutRoot(directory);
-  if (!root) return { ok: false, error: "origin_not_registered" };
+  if (!root) return resolveBundledPage(db, probe, pids);
   const resolved = resolveProjectForCheckoutReadOnly(db, { root, remoteUrl: await probe.originRemote(root) });
-  const projectId = resolved.status === "resolved" ? resolved.project.id : resolved.matchedProjectId;
-  const project = projectId ? db.prepare("SELECT id, project_key, display_name FROM ledger_projects WHERE id = ?")
-    .get(projectId) as { id: string; project_key: string; display_name: string } | undefined : undefined;
-  if (!project) return { ok: false, error: "origin_not_registered" };
+  const project = projectById(db, resolved.status === "resolved" ? resolved.project.id : resolved.matchedProjectId);
+  if (!project) return NOT_REGISTERED;
   const within = path.relative(path.resolve(root), path.resolve(directory)).split(path.sep).join("/");
-  if (within.startsWith("..")) return { ok: false, error: "origin_not_registered" };
-  return {
-    ok: true,
-    value: {
-      app: `${project.project_key}:${within || "."}`,
-      project: { id: project.id, key: project.project_key, name: project.display_name },
-      directory,
-    },
-  };
+  if (within.startsWith("..")) return NOT_REGISTERED;
+  return page(project, within || ".", directory);
+}
+
+/** A packaged app's page: every listener's executable is inside one bundle, whose declared remote is a registered project's. */
+async function resolveBundledPage(db: Db, probe: EmbedProcessProbe, pids: number[]): Promise<EmbedIdentityResult> {
+  const executables = await Promise.all(pids.map((pid) => probe.executable(pid)));
+  const bundles = new Set(executables.map((file) => (file ? enclosingAppBundle(file) : null)));
+  const [bundle] = bundles;
+  if (bundles.size !== 1 || !bundle) return NOT_REGISTERED;
+  const declaration = await readSourceDeclaration(bundle);
+  const appPath = declaration && declaredAppPath(declaration.path);
+  const identity = declaration && normalizeRemoteIdentity(declaration.remote);
+  if (!appPath || !identity) return NOT_REGISTERED;
+  const project = db.prepare("SELECT id, project_key, display_name FROM ledger_projects WHERE remote_identity = ?").get(identity) as ProjectRow | undefined;
+  return project ? page(project, appPath, bundle) : NOT_REGISTERED;
 }
