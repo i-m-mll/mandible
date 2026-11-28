@@ -163,9 +163,9 @@ describe('completed search snapshots in Chat', () => {
     fullText();
     search('needle absent from titles');
     await tick();
-    expect(screen.getByRole('button', { name: 'Expand Chats' })).toBeTruthy();
+    // A search expands every node without overwriting the stored fold.
+    expect(screen.getByRole('button', { name: 'Collapse Chats' })).toBeTruthy();
     expect(body.scrollTop).toBe(37);
-    fireEvent.click(screen.getByRole('button', { name: 'Expand Chats' }));
     expect(sidebar().getByText('Prior chat')).toBeTruthy();
     expect(sidebar().getByText('Prior page')).toBeTruthy();
     expect(sidebar().queryByRole('status')).toBeNull();

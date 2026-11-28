@@ -1337,13 +1337,13 @@ export function TasksView({ sidebarHidden, initialTaskKey }: TasksViewProps): JS
               }}
               badges={item.source_kind === 'mandible' ? (
                 <>
-                  <SidebarItemBadge title={item.reminder.project_key}>
+                  <SidebarItemBadge>
                     {item.reminder.project_key}
                   </SidebarItemBadge>
                   <SidebarItemBadge>{item.reminder.lifecycle}</SidebarItemBadge>
                 </>
               ) : item.activation_condition ? (
-                <SidebarItemBadge title="Important activation recovery required">
+                <SidebarItemBadge tip="Important activation recovery required">
                   important
                 </SidebarItemBadge>
               ) : activationHealth(item.task.activation) ? (

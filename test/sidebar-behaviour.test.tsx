@@ -4,13 +4,15 @@
 // keyboard and find-shortcut ownership stays with the control the user is in.
 
 import { act, cleanup, fireEvent, render, renderHook, screen, waitFor } from './helpers/dom.js';
-import { useState } from 'react';
+import { useState, type ReactNode } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import * as api from '../ui/src/api';
 import { __resetBrowserSessionForTests } from '../ui/src/client-auth-token';
 import { CommandRegistryProvider } from '../ui/src/commands';
+import { SidebarGroupNode } from '../ui/src/components/shared/SidebarGroupNode';
 import { SidebarItemRow } from '../ui/src/components/shared/SidebarItemRow';
+import { useHiddenViewSidebars } from '../ui/src/view-sidebar-visibility';
 import { SidebarSearchFilterHeader } from '../ui/src/components/shared/SidebarSearchFilterHeader';
 import { mergeSidebarSubsetOrder, reconcileSidebarOrder } from '../ui/src/components/shared/sidebar-order';
 import { useSidebarListNavigation } from '../ui/src/hooks/useSidebarListNavigation';
@@ -232,5 +234,39 @@ describe('sidebar keyboard ownership', () => {
     window.dispatchEvent(event);
     expect(event.defaultPrevented).toBe(false);
     expect(document.activeElement).toBe(document.body);
+  });
+});
+
+describe('sidebar visibility and derived nodes', () => {
+  it('keeps a hidden sidebar per view across remounts without touching the URL or history', () => {
+    window.localStorage.clear();
+    const href = window.location.href;
+    const entries = window.history.length;
+    let view = renderHook(useHiddenViewSidebars);
+    act(() => view.result.current[1]('issues', true));
+    expect(view.result.current[0].has('issues')).toBe(true);
+    expect(view.result.current[0].has('auth')).toBe(false);
+    expect(window.location.href).toBe(href);
+    expect(window.history.length).toBe(entries);
+    view.unmount();
+    view = renderHook(useHiddenViewSidebars);
+    expect(view.result.current[0].has('issues')).toBe(true);
+    act(() => view.result.current[1]('issues', false));
+    expect(view.result.current[0].has('issues')).toBe(false);
+  });
+
+  it('shows a derived node only while it has a visible descendant', () => {
+    const node = (id: string, children: ReactNode) => (
+      <SidebarGroupNode id={id} label={id} derived presentation="nested" expanded onToggle={() => {}}>{children}</SidebarGroupNode>
+    );
+    render(<>
+      {node('empty', [].map(() => null))}
+      {node('outer', node('inner', null))}
+      {node('filled', node('child', <span>leaf</span>))}
+    </>);
+    expect(screen.queryByRole('button', { name: 'empty' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'outer' })).toBeNull();
+    expect(screen.getByRole('button', { name: 'filled' })).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'child' })).toBeTruthy();
   });
 });

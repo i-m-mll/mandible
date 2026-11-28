@@ -6,7 +6,7 @@ import type { BriefingBundle, BriefingGroup } from '../ui/src/api';
 import { CollectionsSidebar } from '../ui/src/views/feedback/CollectionsSidebar';
 import type { FeedbackCollection } from '../ui/src/views/feedback/collection-model';
 import {
-  BRIEFING_VIEW_STATE_KEY, briefingSubgroupKey, migrateBriefingSubgroupKeys,
+  BRIEFING_VIEW_STATE_KEY, briefingSubgroupKey,
   useBriefingCollectionViewState,
 } from '../ui/src/views/feedback/collection-view-state';
 
@@ -28,7 +28,8 @@ function Harness({ groups, loaded = true }: { groups: BriefingGroup[]; loaded?: 
   return <CollectionsSidebar collections={rows} groups={groups} confirmedLoaded={loaded}
     selectedCollectionId={null} viewState={viewState} setViewState={setViewState} onSelect={() => {}} />;
 }
-const saved = () => JSON.parse(window.localStorage.getItem(BRIEFING_VIEW_STATE_KEY) ?? '{}');
+const saved = () => JSON.parse(window.localStorage.getItem('mandible.sidebar.fold:v1:briefing') ?? '{}');
+const skills = `subgroup:${briefingSubgroupKey('policy', 'Skills')}`;
 const storageDescriptor = Object.getOwnPropertyDescriptor(window, 'localStorage');
 beforeEach(() => {
   const values = new Map<string, string>();
@@ -51,7 +52,7 @@ it('keeps the last disclosure choice across replacement, reordering, search, and
   const next = group(bundle('base-two', 'Skills', 1));
   const view = render(<Harness groups={[first]} />);
   fireEvent.click(screen.getByRole('button', { name: 'Collapse Skills' }));
-  await waitFor(() => expect(saved().collapsedGroupSubgroupKeys).toEqual([briefingSubgroupKey('policy', 'Skills')]));
+  await waitFor(() => expect(saved()[skills]).toBe(false));
   view.rerender(<Harness groups={[next]} />);
   expect(screen.getByRole('button', { name: 'Expand Skills' }).getAttribute('aria-expanded')).toBe('false');
   // Searching reveals matches without changing the stored choice.
@@ -63,7 +64,7 @@ it('keeps the last disclosure choice across replacement, reordering, search, and
   view.unmount();
   const restored = render(<Harness groups={[next]} />);
   fireEvent.click(screen.getByRole('button', { name: 'Expand Skills' }));
-  await waitFor(() => expect(saved().collapsedGroupSubgroupKeys).toEqual([]));
+  await waitFor(() => expect(saved()[skills]).toBe(true));
   restored.unmount();
   render(<Harness groups={[group(bundle('base-three'))]} />);
   expect(screen.getByRole('button', { name: 'Collapse Skills' }).getAttribute('aria-expanded')).toBe('true');
@@ -80,22 +81,4 @@ it('scopes matching to the same parent and exact name', () => {
   view.rerender(<Harness groups={[group(bundle('three', 'skills'))]} />);
   expect(screen.getByRole('button', { name: 'Collapse skills' })).toBeTruthy();
   expect(briefingSubgroupKey('a:b', 'c')).not.toBe(briefingSubgroupKey('a', 'b:c'));
-});
-
-it('migrates positional choices only after loading and only from unambiguous layouts', async () => {
-  const old = bundle('old');
-  const next = group(bundle('new', 'Skills', 1));
-  next.history = [{ id: 'promotion', kind: 'promoted', priorBase: old, proposal: next.current!,
-    resultingBase: next.current, authRequestId: null, mergeHeadSha: null, createdAt: 2 }];
-  const keys = ['policy:old:0'];
-  window.localStorage.setItem(BRIEFING_VIEW_STATE_KEY, JSON.stringify({ collapsedGroupSubgroupKeys: keys }));
-  const view = render(<Harness groups={[]} loaded={false} />);
-  expect(saved().collapsedGroupSubgroupKeys).toEqual(keys);
-  view.rerender(<Harness groups={[next]} />);
-  expect(screen.getByRole('button', { name: 'Expand Skills' })).toBeTruthy();
-  await waitFor(() => expect(saved().collapsedGroupSubgroupKeys).toEqual([briefingSubgroupKey('policy', 'Skills')]));
-  const conflicting = { ...next, updates: [bundle('old', 'Different')] };
-  expect(migrateBriefingSubgroupKeys([...keys, 'policy:missing:0'], [conflicting])).toEqual([]);
-  const named = [briefingSubgroupKey('policy', 'Skills')];
-  expect(migrateBriefingSubgroupKeys(named, [])).toBe(named);
 });

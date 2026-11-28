@@ -329,7 +329,7 @@ describe('AuthQueueView short-form request params', () => {
       expect(scrollSpy).toHaveBeenCalled();
     });
     const scrolled = scrollSpy.mock.instances[0] as Element;
-    expect(scrolled.getAttribute('data-request-id')).toBe(fullId);
+    expect(scrolled.getAttribute('data-sidebar-item')).toBe(fullId);
   });
 
   // Review D1 — a non-404/409 failure renders an explicit error state with a

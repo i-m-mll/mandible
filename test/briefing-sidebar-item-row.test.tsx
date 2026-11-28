@@ -346,14 +346,10 @@ describe('Briefing sidebar row actions', () => {
       selectedGroupId: 'group-1',
       selectedCollectionId: 'briefing:old-selection',
       selectedGroupUpdateIds: { 'group-1': 'update-2', ignored: 4 },
-      collapsedGroupIds: ['group-1', 'group-1'],
-      collapsedGroupSubgroupKeys: ['group-1:update-2:0'],
     })).toMatchObject({
       selectedGroupId: 'group-1',
       selectedCollectionId: null,
       selectedGroupUpdateIds: { 'group-1': 'update-2' },
-      collapsedGroupIds: ['group-1'],
-      collapsedGroupSubgroupKeys: ['group-1:update-2:0'],
     });
   });
 

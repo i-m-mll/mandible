@@ -13,13 +13,14 @@ import { VIEW_SIDEBAR_GEOMETRY } from '../view-sidebar-geometry';
 import { LedgerIssueDetail, type LedgerIssueCloseResolution } from '../components/ledger/IssueDetail';
 import { DetailPaneNotice } from '../components/shared/DetailPaneNotice';
 import { SidebarSearchFilterHeader } from '../components/shared/SidebarSearchFilterHeader';
+import { SidebarItemBadge, SidebarItemRow } from '../components/shared/SidebarItemRow';
 import { readPersistedViewState, usePersistedViewState } from '../hooks/usePersistedViewState';
 import { navigateTo, routeWithParams, shortRouteId, viewHref } from '../routing';
 import { appPath } from '../../../src/app-routes';
 import { rememberEntityRoute } from '../query/entityRoute';
 import { useEntityRoute } from '../hooks/useEntityRoute';
 import { EntityRouteState, isUnopenedEntityRoute } from '../components/shared/EntityRouteState';
-import { renderInlineMarkdown } from '../lib/markdown';
+import { renderInlineMarkdown, stripMarkdownText } from '../lib/markdown';
 import { hashKey } from "@tanstack/react-query";
 import { queryClient } from "../query/client";
 import { issueDetailOptions, issueInitialDetailOptions, publishIssueDetail, refreshIssueDetail, detailQueryData } from "../query/details";
@@ -27,7 +28,7 @@ import { removeInterfaceNoteFromComment } from "../annotation/interfaceNotesApi"
 import { useProjectionQuery } from "../query/useProjectionQuery";
 import { useSidebarListNavigation } from '../hooks/useSidebarListNavigation';
 import { useAppShell, useViewActive } from '../app-shell';
-import { StatusIndicator } from '@window-shell/react/indicators';
+import { FadeText, StatusIndicator } from '@window-shell/react/indicators';
 import { issueState } from '../components/shared/status';
 import {
   LEDGER_ISSUE_RESOLUTIONS,
@@ -809,9 +810,9 @@ export function IssuesView({
         {/* Parent filter indicator */}
         {parentFilter && (
           <div className="issues-parent-filter">
-            <span className="issues-parent-filter__label">
+            <FadeText className="issues-parent-filter__label">
               Children of {parentFilterLabel}
-            </span>
+            </FadeText>
             <button
               type="button"
               className="issues-parent-filter__clear"
@@ -843,30 +844,23 @@ export function IssuesView({
           <div className="issues-list">
             {items.map((item, index) => {
               const navigation = issueListNavigation.getItemNavigationProps(item, index);
+              const selected = selectedIssueSummary?.repo.repo_id === item.repo.repo_id && selectedIssueSummary.issue.id === item.issue.id;
+              const title = stripMarkdownText(item.issue.title);
               return (
-                <button
+                <SidebarItemRow
                   key={`${item.repo.repo_id}:${item.issue.id}`}
-                  ref={navigation.ref}
-                  type="button"
+                  selectRef={navigation.ref}
                   tabIndex={navigation.tabIndex}
-                  aria-current={navigation['aria-current']}
-                  className={`sidebar-list-item issues-item${
-                    selectedIssueSummary?.repo.repo_id === item.repo.repo_id && selectedIssueSummary.issue.id === item.issue.id
-                      ? ' issues-item--selected'
-                      : ''
-                  }`}
+                  ariaCurrent={navigation['aria-current']}
                   onKeyDown={navigation.onKeyDown}
-                  onClick={() => selectIssue(item.repo, item.issue.id)}
-                >
-                  <StatusIndicator entry={issueState(item.issue.status, item.issue.resolution)} display="icon" />
-                  <span
-                    className="issues-item__title"
-                    dangerouslySetInnerHTML={{ __html: renderInlineMarkdown(item.issue.title) }}
-                  />
-                  {showRepoLabels && (
-                    <span className="issues-item__repo">{item.repo.repo_name}</span>
-                  )}
-                </button>
+                  label={title}
+                  content={<span dangerouslySetInnerHTML={{ __html: renderInlineMarkdown(item.issue.title) }} />}
+                  selectionLabel={title}
+                  selected={selected}
+                  onSelect={() => selectIssue(item.repo, item.issue.id)}
+                  leading={<StatusIndicator entry={issueState(item.issue.status, item.issue.resolution)} display="icon" />}
+                  badges={showRepoLabels ? <SidebarItemBadge>{item.repo.repo_name}</SidebarItemBadge> : undefined}
+                />
               );
             })}
           </div>

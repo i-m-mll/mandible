@@ -8,6 +8,7 @@ import { StatusIndicator } from '@window-shell/react/indicators';
 import { AUTH_TYPE_META } from '../../views/auth-presentation';
 import { authState, issueState } from './status';
 import { DetailPaneNotice } from './DetailPaneNotice';
+import { SidebarItemBadge } from './SidebarItemRow';
 import { DetailPaneShell } from './DetailPaneShell';
 
 const KIND_LABEL: Record<EntityKind, string> = {
@@ -48,7 +49,7 @@ function MatchFacets({ match }: { match: ResolverMatch }): JSX.Element | null {
     case 'issue':
       return (
         <span className="ledger-issue-detail__labels">
-          {match.project ? <span className="issues-item__repo">{match.project}</span> : null}
+          {match.project ? <SidebarItemBadge>{match.project}</SidebarItemBadge> : null}
           <StatusIndicator entry={issueState(match.status, match.resolution)} display="state" />
         </span>
       );
@@ -57,14 +58,14 @@ function MatchFacets({ match }: { match: ResolverMatch }): JSX.Element | null {
       const type = AUTH_TYPE_META[authType];
       return (
         <span className="ledger-issue-detail__labels">
-          {match.repo ? <span className="auth-sidebar-item__repo">{match.repo}</span> : null}
+          {match.repo ? <SidebarItemBadge>{match.repo}</SidebarItemBadge> : null}
           {type ? <span className={`type-badge type-badge--sm ${type.cssClass}`}>{type.label}</span> : null}
           <StatusIndicator entry={authState(match.status, authType)} display="state" />
         </span>
       );
     }
     case 'artifact':
-      return match.role ? <span className="artifacts-sidebar__meta"><em>{match.role}</em></span> : null;
+      return match.role ? <SidebarItemBadge>{match.role}</SidebarItemBadge> : null;
     case 'briefing':
       return null;
   }

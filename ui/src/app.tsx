@@ -74,8 +74,6 @@ import { useDashboardConnection, useDashboardStartupFrame } from './hooks/useDas
 import { installTauriDeepLinkHandler } from './deep-links';
 import {
   currentRoute,
-  hrefWithViewSidebar,
-  isViewSidebarHidden,
   navigateTo,
   replaceRoute,
   routeFromUrl,
@@ -87,6 +85,7 @@ import {
   type ViewTab,
   viewHref,
 } from './routing';
+import { useHiddenViewSidebars } from './view-sidebar-visibility';
 import { appPath } from '../../src/app-routes';
 import { replaceAuthRequestRoute } from './views/auth-review-navigation';
 import { RouteNotFound } from './components/shared/EntityRouteState';
@@ -526,6 +525,7 @@ function App(): JSX.Element {
   const [viewSidebarWidths, setViewSidebarWidths] = useState<ViewSidebarWidths>(
     readInitialViewSidebarWidths,
   );
+  const [hiddenViewSidebars, setViewSidebarHidden] = useHiddenViewSidebars();
   const [fallbackNoticeHost, setFallbackNoticeHost] = useState<HTMLElement | null>(null);
   const [mainNoticeHosts, setMainNoticeHosts] = useState<Array<{ id: number; host: HTMLElement }>>([]);
   const noticeHostRegistrationSequence = useRef(0);
@@ -684,7 +684,7 @@ function App(): JSX.Element {
   const frameRailWidth = APP_RAIL_WIDTHS[state.settings.header_display_mode === 'both' ? 'both' : 'icons'];
   const rightSidebarAvailable = route.tab !== 'settings';
   const viewSidebarAvailable = Boolean(viewSidebarGeometry);
-  const viewSidebarHidden = isViewSidebarHidden(route);
+  const viewSidebarHidden = route.tab !== null && hiddenViewSidebars.has(route.tab);
   const docked = useMemo(() => resolveAppFrameGeometry({
     viewportWidth,
     railWidth: frameRailWidth,
@@ -810,19 +810,6 @@ function App(): JSX.Element {
     navigate(viewHref('settings'));
   }, [navigate]);
 
-  const showViewSidebar = useCallback(() => {
-    if (typeof window === 'undefined') {
-      return;
-    }
-    navigate(hrefWithViewSidebar(false));
-  }, [navigate]);
-
-  const hideViewSidebar = useCallback(() => {
-    if (typeof window === 'undefined') {
-      return;
-    }
-    navigate(hrefWithViewSidebar(true));
-  }, [navigate]);
 
   const handleSettingsClose = useCallback(() => {
     navigate(settingsReturnPathRef.current ?? viewHref('console'));
@@ -830,8 +817,6 @@ function App(): JSX.Element {
 
   // Spaces home navigation: open a typed-primary Space, or preserve an explicit
   // legacy renderer override when supplied by a deep link / compatibility affordance.
-  // The existing `?sidebar=` param is preserved so opening a space never toggles
-  // the sidebar.
   const navigateToSpace = useCallback(
     (target: SpacesRouteTarget) => {
       if (typeof window === 'undefined') return;
@@ -2122,10 +2107,10 @@ function App(): JSX.Element {
     if (viewSidebarLayout.presentation === 'overlay') {
       setRevealedDrawer(null);
     } else if (viewSidebarOpen) {
-      hideViewSidebar();
+      if (route.tab) setViewSidebarHidden(route.tab, true);
     } else if (route.tab) {
       setRevealedDrawer({ side: 'left', owner: route.tab });
-      if (viewSidebarHidden) showViewSidebar();
+      if (viewSidebarHidden) setViewSidebarHidden(route.tab, false);
     }
   };
   const appThemeMode = normalizeAppThemeMode(effectiveSettings.app_theme);
@@ -2376,7 +2361,7 @@ function App(): JSX.Element {
               entityRef={tabRoute.entity?.ref ?? null}
               reviewRouteParams={tabRoute.params}
               reviewRouteActive={route.tab === 'auth'}
-              sidebarHidden={isViewSidebarHidden(tabRoute)}
+              sidebarHidden={hiddenViewSidebars.has('auth')}
               daemonReady={daemonReady}
               instance={instanceInfo}
               onSelectAuth={handleSelectAuth}
@@ -2401,6 +2386,7 @@ function App(): JSX.Element {
                 onRescan={handleRescan}
                 instance={instanceInfo}
                 params={tabRoute.params}
+                sidebarHidden={hiddenViewSidebars.has('work')}
               />
             );
           })()
@@ -2414,7 +2400,7 @@ function App(): JSX.Element {
               entityRef={tabRoute.entity?.ref ?? null}
               initialCommentId={tabRoute.params.comment}
               defaultFilter={state.settings['issues.default_filter']}
-              sidebarHidden={isViewSidebarHidden(tabRoute)}
+              sidebarHidden={hiddenViewSidebars.has('issues')}
             />
           );
         })())}
@@ -2425,7 +2411,7 @@ function App(): JSX.Element {
               entityRef={tabRoute.entity?.ref ?? null}
               initialRepo={tabRoute.params.repo}
               initialRole={tabRoute.params.role}
-              sidebarHidden={isViewSidebarHidden(tabRoute)}
+              sidebarHidden={hiddenViewSidebars.has('artifacts')}
             />
           );
         })())}
@@ -2438,7 +2424,7 @@ function App(): JSX.Element {
               initialConversationId={tabRoute.params.conversation ?? null}
               initialSessionId={tabRoute.params.session ?? null}
               routeParams={tabRoute.params}
-              sidebarHidden={isViewSidebarHidden(tabRoute)}
+              sidebarHidden={hiddenViewSidebars.has('console')}
               sidebarGroupLimit={normalizeSidebarGroupLimit(state.settings['conversations.sidebar_group_limit'])}
               chatEntityLinkAction={state.settings.chat_entity_link_action === 'open' ? 'open' : 'preview'}
               instance={instanceInfo}
@@ -2467,7 +2453,7 @@ function App(): JSX.Element {
               onNavigate={handleGraphNavigate}
               initialMode={tabRoute.params.mode}
               initialFocus={tabRoute.params.focus}
-              sidebarHidden={isViewSidebarHidden(tabRoute)}
+              sidebarHidden={hiddenViewSidebars.has('graph')}
             />
           );
         })())}
@@ -2477,7 +2463,7 @@ function App(): JSX.Element {
             <LazyTimelineView
               repos={state.workRepos}
               params={tabRoute.params}
-              sidebarHidden={isViewSidebarHidden(tabRoute)}
+              sidebarHidden={hiddenViewSidebars.has('timeline')}
             />
           );
         })())}
@@ -2498,7 +2484,7 @@ function App(): JSX.Element {
               entityRef={tabRoute.entity?.ref ?? null}
               initialGroupKey={tabRoute.params.group ?? null}
               initialRoundId={tabRoute.params.round ?? null}
-              sidebarHidden={isViewSidebarHidden(tabRoute)}
+              sidebarHidden={hiddenViewSidebars.has('briefing')}
             />
           );
         })())}
@@ -2506,7 +2492,7 @@ function App(): JSX.Element {
           const tabRoute = routeForTab('tasks', route, tabRouteSnapshots);
           return (
             <LazyTasksView
-              sidebarHidden={isViewSidebarHidden(tabRoute)}
+              sidebarHidden={hiddenViewSidebars.has('tasks')}
               initialTaskKey={tabRoute.params.task ?? null}
             />
           );
@@ -2519,7 +2505,7 @@ function App(): JSX.Element {
               spaceId={tabRoute.params.space ?? null}
               savedSelection={savedSpacesSelection(tabRoute.params)}
               renderer={tabRoute.params.renderer}
-              sidebarHidden={isViewSidebarHidden(tabRoute)}
+              sidebarHidden={hiddenViewSidebars.has('spaces')}
               instance={instanceInfo}
               onNavigate={navigateToSpace}
             />

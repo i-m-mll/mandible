@@ -32,16 +32,16 @@ describe('AuthQueueView', () => {
       queue: [completed, pending], outputs: {}, entityRef: routedAuth(completed.id),
       onApprove: () => undefined, onReject: () => undefined,
     }));
-    await waitFor(() => expect(document.querySelector('[data-request-id="req-retained-final"]')?.getAttribute('aria-current')).toBe('true'));
+    await waitFor(() => expect(document.querySelector('[data-sidebar-item="req-retained-final"]')?.getAttribute('aria-current')).toBe('true'));
     view.rerender(createElement(AuthQueueView, {
       queue: [{ ...completed, status: 'completed' }, pending], outputs: {}, entityRef: routedAuth(completed.id),
       onApprove: () => undefined, onReject: () => undefined,
     }));
 
-    await waitFor(() => expect(document.querySelector('[data-request-id="req-retained-final"]')).toBeTruthy());
+    await waitFor(() => expect(document.querySelector('[data-sidebar-item="req-retained-final"]')).toBeTruthy());
     expect(window.sessionStorage.getItem('mandible.auth.retained-finalized-selection')).toBe(completed.id);
-    fireEvent.click(document.querySelector('[data-request-id="req-next"]') as Element);
-    await waitFor(() => expect(document.querySelector('[data-request-id="req-retained-final"]')).toBeNull());
+    fireEvent.click(document.querySelector('[data-sidebar-item="req-next"]') as Element);
+    await waitFor(() => expect(document.querySelector('[data-sidebar-item="req-retained-final"]')).toBeNull());
     expect(window.sessionStorage.getItem('mandible.auth.retained-finalized-selection')).toBeNull();
   });
 
@@ -64,7 +64,7 @@ describe('AuthQueueView', () => {
     }));
 
     await waitFor(() => expect(window.sessionStorage.getItem('mandible.auth.retained-finalized-selection')).toBeNull());
-    expect(document.querySelector('[data-request-id="req-deep-next"]')?.getAttribute('aria-current')).toBe('true');
+    expect(document.querySelector('[data-sidebar-item="req-deep-next"]')?.getAttribute('aria-current')).toBe('true');
   });
 
   it('clears finalized retention on filter-driven selection without losing All-filter history', async () => {
@@ -85,13 +85,13 @@ describe('AuthQueueView', () => {
     fireEvent.input(screen.getByLabelText('Search approval requests'), {
       target: { value: 'Filter next' },
     });
-    await waitFor(() => expect(document.querySelector('[data-request-id="req-filter-next"]')?.getAttribute('aria-current')).toBe('true'));
+    await waitFor(() => expect(document.querySelector('[data-sidebar-item="req-filter-next"]')?.getAttribute('aria-current')).toBe('true'));
     expect(window.sessionStorage.getItem('mandible.auth.retained-finalized-selection')).toBeNull();
 
     fireEvent.input(screen.getByLabelText('Search approval requests'), { target: { value: '' } });
     fireEvent.click(screen.getByRole('button', { name: 'Advanced approval filters' }));
     fireEvent.click(screen.getByRole('button', { name: 'all' }));
-    await waitFor(() => expect(document.querySelector('[data-request-id="req-filter-final"]')).toBeTruthy());
+    await waitFor(() => expect(document.querySelector('[data-sidebar-item="req-filter-final"]')).toBeTruthy());
   });
 
   it('keeps canonical approval Description references navigable and authored HTML inert', () => {

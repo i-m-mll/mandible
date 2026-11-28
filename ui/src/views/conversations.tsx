@@ -15,8 +15,8 @@ import {
   SidebarItemOverflowMenu,
   SidebarItemPinAction,
   SidebarItemRow,
-  type SidebarItemOverflowAction,
 } from '../components/shared/SidebarItemRow';
+import type { MandibleCommand } from '../commands';
 import type { OfficialProviderMarkKind } from '../components/shared/OfficialProviderMark';
 import {
   orderByPinnedIds,
@@ -114,7 +114,8 @@ import {
   type NewChatProvider,
 } from '../chat';
 import { formatAbsoluteTime, truncate } from '../lib/format';
-import { useChatProjectDisclosure } from './chat-project-disclosure';
+import { stripMarkdownText } from '../lib/markdown';
+import { useSidebarFold } from '../components/shared/sidebar-fold';
 import { acquireSharedSse } from '../sse-shared';
 
 import {
@@ -175,7 +176,7 @@ import { useSidebarOrderPreference } from '../hooks/useSidebarOrderPreference';
 import { useSidebarReorder } from '../hooks/useSidebarReorder';
 import type { SidebarReorderBinding } from '../components/shared/sidebar-order';
 import { ROUTE_DATA_FRESH_MS } from '../query/policy';
-import { StatusIndicator } from '@window-shell/react/indicators';
+import { FadeText, StatusIndicator } from '@window-shell/react/indicators';
 import { stepState } from '../components/shared/status';
 
 // ── Toast notification ──
@@ -356,19 +357,6 @@ const SIDEBAR_PROVIDER_LABELS: Record<ConversationSource, string> = {
 
 // ── Helpers ──
 
-function stripMarkdownText(src: string | null | undefined): string {
-  if (!src) return '';
-  return src
-    .replace(/```[\s\S]*?```/g, ' ')
-    .replace(/`([^`]+)`/g, '$1')
-    .replace(/!\[([^\]]*)\]\([^)]+\)/g, '$1')
-    .replace(/\[([^\]]+)\]\([^)]+\)/g, '$1')
-    .replace(/^[\s>#*-]+/gm, '')
-    .replace(/[*_~]{1,3}/g, '')
-    .replace(/<[^>]+>/g, ' ')
-    .replace(/\s+/g, ' ')
-    .trim();
-}
 
 export function getConversationTitle(conversation: Conversation | null | undefined): string {
   const raw = conversation?.title || 'Untitled';
@@ -667,7 +655,6 @@ type ChatProjectGroup = {
   canonicalProjectId?: string;
   canonicalProjectKey?: string;
 };
-type ChatSectionId = 'pinned' | 'projects' | 'chats';
 type ChatSidebarSections = {
   pinned: ChatProjectGroup | null;
   projects: ChatProjectGroup[];
@@ -2910,23 +2897,17 @@ function ChatEntryItem({
     onTogglePin?.();
   };
 
-  const overflowActions: SidebarItemOverflowAction[] = [];
-  if (onOpenExternally) {
-    overflowActions.push({ id: 'open-externally', label: 'Open externally', onSelect: onOpenExternally });
-  }
-  if (onEditTags) {
-    overflowActions.push({ id: 'edit-tags', label: 'Edit tags', onSelect: handleEditTags });
-  }
-  if (onRenameSession) {
-    overflowActions.push({ id: 'rename-session', label: 'Rename session', onSelect: handleRenameSession });
-  }
-  if (onToggleArchived) {
-    overflowActions.push({
-      id: conversation?.archived_at ? 'unarchive' : 'archive',
-      label: conversation?.archived_at ? 'Restore' : 'Archive',
-      onSelect: onToggleArchived,
-    });
-  }
+  const overflowCommands: MandibleCommand[] = [
+    ...onOpenExternally ? [{ id: 'chat.openExternally', title: 'Open externally', enabled: true as const, run: onOpenExternally }] : [],
+    ...onEditTags ? [{ id: 'chat.editTags', title: 'Edit tags', enabled: true as const, run: handleEditTags }] : [],
+    ...onRenameSession ? [{ id: 'chat.renameSession', title: 'Rename session', enabled: true as const, run: handleRenameSession }] : [],
+    ...onToggleArchived ? [{
+      id: conversation?.archived_at ? 'chat.restore' : 'chat.archive',
+      title: conversation?.archived_at ? 'Restore' : 'Archive',
+      enabled: true as const,
+      run: onToggleArchived,
+    }] : [],
+  ];
 
   return (
     <SidebarItemRow
@@ -2943,14 +2924,14 @@ function ChatEntryItem({
       badges={hasBadges ? (
         <>
           {conversation && conversation.tags.length > 0 ? (
-            <SidebarItemBadge className="chat-history-item__tags" title={conversation.tags.join(' · ')}>
+            <SidebarItemBadge className="chat-history-item__tags">
               {conversation.tags.join(' · ')}
             </SidebarItemBadge>
           ) : null}
           {session?.owner ? (
             <SidebarItemBadge
               className="chat-history-item__owner"
-              title={`${session.owner.display_name} (${session.owner.kind})`}
+              tip={`${session.owner.display_name} (${session.owner.kind})`}
             >
               {session.owner.display_name}
             </SidebarItemBadge>
@@ -2969,7 +2950,7 @@ function ChatEntryItem({
           ) : null}
           <SidebarItemOverflowMenu
             label={`Chat actions for ${title}`}
-            actions={overflowActions}
+            commands={overflowCommands}
           />
         </>
       ) : undefined}
@@ -3133,8 +3114,7 @@ export function ConversationsView({
   const [hideEmpty, setHideEmpty] = useState(true);
   const [sort, setSort] = useState<'date' | 'blocks'>('date');
   const [filterPanelOpen, setFilterPanelOpen] = useState(false);
-  const [collapsedSections, setCollapsedSections] = useState<Set<ChatSectionId>>(new Set());
-  const [expandedProjects, toggleProject] = useChatProjectDisclosure();
+  const fold = useSidebarFold('console', Boolean(search.trim()));
   const conversationLifecycle = chatViewState.conversationLifecycle;
   const [retainedSelection, setRetainedSelection] = useState<ConversationSidebarConversation | null>(null);
   const [shownProjects, setShownProjects, shownProjectsState] = useChatProjectSelection();
@@ -3817,17 +3797,6 @@ export function ConversationsView({
     onSelectSession(sessionId);
   };
 
-  const toggleSection = (section: ChatSectionId) => {
-    setCollapsedSections((prev) => {
-      const next = new Set(prev);
-      if (next.has(section)) {
-        next.delete(section);
-      } else {
-        next.add(section);
-      }
-      return next;
-    });
-  };
 
   const updateConversationInList = (updated: Conversation) => {
     queryClient.setQueriesData<import('../api').ConversationSidebarResponse>(
@@ -4062,12 +4031,7 @@ export function ConversationsView({
         : registeredProjects[0] ? registeredProjectSelectionValue(registeredProjects[0]) : ''
     ));
     setProjectChooserOpen(true);
-    setCollapsedSections((current) => {
-      if (!current.has('projects')) return current;
-      const next = new Set(current);
-      next.delete('projects');
-      return next;
-    });
+    fold.reveal('section:projects');
   };
 
   const addShownProject = () => {
@@ -4187,12 +4151,12 @@ export function ConversationsView({
             }}
             summarySlot={activeFilterCount > 0 ? (
               <>
-                {sourceFilter !== 'all' && <span>{SOURCE_LABELS[sourceFilter]}</span>}
-                {starredOnly && <span>Starred</span>}
-                {!hideEmpty && <span>Empty shown</span>}
-                {sort !== 'date' && <span>By blocks</span>}
-                {searchMode === 'full' && <span>Full text</span>}
-                {conversationLifecycle === 'archived' && <span>Archived</span>}
+                {sourceFilter !== 'all' && <FadeText>{SOURCE_LABELS[sourceFilter]}</FadeText>}
+                {starredOnly && <FadeText>Starred</FadeText>}
+                {!hideEmpty && <FadeText>Empty shown</FadeText>}
+                {sort !== 'date' && <FadeText>By blocks</FadeText>}
+                {searchMode === 'full' && <FadeText>Full text</FadeText>}
+                {conversationLifecycle === 'archived' && <FadeText>Archived</FadeText>}
               </>
             ) : undefined}
             panel={filterPanelOpen ? {
@@ -4334,8 +4298,8 @@ export function ConversationsView({
                   presentation="category"
                   label={group.label}
                   headingDescription={`${group.total} pinned chat${group.total === 1 ? '' : 's'}`}
-                  expanded={!collapsedSections.has('pinned')}
-                  onToggle={() => toggleSection('pinned')}
+                  expanded={fold.expanded('section:pinned')}
+                  onToggle={() => fold.toggle('section:pinned')}
                   bodyAttributes={pinnedReorder.list}
                 >
                   {pinnedReorder.assistive}
@@ -4352,8 +4316,8 @@ export function ConversationsView({
                 id="chat-projects"
                 presentation="category"
                 label="Projects"
-                expanded={!collapsedSections.has('projects')}
-                onToggle={() => toggleSection('projects')}
+                expanded={fold.expanded('section:projects')}
+                onToggle={() => fold.toggle('section:projects')}
                 action={{
                   label: 'Add project',
                   icon: <Icon name="addProject" data-sidebar-action-icon="add-project" size={14} />,
@@ -4387,7 +4351,7 @@ export function ConversationsView({
               ) : null}
               {chatSections.projects.map((group, index) => {
                 const disclosureId = group.canonicalProjectId ?? group.key;
-                const collapsed = !expandedProjects.has(disclosureId);
+                const collapsed = !fold.expanded(`project:${disclosureId}`, false);
                 const target = visibleTargets.get(group.key) ?? sidebarGroupLimit;
                 return (
                   <SidebarGroupNode
@@ -4400,7 +4364,7 @@ export function ConversationsView({
                     countLabel={`${group.total} chat${group.total === 1 ? '' : 's'} in ${group.label}`}
                     countVisibility="interaction"
                     expanded={!collapsed}
-                    onToggle={() => toggleProject(disclosureId)}
+                    onToggle={() => fold.toggle(`project:${disclosureId}`, false)}
                     showDisclosure={false}
                     action={group.exactRoot
                       ? { label: `New chat in ${group.label}`, icon: <Icon name="newChat" data-sidebar-action-icon="new-chat" size={14} />, onPress: () => openNewSession(group.exactRoot) }
@@ -4446,8 +4410,8 @@ export function ConversationsView({
                   presentation="category"
                   label={group.label}
                   headingDescription={`${group.total} chat${group.total === 1 ? '' : 's'}`}
-                  expanded={!collapsedSections.has('chats')}
-                  onToggle={() => toggleSection('chats')}
+                  expanded={fold.expanded('section:chats')}
+                  onToggle={() => fold.toggle('section:chats')}
                   action={{ label: 'New chat', icon: <Icon name="newChat" data-sidebar-action-icon="new-chat" size={14} />, onPress: () => openNewSession() }}
                   canShowMore={!showingPriorResults && !terminalSearch && (group.entries.length > target || group.nextCursor !== null)}
                   loadingMore={loadingMoreKeys.has(group.key)}
