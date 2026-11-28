@@ -356,7 +356,7 @@ export function CollectionsSidebar({
               {collection.unansweredDirectiveCount}
             </SidebarItemBadge>
           ) : undefined}
-          actions={place ? place.actions(overflowCommands) : (
+          actions={place ? place.actions(overflowCommands, `Briefing actions for ${collection.label}`) : (
             <SidebarItemOverflowMenu
               label={`Briefing actions for ${collection.label}`}
               commands={overflowCommands}

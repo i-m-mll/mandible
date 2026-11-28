@@ -464,8 +464,8 @@ export type SidebarArrangedRowContext<T> = {
   key: string;
   section: SidebarItemSection<T>;
   pinned: boolean;
-  /** The row's actions: Pin, then its overflow menu, holding `commands` and then the category commands. */
-  actions(commands?: readonly MandibleCommand[]): ReactNode;
+  /** The row's actions: Pin, then its overflow menu, named `menuLabel`, holding `commands` and then the category commands. */
+  actions(commands?: readonly MandibleCommand[], menuLabel?: string): ReactNode;
   reorder?: SidebarReorderBinding;
   /** Dragging the row onto a category places it there. */
   drag?: SidebarDragSource;
@@ -504,10 +504,10 @@ export function SidebarArrangedList<T>({
       key: `${section.key}/${id}`,
       section,
       pinned,
-      actions: (commands = []) => (
+      actions: (commands = [], menuLabel = `Actions for ${label}`) => (
         <>
           <SidebarItemPinAction label={label} pressed={pinned} disabled={!pins.ready} onPress={() => pins.toggle(id)} />
-          <SidebarItemOverflowMenu label={`Actions for ${label}`} commands={[...commands, ...categories.itemCommands(id)]} />
+          <SidebarItemOverflowMenu label={menuLabel} commands={[...commands, ...categories.itemCommands(id)]} />
         </>
       ),
       reorder: pinned ? pinReorder.binding(id) : undefined,

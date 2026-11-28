@@ -214,6 +214,18 @@ describe("conversation sidebar projection", () => {
       .toEqual(chatsGroup.conversations.map((row) => row.id));
   });
 
+  it("loads chats placed in categories unpaged with the pinned ones, whatever page their group is on", async () => {
+    insertConversation({ id: "pinned-01", starred: true });
+    for (const id of ["chat-01", "chat-02", "chat-03", "chat-04"]) insertConversation({ id });
+    db.exec("DROP TABLE work_repos");
+    const router = new Router();
+    registerConversationRoutes(router, inlineLedgerReader());
+    const response = await router.invoke({ method: "GET", url: "/api/conversations/sidebar?limit=1&placed_ids=chat-04,chat-01" });
+    const groups = groupsOf(response);
+    expect(groups.map((group) => [group.kind, group.total])).toEqual([["pinned", 3], ["chats", 2]]);
+    expect(groups[0].conversations.map((row) => row.id).sort()).toEqual(["chat-01", "chat-04", "pinned-01"]);
+  });
+
   it("continues the selected total order across date and block-count ties", async () => {
     insertConversation({
       id: "date-a",

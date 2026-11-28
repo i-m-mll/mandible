@@ -36,7 +36,6 @@ import {
   type TaskActivationHealthFacts,
   type TaskBundleFacts,
   type TaskConfigFacts,
-  type TaskExecutorFreshness,
   type TaskExecutorSummary,
   type TaskGuardFacts,
   type TaskCommandList,
@@ -65,6 +64,14 @@ import { useLiveLoad } from '../app-shell';
 import { command, unless, useRegisterCommands, type RegistryCommand } from '../commands';
 import { refreshAbandoned } from '../lib/coalesced-refresh';
 import { currentRoute, replaceRoute, routeWithParams } from '../routing';
+import { EntityFilterMenu, entityFilterCount, useEntityQuery } from '../components/shared/EntityFilterMenu';
+import { SidebarArrangedList, useSidebarArrangement } from '../components/shared/SidebarArrangement';
+import { useSidebarFold } from '../components/shared/sidebar-fold';
+import { matchesEntityFilter } from '../query/entity-filter';
+import { TASK_DECLARATION, taskName } from '../types/entity-metadata';
+
+const taskKey = (task: TaskInventoryItem) => task.key;
+const taskProjectLabel = (projectId: string) => projectId;
 
 const TASKS_SELECTION_STATE_KEY = 'mandible.tasks.selection:v1';
 
@@ -819,25 +826,6 @@ export type TasksViewProps = {
   initialTaskKey?: string | null;
 };
 
-type TaskSourceFilter = 'all' | TaskInventoryItem['source_kind'];
-type TaskFreshnessFilter = 'all' | TaskExecutorFreshness;
-
-function taskSearchText(item: TaskInventoryItem): string {
-  if (item.source_kind === 'executor') {
-    return [
-      item.task.display_name,
-      item.task.task_id,
-      item.executor,
-      item.task.management_mode,
-    ].join(' ').toLocaleLowerCase();
-  }
-  return [
-    item.reminder.revision.payload.message,
-    item.reminder.project_key,
-    item.reminder.lifecycle,
-    item.reminder.revision.payload.predicate.kind,
-  ].join(' ').toLocaleLowerCase();
-}
 
 export async function warmInitialData(
   params: Record<string, string>,
@@ -885,9 +873,7 @@ export function TasksView({ sidebarHidden, initialTaskKey }: TasksViewProps): JS
     setSelection((current) => current.routeKey === routeKey ? current : { routeKey, key: routeKey ?? selectionState.selectedKey });
   }, [routeKey, selectionState.selectedKey]);
   const setSelectedKey = (key: string | null) => setSelection({ routeKey, key });
-  const [search, setSearch] = useState('');
-  const [sourceFilter, setSourceFilter] = useState<TaskSourceFilter>('all');
-  const [freshnessFilter, setFreshnessFilter] = useState<TaskFreshnessFilter>('all');
+  const [query, setQuery] = useState('');
   const [filterMenuOpen, setFilterMenuOpen] = useState(false);
   const mounted = useRef(true);
   const inventorySequence = useRef(0);
@@ -935,14 +921,23 @@ export function TasksView({ sidebarHidden, initialTaskKey }: TasksViewProps): JS
 
   const tasks = inventory?.tasks ?? [];
   const executors = inventory?.executors ?? [];
-  const normalizedSearch = search.trim().toLocaleLowerCase();
-  const filteredTasks = useMemo(() => tasks.filter((item) => {
-    if (sourceFilter !== 'all' && item.source_kind !== sourceFilter) return false;
-    if (freshnessFilter !== 'all'
-      && (item.source_kind !== 'executor' || item.freshness !== freshnessFilter)) return false;
-    return normalizedSearch === '' || taskSearchText(item).includes(normalizedSearch);
-  }), [freshnessFilter, normalizedSearch, sourceFilter, tasks]);
-  const activeFilterCount = Number(sourceFilter !== 'all') + Number(freshnessFilter !== 'all');
+  const taskQuery = useEntityQuery(TASK_DECLARATION, query, tasks);
+  const filteredTasks = useMemo(
+    () => tasks.filter((item) => matchesEntityFilter(taskQuery.model, taskQuery.filter, item)),
+    [taskQuery.filter, taskQuery.model, tasks],
+  );
+  const searching = Boolean(taskQuery.filter.text.trim());
+  const fold = useSidebarFold('tasks', searching);
+  const arrangement = useSidebarArrangement<TaskInventoryItem>({
+    view: 'tasks',
+    declaration: TASK_DECLARATION,
+    rows: filteredTasks,
+    getId: taskKey,
+    projectLabel: taskProjectLabel,
+    rowLabel: taskName,
+    searching,
+    filtered: searching || taskQuery.constrained > 0,
+  });
 
   const selected = useMemo(
     () => tasks.find((item) => item.key === selectedKey) ?? (explicitSelection ? null : tasks[0]) ?? null,
@@ -1228,8 +1223,9 @@ export function TasksView({ sidebarHidden, initialTaskKey }: TasksViewProps): JS
         hidden={sidebarHidden}
         header={
           <SidebarSearchFilterHeader
-            value={search}
-            onValueChange={setSearch}
+            value={query}
+            onValueChange={setQuery}
+            complete={taskQuery.complete}
             placeholder="Search tasks..."
             searchAriaLabel="Search tasks"
             clearAriaLabel="Clear task search"
@@ -1237,70 +1233,22 @@ export function TasksView({ sidebarHidden, initialTaskKey }: TasksViewProps): JS
               ariaLabel: 'Task filters',
               title: 'Task filters',
               open: filterMenuOpen,
-              active: activeFilterCount > 0,
-              count: activeFilterCount,
+              count: entityFilterCount(taskQuery, arrangement.sort),
               onToggle: () => setFilterMenuOpen((open) => !open),
             }}
             panel={filterMenuOpen ? {
               id: 'tasks-filter-panel',
-              ariaLabel: 'Task filter controls',
+              variant: 'popover',
+              ariaLabel: 'Task filter and sort controls',
               onDismiss: () => setFilterMenuOpen(false),
               children: (
-                <>
-                  <div className="sidebar-search-filter__section sidebar-search-filter__section--header">
-                    <span>Filters</span>
-                    <button
-                      type="button"
-                      className="sidebar-search-filter__clear-action"
-                      onClick={() => {
-                        setSourceFilter('all');
-                        setFreshnessFilter('all');
-                      }}
-                    >
-                      Clear
-                    </button>
-                  </div>
-                  <div className="sidebar-search-filter__section">
-                    <span className="sidebar-search-filter__label">Source</span>
-                    <div
-                      className="sidebar-search-filter__options sidebar-search-filter__options--segmented"
-                      role="group"
-                      aria-label="Task source"
-                    >
-                      {(['all', 'executor', 'mandible'] as const).map((source) => (
-                        <button
-                          key={source}
-                          type="button"
-                          aria-pressed={sourceFilter === source}
-                          className={`sidebar-search-filter__option${sourceFilter === source ? ' sidebar-search-filter__option--active' : ''}`}
-                          onClick={() => setSourceFilter(source)}
-                        >
-                          {source === 'mandible' ? 'Reminders' : source}
-                        </button>
-                      ))}
-                    </div>
-                  </div>
-                  <div className="sidebar-search-filter__section">
-                    <span className="sidebar-search-filter__label">Executor freshness</span>
-                    <div
-                      className="sidebar-search-filter__options sidebar-search-filter__options--segmented"
-                      role="group"
-                      aria-label="Executor freshness"
-                    >
-                      {(['all', 'current', 'stale', 'unknown'] as const).map((freshness) => (
-                        <button
-                          key={freshness}
-                          type="button"
-                          aria-pressed={freshnessFilter === freshness}
-                          className={`sidebar-search-filter__option${freshnessFilter === freshness ? ' sidebar-search-filter__option--active' : ''}`}
-                          onClick={() => setFreshnessFilter(freshness)}
-                        >
-                          {freshness}
-                        </button>
-                      ))}
-                    </div>
-                  </div>
-                </>
+                <EntityFilterMenu
+                  state={taskQuery}
+                  query={query}
+                  onQueryChange={setQuery}
+                  groupBy={{ options: arrangement.groupByOptions, value: arrangement.groupBy, onChange: arrangement.setGroupBy }}
+                  sort={arrangement.sort}
+                />
               ),
             } : undefined}
           />
@@ -1311,19 +1259,21 @@ export function TasksView({ sidebarHidden, initialTaskKey }: TasksViewProps): JS
           <div className="tasks-sidebar__empty">No executor has registered an inventory.</div>
         ) : registeredButEmpty ? (
           <div className="tasks-sidebar__empty">The executor reported no tasks.</div>
-        ) : filteredTasks.length === 0 ? (
+        ) : arrangement.sections.length === 0 ? (
           <div className="tasks-sidebar__empty">No tasks match your search and filters.</div>
         ) : (
-          filteredTasks.map((item) => (
+          <SidebarArrangedList
+            arrangement={arrangement}
+            fold={fold}
+            renderRow={(item, place) => (
             <SidebarItemRow
-              key={item.key}
+              key={place.key}
               className="tasks-row"
-              label={item.source_kind === 'executor'
-                ? item.task.display_name
-                : item.reminder.revision.payload.message}
-              selectionLabel={`Select ${item.source_kind === 'executor'
-                ? item.task.display_name
-                : item.reminder.revision.payload.message}`}
+              label={taskName(item)}
+              selectionLabel={`Select ${taskName(item)}`}
+              actions={place.actions()}
+              reorder={place.reorder}
+              drag={place.drag}
               selectionDescription={freshnessTitle(item)}
               selected={selected?.key === item.key}
               ariaCurrent={selected?.key === item.key ? 'true' : undefined}
@@ -1350,7 +1300,8 @@ export function TasksView({ sidebarHidden, initialTaskKey }: TasksViewProps): JS
                 </SidebarItemBadge>
               ) : undefined}
             />
-          ))
+            )}
+          />
         )}
       </ViewSidebar>
 

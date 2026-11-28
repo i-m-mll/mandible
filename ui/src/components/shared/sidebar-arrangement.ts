@@ -7,11 +7,13 @@ export type SidebarGroupBy = 'none' | 'project' | `field:${string}`;
 
 export type SidebarGroupByOption = { value: SidebarGroupBy; label: string };
 
-/** The Group-by choices a view offers: None, Project, and each field declared for grouping. */
-export function sidebarGroupByOptions<Row>(declaration: Pick<EntityDeclaration<Row>, 'fields'>): SidebarGroupByOption[] {
+/** The Group-by choices a view offers: None, Project where the entity has projects, and each field declared for grouping. */
+export function sidebarGroupByOptions<Row>(
+  declaration: Pick<EntityDeclaration<Row>, 'fields' | 'projects'>,
+): SidebarGroupByOption[] {
   return [
     { value: 'none', label: 'None' },
-    { value: 'project', label: 'Project' },
+    ...declaration.projects ? [{ value: 'project' as const, label: 'Project' }] : [],
     ...declaration.fields.filter((field) => field.group)
       .map((field) => ({ value: `field:${field.key}` as const, label: field.label })),
   ];

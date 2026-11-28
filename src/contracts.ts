@@ -244,7 +244,7 @@ export type UserSettingUpdatedEvent = {
 };
 
 /** The views whose sidebar lists entities a user can pin. */
-export const SIDEBAR_PIN_VIEWS = ["chat", "issues", "approvals", "briefings", "artifacts", "spaces"] as const;
+export const SIDEBAR_PIN_VIEWS = ["chat", "issues", "approvals", "briefings", "artifacts", "spaces", "tasks", "work"] as const;
 export type SidebarPinView = (typeof SIDEBAR_PIN_VIEWS)[number];
 
 /** A section the user made in one view's sidebar, holding the items they placed in it, in their order. */

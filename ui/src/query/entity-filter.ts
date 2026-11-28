@@ -60,7 +60,7 @@ function queryField<Row>(field: EntityField<Row>): QueryField<Row> | null {
   }
   return {
     key: field.key, label: field.label, domain: 'open', values: [], valueLabels: {}, select: (field.type === 'text' || field.type === 'tags' ? field.select : undefined) ?? 'many',
-    contains: field.type === 'text' && field.match === 'contains', value,
+    contains: (field.type === 'text' || field.type === 'tags') && field.match === 'contains', value,
   };
 }
 
@@ -69,12 +69,13 @@ export function entityQueryModel<Row>(
   declaration: Pick<EntityDeclaration<Row>, 'fields' | 'projects' | 'search'>,
   projectLabel: (projectId: string) => string = (id) => id,
 ): EntityQueryModel<Row> {
-  const project: QueryField<Row> = {
+  const projects = declaration.projects;
+  const project: QueryField<Row>[] = projects ? [{
     key: 'project', label: 'Project', domain: 'open', values: [], valueLabels: {}, select: 'many', contains: false,
-    value: (row) => declaration.projects(row).map((id) => projectToken(projectLabel(id))),
-  };
+    value: (row) => projects(row).map((id) => projectToken(projectLabel(id))),
+  }] : [];
   return {
-    fields: [...declaration.fields.flatMap((field) => queryField(field) ?? []), project],
+    fields: [...declaration.fields.flatMap((field) => queryField(field) ?? []), ...project],
     search: declaration.search,
   };
 }
