@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
+import { waitUntil } from './helpers/wait-until.js';
 import Database from '../src/sqlite.ts';
 import { createOwnedRun, saveOwnedMetadata, finalizeOwnedRun, cleanupOwnedRun, withOwnedRunLock, recoverOwnedRunDisposition } from '../scripts/owned-run.mjs';
 import { processIdentity, withInstallationGatewayLock } from '../scripts/lifecycle-lock.mjs';
@@ -525,7 +526,7 @@ it('treats a recorded process group as live while a member remains and ended onc
       await leaderExit;
       expect(generatedChildrenIdle({ outputs: [], processes: [leader] }, root)).toBe(false);
       process.kill(-survivor.pid!, 'SIGKILL');
-      await vi.waitFor(() => expect(generatedChildrenIdle({ outputs: [], processes: [leader] }, root)).toBe(true));
+      await waitUntil(() => generatedChildrenIdle({ outputs: [], processes: [leader] }, root), 'the killed process group to end');
       const reused = { pid: reuser.pid, identity: 'Thu Nov 23 19:00:00 2026     /usr/bin/node acceptance', group: true };
       expect(generatedChildrenIdle({ outputs: [], processes: [reused] }, root)).toBe(true);
     });
