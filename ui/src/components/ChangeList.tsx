@@ -10,6 +10,7 @@ import { CollapsiblePanel, type CollapsiblePanelProps } from './shared/Collapsib
 import { Icon } from './icons/Icon';
 import { ChangeStatusLetter } from './ChangeStatusLetter';
 import { DetailPaneMenuTrigger } from './shared/DetailPaneMenuTrigger';
+import { CommandMenuItems } from './shared/CommandMenuItems';
 import { useAnchoredMenu } from '../hooks/useAnchoredMenu';
 import { usePersistedViewState } from '../hooks/usePersistedViewState';
 import type { DiffLineRange, DiffMode, PierreDiffInput } from './PierreFileDiff';
@@ -45,8 +46,9 @@ function ChangeFileMenu({ name, onOpenInEditor }: { name: string; onOpenInEditor
     <DetailPaneMenuTrigger buttonRef={trigger} label={`File actions for ${name}`} title="File actions" expanded={open}
       onClick={() => setOpen(current => !current)} />
     {open && <div ref={menu} className="detail-pane-menu app-anchored-menu" role="menu" popover="manual" style={style}>
-      <button type="button" className="detail-pane-menu__item" role="menuitem"
-        onClick={() => { setOpen(false); onOpenInEditor(); }}>Open in external editor</button>
+      <CommandMenuItems onClose={() => setOpen(false)} commands={[{
+        id: `change.openInEditor:${name}`, title: 'Open in external editor', enabled: true, run: onOpenInEditor,
+      }]} />
     </div>}
   </>;
 }

@@ -1,6 +1,6 @@
 import { Icon, type IconName } from '../icons/Icon';
 import { type ReactNode, useRef, type FocusEventHandler } from 'react';
-import { useRegisterCommands } from '../../commands';
+import { command, useRegisterCommands } from '../../commands';
 import { appTip } from './AppHoverTips';
 import { useAnchoredMenu } from '../../hooks/useAnchoredMenu';
 
@@ -81,15 +81,15 @@ export function SidebarSearchFilterHeader(props: SidebarSearchFilterHeaderProps)
     const input = inputRef.current ?? rootRef.current?.querySelector<HTMLInputElement>('input') ?? null;
     return input && !input.disabled && !isInsideInactivePanel(input) ? input : null;
   };
-  useRegisterCommands(props.captureFindShortcut === false ? [] : [{
-    id: 'view.find', title: props.searchAriaLabel, context: 'view', shortcut: { key: 'F', primary: true }, enabled: true,
+  useRegisterCommands(props.captureFindShortcut === false ? [] : [command('view.find', {
+    display: props.searchAriaLabel, enabled: true,
     available: () => findInput() !== null,
     run: () => {
       const input = findInput();
       input?.focus();
       input?.select();
     },
-  }]);
+  })]);
 
   return (
     <div ref={rootRef} className={rootClass} onBlur={props.onBlurWithin} data-testid={props.testId}>

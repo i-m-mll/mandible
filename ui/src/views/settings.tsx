@@ -12,6 +12,7 @@ import { appTip } from '../components/shared/AppHoverTips';
 import { DetailPaneNotice } from '../components/shared/DetailPaneNotice';
 import { ManagedChatDefaults } from '../components/settings/ManagedChatDefaults';
 import { ChildRetentionSettings } from '../components/settings/ChildRetentionSettings';
+import { KeyboardShortcuts } from '../components/settings/KeyboardShortcuts';
 import { SettingsToggle as Toggle } from '../components/settings/SettingsToggle';
 import SigningSettings from '../components/settings/SigningSettings';
 import { APPROVAL_SETTINGS_SECTION } from './auth-approval';
@@ -144,6 +145,7 @@ const SETTINGS_SECTIONS = {
   conversationBranching: { id: 'settings-conversation-branching', title: 'Conversation Branching' },
   issues: { id: 'settings-issues', title: 'Issues' },
   appearance: { id: 'settings-appearance', title: 'Appearance' },
+  shortcuts: { id: 'settings-shortcuts', title: 'Keyboard shortcuts' },
   auth: { id: APPROVAL_SETTINGS_SECTION, title: 'Approvals' },
   authHooks: { id: 'settings-auth-hooks', title: 'Approval Hooks' },
   versionControl: { id: 'settings-version-control', title: 'Version Control' },
@@ -1959,6 +1961,13 @@ export function SettingsView(props: SettingsViewProps): JSX.Element {
             options={[...EXTERNAL_EDITORS]}
           />
           <SettingsFeedback feedback={feedback} />
+        </div>
+      </SettingsSectionShell>,
+
+      <SettingsSectionShell key={SETTINGS_SECTIONS.shortcuts.id} section={SETTINGS_SECTIONS.shortcuts}>
+        <SettingsSectionHeader section={SETTINGS_SECTIONS.shortcuts} description="The keys that run each command." />
+        <div className="settings-view__section-body">
+          <KeyboardShortcuts />
         </div>
       </SettingsSectionShell>,
 

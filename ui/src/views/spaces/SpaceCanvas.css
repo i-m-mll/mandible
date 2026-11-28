@@ -101,43 +101,6 @@
   outline: 1px solid var(--border, #2a2a2a);
 }
 
-.space-canvas__overflow-menu {
-  position: absolute;
-  top: calc(100% + 4px);
-  left: 0;
-  z-index: 25;
-  min-width: 170px;
-  border: 1px solid var(--border, #2a2a2a);
-  border-radius: 6px;
-  background: var(--bg-card);
-  box-shadow: 0 10px 24px rgba(0, 0, 0, 0.24);
-  padding: 4px;
-}
-
-.space-canvas__overflow-item {
-  appearance: none;
-  border: 0;
-  background: transparent;
-  color: var(--text-primary);
-  width: 100%;
-  text-align: left;
-  padding: 7px 8px;
-  border-radius: 4px;
-  font-size: 12px;
-  cursor: pointer;
-}
-
-.space-canvas__overflow-item:hover:not(:disabled),
-.space-canvas__overflow-item:focus-visible {
-  background: var(--bg-secondary);
-  outline: none;
-}
-
-.space-canvas__overflow-item:disabled {
-  color: var(--text-muted, #9a9a9a);
-  cursor: default;
-}
-
 .space-canvas__add-items {
   position: relative;
   display: inline-flex;

@@ -62,7 +62,7 @@ import { VIEW_SIDEBAR_GEOMETRY } from '../view-sidebar-geometry';
 import { formatAbsoluteTime, formatRelativeTime } from '../lib/format';
 import { readPersistedViewState, usePersistedViewState } from '../hooks/usePersistedViewState';
 import { useLiveLoad } from '../app-shell';
-import { useRegisterCommands, type MandibleCommand } from '../commands';
+import { command, unless, useRegisterCommands, type RegistryCommand } from '../commands';
 import { refreshAbandoned } from '../lib/coalesced-refresh';
 import { currentRoute, replaceRoute, routeWithParams } from '../routing';
 
@@ -454,7 +454,7 @@ function knownExecutionHash(item: ExecutorTaskInventoryItem): string | null {
   return typeof hash === 'string' && /^[0-9a-f]{64}$/.test(hash) ? hash : null;
 }
 
-const NO_TASK_COMMANDS: readonly MandibleCommand[] = [];
+const NO_TASK_COMMANDS: readonly RegistryCommand[] = [];
 
 /** The executor task's commands: request its disable, and with behavioral activation, a dry run and enabling. */
 function executorTaskCommands({
@@ -477,21 +477,19 @@ function executorTaskCommands({
   onRequestDisable: () => void;
   onDryRun: () => void;
   onEnable: () => void;
-}): MandibleCommand[] {
+}): RegistryCommand[] {
   const activeDisable = commands.find((command) => command.verb === 'disable'
     && (command.state === 'requested' || command.state === 'accepted')) ?? null;
   const executionHash = knownExecutionHash(item);
   const supportsV2 = executor?.capabilities.includes('task-command@2') === true && executionHash !== null;
   const disableReason = disableBusy ? 'Recording' : activeDisable ? 'A disable request is pending'
     : !commandAvailable ? 'Commands are unavailable' : null;
-  const v2 = (id: string, title: string, run: () => void): MandibleCommand => v2Busy
-    ? { id, title, context: 'view', enabled: false, reason: 'A request is being recorded', run }
-    : { id, title, context: 'view', enabled: true, run };
+  const v2 = (id: 'task.dryRun' | 'task.enable', run: () => void) => command(id, {
+    ...unless(v2Busy && 'A request is being recorded'), run,
+  });
   return [
-    disableReason
-      ? { id: 'task.requestDisable', title: disableBusy ? 'Recording…' : 'Request disable', context: 'view', enabled: false, reason: disableReason, run: onRequestDisable }
-      : { id: 'task.requestDisable', title: 'Request disable', context: 'view', enabled: true, run: onRequestDisable },
-    ...(supportsV2 && !item.activation_condition ? [v2('task.dryRun', 'Dry run', onDryRun), v2('task.enable', 'Enable task', onEnable)] : []),
+    command('task.requestDisable', { display: disableBusy, ...unless(disableReason), run: onRequestDisable }),
+    ...(supportsV2 && !item.activation_condition ? [v2('task.dryRun', onDryRun), v2('task.enable', onEnable)] : []),
   ];
 }
 

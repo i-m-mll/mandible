@@ -7,6 +7,7 @@ import {
   type PreviewableResourceRef,
 } from '../resource-refs';
 import { useAnchoredMenu } from '../hooks/useAnchoredMenu';
+import { CommandMenuItems } from '../components/shared/CommandMenuItems';
 
 export type ChatPreviewTarget = PreviewableResourceRef;
 type ChatPreviewTargetResolver = (anchor: HTMLAnchorElement) => ChatPreviewTarget | null;
@@ -118,18 +119,16 @@ export function ChatEntityLinkBoundary({
       {menu ? (
         <div
           ref={menuRef}
-          className="chat-entity-link-menu app-anchored-menu"
+          className="detail-pane-menu app-anchored-menu"
           role="menu"
           popover="manual"
           aria-label={`Actions for ${menu.target.label}`}
           style={menuStyle}
         >
-          <button type="button" role="menuitem" onClick={() => { onPreview(menu.target); setMenu(null); }}>
-            Preview in sidebar
-          </button>
-          <button type="button" role="menuitem" onClick={() => { onOpenNormally(menu.target); setMenu(null); }}>
-            Open normally
-          </button>
+          <CommandMenuItems onClose={() => setMenu(null)} commands={[
+            { id: 'link.preview', title: 'Preview in sidebar', enabled: true, run: () => onPreview(menu.target) },
+            { id: 'link.open', title: 'Open normally', enabled: true, run: () => onOpenNormally(menu.target) },
+          ]} />
         </div>
       ) : null}
     </div>
