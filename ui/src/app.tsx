@@ -1084,11 +1084,9 @@ function App(): JSX.Element {
     if (!instanceInfo || !canEditUserPreferences(instanceInfo)) return;
     try {
       const snapshots = await Promise.all(APPEARANCE_SETTING_KEYS.map(getUserAppearanceSetting));
-      setAppearance((current) => {
-        const reconciled = reconcileAppearanceSettings(current, appearanceRevisionRef.current, snapshots);
-        appearanceRevisionRef.current = reconciled.revisions;
-        return reconciled.settings;
-      });
+      const revisions = appearanceRevisionRef.current;
+      appearanceRevisionRef.current = reconcileAppearanceSettings(DEFAULT_APPEARANCE_SETTINGS, revisions, snapshots).revisions;
+      setAppearance((current) => reconcileAppearanceSettings(current, revisions, snapshots).settings);
       setAppearanceReady(true);
       setAppearanceError(null);
     } catch {

@@ -167,10 +167,11 @@ export function useManagedConversationControlState(control: ConversationControlS
   };
   return { options, execution, interrupt, interruptPending: Boolean(interruptPending), control, settings, draft, settingsSaving, settingsError, settingsProblems, flushSettings, retrySettings, permissions: permissionScope.current === controllerGeneration ? permissions : [], error, busy, path, edit, perform,
     setPermissions: (value: Parameters<typeof setPermissions>[0]) => { if (current()) setPermissions(value); },
-    setSettings: (value: Parameters<typeof setSettings>[0]) => { if (current()) setSettings(previous => {
-      const next = typeof value === 'function' ? value(previous) : value;
-      settingsReadEpoch.current++; settingsRef.current = next; return next;
-    }); } };
+    setSettings: (value: Parameters<typeof setSettings>[0]) => {
+      if (!current()) return;
+      const next = typeof value === 'function' ? value(settingsRef.current) : value;
+      settingsReadEpoch.current++; settingsRef.current = next; setSettings(next);
+    } };
 }
 
 export function ManagedConversationControls({ control }: { control: ConversationControlSnapshot | null }) {

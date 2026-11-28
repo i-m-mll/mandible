@@ -2589,11 +2589,9 @@ export function AuthQueueView({
   const inFlightRef = useRef<Set<string>>(new Set());
   const setInFlightState = useCallback(
     (updater: (prev: Set<string>) => Set<string>) => {
-      setInFlight((prev) => {
-        const next = updater(prev);
-        inFlightRef.current = next;
-        return next;
-      });
+      const next = updater(inFlightRef.current);
+      inFlightRef.current = next;
+      setInFlight(next);
     },
     [],
   );
@@ -2736,11 +2734,9 @@ export function AuthQueueView({
   const retryingIdsRef = useRef<Set<string>>(new Set());
   const setRetryingIdsState = useCallback(
     (updater: (prev: Set<string>) => Set<string>) => {
-      setRetryingIds((prev) => {
-        const next = updater(prev);
-        retryingIdsRef.current = next;
-        return next;
-      });
+      const next = updater(retryingIdsRef.current);
+      retryingIdsRef.current = next;
+      setRetryingIds(next);
     },
     [],
   );
@@ -2794,12 +2790,10 @@ export function AuthQueueView({
       }
       if (inFlightActionIdsRef.current.has(action.id)) return;
       clearActionError(requestId);
-      setInFlightActionIds((prev) => {
-        const next = new Set(prev);
-        next.add(action.id);
-        inFlightActionIdsRef.current = next;
-        return next;
-      });
+      const started = new Set(inFlightActionIdsRef.current);
+      started.add(action.id);
+      inFlightActionIdsRef.current = started;
+      setInFlightActionIds(started);
       setAuthRequestActionVeto(requestId, action.id, vetoed)
         .then((updated) => updateActionForRequest(requestId, updated))
         .catch((err) => setActionError(
@@ -2809,12 +2803,10 @@ export function AuthQueueView({
           { kind: 'veto', action, vetoed },
         ))
         .finally(() => {
-          setInFlightActionIds((prev) => {
-            const next = new Set(prev);
-            next.delete(action.id);
-            inFlightActionIdsRef.current = next;
-            return next;
-          });
+          const settled = new Set(inFlightActionIdsRef.current);
+          settled.delete(action.id);
+          inFlightActionIdsRef.current = settled;
+          setInFlightActionIds(settled);
         });
     },
     [clearActionError, instance, setActionError, updateActionForRequest],
