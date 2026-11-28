@@ -5,6 +5,8 @@
  * renderer keyed by it never re-renders a line that already arrived.
  */
 export interface ConsoleOutput {
+  /** Identity of the stream; kept when the buffer is compacted. */
+  readonly stream: object;
   readonly buffer: string[];
   /** Absolute index of `buffer[0]`. */
   readonly base: number;
@@ -16,7 +18,7 @@ export interface ConsoleOutput {
 
 export const MAX_CONSOLE_LINES = 100_000;
 
-export const EMPTY_CONSOLE_OUTPUT: ConsoleOutput = { buffer: [], base: 0, start: 0, end: 0, partial: '' };
+export const EMPTY_CONSOLE_OUTPUT: ConsoleOutput = { stream: {}, buffer: [], base: 0, start: 0, end: 0, partial: '' };
 
 /** A carriage return redraws its line, as in a terminal: keep what was written last. */
 function settleLine(text: string): string {
@@ -29,18 +31,20 @@ export function appendConsoleOutput(output: ConsoleOutput, chunk: string): Conso
   if (!chunk) return output;
   const pieces = (output.partial + chunk).split('\n');
   const partial = settleLine(pieces.pop() ?? '');
-  if (pieces.length === 0) return { ...output, partial };
+  const stream = output.end === 0 ? {} : output.stream;
+  if (pieces.length === 0) return { ...output, stream, partial };
   let { buffer, base, start } = output;
-  if (output.end !== buffer.length) buffer = buffer.slice(0, output.end);
+  if (output.end === 0) buffer = [];
+  else if (output.end !== buffer.length) buffer = buffer.slice(0, output.end);
   for (const piece of pieces) buffer.push(settleLine(piece));
   const end = buffer.length;
   start = Math.max(start, end - MAX_CONSOLE_LINES);
   if (start >= MAX_CONSOLE_LINES) {
     buffer = buffer.slice(start);
     base += start;
-    return { buffer, base, start: 0, end: buffer.length, partial };
+    return { stream, buffer, base, start: 0, end: buffer.length, partial };
   }
-  return { buffer, base, start, end, partial };
+  return { stream, buffer, base, start, end, partial };
 }
 
 export function consoleOutputFromText(text: string): ConsoleOutput {
@@ -64,4 +68,24 @@ export function consoleRowKey(output: ConsoleOutput, row: number): number {
 export function* consoleLines(output: ConsoleOutput): Generator<string> {
   for (let index = output.start; index < output.end; index += 1) yield output.buffer[index];
   if (output.partial) yield output.partial;
+}
+
+/**
+ * Folds `step` over a stream's lines, visiting each complete line once as it
+ * arrives. The trailing partial line is folded into the result but not kept.
+ */
+export function createConsoleFold<S>(step: (state: S, line: string) => S, initial: S): (output: ConsoleOutput) => S {
+  let folded: { stream: object; end: number; state: S } | null = null;
+  return output => {
+    const first = output.base + output.start;
+    const end = output.base + output.end;
+    let acc = folded && folded.stream === output.stream && folded.end <= end ? folded : { stream: output.stream, end: first, state: initial };
+    if (acc.end < end) {
+      let state = acc.state;
+      for (let index = Math.max(acc.end, first); index < end; index += 1) state = step(state, output.buffer[index - output.base]);
+      acc = { stream: output.stream, end, state };
+    }
+    folded = acc;
+    return output.partial ? step(acc.state, output.partial) : acc.state;
+  };
 }

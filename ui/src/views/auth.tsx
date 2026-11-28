@@ -34,7 +34,7 @@ import { createCoalescedRefresh } from '../lib/coalesced-refresh';
 import { renderInlineMarkdown, renderMarkdown } from '../lib/markdown';
 import { usePersistedScrollPosition } from '../hooks/usePersistedScrollPosition';
 import { ConsoleOutput } from '../components/console/ConsoleOutput';
-import { type ConsoleOutput as ConsoleOutputData, consoleLines, consoleOutputFromText, consoleRowCount } from '../components/console/console-output';
+import { type ConsoleOutput as ConsoleOutputData, consoleOutputFromText, consoleRowCount, createConsoleFold } from '../components/console/console-output';
 import { readPersistedViewState, writePersistedViewState, usePersistedViewState } from '../hooks/usePersistedViewState';
 import { useAnchoredMenu } from '../hooks/useAnchoredMenu';
 import { useLiveLoad } from '../app-shell';
@@ -459,28 +459,29 @@ type AuthExecutionCallout = {
   spinner: boolean;
 };
 
-function getAuthExecutionCallout(status: string, output: ConsoleOutputData): AuthExecutionCallout | null {
-  if (status !== 'executing') return null;
-  const text = Array.from(consoleLines(output)).join('\n').toLowerCase();
-  if (text.includes('merge conflict') || text.includes('conflicts remain') || text.includes('manual resolution')) {
-    return { text: 'Merge needs attention in the terminal', spinner: false };
+/** Execution phases by precedence: the banner shows the highest-precedence phase any line has reached. */
+const AUTH_EXECUTION_PHASES: ReadonlyArray<{ markers: readonly string[]; callout: AuthExecutionCallout }> = [
+  { markers: ['merge conflict', 'conflicts remain', 'manual resolution'], callout: { text: 'Merge needs attention in the terminal', spinner: false } },
+  { markers: ['reusing submit-time merge preflight'], callout: { text: 'Using submit-time merge check', spinner: true } },
+  { markers: ['running merge preflight'], callout: { text: 'Running merge preflight checks', spinner: true } },
+  { markers: ['checking git locks'], callout: { text: 'Checking git lock state', spinner: true } },
+  { markers: ['publishing approval-signed merge commit'], callout: { text: 'Publishing the signed merge commit', spinner: true } },
+  { markers: ['signed merge complete', '[hook:'], callout: { text: 'Signed merge complete; running follow-up actions', spinner: true } },
+];
+const PREPARING_CALLOUT: AuthExecutionCallout = { text: 'Preparing auth merge', spinner: true };
+
+function reachedExecutionPhase(reached: number, line: string): number {
+  if (reached === 0) return 0;
+  // eslint-disable-next-line no-control-regex
+  const text = line.replace(/\x1b\[[0-9;]*[a-zA-Z]/g, '').toLowerCase();
+  for (let phase = 0; phase < reached; phase += 1) {
+    if (AUTH_EXECUTION_PHASES[phase].markers.some(marker => text.includes(marker))) return phase;
   }
-  if (text.includes('reusing submit-time merge preflight')) {
-    return { text: 'Using submit-time merge check', spinner: true };
-  }
-  if (text.includes('running merge preflight')) {
-    return { text: 'Running merge preflight checks', spinner: true };
-  }
-  if (text.includes('checking git locks')) {
-    return { text: 'Checking git lock state', spinner: true };
-  }
-  if (text.includes('publishing approval-signed merge commit')) {
-    return { text: 'Publishing the signed merge commit', spinner: true };
-  }
-  if (text.includes('signed merge complete') || text.includes('[hook:')) {
-    return { text: 'Signed merge complete; running follow-up actions', spinner: true };
-  }
-  return { text: 'Preparing auth merge', spinner: true };
+  return reached;
+}
+
+function executionCalloutFor(reached: number): AuthExecutionCallout {
+  return AUTH_EXECUTION_PHASES[reached]?.callout ?? PREPARING_CALLOUT;
 }
 
 type ApprovalPhase = 'updating_candidate' | 'awaiting_signature';
@@ -1125,7 +1126,8 @@ function AuthRequestDetail({
     || (acceptance.state === 'passed' && acceptance.warnings.length > 0));
   const baseAudit = status === 'pending' ? request.base_audit ?? null : null;
   const failedLike = isFailedLikeStatus(status);
-  const executionCallout = useMemo(() => getAuthExecutionCallout(status, consoleOutput), [status, consoleOutput]);
+  const foldExecutionPhase = useMemo(() => createConsoleFold(reachedExecutionPhase, AUTH_EXECUTION_PHASES.length), []);
+  const executionCallout = status === 'executing' ? executionCalloutFor(foldExecutionPhase(consoleOutput)) : null;
   const showFailure = failedLike;
   const executionAttempts = visibleExecutionAttempts(request);
   const attemptLabel = executionAttempts.length > 1 ? `Attempt ${executionAttempts.length}` : null;
