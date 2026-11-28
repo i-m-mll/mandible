@@ -180,10 +180,10 @@ beforeEach(async () => {
 });
 
 afterEach(() => {
+  cleanup();
   document.getElementById('app-operational-notices')?.remove();
   __resetBrowserSessionForTests();
   clearApiGetCache();
-  cleanup();
   queryClient.clear();
   __resetSharedSseForTests();
   window.localStorage.removeItem?.('mandible:artifacts:list-controls:v1');
