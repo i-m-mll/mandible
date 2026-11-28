@@ -2085,6 +2085,7 @@ export function SettingsView(props: SettingsViewProps): JSX.Element {
     const alignment = parseFloat(getComputedStyle(section).scrollMarginTop) || 0;
     const top = root.scrollTop + section.getBoundingClientRect().top
       - root.getBoundingClientRect().top - root.clientTop - alignment;
+    setActiveSection(sectionId);
     root.scrollTo({ top, behavior: window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth' });
   }, []);
 
