@@ -578,7 +578,7 @@ export function LogsView({ loadLogs = getLogs, createSse = acquireSharedSse }: L
           <input
             value={filters.subsystem}
             list="logs-subsystems"
-            onInput={(e) => updateFilter('subsystem', e.currentTarget.value)}
+            onChange={(e) => updateFilter('subsystem', e.currentTarget.value)}
           />
         </label>
         <label className="logs-filter-field">
@@ -586,7 +586,7 @@ export function LogsView({ loadLogs = getLogs, createSse = acquireSharedSse }: L
           <input
             value={filters.event}
             list="logs-events"
-            onInput={(e) => updateFilter('event', e.currentTarget.value)}
+            onChange={(e) => updateFilter('event', e.currentTarget.value)}
           />
         </label>
         <label className="logs-filter-field logs-filter-field--wide">
@@ -594,7 +594,7 @@ export function LogsView({ loadLogs = getLogs, createSse = acquireSharedSse }: L
           <input
             value={filters.q}
             placeholder="message, field, or id"
-            onInput={(e) => updateFilter('q', e.currentTarget.value)}
+            onChange={(e) => updateFilter('q', e.currentTarget.value)}
           />
         </label>
         <label className="logs-filter-field">
@@ -603,7 +603,7 @@ export function LogsView({ loadLogs = getLogs, createSse = acquireSharedSse }: L
             value={filters.related}
             list="logs-related"
             placeholder="issue:abc123 or raw id"
-            onInput={(e) => updateFilter('related', e.currentTarget.value)}
+            onChange={(e) => updateFilter('related', e.currentTarget.value)}
           />
         </label>
         <label className="logs-filter-field">
@@ -611,7 +611,7 @@ export function LogsView({ loadLogs = getLogs, createSse = acquireSharedSse }: L
           <input
             type="datetime-local"
             value={filters.since}
-            onInput={(e) => updateFilter('since', e.currentTarget.value)}
+            onChange={(e) => updateFilter('since', e.currentTarget.value)}
           />
         </label>
         <label className="logs-filter-field">
@@ -619,7 +619,7 @@ export function LogsView({ loadLogs = getLogs, createSse = acquireSharedSse }: L
           <input
             type="datetime-local"
             value={filters.until}
-            onInput={(e) => updateFilter('until', e.currentTarget.value)}
+            onChange={(e) => updateFilter('until', e.currentTarget.value)}
           />
         </label>
         <button type="button" className="btn btn--sm" onClick={clearFilters}>Reset</button>

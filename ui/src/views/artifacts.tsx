@@ -423,7 +423,7 @@ export function ArtifactsView({
                 <FacetSelect label="Role" value={filters.role} options={facetOptions.roles} onChange={(value) => updateFilter('role', value)} />
                 <label className="sidebar-search-filter__field">
                   <span>Path or locator</span>
-                  <input value={filters.location} placeholder="Path or locator" onInput={(e) => updateFilter('location', e.currentTarget.value)} />
+                  <input value={filters.location} placeholder="Path or locator" onChange={(e) => updateFilter('location', e.currentTarget.value)} />
                 </label>
                 </div>
                 </>
@@ -1565,11 +1565,11 @@ function ArtifactEditorSection({
           <div className="artifact-editor__fields">
             <label>
               <span>Version label</span>
-              <input value={label} onInput={(event) => onLabelChange(event.currentTarget.value)} placeholder="Optional label" />
+              <input value={label} onChange={(event) => onLabelChange(event.currentTarget.value)} placeholder="Optional label" />
             </label>
             <label>
               <span>Version note</span>
-              <input value={note} onInput={(event) => onNoteChange(event.currentTarget.value)} placeholder="Optional note" />
+              <input value={note} onChange={(event) => onNoteChange(event.currentTarget.value)} placeholder="Optional note" />
             </label>
           </div>
         </>

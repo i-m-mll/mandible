@@ -493,7 +493,7 @@ export function SpaceItemPicker({
         aria-label="Search items to add"
         data-testid="space-item-picker-search"
         value={query}
-        onInput={(event) => setQuery((event.currentTarget as HTMLInputElement).value)}
+        onChange={(event) => setQuery((event.currentTarget as HTMLInputElement).value)}
       />
 
       <div className="space-item-picker__results" data-testid="space-item-picker-results">

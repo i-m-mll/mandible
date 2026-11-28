@@ -1789,7 +1789,7 @@ function AuthRequestDetail({
       <DetailPaneModal open={responsibilityDialog !== null} onClose={() => setResponsibilityDialog(null)}
         titleId="auth-responsibility-title" title="Request responsibility" closeLabel="Close responsibility">
         <p>Taking responsibility preserves authorship and existing execution. Protected effects still require human approval.</p>
-        <label>Reason<textarea value={responsibilityReason} onInput={event => setResponsibilityReason(event.currentTarget.value)} /></label>
+        <label>Reason<textarea value={responsibilityReason} onChange={event => setResponsibilityReason(event.currentTarget.value)} /></label>
         {responsibilityError && <p role="alert">{responsibilityError}</p>}
         <div className="auth-detail__header-actions">
           {(['assume', 'release', 'withdraw'] as const).map(action => <button type="button"
@@ -2140,7 +2140,7 @@ export function AuthHooksPanel({
               type="text"
               placeholder="Hook description"
               value={formLabel}
-              onInput={(e) => setFormLabel((e.target as HTMLInputElement).value)}
+              onChange={(e) => setFormLabel((e.target as HTMLInputElement).value)}
               disabled={!formChangesAllowed}
               aria-label="Hook label"
             />
@@ -2151,7 +2151,7 @@ export function AuthHooksPanel({
               type="text"
               placeholder="* for all, or repo name"
               value={formRepo}
-              onInput={(e) => setFormRepo((e.target as HTMLInputElement).value)}
+              onChange={(e) => setFormRepo((e.target as HTMLInputElement).value)}
               disabled={!formChangesAllowed}
               aria-label="Repository pattern"
             />
@@ -2177,7 +2177,7 @@ export function AuthHooksPanel({
               placeholder="Shell command to run after approval action"
               value={formCommand}
               rows={3}
-              onInput={(e) => setFormCommand((e.target as HTMLTextAreaElement).value)}
+              onChange={(e) => setFormCommand((e.target as HTMLTextAreaElement).value)}
               disabled={!formChangesAllowed}
               aria-label="Hook command"
             />
@@ -2589,11 +2589,9 @@ export function AuthQueueView({
   const inFlightRef = useRef<Set<string>>(new Set());
   const setInFlightState = useCallback(
     (updater: (prev: Set<string>) => Set<string>) => {
-      setInFlight((prev) => {
-        const next = updater(prev);
-        inFlightRef.current = next;
-        return next;
-      });
+      const next = updater(inFlightRef.current);
+      inFlightRef.current = next;
+      setInFlight(next);
     },
     [],
   );
@@ -2736,11 +2734,9 @@ export function AuthQueueView({
   const retryingIdsRef = useRef<Set<string>>(new Set());
   const setRetryingIdsState = useCallback(
     (updater: (prev: Set<string>) => Set<string>) => {
-      setRetryingIds((prev) => {
-        const next = updater(prev);
-        retryingIdsRef.current = next;
-        return next;
-      });
+      const next = updater(retryingIdsRef.current);
+      retryingIdsRef.current = next;
+      setRetryingIds(next);
     },
     [],
   );
@@ -2794,12 +2790,10 @@ export function AuthQueueView({
       }
       if (inFlightActionIdsRef.current.has(action.id)) return;
       clearActionError(requestId);
-      setInFlightActionIds((prev) => {
-        const next = new Set(prev);
-        next.add(action.id);
-        inFlightActionIdsRef.current = next;
-        return next;
-      });
+      const started = new Set(inFlightActionIdsRef.current);
+      started.add(action.id);
+      inFlightActionIdsRef.current = started;
+      setInFlightActionIds(started);
       setAuthRequestActionVeto(requestId, action.id, vetoed)
         .then((updated) => updateActionForRequest(requestId, updated))
         .catch((err) => setActionError(
@@ -2809,12 +2803,10 @@ export function AuthQueueView({
           { kind: 'veto', action, vetoed },
         ))
         .finally(() => {
-          setInFlightActionIds((prev) => {
-            const next = new Set(prev);
-            next.delete(action.id);
-            inFlightActionIdsRef.current = next;
-            return next;
-          });
+          const settled = new Set(inFlightActionIdsRef.current);
+          settled.delete(action.id);
+          inFlightActionIdsRef.current = settled;
+          setInFlightActionIds(settled);
         });
     },
     [clearActionError, instance, setActionError, updateActionForRequest],
@@ -3411,7 +3403,7 @@ export function AuthQueueView({
                       placeholder="Filter by branch..."
                       value={branchInput}
                       list="auth-branch-list"
-                      onInput={(e) => {
+                      onChange={(e) => {
                         releaseDeepLink();
                         const val = (e.target as HTMLInputElement).value;
                         setBranchInput(val);

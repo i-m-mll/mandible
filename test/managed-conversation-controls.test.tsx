@@ -3,7 +3,7 @@ import { DEFAULT_MANAGED_CHAT_OPTIONS } from '../src/managed-chat-defaults';
 import { ManagedChatDefaults } from '../ui/src/components/settings/ManagedChatDefaults';
 import { getManagedChatDefaults, updateManagedChatDefaults } from '../ui/src/api';
 vi.mock('../ui/src/api', () => ({ getManagedChatDefaults: vi.fn(), updateManagedChatDefaults: vi.fn() }));
-import { act, cleanup, fireEvent, render, screen, waitUntilPasses } from './helpers/dom.js';
+import { act, cleanup, fireEvent, render, screen, waitFor } from './helpers/dom.js';
 import { useRef, useState } from 'react';
 import { ChoiceDropdown } from '../ui/src/components/shared/ChoiceDropdown';
 import { useAnchoredMenu } from '../ui/src/hooks/useAnchoredMenu';
@@ -29,18 +29,18 @@ it('autosaves rapid edits in revision order and preserves them through an older 
  });
  const control = { conversation_id: 'chat', provider: 'claude_code', revision: 1, controller: { kind: 'ready', since: 1 }, ownership: { kind: 'mandible', generation: 3 }, turn: { kind: 'none' } } as ConversationControlSnapshot;
  const view = render(<ManagedConversationControls control={control}/>);
- await waitUntilPasses(() => expect(screen.getByRole('button', { name: 'Model' }).textContent).toBe('stored'));
+ await waitFor(() => expect(screen.getByRole('button', { name: 'Model' }).textContent).toBe('stored'));
  fireEvent.click(screen.getByRole('button', { name: 'Model' })); fireEvent.click(screen.getByRole('option', { name: 'first' }));
- await waitUntilPasses(() => expect(finishFirst).toBeTypeOf('function'));
+ await waitFor(() => expect(finishFirst).toBeTypeOf('function'));
  fireEvent.click(screen.getByRole('button', { name: 'Model' })); fireEvent.click(screen.getByRole('option', { name: 'latest' }));
  view.rerender(<ManagedConversationControls control={{ ...control, revision: 2 }}/>);
  expect(screen.getByRole('button', { name: 'Model' }).textContent).toBe('latest');
  finishFirst();
- await waitUntilPasses(() => expect(patches).toEqual([
+ await waitFor(() => expect(patches).toEqual([
   { expected_revision: 7, runtime_options: { model: 'first' } },
   { expected_revision: 8, runtime_options: { model: 'latest' } },
  ]));
- await waitUntilPasses(() => expect({ revision, model }).toEqual({ revision: 9, model: 'latest' }));
+ await waitFor(() => expect({ revision, model }).toEqual({ revision: 9, model: 'latest' }));
  expect(screen.getByRole('button', { name: 'Model' }).textContent).toBe('latest');
  expect(screen.queryByRole('button', { name: 'Save settings' })).toBeNull();
 });
@@ -55,12 +55,12 @@ it('retains failed autosave choices visibly and retries without a hidden Save ac
  });
  const control = { conversation_id: 'chat', provider: 'codex', revision: 1, controller: { kind: 'ready', since: 1 }, ownership: { kind: 'none', generation: 0 }, turn: { kind: 'none' } } as ConversationControlSnapshot;
  render(<ManagedConversationControls control={control}/>);
- await waitUntilPasses(() => expect(screen.getByRole('button', { name: 'Model' }).textContent).toBe('stored'));
+ await waitFor(() => expect(screen.getByRole('button', { name: 'Model' }).textContent).toBe('stored'));
  fireEvent.click(screen.getByRole('button', { name: 'Model' })); fireEvent.click(screen.getByRole('option', { name: 'edited' }));
- await waitUntilPasses(() => expect(screen.getByText('Save unavailable')).toBeTruthy());
+ await waitFor(() => expect(screen.getByText('Save unavailable')).toBeTruthy());
  expect(screen.getByRole('button', { name: 'Model' }).textContent).toBe('edited');
  fireEvent.click(screen.getByRole('button', { name: 'Retry settings' }));
- await waitUntilPasses(() => expect(screen.queryByText('Save unavailable')).toBeNull());
+ await waitFor(() => expect(screen.queryByText('Save unavailable')).toBeNull());
  expect(screen.getByRole('button', { name: 'Model' }).textContent).toBe('edited');
 });
 
@@ -82,16 +82,16 @@ it('flush waits for autosave and blocks a saved setting the provider rejected', 
   return <><ManagedConversationControlActions state={state}/><ManagedConversationControlFields state={state} compact/><button onClick={() => { void state.flushSettings().then(value => { flushed = value; }); }}>Send now</button></>;
  }
  render(<FlushHarness/>);
- await waitUntilPasses(() => expect(screen.getByRole('button', { name: 'Model' }).textContent).toBe('stored'));
+ await waitFor(() => expect(screen.getByRole('button', { name: 'Model' }).textContent).toBe('stored'));
  fireEvent.click(screen.getByRole('button', { name: 'Model' })); fireEvent.click(screen.getByRole('option', { name: 'edited' }));
  fireEvent.click(screen.getByRole('button', { name: 'Send now' }));
- await waitUntilPasses(() => expect(finish).toBeTypeOf('function'));
+ await waitFor(() => expect(finish).toBeTypeOf('function'));
  expect(flushed).toBeUndefined();
- finish(); await waitUntilPasses(() => expect(flushed).toBe(true));
+ finish(); await waitFor(() => expect(flushed).toBe(true));
  applyError = true; flushed = undefined;
  fireEvent.click(screen.getByRole('button', { name: 'Model' })); fireEvent.click(screen.getByRole('option', { name: 'stored' }));
  fireEvent.click(screen.getByRole('button', { name: 'Send now' }));
- finish(); await waitUntilPasses(() => expect(flushed).toBe(false));
+ finish(); await waitFor(() => expect(flushed).toBe(false));
  expect(screen.getByRole('button', { name: 'Model' }).textContent).toBe('stored');
  expect(screen.getByRole('alert').textContent).toContain('Model refused');
 });
@@ -115,12 +115,12 @@ it('keeps Stop pending through acceptance until the exact turn acknowledges a te
  });
  const view = render(<ControlsHarness control={runningControl}/>);
  fireEvent.click(screen.getByRole('button', { name: 'Stop turn' }));
- await waitUntilPasses(() => expect(calls).toEqual([{ generation: 3, turn_id: 'turn' }]));
+ await waitFor(() => expect(calls).toEqual([{ generation: 3, turn_id: 'turn' }]));
  expect((screen.getByRole('button', { name: 'Stopping…' }) as HTMLButtonElement).disabled).toBe(true);
  view.rerender(<ControlsHarness control={{ ...runningControl, revision: 2 }}/>);
  expect(screen.getByRole('button', { name: 'Stopping…' })).toBeTruthy();
  view.rerender(<ControlsHarness control={{ ...runningControl, revision: 3, turn: { kind: 'cancelled', turn_id: 'turn', at: 3 } }}/>);
- await waitUntilPasses(() => expect(screen.queryByRole('button', { name: 'Stopping…' })).toBeNull());
+ await waitFor(() => expect(screen.queryByRole('button', { name: 'Stopping…' })).toBeNull());
 });
 
 it('shows interrupt failure and retains the active Stop affordance', async () => {
@@ -129,7 +129,7 @@ it('shows interrupt failure and retains the active Stop affordance', async () =>
   : { ok: true, value: path.endsWith('/settings') ? { revision: 0, runtime_options: {}, usage: [] } : [] } }));
  render(<ControlsHarness control={runningControl}/>);
  fireEvent.click(screen.getByRole('button', { name: 'Stop turn' }));
- await waitUntilPasses(() => expect(screen.getByRole('alert').textContent).toBe('Interrupt refused'));
+ await waitFor(() => expect(screen.getByRole('alert').textContent).toBe('Interrupt refused'));
  expect((screen.getByRole('button', { name: 'Stop turn' }) as HTMLButtonElement).disabled).toBe(false);
 });
 
@@ -141,13 +141,13 @@ it('requires explicit question choices and preserves other requests when answeri
   return { ok: true, json: async () => ({ ok: true, value: path.endsWith('/permissions') ? requests : path.endsWith('/settings') ? { revision: 0, runtime_options: {}, usage: [] } : [] }) };
  });
  render(<ControlsHarness control={runningControl}/>);
- await waitUntilPasses(() => expect(screen.getByRole('button', { name: 'Submit answers' })).toBeTruthy());
+ await waitFor(() => expect(screen.getByRole('button', { name: 'Submit answers' })).toBeTruthy());
  expect((screen.getByRole('button', { name: 'Submit answers' }) as HTMLButtonElement).disabled).toBe(true);
  fireEvent.click(screen.getByLabelText('B'));
  fireEvent.click(screen.getByRole('button', { name: 'Submit answers' }));
- await waitUntilPasses(() => expect(calls).toEqual([{ path: '/api/conversations/chat/control/permission/question', body: { generation: 3, decision: 'answer', answers: { choice: ['B'] } } }]));
+ await waitFor(() => expect(calls).toEqual([{ path: '/api/conversations/chat/control/permission/question', body: { generation: 3, decision: 'answer', answers: { choice: ['B'] } } }]));
  expect(screen.getByRole('button', { name: 'Allow once' })).toBeTruthy();
- await waitUntilPasses(() => expect(screen.queryByRole('button', { name: 'Submit answers' })).toBeNull());
+ await waitFor(() => expect(screen.queryByRole('button', { name: 'Submit answers' })).toBeNull());
 });
 
 it('shows disabled Select prompts until effective values have descriptor choices, without a provider-default reset', async () => {
@@ -199,11 +199,11 @@ it('dismisses without selection on Escape, outside pointer, and focus departure;
   expect(document.activeElement).toBe(trigger);
   expect(trigger.textContent).toBe('Medium');
   fireEvent.click(trigger);
-  screen.getByRole('button', { name: 'Outside' }).dispatchEvent(new Event('pointerdown', { bubbles: true }));
-  await waitUntilPasses(() => expect(screen.queryByRole('listbox')).toBeNull());
+  act(() => { screen.getByRole('button', { name: 'Outside' }).dispatchEvent(new Event('pointerdown', { bubbles: true })); });
+  await waitFor(() => expect(screen.queryByRole('listbox')).toBeNull());
   fireEvent.click(trigger);
-  screen.getByRole('button', { name: 'Outside' }).focus();
-  await waitUntilPasses(() => expect(screen.queryByRole('listbox')).toBeNull());
+  act(() => screen.getByRole('button', { name: 'Outside' }).focus());
+  await waitFor(() => expect(screen.queryByRole('listbox')).toBeNull());
   expect(change).not.toHaveBeenCalled();
   view.rerender(<ChoiceDropdown label="Model" prompt="Select model" value="medium" choices={choices} disabled onChange={change} />);
   expect((screen.getByRole('button') as HTMLButtonElement).disabled).toBe(true);
@@ -244,7 +244,7 @@ it('saves independent provider choices and exposes a failed save without losing 
   expect(await screen.findByRole('alert')).toHaveProperty('textContent', 'Error: Save unavailable');
   expect((screen.getByLabelText('Codex Thinking effort') as HTMLSelectElement).value).toBe('high');
   fireEvent.click(save);
-  await waitUntilPasses(() => expect((save as HTMLButtonElement).disabled).toBe(true));
+  await waitFor(() => expect((save as HTMLButtonElement).disabled).toBe(true));
   expect(updateManagedChatDefaults).toHaveBeenLastCalledWith({
     claude_code: DEFAULT_MANAGED_CHAT_OPTIONS.claude_code,
     codex: { ...DEFAULT_MANAGED_CHAT_OPTIONS.codex, effort: 'high' },
@@ -268,19 +268,19 @@ it('keeps current autosave edits when an earlier save finishes after A to B to A
   return <ManagedConversationControlFields state={state}/>;
  }
  const view = render(<RaceHarness control={control}/>);
- await waitUntilPasses(() => expect(screen.getByRole('button', { name: 'Model' }).textContent).toBe('model-A'));
+ await waitFor(() => expect(screen.getByRole('button', { name: 'Model' }).textContent).toBe('model-A'));
  fireEvent.click(screen.getByRole('button', { name: 'Model' })); fireEvent.click(screen.getByRole('option', { name: 'earlier-edit' }));
- await waitUntilPasses(() => expect(completions).toHaveLength(1));
+ await waitFor(() => expect(completions).toHaveLength(1));
  view.rerender(<RaceHarness control={{ ...control, conversation_id: 'B' }}/>);
- await waitUntilPasses(() => expect(screen.getByRole('button', { name: 'Model' }).textContent).toBe('model-B'));
+ await waitFor(() => expect(screen.getByRole('button', { name: 'Model' }).textContent).toBe('model-B'));
  view.rerender(<RaceHarness control={control}/>);
- await waitUntilPasses(() => expect(screen.getByRole('button', { name: 'Model' }).textContent).toBe('model-A'));
+ await waitFor(() => expect(screen.getByRole('button', { name: 'Model' }).textContent).toBe('model-A'));
  fireEvent.click(screen.getByRole('button', { name: 'Model' })); fireEvent.click(screen.getByRole('option', { name: 'current-edit' }));
- await waitUntilPasses(() => expect(completions).toHaveLength(2));
+ await waitFor(() => expect(completions).toHaveLength(2));
  await act(async () => completions[0]());
  expect(saving).toBe(true);
  expect(screen.getByRole('button', { name: 'Model' }).textContent).toBe('current-edit');
  await act(async () => completions[1]());
- await waitUntilPasses(() => expect(saving).toBe(false));
+ await waitFor(() => expect(saving).toBe(false));
  expect(screen.getByRole('button', { name: 'Model' }).textContent).toBe('current-edit');
 });

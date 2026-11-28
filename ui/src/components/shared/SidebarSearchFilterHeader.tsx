@@ -118,7 +118,7 @@ export function SidebarSearchFilterHeader(props: SidebarSearchFilterHeaderProps)
             aria-label={props.searchAriaLabel}
             value={props.value}
             data-testid={props.inputTestId}
-            onInput={(event) => props.onValueChange(event.currentTarget.value)}
+            onChange={(event) => props.onValueChange(event.currentTarget.value)}
           />}
           {props.searchSlot === undefined && props.value ? (
             <button

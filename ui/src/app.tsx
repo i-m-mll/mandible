@@ -11,7 +11,6 @@ import { browserResourceKeys, refreshBrowserResources } from './query/browserRes
 import { invalidateActivityTargets } from './query/activityTargets';
 import { BRIEFING_EVENT_VALUES, DASHBOARD_BADGE_COUNTS, DOMAIN_EVENTS } from '../../src/contracts';
 import { createRoot } from 'react-dom/client';
-import { flushSync } from 'react-dom';
 import { type ReactNode, lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState, type PointerEvent as ReactPointerEvent, type KeyboardEvent as ReactKeyboardEvent, type CSSProperties } from 'react';
 import { QueryClientProvider } from '@tanstack/react-query';
 
@@ -1084,11 +1083,9 @@ function App(): JSX.Element {
     if (!instanceInfo || !canEditUserPreferences(instanceInfo)) return;
     try {
       const snapshots = await Promise.all(APPEARANCE_SETTING_KEYS.map(getUserAppearanceSetting));
-      setAppearance((current) => {
-        const reconciled = reconcileAppearanceSettings(current, appearanceRevisionRef.current, snapshots);
-        appearanceRevisionRef.current = reconciled.revisions;
-        return reconciled.settings;
-      });
+      const revisions = appearanceRevisionRef.current;
+      appearanceRevisionRef.current = reconcileAppearanceSettings(DEFAULT_APPEARANCE_SETTINGS, revisions, snapshots).revisions;
+      setAppearance((current) => reconcileAppearanceSettings(current, revisions, snapshots).settings);
       setAppearanceReady(true);
       setAppearanceError(null);
     } catch {
@@ -2558,9 +2555,9 @@ if (mountNode) {
   if (isRenderableTab(initialRoute.tab)) {
     void ROUTE_CHUNK_LOADERS[initialRoute.tab]?.();
   }
-  flushSync(() => createRoot(mountNode).render(<QueryClientProvider client={queryClient}>
+  createRoot(mountNode).render(<QueryClientProvider client={queryClient}>
       <App />
-    </QueryClientProvider>));
+    </QueryClientProvider>);
 }
 
 export { App };

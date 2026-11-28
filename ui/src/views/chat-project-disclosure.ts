@@ -1,4 +1,4 @@
-import { useCallback, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 
 const STORAGE_KEY = 'mandible.chat.expandedProjects:v1';
 
@@ -14,16 +14,18 @@ function readExpandedProjects(): ReadonlySet<string> {
 /** Session-local disclosure, separate from canonical project selection and leaf quotas. */
 export function useChatProjectDisclosure(): [ReadonlySet<string>, (projectId: string) => void] {
   const [expandedProjects, setExpandedProjects] = useState(readExpandedProjects);
+  useEffect(() => {
+    try {
+      window.sessionStorage.setItem(STORAGE_KEY, JSON.stringify([...expandedProjects]));
+    } catch {
+      // The current view remains usable when browser storage is unavailable.
+    }
+  }, [expandedProjects]);
   const toggleProject = useCallback((projectId: string) => {
     setExpandedProjects((current) => {
       const next = new Set(current);
       if (next.has(projectId)) next.delete(projectId);
       else next.add(projectId);
-      try {
-        window.sessionStorage.setItem(STORAGE_KEY, JSON.stringify([...next]));
-      } catch {
-        // The current view remains usable when browser storage is unavailable.
-      }
       return next;
     });
   }, []);

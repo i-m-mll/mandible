@@ -595,7 +595,7 @@ function TokenMultiSelect({
           onBlur={() => {
             setTimeout(() => setOpen(false), 110);
           }}
-          onInput={(event) => {
+          onChange={(event) => {
             setInput((event.target as HTMLInputElement).value);
             setOpen(true);
             setActiveIndex(0);
