@@ -832,7 +832,7 @@ function mergeActionsSummary(request: AuthRequest, actions: AuthRequestAction[] 
   }
   const live = rows.filter(action => action.state !== 'vetoed');
   const settled = live.filter(action => action.state !== 'staged').length;
-  const convergence = getConvergence(request);
+  const convergence = status === 'completed' ? getConvergence(request) : null;
   const state = convergence ? CONVERGENCE_STEP[convergence.state]
     : live.some(action => action.state === 'failed') ? STATES.step.failed
     : settled === live.length ? STATES.step.done : STATES.step.running;
