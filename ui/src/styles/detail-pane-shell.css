@@ -435,13 +435,8 @@
   align-items: center;
 }
 
-.detail-pane-row__actions:empty,
-.detail-pane-shell__metadata:empty {
+.detail-pane-row__actions:empty {
   display: none;
-}
-
-.detail-pane-shell__metadata {
-  padding: 12px var(--detail-content-inline-inset) 0;
 }
 
 .detail-pane-header__metadata {
