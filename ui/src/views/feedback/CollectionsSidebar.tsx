@@ -28,7 +28,8 @@ import { indexBriefingGroupBundleOwners, resolveBriefingGroupProjection } from '
 import { mergeSidebarSubsetOrder, reconcileSidebarOrder, type SidebarReorderBinding } from '../../components/shared/sidebar-order';
 import { useSidebarReorder } from '../../hooks/useSidebarReorder';
 import { Icon } from '../../components/icons/Icon';
-import { SidebarArrangedList, SidebarGroupBySection, useProjectLabels, useSidebarArrangement } from '../../components/shared/SidebarArrangement';
+import { SidebarArrangedList, SidebarGroupBySection, useSidebarArrangement } from '../../components/shared/SidebarArrangement';
+import { useProjectLabels } from '../../hooks/useProjectLabels';
 import { BRIEFING_DECLARATION, BRIEFING_GROUP_DECLARATION, type EntityDeclaration, type EntityField } from '../../types/entity-metadata';
 
 type BriefingSidebarOccurrence = {

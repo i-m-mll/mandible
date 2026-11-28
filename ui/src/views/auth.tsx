@@ -27,7 +27,8 @@ import { SidebarSearchFilterHeader } from '../components/shared/SidebarSearchFil
 import { IconTabList, type IconTab } from '../components/shared/IconTabList';
 import { RequestListRow } from '../components/shared/RequestListRow';
 import { SidebarItemBadge, SidebarItemRow } from '../components/shared/SidebarItemRow';
-import { SidebarArrangedList, SidebarGroupBySection, useProjectLabels, useSidebarArrangement } from '../components/shared/SidebarArrangement';
+import { SidebarArrangedList, SidebarGroupBySection, useSidebarArrangement } from '../components/shared/SidebarArrangement';
+import { useProjectLabels } from '../hooks/useProjectLabels';
 import { useSidebarFold } from '../components/shared/sidebar-fold';
 import type { SidebarReorderBinding } from '../components/shared/sidebar-order';
 import { APPROVAL_DECLARATION } from '../types/entity-metadata';

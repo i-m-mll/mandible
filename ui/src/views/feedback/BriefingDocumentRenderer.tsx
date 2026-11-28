@@ -51,11 +51,14 @@ import {
   type BriefingDraftScope,
 } from './briefing-round-view-state';
 import { BriefingDocumentPanel } from './BriefingDocumentPanel';
+import { useProjectLabels } from '../../hooks/useProjectLabels';
 
 type BriefingDocumentRendererProps = {
   briefingId: string;
   briefingTitle?: string;
   briefingDescription?: string | null;
+  /** The projects of the Briefing's logical Artifact. */
+  projectIds?: readonly string[];
   roundId?: string | null;
   /** The annotation set shown when the round opens, as chosen from another round's footer. */
   initialOverlayId?: string | null;
@@ -149,6 +152,7 @@ export function BriefingDocumentRenderer({
   briefingId,
   briefingTitle,
   briefingDescription = null,
+  projectIds = [],
   roundId = null,
   initialOverlayId = null,
   displayContext,
@@ -158,6 +162,7 @@ export function BriefingDocumentRenderer({
   onRoundChange,
 }: BriefingDocumentRendererProps): JSX.Element {
   const active = useViewActive();
+  const projectLabel = useProjectLabels();
   const [draft, setDraft] = useState<BriefingDraft>({});
   const [draftScope, setDraftScope] = useState<string | null>(null);
   const draftBaseline = useRef<{ scope: string | null; values: BriefingDraft } | null>(null);
@@ -626,9 +631,9 @@ export function BriefingDocumentRenderer({
     </a>
   );
   const published = publishedAt === null ? null : `Published ${publishedFormatter.format(publishedAt)}`;
-  const paneRowMetadata: DetailPaneMetadata | undefined = artifactLink
-    ? published ? [artifactLink, published] : [artifactLink]
-    : published ? [published] : undefined;
+  const projects = projectIds.length > 0 ? projectIds.map(projectLabel).join(', ') : null;
+  const paneRowItems = [projects, artifactLink || null, published].filter((item) => item !== null);
+  const paneRowMetadata = paneRowItems.length > 0 ? paneRowItems as unknown as DetailPaneMetadata : undefined;
   const menuMetadata = [
     ...description ? [{ label: 'Description', value: description }] : [],
     ...round ? [{
