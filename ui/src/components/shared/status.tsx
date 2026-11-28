@@ -6,6 +6,7 @@ import {
   type AuthRequestType,
   type LivenessState,
   type ManagedReminderLifecycle,
+  type TaskActivationState,
   type TaskExecutorFreshness,
   type WorkUnitState,
 } from '../../../../src/contracts';
@@ -92,6 +93,13 @@ export const STATES = {
     stale: state('Stale', 'warning', 'stateWarning'),
     unknown: state('Freshness unknown', 'muted', 'stateWaiting'),
   } satisfies StatusTable<TaskExecutorFreshness>,
+  taskActivation: {
+    never_activated: state('Never activated', 'waiting', 'stateWaiting'),
+    activated: state('Activated', 'success', 'stateDone'),
+    operator_disabled: state('Disabled by operator', 'muted', 'stateStopped'),
+    deployment_invalidated: state('Invalidated by deployment', 'warning', 'stateWarning'),
+    unknown: state('Activation unknown', 'muted', 'stateWaiting'),
+  } satisfies StatusTable<TaskActivationState | 'unknown'>,
   reminder: {
     armed: state('Armed', 'waiting', 'stateWaiting'),
     completed: state('Completed', 'success', 'stateDone'),

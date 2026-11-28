@@ -2995,7 +2995,6 @@ export function AuthQueueView({
             } : undefined}
           />
         }
-        bodyClassName="auth-sidebar__list"
       >
               {arrangement.sections.length === 0 ? (
                 <div className="auth-sidebar__empty">

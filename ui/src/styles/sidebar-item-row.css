@@ -38,10 +38,9 @@
   --sidebar-item-row-padding-block-scale: 1;
   --sidebar-item-row-padding-inline-scale: 1;
   --sidebar-item-row-provider-size: 18px;
-  --sidebar-item-row-provider-slot-size: var(--sidebar-item-row-provider-size);
   position: relative;
   display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
+  grid-template-columns: minmax(0, 1fr) auto auto;
   align-items: center;
   min-width: 0;
   min-height: 32px;
@@ -64,7 +63,8 @@
   background: var(--neutral-alpha-05);
 }
 
-/* The selection button spans the row; its title column ends where the trailing actions begin. */
+/* Columns: title, hover content, badges. The selection button spans all three, so the hover
+   content takes its width from the title and the badges never move. */
 .sidebar-item-row__select {
   grid-area: 1 / 1 / 2 / -1;
   display: grid;
@@ -97,18 +97,6 @@
   align-items: center;
   gap: var(--space-2);
   overflow: hidden;
-  -webkit-mask-image: linear-gradient(
-    to right,
-    #000 0,
-    #000 calc(100% - 12px),
-    transparent 100%
-  );
-  mask-image: linear-gradient(
-    to right,
-    #000 0,
-    #000 calc(100% - 12px),
-    transparent 100%
-  );
 }
 
 .sidebar-item-row__leading {
@@ -120,37 +108,32 @@
   gap: 6px;
 }
 
-.sidebar-item-row__trailing {
+/* The only container for a row's hover-only content. It has no width until the row is hovered,
+   keyboard-focused, or has its menu open. */
+.sidebar-item-row__hover {
   grid-area: 1 / 2;
   position: relative;
   z-index: 2;
   display: inline-flex;
   align-items: center;
   gap: 2px;
-  padding-right: 4px;
+  padding-inline-start: var(--space-1);
   pointer-events: none;
+  transition: opacity 120ms ease;
 }
 
-/* Hidden actions take no width, so the title runs under them until the row is hovered or focused. */
 @media (hover: hover) and (pointer: fine) {
-  .sidebar-item-row:not(:hover, :focus-within) :is(.sidebar-item-row__reorder, .sidebar-item-row__actions):not(:has(.sidebar-item-row__overflow--open)) {
+  .sidebar-item-row:not(:hover, :has(:focus-visible, .sidebar-item-row__overflow--open)) .sidebar-item-row__hover {
     width: 0;
+    padding: 0;
     overflow: hidden;
-  }
-
-  .sidebar-item-row:not(:hover, :focus-within) .sidebar-item-row__trailing:not(:has(.sidebar-item-row__provider, .sidebar-item-row__overflow--open)) {
-    padding-right: 0;
+    opacity: 0;
   }
 }
 
-.sidebar-item-row__provider {
-  width: var(--sidebar-item-row-provider-slot-size);
-  height: max(24px, var(--sidebar-item-row-provider-slot-size));
-  flex: 0 0 var(--sidebar-item-row-provider-slot-size);
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  pointer-events: none;
+.sidebar-item-row:has(.sidebar-item-row__select:focus-visible) > .sidebar-item-row__hover > .contextual-action-group {
+  opacity: 1;
+  pointer-events: auto;
 }
 
 .sidebar-item-row__provider-mark {
@@ -158,14 +141,6 @@
   height: var(--sidebar-item-row-provider-size);
   flex: 0 0 var(--sidebar-item-row-provider-size);
   color: var(--text-subdued);
-  opacity: 0;
-  transition: opacity 120ms ease;
-}
-
-.sidebar-item-row:hover .sidebar-item-row__provider-mark,
-.sidebar-item-row:focus-within .sidebar-item-row__provider-mark,
-.sidebar-item-row--selected .sidebar-item-row__provider-mark {
-  opacity: 1;
 }
 
 .sidebar-item-row__label {
@@ -182,38 +157,29 @@
 }
 
 .sidebar-item-row__badges {
+  grid-area: 1 / 3;
   display: inline-flex;
-  flex: 0 1 auto;
   align-items: center;
-  justify-content: flex-end;
   gap: var(--space-1);
-  min-width: 0;
-}
-
-.sidebar-item-row--fixed-badges .sidebar-item-row__content {
-  -webkit-mask-image: none;
-  mask-image: none;
-}
-
-.sidebar-item-row--fixed-badges .sidebar-item-row__badges {
-  flex: none;
+  padding-inline-start: var(--space-1);
   white-space: nowrap;
 }
 
 .sidebar-item-row__badge {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
+  display: inline-block;
+  box-sizing: border-box;
   min-width: 18px;
   max-width: 112px;
   min-height: 18px;
   padding: 1px 5px;
   overflow: hidden;
+  text-overflow: ellipsis;
+  text-align: center;
   border-radius: 999px;
   background: var(--neutral-alpha-06);
   color: var(--text-muted);
   font-size: calc(var(--text-xs) + var(--chrome-text-increment, 0px));
-  line-height: 1;
+  line-height: 16px;
 }
 
 .sidebar-item-row__reorder,
@@ -227,7 +193,7 @@
   overflow: visible;
 }
 
-.sidebar-item-row__trailing:has(.sidebar-item-row__overflow--open),
+.sidebar-item-row__hover:has(.sidebar-item-row__overflow--open),
 .sidebar-item-row__actions:has(.sidebar-item-row__overflow--open) {
   pointer-events: auto;
 }
@@ -289,14 +255,8 @@
   background: var(--neutral-alpha-06);
 }
 
-@media (hover: none), (pointer: coarse) {
-  .sidebar-item-row__trailing {
-    opacity: 1;
-  }
-}
-
 @media (prefers-reduced-motion: reduce) {
-  .sidebar-item-row__provider-mark {
+  .sidebar-item-row__hover {
     transition: none;
   }
 }

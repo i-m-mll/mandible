@@ -839,7 +839,6 @@ export function IssuesView({
         )}
           </>
         }
-        bodyClassName="issues-tree__body"
       >
 
         {filterNotice && (

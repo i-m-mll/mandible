@@ -31,10 +31,6 @@
   border-right: 1px solid var(--neutral-alpha-06);
 }
 
-.feedback-collections-sidebar .view-sidebar__body {
-  padding: var(--space-3);
-}
-
 .feedback-collections-sidebar__list {
   list-style: none;
   margin: 0;

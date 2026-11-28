@@ -53,7 +53,8 @@ import { ViewSidebar } from '../components/ViewSidebar';
 import { SidebarSearchFilterHeader } from '../components/shared/SidebarSearchFilterHeader';
 import { SidebarItemBadge, SidebarItemRow } from '../components/shared/SidebarItemRow';
 import { DetailPaneHeader } from '../components/shared/DetailPaneHeader';
-import { STATES } from '../components/shared/status';
+import { STATES, type StatusEntry } from '../components/shared/status';
+import { StatusIndicator } from '@window-shell/react/indicators';
 import { shortIdentityRef } from '../identity-refs';
 import { DetailPaneNotice } from '../components/shared/DetailPaneNotice';
 import { DetailPaneShell } from '../components/shared/DetailPaneShell';
@@ -111,12 +112,11 @@ function activationHealth(
   return 'state' in activation ? activation : null;
 }
 
-const ACTIVATION_STATE_LABEL: Record<TaskActivationHealthFacts['state'], string> = {
-  never_activated: 'Never activated',
-  activated: 'Activated',
-  operator_disabled: 'Disabled by operator',
-  deployment_invalidated: 'Invalidated by deployment',
-};
+/** A task's lifecycle: an executor task's activation state, or a reminder's lifecycle. */
+function taskState(item: TaskInventoryItem): StatusEntry {
+  if (item.source_kind === 'mandible') return STATES.reminder[item.reminder.lifecycle];
+  return STATES.taskActivation[activationHealth(item.task.activation)?.state ?? 'unknown'];
+}
 
 const EXECUTOR_HEALTH_LABEL = {
   healthy: 'Healthy',
@@ -200,7 +200,7 @@ function ActivationSection({ activation }: { activation: TaskActivationFacts }):
             the disagreement that matters: configured on, not running here. */}
         <Fact label="Enabled in config" value={activation.config_enabled} />
         <Fact label="Activated on this host" value={activation.locally_activated} />
-        {health ? <Fact label="Activation state" value={ACTIVATION_STATE_LABEL[health.state]} /> : null}
+        {health ? <Fact label="Activation state" value={STATES.taskActivation[health.state].label} /> : null}
         {health ? <Fact label="Changed" value={health.changed_at} format={formatActivationMs} /> : null}
         {health ? <Fact label="Previous execution hash" value={health.previous_execution_hash} mono /> : null}
         {health ? <Fact label="Required execution hash" value={health.required_execution_hash} mono /> : null}
@@ -591,7 +591,7 @@ function ExecutorTaskDetail({
           <ol className="tasks-activation-history">
             {item.activation_history.map((entry) => (
               <li key={entry.id}>
-                <strong>{ACTIVATION_STATE_LABEL[entry.state]}</strong>
+                <strong>{STATES.taskActivation[entry.state].label}</strong>
                 <span>{formatAbsoluteTime(entry.observed_at)}</span>
               </li>
             ))}
@@ -1259,7 +1259,6 @@ export function TasksView({ sidebarHidden, initialTaskKey }: TasksViewProps): JS
             } : undefined}
           />
         }
-        bodyClassName="tasks-sidebar__list"
       >
         {!inventory ? null : neverRegistered ? (
           <div className="tasks-sidebar__empty">No executor has registered an inventory.</div>
@@ -1287,20 +1286,12 @@ export function TasksView({ sidebarHidden, initialTaskKey }: TasksViewProps): JS
               selected={selected?.key === item.key}
               ariaCurrent={selected?.key === item.key ? 'true' : undefined}
               onSelect={() => selectTask(item)}
+              leading={<StatusIndicator entry={taskState(item)} display="icon" />}
               badges={item.source_kind === 'mandible' ? (
-                <>
-                  <SidebarItemBadge>
-                    {item.reminder.project_key}
-                  </SidebarItemBadge>
-                  <SidebarItemBadge>{item.reminder.lifecycle}</SidebarItemBadge>
-                </>
+                <SidebarItemBadge>{item.reminder.project_key}</SidebarItemBadge>
               ) : item.activation_condition ? (
                 <SidebarItemBadge tip="Important activation recovery required">
                   important
-                </SidebarItemBadge>
-              ) : activationHealth(item.task.activation) ? (
-                <SidebarItemBadge>
-                  {ACTIVATION_STATE_LABEL[activationHealth(item.task.activation)!.state]}
                 </SidebarItemBadge>
               ) : undefined}
             />

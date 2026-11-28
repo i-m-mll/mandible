@@ -17,12 +17,6 @@
   overflow: hidden;
 }
 
-/* The single scroll owner is `.view-sidebar__body`; this wrapper must NOT also
-   scroll (no double scrollbar). It only carries the content padding. */
-.spaces-tree__scroll {
-  padding: 0.35rem 0;
-}
-
 .spaces-tree__status {
   padding: 0.5rem 0.75rem;
   font-size: calc(0.78rem + var(--chrome-text-increment, 0px));
