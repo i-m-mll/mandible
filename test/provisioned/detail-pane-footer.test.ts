@@ -55,20 +55,24 @@ describe('detail pane footer', () => {
 
   afterAll(async () => { await browser?.close(); });
 
-  it('narrows from full labels to icons, keeping every summary and control whole', async () => {
+  it('narrows from full labels to icons and widens back through the same fits, keeping every summary and control whole', async () => {
     await page.evaluate(() => { localStorage.clear(); window.footerFixture.mount(1090); });
-    const fits: string[] = [];
-    for (const width of [1090, 700, 535, 400, 320]) {
+    const widths = [1090, 700, 535, 400, 320];
+    const fitAt = async (width: number) => {
       await page.evaluate((next) => window.footerFixture.resize(next), width);
       await page.waitForFunction(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve(true)))));
       const seen = await visibility(page);
       expect(seen.clipped, `at ${width}px (${seen.fit})`).toEqual([]);
-      fits.push(seen.fit);
-    }
+      return seen.fit;
+    };
+    const narrowing: string[] = [];
+    for (const width of widths) narrowing.push(await fitAt(width));
+    const widening: string[] = [];
+    for (const width of [...widths].reverse()) widening.unshift(await fitAt(width));
     const order = ['labels', 'active-label', 'controls-above', 'icons'];
-    expect(fits.map(fit => order.indexOf(fit))).toEqual([...fits.map(fit => order.indexOf(fit))].sort());
-    expect(fits[0]).toBe('labels');
-    expect(fits.at(-1)).toBe('icons');
+    expect(narrowing.map(fit => order.indexOf(fit))).toEqual([...narrowing.map(fit => order.indexOf(fit))].sort());
+    expect(new Set(narrowing)).toEqual(new Set(order));
+    expect(widening).toEqual(narrowing);
     await page.evaluate(() => window.footerFixture.unmount());
   });
 

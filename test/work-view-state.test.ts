@@ -114,12 +114,12 @@ describe('WorkOverviewView', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Run audit' }));
     await waitFor(() => expect(mockFetch.mock.calls.filter(([input]) => String(input).includes('/audit')).length).toBe(2));
     expect(filter.value).toBe('feature');
-    expect(screen.getByRole('button', { name: /Branch audit/ }).getAttribute('aria-expanded')).toBe('true');
+    expect(screen.getByRole('tabpanel', { name: 'Branch audit' })).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: 'Review trash action' }));
     fireEvent.click(screen.getByRole('button', { name: 'Confirm trash feature/safe' }));
     expect((await screen.findByRole('status')).textContent).toContain('feature/safe');
     expect(filter.value).toBe('feature');
-    expect(screen.getByRole('button', { name: /Branch audit/ }).getAttribute('aria-expanded')).toBe('true');
+    expect(screen.getByRole('tabpanel', { name: 'Branch audit' })).toBeTruthy();
     await waitFor(() => expect(onRescan).toHaveBeenCalledTimes(1));
     expect(mockFetch.mock.calls.filter(([input]) => String(input).includes('/audit')).length).toBe(2);
     act(() => resolveRescan());
