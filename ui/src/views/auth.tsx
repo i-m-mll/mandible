@@ -43,6 +43,7 @@ import {
   getAuthRequestActions,
   getAuthRequestDetail,
   getAuthDiffFile,
+  openAuthFileInEditor,
   changeAuthResponsibility,
   isApiErrorStatus,
   createAuthHook,
@@ -1251,6 +1252,7 @@ function AuthRequestDetail({
               review.target?.kind === 'against' ? review.target.id : undefined, undefined, historical ? review.target?.id : undefined)}
             target={commentTarget ?? (navigation.file && targetToken ? { ...navigation.file, navigationToken: targetToken } : undefined)}
             lineTarget={lineTarget}
+            openInEditor={authType === 'merge' && request.head_branch ? path => openAuthFileInEditor(fullId, path) : undefined}
             renderFileStatus={file => {
               const status = review.readOnly ? null : review.drafts.fileStatus(file.new_path);
               const label = status === 'conflict' ? 'Draft conflict' : status === 'draft' ? 'Review draft' : file.operator_edited ? 'Operator edit' : null;

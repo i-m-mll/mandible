@@ -10,9 +10,11 @@ import { responsibilityActor, sessionResponsibilityActor } from "../responsibili
 import { describeCustodyHolder } from "../work-unit-custody.js";
 import type { LedgerReader } from "../ledger-reads/index.js";
 import { parseProtectedRootDirtyAction } from "../auth-protected-root-dirty-action.js";
-import { AUTH_REQUEST_TYPES } from "../contracts.js";
+import { AUTH_REQUEST_TYPES, EXTERNAL_EDITOR_SETTING } from "../contracts.js";
 import { AuthQueue, AuthQueueError, publicationBlockerFor } from "../auth-queue.js";
 import { readGitFilePair } from "../git-change-review.js";
+import { openBranchFileInEditor, parseExternalEditor } from "../external-editor.js";
+import { getSetting } from "../client-auth/settings-kv.js";
 import { runtimeHandoffLockRefusal } from "../../scripts/runtime-handoff-lock.mjs";
 import { AuthActionValidationError, normalizeAuthActionInputs } from "../auth-actions.js";
 import { listAuthExecutionAttempts } from "../auth-lifecycle.js";
@@ -452,6 +454,22 @@ export function registerAuthRoutes(
       ? await frozenOperatorBaseline(reviewed, file, pair.after.contents) : null;
     res.json(baseline === null ? pair : { ...pair, operator_baseline: baseline });
   }, { operation: { id: "get:/api/auth/request/:id/files/:index", effects: ["ledger:read", "process:external"], requestSchema: null, reportingCategory: null }, fileRpc: "deny" });
+
+  app.post("/api/auth/request/:id/open-in-editor", globalCapabilityRoute("open_path", async (req, res) => {
+    const request = await authQueue.getRequest(req.params.id);
+    const body = readBody<{ path?: unknown }>(req);
+    const file = typeof body.path === "string" ? request?.change_report?.files.find(entry => entry.new_path === body.path) : undefined;
+    if (!request?.target_repo_root || !request.head_branch || !file?.new_path) {
+      res.status(404).json({ error: "Reviewed file not found." });
+      return;
+    }
+    const result = await openBranchFileInEditor({
+      repoRoot: request.target_repo_root, branch: request.head_branch, file: file.new_path,
+      editor: parseExternalEditor(getSetting(db, EXTERNAL_EDITOR_SETTING)),
+    });
+    if (!result.ok) { res.status(result.status).json({ error: result.reason }); return; }
+    res.json({ ok: true });
+  }), { operation: { id: "post:/api/auth/request/:id/open-in-editor", effects: ["process:external"], requestSchema: null, reportingCategory: "auth" }, fileRpc: "deny" });
 
   app.get("/api/auth/request/:id/review", async (req, res) => {
     try {

@@ -965,6 +965,10 @@ export async function getAuthDiffFile(requestId: string, index: number, signal?:
   return await response.json() as DiffFilePair;
 }
 
+export async function openAuthFileInEditor(requestId: string, path: string): Promise<void> {
+  await apiPost(`/api/auth/request/${encodeURIComponent(requestId)}/open-in-editor`, { path });
+}
+
 export type AuthReviewPrecondition = { expected_revision: number | null; expected_custody_generation: number };
 export type AuthReviewProjection = RequestReview & {
   precondition: AuthReviewPrecondition;

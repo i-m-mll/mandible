@@ -1,4 +1,4 @@
-import { parseChatStreamMaxWidthPx } from '../../../src/contracts';
+import { EXTERNAL_EDITOR_SETTING, EXTERNAL_EDITORS, parseChatStreamMaxWidthPx } from '../../../src/contracts';
 import { INTERFACE_NOTES_EMBED, type EmbedGrant } from '../../../src/interface-notes/contract';
 import { AgentIntegrations } from '../components/AgentIntegrations';
 import { currentRoute, subscribeRouteChanges, viewHref } from '../routing';
@@ -1940,6 +1940,14 @@ export function SettingsView(props: SettingsViewProps): JSX.Element {
             onSave={saveSetting}
             options={MULTIPLEXERS}
             requiresRestart
+          />
+          <SelectInput
+            label="External editor"
+            desc="Opens diff files from their file menu"
+            settingKey={EXTERNAL_EDITOR_SETTING}
+            settings={settings}
+            onSave={saveSetting}
+            options={[...EXTERNAL_EDITORS]}
           />
           <SettingsFeedback feedback={feedback} />
         </div>

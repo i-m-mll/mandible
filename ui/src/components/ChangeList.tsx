@@ -1,4 +1,5 @@
-import { lazy, Suspense, type ReactNode, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { createContext, lazy, Suspense, type ReactNode, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import type { DiffFilePair, GitChangeFile } from '../../../src/contracts';
 import { quoteReviewLines } from '../../../src/feedback/review-ranges';
 import { isMarkdownFile } from '../../../src/presentation/markdown-file';
@@ -7,6 +8,9 @@ import { appTip } from './shared/AppHoverTips';
 import { DetailPaneNotice } from './shared/DetailPaneNotice';
 import { CollapsiblePanel, type CollapsiblePanelProps } from './shared/CollapsiblePanel';
 import { Icon } from './icons/Icon';
+import { ChangeStatusLetter } from './ChangeStatusLetter';
+import { DetailPaneMenuTrigger } from './shared/DetailPaneMenuTrigger';
+import { useAnchoredMenu } from '../hooks/useAnchoredMenu';
 import { usePersistedViewState } from '../hooks/usePersistedViewState';
 import type { DiffLineRange, DiffMode, PierreDiffInput } from './PierreFileDiff';
 import './ChangeList.css';
@@ -23,14 +27,41 @@ export type ChangeListFile = Omit<GitChangeFile, 'additions' | 'deletions'> & {
 };
 export type ChangeListTarget = DiffFileIdentity & { navigationToken: string };
 
+const FileHeaderSlot = createContext<HTMLElement | null | undefined>(undefined);
+
+/** Controls a file body places in its file header, beside the viewed checkmark; inline where no file header holds the body. */
+export function ChangeFileHeaderActions({ children }: { children: ReactNode }) {
+  const slot = useContext(FileHeaderSlot);
+  if (slot === undefined) return <>{children}</>;
+  return slot ? createPortal(children, slot) : null;
+}
+
+function ChangeFileMenu({ name, onOpenInEditor }: { name: string; onOpenInEditor(): void }) {
+  const [open, setOpen] = useState(false);
+  const trigger = useRef<HTMLButtonElement>(null);
+  const menu = useRef<HTMLDivElement>(null);
+  const style = useAnchoredMenu({ open, anchorRef: trigger, menuRef: menu, onDismiss: () => setOpen(false) });
+  return <>
+    <DetailPaneMenuTrigger buttonRef={trigger} label={`File actions for ${name}`} title="File actions" expanded={open}
+      onClick={() => setOpen(current => !current)} />
+    {open && <div ref={menu} className="detail-pane-menu app-anchored-menu" role="menu" popover="manual" style={style}>
+      <button type="button" className="detail-pane-menu__item" role="menuitem"
+        onClick={() => { setOpen(false); onOpenInEditor(); }}>Open in external editor</button>
+    </div>}
+  </>;
+}
+
 function ChangeFileDisclosure({ file, titleRef, ...panel }: Pick<CollapsiblePanelProps, 'children' | 'expanded' | 'onExpandedChange' | 'actions'> & {
-  file: Pick<ChangeListFile, 'old_path' | 'new_path'>;
+  file: Pick<ChangeListFile, 'old_path' | 'new_path' | 'change_kind'>;
   titleRef?: (node: HTMLSpanElement | null) => void;
 }) {
   const name = file.new_path ?? file.old_path ?? 'Changes';
   return <CollapsiblePanel {...panel} className="change-list__file" toggleClassName="change-list__file-toggle"
-    title={<span className="change-list__path" {...appTip(name)} ref={titleRef}>
-      {file.old_path && file.new_path && file.old_path !== file.new_path ? `${file.old_path} → ${file.new_path}` : name}
+    title={<span className="change-list__title">
+      <ChangeStatusLetter kind={file.change_kind} />
+      <span className="change-list__path" {...appTip(name)} ref={titleRef}>
+        {file.old_path && file.new_path && file.old_path !== file.new_path ? `${file.old_path} → ${file.new_path}` : name}
+      </span>
     </span>} />;
 }
 
@@ -58,6 +89,7 @@ export type ChangeListProps = {
   lineTarget?: DiffLineRange & { token: string };
   renderFileStatus?: (file: ChangeListFile) => ReactNode;
   renderTextFile?: (file: ChangeListFile, pair: Extract<DiffFilePair, { kind: 'text' }>, index: number, view: ChangeTextFileView) => ReactNode;
+  openInEditor?: (path: string) => Promise<void>;
 };
 
 type ViewState = {
@@ -70,7 +102,6 @@ type ViewState = {
 
 const defaultView: ViewState = { mode: 'split', wrap: true, wholeFile: false, expanded: {}, viewed: {} };
 const emptyFiles: readonly ChangeListFile[] = [];
-const labels = { added: 'New', deleted: 'Deleted', renamed: 'Renamed', copied: 'Copied', type_changed: 'Type changed' };
 
 function viewState(value: unknown): ViewState {
   const state = value && typeof value === 'object' ? value as Partial<ViewState> : {};
@@ -155,8 +186,19 @@ export function ChangeList(props: ChangeListProps) {
 }
 
 export function ChangeInventoryList({
-  files = emptyFiles, scope, revision, ariaLabel, emptyLabel = 'No changes', loadFile, target, contentReady = true, onTargetReady, onLineSelection, lineTarget, renderTextFile, renderFileStatus, expandFirst,
+  files = emptyFiles, scope, revision, ariaLabel, emptyLabel = 'No changes', loadFile, target, contentReady = true, onTargetReady, onLineSelection, lineTarget, renderTextFile, renderFileStatus, expandFirst, openInEditor,
 }: ChangeListProps) {
+  const [editorError, setEditorError] = useState<{ key: string; message: string }>();
+  const [headerSlots, setHeaderSlots] = useState<Record<string, HTMLElement | null>>({});
+  const slotRefs = useRef(new Map<string, (node: HTMLElement | null) => void>());
+  const headerSlot = (key: string) => {
+    let ref = slotRefs.current.get(key);
+    if (!ref) {
+      ref = node => setHeaderSlots(current => current[key] === node ? current : { ...current, [key]: node });
+      slotRefs.current.set(key, ref);
+    }
+    return ref;
+  };
   const [view, setView] = usePersistedViewState(`mandible:changes:${scope}`, viewState, defaultView);
   const headings = useRef(new Map<string, HTMLElement>());
   const handled = useRef<{ token: string; kind: DiffTargetReady['kind'] }>(undefined);
@@ -218,7 +260,6 @@ export function ChangeInventoryList({
         const gitlink = file.old_object?.mode === '160000' || file.new_object?.mode === '160000';
         const modeChanged = Boolean(file.old_object && file.new_object && file.old_object.mode !== file.new_object.mode);
         const modeOnly = modeChanged && file.old_object?.oid === file.new_object?.oid;
-        const status = file.change_kind === 'modified' ? null : labels[file.change_kind];
         const targeted = index === targetIndex && (target?.navigationToken !== handled.current?.token || handled.current?.kind !== 'file');
         const expanded = targeted || (view.expanded[key] ?? (index === 0 && (expandFirst || !large)));
         return <ChangeFileDisclosure key={key} file={file}
@@ -229,20 +270,26 @@ export function ChangeInventoryList({
           titleRef={node => { if (node) headings.current.set(key, node); else headings.current.delete(key); }}
           actions={<>
             {renderFileStatus?.(file)}
-            {status && <span className="change-list__badge">{status}</span>}
             {file.whitespace_only && <span className="change-list__badge">Whitespace only</span>}
             {modeChanged && <span className="change-list__badge">Mode {file.old_object!.mode} → {file.new_object!.mode}</span>}
             {gitlink ? <span className="change-list__badge">Gitlink</span>
               : binary ? <span className="change-list__badge">Binary</span>
               : !modeOnly && counts(file)}
             {viewed !== undefined && viewed !== fileRevision && <span className="change-list__badge">Changed since viewed</span>}
+            <span className="change-list__header-controls" ref={headerSlot(key)} />
             <button type="button" className="change-list__viewed" {...appTip("Mark viewed")}
               aria-label={`Viewed ${name}`} aria-pressed={viewed === fileRevision}
               onClick={() => toggleViewed(key, fileRevision)}>
               <Icon name="menuSelected" size={14} />
             </button>
+            {openInEditor && file.new_path !== null && <ChangeFileMenu name={name} onOpenInEditor={() => {
+              setEditorError(undefined);
+              openInEditor(name).catch((error: unknown) => setEditorError({ key, message: error instanceof Error ? error.message : String(error) }));
+            }} />}
           </>}
         >
+          <FileHeaderSlot.Provider value={headerSlots[key] ?? null}>
+          {editorError?.key === key && <DetailPaneNotice severity="error" density="compact">{editorError.message}</DetailPaneNotice>}
           {gitlink && <p aria-label="Gitlink revisions">
             {file.old_object?.mode === '160000' && <code>{file.old_object.oid}</code>}
             {file.old_object?.mode === '160000' && file.new_object?.mode === '160000' && ' → '}
@@ -258,6 +305,7 @@ export function ChangeInventoryList({
               : loadFile!(file, index, signal)}
             lineTarget={index === targetIndex ? lineTarget : undefined}
             onLineSelection={onLineSelection ? (range, quote) => onLineSelection(file, index, range, quote) : undefined} />}
+          </FileHeaderSlot.Provider>
         </ChangeFileDisclosure>;
       })}
       {!files.length && contentReady && <div className="change-list__empty">{emptyLabel}</div>}
