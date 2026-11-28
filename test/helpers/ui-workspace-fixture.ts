@@ -209,7 +209,6 @@ function changeSelect(select: HTMLElement, value: string): void {
 
 type RoleQueries = Pick<typeof screen, 'getByRole'>;
 
-/** The choice a closed `ChoiceDropdown` shows on its trigger. */
 /** The label of a `ChoiceDropdown`'s selected choice, read from its open menu, whatever its trigger shows. */
 function shownChoice(scope: RoleQueries, label: string): string {
   const trigger = scope.getByRole('button', { name: label });
@@ -224,6 +223,15 @@ function shownChoice(scope: RoleQueries, label: string): string {
  * The check must not toggle the menu inside `waitFor`, whose DOM observer
  * would rerun it on its own mutations without end.
  */
+/** Opens a `ChoiceDropdown`, awaits its selected label, then closes it; the `waitFor`-safe form of `shownChoice`. */
+async function awaitShownChoice(scope: RoleQueries, label: string, expected: string): Promise<void> {
+  const trigger = await waitFor(() => scope.getByRole('button', { name: label }));
+  fireEvent.click(trigger);
+  await waitFor(() => expect(within(scope.getByRole('listbox', { name: label })).getByRole('option', { selected: true })
+    .textContent).toBe(expected));
+  fireEvent.click(trigger);
+}
+
 async function awaitOfferedChoices(scope: RoleQueries, label: string, expected: string[]): Promise<void> {
   const trigger = await waitFor(() => scope.getByRole('button', { name: label }));
   fireEvent.click(trigger);
@@ -699,4 +707,4 @@ function jsonResponse(body: unknown): Promise<Response> {
 }
 
 
-export { railReorderReady, ruleBody, changeSelect, shownChoice, awaitOfferedChoices, chooseChoice, setViewportWidth, readSharedSidebarWidth, mockLeftChromeRects, installMemoryLocalStorage, stubEventSource, stubRailSettingsFetch, railGroupLinks, mockRailRects, fireRailPointer, installPointerEventForTest, issueDetailProjection, makeArtifactVersion, makeArtifactFixture, makeArtifactSeries, jsonResponse, render, reactFlowMockState, previewInstance, mainInstance, writablePreviewInstance, preferenceWritablePreviewInstance };
+export { railReorderReady, ruleBody, changeSelect, shownChoice, awaitShownChoice, awaitOfferedChoices, chooseChoice, setViewportWidth, readSharedSidebarWidth, mockLeftChromeRects, installMemoryLocalStorage, stubEventSource, stubRailSettingsFetch, railGroupLinks, mockRailRects, fireRailPointer, installPointerEventForTest, issueDetailProjection, makeArtifactVersion, makeArtifactFixture, makeArtifactSeries, jsonResponse, render, reactFlowMockState, previewInstance, mainInstance, writablePreviewInstance, preferenceWritablePreviewInstance };

@@ -42,7 +42,7 @@ export default defineConfig({
     execArgv: ['--smol'],
     fileParallelism: true,
     // Issue c4f456c: unconditional per-test reset of the src/db.ts singleton.
-    setupFiles: ['./test/helpers/runtime-isolation.ts', './test/helpers/db-reset-backstop.ts'],
+    setupFiles: ['./test/helpers/runtime-isolation.ts', './test/helpers/db-reset-backstop.ts', './test/helpers/ui-notice-sink.ts'],
     reporters: ['default', ['./test/helpers/timing-reporter.ts', { timing: suite === 'gate' }]],
     // An empty quarantine is the healthy state, not a failure (test/quarantine/README.md).
     passWithNoTests: suite === 'quarantine',

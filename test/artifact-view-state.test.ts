@@ -2,7 +2,7 @@
 import { writePersistedDetail } from '../ui/src/detail-cache';
 import { detailKeys } from '../ui/src/query/detailKeys';
 import { makeArtifactResolution } from "./helpers/artifact-resolution-fixtures";
-import { chooseChoice, installMemoryLocalStorage, shownChoice, makeArtifactFixture, makeArtifactSeries, jsonResponse, render } from './helpers/ui-workspace-fixture';
+import { awaitShownChoice, chooseChoice, installMemoryLocalStorage, shownChoice, makeArtifactFixture, makeArtifactSeries, jsonResponse, render } from './helpers/ui-workspace-fixture';
 import { screen, fireEvent, waitFor, act, within } from './helpers/dom.js';
 import { describe, expect, it, vi } from 'vitest';
 import { createElement } from 'react';
@@ -322,7 +322,7 @@ describe('ArtifactsView', () => {
     render(createElement(ArtifactsView, routedArtifact(v1.id)));
 
     await waitFor(() => expect(selectedTitle()?.textContent).toBe('report-v1.md'));
-    await waitFor(() => expect(shownChoice(screen, 'Artifact version')).toBe('v1'));
+    await awaitShownChoice(screen, 'Artifact version', 'v1');
     fireEvent.click(screen.getByRole('button', { name: 'Artifact actions' }));
     expect(screen.getByRole('menuitem', { name: 'Jump to latest' })).toBeTruthy();
     expect(screen.queryByText('series_latest_not_pinned')).toBeNull();
@@ -414,7 +414,7 @@ describe('ArtifactsView', () => {
 
     await waitFor(() => expect(seriesCalls).toBeGreaterThan(2));
     expect(selectedTitle()?.textContent).toBe('pinned-report.md');
-    await waitFor(() => expect(shownChoice(screen, 'Artifact version')).toBe('v1'));
+    await awaitShownChoice(screen, 'Artifact version', 'v1');
     expect(screen.getAllByText('v1').length).toBeGreaterThan(0);
     const pinnedRow = screen.getByRole('button', { name: /pinned-report\.md/ });
     expect(pinnedRow.textContent).toContain('pinned-');
@@ -483,7 +483,7 @@ describe('ArtifactsView', () => {
     rerender(createElement(ArtifactsView, routedArtifact(firstSeries.summary.ref, 1)));
 
     await waitFor(() => expect(selectedTitle()?.textContent).toBe('hash-self-v1.md'));
-    await waitFor(() => expect(shownChoice(screen, 'Artifact version')).toBe('v1'));
+    await awaitShownChoice(screen, 'Artifact version', 'v1');
   });
 it('clears mounted ref detail during resolution, ignores stale targets and preserves row-choice context', async () => {
     const artifact = makeArtifactFixture('a', 'Selected A.md');
