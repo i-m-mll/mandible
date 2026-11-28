@@ -206,11 +206,14 @@ export function buildConversationSidebar<Row extends ConversationSidebarRow>(opt
   projects?: ConversationSidebarProject[];
   groupBy?: ConversationSidebarGroupBy;
   pinnedIds?: string[];
+  /** Rows the client places in its own sections, such as categories; they come with the pinned rows, unpaged. */
+  placedIds?: readonly string[];
 }): ConversationSidebarGroup<Row>[] {
   const pinned: Row[] = [];
   const chats: Row[] = [];
   const groupBy = options.groupBy ?? "project";
   const pinnedIds = options.pinnedIds ? new Set(options.pinnedIds) : null;
+  const placedIds = new Set(options.placedIds ?? []);
   const projectRows = new Map<string, Row[]>();
   const fieldRows = new Map<string, Row[]>();
 
@@ -222,7 +225,7 @@ export function buildConversationSidebar<Row extends ConversationSidebarRow>(opt
       canonical_project_id: project?.id ?? null,
       canonical_project_key: project?.project_key ?? null,
     } as Row;
-    if (pinnedIds ? pinnedIds.has(row.id) : row.starred === 1) {
+    if ((pinnedIds ? pinnedIds.has(row.id) : row.starred === 1) || placedIds.has(row.id)) {
       pinned.push(row);
       continue;
     }

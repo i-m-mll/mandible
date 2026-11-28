@@ -495,6 +495,7 @@ export function IssuesView({
     projectLabel,
     rowLabel: (item) => stripMarkdownText(item.issue.title),
     searching: Boolean(filterText.trim()),
+    filtered: Boolean(filterText.trim()) || issueQuery.constrained > 0 || parentFilter !== null,
   });
   const showRepoLabels = arrangement.groupBy !== 'project' && new Set(items.map((item) => item.repo.repo_id)).size > 1;
   const navigationRows = arrangedNavigationRows(arrangement, fold);
@@ -856,7 +857,7 @@ export function IssuesView({
         )}
 
         {/* Flat issue list */}
-        {items.length === 0 ? (
+        {arrangement.sections.length === 0 ? (
           <div className="issues-tree__empty">
             {repos.length === 0
               ? 'No repos with issues found.'
@@ -888,8 +889,9 @@ export function IssuesView({
                   onSelect={() => selectIssue(item.repo, item.issue.id)}
                   leading={<StatusIndicator entry={issueState(item.issue.status, item.issue.resolution)} display="icon" />}
                   badges={showRepoLabels ? <SidebarItemBadge>{item.repo.repo_name}</SidebarItemBadge> : undefined}
-                  actions={place.pinAction}
+                  actions={place.actions()}
                   reorder={place.reorder}
+                  drag={place.drag}
                 />
               );
             }}

@@ -1,4 +1,4 @@
-import type { MouseEvent as ReactMouseEvent, KeyboardEvent as ReactKeyboardEvent, PointerEvent as ReactPointerEvent } from 'react';
+import type { DragEvent as ReactDragEvent, MouseEvent as ReactMouseEvent, KeyboardEvent as ReactKeyboardEvent, PointerEvent as ReactPointerEvent } from 'react';
 
 export type SidebarReorderBinding = {
   handleOnly: boolean;
@@ -29,6 +29,24 @@ export type SidebarReorderBinding = {
     onPointerUp(event: ReactPointerEvent<HTMLElement>): void;
     onPointerCancel(event: ReactPointerEvent<HTMLElement>): void;
     onLostPointerCapture(event: ReactPointerEvent<HTMLElement>): void;
+  };
+};
+
+/** A row that can be dragged onto a category. */
+export type SidebarDragSource = {
+  draggable: true;
+  onDragStart(event: ReactDragEvent<HTMLElement>): void;
+  onDragEnd(): void;
+};
+
+/** A section that accepts a dragged row. */
+export type SidebarDropTarget = {
+  /** Whether a dragged row is over it now. */
+  active: boolean;
+  handlers: {
+    onDragOver(event: ReactDragEvent<HTMLElement>): void;
+    onDragLeave(event: ReactDragEvent<HTMLElement>): void;
+    onDrop(event: ReactDragEvent<HTMLElement>): void;
   };
 };
 

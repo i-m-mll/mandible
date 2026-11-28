@@ -5,7 +5,9 @@ import { ContextualAction } from './ContextualAction';
 import { DisclosureChevronIcon } from './DisclosureChevronIcon';
 import { SidebarDisclosureRegion } from './SidebarDisclosureRegion';
 import { SidebarReorderHandle } from './SidebarReorderHandle';
-import type { SidebarReorderBinding } from './sidebar-order';
+import type { MandibleCommand } from '../../commands';
+import { SidebarItemOverflowMenu } from './SidebarItemRow';
+import type { SidebarDropTarget, SidebarReorderBinding } from './sidebar-order';
 
 type SidebarGroupNodeCommonProps = {
   id: string;
@@ -45,7 +47,10 @@ type SidebarGroupNodeCommonProps = {
     /** Keep the action visible while this group is expanded. */
     persistentWhenExpanded?: boolean;
   };
+  /** The node's overflow menu, whose items are commands. */
+  menu?: { label: string; commands: readonly MandibleCommand[] };
   reorder?: SidebarReorderBinding;
+  drop?: SidebarDropTarget;
 };
 
 type SidebarGroupNodeProps = SidebarGroupNodeCommonProps & (
@@ -108,7 +113,9 @@ function SidebarGroupNodeFrame({
   onShowMore,
   testIds,
   action,
+  menu,
   reorder,
+  drop,
 }: SidebarGroupNodeProps): JSX.Element {
   const headingId = `${id}-heading`;
   const disclosureId = `${id}-disclosure`;
@@ -147,9 +154,10 @@ function SidebarGroupNodeFrame({
 
   return (
     <section
-      className={`sidebar-group-node sidebar-group-node--${presentation}${expanded ? ' sidebar-group-node--expanded' : ''}${selection ? ' sidebar-group-node--selectable' : ''}${leadingIcon ? ' sidebar-group-node--with-icon' : ''}${count === undefined ? ' sidebar-group-node--without-count' : ''}${countVisibility === 'interaction' ? ' sidebar-group-node--interaction-count' : ''}${reorder ? ' sidebar-reorder-item' : ''}${reorder?.dragging ? ' sidebar-reorder-item--dragging' : ''}${reorder?.dropTarget ? ' sidebar-reorder-item--drop-target' : ''}${className ? ` ${className}` : ''}`}
+      className={`sidebar-group-node sidebar-group-node--${presentation}${expanded ? ' sidebar-group-node--expanded' : ''}${selection ? ' sidebar-group-node--selectable' : ''}${leadingIcon ? ' sidebar-group-node--with-icon' : ''}${count === undefined ? ' sidebar-group-node--without-count' : ''}${countVisibility === 'interaction' ? ' sidebar-group-node--interaction-count' : ''}${reorder ? ' sidebar-reorder-item' : ''}${reorder?.dragging ? ' sidebar-reorder-item--dragging' : ''}${reorder?.dropTarget ? ' sidebar-reorder-item--drop-target' : ''}${drop?.active ? ' sidebar-group-node--drop-target' : ''}${className ? ` ${className}` : ''}`}
       aria-labelledby={headingId}
       data-testid={testIds?.root}
+      {...drop?.handlers}
     >
       <div
         className={`sidebar-group-node__header contextual-action-owner${selection?.selected ? ' sidebar-group-node__header--selected' : ''}`}
@@ -204,6 +212,11 @@ function SidebarGroupNodeFrame({
             >
               {action.icon}
             </ContextualAction>
+          </span>
+        ) : null}
+        {menu ? (
+          <span className="sidebar-group-node__action-slot contextual-action-group">
+            <SidebarItemOverflowMenu label={menu.label} commands={menu.commands} />
           </span>
         ) : null}
       </div>

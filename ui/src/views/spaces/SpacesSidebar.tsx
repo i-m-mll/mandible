@@ -323,6 +323,7 @@ export function SpacesSidebar({
     projectLabel,
     rowLabel: (space) => space.title || 'Untitled space',
     searching: Boolean(needle),
+    filtered: Boolean(needle) || spaceQuery.constrained > 0,
   });
 
   const { ready: orderReady, patch: patchOrder } = arrangement.order;
@@ -446,8 +447,9 @@ export function SpacesSidebar({
     return (
       <SidebarItemRow
         key={place.key}
-        actions={place.pinAction}
+        actions={place.actions()}
         reorder={place.reorder}
+        drag={place.drag}
         className="spaces-tree__space"
         label={title}
         selectionLabel={`${title} (${spaceTypeLabel(space.default_renderer)})`}

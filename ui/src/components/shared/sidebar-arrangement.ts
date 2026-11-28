@@ -1,3 +1,4 @@
+import type { SidebarCategory } from '../../api';
 import type { EntityDeclaration, EntityField } from '../../types/entity-metadata';
 import { reconcileSidebarOrder } from './sidebar-order';
 
@@ -24,6 +25,8 @@ export function normalizeSidebarGroupBy(value: unknown, options: readonly Sideba
 
 export type SidebarItemSection<T> =
   | { kind: 'pinned'; key: 'pinned'; rows: T[] }
+  /** A category the user made, which holds the items they placed in it. */
+  | { kind: 'category'; key: `category:${string}`; categoryId: string; label: string; rows: T[] }
   /** A node produced by grouping: a project, or one value of the grouping field. */
   | { kind: 'group'; key: string; label: string; projectId: string | null; rows: T[] }
   /** Items with no group, which follow the group nodes. */
@@ -34,6 +37,10 @@ export type SidebarArrangementInput<T> = {
   getId(row: T): string;
   /** The ids pinned in this view, in the user's order. */
   pinnedIds: readonly string[];
+  /** This view's categories, in the user's order. */
+  categories?: readonly SidebarCategory[];
+  /** Whether a search or filter narrows the rows; an empty category then hides. */
+  filtered?: boolean;
   groupBy: SidebarGroupBy;
   /** The projects of a row: none, one, or several. A row with several shows under each. */
   projects(row: T): readonly string[];
@@ -50,17 +57,56 @@ function fieldValues<T>(field: EntityField<T>, row: T): string[] {
   return [String(value)];
 }
 
+/** The category of each item a view's categories place. */
+export function sidebarCategoryOf(categories: readonly SidebarCategory[]): ReadonlyMap<string, string> {
+  return new Map(categories.flatMap((category) => category.itemIds.map((id) => [id, category.id] as const)));
+}
+
 /**
- * Arrange a view's items: Pinned first, in pin order, holding every pinned item; then one node per group, in the
+ * The curated sections of a view: Pinned, holding the pinned rows in pin order and shown only when non-empty, then
+ * each category in the user's order. A category shows while nothing narrows the rows, even when empty, since it is a
+ * drop target; under a search or filter it shows only with a matching row. A pinned row is in Pinned only. Returns
+ * the sections and the rows they do not hold.
+ */
+export function curatedSidebarSections<T>(input: {
+  rows: readonly T[];
+  getId(row: T): string;
+  pinnedIds: readonly string[];
+  categories?: readonly SidebarCategory[];
+  filtered?: boolean;
+}): { sections: SidebarItemSection<T>[]; rest: T[] } {
+  const pinOrder = new Map(input.pinnedIds.map((id, index) => [id, index]));
+  const categories = input.categories ?? [];
+  const categoryOf = sidebarCategoryOf(categories);
+  const pinned: T[] = [];
+  const placed = new Map<string, T[]>();
+  const rest: T[] = [];
+  for (const row of input.rows) {
+    const id = input.getId(row);
+    const category = categoryOf.get(id);
+    if (pinOrder.has(id)) pinned.push(row);
+    else if (category !== undefined) {
+      const list = placed.get(category);
+      if (list) list.push(row); else placed.set(category, [row]);
+    } else rest.push(row);
+  }
+  pinned.sort((left, right) => pinOrder.get(input.getId(left))! - pinOrder.get(input.getId(right))!);
+  const sections: SidebarItemSection<T>[] = pinned.length > 0 ? [{ kind: 'pinned', key: 'pinned', rows: pinned }] : [];
+  for (const category of categories) {
+    const rows = placed.get(category.id) ?? [];
+    if (rows.length === 0 && input.filtered) continue;
+    sections.push({ kind: 'category', key: `category:${category.id}`, categoryId: category.id, label: category.label, rows });
+  }
+  return { sections, rest };
+}
+
+/**
+ * Arrange a view's items: its curated sections, Pinned and then the categories; then one node per group, in the
  * shared project order for projects and in declared order for an enum field; then the items with no group. Each row
- * keeps the order it came in within its section.
+ * keeps the order it came in within its section, except in Pinned.
  */
 export function arrangeSidebarItems<T>(input: SidebarArrangementInput<T>): SidebarItemSection<T>[] {
-  const pinOrder = new Map(input.pinnedIds.map((id, index) => [id, index]));
-  const pinned = input.rows.filter((row) => pinOrder.has(input.getId(row)))
-    .sort((left, right) => pinOrder.get(input.getId(left))! - pinOrder.get(input.getId(right))!);
-  const unpinned = input.rows.filter((row) => !pinOrder.has(input.getId(row)));
-  const sections: SidebarItemSection<T>[] = pinned.length > 0 ? [{ kind: 'pinned', key: 'pinned', rows: pinned }] : [];
+  const { sections, rest: unpinned } = curatedSidebarSections(input);
 
   const field = input.groupBy.startsWith('field:')
     ? input.fields?.find((candidate) => `field:${candidate.key}` === input.groupBy) ?? null
@@ -123,4 +169,16 @@ export function sidebarSectionRows<T>(
 /** `ids` with `id` pinned last, or with it removed. */
 export function togglePinnedId(ids: readonly string[], id: string): string[] {
   return ids.includes(id) ? ids.filter((candidate) => candidate !== id) : [...ids, id];
+}
+
+/** `categories` with `itemId` placed last in `categoryId`, or in no category when it is null. */
+export function placeInSidebarCategory(
+  categories: readonly SidebarCategory[],
+  itemId: string,
+  categoryId: string | null,
+): SidebarCategory[] {
+  return categories.map((category) => {
+    const itemIds = category.itemIds.filter((id) => id !== itemId);
+    return { ...category, itemIds: category.id === categoryId ? [...itemIds, itemId] : itemIds };
+  });
 }

@@ -1583,7 +1583,7 @@ export async function updateManagedChatDefaults(value: ManagedChatDefaults): Pro
   return parseManagedChatDefaults(snapshot.value);
 }
 
-export type { SidebarOrderPreferenceValue, SidebarOrderPreference, SidebarPinView } from '../../src/contracts';
+export type { SidebarCategory, SidebarOrderPreferenceValue, SidebarOrderPreference, SidebarPinView } from '../../src/contracts';
 
 function parseSidebarOrderPreference(payload: unknown): SidebarOrderPreference {
   const isRecord = (candidate: unknown): candidate is Record<string, unknown> => Boolean(candidate)
@@ -2036,6 +2036,8 @@ export async function getConversationSidebar(params: {
   exclude_subagents?: boolean;
   group_by?: 'project' | 'source' | 'none';
   pinned_ids?: string[];
+  /** Chats the sidebar places in its categories, which load unpaged with the pinned ones. */
+  placed_ids?: string[];
   limit: number;
   group_key?: string;
   cursor?: string;
@@ -2055,6 +2057,8 @@ export async function getConversationSidebar(params: {
   if (params.group_by && params.group_by !== 'project') query.set('group_by', params.group_by);
   const pinnedIds = [...new Set((params.pinned_ids ?? []).map((id) => id.trim()).filter(Boolean))].slice(0, 500);
   if (params.pinned_ids !== undefined) query.set('pinned_ids', pinnedIds.join(','));
+  const placedIds = [...new Set((params.placed_ids ?? []).map((id) => id.trim()).filter(Boolean))].slice(0, 500);
+  if (placedIds.length > 0) query.set('placed_ids', placedIds.join(','));
   const limit = Math.min(50, Math.max(1, Math.trunc(Number.isFinite(params.limit) ? params.limit : 5)));
   query.set('limit', String(limit));
   if (params.group_key) query.set('group_key', params.group_key);

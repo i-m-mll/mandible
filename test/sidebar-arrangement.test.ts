@@ -1,6 +1,11 @@
 import { describe, expect, it } from 'vitest';
 
-import { arrangeSidebarItems, type SidebarGroupBy } from '../ui/src/components/shared/sidebar-arrangement';
+import type { SidebarCategory } from '../ui/src/api';
+import {
+  arrangeSidebarItems,
+  placeInSidebarCategory,
+  type SidebarGroupBy,
+} from '../ui/src/components/shared/sidebar-arrangement';
 import type { EntityField } from '../ui/src/types/entity-metadata';
 
 type Row = { id: string; projects: string[]; priority: string | null };
@@ -18,9 +23,18 @@ const priority: EntityField<Row> = {
   filter: true, group: true, sort: true, value: (row) => row.priority,
 };
 
-function arrange(groupBy: SidebarGroupBy, pinnedIds: string[] = [], projectOrder: string[] = []) {
+function arrange(
+  groupBy: SidebarGroupBy,
+  pinnedIds: string[] = [],
+  projectOrder: string[] = [],
+  categories: SidebarCategory[] = [],
+  filtered = false,
+  shown: Row[] = rows,
+) {
   return arrangeSidebarItems({
-    rows,
+    rows: shown,
+    categories,
+    filtered,
     getId: (row) => row.id,
     pinnedIds,
     groupBy,
@@ -60,5 +74,39 @@ describe('sidebar arrangement', () => {
       ['pinned', ['c']],
       ['rest', ['a', 'b', 'd', 'e']],
     ]);
+  });
+
+  const categories: SidebarCategory[] = [
+    { id: 'later', label: 'Later', itemIds: ['d', 'a'] },
+    { id: 'empty', label: 'Empty', itemIds: [] },
+  ];
+
+  it('puts categories after Pinned in the user order, taking their items out of the groups', () => {
+    expect(arrange('project', ['a'], [], categories)).toEqual([
+      ['pinned', ['a']],
+      ['category:later', ['d']],
+      ['category:empty', []],
+      ['project:alpha', ['c']],
+      ['project:beta', ['c', 'e']],
+      ['rest', ['b']],
+    ]);
+  });
+
+  it('shows an empty category while nothing narrows the rows, and only a matching one under a filter', () => {
+    const matching = rows.filter((row) => row.id !== 'a');
+    expect(arrange('none', [], [], categories, false, matching).map(([key]) => key))
+      .toEqual(['category:later', 'category:empty', 'rest']);
+    expect(arrange('none', [], [], categories, true, matching)).toEqual([
+      ['category:later', ['d']],
+      ['rest', ['b', 'c', 'e']],
+    ]);
+    expect(arrange('none', [], [], categories, true, rows.filter((row) => row.id === 'b')))
+      .toEqual([['rest', ['b']]]);
+  });
+
+  it('moves an item between categories, keeping it in at most one', () => {
+    const moved = placeInSidebarCategory(categories, 'd', 'empty');
+    expect(moved.map((category) => [category.id, category.itemIds])).toEqual([['later', ['a']], ['empty', ['d']]]);
+    expect(placeInSidebarCategory(moved, 'd', null).flatMap((category) => category.itemIds)).toEqual(['a']);
   });
 });

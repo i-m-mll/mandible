@@ -193,7 +193,7 @@ describe("instance effect policy", () => {
     roots.add(productionRoot);
     const productionPreferences = new HostUserPreferencesStore(productionRoot);
     await productionPreferences.writeAppTheme("user-one", 0, "light");
-    const productionOrder = { pins: { chat: ["conversation-production"] }, briefingTopLevelIds: null, projectOrder: ["project-one"] };
+    const productionOrder = { pins: { chat: ["conversation-production"] }, briefingTopLevelIds: null, projectOrder: ["project-one"], categories: {} };
     await productionPreferences.writeSidebarOrder("user-one", 0, productionOrder);
     fs.cpSync(productionRoot, instance.user_preferences_root, { recursive: true });
 
@@ -201,7 +201,7 @@ describe("instance effect policy", () => {
     expect(await previewPreferences.readAppTheme("user-one")).toMatchObject({ value: "light", revision: 1 });
     await previewPreferences.writeAppTheme("user-one", 1, "dark");
     await previewPreferences.writeSidebarOrder("user-one", 1, {
-      pins: { chat: ["conversation-preview"] }, briefingTopLevelIds: null, projectOrder: [],
+      pins: { chat: ["conversation-preview"] }, briefingTopLevelIds: null, projectOrder: [], categories: {},
     });
     expect(await productionPreferences.readAppTheme("user-one")).toMatchObject({ value: "light", revision: 1 });
     expect(await productionPreferences.readSidebarOrder("user-one")).toMatchObject({

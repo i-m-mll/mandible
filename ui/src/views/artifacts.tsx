@@ -298,6 +298,7 @@ export function ArtifactsView({
     projectLabel,
     rowLabel: seriesTitle,
     searching: searchingArtifacts,
+    filtered: searchingArtifacts || artifactQuery.constrained > 0,
   });
   const firstSeries = arrangement.sections[0]?.rows[0];
   const defaultSeriesRef = !selection.reference && !routeSelection.hasDeepLink && firstSeries
@@ -402,7 +403,7 @@ export function ArtifactsView({
         }
         bodyClassName="artifacts-sidebar__list"
       >
-              {listQuery.isSuccess && series.length === 0 && <div className="artifacts-sidebar__empty">No artifacts</div>}
+              {listQuery.isSuccess && arrangement.sections.length === 0 && <div className="artifacts-sidebar__empty">No artifacts</div>}
               <SidebarArrangedList
                 arrangement={arrangement}
                 fold={fold}
@@ -424,8 +425,9 @@ export function ArtifactsView({
                     selected={seriesRef(entry) === selectedSeriesRef}
                     onSelect={() => selectSeries(entry)}
                     badges={entry.latest_artifact?.role ? <SidebarItemBadge>{entry.latest_artifact.role}</SidebarItemBadge> : undefined}
-                    actions={place.pinAction}
+                    actions={place.actions()}
                     reorder={place.reorder}
+                    drag={place.drag}
                   />
                 );
                 }}
