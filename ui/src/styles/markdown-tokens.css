@@ -1,0 +1,48 @@
+/* Markdown presentation tokens. Both renderers read only these: the `marked`
+ * HTML renderer (`rendered-markdown.css`) and the CodeMirror document
+ * (`MarkdownDocument.css`). Sizes are in `em` so the whole scale follows the
+ * reading-text setting. */
+.rendered-markdown,
+.markdown-document {
+  --md-font: var(--font-reading);
+  --md-size: var(--font-reading-size);
+  --md-line-height: 1.6;
+
+  --md-heading-color: var(--text-primary);
+  --md-heading-weight: 600;
+  --md-heading-line-height: 1.3;
+  --md-heading-space-before: 1.1em;
+  --md-heading-space-after: 0.35em;
+  --md-h1: 1.5em;
+  --md-h2: 1.3em;
+  --md-h3: 1.15em;
+  --md-h4: 1em;
+
+  --md-code-font: var(--font-mono);
+  --md-code-size: 0.9em;
+  --md-code-line-height: 1.5;
+  --md-code-bg: var(--surface-code);
+  --md-code-border: 1px solid var(--border-muted);
+  --md-code-radius: var(--radius-md);
+  --md-code-pad-block: 0.75em;
+  --md-code-pad-inline: 1em;
+
+  --md-quote-border: 3px solid var(--border-strong);
+  --md-quote-indent: 1em;
+  --md-quote-color: var(--text-secondary);
+
+  --md-table-size: 0.875em;
+  --md-table-bg: var(--surface-card);
+  --md-table-border: 1px solid var(--border-muted);
+  --md-table-rule: 1px solid var(--border-faint);
+  --md-table-radius: var(--radius-md);
+  --md-table-header-bg: var(--surface-inset);
+  --md-table-cell-padding: 0.5em 0.75em;
+
+  --md-link-color: var(--accent-fg);
+  --md-link-underline-offset: 2px;
+
+  font-family: var(--md-font);
+  font-size: var(--md-size);
+  line-height: var(--md-line-height);
+}

@@ -647,7 +647,7 @@ export function BriefingDocumentRenderer({
               ) : null}
               {round.document ? (
                 <BriefingDocumentPanel key={`${round.selected_round_id}:${selectedOverlayId ?? ''}`}
-                  briefingId={briefingId} roundId={round.selected_round_id} round={round}
+                  briefingId={briefingId} roundId={round.selected_round_id} round={round} title={title}
                   canMutate={canEditRound && !busy && !clearBusy} draftIdentity={draftScope}
                   documentRef={documentRef} comments={comments} showChanges={showChanges} showSource={showSource}
                   suggesting={suggesting} onSuggest={() => setSuggesting(true)} onChangePosition={setChangePosition}

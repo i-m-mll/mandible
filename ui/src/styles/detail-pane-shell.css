@@ -47,10 +47,9 @@
   min-width: 0;
   overflow-y: auto;
   overscroll-behavior-y: contain;
-  --detail-content-family: var(--font-detail);
-  --detail-content-size: var(--font-detail-size);
-  font-family: var(--detail-content-family);
-  font-size: var(--detail-content-size);
+  --detail-content-family: var(--font-reading);
+  --detail-content-size: var(--font-reading-size);
+  font-size: var(--text-sm);
 }
 
 .detail-pane-shell__body--overlay-open {
@@ -71,6 +70,7 @@
 .app-layout--route-timeline .detail-pane-shell__body {
   --detail-content-family: var(--font-ui);
   --detail-content-size: var(--font-ui-size);
+  font-size: var(--font-ui-size);
 }
 
 .detail-pane-shell__body :where(p, li, blockquote, dd):not(:where(.rendered-markdown, .markdown-document) *),

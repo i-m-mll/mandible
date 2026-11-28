@@ -910,6 +910,7 @@ type AuthDescriptionViewState = {
 };
 
 const AUTH_DESCRIPTION_PREVIEW: MarkdownPreviewPolicy = { softBreaks: 'preserve' };
+const MERGE_DESCRIPTION_PREVIEW: MarkdownPreviewPolicy = { softBreaks: 'preserve', sectionLabels: true };
 
 const DEFAULT_AUTH_DESCRIPTION_VIEW_STATE: AuthDescriptionViewState = {
   descriptionExpanded: true,
@@ -1733,7 +1734,7 @@ function AuthRequestDetail({
               >
                 <AuthReviewMarkdown review={review} binding={review.readOnly ? undefined : description}
                   value={typeof displayedDescription === 'string' ? displayedDescription : ''}
-                  label="Request description" previewPolicy={AUTH_DESCRIPTION_PREVIEW} />
+                  label="Request description" previewPolicy={getAuthType(request) === 'merge' ? MERGE_DESCRIPTION_PREVIEW : AUTH_DESCRIPTION_PREVIEW} />
               </CollapsiblePanel>
               {referenceRefs.length > 0 && canIssueLink && (
                 <CollapsiblePanel

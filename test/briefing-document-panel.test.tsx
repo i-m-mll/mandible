@@ -26,7 +26,7 @@ function BriefingDocumentPanel(props: Pick<Parameters<typeof DocumentPanel>[0],
   return <>
     <DocumentCommentsButton controller={controller} count={projection.annotations?.length ?? 0} />
     <DocumentPanel {...props} round={projection} comments={controller} documentRef={documentRef}
-      draftIdentity={null} showChanges showSource={false} suggesting={suggesting} onSuggest={() => setSuggesting(true)}
+      title="Briefing" draftIdentity={null} showChanges showSource={false} suggesting={suggesting} onSuggest={() => setSuggesting(true)}
       onRefresh={async () => {
         const updated = await props.onRefresh();
         if (updated && !props.deferProjection) setRefreshed(updated);

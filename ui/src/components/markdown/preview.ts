@@ -36,7 +36,13 @@ export type MarkdownPreviewPolicy = {
   softBreaks?: 'preserve';
   directivePreview?: 'on-changed-text';
   protectSpaceFrames?: boolean;
+  /** A leading level-1 heading with exactly this text repeats the title shown above the document. */
+  documentTitle?: string;
+  /** Plain-text section labels: a line holding only `Label:` reads as a heading. */
+  sectionLabels?: boolean;
 };
+
+const sectionLabel = /^\p{Lu}[\p{L} ]{0,40}:$/u;
 export const markdownPreviewPolicy = Facet.define<MarkdownPreviewPolicy, MarkdownPreviewPolicy | undefined>({
   combine: ([policy]) => policy,
 });
@@ -336,6 +342,13 @@ function previewDecorations(state: EditorState, focused: boolean, tree = syntaxT
       const heading = /^(ATX|Setext)Heading([1-6])$/.exec(name);
       if (heading) {
         const showSource = !hidden(node);
+        const title = policy?.documentTitle?.trim();
+        if (!showSource && title && heading[2] === '1'
+          && !state.sliceDoc(frontmatter?.end ?? 0, node.from).trim()
+          && text(node).replace(/^#+\s*|\s*#*\s*$/g, '').replace(/\n[=-]+$/, '').trim() === title) {
+          marks.push(Decoration.replace({ markdownPreviewReplacement: true, block: true }).range(node.from, node.to));
+          return false;
+        }
         lineMark(node.from, `markdown-document__heading--${heading[2]}`, state.readOnly
           ? { role: 'heading', 'aria-level': heading[2]! } : undefined);
         if (!showSource) {
@@ -376,20 +389,31 @@ function previewDecorations(state: EditorState, focused: boolean, tree = syntaxT
           return false;
         case 'FencedCode':
         case 'CodeBlock': {
+          const first = state.doc.lineAt(node.from).number;
           const last = state.doc.lineAt(node.to).number;
-          for (let number = state.doc.lineAt(node.from).number; number <= last; number++) {
-            lineMark(state.doc.line(number).from, 'markdown-document__code hljs');
+          const fences = name === 'FencedCode' && hidden(node) ? node.getChildren('CodeMark') : [];
+          const opening = fences[0];
+          const closing = fences.length > 1 ? fences[fences.length - 1] : undefined;
+          const fenceLines = new Set([opening, closing].flatMap(fence => fence ? [state.doc.lineAt(fence.from).number] : []));
+          for (let number = first; number <= last; number++) {
+            const edges = `${number === first ? ' markdown-document__code--start' : ''}${number === last ? ' markdown-document__code--end' : ''}`;
+            const fence = fenceLines.has(number) ? ' markdown-document__code-fence' : '';
+            lineMark(state.doc.line(number).from, `markdown-document__code hljs${edges}${fence}`);
           }
-          if (name === 'FencedCode' && hidden(node)) {
-            const fences = node.getChildren('CodeMark');
-            const opening = fences[0];
-            if (opening) hide({ from: opening.from, to: state.doc.lineAt(opening.to).to });
-            if (fences.length > 1) hide(fences[fences.length - 1]);
-          }
+          if (opening) hide({ from: opening.from, to: state.doc.lineAt(opening.to).to });
+          if (closing) hide(closing);
           return false;
         }
         case 'Paragraph':
           if (policy?.softBreaks !== 'preserve') joinSoftBreaks(node);
+          if (policy?.sectionLabels) {
+            for (let line = state.doc.lineAt(node.from); ; line = state.doc.line(line.number + 1)) {
+              if (sectionLabel.test(line.text.trim())) {
+                lineMark(line.from, 'markdown-document__heading--3', state.readOnly ? { role: 'heading', 'aria-level': '3' } : undefined);
+              }
+              if (line.to >= node.to) break;
+            }
+          }
           return;
         case 'HardBreak':
           if (hidden(node)) hide({ from: node.from, to: state.doc.lineAt(node.from).to });
