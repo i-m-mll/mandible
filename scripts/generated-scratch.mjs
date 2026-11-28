@@ -28,7 +28,8 @@ function processesIdle(records) {
     if (!Number.isSafeInteger(record.pid) || record.pid <= 1) return false;
     const observed = processIdentity(record.pid);
     if (observed !== null && (!record.identity || observed === record.identity)) return false;
-    if (record.group) {
+    // POSIX never reuses a PID while a group with that ID exists, so a reused leader PID means the recorded group ended.
+    if (record.group && observed === null) {
       const result = spawnSync('/bin/ps', ['-axo', 'pgid=,stat='], { encoding: 'utf8', timeout: 1000 });
       if (result.error || result.status !== 0) return false;
       if (result.stdout.split('\n').some(line => { const [pgid, state] = line.trim().split(/\s+/); return Number(pgid) === record.pid && !state?.startsWith('Z'); })) return false;
