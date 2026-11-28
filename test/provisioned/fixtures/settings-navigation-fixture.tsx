@@ -2,6 +2,7 @@ import { render } from './host-render';
 import { SettingsView } from '../../../ui/src/views/settings';
 import type { InstanceInfo } from '../../../ui/src/api';
 import { DEFAULT_CHILD_RETENTION_SETTINGS } from '../../../src/conversations/retention-contract';
+import { INTERFACE_NOTES_EMBED } from '../../../src/interface-notes/contract';
 
 const json = (value: unknown, status = 200) => new Response(JSON.stringify(value), {
   status, headers: { 'Content-Type': 'application/json' },
@@ -17,6 +18,7 @@ window.fetch = async (input) => {
     loadCleanup = () => resolve(json(DEFAULT_CHILD_RETENTION_SETTINGS));
   });
   if (path === '/api/user-settings/managed_chat_defaults') return json({ value: null });
+  if (path === INTERFACE_NOTES_EMBED.grants) return json({ grants: [] });
   unmodeledRequests.push(path);
   throw new Error('Unmodeled Settings fixture request: ' + path);
 };
@@ -65,7 +67,9 @@ Object.assign(window, { runSettingsNavigationProof: async () => {
     await until('Navigation did not reach ' + id, () => atTarget(id));
   };
   const search = root.querySelector<HTMLInputElement>('input[type=search]')!;
-  const filter = (query: string) => { search.value = query; search.dispatchEvent(new Event('input', { bubbles: true })); };
+  // React tracks a controlled input's value through its own setter, so typing goes through the native one.
+  const setInputValue = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!;
+  const filter = (query: string) => { setInputValue.call(search, query); search.dispatchEvent(new Event('input', { bubbles: true })); };
 
   await jump('settings-chat-defaults');
   await jump('settings-child-cleanup');
