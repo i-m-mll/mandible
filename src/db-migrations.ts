@@ -2539,6 +2539,10 @@ export const MIGRATIONS: readonly Migration[] = [
     "INSERT INTO user_settings SELECT user_id, key, value, revision, updated_at FROM user_settings_v261",
     "DROP TABLE user_settings_v261",
   ] },
+  { version: 263, name: "app_wide_sidebar_group_limit", statements: [
+    "UPDATE OR IGNORE settings SET key = 'sidebar.group_limit' WHERE key = 'conversations.sidebar_group_limit'",
+    "DELETE FROM settings WHERE key = 'conversations.sidebar_group_limit'",
+  ] },
 ];
 
 /**

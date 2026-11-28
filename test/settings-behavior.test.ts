@@ -136,10 +136,10 @@ describe('SettingsView', () => {
     fireEvent.change(streamWidth, { target: { value: '0' } });
     await waitFor(() => expect(onAppearanceSave).toHaveBeenCalledWith('chat_stream_max_width_px', '0'));
 
-    const chatLimit = screen.getByRole('spinbutton', { name: 'Chats per group' }) as HTMLInputElement;
+    const chatLimit = screen.getByRole('spinbutton', { name: 'Rows per group' }) as HTMLInputElement;
     expect(chatLimit.value).toBe('5');
     fireEvent.input(chatLimit, { target: { value: '6' } });
-    await waitFor(() => expect(onSave).toHaveBeenCalledWith('conversations.sidebar_group_limit', '6'));
+    await waitFor(() => expect(onSave).toHaveBeenCalledWith('sidebar.group_limit', '6'));
   });
 
   it('asks a native shell for no host operations it did not grant the page', async () => {

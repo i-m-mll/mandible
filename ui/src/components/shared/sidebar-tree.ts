@@ -23,7 +23,7 @@ export type SidebarTreeNode = {
 /** An arranged item's nested rows, shown while `foldKey` is expanded. */
 export type SidebarTreeNesting = { foldKey: string; nodes: readonly SidebarTreeNode[] };
 
-/** A section the server pages: `total` rows exist, and "show more" loads the next page. */
+/** A section the server pages: `total` rows exist, and `onShowMore` loads the next page. */
 export type SidebarSectionPaging = { total: number; loading: boolean; onShowMore(): void };
 
 type Place = {
@@ -48,7 +48,18 @@ export type SidebarTreeRow<T> = Place & (
   | { kind: 'section'; section: SidebarItemSection<T> }
   | { kind: 'item'; section: SidebarItemSection<T>; item: T; id: string }
   | { kind: 'node'; node: SidebarTreeNode }
-  | { kind: 'more'; section: SidebarItemSection<T>; paging: SidebarSectionPaging }
+  | {
+    kind: 'more';
+    section: SidebarItemSection<T>;
+    /** The section's new shown count, or null when Show more only loads rows already counted as shown. */
+    next: number | null;
+    /** Whether Show more must load the next page. */
+    fetch: boolean;
+    loading: boolean;
+    /** The key of the first row Show more reveals, when it is already loaded. */
+    firstNewKey: string | null;
+    paging?: SidebarSectionPaging;
+  }
 );
 
 type WithoutStart<R> = R extends unknown ? Omit<R, 'start'> : never;
@@ -61,14 +72,23 @@ export type SidebarTreeInput<T> = {
   leading: boolean;
   nested?(row: T): SidebarTreeNesting | undefined;
   paging?(section: SidebarItemSection<T>): SidebarSectionPaging | undefined;
+  /** The cap on capped sections: `limit` rows by default and per Show more, and how many a section shows now. */
+  cap?: { limit: number; shown(sectionKey: string): number };
 };
+
+/**
+ * Whether a section shows a bounded number of rows: a grouping derived by a rule, or any section its source pages.
+ * Pinned and categories are curated, and the ungrouped rows come last, so they show in full.
+ */
+export const capsSection = (section: SidebarItemSection<unknown>, paged: boolean) => paged || section.kind === 'group';
 
 /** Whether a section's child titles step in by the icon column, as a project folder's do. */
 const indentsChildren = (section: SidebarItemSection<unknown>) => section.kind === 'group' && section.projectId !== null;
 
 /**
  * The visible rows of an arranged sidebar, in order: the leading row, then each section's header and, while it is
- * expanded, its items and their expanded nested rows. Every row carries its tree position and its offset.
+ * expanded, its items and their expanded nested rows. A capped section shows its first `cap.shown` items and a Show
+ * more row, unless that would hide a single item. Every row carries its tree position and its offset.
  */
 export function flattenSidebarTree<T>(input: SidebarTreeInput<T>): SidebarTreeRow<T>[] {
   const rows: SidebarTreeRow<T>[] = [];
@@ -91,8 +111,13 @@ export function flattenSidebarTree<T>(input: SidebarTreeInput<T>): SidebarTreeRo
   };
   const pushItems = (section: SidebarItemSection<T>, level: number, parentKey: string | null, indent: number) => {
     const paging = input.paging?.(section);
-    const setSize = paging?.total ?? section.rows.length;
-    section.rows.forEach((item, index) => {
+    const loaded = section.rows.length;
+    const setSize = paging?.total ?? loaded;
+    const capped = capsSection(section, paging !== undefined);
+    const target = capped && input.cap ? input.cap.shown(section.key) : Number.POSITIVE_INFINITY;
+    const cut = setSize - target >= 2 ? target : setSize;
+    const shown = Math.min(cut, loaded);
+    section.rows.slice(0, shown).forEach((item, index) => {
       const id = input.getId(item);
       const key = `${section.key}/${id}`;
       const nesting = input.nested?.(item);
@@ -103,10 +128,16 @@ export function flattenSidebarTree<T>(input: SidebarTreeInput<T>): SidebarTreeRo
       });
       if (expanded) pushNodes(nesting!.nodes, level + 1, key, indent + 1);
     });
-    if (paging && section.rows.length < paging.total) {
+    if (shown < setSize) {
+      const next = shown < cut || !input.cap || !capped ? null : cut + input.cap.limit;
+      const firstNew = section.rows[shown];
       push({
         kind: 'more', section, paging, key: `${section.key}/more`, level, posInSet: 0, setSize, parentKey, indent,
         size: SIDEBAR_TREE_ROW_PX.more,
+        next,
+        fetch: paging !== undefined && (next === null || next > loaded),
+        loading: paging?.loading ?? false,
+        firstNewKey: firstNew === undefined ? null : `${section.key}/${input.getId(firstNew)}`,
       });
     }
   };
@@ -136,15 +167,22 @@ export function flattenSidebarTree<T>(input: SidebarTreeInput<T>): SidebarTreeRo
   return rows;
 }
 
+export type SidebarTreePath = {
+  key: string;
+  foldKeys: string[];
+  /** For a row in a capped section, the section and how many of its rows must show for it to show. */
+  disclose: { sectionKey: string; count: number } | null;
+};
+
 /**
- * Where the entity `id` sits in the arrangement, folded or not: the key of its first row, and the fold keys that must
- * be expanded for it to show.
+ * Where the entity `id` sits in the arrangement, folded or capped or not: the key of its first row, the fold keys
+ * that must be expanded, and the disclosure needed, for it to show.
  */
 export function sidebarTreePath<T>(
-  input: Pick<SidebarTreeInput<T>, 'sections' | 'getId' | 'nested'>,
+  input: Pick<SidebarTreeInput<T>, 'sections' | 'getId' | 'nested' | 'paging'>,
   id: string,
-): { key: string; foldKeys: string[] } | null {
-  const inNodes = (nodes: readonly SidebarTreeNode[], parentKey: string, foldKeys: string[]): { key: string; foldKeys: string[] } | null => {
+): SidebarTreePath | null {
+  const inNodes = (nodes: readonly SidebarTreeNode[], parentKey: string, foldKeys: string[]): Omit<SidebarTreePath, 'disclose'> | null => {
     for (const node of nodes) {
       const key = `${parentKey}/${node.key}`;
       if (node.id === id) return { key, foldKeys };
@@ -157,14 +195,16 @@ export function sidebarTreePath<T>(
   };
   for (const section of input.sections) {
     const sectionFolds = section.kind === 'rest' ? [] : [section.key];
-    for (const item of section.rows) {
+    const capped = capsSection(section, input.paging?.(section) !== undefined);
+    for (const [index, item] of section.rows.entries()) {
+      const disclose = capped ? { sectionKey: section.key, count: index + 1 } : null;
       const itemId = input.getId(item);
       const key = `${section.key}/${itemId}`;
-      if (itemId === id) return { key, foldKeys: sectionFolds };
+      if (itemId === id) return { key, foldKeys: sectionFolds, disclose };
       const nesting = input.nested?.(item);
       if (nesting) {
         const found = inNodes(nesting.nodes, key, [...sectionFolds, nesting.foldKey]);
-        if (found) return found;
+        if (found) return { ...found, disclose };
       }
     }
   }

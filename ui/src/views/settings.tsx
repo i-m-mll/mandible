@@ -62,6 +62,7 @@ import {
 } from '../theme';
 import {
   SIDEBAR_GROUP_LIMIT_DEFAULT,
+  SIDEBAR_GROUP_LIMIT_SETTING,
   SIDEBAR_GROUP_LIMIT_MAX,
   SIDEBAR_GROUP_LIMIT_MIN,
   normalizeSidebarGroupLimit,
@@ -145,6 +146,7 @@ const SETTINGS_SECTIONS = {
   childCleanup: { id: 'settings-child-cleanup', title: 'Child chat cleanup' },
   conversationBranching: { id: 'settings-conversation-branching', title: 'Conversation Branching' },
   issues: { id: 'settings-issues', title: 'Issues' },
+  sidebar: { id: 'settings-sidebar', title: 'Sidebar' },
   appearance: { id: 'settings-appearance', title: 'Appearance' },
   shortcuts: { id: 'settings-shortcuts', title: 'Keyboard shortcuts' },
   auth: { id: APPROVAL_SETTINGS_SECTION, title: 'Approvals' },
@@ -1666,20 +1668,9 @@ export function SettingsView(props: SettingsViewProps): JSX.Element {
       <SettingsSectionShell key={SETTINGS_SECTIONS.conversations.id} section={SETTINGS_SECTIONS.conversations}>
         <SettingsSectionHeader
           section={SETTINGS_SECTIONS.conversations}
-          description="Disclosure defaults for the Chat sidebar."
+          description="How Chat opens links and sessions."
         />
         <div className="settings-view__section-body">
-          <NumberInput
-            label="Chats per group"
-            desc="Initial rows and rows added each time Show more is used."
-            settingKey="conversations.sidebar_group_limit"
-            settings={settings}
-            onSave={saveSetting}
-            min={SIDEBAR_GROUP_LIMIT_MIN}
-            max={SIDEBAR_GROUP_LIMIT_MAX}
-            defaultValue={SIDEBAR_GROUP_LIMIT_DEFAULT}
-            normalize={normalizeSidebarGroupLimit}
-          />
           <SelectInput
             label="Chat entity links"
             desc="Choose what an ordinary click does. The context menu and keyboard menu always offer both actions."
@@ -1772,6 +1763,23 @@ export function SettingsView(props: SettingsViewProps): JSX.Element {
               )}
             </div>
           </div>
+        </div>
+      </SettingsSectionShell>,
+
+      <SettingsSectionShell key={SETTINGS_SECTIONS.sidebar.id} section={SETTINGS_SECTIONS.sidebar}>
+        <SettingsSectionHeader section={SETTINGS_SECTIONS.sidebar} description="Disclosure defaults for every view's sidebar." />
+        <div className="settings-view__section-body">
+          <NumberInput
+            label="Rows per group"
+            desc="Initial rows and rows added each time Show more is used."
+            settingKey={SIDEBAR_GROUP_LIMIT_SETTING}
+            settings={settings}
+            onSave={saveSetting}
+            min={SIDEBAR_GROUP_LIMIT_MIN}
+            max={SIDEBAR_GROUP_LIMIT_MAX}
+            defaultValue={SIDEBAR_GROUP_LIMIT_DEFAULT}
+            normalize={normalizeSidebarGroupLimit}
+          />
         </div>
       </SettingsSectionShell>,
 

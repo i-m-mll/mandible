@@ -142,7 +142,7 @@ import {
   subscribeAgentPageBinding,
   withAgentSession,
 } from './agent-page-binding';
-import { normalizeSidebarGroupLimit } from './components/shared/sidebar-group-settings';
+import { normalizeSidebarGroupLimit, SIDEBAR_GROUP_LIMIT_SETTING, SidebarGroupLimitContext } from './components/shared/sidebar-group-settings';
 import { queryClient } from './query/client';
 import { applyConversationSse } from './query/conversationSse';
 import { AgentationHost } from './annotation/AgentationHost';
@@ -618,13 +618,13 @@ function App(): JSX.Element {
   const routeInitialDataContextRef = useRef<RouteInitialDataContext>({
     settings: state.settings,
     instanceInfo,
-    sidebarGroupLimit: normalizeSidebarGroupLimit(state.settings['conversations.sidebar_group_limit']),
+    sidebarGroupLimit: normalizeSidebarGroupLimit(state.settings[SIDEBAR_GROUP_LIMIT_SETTING]),
     agentBinding: agentPageBinding,
   });
   routeInitialDataContextRef.current = {
     settings: state.settings,
     instanceInfo,
-    sidebarGroupLimit: normalizeSidebarGroupLimit(state.settings['conversations.sidebar_group_limit']),
+    sidebarGroupLimit: normalizeSidebarGroupLimit(state.settings[SIDEBAR_GROUP_LIMIT_SETTING]),
     agentBinding: agentPageBinding,
   };
   const routeWarmupSettingsLoadRef = useRef<Promise<void>>(Promise.resolve());
@@ -1131,7 +1131,7 @@ function App(): JSX.Element {
         routeInitialDataContextRef.current = {
           ...routeInitialDataContextRef.current,
           settings,
-          sidebarGroupLimit: normalizeSidebarGroupLimit(settings['conversations.sidebar_group_limit']),
+          sidebarGroupLimit: normalizeSidebarGroupLimit(settings[SIDEBAR_GROUP_LIMIT_SETTING]),
         };
         dispatch({ type: 'setSettings', settings });
         setStartupSettingsReady(true);
@@ -2238,6 +2238,7 @@ function App(): JSX.Element {
         </div>
       )}
       <SessionOpenTargetContext.Provider value={sessionOpenTarget(state.settings[SESSION_OPEN_TARGET_SETTING])}>
+      <SidebarGroupLimitContext.Provider value={normalizeSidebarGroupLimit(state.settings[SIDEBAR_GROUP_LIMIT_SETTING])}>
         <AppFrame
           commands={{ ...historyCommands, viewSidebar: sidebarCommands.view, rightSidebar: sidebarCommands.right }}
           chromeAppearance={chromeAppearancePreview.controller?.themes}
@@ -2407,7 +2408,7 @@ function App(): JSX.Element {
               initialSessionId={tabRoute.params.session ?? null}
               routeParams={tabRoute.params}
               sidebarHidden={hiddenViewSidebars.has('console')}
-              sidebarGroupLimit={normalizeSidebarGroupLimit(state.settings['conversations.sidebar_group_limit'])}
+              sidebarGroupLimit={normalizeSidebarGroupLimit(state.settings[SIDEBAR_GROUP_LIMIT_SETTING])}
               chatEntityLinkAction={state.settings.chat_entity_link_action === 'open' ? 'open' : 'preview'}
               instance={instanceInfo}
               onSelectSession={handleConsoleSelectSession}
@@ -2506,6 +2507,7 @@ function App(): JSX.Element {
           ) : null}
         </AppFrame>
         <InterfaceNotesMenu ports={mandibleNotesMenuPorts} />
+      </SidebarGroupLimitContext.Provider>
       </SessionOpenTargetContext.Provider>
       {agentationVisible && <AgentationHost appName="Mandible" />}
     </>

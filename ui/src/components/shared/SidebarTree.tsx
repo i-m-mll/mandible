@@ -4,6 +4,7 @@ import {
   useCallback,
   useContext,
   useLayoutEffect,
+  useMemo,
   useRef,
   useState,
   type CSSProperties,
@@ -14,14 +15,17 @@ import {
 
 import type { SidebarFold } from './sidebar-fold';
 import type { SidebarTreeRow } from './sidebar-tree';
+import { planSidebarTreeMotion, sidebarTreeMotionKeyframes, type SidebarTreeMotion, type SidebarTreeMotionRow } from './sidebar-tree-motion';
 
 const OVERSCAN_ROWS = 10;
 const PADDING_START_PX = 4;
 const PADDING_END_PX = 8;
 
-type SidebarTreeRowState = { tabIndex: 0 | -1 };
-const TAB_STOP: SidebarTreeRowState = { tabIndex: 0 };
-const NOT_TAB_STOP: SidebarTreeRowState = { tabIndex: -1 };
+type SidebarTreeRowState = {
+  tabIndex: 0 | -1;
+  /** Move focus to the row `key`, once it is mounted. */
+  focusRow(key: string): void;
+};
 
 const SidebarTreeRowContext = createContext<SidebarTreeRowState | null>(null);
 
@@ -53,6 +57,23 @@ function rowAt(rows: readonly SidebarTreeRow<unknown>[], offset: number): number
 /** The row under the top edge at scroll offset `scrollTop`, and how far its top sits from that edge. */
 type Anchor = { key: string; offset: number; scrollTop: number };
 
+/** A motion's running animations, and the scroll offset it was planned at. */
+type RunningMotion<T> = { motion: SidebarTreeMotion<SidebarTreeRow<T>>; animations: Animation[]; scrollTop: number };
+
+/** Where a running motion's sliding rows are now. */
+function motionTop<T>({ motion, animations }: RunningMotion<T>): number {
+  const progress = animations[0]?.effect?.getComputedTiming().progress ?? 1;
+  return motion.from + progress * (motion.to - motion.from);
+}
+
+const prefersReducedMotion = () => window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ?? false;
+
+function durationMs(value: string): number {
+  const match = /^\s*([\d.]+)(ms|s)\s*$/.exec(value);
+  if (!match) throw new Error(`Invalid --sidebar-disclosure-duration: "${value}"`);
+  return Number(match[1]) * (match[2] === 's' ? 1000 : 1);
+}
+
 function anchorAt(rows: readonly SidebarTreeRow<unknown>[], scrollTop: number): Anchor | null {
   if (rows.length === 0) return null;
   const first = rows[rowAt(rows, scrollTop)]!;
@@ -64,7 +85,8 @@ function anchorAt(rows: readonly SidebarTreeRow<unknown>[], scrollTop: number): 
  * focused, pressed or dragged. It owns its scrolling, the roving tab stop, and keyboard navigation: Up, Down, Home and
  * End move through the rows; Right unfolds a row or moves to its first child, Left folds it or moves to its parent.
  * Moving onto a row activates it. When rows change, the first visible row keeps its place; when `selectedKey` changes,
- * its row scrolls into view.
+ * its row scrolls into view. When a click or key in the tree folds, unfolds or extends a range of rows, the rows below
+ * slide and the range is clipped above them, over at most a viewport, unless the user prefers reduced motion.
  */
 export function SidebarTree<T>({
   rows,
@@ -129,8 +151,17 @@ export function SidebarTree<T>({
     anchorRef.current = scroller ? anchorAt(anchoredRowsRef.current, scroller.scrollTop) : null;
   }, []);
 
+  const [motion, setMotion] = useState<SidebarTreeMotion<SidebarTreeRow<T>> | null>(null);
+  const runningRef = useRef<RunningMotion<T> | null>(null);
+  const gestureRef = useRef(false);
+  const markGesture = useCallback(() => {
+    gestureRef.current = true;
+    requestAnimationFrame(() => { gestureRef.current = false; });
+  }, []);
+
   useLayoutEffect(() => {
     const scroller = scrollerRef.current;
+    const previous = anchoredRowsRef.current;
     let anchor = anchorRef.current;
     if (scroller && anchor && Math.abs(scroller.scrollTop - anchor.scrollTop) >= 1) {
       const clamped = scroller.scrollTop < anchor.scrollTop
@@ -144,7 +175,56 @@ export function SidebarTree<T>({
       if (top !== null && Math.abs(scroller.scrollTop - top) >= 1) scroller.scrollTop = top;
     }
     recordAnchor();
+
+    const gesture = gestureRef.current;
+    gestureRef.current = false;
+    const running = runningRef.current;
+    const viewport = virtualizer.scrollRect?.height;
+    const scrollTop = anchorRef.current?.scrollTop;
+    const planned = gesture && previous !== rows && scroller && viewport && scrollTop !== undefined
+      && typeof scroller.animate === 'function' && !prefersReducedMotion()
+      ? planSidebarTreeMotion(previous, rows, {
+        top: scrollTop - PADDING_START_PX,
+        bottom: scrollTop - PADDING_START_PX + viewport,
+      }, running ? { motion: running.motion, top: motionTop(running) } : null)
+      : null;
+    if (planned || running) setMotion(planned);
   }, [recordAnchor, rows]);
+
+  useLayoutEffect(() => {
+    const scroller = scrollerRef.current;
+    if (!motion || !scroller) return;
+    const style = getComputedStyle(scroller);
+    const timing: KeyframeAnimationOptions = {
+      duration: durationMs(style.getPropertyValue('--sidebar-disclosure-duration')),
+      easing: style.getPropertyValue('--sidebar-disclosure-easing').trim(),
+      fill: 'forwards',
+    };
+    const entries = new Map(motion.rows.map((entry) => [entry.row.key, entry]));
+    const animations: Animation[] = [];
+    for (const element of scroller.querySelectorAll<HTMLElement>('[data-motion-key]')) {
+      const entry = entries.get(element.dataset.motionKey!);
+      const keyframes = entry ? sidebarTreeMotionKeyframes(motion, entry, PADDING_START_PX) : null;
+      if (keyframes) animations.push(element.animate(keyframes, timing));
+    }
+    const running: RunningMotion<T> = { motion, animations, scrollTop: scroller.scrollTop };
+    runningRef.current = running;
+    void Promise.all(animations.map((animation) => animation.finished)).then(
+      () => { if (runningRef.current === running) setMotion(null); },
+      () => undefined,
+    );
+    return () => {
+      runningRef.current = null;
+      for (const animation of animations) animation.cancel();
+    };
+  }, [motion]);
+
+  const onScroll = () => {
+    recordAnchor();
+    const running = runningRef.current;
+    const scroller = scrollerRef.current;
+    if (running && scroller && Math.abs(scroller.scrollTop - running.scrollTop) >= 1) setMotion(null);
+  };
 
   const revealedRef = useRef<string | null>(null);
   useLayoutEffect(() => {
@@ -206,6 +286,47 @@ export function SidebarTree<T>({
     if (next !== null && next !== index && next >= 0) moveTo(next);
   };
 
+  const focusRow = useCallback((key: string) => {
+    setActiveKey(key);
+    pendingFocusRef.current = key;
+  }, []);
+  const tabStop = useMemo(() => ({ tabIndex: 0 as const, focusRow }), [focusRow]);
+  const notTabStop = useMemo(() => ({ tabIndex: -1 as const, focusRow }), [focusRow]);
+
+  const rowElement = (row: SidebarTreeRow<T>, index: number | null, start: number, motionKey?: string) => {
+    const hold = () => setActiveKey(row.key);
+    const style: CSSProperties & Record<'--sidebar-title-column-inset', string> = {
+      transform: `translateY(${start}px)`,
+      height: `${row.size}px`,
+      '--sidebar-title-column-inset': `calc(var(--sidebar-node-root-inset) + ${row.indent} * var(--sidebar-node-icon-column))`,
+    };
+    const item = index !== null && isTreeItem(row);
+    return (
+      <div
+        key={row.key}
+        data-tree-index={index ?? undefined}
+        data-motion-key={motionKey}
+        className={`sidebar-tree__row sidebar-tree__row--${row.kind}`}
+        role={item ? 'treeitem' : 'none'}
+        aria-level={item ? row.level : undefined}
+        aria-setsize={item ? row.setSize : undefined}
+        aria-posinset={item ? row.posInSet : undefined}
+        aria-expanded={index !== null ? row.expanded : undefined}
+        aria-hidden={index === null ? true : undefined}
+        inert={index === null ? true : undefined}
+        style={style}
+        onFocusCapture={hold}
+        onPointerDownCapture={hold}
+        onDragStartCapture={hold}
+        {...rowAttributes?.(row)}
+      >
+        <SidebarTreeRowContext.Provider value={index === tabStopIndex ? tabStop : notTabStop}>
+          {renderRow(row)}
+        </SidebarTreeRowContext.Provider>
+      </div>
+    );
+  };
+
   const items = virtualizer.getVirtualItems();
   return (
     <div
@@ -214,43 +335,36 @@ export function SidebarTree<T>({
       aria-label={ariaLabel}
       className={`sidebar-tree${className ? ` ${className}` : ''}`}
       data-testid={testId}
-      onScroll={recordAnchor}
+      onScroll={onScroll}
       onKeyDown={onKeyDown}
+      onClickCapture={markGesture}
+      onKeyDownCapture={markGesture}
       {...containerAttributes}
     >
       {children}
-      <div className="sidebar-tree__rows" style={{ height: `${virtualizer.getTotalSize()}px` }}>
-        {items.map((item) => {
-          const row = rows[item.index]!;
-          const hold = () => setActiveKey(row.key);
-          const style: CSSProperties & Record<'--sidebar-title-column-inset', string> = {
-            transform: `translateY(${item.start}px)`,
-            height: `${item.size}px`,
-            '--sidebar-title-column-inset': `calc(var(--sidebar-node-root-inset) + ${row.indent} * var(--sidebar-node-icon-column))`,
-          };
-          return (
-            <div
-              key={item.key}
-              data-tree-index={item.index}
-              className={`sidebar-tree__row sidebar-tree__row--${row.kind}`}
-              role={isTreeItem(row) ? 'treeitem' : 'none'}
-              aria-level={isTreeItem(row) ? row.level : undefined}
-              aria-setsize={isTreeItem(row) ? row.setSize : undefined}
-              aria-posinset={isTreeItem(row) ? row.posInSet : undefined}
-              aria-expanded={row.expanded}
-              style={style}
-              onFocusCapture={hold}
-              onPointerDownCapture={hold}
-              onDragStartCapture={hold}
-              {...rowAttributes?.(row)}
-            >
-              <SidebarTreeRowContext.Provider value={item.index === tabStopIndex ? TAB_STOP : NOT_TAB_STOP}>
-                {renderRow(row)}
-              </SidebarTreeRowContext.Provider>
-            </div>
-          );
-        })}
+      <div
+        className="sidebar-tree__rows"
+        style={{ height: `${Math.max(virtualizer.getTotalSize(), motion ? motion.extent + PADDING_START_PX + PADDING_END_PX : 0)}px` }}
+      >
+        {motion
+          ? motionElements(motion.rows, rows, [tabStopIndex, selectedIndex]).map((entry) => (
+            rowElement(entry.row, entry.index, entry.row.start + PADDING_START_PX, entry.row.key)
+          ))
+          : items.map((item) => rowElement(rows[item.index]!, item.index, item.start))}
       </div>
     </div>
   );
+}
+
+/** A motion's rows, then the rows the tree keeps mounted wherever they are. */
+function motionElements<T>(
+  entries: readonly SidebarTreeMotionRow<SidebarTreeRow<T>>[],
+  rows: readonly SidebarTreeRow<T>[],
+  kept: readonly number[],
+): SidebarTreeMotionRow<SidebarTreeRow<T>>[] {
+  const mounted = new Set(entries.map((entry) => entry.index));
+  const extra = [...new Set(kept)]
+    .filter((index) => index >= 0 && !mounted.has(index))
+    .map((index): SidebarTreeMotionRow<SidebarTreeRow<T>> => ({ row: rows[index]!, index, part: 'prefix' }));
+  return extra.length === 0 ? [...entries] : [...entries, ...extra];
 }
