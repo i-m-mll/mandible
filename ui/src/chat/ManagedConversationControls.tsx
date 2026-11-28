@@ -1,3 +1,4 @@
+import { useTextDraft } from '../hooks/useTextDraft';
 import { Icon } from '../components/icons/Icon';
 import { useEffect, useRef, useState } from 'react';
 import type { ConversationControlSnapshot, ConversationRuntimeOptions } from '../api';
@@ -198,16 +199,26 @@ export function ManagedConversationControlFields({ state, compact = false, inclu
       {coreFields}
       {claude && <>
         <label className="session-controls__field">Additional instructions<textarea disabled={busy} value={draft.system_prompt ?? ''} onChange={event => edit('system_prompt', event.currentTarget.value || undefined)} /></label>
-        <label className="session-controls__field">Allowed tools<input disabled={busy} value={draft.allowed_tools?.join(', ') ?? ''} placeholder="Ask for each tool" onChange={event => edit('allowed_tools', event.currentTarget.value.split(',').map(value => value.trim()).filter(Boolean))} /></label>
+        <AllowedToolsField disabled={busy} tools={draft.allowed_tools} onEdit={tools => edit('allowed_tools', tools)} />
         <label className="session-controls__field">Maximum turns<input disabled={busy} type="number" min="1" value={draft.max_turns ?? ''} onChange={event => edit('max_turns', event.currentTarget.value ? Number(event.currentTarget.value) : undefined)} /></label>
         <label className="session-controls__field">Maximum cost (USD)<input disabled={busy} type="number" min="0.01" step="0.01" value={draft.max_cost_usd ?? ''} onChange={event => edit('max_cost_usd', event.currentTarget.value ? Number(event.currentTarget.value) : undefined)} /></label>
-        <fieldset><legend>Load provider settings from</legend>{(['user', 'project', 'local'] as const).map(source => <label><input disabled={busy} type="checkbox" checked={(draft.setting_sources ?? ['user', 'project', 'local']).includes(source)} onChange={event => {
+        <fieldset><legend>Load provider settings from</legend>{(['user', 'project', 'local'] as const).map(source => <label key={source}><input disabled={busy} type="checkbox" checked={(draft.setting_sources ?? ['user', 'project', 'local']).includes(source)} onChange={event => {
           const sources = new Set<'user' | 'project' | 'local'>(draft.setting_sources ?? ['user', 'project', 'local']); if (event.currentTarget.checked) sources.add(source); else sources.delete(source); edit('setting_sources', [...sources]);
         }} />{source}</label>)}</fieldset>
       </>}
     </section>
     {settings?.usage.length ? <details><summary>Provider usage</summary>{settings.usage.map(usage => <dl key={usage.generation}>{usageFields(usage.snapshot).map(([label, value]) => <div key={label}><dt>{label}</dt><dd>{value.toLocaleString()}</dd></div>)}</dl>)}</details> : null}
   </div>;
+}
+
+function AllowedToolsField({ disabled, tools, onEdit }: { disabled: boolean; tools: string[] | undefined; onEdit: (tools: string[]) => void }) {
+  const value = tools?.join(', ') ?? '';
+  const [text, hold] = useTextDraft(value);
+  return <label className="session-controls__field">Allowed tools<input disabled={disabled} value={text} placeholder="Ask for each tool" onChange={event => {
+    const next = event.currentTarget.value.split(',').map(tool => tool.trim()).filter(Boolean);
+    hold(event.currentTarget.value, next.join(', '));
+    onEdit(next);
+  }} /></label>;
 }
 
 function QuestionRequest({ permission, busy, onAnswer }: {

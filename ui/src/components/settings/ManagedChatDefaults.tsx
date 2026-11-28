@@ -36,7 +36,7 @@ export function ManagedChatDefaults({ canSave }: { canSave: boolean }): JSX.Elem
               <span className="settings-view__select-label">{option.label}</span>
               {id === 'model' ? <>
                 <input aria-label={`${name} model`} value={value} list={`chat-default-models-${provider}`} onChange={event => edit(event.currentTarget.value)} />
-                <datalist id={`chat-default-models-${provider}`}>{option.choices.map(choice => <option value={choice.value}>{choice.label}</option>)}</datalist>
+                <datalist id={`chat-default-models-${provider}`}>{option.choices.map(choice => <option key={choice.value} value={choice.value}>{choice.label}</option>)}</datalist>
               </> : <NativeSelect aria-label={`${name} ${option.label}`} value={value} onChange={event => edit(event.currentTarget.value)}>
                 {option.choices.map(choice => <option value={choice.value}>{choice.label}</option>)}
               </NativeSelect>}

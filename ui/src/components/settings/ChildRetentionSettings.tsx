@@ -52,7 +52,7 @@ export function ChildRetentionSettings({ canSave }: { canSave: boolean }): JSX.E
           <label className="settings-view__text-row">
             <span className="settings-view__text-label">{name} idle time</span>
             <span className="settings-view__number-controls">
-              <input className="settings-view__number-input" aria-label={`${name} idle hours`} type="number" min="0" step="any" value={draft[role].idleHours}
+              <input className="settings-view__number-input" aria-label={`${name} idle hours`} type="number" min="0" step="any" value={Number.isNaN(draft[role].idleHours) ? '' : draft[role].idleHours}
                 disabled={!canSave || saving || !draft.enabled || !draft[role].enabled}
                 onChange={event => setDraft({ ...draft, [role]: { ...draft[role], idleHours: event.currentTarget.valueAsNumber } })} />
               <span>hours</span>
