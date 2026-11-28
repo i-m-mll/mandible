@@ -167,13 +167,14 @@ export function CollectionsSidebar({
         : target?.kind === 'bundle' ? target.entry.name
           : target?.entry.label ?? id;
     },
-    onCommit: (ids) => sidebarOrder.patch({
+    onCommit: (ids) => sidebarOrder.patch((current) => ({
+      ...current,
       briefingTopLevelIds: mergeSidebarSubsetOrder(
-        sidebarOrder.value.briefingTopLevelIds,
+        current.briefingTopLevelIds,
         topLevel.map((entry) => entry.id),
         ids,
       ),
-    }),
+    })),
   });
   const searching = Boolean(viewState.collectionSourceFilter.trim());
   const fold = useSidebarFold('briefing', searching, migrateBriefingFold);

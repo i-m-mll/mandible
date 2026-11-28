@@ -1582,85 +1582,25 @@ export async function updateManagedChatDefaults(value: ManagedChatDefaults): Pro
   return parseManagedChatDefaults(snapshot.value);
 }
 
-export type ChatShownProjectPreferenceValue = {
-  projectId: string;
-  checkoutId: string;
-};
-
-export type ChatShownProjectsPreference = {
-  version: 1;
-  key: 'chat_shown_projects';
-  value: ChatShownProjectPreferenceValue[];
-  revision: number;
-};
-
-function parseChatShownProjectsPreference(payload: unknown): ChatShownProjectsPreference {
-  const record = payload && typeof payload === 'object' && !Array.isArray(payload)
-    ? payload as Record<string, unknown>
-    : null;
-  if (
-    record?.version !== 1
-    || record.key !== 'chat_shown_projects'
-    || !Array.isArray(record.value)
-    || !Number.isSafeInteger(record.revision)
-    || (record.revision as number) < 0
-    || record.value.some((candidate) => (
-      !candidate
-      || typeof candidate !== 'object'
-      || Array.isArray(candidate)
-      || typeof (candidate as Record<string, unknown>).projectId !== 'string'
-      || typeof (candidate as Record<string, unknown>).checkoutId !== 'string'
-    ))
-  ) throw new Error('Invalid Chat shown-project preference response');
-  return record as ChatShownProjectsPreference;
-}
-
-const CHAT_SHOWN_PROJECTS_PATH = '/api/host-preferences/chat-shown-projects';
-
-export async function getChatShownProjectsPreference(
-  read: WarmableRead<ChatShownProjectsPreference> = {},
-): Promise<ChatShownProjectsPreference> {
-  const { onCached } = read;
-  return parseChatShownProjectsPreference(await readWarmable<unknown>(CHAT_SHOWN_PROJECTS_PATH, {
-    ...read,
-    onCached: onCached && ((cached) => onCached(parseChatShownProjectsPreference(cached))),
-  }));
-}
-
-export async function updateChatShownProjectsPreference(
-  value: ChatShownProjectPreferenceValue[],
-  expectedRevision: number,
-): Promise<ChatShownProjectsPreference> {
-  const response = await apiPut(CHAT_SHOWN_PROJECTS_PATH, {
-    value,
-    expected_revision: expectedRevision,
-  });
-  const saved = parseChatShownProjectsPreference(await parseMaybeJson(response));
-  rememberApiGet(CHAT_SHOWN_PROJECTS_PATH, saved);
-  return saved;
-}
-
-export type { SidebarOrderPreferenceValue, SidebarOrderPreference } from '../../src/contracts';
+export type { SidebarOrderPreferenceValue, SidebarOrderPreference, SidebarPinView } from '../../src/contracts';
 
 function parseSidebarOrderPreference(payload: unknown): SidebarOrderPreference {
-  const record = payload && typeof payload === 'object' && !Array.isArray(payload)
-    ? payload as Record<string, unknown>
-    : null;
+  const isRecord = (candidate: unknown): candidate is Record<string, unknown> => Boolean(candidate)
+    && typeof candidate === 'object' && !Array.isArray(candidate);
+  const validIds = (candidate: unknown) => Array.isArray(candidate)
+    && candidate.every((id) => typeof id === 'string' && id.trim());
+  const record = isRecord(payload) ? payload : null;
   const value = record?.value;
-  const validIds = (candidate: unknown) => candidate === null
-    || (Array.isArray(candidate) && candidate.every((id) => typeof id === 'string' && id.trim()));
   if (
     record?.version !== 1
     || record.key !== 'sidebar_order'
     || !Number.isSafeInteger(record.revision)
     || (record.revision as number) < 0
-    || (
-      !value
-      || typeof value !== 'object'
-      || Array.isArray(value)
-      || !validIds((value as Record<string, unknown>).pinnedConversationIds)
-      || !validIds((value as Record<string, unknown>).briefingTopLevelIds)
-    )
+    || !isRecord(value)
+    || !isRecord(value.pins)
+    || !Object.values(value.pins).every(validIds)
+    || !(value.briefingTopLevelIds === null || validIds(value.briefingTopLevelIds))
+    || !validIds(value.projectOrder)
   ) throw new Error('Invalid authenticated sidebar order response');
   return record as SidebarOrderPreference;
 }
@@ -2070,7 +2010,7 @@ export type ConversationSidebarConversation = Conversation & {
 
 export type ConversationSidebarGroup = {
   key: string;
-  kind: 'pinned' | 'project' | 'chats';
+  kind: 'pinned' | 'project' | 'field' | 'chats';
   label: string;
   project_id?: string;
   project_key?: string;
@@ -2093,7 +2033,7 @@ export async function getConversationSidebar(params: {
   sort?: string;
   min_blocks?: number;
   exclude_subagents?: boolean;
-  project_ids?: string[];
+  group_by?: 'project' | 'source' | 'none';
   pinned_ids?: string[];
   limit: number;
   group_key?: string;
@@ -2111,8 +2051,7 @@ export async function getConversationSidebar(params: {
   if (params.sort) query.set('sort', params.sort);
   if (params.min_blocks) query.set('min_blocks', String(params.min_blocks));
   if (params.exclude_subagents) query.set('exclude_subagents', 'true');
-  const projectIds = [...new Set((params.project_ids ?? []).map((id) => id.trim()).filter(Boolean))].slice(0, 500);
-  if (projectIds.length > 0) query.set('project_ids', projectIds.join(','));
+  if (params.group_by && params.group_by !== 'project') query.set('group_by', params.group_by);
   const pinnedIds = [...new Set((params.pinned_ids ?? []).map((id) => id.trim()).filter(Boolean))].slice(0, 500);
   if (params.pinned_ids !== undefined) query.set('pinned_ids', pinnedIds.join(','));
   const limit = Math.min(50, Math.max(1, Math.trunc(Number.isFinite(params.limit) ? params.limit : 5)));

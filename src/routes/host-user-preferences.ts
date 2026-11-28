@@ -6,11 +6,14 @@ import {
   HostUserPreferencesRevisionConflict,
   HostUserPreferencesStore,
   normalizeAppTheme,
-  normalizeChatShownProjects,
   normalizeSidebarOrderPreferenceValue,
 } from "../host-user-preferences.js";
 import type { ResponseLike, RouteRegistrar } from "../server.js";
 import { bodyRecord, sendJson } from "./http.js";
+
+function canonicalConversationIds(ids: readonly string[]): string[] {
+  return [...new Set(ids.map((id) => resolveConversationId(getDb(), id)))];
+}
 
 function handleError(res: ResponseLike, error: unknown): void {
   if (error instanceof ClientAuthzError) {
@@ -40,47 +43,11 @@ export function registerHostUserPreferencesRoutes(
   server: RouteRegistrar,
   store = new HostUserPreferencesStore(),
 ): void {
-  server.get("/api/host-preferences/chat-shown-projects", async (req, res) => {
-    try {
-      const identity = requireIdentity(req);
-      sendJson(res, 200, await store.readChatShownProjects(identity.user_id));
-    } catch (error) {
-      handleError(res, error);
-    }
-  }, { operation: { id: "get:/api/host-preferences/chat-shown-projects", effects: ["ledger:read"], requestSchema: null, reportingCategory: null }, fileRpc: "deny" });
-
-  // A host preference is user-owned UI intent, not an operational/ledger
-  // mutation. The route deliberately remains available on reject-mode previews.
-  server.put("/api/host-preferences/chat-shown-projects", async (req, res) => {
-    try {
-      const identity = requireIdentity(req);
-      const body = bodyRecord(req);
-      const value = normalizeChatShownProjects(body.value);
-      if (!Number.isSafeInteger(body.expected_revision) || (body.expected_revision as number) < 0) {
-        sendJson(res, 400, { error: "Missing or invalid expected_revision", code: "invalid_preference_revision" });
-        return;
-      }
-      if (value === null) {
-        sendJson(res, 400, { error: "Invalid shown project selection", code: "invalid_chat_shown_projects" });
-        return;
-      }
-      sendJson(res, 200, await store.writeChatShownProjects(
-        identity.user_id,
-        body.expected_revision as number,
-        value,
-      ));
-    } catch (error) {
-      handleError(res, error);
-    }
-  }, { operation: { id: "put:/api/host-preferences/chat-shown-projects", effects: ["preferences:instance"], requestSchema: null, reportingCategory: null }, fileRpc: "deny" });
-
   server.get("/api/host-preferences/sidebar-order", async (req, res) => {
     try {
       const identity = requireIdentity(req);
       const snapshot = await store.readSidebarOrder(identity.user_id);
-      if (snapshot.value.pinnedConversationIds) snapshot.value.pinnedConversationIds = [...new Set(
-        snapshot.value.pinnedConversationIds.map((id) => resolveConversationId(getDb(), id)),
-      )];
+      if (snapshot.value.pins.chat) snapshot.value.pins.chat = canonicalConversationIds(snapshot.value.pins.chat);
       sendJson(res, 200, snapshot);
     } catch (error) {
       handleError(res, error);
@@ -100,9 +67,7 @@ export function registerHostUserPreferencesRoutes(
         sendJson(res, 400, { error: "Invalid sidebar order", code: "invalid_sidebar_order" });
         return;
       }
-      if (value.pinnedConversationIds) value.pinnedConversationIds = [...new Set(
-        value.pinnedConversationIds.map((id) => resolveConversationId(getDb(), id)),
-      )];
+      if (value.pins.chat) value.pins.chat = canonicalConversationIds(value.pins.chat);
       sendJson(res, 200, await store.writeSidebarOrder(
         identity.user_id,
         body.expected_revision as number,

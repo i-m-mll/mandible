@@ -4,10 +4,6 @@ type SidebarRequest = Parameters<typeof import('../api').getConversationSidebar>
 
 export type ConversationSidebarFilters = Omit<SidebarRequest, 'cursor' | 'group_key' | 'signal' | 'onPending' | 'snapshot'>;
 
-function sorted(values: string[] | undefined): string[] {
-  return [...new Set(values ?? [])].sort();
-}
-
 function ordered(values: string[] | undefined): string[] {
   return [...new Set(values ?? [])];
 }
@@ -22,7 +18,7 @@ export function normalizeSidebarFilters(filters: ConversationSidebarFilters): Co
     sort: filters.sort,
     min_blocks: filters.min_blocks,
     exclude_subagents: filters.exclude_subagents,
-    project_ids: sorted(filters.project_ids),
+    group_by: filters.group_by,
     pinned_ids: filters.pinned_ids === undefined ? undefined : ordered(filters.pinned_ids),
     limit: filters.limit,
   };
