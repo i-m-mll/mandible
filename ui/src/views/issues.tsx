@@ -89,12 +89,6 @@ export type IssuesViewProps = {
 
 // --- Helpers ---
 
-type VisualState = 'open' | 'closed';
-
-function getVisualState(issue: { status: string }): VisualState {
-  return issue.status === 'open' ? 'open' : 'closed';
-}
-
 function issueParentIds(issue: IssueSummary): string[] {
   if (Array.isArray(issue.parent_ids)) return issue.parent_ids;
   return issue.parent_id ? [issue.parent_id] : [];
