@@ -6,7 +6,7 @@ import { spawn } from 'node:child_process';
 import Database from '../src/sqlite.ts';
 import { createOwnedRun, saveOwnedMetadata, finalizeOwnedRun, cleanupOwnedRun, withOwnedRunLock, recoverOwnedRunDisposition } from '../scripts/owned-run.mjs';
 import { processIdentity, withInstallationGatewayLock } from '../scripts/lifecycle-lock.mjs';
-import { reconcileGeneratedScratch } from '../scripts/generated-scratch.mjs';
+import { reconcileGeneratedScratch, generatedChildrenIdle } from '../scripts/generated-scratch.mjs';
 import { createPendingRelease, disposePendingRelease, retainAcceptedRelease, applicationIdentity, assertAcceptedReleaseAvailable, disposeAcceptedRelease, acceptedReleaseFilesystemReferences, readHandoffRoots } from '../scripts/accepted-release.mjs';
 import { reconcileAcceptedReleases, acceptedReleaseDatabaseReferences } from '../scripts/accepted-release-retention.mjs';
 import { retireAcceptedReleaseRunLock, withAcceptedReleaseRunLock } from '../scripts/accepted-release-lock.mjs';
@@ -510,4 +510,27 @@ it('leaves debris to a later pass while admission holds the gateway lock, withou
     releaseGateway(); await hold;
     expect((await storagePass(home, db, true)).handoffs).toEqual([{ directory, action: 'swept' }]);
   } finally { db.close(); fs.rmSync(home, { recursive: true, force: true }); }
+});
+
+it('treats a recorded process group as live while a member remains and ended once its leader PID is reused', async () => {
+  const root = temporary();
+  const exited = (child: ReturnType<typeof spawn>) => new Promise(resolve => child.once('exit', resolve));
+  const survivor = spawn('/bin/sh', ['-c', 'sleep 30 & read line'], { detached: true, stdio: ['pipe', 'ignore', 'ignore'] });
+  const reuser = spawn('/bin/sleep', ['30'], { detached: true, stdio: 'ignore' });
+  try {
+    await withOwnedRunLock(root, async () => {
+      const leader = { pid: survivor.pid, identity: processIdentity(survivor.pid), group: true };
+      const leaderExit = exited(survivor);
+      survivor.stdin!.end();
+      await leaderExit;
+      expect(generatedChildrenIdle({ outputs: [], processes: [leader] }, root)).toBe(false);
+      process.kill(-survivor.pid!, 'SIGKILL');
+      await vi.waitFor(() => expect(generatedChildrenIdle({ outputs: [], processes: [leader] }, root)).toBe(true));
+      const reused = { pid: reuser.pid, identity: 'Thu Nov 23 19:00:00 2026     /usr/bin/node acceptance', group: true };
+      expect(generatedChildrenIdle({ outputs: [], processes: [reused] }, root)).toBe(true);
+    });
+  } finally {
+    for (const child of [survivor, reuser]) try { process.kill(-child.pid!, 'SIGKILL'); } catch {}
+    fs.rmSync(root, { recursive: true, force: true });
+  }
 });
