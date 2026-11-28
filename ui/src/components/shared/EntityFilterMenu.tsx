@@ -19,7 +19,7 @@ import { SidebarGroupBySection, SidebarSortSection, type SidebarSortState } from
 import type { SidebarGroupBy, SidebarGroupByOption } from './sidebar-arrangement';
 
 /** The most values a field shows as buttons; a field with more offers them through a combobox. */
-const BUTTON_LIMIT = 12;
+const BUTTON_LIMIT = 8;
 
 /**
  * A list's query read against its entity declaration: the parsed filter, the values each field can take among
