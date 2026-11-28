@@ -49,28 +49,6 @@
   font-size: calc(11px + var(--chrome-text-increment, 0px));
 }
 
-.chat-project-chooser {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) auto auto;
-  gap: 4px;
-  padding: 0 7px 7px;
-}
-
-.chat-project-chooser :is(select, .native-select) {
-  min-width: 0;
-  min-height: 30px;
-}
-
-.chat-project-chooser button {
-  min-width: 0;
-  border: 1px solid var(--neutral-alpha-10);
-  border-radius: var(--radius-sm);
-  background: var(--bg-card);
-  color: var(--text-primary);
-  font: inherit;
-  font-size: calc(var(--text-sm) + var(--chrome-text-increment, 0px));
-}
-
 .chat-filter-popover__select span {
   color: var(--text-muted);
   font-size: calc(11px + var(--chrome-text-increment, 0px));

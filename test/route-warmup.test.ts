@@ -143,9 +143,8 @@ const FIXTURES: Array<[string, RegExp, Fixture]> = [
       spaces: [WARM_SPACE],
     }],
   })],
-  ['GET', /^\/api\/host-preferences\/chat-shown-projects$/, () => ({ version: 1, key: 'chat_shown_projects', value: [], revision: 1 })],
   ['GET', /^\/api\/host-preferences\/sidebar-order$/, () => ({
-    version: 1, key: 'sidebar_order', value: { pinnedConversationIds: null, briefingTopLevelIds: null }, revision: 1,
+    version: 1, key: 'sidebar_order', value: { pins: {}, briefingTopLevelIds: null, projectOrder: [] }, revision: 1,
   })],
   ['POST', /^\/api\/timeline\/project$/, () => WARM_TIMELINE],
   ['GET', /^\/api\/spaces\/space-warm$/, () => ({ space: WARM_SPACE, items: [], occurrences: [], edges: [] })],

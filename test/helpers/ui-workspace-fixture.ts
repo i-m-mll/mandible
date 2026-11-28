@@ -401,6 +401,10 @@ function stubRailSettingsFetch(initialSetting?: string, failPut = false, additio
     { name: 'empty approval queue', method: 'GET', path: '/api/auth/queue', respond: () => jsonFixture([]) },
     { name: 'empty approval history', method: 'GET', path: '/api/auth/history', respond: () => jsonFixture([]) },
     { name: 'empty work repositories', method: 'GET', path: '/api/work/repos', respond: () => jsonFixture([]) },
+    { name: 'empty projects', method: 'GET', path: '/api/projects', respond: () => jsonFixture({ projects: [] }) },
+    { name: 'empty sidebar order', method: 'GET', path: '/api/host-preferences/sidebar-order', respond: () => jsonFixture({
+      version: 1, key: 'sidebar_order', value: { pins: {}, briefingTopLevelIds: null, projectOrder: [] }, revision: 0,
+    }) },
     ...appStartupFixtures(),
   ]).install();
   return {

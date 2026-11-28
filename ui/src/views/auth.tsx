@@ -1,7 +1,7 @@
 import { TrackedBriefingDisclosure, TrackedBriefingDocumentPanel } from './feedback/TrackedBriefingDocumentPanel';
 import { NativeSelect } from '../components/shared/NativeSelect';
 import { Icon } from '../components/icons/Icon';
-import { type RefObject, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { type ReactNode, type RefObject, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { AuthReviewRejectComposer, AuthReviewMarkdown, AuthReviewTextFile, AuthReviewDetachedDrafts, AuthReviewComments, AuthReviewCommentsButton, authReviewComparisonChoices, authReviewSelector,
   useAuthRequestReview, type AuthRequestReviewState } from './AuthRequestReview';
 import { AuthReviewNarrative } from './AuthReviewNarrative';
@@ -25,6 +25,10 @@ import { SidebarSearchFilterHeader } from '../components/shared/SidebarSearchFil
 import { IconTabList, type IconTab } from '../components/shared/IconTabList';
 import { RequestListRow } from '../components/shared/RequestListRow';
 import { SidebarItemBadge, SidebarItemRow } from '../components/shared/SidebarItemRow';
+import { SidebarArrangedList, SidebarGroupBySection, useProjectLabels, useSidebarArrangement } from '../components/shared/SidebarArrangement';
+import { useSidebarFold } from '../components/shared/sidebar-fold';
+import type { SidebarReorderBinding } from '../components/shared/sidebar-order';
+import { APPROVAL_DECLARATION } from '../types/entity-metadata';
 import type { MarkdownPreviewPolicy } from '../components/markdown/preview';
 
 import { linkifyResourceRefs as linkifyArtifactRefs } from '../resource-refs';
@@ -1757,15 +1761,19 @@ function AuthRequestDetail({
 }
 
 /** Compact sidebar list item for the auth queue sidebar layout. */
-function AuthSidebarRow({ request, selected, onSelect }: {
+function AuthSidebarRow({ request, selected, onSelect, showRepo, actions, reorder }: {
   request: AuthRequest;
   selected: boolean;
   onSelect: (id: string) => void;
+  /** Whether the row names its repository, which it does when the list is not grouped by project. */
+  showRepo: boolean;
+  actions: ReactNode;
+  reorder?: SidebarReorderBinding;
 }): JSX.Element {
   const id = getAuthId(request);
   const title = getAuthTitle(request);
   const typeMeta = AUTH_TYPE_META[getAuthType(request)];
-  const repo = request.repo?.trim() || null;
+  const repo = showRepo ? request.repo?.trim() || null : null;
   return (
     <SidebarItemRow
       itemId={id}
@@ -1780,6 +1788,8 @@ function AuthSidebarRow({ request, selected, onSelect }: {
         <SidebarItemBadge className={typeMeta.cssClass}>{typeMeta.label}</SidebarItemBadge>
         {repo ? <SidebarItemBadge>{repo}</SidebarItemBadge> : null}
       </>}
+      actions={actions}
+      reorder={reorder}
     />
   );
 }
@@ -2919,6 +2929,18 @@ export function AuthQueueView({
     return items;
   }, [sidebarItems, authSearch, typeFilter, repoFilter, branchFilter]);
 
+  const searchingApprovals = Boolean(authSearch.trim());
+  const fold = useSidebarFold('auth', searchingApprovals);
+  const arrangement = useSidebarArrangement<AuthRequest>({
+    view: 'approvals',
+    declaration: APPROVAL_DECLARATION,
+    rows: filteredSidebarItems,
+    getId: getAuthId,
+    projectLabel: useProjectLabels(),
+    rowLabel: (request) => stripMarkdownText(getAuthTitle(request)),
+    searching: searchingApprovals,
+  });
+
   // Find the selected request from whichever loaded list contains it. The
   // selection is always a full id: an `/auth/<ref>` path resolves to one first.
   const selectedListRequest = useMemo((): AuthRequest | null => {
@@ -3412,6 +3434,7 @@ export function AuthQueueView({
                   </div>
                 </div>
               )}
+              <SidebarGroupBySection options={arrangement.groupByOptions} value={arrangement.groupBy} onChange={arrangement.setGroupBy} />
                 </>
               ),
             } : undefined}
@@ -3436,14 +3459,21 @@ export function AuthQueueView({
                               : 'No approval requests.'}
                 </div>
               ) : (
-                filteredSidebarItems.map((request) => (
-                  <AuthSidebarRow
-                    key={getAuthId(request)}
-                    request={request}
-                    selected={getAuthId(request) === selectedId}
-                    onSelect={handleSelect}
-                  />
-                ))
+                <SidebarArrangedList
+                  arrangement={arrangement}
+                  fold={fold}
+                  renderRow={(request, place) => (
+                    <AuthSidebarRow
+                      key={place.key}
+                      request={request}
+                      selected={getAuthId(request) === selectedId}
+                      onSelect={handleSelect}
+                      showRepo={arrangement.groupBy !== 'project'}
+                      actions={place.pinAction}
+                      reorder={place.reorder}
+                    />
+                  )}
+                />
               )}
       </ViewSidebar>
 

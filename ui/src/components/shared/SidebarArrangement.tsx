@@ -222,6 +222,8 @@ export function SidebarArrangedList<T>({
   bodyAs = 'div',
   className,
   leading,
+  restAttributes,
+  testId,
 }: {
   arrangement: SidebarArrangementState<T>;
   fold: SidebarFold;
@@ -231,6 +233,9 @@ export function SidebarArrangedList<T>({
   className?: string;
   /** Content above Pinned, such as a leading action row. */
   leading?: ReactNode;
+  /** Attributes of the ungrouped items' container, such as a reorder list. */
+  restAttributes?: { 'data-sidebar-reorder-list': string };
+  testId?: string;
 }): JSX.Element {
   const { getId, rowLabel, pins, pinReorder, projectReorder } = arrangement;
   const row = (section: SidebarItemSection<T>, item: T) => {
@@ -253,13 +258,13 @@ export function SidebarArrangedList<T>({
   };
   const Rows = bodyAs;
   return (
-    <div className={className} {...projectReorder.list}>
+    <div className={className} data-testid={testId} {...projectReorder.list}>
       {leading}
-      {projectReorder.assistive}
-      {pinReorder.assistive}
+      {arrangement.sections.some((section) => section.kind === 'group' && section.projectId !== null) ? projectReorder.assistive : null}
+      {arrangement.sections.some((section) => section.kind === 'pinned') ? pinReorder.assistive : null}
       {arrangement.sections.map((section) => {
         if (section.kind === 'rest') {
-          return <Rows key={section.key} className="sidebar-arranged-list__rest">{section.rows.map((item) => row(section, item))}</Rows>;
+          return <Rows key={section.key} className="sidebar-arranged-list__rest" {...restAttributes}>{section.rows.map((item) => row(section, item))}</Rows>;
         }
         const expanded = fold.expanded(section.key);
         const projectId = section.kind === 'group' ? section.projectId : null;

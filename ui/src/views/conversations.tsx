@@ -3098,7 +3098,6 @@ export function ConversationsView({
   const [groupBy, setGroupBy] = useSidebarGroupBy('chat', CHAT_GROUP_BY_OPTIONS);
   const sidebarGroupLimit = normalizeSidebarGroupLimit(rawSidebarGroupLimit);
   const [canonicalProjects, setCanonicalProjects] = useState<CanonicalProject[]>([]);
-  const [canonicalProjectsReady, setCanonicalProjectsReady] = useState(false);
   const [visibleTargets, setVisibleTargets] = useState<Map<string, number>>(new Map());
   const [continuationRequests, setContinuationRequests] = useState<Array<{
     group: string;
@@ -3166,7 +3165,6 @@ export function ConversationsView({
     const showProjects = (projects: CanonicalProject[]) => {
       if (!active) return;
       setCanonicalProjects(projects);
-      setCanonicalProjectsReady(true);
     };
     const loadProjects = async () => {
       if (loadingProjects) return;
@@ -3176,10 +3174,8 @@ export function ConversationsView({
       try {
         showProjects(await listCanonicalProjects({ warm, onCached: warm ? showProjects : undefined }));
       } catch {
-        if (!active) return;
         // Keep the last good registry snapshot visible while authentication or
         // the daemon reconnects; an empty response is not authoritative here.
-        setCanonicalProjectsReady(true);
       } finally {
         loadingProjects = false;
       }
@@ -3278,10 +3274,6 @@ export function ConversationsView({
     () => JSON.parse(sidebarFiltersJson) as ConversationSidebarFilters,
     [sidebarFiltersJson],
   );
-  // A preference outage must not blank the entire Chat sidebar. Until the
-  // per-user order is available, render the durable conversation projection
-  // with its legacy starred grouping and keep reordering disabled.
-  const sidebarEnabled = canonicalProjectsReady;
   const sidebarQueryKey = useMemo(() => conversationKeys.sidebarInitial(sidebarFilters), [sidebarFilters]);
   const fetchSidebarInitial = useCallback(
     ({ signal }: { signal: AbortSignal }) => {
@@ -3291,7 +3283,7 @@ export function ConversationsView({
     },
     [registerInitialSidebarLoad, sidebarFilters],
   );
-  const sidebarLive = sidebarEnabled && viewActive;
+  const sidebarLive = viewActive;
   const cachedSnapshot = queryClient.getQueryData<import('../api').ConversationSidebarResponse>(sidebarQueryKey)?.snapshot_id;
   const terminalRead = queryClient.getQueryState(sidebarQueryKey)?.error instanceof FullTextSearchError
     || continuationRequests.some((request) => JSON.stringify(request.filters) === sidebarFiltersJson
@@ -4235,7 +4227,7 @@ export function ConversationsView({
             })() : null}
 
             <div {...projectReorder.list}>
-              {projectReorder.assistive}
+              {chatSections.groups.some((group) => group.canonicalProjectId) ? projectReorder.assistive : null}
               {chatSections.groups.map((group, index) => {
                 const project = group.canonicalProjectId ?? null;
                 const foldKey = project ? `project:${project}` : group.key;
@@ -4283,7 +4275,7 @@ export function ConversationsView({
                 if (!project) return <SidebarGroupNode key={group.key} {...common} presentation="category" />;
                 return (
                   <SidebarGroupNode
-                    key={group.key}
+                    key={foldKey}
                     {...common}
                     presentation="folder"
                     count={group.total}

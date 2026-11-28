@@ -403,7 +403,8 @@ export class HostUserPreferencesStore {
   ): Promise<AppThemePreference> {
     const safeId = safeUserId(userId);
     const filePath = this.filePath(safeId);
-    await fs.promises.mkdir(this.root, { recursive: true, mode: 0o700 });
+    // Writing this file drops Chat's retired shown projects, so carry them into the sidebar order first.
+    await this.readSidebarOrder(safeId);
     const release = await acquireLock(`${filePath}.lock`);
     try {
       const current = await readFileOrDefault(filePath, safeId);

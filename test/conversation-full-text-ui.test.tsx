@@ -42,14 +42,8 @@ beforeEach(async () => {
   vi.spyOn(api, 'listWorkflows').mockResolvedValue([]);
   vi.spyOn(api, 'getSessionIssues').mockResolvedValue([]);
   vi.spyOn(api, "listCanonicalProjects").mockResolvedValue([]);
-  vi.spyOn(api, "getChatShownProjectsPreference").mockResolvedValue({
-    version: 1, key: "chat_shown_projects", value: [], revision: 0,
-  });
-  vi.spyOn(api, "updateChatShownProjectsPreference").mockImplementation(async (value, revision) => ({
-    version: 1, key: "chat_shown_projects", value, revision: revision + 1,
-  }));
   vi.spyOn(api, "getSidebarOrderPreference").mockResolvedValue({
-    version: 1, key: "sidebar_order", value: { pinnedConversationIds: null, briefingTopLevelIds: null }, revision: 0,
+    version: 1, key: "sidebar_order", value: { pins: {}, briefingTopLevelIds: null, projectOrder: [] }, revision: 0,
   });
   vi.spyOn(api, "updateSidebarOrderPreference").mockImplementation(async (value, revision) => ({
     version: 1, key: "sidebar_order", value, revision: revision + 1,
@@ -159,12 +153,9 @@ describe('completed search snapshots in Chat', () => {
     expect(sidebar().getByText('Prior page')).toBeTruthy();
     const body = document.querySelector('.chat-history-list')!;
     body.scrollTop = 37;
-    fireEvent.click(screen.getByRole('button', { name: 'Collapse Chats' }));
     fullText();
     search('needle absent from titles');
     await tick();
-    // A search expands every node without overwriting the stored fold.
-    expect(screen.getByRole('button', { name: 'Collapse Chats' })).toBeTruthy();
     expect(body.scrollTop).toBe(37);
     expect(sidebar().getByText('Prior chat')).toBeTruthy();
     expect(sidebar().getByText('Prior page')).toBeTruthy();
@@ -177,7 +168,6 @@ describe('completed search snapshots in Chat', () => {
     expect(sidebar().queryByText('Prior page')).toBeNull();
     expect(sidebar().getByText('First match')).toBeTruthy();
     expect(sidebar().getByText('Second match')).toBeTruthy();
-    expect(sidebar().getByRole('button', { name: 'Chats' }).getAttribute('aria-description')).toBe('2 chats');
     expect(fixture.requested.some(path => path.includes('cancel=true'))).toBe(true);
   });
 

@@ -193,35 +193,22 @@ describe("instance effect policy", () => {
     roots.add(productionRoot);
     const productionPreferences = new HostUserPreferencesStore(productionRoot);
     await productionPreferences.writeAppTheme("user-one", 0, "light");
-    await productionPreferences.writeChatShownProjects("user-one", 1, [
-      { projectId: "project-one", checkoutId: "checkout-main" },
-    ]);
-    await productionPreferences.writeSidebarOrder("user-one", 0, {
-      pinnedConversationIds: ["conversation-production"],
-      briefingTopLevelIds: null,
-    });
+    const productionOrder = { pins: { chat: ["conversation-production"] }, briefingTopLevelIds: null, projectOrder: ["project-one"] };
+    await productionPreferences.writeSidebarOrder("user-one", 0, productionOrder);
     fs.cpSync(productionRoot, instance.user_preferences_root, { recursive: true });
 
     const previewPreferences = new HostUserPreferencesStore(instance.user_preferences_root);
-    expect(await previewPreferences.readAppTheme("user-one")).toMatchObject({ value: "light", revision: 2 });
-    expect(await previewPreferences.readChatShownProjects("user-one")).toMatchObject({
-      value: [{ projectId: "project-one", checkoutId: "checkout-main" }], revision: 2,
-    });
-    await previewPreferences.writeAppTheme("user-one", 2, "dark");
+    expect(await previewPreferences.readAppTheme("user-one")).toMatchObject({ value: "light", revision: 1 });
+    await previewPreferences.writeAppTheme("user-one", 1, "dark");
     await previewPreferences.writeSidebarOrder("user-one", 1, {
-      pinnedConversationIds: ["conversation-preview"],
-      briefingTopLevelIds: null,
+      pins: { chat: ["conversation-preview"] }, briefingTopLevelIds: null, projectOrder: [],
     });
-    expect(await productionPreferences.readAppTheme("user-one")).toMatchObject({ value: "light", revision: 2 });
+    expect(await productionPreferences.readAppTheme("user-one")).toMatchObject({ value: "light", revision: 1 });
     expect(await productionPreferences.readSidebarOrder("user-one")).toMatchObject({
-      value: { pinnedConversationIds: ["conversation-production"], briefingTopLevelIds: null }, revision: 1,
+      value: productionOrder, revision: 1,
     });
-    await productionPreferences.writeAppTheme("user-one", 2, "system");
-    await productionPreferences.writeChatShownProjects("user-one", 3, []);
-    expect(await previewPreferences.readAppTheme("user-one")).toMatchObject({ value: "dark", revision: 3 });
-    expect(await previewPreferences.readChatShownProjects("user-one")).toMatchObject({
-      value: [{ projectId: "project-one", checkoutId: "checkout-main" }], revision: 3,
-    });
+    await productionPreferences.writeAppTheme("user-one", 1, "system");
+    expect(await previewPreferences.readAppTheme("user-one")).toMatchObject({ value: "dark", revision: 2 });
 
     const sourceDb = path.join(path.dirname(instance.source_db_path!), "settings-source.db");
     const previewDbPath = path.join(instance.preview_root!, "settings-copy.db");

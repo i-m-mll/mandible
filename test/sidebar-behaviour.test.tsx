@@ -120,33 +120,54 @@ describe('sidebar reorder', () => {
 });
 
 describe('sidebar order preference', () => {
-  it('serializes optimistic writes without losing either field', async () => {
+  const order = (change: Partial<api.SidebarOrderPreference['value']> = {}): api.SidebarOrderPreference['value'] => ({
+    pins: {}, briefingTopLevelIds: null, projectOrder: [], ...change,
+  });
+
+  it('serializes optimistic writes from two views without losing either change', async () => {
     vi.spyOn(api, 'getSidebarOrderPreference')
-      .mockResolvedValue(preference({ pinnedConversationIds: ['old'], briefingTopLevelIds: null }, 4));
+      .mockResolvedValue(preference(order({ pins: { chat: ['old'] } }), 4));
     const update = vi.spyOn(api, 'updateSidebarOrderPreference')
+      .mockImplementation(async (value, revision) => preference(value, revision + 1));
+    const issues = renderHook(() => useSidebarOrderPreference());
+    const spaces = renderHook(() => useSidebarOrderPreference());
+    await waitFor(() => expect(issues.result.current.ready).toBe(true));
+
+    act(() => issues.result.current.patch((current) => ({ ...current, pins: { ...current.pins, issues: ['issue-a'] } })));
+    act(() => spaces.result.current.patch((current) => ({ ...current, projectOrder: ['prj-b', 'prj-a'] })));
+    await waitFor(() => expect(update).toHaveBeenCalledTimes(2));
+
+    const both = order({ pins: { chat: ['old'], issues: ['issue-a'] }, projectOrder: ['prj-b', 'prj-a'] });
+    expect(update.mock.calls.at(-1)).toEqual([both, 5]);
+    expect(issues.result.current.value).toEqual(both);
+    expect(spaces.result.current.value).toEqual(both);
+  });
+
+  it('reapplies a change to the newer order another session saved', async () => {
+    const theirs = order({ projectOrder: ['prj-theirs'] });
+    vi.spyOn(api, 'getSidebarOrderPreference')
+      .mockResolvedValueOnce(preference(order(), 1))
+      .mockResolvedValue(preference(theirs, 2));
+    const update = vi.spyOn(api, 'updateSidebarOrderPreference')
+      .mockRejectedValueOnce(new api.ApiError('conflict', 409))
       .mockImplementation(async (value, revision) => preference(value, revision + 1));
     const { result } = renderHook(() => useSidebarOrderPreference());
     await waitFor(() => expect(result.current.ready).toBe(true));
 
-    act(() => result.current.patch({ pinnedConversationIds: ['new'] }));
-    act(() => result.current.patch({ briefingTopLevelIds: ['group:one'] }));
+    act(() => result.current.patch((current) => ({ ...current, pins: { ...current.pins, spaces: ['space-a'] } })));
     await waitFor(() => expect(update).toHaveBeenCalledTimes(2));
-
-    const both = { pinnedConversationIds: ['new'], briefingTopLevelIds: ['group:one'] };
-    expect(update.mock.calls).toEqual([[both, 4], [both, 5]]);
-    expect(result.current.value).toEqual(both);
-    expect(result.current.notice).toBeNull();
+    expect(update.mock.calls[1]).toEqual([order({ pins: { spaces: ['space-a'] }, projectOrder: ['prj-theirs'] }), 2]);
   });
 
   it('rolls back a rejected write to the last durable value and exposes a failure', async () => {
-    const durable = { pinnedConversationIds: ['durable'], briefingTopLevelIds: null };
+    const durable = order({ pins: { chat: ['durable'] } });
     vi.spyOn(api, 'getSidebarOrderPreference').mockResolvedValue(preference(durable, 2));
     vi.spyOn(api, 'updateSidebarOrderPreference').mockRejectedValue(new Error('offline'));
     const { result } = renderHook(() => useSidebarOrderPreference());
     await waitFor(() => expect(result.current.ready).toBe(true));
 
-    act(() => result.current.patch({ pinnedConversationIds: ['optimistic'] }));
-    expect(result.current.value.pinnedConversationIds).toEqual(['optimistic']);
+    act(() => result.current.patch((current) => ({ ...current, pins: { chat: ['optimistic'] } })));
+    expect(result.current.value.pins.chat).toEqual(['optimistic']);
     await waitFor(() => expect(result.current.notice).not.toBeNull());
     expect(result.current.value).toEqual(durable);
   });
@@ -157,7 +178,7 @@ describe('sidebar order preference', () => {
     const write = new Promise<api.SidebarOrderPreference>((resolve) => { resolveWrite = resolve; });
     const refresh = new Promise<api.SidebarOrderPreference>((resolve) => { resolveRefresh = resolve; });
     vi.spyOn(api, 'getSidebarOrderPreference')
-      .mockResolvedValueOnce(preference({ pinnedConversationIds: ['old'], briefingTopLevelIds: null }, 4))
+      .mockResolvedValueOnce(preference(order({ pins: { chat: ['old'] } }), 4))
       .mockReturnValueOnce(refresh);
     const update = vi.spyOn(api, 'updateSidebarOrderPreference')
       .mockReturnValueOnce(write)
@@ -165,15 +186,15 @@ describe('sidebar order preference', () => {
     const { result } = renderHook(() => useSidebarOrderPreference());
     await waitFor(() => expect(result.current.ready).toBe(true));
 
-    act(() => result.current.patch({ pinnedConversationIds: ['new'] }));
+    act(() => result.current.patch((current) => ({ ...current, pins: { chat: ['new'] } })));
     await waitFor(() => expect(update).toHaveBeenCalledTimes(1));
     act(() => window.dispatchEvent(new Event('focus')));
     await waitFor(() => expect(api.getSidebarOrderPreference).toHaveBeenCalledTimes(2));
-    await act(async () => resolveWrite(preference({ pinnedConversationIds: ['new'], briefingTopLevelIds: null }, 5)));
-    await act(async () => resolveRefresh(preference({ pinnedConversationIds: ['old'], briefingTopLevelIds: null }, 4)));
+    await act(async () => resolveWrite(preference(order({ pins: { chat: ['new'] } }), 5)));
+    await act(async () => resolveRefresh(preference(order({ pins: { chat: ['old'] } }), 4)));
 
-    expect(result.current.value.pinnedConversationIds).toEqual(['new']);
-    act(() => result.current.patch({ briefingTopLevelIds: ['group:one'] }));
+    expect(result.current.value.pins.chat).toEqual(['new']);
+    act(() => result.current.patch((current) => ({ ...current, briefingTopLevelIds: ['group:one'] })));
     await waitFor(() => expect(update).toHaveBeenCalledTimes(2));
     expect(update.mock.calls[1]?.[1]).toBe(5);
   });

@@ -63,6 +63,9 @@ import { DetailPaneHeader } from '../components/shared/DetailPaneHeader';
 import { DetailPaneMenuTrigger } from '../components/shared/DetailPaneMenuTrigger';
 import { SidebarSearchFilterHeader } from '../components/shared/SidebarSearchFilterHeader';
 import { SidebarItemBadge, SidebarItemRow } from '../components/shared/SidebarItemRow';
+import { arrangedNavigationRows, SidebarArrangedList, SidebarGroupBySection, useProjectLabels, useSidebarArrangement } from '../components/shared/SidebarArrangement';
+import { useSidebarFold } from '../components/shared/sidebar-fold';
+import { ARTIFACT_DECLARATION } from '../types/entity-metadata';
 import { DetailPaneShell, type DetailPanePresentation } from '../components/shared/DetailPaneShell';
 import { DetailPaneNotice } from '../components/shared/DetailPaneNotice';
 import { useViewActive, useRegisterInitialRouteLoad } from '../app-shell';
@@ -337,8 +340,24 @@ export function ArtifactsView({
     setSelection({ reference: null, seriesRef: ref, versionNo: null });
     writeArtifactRoute(ref, null, lastWrittenRouteRef);
   }, []);
+  const searchingArtifacts = Boolean(filters.q.trim());
+  const fold = useSidebarFold('artifacts', searchingArtifacts);
+  const arrangement = useSidebarArrangement<ArtifactSeriesSummary>({
+    view: 'artifacts',
+    declaration: ARTIFACT_DECLARATION,
+    rows: series,
+    getId: seriesRef,
+    projectLabel: useProjectLabels(),
+    rowLabel: seriesTitle,
+    searching: searchingArtifacts,
+  });
+  const navigationRows = arrangedNavigationRows(arrangement, fold);
+  const navigationIndex = new Map(navigationRows.map((entry, index) => [entry.key, index]));
   const artifactListNavigation = useSidebarListNavigation({
-    items: series, getKey: seriesRef, selectedKey: selectedSeriesRef, onSelect: selectSeries,
+    items: navigationRows,
+    getKey: (entry) => entry.key,
+    selectedKey: navigationRows.find((entry) => seriesRef(entry.row) === selectedSeriesRef)?.key ?? null,
+    onSelect: (entry) => selectSeries(entry.row),
   });
   const selectVersion = (versionNo: number | null) => {
     if (!selectedSeriesRef) return;
@@ -428,6 +447,7 @@ export function ArtifactsView({
                   <input value={filters.location} placeholder="Path or locator" onChange={(e) => updateFilter('location', e.currentTarget.value)} />
                 </label>
                 </div>
+                <SidebarGroupBySection options={arrangement.groupByOptions} value={arrangement.groupBy} onChange={arrangement.setGroupBy} />
                 </>
               ),
             } : undefined}
@@ -436,11 +456,17 @@ export function ArtifactsView({
         bodyClassName="artifacts-sidebar__list"
       >
               {listQuery.isSuccess && series.length === 0 && <div className="artifacts-sidebar__empty">No artifacts</div>}
-              {series.map((entry, index) => {
-                const navigation = artifactListNavigation.getItemNavigationProps(entry, index);
+              <SidebarArrangedList
+                arrangement={arrangement}
+                fold={fold}
+                renderRow={(entry, place) => {
+                const navigation = artifactListNavigation.getItemNavigationProps(
+                  { key: place.key, row: entry, section: place.section },
+                  navigationIndex.get(place.key) ?? 0,
+                );
                 return (
                   <SidebarItemRow
-                    key={seriesRef(entry)}
+                    key={place.key}
                     selectRef={navigation.ref}
                     tabIndex={navigation.tabIndex}
                     ariaCurrent={navigation['aria-current']}
@@ -451,9 +477,12 @@ export function ArtifactsView({
                     selected={seriesRef(entry) === selectedSeriesRef}
                     onSelect={() => selectSeries(entry)}
                     badges={entry.latest_artifact?.role ? <SidebarItemBadge>{entry.latest_artifact.role}</SidebarItemBadge> : undefined}
+                    actions={place.pinAction}
+                    reorder={place.reorder}
                   />
                 );
-              })}
+                }}
+              />
       </ViewSidebar>
       <main className={`artifacts-detail${coherentSelectedArtifact && detailMetadataOpen ? ' artifacts-detail--metadata-open' : ''}`}>
         {isUnopenedEntityRoute(routeResolution) && (routeResolution.status !== 'resolving' || !coherentSelectedArtifact) ? (

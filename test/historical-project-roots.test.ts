@@ -27,7 +27,7 @@ it('associates evidenced histories through sidebar resolution without granting c
     await router.invoke({method:'POST',url,body:{root:'/earlier/moved',evidence:'Earlier verified relocation',apply:true}});
     const repeat=await router.invoke({method:'POST',url,body:{...body,apply:true}});
     expect(repeat.body).toMatchObject({report:{existing:true,sidebar_conversations:{changed:0}}});
-    const page=await router.invoke({method:'GET',url:`/api/conversations/sidebar?project_ids=${project.id}&exclude_subagents=true&limit=1`});
+    const page=await router.invoke({method:'GET',url:`/api/conversations/sidebar?exclude_subagents=true&limit=1`});
     const groups=(page.body as {groups:Array<{kind:string;total:number;next_cursor:string|null;conversations:Array<{id:string}>}>}).groups;
     const scoped=groups.find(group=>group.kind==='project')!;
     expect(scoped.total).toBe(3);expect(scoped.conversations).toHaveLength(1);expect(scoped.next_cursor).not.toBeNull();
@@ -43,7 +43,7 @@ it('associates evidenced histories through sidebar resolution without granting c
     addOrUpdateCheckout(db,other.id,{root:'/new/other'});
     const ambiguous=await router.invoke({method:'POST',url:`/api/projects/${other.id}/historical-roots`,body:{...body,apply:true}});
     expect(ambiguous.body).toMatchObject({report:{sidebar_conversations:{newly_associated:0,newly_unresolved:1}}});
-    const after=await router.invoke({method:'GET',url:`/api/conversations/sidebar?project_ids=${project.id},${other.id}&exclude_subagents=true&limit=10`});
+    const after=await router.invoke({method:'GET',url:`/api/conversations/sidebar?exclude_subagents=true&limit=10`});
     const remaining=(after.body as {groups:Array<{kind:string;conversations:Array<{id:string}>}>}).groups.find(group=>group.kind==='chats')!;
     expect(remaining.conversations.map(row=>row.id).sort()).toEqual(['neighbor','old']);
   } finally {db.close();}

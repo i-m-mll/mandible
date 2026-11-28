@@ -42,16 +42,17 @@ describe('dashboard API GET cache', () => {
   });
 
   it('does not cache a preference GET that started before a successful PUT', async () => {
-    const initial = { version: 1, key: 'chat_shown_projects', value: [], revision: 1 };
+    const value = { pins: {}, briefingTopLevelIds: null, projectOrder: [] };
+    const initial = { version: 1, key: 'sidebar_order', value, revision: 1 };
     let finish!: (response: Response) => void;
     vi.stubGlobal('fetch', vi.fn((_url, init) => init?.method === 'PUT'
       ? Promise.resolve(jsonResponse({ ...initial, revision: 2 }))
       : new Promise<Response>((resolve) => { finish = resolve; })));
-    const old = api.getChatShownProjectsPreference();
-    await api.updateChatShownProjectsPreference([], 1);
+    const old = api.getSidebarOrderPreference();
+    await api.updateSidebarOrderPreference(value, 1);
     finish(jsonResponse(initial));
     await old;
-    expect((await api.getChatShownProjectsPreference({ warm: true })).revision).toBe(2);
+    expect((await api.getSidebarOrderPreference({ warm: true })).revision).toBe(2);
   });
 
   it.each(['read', 'event'])('expires notifications after a read mark: %s', async (mode) => {
