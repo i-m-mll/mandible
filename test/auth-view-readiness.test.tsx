@@ -512,18 +512,26 @@ describe('Approval body reading position', () => {
   });
 });
 
-it('shows the highest-precedence execution phase the streamed output has reached', () => {
+it('shows the latest execution phase a real merge output has reached, and holds a reported conflict', () => {
   const executing = { ...pendingRequest, status: 'executing' };
-  const locks = consoleOutputFromText('Executing merge command\nAuth phase: \x1b[1mchecking git locks\x1b[0m...\n');
   const props = { queue: [executing], historyQueue: [], selectedAuthId: 'req-1', daemonReady: true, instance: authMainInstance,
     onApprove: () => undefined, onReject: () => undefined };
-  const view = render(<AuthQueueView {...props} outputs={{ 'req-1': locks }} />);
-  expect(screen.getByText('Checking git lock state')).toBeTruthy();
-  const preflight = appendConsoleOutput(locks, 'Auth phase: reusing submit-time merge preflight; target main is still abc.\nunrelated line\n');
-  view.rerender(<AuthQueueView {...props} outputs={{ 'req-1': preflight }} />);
-  expect(screen.getByText('Using submit-time merge check')).toBeTruthy();
-  view.rerender(<AuthQueueView {...props} outputs={{ 'req-1': appendConsoleOutput(preflight, 'CONFLICT: merge conflict in a.ts\n') }} />);
-  expect(screen.getByText('Merge needs attention in the terminal')).toBeTruthy();
+  const stages: Array<[string, string]> = [
+    ['Executing merge command…\n', 'Preparing auth merge'],
+    ['Auth phase: \x1b[1mchecking git locks\x1b[0m...\n', 'Checking git lock state'],
+    ['Auth phase: reusing submit-time merge preflight; target main is still 6ef412f.\nAuth phase: reusing retained submit-time merge tree 262a34b.\n', 'Using submit-time merge check'],
+    ['Auth phase: publishing approval-signed merge commit 0c1fd85; atomically advancing main...\nGood "git" signature for 01M7 with ECDSA key\n', 'Publishing the signed merge commit'],
+    ['MANDIBLE_MERGE_RESULT {"merge_sha":"0c1fd85"}\n[hook: Git post-merge] dependency files changed\n', 'Signed merge complete; running follow-up actions'],
+    ['CONFLICT (content): merge conflict in a.ts\n', 'Merge needs attention in the terminal'],
+    ['[hook: Compile agent instructions] Compiled agent projections.\n', 'Merge needs attention in the terminal'],
+  ];
+  let output = consoleOutputFromText('');
+  const view = render(<AuthQueueView {...props} outputs={{}} />);
+  for (const [chunk, banner] of stages) {
+    output = appendConsoleOutput(output, chunk);
+    view.rerender(<AuthQueueView {...props} outputs={{ 'req-1': output }} />);
+    expect(screen.getByText(banner)).toBeTruthy();
+  }
 });
 
 for (const savedOffset of [0, 184]) {
