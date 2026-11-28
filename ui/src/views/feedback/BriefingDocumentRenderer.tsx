@@ -108,6 +108,14 @@ const occurrenceDateTimeFormatter = new Intl.DateTimeFormat(undefined, {
   hourCycle: 'h23',
 });
 
+const publishedFormatter = new Intl.DateTimeFormat(undefined, {
+  month: 'short',
+  day: 'numeric',
+  hour: '2-digit',
+  minute: '2-digit',
+  hourCycle: 'h23',
+});
+
 function roundTimestamp(round: BriefingRoundSummary): number | null {
   const timestamp = new Date(round.created_at).getTime();
   return Number.isFinite(timestamp) ? timestamp : null;
@@ -612,12 +620,12 @@ export function BriefingDocumentRenderer({
       : matchingRound && matchingRound.round.id === round?.document?.previous_round_id ? 'previous round'
         : matchingRound?.label ?? (comparisonVersionRef ? `version ${shortRouteId(comparisonVersionRef).replace(/^artifact-version:/, '')}` : null);
   const publishedAt = selectedSummary ? roundTimestamp(selectedSummary) : null;
-  const artifactLink = artifactVersionRef && (
-    <a href={artifactDetailHref(displayResourceRef(artifactVersionRef))} {...appTip('Go to artifact version')}>
-      {displayResourceRef(artifactVersionRef)}
+  const artifactLink = round?.logical_artifact_id && (
+    <a href={artifactDetailHref(displayResourceRef(round.logical_artifact_id))} {...appTip('Go to artifact')}>
+      {displayResourceRef(round.logical_artifact_id)}
     </a>
   );
-  const published = publishedAt === null ? null : `Published ${occurrenceDateTimeFormatter.format(publishedAt)}`;
+  const published = publishedAt === null ? null : `Published ${publishedFormatter.format(publishedAt)}`;
   const paneRowMetadata: DetailPaneMetadata | undefined = artifactLink
     ? published ? [artifactLink, published] : [artifactLink]
     : published ? [published] : undefined;

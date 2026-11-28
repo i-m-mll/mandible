@@ -3448,6 +3448,8 @@ export type BriefingRoundSummary = {
 
 export type BriefingProjection = BriefingRoundProjection & {
   briefing_id: string;
+  /** The Artifact whose versions the rounds pin. */
+  logical_artifact_id: string | null;
   title: string;
   description: string | null;
   publication_mode: 'reviewed-document' | 'published-report' | null;
@@ -4546,6 +4548,7 @@ export function normalizeBriefingProjection(payload: unknown): BriefingProjectio
     ...projection,
     valid: projection.valid && identityValid && overlaysValid,
     briefing_id: briefingId,
+    logical_artifact_id: briefingOptionalString(briefing.logical_artifact_id),
     title: briefingString(briefing.title),
     description: briefingOptionalString(briefing.description),
     publication_mode: briefing.publication_mode === 'reviewed-document' || briefing.publication_mode === 'published-report'
