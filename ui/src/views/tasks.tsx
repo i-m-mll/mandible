@@ -938,6 +938,12 @@ export function TasksView({ sidebarHidden, initialTaskKey }: TasksViewProps): JS
     searching,
     filtered: searching || taskQuery.constrained > 0,
   });
+  const selectTask = (item: TaskInventoryItem) => {
+    setSelectedKey(item.key);
+    if (currentRoute().tab === 'tasks') {
+      replaceRoute(routeWithParams({ kind: 'view', tab: 'tasks' }, { task: item.key }));
+    }
+  };
 
   const selected = useMemo(
     () => tasks.find((item) => item.key === selectedKey) ?? (explicitSelection ? null : tasks[0]) ?? null,
@@ -1263,7 +1269,9 @@ export function TasksView({ sidebarHidden, initialTaskKey }: TasksViewProps): JS
           <div className="tasks-sidebar__empty">No tasks match your search and filters.</div>
         ) : (
           <SidebarArrangedList
+            ariaLabel="Tasks"
             selectedId={selected?.key ?? null}
+            onSelect={selectTask}
             arrangement={arrangement}
             fold={fold}
             renderRow={(item, place) => (
@@ -1278,12 +1286,7 @@ export function TasksView({ sidebarHidden, initialTaskKey }: TasksViewProps): JS
               selectionDescription={freshnessTitle(item)}
               selected={selected?.key === item.key}
               ariaCurrent={selected?.key === item.key ? 'true' : undefined}
-              onSelect={() => {
-                setSelectedKey(item.key);
-                if (currentRoute().tab === 'tasks') {
-                  replaceRoute(routeWithParams({ kind: 'view', tab: 'tasks' }, { task: item.key }));
-                }
-              }}
+              onSelect={() => selectTask(item)}
               badges={item.source_kind === 'mandible' ? (
                 <>
                   <SidebarItemBadge>

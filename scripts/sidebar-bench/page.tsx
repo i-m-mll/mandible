@@ -6,13 +6,13 @@ import { useEffect, useMemo, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 
 import '../../ui/src/style.css';
-import { arrangedNavigationRows, SidebarArrangedList, useSidebarArrangement } from '../../ui/src/components/shared/SidebarArrangement';
-import { arrangeSidebarItems, sidebarSectionRows } from '../../ui/src/components/shared/sidebar-arrangement';
+import { SidebarArrangedList, useSidebarArrangement } from '../../ui/src/components/shared/SidebarArrangement';
+import { arrangeSidebarItems } from '../../ui/src/components/shared/sidebar-arrangement';
+import { flattenSidebarTree } from '../../ui/src/components/shared/sidebar-tree';
 import { useSidebarFold } from '../../ui/src/components/shared/sidebar-fold';
 import { SidebarItemBadge, SidebarItemRow } from '../../ui/src/components/shared/SidebarItemRow';
 import { issueState } from '../../ui/src/components/shared/status';
 import { useEntityQuery } from '../../ui/src/components/shared/EntityFilterMenu';
-import { useSidebarListNavigation } from '../../ui/src/hooks/useSidebarListNavigation';
 import { renderInlineMarkdown, stripMarkdownText } from '../../ui/src/lib/markdown';
 import { matchesEntityFilter, parseEntityFilter } from '../../ui/src/query/entity-filter';
 import { sortEntityRows } from '../../ui/src/query/entity-sort';
@@ -33,8 +33,8 @@ const allRows: IssueRow[] = fixture.repos
   .flatMap((repo) => repo.issues.map((issue) => ({ issue, repo })))
   .sort((left, right) => Date.parse(right.issue.created_at) - Date.parse(left.issue.created_at));
 
-type Probe = { ready: boolean; filter(value: string): void };
-const probe: Probe = { ready: false, filter: () => undefined };
+type Probe = { ready: boolean; filter(value: string): void; largestSection: string | null };
+const probe: Probe = { ready: false, filter: () => undefined, largestSection: null };
 
 function IssuesSidebar() {
   const [filter, setFilter] = useState(INITIAL_FILTER);
@@ -58,37 +58,30 @@ function IssuesSidebar() {
     filtered: filter !== INITIAL_FILTER,
   });
   const showRepoLabels = arrangement.groupBy !== 'project';
-  const navigationRows = arrangedNavigationRows(arrangement, fold);
-  const navigationIndex = new Map(navigationRows.map((entry, index) => [entry.key, index]));
-  const navigation = useSidebarListNavigation({
-    items: navigationRows,
-    getKey: (entry) => entry.key,
-    selectedKey: navigationRows.find((entry) => itemId(entry.row) === selected)?.key ?? null,
-    onSelect: (entry) => setSelected(itemId(entry.row)),
-  });
   useEffect(() => {
     probe.ready = arrangement.order.ready;
     probe.filter = setFilter;
+    probe.largestSection = arrangement.sections
+      .filter((section) => section.kind === 'group' && section.projectId !== null)
+      .reduce<{ key: string; size: number } | null>((best, section) => (
+        best && best.size >= section.rows.length ? best : { key: section.key, size: section.rows.length }
+      ), null)?.key ?? null;
   });
 
   return (
     <SidebarArrangedList
+      ariaLabel="Issues"
       className="issues-list"
       arrangement={arrangement}
       fold={fold}
+      selectedId={selected}
+      onSelect={(item) => setSelected(itemId(item))}
       renderRow={(item, place) => {
-        const props = navigation.getItemNavigationProps(
-          { key: place.key, row: item, section: place.section },
-          navigationIndex.get(place.key) ?? 0,
-        );
         const title = stripMarkdownText(item.issue.title);
         return (
           <SidebarItemRow
             key={place.key}
-            selectRef={props.ref}
-            tabIndex={props.tabIndex}
-            ariaCurrent={props['aria-current']}
-            onKeyDown={props.onKeyDown}
+            ariaCurrent={selected === itemId(item) ? 'true' : undefined}
             label={title}
             content={<span dangerouslySetInnerHTML={{ __html: renderInlineMarkdown(item.issue.title) }} />}
             itemId={itemId(item)}
@@ -130,7 +123,7 @@ async function until(condition: () => boolean, description: string, deadlineMs =
   }
 }
 
-const scroller = () => document.querySelector<HTMLElement>('.view-sidebar__body')!;
+const scroller = () => document.querySelector<HTMLElement>('.sidebar-tree')!;
 const mountedRows = () => document.querySelectorAll('[data-sidebar-item]').length;
 const median = (values: number[]) => [...values].sort((a, b) => a - b)[Math.floor(values.length / 2)]!;
 const ms = (value: number) => Math.round(value * 10) / 10;
@@ -163,12 +156,19 @@ const bench = {
   },
 
   async fold() {
-    const largest = [...document.querySelectorAll<HTMLElement>('.sidebar-group-node--folder')]
-      .map((node) => [node, node.querySelectorAll('[data-sidebar-item]').length] as const)
-      .reduce((best, candidate) => (candidate[1] > best[1] ? candidate : best))[0]
-      .querySelector('.sidebar-group-node__heading')!.id;
-    const disclosure = () => document.getElementById(largest)!.parentElement!
-      .querySelector<HTMLButtonElement>(':scope > .sidebar-group-node__disclosure')!;
+    const largest = `sidebar-${probe.largestSection!.replace(/[^A-Za-z0-9_-]/g, '-')}-disclosure`;
+    const disclosure = () => document.getElementById(largest) as HTMLButtonElement;
+    // A windowed tree mounts the header only near the viewport: scroll to it as a user would.
+    const element = scroller();
+    element.scrollTop = 0;
+    await nextFrame();
+    while (!disclosure()) {
+      if (element.scrollTop + element.clientHeight >= element.scrollHeight - 1) throw new Error(`${largest} never mounted`);
+      element.scrollTop += element.clientHeight;
+      await nextFrame();
+    }
+    disclosure().scrollIntoView({ block: 'nearest' });
+    await nextFrame();
     const label = disclosure().getAttribute('aria-label');
     const collapse = await timed(() => disclosure().click());
     const mountedFolded = mountedRows();
@@ -177,9 +177,9 @@ const bench = {
   },
 
   async select() {
-    const rows = document.querySelectorAll<HTMLButtonElement>('[data-sidebar-item]');
-    const first = await timed(() => rows[Math.min(40, rows.length - 1)]!.click());
-    const second = await timed(() => rows[Math.min(41, rows.length - 1)]!.click());
+    const row = (index: number) => document.querySelectorAll<HTMLButtonElement>('[data-sidebar-item]')[index]!;
+    const first = await timed(() => row(10).click());
+    const second = await timed(() => row(11).click());
     return { first, second };
   },
 
@@ -240,7 +240,7 @@ const bench = {
         projectLabel,
       });
       const t2 = performance.now();
-      sidebarSectionRows(sections, itemId, () => true);
+      flattenSidebarTree({ sections, getId: itemId, expanded: () => true, leading: false });
       const t3 = performance.now();
       sortTimes.push(t1 - t0);
       arrangeTimes.push(t2 - t1);

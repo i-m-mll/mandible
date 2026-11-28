@@ -61,7 +61,7 @@ import { DetailPaneHeader, metadataItems } from '../components/shared/DetailPane
 import { command, useRegisterCommands, type RegistryCommand } from '../commands';
 import { SidebarSearchFilterHeader } from '../components/shared/SidebarSearchFilterHeader';
 import { SidebarItemBadge, SidebarItemRow } from '../components/shared/SidebarItemRow';
-import { arrangedNavigationRows, SidebarArrangedList, storedSidebarSort, useSidebarArrangement } from '../components/shared/SidebarArrangement';
+import { SidebarArrangedList, storedSidebarSort, useSidebarArrangement } from '../components/shared/SidebarArrangement';
 import { EntityFilterMenu, entityFilterCount, useEntityQuery } from '../components/shared/EntityFilterMenu';
 import { entityQueryModel, matchesEntityFilter, parseEntityFilter, withFieldValues } from '../query/entity-filter';
 import { sortEntityRows } from '../query/entity-sort';
@@ -72,7 +72,6 @@ import { DetailPaneShell, type DetailPanePresentation } from '../components/shar
 import { DetailPaneNotice } from '../components/shared/DetailPaneNotice';
 import { useViewActive, useRegisterInitialRouteLoad } from '../app-shell';
 import { artifactLinkBadgeLabel } from '../lib/format';
-import { useSidebarListNavigation } from '../hooks/useSidebarListNavigation';
 import { readPersistedViewState, usePersistedViewState } from '../hooks/usePersistedViewState';
 
 type ArtifactsViewProps = {
@@ -338,14 +337,6 @@ export function ArtifactsView({
     setSelection({ reference: null, seriesRef: ref, versionNo: null });
     writeArtifactRoute(ref, null, lastWrittenRouteRef);
   }, []);
-  const navigationRows = arrangedNavigationRows(arrangement, fold);
-  const navigationIndex = new Map(navigationRows.map((entry, index) => [entry.key, index]));
-  const artifactListNavigation = useSidebarListNavigation({
-    items: navigationRows,
-    getKey: (entry) => entry.key,
-    selectedKey: navigationRows.find((entry) => seriesRef(entry.row) === selectedSeriesRef)?.key ?? null,
-    onSelect: (entry) => selectSeries(entry.row),
-  });
   const selectVersion = (versionNo: number | null) => {
     if (!selectedSeriesRef) return;
     setSelection({ reference: null, seriesRef: selectedSeriesRef, versionNo });
@@ -402,21 +393,16 @@ export function ArtifactsView({
       >
               {listQuery.isSuccess && arrangement.sections.length === 0 && <div className="artifacts-sidebar__empty">No artifacts</div>}
               <SidebarArrangedList
+                ariaLabel="Artifacts"
                 selectedId={selectedSeriesRef}
+                onSelect={selectSeries}
                 arrangement={arrangement}
                 fold={fold}
                 renderRow={(entry, place) => {
-                const navigation = artifactListNavigation.getItemNavigationProps(
-                  { key: place.key, row: entry, section: place.section },
-                  navigationIndex.get(place.key) ?? 0,
-                );
                 return (
                   <SidebarItemRow
                     key={place.key}
-                    selectRef={navigation.ref}
-                    tabIndex={navigation.tabIndex}
-                    ariaCurrent={navigation['aria-current']}
-                    onKeyDown={navigation.onKeyDown}
+                    ariaCurrent={seriesRef(entry) === selectedSeriesRef ? 'true' : undefined}
                     label={seriesTitle(entry)}
                     selectionLabel={seriesTitle(entry)}
                     selectionDescription={shortSeriesId(seriesRef(entry))}

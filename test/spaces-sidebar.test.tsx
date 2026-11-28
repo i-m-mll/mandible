@@ -8,6 +8,7 @@
 // sidebarHidden contract.
 
 import { render, screen, cleanup, fireEvent, waitFor, within } from './helpers/dom.js';
+import { treeBranch } from './helpers/sidebar-tree';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 // Mock the seed POST so the SpaceSeedDialog mount path doesn't hit a daemon.
@@ -100,16 +101,16 @@ beforeEach(() => {
 });
 
 /** The project node headed `name`. */
-const projectNode = (name: string) => screen.getByRole('button', { name: new RegExp(`^${name}`) }).closest('section')!;
-const projectNodeOrder = () => Array.from(screen.getByTestId('spaces-tree-scroll').querySelectorAll('section'))
-  .map((node) => node.querySelector('.sidebar-group-node__heading')?.textContent);
+const projectNode = (name: string) => treeBranch(screen.getByRole('button', { name: new RegExp(`^${name}`) }));
+const projectNodeOrder = () => Array.from(screen.getByTestId('spaces-tree-scroll').querySelectorAll('.sidebar-group-node--folder .sidebar-group-node__heading'))
+  .map((heading) => heading.textContent);
 
 afterEach(() => {
   cleanup();
 });
 
-const spaceOrder = (group: HTMLElement) =>
-  within(group).getAllByText(/^(Backlog|Roadmap)$/).map((node) => node.textContent);
+const spaceOrder = (group: ReturnType<typeof treeBranch>) =>
+  group.getAllByText(/^(Backlog|Roadmap)$/).map((node) => node.textContent);
 
 describe('SpacesSidebar render + grouping', () => {
   it('keeps pending reads quiet, preserves loaded rows on refresh and shows only confirmed emptiness', async () => {

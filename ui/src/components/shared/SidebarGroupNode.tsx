@@ -6,6 +6,7 @@ import { DisclosureChevronIcon } from './DisclosureChevronIcon';
 import { SidebarDisclosureRegion } from './SidebarDisclosureRegion';
 import { SidebarItemOverflowMenu } from './SidebarItemRow';
 import { SidebarReorderHandle } from './SidebarReorderHandle';
+import { SIDEBAR_TREE_PRIMARY, useSidebarTreeRow } from './SidebarTree';
 import type { MandibleCommand } from '../../commands';
 import type { SidebarDropTarget, SidebarReorderBinding } from './sidebar-order';
 
@@ -29,7 +30,6 @@ type SidebarGroupNodeCommonProps = {
   bodyAs?: 'div' | 'ul';
   className?: string;
   bodyClassName?: string;
-  bodyAttributes?: { 'data-sidebar-reorder-list': string };
   showDisclosure?: boolean;
   canShowMore?: boolean;
   loadingMore?: boolean;
@@ -90,37 +90,10 @@ export function SidebarGroupNode(props: SidebarGroupNodeProps): JSX.Element | nu
   return <SidebarGroupNodeFrame {...props} />;
 }
 
-function SidebarGroupNodeFrame({
-  id,
-  label,
-  headingDescription,
-  count,
-  countLabel,
-  countVisibility = 'always',
-  presentation,
-  expanded,
-  onToggle,
-  selection,
-  leadingIcon,
-  children,
-  bodyAs = 'div',
-  className = '',
-  bodyClassName = '',
-  bodyAttributes,
-  showDisclosure = true,
-  canShowMore = false,
-  loadingMore = false,
-  onShowMore,
-  testIds,
-  action,
-  overflow,
-  reorder,
-  drop,
-}: SidebarGroupNodeProps): JSX.Element {
-  const headingId = `${id}-heading`;
-  const disclosureId = `${id}-disclosure`;
+function SidebarGroupNodeFrame(props: SidebarGroupNodeProps): JSX.Element {
+  const { id, expanded, selection, children, bodyAs = 'div', bodyClassName = '', showDisclosure = true, canShowMore = false, loadingMore = false, onShowMore, testIds, drop } = props;
   const bodyId = `${id}-body`;
-  const controllerId = selection && showDisclosure ? disclosureId : headingId;
+  const controllerId = selection && showDisclosure ? `${id}-disclosure` : `${id}-heading`;
   const showMore = canShowMore && onShowMore ? (
     <button
       type="button"
@@ -142,6 +115,64 @@ function SidebarGroupNodeFrame({
       {showMore ? <div className="sidebar-group-node__show-more-row">{showMore}</div> : null}
     </>
   );
+
+  return (
+    <section
+      className={sidebarGroupNodeClassName(props)}
+      aria-labelledby={`${id}-heading`}
+      data-testid={testIds?.root}
+      {...drop?.handlers}
+    >
+      <SidebarGroupNodeHeader {...props} controls={bodyId} />
+      <SidebarDisclosureRegion
+        id={bodyId}
+        controllerId={controllerId}
+        expanded={expanded}
+        contentAs={bodyAs}
+        contentClassName={bodyClassName}
+      >
+        {body}
+      </SidebarDisclosureRegion>
+    </section>
+  );
+}
+
+/** The classes of a group node's element, which its header's presentation reads. */
+export function sidebarGroupNodeClassName({
+  presentation, expanded, selection, leadingIcon, count, countVisibility = 'always', reorder, drop, className = '',
+}: Pick<SidebarGroupNodeProps, 'presentation' | 'expanded' | 'selection' | 'leadingIcon' | 'count' | 'countVisibility' | 'reorder' | 'drop' | 'className'>): string {
+  return `sidebar-group-node sidebar-group-node--${presentation}${expanded ? ' sidebar-group-node--expanded' : ''}${selection ? ' sidebar-group-node--selectable' : ''}${leadingIcon ? ' sidebar-group-node--with-icon' : ''}${count === undefined ? ' sidebar-group-node--without-count' : ''}${countVisibility === 'interaction' ? ' sidebar-group-node--interaction-count' : ''}${reorder ? ' sidebar-reorder-item' : ''}${reorder?.dragging ? ' sidebar-reorder-item--dragging' : ''}${reorder?.dropTarget ? ' sidebar-reorder-item--drop-target' : ''}${drop?.active ? ' sidebar-group-node--drop-target' : ''}${className ? ` ${className}` : ''}`;
+}
+
+export type SidebarGroupNodeHeaderProps = Omit<SidebarGroupNodeProps, 'children' | 'derived' | 'bodyAs' | 'bodyClassName' | 'canShowMore' | 'loadingMore' | 'onShowMore'> & {
+  /** The id of the element the header folds, when there is one. */
+  controls?: string;
+};
+
+/**
+ * A group node's header: its heading, disclosure, reorder handle and actions. A windowed tree renders it as a row,
+ * inside an element with `sidebarGroupNodeClassName`.
+ */
+export function SidebarGroupNodeHeader({
+  id,
+  label,
+  headingDescription,
+  count,
+  countLabel,
+  expanded,
+  onToggle,
+  selection,
+  leadingIcon,
+  showDisclosure = true,
+  testIds,
+  action,
+  overflow,
+  reorder,
+  controls,
+}: SidebarGroupNodeHeaderProps): JSX.Element {
+  const tree = useSidebarTreeRow();
+  const headingId = `${id}-heading`;
+  const disclosureId = `${id}-disclosure`;
   const toggleFromHeader = (event: ReactMouseEvent<HTMLDivElement>) => {
     const target = event.target as Element;
     if (target.closest('button, a, input, select, textarea, [role="button"]')) return;
@@ -151,84 +182,69 @@ function SidebarGroupNodeFrame({
     selection?.onSelect();
     onToggle();
   };
-
   return (
-    <section
-      className={`sidebar-group-node sidebar-group-node--${presentation}${expanded ? ' sidebar-group-node--expanded' : ''}${selection ? ' sidebar-group-node--selectable' : ''}${leadingIcon ? ' sidebar-group-node--with-icon' : ''}${count === undefined ? ' sidebar-group-node--without-count' : ''}${countVisibility === 'interaction' ? ' sidebar-group-node--interaction-count' : ''}${reorder ? ' sidebar-reorder-item' : ''}${reorder?.dragging ? ' sidebar-reorder-item--dragging' : ''}${reorder?.dropTarget ? ' sidebar-reorder-item--drop-target' : ''}${drop?.active ? ' sidebar-group-node--drop-target' : ''}${className ? ` ${className}` : ''}`}
-      aria-labelledby={headingId}
-      data-testid={testIds?.root}
-      {...drop?.handlers}
+    <div
+      className={`sidebar-group-node__header contextual-action-owner${selection?.selected ? ' sidebar-group-node__header--selected' : ''}`}
+      {...reorder?.root}
+      onClick={toggleFromHeader}
     >
-      <div
-        className={`sidebar-group-node__header contextual-action-owner${selection?.selected ? ' sidebar-group-node__header--selected' : ''}`}
-        {...reorder?.root}
-        onClick={toggleFromHeader}
+      <button
+        id={headingId}
+        type="button"
+        className="sidebar-group-node__heading"
+        aria-expanded={selection ? undefined : expanded}
+        aria-controls={selection ? undefined : controls}
+        aria-current={selection?.selected ? 'page' : undefined}
+        aria-label={selection?.label}
+        aria-description={headingDescription}
+        data-testid={testIds?.heading}
+        aria-describedby={reorder?.control['aria-describedby']}
+        aria-keyshortcuts={reorder?.control['aria-keyshortcuts']}
+        tabIndex={tree?.tabIndex}
+        {...tree && SIDEBAR_TREE_PRIMARY}
+        onKeyDown={reorder?.control.onKeyDown}
+        onClick={activateHeading}
       >
+        {leadingIcon ? <span className="sidebar-group-node__leading" aria-hidden="true">{leadingIcon}</span> : null}
+        <FadeText as="strong">{label}</FadeText>
+        {count === undefined ? null : <em className="sidebar-group-node__count" aria-label={countLabel}>{count}</em>}
+      </button>
+      {showDisclosure ? (
         <button
-          id={headingId}
+          id={disclosureId}
           type="button"
-          className="sidebar-group-node__heading"
-          aria-expanded={selection ? undefined : expanded}
-          aria-controls={selection ? undefined : bodyId}
-          aria-current={selection?.selected ? 'page' : undefined}
-          aria-label={selection?.label}
-          aria-description={headingDescription}
-          data-testid={testIds?.heading}
-          aria-describedby={reorder?.control['aria-describedby']}
-          aria-keyshortcuts={reorder?.control['aria-keyshortcuts']}
-          onKeyDown={reorder?.control.onKeyDown}
-          onClick={activateHeading}
+          className="sidebar-group-node__disclosure"
+          aria-label={`${expanded ? 'Collapse' : 'Expand'} ${label}`}
+          aria-expanded={expanded}
+          aria-controls={controls}
+          tabIndex={tree ? -1 : undefined}
+          onClick={onToggle}
         >
-          {leadingIcon ? <span className="sidebar-group-node__leading" aria-hidden="true">{leadingIcon}</span> : null}
-          <FadeText as="strong">{label}</FadeText>
-          {count === undefined ? null : <em className="sidebar-group-node__count" aria-label={countLabel}>{count}</em>}
+          <DisclosureChevronIcon expanded={expanded} />
         </button>
-        {showDisclosure ? (
-          <button
-            id={disclosureId}
-            type="button"
-            className="sidebar-group-node__disclosure"
-            aria-label={`${expanded ? 'Collapse' : 'Expand'} ${label}`}
-            aria-expanded={expanded}
-            aria-controls={bodyId}
-            onClick={onToggle}
-          >
-            <DisclosureChevronIcon expanded={expanded} />
-          </button>
-        ) : null}
-        {reorder?.handleOnly ? (
-          <span className="sidebar-group-node__reorder-slot contextual-action-group">
-            <SidebarReorderHandle binding={reorder} testId={testIds?.dragHandle} />
-          </span>
-        ) : null}
-        {action || overflow?.commands.length ? (
-          <span className={`sidebar-group-node__action-slot contextual-action-group${action?.persistentWhenExpanded && expanded ? ' contextual-action-group--persistent' : ''}`}>
-            {action ? (
-              <ContextualAction
-                className="sidebar-group-node__action"
-                aria-label={action.label}
-                title={action.label}
-                data-testid={testIds?.action}
-                onClick={action.onPress}
-              >
-                {action.icon}
-              </ContextualAction>
-            ) : null}
-            {overflow ? <SidebarItemOverflowMenu label={overflow.label} commands={overflow.commands} /> : null}
-          </span>
-        ) : null}
-      </div>
-      <SidebarDisclosureRegion
-        id={bodyId}
-        controllerId={controllerId}
-        expanded={expanded}
-        contentAs={bodyAs}
-        contentClassName={bodyClassName}
-        contentAttributes={bodyAttributes}
-      >
-        {body}
-      </SidebarDisclosureRegion>
-    </section>
+      ) : null}
+      {reorder?.handleOnly ? (
+        <span className="sidebar-group-node__reorder-slot contextual-action-group">
+          <SidebarReorderHandle binding={reorder} testId={testIds?.dragHandle} />
+        </span>
+      ) : null}
+      {action || overflow?.commands.length ? (
+        <span className={`sidebar-group-node__action-slot contextual-action-group${action?.persistentWhenExpanded && expanded ? ' contextual-action-group--persistent' : ''}`}>
+          {action ? (
+            <ContextualAction
+              className="sidebar-group-node__action"
+              aria-label={action.label}
+              title={action.label}
+              data-testid={testIds?.action}
+              onClick={action.onPress}
+            >
+              {action.icon}
+            </ContextualAction>
+          ) : null}
+          {overflow ? <SidebarItemOverflowMenu label={overflow.label} commands={overflow.commands} /> : null}
+        </span>
+      ) : null}
+    </div>
   );
 }
 

@@ -65,7 +65,7 @@ const html = `<!doctype html>
   <head><meta charset="utf-8"><link rel="stylesheet" href="/page.css"></head>
   <body style="margin:0">
     <aside class="view-sidebar" style="width:${VIEWPORT.width}px;height:${VIEWPORT.height}px;display:flex;flex-direction:column">
-      <div class="view-sidebar__body" style="flex:1;min-height:0;overflow-y:auto"><div id="sidebar"></div></div>
+      <div id="sidebar" class="view-sidebar__body" style="flex:1;min-height:0;overflow-y:auto"></div>
     </aside>
     <script type="module" src="/page.js"></script>
   </body>

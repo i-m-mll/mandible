@@ -2236,20 +2236,6 @@ export function AuthQueueView({
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [initialRequestId]);
 
-  // Bug: bdcc1f5 / review D2 (issue f59b5bd) — scroll the deep-linked row into
-  // view keyed on the current selection; each re-run cancels the stale timer so
-  // a superseded selection can never scroll.
-  useEffect(() => {
-    if (!selectedId || deepLinkRef.current.selection !== selectedId) return;
-    const timer = setTimeout(() => {
-      const el = document.querySelector(`[data-sidebar-item="${selectedId}"]`);
-      if (el) {
-        el.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
-      }
-    }, 200);
-    return () => clearTimeout(timer);
-  }, [selectedId]);
-
   // Use a ref for timeout tracking so we can clean up
   const timersRef = useRef<Map<string, ReturnType<typeof setTimeout>>>(new Map());
 
@@ -3023,7 +3009,9 @@ export function AuthQueueView({
                 </div>
               ) : (
                 <SidebarArrangedList
+                  ariaLabel="Approval requests"
                   selectedId={selectedId}
+                  onSelect={(request) => handleSelect(getAuthId(request))}
                   arrangement={arrangement}
                   fold={fold}
                   renderRow={(request, place) => (

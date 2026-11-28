@@ -36,6 +36,8 @@ function Harness({ rows, filtered }: { rows: Row[]; filtered: boolean }) {
   });
   return (
     <SidebarArrangedList
+      ariaLabel="Tasks"
+      selectedId={null}
       arrangement={arrangement}
       fold={fold}
       renderRow={(row, place) => (
@@ -57,6 +59,15 @@ afterEach(() => {
   vi.restoreAllMocks();
   window.localStorage.clear();
 });
+
+/** The rows of the tree section headed `label`, by their selection labels, or null when it is not shown. */
+function section(label: string): string[] | null {
+  const rows = screen.getAllByRole('treeitem');
+  const start = rows.findIndex((row) => row.getAttribute('aria-level') === '1' && within(row).queryByRole('button', { name: label }));
+  if (start < 0) return null;
+  const end = rows.findIndex((row, index) => index > start && row.getAttribute('aria-level') === '1');
+  return rows.slice(start + 1, end < 0 ? undefined : end).map((row) => row.querySelector('.sidebar-item-row__select')!.getAttribute('aria-label')!);
+}
 
 async function choose(menu: string, item: string) {
   fireEvent.click(screen.getByRole('button', { name: menu }));
@@ -81,20 +92,19 @@ describe('sidebar categories', () => {
     const saved = update.mock.calls[0][0];
     expect(saved.pins.tasks).toEqual([]);
     expect(saved.categories.tasks).toEqual([{ id: expect.any(String), label: 'Later', itemIds: ['a'] }]);
-    const later = screen.getByRole('region', { name: 'Later' });
-    expect(within(later).getByRole('button', { name: 'Select a' })).toBeTruthy();
+    expect(section('Later')).toEqual(['Select a']);
 
     await choose('Actions for A', 'Remove from Later');
     await waitFor(() => expect(update).toHaveBeenCalledTimes(2));
     expect(update.mock.calls[1][0].categories.tasks).toEqual([{ id: saved.categories.tasks![0].id, label: 'Later', itemIds: [] }]);
-    expect(screen.getByRole('region', { name: 'Later' })).toBeTruthy();
+    expect(section('Later')).toEqual([]);
 
     act(() => view.rerender(<Harness rows={rows} filtered />));
-    expect(screen.queryByRole('region', { name: 'Later' })).toBeNull();
+    expect(section('Later')).toBeNull();
 
     await choose('Actions for B', 'Move B to Later');
-    await waitFor(() => expect(screen.getByRole('region', { name: 'Later' })).toBeTruthy());
+    await waitFor(() => expect(section('Later')).toEqual(['Select b']));
     act(() => view.rerender(<Harness rows={[{ id: 'a' }]} filtered />));
-    expect(screen.queryByRole('region', { name: 'Later' })).toBeNull();
+    expect(section('Later')).toBeNull();
   });
 });

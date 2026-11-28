@@ -291,12 +291,38 @@
   opacity: 0.65;
 }
 
-/* Windowed sidebar rows: each row box contains its margins so its measured height is its flow height. */
-.sidebar-row-window__row {
-  display: flow-root;
+/* The windowed sidebar tree scrolls itself; each row is placed at its offset with its declared height. */
+.view-sidebar__body:has(> .sidebar-tree) {
+  display: flex;
+  flex-direction: column;
+}
+
+.sidebar-tree {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
   overflow-anchor: none;
 }
 
-.sidebar-row-window__gap {
-  overflow-anchor: none;
+.sidebar-tree__rows {
+  position: relative;
+  width: 100%;
+}
+
+.sidebar-tree__row {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 100%;
+  box-sizing: border-box;
+}
+
+.sidebar-tree__row--section {
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-end;
+}
+
+.sidebar-tree .sidebar-group-node {
+  margin: 0;
 }

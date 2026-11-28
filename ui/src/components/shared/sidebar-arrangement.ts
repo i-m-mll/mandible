@@ -157,17 +157,6 @@ export function arrangeSidebarItems<T>(input: SidebarArrangementInput<T>): Sideb
   return sections;
 }
 
-/** Each row of `sections` with the key that is unique to its place, in display order. */
-export function sidebarSectionRows<T>(
-  sections: readonly SidebarItemSection<T>[],
-  getId: (row: T) => string,
-  expanded: (section: SidebarItemSection<T>) => boolean = () => true,
-): Array<{ key: string; row: T; section: SidebarItemSection<T> }> {
-  return sections.flatMap((section) => (expanded(section)
-    ? section.rows.map((row) => ({ key: `${section.key}/${getId(row)}`, row, section }))
-    : []));
-}
-
 /** `ids` with `id` pinned last, or with it removed. */
 export function togglePinnedId(ids: readonly string[], id: string): string[] {
   return ids.includes(id) ? ids.filter((candidate) => candidate !== id) : [...ids, id];

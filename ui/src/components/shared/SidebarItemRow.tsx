@@ -1,5 +1,5 @@
 import { Icon } from '../icons/Icon';
-import { type ReactNode, useCallback, useLayoutEffect, useRef, useState, type KeyboardEventHandler } from 'react';
+import { type ReactNode, useRef, useState, type KeyboardEventHandler } from 'react';
 import { FadeText } from '@window-shell/react/indicators';
 import { useAnchoredMenu } from '../../hooks/useAnchoredMenu';
 import type { MandibleCommand } from '../../commands';
@@ -8,6 +8,7 @@ import { appTip } from './AppHoverTips';
 import { ContextualAction } from './ContextualAction';
 import { OfficialProviderMark, type OfficialProviderMarkKind } from './OfficialProviderMark';
 import { SidebarReorderHandle } from './SidebarReorderHandle';
+import { SIDEBAR_TREE_PRIMARY, useSidebarTreeRow } from './SidebarTree';
 import type { SidebarDragSource, SidebarReorderBinding } from './sidebar-order';
 
 type SidebarItemRowProps = {
@@ -23,7 +24,6 @@ type SidebarItemRowProps = {
   className?: string;
   provider?: SidebarItemProvider;
   reserveProviderSlot?: boolean;
-  trailingReveal?: 'interaction' | 'persistent-pin';
   leading?: ReactNode;
   badges?: ReactNode;
   detail?: ReactNode;
@@ -76,7 +76,6 @@ export function SidebarItemRow({
   className,
   provider,
   reserveProviderSlot = false,
-  trailingReveal = 'interaction',
   leading,
   badges,
   detail,
@@ -90,37 +89,13 @@ export function SidebarItemRow({
   reorder,
   drag,
 }: SidebarItemRowProps): JSX.Element {
-  const rowRef = useRef<HTMLDivElement>(null);
-  const trailingRef = useRef<HTMLSpanElement>(null);
+  const tree = useSidebarTreeRow();
   const hasProviderSlot = reserveProviderSlot || Boolean(provider?.mark);
-  const syncTrailingWidth = useCallback((element: HTMLSpanElement | null) => {
-    if (!element) {
-      rowRef.current?.style.setProperty('--sidebar-item-row-trailing-width', '0px');
-      rowRef.current?.style.setProperty('--sidebar-item-row-persistent-width', '0px');
-      return;
-    }
-    const row = rowRef.current ?? element.closest<HTMLElement>('.sidebar-item-row');
-    const persistent = row?.classList.contains('sidebar-item-row--persistent-pin') === true;
-    const restingWidth = Math.ceil(element.getBoundingClientRect().width);
-    const overflowWidth = persistent
-      ? Math.ceil(element.querySelector<HTMLElement>('.sidebar-item-row__overflow')?.getBoundingClientRect().width ?? 0)
-      : 0;
-    row?.style.setProperty(
-      '--sidebar-item-row-trailing-width',
-      `${restingWidth + (overflowWidth > 0 ? overflowWidth + 2 : 0)}px`,
-    );
-    row?.style.setProperty('--sidebar-item-row-persistent-width', `${restingWidth}px`);
-  }, []);
-
-  useLayoutEffect(() => {
-    syncTrailingWidth(trailingRef.current);
-  }, [actions, hasProviderSlot, provider, syncTrailingWidth, trailingReveal]);
 
   return (
     <div
-      ref={rowRef}
       {...reorder ? reorder.root : drag}
-      className={`sidebar-item-row contextual-action-owner${selected ? ' sidebar-item-row--selected' : ''}${hasProviderSlot ? ' sidebar-item-row--has-provider-slot' : ''}${trailingReveal === 'persistent-pin' ? ' sidebar-item-row--persistent-pin' : ''}${reorder ? ' sidebar-reorder-item' : ''}${reorder?.dragging ? ' sidebar-reorder-item--dragging' : ''}${reorder?.dropTarget ? ' sidebar-reorder-item--drop-target' : ''}${className ? ` ${className}` : ''}`}
+      className={`sidebar-item-row contextual-action-owner${selected ? ' sidebar-item-row--selected' : ''}${hasProviderSlot ? ' sidebar-item-row--has-provider-slot' : ''}${reorder ? ' sidebar-reorder-item' : ''}${reorder?.dragging ? ' sidebar-reorder-item--dragging' : ''}${reorder?.dropTarget ? ' sidebar-reorder-item--drop-target' : ''}${className ? ` ${className}` : ''}`}
       data-provider={provider?.mark ?? undefined}
     >
       <button
@@ -132,7 +107,8 @@ export function SidebarItemRow({
         aria-description={selectionDescription ?? (provider ? `Provider: ${provider.label}` : undefined)}
         aria-current={ariaCurrent}
         aria-pressed={ariaPressed}
-        tabIndex={tabIndex}
+        tabIndex={tabIndex ?? tree?.tabIndex}
+        {...tree && SIDEBAR_TREE_PRIMARY}
         onClick={onSelect}
         aria-describedby={reorder?.control['aria-describedby']}
         aria-keyshortcuts={reorder?.control['aria-keyshortcuts']}
@@ -149,19 +125,13 @@ export function SidebarItemRow({
         {detail !== undefined ? <span className="sidebar-item-row__detail">{detail}</span> : null}
       </button>
       {hasProviderSlot || actions || reorder?.handleOnly ? (
-        <span
-          ref={(element) => {
-            trailingRef.current = element;
-            syncTrailingWidth(element);
-          }}
-          className="sidebar-item-row__trailing contextual-action-scope"
-        >
+        <span className="sidebar-item-row__trailing contextual-action-scope">
           {reorder?.handleOnly ? (
             <span className="sidebar-item-row__reorder contextual-action-group">
               <SidebarReorderHandle binding={reorder} />
             </span>
           ) : null}
-          {actions ? <span className={`sidebar-item-row__actions contextual-action-group${trailingReveal === 'persistent-pin' ? ' contextual-action-group--persistent' : ''}`}>{actions}</span> : null}
+          {actions ? <span className="sidebar-item-row__actions contextual-action-group">{actions}</span> : null}
           {hasProviderSlot ? (
             <span className="sidebar-item-row__provider">
               {provider?.mark ? (
