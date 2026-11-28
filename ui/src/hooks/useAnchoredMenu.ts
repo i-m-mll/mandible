@@ -143,10 +143,12 @@ export function useAnchoredMenu({
     const handleKeyDown = (event: KeyboardEvent) => {
       if (event.key !== 'Escape' || event.defaultPrevented) return;
       // A nested popover owns Escape before its containing menu does, whether focus is in it or on the control that owns it.
-      const target = event.composedPath()[0] as Element | undefined;
-      const focusedMenu = target?.closest?.('.app-anchored-menu');
-      if (focusedMenu && focusedMenu !== menu && menu.contains(focusedMenu)) return;
-      if (target && target !== anchor && menu.contains(target) && target.matches?.('[aria-haspopup][aria-expanded="true"]')) return;
+      const target = event.composedPath()[0];
+      if (target instanceof Element) {
+        const focusedMenu = target.closest('.app-anchored-menu');
+        if (focusedMenu && focusedMenu !== menu && menu.contains(focusedMenu)) return;
+        if (target !== anchor && menu.contains(target) && target.matches('[aria-haspopup][aria-expanded="true"]')) return;
+      }
       event.preventDefault();
       if (escapeRef.current) {
         escapeRef.current();
