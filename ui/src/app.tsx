@@ -3,7 +3,6 @@ import { SESSION_OPEN_TARGET_SETTING, SessionOpenTargetContext, sessionOpenTarge
 import { Icon, type IconName } from './components/icons/Icon';
 import { AppHoverTips, appTip } from './components/shared/AppHoverTips';
 import { command, CommandRegistryProvider, RegisteredCommands, unless, useShortcutOverrides, type CatalogueCommand } from './commands';
-import type { RailSlot } from './command-catalogue';
 import { VIEW_TITLES } from './view-titles';
 import { NativeTopBarBand } from './components/NativeTopBarBand';
 import { useAppHistory } from './hooks/useAppHistory';
@@ -89,7 +88,7 @@ import {
   viewHref,
 } from './routing';
 import { useHiddenViewSidebars } from './view-sidebar-visibility';
-import { appPath } from '../../src/app-routes';
+import { appPath, VIEW_TABS } from '../../src/app-routes';
 import { replaceAuthRequestRoute } from './views/auth-review-navigation';
 import { RouteNotFound } from './components/shared/EntityRouteState';
 import {
@@ -2118,10 +2117,7 @@ function App(): JSX.Element {
   };
   const appThemeMode = normalizeAppThemeMode(effectiveSettings.app_theme);
   const goToView = (tab: ViewTab) => tab === 'settings' ? navigateToSettings() : navigate(viewHref(tab));
-  const railNavItems = [
-    ...orderedRailItems(false),
-    ...state.settings.show_experimental_features !== 'false' ? orderedRailItems(true) : [],
-  ];
+  const showExperimental = state.settings.show_experimental_features !== 'false';
   const historyCommands = {
     back: command('history.back', { ...unless(!navigation.canBack && 'No earlier page'), run: navigation.back }),
     forward: command('history.forward', { ...unless(!navigation.canForward && 'No later page'), run: navigation.forward }),
@@ -2139,11 +2135,10 @@ function App(): JSX.Element {
     ...unless(mode === appThemeMode && 'Already in use'), run: () => { void saveAppTheme(mode); },
   }));
   const windowCommands: CatalogueCommand[] = [
-    ...railNavItems.slice(0, 12).map((item, index) => command(`view.rail${index + 1 as RailSlot}`, {
-      display: item.title, enabled: true, run: () => goToView(item.tab),
+    ...VIEW_TABS.map((tab) => command(`view.${tab}`, {
+      ...unless(experimentalTabs.has(tab) && !showExperimental && 'Experimental features are off'),
+      run: () => goToView(tab),
     })),
-    command('view.settings', { enabled: true, run: () => goToView('settings') }),
-    command('view.logs', { enabled: true, run: () => goToView('logs') }),
     historyCommands.back, historyCommands.forward, sidebarCommands.view, sidebarCommands.right, ...themeCommands,
   ];
   const renderTabPanel = (tab: RenderableTab, children: ReactNode): JSX.Element | null => {

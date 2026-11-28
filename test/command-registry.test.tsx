@@ -3,8 +3,10 @@
 // the view is active, typing in a text field runs nothing, and the palette and menus run what the dispatcher runs.
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { ShortcutOverrides } from '@window-shell/browser/commands';
+import { shortcutLabel, type ShortcutOverrides } from '@window-shell/browser/commands';
+import { createElement } from 'react';
 import { cleanup, fireEvent, render, screen, waitFor } from './helpers/dom.js';
+import { installMemoryLocalStorage, stubEventSource, stubRailSettingsFetch } from './helpers/ui-workspace-fixture';
 
 const stored = { value: null as string | null, revision: 0 };
 const updateUserSetting = vi.fn(async (key: string, value: string) => {
@@ -14,9 +16,17 @@ const updateUserSetting = vi.fn(async (key: string, value: string) => {
 });
 vi.mock('../ui/src/api', async (importActual) => ({
   ...await importActual<typeof import('../ui/src/api')>(),
-  getUserSetting: async (key: string) => ({ version: 1, key, ...stored }),
+  getUserSetting: async (key: string) => key === 'shortcut_overrides'
+    ? { version: 1, key, ...stored }
+    : (await importActual<typeof import('../ui/src/api')>()).getUserSetting(key as never),
   updateUserSetting: (key: string, value: string) => updateUserSetting(key, value),
 }));
+
+vi.mock('../ui/src/views/conversations', () => ({ ConversationsView: () => null }));
+vi.mock('../ui/src/views/issues', () => ({ IssuesView: () => null }));
+vi.mock('../ui/src/views/auth', () => ({ AuthQueueView: () => null }));
+vi.mock('../ui/src/views/graph', () => ({ GraphView: () => null }));
+vi.mock('../ui/src/views/spaces/SpacesTab', () => ({ SpacesTab: () => null }));
 
 import { AppShellProvider, useAppShell } from '../ui/src/app-shell';
 import {
@@ -25,6 +35,8 @@ import {
 } from '../ui/src/commands';
 import { CommandMenuItems } from '../ui/src/components/shared/CommandMenuItems';
 import { KeyboardShortcuts } from '../ui/src/components/settings/KeyboardShortcuts';
+import { App } from '../ui/src/app';
+import { VIEW_TABS } from '../src/app-routes';
 
 beforeEach(() => {
   stored.value = null;
@@ -177,5 +189,44 @@ describe('keyboard shortcut editor', () => {
     await waitFor(() => expect(saved()).toEqual({ 'history.forward': null }));
     fireEvent.click(await screen.findByRole('button', { name: 'Reset Forward' }));
     await waitFor(() => expect(saved()).toEqual({}));
+  });
+});
+
+/** The Control+digit chords each view had before the keybinding editor; a chord belongs to its view. */
+const VIEW_CHORDS = {
+  '1': 'console', '2': 'graph', '3': 'auth', '4': 'issues', '5': 'notifications', '6': 'work', '7': 'artifacts',
+  '9': 'settings', '0': 'logs',
+} as const;
+
+describe('view commands', () => {
+  it('lists one command per view in the editor, each with its own chord', () => {
+    const { container } = render(<CommandRegistryProvider shortcuts={{ overrides: {} }}><KeyboardShortcuts /></CommandRegistryProvider>);
+    const rows = Array.from(container.querySelectorAll<HTMLElement>('[data-command-id^="view."]'))
+      .filter((row) => row.dataset.commandId !== 'view.find');
+    expect(rows.map((row) => row.dataset.commandId).sort()).toEqual(VIEW_TABS.map((tab) => `view.${tab}`).sort());
+    const chords = Object.fromEntries(rows.flatMap((row) => {
+      const key = row.querySelector('kbd')?.textContent;
+      return key ? [[key, row.dataset.commandId]] : [];
+    }));
+    expect(chords).toEqual(Object.fromEntries(Object.entries(VIEW_CHORDS).map(([key, tab]) => [
+      shortcutLabel({ key, control: true }), `view.${tab}`,
+    ])));
+  });
+
+  it('opens the same view from a chord whatever the rail order', async () => {
+    installMemoryLocalStorage();
+    stubRailSettingsFetch(
+      JSON.stringify({ version: 1, groups: { primary: ['issues', 'auth', 'console'], secondary: ['spaces', 'graph'] } }),
+      false,
+      [{ name: 'view data', method: 'GET', path: /^\/api\/(console|issues|auth|graph)\b/, respond: () => new Response(null, { status: 404 }) }],
+    );
+    stubEventSource();
+    window.history.replaceState(null, '', '/spaces');
+    render(createElement(App, {}));
+    await screen.findByRole('link', { name: 'Chat' });
+    for (const [key, tab] of [['1', 'console'], ['4', 'issues'], ['3', 'auth'], ['2', 'graph']] as const) {
+      press(document.body, { key, code: `Digit${key}`, ctrlKey: true });
+      await waitFor(() => expect(window.location.pathname).toBe(`/${tab}`));
+    }
   });
 });

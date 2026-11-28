@@ -1070,10 +1070,10 @@ function DesktopDaemonSection(props: { section: SettingsSectionDefinition; insta
         section={props.section}
         description="Desktop controls for the local Mandible backend and trusted dashboard gateway."
       />
-      {(error || caError) && (
-        <DetailPaneNotice severity="error" density="compact" title="Local connections need attention">
-          {error && <div>{error}</div>}
-          {caError && <div>{caError}</div>}
+      {error && <DetailPaneNotice severity="error" density="compact" title="Desktop services need attention">{error}</DetailPaneNotice>}
+      {caError && (
+        <DetailPaneNotice severity="error" density="compact" title="Secure local connections need attention">
+          {caError}
         </DetailPaneNotice>
       )}
       {!hostActionsAllowed || !hostStatusAllowed ? (

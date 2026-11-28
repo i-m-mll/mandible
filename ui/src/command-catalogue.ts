@@ -1,5 +1,6 @@
 import type { Shortcut } from '@window-shell/browser/commands';
-import type { ViewTab } from '../../src/app-routes';
+import { VIEW_TABS, type ViewTab } from '../../src/app-routes';
+import { VIEW_TITLES } from './view-titles';
 
 /** Where a command applies: throughout the window, in whichever view is active, or in one view. */
 export type CommandScope = 'window' | 'views' | ViewTab;
@@ -16,15 +17,19 @@ export type CommandDeclaration = {
   readonly display?: (arg: never) => string;
 };
 
-const RAIL_SLOTS = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12] as const;
-export type RailSlot = (typeof RAIL_SLOTS)[number];
+/** Each view's default Control+digit chord, which follows the view wherever it sits on the rail. */
+const VIEW_CHORDS: Partial<Record<ViewTab, string>> = {
+  console: '1', graph: '2', auth: '3', issues: '4', notifications: '5', work: '6', artifacts: '7', settings: '9', logs: '0',
+};
 
-const railCommands = Object.fromEntries(RAIL_SLOTS.map((slot) => [`view.rail${slot}`, {
-  title: `Go to rail item ${slot}`,
-  scope: 'window',
-  ...slot <= 8 && { shortcut: { key: String(slot), control: true } },
-  display: (view: string) => `Go to ${view}`,
-}])) as Record<`view.rail${RailSlot}`, CommandDeclaration & { display(view: string): string }>;
+export type ViewCommandId = `view.${ViewTab}`;
+
+const viewCommands = Object.fromEntries(VIEW_TABS.map((tab) => {
+  const key = VIEW_CHORDS[tab];
+  return [`view.${tab}`, {
+    title: `Go to ${VIEW_TITLES[tab]}`, scope: 'window', ...key !== undefined && { shortcut: { key, control: true } },
+  }];
+})) as Record<ViewCommandId, CommandDeclaration>;
 
 const toggle = (shown: string, hidden: string) => (open: boolean) => open ? shown : hidden;
 const busy = (idle: string, working: string) => (pending: boolean) => pending ? working : idle;
@@ -32,9 +37,7 @@ const busy = (idle: string, working: string) => (pending: boolean) => pending ? 
 /** Every command a shortcut can be bound to, by id. Commands of one entity among many are not bindable. */
 export const COMMAND_CATALOGUE = {
   commandPalette: { title: 'Command palette', scope: 'window', shortcut: { key: 'K', primary: true } },
-  ...railCommands,
-  'view.settings': { title: 'Go to Settings', scope: 'window', shortcut: { key: '9', control: true } },
-  'view.logs': { title: 'Go to Logs', scope: 'window', shortcut: { key: '0', control: true } },
+  ...viewCommands,
   'history.back': { title: 'Back', scope: 'window', shortcut: { key: '[', primary: true } },
   'history.forward': { title: 'Forward', scope: 'window', shortcut: { key: ']', primary: true } },
   'sidebar.view': {
