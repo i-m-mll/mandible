@@ -42,7 +42,7 @@ export class SqliteError extends Error {
     this.code = sqliteCode === 2067 ? "SQLITE_CONSTRAINT_UNIQUE"
       : sqliteCode === 1555 ? "SQLITE_CONSTRAINT_PRIMARYKEY"
       : sqliteCode === 787 ? "SQLITE_CONSTRAINT_FOREIGNKEY"
-      : ({ 5: "SQLITE_BUSY", 6: "SQLITE_LOCKED", 19: "SQLITE_CONSTRAINT" } as Record<number, string>)[this.primaryCode] ?? "SQLITE_ERROR";
+      : ({ 5: "SQLITE_BUSY", 6: "SQLITE_LOCKED", 13: "SQLITE_FULL", 19: "SQLITE_CONSTRAINT" } as Record<number, string>)[this.primaryCode] ?? "SQLITE_ERROR";
   }
 }
 export function isSqliteBusy(error: unknown): boolean {

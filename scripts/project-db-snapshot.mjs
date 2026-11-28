@@ -9,6 +9,7 @@ import { createRequire } from "node:module";
 import SqliteDatabase from "../src/sqlite.ts";
 import { conversationStructureCachePath } from "../src/conversations/structure-cache-path.ts";
 import { userSchema } from "./sqlite-user-schema.mjs";
+import { PREVIEW_SPACE_MARGIN_BYTES, assertStageFits, sqliteFamilyBytes } from "./preview-space-policy.mjs";
 
 // Issue 24f0316 — the ledger database lives under the durable root.
 const { liveDbPath } = createRequire(import.meta.url)("../cli/mandible-paths.cjs");
@@ -17,9 +18,7 @@ const HOUR_MS = 60 * 60 * 1000;
 const DAY_MS = 24 * HOUR_MS;
 const DEFAULT_SOURCE = liveDbPath();
 const REQUIRED_PROJECTED_TABLES = new Set(["conversations"]);
-const PROJECTED_TABLES = REQUIRED_PROJECTED_TABLES;
 const CONVERSATION_WINDOW_MS = 7 * DAY_MS;
-const SPACE_MARGIN_BYTES = 128 * 1024 * 1024;
 
 export function projectDatabaseSnapshot(options) {
   const sourcePath = path.resolve(expandHome(options.source ?? DEFAULT_SOURCE));
@@ -72,12 +71,23 @@ export function projectDatabaseSnapshot(options) {
     db.pragma(`user_version = ${sourcePragmas.user_version}`);
 
     for (const table of schema.tables) db.exec(table.sql);
-    selectConversationProjection(db, windows);
+    const conversationReferences = classifyConversationReferences(db);
+    selectConversationProjection(db, windows, conversationReferences.pinning);
+    const projectedTables = ["conversations", ...conversationReferences.owned.keys()];
 
     const space = estimateAndCheckSpace(db, outputPath, options);
+    const boundBytes = sqliteFamilyBytes(sourcePath) + PREVIEW_SPACE_MARGIN_BYTES;
+    db.pragma(`main.max_page_count = ${Math.ceil(boundBytes / sourcePragmas.page_size)}`);
     const copied = {};
-    for (const table of schema.tables) {
-      copied[table.name] = copyTable(db, table.name);
+    try {
+      for (const table of schema.tables) {
+        copied[table.name] = copyTable(db, table.name, conversationReferences.owned);
+      }
+    } catch (error) {
+      if (error?.code === "SQLITE_FULL" && fs.statSync(partialPath).size + sourcePragmas.page_size > boundBytes) {
+        throw new Error(`Projected snapshot exceeded its source-size bound: bound=${boundBytes}`);
+      }
+      throw error;
     }
     copySqliteSequence(db, schema.tables);
 
@@ -107,7 +117,7 @@ export function projectDatabaseSnapshot(options) {
       throw new Error(`Projected database introduced ${introducedViolations.length} foreign-key violation(s)`);
     }
 
-    const outputCounts = readProjectedCounts(db);
+    const outputCounts = readProjectedCounts(db, projectedTables);
     db.close();
     db = null;
 
@@ -130,6 +140,7 @@ export function projectDatabaseSnapshot(options) {
           preserve_starred: true,
           preserve_session_overrides: true,
           preserve_declared_foreign_keys: true,
+          conversation_owned_tables: [...conversationReferences.owned.keys()],
           preserve_newest_per_source_project: true,
           preserve_parent_closure: true,
           whole_conversations: true,
@@ -140,7 +151,7 @@ export function projectDatabaseSnapshot(options) {
         copied_rows: copied,
         projected_counts: outputCounts,
         complete_table_count: schema.tables.length
-          - [...PROJECTED_TABLES].filter((name) => sourceTableNames.has(name)).length,
+          - projectedTables.filter((name) => sourceTableNames.has(name)).length,
       },
       schema: {
         tables: schema.tables.length,
@@ -241,7 +252,7 @@ function resolveCutoffMs(db, explicit) {
   return Number(db.prepare("SELECT MAX(source_mtime) AS cutoff_ms FROM source.conversations").get().cutoff_ms ?? 0);
 }
 
-function selectConversationProjection(db, windows) {
+function selectConversationProjection(db, windows, pinningReferences) {
   db.exec("CREATE TEMP TABLE selected_conversation_ids (id TEXT PRIMARY KEY)");
   const insert = db.prepare(
     `INSERT OR IGNORE INTO selected_conversation_ids(id)
@@ -273,7 +284,7 @@ function selectConversationProjection(db, windows) {
       WHERE rank = 1`,
   ).run();
 
-  for (const reference of conversationForeignKeyReferences(db)) {
+  for (const reference of pinningReferences) {
     db.exec(
       `INSERT OR IGNORE INTO selected_conversation_ids(id)
        SELECT DISTINCT c.id
@@ -295,22 +306,71 @@ function selectConversationProjection(db, windows) {
   }
 }
 
-function conversationForeignKeyReferences(db) {
+/**
+ * A table that references a conversation (directly or through another such
+ * table) with ON DELETE CASCADE is owned by that conversation: its rows follow
+ * the conversation selection. Any other declared reference pins the referenced
+ * conversation into the selection. Parent links are closed separately.
+ */
+function classifyConversationReferences(db) {
   const tables = db.prepare(
     `SELECT name FROM source.sqlite_master
       WHERE type = 'table' AND name NOT LIKE 'sqlite_%'
       ORDER BY name`,
-  ).all();
-  const references = [];
-  for (const { name } of tables) {
-    const foreignKeys = db.pragma(`source.foreign_key_list(${quoteIdentifier(name)})`);
-    for (const foreignKey of foreignKeys) {
-      if (foreignKey.table === "conversations") {
-        references.push({ table: name, column: foreignKey.from });
+  ).all().map(({ name }) => name);
+  const foreignKeys = new Map(tables.map((name) => [name, groupForeignKeys(db, name)]));
+  const owned = new Map();
+  for (let grew = true; grew;) {
+    grew = false;
+    for (const [name, keys] of foreignKeys) {
+      if (name === "conversations" || owned.has(name)) continue;
+      const cascading = keys.filter((key) => key.onDelete === "CASCADE"
+        && (key.parent === "conversations" || owned.has(key.parent)));
+      const composite = cascading.find((key) => key.composite);
+      if (composite) throw new Error(`Cannot project composite foreign key on ${name} referencing ${composite.parent}`);
+      if (cascading.length > 0) {
+        owned.set(name, cascading);
+        grew = true;
       }
     }
   }
-  return references;
+  const pinning = [];
+  for (const [name, keys] of foreignKeys) {
+    if (name === "conversations" || owned.has(name)) continue;
+    for (const key of keys) {
+      if (key.composite && (key.parent === "conversations" || owned.has(key.parent))) {
+        throw new Error(`Cannot project composite foreign key on ${name} referencing ${key.parent}`);
+      }
+      if (key.parent === "conversations") pinning.push({ table: name, column: key.column });
+      else if (owned.has(key.parent)) {
+        throw new Error(`Cannot project ${name}.${key.column}: it references conversation-owned table ${key.parent} without ON DELETE CASCADE`);
+      }
+    }
+  }
+  return { owned, pinning };
+}
+
+function groupForeignKeys(db, tableName) {
+  const byId = new Map();
+  for (const row of db.pragma(`source.foreign_key_list(${quoteIdentifier(tableName)})`)) {
+    byId.set(row.id, [...(byId.get(row.id) ?? []), row]);
+  }
+  return [...byId.values()].map(([row, ...rest]) => ({
+    column: row.from, parent: row.table, parentColumn: row.to ?? "rowid", onDelete: row.on_delete, composite: rest.length > 0,
+  }));
+}
+
+function ownedRowPredicate(owned, tableName, alias) {
+  return owned.get(tableName).map((key) => {
+    const column = `${alias}.${quoteIdentifier(key.column)}`;
+    if (key.parent === "conversations") {
+      return `(${column} IS NULL OR ${column} IN (SELECT id FROM selected_conversation_ids))`;
+    }
+    const parentAlias = `${alias}_p`;
+    return `(${column} IS NULL OR ${column} IN (SELECT ${parentAlias}.${quoteIdentifier(key.parentColumn)}
+      FROM source.${quoteIdentifier(key.parent)} ${parentAlias}
+      WHERE ${ownedRowPredicate(owned, key.parent, parentAlias)}))`;
+  }).join(" AND ");
 }
 
 function estimateAndCheckSpace(db, outputPath, options = {}) {
@@ -329,32 +389,24 @@ function estimateAndCheckSpace(db, outputPath, options = {}) {
     canonicalPhysicalBytes = fs.statSync(db.prepare("PRAGMA source.database_list").all()
       .find((row) => row.name === "source").file).size;
   }
-
-  const estimatedRequiredBytes = Math.ceil(
-    canonicalPhysicalBytes + SPACE_MARGIN_BYTES,
-  );
-  const statfs = fs.statfsSync(path.dirname(outputPath));
-  const availableBytes = Number(statfs.bavail) * Number(statfs.bsize);
-  const reserveBytes = options.reserveBytes ?? 0;
-  const maxOutputBytes = options.maxOutputBytes ?? Number.MAX_SAFE_INTEGER;
-  if (estimatedRequiredBytes > maxOutputBytes || availableBytes - reserveBytes < estimatedRequiredBytes) {
-    throw new Error(
-      `Insufficient free space for projected snapshot: available=${availableBytes}, estimated_required=${estimatedRequiredBytes}, reserve=${reserveBytes}, output_budget=${maxOutputBytes}`,
-    );
-  }
   return {
-    available_bytes: availableBytes,
-    estimated_required_bytes: estimatedRequiredBytes,
+    ...assertStageFits({
+      stage: "projected snapshot",
+      directory: path.dirname(outputPath),
+      requiredBytes: Math.ceil(canonicalPhysicalBytes + PREVIEW_SPACE_MARGIN_BYTES),
+      floorBytes: options.freeSpaceFloorBytes,
+    }),
     canonical_physical_bytes: canonicalPhysicalBytes,
   };
 }
 
-function copyTable(db, tableName) {
+function copyTable(db, tableName, owned) {
   const columns = visibleColumns(db, tableName);
   const columnList = columns.map((column) => quoteIdentifier(column.name)).join(", ");
   const target = quoteIdentifier(tableName);
-  let sql = `INSERT INTO ${target} (${columnList}) SELECT ${columnList} FROM source.${target}`;
+  let sql = `INSERT INTO ${target} (${columnList}) SELECT ${columnList} FROM source.${target} AS r`;
 
+  if (owned.has(tableName)) sql += ` WHERE ${ownedRowPredicate(owned, tableName, "r")}`;
   if (tableName === "conversations") {
     sql += ` WHERE id IN (SELECT id FROM selected_conversation_ids)
              ORDER BY source_mtime, id`;
@@ -387,10 +439,11 @@ function copySqliteSequence(db, tables) {
   }
 }
 
-function readProjectedCounts(db) {
-  return {
-    conversations: Number(db.prepare("SELECT COUNT(*) AS count FROM conversations").get().count),
-  };
+function readProjectedCounts(db, tables) {
+  return Object.fromEntries(tables.map((name) => [
+    name,
+    Number(db.prepare(`SELECT COUNT(*) AS count FROM ${quoteIdentifier(name)}`).get().count),
+  ]));
 }
 
 function normalizedForeignKeyViolations(db, schemaName) {
@@ -464,13 +517,10 @@ function parseArgs(argv) {
   for (let index = 0; index < argv.length; index += 1) {
     const arg = argv[index];
     switch (arg) {
-      case "--reserve-bytes":
-      case "--max-output-bytes": {
-        const field = arg === "--reserve-bytes" ? "reserveBytes" : "maxOutputBytes";
-        options[field] = Number(requireValue(argv, ++index, arg));
-        if (!Number.isSafeInteger(options[field]) || options[field] < 0) throw new Error(`Invalid ${arg} value`);
+      case "--free-space-floor-bytes":
+        options.freeSpaceFloorBytes = Number(requireValue(argv, ++index, arg));
+        if (!Number.isSafeInteger(options.freeSpaceFloorBytes) || options.freeSpaceFloorBytes < 0) throw new Error(`Invalid ${arg} value`);
         break;
-      }
       case "--staging-dir": options.stagingDir = requireValue(argv, ++index, arg); break;
       case "--source":
         options.source = requireValue(argv, ++index, arg);
@@ -522,6 +572,8 @@ Options:
   --manifest PATH     Projection manifest path. Defaults to OUTPUT.manifest.json.
   --cutoff-ms VALUE   Explicit projection cutoff. Defaults to the source's newest log/conversation time.
   --replace           Atomically replace an existing output and manifest.
+  --free-space-floor-bytes BYTES
+                      Free space the volume must keep. Defaults to the preview space policy floor.
   --json              Print the manifest as JSON.
   -h, --help          Show this help.
 `);

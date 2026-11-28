@@ -18,21 +18,13 @@ not dispose of those bytes. Cleanup preserves them and reports the owner action.
 Automated fixtures may explicitly declare their mutations disposable with
 `--disposable-fixture`; ordinary previews never acquire that flag automatically.
 
-The launcher installs the pinned Bun version through `scripts/bun-runtime.sh`,
-uses frozen `bun.lock` installation with clonefile storage, and builds and launches
-with that runtime. Shared/symlinked `node_modules` is refused. The source extractor
-estimates the selected snapshot, including its existing 128 MiB safety margin.
-The preview policy `mandible-preview-budget@1` reserves 512 MiB of free volume
-space and defaults to a 2 GiB ceiling for prospective preview intermediates across
-this cache. An explicit `--max-intermediate-bytes <positive-integer-bytes>` changes
-the ceiling for that launch without changing persistent configuration. The
-launcher still counts existing material across the same cache, retains the
-512 MiB physical reserve, and passes only the remaining allocation to the
-snapshot extractor. The effective limit is recorded in the run’s allocation
-metadata. For example, `bun run iab-preview -- --json --max-intermediate-bytes
-4294967296` explicitly allows a 4 GiB shared-cache ceiling.
-These are allocation limits, never deletion permission. Existing protected or
-unowned material causes an actionable refusal when it prevents new allocation.
+The launcher installs the pinned Bun version through `scripts/bun-runtime.sh`, uses frozen `bun.lock` installation with clonefile storage, and builds and launches with that runtime. Shared/symlinked `node_modules` is refused.
+
+The preview space policy `mandible-preview-space@2` (`scripts/preview-space-policy.mjs`) keeps a free-space floor of the larger of 4 GiB and 5% of the volume's capacity. Before building, the launcher bounds this preview's requirement by its inputs: the source ledger and its WAL, the source conversation-structure cache and its WAL, and a 128 MiB margin. It refuses when the volume's available space minus that bound would fall below the floor. A refusal lists the existing preview roots and their sizes. Other previews count only through the free space they occupy; there is no shared byte ceiling. The admitted bound and floor are recorded in the run's allocation metadata.
+
+Each projection stage checks the same floor against the volume's current free space before writing, and is bounded by its own input: the projected ledger by the source ledger's size, and the projected conversation cache by the source cache's size. A stage that outgrows its input fails with a message naming that bound rather than free space. These are allocation limits, never deletion permission. Existing protected or unowned material is preserved; when it prevents allocation, the refusal says so.
+
+The ledger projection copies conversations from the last seven days, starred, pinned or active-session conversations, the newest per source and project, those referenced by ledger entities, and their parent closure. Tables that reference a conversation with `ON DELETE CASCADE`, directly or through another such table (such as `conversation_sources` and `conversation_source_versions`), are owned by it: their rows follow the selection instead of pinning conversations into it.
 
 Inspect the exact run, stop it while retaining data, or refresh its candidate:
 
