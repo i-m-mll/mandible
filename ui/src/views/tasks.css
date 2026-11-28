@@ -20,22 +20,9 @@
   line-height: 1.5;
 }
 
-.tasks-freshness {
-  font-size: var(--text-xs);
-  letter-spacing: 0.02em;
-}
 
-.tasks-freshness--current {
-  color: var(--text-muted);
-}
 
-.tasks-freshness--stale {
-  color: var(--status-warning-fg);
-}
 
-.tasks-freshness--unknown {
-  color: var(--text-disabled);
-}
 
 .tasks-detail {
   flex: 1;

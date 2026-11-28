@@ -72,7 +72,7 @@ describe('detail pane footer', () => {
     await page.evaluate(() => window.footerFixture.unmount());
   });
 
-  it('keeps its fold across a remount without adding history, and unfolds to a chosen tab', async () => {
+  it('keeps its fold and active tab across a remount without adding history, and unfolds to a chosen tab', async () => {
     await page.evaluate(() => { localStorage.clear(); window.footerFixture.mount(1090); });
     const before = await page.evaluate(() => history.length);
     await page.getByRole('button', { name: 'Fold footer' }).click();
@@ -80,6 +80,8 @@ describe('detail pane footer', () => {
     await page.evaluate(() => { window.footerFixture.unmount(); window.footerFixture.mount(1090); });
     expect(await page.getByRole('tabpanel').count()).toBe(0);
     await page.getByRole('tab', { name: 'Prerequisites' }).click();
+    expect(await page.getByRole('tabpanel').getAttribute('aria-label')).toBe('Prerequisites');
+    await page.evaluate(() => { window.footerFixture.unmount(); window.footerFixture.mount(1090); });
     expect(await page.getByRole('tabpanel').getAttribute('aria-label')).toBe('Prerequisites');
     expect(await page.evaluate(() => history.length)).toBe(before);
     await page.evaluate(() => window.footerFixture.unmount());
