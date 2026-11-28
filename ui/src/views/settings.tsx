@@ -7,9 +7,9 @@ import { NativeSelect } from '../components/shared/NativeSelect';
 import { CommitInput } from '../components/shared/CommitInput';
 import { Icon } from '../components/icons/Icon';
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode, type ReactElement, type ChangeEvent } from 'react';
-import { AppOperationalNoticeOutlet } from '../app-shell';
 import { appTip } from '../components/shared/AppHoverTips';
 import { DetailPaneNotice } from '../components/shared/DetailPaneNotice';
+import { DetailPaneShell } from '../components/shared/DetailPaneShell';
 import { ManagedChatDefaults } from '../components/settings/ManagedChatDefaults';
 import { ChildRetentionSettings } from '../components/settings/ChildRetentionSettings';
 import { KeyboardShortcuts } from '../components/settings/KeyboardShortcuts';
@@ -2180,12 +2180,10 @@ export function SettingsView(props: SettingsViewProps): JSX.Element {
   }, [searchQuery, desktopShell]);
 
   return (
-    <div className="settings-view" ref={viewRef}>
-      <div className="view-header">
-        <h2>Settings</h2>
-      </div>
-      <AppOperationalNoticeOutlet registerAsMain />
-      {loadError ? (
+    <DetailPaneShell
+      bodyClassName="settings-view"
+      bodyRef={viewRef}
+      notice={loadError ? (
         <DetailPaneNotice
           severity="error"
           source="settings-load"
@@ -2195,6 +2193,10 @@ export function SettingsView(props: SettingsViewProps): JSX.Element {
           {loadError}
         </DetailPaneNotice>
       ) : null}
+    >
+      <div className="view-header">
+        <h2>Settings</h2>
+      </div>
 
       <div className="settings-view__layout">
         <nav className="settings-view__toc" aria-label="Settings sections">
@@ -2234,6 +2236,6 @@ export function SettingsView(props: SettingsViewProps): JSX.Element {
 
         </div>
       </div>
-    </div>
+    </DetailPaneShell>
   );
 }

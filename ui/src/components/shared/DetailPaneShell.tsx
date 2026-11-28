@@ -1,6 +1,7 @@
 import { createContext, type ReactNode, type Ref, useCallback, useId, useLayoutEffect, useMemo, useRef, useState, type DragEvent as ReactDragEvent } from 'react';
 import { AppOperationalNoticeOutlet } from '../../app-shell';
 import { FrameHeaderPortal, useFrameHeaderHost } from './FrameHeader';
+import { OverflowEdgeFades } from './OverflowFade';
 
 type DetailPaneShellAs = 'article' | 'section' | 'div' | 'aside';
 type DetailPaneShellVariant = 'default' | 'compact';
@@ -220,6 +221,37 @@ export function DetailPaneShell({
   }, [footer?.mode, scrollOwner]);
 
   useLayoutEffect(() => {
+    const shell = shellRef.current;
+    if (!shell || !scrollOwner) return undefined;
+    const updateGeometry = () => {
+      const outer = shell.getBoundingClientRect();
+      const inner = scrollOwner.getBoundingClientRect();
+      const top = inner.top - outer.top + scrollOwner.clientTop;
+      shell.style.setProperty('--detail-pane-scroll-top', `${top}px`);
+      shell.style.setProperty('--detail-pane-scroll-bottom', `${outer.bottom - (outer.top + top + scrollOwner.clientHeight)}px`);
+      shell.style.setProperty('--detail-pane-scroll-left', `${inner.left - outer.left + scrollOwner.clientLeft}px`);
+      shell.style.setProperty('--detail-pane-scroll-width', `${scrollOwner.clientWidth}px`);
+    };
+    const observer = new ResizeObserver(updateGeometry);
+    const mutation = new MutationObserver(() => observe());
+    // The scroller moves when anything before it on its path from the shell changes size.
+    const observe = () => {
+      observer.disconnect();
+      mutation.disconnect();
+      observer.observe(shell);
+      observer.observe(scrollOwner);
+      for (let node: HTMLElement = scrollOwner; node !== shell && node.parentElement; node = node.parentElement) {
+        const parent = node.parentElement;
+        mutation.observe(parent, { childList: true });
+        for (let sibling = node.previousElementSibling; sibling; sibling = sibling.previousElementSibling) observer.observe(sibling);
+      }
+      updateGeometry();
+    };
+    observe();
+    return () => { observer.disconnect(); mutation.disconnect(); };
+  }, [scrollOwner]);
+
+  useLayoutEffect(() => {
     const bodyViewport = bodyScrollOwnerRef.current;
     if (!overlayControl || !shellRef.current || !overlayControlRef.current || !scrollOwner || !bodyViewport) {
       shellRef.current?.style.removeProperty('--detail-pane-overlay-control-scroll-space');
@@ -305,6 +337,7 @@ export function DetailPaneShell({
         >
           {children}
         </div>
+        <OverflowEdgeFades scroller={scrollOwner} below={overlayControl === undefined || overlayControl === null} className="detail-pane-shell__fade" />
         {footer !== undefined && footer !== null && (
           <footer
             className={classNames('detail-pane-shell__footer', footerClassName)}

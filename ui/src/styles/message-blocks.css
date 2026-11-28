@@ -494,7 +494,7 @@
 
 .overflow-fade::before,
 .overflow-fade::after,
-.overflow-fade-top {
+.overflow-fade-edge {
   content: '';
   position: absolute;
   right: 0;
@@ -507,22 +507,20 @@
 }
 
 .overflow-fade::before,
-.overflow-fade-top {
+.overflow-fade-edge--above {
   top: 0;
   background: linear-gradient(to bottom, var(--overflow-fade-color, var(--surface-app)) 4%, transparent 100%);
 }
 
-.overflow-fade::after {
+.overflow-fade::after,
+.overflow-fade-edge--below {
   bottom: 0;
   background: linear-gradient(to bottom, transparent 0%, var(--overflow-fade-color, var(--surface-app)) 96%);
 }
 
 .overflow-fade--above::before,
-.overflow-fade-top--visible {
-  opacity: 1;
-}
-
-.overflow-fade--below::after {
+.overflow-fade--below::after,
+.overflow-fade-edge--visible {
   opacity: 1;
 }
 

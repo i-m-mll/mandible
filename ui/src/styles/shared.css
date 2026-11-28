@@ -7,8 +7,7 @@
   margin-bottom: 20px;
 }
 
-.view,
-.settings-view {
+.view {
   height: 100%;
   min-height: 0;
   overflow-y: auto;
