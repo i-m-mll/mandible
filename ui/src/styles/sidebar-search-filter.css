@@ -40,6 +40,11 @@
   outline: none;
 }
 
+/* The header draws its own clear button. */
+.sidebar-search-filter__input::-webkit-search-cancel-button {
+  -webkit-appearance: none;
+  appearance: none;
+}
 
 .sidebar-search-filter__input:focus {
   border-color: rgba(77, 163, 255, 0.45);
