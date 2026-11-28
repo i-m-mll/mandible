@@ -1,6 +1,8 @@
 import { useEffect, useState } from 'react';
 import { parseIssueRefTarget } from '../../../../src/ledger/authored-references';
+import { StatusIndicator } from '@window-shell/react/indicators';
 import { issueRouteHref, resolveResourceRef } from '../../resource-refs';
+import type { StatusEntry } from './status';
 
 type IssuePillProps = {
   /** Any issue ref: `<id>` or `<project>/<id>`, as stored or authored. */
@@ -64,21 +66,23 @@ export function IssuePill({ issueRef, context, layout = 'pill' }: IssuePillProps
 
   const issue = state?.ref === ref ? state.issue : undefined;
   const row = layout !== 'pill';
-  const className = row ? `issue-reference-row${layout === 'compact-row' ? ' issue-reference-row--compact' : ''}` : 'issue-pill';
   if (issue) {
     const label = issue.sameProject || !issue.projectRef ? issue.shortId : `${issue.projectRef}/${issue.shortId}`;
+    const href = issueRouteHref(issue.shortId, issue.projectRef || context);
+    if (row) return <IssueReferenceRow href={href} label={label} title={issue.title} compact={layout === 'compact-row'} />;
     return (
       <a
-        className={className}
-        href={issueRouteHref(issue.shortId, issue.projectRef || context)}
+        className="issue-pill"
+        href={href}
         onClick={(event) => event.stopPropagation()}
         title={issue.title ? `${label} ${issue.title}` : label}
       >
-        <span className={row ? 'issue-pill issue-pill__id' : 'issue-pill__id'}>{label}</span>
+        <span className="issue-pill__id">{label}</span>
         {issue.title && <span className="issue-pill__title">{issue.title}</span>}
       </a>
     );
   }
+  const className = row ? `issue-reference-row${layout === 'compact-row' ? ' issue-reference-row--compact' : ''}` : 'issue-pill';
 
   const target = parseIssueRefTarget(ref);
   const unresolved = issue === null;
@@ -90,6 +94,38 @@ export function IssuePill({ issueRef, context, layout = 'pill' }: IssuePillProps
       title={unresolved ? `No issue matches ${ref}` : ref}
     >
       <span className={row ? 'issue-pill issue-pill__id' : 'issue-pill__id'}>{ref}</span>
+    </a>
+  );
+}
+
+/**
+ * A linked issue as a row: its id pill and its title, with its state when the row knows it. `onOpen` lets the host
+ * open the issue in place; otherwise the link navigates.
+ */
+export function IssueReferenceRow({ href, label, title, state, compact = false, onOpen }: {
+  href: string;
+  /** The issue's id, qualified with its project when that is not the context's. */
+  label: string;
+  title: string;
+  state?: StatusEntry;
+  compact?: boolean;
+  onOpen?(): void;
+}): JSX.Element {
+  return (
+    <a
+      className={`issue-reference-row${compact ? ' issue-reference-row--compact' : ''}`}
+      href={href}
+      onClick={(event) => {
+        event.stopPropagation();
+        if (!onOpen) return;
+        event.preventDefault();
+        onOpen();
+      }}
+      title={title ? `${label} ${title}` : label}
+    >
+      {state && <StatusIndicator entry={state} display="icon" />}
+      <span className="issue-pill issue-pill__id">{label}</span>
+      {title && <span className="issue-pill__title">{title}</span>}
     </a>
   );
 }

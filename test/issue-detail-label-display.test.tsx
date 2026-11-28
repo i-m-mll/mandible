@@ -50,7 +50,7 @@ function detail(labels: string[]): LedgerIssueDetailProjection {
 }
 
 function openWorkingNotes(): void {
-  fireEvent.click(screen.getByRole('button', { name: 'Issue actions' }));
+  fireEvent.click(screen.getByRole('button', { name: 'More' }));
   fireEvent.click(screen.getByRole('menuitem', { name: 'Working notes' }));
 }
 

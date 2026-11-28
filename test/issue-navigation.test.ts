@@ -112,7 +112,7 @@ describe('issue deep links', () => {
     }));
     render(createElement(IssuesView, { repos, onRescan: async () => undefined, ...routed('4c26383') }));
     expect(await screen.findByRole('heading', { name: 'Notes conflict' })).toBeTruthy();
-    fireEvent.click(screen.getByRole('button', { name: 'Issue actions' }));
+    fireEvent.click(screen.getByRole('button', { name: 'More' }));
     fireEvent.click(screen.getByRole('menuitem', { name: 'Working notes' }));
     fireEvent.click(screen.getByRole('button', { name: 'Edit' }));
     fireEvent.input(screen.getByRole('textbox', { name: 'Working notes' }), { target: { value: 'My draft' } });
