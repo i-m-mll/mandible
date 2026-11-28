@@ -4,7 +4,7 @@ import { useState } from 'react';
 import { afterEach, expect, it, onTestFinished, vi } from 'vitest';
 import { act, cleanup, render, waitFor } from './helpers/dom.js';
 import { ConsoleOutput } from '../ui/src/components/console/ConsoleOutput';
-import { appendConsoleOutput, consoleOutputFromText, type ConsoleOutput as ConsoleOutputData } from '../ui/src/components/console/console-output';
+import { appendConsoleOutput, consoleOutputFromText, createConsoleFold, EMPTY_CONSOLE_OUTPUT, type ConsoleOutput as ConsoleOutputData } from '../ui/src/components/console/console-output';
 
 afterEach(() => { cleanup(); vi.restoreAllMocks(); });
 
@@ -45,4 +45,20 @@ it('mounts a bounded window of a 50,000-line output and renders only the lines a
   const kept = before.filter(node => node.isConnected);
   expect(kept.length).toBeGreaterThan(0);
   expect(kept.every(node => after.includes(node))).toBe(true);
+});
+
+it('folds each line of a stream once as chunks arrive, and starts over for a new stream', () => {
+  const visited: string[] = [];
+  const fold = createConsoleFold((count: number, line: string) => { visited.push(line); return count + 1; }, 0);
+  let output = EMPTY_CONSOLE_OUTPUT;
+  for (const chunk of ['a\nb\n', 'c\n']) {
+    output = appendConsoleOutput(output, chunk);
+    fold(output);
+  }
+  expect(fold(output)).toBe(3);
+  expect(visited).toEqual(['a', 'b', 'c']);
+  expect(fold(appendConsoleOutput(output, 'd'))).toBe(4);
+  visited.length = 0;
+  expect(fold(consoleOutputFromText('x\ny\n'))).toBe(2);
+  expect(visited).toEqual(['x', 'y']);
 });

@@ -512,6 +512,20 @@ describe('Approval body reading position', () => {
   });
 });
 
+it('shows the highest-precedence execution phase the streamed output has reached', () => {
+  const executing = { ...pendingRequest, status: 'executing' };
+  const locks = consoleOutputFromText('Executing merge command\nAuth phase: \x1b[1mchecking git locks\x1b[0m...\n');
+  const props = { queue: [executing], historyQueue: [], selectedAuthId: 'req-1', daemonReady: true, instance: authMainInstance,
+    onApprove: () => undefined, onReject: () => undefined };
+  const view = render(<AuthQueueView {...props} outputs={{ 'req-1': locks }} />);
+  expect(screen.getByText('Checking git lock state')).toBeTruthy();
+  const preflight = appendConsoleOutput(locks, 'Auth phase: reusing submit-time merge preflight; target main is still abc.\nunrelated line\n');
+  view.rerender(<AuthQueueView {...props} outputs={{ 'req-1': preflight }} />);
+  expect(screen.getByText('Using submit-time merge check')).toBeTruthy();
+  view.rerender(<AuthQueueView {...props} outputs={{ 'req-1': appendConsoleOutput(preflight, 'CONFLICT: merge conflict in a.ts\n') }} />);
+  expect(screen.getByText('Merge needs attention in the terminal')).toBeTruthy();
+});
+
 for (const savedOffset of [0, 184]) {
 for (const settleBeforeTailEffect of [false, true]) {
 it(`restores saved Console${savedOffset} when delayed output becomes reachable (settles before tail effect: ${settleBeforeTailEffect})`, async () => {
