@@ -21,7 +21,7 @@ function silentLogs() {
       return () => handlers.delete(handler);
     }),
   } as unknown as SSEClient;
-  const emit = () => { for (const handler of [...handlers]) handler({ type: 'conversation:updated' } as SSEPayload); };
+  const emit = () => act(() => { for (const handler of [...handlers]) handler({ type: 'conversation:updated' } as SSEPayload); });
   const loadLogs = vi.fn(async (): Promise<LogsResponse> => ({
     entries: [{ id: 'log-1', level: 'info', event: 'kept-entry', time: '2026-07-04T12:00:01.000Z' }],
     limit: 100, offset: 0, log_file: '', exists: true,

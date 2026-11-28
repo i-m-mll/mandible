@@ -1,7 +1,7 @@
 import { mockConversationMetadataTransport } from './helpers/conversation-ui-transport';
 // @vitest-environment jsdom
 import { establishTestClientAccess } from './helpers/local-client-access';
-import { act, cleanup, fireEvent, render, screen, within, advanceTimers } from "./helpers/dom.js";
+import { act, cleanup, fireEvent, render, screen, within, advanceTimers, waitUntilPasses } from "./helpers/dom.js";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import * as api from "../ui/src/api.js";
@@ -12,7 +12,6 @@ import { StrictUiFixture, finishUiFixtures, jsonFixture, PENDING_RESPONSE, type 
 import type { FullTextSearchPending, FullTextSearchTerminal } from '../src/conversations/full-text-search-contract';
 import { AppShellProvider, useAppShell } from '../ui/src/app-shell';
 import type { ReactNode } from 'react';
-import { waitUntilPasses } from './helpers/wait-until';
 
 vi.mock("@xterm/xterm", () => ({
   Terminal: class {

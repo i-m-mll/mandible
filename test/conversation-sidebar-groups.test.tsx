@@ -46,6 +46,10 @@ class FakeEventSource {
 vi.mock('@xterm/xterm', () => ({ Terminal: class { options = {}; loadAddon(): void {} open(): void {} write(): void {} writeln(): void {} clear(): void {} focus(): void {} dispose(): void {} } }));
 vi.mock('@xterm/addon-fit', () => ({ FitAddon: class { fit(): void {} dispose(): void {} } }));
 
+function deliverSse(...event: Parameters<typeof applyConversationSse> extends [unknown, ...infer Rest] ? Rest : never): void {
+  act(() => applyConversationSse(queryClient, ...event));
+}
+
 const readingSources = new Map<string, ConversationPositionWindow>();
 let disposeReadingBrowser: (() => void) | undefined;
 
@@ -407,7 +411,7 @@ describe('conversation sidebar groups', () => {
     })));
     const priorRequestCount = requests.length;
 
-    applyConversationSse(queryClient, 'conversation:updated', {
+    deliverSse('conversation:updated', {
       id: canonicalRow.id,
       block_count: canonicalRow.block_count,
       canonical_project_id: null,
@@ -461,7 +465,7 @@ describe('conversation sidebar groups', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Show more' }));
     await screen.findByRole('button', { name: 'Open conversation Pinned two' });
 
-    applyConversationSse(queryClient, 'conversation:updated', {
+    deliverSse('conversation:updated', {
       id: pinnedOne.id,
       title: 'Pinned renamed',
       block_count: 3,
@@ -524,7 +528,7 @@ describe('conversation sidebar groups', () => {
     await waitFor(() => expect(provisionalRow.getAttribute('aria-current')).toBe('true'));
 
     indexed = true;
-    applyConversationSse(queryClient, 'conversation:new', { id: indexedConversation.id });
+    deliverSse('conversation:new', { id: indexedConversation.id });
 
     const indexedRow = await within(projectSection).findByRole(
       'button',
@@ -615,7 +619,7 @@ describe('Chat sidebar liveness follows the active view', () => {
 
     setActive(false);
     for (let index = 0; index < 600; index += 1) {
-      applyConversationSse(queryClient, index % 100 === 0 ? 'conversation:new' : 'conversation:updated', unlisted(index));
+      deliverSse(index % 100 === 0 ? 'conversation:new' : 'conversation:updated', unlisted(index));
       await advanceTimers(1_000);
     }
     expect(sidebar.calls()).toBe(before);
@@ -636,16 +640,16 @@ describe('Chat sidebar liveness follows the active view', () => {
     const before = sidebar.calls();
 
     for (let index = 0; index < 100; index += 1) {
-      applyConversationSse(queryClient, 'conversation:updated', {
+      deliverSse('conversation:updated', {
         id: `old-${index}`, block_count: 40, append: { from_position: 39, blocks: [] },
       });
-      applyConversationSse(queryClient, 'conversation:updated', { id: pinnedOne.id, block_count: 3 + index });
+      deliverSse('conversation:updated', { id: pinnedOne.id, block_count: 3 + index });
       await advanceTimers(50);
     }
     expect(sidebar.calls()).toBe(before);
 
     for (let index = 0; index < 100; index += 1) {
-      applyConversationSse(queryClient, 'conversation:updated', unlisted(index));
+      deliverSse('conversation:updated', unlisted(index));
       await advanceTimers(50);
     }
     await advanceTimers(1_000);
@@ -667,10 +671,10 @@ describe('Chat sidebar liveness follows the active view', () => {
       return respond(params);
     });
 
-    applyConversationSse(queryClient, 'conversation:updated', unlisted(0));
+    deliverSse('conversation:updated', unlisted(0));
     await advanceTimers(1_000);
     expect(sidebar.calls()).toBe(before + 1);
-    applyConversationSse(queryClient, 'conversation:updated', unlisted(1));
+    deliverSse('conversation:updated', unlisted(1));
     release!();
     await advanceTimers(2_000);
     expect(sidebar.calls()).toBe(before + 2);
