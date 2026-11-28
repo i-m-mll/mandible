@@ -5,14 +5,15 @@ import type { CanonicalProject, CanonicalProjectCheckout } from '../api';
 export const CHAT_VIEW_STATE_KEY = 'mandible.chat.viewState:v1';
 
 type ChatViewState = {
-  conversationLifecycle: 'active' | 'archived';
+  /** The sidebar's search query: free text and field tokens. */
+  sidebarQuery: string;
   pinnedConversationIds: string[];
   previewPinOverrides: Record<string, boolean>;
   lastSelection: { type: 'conversation' | 'session'; id: string } | null;
 };
 
 export const DEFAULT_CHAT_VIEW_STATE: ChatViewState = {
-  conversationLifecycle: 'active',
+  sidebarQuery: '',
   pinnedConversationIds: [],
   previewPinOverrides: {},
   lastSelection: null,
@@ -39,7 +40,8 @@ export function normalizeChatViewState(value: unknown): ChatViewState {
     ? { type: rawSelection.type, id: rawSelection.id.trim() }
     : null;
   return {
-    conversationLifecycle: row.conversationLifecycle === 'archived' ? 'archived' : 'active',
+    sidebarQuery: typeof row.sidebarQuery === 'string' ? row.sidebarQuery
+      : row.conversationLifecycle === 'archived' ? 'lifecycle:archived' : '',
     pinnedConversationIds: normalizeOrderedPinIds(row.pinnedConversationIds),
     previewPinOverrides: Object.fromEntries(
       Object.entries(rawOverrides)

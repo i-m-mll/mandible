@@ -14,7 +14,7 @@ import { LedgerIssueDetail, type LedgerIssueCloseResolution } from '../component
 import { DetailPaneNotice } from '../components/shared/DetailPaneNotice';
 import { SidebarSearchFilterHeader } from '../components/shared/SidebarSearchFilterHeader';
 import { SidebarItemBadge, SidebarItemRow } from '../components/shared/SidebarItemRow';
-import { arrangedNavigationRows, SidebarArrangedList, SidebarGroupBySection, useSidebarArrangement } from '../components/shared/SidebarArrangement';
+import { arrangedNavigationRows, SidebarArrangedList, useSidebarArrangement } from '../components/shared/SidebarArrangement';
 import { useSidebarFold } from '../components/shared/sidebar-fold';
 import { readPersistedViewState, usePersistedViewState } from '../hooks/usePersistedViewState';
 import { navigateTo, routeWithParams, shortRouteId, viewHref } from '../routing';
@@ -38,9 +38,15 @@ import {
   normalizeLedgerIssueKind,
   normalizeLedgerIssuePriority,
 } from '../types/issues';
-import { ISSUE_DECLARATION } from '../types/entity-metadata';
-import { formatEntityFilter, matchesEntityFilter, parseEntityFilter } from '../query/entity-filter';
-import { EntityFilterSections } from '../components/shared/EntityFilterSections';
+import { ISSUE_DECLARATION, type IssueRow } from '../types/entity-metadata';
+import {
+  entityQueryModel,
+  formatEntityFilter,
+  matchesEntityFilter,
+  parseEntityFilter,
+  type EntityQueryModel,
+} from '../query/entity-filter';
+import { EntityFilterMenu, entityFilterCount, useEntityQuery } from '../components/shared/EntityFilterMenu';
 
 // --- Types ---
 
@@ -97,16 +103,22 @@ function issueParentIds(issue: IssueSummary): string[] {
   return issue.parent_id ? [issue.parent_id] : [];
 }
 
+function issueProjectLabels(repos: readonly IssueRepoSummary[]): (projectId: string) => string {
+  const names = new Map(repos.flatMap((repo) => (repo.project_id ? [[repo.project_id, repo.repo_name] as const] : [])));
+  return (id) => names.get(id) ?? id;
+}
+
 function filterIssueReposForView(
   repos: IssueRepoSummary[],
+  model: EntityQueryModel<IssueRow>,
   filter: string,
   parentFilter: string | null,
 ): IssueRepoSummary[] {
-  const parsed = parseEntityFilter(ISSUE_DECLARATION, filter);
+  const parsed = parseEntityFilter(model, filter);
   return repos
     .map((repo) => ({
       ...repo,
-      issues: repo.issues.filter((issue) => matchesEntityFilter(ISSUE_DECLARATION, parsed, { issue, repo })
+      issues: repo.issues.filter((issue) => matchesEntityFilter(model, parsed, { issue, repo })
         && (!parentFilter || issueParentIds(issue).includes(parentFilter)
           || Boolean(issue.parent_relationships?.some((parent) => parent.parent_ref === parentFilter)))),
     }))
@@ -379,8 +391,6 @@ export function IssuesView({
     routeTargeted ? initialIssueId ?? null : viewState.selectedIssueId,
   );
   const [filterMenuOpen, setFilterMenuOpen] = useState(false);
-  type SortField = 'created_at';
-  const [sortField] = useState<SortField>('created_at');
   const [actionInFlight, setActionInFlight] = useState(false);
   const [actionError, setActionError] = useState<string | null>(null);
 
@@ -465,24 +475,18 @@ export function IssuesView({
     comment.scrollIntoView({ block: 'center' });
   }, [ledgerIssueDetail, initialCommentId]);
 
-  const filterText = useMemo(() => parseEntityFilter(ISSUE_DECLARATION, filter).text, [filter]);
+  const projectLabel = useMemo(() => issueProjectLabels(repos), [repos]);
+  const allIssueRows = useMemo(() => buildIssueItems(repos), [repos]);
+  const issueQuery = useEntityQuery(ISSUE_DECLARATION, filter, allIssueRows, projectLabel);
+  const filterText = issueQuery.filter.text;
 
-  // Filter issues within repos — three-state aware, plus repo identity,
-  // label, and parent matching through one view-wide query.
   const filteredRepos = useMemo(() => {
-    return filterIssueReposForView(repos, filter, parentFilter);
-  }, [repos, filter, parentFilter]);
+    return filterIssueReposForView(repos, issueQuery.model, filter, parentFilter);
+  }, [repos, issueQuery.model, filter, parentFilter]);
 
-  // Build flat list items: all issues sorted by created_at descending (newest first)
-  const items = useMemo<ListItem[]>(() => {
-    return buildIssueItems(filteredRepos);
-  }, [filteredRepos, sortField]);
+  const items = useMemo<ListItem[]>(() => buildIssueItems(filteredRepos), [filteredRepos]);
 
   const fold = useSidebarFold('issues', Boolean(filterText.trim()));
-  const projectNames = useMemo(() => new Map(repos.flatMap((repo) => (
-    repo.project_id ? [[repo.project_id, repo.repo_name] as const] : []
-  ))), [repos]);
-  const projectLabel = useCallback((id: string) => projectNames.get(id) ?? id, [projectNames]);
   const arrangement = useSidebarArrangement<ListItem>({
     view: 'issues',
     declaration: ISSUE_DECLARATION,
@@ -800,10 +804,12 @@ export function IssuesView({
                 setFilterMenuOpen(false);
               }
             }}
+              complete={issueQuery.complete}
               filterTrigger={{
                 ariaLabel: 'Advanced issue filters',
                 title: 'Advanced issue filters',
                 open: filterMenuOpen,
+                count: entityFilterCount(issueQuery, arrangement.sort),
                 onToggle: () => setFilterMenuOpen((prev) => !prev),
               }}
               panel={filterMenuOpen ? {
@@ -812,20 +818,13 @@ export function IssuesView({
                 ariaLabel: 'Issue filter controls',
                 onDismiss: () => setFilterMenuOpen(false),
                 children: (
-                  <>
-              <div className="sidebar-search-filter__section sidebar-search-filter__section--header">
-                <span>Filters</span>
-                <button
-                  type="button"
-                  className="sidebar-search-filter__clear-action"
-                  onClick={() => setIssueFilter(filterText)}
-                >
-                  Clear
-                </button>
-              </div>
-              <EntityFilterSections declaration={ISSUE_DECLARATION} query={filter} onChange={setIssueFilter} />
-              <SidebarGroupBySection options={arrangement.groupByOptions} value={arrangement.groupBy} onChange={arrangement.setGroupBy} />
-                  </>
+                  <EntityFilterMenu
+                    state={issueQuery}
+                    query={filter}
+                    onQueryChange={setIssueFilter}
+                    groupBy={{ options: arrangement.groupByOptions, value: arrangement.groupBy, onChange: arrangement.setGroupBy }}
+                    sort={arrangement.sort}
+                  />
                 ),
               } : undefined}
             />
@@ -935,7 +934,7 @@ export function IssuesView({
               onStartAgent={handleStartAgent}
               onOpenEntity={handleOpenLedgerEntity}
               onShowChildren={(detail) => {
-                setIssueFilter(formatEntityFilter(ISSUE_DECLARATION, { ...parseEntityFilter(ISSUE_DECLARATION, filter), text: '' }));
+                setIssueFilter(formatEntityFilter(issueQuery.model, { ...issueQuery.filter, text: '' }));
                 setParentFilter(detail.id);
               }}
             />
@@ -979,7 +978,7 @@ export async function warmInitialData(
   let repoId = viewState.selectedRepoId;
   let issueId = viewState.selectedIssueId;
   if (!issueId) {
-    const first = buildIssueItems(filterIssueReposForView(repos, viewState.filter, viewState.parentFilter))[0];
+    const first = buildIssueItems(filterIssueReposForView(repos, entityQueryModel(ISSUE_DECLARATION, issueProjectLabels(repos)), viewState.filter, viewState.parentFilter))[0];
     if (first) {
       repoId = first.repo.repo_id;
       issueId = first.issue.id;

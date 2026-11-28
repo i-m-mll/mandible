@@ -1,3 +1,5 @@
+import { entityQueryModel, matchesEntityFilter, parseEntityFilter } from '../query/entity-filter';
+import { BRIEFING_GROUP_DECLARATION } from '../types/entity-metadata';
 import { useQuery } from '@tanstack/react-query';
 import { queryClient } from '../query/client';
 import { ROUTE_DATA_FRESH_MS } from '../query/policy';
@@ -76,12 +78,13 @@ function briefingTargetQuery(ref: string, roundId: string | null, displayContext
   };
 }
 
-function defaultBriefingGroup(
-  groups: readonly BriefingGroup[],
-  lifecycle: BriefingCollectionViewState['collectionLifecycle'],
-): BriefingGroup | null {
-  return groups.find((group) => lifecycle === 'all'
-    || (lifecycle === 'archived' ? group.archivedAt != null : group.archivedAt == null)) ?? null;
+const BRIEFING_GROUP_QUERY = entityQueryModel(BRIEFING_GROUP_DECLARATION);
+
+/** The first group the sidebar's query keeps by lifecycle. */
+function defaultBriefingGroup(groups: readonly BriefingGroup[], query: string): BriefingGroup | null {
+  const { values } = parseEntityFilter(BRIEFING_GROUP_QUERY, query);
+  const lifecycle = { text: '', values: { lifecycle: values.lifecycle ?? [] } };
+  return groups.find((group) => matchesEntityFilter(BRIEFING_GROUP_QUERY, lifecycle, group)) ?? null;
 }
 
 function resolveBriefingSelection(
@@ -107,7 +110,7 @@ function resolveBriefingSelection(
     };
   }
 
-  const fallbackGroup = defaultBriefingGroup(sidebar.groups, viewState.collectionLifecycle);
+  const fallbackGroup = defaultBriefingGroup(sidebar.groups, viewState.query);
   if (fallbackGroup) return { status: 'resolved', briefing: null, group: fallbackGroup, roundId: null };
   const fallbackBriefing = sidebar.briefings[0] ?? null;
   return {

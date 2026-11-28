@@ -33,3 +33,22 @@ it('narrows the issue list through the filter menu and writes the selection into
   expect((screen.getByLabelText('Filter issues') as HTMLInputElement).value).toBe('status:all kind:bug');
   expect(row('Old bug')).toBeTruthy();
 });
+
+it('completes a field token in the search input and filters by the accepted value', async () => {
+  vi.stubGlobal('fetch', vi.fn(() => new Promise<Response>(() => undefined)));
+  render(createElement(IssuesView, { repos, onRescan: async () => undefined }));
+  const row = (title: string) => screen.queryByRole('button', { name: title });
+  expect(await screen.findByRole('button', { name: 'Broken sidebar' })).toBeTruthy();
+  const input = screen.getByLabelText('Filter issues') as HTMLInputElement;
+
+  fireEvent.change(input, { target: { value: 'status:open kin', selectionStart: 15 } });
+  fireEvent.keyDown(input, { key: 'Tab' });
+  expect(input.value).toBe('status:open kind:');
+  fireEvent.change(input, { target: { value: 'status:open kind:fe', selectionStart: 19 } });
+  expect(within(screen.getByRole('listbox')).getAllByRole('option').map((option) => option.textContent)).toEqual(['feature']);
+  fireEvent.keyDown(input, { key: 'Enter' });
+  expect(input.value).toBe('status:open kind:feature ');
+  expect(screen.queryByRole('listbox')).toBeNull();
+  expect(row('New sidebar')).toBeTruthy();
+  expect(row('Broken sidebar')).toBeNull();
+});

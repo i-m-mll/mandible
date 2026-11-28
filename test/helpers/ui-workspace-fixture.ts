@@ -679,6 +679,7 @@ function makeArtifactSeries(seriesId: string, artifacts: any[], title?: string):
     latest_version: latestVersion ?? null,
     latest_artifact: latestArtifact ?? null,
     links: [],
+    project_ids: [],
   };
   artifacts.forEach((artifact, index) => {
     artifact.id = versions[index].id;

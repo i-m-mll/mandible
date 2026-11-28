@@ -1,5 +1,6 @@
 import { Icon, type IconName } from '../icons/Icon';
-import { type ReactNode, useRef, type FocusEventHandler } from 'react';
+import { type ReactNode, useId, useLayoutEffect, useRef, useState, type FocusEventHandler, type KeyboardEvent } from 'react';
+import type { QueryCompletion } from '../../query/entity-filter';
 import { command, useRegisterCommands } from '../../commands';
 import { appTip } from './AppHoverTips';
 import { useAnchoredMenu } from '../../hooks/useAnchoredMenu';
@@ -7,7 +8,6 @@ import { useAnchoredMenu } from '../../hooks/useAnchoredMenu';
 type SidebarSearchFilterHeaderPanel = {
   id?: string;
   variant?: 'popover' | 'inline';
-  role?: 'dialog' | 'menu';
   ariaLabel?: string;
   onDismiss?: () => void;
   children: ReactNode;
@@ -16,7 +16,6 @@ type SidebarSearchFilterHeaderPanel = {
 type SidebarSearchFilterHeaderFilterTrigger = {
   ariaLabel: string;
   title?: string;
-  kind?: 'filter' | 'menu';
   open: boolean;
   active?: boolean;
   count?: number;
@@ -51,6 +50,8 @@ type SidebarSearchFilterHeaderProps = {
   testId?: string;
   inputTestId?: string;
   captureFindShortcut?: boolean;
+  /** Completions for the search token at the caret. */
+  complete?: (value: string, caret: number) => QueryCompletion | null;
 };
 
 export function SidebarSearchFilterHeader(props: SidebarSearchFilterHeaderProps): JSX.Element {
@@ -63,6 +64,46 @@ export function SidebarSearchFilterHeader(props: SidebarSearchFilterHeaderProps)
   const rootClass = props.className
     ? `sidebar-search-filter ${props.className}`
     : 'sidebar-search-filter';
+  const completionId = useId();
+  const [completing, setCompleting] = useState<{ caret: number; active: number } | null>(null);
+  const completion = completing && props.complete ? props.complete(props.value, completing.caret) : null;
+  const completionRef = useRef<HTMLUListElement>(null);
+  const completionShown = Boolean(completion && completing);
+  // The list joins the top layer, above an open filter panel, and sits under the input.
+  useLayoutEffect(() => {
+    const list = completionRef.current;
+    const input = inputRef.current;
+    if (!completionShown || !list || !input) return;
+    const rect = input.getBoundingClientRect();
+    list.style.top = `${rect.bottom + 4}px`;
+    list.style.left = `${rect.left}px`;
+    list.style.width = `${rect.width}px`;
+    if (typeof list.showPopover === 'function' && !list.matches(':popover-open')) list.showPopover();
+  });
+  const acceptCompletion = (index: number) => {
+    if (!completion) return;
+    const option = completion.options[index];
+    const next = props.value.slice(0, completion.from) + option.insert + props.value.slice(completion.to);
+    const caret = completion.from + option.insert.length;
+    props.onValueChange(next);
+    setCompleting(option.insert.endsWith(' ') ? null : { caret, active: 0 });
+    requestAnimationFrame(() => inputRef.current?.setSelectionRange(caret, caret));
+  };
+  const onSearchKeyDown = (event: KeyboardEvent<HTMLInputElement>) => {
+    if (!completion || !completing) return;
+    const count = completion.options.length;
+    if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+      event.preventDefault();
+      const step = event.key === 'ArrowDown' ? 1 : count - 1;
+      setCompleting({ ...completing, active: (completing.active + step) % count });
+    } else if (event.key === 'Enter' || event.key === 'Tab') {
+      event.preventDefault();
+      acceptCompletion(Math.min(completing.active, count - 1));
+    } else if (event.key === 'Escape') {
+      event.preventDefault();
+      setCompleting(null);
+    }
+  };
   const panelVariant = props.panel?.variant ?? 'popover';
   const popoverOpen = props.panel !== undefined && panelVariant === 'popover';
   const panelStyle = useAnchoredMenu({
@@ -106,8 +147,37 @@ export function SidebarSearchFilterHeader(props: SidebarSearchFilterHeaderProps)
             aria-label={props.searchAriaLabel}
             value={props.value}
             data-testid={props.inputTestId}
-            onChange={(event) => props.onValueChange(event.currentTarget.value)}
+            role={props.complete ? 'combobox' : undefined}
+            aria-autocomplete={props.complete ? 'list' : undefined}
+            aria-expanded={props.complete ? Boolean(completion) : undefined}
+            aria-controls={completion ? completionId : undefined}
+            aria-activedescendant={completion && completing ? `${completionId}-${Math.min(completing.active, completion.options.length - 1)}` : undefined}
+            onChange={(event) => {
+              props.onValueChange(event.currentTarget.value);
+              if (props.complete) setCompleting({ caret: event.currentTarget.selectionStart ?? event.currentTarget.value.length, active: 0 });
+            }}
+            onKeyDown={props.complete ? onSearchKeyDown : undefined}
+            onBlur={() => setCompleting(null)}
           />}
+          {completion && completing ? (
+            <ul ref={completionRef} id={completionId} role="listbox" popover="manual" className="sidebar-search-filter__completions" aria-label={props.searchAriaLabel}>
+              {completion.options.map((option, index) => (
+                <li
+                  key={option.label}
+                  id={`${completionId}-${index}`}
+                  role="option"
+                  aria-selected={index === Math.min(completing.active, completion.options.length - 1)}
+                  className="sidebar-search-filter__completion"
+                  onMouseDown={(event) => {
+                    event.preventDefault();
+                    acceptCompletion(index);
+                  }}
+                >
+                  {option.label}
+                </li>
+              ))}
+            </ul>
+          ) : null}
           {props.searchSlot === undefined && props.value ? (
             <button
               type="button"
@@ -125,16 +195,15 @@ export function SidebarSearchFilterHeader(props: SidebarSearchFilterHeaderProps)
             ref={filterTriggerRef}
             type="button"
             className={`sidebar-search-filter__trigger${
-              props.filterTrigger.open || props.filterTrigger.active ? ' sidebar-search-filter__trigger--active' : ''
+              props.filterTrigger.open || props.filterTrigger.active || (props.filterTrigger.count ?? 0) > 0 ? ' sidebar-search-filter__trigger--active' : ''
             }`}
             aria-label={props.filterTrigger.ariaLabel}
             title={props.filterTrigger.title ?? props.filterTrigger.ariaLabel}
             aria-expanded={props.filterTrigger.open}
-            aria-haspopup={props.filterTrigger.kind === 'menu' ? 'menu' : undefined}
             aria-controls={props.panel?.id}
             onClick={props.filterTrigger.onToggle}
           >
-            {props.filterTrigger.kind === 'menu' ? <Icon name="sidebarMenu" /> : <Icon name="filter" />}
+            <Icon name="filter" />
             <SidebarCountBadge count={props.filterTrigger.count} />
           </button>
         ) : null}
@@ -161,7 +230,7 @@ export function SidebarSearchFilterHeader(props: SidebarSearchFilterHeaderProps)
         <div
           ref={panelRef}
           id={props.panel.id}
-          role={props.panel.role ?? 'dialog'}
+          role="dialog"
           popover="manual"
           aria-label={props.panel.ariaLabel ?? props.filterTrigger?.ariaLabel}
           className={`sidebar-search-filter__panel sidebar-search-filter__panel--${panelVariant}${panelVariant === 'popover' ? ' app-anchored-menu' : ''}`}

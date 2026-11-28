@@ -781,7 +781,7 @@ describe('Chat route intent', () => {
     let mounted = render(view(null, 'B'));
     const row = await screen.findByRole('button', { name: 'Open conversation Chat A' });
     if (action === 'row') fireEvent.click(row);
-    else fireEvent.input(screen.getByRole('textbox', { name: 'Search chats' }), { target: { value: 'Chat A' } });
+    else fireEvent.input(screen.getByRole('combobox', { name: 'Search chats' }), { target: { value: 'Chat A' } });
     await routeSource('A');
     await act(async () => { pending.resolve({ status: 'resolved', selection: { type: 'conversation', id: 'B' } }); });
     expect(mountedSource('B')).toBeNull();

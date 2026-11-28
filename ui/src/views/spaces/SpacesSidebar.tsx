@@ -46,11 +46,15 @@ import { SidebarItemRow, SidebarLeadingActionRow } from '../../components/shared
 import { useSidebarFold, type SidebarFoldState } from '../../components/shared/sidebar-fold';
 import {
   SidebarArrangedList,
-  SidebarGroupBySection,
   type SidebarArrangedRowContext,
   storedSidebarGroupBy,
+  storedSidebarSort,
   useSidebarArrangement,
 } from '../../components/shared/SidebarArrangement';
+import { EntityFilterMenu, entityFilterCount, useEntityQuery } from '../../components/shared/EntityFilterMenu';
+import { matchesEntityFilter } from '../../query/entity-filter';
+import { sortEntityRows } from '../../query/entity-sort';
+import { SPACE_DECLARATION } from '../../types/entity-metadata';
 import { arrangeSidebarItems, sidebarGroupByOptions } from '../../components/shared/sidebar-arrangement';
 import { reconcileOrderedPinIds } from '../../components/shared/orderedPins';
 import { getSidebarOrderPreference, type SidebarOrderPreferenceValue } from '../../api';
@@ -61,12 +65,11 @@ import './SpacesSidebar.css';
 const LEGACY_COLLAPSE_STORAGE_KEY = 'spaces-tree:collapsed';
 /** Where Spaces kept its own project order before the shared one; carried into the shared order once. */
 const LEGACY_ORDER_STORAGE_KEY = 'spaces-tree:project-order';
-const SORT_STORAGE_KEY = 'spaces-tree:space-sort';
 const GROUPS_CACHE_KEY = 'spaces-tree:groups:v1';
 
 const spaceProjects = (space: Space): readonly string[] => (space.project_id ? [space.project_id] : []);
 const spaceId = (space: Space): string => space.id;
-const SPACE_GROUP_BY_OPTIONS = sidebarGroupByOptions(null);
+const SPACE_GROUP_BY_OPTIONS = sidebarGroupByOptions(SPACE_DECLARATION);
 
 type SpacesSidebarProps = {
   /** Hide the whole sidebar (the shared view-sidebar toggle). */
@@ -109,7 +112,6 @@ type CreateTarget =
   | { kind: 'top-level' };
 
 type CreateMode = 'create' | 'seed';
-type SpaceSort = 'project-order' | 'title' | 'updated';
 
 type CreatePopover = {
   target: CreateTarget;
@@ -151,34 +153,6 @@ function takeLegacyOrder(): string[] {
   }
 }
 
-function loadSpaceSort(): SpaceSort {
-  if (typeof localStorage === 'undefined') return 'project-order';
-  try {
-    const value = localStorage.getItem(SORT_STORAGE_KEY);
-    return value === 'title' || value === 'updated' ? value : 'project-order';
-  } catch {
-    return 'project-order';
-  }
-}
-
-function persistSpaceSort(sort: SpaceSort): void {
-  if (typeof localStorage === 'undefined') return;
-  try {
-    localStorage.setItem(SORT_STORAGE_KEY, sort);
-  } catch {
-    // best-effort view state
-  }
-}
-
-function sortSpaces(spaces: Space[], sort: SpaceSort): Space[] {
-  if (sort === 'project-order') return spaces;
-  return [...spaces].sort((left, right) => {
-    if (sort === 'updated') {
-      return right.updated_at - left.updated_at || left.title.localeCompare(right.title);
-    }
-    return left.title.localeCompare(right.title);
-  });
-}
 
 function isSpaceGroupArray(value: unknown): value is SpaceGroup[] {
   return Array.isArray(value) && value.every((group) => {
@@ -223,7 +197,7 @@ export function defaultInitialSpaceId(
 ): string | null {
   const names = projectNames(groups);
   return arrangeSidebarItems({
-    rows: groups.flatMap((group) => group.spaces),
+    rows: sortEntityRows(SPACE_DECLARATION, storedSidebarSort('spaces', SPACE_DECLARATION), groups.flatMap((group) => group.spaces)),
     getId: spaceId,
     pinnedIds: order?.pins.spaces ?? [],
     groupBy: storedSidebarGroupBy('spaces', SPACE_GROUP_BY_OPTIONS),
@@ -254,7 +228,6 @@ export function SpacesSidebar({
   const [loadError, setLoadError] = useState<string | null>(null);
   const [filter, setFilter] = useState('');
   const [filterMenuOpen, setFilterMenuOpen] = useState(false);
-  const [spaceSort, setSpaceSort] = useState<SpaceSort>(() => loadSpaceSort());
   const [popover, setPopover] = useState<CreatePopover | null>(null);
   const [blankTitle, setBlankTitle] = useState('');
   const [createError, setCreateError] = useState<string | null>(null);
@@ -326,21 +299,24 @@ export function SpacesSidebar({
     };
   }, [popover]);
 
-  // --- live filter (case-insensitive substring over project + space names) ---
-  const needle = filter.trim().toLowerCase();
-  const fold = useSidebarFold('spaces', Boolean(needle), migrateSpacesFold);
   const names = useMemo(() => projectNames(groups), [groups]);
   const projectLabel = useCallback((id: string) => names.get(id) ?? id, [names]);
-  const visibleSpaces = useMemo(() => sortSpaces(groups.flatMap((group) => {
-    // A project's spaces all stay visible when its name matches the filter.
-    const projectMatches = Boolean(needle) && (group.project_name ?? '').toLowerCase().includes(needle);
-    return !needle || projectMatches
-      ? group.spaces
-      : group.spaces.filter((space) => space.title.toLowerCase().includes(needle));
-  }), spaceSort), [groups, needle, spaceSort]);
+  const allSpaces = useMemo(() => groups.flatMap((group) => group.spaces), [groups]);
+  const spaceQuery = useEntityQuery(SPACE_DECLARATION, filter, allSpaces, projectLabel);
+  const needle = spaceQuery.filter.text.trim().toLowerCase();
+  const fold = useSidebarFold('spaces', Boolean(needle), migrateSpacesFold);
+  const visibleSpaces = useMemo(() => {
+    const fieldsOnly = { ...spaceQuery.filter, text: '' };
+    return groups.flatMap((group) => {
+      // A project's spaces all stay visible when its name matches the search text.
+      const projectMatches = Boolean(needle) && (group.project_name ?? '').toLowerCase().includes(needle);
+      return group.spaces.filter((space) => matchesEntityFilter(spaceQuery.model, fieldsOnly, space)
+        && (!needle || projectMatches || space.title.toLowerCase().includes(needle)));
+    });
+  }, [groups, needle, spaceQuery.filter, spaceQuery.model]);
   const arrangement = useSidebarArrangement<Space>({
     view: 'spaces',
-    declaration: null,
+    declaration: SPACE_DECLARATION,
     rows: visibleSpaces,
     getId: spaceId,
     projects: spaceProjects,
@@ -375,10 +351,6 @@ export function SpacesSidebar({
     });
   }, [firstSpace, groups, loaded, needle, onSelectSpace, selectedSpaceId, selectionActive]);
 
-  const updateSpaceSort = useCallback((next: SpaceSort) => {
-    setSpaceSort(next);
-    persistSpaceSort(next);
-  }, []);
 
   // --- create affordance ---
   const openChooser = useCallback(
@@ -633,43 +605,26 @@ export function SpacesSidebar({
       searchAriaLabel="Filter spaces"
       clearAriaLabel="Clear spaces filter"
       inputType="text"
+      complete={spaceQuery.complete}
       filterTrigger={{
         ariaLabel: 'Space filter and sort options',
         title: 'Space filter and sort options',
-        kind: 'menu',
         open: filterMenuOpen,
-        active: spaceSort !== 'project-order',
-        count: spaceSort !== 'project-order' ? 1 : 0,
+        count: entityFilterCount(spaceQuery, arrangement.sort),
         onToggle: () => setFilterMenuOpen((open) => !open),
       }}
       panel={filterMenuOpen ? {
         id: 'spaces-filter-sort-panel',
-        role: 'menu',
         ariaLabel: 'Space filter and sort options',
         onDismiss: () => setFilterMenuOpen(false),
         children: (
-          <div className="sidebar-search-filter__section">
-            <span className="sidebar-search-filter__label">Space order</span>
-            <div className="sidebar-search-filter__options" role="group" aria-label="Space order">
-              {([
-                ['project-order', 'Project order'],
-                ['title', 'Name'],
-                ['updated', 'Recently updated'],
-              ] as const).map(([value, label]) => (
-                <button
-                  key={value}
-                  type="button"
-                  role="menuitemradio"
-                  aria-checked={spaceSort === value}
-                  className={`sidebar-search-filter__option${spaceSort === value ? ' sidebar-search-filter__option--active' : ''}`}
-                  onClick={() => updateSpaceSort(value)}
-                >
-                  {label}
-                </button>
-              ))}
-            </div>
-            <SidebarGroupBySection options={arrangement.groupByOptions} value={arrangement.groupBy} onChange={arrangement.setGroupBy} />
-          </div>
+          <EntityFilterMenu
+            state={spaceQuery}
+            query={filter}
+            onQueryChange={setFilter}
+            groupBy={{ options: arrangement.groupByOptions, value: arrangement.groupBy, onChange: arrangement.setGroupBy }}
+            sort={arrangement.sort}
+          />
         ),
       } : undefined}
       testId="spaces-sidebar"
@@ -718,7 +673,7 @@ export function SpacesSidebar({
       />
       {loaded && !loadError && arrangement.sections.length === 0 ? (
         <p className="spaces-tree__status" data-testid="spaces-tree-empty">
-          {needle ? 'No spaces match.' : 'No spaces yet. Create one to get started.'}
+          {needle || spaceQuery.constrained > 0 ? 'No spaces match.' : 'No spaces yet. Create one to get started.'}
         </p>
       ) : null}
 

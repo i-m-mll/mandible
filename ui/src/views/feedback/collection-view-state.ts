@@ -9,13 +9,10 @@ export function briefingSubgroupKey(groupId: string, name: string): string {
 }
 
 export const BRIEFING_VIEW_STATE_KEY = 'mandible.briefing.viewState:v1';
-export type BriefingCollectionSort = 'activity' | 'name' | 'unanswered-count';
-export type BriefingCollectionLifecycle = 'active' | 'all' | 'archived';
 export type BriefingCollectionViewState = {
-  collectionSourceFilter: string;
+  /** The sidebar's search query: free text and field tokens. */
+  query: string;
   pinnedOnly: boolean;
-  collectionSort: BriefingCollectionSort;
-  collectionLifecycle: BriefingCollectionLifecycle;
   pinnedCollectionIds: string[];
   selectedGroupUpdateIds: Record<string, string>;
   selectedGroupId: string | null;
@@ -23,10 +20,17 @@ export type BriefingCollectionViewState = {
   selectedRoundIds: Record<string, string>;
 };
 export const DEFAULT_BRIEFING_COLLECTION_VIEW_STATE: BriefingCollectionViewState = {
-  collectionSourceFilter: '', pinnedOnly: false, collectionSort: 'activity', collectionLifecycle: 'active', pinnedCollectionIds: [],
+  query: '', pinnedOnly: false, pinnedCollectionIds: [],
   selectedGroupUpdateIds: {}, selectedGroupId: null,
   selectedCollectionId: null, selectedRoundIds: {},
 };
+/** The query of a state saved before the sidebar kept one: its search text and its lifecycle. */
+function legacyBriefingQuery(row: Record<string, unknown>): string {
+  const text = typeof row.collectionSourceFilter === 'string' ? row.collectionSourceFilter.trim() : '';
+  const lifecycle = row.collectionLifecycle === 'all' || row.collectionLifecycle === 'archived' ? `lifecycle:${row.collectionLifecycle}` : '';
+  return [text, lifecycle].filter(Boolean).join(' ');
+}
+
 export function normalizeBriefingCollectionViewState(value: unknown): BriefingCollectionViewState {
   const row = value && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : {};
   const rawPins = Array.isArray(row.pinnedCollectionIds) ? row.pinnedCollectionIds : [];
@@ -34,14 +38,8 @@ export function normalizeBriefingCollectionViewState(value: unknown): BriefingCo
   const rawGroupUpdates = row.selectedGroupUpdateIds && typeof row.selectedGroupUpdateIds === 'object' && !Array.isArray(row.selectedGroupUpdateIds) ? row.selectedGroupUpdateIds as Record<string, unknown> : {};
   const selectedGroupId = typeof row.selectedGroupId === 'string' && row.selectedGroupId.trim() ? row.selectedGroupId : null;
   return {
-    collectionSourceFilter: typeof row.collectionSourceFilter === 'string' ? row.collectionSourceFilter : '',
+    query: typeof row.query === 'string' ? row.query : legacyBriefingQuery(row),
     pinnedOnly: row.pinnedOnly === true,
-    collectionSort: row.collectionSort === 'name' || row.collectionSort === 'unanswered-count'
-      ? row.collectionSort
-      : 'activity',
-    collectionLifecycle: row.collectionLifecycle === 'all' || row.collectionLifecycle === 'archived'
-      ? row.collectionLifecycle
-      : 'active',
     pinnedCollectionIds: normalizeOrderedPinIds(rawPins),
     selectedGroupUpdateIds: Object.fromEntries(Object.entries(rawGroupUpdates).filter((entry): entry is [string, string] => Boolean(entry[0]) && typeof entry[1] === 'string' && Boolean(entry[1].trim())).slice(0, 1000)),
     selectedGroupId,

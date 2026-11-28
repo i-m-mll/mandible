@@ -174,7 +174,7 @@ describe('AuthQueueView deep-linked request outside loaded lists', () => {
     window.history.replaceState(null, '', `/auth/${REMOTE_ID}?sidebar=hidden&agent_session=agent1&opaque=keep`);
     render(<RoutedAuthView queue={[pendingRequest]} />);
     expect(await screen.findByText(remoteDetailPayload.title)).toBeTruthy();
-    fireEvent.input(screen.getByRole('textbox', { name: 'Search approval requests' }), { target: { value: 'Self-merge' } });
+    fireEvent.input(screen.getByRole('combobox', { name: 'Search approval requests' }), { target: { value: 'Self-merge' } });
     await waitFor(() => expect(routeFromUrl(window.location)).toMatchObject({ path: { kind: 'view', tab: 'auth' }, params: { sidebar: 'hidden', agent_session: 'agent1', opaque: 'keep' } }));
     expect(screen.getAllByText(pendingRequest.title!)).toHaveLength(2);
   });
@@ -237,7 +237,7 @@ describe('AuthQueueView deep-linked request outside loaded lists', () => {
     stubFetchWithDetailRoute(() => new Response(JSON.stringify(remoteDetailPayload), { status: 200, headers: { 'Content-Type': 'application/json' } }));
     renderDeepLinkedView([pendingRequest], REMOTE_ID);
     expect(await screen.findByText(remoteDetailPayload.title)).toBeTruthy();
-    fireEvent.input(screen.getByRole('textbox', { name: 'Search approval requests' }), { target: { value: 'Self-merge' } });
+    fireEvent.input(screen.getByRole('combobox', { name: 'Search approval requests' }), { target: { value: 'Self-merge' } });
     await waitFor(() => expect(screen.getAllByText(pendingRequest.title!)).toHaveLength(2));
   });
 

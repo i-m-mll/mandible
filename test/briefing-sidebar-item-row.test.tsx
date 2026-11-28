@@ -333,16 +333,16 @@ describe('Briefing sidebar row actions', () => {
       .map((button) => button.getAttribute('aria-label'))).toEqual(['Select briefing Third briefing']);
   });
 
-  it('normalizes persisted Briefing filters and sort to supported values', () => {
+  it('normalizes persisted Briefing filters, carrying an older search and lifecycle into the query', () => {
     expect(normalizeBriefingCollectionViewState({
       pinnedOnly: true,
-      collectionSort: 'round-count',
       pinnedCollectionIds: [collections[0].id],
-    })).toMatchObject({ pinnedOnly: true, pinnedCollectionIds: [collections[0].id], collectionSort: 'activity' });
+    })).toMatchObject({ pinnedOnly: true, pinnedCollectionIds: [collections[0].id], query: '' });
     expect(normalizeBriefingCollectionViewState({
       pinnedOnly: 'yes',
-      collectionSort: 'unanswered-count',
-    })).toMatchObject({ pinnedOnly: false, collectionSort: 'unanswered-count' });
+      collectionSourceFilter: 'plan',
+      collectionLifecycle: 'archived',
+    })).toMatchObject({ pinnedOnly: false, query: 'plan lifecycle:archived' });
     expect(normalizeBriefingCollectionViewState({
       selectedGroupId: 'group-1',
       selectedCollectionId: 'briefing:old-selection',

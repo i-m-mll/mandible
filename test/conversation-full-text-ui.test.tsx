@@ -102,7 +102,7 @@ async function tick(ms = 25) {
   await act(async () => {});
 }
 function search(value: string) {
-  fireEvent.input(screen.getByRole('textbox', { name: 'Search chats' }), { target: { value } });
+  fireEvent.input(screen.getByRole('combobox', { name: 'Search chats' }), { target: { value } });
 }
 function fullText() {
   fireEvent.click(screen.getByRole('button', { name: 'Search and filter options' }));
@@ -302,7 +302,7 @@ describe("conversation full-text UI request path", () => {
 
     fireEvent.click(screen.getByRole("button", { name: "Search and filter options" }));
     fireEvent.click(screen.getByRole("button", { name: "Full text" }));
-    fireEvent.input(screen.getByRole("textbox", { name: "Search chats" }), {
+    fireEvent.input(screen.getByRole("combobox", { name: "Search chats" }), {
       target: { value: " body needle " },
     });
     await advanceTimers(350);
