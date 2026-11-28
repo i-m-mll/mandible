@@ -86,9 +86,9 @@ export function useSidebarReorder({
       if (!current || current.pointerId !== event.pointerId) return;
       if (!current.active && Math.hypot(event.clientX - current.startX, event.clientY - current.startY) < DRAG_THRESHOLD_PX) return;
       event.preventDefault();
-      const list = event.currentTarget.closest<HTMLElement>('[data-sidebar-reorder-list]');
-      const rows = Array.from(list?.querySelectorAll<HTMLElement>('[data-sidebar-reorder-id]') ?? [])
-        .filter((row) => row.closest('[data-sidebar-reorder-list]') === list);
+      // The list's mounted rows, in order; a windowed tree mounts only those near the viewport, which the pointer is over.
+      const rows = Array.from(event.currentTarget.ownerDocument
+        .querySelectorAll<HTMLElement>(`[data-sidebar-reorder-list="${tokenRef.current}"]`));
       const insertionIndex = rows.findIndex((row) => event.clientY < row.getBoundingClientRect().top + row.getBoundingClientRect().height / 2);
       const rawIndex = insertionIndex < 0 ? rows.length : insertionIndex;
       const without = current.originOrder.filter((id) => id !== current.itemId);
@@ -145,6 +145,7 @@ export function useSidebarReorder({
       dropTarget: drag?.active === true && drag.overId === itemId,
       root: {
         'data-sidebar-reorder-id': itemId,
+        'data-sidebar-reorder-list': tokenRef.current,
         ...(!handleOnly ? pointer : {}),
         onClickCapture: (event) => {
           const suppressed = suppressClickRef.current;
@@ -178,7 +179,6 @@ export function useSidebarReorder({
   };
 
   return {
-    list: { 'data-sidebar-reorder-list': tokenRef.current },
     binding,
     assistive: (
       <>

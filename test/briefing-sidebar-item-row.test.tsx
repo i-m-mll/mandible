@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 
 import { cleanup, fireEvent, render, screen, waitFor, within } from './helpers/dom.js';
+import { treeBranch } from './helpers/sidebar-tree';
 import { useState } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -160,13 +161,13 @@ describe('Briefing sidebar row actions', () => {
     render(<GroupHarness />);
 
     const groupSelect = screen.getByRole('button', { name: 'Select Briefing group Release review' });
-    const group = groupSelect.closest('section') as HTMLElement;
-    const reorderHandle = await within(group).findByRole('button', { name: 'Reorder Release review' });
-    const disclosure = within(group).getByRole('button', { name: 'Collapse Release review' });
+    const group = treeBranch(() => screen.getByRole('button', { name: 'Select Briefing group Release review' }));
+    const reorderHandle = await group.findByRole('button', { name: 'Reorder Release review' });
+    const disclosure = group.getByRole('button', { name: 'Collapse Release review' });
     expect(reorderHandle.dataset.sidebarReorderHandle).toBe(`group:${groupedUpdates.id}`);
     expect(groupSelect.hasAttribute('data-sidebar-reorder-handle')).toBe(false);
     expect(disclosure.getAttribute('aria-expanded')).toBe('true');
-    expect(within(group).getByRole('button', { name: 'Select briefing First briefing' })).toBeTruthy();
+    expect(group.getByRole('button', { name: 'Select briefing First briefing' })).toBeTruthy();
 
     fireEvent.click(groupSelect);
     expect(disclosure.getAttribute('aria-expanded')).toBe('false');
@@ -178,31 +179,31 @@ describe('Briefing sidebar row actions', () => {
     fireEvent.click(secondProposal);
     expect(secondProposal.getAttribute('aria-pressed')).toBe('true');
     fireEvent.click(disclosure);
-    expect(within(group).queryByRole('button', { name: 'Select briefing First briefing' })).toBeNull();
-    expect(within(group).getAllByRole('button', { name: /Select briefing/ }).map((button) => button.getAttribute('aria-label')))
+    expect(group.queryByRole('button', { name: 'Select briefing First briefing' })).toBeNull();
+    expect(group.getAllByRole('button', { name: /Select briefing/ }).map((button) => button.getAttribute('aria-label')))
       .toEqual(['Select briefing Second briefing', 'Select briefing Third briefing']);
     expect(JSON.parse(screen.getByTestId('view-state').textContent ?? '{}').selectedGroupUpdateIds)
       .toEqual({ [groupedUpdates.id]: groupedUpdates.updates[1].id });
 
     fireEvent.click(secondProposal);
     expect(secondProposal.getAttribute('aria-pressed')).toBe('false');
-    expect(within(group).getByRole('button', { name: 'Select briefing First briefing' })).toBeTruthy();
-    expect(within(group).queryByRole('button', { name: /Research/ })).toBeNull();
+    expect(group.getByRole('button', { name: 'Select briefing First briefing' })).toBeTruthy();
+    expect(group.queryByRole('button', { name: /Research/ })).toBeNull();
     expect(JSON.parse(screen.getByTestId('view-state').textContent ?? '{}').selectedGroupUpdateIds).toEqual({});
 
     fireEvent.click(secondProposal);
-    const subgroupToggle = within(group).getByRole('button', { name: 'Collapse Research' });
+    const subgroupToggle = group.getByRole('button', { name: 'Collapse Research' });
     fireEvent.click(subgroupToggle);
     expect(subgroupToggle.getAttribute('aria-expanded')).toBe('false');
-    expect(within(group).queryByRole('button', { name: 'Select briefing Second briefing' })).toBeNull();
+    expect(group.queryByRole('button', { name: 'Select briefing Second briefing' })).toBeNull();
 
     fireEvent.click(disclosure);
     expect(disclosure.getAttribute('aria-expanded')).toBe('false');
     expect(JSON.parse(screen.getByTestId('view-state').textContent ?? '{}').selectedGroupId).toBe(groupedUpdates.id);
 
     fireEvent.click(disclosure);
-    fireEvent.click(subgroupToggle);
-    fireEvent.click(within(group).getByRole('button', { name: 'Select briefing Second briefing' }));
+    fireEvent.click(group.getByRole('button', { name: 'Expand Research' }));
+    fireEvent.click(group.getByRole('button', { name: 'Select briefing Second briefing' }));
     expect(JSON.parse(screen.getByTestId('view-state').textContent ?? '{}')).toMatchObject({
       selectedCollectionId: collections[1].id,
       selectedGroupId: null,
@@ -305,15 +306,13 @@ describe('Briefing sidebar row actions', () => {
       />,
     );
 
-    const agentPolicy = () => screen.getByRole('button', { name: 'Select Briefing group Release review' })
-      .closest('section') as HTMLElement;
-    const sara = () => screen.getByRole('button', { name: "Select Briefing group Sara's skill, breakdown" })
-      .closest('section') as HTMLElement;
+    const agentPolicy = () => treeBranch(screen.getByRole('button', { name: 'Select Briefing group Release review' }));
+    const sara = () => treeBranch(screen.getByRole('button', { name: "Select Briefing group Sara's skill, breakdown" }));
 
-    expect(within(agentPolicy()).queryByRole('button', { name: /Research/ })).toBeNull();
-    expect(within(agentPolicy()).getByRole('button', { name: 'Select briefing First briefing' })).toBeTruthy();
-    expect(within(sara()).queryByRole('button', { name: /Research/ })).toBeNull();
-    expect(within(sara()).getByRole('button', { name: 'Select briefing Third briefing' })).toBeTruthy();
+    expect(agentPolicy().queryByRole('button', { name: /Research/ })).toBeNull();
+    expect(agentPolicy().getByRole('button', { name: 'Select briefing First briefing' })).toBeTruthy();
+    expect(sara().queryByRole('button', { name: /Research/ })).toBeNull();
+    expect(sara().getByRole('button', { name: 'Select briefing Third briefing' })).toBeTruthy();
 
     view.rerender(
       <Harness
@@ -322,14 +321,14 @@ describe('Briefing sidebar row actions', () => {
       />,
     );
 
-    expect(within(agentPolicy()).getByRole('button', { name: 'Collapse Research' })).toBeTruthy();
-    expect(within(agentPolicy()).getAllByRole('button', { name: /Select briefing/ })
+    expect(agentPolicy().getByRole('button', { name: 'Collapse Research' })).toBeTruthy();
+    expect(agentPolicy().getAllByRole('button', { name: /Select briefing/ })
       .map((button) => button.getAttribute('aria-label'))).toEqual([
       'Select briefing Second briefing',
       'Select briefing Third briefing',
     ]);
-    expect(within(sara()).queryByRole('button', { name: /Research/ })).toBeNull();
-    expect(within(sara()).getAllByRole('button', { name: /Select briefing/ })
+    expect(sara().queryByRole('button', { name: /Research/ })).toBeNull();
+    expect(sara().getAllByRole('button', { name: /Select briefing/ })
       .map((button) => button.getAttribute('aria-label'))).toEqual(['Select briefing Third briefing']);
   });
 

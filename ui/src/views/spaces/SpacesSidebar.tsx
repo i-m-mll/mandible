@@ -448,10 +448,16 @@ export function SpacesSidebar({
     refresh();
   }, [refresh]);
 
+  const selectSpace = (space: Space) => onSelectSpace({
+    projectId: space.project_id,
+    projectKey: groups.find((group) => group.project_id === space.project_id)?.project_key ?? null,
+    spaceId: space.id,
+    renderer: null,
+  });
+
   const renderSpaceRow = (space: Space, place: SidebarArrangedRowContext<Space>): JSX.Element => {
     const active = selectedSpaceId === space.id;
     const title = space.title || 'Untitled space';
-    const projectKey = groups.find((group) => group.project_id === space.project_id)?.project_key ?? null;
     return (
       <SidebarItemRow
         key={place.key}
@@ -470,14 +476,7 @@ export function SpacesSidebar({
             data-testid={`space-row-type-${space.id}`}
           />
         )}
-        onSelect={() =>
-          onSelectSpace({
-            projectId: space.project_id,
-            projectKey,
-            spaceId: space.id,
-            renderer: null,
-          })
-        }
+        onSelect={() => selectSpace(space)}
       />
     );
   };
@@ -657,6 +656,9 @@ export function SpacesSidebar({
       {/* SCROLLING region — the `.view-sidebar__body` owns overflow; this just
           carries the test-id + content padding (no own scroll, no double bar). */}
       <SidebarArrangedList
+        ariaLabel="Spaces"
+        selectedId={selectedSpaceId}
+        onSelect={selectSpace}
         className="spaces-tree__scroll"
         testId="spaces-tree-scroll"
         arrangement={arrangement}

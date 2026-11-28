@@ -4,6 +4,7 @@ import { vi } from 'vitest';
 export function stubBriefingEditorBounds() {
   vi.stubGlobal('ResizeObserver', class {
     observe() {}
+    unobserve() {}
     disconnect() {}
   });
   vi.stubGlobal('CSS', { supports: () => false });

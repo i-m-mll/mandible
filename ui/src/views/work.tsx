@@ -841,6 +841,16 @@ export function WorkOverviewView({
     searching: searchingProjects,
     filtered: searchingProjects || workQuery.constrained > 0,
   });
+  const selectProject = ({ repoId, branches }: typeof allRepoRows[number]) => {
+    const branchName = selectedBranches[repoId] ?? getBranchName(branches[0] ?? {});
+    setSelectedRepoId(repoId);
+    updateWorkHash({
+      repo: repoId,
+      branch: branchName && branchName !== '\u2014' ? branchName : null,
+      commit: null,
+      compare: null,
+    });
+  };
   const repoRows = filteredRepoRows;
   const explicitRepo = Boolean(params.repo && selectedRepoId === params.repo);
 
@@ -1266,9 +1276,13 @@ export function WorkOverviewView({
               </div> : null
             ) : (
               <SidebarArrangedList
+                ariaLabel="Projects"
+                selectedId={selectedRepo?.repoId ?? null}
+                onSelect={selectProject}
                 arrangement={arrangement}
                 fold={fold}
-                renderRow={({ repo, repoId, repoTitle, branches, activity, totalBranches }, place) => {
+                renderRow={(row, place) => {
+                const { repo, repoId, repoTitle, activity, totalBranches } = row;
                 const repoPath = getRepoPath(repo);
                 const isExcluded = Boolean(repo.excluded);
                 const selected = selectedRepo?.repoId === repoId;
@@ -1291,16 +1305,7 @@ export function WorkOverviewView({
                       selected={selected}
                       ariaCurrent={selected ? 'true' : undefined}
                       className={isExcluded ? 'work-project-row--excluded' : undefined}
-                      onSelect={() => {
-                        const branchName = selectedBranches[repoId] ?? getBranchName(branches[0] ?? {});
-                        setSelectedRepoId(repoId);
-                        updateWorkHash({
-                          repo: repoId,
-                          branch: branchName && branchName !== '\u2014' ? branchName : null,
-                          commit: null,
-                          compare: null,
-                        });
-                      }}
+                      onSelect={() => selectProject(row)}
                       badges={(
                         <>
                           {isExcluded ? (

@@ -1,4 +1,4 @@
-import { spawnChromium } from '../test/helpers/chromium.ts';
+import { openCdpPage, waitFor } from '../test/helpers/cdp-page.ts';
 import { bundleShellTokens } from '../test/helpers/shell-tokens.ts';
 import { createReadStream, existsSync } from 'node:fs';
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
@@ -11,8 +11,7 @@ const observeOnly = process.argv.includes('--observe');
 
 
 const temporaryRoot = await mkdtemp(path.join(os.tmpdir(), 'mandible-timeline-layout-'));
-const profile = path.join(temporaryRoot, 'chrome-profile');
-let browser;
+let page;
 let server;
 
 const html = `<!doctype html>
@@ -58,38 +57,6 @@ const html = `<!doctype html>
   </body>
 </html>`;
 
-function wait(ms) {
-  return new Promise((resolve) => setTimeout(resolve, ms));
-}
-
-async function waitFor(predicate, description, timeoutMs = 10_000) {
-  const deadline = Date.now() + timeoutMs;
-  while (Date.now() < deadline) {
-    const result = await predicate();
-    if (result) return result;
-    await wait(50);
-  }
-  throw new Error(`Timed out waiting for ${description}.`);
-}
-
-async function cdpRequest(webSocket, method, params = {}) {
-  const id = cdpRequest.nextId++;
-  webSocket.send(JSON.stringify({ id, method, params }));
-  return new Promise((resolve, reject) => {
-    const timeout = setTimeout(() => reject(new Error(`CDP ${method} timed out.`)), 10_000);
-    const listener = (event) => {
-      const message = JSON.parse(String(event.data));
-      if (message.id !== id) return;
-      clearTimeout(timeout);
-      webSocket.removeEventListener('message', listener);
-      if (message.error) reject(new Error(`CDP ${method}: ${message.error.message}`));
-      else resolve(message.result);
-    };
-    webSocket.addEventListener('message', listener);
-  });
-}
-cdpRequest.nextId = 1;
-
 function assert(condition, message, observed) {
   if (!condition) throw new Error(`${message}: ${JSON.stringify(observed)}`);
 }
@@ -120,44 +87,12 @@ try {
   const address = server.address();
   if (!address || typeof address === 'string') throw new Error('Failed to allocate the isolated harness port.');
 
-  browser = spawnChromium([
-    `--user-data-dir=${profile}`, '--remote-debugging-port=0',
-    `http://127.0.0.1:${address.port}/`,
-  ], { stdio: 'ignore' });
-
-  const devtoolsPort = await waitFor(async () => {
-    try {
-      const lines = (await readFile(path.join(profile, 'DevToolsActivePort'), 'utf8')).split('\n');
-      return Number(lines[0]) || null;
-    } catch {
-      return null;
-    }
-  }, 'Chrome DevTools port');
-  const targets = await waitFor(async () => {
-    try {
-      const response = await fetch(`http://127.0.0.1:${devtoolsPort}/json`);
-      const rows = await response.json();
-      return rows.find((row) => row.type === 'page' && row.url.startsWith(`http://127.0.0.1:${address.port}/`)) ? rows : null;
-    } catch {
-      return null;
-    }
-  }, 'isolated harness page');
-  const target = targets.find((row) => row.type === 'page' && row.url.startsWith(`http://127.0.0.1:${address.port}/`));
-  const webSocket = new WebSocket(target.webSocketDebuggerUrl);
-  await new Promise((resolve, reject) => {
-    webSocket.addEventListener('open', resolve, { once: true });
-    webSocket.addEventListener('error', reject, { once: true });
-  });
-  await cdpRequest(webSocket, 'Runtime.enable');
+  page = await openCdpPage(`http://127.0.0.1:${address.port}/`);
   await waitFor(async () => {
-    const ready = await cdpRequest(webSocket, 'Runtime.evaluate', {
-      expression: `document.readyState === 'complete'
-        && document.querySelector('.timeline-sidebar') !== null
-        && document.querySelector('.view-sidebar__body') !== null
-        && document.querySelector('.app-bottom-panel') !== null`,
-      returnByValue: true,
-    });
-    return ready.result?.value === true;
+    return page.evaluate(`document.readyState === 'complete'
+      && document.querySelector('.timeline-sidebar') !== null
+      && document.querySelector('.view-sidebar__body') !== null
+      && document.querySelector('.app-bottom-panel') !== null`);
   }, 'Timeline layout harness DOM');
 
   const scenarios = [
@@ -169,8 +104,7 @@ try {
   const observations = [];
 
   for (const scenario of scenarios) {
-    const result = await cdpRequest(webSocket, 'Runtime.evaluate', {
-      expression: `(async () => {
+    const value = await page.evaluate(`(async () => {
         const layout = document.querySelector('.app-layout');
         const shell = document.querySelector('.app-shell');
         const sidebar = document.querySelector('.timeline-sidebar');
@@ -213,11 +147,8 @@ try {
           main: { left: mainRect.left, right: mainRect.right },
           inspector: { left: panelRect.left, right: panelRect.right },
         };
-      })()`,
-      awaitPromise: true,
-      returnByValue: true,
-    });
-    observations.push({ scenario: scenario.name, ...result.result.value });
+      })()`);
+    observations.push({ scenario: scenario.name, ...value });
   }
 
   console.log(JSON.stringify(observations, null, 2));
@@ -235,12 +166,8 @@ try {
     }
     console.log('Timeline layout browser contract passed.');
   }
-  webSocket.close();
 } finally {
-  if (browser && browser.exitCode === null) {
-    browser.kill('SIGTERM');
-    await new Promise((resolve) => browser.once('exit', resolve));
-  }
+  if (page) await page.close();
   if (server) await new Promise((resolve) => server.close(resolve));
   await rm(temporaryRoot, { recursive: true, force: true });
 }

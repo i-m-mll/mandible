@@ -25,6 +25,19 @@ if (typeof HTMLDialogElement !== 'undefined' && !HTMLDialogElement.prototype.sho
   HTMLDialogElement.prototype.close = function close(this: HTMLDialogElement) { this.open = false; };
 }
 
+// jsdom has no layout, so every element is 0 px tall; a windowed sidebar tree would then mount no rows. Give its
+// scroller the height of a tall sidebar, which mounts every row of an ordinary fixture.
+const SIDEBAR_TREE_VIEWPORT_PX = 4000;
+if (typeof HTMLElement !== 'undefined') {
+  const clientHeight = Object.getOwnPropertyDescriptor(Element.prototype, 'clientHeight')!;
+  Object.defineProperty(HTMLElement.prototype, 'clientHeight', {
+    configurable: true,
+    get(this: HTMLElement) {
+      return this.classList.contains('sidebar-tree') ? SIDEBAR_TREE_VIEWPORT_PX : clientHeight.get!.call(this);
+    },
+  });
+}
+
 export * from '@testing-library/react';
 
 /**

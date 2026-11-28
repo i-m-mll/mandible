@@ -4170,7 +4170,6 @@ export function ConversationsView({
                   headingDescription={`${group.total} pinned chat${group.total === 1 ? '' : 's'}`}
                   expanded={fold.expanded('section:pinned')}
                   onToggle={() => fold.toggle('section:pinned')}
-                  bodyAttributes={pinnedReorder.list}
                 >
                   {pinnedReorder.assistive}
                   {group.entries.map((entry) => renderEntry(
@@ -4182,7 +4181,7 @@ export function ConversationsView({
             })() : null}
 
             {chatSections.categories.length > 0 ? (
-              <div {...chatCategories.reorder.list}>
+              <div>
                 {chatCategories.reorder.assistive}
                 {chatSections.categories.map(({ category, entries }) => (
                   <SidebarCategoryNode key={category.id} categories={chatCategories} category={category} fold={fold}>
@@ -4192,7 +4191,7 @@ export function ConversationsView({
               </div>
             ) : null}
 
-            <div {...projectReorder.list} {...chatCategories.dropTarget(null).handlers}>
+            <div {...chatCategories.dropTarget(null).handlers}>
               {chatSections.groups.some((group) => group.canonicalProjectId) ? projectReorder.assistive : null}
               {chatSections.groups.map((group, index) => {
                 const project = group.canonicalProjectId ?? null;

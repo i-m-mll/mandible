@@ -6,6 +6,8 @@ export type SidebarReorderBinding = {
   dropTarget: boolean;
   root: {
     'data-sidebar-reorder-id': string;
+    /** The list the row reorders within: the rows of one list need not share a container. */
+    'data-sidebar-reorder-list': string;
     onClickCapture(event: ReactMouseEvent<HTMLElement>): void;
     onPointerDown?: SidebarReorderBinding['handle']['onPointerDown'];
     onPointerMove?: SidebarReorderBinding['handle']['onPointerMove'];

@@ -14,7 +14,7 @@ import { LedgerIssueDetail, type LedgerIssueCloseResolution } from '../component
 import { DetailPaneNotice } from '../components/shared/DetailPaneNotice';
 import { SidebarSearchFilterHeader } from '../components/shared/SidebarSearchFilterHeader';
 import { SidebarItemBadge, SidebarItemRow } from '../components/shared/SidebarItemRow';
-import { arrangedNavigationRows, SidebarArrangedList, useSidebarArrangement } from '../components/shared/SidebarArrangement';
+import { SidebarArrangedList, useSidebarArrangement } from '../components/shared/SidebarArrangement';
 import { useSidebarFold } from '../components/shared/sidebar-fold';
 import { readPersistedViewState, usePersistedViewState } from '../hooks/usePersistedViewState';
 import { navigateTo, routeWithParams, shortRouteId, viewHref } from '../routing';
@@ -28,7 +28,6 @@ import { queryClient } from "../query/client";
 import { issueDetailOptions, issueInitialDetailOptions, publishIssueDetail, refreshIssueDetail, detailQueryData } from "../query/details";
 import { removeInterfaceNoteFromComment } from "../annotation/interfaceNotesApi";
 import { useProjectionQuery } from "../query/useProjectionQuery";
-import { useSidebarListNavigation } from '../hooks/useSidebarListNavigation';
 import { useAppShell, useViewActive } from '../app-shell';
 import { FadeText, StatusIndicator } from '@window-shell/react/indicators';
 import { issueState } from '../components/shared/status';
@@ -499,8 +498,6 @@ export function IssuesView({
       !== formatEntityFilter(issueQuery.model, parseEntityFilter(issueQuery.model, DEFAULT_ISSUES_FILTER)),
   });
   const showRepoLabels = arrangement.groupBy !== 'project' && new Set(items.map((item) => item.repo.repo_id)).size > 1;
-  const navigationRows = arrangedNavigationRows(arrangement, fold);
-  const navigationIndex = new Map(navigationRows.map((entry, index) => [entry.key, index]));
 
   const selectedIssueSummary = useMemo(() => {
     if (!selectedIssueId) return null;
@@ -619,12 +616,6 @@ export function IssuesView({
   }, [appShell.active, entityRef, items, selectedIssueSummary]);
 
   const selectedItemId = selectedIssueSummary ? issueItemId(selectedIssueSummary) : null;
-  const issueListNavigation = useSidebarListNavigation({
-    items: navigationRows,
-    getKey: (entry) => entry.key,
-    selectedKey: navigationRows.find((entry) => issueItemId(entry.row) === selectedItemId)?.key ?? null,
-    onSelect: (entry) => selectIssue(entry.row.repo, entry.row.issue.id),
-  });
 
   const handleIssueActionFailure = useCallback(async (
     action: string,
@@ -866,23 +857,19 @@ export function IssuesView({
           </div>
         ) : (
           <SidebarArrangedList
+            ariaLabel="Issues"
+            selectedId={selectedItemId}
+            onSelect={(item) => selectIssue(item.repo, item.issue.id)}
             className="issues-list"
             arrangement={arrangement}
             fold={fold}
             renderRow={(item, place) => {
-              const navigation = issueListNavigation.getItemNavigationProps(
-                { key: place.key, row: item, section: place.section },
-                navigationIndex.get(place.key) ?? 0,
-              );
               const selected = selectedItemId === issueItemId(item);
               const title = stripMarkdownText(item.issue.title);
               return (
                 <SidebarItemRow
                   key={place.key}
-                  selectRef={navigation.ref}
-                  tabIndex={navigation.tabIndex}
-                  ariaCurrent={navigation['aria-current']}
-                  onKeyDown={navigation.onKeyDown}
+                  ariaCurrent={selected ? 'true' : undefined}
                   label={title}
                   content={<span dangerouslySetInnerHTML={{ __html: renderInlineMarkdown(item.issue.title) }} />}
                   selectionLabel={title}

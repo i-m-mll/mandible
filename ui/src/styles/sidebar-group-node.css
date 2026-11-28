@@ -290,3 +290,39 @@
   cursor: default;
   opacity: 0.65;
 }
+
+/* The windowed sidebar tree scrolls itself; each row is placed at its offset with its declared height. */
+.view-sidebar__body:has(> .sidebar-tree) {
+  display: flex;
+  flex-direction: column;
+}
+
+.sidebar-tree {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  overflow-anchor: none;
+}
+
+.sidebar-tree__rows {
+  position: relative;
+  width: 100%;
+}
+
+.sidebar-tree__row {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 100%;
+  box-sizing: border-box;
+}
+
+.sidebar-tree__row--section {
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-end;
+}
+
+.sidebar-tree .sidebar-group-node {
+  margin: 0;
+}

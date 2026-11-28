@@ -49,10 +49,6 @@
   min-width: 0;
 }
 
-.feedback-collections-sidebar__body > [data-testid="feedback-collections-sidebar"] {
-  min-height: 100%;
-}
-
 .feedback-collections-sidebar__empty {
   margin: 0;
   color: var(--text-muted);

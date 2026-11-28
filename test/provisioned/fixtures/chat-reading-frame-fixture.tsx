@@ -8,7 +8,7 @@ import { useReadingViewport } from '../../../ui/src/chat/useReadingViewport';
 import { ReadingRowView, ReadingRowBody } from '../../../ui/src/chat/ReadingRowView';
 import { MeasuredReadingBox, ReadingRowStrip } from '../../../ui/src/chat/ReadingRowWindow';
 import type { ReadingRow } from '../../../ui/src/chat/readingProjection';
-import type { ReadingContentProps } from '../../../ui/src/chat/ReadingContent';
+import { readingContentProps, type ReadingPresentation } from '../../../ui/src/chat/readingContentProps';
 import { ReadingMeasurementService } from '../../../ui/src/chat/readingMeasurement';
 import { createReadingRowBatchRenderer } from '../../../ui/src/chat/renderReadingMeasurementBatch';
 import { captureReadingDomAnchor, readingDomAnchorOffset } from '../../../ui/src/chat/readingDomAnchor';
@@ -33,11 +33,8 @@ const bodies: ReadingRow[] = Array.from({ length: 81 }, (_, index) => {
   };
 });
 const rows = bodies.slice(0, 80).map(row => ({ key: row.key, revision: '1' }));
-const props = (row: ReadingRow): ReadingContentProps => ({ events: [], streaming: false, row, expandedBlocks: {}, setBlockExpanded: noop,
-  preparing: false, onActivityGroupExpandedChange: noop, primaryActions: [
-    { id: 'copy', title: 'Copy all', label: 'Copy all', icon: 'copyMessage', onAction: noop },
-    { id: 'open', title: 'Open turn', label: 'Open turn', icon: 'menu', onAction: noop },
-  ] });
+const presentation = (expandedBlocks: Record<string, boolean> = {}): ReadingPresentation => ({ props: { events: [], streaming: false }, expandedBlocks, actionRuns: new Map() });
+const props = (row: ReadingRow) => readingContentProps(presentation(), row);
 const rowMembers = new Map(rows.map(row => [row.key, [row.key]]));
 const membership = new Map(rows.map((row, position) => [row.key, { rowKey: row.key, position }]));
 let frozen = false;
@@ -64,7 +61,7 @@ function Harness() {
   const [appended, setAppended] = useState(false); appendTail = () => setAppended(true);
   const [expanded, setExpanded] = useState(true);
   const activeRows = useMemo(() => [...rows, ...(appended ? [{ key: 'row:80', revision: '1' }] : [])].filter(row => expanded || !['row:46', 'row:47', 'row:48'].includes(row.key)).map(row => row.key === 'row:45' ? { ...row, revision: String(expanded), disclosureEnd: expanded ? 'row:48' : 'row:45' } : row.key === 'row:49' ? { ...row, revision: String(userExpanded) } : row.key === 'row:51' ? { ...row, revision: String(toolExpanded) } : row.key === 'row:79' ? { ...row, revision: String(tailExpanded) } : row), [expanded, userExpanded, toolExpanded, tailExpanded, appended]);
-  geometry = useReadingGeometry({ scope: 'frame-fixture', parent, rows: activeRows, chrome: 48, membership, rowMembers, renderProps: row => ({ ...props(row), expandedBlocks: { 'row:49:message': userExpanded, 'tool:row:51': toolExpanded, 'tool:row:79': tailExpanded } }),
+  geometry = useReadingGeometry({ scope: 'frame-fixture', parent, rows: activeRows, chrome: 48, membership, rowMembers, presentation: presentation({ 'row:49:message': userExpanded, 'tool:row:51': toolExpanded, 'tool:row:79': tailExpanded }),
     onMeasuring: noop, onPrepared: noop, onLayoutChange: () => beginLayout(), scale: () => 0.7,
     materialize: async (wanted, signal) => {
       if (frozen) await new Promise<void>(resolve => signal.addEventListener('abort', () => resolve(), { once: true }));
@@ -243,7 +240,7 @@ void (async () => {
   const asset = document.createElement('canvas'); asset.width = 300; asset.height = 700;
   const assetRow: ReadingRow = { ...bodies[49], key: 'asset-row', nodes: [{ kind: 'user_message', key: 'asset-message', entity: 'user', source: 'synthetic', text: `![Tall image](${asset.toDataURL()})` }] };
   const measureAsset = new ReadingMeasurementService(scroller);
-  const renderer = createReadingRowBatchRenderer(props);
+  const renderer = createReadingRowBatchRenderer(presentation());
   let initialAssetHeight = 0;
   const measuredAsset = await measureAsset.measure({ rows: [{ key: assetRow.key, revision: '1' }], layouts: [assetLayout], materialize: async () => [assetRow], renderBatch: (...args) => {
     const batch = renderer(...args); initialAssetHeight = args[0].querySelector('.user-bubble__content')!.getBoundingClientRect().height; return batch;

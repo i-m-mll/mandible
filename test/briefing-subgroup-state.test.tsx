@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 import { cleanup, fireEvent, render, screen, waitFor, within } from './helpers/dom.js';
+import { treeBranch } from './helpers/sidebar-tree';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import * as api from '../ui/src/api';
 import type { BriefingBundle, BriefingGroup } from '../ui/src/api';
@@ -75,9 +76,9 @@ it('scopes matching to the same parent and exact name', () => {
     collapsedGroupSubgroupKeys: [briefingSubgroupKey('policy', 'Skills')],
   }));
   const view = render(<Harness groups={[group(bundle('one')), group(bundle('two'), 'other')]} />);
-  const parent = (name: string) => screen.getByRole('button', { name: `Select Briefing group ${name}` }).closest('.sidebar-group-node') as HTMLElement;
-  expect(within(parent('policy')).getByRole('button', { name: 'Expand Skills' })).toBeTruthy();
-  expect(within(parent('other')).getByRole('button', { name: 'Collapse Skills' })).toBeTruthy();
+  const parent = (name: string) => treeBranch(screen.getByRole('button', { name: `Select Briefing group ${name}` }));
+  expect(parent('policy').getByRole('button', { name: 'Expand Skills' })).toBeTruthy();
+  expect(parent('other').getByRole('button', { name: 'Collapse Skills' })).toBeTruthy();
   view.rerender(<Harness groups={[group(bundle('three', 'skills'))]} />);
   expect(screen.getByRole('button', { name: 'Collapse skills' })).toBeTruthy();
   expect(briefingSubgroupKey('a:b', 'c')).not.toBe(briefingSubgroupKey('a', 'b:c'));
@@ -90,15 +91,15 @@ it('renders an ungrouped bundle as a folder node holding its members, folding an
   };
   const view = render(<Harness groups={[]} bundles={[standalone]} />);
   const toggle = screen.getByRole('button', { name: 'Collapse Loose ends' });
-  const node = toggle.closest('.sidebar-group-node') as HTMLElement;
-  expect(within(node).getAllByRole('button', { name: /Select briefing/ }).map((button) => button.getAttribute('aria-label')))
+  const node = treeBranch(toggle);
+  expect(node.getAllByRole('button', { name: /Select briefing/ }).map((button) => button.getAttribute('aria-label')))
     .toEqual(['Select briefing Two', 'Select briefing Three']);
   // Members appear only inside their bundle; the unbundled briefing stays at the top level.
   expect(screen.getAllByRole('button', { name: 'Select briefing Two' })).toHaveLength(1);
-  expect(screen.getByRole('button', { name: 'Select briefing One' }).closest('.sidebar-group-node')).toBeNull();
+  expect(screen.getByRole('button', { name: 'Select briefing One' }).closest('[role="treeitem"]')!.getAttribute('aria-level')).toBe('1');
   fireEvent.click(toggle);
   await waitFor(() => expect(saved()['bundle:loose']).toBe(false));
-  expect(within(node).queryByRole('button', { name: 'Select briefing Two' })).toBeNull();
+  expect(node.queryByRole('button', { name: 'Select briefing Two' })).toBeNull();
   view.unmount();
   render(<Harness groups={[]} bundles={[standalone]} />);
   expect(screen.getByRole('button', { name: 'Expand Loose ends' }).getAttribute('aria-expanded')).toBe('false');

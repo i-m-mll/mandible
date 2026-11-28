@@ -15,7 +15,6 @@ import { SidebarItemRow } from '../ui/src/components/shared/SidebarItemRow';
 import { useHiddenViewSidebars } from '../ui/src/view-sidebar-visibility';
 import { SidebarSearchFilterHeader } from '../ui/src/components/shared/SidebarSearchFilterHeader';
 import { mergeSidebarSubsetOrder, reconcileSidebarOrder } from '../ui/src/components/shared/sidebar-order';
-import { useSidebarListNavigation } from '../ui/src/hooks/useSidebarListNavigation';
 import { useSidebarOrderPreference } from '../ui/src/hooks/useSidebarOrderPreference';
 import { useSidebarReorder } from '../ui/src/hooks/useSidebarReorder';
 
@@ -29,7 +28,7 @@ function ReorderList() {
   const [ids, setIds] = useState(['a', 'b', 'c']);
   const reorder = useSidebarReorder({ ids, label: (id) => id.toUpperCase(), onCommit: setIds });
   return (
-    <div data-testid="list" {...reorder.list}>
+    <div data-testid="list">
       {reorder.assistive}
       {ids.map((id) => (
         <SidebarItemRow
@@ -47,36 +46,6 @@ function ReorderList() {
 function order(): string[] {
   return Array.from(screen.getByTestId('list').querySelectorAll<HTMLElement>('[data-sidebar-reorder-id]'))
     .map((row) => row.dataset.sidebarReorderId!);
-}
-
-function NavigableList() {
-  const items = ['first', 'second', 'third'];
-  const [selected, setSelected] = useState('first');
-  const navigation = useSidebarListNavigation({
-    items,
-    getKey: (item) => item,
-    selectedKey: selected,
-    onSelect: setSelected,
-  });
-  return (
-    <div>
-      {items.map((item, index) => {
-        const itemNavigation = navigation.getItemNavigationProps(item, index);
-        return (
-          <button
-            key={item}
-            ref={itemNavigation.ref}
-            type="button"
-            tabIndex={itemNavigation.tabIndex}
-            aria-current={itemNavigation['aria-current']}
-            onKeyDown={itemNavigation.onKeyDown}
-          >
-            {item}
-          </button>
-        );
-      })}
-    </div>
-  );
 }
 
 function renderWithCommands(ui: JSX.Element) {
@@ -201,18 +170,6 @@ describe('sidebar order preference', () => {
 });
 
 describe('sidebar keyboard ownership', () => {
-  it('owns arrow keys at list boundaries without changing selection', () => {
-    render(<NavigableList />);
-    const first = screen.getByRole('button', { name: 'first' });
-    first.focus();
-    const boundary = new KeyboardEvent('keydown', { key: 'ArrowUp', bubbles: true, cancelable: true });
-    first.dispatchEvent(boundary);
-
-    expect(boundary.defaultPrevented).toBe(true);
-    expect(first.getAttribute('aria-current')).toBe('true');
-    expect(document.activeElement).toBe(first);
-  });
-
   it('captures the find shortcut for the view search, but not from an editable control', () => {
     renderWithCommands(
       <div>

@@ -310,9 +310,7 @@ describe('AuthQueueView short-form request params', () => {
 
   // Review D2 — the deep-linked row scrolls into view only after the short
   // selection upgrades to the canonical full id the rows are keyed by.
-  it('scrolls the sidebar row into view after the canonical-id upgrade', async () => {
-    const scrollSpy = vi.fn();
-    Element.prototype.scrollIntoView = scrollSpy;
+  it('selects the sidebar row by its canonical id after the upgrade', async () => {
     stubFetchWithDetailRoute((id) =>
       fullId.startsWith(id)
         ? new Response(
@@ -323,13 +321,11 @@ describe('AuthQueueView short-form request params', () => {
       () => fullId,
     );
 
-    renderDeepLinkedView([uuidRequest], fullId.slice(0, 8));
+    const view = renderDeepLinkedView([uuidRequest], fullId.slice(0, 8));
 
     await waitFor(() => {
-      expect(scrollSpy).toHaveBeenCalled();
+      expect(view.container.querySelector(`[data-sidebar-item="${fullId}"]`)?.getAttribute('aria-current')).toBe('true');
     });
-    const scrolled = scrollSpy.mock.instances[0] as Element;
-    expect(scrolled.getAttribute('data-sidebar-item')).toBe(fullId);
   });
 
   // Review D1 — a non-404/409 failure renders an explicit error state with a
