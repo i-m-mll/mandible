@@ -20,7 +20,7 @@ The in-development theme is `codex`. During IAB review, theme feedback without a
 
 Be careful to follow your global instructions. Use consistent row, event, ref, entity, and selection contracts. Unify and centralize components with the same job, rather than reinventing the wheel or finding a new way to display the same kind of thing. For example:
 - if you need a foldable box with a title, use the same component we use for Approval descriptions, references, etc.
-- if you want to display an error or warning, use the existing callout-header component.
+- if you want to display an error or warning, use `DetailPaneNotice`.
 
 Build data views from shared composition primitives. Detail panes use `DetailPaneShell` for one anchored header, a scrolling body, and an optional anchored footer; compose the header with the typed `DetailPaneHeader` standard, compact, or versioned variant. A bespoke shell or header requires a written justification naming the missing shared-contract capability. 
 
