@@ -57,19 +57,20 @@ class ChromeSession {
 
 it('keeps controls fixed, files on one line and native wheel input inside the item viewport at both widths', async () => {
   const directory = mkdtempSync(join(testRuntimeRoot, 'mandible-breakdown-browser-'));
-  const bundled = buildSync({ entryPoints: [resolve('test/provisioned/fixtures/auth-breakdown-layout-fixture.tsx')],
+  const bundled = buildSync({ entryPoints: [resolve('test/provisioned/fixtures/auth-breakdown-layout-fixture.tsx')], outdir: join(directory, 'layout-assets'),
     bundle: true, write: false, format: 'iife', platform: 'browser', target: 'es2020', jsx: 'automatic' });
   const styles = [
     bundleShellTokens(),
     ...['collapsible-panel.css', 'disclosure-chevron.css', 'auth.css']
       .map(file => readFileSync(resolve('ui/src/styles', file), 'utf8')),
+    ...bundled.outputFiles.filter(file => file.path.endsWith('.css')).map(file => file.text),
   ].join('\n');
   const html = join(directory, 'index.html');
   writeFileSync(html, `<!doctype html><style>${styles}
     *{box-sizing:border-box}html,body,#root{height:100%;margin:0}
     .auth-detail-pane{height:100%}.auth-detail__body{height:100%;overflow:auto}
     .auth-detail__body>*{flex:none}.additional-context{height:1100px}
-  </style><div id="root"></div><script>${bundled.outputFiles[0]!.text.replaceAll('</script', '<\\/script')}</script>`);
+  </style><div id="root"></div><script>${bundled.outputFiles.find(file => file.path.endsWith('.js'))!.text.replaceAll('</script', '<\\/script')}</script>`);
   const navigationBundle = buildSync({ entryPoints: [resolve('test/provisioned/fixtures/auth-file-navigation-fixture.tsx')], outdir: join(directory, 'navigation-assets'),
     bundle: true, write: false, format: 'iife', platform: 'browser', target: 'es2020', jsx: 'automatic',
     external: ['@pierre/diffs/worker/worker-portable.js?url'] });
