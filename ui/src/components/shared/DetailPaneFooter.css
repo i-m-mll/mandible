@@ -10,7 +10,7 @@
   border-top: 1px solid var(--neutral-alpha-08);
 }
 
-.detail-pane-footer[data-fit='controls-above'] {
+.detail-pane-footer:is([data-fit='controls-above'], [data-fit='icons']) {
   grid-template-areas:
     'controls controls controls'
     'tabs tabs fold'
@@ -79,7 +79,7 @@
 
 /* Above the tabs, the controls sit on the footer's own surface, separated from the tab line by the same hairline
    that separates the panel, so the active tab's marker does not point at them. */
-.detail-pane-footer[data-fit='controls-above'] .detail-pane-footer__controls {
+.detail-pane-footer:is([data-fit='controls-above'], [data-fit='icons']) .detail-pane-footer__controls {
   padding-block: 6px;
   border-bottom: 1px solid var(--neutral-alpha-05);
   margin-inline: -16px -8px;

@@ -18,9 +18,9 @@ export type DetailPaneFooterTab = {
  * How the footer fits its width, widest first: every label on the tab line with the controls; only the active tab's
  * label; the controls on their own line above the tabs; no labels.
  */
-export type FooterFit = 'labels' | 'active-label' | 'controls-above' | 'icons';
+type FooterFit = 'labels' | 'active-label' | 'controls-above' | 'icons';
 
-export type FooterWidths = {
+type FooterWidths = {
   /** Width of the tab line available to the tabs and the controls, after the fold toggle. */
   available: number;
   gap: number;
@@ -30,7 +30,7 @@ export type FooterWidths = {
   active: number;
 };
 
-export function footerFit({ available, gap, controls, tabs, active }: FooterWidths): FooterFit {
+function footerFit({ available, gap, controls, tabs, active }: FooterWidths): FooterFit {
   const bare = tabs.reduce((sum, tab) => sum + tab.bare, 0);
   const all = bare + tabs.reduce((sum, tab) => sum + tab.label, 0);
   const one = bare + (tabs[active]?.label ?? 0);

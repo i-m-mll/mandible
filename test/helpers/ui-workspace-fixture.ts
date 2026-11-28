@@ -210,8 +210,13 @@ function changeSelect(select: HTMLElement, value: string): void {
 type RoleQueries = Pick<typeof screen, 'getByRole'>;
 
 /** The choice a closed `ChoiceDropdown` shows on its trigger. */
+/** The label of a `ChoiceDropdown`'s selected choice, read from its open menu, whatever its trigger shows. */
 function shownChoice(scope: RoleQueries, label: string): string {
-  return scope.getByRole('button', { name: label }).textContent ?? '';
+  const trigger = scope.getByRole('button', { name: label });
+  fireEvent.click(trigger);
+  const selected = within(scope.getByRole('listbox', { name: label })).getByRole('option', { selected: true }).textContent ?? '';
+  fireEvent.click(trigger);
+  return selected;
 }
 
 /**
