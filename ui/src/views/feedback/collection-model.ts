@@ -10,6 +10,8 @@ export type FeedbackCollection = {
   latestRoundId: string;
   createdAt: number;
   updatedAt: number;
+  /** The projects of the Briefing's logical Artifact. */
+  projectIds: string[];
 };
 
 export function feedbackCollectionIdentity(briefingId: string): string {

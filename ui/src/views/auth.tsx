@@ -110,6 +110,8 @@ export type AuthRequest = {
   title?: string;
   summary?: string;
   repo?: string;
+  /** The registered project `repo` resolves to; none when it names no single project. */
+  project_ids?: string[];
   base?: string;
   head?: string;
   base_branch?: string;

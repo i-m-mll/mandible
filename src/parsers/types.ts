@@ -16,7 +16,8 @@ export type BlockType =
 
 export type Role = "user" | "assistant" | "system" | "tool";
 
-export type ConversationSource = "claude_code" | "codex" | "antigravity";
+export const CONVERSATION_SOURCES = ["claude_code", "codex", "antigravity"] as const;
+export type ConversationSource = (typeof CONVERSATION_SOURCES)[number];
 
 export type ActivityKind =
   | "reasoning-summary"

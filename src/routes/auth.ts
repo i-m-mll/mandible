@@ -46,6 +46,7 @@ import { readBody, sendUnexpectedError } from "./http.js";
 import { UserRegistryError } from "../users/store.js";
 import { globalCapabilityRoute } from "../permissions/routes.js";
 import { resolveProjectRef } from "../ledger/project-registry.js";
+import { createApprovalProjectResolver } from "../ledger/resource-projects.js";
 import {
   isPersistentIabPreviewBranch,
   PERSISTENT_IAB_PREVIEW_DELIVERY_ERROR,
@@ -897,10 +898,12 @@ export function registerAuthRoutes(
       requests = requests.filter((r) => r.type === typeFilter);
     }
     const attributionResolver = new AttributionReadResolver(db);
+    const approvalProjects = createApprovalProjectResolver(db);
     const publicationBlockers = await authQueue.publicationBlockersForRequests(requests);
     const enriched = requests.map(({ narrative: _narrative, ...r }) => {
       return {
         ...r,
+        project_ids: approvalProjects(r.repo),
         dependencies: authQueue.dependenciesForRequest(r),
         action_count: authQueue.countActions(r.id),
         // Issue 27241e6 — the queue row shows merged vs live, not just merged.
@@ -929,9 +932,11 @@ export function registerAuthRoutes(
     const rows = await reader.run("auth_history", { limit, type: typeFilter });
     const inspectOwnership = rows.some(row => row.selfUpdates && row.acceptance.applies);
     const blocker = rows.some(row => row.selfUpdates) ? await authQueue.publicationObservation(inspectOwnership) : null;
+    const approvalProjects = createApprovalProjectResolver(db);
     res.json({
       requests: rows.map(({ request, selfUpdates, acceptance }) => ({
         ...request,
+        project_ids: approvalProjects(request.repo),
         publication_blocker: publicationBlockerFor({ selfUpdates, changesBuildInputs: acceptance.applies }, blocker),
         candidate_acceptance: authQueue.candidateAcceptanceForRequest(request, acceptance),
       })),
