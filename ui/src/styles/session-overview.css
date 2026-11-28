@@ -29,6 +29,11 @@
   margin-inline: var(--detail-content-inline-inset);
 }
 
+.session-overview:not(.session-overview--embedded) {
+  padding: 28px 32px 48px;
+  box-sizing: border-box;
+}
+
 .session-overview--embedded {
   height: auto;
   overflow: visible;

@@ -1,6 +1,5 @@
 import { readingMemberKeys, readingSpeaker } from '../../../src/conversations/reading-context';
 import { DetailPaneNotice } from '../components/shared/DetailPaneNotice';
-import { OverflowTopFade } from '../components/shared/OverflowFade';
 import { AppearanceSettingsContext } from '../appearance-settings';
 import { Icon } from '../components/icons/Icon';
 import { useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
@@ -307,7 +306,6 @@ export function ChatSurface(props: ChatSurfaceProps): JSX.Element {
         </div>
         {(!initialVisible || !viewport.rows.length) && props.showEmpty && complete.ready && viewport.appliedGeometry && !complete.rows.length && <div className="stream-renderer__empty">{props.emptyLabel ?? 'No messages yet'}</div>}
       </div>
-      <OverflowTopFade scroller={scrollNode} enabled={initialVisible && viewport.rows.length > 0} contentStart={viewport.engine.options.paddingStart ?? 0} className="stream-renderer__top-fade" />
       {appearance.error && !appearance.ready && <DetailPaneNotice severity="error" density="compact" title="Appearance preferences unavailable" source="chat-appearance" actions={<button type="button" className="btn btn--ghost btn--sm" onClick={appearance.retry}>Retry</button>}>{appearance.error}</DetailPaneNotice>}
       {events.some(event => event.type === 'chat:item' && event.persistencePending) && <div role="status">Some content is awaiting confirmation from saved history.</div>}
       {(notice || complete.error || geometry.error) && <DetailPaneNotice severity="error" density="compact" source="chat-history" actions={<button type="button" className="btn btn--ghost btn--sm" onClick={() => { setNotice(null); geometry.retry(); viewport.retry(); void complete.refresh(); }}>Retry</button>}>{notice ?? complete.error ?? geometry.error}</DetailPaneNotice>}

@@ -56,6 +56,26 @@
   overflow: hidden;
 }
 
+/* The body's overflow fades, painted over whichever element scrolls the body's content. */
+.overflow-fade-edge.detail-pane-shell__fade {
+  left: var(--detail-pane-scroll-left, 0px);
+  right: auto;
+  width: var(--detail-pane-scroll-width, 100%);
+  height: calc(2.7 * var(--text-lg));
+}
+
+.detail-pane-shell__fade.overflow-fade-edge--above {
+  top: var(--detail-pane-scroll-top, 0px);
+}
+
+.detail-pane-shell__fade.overflow-fade-edge--below {
+  bottom: var(--detail-pane-scroll-bottom, 0px);
+}
+
+.detail-pane-shell--overlay-footer .detail-pane-shell__fade.overflow-fade-edge--below {
+  bottom: calc(var(--detail-pane-scroll-bottom, 0px) + var(--detail-pane-overlay-footer-height, 0px));
+}
+
 .detail-pane-shell__overlay-host {
   position: absolute;
   inset: 0;
@@ -225,7 +245,7 @@
   line-height: 1;
 }
 
-.detail-pane-menu-trigger:is(:hover, :focus-visible, [aria-expanded='true']) {
+.detail-pane-menu-trigger:is(:hover, :focus-visible, [aria-haspopup][aria-expanded='true']) {
   background: var(--neutral-alpha-08);
   color: var(--chrome-icon-hover-direct);
 }
@@ -286,8 +306,8 @@
 }
 
 .detail-pane-header--compact {
-  height: var(--app-header-height);
-  min-height: var(--app-header-height);
+  height: var(--shell-header-height);
+  min-height: var(--shell-header-height);
   padding: 0 var(--app-header-inline-inset);
   border-bottom: 0;
 }
@@ -348,7 +368,7 @@
   display: flex;
   align-items: center;
   gap: 8px;
-  min-height: var(--app-header-height);
+  min-height: var(--shell-header-height);
   padding: 0 8px 0 var(--app-header-inline-inset);
   border-bottom: 1px solid var(--neutral-alpha-06);
 }
@@ -406,7 +426,7 @@
   align-items: center;
   justify-content: space-between;
   gap: 12px;
-  min-height: var(--app-header-height);
+  min-height: var(--shell-header-height);
   padding: 0 8px 0 var(--detail-content-inline-inset);
   border-bottom: 1px solid var(--neutral-alpha-06);
 }
@@ -491,8 +511,8 @@
 }
 
 .detail-pane-shell--compact .detail-pane-shell__header {
-  height: var(--app-header-height);
-  min-height: var(--app-header-height);
+  height: var(--shell-header-height);
+  min-height: var(--shell-header-height);
   border-bottom: 1px solid var(--neutral-alpha-06);
   box-shadow: none;
 }

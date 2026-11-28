@@ -417,8 +417,7 @@ type AppRailDrag = {
 
 const APP_RAIL_DRAG_THRESHOLD_PX = 6;
 
-// Tabs that use the shared resize-rail layout (<ViewSidebar>) and therefore want
-// full-bleed content (no .app-content gutters). Issue e29a8c5.
+// Tabs that use the shared resize-rail layout (<ViewSidebar>). Issue e29a8c5.
 const RESIZE_RAIL_TABS = new Set<ViewTab | null>([
   'auth',
   'artifacts',

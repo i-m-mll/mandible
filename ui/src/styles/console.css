@@ -727,8 +727,6 @@
   .stream-renderer__scroll::-webkit-scrollbar-thumb { background: var(--text-chrome-faint); border-radius: var(--radius-sm); }
 }
 
-.stream-renderer__top-fade { height: 2.7em; z-index: 1; }
-
 .stream-renderer__scroll[data-reading-visual-commit] > .stream-renderer__virtual-canvas { opacity: 0 !important; }
 
 .stream-renderer__virtual-canvas {

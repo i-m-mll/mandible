@@ -234,7 +234,7 @@
   align-items: center;
   justify-content: space-between;
   gap: 16px;
-  min-height: var(--app-header-height);
+  min-height: var(--shell-header-height);
   padding: 0 24px;
   border-bottom: 1px solid var(--neutral-alpha-06);
 }
@@ -245,6 +245,7 @@
 
 .auth-detail__aux-left {
   display: flex;
+  align-self: stretch;
   align-items: center;
   min-width: 32px;
 }
