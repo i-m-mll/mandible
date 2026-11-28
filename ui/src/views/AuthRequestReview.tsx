@@ -417,7 +417,7 @@ export function AuthReviewRejectComposer({ review, anchor }: { review: AuthReque
     aria-label="Reject request"
     popover="manual" style={style} onSubmit={event => { event.preventDefault(); review.submitReject(); }}>
     <textarea ref={inputRef} className="app-multiline-input" aria-label="Reason (optional)" placeholder="Reason (optional)" value={review.text}
-      onInput={event => review.setText(event.currentTarget.value)} />
+      onChange={event => review.setText(event.currentTarget.value)} />
     {review.error && <DetailPaneNotice severity="error" density="compact">{review.error}</DetailPaneNotice>}
     <button type="submit" className="btn btn--danger btn--sm" disabled={review.busy}>Reject</button>
   </form>;

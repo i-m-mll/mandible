@@ -581,7 +581,7 @@ export function SpacesSidebar({
             autoFocus
             data-testid="space-create-title"
             placeholder="Space title"
-            onInput={(event) => setBlankTitle((event.currentTarget as HTMLInputElement).value)}
+            onChange={(event) => setBlankTitle((event.currentTarget as HTMLInputElement).value)}
             onKeyDown={(event) => {
               if (event.key === 'Enter' && blankTitle.trim()) {
                 void doCreate(popover.target, blankTitle, createRenderer, createWithSeed);
@@ -632,7 +632,7 @@ export function SpacesSidebar({
               className="spaces-tree__chooser-select"
               data-testid="space-create-project"
               value={chooserProjectId ?? ''}
-              onInput={(event) => {
+              onChange={(event) => {
                 const val = (event.currentTarget as HTMLSelectElement).value;
                 setChooserProjectId(val || null);
                 chooserProjectKeyRef.current =

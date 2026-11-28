@@ -341,7 +341,7 @@ export function CollectionsSidebar({
                     id="briefing-lifecycle"
                     aria-label="Briefing collection lifecycle"
                     value={viewState.collectionLifecycle}
-                    onInput={(event) => setViewState((current) => ({
+                    onChange={(event) => setViewState((current) => ({
                       ...current,
                       collectionLifecycle: event.currentTarget.value as BriefingCollectionViewState['collectionLifecycle'],
                     }))}
@@ -357,7 +357,7 @@ export function CollectionsSidebar({
                     id="briefing-sort"
                     aria-label="Sort briefings"
                     value={viewState.collectionSort}
-                    onInput={(event) => setViewState((current) => ({
+                    onChange={(event) => setViewState((current) => ({
                       ...current,
                       collectionSort: event.currentTarget.value as BriefingCollectionViewState['collectionSort'],
                     }))}

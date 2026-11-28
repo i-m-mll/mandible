@@ -393,7 +393,7 @@ function NumberInput(props: {
           aria-label={props.label}
           aria-invalid={saveState.error != null || (value !== '' && normalizeValue(value) == null)}
           value={value}
-          onInput={(e) => {
+          onChange={(e) => {
             initialized.current = true;
             setValue((e.target as HTMLInputElement).value);
           }}
@@ -755,7 +755,7 @@ function InstructionsDeliverySection(props: {
                   type="text"
                   className="settings-view__input settings-view__input--wide"
                   value={targetPathDrafts[target.path] ?? target.path}
-                  onInput={(e) => {
+                  onChange={(e) => {
                     const value = (e.target as HTMLInputElement).value;
                     setTargetPathDrafts((drafts) => ({ ...drafts, [target.path]: value }));
                   }}
@@ -801,7 +801,7 @@ function InstructionsDeliverySection(props: {
             type="text"
             className="settings-view__input settings-view__input--wide"
             value={targetPath}
-            onInput={(e) => setTargetPath((e.target as HTMLInputElement).value)}
+            onChange={(e) => setTargetPath((e.target as HTMLInputElement).value)}
             disabled={!props.settingsAllowed || saving === 'instructions.delivery'}
             aria-label="New instruction target path"
           />
@@ -843,7 +843,7 @@ function InstructionsDeliverySection(props: {
               type="text"
               className="settings-view__input settings-view__input--wide"
               value={postExport}
-              onInput={(e) => setPostExport((e.target as HTMLInputElement).value)}
+              onChange={(e) => setPostExport((e.target as HTMLInputElement).value)}
               disabled={!props.settingsAllowed || saving === 'instructions.delivery'}
               aria-label="Instructions post-export hook"
             />
@@ -1368,7 +1368,7 @@ function BackupSection(props: { section: SettingsSectionDefinition; instance?: I
               className="settings-view__input settings-view__input--wide"
               type="text"
               value={destinationInput}
-              onInput={(e) => setDestinationInput((e.target as HTMLInputElement).value)}
+              onChange={(e) => setDestinationInput((e.target as HTMLInputElement).value)}
               aria-label="Backup destination"
               aria-invalid={destinationSaveState.error != null || normalizeBackupDestination(destinationInput) == null}
               disabled={!settingsAllowed}
@@ -1586,7 +1586,7 @@ export function SettingsView(props: SettingsViewProps): JSX.Element {
                 type="text"
                 className="settings-view__input settings-view__input--narrow"
                 value={quietHours}
-                onInput={(e) => {
+                onChange={(e) => {
                   quietInitialized.current = true;
                   setQuietHours((e.target as HTMLInputElement).value);
                 }}
@@ -1747,7 +1747,7 @@ export function SettingsView(props: SettingsViewProps): JSX.Element {
                 type="text"
                 className="settings-view__input settings-view__input--wide"
                 value={issueDefaultFilter}
-                onInput={(e) => {
+                onChange={(e) => {
                   issueFilterInitialized.current = true;
                   setIssueDefaultFilter((e.target as HTMLInputElement).value);
                 }}
@@ -2001,7 +2001,7 @@ export function SettingsView(props: SettingsViewProps): JSX.Element {
             type="text"
             className="settings-view__input"
             value={protectedBranches}
-            onInput={(e) => {
+            onChange={(e) => {
               initialized.current = true;
               setProtectedBranches((e.target as HTMLInputElement).value);
             }}
@@ -2169,7 +2169,7 @@ export function SettingsView(props: SettingsViewProps): JSX.Element {
               type="search"
               className="settings-view__input"
               value={searchQuery}
-              onInput={(event) => setSearchQuery((event.target as HTMLInputElement).value)}
+              onChange={(event) => setSearchQuery((event.target as HTMLInputElement).value)}
               aria-label="Search individual settings"
               placeholder="Find a setting"
             />

@@ -1225,7 +1225,7 @@ export function WorkOverviewView({
                   className="work-search"
                   placeholder="Any branch..."
                   value={globalBranchFilterInput}
-                  onInput={(event) => setGlobalBranchFilterInput(event.currentTarget.value)}
+                  onChange={(event) => setGlobalBranchFilterInput(event.currentTarget.value)}
                 />
               </label>
               <label className="work-filter-panel__check">
@@ -1450,7 +1450,7 @@ export function WorkOverviewView({
                             className="repo-settings-strip__input"
                             aria-label="Name"
                             value={currentEditName}
-                            onInput={(e) =>
+                            onChange={(e) =>
                               setEditName((prev) => ({ ...prev, [repoId]: e.currentTarget.value }))
                             }
                           />
@@ -1552,7 +1552,7 @@ export function WorkOverviewView({
                       className="repo-card__filter"
                       placeholder="Filter branches..."
                       value={perRepoFilters[repoId] ?? ''}
-                      onInput={(event) =>
+                      onChange={(event) =>
                         setPerRepoFilters((prev) => ({
                           ...prev,
                           [repoId]: event.currentTarget.value,

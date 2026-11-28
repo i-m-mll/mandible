@@ -255,7 +255,7 @@ export function SpaceSeedDialog({
             <input
               value={issueId}
               data-testid="seed-issue-input"
-              onInput={(event) => setIssueId((event.currentTarget as HTMLInputElement).value)}
+              onChange={(event) => setIssueId((event.currentTarget as HTMLInputElement).value)}
               placeholder="e.g. 27a5026"
               list="space-seed-issue-options"
             />
@@ -271,7 +271,7 @@ export function SpaceSeedDialog({
             <input
               value={labelValue}
               data-testid="seed-label-input"
-              onInput={(event) => setLabelValue((event.currentTarget as HTMLInputElement).value)}
+              onChange={(event) => setLabelValue((event.currentTarget as HTMLInputElement).value)}
               placeholder="e.g. feature"
               list="space-seed-label-options"
             />

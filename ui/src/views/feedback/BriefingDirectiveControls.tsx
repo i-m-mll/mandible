@@ -60,7 +60,7 @@ export function BriefingDirectiveControls({ item, source, current, canInteract, 
                 value={option.key}
                 checked={selected.has(option.key)}
                 disabled={!canInteract}
-                onInput={() => {
+                onChange={() => {
                   if (type === 'single_choice') onDirectiveValue?.(item.id, { option_key: option.key });
                   else {
                     const next = new Set(selected);
