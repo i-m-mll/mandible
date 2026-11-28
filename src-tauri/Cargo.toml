@@ -26,7 +26,7 @@ objc2-app-kit = { version = "0.3.2", default-features = false, features = ["NSVi
 rustls-pki-types = "1"
 security-framework = "3"
 window-vibrancy = "0.8.1"
-objc2-web-kit = { version = "0.3.2", default-features = false, features = ["WKWebView"] }
+objc2-web-kit = { version = "0.3.2", default-features = false, features = ["WKWebView", "block2"] }
 block2 = "0.6.2"
 objc2-foundation = { version = "0.3.2", default-features = false, features = ["NSNotification", "NSOperation", "NSString", "block2"] }
 

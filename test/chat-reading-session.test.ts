@@ -19,7 +19,7 @@ it('retains choices within a tab session and ignores durable choices in a new se
 });
 
 it('retains native reload choices and retires them on native process replacement only', () => {
-  const host = (sessionId:string) => vi.stubGlobal('__MANDIBLE_NATIVE_HOST__',{kind:'tauri',platform:'macos',framePresentation:'macos-overlay',sessionId});
+  const host = (sessionId:string) => vi.stubGlobal('__MANDIBLE_NATIVE_HOST__',{kind:'tauri',platform:'macos',sessionId});
   host('process-a');
   sessionStorage.setItem('unrelated','preserved');
   writeReadingState('chat',state);

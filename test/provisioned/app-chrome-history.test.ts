@@ -13,7 +13,7 @@ it('keeps real browser traversal, reload, Auth origin state and shared chrome in
     format: 'iife', platform: 'browser', jsx: 'automatic', jsxImportSource: 'preact', loader: { '.css': 'empty' } }).outputFiles[0]!.text;
   const styles = [
     bundleShellTokens(),
-    ...['base.css', 'app-frame.css'].map(name => readFileSync(resolve('ui/src/styles', name), 'utf8')),
+    ...['ui/src/styles/base.css', 'vendor/window-shell/browser/titlebar.css', 'ui/src/styles/app-frame.css'].map(path => readFileSync(resolve(path), 'utf8')),
   ].join('\n');
   const page = `<!doctype html><style>${styles}html,body,#root{margin:0;width:600px;height:400px}.app-shell{height:100%;--app-rail-width:46px}.app-frame__main-header button{margin-left:auto}.proof-main{padding:20px}</style><div id="root"></div><script>${bundle.replaceAll('</script', '<\\/script')}</script>`;
   // Every app path serves the same document, as the daemon does.
@@ -30,6 +30,6 @@ it('keeps real browser traversal, reload, Auth origin state and shared chrome in
     const title = /<title>([^<]+)<\/title>/.exec(stdout)?.[1];
     if (title?.startsWith('proof-error:')) throw new Error(Buffer.from(title.slice(12), 'base64').toString());
     expect(title, stdout.slice(-1500)).toBeTruthy();
-    expect(JSON.parse(Buffer.from(title!, 'base64').toString())).toMatchObject({ ok: true, reload: true });
+    expect(JSON.parse(Buffer.from(title!, 'base64').toString())).toMatchObject({ ok: true, reload: true, titleBar: 'shared geometry' });
   } finally { server.close(); }
 });

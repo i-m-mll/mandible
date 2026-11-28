@@ -237,13 +237,13 @@ export async function launchNativePreview({ branch, bundle, project, workUnit, a
       try {
         child = spawn(receipt.executable, [], { detached: true, cwd: root,
           env: { ...env, MANDIBLE_HOME: profile, MANDIBLE_CONFIG_DIR: path.join(profile, 'config'),
-            MANDIBLE_NATIVE_PREVIEW: path.join(profile, 'native-preview.json') }, stdio: ['ignore', stdout, stderr] });
+            MANDIBLE_NATIVE_PREVIEW: path.join(profile, 'native-preview.json'), WINDOW_SHELL_BACKGROUND: '1' }, stdio: ['ignore', stdout, stderr] });
       } finally { fs.closeSync(stdout); fs.closeSync(stderr); }
       await new Promise((resolve, reject) => { child.once('spawn', resolve); child.once('error', reject); });
       receipt.pid = child.pid; receipt.processIdentity = processIdentity(child.pid);
       receipt.ownership.state = 'active'; receipt.status = 'loading'; saveOwnedMetadata(receiptFile, receipt);
       const ready = await until(() => {
-        if (child.exitCode !== null || child.signalCode !== null) throw new Error(`Native preview exited; inspect ${receipt.stderr}`);
+        if (child.exitCode !== null || child.signalCode !== null) throw new Error(`Native preview exited (${child.exitCode ?? child.signalCode}):\n${fs.readFileSync(receipt.stderr, 'utf8').slice(-4000)}`);
         const file = path.join(profile, 'native-ready.json');
         if (!fs.existsSync(file)) return false;
         const evidence = read(file);

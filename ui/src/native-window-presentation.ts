@@ -1,49 +1,38 @@
 import { useLayoutEffect, useState } from 'preact/hooks';
-import { getNativeWindowCapabilities, getWindowHost, listenNativeFrameChanges, startDesktopWindowDrag, type NativeWindowCapabilities } from './api';
-import { installNativeTopBarDragging } from './native-top-bar';
+import { installTitleBarDrag, shellHost } from '@window-shell/browser/titlebar';
+import { getNativeWindowCapabilities, startDesktopWindowDrag, toggleDesktopWindowZoom } from './api';
 
-type NativeWindowPresentation = Pick<NativeWindowCapabilities, 'trafficLightReservation' | 'liquidGlassRegular'>;
+export interface NativeWindowActions {
+  startDrag(): Promise<void>;
+  toggleZoom(): Promise<void>;
+}
 
-export function useNativeWindowPresentation(): NativeWindowPresentation {
-  const [presentation, setPresentation] = useState<NativeWindowPresentation>({ trafficLightReservation: 0, liquidGlassRegular: false });
+/** Drags the window from the title bar's drag regions and zooms it on a double click there. */
+export function installNativeTitleBar(root: Document, actions: NativeWindowActions): () => void {
+  return installTitleBarDrag(root, {
+    startDrag: () => void actions.startDrag().catch(error => console.error('Failed to drag native window:', error)),
+    toggleZoom: () => void actions.toggleZoom().catch(error => console.error('Failed to zoom native window:', error)),
+  });
+}
+
+export function useNativeWindowPresentation(): { liquidGlassRegular: boolean } {
+  const [liquidGlassRegular, setLiquidGlassRegular] = useState(false);
   useLayoutEffect(() => {
+    if (shellHost() !== 'native') return;
     const root = document.documentElement;
-    const host = getWindowHost();
-    const removeDragging = host.kind === 'tauri' ? installNativeTopBarDragging(document, startDesktopWindowDrag) : () => undefined;
-    root.dataset.framePresentation = host.framePresentation;
+    const removeDragging = installNativeTitleBar(document, { startDrag: startDesktopWindowDrag, toggleZoom: toggleDesktopWindowZoom });
     let disposed = false;
-    let removeListener: (() => void) | undefined;
-    let revision = 0;
-    const refresh = () => {
-      const request = ++revision;
-      return getNativeWindowCapabilities().then(capabilities => {
-        if (disposed || request !== revision) return;
-        const { liquidGlassRegular, topBarHeight, trafficLightReservation } = capabilities;
-        if (topBarHeight !== null) root.style.setProperty('--app-frame-header-height', `${topBarHeight}px`);
-        root.style.setProperty('--app-native-controls-reservation', `${trafficLightReservation}px`);
-        if (liquidGlassRegular) root.dataset.nativeGlass = 'regular';
-        else root.removeAttribute('data-native-glass');
-        setPresentation(current => current.trafficLightReservation === trafficLightReservation && current.liquidGlassRegular === liquidGlassRegular ? current : { trafficLightReservation, liquidGlassRegular });
-      });
-    };
-    void refresh().catch(error => console.error('Failed to read native window capabilities:', error));
-    void listenNativeFrameChanges(() => {
-      void refresh().catch(error => console.error('Failed to refresh native window capabilities:', error));
-    }).then(cleanup => {
-      if (disposed) { cleanup(); return; }
-      removeListener = cleanup;
-      return refresh();
-    }).catch(error => console.error('Failed to subscribe to native frame changes:', error));
+    void getNativeWindowCapabilities().then(({ liquidGlassRegular: regular }) => {
+      if (disposed) return;
+      if (regular) root.dataset.nativeGlass = 'regular';
+      else root.removeAttribute('data-native-glass');
+      setLiquidGlassRegular(regular);
+    }).catch(error => console.error('Failed to read native window capabilities:', error));
     return () => {
       disposed = true;
       removeDragging();
-      removeListener?.();
-      const root = document.documentElement;
       root.removeAttribute('data-native-glass');
-      root.removeAttribute('data-frame-presentation');
-      root.style.removeProperty('--app-frame-header-height');
-      root.style.removeProperty('--app-native-controls-reservation');
     };
   }, []);
-  return presentation;
+  return { liquidGlassRegular };
 }

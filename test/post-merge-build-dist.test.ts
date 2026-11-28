@@ -54,7 +54,9 @@ beforeAll(() => {
     fs.copyFileSync(path.join(process.cwd(), "cli", name), path.join(template, "cli", name));
   }
   fs.copyFileSync(path.join(process.cwd(), "scripts", "local-session-production-runner.mjs"), path.join(template, "scripts", "local-session-production-runner.mjs"));
-  fs.copyFileSync(path.join(process.cwd(), "scripts", "build-revision.mjs"), path.join(template, "scripts", "build-revision.mjs"));
+  for (const name of ["build-revision.mjs", "window-shell-source.mjs"]) {
+    fs.copyFileSync(path.join(process.cwd(), "scripts", name), path.join(template, "scripts", name));
+  }
   fs.writeFileSync(path.join(template, "scripts", "local-front-door.mjs"), 'import fs from "node:fs";\nfs.appendFileSync(process.env.MANDIBLE_TEST_TRACE, "gateway\\n");\n');
   fs.writeFileSync(path.join(template, "scripts", "local-runtime.mjs"), 'import fs from "node:fs";\nfs.appendFileSync(process.env.MANDIBLE_TEST_RUNTIME_TRACE, "runtime\\n");\n');
   git(template, "init", "-q", "-b", "main");

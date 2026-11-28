@@ -8,7 +8,7 @@ const style = `<style>
     inset: 0;
     z-index: 60;
     display: grid;
-    grid-template: var(--app-frame-header-height, 42px) 1fr / var(--app-rail-width, 44.8px) 1fr;
+    grid-template: var(--shell-header-height, 42px) 1fr / var(--app-rail-width, 44.8px) 1fr;
     background: var(--frame-chrome);
   }
   #mandible-startup-frame[hidden] { display: none; }
@@ -41,7 +41,7 @@ const style = `<style>
 </style>`;
 
 const markup = `<div id="mandible-startup-frame" aria-hidden="true">
-  <div data-tauri-drag-region data-native-drag-boundary><i></i></div>
+  <div data-tauri-drag-region data-shell-drag-region><i></i></div>
   <div><i></i><i></i><i></i><i></i></div>
   <div></div>
 </div>`;

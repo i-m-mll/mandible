@@ -23,8 +23,6 @@ import {
   getConsoleSessions,
   getDashboardBadges,
   getAppThemePreference,
-  isDesktopShell,
-  observeNativeFrame,
   setDesktopWindowTheme,
   getIssueRepos,
   getRepoBranches,
@@ -593,7 +591,7 @@ function App(): JSX.Element {
   const [rightWidthPreview, setRightWidthPreview] = useState<number | null>(null);
   const [revealedDrawer, setRevealedDrawer] = useState<{ side: 'left' | 'right'; owner: string } | null>(null);
   const rightSidebarToggleRef = useRef<HTMLButtonElement>(null);
-  const { trafficLightReservation: nativeControlsReservation, liquidGlassRegular } = useNativeWindowPresentation();
+  const { liquidGlassRegular } = useNativeWindowPresentation();
   const [frameHeaderHost, setFrameHeaderHost] = useState<HTMLDivElement | null>(null);
   const [frameHeaderOwners, setFrameHeaderOwners] = useState(0);
   const registerFrameHeader = useCallback(() => {
@@ -916,35 +914,6 @@ function App(): JSX.Element {
     }
     settingsReturnPathRef.current = `${window.location.pathname}${window.location.search}`;
   }, [route]);
-
-  useEffect(() => {
-    if (!frameHeaderHost || !isDesktopShell()) return;
-    let first = 0;
-    let second = 0;
-    let disposed = false;
-    const schedule = (reason: 'first-frame' | 'resize' | 'visible') => {
-      window.cancelAnimationFrame(first);
-      window.cancelAnimationFrame(second);
-      first = window.requestAnimationFrame(() => {
-        second = window.requestAnimationFrame(() => {
-          if (disposed || document.visibilityState === 'hidden') return;
-          void observeNativeFrame(reason).catch(error => console.error('Native frame observation failed:', error));
-        });
-      });
-    };
-    const resized = () => schedule('resize');
-    const visible = () => { if (document.visibilityState === 'visible') schedule('visible'); };
-    schedule('first-frame');
-    window.addEventListener('resize', resized);
-    document.addEventListener('visibilitychange', visible);
-    return () => {
-      disposed = true;
-      window.cancelAnimationFrame(first);
-      window.cancelAnimationFrame(second);
-      window.removeEventListener('resize', resized);
-      document.removeEventListener('visibilitychange', visible);
-    };
-  }, [frameHeaderHost, nativeControlsReservation]);
 
   // Keyboard shortcuts for top-level tabs (Ctrl+1–9).
   // Order matches the left app rail: chat(1), graph(2), auth(3), issues(4),
@@ -2294,7 +2263,6 @@ function App(): JSX.Element {
         <AppFrame
           navigation={navigation}
           chromeAppearance={chromeAppearancePreview.controller?.themes}
-          nativeControlsReservation={nativeControlsReservation}
           layoutClassName={`app-layout--route-${route.tab}`}
           headerHostRef={setFrameHeaderHost}
           hasMainHeader={frameHeaderOwners > 0}

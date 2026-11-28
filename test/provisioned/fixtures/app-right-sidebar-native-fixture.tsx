@@ -177,9 +177,13 @@ function Harness({ surface }: { surface: Surface }): JSX.Element {
   const chromeAppearance = shadowOverride || glassOverride !== null ? { light: normalizeChromeAppearance(appearanceOverride, CHROME_APPEARANCE_DEFAULTS.light), dark: normalizeChromeAppearance(appearanceOverride, CHROME_APPEARANCE_DEFAULTS.dark) } : undefined;
   const railMode = new URLSearchParams(location.search).has('fullRail') ? 'both' : 'icons';
   const railWidth = APP_RAIL_WIDTHS[railMode];
-  const [nativeControlsReservation, setNativeControlsReservation] = useState(document.documentElement.dataset.framePresentation === 'macos-overlay' ? 88 : 0);
   useLayoutEffect(() => {
-    const changeReservation = (event: Event) => setNativeControlsReservation((event as CustomEvent<number>).detail);
+    // Acts as the native host, which reports each placement on the root.
+    const changeReservation = (event: Event) => {
+      const reservation = (event as CustomEvent<number>).detail;
+      document.documentElement.setAttribute('data-shell-window-controls', reservation > 0 ? 'overlay' : 'none');
+      document.documentElement.style.setProperty('--shell-window-controls-reservation', `${reservation}px`);
+    };
     window.addEventListener('fixture-native-reservation', changeReservation);
     return () => window.removeEventListener('fixture-native-reservation', changeReservation);
   }, []);
@@ -189,9 +193,9 @@ function Harness({ surface }: { surface: Surface }): JSX.Element {
     rightSidebar: { ...descriptor, width: rightPreview ?? descriptor.width },
   });
   return (
-    <div className={`app-shell ${railMode === 'icons' ? 'app-shell--rail-icons' : ''} native-fixture native-fixture--${surface}`} style={{ '--app-native-controls-reservation': `${nativeControlsReservation}px`, '--app-rail-width': `${railWidth}px`, '--app-view-sidebar-width': `${left.size}px`, '--app-right-sidebar-width': `${layout.size}px` }}>
+    <div className={`app-shell ${railMode === 'icons' ? 'app-shell--rail-icons' : ''} native-fixture native-fixture--${surface}`} style={{ '--app-rail-width': `${railWidth}px`, '--app-view-sidebar-width': `${left.size}px`, '--app-right-sidebar-width': `${layout.size}px` }}>
       <AppShellProvider value={{ active: true, rightSidebar: descriptor, frameHeaderHost: host, registerFrameHeader, registerRightSidebar: () => () => undefined, updateRightSidebar: () => undefined, registerInitialRouteLoad: () => undefined, setViewSidebarWidth: (width) => { if (width !== null) setLeftWidth(width); }, viewSidebarLayout: left, previewViewSidebarWidth: setLeftPreview }}>
-      <AppFrame navigation={{ canBack: true, canForward: true, href: '', entryId: 'fixture', revision: 0, back: () => window.history.back(), forward: () => window.history.forward() }} chromeAppearance={chromeAppearance} nativeControlsReservation={nativeControlsReservation} headerHostRef={setHost} hasMainHeader={headerOwners > 0} viewSidebarAvailable viewSidebarOpen={left.open} onViewSidebarToggle={() => setViewSidebarOpen(open => !open)} rightSidebar={descriptor} rightSidebarOpen={layout.open} onRightSidebarOpenChange={setOpen} rightToggleRef={toggleRef} onNavigationWidthChange={setNavigationWidth} rail={<aside className="shell-frame__rail shell-scroll-rail app-rail" data-axis="y"><nav className="app-rail__nav" aria-label="Main navigation"><a className="app-rail__item" href="/console" aria-label="Chats"><TestIcon kind="chat" />{railMode === 'both' ? <span>Chats</span> : null}</a></nav></aside>}>
+      <AppFrame navigation={{ canBack: true, canForward: true, href: '', entryId: 'fixture', revision: 0, back: () => window.history.back(), forward: () => window.history.forward() }} chromeAppearance={chromeAppearance} headerHostRef={setHost} hasMainHeader={headerOwners > 0} viewSidebarAvailable viewSidebarOpen={left.open} onViewSidebarToggle={() => setViewSidebarOpen(open => !open)} rightSidebar={descriptor} rightSidebarOpen={layout.open} onRightSidebarOpenChange={setOpen} rightToggleRef={toggleRef} onNavigationWidthChange={setNavigationWidth} rail={<aside className="shell-frame__rail shell-scroll-rail app-rail" data-axis="y"><nav className="app-rail__nav" aria-label="Main navigation"><a className="app-rail__item" href="/console" aria-label="Chats"><TestIcon kind="chat" />{railMode === 'both' ? <span>Chats</span> : null}</a></nav></aside>}>
         <main className={`app-content app-content--${surface}`}>
           <div className="fixture-split">
           <ViewSidebar storageKey="fixture-left" defaultWidth={280} minWidth={118} hidden={!viewSidebarOpen} ariaLabel="Fixture"><div data-paint-probe-content>Left content</div></ViewSidebar>
