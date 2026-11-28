@@ -396,7 +396,6 @@
   min-height: var(--app-header-height);
   padding: 0 8px 0 var(--detail-content-inline-inset);
   border-bottom: 1px solid var(--neutral-alpha-06);
-  container: detail-pane-row / inline-size;
 }
 
 .detail-pane-row:not(:has(> .detail-pane-row__leading > :not(.detail-pane-row__metadata), .detail-pane-row__metadata > *, .detail-pane-row__actions > *)) {
@@ -414,6 +413,7 @@
 .detail-pane-row__metadata {
   flex: 1 1 auto;
   min-width: 0;
+  container: detail-pane-metadata / inline-size;
 }
 
 .detail-pane-row__actions {
@@ -454,7 +454,7 @@
   text-overflow: ellipsis;
 }
 
-@container detail-pane-row (max-width: 420px) {
+@container detail-pane-metadata (max-width: 360px) {
   .detail-pane-metadata-items {
     flex-direction: column;
     align-items: flex-start;
