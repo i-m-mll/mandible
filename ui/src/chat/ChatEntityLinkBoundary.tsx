@@ -70,7 +70,7 @@ export function ChatEntityLinkBoundary({
     return undefined;
   }, [menu]);
 
-  const anchorFromEvent = (event: Event): HTMLAnchorElement | null => {
+  const anchorFromEvent = (event: { target: EventTarget | null }): HTMLAnchorElement | null => {
     const target = event.target as Element | null;
     return target?.closest?.('a[href]') as HTMLAnchorElement | null;
   };

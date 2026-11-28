@@ -1,4 +1,4 @@
-import { useId, useState, type Ref } from 'react';
+import { useId, useState, type Ref, type FormEvent } from 'react';
 import { Icon } from '../../components/icons/Icon';
 import { ContextualAction } from '../../components/shared/ContextualAction';
 import { appTip } from '../../components/shared/AppHoverTips';
@@ -88,7 +88,7 @@ export function BriefingDirectiveControls({ item, source, current, canInteract, 
         'aria-required': item.revision.required,
         'aria-invalid': Boolean(error),
         'aria-describedby': describedBy,
-        onInput: (event: Event & { currentTarget: HTMLInputElement | HTMLTextAreaElement }) => {
+        onInput: (event: FormEvent<HTMLInputElement | HTMLTextAreaElement>) => {
           const value = event.currentTarget.value;
           setTextEdit(value);
           if (!onTextBlur) onDirectiveValue?.(item.id, value.trim() ? { text: value } : null);

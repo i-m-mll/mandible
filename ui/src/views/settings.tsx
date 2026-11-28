@@ -4,7 +4,7 @@ import { AgentIntegrations } from '../components/AgentIntegrations';
 import { currentRoute, subscribeRouteChanges, viewHref } from '../routing';
 import { NativeSelect } from '../components/shared/NativeSelect';
 import { Icon } from '../components/icons/Icon';
-import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode, type ReactElement } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode, type ReactElement, type ChangeEvent } from 'react';
 import { AppOperationalNoticeOutlet } from '../app-shell';
 import { appTip } from '../components/shared/AppHoverTips';
 import { DetailPaneNotice } from '../components/shared/DetailPaneNotice';
@@ -423,7 +423,7 @@ function SelectInput(props: {
   const [saving, setSaving] = useState(false);
   const current = props.settings[props.settingKey] ?? props.options[0];
 
-  const handleChange = useCallback(async (e: Event) => {
+  const handleChange = useCallback(async (e: ChangeEvent<HTMLSelectElement>) => {
     const newValue = (e.target as HTMLSelectElement).value;
     setSaving(true);
     try {
@@ -993,7 +993,7 @@ function DesktopDaemonSection(props: { section: SettingsSectionDefinition; insta
     };
   }, [desktopShell, hostStatusAllowed]);
 
-  const handleLaunchModeChange = useCallback(async (e: Event) => {
+  const handleLaunchModeChange = useCallback(async (e: ChangeEvent<HTMLSelectElement>) => {
     if (!hostActionsAllowed) return;
     const value = (e.target as HTMLSelectElement).value as DesktopDaemonLaunchMode;
     setAction('mode');
@@ -1257,7 +1257,7 @@ function BackupSection(props: { section: SettingsSectionDefinition; instance?: I
     }
   }, [settingsAllowed, status]);
 
-  const handleIntervalChange = useCallback(async (e: Event) => {
+  const handleIntervalChange = useCallback(async (e: ChangeEvent<HTMLSelectElement>) => {
     if (!settingsAllowed) return;
     const hours = parseInt((e.target as HTMLSelectElement).value, 10);
     if (!Number.isFinite(hours)) return;

@@ -30,7 +30,7 @@ export function useToolbarVisible(): boolean {
     setValue(visible);
     const listener = () => setValue(visible);
     listeners.add(listener);
-    return () => listeners.delete(listener);
+    return () => { listeners.delete(listener); };
   }, []);
   return value;
 }

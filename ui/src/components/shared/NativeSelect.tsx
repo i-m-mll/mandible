@@ -5,14 +5,13 @@ import './NativeSelect.css';
 type NativeSelectProps = SelectHTMLAttributes<HTMLSelectElement>;
 
 export const NativeSelect = forwardRef<HTMLSelectElement, NativeSelectProps>(function NativeSelect(
-  { className, class: classAttribute, children, ...props },
+  { className, children, ...props },
   ref,
 ): JSX.Element {
-  const classes = [className, classAttribute].filter(Boolean).join(' ');
   const showIndicator = !props.multiple && (!props.size || Number(props.size) <= 1);
   return (
-    <span className={['native-select', classes].filter(Boolean).join(' ')} data-disabled={props.disabled || undefined}>
-      <select {...props} ref={ref} className={classes}>{children}</select>
+    <span className={['native-select', className].filter(Boolean).join(' ')} data-disabled={props.disabled || undefined}>
+      <select {...props} ref={ref} className={className}>{children}</select>
       {showIndicator ? <Icon name="selectIndicator" className="native-select__indicator" /> : null}
     </span>
   );

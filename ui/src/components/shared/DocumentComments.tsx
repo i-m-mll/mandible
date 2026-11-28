@@ -194,7 +194,7 @@ function CommentInput({ initial = '', label, autoFocus, onSend, onCancel }: {
     <div className="document-comment__input-row">
       <textarea ref={input} rows={1} aria-label={label} placeholder={label} value={value} disabled={pending}
         onInput={event => setValue(event.currentTarget.value)} onKeyDown={event => {
-          if (event.isComposing) return;
+          if (event.nativeEvent.isComposing) return;
           if (event.key === 'Escape' && !pending) {
             event.stopPropagation();
             event.preventDefault();

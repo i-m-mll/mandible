@@ -5,7 +5,7 @@ import { NativeDisclosureIcon } from '../icons/NativeDisclosureIcon';
 
 // Bug: bce7370 — User message bubble
 
-import { type ReactNode, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { type ReactNode, useLayoutEffect, useMemo, useRef, useState, type MouseEvent as ReactMouseEvent } from 'react';
 import { flushSync } from 'react-dom';
 import { DisclosureFooter } from '../shared/DisclosureFooter';
 import { registerReadingLayoutReadiness } from '../shared/readingLayoutReadiness';
@@ -81,7 +81,7 @@ function getInstructionMessageMeta(content: string): InstructionMessageMeta | nu
 
 export function UserBubble({ text, provider, getDisclosureExpanded, onDisclosureExpandedChange }: UserBubbleProps): JSX.Element {
   const [localInstructionsExpanded, setLocalInstructionsExpanded] = useState(false);
-  const requestDisclosure = (key: string, event: MouseEvent) => {
+  const requestDisclosure = (key: string, event: ReactMouseEvent) => {
     if (!getDisclosureExpanded && key !== 'instructions') return;
     event.preventDefault();
     const trigger = event.currentTarget as HTMLElement;

@@ -1,4 +1,4 @@
-import { type ReactNode, useEffect, useId, useRef, useState } from 'react';
+import { type ReactNode, useEffect, useId, useRef, useState, type MouseEvent as ReactMouseEvent } from 'react';
 import { DisclosureChevronIcon } from './DisclosureChevronIcon';
 import { ActivityEventItem } from './ActivityEventItem';
 
@@ -84,7 +84,7 @@ export function CompactActivityRow({
     return <div className={rootClass}>{compose(heading(<div className={rowClass} data-member-refs={memberRefs}>{rowContent}</div>))}</div>;
   }
 
-  const toggle = (event: MouseEvent): void => {
+  const toggle = (event: ReactMouseEvent<HTMLElement>): void => {
     const next = !isExpanded;
     if (disclosure.expanded === undefined) setLocalExpanded(next);
     disclosure.onExpandedChange?.(next, event.currentTarget as HTMLElement);

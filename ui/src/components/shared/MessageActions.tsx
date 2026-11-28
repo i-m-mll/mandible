@@ -3,7 +3,7 @@ import type { IconName } from '../icons/Icon';
 // Bug: a0963df — Unified hover-revealed action bar for messages
 // Bug: 02d701a — P3: overflow menu and onInfo callback
 
-import { createContext, useContext, useLayoutEffect, useRef, useState } from 'react';
+import { createContext, useContext, useLayoutEffect, useRef, useState, type MouseEvent as ReactMouseEvent } from 'react';
 import { createPortal } from 'react-dom';
 import { useAnchoredMenu } from '../../hooks/useAnchoredMenu';
 import { ContextualAction } from './ContextualAction';
@@ -145,7 +145,7 @@ export function MessageActions({
 
   useMessagePaint(actionRootRef, overflowOpen && variant === 'menu');
 
-  const handleCopy = (e: MouseEvent) => {
+  const handleCopy = (e: ReactMouseEvent) => {
     e.stopPropagation();
     if (onCopy) {
       onCopy();
@@ -154,12 +154,12 @@ export function MessageActions({
     }
   };
 
-  const handleOverflowToggle = (e: MouseEvent) => {
+  const handleOverflowToggle = (e: ReactMouseEvent) => {
     e.stopPropagation();
     setOverflowOpen((prev) => !prev);
   };
 
-  const handleOverflowItem = (e: MouseEvent, action: (() => void) | undefined) => {
+  const handleOverflowItem = (e: ReactMouseEvent, action: (() => void) | undefined) => {
     e.stopPropagation();
     setOverflowOpen(false);
     if (variant === 'menu') ownerRef.current?.focus({ preventScroll: true });

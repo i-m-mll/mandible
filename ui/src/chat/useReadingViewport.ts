@@ -1,5 +1,5 @@
 import { defaultRangeExtractor, useVirtualizer, type Virtualizer } from '@tanstack/react-virtual';
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type MouseEvent as ReactMouseEvent, type PointerEvent as ReactPointerEvent } from 'react';
 import type { ConversationSourceCoordinate } from '../query/conversationData';
 import type { ReadingRevealCommand, ReadingRevealResult, ReadingTargetRegistration } from './readingProjection';
 import type { ReadingBodyDemand } from './readingBodyDemand';
@@ -577,16 +577,16 @@ export function useReadingViewport(input: {
     scroller.addEventListener('wheel', inputCancel, { passive: true });
     return () => scroller.removeEventListener('wheel', inputCancel);
   }, [inputCancel]);
-  const onKeyDown = useCallback((event: KeyboardEvent) => {
+  const onKeyDown = useCallback((event: ReactKeyboardEvent) => {
     const target = event.target as HTMLElement;
     if (target.closest('input,textarea,select,[contenteditable]:not([contenteditable="false"])')) return;
     if (['ArrowUp', 'ArrowDown', 'PageUp', 'PageDown', 'Home', 'End', ' '].includes(event.key)) { drag.current = true; inputCancel(); }
   }, [inputCancel]);
-  const onPointerDown = useCallback((event: PointerEvent) => {
+  const onPointerDown = useCallback((event: ReactPointerEvent) => {
     const el = scrollRef.current;
     if (el && (event.target === el || event.clientX >= el.getBoundingClientRect().left + el.clientWidth)) { drag.current = true; inputCancel(); }
   }, [inputCancel]);
-  const onPointerDownCapture = useCallback((event:PointerEvent)=>{
+  const onPointerDownCapture = useCallback((event: ReactPointerEvent)=>{
     suppressVisualClick.current=false;
     if(!visual.current?.animation.complete())return;
     visual.current=null;
@@ -595,7 +595,7 @@ export function useReadingViewport(input: {
     suppressVisualClick.current=true;
     event.preventDefault();event.stopPropagation();
   },[]);
-  const onClickCapture = useCallback((event:MouseEvent)=>{const suppress=suppressVisualClick.current;suppressVisualClick.current=false;if(suppress&&event.detail>0){event.preventDefault();event.stopPropagation();}},[]);
+  const onClickCapture = useCallback((event: ReactMouseEvent)=>{const suppress=suppressVisualClick.current;suppressVisualClick.current=false;if(suppress&&event.detail>0){event.preventDefault();event.stopPropagation();}},[]);
   useEffect(() => { readerPin.current = null; disclosureKey.current = null; resumeTailAfter.current = null; readback.current = null; setPinKeys(new Set()); following.current = true; userScroll.current = false; return () => cancel(); }, [input.positionSpaceId, input.scope, cancel]);
   useEffect(() => {
     const release = () => { drag.current = false; applyPending.current(); };

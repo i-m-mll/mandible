@@ -81,7 +81,7 @@ function useMenuRequest(): MenuRequest | null {
     setCurrent(request);
     const listener = () => setCurrent(request);
     listeners.add(listener);
-    return () => listeners.delete(listener);
+    return () => { listeners.delete(listener); };
   }, []);
   return current;
 }
