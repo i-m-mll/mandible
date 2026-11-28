@@ -1132,7 +1132,7 @@ function ConversationMetadataModal({
           <div><span className="conv-info-grid__label">Conversation</span><span>{conversation.title}</span></div>
           {status && <div><span className="conv-info-grid__label">Status</span><span>{status}</span></div>}
           {conversation.cwd && <div><span className="conv-info-grid__label">Cwd</span><span className="conv-info-grid__mono">{conversation.cwd}</span></div>}
-          {failure && <div role="alert"><span className="conv-info-grid__label">Failure</span><span>{failure}</span></div>}
+          {failure && <div><span className="conv-info-grid__label">Failure</span><span>{failure}</span></div>}
           <div>
             <span className="conv-info-grid__label">Provider</span>
             <span>{SOURCE_LABELS[conversation.source] ?? conversation.source}</span>

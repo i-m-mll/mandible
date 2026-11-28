@@ -3,6 +3,7 @@ import { NativeSelect } from '../shared/NativeSelect';
 import { CHROME_APPEARANCE_LIMITS, exportChromeAppearances, type ChromeAppearanceParameters } from '../../chrome-appearance';
 import type { ChromeAppearancePreviewController } from '../../hooks/useChromeAppearancePreview';
 import './PreviewAppearancePanel.css';
+import { DetailPaneNotice } from '../shared/DetailPaneNotice';
 
 function ParameterInput({ name, field, controller, percent = false, helper, disabled = false }: {
   name: string;
@@ -52,7 +53,7 @@ export function ChromeAppearanceControls({ controller }: { controller: ChromeApp
     <ParameterInput name="Liquid Glass transparency" field="glassTransparency" controller={controller} percent disabled={!controller.liquidGlassAvailable}
       helper={controller.liquidGlassAvailable ? 'Reveals native glass through the chrome tint.' : 'Available in the macOS preview window.'} />
     {controller.theme === 'dark' && controller.themes.dark.maxDarkness === 0 ? <p className="preview-appearance-controls__hint">Dark shadow is off</p> : null}
-    {controller.persistenceError ? <p role="alert">{controller.persistenceError}</p> : null}
+    {controller.persistenceError ? <DetailPaneNotice severity="error" density="compact">{controller.persistenceError}</DetailPaneNotice> : null}
   </div>;
 }
 

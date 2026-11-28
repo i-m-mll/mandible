@@ -21,8 +21,8 @@ const embedStylesPlugin = {
       const tokens = (await read('styles/tokens.css'))
         .replace(/^:root\s*\{/m, ':host {')
         .replace(/^\[data-theme='light'\]\s*\{/m, ":host([data-theme='light']) {");
-      const css = [tokens, '.app-anchored-menu { z-index: var(--z-anchored-menu); }', await read('annotation/InterfaceNotesMenu.css')].join('\n');
-      return { contents: `export default ${JSON.stringify(css)};`, loader: 'js', watchFiles: ['styles/tokens.css', 'annotation/InterfaceNotesMenu.css'].map((file) => path.join(UI_SRC, file)) };
+      const css = [tokens, '.app-anchored-menu { z-index: var(--z-anchored-menu); }', await read('annotation/InterfaceNotesMenu.css'), await read('components/shared/DetailPaneNotice.css')].join('\n');
+      return { contents: `export default ${JSON.stringify(css)};`, loader: 'js', watchFiles: ['styles/tokens.css', 'annotation/InterfaceNotesMenu.css', 'components/shared/DetailPaneNotice.css'].map((file) => path.join(UI_SRC, file)) };
     });
   },
 };

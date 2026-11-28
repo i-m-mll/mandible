@@ -411,7 +411,7 @@ export function LedgerIssueDetail({
                     workNotesDraftsRef.current.set(detail.id, { draft, baseRevision: workNotesBaseRevision });
                   }}
                 />
-                {workNotesSaveError && <p className="text-muted ledger-work-notes-error" role="alert">{workNotesSaveError}</p>}
+                {workNotesSaveError && <DetailPaneNotice severity="error" density="compact" source="issue:work-notes">{workNotesSaveError}</DetailPaneNotice>}
                 <div className="ledger-comment-composer__actions">
                   <button type="button" className="btn btn--active" disabled={busy} onClick={() => void submitWorkNotes()}>
                     Save notes
@@ -575,7 +575,7 @@ export function LedgerIssueDetail({
           )}
           {onAddComment && (
             <div className="ledger-comment-composer">
-              {commentSaveError && <p role="alert">{commentSaveError}</p>}
+              {commentSaveError && <DetailPaneNotice severity="error" density="compact" source="issue:comment">{commentSaveError}</DetailPaneNotice>}
               {!showComposer ? (
                 <button type="button" className="btn btn--ghost" onClick={() => setShowComposer(true)}>
                   Add Comment

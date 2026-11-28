@@ -656,9 +656,9 @@ export function BriefingDocumentRenderer({
           : (
             <div className="briefing-document" data-testid="briefing-document-renderer">
               {Object.keys(validationErrors).length > 0 ? (
-                <div className="briefing-document__validation" role="alert">
+                <DetailPaneNotice severity="error" density="compact" source="briefing:validation">
                   Complete {Object.keys(validationErrors).length} required answer{Object.keys(validationErrors).length === 1 ? '' : 's'}.
-                </div>
+                </DetailPaneNotice>
               ) : null}
               {round.document ? (
                 <BriefingDocumentPanel key={`${round.selected_round_id}:${selectedOverlayId ?? ''}`}

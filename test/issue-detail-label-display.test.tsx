@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render, screen, waitFor } from './helpers/dom.js';
+import { cleanup, fireEvent, screen, waitFor } from './helpers/dom.js';
+import { render } from './helpers/notice-test-render';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { LedgerIssueDetail } from '../ui/src/components/ledger/IssueDetail';

@@ -2184,6 +2184,7 @@ function App(): JSX.Element {
 
   const renderAppShell = (children: ReactNode): JSX.Element => (
     <CommandRegistryProvider overrides={shortcutOverrides} suspended={daemonUnavailable}>
+      <AppShellProvider value={appShellContext}>
       <RegisteredCommands commands={windowCommands} />
       <div
         className={`app-shell app-shell--rail-${railDisplayMode}${viewSidebarOpen ? ' app-shell--view-sidebar-open' : ''}${instanceInfo?.role === 'preview' ? ' app-shell--preview' : ''}`}
@@ -2202,6 +2203,7 @@ function App(): JSX.Element {
       </div>
       {daemonUnavailable && <NativeTopBarBand />}
       {outageIndicator && <div className="daemon-outage-indicator" role="status" aria-label="Restarting Mandible"><ActivityIndicator /></div>}
+      </AppShellProvider>
     </CommandRegistryProvider>
   );
 
@@ -2212,8 +2214,7 @@ function App(): JSX.Element {
       )}
       {rebuildFailure && (
         // Issue 54a0b88 — report a failed self-update without taking over the view.
-        <div className="daemon-toast daemon-toast--failure" role="alert">
-          <span>{rebuildFailure}</span>
+        <DetailPaneNotice severity="error" source="self-update" actions={
           <button
             type="button"
             className="daemon-toast__dismiss"
@@ -2221,8 +2222,10 @@ function App(): JSX.Element {
             aria-label="Dismiss update failure"
           >
             <Icon name="dismiss" />
-            </button>
-        </div>
+          </button>
+        }>
+          {rebuildFailure}
+        </DetailPaneNotice>
       )}
       {state.daemonReload && (
         <div className="daemon-toast" role="status" aria-live="polite">
@@ -2255,7 +2258,6 @@ function App(): JSX.Element {
             </button>
         </div>
       )}
-      <AppShellProvider value={appShellContext}>
       <SessionOpenTargetContext.Provider value={sessionOpenTarget(state.settings[SESSION_OPEN_TARGET_SETTING])}>
         <AppFrame
           commands={{ ...historyCommands, viewSidebar: sidebarCommands.view, rightSidebar: sidebarCommands.right }}
@@ -2527,7 +2529,6 @@ function App(): JSX.Element {
         </AppFrame>
         <InterfaceNotesMenu ports={mandibleNotesMenuPorts} />
       </SessionOpenTargetContext.Provider>
-      </AppShellProvider>
       {agentationVisible && <AgentationHost appName="Mandible" />}
     </>
   );

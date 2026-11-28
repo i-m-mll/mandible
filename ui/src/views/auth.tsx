@@ -1669,7 +1669,7 @@ function AuthRequestDetail({
         titleId="auth-responsibility-title" title="Request responsibility" closeLabel="Close responsibility">
         <p>Taking responsibility preserves authorship and existing execution. Protected effects still require human approval.</p>
         <label>Reason<textarea value={responsibilityReason} onChange={event => setResponsibilityReason(event.currentTarget.value)} /></label>
-        {responsibilityError && <p role="alert">{responsibilityError}</p>}
+        {responsibilityError && <DetailPaneNotice severity="error" density="compact" placement="inline">{responsibilityError}</DetailPaneNotice>}
         <div className="auth-detail__header-actions">
           {(['assume', 'release', 'withdraw'] as const).map(action => <button type="button"
             disabled={responsibilityBusy || !responsibilityReason.trim()}
@@ -2081,9 +2081,7 @@ export function AuthHooksPanel({
               aria-label="Hook command"
             />
             {editId && (editSaveError ? (
-              <span className="auth-hooks-panel__save-status auth-hooks-panel__save-status--error" role="alert">
-                {editSaveError}
-              </span>
+              <DetailPaneNotice severity="error" density="compact">{editSaveError}</DetailPaneNotice>
             ) : (
               <span className="auth-hooks-panel__save-status" role="status" aria-live="polite">
                 {editSaveState === 'saving' ? 'Saving…' : editSaveState === 'saved' ? 'Saved' : editSaveState === 'incomplete' ? 'Enter a repository pattern and command to save' : 'Changes save automatically'}

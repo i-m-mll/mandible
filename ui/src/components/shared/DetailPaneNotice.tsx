@@ -1,30 +1,16 @@
-import { type ReactNode, useId, useState } from 'react';
+import { useId, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { useAppShell } from '../../app-shell';
+import { NoticeBox, type NoticeBoxProps } from './NoticeBox';
 import { type ShownNotice, useNoticeLogRecord } from './useNoticeLogRecord';
 
-import './DetailPaneNotice.css';
+type DetailPaneNoticePlacement = 'outlet' | 'inline';
 
-type DetailPaneNoticeSeverity = 'info' | 'success' | 'warning' | 'error';
-type DetailPaneNoticeDensity = 'default' | 'compact';
-
-type DetailPaneNoticeProps = {
-  severity: DetailPaneNoticeSeverity;
-  density?: DetailPaneNoticeDensity;
-  title?: ReactNode;
-  children: ReactNode;
-  actions?: ReactNode;
-  className?: string;
-  testId?: string;
+type DetailPaneNoticeProps = Omit<NoticeBoxProps, 'ref' | 'noticeSource'> & {
   /** Stable producer identity for the operational notice lifecycle. */
   source?: string;
-};
-
-const semantics: Record<DetailPaneNoticeSeverity, { role: 'status' | 'alert'; live: 'polite' | 'assertive' }> = {
-  info: { role: 'status', live: 'polite' },
-  success: { role: 'status', live: 'polite' },
-  warning: { role: 'status', live: 'polite' },
-  error: { role: 'alert', live: 'assertive' },
+  /** `inline` keeps the notice where it is rendered, for dialogs that cover the workspace outlet. */
+  placement?: DetailPaneNoticePlacement;
 };
 
 function shownNotice(element: HTMLElement): ShownNotice {
@@ -33,55 +19,16 @@ function shownNotice(element: HTMLElement): ShownNotice {
   return title ? { title, text } : { text };
 }
 
-function classNames(...values: Array<string | undefined>): string {
-  return values.filter(Boolean).join(' ');
-}
-
-/** Operational notices render in the app workspace's single anchored outlet. */
-export function DetailPaneNotice({
-  severity,
-  density = 'default',
-  title,
-  children,
-  actions,
-  className,
-  testId,
-  source,
-}: DetailPaneNoticeProps): JSX.Element | null {
+/** Operational notices render in the app workspace's single anchored outlet, unless placed inline. */
+export function DetailPaneNotice({ source, placement = 'outlet', ...box }: DetailPaneNoticeProps): JSX.Element | null {
   const { active, noticeHost } = useAppShell();
   const generatedSource = useId();
   const [element, setElement] = useState<HTMLDivElement | null>(null);
+  const { severity } = box;
   useNoticeLogRecord(element, severity === 'error' || severity === 'warning' ? severity : null, source, shownNotice);
-  const semantic = semantics[severity];
-  const notice = (
-    <div
-      ref={setElement}
-      className={classNames(
-        'detail-pane-notice',
-        `detail-pane-notice--${severity}`,
-        density === 'compact' ? 'detail-pane-notice--compact' : undefined,
-        className,
-      )}
-      data-severity={severity}
-      data-testid={testId}
-      data-notice-source={source ?? generatedSource}
-      role={semantic.role}
-      aria-live={semantic.live}
-      aria-atomic="true"
-    >
-      <div className="detail-pane-notice__content">
-        {title !== undefined && title !== null ? (
-          <strong className="detail-pane-notice__title">{title}</strong>
-        ) : null}
-        <div className="detail-pane-notice__body">{children}</div>
-      </div>
-      {actions !== undefined && actions !== null ? (
-        <div className="detail-pane-notice__actions">{actions}</div>
-      ) : null}
-    </div>
-  );
+  const notice = <NoticeBox {...box} ref={setElement} noticeSource={source ?? generatedSource} />;
   if (!active) return null;
-  if (source !== undefined || severity === 'error' || severity === 'warning') {
+  if (placement === 'outlet' && (source !== undefined || severity === 'error' || severity === 'warning')) {
     return noticeHost ? createPortal(notice, noticeHost) : null;
   }
   return notice;
