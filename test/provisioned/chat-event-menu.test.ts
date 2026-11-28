@@ -2,8 +2,8 @@
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { buildSync } from 'esbuild';
 import { chromium, webkit, type Locator } from 'playwright-core';
+import { bundleFixture } from '../helpers/fixture-bundle';
 import { bundleShellTokens } from '../helpers/shell-tokens';
 import { expect, it } from 'vitest';
 import { launchTestBrowser } from '../helpers/chromium';
@@ -13,10 +13,10 @@ it.each([chromium, webkit].map(engine => ({ name: engine.name(), engine })))('ke
   const directory = mkdtempSync(join(testRuntimeRoot, 'event-menu-'));
   const browser = await launchTestBrowser(engine);
   try {
-    const bundled = buildSync({ entryPoints: [resolve('test/provisioned/fixtures/chat-event-menu-fixture.tsx')], bundle: true, write: false, format: 'iife', platform: 'browser', target: 'es2020', jsx: 'automatic', loader: { '.css': 'empty' } });
+    const bundled = await bundleFixture({ entryPoints: [resolve('test/provisioned/fixtures/chat-event-menu-fixture.tsx')], loader: { '.css': 'empty' } });
     const styles = [bundleShellTokens(), ...['base', 'contextual-action', 'message-blocks', 'console'].map(name => readFileSync(resolve(`ui/src/styles/${name}.css`), 'utf8'))].join('\n');
     const file = join(directory, 'fixture.html');
-    writeFileSync(file, `<!doctype html><style>${styles}#root{width:700px;transform:translate(90px,70px)}#parent{padding:10px}#parent>span{display:block;padding:5px}</style><div id="root"></div><script>${bundled.outputFiles[0].text.replaceAll('</script', '<\\/script')}</script>`);
+    writeFileSync(file, `<!doctype html><style>${styles}#root{width:700px;transform:translate(90px,70px)}#parent{padding:10px}#parent>span{display:block;padding:5px}</style><div id="root"></div><script>${bundled.js.replaceAll('</script', '<\\/script')}</script>`);
     const page = await browser.newPage(); page.setDefaultTimeout(5000); await page.goto(pathToFileURL(file).href);
     const menu = page.getByRole('menu'); const parent = page.locator('#parent');
     await parent.waitFor({ state: 'visible' });

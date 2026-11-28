@@ -1,44 +1,23 @@
 // @provisioned chromium
-import { mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
-import { spawnSync } from 'node:child_process';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { bundleShellTokens } from '../helpers/shell-tokens';
-import { describe, expect, it } from 'vitest';
+import { beforeAll, describe, expect, it } from 'vitest';
 import { runChromium } from '../helpers/chromium';
-
-function canonicalCheckoutRoot(): string {
-  if (statSync(resolve('.git')).isDirectory()) return process.cwd();
-  const gitDirectory = readFileSync(resolve('.git'), 'utf8').trim().replace(/^gitdir:\s*/, '');
-  const markerIndex = gitDirectory.lastIndexOf(join('.git', 'worktrees'));
-  if (markerIndex < 0) throw new Error(`Cannot resolve canonical checkout from ${gitDirectory}`);
-  return gitDirectory.slice(0, markerIndex).replace(/[\\/]$/, '');
-}
-
-function bundleFixture(directory: string): string {
-  const checkoutRoot = canonicalCheckoutRoot();
-  const output = join(directory, 'fixture.js');
-  const bundled = spawnSync(join(checkoutRoot, 'node_modules', 'esbuild', 'bin', 'esbuild'), [
-    resolve('test/provisioned/fixtures/chat-virtual-mount-fixture.tsx'),
-    '--bundle',
-    `--outfile=${output}`,
-    '--format=iife',
-    '--platform=browser',
-    '--target=es2020',
-    '--jsx=automatic',
-    '--loader:.css=empty',
-    '--minify',
-    '--log-level=silent',
-  ], { encoding: 'utf8', env: { ...process.env, NODE_PATH: join(checkoutRoot, 'node_modules') } });
-  if (bundled.status !== 0) throw new Error(`Chat mount fixture bundle failed: ${bundled.stderr || bundled.stdout}`);
-  return readFileSync(output, 'utf8');
-}
+import { bundleFixture } from '../helpers/fixture-bundle';
 
 describe('Chat transcript native mount', () => {
+  let fixture: string;
+  beforeAll(async () => {
+    fixture = (await bundleFixture({
+      entryPoints: [resolve('test/provisioned/fixtures/chat-virtual-mount-fixture.tsx')], loader: { '.css': 'empty' }, minify: true,
+    })).js;
+  });
+
   it('keeps the transcript mounted and its scroll viewport bounded after overlay resize and reconciliation', () => {
     const directory = mkdtempSync(join(tmpdir(), 'mandible-chat-overlay-'));
     try {
-      const fixture = bundleFixture(directory);
       const styles = [bundleShellTokens(), ...['base', 'detail-pane-shell', 'console', 'conversations', 'chat-history']
         .map((name) => readFileSync(resolve(`ui/src/styles/${name}.css`), 'utf8'))].join('\n');
       const path = join(directory, 'index.html');
@@ -68,7 +47,6 @@ describe('Chat transcript native mount', () => {
   it('settles measured end anchoring without trapping the browser main thread', () => {
     const directory = mkdtempSync(join(tmpdir(), 'mandible-chat-mount-'));
     try {
-      const fixture = bundleFixture(directory);
       const path = join(directory, 'index.html');
       writeFileSync(path, `<!doctype html><html><head><style>
         html,body,#root { height: 100%; margin: 0; }

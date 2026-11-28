@@ -1,7 +1,4 @@
 // @provisioned chromium
-import { mkdtempSync, rmSync } from 'node:fs';
-import { join } from 'node:path';
-import { build } from 'esbuild';
 import { chromium, type Browser } from 'playwright-core';
 import { expect, it } from 'vitest';
 import { setDb } from '../../src/db';
@@ -12,12 +9,11 @@ import { parseSpaceSource } from '../../src/spaces/document-source';
 import { registerSpacesRoutes } from '../../src/routes/spaces';
 import { Router } from '../../src/server';
 import { launchTestBrowser } from '../helpers/chromium';
-import { testRuntimeRoot } from '../helpers/runtime-isolation';
+import { bundleFixture } from '../helpers/fixture-bundle';
 import { migrateFixtureThrough } from '../helpers/schema-snapshot';
 import type {} from './fixtures/spaces-frame-editing-fixture';
 
 it('recovers a legacy draft and saves caret edits, pasted addresses and orphaned children in a migrated Space', async () => {
-  const directory = mkdtempSync(join(testRuntimeRoot, 'spaces-frame-editing-'));
   const db = migrateFixtureThrough(248);
   const space = createSpace(db, { title: 'Frame editing', default_renderer: 'document' });
   const insert = db.prepare(`INSERT INTO space_blocks
@@ -37,23 +33,15 @@ it('recovers a legacy draft and saves caret edits, pasted addresses and orphaned
   const router = new Router({ instance: { ...instance, allowed_effects: [...instance.allowed_effects] } });
   registerSpacesRoutes(router);
   const fixture = { instance, spaceId: space.id, operations: router.operationCatalog('test') };
-  const script = await build({
-    entryPoints: ['test/provisioned/fixtures/spaces-frame-editing-fixture.tsx'],
-    outfile: join(directory, 'fixture.js'), write: false, bundle: true, format: 'esm',
-    platform: 'browser', jsx: 'automatic',
-    plugins: [{ name: 'unused-diff-worker', setup(context) {
-      context.onResolve({ filter: /worker-portable\.js\?url$/ }, () => ({ path: 'worker', namespace: 'test' }));
-      context.onLoad({ filter: /.*/, namespace: 'test' }, () => ({ contents: 'export default "/unused-diff-worker.js";' }));
-    } }],
-  });
+  const script = await bundleFixture({ entryPoints: ['test/provisioned/fixtures/spaces-frame-editing-fixture.tsx'], format: 'esm' });
   const documentPath = `/api/spaces/${space.id}/document`;
   const server = Bun.serve({ hostname: '127.0.0.1', port: 0, async fetch(request) {
     const { pathname } = new URL(request.url);
     if (pathname === '/') return new Response(
-      `<!doctype html><style>html,body,#root{height:100%;margin:0}${script.outputFiles.find(file => file.path.endsWith('.css'))!.text}</style><div id="root"></div><script>window.spaceFixture=${JSON.stringify(fixture)}</script><script type="module" src="/fixture.js"></script>`,
+      `<!doctype html><style>html,body,#root{height:100%;margin:0}${script.css}</style><div id="root"></div><script>window.spaceFixture=${JSON.stringify(fixture)}</script><script type="module" src="/fixture.js"></script>`,
       { headers: { 'content-type': 'text/html' } },
     );
-    if (pathname === '/fixture.js') return new Response(script.outputFiles.find(file => file.path.endsWith('.js'))!.text,
+    if (pathname === '/fixture.js') return new Response(script.js,
       { headers: { 'content-type': 'text/javascript' } });
     if (pathname === '/api/client-auth/whoami') return Response.json({ authenticated: true, session: { csrf_token: 'test' } });
     const body = request.method === 'PATCH' ? await request.json() : undefined;
@@ -123,6 +111,5 @@ it('recovers a legacy draft and saves caret edits, pasted addresses and orphaned
     await browser?.close();
     server.stop(true);
     db.close();
-    rmSync(directory, { recursive: true, force: true });
   }
 });

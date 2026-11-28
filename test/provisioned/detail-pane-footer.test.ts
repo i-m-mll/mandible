@@ -1,23 +1,14 @@
 // @provisioned chromium
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
-import { buildSync } from 'esbuild';
 import { chromium, type Page } from 'playwright-core';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { launchTestBrowser } from '../helpers/chromium';
+import { bundleFixture } from '../helpers/fixture-bundle';
 import { bundleShellTokens } from '../helpers/shell-tokens';
 
 const root = (path: string) => fileURLToPath(new URL(`../../${path}`, import.meta.url));
 
-function bundle(): { js: string; css: string } {
-  const built = buildSync({
-    entryPoints: [root('test/provisioned/fixtures/detail-pane-footer-fixture.tsx')],
-    bundle: true, write: false, outdir: '/fixture', format: 'iife', platform: 'browser', jsx: 'automatic',
-    define: { 'process.env.NODE_ENV': '"production"' }, logLevel: 'silent',
-  });
-  const text = (extension: string) => built.outputFiles.find(file => file.path.endsWith(extension))?.text ?? '';
-  return { js: text('.js'), css: text('.css') };
-}
 
 type Visibility = { fit: string; clipped: string[] };
 
@@ -44,7 +35,9 @@ describe('detail pane footer', () => {
   let page: Page;
 
   beforeAll(async () => {
-    const { js, css } = bundle();
+    const { js, css } = await bundleFixture({
+      entryPoints: [root('test/provisioned/fixtures/detail-pane-footer-fixture.tsx')], define: { 'process.env.NODE_ENV': '"production"' },
+    });
     const styles = [bundleShellTokens(), readFileSync(root('ui/src/styles/base.css'), 'utf8'), readFileSync(root('ui/src/styles/shared.css'), 'utf8'), readFileSync(root('ui/src/styles/detail-pane-shell.css'), 'utf8'), css].join('\n');
     browser = await launchTestBrowser(chromium);
     page = await browser.newPage({ viewport: { width: 1440, height: 600 } });
