@@ -1,7 +1,7 @@
 use std::sync::OnceLock;
 
 /// Identifies the page's native host: the shell's root attribute, and the session Mandible's reading state keys on.
-pub fn host_initialization_script(startup_trace: bool) -> String {
+pub fn host_initialization_script(launch: &crate::NativeLaunch) -> String {
     static SESSION_ID: OnceLock<String> = OnceLock::new();
     let session_id = SESSION_ID.get_or_init(|| {
         format!(
@@ -13,9 +13,11 @@ pub fn host_initialization_script(startup_trace: bool) -> String {
                 .as_nanos()
         )
     });
+    let host_operations = launch.host_operations();
     let host = serde_json::json!({
         "kind": "tauri", "platform": std::env::consts::OS, "sessionId": session_id,
-        "startupTrace": startup_trace, "handoverRoute": startup_trace,
+        "hostOperations": host_operations, "handoverRoute": host_operations,
+        "startupTrace": launch.preview().is_none(),
     });
     format!(
         "Object.defineProperty(window, '__MANDIBLE_NATIVE_HOST__', {{ value: Object.freeze({host}) }});{}",

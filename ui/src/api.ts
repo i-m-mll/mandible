@@ -2352,6 +2352,8 @@ type TauriDesktopWindow = { setTheme: (theme: DesktopWindowTheme) => Promise<voi
 type NativeHost = {
   kind: 'tauri';
   handoverRoute?: boolean;
+  /** Whether the shell grants this page its host operations: daemon control and secure local connection setup. */
+  hostOperations: boolean;
   platform: string;
   sessionId: string;
   startupTrace?: boolean;
@@ -2403,6 +2405,11 @@ export function isDesktopShell(): boolean {
   return hasTauriRuntime();
 }
 
+export function desktopHostOperationsGranted(): boolean {
+  const host = getWindowHost();
+  return host.kind === 'tauri' && host.hostOperations;
+}
+
 type NativeWindowCapabilities = {
   liquidGlassRegular: boolean;
 };
@@ -2442,7 +2449,9 @@ async function invokeDesktop<T>(command: string, args?: Record<string, unknown>)
   if (!invoke) {
     throw new Error('Desktop daemon controls are only available in the Tauri app.');
   }
-  return invoke<T>(command, args);
+  return invoke<T>(command, args).catch((rejection: unknown) => {
+    throw rejection instanceof Error ? rejection : new Error(typeof rejection === 'string' ? rejection : JSON.stringify(rejection) ?? String(rejection));
+  });
 }
 
 export async function reportDesktopDashboardFrame(phase: 'ready' | 'painted', daemonStartupEpoch: string | undefined): Promise<void> {

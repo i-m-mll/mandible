@@ -18,6 +18,7 @@ import SigningSettings from '../components/settings/SigningSettings';
 import { APPROVAL_SETTINGS_SECTION } from './auth-approval';
 import { formatRelativeTime } from '../lib/format';
 import {
+  desktopHostOperationsGranted,
   getBackupStatus,
   getDesktopDaemonStatus,
   getSecureLocalConnectionsStatus,
@@ -908,12 +909,10 @@ function formatDaemonState(state: DesktopDaemonStatus['state']): string {
 
 function DesktopDaemonSection(props: { section: SettingsSectionDefinition; instance?: InstanceInfo | null }): JSX.Element | null {
   const desktopShell = isDesktopShell();
-  const hostStatusAllowed = Boolean(props.instance?.allowed_effects.includes('files:production')
-    && props.instance.allowed_effects.includes('process:external'));
-  const hostActionsAllowed = hostStatusAllowed;
+  const hostOperations = desktopHostOperationsGranted();
   const connectionSetupAllowed = canPerformOperation(props.instance, 'POST', '/api/system/open-path');
   const [status, setStatus] = useState<DesktopDaemonStatus | null>(null);
-  const [loading, setLoading] = useState(desktopShell && hostStatusAllowed);
+  const [loading, setLoading] = useState(hostOperations);
   const [action, setAction] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [caStatus, setCaStatus] = useState<SecureLocalConnectionsStatus | null>(null);
@@ -921,14 +920,14 @@ function DesktopDaemonSection(props: { section: SettingsSectionDefinition; insta
   const [caAction, setCaAction] = useState(false);
 
   const refreshCaStatus = useCallback(async () => {
-    if (!desktopShell || !hostStatusAllowed) return;
+    if (!hostOperations) return;
     try {
       setCaStatus(await getSecureLocalConnectionsStatus());
       setCaError(null);
     } catch (err) {
       setCaError(err instanceof Error ? err.message : 'Failed to inspect secure local connections');
     }
-  }, [desktopShell, hostStatusAllowed]);
+  }, [hostOperations]);
 
   useEffect(() => { void refreshCaStatus(); }, [refreshCaStatus]);
 
@@ -946,7 +945,7 @@ function DesktopDaemonSection(props: { section: SettingsSectionDefinition; insta
   }, [connectionSetupAllowed]);
 
   const refreshStatus = useCallback(async () => {
-    if (!desktopShell || !hostStatusAllowed) {
+    if (!hostOperations) {
       setLoading(false);
       return;
     }
@@ -959,10 +958,10 @@ function DesktopDaemonSection(props: { section: SettingsSectionDefinition; insta
     } finally {
       setLoading(false);
     }
-  }, [desktopShell, hostStatusAllowed]);
+  }, [hostOperations]);
 
   useEffect(() => {
-    if (!desktopShell || !hostStatusAllowed) {
+    if (!hostOperations) {
       setLoading(false);
       return;
     }
@@ -995,10 +994,10 @@ function DesktopDaemonSection(props: { section: SettingsSectionDefinition; insta
       cancelled = true;
       window.clearInterval(timer);
     };
-  }, [desktopShell, hostStatusAllowed]);
+  }, [hostOperations]);
 
   const handleLaunchModeChange = useCallback(async (e: ChangeEvent<HTMLSelectElement>) => {
-    if (!hostActionsAllowed) return;
+    if (!hostOperations) return;
     const value = (e.target as HTMLSelectElement).value as DesktopDaemonLaunchMode;
     setAction('mode');
     try {
@@ -1010,10 +1009,10 @@ function DesktopDaemonSection(props: { section: SettingsSectionDefinition; insta
     } finally {
       setAction(null);
     }
-  }, [hostActionsAllowed]);
+  }, [hostOperations]);
 
   const handleStart = useCallback(async () => {
-    if (!hostActionsAllowed) return;
+    if (!hostOperations) return;
     setAction('start');
     try {
       const next = await startDesktopDaemon();
@@ -1024,10 +1023,10 @@ function DesktopDaemonSection(props: { section: SettingsSectionDefinition; insta
     } finally {
       setAction(null);
     }
-  }, [hostActionsAllowed]);
+  }, [hostOperations]);
 
   const handleStop = useCallback(async () => {
-    if (!hostActionsAllowed) return;
+    if (!hostOperations) return;
     setAction('stop');
     try {
       await stopDesktopDaemon();
@@ -1036,10 +1035,10 @@ function DesktopDaemonSection(props: { section: SettingsSectionDefinition; insta
       setError(err instanceof Error ? err.message : 'Failed to stop daemon');
       setAction(null);
     }
-  }, [hostActionsAllowed]);
+  }, [hostOperations]);
 
   const handleRestart = useCallback(async () => {
-    if (!hostActionsAllowed) return;
+    if (!hostOperations) return;
     setAction('restart');
     try {
       await restartDesktopDaemon();
@@ -1048,7 +1047,7 @@ function DesktopDaemonSection(props: { section: SettingsSectionDefinition; insta
       setError(err instanceof Error ? err.message : 'Failed to restart daemon');
       setAction(null);
     }
-  }, [hostActionsAllowed]);
+  }, [hostOperations]);
 
   if (!desktopShell) {
     return (
@@ -1076,7 +1075,7 @@ function DesktopDaemonSection(props: { section: SettingsSectionDefinition; insta
           {caError}
         </DetailPaneNotice>
       )}
-      {!hostActionsAllowed || !hostStatusAllowed ? (
+      {!hostOperations ? (
         <DetailPaneNotice severity="info" density="compact" title="Host controls unavailable">
           Desktop services and secure local connection setup cannot be changed in this instance.
         </DetailPaneNotice>
@@ -1094,7 +1093,7 @@ function DesktopDaemonSection(props: { section: SettingsSectionDefinition; insta
             className="settings-view__select"
             value={status?.launch_mode ?? 'on_demand'}
             onChange={handleLaunchModeChange}
-            disabled={!hostActionsAllowed || action === 'mode' || loading}
+            disabled={!hostOperations || action === 'mode' || loading}
           >
             {DESKTOP_DAEMON_MODES.map((mode) => (
               <option key={mode} value={mode}>
@@ -1125,7 +1124,7 @@ function DesktopDaemonSection(props: { section: SettingsSectionDefinition; insta
                 type="button"
                 className="btn btn--active btn--sm"
                 onClick={handleStart}
-                disabled={!hostActionsAllowed || loading || action != null || status?.dashboard_ready === true || status?.state === 'port_conflict'}
+                disabled={!hostOperations || loading || action != null || status?.dashboard_ready === true || status?.state === 'port_conflict'}
               >
                 {action === 'start' ? '...' : 'Start'}
               </button>
@@ -1133,7 +1132,7 @@ function DesktopDaemonSection(props: { section: SettingsSectionDefinition; insta
                 type="button"
                 className="btn btn--sm"
                 onClick={handleRestart}
-                disabled={!hostActionsAllowed || loading || action != null || !status}
+                disabled={!hostOperations || loading || action != null || !status}
               >
                 {action === 'restart' ? '...' : 'Restart'}
               </button>
@@ -1141,7 +1140,7 @@ function DesktopDaemonSection(props: { section: SettingsSectionDefinition; insta
                 type="button"
                 className="btn btn--sm"
                 onClick={handleStop}
-                disabled={!hostActionsAllowed || loading || action != null || !status || (status.state === 'stopped' && status.gateway_state !== 'running')}
+                disabled={!hostOperations || loading || action != null || !status || (status.state === 'stopped' && status.gateway_state !== 'running')}
               >
                 {action === 'stop' ? '...' : 'Stop'}
               </button>
