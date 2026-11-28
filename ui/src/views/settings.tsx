@@ -1070,10 +1070,10 @@ function DesktopDaemonSection(props: { section: SettingsSectionDefinition; insta
         section={props.section}
         description="Desktop controls for the local Mandible backend and trusted dashboard gateway."
       />
-      {(error || caError) && (
-        <DetailPaneNotice severity="error" density="compact" title="Local connections need attention">
-          {error && <div>{error}</div>}
-          {caError && <div>{caError}</div>}
+      {error && <DetailPaneNotice severity="error" density="compact" title="Desktop services need attention">{error}</DetailPaneNotice>}
+      {caError && (
+        <DetailPaneNotice severity="error" density="compact" title="Secure local connections need attention">
+          {caError}
         </DetailPaneNotice>
       )}
       {!hostActionsAllowed || !hostStatusAllowed ? (
@@ -2085,6 +2085,7 @@ export function SettingsView(props: SettingsViewProps): JSX.Element {
     const alignment = parseFloat(getComputedStyle(section).scrollMarginTop) || 0;
     const top = root.scrollTop + section.getBoundingClientRect().top
       - root.getBoundingClientRect().top - root.clientTop - alignment;
+    setActiveSection(sectionId);
     root.scrollTo({ top, behavior: window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth' });
   }, []);
 

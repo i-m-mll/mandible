@@ -9,8 +9,9 @@ import {
 } from 'react';
 import { parseShortcutOverrides } from '../../src/contracts';
 import { getUserSetting, updateUserSetting } from './api';
-import { COMMAND_CATALOGUE, type CatalogueId, type CommandDeclaration, type DisplayArg } from './command-catalogue';
+import { COMMAND_CATALOGUE, isCatalogueId, type CatalogueId, type CommandDeclaration, type DisplayArg } from './command-catalogue';
 import { useAppShell } from './app-shell';
+import { recordUiNotice } from './ui-notice-log';
 import type { IconName } from './components/icons/Icon';
 
 /** A view's commands apply only while that view is active; a command without a context applies throughout the window. */
@@ -230,6 +231,19 @@ function Palette({ registry, overrides, close }: {
     empty="No matching commands" tip={commandTip} />;
 }
 
+/** Overrides of commands the catalogue no longer declares bind nothing, so they are dropped and not saved again. */
+function declaredOnly(overrides: ShortcutOverrides): ShortcutOverrides {
+  return Object.fromEntries(Object.entries(overrides).filter(([id]) => isCatalogueId(id)));
+}
+
+/** The app goes on with the default shortcuts; the failure is kept in the daemon's notice log. */
+function reportLoadFailure(text: string): void {
+  recordUiNotice({
+    id: crypto.randomUUID(), severity: 'error', title: 'Shortcuts could not be loaded', text,
+    source: 'shortcut_overrides', page_url: window.location.href, shown_at: Date.now(),
+  });
+}
+
 /**
  * The user's shortcut overrides from their preferences, a refresh to call when the preference changes elsewhere, and a
  * save. Without preference access, none apply and none can be saved.
@@ -240,12 +254,15 @@ export function useShortcutOverrides(readable: boolean): ShortcutPreferences & {
   const accept = useCallback((setting: { value: string | null; revision: number }) => {
     if (setting.revision <= revision.current) return;
     revision.current = setting.revision;
-    setOverrides(setting.value === null ? NO_OVERRIDES : parseShortcutOverrides(setting.value) ?? NO_OVERRIDES);
+    if (setting.value === null) return setOverrides(NO_OVERRIDES);
+    const parsed = parseShortcutOverrides(setting.value);
+    if (!parsed) reportLoadFailure('The saved shortcuts are malformed');
+    setOverrides(parsed ? declaredOnly(parsed) : NO_OVERRIDES);
   }, []);
   const refresh = useCallback((announced?: number) => {
     if (!readable || (announced !== undefined && announced <= revision.current)) return;
     void getUserSetting('shortcut_overrides').then(accept,
-      (error: unknown) => console.error('Failed to load shortcut overrides:', error));
+      (error: unknown) => reportLoadFailure(error instanceof Error ? error.message : String(error)));
   }, [readable, accept]);
   const save = useCallback(async (next: ShortcutOverrides) => {
     accept(await updateUserSetting('shortcut_overrides', JSON.stringify(next)));

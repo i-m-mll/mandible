@@ -73,7 +73,6 @@
 
 .settings-view__toc-link--active {
   border-left-color: var(--accent-blue);
-  background: var(--neutral-alpha-04);
   color: var(--text-primary);
   font-weight: 600;
 }
