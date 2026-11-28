@@ -330,7 +330,7 @@ async function createOrReusePreview(options) {
   saveOwnedMetadata(preview.metadata, { branch, worktree, previewRoot: preview.root, sourceDb, db: dbCopy, ownership });
   if (!options.noBuild) {
     if (options.effects?.build) await options.effects.build(worktree);
-    else { ensureDependencies(worktree); runBun(worktree, ["run", "--bun", "build"]); }
+    else runBun(worktree, ["run", "--bun", "build"]);
   }
   const build = JSON.parse(fs.readFileSync(path.join(worktree, 'dist', 'build-revision.json'), 'utf8'));
   const actualHead = git(['rev-parse', 'HEAD'], { cwd: worktree }).stdout.trim();
@@ -1319,7 +1319,7 @@ async function refreshExistingPreview(existing, details) {
   run.lifecycle.phase = "building";
   persistPreview(existing);
   if (details.options.effects?.build) await details.options.effects.build(details.worktree);
-  else { ensureDependencies(details.worktree); runBun(details.worktree, ["run", "--bun", "build"]); }
+  else runBun(details.worktree, ["run", "--bun", "build"]);
   const source = JSON.parse(fs.readFileSync(path.join(details.worktree, "dist", "build-revision.json"), "utf8"));
   if (source.commit !== details.currentHead || source.source_digest !== trackedSourceDigest(details.worktree)) throw new Error("Source changed during refresh build");
   const registration = previewRegistration(validated.instanceEnv);
@@ -1496,11 +1496,6 @@ function runBun(worktree, args) {
   return run(runtime, args, { cwd: worktree, env: { ...process.env, PATH: `${path.dirname(runtime)}:${process.env.PATH}` } });
 }
 
-function ensureDependencies(worktree) {
-  const nodeModules = path.join(worktree, "node_modules");
-  if (fs.existsSync(nodeModules) && fs.lstatSync(nodeModules).isSymbolicLink()) throw new Error(`Refusing dependency installation through shared node_modules: ${nodeModules}`);
-  runBun(worktree, ["install", "--frozen-lockfile", "--backend", "clonefile"]);
-}
 
 export async function createProjectedSnapshot({ sourceDb, dbCopy, worktree, allocation }) {
   const script = path.join(worktree, "scripts", "project-db-snapshot.mjs");

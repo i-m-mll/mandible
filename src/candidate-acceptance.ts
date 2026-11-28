@@ -409,6 +409,11 @@ class AcceptanceWorkspace {
       await git(this.checkout, ["checkout", "--detach", "--force", pinSha], env, signal);
       await git(this.checkout, ["clean", "-ffd"], env, signal);
     }
+    await git(this.checkout, ["submodule", "update", "--init", "--force", "--recursive"], env, signal).catch((error: SupervisedCommandFailure) => {
+      if (error.code === "HUNG" || error.aborted || error.exitCode == null) throw error;
+      throw acceptanceFailure("either", `Checking out the candidate's pinned submodules (git submodule update --init) failed with exit code ${error.exitCode}. A pinned commit its remote does not have points at the branch; a network problem points at the environment.`);
+    });
+    await git(this.checkout, ["submodule", "foreach", "--quiet", "--recursive", "git clean -ffdx"], env, signal);
   }
 
   /** Stage the build outputs out of the checkout; their deletion finishes in the background and decides nothing. */

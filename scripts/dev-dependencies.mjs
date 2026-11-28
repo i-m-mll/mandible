@@ -3,12 +3,13 @@ import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { obtainWindowShell } from './window-shell-source.mjs';
 
 const root = fileURLToPath(new URL('..', import.meta.url));
 const dependencyInputs = ['package.json', 'bun.lock', 'bunfig.toml', '.bun-version', 'scripts/bun-runtime-lock.tsv'];
 
-function identity(directory, revision) {
-  const digest = createHash('sha256').update(revision);
+function identity(directory, revision, shell) {
+  const digest = createHash('sha256').update(revision).update('\0').update(shell ?? '');
   for (const input of dependencyInputs) digest.update(input).update('\0').update(fs.readFileSync(path.join(directory, input))).update('\0');
   return digest.digest('hex');
 }
@@ -20,7 +21,8 @@ export function ensureDevDependencies(directory) {
   if (fs.lstatSync(modules, { throwIfNoEntry: false })?.isSymbolicLink()) {
     throw new Error(`Refusing dependency installation through shared node_modules: ${modules}`);
   }
-  const expected = identity(directory, Bun.revision);
+  const shell = obtainWindowShell(directory);
+  const expected = identity(directory, Bun.revision, shell);
   if (fs.existsSync(receipt) && fs.readFileSync(receipt, 'utf8') === expected) return;
 
   const backend = process.platform === 'darwin' ? 'clonefile' : 'copyfile';
@@ -30,7 +32,7 @@ export function ensureDevDependencies(directory) {
   });
   if (result.error) throw result.error;
   if (result.status !== 0) throw new Error(`Frozen development dependency install failed: ${result.signal ?? result.status}`);
-  if (identity(directory, Bun.revision) !== expected) throw new Error('Dependency inputs changed during installation');
+  if (identity(directory, Bun.revision, shell) !== expected) throw new Error('Dependency inputs changed during installation');
   const staging = `${receipt}.${process.pid}`;
   try {
     fs.writeFileSync(staging, expected, { flag: 'wx' });
