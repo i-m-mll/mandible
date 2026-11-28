@@ -17,7 +17,7 @@ import { ContextualAction } from '../components/shared/ContextualAction';
 import { DetailPaneHeader } from '../components/shared/DetailPaneHeader';
 import { DetailPaneNotice } from '../components/shared/DetailPaneNotice';
 import { DetailPaneShell } from '../components/shared/DetailPaneShell';
-import { OfficialProviderMark, type OfficialProviderMarkKind } from '../components/shared/OfficialProviderMark';
+import { AgentProviderMark } from '../components/shared/OfficialProviderMark';
 import { formatRelativeTime } from '../lib/format';
 import { entityHref, shortRouteId, viewHref } from '../routing';
 import { acquireSharedSse } from '../sse-shared';
@@ -25,12 +25,6 @@ import { acquireSharedSse } from '../sse-shared';
 type NotificationLog = { rows: NotificationListItem[]; nextBefore: number | null };
 
 const LOAD_OLDER_THRESHOLD_PX = 160;
-
-const PROVIDER_MARKS: Record<string, OfficialProviderMarkKind | null> = {
-  claude: 'anthropic',
-  codex: 'openai',
-  antigravity: null,
-};
 
 export async function warmInitialData(): Promise<void> {
   await getNotifications();
@@ -77,14 +71,13 @@ function Recipient({ row }: { row: NotificationListItem }): JSX.Element {
     );
   }
   const { provider, session_id: sessionId, responsible_agent_ref: agent } = row.recipient;
-  const mark = PROVIDER_MARKS[provider];
   return (
     <a
       className="notification-row__recipient notification-row__recipient--session"
       href={viewHref('console', { session: sessionId })}
       {...appTip(agent)}
     >
-      {mark ? <OfficialProviderMark kind={mark} className="notification-row__provider-mark" accessibleLabel={provider} /> : null}
+      <AgentProviderMark provider={provider} className="notification-row__provider-mark" />
       <span className="notification-row__ref">{shortRouteId(sessionId)}</span>
     </a>
   );

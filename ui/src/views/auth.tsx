@@ -10,7 +10,7 @@ import { ChangeList, type DiffTargetReady } from '../components/ChangeList';
 import { ViewSidebar } from '../components/ViewSidebar';
 import { VIEW_SIDEBAR_GEOMETRY } from '../view-sidebar-geometry';
 import { IssuePill } from '../components/shared/IssuePill';
-import { AttributionIdentity } from '../components/shared/DetailHeaderIdentity';
+import { AttributionIdentity, IdentityEvidenceMark, type IdentityEvidence } from '../components/shared/DetailHeaderIdentity';
 import { DetailPaneHeader } from '../components/shared/DetailPaneHeader';
 import { appTip } from '../components/shared/AppHoverTips';
 import { DetailPaneMenuTrigger } from '../components/shared/DetailPaneMenuTrigger';
@@ -348,12 +348,32 @@ function getApprovalTier(request: AuthRequest): ApprovalTier {
   return request.approval_tier ?? 'courtesy';
 }
 
-const COURTESY_APPROVER_BADGE = {
-  strength: 'claimed',
-  label: 'courtesy',
-  title: 'Courtesy approval: recorded as an interface action, not operator-verified',
-} as const;
-
+/**
+ * What the request itself says about its approval, which outranks the execution
+ * evidence's method; undefined leaves the evidence to that method.
+ */
+function approverEvidence(request: AuthRequest, signature: MergeSignatureClaim): IdentityEvidence | undefined {
+  if (getApprovalTier(request) === 'courtesy') {
+    if (!request.approver) return undefined;
+    return {
+      kind: 'exception',
+      label: 'Courtesy approval',
+      tip: "Not operator-verified: any process running as you can perform a courtesy approval through Mandible's local API.",
+    };
+  }
+  switch (signature.state) {
+    case 'verified':
+      return { kind: 'seal', tip: 'The approval key signed this merge after a Touch ID match.' };
+    case 'unverified':
+      return {
+        kind: 'exception',
+        label: 'Signature not verified',
+        tip: signature.reason ? `The merge signature did not verify: ${signature.reason}` : 'The merge signature did not verify.',
+      };
+    case 'none':
+      return undefined;
+  }
+}
 
 /** Returns true when the request type has meaningful diff stats to display. */
 function typeHasDiffStats(type: AuthRequestType): boolean {
@@ -1180,7 +1200,7 @@ function AuthRequestDetail({
   const latestLifecycle = request.lifecycle_events?.at(-1) ?? null;
   // A daemon that predates `merge_signature` sends nothing; absent evidence is
   // "none", never "verified".
-  const signatureClaim: MergeSignatureClaim = request.merge_signature ?? { state: 'none' };
+  const approvalEvidence = approverEvidence(request, request.merge_signature ?? { state: 'none' });
 
   const createdAt = formatMetadataTimestamp(request.created_at ?? null);
   const lastExecutedAt = formatMetadataTimestamp(request.last_executed_at ?? null);
@@ -1350,9 +1370,9 @@ function AuthRequestDetail({
                   <AuthPrerequisites request={request} findRequest={findPrerequisiteRequest} onSelect={onSelectRequest} />
                 </div>
               </div>
-              {(approver || signatureClaim.state !== 'none') && (
+              {(approver || approvalEvidence) && (
                 <div className="auth-detail__attribution" aria-label="Approval attribution">
-                  {approver && (
+                  {approver ? (
                     <div>
                       Approved by{' '}
                       <AttributionIdentity
@@ -1360,27 +1380,10 @@ function AuthRequestDetail({
                         user={approver}
                         attribution={request.execution_evidence}
                         source="auth_queue"
-                        evidenceBadge={getApprovalTier(request) === 'courtesy' ? COURTESY_APPROVER_BADGE : undefined}
+                        evidence={approvalEvidence}
                       />
                     </div>
-                  )}
-                  {signatureClaim.state === 'verified' && (
-                    <span className="auth-detail__verified-signature" {...appTip('The approval key signed this merge after a Touch ID match.')}>
-                      Signed
-                    </span>
-                  )}
-                  {approver && getApprovalTier(request) === 'courtesy' && (
-                    <span className="auth-detail__courtesy-approval" {...appTip("Not operator-verified: any process running as you can perform a courtesy approval through Mandible's local API.")}>
-                      Courtesy approval
-                    </span>
-                  )}
-                  {signatureClaim.state === 'unverified' && (
-                    <span className="auth-detail__unverified-signature">
-                      {signatureClaim.reason
-                        ? `Signature NOT verified: ${signatureClaim.reason}`
-                        : 'Signature NOT verified'}
-                    </span>
-                  )}
+                  ) : approvalEvidence && <IdentityEvidenceMark evidence={approvalEvidence} />}
                 </div>
               )}
             </div>

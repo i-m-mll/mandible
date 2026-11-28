@@ -1,5 +1,34 @@
+import type { ReactNode } from 'react';
+
+import type { AgentProvider } from '../../../../src/ambient-provider-identity';
 
 export type OfficialProviderMarkKind = 'anthropic' | 'openai';
+
+const AGENT_PROVIDERS: Record<AgentProvider, { label: string; mark: OfficialProviderMarkKind | null }> = {
+  claude: { label: 'Claude', mark: 'anthropic' },
+  codex: { label: 'Codex', mark: 'openai' },
+  antigravity: { label: 'Antigravity', mark: null },
+};
+
+function agentProvider(provider: string | null | undefined) {
+  return provider && Object.hasOwn(AGENT_PROVIDERS, provider) ? AGENT_PROVIDERS[provider as AgentProvider] : null;
+}
+
+/** The mark of an agent provider, labelled with the provider's name; the fallback when the provider has no mark. */
+export function AgentProviderMark({
+  provider,
+  className,
+  fallback = null,
+}: {
+  provider: string | null | undefined;
+  className?: string;
+  fallback?: ReactNode;
+}): ReactNode {
+  const known = agentProvider(provider);
+  return known?.mark
+    ? <OfficialProviderMark kind={known.mark} className={className} accessibleLabel={known.label} />
+    : fallback;
+}
 
 export function OfficialProviderMark({
   kind,
