@@ -1,22 +1,18 @@
 // @provisioned chromium
-import { bundleShellTokens } from '../helpers/shell-tokens';
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { beforeAll, describe, expect, it } from 'vitest';
 
 import { runChromium } from '../helpers/chromium';
-import { bundleFixture } from '../helpers/fixture-bundle';
+import { bundleAppStyles, bundleFixture } from '../helpers/fixture-bundle';
 
 type Surface = 'chat' | 'graph' | 'timeline' | 'console';
 type Result = Record<string, unknown> & { surface: Surface; width: number; theme: string };
 
 const logoImage = `url("data:image/svg+xml;base64,${Buffer.from(readFileSync(resolve('ui/header-logo.svg'))).toString('base64')}")`;
-const styles = bundleShellTokens() + '\n' + [
-  'ui/src/styles/base.css', 'vendor/window-shell/browser/titlebar.css', 'ui/src/styles/app-frame.css', 'ui/src/styles/icon-tab-list.css', 'ui/src/styles/conversations.css',
-  'ui/src/styles/session-overview.css', 'ui/src/styles/console.css',
-  'ui/src/styles/detail-pane-shell.css', 'ui/src/styles/graph.css', 'ui/src/styles/timeline.css',
-].map((path) => readFileSync(resolve(path), 'utf8')).join('\n') + `\n.app-header__logo { mask-image: ${logoImage}; -webkit-mask-image: ${logoImage}; }`;
+const styles = bundleAppStyles() + '\n' + ['vendor/window-shell/browser/titlebar.css', 'ui/src/styles/app-frame.css']
+  .map((path) => readFileSync(resolve(path), 'utf8')).join('\n') + `\n.app-header__logo { mask-image: ${logoImage}; -webkit-mask-image: ${logoImage}; }`;
 
 let fixtureBundle: string;
 

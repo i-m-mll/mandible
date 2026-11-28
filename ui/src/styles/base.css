@@ -258,6 +258,8 @@ a {
 .app-right-sidebar__body {
   height: 100%;
   overflow: auto;
+  /* Scroll anchoring misplaces the retained offset when a hidden sidebar is shown again. */
+  overflow-anchor: none;
   overscroll-behavior: contain;
 }
 
