@@ -398,19 +398,19 @@ export class AuthHookManager {
     const owner = this.runtimeHandoffLock();
     if (!owner) return null;
     const runtime: RuntimeHandoffClient = this.handoffClient ?? await import(new URL('../scripts/runtime-handoff.mjs', import.meta.url).href);
-    if (!runtime.closeQuiescentRuntimeHandoff) return { code: 'runtime_handoff_lock', message: runtimeHandoffLockRefusal(owner) };
+    if (!runtime.closeQuiescentRuntimeHandoff) return lockBlocker(owner);
     const result = await runtime.closeQuiescentRuntimeHandoff(getMandibleHome(), { actor });
-    return result.outcome === 'blocked' ? { code: 'runtime_handoff_lock', message: result.reason || runtimeHandoffLockRefusal(owner) } : null;
+    return result.outcome === 'blocked' ? { ...lockBlocker(owner), message: result.reason || runtimeHandoffLockRefusal(owner) } : null;
   }
 
   async publicationBlocker(inspectOwnership: boolean): Promise<AuthPublicationBlocker | null> {
     const lock = this.runtimeHandoffLock();
-    if (lock) return { code: "runtime_handoff_lock", message: runtimeHandoffLockRefusal(lock) };
+    if (lock) return lockBlocker(lock);
     if (!inspectOwnership) return null;
     const inspection = await this.serviceDefinitionInspector(serviceInstallationContext({ home: getMandibleHome() }));
     // A handoff admitted while inspection was in flight still takes priority.
     const currentLock = this.runtimeHandoffLock();
-    if (currentLock) return { code: "runtime_handoff_lock", message: runtimeHandoffLockRefusal(currentLock) };
+    if (currentLock) return lockBlocker(currentLock);
     const readiness = runtimeHandoffReadiness(inspection);
     return readiness.ok ? null : { code: readiness.refusal.category, message: readiness.refusal.message };
   }
@@ -1439,4 +1439,8 @@ function mapAlertRow(row: Record<string, unknown>): AuthHookAlert {
     acknowledged_at: row.acknowledged_at == null ? null : Number(row.acknowledged_at),
     acknowledged_by: row.acknowledged_by == null ? null : String(row.acknowledged_by),
   };
+}
+
+function lockBlocker(lock: RuntimeHandoffLock): AuthPublicationBlocker {
+  return { code: "runtime_handoff_lock", message: runtimeHandoffLockRefusal(lock), owner_request_id: lock.requestId };
 }
