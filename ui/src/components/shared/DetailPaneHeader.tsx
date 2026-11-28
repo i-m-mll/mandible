@@ -97,7 +97,7 @@ export type DetailPaneHeaderMenu = {
   metadata?: readonly { label: string; value: ReactNode }[];
 };
 
-/** Up to three metadata items, spread left, middle and right across the pane row. */
+/** Up to three metadata items, spread left, middle and right across the pane row; a view with tabs has no such row. */
 export type DetailPaneMetadata = readonly [ReactNode] | readonly [ReactNode, ReactNode] | readonly [ReactNode, ReactNode, ReactNode];
 
 type EntityDetailPaneHeaderProps = {
@@ -287,7 +287,7 @@ function VersionSelector({ versions }: { versions: DetailPaneHeaderVersions }): 
  * An entity's metadata as up to three items, spread left, middle and right across the pane row, and stacked one per
  * line when the row is very narrow.
  */
-function DetailPaneMetadataItems({ items }: { items: readonly ReactNode[] }): JSX.Element {
+export function DetailPaneMetadataItems({ items }: { items: readonly ReactNode[] }): JSX.Element {
   return <div className="detail-pane-metadata-items">{items.map((item, index) => <span key={index}>{item}</span>)}</div>;
 }
 

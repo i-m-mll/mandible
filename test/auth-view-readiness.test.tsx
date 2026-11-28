@@ -174,17 +174,17 @@ describe('AuthQueueView daemon readiness gate', () => {
     }
 
     render(<RecoveringApproval />);
-    const blocker = screen.getByRole('status');
-    expect(within(blocker).getByText('Checkout state blocks approval')).toBeTruthy();
-    expect(within(blocker).queryByRole('button')).toBeNull();
-    expect((screen.getByRole('button', { name: /^Approve/ }) as HTMLButtonElement).disabled).toBe(true);
+    const approve = () => screen.getByRole('button', { name: /^Approve/ }) as HTMLButtonElement;
+    const approveTip = () => approve().parentElement!.getAttribute('data-app-tip');
+    expect(approveTip()).toBe('Checkout state blocks approval: Git index is locked.');
+    expect(screen.queryByRole('button', { name: 'Retry' })).toBeNull();
+    expect(approve().disabled).toBe(true);
     expect(refresh).toHaveBeenCalledOnce();
-    expect(screen.getByText('Checkout state blocks approval')).toBeTruthy();
     window.dispatchEvent(new Event('focus'));
     await advanceTimers(1_000);
-    expect((screen.getByRole('button', { name: /^Approve/ }) as HTMLButtonElement).disabled).toBe(false);
+    expect(approve().disabled).toBe(false);
     expect(refresh).toHaveBeenCalledTimes(2);
-    expect(screen.queryByText('Checkout state blocks approval')).toBeNull();
+    expect(approveTip()).not.toContain('Checkout state blocks approval');
     vi.useRealTimers();
   });
 
@@ -418,7 +418,8 @@ describe('Approval review issue and action composition', () => {
     const view = render(<AuthQueueView {...props} />);
     await screen.findByText(titles['ref-9b1']);
     const references = within(screen.getByRole('region', { name: 'References', exact: true }));
-    const actions = within(screen.getByRole('region', { name: 'Actions on merge', exact: true }));
+    fireEvent.click(screen.getByRole('tab', { name: 'Actions on merge' }));
+    const actions = within(screen.getByRole('tabpanel', { name: 'Actions on merge' }));
     for (const ref of request.issue_references!) {
       references.getByRole('link', { name: new RegExp(titles[ref]) });
     }
@@ -429,13 +430,11 @@ describe('Approval review issue and action composition', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Expand Close issue action' }));
     expect(screen.getByText('Closed after the reviewed target changed.')).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: 'References', exact: true }));
-    fireEvent.click(screen.getByRole('button', { name: 'Actions on merge', exact: true }));
     view.rerender(<AuthQueueView {...props} historyQueue={[{ ...request, updated_at: 2 }]} />);
     expect(screen.getByRole('button', { name: 'References', exact: true }).getAttribute('aria-expanded')).toBe('false');
     view.unmount();
     render(<AuthQueueView {...props} />);
-    expect(screen.getByRole('button', { name: 'Actions on merge', exact: true }).getAttribute('aria-expanded')).toBe('false');
-    fireEvent.click(screen.getByRole('button', { name: 'Actions on merge', exact: true }));
+    expect(screen.getByRole('tab', { name: 'Actions on merge' }).getAttribute('aria-selected')).toBe('true');
     expect(screen.getByText('Closed after the reviewed target changed.')).toBeTruthy();
   });
 });
@@ -448,7 +447,8 @@ describe('Approval closure targets without recorded actions', () => {
       render(<AuthQueueView queue={[]} historyQueue={[request]} outputs={{}}
         selectedAuthId={request.id} daemonReady instance={authMainInstance}
         onApprove={() => undefined} onReject={() => undefined} />);
-      const panel = screen.getByRole('button', { name: 'Actions on merge', exact: true }).closest('section')!;
+      fireEvent.click(screen.getByRole('tab', { name: 'Actions on merge' }));
+      const panel = screen.getByRole('tabpanel', { name: 'Actions on merge' });
       expect(panel.querySelectorAll('a')).toHaveLength(2);
       expect(panel.querySelector('a')?.getAttribute('href')).toContain('legacy-9b1');
       expect(panel.querySelector('.auth-action-row .shell-status')).toBeNull();
@@ -684,9 +684,10 @@ for (const coverage of ['absent', 'empty', 'partial', 'wrong-reference', 'duplic
     expect(approve.disabled).toBe(true);
     fireEvent.click(approve);
     expect(onApprove).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole('tab', { name: 'Prerequisites' }));
     const prerequisites = within(screen.getByRole('group', { name: 'Request prerequisites' }));
-    expect(prerequisites.getAllByRole('link')).toHaveLength(2);
-    expect(prerequisites.getByRole('link', { name: 'validation' }).getAttribute('href')).toContain('validation');
+    expect(prerequisites.getAllByRole('button')).toHaveLength(2);
+    expect(prerequisites.getByRole('button', { name: /^validation/ })).toBeTruthy();
   });
 }
 
@@ -707,13 +708,10 @@ for (const history of [false, true]) {
       onNavigateRequest, onSelectAuth };
     rememberEntityRoute('auth', 'req-1', { id: 'req-1' });
     const view = render(<AuthQueueView {...props} queue={history ? [] : [request]} historyQueue={history ? [request] : []} />);
-    const prerequisites = () => within(screen.getByRole('group', { name: 'Request prerequisites' }));
-    expect(prerequisites().getAllByRole('link')).toHaveLength(2);
-    expect(prerequisites().getByRole('link', { name: 'spatial' }).getAttribute('aria-description')).toBe('spatial · Complete');
-    const overflow = prerequisites().getByRole('button', { name: 'Show all 5 prerequisites' });
-    expect(overflow.textContent).toBe('+3');
-    fireEvent.click(overflow);
-    const popover = () => within(screen.getByRole('dialog', { name: 'Request prerequisites' }));
+    const prerequisitesTab = () => screen.getByRole('tab', { name: 'Prerequisites' });
+    expect(prerequisitesTab().textContent).toContain('1/5');
+    fireEvent.click(prerequisitesTab());
+    const popover = () => within(screen.getByRole('group', { name: 'Request prerequisites' }));
     const rows = popover().getAllByRole('button');
     expect(rows).toHaveLength(5);
     for (const [index, state] of ['Merged', 'Pending', 'Failed', 'Missing', 'Ambiguous'].entries()) {
@@ -727,6 +725,7 @@ for (const history of [false, true]) {
     view.rerender(<AuthQueueView {...props} queue={history ? [] : [updated]} historyQueue={history ? [updated] : []} />);
     expect(onSelectAuth).not.toHaveBeenCalled();
     expect(popover().getAllByText('Merged')).toHaveLength(5);
+    expect(prerequisitesTab().textContent).toContain('5/5');
     if (!history) expect((screen.getByRole('button', { name: /^Approve/ }) as HTMLButtonElement).disabled).toBe(false);
     fireEvent.click(popover().getByRole('button', { name: /^source/ }));
     expect(onSelectAuth).toHaveBeenCalledWith('source');
