@@ -1,15 +1,22 @@
 import { useId, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
-import { useAnchoredMenu } from '../../hooks/useAnchoredMenu';
+import { type AnchoredMenuPlacement, useAnchoredMenu } from '../../hooks/useAnchoredMenu';
 import { appTip } from './AppHoverTips';
+import { CopyRefButton } from './DetailHeaderIdentity';
 import { DisclosureChevronIcon } from './DisclosureChevronIcon';
 import './ChoiceDropdown.css';
 
-type Choice = { value: string; label: string };
+/** One choice. `state` follows its label; `copy` is a reference a hover action copies from its row. */
+export type Choice = { value: string; label: string; state?: ReactNode; copy?: { value: string; label: string } };
 
-/** A single-choice popover sharing the app's top-layer positioning and dismissal. */
-export function ChoiceDropdown({ label, prompt, value, choices, disabled = false, hint, triggerIcon, onChange }: {
+/**
+ * A single-choice popover sharing the app's top-layer positioning and dismissal. `triggerText` replaces the selected
+ * label on the trigger with a compact form, such as a version's position.
+ */
+export function ChoiceDropdown({ label, prompt, value, choices, disabled = false, hint, triggerIcon, triggerText, placement = 'top-start', onChange }: {
   label: string; prompt: string; value: string; choices: Choice[]; disabled?: boolean; hint?: string;
   triggerIcon?: ReactNode;
+  triggerText?: string;
+  placement?: AnchoredMenuPlacement;
   onChange: (value: string) => void;
 }) {
   const [open, setOpen] = useState(false);
@@ -21,7 +28,7 @@ export function ChoiceDropdown({ label, prompt, value, choices, disabled = false
   const currentLabel = choices.find(choice => choice.value === value)?.label;
   const selectedIndex = Math.max(0, choices.findIndex(choice => choice.value === value));
   const close = () => setOpen(false);
-  const menuStyle = useAnchoredMenu({ open, anchorRef: triggerRef, menuRef, onDismiss: close, placement: 'top-start', gap: 6 });
+  const menuStyle = useAnchoredMenu({ open, anchorRef: triggerRef, menuRef, onDismiss: close, placement, gap: 6 });
   const focusOption = (index: number) => {
     const options = menuRef.current?.querySelectorAll<HTMLElement>('[role="option"]');
     if (!options?.length) return;
@@ -53,9 +60,11 @@ export function ChoiceDropdown({ label, prompt, value, choices, disabled = false
         event.preventDefault();
         show(event.key === 'Home' ? 0 : event.key === 'End' ? choices.length - 1 : selectedIndex);
       }}>
-      {triggerIcon ?? <><span className="choice-dropdown__label" data-current={currentLabel ?? prompt} data-prompt={prompt}>
-        <span className={open || !currentLabel ? 'choice-dropdown__prompt' : undefined}>{open ? prompt : currentLabel ?? prompt}</span>
-      </span>
+      {triggerIcon ?? <>{triggerText !== undefined
+        ? <span className="choice-dropdown__compact">{triggerText}</span>
+        : <span className="choice-dropdown__label" data-current={currentLabel ?? prompt} data-prompt={prompt}>
+          <span className={open || !currentLabel ? 'choice-dropdown__prompt' : undefined}>{open ? prompt : currentLabel ?? prompt}</span>
+        </span>}
       <DisclosureChevronIcon expanded /></>}
     </button>
     {open && <div ref={menuRef} id={menuId} role="listbox" aria-label={label} popover="manual"
@@ -78,8 +87,21 @@ export function ChoiceDropdown({ label, prompt, value, choices, disabled = false
           if (match >= 0) focusOption(match);
         }
       }}>
-      {choices.map(choice => <button key={choice.value} type="button" role="option" aria-selected={choice.value === value}
-        tabIndex={-1} onClick={() => select(choice)}>{choice.label}</button>)}
+      {choices.map(choice => {
+        const option = <button key={choice.value} type="button" role="option" aria-selected={choice.value === value}
+          tabIndex={-1} onClick={() => select(choice)}>
+          <span className="choice-dropdown__option-label">{choice.label}</span>
+          {choice.state !== undefined && <span className="choice-dropdown__option-state">{choice.state}</span>}
+        </button>;
+        return choice.copy
+          ? <div key={choice.value} role="none" className="choice-dropdown__row contextual-action-owner">
+            {option}
+            <span className="choice-dropdown__row-actions contextual-action-group">
+              <CopyRefButton value={choice.copy.value} label={choice.copy.label} />
+            </span>
+          </div>
+          : option;
+      })}
     </div>}
   </span>;
 }

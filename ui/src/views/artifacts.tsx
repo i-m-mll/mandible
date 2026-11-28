@@ -15,6 +15,7 @@ import { detailKeys } from "../query/detailKeys";
 import { artifactListOptions, artifactResolutionOptions, artifactVersionsOptions, artifactRecordOptions, artifactContentOptions, artifactTextOptions, artifactBackrefsOptions, queryErrorMessage } from "../query/details";
 import { useArtifactDetail } from "../hooks/useArtifactDetail";
 import { useProjectionQuery } from "../query/useProjectionQuery";
+import { shortIdentityRef } from '../identity-refs';
 import { entityHref, navigateTo, routeWithParams, shortRouteId, viewHref } from '../routing';
 import { useEntityRoute, type EntityRouteResolution } from '../hooks/useEntityRoute';
 import { EntityRouteState, isUnopenedEntityRoute } from '../components/shared/EntityRouteState';
@@ -475,6 +476,7 @@ export function ArtifactsView({
         )}
         {coherentSelectedArtifact && (
           <ArtifactDetail
+            headerPlacement="frame"
             artifact={coherentSelectedArtifact}
             detailError={detailError}
             resolution={resolution}
@@ -544,6 +546,8 @@ function sortArtifactSeries(
 
 export type ArtifactDetailProps = {
   presentation?: DetailPanePresentation;
+  /** 'frame' puts the entity header in the window's top bar; for the view's own detail pane. */
+  headerPlacement?: 'pane' | 'frame';
   artifact: ArtifactRecord;
   detailError?: string | null;
   resolution: ArtifactResolveResult | null;
@@ -567,6 +571,7 @@ export type ArtifactDetailProps = {
 
 export function ArtifactDetail({
   presentation = 'main',
+  headerPlacement = 'pane',
   artifact,
   detailError = null,
   resolution,
@@ -627,6 +632,7 @@ export function ArtifactDetail({
   const headerShortId = seriesRefValue ? shortSeriesId(seriesRefValue) : shortArtifactId(artifact.id);
   const headerCopyValue = canonicalSeriesRef || immutableArtifactRef;
   const headerCopyLabel = series ? 'Copy artifact series ref' : 'Copy artifact ref';
+  const latestVersionNo = versions.length > 0 ? Math.max(...versions.map(version => version.version_no)) : null;
   const createdUpdated = artifactCreatedUpdated(artifact, series, versions);
   const identityRows: MetadataRow[] = [
     ['Series', seriesRefValue, true, canonicalSeriesRef],
@@ -1102,6 +1108,7 @@ export function ArtifactDetail({
   return (
     <DetailPaneShell
       presentation={presentation}
+      headerPlacement={headerPlacement}
       className="artifact-detail"
       headerClassName="artifact-detail__header"
       bodyClassName={`artifact-detail__pane${metadataOpen ? ' artifact-detail__pane--metadata-open' : ''}`}
@@ -1120,6 +1127,7 @@ export function ArtifactDetail({
             displayRef: headerShortId,
             canonicalRef: headerCopyValue,
             copyLabel: headerCopyLabel,
+            link: { entity: 'artifact', ref: seriesRefValue || shortRouteId(artifact.id) },
           }}
           title={detailIdentity.title}
           supportingMetadata={(
@@ -1141,10 +1149,12 @@ export function ArtifactDetail({
           selector={{
             label: 'Artifact version',
             control: (
-              <ChoiceDropdown label="Artifact version" prompt="History"
+              <ChoiceDropdown label="Artifact version" prompt="History" placement="bottom-end"
                 value={selectedVersionNo === null ? '' : String(selectedVersionNo)}
+                triggerText={latestVersionNo === null ? undefined : `v${selectedVersionNo ?? latestVersionNo}/${latestVersionNo}`}
                 choices={[{ value: '', label: 'Latest' }, ...versions.map(version => ({
                   value: String(version.version_no), label: `v${version.version_no}${version.label ? ` · ${version.label}` : ''}`,
+                  copy: { value: shortIdentityRef(version.id), label: `Copy ${shortIdentityRef(version.id)}` },
                 }))]}
                 onChange={value => onVersionChange(value ? Number(value) : null)} />
             ),

@@ -53,7 +53,7 @@ import {
 import { ViewSidebar } from '../components/ViewSidebar';
 import { SidebarSearchFilterHeader } from '../components/shared/SidebarSearchFilterHeader';
 import { SidebarItemBadge, SidebarItemRow } from '../components/shared/SidebarItemRow';
-import { DetailPaneHeader } from '../components/shared/DetailPaneHeader';
+import { DetailPaneHeader, DetailPaneMetadataItems } from '../components/shared/DetailPaneHeader';
 import { DetailPaneNotice } from '../components/shared/DetailPaneNotice';
 import { DetailPaneShell } from '../components/shared/DetailPaneShell';
 import { VIEW_SIDEBAR_GEOMETRY } from '../view-sidebar-geometry';
@@ -1357,7 +1357,7 @@ export function TasksView({ sidebarHidden, initialTaskKey }: TasksViewProps): JS
       </ViewSidebar>
 
       <DetailPaneShell
-        headerPlacement={selected ? 'pane' : 'frame'}
+        headerPlacement="frame"
         className="tasks-detail"
         bodyClassName="tasks-detail__scroll"
         header={selected ? (
@@ -1376,7 +1376,7 @@ export function TasksView({ sidebarHidden, initialTaskKey }: TasksViewProps): JS
                   {FRESHNESS_LABEL[selected.freshness]}
                 </span>
               )}
-              secondaryMetadata={`Executor ${selected.executor} · ${freshnessTitle(selected)}`}
+              secondaryMetadata={<DetailPaneMetadataItems items={[`Executor ${selected.executor}`, freshnessTitle(selected)]} />}
               actionsLabel="Task actions"
               actions={(
                 <ExecutorTaskHeaderActions

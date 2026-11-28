@@ -31,9 +31,10 @@ const RESOLVE_EXTENSIONS = [...CODE_EXTENSIONS, ...ASSET_EXTENSIONS];
 // Issue 048c7e2 deleted 24 unreachable modules and the CSS they dragged into
 // the eager app.css. These are what deliberately stayed.
 const ALLOWED_UNREACHABLE = new Set([
-  // Menu items from the command registry; the detail header (issue 4d21144) and sidebar row (issue 0d39c49) menus
-  // mount it, and their lanes remove this entry.
-  'ui/src/components/shared/CommandMenuItems.tsx',
+  // The shared detail footer; the Approvals, Issues and Briefing footers (issues 7d370e5, bd68e18, 7c798f6) mount
+  // it, and the first of their lanes removes these entries.
+  'ui/src/components/shared/DetailPaneFooter.tsx',
+  'ui/src/components/shared/DetailPaneFooter.css',
   // Not a module: prose documenting the per-component CSS ownership rule.
   'ui/src/views/spaces/README.md',
   // Shelved Spaces work-in-progress with no mount site yet, kept pending an
