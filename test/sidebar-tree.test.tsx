@@ -1,7 +1,8 @@
 // @vitest-environment jsdom
 // The shared sidebar tree at ledger scale: it mounts a viewport's worth of rows wherever it is scrolled, tells
 // assistive technology each row's place in the whole tree, moves focus through rows it has not mounted, and keeps the
-// first visible row in place when a refetch adds rows above it.
+// first visible row in place when a refetch adds rows above it. Each grouping shows the group limit of rows until
+// Show more, so one large project does not push the next out of reach.
 
 import { act, cleanup, fireEvent, render, waitFor } from './helpers/dom.js';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -9,7 +10,11 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import * as api from '../ui/src/api';
 import { __resetBrowserSessionForTests } from '../ui/src/client-auth-token';
 import { SidebarArrangedList, useSidebarArrangement } from '../ui/src/components/shared/SidebarArrangement';
+import type { SidebarItemSection } from '../ui/src/components/shared/sidebar-arrangement';
+import { resetSidebarDisclosure } from '../ui/src/components/shared/sidebar-disclosure';
 import { useSidebarFold } from '../ui/src/components/shared/sidebar-fold';
+import { SidebarGroupLimitContext } from '../ui/src/components/shared/sidebar-group-settings';
+import { flattenSidebarTree, type SidebarSectionPaging } from '../ui/src/components/shared/sidebar-tree';
 import { SidebarItemRow } from '../ui/src/components/shared/SidebarItemRow';
 import { ISSUE_DECLARATION, type IssueRow } from '../ui/src/types/entity-metadata';
 import type { IssueRepoSummary } from '../ui/src/views/issues';
@@ -23,8 +28,25 @@ const MOUNTED_ROW_BOUND = Math.ceil((VIEWPORT_PX * 3) / 24);
 const itemId = (row: IssueRow) => `${row.repo.repo_id}:${row.issue.id}`;
 const rowsOf = (repos: readonly IssueRepoSummary[]) => repos.flatMap((repo) => repo.issues.map((issue) => ({ issue, repo })));
 
-function Harness({ rows, selectedId }: { rows: IssueRow[]; selectedId: string | null }) {
-  const fold = useSidebarFold('issues', false);
+/** A limit beyond any group, for the windowing contracts, which do not concern the cap. */
+const UNCAPPED = 100_000;
+const LIMIT = 5;
+
+function Harness({ rows, selectedId, limit = UNCAPPED, searching = false }: {
+  rows: IssueRow[];
+  selectedId: string | null;
+  limit?: number;
+  searching?: boolean;
+}) {
+  return (
+    <SidebarGroupLimitContext.Provider value={limit}>
+      <HarnessList rows={rows} selectedId={selectedId} searching={searching} />
+    </SidebarGroupLimitContext.Provider>
+  );
+}
+
+function HarnessList({ rows, selectedId, searching }: { rows: IssueRow[]; selectedId: string | null; searching: boolean }) {
+  const fold = useSidebarFold('issues', searching);
   const arrangement = useSidebarArrangement<IssueRow>({
     view: 'issues',
     declaration: ISSUE_DECLARATION,
@@ -32,8 +54,8 @@ function Harness({ rows, selectedId }: { rows: IssueRow[]; selectedId: string | 
     getId: itemId,
     projectLabel: (id) => id,
     rowLabel: (row) => row.issue.title,
-    searching: false,
-    filtered: false,
+    searching,
+    filtered: searching,
   });
   return (
     <SidebarArrangedList
@@ -86,6 +108,7 @@ afterEach(() => {
   __resetBrowserSessionForTests();
   vi.restoreAllMocks();
   window.localStorage.clear();
+  resetSidebarDisclosure();
 });
 
 const tree = (container: HTMLElement) => container.querySelector<HTMLElement>('[role="tree"]')!;
@@ -175,5 +198,194 @@ describe('sidebar tree at ledger scale', () => {
 
     await waitFor(() => expect(firstVisible(view.container)).toEqual(before));
     expect(tree(view.container).scrollTop).toBe(40_000 + 13 + 50 * 32);
+  });
+});
+
+/** Stand-in Web Animations: each animation holds at its start until `finish`. */
+function fakeAnimations() {
+  const running: Array<() => void> = [];
+  vi.spyOn(Element.prototype, 'animate').mockImplementation(() => {
+    let resolve!: () => void;
+    const finished = new Promise<void>((done) => { resolve = done; });
+    running.push(resolve);
+    return { finished, effect: { getComputedTiming: () => ({ progress: 0 }) }, cancel: () => undefined } as unknown as Animation;
+  });
+  return { finish: () => act(async () => { running.splice(0).forEach((resolve) => resolve()); }) };
+}
+
+describe('sidebar tree fold motion', () => {
+  const fixture = sidebarScaleFixture(ROW_COUNT);
+  const rows = rowsOf(fixture.repos);
+  const motionRows = (container: HTMLElement) => container.querySelectorAll('[data-motion-key]').length;
+  const disclosure = (container: HTMLElement) => container.querySelector<HTMLElement>('.sidebar-tree__row--section .sidebar-group-node__disclosure')!;
+
+  beforeEach(() => {
+    const { animate } = Element.prototype;
+    const { matchMedia } = window;
+    Element.prototype.animate = () => { throw new Error('Element.animate is not stubbed'); };
+    const tokens = document.head.appendChild(document.createElement('style'));
+    tokens.textContent = '.sidebar-tree { --sidebar-disclosure-duration: 180ms; --sidebar-disclosure-easing: ease; }';
+    window.matchMedia = vi.fn((query: string) => ({ matches: false, media: query }) as MediaQueryList);
+    return () => {
+      tokens.remove();
+      Element.prototype.animate = animate;
+      window.matchMedia = matchMedia;
+    };
+  });
+
+  it('keeps the rows of a folded section of thousands mounted only within the viewport until its motion ends', async () => {
+    expect(fixture.repos[0]!.issues.length).toBeGreaterThan(2000);
+    const motion = fakeAnimations();
+    const view = render(<Harness rows={rows} selectedId={null} />);
+    await waitFor(() => expect(disclosure(view.container)).toBeTruthy());
+
+    fireEvent.click(disclosure(view.container));
+    expect(motionRows(view.container)).toBeGreaterThan(0);
+    const leaving = view.container.querySelectorAll('[data-sidebar-item]').length - treeItems(view.container).filter((row) => attr(row, 'aria-level') === 2).length;
+    expect(leaving).toBeGreaterThan(0);
+    expect(view.container.querySelectorAll('.sidebar-tree__row').length).toBeLessThanOrEqual(MOUNTED_ROW_BOUND);
+
+    await motion.finish();
+    expect(motionRows(view.container)).toBe(0);
+    expect(treeItems(view.container).filter((row) => row.querySelector(`[data-sidebar-item^="${fixture.repos[0]!.repo_id}:"]`))).toHaveLength(0);
+
+    fireEvent.click(disclosure(view.container));
+    expect(motionRows(view.container)).toBeGreaterThan(0);
+    expect(view.container.querySelectorAll('.sidebar-tree__row').length).toBeLessThanOrEqual(MOUNTED_ROW_BOUND);
+    await motion.finish();
+
+    const top = fixture.repos[0]!;
+    const added = Array.from({ length: 50 }, (_, index) => ({ repo: top, issue: { ...top.issues[0]!, id: `new${index}`, created_at: '2030-01-01T00:00:00Z' } }));
+    view.rerender(<Harness rows={[...added, ...rows]} selectedId={null} />);
+    expect(motionRows(view.container)).toBe(0);
+  });
+
+  it('folds at once when the user prefers reduced motion', async () => {
+    fakeAnimations();
+    window.matchMedia = vi.fn((query: string) => ({ matches: query.includes('reduce'), media: query }) as MediaQueryList);
+    const view = render(<Harness rows={rows} selectedId={null} />);
+    await waitFor(() => expect(disclosure(view.container)).toBeTruthy());
+    fireEvent.click(disclosure(view.container));
+    expect(motionRows(view.container)).toBe(0);
+    expect(view.container.querySelectorAll(`[data-sidebar-item^="${fixture.repos[0]!.repo_id}:"]`)).toHaveLength(0);
+  });
+});
+
+/** The mounted rows in tree order: a section header, an item by its id, or a Show more row. */
+function layout(container: HTMLElement): string[] {
+  return [...container.querySelectorAll<HTMLElement>('[data-tree-index]')]
+    .sort((left, right) => Number(left.dataset.treeIndex) - Number(right.dataset.treeIndex))
+    .map((row) => (row.classList.contains('sidebar-tree__row--section') ? 'section'
+      : row.classList.contains('sidebar-tree__row--more') ? 'more'
+        : row.querySelector<HTMLElement>('[data-sidebar-item]')!.dataset.sidebarItem!));
+}
+
+/** The items each section shows, in tree order, and whether a Show more row follows them. */
+function sectionsShown(container: HTMLElement): { items: number; more: boolean }[] {
+  const sections: { items: number; more: boolean }[] = [];
+  for (const row of layout(container)) {
+    if (row === 'section') sections.push({ items: 0, more: false });
+    else if (row === 'more') sections.at(-1)!.more = true;
+    else sections.at(-1)!.items += 1;
+  }
+  return sections;
+}
+
+const showMore = (container: HTMLElement, index = 0) => fireEvent.click(container.querySelectorAll<HTMLElement>('.sidebar-tree__row--more button')[index]!);
+
+describe('sidebar groupings capped by the group limit', () => {
+  const fixture = sidebarScaleFixture(ROW_COUNT);
+  const rows = rowsOf(fixture.repos);
+  const largest = fixture.repos[0]!;
+
+  it('shows the limit of a group of thousands, so the next group header follows within limit + 2 rows', async () => {
+    expect(largest.issues.length).toBeGreaterThan(2000);
+    const view = render(<Harness rows={rows} selectedId={null} limit={LIMIT} />);
+    await waitFor(() => expect(layout(view.container).length).toBeGreaterThan(0));
+    const order = layout(view.container);
+    expect(order.slice(0, LIMIT + 3)).toEqual(['section', ...order.slice(1, LIMIT + 1), 'more', 'section']);
+    expect(order.slice(1, LIMIT + 1).every((id) => id.startsWith(`${largest.repo_id}:`))).toBe(true);
+  });
+
+  it('shows one more limit per Show more, leaving other groups, and keeps it through a refetch and a remount but not a reload', async () => {
+    const view = render(<Harness rows={rows} selectedId={null} limit={LIMIT} />);
+    await waitFor(() => expect(sectionsShown(view.container).length).toBeGreaterThan(2));
+    showMore(view.container);
+    await waitFor(() => expect(sectionsShown(view.container)[0]).toEqual({ items: 2 * LIMIT, more: true }));
+    expect(sectionsShown(view.container)[1]).toEqual({ items: LIMIT, more: true });
+    expect(document.activeElement?.closest('[data-sidebar-item]')?.getAttribute('data-sidebar-item'))
+      .toBe(layout(view.container)[LIMIT + 1]);
+
+    view.rerender(<Harness rows={[...rows]} selectedId={null} limit={LIMIT} />);
+    expect(sectionsShown(view.container)[0]).toEqual({ items: 2 * LIMIT, more: true });
+
+    view.unmount();
+    const remounted = render(<Harness rows={rows} selectedId={null} limit={LIMIT} />);
+    await waitFor(() => expect(sectionsShown(remounted.container)[0]).toEqual({ items: 2 * LIMIT, more: true }));
+    remounted.unmount();
+
+    resetSidebarDisclosure();
+    const reloaded = render(<Harness rows={rows} selectedId={null} limit={LIMIT} />);
+    await waitFor(() => expect(sectionsShown(reloaded.container)[0]).toEqual({ items: LIMIT, more: true }));
+  });
+
+  it('shows a selected row that lies beyond its group limit', async () => {
+    const selected = itemId({ repo: largest, issue: largest.issues[100]! });
+    const view = render(<Harness rows={rows} selectedId={selected} limit={LIMIT} />);
+    await waitFor(() => expect(view.container.querySelector(`[data-sidebar-item="${selected}"]`)).toBeTruthy());
+  });
+
+  it('shows every match while searching and returns to the disclosed rows after', async () => {
+    const matches = rows.filter((row) => row.repo.repo_id === largest.repo_id).slice(0, 4 * LIMIT);
+    const view = render(<Harness rows={rows} selectedId={null} limit={LIMIT} />);
+    await waitFor(() => expect(sectionsShown(view.container).length).toBeGreaterThan(0));
+    showMore(view.container);
+    await waitFor(() => expect(sectionsShown(view.container)[0]!.items).toBe(2 * LIMIT));
+
+    view.rerender(<Harness rows={matches} selectedId={null} limit={LIMIT} searching />);
+    await waitFor(() => expect(sectionsShown(view.container)).toEqual([{ items: 4 * LIMIT, more: false }]));
+
+    view.rerender(<Harness rows={rows} selectedId={null} limit={LIMIT} />);
+    await waitFor(() => expect(sectionsShown(view.container)[0]).toEqual({ items: 2 * LIMIT, more: true }));
+  });
+});
+
+describe('which sections the group limit caps', () => {
+  type Row = { id: string };
+  const items = (prefix: string, count: number): Row[] => Array.from({ length: count }, (_, index) => ({ id: `${prefix}${index}` }));
+  const flatten = (sections: SidebarItemSection<Row>[], options: {
+    nested?: (row: Row) => ReturnType<NonNullable<Parameters<typeof flattenSidebarTree<Row>>[0]['nested']>>;
+    paging?: (section: SidebarItemSection<Row>) => SidebarSectionPaging | undefined;
+    shown?: number;
+  } = {}) => flattenSidebarTree<Row>({
+    sections, getId: (row) => row.id, expanded: () => true, leading: false, nested: options.nested, paging: options.paging,
+    cap: { limit: LIMIT, shown: () => options.shown ?? LIMIT },
+  });
+  const itemCount = (rows: ReturnType<typeof flatten>, key: string) => rows.filter((row) => row.kind === 'item' && row.section.key === key).length;
+
+  it('shows every row of a group that would hide only one', () => {
+    const rows = flatten([{ kind: 'group', key: 'g', label: 'G', projectId: null, rows: items('g', LIMIT + 1) }]);
+    expect(itemCount(rows, 'g')).toBe(LIMIT + 1);
+    expect(rows.some((row) => row.kind === 'more')).toBe(false);
+  });
+
+  it('never caps Pinned, a category, the ungrouped rows, or the rows nested under an item', () => {
+    const many = 4 * LIMIT;
+    const rows = flatten([
+      { kind: 'pinned', key: 'pinned', rows: items('p', many) },
+      { kind: 'category', key: 'category:c', categoryId: 'c', label: 'C', rows: items('c', many) },
+      { kind: 'rest', key: 'rest', rows: items('r', many) },
+    ], { nested: (row) => (row.id === 'r0' ? { foldKey: 'r0', nodes: items('n', many).map((node) => ({ key: node.id, render: () => null })) } : undefined) });
+    expect([itemCount(rows, 'pinned'), itemCount(rows, 'category:c'), itemCount(rows, 'rest')]).toEqual([many, many, many]);
+    expect(rows.filter((row) => row.kind === 'node')).toHaveLength(many);
+    expect(rows.some((row) => row.kind === 'more')).toBe(false);
+  });
+
+  it('asks a paged section for a page only once Show more passes the rows it holds', () => {
+    const paging = { total: 100, loading: false, onShowMore: () => undefined };
+    const section: SidebarItemSection<Row> = { kind: 'rest', key: 'rest', rows: items('r', 2 * LIMIT) };
+    const more = (shown: number) => flatten([section], { paging: () => paging, shown }).find((row) => row.kind === 'more')!;
+    expect(more(LIMIT)).toMatchObject({ next: 2 * LIMIT, fetch: false });
+    expect(more(2 * LIMIT)).toMatchObject({ next: 3 * LIMIT, fetch: true });
   });
 });

@@ -22,7 +22,8 @@ import { sidebarScaleFixture } from '../../test/helpers/sidebar-scale-fixture';
 
 const params = new URLSearchParams(window.location.search);
 const fixture = sidebarScaleFixture(Number(params.get('n')));
-const INITIAL_FILTER = 'status:all';
+/** `search` matches every row by its project name, which lifts the group cap and shows every row of every section. */
+const INITIAL_FILTER = params.get('layout') === 'search' ? 'status:all project' : 'status:all';
 
 const itemId = (row: IssueRow) => `${row.repo.repo_id}:${row.issue.id}`;
 const projectNames = new Map(fixture.repos.map((repo) => [repo.project_id!, repo.repo_name]));
@@ -33,8 +34,9 @@ const allRows: IssueRow[] = fixture.repos
   .flatMap((repo) => repo.issues.map((issue) => ({ issue, repo })))
   .sort((left, right) => Date.parse(right.issue.created_at) - Date.parse(left.issue.created_at));
 
-type Probe = { ready: boolean; filter(value: string): void; largestSection: string | null };
-const probe: Probe = { ready: false, filter: () => undefined, largestSection: null };
+type Section = { key: string; size: number };
+type Probe = { ready: boolean; filter(value: string): void; largestSection: string | null; motionSection: Section | null };
+const probe: Probe = { ready: false, filter: () => undefined, largestSection: null, motionSection: null };
 
 function IssuesSidebar() {
   const [filter, setFilter] = useState(INITIAL_FILTER);
@@ -61,11 +63,14 @@ function IssuesSidebar() {
   useEffect(() => {
     probe.ready = arrangement.order.ready;
     probe.filter = setFilter;
-    probe.largestSection = arrangement.sections
+    const largest = (sections: readonly typeof arrangement.sections[number][]) => sections
       .filter((section) => section.kind === 'group' && section.projectId !== null)
-      .reduce<{ key: string; size: number } | null>((best, section) => (
+      .reduce<Section | null>((best, section) => (
         best && best.size >= section.rows.length ? best : { key: section.key, size: section.rows.length }
-      ), null)?.key ?? null;
+      ), null);
+    probe.largestSection = largest(arrangement.sections)?.key ?? null;
+    // A section with rows below it, so its header can sit at the top of the viewport and its rows fill it.
+    probe.motionSection = largest(arrangement.sections.slice(0, -1));
   });
 
   return (
@@ -125,6 +130,51 @@ async function until(condition: () => boolean, description: string, deadlineMs =
 
 const scroller = () => document.querySelector<HTMLElement>('.sidebar-tree')!;
 const mountedRows = () => document.querySelectorAll('[data-sidebar-item]').length;
+const mountedTreeRows = () => document.querySelectorAll('.sidebar-tree__row').length;
+const moving = () => document.querySelector('[data-motion-key]') !== null;
+
+/** Scrolls a section's header into view, as a user would, and returns its disclosure. */
+async function sectionDisclosure(key: string, block: ScrollLogicalPosition): Promise<() => HTMLButtonElement> {
+  const largest = `sidebar-${key.replace(/[^A-Za-z0-9_-]/g, '-')}-disclosure`;
+  const disclosure = () => document.getElementById(largest) as HTMLButtonElement;
+  const element = scroller();
+  element.scrollTop = 0;
+  await nextFrame();
+  while (!disclosure()) {
+    if (element.scrollTop + element.clientHeight >= element.scrollHeight - 1) throw new Error(`${largest} never mounted`);
+    element.scrollTop += element.clientHeight;
+    await nextFrame();
+  }
+  disclosure().scrollIntoView({ block });
+  await nextFrame();
+  return disclosure;
+}
+
+/**
+ * Runs `act`, and again after `repeatAfter` frames if given, and samples every frame until the tree's motion ends: its
+ * longest frame and the most rows mounted.
+ */
+async function sampleMotion(act: () => void, repeatAfter?: number) {
+  await until(() => !moving(), 'A previous motion ending', 5_000);
+  const before = longTasks.length;
+  let previous = await nextFrame();
+  act();
+  // React commits a click's update in a microtask.
+  await Promise.resolve();
+  let frames = 0;
+  let worstFrameMs = 0;
+  let mostMounted = mountedTreeRows();
+  while (moving()) {
+    if (frames === repeatAfter) act();
+    const at = await nextFrame();
+    worstFrameMs = Math.max(worstFrameMs, at - previous);
+    mostMounted = Math.max(mostMounted, mountedTreeRows());
+    previous = at;
+    frames += 1;
+    if (frames > 600) throw new Error('The motion did not end within 600 frames');
+  }
+  return { frames, worstFrameMs: ms(worstFrameMs), mostMounted, longTasks: longTasks.slice(before).map(ms) };
+}
 const median = (values: number[]) => [...values].sort((a, b) => a - b)[Math.floor(values.length / 2)]!;
 const ms = (value: number) => Math.round(value * 10) / 10;
 
@@ -156,24 +206,22 @@ const bench = {
   },
 
   async fold() {
-    const largest = `sidebar-${probe.largestSection!.replace(/[^A-Za-z0-9_-]/g, '-')}-disclosure`;
-    const disclosure = () => document.getElementById(largest) as HTMLButtonElement;
-    // A windowed tree mounts the header only near the viewport: scroll to it as a user would.
-    const element = scroller();
-    element.scrollTop = 0;
-    await nextFrame();
-    while (!disclosure()) {
-      if (element.scrollTop + element.clientHeight >= element.scrollHeight - 1) throw new Error(`${largest} never mounted`);
-      element.scrollTop += element.clientHeight;
-      await nextFrame();
-    }
-    disclosure().scrollIntoView({ block: 'nearest' });
-    await nextFrame();
+    const disclosure = await sectionDisclosure(probe.largestSection!, 'nearest');
     const label = disclosure().getAttribute('aria-label');
     const collapse = await timed(() => disclosure().click());
     const mountedFolded = mountedRows();
     const expand = await timed(() => disclosure().click());
     return { section: label, collapse, expand, mountedFolded };
+  },
+
+  /** Folds, unfolds, and folds and unfolds again mid-motion, a large section at the top of the viewport. */
+  async motion() {
+    const { key, size } = probe.motionSection!;
+    const disclosure = await sectionDisclosure(key, 'start');
+    const collapse = await sampleMotion(() => disclosure().click());
+    const expand = await sampleMotion(() => disclosure().click());
+    const interrupted = await sampleMotion(() => disclosure().click(), 4);
+    return { sectionRows: size, collapse, expand, interrupted };
   },
 
   async select() {

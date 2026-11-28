@@ -1694,3 +1694,17 @@ describe("v260 verbatim message bodies", () => {
     } finally { db.close(); }
   });
 });
+
+describe("v263 app-wide sidebar group limit", () => {
+  it("moves Chat's group limit to the setting every sidebar reads", () => {
+    const db = migrateFixtureThrough(262);
+    try {
+      db.prepare("INSERT INTO settings (key, value, updated_at) VALUES ('conversations.sidebar_group_limit', '12', 1)").run();
+
+      migrate(db);
+
+      expect(db.prepare("SELECT key, value FROM settings WHERE key LIKE '%group_limit'").all())
+        .toEqual([{ key: "sidebar.group_limit", value: "12" }]);
+    } finally { db.close(); }
+  });
+});

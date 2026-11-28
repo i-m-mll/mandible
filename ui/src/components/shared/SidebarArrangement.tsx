@@ -26,7 +26,9 @@ import {
   type SidebarGroupByOption,
   type SidebarItemSection,
 } from './sidebar-arrangement';
+import { useSidebarDisclosure, type SidebarDisclosure } from './sidebar-disclosure';
 import type { SidebarFold } from './sidebar-fold';
+import { useSidebarGroupLimit } from './sidebar-group-settings';
 import {
   mergeSidebarSubsetOrder,
   type SidebarDragSource,
@@ -35,7 +37,7 @@ import {
 } from './sidebar-order';
 import { SidebarGroupNode, SidebarGroupNodeHeader, sidebarGroupNodeClassName, type SidebarGroupNodeHeaderProps } from './SidebarGroupNode';
 import { SidebarItemOverflowMenu, SidebarItemPinAction } from './SidebarItemRow';
-import { SIDEBAR_TREE_PRIMARY, SidebarTree } from './SidebarTree';
+import { SIDEBAR_TREE_PRIMARY, SidebarTree, useSidebarTreeRow } from './SidebarTree';
 import {
   flattenSidebarTree,
   sidebarTreePath,
@@ -314,7 +316,7 @@ type ArrangementOptions<T> = {
   projects?: (row: T) => readonly string[];
   projectLabel(projectId: string): string;
   rowLabel(row: T): string;
-  /** While searching, nodes cannot be reordered. */
+  /** While searching, nodes cannot be reordered and every row of a capped section shows. */
   searching: boolean;
   /** Whether a search or filter narrows the rows, so that an empty category hides. */
   filtered: boolean;
@@ -324,10 +326,12 @@ export type SidebarArrangementState<T> = ReturnType<typeof useSidebarArrangement
 
 /**
  * A view's sidebar arrangement: Pinned at the top, then its Group-by nodes, then the items with no group. Projects
- * follow the one per-user project order.
+ * follow the one per-user project order. Each Group-by node shows the app's group limit of rows until Show more.
  */
 export function useSidebarArrangement<T>(options: ArrangementOptions<T>) {
   const order = useSidebarOrderPreference();
+  const groupLimit = useSidebarGroupLimit();
+  const disclosure = useSidebarDisclosure(options.view, options.searching);
   const pins = pinsOf(order, options.view);
   const projects = options.projects ?? options.declaration.projects ?? NO_PROJECTS;
   const groupByOptions = useMemo(() => sidebarGroupByOptions(options.declaration), [options.declaration]);
@@ -391,6 +395,8 @@ export function useSidebarArrangement<T>(options: ArrangementOptions<T>) {
     pinReorder,
     projectReorder,
     categories,
+    groupLimit,
+    disclosure,
     getId: options.getId,
     rowLabel: options.rowLabel,
   };
@@ -464,6 +470,30 @@ export function SidebarSortSection({ sort }: { sort: SidebarSortState }): JSX.El
   );
 }
 
+/** A capped section's Show more row: it shows the next rows, loading them first when its source pages them. */
+function SidebarShowMore<T>({ row, disclosure }: {
+  row: Extract<SidebarTreeRow<T>, { kind: 'more' }>;
+  disclosure: SidebarDisclosure;
+}): JSX.Element {
+  const tree = useSidebarTreeRow();
+  return (
+    <button
+      type="button"
+      className="sidebar-group-node__show-more"
+      disabled={row.loading}
+      tabIndex={tree?.tabIndex}
+      onClick={() => {
+        if (row.next !== null) disclosure.reveal(row.section.key, row.next);
+        if (row.fetch) row.paging?.onShowMore();
+        if (row.firstNewKey !== null && row.next !== null) tree?.focusRow(row.firstNewKey);
+      }}
+      {...SIDEBAR_TREE_PRIMARY}
+    >
+      Show more
+    </button>
+  );
+}
+
 export type SidebarArrangedRowContext<T> = {
   /** Unique to the row's place: a row under several projects has one key per project. */
   key: string;
@@ -479,7 +509,7 @@ export type SidebarArrangedRowContext<T> = {
 /**
  * The arranged sidebar body as one windowed tree: Pinned, then the Group-by nodes, then the ungrouped items, each
  * section's header followed by its rows while it is expanded. Selecting a row by route or keyboard unfolds the
- * sections that hold it and scrolls it into view.
+ * sections that hold it, shows it past its section's cap, and scrolls it into view.
  */
 export function SidebarArrangedList<T>({
   arrangement,
@@ -516,22 +546,24 @@ export function SidebarArrangedList<T>({
   /** Content outside the rows, such as a view's own assistive text. */
   children?: ReactNode;
 }): JSX.Element {
-  const { getId, rowLabel, pins, pinReorder, projectReorder, categories, sections } = arrangement;
+  const { getId, rowLabel, pins, pinReorder, projectReorder, categories, sections, groupLimit, disclosure } = arrangement;
   const hasLeading = leading !== undefined && leading !== null;
   const rows = useMemo(() => flattenSidebarTree({
     sections, getId, expanded: (key) => fold.expanded(key), leading: hasLeading, nested, paging,
-  }), [fold, getId, hasLeading, nested, paging, sections]);
+    cap: { limit: groupLimit, shown: (key) => disclosure.shown(key, groupLimit) },
+  }), [disclosure, fold, getId, groupLimit, hasLeading, nested, paging, sections]);
 
   const path = useMemo(
-    () => (selectedId === null ? null : sidebarTreePath({ sections, getId, nested }, selectedId)),
-    [getId, nested, sections, selectedId],
+    () => (selectedId === null ? null : sidebarTreePath({ sections, getId, nested, paging }, selectedId)),
+    [getId, nested, paging, sections, selectedId],
   );
   const revealedRef = useRef<string | null>(null);
   useEffect(() => {
     if (!path || revealedRef.current === selectedId) return;
     revealedRef.current = selectedId;
     for (const key of path.foldKeys) if (!fold.expanded(key)) fold.reveal(key);
-  }, [fold, path, selectedId]);
+    if (path.disclose) disclosure.reveal(path.disclose.sectionKey, path.disclose.count);
+  }, [disclosure, fold, path, selectedId]);
 
   const itemRow = (section: SidebarItemSection<T>, item: T, key: string) => {
     const id = getId(item);
@@ -593,17 +625,7 @@ export function SidebarArrangedList<T>({
       case 'section': return row.section.kind === 'rest' ? null : sectionHeader(row.section);
       case 'item': return itemRow(row.section, row.item, row.key);
       case 'node': return row.node.render();
-      case 'more': return (
-        <button
-          type="button"
-          className="sidebar-group-node__show-more"
-          disabled={row.paging.loading}
-          onClick={row.paging.onShowMore}
-          {...SIDEBAR_TREE_PRIMARY}
-        >
-          Show more
-        </button>
-      );
+      case 'more': return <SidebarShowMore row={row} disclosure={disclosure} />;
     }
   };
   const categoryOfRow = (row: SidebarTreeRow<T>) => (
