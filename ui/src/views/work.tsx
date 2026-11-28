@@ -1450,9 +1450,10 @@ export function WorkOverviewView({
                             className="repo-settings-strip__input"
                             aria-label="Name"
                             value={currentEditName}
-                            onChange={(e) =>
-                              setEditName((prev) => ({ ...prev, [repoId]: e.currentTarget.value }))
-                            }
+                            onChange={(e) => {
+                              const name = e.currentTarget.value;
+                              setEditName((prev) => ({ ...prev, [repoId]: name }));
+                            }}
                           />
                           <button
                             type="button"
@@ -1552,21 +1553,25 @@ export function WorkOverviewView({
                       className="repo-card__filter"
                       placeholder="Filter branches..."
                       value={perRepoFilters[repoId] ?? ''}
-                      onChange={(event) =>
+                      onChange={(event) => {
+                        const filter = event.currentTarget.value;
                         setPerRepoFilters((prev) => ({
                           ...prev,
-                          [repoId]: event.currentTarget.value,
-                        }))
+                          [repoId]: filter,
+                        }));
+                      }
                       }
                     />
                     <NativeSelect
                       className="repo-card__sort"
                       value={sortKey}
-                      onChange={(event) =>
+                      onChange={(event) => {
+                        const sort = event.currentTarget.value as BranchSortKey;
                         setPerRepoSorts((prev) => ({
                           ...prev,
-                          [repoId]: event.currentTarget.value as BranchSortKey,
-                        }))
+                          [repoId]: sort,
+                        }));
+                      }
                       }
                     >
                       <option value="recency">Recent activity</option>

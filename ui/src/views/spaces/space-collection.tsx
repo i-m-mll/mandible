@@ -289,9 +289,10 @@ export function SpaceCollectionRenderer({ projectId, spaceId, factPacket }: Spac
           placeholder="Filter items…"
           aria-label="Filter collection items"
           value={viewState.itemFilter}
-          onChange={(event) =>
-            setViewState((prior) => ({ ...prior, itemFilter: (event.target as HTMLInputElement).value }))
-          }
+          onChange={(event) => {
+            const itemFilter = event.currentTarget.value;
+            setViewState((prior) => ({ ...prior, itemFilter }));
+          }}
         />
         <div className="space-collection__add">
           <button

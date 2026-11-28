@@ -56,13 +56,13 @@ export function SpaceExportDialog({ spaceId,projectId,onClose,onImported,savedGe
       </>}}
     >
       <p>Editing continues in Spaces. A publication freezes the saved revision, then creates a signed proposal for protected delivery.</p>
-      <label className="space-export-dialog__field">Destination checkout<NativeSelect value={view.checkoutId} onChange={event=>setView(current=>({...current,checkoutId:event.currentTarget.value}))}>
+      <label className="space-export-dialog__field">Destination checkout<NativeSelect value={view.checkoutId} onChange={event=>{const checkoutId=event.currentTarget.value;setView(current=>({...current,checkoutId}));}}>
         <option value="">{projectId ? 'Default project checkout':'Choose a checkout'}</option>
         {destinations.map(destination=><option key={destination.id} value={destination.id}>{destination.project_name} / {destination.name}</option>)}
       </NativeSelect></label>
-      <label className="space-export-dialog__field">Destination path<input value={view.path} placeholder="docs/document.md" onChange={event=>setView(current=>({...current,path:event.currentTarget.value}))}/></label>
+      <label className="space-export-dialog__field">Destination path<input value={view.path} placeholder="docs/document.md" onChange={event=>{const path=event.currentTarget.value;setView(current=>({...current,path}));}}/></label>
       <label className="space-export-dialog__field">Issue<input value={issue} onChange={event=>setIssue(event.currentTarget.value)}/></label>
-      <label className="space-export-dialog__field">Change message<input value={view.message} onChange={event=>setView(current=>({...current,message:event.currentTarget.value}))}/></label>
+      <label className="space-export-dialog__field">Change message<input value={view.message} onChange={event=>{const message=event.currentTarget.value;setView(current=>({...current,message}));}}/></label>
       {selected && <section aria-label="Selected immutable material">
         <h3>{'state' in selected ? `Publication: ${selected.state}`:selected.kind}</h3>
         {selected.content !== null ? <pre style={{whiteSpace:'pre-wrap'}}>{selected.content}</pre>

@@ -222,15 +222,16 @@ function QuestionRequest({ permission, busy, onAnswer }: {
       <div className="composer-request__choices">{question.options.map(option => <label key={option.label} className="composer-request__choice">
         <input type={question.multi_select ? 'checkbox' : 'radio'} name={`${permission.id}:${question.id}`} checked={answers[question.id]?.includes(option.label) ?? false}
           onChange={event => {
+            const checked = event.currentTarget.checked;
             setOther(current => ({ ...current, [question.id]: '' }));
             setAnswers(current => ({ ...current, [question.id]: question.multi_select
-              ? event.currentTarget.checked ? [...(current[question.id] ?? []), option.label] : (current[question.id] ?? []).filter(value => value !== option.label)
+              ? checked ? [...(current[question.id] ?? []), option.label] : (current[question.id] ?? []).filter(value => value !== option.label)
               : [option.label] }));
           }} />
         <span><strong>{option.label}</strong>{option.description && <small>{option.description}</small>}</span>
       </label>)}</div>
       {question.allow_other && <input type={question.secret ? 'password' : 'text'} aria-label={`Other answer: ${question.title}`} placeholder="Your answer" value={other[question.id] ?? ''}
-        onChange={event => { setOther(current => ({ ...current, [question.id]: event.currentTarget.value })); setAnswers(current => ({ ...current, [question.id]: [] })); }} />}
+        onChange={event => { const value = event.currentTarget.value; setOther(current => ({ ...current, [question.id]: value })); setAnswers(current => ({ ...current, [question.id]: [] })); }} />}
     </fieldset>)}
     <button type="button" className="btn btn--sm" disabled={busy || !complete} onClick={() => onAnswer(Object.fromEntries(permission.questions!.map(question => [question.id, other[question.id]?.trim() ? [other[question.id].trim()] : answers[question.id]])))}>Submit answers</button>
   </section>;

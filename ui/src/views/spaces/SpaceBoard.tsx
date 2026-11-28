@@ -775,9 +775,10 @@ export function SpaceBoardRenderer({ projectId, spaceId, factPacket }: SpaceRend
           placeholder="Filter cards…"
           aria-label="Filter board cards"
           value={viewState.cardFilter}
-          onChange={(event) =>
-            setViewState((prior) => ({ ...prior, cardFilter: (event.target as HTMLInputElement).value }))
-          }
+          onChange={(event) => {
+            const cardFilter = event.currentTarget.value;
+            setViewState((prior) => ({ ...prior, cardFilter }));
+          }}
         />
         <div className="space-board__toolbar-actions">
           <button
