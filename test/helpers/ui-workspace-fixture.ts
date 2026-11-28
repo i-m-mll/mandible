@@ -446,10 +446,12 @@ function fireRailPointer(
 function installPointerEventForTest(): void {
   class TestPointerEvent extends MouseEvent {
     readonly pointerId: number;
+    readonly isPrimary: boolean;
 
     constructor(type: string, init: PointerEventInit = {}) {
       super(type, init);
       this.pointerId = init.pointerId ?? 0;
+      this.isPrimary = init.isPrimary ?? false;
     }
   }
   vi.stubGlobal('PointerEvent', TestPointerEvent);
