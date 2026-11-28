@@ -32,8 +32,8 @@ import { currentRoute, replaceRoute, routeWithParams, shortRouteId, viewHref } f
 import { resourceRefHref } from '../resource-refs';
 import type { SessionRecord } from '../types/session';
 import { CollapsiblePanel } from '../components/shared/CollapsiblePanel';
-import { DetailPaneHeader } from '../components/shared/DetailPaneHeader';
-import { DetailPaneModal } from '../components/shared/DetailPaneModal';
+import { DetailPaneHeader, metadataItems } from '../components/shared/DetailPaneHeader';
+import { useRegisterCommands, type MandibleCommand } from '../commands';
 import { StatusIndicator } from '@window-shell/react/indicators';
 import { issueState, sessionState, workUnitState } from '../components/shared/status';
 
@@ -306,6 +306,25 @@ function SessionFacts({ session }: { session: SessionSummary }): JSX.Element {
   );
 }
 
+const NO_SESSION_COMMANDS: readonly MandibleCommand[] = [];
+
+/** The session's metadata for its header's ellipsis. */
+function sessionMetadata(session: SessionSummary, agentBinding: string | null): { label: string; value: ReactNode }[] {
+  return [
+    { label: 'Execution', value: <ExecutionObservation session={session} /> },
+    { label: 'Cwd', value: <span className="session-overview__path">{session.cwd ?? '—'}</span> },
+    { label: 'Started', value: formatTimestamp(session.started_at) },
+    { label: 'Last activity', value: formatTimestamp(session.last_activity) },
+    ...(session.agent ? [{ label: 'Agent', value: session.agent }] : []),
+    { label: 'Agent binding', value: agentBinding ?? '—' },
+    ...(session.process ? [{
+      label: 'Process', value: `${session.process.status}${session.process.pid ? ` · pid ${session.process.pid}` : ''}`,
+    }] : []),
+    { label: 'Process session', value: session.process?.id ?? '—' },
+    { label: 'Conversation', value: session.conversation_id ?? '—' },
+  ];
+}
+
 function OverviewSections({ overview }: { overview: SessionOverview }): JSX.Element {
   return (
     <>
@@ -375,7 +394,6 @@ export function SessionOverviewView({
   const [result, setResult] = useState<{ ref: string | null; state: OverviewState; error?: string }>({ ref: null, state: { kind: 'idle' } });
   const state: OverviewState = result.ref === selectedRef ? result.state : selectedRef ? { kind: 'loading' } : { kind: 'idle' };
   const [pickerError, setPickerError] = useState<string | null>(null);
-  const [metadataOpen, setMetadataOpen] = useState(false);
   const scrollOwnerRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
@@ -438,23 +456,18 @@ export function SessionOverviewView({
   }, [routeRef]);
 
   const session = state.kind === 'resolved' ? state.overview.session : null;
+  const sessionCommands: readonly MandibleCommand[] = session && !embedded ? [
+    { id: 'session.change', title: 'Change session', context: 'view', enabled: true, run: handleClearSelection },
+  ] : NO_SESSION_COMMANDS;
+  useRegisterCommands(sessionCommands);
   const sharedHeader = !embedded && session ? (
     <DetailPaneHeader
       variant="entity"
       identity={{ ref: session.id }}
       title={sessionLabel(session)}
       state={{ entry: sessionState(session.liveness) }}
-      actions={(
-        <details className="session-overview__menu">
-          <summary aria-label="Session actions" title="Session actions">•••</summary>
-          <div role="menu" className="app-anchored-menu session-overview__menu-items">
-            <button type="button" role="menuitem" onClick={() => setMetadataOpen(true)}>Show metadata</button>
-            <button type="button" role="menuitem" onClick={handleClearSelection}>Change session</button>
-          </div>
-        </details>
-      )}
-      actionsLabel="Session actions"
-      metadata={[<SessionFacts session={session} />, <ExecutionObservation session={session} />]}
+      metadata={metadataItems(session.provider, overviewBranch(session.branch), formatSessionExecution(session.execution))}
+      menu={{ commands: sessionCommands, metadata: sessionMetadata(session, agentBinding) }}
     />
   ) : !embedded ? <DetailPaneHeader variant="compact" title="Session Overview" /> : null;
 
@@ -470,21 +483,6 @@ export function SessionOverviewView({
           {errorMessage}
         </DetailPaneNotice>
       ) : null}
-      <DetailPaneModal
-        open={!embedded && metadataOpen}
-        onClose={() => setMetadataOpen(false)}
-        titleId="session-overview-metadata-title"
-        title="Session metadata"
-        closeLabel="Close session metadata"
-        embeddedFallback={{ scrollOwnerRef }}
-      >
-        <dl className="session-overview__metadata">
-          <div><dt>Session id</dt><dd>{session?.id ?? '—'}</dd></div>
-          <div><dt>Agent binding</dt><dd>{agentBinding ?? '—'}</dd></div>
-          <div><dt>Process session</dt><dd>{session?.process?.id ?? '—'}</dd></div>
-          <div><dt>Conversation</dt><dd>{session?.conversation_id ?? '—'}</dd></div>
-        </dl>
-      </DetailPaneModal>
 
       {!managedConversation && selectedRef && state.kind === 'not-found' ? (
         <div className="session-overview__binding" role="status">

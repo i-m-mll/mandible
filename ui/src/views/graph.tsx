@@ -38,7 +38,8 @@ import { graphOptions } from "../query/graph";
 import { useProjectionQuery } from "../query/useProjectionQuery";
 import { invalidateProjectionQueries } from "../query/projectionRefresh";
 import { LoadingSkeleton } from '../components/LoadingSkeleton';
-import { DetailPaneHeader } from '../components/shared/DetailPaneHeader';
+import { DetailPaneHeader, metadataItems } from '../components/shared/DetailPaneHeader';
+import { RegisteredCommands, type MandibleCommand } from '../commands';
 import { DetailPaneShell, type DetailPanePresentation } from '../components/shared/DetailPaneShell';
 import { currentRoute, replaceRoute, routeWithParams } from '../routing';
 import { unlisted } from '../components/shared/status';
@@ -819,30 +820,22 @@ export function GraphDetailPane({
     if (annotation.target.startsWith('session:')) onNavigate('session', annotation.target);
     if (annotation.target.startsWith('artifact:')) onNavigate('artifact', annotation.target);
   };
-  const detailActions = canNavigate || (node.actions ?? []).length > 0 ? (
-    <>
-      {canNavigate && (
-        <button type="button" className="btn" onClick={() => onNavigate(node.type, node.id, node.repo_id ?? node.repo)}>
-          Open
-        </button>
-      )}
-      {(node.actions ?? []).map((action) => {
-        const opensNode = action.kind === 'navigate' || (action.kind === 'preview' && (node.type === 'artifact' || node.type === 'report'));
-        return (
-          <button
-            key={action.id}
-            type="button"
-            className="btn"
-            disabled={action.disabled || !opensNode}
-            onClick={() => opensNode && onNavigate(node.type, action.target ?? node.id, node.repo_id ?? node.repo)}
-            title={action.description}
-          >
-            {action.label}{action.requires_auth ? ' *' : ''}
-          </button>
-        );
-      })}
-    </>
-  ) : undefined;
+  const openNode = (target: string) => onNavigate(node.type, target, node.repo_id ?? node.repo);
+  const nodeCommands: MandibleCommand[] = [
+    ...(canNavigate ? [{ id: 'graph.openNode', title: 'Open', label: `Open ${node.label}`, context: 'view' as const, enabled: true as const, run: () => openNode(node.id) }] : []),
+    ...(node.actions ?? []).map((action): MandibleCommand => {
+      const opensNode = action.kind === 'navigate' || (action.kind === 'preview' && (node.type === 'artifact' || node.type === 'report'));
+      const title = `${action.label}${action.requires_auth ? ' *' : ''}`;
+      const id = `graph.action.${action.id}`;
+      return action.disabled || !opensNode
+        ? { id, title, context: 'view', enabled: false, reason: action.description, run: () => undefined }
+        : { id, title, context: 'view', enabled: true, run: () => openNode(action.target ?? node.id) };
+    }),
+  ];
+  const menuMetadata = [
+    node.provider_id && { label: 'Provider', value: node.provider_id },
+    node.created_at && { label: 'Created', value: new Date(node.created_at).toLocaleString() },
+  ].filter((row): row is { label: string; value: string } => Boolean(row));
   return (
     <DetailPaneShell
       presentation={presentation}
@@ -857,22 +850,12 @@ export function GraphDetailPane({
           identity={{ ref: shortIdentityRef(node.id) }}
           title={node.label}
           state={node.status ? { entry: unlisted(node.status) } : undefined}
-          actions={detailActions}
-          actionsLabel="Graph detail actions"
+          metadata={metadataItems(node.type, node.repo, node.branch)}
+          menu={{ commands: nodeCommands, metadata: menuMetadata }}
         />
       )}
     >
-      <div className="graph-detail-pane__section">
-        <div className="graph-detail-pane__section-title">Context</div>
-        <div className="graph-detail-pane__kv">
-          <span>ID</span><code>{node.id}</code>
-          {node.repo && <><span>Repo</span><code>{node.repo}</code></>}
-          {node.branch && <><span>Branch</span><code>{node.branch}</code></>}
-          {node.provider_id && <><span>Provider</span><code>{node.provider_id}</code></>}
-          {node.created_at && <><span>Created</span><code>{new Date(node.created_at).toLocaleString()}</code></>}
-        </div>
-      </div>
-
+      {presentation === 'main' && <RegisteredCommands commands={nodeCommands} />}
       {(summaryEntries.length > 0 || detailEntries.length > 0) && (
         <div className="graph-detail-pane__section">
           <div className="graph-detail-pane__section-title">Fields</div>

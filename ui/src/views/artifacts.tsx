@@ -19,7 +19,6 @@ import { shortIdentityRef } from '../identity-refs';
 import { entityHref, navigateTo, routeWithParams, shortRouteId, viewHref } from '../routing';
 import { useEntityRoute, type EntityRouteResolution } from '../hooks/useEntityRoute';
 import { EntityRouteState, isUnopenedEntityRoute } from '../components/shared/EntityRouteState';
-import { useAnchoredMenu } from '../hooks/useAnchoredMenu';
 import { LoadingSkeleton } from '../components/LoadingSkeleton';
 import {
   deleteArtifactDraft,
@@ -59,8 +58,8 @@ import { ViewSidebar } from '../components/ViewSidebar';
 import { VIEW_SIDEBAR_GEOMETRY } from '../view-sidebar-geometry';
 import { AddToSpace, type AddToSpaceTarget } from '../components/spaces/AddToSpace';
 import { DetailPaneModal } from '../components/shared/DetailPaneModal';
-import { DetailPaneHeader } from '../components/shared/DetailPaneHeader';
-import { DetailPaneMenuTrigger } from '../components/shared/DetailPaneMenuTrigger';
+import { DetailPaneHeader, metadataItems } from '../components/shared/DetailPaneHeader';
+import { useRegisterCommands, type MandibleCommand } from '../commands';
 import { SidebarSearchFilterHeader } from '../components/shared/SidebarSearchFilterHeader';
 import { SidebarItemBadge, SidebarItemRow } from '../components/shared/SidebarItemRow';
 import { DetailPaneShell, type DetailPanePresentation } from '../components/shared/DetailPaneShell';
@@ -596,17 +595,9 @@ export function ArtifactDetail({
     preview && (preview.kind === 'json' || preview.kind === 'text') && preview.autoFormatted,
   );
   const [jsonView, setJsonView] = useState<'formatted' | 'raw'>('formatted');
-  const [actionsOpen, setActionsOpen] = useState(false);
   const [spacePickerOpen, setSpacePickerOpen] = useState(false);
   const [metadataOpen, setMetadataOpen] = useState(false);
-  const actionsTriggerRef = useRef<HTMLButtonElement>(null);
-  const actionsMenuRef = useRef<HTMLDivElement>(null);
-  const actionsMenuStyle = useAnchoredMenu({
-    open: actionsOpen,
-    anchorRef: actionsTriggerRef,
-    menuRef: actionsMenuRef,
-    onDismiss: () => setActionsOpen(false),
-  });
+  const actionsRef = useRef<HTMLDivElement>(null);
   const headerRef = useRef<HTMLElement>(null);
   const historyPanelRef = useRef<HTMLDivElement>(null);
   // Resolve a project scope for the Add-to-Space picker. Artifacts are not
@@ -811,11 +802,6 @@ export function ArtifactDetail({
     };
   }, [diffOpen, markdownArtifact, previousVersion, selectedVersion]);
 
-  const closeActionsAfter = (callback: () => void) => {
-    callback();
-    setActionsOpen(false);
-  };
-
   const externalOpenState = content?.status === 'available' && content.source
     ? { enabled: true, reason: '' }
     : { enabled: false, reason: content?.reason ?? 'Artifact material is not available as a local file.' };
@@ -855,7 +841,6 @@ export function ArtifactDetail({
   };
 
   const openSelectedArtifactExternally = async () => {
-    setActionsOpen(false);
     setOpeningExternally(true);
     setOpenError(null);
     try {
@@ -1089,6 +1074,31 @@ export function ArtifactDetail({
     </>
   );
 
+  const custodyRole = [artifact.custody_mode, artifact.role].filter(Boolean).join(' · ');
+  const artifactCommands: MandibleCommand[] = [
+    artifactCommand('artifact.openExternally', openingExternally ? 'Opening…' : 'Open externally',
+      openingExternally ? { enabled: false, reason: 'Opening' } : externalOpenState,
+      () => void openSelectedArtifactExternally()),
+    artifactCommand('artifact.createBriefing', briefingCreating ? 'Creating briefing…' : 'Create briefing',
+      briefingCreating ? { enabled: false, reason: 'Creating' } : briefingCreateState, () => void createBriefing()),
+    artifactCommand('artifact.addToSpace', 'Add to Space',
+      spaceActionDisabled ? { enabled: false, reason: 'No project context for Spaces' } : ENABLED,
+      () => setSpacePickerOpen(true)),
+    artifactCommand('artifact.showMetadata', 'Show metadata', ENABLED, () => setMetadataOpen(true)),
+    ...(formattedPreviewAvailable ? [artifactCommand('artifact.toggleJsonView',
+      jsonView === 'formatted' ? 'Show raw JSON' : 'Show formatted JSON', ENABLED,
+      () => setJsonView(view => view === 'formatted' ? 'raw' : 'formatted'))] : []),
+    artifactCommand('artifact.edit', draft ? 'Resume draft' : 'Edit content',
+      !editableState.editable ? { enabled: false, reason: editableState.reason }
+        : draftSaving ? { enabled: false, reason: 'Saving draft' } : ENABLED,
+      () => void startEdit()),
+    artifactCommand('artifact.versionHistory', 'Version history', ENABLED, onToggleVersionHistory),
+    artifactCommand('artifact.diffPrevious', diffOpen ? 'Hide diff' : 'Diff vs previous',
+      selectedVersion && previousVersion ? ENABLED : { enabled: false, reason: 'No previous version' },
+      () => setDiffOpen(open => !open)),
+  ];
+  useRegisterCommands(presentation === 'main' ? artifactCommands : NO_ARTIFACT_COMMANDS);
+
   const sourceError = (markdownArtifact ? sourceQuery.error?.message : undefined) ?? contentError;
   const comparisonError = markdownArtifact ? markdownComparison.error?.message : diffError;
   const detailFailures = [
@@ -1121,19 +1131,11 @@ export function ArtifactDetail({
           variant="entity"
           identity={{ ref: shortIdentityRef(headerCopyValue), link: { entity: 'artifact', ref: seriesRefValue || shortRouteId(artifact.id) } }}
           title={detailIdentity.title}
-          metadata={[
-            <span className="artifact-detail__subline">
-              {[
-                detailIdentity.filename ? `File: ${detailIdentity.filename}` : '',
-                artifact.custody_mode,
-                artifact.role,
-              ].filter(Boolean).join(' · ')}
-            </span>,
-            <span className="artifact-detail__dates">
-              <span>Created: {formatTime(createdUpdated.created)}</span>
-              <span>Updated: {formatTime(createdUpdated.updated)}</span>
-            </span>,
-          ]}
+          metadata={metadataItems(detailIdentity.filename, custodyRole, `Updated ${formatTime(createdUpdated.updated)}`)}
+          menu={{
+            commands: artifactCommands,
+            metadata: [{ label: 'Created', value: formatTime(createdUpdated.created) }],
+          }}
           versions={latestVersionNo === null ? undefined : {
             label: 'Artifact version',
             selected: String(selectedVersionNo ?? latestVersionNo),
@@ -1141,129 +1143,15 @@ export function ArtifactDetail({
               id: String(version.version_no), number: version.version_no, label: version.label || undefined,
               copyRef: shortIdentityRef(version.id),
             })),
-            onSelect: value => onVersionChange(Number(value) === latestVersionNo ? null : Number(value)),
+            onSelect: value => onVersionChange(Number(value)),
+            follow: { following: selectedVersionNo === null, onFollow: () => onVersionChange(null) },
           }}
           actions={(
-          <div className="artifact-detail__actions">
+          <div ref={actionsRef} className="artifact-detail__actions">
             {(editing || (markdownArtifact || showLineSource) && readReviewSource !== undefined) &&
               <DocumentCommentsButton controller={noteReview.surfaceProps.controller} count={visibleNotes.length} />}
-            <DetailPaneMenuTrigger
-              buttonRef={actionsTriggerRef}
-              label="Artifact actions"
-              expanded={actionsOpen}
-              onClick={() => setActionsOpen((open) => !open)}
-            />
-            {actionsOpen && (
-              <div
-                ref={actionsMenuRef}
-                className="artifact-detail__actions-menu app-anchored-menu"
-                role="menu"
-                popover="manual"
-                style={actionsMenuStyle}
-              >
-                <button
-                  type="button"
-                  className="artifact-detail__actions-item"
-                  role="menuitem"
-                  disabled={!externalOpenState.enabled || openingExternally}
-                  {...appTip(externalOpenState.enabled ? 'Open with the OS default application' : externalOpenState.reason)}
-                  onClick={() => void openSelectedArtifactExternally()}
-                >
-                  {openingExternally ? 'Opening…' : 'Open externally'}
-                </button>
-                <button
-                  type="button"
-                  className="artifact-detail__actions-item"
-                  role="menuitem"
-                  disabled={!briefingCreateState.enabled || briefingCreating}
-                  {...appTip(briefingCreateState.enabled ? 'Create a new Briefing from this exact selected version' : briefingCreateState.reason)}
-                  onClick={() => closeActionsAfter(() => void createBriefing())}
-                >
-                  {briefingCreating ? 'Creating briefing…' : 'Create briefing'}
-                </button>
-                <button
-                  type="button"
-                  className="artifact-detail__actions-item"
-                  role="menuitem"
-                  disabled={spaceActionDisabled}
-                  {...appTip(!spaceProjectId ? 'No project context for Spaces' : 'Add to Space')}
-                  onClick={() => closeActionsAfter(() => setSpacePickerOpen(true))}
-                >
-                  Add to Space
-                </button>
-                <button
-                  type="button"
-                  className="artifact-detail__actions-item"
-                  role="menuitem"
-                  onClick={() => closeActionsAfter(() => setMetadataOpen(true))}
-                >
-                  Show metadata
-                </button>
-                {formattedPreviewAvailable && (
-                  <>
-                    <button
-                      type="button"
-                      className={`artifact-detail__actions-item${jsonView === 'formatted' ? ' artifact-detail__actions-item--active' : ''}`}
-                      role="menuitemradio"
-                      aria-checked={jsonView === 'formatted'}
-                      onClick={() => closeActionsAfter(() => setJsonView('formatted'))}
-                    >
-                      Formatted JSON
-                      {jsonView === 'formatted' ? <Icon name="menuSelected" className="artifact-detail__actions-item-check" /> : null}
-                    </button>
-                    <button
-                      type="button"
-                      className={`artifact-detail__actions-item${jsonView === 'raw' ? ' artifact-detail__actions-item--active' : ''}`}
-                      role="menuitemradio"
-                      aria-checked={jsonView === 'raw'}
-                      onClick={() => closeActionsAfter(() => setJsonView('raw'))}
-                    >
-                      Raw JSON
-                      {jsonView === 'raw' ? <Icon name="menuSelected" className="artifact-detail__actions-item-check" /> : null}
-                    </button>
-                  </>
-                )}
-                <button
-                  type="button"
-                  className="artifact-detail__actions-item"
-                  role="menuitem"
-                  disabled={!editableState.editable || draftSaving}
-                  {...appTip(editableState.editable ? 'Edit artifact content' : editableState.reason)}
-                  onClick={() => closeActionsAfter(() => void startEdit())}
-                >
-                  {draft ? 'Resume draft' : 'Edit content'}
-                </button>
-                <button
-                  type="button"
-                  className="artifact-detail__actions-item"
-                  role="menuitem"
-                  onClick={() => closeActionsAfter(onToggleVersionHistory)}
-                >
-                  Version history
-                </button>
-                {selectedVersionNo !== null && (
-                  <button
-                    type="button"
-                    className="artifact-detail__actions-item"
-                    role="menuitem"
-                    onClick={() => closeActionsAfter(() => onVersionChange(null))}
-                  >
-                    Jump to latest
-                  </button>
-                )}
-                <button
-                  type="button"
-                  className="artifact-detail__actions-item"
-                  role="menuitem"
-                  disabled={!selectedVersion || !previousVersion}
-                  onClick={() => closeActionsAfter(() => setDiffOpen((open) => !open))}
-                >
-                  {diffOpen ? 'Hide diff' : 'Diff vs previous'}
-                </button>
-              </div>
-            )}
             <AddToSpace
-              anchorRef={actionsTriggerRef}
+              anchorRef={actionsRef}
               projectId={spaceProjectId}
               targets={spaceTargets}
               label="Add to Space"
@@ -1445,6 +1333,20 @@ type ArtifactEditableState = {
   sourceText: string;
   mediaType: string | null;
 };
+
+const ENABLED = { enabled: true } as const;
+const NO_ARTIFACT_COMMANDS: readonly MandibleCommand[] = [];
+
+function artifactCommand(
+  id: string,
+  title: string,
+  state: { enabled: boolean; reason?: string },
+  run: () => void,
+): MandibleCommand {
+  return state.enabled
+    ? { id, title, context: 'view', enabled: true, run }
+    : { id, title, context: 'view', enabled: false, reason: state.reason || undefined, run };
+}
 
 function artifactEditableState(
   artifact: ArtifactRecord,

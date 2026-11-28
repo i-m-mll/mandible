@@ -230,7 +230,7 @@ describe('artifact preview helpers', () => {
       selectedVersionNo: 1,
     });
 
-    fireEvent.click(screen.getByRole('button', { name: 'Artifact actions' }));
+    fireEvent.click(screen.getByRole('button', { name: 'More' }));
     fireEvent.click(screen.getByRole('menuitem', { name: 'Create briefing' }));
     await waitFor(() => expect(`${window.location.pathname}${window.location.search}`).toBe('/briefing/briefing-full?round=round-full'));
     expect(mockFetch.mock.calls.filter(([, init]) => init?.method === 'POST')).toHaveLength(1);
@@ -238,8 +238,8 @@ describe('artifact preview helpers', () => {
 
   it('disables Briefing creation without an exact materializable Markdown selection', () => {
     renderArtifactDetail(content(), { selectedVersion: version(), selectedVersionNo: 1 });
-    fireEvent.click(screen.getByRole('button', { name: 'Artifact actions' }));
-    expect(screen.getByRole('menuitem', { name: 'Create briefing' })).toHaveProperty('disabled', true);
+    fireEvent.click(screen.getByRole('button', { name: 'More' }));
+    expect(screen.getByRole('menuitem', { name: 'Create briefing' }).getAttribute('aria-disabled')).toBe('true');
   });
 
   it('keeps partial JSON raw and marks formatting as skipped', () => {
@@ -329,7 +329,7 @@ describe('artifact preview helpers', () => {
     });
 
     const reader = await screen.findByLabelText('Artifact Markdown document');
-    fireEvent.click(screen.getByRole('button', { name: 'Artifact actions' }));
+    fireEvent.click(screen.getByRole('button', { name: 'More' }));
     fireEvent.click(screen.getByRole('menuitem', { name: 'Edit content' }));
 
     expect(await screen.findByLabelText('Artifact editor')).toBeTruthy();
