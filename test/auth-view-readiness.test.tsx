@@ -499,6 +499,7 @@ describe('Approval body reading position', () => {
     fireEvent.click(screen.getByRole('tab', { name: 'Info' }));
     expect(body().scrollTop).toBe(184);
     fireEvent.click(screen.getByRole('tab', { name: 'Console' }));
+    expect(body().scrollTop).toBe(1700);
     body().scrollTop = 61;
     fireEvent.scroll(body());
     view.rerender(<AuthQueueView {...props} outputs={{ 'req-1': readingOutput }} />);

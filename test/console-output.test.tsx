@@ -2,7 +2,7 @@
 import Anser from 'anser';
 import { useState } from 'react';
 import { afterEach, expect, it, onTestFinished, vi } from 'vitest';
-import { cleanup, render, waitFor } from './helpers/dom.js';
+import { act, cleanup, render, waitFor } from './helpers/dom.js';
 import { ConsoleOutput } from '../ui/src/components/console/ConsoleOutput';
 import { appendConsoleOutput, consoleOutputFromText, type ConsoleOutput as ConsoleOutputData } from '../ui/src/components/console/console-output';
 
@@ -11,7 +11,7 @@ afterEach(() => { cleanup(); vi.restoreAllMocks(); });
 function Pane({ output }: { output: ConsoleOutputData }) {
   const [scroller, setScroller] = useState<HTMLDivElement | null>(null);
   return <div ref={setScroller} data-scroller="">
-    <ConsoleOutput output={output} scroller={scroller} startAtEnd holdFollow={false} />
+    <ConsoleOutput output={output} scroller={scroller} holdFollow={false} />
   </div>;
 }
 
@@ -27,6 +27,7 @@ it('mounts a bounded window of a 50,000-line output and renders only the lines a
   onTestFinished(() => { delete (HTMLElement.prototype as { scrollTo?: unknown }).scrollTo; });
   const output = consoleOutputFromText(Array.from({ length: 50_000 }, (_, line) => `\x1b[32mline ${line}\x1b[0m`).join('\n') + '\n');
   const view = render(<Pane output={output} />);
+  act(() => document.querySelector<HTMLElement>('[data-scroller]')!.scrollTo({ top: Number.MAX_SAFE_INTEGER }));
   const lines = () => [...document.querySelectorAll<HTMLElement>('.console-output__line')];
   await waitFor(() => expect(lines().at(-1)?.textContent).toBe('line 49999'));
   const before = lines();

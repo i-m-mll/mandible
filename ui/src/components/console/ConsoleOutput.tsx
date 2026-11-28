@@ -34,12 +34,10 @@ const ConsoleLine = memo(function ConsoleLine({ text }: { text: string }) {
  * Virtualized console in the `scroller` scroll container. It follows the tail
  * while the reader is at the bottom and never moves a reader who scrolled up.
  */
-export function ConsoleOutput({ output, scroller, startAtEnd, holdFollow }: {
+export function ConsoleOutput({ output, scroller, holdFollow }: {
   output: ConsoleOutputData;
   /** An element, not a ref: an ancestor's ref is attached only after this component's layout effects. */
   scroller: HTMLElement | null;
-  /** Open at the tail rather than wherever the scroll container already is. */
-  startAtEnd: boolean;
   /** Suspend following, e.g. while a saved reading position is being restored. */
   holdFollow: boolean;
 }) {
@@ -67,13 +65,6 @@ export function ConsoleOutput({ output, scroller, startAtEnd, holdFollow }: {
     }
     if (margin !== scrollMargin) setScrollMargin(margin);
   });
-
-  const startedAtEnd = useRef(false);
-  useLayoutEffect(() => {
-    if (!startAtEnd || !scroller || startedAtEnd.current) return;
-    startedAtEnd.current = true;
-    virtualizer.scrollToEnd();
-  }, [scroller]);
 
   const items = virtualizer.getVirtualItems();
   return <div ref={containerRef} className="console-output" style={{ height: `${virtualizer.getTotalSize()}px` }}>

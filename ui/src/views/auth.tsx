@@ -990,9 +990,17 @@ function AuthRequestDetail({
   const targetToken = navigation.file ? `${getAuthId(request)}:${navigation.token}` : undefined;
   const targetReady = useRef<{ token: string; result: DiffTargetReady } | null>(null);
   const [unmatchedTarget, setUnmatchedTarget] = useState<string | null>(null);
+  const hasConsoleReadingPosition = readPersistedViewState<number | null>(
+    `auth-review-scroll:${getAuthId(request)}:console`,
+    value => typeof value === 'number' && Number.isFinite(value) && value >= 0 ? value : null,
+    null,
+  ) !== null;
   const scrollRestoring = usePersistedScrollPosition(bodyRef, `auth-review-scroll:${getAuthId(request)}:${viewMode}`, {
     initialPosition: viewMode === 'breakdown' ? restoredBreakdown?.outerOffset : undefined,
-    target: viewMode === 'diff' && targetToken ? {
+    target: viewMode === 'console' && !hasConsoleReadingPosition ? {
+      token: `${getAuthId(request)}:console-tail`,
+      resolve: () => bodyRef.current ? bodyRef.current.scrollHeight - bodyRef.current.clientHeight : null,
+    } : viewMode === 'diff' && targetToken ? {
       token: targetToken,
       resolve: () => {
         if (targetReady.current?.token !== targetToken || !bodyRef.current) return null;
@@ -1163,11 +1171,6 @@ function AuthRequestDetail({
     previousStatusRef.current = status;
   }, [autoReturnToAbstractOnSuccess, autoShowConsoleOnApproval, fullId, status]);
 
-  const hasConsoleReadingPosition = readPersistedViewState<number | null>(
-    `auth-review-scroll:${fullId}:console`,
-    value => typeof value === 'number' && Number.isFinite(value) && value >= 0 ? value : null,
-    null,
-  ) !== null;
 
   const typeMeta = AUTH_TYPE_META[authType];
   const showDiffStats = typeHasDiffStats(authType);
@@ -1613,8 +1616,7 @@ function AuthRequestDetail({
         {viewMode === 'console' ? (
           <div id="auth-detail-panel-console" role="tabpanel" aria-labelledby="auth-detail-tab-console" className="auth-detail__console-view">
             {hasConsoleOutput ? (
-              <ConsoleOutput key={fullId} output={consoleOutput} scroller={bodyElement}
-                startAtEnd={!hasConsoleReadingPosition} holdFollow={scrollRestoring.current} />
+              <ConsoleOutput key={fullId} output={consoleOutput} scroller={bodyElement} holdFollow={scrollRestoring.current} />
             ) : (
               <div className="auth-detail__console-empty">No console output.</div>
             )}
