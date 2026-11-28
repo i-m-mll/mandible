@@ -33,7 +33,7 @@ export function AppFrame({ navigation, chromeAppearance, rail, layoutClassName =
     const measure = () => {
       const right = element.lastElementChild?.getBoundingClientRect().right ?? 0;
       const left = element.getBoundingClientRect().left;
-      const padding = Number.parseFloat(getComputedStyle(element).paddingInlineEnd);
+      const padding = Number.parseFloat(getComputedStyle(element).paddingInlineEnd) || 0;
       onNavigationWidthChange(Math.ceil(right - left + padding));
     };
     const observer = new ResizeObserver(measure);

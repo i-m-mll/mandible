@@ -13,6 +13,9 @@ configure({ asyncUtilTimeout: STATE_DEADLINE_MS, asyncWrapper: callback => guard
 
 export * from '@testing-library/preact';
 
+// jsdom has no layout, so it ships no ResizeObserver; the app frame observes its controls on mount.
+globalThis.ResizeObserver ??= class { observe() {} unobserve() {} disconnect() {} };
+
 // The library redirects change to input under compat even for native selects.
 export const fireEvent: typeof libraryFireEvent = Object.assign(
   ((...args: Parameters<typeof libraryFireEvent>) => libraryFireEvent(...args)),
