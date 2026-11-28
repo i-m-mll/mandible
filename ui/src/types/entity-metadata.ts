@@ -345,10 +345,6 @@ export const ARTIFACT_DECLARATION: ProjectEntityDeclaration<ArtifactSeriesSummar
     { key: 'scheme', label: 'Location', type: 'tags', ...SERVER_FILTER, value: artifactSchemes },
     { key: 'custody', label: 'Custody', type: 'text', ...SERVER_FILTER, value: (artifact) => artifact.latest_artifact?.custody_mode ?? null },
     { key: 'availability', label: 'Availability', type: 'text', ...SERVER_FILTER, value: (artifact) => artifact.latest_artifact?.availability ?? null },
-    {
-      key: 'repo', label: 'Repo', type: 'text', ...SERVER_FILTER,
-      value: (artifact) => (artifact.latest_artifact ? artifact.latest_artifact.home_repo_id ?? null : artifact.repo_id),
-    },
     { key: 'provider', label: 'Provider', type: 'text', ...SERVER_FILTER, value: (artifact) => artifact.latest_artifact?.provider_id ?? null },
     { key: 'role', label: 'Role', type: 'text', ...SERVER_FILTER, value: (artifact) => artifact.latest_artifact?.role ?? null },
     {
