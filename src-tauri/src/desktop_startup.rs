@@ -189,7 +189,7 @@ fn validate_frame_origin(window: &WebviewWindow, dashboard: bool) -> Result<bool
         return Err("Desktop startup frame must belong to the main window".into());
     }
     let url = window.url().map_err(|error| error.to_string())?;
-    if let Some(config) = super::acceptance::configuration()? {
+    if let Some(config) = window.state::<super::NativeLaunch>().acceptance() {
         if dashboard && url.origin().ascii_serialization() == config.origin {
             return Ok(true);
         }

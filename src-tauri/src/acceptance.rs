@@ -18,10 +18,7 @@ fn accepts_origin(url: &tauri::Url, origin: &str) -> bool {
         && url.origin().ascii_serialization() == origin
 }
 
-pub fn configuration() -> Result<Option<CandidateAcceptance>, String> {
-    let Some(file) = std::env::var_os("MANDIBLE_CANDIDATE_ACCEPTANCE") else {
-        return Ok(None);
-    };
+pub fn configuration(file: &std::ffi::OsStr) -> Result<CandidateAcceptance, String> {
     let config: CandidateAcceptance =
         serde_json::from_slice(&fs::read(file).map_err(|e| e.to_string())?)
             .map_err(|e| e.to_string())?;
@@ -33,15 +30,14 @@ pub fn configuration() -> Result<Option<CandidateAcceptance>, String> {
         || !config.home.is_absolute()
         || config.home != crate::mandible_home()
         || !crate::isolated_home_selected()
-        || PathBuf::from(std::env::var_os("MANDIBLE_CANDIDATE_ACCEPTANCE").unwrap())
-            != config.home.join("acceptance.json")
+        || PathBuf::from(file) != config.home.join("acceptance.json")
     {
         return Err(
             "Candidate acceptance requires an exact Mandible HTTPS origin and owned isolated home"
                 .into(),
         );
     }
-    Ok(Some(config))
+    Ok(config)
 }
 
 #[tauri::command]
@@ -50,7 +46,8 @@ pub fn candidate_acceptance_report(
     nonce: String,
     evidence: serde_json::Value,
 ) -> Result<(), String> {
-    let config = configuration()?.ok_or("Candidate acceptance is inactive")?;
+    let launch = window.state::<crate::NativeLaunch>();
+    let config = launch.acceptance().ok_or("Candidate acceptance is inactive")?;
     if nonce != config.nonce
         || window.label() != "main"
         || window
@@ -77,7 +74,7 @@ pub fn install(
         serde_json::json!({
             "identifier": "candidate-acceptance", "windows": ["main"],
             "remote": { "urls": [config.origin] },
-            "permissions": ["allow-candidate-acceptance"]
+            "permissions": ["allow-candidate-acceptance", "allow-native-presentation"]
         })
         .to_string(),
     )?;
@@ -92,7 +89,8 @@ pub fn page_loaded(
     if !matches!(event, tauri::webview::PageLoadEvent::Finished) {
         return;
     }
-    let Ok(Some(config)) = configuration() else {
+    let launch = webview.state::<crate::NativeLaunch>();
+    let Some(config) = launch.acceptance() else {
         return;
     };
     if webview.label() != "main" || url.origin().ascii_serialization() != config.origin {

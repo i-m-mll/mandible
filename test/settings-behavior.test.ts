@@ -142,6 +142,28 @@ describe('SettingsView', () => {
     await waitFor(() => expect(onSave).toHaveBeenCalledWith('conversations.sidebar_group_limit', '6'));
   });
 
+  it('asks a native shell for no host operations it did not grant the page', async () => {
+    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url === '/api/settings/child-retention') return Response.json(DEFAULT_CHILD_RETENTION_SETTINGS);
+      if (url === '/api/settings/instructions-delivery') return Response.json({ targets: [], postExport: '', configuredTargets: false });
+      if (url === '/api/projects') return Response.json({ projects: [] });
+      if (url === '/api/users/operator/signing-key') return Response.json({ operator_slug: 'operator', approval_keys: [], credentials: [], trust_changes: [] });
+      return Response.json({});
+    }));
+    const invoke = vi.fn(async () => { throw 'Command daemon_status not allowed by ACL'; });
+    vi.stubGlobal('__MANDIBLE_NATIVE_HOST__', { kind: 'tauri', platform: 'macos', sessionId: 'acceptance', hostOperations: false });
+    vi.stubGlobal('__TAURI_INTERNALS__', { invoke });
+    try {
+      render(createElement(SettingsView, { instance: mainInstance, settings: {}, onSave: vi.fn(async () => undefined) }));
+      await screen.findByText('Host controls unavailable');
+      expect(invoke).not.toHaveBeenCalled();
+      expect(screen.queryByText(/need attention/)).toBeNull();
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
   it('saves preview instruction settings locally without offering file cleanup', async () => {
     const onSave = vi.fn(async () => undefined);
     const targets = [

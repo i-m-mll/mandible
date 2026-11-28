@@ -18,12 +18,50 @@ mod desktop_probe;
 mod desktop_startup;
 mod native_preview;
 
-#[derive(Clone, Default)]
-struct NativeLaunchContext(Option<native_preview::NativePreview>);
+/// What the native shell was launched to be; it decides the capabilities its window is granted and what the page is told.
+enum NativeLaunch {
+    Production,
+    Preview(native_preview::NativePreview),
+    Acceptance(acceptance::CandidateAcceptance),
+}
+
+impl NativeLaunch {
+    fn resolve() -> Result<Self, String> {
+        match (
+            std::env::var_os("MANDIBLE_NATIVE_PREVIEW"),
+            std::env::var_os("MANDIBLE_CANDIDATE_ACCEPTANCE"),
+        ) {
+            (None, None) => Ok(Self::Production),
+            (Some(file), None) => native_preview::configuration(&file).map(Self::Preview),
+            (None, Some(file)) => acceptance::configuration(&file).map(Self::Acceptance),
+            (Some(_), Some(_)) => {
+                Err("Native preview and hidden acceptance are mutually exclusive".into())
+            }
+        }
+    }
+
+    fn host_operations(&self) -> bool {
+        matches!(self, Self::Production)
+    }
+
+    fn preview(&self) -> Option<&native_preview::NativePreview> {
+        match self {
+            Self::Preview(config) => Some(config),
+            _ => None,
+        }
+    }
+
+    fn acceptance(&self) -> Option<&acceptance::CandidateAcceptance> {
+        match self {
+            Self::Acceptance(config) => Some(config),
+            _ => None,
+        }
+    }
+}
 
 fn require_production_context(app: &AppHandle) -> Result<(), String> {
-    if app.state::<NativeLaunchContext>().0.is_some() {
-        return Err("Production native operations are unavailable in a native preview".into());
+    if !app.state::<NativeLaunch>().host_operations() {
+        return Err("Production native operations are available only in the production desktop".into());
     }
     Ok(())
 }
@@ -165,10 +203,6 @@ fn return_to_bootstrap_after_navigation_failure(app: &AppHandle) {
     }
 }
 
-fn admits_native_command_origin(origin: &str) -> bool {
-    origin == PRODUCTION_ORIGIN
-}
-
 const DEFAULT_LAUNCH_MODE: &str = "on_demand";
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -262,25 +296,8 @@ fn run_ca_setup_command(
         .map_err(|error| format!("secure-local-connections setup returned invalid status: {error}"))
 }
 
-fn secure_connections_renderer_precheck(app: &AppHandle) -> Result<(), String> {
-    let window = app
-        .get_webview_window("main")
-        .ok_or_else(|| "desktop main window is unavailable".to_string())?;
-    let url = window
-        .url()
-        .map_err(|error| format!("failed to inspect desktop origin: {error}"))?;
-    if !admits_native_command_origin(&url.origin().ascii_serialization()) {
-        return Err(
-            "secure-local-connections setup is available only from the production desktop origin"
-                .to_string(),
-        );
-    }
-    Ok(())
-}
-
 #[command]
 fn secure_local_connections_status(app: AppHandle) -> Result<SecureLocalConnectionsStatus, String> {
-    secure_connections_renderer_precheck(&app)?;
     run_ca_setup_command(&app, "status")
 }
 
@@ -288,7 +305,6 @@ fn secure_local_connections_status(app: AppHandle) -> Result<SecureLocalConnecti
 async fn secure_local_connections_setup(
     app: AppHandle,
 ) -> Result<SecureLocalConnectionsStatus, String> {
-    secure_connections_renderer_precheck(&app)?;
     tauri::async_runtime::spawn_blocking(move || run_ca_setup_command(&app, "setup"))
         .await
         .map_err(|error| format!("secure-local-connections setup task failed: {error}"))?
@@ -439,7 +455,7 @@ async fn navigate_to_desktop_dashboard(app: AppHandle, fast_only: Option<bool>) 
             }
             let trusted = tauri::async_runtime::spawn_blocking(move || {
                 let status = run_local_runtime(&config_app, "status", &read_desktop_config(&config_app)?)?;
-                if status.dashboard_ready && admits_native_command_origin(&status.dashboard_origin) {
+                if status.dashboard_ready && status.dashboard_origin == PRODUCTION_ORIGIN {
                     return Ok(());
                 }
                 Err(status.detail.unwrap_or_else(|| "The trusted local dashboard is not ready.".to_string()))
@@ -729,11 +745,10 @@ fn native_context() -> tauri::Context<tauri::Wry> {
 
 pub fn run() {
     desktop_startup::start();
-    let preview = native_preview::configuration()
-        .expect("invalid native preview configuration; production bootstrap refused");
-    let launch_context = NativeLaunchContext(preview.clone());
+    let launch = NativeLaunch::resolve()
+        .expect("invalid native launch configuration; production bootstrap refused");
     let mut context = native_context();
-    if let Some(config) = &preview {
+    if let Some(config) = launch.preview() {
         for window in &mut context.config_mut().app.windows {
             window.url =
                 tauri::WebviewUrl::External(config.initial_url().expect("invalid preview route"));
@@ -742,9 +757,7 @@ pub fn run() {
             window.focus = true;
         }
     }
-    let acceptance =
-        acceptance::configuration().expect("invalid candidate acceptance configuration");
-    if let Some(config) = &acceptance {
+    if let Some(config) = launch.acceptance() {
         for window in &mut context.config_mut().app.windows {
             window.incognito = true;
             window.url = tauri::WebviewUrl::External(tauri::Url::parse(&config.origin).unwrap());
@@ -755,7 +768,7 @@ pub fn run() {
         }
     }
     #[cfg(target_os = "macos")]
-    let isolated_store_identifier = (acceptance.is_none() && isolated_home_selected()).then(|| {
+    let isolated_store_identifier = (launch.acceptance().is_none() && isolated_home_selected()).then(|| {
         assert!(
             macos_supports_custom_webkit_store(),
             "isolated Mandible desktop requires macOS 14 or newer for a separate WebKit store"
@@ -776,35 +789,35 @@ pub fn run() {
             }
         }
     }
-    let launch = window_shell_geometry::Launch::current();
+    let presentation = window_shell_geometry::Launch::current();
     for window in &mut context.config_mut().app.windows {
-        window.focus &= launch.takes_focus();
+        window.focus &= presentation.takes_focus();
     }
     // A background launch's windows open unfocused, which leaves them behind other applications until presented.
     #[cfg(target_os = "macos")]
-    let present_main = launch == window_shell_geometry::Launch::Background
+    let present_main = presentation == window_shell_geometry::Launch::Background
         && context.config().app.windows.iter().any(|window| window.label == "main" && window.visible);
-    let unattended = acceptance.is_some();
+    let unattended = launch.acceptance().is_some();
+    let host_script = native_frame::host_initialization_script(&launch);
     #[allow(unused_mut)]
     let mut builder = tauri::Builder::default();
-    if preview.is_none() {
+    if launch.host_operations() {
         builder = builder.plugin(tauri_plugin_deep_link::init());
     }
     let mut app = builder
-        .manage(launch_context)
+        .manage(launch)
         .manage(desktop_startup::FrameState::default())
         .plugin(
             tauri::plugin::Builder::<tauri::Wry, ()>::new("native-host")
-                .js_init_script(native_frame::host_initialization_script(preview.is_none()))
+                .js_init_script(host_script)
                 .build(),
         )
         .plugin(
             tauri::plugin::Builder::<tauri::Wry, ()>::new("native-preview-navigation")
                 .on_navigation(|webview, url| {
-                    let context = webview.state::<NativeLaunchContext>();
-                    context
-                        .0
-                        .as_ref()
+                    webview
+                        .state::<NativeLaunch>()
+                        .preview()
                         .map_or(true, |preview| preview.permits(url))
                 })
                 .build(),
@@ -818,11 +831,10 @@ pub fn run() {
             native_frame::page_loaded(webview, payload.event());
         })
         .setup(move |app| {
-            if let Some(config) = &acceptance {
-                acceptance::install(app, config)?;
-            }
-            if let Some(config) = &preview {
-                native_preview::install(app, config)?;
+            match &*app.state::<NativeLaunch>() {
+                NativeLaunch::Production => {}
+                NativeLaunch::Preview(config) => native_preview::install(app, config)?,
+                NativeLaunch::Acceptance(config) => acceptance::install(app, config)?,
             }
             if let Some(identifier) = isolated_store_identifier {
                 for window in app
@@ -860,7 +872,7 @@ pub fn run() {
                     }
                 }
             }
-            if preview.is_some() {
+            if !app.state::<NativeLaunch>().host_operations() {
                 return Ok(());
             }
             let setup_item = MenuItemBuilder::with_id(
@@ -923,7 +935,7 @@ pub fn run() {
     // no Dock icon, no menu bar, and no focus taken at launch. The policy must be
     // set before the event loop launches, because launch activates the app.
     #[cfg(target_os = "macos")]
-    if unattended || launch == window_shell_geometry::Launch::Background {
+    if unattended || presentation == window_shell_geometry::Launch::Background {
         app.set_activation_policy(tauri::ActivationPolicy::Prohibited);
     }
     app.run(|_, _| {});
@@ -955,8 +967,7 @@ fn isolated_webkit_store_identifier(home: &Path) -> [u8; 16] {
 #[cfg(test)]
 mod tests {
     use super::{
-        admits_native_command_origin, is_dashboard_origin, is_secure_connections_setup_link,
-        resolve_user_path_from, PRODUCTION_ORIGIN,
+        is_dashboard_origin, is_secure_connections_setup_link, resolve_user_path_from,
     };
 
     #[test]
@@ -994,25 +1005,6 @@ mod tests {
             resolve_user_path_from("~/tilde-root/", home),
             home.join("tilde-root")
         );
-    }
-
-    #[test]
-    fn privileged_native_setup_is_pinned_to_https_production() {
-        assert_eq!(PRODUCTION_ORIGIN, "https://app.mandible.localhost:19420");
-        assert!(admits_native_command_origin(PRODUCTION_ORIGIN));
-        for denied in [
-            "https://preview-0123456789abcdef.mandible.localhost:19421",
-            "http://127.0.0.1:19420",
-            "http://localhost:19420",
-            "http://127.0.0.1:19421",
-            "http://localhost:19421",
-            "https://app.mandible.localhost:19421",
-        ] {
-            assert!(
-                !admits_native_command_origin(denied),
-                "unexpected native admission: {denied}"
-            );
-        }
     }
 
     #[cfg(target_os = "macos")]
