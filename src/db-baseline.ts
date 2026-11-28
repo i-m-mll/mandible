@@ -39,7 +39,7 @@ import { ANTIGRAVITY_PROVIDER_SCHEMA_SQL } from "./antigravity-provider-schema.j
  * `test/db-migration-convergence.test.ts` migrates the frozen floor-version fixture to
  * head and fails if the two representations disagree.
  */
-export const BASELINE_SCHEMA_VERSION = 261;
+export const BASELINE_SCHEMA_VERSION = 262;
 
 export const FROZEN_REQUEST_REVIEW_COLUMNS_SQL = [
   "ALTER TABLE auth_requests ADD COLUMN merge_effective_head_sha TEXT",
@@ -276,12 +276,13 @@ export const LEDGER_SESSION_ISSUE_LINKS_SCHEMA_SQL = `CREATE TABLE ledger_sessio
 
 export const USER_SETTINGS_SCHEMA_SQL = `CREATE TABLE user_settings (
         user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-        key TEXT NOT NULL CHECK(key IN ('app_rail_order', 'ui_font_face', 'ui_font_size', 'detail_font_face', 'detail_font_size', 'managed_chat_defaults', 'chat_stream_max_width_px')),
+        key TEXT NOT NULL,
         value TEXT NOT NULL,
         revision INTEGER NOT NULL CHECK(revision >= 1),
         updated_at INTEGER NOT NULL,
         PRIMARY KEY(user_id, key)
       )`;
+
 
 const CONVERSATION_SOURCE_SCHEMA_SQL: readonly string[] = [
   `CREATE TABLE conversation_sources (

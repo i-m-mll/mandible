@@ -858,7 +858,7 @@ export function IssuesView({
                   onKeyDown={navigation.onKeyDown}
                   onClick={() => selectIssue(item.repo, item.issue.id)}
                 >
-                  <span aria-hidden="true"><StatusIndicator entry={issueState(item.issue.status, item.issue.resolution)} display="icon" /></span>
+                  <StatusIndicator entry={issueState(item.issue.status, item.issue.resolution)} display="icon" />
                   <span
                     className="issues-item__title"
                     dangerouslySetInnerHTML={{ __html: renderInlineMarkdown(item.issue.title) }}

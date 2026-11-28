@@ -1,4 +1,5 @@
 import { fitPanes, type PaneLayout } from '@window-shell/browser/layout';
+import { commandControl, type MandibleCommand } from './commands';
 import { Icon } from './components/icons/Icon';
 import { appTip } from './components/shared/AppHoverTips';
 import { ResizeSeparator } from './components/shared/ResizeSeparator';
@@ -314,29 +315,24 @@ export function overlayDrawer(preferred: number, available: number): DrawerLayou
 }
 
 export function AppRightSidebarToggleButton({
-  descriptor,
+  command,
   buttonRef,
   open,
-  onOpenChange,
   className = '',
 }: {
-  descriptor: AppRightSidebarDescriptor;
+  command: MandibleCommand;
   buttonRef?: Ref<HTMLButtonElement>;
   open: boolean;
-  onOpenChange(open: boolean): void;
   className?: string;
 }): JSX.Element {
-  const label = `${open ? 'Hide' : 'Show'} ${descriptor.ariaLabel}`;
   return (
     <button
       ref={buttonRef}
       type="button"
       className={`app-right-sidebar-toggle${className ? ` ${className}` : ''}`}
-      aria-label={label}
       aria-controls="app-right-sidebar"
       aria-pressed={open}
-      {...appTip(label)}
-      onClick={() => onOpenChange(!open)}
+      {...commandControl(command)}
     >
       <Icon name="rightSidebar" size={18} />
     </button>

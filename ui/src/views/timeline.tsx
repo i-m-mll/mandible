@@ -1,3 +1,4 @@
+import { useRegisterCommands, type MandibleCommand } from '../commands';
 import { NativeSelect } from '../components/shared/NativeSelect';
 import { CommitInput } from '../components/shared/CommitInput';
 import { Icon } from '../components/icons/Icon';
@@ -692,11 +693,6 @@ function isEditableFilterRoot(
     && Boolean(row.row_spec)
     && !isResidualRow(row)
     && filterRows.some((spec) => spec.id === row.row_spec?.id);
-}
-
-function isInputElement(target: EventTarget | null): boolean {
-  const tag = (target as HTMLElement | null)?.tagName?.toLowerCase();
-  return tag === 'input' || tag === 'textarea' || tag === 'select' || tag === 'button';
 }
 
 function rowKindClass(kind: TimelineRowOccurrence['kind']): string {
@@ -1566,27 +1562,15 @@ export function TimelineView({ repos, params, sidebarHidden = false, refreshToke
     selectRow(next);
   }, [selectRow, viewState.selectedRowOccurrenceId, visibleRows]);
 
-  useEffect(() => {
-    if (!active) return undefined;
-    const handleKeyDown = (event: KeyboardEvent) => {
-      if (isInputElement(event.target)) return;
-      if (event.key === 'ArrowRight') {
-        event.preventDefault();
-        navigateEvent(1);
-      } else if (event.key === 'ArrowLeft') {
-        event.preventDefault();
-        navigateEvent(-1);
-      } else if (event.key === 'ArrowDown') {
-        event.preventDefault();
-        navigateRow(1);
-      } else if (event.key === 'ArrowUp') {
-        event.preventDefault();
-        navigateRow(-1);
-      }
-    };
-    window.addEventListener('keydown', handleKeyDown);
-    return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [active, navigateEvent, navigateRow]);
+  const stepCommand = (id: string, title: string, key: string, step: () => void): MandibleCommand => ({
+    id: `timeline.${id}`, title, context: 'view', shortcut: { key }, repeats: true, enabled: true, run: step,
+  });
+  useRegisterCommands([
+    stepCommand('nextEvent', 'Next event', 'ArrowRight', () => navigateEvent(1)),
+    stepCommand('previousEvent', 'Previous event', 'ArrowLeft', () => navigateEvent(-1)),
+    stepCommand('nextRow', 'Next row', 'ArrowDown', () => navigateRow(1)),
+    stepCommand('previousRow', 'Previous row', 'ArrowUp', () => navigateRow(-1)),
+  ]);
 
   const axisTicks = useMemo(() => {
     return generateTimelineTicks(viewport, timeViewportWidthPx, {

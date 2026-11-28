@@ -1,5 +1,6 @@
 import { Icon, type IconName } from '../icons/Icon';
-import { type ReactNode, useEffect, useRef, type FocusEventHandler } from 'react';
+import { type ReactNode, useRef, type FocusEventHandler } from 'react';
+import { useRegisterCommands } from '../../commands';
 import { appTip } from './AppHoverTips';
 import { useAnchoredMenu } from '../../hooks/useAnchoredMenu';
 
@@ -76,32 +77,19 @@ export function SidebarSearchFilterHeader(props: SidebarSearchFilterHeaderProps)
     matchAnchorWidth: true,
   });
 
-  useEffect(() => {
-    if (props.captureFindShortcut === false) return undefined;
-    const focusViewSearch = (event: KeyboardEvent) => {
-      if (
-        event.defaultPrevented
-        || event.isComposing
-        || event.altKey
-        || event.shiftKey
-        || (!event.metaKey && !event.ctrlKey)
-        || event.key.toLowerCase() !== 'f'
-      ) {
-        return;
-      }
-      const input = inputRef.current
-        ?? rootRef.current?.querySelector<HTMLInputElement>('input')
-        ?? null;
-      if (!input || input.disabled || isInsideInactivePanel(input)) return;
-      const target = event.target;
-      if (target instanceof HTMLElement && target !== input && isEditableTarget(target)) return;
-      event.preventDefault();
-      input.focus();
-      input.select();
-    };
-    window.addEventListener('keydown', focusViewSearch);
-    return () => window.removeEventListener('keydown', focusViewSearch);
-  }, [props.captureFindShortcut]);
+  const findInput = () => {
+    const input = inputRef.current ?? rootRef.current?.querySelector<HTMLInputElement>('input') ?? null;
+    return input && !input.disabled && !isInsideInactivePanel(input) ? input : null;
+  };
+  useRegisterCommands(props.captureFindShortcut === false ? [] : [{
+    id: 'view.find', title: props.searchAriaLabel, context: 'view', shortcut: { key: 'F', primary: true }, enabled: true,
+    available: () => findInput() !== null,
+    run: () => {
+      const input = findInput();
+      input?.focus();
+      input?.select();
+    },
+  }]);
 
   return (
     <div ref={rootRef} className={rootClass} onBlur={props.onBlurWithin} data-testid={props.testId}>
@@ -192,11 +180,4 @@ export function SidebarCountBadge({ count = 0 }: { count?: number }) {
 
 function isInsideInactivePanel(input: HTMLInputElement): boolean {
   return input.closest('[hidden], [aria-hidden="true"]') !== null;
-}
-
-function isEditableTarget(target: HTMLElement): boolean {
-  return target instanceof HTMLInputElement
-    || target instanceof HTMLTextAreaElement
-    || target instanceof HTMLSelectElement
-    || target.isContentEditable;
 }

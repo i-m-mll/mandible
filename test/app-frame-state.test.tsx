@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { frameCommands } from './helpers/frame-commands';
 import { createContext, useCallback, useContext, useState } from 'react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen, waitFor, within } from './helpers/dom';
@@ -50,7 +51,7 @@ function Harness() {
     <button onClick={() => setRevision(n => n + 1)}>Reconcile</button>
     <span aria-label="Liquid Glass available">{String(liquidGlassRegular)}</span>
     <output aria-label="Chosen item">{chosen}</output>
-    <AppFrame navigation={{ canBack: true, canForward: true, href: '', entryId: 'fixture', revision: 0, back: () => window.history.back(), forward: () => window.history.forward() }} rail={null} headerHostRef={setHost} hasMainHeader={owners > 0} viewSidebarAvailable={false} viewSidebarOpen={false} onViewSidebarToggle={() => undefined} rightSidebar={descriptor} rightSidebarOpen={open} onRightSidebarOpenChange={setOpen}>
+    <AppFrame commands={frameCommands({ rightSidebarOpen: open, onRightSidebarOpenChange: setOpen })} rail={null} headerHostRef={setHost} hasMainHeader={owners > 0} viewSidebarAvailable={false} viewSidebarOpen={false} rightSidebar={descriptor} rightSidebarOpen={open}>
       <section hidden={route !== 'chat'}>
         <AppShellProvider value={{ ...context, active: route === 'chat' }}>
           <Selection.Provider value={`selected-${revision}`}>

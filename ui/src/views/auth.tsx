@@ -250,7 +250,7 @@ function AuthPrerequisiteItem({ prerequisite, findRequest, onSelect, row }: {
       if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
       event.preventDefault();
       onSelect(reference);
-    }}><span aria-hidden="true"><StatusIndicator entry={relabel(step, stateLabel)} display="icon" /></span>
+    }}><StatusIndicator entry={relabel(step, stateLabel)} display="icon" />
     <span className="issue-pill__id">{short}</span></a>;
 }
 
@@ -1798,7 +1798,7 @@ function AuthSidebarItem({
   const repo = request.repo && request.repo.trim() ? request.repo.trim() : null;
 
   return <RequestListRow requestId={id} selection="current" selected={selected} onSelect={() => onSelect(id)}
-    leading={<span aria-hidden="true"><StatusIndicator entry={statusEntry} display="icon" /></span>}
+    leading={<StatusIndicator entry={statusEntry} display="icon" />}
     title={<span dangerouslySetInnerHTML={{ __html: linkifyArtifactRefs(renderInlineMarkdown(getAuthTitle(request))) }} />}
     metadata={<>
       {repo && <span className="auth-sidebar-item__repo" {...appTip(repo)}>{repo}</span>}
