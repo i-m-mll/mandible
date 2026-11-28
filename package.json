@@ -71,6 +71,7 @@
     "zod": "4.3.6"
   },
   "devDependencies": {
+    "@window-shell/browser": "file:./vendor/window-shell/browser",
     "@codemirror/commands": "6.10.4",
     "@codemirror/lang-markdown": "6.5.2",
     "@codemirror/language": "6.13.1",

@@ -1289,7 +1289,9 @@ export function ConversationDetail({
     previewTarget: null,
     tab: 'overview',
   });
-  const [rightSidebarState, updateRightSidebarState] = useAppRightSidebarState('chat', { open: true, width: 420 });
+  const [rightSidebarState, updateRightSidebarState] = useAppRightSidebarState('chat', { open: true, width: 420 }, {
+    minWidth: CHAT_DETAIL_PREVIEW_MIN_WIDTH,
+  });
 
   // Bug: 84cd5ae — linked issue pills in conversation detail
   const [sessionIssueLinks, setSessionIssueLinks] = useState<Array<{ issue_id: string; repo_id: string }>>([]);

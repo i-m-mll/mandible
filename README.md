@@ -281,6 +281,8 @@ bun run test:provisioned   # test/provisioned/: browser, lockf, launchd, daemon 
 bun run iab-preview -- --json   # an isolated preview daemon on a copied database
 ```
 
+The native build and browser styles use the shared window shell at the signed commit pinned in `vendor/window-shell`. Initialize that submodule before installing dependencies or building. For a local-only source, set the submodule URL for the checkout to the registered shell repository and initialize with Git's file transport allowed for that command.
+
 The gate and its admission policy are described in [test/README.md](test/README.md). Schema changes are numbered migrations in `src/db-migrations.ts`, never edits to existing ones. Do not commit `dist/` or `ui/dist/`; the post-merge hook rebuilds them. Every capability change ships with its interface-contract text in the same change, and `cli/command-syntax.json` is the one source for command synopses.
 
 The repository's own agent instructions are in [AGENTS.md](AGENTS.md).

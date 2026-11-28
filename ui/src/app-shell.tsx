@@ -1,9 +1,12 @@
+import { fitPanes, type PaneLayout } from '@window-shell/browser/layout';
 import { Icon } from './components/icons/Icon';
 import { appTip } from './components/shared/AppHoverTips';
+import { ResizeSeparator } from './components/shared/ResizeSeparator';
 import { createContext, type ComponentChildren, type Ref, type RefObject } from 'preact';
 import { useCallback, useContext, useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks';
 import { createCoalescedRefresh, type CoalescedRefresh, type RefreshRun } from './lib/coalesced-refresh';
 import { IconTabList } from './components/shared/IconTabList';
+import { APP_RIGHT_SIDEBAR_DEFAULT_MIN_WIDTH, APP_RIGHT_SIDEBAR_DEFAULT_MAX_WIDTH } from './right-sidebar-state';
 
 type AppRightSidebarCommon = {
   id: string;
@@ -16,58 +19,11 @@ type AppRightSidebarCommon = {
   onWidthChange(width: number): void;
 };
 
-export type AppRightSidebarLayout = {
-  presentation: 'dock';
-  effectiveWidth: number;
-  minWidth: number;
-  maxWidth: number;
-};
-
-export const APP_FRAME_CONTROLS_OFFSET = 12;
+export type DrawerLayout = PaneLayout & { presentation: 'dock' | 'overlay' };
 
 export const APP_RAIL_WIDTHS = { icons: 44.8, both: 208 } as const;
 
-export const APP_RIGHT_SIDEBAR_DEFAULT_MIN_WIDTH = 300;
-export const APP_RIGHT_SIDEBAR_DEFAULT_MAX_WIDTH = 720;
 export const CHAT_DETAIL_PREVIEW_MIN_WIDTH = 360;
-export const RIGHT_SIDEBAR_AUTO_COLLAPSE_WIDTH = 1100;
-export const VIEW_SIDEBAR_AUTO_COLLAPSE_WIDTH = 700;
-
-export type ResponsiveSidebarThresholdState = {
-  rightNarrow: boolean;
-  viewNarrow: boolean;
-};
-
-export type ResponsiveSidebarThresholdTransition = {
-  state: ResponsiveSidebarThresholdState;
-  closeRight: boolean;
-  closeView: boolean;
-};
-
-export const WIDE_RESPONSIVE_SIDEBAR_STATE: ResponsiveSidebarThresholdState = {
-  rightNarrow: false,
-  viewNarrow: false,
-};
-
-export function responsiveSidebarThresholdTransition(
-  previous: ResponsiveSidebarThresholdState,
-  viewportWidth: number,
-  available: { right: boolean; view: boolean } = { right: true, view: true },
-): ResponsiveSidebarThresholdTransition {
-  const belowRightThreshold = viewportWidth < RIGHT_SIDEBAR_AUTO_COLLAPSE_WIDTH;
-  const belowViewThreshold = viewportWidth < VIEW_SIDEBAR_AUTO_COLLAPSE_WIDTH;
-  const rightNarrow = belowRightThreshold
-    ? available.right || previous.rightNarrow
-    : false;
-  const viewNarrow = belowViewThreshold
-    ? available.view || previous.viewNarrow
-    : false;
-  return {
-    state: { rightNarrow, viewNarrow },
-    closeRight: belowRightThreshold && available.right && !previous.rightNarrow,
-    closeView: belowViewThreshold && available.view && !previous.viewNarrow,
-  };
-}
 
 export type AppRightSidebarDescriptor = AppRightSidebarCommon & (
   | { kind: 'panel'; title: string; icon?: ComponentChildren; content: ComponentChildren }
@@ -94,7 +50,8 @@ export type AppShellContextValue = {
   registerInitialRouteLoad(promise: Promise<unknown>): void;
   setRightSidebarOpen?(open: boolean): void;
   setViewSidebarWidth(width: number | null): void;
-  viewSidebarWidth?: number | null;
+  viewSidebarLayout?: DrawerLayout;
+  previewViewSidebarWidth?(width: number | null): void;
   active: boolean;
   frameHeaderHost?: HTMLElement | null;
   registerFrameHeader?(): () => void;
@@ -319,52 +276,42 @@ export function useRegisterAppRightSidebar(descriptor: AppRightSidebarDescriptor
   }, [active, descriptor, updateRightSidebar]);
 }
 
-export function appRightSidebarWidthBounds(
-  minWidth: number | undefined,
-  maxWidth: number | undefined,
-  viewportWidth: number,
-): { min: number; max: number } {
-  const min = minWidth ?? APP_RIGHT_SIDEBAR_DEFAULT_MIN_WIDTH;
-  const configuredMax = maxWidth ?? APP_RIGHT_SIDEBAR_DEFAULT_MAX_WIDTH;
-  return { min, max: Math.max(min, Math.min(configuredMax, Math.floor(viewportWidth * 0.6))) };
-}
+const MAIN_MINIMUM_WIDTH = 202;
+const closedDrawer: PaneLayout = { open: false, size: 0, min: 0, max: 0 };
 
-export function resolveAppRightSidebarLayout(
-  descriptor: Pick<AppRightSidebarCommon, 'width' | 'minWidth' | 'maxWidth'>,
-  viewportWidth: number,
-  availableWidth = viewportWidth,
-): AppRightSidebarLayout {
-  const requestedBounds = appRightSidebarWidthBounds(descriptor.minWidth, descriptor.maxWidth, viewportWidth);
-  const max = Math.max(120, Math.min(requestedBounds.max, availableWidth - 202));
-  const bounds = { min: Math.min(requestedBounds.min, max), max };
-  return {
-    presentation: 'dock',
-    effectiveWidth: Math.max(bounds.min, Math.min(bounds.max, descriptor.width)),
-    minWidth: bounds.min,
-    maxWidth: bounds.max,
-  };
-}
+type DrawerIntent = { open: boolean; width: number; minWidth?: number; maxWidth?: number };
 
-export function resolveAppFrameGeometry({ viewportWidth, railWidth, viewSidebarWidth, rightSidebar, rightSidebarOpen, nativeControlsReservation = 0 }: {
+export function resolveAppFrameGeometry({ viewportWidth, railWidth, navigationWidth, viewSidebar, rightSidebar }: {
   viewportWidth: number;
   railWidth: number;
-  viewSidebarWidth: number | null;
-  rightSidebar: Pick<AppRightSidebarCommon, 'width' | 'minWidth' | 'maxWidth'>;
-  rightSidebarOpen: boolean;
-  nativeControlsReservation?: number;
-}): { viewSidebarWidth: number | null; rightSidebarLayout: AppRightSidebarLayout } {
-  // Center the browser's 34px logo slot over the rail; native reserves its glyph inset.
-  // Include the three 34px controls, 2px gaps and 8px trailing padding.
-  const minimumNavigationWidth = (nativeControlsReservation > 0 ? nativeControlsReservation + 144 : (railWidth - 34) / 2 + 34 + 116) + APP_FRAME_CONTROLS_OFFSET;
-  const minimumLeft = Math.max(122, minimumNavigationWidth - railWidth);
-  const rightSidebarLayout = resolveAppRightSidebarLayout(rightSidebar, viewportWidth, viewportWidth - railWidth - Math.max(0, minimumLeft - 122));
-  return {
-    rightSidebarLayout,
-    viewSidebarWidth: viewSidebarWidth === null ? null : Math.min(viewSidebarWidth, Math.max(
-      minimumLeft,
-      viewportWidth - railWidth - (rightSidebarOpen ? rightSidebarLayout.effectiveWidth : 0) - 80,
-    )),
-  };
+  navigationWidth: number;
+  viewSidebar: DrawerIntent | null;
+  rightSidebar: DrawerIntent | null;
+}): { left: DrawerLayout; right: DrawerLayout } {
+  const width = Math.max(0, viewportWidth - railWidth);
+  const navigationOverhang = Math.max(0, navigationWidth - railWidth);
+  const { panes: [left = closedDrawer, right = closedDrawer] } = fitPanes(
+    width, Math.max(MAIN_MINIMUM_WIDTH, navigationOverhang), [
+      {
+        open: viewSidebar?.open ?? false,
+        preferredSize: viewSidebar?.width ?? 0,
+        minSize: Math.max(viewSidebar?.minWidth ?? 0, navigationOverhang),
+        maxSize: Math.floor(viewportWidth * 0.5),
+      },
+      {
+        open: rightSidebar?.open ?? false,
+        preferredSize: rightSidebar?.width ?? 0,
+        minSize: rightSidebar?.minWidth ?? APP_RIGHT_SIDEBAR_DEFAULT_MIN_WIDTH,
+        maxSize: Math.min(rightSidebar?.maxWidth ?? APP_RIGHT_SIDEBAR_DEFAULT_MAX_WIDTH, Math.floor(viewportWidth * 0.6)),
+      },
+    ],
+  );
+  return { left: { ...left, presentation: 'dock' }, right: { ...right, presentation: 'dock' } };
+}
+
+export function overlayDrawer(preferred: number, available: number): DrawerLayout {
+  const size = Math.max(0, Math.min(preferred, available));
+  return { open: size > 0, size, min: size, max: size, presentation: 'overlay' };
 }
 
 export function AppRightSidebarToggleButton({
@@ -425,54 +372,24 @@ export function AppRightSidebarSurface({
   closeFocusRef,
   onOpenChange,
   layout,
-  open = true,
+  onPreviewWidth,
 }: {
   descriptor: AppRightSidebarDescriptor;
   onOpenChange(open: boolean): void;
-  layout?: AppRightSidebarLayout;
+  layout: DrawerLayout;
+  onPreviewWidth(width: number | null): void;
   closeFocusRef?: RefObject<HTMLButtonElement>;
-  open?: boolean;
 }): JSX.Element {
-  const resizeRef = useRef<{ pointerId: number; startX: number; startWidth: number } | null>(null);
-  const viewportWidth = typeof window === 'undefined' ? 1280 : window.innerWidth;
-  const resolvedLayout = layout ?? resolveAppRightSidebarLayout(descriptor, viewportWidth);
-  const bounds = { min: resolvedLayout.minWidth, max: resolvedLayout.maxWidth };
   const detailOwnsScroll = descriptor.kind === 'tabs'
-    && descriptor.tabs.find((tab) => tab.id === descriptor.activeTab)?.scrollOwner === 'detail';
-  const startResize = useCallback((event: JSX.TargetedPointerEvent<HTMLDivElement>) => {
-    event.preventDefault();
-    resizeRef.current = { pointerId: event.pointerId, startX: event.clientX, startWidth: resolvedLayout.effectiveWidth };
-    event.currentTarget.setPointerCapture(event.pointerId);
-  }, [resolvedLayout.effectiveWidth]);
-  const moveResize = useCallback((event: JSX.TargetedPointerEvent<HTMLDivElement>) => {
-    const drag = resizeRef.current;
-    if (!drag || drag.pointerId !== event.pointerId) return;
-    const next = drag.startWidth + drag.startX - event.clientX;
-    descriptor.onWidthChange(Math.max(bounds.min, Math.min(bounds.max, next)));
-  }, [bounds.max, bounds.min, descriptor]);
-  const stopResize = useCallback((event: JSX.TargetedPointerEvent<HTMLDivElement>) => {
-    if (resizeRef.current?.pointerId !== event.pointerId) return;
-    resizeRef.current = null;
-    if (event.currentTarget.hasPointerCapture(event.pointerId)) event.currentTarget.releasePointerCapture(event.pointerId);
-  }, []);
-  const resizeByKeyboard = useCallback((event: JSX.TargetedKeyboardEvent<HTMLDivElement>) => {
-    if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return;
-    event.preventDefault();
-    const next = event.key === 'Home'
-      ? bounds.min
-      : event.key === 'End'
-        ? bounds.max
-        : resolvedLayout.effectiveWidth + (event.key === 'ArrowLeft' ? 16 : -16);
-    descriptor.onWidthChange(Math.max(bounds.min, Math.min(bounds.max, next)));
-  }, [bounds.max, bounds.min, descriptor, resolvedLayout.effectiveWidth]);
+    && descriptor.tabs.find(tab => tab.id === descriptor.activeTab)?.scrollOwner === 'detail';
   return (
     <aside
       id="app-right-sidebar"
-      className={`app-right-sidebar app-right-sidebar--${resolvedLayout.presentation}${detailOwnsScroll ? ' app-right-sidebar--detail-scroll' : ''}`}
+      className={`app-right-sidebar app-right-sidebar--${layout.presentation}${detailOwnsScroll ? ' app-right-sidebar--detail-scroll' : ''}`}
       aria-label={descriptor.ariaLabel}
-      hidden={!open}
-      data-presentation={resolvedLayout.presentation}
-      style={{ '--app-right-sidebar-effective-width': `${resolvedLayout.effectiveWidth}px` } as JSX.CSSProperties}
+      hidden={!layout.open}
+      data-presentation={layout.presentation}
+      style={{ '--app-right-sidebar-effective-width': `${layout.size}px` } as JSX.CSSProperties}
       onKeyDown={(event) => {
         if (event.key !== 'Escape') return;
         event.preventDefault();
@@ -480,21 +397,11 @@ export function AppRightSidebarSurface({
         onOpenChange(false);
       }}
     >
-      <div
-        className="app-right-sidebar__resize"
-        role="separator"
-        tabIndex={0}
-        aria-orientation="vertical"
-        aria-label={`Resize ${descriptor.ariaLabel}`}
-        aria-valuemin={bounds.min}
-        aria-valuemax={bounds.max}
-        aria-valuenow={resolvedLayout.effectiveWidth}
-        onPointerDown={startResize}
-        onPointerMove={moveResize}
-        onPointerUp={stopResize}
-        onPointerCancel={stopResize}
-        onKeyDown={resizeByKeyboard}
-      />
+      {layout.open && layout.presentation === 'dock' ? (
+        <ResizeSeparator className="app-right-sidebar__resize" label={`Resize ${descriptor.ariaLabel}`}
+          controls="app-right-sidebar" direction={-1} layout={layout}
+          onPreview={onPreviewWidth} onResize={descriptor.onWidthChange} />
+      ) : null}
       <div className="app-right-sidebar__body">
         {descriptor.kind === 'panel' ? descriptor.content : descriptor.tabs.map((tab) => (
           <div key={tab.id} id={`app-right-sidebar-panel-${tab.id}`} role="tabpanel" aria-labelledby={`app-right-sidebar-tab-${tab.id}`} hidden={descriptor.activeTab !== tab.id}>

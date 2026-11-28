@@ -2,6 +2,9 @@ node_modules/
 .cache/typescript/
 dist/
 vendor/
+!/vendor/
+/vendor/*
+!/vendor/window-shell
 *.db
 *.db-wal
 *.db-shm

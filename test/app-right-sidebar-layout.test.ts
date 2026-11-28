@@ -1,66 +1,39 @@
 import { describe, expect, it } from 'vitest';
+import { overlayDrawer, resolveAppFrameGeometry } from '../ui/src/app-shell';
 
-import {
-  RIGHT_SIDEBAR_AUTO_COLLAPSE_WIDTH,
-  VIEW_SIDEBAR_AUTO_COLLAPSE_WIDTH,
-  WIDE_RESPONSIVE_SIDEBAR_STATE,
-  responsiveSidebarThresholdTransition,
-} from '../ui/src/app-shell';
-
-describe('app right-sidebar layout', () => {
-  it('closes the right sidebar once on threshold entry', () => {
-    const entered = responsiveSidebarThresholdTransition(
-      WIDE_RESPONSIVE_SIDEBAR_STATE,
-      RIGHT_SIDEBAR_AUTO_COLLAPSE_WIDTH - 1,
-    );
-    expect(entered).toMatchObject({ closeRight: true, closeView: false });
-    expect(responsiveSidebarThresholdTransition(entered.state, RIGHT_SIDEBAR_AUTO_COLLAPSE_WIDTH - 50))
-      .toMatchObject({ closeRight: false, closeView: false });
-    expect(responsiveSidebarThresholdTransition(WIDE_RESPONSIVE_SIDEBAR_STATE, 962))
-      .toMatchObject({ closeRight: true, closeView: false });
+describe('app sidebar layout', () => {
+  const left = { open: true, width: 320, minWidth: 260 };
+  const right = { open: true, width: 420, minWidth: 360 };
+  const layout = (viewportWidth: number) => resolveAppFrameGeometry({
+    viewportWidth, railWidth: 45, navigationWidth: 195, viewSidebar: left, rightSidebar: right,
   });
 
-  it('defers threshold consumption until the active sidebar owner is available', () => {
-    const pending = responsiveSidebarThresholdTransition(
-      WIDE_RESPONSIVE_SIDEBAR_STATE,
-      RIGHT_SIDEBAR_AUTO_COLLAPSE_WIDTH - 1,
-      { right: false, view: false },
-    );
-    expect(pending).toMatchObject({
-      state: WIDE_RESPONSIVE_SIDEBAR_STATE,
-      closeRight: false,
-      closeView: false,
+  it('derives a fold at narrow startup and restores both exact widths', () => {
+    expect(layout(600)).toMatchObject({
+      left: { open: true, size: 300 }, right: { open: false, size: 0 },
     });
-    expect(responsiveSidebarThresholdTransition(
-      pending.state,
-      RIGHT_SIDEBAR_AUTO_COLLAPSE_WIDTH - 1,
-      { right: true, view: false },
-    )).toMatchObject({ closeRight: true, closeView: false });
+    expect(layout(1280)).toMatchObject({
+      left: { open: true, size: 320 }, right: { open: true, size: 420 },
+    });
+    expect(layout(400)).toMatchObject({
+      left: { open: false }, right: { open: false },
+    });
+    expect(layout(1280).right.size).toBe(right.width);
   });
 
-  it('respects manual reopening until exit re-arms the threshold', () => {
-    const entered = responsiveSidebarThresholdTransition(
-      WIDE_RESPONSIVE_SIDEBAR_STATE,
-      RIGHT_SIDEBAR_AUTO_COLLAPSE_WIDTH - 1,
-    );
-    const afterManualReopen = responsiveSidebarThresholdTransition(
-      entered.state,
-      RIGHT_SIDEBAR_AUTO_COLLAPSE_WIDTH - 20,
-    );
-    expect(afterManualReopen.closeRight).toBe(false);
-    const exited = responsiveSidebarThresholdTransition(
-      afterManualReopen.state,
-      RIGHT_SIDEBAR_AUTO_COLLAPSE_WIDTH,
-    );
-    expect(exited.closeRight).toBe(false);
-    expect(responsiveSidebarThresholdTransition(exited.state, RIGHT_SIDEBAR_AUTO_COLLAPSE_WIDTH - 1).closeRight)
-      .toBe(true);
+  it('keeps a deliberate narrow reveal within the workspace', () => {
+    expect(overlayDrawer(420, 300)).toEqual({
+      open: true, size: 300, min: 300, max: 300, presentation: 'overlay',
+    });
+    expect(right).toEqual({ open: true, width: 420, minWidth: 360 });
   });
 
-  it('collapses both sidebars together on first entry below the narrower threshold', () => {
-    expect(responsiveSidebarThresholdTransition(
-      WIDE_RESPONSIVE_SIDEBAR_STATE,
-      VIEW_SIDEBAR_AUTO_COLLAPSE_WIDTH - 1,
-    )).toMatchObject({ closeRight: true, closeView: true });
+  it('respects the measured chrome minimum and applies the same resize bounds', () => {
+    const bounded = resolveAppFrameGeometry({
+      viewportWidth: 1280, railWidth: 45, navigationWidth: 395,
+      viewSidebar: left, rightSidebar: { ...right, maxWidth: 500 },
+    });
+    expect(bounded.left).toMatchObject({ size: 350, min: 350 });
+    expect(bounded.right).toMatchObject({ min: 360, size: 420, max: 500 });
   });
 });

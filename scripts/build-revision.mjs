@@ -1,5 +1,6 @@
 #!/usr/bin/env bun
 import { readInstalledRelease } from './installed-release.mjs';
+import { checkedWindowShell, WINDOW_SHELL } from './window-shell-source.mjs';
 
 import { createHash } from "node:crypto";
 import fs from "node:fs";
@@ -7,7 +8,7 @@ import path from "node:path";
 import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 
-export const SOURCE_PATHS = ["package.json", ".bun-version", "bun.lock", "bunfig.toml", "tsconfig.json", "src", "ui", "scripts", "bin", "cli", "config", "src-tauri"];
+export const SOURCE_PATHS = ["package.json", ".bun-version", "bun.lock", "bunfig.toml", "tsconfig.json", "src", "ui", "scripts", "bin", "cli", "config", "src-tauri", ".gitmodules", WINDOW_SHELL];
 
 export function isBuildSourcePath(file) {
   return SOURCE_PATHS.some(source => file === source || file.startsWith(`${source}/`));
@@ -28,6 +29,13 @@ export function trackedSourceDigest(root) {
   const files = listed.stdout.split("\0").filter(Boolean).sort();
   const hash = createHash("sha256");
   for (const file of files) {
+    if (file === WINDOW_SHELL) {
+      hash.update(file);
+      hash.update("\0");
+      hash.update(checkedWindowShell(root).commit);
+      hash.update("\0");
+      continue;
+    }
     const absolute = path.join(root, file);
     if (!fs.existsSync(absolute) || !fs.statSync(absolute).isFile()) {
       throw new Error(`Built daemon source is missing or not a regular file: ${file}`);

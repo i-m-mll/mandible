@@ -1,20 +1,14 @@
+@import "@window-shell/browser/tokens.css";
+@import "@window-shell/browser/frame.css";
+
 :root {
   color-scheme: dark;
+  --shell-tooltip-surface: rgba(12, 17, 24, 0.96);
+  --shell-tooltip-shadow: var(--shadow-soft);
+  --shell-focus-color: var(--accent-fg);
   --surface-glass-regular: transparent;
 
   /* Tier 1: primitives */
-  --neutral-1: #0b0f14;
-  --neutral-2: #111821;
-  --neutral-3: #151d27;
-  --neutral-4: #17202a;
-  --neutral-5: #243244;
-  --neutral-6: #334155;
-  --neutral-7: #5f6b7a;
-  --neutral-8: #7d8794;
-  --neutral-9: #9aa4b2;
-  --neutral-10: #b0b8c4;
-  --neutral-11: #cbd5e1;
-  --neutral-12: #e6edf3;
 
   --blue-fg: #4da3ff;
   --blue-border: rgba(77, 163, 255, 0.3);
@@ -38,106 +32,35 @@
   --purple-border: rgba(168, 85, 247, 0.3);
   --purple-bg: rgba(168, 85, 247, 0.15);
 
-  --space-1: 4px;
-  --space-2: 8px;
-  --space-3: 12px;
-  --space-4: 16px;
-  --space-5: 20px;
-  --space-6: 24px;
-  --space-7: 32px;
-  --space-8: 40px;
-
-  --text-xs: 11px;
-  --text-sm: 12px;
-  --text-md: 13px;
-  --text-lg: 14px;
-  --text-xl: 16px;
-  --leading: 1.6;
-
-  --radius-sm: 4px;
-  --radius-md: 6px;
-  --radius-lg: 10px;
-  --radius-panel: 12px;
   --radius-chat-surface: 18px;
 
-  --neutral-alpha-01: rgba(255, 255, 255, 0.01);
-  --neutral-alpha-02: rgba(255, 255, 255, 0.02);
-  --neutral-alpha-025: rgba(255, 255, 255, 0.025);
-  --neutral-alpha-03: rgba(255, 255, 255, 0.03);
-  --neutral-alpha-035: rgba(255, 255, 255, 0.035);
-  --neutral-alpha-04: rgba(255, 255, 255, 0.04);
-  --neutral-alpha-045: rgba(255, 255, 255, 0.045);
-  --neutral-alpha-05: rgba(255, 255, 255, 0.05);
   --message-menu-backdrop: rgba(255, 255, 255, 0.025);
-  --neutral-alpha-055: rgba(255, 255, 255, 0.055);
-  --neutral-alpha-06: rgba(255, 255, 255, 0.06);
-  --neutral-alpha-07: rgba(255, 255, 255, 0.07);
-  --neutral-alpha-08: rgba(255, 255, 255, 0.08);
-  --neutral-alpha-10: rgba(255, 255, 255, 0.1);
-  --neutral-alpha-12: rgba(255, 255, 255, 0.12);
-  --neutral-alpha-15: rgba(255, 255, 255, 0.15);
-  --neutral-alpha-16: rgba(255, 255, 255, 0.16);
-  --neutral-alpha-18: rgba(255, 255, 255, 0.18);
-  --neutral-alpha-20: rgba(255, 255, 255, 0.2);
 
-  --font-ui: system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
-  --font-ui-size: 14px;
   --font-detail: system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
   --font-detail-size: 12px;
   --font-sans: 'Space Grotesk', system-ui, sans-serif;
   --font-mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, monospace;
   --shadow-soft: 0 16px 40px rgba(0, 0, 0, 0.35);
-  --shadow-header: 0 10px 24px rgba(0, 0, 0, 0.18);
-  --shadow-rail: 10px 0 30px rgba(0, 0, 0, 0.18);
-  --shadow-panel-top: 0 -10px 24px rgba(0, 0, 0, 0.18);
-  --shadow-content-top: inset 0 18px 24px -28px rgba(0, 0, 0, 0.28);
   --shadow-composer: 0 0 18px rgba(0, 0, 0, 0.093);
-  --app-boundary-line-color: #363636;
-  --app-header-inline-inset: 18px;
-  --app-frame-header-height: 42px;
-  --app-header-height: 48px;
-  --app-header-logo-size: 22px;
-  --app-header-control-size: 34px;
-  --app-header-control-icon-size: 18px;
-  --app-header-control-icon-inline-inset: calc((var(--app-header-control-size) - var(--app-header-control-icon-size)) / 2);
-  --app-header-control-block-inset: calc((var(--app-header-height) - var(--app-header-control-size)) / 2);
-  --app-divider: #434343;
-  --app-divider-emphasis: #434343;
-  --z-app-subdivision: 70;
-  --z-anchored-menu: 200;
 
   /* Tier 2: semantic tokens */
-  --surface-main: #181818;
-  --surface-chrome: #222222;
   --surface-app: var(--surface-main);
   --surface-page: var(--surface-main);
   --surface-panel: var(--neutral-2);
   --surface-card: var(--neutral-3);
   --surface-raised: var(--neutral-4);
   --surface-app-glow: var(--neutral-4);
-  --surface-header: var(--surface-chrome);
-  --surface-rail: var(--surface-chrome);
-  --surface-sidebar: color-mix(in srgb, var(--surface-main) 70%, var(--surface-chrome));
-  --surface-toolbar: var(--surface-chrome);
   --surface-popover: rgba(12, 17, 24, 0.96);
   --surface-content: var(--surface-card);
   --surface-code: rgba(0, 0, 0, 0.3);
   --surface-inset: rgba(8, 12, 17, 0.88);
   --surface-overlay: rgba(0, 0, 0, 0.6);
   --surface-muted: var(--neutral-alpha-06);
-  --surface-hover: var(--neutral-alpha-06);
-  --surface-active: var(--neutral-alpha-08);
   --surface-selected: var(--status-info-bg);
   --surface-overlay-muted: var(--neutral-alpha-04);
   --scrim-modal: rgba(0, 0, 0, 0.6);
 
-  --text-primary: var(--neutral-12);
-  --text-header-title: #fff;
-  --text-secondary: var(--neutral-10);
-  --text-muted: var(--neutral-9);
   --text-subdued: var(--neutral-10);
-  --text-chrome-muted: #747474;
-  --text-chrome-faint: #626262;
   --text-disabled: rgba(154, 164, 178, 0.56);
   --text-inverse: #fff;
   --text-on-accent: var(--text-inverse);
@@ -146,13 +69,7 @@
   --text-primary-subtle: rgba(230, 237, 243, 0.75);
   --text-subtle: rgba(230, 237, 243, 0.72);
 
-  --border-default: var(--neutral-alpha-10);
-  --border-muted: var(--neutral-alpha-08);
-  --border-faint: var(--neutral-alpha-04);
-  --border-strong: var(--neutral-alpha-12);
   --border-focus: rgba(77, 163, 255, 0.72);
-  --chrome-icon-hover-indirect: #8A8A8A;
-  --chrome-icon-hover-direct: #DFDFDF;
 
   --accent-fg: var(--blue-fg);
   --accent-bg: var(--blue-bg);
@@ -260,20 +177,9 @@
 
 [data-theme='light'] {
   color-scheme: light;
+  --shell-tooltip-surface: #fff;
 
   /* Tier 1 light remap */
-  --neutral-1: #ffffff;
-  --neutral-2: #f5f7fb;
-  --neutral-3: #ffffff;
-  --neutral-4: #e8edf4;
-  --neutral-5: #d8e0ea;
-  --neutral-6: #b9c4d1;
-  --neutral-7: #8b97a6;
-  --neutral-8: #5f6b7a;
-  --neutral-9: #4b5563;
-  --neutral-10: #334155;
-  --neutral-11: #243244;
-  --neutral-12: #17202a;
 
   --blue-fg: #0b63ce;
   --blue-border: rgba(11, 99, 206, 0.24);
@@ -297,64 +203,27 @@
   --purple-border: rgba(124, 58, 237, 0.24);
   --purple-bg: rgba(124, 58, 237, 0.11);
 
-  --neutral-alpha-01: rgba(15, 23, 42, 0.01);
-  --neutral-alpha-02: rgba(15, 23, 42, 0.02);
-  --neutral-alpha-025: rgba(15, 23, 42, 0.025);
-  --neutral-alpha-03: rgba(15, 23, 42, 0.03);
-  --neutral-alpha-035: rgba(15, 23, 42, 0.035);
-  --neutral-alpha-04: rgba(15, 23, 42, 0.04);
-  --neutral-alpha-045: rgba(15, 23, 42, 0.045);
-  --neutral-alpha-05: rgba(15, 23, 42, 0.05);
   --message-menu-backdrop: rgba(15, 23, 42, 0.025);
-  --neutral-alpha-055: rgba(15, 23, 42, 0.055);
-  --neutral-alpha-06: rgba(15, 23, 42, 0.06);
-  --neutral-alpha-07: rgba(15, 23, 42, 0.07);
-  --neutral-alpha-08: rgba(15, 23, 42, 0.08);
-  --neutral-alpha-10: rgba(15, 23, 42, 0.1);
-  --neutral-alpha-12: rgba(15, 23, 42, 0.12);
-  --neutral-alpha-15: rgba(15, 23, 42, 0.15);
-  --neutral-alpha-16: rgba(15, 23, 42, 0.16);
-  --neutral-alpha-18: rgba(15, 23, 42, 0.18);
-  --neutral-alpha-20: rgba(15, 23, 42, 0.2);
 
   --shadow-soft: 0 16px 40px rgba(15, 23, 42, 0.12);
-  --shadow-header: 0 10px 24px rgba(15, 23, 42, 0.08);
-  --shadow-rail: 10px 0 30px rgba(15, 23, 42, 0.08);
-  --shadow-panel-top: 0 -10px 24px rgba(15, 23, 42, 0.08);
-  --shadow-content-top: inset 0 18px 24px -28px rgba(15, 23, 42, 0.2);
-  --app-boundary-line-color: #D6D6D7;
-  --app-divider: #D7D7D8;
-  --app-divider-emphasis: #C6C6C7;
 
-  /* Exact Codex app subdivision surfaces. */
-  --surface-main: #FFFFFF;
-  --surface-chrome: #F2F2F2;
   --surface-page: var(--surface-main);
   --surface-app: var(--surface-main);
   --surface-panel: var(--neutral-1);
   --surface-card: var(--neutral-1);
   --surface-raised: var(--neutral-4);
   --surface-app-glow: var(--neutral-1);
-  --surface-header: var(--surface-chrome);
-  --surface-rail: var(--surface-chrome);
-  --surface-sidebar: color-mix(in srgb, var(--surface-main) 70%, var(--surface-chrome));
-  --surface-toolbar: var(--surface-chrome);
   --surface-popover: rgba(255, 255, 255, 0.98);
   --surface-code: rgba(15, 23, 42, 0.06);
   --surface-inset: rgba(241, 245, 249, 0.9);
   --surface-overlay: rgba(15, 23, 42, 0.34);
   --scrim-modal: rgba(15, 23, 42, 0.34);
   --text-primary-soft: rgba(23, 32, 42, 0.88);
-  --text-header-title: #000;
   --text-primary-muted: rgba(23, 32, 42, 0.76);
   --text-primary-subtle: rgba(23, 32, 42, 0.72);
   --text-subtle: rgba(23, 32, 42, 0.72);
   --text-subdued: var(--neutral-8);
-  --text-chrome-muted: #A8A9A9;
-  --text-chrome-faint: #BABBBB;
   --border-focus: rgba(11, 99, 206, 0.64);
-  --chrome-icon-hover-indirect: #868788;
-  --chrome-icon-hover-direct: #1A1C1F;
 
   --auth-result-completed: #047857;
   --auth-result-completed-bg: var(--status-success-bg);

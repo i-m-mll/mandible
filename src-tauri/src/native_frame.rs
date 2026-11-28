@@ -1,6 +1,8 @@
 use serde::{Deserialize, Serialize};
 use std::sync::{Arc, Mutex, OnceLock};
 
+pub use window_shell_geometry::Rect;
+
 pub const HEADER_HEIGHT: f64 = 42.0;
 
 pub fn presentation() -> &'static str {
@@ -25,15 +27,6 @@ pub fn host_initialization_script(startup_trace: bool) -> String {
         "handoverRoute": startup_trace,
     });
     format!("Object.defineProperty(window, '__MANDIBLE_NATIVE_HOST__', {{ value: Object.freeze({host}) }});")
-}
-
-#[derive(Clone, Copy, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct Rect {
-    pub left: f64,
-    pub top: f64,
-    pub width: f64,
-    pub height: f64,
 }
 
 #[derive(Clone, Serialize, Deserialize)]
@@ -87,10 +80,15 @@ pub struct Observation {
 #[cfg(target_os = "macos")]
 mod macos {
     use super::*;
+    use window_shell_geometry::{
+        self as geometry,
+        appkit::{rect_in_window as frame, standard_buttons as buttons},
+        button_placement, controls_reservation, union,
+    };
     use block2::RcBlock;
     use objc2::{rc::Retained, MainThreadMarker, Message};
     use objc2_app_kit::{
-        NSView, NSWindow, NSWindowButton, NSWindowDidEnterFullScreenNotification,
+        NSWindow, NSWindowButton, NSWindowDidEnterFullScreenNotification,
         NSWindowDidExitFullScreenNotification, NSWindowDidUpdateNotification, NSWindowStyleMask,
     };
     use objc2_foundation::{NSNotification, NSNotificationCenter, NSOperationQueue};
@@ -126,72 +124,17 @@ mod macos {
             .map_err(|error| error.to_string())?
     }
 
-    fn frame(native: &NSWindow, view: &NSView) -> Result<Rect, String> {
-        let owner = view
-            .window()
-            .ok_or("Native view is not attached to a window")?;
-        let screen = owner.convertRectToScreen(view.convertRect_toView(view.bounds(), None));
-        let window = native.frame();
-        Ok(Rect {
-            left: screen.origin.x - window.origin.x,
-            top: window.origin.y + window.size.height - screen.origin.y - screen.size.height,
-            width: screen.size.width,
-            height: screen.size.height,
-        })
-    }
-
-    fn buttons(native: &NSWindow) -> Result<Vec<Rect>, String> {
-        [
-            NSWindowButton::CloseButton,
-            NSWindowButton::MiniaturizeButton,
-            NSWindowButton::ZoomButton,
-        ]
-        .into_iter()
-        .map(|kind| {
-            let button = native
-                .standardWindowButton(kind)
-                .ok_or("Missing native window button")?;
-            frame(native, &button)
-        })
-        .collect()
-    }
-
-    fn union(rects: &[Rect]) -> Rect {
-        let left = rects
-            .iter()
-            .map(|rect| rect.left)
-            .fold(f64::INFINITY, f64::min);
-        let top = rects
-            .iter()
-            .map(|rect| rect.top)
-            .fold(f64::INFINITY, f64::min);
-        let right = rects
-            .iter()
-            .map(|rect| rect.left + rect.width)
-            .fold(f64::NEG_INFINITY, f64::max);
-        let bottom = rects
-            .iter()
-            .map(|rect| rect.top + rect.height)
-            .fold(f64::NEG_INFINITY, f64::max);
-        Rect {
-            left,
-            top,
-            width: right - left,
-            height: bottom - top,
-        }
-    }
-
     fn scale(webview: &WKWebView, dom: Option<&DomFrame>) -> f64 {
         (unsafe { webview.pageZoom() }) * dom.map_or(1.0, |dom| dom.viewport.visual_scale)
     }
 
     fn map_css(rect: Rect, webview: Rect, dom: &DomFrame, scale: f64) -> Rect {
-        Rect {
-            left: webview.left + (rect.left - dom.viewport.offset_left) * scale,
-            top: webview.top + (rect.top - dom.viewport.offset_top) * scale,
-            width: rect.width * scale,
-            height: rect.height * scale,
-        }
+        geometry::map_css(
+            rect,
+            webview,
+            (dom.viewport.offset_left, dom.viewport.offset_top),
+            scale,
+        )
     }
 
     #[derive(Default, Serialize)]
@@ -292,28 +235,13 @@ mod macos {
                 height: HEADER_HEIGHT * scale,
             };
             let existing = buttons(native)?;
-            let group = union(&existing);
-            let padding = (header.height - group.height) / 2.0;
-            assert!(
-                padding >= 0.0,
-                "native controls exceed the frame header height"
-            );
+            let (desired, incoming_left_error) = button_placement(header, &existing);
             let window_frame = native.frame();
             let tolerance = 0.5 / native.backingScaleFactor();
-            let desired: Vec<_> = existing
-                .iter()
-                .map(|rect| {
-                    (
-                        header.left + padding + rect.left - group.left,
-                        header.top + (header.height - rect.height) / 2.0,
-                    )
-                })
-                .collect();
             let incoming_center_error = existing
                 .iter()
                 .map(|rect| (rect.top + rect.height / 2.0 - header.top - header.height / 2.0).abs())
                 .fold(0.0, f64::max);
-            let incoming_left_error = (group.left - header.left - padding).abs();
             let mut mutations = 0;
             for ((kind, rect), &(left, top)) in [
                 NSWindowButton::CloseButton,
@@ -390,14 +318,12 @@ mod macos {
                 }
                 return Err(format!("native frame verification failed before display: center error {center_error}, left error {left_error}, tolerance {tolerance}"));
             }
-            let left_padding = bounds.left - header.left;
             Ok((
                 false,
                 Some(AppliedFrame {
                     bounds,
                     header,
-                    reservation: (bounds.left + bounds.width + left_padding * 1.5 - header.left)
-                        / scale,
+                    reservation: controls_reservation(header, bounds, scale),
                 }),
             ))
         }
