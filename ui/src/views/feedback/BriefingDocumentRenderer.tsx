@@ -7,7 +7,7 @@ import { useQuery } from '@tanstack/react-query';
 import { queryClient } from '../../query/client';
 import { ROUTE_DATA_FRESH_MS } from '../../query/policy';
 import { browserResourceKeys } from '../../query/browserResources';
-import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
+import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
 
 import {
   getBriefing,
@@ -30,7 +30,9 @@ import {
 import { useRouteLoad, useViewActive } from '../../app-shell';
 import { appTip } from '../../components/shared/AppHoverTips';
 import { DetailHeaderIdentity } from '../../components/shared/DetailHeaderIdentity';
-import { DetailPaneHeader } from '../../components/shared/DetailPaneHeader';
+import { DetailPaneHeader, type DetailPaneMetadata } from '../../components/shared/DetailPaneHeader';
+import { DetailPaneFooter } from '../../components/shared/DetailPaneFooter';
+import { STATES } from '../../components/shared/status';
 import { DetailPaneMenuTrigger } from '../../components/shared/DetailPaneMenuTrigger';
 import { DetailPaneModal } from '../../components/shared/DetailPaneModal';
 import { DetailPaneShell } from '../../components/shared/DetailPaneShell';
@@ -55,14 +57,15 @@ type BriefingDocumentRendererProps = {
   briefingTitle?: string;
   briefingDescription?: string | null;
   roundId?: string | null;
+  /** The annotation set shown when the round opens, as chosen from another round's footer. */
+  initialOverlayId?: string | null;
   displayContext?: { groupId: string; proposalBundleId: string | null };
   instance: InstanceInfo | null;
   onBriefingChange?(briefing: BriefingProjection | null): void;
   onTitleChange?(title: string): void;
-  onRoundChange?(roundId: string | null): void;
+  /** `roundId` is null for the latest round; `overlayId` names the annotation set to show in it. */
+  onRoundChange?(roundId: string | null, overlayId?: string): void;
 };
-
-type SubmissionSort = { field: 'date' | 'actor' | 'annotations'; direction: 'asc' | 'desc' };
 
 function storageOrNull(): Storage | null {
   try {
@@ -139,6 +142,7 @@ export function BriefingDocumentRenderer({
   briefingTitle,
   briefingDescription = null,
   roundId = null,
+  initialOverlayId = null,
   displayContext,
   instance,
   onBriefingChange,
@@ -156,14 +160,13 @@ export function BriefingDocumentRenderer({
   const [pendingSuggestion, setPendingSuggestion] = useState(false);
   const [suggesting, setSuggesting] = useState(false);
   const [showSource, setShowSource] = useState(false);
-  const [showChanges, setShowChanges] = useState(true);
+  const [showChanges, setShowChanges] = useState(false);
   const [changePosition, setChangePosition] = useState<MarkdownChangePosition>({ index: 0, total: 0 });
   const [branchPicker, setBranchPicker] = useState(false);
   const documentRef = useRef<MarkdownDocumentHandle>(null);
   const comments = useDocumentComments(`${briefingId}:${roundId ?? 'latest'}`);
   const [documentFailure, setDocumentFailure] = useState<string | null>(null);
   const [actionsOpen, setActionsOpen] = useState(false);
-  const [metadataOpen, setMetadataOpen] = useState(false);
   const [renameOpen, setRenameOpen] = useState(false);
   const [renameTitle, setRenameTitle] = useState('');
   const [renameBusy, setRenameBusy] = useState(false);
@@ -171,7 +174,7 @@ export function BriefingDocumentRenderer({
   const [exportBusy, setExportBusy] = useState(false);
   const [exportError, setExportError] = useState<string | null>(null);
   const [mutationError, setMutationError] = useState<string | null>(null);
-  const [selectedOverlayId, setSelectedOverlayId] = useState<string | null>(null);
+  const [selectedOverlayId, setSelectedOverlayId] = useState<string | null>(initialOverlayId);
   const comparisonPreferenceKey = `mandible:briefing-comparison:${briefingId}:${roundId ?? 'latest'}`;
   const [comparisonPreference, setComparisonPreference] = useState<{ scope: string; value: string } | null>(null);
   const comparisonChoice = comparisonPreference?.scope === comparisonPreferenceKey
@@ -186,11 +189,9 @@ export function BriefingDocumentRenderer({
   };
   const [resultId, setResultId] = useState<string | null>(null);
   const [resultCopied, setResultCopied] = useState(false);
-  const [submissionSort, setSubmissionSort] = useState<SubmissionSort>({ field: 'date', direction: 'desc' });
   const [clearConfirmOpen, setClearConfirmOpen] = useState(false);
   const [clearBusy, setClearBusy] = useState(false);
   const headerRef = useRef<HTMLElement>(null);
-  const shelfBodyRef = useRef<HTMLDivElement>(null);
   const actionsTriggerRef = useRef<HTMLButtonElement>(null);
   const actionsMenuRef = useRef<HTMLDivElement>(null);
   const actionsMenuStyle = useAnchoredMenu({
@@ -452,7 +453,6 @@ export function BriefingDocumentRenderer({
       setSuggesting(false);
       const refreshed = await reconcile(null);
       if (refreshed) setDraft(effectiveDraft(refreshed.items));
-      window.requestAnimationFrame(() => shelfBodyRef.current?.scrollTo({ top: 0 }));
       setStatus('Submitted.');
       setValidationErrors({});
     } catch (error) {
@@ -467,27 +467,11 @@ export function BriefingDocumentRenderer({
     }
   };
 
-  const sortedSubmissionOverlays = useMemo(() => {
-    const rows = [...(round?.submission_overlays ?? [])];
-    const direction = submissionSort.direction === 'asc' ? 1 : -1;
-    return rows.sort((left, right) => {
-      let comparison = 0;
-      if (submissionSort.field === 'date') comparison = left.created_at - right.created_at;
-      else if (submissionSort.field === 'annotations') comparison = left.annotation_count - right.annotation_count;
-      else comparison = (left.actor.display_name || left.actor.slug).localeCompare(right.actor.display_name || right.actor.slug);
-      if (comparison === 0) comparison = left.ordinal - right.ordinal;
-      if (comparison === 0) comparison = left.id.localeCompare(right.id);
-      return comparison * direction;
-    });
-  }, [round?.submission_overlays, submissionSort]);
-
-  const toggleSubmissionSort = (field: SubmissionSort['field']) => {
-    setSubmissionSort((current) => current.field === field
-      ? { field, direction: current.direction === 'asc' ? 'desc' : 'asc' }
-      : { field, direction: field === 'date' ? 'desc' : 'asc' });
-  };
-
   const selectSubmissionOverlay = (submission: BriefingSubmissionOverlaySummary | null) => {
+    if (round && submission && submission.round_id !== round.selected_round_id) {
+      onRoundChange?.(submission.round_id === round.latest_round_id ? null : submission.round_id, submission.id);
+      return;
+    }
     const overlayId = submission?.id ?? null;
     setSelectedOverlayId(overlayId);
     setResultId(null);
@@ -603,7 +587,6 @@ export function BriefingDocumentRenderer({
     }
   };
   const roundOptions = briefingRoundOptions(round?.rounds ?? []);
-  const roundLabels = new Map(roundOptions.map(({ round: summary, label }) => [summary.id, label]));
   const selectedSummary = round?.rounds.find((candidate) => candidate.id === round.selected_round_id) ?? null;
   const artifactVersionId = selectedSummary?.artifact_version_id ?? round?.document?.artifact_version_id ?? null;
   const artifactVersionRef = artifactVersionId
@@ -628,6 +611,27 @@ export function BriefingDocumentRenderer({
       ? comparisonBranches.find(branch => branch.commit === comparisonDefault.commit)?.name ?? comparisonDefault.commit.slice(0, 8)
       : matchingRound && matchingRound.round.id === round?.document?.previous_round_id ? 'previous round'
         : matchingRound?.label ?? (comparisonVersionRef ? `version ${shortRouteId(comparisonVersionRef).replace(/^artifact-version:/, '')}` : null);
+  const publishedAt = selectedSummary ? roundTimestamp(selectedSummary) : null;
+  const artifactLink = artifactVersionRef && (
+    <a href={artifactDetailHref(displayResourceRef(artifactVersionRef))} {...appTip('Go to artifact version')}>
+      {displayResourceRef(artifactVersionRef)}
+    </a>
+  );
+  const published = publishedAt === null ? null : `Published ${occurrenceDateTimeFormatter.format(publishedAt)}`;
+  const paneRowMetadata: DetailPaneMetadata | undefined = artifactLink
+    ? published ? [artifactLink, published] : [artifactLink]
+    : published ? [published] : undefined;
+  const menuMetadata = [
+    ...description ? [{ label: 'Description', value: description }] : [],
+    ...round ? [{
+      label: 'Round ID',
+      value: <DetailHeaderIdentity shortId={shortRouteId(round.selected_round_id)} copyValue={round.selected_round_id} copyLabel="Copy full round ID" />,
+    }] : [],
+    ...artifactVersionRef ? [{
+      label: 'Pinned artifact version',
+      value: <DetailHeaderIdentity shortId={displayResourceRef(artifactVersionRef)} copyValue={artifactVersionRef} copyLabel="Copy exact artifact-version ref" />,
+    }] : [],
+  ];
   const body = load.loading && !round
     ? null
     : load.error && !round
@@ -664,7 +668,6 @@ export function BriefingDocumentRenderer({
       className="briefing-detail"
       headerClassName="briefing-detail__header"
       bodyClassName="briefing-detail__body"
-      footerClassName="briefing-detail__footer"
       headerRef={headerRef}
       ariaBusy={load.loading}
       notice={load.error || exportError || mutationError || (round && !round.valid) || documentFailure ? (
@@ -683,7 +686,9 @@ export function BriefingDocumentRenderer({
           variant="entity"
           identity={{ ref: shortIdentityRef(briefingId), link: { entity: 'briefing', ref: shortRouteId(briefingId) } }}
           title={<span {...appTip(title)}>{title}</span>}
-          metadata={description ? [<p className="briefing-detail__description">{description}</p>] : undefined}
+          state={round && round.publication_mode !== 'published-report' ? { entry: STATES.briefingRound[round.state] } : undefined}
+          metadata={paneRowMetadata}
+          menu={{ metadata: menuMetadata }}
           versions={round ? {
             label: round.publication_mode === 'published-report' ? 'Report history' : 'Round occurrence',
             selected: round.selected_round_id,
@@ -728,15 +733,10 @@ export function BriefingDocumentRenderer({
                     {userKind === 'human' ? (
                       <button type="button" role="menuitem" onClick={openRename}>Rename Briefing</button>
                     ) : null}
-                    <button type="button" role="menuitem" onClick={() => { setActionsOpen(false); setMetadataOpen(true); }}>Metadata</button>
                     {round.latest_submission_for_actor ? (
                       <button type="button" role="menuitem" disabled={exportBusy} onClick={() => void exportReviewedMarkdown()}>
                         {exportBusy ? 'Exporting reviewed Markdown…' : 'Export reviewed Markdown'}
                       </button>
-                    ) : null}
-                    {artifactVersionRef ? (
-                      <a role="menuitem" href={artifactDetailHref(displayResourceRef(artifactVersionRef))}
-                        onClick={() => setActionsOpen(false)}>Go to artifact version</a>
                     ) : null}
                     {round.valid && <button type="button" role="menuitem"
                       disabled={busy || clearBusy || pendingSuggestion || (!round.selected_submission_overlay && pendingAnnotations.length > 0 && !canMutate)}
@@ -769,55 +769,12 @@ export function BriefingDocumentRenderer({
         />
       )}
       footer={round?.valid ? {
-        content: (
-          <div className="briefing-footer-content">
-            {round.submission_overlays.length === 0 ? (
-              <div className="briefing-submission-shelf briefing-submission-shelf--inactive">Annotation sets (0)</div>
-            ) : (
-              <details className="briefing-submission-shelf">
-                <summary>Annotation sets ({round.submission_overlays.length})</summary>
-                <div ref={shelfBodyRef} className="briefing-submission-shelf__body">
-                  <table role="grid" aria-label="Annotation sets for this round">
-                    <thead>
-                      <tr>
-                        <th aria-sort={submissionSort.field === 'date' ? (submissionSort.direction === 'asc' ? 'ascending' : 'descending') : 'none'}>
-                          <button type="button" onClick={() => toggleSubmissionSort('date')}>Date</button>
-                        </th>
-                        <th aria-sort={submissionSort.field === 'actor' ? (submissionSort.direction === 'asc' ? 'ascending' : 'descending') : 'none'}>
-                          <button type="button" onClick={() => toggleSubmissionSort('actor')}>Actor</button>
-                        </th>
-                        <th aria-sort={submissionSort.field === 'annotations' ? (submissionSort.direction === 'asc' ? 'ascending' : 'descending') : 'none'}>
-                          <button type="button" onClick={() => toggleSubmissionSort('annotations')}>Annotations</button>
-                        </th>
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {sortedSubmissionOverlays.map((submission) => (
-                        <tr
-                          key={submission.id}
-                          tabIndex={0}
-                          aria-selected={selectedOverlayId === submission.id}
-                          aria-label={`View annotation set by ${submission.actor.display_name || submission.actor.slug}`}
-                          className={selectedOverlayId === submission.id ? 'briefing-submission-shelf__row--selected' : undefined}
-                          onClick={() => selectSubmissionOverlay(submission)}
-                          onKeyDown={(event) => {
-                            if (event.key !== 'Enter' && event.key !== ' ') return;
-                            event.preventDefault();
-                            selectSubmissionOverlay(submission);
-                          }}
-                        >
-                          <td>{occurrenceDateTimeFormatter.format(new Date(submission.created_at))}</td>
-                          <td>{submission.actor.display_name || submission.actor.slug}</td>
-                          <td>{submission.annotation_count}</td>
-                        </tr>
-                      ))}
-                    </tbody>
-                  </table>
-                </div>
-              </details>
-            )}
-          </div>
-        ),
+        content: <DetailPaneFooter view="briefing" ariaLabel="Briefing footer" tabs={[{
+          id: 'annotation-sets', label: 'Annotation sets', icon: 'annotate',
+          summary: { text: String(round.submission_overlays.length) },
+          panel: <AnnotationSets sets={round.submission_overlays} selectedId={selectedOverlayId}
+            onSelect={set => selectSubmissionOverlay(set.id === selectedOverlayId ? null : set)} />,
+        }]} />,
       } : undefined}
       overlays={(
         <>
@@ -845,22 +802,6 @@ export function BriefingDocumentRenderer({
             </form>
           </DetailPaneModal>
           <DetailPaneModal
-            open={metadataOpen}
-            onClose={() => setMetadataOpen(false)}
-            titleId="briefing-metadata-title"
-            title="Briefing metadata"
-            closeLabel="Close Briefing metadata"
-            excludeAboveRef={headerRef}
-            scrollOwnerSelector=".feedback-collection-shell__content"
-            panelClassName="briefing-detail__metadata"
-          >
-            <dl>
-              <div><dt>Round occurrence</dt><dd>{selectedSummary ? roundLabels.get(selectedSummary.id) : 'Unavailable'}</dd></div>
-              {round ? <div><dt>Round ID</dt><dd><DetailHeaderIdentity shortId={shortRouteId(round.selected_round_id)} copyValue={round.selected_round_id} copyLabel="Copy full round ID" /></dd></div> : null}
-              {artifactVersionRef ? <div><dt>Pinned artifact version</dt><dd><DetailHeaderIdentity shortId={displayResourceRef(artifactVersionRef)} copyValue={artifactVersionRef} copyLabel="Copy exact artifact-version ref" /></dd></div> : null}
-            </dl>
-          </DetailPaneModal>
-          <DetailPaneModal
             open={clearConfirmOpen}
             onClose={() => { if (!clearBusy) setClearConfirmOpen(false); }}
             titleId="briefing-clear-annotations-title"
@@ -883,5 +824,30 @@ export function BriefingDocumentRenderer({
     >
       {body}
     </DetailPaneShell>
+  );
+}
+
+/** Every round's annotation sets, newest round first; a set from another round opens that round. */
+function AnnotationSets({ sets, selectedId, onSelect }: {
+  sets: readonly BriefingSubmissionOverlaySummary[];
+  selectedId: string | null;
+  onSelect(set: BriefingSubmissionOverlaySummary): void;
+}): JSX.Element {
+  return (
+    <div className="briefing-annotation-sets" role="list" aria-label="Annotation sets">
+      {sets.map(set => {
+        const actor = set.actor.display_name || set.actor.slug;
+        return (
+          <button key={set.id} type="button" role="listitem" className="briefing-annotation-sets__row"
+            aria-pressed={set.id === selectedId} aria-label={`Round ${set.round_ordinal} annotation set by ${actor}`}
+            onClick={() => onSelect(set)}>
+            <span className="briefing-annotation-sets__round">Round {set.round_ordinal}</span>
+            <span className="briefing-annotation-sets__actor">{actor}</span>
+            <span className="briefing-annotation-sets__count">{set.annotation_count} annotation{set.annotation_count === 1 ? '' : 's'}</span>
+            <time dateTime={new Date(set.created_at).toISOString()}>{occurrenceDateTimeFormatter.format(new Date(set.created_at))}</time>
+          </button>
+        );
+      })}
+    </div>
   );
 }

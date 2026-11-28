@@ -1159,6 +1159,14 @@ Review note prompt.
     expect(() => readBriefing(db, first.briefing_id, {
       roundId: later.round_id!, submissionId: submission.submission_id, actorUserId: humanId, operator: false,
     })).toThrowError(expect.objectContaining({ code: "submission_overlay_not_found" }));
+    const current = readBriefing(db, first.briefing_id, { roundId: later.round_id!, actorUserId: humanId, operator: false })!;
+    expect(current.selected_round.submission_overlays).toMatchObject([
+      { id: corrected.submission_id, round_id: first.round_id, round_ordinal: 1, annotation_count: 1 },
+      { id: submission.submission_id, round_id: first.round_id, round_ordinal: 1, annotation_count: 1 },
+    ]);
+    expect(current.selected_round.carried_annotations).toMatchObject([
+      { annotation_event_id: annotations.annotation_event_ids[0], source_round_id: first.round_id, source_round_ordinal: 1 },
+    ]);
     expect(db.prepare("SELECT COUNT(*) AS n FROM briefing_response_events WHERE operation = 'set'").get()).toEqual({ n: 2 });
     expect(db.prepare("SELECT COUNT(*) AS n FROM briefing_submissions").get()).toEqual({ n: 2 });
     expect(item.id).toBeTruthy();

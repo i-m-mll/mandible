@@ -293,13 +293,6 @@
   z-index: 8;
 }
 
-.briefing-detail__description {
-  max-width: 72ch;
-  margin: 0;
-  color: var(--text-muted);
-  font-size: var(--text-sm);
-  line-height: 1.45;
-}
 
 .briefing-detail__actions-menu {
   position: absolute;
@@ -339,16 +332,7 @@
   padding: var(--space-5);
 }
 
-.briefing-detail__footer {
-  display: block;
-  padding: 0;
-  border-top: 1px solid var(--border-faint);
-}
 
-.briefing-footer-content {
-  display: grid;
-  width: 100%;
-}
 
 .briefing-send {
   position: relative;
@@ -360,73 +344,40 @@
   inset-inline-end: calc(-1 * var(--space-2));
 }
 
-.briefing-submission-shelf {
-  width: 100%;
-  border-top: 1px solid var(--border-faint);
-  color: var(--text-muted);
+.briefing-annotation-sets {
+  display: grid;
 }
 
-.briefing-submission-shelf > summary {
-  padding: var(--space-2) var(--space-5);
-  cursor: pointer;
-  font-size: 12px;
-  font-weight: 600;
-  list-style-position: inside;
-}
-
-.briefing-submission-shelf--inactive {
-  padding: var(--space-2) var(--space-5);
-  font-size: 12px;
-  font-weight: 600;
-}
-
-.briefing-submission-shelf__body {
-  max-height: 12rem;
-  overflow: auto;
-}
-
-.briefing-submission-shelf table {
-  width: 100%;
-  border-collapse: collapse;
-  font-size: 12px;
-}
-
-.briefing-submission-shelf th,
-.briefing-submission-shelf td {
-  padding: var(--space-2);
-  border-bottom: 1px solid var(--border-faint);
-  text-align: left;
-}
-
-.briefing-submission-shelf th button {
-  padding: 0;
+.briefing-annotation-sets__row {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto auto;
+  gap: var(--space-3);
+  align-items: baseline;
+  padding: var(--space-2) var(--space-1);
   border: 0;
+  border-radius: var(--radius-sm, 4px);
   background: transparent;
-  color: inherit;
-  cursor: pointer;
+  color: var(--text-secondary);
   font: inherit;
-}
-
-.briefing-submission-shelf th button {
-  font-weight: 600;
-}
-
-.briefing-submission-shelf tbody tr {
+  text-align: left;
   cursor: pointer;
 }
 
-.briefing-submission-shelf tbody tr:hover,
-.briefing-submission-shelf tbody tr:focus-visible {
+.briefing-annotation-sets__row:hover,
+.briefing-annotation-sets__row[aria-pressed='true'] {
   background: var(--surface-card);
   color: var(--text-primary);
-  outline: 2px solid var(--accent-border);
+}
+
+.briefing-annotation-sets__row:focus-visible {
+  outline: 2px solid var(--border-focus);
   outline-offset: -2px;
 }
 
-.briefing-submission-shelf__row--selected {
-  background: var(--surface-card);
-  color: var(--text-primary);
-}
+.briefing-annotation-sets__round { color: var(--text-primary); }
+.briefing-annotation-sets__actor { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.briefing-annotation-sets__count,
+.briefing-annotation-sets__row time { color: var(--text-muted); font-variant-numeric: tabular-nums; }
 
 .briefing-clear-confirmation__actions {
   display: flex;
@@ -669,6 +620,7 @@ textarea.briefing-directive__text {
   margin: 0;
   overflow-wrap: anywhere;
 }
+
 
 @media (hover: none), (pointer: coarse) {
   .briefing-directive__choices label,
