@@ -38,7 +38,7 @@ Mandible is an operations manager for AI agents. It consists of:
 |---|---|
 | Daemon (`src/`) | A Bun process serving the HTTP API, Server-Sent Events, WebSocket terminal I/O, and the app from one port. It runs ingestion, the auth queue, the work-unit reconciler, the session reaper, reminders, and backups. |
 | CLI (`bin/mandible`, `cli/`) | Shell scripts over the daemon API. Local calls use the owner-only Unix socket `~/.cache/mandible/local-api/production.sock`. A sandboxed agent with no loopback access sets `MANDIBLE_BASE=file:///path/to/spool` instead: the daemon watches the spool under `~/.cache/mandible/agent-rpc/`, answers request files in place, and serves ledger reads and writes, auth submission and listing, and work-unit mutation over it, never approval, merge, or admin routes. |
-| App (`ui/`, `src-tauri/`) | A Preact single-page app served by the daemon at `https://app.mandible.localhost:19420`, optionally wrapped in a Tauri macOS window that also controls the launchd services. |
+| App (`ui/`, `src-tauri/`) | A React single-page app served by the daemon at `https://app.mandible.localhost:19420`, optionally wrapped in a Tauri macOS window that also controls the launchd services. |
 | Hooks (`hooks/`) | Claude Code lifecycle hook scripts that attach a process to its session, and a Git `reference-transaction` guard for protected branches. |
 
 The daemon's loopback backend port is `29420`; browsers and the desktop reach it through the HTTPS front door at `app.mandible.localhost:19420`. See [Architecture](docs/concepts/architecture.mdx) and [Real-time events](docs/concepts/real-time-events.mdx).

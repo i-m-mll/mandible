@@ -114,7 +114,7 @@ export function DetailPaneShell({
   const shellRef = useRef<HTMLElement | null>(null);
   const footerRef = useRef<HTMLElement | null>(null);
   const overlayControlRef = useRef<HTMLDivElement | null>(null);
-  // Preact may replay callback refs during a descendant-driven render. DOM
+  // A callback ref may be replayed during a descendant-driven render. DOM
   // ownership is state only when the node identity actually changes; writing
   // the same node back here otherwise queues the shell forever.
   const setBodyNode = useCallback((node: HTMLDivElement | null) => {
