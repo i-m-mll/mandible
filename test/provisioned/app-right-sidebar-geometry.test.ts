@@ -1,13 +1,12 @@
 // @provisioned chromium
 import { bundleShellTokens } from '../helpers/shell-tokens';
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
-import { spawnSync } from 'node:child_process';
-import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
-import { describe, expect, it } from 'vitest';
+import { beforeAll, describe, expect, it } from 'vitest';
 
 import { runChromium } from '../helpers/chromium';
+import { bundleFixture } from '../helpers/fixture-bundle';
 
 type Surface = 'chat' | 'graph' | 'timeline' | 'console';
 type Result = Record<string, unknown> & { surface: Surface; width: number; theme: string };
@@ -19,23 +18,12 @@ const styles = bundleShellTokens() + '\n' + [
   'ui/src/styles/detail-pane-shell.css', 'ui/src/styles/graph.css', 'ui/src/styles/timeline.css',
 ].map((path) => readFileSync(resolve(path), 'utf8')).join('\n') + `\n.app-header__logo { mask-image: ${logoImage}; -webkit-mask-image: ${logoImage}; }`;
 
-function bundleFixture(directory: string): string {
-  const output = join(directory, 'fixture.js');
-  const bundled = spawnSync(createRequire(import.meta.url).resolve('esbuild/bin/esbuild'), [
-    resolve('test/provisioned/fixtures/app-right-sidebar-native-fixture.tsx'), '--bundle', `--outfile=${output}`,
-    '--format=iife', '--platform=browser', '--target=es2020', '--jsx=automatic',
-    '--loader:.css=empty', '--minify', '--log-level=silent',
-  ], { encoding: 'utf8', timeout: 10000 });
-  if (bundled.status !== 0) throw new Error(`Native sidebar fixture bundle failed: ${bundled.stderr || bundled.stdout}`);
-  return readFileSync(output, 'utf8');
-}
-
-let fixtureBundle: string | undefined;
+let fixtureBundle: string;
 
 function renderCase(surface: Surface, width: number, theme: 'light' | 'dark', native = false, fullRail = false, scale = 1, narrowProof = false): Result {
   const directory = mkdtempSync(join(tmpdir(), 'mandible-right-sidebar-'));
   try {
-    const bundle = fixtureBundle ??= bundleFixture(directory);
+    const bundle = fixtureBundle;
     const measure = `
       const wait = () => new Promise(resolve => setTimeout(resolve, 0));
       const rect = node => { const r=node.getBoundingClientRect(); return {left:r.left,right:r.right,top:r.top,bottom:r.bottom,width:r.width,height:r.height}; };
@@ -213,6 +201,11 @@ function renderCase(surface: Surface, width: number, theme: 'light' | 'dark', na
 }
 
 describe('production app right sidebar geometry and interaction', () => {
+  beforeAll(async () => {
+    fixtureBundle = (await bundleFixture({
+      entryPoints: [resolve('test/provisioned/fixtures/app-right-sidebar-native-fixture.tsx')], loader: { '.css': 'empty' }, minify: true,
+    })).js;
+  });
   const cases: Array<{ surface: Surface; width: number; theme: 'light' | 'dark'; native?: boolean; fullRail?: boolean; scale?: number }> = [
     { surface: 'chat', width: 1280, theme: 'light' },
     { surface: 'chat', width: 962, theme: 'dark' },

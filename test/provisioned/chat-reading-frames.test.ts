@@ -1,13 +1,12 @@
 // @provisioned chromium
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
-import { spawnSync } from 'node:child_process';
-import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { bundleShellTokens } from '../helpers/shell-tokens';
 import { expect, it } from 'vitest';
 import { pathToFileURL } from 'node:url';
 import { spawnChromium } from '../helpers/chromium';
+import { bundleFixture } from '../helpers/fixture-bundle';
 
 it('keeps consecutive mounted events adjacent in every resize frame and preserves reader, tail and native input ownership', async () => {
   const directory = mkdtempSync(join(tmpdir(), 'mandible-chat-frames-'));
@@ -15,19 +14,15 @@ it('keeps consecutive mounted events adjacent in every resize frame and preserve
   let socket: WebSocket | undefined;
   const pending = new Map<number, { resolve: (value: any) => void; reject: (error: Error) => void }>();
   try {
-    const output = join(directory, 'fixture.js');
-    const bundled = spawnSync(createRequire(import.meta.url).resolve('esbuild/bin/esbuild'), [
-      resolve('test/provisioned/fixtures/chat-reading-frame-fixture.tsx'), '--bundle', `--outfile=${output}`,
-      '--format=iife', '--platform=browser', '--target=es2020', '--jsx=automatic',
-      '--loader:.css=empty', '--minify', '--log-level=silent',
-    ], { encoding: 'utf8', timeout: 10000 });
-    expect(bundled.status, bundled.stderr).toBe(0);
+    const bundled = await bundleFixture({
+      entryPoints: [resolve('test/provisioned/fixtures/chat-reading-frame-fixture.tsx')], loader: { '.css': 'empty' }, minify: true,
+    });
     const styles = [bundleShellTokens(), ...['base', 'contextual-action', 'message-blocks', 'collapsible-panel', 'console']
       .map(name => readFileSync(resolve(`ui/src/styles/${name}.css`), 'utf8'))].join('\n');
     const file = join(directory, 'fixture.html');
     writeFileSync(file, `<!doctype html><html data-theme="codex"><head><style>${styles}
       html,body { margin:0; } #root {width:500.203125px;height:700px} .stream-renderer {height:100%}
-    </style></head><body><div id="root"></div><script>${readFileSync(output, 'utf8')}</script></body></html>`);
+    </style></head><body><div id="root"></div><script>${bundled.js}</script></body></html>`);
     child = spawnChromium(['--remote-debugging-port=0', `--user-data-dir=${join(directory, 'profile')}`, 'about:blank'], { stdio: ['ignore', 'pipe', 'pipe'] });
     const address = await new Promise<string>((resolve, reject) => {
       let output = '';
