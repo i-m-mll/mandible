@@ -390,7 +390,7 @@ export function AppRightSidebarSurface({
       data-presentation={layout.presentation}
       style={{ '--app-right-sidebar-effective-width': `${layout.size}px` } as CSSProperties}
       onKeyDown={(event) => {
-        if (event.key !== 'Escape') return;
+        if (event.key !== 'Escape' || event.defaultPrevented) return;
         event.preventDefault();
         closeFocusRef?.current?.focus({ preventScroll: true });
         onOpenChange(false);

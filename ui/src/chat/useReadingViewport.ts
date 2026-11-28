@@ -1,5 +1,5 @@
 import { defaultRangeExtractor, useVirtualizer, type Virtualizer } from '@tanstack/react-virtual';
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type MouseEvent as ReactMouseEvent, type PointerEvent as ReactPointerEvent } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type MouseEvent as ReactMouseEvent, type PointerEvent as ReactPointerEvent, type SyntheticEvent as ReactSyntheticEvent } from 'react';
 import type { ConversationSourceCoordinate } from '../query/conversationData';
 import type { ReadingRevealCommand, ReadingRevealResult, ReadingTargetRegistration } from './readingProjection';
 import type { ReadingBodyDemand } from './readingBodyDemand';
@@ -627,5 +627,12 @@ export function useReadingViewport(input: {
       || targetCoordinateKey(owner.coordinate) !== targetCoordinateKey(target)) return;
     targets.current.get(targetRegistrationKey(target, owner.rowKey))?.element?.focus({ preventScroll: true });
   }, renderProps: applied?.renderProps, scrollRef, register, registerRow, rowOffset, reveal, cancel, showLatest,
-    inputHandlers: { onPointerDownCapture, onClickCapture, onTouchStart: () => { drag.current = true; inputCancel(); }, onTouchEnd: () => { drag.current = false; applyPending.current(); }, onTouchCancel: () => { drag.current = false; applyPending.current(); }, onKeyDown, onPointerDown } };
+    inputHandlers: { onPointerDownCapture: ownInput(onPointerDownCapture), onClickCapture: ownInput(onClickCapture),
+      onTouchStart: ownInput(() => { drag.current = true; inputCancel(); }), onTouchEnd: ownInput(() => { drag.current = false; applyPending.current(); }),
+      onTouchCancel: ownInput(() => { drag.current = false; applyPending.current(); }), onKeyDown: ownInput(onKeyDown), onPointerDown: ownInput(onPointerDown) } };
+}
+
+/** React bubbles portalled content (message menus, pane modals) through the scroller; only input inside its DOM is reading input. */
+function ownInput<E extends ReactSyntheticEvent>(handler: (event: E) => void): (event: E) => void {
+  return event => { if ((event.currentTarget as Node).contains(event.target as Node)) handler(event); };
 }
