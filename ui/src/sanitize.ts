@@ -25,11 +25,3 @@ const PROSE_SANITIZER_OPTIONS = { FORBID_TAGS: PROSE_FORBIDDEN_TAGS, ADD_TAGS: [
 export function sanitizeHtml(html: string): string {
   return DOMPurify.sanitize(html, PROSE_SANITIZER_OPTIONS);
 }
-
-/**
- * Render Markdown source to sanitized HTML using the global `marked` instance.
- * Callers must import `marked` themselves and pass the raw HTML here.
- */
-export function sanitizeMarkdown(rawHtml: string): string {
-  return DOMPurify.sanitize(rawHtml, PROSE_SANITIZER_OPTIONS);
-}

@@ -79,7 +79,7 @@ export function normalizeAppRailOrderPreference(
   };
 }
 
-export function tryParseAppRailOrderSetting(value: string | undefined): AppRailOrderPreference | null {
+function tryParseAppRailOrderSetting(value: string | undefined): AppRailOrderPreference | null {
   if (!value) return null;
   try {
     const parsed = JSON.parse(value) as unknown;

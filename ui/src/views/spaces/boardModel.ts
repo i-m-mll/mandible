@@ -34,7 +34,7 @@ import type {
  * (src/ledger/issue-work-state.ts). The board's default columns are exactly
  * these, in this order.
  */
-export const WORKER_STATUS_VALUES = [
+const WORKER_STATUS_VALUES = [
   'none',
   'in_progress',
   'blocked',
@@ -45,24 +45,15 @@ export const WORKER_STATUS_VALUES = [
 export type WorkerStatus = (typeof WORKER_STATUS_VALUES)[number];
 
 /** Column key prefix for the worker_status default columns, kept distinct from custom keys. */
-export const DEFAULT_COLUMN_PREFIX = 'worker_status:';
+const DEFAULT_COLUMN_PREFIX = 'worker_status:';
 
 /** The `section_id` / column key for a worker_status default column. */
 export function defaultColumnKey(status: WorkerStatus): string {
   return `${DEFAULT_COLUMN_PREFIX}${status}`;
 }
 
-/** Parse a default column key back to its worker_status, or null if not a default key. */
-export function workerStatusFromColumnKey(key: string): WorkerStatus | null {
-  if (!key.startsWith(DEFAULT_COLUMN_PREFIX)) return null;
-  const status = key.slice(DEFAULT_COLUMN_PREFIX.length);
-  return (WORKER_STATUS_VALUES as readonly string[]).includes(status)
-    ? (status as WorkerStatus)
-    : null;
-}
-
 /** Human-friendly title for a worker_status default column. */
-export function defaultColumnTitle(status: WorkerStatus): string {
+function defaultColumnTitle(status: WorkerStatus): string {
   switch (status) {
     case 'none':
       return 'Unstarted';
@@ -80,7 +71,7 @@ export function defaultColumnTitle(status: WorkerStatus): string {
 }
 
 /** Coerce an arbitrary resolved-entity worker_status into a known value (fallback `none`). */
-export function normalizeWorkerStatus(raw: unknown): WorkerStatus {
+function normalizeWorkerStatus(raw: unknown): WorkerStatus {
   return typeof raw === 'string' && (WORKER_STATUS_VALUES as readonly string[]).includes(raw)
     ? (raw as WorkerStatus)
     : 'none';
@@ -132,7 +123,7 @@ export function issueFactsFromEntity(id: string, entity: Record<string, unknown>
 export const BOARD_METADATA_KEY = 'spacesBoard';
 
 /** Schema version for the persisted board metadata, so future migrations are detectable. */
-export const BOARD_METADATA_VERSION = 1;
+const BOARD_METADATA_VERSION = 1;
 
 export type CustomColumnKind = 'manual' | 'filter';
 
@@ -250,7 +241,7 @@ export function writeBoardMetadata(
  * — membership is conservative rather than guessed. `kind` and `label` match
  * when present on the resolved facts.
  */
-export function evaluatePredicate(predicate: TimelineIssuePredicate, facts: IssueFacts): boolean {
+function evaluatePredicate(predicate: TimelineIssuePredicate, facts: IssueFacts): boolean {
   switch (predicate.type) {
     case 'and':
       return predicate.predicates.every((child) => evaluatePredicate(child, facts));
@@ -292,7 +283,7 @@ export type BoardColumn = {
   cards: BoardCard[];
 };
 
-export type BoardProjection = {
+type BoardProjection = {
   columns: BoardColumn[];
   /** Board occurrences whose backing item_id is set but the item is missing from the packet. */
   danglingOccurrences: ResolvedSpaceOccurrence[];
@@ -303,7 +294,7 @@ export type BoardProjection = {
  * `created_at` → `id`. Deterministic so SSE reconciliation never reorders
  * identical data.
  */
-export function compareBoardCards(a: BoardCard, b: BoardCard): number {
+function compareBoardCards(a: BoardCard, b: BoardCard): number {
   const ak = a.occurrence.occurrence.sort_key;
   const bk = b.occurrence.occurrence.sort_key;
   if (ak !== bk) {

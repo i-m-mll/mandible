@@ -278,7 +278,7 @@ function AuthPrerequisites({ request, findRequest, onSelect }: { request: AuthRe
   </div>;
 }
 
-export type AuthQueueViewProps = {
+type AuthQueueViewProps = {
   queue: AuthRequest[];
   historyQueue?: AuthRequest[];
   outputs: Record<string, string>;

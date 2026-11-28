@@ -1,7 +1,7 @@
 import type { ConversationPositionWindow, ConversationWindowRequest } from '../api';
 import { normalizeWindowTarget } from './conversationKeys';
 
-export type ReadingWindowRequestResult =
+type ReadingWindowRequestResult =
   | { status: 'readable'; window: ConversationPositionWindow }
   | { status: 'cancelled' | 'busy' | 'position-space-changed' }
   | { status: 'failed'; error: unknown };

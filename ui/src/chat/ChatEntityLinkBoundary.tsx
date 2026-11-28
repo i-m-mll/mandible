@@ -10,13 +10,13 @@ import {
 import { useAnchoredMenu } from '../hooks/useAnchoredMenu';
 
 export type ChatPreviewTarget = PreviewableResourceRef;
-export type ChatPreviewTargetResolver = (anchor: HTMLAnchorElement) => ChatPreviewTarget | null;
+type ChatPreviewTargetResolver = (anchor: HTMLAnchorElement) => ChatPreviewTarget | null;
 
 type LinkMenu = {
   target: ChatPreviewTarget;
 };
 
-export function chatEntityLinkAction(
+function chatEntityLinkAction(
   defaultAction: ChatEntityClickAction,
   platform: 'mac' | 'other',
   modifiers: { metaKey: boolean; ctrlKey: boolean },
@@ -26,12 +26,12 @@ export function chatEntityLinkAction(
   return defaultAction === 'preview' ? 'open' : 'preview';
 }
 
-export function currentChatPlatform(navigatorValue: Navigator = navigator): 'mac' | 'other' {
+function currentChatPlatform(navigatorValue: Navigator = navigator): 'mac' | 'other' {
   const platform = navigatorValue.platform || navigatorValue.userAgent;
   return /mac|iphone|ipad|ipod/i.test(platform) ? 'mac' : 'other';
 }
 
-export function openChatEntityNormally(target: ChatPreviewTarget): void {
+function openChatEntityNormally(target: ChatPreviewTarget): void {
   const url = new URL(target.href, window.location.href);
   if (url.origin === window.location.origin && isAppPath(url.pathname)) {
     navigateTo(`${url.pathname}${url.search}`);

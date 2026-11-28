@@ -7,7 +7,7 @@ import type { ReadingRow } from './readingProjection';
 import { isCompactReadingRow } from './readingRowPresentation';
 import { ActivityTargetLabelsContext } from '../components/shared/ActivityTargetLinks';
 
-export type ReadingRowFrameProps = {
+type ReadingRowFrameProps = {
   row: Pick<ReadingRow, 'key' | 'turnStart' | 'turnEnd' | 'activityMember' | 'activityEnd' | 'activityGroup'> & Partial<Pick<ReadingRow, 'kind' | 'nodes'>>;
   busy?: boolean;
   index?: number;

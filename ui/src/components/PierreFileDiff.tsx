@@ -22,7 +22,7 @@ export type DiffLineRange = {
   endLine: number;
 };
 
-export type PierreLineReview = {
+type PierreLineReview = {
   lines: readonly (DiffLineRange & { id: string; active: boolean })[];
   onComment?: (range: DiffLineRange) => void;
   onHover(id: string | null): void;

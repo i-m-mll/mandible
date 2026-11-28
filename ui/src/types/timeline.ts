@@ -201,7 +201,7 @@ export type TimelineLink = {
   created_at: number;
 };
 
-export type TimelineDiagnostic = {
+type TimelineDiagnostic = {
   kind: string;
   message: string;
   row_id?: string;

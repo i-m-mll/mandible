@@ -117,10 +117,6 @@ export function PlainTextDocument(props: MarkdownDocumentProps) {
   return <DocumentSurface {...props} syntax="plain" />;
 }
 
-export function PlainTextEditor(props: Pick<MarkdownDocumentProps, 'value' | 'onChange' | 'ariaLabel'>) {
-  return <PlainTextDocument {...props} readOnly={false} />;
-}
-
 function DocumentSurface(props: MarkdownDocumentProps & { syntax: 'markdown' | 'plain' }) {
   const mount = useRef<HTMLDivElement>(null);
   const view = useRef<EditorView | null>(null);

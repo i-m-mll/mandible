@@ -16,7 +16,7 @@ export type SseConnectionState = 'idle' | 'connecting' | 'open' | 'down';
  */
 export type SseStateHandler = (state: SseConnectionState, meta: { reconnected: boolean; error?: string | null }) => void;
 
-export type SSEClientOptions = {
+type SSEClientOptions = {
   url?: string;
   fetchImpl?: typeof fetch;
   backoffMs?: number;

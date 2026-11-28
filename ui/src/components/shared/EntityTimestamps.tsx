@@ -2,7 +2,7 @@ import { formatRelativeTime, type RelativeTimeStyle } from '../../lib/format';
 
 type TimestampValue = string | number | null | undefined;
 
-export type EntityTimestampsProps = {
+type EntityTimestampsProps = {
   createdAt?: TimestampValue;
   updatedAt?: TimestampValue;
   createdBy?: string | null;

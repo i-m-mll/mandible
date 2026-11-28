@@ -1,5 +1,5 @@
-export const TIMELINE_SECOND_MS = 1000;
-export const TIMELINE_MINUTE_MS = 60 * TIMELINE_SECOND_MS;
+const TIMELINE_SECOND_MS = 1000;
+const TIMELINE_MINUTE_MS = 60 * TIMELINE_SECOND_MS;
 export const TIMELINE_HOUR_MS = 60 * TIMELINE_MINUTE_MS;
 export const TIMELINE_DAY_MS = 24 * TIMELINE_HOUR_MS;
 
@@ -22,7 +22,7 @@ export type TimelineRenderDomain = {
   paddingEndMs: number;
 };
 
-export type TimelineTick = {
+type TimelineTick = {
   timestamp: number;
   left: number;
   label: string;
@@ -33,7 +33,7 @@ export type TimelineTick = {
   major: boolean;
 };
 
-export type TimelineTickIntervalId =
+type TimelineTickIntervalId =
   | '1s'
   | '5s'
   | '15s'
@@ -52,7 +52,7 @@ export type TimelineTickIntervalId =
   | '3mo'
   | '1y';
 
-export type TimelineScrollMetrics = {
+type TimelineScrollMetrics = {
   surfaceWidthPx: number;
   maxScrollLeftPx: number;
   scrollLeftPx: number;

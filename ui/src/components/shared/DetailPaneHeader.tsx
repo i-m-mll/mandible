@@ -5,9 +5,7 @@ import { shortIdentityRef } from '../../identity-refs';
 import { CopyRefButton, DetailHeaderIdentity } from './DetailHeaderIdentity';
 import type { DetailPanePresentation } from './DetailPaneShell';
 
-export type DetailPaneHeaderVariant = 'standard' | 'compact' | 'versioned';
-
-export type DetailPaneHeaderIdentity = {
+type DetailPaneHeaderIdentity = {
   /** Human entity kind or owning context, for example `Issue` or `mandible`. */
   entityLabel?: string;
   /** Ambiguity-safe short reference rendered in the header. Never pass the full ID here. */
@@ -19,7 +17,7 @@ export type DetailPaneHeaderIdentity = {
   copyLabel?: string;
 };
 
-export type DetailPaneHeaderSelector = {
+type DetailPaneHeaderSelector = {
   /** Accessible name for the selection and selected-reference copy controls. */
   label: string;
   /** Bare selection control; the header owns its shared wrapper and preset. */
@@ -89,7 +87,7 @@ type VersionedDetailPaneHeaderProps = DetailPaneHeaderBaseProps & DetailPaneHead
   secondaryMetadata?: never;
 };
 
-export type DetailPaneHeaderProps =
+type DetailPaneHeaderProps =
   | StandardDetailPaneHeaderProps
   | CompactDetailPaneHeaderProps
   | VersionedDetailPaneHeaderProps;

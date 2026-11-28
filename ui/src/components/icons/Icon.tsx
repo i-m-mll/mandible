@@ -2,8 +2,8 @@ import type { JSX } from 'preact';
 import { appIcons } from './config';
 import type { IconName, IconSourceProps } from './types';
 
-export type { IconName, IconSet, IconSourceProps } from './types';
-export type IconProps = Omit<IconSourceProps, 'aria-hidden' | 'aria-label' | 'role' | 'focusable'> & {
+export type { IconName } from './types';
+type IconProps = Omit<IconSourceProps, 'aria-hidden' | 'aria-label' | 'role' | 'focusable'> & {
   name: IconName;
   label?: string;
 };

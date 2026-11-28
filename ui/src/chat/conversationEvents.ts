@@ -38,18 +38,7 @@ export function flushPendingSSE(
   });
 }
 
-export function computeLiveTail(
-  historyEvents: StreamEvent[],
-  memEvents: StreamEvent[],
-): StreamEvent[] {
-  const historyIds = new Set(historyEvents.map(stableProviderEventIdentity).filter((id): id is string => id !== null));
-  return memEvents.filter((event) => {
-    const identity = stableProviderEventIdentity(event);
-    return identity === null || !historyIds.has(identity);
-  });
-}
-
-export function stableProviderEventIdentity(event: StreamEvent): string | null {
+function stableProviderEventIdentity(event: StreamEvent): string | null {
   if (event.type === 'chat:item') {
     const identity = chatItemIdentityKey((event as { type: 'chat:item'; item: ChatItem }).item, { allowTranscriptCoordinates: true });
     return identity === null ? null : `chat-item:${identity}`;

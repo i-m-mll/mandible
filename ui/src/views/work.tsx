@@ -9,7 +9,6 @@ import {
   getWorkRepoAudit,
   getWorkCompare,
   getWorkDiffFile,
-  openPath,
   pushRepos,
   pushRepo,
   type WorkCommit,
@@ -25,12 +24,10 @@ import { ChangeList } from '../components/ChangeList';
 import { ViewSidebar } from '../components/ViewSidebar';
 import { SidebarItemBadge, SidebarItemRow } from '../components/shared/SidebarItemRow';
 import { SidebarSearchFilterHeader } from '../components/shared/SidebarSearchFilterHeader';
-import { ContextualAction } from '../components/shared/ContextualAction';
 import { CollapsiblePanel } from '../components/shared/CollapsiblePanel';
 import { DetailPaneHeader } from '../components/shared/DetailPaneHeader';
 import { DetailPaneShell } from '../components/shared/DetailPaneShell';
 import { DetailPaneNotice } from '../components/shared/DetailPaneNotice';
-import { useAnchoredMenu } from '../hooks/useAnchoredMenu';
 import { formatRelativeTime } from '../lib/format';
 import { browserSessionFetch } from '../client-auth-token';
 import { VIEW_SIDEBAR_HIDDEN_VALUE, VIEW_SIDEBAR_QUERY_PARAM, currentRoute, replaceRoute, routeWithParams } from '../routing';
@@ -75,7 +72,7 @@ export type WorkBranch = {
   [key: string]: unknown;
 };
 
-export type WorkOverviewProps = {
+type WorkOverviewProps = {
   repos: WorkRepo[];
   branchesByRepo: Record<string, WorkBranch[]>;
   onRescan: () => void | Promise<void>;
@@ -125,11 +122,6 @@ function getBranchName(branch: WorkBranch): string {
   return branch.name || branch.branch || '\u2014';
 }
 
-function getWorktreePath(branch: WorkBranch): string | null {
-  const p = branch.worktree || branch.worktree_path;
-  return p || null;
-}
-
 function isDirty(branch: WorkBranch): boolean {
   if (typeof branch.dirty === 'boolean') {
     return branch.dirty;
@@ -139,10 +131,6 @@ function isDirty(branch: WorkBranch): boolean {
 
 function getBranchStatus(branch: WorkBranch): 'dirty' | 'clean' {
   return isDirty(branch) ? 'dirty' : 'clean';
-}
-
-function formatBranchStatus(status: 'dirty' | 'clean'): string {
-  return status === 'dirty' ? 'Dirty' : 'Clean';
 }
 
 function countPushed(value: number | string[] | undefined): number {
@@ -256,10 +244,6 @@ function useDebounce(value: string, delayMs: number): string {
   return debounced;
 }
 
-function copyToClipboard(text: string): void {
-  void navigator.clipboard.writeText(text);
-}
-
 function commitKey(repoId: string, branchName: string): string {
   return `${repoId}\u0000${branchName}`;
 }
@@ -287,224 +271,6 @@ function updateWorkHash(params: Record<string, string | null | undefined>): void
   }
   if (currentRoute().tab !== 'work') return;
   replaceRoute(routeWithParams({ kind: 'view', tab: 'work' }, params));
-}
-
-// --- Context menu component ---
-
-type MenuAction = {
-  label: string;
-  onClick: () => void;
-  show?: boolean;
-  disabled?: boolean;
-  title?: string;
-};
-
-function BranchContextMenu({
-  branch,
-  anchorRef,
-  instance,
-}: {
-  branch: WorkBranch;
-  anchorRef: { current: HTMLElement | null };
-  instance?: InstanceInfo | null;
-}): JSX.Element | null {
-  const [open, setOpen] = useState(false);
-  const menuRef = useRef<HTMLDivElement>(null);
-  const triggerRef = useRef<HTMLButtonElement>(null);
-  const menuStyle = useAnchoredMenu({
-    open,
-    anchorRef,
-    menuRef,
-    focusRef: triggerRef,
-    onDismiss: () => setOpen(false),
-  });
-
-  const branchName = getBranchName(branch);
-  const wtPath = getWorktreePath(branch);
-  const canOpenPath = Boolean(wtPath) && canPerformOperation(
-    instance,
-    'POST',
-    '/api/system/open-path',
-    { path: wtPath },
-  );
-
-  const actions: MenuAction[] = [
-    {
-      label: 'Copy branch name',
-      onClick: () => {
-        copyToClipboard(branchName);
-        setOpen(false);
-      },
-    },
-    {
-      label: 'Copy path',
-      show: wtPath !== null,
-      onClick: () => {
-        if (wtPath) copyToClipboard(wtPath);
-        setOpen(false);
-      },
-    },
-    {
-      label: 'Open in Finder',
-      show: wtPath !== null,
-      disabled: !canOpenPath,
-      title: canOpenPath ? 'Open in Finder' : 'External actions are unavailable in this instance.',
-      onClick: () => {
-        if (canOpenPath && wtPath) void openPath(wtPath);
-        setOpen(false);
-      },
-    },
-  ];
-
-  const visibleActions = actions.filter((a) => a.show !== false);
-
-  return (
-    <span className={`work-actions contextual-action-group${open ? ' contextual-action-group--persistent' : ''}`} ref={anchorRef as any}>
-      <ContextualAction
-        ref={triggerRef}
-        className="work-actions__trigger"
-        onClick={(e) => {
-          e.stopPropagation();
-          setOpen(!open);
-        }}
-        title="Actions"
-        aria-label="Branch actions"
-        aria-haspopup="menu"
-        aria-expanded={open}
-      >
-        &hellip;
-      </ContextualAction>
-      {open ? (
-        <div
-          ref={menuRef}
-          className="work-actions__menu app-anchored-menu"
-          role="menu"
-          popover="manual"
-          style={menuStyle}
-        >
-          {visibleActions.map((action) => (
-            <button
-              key={action.label}
-              type="button"
-              className="work-actions__item"
-              role="menuitem"
-              disabled={action.disabled}
-              title={action.title}
-              onClick={(e) => {
-                e.stopPropagation();
-                action.onClick();
-              }}
-            >
-              {action.label}
-            </button>
-          ))}
-        </div>
-      ) : null}
-    </span>
-  );
-}
-
-// --- Single branch row (extracted so useRef is called at component level, not in flatMap) ---
-
-type BranchRowProps = {
-  branch: WorkBranch;
-  repoId: string;
-  defaultBranch: string;
-  expanded: Set<string>;
-  onToggle: (repoId: string, branchName: string) => void;
-  instance?: InstanceInfo | null;
-};
-
-export function BranchRow({ branch, repoId, defaultBranch: _defaultBranch, expanded, onToggle, instance }: BranchRowProps): JSX.Element {
-  const anchorRef = useRef<HTMLElement>(null);
-  const branchName = getBranchName(branch);
-  const status = getBranchStatus(branch);
-  const statusLabel = formatBranchStatus(status);
-  const ahead = branch.ahead ?? 0;
-  const behind = branch.behind ?? 0;
-  const aheadDefault = branch.ahead_default ?? 0;
-  const behindDefault = branch.behind_default ?? 0;
-  const hasUpstream =
-    typeof branch.has_upstream === 'boolean'
-      ? branch.has_upstream
-      : Boolean(branch.upstream);
-  const upstreamName = branch.upstream ?? '';
-  const upstreamTitle = upstreamName ? `Upstream: ${upstreamName}` : undefined;
-  const lastMessage =
-    branch.last_commit?.message || branch.last_commit_message || '—';
-  const lastTime = getLastCommitDate(branch);
-  const expandKey = `${repoId}:${branchName}`;
-  const isExpanded = expanded.has(expandKey);
-  const diffStat = branch.diff_stat;
-  const isPinned = isProtectedBranch(branch);
-
-  return (
-    <>
-      <tr key={expandKey} className={`contextual-action-owner${isPinned ? ' work-row--pinned' : ''}`}>
-        <td className="work-col-status">
-          <span className={`work-status-dot work-status-dot--${status}`} title={statusLabel} aria-label={statusLabel} />
-        </td>
-        <td>
-          {diffStat ? (
-            <button
-              type="button"
-              className="tree-toggle"
-              aria-label={`${isExpanded ? 'Collapse' : 'Expand'} changes for ${branchName}`}
-              aria-expanded={isExpanded}
-              onClick={() => onToggle(repoId, branchName)}
-            >
-              <Icon name={isExpanded ? 'disclosureTextExpanded' : 'disclosureTextCollapsed'} />
-            </button>
-          ) : null}
-          <span className="branch-name">{branchName}</span>
-          {isPinned ? (
-            <span className="work-badge-default" title="Protected branch">
-              default
-            </span>
-          ) : null}
-        </td>
-        <td>
-          {isPinned ? (
-            <span className="text-muted">{'—'}</span>
-          ) : aheadDefault === 0 && behindDefault === 0 ? (
-            <span className="text-muted">even</span>
-          ) : (
-            <span className="ahead-behind">
-              <span className="ahead"><Icon name="sortAscending" />{aheadDefault}</span>
-              <span className="behind"><Icon name="sortDescending" />{behindDefault}</span>
-            </span>
-          )}
-        </td>
-        <td>
-          {hasUpstream ? (
-            <span className="ahead-behind" title={upstreamTitle}>
-              {ahead > 0 && <span className="remote-ahead-badge" title="Ahead of remote"><Icon name="remoteAhead" />{ahead}</span>}
-              {behind > 0 && <span className="remote-behind-badge" title="Behind remote"><Icon name="remoteBehind" />{behind}</span>}
-              {ahead === 0 && behind === 0 && <span className="text-muted">even</span>}
-            </span>
-          ) : (
-            <span className="no-upstream">no upstream</span>
-          )}
-        </td>
-        <td>
-          <div className="cell-stack">
-            <span>{lastMessage}</span>
-            <span className="branch-timestamp">{formatRelativeTime(lastTime, { empty: '\u2014' })}</span>
-          </div>
-        </td>
-        <td className="work-col-actions contextual-action-scope">
-          <BranchContextMenu branch={branch} anchorRef={anchorRef} instance={instance} />
-        </td>
-      </tr>
-      {diffStat && isExpanded ? (
-        <tr key={`${expandKey}:details`} className="diff-row">
-          <td colSpan={6}>
-            <pre className="diff-stat">{diffStat}</pre>
-          </td>
-        </tr>
-      ) : null}
-    </>
-  );
 }
 
 const AUDIT_GROUPS: Array<{

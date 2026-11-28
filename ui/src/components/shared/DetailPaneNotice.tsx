@@ -5,10 +5,10 @@ import { useAppShell } from '../../app-shell';
 
 import './DetailPaneNotice.css';
 
-export type DetailPaneNoticeSeverity = 'info' | 'success' | 'warning' | 'error';
-export type DetailPaneNoticeDensity = 'default' | 'compact';
+type DetailPaneNoticeSeverity = 'info' | 'success' | 'warning' | 'error';
+type DetailPaneNoticeDensity = 'default' | 'compact';
 
-export type DetailPaneNoticeProps = {
+type DetailPaneNoticeProps = {
   severity: DetailPaneNoticeSeverity;
   density?: DetailPaneNoticeDensity;
   title?: ComponentChildren;

@@ -1,6 +1,6 @@
 import type { BriefingDirectiveItem, BriefingDocumentProfile, BriefingResponseValue } from '../../api';
 
-export const BRIEFING_DRAFT_VERSION = 2;
+const BRIEFING_DRAFT_VERSION = 2;
 export const BRIEFING_DRAFT_KEY_PREFIX = 'mandible.briefing.draft:v2';
 
 export type BriefingDraft = Record<string, BriefingResponseValue | null>;

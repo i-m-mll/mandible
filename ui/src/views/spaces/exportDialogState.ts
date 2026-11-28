@@ -1,4 +1,4 @@
-export type ExportDialogViewState = {
+type ExportDialogViewState = {
   /** Last per-export path the user confirmed/overrode (empty → use resolved default). */
   path: string;
   /** Last commit message the user typed (empty → deterministic default). */
@@ -6,7 +6,7 @@ export type ExportDialogViewState = {
   issue: string; ref: string; title: string; gitPath: string; gitCommit: string; selectedId: string; checkoutId:string;
 };
 
-export const EMPTY_EXPORT_DIALOG_STATE: ExportDialogViewState = {
+const EMPTY_EXPORT_DIALOG_STATE: ExportDialogViewState = {
   path: '',
   message: '',
   issue:'',ref:'',title:'Imported document',gitPath:'',gitCommit:'',selectedId:'',checkoutId:'',
@@ -15,7 +15,7 @@ export const EMPTY_EXPORT_DIALOG_STATE: ExportDialogViewState = {
 const STORAGE_PREFIX = 'mandible.spaces.export-dialog';
 
 /** Per-(project, space) storage key so each Space keeps its own dialog intent. */
-export function exportDialogStorageKey(projectId: string, spaceId: string): string {
+function exportDialogStorageKey(projectId: string, spaceId: string): string {
   return `${STORAGE_PREFIX}:${projectId || '_'}:${spaceId}`;
 }
 
@@ -24,7 +24,7 @@ function isPlainRecord(value: unknown): value is Record<string, unknown> {
 }
 
 /** Coerce arbitrary stored JSON into a safe, fully-populated dialog state. */
-export function normalizeExportDialogState(raw: unknown): ExportDialogViewState {
+function normalizeExportDialogState(raw: unknown): ExportDialogViewState {
   if (!isPlainRecord(raw)) return { ...EMPTY_EXPORT_DIALOG_STATE };
   return {
     path: typeof raw.path === 'string' ? raw.path : '',

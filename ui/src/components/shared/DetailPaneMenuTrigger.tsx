@@ -2,7 +2,7 @@ import type { JSX, Ref } from 'preact';
 import { Icon } from '../icons/Icon';
 import { DetailPaneIconAction } from './DetailPaneIconAction';
 
-export type DetailPaneMenuTriggerProps = {
+type DetailPaneMenuTriggerProps = {
   buttonRef?: Ref<HTMLButtonElement>;
   label: string;
   title?: string;

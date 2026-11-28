@@ -444,5 +444,3 @@ function CollectionBody({
     </>
   );
 }
-
-export default SpaceCollectionRenderer;

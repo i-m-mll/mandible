@@ -13,7 +13,7 @@ const ANNOUNCE_INTERVAL_MS = 10_000;
 
 type StateMeta = { reconnected: boolean; error: string | null };
 
-export type SseTransport = {
+type SseTransport = {
   on(type: string, handler: SSEHandler): () => void;
   onState(handler: SseStateHandler): () => void;
   getState(): SseConnectionState;
@@ -36,7 +36,7 @@ export type ExclusiveLockManager = {
   ): Promise<T>;
 };
 
-export type CrossTabSseCoordinatorOptions = {
+type CrossTabSseCoordinatorOptions = {
   createTransport: () => SseTransport;
   channelFactory?: ((name: string) => BroadcastChannelLike) | null;
   lockManager?: ExclusiveLockManager | null;

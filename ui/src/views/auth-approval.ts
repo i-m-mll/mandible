@@ -1,7 +1,7 @@
 import type { SigningRefusalCode } from '../../../src/operator-signing/authority';
 import type { ApprovalTier } from '../api';
 
-export type ApprovalRefusal = {
+type ApprovalRefusal = {
   title: string;
   /** Null when the daemon's own message is the explanation. */
   body: string | null;

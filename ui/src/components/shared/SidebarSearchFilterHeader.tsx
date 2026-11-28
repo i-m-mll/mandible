@@ -4,7 +4,7 @@ import { useEffect, useRef } from 'preact/hooks';
 import { appTip } from './AppHoverTips';
 import { useAnchoredMenu } from '../../hooks/useAnchoredMenu';
 
-export type SidebarSearchFilterHeaderPanel = {
+type SidebarSearchFilterHeaderPanel = {
   id?: string;
   variant?: 'popover' | 'inline';
   role?: 'dialog' | 'menu';
@@ -13,7 +13,7 @@ export type SidebarSearchFilterHeaderPanel = {
   children: ComponentChildren;
 };
 
-export type SidebarSearchFilterHeaderFilterTrigger = {
+type SidebarSearchFilterHeaderFilterTrigger = {
   ariaLabel: string;
   title?: string;
   kind?: 'filter' | 'menu';
@@ -33,7 +33,7 @@ type SidebarSearchFilterHeaderAction = {
   onClick: () => void;
 };
 
-export type SidebarSearchFilterHeaderProps = {
+type SidebarSearchFilterHeaderProps = {
   value: string;
   onValueChange: (value: string) => void;
   placeholder: string;

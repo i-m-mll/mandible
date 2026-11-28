@@ -2,7 +2,7 @@ import { useEffect, useState } from 'preact/hooks';
 import { parseIssueRefTarget } from '../../../../src/ledger/authored-references';
 import { issueRouteHref, resolveResourceRef } from '../../resource-refs';
 
-export type IssuePillProps = {
+type IssuePillProps = {
   /** Any issue ref: `<id>` or `<project>/<id>`, as stored or authored. */
   issueRef: string;
   /** The project or repo the ref was written in; a bare ref resolves there first. */

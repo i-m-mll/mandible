@@ -10,7 +10,7 @@ import { ResizeSeparator } from './shared/ResizeSeparator';
 // content and a per-view storage key + dimensions + an optional content
 // className. See docs/view-sidebar-design-e29a8c5.md.
 
-export type ViewSidebarProps = {
+type ViewSidebarProps = {
   /**
    * Per-view localStorage key for width persistence. REQUIRED and must equal the
    * view's existing key so widths do not reset on migration (Dataful UX state).

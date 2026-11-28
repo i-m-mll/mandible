@@ -17,43 +17,8 @@ import type {
   SpaceItem,
   SpaceOccurrence,
   SpaceEdge,
-  SpaceRenderer,
   SpaceOccurrenceRenderer,
 } from '../../api';
-
-/**
- * Identifies a Space view within the dashboard. `spaceId` is the canonical
- * ledger id; `projectId` scopes the list view before a Space is selected.
- */
-export type SpaceViewRef = {
-  projectId: string;
-  spaceId: string | null;
-};
-
-/**
- * Per-Space browser-local view state. This is intentionally NOT persisted to
- * the ledger: it captures transient user intent (pan/zoom, selection, filter)
- * that the dataful-UX contract requires we preserve across refreshes/SSE
- * reconciliation but never silently promote to canonical state.
- */
-export type SpaceViewState = {
-  /** Active renderer for the open Space (defaults to the Space's `default_renderer`). */
-  renderer: SpaceRenderer;
-  /** Canvas pan/zoom; null until the user has interacted (so we don't override fit-to-view). */
-  viewport: SpaceViewport | null;
-  /** Currently selected occurrence/edge ids (UI selection, not persisted). */
-  selection: SpaceSelection;
-  /** Free-text item filter applied in the collection/board views. */
-  itemFilter: string;
-  /** Collapsed board/section ids, keyed for stable per-section persistence. */
-  collapsedSections: Record<string, boolean>;
-};
-
-export type SpaceViewport = {
-  x: number;
-  y: number;
-  zoom: number;
-};
 
 export type SpaceSelectionKind = 'occurrence' | 'edge' | 'item';
 
@@ -84,11 +49,4 @@ export type SpaceViewModel = {
   itemsById: Record<string, SpaceItem>;
   occurrences: ResolvedSpaceOccurrence[];
   edges: SpaceEdge[];
-};
-
-/** Props shared by every concrete Spaces renderer (canvas/board/collection/document). */
-export type SpaceRendererProps = {
-  model: SpaceViewModel;
-  state: SpaceViewState;
-  onStateChange: (next: SpaceViewState) => void;
 };

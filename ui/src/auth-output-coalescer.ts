@@ -14,9 +14,9 @@
  */
 
 /** Upper bound on a single request's pending (pre-dispatch) buffer, in chars. */
-export const MAX_PENDING_OUTPUT_CHARS = 262_144;
+const MAX_PENDING_OUTPUT_CHARS = 262_144;
 
-export interface AuthOutputCoalescer {
+interface AuthOutputCoalescer {
   /** Buffer a chunk for a request and schedule a batched flush. */
   push(requestId: string, chunk: string): void;
   /** Drain one request synchronously, or all pending requests when omitted. */

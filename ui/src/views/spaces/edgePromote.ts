@@ -13,7 +13,7 @@
 import type { LedgerLinkType } from './edgeModel';
 
 /** Request payload for `POST /api/ledger/relationships`. */
-export type PromoteEdgeRequest = {
+type PromoteEdgeRequest = {
   sourceRef: string;
   targetRef: string;
   linkType: LedgerLinkType;
@@ -26,7 +26,7 @@ export type PromoteEdgeRequest = {
  * (`LedgerStore.linkRelationshipEdges`): an `action_id` plus the created edges.
  * Kept structurally minimal — the edge layer only needs to know it succeeded.
  */
-export type PromoteEdgeResult = {
+type PromoteEdgeResult = {
   action_id?: string;
   edges?: unknown[];
 };

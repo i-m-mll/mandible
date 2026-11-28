@@ -1,11 +1,11 @@
 import { DEFAULT_APPEARANCE_SETTINGS } from './appearance-settings';
 
-export const CHROME_UI_REFERENCE_FONT_SIZE_PX = DEFAULT_APPEARANCE_SETTINGS.uiFontSize;
+const CHROME_UI_REFERENCE_FONT_SIZE_PX = DEFAULT_APPEARANCE_SETTINGS.uiFontSize;
 export type ChromeAppearanceTheme = 'light' | 'dark';
 export type ChromeAppearanceParameters = { widthPx: number; profile: number; maxDarkness: number; glassTransparency: number; uiFontSizePt: number };
-export type ChromeShadowParameters = Pick<ChromeAppearanceParameters, 'widthPx' | 'profile' | 'maxDarkness'>;
+type ChromeShadowParameters = Pick<ChromeAppearanceParameters, 'widthPx' | 'profile' | 'maxDarkness'>;
 export type ChromeAppearanceThemes = Record<ChromeAppearanceTheme, ChromeAppearanceParameters>;
-export type ChromeAppearancePreviewState = {
+type ChromeAppearancePreviewState = {
   version: 2;
   overrides: Partial<ChromeAppearanceThemes>;
   theme?: ChromeAppearanceTheme;
@@ -68,7 +68,7 @@ export function chromeAppearancePreviewKey(instance: { role: string; instance_id
   return instance?.role === 'preview' && instance.instance_id ? `mandible.chrome-shadow-preview.v1:${instance.instance_id}` : '';
 }
 
-export type ChromeShadowSample = { distancePx: number; alpha: number };
+type ChromeShadowSample = { distancePx: number; alpha: number };
 const BASELINE = [[0, 1], [0.41, 0.416], [0.76, 0.144], [1, 0]] as const;
 
 function baselineFactor(position: number): number {

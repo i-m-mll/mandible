@@ -4,7 +4,7 @@ import { activityTargetKey, type ActivityTarget, type ActivityTargetResolution }
 import { resolveActivityTargets } from '../api';
 import { queryClient } from './client';
 
-export const activityTargetQueries = ['chat', 'activity-target'] as const;
+const activityTargetQueries = ['chat', 'activity-target'] as const;
 type Pending = { target: ActivityTarget; signal: AbortSignal; resolve: (value: ActivityTargetResolution) => void; reject: (error: unknown) => void };
 let pending: Pending[] = [];
 

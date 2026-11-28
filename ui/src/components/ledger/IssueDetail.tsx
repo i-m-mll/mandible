@@ -73,7 +73,7 @@ type WorkNotesDraft = {
 
 // Keep the component's historical export name while sourcing the values from
 // the browser-safe canonical issue contract.
-export const LEDGER_ISSUE_CLOSE_RESOLUTIONS = LEDGER_ISSUE_RESOLUTIONS;
+const LEDGER_ISSUE_CLOSE_RESOLUTIONS = LEDGER_ISSUE_RESOLUTIONS;
 export type LedgerIssueCloseResolution = LedgerIssueResolution;
 
 /**
@@ -93,7 +93,7 @@ export type LedgerIssueCloseResolution = LedgerIssueResolution;
  * renders it as "missing issue". A broken edge stays visible rather than
  * vanishing into a shelf that cannot describe it.
  */
-export type UmbrellaChildRelationship = LedgerIssueDetailRelationship & {
+type UmbrellaChildRelationship = LedgerIssueDetailRelationship & {
   related_issue: LedgerIssueSummaryRef;
 };
 
@@ -120,7 +120,7 @@ export function partitionUmbrellaChildren(detail: LedgerIssueDetailProjection): 
   return { children, rest };
 }
 
-export type LedgerIssueDetailProps = {
+type LedgerIssueDetailProps = {
   detail: LedgerIssueDetailProjection;
   compact?: boolean;
   presentation?: DetailPanePresentation;

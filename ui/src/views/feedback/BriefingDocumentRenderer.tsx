@@ -50,7 +50,7 @@ import {
 } from './briefing-round-view-state';
 import { BriefingDocumentPanel } from './BriefingDocumentPanel';
 
-export type BriefingDocumentRendererProps = {
+type BriefingDocumentRendererProps = {
   briefingId: string;
   briefingTitle?: string;
   briefingDescription?: string | null;
@@ -110,7 +110,7 @@ function roundTimestamp(round: BriefingRoundSummary): number | null {
   return Number.isFinite(timestamp) ? timestamp : null;
 }
 
-export function briefingRoundOptions(rounds: readonly BriefingRoundSummary[]): Array<{ round: BriefingRoundSummary; label: string }> {
+function briefingRoundOptions(rounds: readonly BriefingRoundSummary[]): Array<{ round: BriefingRoundSummary; label: string }> {
   const sorted = [...rounds].sort((left, right) => {
     const leftTimestamp = roundTimestamp(left);
     const rightTimestamp = roundTimestamp(right);
@@ -898,5 +898,3 @@ export function BriefingDocumentRenderer({
     </DetailPaneShell>
   );
 }
-
-export default BriefingDocumentRenderer;

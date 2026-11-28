@@ -15,12 +15,12 @@ import {
 
 export const CHAT_VIEW_STATE_KEY = 'mandible.chat.viewState:v1';
 
-export type ShownChatProject = {
+type ShownChatProject = {
   projectId: string;
   checkoutId: string;
 };
 
-export type ChatViewState = {
+type ChatViewState = {
   conversationLifecycle: 'active' | 'archived';
   pinnedConversationIds: string[];
   previewPinOverrides: Record<string, boolean>;
@@ -34,7 +34,7 @@ export const DEFAULT_CHAT_VIEW_STATE: ChatViewState = {
   lastSelection: null,
 };
 
-export type LegacyChatViewState = ChatViewState & { shownProjects: ShownChatProject[] };
+type LegacyChatViewState = ChatViewState & { shownProjects: ShownChatProject[] };
 
 export function normalizeChatViewState(value: unknown): LegacyChatViewState {
   const row = value && typeof value === 'object' && !Array.isArray(value)
@@ -133,7 +133,7 @@ export function useChatViewState() {
   );
 }
 
-export type ChatProjectSelectionState = {
+type ChatProjectSelectionState = {
   ready: boolean;
   notice: string | null;
 };

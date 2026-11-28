@@ -25,7 +25,7 @@ export type CollectionTreeNode = {
 };
 
 /** What a collection renderer actually draws: the placed tree + flat item membership. */
-export type CollectionProjection = {
+type CollectionProjection = {
   /** Roots of the collection occurrence tree (occurrences with renderer='collection'). */
   roots: CollectionTreeNode[];
   /** Items with no collection occurrence — surfaced, never dropped (review2 C7). */
@@ -77,7 +77,7 @@ export function buildSpaceViewModel(packet: {
  * `sort_key` (lexicographic, nulls last) → `section_id` → `created_at` → `id`.
  * Deterministic so SSE reconciliation never reorders identical data.
  */
-export function compareCollectionOccurrences(
+function compareCollectionOccurrences(
   a: ResolvedSpaceOccurrence,
   b: ResolvedSpaceOccurrence,
 ): number {

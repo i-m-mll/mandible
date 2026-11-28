@@ -1,8 +1,8 @@
 import type { BriefingBundle, BriefingGroup } from '../../api';
 
-export type BriefingGroupBundleOwners = ReadonlyMap<string, BriefingGroup | null>;
+type BriefingGroupBundleOwners = ReadonlyMap<string, BriefingGroup | null>;
 
-export type BriefingGroupProjection = {
+type BriefingGroupProjection = {
   ownerGroupId: string;
   layoutSource: BriefingBundle | null;
   selectedUpdate: BriefingBundle | null;
@@ -40,7 +40,7 @@ export function resolveBriefingGroupProjection(
   };
 }
 
-export function briefingGroupOwnsUpdate(
+function briefingGroupOwnsUpdate(
   group: BriefingGroup,
   updateId: string,
   owners: BriefingGroupBundleOwners,

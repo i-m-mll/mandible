@@ -25,7 +25,7 @@ import { authReviewHref } from '../auth-review-navigation';
 import type { FeedbackCollection } from './collection-model';
 import { TrackedBriefingDocumentContent } from './TrackedBriefingDocumentPanel';
 
-export type BriefingGroupDetailProps = {
+type BriefingGroupDetailProps = {
   group: BriefingGroup;
   selectedUpdateId: string | null;
   onSelectUpdate(updateId: string | null): void;
@@ -368,5 +368,3 @@ export function BriefingGroupDetail({
     </DetailPaneShell>
   );
 }
-
-export default BriefingGroupDetail;

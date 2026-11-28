@@ -24,7 +24,7 @@ export type RenderedMeasurementBatch = {
   dispose: () => void;
 };
 export type MaterializedMeasurementBatch<Body> = { bodies: readonly Body[]; release: () => void };
-export type MeasurementPhase = 'materialize' | 'prepare-layout' | 'render' | 'layout' | 'fonts' | 'images' | 'readiness' | 'geometry' | 'release' | 'yield';
+type MeasurementPhase = 'materialize' | 'prepare-layout' | 'render' | 'layout' | 'fonts' | 'images' | 'readiness' | 'geometry' | 'release' | 'yield';
 export type MeasurementPhaseEvent = {
   phase: MeasurementPhase;
   durationMs: number;

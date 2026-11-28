@@ -45,17 +45,17 @@ export type ConversationSourceCoordinate = {
   offset?: number;
 };
 
-export type ReadingWindowOperation =
+type ReadingWindowOperation =
   | { kind: 'extend-start' | 'extend-end'; window: ConversationPositionWindow; protected: readonly ConversationLoadedInterval[] }
   | { kind: 'replace'; window: ConversationPositionWindow; command: { token: string; target: ConversationSourceCoordinate } }
   | { kind: 'trim-start' | 'trim-end'; position: number; protected: readonly ConversationLoadedInterval[] };
 
-export type ReadingWindowResult =
+type ReadingWindowResult =
   | { status: 'committed'; data: ConversationTranscriptData; command?: Extract<ReadingWindowOperation, { kind: 'replace' }>['command'] }
   | { status: 'position-space-changed' | 'obsolete' | 'noncontiguous' | 'protected' | 'capacity-exceeded' };
 
 /** The active list is a contiguous span; the Query aggregate may also retain distant cached ranges. */
-export function activeConversationBlocks(data: ConversationTranscriptData): ConversationBlock[] {
+function activeConversationBlocks(data: ConversationTranscriptData): ConversationBlock[] {
   const span = data.active_window;
   return span ? data.blocks.filter(block => block.position >= span.start && block.position <= span.end) : [];
 }
@@ -189,22 +189,6 @@ function intervalForWindow(payload: ConversationPositionWindow): ConversationLoa
   const start = payload.window.start_position;
   const end = payload.window.end_position;
   return start === null || end === null ? [] : [{ start, end }];
-}
-
-export function mergeLoadedIntervals(
-  intervals: readonly ConversationLoadedInterval[],
-): ConversationLoadedInterval[] {
-  const sorted = [...intervals].sort((left, right) => left.start - right.start || left.end - right.end);
-  const merged: ConversationLoadedInterval[] = [];
-  for (const interval of sorted) {
-    const previous = merged.at(-1);
-    if (!previous || interval.start > previous.end + 1) {
-      merged.push({ ...interval });
-    } else {
-      previous.end = Math.max(previous.end, interval.end);
-    }
-  }
-  return merged;
 }
 
 export function conversationTranscriptFromWindow(payload: ConversationPositionWindow): ConversationTranscriptData {
@@ -426,7 +410,7 @@ export function applyConversationAppendPayload<T extends ConversationWithBlocks>
   };
 }
 
-export type ConversationSummaryMergeResult = {
+type ConversationSummaryMergeResult = {
   conversations: Conversation[];
   applied: boolean;
   refetch: boolean;

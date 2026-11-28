@@ -40,7 +40,7 @@ export type AddToSpaceTarget = {
   title?: string | null;
 };
 
-export type AddToSpaceProps = {
+type AddToSpaceProps = {
   /** Project scope used to list candidate Spaces (`listSpaces`). */
   projectId: string | null | undefined;
   /** The ref(s) to add. Multiple targets (graph multi-select) add to the chosen Space in one pass. */
@@ -80,7 +80,7 @@ export type AddToSpaceProps = {
   anchorRef?: RefObject<HTMLElement>;
 };
 
-export type AddToSpaceResult = {
+type AddToSpaceResult = {
   target: AddToSpaceTarget;
   created: boolean;
   alreadyPresent: boolean;
@@ -314,5 +314,3 @@ function summarizeOutcome(spaceTitle: string, added: number, present: number): s
   }
   return `Added to ${spaceTitle}`;
 }
-
-export default AddToSpace;

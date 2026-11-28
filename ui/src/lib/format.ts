@@ -1,6 +1,6 @@
 export type RelativeTimeStyle = 'compact' | 'recent' | 'verbose';
 
-export type RelativeTimeOptions = {
+type RelativeTimeOptions = {
   style?: RelativeTimeStyle;
   empty?: string;
   invalid?: 'input' | string;
@@ -8,7 +8,7 @@ export type RelativeTimeOptions = {
   zeroIsEmpty?: boolean;
 };
 
-export type AbsoluteTimeOptions = {
+type AbsoluteTimeOptions = {
   empty?: string;
   invalid?: 'input' | string;
   zeroIsEmpty?: boolean;

@@ -23,7 +23,7 @@ import {
 } from './issue-predicate-filter';
 import './issue-predicate-filter.css';
 
-export type IssuePredicateFilterProps = {
+type IssuePredicateFilterProps = {
   /** Current chips (controlled by the parent). */
   chips: TimelineFilterChip[];
   draftToken?: string;
@@ -181,5 +181,3 @@ export function IssuePredicateFilter({
     </form>
   );
 }
-
-export default IssuePredicateFilter;

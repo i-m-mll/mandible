@@ -67,5 +67,3 @@ export function CollectionShell({
     </div>
   );
 }
-
-export default CollectionShell;

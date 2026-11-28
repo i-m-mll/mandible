@@ -24,7 +24,7 @@
 // `registerResourceRefRecognizer` extension point; this module deliberately
 // owns only the resource-ref grammar, not directive nodes.
 
-import type { ResolverRefKind, ResolverResult } from '../../src/contracts';
+import type { ResolverResult } from '../../src/contracts';
 import { parseCommentRefTarget, parseIssueRefTarget } from '../../src/ledger/authored-references';
 import { entityHref, parseAppPath } from '../../src/app-routes';
 
@@ -80,7 +80,7 @@ const SUBMISSION_REF = /^submission:([0-9a-f][0-9a-f-]{6,})(?:#([1-9][0-9]*))?$/
  * built-in recognizers run last so extensions (e.g. C12 directive refs) can
  * claim a form first.
  */
-export type ResourceRefRecognizer = (candidate: string) => ParsedResourceRef | null;
+type ResourceRefRecognizer = (candidate: string) => ParsedResourceRef | null;
 
 const extensionRecognizers: ResourceRefRecognizer[] = [];
 
@@ -197,14 +197,14 @@ export function compactArtifactRef(hash: string, length = 12): string {
   return `artifact:${clipped}`;
 }
 
-export function compactArtifactVersionRef(ref: string, length = 7): string {
+function compactArtifactVersionRef(ref: string, length = 7): string {
   return ref.replace(
     /^artifact-version:(.+)$/i,
     (_match, id: string) => `artifact-version:${compactLongIdSegments(id, length)}`,
   );
 }
 
-export function compactArtifactSeriesRef(ref: string, length = 12): string {
+function compactArtifactSeriesRef(ref: string, length = 12): string {
   return ref.replace(
     /^artifact-series:([^@#\s]+)(.*)$/i,
     (_match, id: string, selector: string) =>
@@ -230,35 +230,35 @@ export function compactLongIdSegments(value: string, length = 7): string {
     );
 }
 
-export function compactIssueRef(ref: string): string {
+function compactIssueRef(ref: string): string {
   return ref.replace(
     /^issue:(.+)$/i,
     (_match, id: string) => `issue:${compactLongIdSegments(id)}`,
   );
 }
 
-export function compactCommentRef(ref: string): string {
+function compactCommentRef(ref: string): string {
   return ref.replace(
     /^comment:(.+)$/i,
     (_match, id: string) => `comment:${compactLongIdSegments(id)}`,
   );
 }
 
-export function compactAuthRef(ref: string): string {
+function compactAuthRef(ref: string): string {
   return ref.replace(
     /^auth:(.+)$/i,
     (_match, id: string) => `auth:${compactLongIdSegments(id)}`,
   );
 }
 
-export function compactBriefingRef(ref: string): string {
+function compactBriefingRef(ref: string): string {
   return ref.replace(
     /^briefing:(.+)$/i,
     (_match, id: string) => `briefing:${compactLongIdSegments(id)}`,
   );
 }
 
-export function compactSubmissionRef(ref: string): string {
+function compactSubmissionRef(ref: string): string {
   return ref.replace(
     /^submission:([0-9a-f-]+)(#[1-9][0-9]*)?$/i,
     (_match, id: string, ordinal: string | undefined) =>
@@ -347,7 +347,7 @@ function issueAuthorityFromPath(url: Pick<URL, 'pathname' | 'search'>): IssueAut
 }
 
 /** Resolve every canonical issue resource form through the shared grammar. */
-export function issueAuthorityFromResourceRef(value: string): IssueAuthority | null {
+function issueAuthorityFromResourceRef(value: string): IssueAuthority | null {
   const parsed = parseResourceRef(value);
   if (!parsed) return null;
   if (parsed.kind === 'issue') return issueParts(parsed.canonical);
@@ -400,10 +400,6 @@ export function artifactDetailHref(id: string): string {
 export function versionDetailHref(ref: string, versionNo: number): string {
   return artifactDetailHref(`${ref}@${versionNo}`);
 }
-
-// --- C2 resolver -------------------------------------------------------------
-
-export type { ResolverRefKind, ResolverResult };
 
 /**
  * Resolve a resource ref against the C2 unified resolver endpoint. The endpoint
@@ -557,7 +553,7 @@ function linkifyTextNodes(container: HTMLElement): void {
 
 // --- unresolved-reference UI behavior ----------------------------------------
 
-export interface AttachResolutionOptions {
+interface AttachResolutionOptions {
   /** Resolver implementation; defaults to the C2 endpoint resolver. */
   resolve?: (ref: string) => Promise<ResolverResult>;
 }
@@ -610,12 +606,3 @@ export function attachResourceRefResolution(
   container.addEventListener('click', handler);
   return () => container.removeEventListener('click', handler);
 }
-
-// --- backward-compatible aliases ---------------------------------------------
-// Existing call sites import these names from the former `artifact-links`
-// module; preserved here so migration is a pure import-path swap.
-
-export const artifactHref = resourceRefHref;
-export const isArtifactLikeRef = isResourceRef;
-export const displayArtifactRef = displayResourceRef;
-export const linkifyArtifactRefs = linkifyResourceRefs;

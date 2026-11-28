@@ -10,7 +10,7 @@ import {
 } from '../api';
 import { subscribeClientAccessState } from '../client-auth-token';
 
-export const EMPTY_SIDEBAR_ORDER: SidebarOrderPreferenceValue = {
+const EMPTY_SIDEBAR_ORDER: SidebarOrderPreferenceValue = {
   pinnedConversationIds: null,
   briefingTopLevelIds: null,
 };

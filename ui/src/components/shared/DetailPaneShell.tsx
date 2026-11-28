@@ -4,7 +4,7 @@ import { AppOperationalNoticeOutlet } from '../../app-shell';
 import { FrameHeaderPortal, useFrameHeaderHost } from './FrameHeader';
 
 type DetailPaneShellAs = 'article' | 'section' | 'div' | 'aside';
-export type DetailPaneShellVariant = 'default' | 'compact';
+type DetailPaneShellVariant = 'default' | 'compact';
 export type DetailPanePresentation = 'main' | 'sidebar';
 
 /**
@@ -12,14 +12,14 @@ export type DetailPanePresentation = 'main' | 'sidebar';
  * fragment or array when several canonical controls belong in the footer;
  * the shell still renders exactly one outer footer boundary.
  */
-export type DetailPaneShellFooter = {
+type DetailPaneShellFooter = {
   content: ComponentChildren;
   ariaLabel?: string;
   /** Overlay keeps the body as the full-height scroll owner and masks beneath the footer. */
   mode?: 'anchored' | 'overlay';
 };
 
-export type DetailPaneShellProps = {
+type DetailPaneShellProps = {
   as?: DetailPaneShellAs;
   variant?: DetailPaneShellVariant;
   presentation?: DetailPanePresentation;
@@ -49,7 +49,7 @@ export type DetailPaneShellProps = {
   onDropCapture?: (event: JSX.TargetedDragEvent<HTMLElement>) => void;
 };
 
-export type DetailPaneOverlayContextValue = {
+type DetailPaneOverlayContextValue = {
   host: HTMLElement | null;
   scrollClearance: number;
   scrollOwner: HTMLElement | null;

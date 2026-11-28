@@ -16,7 +16,7 @@ export const boardIssueKey = (ref: string, project: string | null) => {
   return ['board-issue', normalized, /^issue:[a-f0-9]{64}$/i.test(normalized) ? null : project] as const;
 };
 
-export function boardIssueOptions(ref: string, project: string | null, client = queryClient, load = resolveResourceRef) {
+function boardIssueOptions(ref: string, project: string | null, client = queryClient, load = resolveResourceRef) {
   const queryKey = boardIssueKey(ref, project);
   let queue = queues.get(client);
   if (!queue) {

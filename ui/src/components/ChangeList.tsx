@@ -25,7 +25,7 @@ export type ChangeListFile = Omit<GitChangeFile, 'additions' | 'deletions'> & {
 };
 export type ChangeListTarget = DiffFileIdentity & { navigationToken: string };
 
-export function ChangeFileDisclosure({ file, titleRef, ...panel }: Pick<CollapsiblePanelProps, 'children' | 'expanded' | 'onExpandedChange' | 'actions'> & {
+function ChangeFileDisclosure({ file, titleRef, ...panel }: Pick<CollapsiblePanelProps, 'children' | 'expanded' | 'onExpandedChange' | 'actions'> & {
   file: Pick<ChangeListFile, 'old_path' | 'new_path'>;
   titleRef?: (node: HTMLSpanElement | null) => void;
 }) {

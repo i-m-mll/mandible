@@ -1,5 +1,5 @@
-export type BrowserComment = { number: number; evidence: string; comment: string };
-export type CodexUserMessagePart =
+type BrowserComment = { number: number; evidence: string; comment: string };
+type CodexUserMessagePart =
   | { kind: 'text'; text: string }
   | { kind: 'browser-comments'; comments: BrowserComment[] };
 

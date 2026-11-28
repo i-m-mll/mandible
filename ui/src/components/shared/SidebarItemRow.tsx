@@ -8,7 +8,7 @@ import { OfficialProviderMark, type OfficialProviderMarkKind } from './OfficialP
 import { SidebarReorderHandle } from './SidebarReorderHandle';
 import type { SidebarReorderBinding } from './sidebar-order';
 
-export type SidebarItemRowProps = {
+type SidebarItemRowProps = {
   label: string;
   selectionLabel: string;
   selectionDescription?: string;
@@ -29,7 +29,7 @@ export type SidebarItemRowProps = {
   reorder?: SidebarReorderBinding;
 };
 
-export type SidebarLeadingActionRowProps = {
+type SidebarLeadingActionRowProps = {
   label: string;
   icon: ComponentChildren;
   onPress(): void;
@@ -185,7 +185,7 @@ export function SidebarItemBadge({
   );
 }
 
-export type SidebarItemProvider = {
+type SidebarItemProvider = {
   label: string;
   mark: OfficialProviderMarkKind | null;
 };
