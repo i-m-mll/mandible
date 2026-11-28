@@ -1,13 +1,12 @@
 import { createRoot, type Root } from 'react-dom/client';
 import { flushSync } from 'react-dom';
-import { ActivityIndicator } from '@window-shell/react/indicators';
 import { DetailPaneFooter, type DetailPaneFooterTab } from '../../../ui/src/components/shared/DetailPaneFooter';
-import { Icon } from '../../../ui/src/components/icons/Icon';
+import { STATES } from '../../../ui/src/components/shared/status';
 
 const TABS: DetailPaneFooterTab[] = [
-  { id: 'acceptance', label: 'Acceptance', icon: <Icon name="stateDone" />, summary: <><ActivityIndicator label="Running" />4:12</>, panel: <p>Phases</p> },
-  { id: 'actions', label: 'Actions on merge', icon: <Icon name="stateWaiting" />, summary: '3', panel: <p>Actions</p> },
-  { id: 'prerequisites', label: 'Prerequisites', icon: <Icon name="stateBlocked" />, summary: '1/2', panel: <p>Prerequisites</p> },
+  { id: 'acceptance', label: 'Acceptance', icon: 'stateDone', summary: { state: STATES.step.running, text: '4:12' }, panel: <p>Phases</p> },
+  { id: 'actions', label: 'Actions on merge', icon: 'stateWaiting', summary: { text: '3' }, panel: <p>Actions</p> },
+  { id: 'prerequisites', label: 'Prerequisites', icon: 'stateBlocked', summary: { state: STATES.step.warning, text: '1/2' }, panel: <p>Prerequisites</p> },
 ];
 
 const CONTROLS = <>

@@ -22,7 +22,7 @@ import { ContextualAction } from '../components/shared/ContextualAction';
 import { appTip } from '../components/shared/AppHoverTips';
 import { Icon } from '../components/icons/Icon';
 import { ChoiceDropdown } from '../components/shared/ChoiceDropdown';
-import { StatusIndicator } from '@window-shell/react/indicators';
+import type { DetailPaneHeaderVersions } from '../components/shared/DetailPaneHeader';
 import { STATES } from '../components/shared/status';
 import { useAnchoredMenu } from '../hooks/useAnchoredMenu';
 import { quoteReviewLines } from '../../../src/feedback/review-ranges';
@@ -381,42 +381,36 @@ export function authReviewComparisonChoices(review: AuthRequestReviewState, id: 
       ? [{ value: version.id, label: `Revision ${index + 1}` }] : [])];
 }
 
-export function authReviewSelector(review: AuthRequestReviewState, id: string, onSelect: (id: string) => void, openDiff: () => void) {
+/** The request's revisions for the header's version selector, when it has more than one. */
+export function authReviewVersions(review: AuthRequestReviewState, id: string, onSelect: (id: string) => void, openDiff: () => void): DetailPaneHeaderVersions | undefined {
   const versions = review.data?.versions;
   if (!versions || versions.length < 2) return undefined;
-  const value = review.target?.kind === 'revision' ? review.target.id : id;
-  const selected = versions.find(version => version.id === value);
-  const choices = versions.map((version, index) => {
-    const ref = `auth:${version.short_id}${version.id.includes('@') ? version.id.slice(version.id.indexOf('@')) : ''}`;
-    return {
-      value: version.id, label: `v${index + 1} · ${version.short_id}`,
-      state: <StatusIndicator entry={STATES.auth[version.status]} display="icon" />,
-      copy: { value: ref, label: `Copy ${ref}` },
-    };
-  });
-  const position = versions.findIndex(version => version.id === value) + 1;
   return {
     label: 'Request revision',
-    selectedCanonicalRef: value,
-    selectedCopyRef: selected && `auth:${selected.short_id}${value.includes('@') ? value.slice(value.indexOf('@')) : ''}`,
-    control: <div className="auth-review__versions">
-      <ChoiceDropdown label="Request revision" prompt="Request revision" value={value} choices={choices}
-        placement="bottom-end" triggerText={`v${position}/${versions.length}`}
-        onChange={revision => {
-          if (revision.includes('@')) {
-            review.selectComparison({ kind: 'revision', id: revision });
-            openDiff();
-          } else if (revision === id) review.selectComparison();
-          else onSelect(revision);
-        }} />
-      <ChoiceDropdown label="Compare revisions" prompt="Compare revisions" value={review.target?.kind === 'against' ? review.target.id : ''}
-        choices={authReviewComparisonChoices(review, value)} disabled={review.target?.kind === 'revision'}
-        onChange={against => {
-          review.selectComparison(against ? { kind: 'against', id: against } : undefined);
-          if (against) openDiff();
-        }} />
-    </div>,
+    selected: review.target?.kind === 'revision' ? review.target.id : id,
+    items: versions.map((version, index) => ({
+      id: version.id, number: index + 1, label: version.short_id, state: STATES.auth[version.status],
+      copyRef: `auth:${version.short_id}${version.id.includes('@') ? version.id.slice(version.id.indexOf('@')) : ''}`,
+    })),
+    onSelect: revision => {
+      if (revision.includes('@')) {
+        review.selectComparison({ kind: 'revision', id: revision });
+        openDiff();
+      } else if (revision === id) review.selectComparison();
+      else onSelect(revision);
+    },
   };
+}
+
+/** Which revision the selected one is compared against. */
+export function AuthReviewComparison({ review, id, openDiff }: { review: AuthRequestReviewState; id: string; openDiff: () => void }) {
+  const value = review.target?.kind === 'revision' ? review.target.id : id;
+  return <ChoiceDropdown label="Compare revisions" prompt="Compare revisions" value={review.target?.kind === 'against' ? review.target.id : ''}
+    placement="bottom-end" choices={authReviewComparisonChoices(review, value)} disabled={review.target?.kind === 'revision'}
+    onChange={against => {
+      review.selectComparison(against ? { kind: 'against', id: against } : undefined);
+      if (against) openDiff();
+    }} />;
 }
 
 export function AuthReviewRejectComposer({ review, anchor }: { review: AuthRequestReviewState; anchor: RefObject<HTMLButtonElement | null> }) {

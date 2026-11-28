@@ -2,7 +2,7 @@ import { TrackedBriefingDisclosure, TrackedBriefingDocumentPanel } from './feedb
 import { NativeSelect } from '../components/shared/NativeSelect';
 import { Icon } from '../components/icons/Icon';
 import { type RefObject, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { AuthReviewRejectComposer, AuthReviewMarkdown, AuthReviewTextFile, AuthReviewDetachedDrafts, AuthReviewComments, AuthReviewCommentsButton, authReviewComparisonChoices, authReviewSelector,
+import { AuthReviewRejectComposer, AuthReviewMarkdown, AuthReviewTextFile, AuthReviewDetachedDrafts, AuthReviewComments, AuthReviewCommentsButton, authReviewComparisonChoices, authReviewVersions, AuthReviewComparison,
   useAuthRequestReview, type AuthRequestReviewState } from './AuthRequestReview';
 import { AuthReviewNarrative } from './AuthReviewNarrative';
 import type { RequestReviewComment } from '../../../src/feedback/request-review';
@@ -1081,7 +1081,7 @@ function AuthRequestDetail({
   const displayedDescription = historical ? comparedVersion?.description : description?.source.kind === 'request_description'
     ? description.source.text : request.commit_message;
   const changeReport = review.readOnly ? review.comparison : request.change_report;
-  const revisionSelector = authReviewSelector(review, fullId, onSelectRequest, () => setViewMode('diff'));
+  const revisionVersions = authReviewVersions(review, fullId, onSelectRequest, () => setViewMode('diff'));
   const selectFile = (index: number) => {
     const file = review.data?.narrative_report?.files[index];
     if (!file) return;
@@ -1132,9 +1132,6 @@ function AuthRequestDetail({
   const baseBranch = request.base_branch ?? request.base;
   const headBranch = request.head_branch ?? request.head;
   const repoId = request.repo ?? '';
-  const repoName = repoId.includes('/') && !looksLikeBranchName(repoId) && repoId.split('/').length === 2
-    ? repoId.split('/')[1]
-    : repoId;
 
   const sessionId = request.session_id;
   const structuredReferenceIds = request.issue_references;
@@ -1315,9 +1312,8 @@ function AuthRequestDetail({
     </DetailPaneModal>
   );
 
-  const headerState = (
+  const headerMarkers = (
             <>
-              <StatusIndicator entry={statusEntry} display="state" />
               {completedConvergence && (
                 <StatusIndicator entry={relabel(CONVERGENCE_STEP[completedConvergence.state], convergenceTitle(completedConvergence))} display="icon" />
               )}
@@ -1328,8 +1324,7 @@ function AuthRequestDetail({
               {attemptLabel && <span className="attempt-tag">{attemptLabel}</span>}
             </>
   );
-  const headerMetadata = (
-            <div className="auth-detail__secondary-metadata">
+  const headerSubtitle = (
               <div className="auth-detail__subtitle">
                 <span className="auth-detail__primary-metadata">
                   {statsSummary && <span>{statsSummary}</span>}
@@ -1353,7 +1348,8 @@ function AuthRequestDetail({
                   <AuthPrerequisites request={request} findRequest={findPrerequisiteRequest} onSelect={onSelectRequest} />
                 </div>
               </div>
-              {(approver || approvalEvidence) && (
+  );
+  const headerAttribution = (approver || approvalEvidence) && (
                 <div className="auth-detail__attribution" aria-label="Approval attribution">
                   {approver ? (
                     <div>
@@ -1368,8 +1364,6 @@ function AuthRequestDetail({
                     </div>
                   ) : approvalEvidence && <IdentityEvidenceMark evidence={approvalEvidence} />}
                 </div>
-              )}
-            </div>
   );
 
   return (
@@ -1405,22 +1399,19 @@ function AuthRequestDetail({
       overlays={overlays}
       header={(
         <DetailPaneHeader
-          {...(revisionSelector
-            ? { variant: 'versioned', state: headerState, selector: revisionSelector, supportingMetadata: headerMetadata } as const
-            : { variant: 'standard', status: headerState, secondaryMetadata: headerMetadata } as const)}
-          identity={{
-            entityLabel: repoName,
-            displayRef: shortRef,
-            canonicalRef: fullId,
-            copyRef: `auth:${shortRef}`,
-            copyLabel: `Copy auth:${shortRef}`,
-            link: { entity: 'auth', ref: shortRef },
-          }}
+          variant="entity"
+          identity={{ ref: `auth:${shortRef}`, link: { entity: 'auth', ref: shortRef } }}
+          state={{ entry: statusEntry }}
+          versions={revisionVersions}
+          metadata={headerAttribution
+            ? [<>{headerMarkers}{headerSubtitle}</>, headerAttribution]
+            : [<>{headerMarkers}{headerSubtitle}</>]}
           title={<span dangerouslySetInnerHTML={{
             __html: linkifyArtifactRefs(renderInlineMarkdown(getAuthTitle(request))),
           }} />}
           actions={(
             <div className="auth-detail__header-actions">
+              {revisionVersions && <AuthReviewComparison review={review} id={fullId} openDiff={() => setViewMode('diff')} />}
               <AuthReviewCommentsButton review={review} />
               <DetailPaneMenuTrigger
                 buttonRef={actionsTriggerRef}
@@ -1465,7 +1456,7 @@ function AuthRequestDetail({
                     <button key={draft.path} type="button" className="auth-detail__actions-item" role="menuitem"
                       disabled={draft.busy || draft.writeConflict}
                       onClick={() => closeActionsAfter(draft.revert)}>Discard edits to {draft.path}</button>)}
-                  {revisionSelector && review.target?.kind !== 'revision' && authReviewComparisonChoices(review, fullId).map(choice =>
+                  {revisionVersions && review.target?.kind !== 'revision' && authReviewComparisonChoices(review, fullId).map(choice =>
                     <button key={choice.value} type="button" className="auth-detail__actions-item"
                       role="menuitemradio" aria-checked={(review.target?.id ?? '') === choice.value}
                       onClick={() => closeActionsAfter(() => {

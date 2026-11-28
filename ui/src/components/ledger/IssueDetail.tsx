@@ -501,23 +501,18 @@ export function LedgerIssueDetail({
       header={(
         <DetailPaneHeader
           presentation={presentation}
-          variant="standard"
+          variant="entity"
           identity={{
-            entityLabel: detail.project.repo_name ?? detail.project.display_name,
-            displayRef: detail.display_id,
-            canonicalRef: `${projectRef}/${detail.id}`,
-            copyRef: `${projectRef}/${detail.display_id}`,
-            copyLabel: `Copy ${projectRef}/${detail.display_id}`,
+            ref: `${projectRef}/${detail.display_id}`,
             link: { entity: 'issue', ref: `${projectRef}/${detail.display_id}` },
           }}
           title={<span dangerouslySetInnerHTML={{ __html: renderInlineMarkdown(detail.title) }} />}
-          status={(
-            resolvingAuth && onOpenEntity ? (
-              <button type="button" className="ledger-status-button" onClick={() => onOpenEntity('auth_request', resolvingAuth.id)}>
-                <StatusIndicator entry={issueState(detail.status, detail.resolution)} display="state" />
-              </button>
-            ) : <StatusIndicator entry={issueState(detail.status, detail.resolution)} display="state" />
-          )}
+          state={{
+            entry: issueState(detail.status, detail.resolution),
+            open: resolvingAuth && onOpenEntity
+              ? { label: 'Open the resolving approval', run: () => onOpenEntity('auth_request', resolvingAuth.id) }
+              : undefined,
+          }}
           actions={hasIssueActions ? (
             <IssueActionsMenu
               open={actionsOpen}
@@ -540,7 +535,7 @@ export function LedgerIssueDetail({
             />
           ) : undefined}
           actionsLabel="Issue header actions"
-          secondaryMetadata={(
+          metadata={[(
             <div className="ledger-issue-detail__meta">
               <AttributionIdentity
                 className="ledger-issue-detail__byline-author"
@@ -560,7 +555,7 @@ export function LedgerIssueDetail({
                 </>
               )}
             </div>
-          )}
+          )]}
         />
       )}
       overlays={overlays}

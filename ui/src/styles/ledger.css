@@ -71,18 +71,7 @@
   gap: 8px;
 }
 
-.ledger-status-button {
-  display: inline-flex;
-  padding: 0;
-  border: none;
-  background: none;
-  cursor: pointer;
-  font: inherit;
-}
 
-.ledger-status-button:hover {
-  filter: brightness(1.12);
-}
 
 .ledger-issue-detail__meta {
   display: flex;

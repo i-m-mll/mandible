@@ -40,7 +40,9 @@ import { invalidateProjectionQueries } from "../query/projectionRefresh";
 import { LoadingSkeleton } from '../components/LoadingSkeleton';
 import { DetailPaneHeader } from '../components/shared/DetailPaneHeader';
 import { DetailPaneShell, type DetailPanePresentation } from '../components/shared/DetailPaneShell';
-import { currentRoute, replaceRoute, routeWithParams, shortRouteId } from '../routing';
+import { currentRoute, replaceRoute, routeWithParams } from '../routing';
+import { unlisted } from '../components/shared/status';
+import { shortIdentityRef } from '../identity-refs';
 
 type ReactFlowNode = {
   id: string
@@ -851,15 +853,10 @@ export function GraphDetailPane({
       header={(
         <DetailPaneHeader
           presentation={presentation}
-          variant="standard"
-          identity={{
-            entityLabel: typeLabel(node.type),
-            displayRef: shortRouteId(node.id),
-            canonicalRef: node.id,
-            copyLabel: `Copy ${typeLabel(node.type)} reference`,
-          }}
+          variant="entity"
+          identity={{ ref: shortIdentityRef(node.id) }}
           title={node.label}
-          status={node.status ? <span className="graph-detail-pane__status">{node.status}</span> : undefined}
+          state={node.status ? { entry: unlisted(node.status) } : undefined}
           actions={detailActions}
           actionsLabel="Graph detail actions"
         />

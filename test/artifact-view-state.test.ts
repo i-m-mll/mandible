@@ -538,8 +538,9 @@ it('clears mounted ref detail during resolution, ignores stale targets and prese
       status: 'resolved', ref: 'artifact:pending-d', artifact, target_type: 'artifact_blob', warnings: [],
     }) }), { headers: { 'content-type': 'application/json' } })));
     expect(screen.getByRole('heading', { name: 'Selected A.md' })).toBeTruthy();
+    // Choosing the latest version follows the series rather than pinning it.
     chooseChoice(screen, 'Artifact version', 'v1');
-    await waitFor(() => expect(window.location.pathname).toBe(`/artifact/${series.summary.ref}@1`));
+    await waitFor(() => expect(window.location.pathname).toBe(`/artifact/${series.summary.ref}`));
     expect(new URLSearchParams(window.location.search).get('sentinel')).toBe('a+b&c');
   });
 
@@ -576,7 +577,7 @@ describe('authoritative series references', () => {
       });
       render(createElement(ArtifactsView, routedArtifact(ref, pin)));
       expect(await screen.findByRole('heading', { name: 'Resolved series' })).toBeTruthy();
-      expect(shownChoice(screen, 'Artifact version')).toBe(pin === null ? 'Latest' : 'v1');
+      expect(shownChoice(screen, 'Artifact version')).toBe(pin === null ? 'v2' : 'v1');
       expect(document.querySelector('.artifact-detail')?.textContent).toContain(pin === null ? 'Latest.md' : 'First.md');
       expect(requests[0]).toBe(ref);
       expect(JSON.parse(window.localStorage.getItem('mandible:artifacts:list-controls:v1')!).selectedSeriesRef).toBe(series.summary.ref);

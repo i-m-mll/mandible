@@ -184,7 +184,7 @@ describe('live artifact detail ownership', () => {
       await screen.findByText(/Old record unavailable/);
     }
     await act(async () => history.resolve(json({ history: published.history })));
-    await awaitOfferedChoices(screen, 'Artifact version', ['Latest', 'v2', 'v1']);
+    await awaitOfferedChoices(screen, 'Artifact version', ['v2', 'v1']);
     expect(screen.getByText('Restored preview')).toBeTruthy();
     expect(document.querySelector('.artifact-detail .detail-pane-shell__body')).toBe(body);
     expect(body.scrollTop).toBe(59);
@@ -256,7 +256,7 @@ describe('live artifact detail ownership', () => {
     current = published;
     backref = 'published-external-ref';
     await act(async () => invalidateDashboardApiCacheForEvent('artifact:version-published'));
-    await awaitOfferedChoices(latest, 'Artifact version', ['Latest', 'v2', 'v1']);
+    await awaitOfferedChoices(latest, 'Artifact version', ['v2', 'v1']);
     expect(latest.getByText('First preview')).toBeTruthy();
     secondContent.resolve(json({ error: 'Published content temporarily unavailable' }, 503));
     await screen.findByText(/Published content temporarily unavailable/);
@@ -272,14 +272,14 @@ describe('live artifact detail ownership', () => {
     await act(async () => { await secondContent.promise; });
     expect(latest.getByText('First preview')).toBeTruthy();
     expect(latest.queryByText('Second preview')).toBeNull();
-    chooseChoice(latest, 'Artifact version', 'Latest');
+    chooseChoice(latest, 'Artifact version', 'v2');
     expect(await latest.findByText('Second preview')).toBeTruthy();
     expect(pinned.getByText('First preview')).toBeTruthy();
     expect(pinned.queryByText('Second preview')).toBeNull();
-    await awaitOfferedChoices(pinned, 'Artifact version', ['Latest', 'v2', 'v1']);
+    await awaitOfferedChoices(pinned, 'Artifact version', ['v2', 'v1']);
     expect(await pinned.findByText('published-external-ref')).toBeTruthy();
     expect(await latest.findByText('published-external-ref')).toBeTruthy();
-    expect(shownChoice(latest, 'Artifact version')).toBe('Latest');
+    expect(shownChoice(latest, 'Artifact version')).toBe('v2');
     expect(shownChoice(pinned, 'Artifact version')).toBe('v1');
     view.rerender(pane(false));
     const beforeHidden = fetcher.mock.calls.length;
