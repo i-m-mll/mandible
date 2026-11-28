@@ -165,13 +165,6 @@
   flex-direction: column;
 }
 
-.auth-detail__secondary-metadata {
-  min-width: 0;
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-}
-
 .auth-detail__header-actions {
   position: relative;
   display: inline-flex;

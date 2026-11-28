@@ -53,7 +53,9 @@ import {
 import { ViewSidebar } from '../components/ViewSidebar';
 import { SidebarSearchFilterHeader } from '../components/shared/SidebarSearchFilterHeader';
 import { SidebarItemBadge, SidebarItemRow } from '../components/shared/SidebarItemRow';
-import { DetailPaneHeader, DetailPaneMetadataItems } from '../components/shared/DetailPaneHeader';
+import { DetailPaneHeader } from '../components/shared/DetailPaneHeader';
+import { STATES } from '../components/shared/status';
+import { shortIdentityRef } from '../identity-refs';
 import { DetailPaneNotice } from '../components/shared/DetailPaneNotice';
 import { DetailPaneShell } from '../components/shared/DetailPaneShell';
 import { VIEW_SIDEBAR_GEOMETRY } from '../view-sidebar-geometry';
@@ -61,7 +63,7 @@ import { formatAbsoluteTime, formatRelativeTime } from '../lib/format';
 import { readPersistedViewState, usePersistedViewState } from '../hooks/usePersistedViewState';
 import { useLiveLoad } from '../app-shell';
 import { refreshAbandoned } from '../lib/coalesced-refresh';
-import { currentRoute, replaceRoute, routeWithParams, shortRouteId } from '../routing';
+import { currentRoute, replaceRoute, routeWithParams } from '../routing';
 
 const TASKS_SELECTION_STATE_KEY = 'mandible.tasks.selection:v1';
 
@@ -76,12 +78,6 @@ function normalizeTasksSelectionState(value: unknown): { selectedKey: string | n
 
 /** Poll cadence while the route is visible. Generations arrive ~hourly. */
 export const TASKS_POLL_INTERVAL_MS = 60_000;
-
-const FRESHNESS_LABEL: Record<TaskExecutorFreshness, string> = {
-  current: 'current',
-  stale: 'stale',
-  unknown: 'unknown',
-};
 
 /** How a freshness value reads in a sidebar row's title attribute. */
 export function freshnessTitle(item: TaskInventoryItem): string {
@@ -1363,20 +1359,11 @@ export function TasksView({ sidebarHidden, initialTaskKey }: TasksViewProps): JS
         header={selected ? (
           selected.source_kind === 'executor' ? (
             <DetailPaneHeader
-              variant="standard"
-              identity={{
-                entityLabel: selected.executor,
-                displayRef: selected.task.task_id,
-                canonicalRef: selected.key,
-                copyLabel: 'Copy task reference',
-              }}
+              variant="entity"
+              identity={{ ref: shortIdentityRef(selected.key) }}
               title={selected.task.display_name}
-              status={(
-                <span className={`tasks-freshness tasks-freshness--${selected.freshness}`}>
-                  {FRESHNESS_LABEL[selected.freshness]}
-                </span>
-              )}
-              secondaryMetadata={<DetailPaneMetadataItems items={[`Executor ${selected.executor}`, freshnessTitle(selected)]} />}
+              state={{ entry: STATES.freshness[selected.freshness] }}
+              metadata={[`Executor ${selected.executor}`, freshnessTitle(selected)]}
               actionsLabel="Task actions"
               actions={(
                 <ExecutorTaskHeaderActions
@@ -1394,16 +1381,11 @@ export function TasksView({ sidebarHidden, initialTaskKey }: TasksViewProps): JS
             />
           ) : (
             <DetailPaneHeader
-              variant="standard"
-              identity={{
-                entityLabel: selected.reminder.project_key,
-                displayRef: shortRouteId(selected.reminder.id),
-                canonicalRef: selected.reminder.id,
-                copyLabel: 'Copy reminder reference',
-              }}
+              variant="entity"
+              identity={{ ref: shortIdentityRef(selected.reminder.id) }}
               title={selected.reminder.revision.payload.message}
-              status={<span>{selected.reminder.lifecycle}</span>}
-              secondaryMetadata={`Mandible reminder · ${selected.reminder.project_key}`}
+              state={{ entry: STATES.reminder[selected.reminder.lifecycle] }}
+              metadata={[`Mandible reminder · ${selected.reminder.project_key}`]}
             />
           )
         ) : (

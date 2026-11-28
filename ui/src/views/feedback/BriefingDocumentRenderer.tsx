@@ -1,5 +1,4 @@
 import { ArrowUp, Check, ChevronLeft, ChevronRight, Pencil } from 'lucide-react';
-import { ChoiceDropdown } from '../../components/shared/ChoiceDropdown';
 import { DetailPaneIconAction } from '../../components/shared/DetailPaneIconAction';
 import { DocumentChangeActions } from '../../components/shared/DocumentChangeActions';
 import { DocumentCommentsButton, useDocumentComments } from '../../components/shared/DocumentComments';
@@ -606,8 +605,6 @@ export function BriefingDocumentRenderer({
   const roundOptions = briefingRoundOptions(round?.rounds ?? []);
   const roundLabels = new Map(roundOptions.map(({ round: summary, label }) => [summary.id, label]));
   const selectedSummary = round?.rounds.find((candidate) => candidate.id === round.selected_round_id) ?? null;
-  const newestRoundId = roundOptions[0]?.round.id ?? null;
-  const selectedIsNewest = Boolean(round && newestRoundId && round.selected_round_id === newestRoundId);
   const artifactVersionId = selectedSummary?.artifact_version_id ?? round?.document?.artifact_version_id ?? null;
   const artifactVersionRef = artifactVersionId
     ? artifactVersionId.startsWith('artifact-version:') ? artifactVersionId : `artifact-version:${artifactVersionId}`
@@ -683,33 +680,17 @@ export function BriefingDocumentRenderer({
       ) : null}
       header={(
         <DetailPaneHeader
-          variant="versioned"
-          identity={{
-            displayRef: shortRouteId(briefingId).replace(/^briefing:/i, ''),
-            canonicalRef: briefingId,
-            copyLabel: 'Copy Briefing reference',
-            link: { entity: 'briefing', ref: shortRouteId(briefingId) },
-          }}
+          variant="entity"
+          identity={{ ref: shortIdentityRef(briefingId), link: { entity: 'briefing', ref: shortRouteId(briefingId) } }}
           title={<span {...appTip(title)}>{title}</span>}
-          supportingMetadata={description ? <p className="briefing-detail__description">{description}</p> : undefined}
-          state={round && selectedIsNewest
-            ? (round.publication_mode === 'published-report' ? 'Current report' : 'Latest')
-            : undefined}
-          selector={round ? {
+          metadata={description ? [<p className="briefing-detail__description">{description}</p>] : undefined}
+          versions={round ? {
             label: round.publication_mode === 'published-report' ? 'Report history' : 'Round occurrence',
-            control: (
-              <ChoiceDropdown
-                label={round.publication_mode === 'published-report' ? 'Report history' : 'Round occurrence'}
-                prompt="History" value={round.selected_round_id} placement="bottom-end"
-                triggerText={`v${roundOptions.length - roundOptions.findIndex(option => option.round.id === round.selected_round_id)}/${roundOptions.length}`}
-                choices={roundOptions.map(({ round: summary, label }) => ({
-                  value: summary.id, label, copy: { value: shortIdentityRef(summary.id), label: `Copy ${shortIdentityRef(summary.id)}` },
-                }))}
-                onChange={value => onRoundChange?.(value === round.latest_round_id ? null : value)}
-              />
-            ),
-            selectedCanonicalRef: round.selected_round_id,
-            copyLabel: 'Copy selected round reference',
+            selected: round.selected_round_id,
+            items: roundOptions.map(({ round: summary, label }, index) => ({
+              id: summary.id, number: roundOptions.length - index, label, copyRef: shortIdentityRef(summary.id),
+            })),
+            onSelect: value => onRoundChange?.(value === round.latest_round_id ? null : value),
           } : undefined}
           actions={round ? (
             <>

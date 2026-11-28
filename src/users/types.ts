@@ -44,6 +44,18 @@ export const EVIDENCE_METHODS = [
 ] as const;
 export type EvidenceMethod = (typeof EVIDENCE_METHODS)[number];
 
+/** Every evidence_method a stored row may carry: the write vocabulary plus retired methods its history keeps. */
+export const STORED_EVIDENCE_METHODS = [...EVIDENCE_METHODS, "hardware_presence", "delegated_lease"] as const;
+export type StoredEvidenceMethod = (typeof STORED_EVIDENCE_METHODS)[number];
+
+const STORED_EVIDENCE_METHOD_SET: ReadonlySet<string> = new Set(STORED_EVIDENCE_METHODS);
+
+/** Narrow a stored evidence_method; a value outside the vocabulary is a defect in the ledger. */
+export function storedEvidenceMethod(value: string): StoredEvidenceMethod {
+  if (!STORED_EVIDENCE_METHOD_SET.has(value)) throw new Error(`Stored evidence_method '${value}' is outside the vocabulary.`);
+  return value as StoredEvidenceMethod;
+}
+
 const EVIDENCE_METHOD_SET: ReadonlySet<string> = new Set(EVIDENCE_METHODS);
 
 export function isEvidenceMethod(value: string): value is EvidenceMethod {

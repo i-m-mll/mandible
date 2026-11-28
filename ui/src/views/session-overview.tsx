@@ -440,16 +440,10 @@ export function SessionOverviewView({
   const session = state.kind === 'resolved' ? state.overview.session : null;
   const sharedHeader = !embedded && session ? (
     <DetailPaneHeader
-      variant="standard"
-      identity={{
-        entityLabel: 'Session',
-        displayRef: session.provider ?? 'session',
-        canonicalRef: session.id,
-        copyRef: session.id,
-        copyLabel: 'Copy session id',
-      }}
+      variant="entity"
+      identity={{ ref: session.id }}
       title={sessionLabel(session)}
-      status={<><LivenessBadge liveness={session.liveness} /><ExecutionObservation session={session} /></>}
+      state={{ entry: sessionState(session.liveness) }}
       actions={(
         <details className="session-overview__menu">
           <summary aria-label="Session actions" title="Session actions">•••</summary>
@@ -460,7 +454,7 @@ export function SessionOverviewView({
         </details>
       )}
       actionsLabel="Session actions"
-      secondaryMetadata={<SessionFacts session={session} />}
+      metadata={[<SessionFacts session={session} />, <ExecutionObservation session={session} />]}
     />
   ) : !embedded ? <DetailPaneHeader variant="compact" title="Session Overview" /> : null;
 
