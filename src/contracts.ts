@@ -2675,3 +2675,10 @@ export function parseDomainEvent(value: unknown): { ok: true; value: MandibleEve
   }
   return { ok: true, value: envelope.data as MandibleEvent };
 }
+
+export const EXTERNAL_EDITOR_SETTING = "external_editor";
+/** macOS applications a diff file can open in; the first opens each file in its default application. */
+export const EXTERNAL_EDITORS = Object.freeze([
+  "Default application", "Visual Studio Code", "Cursor", "Zed", "Sublime Text", "Nova", "BBEdit", "Xcode", "TextEdit",
+] as const);
+export type ExternalEditor = (typeof EXTERNAL_EDITORS)[number];

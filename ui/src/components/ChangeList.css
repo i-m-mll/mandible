@@ -57,3 +57,14 @@
 
 .change-list__add { color: var(--status-success-fg); }
 .change-list__del { color: var(--status-error-fg); }
+
+.change-list__title {
+  display: flex;
+  align-items: baseline;
+  gap: var(--space-2);
+  min-width: 0;
+}
+
+.change-list__header-controls {
+  display: contents;
+}

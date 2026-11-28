@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type RefObject, lazy, Suspense } from 'react';
 import { useAuthReviewDrafts, type AuthReviewFileDraft } from './useAuthReviewDrafts';
-import type { ChangeTextFileView } from '../components/ChangeList';
+import { ChangeFileHeaderActions, type ChangeTextFileView } from '../components/ChangeList';
 import { CollapsiblePanel } from '../components/shared/CollapsiblePanel';
 import { narrativeDraftSpan, narrativeHunkPair, type NarrativeHunk, type TextSpan } from '../../../src/feedback/request-narrative';
 import type { RequestReviewComment } from '../../../src/feedback/request-review';
@@ -446,7 +446,7 @@ function AuthReviewDraftControls({ draft, available }: {
   const editLabel = draft.editing ? 'Close review editor' : 'Edit proposed text';
   const revertLabel = draft.mergeConflict === 'detached' ? 'Discard draft' : 'Revert to proposed text';
   return <>
-    <div className="auth-review__side" role="group" aria-label={`Draft actions for ${draft.path}`}>
+    <ChangeFileHeaderActions><div className="auth-review__side" role="group" aria-label={`Draft actions for ${draft.path}`}>
       {available && draft.mergeConflict !== 'detached' && <ContextualAction aria-label={editLabel} {...appTip(editLabel)}
         aria-pressed={draft.editing} disabled={draft.busy} onClick={draft.toggle}>
         <Icon name={draft.editing ? 'markRead' : 'toolEdit'} />
@@ -457,7 +457,7 @@ function AuthReviewDraftControls({ draft, available }: {
       </ContextualAction>}
       {draft.mergeConflict === 'overlap' && available && <button type="button" className="btn"
         disabled={draft.busy || draft.writeConflict} onClick={draft.resolve}>Resolve conflict</button>}
-    </div>
+    </div></ChangeFileHeaderActions>
     {draft.mergeConflict && <DetailPaneNotice density="compact" severity="info">
       <Icon name="warning" /> {draft.mergeConflict === 'detached' ? 'Detached review draft' : 'Review draft conflict'}
     </DetailPaneNotice>}

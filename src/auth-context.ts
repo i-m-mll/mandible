@@ -793,7 +793,7 @@ async function resolveBaseBranchWorktree(repoRoot: string, baseBranch: string): 
   return normalized;
 }
 
-function parseWorktreePorcelain(output: string): Array<{ worktree: string; branch: string | null }> {
+export function parseWorktreePorcelain(output: string): Array<{ worktree: string; branch: string | null }> {
   const entries: Array<{ worktree: string; branch: string | null }> = [];
   let current: { worktree: string; branch: string | null } | null = null;
 

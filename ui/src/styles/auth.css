@@ -798,14 +798,12 @@
 }
 
 .auth-change-breakdown__totals .auth-change-breakdown__added,
-.auth-change-file__added,
-.auth-change-file__status--added {
+.auth-change-file__added {
   color: var(--diff-added-fg);
 }
 
 .auth-change-breakdown__totals .auth-change-breakdown__deleted,
-.auth-change-file__deleted,
-.auth-change-file__status--deleted {
+.auth-change-file__deleted {
   color: var(--diff-removed-fg);
 }
 
@@ -974,20 +972,6 @@
   gap: 8px;
   min-width: 0;
   text-align: left;
-}
-
-.auth-change-file__status {
-  font-weight: 600;
-}
-
-.auth-change-file__status--modified,
-.auth-change-file__status--type_changed {
-  color: var(--diff-modified-fg);
-}
-
-.auth-change-file__status--renamed,
-.auth-change-file__status--copied {
-  color: var(--accent-fg);
 }
 
 .auth-change-file__path {
