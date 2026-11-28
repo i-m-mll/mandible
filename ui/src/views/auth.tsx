@@ -33,6 +33,8 @@ import { formatRelativeTime } from '../lib/format';
 import { createCoalescedRefresh } from '../lib/coalesced-refresh';
 import { renderInlineMarkdown, renderMarkdown } from '../lib/markdown';
 import { usePersistedScrollPosition } from '../hooks/usePersistedScrollPosition';
+import { ConsoleOutput } from '../components/console/ConsoleOutput';
+import { type ConsoleOutput as ConsoleOutputData, consoleLines, consoleOutputFromText, consoleRowCount } from '../components/console/console-output';
 import { readPersistedViewState, writePersistedViewState, usePersistedViewState } from '../hooks/usePersistedViewState';
 import { useAnchoredMenu } from '../hooks/useAnchoredMenu';
 import { useLiveLoad } from '../app-shell';
@@ -285,7 +287,7 @@ function AuthPrerequisites({ request, findRequest, onSelect }: { request: AuthRe
 type AuthQueueViewProps = {
   queue: AuthRequest[];
   historyQueue?: AuthRequest[];
-  outputs: Record<string, string>;
+  outputs: Record<string, ConsoleOutputData>;
   /** Known branch names per repo — used to detect stale entries whose branch was merged & deleted. */
   branchesByRepo?: Record<string, string[]>;
   selectedAuthId?: string | null;
@@ -457,9 +459,9 @@ type AuthExecutionCallout = {
   spinner: boolean;
 };
 
-function getAuthExecutionCallout(status: string, consoleText: string): AuthExecutionCallout | null {
+function getAuthExecutionCallout(status: string, output: ConsoleOutputData): AuthExecutionCallout | null {
   if (status !== 'executing') return null;
-  const text = consoleText.toLowerCase();
+  const text = Array.from(consoleLines(output)).join('\n').toLowerCase();
   if (text.includes('merge conflict') || text.includes('conflicts remain') || text.includes('manual resolution')) {
     return { text: 'Merge needs attention in the terminal', spinner: false };
   }
@@ -819,11 +821,6 @@ function AuthActionBundle({
   );
 }
 
-/** Strip ANSI escape sequences from a string for clean console display. */
-function stripAnsi(text: string): string {
-  return text.replace(/\x1b\[[0-9;]*[a-zA-Z]/g, '');
-}
-
 /** Check if the request's head_branch no longer exists in the repo's known branches. */
 function isBranchMerged(
   request: AuthRequest,
@@ -951,7 +948,7 @@ function AuthRequestDetail({
   onReject: (id: string, reason: string) => void | Promise<void>;
   onReturned?: (signal: AbortSignal) => Promise<void>;
   canWriteReview: boolean;
-  executionOutput?: string;
+  executionOutput?: ConsoleOutputData;
   notice?: JSX.Element | null;
   autoShowConsoleOnApproval?: boolean;
   autoReturnToAbstractOnSuccess?: boolean;
@@ -984,12 +981,22 @@ function AuthRequestDetail({
     navigateAuthReviewView(getAuthId(request), view === 'abstract' ? 'info' : view);
   };
   const bodyRef = useRef<HTMLDivElement>(null);
+  const [bodyElement, setBodyElement] = useState<HTMLDivElement | null>(null);
+  const attachBody = useCallback((node: HTMLDivElement | null) => { bodyRef.current = node; setBodyElement(node); }, []);
   const targetToken = navigation.file ? `${getAuthId(request)}:${navigation.token}` : undefined;
   const targetReady = useRef<{ token: string; result: DiffTargetReady } | null>(null);
   const [unmatchedTarget, setUnmatchedTarget] = useState<string | null>(null);
+  const hasConsoleReadingPosition = readPersistedViewState<number | null>(
+    `auth-review-scroll:${getAuthId(request)}:console`,
+    value => typeof value === 'number' && Number.isFinite(value) && value >= 0 ? value : null,
+    null,
+  ) !== null;
   const scrollRestoring = usePersistedScrollPosition(bodyRef, `auth-review-scroll:${getAuthId(request)}:${viewMode}`, {
     initialPosition: viewMode === 'breakdown' ? restoredBreakdown?.outerOffset : undefined,
-    target: viewMode === 'diff' && targetToken ? {
+    target: viewMode === 'console' && !hasConsoleReadingPosition ? {
+      token: `${getAuthId(request)}:console-tail`,
+      resolve: () => bodyRef.current ? bodyRef.current.scrollHeight - bodyRef.current.clientHeight : null,
+    } : viewMode === 'diff' && targetToken ? {
       token: targetToken,
       resolve: () => {
         if (targetReady.current?.token !== targetToken || !bodyRef.current) return null;
@@ -1009,7 +1016,6 @@ function AuthRequestDetail({
   }, [targetToken, viewMode]);
   const [metadataOpen, setMetadataOpen] = useState(false);
   const [actionsOpen, setActionsOpen] = useState(false);
-  const consoleEndRef = useRef<HTMLDivElement>(null);
   const [responsibilityDialog, setResponsibilityDialog] = useState<Record<string, unknown> | null>(null);
   const [responsibilityReason, setResponsibilityReason] = useState('');
   const [responsibilityError, setResponsibilityError] = useState<string | null>(null);
@@ -1055,14 +1061,12 @@ function AuthRequestDetail({
     () => specContent ? linkifyArtifactRefs(renderMarkdown(specContent)) : '',
     [specContent],
   );
-  // Streamed output is already ANSI-stripped in the reducer; only strip the
-  // persisted fallback here.
-  const consoleText = useMemo(() => {
-    if (executionOutput) return executionOutput;
-    const fallback = typeof request.output === 'string' ? request.output : '';
-    return stripAnsi(fallback);
-  }, [executionOutput, request.output]);
-  const hasConsoleOutput = consoleText.trim().length > 0;
+  const persistedOutput = typeof request.output === 'string' ? request.output : '';
+  const consoleOutput = useMemo(
+    () => executionOutput ?? consoleOutputFromText(persistedOutput),
+    [executionOutput, persistedOutput],
+  );
+  const hasConsoleOutput = consoleRowCount(consoleOutput) > 0;
 
   const stats = getStats(request);
   const fullId = getAuthId(request);
@@ -1121,7 +1125,7 @@ function AuthRequestDetail({
     || (acceptance.state === 'passed' && acceptance.warnings.length > 0));
   const baseAudit = status === 'pending' ? request.base_audit ?? null : null;
   const failedLike = isFailedLikeStatus(status);
-  const executionCallout = getAuthExecutionCallout(status, consoleText);
+  const executionCallout = useMemo(() => getAuthExecutionCallout(status, consoleOutput), [status, consoleOutput]);
   const showFailure = failedLike;
   const executionAttempts = visibleExecutionAttempts(request);
   const attemptLabel = executionAttempts.length > 1 ? `Attempt ${executionAttempts.length}` : null;
@@ -1162,27 +1166,6 @@ function AuthRequestDetail({
     previousStatusRef.current = status;
   }, [autoReturnToAbstractOnSuccess, autoShowConsoleOnApproval, fullId, status]);
 
-  const previousConsole = useRef<{ key: string; text: string } | null>(null);
-  const consoleKey = `${fullId}:${viewMode}`;
-  const sameConsole = previousConsole.current?.key === consoleKey;
-  const wasRestoringScroll = scrollRestoring.current;
-  const consoleWasAtTail = bodyRef.current
-    ? bodyRef.current.scrollHeight - bodyRef.current.scrollTop - bodyRef.current.clientHeight < 48
-    : true;
-  const hasConsoleReadingPosition = readPersistedViewState<number | null>(
-    `auth-review-scroll:${fullId}:console`,
-    value => typeof value === 'number' && Number.isFinite(value) && value >= 0 ? value : null,
-    null,
-  ) !== null;
-  useLayoutEffect(() => {
-    const freshOutput = sameConsole && previousConsole.current?.text !== consoleText;
-    const hydratingSavedConsole = hasConsoleReadingPosition && !previousConsole.current?.text.trim();
-    previousConsole.current = { key: consoleKey, text: consoleText };
-    if (viewMode === 'console' && consoleEndRef.current
-      && ((!sameConsole && !hasConsoleReadingPosition) || (freshOutput && !hydratingSavedConsole && consoleWasAtTail && !wasRestoringScroll && !scrollRestoring.current))) {
-      consoleEndRef.current.scrollIntoView({ behavior: 'smooth' });
-    }
-  }, [consoleKey, consoleText]);
 
   const typeMeta = AUTH_TYPE_META[authType];
   const showDiffStats = typeHasDiffStats(authType);
@@ -1397,7 +1380,7 @@ function AuthRequestDetail({
       headerClassName="auth-detail__header"
       headerPrimaryClassName="auth-detail__header-primary"
       subheaderClassName="auth-detail__aux-header"
-      bodyRef={bodyRef}
+      bodyRef={attachBody}
       bodyClassName={`auth-detail__body${viewMode === 'console' ? ' auth-detail__body--console' : ''}`}
       headerRef={headerRef}
       subheader={subheader}
@@ -1604,7 +1587,7 @@ function AuthRequestDetail({
         {viewMode === 'console' ? (
           <div id="auth-detail-panel-console" role="tabpanel" aria-labelledby="auth-detail-tab-console" className="auth-detail__console-view">
             {hasConsoleOutput ? (
-              <pre className="console-output__pre">{consoleText}<div ref={consoleEndRef} /></pre>
+              <ConsoleOutput key={fullId} output={consoleOutput} scroller={bodyElement} holdFollow={scrollRestoring.current} />
             ) : (
               <div className="auth-detail__console-empty">No console output.</div>
             )}

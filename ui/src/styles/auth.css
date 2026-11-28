@@ -375,6 +375,7 @@
 }
 
 .auth-detail__body--console {
+  position: relative;
   gap: 0;
   padding: 0;
 }
@@ -1225,23 +1226,56 @@
   font-weight: 500;
 }
 
-.console-output__pre {
-  margin: 0;
-  padding: 12px 14px;
-  font-family: var(--font-mono);
-  font-size: 12px;
-  line-height: 1.5;
-  color: var(--terminal-fg);
-  background: var(--terminal-bg);
-  white-space: pre-wrap;
-  word-break: break-word;
-}
-
 .auth-detail__console-view {
   flex: 1 0 auto;
   min-height: 100%;
-  background: var(--terminal-bg);
+  padding: 12px 14px;
 }
+
+.console-output {
+  position: relative;
+  font-family: var(--font-mono);
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+.console-output__rows {
+  position: absolute;
+  inset: 0 0 auto;
+}
+
+.console-output__line {
+  min-height: 1.5em;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.console-output__line--error { color: var(--status-danger-fg); }
+.console-output__line--warning { color: var(--status-warning-fg); }
+.console-output__line--command { color: var(--accent-fg); }
+
+.console-output__ansi-black, .console-output__ansi-bright-black { color: var(--text-muted); }
+.console-output__ansi-red, .console-output__ansi-bright-red { color: var(--status-danger-fg); }
+.console-output__ansi-green, .console-output__ansi-bright-green { color: var(--status-success-fg); }
+.console-output__ansi-yellow, .console-output__ansi-bright-yellow { color: var(--status-warning-fg); }
+.console-output__ansi-blue, .console-output__ansi-bright-blue { color: var(--status-info-fg); }
+.console-output__ansi-magenta, .console-output__ansi-bright-magenta { color: var(--status-purple-fg); }
+.console-output__ansi-cyan, .console-output__ansi-bright-cyan { color: var(--accent-fg); }
+.console-output__ansi-white, .console-output__ansi-bright-white { color: var(--text-primary); }
+.console-output__ansi-black-bg, .console-output__ansi-bright-black-bg { background: color-mix(in srgb, var(--text-muted) 20%, transparent); }
+.console-output__ansi-red-bg, .console-output__ansi-bright-red-bg { background: color-mix(in srgb, var(--status-danger-fg) 20%, transparent); }
+.console-output__ansi-green-bg, .console-output__ansi-bright-green-bg { background: color-mix(in srgb, var(--status-success-fg) 20%, transparent); }
+.console-output__ansi-yellow-bg, .console-output__ansi-bright-yellow-bg { background: color-mix(in srgb, var(--status-warning-fg) 20%, transparent); }
+.console-output__ansi-blue-bg, .console-output__ansi-bright-blue-bg { background: color-mix(in srgb, var(--status-info-fg) 20%, transparent); }
+.console-output__ansi-magenta-bg, .console-output__ansi-bright-magenta-bg { background: color-mix(in srgb, var(--status-purple-fg) 20%, transparent); }
+.console-output__ansi-cyan-bg, .console-output__ansi-bright-cyan-bg { background: color-mix(in srgb, var(--accent-fg) 20%, transparent); }
+.console-output__ansi-white-bg, .console-output__ansi-bright-white-bg { background: color-mix(in srgb, var(--text-primary) 20%, transparent); }
+.console-output__bold { font-weight: 600; }
+.console-output__dim { opacity: 0.7; }
+.console-output__italic { font-style: italic; }
+.console-output__underline { text-decoration: underline; }
+.console-output__strikethrough { text-decoration: line-through; }
+.console-output__hidden { visibility: hidden; }
 
 .auth-detail__console-empty {
   padding: 18px;
