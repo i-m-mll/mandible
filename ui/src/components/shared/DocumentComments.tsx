@@ -1,6 +1,5 @@
-import { type ComponentChildren, type RefObject } from 'preact';
-import { useId, useLayoutEffect, useRef, useState } from 'preact/hooks';
-import { ArrowUp, Check, History, Link, MessageSquare, Pencil, Trash2, UserRound } from 'lucide-preact';
+import { type ReactNode, type RefObject, useId, useLayoutEffect, useRef, useState } from 'react';
+import { ArrowUp, Check, History, Link, MessageSquare, Pencil, Trash2, UserRound } from 'lucide-react';
 import { useAnchoredMenu } from '../../hooks/useAnchoredMenu';
 import { usePersistedViewState } from '../../hooks/usePersistedViewState';
 import { formatRelativeTime } from '../../lib/format';
@@ -14,7 +13,7 @@ import { SidebarCountBadge, SidebarSearchFilterHeader } from './SidebarSearchFil
 import '../../styles/review-comments.css';
 
 type CommentMessage = {
-  body: ComponentChildren;
+  body: ReactNode;
   author: string | null;
   createdAt?: number;
   provider?: OfficialProviderMarkKind;
@@ -27,6 +26,8 @@ export type DocumentCommentThread = CommentMessage & {
   id: string;
   quote: string;
   range: MarkdownSourceRange | null;
+  /** Where a thread carried from elsewhere came from, such as the earlier round it was made on. */
+  origin?: { label: string; tip: string };
   draft?: boolean;
   resolved?: boolean;
   replies?: readonly (CommentMessage & { id: string })[];
@@ -66,6 +67,10 @@ export function useDocumentComments(scopeKey: string, drawerState?: {
 }
 
 type CommentController = ReturnType<typeof useDocumentComments>;
+
+function CommentOrigin({ origin }: { origin: NonNullable<DocumentCommentThread['origin']> }) {
+  return <span className="document-comment__origin" {...appTip(origin.tip)}>{origin.label}</span>;
+}
 
 export function DocumentCommentsButton({ controller, count }: { controller: CommentController; count: number }) {
   return <button type="button" ref={controller.anchor} className="detail-pane-menu-trigger document-comments-button"
@@ -108,6 +113,7 @@ export function DocumentCommentsDrawer({ controller, threads, onNavigate }: {
     return <SidebarItemRow key={thread.id} label={label} selectionLabel={label} selected={controller.selected === thread.id}
       className={thread.range ? undefined : 'document-comments__detached'}
       leading={<CommentAuthor message={thread} />}
+      badges={thread.origin && <CommentOrigin origin={thread.origin} />}
       detail={thread.range ? undefined : <s>{thread.quote}</s>}
       actions={<>
         {thread.onReopen && <CommentAction label="Reopen" icon={History} onClick={() => run(thread.onReopen!)} />}
@@ -194,8 +200,8 @@ function CommentInput({ initial = '', label, autoFocus, onSend, onCancel }: {
   return <form className="document-comment__composer" onSubmit={event => { event.preventDefault(); void send(); }}>
     <div className="document-comment__input-row">
       <textarea ref={input} rows={1} aria-label={label} placeholder={label} value={value} disabled={pending}
-        onInput={event => setValue(event.currentTarget.value)} onKeyDown={event => {
-          if (event.isComposing) return;
+        onChange={event => setValue(event.currentTarget.value)} onKeyDown={event => {
+          if (event.nativeEvent.isComposing) return;
           if (event.key === 'Escape' && !pending) {
             event.stopPropagation();
             event.preventDefault();
@@ -226,12 +232,13 @@ function ThreadCard({ controller, thread }: { controller: CommentController; thr
       failure instanceof Error ? failure.message : String(failure),
     )).finally(() => setBusy(false));
   }
-  const message = (entry: CommentMessage) => <>
+  const message = (entry: CommentMessage, origin?: DocumentCommentThread['origin']) => <>
     <div className="document-comment__meta">
       <CommentAuthor message={entry} />
       {entry.createdAt !== undefined && <time dateTime={new Date(entry.createdAt).toISOString()}>
         {formatRelativeTime(entry.createdAt, { style: 'recent' })}
       </time>}
+      {origin && <CommentOrigin origin={origin} />}
     </div>
     <div className="document-comment__body">{entry.body}</div>
   </>;
@@ -246,7 +253,7 @@ function ThreadCard({ controller, thread }: { controller: CommentController; thr
     </div>
     {edit && thread.onEdit && typeof thread.body === 'string'
       ? <CommentInput initial={thread.body} label="Add a comment…" autoFocus onSend={thread.onEdit} onCancel={() => setEdit(false)} />
-      : message(thread)}
+      : message(thread, thread.origin)}
     {thread.replies?.map(entry => <div key={entry.id} className="document-comment__reply">{message(entry)}</div>)}
     {thread.onReply && (reply
       ? <CommentInput label="Reply…" autoFocus onSend={thread.onReply} onCancel={() => setReply(false)} />
@@ -291,12 +298,12 @@ export function DocumentCommentSurface({ controller, threads, selection, documen
   selection: DocumentCommentSelection | null;
   gutterSelection?: { range: MarkdownSourceRange; send: CommentWrite };
   readingMeasure?: 'prose' | 'document';
-  documentRef?: RefObject<MarkdownDocumentHandle>;
+  documentRef?: RefObject<MarkdownDocumentHandle | null>;
   position?: (range: MarkdownSourceRange, id?: string) => DOMRect | null;
   drawer?: boolean;
   navigationKey?: string;
   onNavigate?: (range: MarkdownSourceRange) => void;
-  children: ComponentChildren;
+  children: ReactNode;
 }) {
   const surface = useRef<HTMLDivElement>(null);
   const documentContent = useRef<HTMLDivElement>(null);
@@ -305,7 +312,7 @@ export function DocumentCommentSurface({ controller, threads, selection, documen
   const [{ geometry, pane }, setPlacement] = useState<{ geometry: Record<string, Geometry>; pane: PaneGeometry | null }>({
     geometry: {}, pane: null,
   });
-  const refreshGeometry = useRef<() => void>();
+  const refreshGeometry = useRef<() => void>(undefined);
   const [composer, setComposer] = useState<Composer | null>(null);
   const [contextMenu, setContextMenu] = useState<{ x: number; y: number } | null>(null);
   const [selecting, setSelecting] = useState(false);

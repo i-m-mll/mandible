@@ -14,7 +14,7 @@ import {
 } from "../src/ledger/issue-projection.js";
 import { resolveProjectForCheckout } from "../src/ledger/projects.js";
 import { LedgerStore } from "../src/ledger/store.js";
-import { addAttributionEvidence, addCredential, createUser } from "../src/users/store.js";
+import { addAttributionEvidence, addCredential, createUser, setupAgentUsers } from "../src/users/store.js";
 import { migratedMemoryDb } from "./helpers/ledger-fixtures.js";
 
 let tempDir = "";
@@ -147,6 +147,32 @@ describe("ledger issue detail projection", () => {
       expect(route.detail.comments.find((comment) => comment.id === legacyComment.id)?.author)
         .toBe(legacyDisplay);
     }
+  });
+
+  it("projects the provider of a built-in agent author, and none for other users", () => {
+    const checkout = createProject("provider-repo");
+    const agents = new Map(setupAgentUsers(db).map((user) => [user.slug, user]));
+    const human = createUser(db, { slug: "provider-human", kind: "human", display_name: "Human" });
+    const ownAgent = createUser(db, { slug: "provider-own-agent", kind: "agent", display_name: "Own agent" });
+    const store = new LedgerStore(db);
+    const attribution = (userId: string) => ({ user_id: userId, evidence_method: "session_claim" as const });
+    const issue = store.createIssue({
+      project_id: checkout.project.id,
+      title: "Provider marks",
+      author_display: "Codex",
+      attribution: attribution(agents.get("codex")!.id),
+    });
+    const comments = [agents.get("claude-code")!, human, ownAgent].map((user) => store.addComment(issue.id, {
+      body: user.slug,
+      author_display: user.display_name,
+      attribution: attribution(user.id),
+    }));
+
+    const projection = buildLedgerIssueDetailProjection(db, issue.id);
+    const providerOf = (commentId: string) => projection.comments
+      .find((comment) => comment.id === commentId)?.author.attribution?.user?.provider;
+    expect(projection.author.attribution?.user?.provider).toBe("codex");
+    expect(comments.map((comment) => providerOf(comment.id))).toEqual(["claude", null, null]);
   });
 
   it("projects deliberate relationship edges from both endpoint reports", () => {

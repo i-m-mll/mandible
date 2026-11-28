@@ -1,5 +1,5 @@
 import { defaultRangeExtractor, useVirtualizer, type Virtualizer } from '@tanstack/react-virtual';
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'preact/hooks';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type MouseEvent as ReactMouseEvent, type PointerEvent as ReactPointerEvent, type SyntheticEvent as ReactSyntheticEvent } from 'react';
 import type { ConversationSourceCoordinate } from '../query/conversationData';
 import type { ReadingRevealCommand, ReadingRevealResult, ReadingTargetRegistration } from './readingProjection';
 import type { ReadingBodyDemand } from './readingBodyDemand';
@@ -82,7 +82,7 @@ export function useReadingViewport(input: {
   const current = useRef({ ...input, rows, applied, indexed }); current.current = { ...input, rows, applied, indexed };
   const targets = useRef(new Map<string, ReadingTargetRegistration>());
   const command = useRef<Command | null>(null);
-  const completed = useRef<string | undefined>();
+  const completed = useRef<string | undefined>(undefined);
   const completedTarget = useRef<{ coordinate: ConversationSourceCoordinate; rowKey: string; token: string } | null>(null);
   const rowBoxes = useRef(new Map<string, HTMLElement>());
   const pinPosition = useCallback((pin: ReadingDomAnchor): number | undefined => {
@@ -577,16 +577,16 @@ export function useReadingViewport(input: {
     scroller.addEventListener('wheel', inputCancel, { passive: true });
     return () => scroller.removeEventListener('wheel', inputCancel);
   }, [inputCancel]);
-  const onKeyDown = useCallback((event: KeyboardEvent) => {
+  const onKeyDown = useCallback((event: ReactKeyboardEvent) => {
     const target = event.target as HTMLElement;
     if (target.closest('input,textarea,select,[contenteditable]:not([contenteditable="false"])')) return;
     if (['ArrowUp', 'ArrowDown', 'PageUp', 'PageDown', 'Home', 'End', ' '].includes(event.key)) { drag.current = true; inputCancel(); }
   }, [inputCancel]);
-  const onPointerDown = useCallback((event: PointerEvent) => {
+  const onPointerDown = useCallback((event: ReactPointerEvent) => {
     const el = scrollRef.current;
     if (el && (event.target === el || event.clientX >= el.getBoundingClientRect().left + el.clientWidth)) { drag.current = true; inputCancel(); }
   }, [inputCancel]);
-  const onPointerDownCapture = useCallback((event:PointerEvent)=>{
+  const onPointerDownCapture = useCallback((event: ReactPointerEvent)=>{
     suppressVisualClick.current=false;
     if(!visual.current?.animation.complete())return;
     visual.current=null;
@@ -595,7 +595,7 @@ export function useReadingViewport(input: {
     suppressVisualClick.current=true;
     event.preventDefault();event.stopPropagation();
   },[]);
-  const onClickCapture = useCallback((event:MouseEvent)=>{const suppress=suppressVisualClick.current;suppressVisualClick.current=false;if(suppress&&event.detail>0){event.preventDefault();event.stopPropagation();}},[]);
+  const onClickCapture = useCallback((event: ReactMouseEvent)=>{const suppress=suppressVisualClick.current;suppressVisualClick.current=false;if(suppress&&event.detail>0){event.preventDefault();event.stopPropagation();}},[]);
   useEffect(() => { readerPin.current = null; disclosureKey.current = null; resumeTailAfter.current = null; readback.current = null; setPinKeys(new Set()); following.current = true; userScroll.current = false; return () => cancel(); }, [input.positionSpaceId, input.scope, cancel]);
   useEffect(() => {
     const release = () => { drag.current = false; applyPending.current(); };
@@ -627,5 +627,12 @@ export function useReadingViewport(input: {
       || targetCoordinateKey(owner.coordinate) !== targetCoordinateKey(target)) return;
     targets.current.get(targetRegistrationKey(target, owner.rowKey))?.element?.focus({ preventScroll: true });
   }, renderProps: applied?.renderProps, scrollRef, register, registerRow, rowOffset, reveal, cancel, showLatest,
-    inputHandlers: { onPointerDownCapture, onClickCapture, onTouchStart: () => { drag.current = true; inputCancel(); }, onTouchEnd: () => { drag.current = false; applyPending.current(); }, onTouchCancel: () => { drag.current = false; applyPending.current(); }, onKeyDown, onPointerDown } };
+    inputHandlers: { onPointerDownCapture: ownInput(onPointerDownCapture), onClickCapture: ownInput(onClickCapture),
+      onTouchStart: ownInput(() => { drag.current = true; inputCancel(); }), onTouchEnd: ownInput(() => { drag.current = false; applyPending.current(); }),
+      onTouchCancel: ownInput(() => { drag.current = false; applyPending.current(); }), onKeyDown: ownInput(onKeyDown), onPointerDown: ownInput(onPointerDown) } };
+}
+
+/** React bubbles portalled content (message menus, pane modals) through the scroller; only input inside its DOM is reading input. */
+function ownInput<E extends ReactSyntheticEvent>(handler: (event: E) => void): (event: E) => void {
+  return event => { if ((event.currentTarget as Node).contains(event.target as Node)) handler(event); };
 }

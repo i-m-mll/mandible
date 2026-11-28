@@ -1,4 +1,6 @@
 import { NativeSelect } from '../../components/shared/NativeSelect';
+import { command, unless, useRegisterCommands } from '../../commands';
+import { CommandMenuItems } from '../../components/shared/CommandMenuItems';
 import { Icon } from '../../components/icons/Icon';
 // SpaceCanvas — the NODE half of the editable Spaces canvas renderer (umbrella
 // de56ffa, child 1dfa2e1).
@@ -24,7 +26,7 @@ import { Icon } from '../../components/icons/Icon';
 // `../../graph/layout` (`layoutGraph`) for the seed path only and must NOT
 // modify `graph.tsx`.
 
-import { useCallback, useEffect, useMemo, useRef, useState } from 'preact/hooks';
+import { useCallback, useEffect, useMemo, useRef, useState, type MouseEvent as ReactMouseEvent, type PointerEvent as ReactPointerEvent, type CSSProperties } from 'react';
 import { DetailPaneNotice } from '../../components/shared/DetailPaneNotice';
 import {
   Background,
@@ -81,6 +83,8 @@ import {
 import { promoteEdgeToLedger, type PromoteEdgeDeps } from './edgePromote';
 import './SpaceCanvas.css';
 import { spacesRoute } from '../../routing';
+import { StatusIndicator } from '@window-shell/react/indicators';
+import { STATES, type StatusEntry } from '../../components/shared/status';
 
 // ---------------------------------------------------------------------------
 // Pure model helpers (exported for unit tests). These carry the load-bearing
@@ -89,20 +93,20 @@ import { spacesRoute } from '../../routing';
 // ---------------------------------------------------------------------------
 
 /** Autosave indicator state for the debounced batch write. */
-export type AutosaveStatus = 'idle' | 'saving' | 'saved' | 'error' | 'disabled';
+type AutosaveStatus = 'idle' | 'saving' | 'saved' | 'error' | 'disabled';
 
 /**
  * A canvas node: a placed occurrence joined to its backing item. `x`/`y` are
  * the persisted (canonical) coordinates.
  */
-export type CanvasNode = {
+type CanvasNode = {
   occurrence: SpaceOccurrence;
   item: SpaceItem | null;
   x: number;
   y: number;
 };
 
-export type SpaceFlowNode = FlowNode<SpaceFlowNodeData, 'spaceOccurrence'>;
+type SpaceFlowNode = FlowNode<SpaceFlowNodeData, 'spaceOccurrence'>;
 
 type SpaceFlowNodeData = {
   label: string;
@@ -117,17 +121,17 @@ type SpaceFlowNodeData = {
 } & Record<string, unknown>;
 
 /** A legacy unplaced occurrence entry. New Canvas adds place immediately. */
-export type ShelfEntry = {
+type ShelfEntry = {
   occurrence: SpaceOccurrence;
   item: SpaceItem | null;
 };
 
-export type CanvasPartition = {
+type CanvasPartition = {
   placed: CanvasNode[];
   shelf: ShelfEntry[];
 };
 
-export function isCanvasOccurrence(occurrence: Pick<SpaceOccurrence, 'renderer'>): boolean {
+function isCanvasOccurrence(occurrence: Pick<SpaceOccurrence, 'renderer'>): boolean {
   return occurrence.renderer === 'canvas';
 }
 
@@ -155,7 +159,7 @@ export function partitionOccurrences(
 }
 
 /** True when an occurrence has a concrete persisted position (both x and y). */
-export function isPlaced(occurrence: Pick<SpaceOccurrence, 'x' | 'y'>): boolean {
+function isPlaced(occurrence: Pick<SpaceOccurrence, 'x' | 'y'>): boolean {
   return (
     typeof occurrence.x === 'number' &&
     Number.isFinite(occurrence.x) &&
@@ -165,7 +169,7 @@ export function isPlaced(occurrence: Pick<SpaceOccurrence, 'x' | 'y'>): boolean 
 }
 
 /** Index items by id for occurrence joins. */
-export function indexItems(items: SpaceItem[]): Record<string, SpaceItem> {
+function indexItems(items: SpaceItem[]): Record<string, SpaceItem> {
   const byId: Record<string, SpaceItem> = {};
   for (const item of items) byId[item.id] = item;
   return byId;
@@ -232,7 +236,7 @@ function linkedSpaceData(item: SpaceItem | null): SpaceFlowNodeData['linkedSpace
  * currently placed on the canvas are skipped until legacy unplaced endpoints
  * have been seeded onto the canvas.
  */
-export function edgesToFlowEdges(
+function edgesToFlowEdges(
   edges: SpaceEdge[],
   placedIds: ReadonlySet<string>,
   selectedEdgeId: string | null = null,
@@ -276,7 +280,7 @@ function sameFlowEdge(left: FlowEdge, right: FlowEdge): boolean {
   );
 }
 
-export function reconcileFlowEdges(
+function reconcileFlowEdges(
   edges: SpaceEdge[],
   placedIds: ReadonlySet<string>,
   selectedEdgeId: string | null,
@@ -303,7 +307,7 @@ export function reconcileFlowEdges(
  * Drag-created edges default to an EMPTY label; the user edits it afterward in
  * the Canvas selection inspector (no blocking label prompt).
  */
-export function connectionToEdgeRequest(
+function connectionToEdgeRequest(
   connection: Connection,
 ): CreateSpaceEdgeRequest | null {
   const { source, target } = connection;
@@ -311,7 +315,7 @@ export function connectionToEdgeRequest(
   return { source, target, label: '' };
 }
 
-export function canvasNodesToFlowNodes(
+function canvasNodesToFlowNodes(
   placed: CanvasNode[],
   selection: ReadonlySet<string>,
 ): SpaceFlowNode[] {
@@ -328,7 +332,7 @@ export function canvasNodesToFlowNodes(
   }));
 }
 
-export function applyLocalNodeChanges(
+function applyLocalNodeChanges(
   nodes: SpaceFlowNode[],
   changes: NodeChange<SpaceFlowNode>[],
 ): SpaceFlowNode[] {
@@ -340,7 +344,7 @@ export function applyLocalNodeChanges(
  * layout) can seed positions. Edges are mapped from `parent_id` links only so
  * the structural hierarchy layout has something to arrange.
  */
-export function occurrencesToGraph(
+function occurrencesToGraph(
   occurrences: SpaceOccurrence[],
   itemsById: Record<string, SpaceItem>,
 ): { nodes: GraphNode[]; edges: GraphEdge[] } {
@@ -376,7 +380,7 @@ export function occurrencesToGraph(
  * only invokes it from explicit user actions / first load of an unarranged
  * space.
  */
-export function seedLayoutPositions(
+function seedLayoutPositions(
   occurrences: SpaceOccurrence[],
   itemsById: Record<string, SpaceItem>,
 ): Record<string, { x: number; y: number }> {
@@ -394,7 +398,7 @@ export function seedLayoutPositions(
  * occurrence `id` so the batch route UPDATES (not creates) — see
  * `batchWriteSpaceOccurrences`.
  */
-export function buildBatchEntries(
+function buildBatchEntries(
   positions: Record<string, { x: number; y: number }>,
 ): BatchSpaceOccurrenceEntry[] {
   return Object.entries(positions).map(([id, pos]) => ({ id, x: pos.x, y: pos.y }));
@@ -480,7 +484,7 @@ function sameSpaceOccurrence(left: SpaceOccurrence, right: SpaceOccurrence): boo
 }
 
 /** Apply an optimistic position to one occurrence in a list (drag preview). */
-export function applyOptimisticPosition(
+function applyOptimisticPosition(
   occurrences: SpaceOccurrence[],
   id: string,
   x: number,
@@ -490,7 +494,7 @@ export function applyOptimisticPosition(
 }
 
 /** Pick an immediate placement for newly added Canvas items instead of shelving them. */
-export function nextAddedItemPosition(placed: CanvasNode[]): { x: number; y: number } {
+function nextAddedItemPosition(placed: CanvasNode[]): { x: number; y: number } {
   if (placed.length === 0) return { x: 0, y: 0 };
   const rightMost = placed.reduce((max, node) => Math.max(max, node.x), placed[0].x);
   const topMost = placed.reduce((min, node) => Math.min(min, node.y), placed[0].y);
@@ -975,6 +979,11 @@ export function SpaceCanvas(props: SpaceCanvasProps): JSX.Element {
     },
     [selection, items, protectPositionsUntilAck, scheduleFlush],
   );
+  const canvasCommands = [
+    command('spaces.arrangeAll', { enabled: true, run: () => handleArrange('all') }),
+    command('spaces.arrangeSelected', { ...unless(selection.size === 0 && 'Nothing selected'), run: () => handleArrange('selected') }),
+  ];
+  useRegisterCommands(canvasCommands);
 
   // --- "Add items" picker: immediately place a canvas occurrence per new item ---
   const afterAddItem = useCallback(
@@ -1003,7 +1012,7 @@ export function SpaceCanvas(props: SpaceCanvasProps): JSX.Element {
   );
 
   const beginInspectorResize = useCallback((
-    event: JSX.TargetedMouseEvent<HTMLDivElement> | JSX.TargetedPointerEvent<HTMLDivElement>,
+    event: ReactMouseEvent<HTMLDivElement> | ReactPointerEvent<HTMLDivElement>,
   ) => {
     event.preventDefault();
     if (inspectorResizeRef.current) return;
@@ -1109,38 +1118,9 @@ export function SpaceCanvas(props: SpaceCanvasProps): JSX.Element {
             ...
           </button>
           {actionsMenuOpen && (
-            <div
-              ref={actionsMenuRef}
-              className="space-canvas__overflow-menu app-anchored-menu"
-              role="menu"
-              popover="manual"
-              style={actionsMenuStyle}
-            >
-              <button
-                type="button"
-                role="menuitem"
-                className="space-canvas__overflow-item"
-                onClick={() => {
-                  handleArrange('all');
-                  setActionsMenuOpen(false);
-                }}
-                data-testid="space-canvas-arrange-all"
-              >
-                Arrange all
-              </button>
-              <button
-                type="button"
-                role="menuitem"
-                className="space-canvas__overflow-item"
-                onClick={() => {
-                  handleArrange('selected');
-                  setActionsMenuOpen(false);
-                }}
-                disabled={selection.size === 0}
-                data-testid="space-canvas-arrange-selected"
-              >
-                Re-layout selected
-              </button>
+            <div ref={actionsMenuRef} className="detail-pane-menu app-anchored-menu" role="menu" popover="manual"
+              style={actionsMenuStyle}>
+              <CommandMenuItems commands={canvasCommands} onClose={() => setActionsMenuOpen(false)} />
             </div>
           )}
         </div>
@@ -1180,7 +1160,7 @@ export function SpaceCanvas(props: SpaceCanvasProps): JSX.Element {
               role="status"
               aria-live="polite"
             >
-              <span className="space-canvas__autosave-dot" aria-hidden="true" />
+              <StatusIndicator entry={AUTOSAVE_STEP[autosave]} display="icon" />
               {autosaveLabel(autosave)}
             </span>
           ) : null}
@@ -1296,7 +1276,7 @@ function reconcileFlowNodeState(
   return changed ? next : previous;
 }
 
-export function SpaceCanvasFlowSurface({
+function SpaceCanvasFlowSurface({
   nodes: canonicalNodes,
   edges,
   nodeTypes,
@@ -1386,7 +1366,7 @@ type CanvasSelectionInspectorProps = {
   promoteLinkType: Record<string, LedgerLinkType>;
   onPromoteLinkTypeChange: (next: Record<string, LedgerLinkType>) => void;
   onResizeStart: (
-    event: JSX.TargetedMouseEvent<HTMLDivElement> | JSX.TargetedPointerEvent<HTMLDivElement>,
+    event: ReactMouseEvent<HTMLDivElement> | ReactPointerEvent<HTMLDivElement>,
   ) => void;
   onEdgeLabelEdit: (edgeId: string, label: string) => Promise<void>;
   onEdgeDelete: (edgeId: string) => Promise<void>;
@@ -1408,7 +1388,7 @@ function CanvasSelectionInspector({
   onPromoteEdge,
 }: CanvasSelectionInspectorProps): JSX.Element {
   const selectedNodes = placed.filter((node) => selectedNodeIds.has(node.occurrence.id));
-  const style = height !== null ? ({ flexBasis: `${height}px` } as JSX.CSSProperties) : undefined;
+  const style = height !== null ? ({ flexBasis: `${height}px` } as CSSProperties) : undefined;
   return (
     <aside
       className="space-canvas__inspector"
@@ -1602,6 +1582,12 @@ function OccurrenceSummary({ node }: { node: CanvasNode }): JSX.Element {
   );
 }
 
+const AUTOSAVE_STEP: Record<Exclude<AutosaveStatus, 'idle' | 'saved'>, StatusEntry> = {
+  saving: STATES.step.running,
+  error: STATES.step.failed,
+  disabled: STATES.step.warning,
+};
+
 function autosaveLabel(status: Exclude<AutosaveStatus, 'idle' | 'saved'>): string {
   switch (status) {
     case 'saving':
@@ -1685,5 +1671,3 @@ function OccurrenceNode(props: {
     </div>
   );
 }
-
-export default SpaceCanvas;

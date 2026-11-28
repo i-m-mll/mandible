@@ -14,18 +14,16 @@ import { programResults, projectToolResult, framedToolResult } from '../../../..
 import { projectExecution, type ExecutionResultPresentation } from '../../../../src/presentation/execution-presentation';
 import { ExecutionInput } from './ExecutionInput';
 import { Icon } from '../icons/Icon';
-import type { ComponentChildren } from 'preact';
-import type { IconName } from '../icons/Icon';
-import { useContext, useMemo } from 'preact/hooks';
+import { type ReactNode, useContext, useMemo } from 'react';
 import { computeDiffStats, FileEditBlock } from './FileEditBlock';
 import { MessageActions } from '../shared/MessageActions';
 import { OverflowFade } from '../shared/OverflowFade';
 import { CompactActivityRow } from '../shared/ChatDisclosure';
-import { presentTool, toolInputObject, toolTarget, type ToolCategory, type ToolPresentation } from './toolPresentation';
+import { presentTool, toolInputObject, type ToolPresentation } from './toolPresentation';
+import { StatusIndicator } from '@window-shell/react/indicators';
+import { STATES } from '../shared/status';
 
-export type { ToolResultContent, ToolResultContentBlock } from '../../../../src/presentation/types';
-
-export type ToolUseBlockProps = {
+type ToolUseBlockProps = {
   toolName: string;
   inputBody?: OperationInputBody;
   resultBody?: OperationResultBody;
@@ -50,32 +48,14 @@ export type ToolUseBlockProps = {
   onForkResult?: () => void;
   onResumeResult?: () => void;
   memberRefs?: string;
-  headerMetadata?: ComponentChildren;
+  headerMetadata?: ReactNode;
   resultPresentation?: ExecutionResultPresentation;
   withinCollection?: boolean;
   getDisclosureExpanded?: (key:string,defaultExpanded:boolean)=>boolean;
   onDisclosureExpandedChange?: (key:string,expanded:boolean,trigger?:HTMLElement)=>void;
 };
 
-export type ToolVisualKind = ToolCategory;
-
-export type ToolVisual = {
-  kind: ToolVisualKind;
-  icon: IconName;
-  verb: string;
-  target: string;
-};
-
-export function getToolVisual(toolName: string, toolKind?: string): ToolVisual {
-  const presentation = presentTool(toolName, {}, toolKind);
-  return { kind: presentation.category, icon: presentation.icon, verb: presentation.phrase, target: presentation.target };
-}
-
-export function getToolTarget(toolName: string, input: Record<string, unknown>): string {
-  return toolTarget(toolName, input);
-}
-
-export function leftTruncateTarget(target: string, maxChars = 72): string {
+function leftTruncateTarget(target: string, maxChars = 72): string {
   if (target.length <= maxChars) return target;
   const slashIndex = Math.max(target.lastIndexOf('/'), target.lastIndexOf('\\'));
   const filename = slashIndex >= 0 ? target.slice(slashIndex + 1) : '';
@@ -182,7 +162,7 @@ function WriteInputPanel({ input }: { input: Record<string, unknown> }): JSX.Ele
   );
 }
 
-export function ToolCard({
+function ToolCard({
   toolName,
   inputBody:providedInputBody,
   resultBody:providedResultBody,
@@ -352,7 +332,7 @@ export function ToolCard({
     >
       {nestedProgram && withinCollection ? details : <CompactActivityRow
         collection={nestedProgram}
-        icon={<Icon name={visual.icon} />}
+        icon={active ? <StatusIndicator entry={STATES.step.running} display="icon" /> : <Icon name={visual.icon} />}
         summary={summary}
         expandedSummary={executionFacts?.kind === 'command' && executionFacts.count === 1 ? `${operationPhrase({...presentation,phrase:'Ran command'},state,projectedResult)}${state === 'failed' ? ' · Failed' : ''}` : undefined}
         metadata={<>{resultBody.kind==='prose'&&projectedResult.wallTimeSeconds!==undefined&&projectedResult.wallTimeSeconds>0?<small>{projectedResult.wallTimeSeconds} s</small>:null}{headerMetadata}</>}

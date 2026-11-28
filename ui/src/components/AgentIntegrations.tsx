@@ -1,7 +1,8 @@
-import { useEffect, useState } from 'preact/hooks';
+import { useEffect, useState } from 'react';
 import { getOptionalIntegrations, updateOptionalIntegration, canPerformOperation, type InstanceInfo } from '../api';
 import type { OptionalIntegrations, OptionalIntegration } from '../../../src/optional-integrations';
 import { viewHref } from '../routing';
+import { DetailPaneNotice } from './shared/DetailPaneNotice';
 
 export function AgentIntegrations({ instance }: { instance?: InstanceInfo | null }): JSX.Element {
   const [state, setState] = useState<OptionalIntegrations | null>(null);
@@ -60,6 +61,6 @@ export function IntegrationIntroduction({ settings, onSave }: {
       setBusy(true);
       void onSave('integrations.setup', 'skipped').catch(error => setError(String(error))).finally(() => setBusy(false));
     }}>Skip for now</button>
-    {error && <span role="alert">{error}</span>}
+    {error && <DetailPaneNotice severity="error" density="compact">{error}</DetailPaneNotice>}
   </div>;
 }

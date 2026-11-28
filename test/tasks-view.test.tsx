@@ -22,6 +22,16 @@ import { TASK_INVENTORY_SCHEMA_V2, type TaskInventoryResponse } from '../src/con
 import { setDb, type Db } from '../src/db.js';
 import { migratedMemoryDb } from './helpers/ledger-fixtures.js';
 import { getTaskInventoryView, parseTaskInventoryGeneration, recordTaskInventoryGeneration } from '../src/task-inventory.js';
+
+/** The header ellipsis's item for the selected task's command, opening the ellipsis when it is closed. */
+function taskCommand(name: string): HTMLElement {
+  if (!document.querySelector('.detail-pane-header__menu [role="menu"]')) {
+    fireEvent.click(screen.getByRole('button', { name: 'More' }));
+  }
+  return screen.getByRole('menuitem', { name });
+}
+
+const commandDisabled = (name: string) => taskCommand(name).getAttribute('aria-disabled') === 'true';
 import { createUser } from '../src/users/store.js';
 import { createManagedReminder } from '../src/managed-reminders.js';
 import { parseManagedReminderCreateRequest } from '../src/managed-reminder-parser.js';
@@ -283,7 +293,7 @@ describe('TasksView', () => {
     stubInventory(inventory);
     render(<TasksView instance={MAIN_CLI_INSTANCE_RESPONSE.instance} initialTaskKey={`mandible-reminder:${created.reminder.id}`} />);
 
-    const search = await screen.findByRole('searchbox', { name: 'Search tasks' });
+    const search = await screen.findByRole('combobox', { name: 'Search tasks' });
     const sidebar = document.querySelector('.tasks-sidebar') as HTMLElement;
     await within(sidebar).findByRole('button', { name: 'Select Daily digest' });
     fireEvent.input(search, { target: { value: 'daily-digest' } });
@@ -301,13 +311,13 @@ describe('TasksView', () => {
     window.dispatchEvent(new CustomEvent('managed-reminder:sse'));
     await waitFor(() => expect(vi.mocked(fetch).mock.calls
       .filter(([input]) => String(input) === '/api/tasks').length).toBeGreaterThan(inventoryReadsBeforeSse));
-    expect((search as HTMLInputElement).value).toBe('daily-digest');
+    expect((search as HTMLInputElement).value).toBe('daily-digest source:mandible');
     expect(screen.getByRole('button', { name: 'Reminders' }).getAttribute('aria-pressed')).toBe('true');
 
-    fireEvent.input(search, { target: { value: '' } });
+    fireEvent.input(search, { target: { value: 'source:mandible' } });
     expect(within(sidebar).getByRole('button', { name: 'Select Review reminder filters' })).toBeTruthy();
-    fireEvent.click(within(screen.getByRole('group', { name: 'Task source' }))
-      .getByRole('button', { name: 'all' }));
+    fireEvent.click(within(screen.getByRole('group', { name: 'Source' }))
+      .getByRole('button', { name: 'All' }));
     expect(within(sidebar).getByRole('button', { name: 'Select Daily digest' }).getAttribute('aria-current'))
       .toBe('true');
   });
@@ -355,10 +365,9 @@ describe('TasksView', () => {
     }));
 
     render(<TasksView instance={MAIN_CLI_INSTANCE_RESPONSE.instance} />);
-    const button = await screen.findByRole('button', { name: 'Request disable' });
-    await waitFor(() => expect((button as HTMLButtonElement).disabled).toBe(false));
-    button.click();
-    await waitFor(() => expect((screen.getByRole('button', { name: 'Request disable' }) as HTMLButtonElement).disabled).toBe(true));
+    await waitFor(() => expect(commandDisabled('Request disable')).toBe(false));
+    fireEvent.click(taskCommand('Request disable'));
+    await waitFor(() => expect(commandDisabled('Request disable')).toBe(true));
     expect(screen.getByRole('button', { name: 'Cancel unseen request' })).toBeTruthy();
   });
 
@@ -409,12 +418,12 @@ describe('TasksView', () => {
     }));
 
     render(<TasksView instance={MAIN_CLI_INSTANCE_RESPONSE.instance} />);
-    const button = await screen.findByRole('button', { name: 'Request disable' });
-    await waitFor(() => expect((button as HTMLButtonElement).disabled).toBe(false));
-    button.click();
+    await waitFor(() => expect(commandDisabled('Request disable')).toBe(false));
+    fireEvent.click(taskCommand('Request disable'));
     await screen.findByRole('alert');
-    button.click();
-    await waitFor(() => expect((button as HTMLButtonElement).disabled).toBe(true));
+    await waitFor(() => expect(commandDisabled('Request disable')).toBe(false));
+    fireEvent.click(taskCommand('Request disable'));
+    await waitFor(() => expect(commandDisabled('Request disable')).toBe(true));
     expect(postedBodies).toHaveLength(2);
     expect(postedBodies[1].request_key).toBe(postedBodies[0].request_key);
   });
@@ -449,11 +458,11 @@ describe('TasksView', () => {
     }));
 
     render(<TasksView instance={MAIN_CLI_INSTANCE_RESPONSE.instance} />);
-    const button = await screen.findByRole('button', { name: 'Request disable' });
-    await waitFor(() => expect((button as HTMLButtonElement).disabled).toBe(false));
-    button.click();
+    await waitFor(() => expect(commandDisabled('Request disable')).toBe(false));
+    fireEvent.click(taskCommand('Request disable'));
     await screen.findByRole('alert');
-    button.click();
+    await waitFor(() => expect(commandDisabled('Request disable')).toBe(false));
+    fireEvent.click(taskCommand('Request disable'));
     await waitFor(() => expect(postedKeys).toHaveLength(2));
     expect(postedKeys[1]).not.toBe(postedKeys[0]);
   });
@@ -496,7 +505,7 @@ describe('TasksView', () => {
     }));
 
     render(<TasksView instance={MAIN_CLI_INSTANCE_RESPONSE.instance} />);
-    await waitFor(() => expect((screen.getByRole('button', { name: 'Request disable' }) as HTMLButtonElement).disabled).toBe(true));
+    await waitFor(() => expect(commandDisabled('Request disable')).toBe(true));
   });
 });
 
@@ -511,11 +520,11 @@ describe('TasksView task-command v2', () => {
       ),
     });
     render(<TasksView instance={MAIN_CLI_INSTANCE_RESPONSE.instance} />);
-    (await screen.findByRole('button', { name: 'Dry run' })).click();
+    fireEvent.click(await waitFor(() => taskCommand('Dry run')));
     const dialog = await screen.findByRole('dialog', { name: 'Dry run command' });
     const enable = await within(dialog).findByRole('button', { name: 'Enable task' });
     expect(stub.postedBodies.map((body) => body.verb)).toEqual(['dry_run']);
-    enable.click();
+    fireEvent.click(enable);
     await waitFor(() => expect(stub.postedBodies.map((body) => body.verb))
       .toEqual(['dry_run', 'enable']));
   });
@@ -527,7 +536,7 @@ describe('TasksView task-command v2', () => {
       }),
     });
     render(<TasksView instance={MAIN_CLI_INSTANCE_RESPONSE.instance} />);
-    (await screen.findByRole('button', { name: 'Enable task' })).click();
+    fireEvent.click(await waitFor(() => taskCommand('Enable task')));
     const dialog = await screen.findByRole('dialog', { name: 'Enable task command' });
     expect(await within(dialog).findByRole('button', { name: 'Run dry run' })).toBeTruthy();
     expect(stub.postedBodies.map((body) => body.verb)).toEqual(['enable']);
@@ -542,11 +551,11 @@ describe('TasksView task-command v2', () => {
       }),
     });
     render(<TasksView instance={MAIN_CLI_INSTANCE_RESPONSE.instance} />);
-    const search = await screen.findByRole('searchbox', { name: 'Search tasks' });
+    const search = await screen.findByRole('combobox', { name: 'Search tasks' });
     fireEvent.input(search, { target: { value: 'daily' } });
     fireEvent.click(screen.getByRole('button', { name: 'Task filters' }));
-    fireEvent.click(screen.getByRole('button', { name: 'current' }));
-    (await screen.findByRole('button', { name: 'Enable task' })).click();
+    fireEvent.click(screen.getByRole('button', { name: 'Current' }));
+    fireEvent.click(await waitFor(() => taskCommand('Enable task')));
     const before = stub.inventoryReads();
     await waitFor(() => expect(intervalSpy.mock.calls
       .some((call) => call[1] === 2_000)).toBe(true));
@@ -555,8 +564,8 @@ describe('TasksView task-command v2', () => {
     (poll as () => void)();
     await waitFor(() => expect(stub.inventoryReads()).toBeGreaterThan(before));
     expect(screen.getByText((text) => text.includes('stale_target'))).toBeTruthy();
-    expect((search as HTMLInputElement).value).toBe('daily');
-    expect(screen.getByRole('button', { name: 'current' }).getAttribute('aria-pressed')).toBe('true');
+    expect((search as HTMLInputElement).value).toBe('daily freshness:current');
+    expect(screen.getByRole('button', { name: 'Current' }).getAttribute('aria-pressed')).toBe('true');
     expect(screen.getByRole('button', { name: 'Select Daily digest' }).getAttribute('aria-current'))
       .toBe('true');
   });
@@ -588,7 +597,7 @@ describe('TasksView task-command v2', () => {
     });
     stubV2Fetch({ postCommand: () => command });
     render(<TasksView instance={MAIN_CLI_INSTANCE_RESPONSE.instance} />);
-    (await screen.findByRole('button', { name: 'Dry run' })).click();
+    fireEvent.click(await waitFor(() => taskCommand('Dry run')));
     expect(await screen.findByText((text) => text.includes('runner'))).toBeTruthy();
     expect(screen.queryByText('SECRET RAW OUTPUT')).toBeNull();
     expect(screen.queryByText('TOKEN=secret')).toBeNull();
@@ -612,7 +621,7 @@ describe('TasksView task-command v2', () => {
     });
     stubV2Fetch({ postCommand: () => command });
     render(<TasksView instance={MAIN_CLI_INSTANCE_RESPONSE.instance} />);
-    (await screen.findByRole('button', { name: 'Enable task' })).click();
+    fireEvent.click(await waitFor(() => taskCommand('Enable task')));
     expect(await screen.findByText((text) => text.includes('policy_refused'))).toBeTruthy();
     expect(screen.queryByText(/^Refused because/)).toBeNull();
     expect(screen.queryByText(/Library\/Application Support/)).toBeNull();

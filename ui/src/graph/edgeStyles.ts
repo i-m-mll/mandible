@@ -10,7 +10,7 @@ export type GraphEdgeFamily =
 
 export type GraphEdgeRoutePreference = 'orthogonal' | 'elbow' | 'loose' | 'straight';
 
-export interface GraphEdgeClassification {
+interface GraphEdgeClassification {
   family: GraphEdgeFamily
   structural: boolean
   weak: boolean
@@ -244,12 +244,4 @@ export function graphEdgeStyle(edge: GraphEdge): GraphEdgeStyleDescriptor {
         opacity: 0.62,
       };
   }
-}
-
-export function isHierarchyEdge(edge: GraphEdge): boolean {
-  return classifyGraphEdge(edge).family === 'hierarchy';
-}
-
-export function isWeakReferenceEdge(edge: GraphEdge): boolean {
-  return classifyGraphEdge(edge).family === 'weak_cross_reference';
 }

@@ -3,8 +3,7 @@ import { DetailPaneNotice } from '../components/shared/DetailPaneNotice';
 import { OverflowTopFade } from '../components/shared/OverflowFade';
 import { AppearanceSettingsContext } from '../appearance-settings';
 import { Icon } from '../components/icons/Icon';
-import type { JSX } from 'preact/jsx-runtime';
-import { useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'preact/hooks';
+import { useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { ConsoleBackendType, ConsolePermissionDecision, ConsolePermissionRequest } from '../api';
 import { exportConversationBlocks } from '../api';
 import type { CanonicalChatItemEvent, PersistedBlockSource, StreamRendererProps } from '../components/stream-renderer/types';
@@ -312,7 +311,7 @@ export function ChatSurface(props: ChatSurfaceProps): JSX.Element {
       <OverflowTopFade scroller={scrollNode} enabled={initialVisible && viewport.rows.length > 0} contentStart={viewport.engine.options.paddingStart ?? 0} className="stream-renderer__top-fade" />
       {appearance.error && !appearance.ready && <DetailPaneNotice severity="error" density="compact" title="Appearance preferences unavailable" source="chat-appearance" actions={<button type="button" className="btn btn--ghost btn--sm" onClick={appearance.retry}>Retry</button>}>{appearance.error}</DetailPaneNotice>}
       {events.some(event => event.type === 'chat:item' && event.persistencePending) && <div role="status">Some content is awaiting confirmation from saved history.</div>}
-      {(notice || complete.error || geometry.error) && <div className="stream-renderer__history-error" role="alert">{notice ?? complete.error ?? geometry.error}<button type="button" onClick={() => { setNotice(null); geometry.retry(); viewport.retry(); void complete.refresh(); }}>Retry</button></div>}
+      {(notice || complete.error || geometry.error) && <DetailPaneNotice severity="error" density="compact" source="chat-history" actions={<button type="button" className="btn btn--ghost btn--sm" onClick={() => { setNotice(null); geometry.retry(); viewport.retry(); void complete.refresh(); }}>Retry</button>}>{notice ?? complete.error ?? geometry.error}</DetailPaneNotice>}
       {viewport.showLatest && <button type="button" className="chat-circle-action stream-renderer__scroll-btn" aria-label="Jump to latest" title="Jump to latest" disabled={props.jumpingToLatest} aria-busy={props.jumpingToLatest ? "true" : "false"} onClick={jump}><Icon name="jumpToLatest" /></button>}
     </div>
   </MessageLinkContext.Provider>;

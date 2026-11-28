@@ -7,7 +7,7 @@
 import { renderMarkdown } from '../../lib/markdown';
 import { linkifyResourceRefs } from '../../resource-refs';
 
-export type TextBlockProps = {
+type TextBlockProps = {
   content: string;
 };
 

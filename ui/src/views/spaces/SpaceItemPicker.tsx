@@ -1,7 +1,7 @@
 // SpaceItemPicker - shared in-Space picker for adding refs or existing members
 // to a Space renderer.
 
-import { useCallback, useEffect, useMemo, useRef, useState } from 'preact/hooks';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { DetailPaneNotice } from '../../components/shared/DetailPaneNotice';
 
 import {
@@ -39,16 +39,16 @@ export type PickerCandidate = {
   item?: SpaceItem;
 };
 
-export type SpaceItemPickerAddRequest = Omit<AddSpaceItemRequest, 'ref_type'> & {
+type SpaceItemPickerAddRequest = Omit<AddSpaceItemRequest, 'ref_type'> & {
   ref_type: PickerRefType;
 };
 
-export type SpaceItemPickerAddItem = (
+type SpaceItemPickerAddItem = (
   spaceId: string,
   body: SpaceItemPickerAddRequest,
 ) => ReturnType<typeof addSpaceItem>;
 
-export type SpaceItemPickerProps = {
+type SpaceItemPickerProps = {
   /** The space items are added to. */
   spaceId: string;
   /** Project scope of the open space (used only for row ordering, not filtering). */
@@ -110,7 +110,7 @@ function candidateKey(refType: PickerRefType, refId: string): string {
 }
 
 /** Project the cross-project graph issue nodes into picker candidates. */
-export function issuesFromGraph(nodes: GraphNode[]): PickerCandidate[] {
+function issuesFromGraph(nodes: GraphNode[]): PickerCandidate[] {
   const out: PickerCandidate[] = [];
   for (const node of nodes) {
     if (node.type !== 'issue') continue;
@@ -134,7 +134,7 @@ export function issuesFromGraph(nodes: GraphNode[]): PickerCandidate[] {
 }
 
 /** Project artifact records into picker candidates. */
-export function artifactsToCandidates(records: ArtifactRecord[]): PickerCandidate[] {
+function artifactsToCandidates(records: ArtifactRecord[]): PickerCandidate[] {
   return records.map((record) => {
     const meta = record.metadata ?? {};
     const metaTitle = typeof meta.title === 'string' ? meta.title : '';
@@ -171,7 +171,7 @@ function spaceTypeLabel(space: Space): string {
 }
 
 /** Project grouped Spaces into picker candidates for linked-Space canvas nodes. */
-export function spacesFromGroups(groups: SpaceGroup[], currentProjectId?: string | null): PickerCandidate[] {
+function spacesFromGroups(groups: SpaceGroup[], currentProjectId?: string | null): PickerCandidate[] {
   const candidates: PickerCandidate[] = [];
   for (const group of groups) {
     for (const space of group.spaces) {
@@ -202,7 +202,7 @@ export function spacesFromGroups(groups: SpaceGroup[], currentProjectId?: string
 }
 
 /** Project current Space memberships into picker candidates. */
-export function itemsToCandidates(
+function itemsToCandidates(
   items: SpaceItem[],
   allowedRefTypes?: ReadonlySet<PickerRefType>,
 ): PickerCandidate[] {
@@ -233,7 +233,7 @@ async function defaultLoadSpaces(projectId: string): Promise<PickerCandidate[]> 
 }
 
 /** Case-insensitive title/ref/type filter. */
-export function matchesQuery(candidate: PickerCandidate, query: string): boolean {
+function matchesQuery(candidate: PickerCandidate, query: string): boolean {
   const needle = query.trim().toLowerCase();
   if (!needle) return true;
   return (
@@ -493,7 +493,7 @@ export function SpaceItemPicker({
         aria-label="Search items to add"
         data-testid="space-item-picker-search"
         value={query}
-        onInput={(event) => setQuery((event.currentTarget as HTMLInputElement).value)}
+        onChange={(event) => setQuery((event.currentTarget as HTMLInputElement).value)}
       />
 
       <div className="space-item-picker__results" data-testid="space-item-picker-results">
@@ -581,5 +581,3 @@ function summarize(added: number, alreadyPresent: number): string {
   if (alreadyPresent > 0) return `Already present (${alreadyPresent})`;
   return 'Nothing added';
 }
-
-export default SpaceItemPicker;

@@ -17,39 +17,7 @@ export function deriveStreamingState(events: StreamEvent[]): boolean {
   return true;
 }
 
-export function flushPendingSSE(
-  pendingSSERef: { current: StreamEvent[] },
-  setStreamEvents: (fn: (prev: StreamEvent[]) => StreamEvent[]) => void,
-  setStreaming: (v: boolean) => void,
-): void {
-  const pending = pendingSSERef.current;
-  pendingSSERef.current = [];
-  if (pending.length === 0) return;
-  setStreamEvents((prev) => {
-    const merged = [...prev];
-    for (const event of pending) {
-      const identity = stableProviderEventIdentity(event);
-      const index = identity === null ? -1 : merged.findIndex((existing) => stableProviderEventIdentity(existing) === identity);
-      if (index < 0) merged.push(event);
-      else merged[index] = event;
-    }
-    setStreaming(deriveStreamingState(merged));
-    return merged;
-  });
-}
-
-export function computeLiveTail(
-  historyEvents: StreamEvent[],
-  memEvents: StreamEvent[],
-): StreamEvent[] {
-  const historyIds = new Set(historyEvents.map(stableProviderEventIdentity).filter((id): id is string => id !== null));
-  return memEvents.filter((event) => {
-    const identity = stableProviderEventIdentity(event);
-    return identity === null || !historyIds.has(identity);
-  });
-}
-
-export function stableProviderEventIdentity(event: StreamEvent): string | null {
+function stableProviderEventIdentity(event: StreamEvent): string | null {
   if (event.type === 'chat:item') {
     const identity = chatItemIdentityKey((event as { type: 'chat:item'; item: ChatItem }).item, { allowTranscriptCoordinates: true });
     return identity === null ? null : `chat-item:${identity}`;

@@ -1,10 +1,12 @@
+import { useTextDraft } from '../hooks/useTextDraft';
 import { Icon } from '../components/icons/Icon';
-import { useEffect, useRef, useState } from 'preact/hooks';
+import { useEffect, useRef, useState } from 'react';
 import type { ConversationControlSnapshot, ConversationRuntimeOptions } from '../api';
 import type { ManagedPermissionRequest, ConversationRunOption, RuntimeSettingsApplication } from '../../../src/conversation-control/types';
 import { ChoiceDropdown } from '../components/shared/ChoiceDropdown';
 import { conversationExecutionState } from './conversationControl';
 import { browserSessionFetch } from '../client-auth-token';
+import { DetailPaneNotice } from '../components/shared/DetailPaneNotice';
 
 type Permission = ManagedPermissionRequest;
 type Settings = { application?: RuntimeSettingsApplication; revision: number; runtime_options: ConversationRuntimeOptions; usage: { generation: number; snapshot: Record<string, unknown> }[] };
@@ -166,10 +168,11 @@ export function useManagedConversationControlState(control: ConversationControlS
   };
   return { options, execution, interrupt, interruptPending: Boolean(interruptPending), control, settings, draft, settingsSaving, settingsError, settingsProblems, flushSettings, retrySettings, permissions: permissionScope.current === controllerGeneration ? permissions : [], error, busy, path, edit, perform,
     setPermissions: (value: Parameters<typeof setPermissions>[0]) => { if (current()) setPermissions(value); },
-    setSettings: (value: Parameters<typeof setSettings>[0]) => { if (current()) setSettings(previous => {
-      const next = typeof value === 'function' ? value(previous) : value;
-      settingsReadEpoch.current++; settingsRef.current = next; return next;
-    }); } };
+    setSettings: (value: Parameters<typeof setSettings>[0]) => {
+      if (!current()) return;
+      const next = typeof value === 'function' ? value(settingsRef.current) : value;
+      settingsReadEpoch.current++; settingsRef.current = next; setSettings(next);
+    } };
 }
 
 export function ManagedConversationControls({ control }: { control: ConversationControlSnapshot | null }) {
@@ -197,17 +200,27 @@ export function ManagedConversationControlFields({ state, compact = false, inclu
     <section aria-label="Conversation settings">
       {coreFields}
       {claude && <>
-        <label className="session-controls__field">Additional instructions<textarea disabled={busy} value={draft.system_prompt ?? ''} onInput={event => edit('system_prompt', event.currentTarget.value || undefined)} /></label>
-        <label className="session-controls__field">Allowed tools<input disabled={busy} value={draft.allowed_tools?.join(', ') ?? ''} placeholder="Ask for each tool" onInput={event => edit('allowed_tools', event.currentTarget.value.split(',').map(value => value.trim()).filter(Boolean))} /></label>
-        <label className="session-controls__field">Maximum turns<input disabled={busy} type="number" min="1" value={draft.max_turns ?? ''} onInput={event => edit('max_turns', event.currentTarget.value ? Number(event.currentTarget.value) : undefined)} /></label>
-        <label className="session-controls__field">Maximum cost (USD)<input disabled={busy} type="number" min="0.01" step="0.01" value={draft.max_cost_usd ?? ''} onInput={event => edit('max_cost_usd', event.currentTarget.value ? Number(event.currentTarget.value) : undefined)} /></label>
-        <fieldset><legend>Load provider settings from</legend>{(['user', 'project', 'local'] as const).map(source => <label><input disabled={busy} type="checkbox" checked={(draft.setting_sources ?? ['user', 'project', 'local']).includes(source)} onChange={event => {
+        <label className="session-controls__field">Additional instructions<textarea disabled={busy} value={draft.system_prompt ?? ''} onChange={event => edit('system_prompt', event.currentTarget.value || undefined)} /></label>
+        <AllowedToolsField disabled={busy} tools={draft.allowed_tools} onEdit={tools => edit('allowed_tools', tools)} />
+        <label className="session-controls__field">Maximum turns<input disabled={busy} type="number" min="1" value={draft.max_turns ?? ''} onChange={event => edit('max_turns', event.currentTarget.value ? Number(event.currentTarget.value) : undefined)} /></label>
+        <label className="session-controls__field">Maximum cost (USD)<input disabled={busy} type="number" min="0.01" step="0.01" value={draft.max_cost_usd ?? ''} onChange={event => edit('max_cost_usd', event.currentTarget.value ? Number(event.currentTarget.value) : undefined)} /></label>
+        <fieldset><legend>Load provider settings from</legend>{(['user', 'project', 'local'] as const).map(source => <label key={source}><input disabled={busy} type="checkbox" checked={(draft.setting_sources ?? ['user', 'project', 'local']).includes(source)} onChange={event => {
           const sources = new Set<'user' | 'project' | 'local'>(draft.setting_sources ?? ['user', 'project', 'local']); if (event.currentTarget.checked) sources.add(source); else sources.delete(source); edit('setting_sources', [...sources]);
         }} />{source}</label>)}</fieldset>
       </>}
     </section>
     {settings?.usage.length ? <details><summary>Provider usage</summary>{settings.usage.map(usage => <dl key={usage.generation}>{usageFields(usage.snapshot).map(([label, value]) => <div key={label}><dt>{label}</dt><dd>{value.toLocaleString()}</dd></div>)}</dl>)}</details> : null}
   </div>;
+}
+
+function AllowedToolsField({ disabled, tools, onEdit }: { disabled: boolean; tools: string[] | undefined; onEdit: (tools: string[]) => void }) {
+  const value = tools?.join(', ') ?? '';
+  const [text, hold] = useTextDraft(value);
+  return <label className="session-controls__field">Allowed tools<input disabled={disabled} value={text} placeholder="Ask for each tool" onChange={event => {
+    const next = event.currentTarget.value.split(',').map(tool => tool.trim()).filter(Boolean);
+    hold(event.currentTarget.value, next.join(', '));
+    onEdit(next);
+  }} /></label>;
 }
 
 function QuestionRequest({ permission, busy, onAnswer }: {
@@ -221,16 +234,17 @@ function QuestionRequest({ permission, busy, onAnswer }: {
       <legend>{question.question}</legend>
       <div className="composer-request__choices">{question.options.map(option => <label key={option.label} className="composer-request__choice">
         <input type={question.multi_select ? 'checkbox' : 'radio'} name={`${permission.id}:${question.id}`} checked={answers[question.id]?.includes(option.label) ?? false}
-          onInput={event => {
+          onChange={event => {
+            const checked = event.currentTarget.checked;
             setOther(current => ({ ...current, [question.id]: '' }));
             setAnswers(current => ({ ...current, [question.id]: question.multi_select
-              ? event.currentTarget.checked ? [...(current[question.id] ?? []), option.label] : (current[question.id] ?? []).filter(value => value !== option.label)
+              ? checked ? [...(current[question.id] ?? []), option.label] : (current[question.id] ?? []).filter(value => value !== option.label)
               : [option.label] }));
           }} />
         <span><strong>{option.label}</strong>{option.description && <small>{option.description}</small>}</span>
       </label>)}</div>
       {question.allow_other && <input type={question.secret ? 'password' : 'text'} aria-label={`Other answer: ${question.title}`} placeholder="Your answer" value={other[question.id] ?? ''}
-        onInput={event => { setOther(current => ({ ...current, [question.id]: event.currentTarget.value })); setAnswers(current => ({ ...current, [question.id]: [] })); }} />}
+        onChange={event => { const value = event.currentTarget.value; setOther(current => ({ ...current, [question.id]: value })); setAnswers(current => ({ ...current, [question.id]: [] })); }} />}
     </fieldset>)}
     <button type="button" className="btn btn--sm" disabled={busy || !complete} onClick={() => onAnswer(Object.fromEntries(permission.questions!.map(question => [question.id, other[question.id]?.trim() ? [other[question.id].trim()] : answers[question.id]])))}>Submit answers</button>
   </section>;
@@ -245,12 +259,12 @@ export function ManagedConversationControlActions({ state }: { state: ReturnType
     setPermissions(current => current.filter(item => item.id !== permission.id));
   });
   return <div className="composer-request-shelf" aria-label="Pending requests">
-    {error && <p className="composer-request-shelf__error" role="alert">{error}</p>}
-    {settingsError && <section className="composer-request"><p className="composer-request-shelf__error" role="alert">{settingsError}</p>
-      <button type="button" onClick={state.retrySettings} disabled={state.settingsSaving || busy}>Retry settings</button></section>}
+    {error && <DetailPaneNotice severity="error" density="compact" source="chat-composer-request">{error}</DetailPaneNotice>}
+    {settingsError && <DetailPaneNotice severity="error" density="compact" source="chat-composer-settings"
+      actions={<button type="button" className="btn btn--ghost btn--sm" onClick={state.retrySettings} disabled={state.settingsSaving || busy}>Retry settings</button>}>{settingsError}</DetailPaneNotice>}
     {permissions.map(permission => permission.questions?.length
       ? <QuestionRequest key={`${control.ownership.generation}:${permission.id}`} permission={permission} busy={busy || control.ownership.kind !== 'mandible'} onAnswer={answers => respond(permission, 'answer', answers)} />
-      : ['AskUserQuestion', 'item/tool/requestUserInput'].includes(permission.tool_name) ? <p key={permission.id} role="alert">This question could not be read. Stop the turn and retry.</p> : <section key={permission.id} className="composer-request" aria-label="Permission request">
+      : ['AskUserQuestion', 'item/tool/requestUserInput'].includes(permission.tool_name) ? <DetailPaneNotice key={permission.id} severity="error" density="compact">This question could not be read. Stop the turn and retry.</DetailPaneNotice> : <section key={permission.id} className="composer-request" aria-label="Permission request">
         <strong>{permission.title ?? permission.tool_name}</strong>
         <p>Changing permissions affects subsequent checks. This request still needs your decision.</p>
         {permission.description && <p>{permission.description}</p>}

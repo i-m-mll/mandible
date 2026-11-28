@@ -1,17 +1,18 @@
 // @vitest-environment jsdom
-import { useLayoutEffect, useState } from 'preact/hooks';
+import { useLayoutEffect, useState } from 'react';
 import * as ScrollPersistence from '../ui/src/hooks/usePersistedScrollPosition';
 import { establishTestClientAccess } from './helpers/local-client-access';
 // Bug: 645f8a8 — auth view mutation gate. While the daemon is not ready
 // (rebuilding / starting), the Approve button must be disabled and NO approval
 // action may fire. Once ready, Approve works normally.
-import { act, screen, cleanup, fireEvent, waitFor, within } from './helpers/dom.js';
+import { act, screen, cleanup, fireEvent, waitFor, within, advanceTimers } from './helpers/dom.js';
 import { render } from './helpers/notice-test-render';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 
 import { authMainInstance, bindAuthUiOperations } from './helpers/auth-ui-fixture';
 
 import { AuthQueueView, type AuthRequest } from '../ui/src/views/auth';
+import { appendConsoleOutput, consoleOutputFromText } from '../ui/src/components/console/console-output';
 import { CollapsiblePanel, type CollapsiblePanelAvailability } from '../ui/src/components/shared/CollapsiblePanel';
 import { usePersistedViewState } from '../ui/src/hooks/usePersistedViewState';
 import { AuthChangeBreakdown } from '../ui/src/views/AuthChangeBreakdown';
@@ -149,7 +150,8 @@ describe('AuthQueueView daemon readiness gate', () => {
     const waiting = { ...pendingRequest, id: 'req-2', title: 'Queued update', status: 'approved' };
     render(<AuthQueueView queue={[pendingRequest, waiting]} historyQueue={[]} outputs={{}} selectedAuthId="req-1"
       daemonReady instance={authMainInstance} onApprove={vi.fn()} onReject={vi.fn()} onRetry={vi.fn()} />);
-    expect(screen.getByText('Queued')).toBeTruthy();
+    const row = document.querySelector('[data-sidebar-item="req-2"]')!;
+    expect(row.querySelector('[aria-description="Queued"]')).toBeTruthy();
     expect((screen.getByRole('button', { name: /^Approve/ }) as HTMLButtonElement).disabled).toBe(false);
   });
 
@@ -172,17 +174,17 @@ describe('AuthQueueView daemon readiness gate', () => {
     }
 
     render(<RecoveringApproval />);
-    const blocker = screen.getByRole('status');
-    expect(within(blocker).getByText('Checkout state blocks approval')).toBeTruthy();
-    expect(within(blocker).queryByRole('button')).toBeNull();
-    expect((screen.getByRole('button', { name: /^Approve/ }) as HTMLButtonElement).disabled).toBe(true);
+    const approve = () => screen.getByRole('button', { name: /^Approve/ }) as HTMLButtonElement;
+    const approveTip = () => approve().parentElement!.getAttribute('data-app-tip');
+    expect(approveTip()).toBe('Checkout state blocks approval: Git index is locked.');
+    expect(screen.queryByRole('button', { name: 'Retry' })).toBeNull();
+    expect(approve().disabled).toBe(true);
     expect(refresh).toHaveBeenCalledOnce();
-    expect(screen.getByText('Checkout state blocks approval')).toBeTruthy();
     window.dispatchEvent(new Event('focus'));
-    await act(async () => { await vi.advanceTimersByTimeAsync(1_000); });
-    expect((screen.getByRole('button', { name: /^Approve/ }) as HTMLButtonElement).disabled).toBe(false);
+    await advanceTimers(1_000);
+    expect(approve().disabled).toBe(false);
     expect(refresh).toHaveBeenCalledTimes(2);
-    expect(screen.queryByText('Checkout state blocks approval')).toBeNull();
+    expect(approveTip()).not.toContain('Checkout state blocks approval');
     vi.useRealTimers();
   });
 
@@ -416,7 +418,8 @@ describe('Approval review issue and action composition', () => {
     const view = render(<AuthQueueView {...props} />);
     await screen.findByText(titles['ref-9b1']);
     const references = within(screen.getByRole('region', { name: 'References', exact: true }));
-    const actions = within(screen.getByRole('region', { name: 'Actions on merge', exact: true }));
+    fireEvent.click(screen.getByRole('tab', { name: 'Actions on merge' }));
+    const actions = within(screen.getByRole('tabpanel', { name: 'Actions on merge' }));
     for (const ref of request.issue_references!) {
       references.getByRole('link', { name: new RegExp(titles[ref]) });
     }
@@ -427,13 +430,11 @@ describe('Approval review issue and action composition', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Expand Close issue action' }));
     expect(screen.getByText('Closed after the reviewed target changed.')).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: 'References', exact: true }));
-    fireEvent.click(screen.getByRole('button', { name: 'Actions on merge', exact: true }));
     view.rerender(<AuthQueueView {...props} historyQueue={[{ ...request, updated_at: 2 }]} />);
     expect(screen.getByRole('button', { name: 'References', exact: true }).getAttribute('aria-expanded')).toBe('false');
     view.unmount();
     render(<AuthQueueView {...props} />);
-    expect(screen.getByRole('button', { name: 'Actions on merge', exact: true }).getAttribute('aria-expanded')).toBe('false');
-    fireEvent.click(screen.getByRole('button', { name: 'Actions on merge', exact: true }));
+    expect(screen.getByRole('tab', { name: 'Actions on merge' }).getAttribute('aria-selected')).toBe('true');
     expect(screen.getByText('Closed after the reviewed target changed.')).toBeTruthy();
   });
 });
@@ -446,10 +447,11 @@ describe('Approval closure targets without recorded actions', () => {
       render(<AuthQueueView queue={[]} historyQueue={[request]} outputs={{}}
         selectedAuthId={request.id} daemonReady instance={authMainInstance}
         onApprove={() => undefined} onReject={() => undefined} />);
-      const panel = screen.getByRole('button', { name: 'Actions on merge', exact: true }).closest('section')!;
+      fireEvent.click(screen.getByRole('tab', { name: 'Actions on merge' }));
+      const panel = screen.getByRole('tabpanel', { name: 'Actions on merge' });
       expect(panel.querySelectorAll('a')).toHaveLength(2);
       expect(panel.querySelector('a')?.getAttribute('href')).toContain('legacy-9b1');
-      expect(panel.querySelector('.auth-action-row__state')).toBeNull();
+      expect(panel.querySelector('.auth-action-row .shell-status')).toBeNull();
       expect(screen.queryByRole('switch')).toBeNull();
 
     });
@@ -462,9 +464,20 @@ describe('Approval body reading position', () => {
       return this.textContent?.includes('Tail append') ? 5000 : 2000;
     });
     vi.spyOn(HTMLElement.prototype, 'clientHeight', 'get').mockReturnValue(300);
+    const nativeScrollTo = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'scrollTo');
+    onTestFinished(() => {
+      if (nativeScrollTo) Object.defineProperty(HTMLElement.prototype, 'scrollTo', nativeScrollTo);
+      else delete (HTMLElement.prototype as { scrollTo?: unknown }).scrollTo;
+    });
+    Object.defineProperty(HTMLElement.prototype, 'scrollTo', { configurable: true, value(this: HTMLElement, options: ScrollToOptions) {
+      this.scrollTop = Math.max(0, Math.min(Number(options.top ?? this.scrollTop), this.scrollHeight - this.clientHeight));
+      this.dispatchEvent(new Event('scroll'));
+    } });
     const second = { ...pendingRequest, id: 'req-scroll-b', title: 'Second reading position' };
+    const initialOutput = consoleOutputFromText('Initial console output');
+    const readingOutput = appendConsoleOutput(initialOutput, '\nNew output while reading\n');
     const props = {
-      queue: [pendingRequest, second], historyQueue: [], outputs: { 'req-1': 'Initial console output' },
+      queue: [pendingRequest, second], historyQueue: [], outputs: { 'req-1': initialOutput },
       selectedAuthId: 'req-1', daemonReady: true, instance: authMainInstance,
       onApprove: () => undefined, onReject: () => undefined,
     };
@@ -487,18 +500,39 @@ describe('Approval body reading position', () => {
     fireEvent.click(screen.getByRole('tab', { name: 'Info' }));
     expect(body().scrollTop).toBe(184);
     fireEvent.click(screen.getByRole('tab', { name: 'Console' }));
+    expect(body().scrollTop).toBe(1700);
     body().scrollTop = 61;
     fireEvent.scroll(body());
-    vi.mocked(Element.prototype.scrollIntoView).mockClear();
-    view.rerender(<AuthQueueView {...props} outputs={{ 'req-1': 'Initial console output\nNew output while reading' }} />);
+    view.rerender(<AuthQueueView {...props} outputs={{ 'req-1': readingOutput }} />);
     expect(body().scrollTop).toBe(61);
-    expect(Element.prototype.scrollIntoView).not.toHaveBeenCalled();
     body().scrollTop = 1700;
     fireEvent.scroll(body());
-    view.rerender(<AuthQueueView {...props} outputs={{ 'req-1': 'Tail append with enough output to grow the scroll range' }} />);
+    view.rerender(<AuthQueueView {...props} outputs={{ 'req-1': appendConsoleOutput(readingOutput, 'Tail append that grows the scroll range\n') }} />);
     expect(body().scrollHeight).toBe(5000);
-    expect(Element.prototype.scrollIntoView).toHaveBeenCalledOnce();
+    await waitFor(() => expect(body().scrollTop).toBe(4700));
   });
+});
+
+it('shows the latest execution phase a real merge output has reached, and holds a reported conflict', () => {
+  const executing = { ...pendingRequest, status: 'executing' };
+  const props = { queue: [executing], historyQueue: [], selectedAuthId: 'req-1', daemonReady: true, instance: authMainInstance,
+    onApprove: () => undefined, onReject: () => undefined };
+  const stages: Array<[string, string]> = [
+    ['Executing merge command…\n', 'Preparing auth merge'],
+    ['Auth phase: \x1b[1mchecking git locks\x1b[0m...\n', 'Checking git lock state'],
+    ['Auth phase: reusing submit-time merge preflight; target main is still 6ef412f.\nAuth phase: reusing retained submit-time merge tree 262a34b.\n', 'Using submit-time merge check'],
+    ['Auth phase: publishing approval-signed merge commit 0c1fd85; atomically advancing main...\nGood "git" signature for 01M7 with ECDSA key\n', 'Publishing the signed merge commit'],
+    ['MANDIBLE_MERGE_RESULT {"merge_sha":"0c1fd85"}\n[hook: Git post-merge] dependency files changed\n', 'Signed merge complete; running follow-up actions'],
+    ['CONFLICT (content): merge conflict in a.ts\n', 'Merge needs attention in the terminal'],
+    ['[hook: Compile agent instructions] Compiled agent projections.\n', 'Merge needs attention in the terminal'],
+  ];
+  let output = consoleOutputFromText('');
+  const view = render(<AuthQueueView {...props} outputs={{}} />);
+  for (const [chunk, banner] of stages) {
+    output = appendConsoleOutput(output, chunk);
+    view.rerender(<AuthQueueView {...props} outputs={{ 'req-1': output }} />);
+    expect(screen.getByText(banner)).toBeTruthy();
+  }
 });
 
 for (const savedOffset of [0, 184]) {
@@ -511,6 +545,7 @@ it(`restores saved Console${savedOffset} when delayed output becomes reachable (
     constructor(callback: ResizeObserverCallback) { resizeCallbacks.push(() => callback([], this as unknown as ResizeObserver)); }
     observe() {}
     disconnect() {}
+    unobserve() {}
   });
   let outputReady = false;
   if (settleBeforeTailEffect) {
@@ -524,7 +559,7 @@ it(`restores saved Console${savedOffset} when delayed output becomes reachable (
     });
   }
   vi.spyOn(HTMLElement.prototype, 'scrollHeight', 'get').mockImplementation(function(this: HTMLElement) {
-    return this.querySelector('.console-output__pre') ? 2000 : 300;
+    return this.querySelector('.console-output') ? 2000 : 300;
   });
   vi.spyOn(HTMLElement.prototype, 'clientHeight', 'get').mockReturnValue(300);
   const props = { queue: [pendingRequest], historyQueue: [], outputs: {}, selectedAuthId: 'req-1',
@@ -534,7 +569,7 @@ it(`restores saved Console${savedOffset} when delayed output becomes reachable (
   expect(body.scrollTop).toBe(0);
   expect(Element.prototype.scrollIntoView).not.toHaveBeenCalled();
   outputReady = true;
-  view.rerender(<AuthQueueView {...props} outputs={{ 'req-1': 'Long console output arrived after the saved reading position was loaded.' }} />);
+  view.rerender(<AuthQueueView {...props} outputs={{ 'req-1': consoleOutputFromText('Long console output arrived after the saved reading position was loaded.') }} />);
   await waitFor(() => expect(body.scrollTop).toBe(savedOffset));
   expect(localStorage.getItem('auth-review-scroll:req-1:console')).toBe(String(savedOffset));
   expect(Element.prototype.scrollIntoView).not.toHaveBeenCalled();
@@ -649,9 +684,10 @@ for (const coverage of ['absent', 'empty', 'partial', 'wrong-reference', 'duplic
     expect(approve.disabled).toBe(true);
     fireEvent.click(approve);
     expect(onApprove).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole('tab', { name: 'Prerequisites' }));
     const prerequisites = within(screen.getByRole('group', { name: 'Request prerequisites' }));
-    expect(prerequisites.getAllByRole('link')).toHaveLength(2);
-    expect(prerequisites.getByRole('link', { name: 'validation' }).getAttribute('href')).toContain('validation');
+    expect(prerequisites.getAllByRole('button')).toHaveLength(2);
+    expect(prerequisites.getByRole('button', { name: /^validation/ })).toBeTruthy();
   });
 }
 
@@ -672,18 +708,15 @@ for (const history of [false, true]) {
       onNavigateRequest, onSelectAuth };
     rememberEntityRoute('auth', 'req-1', { id: 'req-1' });
     const view = render(<AuthQueueView {...props} queue={history ? [] : [request]} historyQueue={history ? [request] : []} />);
-    const prerequisites = () => within(screen.getByRole('group', { name: 'Request prerequisites' }));
-    expect(prerequisites().getAllByRole('link')).toHaveLength(2);
-    expect(prerequisites().getByRole('link', { name: 'spatial' }).getAttribute('aria-description')).toBe('spatial · Complete');
-    const overflow = prerequisites().getByRole('button', { name: 'Show all 5 prerequisites' });
-    expect(overflow.textContent).toBe('+3');
-    fireEvent.click(overflow);
-    const popover = () => within(screen.getByRole('dialog', { name: 'Request prerequisites' }));
+    const prerequisitesTab = () => screen.getByRole('tab', { name: 'Prerequisites' });
+    expect(prerequisitesTab().textContent).toContain('1/5');
+    fireEvent.click(prerequisitesTab());
+    const popover = () => within(screen.getByRole('group', { name: 'Request prerequisites' }));
     const rows = popover().getAllByRole('button');
+    const rowStates = () => popover().getAllByRole('button')
+      .map(row => row.querySelector('.shell-status')?.getAttribute('aria-description'));
     expect(rows).toHaveLength(5);
-    for (const [index, state] of ['Merged', 'Pending', 'Failed', 'Missing', 'Ambiguous'].entries()) {
-      expect(within(rows[index]).getByText(state)).toBeTruthy();
-    }
+    expect(rowStates()).toEqual(['Merged', 'Pending', 'Failed', 'Missing', 'Ambiguous']);
     if (!history) expect((screen.getByRole('button', { name: /^Approve/ }) as HTMLButtonElement).disabled).toBe(true);
     onSelectAuth.mockClear();
     const updated = { ...request, dependencies: dependencies.map(dependency => ({ ...dependency,
@@ -691,7 +724,8 @@ for (const history of [false, true]) {
       request_id: dependency.requested_id, exit_code: 0 })) };
     view.rerender(<AuthQueueView {...props} queue={history ? [] : [updated]} historyQueue={history ? [updated] : []} />);
     expect(onSelectAuth).not.toHaveBeenCalled();
-    expect(popover().getAllByText('Merged')).toHaveLength(5);
+    expect(rowStates()).toEqual(Array(5).fill('Merged'));
+    expect(prerequisitesTab().textContent).toContain('5/5');
     if (!history) expect((screen.getByRole('button', { name: /^Approve/ }) as HTMLButtonElement).disabled).toBe(false);
     fireEvent.click(popover().getByRole('button', { name: /^source/ }));
     expect(onSelectAuth).toHaveBeenCalledWith('source');

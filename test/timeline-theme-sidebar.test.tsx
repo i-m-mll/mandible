@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { App } from '../ui/src/app';
-import { act, fireEvent, screen, waitFor } from './helpers/dom.js';
+import { fireEvent, screen, waitFor } from './helpers/dom.js';
 import { describe, expect, it, vi } from 'vitest';
 import { installMemoryLocalStorage, stubEventSource, stubRailSettingsFetch, previewInstance, render, setViewportWidth } from './helpers/ui-workspace-fixture';
 import { jsonFixture } from './helpers/strict-ui-fixture';
@@ -18,9 +18,18 @@ const projection: ProjectTimelinePage = {
   page: { row_offset: 0, next_row_offset: null },
 };
 
+// Below this viewport the Timeline sidebar cannot dock beside the main surface and opens as an overlay.
+const NARROW = 500;
+
+async function chooseTheme(mode: string) {
+  fireEvent.keyDown(window, { key: 'k', code: 'KeyK', ctrlKey: true });
+  fireEvent.click(await screen.findByRole('option', { name: `Use ${mode} theme` }));
+  await waitFor(() => expect(document.documentElement.dataset.themeMode).toBe(mode));
+}
+
 describe('Timeline theme switching preserves sidebar intent', () => {
-  it.each([1280, 640])('keeps a deliberately visible sidebar at viewport %i', async width => {
-    vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} });
+  it.each([1280, 480])('keeps a deliberately visible sidebar at viewport %i', async width => {
+    vi.stubGlobal('ResizeObserver', class { observe() {} unobserve() {} disconnect() {} });
     installMemoryLocalStorage();
     setViewportWidth(width);
     let theme = 'light'; let revision = 0;
@@ -32,39 +41,33 @@ describe('Timeline theme switching preserves sidebar intent', () => {
       } },
       { name: 'Timeline', method: 'POST', path: '/api/timeline/project', respond: () => jsonFixture(projection) },
     ]);
-    const events = stubEventSource();
+    stubEventSource();
     window.__MANDIBLE_BOOTSTRAP__ = { instance: previewInstance };
     window.history.replaceState(null, '', '/timeline?project=mandible&unknown=keep');
     const view = render(<App />);
-    if (width < 700) {
+    if (width < NARROW) {
       await screen.findByRole('button', { name: 'Show view sidebar' });
       fireEvent.click(screen.getByRole('button', { name: 'Show view sidebar' }));
     }
     await screen.findByRole('button', { name: 'Hide view sidebar' });
     await screen.findByRole('complementary', { name: 'Timeline controls' });
-    await screen.findByRole('button', { name: 'App theme: Light. Switch to Dark' });
+    await waitFor(() => expect(document.documentElement.dataset.themeMode).toBe('light'));
     const hash = `${location.pathname}${location.search}`;
     const sidebar = screen.getByRole('complementary', { name: 'Timeline controls' });
-    for (const [mode, label] of [['dark', 'Dark. Switch to System'], ['system', 'System. Switch to Light'], ['light', 'Light. Switch to Dark']]) {
-      fireEvent.click(screen.getByRole('button', { name: /^App theme:/ }));
-      await waitFor(() => expect(document.documentElement.dataset.themeMode).toBe(mode));
-      await screen.findByRole('button', { name: `App theme: ${label}` });
+    for (const mode of ['dark', 'system', 'light']) {
+      await chooseTheme(mode);
       expect(`${location.pathname}${location.search}`).toBe(hash);
       expect(screen.getByRole('complementary', { name: 'Timeline controls' })).toBe(sidebar);
       expect(screen.getByRole('button', { name: 'Hide view sidebar' })).toBeTruthy();
-      act(() => events.emit({ type: 'settings:updated', data: { settings: { app_theme: mode } } }));
-      expect(`${location.pathname}${location.search}`).toBe(hash);
     }
-    if (width > 700) {
-      setViewportWidth(640);
+    if (width > NARROW) {
+      setViewportWidth(480);
       await screen.findByRole('button', { name: 'Show view sidebar' });
-      expect(`${location.pathname}${location.search}`).toBe(hash + '&sidebar=hidden');
-      expect(screen.queryByRole('complementary', { name: 'Timeline controls' })).toBeNull();
+      expect(`${location.pathname}${location.search}`).toBe(hash);
       fireEvent.click(screen.getByRole('button', { name: 'Show view sidebar' }));
       await screen.findByRole('button', { name: 'Hide view sidebar' });
-      setViewportWidth(640);
-      fireEvent.click(screen.getByRole('button', { name: /^App theme:/ }));
-      await screen.findByRole('button', { name: 'App theme: Dark. Switch to System' });
+      setViewportWidth(480);
+      await chooseTheme('dark');
       expect(`${location.pathname}${location.search}`).toBe(hash);
       expect(screen.getByRole('complementary', { name: 'Timeline controls' })).toBeTruthy();
     }

@@ -1,12 +1,8 @@
-import type { ConversationSidebarResponse, ConversationWindowRequest } from '../api';
+import type { ConversationWindowRequest } from '../api';
 
 type SidebarRequest = Parameters<typeof import('../api').getConversationSidebar>[0];
 
 export type ConversationSidebarFilters = Omit<SidebarRequest, 'cursor' | 'group_key' | 'signal' | 'onPending' | 'snapshot'>;
-
-function sorted(values: string[] | undefined): string[] {
-  return [...new Set(values ?? [])].sort();
-}
 
 function ordered(values: string[] | undefined): string[] {
   return [...new Set(values ?? [])];
@@ -22,13 +18,14 @@ export function normalizeSidebarFilters(filters: ConversationSidebarFilters): Co
     sort: filters.sort,
     min_blocks: filters.min_blocks,
     exclude_subagents: filters.exclude_subagents,
-    project_ids: sorted(filters.project_ids),
+    group_by: filters.group_by,
     pinned_ids: filters.pinned_ids === undefined ? undefined : ordered(filters.pinned_ids),
+    placed_ids: filters.placed_ids === undefined ? undefined : ordered(filters.placed_ids),
     limit: filters.limit,
   };
 }
 
-export type ConversationWindowTarget = { expected_position_space_id?: string } & (
+type ConversationWindowTarget = { expected_position_space_id?: string } & (
   | { kind: 'initial' | 'latest'; value: null; limit: number | null; view?: 'display' }
   | { kind: 'block' | 'turn'; value: string; limit: number | null; view?: 'display' }
   | { kind: 'position'; value: number; limit: number | null; view?: 'display' });
@@ -72,5 +69,3 @@ export const conversationKeys = {
     ['chat', 'conversation', id, 'window', target] as const
   ),
 };
-
-export type ConversationSidebarQueryData = ConversationSidebarResponse;

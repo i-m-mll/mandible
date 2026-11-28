@@ -1,10 +1,9 @@
-import { createContext, type ComponentChildren, type Ref } from 'preact';
-import { useCallback, useId, useLayoutEffect, useMemo, useRef, useState } from 'preact/hooks';
+import { createContext, type ReactNode, type Ref, useCallback, useId, useLayoutEffect, useMemo, useRef, useState, type DragEvent as ReactDragEvent } from 'react';
 import { AppOperationalNoticeOutlet } from '../../app-shell';
 import { FrameHeaderPortal, useFrameHeaderHost } from './FrameHeader';
 
 type DetailPaneShellAs = 'article' | 'section' | 'div' | 'aside';
-export type DetailPaneShellVariant = 'default' | 'compact';
+type DetailPaneShellVariant = 'default' | 'compact';
 export type DetailPanePresentation = 'main' | 'sidebar';
 
 /**
@@ -12,44 +11,46 @@ export type DetailPanePresentation = 'main' | 'sidebar';
  * fragment or array when several canonical controls belong in the footer;
  * the shell still renders exactly one outer footer boundary.
  */
-export type DetailPaneShellFooter = {
-  content: ComponentChildren;
+type DetailPaneShellFooter = {
+  content: ReactNode;
   ariaLabel?: string;
   /** Overlay keeps the body as the full-height scroll owner and masks beneath the footer. */
   mode?: 'anchored' | 'overlay';
 };
 
-export type DetailPaneShellProps = {
+type DetailPaneShellProps = {
   as?: DetailPaneShellAs;
   variant?: DetailPaneShellVariant;
   presentation?: DetailPanePresentation;
   className?: string;
   headerClassName?: string;
   headerPrimaryClassName?: string;
+  /** Class of the pane row. */
   subheaderClassName?: string;
   bodyClassName?: string;
   footerClassName?: string;
   headerRef?: Ref<HTMLElement>;
   bodyRef?: Ref<HTMLDivElement>;
   /** One anchored header composition. Omit for a headerless detail view. */
-  header?: ComponentChildren;
+  header?: ReactNode;
   /** Explicit primary compact-header placement; embedded/modal headers remain in the pane. */
   headerPlacement?: 'pane' | 'frame';
-  subheader?: ComponentChildren;
+  /** The view's tabs, on the left of the pane row. */
+  subheader?: ReactNode;
   /** One anchored notice boundary between the header region and scrolling body. */
-  notice?: ComponentChildren;
+  notice?: ReactNode;
   /** Selection-driven anchored content. Omit or pass null to hide the slot. */
   footer?: DetailPaneShellFooter | null;
   /** A floating control above the scrolling body, such as the Chat composer. */
-  overlayControl?: ComponentChildren;
-  overlays?: ComponentChildren;
-  children: ComponentChildren;
+  overlayControl?: ReactNode;
+  overlays?: ReactNode;
+  children: ReactNode;
   ariaBusy?: boolean;
-  onDragOverCapture?: (event: JSX.TargetedDragEvent<HTMLElement>) => void;
-  onDropCapture?: (event: JSX.TargetedDragEvent<HTMLElement>) => void;
+  onDragOverCapture?: (event: ReactDragEvent<HTMLElement>) => void;
+  onDropCapture?: (event: ReactDragEvent<HTMLElement>) => void;
 };
 
-export type DetailPaneOverlayContextValue = {
+type DetailPaneOverlayContextValue = {
   host: HTMLElement | null;
   scrollClearance: number;
   scrollOwner: HTMLElement | null;
@@ -57,6 +58,66 @@ export type DetailPaneOverlayContextValue = {
 };
 
 export const DetailPaneOverlayContext = createContext<DetailPaneOverlayContextValue | null>(null);
+
+/**
+ * Where an entity header places its parts outside the top bar: view actions at the right of the pane row, and
+ * metadata at its left. A pane row whose left holds the view's tabs has no metadata host; such a view shows its
+ * metadata in its own first tab.
+ */
+export type DetailPaneRowHosts = { metadata: HTMLElement | null; actions: HTMLElement | null };
+
+export const DetailPaneRowContext = createContext<DetailPaneRowHosts | null>(null);
+
+function useHostNode(): [HTMLDivElement | null, (node: HTMLDivElement | null) => void] {
+  const [node, setNode] = useState<HTMLDivElement | null>(null);
+  const current = useRef<HTMLDivElement | null>(null);
+  const assign = useCallback((next: HTMLDivElement | null) => {
+    if (current.current === next) return;
+    current.current = next;
+    setNode(next);
+  }, []);
+  return [node, assign];
+}
+
+function usePaneRowHosts(hasTabs: boolean) {
+  const [rowMetadata, setRowMetadata] = useHostNode();
+  const [actions, setActions] = useHostNode();
+  const hosts = useMemo<DetailPaneRowHosts>(
+    () => ({ metadata: hasTabs ? null : rowMetadata, actions }),
+    [hasTabs, rowMetadata, actions],
+  );
+  return { hosts, setRowMetadata, setActions };
+}
+
+function PaneRowElement({ tabs, className, setRowMetadata, setActions }: {
+  tabs: ReactNode;
+  className?: string;
+  setRowMetadata(node: HTMLDivElement | null): void;
+  setActions(node: HTMLDivElement | null): void;
+}): JSX.Element {
+  return (
+    <div className={classNames('detail-pane-row', className)} data-detail-pane-slot="pane-row">
+      <div className="detail-pane-row__leading">
+        {tabs !== undefined && tabs !== null ? tabs : <div className="detail-pane-row__metadata" ref={setRowMetadata} />}
+      </div>
+      <div className="detail-pane-row__actions" ref={setActions} />
+    </div>
+  );
+}
+
+/**
+ * A pane row for an entity header rendered outside a DetailPaneShell: the row, then `children`, which the header's
+ * metadata and actions are placed from.
+ */
+export function DetailPaneRow({ children }: { children: ReactNode }): JSX.Element {
+  const { hosts, setRowMetadata, setActions } = usePaneRowHosts(false);
+  return (
+    <DetailPaneRowContext.Provider value={hosts}>
+      {children}
+      <PaneRowElement tabs={null} setRowMetadata={setRowMetadata} setActions={setActions} />
+    </DetailPaneRowContext.Provider>
+  );
+}
 
 type VerticalRect = Pick<DOMRect, 'bottom' | 'height'>;
 
@@ -115,7 +176,7 @@ export function DetailPaneShell({
   const shellRef = useRef<HTMLElement | null>(null);
   const footerRef = useRef<HTMLElement | null>(null);
   const overlayControlRef = useRef<HTMLDivElement | null>(null);
-  // Preact may replay callback refs during a descendant-driven render. DOM
+  // A callback ref may be replayed during a descendant-driven render. DOM
   // ownership is state only when the node identity actually changes; writing
   // the same node back here otherwise queues the shell forever.
   const setBodyNode = useCallback((node: HTMLDivElement | null) => {
@@ -134,6 +195,8 @@ export function DetailPaneShell({
     overlayHostRef.current = node;
     setOverlayHost(node);
   }, []);
+  const hasTabs = subheader !== undefined && subheader !== null;
+  const paneRow = usePaneRowHosts(hasTabs);
   const scrollOwner = registeredScrollOwner ?? bodyScrollOwner;
   const overlayContext = useMemo(() => ({
     host: overlayHost,
@@ -195,7 +258,7 @@ export function DetailPaneShell({
   }, [overlayControl, scrollOwner]);
 
   return (
-    <>
+    <DetailPaneRowContext.Provider value={paneRow.hosts}>
     {frameHeaderHost ? <FrameHeaderPortal host={frameHeaderHost} headerRef={headerRef as Ref<HTMLDivElement>} labelId={headerLabelId}>{header}</FrameHeaderPortal> : null}
     <DetailPaneOverlayContext.Provider value={overlayContext}>
       <Element
@@ -215,24 +278,19 @@ export function DetailPaneShell({
         onDragOverCapture={onDragOverCapture}
         onDropCapture={onDropCapture}
       >
-        {(paneHeader !== undefined && paneHeader !== null) || (subheader !== undefined && subheader !== null) ? (
+        {paneHeader !== undefined && paneHeader !== null ? (
           <header
             className={classNames('detail-pane-shell__header', headerClassName)}
             data-detail-pane-slot="header"
             ref={headerRef}
           >
-            {paneHeader !== undefined && paneHeader !== null ? (
-              <div id={headerPlacement === 'frame' ? headerLabelId : undefined} className={classNames('detail-pane-shell__header-primary', headerPrimaryClassName)}>
-                {paneHeader}
-              </div>
-            ) : null}
-            {subheader !== undefined && subheader !== null ? (
-              <div className={classNames('detail-pane-shell__subheader', subheaderClassName)}>
-                {subheader}
-              </div>
-            ) : null}
+            <div id={headerPlacement === 'frame' ? headerLabelId : undefined} className={classNames('detail-pane-shell__header-primary', headerPrimaryClassName)}>
+              {paneHeader}
+            </div>
           </header>
         ) : null}
+        <PaneRowElement tabs={subheader} className={subheaderClassName}
+          setRowMetadata={paneRow.setRowMetadata} setActions={paneRow.setActions} />
         <AppOperationalNoticeOutlet
           className="detail-pane-shell__notice"
           detailPaneSlot
@@ -275,6 +333,6 @@ export function DetailPaneShell({
         {overlays}
       </Element>
     </DetailPaneOverlayContext.Provider>
-    </>
+    </DetailPaneRowContext.Provider>
   );
 }

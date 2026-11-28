@@ -1,6 +1,9 @@
 import { IntegrationIntroduction } from './components/AgentIntegrations';
+import { SESSION_OPEN_TARGET_SETTING, SessionOpenTargetContext, sessionOpenTarget } from './session-open-target';
 import { Icon, type IconName } from './components/icons/Icon';
 import { AppHoverTips, appTip } from './components/shared/AppHoverTips';
+import { command, CommandRegistryProvider, RegisteredCommands, unless, useShortcutOverrides, type CatalogueCommand } from './commands';
+import { VIEW_TITLES } from './view-titles';
 import { NativeTopBarBand } from './components/NativeTopBarBand';
 import { useAppHistory } from './hooks/useAppHistory';
 import { AppFrame } from './app-frame';
@@ -10,10 +13,11 @@ import { useNativeWindowPresentation } from './native-window-presentation';
 import { browserResourceKeys, refreshBrowserResources } from './query/browserResources';
 import { invalidateActivityTargets } from './query/activityTargets';
 import { BRIEFING_EVENT_VALUES, DASHBOARD_BADGE_COUNTS, DOMAIN_EVENTS } from '../../src/contracts';
-import { render, type ComponentChildren } from 'preact';
-import { lazy, Suspense } from 'preact/compat';
-import { useCallback, useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState } from 'preact/hooks';
-import { QueryClientProvider } from '@tanstack/preact-query';
+import { createRoot } from 'react-dom/client';
+import { applyActivityForm } from '@window-shell/browser/activity';
+import { ActivityIndicator } from '@window-shell/react/indicators';
+import { type ReactNode, lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState, type PointerEvent as ReactPointerEvent, type KeyboardEvent as ReactKeyboardEvent, type CSSProperties } from 'react';
+import { QueryClientProvider } from '@tanstack/react-query';
 
 import {
   approveAuthRequest, type ShownAuthApproval,
@@ -23,14 +27,12 @@ import {
   getConsoleSessions,
   getDashboardBadges,
   getAppThemePreference,
-  isDesktopShell,
-  observeNativeFrame,
   setDesktopWindowTheme,
   getIssueRepos,
   getRepoBranches,
   getSettings,
   getUserAppRailOrderSetting,
-  getUserAppearanceSetting,
+  getUserSetting,
   getWorkRepos,
   invalidateDashboardCaches,
   normalizeInstanceInfo,
@@ -43,7 +45,7 @@ import {
   updateAppThemePreference,
   updateSetting,
   updateUserAppRailOrderSetting,
-  updateUserAppearanceSetting,
+  updateUserSetting,
   canEditUserPreferences,
   canPerformOperation,
   type UserAppearanceSettingKey,
@@ -74,12 +76,9 @@ import { useDashboardConnection, useDashboardStartupFrame } from './hooks/useDas
 import { installTauriDeepLinkHandler } from './deep-links';
 import {
   currentRoute,
-  hrefWithViewSidebar,
-  isViewSidebarHidden,
   navigateTo,
   replaceRoute,
   routeFromUrl,
-  routeWithParams,
   shortRouteId,
   spacesRoute,
   type SpacesRouteTarget,
@@ -87,20 +86,18 @@ import {
   type ViewTab,
   viewHref,
 } from './routing';
-import { appPath } from '../../src/app-routes';
+import { useHiddenViewSidebars } from './view-sidebar-visibility';
+import { appPath, VIEW_TABS } from '../../src/app-routes';
 import { replaceAuthRequestRoute } from './views/auth-review-navigation';
 import { RouteNotFound } from './components/shared/EntityRouteState';
 import {
   AppShellProvider,
   APP_RAIL_WIDTHS,
   AppRightSidebarSurface,
-  RIGHT_SIDEBAR_AUTO_COLLAPSE_WIDTH,
-  WIDE_RESPONSIVE_SIDEBAR_STATE,
-  responsiveSidebarThresholdTransition,
+  overlayDrawer,
   resolveAppFrameGeometry,
   type AppRightSidebarDescriptor,
   type AppShellContextValue,
-  type ResponsiveSidebarThresholdState,
 } from './app-shell';
 import { useAppRightSidebarState } from './right-sidebar-state';
 
@@ -330,7 +327,7 @@ const INACTIVE_APP_SHELL_CONTEXT: AppShellContextValue = {
   setViewSidebarWidth: () => undefined,
   // Keep keep-alive route sidebars in controlled mode while hidden so they
   // cannot republish a stale local hook value over the active route's storage.
-  viewSidebarWidth: null,
+  viewSidebarLayout: { open: false, size: 0, min: 0, max: 0, presentation: 'dock' },
   active: false,
 };
 
@@ -529,6 +526,7 @@ function App(): JSX.Element {
   const [viewSidebarWidths, setViewSidebarWidths] = useState<ViewSidebarWidths>(
     readInitialViewSidebarWidths,
   );
+  const [hiddenViewSidebars, setViewSidebarHidden] = useHiddenViewSidebars();
   const [fallbackNoticeHost, setFallbackNoticeHost] = useState<HTMLElement | null>(null);
   const [mainNoticeHosts, setMainNoticeHosts] = useState<Array<{ id: number; host: HTMLElement }>>([]);
   const noticeHostRegistrationSequence = useRef(0);
@@ -591,9 +589,12 @@ function App(): JSX.Element {
   const [viewportWidth, setViewportWidth] = useState(() => (
     typeof window === 'undefined' ? 1280 : window.innerWidth
   ));
-  const responsiveSidebarStateRef = useRef<ResponsiveSidebarThresholdState>(WIDE_RESPONSIVE_SIDEBAR_STATE);
+  const [navigationWidth, setNavigationWidth] = useState(0);
+  const [leftWidthPreview, setLeftWidthPreview] = useState<number | null>(null);
+  const [rightWidthPreview, setRightWidthPreview] = useState<number | null>(null);
+  const [revealedDrawer, setRevealedDrawer] = useState<{ side: 'left' | 'right'; owner: string } | null>(null);
   const rightSidebarToggleRef = useRef<HTMLButtonElement>(null);
-  const { trafficLightReservation: nativeControlsReservation, liquidGlassRegular } = useNativeWindowPresentation();
+  const { liquidGlassRegular } = useNativeWindowPresentation();
   const [frameHeaderHost, setFrameHeaderHost] = useState<HTMLDivElement | null>(null);
   const [frameHeaderOwners, setFrameHeaderOwners] = useState(0);
   const registerFrameHeader = useCallback(() => {
@@ -677,26 +678,60 @@ function App(): JSX.Element {
     onWidthChange: (width) => updateFallbackRightSidebarState({ width }),
   }), [fallbackRightSidebarState, updateFallbackRightSidebarState]);
   const rightSidebar = registeredRightSidebar ?? fallbackRightSidebar;
-  const setRightSidebarOpen = useCallback((open: boolean) => {
-    if (!rightSidebar || rightSidebar.open === open) return;
-    if (open && viewportWidth < RIGHT_SIDEBAR_AUTO_COLLAPSE_WIDTH) {
-      responsiveSidebarStateRef.current = {
-        ...responsiveSidebarStateRef.current,
-        rightNarrow: true,
-      };
-    }
-    rightSidebar.onOpenChange(open);
-  }, [rightSidebar, viewportWidth]);
-
   const viewSidebarGeometry = viewSidebarGeometryForRoute(route.tab);
   const persistedViewSidebarWidth = viewSidebarGeometry
     ? viewSidebarWidths[route.tab as keyof ViewSidebarWidths] ?? viewSidebarGeometry.defaultWidth
     : null;
   const frameRailWidth = APP_RAIL_WIDTHS[state.settings.header_display_mode === 'both' ? 'both' : 'icons'];
-  const { viewSidebarWidth, rightSidebarLayout } = resolveAppFrameGeometry({
-    viewportWidth, railWidth: frameRailWidth, viewSidebarWidth: persistedViewSidebarWidth,
-    rightSidebar, rightSidebarOpen: route.tab !== 'settings' && rightSidebar.open, nativeControlsReservation,
-  });
+  const rightSidebarAvailable = route.tab !== 'settings';
+  const viewSidebarAvailable = Boolean(viewSidebarGeometry);
+  const viewSidebarHidden = route.tab !== null && hiddenViewSidebars.has(route.tab);
+  const docked = useMemo(() => resolveAppFrameGeometry({
+    viewportWidth,
+    railWidth: frameRailWidth,
+    navigationWidth,
+    viewSidebar: viewSidebarGeometry ? {
+      open: !viewSidebarHidden,
+      width: leftWidthPreview ?? persistedViewSidebarWidth ?? viewSidebarGeometry.defaultWidth,
+      minWidth: viewSidebarGeometry.minWidth,
+    } : null,
+    rightSidebar: rightSidebarAvailable ? { ...rightSidebar, width: rightWidthPreview ?? rightSidebar.width } : null,
+  }), [viewportWidth, frameRailWidth, navigationWidth, viewSidebarGeometry, viewSidebarHidden, leftWidthPreview,
+    persistedViewSidebarWidth, rightSidebarAvailable, rightSidebar, rightWidthPreview]);
+  const overlayLeft = revealedDrawer?.side === 'left' && revealedDrawer.owner === route.tab;
+  const overlayRight = revealedDrawer?.side === 'right' && revealedDrawer.owner === rightSidebar.id;
+  const overlayWidth = viewportWidth - frameRailWidth;
+  const viewSidebarLayout = useMemo(() => overlayLeft && !viewSidebarHidden && !docked.left.open
+    ? overlayDrawer(persistedViewSidebarWidth ?? 0, overlayWidth)
+    : docked.left, [overlayLeft, viewSidebarHidden, docked.left, persistedViewSidebarWidth, overlayWidth]);
+  const rightSidebarLayout = overlayRight && rightSidebarAvailable && rightSidebar.open && !docked.right.open
+    ? overlayDrawer(rightSidebar.width, overlayWidth)
+    : docked.right;
+  const viewSidebarOpen = viewSidebarLayout.open;
+  const rightSidebarOpen = rightSidebarLayout.open;
+
+  useLayoutEffect(() => {
+    const update = () => setViewportWidth(window.innerWidth);
+    update();
+    window.addEventListener('resize', update);
+    return () => window.removeEventListener('resize', update);
+  }, []);
+  useEffect(() => {
+    if (!revealedDrawer) return;
+    const stillOverlay = revealedDrawer.side === 'left'
+      ? overlayLeft && viewSidebarLayout.presentation === 'overlay'
+      : overlayRight && rightSidebarLayout.presentation === 'overlay';
+    if (!stillOverlay) setRevealedDrawer(null);
+  }, [revealedDrawer, overlayLeft, overlayRight, viewSidebarLayout.presentation, rightSidebarLayout.presentation]);
+
+  const setRightSidebarOpen = useCallback((open: boolean) => {
+    if (overlayRight && !open) {
+      setRevealedDrawer(null);
+      return;
+    }
+    if (open && !docked.right.open) setRevealedDrawer({ side: 'right', owner: rightSidebar.id });
+    if (rightSidebar.open !== open) rightSidebar.onOpenChange(open);
+  }, [overlayRight, docked.right.open, rightSidebar]);
   const setViewSidebarWidth = useCallback((width: number | null) => {
     if (width === null || !viewSidebarGeometry) return;
     const tab = route.tab as keyof ViewSidebarWidths;
@@ -715,13 +750,14 @@ function App(): JSX.Element {
     registerInitialRouteLoad,
     setRightSidebarOpen,
     setViewSidebarWidth,
-    viewSidebarWidth,
+    viewSidebarLayout: viewSidebarAvailable ? viewSidebarLayout : undefined,
+    previewViewSidebarWidth: setLeftWidthPreview,
     active: true,
     noticeHost,
     frameHeaderHost,
     registerFrameHeader,
     registerMainNoticeHost,
-  }), [frameHeaderHost, registerFrameHeader, noticeHost, registerMainNoticeHost, registerInitialRouteLoad, rightSidebar, registerRightSidebar, setRightSidebarOpen, setViewSidebarWidth, updateRightSidebar, viewSidebarWidth]);
+  }), [frameHeaderHost, registerFrameHeader, noticeHost, registerMainNoticeHost, registerInitialRouteLoad, rightSidebar, registerRightSidebar, setRightSidebarOpen, setViewSidebarWidth, updateRightSidebar, viewSidebarAvailable, viewSidebarLayout]);
 
   const effectiveSettings = useMemo(() => (
     hostAppTheme === null ? state.settings : { ...state.settings, app_theme: hostAppTheme }
@@ -775,19 +811,6 @@ function App(): JSX.Element {
     navigate(viewHref('settings'));
   }, [navigate]);
 
-  const showViewSidebar = useCallback(() => {
-    if (typeof window === 'undefined') {
-      return;
-    }
-    navigate(hrefWithViewSidebar(false));
-  }, [navigate]);
-
-  const hideViewSidebar = useCallback(() => {
-    if (typeof window === 'undefined') {
-      return;
-    }
-    navigate(hrefWithViewSidebar(true));
-  }, [navigate]);
 
   const handleSettingsClose = useCallback(() => {
     navigate(settingsReturnPathRef.current ?? viewHref('console'));
@@ -795,8 +818,6 @@ function App(): JSX.Element {
 
   // Spaces home navigation: open a typed-primary Space, or preserve an explicit
   // legacy renderer override when supplied by a deep link / compatibility affordance.
-  // The existing `?sidebar=` param is preserved so opening a space never toggles
-  // the sidebar.
   const navigateToSpace = useCallback(
     (target: SpacesRouteTarget) => {
       if (typeof window === 'undefined') return;
@@ -881,65 +902,6 @@ function App(): JSX.Element {
     }
     settingsReturnPathRef.current = `${window.location.pathname}${window.location.search}`;
   }, [route]);
-
-  useEffect(() => {
-    if (!frameHeaderHost || !isDesktopShell()) return;
-    let first = 0;
-    let second = 0;
-    let disposed = false;
-    const schedule = (reason: 'first-frame' | 'resize' | 'visible') => {
-      window.cancelAnimationFrame(first);
-      window.cancelAnimationFrame(second);
-      first = window.requestAnimationFrame(() => {
-        second = window.requestAnimationFrame(() => {
-          if (disposed || document.visibilityState === 'hidden') return;
-          void observeNativeFrame(reason).catch(error => console.error('Native frame observation failed:', error));
-        });
-      });
-    };
-    const resized = () => schedule('resize');
-    const visible = () => { if (document.visibilityState === 'visible') schedule('visible'); };
-    schedule('first-frame');
-    window.addEventListener('resize', resized);
-    document.addEventListener('visibilitychange', visible);
-    return () => {
-      disposed = true;
-      window.cancelAnimationFrame(first);
-      window.cancelAnimationFrame(second);
-      window.removeEventListener('resize', resized);
-      document.removeEventListener('visibilitychange', visible);
-    };
-  }, [frameHeaderHost, nativeControlsReservation]);
-
-  // Keyboard shortcuts for top-level tabs (Ctrl+1–9).
-  // Order matches the left app rail: chat(1), graph(2), auth(3), issues(4),
-  // notifications(5), projects(6), instruction artifacts(7), settings(9), logs(0).
-  // Settings UI for key bindings is deferred — Bug: 9082b2c
-  useEffect(() => {
-    const tabRoutes: Record<string, string> = {
-      '1': viewHref('console'),
-      '2': viewHref('graph'),
-      '3': viewHref('auth'),
-      '4': viewHref('issues'),
-      '5': viewHref('notifications'),
-      '6': viewHref('work'),
-      '7': viewHref('artifacts', { role: 'instructions' }),
-      '9': viewHref('settings'),
-      '0': viewHref('logs'),
-    };
-    const handleKeyDown = (e: KeyboardEvent) => {
-      if (!daemonUnavailable && e.ctrlKey && !e.metaKey && !e.altKey && tabRoutes[e.key]) {
-        e.preventDefault();
-        if (e.key === '9') {
-          navigateToSettings();
-        } else {
-          navigate(tabRoutes[e.key]);
-        }
-      }
-    };
-    window.addEventListener('keydown', handleKeyDown);
-    return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [navigate, navigateToSettings, daemonUnavailable]);
 
   // The daemon pushes `dashboard:badges` on every change; this GET resyncs only
   // on mount and SSE reconnect. A push that lands while it is in flight is newer.
@@ -1079,18 +1041,20 @@ function App(): JSX.Element {
   const refreshAppearance = useCallback(async (): Promise<void> => {
     if (!instanceInfo || !canEditUserPreferences(instanceInfo)) return;
     try {
-      const snapshots = await Promise.all(APPEARANCE_SETTING_KEYS.map(getUserAppearanceSetting));
-      setAppearance((current) => {
-        const reconciled = reconcileAppearanceSettings(current, appearanceRevisionRef.current, snapshots);
-        appearanceRevisionRef.current = reconciled.revisions;
-        return reconciled.settings;
-      });
+      const snapshots = await Promise.all(APPEARANCE_SETTING_KEYS.map(getUserSetting));
+      const revisions = appearanceRevisionRef.current;
+      appearanceRevisionRef.current = reconcileAppearanceSettings(DEFAULT_APPEARANCE_SETTINGS, revisions, snapshots).revisions;
+      setAppearance((current) => reconcileAppearanceSettings(current, revisions, snapshots).settings);
       setAppearanceReady(true);
       setAppearanceError(null);
     } catch {
       setAppearanceError('Appearance preferences could not be loaded.');
     }
   }, [instanceInfo?.allowed_effects]);
+
+  const shortcutPreferences = useShortcutOverrides(
+    Boolean(instanceInfo && canEditUserPreferences(instanceInfo)),
+  );
 
   useEffect(() => {
     if (instanceInfo && canEditUserPreferences(instanceInfo)) void refreshAppearance();
@@ -1111,7 +1075,7 @@ function App(): JSX.Element {
     const revisionAtStart = appearanceRevisionRef.current[key];
     setAppearance((current) => withAppearanceSetting(current, key, value));
     try {
-      const snapshot = await updateUserAppearanceSetting(key, value);
+      const snapshot = await updateUserSetting(key, value);
       if (snapshot.revision >= appearanceRevisionRef.current[key]) {
         appearanceRevisionRef.current[key] = snapshot.revision;
         setAppearance((current) => withAppearanceSetting(current, key, snapshot.value));
@@ -1355,6 +1319,10 @@ function App(): JSX.Element {
         if ((data.revision as number) > railRevisionRef.current) void refreshRailOrder();
         return;
       }
+      if (data.key === 'shortcut_overrides') {
+        shortcutPreferences.refresh(data.revision as number);
+        return;
+      }
       if (
         APPEARANCE_SETTING_KEYS.includes(data.key as UserAppearanceSettingKey)
         && (data.revision as number) > appearanceRevisionRef.current[data.key as UserAppearanceSettingKey]
@@ -1541,7 +1509,7 @@ function App(): JSX.Element {
       outputCoalescer.dispose();
       client.close();
     };
-  }, [accessReady, daemonMonitor, loadDashboardBadges, refreshRailOrder, refreshAppearance]);
+  }, [accessReady, daemonMonitor, loadDashboardBadges, refreshRailOrder, refreshAppearance, shortcutPreferences.refresh]);
 
   // Fallback polling: periodically fetch fresh data so the UI stays current
   // even if the SSE connection drops events or disconnects silently.
@@ -1741,7 +1709,7 @@ function App(): JSX.Element {
         break;
       case 'artifact':
       case 'report':
-        navigate(routeWithParams({ kind: 'entity', entity: 'artifact', ref: id }, { repo: repoId ?? null }, [], ''));
+        navigate(appPath({ kind: 'entity', entity: 'artifact', ref: id }));
         break;
       default:
         break;
@@ -1754,7 +1722,7 @@ function App(): JSX.Element {
   const sessionOverviewNavItem: NavItem = {
     tab: 'overview',
     label: 'Session',
-    title: 'Session Overview',
+    title: VIEW_TITLES.overview,
     icon: 'sessionOverview',
   };
   const showSessionOverviewNav = agentPageBinding !== null;
@@ -1764,20 +1732,20 @@ function App(): JSX.Element {
     {
       tab: 'console',
       label: 'Chat',
-      title: 'Chat',
+      title: VIEW_TITLES.console,
       badge: badges.console,
       icon: 'chat',
     },
     {
       tab: 'timeline',
       label: 'Timeline',
-      title: 'Timeline',
+      title: VIEW_TITLES.timeline,
       icon: 'timeline',
     },
     {
       tab: 'auth',
       label: 'Approvals',
-      title: 'Approvals',
+      title: VIEW_TITLES.auth,
       badge: badges.auth,
       badgeClass: 'tab-badge--auth',
       icon: 'auth',
@@ -1785,31 +1753,31 @@ function App(): JSX.Element {
     {
       tab: 'issues',
       label: 'Issues',
-      title: 'Issues',
+      title: VIEW_TITLES.issues,
       icon: 'issues',
     },
     {
       tab: 'artifacts',
       label: 'Artifacts',
-      title: 'Artifacts',
+      title: VIEW_TITLES.artifacts,
       icon: 'artifacts',
     },
     {
       tab: 'spaces',
       label: 'Spaces',
-      title: 'Spaces',
+      title: VIEW_TITLES.spaces,
       icon: 'spaces',
     },
     {
       tab: 'briefing',
       label: 'Briefing',
-      title: 'Briefing',
+      title: VIEW_TITLES.briefing,
       icon: 'briefing',
     },
     {
       tab: 'notifications',
       label: 'Notifications',
-      title: 'Notifications',
+      title: VIEW_TITLES.notifications,
       badge: badges.notifications,
       icon: 'notifications',
     },
@@ -1819,32 +1787,25 @@ function App(): JSX.Element {
     {
       tab: 'work',
       label: 'Projects',
-      title: 'Projects',
+      title: VIEW_TITLES.work,
       badge: badges.work,
       icon: 'projects',
     },
     {
       tab: 'graph',
       label: 'Graph',
-      title: 'Graph',
+      title: VIEW_TITLES.graph,
       icon: 'graph',
     },
     {
       tab: 'tasks',
       label: 'Tasks',
-      title: 'Tasks',
+      title: VIEW_TITLES.tasks,
       badge: badges.tasks,
       badgeClass: 'tab-badge--tasks-attention',
       icon: 'tasks',
     },
   ];
-  const logsNavItem: NavItem = {
-    tab: 'logs',
-    label: 'Logs',
-    title: 'Logs',
-    icon: 'logs',
-  };
-
   const previewMutationsRejected = Boolean(instanceInfo && instanceInfo.allowed_effects?.includes('maintenance:shared') !== true);
   const railOrderPreference = previewMutationsRejected && instanceInfo?.role === 'preview' && previewRailOrder
     ? previewRailOrder
@@ -1975,7 +1936,7 @@ function App(): JSX.Element {
   };
 
   const beginRailPointer = (
-    event: JSX.TargetedPointerEvent<HTMLAnchorElement>,
+    event: ReactPointerEvent<HTMLAnchorElement>,
     itemId: string,
   ) => {
     if (
@@ -2003,7 +1964,7 @@ function App(): JSX.Element {
     event.currentTarget.setPointerCapture?.(event.pointerId);
   };
 
-  const moveRailPointer = (event: JSX.TargetedPointerEvent<HTMLAnchorElement>) => {
+  const moveRailPointer = (event: ReactPointerEvent<HTMLAnchorElement>) => {
     const current = railDragRef.current;
     if (!current || current.pointerId !== event.pointerId) return;
     const distance = Math.hypot(event.clientX - current.startX, event.clientY - current.startY);
@@ -2034,7 +1995,7 @@ function App(): JSX.Element {
     setRailDrag(next);
   };
 
-  const finishRailPointer = (event: JSX.TargetedPointerEvent<HTMLAnchorElement>) => {
+  const finishRailPointer = (event: ReactPointerEvent<HTMLAnchorElement>) => {
     const current = railDragRef.current;
     if (!current || current.pointerId !== event.pointerId) return;
     railDragRef.current = null;
@@ -2049,7 +2010,7 @@ function App(): JSX.Element {
     suppressedRailClickRef.current = { itemId: current.itemId, until: Date.now() + 500 };
   };
 
-  const cancelRailPointer = (event: JSX.TargetedPointerEvent<HTMLAnchorElement>) => {
+  const cancelRailPointer = (event: ReactPointerEvent<HTMLAnchorElement>) => {
     const current = railDragRef.current;
     if (!current || current.pointerId !== event.pointerId) return;
     railDragRef.current = null;
@@ -2057,7 +2018,7 @@ function App(): JSX.Element {
   };
 
   const handleRailItemKeyDown = (
-    event: JSX.TargetedKeyboardEvent<HTMLAnchorElement>,
+    event: ReactKeyboardEvent<HTMLAnchorElement>,
     item: NavItem,
   ) => {
     const directCommand = (
@@ -2143,40 +2104,43 @@ function App(): JSX.Element {
     );
   };
 
-  const rightSidebarAvailable = route.tab !== 'settings';
-  const rightSidebarOpen = Boolean(rightSidebarAvailable && rightSidebar?.open);
-  const viewSidebarAvailable = Boolean(viewSidebarGeometry);
-  const viewSidebarHidden = Boolean(viewSidebarAvailable && isViewSidebarHidden(route));
-  const viewSidebarOpen = Boolean(viewSidebarAvailable && !viewSidebarHidden);
-  useLayoutEffect(() => {
-    const reconcile = () => {
-      const width = window.innerWidth;
-      setViewportWidth((current) => current === width ? current : width);
-      const transition = responsiveSidebarThresholdTransition(
-        responsiveSidebarStateRef.current,
-        width,
-        { right: registeredRightSidebar !== null, view: viewSidebarAvailable },
-      );
-      responsiveSidebarStateRef.current = transition.state;
-      if (transition.closeRight) setRightSidebarOpen(false);
-      if (transition.closeView) hideViewSidebar();
-    };
-    reconcile();
-    window.addEventListener('resize', reconcile);
-    return () => {
-      window.removeEventListener('resize', reconcile);
-    };
-  }, [hideViewSidebar, registeredRightSidebar, setRightSidebarOpen, viewSidebarAvailable]);
+  const toggleViewSidebar = () => {
+    if (viewSidebarLayout.presentation === 'overlay') {
+      setRevealedDrawer(null);
+    } else if (viewSidebarOpen) {
+      if (route.tab) setViewSidebarHidden(route.tab, true);
+    } else if (route.tab) {
+      setRevealedDrawer({ side: 'left', owner: route.tab });
+      if (viewSidebarHidden) setViewSidebarHidden(route.tab, false);
+    }
+  };
   const appThemeMode = normalizeAppThemeMode(effectiveSettings.app_theme);
-  const nextAppThemeMode = appThemeMode === 'system' ? 'light' : appThemeMode === 'light' ? 'dark' : 'system';
-  const appThemeLabel = appThemeMode === 'system' ? 'System' : appThemeMode === 'light' ? 'Light' : 'Dark';
-  const nextAppThemeLabel = nextAppThemeMode === 'system' ? 'System' : nextAppThemeMode === 'light' ? 'Light' : 'Dark';
-  const appThemeIcon = appThemeMode === 'system'
-    ? <Icon name="themeSystem" size={18} />
-    : appThemeMode === 'light'
-      ? <Icon name="themeLight" size={18} />
-      : <Icon name="themeDark" size={18} />;
-  const renderTabPanel = (tab: RenderableTab, children: ComponentChildren): JSX.Element | null => {
+  const goToView = (tab: ViewTab) => tab === 'settings' ? navigateToSettings() : navigate(viewHref(tab));
+  const showExperimental = state.settings.show_experimental_features !== 'false';
+  const historyCommands = {
+    back: command('history.back', { ...unless(!navigation.canBack && 'No earlier page'), run: navigation.back }),
+    forward: command('history.forward', { ...unless(!navigation.canForward && 'No later page'), run: navigation.forward }),
+  } satisfies Record<string, CatalogueCommand>;
+  const sidebarCommands = {
+    view: command('sidebar.view', {
+      display: viewSidebarOpen, ...unless(!viewSidebarAvailable && 'This view has no sidebar'), run: () => toggleViewSidebar(),
+    }),
+    right: command('sidebar.right', {
+      display: { open: rightSidebarOpen, name: rightSidebar.ariaLabel },
+      ...unless(!rightSidebarAvailable && 'Settings has no right sidebar'), run: () => setRightSidebarOpen(!rightSidebarOpen),
+    }),
+  } satisfies Record<string, CatalogueCommand>;
+  const themeCommands = (['system', 'light', 'dark'] as const).map((mode) => command(`theme.${mode}`, {
+    ...unless(mode === appThemeMode && 'Already in use'), run: () => { void saveAppTheme(mode); },
+  }));
+  const windowCommands: CatalogueCommand[] = [
+    ...VIEW_TABS.map((tab) => command(`view.${tab}`, {
+      ...unless(experimentalTabs.has(tab) && !showExperimental && 'Experimental features are off'),
+      run: () => goToView(tab),
+    })),
+    historyCommands.back, historyCommands.forward, sidebarCommands.view, sidebarCommands.right, ...themeCommands,
+  ];
+  const renderTabPanel = (tab: RenderableTab, children: ReactNode): JSX.Element | null => {
     if (startupDestinationPending || !accessEverReady || !visitedTabs.has(tab)) return null;
     const active = route.tab === tab;
     return (
@@ -2197,25 +2161,29 @@ function App(): JSX.Element {
     );
   };
 
-  const renderAppShell = (children: ComponentChildren): JSX.Element => (
-    <>
+  const renderAppShell = (children: ReactNode): JSX.Element => (
+    <CommandRegistryProvider shortcuts={shortcutPreferences} suspended={daemonUnavailable}>
+      <AppShellProvider value={appShellContext}>
+      <RegisteredCommands commands={windowCommands} />
       <div
         className={`app-shell app-shell--rail-${railDisplayMode}${viewSidebarOpen ? ' app-shell--view-sidebar-open' : ''}${instanceInfo?.role === 'preview' ? ' app-shell--preview' : ''}`}
+        data-right-drawer={rightSidebarLayout.presentation}
         inert={daemonUnavailable}
         style={{
           '--app-rail-width': `${frameRailWidth}px`,
-          '--app-view-sidebar-persisted-width': `${viewSidebarWidth ?? 0}px`,
-          '--app-right-sidebar-width': `${rightSidebarOpen ? rightSidebarLayout.effectiveWidth : 0}px`,
+          '--app-view-sidebar-width': `${docked.left.size}px`,
+          '--app-right-sidebar-width': `${docked.right.size}px`,
           ...appearanceCssVariables(appearance),
-        } as JSX.CSSProperties}
+        } as CSSProperties}
       >
         <AppearanceSettingsContext.Provider value={{ ready: appearanceReady, error: appearanceError, retry: refreshAppearance }}><div className="app-shell__workspace">{children}</div></AppearanceSettingsContext.Provider>
         <AppHoverTips />
         <PreviewAppearanceTools instance={instanceInfo} controller={chromeAppearancePreview.controller} />
       </div>
       {daemonUnavailable && <NativeTopBarBand />}
-      {outageIndicator && <div className="daemon-outage-indicator" role="status" aria-label="Restarting Mandible" />}
-    </>
+      {outageIndicator && <div className="daemon-outage-indicator" role="status" aria-label="Restarting Mandible"><ActivityIndicator /></div>}
+      </AppShellProvider>
+    </CommandRegistryProvider>
   );
 
   return renderAppShell(
@@ -2225,8 +2193,7 @@ function App(): JSX.Element {
       )}
       {rebuildFailure && (
         // Issue 54a0b88 — report a failed self-update without taking over the view.
-        <div className="daemon-toast daemon-toast--failure" role="alert">
-          <span>{rebuildFailure}</span>
+        <DetailPaneNotice severity="error" source="self-update" actions={
           <button
             type="button"
             className="daemon-toast__dismiss"
@@ -2234,8 +2201,10 @@ function App(): JSX.Element {
             aria-label="Dismiss update failure"
           >
             <Icon name="dismiss" />
-            </button>
-        </div>
+          </button>
+        }>
+          {rebuildFailure}
+        </DetailPaneNotice>
       )}
       {state.daemonReload && (
         <div className="daemon-toast" role="status" aria-live="polite">
@@ -2268,26 +2237,25 @@ function App(): JSX.Element {
             </button>
         </div>
       )}
-      <AppShellProvider value={appShellContext}>
+      <SessionOpenTargetContext.Provider value={sessionOpenTarget(state.settings[SESSION_OPEN_TARGET_SETTING])}>
         <AppFrame
-          navigation={navigation}
+          commands={{ ...historyCommands, viewSidebar: sidebarCommands.view, rightSidebar: sidebarCommands.right }}
           chromeAppearance={chromeAppearancePreview.controller?.themes}
-          nativeControlsReservation={nativeControlsReservation}
           layoutClassName={`app-layout--route-${route.tab}`}
           headerHostRef={setFrameHeaderHost}
           hasMainHeader={frameHeaderOwners > 0}
           viewSidebarAvailable={viewSidebarAvailable}
           viewSidebarOpen={viewSidebarOpen}
-          onViewSidebarToggle={viewSidebarHidden ? showViewSidebar : hideViewSidebar}
           rightSidebar={rightSidebarAvailable ? rightSidebar : null}
           rightSidebarOpen={rightSidebarOpen}
-          onRightSidebarOpenChange={setRightSidebarOpen}
           rightToggleRef={rightSidebarToggleRef}
+          onNavigationWidthChange={setNavigationWidth}
           rail={(
-          <aside className="app-rail" data-app-surface="chrome" data-tauri-drag-region>
+          <aside className="shell-frame__rail app-rail" data-app-surface="chrome" data-tauri-drag-region>
               <nav
                 ref={railNavRef}
-                className="app-rail__nav"
+                className="app-rail__nav shell-scroll-rail"
+                data-axis="y"
                 aria-label="Main navigation"
               >
                 <div className="app-rail__group" data-rail-group="upper">
@@ -2311,20 +2279,6 @@ function App(): JSX.Element {
                 </span>
               </nav>
               <nav className="app-rail__footer" aria-label="Settings">
-                <button
-                  type="button"
-                  className="app-rail__item app-rail__theme-toggle"
-                  aria-label={`App theme: ${appThemeLabel}. Switch to ${nextAppThemeLabel}`}
-                  {...appTip(`App theme: ${appThemeLabel}. Switch to ${nextAppThemeLabel}`, 'right')}
-                  onClick={() => {
-                    void saveAppTheme(nextAppThemeMode);
-                  }}
-                >
-                  <span className="app-rail__icon">{appThemeIcon}</span>
-                  {railDisplayMode === 'both' && <span className="app-rail__label">{appThemeLabel}</span>}
-
-                </button>
-                {renderRailItem(logsNavItem)}
                 <AgentationToggleButton
                   visible={agentationVisible}
                   expandedRail={railDisplayMode === 'both'}
@@ -2343,7 +2297,7 @@ function App(): JSX.Element {
         <main
           className={`app-content${route.tab === 'console' ? ' app-content--console' : ''}${route.tab === 'graph' ? ' app-content--graph' : ''}${route.tab === 'timeline' ? ' app-content--timeline' : ''}${route.tab === 'spaces' ? ' app-content--spaces' : ''}${RESIZE_RAIL_TABS.has(route.tab) ? ' app-content--view-sidebar' : ''}`}
           data-app-surface="main"
-          style={{ '--app-operational-notice-height': `${mainNoticeHosts.length > 0 ? 0 : noticeHeight}px` } as JSX.CSSProperties}
+          style={{ '--app-operational-notice-height': `${mainNoticeHosts.length > 0 ? 0 : noticeHeight}px` } as CSSProperties}
         >
         <div
           id="app-operational-notices"
@@ -2390,7 +2344,7 @@ function App(): JSX.Element {
               entityRef={tabRoute.entity?.ref ?? null}
               reviewRouteParams={tabRoute.params}
               reviewRouteActive={route.tab === 'auth'}
-              sidebarHidden={isViewSidebarHidden(tabRoute)}
+              sidebarHidden={hiddenViewSidebars.has('auth')}
               daemonReady={daemonReady}
               instance={instanceInfo}
               onSelectAuth={handleSelectAuth}
@@ -2415,6 +2369,7 @@ function App(): JSX.Element {
                 onRescan={handleRescan}
                 instance={instanceInfo}
                 params={tabRoute.params}
+                sidebarHidden={hiddenViewSidebars.has('work')}
               />
             );
           })()
@@ -2428,7 +2383,7 @@ function App(): JSX.Element {
               entityRef={tabRoute.entity?.ref ?? null}
               initialCommentId={tabRoute.params.comment}
               defaultFilter={state.settings['issues.default_filter']}
-              sidebarHidden={isViewSidebarHidden(tabRoute)}
+              sidebarHidden={hiddenViewSidebars.has('issues')}
             />
           );
         })())}
@@ -2437,9 +2392,8 @@ function App(): JSX.Element {
           return (
             <LazyArtifactsView
               entityRef={tabRoute.entity?.ref ?? null}
-              initialRepo={tabRoute.params.repo}
               initialRole={tabRoute.params.role}
-              sidebarHidden={isViewSidebarHidden(tabRoute)}
+              sidebarHidden={hiddenViewSidebars.has('artifacts')}
             />
           );
         })())}
@@ -2452,7 +2406,7 @@ function App(): JSX.Element {
               initialConversationId={tabRoute.params.conversation ?? null}
               initialSessionId={tabRoute.params.session ?? null}
               routeParams={tabRoute.params}
-              sidebarHidden={isViewSidebarHidden(tabRoute)}
+              sidebarHidden={hiddenViewSidebars.has('console')}
               sidebarGroupLimit={normalizeSidebarGroupLimit(state.settings['conversations.sidebar_group_limit'])}
               chatEntityLinkAction={state.settings.chat_entity_link_action === 'open' ? 'open' : 'preview'}
               instance={instanceInfo}
@@ -2481,7 +2435,7 @@ function App(): JSX.Element {
               onNavigate={handleGraphNavigate}
               initialMode={tabRoute.params.mode}
               initialFocus={tabRoute.params.focus}
-              sidebarHidden={isViewSidebarHidden(tabRoute)}
+              sidebarHidden={hiddenViewSidebars.has('graph')}
             />
           );
         })())}
@@ -2491,7 +2445,7 @@ function App(): JSX.Element {
             <LazyTimelineView
               repos={state.workRepos}
               params={tabRoute.params}
-              sidebarHidden={isViewSidebarHidden(tabRoute)}
+              sidebarHidden={hiddenViewSidebars.has('timeline')}
             />
           );
         })())}
@@ -2512,7 +2466,7 @@ function App(): JSX.Element {
               entityRef={tabRoute.entity?.ref ?? null}
               initialGroupKey={tabRoute.params.group ?? null}
               initialRoundId={tabRoute.params.round ?? null}
-              sidebarHidden={isViewSidebarHidden(tabRoute)}
+              sidebarHidden={hiddenViewSidebars.has('briefing')}
             />
           );
         })())}
@@ -2520,7 +2474,7 @@ function App(): JSX.Element {
           const tabRoute = routeForTab('tasks', route, tabRouteSnapshots);
           return (
             <LazyTasksView
-              sidebarHidden={isViewSidebarHidden(tabRoute)}
+              sidebarHidden={hiddenViewSidebars.has('tasks')}
               initialTaskKey={tabRoute.params.task ?? null}
             />
           );
@@ -2533,7 +2487,7 @@ function App(): JSX.Element {
               spaceId={tabRoute.params.space ?? null}
               savedSelection={savedSpacesSelection(tabRoute.params)}
               renderer={tabRoute.params.renderer}
-              sidebarHidden={isViewSidebarHidden(tabRoute)}
+              sidebarHidden={hiddenViewSidebars.has('spaces')}
               instance={instanceInfo}
               onNavigate={navigateToSpace}
             />
@@ -2547,12 +2501,12 @@ function App(): JSX.Element {
               closeFocusRef={rightSidebarToggleRef}
               onOpenChange={setRightSidebarOpen}
               layout={rightSidebarLayout}
-              open={rightSidebarOpen}
+              onPreviewWidth={setRightWidthPreview}
             />
           ) : null}
         </AppFrame>
         <InterfaceNotesMenu ports={mandibleNotesMenuPorts} />
-      </AppShellProvider>
+      </SessionOpenTargetContext.Provider>
       {agentationVisible && <AgentationHost appName="Mandible" />}
     </>
   );
@@ -2563,16 +2517,14 @@ if (mountNode) {
   // Adopt the page-local binding before the first route parse. The parameter
   // deliberately remains in the query and is preserved through navigation.
   adoptAgentSessionFromLocation();
+  applyActivityForm();
   const initialRoute = currentRoute();
   if (isRenderableTab(initialRoute.tab)) {
     void ROUTE_CHUNK_LOADERS[initialRoute.tab]?.();
   }
-  render(
-    <QueryClientProvider client={queryClient}>
+  createRoot(mountNode).render(<QueryClientProvider client={queryClient}>
       <App />
-    </QueryClientProvider>,
-    mountNode,
-  );
+    </QueryClientProvider>);
 }
 
 export { App };

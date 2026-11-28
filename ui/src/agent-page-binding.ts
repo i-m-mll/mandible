@@ -17,7 +17,7 @@
 // and must never be attached to any mutation request, authn/authz decision,
 // attribution, or lifecycle action.
 
-export const AGENT_SESSION_PARAM = 'agent_session';
+const AGENT_SESSION_PARAM = 'agent_session';
 
 let binding: string | null = null;
 const listeners = new Set<(value: string | null) => void>();

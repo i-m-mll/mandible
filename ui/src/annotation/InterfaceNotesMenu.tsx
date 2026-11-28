@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'preact/hooks';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import {
   interfaceNotePagePath,
   type InterfaceNote,
@@ -81,7 +81,7 @@ function useMenuRequest(): MenuRequest | null {
     setCurrent(request);
     const listener = () => setCurrent(request);
     listeners.add(listener);
-    return () => listeners.delete(listener);
+    return () => { listeners.delete(listener); };
   }, []);
   return current;
 }
@@ -262,7 +262,7 @@ function OpenMenu({ request: opened, ports }: { request: MenuRequest; ports: Int
             aria-label="New issue title"
             value={title}
             disabled={busy}
-            onInput={(event) => setTitle((event.target as HTMLInputElement).value)}
+            onChange={(event) => setTitle((event.target as HTMLInputElement).value)}
           />
         </form>
       ) : (

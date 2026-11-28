@@ -33,14 +33,6 @@
   color: var(--status-danger);
 }
 
-.spaces-tree__group-label {
-  padding: 0.25rem 0.75rem;
-  font-size: calc(0.68rem + var(--chrome-text-increment, 0px));
-  text-transform: uppercase;
-  letter-spacing: 0.04em;
-  color: var(--text-muted);
-}
-
 .spaces-tree__space-type {
   flex: 0 0 auto;
   width: 1.1rem;

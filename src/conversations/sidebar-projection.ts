@@ -7,7 +7,10 @@ import {
 } from "./sidebar-order.js";
 
 export type { ConversationSidebarSort } from "./sidebar-order.js";
-export type ConversationSidebarGroupKind = "pinned" | "project" | "chats";
+export type ConversationSidebarGroupKind = "pinned" | "project" | "field" | "chats";
+/** How the sidebar groups conversations it has not pinned. Conversations with no group fall in `chats`. */
+export const CONVERSATION_SIDEBAR_GROUP_BYS = ["project", "source", "none"] as const;
+export type ConversationSidebarGroupBy = (typeof CONVERSATION_SIDEBAR_GROUP_BYS)[number];
 
 export interface ConversationSidebarProject {
   id: string;
@@ -201,16 +204,18 @@ export function buildConversationSidebar<Row extends ConversationSidebarRow>(opt
   groupKey?: string;
   cursor?: string;
   projects?: ConversationSidebarProject[];
-  requestedProjectIds?: string[];
+  groupBy?: ConversationSidebarGroupBy;
   pinnedIds?: string[];
+  /** Rows the client places in its own sections, such as categories; they come with the pinned rows, unpaged. */
+  placedIds?: readonly string[];
 }): ConversationSidebarGroup<Row>[] {
   const pinned: Row[] = [];
   const chats: Row[] = [];
-  const requestedIds = new Set(options.requestedProjectIds ?? []);
+  const groupBy = options.groupBy ?? "project";
   const pinnedIds = options.pinnedIds ? new Set(options.pinnedIds) : null;
-  const projectRows = new Map<string, Row[]>(
-    (options.requestedProjectIds ?? []).map((id) => [id, []]),
-  );
+  const placedIds = new Set(options.placedIds ?? []);
+  const projectRows = new Map<string, Row[]>();
+  const fieldRows = new Map<string, Row[]>();
 
   const resolveCanonicalProject = createCanonicalProjectResolver(options.projects ?? []);
   for (const originalRow of options.rows) {
@@ -220,12 +225,16 @@ export function buildConversationSidebar<Row extends ConversationSidebarRow>(opt
       canonical_project_id: project?.id ?? null,
       canonical_project_key: project?.project_key ?? null,
     } as Row;
-    if (pinnedIds ? pinnedIds.has(row.id) : row.starred === 1) {
+    if ((pinnedIds ? pinnedIds.has(row.id) : row.starred === 1) || placedIds.has(row.id)) {
       pinned.push(row);
       continue;
     }
-    if (project && requestedIds.has(project.id)) {
-      projectRows.get(project.id)!.push(row);
+    if (groupBy === "project" && project) {
+      projectRows.set(project.id, [...projectRows.get(project.id) ?? [], row]);
+      continue;
+    }
+    if (groupBy === "source" && row.source) {
+      fieldRows.set(row.source, [...fieldRows.get(row.source) ?? [], row]);
       continue;
     }
     chats.push(row);
@@ -240,17 +249,20 @@ export function buildConversationSidebar<Row extends ConversationSidebarRow>(opt
     rows: Row[];
   }> = [];
   if (pinned.length > 0) groups.push({ key: "pinned", kind: "pinned", label: "Pinned", rows: pinned });
-  for (const projectId of options.requestedProjectIds ?? []) {
-    const project = options.projects?.find((candidate) => candidate.id === projectId);
-    if (!project) continue;
+  for (const project of options.projects ?? []) {
+    const rows = projectRows.get(project.id);
+    if (!rows) continue;
     groups.push({
       key: conversationProjectGroupKey(project.id),
       kind: "project",
       label: project.display_name,
       project_id: project.id,
       project_key: project.project_key,
-      rows: projectRows.get(project.id) ?? [],
+      rows,
     });
+  }
+  for (const [value, rows] of [...fieldRows].sort(([left], [right]) => left.localeCompare(right))) {
+    groups.push({ key: `source:${value}`, kind: "field", label: value, rows });
   }
   if (chats.length > 0) groups.push({ key: "chats", kind: "chats", label: "Chats", rows: chats });
 

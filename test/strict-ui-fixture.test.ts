@@ -1,7 +1,6 @@
 // @vitest-environment jsdom
 import { describe, expect, it } from 'vitest';
-import { h } from 'preact';
-import { useEffect, useState } from 'preact/hooks';
+import { createElement, useEffect, useState } from 'react';
 import { render } from './helpers/ui-workspace-fixture';
 import { cleanup, screen } from './helpers/dom';
 import { jsonFixture, PENDING_RESPONSE, StrictUiFixture } from './helpers/strict-ui-fixture';
@@ -12,7 +11,7 @@ function ReadFixture({ request = '/api/model', init, onCaught }: { request?: Req
   useEffect(() => {
     void fetch(request, init).then(response => response.json()).then(setModel).catch(() => { setCaught(true); onCaught?.(); });
   }, []);
-  return h('p', {}, caught ? 'network error handled' : model ? String(model.planner.enabled) : 'pending');
+  return createElement('p', {}, caught ? 'network error handled' : model ? String(model.planner.enabled) : 'pending');
 }
 
 describe('strict UI fixtures', () => {
@@ -23,7 +22,7 @@ describe('strict UI fixtures', () => {
     expect((await fetch(new URL('/api/model', window.location.href))).status).toBe(200);
     let signalCaught!: () => void;
     const caughtByApplication = new Promise<void>(resolve => { signalCaught = resolve; });
-    render(h(ReadFixture, {
+    render(createElement(ReadFixture, {
       request: new Request(new URL('/api/missing?unmodeled=1', window.location.href), { method: 'POST' }),
       init: { method: 'put' },
       onCaught: signalCaught,
@@ -49,7 +48,7 @@ describe('strict UI fixtures', () => {
     const fixture = new StrictUiFixture('incompatible payload scenario', [
       { name: 'broken planner model', method: 'GET', path: '/api/model', respond: () => jsonFixture([]) },
     ]).install();
-    render(h(ReadFixture, {}));
+    render(createElement(ReadFixture, {}));
     const failure = await screen.findByText('true').then(
       () => { throw new Error('The incompatible model rendered successfully'); },
       error => error as Error,
@@ -80,7 +79,7 @@ describe('strict UI fixtures', () => {
       { name: 'healthy model', method: 'GET', path: '/api/model', respond: () => jsonFixture({ planner: { enabled: true } }) },
     ]).install();
     expect((await fetch(new Request(new URL('/api/model', window.location.href), { method: 'DELETE' }))).status).toBe(500);
-    render(h(ReadFixture, {}));
+    render(createElement(ReadFixture, {}));
     expect(await screen.findByText('true')).toBeTruthy();
     cleanup();
     next.finish();

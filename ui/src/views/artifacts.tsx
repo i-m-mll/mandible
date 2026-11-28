@@ -4,22 +4,20 @@ import { useStandingNoteComments } from '../components/shared/StandingNoteCommen
 import { DocumentCommentsButton, DocumentCommentSurface } from '../components/shared/DocumentComments';
 import { appTip } from '../components/shared/AppHoverTips';
 import { ContextualAction } from '../components/shared/ContextualAction';
-import { ChoiceDropdown } from '../components/shared/ChoiceDropdown';
 import { Icon } from '../components/icons/Icon';
 import { resolvedArtifactRecord } from "../../../src/artifact-identity.js";
-import type { ComponentChildren } from 'preact';
-import { useCallback, useEffect, useMemo, useRef, useState } from 'preact/hooks';
+import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { highlightCode, MAX_HIGHLIGHT_CHARS, type HighlightLanguage as ArtifactHighlightLanguage } from '../lib/codeHighlight';
-import { useQuery } from "@tanstack/preact-query";
+import { useQuery } from "@tanstack/react-query";
 import { queryClient } from "../query/client";
 import { detailKeys } from "../query/detailKeys";
 import { artifactListOptions, artifactResolutionOptions, artifactVersionsOptions, artifactRecordOptions, artifactContentOptions, artifactTextOptions, artifactBackrefsOptions, queryErrorMessage } from "../query/details";
 import { useArtifactDetail } from "../hooks/useArtifactDetail";
 import { useProjectionQuery } from "../query/useProjectionQuery";
+import { shortIdentityRef } from '../identity-refs';
 import { entityHref, navigateTo, routeWithParams, shortRouteId, viewHref } from '../routing';
 import { useEntityRoute, type EntityRouteResolution } from '../hooks/useEntityRoute';
 import { EntityRouteState, isUnopenedEntityRoute } from '../components/shared/EntityRouteState';
-import { useAnchoredMenu } from '../hooks/useAnchoredMenu';
 import { LoadingSkeleton } from '../components/LoadingSkeleton';
 import {
   deleteArtifactDraft,
@@ -59,9 +57,17 @@ import { ViewSidebar } from '../components/ViewSidebar';
 import { VIEW_SIDEBAR_GEOMETRY } from '../view-sidebar-geometry';
 import { AddToSpace, type AddToSpaceTarget } from '../components/spaces/AddToSpace';
 import { DetailPaneModal } from '../components/shared/DetailPaneModal';
-import { DetailPaneHeader } from '../components/shared/DetailPaneHeader';
-import { DetailPaneMenuTrigger } from '../components/shared/DetailPaneMenuTrigger';
+import { DetailPaneHeader, metadataItems } from '../components/shared/DetailPaneHeader';
+import { command, useRegisterCommands, type RegistryCommand } from '../commands';
 import { SidebarSearchFilterHeader } from '../components/shared/SidebarSearchFilterHeader';
+import { SidebarItemBadge, SidebarItemRow } from '../components/shared/SidebarItemRow';
+import { arrangedNavigationRows, SidebarArrangedList, storedSidebarSort, useSidebarArrangement } from '../components/shared/SidebarArrangement';
+import { EntityFilterMenu, entityFilterCount, useEntityQuery } from '../components/shared/EntityFilterMenu';
+import { entityQueryModel, matchesEntityFilter, parseEntityFilter, withFieldValues } from '../query/entity-filter';
+import { sortEntityRows } from '../query/entity-sort';
+import { useProjectLabels } from '../hooks/useProjectLabels';
+import { useSidebarFold } from '../components/shared/sidebar-fold';
+import { ARTIFACT_DECLARATION } from '../types/entity-metadata';
 import { DetailPaneShell, type DetailPanePresentation } from '../components/shared/DetailPaneShell';
 import { DetailPaneNotice } from '../components/shared/DetailPaneNotice';
 import { useViewActive, useRegisterInitialRouteLoad } from '../app-shell';
@@ -72,69 +78,46 @@ import { readPersistedViewState, usePersistedViewState } from '../hooks/usePersi
 type ArtifactsViewProps = {
   /** The typed ref of an `/artifact/<ref>` path. */
   entityRef?: string | null;
-  initialRepo?: string;
   initialRole?: string;
   sidebarHidden?: boolean;
 };
 
-type ArtifactFilters = {
-  q: string;
-  repo: string;
-  provider: string;
-  role: string;
-  custody: string;
-  availability: string;
-  scheme: string;
-  location: string;
-};
+/** The filters the list request applies; every other field of the query filters the rows it returns. */
+const ARTIFACT_REQUEST_FIELDS = ['provider', 'role', 'custody', 'availability', 'scheme', 'location'] as const;
 
-type ArtifactSortField = 'updated' | 'title' | 'created' | 'versions';
-type ArtifactSortDirection = 'asc' | 'desc';
+const ARTIFACT_QUERY_MODEL = entityQueryModel(ARTIFACT_DECLARATION);
+
+const EMPTY_SERIES: ArtifactSeriesSummary[] = [];
 
 type ArtifactListViewState = {
-  filters: ArtifactFilters;
-  sortField: ArtifactSortField;
-  sortDirection: ArtifactSortDirection;
+  query: string;
   selectedSeriesRef: string | null;
   selectedVersionNo: number | null;
 };
 
-const EMPTY_FILTERS: ArtifactFilters = {
-  q: '',
-  repo: '',
-  provider: '',
-  role: '',
-  custody: '',
-  availability: '',
-  scheme: '',
-  location: '',
-};
-
 const DEFAULT_ARTIFACT_LIST_STATE: ArtifactListViewState = {
-  filters: EMPTY_FILTERS,
-  sortField: 'updated',
-  sortDirection: 'desc',
+  query: '',
   selectedSeriesRef: null,
   selectedVersionNo: null,
 };
 
 const ARTIFACT_LIST_STATE_KEY = 'mandible:artifacts:list-controls:v1';
 
+/** The query of a state saved before the list kept one: its search text, then a token per facet. */
+function legacyArtifactQuery(filters: Record<string, unknown>): string {
+  return [
+    typeof filters.q === 'string' ? filters.q.trim() : '',
+    ...ARTIFACT_REQUEST_FIELDS.map((key) => (typeof filters[key] === 'string' && filters[key] && !/\s/.test(filters[key] as string)
+      ? `${key}:${filters[key] as string}` : '')),
+  ].filter(Boolean).join(' ');
+}
+
+
 function normalizeArtifactListViewState(value: unknown): ArtifactListViewState {
   const record = value && typeof value === 'object' ? value as Record<string, unknown> : {};
-  const rawFilters = record.filters && typeof record.filters === 'object'
-    ? record.filters as Record<string, unknown>
-    : {};
-  const filters = Object.fromEntries(
-    Object.keys(EMPTY_FILTERS).map((key) => [key, typeof rawFilters[key] === 'string' ? rawFilters[key] : '']),
-  ) as ArtifactFilters;
-  const sortFields: ArtifactSortField[] = ['updated', 'title', 'created', 'versions'];
   return {
-    filters,
-    sortField: sortFields.includes(record.sortField as ArtifactSortField)
-      ? record.sortField as ArtifactSortField
-      : 'updated',
-    sortDirection: record.sortDirection === 'asc' ? 'asc' : 'desc',
+    query: typeof record.query === 'string' ? record.query
+      : record.filters && typeof record.filters === 'object' ? legacyArtifactQuery(record.filters as Record<string, unknown>) : '',
     selectedSeriesRef: typeof record.selectedSeriesRef === 'string' && record.selectedSeriesRef.trim()
       ? record.selectedSeriesRef
       : null,
@@ -177,19 +160,20 @@ function seedArtifactRouteResolution(resolution: EntityRouteResolution): void {
   if (detail && queryClient.getQueryData(queryKey) === undefined) queryClient.setQueryData(queryKey, detail as unknown as ArtifactResolveResult);
 }
 
-function artifactSeriesListRequest(filters: ArtifactFilters): ArtifactQueryParams {
+function artifactSeriesListRequest(query: string): ArtifactQueryParams {
+  const filter = parseEntityFilter(ARTIFACT_QUERY_MODEL, query);
   return {
-    q: filters.q || undefined,
-    repo: filters.repo || undefined,
-    provider: filters.provider || undefined,
-    role: filters.role || undefined,
-    custody: filters.custody || undefined,
-    availability: filters.availability || undefined,
-    scheme: filters.scheme || undefined,
-    location: filters.location || undefined,
+    q: filter.text || undefined,
+    ...Object.fromEntries(ARTIFACT_REQUEST_FIELDS.map((key) => [key, filter.values[key]?.[0]])),
     limit: 200,
     summary: true,
   };
+}
+
+/** The search text and location of a query, which bound the rows its facet values come from. */
+function artifactFacetRequest(query: string): ArtifactQueryParams {
+  const filter = parseEntityFilter(ARTIFACT_QUERY_MODEL, query);
+  return { q: filter.text || undefined, location: filter.values.location?.[0], limit: 500, summary: true };
 }
 
 type BundleMemberPreview = {
@@ -233,7 +217,6 @@ function isAbortError(error: unknown): boolean {
 
 export function ArtifactsView({
   entityRef = null,
-  initialRepo,
   initialRole,
   sidebarHidden = false,
 }: ArtifactsViewProps): JSX.Element {
@@ -251,7 +234,7 @@ export function ArtifactsView({
     normalizeArtifactListViewState,
     DEFAULT_ARTIFACT_LIST_STATE,
   );
-  const { filters, sortField, sortDirection } = listViewState;
+  const { query } = listViewState;
   const active = useViewActive();
   const [selection, setSelection] = useState(() => ({
     reference: initialRef ?? null,
@@ -278,26 +261,45 @@ export function ArtifactsView({
   }
   useEffect(() => {
     setListViewState((current) => {
-      const repo = initialRepo || current.filters.repo;
-      const role = initialRole || current.filters.role;
-      return repo === current.filters.repo && role === current.filters.role ? current
-        : { ...current, filters: { ...current.filters, repo, role } };
+      let next = current.query;
+      if (initialRole) next = withFieldValues(ARTIFACT_QUERY_MODEL, next, 'role', [initialRole]);
+      return next === current.query ? current : { ...current, query: next };
     });
-  }, [initialRepo, initialRole, setListViewState]);
+  }, [initialRole, setListViewState]);
 
-  const listQuery = useQuery({ ...artifactListOptions(artifactSeriesListRequest(filters)), enabled: active }, queryClient);
-  const facetQuery = useQuery({ ...artifactListOptions({
-    q: filters.q || undefined, location: filters.location || undefined, limit: 500, summary: true,
-  }), enabled: active }, queryClient);
-  const series = useMemo(() => sortArtifactSeries(listQuery.data ?? [], sortField, sortDirection), [listQuery.data, sortField, sortDirection]);
-  const facetOptions = useMemo(() => buildFacetOptions(facetQuery.data ?? []), [facetQuery.data]);
+  const setQuery = (next: string) => setListViewState((current) => ({ ...current, query: next }));
+  const listQuery = useQuery({ ...artifactListOptions(artifactSeriesListRequest(query)), enabled: active }, queryClient);
+  const facetQuery = useQuery({ ...artifactListOptions(artifactFacetRequest(query)), enabled: active }, queryClient);
+  const projectLabel = useProjectLabels();
+  const artifactQuery = useEntityQuery(ARTIFACT_DECLARATION, query, facetQuery.data ?? EMPTY_SERIES, projectLabel);
+  const series = useMemo(() => {
+    const rowFilter = {
+      text: '',
+      values: Object.fromEntries(Object.entries(artifactQuery.filter.values)
+        .filter(([key]) => !(ARTIFACT_REQUEST_FIELDS as readonly string[]).includes(key))),
+    };
+    return (listQuery.data ?? []).filter((entry) => matchesEntityFilter(artifactQuery.model, rowFilter, entry));
+  }, [artifactQuery.filter, artifactQuery.model, listQuery.data]);
   const registerInitialRead = useRegisterInitialRouteLoad();
   useEffect(() => {
-    if (active) registerInitialRead(queryClient.fetchQuery(artifactListOptions(artifactSeriesListRequest(filters))));
+    if (active) registerInitialRead(queryClient.fetchQuery(artifactListOptions(artifactSeriesListRequest(query))));
   }, [active, registerInitialRead]);
 
-  const defaultSeriesRef = !selection.reference && !routeSelection.hasDeepLink && series[0]
-    ? seriesRef(series[0]) : null;
+  const searchingArtifacts = Boolean(artifactQuery.filter.text.trim());
+  const fold = useSidebarFold('artifacts', searchingArtifacts);
+  const arrangement = useSidebarArrangement<ArtifactSeriesSummary>({
+    view: 'artifacts',
+    declaration: ARTIFACT_DECLARATION,
+    rows: series,
+    getId: seriesRef,
+    projectLabel,
+    rowLabel: seriesTitle,
+    searching: searchingArtifacts,
+    filtered: searchingArtifacts || artifactQuery.constrained > 0,
+  });
+  const firstSeries = arrangement.sections[0]?.rows[0];
+  const defaultSeriesRef = !selection.reference && !routeSelection.hasDeepLink && firstSeries
+    ? seriesRef(firstSeries) : null;
   useEffect(() => {
     if (!defaultSeriesRef) return;
     setSelection((current) => current.reference || current.seriesRef ? current
@@ -336,8 +338,13 @@ export function ArtifactsView({
     setSelection({ reference: null, seriesRef: ref, versionNo: null });
     writeArtifactRoute(ref, null, lastWrittenRouteRef);
   }, []);
+  const navigationRows = arrangedNavigationRows(arrangement, fold);
+  const navigationIndex = new Map(navigationRows.map((entry, index) => [entry.key, index]));
   const artifactListNavigation = useSidebarListNavigation({
-    items: series, getKey: seriesRef, selectedKey: selectedSeriesRef, onSelect: selectSeries,
+    items: navigationRows,
+    getKey: (entry) => entry.key,
+    selectedKey: navigationRows.find((entry) => seriesRef(entry.row) === selectedSeriesRef)?.key ?? null,
+    onSelect: (entry) => selectSeries(entry.row),
   });
   const selectVersion = (versionNo: number | null) => {
     if (!selectedSeriesRef) return;
@@ -352,24 +359,6 @@ export function ArtifactsView({
     void queryClient.invalidateQueries({ queryKey: detailKeys.artifacts });
   }, []);
 
-  const updateFilter = (key: keyof ArtifactFilters, value: string) => {
-    setListViewState((current) => ({
-      ...current,
-      filters: { ...current.filters, [key]: value },
-    }));
-  };
-
-  const clearFilters = () => {
-    setListViewState((current) => ({
-      ...DEFAULT_ARTIFACT_LIST_STATE,
-      selectedSeriesRef: current.selectedSeriesRef,
-      selectedVersionNo: current.selectedVersionNo,
-    }));
-  };
-
-  const activeFilterCount = Object.values(filters).filter(Boolean).length
-    + Number(sortField !== DEFAULT_ARTIFACT_LIST_STATE.sortField)
-    + Number(sortDirection !== DEFAULT_ARTIFACT_LIST_STATE.sortDirection);
   return (
     <div className="artifacts-view">
       <ViewSidebar
@@ -379,8 +368,9 @@ export function ArtifactsView({
         hidden={sidebarHidden}
         header={
           <SidebarSearchFilterHeader
-            value={filters.q}
-            onValueChange={(value) => updateFilter('q', value)}
+            value={query}
+            onValueChange={setQuery}
+            complete={artifactQuery.complete}
             placeholder="Search artifacts"
             searchAriaLabel="Search artifacts"
             clearAriaLabel="Clear artifact search"
@@ -388,8 +378,7 @@ export function ArtifactsView({
               ariaLabel: 'Artifact filters',
               title: 'Artifact filters',
               open: advancedOpen,
-              active: activeFilterCount > 0,
-              count: activeFilterCount,
+              count: entityFilterCount(artifactQuery, arrangement.sort),
               onToggle: () => setAdvancedOpen((open) => !open),
             }}
             panel={advancedOpen ? {
@@ -398,64 +387,48 @@ export function ArtifactsView({
               ariaLabel: 'Artifact filter and sort controls',
               onDismiss: () => setAdvancedOpen(false),
               children: (
-                <>
-                <div className="sidebar-search-filter__section sidebar-search-filter__section--header">
-                  <span>Filters and sorting</span>
-                  <button type="button" className="sidebar-search-filter__clear-action" onClick={clearFilters}>Reset</button>
-                </div>
-                <div className="sidebar-search-filter__section">
-                  <span className="sidebar-search-filter__label">Sort</span>
-                  <FacetSelect label="Field" value={sortField} options={['updated', 'title', 'created', 'versions']} onChange={(value) => setListViewState((current) => ({ ...current, sortField: value as ArtifactSortField }))} />
-                  <div className="sidebar-search-filter__options sidebar-search-filter__options--segmented">
-                    {(['asc', 'desc'] as ArtifactSortDirection[]).map((direction) => (
-                      <button key={direction} type="button" className={`sidebar-search-filter__option${sortDirection === direction ? ' sidebar-search-filter__option--active' : ''}`} aria-pressed={sortDirection === direction} onClick={() => setListViewState((current) => ({ ...current, sortDirection: direction }))}>
-                        {direction === 'asc' ? 'Ascending' : 'Descending'}
-                      </button>
-                    ))}
-                  </div>
-                </div>
-                <div className="sidebar-search-filter__section">
-                <span className="sidebar-search-filter__label">Facets</span>
-                <FacetSelect label="Location" value={filters.scheme} options={facetOptions.schemes} onChange={(value) => updateFilter('scheme', value)} />
-                <FacetSelect label="Custody" value={filters.custody} options={facetOptions.custodies} onChange={(value) => updateFilter('custody', value)} />
-                <FacetSelect label="Availability" value={filters.availability} options={facetOptions.availabilities} onChange={(value) => updateFilter('availability', value)} />
-                <FacetSelect label="Repo" value={filters.repo} options={facetOptions.repos} onChange={(value) => updateFilter('repo', value)} />
-                <FacetSelect label="Provider" value={filters.provider} options={facetOptions.providers} onChange={(value) => updateFilter('provider', value)} />
-                <FacetSelect label="Role" value={filters.role} options={facetOptions.roles} onChange={(value) => updateFilter('role', value)} />
-                <label className="sidebar-search-filter__field">
-                  <span>Path or locator</span>
-                  <input value={filters.location} placeholder="Path or locator" onInput={(e) => updateFilter('location', e.currentTarget.value)} />
-                </label>
-                </div>
-                </>
+                <EntityFilterMenu
+                  state={artifactQuery}
+                  query={query}
+                  onQueryChange={setQuery}
+                  groupBy={{ options: arrangement.groupByOptions, value: arrangement.groupBy, onChange: arrangement.setGroupBy }}
+                  sort={arrangement.sort}
+                />
               ),
             } : undefined}
           />
         }
         bodyClassName="artifacts-sidebar__list"
       >
-              {listQuery.isSuccess && series.length === 0 && <div className="artifacts-sidebar__empty">No artifacts</div>}
-              {series.map((entry, index) => {
-                const navigation = artifactListNavigation.getItemNavigationProps(entry, index);
-                return (
-                  <button
-                    key={seriesRef(entry)}
-                    ref={navigation.ref}
-                    type="button"
-                    tabIndex={navigation.tabIndex}
-                    aria-current={navigation['aria-current']}
-                    className={`sidebar-list-item artifacts-sidebar__item${seriesRef(entry) === selectedSeriesRef ? ' artifacts-sidebar__item--active' : ''}`}
-                    onKeyDown={navigation.onKeyDown}
-                    onClick={() => selectSeries(entry)}
-                  >
-                    <span className="artifacts-sidebar__name">{seriesTitle(entry)}</span>
-                    <span className="artifacts-sidebar__meta">
-                      <span>{shortSeriesId(seriesRef(entry))}</span>
-                      {entry.latest_artifact?.role ? <em>{entry.latest_artifact.role}</em> : null}
-                    </span>
-                  </button>
+              {listQuery.isSuccess && arrangement.sections.length === 0 && <div className="artifacts-sidebar__empty">No artifacts</div>}
+              <SidebarArrangedList
+                arrangement={arrangement}
+                fold={fold}
+                renderRow={(entry, place) => {
+                const navigation = artifactListNavigation.getItemNavigationProps(
+                  { key: place.key, row: entry, section: place.section },
+                  navigationIndex.get(place.key) ?? 0,
                 );
-              })}
+                return (
+                  <SidebarItemRow
+                    key={place.key}
+                    selectRef={navigation.ref}
+                    tabIndex={navigation.tabIndex}
+                    ariaCurrent={navigation['aria-current']}
+                    onKeyDown={navigation.onKeyDown}
+                    label={seriesTitle(entry)}
+                    selectionLabel={seriesTitle(entry)}
+                    selectionDescription={shortSeriesId(seriesRef(entry))}
+                    selected={seriesRef(entry) === selectedSeriesRef}
+                    onSelect={() => selectSeries(entry)}
+                    badges={entry.latest_artifact?.role ? <SidebarItemBadge>{entry.latest_artifact.role}</SidebarItemBadge> : undefined}
+                    actions={place.actions()}
+                    reorder={place.reorder}
+                    drag={place.drag}
+                  />
+                );
+                }}
+              />
       </ViewSidebar>
       <main className={`artifacts-detail${coherentSelectedArtifact && detailMetadataOpen ? ' artifacts-detail--metadata-open' : ''}`}>
         {isUnopenedEntityRoute(routeResolution) && (routeResolution.status !== 'resolving' || !coherentSelectedArtifact) ? (
@@ -476,6 +449,7 @@ export function ArtifactsView({
         )}
         {coherentSelectedArtifact && (
           <ArtifactDetail
+            headerPlacement="frame"
             artifact={coherentSelectedArtifact}
             detailError={detailError}
             resolution={resolution}
@@ -503,48 +477,11 @@ export function ArtifactsView({
   );
 }
 
-function FacetSelect({ label, value, options, onChange }: {
-  label: string;
-  value: string;
-  options: string[];
-  onChange: (value: string) => void;
-}): JSX.Element {
-  const renderedOptions = value && !options.includes(value)
-    ? [...options, value].sort()
-    : options;
-  return (
-    <label className="sidebar-search-filter__field">
-      <span>{label}</span>
-      <ChoiceDropdown label={label} prompt="Any" value={value}
-        choices={[{ value: '', label: 'Any' }, ...renderedOptions.map(option => ({ value: option, label: option }))]}
-        onChange={onChange} />
-    </label>
-  );
-}
-
-function sortArtifactSeries(
-  entries: ArtifactSeriesSummary[],
-  field: ArtifactSortField,
-  direction: ArtifactSortDirection,
-): ArtifactSeriesSummary[] {
-  const multiplier = direction === 'asc' ? 1 : -1;
-  return [...entries].sort((left, right) => {
-    let comparison: number;
-    if (field === 'title') {
-      comparison = seriesTitle(left).localeCompare(seriesTitle(right), undefined, { sensitivity: 'base' });
-    } else if (field === 'created') {
-      comparison = left.created_at - right.created_at;
-    } else if (field === 'versions') {
-      comparison = left.version_count - right.version_count;
-    } else {
-      comparison = left.updated_at - right.updated_at;
-    }
-    return comparison * multiplier || seriesRef(left).localeCompare(seriesRef(right));
-  });
-}
 
 export type ArtifactDetailProps = {
   presentation?: DetailPanePresentation;
+  /** 'frame' puts the entity header in the window's top bar; for the view's own detail pane. */
+  headerPlacement?: 'pane' | 'frame';
   artifact: ArtifactRecord;
   detailError?: string | null;
   resolution: ArtifactResolveResult | null;
@@ -568,6 +505,7 @@ export type ArtifactDetailProps = {
 
 export function ArtifactDetail({
   presentation = 'main',
+  headerPlacement = 'pane',
   artifact,
   detailError = null,
   resolution,
@@ -594,17 +532,9 @@ export function ArtifactDetail({
     preview && (preview.kind === 'json' || preview.kind === 'text') && preview.autoFormatted,
   );
   const [jsonView, setJsonView] = useState<'formatted' | 'raw'>('formatted');
-  const [actionsOpen, setActionsOpen] = useState(false);
   const [spacePickerOpen, setSpacePickerOpen] = useState(false);
   const [metadataOpen, setMetadataOpen] = useState(false);
-  const actionsTriggerRef = useRef<HTMLButtonElement>(null);
-  const actionsMenuRef = useRef<HTMLDivElement>(null);
-  const actionsMenuStyle = useAnchoredMenu({
-    open: actionsOpen,
-    anchorRef: actionsTriggerRef,
-    menuRef: actionsMenuRef,
-    onDismiss: () => setActionsOpen(false),
-  });
+  const actionsRef = useRef<HTMLDivElement>(null);
   const headerRef = useRef<HTMLElement>(null);
   const historyPanelRef = useRef<HTMLDivElement>(null);
   // Resolve a project scope for the Add-to-Space picker. Artifacts are not
@@ -625,9 +555,8 @@ export function ArtifactDetail({
   const canonicalSeriesRef = series ? canonicalArtifactSeriesRef(series.id) : '';
   const immutableArtifactRef = artifact.id;
   const selectedArtifactRef = selectedVersion?.id || immutableArtifactRef;
-  const headerShortId = seriesRefValue ? shortSeriesId(seriesRefValue) : shortArtifactId(artifact.id);
   const headerCopyValue = canonicalSeriesRef || immutableArtifactRef;
-  const headerCopyLabel = series ? 'Copy artifact series ref' : 'Copy artifact ref';
+  const latestVersionNo = versions.length > 0 ? Math.max(...versions.map(version => version.version_no)) : null;
   const createdUpdated = artifactCreatedUpdated(artifact, series, versions);
   const identityRows: MetadataRow[] = [
     ['Series', seriesRefValue, true, canonicalSeriesRef],
@@ -810,11 +739,6 @@ export function ArtifactDetail({
     };
   }, [diffOpen, markdownArtifact, previousVersion, selectedVersion]);
 
-  const closeActionsAfter = (callback: () => void) => {
-    callback();
-    setActionsOpen(false);
-  };
-
   const externalOpenState = content?.status === 'available' && content.source
     ? { enabled: true, reason: '' }
     : { enabled: false, reason: content?.reason ?? 'Artifact material is not available as a local file.' };
@@ -854,7 +778,6 @@ export function ArtifactDetail({
   };
 
   const openSelectedArtifactExternally = async () => {
-    setActionsOpen(false);
     setOpeningExternally(true);
     setOpenError(null);
     try {
@@ -1088,6 +1011,38 @@ export function ArtifactDetail({
     </>
   );
 
+  const custodyRole = [artifact.custody_mode, artifact.role].filter(Boolean).join(' · ');
+  const artifactCommands: RegistryCommand[] = [
+    command('artifact.openExternally', {
+      display: openingExternally, ...openingExternally ? { enabled: false, reason: 'Opening' } : externalOpenState,
+      run: () => void openSelectedArtifactExternally(),
+    }),
+    command('artifact.createBriefing', {
+      display: briefingCreating, ...briefingCreating ? { enabled: false, reason: 'Creating' } : briefingCreateState,
+      run: () => void createBriefing(),
+    }),
+    command('artifact.addToSpace', {
+      ...spaceActionDisabled ? { enabled: false, reason: 'No project context for Spaces' } : ENABLED,
+      run: () => setSpacePickerOpen(true),
+    }),
+    command('artifact.showMetadata', { ...ENABLED, run: () => setMetadataOpen(true) }),
+    ...(formattedPreviewAvailable ? [command('artifact.toggleJsonView', {
+      display: jsonView === 'formatted', ...ENABLED, run: () => setJsonView(view => view === 'formatted' ? 'raw' : 'formatted'),
+    })] : []),
+    command('artifact.edit', {
+      display: Boolean(draft),
+      ...!editableState.editable ? { enabled: false, reason: editableState.reason }
+        : draftSaving ? { enabled: false, reason: 'Saving draft' } : ENABLED,
+      run: () => void startEdit(),
+    }),
+    command('artifact.versionHistory', { ...ENABLED, run: onToggleVersionHistory }),
+    command('artifact.diffPrevious', {
+      display: diffOpen, ...selectedVersion && previousVersion ? ENABLED : { enabled: false, reason: 'No previous version' },
+      run: () => setDiffOpen(open => !open),
+    }),
+  ];
+  useRegisterCommands(presentation === 'main' ? artifactCommands : NO_ARTIFACT_COMMANDS);
+
   const sourceError = (markdownArtifact ? sourceQuery.error?.message : undefined) ?? contentError;
   const comparisonError = markdownArtifact ? markdownComparison.error?.message : diffError;
   const detailFailures = [
@@ -1103,6 +1058,7 @@ export function ArtifactDetail({
   return (
     <DetailPaneShell
       presentation={presentation}
+      headerPlacement={headerPlacement}
       className="artifact-detail"
       headerClassName="artifact-detail__header"
       bodyClassName={`artifact-detail__pane${metadataOpen ? ' artifact-detail__pane--metadata-open' : ''}`}
@@ -1116,163 +1072,30 @@ export function ArtifactDetail({
       header={(
         <DetailPaneHeader
           presentation={presentation}
-          variant="versioned"
-          identity={{
-            displayRef: headerShortId,
-            canonicalRef: headerCopyValue,
-            copyLabel: headerCopyLabel,
-          }}
+          variant="entity"
+          identity={{ ref: shortIdentityRef(headerCopyValue), link: { entity: 'artifact', ref: seriesRefValue || shortRouteId(artifact.id) } }}
           title={detailIdentity.title}
-          supportingMetadata={(
-            <div className="artifact-detail__header-context">
-              <span className="artifact-detail__subline">
-                {[
-                  detailIdentity.filename ? `File: ${detailIdentity.filename}` : '',
-                  artifact.custody_mode,
-                  artifact.role,
-                ].filter(Boolean).join(' · ')}
-              </span>
-              <span className="artifact-detail__dates">
-                <span>Created: {formatTime(createdUpdated.created)}</span>
-                <span>Updated: {formatTime(createdUpdated.updated)}</span>
-              </span>
-            </div>
-          )}
-          state={selectedVersionNo === null ? 'Latest' : undefined}
-          selector={{
+          metadata={metadataItems(detailIdentity.filename, custodyRole, `Updated ${formatTime(createdUpdated.updated)}`)}
+          menu={{
+            commands: artifactCommands,
+            metadata: [{ label: 'Created', value: formatTime(createdUpdated.created) }],
+          }}
+          versions={latestVersionNo === null ? undefined : {
             label: 'Artifact version',
-            control: (
-              <ChoiceDropdown label="Artifact version" prompt="History"
-                value={selectedVersionNo === null ? '' : String(selectedVersionNo)}
-                choices={[{ value: '', label: 'Latest' }, ...versions.map(version => ({
-                  value: String(version.version_no), label: `v${version.version_no}${version.label ? ` · ${version.label}` : ''}`,
-                }))]}
-                onChange={value => onVersionChange(value ? Number(value) : null)} />
-            ),
-            selectedCanonicalRef: selectedArtifactRef,
-            copyLabel: 'Copy selected artifact-version reference',
+            selected: String(selectedVersionNo ?? latestVersionNo),
+            items: versions.map(version => ({
+              id: String(version.version_no), number: version.version_no, label: version.label || undefined,
+              copyRef: shortIdentityRef(version.id),
+            })),
+            onSelect: value => onVersionChange(Number(value)),
+            follow: { following: selectedVersionNo === null, onFollow: () => onVersionChange(null) },
           }}
           actions={(
-          <div className="artifact-detail__actions">
+          <div ref={actionsRef} className="artifact-detail__actions">
             {(editing || (markdownArtifact || showLineSource) && readReviewSource !== undefined) &&
               <DocumentCommentsButton controller={noteReview.surfaceProps.controller} count={visibleNotes.length} />}
-            <DetailPaneMenuTrigger
-              buttonRef={actionsTriggerRef}
-              label="Artifact actions"
-              expanded={actionsOpen}
-              onClick={() => setActionsOpen((open) => !open)}
-            />
-            {actionsOpen && (
-              <div
-                ref={actionsMenuRef}
-                className="artifact-detail__actions-menu app-anchored-menu"
-                role="menu"
-                popover="manual"
-                style={actionsMenuStyle}
-              >
-                <button
-                  type="button"
-                  className="artifact-detail__actions-item"
-                  role="menuitem"
-                  disabled={!externalOpenState.enabled || openingExternally}
-                  {...appTip(externalOpenState.enabled ? 'Open with the OS default application' : externalOpenState.reason)}
-                  onClick={() => void openSelectedArtifactExternally()}
-                >
-                  {openingExternally ? 'Opening…' : 'Open externally'}
-                </button>
-                <button
-                  type="button"
-                  className="artifact-detail__actions-item"
-                  role="menuitem"
-                  disabled={!briefingCreateState.enabled || briefingCreating}
-                  {...appTip(briefingCreateState.enabled ? 'Create a new Briefing from this exact selected version' : briefingCreateState.reason)}
-                  onClick={() => closeActionsAfter(() => void createBriefing())}
-                >
-                  {briefingCreating ? 'Creating briefing…' : 'Create briefing'}
-                </button>
-                <button
-                  type="button"
-                  className="artifact-detail__actions-item"
-                  role="menuitem"
-                  disabled={spaceActionDisabled}
-                  {...appTip(!spaceProjectId ? 'No project context for Spaces' : 'Add to Space')}
-                  onClick={() => closeActionsAfter(() => setSpacePickerOpen(true))}
-                >
-                  Add to Space
-                </button>
-                <button
-                  type="button"
-                  className="artifact-detail__actions-item"
-                  role="menuitem"
-                  onClick={() => closeActionsAfter(() => setMetadataOpen(true))}
-                >
-                  Show metadata
-                </button>
-                {formattedPreviewAvailable && (
-                  <>
-                    <button
-                      type="button"
-                      className={`artifact-detail__actions-item${jsonView === 'formatted' ? ' artifact-detail__actions-item--active' : ''}`}
-                      role="menuitemradio"
-                      aria-checked={jsonView === 'formatted'}
-                      onClick={() => closeActionsAfter(() => setJsonView('formatted'))}
-                    >
-                      Formatted JSON
-                      {jsonView === 'formatted' ? <Icon name="menuSelected" className="artifact-detail__actions-item-check" /> : null}
-                    </button>
-                    <button
-                      type="button"
-                      className={`artifact-detail__actions-item${jsonView === 'raw' ? ' artifact-detail__actions-item--active' : ''}`}
-                      role="menuitemradio"
-                      aria-checked={jsonView === 'raw'}
-                      onClick={() => closeActionsAfter(() => setJsonView('raw'))}
-                    >
-                      Raw JSON
-                      {jsonView === 'raw' ? <Icon name="menuSelected" className="artifact-detail__actions-item-check" /> : null}
-                    </button>
-                  </>
-                )}
-                <button
-                  type="button"
-                  className="artifact-detail__actions-item"
-                  role="menuitem"
-                  disabled={!editableState.editable || draftSaving}
-                  {...appTip(editableState.editable ? 'Edit artifact content' : editableState.reason)}
-                  onClick={() => closeActionsAfter(() => void startEdit())}
-                >
-                  {draft ? 'Resume draft' : 'Edit content'}
-                </button>
-                <button
-                  type="button"
-                  className="artifact-detail__actions-item"
-                  role="menuitem"
-                  onClick={() => closeActionsAfter(onToggleVersionHistory)}
-                >
-                  Version history
-                </button>
-                {selectedVersionNo !== null && (
-                  <button
-                    type="button"
-                    className="artifact-detail__actions-item"
-                    role="menuitem"
-                    onClick={() => closeActionsAfter(() => onVersionChange(null))}
-                  >
-                    Jump to latest
-                  </button>
-                )}
-                <button
-                  type="button"
-                  className="artifact-detail__actions-item"
-                  role="menuitem"
-                  disabled={!selectedVersion || !previousVersion}
-                  onClick={() => closeActionsAfter(() => setDiffOpen((open) => !open))}
-                >
-                  {diffOpen ? 'Hide diff' : 'Diff vs previous'}
-                </button>
-              </div>
-            )}
             <AddToSpace
-              anchorRef={actionsTriggerRef}
+              anchorRef={actionsRef}
               projectId={spaceProjectId}
               targets={spaceTargets}
               label="Add to Space"
@@ -1288,7 +1111,7 @@ export function ArtifactDetail({
       overlays={overlays}
     >
         {resolution?.warnings?.includes('series_latest_not_pinned') && (
-          <div className="artifact-detail__warning">series_latest_not_pinned</div>
+          <DetailPaneNotice severity="warning" density="compact">This reference names no version; it shows the latest.</DetailPaneNotice>
         )}
         <ArtifactEditorSection
           draft={editMode ? draft : null}
@@ -1455,6 +1278,9 @@ type ArtifactEditableState = {
   mediaType: string | null;
 };
 
+const ENABLED = { enabled: true } as const;
+const NO_ARTIFACT_COMMANDS: readonly RegistryCommand[] = [];
+
 function artifactEditableState(
   artifact: ArtifactRecord,
   content: ArtifactContentResult | null,
@@ -1526,7 +1352,7 @@ function ArtifactEditorSection({
   onClose,
 }: {
   draft: ArtifactDraftRecord | null;
-  children: ComponentChildren;
+  children: ReactNode;
   label: string;
   note: string;
   saving: boolean;
@@ -1556,21 +1382,25 @@ function ArtifactEditorSection({
             </div>
           </div>
           {draft.stale && (
-            <div className="artifact-detail__warning artifact-editor__stale">
-              <span>Draft based on v{draft.base_version_no}; v{draft.latest_version_no} exists.</span>
-              <button type="button" onClick={onPublishStale}>Publish anyway</button>
-              <button type="button" onClick={onRebase}>Rebase draft</button>
-              <button type="button" onClick={onDiscard}>Discard draft</button>
-            </div>
+            <DetailPaneNotice
+              severity="warning"
+              density="compact"
+              title={`v${draft.latest_version_no} exists`}
+              actions={<>
+                <button type="button" className="btn btn--ghost btn--sm" onClick={onPublishStale}>Publish anyway</button>
+                <button type="button" className="btn btn--ghost btn--sm" onClick={onRebase}>Rebase draft</button>
+                <button type="button" className="btn btn--ghost btn--sm" onClick={onDiscard}>Discard draft</button>
+              </>}
+            >Draft based on v{draft.base_version_no}.</DetailPaneNotice>
           )}
           <div className="artifact-editor__fields">
             <label>
               <span>Version label</span>
-              <input value={label} onInput={(event) => onLabelChange(event.currentTarget.value)} placeholder="Optional label" />
+              <input value={label} onChange={(event) => onLabelChange(event.currentTarget.value)} placeholder="Optional label" />
             </label>
             <label>
               <span>Version note</span>
-              <input value={note} onInput={(event) => onNoteChange(event.currentTarget.value)} placeholder="Optional note" />
+              <input value={note} onChange={(event) => onNoteChange(event.currentTarget.value)} placeholder="Optional note" />
             </label>
           </div>
         </>
@@ -1632,7 +1462,7 @@ function PreviewSection({
         {!showPreview && contentLoading && <div className="artifacts-empty" role="status">Loading preview...</div>}
         {!showPreview && !contentLoading && contentError && <div className="artifacts-empty">Content unavailable.</div>}
         {showPreview && content?.warnings?.map((warning) => (
-        <div key={warning} className="artifact-detail__warning">{warning}</div>
+          <DetailPaneNotice key={warning} severity="warning" density="compact">{warning}</DetailPaneNotice>
         ))}
         {showPreview && preview.kind === 'bundle' && <BundlePreview preview={preview} />}
         {showPreview && preview.kind === 'json' && (
@@ -1882,49 +1712,6 @@ function KeyValue({ rows }: { rows: Array<[string, string]> }): JSX.Element {
   return <MetadataKeyValue rows={rows} />;
 }
 
-function buildFacetOptions(series: ArtifactSeriesSummary[]): {
-  schemes: string[];
-  custodies: string[];
-  availabilities: string[];
-  repos: string[];
-  providers: string[];
-  roles: string[];
-} {
-  const schemes = new Set<string>();
-  const custodies = new Set<string>();
-  const availabilities = new Set<string>();
-  const repos = new Set<string>();
-  const providers = new Set<string>();
-  const roles = new Set<string>();
-  for (const entry of series) {
-    const artifact = entry.latest_artifact;
-    if (!artifact) {
-      if (entry.repo_id) repos.add(entry.repo_id);
-      continue;
-    }
-    if (artifact.custody_mode) custodies.add(artifact.custody_mode);
-    availabilities.add(artifact.availability);
-    if (artifact.home_repo_id) repos.add(artifact.home_repo_id);
-    if (artifact.provider_id) providers.add(artifact.provider_id);
-    if (artifact.role) roles.add(artifact.role);
-    for (const alias of artifact.aliases ?? []) {
-      schemes.add(alias.scheme);
-    }
-    for (const scheme of artifact.alias_schemes ?? []) {
-      schemes.add(scheme);
-    }
-    const uriScheme = artifact.uri.match(/^([a-z][a-z0-9+.-]*):/i)?.[1];
-    if (uriScheme) schemes.add(uriScheme.toLowerCase());
-  }
-  return {
-    schemes: [...schemes].sort(),
-    custodies: [...custodies].sort(),
-    availabilities: [...availabilities].sort(),
-    repos: [...repos].sort(),
-    providers: [...providers].sort(),
-    roles: [...roles].sort(),
-  };
-}
 
 function seriesRef(series: ArtifactSeriesSummary): string {
   return series.ref || canonicalArtifactSeriesRef(series.id);
@@ -2280,15 +2067,12 @@ export async function warmInitialData(params: Record<string, string>): Promise<v
     normalizeArtifactListViewState,
     DEFAULT_ARTIFACT_LIST_STATE,
   );
-  const listFilters = {
-    ...viewState.filters,
-    repo: params.repo || viewState.filters.repo,
-    role: params.role || viewState.filters.role,
-  };
-  const ordered = sortArtifactSeries(
-    await queryClient.fetchQuery(artifactListOptions(artifactSeriesListRequest(listFilters))),
-    viewState.sortField,
-    viewState.sortDirection,
+  let listQuery = viewState.query;
+  if (params.role) listQuery = withFieldValues(ARTIFACT_QUERY_MODEL, listQuery, 'role', [params.role]);
+  const ordered = sortEntityRows(
+    ARTIFACT_DECLARATION,
+    storedSidebarSort('artifacts', ARTIFACT_DECLARATION),
+    await queryClient.fetchQuery(artifactListOptions(artifactSeriesListRequest(listQuery))),
   );
 
   const selectedSeriesRef = viewState.selectedSeriesRef ?? (ordered[0] ? seriesRef(ordered[0]) : null);

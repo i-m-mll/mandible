@@ -157,7 +157,7 @@ const checks = {
         const report = (node, message) =>
           problems.push(`${file}:${source.getLineAndCharacterOfPosition(node.getStart()).line + 1}: ${message}`);
         const visit = (node) => {
-          if (ts.isImportDeclaration(node) && /^@testing-library\/(?:preact|dom)$/.test(node.moduleSpecifier.text)) {
+          if (ts.isImportDeclaration(node) && /^@testing-library\/(?:react|dom)$/.test(node.moduleSpecifier.text)) {
             report(node, 'imports Testing Library directly; import it from ./helpers/dom.js');
           }
           if (ts.isCallExpression(node)) {

@@ -3,19 +3,13 @@ import path from "node:path";
 import { randomUUID } from "node:crypto";
 
 import { getMandibleHomePath } from "./platform-paths.js";
-import type { SidebarOrderPreference, SidebarOrderPreferenceValue } from "./contracts.js";
-
-export type ChatShownProject = {
-  projectId: string;
-  checkoutId: string;
-};
-
-export type ChatShownProjectsPreference = {
-  version: 1;
-  key: "chat_shown_projects";
-  value: ChatShownProject[];
-  revision: number;
-};
+import {
+  SIDEBAR_PIN_VIEWS,
+  type SidebarCategory,
+  type SidebarOrderPreference,
+  type SidebarOrderPreferenceValue,
+  type SidebarPinView,
+} from "./contracts.js";
 
 export type HostAppTheme = "system" | "light" | "dark";
 
@@ -31,7 +25,6 @@ type HostUserPreferencesFile = {
   userId: string;
   revision: number;
   settings: {
-    chatShownProjects: ChatShownProject[];
     appTheme: HostAppTheme | null;
   };
 };
@@ -49,14 +42,13 @@ export class HostUserPreferencesError extends Error {
 export class HostUserPreferencesRevisionConflict extends Error {
   constructor(
     public readonly expectedRevision: number,
-    public readonly current: ChatShownProjectsPreference | AppThemePreference | SidebarOrderPreference,
+    public readonly current: AppThemePreference | SidebarOrderPreference,
   ) {
     super(`Host preference revision conflict: expected ${expectedRevision}, found ${current.revision}`);
     this.name = "HostUserPreferencesRevisionConflict";
   }
 }
 
-const MAX_SHOWN_PROJECTS = 500;
 export const MAX_ORDERED_SIDEBAR_IDS = 1000;
 const LOCK_WAIT_MS = 2_000;
 const LOCK_STALE_MS = 30_000;
@@ -77,23 +69,6 @@ function safeUserId(userId: string): string {
   return userId;
 }
 
-export function normalizeChatShownProjects(value: unknown): ChatShownProject[] | null {
-  if (!Array.isArray(value) || value.length > MAX_SHOWN_PROJECTS) return null;
-  const normalized: ChatShownProject[] = [];
-  const seen = new Set<string>();
-  for (const candidate of value) {
-    if (!candidate || typeof candidate !== "object" || Array.isArray(candidate)) return null;
-    const record = candidate as Record<string, unknown>;
-    if (typeof record.projectId !== "string" || typeof record.checkoutId !== "string") return null;
-    const projectId = record.projectId.trim();
-    const checkoutId = record.checkoutId.trim();
-    if (!projectId || !checkoutId || seen.has(projectId)) return null;
-    seen.add(projectId);
-    normalized.push({ projectId, checkoutId });
-  }
-  return normalized;
-}
-
 function normalizeOrderedSidebarIds(value: unknown): string[] | null {
   if (!Array.isArray(value) || value.length > MAX_ORDERED_SIDEBAR_IDS) return null;
   const result: string[] = [];
@@ -108,22 +83,64 @@ function normalizeOrderedSidebarIds(value: unknown): string[] | null {
   return result;
 }
 
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return Boolean(value) && typeof value === "object" && !Array.isArray(value);
+}
+
+export const MAX_SIDEBAR_CATEGORIES = 100;
+const MAX_SIDEBAR_CATEGORY_LABEL = 200;
+
+/** A view's categories, or null when malformed: ids are unique, labels non-empty, and an item is in at most one. */
+function normalizeSidebarCategories(value: unknown): SidebarCategory[] | null {
+  if (!Array.isArray(value) || value.length > MAX_SIDEBAR_CATEGORIES) return null;
+  const ids = new Set<string>();
+  const placed = new Set<string>();
+  const result: SidebarCategory[] = [];
+  for (const candidate of value) {
+    if (!isRecord(candidate) || typeof candidate.id !== "string" || typeof candidate.label !== "string") return null;
+    const id = candidate.id.trim();
+    const label = candidate.label.trim();
+    const itemIds = normalizeOrderedSidebarIds(candidate.itemIds);
+    if (!id || ids.has(id) || !label || label.length > MAX_SIDEBAR_CATEGORY_LABEL || itemIds === null) return null;
+    if (itemIds.some((itemId) => placed.has(itemId))) return null;
+    ids.add(id);
+    itemIds.forEach((itemId) => placed.add(itemId));
+    result.push({ id, label, itemIds });
+  }
+  return result;
+}
+
 export function normalizeSidebarOrderPreferenceValue(value: unknown): SidebarOrderPreferenceValue | null {
-  if (!value || typeof value !== "object" || Array.isArray(value)) return null;
-  const record = value as Record<string, unknown>;
-  const pinnedConversationIds = record.pinnedConversationIds === null
+  if (!isRecord(value) || !isRecord(value.pins)) return null;
+  const pins: Partial<Record<SidebarPinView, string[]>> = {};
+  for (const [view, ids] of Object.entries(value.pins)) {
+    if (!(SIDEBAR_PIN_VIEWS as readonly string[]).includes(view)) return null;
+    const normalized = normalizeOrderedSidebarIds(ids);
+    if (normalized === null) return null;
+    pins[view as SidebarPinView] = normalized;
+  }
+  const briefingTopLevelIds = value.briefingTopLevelIds === null
     ? null
-    : normalizeOrderedSidebarIds(record.pinnedConversationIds);
-  const briefingTopLevelIds = record.briefingTopLevelIds === null
-    ? null
-    : normalizeOrderedSidebarIds(record.briefingTopLevelIds);
-  if (pinnedConversationIds === null && record.pinnedConversationIds !== null) return null;
-  if (briefingTopLevelIds === null && record.briefingTopLevelIds !== null) return null;
-  return { pinnedConversationIds, briefingTopLevelIds };
+    : normalizeOrderedSidebarIds(value.briefingTopLevelIds);
+  const projectOrder = normalizeOrderedSidebarIds(value.projectOrder);
+  if (briefingTopLevelIds === null && value.briefingTopLevelIds !== null) return null;
+  if (projectOrder === null) return null;
+  // Categories arrived within version 2; a file written before them has none.
+  const categories: Partial<Record<SidebarPinView, SidebarCategory[]>> = {};
+  if (value.categories !== undefined) {
+    if (!isRecord(value.categories)) return null;
+    for (const [view, list] of Object.entries(value.categories)) {
+      if (!(SIDEBAR_PIN_VIEWS as readonly string[]).includes(view)) return null;
+      const normalized = normalizeSidebarCategories(list);
+      if (normalized === null) return null;
+      categories[view as SidebarPinView] = normalized;
+    }
+  }
+  return { pins, briefingTopLevelIds, projectOrder, categories };
 }
 
 type SidebarOrderFile = {
-  version: 1;
+  version: 2;
   userId: string;
   revision: number;
   value: SidebarOrderPreferenceValue;
@@ -131,29 +148,50 @@ type SidebarOrderFile = {
 
 function emptySidebarOrderFile(userId: string): SidebarOrderFile {
   return {
-    version: 1,
+    version: 2,
     userId,
     revision: 0,
-    value: { pinnedConversationIds: null, briefingTopLevelIds: null },
+    value: { pins: {}, briefingTopLevelIds: null, projectOrder: [], categories: {} },
   };
 }
 
-function parseSidebarOrderFile(raw: string, userId: string): SidebarOrderFile {
-  let value: unknown;
+function parseJson(raw: string, what: string): unknown {
   try {
-    value = JSON.parse(raw);
+    return JSON.parse(raw);
   } catch {
-    throw new HostUserPreferencesError("invalid_file", "Sidebar order file contains invalid JSON.");
+    throw new HostUserPreferencesError("invalid_file", `${what} contains invalid JSON.`);
   }
-  const record = value && typeof value === "object" && !Array.isArray(value)
-    ? value as Record<string, unknown>
-    : null;
-  const order = normalizeSidebarOrderPreferenceValue(record?.value);
-  if (record?.version !== 1 || record.userId !== userId
-      || !Number.isSafeInteger(record.revision) || (record.revision as number) < 0 || order === null) {
-    throw new HostUserPreferencesError("invalid_file", "Sidebar order file does not match schema version 1.");
+}
+
+/**
+ * A sidebar order file, carried forward from version 1 when needed. Version 1 kept Chat's pins on their own and had
+ * no project order; Chat's shown projects, `legacyProjectIds`, become the shared project order.
+ */
+function parseSidebarOrderFile(
+  raw: string,
+  userId: string,
+  legacyProjectIds: () => string[],
+): { file: SidebarOrderFile; migrated: boolean } {
+  const record = parseJson(raw, "Sidebar order file");
+  if (!isRecord(record) || record.userId !== userId
+      || !Number.isSafeInteger(record.revision) || (record.revision as number) < 0) {
+    throw new HostUserPreferencesError("invalid_file", "Sidebar order file does not match its schema.");
   }
-  return { version: 1, userId, revision: record.revision as number, value: order };
+  const revision = record.revision as number;
+  if (record.version === 1 && isRecord(record.value)) {
+    const pinned = record.value.pinnedConversationIds;
+    const value = normalizeSidebarOrderPreferenceValue({
+      pins: pinned === null || pinned === undefined ? {} : { chat: pinned },
+      briefingTopLevelIds: record.value.briefingTopLevelIds ?? null,
+      projectOrder: legacyProjectIds(),
+    });
+    if (value) return { file: { version: 2, userId, revision, value }, migrated: true };
+  }
+  const value = record.version === 2 ? normalizeSidebarOrderPreferenceValue(record.value) : null;
+  if (value === null) {
+    throw new HostUserPreferencesError("invalid_file", "Sidebar order file does not match schema version 2.");
+  }
+  return { file: { version: 2, userId, revision, value }, migrated: false };
 }
 
 function sidebarOrderSnapshot(file: SidebarOrderFile): SidebarOrderPreference {
@@ -165,34 +203,24 @@ function emptyFile(userId: string): HostUserPreferencesFile {
     version: 1,
     userId,
     revision: 0,
-    settings: { chatShownProjects: [], appTheme: null },
+    settings: { appTheme: null },
   };
 }
 
 function parseFile(raw: string, userId: string): HostUserPreferencesFile {
-  let value: unknown;
-  try {
-    value = JSON.parse(raw);
-  } catch {
-    throw new HostUserPreferencesError("invalid_file", "Host preference file contains invalid JSON.");
-  }
-  const record = value && typeof value === "object" && !Array.isArray(value)
-    ? value as Record<string, unknown>
-    : null;
-  const settings = record?.settings && typeof record.settings === "object" && !Array.isArray(record.settings)
-    ? record.settings as Record<string, unknown>
-    : null;
-  const shownProjects = normalizeChatShownProjects(settings?.chatShownProjects);
+  const record = parseJson(raw, "Host preference file");
+  const settings = isRecord(record) && isRecord(record.settings) ? record.settings : null;
   const appTheme = settings?.appTheme === undefined || settings.appTheme === null
     ? null
     : normalizeAppTheme(settings.appTheme);
   if (
-    record?.version !== 1
+    !isRecord(record)
+    || record.version !== 1
     || record.userId !== userId
     || !Number.isSafeInteger(record.revision)
     || (record.revision as number) < 0
-    || shownProjects === null
-    || (settings?.appTheme !== undefined && settings.appTheme !== null && appTheme === null)
+    || settings === null
+    || (settings.appTheme !== undefined && settings.appTheme !== null && appTheme === null)
   ) {
     throw new HostUserPreferencesError("invalid_file", "Host preference file does not match schema version 1.");
   }
@@ -200,8 +228,19 @@ function parseFile(raw: string, userId: string): HostUserPreferencesFile {
     version: 1,
     userId,
     revision: record.revision as number,
-    settings: { chatShownProjects: shownProjects, appTheme },
+    settings: { appTheme },
   };
+}
+
+/** The project ids of Chat's retired shown-projects list, which the host preference file kept before the shared project order. */
+function legacyChatProjectIds(raw: string | null): string[] {
+  if (raw === null) return [];
+  const record = parseJson(raw, "Host preference file");
+  const shown = isRecord(record) && isRecord(record.settings) ? record.settings.chatShownProjects : undefined;
+  if (!Array.isArray(shown)) return [];
+  return [...new Set(shown.flatMap((entry) => (
+    isRecord(entry) && typeof entry.projectId === "string" && entry.projectId.trim() ? [entry.projectId.trim()] : []
+  )))].slice(0, MAX_ORDERED_SIDEBAR_IDS);
 }
 
 export function normalizeAppTheme(value: unknown): HostAppTheme | null {
@@ -210,15 +249,6 @@ export function normalizeAppTheme(value: unknown): HostAppTheme | null {
 
 function appThemeSnapshot(file: HostUserPreferencesFile): AppThemePreference {
   return { version: 1, key: "app_theme", value: file.settings.appTheme, revision: file.revision };
-}
-
-function snapshot(file: HostUserPreferencesFile): ChatShownProjectsPreference {
-  return {
-    version: 1,
-    key: "chat_shown_projects",
-    value: file.settings.chatShownProjects,
-    revision: file.revision,
-  };
 }
 
 async function pause(ms: number): Promise<void> {
@@ -294,11 +324,11 @@ async function readFileOrDefault(filePath: string, userId: string): Promise<Host
   }
 }
 
-async function readSidebarOrderFileOrDefault(filePath: string, userId: string): Promise<SidebarOrderFile> {
+async function readOptional(filePath: string): Promise<string | null> {
   try {
-    return parseSidebarOrderFile(await fs.promises.readFile(filePath, "utf8"), userId);
+    return await fs.promises.readFile(filePath, "utf8");
   } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === "ENOENT") return emptySidebarOrderFile(userId);
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return null;
     throw error;
   }
 }
@@ -333,19 +363,45 @@ export class HostUserPreferencesStore {
     return path.join(this.root, `${safeUserId(userId)}.sidebar-order.json`);
   }
 
-  async readChatShownProjects(userId: string): Promise<ChatShownProjectsPreference> {
-    const safeId = safeUserId(userId);
-    return snapshot(await readFileOrDefault(this.filePath(safeId), safeId));
-  }
-
   async readAppTheme(userId: string): Promise<AppThemePreference> {
     const safeId = safeUserId(userId);
     return appThemeSnapshot(await readFileOrDefault(this.filePath(safeId), safeId));
   }
 
+  /**
+   * The sidebar order file, created or carried forward to version 2 under its lock on first read so the values it
+   * migrates are written once.
+   */
+  private async currentSidebarOrder(safeId: string, filePath: string): Promise<SidebarOrderFile> {
+    const raw = await readOptional(filePath);
+    const record = raw === null ? null : parseJson(raw, "Sidebar order file");
+    const legacyRaw = raw === null || (isRecord(record) && record.version === 1)
+      ? await readOptional(this.filePath(safeId))
+      : null;
+    const legacy = () => legacyChatProjectIds(legacyRaw);
+    if (raw === null) {
+      const projectOrder = legacy();
+      if (projectOrder.length === 0) return emptySidebarOrderFile(safeId);
+      const file = emptySidebarOrderFile(safeId);
+      file.value.projectOrder = projectOrder;
+      await writeFileAtomically(filePath, file);
+      return file;
+    }
+    const { file, migrated } = parseSidebarOrderFile(raw, safeId, legacy);
+    if (migrated) await writeFileAtomically(filePath, file);
+    return file;
+  }
+
   async readSidebarOrder(userId: string): Promise<SidebarOrderPreference> {
     const safeId = safeUserId(userId);
-    return sidebarOrderSnapshot(await readSidebarOrderFileOrDefault(this.sidebarOrderFilePath(safeId), safeId));
+    const filePath = this.sidebarOrderFilePath(safeId);
+    await fs.promises.mkdir(this.root, { recursive: true, mode: 0o700 });
+    const release = await acquireLock(`${filePath}.lock`);
+    try {
+      return sidebarOrderSnapshot(await this.currentSidebarOrder(safeId, filePath));
+    } finally {
+      await release();
+    }
   }
 
   async writeSidebarOrder(
@@ -358,12 +414,12 @@ export class HostUserPreferencesStore {
     await fs.promises.mkdir(this.root, { recursive: true, mode: 0o700 });
     const release = await acquireLock(`${filePath}.lock`);
     try {
-      const current = await readSidebarOrderFileOrDefault(filePath, safeId);
+      const current = await this.currentSidebarOrder(safeId, filePath);
       if (current.revision !== expectedRevision) {
         throw new HostUserPreferencesRevisionConflict(expectedRevision, sidebarOrderSnapshot(current));
       }
       const next: SidebarOrderFile = {
-        version: 1,
+        version: 2,
         userId: safeId,
         revision: current.revision + 1,
         value,
@@ -375,34 +431,6 @@ export class HostUserPreferencesStore {
     }
   }
 
-  async writeChatShownProjects(
-    userId: string,
-    expectedRevision: number,
-    value: ChatShownProject[],
-  ): Promise<ChatShownProjectsPreference> {
-    const safeId = safeUserId(userId);
-    const filePath = this.filePath(safeId);
-    await fs.promises.mkdir(this.root, { recursive: true, mode: 0o700 });
-    const release = await acquireLock(`${filePath}.lock`);
-    try {
-      const current = await readFileOrDefault(filePath, safeId);
-      if (current.revision !== expectedRevision) {
-        throw new HostUserPreferencesRevisionConflict(expectedRevision, snapshot(current));
-      }
-      const next: HostUserPreferencesFile = {
-        version: 1,
-        userId: safeId,
-        revision: current.revision + 1,
-        settings: { ...current.settings, chatShownProjects: value },
-      };
-      await writeFileAtomically(filePath, next);
-      return snapshot(next);
-    } finally {
-      await release();
-    }
-  }
-
-
   async writeAppTheme(
     userId: string,
     expectedRevision: number,
@@ -410,7 +438,8 @@ export class HostUserPreferencesStore {
   ): Promise<AppThemePreference> {
     const safeId = safeUserId(userId);
     const filePath = this.filePath(safeId);
-    await fs.promises.mkdir(this.root, { recursive: true, mode: 0o700 });
+    // Writing this file drops Chat's retired shown projects, so carry them into the sidebar order first.
+    await this.readSidebarOrder(safeId);
     const release = await acquireLock(`${filePath}.lock`);
     try {
       const current = await readFileOrDefault(filePath, safeId);

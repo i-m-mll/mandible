@@ -19,6 +19,7 @@ import {
   readCommittedArtifactFiles, retainArtifactCommit, type CommittedArtifactFile,
 } from "./artifact-commit-source.js";
 import { resolveProjectRef } from "./ledger/project-registry.js";
+import { artifactProjectIds } from "./ledger/resource-projects.js";
 import { LedgerStore } from "./ledger/store.js";
 import { resolveId, resolveIds, shortRefs, type RefResolution } from "./entity-refs.js";
 import { nullableNumber, nullableString, parseJsonOr } from "./row-coerce.js";
@@ -3756,6 +3757,7 @@ function listCanonicalArtifactSeriesCompatibility(
       ORDER BY a.updated_at DESC, a.id
       LIMIT @limit OFFSET @offset`,
   ).all(bindings) as Array<{ artifact_id: string; version_id: string | null; blob_id: string | null }>;
+  const projects = artifactProjectIds(db, rows.map((row) => row.artifact_id));
   return rows.map((row) => {
     const logical = getLogicalArtifact(db, row.artifact_id) as ArtifactIdentityRecord;
     const version = row.version_id ? getCanonicalArtifactVersion(db, row.version_id) : null;
@@ -3769,6 +3771,7 @@ function listCanonicalArtifactSeriesCompatibility(
       latest_version: latestVersion,
       latest_artifact: latestArtifact,
       links: listArtifactSeriesLinks(db, series.id),
+      project_ids: projects.get(row.artifact_id) ?? [],
     };
   });
 }

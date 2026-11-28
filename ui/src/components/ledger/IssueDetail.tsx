@@ -1,5 +1,5 @@
 import { Icon } from '../icons/Icon';
-import { useEffect, useRef, useState } from 'preact/hooks';
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { artifactLinkBadgeLabel, formatAbsoluteTime, formatRelativeTime } from '../../lib/format';
 import { renderInlineMarkdown } from '../../lib/markdown';
 import { isApiErrorStatus } from '../../api';
@@ -24,20 +24,21 @@ import type {
   LedgerIssueDetailAuthRequest,
   LedgerIssueDetailProjection,
   LedgerIssueDetailRelationship,
-  LedgerIssueDetailSession,
   LedgerIssueSummaryRef,
   LedgerIssueTimelineEntry,
 } from '../../api';
 import { AgentDispatchDialog } from '../agent-dispatch/AgentDispatchDialog';
 import { LedgerRenderedBody } from './LedgerRenderedBody';
+import { IssueFooter } from './IssueFooter';
+import { command as catalogueCommand, unless, useRegisterCommands, type CatalogueCommand, type RegistryCommand } from '../../commands';
+import type { CatalogueId } from '../../command-catalogue';
 import { AttributionIdentity } from '../shared/DetailHeaderIdentity';
 import { DetailPaneHeader } from '../shared/DetailPaneHeader';
-import { DetailPaneMenuTrigger } from '../shared/DetailPaneMenuTrigger';
 import { DetailPaneModal } from '../shared/DetailPaneModal';
 import { DetailPaneShell, type DetailPanePresentation } from '../shared/DetailPaneShell';
 import { CollapsiblePanel } from '../shared/CollapsiblePanel';
-import { StatusPill } from './StatusPill';
-import { useAnchoredMenu } from '../../hooks/useAnchoredMenu';
+import { StatusIndicator } from '@window-shell/react/indicators';
+import { issueState } from '../shared/status';
 import {
   LEDGER_ISSUE_RESOLUTIONS,
   type LedgerIssueResolution,
@@ -46,11 +47,6 @@ import {
 const LEDGER_TIME_OPTIONS = { zeroIsEmpty: true } as const;
 
 type EntityType = 'issue' | 'session' | 'auth_request' | 'conversation';
-type IssueMetadataRow = [label: string, value: string, copyable?: boolean, copyValue?: string];
-type IssueMetadataSection = {
-  title: string;
-  rows: IssueMetadataRow[];
-};
 const ISSUE_DETAIL_SCROLL_OWNER_SELECTORS = [
   '.issues-detail',
   '.graph-detail-pane',
@@ -73,7 +69,7 @@ type WorkNotesDraft = {
 
 // Keep the component's historical export name while sourcing the values from
 // the browser-safe canonical issue contract.
-export const LEDGER_ISSUE_CLOSE_RESOLUTIONS = LEDGER_ISSUE_RESOLUTIONS;
+const LEDGER_ISSUE_CLOSE_RESOLUTIONS = LEDGER_ISSUE_RESOLUTIONS;
 export type LedgerIssueCloseResolution = LedgerIssueResolution;
 
 /**
@@ -93,7 +89,7 @@ export type LedgerIssueCloseResolution = LedgerIssueResolution;
  * renders it as "missing issue". A broken edge stays visible rather than
  * vanishing into a shelf that cannot describe it.
  */
-export type UmbrellaChildRelationship = LedgerIssueDetailRelationship & {
+type UmbrellaChildRelationship = LedgerIssueDetailRelationship & {
   related_issue: LedgerIssueSummaryRef;
 };
 
@@ -120,9 +116,11 @@ export function partitionUmbrellaChildren(detail: LedgerIssueDetailProjection): 
   return { children, rest };
 }
 
-export type LedgerIssueDetailProps = {
+type LedgerIssueDetailProps = {
   detail: LedgerIssueDetailProjection;
   compact?: boolean;
+  /** 'frame' puts the entity header in the window's top bar; for the view's own detail pane. */
+  headerPlacement?: 'pane' | 'frame';
   presentation?: DetailPanePresentation;
   hydrating?: boolean;
   fullLoadFailed?: boolean;
@@ -150,6 +148,7 @@ export function LedgerIssueDetail({
   detail,
   compact = false,
   presentation = 'main',
+  headerPlacement = 'pane',
   hydrating = false,
   fullLoadFailed = false,
   actionInFlight = false,
@@ -171,13 +170,9 @@ export function LedgerIssueDetail({
   const [workNotesSaveError, setWorkNotesSaveError] = useState<string | null>(null);
   const [workNotesConflict, setWorkNotesConflict] = useState(false);
   const [showComposer, setShowComposer] = useState(false);
-  const [actionsOpen, setActionsOpen] = useState(false);
-  const [metadataOpen, setMetadataOpen] = useState(false);
   const [workNotesOpen, setWorkNotesOpen] = useState(false);
   const [authEvidenceOpen, setAuthEvidenceOpen] = useState(false);
-  const [childrenExpanded, setChildrenExpanded] = useState(false);
   const [remainderExpanded, setRemainderExpanded] = useState(true);
-  const [relationshipsExpanded, setRelationshipsExpanded] = useState(false);
   const [artifactsExpanded, setArtifactsExpanded] = useState(false);
   // Launch-agent (issue ce83a84) is confirm-first: this flag only opens the
   // confirmation dialog, which previews the exact prompt before anything is
@@ -199,8 +194,6 @@ export function LedgerIssueDetail({
     (auth.status === 'completed' || auth.status === 'approved' || auth.status === 'executing')
   );
   const liveSession = detail.sessions.find((session) => session.liveness === 'live') ?? null;
-  const activeSessions = detail.sessions.filter((session) => session.liveness !== 'stopped');
-  const historicalSessions = detail.sessions.filter((session) => session.liveness === 'stopped');
   const timeline = detail.timeline ?? fallbackTimeline(detail);
   const associatedArtifacts = detail.associated_artifacts ?? [];
   const displayLabels = detail.labels;
@@ -220,26 +213,6 @@ export function LedgerIssueDetail({
   // Pins are shown only on Mandible's own pages; notes made on another app are previewed and removed here.
   const pinnableNotes = issueNotes.filter((note) => note.app === MANDIBLE_INTERFACE_NOTES_APP);
   const pinsLoaded = loadedIssue?.id === issueRef;
-  const hasIssueMetadata = Boolean(
-    detail.source !== 'mandible' ||
-    detail.author.type !== 'mandible_user' ||
-    detail.kind !== 'feature' ||
-    detail.priority !== 'normal' ||
-    detail.aliases.length > 0 ||
-    detail.checkpoints.length > 0,
-  );
-  const hasIssueActions = Boolean(
-    hasIssueMetadata ||
-    onAddComment ||
-    onSetStatus ||
-    onStartAgent ||
-    onShowChildren ||
-    onAddToSpace ||
-    hasIssueWorkNotes ||
-    issueNotes.length > 0 ||
-    pinsLoaded,
-  );
-
   const showPins = async (note: InterfaceNote) => {
     setNotePreview(null);
     setNoteError(null);
@@ -274,8 +247,6 @@ export function LedgerIssueDetail({
 
   useEffect(() => {
     setCommentSaveError(null);
-    setChildrenExpanded(false);
-    setRelationshipsExpanded(false);
     setArtifactsExpanded(false);
     setWorkNotesOpen(false);
     setNotePreview(null);
@@ -351,6 +322,33 @@ export function LedgerIssueDetail({
     }
   };
 
+  const issueCommands = useMemo((): CatalogueCommand[] => {
+    type IssueCommandId = CatalogueId & `issue.${string}`;
+    const command = (id: IssueCommandId, run: () => void, guarded = true): CatalogueCommand => catalogueCommand(id, {
+      ...unless(guarded && busy && 'An issue action is in progress'), run,
+    });
+    const commands: CatalogueCommand[] = [];
+    if (liveSession) commands.push(command('issue.openConsole', () => navigateTo(viewHref('console', { session: liveSession.id })), false));
+    if (!isInitialDetail && !liveSession && onStartAgent) commands.push(command('issue.resumeWork', () => void onStartAgent()));
+    if (!isInitialDetail) commands.push(command('issue.launchAgent', () => setLaunchAgentOpen(true)));
+    if (onAddComment) commands.push(command('issue.addComment', () => setShowComposer(true)));
+    if (hasIssueWorkNotes) commands.push(command('issue.workingNotes', () => setWorkNotesOpen(true), false));
+    if (onAddToSpace) commands.push(command('issue.addToSpace', onAddToSpace));
+    if (pinsLoaded) commands.push(command('issue.hidePins', () => void hidePins(), false));
+    else if (pinnableNotes.length > 0) commands.push(command('issue.showPins', () => void showPins(pinnableNotes[0]!), false));
+    if (onShowChildren && umbrellaChildren.length > 0) commands.push(command('issue.showChildren', () => onShowChildren(detail)));
+    if (detail.auth_requests.length > 0) commands.push(command('issue.approvalEvidence', () => setAuthEvidenceOpen(true), false));
+    if (onSetStatus && detail.status === 'open') {
+      for (const resolution of LEDGER_ISSUE_CLOSE_RESOLUTIONS) {
+        commands.push(command(`issue.close.${resolution}`, () => void onSetStatus('closed', resolution)));
+      }
+    }
+    if (onSetStatus && detail.status === 'closed') commands.push(command('issue.reopen', () => void onSetStatus('open')));
+    return commands;
+  }, [busy, detail, liveSession, isInitialDetail, onStartAgent, onAddComment, hasIssueWorkNotes, onAddToSpace, pinsLoaded,
+    pinnableNotes.length, onShowChildren, umbrellaChildren.length, onSetStatus]);
+  useRegisterCommands(headerPlacement === 'frame' && presentation === 'main' ? issueCommands : NO_COMMANDS);
+
   const overlays = (
     <>
       <AttachmentPreviewModal
@@ -370,20 +368,6 @@ export function LedgerIssueDetail({
           </button>
         ) : undefined}
       />
-      <DetailPaneModal
-        open={metadataOpen}
-        onClose={() => setMetadataOpen(false)}
-        titleId="issue-metadata-title"
-        title="Issue metadata"
-        closeLabel="Close issue metadata"
-        excludeAboveRef={headerRef}
-        scrollOwnerSelector={ISSUE_DETAIL_SCROLL_OWNER_SELECTORS}
-        scrollLockClassName="issues-detail--metadata-open"
-        className="ledger-issue-detail__metadata-modal"
-        panelClassName="ledger-issue-detail__metadata-panel"
-      >
-        <IssueMetadataContent detail={detail} />
-      </DetailPaneModal>
       {hasIssueWorkNotes && (
         <DetailPaneModal
           open={workNotesOpen}
@@ -421,13 +405,13 @@ export function LedgerIssueDetail({
                   aria-label="Working notes"
                   rows={compact ? 4 : 7}
                   value={workNotesDraft}
-                  onInput={(event) => {
+                  onChange={(event) => {
                     const draft = event.currentTarget.value;
                     setWorkNotesDraft(draft);
                     workNotesDraftsRef.current.set(detail.id, { draft, baseRevision: workNotesBaseRevision });
                   }}
                 />
-                {workNotesSaveError && <p className="text-muted ledger-work-notes-error" role="alert">{workNotesSaveError}</p>}
+                {workNotesSaveError && <DetailPaneNotice severity="error" density="compact" source="issue:work-notes">{workNotesSaveError}</DetailPaneNotice>}
                 <div className="ledger-comment-composer__actions">
                   <button type="button" className="btn btn--active" disabled={busy} onClick={() => void submitWorkNotes()}>
                     Save notes
@@ -487,6 +471,7 @@ export function LedgerIssueDetail({
   return (
     <DetailPaneShell
       presentation={presentation}
+      headerPlacement={headerPlacement}
       className={`ledger-issue-detail${compact ? ' ledger-issue-detail--compact' : ''}`}
       headerClassName="ledger-issue-detail__header"
       headerPrimaryClassName="ledger-issue-detail__header-primary"
@@ -495,70 +480,53 @@ export function LedgerIssueDetail({
       header={(
         <DetailPaneHeader
           presentation={presentation}
-          variant="standard"
+          variant="entity"
           identity={{
-            entityLabel: detail.project.repo_name ?? detail.project.display_name,
-            displayRef: detail.display_id,
-            canonicalRef: `${projectRef}/${detail.id}`,
-            copyRef: `${projectRef}/${detail.display_id}`,
-            copyLabel: `Copy ${projectRef}/${detail.display_id}`,
+            ref: `${projectRef}/${detail.display_id}`,
+            link: { entity: 'issue', ref: `${projectRef}/${detail.display_id}` },
           }}
           title={<span dangerouslySetInnerHTML={{ __html: renderInlineMarkdown(detail.title) }} />}
-          status={(
-            <>
-              <StatusPill
-                status={detail.status}
-                resolution={detail.resolution}
-                linkedAuth={resolvingAuth}
-                onOpenAuth={onOpenEntity ? (auth) => onOpenEntity('auth_request', auth.id) : undefined}
-              />
-            </>
-          )}
-          actions={hasIssueActions ? (
-            <IssueActionsMenu
-              open={actionsOpen}
-              busy={busy}
-              detail={detail}
-              liveSession={liveSession}
-              onToggle={() => setActionsOpen((prev) => !prev)}
-              onClose={() => setActionsOpen(false)}
-              onStartAgent={isInitialDetail ? undefined : onStartAgent}
-              onLaunchAgent={isInitialDetail ? undefined : () => setLaunchAgentOpen(true)}
-              onSetStatus={onSetStatus}
-              onAddComment={onAddComment ? () => setShowComposer(true) : undefined}
-              onAddToSpace={onAddToSpace}
-              onShowMetadata={hasIssueMetadata ? () => setMetadataOpen(true) : undefined}
-              onShowWorkNotes={hasIssueWorkNotes ? () => setWorkNotesOpen(true) : undefined}
-              onShowAuthEvidence={detail.auth_requests.length > 0 ? () => setAuthEvidenceOpen(true) : undefined}
-              onShowChildren={umbrellaChildren.length > 0 ? onShowChildren : undefined}
-              onShowPins={pinnableNotes.length > 0 && !pinsLoaded ? () => void showPins(pinnableNotes[0]!) : undefined}
-              onHidePins={pinsLoaded ? () => void hidePins() : undefined}
-            />
-          ) : undefined}
-          actionsLabel="Issue header actions"
-          secondaryMetadata={(
-            <div className="ledger-issue-detail__meta">
-              <AttributionIdentity
-                className="ledger-issue-detail__byline-author"
-                display={detail.author.display}
-                attribution={detail.author.attribution}
-                source={detail.source}
-              />
-              <time>{formatRelativeTime(detail.created_at, LEDGER_TIME_OPTIONS)}</time>
-              {displayLabels.length > 0 && (
-                <>
-                  <span className="ledger-issue-detail__meta-separator" aria-hidden="true" />
-                  <span className="ledger-issue-detail__label-row">
-                    {displayLabels.map((label) => (
-                      <span key={label} className="ledger-label">{displayLabel(label)}</span>
-                    ))}
-                  </span>
-                </>
-              )}
-            </div>
-          )}
+          state={{
+            entry: issueState(detail.status, detail.resolution),
+            open: resolvingAuth && onOpenEntity
+              ? { label: 'Open the resolving approval', run: () => onOpenEntity('auth_request', resolvingAuth.id) }
+              : undefined,
+          }}
+          menu={{ commands: issueCommands, metadata: issueMetadata(detail) }}
+          metadata={[
+            <span className="ledger-issue-detail__meta">
+              <span>{detail.kind} · {detail.priority}</span>
+              {displayLabels.map((label) => (
+                <span key={label} className="ledger-label">{displayLabel(label)}</span>
+              ))}
+            </span>,
+            <span {...appTip(formatAbsoluteTime(detail.created_at, LEDGER_TIME_OPTIONS))}>
+              Created {formatRelativeTime(detail.created_at, LEDGER_TIME_OPTIONS)}
+            </span>,
+            detail.closed_at ? (
+              <span {...appTip(formatAbsoluteTime(detail.closed_at, LEDGER_TIME_OPTIONS))}>
+                Closed {formatRelativeTime(detail.closed_at, LEDGER_TIME_OPTIONS)}
+              </span>
+            ) : (
+              <span {...appTip(formatAbsoluteTime(detail.updated_at, LEDGER_TIME_OPTIONS))}>
+                Updated {formatRelativeTime(detail.updated_at, LEDGER_TIME_OPTIONS)}
+              </span>
+            ),
+          ]}
         />
       )}
+      footer={{
+        content: (
+          <IssueFooter
+            view={presentation === 'main' ? 'issue' : `issue-${presentation}`}
+            detail={detail}
+            relationships={otherRelationships}
+            issueChildren={umbrellaChildren}
+            onOpenIssue={onOpenEntity && ((displayId, projectRef) => onOpenEntity('issue', displayId, projectRef))}
+            onOpenSession={onOpenEntity && ((session) => onOpenEntity(session.has_conversation ? 'conversation' : 'session', session.id))}
+          />
+        ),
+      }}
       overlays={overlays}
       ariaBusy={hydrating}
     >
@@ -571,17 +539,6 @@ export function LedgerIssueDetail({
             bodyClassName="spec-panel"
           >
             <LedgerRenderedBody className="ledger-remainder-body" source={detail.remainder.text} empty="" detail={detail} />
-          </CollapsiblePanel>
-        )}
-
-        {umbrellaChildren.length > 0 && (
-          <CollapsiblePanel
-            className="ledger-issue-detail__section ledger-issue-detail__collapsible"
-            title={<ShelfTitle title="Children" count={umbrellaChildren.length} />}
-            expanded={childrenExpanded}
-            onExpandedChange={setChildrenExpanded}
-          >
-            <UmbrellaChildrenShelf rows={umbrellaChildren} projectId={detail.project.id} onOpenEntity={onOpenEntity} />
           </CollapsiblePanel>
         )}
 
@@ -618,7 +575,7 @@ export function LedgerIssueDetail({
           )}
           {onAddComment && (
             <div className="ledger-comment-composer">
-              {commentSaveError && <p role="alert">{commentSaveError}</p>}
+              {commentSaveError && <DetailPaneNotice severity="error" density="compact" source="issue:comment">{commentSaveError}</DetailPaneNotice>}
               {!showComposer ? (
                 <button type="button" className="btn btn--ghost" onClick={() => setShowComposer(true)}>
                   Add Comment
@@ -630,7 +587,7 @@ export function LedgerIssueDetail({
                     placeholder="Write a comment..."
                     rows={compact ? 3 : 4}
                     value={commentText}
-                    onInput={(event) => setCommentText(event.currentTarget.value)}
+                    onChange={(event) => setCommentText(event.currentTarget.value)}
                   />
                   <div className="ledger-comment-composer__actions">
                     <button type="button" className="btn btn--active" disabled={busy || !commentText.trim()} onClick={submitComment}>
@@ -646,17 +603,6 @@ export function LedgerIssueDetail({
           )}
         </section>
 
-        {otherRelationships.length > 0 && (
-          <CollapsiblePanel
-            className="ledger-issue-detail__section ledger-issue-detail__collapsible"
-            title={<ShelfTitle title="Relationships" count={otherRelationships.length} />}
-            expanded={relationshipsExpanded}
-            onExpandedChange={setRelationshipsExpanded}
-          >
-            <RelationshipList relationships={otherRelationships} projectId={detail.project.id} onOpenEntity={onOpenEntity} />
-          </CollapsiblePanel>
-        )}
-
         {associatedArtifacts.length > 0 && (
           <CollapsiblePanel
             className="ledger-issue-detail__section ledger-issue-detail__collapsible"
@@ -668,12 +614,6 @@ export function LedgerIssueDetail({
           </CollapsiblePanel>
         )}
 
-        {(activeSessions.length > 0 || historicalSessions.length > 0) && (
-          <section className="ledger-issue-detail__section">
-            <SectionTitle title="Sessions" count={detail.sessions.length} />
-            <SessionHistory active={activeSessions} historical={historicalSessions} onOpenEntity={onOpenEntity} />
-          </section>
-        )}
 
     </DetailPaneShell>
   );
@@ -812,275 +752,8 @@ function artifactFileLabel(uri: string): string {
   return basename && !/^[0-9a-f]{64}$/i.test(basename) ? basename : '';
 }
 
-function IssueActionsMenu({
-  open,
-  busy,
-  detail,
-  liveSession,
-  onToggle,
-  onClose,
-  onStartAgent,
-  onLaunchAgent,
-  onSetStatus,
-  onAddComment,
-  onAddToSpace,
-  onShowMetadata,
-  onShowWorkNotes,
-  onShowAuthEvidence,
-  onShowChildren,
-  onShowPins,
-  onHidePins,
-}: {
-  open: boolean;
-  busy: boolean;
-  detail: LedgerIssueDetailProjection;
-  liveSession: LedgerIssueDetailSession | null;
-  onToggle: () => void;
-  onClose: () => void;
-  onStartAgent?: () => Promise<void> | void;
-  onLaunchAgent?: () => void;
-  onSetStatus?: (status: 'open' | 'closed', resolution?: LedgerIssueCloseResolution) => Promise<void> | void;
-  onAddComment?: () => void;
-  onAddToSpace?: () => void;
-  onShowMetadata?: () => void;
-  onShowWorkNotes?: () => void;
-  onShowAuthEvidence?: () => void;
-  onShowChildren?: (issue: LedgerIssueDetailProjection) => void;
-  onShowPins?: () => void;
-  onHidePins?: () => void;
-}): JSX.Element {
-  const [closeResolutionOpen, setCloseResolutionOpen] = useState(false);
-  const triggerRef = useRef<HTMLButtonElement>(null);
-  const menuRef = useRef<HTMLDivElement>(null);
-  const menuStyle = useAnchoredMenu({
-    open,
-    anchorRef: triggerRef,
-    menuRef,
-    onDismiss: onClose,
-  });
-  const closeAfter = (callback: () => void) => {
-    callback();
-    onClose();
-  };
-  useEffect(() => {
-    if (!open) setCloseResolutionOpen(false);
-  }, [open]);
-  return (
-    <div className="ledger-issue-actions-menu">
-      <DetailPaneMenuTrigger
-        buttonRef={triggerRef}
-        label="Issue actions"
-        expanded={open}
-        onClick={onToggle}
-      />
-      {open && (
-        <div
-          ref={menuRef}
-          className="detail-pane-menu app-anchored-menu"
-          role="menu"
-          popover="manual"
-          style={menuStyle}
-        >
-          {liveSession && (
-            <a
-              className="detail-pane-menu__item"
-              role="menuitem"
-              href={viewHref('console', { session: liveSession.id })}
-              onClick={onClose}
-            >
-              Open Console
-            </a>
-          )}
-          {!liveSession && onStartAgent && (
-            <button
-              type="button"
-              className="detail-pane-menu__item"
-              role="menuitem"
-              disabled={busy}
-              onClick={() => closeAfter(() => void onStartAgent())}
-            >
-              Resume Work
-            </button>
-          )}
-          {onLaunchAgent && (
-            <button
-              type="button"
-              className="detail-pane-menu__item"
-              role="menuitem"
-              disabled={busy}
-              onClick={() => closeAfter(onLaunchAgent)}
-            >
-              Launch agent…
-            </button>
-          )}
-          {onAddComment && (
-            <button
-              type="button"
-              className="detail-pane-menu__item"
-              role="menuitem"
-              disabled={busy}
-              onClick={() => closeAfter(onAddComment)}
-            >
-              Add Comment
-            </button>
-          )}
-          {onShowWorkNotes && (
-            <button
-              type="button"
-              className="detail-pane-menu__item"
-              role="menuitem"
-              onClick={() => closeAfter(onShowWorkNotes)}
-            >
-              Working notes
-            </button>
-          )}
-          {/* Add-to-Space region (child 08c312a) — disjoint from and after C6's
-              linkify call-site region (which lives in LedgerRenderedBody). */}
-          {onAddToSpace && (
-            <button
-              type="button"
-              className="detail-pane-menu__item"
-              role="menuitem"
-              disabled={busy}
-              onClick={() => closeAfter(onAddToSpace)}
-            >
-              Add to Space
-            </button>
-          )}
-          {onShowPins && (
-            <button
-              type="button"
-              className="detail-pane-menu__item"
-              role="menuitem"
-              onClick={() => closeAfter(onShowPins)}
-            >
-              Show pins
-            </button>
-          )}
-          {onHidePins && (
-            <button
-              type="button"
-              className="detail-pane-menu__item"
-              role="menuitem"
-              onClick={() => closeAfter(onHidePins)}
-            >
-              Hide pins
-            </button>
-          )}
-          {onShowMetadata && (
-            <button
-              type="button"
-              className="detail-pane-menu__item"
-              role="menuitem"
-              onClick={() => closeAfter(onShowMetadata)}
-            >
-              Show metadata
-            </button>
-          )}
-          {onShowChildren && (
-            <button
-              type="button"
-              className="detail-pane-menu__item"
-              role="menuitem"
-              disabled={busy}
-              onClick={() => closeAfter(() => onShowChildren(detail))}
-            >
-              Show Children
-            </button>
-          )}
-          {onShowAuthEvidence && (
-            <button
-              type="button"
-              className="detail-pane-menu__item"
-              role="menuitem"
-              disabled={busy}
-              onClick={() => closeAfter(onShowAuthEvidence)}
-            >
-              Approval Evidence
-            </button>
-          )}
-          {onSetStatus && detail.status === 'open' && !closeResolutionOpen && (
-            <button
-              type="button"
-              className="detail-pane-menu__item detail-pane-menu__item--danger"
-              role="menuitem"
-              disabled={busy}
-              onClick={() => setCloseResolutionOpen(true)}
-            >
-              Close Issue
-            </button>
-          )}
-          {onSetStatus && detail.status === 'open' && closeResolutionOpen && (
-            <div role="group" aria-label="Close issue resolution">
-              <div className="ledger-issue-actions-menu__subheading">Choose a resolution</div>
-              {LEDGER_ISSUE_CLOSE_RESOLUTIONS.map((resolution) => (
-                <button
-                  key={resolution}
-                  type="button"
-                  className="detail-pane-menu__item detail-pane-menu__item--danger"
-                  role="menuitem"
-                  disabled={busy}
-                  onClick={() => closeAfter(() => void onSetStatus('closed', resolution))}
-                >
-                  Close as {resolution}
-                </button>
-              ))}
-              <button
-                type="button"
-                className="detail-pane-menu__item"
-                role="menuitem"
-                disabled={busy}
-                onClick={() => setCloseResolutionOpen(false)}
-              >
-                Back
-              </button>
-            </div>
-          )}
-          {onSetStatus && detail.status === 'closed' && (
-            <button
-              type="button"
-              className="detail-pane-menu__item"
-              role="menuitem"
-              disabled={busy}
-              onClick={() => closeAfter(() => void onSetStatus('open'))}
-            >
-              Reopen Issue
-            </button>
-          )}
-        </div>
-      )}
-    </div>
-  );
-}
 
-async function copyText(value: string): Promise<void> {
-  if (copyTextWithSelection(value)) return;
 
-  if (navigator.clipboard?.writeText) {
-    await navigator.clipboard.writeText(value);
-    return;
-  }
-
-  throw new Error('copy failed');
-}
-
-function copyTextWithSelection(value: string): boolean {
-  if (!document.queryCommandSupported?.('copy')) return false;
-
-  const textarea = document.createElement('textarea');
-  textarea.value = value;
-  textarea.setAttribute('readonly', '');
-  textarea.style.position = 'fixed';
-  textarea.style.left = '-9999px';
-  textarea.style.top = '0';
-  document.body.appendChild(textarea);
-  textarea.focus({ preventScroll: true });
-  textarea.select();
-  textarea.setSelectionRange(0, value.length);
-  const copied = document.execCommand('copy');
-  document.body.removeChild(textarea);
-  return copied;
-}
 
 function fallbackTimeline(detail: LedgerIssueDetailProjection): LedgerIssueTimelineEntry[] {
   return [
@@ -1370,79 +1043,13 @@ function MetadataRows({ rows }: { rows: Array<[string, string]> }): JSX.Element 
   );
 }
 
-function IssueMetadataContent({ detail }: { detail: LedgerIssueDetailProjection }): JSX.Element {
-  const sections = issueMetadataSections(detail);
-  return (
-    <>
-      {sections.map((section) => (
-        <section key={section.title} className="artifact-detail__section ledger-issue-detail__metadata-section">
-          <h3>{section.title}</h3>
-          <IssueMetadataKeyValue rows={section.rows} />
-        </section>
-      ))}
-    </>
-  );
-}
 
-function IssueMetadataKeyValue({ rows }: { rows: IssueMetadataRow[] }): JSX.Element {
-  return (
-    <div className="artifact-detail__kv ledger-issue-detail__metadata-kv">
-      {rows.filter(([, value]) => value).map(([key, value, copyable, copyValue]) => (
-        <div key={key}>
-          <span>{key}</span>
-          {copyable ? (
-            <button
-              type="button"
-              className="artifact-detail__copy-value"
-              onClick={() => void copyText(copyValue ?? value)}
-              title={`Copy ${key}`}
-            >
-              <code>{value}</code>
-            </button>
-          ) : (
-            <code>{value}</code>
-          )}
-        </div>
-      ))}
-    </div>
-  );
-}
 
 /** A related issue's id, qualified with its project when that is not `projectId`. */
 function relatedIssueId(related: LedgerIssueSummaryRef, projectId: string): string {
   return related.project_id === projectId ? related.display_id : `${related.project_ref}/${related.display_id}`;
 }
 
-function RelationshipList({
-  relationships,
-  projectId,
-  onOpenEntity,
-}: {
-  relationships: LedgerIssueDetailRelationship[];
-  projectId: string;
-  onOpenEntity?: LedgerIssueDetailProps['onOpenEntity'];
-}): JSX.Element {
-  return (
-    <div className="ledger-relationship-list">
-      {relationships.map((relationship) => {
-        const related = relationship.related_issue;
-        return (
-          <button
-            key={relationship.id}
-            type="button"
-            className="ledger-relationship-row"
-            disabled={!related || !onOpenEntity}
-            onClick={() => related && onOpenEntity?.('issue', related.display_id, related.project_ref)}
-          >
-            <span>{relationship.direction === 'incoming' ? 'from' : 'to'}</span>
-            <strong>{relationship.relationship_type.replace(/_/g, ' ')}</strong>
-            <code>{related ? `${relatedIssueId(related, projectId)} ${related.title}` : 'missing issue'}</code>
-          </button>
-        );
-      })}
-    </div>
-  );
-}
 
 function DependencyList({
   dependencies,
@@ -1465,7 +1072,7 @@ function DependencyList({
         >
           <code>{relatedIssueId(dependency, projectId)}</code>
           <strong>{dependency.title}</strong>
-          <StatusPill status={dependency.status} resolution={dependency.resolution} size="sm" />
+          <StatusIndicator entry={issueState(dependency.status, dependency.resolution)} display="icon" />
           {dependency.status === 'open' && <span className="ledger-dependency-row__warning">Open prerequisite</span>}
         </button>
       ))}
@@ -1473,36 +1080,6 @@ function DependencyList({
   );
 }
 
-function UmbrellaChildrenShelf({
-  rows,
-  projectId,
-  onOpenEntity,
-}: {
-  rows: UmbrellaChildRelationship[];
-  projectId: string;
-  onOpenEntity?: LedgerIssueDetailProps['onOpenEntity'];
-}): JSX.Element {
-  return (
-    <div className="ledger-child-list">
-      {rows.map((relationship) => {
-        const related = relationship.related_issue;
-        return (
-          <button
-            key={relationship.id}
-            type="button"
-            className="ledger-child-row"
-            disabled={!onOpenEntity}
-            onClick={() => onOpenEntity?.('issue', related.display_id, related.project_ref)}
-          >
-            <code>{relatedIssueId(related, projectId)}</code>
-            <strong>{related.title}</strong>
-            <StatusPill status={related.status} resolution={related.resolution} size="sm" />
-          </button>
-        );
-      })}
-    </div>
-  );
-}
 
 function AuthEvidenceShelf({
   authRequests,
@@ -1574,59 +1151,7 @@ function AuthEvidenceModal({
   );
 }
 
-function SessionHistory({
-  active,
-  historical,
-  onOpenEntity,
-}: {
-  active: LedgerIssueDetailSession[];
-  historical: LedgerIssueDetailSession[];
-  onOpenEntity?: LedgerIssueDetailProps['onOpenEntity'];
-}): JSX.Element {
-  return (
-    <div className="ledger-session-history">
-      {active.map((session) => (
-        <SessionRow key={session.id} session={session} onOpenEntity={onOpenEntity} />
-      ))}
-      {historical.length > 0 && (
-        <details className="ledger-session-history__historical">
-          <summary>{historical.length} historical</summary>
-          {historical.map((session) => (
-            <SessionRow key={session.id} session={session} onOpenEntity={onOpenEntity} />
-          ))}
-        </details>
-      )}
-    </div>
-  );
-}
 
-function SessionRow({
-  session,
-  onOpenEntity,
-}: {
-  session: LedgerIssueDetailSession;
-  onOpenEntity?: LedgerIssueDetailProps['onOpenEntity'];
-}): JSX.Element {
-  return (
-    <button
-      type="button"
-      className="ledger-session-row"
-      disabled={!onOpenEntity}
-      onClick={() => onOpenEntity?.(session.has_conversation ? 'conversation' : 'session', session.id)}
-    >
-      <span className={`ledger-session-row__dot ledger-session-row__dot--${session.liveness}`} />
-      <strong>{session.provider ?? session.agent ?? 'session'}</strong>
-      <code>{session.branch ?? session.id}</code>
-      {session.owner && (
-        <span className="ledger-session-row__owner">
-          {session.owner.display_name}
-          <small>{session.owner.kind}</small>
-        </span>
-      )}
-      <em>{session.liveness}</em>
-    </button>
-  );
-}
 
 function SectionTitle({ title, count }: { title: string; count?: number }): JSX.Element {
   return (
@@ -1646,49 +1171,31 @@ function ShelfTitle({ title, count }: { title: string; count: number }): JSX.Ele
   );
 }
 
-function issueMetadataRows(detail: LedgerIssueDetailProjection): Array<[string, string]> {
-  const rows: Array<[string, string]> = [
-    ['Reference', detail.display_id],
-    ['Kind', detail.kind],
-    ['Priority', detail.priority],
-    ['Source', detail.source || 'unknown'],
-    ['Project', detail.project.repo_name ?? detail.project.display_name],
-    ['Created', formatAbsoluteTime(detail.created_at, LEDGER_TIME_OPTIONS)],
-    ['Updated', formatAbsoluteTime(detail.updated_at, LEDGER_TIME_OPTIONS)],
-  ];
-  if (detail.id !== detail.display_id) rows.push(['Canonical ID', detail.id]);
-  if (detail.closed_at) {
-    rows.push(['Closed', formatAbsoluteTime(detail.closed_at, LEDGER_TIME_OPTIONS)]);
-  }
-  const alternateAliases = detail.aliases
+/** The issue's metadata for its ellipsis menu. */
+function issueMetadata(detail: LedgerIssueDetailProjection): { label: string; value: ReactNode }[] {
+  const alternateRefs = detail.aliases
     .map((alias) => alias.alias || alias.external_id)
     .filter((alias) => alias && alias !== detail.id && alias !== detail.display_id);
-  if (alternateAliases.length > 0) rows.push(['Alternate refs', alternateAliases.join(', ')]);
-  return rows.filter(([, value]) => Boolean(value));
-}
-
-function issueMetadataSections(detail: LedgerIssueDetailProjection): IssueMetadataSection[] {
-  const sourceRows = issueMetadataRows(detail);
-  const copyable = new Set(['Reference', 'Canonical ID', 'Alternate refs']);
-  const rowsByKey = new Map(sourceRows.map(([key, value]) => [
-    key,
-    [key, value, copyable.has(key), copyValueForIssueMetadata(key, value)] as IssueMetadataRow,
-  ]));
-  const pullRows = (keys: string[]) => keys
-    .map((key) => rowsByKey.get(key))
-    .filter((row): row is IssueMetadataRow => Boolean(row));
-  const sections: IssueMetadataSection[] = [
-    { title: 'Identity', rows: pullRows(['Reference', 'Canonical ID', 'Alternate refs', 'Project']) },
-    { title: 'Status', rows: pullRows(['Kind', 'Priority']) },
-    { title: 'Provenance', rows: pullRows(['Source', 'Created', 'Updated', 'Closed']) },
+  const rows: { label: string; value: ReactNode }[] = [
+    { label: 'Project', value: detail.project.repo_name ?? detail.project.display_name },
+    { label: 'Kind', value: detail.kind },
+    { label: 'Priority', value: detail.priority },
+    {
+      label: 'Author',
+      value: <AttributionIdentity display={detail.author.display} attribution={detail.author.attribution} source={detail.source} />,
+    },
+    { label: 'Source', value: detail.source || 'unknown' },
+    { label: 'Created', value: formatAbsoluteTime(detail.created_at, LEDGER_TIME_OPTIONS) },
+    { label: 'Updated', value: formatAbsoluteTime(detail.updated_at, LEDGER_TIME_OPTIONS) },
   ];
-  return sections.filter((section) => section.rows.length > 0);
+  if (detail.closed_at) rows.push({ label: 'Closed', value: formatAbsoluteTime(detail.closed_at, LEDGER_TIME_OPTIONS) });
+  if (alternateRefs.length > 0) rows.push({ label: 'Alternate refs', value: alternateRefs.join(', ') });
+  return rows;
 }
 
-function copyValueForIssueMetadata(key: string, value: string): string {
-  if (key !== 'Alternate refs') return value;
-  return value.split(',')[0]?.trim() || value;
-}
+const NO_COMMANDS: readonly RegistryCommand[] = [];
+
+
 
 function bodyMetadataRows(entry: Extract<LedgerIssueTimelineEntry, { kind: 'body' }>): Array<[string, string]> {
   const rows: Array<[string, string]> = [

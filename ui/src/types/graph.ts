@@ -54,16 +54,16 @@ export type GraphEdgeType =
   | (string & {})
 
 export type GraphEdgeClass = 'provenance' | 'lifecycle' | 'semantic' | 'provider' | (string & {})
-export type GraphActionKind = 'navigate' | 'preview' | 'validate' | 'ingest' | 'compute' | 'auth_request' | (string & {})
-export type GraphPreset =
+type GraphActionKind = 'navigate' | 'preview' | 'validate' | 'ingest' | 'compute' | 'auth_request' | (string & {})
+type GraphPreset =
   | 'activity'
   | 'issues'
   | 'work'
   | 'provenance'
   | 'provider-lineage'
   | 'artifact-lineage'
-export type GraphEndpointPolicy = 'strict' | 'include-context'
-export type GraphLayoutStrategy = 'structured' | 'explore'
+type GraphEndpointPolicy = 'strict' | 'include-context'
+type GraphLayoutStrategy = 'structured' | 'explore'
 
 export interface GraphAction {
   id: string

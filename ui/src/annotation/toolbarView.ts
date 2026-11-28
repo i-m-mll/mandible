@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'preact/hooks';
+import { useEffect, useState } from 'react';
 
 /** Whether the Agentation toolbar is mounted: browser view state shared by the rail control and by actions that show pins. */
 
@@ -30,7 +30,7 @@ export function useToolbarVisible(): boolean {
     setValue(visible);
     const listener = () => setValue(visible);
     listeners.add(listener);
-    return () => listeners.delete(listener);
+    return () => { listeners.delete(listener); };
   }, []);
   return value;
 }

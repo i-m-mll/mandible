@@ -194,11 +194,42 @@ export const USER_SETTING_KEYS = Object.freeze({
   uiFontSize: "ui_font_size",
   detailFontFace: "detail_font_face",
   detailFontSize: "detail_font_size",
+  shortcutOverrides: "shortcut_overrides",
 } as const);
 export type UserSettingKey = (typeof USER_SETTING_KEYS)[keyof typeof USER_SETTING_KEYS];
 
 export function parseChatStreamMaxWidthPx(value: string): number | null {
   return /^\d+$/.test(value) && Number.isSafeInteger(Number(value)) ? Number(value) : null;
+}
+
+/** A key chord, as window-shell's command registry declares it. */
+export type ShortcutPreference = {
+  key: string;
+  primary?: true;
+  control?: true;
+  alt?: true;
+  shift?: true;
+};
+
+/** The user's shortcuts by command id; null removes a command's default shortcut. */
+export type ShortcutOverridesPreference = Record<string, ShortcutPreference | null>;
+
+const SHORTCUT_MODIFIERS = new Set(["primary", "control", "alt", "shift"]);
+
+function isShortcutPreference(value: unknown): value is ShortcutPreference {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return false;
+  return Object.entries(value).every(([field, flag]) => field === "key"
+    ? typeof flag === "string" && flag.length > 0
+    : SHORTCUT_MODIFIERS.has(field) && flag === true) && "key" in value;
+}
+
+export function parseShortcutOverrides(value: string): ShortcutOverridesPreference | null {
+  let parsed: unknown;
+  try { parsed = JSON.parse(value); } catch { return null; }
+  if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return null;
+  return Object.values(parsed).every(shortcut => shortcut === null || isShortcutPreference(shortcut))
+    ? parsed as ShortcutOverridesPreference
+    : null;
 }
 
 export type ChatEntityClickAction = "preview" | "open";
@@ -212,9 +243,28 @@ export type UserSettingUpdatedEvent = {
   revision: number;
 };
 
+/** The views whose sidebar lists entities a user can pin. */
+export const SIDEBAR_PIN_VIEWS = ["chat", "issues", "approvals", "briefings", "artifacts", "spaces", "tasks", "work"] as const;
+export type SidebarPinView = (typeof SIDEBAR_PIN_VIEWS)[number];
+
+/** A section the user made in one view's sidebar, holding the items they placed in it, in their order. */
+export type SidebarCategory = {
+  id: string;
+  label: string;
+  itemIds: string[];
+};
+
 export type SidebarOrderPreferenceValue = {
-  pinnedConversationIds: string[] | null;
+  /**
+   * Each view's pinned item ids, in the user's order. A view without an entry has never been pinned in; Chat then
+   * reads its legacy stars.
+   */
+  pins: Partial<Record<SidebarPinView, string[]>>;
   briefingTopLevelIds: string[] | null;
+  /** The user's project order, shared by every view's project nodes. */
+  projectOrder: string[];
+  /** Each view's categories, in the user's order. An item is in at most one category of a view. */
+  categories: Partial<Record<SidebarPinView, SidebarCategory[]>>;
 };
 
 export type SidebarOrderPreference = {
@@ -582,10 +632,10 @@ export type AuthRequestAction = AuthRequestActionInput & {
   outcome_detail: string | null;
 };
 
-export type AuthPublicationBlocker = {
-  code: "runtime_handoff_lock" | "ownership_conflict" | "unreadable_state" | "missing_definition" | "starting" | "checkout_not_ready";
-  message: string;
-};
+/** A held handoff lock names the request whose self-update holds it, or null when the lock is unreadable. */
+export type AuthPublicationBlocker =
+  | { code: "runtime_handoff_lock"; message: string; owner_request_id: string | null }
+  | { code: "ownership_conflict" | "unreadable_state" | "missing_definition" | "starting" | "checkout_not_ready"; message: string };
 
 export type AuthRequest = {
   id: string;
@@ -1280,6 +1330,8 @@ export type ArtifactSeriesSummary = {
   latest_version: ArtifactVersionRecord | null;
   latest_artifact: ArtifactRecord | null;
   links: ArtifactLinkRecord[];
+  /** Every project the logical Artifact belongs to; it may have none or several. */
+  project_ids: string[];
 };
 
 export type ArtifactDraftRecord = {
@@ -1681,6 +1733,9 @@ export type CreateBriefingFromArtifactVersionRequest = {
 export type BriefingListEntry = {
   id: string;
   briefing_key: string;
+  logical_artifact_id: string | null;
+  /** The projects of the Briefing's logical Artifact; none when it has no Artifact or the Artifact no project. */
+  project_ids: string[];
   title: string;
   description: string | null;
   latest_round_id: string | null;
@@ -2675,3 +2730,10 @@ export function parseDomainEvent(value: unknown): { ok: true; value: MandibleEve
   }
   return { ok: true, value: envelope.data as MandibleEvent };
 }
+
+export const EXTERNAL_EDITOR_SETTING = "external_editor";
+/** macOS applications a diff file can open in; the first opens each file in its default application. */
+export const EXTERNAL_EDITORS = Object.freeze([
+  "Default application", "Visual Studio Code", "Cursor", "Zed", "Sublime Text", "Nova", "BBEdit", "Xcode", "TextEdit",
+] as const);
+export type ExternalEditor = (typeof EXTERNAL_EDITORS)[number];

@@ -1,10 +1,10 @@
-import { useQueries } from '@tanstack/preact-query';
-import { useMemo } from 'preact/hooks';
+import { useQueries } from '@tanstack/react-query';
+import { useMemo } from 'react';
 import { activityTargetKey, type ActivityTarget, type ActivityTargetResolution } from '../../../src/presentation/activity-targets';
 import { resolveActivityTargets } from '../api';
 import { queryClient } from './client';
 
-export const activityTargetQueries = ['chat', 'activity-target'] as const;
+const activityTargetQueries = ['chat', 'activity-target'] as const;
 type Pending = { target: ActivityTarget; signal: AbortSignal; resolve: (value: ActivityTargetResolution) => void; reject: (error: unknown) => void };
 let pending: Pending[] = [];
 

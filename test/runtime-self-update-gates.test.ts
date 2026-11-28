@@ -54,8 +54,7 @@ const selfUpdateRepo = preparedGitFixture("runtime-self-update", (root) => {
 });
 
 /** A failed handoff journal and the lock that names it, as the incident left them. */
-function holdHandoffLock(phase = "failed", qualifiedHelper = false) {
-  const requestId = "f3ecce00-0000-4000-8000-000000000000";
+function holdHandoffLock(phase = "failed", qualifiedHelper = false, requestId = "f3ecce00-0000-4000-8000-000000000000") {
   const executionId = "44059845-0000-4000-8000-000000000000";
   const dir = path.join(home, "config", "local-sessions", "handoff", `${requestId}-${executionId}`);
   fs.mkdirSync(dir, { recursive: true });
@@ -152,6 +151,15 @@ afterEach(async () => {
 });
 
 describe("runtime handoff lock gate", () => {
+  it("blocks other self-updates but not the request whose update holds the lock", async () => {
+    const request = await submit();
+    const other = holdHandoffLock("installing");
+    expect(await queue.publicationBlockerForRequest(request)).toMatchObject({ code: "runtime_handoff_lock" });
+    fs.unlinkSync(other.lockPath);
+    holdHandoffLock("installing", false, request.id);
+    expect(await queue.publicationBlockerForRequest(request)).toBeNull();
+  });
+
   it("accepts isolated candidates under failed production history while preserving publication exclusion", async () => {
     const lock = holdHandoffLock();
     const check = (await queue.checkMergeIndependence({ repo: path.basename(repo), cwd: repo, base_branch: "main", head_branch: "feature/other" }));

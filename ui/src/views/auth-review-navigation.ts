@@ -1,4 +1,4 @@
-import { useRef } from 'preact/hooks';
+import { useRef } from 'react';
 import type { DiffFileIdentity } from '../components/diff-file-identity';
 import { navigateTo, replaceRoute, routeWithParams, shortRouteId } from '../routing';
 import { rememberEntityRoute } from '../query/entityRoute';
@@ -15,7 +15,7 @@ export type AuthBreakdownSnapshot = {
 
 type ReviewHistory = { version: 2; entryId: string; breakdown?: AuthBreakdownSnapshot };
 const HISTORY_KEY = 'mandibleAuthReview';
-export const AUTH_REVIEW_SELECTORS = ['view', 'diff_old', 'diff_new'] as const;
+const AUTH_REVIEW_SELECTORS = ['view', 'diff_old', 'diff_new'] as const;
 
 /** Replace the current Approvals route with the request the view selected, or with the bare view. */
 export function replaceAuthRequestRoute(id: string | null): void {

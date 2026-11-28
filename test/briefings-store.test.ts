@@ -251,7 +251,7 @@ describe("roundless Briefings", () => {
     const published = publishBriefingRun(db, request(), publisherId, 1_000);
     const viewer = { userId: humanId, operator: true };
     setBriefingArchived(db, published.briefing_id, true, viewer, 1_100);
-    expect(listBriefings(db, viewer)).toEqual([]);
+    expect(listBriefings(db, viewer)).toMatchObject([{ id: published.briefing_id, archived_at: 1_100 }]);
     expect(readBriefing(db, published.briefing_id, { actorUserId: humanId, operator: true }))
       .toMatchObject({ briefing: { id: published.briefing_id, archived_at: 1_100 } });
     setBriefingArchived(db, published.briefing_id, false, viewer, 1_200);
@@ -367,7 +367,7 @@ describe("artifact-backed Briefing rounds", () => {
     expect(setBriefingArchived(db, first.briefing_id, true, viewer, 1_500)).toEqual({
       briefing_id: first.briefing_id, archived_at: 1_500, changed: true,
     });
-    expect(listBriefings(db, viewer).map((entry) => entry.id)).not.toContain(first.briefing_id);
+    expect(listBriefings(db, viewer)).toContainEqual(expect.objectContaining({ id: first.briefing_id, archived_at: 1_500 }));
     expect(readBriefingBundle(db, bundles[0].id, viewer).members).toEqual([]);
     expect(readBriefing(db, first.briefing_id, { actorUserId: humanId, operator: true }))
       .toMatchObject({ briefing: { id: first.briefing_id, archived_at: 1_500 } });
@@ -1159,6 +1159,14 @@ Review note prompt.
     expect(() => readBriefing(db, first.briefing_id, {
       roundId: later.round_id!, submissionId: submission.submission_id, actorUserId: humanId, operator: false,
     })).toThrowError(expect.objectContaining({ code: "submission_overlay_not_found" }));
+    const current = readBriefing(db, first.briefing_id, { roundId: later.round_id!, actorUserId: humanId, operator: false })!;
+    expect(current.selected_round.submission_overlays).toMatchObject([
+      { id: corrected.submission_id, round_id: first.round_id, round_ordinal: 1, annotation_count: 1 },
+      { id: submission.submission_id, round_id: first.round_id, round_ordinal: 1, annotation_count: 1 },
+    ]);
+    expect(current.selected_round.carried_annotations).toMatchObject([
+      { annotation_event_id: annotations.annotation_event_ids[0], source_round_id: first.round_id, source_round_ordinal: 1 },
+    ]);
     expect(db.prepare("SELECT COUNT(*) AS n FROM briefing_response_events WHERE operation = 'set'").get()).toEqual({ n: 2 });
     expect(db.prepare("SELECT COUNT(*) AS n FROM briefing_submissions").get()).toEqual({ n: 2 });
     expect(item.id).toBeTruthy();

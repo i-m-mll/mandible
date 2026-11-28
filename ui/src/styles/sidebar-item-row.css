@@ -162,14 +162,12 @@
 }
 
 .sidebar-item-row__label {
-  flex: 1 1 auto;
+  flex: 1 1 0;
   min-width: 0;
   overflow: hidden;
   color: var(--text-primary);
   font-size: calc(var(--text-md) + var(--chrome-text-increment, 0px));
   line-height: 1.35;
-  text-overflow: clip;
-  white-space: nowrap;
 }
 
 .sidebar-item-row--selected .sidebar-item-row__label {
@@ -188,10 +186,6 @@
 .sidebar-item-row--fixed-badges .sidebar-item-row__content {
   -webkit-mask-image: none;
   mask-image: none;
-}
-
-.sidebar-item-row--fixed-badges .sidebar-item-row__label {
-  text-overflow: ellipsis;
 }
 
 .sidebar-item-row--fixed-badges .sidebar-item-row__badges {
@@ -213,8 +207,6 @@
   color: var(--text-muted);
   font-size: calc(var(--text-xs) + var(--chrome-text-increment, 0px));
   line-height: 1;
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
 
 .sidebar-item-row__reorder,

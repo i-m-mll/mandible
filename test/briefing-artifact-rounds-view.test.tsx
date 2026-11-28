@@ -115,8 +115,8 @@ function selectedRound(roundId: string, artifactVersion: string, submitted = fal
     annotations: [], latest_submission: submitted ? { id: `submission-${roundId}`, ordinal: 1 } : null,
     latest_frozen_membership: submitted ? { answer_event_ids: ['answer-old'], annotation_event_ids: [] } : null,
     submission_overlays: submitted ? [{
-      id: `submission-${roundId}`, ordinal: 1, supersedes_submission_id: null,
-      actor_user_id: 'human', actor: { slug: 'human', display_name: 'Human' }, created_at: 1,
+      id: `submission-${roundId}`, ordinal: 1, round_id: roundId, round_ordinal: roundId === ROUND_ONE ? 1 : 2,
+      supersedes_submission_id: null, actor_user_id: 'human', actor: { slug: 'human', display_name: 'Human' }, created_at: 1,
       answer_count: 1, annotation_count: 0,
     }] : [],
     selected_submission_overlay: null,
@@ -346,15 +346,15 @@ describe('artifact-backed Briefing rounds', () => {
     expect(`${window.location.pathname}${window.location.search}`).toBe('/briefing/briefing:65db040');
 
     expect(screen.queryByText(FULL_BRIEFING_ID)).toBeNull();
-    const roundCopy = await screen.findByRole('button', { name: 'Copy selected round reference' });
-    fireEvent.click(roundCopy);
+    fireEvent.click(await screen.findByRole('button', { name: 'Round occurrence' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Copy briefing-round:c76f940' }));
     await waitFor(() => expect(writeText).toHaveBeenCalledWith('briefing-round:c76f940'));
-    fireEvent.click(screen.getByRole('button', { name: 'Copy Briefing reference' }));
+    fireEvent.click(screen.getByRole('button', { name: 'More' }));
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Copy briefing:65db040' }));
     await waitFor(() => expect(writeText).toHaveBeenCalledWith('briefing:65db040'));
 
-    fireEvent.click(screen.getByRole('button', { name: 'Briefing actions' }));
-    fireEvent.click(screen.getByRole('menuitem', { name: 'Metadata' }));
-    const metadata = screen.getByRole('dialog', { name: 'Briefing metadata' });
+    fireEvent.click(screen.getByRole('button', { name: 'More' }));
+    const metadata = screen.getByRole('menu');
     expect(within(metadata).getByText('briefing-round:c76f940')).toBeTruthy();
     expect(within(metadata).queryByText(FULL_ROUND_ID)).toBeNull();
     expect(within(metadata).getByText('artifact-version:264e485')).toBeTruthy();
@@ -363,7 +363,7 @@ describe('artifact-backed Briefing rounds', () => {
     await waitFor(() => expect(writeText).toHaveBeenCalledWith(FULL_ROUND_ID));
     fireEvent.click(within(metadata).getByRole('button', { name: 'Copy exact artifact-version ref' }));
     await waitFor(() => expect(writeText).toHaveBeenCalledWith(FULL_ARTIFACT_VERSION_REF));
-    fireEvent.click(within(metadata).getByRole('button', { name: 'Close Briefing metadata' }));
+    fireEvent.click(screen.getByRole('button', { name: 'More' }));
 
     fireEvent.click(await screen.findByRole('button', { name: 'Dismiss' }));
     const submit = screen.getByRole('button', { name: /^Send(?: \(\d+\))?$/ });

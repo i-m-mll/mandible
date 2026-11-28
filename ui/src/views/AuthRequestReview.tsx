@@ -1,8 +1,6 @@
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'preact/hooks';
-import type { ComponentChildren, RefObject } from 'preact';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type RefObject, lazy, Suspense } from 'react';
 import { useAuthReviewDrafts, type AuthReviewFileDraft } from './useAuthReviewDrafts';
-import type { ChangeTextFileView } from '../components/ChangeList';
-import { lazy, Suspense } from 'preact/compat';
+import { ChangeFileHeaderActions, type ChangeTextFileView } from '../components/ChangeList';
 import { CollapsiblePanel } from '../components/shared/CollapsiblePanel';
 import { narrativeDraftSpan, narrativeHunkPair, type NarrativeHunk, type TextSpan } from '../../../src/feedback/request-narrative';
 import type { RequestReviewComment } from '../../../src/feedback/request-review';
@@ -24,6 +22,8 @@ import { ContextualAction } from '../components/shared/ContextualAction';
 import { appTip } from '../components/shared/AppHoverTips';
 import { Icon } from '../components/icons/Icon';
 import { ChoiceDropdown } from '../components/shared/ChoiceDropdown';
+import type { DetailPaneHeaderVersions } from '../components/shared/DetailPaneHeader';
+import { STATES } from '../components/shared/status';
 import { useAnchoredMenu } from '../hooks/useAnchoredMenu';
 import { quoteReviewLines } from '../../../src/feedback/review-ranges';
 import type { DiffLineRange, PierreLineHandle } from '../components/PierreFileDiff';
@@ -51,7 +51,7 @@ export function useAuthRequestReview(id: string, status: string, updatedAt: unkn
   const reportFileChangePosition = useCallback((next: MarkdownChangePosition) => {
     setFileChangePosition(current => current.index === next.index && current.total === next.total ? current : next);
   }, []);
-  const request = useRef<AbortController>();
+  const request = useRef<AbortController>(undefined);
   const refresh = useCallback(async () => {
     request.current?.abort();
     const controller = new AbortController();
@@ -300,7 +300,7 @@ export function AuthReviewMarkdown({
   const document = headerControls ? review.fileDocument : localDocument;
   const container = useRef<HTMLDivElement>(null);
   const [selected, setSelected] = useState<MarkdownSelection | null>(null);
-  const editSelection = useRef<MarkdownSelection>();
+  const editSelection = useRef<MarkdownSelection>(undefined);
   useLayoutEffect(() => {
     if (!draft?.writable || !editSelection.current) return;
     const selection = editSelection.current;
@@ -381,36 +381,39 @@ export function authReviewComparisonChoices(review: AuthRequestReviewState, id: 
       ? [{ value: version.id, label: `Revision ${index + 1}` }] : [])];
 }
 
-export function authReviewSelector(review: AuthRequestReviewState, id: string, onSelect: (id: string) => void, openDiff: () => void) {
+/** The request's revisions for the header's version selector, when it has more than one. */
+export function authReviewVersions(review: AuthRequestReviewState, id: string, onSelect: (id: string) => void, openDiff: () => void): DetailPaneHeaderVersions | undefined {
   const versions = review.data?.versions;
   if (!versions || versions.length < 2) return undefined;
-  const value = review.target?.kind === 'revision' ? review.target.id : id;
-  const selected = versions.find(version => version.id === value);
-  const choices = versions.map((version, index) => ({ value: version.id, label: `${index + 1} · ${version.short_id} · ${version.status}` }));
   return {
     label: 'Request revision',
-    selectedCanonicalRef: value,
-    selectedCopyRef: selected && `auth:${selected.short_id}${value.includes('@') ? value.slice(value.indexOf('@')) : ''}`,
-    control: <div className="auth-review__versions">
-      <ChoiceDropdown label="Request revision" prompt="Request revision" value={value} choices={choices}
-        onChange={revision => {
-          if (revision.includes('@')) {
-            review.selectComparison({ kind: 'revision', id: revision });
-            openDiff();
-          } else if (revision === id) review.selectComparison();
-          else onSelect(revision);
-        }} />
-      <ChoiceDropdown label="Compare revisions" prompt="Compare revisions" value={review.target?.kind === 'against' ? review.target.id : ''}
-        choices={authReviewComparisonChoices(review, value)} disabled={review.target?.kind === 'revision'}
-        onChange={against => {
-          review.selectComparison(against ? { kind: 'against', id: against } : undefined);
-          if (against) openDiff();
-        }} />
-    </div>,
+    selected: review.target?.kind === 'revision' ? review.target.id : id,
+    items: versions.map((version, index) => ({
+      id: version.id, number: index + 1, label: version.short_id, state: STATES.auth[version.status],
+      copyRef: `auth:${version.short_id}${version.id.includes('@') ? version.id.slice(version.id.indexOf('@')) : ''}`,
+    })),
+    onSelect: revision => {
+      if (revision.includes('@')) {
+        review.selectComparison({ kind: 'revision', id: revision });
+        openDiff();
+      } else if (revision === id) review.selectComparison();
+      else onSelect(revision);
+    },
   };
 }
 
-export function AuthReviewRejectComposer({ review, anchor }: { review: AuthRequestReviewState; anchor: RefObject<HTMLButtonElement> }) {
+/** Which revision the selected one is compared against. */
+export function AuthReviewComparison({ review, id, openDiff }: { review: AuthRequestReviewState; id: string; openDiff: () => void }) {
+  const value = review.target?.kind === 'revision' ? review.target.id : id;
+  return <ChoiceDropdown label="Compare revisions" prompt="Compare revisions" value={review.target?.kind === 'against' ? review.target.id : ''}
+    placement="bottom-end" choices={authReviewComparisonChoices(review, value)} disabled={review.target?.kind === 'revision'}
+    onChange={against => {
+      review.selectComparison(against ? { kind: 'against', id: against } : undefined);
+      if (against) openDiff();
+    }} />;
+}
+
+export function AuthReviewRejectComposer({ review, anchor }: { review: AuthRequestReviewState; anchor: RefObject<HTMLButtonElement | null> }) {
   const menuRef = useRef<HTMLFormElement>(null);
   const inputRef = useRef<HTMLTextAreaElement>(null);
   const style = useAnchoredMenu({ open: review.rejecting, anchorRef: anchor, menuRef, focusRef: inputRef, onDismiss: review.closeReject });
@@ -419,7 +422,7 @@ export function AuthReviewRejectComposer({ review, anchor }: { review: AuthReque
     aria-label="Reject request"
     popover="manual" style={style} onSubmit={event => { event.preventDefault(); review.submitReject(); }}>
     <textarea ref={inputRef} className="app-multiline-input" aria-label="Reason (optional)" placeholder="Reason (optional)" value={review.text}
-      onInput={event => review.setText(event.currentTarget.value)} />
+      onChange={event => review.setText(event.currentTarget.value)} />
     {review.error && <DetailPaneNotice severity="error" density="compact">{review.error}</DetailPaneNotice>}
     <button type="submit" className="btn btn--danger btn--sm" disabled={review.busy}>Reject</button>
   </form>;
@@ -448,7 +451,7 @@ function AuthReviewDraftControls({ draft, available }: {
   const editLabel = draft.editing ? 'Close review editor' : 'Edit proposed text';
   const revertLabel = draft.mergeConflict === 'detached' ? 'Discard draft' : 'Revert to proposed text';
   return <>
-    <div className="auth-review__side" role="group" aria-label={`Draft actions for ${draft.path}`}>
+    <ChangeFileHeaderActions><div className="auth-review__side" role="group" aria-label={`Draft actions for ${draft.path}`}>
       {available && draft.mergeConflict !== 'detached' && <ContextualAction aria-label={editLabel} {...appTip(editLabel)}
         aria-pressed={draft.editing} disabled={draft.busy} onClick={draft.toggle}>
         <Icon name={draft.editing ? 'markRead' : 'toolEdit'} />
@@ -459,7 +462,7 @@ function AuthReviewDraftControls({ draft, available }: {
       </ContextualAction>}
       {draft.mergeConflict === 'overlap' && available && <button type="button" className="btn"
         disabled={draft.busy || draft.writeConflict} onClick={draft.resolve}>Resolve conflict</button>}
-    </div>
+    </div></ChangeFileHeaderActions>
     {draft.mergeConflict && <DetailPaneNotice density="compact" severity="info">
       <Icon name="warning" /> {draft.mergeConflict === 'detached' ? 'Detached review draft' : 'Review draft conflict'}
     </DetailPaneNotice>}
@@ -510,7 +513,7 @@ function AuthReviewLineDiff({ review, pair, shown, index, view, section }: {
   }), [pending]);
   const target = review.navigation && lines.find(line => line.id === review.navigation?.comment.annotation_event_id);
   return <DocumentCommentSurface controller={review.comments} threads={threads} selection={null} drawer={false}
-    gutterSelection={gutterSelection}
+    gutterSelection={gutterSelection} readingMeasure="document"
     position={(range, id) => {
       const side = id ? sideFor(id) : pending?.range.side;
       return side ? lineRef.current?.bounds({ side, startLine: range.start + 1, endLine: range.end }) ?? null : null;
@@ -531,7 +534,7 @@ function AuthReviewLineDiff({ review, pair, shown, index, view, section }: {
 
 export function AuthReviewTextFile({ review, pair, index, view, section, headerControls }: {
   review: AuthRequestReviewState; pair: TextPair; index: number;
-  view: Omit<ChangeTextFileView, 'defaultContent'> & { defaultContent?: ComponentChildren };
+  view: Omit<ChangeTextFileView, 'defaultContent'> & { defaultContent?: ReactNode };
   section?: NarrativeHunk;
   headerControls?: boolean;
 }) {

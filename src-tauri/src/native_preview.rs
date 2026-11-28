@@ -140,15 +140,9 @@ impl NativePreview {
     }
 }
 
-pub fn configuration() -> Result<Option<NativePreview>, String> {
-    let Some(file) = std::env::var_os("MANDIBLE_NATIVE_PREVIEW") else {
-        return Ok(None);
-    };
-    if std::env::var_os("MANDIBLE_CANDIDATE_ACCEPTANCE").is_some() {
-        return Err("Native preview and hidden acceptance are mutually exclusive".into());
-    }
+pub fn configuration(file: &std::ffi::OsStr) -> Result<NativePreview, String> {
     let config: NativePreview =
-        serde_json::from_value(read_json(Path::new(&file))?).map_err(|e| e.to_string())?;
+        serde_json::from_value(read_json(Path::new(file))?).map_err(|e| e.to_string())?;
     #[cfg(not(target_os = "macos"))]
     return Err("Native preview requires macOS 14+ isolated WebKit storage".into());
     if !crate::isolated_home_selected()
@@ -178,14 +172,14 @@ pub fn configuration() -> Result<Option<NativePreview>, String> {
         .map_err(|e| e.to_string())?;
     let health = serde_json::from_str(&response).map_err(|e| e.to_string())?;
     config.validate(&manifest, &health)?;
-    Ok(Some(config))
+    Ok(config)
 }
 
 fn capability(config: &NativePreview) -> String {
     serde_json::json!({
         "identifier": "native-preview", "windows": ["main"], "local": false,
         "remote": { "urls": [config.origin] },
-        "permissions": ["allow-native-presentation", "core:event:allow-listen", "core:event:allow-unlisten", "core:window:allow-set-theme", "core:window:allow-start-dragging"]
+        "permissions": ["allow-native-presentation", "core:window:allow-set-theme", "core:window:allow-start-dragging", "core:window:allow-toggle-maximize"]
     }).to_string()
 }
 
@@ -202,8 +196,8 @@ pub fn page_loaded(
     if !matches!(event, tauri::webview::PageLoadEvent::Finished) {
         return;
     }
-    let context = webview.state::<crate::NativeLaunchContext>();
-    let Some(config) = &context.0 else { return };
+    let launch = webview.state::<crate::NativeLaunch>();
+    let Some(config) = launch.preview() else { return };
     if webview.label() == "main" && config.permits(url) {
         if let Some(window) = webview.app_handle().get_webview_window("main") {
             if !POSITION_EVIDENCE_INSTALLED.swap(true, Ordering::AcqRel) {
@@ -320,9 +314,8 @@ mod tests {
         };
         for command in [
             "native_window_capabilities",
-            "plugin:event|listen",
-            "plugin:event|unlisten",
             "plugin:window|start_dragging",
+            "plugin:window|toggle_maximize",
             "plugin:window|set_theme",
         ] {
             assert!(
@@ -333,6 +326,7 @@ mod tests {
             );
         }
         for command in [
+            "plugin:event|listen",
             "plugin:event|emit",
             "plugin:event|emit_to",
             "daemon_status",

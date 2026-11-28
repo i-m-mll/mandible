@@ -1,6 +1,9 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'preact/hooks';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
-export type AppRightSidebarState = { open: boolean; width: number };
+export const APP_RIGHT_SIDEBAR_DEFAULT_MIN_WIDTH = 300;
+export const APP_RIGHT_SIDEBAR_DEFAULT_MAX_WIDTH = 720;
+
+type AppRightSidebarState = { open: boolean; width: number };
 const storageKey = (scope: string) => `mandible_app_right_sidebar:${scope}:v1`;
 
 function normalize(value: unknown, fallback: AppRightSidebarState, minWidth: number, maxWidth: number): AppRightSidebarState {
@@ -18,8 +21,8 @@ export function useAppRightSidebarState(
   fallback: AppRightSidebarState = { open: true, width: 360 },
   options: { minWidth?: number; maxWidth?: number; migrate?: () => Partial<AppRightSidebarState> | null; removeKeys?: readonly string[] } = {},
 ): [AppRightSidebarState, (patch: Partial<AppRightSidebarState>) => void] {
-  const minWidth = options.minWidth ?? 280;
-  const maxWidth = options.maxWidth ?? 720;
+  const minWidth = options.minWidth ?? APP_RIGHT_SIDEBAR_DEFAULT_MIN_WIDTH;
+  const maxWidth = options.maxWidth ?? APP_RIGHT_SIDEBAR_DEFAULT_MAX_WIDTH;
   const fallbackOpen = fallback.open;
   const fallbackWidth = fallback.width;
   const inputsRef = useRef({ fallback, migrate: options.migrate, removeKeys: options.removeKeys });

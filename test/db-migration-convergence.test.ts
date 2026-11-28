@@ -1436,6 +1436,22 @@ it("admits stream width without altering existing preference revisions", () => {
   } finally { db.close(); }
 });
 
+it("leaves preference keys to the contract without altering existing rows", () => {
+  const db = migrateFixtureThrough(261);
+  try {
+    const operator = setupOperator(db, { slug: "shortcut-operator", display_name: "Operator" });
+    db.prepare("INSERT INTO user_settings (user_id, key, value, revision, updated_at) VALUES (?, 'app_rail_order', '[]', 4, 123)").run(operator.id);
+    expect(() => db.prepare("INSERT INTO user_settings (user_id, key, value, revision, updated_at) VALUES (?, 'shortcut_overrides', '{}', 1, 456)").run(operator.id)).toThrow();
+    migrate(db);
+    db.prepare("INSERT INTO user_settings (user_id, key, value, revision, updated_at) VALUES (?, 'shortcut_overrides', '{}', 1, 456)").run(operator.id);
+    expect(db.prepare("SELECT key, value, revision, updated_at FROM user_settings WHERE user_id = ? ORDER BY key").all(operator.id)).toEqual([
+      { key: 'app_rail_order', value: '[]', revision: 4, updated_at: 123 },
+      { key: 'shortcut_overrides', value: '{}', revision: 1, updated_at: 456 },
+    ]);
+    expect(db.pragma("foreign_key_check")).toEqual([]);
+  } finally { db.close(); }
+});
+
 it("preserves current preference bytes and revisions while admitting managed Chat defaults", () => {
   const db = migrateFixtureThrough(207);
   try {

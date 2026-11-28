@@ -10,7 +10,7 @@ import {
 } from '../ui/src/app-shell';
 import { invalidateApiGetCache, clearApiGetCache, invalidateDashboardApiCacheForEvent } from '../ui/src/api';
 import { GraphView } from '../ui/src/views/graph';
-import { useMemo, useState } from 'preact/hooks';
+import { useMemo, useState } from 'react';
 import { queryClient } from '../ui/src/query/client';
 import { clearPersistedDetailCache } from '../ui/src/detail-cache';
 

@@ -1,6 +1,7 @@
-import { useMemo } from 'preact/hooks';
+import { useMemo } from 'react';
 import { parseDiffFromFile, parsePatchFiles, type FileDiffMetadata } from '@pierre/diffs';
 import { ChangeInventoryList, type ChangeListFile, type ChangeListProps } from './ChangeList';
+import { DetailPaneNotice } from './shared/DetailPaneNotice';
 
 function toFile(file: FileDiffMetadata): ChangeListFile {
   return {
@@ -26,5 +27,5 @@ export function ParsedChangeList({ patch, contents, ...props }: ChangeListProps)
       return null;
     }
   }, [patch, contents]);
-  return files ? <ChangeInventoryList {...props} files={files} /> : <div role="alert">File changes unavailable</div>;
+  return files ? <ChangeInventoryList {...props} files={files} /> : <DetailPaneNotice severity="error" density="compact">File changes unavailable</DetailPaneNotice>;
 }

@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 
-import { cleanup, fireEvent, render, screen, within } from './helpers/dom.js';
-import { useState } from 'preact/hooks';
+import { cleanup, fireEvent, render, screen, waitFor, within } from './helpers/dom.js';
+import { useState } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import * as api from '../ui/src/api';
@@ -27,9 +27,9 @@ const thirdId = '5d186de4-075e-4228-a070-e6c5be9dcbf8';
 const roundId = '9fe126c4-74c5-4aa5-af9e-48e4f3a637c6';
 
 const collections: FeedbackCollection[] = [
-  { id: feedbackCollectionIdentity(firstId), collectionId: firstId, label: 'First briefing', unansweredDirectiveCount: 0, latestRoundId: 'round-1', createdAt: 1, updatedAt: 3 },
-  { id: feedbackCollectionIdentity(secondId), collectionId: secondId, label: 'Second briefing', unansweredDirectiveCount: 2, latestRoundId: 'round-2', createdAt: 1, updatedAt: 2 },
-  { id: feedbackCollectionIdentity(thirdId), collectionId: thirdId, label: 'Third briefing', unansweredDirectiveCount: 0, latestRoundId: 'round-3', createdAt: 1, updatedAt: 1 },
+  { id: feedbackCollectionIdentity(firstId), collectionId: firstId, label: 'First briefing', unansweredDirectiveCount: 0, latestRoundId: 'round-1', createdAt: 1, updatedAt: 3, projectIds: [] },
+  { id: feedbackCollectionIdentity(secondId), collectionId: secondId, label: 'Second briefing', unansweredDirectiveCount: 2, latestRoundId: 'round-2', createdAt: 1, updatedAt: 2, projectIds: [] },
+  { id: feedbackCollectionIdentity(thirdId), collectionId: thirdId, label: 'Third briefing', unansweredDirectiveCount: 0, latestRoundId: 'round-3', createdAt: 1, updatedAt: 1, projectIds: [] },
 ];
 
 function Harness({
@@ -140,8 +140,9 @@ function GroupHarness(): JSX.Element {
 }
 
 beforeEach(() => {
+  vi.spyOn(api, 'listCanonicalProjects').mockResolvedValue([]);
   vi.spyOn(api, 'getSidebarOrderPreference').mockResolvedValue({
-    version: 1, key: 'sidebar_order', value: { pinnedConversationIds: null, briefingTopLevelIds: null }, revision: 0,
+    version: 1, key: 'sidebar_order', value: { pins: {}, briefingTopLevelIds: null, projectOrder: [], categories: {} }, revision: 0,
   });
   vi.spyOn(api, 'updateSidebarOrderPreference').mockImplementation(async (value, revision) => ({
     version: 1, key: 'sidebar_order', value, revision: revision + 1,
@@ -332,28 +333,86 @@ describe('Briefing sidebar row actions', () => {
       .map((button) => button.getAttribute('aria-label'))).toEqual(['Select briefing Third briefing']);
   });
 
-  it('normalizes persisted Briefing filters and sort to supported values', () => {
+  it('archives and restores a Briefing and a group from their menus, showing archived ones only under Archived', async () => {
+    let applyLifecycle: (target: { kind: 'briefing' | 'group'; id: string }, archived: boolean) => void = () => undefined;
+    const lifecycle = vi.spyOn(api, 'setBriefingLifecycle').mockImplementation(async (target, archived) => applyLifecycle(target, archived));
+    function LifecycleHarness(): JSX.Element {
+      const [rows, setRows] = useState<FeedbackCollection[]>(collections.map((entry) => ({ ...entry, archivedAt: null })));
+      const [group, setGroup] = useState<BriefingGroup>({ ...groupedUpdates, updates: [], archivedAt: null });
+      const [viewState, setViewState] = useState<BriefingCollectionViewState>(DEFAULT_BRIEFING_COLLECTION_VIEW_STATE);
+      applyLifecycle = (target, archived) => {
+        const archivedAt = archived ? 5 : null;
+        if (target.kind === 'group') setGroup((current) => ({ ...current, archivedAt }));
+        else setRows((current) => current.map((entry) => entry.collectionId === target.id ? { ...entry, archivedAt } : entry));
+      };
+      return (
+        <CollectionsSidebar
+          confirmedLoaded
+          collections={rows}
+          groups={[group]}
+          selectedCollectionId={null}
+          viewState={viewState}
+          setViewState={setViewState}
+          onSelect={() => undefined}
+        />
+      );
+    }
+    render(<LifecycleHarness />);
+    const shown = () => screen.queryAllByRole('button', { name: /^Select (briefing|Briefing group) / })
+      .map((button) => button.getAttribute('aria-label'));
+    const choose = async (menu: string, item: string) => {
+      fireEvent.click(screen.getByRole('button', { name: menu }));
+      fireEvent.click(await screen.findByRole('menuitem', { name: item }));
+    };
+    const search = (query: string) => fireEvent.input(screen.getByRole('combobox', { name: 'Search briefings' }), { target: { value: query } });
+    await screen.findByRole('button', { name: 'Select Briefing group Release review' });
+    expect(shown()).toEqual([
+      'Select Briefing group Release review', 'Select briefing First briefing', 'Select briefing Second briefing', 'Select briefing Third briefing',
+    ]);
+
+    await choose('Briefing actions for Second briefing', 'Archive Second briefing');
+    await choose('Briefing group actions for Release review', 'Archive Release review');
+    await waitFor(() => expect(shown()).toEqual(['Select briefing Third briefing']));
+
+    search('lifecycle:archived');
+    await waitFor(() => expect(shown()).toEqual([
+      'Select Briefing group Release review', 'Select briefing First briefing', 'Select briefing Second briefing',
+    ]));
+
+    await choose('Briefing actions for Second briefing', 'Restore Second briefing');
+    await choose('Briefing group actions for Release review', 'Restore Release review');
+    await waitFor(() => expect(shown()).toEqual([]));
+    expect(lifecycle.mock.calls).toEqual([
+      [{ kind: 'briefing', id: secondId }, true],
+      [{ kind: 'group', id: groupedUpdates.id }, true],
+      [{ kind: 'briefing', id: secondId }, false],
+      [{ kind: 'group', id: groupedUpdates.id }, false],
+    ]);
+
+    search('');
+    await waitFor(() => expect(shown()).toEqual([
+      'Select Briefing group Release review', 'Select briefing First briefing', 'Select briefing Second briefing', 'Select briefing Third briefing',
+    ]));
+  });
+
+  it('normalizes persisted Briefing filters, carrying an older search and lifecycle into the query', () => {
     expect(normalizeBriefingCollectionViewState({
       pinnedOnly: true,
-      collectionSort: 'round-count',
       pinnedCollectionIds: [collections[0].id],
-    })).toMatchObject({ pinnedOnly: true, pinnedCollectionIds: [collections[0].id], collectionSort: 'activity' });
+    })).toMatchObject({ pinnedOnly: true, pinnedCollectionIds: [collections[0].id], query: '' });
     expect(normalizeBriefingCollectionViewState({
       pinnedOnly: 'yes',
-      collectionSort: 'unanswered-count',
-    })).toMatchObject({ pinnedOnly: false, collectionSort: 'unanswered-count' });
+      collectionSourceFilter: 'plan',
+      collectionLifecycle: 'archived',
+    })).toMatchObject({ pinnedOnly: false, query: 'plan lifecycle:archived' });
     expect(normalizeBriefingCollectionViewState({
       selectedGroupId: 'group-1',
       selectedCollectionId: 'briefing:old-selection',
       selectedGroupUpdateIds: { 'group-1': 'update-2', ignored: 4 },
-      collapsedGroupIds: ['group-1', 'group-1'],
-      collapsedGroupSubgroupKeys: ['group-1:update-2:0'],
     })).toMatchObject({
       selectedGroupId: 'group-1',
       selectedCollectionId: null,
       selectedGroupUpdateIds: { 'group-1': 'update-2' },
-      collapsedGroupIds: ['group-1'],
-      collapsedGroupSubgroupKeys: ['group-1:update-2:0'],
     });
   });
 

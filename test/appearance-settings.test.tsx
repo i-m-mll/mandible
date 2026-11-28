@@ -23,7 +23,7 @@ describe('typed appearance settings', () => {
       { version: 1, key: 'ui_font_size', value: '16', revision: 2 },
     ]);
     expect(result.settings).toMatchObject({
-      chatStreamMaxWidthPx: 840, uiFontFace: 'system-ui', detailFontFace: 'space-grotesk', uiFontSize: 16, detailFontSize: 12,
+      chatStreamMaxWidthPx: 840, uiFontFace: 'system-ui', readingFontFace: 'space-grotesk', uiFontSize: 16, readingFontSize: 14,
     });
     expect(result.revisions).toMatchObject({ ui_font_face: 4, detail_font_face: 5, ui_font_size: 2 });
   });

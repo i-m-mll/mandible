@@ -1,7 +1,7 @@
-import type { ComponentChildren, JSX, Ref } from 'preact';
-import { useCallback } from 'preact/hooks';
+import { type ReactNode, type Ref, useId } from 'react';
 import { useAppShell } from '../app-shell';
 import { useSidebarResize } from '../hooks/useSidebarResize';
+import { ResizeSeparator } from './shared/ResizeSeparator';
 
 // Shared view-sidebar container (issue e29a8c5). Owns the frame element, the
 // resize handle + useSidebarResize call, the inline width style, the hidden
@@ -9,7 +9,7 @@ import { useSidebarResize } from '../hooks/useSidebarResize';
 // content and a per-view storage key + dimensions + an optional content
 // className. See docs/view-sidebar-design-e29a8c5.md.
 
-export type ViewSidebarProps = {
+type ViewSidebarProps = {
   /**
    * Per-view localStorage key for width persistence. REQUIRED and must equal the
    * view's existing key so widths do not reset on migration (Dataful UX state).
@@ -56,7 +56,7 @@ export type ViewSidebarProps = {
    * `children`. When omitted, `children` fill the frame directly unless
    * `scrollBody` opts a headerless sidebar into the shared body scroll owner.
    */
-  header?: ComponentChildren;
+  header?: ReactNode;
 
   /** Optional class added to the shared scroll-owner body wrapper. */
   bodyClassName?: string;
@@ -72,37 +72,25 @@ export type ViewSidebarProps = {
   scrollBody?: boolean;
 
   /** Optional fixed footer slot rendered below the scroll-owner body. */
-  footer?: ComponentChildren;
+  footer?: ReactNode;
 
   /** Optional class added to the shared fixed footer wrapper. */
   footerClassName?: string;
 
   /** Scrollable body content, or direct frame content without a body wrapper. */
-  children: ComponentChildren;
+  children: ReactNode;
 };
 
 export function ViewSidebar(props: ViewSidebarProps): JSX.Element | null {
-  const { setViewSidebarWidth, viewSidebarWidth } = useAppShell();
-  const shellControlled = viewSidebarWidth !== undefined;
-  const { width, handleMouseDown, setWidth } = useSidebarResize({
+  const id = useId();
+  const { setViewSidebarWidth, viewSidebarLayout, previewViewSidebarWidth } = useAppShell();
+  const standalone = useSidebarResize({
     defaultWidth: props.defaultWidth,
     minWidth: props.minWidth,
     storageKey: props.storageKey,
-    controlledWidth: viewSidebarWidth,
-    onWidthChange: shellControlled ? setViewSidebarWidth : undefined,
-  });
-
-  // Keyboard resize: Left/Right arrows nudge the width through the same clamped
-  // setter as mouse drag. The standalone hook persists locally; the app's
-  // controlled setter persists the active route's shell-owned value.
-  const handleKeyDown = useCallback((e: KeyboardEvent) => {
-    if (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') return;
-    e.preventDefault();
-    const step = e.shiftKey ? 32 : 8;
-    const delta = e.key === 'ArrowLeft' ? -step : step;
-    const current = width ?? props.defaultWidth;
-    setWidth(current + delta);
-  }, [width, props.defaultWidth, setWidth]);
+  }, !viewSidebarLayout);
+  const layout = viewSidebarLayout ?? standalone.layout;
+  const overlay = viewSidebarLayout?.presentation === 'overlay';
 
   if (props.hidden) return null;
 
@@ -114,30 +102,26 @@ export function ViewSidebar(props: ViewSidebarProps): JSX.Element | null {
     props.bodyClassName ?? '',
   ].filter(Boolean).join(' ');
   const footerCls = props.footerClassName ? `view-sidebar__footer ${props.footerClassName}` : 'view-sidebar__footer';
-  const style = shellControlled
-    ? { width: 'var(--app-view-sidebar-width)', flexShrink: 0 }
-    : width !== null ? { width: `${width}px`, flexShrink: 0 } : undefined;
-
   return (
     <Frame
+      id={id}
       ref={props.containerRef as Ref<HTMLDivElement> & Ref<HTMLElement>}
       className={cls}
       data-app-surface="sidebar"
+      data-layout={overlay ? 'overlay' : undefined}
+      hidden={!layout.open}
       aria-label={props.ariaLabel}
-      style={style}
+      style={{ width: `${layout.size}px`, flexShrink: 0 }}
     >
       {/* Handle is the FIRST child and absolutely positioned on the right edge
           (via `.view-sidebar__resize-handle`), so it never participates in flex
           layout and never orphans when hidden. */}
-      <div
-        className="sidebar-drag-handle view-sidebar__resize-handle"
-        role="separator"
-        aria-orientation="vertical"
-        aria-label={`Resize ${props.ariaLabel} sidebar`}
-        tabIndex={0}
-        onMouseDown={handleMouseDown}
-        onKeyDown={handleKeyDown}
-      />
+      {layout.open && !overlay ? (
+        <ResizeSeparator className="sidebar-drag-handle view-sidebar__resize-handle"
+          label={`Resize ${props.ariaLabel} sidebar`} controls={id} direction={1} layout={layout}
+          onPreview={previewViewSidebarWidth ?? standalone.setPreview}
+          onResize={viewSidebarLayout ? setViewSidebarWidth : standalone.setWidth} />
+      ) : null}
       {props.header !== undefined || props.scrollBody || props.contentLayout ? (
         <>
           {props.header !== undefined ? (

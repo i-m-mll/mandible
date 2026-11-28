@@ -1,6 +1,5 @@
-import { createPortal } from 'preact/compat';
-import type { RefObject } from 'preact';
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'preact/hooks';
+import { createPortal } from 'react-dom';
+import { type RefObject, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import {
   postBriefingAnnotations, type BriefingAnnotation, type BriefingAnnotationOperation,
   type BriefingDirectiveItem, type BriefingResponseValue, type BriefingRoundProjection,
@@ -18,10 +17,11 @@ type BriefingDocumentPanelProps = {
   briefingId: string;
   roundId: string;
   round: BriefingRoundProjection;
+  title: string;
   canMutate: boolean;
   draftIdentity: string | null;
   comments: ReturnType<typeof useDocumentComments>;
-  documentRef: RefObject<MarkdownDocumentHandle>;
+  documentRef: RefObject<MarkdownDocumentHandle | null>;
   showChanges: boolean;
   showSource: boolean;
   suggesting: boolean;
@@ -68,7 +68,7 @@ async function verifyDirectives(source: string, items: readonly BriefingDirectiv
 }
 
 export function BriefingDocumentPanel({
-  briefingId, roundId, round, canMutate, draftIdentity, comments, documentRef, showChanges, showSource, suggesting,
+  briefingId, roundId, round, title, canMutate, draftIdentity, comments, documentRef, showChanges, showSource, suggesting,
   onSuggest, onChangePosition, onRefresh, draft = EMPTY_VALUES, validationErrors = EMPTY_VALUES,
   onDirectiveValue, onContentGateChange, onDocumentFailureChange, onPendingSuggestionChange,
 }: BriefingDocumentPanelProps): JSX.Element | null {
@@ -267,9 +267,11 @@ export function BriefingDocumentPanel({
         ? workingReplacements.get(annotation.annotation_event_id) ?? null
         : toWorking({ start: annotation.start_offset, end: annotation.end_offset }),
       annotation.presentation?.source === 'current_draft')),
-    ...(round.carried_annotations ?? []).map(annotation => select(annotation,
-      annotation.anchor.status === 'detached' ? null
-        : toWorking({ start: annotation.anchor.start_offset, end: annotation.anchor.end_offset }), false)),
+    ...(round.carried_annotations ?? []).map(annotation => ({
+      ...select(annotation, annotation.anchor.status === 'detached' ? null
+        : toWorking({ start: annotation.anchor.start_offset, end: annotation.anchor.end_offset }), false),
+      origin: { label: `Round ${annotation.source_round_ordinal}`, tip: `Carried from round ${annotation.source_round_ordinal}` },
+    })),
   ];
   const decorations = threads.flatMap(thread => thread.range
     ? [{ ...thread.range, id: thread.id, className: workingReplacements.has(thread.id) ? 'suggestion-range' : 'review-range' }]
@@ -283,6 +285,7 @@ export function BriefingDocumentPanel({
   const directiveRefs = useRef(new Map<string, { view: MarkdownDocumentHandle; start: number; end: number }>()).current;
   const directiveRefCallbacks = useRef(new Map<string, (view: MarkdownDocumentHandle | null) => void>()).current;
   const [, setHostsRevision] = useState(0);
+  const previewPolicy = useMemo(() => ({ ...BRIEFING_MARKDOWN_PREVIEW, documentTitle: title }), [title]);
   const allowlist = useMemo(() => {
     const locate = (node: Parameters<MarkdownDirectiveRenderer>[0]) => {
       const { directives, toWorking } = latestDirectives.current;
@@ -350,7 +353,7 @@ export function BriefingDocumentPanel({
           comparisonLayout="full-document"
           operatorComparison={workingText === source ? undefined : source} operatorAnnotations={operatorAnnotations}
           showSource={showSource} readOnly={!editing} ariaLabel="Pinned briefing document"
-          directives={allowlist} previewPolicy={BRIEFING_MARKDOWN_PREVIEW} decorations={decorations}
+          directives={allowlist} previewPolicy={previewPolicy} decorations={decorations}
           onChange={(text, edits) => {
             setWorking(previous => {
               const base = previous && previous.text !== persistedText ? previous : persisted;

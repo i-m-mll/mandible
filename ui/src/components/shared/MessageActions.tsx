@@ -3,11 +3,12 @@ import type { IconName } from '../icons/Icon';
 // Bug: a0963df — Unified hover-revealed action bar for messages
 // Bug: 02d701a — P3: overflow menu and onInfo callback
 
-import { createContext } from 'preact';
-import { createPortal } from 'preact/compat';
-import { useContext, useLayoutEffect, useRef, useState } from 'preact/hooks';
+import { createContext, useContext, useLayoutEffect, useRef, useState, type MouseEvent as ReactMouseEvent } from 'react';
+import { createPortal } from 'react-dom';
 import { useAnchoredMenu } from '../../hooks/useAnchoredMenu';
 import { ContextualAction } from './ContextualAction';
+import { CommandMenuItems } from './CommandMenuItems';
+import type { MandibleCommand } from '../../commands';
 import { useMessagePaint } from './useMessagePaint';
 
 export const MessageLinkContext = createContext<((blockId: string) => void) | null>(null);
@@ -21,17 +22,17 @@ export type MessagePrimaryAction = {
 };
 
 export const MessagePrimaryActionsContext = createContext<readonly MessagePrimaryAction[]>([]);
-export type MessageActionsVariant = 'menu' | 'reply-footer';
+type MessageActionsVariant = 'menu' | 'reply-footer';
 export const MessageActionsVariantContext = createContext<MessageActionsVariant>('menu');
 
-export type MessageActionsMeta = {
+type MessageActionsMeta = {
   tokenCount?: number;
   elapsedMs?: number;
   model?: string;
   timestamp?: string;
 };
 
-export type MessageActionsProps = {
+type MessageActionsProps = {
   variant?: MessageActionsVariant;
   blockId?: string;
   onCopy?: () => void;
@@ -72,6 +73,7 @@ export function MessageActions({
   const ownerRef = useRef<HTMLElement | null>(null);
   const overflowTriggerRef = useRef<HTMLButtonElement>(null);
   const overflowMenuRef = useRef<HTMLDivElement>(null);
+  const shiftRef = useRef(false);
   const overflowMenuStyle = useAnchoredMenu({
     open: overflowOpen,
     anchorRef: variant === 'menu' ? ownerRef : overflowTriggerRef,
@@ -87,7 +89,7 @@ export function MessageActions({
   const shouldShowFork = showFork ?? !!dagUuid;
 
   // Are there any overflow items to show?
-  const hasOverflow = shouldShowResume || shouldShowFork || !!onInfo || !!onCopyLink;
+  const hasOverflow = (shouldShowResume && !!onResume) || (shouldShowFork && !!onFork) || !!onInfo || !!onCopyLink;
   const selectAction = selectMode || isSelected ? onSelect : undefined;
   const hasCompactActions = !!selectAction || !!onCopy || primaryActions.length > 0;
   useLayoutEffect(() => {
@@ -131,9 +133,10 @@ export function MessageActions({
     const clearGesture = () => { gesture = null; };
     owner.ownerDocument.addEventListener('pointerdown', observePointer, true); owner.ownerDocument.addEventListener('mousedown', observePointer, true);
     owner.ownerDocument.addEventListener('keydown', clearGesture, true);
-    owner.addEventListener('contextmenu', context); owner.addEventListener('keydown', keyboard);
+    // Listen at the document so the menu is decided after React, which delegates at its root container, has dispatched handlers in the owner's subtree: their preventDefault and stopPropagation then hold the menu back.
+    owner.ownerDocument.addEventListener('contextmenu', context); owner.ownerDocument.addEventListener('keydown', keyboard);
     return () => {
-      owner.removeEventListener('contextmenu', context); owner.removeEventListener('keydown', keyboard); owner.removeAttribute('data-event-menu-owner');
+      owner.ownerDocument.removeEventListener('contextmenu', context); owner.ownerDocument.removeEventListener('keydown', keyboard); owner.removeAttribute('data-event-menu-owner');
       owner.ownerDocument.removeEventListener('pointerdown', observePointer, true); owner.ownerDocument.removeEventListener('mousedown', observePointer, true);
       owner.ownerDocument.removeEventListener('keydown', clearGesture, true);
       if (owner.getAttribute('tabindex') === '0') { if (previousTabIndex === null) owner.removeAttribute('tabindex'); else owner.setAttribute('tabindex', previousTabIndex); }
@@ -146,7 +149,7 @@ export function MessageActions({
 
   useMessagePaint(actionRootRef, overflowOpen && variant === 'menu');
 
-  const handleCopy = (e: MouseEvent) => {
+  const handleCopy = (e: ReactMouseEvent) => {
     e.stopPropagation();
     if (onCopy) {
       onCopy();
@@ -155,17 +158,34 @@ export function MessageActions({
     }
   };
 
-  const handleOverflowToggle = (e: MouseEvent) => {
+  const handleOverflowToggle = (e: ReactMouseEvent) => {
     e.stopPropagation();
     setOverflowOpen((prev) => !prev);
   };
 
-  const handleOverflowItem = (e: MouseEvent, action: (() => void) | undefined) => {
-    e.stopPropagation();
+
+  const closeOverflow = () => {
     setOverflowOpen(false);
     if (variant === 'menu') ownerRef.current?.focus({ preventScroll: true });
-    if (action) action();
   };
+  const item = (id: string, title: string, icon: IconName, run: () => void): MandibleCommand => ({ id, title, icon, enabled: true, run });
+  const overflowCommands: MandibleCommand[] = [
+    ...variant === 'menu' && selectAction ? [{
+      ...item('message.select', 'Select message', 'messageSelect', () => selectAction(shiftRef.current)), checked: isSelected,
+    }] : [],
+    ...variant === 'menu' && onCopy ? [item('message.copy', copiedFeedback ? 'Copied' : 'Copy message', 'copyMessage', () => {
+      onCopy();
+      setCopiedFeedback(true);
+      setTimeout(() => setCopiedFeedback(false), 1200);
+    })] : [],
+    ...variant === 'menu' ? primaryActions.map((action) => ({ ...item(`message.${action.id}`, action.title, action.icon, action.onAction), label: action.label })) : [],
+    ...onCopyLink ? [blockId
+      ? item('message.copyLink', 'Copy link', 'copyLink', () => onCopyLink(blockId))
+      : { id: 'message.copyLink', title: 'Copy link', icon: 'copyLink' as const, enabled: false as const, reason: 'Available when this message is saved', run: () => undefined }] : [],
+    ...shouldShowFork && onFork ? [item('message.fork', 'Fork', 'forkConversation', onFork)] : [],
+    ...shouldShowResume && onResume ? [item('message.resume', 'Resume', 'resume', onResume)] : [],
+    ...onInfo ? [item('message.info', 'Info', 'information', onInfo)] : [],
+  ];
 
   return (
     <div
@@ -228,7 +248,7 @@ export function MessageActions({
           {overflowOpen && createPortal(
             <div
               ref={overflowMenuRef}
-              className="message-actions__overflow-menu app-anchored-menu"
+              className="detail-pane-menu message-actions__overflow-menu app-anchored-menu"
               role="menu"
               popover="manual"
               style={overflowMenuStyle}
@@ -236,67 +256,10 @@ export function MessageActions({
                 const item = (event.target as Element).closest<HTMLButtonElement>('button[role="menuitem"],button[role="menuitemcheckbox"]');
                 if (item && !item.disabled && event.currentTarget.contains(item) && item.ownerDocument.activeElement !== item) item.focus({ preventScroll: true });
               }}
+              onClickCapture={event => { shiftRef.current = event.shiftKey; }}
+              onClick={event => event.stopPropagation()}
             >
-              {variant === 'menu' && selectAction && (
-                <button type="button" className="message-actions__overflow-item" role="menuitemcheckbox" aria-checked={isSelected}
-                  onClick={(event) => handleOverflowItem(event, () => selectAction(event.shiftKey))}>
-                  <Icon name={isSelected ? 'messageSelectionChecked' : 'messageSelect'} /> {isSelected ? 'Deselect message' : 'Select message'}
-                </button>
-              )}
-              {variant === 'menu' && onCopy && (
-                <button type="button" className="message-actions__overflow-item" role="menuitem"
-                  onClick={(event) => { handleCopy(event); setOverflowOpen(false); ownerRef.current?.focus({ preventScroll: true }); }}>
-                  <Icon name="copyMessage" /> {copiedFeedback ? 'Copied' : 'Copy message'}
-                </button>
-              )}
-              {variant === 'menu' && primaryActions.map(action => (
-                <button key={action.id} type="button" className="message-actions__overflow-item" role="menuitem" aria-label={action.label}
-                  onClick={(event) => handleOverflowItem(event, action.onAction)}>
-                  <Icon name={action.icon} /> {action.title}
-                </button>
-              ))}
-              {onCopyLink && (
-                <button
-                  type="button"
-                  className="message-actions__overflow-item"
-                  role="menuitem"
-                  disabled={!blockId}
-                  title={blockId ? undefined : 'Available when this message is saved'}
-                  onClick={(e) => handleOverflowItem(e, blockId ? () => onCopyLink(blockId) : undefined)}
-                >
-                  <Icon name="copyLink" /> Copy link
-                </button>
-              )}
-              {shouldShowFork && (
-                <button
-                  type="button"
-                  className="message-actions__overflow-item"
-                  role="menuitem"
-                  onClick={(e) => handleOverflowItem(e, onFork)}
-                >
-                  <Icon name="forkConversation" /> Fork
-                </button>
-              )}
-              {shouldShowResume && (
-                <button
-                  type="button"
-                  className="message-actions__overflow-item"
-                  role="menuitem"
-                  onClick={(e) => handleOverflowItem(e, onResume)}
-                >
-                  <Icon name="resume" /> Resume
-                </button>
-              )}
-              {onInfo && (
-                <button
-                  type="button"
-                  className="message-actions__overflow-item"
-                  role="menuitem"
-                  onClick={(e) => handleOverflowItem(e, onInfo)}
-                >
-                  <Icon name="information" /> Info
-                </button>
-              )}
+              <CommandMenuItems commands={overflowCommands} onClose={closeOverflow} />
             </div>, document.body,
           )}
         </div>

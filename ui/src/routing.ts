@@ -14,7 +14,7 @@ import {
   type ViewTab,
 } from '../../src/app-routes';
 
-export type { AppRoute, EntityKind, ParsedAppPath, ViewTab };
+export type { ParsedAppPath, ViewTab };
 export { entityHref, viewHref };
 
 export type EntityTarget = { kind: EntityKind; ref: string };
@@ -32,15 +32,13 @@ export type Route = {
   params: Record<string, string>;
 };
 
-export const VIEW_SIDEBAR_QUERY_PARAM = 'sidebar';
-export const VIEW_SIDEBAR_HIDDEN_VALUE = 'hidden';
 
 // Issue f59b5bd — short-form IDs in generated URLs. Deterministically emitted
 // in-app links carry compact refs instead of full internal identities;
 // consumers resolve prefixes with honest zero/one/many handling. UUIDs keep
 // the established 8-char form, while typed long-hex refs reuse the common
 // 7-char resource-ref display contract.
-export const SHORT_ROUTE_ID_LENGTH = 8;
+const SHORT_ROUTE_ID_LENGTH = 8;
 const FULL_UUID_RE = /^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$/;
 const TYPED_LONG_HEX_REF_RE = /^[a-z][a-z0-9-]*:[0-9a-f]{12,64}$/i;
 const FULL_PROJECT_ID_RE = /^prj_[a-z0-9_]{12,}$/i;
@@ -101,19 +99,6 @@ export function replaceRoute(href: string, state: unknown = window.history.state
 /** Call `listener` after every in-app navigation, including back and forward. */
 export function subscribeRouteChanges(listener: () => void): () => void {
   return appHistory().subscribe(listener);
-}
-
-export function isViewSidebarHidden(route: Route): boolean {
-  return route.params[VIEW_SIDEBAR_QUERY_PARAM] === VIEW_SIDEBAR_HIDDEN_VALUE;
-}
-
-/** The current location with the view sidebar shown or hidden. */
-export function hrefWithViewSidebar(hidden: boolean): string {
-  const params = new URLSearchParams(window.location.search);
-  if (hidden) params.set(VIEW_SIDEBAR_QUERY_PARAM, VIEW_SIDEBAR_HIDDEN_VALUE);
-  else params.delete(VIEW_SIDEBAR_QUERY_PARAM);
-  const search = params.toString();
-  return `${window.location.pathname}${search ? `?${search}` : ''}`;
 }
 
 export type SpacesRouteTarget = {

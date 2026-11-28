@@ -4,14 +4,14 @@ export type TimelineImportance = "routine" | "normal" | "critical";
 
 export type TimelineLaneCache = Record<string, number>;
 
-export type TimelineLaneBudgets = {
+type TimelineLaneBudgets = {
   compact: number;
   comfortable: number;
   expanded: number;
   locallyExpanded: number;
 };
 
-export const TIMELINE_LANE_BUDGETS: TimelineLaneBudgets = {
+const TIMELINE_LANE_BUDGETS: TimelineLaneBudgets = {
   compact: 2,
   comfortable: 3,
   expanded: 4,
@@ -195,7 +195,7 @@ export function timelineTimeToX(
   return ((timestamp - renderDomain.start) / duration) * viewportWidthPx;
 }
 
-export function getTimelineLaneBudget(
+function getTimelineLaneBudget(
   density: TimelineDensityMode = "comfortable",
   locallyExpanded = false,
 ): number {

@@ -30,7 +30,7 @@ function isTauriWindow(): boolean {
  * The in-app path a `mandible:///<path>?<query>` deep link names. Links with a
  * host (`mandible://connections/setup`) belong to the native shell.
  */
-export function appPathFromMandibleDeepLink(rawUrl: string): string | null {
+function appPathFromMandibleDeepLink(rawUrl: string): string | null {
   let url: URL;
   try {
     url = new URL(rawUrl);

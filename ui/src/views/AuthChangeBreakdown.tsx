@@ -1,10 +1,9 @@
-import { createContext, type ComponentChildren } from 'preact';
-import { useContext } from 'preact/hooks';
+import { createContext, type ReactNode, useContext, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { authReviewHref } from './auth-review-navigation';
 import type { DiffFileIdentity } from '../components/diff-file-identity';
-import { useLayoutEffect, useMemo, useRef, useState } from 'preact/hooks';
 
-import type { AuthChangeFile, AuthChangeFileRole, AuthChangeKind, AuthChangeReport } from '../../../src/contracts';
+import type { AuthChangeFile, AuthChangeFileRole, AuthChangeReport } from '../../../src/contracts';
+import { ChangeStatusLetter } from '../components/ChangeStatusLetter';
 import { DisclosureChevronIcon } from '../components/shared/DisclosureChevronIcon';
 import { usePersistedScrollPosition } from '../hooks/usePersistedScrollPosition';
 import { usePersistedViewState } from '../hooks/usePersistedViewState';
@@ -140,15 +139,6 @@ function fileKindLabels(file: AuthChangeFile): string[] {
   return labels;
 }
 
-const FILE_STATUS: Record<AuthChangeKind, { letter: string; label: string }> = {
-  added: { letter: 'A', label: 'Added' },
-  deleted: { letter: 'D', label: 'Deleted' },
-  modified: { letter: 'M', label: 'Modified' },
-  renamed: { letter: 'R', label: 'Renamed' },
-  copied: { letter: 'C', label: 'Copied' },
-  type_changed: { letter: 'T', label: 'Type changed' },
-};
-
 function fullPath(file: AuthChangeFile): string {
   return (file.change_kind === 'renamed' || file.change_kind === 'copied')
     && file.old_path && file.new_path && file.old_path !== file.new_path
@@ -200,7 +190,6 @@ function ChangeGroupMetrics({
 function ChangeFileRow({ file, totalLines }: { file: AuthChangeFile; totalLines: number }): JSX.Element {
   const navigation = useContext(FileNavigationContext);
   const identity: DiffFileIdentity = { oldPath: file.old_path, newPath: file.new_path };
-  const status = FILE_STATUS[file.change_kind];
   const metadata = [...fileKindLabels(file), ...(file.generated ? ['generated'] : []), ...(file.vendor ? ['third-party'] : [])];
   const description = [fullPath(file), ...metadata].join(' · ');
   return (
@@ -212,7 +201,7 @@ function ChangeFileRow({ file, totalLines }: { file: AuthChangeFile; totalLines:
           navigation.activate(file);
         }}>
       <div className="auth-change-file__identity">
-        <span className={`auth-change-file__status auth-change-file__status--${file.change_kind}`} aria-label={status.label} title={status.label}>{status.letter}</span>
+        <ChangeStatusLetter kind={file.change_kind} />
         <code className="auth-change-file__path" title={description} aria-label={description}>{fullPath(file)}</code>
       </div>
       <div
@@ -297,7 +286,7 @@ function ChangeFiles({ files, totalLines }: { files: AuthChangeFile[]; totalLine
 }
 
 function ItemViewport({ storageKey, label, groupId, id, children, initialOffsets }: {
-  storageKey: string; label: string; groupId?: string; id?: string; children: ComponentChildren; initialOffsets?: Map<string, number>;
+  storageKey: string; label: string; groupId?: string; id?: string; children: ReactNode; initialOffsets?: Map<string, number>;
 }): JSX.Element {
   const ref = useRef<HTMLDivElement>(null);
   const [initialPosition] = useState(() => {

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'preact/hooks';
+import { useSyncExternalStore } from 'react';
 
 import {
   ApiError,
@@ -10,76 +10,88 @@ import {
 } from '../api';
 import { subscribeClientAccessState } from '../client-auth-token';
 
-export const EMPTY_SIDEBAR_ORDER: SidebarOrderPreferenceValue = {
-  pinnedConversationIds: null,
+const EMPTY_SIDEBAR_ORDER: SidebarOrderPreferenceValue = {
+  pins: {},
   briefingTopLevelIds: null,
+  projectOrder: [],
+  categories: {},
 };
 
-export function useSidebarOrderPreference() {
-  const [value, setValue] = useState<SidebarOrderPreferenceValue>(EMPTY_SIDEBAR_ORDER);
-  const [ready, setReady] = useState(false);
-  const [notice, setNotice] = useState<string | null>(null);
-  const revisionRef = useRef(0);
-  const durableRef = useRef(value);
-  const valueRef = useRef(value);
-  const queueRef = useRef(Promise.resolve());
-  const requestRef = useRef(0);
-  const intentRef = useRef(0);
-  const authEpochRef = useRef(0);
-  const pendingWritesRef = useRef(0);
-  valueRef.current = value;
+/** A change to the sidebar order, applied to the latest value, so writes from different views never undo each other. */
+export type SidebarOrderUpdate = (current: SidebarOrderPreferenceValue) => SidebarOrderPreferenceValue;
 
-  const firstLoadRef = useRef(true);
+type Snapshot = { value: SidebarOrderPreferenceValue; ready: boolean; notice: string | null };
 
-  const load = useCallback(async () => {
-    const request = ++requestRef.current;
-    const intent = intentRef.current;
-    const authEpoch = authEpochRef.current;
-    const warm = firstLoadRef.current;
-    firstLoadRef.current = false;
-    const show = (snapshot: SidebarOrderPreference) => {
-      if (request !== requestRef.current
-          || intent !== intentRef.current
-          || authEpoch !== authEpochRef.current
-          || pendingWritesRef.current > 0
-          || snapshot.revision < revisionRef.current) return;
-      const next = snapshot.value;
-      revisionRef.current = snapshot.revision;
-      durableRef.current = next;
-      valueRef.current = next;
-      setValue(next);
-      setReady(true);
-      setNotice(null);
+export type SidebarOrder = Snapshot & {
+  patch(update: SidebarOrderUpdate): void;
+  reload(): Promise<void>;
+};
+
+/**
+ * One per-user sidebar order shared by every mounted view. The store loads when its first view mounts and is
+ * discarded when its last one unmounts.
+ */
+function createSidebarOrderStore() {
+  let snapshot: Snapshot = { value: EMPTY_SIDEBAR_ORDER, ready: false, notice: null };
+  const listeners = new Set<() => void>();
+  let revision = 0;
+  let durable = EMPTY_SIDEBAR_ORDER;
+  let queue = Promise.resolve();
+  let request = 0;
+  let intent = 0;
+  let authEpoch = 0;
+  let pendingWrites = 0;
+  let firstLoad = true;
+  let stop: (() => void) | null = null;
+
+  const set = (next: Partial<Snapshot>) => {
+    snapshot = { ...snapshot, ...next };
+    listeners.forEach((listener) => listener());
+  };
+
+  const load = async () => {
+    const current = ++request;
+    const currentIntent = intent;
+    const epoch = authEpoch;
+    const warm = firstLoad;
+    firstLoad = false;
+    const show = (preference: SidebarOrderPreference) => {
+      if (current !== request || currentIntent !== intent || epoch !== authEpoch
+          || pendingWrites > 0 || preference.revision < revision) return;
+      revision = preference.revision;
+      durable = preference.value;
+      set({ value: preference.value, ready: true, notice: null });
     };
     try {
       show(await getSidebarOrderPreference({ warm, onCached: warm ? show : undefined }));
     } catch (error) {
-      if (request !== requestRef.current || authEpoch !== authEpochRef.current || pendingWritesRef.current > 0) return;
-      setReady(false);
+      if (current !== request || epoch !== authEpoch || pendingWrites > 0) return;
       if (error instanceof ApiError && error.code === 'local_access_unavailable') {
-        setNotice(null);
+        set({ ready: false, notice: null });
         return;
       }
-      setNotice(isApiErrorStatus(error, 401) || isApiErrorStatus(error, 403)
-        ? 'Sidebar order is unavailable until local access recovers.'
-        : 'Sidebar order is unavailable. It will retry when Mandible reconnects.');
+      set({
+        ready: false,
+        notice: isApiErrorStatus(error, 401) || isApiErrorStatus(error, 403)
+          ? 'Sidebar order is unavailable until local access recovers.'
+          : 'Sidebar order is unavailable. It will retry when Mandible reconnects.',
+      });
     }
-  }, []);
+  };
 
-  useEffect(() => {
+  const start = () => {
     void load();
     const refresh = () => { if (document.visibilityState === 'visible') void load(); };
     const unsubscribe = subscribeClientAccessState((state) => {
-      authEpochRef.current += 1;
-      requestRef.current += 1;
+      authEpoch += 1;
+      request += 1;
       if (state.phase === 'ready') {
-        void queueRef.current.finally(() => load());
+        void queue.finally(() => load());
         return;
       }
       // Recovery is not a reset. Retain both the last confirmed server order
       // and any optimistic intent until the pending write settles.
-      setReady(false);
-      setNotice(null);
+      set({ ready: false, notice: null });
     });
     window.addEventListener('focus', refresh);
     document.addEventListener('visibilitychange', refresh);
@@ -88,61 +100,86 @@ export function useSidebarOrderPreference() {
       window.removeEventListener('focus', refresh);
       document.removeEventListener('visibilitychange', refresh);
     };
-  }, [load]);
+  };
 
-  const patch = useCallback((change: Partial<SidebarOrderPreferenceValue>) => {
-    if (!ready) return;
-    intentRef.current += 1;
-    pendingWritesRef.current += 1;
-    const authEpoch = authEpochRef.current;
-    const optimistic = { ...valueRef.current, ...change };
-    valueRef.current = optimistic;
-    setValue(optimistic);
-    queueRef.current = queueRef.current.catch(() => undefined).then(async () => {
+  const reset = () => {
+    snapshot = { value: EMPTY_SIDEBAR_ORDER, ready: false, notice: null };
+    revision = 0;
+    durable = EMPTY_SIDEBAR_ORDER;
+    queue = Promise.resolve();
+    request += 1;
+    firstLoad = true;
+  };
+
+  const patch = (update: SidebarOrderUpdate) => {
+    if (!snapshot.ready) return;
+    intent += 1;
+    pendingWrites += 1;
+    const epoch = authEpoch;
+    set({ value: update(snapshot.value) });
+    queue = queue.catch(() => undefined).then(async () => {
       try {
+        let base = durable;
         for (let attempt = 0; attempt < 2; attempt += 1) {
-          if (authEpoch !== authEpochRef.current) return;
-          const next = { ...valueRef.current, ...change };
+          if (epoch !== authEpoch) return;
           try {
-            const snapshot = await updateSidebarOrderPreference(next, revisionRef.current);
-            if (authEpoch !== authEpochRef.current) return;
-            revisionRef.current = snapshot.revision;
-            durableRef.current = snapshot.value;
-            valueRef.current = snapshot.value;
-            setValue(valueRef.current);
-            setReady(true);
-            setNotice(null);
+            const saved = await updateSidebarOrderPreference(update(base), revision);
+            if (epoch !== authEpoch) return;
+            revision = saved.revision;
+            durable = saved.value;
+            set({ value: pendingWrites > 1 ? snapshot.value : saved.value, ready: true, notice: null });
             return;
           } catch (error) {
             if (!isApiErrorStatus(error, 409) || attempt > 0) {
-              if (authEpoch !== authEpochRef.current) return;
-              valueRef.current = durableRef.current;
-              setValue(durableRef.current);
-              setNotice(error instanceof ApiError && error.code === 'local_access_unavailable'
-                ? null : 'Sidebar order was not saved. Reload to recover the durable order.');
+              if (epoch !== authEpoch) return;
+              set({
+                value: durable,
+                notice: error instanceof ApiError && error.code === 'local_access_unavailable'
+                  ? null : 'Sidebar order was not saved. Reload to recover the durable order.',
+              });
               return;
             }
             try {
               const current = await getSidebarOrderPreference();
-              if (authEpoch !== authEpochRef.current) return;
-              revisionRef.current = current.revision;
-              durableRef.current = current.value;
-              valueRef.current = { ...current.value, ...change };
-              setValue(valueRef.current);
+              if (epoch !== authEpoch) return;
+              revision = current.revision;
+              durable = current.value;
+              base = current.value;
+              set({ value: update(current.value) });
             } catch {
-              if (authEpoch !== authEpochRef.current) return;
-              valueRef.current = durableRef.current;
-              setValue(durableRef.current);
-              setNotice('Sidebar order conflict recovery failed. Reload to retry.');
+              if (epoch !== authEpoch) return;
+              set({ value: durable, notice: 'Sidebar order conflict recovery failed. Reload to retry.' });
               return;
             }
           }
         }
       } finally {
-        pendingWritesRef.current -= 1;
+        pendingWrites -= 1;
       }
     });
-  }, [ready]);
+  };
 
-  return { value, ready, notice, patch, reload: load };
+  return {
+    subscribe(listener: () => void) {
+      listeners.add(listener);
+      if (listeners.size === 1) stop = start();
+      return () => {
+        listeners.delete(listener);
+        if (listeners.size > 0) return;
+        stop?.();
+        stop = null;
+        reset();
+      };
+    },
+    snapshot: () => snapshot,
+    patch,
+    reload: load,
+  };
+}
+
+const store = createSidebarOrderStore();
+
+export function useSidebarOrderPreference(): SidebarOrder {
+  const current = useSyncExternalStore(store.subscribe, store.snapshot);
+  return { ...current, patch: store.patch, reload: store.reload };
 }

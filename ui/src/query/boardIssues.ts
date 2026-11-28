@@ -1,5 +1,5 @@
-import { hashKey, queryOptions, useQueries, type QueryClient } from '@tanstack/preact-query';
-import { useLayoutEffect, useMemo, useRef } from 'preact/hooks';
+import { hashKey, queryOptions, useQueries, type QueryClient } from '@tanstack/react-query';
+import { useLayoutEffect, useMemo, useRef } from 'react';
 import PQueue from 'p-queue';
 import { useRegisterInitialRouteLoad, useViewActive } from '../app-shell';
 import { resolveResourceRef } from '../resource-refs';
@@ -16,7 +16,7 @@ export const boardIssueKey = (ref: string, project: string | null) => {
   return ['board-issue', normalized, /^issue:[a-f0-9]{64}$/i.test(normalized) ? null : project] as const;
 };
 
-export function boardIssueOptions(ref: string, project: string | null, client = queryClient, load = resolveResourceRef) {
+function boardIssueOptions(ref: string, project: string | null, client = queryClient, load = resolveResourceRef) {
   const queryKey = boardIssueKey(ref, project);
   let queue = queues.get(client);
   if (!queue) {

@@ -1,9 +1,8 @@
 import { TrackedBriefingDisclosure, TrackedBriefingDocumentPanel } from './feedback/TrackedBriefingDocumentPanel';
 import { NativeSelect } from '../components/shared/NativeSelect';
 import { Icon } from '../components/icons/Icon';
-import type { RefObject } from 'preact';
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'preact/hooks';
-import { AuthReviewRejectComposer, AuthReviewMarkdown, AuthReviewTextFile, AuthReviewDetachedDrafts, AuthReviewComments, AuthReviewCommentsButton, authReviewComparisonChoices, authReviewSelector,
+import { type ReactNode, type RefObject, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { AuthReviewRejectComposer, AuthReviewMarkdown, AuthReviewTextFile, AuthReviewDetachedDrafts, AuthReviewComments, AuthReviewCommentsButton, authReviewVersions, AuthReviewComparison,
   useAuthRequestReview, type AuthRequestReviewState } from './AuthRequestReview';
 import { AuthReviewNarrative } from './AuthReviewNarrative';
 import type { RequestReviewComment } from '../../../src/feedback/request-review';
@@ -11,10 +10,12 @@ import { ChangeList, type DiffTargetReady } from '../components/ChangeList';
 import { ViewSidebar } from '../components/ViewSidebar';
 import { VIEW_SIDEBAR_GEOMETRY } from '../view-sidebar-geometry';
 import { IssuePill } from '../components/shared/IssuePill';
-import { AttributionIdentity } from '../components/shared/DetailHeaderIdentity';
-import { DetailPaneHeader } from '../components/shared/DetailPaneHeader';
+import { AttributionIdentity, IdentityEvidenceMark, type IdentityEvidence } from '../components/shared/DetailHeaderIdentity';
+import { DetailPaneHeader, DetailPaneMetadataItems } from '../components/shared/DetailPaneHeader';
+import { DetailPaneFooter, type DetailPaneFooterTab } from '../components/shared/DetailPaneFooter';
+import { DetailPaneIconAction } from '../components/shared/DetailPaneIconAction';
+import { command, useRegisterCommands, type RegistryCommand } from '../commands';
 import { appTip } from '../components/shared/AppHoverTips';
-import { DetailPaneMenuTrigger } from '../components/shared/DetailPaneMenuTrigger';
 import { DetailPaneModal } from '../components/shared/DetailPaneModal';
 import { DetailPaneNotice } from '../components/shared/DetailPaneNotice';
 import { DetailPaneShell } from '../components/shared/DetailPaneShell';
@@ -24,18 +25,26 @@ import { CollapsiblePanel } from '../components/shared/CollapsiblePanel';
 import { DisclosureChevronIcon } from '../components/shared/DisclosureChevronIcon';
 import { SidebarSearchFilterHeader } from '../components/shared/SidebarSearchFilterHeader';
 import { IconTabList, type IconTab } from '../components/shared/IconTabList';
-import { RequestListRow } from '../components/shared/RequestListRow';
+import { SidebarItemBadge, SidebarItemRow } from '../components/shared/SidebarItemRow';
+import { SidebarArrangedList, useSidebarArrangement } from '../components/shared/SidebarArrangement';
+import { useProjectLabels } from '../hooks/useProjectLabels';
+import { useSidebarFold } from '../components/shared/sidebar-fold';
+import type { SidebarDragSource, SidebarReorderBinding } from '../components/shared/sidebar-order';
+import { APPROVAL_DECLARATION, isHistoricalApprovalStatus } from '../types/entity-metadata';
+import { matchesEntityFilter } from '../query/entity-filter';
+import { EntityFilterMenu, entityFilterCount, useEntityQuery } from '../components/shared/EntityFilterMenu';
 import type { MarkdownPreviewPolicy } from '../components/markdown/preview';
 
 import { linkifyResourceRefs as linkifyArtifactRefs } from '../resource-refs';
-import { entityHref, shortRouteId, viewHref } from '../routing';
+import { shortRouteId, viewHref } from '../routing';
 import { APPROVAL_SETTINGS_SECTION, approvalRefusal, approveTitle } from './auth-approval';
 import { formatRelativeTime } from '../lib/format';
 import { createCoalescedRefresh } from '../lib/coalesced-refresh';
-import { renderInlineMarkdown, renderMarkdown } from '../lib/markdown';
+import { renderInlineMarkdown, renderMarkdown, stripMarkdownText } from '../lib/markdown';
 import { usePersistedScrollPosition } from '../hooks/usePersistedScrollPosition';
+import { ConsoleOutput } from '../components/console/ConsoleOutput';
+import { type ConsoleOutput as ConsoleOutputData, consoleOutputFromText, consoleRowCount, createConsoleFold } from '../components/console/console-output';
 import { readPersistedViewState, writePersistedViewState, usePersistedViewState } from '../hooks/usePersistedViewState';
-import { useAnchoredMenu } from '../hooks/useAnchoredMenu';
 import { useLiveLoad } from '../app-shell';
 import {
   fetchAuthHooks,
@@ -44,6 +53,7 @@ import {
   getAuthRequestActions,
   getAuthRequestDetail,
   getAuthDiffFile,
+  openAuthFileInEditor,
   changeAuthResponsibility,
   isApiErrorStatus,
   createAuthHook,
@@ -63,7 +73,6 @@ import {
 import { exhausted } from '../../../src/exhaustive';
 import type { AuthConvergence } from '../../../src/types';
 import {
-  AUTH_REQUEST_TYPES,
   type AuthRequestType,
   describeHolds,
   isAuthDependencyReady,
@@ -79,7 +88,9 @@ import { AuthChangeBreakdown } from './AuthChangeBreakdown';
 import { useEntityRoute } from '../hooks/useEntityRoute';
 import { EntityRouteState, isUnopenedEntityRoute } from '../components/shared/EntityRouteState';
 import { authChangeBreakdownStorageKey } from './auth-change-breakdown-state';
-import { AUTH_TYPE_META, authStatusPillClass, isFailedLikeStatus } from './auth-presentation';
+import { AUTH_TYPE_META, isFailedLikeStatus } from './auth-presentation';
+import { ActivityIndicator, StatusIndicator } from '@window-shell/react/indicators';
+import { authState, relabel, STATES, stepState, type StatusEntry } from '../components/shared/status';
 import { navigateAuthFile, navigateAuthReviewView, useAuthReviewNavigation, type AuthBreakdownSnapshot, type AuthReviewNavigation, type AuthReviewView } from './auth-review-navigation';
 
 function TrackedReviewDocuments({ documents }: { documents: import('../../../src/contracts').TrackedBriefingDocument[] }) {
@@ -111,6 +122,8 @@ export type AuthRequest = {
   title?: string;
   summary?: string;
   repo?: string;
+  /** The registered project `repo` resolves to; none when it names no single project. */
+  project_ids?: string[];
   base?: string;
   head?: string;
   base_branch?: string;
@@ -215,73 +228,73 @@ function publicationBlockerTitle(blocker: AuthPublicationBlocker): string {
     case 'unreadable_state': return 'Service state blocks approval';
     case 'missing_definition': return 'Service definition blocks approval';
     case 'starting': return 'Service startup blocks approval';
-    default: return exhausted(blocker.code, 'Approval is blocked');
+    default: return exhausted(blocker, 'Approval is blocked');
   }
 }
 
 type Prerequisite = ReturnType<typeof requestPrerequisites>[number];
 type FindRequest = (id: string) => AuthRequest | undefined;
 
-function AuthPrerequisiteItem({ prerequisite, findRequest, onSelect, row }: {
+function AuthPrerequisiteRow({ prerequisite, findRequest, onSelect }: {
   prerequisite: Prerequisite;
   findRequest: FindRequest;
   onSelect: (id: string) => void;
-  row?: boolean;
 }) {
-  const { id, dependency, state, ready } = prerequisite;
+  const { id, dependency, state } = prerequisite;
   const reference = dependency?.request_id ?? id;
   const known = findRequest(reference);
   const resolved = useEntityRoute('auth', known ? null : dependency?.request_id);
   const entity = resolved.status === 'resolved' ? resolved.entity : undefined;
-  const shortId = known?.short_id ?? entity?.short_id;
-  const short = typeof shortId === 'string' ? shortId : shortRouteId(reference);
+  const short = typeof (known?.short_id ?? entity?.short_id) === 'string' ? String(known?.short_id ?? entity?.short_id) : shortRouteId(reference);
   const title = known ? getAuthTitle(known) : typeof entity?.title === 'string' && entity.title ? entity.title : short;
-  const stateLabel = ready ? 'Complete' : state[0].toUpperCase() + state.slice(1);
-  const dotStatus = ready ? 'completed' : state === 'pending' ? 'pending' : 'failed';
-  const tip = `${title} · ${stateLabel}`;
-  if (row) return <AuthSidebarItem request={{
-    ...(known ?? entity), id: reference, title, status: dependency?.status ?? state,
-  }} selected={false} onSelect={onSelect} showStatus unresolved={!dependency?.request_id} />;
-  return <a className="issue-pill auth-prerequisites__pill" href={entityHref('auth', short)}
-    aria-description={tip} {...appTip(tip)} onClick={event => {
-      if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
-      event.preventDefault();
-      onSelect(reference);
-    }}><span className={`auth-sidebar-item__dot auth-sidebar-item__dot--${dotStatus}`} aria-hidden="true" />
-    <span className="issue-pill__id">{short}</span></a>;
+  const request: AuthRequest = { ...(known ?? entity), id: reference, title, status: dependency?.status ?? state };
+  const lifecycle = getStatusEntry(request);
+  const unresolved = !dependency?.request_id;
+  const typeMeta = AUTH_TYPE_META[getAuthType(request)];
+  const repo = request.repo?.trim() || null;
+  return (
+    <SidebarItemRow
+      itemId={reference}
+      label={stripMarkdownText(title)}
+      content={<span dangerouslySetInnerHTML={{ __html: linkifyArtifactRefs(renderInlineMarkdown(title)) }} />}
+      selectionLabel={stripMarkdownText(title)}
+      onSelect={() => onSelect(reference)}
+      leading={<StatusIndicator entry={unresolved ? relabel(STATES.step.failed, lifecycle.label) : lifecycle} display="icon" />}
+      badges={unresolved ? null : <>
+        <SidebarItemBadge className={typeMeta.cssClass}>{typeMeta.label}</SidebarItemBadge>
+        {repo ? <SidebarItemBadge>{repo}</SidebarItemBadge> : null}
+      </>}
+    />
+  );
 }
 
-function AuthPrerequisites({ request, findRequest, onSelect }: { request: AuthRequest; findRequest: FindRequest; onSelect: (id: string) => void }) {
-  const prerequisites = requestPrerequisites(request);
-  const hasOverflow = prerequisites.length > 3;
-  const [showAll, setShowAll] = useState(false);
-  const anchor = useRef<HTMLButtonElement>(null);
-  const menu = useRef<HTMLDivElement>(null);
-  const open = hasOverflow && showAll;
-  const menuStyle = useAnchoredMenu({ open, anchorRef: anchor, menuRef: menu, placement: 'bottom-start', onDismiss: () => setShowAll(false) });
-  useLayoutEffect(() => {
-    if (open) menu.current?.querySelector('button')?.focus({ preventScroll: true });
-  }, [open]);
-  if (!prerequisites.length) return null;
-  return <div className="auth-prerequisites" role="group" aria-label="Request prerequisites">
-    <span className="auth-prerequisites__icon" {...appTip('Prerequisites')}><Icon name="copyLink" size={14} /></span>
-    {(hasOverflow ? prerequisites.slice(0, 2) : prerequisites).map(prerequisite =>
-      <AuthPrerequisiteItem key={prerequisite.id} prerequisite={prerequisite} findRequest={findRequest} onSelect={onSelect} />)}
-    {hasOverflow && <button type="button" ref={anchor} className="issue-pill auth-prerequisites__overflow"
-      aria-label={`Show all ${prerequisites.length} prerequisites`} aria-haspopup="dialog" aria-expanded={open}
-      onClick={() => setShowAll(!open)}>+{prerequisites.length - 2}</button>}
-    {open && <div ref={menu} role="dialog" aria-label="Request prerequisites" popover="manual"
-      className="sidebar-search-filter__panel sidebar-search-filter__panel--popover app-anchored-menu auth-prerequisites__popover" style={menuStyle}>
-      {prerequisites.map(prerequisite => <AuthPrerequisiteItem key={prerequisite.id} prerequisite={prerequisite} findRequest={findRequest}
-        onSelect={reference => { setShowAll(false); onSelect(reference); }} row />)}
-    </div>}
+function AuthPrerequisiteRows({ prerequisites, findRequest, onSelect }: {
+  prerequisites: readonly Prerequisite[];
+  findRequest: FindRequest;
+  onSelect: (id: string) => void;
+}) {
+  if (!prerequisites.length) return <div className="auth-footer__empty">No prerequisites</div>;
+  return <div className="auth-footer__rows" role="group" aria-label="Request prerequisites">
+    {prerequisites.map(prerequisite =>
+      <AuthPrerequisiteRow key={prerequisite.id} prerequisite={prerequisite} findRequest={findRequest} onSelect={onSelect} />)}
   </div>;
 }
 
-export type AuthQueueViewProps = {
+/** Ready prerequisites out of all; done once every one is ready, failed when one can no longer become ready. */
+function prerequisitesSummary(prerequisites: readonly Prerequisite[]): DetailPaneFooterTab['summary'] {
+  if (!prerequisites.length) return { text: '0' };
+  const ready = prerequisites.filter(prerequisite => prerequisite.ready).length;
+  const blocked = prerequisites.some(prerequisite => !prerequisite.ready && prerequisite.state !== 'pending');
+  return {
+    state: ready === prerequisites.length ? STATES.step.done : blocked ? STATES.step.failed : STATES.step.waiting,
+    text: `${ready}/${prerequisites.length}`,
+  };
+}
+
+type AuthQueueViewProps = {
   queue: AuthRequest[];
   historyQueue?: AuthRequest[];
-  outputs: Record<string, string>;
+  outputs: Record<string, ConsoleOutputData>;
   /** Known branch names per repo — used to detect stale entries whose branch was merged & deleted. */
   branchesByRepo?: Record<string, string[]>;
   selectedAuthId?: string | null;
@@ -345,12 +358,32 @@ function getApprovalTier(request: AuthRequest): ApprovalTier {
   return request.approval_tier ?? 'courtesy';
 }
 
-const COURTESY_APPROVER_BADGE = {
-  strength: 'claimed',
-  label: 'courtesy',
-  title: 'Courtesy approval: recorded as an interface action, not operator-verified',
-} as const;
-
+/**
+ * What the request itself says about its approval, which outranks the execution
+ * evidence's method; undefined leaves the evidence to that method.
+ */
+function approverEvidence(request: AuthRequest, signature: MergeSignatureClaim): IdentityEvidence | undefined {
+  if (getApprovalTier(request) === 'courtesy') {
+    if (!request.approver) return undefined;
+    return {
+      kind: 'exception',
+      label: 'Courtesy approval',
+      tip: "Not operator-verified: any process running as you can perform a courtesy approval through Mandible's local API.",
+    };
+  }
+  switch (signature.state) {
+    case 'verified':
+      return { kind: 'seal', tip: 'The approval key signed this merge after a Touch ID match.' };
+    case 'unverified':
+      return {
+        kind: 'exception',
+        label: 'Signature not verified',
+        tip: signature.reason ? `The merge signature did not verify: ${signature.reason}` : 'The merge signature did not verify.',
+      };
+    case 'none':
+      return undefined;
+  }
+}
 
 /** Returns true when the request type has meaningful diff stats to display. */
 function typeHasDiffStats(type: AuthRequestType): boolean {
@@ -402,10 +435,6 @@ function getCreatedAtMs(request: AuthRequest): number | null {
   return getTimestampMs(request.created_at ?? null);
 }
 
-function getLastExecutedAtMs(request: AuthRequest): number | null {
-  return getTimestampMs(request.last_executed_at ?? null);
-}
-
 function getResolvedAtMs(request: AuthRequest): number {
   const resolved = getTimestampMs(request.resolved_at ?? null);
   if (resolved != null) return resolved;
@@ -419,10 +448,7 @@ function visibleExecutionAttempts(request: AuthRequest): AuthExecutionAttempt[] 
   return attempts.length > 1 || attempts.some((attempt) => attempt.result === 'failed') ? attempts : [];
 }
 
-function isHistoryStatus(status: string): boolean {
-  return status === 'completed' || status === 'rejected' || status === 'withdrawn' || status === 'superseded'
-    || status === 'returned' || status === 'dismissed' || status === 'error';
-}
+const isHistoryStatus = isHistoricalApprovalStatus;
 
 function isActiveApprovalStatus(status: string): boolean {
   return status === 'approved' || status === 'executing';
@@ -433,28 +459,24 @@ type AuthExecutionCallout = {
   spinner: boolean;
 };
 
-function getAuthExecutionCallout(status: string, consoleText: string): AuthExecutionCallout | null {
-  if (status !== 'executing') return null;
-  const text = consoleText.toLowerCase();
-  if (text.includes('merge conflict') || text.includes('conflicts remain') || text.includes('manual resolution')) {
-    return { text: 'Merge needs attention in the terminal', spinner: false };
-  }
-  if (text.includes('reusing submit-time merge preflight')) {
-    return { text: 'Using submit-time merge check', spinner: true };
-  }
-  if (text.includes('running merge preflight')) {
-    return { text: 'Running merge preflight checks', spinner: true };
-  }
-  if (text.includes('checking git locks')) {
-    return { text: 'Checking git lock state', spinner: true };
-  }
-  if (text.includes('publishing approval-signed merge commit')) {
-    return { text: 'Publishing the signed merge commit', spinner: true };
-  }
-  if (text.includes('signed merge complete') || text.includes('[hook:')) {
-    return { text: 'Signed merge complete; running follow-up actions', spinner: true };
-  }
-  return { text: 'Preparing auth merge', spinner: true };
+const MERGE_CONFLICT_MARKERS = ['merge conflict', 'conflicts remain', 'manual resolution'];
+const MERGE_CONFLICT_CALLOUT: AuthExecutionCallout = { text: 'Merge needs attention in the terminal', spinner: false };
+const PREPARING_CALLOUT: AuthExecutionCallout = { text: 'Preparing auth merge', spinner: true };
+const AUTH_EXECUTION_PHASES: ReadonlyArray<{ markers: readonly string[]; callout: AuthExecutionCallout }> = [
+  { markers: ['checking git locks'], callout: { text: 'Checking git lock state', spinner: true } },
+  { markers: ['running merge preflight'], callout: { text: 'Running merge preflight checks', spinner: true } },
+  { markers: ['reusing submit-time merge preflight'], callout: { text: 'Using submit-time merge check', spinner: true } },
+  { markers: ['publishing approval-signed merge commit'], callout: { text: 'Publishing the signed merge commit', spinner: true } },
+  { markers: ['signed merge complete', '[hook:'], callout: { text: 'Signed merge complete; running follow-up actions', spinner: true } },
+];
+
+/** The banner shows the latest phase the output has announced; a merge conflict holds it once reported. */
+function advanceExecutionCallout(current: AuthExecutionCallout, line: string): AuthExecutionCallout {
+  if (current === MERGE_CONFLICT_CALLOUT) return current;
+  // eslint-disable-next-line no-control-regex
+  const text = line.replace(/\x1b\[[0-9;]*[a-zA-Z]/g, '').toLowerCase();
+  if (MERGE_CONFLICT_MARKERS.some(marker => text.includes(marker))) return MERGE_CONFLICT_CALLOUT;
+  return AUTH_EXECUTION_PHASES.find(phase => phase.markers.some(marker => text.includes(marker)))?.callout ?? current;
 }
 
 type ApprovalPhase = 'updating_candidate' | 'awaiting_signature';
@@ -467,29 +489,8 @@ function approvalPhaseLabel(phase: ApprovalPhase | undefined): string {
   }
 }
 
-function getStatusLabel(request: AuthRequest): string {
-  const status = getAuthStatus(request);
-  if (status === 'approved') return getAuthType(request) === 'merge' ? 'Signed and queued' : 'Queued';
-  if (status === 'executing') return 'Executing';
-  if (status === 'needs_rebase') return 'Needs rebase';
-  if (status === 'completed') {
-    const type = getAuthType(request);
-    if (type === 'merge') {
-      const convergence = getConvergence(request);
-      if (convergence?.state === 'pending') return 'Converging';
-      if (convergence?.state === 'failed') return 'Merged, not live';
-      return 'Merged';
-    }
-    return {
-      commit: 'Committed',
-      'force-push': 'Force-pushed',
-      'branch-delete': 'Deleted',
-      'config-change': 'Updated',
-      'data-delete': 'Deleted',
-      'custody-transfer': 'Transferred',
-    }[type];
-  }
-  return status.charAt(0).toUpperCase() + status.slice(1);
+function getStatusEntry(request: AuthRequest): StatusEntry {
+  return authState(getAuthStatus(request), getAuthType(request));
 }
 
 /**
@@ -509,6 +510,12 @@ function getConvergence(request: AuthRequest): ConvergenceSummary | null {
   return { ...raw, state, hooks: Array.isArray(raw.hooks) ? raw.hooks : [] };
 }
 
+const CONVERGENCE_STEP: Record<ConvergenceSummary['state'], StatusEntry> = {
+  complete: STATES.step.done,
+  pending: STATES.step.running,
+  failed: STATES.step.failed,
+};
+
 function convergenceTitle(convergence: ConvergenceSummary): string {
   const hooks = convergence.hooks
     .map((hook) => {
@@ -527,27 +534,60 @@ function convergenceTitle(convergence: ConvergenceSummary): string {
   return hooks ? `${heading}\n\n${hooks}` : heading;
 }
 
-/** Issue 7d83fe5 — label and pill class of a pending runtime self-update's acceptance, which approval requires. */
-const ACCEPTANCE_PILLS: Record<CandidateAcceptanceProjection['state'], [string, string]> = {
-  none: ['Package/runtime acceptance not run', 'status-pill--dismissed'],
-  running: ['Package/runtime acceptance running', 'status-pill--pending'],
-  passed: ['Package/runtime acceptance passed', 'status-pill--success'],
-  failed: ['Package/runtime acceptance failed', 'status-pill--failed'],
-  stale: ['Package/runtime acceptance stale', 'status-pill--expired'],
+/** Issue 7d83fe5 — the step state of a pending runtime self-update's acceptance, which approval requires. */
+const ACCEPTANCE_STEPS: Record<CandidateAcceptanceProjection['state'], StatusEntry> = {
+  none: relabel(STATES.step.waiting, 'Package/runtime acceptance not run'),
+  running: relabel(STATES.step.running, 'Package/runtime acceptance running'),
+  passed: relabel(STATES.step.done, 'Package/runtime acceptance passed'),
+  failed: relabel(STATES.step.failed, 'Package/runtime acceptance failed'),
+  stale: relabel(STATES.step.warning, 'Package/runtime acceptance stale'),
 };
 const ACCEPTANCE_SCOPE = 'Checks the packaged app in an isolated instance. Installed upgrade qualification is separate.';
-const ACCEPTANCE_SLOW_PILL: [string, string] = ['Package/runtime acceptance passed, slower than expected', 'status-pill--warning'];
+const ACCEPTANCE_SLOW_STEP = relabel(STATES.step.warning, 'Package/runtime acceptance passed, slower than expected');
 
-function acceptancePill(acceptance: CandidateAcceptanceProjection): [string, string] {
-  return acceptance.state === 'passed' && acceptance.warnings.length > 0 ? ACCEPTANCE_SLOW_PILL : ACCEPTANCE_PILLS[acceptance.state];
+function acceptanceStep(acceptance: CandidateAcceptanceProjection): StatusEntry {
+  return acceptance.state === 'passed' && acceptance.warnings.length > 0 ? ACCEPTANCE_SLOW_STEP : ACCEPTANCE_STEPS[acceptance.state];
+}
+
+function acceptanceTip(acceptance: CandidateAcceptanceProjection, step: StatusEntry): string {
+  return [step.label, ACCEPTANCE_SCOPE, acceptance.reason, ...acceptance.warnings].filter(Boolean).join(' ');
 }
 
 const acceptanceSeconds = (ms: number) => `${(ms / 1000).toFixed(1)} s`;
 
-/** The run's warnings and per-stage timings, for a run in progress, a failure, or a slow pass. */
-function AcceptanceTimings({ acceptance }: { acceptance: CandidateAcceptanceProjection }) {
+/** A duration as `m:ss`. */
+function clockDuration(ms: number): string {
+  const seconds = Math.max(0, Math.floor(ms / 1000));
+  return `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, '0')}`;
+}
+
+/** The current time, advancing each second while `ticking`. */
+function useNow(ticking: boolean): number {
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    if (!ticking) return undefined;
+    setNow(Date.now());
+    const timer = window.setInterval(() => setNow(Date.now()), 1000);
+    return () => window.clearInterval(timer);
+  }, [ticking]);
+  return now;
+}
+
+/** The run's state, and its elapsed time while it runs or its duration once it has finished. */
+function useAcceptanceSummary(acceptance: CandidateAcceptanceProjection | null): DetailPaneFooterTab['summary'] {
+  const now = useNow(acceptance?.state === 'running');
+  if (!acceptance) return undefined;
+  const step = acceptanceStep(acceptance);
+  const end = acceptance.state === 'running' ? now : acceptance.finished_at;
+  const text = acceptance.started_at !== null && end !== null ? clockDuration(end - acceptance.started_at) : undefined;
+  return { state: relabel(step, acceptanceTip(acceptance, step)), text };
+}
+
+/** The run's reason, warnings and per-stage timings. */
+function AcceptancePanel({ acceptance }: { acceptance: CandidateAcceptanceProjection }) {
   return (
-    <>
+    <div className="auth-acceptance">
+      {acceptance.reason && <p className="auth-acceptance__reason">{acceptance.reason}</p>}
       {acceptance.warnings.length > 0 && (
         <ul className="auth-acceptance__warnings">
           {acceptance.warnings.map(warning => <li key={warning}>{warning}</li>)}
@@ -555,24 +595,21 @@ function AcceptanceTimings({ acceptance }: { acceptance: CandidateAcceptanceProj
       )}
       {acceptance.phases.length > 0 && (
         <table className="auth-acceptance__phases">
+          <thead><tr><th scope="col">Phase</th><th scope="col" aria-label="State" /><th scope="col">Duration</th><th scope="col">Expected</th></tr></thead>
           <tbody>
             {acceptance.phases.map(phase => (
               <tr key={phase.name} className={phase.status === 'failed' ? 'auth-acceptance__phase--failed' : undefined}>
                 <th scope="row">{phase.name.replaceAll('_', ' ')}</th>
-                <td>{phase.status}</td>
+                <td><StatusIndicator entry={stepState(phase.status)} display="icon" /></td>
                 <td>{phase.elapsed_ms === null ? '' : acceptanceSeconds(phase.elapsed_ms)}</td>
-                <td>{phase.expected_ms === null ? '' : `expected ${acceptanceSeconds(phase.expected_ms)}`}</td>
+                <td>{phase.expected_ms === null ? '' : acceptanceSeconds(phase.expected_ms)}</td>
               </tr>
             ))}
           </tbody>
         </table>
       )}
-    </>
+    </div>
   );
-}
-
-function getStatusClass(request: AuthRequest): string {
-  return authStatusPillClass(getAuthStatus(request));
 }
 
 function getInlineActionList(request: AuthRequest): AuthRequestAction[] | undefined {
@@ -642,18 +679,6 @@ function actionPayloadSummary(action: AuthRequestAction, preview = true): string
   }
 }
 
-function actionStateLabel(state: AuthRequestAction['state']): string {
-  switch (state) {
-    case 'staged': return 'Staged';
-    case 'applied': return 'Done';
-    case 'failed': return 'Failed';
-    case 'skipped_stale': return 'Skipped stale';
-    case 'skipped_held': return 'Still held';
-    case 'vetoed': return 'Vetoed';
-    default: return exhausted(state, String(state));
-  }
-}
-
 function truncateSummary(text: string, maxChars: number): string {
   if (text.length <= maxChars) return text;
   return `${text.slice(0, Math.max(0, maxChars - 1)).trim()}…`;
@@ -666,7 +691,7 @@ function normalizeExpandedActionIds(value: unknown): string[] {
   return Array.from(new Set(value.filter((item): item is string => typeof item === 'string')));
 }
 
-function AuthActionBundle({
+function AuthMergeActions({
   request,
   actions,
   inFlightActionIds,
@@ -686,11 +711,6 @@ function AuthActionBundle({
     normalizeExpandedActionIds,
     DEFAULT_EXPANDED_ACTION_IDS,
   );
-  const [bundleExpanded, setBundleExpanded] = usePersistedViewState(
-    `auth-action-bundle-expanded:${requestId}`,
-    (value, defaults) => typeof value === 'boolean' ? value : defaults,
-    true,
-  );
   const expandedIds = useMemo(() => new Set(expandedActionIds), [expandedActionIds]);
   const status = getAuthStatus(request);
   const canVeto = status === 'pending';
@@ -707,7 +727,7 @@ function AuthActionBundle({
   };
 
   if (actionRows.length === 0 && unrecordedClosures.length === 0 && heldIssues.length === 0) {
-    return null;
+    return <div className="auth-footer__empty">No actions on merge</div>;
   }
 
   const toggleExpanded = (actionId: string) => {
@@ -720,12 +740,6 @@ function AuthActionBundle({
   };
 
   return (
-    <CollapsiblePanel
-      title="Actions on merge"
-      expanded={bundleExpanded}
-      onExpandedChange={setBundleExpanded}
-      className="auth-action-bundle"
-    >
       <div className="auth-action-bundle__rows">
         {unrecordedClosures.map(ref => (
           <div key={ref} className="auth-action-row">
@@ -780,16 +794,13 @@ function AuthActionBundle({
                   </button>
                 )}
                 {action.state !== 'staged' && !canToggle && (
-                  <span className={`auth-action-row__state auth-action-row__state--${action.state}`}>
-                    {actionStateLabel(action.state)}
-                  </span>
+                  <StatusIndicator entry={STATES.action[action.state]} display="icon" />
                 )}
                 {canToggle && (
-                  <button
-                    type="button"
+                  <DetailPaneIconAction
+                    label={vetoBusy ? 'Saving' : vetoed ? 'Restore' : 'Veto'}
                     className={`auth-action-row__veto${vetoed ? ' auth-action-row__veto--on' : ''}`}
-                    role="switch"
-                    aria-checked={vetoed}
+                    aria-pressed={vetoed}
                     disabled={vetoBusy || !canPerformOperation(
                       instance,
                       'POST',
@@ -798,8 +809,8 @@ function AuthActionBundle({
                     )}
                     onClick={() => onToggleVeto(requestId, action, !vetoed)}
                   >
-                    {vetoBusy ? 'Saving' : vetoed ? 'Restore' : 'Veto'}
-                  </button>
+                    <Icon name={vetoed ? 'resume' : 'dismiss'} size={14} />
+                  </DetailPaneIconAction>
                 )}
               </div>
             </div>
@@ -820,13 +831,26 @@ function AuthActionBundle({
           );
         })}
       </div>
-    </CollapsiblePanel>
   );
 }
 
-/** Strip ANSI escape sequences from a string for clean console display. */
-function stripAnsi(text: string): string {
-  return text.replace(/\x1b\[[0-9;]*[a-zA-Z]/g, '');
+/**
+ * The actions' count before the merge; afterwards their progress, applied out of those not vetoed, under the state of
+ * the post-merge work.
+ */
+function mergeActionsSummary(request: AuthRequest, actions: AuthRequestAction[] | undefined): DetailPaneFooterTab['summary'] {
+  const rows = actions ?? [];
+  const status = getAuthStatus(request);
+  if (status !== 'completed' && !rows.some(action => action.state !== 'staged' && action.state !== 'vetoed')) {
+    return { text: String(rows.filter(action => action.state !== 'vetoed').length) };
+  }
+  const live = rows.filter(action => action.state !== 'vetoed');
+  const settled = live.filter(action => action.state !== 'staged').length;
+  const convergence = status === 'completed' ? getConvergence(request) : null;
+  const state = convergence ? CONVERGENCE_STEP[convergence.state]
+    : live.some(action => action.state === 'failed') ? STATES.step.failed
+    : settled === live.length ? STATES.step.done : STATES.step.running;
+  return { state: convergence ? relabel(state, convergenceTitle(convergence)) : state, text: `${settled}/${live.length}` };
 }
 
 /** Check if the request's head_branch no longer exists in the repo's known branches. */
@@ -846,37 +870,6 @@ function isBranchMerged(
 function getRequestHash(request: AuthRequest): string {
   const id = getAuthId(request);
   return id ? id.slice(0, 8) : '';
-}
-
-function getStatusOrder(request: AuthRequest): number {
-  const status = getAuthStatus(request);
-  if (status === 'pending') return 0;
-  if (status === 'approved' || status === 'executing') return 1;
-  if (isFailedLikeStatus(status)) return 2;
-  return 3;
-}
-
-function getSubmissionTimestampLabel(request: AuthRequest): string {
-  const createdAtMs = getCreatedAtMs(request);
-  const lastExecutedAtMs = getLastExecutedAtMs(request);
-  const showLastAttempt =
-    lastExecutedAtMs != null &&
-    (createdAtMs == null || lastExecutedAtMs !== createdAtMs);
-
-  const submissionLabel = createdAtMs != null
-    ? formatRelativeTime(createdAtMs, { style: 'recent' })
-    : 'unknown';
-  const lastAttemptLabel = showLastAttempt && lastExecutedAtMs != null
-    ? `last attempt: ${formatRelativeTime(lastExecutedAtMs, { style: 'recent' })}`
-    : null;
-  return lastAttemptLabel
-    ? `${submissionLabel} · ${lastAttemptLabel}`
-    : submissionLabel;
-}
-
-function getResolvedTimestampLabel(request: AuthRequest): string {
-  const resolvedAtMs = getResolvedAtMs(request);
-  return `resolved ${formatRelativeTime(resolvedAtMs, { style: 'recent' })}`;
 }
 
 function formatMetadataTimestamp(value?: string | number | null): string | null {
@@ -911,6 +904,7 @@ type AuthDescriptionViewState = {
 };
 
 const AUTH_DESCRIPTION_PREVIEW: MarkdownPreviewPolicy = { softBreaks: 'preserve' };
+const MERGE_DESCRIPTION_PREVIEW: MarkdownPreviewPolicy = { softBreaks: 'preserve', sectionLabels: true };
 
 const DEFAULT_AUTH_DESCRIPTION_VIEW_STATE: AuthDescriptionViewState = {
   descriptionExpanded: true,
@@ -928,10 +922,16 @@ function normalizeAuthDescriptionViewState(value: unknown, defaults: Readonly<Au
 
 type AuthDetailView = Exclude<AuthReviewView, 'info'> | 'abstract';
 
+function draftDiscardCommand(path: string, run: () => void, disabled: boolean): RegistryCommand {
+  const id = `auth.discardDraft:${path}` as const;
+  const title = `Discard edits to ${path}`;
+  return disabled ? { id, title, context: 'view', enabled: false, run } : { id, title, context: 'view', enabled: true, run };
+}
+
 function AuthRequestDetail({
   request,
   history,
-  actionBundle,
+  mergeActions,
   renderActions,
   onReject,
   onReturned,
@@ -950,12 +950,13 @@ function AuthRequestDetail({
   onSelectRequest: (id: string) => void;
   history?: boolean;
   branchMerged?: boolean;
-  actionBundle?: JSX.Element | null;
-  renderActions: (review: AuthRequestReviewState, openCandidate: () => void, rejectButton: RefObject<HTMLButtonElement>) => JSX.Element | null;
+  /** The Actions on merge panel and the actions it shows. */
+  mergeActions: { panel: JSX.Element; actions: AuthRequestAction[] | undefined };
+  renderActions: (review: AuthRequestReviewState, openCandidate: () => void, rejectButton: RefObject<HTMLButtonElement | null>) => JSX.Element | null;
   onReject: (id: string, reason: string) => void | Promise<void>;
   onReturned?: (signal: AbortSignal) => Promise<void>;
   canWriteReview: boolean;
-  executionOutput?: string;
+  executionOutput?: ConsoleOutputData;
   notice?: JSX.Element | null;
   autoShowConsoleOnApproval?: boolean;
   autoReturnToAbstractOnSuccess?: boolean;
@@ -988,12 +989,22 @@ function AuthRequestDetail({
     navigateAuthReviewView(getAuthId(request), view === 'abstract' ? 'info' : view);
   };
   const bodyRef = useRef<HTMLDivElement>(null);
+  const [bodyElement, setBodyElement] = useState<HTMLDivElement | null>(null);
+  const attachBody = useCallback((node: HTMLDivElement | null) => { bodyRef.current = node; setBodyElement(node); }, []);
   const targetToken = navigation.file ? `${getAuthId(request)}:${navigation.token}` : undefined;
   const targetReady = useRef<{ token: string; result: DiffTargetReady } | null>(null);
   const [unmatchedTarget, setUnmatchedTarget] = useState<string | null>(null);
+  const hasConsoleReadingPosition = readPersistedViewState<number | null>(
+    `auth-review-scroll:${getAuthId(request)}:console`,
+    value => typeof value === 'number' && Number.isFinite(value) && value >= 0 ? value : null,
+    null,
+  ) !== null;
   const scrollRestoring = usePersistedScrollPosition(bodyRef, `auth-review-scroll:${getAuthId(request)}:${viewMode}`, {
     initialPosition: viewMode === 'breakdown' ? restoredBreakdown?.outerOffset : undefined,
-    target: viewMode === 'diff' && targetToken ? {
+    target: viewMode === 'console' && !hasConsoleReadingPosition ? {
+      token: `${getAuthId(request)}:console-tail`,
+      resolve: () => bodyRef.current ? bodyRef.current.scrollHeight - bodyRef.current.clientHeight : null,
+    } : viewMode === 'diff' && targetToken ? {
       token: targetToken,
       resolve: () => {
         if (targetReady.current?.token !== targetToken || !bodyRef.current) return null;
@@ -1012,8 +1023,6 @@ function AuthRequestDetail({
     return () => { observer.disconnect(); node.style.removeProperty('--auth-diff-target-scroll-space'); };
   }, [targetToken, viewMode]);
   const [metadataOpen, setMetadataOpen] = useState(false);
-  const [actionsOpen, setActionsOpen] = useState(false);
-  const consoleEndRef = useRef<HTMLDivElement>(null);
   const [responsibilityDialog, setResponsibilityDialog] = useState<Record<string, unknown> | null>(null);
   const [responsibilityReason, setResponsibilityReason] = useState('');
   const [responsibilityError, setResponsibilityError] = useState<string | null>(null);
@@ -1034,15 +1043,7 @@ function AuthRequestDetail({
     finally { setResponsibilityBusy(false); }
   };
   const headerRef = useRef<HTMLElement>(null);
-  const actionsTriggerRef = useRef<HTMLButtonElement>(null);
   const rejectButton = useRef<HTMLButtonElement>(null);
-  const actionsMenuRef = useRef<HTMLDivElement>(null);
-  const actionsMenuStyle = useAnchoredMenu({
-    open: actionsOpen,
-    anchorRef: actionsTriggerRef,
-    menuRef: actionsMenuRef,
-    onDismiss: () => setActionsOpen(false),
-  });
 
   const commitMsg = typeof request.commit_message === 'string' ? request.commit_message : '';
   const canonicalDigest =
@@ -1059,14 +1060,12 @@ function AuthRequestDetail({
     () => specContent ? linkifyArtifactRefs(renderMarkdown(specContent)) : '',
     [specContent],
   );
-  // Streamed output is already ANSI-stripped in the reducer; only strip the
-  // persisted fallback here.
-  const consoleText = useMemo(() => {
-    if (executionOutput) return executionOutput;
-    const fallback = typeof request.output === 'string' ? request.output : '';
-    return stripAnsi(fallback);
-  }, [executionOutput, request.output]);
-  const hasConsoleOutput = consoleText.trim().length > 0;
+  const persistedOutput = typeof request.output === 'string' ? request.output : '';
+  const consoleOutput = useMemo(
+    () => executionOutput ?? consoleOutputFromText(persistedOutput),
+    [executionOutput, persistedOutput],
+  );
+  const hasConsoleOutput = consoleRowCount(consoleOutput) > 0;
 
   const stats = getStats(request);
   const fullId = getAuthId(request);
@@ -1084,7 +1083,7 @@ function AuthRequestDetail({
   const displayedDescription = historical ? comparedVersion?.description : description?.source.kind === 'request_description'
     ? description.source.text : request.commit_message;
   const changeReport = review.readOnly ? review.comparison : request.change_report;
-  const revisionSelector = authReviewSelector(review, fullId, onSelectRequest, () => setViewMode('diff'));
+  const revisionVersions = authReviewVersions(review, fullId, onSelectRequest, () => setViewMode('diff'));
   const selectFile = (index: number) => {
     const file = review.data?.narrative_report?.files[index];
     if (!file) return;
@@ -1113,31 +1112,24 @@ function AuthRequestDetail({
   const lineTarget = targetFile?.format === 'lines' && targetComment && targetComment.anchor.status !== 'detached' && review.navigation
     ? { side: targetFile.side, startLine: targetComment.anchor.start_offset + 1, endLine: targetComment.anchor.end_offset, token: review.navigation.token }
     : undefined;
-  const statusLabel = getStatusLabel(request);
+  const statusEntry = getStatusEntry(request);
   const completedConvergence = status === 'completed'
     ? getConvergence(request)
     : null;
   const runtimeVerification = completedConvergence?.runtime_verification;
-  const statusClass = getStatusClass(request);
-  const publicationBlocker = request.publication_blocker ?? null;
-  const acceptance = status === 'pending' ? request.candidate_acceptance ?? null : null;
-  const [acceptanceLabel, acceptancePillClass] = acceptance ? acceptancePill(acceptance) : [];
-  const acceptanceDetail = acceptance && (acceptance.state === 'failed' || acceptance.state === 'stale'
-    || (acceptance.state === 'passed' && acceptance.warnings.length > 0));
+  const acceptance = request.candidate_acceptance ?? null;
+  const acceptanceSummary = useAcceptanceSummary(acceptance);
   const baseAudit = status === 'pending' ? request.base_audit ?? null : null;
-  const failedLike = isFailedLikeStatus(status);
-  const executionCallout = getAuthExecutionCallout(status, consoleText);
-  const showFailure = failedLike;
+  const foldExecutionCallout = useMemo(() => createConsoleFold(advanceExecutionCallout, PREPARING_CALLOUT), []);
+  const executionCallout = status === 'executing' ? foldExecutionCallout(consoleOutput) : null;
   const executionAttempts = visibleExecutionAttempts(request);
-  const attemptLabel = executionAttempts.length > 1 ? `Attempt ${executionAttempts.length}` : null;
+  const prerequisites = requestPrerequisites(request);
+  const failedLike = isFailedLikeStatus(status);
   const requestHash = getRequestHash(request);
 
   const baseBranch = request.base_branch ?? request.base;
   const headBranch = request.head_branch ?? request.head;
   const repoId = request.repo ?? '';
-  const repoName = repoId.includes('/') && !looksLikeBranchName(repoId) && repoId.split('/').length === 2
-    ? repoId.split('/')[1]
-    : repoId;
 
   const sessionId = request.session_id;
   const structuredReferenceIds = request.issue_references;
@@ -1167,27 +1159,6 @@ function AuthRequestDetail({
     previousStatusRef.current = status;
   }, [autoReturnToAbstractOnSuccess, autoShowConsoleOnApproval, fullId, status]);
 
-  const previousConsole = useRef<{ key: string; text: string } | null>(null);
-  const consoleKey = `${fullId}:${viewMode}`;
-  const sameConsole = previousConsole.current?.key === consoleKey;
-  const wasRestoringScroll = scrollRestoring.current;
-  const consoleWasAtTail = bodyRef.current
-    ? bodyRef.current.scrollHeight - bodyRef.current.scrollTop - bodyRef.current.clientHeight < 48
-    : true;
-  const hasConsoleReadingPosition = readPersistedViewState<number | null>(
-    `auth-review-scroll:${fullId}:console`,
-    value => typeof value === 'number' && Number.isFinite(value) && value >= 0 ? value : null,
-    null,
-  ) !== null;
-  useLayoutEffect(() => {
-    const freshOutput = sameConsole && previousConsole.current?.text !== consoleText;
-    const hydratingSavedConsole = hasConsoleReadingPosition && !previousConsole.current?.text.trim();
-    previousConsole.current = { key: consoleKey, text: consoleText };
-    if (viewMode === 'console' && consoleEndRef.current
-      && ((!sameConsole && !hasConsoleReadingPosition) || (freshOutput && !hydratingSavedConsole && consoleWasAtTail && !wasRestoringScroll && !scrollRestoring.current))) {
-      consoleEndRef.current.scrollIntoView({ behavior: 'smooth' });
-    }
-  }, [consoleKey, consoleText]);
 
   const typeMeta = AUTH_TYPE_META[authType];
   const showDiffStats = typeHasDiffStats(authType);
@@ -1206,7 +1177,7 @@ function AuthRequestDetail({
   const latestLifecycle = request.lifecycle_events?.at(-1) ?? null;
   // A daemon that predates `merge_signature` sends nothing; absent evidence is
   // "none", never "verified".
-  const signatureClaim: MergeSignatureClaim = request.merge_signature ?? { state: 'none' };
+  const approvalEvidence = approverEvidence(request, request.merge_signature ?? { state: 'none' });
 
   const createdAt = formatMetadataTimestamp(request.created_at ?? null);
   const lastExecutedAt = formatMetadataTimestamp(request.last_executed_at ?? null);
@@ -1214,10 +1185,6 @@ function AuthRequestDetail({
   const finalizedAt = formatMetadataTimestamp(request.finalized_at as string | number | null | undefined);
   const mergeSha = getStringField(request, 'merge_sha') ?? getStringField(request, 'merged_sha');
   const targetRepo = getStringField(request, 'target_repo_root');
-  const closeActionsAfter = (callback: () => void) => {
-    callback();
-    setActionsOpen(false);
-  };
 
   const modeTabs: readonly IconTab[] = [
     { id: 'abstract', label: 'Info', tooltip: 'Info', icon: <Icon name="info" size={18} /> },
@@ -1237,10 +1204,6 @@ function AuthRequestDetail({
           className="auth-detail__mode-tabs"
         />
       </div>
-      <div className="auth-detail__action-strip">
-        {renderActions(review, () => setViewMode('diff'), rejectButton)}
-        <AuthReviewRejectComposer review={review} anchor={rejectButton} />
-      </div>
     </>
   );
 
@@ -1257,6 +1220,7 @@ function AuthRequestDetail({
               review.target?.kind === 'against' ? review.target.id : undefined, undefined, historical ? review.target?.id : undefined)}
             target={commentTarget ?? (navigation.file && targetToken ? { ...navigation.file, navigationToken: targetToken } : undefined)}
             lineTarget={lineTarget}
+            openInEditor={authType === 'merge' && request.head_branch ? path => openAuthFileInEditor(fullId, path) : undefined}
             renderFileStatus={file => {
               const status = review.readOnly ? null : review.drafts.fileStatus(file.new_path);
               const label = status === 'conflict' ? 'Draft conflict' : status === 'draft' ? 'Review draft' : file.operator_edited ? 'Operator edit' : null;
@@ -1330,6 +1294,8 @@ function AuthRequestDetail({
         <MetadataRow label="Lifecycle reason" value={latestLifecycle?.reason ?? null} />
         <MetadataRow label="Supersedes request" value={request.supersedes_request_id ?? null} />
         <MetadataRow label="Superseded by request" value={request.superseded_by_request_id ?? null} />
+        <MetadataRow label="Failure" value={failedLike ? request.failure_reason ?? null : null} />
+        <MetadataRow label="Exit code" value={request.exit_code != null && request.exit_code !== 0 ? String(request.exit_code) : null} />
         <MetadataRow label="Merge SHA" value={mergeSha} />
         <MetadataRow label="Finalized" value={finalizedAt} />
         <MetadataRow label="Session" value={sessionId ?? null} />
@@ -1338,96 +1304,102 @@ function AuthRequestDetail({
     </DetailPaneModal>
   );
 
-  const headerState = (
-            <>
-              <span
-                className={statusClass}
-                {...appTip(completedConvergence ? convergenceTitle(completedConvergence) : undefined)}
-              >
-                {statusLabel}
-              </span>
-              {acceptance && (
-                <span className={`status-pill ${acceptancePillClass}`} {...appTip([ACCEPTANCE_SCOPE, acceptance.reason, ...acceptance.warnings].filter(Boolean).join(' '))}>
-                  {acceptanceLabel}
-                </span>
-              )}
-              {baseAudit?.status === 'unexpected' && (
-                <span className="status-pill status-pill--expired">Unexpected base history</span>
-              )}
-              {attemptLabel && <span className="attempt-tag">{attemptLabel}</span>}
-            </>
+  const branchMetadata = (
+    <span className="auth-detail__branch-meta">
+      {typeMeta.label.toLowerCase()}
+      {(headBranch && baseBranch) ? (
+        <>{' · '}<code>{headBranch}</code>{' \u2192 '}<code>{baseBranch}</code></>
+      ) : commitBranch ? (
+        <>{' · '}<code>{commitBranch}</code></>
+      ) : null}
+    </span>
   );
-  const headerMetadata = (
-            <div className="auth-detail__secondary-metadata">
-              <div className="auth-detail__subtitle">
-                <span className="auth-detail__primary-metadata">
-                  {statsSummary && <span>{statsSummary}</span>}
-                  <EntityTimestamps
-                    createdAt={request.created_at}
-                    updatedAt={request.updated_at}
-                    createdBy={requesterDisplayName}
-                  />
-                </span>
-                <div className="auth-detail__subtitle-line">
-                  <span className="auth-detail__branch-meta">
-                    {typeMeta.label.toLowerCase()}
-                    {(headBranch && baseBranch) ? (
-                      <>
-                        {' · '}<code>{headBranch}</code>{' \u2192 '}<code>{baseBranch}</code>
-                      </>
-                    ) : commitBranch ? (
-                      <>{' · '}<code>{commitBranch}</code></>
-                    ) : null}
-                  </span>
-                  <AuthPrerequisites request={request} findRequest={findPrerequisiteRequest} onSelect={onSelectRequest} />
-                </div>
-              </div>
-              {(approver || signatureClaim.state !== 'none') && (
-                <div className="auth-detail__attribution" aria-label="Approval attribution">
-                  {approver && (
-                    <div>
-                      Approved by{' '}
-                      <AttributionIdentity
-                        display={approver.display_name}
-                        user={approver}
-                        attribution={request.execution_evidence}
-                        source="auth_queue"
-                        evidenceBadge={getApprovalTier(request) === 'courtesy' ? COURTESY_APPROVER_BADGE : undefined}
-                      />
-                    </div>
-                  )}
-                  {signatureClaim.state === 'verified' && (
-                    <span className="auth-detail__verified-signature" {...appTip('The approval key signed this merge after a Touch ID match.')}>
-                      Signed
-                    </span>
-                  )}
-                  {approver && getApprovalTier(request) === 'courtesy' && (
-                    <span className="auth-detail__courtesy-approval" {...appTip("Not operator-verified: any process running as you can perform a courtesy approval through Mandible's local API.")}>
-                      Courtesy approval
-                    </span>
-                  )}
-                  {signatureClaim.state === 'unverified' && (
-                    <span className="auth-detail__unverified-signature">
-                      {signatureClaim.reason
-                        ? `Signature NOT verified: ${signatureClaim.reason}`
-                        : 'Signature NOT verified'}
-                    </span>
-                  )}
-                </div>
-              )}
-            </div>
+  const resolvedAtMs = isHistoryStatus(status) ? getTimestampMs(request.resolved_at ?? null) : null;
+  const infoMetadata = [
+    branchMetadata,
+    ...(statsSummary ? [statsSummary] : []),
+    resolvedAtMs !== null
+      ? `${statusEntry.label} ${formatRelativeTime(resolvedAtMs, { style: 'recent' })}`
+      : <EntityTimestamps createdAt={request.created_at} updatedAt={request.updated_at} createdBy={requesterDisplayName} />,
+  ];
+  const seal = (approver || approvalEvidence) && status !== 'pending' && (
+    <span className="auth-detail__attribution" aria-label="Approval attribution">
+      {approver ? (
+        <>
+          Approved by{' '}
+          <AttributionIdentity
+            display={approver.display_name}
+            user={approver}
+            attribution={request.execution_evidence}
+            source="auth_queue"
+            evidence={approvalEvidence}
+          />
+        </>
+      ) : approvalEvidence && <IdentityEvidenceMark evidence={approvalEvidence} />}
+    </span>
   );
+  const decision = renderActions(review, () => setViewMode('diff'), rejectButton);
+  const footerControls = (seal || decision) ? <>
+    {seal}
+    {decision}
+    <AuthReviewRejectComposer review={review} anchor={rejectButton} />
+  </> : null;
+  const footerTabs: DetailPaneFooterTab[] = [
+    ...(acceptance ? [{
+      id: 'acceptance', label: 'Acceptance', icon: 'custodyPackage' as const, summary: acceptanceSummary,
+      panel: <AcceptancePanel acceptance={acceptance} />,
+    }] : []),
+    {
+      id: 'actions', label: 'Actions on merge', icon: 'tasks', summary: mergeActionsSummary(request, mergeActions.actions),
+      panel: mergeActions.panel,
+    },
+    {
+      id: 'prerequisites', label: 'Prerequisites', icon: 'auth', summary: prerequisitesSummary(prerequisites),
+      panel: <AuthPrerequisiteRows prerequisites={prerequisites} findRequest={findPrerequisiteRequest} onSelect={onSelectRequest} />,
+    },
+  ];
+
+  const sourceShown = viewMode === 'abstract' || viewMode === 'diff';
+  const activeDraft = review.activeDraft;
+  const menuCommands: RegistryCommand[] = [
+    command('auth.showMetadata', { enabled: true, run: () => setMetadataOpen(true) }),
+    command('auth.responsibility', { enabled: true, run: () => { void openResponsibility(); } }),
+    ...(sourceShown ? [command('auth.toggleSource', {
+      display: review.showSource, enabled: true, run: () => review.setShowSource(shown => !shown),
+    })] : []),
+    ...(sourceShown && review.activeFile?.format === 'lines' && activeDraft && !activeDraft.editing ? [command('auth.editFile', {
+      enabled: true, run: () => { review.setNavigation(null); review.clearSelection(); activeDraft.toggle(); },
+    })] : []),
+    ...(sourceShown && activeDraft?.edited ? [command('auth.discardEdits', {
+      enabled: !activeDraft.busy && !activeDraft.writeConflict, run: () => activeDraft.revert(),
+    })] : []),
+    ...(review.available ? review.drafts.detached.map(draft => draftDiscardCommand(draft.path, draft.revert,
+      draft.busy || draft.writeConflict)) : []),
+  ];
+  useRegisterCommands(menuCommands);
+  const menuMetadata = [
+    ...(repoId ? [{ label: 'Repository', value: repoId }] : []),
+    ...(headBranch && baseBranch ? [{ label: 'Branch', value: `${headBranch} \u2192 ${baseBranch}` }] : []),
+    ...(createdAt ? [{ label: 'Created', value: createdAt }] : []),
+    ...(requesterDisplayName ? [{ label: 'Requested by', value: requesterDisplayName }] : []),
+    ...(resolvedAt ? [{ label: 'Resolved', value: resolvedAt }] : []),
+    ...(mergeSha ? [{ label: 'Merge commit', value: mergeSha.slice(0, 12) }] : []),
+    ...(executionAttempts.length > 1 ? [{ label: 'Attempts', value: String(executionAttempts.length) }] : []),
+    ...(failedLike && request.failure_reason ? [{ label: 'Failure', value: request.failure_reason }] : []),
+  ];
 
   return (
     <DetailPaneShell
+      headerPlacement="frame"
       className={`auth-detail__pane auth-detail-pane${history ? ' auth-detail-pane--history' : ''}`}
       headerClassName="auth-detail__header"
       headerPrimaryClassName="auth-detail__header-primary"
       subheaderClassName="auth-detail__aux-header"
-      bodyRef={bodyRef}
+      bodyRef={attachBody}
       bodyClassName={`auth-detail__body${viewMode === 'console' ? ' auth-detail__body--console' : ''}`}
       headerRef={headerRef}
       subheader={subheader}
+      footer={{ content: <DetailPaneFooter view="auth" tabs={footerTabs} controls={footerControls} ariaLabel="Approval footer" />, ariaLabel: 'Approval footer' }}
       notice={<>
         {notice}
         {review.error && !review.rejecting &&
@@ -1441,6 +1413,25 @@ function AuthRequestDetail({
             {runtimeVerification.reason}
           </DetailPaneNotice>
         )}
+        {baseAudit && (baseAudit.status === 'unexpected' || baseAudit.status === 'error') && (
+          <DetailPaneNotice severity="warning" density="compact" source="auth.base-audit"
+            title={baseAudit.status === 'unexpected' ? `Unexpected history on ${baseBranch ?? 'the base'}` : 'Base history check failed'}>
+            {baseAudit.status === 'error' ? baseAudit.error : (
+              <>
+                These commits on the base are neither recorded Mandible merges nor signed by an operator signer.
+                <ul className="auth-base-audit__commits">
+                  {baseAudit.unexpected.map((commit) => (
+                    <li key={commit.sha}><code>{commit.sha.slice(0, 10)}</code> {commit.subject} — {commit.signer ? `signed by ${commit.signer}` : 'unsigned'}</li>
+                  ))}
+                  {baseAudit.missing_merges.map((sha) => (
+                    <li key={sha}><code>{sha.slice(0, 10)}</code> — recorded Mandible merge no longer in the branch history</li>
+                  ))}
+                </ul>
+                {baseAudit.truncated && `Only the newest ${baseAudit.checked_commits} commits were checked.`}
+              </>
+            )}
+          </DetailPaneNotice>
+        )}
         {viewMode === 'diff' && targetToken && unmatchedTarget === targetToken && (
           <DetailPaneNotice severity="warning" density="compact">
             This request has no captured change matching the selected before/after paths.
@@ -1450,104 +1441,24 @@ function AuthRequestDetail({
       overlays={overlays}
       header={(
         <DetailPaneHeader
-          {...(revisionSelector
-            ? { variant: 'versioned', state: headerState, selector: revisionSelector, supportingMetadata: headerMetadata } as const
-            : { variant: 'standard', status: headerState, secondaryMetadata: headerMetadata } as const)}
-          identity={{
-            entityLabel: repoName,
-            displayRef: shortRef,
-            canonicalRef: fullId,
-            copyRef: `auth:${shortRef}`,
-            copyLabel: `Copy auth:${shortRef}`,
-          }}
+          variant="entity"
+          identity={{ ref: `auth:${shortRef}`, link: { entity: 'auth', ref: shortRef } }}
+          state={{ entry: statusEntry }}
+          versions={revisionVersions}
+          menu={{ commands: menuCommands, metadata: menuMetadata }}
           title={<span dangerouslySetInnerHTML={{
             __html: linkifyArtifactRefs(renderInlineMarkdown(getAuthTitle(request))),
           }} />}
           actions={(
-            <div className="auth-detail__header-actions">
+            <>
+              {revisionVersions && <AuthReviewComparison review={review} id={fullId} openDiff={() => setViewMode('diff')} />}
               <AuthReviewCommentsButton review={review} />
-              <DetailPaneMenuTrigger
-                buttonRef={actionsTriggerRef}
-                label="Approval actions"
-                expanded={actionsOpen}
-                onClick={() => setActionsOpen((open) => !open)}
-              />
-              {actionsOpen && (
-                <div
-                  ref={actionsMenuRef}
-                  className="auth-detail__actions-menu app-anchored-menu"
-                  role="menu"
-                  popover="manual"
-                  style={actionsMenuStyle}
-                >
-                  <button
-                    type="button"
-                    className="auth-detail__actions-item"
-                    role="menuitem"
-                    onClick={() => closeActionsAfter(() => setMetadataOpen(true))}
-                  >
-                    Show metadata
-                  </button>
-                  <button type="button" className="auth-detail__actions-item" role="menuitem"
-                    onClick={() => closeActionsAfter(() => { void openResponsibility(); })}>Responsibility</button>
-                  {(viewMode === 'abstract' || viewMode === 'diff') && <button type="button" className="auth-detail__actions-item"
-                    role="menuitemcheckbox" aria-checked={review.showSource} onClick={() => closeActionsAfter(
-                      () => review.setShowSource(shown => !shown),
-                    )}>Show source</button>}
-                  {(viewMode === 'abstract' || viewMode === 'diff') && review.activeFile?.format === 'lines' && review.activeDraft && !review.activeDraft.editing &&
-                    <button type="button" className="auth-detail__actions-item" role="menuitem"
-                      onClick={() => closeActionsAfter(() => {
-                        review.setNavigation(null);
-                        review.clearSelection();
-                        review.activeDraft?.toggle();
-                      })}>Edit</button>}
-                  {(viewMode === 'abstract' || viewMode === 'diff') && review.activeDraft?.edited &&
-                    <button type="button" className="auth-detail__actions-item" role="menuitem"
-                      disabled={review.activeDraft.busy || review.activeDraft.writeConflict}
-                      onClick={() => closeActionsAfter(() => review.activeDraft?.revert())}>Discard edits</button>}
-                  {review.available && review.drafts.detached.map(draft =>
-                    <button key={draft.path} type="button" className="auth-detail__actions-item" role="menuitem"
-                      disabled={draft.busy || draft.writeConflict}
-                      onClick={() => closeActionsAfter(draft.revert)}>Discard edits to {draft.path}</button>)}
-                  {revisionSelector && review.target?.kind !== 'revision' && authReviewComparisonChoices(review, fullId).map(choice =>
-                    <button key={choice.value} type="button" className="auth-detail__actions-item"
-                      role="menuitemradio" aria-checked={(review.target?.id ?? '') === choice.value}
-                      onClick={() => closeActionsAfter(() => {
-                        review.selectComparison(choice.value ? { kind: 'against', id: choice.value } : undefined);
-                        setViewMode('diff');
-                      })}>Compare with {choice.label}</button>)}
-                </div>
-              )}
-            </div>
+            </>
           )}
-          actionsLabel="Approval header actions"
+          actionsLabel="Approval actions"
         />
       )}
     >
-        {showFailure && (
-          <div className={`auth-failure${status === 'expired' ? ' auth-failure--expired' : ''}`}>
-            <div className="auth-failure__header">
-              <span className="auth-failure__title">
-                {status === 'expired'
-                  ? 'Expired'
-                  : status === 'needs_rebase'
-                    ? 'Needs rebase'
-                    : 'Failed'}
-              </span>
-              {request.exit_code != null && request.exit_code !== 0 && (
-                <span className="auth-failure__code">Exit {request.exit_code}</span>
-              )}
-            </div>
-            <p className="auth-failure__summary">
-              {status === 'expired'
-                ? 'Expired without a response.'
-                : status === 'needs_rebase'
-                  ? 'Another auth merge changed the target branch; rebase and retry this request.'
-                  : request.failure_reason}
-            </p>
-          </div>
-        )}
-
         {executionAttempts.length > 0 && (
           <section className="auth-executions" aria-label="Executions">
             <h3 className="auth-executions__title">Executions</h3>
@@ -1571,59 +1482,9 @@ function AuthRequestDetail({
           </section>
         )}
 
-        {publicationBlocker && (
-          <div className="auth-failure" role="status">
-            <strong>{publicationBlockerTitle(publicationBlocker)}</strong>
-            <p className="auth-failure__summary">{publicationBlocker.message}</p>
-          </div>
-        )}
-        {acceptance && acceptanceDetail && (
-          <div className={`auth-failure${acceptance.state === 'failed' ? '' : ' auth-failure--expired'}`}>
-            <div className="auth-failure__header">
-              <span className="auth-failure__title">{acceptanceLabel}</span>
-            </div>
-            {acceptance.reason && <p className="auth-failure__summary">{acceptance.reason}</p>}
-            <AcceptanceTimings acceptance={acceptance} />
-          </div>
-        )}
-
-        {baseAudit && (baseAudit.status === 'unexpected' || baseAudit.status === 'error') && (
-          <div className="auth-failure auth-failure--expired">
-            <div className="auth-failure__header">
-              <span className="auth-failure__title">
-                {baseAudit.status === 'unexpected' ? `Unexpected history on ${baseBranch ?? 'the base'}` : 'Base history check failed'}
-              </span>
-            </div>
-            {baseAudit.status === 'error' ? (
-              <p className="auth-failure__summary">{baseAudit.error}</p>
-            ) : (
-              <>
-                <p className="auth-failure__summary">
-                  These commits on the base are neither recorded Mandible merges nor signed by an operator signer.
-                </p>
-                {baseAudit.unexpected.map((commit) => (
-                  <p key={commit.sha} className="auth-failure__summary">
-                    {commit.sha.slice(0, 10)} {commit.subject} — {commit.signer ? `signed by ${commit.signer}` : 'unsigned'}
-                  </p>
-                ))}
-                {baseAudit.missing_merges.map((sha) => (
-                  <p key={sha} className="auth-failure__summary">
-                    {sha.slice(0, 10)} — recorded Mandible merge no longer in the branch history
-                  </p>
-                ))}
-                {baseAudit.truncated && (
-                  <p className="auth-failure__summary">Only the newest {baseAudit.checked_commits} commits were checked.</p>
-                )}
-              </>
-            )}
-          </div>
-        )}
-
         {executionCallout && (
           <div className="auth-execution-callout">
-            {executionCallout.spinner && (
-              <span className="auth-execution-callout__spinner" aria-hidden="true" />
-            )}
+            {executionCallout.spinner && <ActivityIndicator />}
             <span className="auth-execution-callout__text">
               {executionCallout.text}
             </span>
@@ -1633,7 +1494,7 @@ function AuthRequestDetail({
         {viewMode === 'console' ? (
           <div id="auth-detail-panel-console" role="tabpanel" aria-labelledby="auth-detail-tab-console" className="auth-detail__console-view">
             {hasConsoleOutput ? (
-              <pre className="console-output__pre">{consoleText}<div ref={consoleEndRef} /></pre>
+              <ConsoleOutput key={fullId} output={consoleOutput} scroller={bodyElement} holdFollow={scrollRestoring.current} />
             ) : (
               <div className="auth-detail__console-empty">No console output.</div>
             )}
@@ -1722,6 +1583,7 @@ function AuthRequestDetail({
         </div>
       ) : (
           <div id="auth-detail-panel-abstract" role="tabpanel" aria-labelledby="auth-detail-tab-abstract">
+          <div className="auth-detail__info-metadata"><DetailPaneMetadataItems items={infoMetadata} /></div>
           <div className="auth-detail__panels collapsible-panel-region--persistent-disclosures">
             <div className="auth-detail__left-col">
               <CollapsiblePanel
@@ -1734,7 +1596,7 @@ function AuthRequestDetail({
               >
                 <AuthReviewMarkdown review={review} binding={review.readOnly ? undefined : description}
                   value={typeof displayedDescription === 'string' ? displayedDescription : ''}
-                  label="Request description" previewPolicy={AUTH_DESCRIPTION_PREVIEW} />
+                  label="Request description" previewPolicy={getAuthType(request) === 'merge' ? MERGE_DESCRIPTION_PREVIEW : AUTH_DESCRIPTION_PREVIEW} />
               </CollapsiblePanel>
               {referenceRefs.length > 0 && canIssueLink && (
                 <CollapsiblePanel
@@ -1747,7 +1609,6 @@ function AuthRequestDetail({
                   </div>
                 </CollapsiblePanel>
               )}
-              {actionBundle}
               {dirtyAction && (
                 <CollapsiblePanel
                   title="Protected-root changes"
@@ -1790,8 +1651,8 @@ function AuthRequestDetail({
       <DetailPaneModal open={responsibilityDialog !== null} onClose={() => setResponsibilityDialog(null)}
         titleId="auth-responsibility-title" title="Request responsibility" closeLabel="Close responsibility">
         <p>Taking responsibility preserves authorship and existing execution. Protected effects still require human approval.</p>
-        <label>Reason<textarea value={responsibilityReason} onInput={event => setResponsibilityReason(event.currentTarget.value)} /></label>
-        {responsibilityError && <p role="alert">{responsibilityError}</p>}
+        <label>Reason<textarea value={responsibilityReason} onChange={event => setResponsibilityReason(event.currentTarget.value)} /></label>
+        {responsibilityError && <DetailPaneNotice severity="error" density="compact" placement="inline">{responsibilityError}</DetailPaneNotice>}
         <div className="auth-detail__header-actions">
           {(['assume', 'release', 'withdraw'] as const).map(action => <button type="button"
             disabled={responsibilityBusy || !responsibilityReason.trim()}
@@ -1803,58 +1664,39 @@ function AuthRequestDetail({
 }
 
 /** Compact sidebar list item for the auth queue sidebar layout. */
-function AuthSidebarItem({
-  request,
-  selected,
-  onSelect,
-  showStatus = false,
-  unresolved = false,
-}: {
+function AuthSidebarRow({ request, selected, onSelect, showRepo, actions, reorder, drag }: {
   request: AuthRequest;
   selected: boolean;
   onSelect: (id: string) => void;
-  showStatus?: boolean;
-  unresolved?: boolean;
+  /** Whether the row names its repository, which it does when the list is not grouped by project. */
+  showRepo: boolean;
+  actions: ReactNode;
+  reorder?: SidebarReorderBinding;
+  drag?: SidebarDragSource;
 }): JSX.Element {
   const id = getAuthId(request);
-  const status = getAuthStatus(request);
-  const failedLike = isFailedLikeStatus(status);
-
-  // Determine dot class for status indicator
-  let dotStatus: string;
-  if (failedLike || unresolved) {
-    dotStatus = 'failed';
-  } else if (status === 'completed') {
-    dotStatus = 'completed';
-  } else if (isActiveApprovalStatus(status)) {
-    dotStatus = 'approved';  // Keep CSS class as 'approved' for now
-  } else if (status === 'rejected' || status === 'withdrawn' || status === 'superseded' || status === 'returned' || status === 'dismissed') {
-    dotStatus = 'dismissed';
-  } else {
-    dotStatus = status;
-  }
-
-  const authType = getAuthType(request);
-  const sidebarTypeMeta = AUTH_TYPE_META[authType];
-
-  const isHistory = isHistoryStatus(status);
-  const timestampLabel = isHistory
-    ? getResolvedTimestampLabel(request)
-    : getSubmissionTimestampLabel(request);
-
-  const repo = request.repo && request.repo.trim() ? request.repo.trim() : null;
-
-  return <RequestListRow requestId={id} selection="current" selected={selected} onSelect={() => onSelect(id)}
-    leading={<span className={`auth-sidebar-item__dot auth-sidebar-item__dot--${dotStatus}`} />}
-    title={<span dangerouslySetInnerHTML={{ __html: linkifyArtifactRefs(renderInlineMarkdown(getAuthTitle(request))) }} />}
-    metadata={<>
-      {repo && <span className="auth-sidebar-item__repo" {...appTip(repo)}>{repo}</span>}
-      {!unresolved && <span className={`type-badge type-badge--sm ${sidebarTypeMeta.cssClass}`}>{sidebarTypeMeta.label}</span>}
-      {showStatus || status === 'approved' ? <span className="auth-sidebar-item__metadata-text">
-        {status === 'approved' ? 'Queued' : getStatusLabel(request)}
-      </span> : null}
-      {!unresolved && <span className="auth-sidebar-item__metadata-text">{timestampLabel}</span>}
-    </>} />;
+  const title = getAuthTitle(request);
+  const typeMeta = AUTH_TYPE_META[getAuthType(request)];
+  const repo = showRepo ? request.repo?.trim() || null : null;
+  return (
+    <SidebarItemRow
+      itemId={id}
+      label={stripMarkdownText(title)}
+      content={<span dangerouslySetInnerHTML={{ __html: linkifyArtifactRefs(renderInlineMarkdown(title)) }} />}
+      selectionLabel={stripMarkdownText(title)}
+      selected={selected}
+      ariaCurrent={selected ? 'true' : undefined}
+      onSelect={() => onSelect(id)}
+      leading={<StatusIndicator entry={getStatusEntry(request)} display="icon" />}
+      badges={<>
+        <SidebarItemBadge className={typeMeta.cssClass}>{typeMeta.label}</SidebarItemBadge>
+        {repo ? <SidebarItemBadge>{repo}</SidebarItemBadge> : null}
+      </>}
+      actions={actions}
+      reorder={reorder}
+      drag={drag}
+    />
+  );
 }
 
 /** Hooks management panel for auth hook settings. */
@@ -2141,7 +1983,7 @@ export function AuthHooksPanel({
               type="text"
               placeholder="Hook description"
               value={formLabel}
-              onInput={(e) => setFormLabel((e.target as HTMLInputElement).value)}
+              onChange={(e) => setFormLabel((e.target as HTMLInputElement).value)}
               disabled={!formChangesAllowed}
               aria-label="Hook label"
             />
@@ -2152,7 +1994,7 @@ export function AuthHooksPanel({
               type="text"
               placeholder="* for all, or repo name"
               value={formRepo}
-              onInput={(e) => setFormRepo((e.target as HTMLInputElement).value)}
+              onChange={(e) => setFormRepo((e.target as HTMLInputElement).value)}
               disabled={!formChangesAllowed}
               aria-label="Repository pattern"
             />
@@ -2178,14 +2020,12 @@ export function AuthHooksPanel({
               placeholder="Shell command to run after approval action"
               value={formCommand}
               rows={3}
-              onInput={(e) => setFormCommand((e.target as HTMLTextAreaElement).value)}
+              onChange={(e) => setFormCommand((e.target as HTMLTextAreaElement).value)}
               disabled={!formChangesAllowed}
               aria-label="Hook command"
             />
             {editId && (editSaveError ? (
-              <span className="auth-hooks-panel__save-status auth-hooks-panel__save-status--error" role="alert">
-                {editSaveError}
-              </span>
+              <DetailPaneNotice severity="error" density="compact">{editSaveError}</DetailPaneNotice>
             ) : (
               <span className="auth-hooks-panel__save-status" role="status" aria-live="polite">
                 {editSaveState === 'saving' ? 'Saving…' : editSaveState === 'saved' ? 'Saved' : editSaveState === 'incomplete' ? 'Enter a repository pattern and command to save' : 'Changes save automatically'}
@@ -2292,12 +2132,6 @@ export function AuthHooksPanel({
   );
 }
 
-const AUTH_TYPE_OPTIONS: { value: AuthRequestType | 'all'; label: string }[] = [
-  { value: 'all', label: 'All types' },
-  ...AUTH_REQUEST_TYPES.map(value => ({ value, label: AUTH_TYPE_META[value].label })),
-];
-
-type AuthFilterMode = 'active' | 'all' | 'historical';
 
 export function AuthQueueView({
   queue,
@@ -2325,21 +2159,8 @@ export function AuthQueueView({
   const routeResolution = useEntityRoute('auth', entityRef);
   const initialRequestId = routeResolution.status === 'resolved' && typeof routeResolution.entity.id === 'string'
     ? routeResolution.entity.id : undefined;
-  // Sidebar filter: Active (default) | All | Historical
-  const [filterMode, setFilterMode] = useState<AuthFilterMode>('active');
-
-  // Type filter: 'all' = show all types
-  const [typeFilter, setTypeFilter] = useState<AuthRequestType | 'all'>('all');
-
-  // Repo filter: null = show all repos
-  const [repoFilter, setRepoFilter] = useState<string | null>(null);
-
-  // Branch filter: null = show all branches within the selected repo
-  const [branchFilter, setBranchFilter] = useState<string | null>(null);
-
-  // Branch autocomplete input text (separate from the committed filter value)
-  const [branchInput, setBranchInput] = useState<string>('');
   const [authSearch, setAuthSearch] = useState('');
+  const projectLabel = useProjectLabels();
   const [filterMenuOpen, setFilterMenuOpen] = useState(false);
 
   // Local selection state — mirrors app state via onSelectAuth
@@ -2421,7 +2242,7 @@ export function AuthQueueView({
   useEffect(() => {
     if (!selectedId || deepLinkRef.current.selection !== selectedId) return;
     const timer = setTimeout(() => {
-      const el = document.querySelector(`[data-request-id="${selectedId}"]`);
+      const el = document.querySelector(`[data-sidebar-item="${selectedId}"]`);
       if (el) {
         el.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
       }
@@ -2545,42 +2366,10 @@ export function AuthQueueView({
       .sort((a, b) => getResolvedAtMs(b) - getResolvedAtMs(a));
   }, [queue, historyQueue, recentlyResolved, activeIds]);
 
-  type SortMode = 'newest' | 'oldest' | 'status';
-  const [sortMode, setSortMode] = useState<SortMode>('newest');
-  const [customOrder, setCustomOrder] = useState<string[] | null>(null);
-
-  const sortedActiveQueue = useMemo(() => {
-    const sorted = [...activeQueue];
-    switch (sortMode) {
-      case 'oldest':
-        return sorted.sort((a, b) => (getCreatedAtMs(a) ?? 0) - (getCreatedAtMs(b) ?? 0));
-      case 'status':
-        return sorted.sort((a, b) => getStatusOrder(a) - getStatusOrder(b));
-      case 'newest':
-      default:
-        return sorted.sort((a, b) => (getCreatedAtMs(b) ?? 0) - (getCreatedAtMs(a) ?? 0));
-    }
-  }, [activeQueue, sortMode]);
-
-  const orderedActiveQueue = useMemo(() => {
-    if (!customOrder) return sortedActiveQueue;
-    const byId = new Map(sortedActiveQueue.map((request) => [getAuthId(request), request]));
-    const ordered = customOrder
-      .map((id) => byId.get(id))
-      .filter((request): request is AuthRequest => Boolean(request));
-    for (const request of sortedActiveQueue) {
-      const id = getAuthId(request);
-      if (!customOrder.includes(id)) {
-        ordered.push(request);
-      }
-    }
-    return ordered;
-  }, [customOrder, sortedActiveQueue]);
-
-  const handleSortChange = useCallback((nextMode: SortMode) => {
-    setSortMode(nextMode);
-    setCustomOrder(null);
-  }, []);
+  const orderedActiveQueue = useMemo(
+    () => [...activeQueue].sort((a, b) => (getCreatedAtMs(b) ?? 0) - (getCreatedAtMs(a) ?? 0)),
+    [activeQueue],
+  );
 
   const hasActiveList = orderedActiveQueue.length + lingeringQueue.length > 0;
   const [, setTimeTick] = useState(0);
@@ -2590,11 +2379,9 @@ export function AuthQueueView({
   const inFlightRef = useRef<Set<string>>(new Set());
   const setInFlightState = useCallback(
     (updater: (prev: Set<string>) => Set<string>) => {
-      setInFlight((prev) => {
-        const next = updater(prev);
-        inFlightRef.current = next;
-        return next;
-      });
+      const next = updater(inFlightRef.current);
+      inFlightRef.current = next;
+      setInFlight(next);
     },
     [],
   );
@@ -2737,11 +2524,9 @@ export function AuthQueueView({
   const retryingIdsRef = useRef<Set<string>>(new Set());
   const setRetryingIdsState = useCallback(
     (updater: (prev: Set<string>) => Set<string>) => {
-      setRetryingIds((prev) => {
-        const next = updater(prev);
-        retryingIdsRef.current = next;
-        return next;
-      });
+      const next = updater(retryingIdsRef.current);
+      retryingIdsRef.current = next;
+      setRetryingIds(next);
     },
     [],
   );
@@ -2795,12 +2580,10 @@ export function AuthQueueView({
       }
       if (inFlightActionIdsRef.current.has(action.id)) return;
       clearActionError(requestId);
-      setInFlightActionIds((prev) => {
-        const next = new Set(prev);
-        next.add(action.id);
-        inFlightActionIdsRef.current = next;
-        return next;
-      });
+      const started = new Set(inFlightActionIdsRef.current);
+      started.add(action.id);
+      inFlightActionIdsRef.current = started;
+      setInFlightActionIds(started);
       setAuthRequestActionVeto(requestId, action.id, vetoed)
         .then((updated) => updateActionForRequest(requestId, updated))
         .catch((err) => setActionError(
@@ -2810,12 +2593,10 @@ export function AuthQueueView({
           { kind: 'veto', action, vetoed },
         ))
         .finally(() => {
-          setInFlightActionIds((prev) => {
-            const next = new Set(prev);
-            next.delete(action.id);
-            inFlightActionIdsRef.current = next;
-            return next;
-          });
+          const settled = new Set(inFlightActionIdsRef.current);
+          settled.delete(action.id);
+          inFlightActionIdsRef.current = settled;
+          setInFlightActionIds(settled);
         });
     },
     [clearActionError, instance, setActionError, updateActionForRequest],
@@ -2834,7 +2615,11 @@ export function AuthQueueView({
     }
   }, [handleApprove, handleRetry, handleToggleActionVeto]);
 
-  // Build the sidebar list based on the active filter mode
+  const queueRows = useMemo(() => [...queue, ...(historyQueue ?? [])], [queue, historyQueue]);
+  const authQuery = useEntityQuery(APPROVAL_DECLARATION, authSearch, queueRows, projectLabel);
+  const filterMode = authQuery.filter.values.queue?.[0] ?? 'active';
+
+  // The queue chooses the source list, which keeps recently resolved requests in the active queue for a while.
   const sidebarItems = useMemo((): AuthRequest[] => {
     if (filterMode === 'active') {
       // Active = pending, queued, executing, recently-failed — plus lingering
@@ -2858,106 +2643,23 @@ export function AuthQueueView({
     return [...allActive, ...allHistory];
   }, [filterMode, orderedActiveQueue, lingeringQueue, historyRequests]);
 
-  // Derive unique repo names from all sidebar items (before repo filtering),
-  // sorted by most recent activity (most-recently-touched repo first).
-  // Bug: 74dd78b — sort repos by recency instead of alphabetically
-  const uniqueRepos = useMemo((): string[] => {
-    // Track the latest timestamp per repo
-    const repoLatest = new Map<string, number>();
-    for (const r of sidebarItems) {
-      const repo = r.repo && r.repo.trim() ? r.repo.trim() : null;
-      if (!repo) continue;
-      const ts =
-        getTimestampMs(r.resolved_at ?? null) ??
-        getTimestampMs(r.last_executed_at ?? null) ??
-        getTimestampMs(r.created_at ?? null) ??
-        0;
-      const existing = repoLatest.get(repo) ?? 0;
-      if (ts > existing) repoLatest.set(repo, ts);
-    }
-    return Array.from(repoLatest.entries())
-      .sort(([, a], [, b]) => b - a)
-      .map(([repo]) => repo)
-      // Bug: bdcc1f5 — filter out old worktree directory artifacts and non-canonical names
-      .filter((repo) =>
-        !repo.toLowerCase().startsWith('feature') &&
-        !repo.includes('__') &&
-        repo !== 'main' &&
-        repo !== 'Main' &&
-        repo !== 'test' &&
-        repo !== 'tmp'
-      );
-  }, [sidebarItems]);
-
-  // Derive unique head-branch names for the currently selected repo (for autocomplete).
-  // Bug: 74dd78b — branch autocomplete within selected repo
-  const uniqueBranchesForRepo = useMemo((): string[] => {
-    if (!repoFilter) return [];
-    const branchLatest = new Map<string, number>();
-    for (const r of sidebarItems) {
-      const repo = r.repo && r.repo.trim() ? r.repo.trim() : null;
-      if (repo !== repoFilter) continue;
-      const branch = (r.head_branch ?? r.head ?? '').trim();
-      if (!branch) continue;
-      const ts =
-        getTimestampMs(r.resolved_at ?? null) ??
-        getTimestampMs(r.last_executed_at ?? null) ??
-        getTimestampMs(r.created_at ?? null) ??
-        0;
-      const existing = branchLatest.get(branch) ?? 0;
-      if (ts > existing) branchLatest.set(branch, ts);
-    }
-    return Array.from(branchLatest.entries())
-      .sort((a, b) => b[1] - a[1])
-      .map(([branch]) => branch);
-  }, [sidebarItems, repoFilter]);
-
-  // Reset repoFilter if it no longer exists in the current list;
-  // also reset branchFilter whenever repoFilter changes.
-  useEffect(() => {
-    if (repoFilter && !uniqueRepos.includes(repoFilter)) {
-      setRepoFilter(null);
-      setBranchFilter(null);
-      setBranchInput('');
-    }
-  }, [uniqueRepos, repoFilter]);
-
-  // Apply type, repo, and branch filters on top of the mode-filtered list
   const filteredSidebarItems = useMemo((): AuthRequest[] => {
-    let items = sidebarItems;
-    const query = authSearch.trim().toLowerCase();
-    if (query) {
-      items = items.filter((r) => {
-        const values = [
-          getAuthId(r),
-          getAuthTitle(r),
-          getAuthStatus(r),
-          getAuthType(r),
-          r.repo ?? '',
-          r.head_branch ?? r.head ?? '',
-          r.base_branch ?? r.base ?? '',
-          r.commit_message ?? '',
-        ];
-        return values.some((value) => String(value).toLowerCase().includes(query));
-      });
-    }
-    if (typeFilter !== 'all') {
-      items = items.filter((r) => getAuthType(r) === typeFilter);
-    }
-    if (repoFilter) {
-      items = items.filter((r) => {
-        const repo = r.repo && r.repo.trim() ? r.repo.trim() : null;
-        return repo === repoFilter;
-      });
-    }
-    if (branchFilter) {
-      items = items.filter((r) => {
-        const branch = (r.head_branch ?? r.head ?? '').trim();
-        return branch === branchFilter;
-      });
-    }
-    return items;
-  }, [sidebarItems, authSearch, typeFilter, repoFilter, branchFilter]);
+    const rowFilter = { ...authQuery.filter, values: { ...authQuery.filter.values, queue: ['all'] } };
+    return sidebarItems.filter((request) => matchesEntityFilter(authQuery.model, rowFilter, request));
+  }, [authQuery.filter, authQuery.model, sidebarItems]);
+
+  const searchingApprovals = Boolean(authQuery.filter.text.trim());
+  const fold = useSidebarFold('auth', searchingApprovals);
+  const arrangement = useSidebarArrangement<AuthRequest>({
+    view: 'approvals',
+    declaration: APPROVAL_DECLARATION,
+    rows: filteredSidebarItems,
+    getId: getAuthId,
+    projectLabel,
+    rowLabel: (request) => stripMarkdownText(getAuthTitle(request)),
+    searching: searchingApprovals,
+    filtered: searchingApprovals || authQuery.constrained > 0,
+  });
 
   // Find the selected request from whichever loaded list contains it. The
   // selection is always a full id: an `/auth/<ref>` path resolves to one first.
@@ -3141,31 +2843,11 @@ export function AuthQueueView({
       onSelectAuth?.(firstId);
     }
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [filterMode, authSearch, typeFilter, repoFilter, branchFilter, filteredSidebarItems]);
+  }, [authSearch, filteredSidebarItems]);
 
-  const clearAuthFilters = useCallback(() => {
-    releaseDeepLink();
-    setFilterMode('active');
-    setTypeFilter('all');
-    setRepoFilter(null);
-    setBranchFilter(null);
-    setBranchInput('');
-    setSortMode('newest');
-    setCustomOrder(null);
-  }, [releaseDeepLink]);
-
-  const activeFilterSummary = useMemo(() => {
-    const labels: string[] = [];
-    if (filterMode !== 'active') labels.push(filterMode);
-    if (typeFilter !== 'all') labels.push(AUTH_TYPE_META[typeFilter].label);
-    if (repoFilter) labels.push(repoFilter.includes('/') ? repoFilter.split('/')[1] : repoFilter);
-    if (branchFilter) labels.push(branchFilter.split('/').pop() ?? branchFilter);
-    if (filterMode === 'active' && sortMode !== 'newest') labels.push(sortMode);
-    return labels.join(' · ');
-  }, [branchFilter, filterMode, repoFilter, sortMode, typeFilter]);
 
   // Render the action buttons for the selected request in the detail panel
-  const renderDetailActions = (request: AuthRequest, review: AuthRequestReviewState, openCandidate: () => void, rejectButton: RefObject<HTMLButtonElement>): JSX.Element | null => {
+  const renderDetailActions = (request: AuthRequest, review: AuthRequestReviewState, openCandidate: () => void, rejectButton: RefObject<HTMLButtonElement | null>): JSX.Element | null => {
     const id = getAuthId(request);
     const status = getAuthStatus(request);
     const isFailed = isFailedLikeStatus(status);
@@ -3223,19 +2905,7 @@ export function AuthQueueView({
       );
     }
 
-    if (isExecuting) {
-      return (
-        <div className="auth-actions">
-          <button
-            type="button"
-            className="btn btn--ghost btn--submitting"
-            disabled
-          >
-            Executing…
-          </button>
-        </div>
-      );
-    }
+    if (isExecuting) return null;
 
 
 
@@ -3257,7 +2927,7 @@ export function AuthQueueView({
     const approveBlocked = review.busy ? 'Review update in progress'
       : !approvalAllowed ? 'Approval is unavailable'
       : acceptanceBlocker ?? (dependencyBlocked ? 'Prerequisites are incomplete'
-      : request.publication_blocker ? publicationBlockerTitle(request.publication_blocker)
+      : request.publication_blocker ? `${publicationBlockerTitle(request.publication_blocker)}: ${request.publication_blocker.message}`
       : shown?.review_candidate_blocker ?? (review.drafts.hasConflicts ? 'Resolve draft conflicts'
       : (request.lifecycle_revision != null || request.merge_effective_head_sha) && !proof ? 'Review the current revision'
       : review.drafts.hasEdits && (!review.available || !prepareAllowed) ? 'Preparing edits is unavailable' : null));
@@ -3314,176 +2984,60 @@ export function AuthQueueView({
                   setFilterMenuOpen(false);
                 }
               }}
+            complete={authQuery.complete}
             filterTrigger={{
               ariaLabel: 'Advanced approval filters',
               title: 'Advanced approval filters',
               open: filterMenuOpen,
-              active: Boolean(activeFilterSummary),
+              count: entityFilterCount(authQuery, arrangement.sort),
               onToggle: () => setFilterMenuOpen((prev) => !prev),
             }}
-            summarySlot={activeFilterSummary ? <span>{activeFilterSummary}</span> : undefined}
             panel={filterMenuOpen ? {
               id: 'auth-filter-panel',
               variant: 'popover',
               ariaLabel: 'Approval filter and sort controls',
               onDismiss: () => setFilterMenuOpen(false),
               children: (
-                <>
-              <div className="sidebar-search-filter__section sidebar-search-filter__section--header">
-                <span>Filters</span>
-                <button type="button" className="sidebar-search-filter__clear-action" onClick={clearAuthFilters}>Clear</button>
-              </div>
-              <div className="sidebar-search-filter__section">
-                <span className="sidebar-search-filter__label">Queue</span>
-                <div className="sidebar-search-filter__options sidebar-search-filter__options--segmented">
-                  {(['active', 'all', 'historical'] as AuthFilterMode[]).map((mode) => (
-                    <button key={mode} type="button" className={`sidebar-search-filter__option${filterMode === mode ? ' sidebar-search-filter__option--active' : ''}`} onClick={() => { releaseDeepLink(); setFilterMode(mode); }}>
-                      {mode}
-                    </button>
-                  ))}
-                </div>
-              </div>
-              {filterMode === 'active' && (
-                <div className="sidebar-search-filter__section">
-                  <span className="sidebar-search-filter__label">Sort</span>
-                  <div className="sidebar-search-filter__options sidebar-search-filter__options--segmented">
-                    {(['newest', 'oldest', 'status'] as SortMode[]).map((mode) => (
-                      <button key={mode} type="button" className={`sidebar-search-filter__option${sortMode === mode ? ' sidebar-search-filter__option--active' : ''}`} onClick={() => handleSortChange(mode)}>
-                        {mode}
-                      </button>
-                    ))}
-                  </div>
-                </div>
-              )}
-              <div className="sidebar-search-filter__section">
-                <span className="sidebar-search-filter__label">Type</span>
-                <div className="sidebar-search-filter__options">
-                  {AUTH_TYPE_OPTIONS.map((opt) => (
-                    <button key={opt.value} type="button" className={`sidebar-search-filter__option${typeFilter === opt.value ? ' sidebar-search-filter__option--active' : ''}`} onClick={() => { releaseDeepLink(); setTypeFilter(opt.value); }}>
-                      {opt.label}
-                    </button>
-                  ))}
-                </div>
-              </div>
-              {uniqueRepos.length > 1 && (
-                <div className="sidebar-search-filter__section">
-                  <span className="sidebar-search-filter__label">Repo</span>
-                  <div className="sidebar-search-filter__options">
-                    <button
-                      type="button"
-                      className={`sidebar-search-filter__option${repoFilter === null ? ' sidebar-search-filter__option--active' : ''}`}
-                      onClick={() => {
-                        releaseDeepLink();
-                        setRepoFilter(null);
-                        setBranchFilter(null);
-                        setBranchInput('');
-                      }}
-                    >
-                      All repos
-                    </button>
-                    {uniqueRepos.map((repo) => {
-                      const displayName = repo.includes('/') && repo.split('/').length === 2 ? repo.split('/')[1] : repo;
-                      return (
-                        <button
-                          key={repo}
-                          type="button"
-                          className={`sidebar-search-filter__option${repoFilter === repo ? ' sidebar-search-filter__option--active' : ''}`}
-                          onClick={() => {
-                            releaseDeepLink();
-                            setRepoFilter(repoFilter === repo ? null : repo);
-                            setBranchFilter(null);
-                            setBranchInput('');
-                          }}
-                        >
-                          {displayName}
-                        </button>
-                      );
-                    })}
-                  </div>
-                </div>
-              )}
-              {repoFilter && uniqueBranchesForRepo.length > 1 && (
-                <div className="sidebar-search-filter__section">
-                  <span className="sidebar-search-filter__label">Branch</span>
-                  <div className="auth-sidebar__branch-filter-row">
-                    <input
-                      type="text"
-                      className="auth-sidebar__branch-input"
-                      placeholder="Filter by branch..."
-                      value={branchInput}
-                      list="auth-branch-list"
-                      onInput={(e) => {
-                        releaseDeepLink();
-                        const val = (e.target as HTMLInputElement).value;
-                        setBranchInput(val);
-                        setBranchFilter(uniqueBranchesForRepo.includes(val) ? val : null);
-                      }}
-                    />
-                    {branchInput && (
-                      <button type="button" className="auth-sidebar__branch-clear" onClick={() => { releaseDeepLink(); setBranchInput(''); setBranchFilter(null); }} aria-label="Clear branch filter">
-                        <Icon name="dismiss" />
-                        </button>
-                    )}
-                  </div>
-                  <datalist id="auth-branch-list">
-                    {uniqueBranchesForRepo.map((branch) => <option key={branch} value={branch} />)}
-                  </datalist>
-                  <div className="auth-sidebar__branch-tags">
-                    {uniqueBranchesForRepo.slice(0, 5).map((branch) => (
-                      <button
-                        key={branch}
-                        type="button"
-                        className={`auth-sidebar__branch-tag${branchFilter === branch ? ' auth-sidebar__branch-tag--active' : ''}`}
-                        onClick={() => {
-                          releaseDeepLink();
-                          if (branchFilter === branch) {
-                            setBranchFilter(null);
-                            setBranchInput('');
-                          } else {
-                            setBranchFilter(branch);
-                            setBranchInput(branch);
-                          }
-                        }}
-                        title={branch}
-                      >
-                        {branch.split('/').pop() ?? branch}
-                      </button>
-                    ))}
-                  </div>
-                </div>
-              )}
-                </>
+                <EntityFilterMenu
+                  state={authQuery}
+                  query={authSearch}
+                  onQueryChange={(value) => { releaseDeepLink(); setAuthSearch(value); }}
+                  groupBy={{ options: arrangement.groupByOptions, value: arrangement.groupBy, onChange: arrangement.setGroupBy }}
+                  sort={arrangement.sort}
+                />
               ),
             } : undefined}
           />
         }
         bodyClassName="auth-sidebar__list"
       >
-              {filteredSidebarItems.length === 0 ? (
+              {arrangement.sections.length === 0 ? (
                 <div className="auth-sidebar__empty">
-                  {authSearch
-                    ? 'No requests match the search.'
-                    : typeFilter !== 'all'
-                      ? `No ${AUTH_TYPE_META[typeFilter].label.toLowerCase()} requests.`
-                      : branchFilter
-                        ? `No requests for branch ${branchFilter.split('/').pop() ?? branchFilter}.`
-                        : repoFilter
-                          ? `No requests for ${repoFilter.includes('/') ? repoFilter.split('/')[1] : repoFilter}.`
-                          : filterMode === 'active'
-                            ? 'No active requests.'
-                            : filterMode === 'historical'
-                              ? 'No historical requests.'
-                              : 'No approval requests.'}
+                  {authQuery.filter.text.trim() || authQuery.constrained > 0
+                    ? 'No requests match the filter.'
+                    : filterMode === 'active'
+                      ? 'No active requests.'
+                      : filterMode === 'historical'
+                        ? 'No historical requests.'
+                        : 'No approval requests.'}
                 </div>
               ) : (
-                filteredSidebarItems.map((request) => (
-                  <AuthSidebarItem
-                    key={getAuthId(request)}
-                    request={request}
-                    selected={getAuthId(request) === selectedId}
-                    onSelect={handleSelect}
-                  />
-                ))
+                <SidebarArrangedList
+                  arrangement={arrangement}
+                  fold={fold}
+                  renderRow={(request, place) => (
+                    <AuthSidebarRow
+                      key={place.key}
+                      request={request}
+                      selected={getAuthId(request) === selectedId}
+                      onSelect={handleSelect}
+                      showRepo={arrangement.groupBy !== 'project'}
+                      actions={place.actions()}
+                      reorder={place.reorder}
+                      drag={place.drag}
+                    />
+                  )}
+                />
               )}
       </ViewSidebar>
 
@@ -3563,15 +3117,18 @@ export function AuthQueueView({
                   )}
                 </DetailPaneNotice>
               ) : null}
-              actionBundle={(
-                <AuthActionBundle
-                  request={request}
-                  actions={requestActions}
-                  inFlightActionIds={inFlightActionIds}
-                  instance={instance}
-                  onToggleVeto={handleToggleActionVeto}
-                />
-              )}
+              mergeActions={{
+                actions: requestActions,
+                panel: (
+                  <AuthMergeActions
+                    request={request}
+                    actions={requestActions}
+                    inFlightActionIds={inFlightActionIds}
+                    instance={instance}
+                    onToggleVeto={handleToggleActionVeto}
+                  />
+                ),
+              }}
               renderActions={(review, openCandidate, rejectButton) => renderDetailActions(request, review, openCandidate, rejectButton)}
               onReject={onReject}
               onReturned={onRefreshAuthProjection}

@@ -2,7 +2,7 @@ import { listSpacesGrouped, type InstanceInfo, type SpaceRenderer } from '../../
 import { queryClient } from '../../query/client';
 import { spacePacketOptions } from '../../query/spaces';
 import type { SpacesRouteTarget } from '../../routing';
-import { defaultInitialSpaceId, persistGroups } from './SpacesSidebar';
+import { defaultInitialSpaceId, persistGroups, readSpacesSidebarOrder } from './SpacesSidebar';
 import { SpacesViewShell } from './SpacesViewShell';
 import { SPACE_RENDERERS_REGISTRY } from './renderers';
 import { savedSpacesSelection, type SpacesLastView } from './last-view';
@@ -22,11 +22,10 @@ export function SpacesTab(props: SpacesTabProps): JSX.Element {
 }
 
 export async function warmInitialData(params: Record<string, string>): Promise<void> {
-  const groups = await listSpacesGrouped();
+  const [groups, order] = await Promise.all([listSpacesGrouped(), readSpacesSidebarOrder()]);
   persistGroups(groups);
-  const spaceId = params.space?.trim() || savedSpacesSelection(params)?.spaceId || defaultInitialSpaceId(groups);
+  const spaceId = params.space?.trim() || savedSpacesSelection(params)?.spaceId || defaultInitialSpaceId(groups, order);
   if (!spaceId) return;
   await queryClient.fetchQuery(spacePacketOptions(spaceId));
 }
 
-export default SpacesTab;

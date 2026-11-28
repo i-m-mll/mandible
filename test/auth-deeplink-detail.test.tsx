@@ -7,7 +7,7 @@ import { establishTestClientAccess } from './helpers/local-client-access';
 // of falling through to the empty-view placeholder (or having the sidebar
 // reconciliation effect steal the selection).
 import { act, render, screen, cleanup, fireEvent, waitFor } from './helpers/dom.js';
-import { useEffect, useState } from 'preact/hooks';
+import { useEffect, useState } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { __resetBrowserSessionForTests } from '../ui/src/client-auth-token';
@@ -174,7 +174,7 @@ describe('AuthQueueView deep-linked request outside loaded lists', () => {
     window.history.replaceState(null, '', `/auth/${REMOTE_ID}?sidebar=hidden&agent_session=agent1&opaque=keep`);
     render(<RoutedAuthView queue={[pendingRequest]} />);
     expect(await screen.findByText(remoteDetailPayload.title)).toBeTruthy();
-    fireEvent.input(screen.getByRole('textbox', { name: 'Search approval requests' }), { target: { value: 'Self-merge' } });
+    fireEvent.input(screen.getByRole('combobox', { name: 'Search approval requests' }), { target: { value: 'Self-merge' } });
     await waitFor(() => expect(routeFromUrl(window.location)).toMatchObject({ path: { kind: 'view', tab: 'auth' }, params: { sidebar: 'hidden', agent_session: 'agent1', opaque: 'keep' } }));
     expect(screen.getAllByText(pendingRequest.title!)).toHaveLength(2);
   });
@@ -237,7 +237,7 @@ describe('AuthQueueView deep-linked request outside loaded lists', () => {
     stubFetchWithDetailRoute(() => new Response(JSON.stringify(remoteDetailPayload), { status: 200, headers: { 'Content-Type': 'application/json' } }));
     renderDeepLinkedView([pendingRequest], REMOTE_ID);
     expect(await screen.findByText(remoteDetailPayload.title)).toBeTruthy();
-    fireEvent.input(screen.getByRole('textbox', { name: 'Search approval requests' }), { target: { value: 'Self-merge' } });
+    fireEvent.input(screen.getByRole('combobox', { name: 'Search approval requests' }), { target: { value: 'Self-merge' } });
     await waitFor(() => expect(screen.getAllByText(pendingRequest.title!)).toHaveLength(2));
   });
 
@@ -329,7 +329,7 @@ describe('AuthQueueView short-form request params', () => {
       expect(scrollSpy).toHaveBeenCalled();
     });
     const scrolled = scrollSpy.mock.instances[0] as Element;
-    expect(scrolled.getAttribute('data-request-id')).toBe(fullId);
+    expect(scrolled.getAttribute('data-sidebar-item')).toBe(fullId);
   });
 
   // Review D1 — a non-404/409 failure renders an explicit error state with a

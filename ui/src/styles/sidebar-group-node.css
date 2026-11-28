@@ -62,6 +62,11 @@
   position: relative;
 }
 
+.sidebar-group-node--drop-target > .sidebar-group-node__header {
+  border-radius: var(--radius-sm);
+  background: var(--surface-hover);
+}
+
 .sidebar-reorder-item--drop-target::before {
   content: '';
   position: absolute;
@@ -128,7 +133,6 @@
   color: inherit;
   font-style: normal;
   overflow: hidden;
-  text-overflow: ellipsis;
   white-space: nowrap;
 }
 
@@ -173,7 +177,8 @@
   margin-right: 4px;
 }
 
-.sidebar-group-node__reorder-slot + .sidebar-group-node__action-slot {
+.sidebar-group-node__reorder-slot + .sidebar-group-node__action-slot,
+.sidebar-group-node__action-slot + .sidebar-group-node__action-slot {
   margin-left: 0;
 }
 

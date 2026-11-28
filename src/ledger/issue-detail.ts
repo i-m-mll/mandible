@@ -15,8 +15,10 @@ import {
   resolvedArtifactRecord,
 } from "../provider-artifacts.js";
 import type { ArtifactRecord } from "../types.js";
+import type { ConversationExternalNavigation } from "../contracts.js";
 import { mapWorkUnitRow, workUnitLiveness } from "../work-unit-utils.js";
 import { summarizeSessionKey } from "../session-summary.js";
+import { projectConversationExternalNavigation, type ExternalNavigationConversation } from "../conversation-external-navigation.js";
 import { parseAuthoredReferences } from "./authored-references.js";
 import { LedgerStore } from "./store.js";
 import { effectiveWorkerStatus, listIssueBranches } from "./issue-work-state.js";
@@ -990,10 +992,13 @@ function listSessions(
      WHERE issue_id = ?
      ORDER BY COALESCE(last_seen_at, created_at) DESC`,
   ).all(issueId) as Array<Record<string, unknown>>;
-  const sessions = rows.map((row) => {
-    const summary = summarizeSessionKey(db, String(row.session_id ?? ""));
+  const summaries = rows.map((row) => summarizeSessionKey(db, String(row.session_id ?? "")));
+  const externalNavigation = sessionExternalNavigation(db, summaries.map((summary) => summary.conversation_id));
+  const sessions = rows.map((row, index) => {
+    const summary = summaries[index]!;
     return {
       ...summary,
+      external_navigation: summary.conversation_id ? externalNavigation.get(summary.conversation_id) ?? null : null,
       owner: attributionResolver.user(summary.process?.owner_user_id ?? null),
       has_conversation: summary.conversation_id !== null,
       link_type: stringOr(row.link_type, "worked_on"),
@@ -1004,6 +1009,16 @@ function listSessions(
     };
   });
   return sessions.sort((a, b) => Number(b.liveness === "live") - Number(a.liveness === "live"));
+}
+
+/** Where each conversation can be opened in its provider's own app, keyed by conversation id. */
+function sessionExternalNavigation(db: Db, conversationIds: readonly (string | null)[]) {
+  const ids = [...new Set(conversationIds.filter((id): id is string => id !== null))];
+  if (ids.length === 0) return new Map<string, ConversationExternalNavigation>();
+  const conversations = db.prepare(
+    `SELECT id, source, session_id FROM conversations WHERE id IN (${ids.map(() => "?").join(",")})`,
+  ).all(...ids) as ExternalNavigationConversation[];
+  return projectConversationExternalNavigation(db, conversations);
 }
 
 function listAuthRequests(

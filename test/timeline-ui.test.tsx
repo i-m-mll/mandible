@@ -4,13 +4,13 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { clearPersistedDetailCache } from '../ui/src/detail-cache';
 import { clearApiGetCache, invalidateDashboardCaches, invalidateDashboardApiCacheForEvent } from '../ui/src/api';
 import { queryClient } from '../ui/src/query/client';
-import { h } from 'preact';
-import { useCallback, useMemo, useRef, useState } from 'preact/hooks';
+import { createElement, useCallback, useMemo, useRef, useState } from 'react';
 import {
   AppShellProvider,
   type AppRightSidebarDescriptor,
   type AppShellContextValue,
 } from '../ui/src/app-shell';
+import { TestCommandRegistry } from './helpers/command-registry';
 import { TimelineView as RawTimelineView, warmInitialData, type TimelineViewProps } from '../ui/src/views/timeline';
 import type { ProjectTimelineProjection } from '../ui/src/types/timeline';
 import { __resetBrowserSessionForTests, ensureClientAccess } from '../ui/src/client-auth-token';
@@ -318,7 +318,7 @@ function TimelineView({ active = true, ...props }: TimelineViewProps & { active?
   const toggleLabel = rightSidebar?.open ? `Collapse ${rightSidebar.title}` : `Show ${rightSidebar?.title ?? 'inspector'}`;
 
   return (
-    <AppShellProvider value={shell}>
+    <TestCommandRegistry><AppShellProvider value={shell}>
       <div className="app-header">
         {rightSidebar?.content ? (
           <button
@@ -339,7 +339,7 @@ function TimelineView({ active = true, ...props }: TimelineViewProps & { active?
           </div>
         </aside>
       ) : null}
-    </AppShellProvider>
+    </AppShellProvider></TestCommandRegistry>
   );
 }
 
@@ -423,7 +423,7 @@ describe('TimelineView', () => {
     vi.stubGlobal('fetch', fetchMock);
     await warmInitialData({ project: 'mandible' });
 
-    render(h(TimelineView, { repos: [{ id: 'mandible', name: 'mandible' }] }));
+    render(createElement(TimelineView, { repos: [{ id: 'mandible', name: 'mandible' }] }));
     await screen.findByText('Build shared axis');
     expect(fetchMock.mock.calls.filter(([input]) => String(input) === '/api/timeline/project')).toHaveLength(1);
     expect(screen.getByLabelText('Fold 1 issue ref for Build shared axis')).toBeTruthy();
@@ -432,7 +432,7 @@ describe('TimelineView', () => {
   it.each(['event', 'poll'])('reconciles mounted shared %s invalidation while preserving viewport and selection', async (source) => {
     const next = projection({ events: [{ ...projection().events[0], display_headline: 'Live headline' }] });
     const fetchMock = stubTimelineFetch(projection(), next);
-    render(h(TimelineView, { repos: [{ id: 'mandible', name: 'mandible' }], params: { project: 'mandible' } }));
+    render(createElement(TimelineView, { repos: [{ id: 'mandible', name: 'mandible' }], params: { project: 'mandible' } }));
     fireEvent.click(await screen.findByText('Build shared axis'));
     fireEvent.click(screen.getByLabelText('Zoom in'));
     const canvas = screen.getByLabelText('Timeline time canvas');
@@ -453,7 +453,7 @@ describe('TimelineView', () => {
     const pending = deferred<ProjectTimelineProjection>();
     const latest = projection({ events: [{ ...projection().events[0], display_headline: 'After trailing reconciliation' }] });
     const fetchMock = stubTimelineFetch(pending.promise, latest);
-    render(h(TimelineView, { repos: [{ id: 'mandible', name: 'mandible' }], params: { project: 'mandible' } }));
+    render(createElement(TimelineView, { repos: [{ id: 'mandible', name: 'mandible' }], params: { project: 'mandible' } }));
     await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(1));
     act(() => invalidateDashboardApiCacheForEvent('ledger:issue-updated'));
     pending.resolve(projection());
@@ -464,7 +464,7 @@ describe('TimelineView', () => {
   it('retains the displayed same-project query through a new request error', async () => {
     const failed = deferred<ProjectTimelineProjection>();
     const fetchMock = stubTimelineFetch(projection(), failed.promise);
-    render(h(TimelineView, { repos: [{ id: 'mandible', name: 'mandible' }], params: { project: 'mandible' } }));
+    render(createElement(TimelineView, { repos: [{ id: 'mandible', name: 'mandible' }], params: { project: 'mandible' } }));
     fireEvent.click(await screen.findByText('Build shared axis'));
     fireEvent.click(screen.getByLabelText('Closed'));
     await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(2));
@@ -484,7 +484,7 @@ describe('TimelineView', () => {
     queryClient.clear();
     vi.stubGlobal('fetch', vi.fn(async () => new Response('Unavailable', { status: 503 })));
 
-    render(h(TimelineView, { repos: [{ id: 'mandible', name: 'mandible' }], params: { project: 'mandible' } }));
+    render(createElement(TimelineView, { repos: [{ id: 'mandible', name: 'mandible' }], params: { project: 'mandible' } }));
     expect(screen.getByText('Build shared axis')).toBeTruthy();
     await screen.findByText(/Timeline refresh failed/);
     expect(screen.getByText('Build shared axis')).toBeTruthy();
@@ -495,17 +495,17 @@ describe('TimelineView', () => {
     const latest = projection({ events: [{ ...projection().events[0], display_headline: 'Visible again' }] });
     const fetchMock = stubTimelineFetch(projection(), pending.promise, latest);
     const props = { repos: [{ id: 'mandible', name: 'mandible' }], params: { project: 'mandible' } };
-    const view = render(h(TimelineView, props));
+    const view = render(createElement(TimelineView, props));
     await screen.findByText('Build shared axis');
     act(() => invalidateDashboardCaches());
     await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(2));
     const signal = fetchMock.mock.calls[1][1]?.signal;
-    view.rerender(h(TimelineView, { ...props, active: false }));
+    view.rerender(createElement(TimelineView, { ...props, active: false }));
     await waitFor(() => expect(signal?.aborted).toBe(true));
     act(() => invalidateDashboardApiCacheForEvent('ledger:issue-updated'));
     expect(fetchMock).toHaveBeenCalledTimes(2);
     expect(screen.getByText('Build shared axis')).toBeTruthy();
-    view.rerender(h(TimelineView, props));
+    view.rerender(createElement(TimelineView, props));
     await screen.findByText('Visible again');
     expect(fetchMock).toHaveBeenCalledTimes(3);
     pending.resolve(projection());
@@ -518,9 +518,9 @@ describe('TimelineView', () => {
     const next = deferred<ProjectTimelineProjection>();
     stubTimelineFetch(projection(), next.promise);
     const repos = [{ id: 'mandible', name: 'mandible' }, { id: 'feedbax', name: 'feedbax' }];
-    const view = render(h(TimelineView, { repos, params: { project: 'mandible' } }));
+    const view = render(createElement(TimelineView, { repos, params: { project: 'mandible' } }));
     await screen.findByText('Build shared axis');
-    view.rerender(h(TimelineView, { repos, params: { project: 'feedbax' } }));
+    view.rerender(createElement(TimelineView, { repos, params: { project: 'feedbax' } }));
     expect(screen.queryByText('Build shared axis')).toBeNull();
     next.resolve(projectProjection('feedbax', 'Feedbax row', 'Feedbax selected event'));
     await screen.findAllByText('Feedbax selected event');
@@ -531,7 +531,7 @@ describe('TimelineView', () => {
   it('stops global arrow-key navigation when its keep-alive view becomes inactive', async () => {
     stubTimelineFetch(nearTimeProjection());
 
-    const result = render(h(TimelineView, {
+    const result = render(createElement(TimelineView, {
       repos: [{ id: 'mandible', name: 'mandible' }],
       params: { project: 'mandible' },
     }));
@@ -554,7 +554,7 @@ describe('TimelineView', () => {
 
     window.history.replaceState(null, '', '/tasks?sidebar=hidden&agent_session=bound&sentinel=a%26b%2Bc');
     const otherRoute = window.location.href;
-    result.rerender(h(TimelineView, {
+    result.rerender(createElement(TimelineView, {
       active: false,
       repos: [{ id: 'mandible', name: 'mandible' }],
       params: { project: 'mandible', rows: '[]' },
@@ -581,7 +581,7 @@ describe('TimelineView', () => {
     );
     const fetchMock = stubTimelineFetch(projection());
 
-    render(h(TimelineView, {
+    render(createElement(TimelineView, {
       repos: [{ id: 'mandible', name: 'mandible' }],
       params: {
         project: 'mandible',
@@ -617,7 +617,7 @@ describe('TimelineView', () => {
     );
     const fetchMock = stubTimelineFetch(projection());
 
-    render(h(TimelineView, {
+    render(createElement(TimelineView, {
       repos: [{ id: 'mandible', name: 'mandible' }],
       params: { project: 'mandible' },
     }));
@@ -656,7 +656,7 @@ describe('TimelineView', () => {
     ));
     vi.stubGlobal('fetch', fetchMock);
 
-    render(h(TimelineView, {
+    render(createElement(TimelineView, {
       repos: [{ id: 'mandible', name: 'mandible' }],
       params: { project: 'mandible' },
     }));
@@ -672,7 +672,7 @@ describe('TimelineView', () => {
     window.localStorage.setItem(storageKey, JSON.stringify({ visibleEventTypes: [] }));
     const fetchMock = stubTimelineFetch(projection(), projection());
 
-    render(h(TimelineView, {
+    render(createElement(TimelineView, {
       repos: [{ id: 'mandible', name: 'mandible' }],
       params: { project: 'mandible' },
     }));
@@ -693,7 +693,7 @@ describe('TimelineView', () => {
     cleanup();
     invalidateDashboardCaches();
     const reloadFetchMock = stubTimelineFetch(projection());
-    render(h(TimelineView, {
+    render(createElement(TimelineView, {
       repos: [{ id: 'mandible', name: 'mandible' }],
       params: { project: 'mandible' },
     }));
@@ -704,7 +704,7 @@ describe('TimelineView', () => {
   it('persists zoom and inspector collapsed state without viewport refetches', async () => {
     const fetchMock = stubTimelineFetch(projection());
 
-    render(h(TimelineView, {
+    render(createElement(TimelineView, {
       repos: [{ id: 'mandible', name: 'mandible' }],
       params: { project: 'mandible' },
     }));
@@ -749,7 +749,7 @@ describe('TimelineView', () => {
     const other = projectProjection('humble', 'Humble timeline shell', 'Load Humble coordination root');
     const fetchMock = stubTimelineFetch(base, second);
 
-    render(h(TimelineView, {
+    render(createElement(TimelineView, {
       repos: [
         { id: 'mandible', name: 'mandible' },
         { id: 'humble', name: 'humble' },
@@ -812,7 +812,7 @@ describe('TimelineView', () => {
     });
     vi.stubGlobal('fetch', fetchMock);
 
-    render(h(TimelineView, {
+    render(createElement(TimelineView, {
       repos: [
         { id: 'mandible', name: 'mandible' },
         { id: 'feedbax', name: 'feedbax' },
@@ -843,7 +843,7 @@ describe('TimelineView', () => {
     });
     stubTimelineFetch(projection(), second);
 
-    render(h(TimelineView, {
+    render(createElement(TimelineView, {
       repos: [{ id: 'mandible', name: 'mandible' }],
       params: { project: 'mandible' },
     }));
@@ -887,7 +887,7 @@ describe('TimelineView', () => {
     });
     stubTimelineFetch(projection(), expanded);
 
-    render(h(TimelineView, {
+    render(createElement(TimelineView, {
       repos: [{ id: 'mandible', name: 'mandible' }],
       params: { project: 'mandible' },
     }));
@@ -909,7 +909,7 @@ describe('TimelineView', () => {
   it('does not auto-select a replacement when the selected event disappears', async () => {
     stubTimelineFetch(projection(), projection({ events: [] }));
 
-    render(h(TimelineView, {
+    render(createElement(TimelineView, {
       repos: [{ id: 'mandible', name: 'mandible' }],
       params: { project: 'mandible' },
     }));

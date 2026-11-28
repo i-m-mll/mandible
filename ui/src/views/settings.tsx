@@ -1,21 +1,24 @@
-import { parseChatStreamMaxWidthPx } from '../../../src/contracts';
+import { EXTERNAL_EDITOR_SETTING, EXTERNAL_EDITORS, parseChatStreamMaxWidthPx } from '../../../src/contracts';
+import { SESSION_OPEN_TARGET_SETTING, SESSION_OPEN_TARGETS } from '../session-open-target';
 import { INTERFACE_NOTES_EMBED, type EmbedGrant } from '../../../src/interface-notes/contract';
 import { AgentIntegrations } from '../components/AgentIntegrations';
 import { currentRoute, subscribeRouteChanges, viewHref } from '../routing';
 import { NativeSelect } from '../components/shared/NativeSelect';
+import { CommitInput } from '../components/shared/CommitInput';
 import { Icon } from '../components/icons/Icon';
-import { useCallback, useEffect, useMemo, useRef, useState } from 'preact/hooks';
-import type { ComponentChildren, VNode } from 'preact';
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode, type ReactElement, type ChangeEvent } from 'react';
 import { AppOperationalNoticeOutlet } from '../app-shell';
 import { appTip } from '../components/shared/AppHoverTips';
 import { DetailPaneNotice } from '../components/shared/DetailPaneNotice';
 import { ManagedChatDefaults } from '../components/settings/ManagedChatDefaults';
 import { ChildRetentionSettings } from '../components/settings/ChildRetentionSettings';
+import { KeyboardShortcuts } from '../components/settings/KeyboardShortcuts';
 import { SettingsToggle as Toggle } from '../components/settings/SettingsToggle';
 import SigningSettings from '../components/settings/SigningSettings';
 import { APPROVAL_SETTINGS_SECTION } from './auth-approval';
 import { formatRelativeTime } from '../lib/format';
 import {
+  desktopHostOperationsGranted,
   getBackupStatus,
   getDesktopDaemonStatus,
   getSecureLocalConnectionsStatus,
@@ -76,7 +79,7 @@ import {
   shouldPersistSettingValue,
 } from './settings-behavior';
 
-export type SettingsViewProps = {
+type SettingsViewProps = {
   settings: Record<string, string>;
   onSave: (key: string, value: string) => Promise<void>;
   loadError?: string | null;
@@ -143,6 +146,7 @@ const SETTINGS_SECTIONS = {
   conversationBranching: { id: 'settings-conversation-branching', title: 'Conversation Branching' },
   issues: { id: 'settings-issues', title: 'Issues' },
   appearance: { id: 'settings-appearance', title: 'Appearance' },
+  shortcuts: { id: 'settings-shortcuts', title: 'Keyboard shortcuts' },
   auth: { id: APPROVAL_SETTINGS_SECTION, title: 'Approvals' },
   authHooks: { id: 'settings-auth-hooks', title: 'Approval Hooks' },
   versionControl: { id: 'settings-version-control', title: 'Version Control' },
@@ -152,7 +156,7 @@ const SETTINGS_SECTIONS = {
 
 function SettingsSectionShell(props: {
   section: SettingsSectionDefinition;
-  children: ComponentChildren;
+  children: ReactNode;
   testId?: string;
 }): JSX.Element {
   return (
@@ -394,7 +398,7 @@ function NumberInput(props: {
           aria-label={props.label}
           aria-invalid={saveState.error != null || (value !== '' && normalizeValue(value) == null)}
           value={value}
-          onInput={(e) => {
+          onChange={(e) => {
             initialized.current = true;
             setValue((e.target as HTMLInputElement).value);
           }}
@@ -424,7 +428,7 @@ function SelectInput(props: {
   const [saving, setSaving] = useState(false);
   const current = props.settings[props.settingKey] ?? props.options[0];
 
-  const handleChange = useCallback(async (e: Event) => {
+  const handleChange = useCallback(async (e: ChangeEvent<HTMLSelectElement>) => {
     const newValue = (e.target as HTMLSelectElement).value;
     setSaving(true);
     try {
@@ -513,7 +517,7 @@ function EmbedGrantRows(props: { allowed: boolean }): JSX.Element {
           server in every checkout of the project, on any local port, and those pages file notes in your name, so allow
           only apps of projects whose code you trust.
         </span>
-        {error && <span className="settings-view__warning" role="alert">{error}</span>}
+        {error && <DetailPaneNotice severity="error" density="compact">{error}</DetailPaneNotice>}
         {grants?.length === 0 && <span className="settings-view__text-desc">No page has asked yet.</span>}
         {grants && grants.length > 0 && (
           <ul className="settings-view__embed-grant-list">
@@ -756,7 +760,7 @@ function InstructionsDeliverySection(props: {
                   type="text"
                   className="settings-view__input settings-view__input--wide"
                   value={targetPathDrafts[target.path] ?? target.path}
-                  onInput={(e) => {
+                  onChange={(e) => {
                     const value = (e.target as HTMLInputElement).value;
                     setTargetPathDrafts((drafts) => ({ ...drafts, [target.path]: value }));
                   }}
@@ -802,7 +806,7 @@ function InstructionsDeliverySection(props: {
             type="text"
             className="settings-view__input settings-view__input--wide"
             value={targetPath}
-            onInput={(e) => setTargetPath((e.target as HTMLInputElement).value)}
+            onChange={(e) => setTargetPath((e.target as HTMLInputElement).value)}
             disabled={!props.settingsAllowed || saving === 'instructions.delivery'}
             aria-label="New instruction target path"
           />
@@ -844,7 +848,7 @@ function InstructionsDeliverySection(props: {
               type="text"
               className="settings-view__input settings-view__input--wide"
               value={postExport}
-              onInput={(e) => setPostExport((e.target as HTMLInputElement).value)}
+              onChange={(e) => setPostExport((e.target as HTMLInputElement).value)}
               disabled={!props.settingsAllowed || saving === 'instructions.delivery'}
               aria-label="Instructions post-export hook"
             />
@@ -905,12 +909,10 @@ function formatDaemonState(state: DesktopDaemonStatus['state']): string {
 
 function DesktopDaemonSection(props: { section: SettingsSectionDefinition; instance?: InstanceInfo | null }): JSX.Element | null {
   const desktopShell = isDesktopShell();
-  const hostStatusAllowed = Boolean(props.instance?.allowed_effects.includes('files:production')
-    && props.instance.allowed_effects.includes('process:external'));
-  const hostActionsAllowed = hostStatusAllowed;
+  const hostOperations = desktopHostOperationsGranted();
   const connectionSetupAllowed = canPerformOperation(props.instance, 'POST', '/api/system/open-path');
   const [status, setStatus] = useState<DesktopDaemonStatus | null>(null);
-  const [loading, setLoading] = useState(desktopShell && hostStatusAllowed);
+  const [loading, setLoading] = useState(hostOperations);
   const [action, setAction] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [caStatus, setCaStatus] = useState<SecureLocalConnectionsStatus | null>(null);
@@ -918,14 +920,14 @@ function DesktopDaemonSection(props: { section: SettingsSectionDefinition; insta
   const [caAction, setCaAction] = useState(false);
 
   const refreshCaStatus = useCallback(async () => {
-    if (!desktopShell || !hostStatusAllowed) return;
+    if (!hostOperations) return;
     try {
       setCaStatus(await getSecureLocalConnectionsStatus());
       setCaError(null);
     } catch (err) {
       setCaError(err instanceof Error ? err.message : 'Failed to inspect secure local connections');
     }
-  }, [desktopShell, hostStatusAllowed]);
+  }, [hostOperations]);
 
   useEffect(() => { void refreshCaStatus(); }, [refreshCaStatus]);
 
@@ -943,7 +945,7 @@ function DesktopDaemonSection(props: { section: SettingsSectionDefinition; insta
   }, [connectionSetupAllowed]);
 
   const refreshStatus = useCallback(async () => {
-    if (!desktopShell || !hostStatusAllowed) {
+    if (!hostOperations) {
       setLoading(false);
       return;
     }
@@ -956,10 +958,10 @@ function DesktopDaemonSection(props: { section: SettingsSectionDefinition; insta
     } finally {
       setLoading(false);
     }
-  }, [desktopShell, hostStatusAllowed]);
+  }, [hostOperations]);
 
   useEffect(() => {
-    if (!desktopShell || !hostStatusAllowed) {
+    if (!hostOperations) {
       setLoading(false);
       return;
     }
@@ -992,10 +994,10 @@ function DesktopDaemonSection(props: { section: SettingsSectionDefinition; insta
       cancelled = true;
       window.clearInterval(timer);
     };
-  }, [desktopShell, hostStatusAllowed]);
+  }, [hostOperations]);
 
-  const handleLaunchModeChange = useCallback(async (e: Event) => {
-    if (!hostActionsAllowed) return;
+  const handleLaunchModeChange = useCallback(async (e: ChangeEvent<HTMLSelectElement>) => {
+    if (!hostOperations) return;
     const value = (e.target as HTMLSelectElement).value as DesktopDaemonLaunchMode;
     setAction('mode');
     try {
@@ -1007,10 +1009,10 @@ function DesktopDaemonSection(props: { section: SettingsSectionDefinition; insta
     } finally {
       setAction(null);
     }
-  }, [hostActionsAllowed]);
+  }, [hostOperations]);
 
   const handleStart = useCallback(async () => {
-    if (!hostActionsAllowed) return;
+    if (!hostOperations) return;
     setAction('start');
     try {
       const next = await startDesktopDaemon();
@@ -1021,10 +1023,10 @@ function DesktopDaemonSection(props: { section: SettingsSectionDefinition; insta
     } finally {
       setAction(null);
     }
-  }, [hostActionsAllowed]);
+  }, [hostOperations]);
 
   const handleStop = useCallback(async () => {
-    if (!hostActionsAllowed) return;
+    if (!hostOperations) return;
     setAction('stop');
     try {
       await stopDesktopDaemon();
@@ -1033,10 +1035,10 @@ function DesktopDaemonSection(props: { section: SettingsSectionDefinition; insta
       setError(err instanceof Error ? err.message : 'Failed to stop daemon');
       setAction(null);
     }
-  }, [hostActionsAllowed]);
+  }, [hostOperations]);
 
   const handleRestart = useCallback(async () => {
-    if (!hostActionsAllowed) return;
+    if (!hostOperations) return;
     setAction('restart');
     try {
       await restartDesktopDaemon();
@@ -1045,7 +1047,7 @@ function DesktopDaemonSection(props: { section: SettingsSectionDefinition; insta
       setError(err instanceof Error ? err.message : 'Failed to restart daemon');
       setAction(null);
     }
-  }, [hostActionsAllowed]);
+  }, [hostOperations]);
 
   if (!desktopShell) {
     return (
@@ -1067,13 +1069,13 @@ function DesktopDaemonSection(props: { section: SettingsSectionDefinition; insta
         section={props.section}
         description="Desktop controls for the local Mandible backend and trusted dashboard gateway."
       />
-      {(error || caError) && (
-        <DetailPaneNotice severity="error" density="compact" title="Local connections need attention">
-          {error && <div>{error}</div>}
-          {caError && <div>{caError}</div>}
+      {error && <DetailPaneNotice severity="error" density="compact" title="Desktop services need attention">{error}</DetailPaneNotice>}
+      {caError && (
+        <DetailPaneNotice severity="error" density="compact" title="Secure local connections need attention">
+          {caError}
         </DetailPaneNotice>
       )}
-      {!hostActionsAllowed || !hostStatusAllowed ? (
+      {!hostOperations ? (
         <DetailPaneNotice severity="info" density="compact" title="Host controls unavailable">
           Desktop services and secure local connection setup cannot be changed in this instance.
         </DetailPaneNotice>
@@ -1091,7 +1093,7 @@ function DesktopDaemonSection(props: { section: SettingsSectionDefinition; insta
             className="settings-view__select"
             value={status?.launch_mode ?? 'on_demand'}
             onChange={handleLaunchModeChange}
-            disabled={!hostActionsAllowed || action === 'mode' || loading}
+            disabled={!hostOperations || action === 'mode' || loading}
           >
             {DESKTOP_DAEMON_MODES.map((mode) => (
               <option key={mode} value={mode}>
@@ -1122,7 +1124,7 @@ function DesktopDaemonSection(props: { section: SettingsSectionDefinition; insta
                 type="button"
                 className="btn btn--active btn--sm"
                 onClick={handleStart}
-                disabled={!hostActionsAllowed || loading || action != null || status?.dashboard_ready === true || status?.state === 'port_conflict'}
+                disabled={!hostOperations || loading || action != null || status?.dashboard_ready === true || status?.state === 'port_conflict'}
               >
                 {action === 'start' ? '...' : 'Start'}
               </button>
@@ -1130,7 +1132,7 @@ function DesktopDaemonSection(props: { section: SettingsSectionDefinition; insta
                 type="button"
                 className="btn btn--sm"
                 onClick={handleRestart}
-                disabled={!hostActionsAllowed || loading || action != null || !status}
+                disabled={!hostOperations || loading || action != null || !status}
               >
                 {action === 'restart' ? '...' : 'Restart'}
               </button>
@@ -1138,7 +1140,7 @@ function DesktopDaemonSection(props: { section: SettingsSectionDefinition; insta
                 type="button"
                 className="btn btn--sm"
                 onClick={handleStop}
-                disabled={!hostActionsAllowed || loading || action != null || !status || (status.state === 'stopped' && status.gateway_state !== 'running')}
+                disabled={!hostOperations || loading || action != null || !status || (status.state === 'stopped' && status.gateway_state !== 'running')}
               >
                 {action === 'stop' ? '...' : 'Stop'}
               </button>
@@ -1258,7 +1260,7 @@ function BackupSection(props: { section: SettingsSectionDefinition; instance?: I
     }
   }, [settingsAllowed, status]);
 
-  const handleIntervalChange = useCallback(async (e: Event) => {
+  const handleIntervalChange = useCallback(async (e: ChangeEvent<HTMLSelectElement>) => {
     if (!settingsAllowed) return;
     const hours = parseInt((e.target as HTMLSelectElement).value, 10);
     if (!Number.isFinite(hours)) return;
@@ -1369,13 +1371,13 @@ function BackupSection(props: { section: SettingsSectionDefinition; instance?: I
               className="settings-view__input settings-view__input--wide"
               type="text"
               value={destinationInput}
-              onInput={(e) => setDestinationInput((e.target as HTMLInputElement).value)}
+              onChange={(e) => setDestinationInput((e.target as HTMLInputElement).value)}
               aria-label="Backup destination"
               aria-invalid={destinationSaveState.error != null || normalizeBackupDestination(destinationInput) == null}
               disabled={!settingsAllowed}
             />
             {destinationSaveState.saving && <span className="settings-view__text-desc" role="status">Saving</span>}
-            {destinationSaveState.error && <span className="settings-view__warning" role="alert">{destinationSaveState.error}</span>}
+            {destinationSaveState.error && <DetailPaneNotice severity="error" density="compact">{destinationSaveState.error}</DetailPaneNotice>}
             {!destinationSaveState.error && normalizeBackupDestination(destinationInput) == null && (
               <span className="settings-view__warning" role="status">Enter a backup destination.</span>
             )}
@@ -1547,7 +1549,7 @@ export function SettingsView(props: SettingsViewProps): JSX.Element {
     }
   }, [instance, saveAppearanceSetting, showFeedback]);
 
-  const sectionViews: VNode<{ section: SettingsSectionDefinition }>[] = [
+  const sectionViews: ReactElement<{ section: SettingsSectionDefinition }>[] = [
       <SettingsSectionShell key={SETTINGS_SECTIONS.notifications.id} section={SETTINGS_SECTIONS.notifications}>
         <SettingsSectionHeader
           section={SETTINGS_SECTIONS.notifications}
@@ -1587,7 +1589,7 @@ export function SettingsView(props: SettingsViewProps): JSX.Element {
                 type="text"
                 className="settings-view__input settings-view__input--narrow"
                 value={quietHours}
-                onInput={(e) => {
+                onChange={(e) => {
                   quietInitialized.current = true;
                   setQuietHours((e.target as HTMLInputElement).value);
                 }}
@@ -1595,7 +1597,7 @@ export function SettingsView(props: SettingsViewProps): JSX.Element {
                 aria-invalid={quietHoursSaveState.error != null || normalizeQuietHours(quietHours) == null}
               />
               {quietHoursSaveState.saving && <span className="settings-view__text-desc" role="status">Saving</span>}
-              {quietHoursSaveState.error && <span className="settings-view__warning" role="alert">{quietHoursSaveState.error}</span>}
+              {quietHoursSaveState.error && <DetailPaneNotice severity="error" density="compact">{quietHoursSaveState.error}</DetailPaneNotice>}
               {!quietHoursSaveState.error && normalizeQuietHours(quietHours) == null && (
                 <span className="settings-view__warning" role="status">Use HH:MM-HH:MM with valid times.</span>
               )}
@@ -1686,6 +1688,14 @@ export function SettingsView(props: SettingsViewProps): JSX.Element {
             onSave={saveSetting}
             options={['preview', 'open']}
           />
+          <SelectInput
+            label="Sessions"
+            desc="Where clicking a session row opens it. Its hover action opens it in the other."
+            settingKey={SESSION_OPEN_TARGET_SETTING}
+            settings={settings}
+            onSave={saveSetting}
+            options={[...SESSION_OPEN_TARGETS]}
+          />
         </div>
       </SettingsSectionShell>,
 
@@ -1748,7 +1758,7 @@ export function SettingsView(props: SettingsViewProps): JSX.Element {
                 type="text"
                 className="settings-view__input settings-view__input--wide"
                 value={issueDefaultFilter}
-                onInput={(e) => {
+                onChange={(e) => {
                   issueFilterInitialized.current = true;
                   setIssueDefaultFilter((e.target as HTMLInputElement).value);
                 }}
@@ -1756,7 +1766,7 @@ export function SettingsView(props: SettingsViewProps): JSX.Element {
                 aria-invalid={issueFilterSaveState.error != null || normalizeIssueDefaultFilter(issueDefaultFilter) == null}
               />
               {issueFilterSaveState.saving && <span className="settings-view__text-desc" role="status">Saving</span>}
-              {issueFilterSaveState.error && <span className="settings-view__warning" role="alert">{issueFilterSaveState.error}</span>}
+              {issueFilterSaveState.error && <DetailPaneNotice severity="error" density="compact">{issueFilterSaveState.error}</DetailPaneNotice>}
               {!issueFilterSaveState.error && normalizeIssueDefaultFilter(issueDefaultFilter) == null && (
                 <span className="settings-view__warning" role="status">Complete any status, kind, or priority token.</span>
               )}
@@ -1776,13 +1786,13 @@ export function SettingsView(props: SettingsViewProps): JSX.Element {
             ['ui_font_face', 'UI font', 'Chrome, lists, controls, and headers.', [
               ['system-ui', 'System UI'], ['space-grotesk', 'Space Grotesk'],
             ]],
-            ['detail_font_face', 'Detail content font', 'Ordinary entity-detail prose, excluding Timeline.', [
+            ['detail_font_face', 'Reading font', 'Chat, Briefings, descriptions, comments, and other prose.', [
               ['system-ui', 'System UI'], ['space-grotesk', 'Space Grotesk'],
             ]],
           ] as const).map(([key, label, desc, options]) => (
             <div className="settings-view__select-row" data-settings-searchable key={key}>
               <div className="settings-view__select-info">
-                <label className="settings-view__select-label" for={`settings-${key}`}>{label}</label>
+                <label className="settings-view__select-label" htmlFor={`settings-${key}`}>{label}</label>
                 <span className="settings-view__select-desc" id={`settings-${key}-description`}>{desc}</span>
               </div>
               <div className="settings-view__number-controls">
@@ -1801,16 +1811,16 @@ export function SettingsView(props: SettingsViewProps): JSX.Element {
           ))}
           {([
             ['ui_font_size', 'UI size', 'Base size for chrome and controls.'],
-            ['detail_font_size', 'Detail content size', 'Base size for ordinary entity-detail prose.'],
+            ['detail_font_size', 'Reading size', 'Base size for chat, Briefings, descriptions, comments, and other prose.'],
             ['chat_stream_max_width_px', 'Chat stream maximum width (px)', '0 uses all available width.'],
           ] as const).map(([key, label, desc]) => (
             <div className="settings-view__text-row" data-settings-searchable key={key}>
               <div className="settings-view__text-info">
-                <label className="settings-view__text-label" for={`settings-${key}`}>{label}</label>
+                <label className="settings-view__text-label" htmlFor={`settings-${key}`}>{label}</label>
                 <span className={key === 'chat_stream_max_width_px' ? 'sr-only' : 'settings-view__text-desc'} id={`settings-${key}-description`}>{desc}</span>
               </div>
               <div className="settings-view__number-controls">
-                <input
+                <CommitInput
                   id={`settings-${key}`}
                   className="settings-view__number-input"
                   type="number"
@@ -1821,8 +1831,7 @@ export function SettingsView(props: SettingsViewProps): JSX.Element {
                   aria-describedby={`settings-${key}-description`}
                   value={appearanceSettingValue(appearance, key)}
                   disabled={!canSaveAppearance(key) || saving === key}
-                  onChange={(event) => {
-                    const value = (event.target as HTMLInputElement).value;
+                  onCommit={(value) => {
                     if (key === 'chat_stream_max_width_px' ? parseChatStreamMaxWidthPx(value) !== null : Number.isInteger(Number(value)) && Number(value) >= 10 && Number(value) <= 20) {
                       void handleAppearanceField(key, value);
                     }
@@ -1942,7 +1951,22 @@ export function SettingsView(props: SettingsViewProps): JSX.Element {
             options={MULTIPLEXERS}
             requiresRestart
           />
+          <SelectInput
+            label="External editor"
+            desc="Opens diff files from their file menu"
+            settingKey={EXTERNAL_EDITOR_SETTING}
+            settings={settings}
+            onSave={saveSetting}
+            options={[...EXTERNAL_EDITORS]}
+          />
           <SettingsFeedback feedback={feedback} />
+        </div>
+      </SettingsSectionShell>,
+
+      <SettingsSectionShell key={SETTINGS_SECTIONS.shortcuts.id} section={SETTINGS_SECTIONS.shortcuts}>
+        <SettingsSectionHeader section={SETTINGS_SECTIONS.shortcuts} description="The keys that run each command." />
+        <div className="settings-view__section-body">
+          <KeyboardShortcuts />
         </div>
       </SettingsSectionShell>,
 
@@ -2002,7 +2026,7 @@ export function SettingsView(props: SettingsViewProps): JSX.Element {
             type="text"
             className="settings-view__input"
             value={protectedBranches}
-            onInput={(e) => {
+            onChange={(e) => {
               initialized.current = true;
               setProtectedBranches((e.target as HTMLInputElement).value);
             }}
@@ -2020,7 +2044,7 @@ export function SettingsView(props: SettingsViewProps): JSX.Element {
             Save
           </button>
           {protectedBranchesSaveState.saving && <span className="settings-view__text-desc" role="status">Waiting for Touch ID</span>}
-          {protectedBranchesSaveState.error && <span className="settings-view__warning" role="alert">{protectedBranchesSaveState.error}</span>}
+          {protectedBranchesSaveState.error && <DetailPaneNotice severity="error" density="compact">{protectedBranchesSaveState.error}</DetailPaneNotice>}
           {!protectedBranchesSaveState.error && normalizeProtectedBranches(protectedBranches) == null && (
             <span className="settings-view__warning" role="status">Complete each branch name between commas.</span>
           )}
@@ -2060,6 +2084,7 @@ export function SettingsView(props: SettingsViewProps): JSX.Element {
     const alignment = parseFloat(getComputedStyle(section).scrollMarginTop) || 0;
     const top = root.scrollTop + section.getBoundingClientRect().top
       - root.getBoundingClientRect().top - root.clientTop - alignment;
+    setActiveSection(sectionId);
     root.scrollTo({ top, behavior: window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth' });
   }, []);
 
@@ -2170,7 +2195,7 @@ export function SettingsView(props: SettingsViewProps): JSX.Element {
               type="search"
               className="settings-view__input"
               value={searchQuery}
-              onInput={(event) => setSearchQuery((event.target as HTMLInputElement).value)}
+              onChange={(event) => setSearchQuery((event.target as HTMLInputElement).value)}
               aria-label="Search individual settings"
               placeholder="Find a setting"
             />

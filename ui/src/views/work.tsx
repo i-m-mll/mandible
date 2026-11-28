@@ -1,6 +1,16 @@
 import { NativeSelect } from '../components/shared/NativeSelect';
+import { EntityFilterMenu, entityFilterCount, useEntityQuery } from '../components/shared/EntityFilterMenu';
+import { SidebarArrangedList, useSidebarArrangement } from '../components/shared/SidebarArrangement';
+import { useSidebarFold } from '../components/shared/sidebar-fold';
+import { entityQueryModel, matchesEntityFilter, parseEntityFilter } from '../query/entity-filter';
+import { WORK_PROJECT_DECLARATION, type WorkProjectRow } from '../types/entity-metadata';
+
+const WORK_PROJECT_MODEL = entityQueryModel(WORK_PROJECT_DECLARATION);
+const workProjectId = (project: WorkProjectRow) => project.repoId;
+const workProjectTitle = (project: WorkProjectRow) => project.repoTitle;
+const workProjectLabel = (projectId: string) => projectId;
 import { Icon } from '../components/icons/Icon';
-import { useEffect, useMemo, useRef, useState } from 'preact/hooks';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   createTrashEntry,
   canPerformOperation,
@@ -9,7 +19,6 @@ import {
   getWorkRepoAudit,
   getWorkCompare,
   getWorkDiffFile,
-  openPath,
   pushRepos,
   pushRepo,
   type WorkCommit,
@@ -25,17 +34,17 @@ import { ChangeList } from '../components/ChangeList';
 import { ViewSidebar } from '../components/ViewSidebar';
 import { SidebarItemBadge, SidebarItemRow } from '../components/shared/SidebarItemRow';
 import { SidebarSearchFilterHeader } from '../components/shared/SidebarSearchFilterHeader';
-import { ContextualAction } from '../components/shared/ContextualAction';
 import { CollapsiblePanel } from '../components/shared/CollapsiblePanel';
 import { DetailPaneHeader } from '../components/shared/DetailPaneHeader';
 import { DetailPaneShell } from '../components/shared/DetailPaneShell';
 import { DetailPaneNotice } from '../components/shared/DetailPaneNotice';
-import { useAnchoredMenu } from '../hooks/useAnchoredMenu';
 import { formatRelativeTime } from '../lib/format';
 import { browserSessionFetch } from '../client-auth-token';
-import { VIEW_SIDEBAR_HIDDEN_VALUE, VIEW_SIDEBAR_QUERY_PARAM, currentRoute, replaceRoute, routeWithParams } from '../routing';
+import { currentRoute, replaceRoute, routeWithParams } from '../routing';
 import { useViewActive } from '../app-shell';
 import { WORK_SCAN_SKIP_WINDOW_MS } from '../../../src/contracts';
+import { StatusIndicator } from '@window-shell/react/indicators';
+import { relabel, STATES } from '../components/shared/status';
 
 export type WorkRepo = {
   id?: string;
@@ -75,13 +84,14 @@ export type WorkBranch = {
   [key: string]: unknown;
 };
 
-export type WorkOverviewProps = {
+type WorkOverviewProps = {
   repos: WorkRepo[];
   branchesByRepo: Record<string, WorkBranch[]>;
   onRescan: () => void | Promise<void>;
   onReposChanged?: (repos: WorkRepo[]) => void;
   instance?: InstanceInfo | null;
   params?: Record<string, string>;
+  sidebarHidden?: boolean;
 };
 
 // Bug: b5abaea — Push/sync state types
@@ -125,11 +135,6 @@ function getBranchName(branch: WorkBranch): string {
   return branch.name || branch.branch || '\u2014';
 }
 
-function getWorktreePath(branch: WorkBranch): string | null {
-  const p = branch.worktree || branch.worktree_path;
-  return p || null;
-}
-
 function isDirty(branch: WorkBranch): boolean {
   if (typeof branch.dirty === 'boolean') {
     return branch.dirty;
@@ -139,10 +144,6 @@ function isDirty(branch: WorkBranch): boolean {
 
 function getBranchStatus(branch: WorkBranch): 'dirty' | 'clean' {
   return isDirty(branch) ? 'dirty' : 'clean';
-}
-
-function formatBranchStatus(status: 'dirty' | 'clean'): string {
-  return status === 'dirty' ? 'Dirty' : 'Clean';
 }
 
 function countPushed(value: number | string[] | undefined): number {
@@ -174,8 +175,6 @@ function getBranchTimestamp(branch: WorkBranch): number {
 }
 
 type BranchSortKey = 'recency' | 'name' | 'ahead';
-type RepoSortKey = 'name' | 'activity';
-type SortDirection = 'asc' | 'desc';
 type CommitLoadState = {
   loading: boolean;
   error: string | null;
@@ -256,10 +255,6 @@ function useDebounce(value: string, delayMs: number): string {
   return debounced;
 }
 
-function copyToClipboard(text: string): void {
-  void navigator.clipboard.writeText(text);
-}
-
 function commitKey(repoId: string, branchName: string): string {
   return `${repoId}\u0000${branchName}`;
 }
@@ -287,224 +282,6 @@ function updateWorkHash(params: Record<string, string | null | undefined>): void
   }
   if (currentRoute().tab !== 'work') return;
   replaceRoute(routeWithParams({ kind: 'view', tab: 'work' }, params));
-}
-
-// --- Context menu component ---
-
-type MenuAction = {
-  label: string;
-  onClick: () => void;
-  show?: boolean;
-  disabled?: boolean;
-  title?: string;
-};
-
-function BranchContextMenu({
-  branch,
-  anchorRef,
-  instance,
-}: {
-  branch: WorkBranch;
-  anchorRef: { current: HTMLElement | null };
-  instance?: InstanceInfo | null;
-}): JSX.Element | null {
-  const [open, setOpen] = useState(false);
-  const menuRef = useRef<HTMLDivElement>(null);
-  const triggerRef = useRef<HTMLButtonElement>(null);
-  const menuStyle = useAnchoredMenu({
-    open,
-    anchorRef,
-    menuRef,
-    focusRef: triggerRef,
-    onDismiss: () => setOpen(false),
-  });
-
-  const branchName = getBranchName(branch);
-  const wtPath = getWorktreePath(branch);
-  const canOpenPath = Boolean(wtPath) && canPerformOperation(
-    instance,
-    'POST',
-    '/api/system/open-path',
-    { path: wtPath },
-  );
-
-  const actions: MenuAction[] = [
-    {
-      label: 'Copy branch name',
-      onClick: () => {
-        copyToClipboard(branchName);
-        setOpen(false);
-      },
-    },
-    {
-      label: 'Copy path',
-      show: wtPath !== null,
-      onClick: () => {
-        if (wtPath) copyToClipboard(wtPath);
-        setOpen(false);
-      },
-    },
-    {
-      label: 'Open in Finder',
-      show: wtPath !== null,
-      disabled: !canOpenPath,
-      title: canOpenPath ? 'Open in Finder' : 'External actions are unavailable in this instance.',
-      onClick: () => {
-        if (canOpenPath && wtPath) void openPath(wtPath);
-        setOpen(false);
-      },
-    },
-  ];
-
-  const visibleActions = actions.filter((a) => a.show !== false);
-
-  return (
-    <span className={`work-actions contextual-action-group${open ? ' contextual-action-group--persistent' : ''}`} ref={anchorRef as any}>
-      <ContextualAction
-        ref={triggerRef}
-        className="work-actions__trigger"
-        onClick={(e) => {
-          e.stopPropagation();
-          setOpen(!open);
-        }}
-        title="Actions"
-        aria-label="Branch actions"
-        aria-haspopup="menu"
-        aria-expanded={open}
-      >
-        &hellip;
-      </ContextualAction>
-      {open ? (
-        <div
-          ref={menuRef}
-          className="work-actions__menu app-anchored-menu"
-          role="menu"
-          popover="manual"
-          style={menuStyle}
-        >
-          {visibleActions.map((action) => (
-            <button
-              key={action.label}
-              type="button"
-              className="work-actions__item"
-              role="menuitem"
-              disabled={action.disabled}
-              title={action.title}
-              onClick={(e) => {
-                e.stopPropagation();
-                action.onClick();
-              }}
-            >
-              {action.label}
-            </button>
-          ))}
-        </div>
-      ) : null}
-    </span>
-  );
-}
-
-// --- Single branch row (extracted so useRef is called at component level, not in flatMap) ---
-
-type BranchRowProps = {
-  branch: WorkBranch;
-  repoId: string;
-  defaultBranch: string;
-  expanded: Set<string>;
-  onToggle: (repoId: string, branchName: string) => void;
-  instance?: InstanceInfo | null;
-};
-
-export function BranchRow({ branch, repoId, defaultBranch: _defaultBranch, expanded, onToggle, instance }: BranchRowProps): JSX.Element {
-  const anchorRef = useRef<HTMLElement>(null);
-  const branchName = getBranchName(branch);
-  const status = getBranchStatus(branch);
-  const statusLabel = formatBranchStatus(status);
-  const ahead = branch.ahead ?? 0;
-  const behind = branch.behind ?? 0;
-  const aheadDefault = branch.ahead_default ?? 0;
-  const behindDefault = branch.behind_default ?? 0;
-  const hasUpstream =
-    typeof branch.has_upstream === 'boolean'
-      ? branch.has_upstream
-      : Boolean(branch.upstream);
-  const upstreamName = branch.upstream ?? '';
-  const upstreamTitle = upstreamName ? `Upstream: ${upstreamName}` : undefined;
-  const lastMessage =
-    branch.last_commit?.message || branch.last_commit_message || '—';
-  const lastTime = getLastCommitDate(branch);
-  const expandKey = `${repoId}:${branchName}`;
-  const isExpanded = expanded.has(expandKey);
-  const diffStat = branch.diff_stat;
-  const isPinned = isProtectedBranch(branch);
-
-  return (
-    <>
-      <tr key={expandKey} className={`contextual-action-owner${isPinned ? ' work-row--pinned' : ''}`}>
-        <td className="work-col-status">
-          <span className={`work-status-dot work-status-dot--${status}`} title={statusLabel} aria-label={statusLabel} />
-        </td>
-        <td>
-          {diffStat ? (
-            <button
-              type="button"
-              className="tree-toggle"
-              aria-label={`${isExpanded ? 'Collapse' : 'Expand'} changes for ${branchName}`}
-              aria-expanded={isExpanded}
-              onClick={() => onToggle(repoId, branchName)}
-            >
-              <Icon name={isExpanded ? 'disclosureTextExpanded' : 'disclosureTextCollapsed'} />
-            </button>
-          ) : null}
-          <span className="branch-name">{branchName}</span>
-          {isPinned ? (
-            <span className="work-badge-default" title="Protected branch">
-              default
-            </span>
-          ) : null}
-        </td>
-        <td>
-          {isPinned ? (
-            <span className="text-muted">{'—'}</span>
-          ) : aheadDefault === 0 && behindDefault === 0 ? (
-            <span className="text-muted">even</span>
-          ) : (
-            <span className="ahead-behind">
-              <span className="ahead"><Icon name="sortAscending" />{aheadDefault}</span>
-              <span className="behind"><Icon name="sortDescending" />{behindDefault}</span>
-            </span>
-          )}
-        </td>
-        <td>
-          {hasUpstream ? (
-            <span className="ahead-behind" title={upstreamTitle}>
-              {ahead > 0 && <span className="remote-ahead-badge" title="Ahead of remote"><Icon name="remoteAhead" />{ahead}</span>}
-              {behind > 0 && <span className="remote-behind-badge" title="Behind remote"><Icon name="remoteBehind" />{behind}</span>}
-              {ahead === 0 && behind === 0 && <span className="text-muted">even</span>}
-            </span>
-          ) : (
-            <span className="no-upstream">no upstream</span>
-          )}
-        </td>
-        <td>
-          <div className="cell-stack">
-            <span>{lastMessage}</span>
-            <span className="branch-timestamp">{formatRelativeTime(lastTime, { empty: '\u2014' })}</span>
-          </div>
-        </td>
-        <td className="work-col-actions contextual-action-scope">
-          <BranchContextMenu branch={branch} anchorRef={anchorRef} instance={instance} />
-        </td>
-      </tr>
-      {diffStat && isExpanded ? (
-        <tr key={`${expandKey}:details`} className="diff-row">
-          <td colSpan={6}>
-            <pre className="diff-stat">{diffStat}</pre>
-          </td>
-        </tr>
-      ) : null}
-    </>
-  );
 }
 
 const AUDIT_GROUPS: Array<{
@@ -789,8 +566,8 @@ export function WorkOverviewView({
   onRescan,
   instance,
   params = {},
+  sidebarHidden = false,
 }: WorkOverviewProps): JSX.Element {
-  const sidebarHidden = params[VIEW_SIDEBAR_QUERY_PARAM] === VIEW_SIDEBAR_HIDDEN_VALUE;
   // The shared operation check stays closed until instance metadata is known.
   const capabilityReason = !instance
     ? 'Waiting for instance capabilities.'
@@ -855,13 +632,15 @@ export function WorkOverviewView({
   paramsRef.current = params;
 
   // Outer-level filters
-  const [repoFilterInput, setRepoFilterInput] = useState('');
-  const [globalBranchFilterInput, setGlobalBranchFilterInput] = useState('');
-  const repoFilter = useDebounce(repoFilterInput, 300).toLowerCase();
-  const globalBranchFilter = useDebounce(globalBranchFilterInput, 300).toLowerCase();
+  const [queryInput, setQueryInput] = useState('');
+  const query = useDebounce(queryInput, 300);
+  const queryFilter = useMemo(() => parseEntityFilter(WORK_PROJECT_MODEL, query), [query]);
+  const branchNeedles = useMemo(
+    () => (queryFilter.values.branch ?? []).map((value) => value.toLowerCase()),
+    [queryFilter],
+  );
+  const showExcluded = (queryFilter.values.excluded?.[0] ?? 'no') !== 'no';
   const [advancedFiltersOpen, setAdvancedFiltersOpen] = useState(false);
-  const [repoSortKey, setRepoSortKey] = useState<RepoSortKey>('activity');
-  const [repoSortDirection, setRepoSortDirection] = useState<SortDirection>('desc');
 
   // Per-project filters and sorts
   const [perRepoFilters, setPerRepoFilters] = useState<Record<string, string>>({});
@@ -871,7 +650,6 @@ export function WorkOverviewView({
   const [settingsOpenFor, setSettingsOpenFor] = useState<string | null>(null);
   const [addingRepo, setAddingRepo] = useState(false);
   const [addError, setAddError] = useState<string | null>(null);
-  const [showExcluded, setShowExcluded] = useState(false);
   const [confirmRemove, setConfirmRemove] = useState<string | null>(null);
   const [editName, setEditName] = useState<Record<string, string>>({});
 
@@ -1018,14 +796,16 @@ export function WorkOverviewView({
         const repoTitle = getRepoTitle(repo, repoId);
         return { repo, repoId, repoTitle };
       })
-      .map(({ repo, repoId, repoTitle }) => {
+      .map(({ repo, repoId, repoTitle }): WorkProjectRow & {
+        repo: typeof repo; branches: typeof branchesByRepo[string]; sortKey: BranchSortKey;
+      } => {
         const branches = branchesByRepo[repoId] || [];
         const localFilter = (perRepoFilters[repoId] ?? '').trim().toLowerCase();
         const sortKey = perRepoSorts[repoId] ?? 'recency';
 
         const filtered = branches.filter((branch) => {
           const name = getBranchName(branch).toLowerCase();
-          if (globalBranchFilter && !name.includes(globalBranchFilter)) return false;
+          if (branchNeedles.length > 0 && !branchNeedles.some((needle) => name.includes(needle))) return false;
           if (localFilter && !name.includes(localFilter)) return false;
           return true;
         });
@@ -1034,33 +814,34 @@ export function WorkOverviewView({
           repo,
           repoId,
           repoTitle,
+          repoPath: getRepoPath(repo) || null,
+          excluded: Boolean(repo.excluded),
+          branchNames: branches.map(getBranchName),
           branches: sorted,
           sortKey,
           activity: getRepoActivity(branches),
           totalBranches: branches.length,
         };
-      })
-      .sort((a, b) => {
-        const direction = repoSortDirection === 'asc' ? 1 : -1;
-        if (repoSortKey === 'name') {
-          return direction * a.repoTitle.localeCompare(b.repoTitle);
-        }
-        const delta = a.activity - b.activity;
-        if (delta !== 0) {
-          return direction * delta;
-        }
-        return a.repoTitle.localeCompare(b.repoTitle);
       });
-  }, [
-    repos,
-    branchesByRepo,
-    globalBranchFilter,
-    perRepoFilters,
-    perRepoSorts,
-    repoSortDirection,
-    repoSortKey,
-  ]);
-  const repoRows = useMemo(() => allRepoRows.filter(({ repoTitle }) => !repoFilter || repoTitle.toLowerCase().includes(repoFilter)), [allRepoRows, repoFilter]);
+  }, [repos, branchesByRepo, branchNeedles, perRepoFilters, perRepoSorts]);
+  const workQuery = useEntityQuery(WORK_PROJECT_DECLARATION, query, allRepoRows);
+  const filteredRepoRows = useMemo(
+    () => allRepoRows.filter((row) => matchesEntityFilter(workQuery.model, workQuery.filter, row)),
+    [allRepoRows, workQuery.filter, workQuery.model],
+  );
+  const searchingProjects = Boolean(workQuery.filter.text.trim());
+  const fold = useSidebarFold('work', searchingProjects);
+  const arrangement = useSidebarArrangement<typeof allRepoRows[number]>({
+    view: 'work',
+    declaration: WORK_PROJECT_DECLARATION,
+    rows: filteredRepoRows,
+    getId: workProjectId,
+    projectLabel: workProjectLabel,
+    rowLabel: workProjectTitle,
+    searching: searchingProjects,
+    filtered: searchingProjects || workQuery.constrained > 0,
+  });
+  const repoRows = filteredRepoRows;
   const explicitRepo = Boolean(params.repo && selectedRepoId === params.repo);
 
   useEffect(() => {
@@ -1387,7 +1168,7 @@ export function WorkOverviewView({
     }
   };
 
-  const hasActiveFilters = Boolean(globalBranchFilter || repoFilter);
+  const hasActiveFilters = searchingProjects || workQuery.constrained > 0;
   return (
     <div className="view work-view">
       {repoLoadState === 'error' ? (
@@ -1419,8 +1200,9 @@ export function WorkOverviewView({
           className="work-sidebar"
           bodyClassName="work-repo-list"
           header={<SidebarSearchFilterHeader
-            value={repoFilterInput}
-            onValueChange={setRepoFilterInput}
+            value={queryInput}
+            onValueChange={setQueryInput}
+            complete={workQuery.complete}
             placeholder="Search projects..."
             searchAriaLabel="Search projects"
             clearAriaLabel="Clear project search"
@@ -1428,6 +1210,7 @@ export function WorkOverviewView({
               ariaLabel: 'Advanced filters',
               title: 'Advanced filters',
               open: advancedFiltersOpen,
+              count: entityFilterCount(workQuery, arrangement.sort),
               onToggle: () => setAdvancedFiltersOpen((open) => !open),
             }}
             actions={[
@@ -1449,49 +1232,18 @@ export function WorkOverviewView({
               },
             ]}
             panel={advancedFiltersOpen ? {
-              variant: 'inline',
+              id: 'work-filter-panel',
+              variant: 'popover',
+              ariaLabel: 'Project filter and sort controls',
+              onDismiss: () => setAdvancedFiltersOpen(false),
               children: (
-                <>
-              <label className="work-filter-panel__field">
-                <span>Branch filter</span>
-                <input
-                  type="search"
-                  className="work-search"
-                  placeholder="Any branch..."
-                  value={globalBranchFilterInput}
-                  onInput={(event) => setGlobalBranchFilterInput(event.currentTarget.value)}
+                <EntityFilterMenu
+                  state={workQuery}
+                  query={queryInput}
+                  onQueryChange={setQueryInput}
+                  groupBy={{ options: arrangement.groupByOptions, value: arrangement.groupBy, onChange: arrangement.setGroupBy }}
+                  sort={arrangement.sort}
                 />
-              </label>
-              <label className="work-filter-panel__check">
-                <input
-                  type="checkbox"
-                  checked={showExcluded}
-                  onChange={(e) => setShowExcluded(e.currentTarget.checked)}
-                />
-                Show excluded
-              </label>
-              <div className="work-filter-panel__sort">
-                <label>
-                  <span>Sort</span>
-                  <NativeSelect
-                    className="work-sort"
-                    value={repoSortKey}
-                    onChange={(event) => setRepoSortKey(event.currentTarget.value as RepoSortKey)}
-                  >
-                    <option value="activity">Last activity</option>
-                    <option value="name">A-Z</option>
-                  </NativeSelect>
-                </label>
-                <button
-                  type="button"
-                  className="work-filter-panel__direction"
-                  onClick={() => setRepoSortDirection((direction) => direction === 'asc' ? 'desc' : 'asc')}
-                  title="Reverse sort direction"
-                >
-                  <Icon name={repoSortDirection === 'asc' ? 'sortAscending' : 'sortDescending'} />
-                </button>
-              </div>
-                </>
               ),
             } : undefined}
           />}
@@ -1506,15 +1258,17 @@ export function WorkOverviewView({
             </div>
           ) : undefined}
         >
-          <div role="list">
-            {repoRows.length === 0 ? (
+            {arrangement.sections.length === 0 ? (
               repoLoadState === 'ready' ? <div className="empty-state">
                 {hasActiveFilters
                   ? 'No projects match these filters.'
                   : 'No projects found. Register a session or add a project.'}
               </div> : null
             ) : (
-              repoRows.map(({ repo, repoId, repoTitle, branches, activity, totalBranches }) => {
+              <SidebarArrangedList
+                arrangement={arrangement}
+                fold={fold}
+                renderRow={({ repo, repoId, repoTitle, branches, activity, totalBranches }, place) => {
                 const repoPath = getRepoPath(repo);
                 const isExcluded = Boolean(repo.excluded);
                 const selected = selectedRepo?.repoId === repoId;
@@ -1526,9 +1280,12 @@ export function WorkOverviewView({
                   .filter(Boolean)
                   .join('. ');
                 return (
-                  <div key={repoId} role="listitem">
                     <SidebarItemRow
+                      key={place.key}
                       label={repoTitle}
+                      actions={place.actions()}
+                      reorder={place.reorder}
+                      drag={place.drag}
                       selectionLabel={`Select project ${repoTitle}`}
                       selectionDescription={selectionDescription}
                       selected={selected}
@@ -1547,22 +1304,21 @@ export function WorkOverviewView({
                       badges={(
                         <>
                           {isExcluded ? (
-                            <SidebarItemBadge title="Excluded from scans">excluded</SidebarItemBadge>
+                            <SidebarItemBadge tip="Excluded from scans">excluded</SidebarItemBadge>
                           ) : null}
-                          <SidebarItemBadge title={branchLabel} ariaLabel={branchLabel}>
+                          <SidebarItemBadge tip={branchLabel} ariaLabel={branchLabel}>
                             {totalBranches}
                           </SidebarItemBadge>
-                          <SidebarItemBadge title={`Last activity ${activityLabel}`} ariaLabel={`Last activity ${activityLabel}`}>
+                          <SidebarItemBadge tip={`Last activity ${activityLabel}`} ariaLabel={`Last activity ${activityLabel}`}>
                             {activityLabel}
                           </SidebarItemBadge>
                         </>
                       )}
                     />
-                  </div>
                 );
-              })
+                }}
+              />
             )}
-          </div>
         </ViewSidebar>
         <section className="work-detail" data-app-surface="main" aria-label="Repository details">
           {selectedRepo === null ? (
@@ -1626,13 +1382,13 @@ export function WorkOverviewView({
                           <span className="work-badge-excluded" title="Excluded from scans">excluded</span>
                         )}
                         {pushState.repoProgress.get(repoId) === 'pushing' && (
-                          <span className="work-push-spinner" aria-label="Pushing" />
+                          <StatusIndicator entry={relabel(STATES.step.running, 'Pushing')} display="icon" />
                         )}
                         {pushState.repoProgress.get(repoId) === 'done' && (
-                          <span className="work-push-done" title="Push complete"><Icon name="pushCompleted" label="Push complete" /></span>
+                          <StatusIndicator entry={relabel(STATES.step.done, 'Push complete')} display="icon" />
                         )}
                         {pushState.repoProgress.get(repoId) === 'error' && (
-                          <span className="work-push-error" title="Push failed"><Icon name="pushFailed" label="Push failed" /></span>
+                          <StatusIndicator entry={relabel(STATES.step.failed, 'Push failed')} display="icon" />
                         )}
                         <button
                           type="button"
@@ -1684,9 +1440,10 @@ export function WorkOverviewView({
                             className="repo-settings-strip__input"
                             aria-label="Name"
                             value={currentEditName}
-                            onInput={(e) =>
-                              setEditName((prev) => ({ ...prev, [repoId]: e.currentTarget.value }))
-                            }
+                            onChange={(e) => {
+                              const name = e.currentTarget.value;
+                              setEditName((prev) => ({ ...prev, [repoId]: name }));
+                            }}
                           />
                           <button
                             type="button"
@@ -1786,21 +1543,25 @@ export function WorkOverviewView({
                       className="repo-card__filter"
                       placeholder="Filter branches..."
                       value={perRepoFilters[repoId] ?? ''}
-                      onInput={(event) =>
+                      onChange={(event) => {
+                        const filter = event.currentTarget.value;
                         setPerRepoFilters((prev) => ({
                           ...prev,
-                          [repoId]: event.currentTarget.value,
-                        }))
+                          [repoId]: filter,
+                        }));
+                      }
                       }
                     />
                     <NativeSelect
                       className="repo-card__sort"
                       value={sortKey}
-                      onChange={(event) =>
+                      onChange={(event) => {
+                        const sort = event.currentTarget.value as BranchSortKey;
                         setPerRepoSorts((prev) => ({
                           ...prev,
-                          [repoId]: event.currentTarget.value as BranchSortKey,
-                        }))
+                          [repoId]: sort,
+                        }));
+                      }
                       }
                     >
                       <option value="recency">Recent activity</option>
@@ -1883,7 +1644,7 @@ export function WorkOverviewView({
                                   className={`work-branch-button${selected ? ' work-branch-button--active' : ''}`}
                                   onClick={() => selectBranch(name)}
                                 >
-                                  <span className={`work-status-dot work-status-dot--${status}`} aria-hidden="true" />
+                                  <StatusIndicator entry={STATES.branch[status]} display="icon" />
                                   <span className="work-branch-button__main">
                                     <span className="work-branch-button__name">{name}</span>
                                     <span className="work-branch-button__meta">
@@ -1974,7 +1735,7 @@ export function WorkOverviewView({
                                   Commit history is {capabilityReason.toLowerCase()}
                                 </div>
                               ) : loadState?.error ? (
-                                <div className="empty-state">{loadState.error}</div>
+                                <DetailPaneNotice severity="error" title="Commits could not be loaded">{loadState.error}</DetailPaneNotice>
                               ) : loadState?.loading && !commitPage ? (
                                 <div className="empty-state">Loading commits...</div>
                               ) : (
@@ -2064,7 +1825,7 @@ export function WorkOverviewView({
                                 ) : compareLoading ? (
                                   <div className="empty-state">Loading diff...</div>
                                 ) : compareError ? (
-                                  <div className="empty-state">{compareError}</div>
+                                  <DetailPaneNotice severity="error" title="Comparison could not be loaded">{compareError}</DetailPaneNotice>
                                 ) : compareResult && selectedRepo ? (
                                   <ChangeList
                                     files={compareResult.files}

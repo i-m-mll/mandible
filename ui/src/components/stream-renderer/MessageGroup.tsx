@@ -6,7 +6,7 @@ import { activityRunFacts,presentActivityRunFacts } from '../../../../src/presen
 // Bug: 236d03b — Fix 5: Per-block hover overlay with MessageActions
 
 import type { ContentBlock, MessageGroupProps, ToolResultContentBlock, ToolUseContentBlock } from './types';
-import type { ComponentChildren } from 'preact';
+import type { ReactNode } from 'react';
 import { TextBlock } from '../message-blocks/TextBlock';
 import { ThinkingBlock } from '../message-blocks/ThinkingBlock';
 import { ToolUseBlock } from '../message-blocks/ToolUseBlock';
@@ -27,7 +27,7 @@ export function MessageGroup({
   onFork,
   onResume,
   headerMetadata,
-}: MessageGroupProps<HTMLElement> & { headerMetadata?: ComponentChildren }): JSX.Element {
+}: MessageGroupProps<HTMLElement> & { headerMetadata?: ReactNode }): JSX.Element {
   const { assistantEvent, toolResults } = turn;
   const blocks = assistantEvent.message.content;
   const newestPlanIndex = latestPlanIndex(blocks);
@@ -95,7 +95,7 @@ export function MessageGroup({
             input={block.input}
             active={Boolean(block.executionActive && !result)}
             detailsAvailable={block.source?.detailsLoaded === false}
-            result={result as import('../message-blocks/ToolUseBlock').ToolResultContentBlock | null}
+            result={result as import('../../../../src/presentation/types').ToolResultContentBlock | null}
             defaultExpanded={defaultExpanded}
             withinCollection={withinCollection}
             getDisclosureExpanded={getDisclosureExpanded ? (key,defaultExpanded)=>getDisclosureExpanded(`tool:${block.id}:${key}`,defaultExpanded) : undefined}

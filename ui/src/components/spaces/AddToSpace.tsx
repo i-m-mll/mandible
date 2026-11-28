@@ -13,8 +13,8 @@
 // user click, and Space membership is read back from the C2 API — never
 // promoted from local state.
 
-import type { RefObject } from 'preact';
-import { useEffect, useMemo, useRef, useState } from 'preact/hooks';
+import { type RefObject, useEffect, useMemo, useRef, useState } from 'react';
+import { CommandMenuItems } from '../shared/CommandMenuItems';
 import { DetailPaneNotice } from '../shared/DetailPaneNotice';
 
 import {
@@ -40,7 +40,7 @@ export type AddToSpaceTarget = {
   title?: string | null;
 };
 
-export type AddToSpaceProps = {
+type AddToSpaceProps = {
   /** Project scope used to list candidate Spaces (`listSpaces`). */
   projectId: string | null | undefined;
   /** The ref(s) to add. Multiple targets (graph multi-select) add to the chosen Space in one pass. */
@@ -77,10 +77,10 @@ export type AddToSpaceProps = {
   /** Notified after a successful add so the host can surface a toast/refresh if it wants. */
   onAdded?: (space: Space, results: AddToSpaceResult[]) => void;
   /** Anchor supplied by a parent action menu when this picker hides its own trigger. */
-  anchorRef?: RefObject<HTMLElement>;
+  anchorRef?: RefObject<HTMLElement | null>;
 };
 
-export type AddToSpaceResult = {
+type AddToSpaceResult = {
   target: AddToSpaceTarget;
   created: boolean;
   alreadyPresent: boolean;
@@ -255,7 +255,7 @@ export function AddToSpace({
       {pickerOpen && (
         <div
           ref={popoverRef}
-          className="add-to-space__popover app-anchored-menu"
+          className="detail-pane-menu add-to-space__popover app-anchored-menu"
           role="menu"
           popover="manual"
           style={popoverStyle}
@@ -276,19 +276,9 @@ export function AddToSpace({
                 {section.label ? (
                   <div className="add-to-space__section-label">{section.label}</div>
                 ) : null}
-                {section.spaces.map((space) => (
-                  <button
-                    key={space.id}
-                    type="button"
-                    className="add-to-space__option"
-                    role="menuitem"
-                    disabled={pendingSpaceId !== null}
-                    onClick={() => void addToSpace(space)}
-                  >
-                    <span className="add-to-space__option-title">{space.title}</span>
-                    {pendingSpaceId === space.id && <span className="add-to-space__option-busy">adding…</span>}
-                  </button>
-                ))}
+                <CommandMenuItems onClose={() => setPickerOpen(false)} commands={section.spaces.map((space) => ({
+                  id: `space.add:${space.id}`, title: space.title, enabled: true, run: () => void addToSpace(space),
+                }))} />
               </div>
             ))}
         </div>
@@ -314,5 +304,3 @@ function summarizeOutcome(spaceTitle: string, added: number, present: number): s
   }
   return `Added to ${spaceTitle}`;
 }
-
-export default AddToSpace;

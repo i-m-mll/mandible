@@ -1,11 +1,11 @@
-import type { ComponentChildren } from 'preact';
+import type { ReactNode } from 'react';
 import { appTip } from './AppHoverTips';
 
 export type IconTab = {
   id: string;
   label: string;
   tooltip?: string;
-  icon: ComponentChildren;
+  icon: ReactNode;
 };
 
 export function IconTabList({

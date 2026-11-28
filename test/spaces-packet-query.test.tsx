@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { beforeEach, afterEach, it, expect, vi } from 'vitest';
 import { render, screen, fireEvent, waitFor, cleanup, act } from './helpers/dom';
-import { useState } from 'preact/hooks';
+import { useState } from 'react';
 import { AppShellProvider } from '../ui/src/app-shell';
 import { clearApiGetCache, invalidateDashboardApiCacheForEvent, invalidateDashboardCaches, type SpaceFactPacket } from '../ui/src/api';
 import { queryClient } from '../ui/src/query/client';
@@ -15,7 +15,7 @@ import { BOARD_METADATA_KEY } from '../ui/src/views/spaces/boardModel';
 import { spacePacketOptions } from '../ui/src/query/spaces';
 
 vi.mock('../ui/src/views/spaces/SpacesSidebar', () => ({
-  SpacesSidebar: () => null, persistGroups: () => undefined, defaultInitialSpaceId: () => null,
+  SpacesSidebar: () => null, persistGroups: () => undefined, defaultInitialSpaceId: () => null, readSpacesSidebarOrder: async () => null,
 }));
 
 const noop = () => undefined;

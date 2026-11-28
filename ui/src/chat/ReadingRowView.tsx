@@ -1,5 +1,4 @@
-import type { ComponentChildren, Ref, JSX } from 'preact';
-import { memo } from 'preact/compat';
+import { type ReactNode, type Ref, memo, type CSSProperties } from 'react';
 import { PermissionApprovalCard } from '../components/console/PermissionApprovalCard';
 import { TurnGroup } from '../components/message-blocks/TurnGroup';
 import { ReadingContent, type ReadingContentProps } from './ReadingContent';
@@ -7,13 +6,13 @@ import type { ReadingRow } from './readingProjection';
 import { isCompactReadingRow } from './readingRowPresentation';
 import { ActivityTargetLabelsContext } from '../components/shared/ActivityTargetLinks';
 
-export type ReadingRowFrameProps = {
+type ReadingRowFrameProps = {
   row: Pick<ReadingRow, 'key' | 'turnStart' | 'turnEnd' | 'activityMember' | 'activityEnd' | 'activityGroup'> & Partial<Pick<ReadingRow, 'kind' | 'nodes'>>;
   busy?: boolean;
   index?: number;
   elementRef?: Ref<HTMLDivElement>;
-  children: ComponentChildren;
-  style?: JSX.CSSProperties;
+  children: ReactNode;
+  style?: CSSProperties;
 };
 
 export function ReadingRowFrame({ row, index, busy, elementRef, children, style }: ReadingRowFrameProps) {

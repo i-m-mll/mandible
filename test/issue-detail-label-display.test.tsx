@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render, screen, waitFor } from './helpers/dom.js';
+import { cleanup, fireEvent, screen, waitFor } from './helpers/dom.js';
+import { render } from './helpers/notice-test-render';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { LedgerIssueDetail } from '../ui/src/components/ledger/IssueDetail';
@@ -50,7 +51,7 @@ function detail(labels: string[]): LedgerIssueDetailProjection {
 }
 
 function openWorkingNotes(): void {
-  fireEvent.click(screen.getByRole('button', { name: 'Issue actions' }));
+  fireEvent.click(screen.getByRole('button', { name: 'More' }));
   fireEvent.click(screen.getByRole('menuitem', { name: 'Working notes' }));
 }
 

@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'preact/hooks';
+import { useEffect, useState } from 'react';
 import { getStatuslineTelemetry } from '../api';
 import type { StatuslineTelemetry } from './contextUsage';
 

@@ -1,5 +1,4 @@
-import { useLayoutEffect, useState } from 'preact/hooks';
-import type { ComponentType } from 'preact';
+import { useLayoutEffect, useState, type ComponentType } from 'react';
 
 import {
   ApiError,
@@ -53,7 +52,7 @@ export type SpaceRendererMountProps = {
   factPacket?: SpaceFactPacket | null;
 };
 
-export type SpacesViewShellProps = {
+type SpacesViewShellProps = {
   /** Project scope threaded down to whichever renderer is mounted. */
   projectId: string;
   /** Canonical ledger Space id, or null when no Space is selected yet. */
@@ -72,17 +71,13 @@ export type SpacesViewShellProps = {
    * empty-state rather than throwing, so the shell is renderable on its own.
    */
   renderers?: Partial<Record<SpaceRenderer, SpaceRendererMountPoint>>;
-  /**
-   * When true the shared view-sidebar is hidden (the rail toggle / `?sidebar=`
-   * param). Threaded down so the Spaces home sidebar participates in the same
-   * show/hide contract every other VIEW_SIDEBAR_TABS view uses.
-   */
+  /** Whether the user hid this view's sidebar. */
   sidebarHidden?: boolean;
   /** Current Mandible instance metadata from the app-level health probe. */
   instance?: InstanceInfo | null;
   /**
    * Navigate to open a space or a renderer override. The host (app.tsx)
-   * rebuilds the `/spaces` query, preserving `sidebar`.
+   * rebuilds the `/spaces` query.
    */
   onNavigate?: (target: SpacesRouteTarget) => void;
   /** Injected selected-Space fact packet loader for tests; defaults to the real API client. */
@@ -112,6 +107,7 @@ export function SpacesViewShell({
 }: SpacesViewShellProps): JSX.Element {
   const appShell = useAppShell();
   const [discardedSavedRef, setDiscardedSavedRef] = useState<string | null>(null);
+  const [spaceCount, setSpaceCount] = useState<number | null>(null);
   const explicitRef = explicitSpaceId?.trim() || null;
   const restoringSaved = Boolean(!explicitRef && savedSelection && savedSelection.spaceId !== discardedSavedRef);
   const spaceId = explicitRef ?? (restoringSaved ? savedSelection!.spaceId : null);
@@ -160,6 +156,7 @@ export function SpacesViewShell({
         hidden={sidebarHidden}
         selectionActive={appShell.active}
         selectedSpaceId={canonicalSpaceId}
+        onListed={setSpaceCount}
         onSelectSpace={(args) => {
           if (!appShell.active) return;
           onNavigate?.({
@@ -222,13 +219,13 @@ export function SpacesViewShell({
           </DetailPaneNotice>
         )}
         <div className="spaces-shell__body" data-testid="spaces-shell-body">
-          {!spaceId ? (
+          {!spaceId ? (spaceCount === 0 ? (
             <div className="spaces-shell__empty" data-testid="spaces-shell-empty">
               <p className="spaces-shell__empty-text">
                 No spaces yet. Create one with the <strong>+</strong> in the sidebar.
               </p>
             </div>
-          ) : spaceLoadError && !selectedFactPacket ? (
+          ) : null) : spaceLoadError && !selectedFactPacket ? (
             <div className="spaces-shell__empty" data-testid="spaces-shell-empty">
               <p className="spaces-shell__empty-text">Space unavailable.</p>
             </div>
@@ -257,5 +254,3 @@ export function SpacesViewShell({
     </section>
   );
 }
-
-export default SpacesViewShell;

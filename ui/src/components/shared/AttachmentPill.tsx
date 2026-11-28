@@ -1,5 +1,4 @@
-import type { ComponentChildren, JSX } from 'preact';
-import { useEffect, useId, useState } from 'preact/hooks';
+import { type ReactNode, useEffect, useId, useState } from 'react';
 import type { ChatAttachment } from '../../../../src/conversation-control/attachments';
 import { AnnotationPreviewContent } from '../../chat/AnnotationPreviewContent';
 import { attachmentContentUrl } from '../../chat/attachmentApi';
@@ -24,7 +23,7 @@ export function attachmentKey(attachment: ChatAttachment): string {
 export function AttachmentPillRow({ label, className = '', children }: {
   label: string;
   className?: string;
-  children: ComponentChildren;
+  children: ReactNode;
 }): JSX.Element {
   return (
     <OverflowFade direction="horizontal" className={`attachment-pill-overflow${className ? ` ${className}` : ''}`}>

@@ -1,6 +1,6 @@
-import { lazy, Suspense } from "preact/compat";
-import { render } from "preact";
-import { useState } from "preact/hooks";
+import { lazy, Suspense, useState } from 'react';
+import { createRoot } from 'react-dom/client';
+import { flushSync } from 'react-dom';
 import type { DiffLineRange, PierreDiffInput } from "../ui/src/components/PierreFileDiff";
 import { ChangeList, type ChangeListFile } from "../ui/src/components/ChangeList";
 const FileDiff = lazy(() => import("../ui/src/components/PierreFileDiff").then(({ PierreFileDiff }) => ({ default: PierreFileDiff })));
@@ -40,4 +40,4 @@ function Demo() {
       <FileDiff input={input} mode="split" wholeFile={true} ariaLabel="Diff" onLineSelection={setResult} />
     </Suspense>}</>;
 }
-render(<Demo />, document.body);
+flushSync(() => createRoot(document.body).render(<Demo />));

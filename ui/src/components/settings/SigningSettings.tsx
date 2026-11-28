@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'preact/hooks';
+import { useCallback, useEffect, useState } from 'react';
 import {
   canPerformOperation,
   enrollApprovalKey,
@@ -8,6 +8,7 @@ import {
   type OperatorSigningKeyStatus,
 } from '../../api';
 import { copyText } from '../shared/DetailHeaderIdentity';
+import { DetailPaneNotice } from '../shared/DetailPaneNotice';
 
 type Props = { instance?: InstanceInfo | null };
 
@@ -97,7 +98,7 @@ export default function SigningSettings({ instance }: Props): JSX.Element {
           {replacedAt && (
             <span className="settings-view__warning">Enrolled {replacedAt.toLocaleDateString()} without the previous key's signature.</span>
           )}
-          {error && <span className="settings-view__warning" role="alert">{error}</span>}
+          {error && <DetailPaneNotice severity="error" density="compact">{error}</DetailPaneNotice>}
         </div>
         {readAllowed && status && (
           <div className="settings-view__number-controls">

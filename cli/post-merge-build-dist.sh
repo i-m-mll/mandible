@@ -54,7 +54,7 @@ if [[ -n "$merge_base_sha" && -n "$merge_head_sha" ]]; then
   fi
   desktop_changes="$(git diff --name-only "$merge_base_sha" "$merge_head_sha" -- \
     package.json .bun-version bun.lock bunfig.toml \
-    scripts/bun-runtime.sh src-tauri scripts/make-dist.sh scripts/local-runtime.mjs scripts/local-session-production-runner.mjs \
+    scripts/bun-runtime.sh src-tauri .gitmodules vendor/window-shell scripts/make-dist.sh scripts/local-runtime.mjs scripts/local-session-production-runner.mjs \
     scripts/build-revision.mjs scripts/canonical-origin.mjs \
     scripts/local-front-door.mjs scripts/local-ca-trust.mjs scripts/pinned-caddy.mjs \
     cli/install-desktop-app.sh)"
@@ -79,6 +79,11 @@ fi
 # owns the transition and has published its live drain permission.
 if [[ "$build_needed" == "true" && "${MANDIBLE_AUTH_REPO:-}" == "mandible" && "${MANDIBLE_HOOK_ID:-}" == "builtin-mandible-rebuild" && -z "${MANDIBLE_RUNTIME_HANDOFF_JOURNAL:-}" ]]; then
   "$runtime" "$repo_root/scripts/runtime-handoff.mjs" arm "$repo_root"
+fi
+
+if [[ "$build_needed" == "true" || "$desktop_build_needed" == "true" ]]; then
+  err "[post-merge-build] checking out the pinned window shell"
+  "$runtime" "$repo_root/scripts/window-shell-checkout.mjs"
 fi
 
 # Keep the daemon-selected runtime PATH. A login shell can silently switch

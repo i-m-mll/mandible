@@ -1,4 +1,4 @@
-import type { ComponentType, JSX } from 'preact';
+import type { ComponentType, CSSProperties } from 'react';
 import type { mandibleSet } from './mandible-set';
 import type { lucideSet } from './lucide-set';
 
@@ -7,7 +7,7 @@ import type { lucideSet } from './lucide-set';
 export type IconSourceProps = {
   size?: number;
   className?: string;
-  style?: JSX.CSSProperties;
+  style?: CSSProperties;
   'aria-hidden'?: boolean;
   'aria-label'?: string;
   role?: 'img';

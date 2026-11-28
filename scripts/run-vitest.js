@@ -1,3 +1,4 @@
+#!/usr/bin/env bun
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { execFileSync, spawn } from "node:child_process";
 import path from "node:path";
@@ -5,6 +6,11 @@ import { fileURLToPath } from "node:url";
 import { ProcessGroupSupervisor } from "./process-group-supervisor.mjs";
 import { createTestRuntime } from "./test-runtime-isolation.mjs";
 import { checkoutState, checkoutViolation, completeTimingPacket } from "./test-run-contract.mjs";
+
+if (!process.versions.bun) {
+  console.error("scripts/run-vitest.js runs under Bun: `bun scripts/run-vitest.js run <file>` or `bun run test`.");
+  process.exit(2);
+}
 
 const commandStartedAt = performance.now();
 const scriptDir = path.dirname(fileURLToPath(import.meta.url));

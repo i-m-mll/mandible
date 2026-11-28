@@ -1,8 +1,7 @@
-import type { ComponentChildren, JSX } from 'preact';
-import { forwardRef } from 'preact/compat';
+import { type ReactNode, forwardRef, type ButtonHTMLAttributes } from 'react';
 
-export type ContextualActionProps = Omit<JSX.ButtonHTMLAttributes<HTMLButtonElement>, 'className' | 'type'> & {
-  children: ComponentChildren;
+type ContextualActionProps = Omit<ButtonHTMLAttributes<HTMLButtonElement>, 'className' | 'type'> & {
+  children: ReactNode;
   className?: string;
   presentation?: 'bare' | 'compact';
   type?: 'button' | 'submit' | 'reset';

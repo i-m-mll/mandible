@@ -29,56 +29,6 @@
   margin-inline: var(--detail-content-inline-inset);
 }
 
-.session-overview__menu {
-  position: relative;
-}
-
-.session-overview__menu > summary {
-  padding: 2px 6px;
-  list-style: none;
-  cursor: pointer;
-}
-
-.session-overview__menu > summary::-webkit-details-marker {
-  display: none;
-}
-
-.session-overview__menu-items {
-  position: absolute;
-  top: calc(100% + 4px);
-  right: 0;
-  z-index: 20;
-  min-width: 150px;
-}
-
-.session-overview__menu-items button {
-  width: 100%;
-  border: 0;
-  background: transparent;
-  color: inherit;
-  padding: 7px 10px;
-  text-align: left;
-  cursor: pointer;
-}
-
-.session-overview__metadata {
-  display: grid;
-  gap: 12px;
-  margin: 0;
-  padding: 16px;
-}
-
-.session-overview__metadata dt {
-  color: var(--text-muted);
-  font-size: 11px;
-  text-transform: uppercase;
-}
-
-.session-overview__metadata dd {
-  margin: 2px 0 0;
-  overflow-wrap: anywhere;
-}
-
 .session-overview--embedded {
   height: auto;
   overflow: visible;
@@ -196,36 +146,6 @@
 .session-overview__cell-grow {
   width: 40%;
   overflow-wrap: anywhere;
-}
-
-.session-overview-badge {
-  display: inline-block;
-  padding: 1px 7px;
-  border-radius: 999px;
-  border: 1px solid var(--neutral-alpha-12);
-  font-size: 11px;
-  line-height: 16px;
-  color: var(--text-muted);
-}
-
-.session-overview-badge--live,
-.session-overview-badge--active,
-.session-overview-badge--open {
-  color: var(--accent-success, #2da44e);
-  border-color: currentColor;
-}
-
-.session-overview-badge--stopped,
-.session-overview-badge--resolved,
-.session-overview-badge--closed,
-.session-overview-badge--ended {
-  color: var(--text-muted);
-}
-
-.session-overview-badge--dead,
-.session-overview-badge--abandoned {
-  color: var(--accent-danger, #cf222e);
-  border-color: currentColor;
 }
 
 .session-overview__error {

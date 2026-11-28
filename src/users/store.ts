@@ -2,7 +2,7 @@ import { ensureAgentGroupMembership } from "../permissions/store.js";
 import { mutateLedgerRecord } from "../ledger/mutation-history.js";
 import { isSqliteConstraint as isUniqueConstraint } from "../sqlite.js";
 import type { Db } from "../db.js";
-import { providerSessionEnvBindingValues } from "../ambient-provider-identity.js";
+import { providerSessionEnvBindingValues, type AgentProvider } from "../ambient-provider-identity.js";
 import { ulid } from "./ids.js";
 import {
   BINDING_TYPES,
@@ -825,6 +825,11 @@ const AGENT_SETUP_MANIFEST = [
     app_names: ["antigravity"],
   },
 ] as const;
+
+/** The provider a built-in agent user stands for, by its slug. */
+export function agentUserProvider(slug: string): AgentProvider | null {
+  return AGENT_SETUP_MANIFEST.find((definition) => definition.slug === slug)?.provider ?? null;
+}
 
 /** Deliberately provision the built-in agent users and claimed bindings. */
 export function setupAgentUsers(

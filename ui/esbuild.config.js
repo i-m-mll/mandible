@@ -139,12 +139,6 @@ const buildOptions = {
   sourcemap: isWatch,
   target: 'es2020',
   jsx: 'automatic',
-  jsxImportSource: 'preact',
-  alias: {
-    react: 'preact/compat',
-    'react-dom': 'preact/compat',
-    'react/jsx-runtime': 'preact/jsx-runtime',
-  },
   loader: {
     '.css': 'css',
     '.woff2': 'file',
@@ -157,7 +151,7 @@ const buildOptions = {
   plugins: [assetManifestPlugin, diffWorkerAssetPlugin],
 };
 
-const embedOptions = embedBuildOptions({ outdir, isWatch, alias: buildOptions.alias });
+const embedOptions = embedBuildOptions({ outdir, isWatch });
 
 if (isWatch) {
   const ctx = await context(buildOptions);

@@ -2,10 +2,10 @@
 import { writePersistedDetail } from '../ui/src/detail-cache';
 import { detailKeys } from '../ui/src/query/detailKeys';
 import { makeArtifactResolution } from "./helpers/artifact-resolution-fixtures";
-import { chooseChoice, installMemoryLocalStorage, shownChoice, makeArtifactFixture, makeArtifactSeries, jsonResponse, render } from './helpers/ui-workspace-fixture';
+import { awaitShownChoice, chooseChoice, installMemoryLocalStorage, shownChoice, makeArtifactFixture, makeArtifactSeries, jsonResponse, render } from './helpers/ui-workspace-fixture';
 import { screen, fireEvent, waitFor, act, within } from './helpers/dom.js';
 import { describe, expect, it, vi } from 'vitest';
-import { h } from 'preact';
+import { createElement } from 'react';
 import { ArtifactsView } from '../ui/src/views/artifacts';
 import { rememberEntityRoute } from '../ui/src/query/entityRoute';
 
@@ -30,7 +30,7 @@ describe('ArtifactsView', () => {
       ));
       return Promise.reject(new Error(`unexpected fetch ${url}`));
     }));
-    render(h(ArtifactsView, routedArtifact('artifact-series:removed')));
+    render(createElement(ArtifactsView, routedArtifact('artifact-series:removed')));
     expect(await screen.findByText('Explicit series is missing')).toBeTruthy();
     expect(screen.queryByRole('heading', { name: 'available.md' })).toBeNull();
   });
@@ -63,7 +63,7 @@ describe('ArtifactsView', () => {
         if (url.includes(encodeURIComponent(artifact.id))) return recordRead;
         return Promise.reject(new Error(`unexpected fetch ${url}`));
       }));
-      render(h(ArtifactsView, routedArtifact(series.summary.ref)));
+      render(createElement(ArtifactsView, routedArtifact(series.summary.ref)));
       expect(screen.queryByText('Wrong cached record')).toBeNull();
       expect(screen.queryByText('Wrong cached content')).toBeNull();
       if (cacheCase === 'valid' || cacheCase === 'wrong fetched identity') {
@@ -126,12 +126,12 @@ describe('ArtifactsView', () => {
       return Promise.reject(new Error(`unexpected fetch ${url}`));
     }));
 
-    render(h(ArtifactsView, {}));
+    render(createElement(ArtifactsView, {}));
 
     await waitFor(() => expect(selectedTitle()?.textContent).toBe('early-one.md'));
     await waitFor(() => expect(contentCalls.some((url) => url.includes(encodeURIComponent(firstArtifact.id)))).toBe(true));
 
-    fireEvent.click(screen.getByRole('button', { name: /early-two\.md/ }));
+    fireEvent.click(screen.getByRole('button', { name: /^early-two\.md/ }));
 
     await waitFor(() => expect(selectedTitle()?.textContent).toBe('early-two.md'));
     await waitFor(() => expect(contentCalls.some((url) => url.includes(encodeURIComponent(secondArtifact.id)))).toBe(true));
@@ -260,11 +260,11 @@ describe('ArtifactsView', () => {
       return Promise.reject(new Error(`unexpected fetch ${url}`));
     }));
 
-    render(h(ArtifactsView, routedArtifact(ref)));
+    render(createElement(ArtifactsView, routedArtifact(ref)));
 
     await waitFor(() => expect(selectedTitle()?.textContent).toBe('deep-link.md'));
     expect(await screen.findByText('sidebar-first.md')).toBeTruthy();
-    fireEvent.click(screen.getByRole('button', { name: 'Artifact actions' }));
+    fireEvent.click(screen.getByRole('button', { name: 'More' }));
     fireEvent.click(screen.getByRole('menuitem', { name: 'Show metadata' }));
     expect(within(screen.getByRole('dialog', { name: 'Artifact metadata' })).getByText(ref)).toBeTruthy();
   });
@@ -319,12 +319,12 @@ describe('ArtifactsView', () => {
       return Promise.reject(new Error(`unexpected fetch ${url}`));
     }));
 
-    render(h(ArtifactsView, routedArtifact(v1.id)));
+    render(createElement(ArtifactsView, routedArtifact(v1.id)));
 
     await waitFor(() => expect(selectedTitle()?.textContent).toBe('report-v1.md'));
-    await waitFor(() => expect(shownChoice(screen, 'Artifact version')).toBe('v1'));
-    fireEvent.click(screen.getByRole('button', { name: 'Artifact actions' }));
-    expect(screen.getByRole('menuitem', { name: 'Jump to latest' })).toBeTruthy();
+    await awaitShownChoice(screen, 'Artifact version', 'v1');
+    fireEvent.click(screen.getByRole('button', { name: 'More' }));
+    expect(screen.getByRole('menuitem', { name: 'Follow the latest artifact version' })).toBeTruthy();
     expect(screen.queryByText('series_latest_not_pinned')).toBeNull();
     // The resolver supplies the exact saved version; history is fetched once by its logical identity.
     expect(versionRefs).toEqual([artifactSeries.summary.ref]);
@@ -352,10 +352,10 @@ describe('ArtifactsView', () => {
       return Promise.reject(new Error(`unexpected fetch ${url}`));
     }));
 
-    const { rerender } = render(h(ArtifactsView, routedArtifact(artifactSeries.summary.ref)));
+    const { rerender } = render(createElement(ArtifactsView, routedArtifact(artifactSeries.summary.ref)));
     await waitFor(() => expect(versionRequests).toHaveLength(1));
 
-    rerender(h(ArtifactsView, {}));
+    rerender(createElement(ArtifactsView, {}));
 
     resolveHistory(new Response(JSON.stringify({ history: artifactSeries.history }), {
       headers: { 'content-type': 'application/json' },
@@ -403,10 +403,10 @@ describe('ArtifactsView', () => {
       return Promise.reject(new Error(`unexpected fetch ${url}`));
     }));
 
-    render(h(ArtifactsView, routedArtifact('artifact-series:pinned-series', 1)));
+    render(createElement(ArtifactsView, routedArtifact('artifact-series:pinned-series', 1)));
 
     await waitFor(() => expect(selectedTitle()?.textContent).toBe('pinned-report.md'));
-    fireEvent.click(screen.getByRole('button', { name: 'Artifact actions' }));
+    fireEvent.click(screen.getByRole('button', { name: 'More' }));
     fireEvent.click(screen.getByRole('menuitem', { name: 'Version history' }));
     expect(screen.getAllByText('v1').length).toBeGreaterThan(0);
 
@@ -414,9 +414,9 @@ describe('ArtifactsView', () => {
 
     await waitFor(() => expect(seriesCalls).toBeGreaterThan(2));
     expect(selectedTitle()?.textContent).toBe('pinned-report.md');
-    await waitFor(() => expect(shownChoice(screen, 'Artifact version')).toBe('v1'));
+    await awaitShownChoice(screen, 'Artifact version', 'v1');
     expect(screen.getAllByText('v1').length).toBeGreaterThan(0);
-    const pinnedRow = screen.getByRole('button', { name: /pinned-report\.md/ });
+    const pinnedRow = screen.getByRole('button', { name: /^pinned-report\.md/ });
     expect(pinnedRow.textContent).toContain('pinned-');
     expect(pinnedRow.textContent).toContain('report');
     expect(pinnedRow.textContent).not.toContain('v3');
@@ -467,23 +467,23 @@ describe('ArtifactsView', () => {
       return Promise.reject(new Error(`unexpected fetch ${url}`));
     }));
 
-    const { rerender } = render(h(ArtifactsView, {}));
+    const { rerender } = render(createElement(ArtifactsView, {}));
 
     await waitFor(() => expect(selectedTitle()?.textContent).toBe('hash-self-v1.md'));
-    fireEvent.click(screen.getByRole('button', { name: /hash-self-v2\.md/ }));
+    fireEvent.click(screen.getByRole('button', { name: /^hash-self-v2\.md/ }));
     await waitFor(() => expect(selectedTitle()?.textContent).toBe('hash-self-v2.md'));
     expect(window.location.pathname).toBe(`/artifact/${secondSeries.summary.ref}`);
 
     await act(async () => {
-      rerender(h(ArtifactsView, routedArtifact(secondSeries.summary.ref)));
+      rerender(createElement(ArtifactsView, routedArtifact(secondSeries.summary.ref)));
     });
 
     expect(selectedTitle()?.textContent).toBe('hash-self-v2.md');
 
-    rerender(h(ArtifactsView, routedArtifact(firstSeries.summary.ref, 1)));
+    rerender(createElement(ArtifactsView, routedArtifact(firstSeries.summary.ref, 1)));
 
     await waitFor(() => expect(selectedTitle()?.textContent).toBe('hash-self-v1.md'));
-    await waitFor(() => expect(shownChoice(screen, 'Artifact version')).toBe('v1'));
+    await awaitShownChoice(screen, 'Artifact version', 'v1');
   });
 it('clears mounted ref detail during resolution, ignores stale targets and preserves row-choice context', async () => {
     const artifact = makeArtifactFixture('a', 'Selected A.md');
@@ -509,12 +509,12 @@ it('clears mounted ref detail during resolution, ignores stale targets and prese
     installMemoryLocalStorage({ 'mandible:artifacts:list-controls:v1': JSON.stringify({
       selectedSeriesRef: series.summary.ref, selectedVersionNo: null, filters: {}, sortField: 'updated', sortDirection: 'desc',
     }) });
-    const { rerender } = render(h(ArtifactsView, {}));
+    const { rerender } = render(createElement(ArtifactsView, {}));
     expect(await screen.findByRole('heading', { name: 'Selected A.md' })).toBeTruthy();
-    rerender(h(ArtifactsView, routedArtifact('artifact:pending-b')));
+    rerender(createElement(ArtifactsView, routedArtifact('artifact:pending-b')));
     expect(screen.queryByRole('heading', { name: 'Selected A.md' })).toBeNull();
     await waitFor(() => expect(waiting.has('artifact:pending-b')).toBe(true));
-    rerender(h(ArtifactsView, routedArtifact('artifact:missing-c')));
+    rerender(createElement(ArtifactsView, routedArtifact('artifact:missing-c')));
     await waitFor(() => expect(waiting.has('artifact:missing-c')).toBe(true));
     await act(async () => waiting.get('artifact:missing-c')!(new Response(JSON.stringify({ error: 'Target C missing' }), {
       status: 404, headers: { 'content-type': 'application/json' },
@@ -526,20 +526,24 @@ it('clears mounted ref detail during resolution, ignores stale targets and prese
     }) }), { headers: { 'content-type': 'application/json' } })));
     expect(screen.queryByRole('heading', { name: 'Selected A.md' })).toBeNull();
     window.history.replaceState(null, '', '/artifact/artifact:missing-c?sidebar=hidden&agent_session=agent&sentinel=a%2Bb%26c');
-    fireEvent.click(screen.getByRole('button', { name: /Selected A.md/ }));
+    fireEvent.click(screen.getByRole('button', { name: /^Selected A.md/ }));
     expect(await screen.findByRole('heading', { name: 'Selected A.md' })).toBeTruthy();
     expect(window.location.pathname).toBe(`/artifact/${series.summary.ref}`);
     expect(Object.fromEntries(new URLSearchParams(window.location.search))).toEqual({ sidebar: 'hidden', agent_session: 'agent', sentinel: 'a+b&c' });
-    rerender(h(ArtifactsView, routedArtifact('artifact:pending-d')));
+    rerender(createElement(ArtifactsView, routedArtifact('artifact:pending-d')));
     await waitFor(() => expect(waiting.has('artifact:pending-d')).toBe(true));
-    fireEvent.click(screen.getByRole('button', { name: /Selected A.md/ }));
+    fireEvent.click(screen.getByRole('button', { name: /^Selected A.md/ }));
     expect(await screen.findByRole('heading', { name: 'Selected A.md' })).toBeTruthy();
     await act(async () => waiting.get('artifact:pending-d')!(new Response(JSON.stringify({ resolution: makeArtifactResolution({
       status: 'resolved', ref: 'artifact:pending-d', artifact, target_type: 'artifact_blob', warnings: [],
     }) }), { headers: { 'content-type': 'application/json' } })));
     expect(screen.getByRole('heading', { name: 'Selected A.md' })).toBeTruthy();
+    // Choosing the latest version pins it; following the series again is the ellipsis's Follow latest.
     chooseChoice(screen, 'Artifact version', 'v1');
     await waitFor(() => expect(window.location.pathname).toBe(`/artifact/${series.summary.ref}@1`));
+    fireEvent.click(screen.getByRole('button', { name: 'More' }));
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Follow the latest artifact version' }));
+    await waitFor(() => expect(window.location.pathname).toBe(`/artifact/${series.summary.ref}`));
     expect(new URLSearchParams(window.location.search).get('sentinel')).toBe('a+b&c');
   });
 
@@ -574,9 +578,9 @@ describe('authoritative series references', () => {
         requests.push(requested);
         return jsonResponse({ history: series.history });
       });
-      render(h(ArtifactsView, routedArtifact(ref, pin)));
+      render(createElement(ArtifactsView, routedArtifact(ref, pin)));
       expect(await screen.findByRole('heading', { name: 'Resolved series' })).toBeTruthy();
-      expect(shownChoice(screen, 'Artifact version')).toBe(pin === null ? 'Latest' : 'v1');
+      expect(shownChoice(screen, 'Artifact version')).toBe(pin === null ? 'v2' : 'v1');
       expect(document.querySelector('.artifact-detail')?.textContent).toContain(pin === null ? 'Latest.md' : 'First.md');
       expect(requests[0]).toBe(ref);
       expect(JSON.parse(window.localStorage.getItem('mandible:artifacts:list-controls:v1')!).selectedSeriesRef).toBe(series.summary.ref);
@@ -593,7 +597,7 @@ describe('authoritative series references', () => {
         requests.push(requested);
         return new Promise<Response>((resolve) => { finish = resolve; });
       });
-      render(h(ArtifactsView, routedArtifact(ref)));
+      render(createElement(ArtifactsView, routedArtifact(ref)));
       await waitFor(() => expect(document.querySelector('.artifact-detail')).toBeTruthy());
       expect(requests).toEqual([ref]);
       await act(async () => finish(new Response(JSON.stringify({ error: `Authoritative ${status}` }), {
@@ -614,9 +618,9 @@ describe('authoritative series references', () => {
         if (ref === currentSeries.summary.ref) return jsonResponse({ history: currentSeries.history });
         return new Promise<Response>((resolve) => pending.set(ref, resolve));
       });
-      const { rerender } = render(h(ArtifactsView, routedArtifact('artifact-series:aaaaaaa', 1)));
+      const { rerender } = render(createElement(ArtifactsView, routedArtifact('artifact-series:aaaaaaa', 1)));
       await waitFor(() => expect(pending.has('artifact-series:aaaaaaa')).toBe(true));
-      rerender(h(ArtifactsView, routedArtifact('artifact-series:bbbbbbb', 1)));
+      rerender(createElement(ArtifactsView, routedArtifact('artifact-series:bbbbbbb', 1)));
       await waitFor(() => expect(pending.has('artifact-series:bbbbbbb')).toBe(true));
       await act(async () => pending.get('artifact-series:aaaaaaa')!(new Response(JSON.stringify({ history: oldSeries.history }), {
         headers: { 'content-type': 'application/json' },

@@ -1,0 +1,11 @@
+.change-status-letter {
+  flex: none;
+  font: 600 var(--text-xs)/1 var(--font-mono);
+}
+
+.change-status-letter--added { color: var(--diff-added-fg); }
+.change-status-letter--deleted { color: var(--diff-removed-fg); }
+.change-status-letter--modified,
+.change-status-letter--type_changed { color: var(--diff-modified-fg); }
+.change-status-letter--renamed,
+.change-status-letter--copied { color: var(--accent-fg); }

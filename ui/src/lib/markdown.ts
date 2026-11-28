@@ -115,12 +115,17 @@ export function renderInlineMarkdown(source: string): string {
   return html;
 }
 
-/**
- * Clear the render caches. Exposed for tests and for any future consumer that
- * needs to force re-rendering (e.g. if the sanitizer configuration changes at
- * runtime). Not used on the normal render path.
- */
-export function __clearMarkdownRenderCache(): void {
-  blockCache.clear();
-  inlineCache.clear();
+/** `src` as plain text: its Markdown syntax and markup removed. */
+export function stripMarkdownText(src: string | null | undefined): string {
+  if (!src) return '';
+  return src
+    .replace(/```[\s\S]*?```/g, ' ')
+    .replace(/`([^`]+)`/g, '$1')
+    .replace(/!\[([^\]]*)\]\([^)]+\)/g, '$1')
+    .replace(/\[([^\]]+)\]\([^)]+\)/g, '$1')
+    .replace(/^[\s>#*-]+/gm, '')
+    .replace(/[*_~]{1,3}/g, '')
+    .replace(/<[^>]+>/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
 }

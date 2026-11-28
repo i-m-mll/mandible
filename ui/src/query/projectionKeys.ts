@@ -5,7 +5,7 @@ const sortedSet = <T extends string>(values: readonly T[] | undefined): T[] | un
   values?.length ? [...new Set(values)].sort() : undefined;
 const csvSet = (value: string | undefined) => sortedSet(value?.split(',').map((part) => part.trim()).filter(Boolean))?.join(',');
 
-export function normalizeGraphInput(input: GraphQueryParams = {}): GraphQueryParams {
+function normalizeGraphInput(input: GraphQueryParams = {}): GraphQueryParams {
   return {
     mode: input.mode ?? 'issue',
     repo: csvSet(input.repo), branch: csvSet(input.branch), since: input.since || undefined,

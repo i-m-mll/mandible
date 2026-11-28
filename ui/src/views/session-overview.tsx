@@ -1,4 +1,5 @@
 import { FrameHeaderPortal, useFrameHeaderHost } from '../components/shared/FrameHeader';
+import { DetailPaneRow } from '../components/shared/DetailPaneShell';
 import { formatSessionExecution } from "../../../src/session-execution-format";
 import { acquireSharedSse } from "../sse-shared";
 // Session Overview: one page per agent session, for every provider. The page
@@ -7,8 +8,7 @@ import { acquireSharedSse } from "../sse-shared";
 // /overview?session=<ref> selection, else the tab-local agent_session
 // binding. A prefix naming several sessions lists them to pick from. The
 // binding is display/navigation-only: it is never attached to a mutation.
-import type { ComponentChildren } from 'preact';
-import { useCallback, useEffect, useRef, useState } from 'preact/hooks';
+import { type ReactNode, useCallback, useEffect, useRef, useState } from 'react';
 import { AppOperationalNoticeOutlet, useLiveLoad, useRouteLoad } from '../app-shell';
 import { refreshAbandoned } from '../lib/coalesced-refresh';
 import { DetailPaneNotice } from '../components/shared/DetailPaneNotice';
@@ -32,8 +32,10 @@ import { currentRoute, replaceRoute, routeWithParams, shortRouteId, viewHref } f
 import { resourceRefHref } from '../resource-refs';
 import type { SessionRecord } from '../types/session';
 import { CollapsiblePanel } from '../components/shared/CollapsiblePanel';
-import { DetailPaneHeader } from '../components/shared/DetailPaneHeader';
-import { DetailPaneModal } from '../components/shared/DetailPaneModal';
+import { DetailPaneHeader, metadataItems } from '../components/shared/DetailPaneHeader';
+import { command, useRegisterCommands, type RegistryCommand } from '../commands';
+import { StatusIndicator } from '@window-shell/react/indicators';
+import { issueState, sessionState, workUnitState } from '../components/shared/status';
 
 export type ManagedConversationOverview = {
   conversation: Pick<Conversation, 'id' | 'title' | 'source' | 'cwd' | 'branch' | 'model' | 'started_at'> & { source_path?: string };
@@ -114,10 +116,6 @@ function ExecutionObservation({ session }: { session: SessionSummary }): JSX.Ele
   </div>;
 }
 
-function LivenessBadge({ liveness }: { liveness: SessionSummary['liveness'] }): JSX.Element {
-  return <span className={`session-overview-badge session-overview-badge--${liveness}`}>{liveness}</span>;
-}
-
 function sessionLabel(session: SessionSummary): string {
   if (session.title) return session.title;
   if (session.cwd) return session.cwd.replace(/\\/g, '/').replace(/\/+$/, '').split('/').at(-1) || 'Session';
@@ -134,9 +132,7 @@ function IssueRow({ issue }: { issue: SessionOverviewLinkedIssue }): JSX.Element
       </td>
       <td className="session-overview__cell-grow">{issue.title}</td>
       <td>
-        <span className={`session-overview-badge session-overview-badge--${issue.status}`}>
-          {issue.status}
-        </span>
+        <StatusIndicator entry={issueState(issue.status, null)} display="icon" />
       </td>
       <td>{issue.link_type}</td>
       <td>{formatTimestamp(issue.last_seen_at ?? issue.created_at)}</td>
@@ -151,9 +147,7 @@ function WorkUnitRow({ unit }: { unit: SessionOverviewWorkUnit }): JSX.Element {
       <td>{unit.repo_id}</td>
       <td className="session-overview__cell-grow">{unit.branch ?? '—'}</td>
       <td>
-        <span className={`session-overview-badge session-overview-badge--${unit.state}`}>
-          {unit.state}
-        </span>
+        <StatusIndicator entry={workUnitState(unit.state)} display="icon" />
       </td>
       <td>{unit.kind}</td>
       <td>{formatTimestamp(unit.created_at)}</td>
@@ -168,7 +162,7 @@ function ChildRow({ child }: { child: SessionDescendant }): JSX.Element {
         <a href={overviewHref(child.id)}>{shortUuid(child.id)}</a>
       </td>
       <td>{child.provider ?? '—'}</td>
-      <td><LivenessBadge liveness={child.liveness} /><ExecutionObservation session={child} /></td>
+      <td><StatusIndicator entry={sessionState(child.liveness)} display="icon" /><ExecutionObservation session={child} /></td>
       <td className="session-overview__cell-grow">{child.agent ? `${child.agent} · ` : ''}{child.title ?? child.branch ?? '—'}</td>
       <td>{child.depth}</td>
       <td>{formatTimestamp(child.last_activity ?? child.started_at)}</td>
@@ -203,7 +197,7 @@ function SectionTable({
   columns: string[];
   count: number;
   emptyText: string;
-  children?: ComponentChildren;
+  children?: ReactNode;
 }): JSX.Element {
   const [expanded, setExpanded] = useState(true);
   return (
@@ -278,9 +272,7 @@ function SessionPicker({
             <button type="button" onClick={() => onSelect(id)}>
               <span className="session-overview__picker-id">{shortUuid(id)}</span>
               <span className="session-overview__picker-app">{session.app ?? '?'}</span>
-              <span className={`session-overview-badge session-overview-badge--${session.status ?? 'unknown'}`}>
-                {session.status ?? '?'}
-              </span>
+              <StatusIndicator entry={sessionState(session.status ?? 'unknown')} display="icon" />
               <span className="session-overview__picker-task">
                 {session.task ?? session.branch ?? session.cwd ?? ''}
               </span>
@@ -295,7 +287,7 @@ function SessionPicker({
 function SessionFacts({ session }: { session: SessionSummary }): JSX.Element {
   return (
     <dl className="session-overview__facts">
-      <div><dt>Status</dt><dd><LivenessBadge liveness={session.liveness} /></dd></div>
+      <div><dt>Status</dt><dd><StatusIndicator entry={sessionState(session.liveness)} display="state" /></dd></div>
       <div><dt>Execution</dt><dd><ExecutionObservation session={session} /></dd></div>
       <div><dt>Provider</dt><dd>{session.provider ?? '—'}</dd></div>
       <div><dt>Branch</dt><dd>{overviewBranch(session.branch)}</dd></div>
@@ -308,6 +300,25 @@ function SessionFacts({ session }: { session: SessionSummary }): JSX.Element {
       ) : null}
     </dl>
   );
+}
+
+const NO_SESSION_COMMANDS: readonly RegistryCommand[] = [];
+
+/** The session's metadata for its header's ellipsis. */
+function sessionMetadata(session: SessionSummary, agentBinding: string | null): { label: string; value: ReactNode }[] {
+  return [
+    { label: 'Execution', value: <ExecutionObservation session={session} /> },
+    { label: 'Cwd', value: <span className="session-overview__path">{session.cwd ?? '—'}</span> },
+    { label: 'Started', value: formatTimestamp(session.started_at) },
+    { label: 'Last activity', value: formatTimestamp(session.last_activity) },
+    ...(session.agent ? [{ label: 'Agent', value: session.agent }] : []),
+    { label: 'Agent binding', value: agentBinding ?? '—' },
+    ...(session.process ? [{
+      label: 'Process', value: `${session.process.status}${session.process.pid ? ` · pid ${session.process.pid}` : ''}`,
+    }] : []),
+    { label: 'Process session', value: session.process?.id ?? '—' },
+    { label: 'Conversation', value: session.conversation_id ?? '—' },
+  ];
 }
 
 function OverviewSections({ overview }: { overview: SessionOverview }): JSX.Element {
@@ -379,7 +390,6 @@ export function SessionOverviewView({
   const [result, setResult] = useState<{ ref: string | null; state: OverviewState; error?: string }>({ ref: null, state: { kind: 'idle' } });
   const state: OverviewState = result.ref === selectedRef ? result.state : selectedRef ? { kind: 'loading' } : { kind: 'idle' };
   const [pickerError, setPickerError] = useState<string | null>(null);
-  const [metadataOpen, setMetadataOpen] = useState(false);
   const scrollOwnerRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
@@ -442,59 +452,33 @@ export function SessionOverviewView({
   }, [routeRef]);
 
   const session = state.kind === 'resolved' ? state.overview.session : null;
+  const sessionCommands: readonly RegistryCommand[] = session && !embedded ? [
+    command('session.change', { enabled: true, run: handleClearSelection }),
+  ] : NO_SESSION_COMMANDS;
+  useRegisterCommands(sessionCommands);
   const sharedHeader = !embedded && session ? (
     <DetailPaneHeader
-      variant="standard"
-      identity={{
-        entityLabel: 'Session',
-        displayRef: session.provider ?? 'session',
-        canonicalRef: session.id,
-        copyRef: session.id,
-        copyLabel: 'Copy session id',
-      }}
+      variant="entity"
+      identity={{ ref: session.id }}
       title={sessionLabel(session)}
-      status={<><LivenessBadge liveness={session.liveness} /><ExecutionObservation session={session} /></>}
-      actions={(
-        <details className="session-overview__menu">
-          <summary aria-label="Session actions" title="Session actions">•••</summary>
-          <div role="menu" className="app-anchored-menu session-overview__menu-items">
-            <button type="button" role="menuitem" onClick={() => setMetadataOpen(true)}>Show metadata</button>
-            <button type="button" role="menuitem" onClick={handleClearSelection}>Change session</button>
-          </div>
-        </details>
-      )}
-      actionsLabel="Session actions"
-      secondaryMetadata={<SessionFacts session={session} />}
+      state={{ entry: sessionState(session.liveness) }}
+      metadata={metadataItems(session.provider, overviewBranch(session.branch), formatSessionExecution(session.execution))}
+      menu={{ commands: sessionCommands, metadata: sessionMetadata(session, agentBinding) }}
     />
   ) : !embedded ? <DetailPaneHeader variant="compact" title="Session Overview" /> : null;
 
-  const frameHeaderHost = useFrameHeaderHost(!embedded && !session);
+  const frameHeaderHost = useFrameHeaderHost(!embedded);
   const errorMessage = state.kind === 'error' ? state.message : (result.ref === selectedRef ? result.error : null) ?? pickerError;
 
   return (
     <div ref={scrollOwnerRef} className={`view session-overview${embedded ? ' session-overview--embedded' : ''}`}>
-      {frameHeaderHost ? <FrameHeaderPortal host={frameHeaderHost}>{sharedHeader}</FrameHeaderPortal> : sharedHeader}
+      <DetailPaneRow>{frameHeaderHost ? <FrameHeaderPortal host={frameHeaderHost}>{sharedHeader}</FrameHeaderPortal> : sharedHeader}</DetailPaneRow>
       <AppOperationalNoticeOutlet registerAsMain={!embedded} />
       {errorMessage ? (
         <DetailPaneNotice severity="error" density="compact" title="Session overview unavailable">
           {errorMessage}
         </DetailPaneNotice>
       ) : null}
-      <DetailPaneModal
-        open={!embedded && metadataOpen}
-        onClose={() => setMetadataOpen(false)}
-        titleId="session-overview-metadata-title"
-        title="Session metadata"
-        closeLabel="Close session metadata"
-        embeddedFallback={{ scrollOwnerRef }}
-      >
-        <dl className="session-overview__metadata">
-          <div><dt>Session id</dt><dd>{session?.id ?? '—'}</dd></div>
-          <div><dt>Agent binding</dt><dd>{agentBinding ?? '—'}</dd></div>
-          <div><dt>Process session</dt><dd>{session?.process?.id ?? '—'}</dd></div>
-          <div><dt>Conversation</dt><dd>{session?.conversation_id ?? '—'}</dd></div>
-        </dl>
-      </DetailPaneModal>
 
       {!managedConversation && selectedRef && state.kind === 'not-found' ? (
         <div className="session-overview__binding" role="status">
@@ -515,7 +499,7 @@ export function SessionOverviewView({
                 <button type="button" onClick={() => handleSelect(candidate.id)}>
                   <span className="session-overview__picker-id">{shortUuid(candidate.id)}</span>
                   <span className="session-overview__picker-app">{candidate.provider ?? '?'}</span>
-                  <LivenessBadge liveness={candidate.liveness} />
+                  <StatusIndicator entry={sessionState(candidate.liveness)} display="icon" />
                   <span className="session-overview__picker-task">{candidate.title ?? candidate.cwd ?? ''}</span>
                 </button>
               </li>

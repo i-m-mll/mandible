@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { act, cleanup, render, waitFor } from './helpers/dom';
 import { afterEach, expect, it, vi } from 'vitest';
-import { useCallback } from 'preact/hooks';
+import { useCallback } from 'react';
 import { useReadingViewport } from '../ui/src/chat/useReadingViewport';
 import type { ReadingGeometry } from '../ui/src/chat/useReadingGeometry';
 

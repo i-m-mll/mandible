@@ -6,21 +6,21 @@ import {
   type GraphEdgeStyleDescriptor,
 } from './edgeStyles';
 
-export type GraphSide = 'left' | 'right' | 'top' | 'bottom';
+type GraphSide = 'left' | 'right' | 'top' | 'bottom';
 
-export interface GraphPoint {
+interface GraphPoint {
   x: number
   y: number
 }
 
-export interface GraphRect {
+interface GraphRect {
   x: number
   y: number
   width: number
   height: number
 }
 
-export interface GraphLayoutOptions {
+interface GraphLayoutOptions {
   nodeWidth?: number
   nodeHeight?: number
   xStart?: number
@@ -34,7 +34,7 @@ export interface GraphLayoutOptions {
   singletonColumns?: number
 }
 
-export interface PositionedGraphNode {
+interface PositionedGraphNode {
   id: string
   type: string
   position: GraphPoint
@@ -73,7 +73,7 @@ export interface RoutedGraphEdge {
   synthetic?: boolean
 }
 
-export interface GraphLayoutResult {
+interface GraphLayoutResult {
   nodes: PositionedGraphNode[]
   edges: RoutedGraphEdge[]
 }
@@ -590,7 +590,7 @@ export function routeCrossesNonEndpointNodeBoxes(
   return false;
 }
 
-export function segmentIntersectsRectInterior(a: GraphPoint, b: GraphPoint, rect: GraphRect): boolean {
+function segmentIntersectsRectInterior(a: GraphPoint, b: GraphPoint, rect: GraphRect): boolean {
   const minX = Math.min(a.x, b.x);
   const maxX = Math.max(a.x, b.x);
   const minY = Math.min(a.y, b.y);

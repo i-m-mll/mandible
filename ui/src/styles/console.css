@@ -533,12 +533,6 @@
    Bug: aa35aeb
    ============================================================ */
 
-/* Keyframe: pulsing dot for active streaming */
-@keyframes stream-pulse {
-  0%, 100% { opacity: 1; }
-  50% { opacity: 0.3; }
-}
-
 /* Root container */
 .stream-renderer {
   display: flex;
@@ -776,20 +770,6 @@
   width: 100%;
 }
 
-:is(.tool-card--active > .compact-activity, .activity-group--active) > .activity-event-item > .activity-event-item__header .compact-activity__row > .compact-activity__icon {
-  color: var(--accent-blue, #3b82f6);
-  animation: tool-execution-pulse 1.2s ease-in-out infinite;
-}
-
-@keyframes tool-execution-pulse {
-  0%, 100% { opacity: 1; }
-  50% { opacity: .35; }
-}
-
-@media (prefers-reduced-motion: reduce) {
-  :is(.tool-card--active > .compact-activity, .activity-group--active) > .activity-event-item > .activity-event-item__header .compact-activity__row > .compact-activity__icon { animation: none; }
-}
-
 
 /* Jump-to-bottom floating button */
 .stream-renderer__scroll-btn {
@@ -824,18 +804,6 @@
 
 /* Message group — one per assistant turn */
 .message-group {}
-
-/* Thinking indicator: subtle pulsing label shown on the last streaming turn
-   when the assistant content includes a thinking block. */
-.message-group__thinking-indicator {
-  font-size: var(--text-xs);
-  font-weight: 500;
-  letter-spacing: 0;
-  color: var(--text-muted);
-  opacity: 0.7;
-  animation: stream-pulse 1.8s ease-in-out infinite;
-  margin-top: var(--space-2);
-}
 
 .message-group__content {
   display: flex;
@@ -1034,51 +1002,7 @@
 }
 
 .message-actions__overflow-menu {
-  margin: 0;
-  background: var(--bg-card);
-  border: 1px solid var(--neutral-alpha-10);
-  border-radius: var(--radius-chat-surface);
-  padding: 5px;
-  min-width: 160px;
-  box-shadow: var(--shadow-soft);
   pointer-events: auto;
-  font-family: var(--font-ui);
-  font-size: var(--font-ui-size);
-}
-
-.message-actions__overflow-item {
-  display: flex;
-  align-items: center;
-  gap: var(--space-2);
-  width: 100%;
-  padding: 7px 8px;
-  background: transparent;
-  border: 0;
-  border-radius: var(--radius-chat-surface);
-  font: inherit;
-  color: var(--text-primary);
-  cursor: pointer;
-  text-align: left;
-  white-space: nowrap;
-  transition: color 0.1s ease;
-}
-
-.message-actions__overflow-item:is(:hover, :focus-visible):not(:disabled) {
-  background: var(--neutral-alpha-05);
-}
-
-.message-actions__overflow-item:focus-visible {
-  outline: 2px solid var(--border-focus);
-  outline-offset: -2px;
-}
-
-.message-actions__overflow-item:disabled {
-  opacity: .45;
-  cursor: not-allowed;
-}
-
-.message-actions__overflow-item > .app-icon {
-  flex: 0 0 auto;
 }
 
 /* Bug: 02d701a — Selected message highlight */
@@ -1244,22 +1168,6 @@
 
 .composer__usage summary::-webkit-details-marker {
   display: none;
-}
-
-.stream-renderer__history-error {
-  position: absolute;
-  z-index: 2;
-  top: var(--space-3);
-  left: var(--space-5);
-  right: var(--space-5);
-  display: flex;
-  align-items: center;
-  gap: var(--space-3);
-  padding: var(--space-3);
-  background: var(--surface-raised);
-  color: var(--text-primary);
-  border: 1px solid var(--border-default);
-  border-radius: var(--radius-md);
 }
 
 .composer__usage-popover {

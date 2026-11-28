@@ -1,9 +1,9 @@
+import { command, unless, useRegisterCommands, type RegistryCommand } from '../commands';
+import { CommandMenuItems } from '../components/shared/CommandMenuItems';
 import { readingManifestOptions } from '../query/readingPresentation';
-import { NativeSelect } from '../components/shared/NativeSelect';
 import { Icon } from '../components/icons/Icon';
-import type { ComponentChildren, Ref } from 'preact';
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'preact/hooks';
-import { CancelledError, isCancelledError, useQuery, useQueryClient } from '@tanstack/preact-query';
+import { type ReactNode, type Ref, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type DragEvent as ReactDragEvent, type KeyboardEvent as ReactKeyboardEvent, type SyntheticEvent } from 'react';
+import { CancelledError, isCancelledError, useQuery, useQueryClient } from '@tanstack/react-query';
 import { ViewSidebar } from '../components/ViewSidebar';
 import { VIEW_SIDEBAR_GEOMETRY } from '../view-sidebar-geometry';
 import { SidebarSearchFilterHeader } from '../components/shared/SidebarSearchFilterHeader';
@@ -15,8 +15,8 @@ import {
   SidebarItemOverflowMenu,
   SidebarItemPinAction,
   SidebarItemRow,
-  type SidebarItemOverflowAction,
 } from '../components/shared/SidebarItemRow';
+import type { MandibleCommand } from '../commands';
 import type { OfficialProviderMarkKind } from '../components/shared/OfficialProviderMark';
 import {
   orderByPinnedIds,
@@ -31,6 +31,7 @@ import type {
   ConversationPositionWindow,
   ConversationSource,
   ConversationSidebarGroup,
+  SidebarCategory,
   ConversationSidebarConversation,
   CanonicalProject,
   WorkflowRun,
@@ -43,7 +44,6 @@ import {
   exportConversationBlocks,
   getConversationControl,
   getConversationLiveProjection,
-  getChatShownProjectsPreference,
   getProviderChat,
   getConversationSidebar,
   getConversations,
@@ -114,16 +114,15 @@ import {
   type NewChatProvider,
 } from '../chat';
 import { formatAbsoluteTime, truncate } from '../lib/format';
-import { useChatProjectDisclosure } from './chat-project-disclosure';
+import { stripMarkdownText } from '../lib/markdown';
+import { useSidebarFold } from '../components/shared/sidebar-fold';
 import { acquireSharedSse } from '../sse-shared';
 
 import {
   preferredProjectCheckout,
-  reconcileShownProjects,
   DEFAULT_CHAT_VIEW_STATE,
   CHAT_VIEW_STATE_KEY,
   normalizeChatViewState,
-  useChatProjectSelection,
   useChatViewState,
 } from './conversation-view-state';
 import { readPersistedViewState } from '../hooks/usePersistedViewState';
@@ -173,8 +172,17 @@ import { FullTextSearchError, type SearchSnapshot } from '../query/fullTextSearc
 import { queryClient as appQueryClient } from '../query/client';
 import { useSidebarOrderPreference } from '../hooks/useSidebarOrderPreference';
 import { useSidebarReorder } from '../hooks/useSidebarReorder';
-import type { SidebarReorderBinding } from '../components/shared/sidebar-order';
+import { reconcileSidebarOrder, type SidebarDragSource, type SidebarReorderBinding } from '../components/shared/sidebar-order';
+import { reorderProjects, SidebarCategoryNode, storedSidebarGroupBy, storedSidebarSort, useSidebarCategories, useSidebarGroupBy, useSidebarSort } from '../components/shared/SidebarArrangement';
+import { EntityFilterMenu, entityFilterCount, useEntityQuery } from '../components/shared/EntityFilterMenu';
+import { entityQueryModel, matchesEntityFilter, parseEntityFilter, type EntityFilter } from '../query/entity-filter';
+import { entitySortDirection, entitySortKey, type EntitySort } from '../query/entity-sort';
+import { useProjectLabels } from '../hooks/useProjectLabels';
+import { sidebarGroupByOptions, type SidebarGroupBy } from '../components/shared/sidebar-arrangement';
+import { CONVERSATION_DECLARATION, CONVERSATION_SOURCE_LABELS } from '../types/entity-metadata';
 import { ROUTE_DATA_FRESH_MS } from '../query/policy';
+import { StatusIndicator } from '@window-shell/react/indicators';
+import { stepState } from '../components/shared/status';
 
 // ── Toast notification ──
 
@@ -278,16 +286,16 @@ type ChatDetailFrameProps = {
   state: ChatDetailState;
   className?: string;
   bodyClassName?: string;
-  header: ComponentChildren;
+  header: ReactNode;
   headerRef?: Ref<HTMLElement>;
-  subheader?: ComponentChildren;
-  notice?: ComponentChildren;
-  overlayControl?: ComponentChildren;
-  overlays?: ComponentChildren;
+  subheader?: ReactNode;
+  notice?: ReactNode;
+  overlayControl?: ReactNode;
+  overlays?: ReactNode;
   ariaBusy?: boolean;
-  onDragOverCapture?: (event: JSX.TargetedDragEvent<HTMLElement>) => void;
-  onDropCapture?: (event: JSX.TargetedDragEvent<HTMLElement>) => void;
-  children: ComponentChildren;
+  onDragOverCapture?: (event: ReactDragEvent<HTMLElement>) => void;
+  onDropCapture?: (event: ReactDragEvent<HTMLElement>) => void;
+  children: ReactNode;
 };
 
 export function ChatDetailFrame({
@@ -340,11 +348,7 @@ function Toast({ toast, onDismiss }: { toast: ToastState; onDismiss: () => void 
 
 // ── Constants ──
 
-const SOURCE_LABELS: Record<ConversationSource, string> = {
-  claude_code: 'Claude',
-  codex: 'Codex',
-  antigravity: 'Antigravity',
-};
+const SOURCE_LABELS = CONVERSATION_SOURCE_LABELS;
 
 const SIDEBAR_PROVIDER_LABELS: Record<ConversationSource, string> = {
   claude_code: 'Claude',
@@ -354,19 +358,6 @@ const SIDEBAR_PROVIDER_LABELS: Record<ConversationSource, string> = {
 
 // ── Helpers ──
 
-function stripMarkdownText(src: string | null | undefined): string {
-  if (!src) return '';
-  return src
-    .replace(/```[\s\S]*?```/g, ' ')
-    .replace(/`([^`]+)`/g, '$1')
-    .replace(/!\[([^\]]*)\]\([^)]+\)/g, '$1')
-    .replace(/\[([^\]]+)\]\([^)]+\)/g, '$1')
-    .replace(/^[\s>#*-]+/gm, '')
-    .replace(/[*_~]{1,3}/g, '')
-    .replace(/<[^>]+>/g, ' ')
-    .replace(/\s+/g, ' ')
-    .trim();
-}
 
 export function getConversationTitle(conversation: Conversation | null | undefined): string {
   const raw = conversation?.title || 'Untitled';
@@ -402,26 +393,41 @@ export function applyConversationSearchParams(
 
 type ConversationSidebarRequestState = {
   limit: number;
-  projectIds: string[];
-  lifecycle: 'active' | 'archived';
+  groupBy: SidebarGroupBy;
   pinnedConversationIds: string[] | null;
+  /** Every chat in a category, so each loads whichever page its group is on. */
+  placedConversationIds: string[];
   previewPinOverrides: Record<string, boolean>;
   previewMutationsRejected: boolean;
-  sourceFilter: ConversationSource | 'all';
-  starredOnly: boolean;
-  hideEmpty: boolean;
-  search: string;
+  query: string;
   searchMode: 'title' | 'full';
-  sort: 'date' | 'blocks';
+  sort: EntitySort;
 };
 
+const CHAT_QUERY_MODEL = entityQueryModel(CONVERSATION_DECLARATION);
+
+/** The lifecycle a Chat query shows; the sidebar request reads one lifecycle at a time. */
+function chatLifecycle(filter: EntityFilter): 'active' | 'archived' {
+  return filter.values.lifecycle?.[0] === 'archived' ? 'archived' : 'active';
+}
+
+/**
+ * The constraints the loaded rows are filtered by: those the sidebar request cannot express. The request applies the
+ * lifecycle and, by default, hides empty chats; a spawned chat stays visible while empty.
+ */
+function loadedChatFilter(filter: EntityFilter): EntityFilter {
+  const empty = filter.values.empty?.[0] === 'yes' ? ['yes'] : ['all'];
+  return { text: '', values: { ...filter.values, lifecycle: [chatLifecycle(filter)], empty } };
+}
+
 function buildConversationSidebarFilters(state: ConversationSidebarRequestState): ConversationSidebarFilters {
+  const filter = parseEntityFilter(CHAT_QUERY_MODEL, state.query);
   const params: Parameters<typeof getConversationSidebar>[0] = {
     limit: state.limit,
-    sort: state.sort === 'blocks' ? 'block_count' : 'started_at',
+    sort: entitySortKey(state.sort) === 'blocks' ? 'block_count' : 'started_at',
     exclude_subagents: true,
-    project_ids: state.projectIds,
-    lifecycle: state.lifecycle,
+    group_by: state.groupBy === 'project' ? 'project' : state.groupBy === 'field:source' ? 'source' : 'none',
+    lifecycle: chatLifecycle(filter),
   };
   if (state.previewMutationsRejected) {
     const pinnedIds = new Set(state.pinnedConversationIds ?? []);
@@ -432,10 +438,12 @@ function buildConversationSidebarFilters(state: ConversationSidebarRequestState)
   } else if (state.pinnedConversationIds !== null) {
     params.pinned_ids = state.pinnedConversationIds;
   }
-  if (state.sourceFilter !== 'all') params.source = state.sourceFilter;
-  if (state.starredOnly) params.starred = true;
-  if (state.hideEmpty) params.min_blocks = 1;
-  applyConversationSearchParams(params, state.search, state.searchMode);
+  if (state.placedConversationIds.length > 0) params.placed_ids = state.placedConversationIds;
+  const sources = filter.values.source ?? [];
+  if (sources.length === 1) params.source = sources[0];
+  if (filter.values.starred?.[0] === 'yes') params.starred = true;
+  if (!filter.values.empty?.length) params.min_blocks = 1;
+  applyConversationSearchParams(params, filter.text, state.searchMode);
   return params;
 }
 
@@ -479,51 +487,26 @@ export async function warmInitialData(
   params: Record<string, string>,
   context: ConversationWarmupContext = {},
 ): Promise<void> {
-  const [projectSnapshot, shownPreference, sidebarOrder] = await Promise.all([
-    listCanonicalProjects({ warm: true })
-      .then((projects) => ({ projects, loaded: true }))
-      .catch(() => ({ projects: [] as CanonicalProject[], loaded: false })),
-    getChatShownProjectsPreference({ warm: true }),
-    getSidebarOrderPreference({ warm: true }).catch(() => null),
-  ]);
-  const { projects, loaded: projectsLoaded } = projectSnapshot;
+  const sidebarOrder = await getSidebarOrderPreference({ warm: true }).catch(() => null);
   const storedViewState = readPersistedViewState(
     CHAT_VIEW_STATE_KEY,
     normalizeChatViewState,
-    { ...DEFAULT_CHAT_VIEW_STATE, shownProjects: [] },
+    DEFAULT_CHAT_VIEW_STATE,
   );
-  const shownProjects = shownPreference.revision === 0 && storedViewState.shownProjects.length > 0
-    ? storedViewState.shownProjects
-    : shownPreference.value;
-  const reconciledShownProjects = projectsLoaded
-    ? reconcileShownProjects(shownProjects, projects)
-    : shownProjects;
-  const registeredSelections = new Set(projects.flatMap((project) => {
-    const checkout = preferredProjectCheckout(project);
-    return checkout ? [`${project.id}\0${checkout.id}`] : [];
-  }));
-  const projectIds = [...new Set(projectsLoaded
-    ? reconciledShownProjects
-      .filter((shown) => registeredSelections.has(`${shown.projectId}\0${shown.checkoutId}`))
-      .map((shown) => shown.projectId)
-    : reconciledShownProjects.map((shown) => shown.projectId))];
   const previewMutationsRejected = Boolean(
     context.instanceInfo
     && context.instanceInfo.allowed_effects?.includes('ledger:write') !== true,
   );
   const filters = buildConversationSidebarFilters({
     limit: context.sidebarGroupLimit ?? normalizeSidebarGroupLimit(undefined),
-    projectIds,
-    lifecycle: storedViewState.conversationLifecycle,
-    pinnedConversationIds: sidebarOrder?.value.pinnedConversationIds ?? null,
+    groupBy: storedSidebarGroupBy('chat', CHAT_GROUP_BY_OPTIONS),
+    pinnedConversationIds: sidebarOrder?.value.pins.chat ?? null,
+    placedConversationIds: (sidebarOrder?.value.categories.chat ?? []).flatMap((category) => category.itemIds),
     previewPinOverrides: storedViewState.previewPinOverrides,
     previewMutationsRejected,
-    sourceFilter: 'all',
-    starredOnly: false,
-    hideEmpty: true,
-    search: '',
+    query: storedViewState.sidebarQuery,
     searchMode: 'title',
-    sort: 'date',
+    sort: storedSidebarSort('chat', CONVERSATION_DECLARATION),
   });
   const warmResults = await Promise.allSettled([
     appQueryClient.fetchQuery({
@@ -600,10 +583,6 @@ function registeredChatProjects(projects: CanonicalProject[]): RegisteredChatPro
       || left.checkoutId.localeCompare(right.checkoutId));
 }
 
-function registeredProjectSelectionValue(project: RegisteredChatProject): string {
-  return `${encodeURIComponent(project.id)}:${encodeURIComponent(project.checkoutId)}`;
-}
-
 function isSubagentConversation(conversation: Conversation): boolean {
   const sourcePath = normalizePathish(conversation.source_path).toLowerCase();
   const projectPath = normalizePathish(conversation.project_path).toLowerCase();
@@ -655,6 +634,8 @@ function getCanonicalConversationProjectId(conversation: Conversation): string |
   const projectId = (conversation as Partial<ConversationSidebarConversation>).canonical_project_id;
   return typeof projectId === 'string' && projectId ? projectId : null;
 }
+const CHAT_GROUP_BY_OPTIONS = sidebarGroupByOptions(CONVERSATION_DECLARATION);
+
 type ChatProjectGroup = {
   key: string;
   label: string;
@@ -665,10 +646,13 @@ type ChatProjectGroup = {
   canonicalProjectId?: string;
   canonicalProjectKey?: string;
 };
-type ChatSectionId = 'pinned' | 'projects' | 'chats';
 type ChatSidebarSections = {
   pinned: ChatProjectGroup | null;
-  projects: ChatProjectGroup[];
+  /** The user's categories, in their order. */
+  categories: Array<{ category: SidebarCategory; entries: ChatEntry[] }>;
+  /** The Group-by nodes: projects in the shared project order, or one node per field value. */
+  groups: ChatProjectGroup[];
+  /** Chats with no group, which follow the nodes. */
   chats: ChatProjectGroup | null;
 };
 function conversationShell(conversation: Conversation): ConversationWithDetails {
@@ -945,10 +929,6 @@ function buildWorkflowActivityItems(
   });
 }
 
-function statusClass(status: string): string {
-  return status.replace(/[^a-z0-9_-]/gi, '').toLowerCase() || 'pending';
-}
-
 function WorkflowRunDialog({
   workflow,
   onClose,
@@ -999,7 +979,7 @@ function WorkflowRunDialog({
     }
   };
 
-  const handleKeyDown = (event: JSX.TargetedKeyboardEvent<HTMLDivElement>): void => {
+  const handleKeyDown = (event: ReactKeyboardEvent<HTMLDivElement>): void => {
     if (event.key === 'Escape') {
       event.preventDefault();
       onClose();
@@ -1048,7 +1028,7 @@ function WorkflowRunDialog({
             <h3 id="workflow-modal-title" className="workflow-modal__title">{workflow.workflow_name}</h3>
             <div className="workflow-modal__meta">
               <span>{workflow.completed_workers}/{workflow.total_workers}</span>
-              <span className={`workflow-status workflow-status--${statusClass(workflow.status)}`}>{workflow.status}</span>
+              <StatusIndicator entry={stepState(workflow.status)} display="state" />
               {workflow.total_tokens != null && <span>{workflow.total_tokens.toLocaleString()} tokens</span>}
             </div>
           </div>
@@ -1079,7 +1059,7 @@ function WorkflowRunDialog({
                 <span className="workflow-phase__title">{phase.title}</span>
                 <span className="workflow-phase__meta">
                   {phase.completed_count}/{phase.worker_count}
-                  <span className={`workflow-status workflow-status--${statusClass(phase.status)}`}>{phase.status}</span>
+                  <StatusIndicator entry={stepState(phase.status)} display="icon" />
                 </span>
               </button>
             ))}
@@ -1092,18 +1072,18 @@ function WorkflowRunDialog({
               <button
                 key={worker.id}
                 type="button"
-                className={`workflow-worker workflow-worker--${statusClass(worker.status)}${index === selectedWorkerIndex ? ' workflow-worker--selected' : ''}`}
+                className={`workflow-worker${index === selectedWorkerIndex ? ' workflow-worker--selected' : ''}`}
                 onClick={() => {
                   setSelectedWorkerIndex(index);
                   setFocusColumn('workers');
                 }}
-                onDblClick={() => {
+                onDoubleClick={() => {
                   if (worker.conversation_id) onNavigate(worker.conversation_id);
                 }}
               >
                 <span className="workflow-worker__top">
                   <span className="workflow-worker__label">{worker.label}</span>
-                  <span className={`workflow-status workflow-status--${statusClass(worker.status)}`}>{worker.status}</span>
+                  <StatusIndicator entry={stepState(worker.status)} display="icon" />
                 </span>
                 <span className="workflow-worker__meta">
                   {worker.model && <span>{worker.model}</span>}
@@ -1169,7 +1149,7 @@ function ConversationMetadataModal({
           <div><span className="conv-info-grid__label">Conversation</span><span>{conversation.title}</span></div>
           {status && <div><span className="conv-info-grid__label">Status</span><span>{status}</span></div>}
           {conversation.cwd && <div><span className="conv-info-grid__label">Cwd</span><span className="conv-info-grid__mono">{conversation.cwd}</span></div>}
-          {failure && <div role="alert"><span className="conv-info-grid__label">Failure</span><span>{failure}</span></div>}
+          {failure && <div><span className="conv-info-grid__label">Failure</span><span>{failure}</span></div>}
           <div>
             <span className="conv-info-grid__label">Provider</span>
             <span>{SOURCE_LABELS[conversation.source] ?? conversation.source}</span>
@@ -1249,7 +1229,7 @@ export function ConversationDetail({
   creationReceipt?: ConversationSpawnReceipt | null;
   onRetryCreation?: () => void;
   onUnavailable?: (conversationId: string) => void;
-  externalNotice?: ComponentChildren;
+  externalNotice?: ReactNode;
 }): JSX.Element {
   const queryClient = useQueryClient(appQueryClient);
   // The sidebar descriptor is published back through the app shell. Keep its
@@ -1289,7 +1269,9 @@ export function ConversationDetail({
     previewTarget: null,
     tab: 'overview',
   });
-  const [rightSidebarState, updateRightSidebarState] = useAppRightSidebarState('chat', { open: true, width: 420 });
+  const [rightSidebarState, updateRightSidebarState] = useAppRightSidebarState('chat', { open: true, width: 420 }, {
+    minWidth: CHAT_DETAIL_PREVIEW_MIN_WIDTH,
+  });
 
   // Bug: 84cd5ae — linked issue pills in conversation detail
   const [sessionIssueLinks, setSessionIssueLinks] = useState<Array<{ issue_id: string; repo_id: string }>>([]);
@@ -2053,17 +2035,10 @@ export function ConversationDetail({
     [activeWorkflowId, workflows],
   );
 
-  useEffect(() => {
-    if (!conversation?.parent_conversation_id) return undefined;
-    const parentId = conversation.parent_conversation_id;
-    const handleKeyDown = (event: KeyboardEvent) => {
-      if (event.key !== 'Escape') return;
-      event.preventDefault();
-      onNavigate(parentId);
-    };
-    window.addEventListener('keydown', handleKeyDown);
-    return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [conversation?.parent_conversation_id, onNavigate]);
+  const parentConversationId = conversation?.parent_conversation_id;
+  useRegisterCommands(parentConversationId ? [command('chat.parent', {
+    enabled: true, run: () => onNavigate(parentConversationId),
+  })] : []);
 
   const handleStarToggle = async () => {
     if (!conversation) return;
@@ -2209,10 +2184,10 @@ export function ConversationDetail({
     attachmentImportQueueRef.current = attachmentImportQueueRef.current.then(runBatch, runBatch);
   }, [canImportAttachments, continueBusy, conversationId, submitIntent?.state]);
 
-  const handleFileDragOver = useCallback((event: JSX.TargetedDragEvent<HTMLElement>) => {
+  const handleFileDragOver = useCallback((event: ReactDragEvent<HTMLElement>) => {
     if (event.dataTransfer?.types.includes('Files')) event.preventDefault();
   }, []);
-  const handleFileDrop = useCallback((event: JSX.TargetedDragEvent<HTMLElement>) => {
+  const handleFileDrop = useCallback((event: ReactDragEvent<HTMLElement>) => {
     if (!event.dataTransfer?.types.includes('Files')) return;
     event.preventDefault();
     event.stopPropagation();
@@ -2324,7 +2299,7 @@ export function ConversationDetail({
     if (submitIntent?.state === 'waiting') void dispatchSubmitIntent(submitIntent);
   }, [dispatchSubmitIntent, submitIntent]);
 
-  const handleContinueSubmit = useCallback((event: JSX.TargetedEvent<HTMLFormElement, Event>) => {
+  const handleContinueSubmit = useCallback((event: SyntheticEvent<HTMLFormElement>) => {
     event.preventDefault();
     if (pendingAttachmentImportsRef.current) {
       setContinueError('Wait for attachments to finish importing before sending.');
@@ -2367,7 +2342,7 @@ export function ConversationDetail({
     setSubmitIntent(intent);
   }, [sendBlocked, continueDraft, draftAttachments, control?.capability.kind, latestDagUuid, projectPendingIntent, submitIntent, conversationId, managedControlState.draft]);
 
-  const handleComposerKeyDown = useCallback((event: JSX.TargetedKeyboardEvent<HTMLTextAreaElement>) => {
+  const handleComposerKeyDown = useCallback((event: ReactKeyboardEvent<HTMLTextAreaElement>) => {
     if (event.key !== 'Enter') return;
     if (event.shiftKey && !event.metaKey && !event.ctrlKey) return;
     event.preventDefault();
@@ -2388,6 +2363,29 @@ export function ConversationDetail({
     const sessionId = linkedConsoleSession?.id ?? conversation?.session_id;
     navigateTo(viewHref('graph', { mode: 'activity', focus: sessionId ? `session:${sessionId}` : null }));
   }, [conversation?.session_id, linkedConsoleSession?.id]);
+
+  const resumable = control?.capability.kind === 'provider-session-resume'
+    || control?.capability.kind === 'message-anchor-resume';
+  const chatCommands: readonly RegistryCommand[] = conversation ? [
+    command('chat.showMetadata', { enabled: true, run: () => setInfoOpen(true) }),
+    command('chat.toggleArchived', {
+      display: Boolean(conversation.archived_at), ...unless(archiveBusy && 'Archiving'), run: () => { void handleArchive(); },
+    }),
+    command('chat.copyMarkdown', {
+      display: exportLoading && exportIntent === 'copy', ...unless(exportLoading && 'Exporting'),
+      run: () => { void runMarkdownAction('copy'); },
+    }),
+    command('chat.openMarkdown', {
+      display: exportLoading && exportIntent === 'open', ...unless(exportLoading && 'Exporting'),
+      run: () => { void runMarkdownAction('open'); },
+    }),
+    command('chat.toggleStar', { display: conversation.starred, enabled: true, run: () => { void handleStarToggle(); } }),
+    command('chat.showInGraph', { enabled: true, run: navigateToGraph }),
+    ...linkedConsoleSession && resumable ? [command('chat.resumeInMandible', {
+      enabled: true, run: () => navigateTo(viewHref('console', { session: linkedConsoleSession.id })),
+    })] : [],
+  ] : NO_CHAT_COMMANDS;
+  useRegisterCommands(chatCommands);
 
   const retryLoad = useCallback(() => {
     if (error) setNavigationError(error);
@@ -2532,55 +2530,9 @@ export function ConversationDetail({
             onClick={() => setActionsOpen((prev) => !prev)}
           />
           {actionsOpen && (
-            <div
-                ref={actionsMenuRef}
-                className="conv-actions__menu app-anchored-menu"
-                role="menu"
-                popover="manual"
-                style={actionsMenuStyle}
-              >
-                <button type="button" role="menuitem" onClick={() => { setInfoOpen(true); setActionsOpen(false); }}>
-                  View metadata
-                </button>
-                <button type="button" role="menuitem" disabled={archiveBusy} onClick={() => { void handleArchive(); setActionsOpen(false); }}>
-                  {conversation.archived_at ? 'Restore' : 'Archive'}
-                </button>
-                <button
-                  type="button"
-                  role="menuitem"
-                  disabled={exportLoading}
-                  onClick={() => { void runMarkdownAction('copy'); }}
-                >
-                  {exportLoading && exportIntent === 'copy' ? 'Copying markdown…' : 'Copy markdown'}
-                </button>
-                <button
-                  type="button"
-                  role="menuitem"
-                  disabled={exportLoading}
-                  onClick={() => { void runMarkdownAction('open'); }}
-                >
-                  {exportLoading && exportIntent === 'open' ? 'Opening markdown…' : 'Open markdown'}
-                </button>
-                <button type="button" role="menuitem" onClick={() => { void handleStarToggle(); setActionsOpen(false); }}>
-                  {conversation.starred ? 'Unstar' : 'Star'}
-                </button>
-                <button type="button" role="menuitem" onClick={() => { navigateToGraph(); setActionsOpen(false); }}>
-                  Show in graph
-                </button>
-                {linkedConsoleSession
-                  && (control?.capability.kind === 'provider-session-resume'
-                    || control?.capability.kind === 'message-anchor-resume') && (
-                  <button
-                    type="button"
-                    role="menuitem"
-                    onClick={() => {
-                      navigateTo(viewHref('console', { session: linkedConsoleSession.id }));
-                      setActionsOpen(false);
-                    }}
-                  >
-                    Resume in Mandible
-                  </button>
-                )}
+            <div ref={actionsMenuRef} className="detail-pane-menu app-anchored-menu" role="menu" popover="manual"
+              style={actionsMenuStyle}>
+              <CommandMenuItems commands={chatCommands} onClose={() => setActionsOpen(false)} />
             </div>
           )}
         </div>
@@ -2610,7 +2562,7 @@ export function ConversationDetail({
           <textarea
             className="conv-compose__input"
             value={continueDraft}
-            onInput={(event) => { const result = setDraftText(conversationId, event.currentTarget.value); if (!result.ok) setContinueError(result.error); }}
+            onChange={(event) => { const result = setDraftText(conversationId, event.currentTarget.value); if (!result.ok) setContinueError(result.error); }}
             onKeyDown={handleComposerKeyDown}
             placeholder="Message..."
             disabled={!canEditDraft}
@@ -2873,6 +2825,8 @@ function ChatEntryItem({
   onRenameSession,
   onOpenExternally,
   onToggleArchived,
+  categoryCommands = [],
+  drag,
   reorder,
 }: {
   entry: ChatEntry;
@@ -2885,6 +2839,8 @@ function ChatEntryItem({
   onRenameSession?: (label: string | null) => void;
   onOpenExternally?: () => void;
   onToggleArchived?: () => void;
+  categoryCommands?: readonly MandibleCommand[];
+  drag?: SidebarDragSource;
   reorder?: SidebarReorderBinding;
 }): JSX.Element {
   const conversation = entry.conversation;
@@ -2893,7 +2849,8 @@ function ChatEntryItem({
   const source = conversation?.source ?? (session ? sourceFromSession(session) : null);
   const providerLabel = source ? SIDEBAR_PROVIDER_LABELS[source] : null;
   const title = conversation ? getConversationTitle(conversation) : getConsoleSessionTitle(session);
-  const canShowActions = Boolean(onTogglePin || onEditTags || onRenameSession || onOpenExternally || onToggleArchived);
+  const canShowActions = Boolean(onTogglePin || onEditTags || onRenameSession || onOpenExternally || onToggleArchived
+    || categoryCommands.length > 0);
   const isPinned = pinned ?? Boolean(conversation?.starred || session?.pinned);
   const hasBadges = Boolean(conversation?.tags.length || session?.owner);
 
@@ -2916,23 +2873,18 @@ function ChatEntryItem({
     onTogglePin?.();
   };
 
-  const overflowActions: SidebarItemOverflowAction[] = [];
-  if (onOpenExternally) {
-    overflowActions.push({ id: 'open-externally', label: 'Open externally', onSelect: onOpenExternally });
-  }
-  if (onEditTags) {
-    overflowActions.push({ id: 'edit-tags', label: 'Edit tags', onSelect: handleEditTags });
-  }
-  if (onRenameSession) {
-    overflowActions.push({ id: 'rename-session', label: 'Rename session', onSelect: handleRenameSession });
-  }
-  if (onToggleArchived) {
-    overflowActions.push({
-      id: conversation?.archived_at ? 'unarchive' : 'archive',
-      label: conversation?.archived_at ? 'Restore' : 'Archive',
-      onSelect: onToggleArchived,
-    });
-  }
+  const overflowCommands: MandibleCommand[] = [
+    ...onOpenExternally ? [{ id: 'chat.openExternally', title: 'Open externally', enabled: true as const, run: onOpenExternally }] : [],
+    ...onEditTags ? [{ id: 'chat.editTags', title: 'Edit tags', enabled: true as const, run: handleEditTags }] : [],
+    ...onRenameSession ? [{ id: 'chat.renameSession', title: 'Rename session', enabled: true as const, run: handleRenameSession }] : [],
+    ...onToggleArchived ? [{
+      id: conversation?.archived_at ? 'chat.restore' : 'chat.archive',
+      title: conversation?.archived_at ? 'Restore' : 'Archive',
+      enabled: true as const,
+      run: onToggleArchived,
+    }] : [],
+    ...categoryCommands,
+  ];
 
   return (
     <SidebarItemRow
@@ -2944,19 +2896,20 @@ function ChatEntryItem({
       ariaCurrent={isSelected ? 'true' : undefined}
       className={`chat-history-item${isSubAgent ? ' chat-history-item--subagent' : ''}`}
       reorder={reorder}
+      drag={drag}
       onSelect={onClick}
       leading={isSubAgent ? <span className="conv-subagent-indicator" title="Sub-agent"><Icon name="subagent" /></span> : undefined}
       badges={hasBadges ? (
         <>
           {conversation && conversation.tags.length > 0 ? (
-            <SidebarItemBadge className="chat-history-item__tags" title={conversation.tags.join(' · ')}>
+            <SidebarItemBadge className="chat-history-item__tags">
               {conversation.tags.join(' · ')}
             </SidebarItemBadge>
           ) : null}
           {session?.owner ? (
             <SidebarItemBadge
               className="chat-history-item__owner"
-              title={`${session.owner.display_name} (${session.owner.kind})`}
+              tip={`${session.owner.display_name} (${session.owner.kind})`}
             >
               {session.owner.display_name}
             </SidebarItemBadge>
@@ -2975,7 +2928,7 @@ function ChatEntryItem({
           ) : null}
           <SidebarItemOverflowMenu
             label={`Chat actions for ${title}`}
-            actions={overflowActions}
+            commands={overflowCommands}
           />
         </>
       ) : undefined}
@@ -2989,7 +2942,7 @@ function LiveSessionDetail({
   onNavigateConversation,
 }: {
   session: ConsoleSession;
-  notice?: ComponentChildren;
+  notice?: ReactNode;
   onNavigateConversation: (conversationId: string) => void;
 }): JSX.Element {
   const queryClient = useQueryClient(appQueryClient);
@@ -3130,25 +3083,26 @@ export function ConversationsView({
     navigateChatRoute({ type: 'conversation', id: conversationId }, target);
   }, [navigateChatRoute, queryClient, setSelection]);
   const detailPortalRef = useRef<HTMLDivElement>(null);
-  const [projectChooserOpen, setProjectChooserOpen] = useState(false);
-  const [projectChooserSelection, setProjectChooserSelection] = useState('');
-  const [search, setSearch] = useState('');
+  const search = chatViewState.sidebarQuery;
+  const setSearch = useCallback((sidebarQuery: string) => setChatViewState((current) => ({ ...current, sidebarQuery })), [setChatViewState]);
+  const chatFilter = useMemo(() => parseEntityFilter(CHAT_QUERY_MODEL, search), [search]);
   const [searchMode, setSearchMode] = useState<'title' | 'full'>('title');
-  const [sourceFilter, setSourceFilter] = useState<ConversationSource | 'all'>('all');
-  const [starredOnly, setStarredOnly] = useState(false);
-  const [hideEmpty, setHideEmpty] = useState(true);
-  const [sort, setSort] = useState<'date' | 'blocks'>('date');
+  const chatSort = useSidebarSort('chat', CONVERSATION_DECLARATION);
+  const sort = chatSort.value;
   const [filterPanelOpen, setFilterPanelOpen] = useState(false);
-  const [collapsedSections, setCollapsedSections] = useState<Set<ChatSectionId>>(new Set());
-  const [expandedProjects, toggleProject] = useChatProjectDisclosure();
-  const conversationLifecycle = chatViewState.conversationLifecycle;
+  const fold = useSidebarFold('console', Boolean(chatFilter.text.trim()));
+  const conversationLifecycle = chatLifecycle(chatFilter);
   const [retainedSelection, setRetainedSelection] = useState<ConversationSidebarConversation | null>(null);
-  const [shownProjects, setShownProjects, shownProjectsState] = useChatProjectSelection();
   const sidebarOrder = useSidebarOrderPreference();
+  const chatPins = sidebarOrder.value.pins.chat ?? null;
+  const chatCategoryList = sidebarOrder.value.categories.chat;
+  const placedConversationIds = useMemo(
+    () => (chatCategoryList ?? []).flatMap((category) => category.itemIds),
+    [chatCategoryList],
+  );
+  const [groupBy, setGroupBy] = useSidebarGroupBy('chat', CHAT_GROUP_BY_OPTIONS);
   const sidebarGroupLimit = normalizeSidebarGroupLimit(rawSidebarGroupLimit);
   const [canonicalProjects, setCanonicalProjects] = useState<CanonicalProject[]>([]);
-  const [canonicalProjectsReady, setCanonicalProjectsReady] = useState(false);
-  const [canonicalProjectsLoaded, setCanonicalProjectsLoaded] = useState(false);
   const [visibleTargets, setVisibleTargets] = useState<Map<string, number>>(new Map());
   const [continuationRequests, setContinuationRequests] = useState<Array<{
     group: string;
@@ -3216,8 +3170,6 @@ export function ConversationsView({
     const showProjects = (projects: CanonicalProject[]) => {
       if (!active) return;
       setCanonicalProjects(projects);
-      setCanonicalProjectsLoaded(true);
-      setCanonicalProjectsReady(true);
     };
     const loadProjects = async () => {
       if (loadingProjects) return;
@@ -3227,10 +3179,8 @@ export function ConversationsView({
       try {
         showProjects(await listCanonicalProjects({ warm, onCached: warm ? showProjects : undefined }));
       } catch {
-        if (!active) return;
         // Keep the last good registry snapshot visible while authentication or
         // the daemon reconnects; an empty response is not authoritative here.
-        setCanonicalProjectsReady(true);
       } finally {
         loadingProjects = false;
       }
@@ -3277,12 +3227,12 @@ export function ConversationsView({
     if (previewMutationsRejected && Object.prototype.hasOwnProperty.call(chatViewState.previewPinOverrides, conversation.id)) {
       return chatViewState.previewPinOverrides[conversation.id];
     }
-    if (sidebarOrder.value.pinnedConversationIds !== null) {
-      return sidebarOrder.value.pinnedConversationIds.includes(conversation.id);
+    if (chatPins !== null) {
+      return chatPins.includes(conversation.id);
     }
     if (previewMutationsRejected && chatViewState.pinnedConversationIds.includes(conversation.id)) return true;
     return conversation.starred;
-  }, [chatViewState.previewPinOverrides, chatViewState.pinnedConversationIds, previewMutationsRejected, sidebarOrder.value.pinnedConversationIds]);
+  }, [chatViewState.previewPinOverrides, chatViewState.pinnedConversationIds, previewMutationsRejected, chatPins]);
 
   const liveSessions = useMemo(() => {
     return consoleSessions
@@ -3306,47 +3256,19 @@ export function ConversationsView({
 
   const registeredProjects = useMemo(() => registeredChatProjects(canonicalProjects), [canonicalProjects]);
 
-  useEffect(() => {
-    if (!canonicalProjectsLoaded || !shownProjectsState.ready) return;
-    const reconciled = reconcileShownProjects(shownProjects, canonicalProjects);
-    const unchanged = reconciled.length === shownProjects.length
-      && reconciled.every((shown, index) => (
-        shown.projectId === shownProjects[index].projectId
-        && shown.checkoutId === shownProjects[index].checkoutId
-      ));
-    if (unchanged) return;
-    setShownProjects(reconciled);
-  }, [canonicalProjects, canonicalProjectsLoaded, setShownProjects, shownProjects, shownProjectsState.ready]);
-
-  const selectedProjectIds = useMemo(() => {
-    if (!canonicalProjectsReady || !shownProjectsState.ready) return [];
-    if (!canonicalProjectsLoaded) {
-      return [...new Set(shownProjects.map((shown) => shown.projectId))];
-    }
-    const registeredSelections = new Set(registeredProjects.map((project) => (
-      `${project.id}\0${project.checkoutId}`
-    )));
-    return [...new Set(shownProjects
-      .filter((shown) => registeredSelections.has(`${shown.projectId}\0${shown.checkoutId}`))
-      .map((shown) => shown.projectId))];
-  }, [canonicalProjectsLoaded, canonicalProjectsReady, registeredProjects, shownProjects, shownProjectsState.ready]);
-
-  const sidebarRequestParams = useCallback((limit: number, projectIds = selectedProjectIds) => {
+  const sidebarRequestParams = useCallback((limit: number) => {
     return buildConversationSidebarFilters({
       limit,
-      projectIds,
-      lifecycle: conversationLifecycle,
-      pinnedConversationIds: sidebarOrder.value.pinnedConversationIds,
+      groupBy,
+      pinnedConversationIds: chatPins,
+      placedConversationIds,
       previewPinOverrides: chatViewState.previewPinOverrides,
       previewMutationsRejected,
-      sourceFilter,
-      starredOnly,
-      hideEmpty,
-      search,
+      query: search,
       searchMode,
       sort,
     });
-  }, [chatViewState.previewPinOverrides, conversationLifecycle, hideEmpty, previewMutationsRejected, selectedProjectIds, sidebarOrder.value.pinnedConversationIds, sourceFilter, starredOnly, sort, search, searchMode]);
+  }, [chatViewState.previewPinOverrides, previewMutationsRejected, groupBy, chatPins, placedConversationIds, sort, search, searchMode]);
 
   const registerInitialSidebarLoad = useRegisterInitialRouteLoad();
   const sidebarFiltersJson = JSON.stringify(sidebarRequestParams(sidebarGroupLimit));
@@ -3354,10 +3276,6 @@ export function ConversationsView({
     () => JSON.parse(sidebarFiltersJson) as ConversationSidebarFilters,
     [sidebarFiltersJson],
   );
-  // A preference outage must not blank the entire Chat sidebar. Until the
-  // per-user order is available, render the durable conversation projection
-  // with its legacy starred grouping and keep reordering disabled.
-  const sidebarEnabled = canonicalProjectsReady && shownProjectsState.ready;
   const sidebarQueryKey = useMemo(() => conversationKeys.sidebarInitial(sidebarFilters), [sidebarFilters]);
   const fetchSidebarInitial = useCallback(
     ({ signal }: { signal: AbortSignal }) => {
@@ -3367,7 +3285,7 @@ export function ConversationsView({
     },
     [registerInitialSidebarLoad, sidebarFilters],
   );
-  const sidebarLive = sidebarEnabled && viewActive;
+  const sidebarLive = viewActive;
   const cachedSnapshot = queryClient.getQueryData<import('../api').ConversationSidebarResponse>(sidebarQueryKey)?.snapshot_id;
   const terminalRead = queryClient.getQueryState(sidebarQueryKey)?.error instanceof FullTextSearchError
     || continuationRequests.some((request) => JSON.stringify(request.filters) === sidebarFiltersJson
@@ -3489,14 +3407,14 @@ export function ConversationsView({
     setSidebarToast({ message: 'Chats could not be refreshed.', type: 'error' });
   }, [searchError, terminalSearch]);
 
-  const fetchConversationGroups = useCallback(async (projectIds = selectedProjectIds) => {
-    const filters = sidebarRequestParams(sidebarGroupLimit, projectIds) as ConversationSidebarFilters;
+  const fetchConversationGroups = useCallback(async () => {
+    const filters = sidebarRequestParams(sidebarGroupLimit) as ConversationSidebarFilters;
     await queryClient.fetchQuery({
       queryKey: conversationKeys.sidebarInitial(filters),
       queryFn: ({ signal }) => getConversationSidebar({ ...filters, signal }),
       staleTime: 0,
     });
-  }, [queryClient, selectedProjectIds, sidebarGroupLimit, sidebarRequestParams]);
+  }, [queryClient, sidebarGroupLimit, sidebarRequestParams]);
 
   const acceptedConversation = useMemo(() => newChatDraft?.state === 'accepted'
     ? conversationFromSpawn(newChatDraft.spawn, newChatDraft.placement)
@@ -3544,12 +3462,17 @@ export function ConversationsView({
   // Client-side title-only filter (when searchMode === 'title', server already
   // searched summary too, so we narrow here to title-only for the title mode).
   // When searchMode === 'full', server search is sufficient — show all results.
+  const loadedConversations = useMemo(() => conversationGroups.flatMap((group) => group.conversations), [conversationGroups]);
+  const projectLabel = useProjectLabels();
+  const chatQuery = useEntityQuery(CONVERSATION_DECLARATION, search, loadedConversations, projectLabel);
   const displayedConversations = useMemo(() => {
     const displayFilters = completed?.filters ?? sidebarFilters;
+    const loadedFilter = loadedChatFilter(chatQuery.filter);
     const base = conversationGroups.map((group) => ({
       ...group,
       conversations: group.conversations.filter((conv) =>
         !isSubagentConversation(conv) && (!displayFilters.min_blocks || conv.block_count > 0 || Boolean(conv.spawn))
+        && matchesEntityFilter(chatQuery.model, loadedFilter, conv)
       ),
     }));
     if (!displayFilters.search || displayFilters.full_text) return base;
@@ -3558,7 +3481,7 @@ export function ConversationsView({
       ...group,
       conversations: group.conversations.filter((conv) => getConversationTitle(conv).toLowerCase().includes(needle)),
     }));
-  }, [conversationGroups, completed?.filters, sidebarFilters]);
+  }, [conversationGroups, completed?.filters, sidebarFilters, chatQuery.filter, chatQuery.model]);
 
   useEffect(() => {
     const aliases = new Map(conversationGroups.flatMap((group) => group.conversations.flatMap(
@@ -3606,14 +3529,18 @@ export function ConversationsView({
     return map;
   }, [liveSessions]);
 
+  const chatFiltered = Boolean(chatFilter.text.trim()) || chatQuery.constrained > 0;
+  const chatCategories = useSidebarCategories({
+    view: 'chat',
+    order: sidebarOrder,
+    searching: Boolean(chatFilter.text.trim()),
+    rowLabel: (id) => getConversationTitle(displayedConversations
+      .flatMap((group) => group.conversations).find((conversation) => conversation.id === id)),
+  });
+
   const chatSections = useMemo<ChatSidebarSections>(() => {
     type WorkingGroup = ChatProjectGroup & { kind: ConversationSidebarGroup['kind'] };
-    const selectedCheckoutByProject = new Map(shownProjects.flatMap((shown) => {
-      const registered = registeredProjects.find((project) => (
-        project.id === shown.projectId && project.checkoutId === shown.checkoutId
-      ));
-      return registered ? [[shown.projectId, registered] as const] : [];
-    }));
+    const registeredById = new Map(registeredProjects.map((project) => [project.id, project]));
     const groups = displayedConversations.map((group): WorkingGroup => ({
       key: group.key,
       label: group.label,
@@ -3622,7 +3549,7 @@ export function ConversationsView({
       kind: group.kind,
       entries: [],
       exactRoot: group.kind === 'project' && group.project_id
-        ? selectedCheckoutByProject.get(group.project_id)?.root
+        ? registeredById.get(group.project_id)?.root
         : undefined,
       canonicalProjectId: group.kind === 'project' ? group.project_id : undefined,
       canonicalProjectKey: group.kind === 'project' ? group.project_key : undefined,
@@ -3647,23 +3574,51 @@ export function ConversationsView({
       return created;
     };
 
+    /** The group an unpinned item belongs to under the current Group-by, made when the server sent none. */
+    const groupFor = (projectId: string | null, source: string | null): WorkingGroup => {
+      if (groupBy === 'project' && projectId) {
+        const existing = groups.find((group) => group.kind === 'project' && group.canonicalProjectId === projectId);
+        const registered = registeredById.get(projectId);
+        if (existing || !registered) return existing ?? ensureKindGroup('chats', 'Chats');
+        const created: WorkingGroup = {
+          key: `project:${projectId}`, kind: 'project', label: registered.label, total: 0, nextCursor: null, entries: [],
+          exactRoot: registered.root, canonicalProjectId: projectId, canonicalProjectKey: registered.key,
+        };
+        groups.push(created);
+        return created;
+      }
+      if (groupBy === 'field:source' && source) {
+        const key = `source:${source}`;
+        const existing = groups.find((group) => group.key === key);
+        if (existing) return existing;
+        const created: WorkingGroup = { key, kind: 'field', label: source, total: 0, nextCursor: null, entries: [] };
+        groups.push(created);
+        return created;
+      }
+      return ensureKindGroup('chats', 'Chats');
+    };
+
+    const categoryEntries = new Map<string, ChatEntry[]>();
     for (const sourceGroup of displayedConversations) {
       const source = groupByKey.get(sourceGroup.key)!;
       for (const conversation of sourceGroup.conversations) {
-        const canonicalProjectId = getCanonicalConversationProjectId(conversation);
-        const canonicalProjectGroup = canonicalProjectId && selectedProjectIds.includes(canonicalProjectId)
-          ? groups.find((group) => (
-            group.kind === 'project' && group.canonicalProjectId === canonicalProjectId
-          ))
-          : undefined;
-        const target = isConversationPinned(conversation)
+        const pinned = isConversationPinned(conversation);
+        const category = pinned ? undefined : chatCategories.categoryOf.get(conversation.id);
+        const target = pinned
           ? ensureKindGroup('pinned', 'Pinned')
-          : source.kind === 'pinned' ? canonicalProjectGroup ?? ensureKindGroup('chats', 'Chats') : source;
-        if (source.key !== target.key) {
+          : category !== undefined
+            ? null
+            : source.kind === 'pinned'
+              ? groupFor(getCanonicalConversationProjectId(conversation), conversation.source)
+              : source;
+        if (source.key !== target?.key) {
           source.total = Math.max(0, source.total - 1);
-          target.total += 1;
+          if (target) target.total += 1;
         }
-        target.entries.push({
+        const entries = target?.entries
+          ?? categoryEntries.get(category!)
+          ?? (categoryEntries.set(category!, []), categoryEntries.get(category!)!);
+        entries.push({
           key: conversation.spawn
             ? `conversation:${conversation.id}`
             : liveByProviderSession.has(conversation.session_id)
@@ -3693,15 +3648,9 @@ export function ConversationsView({
           || (session.provider_session_id && conversationProviderIds.has(session.provider_session_id))) {
         continue;
       }
-      const canonicalProjectGroup = session.canonical_project_id
-        && selectedProjectIds.includes(session.canonical_project_id)
-        ? groups.find((group) => (
-          group.kind === 'project' && group.canonicalProjectId === session.canonical_project_id
-        ))
-        : undefined;
       const group = session.pinned
         ? ensureKindGroup('pinned', 'Pinned')
-        : canonicalProjectGroup ?? ensureKindGroup('chats', 'Chats');
+        : groupFor(session.canonical_project_id ?? null, sourceFromSession(session));
       group.total += 1;
       group.entries.push({
         key: `session:${session.id}`,
@@ -3717,10 +3666,11 @@ export function ConversationsView({
       started_at: Number.isFinite(entry.time) ? new Date(entry.time).toISOString() : '',
       block_count: 0,
     };
-    const compareEntries = (a: ChatEntry, b: ChatEntry) => compareConversationSidebarRows(
+    const direction = entitySortDirection(sort) === 'asc' ? -1 : 1;
+    const compareEntries = (a: ChatEntry, b: ChatEntry) => direction * compareConversationSidebarRows(
       entryOrderRow(a),
       entryOrderRow(b),
-      sort === 'blocks' ? 'block_count' : 'started_at',
+      entitySortKey(sort) === 'blocks' ? 'block_count' : 'started_at',
     );
     const sortEntries = (items: ChatEntry[]) => [...items].sort(compareEntries);
 
@@ -3728,7 +3678,7 @@ export function ConversationsView({
       group.entries = group.kind === 'pinned'
         ? orderByPinnedIds(
           group.entries,
-          sidebarOrder.value.pinnedConversationIds ?? chatViewState.pinnedConversationIds,
+          chatPins ?? chatViewState.pinnedConversationIds,
           (entry) => entry.conversation?.id ?? `session:${entry.session?.id ?? entry.key}`,
           compareEntries,
         )
@@ -3736,17 +3686,26 @@ export function ConversationsView({
     }
     ensureKindGroup('chats', 'Chats');
     const visibleGroups = groups.filter((group) => (
-      group.kind === 'chats' || group.kind === 'project' || group.total > 0 || group.entries.length > 0
+      group.kind === 'chats' || group.total > 0 || group.entries.length > 0
     ));
+    const projects = visibleGroups.filter((group) => group.kind === 'project');
+    const projectPosition = new Map(reconcileSidebarOrder(
+      projects.map((group) => group.canonicalProjectId!),
+      sidebarOrder.value.projectOrder,
+    ).map((id, index) => [id, index]));
     return {
       pinned: visibleGroups.find((group) => group.kind === 'pinned') ?? null,
-      projects: visibleGroups
-        .filter((group) => group.kind === 'project')
-        .sort((left, right) => shownProjects.findIndex((entry) => entry.projectId === left.canonicalProjectId)
-          - shownProjects.findIndex((entry) => entry.projectId === right.canonicalProjectId)),
+      categories: chatCategories.list.flatMap((category) => {
+        const entries = sortEntries(categoryEntries.get(category.id) ?? []);
+        return entries.length === 0 && chatFiltered ? [] : [{ category, entries }];
+      }),
+      groups: [
+        ...projects.sort((left, right) => projectPosition.get(left.canonicalProjectId!)! - projectPosition.get(right.canonicalProjectId!)!),
+        ...visibleGroups.filter((group) => group.kind === 'field'),
+      ],
       chats: visibleGroups.find((group) => group.kind === 'chats') ?? null,
     };
-  }, [chatViewState.pinnedConversationIds, conversationLifecycle, displayedConversations, isConversationPinned, liveByProviderSession, liveSessions, registeredProjects, selectedProjectIds, shownProjects, sidebarOrder.value.pinnedConversationIds, sort]);
+  }, [chatViewState.pinnedConversationIds, chatCategories.categoryOf, chatCategories.list, chatFiltered, conversationLifecycle, displayedConversations, groupBy, isConversationPinned, liveByProviderSession, liveSessions, registeredProjects, chatPins, sidebarOrder.value.projectOrder, sort]);
 
   useEffect(() => {
     if (routeIntentActive || selection?.type !== 'session') return;
@@ -3759,7 +3718,7 @@ export function ConversationsView({
   }, [displayedConversations, handleNavigateConversation, liveSessions, routeIntentActive, selection]);
 
   useEffect(() => {
-    if (sidebarOrder.value.pinnedConversationIds !== null) return;
+    if (chatPins !== null) return;
     const effectivePinnedIds = displayedConversations
       .flatMap((group) => group.conversations)
       .filter((conversation) => pendingPinIntents.current.get(conversation.id) ?? isConversationPinned(conversation))
@@ -3771,11 +3730,12 @@ export function ConversationsView({
         ? current
         : { ...current, pinnedConversationIds: reconciled };
     });
-  }, [displayedConversations, isConversationPinned, setChatViewState, sidebarOrder.value.pinnedConversationIds]);
+  }, [displayedConversations, isConversationPinned, setChatViewState, chatPins]);
 
   const firstChatEntry =
     chatSections.pinned?.entries[0] ??
-    chatSections.projects[0]?.entries[0] ??
+    chatSections.categories.find((section) => section.entries.length > 0)?.entries[0] ??
+    chatSections.groups[0]?.entries[0] ??
     chatSections.chats?.entries[0] ??
     null;
   const handleUnavailableConversation = useCallback((conversationId: string) => {
@@ -3784,14 +3744,7 @@ export function ConversationsView({
       current?.type === 'conversation' && current.id === conversationId ? null : current
     ));
   }, [routeIntentActive, setSelection]);
-  const activeFilterCount = [
-    sourceFilter !== 'all',
-    starredOnly,
-    !hideEmpty,
-    sort !== 'date',
-    searchMode !== 'title',
-    conversationLifecycle !== 'active',
-  ].filter(Boolean).length;
+  const activeFilterCount = entityFilterCount(chatQuery, chatSort) + Number(searchMode !== 'title');
 
   const selectedLiveSession = useMemo(() => {
     if (!selectedSessionId) return null;
@@ -3823,17 +3776,6 @@ export function ConversationsView({
     onSelectSession(sessionId);
   };
 
-  const toggleSection = (section: ChatSectionId) => {
-    setCollapsedSections((prev) => {
-      const next = new Set(prev);
-      if (next.has(section)) {
-        next.delete(section);
-      } else {
-        next.add(section);
-      }
-      return next;
-    });
-  };
 
   const updateConversationInList = (updated: Conversation) => {
     queryClient.setQueriesData<import('../api').ConversationSidebarResponse>(
@@ -3886,7 +3828,7 @@ export function ConversationsView({
     }
     const conversationId = entry.conversation.id;
     try {
-      let current = sidebarOrder.value.pinnedConversationIds;
+      let current = chatPins;
       if (current === null) {
         const first = await getConversations({ starred: true, exclude_subagents: true, limit: 200 });
         if (first.total > 1000) throw new Error('Too many legacy stars to migrate safely');
@@ -3905,11 +3847,10 @@ export function ConversationsView({
       const pinned = !current.includes(conversationId);
       pendingPinIntents.current.set(conversationId, pinned);
       pendingPinFocusKey.current = entry.key;
-      sidebarOrder.patch({
-        pinnedConversationIds: pinned
-          ? reconcileOrderedPinIds(current, [conversationId])
-          : current.filter((id) => id !== conversationId),
-      });
+      const next = pinned
+        ? reconcileOrderedPinIds(current, [conversationId])
+        : current.filter((id) => id !== conversationId);
+      sidebarOrder.patch((value) => ({ ...value, pins: { ...value.pins, chat: next } }));
     } catch {
       setSidebarToast({ message: 'Pinned chats could not be migrated without losing unseen entries.', type: 'error' });
     }
@@ -4053,73 +3994,23 @@ export function ConversationsView({
         projectLabel: requested?.label ?? 'Chats',
       },
     });
-    if (requested) {
-      setShownProjects((current) => current.some((shown) => (
-        shown.projectId === requested.id && shown.checkoutId === requested.checkoutId
-      )) ? current : [...current, { projectId: requested.id, checkoutId: requested.checkoutId }]);
-    }
     setSelection({ type: 'draft', id });
   };
 
-  const openProjectChooser = () => {
-    setProjectChooserSelection((current) => (
-      registeredProjects.some((project) => registeredProjectSelectionValue(project) === current)
-        ? current
-        : registeredProjects[0] ? registeredProjectSelectionValue(registeredProjects[0]) : ''
-    ));
-    setProjectChooserOpen(true);
-    setCollapsedSections((current) => {
-      if (!current.has('projects')) return current;
-      const next = new Set(current);
-      next.delete('projects');
-      return next;
-    });
-  };
-
-  const addShownProject = () => {
-    if (!shownProjectsState.ready) {
-      setSidebarToast({
-        message: shownProjectsState.notice ?? 'Project selection is still reconnecting.',
-        type: 'error',
-      });
-      return;
-    }
-    const project = registeredProjects.find((candidate) => (
-      registeredProjectSelectionValue(candidate) === projectChooserSelection
-    ));
-    if (!project) return;
-    const isNewProject = !selectedProjectIds.includes(project.id);
-    setShownProjects((current) => {
-      const nextSelection = { projectId: project.id, checkoutId: project.checkoutId };
-      const existingIndex = current.findIndex((shown) => shown.projectId === project.id);
-      if (existingIndex < 0) {
-        return [...current, nextSelection];
-      }
-      if (current[existingIndex].checkoutId === project.checkoutId) return current;
-      return current.map((shown, index) => index === existingIndex ? nextSelection : shown);
-    });
-    setProjectChooserOpen(false);
-    if (isNewProject) {
-      void fetchConversationGroups([...selectedProjectIds, project.id]);
-    }
-  };
-
   const pinnedReorder = useSidebarReorder({
-    ids: sidebarOrder.value.pinnedConversationIds
+    ids: chatPins
       ?? chatSections.pinned?.entries.flatMap((entry) => entry.conversation ? [entry.conversation.id] : [])
       ?? [],
     disabled: !sidebarOrder.ready,
     label: (id) => getConversationTitle(chatSections.pinned?.entries.find((entry) => entry.conversation?.id === id)?.conversation),
-    onCommit: (ids) => sidebarOrder.patch({ pinnedConversationIds: ids }),
+    onCommit: (ids) => sidebarOrder.patch((current) => ({ ...current, pins: { ...current.pins, chat: ids } })),
   });
+  const visibleProjectIds = chatSections.groups.flatMap((group) => group.canonicalProjectId ? [group.canonicalProjectId] : []);
   const projectReorder = useSidebarReorder({
-    ids: shownProjects.map((project) => project.projectId),
-    disabled: !shownProjectsState.ready,
-    label: (id) => registeredProjects.find((project) => project.id === id)?.label ?? id,
-    onCommit: (ids) => setShownProjects((current) => ids.flatMap((id) => {
-      const project = current.find((candidate) => candidate.projectId === id);
-      return project ? [project] : [];
-    })),
+    ids: visibleProjectIds,
+    disabled: !sidebarOrder.ready || Boolean(chatFilter.text.trim()),
+    label: (id) => chatSections.groups.find((group) => group.canonicalProjectId === id)?.label ?? id,
+    onCommit: (ids) => reorderProjects(sidebarOrder, visibleProjectIds, ids),
   });
 
   const renderEntry = (entry: ChatEntry, reorder?: SidebarReorderBinding) => (
@@ -4144,6 +4035,8 @@ export function ConversationsView({
         ? () => { void handleOpenExternally(entry); }
         : undefined}
       onToggleArchived={entry.conversation ? () => { void handleToggleArchived(entry); } : undefined}
+      categoryCommands={entry.conversation ? chatCategories.itemCommands(entry.conversation.id) : undefined}
+      drag={entry.conversation && !reorder ? chatCategories.dragSource(entry.conversation.id) : undefined}
       reorder={reorder}
       onClick={() => {
         if (newChatDraft?.state === 'choosing') discardDraft();
@@ -4162,7 +4055,8 @@ export function ConversationsView({
 
   const totalVisibleEntries =
     (chatSections.pinned?.entries.length ?? 0) +
-    chatSections.projects.reduce((sum, group) => sum + group.entries.length, 0) +
+    chatSections.categories.reduce((sum, section) => sum + section.entries.length, 0) +
+    chatSections.groups.reduce((sum, group) => sum + group.entries.length, 0) +
     (chatSections.chats?.entries.length ?? 0);
 
   return (
@@ -4185,105 +4079,39 @@ export function ConversationsView({
             filterTrigger={{
               ariaLabel: 'Search and filter options',
               title: 'Search and filter options',
-              kind: 'menu',
               open: filterPanelOpen,
-              active: activeFilterCount > 0,
               count: activeFilterCount,
               onToggle: () => setFilterPanelOpen((prev) => !prev),
             }}
-            summarySlot={activeFilterCount > 0 ? (
-              <>
-                {sourceFilter !== 'all' && <span>{SOURCE_LABELS[sourceFilter]}</span>}
-                {starredOnly && <span>Starred</span>}
-                {!hideEmpty && <span>Empty shown</span>}
-                {sort !== 'date' && <span>By blocks</span>}
-                {searchMode === 'full' && <span>Full text</span>}
-                {conversationLifecycle === 'archived' && <span>Archived</span>}
-              </>
-            ) : undefined}
+            complete={chatQuery.complete}
             panel={filterPanelOpen ? {
               variant: 'popover',
               children: (
-                <>
-                <div className="sidebar-search-filter__section">
-                  <div className="sidebar-search-filter__label">Chats</div>
-                  <div className="sidebar-search-filter__options">
-                    {(['active', 'archived'] as const).map((lifecycle) => (
-                      <button
-                        key={lifecycle}
-                        type="button"
-                        className={`conv-filter-btn${conversationLifecycle === lifecycle ? ' conv-filter-btn--active' : ''}`}
-                        onClick={() => { overrideRouteWithFilter(); setChatViewState((current) => ({ ...current, conversationLifecycle: lifecycle })); }}
-                      >
-                        {lifecycle === 'active' ? 'Active' : 'Archived'}
-                      </button>
-                    ))}
+                <EntityFilterMenu
+                  state={chatQuery}
+                  query={search}
+                  onQueryChange={(value) => { overrideRouteWithFilter(); setSearch(value); }}
+                  groupBy={{ options: CHAT_GROUP_BY_OPTIONS, value: groupBy, onChange: (next) => { overrideRouteWithFilter(); setGroupBy(next); } }}
+                  sort={{ ...chatSort, onChange: (next) => { overrideRouteWithFilter(); chatSort.onChange(next); } }}
+                  onClear={() => setSearchMode('title')}
+                >
+                  <div className="sidebar-search-filter__section">
+                    <span className="sidebar-search-filter__label">Search</span>
+                    <div className="sidebar-search-filter__options sidebar-search-filter__options--segmented" role="group" aria-label="Search">
+                      {(['title', 'full'] as const).map((mode) => (
+                        <button
+                          key={mode}
+                          type="button"
+                          aria-pressed={searchMode === mode}
+                          className={`sidebar-search-filter__option${searchMode === mode ? ' sidebar-search-filter__option--active' : ''}`}
+                          onClick={() => { overrideRouteWithFilter(); setSearchMode(mode); }}
+                        >
+                          {mode === 'title' ? 'Title' : 'Full text'}
+                        </button>
+                      ))}
+                    </div>
                   </div>
-                </div>
-                <div className="sidebar-search-filter__section">
-                  <div className="sidebar-search-filter__label">Agent</div>
-                  <div className="sidebar-search-filter__options">
-                    {(['all', 'claude_code', 'codex'] as const).map((src) => (
-                      <button
-                        key={src}
-                        type="button"
-                        className={`conv-filter-btn${sourceFilter === src ? ' conv-filter-btn--active' : ''}`}
-                        onClick={() => { overrideRouteWithFilter(); setSourceFilter(src); }}
-                      >
-                        {src === 'all' ? 'All' : SOURCE_LABELS[src]}
-                      </button>
-                    ))}
-                  </div>
-                </div>
-                <div className="sidebar-search-filter__section">
-                  <label className="chat-filter-popover__toggle">
-                    <input
-                      type="checkbox"
-                      checked={starredOnly}
-                      onChange={() => { overrideRouteWithFilter(); setStarredOnly((prev) => !prev); }}
-                    />
-                    <span>Starred only</span>
-                  </label>
-                  <label className="chat-filter-popover__toggle">
-                    <input
-                      type="checkbox"
-                      checked={hideEmpty}
-                      onChange={() => { overrideRouteWithFilter(); setHideEmpty((prev) => !prev); }}
-                    />
-                    <span>Hide empty chats</span>
-                  </label>
-                </div>
-                <div className="sidebar-search-filter__section">
-                  <div className="sidebar-search-filter__label">Search</div>
-                  <div className="sidebar-search-filter__options">
-                    <button
-                      type="button"
-                      className={`conv-filter-btn${searchMode === 'title' ? ' conv-filter-btn--active' : ''}`}
-                      onClick={() => { overrideRouteWithFilter(); setSearchMode('title'); }}
-                    >
-                      Title
-                    </button>
-                    <button
-                      type="button"
-                      className={`conv-filter-btn${searchMode === 'full' ? ' conv-filter-btn--active' : ''}`}
-                      onClick={() => { overrideRouteWithFilter(); setSearchMode('full'); }}
-                    >
-                      Full text
-                    </button>
-                  </div>
-                </div>
-                <label className="chat-filter-popover__select">
-                  <span>Sort</span>
-                  <NativeSelect
-                    className="conv-sort"
-                    value={sort}
-                    onChange={(e) => { overrideRouteWithFilter(); setSort((e.target as HTMLSelectElement).value as 'date' | 'blocks'); }}
-                  >
-                    <option value="date">Recent activity</option>
-                    <option value="blocks">Message count</option>
-                  </NativeSelect>
-              </label>
-                </>
+                </EntityFilterMenu>
               ),
             } : undefined}
           />
@@ -4340,8 +4168,8 @@ export function ConversationsView({
                   presentation="category"
                   label={group.label}
                   headingDescription={`${group.total} pinned chat${group.total === 1 ? '' : 's'}`}
-                  expanded={!collapsedSections.has('pinned')}
-                  onToggle={() => toggleSection('pinned')}
+                  expanded={fold.expanded('section:pinned')}
+                  onToggle={() => fold.toggle('section:pinned')}
                   bodyAttributes={pinnedReorder.list}
                 >
                   {pinnedReorder.assistive}
@@ -4353,112 +4181,89 @@ export function ConversationsView({
               );
             })() : null}
 
-            {chatSections.projects.length > 0 || registeredProjects.length > 0 ? (
-              <SidebarGroupNode
-                id="chat-projects"
-                presentation="category"
-                label="Projects"
-                expanded={!collapsedSections.has('projects')}
-                onToggle={() => toggleSection('projects')}
-                action={{
-                  label: 'Add project',
-                  icon: <Icon name="addProject" data-sidebar-action-icon="add-project" size={14} />,
-                  onPress: openProjectChooser,
-                  persistentWhenExpanded: chatSections.projects.length === 0,
-                }}
-                bodyAttributes={projectReorder.list}
-              >
-              {projectReorder.assistive}
-              {projectChooserOpen ? (
-                <div className="chat-project-chooser" role="group" aria-label="Choose a shown project">
-                  <NativeSelect aria-label="Registered project" value={projectChooserSelection} onInput={(event) => setProjectChooserSelection(event.currentTarget.value)}>
-                    {registeredProjects.map((project) => (
-                      <option key={project.id} value={registeredProjectSelectionValue(project)}>
-                        {project.label}
-                      </option>
-                    ))}
-                  </NativeSelect>
-                  <button
-                    type="button"
-                    onClick={addShownProject}
-                    disabled={!projectChooserSelection || !shownProjectsState.ready}
-                  >
-                    {shownProjectsState.ready ? 'Add' : 'Connecting…'}
-                  </button>
-                  <button type="button" onClick={() => setProjectChooserOpen(false)}>Cancel</button>
-                </div>
-              ) : null}
-              {chatSections.projects.length === 0 && registeredProjects.length > 0 ? (
-                <div className="sidebar-group-node__placeholder">No projects included</div>
-              ) : null}
-              {chatSections.projects.map((group, index) => {
-                const disclosureId = group.canonicalProjectId ?? group.key;
-                const collapsed = !expandedProjects.has(disclosureId);
+            {chatSections.categories.length > 0 ? (
+              <div {...chatCategories.reorder.list}>
+                {chatCategories.reorder.assistive}
+                {chatSections.categories.map(({ category, entries }) => (
+                  <SidebarCategoryNode key={category.id} categories={chatCategories} category={category} fold={fold}>
+                    {entries.map((entry) => renderEntry(entry))}
+                  </SidebarCategoryNode>
+                ))}
+              </div>
+            ) : null}
+
+            <div {...projectReorder.list} {...chatCategories.dropTarget(null).handlers}>
+              {chatSections.groups.some((group) => group.canonicalProjectId) ? projectReorder.assistive : null}
+              {chatSections.groups.map((group, index) => {
+                const project = group.canonicalProjectId ?? null;
+                const foldKey = project ? `project:${project}` : group.key;
+                const expanded = fold.expanded(foldKey, project === null);
                 const target = visibleTargets.get(group.key) ?? sidebarGroupLimit;
+                const label = project ? group.label : SOURCE_LABELS[group.label as ConversationSource] ?? group.label;
+                const common = {
+                  id: `chat-group-${index}`,
+                  derived: true,
+                  bodyClassName: 'chat-project-group__items',
+                  label,
+                  expanded,
+                  onToggle: () => fold.toggle(foldKey, project === null),
+                  canShowMore: !showingPriorResults && !terminalSearch && (group.entries.length > target || group.nextCursor !== null),
+                  loadingMore: loadingMoreKeys.has(group.key),
+                  onShowMore: () => { void showMore(group); },
+                  children: (
+                    <>
+                      {project
+                        && newChatDraft
+                        && newChatDraft.state !== 'abandoned'
+                        && newChatDraft.state !== 'accepted'
+                        && newChatDraft.placement.kind === 'project'
+                        && newChatDraft.placement.projectId === project ? (
+                          <SidebarItemRow
+                        label="New chat"
+                        selectionLabel="Open new chat draft"
+                        selected={selection?.type === 'draft' && selection.id === newChatDraft.id}
+                        ariaCurrent={selection?.type === 'draft' && selection.id === newChatDraft.id ? 'true' : undefined}
+                        provider={newChatDraft.state === 'choosing'
+                          ? undefined
+                          : {
+                              label: newChatDraft.provider === 'codex' ? 'Codex' : 'Claude',
+                              mark: newChatDraft.provider === 'codex' ? 'openai' : 'anthropic',
+                            }}
+                        onSelect={() => setSelection((current) => current?.type === 'draft' && current.id === newChatDraft.id
+                          ? current
+                          : { type: 'draft', id: newChatDraft.id })}
+                      />
+                        ) : null}
+                      {group.entries.slice(0, target).map((entry) => renderEntry(entry))}
+                    </>
+                  ),
+                };
+                if (!project) return <SidebarGroupNode key={group.key} {...common} presentation="category" />;
                 return (
                   <SidebarGroupNode
-                    key={group.key}
-                    id={`chat-project-${index}`}
+                    key={foldKey}
+                    {...common}
                     presentation="folder"
-                    bodyClassName="chat-project-group__items"
-                    label={group.label}
                     count={group.total}
                     countLabel={`${group.total} chat${group.total === 1 ? '' : 's'} in ${group.label}`}
                     countVisibility="interaction"
-                    expanded={!collapsed}
-                    onToggle={() => toggleProject(disclosureId)}
                     showDisclosure={false}
                     action={group.exactRoot
                       ? { label: `New chat in ${group.label}`, icon: <Icon name="newChat" data-sidebar-action-icon="new-chat" size={14} />, onPress: () => openNewSession(group.exactRoot) }
                       : undefined}
-                    leadingIcon={<FolderIcon open={!collapsed} />}
-                    canShowMore={!showingPriorResults && !terminalSearch && (group.entries.length > target || group.nextCursor !== null)}
-                    loadingMore={loadingMoreKeys.has(group.key)}
-                    onShowMore={() => { void showMore(group); }}
-                    reorder={group.canonicalProjectId ? projectReorder.binding(group.canonicalProjectId) : undefined}
-                  >
-                    {newChatDraft
-                      && newChatDraft.state !== 'abandoned'
-                      && newChatDraft.state !== 'accepted'
-                      && newChatDraft.placement.kind === 'project'
-                      && newChatDraft.placement.projectId === group.canonicalProjectId ? (
-                        <SidebarItemRow
-                          label="New chat"
-                          selectionLabel="Open new chat draft"
-                          selected={selection?.type === 'draft' && selection.id === newChatDraft.id}
-                          ariaCurrent={selection?.type === 'draft' && selection.id === newChatDraft.id ? 'true' : undefined}
-                          provider={newChatDraft.state === 'choosing'
-                            ? undefined
-                            : {
-                                label: newChatDraft.provider === 'codex' ? 'Codex' : 'Claude',
-                                mark: newChatDraft.provider === 'codex' ? 'openai' : 'anthropic',
-                              }}
-                          onSelect={() => setSelection({ type: 'draft', id: newChatDraft.id })}
-                        />
-                      ) : null}
-                    {group.entries.slice(0, target).map((entry) => renderEntry(entry))}
-                  </SidebarGroupNode>
+                    leadingIcon={<FolderIcon open={expanded} />}
+                    reorder={projectReorder.binding(project)}
+                  />
                 );
               })}
-              </SidebarGroupNode>
-            ) : null}
+            </div>
 
             {chatSections.chats ? (() => {
               const group = chatSections.chats;
               const target = visibleTargets.get(group.key) ?? sidebarGroupLimit;
+              const canShowMore = !showingPriorResults && !terminalSearch && (group.entries.length > target || group.nextCursor !== null);
               return (
-                <SidebarGroupNode
-                  id="chat-chats"
-                  presentation="category"
-                  label={group.label}
-                  headingDescription={`${group.total} chat${group.total === 1 ? '' : 's'}`}
-                  expanded={!collapsedSections.has('chats')}
-                  onToggle={() => toggleSection('chats')}
-                  action={{ label: 'New chat', icon: <Icon name="newChat" data-sidebar-action-icon="new-chat" size={14} />, onPress: () => openNewSession() }}
-                  canShowMore={!showingPriorResults && !terminalSearch && (group.entries.length > target || group.nextCursor !== null)}
-                  loadingMore={loadingMoreKeys.has(group.key)}
-                  onShowMore={() => { void showMore(group); }}
-                >
+                <div className="chat-sidebar-rest" {...chatCategories.dropTarget(null).handlers}>
                   {newChatDraft
                     && newChatDraft.state !== 'abandoned'
                     && newChatDraft.state !== 'accepted'
@@ -4480,10 +4285,22 @@ export function ConversationsView({
                       />
                     ) : null}
                   {group.entries.slice(0, target).map((entry) => renderEntry(entry))}
-                  {totalVisibleEntries === 0 && sidebarLoaded && !loading && !searchError && !showingPriorResults ? (
+                  {canShowMore ? (
+                    <div className="sidebar-group-node__show-more-row">
+                      <button
+                        type="button"
+                        className="sidebar-group-node__show-more"
+                        onClick={() => { void showMore(group); }}
+                        disabled={loadingMoreKeys.has(group.key)}
+                      >
+                        Show more
+                      </button>
+                    </div>
+                  ) : null}
+                  {totalVisibleEntries === 0 && chatSections.categories.length === 0 && sidebarLoaded && !loading && !searchError && !showingPriorResults ? (
                     <div className="sidebar-group-node__placeholder">No chats</div>
                   ) : null}
-                </SidebarGroupNode>
+                </div>
               );
             })() : null}
       </ViewSidebar>
@@ -4558,3 +4375,5 @@ export function ConversationsView({
     </div>
   );
 }
+
+const NO_CHAT_COMMANDS: readonly RegistryCommand[] = [];

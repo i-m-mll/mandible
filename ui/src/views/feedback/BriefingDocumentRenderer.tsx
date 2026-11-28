@@ -1,14 +1,17 @@
-import { ArrowUp, Check, ChevronLeft, ChevronRight, Pencil } from 'lucide-preact';
-import { ChoiceDropdown } from '../../components/shared/ChoiceDropdown';
+import { ArrowUp, Pencil } from 'lucide-react';
+import {
+  command, unless, useRegisterCommands, type CatalogueCommand, type EntityCommand, type MandibleCommand,
+} from '../../commands';
+import { CommandMenuItems } from '../../components/shared/CommandMenuItems';
 import { DetailPaneIconAction } from '../../components/shared/DetailPaneIconAction';
 import { DocumentChangeActions } from '../../components/shared/DocumentChangeActions';
 import { DocumentCommentsButton, useDocumentComments } from '../../components/shared/DocumentComments';
 import { isLargeMarkdownDocument, type MarkdownChangePosition, type MarkdownDocumentHandle } from '../../components/MarkdownDocument';
-import { useQuery } from '@tanstack/preact-query';
+import { useQuery } from '@tanstack/react-query';
 import { queryClient } from '../../query/client';
 import { ROUTE_DATA_FRESH_MS } from '../../query/policy';
 import { browserResourceKeys } from '../../query/browserResources';
-import { useCallback, useEffect, useMemo, useRef, useState } from 'preact/hooks';
+import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
 
 import {
   getBriefing,
@@ -31,7 +34,9 @@ import {
 import { useRouteLoad, useViewActive } from '../../app-shell';
 import { appTip } from '../../components/shared/AppHoverTips';
 import { DetailHeaderIdentity } from '../../components/shared/DetailHeaderIdentity';
-import { DetailPaneHeader } from '../../components/shared/DetailPaneHeader';
+import { DetailPaneHeader, type DetailPaneMetadata } from '../../components/shared/DetailPaneHeader';
+import { DetailPaneFooter } from '../../components/shared/DetailPaneFooter';
+import { STATES } from '../../components/shared/status';
 import { DetailPaneMenuTrigger } from '../../components/shared/DetailPaneMenuTrigger';
 import { DetailPaneModal } from '../../components/shared/DetailPaneModal';
 import { DetailPaneShell } from '../../components/shared/DetailPaneShell';
@@ -40,6 +45,7 @@ import { useAnchoredMenu } from '../../hooks/useAnchoredMenu';
 
 import { artifactDetailHref, displayResourceRef } from '../../resource-refs';
 import { shortRouteId } from '../../routing';
+import { shortIdentityRef } from '../../identity-refs';
 import {
   effectiveDraft,
   loadBriefingDraft,
@@ -49,20 +55,24 @@ import {
   type BriefingDraftScope,
 } from './briefing-round-view-state';
 import { BriefingDocumentPanel } from './BriefingDocumentPanel';
+import { useProjectLabels } from '../../hooks/useProjectLabels';
 
-export type BriefingDocumentRendererProps = {
+type BriefingDocumentRendererProps = {
   briefingId: string;
   briefingTitle?: string;
   briefingDescription?: string | null;
+  /** The projects of the Briefing's logical Artifact. */
+  projectIds?: readonly string[];
   roundId?: string | null;
+  /** The annotation set shown when the round opens, as chosen from another round's footer. */
+  initialOverlayId?: string | null;
   displayContext?: { groupId: string; proposalBundleId: string | null };
   instance: InstanceInfo | null;
   onBriefingChange?(briefing: BriefingProjection | null): void;
   onTitleChange?(title: string): void;
-  onRoundChange?(roundId: string | null): void;
+  /** `roundId` is null for the latest round; `overlayId` names the annotation set to show in it. */
+  onRoundChange?(roundId: string | null, overlayId?: string): void;
 };
-
-type SubmissionSort = { field: 'date' | 'actor' | 'annotations'; direction: 'asc' | 'desc' };
 
 function storageOrNull(): Storage | null {
   try {
@@ -105,12 +115,20 @@ const occurrenceDateTimeFormatter = new Intl.DateTimeFormat(undefined, {
   hourCycle: 'h23',
 });
 
+const publishedFormatter = new Intl.DateTimeFormat(undefined, {
+  month: 'short',
+  day: 'numeric',
+  hour: '2-digit',
+  minute: '2-digit',
+  hourCycle: 'h23',
+});
+
 function roundTimestamp(round: BriefingRoundSummary): number | null {
   const timestamp = new Date(round.created_at).getTime();
   return Number.isFinite(timestamp) ? timestamp : null;
 }
 
-export function briefingRoundOptions(rounds: readonly BriefingRoundSummary[]): Array<{ round: BriefingRoundSummary; label: string }> {
+function briefingRoundOptions(rounds: readonly BriefingRoundSummary[]): Array<{ round: BriefingRoundSummary; label: string }> {
   const sorted = [...rounds].sort((left, right) => {
     const leftTimestamp = roundTimestamp(left);
     const rightTimestamp = roundTimestamp(right);
@@ -138,7 +156,9 @@ export function BriefingDocumentRenderer({
   briefingId,
   briefingTitle,
   briefingDescription = null,
+  projectIds = [],
   roundId = null,
+  initialOverlayId = null,
   displayContext,
   instance,
   onBriefingChange,
@@ -146,6 +166,7 @@ export function BriefingDocumentRenderer({
   onRoundChange,
 }: BriefingDocumentRendererProps): JSX.Element {
   const active = useViewActive();
+  const projectLabel = useProjectLabels();
   const [draft, setDraft] = useState<BriefingDraft>({});
   const [draftScope, setDraftScope] = useState<string | null>(null);
   const draftBaseline = useRef<{ scope: string | null; values: BriefingDraft } | null>(null);
@@ -156,14 +177,13 @@ export function BriefingDocumentRenderer({
   const [pendingSuggestion, setPendingSuggestion] = useState(false);
   const [suggesting, setSuggesting] = useState(false);
   const [showSource, setShowSource] = useState(false);
-  const [showChanges, setShowChanges] = useState(true);
+  const [showChanges, setShowChanges] = useState(false);
   const [changePosition, setChangePosition] = useState<MarkdownChangePosition>({ index: 0, total: 0 });
   const [branchPicker, setBranchPicker] = useState(false);
   const documentRef = useRef<MarkdownDocumentHandle>(null);
   const comments = useDocumentComments(`${briefingId}:${roundId ?? 'latest'}`);
   const [documentFailure, setDocumentFailure] = useState<string | null>(null);
   const [actionsOpen, setActionsOpen] = useState(false);
-  const [metadataOpen, setMetadataOpen] = useState(false);
   const [renameOpen, setRenameOpen] = useState(false);
   const [renameTitle, setRenameTitle] = useState('');
   const [renameBusy, setRenameBusy] = useState(false);
@@ -171,7 +191,7 @@ export function BriefingDocumentRenderer({
   const [exportBusy, setExportBusy] = useState(false);
   const [exportError, setExportError] = useState<string | null>(null);
   const [mutationError, setMutationError] = useState<string | null>(null);
-  const [selectedOverlayId, setSelectedOverlayId] = useState<string | null>(null);
+  const [selectedOverlayId, setSelectedOverlayId] = useState<string | null>(initialOverlayId);
   const comparisonPreferenceKey = `mandible:briefing-comparison:${briefingId}:${roundId ?? 'latest'}`;
   const [comparisonPreference, setComparisonPreference] = useState<{ scope: string; value: string } | null>(null);
   const comparisonChoice = comparisonPreference?.scope === comparisonPreferenceKey
@@ -186,11 +206,9 @@ export function BriefingDocumentRenderer({
   };
   const [resultId, setResultId] = useState<string | null>(null);
   const [resultCopied, setResultCopied] = useState(false);
-  const [submissionSort, setSubmissionSort] = useState<SubmissionSort>({ field: 'date', direction: 'desc' });
   const [clearConfirmOpen, setClearConfirmOpen] = useState(false);
   const [clearBusy, setClearBusy] = useState(false);
   const headerRef = useRef<HTMLElement>(null);
-  const shelfBodyRef = useRef<HTMLDivElement>(null);
   const actionsTriggerRef = useRef<HTMLButtonElement>(null);
   const actionsMenuRef = useRef<HTMLDivElement>(null);
   const actionsMenuStyle = useAnchoredMenu({
@@ -452,7 +470,6 @@ export function BriefingDocumentRenderer({
       setSuggesting(false);
       const refreshed = await reconcile(null);
       if (refreshed) setDraft(effectiveDraft(refreshed.items));
-      window.requestAnimationFrame(() => shelfBodyRef.current?.scrollTo({ top: 0 }));
       setStatus('Submitted.');
       setValidationErrors({});
     } catch (error) {
@@ -467,27 +484,11 @@ export function BriefingDocumentRenderer({
     }
   };
 
-  const sortedSubmissionOverlays = useMemo(() => {
-    const rows = [...(round?.submission_overlays ?? [])];
-    const direction = submissionSort.direction === 'asc' ? 1 : -1;
-    return rows.sort((left, right) => {
-      let comparison = 0;
-      if (submissionSort.field === 'date') comparison = left.created_at - right.created_at;
-      else if (submissionSort.field === 'annotations') comparison = left.annotation_count - right.annotation_count;
-      else comparison = (left.actor.display_name || left.actor.slug).localeCompare(right.actor.display_name || right.actor.slug);
-      if (comparison === 0) comparison = left.ordinal - right.ordinal;
-      if (comparison === 0) comparison = left.id.localeCompare(right.id);
-      return comparison * direction;
-    });
-  }, [round?.submission_overlays, submissionSort]);
-
-  const toggleSubmissionSort = (field: SubmissionSort['field']) => {
-    setSubmissionSort((current) => current.field === field
-      ? { field, direction: current.direction === 'asc' ? 'desc' : 'asc' }
-      : { field, direction: field === 'date' ? 'desc' : 'asc' });
-  };
-
   const selectSubmissionOverlay = (submission: BriefingSubmissionOverlaySummary | null) => {
+    if (round && submission && submission.round_id !== round.selected_round_id) {
+      onRoundChange?.(submission.round_id === round.latest_round_id ? null : submission.round_id, submission.id);
+      return;
+    }
     const overlayId = submission?.id ?? null;
     setSelectedOverlayId(overlayId);
     setResultId(null);
@@ -562,7 +563,7 @@ export function BriefingDocumentRenderer({
     setRenameOpen(true);
   };
 
-  const renameBriefing = async (event: Event) => {
+  const renameBriefing = async (event: FormEvent) => {
     event.preventDefault();
     const nextTitle = renameTitle.trim();
     if (!nextTitle || nextTitle === title || renameBusy) return;
@@ -603,10 +604,7 @@ export function BriefingDocumentRenderer({
     }
   };
   const roundOptions = briefingRoundOptions(round?.rounds ?? []);
-  const roundLabels = new Map(roundOptions.map(({ round: summary, label }) => [summary.id, label]));
   const selectedSummary = round?.rounds.find((candidate) => candidate.id === round.selected_round_id) ?? null;
-  const newestRoundId = roundOptions[0]?.round.id ?? null;
-  const selectedIsNewest = Boolean(round && newestRoundId && round.selected_round_id === newestRoundId);
   const artifactVersionId = selectedSummary?.artifact_version_id ?? round?.document?.artifact_version_id ?? null;
   const artifactVersionRef = artifactVersionId
     ? artifactVersionId.startsWith('artifact-version:') ? artifactVersionId : `artifact-version:${artifactVersionId}`
@@ -630,6 +628,60 @@ export function BriefingDocumentRenderer({
       ? comparisonBranches.find(branch => branch.commit === comparisonDefault.commit)?.name ?? comparisonDefault.commit.slice(0, 8)
       : matchingRound && matchingRound.round.id === round?.document?.previous_round_id ? 'previous round'
         : matchingRound?.label ?? (comparisonVersionRef ? `version ${shortRouteId(comparisonVersionRef).replace(/^artifact-version:/, '')}` : null);
+  const compareCommand = (key: string, title: string, value: string, checked: boolean): EntityCommand => ({
+    id: `briefing.compare:${key}`, title, context: 'view', checked, enabled: true, run: () => chooseComparison(value),
+  });
+  const branchComparison = (branch: { name: string; commit: string }, title: string) =>
+    compareCommand(branch.name, title, `${branch.name} ${branch.commit}`, comparisonCommit === branch.commit);
+  const menuComparisons: EntityCommand[] = round ? [
+    ...defaultComparisonLabel && (defaultComparison || displayContext?.proposalBundleId && comparisonChoice)
+      ? [compareCommand('default', `Compare with ${defaultComparisonLabel}`, '', !comparisonChoice)] : [],
+    ...menuBranches.map(branch => branchComparison(branch, `Compare with ${branch.name}`)),
+  ] : [];
+  const pickerComparisons = comparisonBranches.map(branch => branchComparison(branch, branch.name));
+  const branchPickerBack: MandibleCommand = {
+    id: 'briefing.closeBranchPicker', title: 'Compare with', icon: 'menuBack', enabled: true,
+    run: () => { setBranchPicker(false); setActionsOpen(true); },
+  };
+  const branchPickerOpen: MandibleCommand = {
+    id: 'briefing.openBranchPicker', title: 'Another branch…', enabled: true,
+    run: () => { setBranchPicker(true); setActionsOpen(true); },
+  };
+  const clearDisabled = busy || clearBusy || pendingSuggestion
+    || (!round?.selected_submission_overlay && pendingAnnotations.length > 0 && !canMutate);
+  const briefingCommands: CatalogueCommand[] = round ? [
+    ...userKind === 'human' ? [command('briefing.rename', { enabled: true, run: openRename })] : [],
+    ...round.latest_submission_for_actor ? [command('briefing.exportReviewed', {
+      display: exportBusy, ...unless(exportBusy && 'Exporting'), run: () => void exportReviewedMarkdown(),
+    })] : [],
+    ...round.valid ? [command('briefing.clear', { enabled: !clearDisabled, run: requestClear })] : [],
+    ...resultId ? [command('briefing.copyResultId', { display: resultCopied, enabled: true, run: () => void copyResultId() })] : [],
+  ] : [];
+  const sourceCommand = round?.document ? command('briefing.toggleSource', {
+    display: showSource, checked: showSource, enabled: true, run: () => setShowSource(current => !current),
+  }) : null;
+  useRegisterCommands([...briefingCommands, ...menuComparisons, ...sourceCommand ? [sourceCommand] : []]);
+  const publishedAt = selectedSummary ? roundTimestamp(selectedSummary) : null;
+  const artifactLink = round?.logical_artifact_id && (
+    <a href={artifactDetailHref(displayResourceRef(round.logical_artifact_id))} {...appTip('Go to artifact')}>
+      {displayResourceRef(round.logical_artifact_id)}
+    </a>
+  );
+  const published = publishedAt === null ? null : `Published ${publishedFormatter.format(publishedAt)}`;
+  const projects = projectIds.length > 0 ? projectIds.map(projectLabel).join(', ') : null;
+  const paneRowItems = [projects, artifactLink || null, published].filter((item) => item !== null);
+  const paneRowMetadata = paneRowItems.length > 0 ? paneRowItems as unknown as DetailPaneMetadata : undefined;
+  const menuMetadata = [
+    ...description ? [{ label: 'Description', value: description }] : [],
+    ...round ? [{
+      label: 'Round ID',
+      value: <DetailHeaderIdentity shortId={shortRouteId(round.selected_round_id)} copyValue={round.selected_round_id} copyLabel="Copy full round ID" />,
+    }] : [],
+    ...artifactVersionRef ? [{
+      label: 'Pinned artifact version',
+      value: <DetailHeaderIdentity shortId={displayResourceRef(artifactVersionRef)} copyValue={artifactVersionRef} copyLabel="Copy exact artifact-version ref" />,
+    }] : [],
+  ];
   const body = load.loading && !round
     ? null
     : load.error && !round
@@ -641,13 +693,13 @@ export function BriefingDocumentRenderer({
           : (
             <div className="briefing-document" data-testid="briefing-document-renderer">
               {Object.keys(validationErrors).length > 0 ? (
-                <div className="briefing-document__validation" role="alert">
+                <DetailPaneNotice severity="error" density="compact" source="briefing:validation">
                   Complete {Object.keys(validationErrors).length} required answer{Object.keys(validationErrors).length === 1 ? '' : 's'}.
-                </div>
+                </DetailPaneNotice>
               ) : null}
               {round.document ? (
                 <BriefingDocumentPanel key={`${round.selected_round_id}:${selectedOverlayId ?? ''}`}
-                  briefingId={briefingId} roundId={round.selected_round_id} round={round}
+                  briefingId={briefingId} roundId={round.selected_round_id} round={round} title={title}
                   canMutate={canEditRound && !busy && !clearBusy} draftIdentity={draftScope}
                   documentRef={documentRef} comments={comments} showChanges={showChanges} showSource={showSource}
                   suggesting={suggesting} onSuggest={() => setSuggesting(true)} onChangePosition={setChangePosition}
@@ -662,10 +714,10 @@ export function BriefingDocumentRenderer({
   return (
     <DetailPaneShell
       as="section"
+      headerPlacement="frame"
       className="briefing-detail"
       headerClassName="briefing-detail__header"
       bodyClassName="briefing-detail__body"
-      footerClassName="briefing-detail__footer"
       headerRef={headerRef}
       ariaBusy={load.loading}
       notice={load.error || exportError || mutationError || (round && !round.valid) || documentFailure ? (
@@ -681,29 +733,20 @@ export function BriefingDocumentRenderer({
       ) : null}
       header={(
         <DetailPaneHeader
-          variant="versioned"
-          identity={{
-            displayRef: shortRouteId(briefingId).replace(/^briefing:/i, ''),
-            canonicalRef: briefingId,
-            copyLabel: 'Copy Briefing reference',
-          }}
+          variant="entity"
+          identity={{ ref: shortIdentityRef(briefingId), link: { entity: 'briefing', ref: shortRouteId(briefingId) } }}
           title={<span {...appTip(title)}>{title}</span>}
-          supportingMetadata={description ? <p className="briefing-detail__description">{description}</p> : undefined}
-          state={round && selectedIsNewest
-            ? (round.publication_mode === 'published-report' ? 'Current report' : 'Latest')
-            : undefined}
-          selector={round ? {
+          state={round && round.publication_mode !== 'published-report' ? { entry: STATES.briefingRound[round.state] } : undefined}
+          metadata={paneRowMetadata}
+          menu={{ metadata: menuMetadata }}
+          versions={round ? {
             label: round.publication_mode === 'published-report' ? 'Report history' : 'Round occurrence',
-            control: (
-              <ChoiceDropdown
-                label={round.publication_mode === 'published-report' ? 'Report history' : 'Round occurrence'}
-                prompt="History" value={round.selected_round_id}
-                choices={roundOptions.map(({ round: summary, label }) => ({ value: summary.id, label }))}
-                onChange={value => onRoundChange?.(value === round.latest_round_id ? null : value)}
-              />
-            ),
-            selectedCanonicalRef: round.selected_round_id,
-            copyLabel: 'Copy selected round reference',
+            selected: round.selected_round_id,
+            items: roundOptions.map(({ round: summary, label }, index) => ({
+              id: summary.id, number: roundOptions.length - index, label, copyRef: shortIdentityRef(summary.id),
+            })),
+            onSelect: value => onRoundChange?.(value),
+            follow: onRoundChange && { following: roundId === null, onFollow: () => onRoundChange(null) },
           } : undefined}
           actions={round ? (
             <>
@@ -728,51 +771,16 @@ export function BriefingDocumentRenderer({
               <DetailPaneMenuTrigger buttonRef={actionsTriggerRef} label="Briefing actions" expanded={actionsOpen}
                 onClick={() => { setBranchPicker(false); setActionsOpen(open => !open); }} />
               {actionsOpen ? (
-                <div ref={actionsMenuRef} className="briefing-detail__actions-menu app-anchored-menu"
+                <div ref={actionsMenuRef} className="detail-pane-menu app-anchored-menu"
                   role="menu" popover="manual" style={actionsMenuStyle}>
                   {branchPicker ? <>
-                    <button type="button" className="detail-pane-menu__item" role="menuitem" onClick={() => setBranchPicker(false)}><ChevronLeft className="app-icon" aria-hidden="true" />Compare with</button>
-                    {comparisonBranches.map(branch => <button key={branch.name} type="button" className="detail-pane-menu__item" role="menuitemradio"
-                      aria-checked={comparisonCommit === branch.commit}
-                      onClick={() => chooseComparison(`${branch.name} ${branch.commit}`)}>
-                      {branch.name}{comparisonCommit === branch.commit && <Check className="app-icon" aria-hidden="true" />}
-                    </button>)}
+                    <CommandMenuItems commands={[branchPickerBack]} onClose={() => setActionsOpen(false)} />
+                    <CommandMenuItems commands={pickerComparisons} onClose={() => setActionsOpen(false)} choices />
                   </> : <>
-                    {userKind === 'human' ? (
-                      <button type="button" role="menuitem" onClick={openRename}>Rename Briefing</button>
-                    ) : null}
-                    <button type="button" role="menuitem" onClick={() => { setActionsOpen(false); setMetadataOpen(true); }}>Metadata</button>
-                    {round.latest_submission_for_actor ? (
-                      <button type="button" role="menuitem" disabled={exportBusy} onClick={() => void exportReviewedMarkdown()}>
-                        {exportBusy ? 'Exporting reviewed Markdown…' : 'Export reviewed Markdown'}
-                      </button>
-                    ) : null}
-                    {artifactVersionRef ? (
-                      <a role="menuitem" href={artifactDetailHref(displayResourceRef(artifactVersionRef))}
-                        onClick={() => setActionsOpen(false)}>Go to artifact version</a>
-                    ) : null}
-                    {round.valid && <button type="button" role="menuitem"
-                      disabled={busy || clearBusy || pendingSuggestion || (!round.selected_submission_overlay && pendingAnnotations.length > 0 && !canMutate)}
-                      onClick={requestClear}>Clear</button>}
-                    {resultId && <button type="button" role="menuitem" onClick={() => void copyResultId()}>
-                      {resultCopied ? 'Copied result ID' : 'Copy result ID'}
-                    </button>}
-                    {defaultComparisonLabel && (defaultComparison || displayContext?.proposalBundleId && comparisonChoice) &&
-                      <button type="button" className="detail-pane-menu__item" role="menuitemradio" aria-checked={!comparisonChoice} onClick={() => chooseComparison('')}>
-                        Compare with {defaultComparisonLabel}{!comparisonChoice && <Check className="app-icon" aria-hidden="true" />}
-                      </button>}
-                    {menuBranches.map(branch => <button key={branch.name} type="button" className="detail-pane-menu__item" role="menuitemradio"
-                      aria-checked={comparisonCommit === branch.commit}
-                      onClick={() => chooseComparison(`${branch.name} ${branch.commit}`)}>
-                      Compare with {branch.name}{comparisonCommit === branch.commit && <Check className="app-icon" aria-hidden="true" />}
-                    </button>)}
-                    {comparisonBranches.length > 0 && <button type="button" className="detail-pane-menu__item" role="menuitem" onClick={() => setBranchPicker(true)}>
-                      Another branch…<ChevronRight className="app-icon" aria-hidden="true" />
-                    </button>}
-                    {round.document && <button type="button" className="detail-pane-menu__item" role="menuitemcheckbox" aria-checked={showSource}
-                      onClick={() => { setShowSource(current => !current); setActionsOpen(false); }}>
-                      Show source{showSource && <Check className="app-icon" aria-hidden="true" />}
-                    </button>}
+                    <CommandMenuItems commands={briefingCommands} onClose={() => setActionsOpen(false)} />
+                    <CommandMenuItems commands={menuComparisons} onClose={() => setActionsOpen(false)} choices />
+                    {comparisonBranches.length > 0 && <CommandMenuItems commands={[branchPickerOpen]} onClose={() => setActionsOpen(false)} />}
+                    {sourceCommand && <CommandMenuItems commands={[sourceCommand]} onClose={() => setActionsOpen(false)} />}
                   </>}
                 </div>
               ) : null}
@@ -782,55 +790,12 @@ export function BriefingDocumentRenderer({
         />
       )}
       footer={round?.valid ? {
-        content: (
-          <div className="briefing-footer-content">
-            {round.submission_overlays.length === 0 ? (
-              <div className="briefing-submission-shelf briefing-submission-shelf--inactive">Annotation sets (0)</div>
-            ) : (
-              <details className="briefing-submission-shelf">
-                <summary>Annotation sets ({round.submission_overlays.length})</summary>
-                <div ref={shelfBodyRef} className="briefing-submission-shelf__body">
-                  <table role="grid" aria-label="Annotation sets for this round">
-                    <thead>
-                      <tr>
-                        <th aria-sort={submissionSort.field === 'date' ? (submissionSort.direction === 'asc' ? 'ascending' : 'descending') : 'none'}>
-                          <button type="button" onClick={() => toggleSubmissionSort('date')}>Date</button>
-                        </th>
-                        <th aria-sort={submissionSort.field === 'actor' ? (submissionSort.direction === 'asc' ? 'ascending' : 'descending') : 'none'}>
-                          <button type="button" onClick={() => toggleSubmissionSort('actor')}>Actor</button>
-                        </th>
-                        <th aria-sort={submissionSort.field === 'annotations' ? (submissionSort.direction === 'asc' ? 'ascending' : 'descending') : 'none'}>
-                          <button type="button" onClick={() => toggleSubmissionSort('annotations')}>Annotations</button>
-                        </th>
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {sortedSubmissionOverlays.map((submission) => (
-                        <tr
-                          key={submission.id}
-                          tabIndex={0}
-                          aria-selected={selectedOverlayId === submission.id}
-                          aria-label={`View annotation set by ${submission.actor.display_name || submission.actor.slug}`}
-                          className={selectedOverlayId === submission.id ? 'briefing-submission-shelf__row--selected' : undefined}
-                          onClick={() => selectSubmissionOverlay(submission)}
-                          onKeyDown={(event) => {
-                            if (event.key !== 'Enter' && event.key !== ' ') return;
-                            event.preventDefault();
-                            selectSubmissionOverlay(submission);
-                          }}
-                        >
-                          <td>{occurrenceDateTimeFormatter.format(new Date(submission.created_at))}</td>
-                          <td>{submission.actor.display_name || submission.actor.slug}</td>
-                          <td>{submission.annotation_count}</td>
-                        </tr>
-                      ))}
-                    </tbody>
-                  </table>
-                </div>
-              </details>
-            )}
-          </div>
-        ),
+        content: <DetailPaneFooter view="briefing" ariaLabel="Briefing footer" tabs={[{
+          id: 'annotation-sets', label: 'Annotation sets', icon: 'annotate',
+          summary: { text: String(round.submission_overlays.length) },
+          panel: <AnnotationSets sets={round.submission_overlays} selectedId={selectedOverlayId}
+            onSelect={set => selectSubmissionOverlay(set.id === selectedOverlayId ? null : set)} />,
+        }]} />,
       } : undefined}
       overlays={(
         <>
@@ -847,7 +812,7 @@ export function BriefingDocumentRenderer({
             <form className="briefing-detail__rename-form" onSubmit={(event) => void renameBriefing(event)}>
               <label htmlFor="briefing-rename-input">Briefing title</label>
               <input id="briefing-rename-input" autoFocus value={renameTitle}
-                disabled={renameBusy} onInput={(event) => setRenameTitle(event.currentTarget.value)} />
+                disabled={renameBusy} onChange={(event) => setRenameTitle(event.currentTarget.value)} />
               {renameError ? <DetailPaneNotice severity="error" title="Briefing rename failed">{renameError}</DetailPaneNotice> : null}
               <div className="briefing-detail__rename-actions">
                 <button type="button" className="btn btn--ghost btn--sm" disabled={renameBusy} onClick={() => setRenameOpen(false)}>Cancel</button>
@@ -856,22 +821,6 @@ export function BriefingDocumentRenderer({
                 </button>
               </div>
             </form>
-          </DetailPaneModal>
-          <DetailPaneModal
-            open={metadataOpen}
-            onClose={() => setMetadataOpen(false)}
-            titleId="briefing-metadata-title"
-            title="Briefing metadata"
-            closeLabel="Close Briefing metadata"
-            excludeAboveRef={headerRef}
-            scrollOwnerSelector=".feedback-collection-shell__content"
-            panelClassName="briefing-detail__metadata"
-          >
-            <dl>
-              <div><dt>Round occurrence</dt><dd>{selectedSummary ? roundLabels.get(selectedSummary.id) : 'Unavailable'}</dd></div>
-              {round ? <div><dt>Round ID</dt><dd><DetailHeaderIdentity shortId={shortRouteId(round.selected_round_id)} copyValue={round.selected_round_id} copyLabel="Copy full round ID" /></dd></div> : null}
-              {artifactVersionRef ? <div><dt>Pinned artifact version</dt><dd><DetailHeaderIdentity shortId={displayResourceRef(artifactVersionRef)} copyValue={artifactVersionRef} copyLabel="Copy exact artifact-version ref" /></dd></div> : null}
-            </dl>
           </DetailPaneModal>
           <DetailPaneModal
             open={clearConfirmOpen}
@@ -899,4 +848,27 @@ export function BriefingDocumentRenderer({
   );
 }
 
-export default BriefingDocumentRenderer;
+/** Every round's annotation sets, newest round first; a set from another round opens that round. */
+function AnnotationSets({ sets, selectedId, onSelect }: {
+  sets: readonly BriefingSubmissionOverlaySummary[];
+  selectedId: string | null;
+  onSelect(set: BriefingSubmissionOverlaySummary): void;
+}): JSX.Element {
+  return (
+    <div className="briefing-annotation-sets" role="list" aria-label="Annotation sets">
+      {sets.map(set => {
+        const actor = set.actor.display_name || set.actor.slug;
+        return (
+          <button key={set.id} type="button" role="listitem" className="briefing-annotation-sets__row"
+            aria-pressed={set.id === selectedId} aria-label={`Round ${set.round_ordinal} annotation set by ${actor}`}
+            onClick={() => onSelect(set)}>
+            <span className="briefing-annotation-sets__round">Round {set.round_ordinal}</span>
+            <span className="briefing-annotation-sets__actor">{actor}</span>
+            <span className="briefing-annotation-sets__count">{set.annotation_count} annotation{set.annotation_count === 1 ? '' : 's'}</span>
+            <time dateTime={new Date(set.created_at).toISOString()}>{occurrenceDateTimeFormatter.format(new Date(set.created_at))}</time>
+          </button>
+        );
+      })}
+    </div>
+  );
+}

@@ -3,6 +3,7 @@ import { mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node
 import { spawnSync } from 'node:child_process';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
+import { bundleShellTokens } from '../helpers/shell-tokens';
 import { describe, expect, it } from 'vitest';
 import { runChromium } from '../helpers/chromium';
 
@@ -25,10 +26,6 @@ function bundleFixture(directory: string): string {
     '--platform=browser',
     '--target=es2020',
     '--jsx=automatic',
-    '--jsx-import-source=preact',
-    '--alias:react=preact/compat',
-    '--alias:react-dom=preact/compat',
-    '--alias:react/jsx-runtime=preact/jsx-runtime',
     '--loader:.css=empty',
     '--minify',
     '--log-level=silent',
@@ -42,8 +39,8 @@ describe('Chat transcript native mount', () => {
     const directory = mkdtempSync(join(tmpdir(), 'mandible-chat-overlay-'));
     try {
       const fixture = bundleFixture(directory);
-      const styles = ['tokens', 'base', 'detail-pane-shell', 'console', 'conversations', 'chat-history']
-        .map((name) => readFileSync(resolve(`ui/src/styles/${name}.css`), 'utf8')).join('\n');
+      const styles = [bundleShellTokens(), ...['base', 'detail-pane-shell', 'console', 'conversations', 'chat-history']
+        .map((name) => readFileSync(resolve(`ui/src/styles/${name}.css`), 'utf8'))].join('\n');
       const path = join(directory, 'index.html');
       writeFileSync(path, `<!doctype html><html><head><style>${styles}
         html,body { height: 100%; margin: 0; overflow: hidden; }

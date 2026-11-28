@@ -226,7 +226,7 @@ export type ResultEvent = ResultEventSuccess | ResultEventError;
 export type SyntheticPromptEvent = {
   type: 'synthetic_prompt';
   text: string;
-  /** Monotonic local key so React/Preact can reconcile without a server id. */
+  /** Monotonic local key so React can reconcile without a server id. */
   localId: string;
 };
 
@@ -243,7 +243,7 @@ export type StreamEvent =
 // ---- Render model (derived from raw events) ----
 
 export type RenderedTurn = {
-  /** Derived from uuid or index — stable key for Preact reconciliation. */
+  /** Derived from uuid or index — stable key for React reconciliation. */
   id: string;
   assistantEvent: AssistantEvent;
   /** Tool results keyed by tool_use_id for O(1) lookup. */

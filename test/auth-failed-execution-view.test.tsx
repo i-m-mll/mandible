@@ -65,7 +65,8 @@ describe('failed auth execution in the request view', () => {
   it('reads as Failed with its reason and offers Retry', async () => {
     renderView({ ...base, status: 'failed', exit_code: 1, failure_reason: REASON, execution_attempts: [failedAttempt] });
 
-    await screen.findByText(REASON, { selector: '.auth-failure__summary' });
+    await screen.findByText(REASON, { selector: '.auth-executions__reason' });
+    expect(screen.getByText('Failed', { selector: '.detail-pane-header__state span' })).toBeTruthy();
     expect(screen.getByRole('button', { name: 'Retry' })).toBeTruthy();
   });
 

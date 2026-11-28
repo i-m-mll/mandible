@@ -1,8 +1,9 @@
+import { command, useRegisterCommands } from '../commands';
 import { NativeSelect } from '../components/shared/NativeSelect';
+import { CommitInput } from '../components/shared/CommitInput';
 import { Icon } from '../components/icons/Icon';
 import { entityHref, navigateTo, routeWithParams } from '../routing';
-import { Fragment, type ComponentChildren } from 'preact';
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'preact/hooks';
+import { Fragment, type ReactNode, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type MouseEvent as ReactMouseEvent, type PointerEvent as ReactPointerEvent, type UIEvent as ReactUIEvent, type CSSProperties } from 'react';
 
 import { getWorkRepos } from '../api';
 import { queryClient } from '../query/client';
@@ -74,6 +75,8 @@ import {
 } from './filters/issue-predicate-filter';
 import { IssuePredicateFilter } from './filters/IssuePredicateFilter';
 import { LoadingSkeleton } from '../components/LoadingSkeleton';
+import { ActivityIndicator, StatusIndicator } from '@window-shell/react/indicators';
+import { issueState } from '../components/shared/status';
 
 const STORAGE_PREFIX = 'mandible_timeline_view_state:v1';
 const EVENT_TYPES: TimelineEventKind[] = ['body', 'comment', 'state'];
@@ -114,7 +117,7 @@ export type TimelineViewProps = {
   sidebarHidden?: boolean;
 };
 
-export function TimelineInspectorFrame({ children }: { children: ComponentChildren }): JSX.Element {
+export function TimelineInspectorFrame({ children }: { children: ReactNode }): JSX.Element {
   return (
     <section className="timeline-inspector">
       {children}
@@ -690,11 +693,6 @@ function isEditableFilterRoot(
     && Boolean(row.row_spec)
     && !isResidualRow(row)
     && filterRows.some((spec) => spec.id === row.row_spec?.id);
-}
-
-function isInputElement(target: EventTarget | null): boolean {
-  const tag = (target as HTMLElement | null)?.tagName?.toLowerCase();
-  return tag === 'input' || tag === 'textarea' || tag === 'select' || tag === 'button';
 }
 
 function rowKindClass(kind: TimelineRowOccurrence['kind']): string {
@@ -1369,7 +1367,7 @@ export function TimelineView({ repos, params, sidebarHidden = false, refreshToke
   ]);
 
   const beginRowListResize = useCallback((
-    event: JSX.TargetedMouseEvent<HTMLDivElement> | JSX.TargetedPointerEvent<HTMLDivElement>,
+    event: ReactMouseEvent<HTMLDivElement> | ReactPointerEvent<HTMLDivElement>,
   ) => {
     event.preventDefault();
     if (rowListResizeRef.current) return;
@@ -1461,7 +1459,7 @@ export function TimelineView({ repos, params, sidebarHidden = false, refreshToke
     updateState({ timeWindow: { from: Math.round(next.from), to: Math.round(next.to) } });
   }, [renderDomain, updateState, viewState.timeWindow, viewport]);
 
-  const handleTimeScroll = useCallback((event: JSX.TargetedUIEvent<HTMLDivElement>) => {
+  const handleTimeScroll = useCallback((event: ReactUIEvent<HTMLDivElement>) => {
     if (suppressProgrammaticScrollRef.current) return;
     const next = viewportFromTimelineScroll(
       renderDomain,
@@ -1564,27 +1562,12 @@ export function TimelineView({ repos, params, sidebarHidden = false, refreshToke
     selectRow(next);
   }, [selectRow, viewState.selectedRowOccurrenceId, visibleRows]);
 
-  useEffect(() => {
-    if (!active) return undefined;
-    const handleKeyDown = (event: KeyboardEvent) => {
-      if (isInputElement(event.target)) return;
-      if (event.key === 'ArrowRight') {
-        event.preventDefault();
-        navigateEvent(1);
-      } else if (event.key === 'ArrowLeft') {
-        event.preventDefault();
-        navigateEvent(-1);
-      } else if (event.key === 'ArrowDown') {
-        event.preventDefault();
-        navigateRow(1);
-      } else if (event.key === 'ArrowUp') {
-        event.preventDefault();
-        navigateRow(-1);
-      }
-    };
-    window.addEventListener('keydown', handleKeyDown);
-    return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [active, navigateEvent, navigateRow]);
+  useRegisterCommands([
+    command('timeline.nextEvent', { enabled: true, run: () => navigateEvent(1) }),
+    command('timeline.previousEvent', { enabled: true, run: () => navigateEvent(-1) }),
+    command('timeline.nextRow', { enabled: true, run: () => navigateRow(1) }),
+    command('timeline.previousRow', { enabled: true, run: () => navigateRow(-1) }),
+  ]);
 
   const axisTicks = useMemo(() => {
     return generateTimelineTicks(viewport, timeViewportWidthPx, {
@@ -1700,9 +1683,9 @@ export function TimelineView({ repos, params, sidebarHidden = false, refreshToke
               </label>
               <label className="timeline-control timeline-control--wide">
                 <span>Explicit</span>
-                <input
+                <CommitInput
                   value={serializeCsv(viewState.explicitRootIssueIds)}
-                  onChange={(event) => updateState({ explicitRootIssueIds: parseCsv((event.currentTarget as HTMLInputElement).value) })}
+                  onCommit={(value) => updateState({ explicitRootIssueIds: parseCsv(value) })}
                   placeholder="issue ids"
                 />
               </label>
@@ -1719,18 +1702,18 @@ export function TimelineView({ repos, params, sidebarHidden = false, refreshToke
               </label>
               <label className="timeline-control">
                 <span>From</span>
-                <input
+                <CommitInput
                   type="date"
                   value={dateInputValue(viewport.from)}
-                  onChange={(event) => editDateBoundary('from', (event.currentTarget as HTMLInputElement).value)}
+                  onCommit={(value) => editDateBoundary('from', value)}
                 />
               </label>
               <label className="timeline-control">
                 <span>To</span>
-                <input
+                <CommitInput
                   type="date"
                   value={dateInputValue(viewport.to)}
-                  onChange={(event) => editDateBoundary('to', (event.currentTarget as HTMLInputElement).value)}
+                  onCommit={(value) => editDateBoundary('to', value)}
                 />
               </label>
               <div className="timeline-toggle-group" aria-label="Event types">
@@ -1773,9 +1756,9 @@ export function TimelineView({ repos, params, sidebarHidden = false, refreshToke
               </button>
               <div className="timeline-status-row" aria-live="polite">
                 {timelineLoading ? (
-                  <div className="timeline-status" role="status" aria-label="Loading timeline" />
+                  <span className="timeline-status" role="status" aria-label="Loading timeline"><ActivityIndicator /></span>
                 ) : null}
-                {status === 'syncing' ? <div className="timeline-status" role="status" aria-label="Updating timeline" /> : null}
+                {status === 'syncing' ? <span className="timeline-status" role="status" aria-label="Updating timeline"><ActivityIndicator /></span> : null}
               </div>
             </div>
 
@@ -1803,7 +1786,7 @@ export function TimelineView({ repos, params, sidebarHidden = false, refreshToke
 
           <div
             className={`timeline-grid timeline-grid--${viewState.density}`}
-            style={{ '--timeline-row-list-width': `${viewState.panes.rowListWidth}px` } as JSX.CSSProperties}
+            style={{ '--timeline-row-list-width': `${viewState.panes.rowListWidth}px` } as CSSProperties}
           >
         <div className="timeline-main" ref={timelineMainRef} role="grid" aria-rowcount={visibleRows.length}>
           <div
@@ -1854,13 +1837,13 @@ export function TimelineView({ repos, params, sidebarHidden = false, refreshToke
           </div>
           <div
             className="timeline-axis__viewport"
-            style={{ width: `${scrollMetrics.surfaceWidthPx}px` } as JSX.CSSProperties}
+            style={{ width: `${scrollMetrics.surfaceWidthPx}px` } as CSSProperties}
           >
             <div
               className="timeline-axis__surface"
               style={{
                 width: `${scrollMetrics.surfaceWidthPx}px`,
-              } as JSX.CSSProperties}
+              } as CSSProperties}
             >
               <div className="timeline-axis__track">
                 {axisTicks.map((tick) => (
@@ -1899,7 +1882,7 @@ export function TimelineView({ repos, params, sidebarHidden = false, refreshToke
                     className="timeline-gutter-row-shell"
                     style={{
                       height: `${rowLayout?.heightPx ?? layoutMetrics.rowMinHeightPx}px`,
-                    } as JSX.CSSProperties}
+                    } as CSSProperties}
                   >
                     <button
                       type="button"
@@ -1907,7 +1890,7 @@ export function TimelineView({ repos, params, sidebarHidden = false, refreshToke
                       style={{
                         '--depth': row.depth,
                         height: `${rowLayout?.heightPx ?? layoutMetrics.rowMinHeightPx}px`,
-                      } as JSX.CSSProperties}
+                      } as CSSProperties}
                       onClick={() => group ? toggleGroupRow(row) : selectRow(row)}
                       aria-expanded={group ? groupExpanded : undefined}
                       aria-label={`${rowPrimaryLabel(row)} ${rowTitle(row)}. ${group ? `${groupExpanded ? 'Expanded' : 'Collapsed'} group with ${memberCount} ${memberCount === 1 ? 'member' : 'members'}.` : `${rowKindLabel(row.kind)} row.`} Status ${rowStatus(row)}.`}
@@ -1978,7 +1961,7 @@ export function TimelineView({ repos, params, sidebarHidden = false, refreshToke
           >
             <div
               className="timeline-time-surface"
-              style={{ width: `${scrollMetrics.surfaceWidthPx}px` } as JSX.CSSProperties}
+              style={{ width: `${scrollMetrics.surfaceWidthPx}px` } as CSSProperties}
             >
             <div className="timeline-row-stack">
               {visibleRows.length === 0 ? (
@@ -2021,7 +2004,7 @@ export function TimelineView({ repos, params, sidebarHidden = false, refreshToke
                       '--source-parent-x': expandedSourceMark ? `${expandedSourceMark.xPx}px` : undefined,
                       '--source-parent-start-y': sourceParentStartYPx === null ? undefined : `${sourceParentStartYPx}px`,
                       height: `${rowLayout?.heightPx ?? layoutMetrics.rowMinHeightPx}px`,
-                    } as JSX.CSSProperties}
+                    } as CSSProperties}
                   >
                   <div className="timeline-row-canvas" role="gridcell">
                     {earlier > 0 ? <span className="timeline-boundary timeline-boundary--left">{earlier} earlier</span> : null}
@@ -2037,7 +2020,7 @@ export function TimelineView({ repos, params, sidebarHidden = false, refreshToke
                           width: `${Math.max(cluster.widthPx, 28)}px`,
                         }}
                         onClick={() => selectCluster(cluster)}
-                        onDblClick={() => {
+                        onDoubleClick={() => {
                           selectCluster(cluster);
                           zoomToCluster(cluster);
                         }}
@@ -2086,7 +2069,7 @@ export function TimelineView({ repos, params, sidebarHidden = false, refreshToke
                           width: `${cluster.widthPx}px`,
                         }}
                         onClick={() => selectCluster(cluster)}
-                        onDblClick={() => {
+                        onDoubleClick={() => {
                           selectCluster(cluster);
                           zoomToCluster(cluster);
                         }}
@@ -2105,7 +2088,7 @@ export function TimelineView({ repos, params, sidebarHidden = false, refreshToke
                       const eventPosition = {
                         left: `${mark.xPx}px`,
                         top: `${markLaneTopPx(mark, layoutMetrics.laneHeightPx)}px`,
-                      } as JSX.CSSProperties;
+                      } as CSSProperties;
                       return (
                         <Fragment key={event.id}>
                           <button
@@ -2285,10 +2268,8 @@ function TimelineInspector({
               </div>
             ) : null}
           </dl>
-          {selectedEvent.state ? (
-            <div className="timeline-state-pill">
-              {selectedEvent.state.event_type}: {selectedEvent.state.status ?? 'none'}
-            </div>
+          {selectedEvent.state?.status ? (
+            <StatusIndicator entry={issueState(selectedEvent.state.status, selectedEvent.state.resolution)} display="state" />
           ) : null}
           <div className="timeline-action-row timeline-action-row--event">
             {expandedEventIds.includes(selectedEvent.id) ? (

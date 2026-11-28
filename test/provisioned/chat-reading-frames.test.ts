@@ -4,6 +4,7 @@ import { spawnSync } from 'node:child_process';
 import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
+import { bundleShellTokens } from '../helpers/shell-tokens';
 import { expect, it } from 'vitest';
 import { pathToFileURL } from 'node:url';
 import { spawnChromium } from '../helpers/chromium';
@@ -17,13 +18,12 @@ it('keeps consecutive mounted events adjacent in every resize frame and preserve
     const output = join(directory, 'fixture.js');
     const bundled = spawnSync(createRequire(import.meta.url).resolve('esbuild/bin/esbuild'), [
       resolve('test/provisioned/fixtures/chat-reading-frame-fixture.tsx'), '--bundle', `--outfile=${output}`,
-      '--format=iife', '--platform=browser', '--target=es2020', '--jsx=automatic', '--jsx-import-source=preact',
-      '--alias:react=preact/compat', '--alias:react-dom=preact/compat', '--alias:react/jsx-runtime=preact/jsx-runtime',
+      '--format=iife', '--platform=browser', '--target=es2020', '--jsx=automatic',
       '--loader:.css=empty', '--minify', '--log-level=silent',
     ], { encoding: 'utf8', timeout: 10000 });
     expect(bundled.status, bundled.stderr).toBe(0);
-    const styles = ['tokens', 'base', 'contextual-action', 'message-blocks', 'collapsible-panel', 'console']
-      .map(name => readFileSync(resolve(`ui/src/styles/${name}.css`), 'utf8')).join('\n');
+    const styles = [bundleShellTokens(), ...['base', 'contextual-action', 'message-blocks', 'collapsible-panel', 'console']
+      .map(name => readFileSync(resolve(`ui/src/styles/${name}.css`), 'utf8'))].join('\n');
     const file = join(directory, 'fixture.html');
     writeFileSync(file, `<!doctype html><html data-theme="codex"><head><style>${styles}
       html,body { margin:0; } #root {width:500.203125px;height:700px} .stream-renderer {height:100%}

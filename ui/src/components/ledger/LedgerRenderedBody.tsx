@@ -1,10 +1,10 @@
-import { useEffect, useMemo, useRef } from 'preact/hooks';
+import { useEffect, useMemo, useRef } from 'react';
 
 import { parseCommentRefTarget, parseIssueRefTarget } from '../../../../src/ledger/authored-references';
 import { renderMarkdown } from '../../lib/markdown';
 import { attachResourceRefResolution, issueRouteHref, linkifyResourceRefs } from '../../resource-refs';
 
-export type LedgerRenderedBodyContext = {
+type LedgerRenderedBodyContext = {
   id: string;
   display_id: string;
   project: {

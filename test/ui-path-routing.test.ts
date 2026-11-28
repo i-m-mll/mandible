@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { h } from 'preact';
+import { createElement } from 'react';
 import { describe, expect, it, vi } from 'vitest';
 import type { ResolverResult } from '../src/contracts';
 import { __resetAgentPageBindingForTests, adoptAgentSessionFromLocation, getAgentPageBinding } from '../ui/src/agent-page-binding';
@@ -72,14 +72,14 @@ describe('issue entity paths', () => {
     window.history.replaceState(null, '', path);
     adoptAgentSessionFromLocation();
     const route = currentRoute();
-    return render(h(IssuesView, { repos, onRescan: async () => undefined, entityRef: route.entity?.ref ?? null }));
+    return render(createElement(IssuesView, { repos, onRescan: async () => undefined, entityRef: route.entity?.ref ?? null }));
   }
 
   it('opens the resolved issue and keeps agent_session and sidebar through an in-app selection', async () => {
     const resolved = serve((ref) => ({ kind: 'issue', ref, status: 'resolved', entity: { project_key: 'mandible', short_id: '4c26383' } }));
     open('/issue/4c26383?agent_session=s&sidebar=hidden');
     expect(await screen.findByRole('heading', { name: 'Detail 4c26383' })).toBeTruthy();
-    fireEvent.click(screen.getByRole('button', { name: /Second issue/ }));
+    fireEvent.click(screen.getByRole('button', { name: 'Second issue' }));
     await waitFor(() => expect(window.location.pathname).toBe('/issue/9f0e111'));
     expect(Object.fromEntries(new URLSearchParams(window.location.search))).toEqual({ agent_session: 's', sidebar: 'hidden' });
     expect(await screen.findByRole('heading', { name: 'Detail 9f0e111' })).toBeTruthy();

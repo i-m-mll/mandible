@@ -21,7 +21,7 @@ import { Icon } from '../../components/icons/Icon';
 // SSE `space:*` events are RECONCILIATION inputs — they refetch the packet but
 // never reset selection/filter/collapse (Dataful-UX contract).
 
-import { useCallback, useEffect, useMemo, useState } from 'preact/hooks';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import { DetailPaneNotice } from '../../components/shared/DetailPaneNotice';
 
 import {
@@ -289,9 +289,10 @@ export function SpaceCollectionRenderer({ projectId, spaceId, factPacket }: Spac
           placeholder="Filter items…"
           aria-label="Filter collection items"
           value={viewState.itemFilter}
-          onInput={(event) =>
-            setViewState((prior) => ({ ...prior, itemFilter: (event.target as HTMLInputElement).value }))
-          }
+          onChange={(event) => {
+            const itemFilter = event.currentTarget.value;
+            setViewState((prior) => ({ ...prior, itemFilter }));
+          }}
         />
         <div className="space-collection__add">
           <button
@@ -444,5 +445,3 @@ function CollectionBody({
     </>
   );
 }
-
-export default SpaceCollectionRenderer;

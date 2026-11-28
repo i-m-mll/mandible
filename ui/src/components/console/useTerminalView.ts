@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'preact/hooks';
+import { useEffect, useRef, useState } from 'react';
 import { Terminal } from '@xterm/xterm';
 import { FitAddon } from '@xterm/addon-fit';
 import '@xterm/xterm/css/xterm.css';
@@ -6,7 +6,7 @@ import { restartConsoleSession, startConsoleSession } from '../../api';
 import { getTerminalTheme } from '../../theme';
 import { browserSessionFetch } from '../../client-auth-token';
 
-export type TerminalViewState = {
+type TerminalViewState = {
   containerRef: { current: HTMLDivElement | null };
   wsStatus: 'connecting' | 'open' | 'closed' | 'error';
   showDebugTerminal: boolean;

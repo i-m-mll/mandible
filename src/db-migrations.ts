@@ -85,6 +85,16 @@ function loadHistoricalMigrations(): HistoricalMigrations {
 }
 
 // Retain historical preference shapes for forward migration and collision recognition.
+/** v232 listed the keys in a CHECK; from v262 `USER_SETTING_KEYS` alone decides them. */
+const USER_SETTINGS_V232_SCHEMA_SQL = `CREATE TABLE user_settings (
+        user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        key TEXT NOT NULL CHECK(key IN ('app_rail_order', 'ui_font_face', 'ui_font_size', 'detail_font_face', 'detail_font_size', 'managed_chat_defaults', 'chat_stream_max_width_px')),
+        value TEXT NOT NULL,
+        revision INTEGER NOT NULL CHECK(revision >= 1),
+        updated_at INTEGER NOT NULL,
+        PRIMARY KEY(user_id, key)
+      )`;
+
 const USER_SETTINGS_V208_SCHEMA_SQL = `CREATE TABLE user_settings (
         user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
         key TEXT NOT NULL CHECK(key IN ('app_rail_order', 'ui_font_face', 'ui_font_size', 'detail_font_face', 'detail_font_size', 'managed_chat_defaults')),
@@ -2351,7 +2361,7 @@ export const MIGRATIONS: readonly Migration[] = [
   ] },
   { version: 232, name: "chat_stream_width_preference", statements: [
     "ALTER TABLE user_settings RENAME TO user_settings_v231",
-    USER_SETTINGS_SCHEMA_SQL,
+    USER_SETTINGS_V232_SCHEMA_SQL,
     "INSERT INTO user_settings SELECT user_id, key, value, revision, updated_at FROM user_settings_v231",
     "DROP TABLE user_settings_v231",
   ] },
@@ -2523,6 +2533,12 @@ export const MIGRATIONS: readonly Migration[] = [
   { version: 259, name: "session_wakes", statements: [...SESSION_WAKES_SCHEMA_SQL] },
   { version: 260, name: "verbatim_message_bodies", statements: [...MESSAGE_BODY_MIGRATION_SQL] },
   { version: 261, name: "notice_basis", requires_foreign_keys_off: true, statements: [...NOTIFICATIONS_BASIS_MIGRATION_SQL] },
+  { version: 262, name: "user_setting_keys_from_contract", statements: [
+    "ALTER TABLE user_settings RENAME TO user_settings_v261",
+    USER_SETTINGS_SCHEMA_SQL,
+    "INSERT INTO user_settings SELECT user_id, key, value, revision, updated_at FROM user_settings_v261",
+    "DROP TABLE user_settings_v261",
+  ] },
 ];
 
 /**
@@ -2653,7 +2669,7 @@ function reconcileCollidedChatPreviewSchema(db: Db, found: number, through: numb
     ];
     const preference = db.prepare("SELECT sql FROM sqlite_schema WHERE type = 'table' AND name = 'user_settings'").get() as { sql: string } | undefined;
     const normalize = (sql: string) => sql.replace(/\s+/g, " ").trim();
-    const expectedPreference = found === 230 ? USER_SETTINGS_V208_SCHEMA_SQL : USER_SETTINGS_SCHEMA_SQL;
+    const expectedPreference = found === 230 ? USER_SETTINGS_V208_SCHEMA_SQL : USER_SETTINGS_V232_SCHEMA_SQL;
     if (!restricted || !scopedGrants || JSON.stringify(positionColumns) !== JSON.stringify(expectedColumns)
       || !preference || normalize(preference.sql) !== normalize(expectedPreference)) {
       throw new Error("Unrecognized reading-window Chat preview migration collision");

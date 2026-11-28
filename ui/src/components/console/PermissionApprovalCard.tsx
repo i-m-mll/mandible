@@ -1,19 +1,18 @@
 import { Icon } from '../icons/Icon';
-import type { JSX } from 'preact/jsx-runtime';
 import type {
   ConsoleBackendType,
   ConsolePermissionDecision,
   ConsolePermissionRequest,
 } from '../../api';
 
-export type PermissionAction = {
+type PermissionAction = {
   key: string;
   label: string;
   decision: ConsolePermissionDecision;
   tone: 'allow' | 'deny' | 'always';
 };
 
-export function permissionMatchedText(request: ConsolePermissionRequest): string {
+function permissionMatchedText(request: ConsolePermissionRequest): string {
   if (request.blocked_path) {
     return request.blocked_path;
   }

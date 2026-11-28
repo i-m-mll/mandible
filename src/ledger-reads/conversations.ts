@@ -5,7 +5,7 @@ import type { RetentionNativeProjection } from "../conversations/retention-contr
 import { MAX_ORDERED_SIDEBAR_IDS } from "../host-user-preferences.js";
 import { resolveConversationId } from "../conversations/identity.js";
 import type { ConversationSpawnReceipt } from "../conversation-spawn/types.js";
-import type { ConversationSidebarProject, ConversationSidebarRow, ConversationSidebarSort } from "../conversations/sidebar-projection.js";
+import { CONVERSATION_SIDEBAR_GROUP_BYS, type ConversationSidebarGroupBy, type ConversationSidebarProject, type ConversationSidebarRow, type ConversationSidebarSort } from "../conversations/sidebar-projection.js";
 
 export interface ConversationRow extends Partial<RetentionNativeProjection> {
   id: string;
@@ -78,12 +78,8 @@ export function hydrateSidebarConversations(
   return new Map(rows.map((row) => [row.id, row]));
 }
 
-const MAX_SIDEBAR_PROJECTS = 500;
-const MAX_SIDEBAR_PROJECT_IDS_LENGTH = 32_768;
-
 function parseSidebarIds(raw: string | undefined, name: string): string[] {
-  const maxIds = name === "pinned_ids" ? MAX_ORDERED_SIDEBAR_IDS : MAX_SIDEBAR_PROJECTS;
-  const maxLength = name === "pinned_ids" ? MAX_ORDERED_SIDEBAR_IDS * 65 : MAX_SIDEBAR_PROJECT_IDS_LENGTH;
+  const maxLength = MAX_ORDERED_SIDEBAR_IDS * 65;
   if (raw === undefined || raw === "") return [];
   if (raw.length > maxLength) {
     throw new Error(`${name} exceeds ${maxLength} characters`);
@@ -91,14 +87,10 @@ function parseSidebarIds(raw: string | undefined, name: string): string[] {
   const values = raw.split(",").map((value) => value.trim());
   if (values.some((value) => !value)) throw new Error(`${name} contains an empty id`);
   const ids = [...new Set(values)];
-  if (ids.length > maxIds) {
-    throw new Error(`${name} accepts at most ${maxIds} ids`);
+  if (ids.length > MAX_ORDERED_SIDEBAR_IDS) {
+    throw new Error(`${name} accepts at most ${MAX_ORDERED_SIDEBAR_IDS} ids`);
   }
   return ids;
-}
-
-function parseSidebarProjectIds(raw: string | undefined): string[] {
-  return parseSidebarIds(raw, "project_ids");
 }
 
 export function loadSidebarProjects(db: Db): ConversationSidebarProject[] {
@@ -131,21 +123,20 @@ export function conversationSidebarCandidates(db: Db, { query }: { query: Record
   if (lifecycle !== "active" && lifecycle !== "archived") {
     return { ok: false as const, error: { error: "lifecycle must be active or archived" } };
   }
-  let requestedProjectIds: string[];
+  const groupBy = query.group_by || "project";
+  if (!(CONVERSATION_SIDEBAR_GROUP_BYS as readonly string[]).includes(groupBy)) {
+    return { ok: false as const, error: { error: `group_by must be one of ${CONVERSATION_SIDEBAR_GROUP_BYS.join(", ")}` } };
+  }
   let clientPinnedIds: string[];
+  let placedIds: string[];
   const clientPinsAuthoritative = Object.prototype.hasOwnProperty.call(query, "pinned_ids");
   try {
-    requestedProjectIds = parseSidebarProjectIds(query.project_ids);
     clientPinnedIds = [...new Set(parseSidebarIds(query.pinned_ids, "pinned_ids").map((id) => resolveConversationId(db, id)))];
+    placedIds = [...new Set(parseSidebarIds(query.placed_ids, "placed_ids").map((id) => resolveConversationId(db, id)))];
   } catch (error) {
     return { ok: false as const, error: { error: error instanceof Error ? error.message : String(error) } };
   }
   const projects = loadSidebarProjects(db);
-  const knownProjectIds = new Set(projects.map((project) => project.id));
-  const unknownProjectIds = requestedProjectIds.filter((id) => !knownProjectIds.has(id));
-  if (unknownProjectIds.length > 0) {
-    return { ok: false as const, error: { error: "Unknown canonical project id", project_ids: unknownProjectIds } };
-  }
   const parsedLimit = parseInt(query.limit || "20", 10);
   const limit = Math.min(100, Math.max(1, Number.isFinite(parsedLimit) ? parsedLimit : 20));
   const groupKey = query.group_key || undefined;
@@ -198,8 +189,9 @@ export function conversationSidebarCandidates(db: Db, { query }: { query: Record
     full_text: fullTextSearch,
     min_blocks: Number.isFinite(minBlocks) && minBlocks > 0 ? minBlocks : null,
     exclude_subagents: excludeSubagents,
-    project_ids: [...requestedProjectIds].sort(),
+    group_by: groupBy,
     pinned_ids: clientPinsAuthoritative ? clientPinnedIds : null,
+    placed_ids: placedIds,
     lifecycle,
     sort,
   })).digest("base64url");
@@ -276,7 +268,7 @@ export function conversationSidebarCandidates(db: Db, { query }: { query: Record
       rows.push(pending);
     }
   }
-  return { ok: true as const, rows, pendingSpawns, projects, requestedProjectIds, clientPinnedIds, clientPinsAuthoritative, limit, groupKey, cursor, sort, querySignature, searchNeedle, fullTextSearch };
+  return { ok: true as const, rows, pendingSpawns, projects, groupBy: groupBy as ConversationSidebarGroupBy, clientPinnedIds, clientPinsAuthoritative, placedIds, limit, groupKey, cursor, sort, querySignature, searchNeedle, fullTextSearch };
 }
 
 function selectSearchConversations(db: Db, where: string, params: readonly string[]): ConversationRow[] {

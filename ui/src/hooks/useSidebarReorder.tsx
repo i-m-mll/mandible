@@ -1,5 +1,4 @@
-import type { JSX } from 'preact';
-import { useCallback, useEffect, useRef, useState } from 'preact/hooks';
+import { useCallback, useEffect, useRef, useState, type PointerEvent as ReactPointerEvent, type KeyboardEvent as ReactKeyboardEvent } from 'react';
 
 import { moveSidebarItem, type SidebarReorderBinding } from '../components/shared/sidebar-order';
 
@@ -57,7 +56,7 @@ export function useSidebarReorder({
 
   const binding = (itemId: string, { handleOnly = false }: { handleOnly?: boolean } = {}): SidebarReorderBinding | undefined => {
     if (disabled) return undefined;
-    const begin = (event: JSX.TargetedPointerEvent<HTMLElement>) => {
+    const begin = (event: ReactPointerEvent<HTMLElement>) => {
       if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
       const target = event.target as Element | null;
       if (!handleOnly) {
@@ -82,7 +81,7 @@ export function useSidebarReorder({
       };
       captureTarget.setPointerCapture?.(event.pointerId);
     };
-    const move = (event: JSX.TargetedPointerEvent<HTMLElement>) => {
+    const move = (event: ReactPointerEvent<HTMLElement>) => {
       const current = dragRef.current;
       if (!current || current.pointerId !== event.pointerId) return;
       if (!current.active && Math.hypot(event.clientX - current.startX, event.clientY - current.startY) < DRAG_THRESHOLD_PX) return;
@@ -111,7 +110,7 @@ export function useSidebarReorder({
       dragRef.current = next;
       setDrag(next);
     };
-    const finish = (event: JSX.TargetedPointerEvent<HTMLElement>) => {
+    const finish = (event: ReactPointerEvent<HTMLElement>) => {
       const current = dragRef.current;
       if (!current || current.pointerId !== event.pointerId) return;
       cancel();
@@ -121,10 +120,10 @@ export function useSidebarReorder({
       suppressClickRef.current = { itemId, until: Date.now() + 500 };
       setAnnouncement(`${label(itemId)} moved to position ${current.order.indexOf(itemId) + 1} of ${current.order.length}.`);
     };
-    const cancelPointer = (event: JSX.TargetedPointerEvent<HTMLElement>) => {
+    const cancelPointer = (event: ReactPointerEvent<HTMLElement>) => {
       if (dragRef.current?.pointerId === event.pointerId) cancel();
     };
-    const keyDown = (event: JSX.TargetedKeyboardEvent<HTMLElement>) => {
+    const keyDown = (event: ReactKeyboardEvent<HTMLElement>) => {
       const command = event.ctrlKey && event.shiftKey && !event.altKey && !event.metaKey
         && (event.key === 'ArrowUp' || event.key === 'ArrowDown');
       if (!command) return;

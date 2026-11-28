@@ -127,8 +127,7 @@ a {
 .app-shell {
   --app-rail-inline-padding: 12px;
   --app-rail-item-gap: 6px;
-  --app-view-sidebar-persisted-width: 0px;
-  --app-view-sidebar-width: var(--app-view-sidebar-persisted-width);
+  --app-view-sidebar-width: 0px;
   height: 100vh;
   overflow: hidden;
   display: flex;
@@ -215,6 +214,14 @@ a {
   display: none;
 }
 
+.app-right-sidebar--overlay {
+  position: absolute;
+  grid-area: auto;
+  inset: 0 0 0 auto;
+  width: var(--app-right-sidebar-effective-width);
+  box-shadow: var(--shadow-soft);
+}
+
 .app-right-sidebar__resize {
   position: absolute;
   inset: 0 auto 0 -5px;
@@ -285,19 +292,15 @@ a {
   background: var(--surface-rail);
   border-right: none;
   box-shadow: none;
-  /* The nav remains the vertical scroll owner. Keep the rail itself visible so
-   * its shared footer hairline remains available to boundary paint. */
-  overflow: visible;
   width: var(--app-rail-width);
 }
 
 .app-rail__nav {
-  flex: 1;
+  flex: 1 1 auto;
   min-height: 0;
   display: flex;
   flex-direction: column;
   gap: 14px;
-  overflow: hidden auto;
   padding-right: 2px;
   position: relative;
 }
@@ -305,6 +308,7 @@ a {
 .app-rail__group {
   display: flex;
   flex-direction: column;
+  flex: none;
   gap: var(--app-rail-item-gap);
 }
 
@@ -346,6 +350,7 @@ a {
   position: relative;
   min-width: 0;
   min-height: 32px;
+  flex-shrink: 0;
   display: flex;
   align-items: center;
   gap: 10px;
@@ -459,12 +464,10 @@ a {
   --app-rail-inline-padding: 6px;
   align-items: center;
   padding-inline: var(--app-rail-inline-padding);
-  overflow: visible;
   z-index: 30;
 }
 
 .app-shell--rail-icons .app-rail__nav {
-  overflow: visible;
   padding-right: 0;
 }
 
@@ -532,13 +535,6 @@ a {
   border-color: var(--border-default);
 }
 
-.daemon-toast--failure {
-  max-width: min(720px, calc(100vw - 32px));
-  background: color-mix(in srgb, var(--accent-red) 12%, transparent);
-  border-color: color-mix(in srgb, var(--accent-red) 35%, transparent);
-  color: var(--accent-red);
-}
-
 .daemon-toast__dismiss {
   background: none;
   border: none;
@@ -572,21 +568,10 @@ a {
   right: 16px;
   bottom: 16px;
   z-index: 999;
-  width: 18px;
-  height: 18px;
-  border: 2px solid var(--border-default);
-  border-top-color: var(--text-muted);
-  border-radius: 50%;
+  display: flex;
+  color: var(--text-muted);
+  font-size: 18px;
   pointer-events: none;
-  animation: daemon-outage-spin 0.9s linear infinite;
-}
-
-@keyframes daemon-outage-spin {
-  to { transform: rotate(360deg); }
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .daemon-outage-indicator { animation: none; }
 }
 
 .error-toast {
@@ -677,12 +662,12 @@ a {
 
 /* The sidebar keeps its full height. Only the selected main surface yields
    vertical room when the anchored outlet has notices. */
-.app-tab-panel:not([hidden]):not(:has(.view-sidebar)) {
+.app-tab-panel:not([hidden]):not(:has(.view-sidebar:not([hidden], [data-layout='overlay']))) {
   padding-top: var(--app-operational-notice-height, 0px);
   box-sizing: border-box;
 }
 
-.app-tab-panel:not([hidden]) .view-sidebar ~ :not(.view-sidebar) {
+.app-tab-panel:not([hidden]) .view-sidebar:not([hidden], [data-layout='overlay']) ~ :not(.view-sidebar) {
   padding-top: var(--app-operational-notice-height, 0px);
   box-sizing: border-box;
 }
@@ -815,6 +800,15 @@ a {
   min-height: 0;
   height: 100%;
   background: var(--surface-sidebar);
+}
+
+.view-sidebar[hidden] { display: none; }
+
+.view-sidebar[data-layout='overlay'] {
+  position: absolute;
+  inset: 0 auto 0 0;
+  z-index: 62;
+  box-shadow: var(--shadow-soft);
 }
 
 

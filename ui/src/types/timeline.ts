@@ -1,3 +1,4 @@
+import type { AttributionReadProjection } from '../../../src/identity/contracts';
 export type TimelineRootPolicy = 'coordination' | 'explicit' | 'coordination_and_explicit';
 export type TimelineDensity = 'compact' | 'comfortable' | 'expanded';
 export type TimelineEventKind = 'body' | 'comment' | 'state';
@@ -163,16 +164,7 @@ export type TimelineEvent = {
   author?: {
     display: string;
     legacy_display: string;
-    attribution: {
-      user: {
-        id: string;
-        display_name: string;
-        kind: 'human' | 'agent' | 'system' | 'external';
-      } | null;
-      evidence_method: string | null;
-      evidence_id: string | null;
-      credential: { id: string; type: string; label: string | null } | null;
-    } | null;
+    attribution: AttributionReadProjection | null;
     source: string | null;
   } | null;
   body: string | null;
@@ -201,7 +193,7 @@ export type TimelineLink = {
   created_at: number;
 };
 
-export type TimelineDiagnostic = {
+type TimelineDiagnostic = {
   kind: string;
   message: string;
   row_id?: string;

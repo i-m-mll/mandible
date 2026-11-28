@@ -1,12 +1,14 @@
-import type { ComponentChildren } from 'preact';
+import type { ReactNode } from 'react';
 import type { EntityKind } from '../../../../src/app-routes';
 import type { AuthRequestType, ResolverMatch } from '../../../../src/contracts';
 import type { EntityRouteResolution } from '../../hooks/useEntityRoute';
 import { renderInlineMarkdown } from '../../lib/markdown';
 import { routeWithParams } from '../../routing';
-import { AUTH_TYPE_META, authStatusPillClass } from '../../views/auth-presentation';
-import { StatusPill } from '../ledger/StatusPill';
+import { StatusIndicator } from '@window-shell/react/indicators';
+import { AUTH_TYPE_META } from '../../views/auth-presentation';
+import { authState, issueState } from './status';
 import { DetailPaneNotice } from './DetailPaneNotice';
+import { SidebarItemBadge } from './SidebarItemRow';
 import { DetailPaneShell } from './DetailPaneShell';
 
 const KIND_LABEL: Record<EntityKind, string> = {
@@ -23,7 +25,7 @@ export function isUnopenedEntityRoute(resolution: EntityRouteResolution): resolu
   return resolution.status !== 'none' && resolution.status !== 'resolved';
 }
 
-function RouteStatePane({ children }: { children?: ComponentChildren }): JSX.Element {
+function RouteStatePane({ children }: { children?: ReactNode }): JSX.Element {
   return (
     <DetailPaneShell className="entity-route-state" bodyClassName="entity-route-state__body">
       <div className="entity-route-state__content">{children}</div>
@@ -32,7 +34,7 @@ function RouteStatePane({ children }: { children?: ComponentChildren }): JSX.Ele
 }
 
 /** The card an unopened entity path presents, headed by its one-sentence explanation. */
-function RouteStateCard({ heading, children }: { heading: ComponentChildren; children?: ComponentChildren }): JSX.Element {
+function RouteStateCard({ heading, children }: { heading: ReactNode; children?: ReactNode }): JSX.Element {
   return (
     <section className="ledger-comment-card">
       <div className="ledger-comment-card__header"><span>{heading}</span></div>
@@ -47,22 +49,23 @@ function MatchFacets({ match }: { match: ResolverMatch }): JSX.Element | null {
     case 'issue':
       return (
         <span className="ledger-issue-detail__labels">
-          {match.project ? <span className="issues-item__repo">{match.project}</span> : null}
-          <StatusPill status={match.status} resolution={match.resolution} size="sm" />
+          {match.project ? <SidebarItemBadge>{match.project}</SidebarItemBadge> : null}
+          <StatusIndicator entry={issueState(match.status, match.resolution)} display="icon" />
         </span>
       );
     case 'auth': {
-      const type = AUTH_TYPE_META[(match.type ?? 'merge') as AuthRequestType];
+      const authType = (match.type ?? 'merge') as AuthRequestType;
+      const type = AUTH_TYPE_META[authType];
       return (
         <span className="ledger-issue-detail__labels">
-          {match.repo ? <span className="auth-sidebar-item__repo">{match.repo}</span> : null}
+          {match.repo ? <SidebarItemBadge>{match.repo}</SidebarItemBadge> : null}
           {type ? <span className={`type-badge type-badge--sm ${type.cssClass}`}>{type.label}</span> : null}
-          <span className={authStatusPillClass(match.status)}>{match.status}</span>
+          <StatusIndicator entry={authState(match.status, authType)} display="icon" />
         </span>
       );
     }
     case 'artifact':
-      return match.role ? <span className="artifacts-sidebar__meta"><em>{match.role}</em></span> : null;
+      return match.role ? <SidebarItemBadge>{match.role}</SidebarItemBadge> : null;
     case 'briefing':
       return null;
   }

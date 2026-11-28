@@ -1,5 +1,4 @@
 import { Icon } from '../icons/Icon';
-import type { JSX } from 'preact';
 
 import { ContextualAction } from './ContextualAction';
 import type { SidebarReorderBinding } from './sidebar-order';

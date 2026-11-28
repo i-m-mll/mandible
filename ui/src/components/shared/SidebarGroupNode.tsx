@@ -1,14 +1,22 @@
 import { Icon } from '../icons/Icon';
-import type { ComponentChildren, JSX } from 'preact';
+import { FadeText } from '@window-shell/react/indicators';
+import { Children, isValidElement, type ReactNode, type MouseEvent as ReactMouseEvent } from 'react';
 import { ContextualAction } from './ContextualAction';
 import { DisclosureChevronIcon } from './DisclosureChevronIcon';
 import { SidebarDisclosureRegion } from './SidebarDisclosureRegion';
+import { SidebarItemOverflowMenu } from './SidebarItemRow';
 import { SidebarReorderHandle } from './SidebarReorderHandle';
-import type { SidebarReorderBinding } from './sidebar-order';
+import type { MandibleCommand } from '../../commands';
+import type { SidebarDropTarget, SidebarReorderBinding } from './sidebar-order';
 
 type SidebarGroupNodeCommonProps = {
   id: string;
   label: string;
+  /**
+   * A node produced by grouping or by the data, as opposed to a section the user curates. It shows only while it has
+   * a visible descendant, or more to load.
+   */
+  derived?: boolean;
   headingDescription?: string;
   expanded: boolean;
   onToggle(): void;
@@ -17,7 +25,7 @@ type SidebarGroupNodeCommonProps = {
     label: string;
     onSelect(): void;
   };
-  children: ComponentChildren;
+  children: ReactNode;
   bodyAs?: 'div' | 'ul';
   className?: string;
   bodyClassName?: string;
@@ -34,15 +42,18 @@ type SidebarGroupNodeCommonProps = {
   };
   action?: {
     label: string;
-    icon: ComponentChildren;
+    icon: ReactNode;
     onPress(): void;
     /** Keep the action visible while this group is expanded. */
     persistentWhenExpanded?: boolean;
   };
+  /** The node's overflow menu; it is absent while it has no commands. */
+  overflow?: { label: string; commands: readonly MandibleCommand[] };
   reorder?: SidebarReorderBinding;
+  drop?: SidebarDropTarget;
 };
 
-export type SidebarGroupNodeProps = SidebarGroupNodeCommonProps & (
+type SidebarGroupNodeProps = SidebarGroupNodeCommonProps & (
   | {
     presentation: 'category';
     leadingIcon?: never;
@@ -59,14 +70,27 @@ export type SidebarGroupNodeProps = SidebarGroupNodeCommonProps & (
   }
   | {
     presentation: 'folder';
-    leadingIcon: ComponentChildren;
+    leadingIcon: ReactNode;
     count?: number;
     countLabel?: string;
     countVisibility?: 'always' | 'interaction';
   }
 );
 
-export function SidebarGroupNode({
+/** Whether `children` holds anything visible: a derived node counts only through its own descendants. */
+function hasVisibleDescendant(children: ReactNode): boolean {
+  return Children.toArray(children).some((child) => {
+    if (!isValidElement<SidebarGroupNodeProps>(child) || child.type !== SidebarGroupNode || !child.props.derived) return true;
+    return Boolean(child.props.canShowMore && child.props.onShowMore) || hasVisibleDescendant(child.props.children);
+  });
+}
+
+export function SidebarGroupNode(props: SidebarGroupNodeProps): JSX.Element | null {
+  if (props.derived && !(props.canShowMore && props.onShowMore) && !hasVisibleDescendant(props.children)) return null;
+  return <SidebarGroupNodeFrame {...props} />;
+}
+
+function SidebarGroupNodeFrame({
   id,
   label,
   headingDescription,
@@ -89,7 +113,9 @@ export function SidebarGroupNode({
   onShowMore,
   testIds,
   action,
+  overflow,
   reorder,
+  drop,
 }: SidebarGroupNodeProps): JSX.Element {
   const headingId = `${id}-heading`;
   const disclosureId = `${id}-disclosure`;
@@ -116,7 +142,7 @@ export function SidebarGroupNode({
       {showMore ? <div className="sidebar-group-node__show-more-row">{showMore}</div> : null}
     </>
   );
-  const toggleFromHeader = (event: JSX.TargetedMouseEvent<HTMLDivElement>) => {
+  const toggleFromHeader = (event: ReactMouseEvent<HTMLDivElement>) => {
     const target = event.target as Element;
     if (target.closest('button, a, input, select, textarea, [role="button"]')) return;
     onToggle();
@@ -128,9 +154,10 @@ export function SidebarGroupNode({
 
   return (
     <section
-      className={`sidebar-group-node sidebar-group-node--${presentation}${expanded ? ' sidebar-group-node--expanded' : ''}${selection ? ' sidebar-group-node--selectable' : ''}${leadingIcon ? ' sidebar-group-node--with-icon' : ''}${count === undefined ? ' sidebar-group-node--without-count' : ''}${countVisibility === 'interaction' ? ' sidebar-group-node--interaction-count' : ''}${reorder ? ' sidebar-reorder-item' : ''}${reorder?.dragging ? ' sidebar-reorder-item--dragging' : ''}${reorder?.dropTarget ? ' sidebar-reorder-item--drop-target' : ''}${className ? ` ${className}` : ''}`}
+      className={`sidebar-group-node sidebar-group-node--${presentation}${expanded ? ' sidebar-group-node--expanded' : ''}${selection ? ' sidebar-group-node--selectable' : ''}${leadingIcon ? ' sidebar-group-node--with-icon' : ''}${count === undefined ? ' sidebar-group-node--without-count' : ''}${countVisibility === 'interaction' ? ' sidebar-group-node--interaction-count' : ''}${reorder ? ' sidebar-reorder-item' : ''}${reorder?.dragging ? ' sidebar-reorder-item--dragging' : ''}${reorder?.dropTarget ? ' sidebar-reorder-item--drop-target' : ''}${drop?.active ? ' sidebar-group-node--drop-target' : ''}${className ? ` ${className}` : ''}`}
       aria-labelledby={headingId}
       data-testid={testIds?.root}
+      {...drop?.handlers}
     >
       <div
         className={`sidebar-group-node__header contextual-action-owner${selection?.selected ? ' sidebar-group-node__header--selected' : ''}`}
@@ -153,7 +180,7 @@ export function SidebarGroupNode({
           onClick={activateHeading}
         >
           {leadingIcon ? <span className="sidebar-group-node__leading" aria-hidden="true">{leadingIcon}</span> : null}
-          <strong>{label}</strong>
+          <FadeText as="strong">{label}</FadeText>
           {count === undefined ? null : <em className="sidebar-group-node__count" aria-label={countLabel}>{count}</em>}
         </button>
         {showDisclosure ? (
@@ -174,17 +201,20 @@ export function SidebarGroupNode({
             <SidebarReorderHandle binding={reorder} testId={testIds?.dragHandle} />
           </span>
         ) : null}
-        {action ? (
+        {action || overflow?.commands.length ? (
           <span className={`sidebar-group-node__action-slot contextual-action-group${action?.persistentWhenExpanded && expanded ? ' contextual-action-group--persistent' : ''}`}>
-            <ContextualAction
-              className="sidebar-group-node__action"
-              aria-label={action.label}
-              title={action.label}
-              data-testid={testIds?.action}
-              onClick={action.onPress}
-            >
-              {action.icon}
-            </ContextualAction>
+            {action ? (
+              <ContextualAction
+                className="sidebar-group-node__action"
+                aria-label={action.label}
+                title={action.label}
+                data-testid={testIds?.action}
+                onClick={action.onPress}
+              >
+                {action.icon}
+              </ContextualAction>
+            ) : null}
+            {overflow ? <SidebarItemOverflowMenu label={overflow.label} commands={overflow.commands} /> : null}
           </span>
         ) : null}
       </div>

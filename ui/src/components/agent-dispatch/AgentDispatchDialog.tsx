@@ -19,7 +19,7 @@
 // After confirmation the dialog stays open and reports the outcome, including
 // an honest failure: a spawn that could not start is shown as a failure with
 // the daemon's reason, never as a silent close.
-import { useEffect, useState } from 'preact/hooks';
+import { useEffect, useState } from 'react';
 import { DetailPaneNotice } from '../shared/DetailPaneNotice';
 
 import {
@@ -30,7 +30,7 @@ import {
   type AgentDispatchSubject,
 } from '../../api';
 
-export type AgentDispatchDialogProps = {
+type AgentDispatchDialogProps = {
   subject: AgentDispatchSubject;
   /** The human instruction. Shown verbatim; the server stores it verbatim. */
   instruction: string;
@@ -156,9 +156,9 @@ export function AgentDispatchDialog({
             ) : (
               <>
                 <h4>The agent did not start</h4>
-                <p className="agent-dispatch-dialog__error" role="alert">
+                <DetailPaneNotice severity="error" density="compact" placement="inline">
                   {event.error ?? 'The dispatch did not settle into a running session.'}
-                </p>
+                </DetailPaneNotice>
                 <p className="agent-dispatch-dialog__note">
                   Your note was still recorded, and the failed attempt is on the record.
                 </p>
@@ -168,7 +168,7 @@ export function AgentDispatchDialog({
         ) : null}
 
         {error ? (
-          <DetailPaneNotice severity="error" title="Agent dispatch failed" testId="agent-dispatch-error">
+          <DetailPaneNotice severity="error" title="Agent dispatch failed" testId="agent-dispatch-error" placement="inline">
             {error}
           </DetailPaneNotice>
         ) : null}
@@ -196,5 +196,3 @@ export function AgentDispatchDialog({
     </div>
   );
 }
-
-export default AgentDispatchDialog;

@@ -4,7 +4,6 @@ import {
   buildStreamState,
   conversationBlocksToStreamEvents,
   deriveStreamingState,
-  flushPendingSSE,
   reconcileProviderProjection,
 } from "../ui/src/chat";
 import { emptyProviderLiveProjection, mergeProviderLiveProjection, chatItemIdentityKey } from "../src/conversation-control/provider-live";
@@ -142,21 +141,6 @@ describe("chat render orchestration", () => {
       source: { blockId: "canonical", timestamp: "2026-01-01T00:00:04Z" },
       item: { activity_kind: "diagnostic", severity: "error", execution_outcome: "failed" },
     });
-  });
-
-  it("retains distinct raw events without identity and derives stopped streaming state", () => {
-    const resultEvent: StreamEvent = {
-      type: "result", subtype: "success", session_id: "s1", duration_ms: 0, num_turns: 1,
-      result: "", total_cost_usd: 0, usage: { input_tokens: 0, output_tokens: 0 }, is_error: false,
-    };
-    const pending = { current: [resultEvent, resultEvent] };
-    let events: StreamEvent[] = [resultEvent];
-    let streaming = true;
-    flushPendingSSE(pending, (fn) => { events = fn(events); }, (value) => { streaming = value; });
-    expect(events).toEqual([resultEvent, resultEvent, resultEvent]);
-    expect(streaming).toBe(false);
-    expect(pending.current).toEqual([]);
-    expect(deriveStreamingState([resultEvent])).toBe(false);
   });
 });
 

@@ -11,7 +11,7 @@
 // unchanged. The Timeline consumes these helpers directly, so any change here
 // changes both surfaces in lockstep — there is no second copy to drift.
 //
-// This file is pure logic only (no Preact/DOM); the chip-editing UI lives in
+// This file is pure logic only (no React/DOM); the chip-editing UI lives in
 // `./IssuePredicateFilter.tsx`. Keeping the AST-building logic framework-free
 // makes it trivially unit-testable for the round-trip assertion.
 
@@ -25,13 +25,11 @@ import type {
 
 export type {
   TimelineFilterChip,
-  TimelineFilterField,
-  TimelineFilterRowSpec,
   TimelineIssuePredicate,
 } from '../../types/timeline';
 
 /** The four supported filter fields, in canonical order. */
-export const FILTER_FIELDS: TimelineFilterField[] = ['label', 'kind', 'referenced-by', 'subtree'];
+const FILTER_FIELDS: TimelineFilterField[] = ['label', 'kind', 'referenced-by', 'subtree'];
 
 /** `field:` token prefixes used to seed the chip-composer datalist. */
 export const FILTER_FIELD_PREFIXES = ['label:', 'kind:', 'referenced-by:', 'subtree:'];
@@ -45,7 +43,7 @@ export function isFilterField(value: string): value is TimelineFilterField {
   return FILTER_FIELDS.includes(value as TimelineFilterField);
 }
 
-export function cleanFilterValue(value: string): string {
+function cleanFilterValue(value: string): string {
   return value.trim().replace(/\s+/g, ' ');
 }
 
@@ -61,7 +59,7 @@ export function normalizeFilterChips(chips: TimelineFilterChip[]): TimelineFilte
 }
 
 /** Build the predicate AST for a single chip (an `or` across its values; `not` when negated). */
-export function predicateForChip(chip: TimelineFilterChip): TimelineIssuePredicate | null {
+function predicateForChip(chip: TimelineFilterChip): TimelineIssuePredicate | null {
   const predicates = chip.values.map<TimelineIssuePredicate | null>((value) => {
     if (chip.field === 'label') return { type: 'label', name: value };
     if (chip.field === 'kind') return { type: 'kind', kind: value as LedgerIssueKind };
@@ -94,7 +92,7 @@ export function filterRowTitle(chips: TimelineFilterChip[]): string {
   return label || 'Custom filter';
 }
 
-export function filterRowId(
+function filterRowId(
   chips: TimelineFilterChip[],
   existing: readonly TimelineFilterRowSpec[] = [],
 ): string {

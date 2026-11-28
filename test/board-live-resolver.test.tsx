@@ -2,7 +2,7 @@ import { createUser, addCredential } from '../src/users/store';
 import { PRODUCTION_EFFECTS } from '../src/security/effect-policy';
 // @vitest-environment jsdom
 import { afterEach, expect, it, vi } from 'vitest';
-import { act, cleanup, render, screen, waitFor } from './helpers/dom';
+import { act, cleanup, render, screen, waitFor, advanceTimers } from './helpers/dom';
 import { migratedMemoryDb, createLedgerIssue } from './helpers/ledger-fixtures';
 import { setDb } from '../src/db';
 import { addProject } from '../src/ledger/project-registry';
@@ -58,7 +58,7 @@ it('moves a Board card on delivery changes and preserves its column when respons
       expect(result.status, JSON.stringify(result.body)).toBe(201);
       return result.body as { id: string; custody_generation: number };
     };
-    const settle = async () => act(async () => { await vi.advanceTimersByTimeAsync(LIVE_REFRESH_MIN_INTERVAL_MS + 1); });
+    const settle = async () => advanceTimers(LIVE_REFRESH_MIN_INTERVAL_MS + 1);
     const first = await claim('feature/first');
     await settle();
     expect(location()).toBe('worker_status:in_progress');

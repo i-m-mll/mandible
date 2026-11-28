@@ -1,4 +1,4 @@
-import { createContext } from 'preact';
+import { createContext } from 'react';
 import { parseChatStreamMaxWidthPx } from '../../src/contracts';
 import type { UserAppearanceSetting, UserAppearanceSettingKey } from './api';
 
@@ -7,8 +7,8 @@ export type AppearanceSettings = {
   chatStreamMaxWidthPx: number;
   uiFontFace: AppearanceFace;
   uiFontSize: number;
-  detailFontFace: AppearanceFace;
-  detailFontSize: number;
+  readingFontFace: AppearanceFace;
+  readingFontSize: number;
 };
 
 export const AppearanceSettingsContext = createContext<{ ready: boolean; error: string | null; retry: () => void }>({ ready: true, error: null, retry: () => {} });
@@ -25,11 +25,11 @@ export const DEFAULT_APPEARANCE_SETTINGS: AppearanceSettings = Object.freeze({
   chatStreamMaxWidthPx: 0,
   uiFontFace: 'system-ui',
   uiFontSize: 14,
-  detailFontFace: 'system-ui',
-  detailFontSize: 12,
+  readingFontFace: 'system-ui',
+  readingFontSize: 14,
 });
 
-export function normalizeAppearanceSetting(
+function normalizeAppearanceSetting(
   key: UserAppearanceSettingKey,
   value: string | null | undefined,
 ): string {
@@ -41,7 +41,7 @@ export function normalizeAppearanceSetting(
   }
   const fallback = key === 'ui_font_size'
     ? DEFAULT_APPEARANCE_SETTINGS.uiFontSize
-    : DEFAULT_APPEARANCE_SETTINGS.detailFontSize;
+    : DEFAULT_APPEARANCE_SETTINGS.readingFontSize;
   const size = Number(value);
   return Number.isInteger(size) && size >= 10 && size <= 20 ? String(size) : String(fallback);
 }
@@ -57,8 +57,8 @@ export function withAppearanceSetting(
     case 'chat_stream_max_width_px': return { ...current, chatStreamMaxWidthPx: Number(normalized) };
     case 'ui_font_face': return { ...current, uiFontFace: normalized as AppearanceFace };
     case 'ui_font_size': return { ...current, uiFontSize: Number(normalized) };
-    case 'detail_font_face': return { ...current, detailFontFace: normalized as AppearanceFace };
-    case 'detail_font_size': return { ...current, detailFontSize: Number(normalized) };
+    case 'detail_font_face': return { ...current, readingFontFace: normalized as AppearanceFace };
+    case 'detail_font_size': return { ...current, readingFontSize: Number(normalized) };
   }
 }
 
@@ -70,8 +70,8 @@ export function appearanceSettingValue(
     case 'chat_stream_max_width_px': return String(settings.chatStreamMaxWidthPx);
     case 'ui_font_face': return settings.uiFontFace;
     case 'ui_font_size': return String(settings.uiFontSize);
-    case 'detail_font_face': return settings.detailFontFace;
-    case 'detail_font_size': return String(settings.detailFontSize);
+    case 'detail_font_face': return settings.readingFontFace;
+    case 'detail_font_size': return String(settings.readingFontSize);
   }
 }
 
@@ -83,8 +83,8 @@ export function appearanceCssVariables(settings: AppearanceSettings): Record<str
     '--chat-stream-max-width': settings.chatStreamMaxWidthPx > 0 ? `${settings.chatStreamMaxWidthPx}px` : 'none',
     '--font-ui': family(settings.uiFontFace),
     '--font-ui-size': `${settings.uiFontSize}px`,
-    '--font-detail': family(settings.detailFontFace),
-    '--font-detail-size': `${settings.detailFontSize}px`,
+    '--font-reading': family(settings.readingFontFace),
+    '--font-reading-size': `${settings.readingFontSize}px`,
   };
 }
 

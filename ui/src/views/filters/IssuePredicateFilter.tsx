@@ -13,7 +13,7 @@
 // byte-for-byte while the Spaces seed dialog uses the locally-owned
 // `./issue-predicate-filter.css`. The shell never edits the global stylesheet.
 
-import { useCallback, useMemo, useState } from 'preact/hooks';
+import { useCallback, useMemo, useState } from 'react';
 
 import {
   FILTER_FIELD_PREFIXES,
@@ -23,7 +23,7 @@ import {
 } from './issue-predicate-filter';
 import './issue-predicate-filter.css';
 
-export type IssuePredicateFilterProps = {
+type IssuePredicateFilterProps = {
   /** Current chips (controlled by the parent). */
   chips: TimelineFilterChip[];
   draftToken?: string;
@@ -151,7 +151,7 @@ export function IssuePredicateFilter({
         <span>Filter</span>
         <input
           value={draftToken}
-          onInput={(event) => setDraftToken((event.currentTarget as HTMLInputElement).value)}
+          onChange={(event) => setDraftToken((event.currentTarget as HTMLInputElement).value)}
           onKeyDown={(event) => {
             if (event.key === 'Enter' && draftToken.trim()) {
               event.preventDefault();
@@ -181,5 +181,3 @@ export function IssuePredicateFilter({
     </form>
   );
 }
-
-export default IssuePredicateFilter;

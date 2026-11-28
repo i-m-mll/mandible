@@ -1,5 +1,7 @@
 import type { Db } from "../db.js";
 import { isAuthMergeCommand } from "../auth-context.js";
+import { agentUserProvider } from "../users/store.js";
+import { storedEvidenceMethod, type UserKind } from "../users/types.js";
 
 import type {
   ReadUserIdentity,
@@ -46,9 +48,16 @@ export class AttributionReadResolver {
     if (!userId) return null;
     if (this.users.has(userId)) return this.users.get(userId) ?? null;
     const row = this.db.prepare(
-      "SELECT id, display_name, kind FROM users WHERE id = ?",
-    ).get(userId) as ReadUserIdentity | undefined;
-    const user = row ?? null;
+      "SELECT id, slug, display_name, kind FROM users WHERE id = ?",
+    ).get(userId) as { id: string; slug: string; display_name: string; kind: UserKind } | undefined;
+    const user = row
+      ? {
+        id: row.id,
+        display_name: row.display_name,
+        kind: row.kind,
+        provider: row.kind === "agent" ? agentUserProvider(row.slug) : null,
+      }
+      : null;
     this.users.set(userId, user);
     return user;
   }
@@ -60,7 +69,8 @@ export class AttributionReadResolver {
   }): AttributionReadProjection | null {
     const user = this.user(input.user_id);
     const evidence = this.evidenceRow(input.evidence_id);
-    const evidenceMethod = evidence?.evidence_method ?? input.evidence_method ?? null;
+    const storedMethod = evidence?.evidence_method ?? input.evidence_method ?? null;
+    const evidenceMethod = storedMethod === null ? null : storedEvidenceMethod(storedMethod);
     const evidenceId = evidence?.id ?? input.evidence_id ?? null;
     const credential = this.credential(evidence?.credential_id);
     if (!user && !evidenceMethod && !evidenceId && !credential) return null;

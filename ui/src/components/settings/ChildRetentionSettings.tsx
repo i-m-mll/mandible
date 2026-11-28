@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'preact/hooks';
+import { useEffect, useState } from 'react';
 import { getChildRetentionSettings, updateChildRetentionSettings } from '../../api';
 import { CHILD_RETENTION_SETTINGS_SCHEMA, type ChildRetentionSettings as Settings } from '../../../../src/conversations/retention-contract';
 import { SettingsToggle } from './SettingsToggle';
@@ -52,9 +52,9 @@ export function ChildRetentionSettings({ canSave }: { canSave: boolean }): JSX.E
           <label className="settings-view__text-row">
             <span className="settings-view__text-label">{name} idle time</span>
             <span className="settings-view__number-controls">
-              <input className="settings-view__number-input" aria-label={`${name} idle hours`} type="number" min="0" step="any" value={draft[role].idleHours}
+              <input className="settings-view__number-input" aria-label={`${name} idle hours`} type="number" min="0" step="any" value={Number.isNaN(draft[role].idleHours) ? '' : draft[role].idleHours}
                 disabled={!canSave || saving || !draft.enabled || !draft[role].enabled}
-                onInput={event => setDraft({ ...draft, [role]: { ...draft[role], idleHours: event.currentTarget.valueAsNumber } })} />
+                onChange={event => setDraft({ ...draft, [role]: { ...draft[role], idleHours: event.currentTarget.valueAsNumber } })} />
               <span>hours</span>
             </span>
           </label>

@@ -5,16 +5,15 @@ import { NativeDisclosureIcon } from '../icons/NativeDisclosureIcon';
 
 // Bug: bce7370 — User message bubble
 
-import type { ComponentChildren } from 'preact';
-import { useLayoutEffect, useMemo, useRef, useState } from 'preact/hooks';
+import { type ReactNode, useLayoutEffect, useMemo, useRef, useState, type MouseEvent as ReactMouseEvent } from 'react';
+import { flushSync } from 'react-dom';
 import { DisclosureFooter } from '../shared/DisclosureFooter';
 import { registerReadingLayoutReadiness } from '../shared/readingLayoutReadiness';
-import { flushSync } from 'preact/compat';
 import { renderMarkdown } from '../../lib/markdown';
 import { linkifyResourceRefs } from '../../resource-refs';
 import { codexUserMessageParts } from './codexUserMessage';
 
-export type UserBubbleProps = {
+type UserBubbleProps = {
   text: string;
   provider?: string;
   getDisclosureExpanded?: (key: string) => boolean | undefined;
@@ -23,7 +22,7 @@ export type UserBubbleProps = {
 
 const previewRem = 18;
 
-function BoundedUserBubble({ children, className = '', getDisclosureExpanded, onDisclosureExpandedChange }: Omit<UserBubbleProps, 'text' | 'provider'> & { children: ComponentChildren; className?: string }): JSX.Element {
+function BoundedUserBubble({ children, className = '', getDisclosureExpanded, onDisclosureExpandedChange }: Omit<UserBubbleProps, 'text' | 'provider'> & { children: ReactNode; className?: string }): JSX.Element {
   const [localExpanded, setLocalExpanded] = useState(false);
   const [overflow, setOverflow] = useState(false);
   const content = useRef<HTMLDivElement>(null);
@@ -64,13 +63,13 @@ function codexQuestionReplies(text: string): QuestionReply[] | null {
   }
 }
 
-export type InstructionMessageMeta = {
+type InstructionMessageMeta = {
   filename: 'AGENTS.md' | 'CLAUDE.md';
   scope: 'Project' | 'Global';
   path: string;
 };
 
-export function getInstructionMessageMeta(content: string): InstructionMessageMeta | null {
+function getInstructionMessageMeta(content: string): InstructionMessageMeta | null {
   const firstLine = content.split(/\r?\n/, 1)[0]?.trim() ?? '';
   const match = firstLine.match(/^#?\s*(AGENTS\.md|CLAUDE\.md) instructions for (.+)$/i);
   if (!match) return null;
@@ -80,19 +79,9 @@ export function getInstructionMessageMeta(content: string): InstructionMessageMe
   return { filename, scope, path };
 }
 
-export function userMessageVisibleText(text: string, provider?: string): string {
-  const instruction = getInstructionMessageMeta(text);
-  if (instruction) return `${instruction.scope} ${instruction.filename} ${instruction.path}`;
-  const replies = provider === 'codex' ? codexQuestionReplies(text) : null;
-  if (replies) return replies.map(({ question, answer }) => `${question}\n${answer}`).join('\n');
-  const parts = provider === 'codex' ? codexUserMessageParts(text) : null;
-  return parts ? parts.map((part) => part.kind === 'text' ? part.text
-    : ['Browser comments', ...part.comments.map(({ number, comment }) => `User Comment ${number}\n${comment}\nBrowser evidence`)].join('\n')).join('\n') : text;
-}
-
 export function UserBubble({ text, provider, getDisclosureExpanded, onDisclosureExpandedChange }: UserBubbleProps): JSX.Element {
   const [localInstructionsExpanded, setLocalInstructionsExpanded] = useState(false);
-  const requestDisclosure = (key: string, event: MouseEvent) => {
+  const requestDisclosure = (key: string, event: ReactMouseEvent) => {
     if (!getDisclosureExpanded && key !== 'instructions') return;
     event.preventDefault();
     const trigger = event.currentTarget as HTMLElement;
@@ -107,7 +96,7 @@ export function UserBubble({ text, provider, getDisclosureExpanded, onDisclosure
   const html = useMemo(() => {
     return instruction && !instructionsExpanded ? '' : linkifyResourceRefs(renderMarkdown(text));
   }, [text, Boolean(instruction), instructionsExpanded]);
-  const bounded = (children: ComponentChildren, className = '') => <BoundedUserBubble className={className} getDisclosureExpanded={getDisclosureExpanded} onDisclosureExpandedChange={onDisclosureExpandedChange}>{children}</BoundedUserBubble>;
+  const bounded = (children: ReactNode, className = '') => <BoundedUserBubble className={className} getDisclosureExpanded={getDisclosureExpanded} onDisclosureExpandedChange={onDisclosureExpandedChange}>{children}</BoundedUserBubble>;
 
   if (replies) {
     return bounded(<>

@@ -5,7 +5,7 @@ import {
   type FullTextSearchTerminal,
 } from "../../../src/conversations/full-text-search-contract";
 
-export type SearchObserver = Pick<FullTextSearchPending, 'search_id' | 'observer_token'>;
+type SearchObserver = Pick<FullTextSearchPending, 'search_id' | 'observer_token'>;
 export type SearchSnapshot = Pick<Extract<FullTextSearchResponse<object>, { state: 'complete' }>, 'search_id' | 'snapshot_id'>;
 export type SearchReadOptions = {
   signal?: AbortSignal;

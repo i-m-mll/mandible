@@ -36,7 +36,7 @@ export async function conversationSidebar(db: Db, input: {
     const { fullTextSearch } = candidates;
     const searchTargets = new Map<string, string>();
     const finish = (current = candidates, matching?: Set<string>, searchId?: string, pageQuery: SearchQuery = input.query) => {
-      const { pendingSpawns, projects, requestedProjectIds, clientPinnedIds, clientPinsAuthoritative, limit, groupKey, cursor, sort, querySignature } = current;
+      const { pendingSpawns, projects, groupBy, clientPinnedIds, clientPinsAuthoritative, placedIds, limit, groupKey, cursor, sort, querySignature } = current;
       const rows = matching ? current.rows.filter((row) => matching.has(row.id)) : current.rows;
       try {
         const groups = buildConversationSidebar({
@@ -47,8 +47,9 @@ export async function conversationSidebar(db: Db, input: {
           groupKey: pageQuery.group_key || groupKey,
           cursor: pageQuery.cursor || cursor,
           projects,
-          requestedProjectIds,
+          groupBy,
           ...(clientPinsAuthoritative ? { pinnedIds: clientPinnedIds } : {}),
+          placedIds,
         });
         if ((pageQuery.group_key || groupKey) && groups.length === 0) {
           return response(400, { error: "Unknown conversation sidebar group_key" });

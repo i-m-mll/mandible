@@ -1,8 +1,8 @@
 import { registerArtifactFixtureHistory } from './artifact-resolution-fixtures';
 
-import { render as testingRender, screen, fireEvent, waitFor, cleanup, act, within } from '@testing-library/preact';
+import { render as testingRender, screen, fireEvent, waitFor, cleanup, act, within } from '@testing-library/react';
 import { afterEach, beforeEach, expect, vi } from 'vitest';
-import { h } from 'preact';
+import { createElement } from 'react';
 import { fixtureView, finishUiFixtures, jsonFixture, StrictUiFixture, type FixtureHandler } from './strict-ui-fixture';
 import { USER_SETTING_KEYS, type UserSettingKey } from '../../src/contracts';
 import { INTERFACE_NOTE_ROUTES } from '../../src/interface-notes/contract';
@@ -68,7 +68,7 @@ const reactFlowMockState = vi.hoisted(() => ({
 let restoreTestLocalStorage: (() => void) | null = null;
 
 vi.mock('@xyflow/react', async () => {
-  const { Component, h } = await vi.importActual<typeof import('preact')>('preact');
+  const { Component, createElement } = await vi.importActual<typeof import('react')>('react');
 
   class MockReactFlow extends Component<ReactFlowMockProps> {
     componentDidMount(): void {
@@ -79,12 +79,13 @@ vi.mock('@xyflow/react', async () => {
       reactFlowMockState.unmountCount += 1;
     }
 
-    render(props: ReactFlowMockProps): JSX.Element {
+    render(): JSX.Element {
+      const props = this.props;
       const nodes = props.nodes ?? props.defaultNodes ?? [];
-      return h(
+      return createElement(
         'div',
         { 'data-testid': 'react-flow-mock' },
-        ...nodes.map((node) => h(
+        ...nodes.map((node) => createElement(
           'button',
           {
             type: 'button',
@@ -133,7 +134,7 @@ vi.mock('@xterm/addon-fit', () => ({
 
 const render: typeof testingRender = (view, options) => {
   const noticeHost = document.getElementById('app-operational-notices');
-  const wrap = (content: typeof view) => h(AppShellProvider, { value: {
+  const wrap = (content: typeof view) => createElement(AppShellProvider, { value: {
     active: true,
     noticeHost,
     rightSidebar: null,
@@ -179,10 +180,10 @@ beforeEach(async () => {
 });
 
 afterEach(() => {
+  cleanup();
   document.getElementById('app-operational-notices')?.remove();
   __resetBrowserSessionForTests();
   clearApiGetCache();
-  cleanup();
   queryClient.clear();
   __resetSharedSseForTests();
   window.localStorage.removeItem?.('mandible:artifacts:list-controls:v1');
@@ -208,9 +209,13 @@ function changeSelect(select: HTMLElement, value: string): void {
 
 type RoleQueries = Pick<typeof screen, 'getByRole'>;
 
-/** The choice a closed `ChoiceDropdown` shows on its trigger. */
+/** The label of a `ChoiceDropdown`'s selected choice, read from its open menu, whatever its trigger shows. */
 function shownChoice(scope: RoleQueries, label: string): string {
-  return scope.getByRole('button', { name: label }).textContent ?? '';
+  const trigger = scope.getByRole('button', { name: label });
+  fireEvent.click(trigger);
+  const selected = within(scope.getByRole('listbox', { name: label })).getByRole('option', { selected: true }).textContent ?? '';
+  fireEvent.click(trigger);
+  return selected;
 }
 
 /**
@@ -218,6 +223,15 @@ function shownChoice(scope: RoleQueries, label: string): string {
  * The check must not toggle the menu inside `waitFor`, whose DOM observer
  * would rerun it on its own mutations without end.
  */
+/** Opens a `ChoiceDropdown`, awaits its selected label, then closes it; the `waitFor`-safe form of `shownChoice`. */
+async function awaitShownChoice(scope: RoleQueries, label: string, expected: string): Promise<void> {
+  const trigger = await waitFor(() => scope.getByRole('button', { name: label }));
+  fireEvent.click(trigger);
+  await waitFor(() => expect(within(scope.getByRole('listbox', { name: label })).getByRole('option', { selected: true })
+    .textContent).toBe(expected));
+  fireEvent.click(trigger);
+}
+
 async function awaitOfferedChoices(scope: RoleQueries, label: string, expected: string[]): Promise<void> {
   const trigger = await waitFor(() => scope.getByRole('button', { name: label }));
   fireEvent.click(trigger);
@@ -334,6 +348,11 @@ function stubEventSource(): { emit: (payload: unknown) => void } {
   };
 }
 
+export const SIDEBAR_ORDER_PATH = '/api/host-preferences/sidebar-order';
+export const EMPTY_SIDEBAR_ORDER_PREFERENCE = {
+  version: 1, key: 'sidebar_order', value: { pins: {}, briefingTopLevelIds: null, projectOrder: [], categories: {} }, revision: 0,
+} as const;
+
 export function userSettingFixture(key: UserSettingKey, value: string | null = null, revision = 0): UserSettingSnapshot {
   return { version: 1, key, value, revision };
 }
@@ -395,6 +414,8 @@ function stubRailSettingsFetch(initialSetting?: string, failPut = false, additio
     { name: 'empty approval queue', method: 'GET', path: '/api/auth/queue', respond: () => jsonFixture([]) },
     { name: 'empty approval history', method: 'GET', path: '/api/auth/history', respond: () => jsonFixture([]) },
     { name: 'empty work repositories', method: 'GET', path: '/api/work/repos', respond: () => jsonFixture([]) },
+    { name: 'empty projects', method: 'GET', path: '/api/projects', respond: () => jsonFixture({ projects: [] }) },
+    { name: 'empty sidebar order', method: 'GET', path: SIDEBAR_ORDER_PATH, respond: () => jsonFixture(EMPTY_SIDEBAR_ORDER_PREFERENCE) },
     ...appStartupFixtures(),
   ]).install();
   return {
@@ -438,25 +459,19 @@ function fireRailPointer(
   type: 'pointerdown' | 'pointermove' | 'pointerup' | 'pointercancel',
   init: MouseEventInit & { pointerId: number },
 ): void {
-  // jsdom lacks onpointer* element properties, so Preact retains JSX event
-  // casing instead of normalizing to the browser's lowercase event names.
-  const jsdomPreactType = {
-    pointerdown: 'PointerDown',
-    pointermove: 'PointerMove',
-    pointerup: 'PointerUp',
-    pointercancel: 'PointerCancel',
-  }[type];
-  const event = new PointerEvent(jsdomPreactType, { bubbles: true, cancelable: true, ...init });
+  const event = new PointerEvent(type, { bubbles: true, cancelable: true, ...init });
   fireEvent(target, event);
 }
 
 function installPointerEventForTest(): void {
   class TestPointerEvent extends MouseEvent {
     readonly pointerId: number;
+    readonly isPrimary: boolean;
 
     constructor(type: string, init: PointerEventInit = {}) {
       super(type, init);
       this.pointerId = init.pointerId ?? 0;
+      this.isPrimary = init.isPrimary ?? false;
     }
   }
   vi.stubGlobal('PointerEvent', TestPointerEvent);
@@ -667,6 +682,7 @@ function makeArtifactSeries(seriesId: string, artifacts: any[], title?: string):
     latest_version: latestVersion ?? null,
     latest_artifact: latestArtifact ?? null,
     links: [],
+    project_ids: [],
   };
   artifacts.forEach((artifact, index) => {
     artifact.id = versions[index].id;
@@ -699,4 +715,4 @@ function jsonResponse(body: unknown): Promise<Response> {
 }
 
 
-export { railReorderReady, ruleBody, changeSelect, shownChoice, awaitOfferedChoices, chooseChoice, setViewportWidth, readSharedSidebarWidth, mockLeftChromeRects, installMemoryLocalStorage, stubEventSource, stubRailSettingsFetch, railGroupLinks, mockRailRects, fireRailPointer, installPointerEventForTest, issueDetailProjection, makeArtifactVersion, makeArtifactFixture, makeArtifactSeries, jsonResponse, render, reactFlowMockState, previewInstance, mainInstance, writablePreviewInstance, preferenceWritablePreviewInstance };
+export { railReorderReady, ruleBody, changeSelect, shownChoice, awaitShownChoice, awaitOfferedChoices, chooseChoice, setViewportWidth, readSharedSidebarWidth, mockLeftChromeRects, installMemoryLocalStorage, stubEventSource, stubRailSettingsFetch, railGroupLinks, mockRailRects, fireRailPointer, installPointerEventForTest, issueDetailProjection, makeArtifactVersion, makeArtifactFixture, makeArtifactSeries, jsonResponse, render, reactFlowMockState, previewInstance, mainInstance, writablePreviewInstance, preferenceWritablePreviewInstance };

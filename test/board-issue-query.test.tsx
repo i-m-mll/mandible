@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { act, cleanup, render, screen, waitFor } from './helpers/dom';
+import { act, cleanup, render, screen, waitFor, advanceTimers } from './helpers/dom';
 import { AppShellProvider, useAppShell } from '../ui/src/app-shell';
 import { queryClient } from '../ui/src/query/client';
 import { boardIssueKey, useBoardIssueFacts } from '../ui/src/query/boardIssues';
@@ -38,7 +38,7 @@ function facts(name = 'facts') {
   return JSON.parse(screen.getByTestId(name).textContent!) as { facts: Record<string, { worker_status: string }>; errors: number; pending: boolean };
 }
 async function flushEvents() {
-  await act(async () => { await vi.advanceTimersByTimeAsync(LIVE_REFRESH_MIN_INTERVAL_MS + 1); });
+  await advanceTimers(LIVE_REFRESH_MIN_INTERVAL_MS + 1);
 }
 beforeEach(() => { queryClient.clear(); });
 afterEach(() => { cleanup(); queryClient.clear(); vi.useRealTimers(); vi.unstubAllGlobals(); });
@@ -82,7 +82,7 @@ describe('Board issue Query lifecycle', () => {
     expect(pending).toHaveLength(5);
     immediate = true;
     ui.rerender(<><Pane value={many} /><Pane value={one} name="second" active={false} /></>);
-    await act(async () => { await vi.advanceTimersByTimeAsync(1); });
+    await advanceTimers(1);
     expect(Object.keys(facts().facts)).toHaveLength(7);
     expect(peak).toBe(4);
     expect(fetcher.mock.calls.every(([url]) => url.startsWith('/api/spaces/resolve?'))).toBe(true);
@@ -116,9 +116,9 @@ describe('Board issue Query lifecycle', () => {
     vi.stubGlobal('fetch', fetcher);
     vi.useFakeTimers();
     render(<Pane value={model([id])} />);
-    await act(async () => { await vi.advanceTimersByTimeAsync(1); });
+    await advanceTimers(1);
     invalidateDashboardApiCacheForEvent('ledger:issue:updated', { issue_id: id });
-    await act(async () => { await vi.advanceTimersByTimeAsync(LIVE_REFRESH_DEADLINE_MS + LIVE_REFRESH_MIN_INTERVAL_MS); });
+    await advanceTimers(LIVE_REFRESH_DEADLINE_MS + LIVE_REFRESH_MIN_INTERVAL_MS);
     expect(signals[0].aborted).toBe(true);
     expect(fetcher).toHaveBeenCalledTimes(2);
     expect(facts().facts['item-0'].worker_status).toBe('done');
@@ -180,7 +180,7 @@ describe('Board issue Query lifecycle', () => {
     expect(reads.get(`issue:${a}`)).toBe(3);
     expect(reads.get(`issue:${b}`)).toBe(2);
     slow.resolve(result(`issue:${b}`, 'done'));
-    await act(async () => { await vi.advanceTimersByTimeAsync(1); });
+    await advanceTimers(1);
   });
 
   it('does not spend a queued identity deadline before transport admission', async () => {
@@ -191,14 +191,14 @@ describe('Board issue Query lifecycle', () => {
     }));
     vi.useFakeTimers();
     render(<Pane value={model(['a', 'b', 'c', 'd', 'e'].map(canonical))} />);
-    await act(async () => { await vi.advanceTimersByTimeAsync(1); });
+    await advanceTimers(1);
     expect(started).toHaveLength(4);
-    await act(async () => { await vi.advanceTimersByTimeAsync(LIVE_REFRESH_DEADLINE_MS); });
+    await advanceTimers(LIVE_REFRESH_DEADLINE_MS);
     expect(started).toHaveLength(5);
     expect(started[4].signal.aborted).toBe(false);
-    await act(async () => { await vi.advanceTimersByTimeAsync(LIVE_REFRESH_DEADLINE_MS - 2); });
+    await advanceTimers(LIVE_REFRESH_DEADLINE_MS - 2);
     expect(started[4].signal.aborted).toBe(false);
-    await act(async () => { await vi.advanceTimersByTimeAsync(2); });
+    await advanceTimers(2);
     expect(started[4].signal.aborted).toBe(true);
     expect(facts().errors).toBe(5);
   });
@@ -243,7 +243,7 @@ describe('Board issue Query lifecycle', () => {
     vi.stubGlobal('fetch', fetcher);
     render(<Pane value={model(['alias'])} />);
     expect(facts().facts['item-0']).toBeUndefined();
-    await act(async () => { await vi.advanceTimersByTimeAsync(0); });
+    await advanceTimers(0);
     expect(fetcher).toHaveBeenCalledTimes(1);
     expect(queryClient.getQueryState(key)!.dataUpdatedAt).toBe(timestamp);
     expect(facts().facts['item-0']?.worker_status).toBe('none');

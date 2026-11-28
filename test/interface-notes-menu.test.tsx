@@ -21,7 +21,7 @@ import type { Router } from '../src/server.js';
 import type { IssueRepoSummary } from '../src/types.js';
 import { setupOperator } from '../src/users/store.js';
 import { authenticatedTestRouter } from './helpers/authenticated-router.js';
-import { cleanup, fireEvent, render, screen, waitFor } from './helpers/dom.js';
+import { act, cleanup, fireEvent, render, screen, waitFor } from './helpers/dom.js';
 import { migratedMemoryDb } from './helpers/ledger-fixtures.js';
 
 const daemon = vi.hoisted(() => ({ router: null as Router | null }));
@@ -109,9 +109,9 @@ async function mount() {
 
 it('files notes from two pages with one Send, adds a later note to the same issue, and settles Send', async () => {
   const { store, menu, items, rail } = await mount();
-  store.recordAdd(annotation('a', 'Tighten the gap', '/settings'));
-  store.recordAdd(annotation('b', 'Wrong colour', '/issues'));
-  await store.reconcile();
+  act(() => store.recordAdd(annotation('a', 'Tighten the gap', '/settings')));
+  act(() => store.recordAdd(annotation('b', 'Wrong colour', '/issues')));
+  await act(() => store.reconcile());
   expect(window.localStorage.getItem('feedback-annotations-/settings')).not.toBeNull();
 
   // From a page with no notes, through the rail control.
@@ -132,7 +132,7 @@ it('files notes from two pages with one Send, adds a later note to the same issu
   expect(await issuesWithNotes()).toEqual([['Tighten the gap', 2]]);
 
   // A later note, through the toolbar's Send: the issue that carries notes is offered first among issues.
-  store.recordAdd(annotation('c', 'Missing tooltip', '/timeline'));
+  act(() => store.recordAdd(annotation('c', 'Missing tooltip', '/timeline')));
   const sent = menu.openInterfaceNotesMenuFromSend();
   expect(await screen.findByText('1 note')).toBeTruthy();
   const issueItem = await screen.findByRole('menuitem', { name: /Tighten the gap/ });
@@ -144,8 +144,8 @@ it('files notes from two pages with one Send, adds a later note to the same issu
 
   // A loaded issue is first and preselected; the rail's menu can unload it.
   const [{ issues: [filed] }] = await call<IssueRepoSummary[]>('/api/issues?repo=notes&status=open&has_notes=true');
-  await store.setLoadedIssue(filed!.id);
-  store.recordAdd(annotation('d', 'Clipped label', '/timeline'));
+  await act(() => store.setLoadedIssue(filed!.id));
+  act(() => store.recordAdd(annotation('d', 'Clipped label', '/timeline')));
   fireEvent.contextMenu(rail);
   await waitFor(() => expect(document.activeElement?.textContent).toContain('Tighten the gap'));
   expect(items()).toEqual([document.activeElement?.textContent, 'New issue', 'Chat', 'Hide pins']);
@@ -155,9 +155,9 @@ it('files notes from two pages with one Send, adds a later note to the same issu
 
 it('files nothing when dismissed, and stages every unfiled note to Chat without filing it', async () => {
   const { store, menu, drafts } = await mount();
-  store.recordAdd(annotation('a', 'Tighten the gap', '/settings'));
-  store.recordAdd(annotation('b', 'Wrong colour', '/timeline'));
-  await store.reconcile();
+  act(() => store.recordAdd(annotation('a', 'Tighten the gap', '/settings')));
+  act(() => store.recordAdd(annotation('b', 'Wrong colour', '/timeline')));
+  await act(() => store.reconcile());
 
   const dismissed = menu.openInterfaceNotesMenuFromSend();
   await screen.findByText('2 notes');
@@ -176,8 +176,8 @@ it('files nothing when dismissed, and stages every unfiled note to Chat without 
 it('disables New issue, with a tip, when no registered project holds the code serving Mandible', async () => {
   serve({ kind: 'release', repository: 'github.com/example/elsewhere' });
   const { store, menu } = await mount();
-  store.recordAdd(annotation('a', 'Tighten the gap', '/settings'));
-  await store.reconcile();
+  act(() => store.recordAdd(annotation('a', 'Tighten the gap', '/settings')));
+  await act(() => store.reconcile());
   void menu.openInterfaceNotesMenuFromSend().catch(() => undefined);
   const newIssue = await screen.findByRole('menuitem', { name: 'New issue' }) as HTMLButtonElement;
   await waitFor(() => expect(newIssue.disabled).toBe(true));

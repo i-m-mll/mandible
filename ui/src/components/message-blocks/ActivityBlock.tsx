@@ -1,18 +1,13 @@
 import { Icon } from '../icons/Icon';
-import type { ComponentChildren } from 'preact';
+import { type ReactNode, useContext } from 'react';
 import { CompactActivityRow } from '../shared/ChatDisclosure';
 import { ReasoningDetails } from '../shared/ReasoningDetails';
-import { useContext } from 'preact/hooks';
 import { activityDirectiveTargets } from '../../../../src/presentation/activity-targets';
 import { ActivityTargetLink, ActivityTargetLinks, ActivityTargetLabelsContext, activityTargetLabel } from '../shared/ActivityTargetLinks';
 import type { DisplayActivityItem } from '../stream-renderer/types';
-
-import { plainActivityHeader } from './activityText';
 import { activityIconName, presentActivityItems, presentReasoning, activityDetailLines, summarizeActivityRun, type ActivityDetail } from '../../../../src/presentation/activity-presentation';
-export { plainActivityParts, presentActivityItems } from '../../../../src/presentation/activity-presentation';
-export type { ActivityPresentation } from '../../../../src/presentation/activity-presentation';
-
-export { plainActivityHeader };
+import { StatusIndicator } from '@window-shell/react/indicators';
+import { STATES } from '../shared/status';
 
 function activityIcon(item: DisplayActivityItem): JSX.Element {
   return <Icon name={activityIconName(item)} />;
@@ -48,7 +43,7 @@ export function ActivityRow({ item, expanded, onExpandedChange, memberRefs, deta
   onExpandedChange?: (expanded: boolean, trigger?: HTMLElement) => void;
   memberRefs?: string;
   detailsAvailable?: boolean;
-  headerMetadata?: ComponentChildren;
+  headerMetadata?: ReactNode;
 }): JSX.Element {
   const labels = useContext(ActivityTargetLabelsContext);
   const presentation = presentActivityItems([item])[0];
@@ -106,7 +101,7 @@ export function ActivityGroup({
 }: {
   items: readonly DisplayActivityItem[];
   active?: boolean;
-  actions?: import('preact').ComponentChildren;
+  actions?: import('react').ReactNode;
   expanded?: boolean;
   onExpandedChange?: (expanded: boolean, trigger?: HTMLElement) => void;
   memberRefs?: readonly (string | undefined)[];
@@ -114,7 +109,7 @@ export function ActivityGroup({
   /** Complete canonical run facts when member bodies are loaded independently. */
   presentation?: ReturnType<typeof import('../../../../src/presentation/activity-presentation').presentActivityRunFacts>;
   externalMembers?: boolean;
-  headerMetadata?: ComponentChildren;
+  headerMetadata?: ReactNode;
 }): JSX.Element {
   const presentations = presentActivityItems(items);
   const summary = presentation?.summary ?? summarizeActivityRun(items, presentations);
@@ -122,12 +117,11 @@ export function ActivityGroup({
     || item.activity_kind === 'thinking'
     || item.activity_kind === 'reasoning-summary')
     || activityDetailLines(presentations).length > 0);
-  const activeTool = active && items.find((item) => item.type === 'tool-call-activity' && item.executionActive);
   return (
     <CompactActivityRow
       className={`activity-group${active ? ' activity-group--active' : ''}`}
       collection
-      icon={activeTool ? activityIcon(activeTool) : presentation ? <Icon name={presentation.icon} /> : activityIcon(items[0])}
+      icon={active ? <StatusIndicator entry={STATES.step.running} display="icon" /> : presentation ? <Icon name={presentation.icon} /> : activityIcon(items[0])}
       summary={summary}
       metadata={headerMetadata}
       actions={actions}

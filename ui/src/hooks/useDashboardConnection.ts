@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { normalizeInstanceInfo, reportDesktopDashboardFrame, reportDesktopStartupTrace, sameInstanceInfo } from '../api';
 import { readBootInstanceInfo, servedStartupEpoch, servedUiAssetRevision } from '../boot-instance';
 import { getClientAccessState, retryClientAccess } from '../client-auth-token';

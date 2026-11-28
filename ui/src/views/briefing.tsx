@@ -1,8 +1,10 @@
-import { useQuery } from '@tanstack/preact-query';
+import { entityQueryModel, matchesEntityFilter, parseEntityFilter, type EntityQueryModel } from '../query/entity-filter';
+import { BRIEFING_DECLARATION, BRIEFING_GROUP_DECLARATION } from '../types/entity-metadata';
+import { useQuery } from '@tanstack/react-query';
 import { queryClient } from '../query/client';
 import { ROUTE_DATA_FRESH_MS } from '../query/policy';
 import { browserResourceKeys } from '../query/browserResources';
-import { useEffect, useLayoutEffect, useMemo, useRef } from 'preact/hooks';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 
 import {
   canReadBriefingLayouts,
@@ -76,12 +78,14 @@ function briefingTargetQuery(ref: string, roundId: string | null, displayContext
   };
 }
 
-function defaultBriefingGroup(
-  groups: readonly BriefingGroup[],
-  lifecycle: BriefingCollectionViewState['collectionLifecycle'],
-): BriefingGroup | null {
-  return groups.find((group) => lifecycle === 'all'
-    || (lifecycle === 'archived' ? group.archivedAt != null : group.archivedAt == null)) ?? null;
+const BRIEFING_QUERY = entityQueryModel(BRIEFING_DECLARATION);
+const BRIEFING_GROUP_QUERY = entityQueryModel(BRIEFING_GROUP_DECLARATION);
+
+/** The first row the sidebar's query keeps by lifecycle. */
+function firstByLifecycle<Row>(model: EntityQueryModel<Row>, rows: readonly Row[], query: string): Row | null {
+  const { values } = parseEntityFilter(model, query);
+  const lifecycle = { text: '', values: { lifecycle: values.lifecycle ?? [] } };
+  return rows.find((row) => matchesEntityFilter(model, lifecycle, row)) ?? null;
 }
 
 function resolveBriefingSelection(
@@ -107,9 +111,9 @@ function resolveBriefingSelection(
     };
   }
 
-  const fallbackGroup = defaultBriefingGroup(sidebar.groups, viewState.collectionLifecycle);
+  const fallbackGroup = firstByLifecycle(BRIEFING_GROUP_QUERY, sidebar.groups, viewState.query);
   if (fallbackGroup) return { status: 'resolved', briefing: null, group: fallbackGroup, roundId: null };
-  const fallbackBriefing = sidebar.briefings[0] ?? null;
+  const fallbackBriefing = firstByLifecycle(BRIEFING_QUERY, sidebar.briefings, viewState.query);
   return {
     status: fallbackBriefing ? 'resolved' : 'empty',
     briefing: fallbackBriefing,
@@ -205,7 +209,7 @@ export function BriefingView({ instance, entityRef = null, initialRoundId, initi
     ? briefings.find((entry) => entry.collectionId === projection.briefing_id) ?? {
       id: feedbackCollectionIdentity(projection.briefing_id), collectionId: projection.briefing_id,
       label: projection.title, description: projection.description, publicationMode: projection.publication_mode,
-      latestRoundId: projection.latest_round_id, unansweredDirectiveCount: 0, createdAt: 0, updatedAt: 0,
+      latestRoundId: projection.latest_round_id, unansweredDirectiveCount: 0, createdAt: 0, updatedAt: 0, archivedAt: null, projectIds: [],
     } : null;
   const selection = initialBriefingId
     ? { briefing: explicitBriefing, group: null, roundId: initialRoundId ?? null, status: explicitBriefing ? 'resolved' : 'not-found' }
@@ -281,8 +285,10 @@ export function BriefingView({ instance, entityRef = null, initialRoundId, initi
     });
   };
 
-  const selectRound = (roundId: string | null) => {
+  const [openingSet, setOpeningSet] = useState<{ round: string; overlayId: string } | null>(null);
+  const selectRound = (roundId: string | null, overlayId?: string) => {
     if (!selected) return;
+    setOpeningSet(overlayId ? { round: `${selected.collectionId}:${roundId ?? 'latest'}`, overlayId } : null);
     setViewState((current) => {
       const selectedRoundIds = { ...current.selectedRoundIds };
       if (roundId) selectedRoundIds[selected.id] = roundId;
@@ -338,16 +344,21 @@ export function BriefingView({ instance, entityRef = null, initialRoundId, initi
         <DetailPaneNotice source="briefing:refresh" severity="error" density="compact" title="Briefings could not be refreshed">{error}</DetailPaneNotice>
       ) : null}
       <InvalidBriefingsNotice rows={invalidBriefings} />
+      {canReadBriefingLayouts(instance) ? null : (
+        <DetailPaneNotice source="briefing:layouts" severity="warning" density="compact" title="Briefing groups and bundles unavailable">
+          This instance does not allow external processes, which reading them requires.
+        </DetailPaneNotice>
+      )}
     </>}>
       {isUnopenedEntityRoute(routeResolution) && routeResolution.status !== 'resolving' ? (
         <EntityRouteState kind="briefing" resolution={routeResolution} />
       ) : groupUnavailable ? null
       : hasExplicitTarget && routeStatus !== 'resolved' && routeStatus !== 'resolving' ? (
-        <div role="alert" data-route-state={routeStatus}>
+        <DetailPaneNotice severity="error" source="briefing:route">
           {routeStatus === 'ambiguous' ? 'This Briefing reference matches more than one item. Open a link with a longer reference.'
               : routeStatus === 'error' ? `The Briefing link could not be resolved: ${(initialBriefingId ? explicitError : sidebarQuery.error)?.message}`
                 : 'The linked Briefing could not be found.'}
-        </div>
+        </DetailPaneNotice>
       ) : selectedGroup ? (
         <BriefingGroupDetail
           key={selectedGroup.id}
@@ -364,7 +375,9 @@ export function BriefingView({ instance, entityRef = null, initialRoundId, initi
           briefingId={selected.collectionId}
           briefingTitle={selected.label}
           briefingDescription={selected.description}
+          projectIds={selected.projectIds}
           roundId={explicitRoundId}
+          initialOverlayId={openingSet?.round === `${selected.collectionId}:${explicitRoundId ?? 'latest'}` ? openingSet.overlayId : null}
           displayContext={selectedDisplayContext}
           instance={instance}
           onRoundChange={selectRound}
@@ -403,4 +416,3 @@ export async function warmInitialData(params: Record<string, string>, { instance
   });
 }
 
-export default BriefingView;

@@ -1,4 +1,4 @@
-import { render } from 'preact';
+import { render } from './host-render';
 import { SettingsView } from '../../../ui/src/views/settings';
 import type { InstanceInfo } from '../../../ui/src/api';
 import { DEFAULT_CHILD_RETENTION_SETTINGS } from '../../../src/conversations/retention-contract';

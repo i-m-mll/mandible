@@ -18,8 +18,7 @@
 // The one judgment the page adds is FRESHNESS, and it is the server's: how old
 // the executor's snapshot is. It is shown next to the executor, not next to the
 // task, because it describes the age of the picture rather than the task.
-import { useCallback, useEffect, useMemo, useRef, useState } from 'preact/hooks';
-import type { JSX } from 'preact';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import {
   ApiError,
@@ -37,7 +36,6 @@ import {
   type TaskActivationHealthFacts,
   type TaskBundleFacts,
   type TaskConfigFacts,
-  type TaskExecutorFreshness,
   type TaskExecutorSummary,
   type TaskGuardFacts,
   type TaskCommandList,
@@ -55,14 +53,25 @@ import { ViewSidebar } from '../components/ViewSidebar';
 import { SidebarSearchFilterHeader } from '../components/shared/SidebarSearchFilterHeader';
 import { SidebarItemBadge, SidebarItemRow } from '../components/shared/SidebarItemRow';
 import { DetailPaneHeader } from '../components/shared/DetailPaneHeader';
+import { STATES } from '../components/shared/status';
+import { shortIdentityRef } from '../identity-refs';
 import { DetailPaneNotice } from '../components/shared/DetailPaneNotice';
 import { DetailPaneShell } from '../components/shared/DetailPaneShell';
 import { VIEW_SIDEBAR_GEOMETRY } from '../view-sidebar-geometry';
 import { formatAbsoluteTime, formatRelativeTime } from '../lib/format';
 import { readPersistedViewState, usePersistedViewState } from '../hooks/usePersistedViewState';
 import { useLiveLoad } from '../app-shell';
+import { command, unless, useRegisterCommands, type RegistryCommand } from '../commands';
 import { refreshAbandoned } from '../lib/coalesced-refresh';
-import { currentRoute, replaceRoute, routeWithParams, shortRouteId } from '../routing';
+import { currentRoute, replaceRoute, routeWithParams } from '../routing';
+import { EntityFilterMenu, entityFilterCount, useEntityQuery } from '../components/shared/EntityFilterMenu';
+import { SidebarArrangedList, useSidebarArrangement } from '../components/shared/SidebarArrangement';
+import { useSidebarFold } from '../components/shared/sidebar-fold';
+import { matchesEntityFilter } from '../query/entity-filter';
+import { TASK_DECLARATION, taskName } from '../types/entity-metadata';
+
+const taskKey = (task: TaskInventoryItem) => task.key;
+const taskProjectLabel = (projectId: string) => projectId;
 
 const TASKS_SELECTION_STATE_KEY = 'mandible.tasks.selection:v1';
 
@@ -77,12 +86,6 @@ function normalizeTasksSelectionState(value: unknown): { selectedKey: string | n
 
 /** Poll cadence while the route is visible. Generations arrive ~hourly. */
 export const TASKS_POLL_INTERVAL_MS = 60_000;
-
-const FRESHNESS_LABEL: Record<TaskExecutorFreshness, string> = {
-  current: 'current',
-  stale: 'stale',
-  unknown: 'unknown',
-};
 
 /** How a freshness value reads in a sidebar row's title attribute. */
 export function freshnessTitle(item: TaskInventoryItem): string {
@@ -458,7 +461,10 @@ function knownExecutionHash(item: ExecutorTaskInventoryItem): string | null {
   return typeof hash === 'string' && /^[0-9a-f]{64}$/.test(hash) ? hash : null;
 }
 
-function ExecutorTaskHeaderActions({
+const NO_TASK_COMMANDS: readonly RegistryCommand[] = [];
+
+/** The executor task's commands: request its disable, and with behavioral activation, a dry run and enabling. */
+function executorTaskCommands({
   item,
   executor,
   commands,
@@ -478,34 +484,20 @@ function ExecutorTaskHeaderActions({
   onRequestDisable: () => void;
   onDryRun: () => void;
   onEnable: () => void;
-}): JSX.Element {
+}): RegistryCommand[] {
   const activeDisable = commands.find((command) => command.verb === 'disable'
     && (command.state === 'requested' || command.state === 'accepted')) ?? null;
-  const disableExpectedNoOp = item.task.activation.locally_activated === false;
   const executionHash = knownExecutionHash(item);
   const supportsV2 = executor?.capabilities.includes('task-command@2') === true && executionHash !== null;
-  return (
-    <>
-      <button
-        type="button"
-        className={disableExpectedNoOp ? 'btn btn--ghost' : 'btn btn--danger'}
-        disabled={disableBusy || activeDisable !== null || !commandAvailable}
-        onClick={onRequestDisable}
-      >
-        {disableBusy ? 'Recording…' : 'Request disable'}
-      </button>
-      {supportsV2 && !item.activation_condition ? (
-        <>
-          <button type="button" className="btn" disabled={v2Busy} onClick={onDryRun}>
-            Dry run
-          </button>
-          <button type="button" className="btn" disabled={v2Busy} onClick={onEnable}>
-            Enable task
-          </button>
-        </>
-      ) : null}
-    </>
-  );
+  const disableReason = disableBusy ? 'Recording' : activeDisable ? 'A disable request is pending'
+    : !commandAvailable ? 'Commands are unavailable' : null;
+  const v2 = (id: 'task.dryRun' | 'task.enable', run: () => void) => command(id, {
+    ...unless(v2Busy && 'A request is being recorded'), run,
+  });
+  return [
+    command('task.requestDisable', { display: disableBusy, ...unless(disableReason), run: onRequestDisable }),
+    ...(supportsV2 && !item.activation_condition ? [v2('task.dryRun', onDryRun), v2('task.enable', onEnable)] : []),
+  ];
 }
 
 function V2CommandSection({
@@ -834,25 +826,6 @@ export type TasksViewProps = {
   initialTaskKey?: string | null;
 };
 
-type TaskSourceFilter = 'all' | TaskInventoryItem['source_kind'];
-type TaskFreshnessFilter = 'all' | TaskExecutorFreshness;
-
-function taskSearchText(item: TaskInventoryItem): string {
-  if (item.source_kind === 'executor') {
-    return [
-      item.task.display_name,
-      item.task.task_id,
-      item.executor,
-      item.task.management_mode,
-    ].join(' ').toLocaleLowerCase();
-  }
-  return [
-    item.reminder.revision.payload.message,
-    item.reminder.project_key,
-    item.reminder.lifecycle,
-    item.reminder.revision.payload.predicate.kind,
-  ].join(' ').toLocaleLowerCase();
-}
 
 export async function warmInitialData(
   params: Record<string, string>,
@@ -900,9 +873,7 @@ export function TasksView({ sidebarHidden, initialTaskKey }: TasksViewProps): JS
     setSelection((current) => current.routeKey === routeKey ? current : { routeKey, key: routeKey ?? selectionState.selectedKey });
   }, [routeKey, selectionState.selectedKey]);
   const setSelectedKey = (key: string | null) => setSelection({ routeKey, key });
-  const [search, setSearch] = useState('');
-  const [sourceFilter, setSourceFilter] = useState<TaskSourceFilter>('all');
-  const [freshnessFilter, setFreshnessFilter] = useState<TaskFreshnessFilter>('all');
+  const [query, setQuery] = useState('');
   const [filterMenuOpen, setFilterMenuOpen] = useState(false);
   const mounted = useRef(true);
   const inventorySequence = useRef(0);
@@ -950,14 +921,23 @@ export function TasksView({ sidebarHidden, initialTaskKey }: TasksViewProps): JS
 
   const tasks = inventory?.tasks ?? [];
   const executors = inventory?.executors ?? [];
-  const normalizedSearch = search.trim().toLocaleLowerCase();
-  const filteredTasks = useMemo(() => tasks.filter((item) => {
-    if (sourceFilter !== 'all' && item.source_kind !== sourceFilter) return false;
-    if (freshnessFilter !== 'all'
-      && (item.source_kind !== 'executor' || item.freshness !== freshnessFilter)) return false;
-    return normalizedSearch === '' || taskSearchText(item).includes(normalizedSearch);
-  }), [freshnessFilter, normalizedSearch, sourceFilter, tasks]);
-  const activeFilterCount = Number(sourceFilter !== 'all') + Number(freshnessFilter !== 'all');
+  const taskQuery = useEntityQuery(TASK_DECLARATION, query, tasks);
+  const filteredTasks = useMemo(
+    () => tasks.filter((item) => matchesEntityFilter(taskQuery.model, taskQuery.filter, item)),
+    [taskQuery.filter, taskQuery.model, tasks],
+  );
+  const searching = Boolean(taskQuery.filter.text.trim());
+  const fold = useSidebarFold('tasks', searching);
+  const arrangement = useSidebarArrangement<TaskInventoryItem>({
+    view: 'tasks',
+    declaration: TASK_DECLARATION,
+    rows: filteredTasks,
+    getId: taskKey,
+    projectLabel: taskProjectLabel,
+    rowLabel: taskName,
+    searching,
+    filtered: searching || taskQuery.constrained > 0,
+  });
 
   const selected = useMemo(
     () => tasks.find((item) => item.key === selectedKey) ?? (explicitSelection ? null : tasks[0]) ?? null,
@@ -1221,6 +1201,18 @@ export function TasksView({ sidebarHidden, initialTaskKey }: TasksViewProps): JS
       ledger records; neither row type implies external execution.
     </DetailPaneNotice>
   );
+  const selectedTaskCommands = selected?.source_kind === 'executor' ? executorTaskCommands({
+    item: selected,
+    executor: selectedExecutor,
+    commands: selectedCommands,
+    commandAvailable,
+    disableBusy,
+    v2Busy,
+    onRequestDisable: () => { void requestDisable(); },
+    onDryRun: () => { void requestV2('dry_run'); },
+    onEnable: () => { void requestV2('enable'); },
+  }) : NO_TASK_COMMANDS;
+  useRegisterCommands(selectedTaskCommands);
 
   return (
     <div className={`tasks-layout${sidebarHidden ? ' tasks-layout--sidebar-hidden' : ''}`}>
@@ -1231,8 +1223,9 @@ export function TasksView({ sidebarHidden, initialTaskKey }: TasksViewProps): JS
         hidden={sidebarHidden}
         header={
           <SidebarSearchFilterHeader
-            value={search}
-            onValueChange={setSearch}
+            value={query}
+            onValueChange={setQuery}
+            complete={taskQuery.complete}
             placeholder="Search tasks..."
             searchAriaLabel="Search tasks"
             clearAriaLabel="Clear task search"
@@ -1240,70 +1233,22 @@ export function TasksView({ sidebarHidden, initialTaskKey }: TasksViewProps): JS
               ariaLabel: 'Task filters',
               title: 'Task filters',
               open: filterMenuOpen,
-              active: activeFilterCount > 0,
-              count: activeFilterCount,
+              count: entityFilterCount(taskQuery, arrangement.sort),
               onToggle: () => setFilterMenuOpen((open) => !open),
             }}
             panel={filterMenuOpen ? {
               id: 'tasks-filter-panel',
-              ariaLabel: 'Task filter controls',
+              variant: 'popover',
+              ariaLabel: 'Task filter and sort controls',
               onDismiss: () => setFilterMenuOpen(false),
               children: (
-                <>
-                  <div className="sidebar-search-filter__section sidebar-search-filter__section--header">
-                    <span>Filters</span>
-                    <button
-                      type="button"
-                      className="sidebar-search-filter__clear-action"
-                      onClick={() => {
-                        setSourceFilter('all');
-                        setFreshnessFilter('all');
-                      }}
-                    >
-                      Clear
-                    </button>
-                  </div>
-                  <div className="sidebar-search-filter__section">
-                    <span className="sidebar-search-filter__label">Source</span>
-                    <div
-                      className="sidebar-search-filter__options sidebar-search-filter__options--segmented"
-                      role="group"
-                      aria-label="Task source"
-                    >
-                      {(['all', 'executor', 'mandible'] as const).map((source) => (
-                        <button
-                          key={source}
-                          type="button"
-                          aria-pressed={sourceFilter === source}
-                          className={`sidebar-search-filter__option${sourceFilter === source ? ' sidebar-search-filter__option--active' : ''}`}
-                          onClick={() => setSourceFilter(source)}
-                        >
-                          {source === 'mandible' ? 'Reminders' : source}
-                        </button>
-                      ))}
-                    </div>
-                  </div>
-                  <div className="sidebar-search-filter__section">
-                    <span className="sidebar-search-filter__label">Executor freshness</span>
-                    <div
-                      className="sidebar-search-filter__options sidebar-search-filter__options--segmented"
-                      role="group"
-                      aria-label="Executor freshness"
-                    >
-                      {(['all', 'current', 'stale', 'unknown'] as const).map((freshness) => (
-                        <button
-                          key={freshness}
-                          type="button"
-                          aria-pressed={freshnessFilter === freshness}
-                          className={`sidebar-search-filter__option${freshnessFilter === freshness ? ' sidebar-search-filter__option--active' : ''}`}
-                          onClick={() => setFreshnessFilter(freshness)}
-                        >
-                          {freshness}
-                        </button>
-                      ))}
-                    </div>
-                  </div>
-                </>
+                <EntityFilterMenu
+                  state={taskQuery}
+                  query={query}
+                  onQueryChange={setQuery}
+                  groupBy={{ options: arrangement.groupByOptions, value: arrangement.groupBy, onChange: arrangement.setGroupBy }}
+                  sort={arrangement.sort}
+                />
               ),
             } : undefined}
           />
@@ -1314,19 +1259,21 @@ export function TasksView({ sidebarHidden, initialTaskKey }: TasksViewProps): JS
           <div className="tasks-sidebar__empty">No executor has registered an inventory.</div>
         ) : registeredButEmpty ? (
           <div className="tasks-sidebar__empty">The executor reported no tasks.</div>
-        ) : filteredTasks.length === 0 ? (
+        ) : arrangement.sections.length === 0 ? (
           <div className="tasks-sidebar__empty">No tasks match your search and filters.</div>
         ) : (
-          filteredTasks.map((item) => (
+          <SidebarArrangedList
+            arrangement={arrangement}
+            fold={fold}
+            renderRow={(item, place) => (
             <SidebarItemRow
-              key={item.key}
+              key={place.key}
               className="tasks-row"
-              label={item.source_kind === 'executor'
-                ? item.task.display_name
-                : item.reminder.revision.payload.message}
-              selectionLabel={`Select ${item.source_kind === 'executor'
-                ? item.task.display_name
-                : item.reminder.revision.payload.message}`}
+              label={taskName(item)}
+              selectionLabel={`Select ${taskName(item)}`}
+              actions={place.actions()}
+              reorder={place.reorder}
+              drag={place.drag}
               selectionDescription={freshnessTitle(item)}
               selected={selected?.key === item.key}
               ariaCurrent={selected?.key === item.key ? 'true' : undefined}
@@ -1338,13 +1285,13 @@ export function TasksView({ sidebarHidden, initialTaskKey }: TasksViewProps): JS
               }}
               badges={item.source_kind === 'mandible' ? (
                 <>
-                  <SidebarItemBadge title={item.reminder.project_key}>
+                  <SidebarItemBadge>
                     {item.reminder.project_key}
                   </SidebarItemBadge>
                   <SidebarItemBadge>{item.reminder.lifecycle}</SidebarItemBadge>
                 </>
               ) : item.activation_condition ? (
-                <SidebarItemBadge title="Important activation recovery required">
+                <SidebarItemBadge tip="Important activation recovery required">
                   important
                 </SidebarItemBadge>
               ) : activationHealth(item.task.activation) ? (
@@ -1353,58 +1300,32 @@ export function TasksView({ sidebarHidden, initialTaskKey }: TasksViewProps): JS
                 </SidebarItemBadge>
               ) : undefined}
             />
-          ))
+            )}
+          />
         )}
       </ViewSidebar>
 
       <DetailPaneShell
-        headerPlacement={selected ? 'pane' : 'frame'}
+        headerPlacement="frame"
         className="tasks-detail"
         bodyClassName="tasks-detail__scroll"
         header={selected ? (
           selected.source_kind === 'executor' ? (
             <DetailPaneHeader
-              variant="standard"
-              identity={{
-                entityLabel: selected.executor,
-                displayRef: selected.task.task_id,
-                canonicalRef: selected.key,
-                copyLabel: 'Copy task reference',
-              }}
+              variant="entity"
+              identity={{ ref: shortIdentityRef(selected.key) }}
               title={selected.task.display_name}
-              status={(
-                <span className={`tasks-freshness tasks-freshness--${selected.freshness}`}>
-                  {FRESHNESS_LABEL[selected.freshness]}
-                </span>
-              )}
-              secondaryMetadata={`Executor ${selected.executor} · ${freshnessTitle(selected)}`}
-              actionsLabel="Task actions"
-              actions={(
-                <ExecutorTaskHeaderActions
-                  item={selected}
-                  executor={selectedExecutor}
-                  commands={selectedCommands}
-                  commandAvailable={commandAvailable}
-                  disableBusy={disableBusy}
-                  v2Busy={v2Busy}
-                  onRequestDisable={() => { void requestDisable(); }}
-                  onDryRun={() => { void requestV2('dry_run'); }}
-                  onEnable={() => { void requestV2('enable'); }}
-                />
-              )}
+              state={{ entry: STATES.freshness[selected.freshness] }}
+              metadata={[`Executor ${selected.executor}`, freshnessTitle(selected)]}
+              menu={{ commands: selectedTaskCommands }}
             />
           ) : (
             <DetailPaneHeader
-              variant="standard"
-              identity={{
-                entityLabel: selected.reminder.project_key,
-                displayRef: shortRouteId(selected.reminder.id),
-                canonicalRef: selected.reminder.id,
-                copyLabel: 'Copy reminder reference',
-              }}
+              variant="entity"
+              identity={{ ref: shortIdentityRef(selected.reminder.id) }}
               title={selected.reminder.revision.payload.message}
-              status={<span>{selected.reminder.lifecycle}</span>}
-              secondaryMetadata={`Mandible reminder · ${selected.reminder.project_key}`}
+              state={{ entry: STATES.reminder[selected.reminder.lifecycle] }}
+              metadata={[`Mandible reminder · ${selected.reminder.project_key}`]}
             />
           )
         ) : (

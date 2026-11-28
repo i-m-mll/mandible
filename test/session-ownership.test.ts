@@ -130,7 +130,7 @@ describe("session and work-unit ownership", () => {
       expect.objectContaining({
         id: "owned-session",
         owner_user_id: codex.id,
-        owner: { id: codex.id, display_name: codex.display_name, kind: "agent" },
+        owner: { id: codex.id, display_name: codex.display_name, kind: "agent", provider: "codex" },
       }),
     ]));
   });

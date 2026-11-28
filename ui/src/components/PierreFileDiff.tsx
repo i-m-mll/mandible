@@ -1,6 +1,5 @@
 import { DetailPaneNotice } from './shared/DetailPaneNotice';
-import { useImperativeHandle, useLayoutEffect, useRef, useState } from "preact/hooks";
-import type { Ref } from "preact";
+import { useImperativeHandle, useLayoutEffect, useRef, useState, type Ref } from 'react';
 import {
   VirtualizedFile,
   VirtualizedFileDiff,
@@ -22,7 +21,7 @@ export type DiffLineRange = {
   endLine: number;
 };
 
-export type PierreLineReview = {
+type PierreLineReview = {
   lines: readonly (DiffLineRange & { id: string; active: boolean })[];
   onComment?: (range: DiffLineRange) => void;
   onHover(id: string | null): void;
@@ -108,14 +107,14 @@ export function PierreFileDiff({ input, mode, wrap = true, wholeFile, ariaLabel,
   const content = useRef<HTMLDivElement>(null);
   const [workerError, setWorkerError] = useState(false);
   const [rendered, setRendered] = useState<PierreFileDiffProps["input"]>();
-  const instance = useRef<VirtualizedFile | VirtualizedFileDiff>();
+  const instance = useRef<VirtualizedFile | VirtualizedFileDiff>(undefined);
   const options = useRef<SurfaceOptions>({});
   const reviewOptions = useRef<ReviewOptions>({});
   const selection = useRef(onLineSelection);
   selection.current = onLineSelection;
   const review = useRef(lineReview);
   review.current = lineReview;
-  const shadow = useRef<ShadowRoot>();
+  const shadow = useRef<ShadowRoot>(undefined);
   const markLines = () => {
     if (!shadow.current || !review.current) return;
     for (const element of shadow.current.querySelectorAll<HTMLElement>('[data-line], [data-column-number]')) {
@@ -238,7 +237,7 @@ export function PierreFileDiff({ input, mode, wrap = true, wholeFile, ariaLabel,
   }, [lineTarget?.token, rendered, input]);
 
   return (
-    <div class="pierre-file-diff" ref={scroll} role="region" aria-label={ariaLabel} tabIndex={0} style={{ overflow: "auto", maxHeight: "65vh" }}>
+    <div className="pierre-file-diff" ref={scroll} role="region" aria-label={ariaLabel} tabIndex={0} style={{ overflow: "auto", maxHeight: "65vh" }}>
       <div ref={content} />
       {workerError && <DetailPaneNotice severity="warning" density="compact">{input.kind === "file" ? "File editor unavailable" : "Diff highlighting unavailable"}</DetailPaneNotice>}
     </div>

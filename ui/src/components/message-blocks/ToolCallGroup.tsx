@@ -1,6 +1,6 @@
 import { Icon } from '../icons/Icon';
 import type { IconName } from '../icons/Icon';
-import type { ComponentChildren } from 'preact';
+import type { ReactNode } from 'react';
 import { CompactActivityRow } from '../shared/ChatDisclosure';
 
 export function ToolCallGroup({ summary, icon, expanded, onExpandedChange, children, className, memberRefs, headerMetadata }: {
@@ -8,10 +8,10 @@ export function ToolCallGroup({ summary, icon, expanded, onExpandedChange, child
   icon: IconName;
   expanded?: boolean;
   onExpandedChange?: (expanded: boolean, trigger?: HTMLElement) => void;
-  children: ComponentChildren;
+  children: ReactNode;
   className?: string;
   memberRefs?: string;
-  headerMetadata?: ComponentChildren;
+  headerMetadata?: ReactNode;
 }): JSX.Element {
   return (
     <CompactActivityRow

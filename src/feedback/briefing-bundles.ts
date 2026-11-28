@@ -14,6 +14,7 @@ import { enforceActivePlacement, placementTargetForBundle, type PlacementOverrid
 import { resolveId } from "../entity-refs.js";
 
 import { resolveProjectRef } from "../ledger/project-registry.js";
+import { withBriefingProjects } from "../ledger/resource-projects.js";
 import { isTrackedBriefingPath, trackedBriefingReader, type TrackedBriefingReader } from "./tracked-briefing-files.js";
 
 export type BriefingBundleViewer = { userId: string; operator: boolean; humanReviewOperator?: boolean; hideTracked?: boolean; retainTrackedReviewRefs?: boolean };
@@ -64,15 +65,15 @@ function visibleLayoutRows(db: Db, bundleId: string, viewer: BriefingBundleViewe
   const rows = db.prepare(
     `SELECT bm.briefing_id, bm.tracked_project_id, bm.tracked_path,
             bm.layout_position, bm.entry_kind, bm.subgroup_name, bm.subgroup_position,
-            b.id, b.briefing_key, b.title, b.description, b.latest_round_id, b.round_count, b.archived_at,
-            b.created_at, b.updated_at
+            b.id, b.briefing_key, b.logical_artifact_id, b.title, b.description, b.latest_round_id, b.round_count,
+            b.archived_at, b.created_at, b.updated_at
        FROM briefing_bundle_members bm LEFT JOIN briefings b ON b.id = bm.briefing_id
       WHERE bm.bundle_id = ? AND ((bm.tracked_project_id IS NOT NULL AND ? = 1) OR
         (b.id IS NOT NULL AND b.archived_at IS NULL AND ${BRIEFING_HAS_ROUND_SQL} AND (? = 1 OR EXISTS (
           SELECT 1 FROM briefing_members m WHERE m.briefing_id = b.id AND m.user_id = ?
         )))) ORDER BY bm.layout_position, bm.subgroup_position`,
-  ).all(bundleId, viewer.operator && !viewer.hideTracked ? 1 : 0, viewer.operator ? 1 : 0, viewer.userId) as Array<BundleMemberRow & BriefingListEntry>;
-  return rows.map(({ briefing_id, tracked_project_id, tracked_path,
+  ).all(bundleId, viewer.operator && !viewer.hideTracked ? 1 : 0, viewer.operator ? 1 : 0, viewer.userId) as Array<BundleMemberRow & Omit<BriefingListEntry, "project_ids">>;
+  return withBriefingProjects(db, rows).map(({ briefing_id, tracked_project_id, tracked_path,
     layout_position, entry_kind, subgroup_name, subgroup_position, ...briefing }) => ({
     layout_position, entry_kind, subgroup_name, subgroup_position,
     ...(briefing_id === null

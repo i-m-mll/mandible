@@ -1,4 +1,4 @@
-import { hashKey } from '@tanstack/preact-query';
+import { hashKey } from '@tanstack/react-query';
 import { projectionKeys } from '../ui/src/query/projectionKeys';
 // @vitest-environment jsdom
 import { AppShellProvider } from '../ui/src/app-shell';
@@ -11,10 +11,15 @@ import { render as testingRender, screen, cleanup, waitFor } from './helpers/dom
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const getSpaceFactPacketMock = vi.hoisted(() => vi.fn());
+const listedSpaces = vi.hoisted(() => ({ read: null as null | (() => Promise<unknown>) }));
 
 vi.mock('../ui/src/api', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../ui/src/api')>();
-  return { ...actual, getSpaceFactPacket: getSpaceFactPacketMock };
+  return {
+    ...actual,
+    getSpaceFactPacket: getSpaceFactPacketMock,
+    listSpacesGrouped: () => (listedSpaces.read ? listedSpaces.read() : actual.listSpacesGrouped()),
+  };
 });
 
 import { writePersistedDetail } from '../ui/src/detail-cache';
@@ -78,6 +83,7 @@ beforeEach(async () => {
   installMemoryLocalStorage();
   const host=document.createElement('div');host.id='spaces-test-notices';document.body.append(host);
   getSpaceFactPacketMock.mockReset();
+  listedSpaces.read = null;
 });
 
 afterEach(() => {
@@ -88,6 +94,23 @@ afterEach(() => {
 });
 
 describe('SpacesViewShell', () => {
+  it.each([
+    ['shows the empty state once the list has loaded empty', [], true],
+    ['never shows the empty state while Spaces exist', [{ project_id: 'p1', project_key: 'p1', project_name: 'P1', spaces: [makeSpace()] }], false],
+  ])('%s', async (_name, groups, empty) => {
+    let resolve: (value: unknown) => void = () => undefined;
+    listedSpaces.read = () => new Promise((settle) => { resolve = settle; });
+    render(<SpacesViewShell projectId="p1" />);
+    await waitFor(() => expect(screen.getByTestId('spaces-shell-body')).toBeTruthy());
+    expect(screen.queryByTestId('spaces-shell-empty')).toBeNull();
+    resolve(groups);
+    if (empty) await waitFor(() => expect(screen.getByTestId('spaces-shell-empty')).toBeTruthy());
+    else {
+      await waitFor(() => expect(screen.getByText('Canvas space')).toBeTruthy());
+      expect(screen.queryByTestId('spaces-shell-empty')).toBeNull();
+    }
+  });
+
   it('normalizes an unknown renderer value back to the default', () => {
     render(<SpacesViewShell projectId="p1" renderer="bogus" />);
     expect(

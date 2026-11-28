@@ -1,7 +1,8 @@
 import { NativeSelect } from '../shared/NativeSelect';
-import { useEffect, useState } from 'preact/hooks';
+import { useEffect, useState } from 'react';
 import { getManagedChatDefaults, updateManagedChatDefaults } from '../../api';
 import { MANAGED_CHAT_PROVIDERS, managedChatDefaultDescriptors, type ManagedChatDefaults as Defaults } from '../../../../src/managed-chat-defaults';
+import { DetailPaneNotice } from '../shared/DetailPaneNotice';
 
 export function ManagedChatDefaults({ canSave }: { canSave: boolean }): JSX.Element {
   const [draft, setDraft] = useState<Defaults | null>(null);
@@ -35,8 +36,8 @@ export function ManagedChatDefaults({ canSave }: { canSave: boolean }): JSX.Elem
             return <label className="settings-view__select-row" data-settings-searchable key={id}>
               <span className="settings-view__select-label">{option.label}</span>
               {id === 'model' ? <>
-                <input aria-label={`${name} model`} value={value} list={`chat-default-models-${provider}`} onInput={event => edit(event.currentTarget.value)} />
-                <datalist id={`chat-default-models-${provider}`}>{option.choices.map(choice => <option value={choice.value}>{choice.label}</option>)}</datalist>
+                <input aria-label={`${name} model`} value={value} list={`chat-default-models-${provider}`} onChange={event => edit(event.currentTarget.value)} />
+                <datalist id={`chat-default-models-${provider}`}>{option.choices.map(choice => <option key={choice.value} value={choice.value}>{choice.label}</option>)}</datalist>
               </> : <NativeSelect aria-label={`${name} ${option.label}`} value={value} onChange={event => edit(event.currentTarget.value)}>
                 {option.choices.map(choice => <option value={choice.value}>{choice.label}</option>)}
               </NativeSelect>}
@@ -44,7 +45,7 @@ export function ManagedChatDefaults({ canSave }: { canSave: boolean }): JSX.Elem
           })}
         </fieldset>;
       }) : null}
-      {error ? <p className="settings-view__warning" role="alert">{error}</p> : null}
+      {error ? <DetailPaneNotice severity="error" density="compact">{error}</DetailPaneNotice> : null}
       {draft ? <button type="button" disabled={!canSave || saving || JSON.stringify(saved) === JSON.stringify(draft)} onClick={() => { void save(); }}>Save chat defaults</button> : null}
     </div>
   );

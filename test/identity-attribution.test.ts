@@ -20,6 +20,7 @@ import {
   systemAction,
 } from "../src/identity/resolver.js";
 import type { LedgerActorInput } from "../src/ledger/types.js";
+import type { StoredEvidenceMethod } from "../src/users/types.js";
 import { migratedMemoryDb } from "./helpers/ledger-fixtures.js";
 
 if (false) {
@@ -359,22 +360,33 @@ describe("session binding resolution (F5: fail closed)", () => {
 });
 
 describe("attribution identity display", () => {
-  it("labels known agents but never speculates that an operator is human", async () => {
-    const { h } = await import("preact");
-    const { cleanup, render, screen } = await import("@testing-library/preact");
+  it("seals verified evidence, keeps a claim quiet, and leaves an unattributed author plain", async () => {
+    const { createElement } = await import("react");
+    const { cleanup, render, screen } = await import("@testing-library/react");
     const { AttributionIdentity } = await import("../ui/src/components/shared/DetailHeaderIdentity");
-    const verified = {
-      user: { id: "u1", display_name: "Author", kind: "agent" as const },
-      evidence_method: "api_token",
-      evidence_id: "ev1",
-      credential: null,
-    };
+    const agent = { id: "u1", display_name: "Author", kind: "agent" as const, provider: "claude" as const };
+    const attribution = (evidence_method: StoredEvidenceMethod) => ({ user: agent, evidence_method, evidence_id: "ev1", credential: null });
+    const seal = () => screen.queryByRole("img", { name: /^Verified/ });
     try {
-      render(h(AttributionIdentity, { display: "Operator", attribution: { ...verified, user: { ...verified.user, kind: "human" as const } } }));
-      expect(screen.queryByText("human")).toBeNull();
+      render(createElement(AttributionIdentity, { display: "Operator", attribution: { ...attribution("api_token"), user: { ...agent, kind: "human" as const, provider: null } } }));
+      expect(screen.queryByRole("img", { name: "Claude" })).toBeNull();
+      expect(seal()).toBeTruthy();
       cleanup();
-      render(h(AttributionIdentity, { display: "Worker", attribution: verified }));
-      expect(screen.getByText("agent")).toBeTruthy();
+      for (const method of ["api_token", "credential_signature", "hardware_presence"] as const) {
+        render(createElement(AttributionIdentity, { display: "Worker", attribution: attribution(method) }));
+        expect(seal()).toBeTruthy();
+        cleanup();
+      }
+      for (const method of ["session_claim", "local_default", "external_import"] as const) {
+        render(createElement(AttributionIdentity, { display: "Worker", attribution: attribution(method) }));
+        expect(screen.getByRole("img", { name: "Claude" })).toBeTruthy();
+        expect(seal()).toBeNull();
+        expect(screen.getByRole("button").textContent).toBe("Worker");
+        cleanup();
+      }
+      render(createElement(AttributionIdentity, { display: "Imported", attribution: null, source: "git_bug" }));
+      expect(screen.queryByRole("button")).toBeNull();
+      expect(screen.getByText("Imported")).toBeTruthy();
     } finally {
       cleanup();
     }

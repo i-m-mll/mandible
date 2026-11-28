@@ -67,8 +67,6 @@ export function fullTextQueryKey(route: string, query: SearchQuery): string {
   if (route === "conversation_sidebar") {
     normalizedQuery.lifecycle = query.lifecycle || "active";
     normalizedQuery.sort = query.sort === "block_count" ? "block_count" : "started_at";
-    if (query.project_ids)
-      normalizedQuery.project_ids = [...new Set(query.project_ids.split(",").map(id => id.trim()))].sort().join(",");
   }
   const normalized = Object.entries(normalizedQuery).filter(([key, value]) => !PAGE_FIELDS.has(key) && value !== undefined && value !== "")
     .map(([key, value]) => [key, ["search", "q"].includes(key) ? value!.trim().toLowerCase() : value])

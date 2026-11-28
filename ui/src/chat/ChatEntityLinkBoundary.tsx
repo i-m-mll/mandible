@@ -1,22 +1,22 @@
 import { isAppPath } from '../app-history';
 import { navigateTo } from '../routing';
-import type { ComponentChildren } from 'preact';
-import { useEffect, useRef, useState } from 'preact/hooks';
+import { type ReactNode, useEffect, useRef, useState } from 'react';
 import type { ChatEntityClickAction } from '../../../src/contracts';
 import {
   previewableResourceFromAnchor,
   type PreviewableResourceRef,
 } from '../resource-refs';
 import { useAnchoredMenu } from '../hooks/useAnchoredMenu';
+import { CommandMenuItems } from '../components/shared/CommandMenuItems';
 
 export type ChatPreviewTarget = PreviewableResourceRef;
-export type ChatPreviewTargetResolver = (anchor: HTMLAnchorElement) => ChatPreviewTarget | null;
+type ChatPreviewTargetResolver = (anchor: HTMLAnchorElement) => ChatPreviewTarget | null;
 
 type LinkMenu = {
   target: ChatPreviewTarget;
 };
 
-export function chatEntityLinkAction(
+function chatEntityLinkAction(
   defaultAction: ChatEntityClickAction,
   platform: 'mac' | 'other',
   modifiers: { metaKey: boolean; ctrlKey: boolean },
@@ -26,12 +26,12 @@ export function chatEntityLinkAction(
   return defaultAction === 'preview' ? 'open' : 'preview';
 }
 
-export function currentChatPlatform(navigatorValue: Navigator = navigator): 'mac' | 'other' {
+function currentChatPlatform(navigatorValue: Navigator = navigator): 'mac' | 'other' {
   const platform = navigatorValue.platform || navigatorValue.userAgent;
   return /mac|iphone|ipad|ipod/i.test(platform) ? 'mac' : 'other';
 }
 
-export function openChatEntityNormally(target: ChatPreviewTarget): void {
+function openChatEntityNormally(target: ChatPreviewTarget): void {
   const url = new URL(target.href, window.location.href);
   if (url.origin === window.location.origin && isAppPath(url.pathname)) {
     navigateTo(`${url.pathname}${url.search}`);
@@ -47,7 +47,7 @@ export function ChatEntityLinkBoundary({
   resolveTarget = previewableResourceFromAnchor,
   onOpenNormally = openChatEntityNormally,
 }: {
-  children: ComponentChildren;
+  children: ReactNode;
   defaultAction: ChatEntityClickAction | null;
   onPreview: (target: ChatPreviewTarget) => void;
   resolveTarget?: ChatPreviewTargetResolver;
@@ -71,7 +71,7 @@ export function ChatEntityLinkBoundary({
     return undefined;
   }, [menu]);
 
-  const anchorFromEvent = (event: Event): HTMLAnchorElement | null => {
+  const anchorFromEvent = (event: { target: EventTarget | null }): HTMLAnchorElement | null => {
     const target = event.target as Element | null;
     return target?.closest?.('a[href]') as HTMLAnchorElement | null;
   };
@@ -119,18 +119,16 @@ export function ChatEntityLinkBoundary({
       {menu ? (
         <div
           ref={menuRef}
-          className="chat-entity-link-menu app-anchored-menu"
+          className="detail-pane-menu app-anchored-menu"
           role="menu"
           popover="manual"
           aria-label={`Actions for ${menu.target.label}`}
           style={menuStyle}
         >
-          <button type="button" role="menuitem" onClick={() => { onPreview(menu.target); setMenu(null); }}>
-            Preview in sidebar
-          </button>
-          <button type="button" role="menuitem" onClick={() => { onOpenNormally(menu.target); setMenu(null); }}>
-            Open normally
-          </button>
+          <CommandMenuItems onClose={() => setMenu(null)} commands={[
+            { id: 'link.preview', title: 'Preview in sidebar', enabled: true, run: () => onPreview(menu.target) },
+            { id: 'link.open', title: 'Open normally', enabled: true, run: () => onOpenNormally(menu.target) },
+          ]} />
         </div>
       ) : null}
     </div>

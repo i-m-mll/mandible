@@ -1,4 +1,4 @@
-import { useLayoutEffect, useRef, useState } from 'preact/hooks';
+import { useLayoutEffect, useRef, useState } from 'react';
 
 export function useIntrinsicOverflowGroup(enabled: boolean, structureKey: string) {
   const containerRef = useRef<HTMLDivElement>(null);

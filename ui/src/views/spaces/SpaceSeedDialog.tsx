@@ -18,7 +18,7 @@ import { Icon } from '../../components/icons/Icon';
 // Per the project Dataful UX State rule the dialog is pure local view state:
 // the only canonical mutation is the explicit user-triggered seed POST.
 
-import { useCallback, useMemo, useState } from 'preact/hooks';
+import { useCallback, useMemo, useState } from 'react';
 import { graphOptions } from "../../query/graph";
 import { useProjectionQuery } from "../../query/useProjectionQuery";
 import { detailQueryData } from "../../query/snapshots";
@@ -42,9 +42,9 @@ import { IssuePredicateFilter } from '../filters/IssuePredicateFilter';
 import './SpaceSeedDialog.css';
 
 /** The §6.2 seed sources offered by the dialog. */
-export type SpaceSeedSource = 'issue' | 'graph' | 'label' | 'filter';
+type SpaceSeedSource = 'issue' | 'graph' | 'label' | 'filter';
 
-export const SPACE_SEED_SOURCES: readonly SpaceSeedSource[] = ['issue', 'graph', 'label', 'filter'];
+const SPACE_SEED_SOURCES: readonly SpaceSeedSource[] = ['issue', 'graph', 'label', 'filter'];
 
 const SOURCE_LABELS: Record<SpaceSeedSource, string> = {
   issue: 'This issue + its artifacts',
@@ -53,7 +53,7 @@ const SOURCE_LABELS: Record<SpaceSeedSource, string> = {
   filter: 'A saved filter',
 };
 
-export type SpaceSeedDialogProps = {
+type SpaceSeedDialogProps = {
   /** The Space being seeded; the predicate posts to `/api/spaces/:spaceId/seed`. */
   spaceId: string;
   /** Project scope (used to pre-filter the graph-selection issue list). */
@@ -224,11 +224,11 @@ export function SpaceSeedDialog({
         ) : null}
       </header>
 
-      {((source === 'graph' && graphError) || submitError) && (
-        <DetailPaneNotice severity="error" density="compact" title={submitError ? 'Could not seed Space' : 'Graph issues unavailable'} testId={submitError ? 'seed-error' : undefined}>
-          {source === 'graph' && graphError && <div>{graphError}</div>}
-          {submitError && <div>{submitError}</div>}
-        </DetailPaneNotice>
+      {source === 'graph' && graphError && (
+        <DetailPaneNotice severity="error" density="compact" placement="inline" title="Graph issues unavailable">{graphError}</DetailPaneNotice>
+      )}
+      {submitError && (
+        <DetailPaneNotice severity="error" density="compact" placement="inline" title="Could not seed Space" testId="seed-error">{submitError}</DetailPaneNotice>
       )}
 
       <div className="space-seed-dialog__sources" role="tablist" aria-label="Seed source">
@@ -255,7 +255,7 @@ export function SpaceSeedDialog({
             <input
               value={issueId}
               data-testid="seed-issue-input"
-              onInput={(event) => setIssueId((event.currentTarget as HTMLInputElement).value)}
+              onChange={(event) => setIssueId((event.currentTarget as HTMLInputElement).value)}
               placeholder="e.g. 27a5026"
               list="space-seed-issue-options"
             />
@@ -271,7 +271,7 @@ export function SpaceSeedDialog({
             <input
               value={labelValue}
               data-testid="seed-label-input"
-              onInput={(event) => setLabelValue((event.currentTarget as HTMLInputElement).value)}
+              onChange={(event) => setLabelValue((event.currentTarget as HTMLInputElement).value)}
               placeholder="e.g. feature"
               list="space-seed-label-options"
             />
@@ -316,9 +316,7 @@ export function SpaceSeedDialog({
             </label>
             {graphLoading ? (
               <p className="space-seed-dialog__hint">Loading graph issues…</p>
-            ) : graphError && graphNodes.length === 0 ? (
-              <p className="space-seed-dialog__hint">Graph issues unavailable.</p>
-            ) : graphNodes.length === 0 ? (
+            ) : graphError && graphNodes.length === 0 ? null : graphNodes.length === 0 ? (
               <p className="space-seed-dialog__hint">No issue nodes in the graph.</p>
             ) : (
               <ul className="space-seed-dialog__graph-list">
@@ -383,5 +381,3 @@ export function SpaceSeedDialog({
     </section>
   );
 }
-
-export default SpaceSeedDialog;

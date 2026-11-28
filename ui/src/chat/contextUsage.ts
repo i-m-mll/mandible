@@ -10,7 +10,7 @@ import {
   type UsageProvenance,
 } from '../../../src/parsers/context-usage.js';
 
-export type ContextUsageSeverity = 'info' | 'warning' | 'danger';
+type ContextUsageSeverity = 'info' | 'warning' | 'danger';
 
 export type ContextUsage = {
   availability: 'available' | 'unavailable';

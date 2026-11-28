@@ -2,7 +2,7 @@
 // Spaces home sidebar tests (umbrella de56ffa, child 6a4a69a).
 //
 // Covers the cohesive Spaces-home interaction the sidebar owns: grouped tree
-// render (top-level group above project headers, typed space lines), live
+// render (project nodes, then spaces with no project, typed space lines), live
 // filter/sort menu, foldable headers, drag-reorder persistence, the shared leading action typed create
 // flow (including optional post-create seeding), selection navigation, and the
 // sidebarHidden contract.
@@ -12,11 +12,22 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 // Mock the seed POST so the SpaceSeedDialog mount path doesn't hit a daemon.
 const seedSpace = vi.fn();
+// The per-user sidebar order, as the daemon keeps it.
+const savedOrder = vi.hoisted(() => ({
+  current: { version: 1 as const, key: 'sidebar_order' as const, revision: 0, value: { pins: {}, briefingTopLevelIds: null, projectOrder: [] as string[], categories: {} } },
+}));
 vi.mock('../ui/src/api', async (importActual) => {
   const actual = await importActual<typeof import('../ui/src/api')>();
   return {
     ...actual,
     seedSpace: (...args: unknown[]) => seedSpace(...args),
+    listCanonicalProjects: async () => [],
+    getSidebarOrderPreference: async () => savedOrder.current,
+    updateSidebarOrderPreference: async (value: typeof savedOrder.current.value, revision: number) => {
+      if (revision !== savedOrder.current.revision) throw new actual.ApiError('conflict', 409);
+      savedOrder.current = { ...savedOrder.current, value, revision: revision + 1 };
+      return savedOrder.current;
+    },
   };
 });
 
@@ -85,7 +96,13 @@ function installMemoryLocalStorage(): void {
 beforeEach(() => {
   seedSpace.mockReset();
   installMemoryLocalStorage();
+  savedOrder.current = { ...savedOrder.current, revision: 0, value: { pins: {}, briefingTopLevelIds: null, projectOrder: [], categories: {} } };
 });
+
+/** The project node headed `name`. */
+const projectNode = (name: string) => screen.getByRole('button', { name: new RegExp(`^${name}`) }).closest('section')!;
+const projectNodeOrder = () => Array.from(screen.getByTestId('spaces-tree-scroll').querySelectorAll('section'))
+  .map((node) => node.querySelector('.sidebar-group-node__heading')?.textContent);
 
 afterEach(() => {
   cleanup();
@@ -139,28 +156,27 @@ describe('SpacesSidebar live filter', () => {
     const input = screen.getByTestId('spaces-filter-input') as HTMLInputElement;
     fireEvent.input(input, { target: { value: 'a' } });
     fireEvent.click(screen.getByRole('button', { name: 'Space filter and sort options' }));
-    const menu = screen.getByRole('menu', { name: 'Space filter and sort options' });
-    expect(menu).toBeTruthy();
-    fireEvent.click(screen.getByRole('menuitemradio', { name: 'Name' }));
+    const sort = within(screen.getByRole('group', { name: 'Sort' }));
+    fireEvent.click(sort.getByRole('button', { name: 'Title' }));
     expect(input.value).toBe('a');
 
-    const alpha = screen.getByTestId('spaces-group-proj-a');
+    const alpha = projectNode('Alpha');
     expect(spaceOrder(alpha))
       .toEqual(['Backlog', 'Roadmap']);
 
     rerender(<SpacesSidebar refreshToken={1} onSelectSpace={vi.fn()} loadGroups={loadGroups} />);
     await waitFor(() => expect(loadGroups).toHaveBeenCalledTimes(2));
     expect((screen.getByTestId('spaces-filter-input') as HTMLInputElement).value).toBe('a');
-    expect(spaceOrder(screen.getByTestId('spaces-group-proj-a')))
+    expect(spaceOrder(projectNode('Alpha')))
       .toEqual(['Backlog', 'Roadmap']);
 
     unmount();
     render(<SpacesSidebar onSelectSpace={vi.fn()} loadGroups={loadGroups} />);
     await screen.findByText('Roadmap');
-    expect(spaceOrder(screen.getByTestId('spaces-group-proj-a')))
+    expect(spaceOrder(projectNode('Alpha')))
       .toEqual(['Backlog', 'Roadmap']);
     fireEvent.click(screen.getByRole('button', { name: 'Space filter and sort options' }));
-    expect(screen.getByRole('menuitemradio', { name: 'Name' }).getAttribute('aria-checked')).toBe('true');
+    expect(within(screen.getByRole('group', { name: 'Sort' })).getByRole('button', { name: 'Title' }).getAttribute('aria-pressed')).toBe('true');
   });
 });
 
@@ -186,30 +202,33 @@ describe('SpacesSidebar foldable headers', () => {
 });
 
 describe('SpacesSidebar reorder', () => {
-  it('reorders project headers and persists the order across remount', async () => {
+  it('reorders project nodes in the shared project order and keeps it across remount', async () => {
     const loadGroups = vi.fn().mockResolvedValue(sampleGroups());
     const { unmount } = render(<SpacesSidebar onSelectSpace={vi.fn()} loadGroups={loadGroups} />);
     await screen.findByText('Roadmap');
+    expect(projectNodeOrder()).toEqual(['Alpha', 'Beta']);
 
     const headerA = screen.getByRole('button', { name: /^Alpha/ });
+    await waitFor(() => expect(headerA.getAttribute('aria-keyshortcuts')).not.toBeNull());
     fireEvent.keyDown(headerA, { key: 'ArrowDown', ctrlKey: true, shiftKey: true });
-
-    // Beta now precedes Alpha.
-    const scroll = screen.getByTestId('spaces-tree-scroll');
-    let order = Array.from(scroll.querySelectorAll('[data-testid^="spaces-group-proj-"]')).map(
-      (el) => el.getAttribute('data-testid'),
-    );
-    expect(order).toEqual(['spaces-group-proj-b', 'spaces-group-proj-a']);
+    expect(projectNodeOrder()).toEqual(['Beta', 'Alpha']);
+    await waitFor(() => expect(savedOrder.current.value.projectOrder).toEqual(['proj-b', 'proj-a']));
 
     unmount();
-    const loadGroups2 = vi.fn().mockResolvedValue(sampleGroups());
-    render(<SpacesSidebar onSelectSpace={vi.fn()} loadGroups={loadGroups2} />);
+    render(<SpacesSidebar onSelectSpace={vi.fn()} loadGroups={vi.fn().mockResolvedValue(sampleGroups())} />);
     await screen.findByText('Roadmap');
-    const scroll2 = screen.getByTestId('spaces-tree-scroll');
-    order = Array.from(scroll2.querySelectorAll('[data-testid^="spaces-group-proj-"]')).map(
-      (el) => el.getAttribute('data-testid'),
-    );
-    expect(order).toEqual(['spaces-group-proj-b', 'spaces-group-proj-a']);
+    await waitFor(() => expect(projectNodeOrder()).toEqual(['Beta', 'Alpha']));
+  });
+
+  it('carries the order Spaces kept on its own into the shared project order', async () => {
+    localStorage.setItem('spaces-tree:project-order', JSON.stringify(['proj-b', 'proj-a']));
+    savedOrder.current = { ...savedOrder.current, value: { ...savedOrder.current.value, projectOrder: ['proj-z'] } };
+    render(<SpacesSidebar onSelectSpace={vi.fn()} loadGroups={vi.fn().mockResolvedValue(sampleGroups())} />);
+    await screen.findByText('Roadmap');
+
+    await waitFor(() => expect(savedOrder.current.value.projectOrder).toEqual(['proj-z', 'proj-b', 'proj-a']));
+    expect(projectNodeOrder()).toEqual(['Beta', 'Alpha']);
+    expect(localStorage.getItem('spaces-tree:project-order')).toBeNull();
   });
 });
 
@@ -229,14 +248,14 @@ describe('SpacesSidebar selection', () => {
     expect(onSelectSpace).not.toHaveBeenCalled();
   });
 
-  it('opens the first ordered space when the route has no selection', async () => {
+  it('opens the first listed space when the route has no selection', async () => {
     const onSelectSpace = vi.fn();
     render(<SpacesSidebar onSelectSpace={onSelectSpace} loadGroups={vi.fn().mockResolvedValue(sampleGroups())} />);
 
     await waitFor(() => expect(onSelectSpace).toHaveBeenCalledWith({
-      projectId: null,
-      projectKey: null,
-      spaceId: 't1',
+      projectId: 'proj-a',
+      projectKey: 'alpha',
+      spaceId: 'a1',
       renderer: null,
     }));
   });

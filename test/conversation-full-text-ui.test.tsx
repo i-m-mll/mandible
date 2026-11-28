@@ -1,7 +1,7 @@
 import { mockConversationMetadataTransport } from './helpers/conversation-ui-transport';
 // @vitest-environment jsdom
 import { establishTestClientAccess } from './helpers/local-client-access';
-import { act, cleanup, fireEvent, render, screen, within } from "./helpers/dom.js";
+import { act, cleanup, fireEvent, render, screen, within, advanceTimers, waitUntilPasses } from "./helpers/dom.js";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import * as api from "../ui/src/api.js";
@@ -11,8 +11,7 @@ import { __resetSharedSseForTests } from '../ui/src/sse-shared';
 import { StrictUiFixture, finishUiFixtures, jsonFixture, PENDING_RESPONSE, type FixtureHandler } from './helpers/strict-ui-fixture';
 import type { FullTextSearchPending, FullTextSearchTerminal } from '../src/conversations/full-text-search-contract';
 import { AppShellProvider, useAppShell } from '../ui/src/app-shell';
-import type { ComponentChildren } from 'preact';
-import { waitUntilPasses } from './helpers/wait-until';
+import type { ReactNode } from 'react';
 
 vi.mock("@xterm/xterm", () => ({
   Terminal: class {
@@ -38,20 +37,13 @@ beforeEach(async () => {
   mockConversationMetadataTransport();
   vi.stubGlobal('ResizeObserver', class { observe() {} unobserve() {} disconnect() {} });
   vi.spyOn(api, 'getConversationWindow').mockImplementation(() => new Promise(() => {}));
-  vi.spyOn(api, 'getConversationStructure').mockImplementation(() => new Promise(() => {}));
   vi.spyOn(api, 'getConversationControl').mockImplementation(() => new Promise(() => {}));
   vi.spyOn(api, 'getConversationLiveProjection').mockImplementation(() => new Promise(() => {}));
   vi.spyOn(api, 'listWorkflows').mockResolvedValue([]);
   vi.spyOn(api, 'getSessionIssues').mockResolvedValue([]);
   vi.spyOn(api, "listCanonicalProjects").mockResolvedValue([]);
-  vi.spyOn(api, "getChatShownProjectsPreference").mockResolvedValue({
-    version: 1, key: "chat_shown_projects", value: [], revision: 0,
-  });
-  vi.spyOn(api, "updateChatShownProjectsPreference").mockImplementation(async (value, revision) => ({
-    version: 1, key: "chat_shown_projects", value, revision: revision + 1,
-  }));
   vi.spyOn(api, "getSidebarOrderPreference").mockResolvedValue({
-    version: 1, key: "sidebar_order", value: { pinnedConversationIds: null, briefingTopLevelIds: null }, revision: 0,
+    version: 1, key: "sidebar_order", value: { pins: {}, briefingTopLevelIds: null, projectOrder: [], categories: {} }, revision: 0,
   });
   vi.spyOn(api, "updateSidebarOrderPreference").mockImplementation(async (value, revision) => ({
     version: 1, key: "sidebar_order", value, revision: revision + 1,
@@ -97,7 +89,7 @@ function view(active = true) {
   return <Shell active={active}><ConversationsView consoleSessions={[]} initialConversationId={null} initialSessionId={null}
     sidebarGroupLimit={1} onSelectSession={() => {}} onNewConversation={vi.fn()} /></Shell>;
 }
-function Shell({ active, children }: { active: boolean; children: ComponentChildren }) {
+function Shell({ active, children }: { active: boolean; children: ReactNode }) {
   const parent = useAppShell();
   return <AppShellProvider value={{ ...parent, active, noticeHost }}>{children}</AppShellProvider>;
 }
@@ -106,11 +98,11 @@ function sidebar() {
 }
 async function tick(ms = 25) {
   await act(async () => {});
-  await act(async () => { await vi.advanceTimersByTimeAsync(ms); });
+  await advanceTimers(ms);
   await act(async () => {});
 }
 function search(value: string) {
-  fireEvent.input(screen.getByRole('textbox', { name: 'Search chats' }), { target: { value } });
+  fireEvent.input(screen.getByRole('combobox', { name: 'Search chats' }), { target: { value } });
 }
 function fullText() {
   fireEvent.click(screen.getByRole('button', { name: 'Search and filter options' }));
@@ -161,13 +153,10 @@ describe('completed search snapshots in Chat', () => {
     expect(sidebar().getByText('Prior page')).toBeTruthy();
     const body = document.querySelector('.chat-history-list')!;
     body.scrollTop = 37;
-    fireEvent.click(screen.getByRole('button', { name: 'Collapse Chats' }));
     fullText();
     search('needle absent from titles');
     await tick();
-    expect(screen.getByRole('button', { name: 'Expand Chats' })).toBeTruthy();
     expect(body.scrollTop).toBe(37);
-    fireEvent.click(screen.getByRole('button', { name: 'Expand Chats' }));
     expect(sidebar().getByText('Prior chat')).toBeTruthy();
     expect(sidebar().getByText('Prior page')).toBeTruthy();
     expect(sidebar().queryByRole('status')).toBeNull();
@@ -179,7 +168,6 @@ describe('completed search snapshots in Chat', () => {
     expect(sidebar().queryByText('Prior page')).toBeNull();
     expect(sidebar().getByText('First match')).toBeTruthy();
     expect(sidebar().getByText('Second match')).toBeTruthy();
-    expect(sidebar().getByRole('button', { name: 'Chats' }).getAttribute('aria-description')).toBe('2 chats');
     expect(fixture.requested.some(path => path.includes('cancel=true'))).toBe(true);
   });
 
@@ -314,10 +302,10 @@ describe("conversation full-text UI request path", () => {
 
     fireEvent.click(screen.getByRole("button", { name: "Search and filter options" }));
     fireEvent.click(screen.getByRole("button", { name: "Full text" }));
-    fireEvent.input(screen.getByRole("textbox", { name: "Search chats" }), {
+    fireEvent.input(screen.getByRole("combobox", { name: "Search chats" }), {
       target: { value: " body needle " },
     });
-    await vi.advanceTimersByTimeAsync(350);
+    await advanceTimers(350);
 
     expect(getConversationSidebar).toHaveBeenLastCalledWith(expect.objectContaining({
       search: "body needle",

@@ -1,5 +1,4 @@
-import type { ComponentChildren } from 'preact';
-import type { Dispatch, StateUpdater } from 'preact/hooks';
+import type { ReactNode, Dispatch, SetStateAction } from 'react';
 
 import { CollectionsSidebar } from './CollectionsSidebar';
 import type { FeedbackCollection } from './collection-model';
@@ -10,14 +9,14 @@ export type CollectionShellProps = {
   collections: readonly FeedbackCollection[];
   bundles?: readonly BriefingBundle[];
   groups?: readonly BriefingGroup[];
-  notice?: ComponentChildren;
+  notice?: ReactNode;
   sidebarHidden?: boolean;
   viewState: BriefingCollectionViewState;
-  setViewState: Dispatch<StateUpdater<BriefingCollectionViewState>>;
+  setViewState: Dispatch<SetStateAction<BriefingCollectionViewState>>;
   onSelect?(collection: FeedbackCollection): void;
   onSelectGroup?(group: BriefingGroup): void;
   confirmedLoaded?: boolean;
-  children: ComponentChildren;
+  children: ReactNode;
 };
 
 export function CollectionShell({
@@ -67,5 +66,3 @@ export function CollectionShell({
     </div>
   );
 }
-
-export default CollectionShell;

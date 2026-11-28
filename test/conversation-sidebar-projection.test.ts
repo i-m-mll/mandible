@@ -55,7 +55,7 @@ function groupsOf(response: { body: unknown }) {
   return (response.body as {
     groups: Array<{
       key: string;
-      kind: "pinned" | "project" | "chats";
+      kind: "pinned" | "project" | "field" | "chats";
       label: string;
       project_id?: string;
       project_key?: string;
@@ -95,7 +95,7 @@ afterEach(() => {
 describe("conversation sidebar projection", () => {
 
   it("fails closed when equally specific stored roots resolve to different projects", async () => {
-    const alpha = registerProject("alpha", "Alpha", "/workspace/alpha");
+    registerProject("alpha", "Alpha", "/workspace/alpha");
     registerProject("beta", "Beta", "/workspace/beta");
     insertConversation({
       id: "ambiguous",
@@ -107,10 +107,10 @@ describe("conversation sidebar projection", () => {
     registerConversationRoutes(router, inlineLedgerReader());
     const groups = groupsOf(await router.invoke({
       method: "GET",
-      url: `/api/conversations/sidebar?project_ids=${alpha.id}`,
+      url: "/api/conversations/sidebar",
     }));
 
-    expect(groups.find((group) => group.kind === "project")).toMatchObject({ total: 0 });
+    expect(groups.find((group) => group.kind === "project")).toBeUndefined();
     expect(groups.find((group) => group.kind === "chats")?.conversations).toEqual([
       expect.objectContaining({
         id: "ambiguous",
@@ -130,9 +130,10 @@ describe("conversation sidebar projection", () => {
     registerConversationRoutes(router, inlineLedgerReader());
     const groups = groupsOf(await router.invoke({
       method: "GET",
-      url: `/api/conversations/sidebar?project_ids=${nested.id}`,
+      url: "/api/conversations/sidebar",
     }));
 
+    expect(groups.filter((group) => group.kind === "project")).toHaveLength(1);
     expect(groups.find((group) => group.kind === "project")?.conversations).toEqual([
       expect.objectContaining({
         id: "nested-row",
@@ -211,6 +212,18 @@ describe("conversation sidebar projection", () => {
     });
     expect(groupsOf(chatsStillInitial)[0].conversations.map((row) => row.id))
       .toEqual(chatsGroup.conversations.map((row) => row.id));
+  });
+
+  it("loads chats placed in categories unpaged with the pinned ones, whatever page their group is on", async () => {
+    insertConversation({ id: "pinned-01", starred: true });
+    for (const id of ["chat-01", "chat-02", "chat-03", "chat-04"]) insertConversation({ id });
+    db.exec("DROP TABLE work_repos");
+    const router = new Router();
+    registerConversationRoutes(router, inlineLedgerReader());
+    const response = await router.invoke({ method: "GET", url: "/api/conversations/sidebar?limit=1&placed_ids=chat-04,chat-01" });
+    const groups = groupsOf(response);
+    expect(groups.map((group) => [group.kind, group.total])).toEqual([["pinned", 3], ["chats", 2]]);
+    expect(groups[0].conversations.map((row) => row.id).sort()).toEqual(["chat-01", "chat-04", "pinned-01"]);
   });
 
   it("continues the selected total order across date and block-count ties", async () => {
@@ -334,24 +347,24 @@ describe("conversation sidebar projection", () => {
     })).toMatchObject({ status: 400 });
   });
 
-  it("rejects unknown, non-canonical, empty, and over-bounded project id requests", async () => {
-    const alpha = registerProject("alpha", "Alpha", "/workspace/alpha");
+  it("groups by provider or not at all when asked, and rejects other groupings", async () => {
+    registerProject("alpha", "Alpha", "/workspace/alpha");
+    insertConversation({ id: "codex-in-alpha", source: "codex", cwd: "/workspace/alpha" });
+    insertConversation({ id: "claude-elsewhere", source: "claude_code", cwd: "/elsewhere" });
     const router = new Router();
     registerConversationRoutes(router, inlineLedgerReader());
+    const ids = (groups: Array<{ conversations: Array<{ id: string }> }>) => groups.map((group) => group.conversations.map((row) => row.id));
 
-    expect(await router.invoke({
-      method: "GET",
-      url: "/api/conversations/sidebar?project_ids=alpha",
-    })).toMatchObject({ status: 400, body: { error: "Unknown canonical project id", project_ids: ["alpha"] } });
-    expect(await router.invoke({
-      method: "GET",
-      url: `/api/conversations/sidebar?project_ids=${alpha.id},`,
-    })).toMatchObject({ status: 400 });
-    const tooMany = Array.from({ length: 501 }, (_, index) => `${alpha.id}-${index}`).join(",");
-    expect(await router.invoke({
-      method: "GET",
-      url: `/api/conversations/sidebar?project_ids=${tooMany}`,
-    })).toMatchObject({ status: 400 });
+    const bySource = groupsOf(await router.invoke({ method: "GET", url: "/api/conversations/sidebar?group_by=source" }));
+    expect(bySource.map((group) => [group.kind, group.label])).toEqual([["field", "claude_code"], ["field", "codex"]]);
+    expect(ids(bySource)).toEqual([["claude-elsewhere"], ["codex-in-alpha"]]);
+
+    const flat = groupsOf(await router.invoke({ method: "GET", url: "/api/conversations/sidebar?group_by=none" }));
+    expect(flat.map((group) => group.kind)).toEqual(["chats"]);
+    expect(ids(flat)[0].sort()).toEqual(["claude-elsewhere", "codex-in-alpha"]);
+
+    expect(await router.invoke({ method: "GET", url: "/api/conversations/sidebar?group_by=title" }))
+      .toMatchObject({ status: 400 });
   });
 });
 

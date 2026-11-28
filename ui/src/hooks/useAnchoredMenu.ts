@@ -1,14 +1,13 @@
 import { useAppShell } from '../app-shell';
-import type { JSX, RefObject } from 'preact';
-import { useLayoutEffect, useRef, useState } from 'preact/hooks';
+import { type RefObject, useLayoutEffect, useRef, useState, type CSSProperties } from 'react';
 
 export type AnchoredMenuPlacement = 'bottom-start' | 'bottom-end' | 'top-start' | 'top-end';
 
-export type UseAnchoredMenuOptions = {
+type UseAnchoredMenuOptions = {
   open: boolean;
-  anchorRef: RefObject<HTMLElement>;
-  menuRef: RefObject<HTMLElement>;
-  focusRef?: RefObject<HTMLElement>;
+  anchorRef: RefObject<HTMLElement | null>;
+  menuRef: RefObject<HTMLElement | null>;
+  focusRef?: RefObject<HTMLElement | null>;
   onDismiss: () => void;
   /** Handles Escape in place of dismissing, for a menu that steps back from an inner state. */
   onEscape?: () => void;
@@ -20,7 +19,7 @@ export type UseAnchoredMenuOptions = {
   anchorPoint?: { x: number; y: number };
 };
 
-const HIDDEN_STYLE: JSX.CSSProperties = {
+const HIDDEN_STYLE: CSSProperties = {
   position: 'fixed',
   zIndex: 'var(--z-anchored-menu)',
   top: 0,
@@ -47,9 +46,9 @@ export function useAnchoredMenu({
   anchorInset = 0,
   matchAnchorWidth = false,
   anchorPoint,
-}: UseAnchoredMenuOptions): JSX.CSSProperties | undefined {
+}: UseAnchoredMenuOptions): CSSProperties | undefined {
   const { active } = useAppShell();
-  const [style, setStyle] = useState<JSX.CSSProperties>(HIDDEN_STYLE);
+  const [style, setStyle] = useState<CSSProperties>(HIDDEN_STYLE);
   const positionKeyRef = useRef('');
   const dismissRef = useRef(onDismiss);
   dismissRef.current = onDismiss;
@@ -103,7 +102,7 @@ export function useAnchoredMenu({
         ? Math.max(gutter, aboveBottom - Math.min(height, maxHeight))
         : belowTop;
 
-      const nextStyle: JSX.CSSProperties = {
+      const nextStyle: CSSProperties = {
         position: 'fixed',
         zIndex: 'var(--z-anchored-menu)',
         top,
