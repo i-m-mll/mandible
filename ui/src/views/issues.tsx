@@ -30,13 +30,14 @@ import { useAppShell, useViewActive } from '../app-shell';
 import { StatusIndicator } from '@window-shell/react/indicators';
 import { issueState } from '../components/shared/status';
 import {
-  LEDGER_ISSUE_KINDS,
   LEDGER_ISSUE_RESOLUTIONS,
   LEDGER_ISSUE_STATUSES,
-  LEDGER_PRIORITIES,
   normalizeLedgerIssueKind,
   normalizeLedgerIssuePriority,
 } from '../types/issues';
+import { ISSUE_DECLARATION } from '../types/entity-metadata';
+import { formatEntityFilter, matchesEntityFilter, parseEntityFilter } from '../query/entity-filter';
+import { EntityFilterSections } from '../components/shared/EntityFilterSections';
 
 // --- Types ---
 
@@ -67,6 +68,7 @@ export type IssueSummary = {
 export type IssueRepoSummary = {
   repo_id: string;
   project_key?: string | null;
+  project_id?: string | null;
   repo_name: string;
   repo_root?: string | null;
   open_count: number;
@@ -74,13 +76,6 @@ export type IssueRepoSummary = {
   closed_count: number;
   issues: IssueSummary[];
 };
-
-function pathBasename(value: string | null | undefined): string {
-  if (typeof value !== 'string') return '';
-  const normalized = value.trim().replace(/[\\/]+$/, '');
-  const parts = normalized.split(/[\\/]+/).filter(Boolean);
-  return parts[parts.length - 1] ?? normalized;
-}
 
 export type IssuesViewProps = {
   repos: IssueRepoSummary[];
@@ -100,92 +95,6 @@ function getVisualState(issue: { status: string }): VisualState {
   return issue.status === 'open' ? 'open' : 'closed';
 }
 
-const KIND_FILTERS = [
-  ...LEDGER_ISSUE_KINDS.map((key) => ({ key, label: key })),
-] as const;
-
-const PRIORITY_FILTERS = [
-  ...LEDGER_PRIORITIES.map((key) => ({ key, label: key })),
-] as const;
-
-type ParsedIssueFilter = {
-  text: string;
-  status: StatusFilter | null;
-  resolution: string | null;
-  kinds: string[];
-  priorities: string[];
-};
-
-function parseIssueFilter(value: string): ParsedIssueFilter {
-  const textParts: string[] = [];
-  let status: StatusFilter | null = null;
-  let resolution: string | null = null;
-  const kinds = new Set<string>();
-  const priorities = new Set<string>();
-
-  for (const token of value.trim().split(/\s+/).filter(Boolean)) {
-    const match = token.match(/^([a-z]+):(.+)$/i);
-    if (!match) {
-      textParts.push(token);
-      continue;
-    }
-    const key = match[1].toLowerCase();
-    const values = match[2].split(',').map((part) => part.trim().toLowerCase()).filter(Boolean);
-    if (key === 'status') {
-      const next = values[0];
-      if (next === 'all' || next === 'open' || next === 'closed') {
-        status = next;
-      }
-      continue;
-    }
-    if (key === 'resolution') {
-      const next = values[0];
-      if ((LEDGER_ISSUE_RESOLUTIONS as readonly string[]).includes(next)) resolution = next;
-      continue;
-    }
-    if (key === 'kind') {
-      values.forEach((kind) => kinds.add(kind));
-      continue;
-    }
-    if (key === 'priority') {
-      values.forEach((priority) => priorities.add(priority));
-      continue;
-    }
-    textParts.push(token);
-  }
-
-  return {
-    text: textParts.join(' '),
-    status,
-    resolution,
-    kinds: [...kinds],
-    priorities: [...priorities],
-  };
-}
-
-function formatIssueFilter(parsed: ParsedIssueFilter): string {
-  const tokens = [parsed.text.trim()].filter(Boolean);
-  if (parsed.status) tokens.push(`status:${parsed.status}`);
-  if (parsed.resolution) tokens.push(`resolution:${parsed.resolution}`);
-  if (parsed.kinds.length > 0) tokens.push(`kind:${parsed.kinds.join(',')}`);
-  if (parsed.priorities.length > 0) tokens.push(`priority:${parsed.priorities.join(',')}`);
-  return tokens.join(' ');
-}
-
-function canonicalIssueKind(issue: { kind?: string }) {
-  return normalizeLedgerIssueKind(issue.kind);
-}
-
-function issueHasAnyKind(issue: { kind?: string }, selected: string[]): boolean {
-  if (selected.length === 0) return true;
-  return selected.some((kind) => canonicalIssueKind(issue) === kind);
-}
-
-function issueHasAnyPriority(issue: { priority?: string }, selected: string[]): boolean {
-  if (selected.length === 0) return true;
-  return selected.some((priority) => normalizeLedgerIssuePriority(issue.priority) === priority);
-}
-
 function issueParentIds(issue: IssueSummary): string[] {
   if (Array.isArray(issue.parent_ids)) return issue.parent_ids;
   return issue.parent_id ? [issue.parent_id] : [];
@@ -196,41 +105,14 @@ function filterIssueReposForView(
   filter: string,
   parentFilter: string | null,
 ): IssueRepoSummary[] {
-  const parsed = parseIssueFilter(filter);
-  const normalizedFilter = parsed.text.trim().toLowerCase();
+  const parsed = parseEntityFilter(ISSUE_DECLARATION, filter);
   return repos
-    .map((repo) => {
-      let issues = repo.issues;
-      if (parsed.status && parsed.status !== 'all') {
-        issues = issues.filter((issue) => getVisualState(issue) === parsed.status);
-      }
-      if (parsed.resolution) {
-        issues = issues.filter((issue) => issue.resolution === parsed.resolution);
-      }
-      if (normalizedFilter) {
-        const repoMatches = [
-          repo.project_key,
-          repo.repo_id,
-          repo.repo_name,
-          repo.repo_root,
-          pathBasename(repo.repo_root),
-        ].some((value) => value?.toLowerCase().includes(normalizedFilter));
-        issues = issues.filter((issue) => repoMatches
-          || issue.title.toLowerCase().includes(normalizedFilter)
-          || issue.id.toLowerCase().includes(normalizedFilter));
-      }
-      if (parsed.kinds.length > 0) {
-        issues = issues.filter((issue) => issueHasAnyKind(issue, parsed.kinds));
-      }
-      if (parsed.priorities.length > 0) {
-        issues = issues.filter((issue) => issueHasAnyPriority(issue, parsed.priorities));
-      }
-      if (parentFilter) {
-        issues = issues.filter((issue) => issueParentIds(issue).includes(parentFilter)
-          || issue.parent_relationships?.some((parent) => parent.parent_ref === parentFilter));
-      }
-      return { ...repo, issues };
-    })
+    .map((repo) => ({
+      ...repo,
+      issues: repo.issues.filter((issue) => matchesEntityFilter(ISSUE_DECLARATION, parsed, { issue, repo })
+        && (!parentFilter || issueParentIds(issue).includes(parentFilter)
+          || Boolean(issue.parent_relationships?.some((parent) => parent.parent_ref === parentFilter)))),
+    }))
     .filter((repo) => repo.issues.length > 0);
 }
 
@@ -308,7 +190,7 @@ function synthesizeLedgerIssueDetail(
     attribution: null,
   };
   const labels = issue.labels ?? [];
-  const kind = canonicalIssueKind(issue);
+  const kind = normalizeLedgerIssueKind(issue.kind);
   const priority = normalizeLedgerIssuePriority(issue.priority);
   const resolution = issue.resolution ?? null;
   return {
@@ -381,7 +263,6 @@ type ListItem = { kind: 'issue'; issue: IssueSummary; repo: IssueRepoSummary };
 
 // --- Components ---
 
-type StatusFilter = 'all' | (typeof LEDGER_ISSUE_STATUSES)[number];
 
 const DEFAULT_ISSUES_FILTER = 'status:open';
 const ISSUES_VIEW_STATE_STORAGE_KEY = 'mandible_issues_view_state:v1';
@@ -582,38 +463,7 @@ export function IssuesView({
     comment.scrollIntoView({ block: 'center' });
   }, [ledgerIssueDetail, initialCommentId]);
 
-  const parsedFilter = useMemo(() => parseIssueFilter(filter), [filter]);
-  const selectedStatus = parsedFilter.status;
-  const selectedResolution = parsedFilter.resolution;
-  const selectedKinds = parsedFilter.kinds;
-  const selectedPriorities = parsedFilter.priorities;
-
-  const updateStructuredFilter = useCallback((next: Partial<ParsedIssueFilter>) => {
-    setViewState((current) => ({
-      ...current,
-      filter: formatIssueFilter({ ...parseIssueFilter(current.filter), ...next }),
-      filterEdited: true,
-      filterNotice: null,
-    }));
-  }, [setViewState]);
-
-  const toggleMultiFilter = useCallback((field: 'kinds' | 'priorities', key: string) => {
-    setViewState((current) => {
-      const parsed = parseIssueFilter(current.filter);
-      const values = new Set(parsed[field]);
-      if (values.has(key)) {
-        values.delete(key);
-      } else {
-        values.add(key);
-      }
-      return {
-        ...current,
-        filter: formatIssueFilter({ ...parsed, [field]: [...values] }),
-        filterEdited: true,
-        filterNotice: null,
-      };
-    });
-  }, [setViewState]);
+  const filterText = useMemo(() => parseEntityFilter(ISSUE_DECLARATION, filter).text, [filter]);
 
   // Filter issues within repos — three-state aware, plus repo identity,
   // label, and parent matching through one view-wide query.
@@ -951,71 +801,12 @@ export function IssuesView({
                 <button
                   type="button"
                   className="sidebar-search-filter__clear-action"
-                  onClick={() => setIssueFilter(parsedFilter.text)}
+                  onClick={() => setIssueFilter(filterText)}
                 >
                   Clear
                 </button>
               </div>
-              <div className="sidebar-search-filter__section">
-                <span className="sidebar-search-filter__label">Status</span>
-                <div className="sidebar-search-filter__options sidebar-search-filter__options--segmented">
-                  {(['all', ...LEDGER_ISSUE_STATUSES] as const).map((status) => (
-                    <button
-                      key={status}
-                      type="button"
-                      className={`sidebar-search-filter__option${selectedStatus === status ? ' sidebar-search-filter__option--active' : ''}`}
-                      onClick={() => updateStructuredFilter({ status })}
-                    >
-                      {status}
-                    </button>
-                  ))}
-                </div>
-              </div>
-              <div className="sidebar-search-filter__section">
-                <span className="sidebar-search-filter__label">Kind</span>
-                <div className="sidebar-search-filter__options">
-                  {KIND_FILTERS.map((kind) => (
-                    <button
-                      key={kind.key}
-                      type="button"
-                      className={`sidebar-search-filter__option${selectedKinds.includes(kind.key) ? ' sidebar-search-filter__option--active' : ''}`}
-                      onClick={() => toggleMultiFilter('kinds', kind.key)}
-                    >
-                      {kind.label}
-                    </button>
-                  ))}
-                </div>
-              </div>
-              <div className="sidebar-search-filter__section">
-                <span className="sidebar-search-filter__label">Resolution</span>
-                <div className="sidebar-search-filter__options sidebar-search-filter__options--segmented">
-                  {(['all', ...LEDGER_ISSUE_RESOLUTIONS] as const).map((resolution) => (
-                    <button
-                      key={resolution}
-                      type="button"
-                      className={`sidebar-search-filter__option${(resolution === 'all' ? selectedResolution === null : selectedResolution === resolution) ? ' sidebar-search-filter__option--active' : ''}`}
-                      onClick={() => updateStructuredFilter({ resolution: resolution === 'all' ? null : resolution })}
-                    >
-                      {resolution}
-                    </button>
-                  ))}
-                </div>
-              </div>
-              <div className="sidebar-search-filter__section">
-                <span className="sidebar-search-filter__label">Priority</span>
-                <div className="sidebar-search-filter__options">
-                  {PRIORITY_FILTERS.map((priority) => (
-                    <button
-                      key={priority.key}
-                      type="button"
-                      className={`sidebar-search-filter__option${selectedPriorities.includes(priority.key) ? ' sidebar-search-filter__option--active' : ''}`}
-                      onClick={() => toggleMultiFilter('priorities', priority.key)}
-                    >
-                      {priority.label}
-                    </button>
-                  ))}
-                </div>
-              </div>
+              <EntityFilterSections declaration={ISSUE_DECLARATION} query={filter} onChange={setIssueFilter} />
                   </>
                 ),
               } : undefined}
@@ -1124,7 +915,7 @@ export function IssuesView({
               onStartAgent={handleStartAgent}
               onOpenEntity={handleOpenLedgerEntity}
               onShowChildren={(detail) => {
-                setIssueFilter(formatIssueFilter({ ...parseIssueFilter(filter), text: '' }));
+                setIssueFilter(formatEntityFilter(ISSUE_DECLARATION, { ...parseEntityFilter(ISSUE_DECLARATION, filter), text: '' }));
                 setParentFilter(detail.id);
               }}
             />

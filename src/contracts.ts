@@ -1280,6 +1280,8 @@ export type ArtifactSeriesSummary = {
   latest_version: ArtifactVersionRecord | null;
   latest_artifact: ArtifactRecord | null;
   links: ArtifactLinkRecord[];
+  /** Every project the logical Artifact belongs to; it may have none or several. */
+  project_ids: string[];
 };
 
 export type ArtifactDraftRecord = {
@@ -1681,6 +1683,9 @@ export type CreateBriefingFromArtifactVersionRequest = {
 export type BriefingListEntry = {
   id: string;
   briefing_key: string;
+  logical_artifact_id: string | null;
+  /** The projects of the Briefing's logical Artifact; none when it has no Artifact or the Artifact no project. */
+  project_ids: string[];
   title: string;
   description: string | null;
   latest_round_id: string | null;
