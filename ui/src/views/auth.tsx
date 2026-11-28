@@ -218,7 +218,7 @@ function publicationBlockerTitle(blocker: AuthPublicationBlocker): string {
     case 'unreadable_state': return 'Service state blocks approval';
     case 'missing_definition': return 'Service definition blocks approval';
     case 'starting': return 'Service startup blocks approval';
-    default: return exhausted(blocker.code, 'Approval is blocked');
+    default: return exhausted(blocker, 'Approval is blocked');
   }
 }
 
