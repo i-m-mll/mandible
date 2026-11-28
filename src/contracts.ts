@@ -582,10 +582,10 @@ export type AuthRequestAction = AuthRequestActionInput & {
   outcome_detail: string | null;
 };
 
-export type AuthPublicationBlocker = {
-  code: "runtime_handoff_lock" | "ownership_conflict" | "unreadable_state" | "missing_definition" | "starting" | "checkout_not_ready";
-  message: string;
-};
+/** A held handoff lock names the request whose self-update holds it, or null when the lock is unreadable. */
+export type AuthPublicationBlocker =
+  | { code: "runtime_handoff_lock"; message: string; owner_request_id: string | null }
+  | { code: "ownership_conflict" | "unreadable_state" | "missing_definition" | "starting" | "checkout_not_ready"; message: string };
 
 export type AuthRequest = {
   id: string;

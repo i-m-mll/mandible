@@ -937,7 +937,7 @@ export function registerAuthRoutes(
       requests: rows.map(({ request, selfUpdates, acceptance }) => ({
         ...request,
         project_ids: approvalProjects(request.repo),
-        publication_blocker: publicationBlockerFor({ selfUpdates, changesBuildInputs: acceptance.applies }, blocker),
+        publication_blocker: publicationBlockerFor({ id: request.id, selfUpdates, changesBuildInputs: acceptance.applies }, blocker),
         candidate_acceptance: authQueue.candidateAcceptanceForRequest(request, acceptance),
       })),
     });

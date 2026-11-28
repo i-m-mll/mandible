@@ -989,7 +989,7 @@ export class AuthQueue {
     const blocker = applicable.length ? await this.publicationObservation(ownershipIds.size > 0) : null;
     const checkoutReads = new Map<string, Promise<{ status: "clean" } | { status: "error"; message: string }>>();
     return new Map(await Promise.all(requests.map(async request => {
-      const runtime = publicationBlockerFor({ selfUpdates: applicableIds.has(request.id), changesBuildInputs: ownershipIds.has(request.id) }, blocker);
+      const runtime = publicationBlockerFor({ id: request.id, selfUpdates: applicableIds.has(request.id), changesBuildInputs: ownershipIds.has(request.id) }, blocker);
       if (runtime || request.status !== "pending" || !isAuthMergeCommand(request)) return [request.id, runtime] as const;
       const cwd = request.target_repo_root ?? request.cwd;
       if (!cwd) return [request.id, null] as const;
@@ -9841,11 +9841,14 @@ function normalizeRepoRef(repo: string | null | undefined): string | null {
   return trimmed === "" ? null : trimmed;
 }
 /**
- * A held handoff lock blocks every self-updating request. Ownership conflicts and
- * unavailable evidence block only requests that rebuild the runtime.
+ * A held handoff lock blocks every self-updating request except the one whose
+ * update holds it. Ownership conflicts and unavailable evidence block only
+ * requests that rebuild the runtime.
  */
-export function publicationBlockerFor(request: { selfUpdates: boolean; changesBuildInputs: boolean }, blocker: AuthPublicationBlocker | null): AuthPublicationBlocker | null {
-  return request.selfUpdates && (blocker?.code === "runtime_handoff_lock" || request.changesBuildInputs) ? blocker : null;
+export function publicationBlockerFor(request: { id: string; selfUpdates: boolean; changesBuildInputs: boolean }, blocker: AuthPublicationBlocker | null): AuthPublicationBlocker | null {
+  if (!request.selfUpdates || !blocker) return null;
+  if (blocker.code === "runtime_handoff_lock") return blocker.owner_request_id === request.id ? null : blocker;
+  return request.changesBuildInputs ? blocker : null;
 }
 
 /** An auth actor's custody role: the route sets `session_id` exactly for an agent. */

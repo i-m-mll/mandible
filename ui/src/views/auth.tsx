@@ -1093,7 +1093,7 @@ function AuthRequestDetail({
     ? getConvergence(request)
     : null;
   const runtimeVerification = completedConvergence?.runtime_verification;
-  const publicationBlocker = request.publication_blocker ?? null;
+  const publicationBlocker = status === 'pending' ? request.publication_blocker ?? null : null;
   const acceptance = status === 'pending' ? request.candidate_acceptance ?? null : null;
   const acceptanceEntry = acceptance ? acceptanceStep(acceptance) : null;
   const acceptanceDetail = acceptance && (acceptance.state === 'failed' || acceptance.state === 'stale'
