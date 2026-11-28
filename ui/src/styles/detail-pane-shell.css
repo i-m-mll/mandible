@@ -400,7 +400,8 @@
   white-space: nowrap;
 }
 
-.detail-pane-header--entity .detail-pane-header__selector .choice-dropdown__trigger {
+.detail-pane-header--entity .detail-pane-header__selector .choice-dropdown__trigger,
+.detail-pane-row__actions .choice-dropdown__trigger {
   min-height: 26px;
   padding: 3px 6px;
   color: var(--text-secondary);
@@ -419,7 +420,7 @@
   filter: brightness(1.12);
 }
 
-/* Pane row: the view's tabs or the entity's metadata on the left, the view's actions on the right. */
+/* Pane row: the view's tabs on the left, the view's actions on the right. */
 .detail-pane-row {
   display: flex;
   flex: none;
@@ -431,7 +432,7 @@
   border-bottom: 1px solid var(--neutral-alpha-06);
 }
 
-.detail-pane-row:not(:has(> .detail-pane-row__leading > :not(.detail-pane-row__metadata), .detail-pane-row__metadata > *, .detail-pane-row__actions > *)) {
+.detail-pane-row:not(:has(> .detail-pane-row__leading, .detail-pane-row__actions > *)) {
   display: none;
 }
 
@@ -443,26 +444,26 @@
   min-width: 0;
 }
 
-.detail-pane-row__metadata {
-  flex: 1 1 auto;
-  min-width: 0;
-}
-
 .detail-pane-row__actions {
   display: flex;
   flex: none;
   align-items: center;
+  margin-left: auto;
 }
 
 .detail-pane-row__actions:empty {
   display: none;
 }
 
-.detail-pane-header__metadata {
+/* The reading column: the metadata line, then the view's boxes, centred and no wider than the shared token. */
+.detail-pane-reading-column {
+  display: flex;
+  flex-direction: column;
+  gap: var(--reading-column-gap);
+  width: 100%;
+  max-width: var(--reading-column-width);
   min-width: 0;
-  color: var(--text-muted);
-  font-size: calc(12px + var(--chrome-text-increment, 0px));
-  line-height: 1.4;
+  margin-inline: auto;
 }
 
 /* Metadata given as items spreads them left, middle and right, and wraps an item that does not fit onto the next line. */
@@ -473,6 +474,9 @@
   justify-content: space-between;
   gap: 2px 14px;
   min-width: 0;
+  color: var(--text-muted);
+  font-size: calc(12px + var(--chrome-text-increment, 0px));
+  line-height: 1.4;
   white-space: nowrap;
 }
 
@@ -559,7 +563,7 @@
 }
 
 .entity-route-state__content {
-  max-width: 720px;
+  max-width: var(--reading-column-width);
   overflow-wrap: anywhere;
 }
 

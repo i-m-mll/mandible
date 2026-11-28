@@ -80,7 +80,7 @@ export function appearanceCssVariables(settings: AppearanceSettings): Record<str
     ? "'Space Grotesk', system-ui, sans-serif"
     : "system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif";
   return {
-    '--chat-stream-max-width': settings.chatStreamMaxWidthPx > 0 ? `${settings.chatStreamMaxWidthPx}px` : 'none',
+    '--chat-stream-max-width': settings.chatStreamMaxWidthPx > 0 ? `${settings.chatStreamMaxWidthPx}px` : 'var(--reading-column-width)',
     '--font-ui': family(settings.uiFontFace),
     '--font-ui-size': `${settings.uiFontSize}px`,
     '--font-reading': family(settings.readingFontFace),

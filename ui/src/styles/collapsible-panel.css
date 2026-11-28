@@ -1,22 +1,27 @@
-.collapsible-panel {
+/* The box surface shared by collapsible panels and Issue body and comment cards: a header row, then the body. */
+.detail-box {
   --overflow-fade-color: var(--surface-content);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
   min-width: 0;
   padding: 12px;
   border: 1px solid var(--neutral-alpha-06);
   border-radius: var(--radius-panel);
-  background: var(--neutral-alpha-02);
+  background: var(--surface-content);
 }
 
-:root[data-theme='light'] .collapsible-panel {
+:root[data-theme='light'] .detail-box {
+  --overflow-fade-color: #ffffff;
   background: #ffffff;
   border-color: var(--neutral-alpha-08);
 }
 
-.collapsible-panel__header {
+.detail-box__header {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 12px;
+  gap: 8px;
   min-height: 18px;
 }
 
@@ -54,10 +59,6 @@
   display: inline-flex;
   align-items: center;
   margin-left: auto;
-}
-
-.collapsible-panel__overflow {
-  margin-top: 8px;
 }
 
 .collapsible-panel__body {
