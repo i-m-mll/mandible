@@ -942,13 +942,9 @@ export function IssuesView({
               }}
             />
           </div>
-        ) : detailLoading ? (
-          <div className="issues-detail__empty">
-            <p className="text-muted">Loading...</p>
-          </div>
         ) : (
           <div className="issues-detail__empty">
-            <p className="text-muted">{detailError ?? 'Failed to load issue detail.'}</p>
+            {detailError && <DetailPaneNotice severity="error" title="Issue could not be loaded">{detailError}</DetailPaneNotice>}
           </div>
         )}
       </div>

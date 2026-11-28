@@ -10,7 +10,7 @@ import {
   type AppRightSidebarDescriptor,
   type AppShellContextValue,
 } from '../ui/src/app-shell';
-import { CommandRegistryProvider } from '../ui/src/commands';
+import { TestCommandRegistry } from './helpers/command-registry';
 import { TimelineView as RawTimelineView, warmInitialData, type TimelineViewProps } from '../ui/src/views/timeline';
 import type { ProjectTimelineProjection } from '../ui/src/types/timeline';
 import { __resetBrowserSessionForTests, ensureClientAccess } from '../ui/src/client-auth-token';
@@ -318,7 +318,7 @@ function TimelineView({ active = true, ...props }: TimelineViewProps & { active?
   const toggleLabel = rightSidebar?.open ? `Collapse ${rightSidebar.title}` : `Show ${rightSidebar?.title ?? 'inspector'}`;
 
   return (
-    <CommandRegistryProvider overrides={{}}><AppShellProvider value={shell}>
+    <TestCommandRegistry><AppShellProvider value={shell}>
       <div className="app-header">
         {rightSidebar?.content ? (
           <button
@@ -339,7 +339,7 @@ function TimelineView({ active = true, ...props }: TimelineViewProps & { active?
           </div>
         </aside>
       ) : null}
-    </AppShellProvider></CommandRegistryProvider>
+    </AppShellProvider></TestCommandRegistry>
   );
 }
 
