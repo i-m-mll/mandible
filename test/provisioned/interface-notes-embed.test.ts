@@ -85,6 +85,38 @@ beforeAll(async () => {
   browser = await launchTestBrowser(chromium);
 });
 
+/**
+ * Keeps `window.testListeners`, the number of listeners the page holds on its long-lived targets (the window, the
+ * document and its root element and body); listeners on elements an unmount removes leave with them.
+ */
+function countListeners(): void {
+  const page = window as unknown as { testListeners: number };
+  page.testListeners = 0;
+  const live = new Map<EventTarget, Set<unknown>>();
+  const ids = new WeakMap<object, number>();
+  let next = 0;
+  const id = (type: string, listener: object, options?: boolean | AddEventListenerOptions) => {
+    if (!ids.has(listener)) ids.set(listener, next++);
+    return `${type}|${typeof options === 'boolean' ? options : Boolean(options?.capture)}|${ids.get(listener)}`;
+  };
+  const tracked = (target: EventTarget) => target === window || target === document
+    || target === document.documentElement || target === document.body;
+  const { addEventListener: add, removeEventListener: remove } = EventTarget.prototype;
+  EventTarget.prototype.addEventListener = function (type, listener, options) {
+    const selfRemoving = typeof options === 'object' && (options.once || options.signal);
+    if (listener && !selfRemoving && tracked(this)) {
+      const set = live.get(this) ?? live.set(this, new Set()).get(this)!;
+      const key = id(type, listener, options);
+      if (!set.has(key)) { set.add(key); page.testListeners++; }
+    }
+    return add.call(this, type, listener, options);
+  };
+  EventTarget.prototype.removeEventListener = function (type, listener, options) {
+    if (listener && live.get(this)?.delete(id(type, listener, options))) page.testListeners--;
+    return remove.call(this, type, listener, options);
+  };
+}
+
 type CreatedNote = { text: string; target: Record<string, unknown> & { react_components?: string | null } };
 
 /** The host page, and the notes the bridge records from it in order. */
@@ -96,6 +128,7 @@ async function openHost(): Promise<{ tab: Page; created: CreatedNote[] }> {
   await tab.addInitScript(() => addEventListener('message', (event) => {
     if (event.data?.kind === 'test-created') (window as unknown as { testCreated(note: unknown): void }).testCreated(event.data.note);
   }));
+  await tab.addInitScript(countListeners);
   await tab.goto(hostUrl);
   await tab.locator(LAUNCHER).waitFor();
   return { tab, created };
@@ -141,6 +174,8 @@ it('removes everything it added when the host unmounts it, and works again once 
   const { tab, created } = await openHost();
   const added = () => tab.evaluate(() => ['mandible-interface-notes', '[data-agentation-portal]', 'iframe']
     .map((selector) => document.querySelectorAll(selector).length));
+  const listeners = () => tab.evaluate(() => (window as unknown as { testListeners: number }).testListeners);
+  const mountedListeners = await listeners();
   const control = (call: 'mount' | 'unmount') => tab.evaluate((name) =>
     (window as unknown as Record<string, Record<string, () => Promise<void>>>).mandibleInterfaceNotes[name](), call);
   await control('unmount');
@@ -154,6 +189,7 @@ it('removes everything it added when the host unmounts it, and works again once 
     return embed.mount();
   });
   expect(await added()).toEqual([1, 1, 1]);
+  expect(await listeners()).toBe(mountedListeners);
   await noteAndSend(tab, created, '#panel-title', 'After a remount');
   await tab.close();
 });
