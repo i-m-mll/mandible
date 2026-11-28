@@ -1820,7 +1820,7 @@ export function SettingsView(props: SettingsViewProps): JSX.Element {
           {([
             ['ui_font_size', 'UI size', 'Base size for chrome and controls.'],
             ['detail_font_size', 'Reading size', 'Base size for chat, Briefings, descriptions, comments, and other prose.'],
-            ['chat_stream_max_width_px', 'Chat stream maximum width (px)', '0 uses the reading column width.'],
+            ['chat_stream_max_width_px', 'Chat stream maximum width (px)', '0 uses all available width.'],
           ] as const).map(([key, label, desc]) => (
             <div className="settings-view__text-row" data-settings-searchable key={key}>
               <div className="settings-view__text-info">
