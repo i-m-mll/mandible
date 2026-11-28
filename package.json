@@ -30,6 +30,7 @@
     "test:iab-preview-cleanup": "scripts/bun-runtime.sh --exec --no-install scripts/test-iab-preview-cleanup.mjs",
     "test:preview-lifecycle": "scripts/bun-runtime.sh --exec test --timeout 60000 scripts/owned-run.test.mjs scripts/preview-lifecycle.test.mjs",
     "test:briefing-rating-browser": "scripts/bun-runtime.sh --exec --no-install scripts/test-briefing-rating-browser.mjs",
+    "bench:sidebar-browser": "scripts/bun-runtime.sh --exec --no-install scripts/bench-sidebar-browser.ts",
     "test:timeline-layout-browser": "scripts/bun-runtime.sh --exec --no-install scripts/test-timeline-layout-browser.mjs",
     "start": "scripts/bun-runtime.sh --exec --no-install dist/index.js",
     "postinstall": "scripts/bun-runtime.sh --exec --no-install scripts/sqlite-runtime-install.mjs",
