@@ -37,8 +37,8 @@
   --sidebar-item-row-padding-inline: 7px;
   --sidebar-item-row-padding-block-scale: 1;
   --sidebar-item-row-padding-inline-scale: 1;
-  --sidebar-item-row-provider-size: 18px;
-  --sidebar-item-row-provider-slot-size: var(--sidebar-item-row-provider-size);
+  --sidebar-item-row-provider-size: 12.5px;
+  --sidebar-item-row-provider-slot-size: 18px;
   position: relative;
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto;
@@ -154,9 +154,8 @@
 }
 
 .sidebar-item-row__provider-mark {
-  width: var(--sidebar-item-row-provider-size);
   height: var(--sidebar-item-row-provider-size);
-  flex: 0 0 var(--sidebar-item-row-provider-size);
+  flex: none;
   color: var(--text-subdued);
   opacity: 0;
   transition: opacity 120ms ease;

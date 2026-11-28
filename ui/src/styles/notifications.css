@@ -45,8 +45,7 @@
 }
 
 .notification-row__provider-mark {
-  width: 12px;
-  height: 12px;
+  height: 10px;
   flex: none;
 }
 

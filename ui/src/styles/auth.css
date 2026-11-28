@@ -317,14 +317,6 @@
   padding: 0;
 }
 
-.auth-detail__body--console > .auth-execution-callout {
-  margin: 14px 20px 0;
-}
-
-.auth-detail__body .auth-execution-callout {
-  margin: 0;
-}
-
 .auth-detail__panels {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
@@ -1014,30 +1006,6 @@
   display: flex;
   gap: 12px;
   justify-content: flex-end;
-}
-
-/* Bug: 816476e — submitting/executing in-progress button state */
-.btn--submitting {
-  opacity: 0.6;
-  cursor: not-allowed;
-}
-
-/* Bug: 816476e — execution callout shown when status is 'approved' (executing) */
-.auth-execution-callout {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  padding: 10px 14px;
-  margin-bottom: 12px;
-  background: var(--status-info-bg-soft);
-  border: 1px solid var(--status-info-border);
-  border-radius: 8px;
-  color: var(--status-info-fg);
-  font-size: 13px;
-}
-
-.auth-execution-callout__text {
-  font-weight: 500;
 }
 
 .auth-detail__console-view {

@@ -96,7 +96,6 @@ export function SidebarItemRow({
     <div
       {...reorder ? reorder.root : drag}
       className={`sidebar-item-row contextual-action-owner${selected ? ' sidebar-item-row--selected' : ''}${hasProviderSlot ? ' sidebar-item-row--has-provider-slot' : ''}${reorder ? ' sidebar-reorder-item' : ''}${reorder?.dragging ? ' sidebar-reorder-item--dragging' : ''}${reorder?.dropTarget ? ' sidebar-reorder-item--drop-target' : ''}${className ? ` ${className}` : ''}`}
-      data-provider={provider?.mark ?? undefined}
     >
       <button
         ref={selectRef}

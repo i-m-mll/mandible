@@ -89,7 +89,7 @@ import { useEntityRoute } from '../hooks/useEntityRoute';
 import { EntityRouteState, isUnopenedEntityRoute } from '../components/shared/EntityRouteState';
 import { authChangeBreakdownStorageKey } from './auth-change-breakdown-state';
 import { AUTH_TYPE_META, isFailedLikeStatus } from './auth-presentation';
-import { ActivityIndicator, StatusIndicator } from '@window-shell/react/indicators';
+import { StatusIndicator } from '@window-shell/react/indicators';
 import { authState, relabel, STATES, stepState, type StatusEntry } from '../components/shared/status';
 import { navigateAuthFile, navigateAuthReviewView, useAuthReviewNavigation, type AuthBreakdownSnapshot, type AuthReviewNavigation, type AuthReviewView } from './auth-review-navigation';
 
@@ -454,29 +454,14 @@ function isActiveApprovalStatus(status: string): boolean {
   return status === 'approved' || status === 'executing';
 }
 
-type AuthExecutionCallout = {
-  text: string;
-  spinner: boolean;
-};
-
 const MERGE_CONFLICT_MARKERS = ['merge conflict', 'conflicts remain', 'manual resolution'];
-const MERGE_CONFLICT_CALLOUT: AuthExecutionCallout = { text: 'Merge needs attention in the terminal', spinner: false };
-const PREPARING_CALLOUT: AuthExecutionCallout = { text: 'Preparing auth merge', spinner: true };
-const AUTH_EXECUTION_PHASES: ReadonlyArray<{ markers: readonly string[]; callout: AuthExecutionCallout }> = [
-  { markers: ['checking git locks'], callout: { text: 'Checking git lock state', spinner: true } },
-  { markers: ['running merge preflight'], callout: { text: 'Running merge preflight checks', spinner: true } },
-  { markers: ['reusing submit-time merge preflight'], callout: { text: 'Using submit-time merge check', spinner: true } },
-  { markers: ['publishing approval-signed merge commit'], callout: { text: 'Publishing the signed merge commit', spinner: true } },
-  { markers: ['signed merge complete', '[hook:'], callout: { text: 'Signed merge complete; running follow-up actions', spinner: true } },
-];
 
-/** The banner shows the latest phase the output has announced; a merge conflict holds it once reported. */
-function advanceExecutionCallout(current: AuthExecutionCallout, line: string): AuthExecutionCallout {
-  if (current === MERGE_CONFLICT_CALLOUT) return current;
+/** Once the output reports a merge conflict, the merge needs attention for the rest of the run. */
+function foldMergeConflict(reported: boolean, line: string): boolean {
+  if (reported) return true;
   // eslint-disable-next-line no-control-regex
   const text = line.replace(/\x1b\[[0-9;]*[a-zA-Z]/g, '').toLowerCase();
-  if (MERGE_CONFLICT_MARKERS.some(marker => text.includes(marker))) return MERGE_CONFLICT_CALLOUT;
-  return AUTH_EXECUTION_PHASES.find(phase => phase.markers.some(marker => text.includes(marker)))?.callout ?? current;
+  return MERGE_CONFLICT_MARKERS.some(marker => text.includes(marker));
 }
 
 type ApprovalPhase = 'updating_candidate' | 'awaiting_signature';
@@ -1120,8 +1105,8 @@ function AuthRequestDetail({
   const acceptance = request.candidate_acceptance ?? null;
   const acceptanceSummary = useAcceptanceSummary(acceptance);
   const baseAudit = status === 'pending' ? request.base_audit ?? null : null;
-  const foldExecutionCallout = useMemo(() => createConsoleFold(advanceExecutionCallout, PREPARING_CALLOUT), []);
-  const executionCallout = status === 'executing' ? foldExecutionCallout(consoleOutput) : null;
+  const foldConflict = useMemo(() => createConsoleFold(foldMergeConflict, false), []);
+  const mergeConflict = status === 'executing' && foldConflict(consoleOutput);
   const executionAttempts = visibleExecutionAttempts(request);
   const prerequisites = requestPrerequisites(request);
   const failedLike = isFailedLikeStatus(status);
@@ -1402,6 +1387,7 @@ function AuthRequestDetail({
       footer={{ content: <DetailPaneFooter view="auth" tabs={footerTabs} controls={footerControls} ariaLabel="Approval footer" />, ariaLabel: 'Approval footer' }}
       notice={<>
         {notice}
+        {mergeConflict && <DetailPaneNotice severity="warning" density="compact">Merge needs attention in the terminal</DetailPaneNotice>}
         {review.error && !review.rejecting &&
           <DetailPaneNotice density="compact" severity="error">{review.error}</DetailPaneNotice>}
         {review.data?.returned && <DetailPaneNotice severity={review.data.returned.delivered ? 'info' : 'warning'}
@@ -1482,14 +1468,6 @@ function AuthRequestDetail({
           </section>
         )}
 
-        {executionCallout && (
-          <div className="auth-execution-callout">
-            {executionCallout.spinner && <ActivityIndicator />}
-            <span className="auth-execution-callout__text">
-              {executionCallout.text}
-            </span>
-          </div>
-        )}
 
         {viewMode === 'console' ? (
           <div id="auth-detail-panel-console" role="tabpanel" aria-labelledby="auth-detail-tab-console" className="auth-detail__console-view">
