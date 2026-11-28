@@ -35,6 +35,9 @@
 
   --radius-chat-surface: 18px;
 
+  --reading-column-width: 720px;
+  --reading-column-gap: 12px;
+
   --message-menu-backdrop: rgba(255, 255, 255, 0.025);
 
   --font-reading: system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;

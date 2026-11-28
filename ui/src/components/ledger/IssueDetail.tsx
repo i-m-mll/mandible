@@ -25,7 +25,7 @@ import type { CatalogueId } from '../../command-catalogue';
 import { AttributionIdentity } from '../shared/DetailHeaderIdentity';
 import { DetailPaneHeader } from '../shared/DetailPaneHeader';
 import { DetailPaneModal } from '../shared/DetailPaneModal';
-import { DetailPaneShell, type DetailPanePresentation } from '../shared/DetailPaneShell';
+import { DetailPaneReadingColumn, DetailPaneShell, type DetailPanePresentation } from '../shared/DetailPaneShell';
 import { CollapsiblePanel } from '../shared/CollapsiblePanel';
 import { issueState } from '../shared/status';
 import {
@@ -478,26 +478,6 @@ export function LedgerIssueDetail({
               : undefined,
           }}
           menu={{ commands: issueCommands, metadata: issueMetadata(detail) }}
-          metadata={[
-            <span className="ledger-issue-detail__meta">
-              <span>{detail.kind} · {detail.priority}</span>
-              {displayLabels.map((label) => (
-                <span key={label} className="ledger-label">{displayLabel(label)}</span>
-              ))}
-            </span>,
-            <span {...appTip(formatAbsoluteTime(detail.created_at, LEDGER_TIME_OPTIONS))}>
-              Created {formatRelativeTime(detail.created_at, LEDGER_TIME_OPTIONS)}
-            </span>,
-            detail.closed_at ? (
-              <span {...appTip(formatAbsoluteTime(detail.closed_at, LEDGER_TIME_OPTIONS))}>
-                Closed {formatRelativeTime(detail.closed_at, LEDGER_TIME_OPTIONS)}
-              </span>
-            ) : (
-              <span {...appTip(formatAbsoluteTime(detail.updated_at, LEDGER_TIME_OPTIONS))}>
-                Updated {formatRelativeTime(detail.updated_at, LEDGER_TIME_OPTIONS)}
-              </span>
-            ),
-          ]}
         />
       )}
       footer={{
@@ -515,6 +495,26 @@ export function LedgerIssueDetail({
       overlays={overlays}
       ariaBusy={hydrating}
     >
+      <DetailPaneReadingColumn metadata={[
+        <span className="ledger-issue-detail__meta">
+          <span>{detail.kind} · {detail.priority}</span>
+          {displayLabels.map((label) => (
+            <span key={label} className="ledger-label">{displayLabel(label)}</span>
+          ))}
+        </span>,
+        <span {...appTip(formatAbsoluteTime(detail.created_at, LEDGER_TIME_OPTIONS))}>
+          Created {formatRelativeTime(detail.created_at, LEDGER_TIME_OPTIONS)}
+        </span>,
+        detail.closed_at ? (
+          <span {...appTip(formatAbsoluteTime(detail.closed_at, LEDGER_TIME_OPTIONS))}>
+            Closed {formatRelativeTime(detail.closed_at, LEDGER_TIME_OPTIONS)}
+          </span>
+        ) : (
+          <span {...appTip(formatAbsoluteTime(detail.updated_at, LEDGER_TIME_OPTIONS))}>
+            Updated {formatRelativeTime(detail.updated_at, LEDGER_TIME_OPTIONS)}
+          </span>
+        ),
+      ]}>
         {detail.remainder && (
           <CollapsiblePanel
             className="ledger-issue-detail__section ledger-issue-detail__collapsible"
@@ -580,8 +580,7 @@ export function LedgerIssueDetail({
             </div>
           )}
         </section>
-
-
+      </DetailPaneReadingColumn>
     </DetailPaneShell>
   );
 }
@@ -771,11 +770,11 @@ function TimelineEntryCard({
   const isBody = entry.kind === 'body';
   return (
     <div
-      className="ledger-comment-card ledger-timeline-card"
+      className="detail-box ledger-comment-card ledger-timeline-card"
       id={entry.kind === 'comment' ? `comment-${entry.comment_id}` : 'comment-0'}
       data-comment-ordinal={String(entry.ordinal)}
     >
-      <div className="ledger-comment-card__header">
+      <div className="detail-box__header ledger-comment-card__header">
         <AttributionIdentity
           display={entry.author.display}
           attribution={entry.author.attribution}

@@ -19,7 +19,7 @@ export type CollapsiblePanelProps = {
 };
 
 /**
- * Shared bordered disclosure panel for secondary detail content. The title and
+ * The disclosure use of the shared `detail-box` surface. The title and
  * canonical sidebar chevron stay together, and collapsed panels retain equal
  * padding above and below their header.
  */
@@ -44,10 +44,10 @@ export function CollapsiblePanel({
 
   return (
     <section
-      className={`collapsible-panel${showBody ? ' collapsible-panel--expanded' : ''}${className ? ` ${className}` : ''}`}
+      className={`detail-box collapsible-panel${showBody ? ' collapsible-panel--expanded' : ''}${className ? ` ${className}` : ''}`}
       aria-labelledby={titleId}
     >
-      <div className={`collapsible-panel__header${headerClassName ? ` ${headerClassName}` : ''}`}>
+      <div className={`detail-box__header collapsible-panel__header${headerClassName ? ` ${headerClassName}` : ''}`}>
         {available ? (
           <button
             type="button"

@@ -222,6 +222,7 @@
   display: grid;
   flex: 1;
   grid-template-columns: minmax(0, 1120px);
+  justify-content: center;
   gap: 18px;
   align-content: start;
   min-height: 0;

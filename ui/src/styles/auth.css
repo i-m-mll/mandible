@@ -204,12 +204,6 @@
   font-size: calc(12px + var(--chrome-text-increment, 0px));
 }
 
-.auth-detail__info-metadata {
-  color: var(--text-muted);
-  font-size: calc(12px + var(--chrome-text-increment, 0px));
-  line-height: 1.4;
-}
-
 .auth-footer__rows {
   display: flex;
   flex-direction: column;
@@ -321,20 +315,6 @@
   position: relative;
   gap: 0;
   padding: 0;
-}
-
-.auth-detail__panels {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr);
-  gap: 16px;
-  align-items: start;
-}
-
-.auth-detail__left-col {
-  display: flex;
-  flex-direction: column;
-  gap: 12px;
-  min-width: 0;
 }
 
 .auth-detail__reference-rows,
@@ -1292,10 +1272,6 @@
 .auth-change-file:hover { background: var(--surface-overlay-muted); }
 
 /* Issue cc8fe29 — every execution of a request, so a failed run stays visible after a retry. */
-.auth-executions {
-  margin-top: 12px;
-}
-
 .auth-executions__title {
   margin: 0 0 6px;
   font-size: 12px;

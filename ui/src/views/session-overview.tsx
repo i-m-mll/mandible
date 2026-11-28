@@ -1,5 +1,5 @@
 import { FrameHeaderPortal, useFrameHeaderHost } from '../components/shared/FrameHeader';
-import { DetailPaneRow } from '../components/shared/DetailPaneShell';
+import { DetailPaneReadingColumn, DetailPaneRow, metadataItems } from '../components/shared/DetailPaneShell';
 import { formatSessionExecution } from "../../../src/session-execution-format";
 import { acquireSharedSse } from "../sse-shared";
 // Session Overview: one page per agent session, for every provider. The page
@@ -32,7 +32,7 @@ import { currentRoute, replaceRoute, routeWithParams, shortRouteId, viewHref } f
 import { resourceRefHref } from '../resource-refs';
 import type { SessionRecord } from '../types/session';
 import { CollapsiblePanel } from '../components/shared/CollapsiblePanel';
-import { DetailPaneHeader, metadataItems } from '../components/shared/DetailPaneHeader';
+import { DetailPaneHeader } from '../components/shared/DetailPaneHeader';
 import { command, useRegisterCommands, type RegistryCommand } from '../commands';
 import { StatusIndicator } from '@window-shell/react/indicators';
 import { issueState, sessionState, workUnitState } from '../components/shared/status';
@@ -462,7 +462,6 @@ export function SessionOverviewView({
       identity={{ ref: session.id }}
       title={sessionLabel(session)}
       state={{ entry: sessionState(session.liveness) }}
-      metadata={metadataItems(session.provider, overviewBranch(session.branch), formatSessionExecution(session.execution))}
       menu={{ commands: sessionCommands, metadata: sessionMetadata(session, agentBinding) }}
     />
   ) : !embedded ? <DetailPaneHeader variant="compact" title="Session Overview" /> : null;
@@ -514,14 +513,16 @@ export function SessionOverviewView({
         <div className="session-overview__body">
           {state.kind === 'loading' && !managedConversation ? <p className="text-muted">Loading overview…</p> : null}
           {state.kind === 'resolved' ? (
-            <>
+            <DetailPaneReadingColumn metadata={embedded ? undefined : metadataItems(
+              state.overview.session.provider, overviewBranch(state.overview.session.branch), formatSessionExecution(state.overview.session.execution),
+            )}>
               {embedded && !managedConversation ? (
                 <section className="session-overview__section" aria-label="Session">
                   <SessionFacts session={state.overview.session} />
                 </section>
               ) : null}
               <OverviewSections overview={state.overview} />
-            </>
+            </DetailPaneReadingColumn>
           ) : null}
         </div>
       )}

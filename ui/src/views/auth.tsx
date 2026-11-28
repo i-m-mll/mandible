@@ -11,14 +11,14 @@ import { ViewSidebar } from '../components/ViewSidebar';
 import { VIEW_SIDEBAR_GEOMETRY } from '../view-sidebar-geometry';
 import { IssuePill } from '../components/shared/IssuePill';
 import { AttributionIdentity, IdentityEvidenceMark, type IdentityEvidence } from '../components/shared/DetailHeaderIdentity';
-import { DetailPaneHeader, DetailPaneMetadataItems } from '../components/shared/DetailPaneHeader';
+import { DetailPaneHeader } from '../components/shared/DetailPaneHeader';
 import { DetailPaneFooter, type DetailPaneFooterTab } from '../components/shared/DetailPaneFooter';
 import { DetailPaneIconAction } from '../components/shared/DetailPaneIconAction';
 import { command, useRegisterCommands, type RegistryCommand } from '../commands';
 import { appTip } from '../components/shared/AppHoverTips';
 import { DetailPaneModal } from '../components/shared/DetailPaneModal';
 import { DetailPaneNotice } from '../components/shared/DetailPaneNotice';
-import { DetailPaneShell } from '../components/shared/DetailPaneShell';
+import { DetailPaneReadingColumn, DetailPaneShell, metadataItems } from '../components/shared/DetailPaneShell';
 import { ContextualAction } from '../components/shared/ContextualAction';
 import { EntityTimestamps } from '../components/shared/EntityTimestamps';
 import { CollapsiblePanel } from '../components/shared/CollapsiblePanel';
@@ -1297,13 +1297,13 @@ function AuthRequestDetail({
     </span>
   );
   const resolvedAtMs = isHistoryStatus(status) ? getTimestampMs(request.resolved_at ?? null) : null;
-  const infoMetadata = [
+  const infoMetadata = metadataItems(
     branchMetadata,
-    ...(statsSummary ? [statsSummary] : []),
+    statsSummary,
     resolvedAtMs !== null
       ? `${statusEntry.label} ${formatRelativeTime(resolvedAtMs, { style: 'recent' })}`
       : <EntityTimestamps createdAt={request.created_at} updatedAt={request.updated_at} createdBy={requesterDisplayName} />,
-  ];
+  );
   const seal = (approver || approvalEvidence) && status !== 'pending' && (
     <span className="auth-detail__attribution" aria-label="Approval attribution">
       {approver ? (
@@ -1450,30 +1450,6 @@ function AuthRequestDetail({
         />
       )}
     >
-        {executionAttempts.length > 0 && (
-          <section className="auth-executions" aria-label="Executions">
-            <h3 className="auth-executions__title">Executions</h3>
-            <ol className="auth-executions__list">
-              {executionAttempts.map((attempt) => (
-                <li
-                  key={attempt.revision}
-                  className={`auth-executions__item auth-executions__item--${attempt.result}`}
-                >
-                  <span className="auth-executions__result">
-                    {attempt.result === 'failed' ? 'Failed' : 'Succeeded'}
-                    {attempt.exit_code != null && attempt.exit_code !== 0 ? ` (exit ${attempt.exit_code})` : ''}
-                  </span>
-                  <span className="auth-executions__time">{formatMetadataTimestamp(attempt.occurred_at)}</span>
-                  {attempt.failure_reason && (
-                    <span className="auth-executions__reason">{attempt.failure_reason}</span>
-                  )}
-                </li>
-              ))}
-            </ol>
-          </section>
-        )}
-
-
         {viewMode === 'console' ? (
           <div id="auth-detail-panel-console" role="tabpanel" aria-labelledby="auth-detail-tab-console" className="auth-detail__console-view">
             {hasConsoleOutput ? (
@@ -1566,55 +1542,74 @@ function AuthRequestDetail({
         </div>
       ) : (
           <div id="auth-detail-panel-abstract" role="tabpanel" aria-labelledby="auth-detail-tab-abstract">
-          <div className="auth-detail__info-metadata"><DetailPaneMetadataItems items={infoMetadata} /></div>
-          <div className="auth-detail__panels collapsible-panel-region--persistent-disclosures">
-            <div className="auth-detail__left-col">
+          <DetailPaneReadingColumn metadata={infoMetadata} className="collapsible-panel-region--persistent-disclosures">
+            {executionAttempts.length > 0 && (
+              <section className="auth-executions" aria-label="Executions">
+                <h3 className="auth-executions__title">Executions</h3>
+                <ol className="auth-executions__list">
+                  {executionAttempts.map((attempt) => (
+                    <li
+                      key={attempt.revision}
+                      className={`auth-executions__item auth-executions__item--${attempt.result}`}
+                    >
+                      <span className="auth-executions__result">
+                        {attempt.result === 'failed' ? 'Failed' : 'Succeeded'}
+                        {attempt.exit_code != null && attempt.exit_code !== 0 ? ` (exit ${attempt.exit_code})` : ''}
+                      </span>
+                      <span className="auth-executions__time">{formatMetadataTimestamp(attempt.occurred_at)}</span>
+                      {attempt.failure_reason && (
+                        <span className="auth-executions__reason">{attempt.failure_reason}</span>
+                      )}
+                    </li>
+                  ))}
+                </ol>
+              </section>
+            )}
+            <CollapsiblePanel
+              title={request.merge_effective_head_sha && request.merge_head_sha
+                ? `Description · verification at ${request.merge_head_sha.slice(0, 12)}` : "Description"}
+              availability={displayedDescription === undefined ? 'unknown' : displayedDescription ? 'available' : 'unavailable'}
+              expanded={descriptionView.descriptionExpanded}
+              onExpandedChange={descriptionExpanded => setDescriptionView(current => ({ ...current, descriptionExpanded }))}
+              bodyClassName="spec-panel"
+            >
+              <AuthReviewMarkdown review={review} binding={review.readOnly ? undefined : description}
+                value={typeof displayedDescription === 'string' ? displayedDescription : ''}
+                label="Request description" previewPolicy={getAuthType(request) === 'merge' ? MERGE_DESCRIPTION_PREVIEW : AUTH_DESCRIPTION_PREVIEW} />
+            </CollapsiblePanel>
+            {dirtyAction && (
               <CollapsiblePanel
-                title={request.merge_effective_head_sha && request.merge_head_sha
-                  ? `Description · verification at ${request.merge_head_sha.slice(0, 12)}` : "Description"}
-                availability={displayedDescription === undefined ? 'unknown' : displayedDescription ? 'available' : 'unavailable'}
-                expanded={descriptionView.descriptionExpanded}
-                onExpandedChange={descriptionExpanded => setDescriptionView(current => ({ ...current, descriptionExpanded }))}
+                title="Protected-root changes"
+                expanded={showDirtyNote}
+                onExpandedChange={setShowDirtyNote}
                 bodyClassName="spec-panel"
               >
-                <AuthReviewMarkdown review={review} binding={review.readOnly ? undefined : description}
-                  value={typeof displayedDescription === 'string' ? displayedDescription : ''}
-                  label="Request description" previewPolicy={getAuthType(request) === 'merge' ? MERGE_DESCRIPTION_PREVIEW : AUTH_DESCRIPTION_PREVIEW} />
+                <p>{dirtyAction.message}</p>
+                {dirtyAction.files.length > 0 && (
+                  <ul className="protected-root-files">
+                    {dirtyAction.files.map((file) => (
+                      <li key={file.path}><code>{file.status}</code> {file.path}</li>
+                    ))}
+                  </ul>
+                )}
               </CollapsiblePanel>
-              {dirtyAction && (
-                <CollapsiblePanel
-                  title="Protected-root changes"
-                  expanded={showDirtyNote}
-                  onExpandedChange={setShowDirtyNote}
-                  bodyClassName="spec-panel"
-                >
-                  <p>{dirtyAction.message}</p>
-                  {dirtyAction.files.length > 0 && (
-                    <ul className="protected-root-files">
-                      {dirtyAction.files.map((file) => (
-                        <li key={file.path}><code>{file.status}</code> {file.path}</li>
-                      ))}
-                    </ul>
-                  )}
-                </CollapsiblePanel>
-              )}
-              {/* Issue 8ae6b5f — new requests carry no spec. A spec stored by an
-                  older request stays visible, read-only, as reviewed history. */}
-              {specHtml && (
-                <CollapsiblePanel
-                  title="Specification"
-                  expanded={showSpec}
-                  onExpandedChange={setShowSpec}
-                  bodyClassName="spec-panel"
-                >
-                  <div
-                    className="rendered-markdown"
-                    dangerouslySetInnerHTML={{ __html: specHtml }}
-                  />
-                </CollapsiblePanel>
-              )}
-            </div>
-          </div>
+            )}
+            {/* Issue 8ae6b5f — new requests carry no spec. A spec stored by an
+                older request stays visible, read-only, as reviewed history. */}
+            {specHtml && (
+              <CollapsiblePanel
+                title="Specification"
+                expanded={showSpec}
+                onExpandedChange={setShowSpec}
+                bodyClassName="spec-panel"
+              >
+                <div
+                  className="rendered-markdown"
+                  dangerouslySetInnerHTML={{ __html: specHtml }}
+                />
+              </CollapsiblePanel>
+            )}
+          </DetailPaneReadingColumn>
           </div>
         )}
         </>

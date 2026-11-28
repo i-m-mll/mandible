@@ -358,8 +358,7 @@
 .briefing-document__content {
   display: grid;
   gap: var(--space-4);
-  width: min(100%, 820px);
-  margin: 0 auto;
+  min-width: 0;
 }
 
 .briefing-document {

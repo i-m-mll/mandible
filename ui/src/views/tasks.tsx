@@ -57,7 +57,7 @@ import { STATES, type StatusEntry } from '../components/shared/status';
 import { StatusIndicator } from '@window-shell/react/indicators';
 import { shortIdentityRef } from '../identity-refs';
 import { DetailPaneNotice } from '../components/shared/DetailPaneNotice';
-import { DetailPaneShell } from '../components/shared/DetailPaneShell';
+import { DetailPaneReadingColumn, DetailPaneShell } from '../components/shared/DetailPaneShell';
 import { VIEW_SIDEBAR_GEOMETRY } from '../view-sidebar-geometry';
 import { formatAbsoluteTime, formatRelativeTime } from '../lib/format';
 import { readPersistedViewState, usePersistedViewState } from '../hooks/usePersistedViewState';
@@ -1311,7 +1311,6 @@ export function TasksView({ sidebarHidden, initialTaskKey }: TasksViewProps): JS
               identity={{ ref: shortIdentityRef(selected.key) }}
               title={selected.task.display_name}
               state={{ entry: STATES.freshness[selected.freshness] }}
-              metadata={[`Executor ${selected.executor}`, freshnessTitle(selected)]}
               menu={{ commands: selectedTaskCommands }}
             />
           ) : (
@@ -1320,7 +1319,6 @@ export function TasksView({ sidebarHidden, initialTaskKey }: TasksViewProps): JS
               identity={{ ref: shortIdentityRef(selected.reminder.id) }}
               title={selected.reminder.revision.payload.message}
               state={{ entry: STATES.reminder[selected.reminder.lifecycle] }}
-              metadata={[`Mandible reminder · ${selected.reminder.project_key}`]}
             />
           )
         ) : (
@@ -1367,17 +1365,21 @@ export function TasksView({ sidebarHidden, initialTaskKey }: TasksViewProps): JS
           </div>
         ) : (
           selected.source_kind === 'executor' ? (
-            <ExecutorTaskDetail
-              item={selected}
-              executor={selectedExecutor}
-              commands={selectedCommands}
-              commandAvailable={commandAvailable}
-              disableBusy={disableBusy}
-              commandError={commandError}
-              onCancelDisable={(commandId) => { void cancelDisable(commandId); }}
-            />
+            <DetailPaneReadingColumn metadata={[`Executor ${selected.executor}`, freshnessTitle(selected)]}>
+              <ExecutorTaskDetail
+                item={selected}
+                executor={selectedExecutor}
+                commands={selectedCommands}
+                commandAvailable={commandAvailable}
+                disableBusy={disableBusy}
+                commandError={commandError}
+                onCancelDisable={(commandId) => { void cancelDisable(commandId); }}
+              />
+            </DetailPaneReadingColumn>
           ) : (
-            <MandibleReminderDetail item={selected} />
+            <DetailPaneReadingColumn metadata={[`Mandible reminder · ${selected.reminder.project_key}`]}>
+              <MandibleReminderDetail item={selected} />
+            </DetailPaneReadingColumn>
           )
         )}
       </DetailPaneShell>

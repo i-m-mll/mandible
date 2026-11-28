@@ -402,10 +402,13 @@ export function authReviewVersions(review: AuthRequestReviewState, id: string, o
   };
 }
 
-/** Which revision the selected one is compared against. */
+/** Which revision the selected one is compared against, shown on its trigger as `base` or `r{n}`. */
 export function AuthReviewComparison({ review, id, openDiff }: { review: AuthRequestReviewState; id: string; openDiff: () => void }) {
   const value = review.target?.kind === 'revision' ? review.target.id : id;
-  return <ChoiceDropdown label="Compare revisions" prompt="Compare revisions" value={review.target?.kind === 'against' ? review.target.id : ''}
+  const against = review.target?.kind === 'against' ? review.target.id : '';
+  const againstIndex = (review.data?.versions ?? []).findIndex(version => version.id === against);
+  return <ChoiceDropdown label="Compare revisions" prompt="Compare revisions" value={against}
+    triggerText={againstIndex < 0 ? 'base' : `r${againstIndex + 1}`}
     placement="bottom-end" choices={authReviewComparisonChoices(review, value)} disabled={review.target?.kind === 'revision'}
     onChange={against => {
       review.selectComparison(against ? { kind: 'against', id: against } : undefined);
