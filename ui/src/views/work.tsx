@@ -34,7 +34,7 @@ import { ChangeList } from '../components/ChangeList';
 import { ViewSidebar } from '../components/ViewSidebar';
 import { SidebarItemBadge, SidebarItemRow } from '../components/shared/SidebarItemRow';
 import { SidebarSearchFilterHeader } from '../components/shared/SidebarSearchFilterHeader';
-import { CollapsiblePanel } from '../components/shared/CollapsiblePanel';
+import { DetailPaneFooter } from '../components/shared/DetailPaneFooter';
 import { DetailPaneHeader } from '../components/shared/DetailPaneHeader';
 import { DetailPaneShell } from '../components/shared/DetailPaneShell';
 import { DetailPaneNotice } from '../components/shared/DetailPaneNotice';
@@ -358,11 +358,9 @@ function BranchAuditPanel({
   unavailableReason,
   capabilityReason,
   instance,
-  open,
   confirmingKey,
   actingKey,
   notice,
-  onToggle,
   onRefresh,
   onConfirm,
   onCancel,
@@ -374,11 +372,9 @@ function BranchAuditPanel({
   unavailableReason: string | null;
   capabilityReason: string;
   instance?: InstanceInfo | null;
-  open: boolean;
   confirmingKey: string | null;
   actingKey: string | null;
   notice: AuditNotice | null;
-  onToggle: () => void;
   onRefresh: () => void;
   onConfirm: (key: string) => void;
   onCancel: () => void;
@@ -391,20 +387,13 @@ function BranchAuditPanel({
       ? { kind: 'error' as const, text: `Branch audit could not be refreshed: ${loadState.error}` }
       : notice;
   return (
-    <CollapsiblePanel
-      className="work-audit"
-      headerClassName="work-audit__header"
-      toggleClassName="work-audit__toggle"
-      bodyClassName="work-audit__content"
-      title={(
-        <>
-          <span>Branch audit</span>
-          {audit ? <span className="work-audit__count">{entries.length}</span> : null}
-        </>
-      )}
-      expanded={open}
-      onExpandedChange={onToggle}
-      actions={(
+    <div className="work-audit__content">
+      <div className="work-audit__actions">
+        {activeNotice ? (
+          <DetailPaneNotice severity={activeNotice.kind === 'error' ? 'error' : 'info'} density="compact">
+            {activeNotice.text}
+          </DetailPaneNotice>
+        ) : null}
         <button
           type="button"
           className="btn btn--xs btn--ghost"
@@ -414,13 +403,7 @@ function BranchAuditPanel({
         >
           {loadState.loading ? 'Auditing\u2026' : 'Run audit'}
         </button>
-      )}
-      persistentContent={activeNotice ? (
-        <DetailPaneNotice severity={activeNotice.kind === 'error' ? 'error' : 'info'} density="compact">
-          {activeNotice.text}
-        </DetailPaneNotice>
-      ) : null}
-    >
+      </div>
           <p className="work-audit__intro">
             Review one local branch at a time. Eligible branches move into reversible Mandible custody;
             remote branches are never deleted here.
@@ -556,7 +539,7 @@ function BranchAuditPanel({
               );
             })
           )}
-    </CollapsiblePanel>
+    </div>
   );
 }
 
@@ -613,7 +596,6 @@ export function WorkOverviewView({
   const [compareLoading, setCompareLoading] = useState(false);
   const [audits, setAudits] = useState<Record<string, WorkRepoAudit>>({});
   const [auditLoadStates, setAuditLoadStates] = useState<Record<string, AuditLoadState>>({});
-  const [auditOpenByRepo, setAuditOpenByRepo] = useState<Record<string, boolean>>({});
   const [auditConfirmingKey, setAuditConfirmingKey] = useState<string | null>(null);
   const [auditActingKey, setAuditActingKey] = useState<string | null>(null);
   const [auditNotices, setAuditNotices] = useState<Record<string, AuditNotice | null>>({});
@@ -1360,6 +1342,32 @@ export function WorkOverviewView({
                 variant="compact"
                 headerPlacement="frame"
                 className={`work-detail-panel${isExcluded ? ' repo-card--excluded' : ''}`}
+                footer={{
+                  content: (
+                    <DetailPaneFooter view="work" ariaLabel="Repository footer" tabs={[{
+                      id: 'audit', label: 'Branch audit', icon: 'history',
+                      summary: canRunAudit && Array.isArray(audits[repoId]?.entries) ? { text: String(audits[repoId]!.entries.length) } : undefined,
+                      panel: (
+                        <BranchAuditPanel
+                          repoTitle={repoTitle}
+                          audit={canRunAudit ? audits[repoId] ?? null : null}
+                          loadState={auditLoadStates[repoId] ?? { loading: false, error: null }}
+                          unavailableReason={canRunAudit ? null : `Live branch audit is ${capabilityReason.toLowerCase()}`}
+                          capabilityReason={capabilityReason}
+                          instance={instance}
+                          confirmingKey={auditConfirmingKey}
+                          actingKey={auditActingKey}
+                          notice={auditNotices[repoId] ?? null}
+                          onRefresh={() => void loadAudit(repoId, { refresh: true })}
+                          onConfirm={setAuditConfirmingKey}
+                          onCancel={() => setAuditConfirmingKey(null)}
+                          onTrash={(entry) => void handleTrashAuditEntry(repoId, entry)}
+                        />
+                      ),
+                    }]} />
+                  ),
+                  ariaLabel: 'Repository footer',
+                }}
                 bodyClassName="work-detail__body"
                 header={(
                   <DetailPaneHeader
@@ -1522,26 +1530,6 @@ export function WorkOverviewView({
                   </div>
                 ) : undefined}
               >
-                  <BranchAuditPanel
-                    repoTitle={repoTitle}
-                    audit={canRunAudit ? audits[repoId] ?? null : null}
-                    loadState={auditLoadStates[repoId] ?? { loading: false, error: null }}
-                    unavailableReason={canRunAudit ? null : `Live branch audit is ${capabilityReason.toLowerCase()}`}
-                    capabilityReason={capabilityReason}
-                    instance={instance}
-                    open={auditOpenByRepo[repoId] !== false}
-                    confirmingKey={auditConfirmingKey}
-                    actingKey={auditActingKey}
-                    notice={auditNotices[repoId] ?? null}
-                    onToggle={() => setAuditOpenByRepo((prev) => ({
-                      ...prev,
-                      [repoId]: prev[repoId] === false,
-                    }))}
-                    onRefresh={() => void loadAudit(repoId, { refresh: true })}
-                    onConfirm={setAuditConfirmingKey}
-                    onCancel={() => setAuditConfirmingKey(null)}
-                    onTrash={(entry) => void handleTrashAuditEntry(repoId, entry)}
-                  />
                   <div className="work-detail__controls">
                     <input
                       type="search"

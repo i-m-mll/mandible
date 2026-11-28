@@ -900,7 +900,6 @@ async function copyAuthText(value: string): Promise<void> {
 
 type AuthDescriptionViewState = {
   descriptionExpanded: boolean;
-  referencesExpanded: boolean;
 };
 
 const AUTH_DESCRIPTION_PREVIEW: MarkdownPreviewPolicy = { softBreaks: 'preserve' };
@@ -908,7 +907,6 @@ const MERGE_DESCRIPTION_PREVIEW: MarkdownPreviewPolicy = { softBreaks: 'preserve
 
 const DEFAULT_AUTH_DESCRIPTION_VIEW_STATE: AuthDescriptionViewState = {
   descriptionExpanded: true,
-  referencesExpanded: true,
 };
 
 function normalizeAuthDescriptionViewState(value: unknown, defaults: Readonly<AuthDescriptionViewState>): AuthDescriptionViewState {
@@ -916,7 +914,6 @@ function normalizeAuthDescriptionViewState(value: unknown, defaults: Readonly<Au
     ? value as Record<string, unknown> : {};
   return {
     descriptionExpanded: typeof stored.descriptionExpanded === 'boolean' ? stored.descriptionExpanded : defaults.descriptionExpanded,
-    referencesExpanded: typeof stored.referencesExpanded === 'boolean' ? stored.referencesExpanded : defaults.referencesExpanded,
   };
 }
 
@@ -1357,6 +1354,14 @@ function AuthRequestDetail({
       id: 'prerequisites', label: 'Prerequisites', icon: 'auth', summary: prerequisitesSummary(prerequisites),
       panel: <AuthPrerequisiteRows prerequisites={prerequisites} findRequest={findPrerequisiteRequest} onSelect={onSelectRequest} />,
     },
+    ...(canIssueLink ? [{
+      id: 'references', label: 'References', icon: 'issues' as const, summary: { text: String(referenceRefs.length) },
+      panel: (
+        <div className="auth-detail__reference-rows">
+          {referenceRefs.map(ref => <IssuePill key={ref} issueRef={ref} context={repoId} layout="compact-row" />)}
+        </div>
+      ),
+    }] : []),
   ];
 
   const sourceShown = viewMode === 'abstract' || viewMode === 'diff';
@@ -1598,17 +1603,6 @@ function AuthRequestDetail({
                   value={typeof displayedDescription === 'string' ? displayedDescription : ''}
                   label="Request description" previewPolicy={getAuthType(request) === 'merge' ? MERGE_DESCRIPTION_PREVIEW : AUTH_DESCRIPTION_PREVIEW} />
               </CollapsiblePanel>
-              {referenceRefs.length > 0 && canIssueLink && (
-                <CollapsiblePanel
-                  title="References"
-                  expanded={descriptionView.referencesExpanded}
-                  onExpandedChange={referencesExpanded => setDescriptionView(current => ({ ...current, referencesExpanded }))}
-                >
-                  <div className="auth-detail__reference-rows">
-                    {referenceRefs.map(ref => <IssuePill key={ref} issueRef={ref} context={repoId} layout="row" />)}
-                  </div>
-                </CollapsiblePanel>
-              )}
               {dirtyAction && (
                 <CollapsiblePanel
                   title="Protected-root changes"

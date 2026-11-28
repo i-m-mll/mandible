@@ -89,7 +89,11 @@ export function DetailPaneFooter({ view, tabs, controls, ariaLabel = 'Detail foo
           );
         })}
       </div>
-      {hasControls && <div className="detail-pane-footer__controls">{controls}</div>}
+      {hasControls && (
+        <div className="detail-pane-footer__controls">
+          <div className="detail-pane-footer__controls-content">{controls}</div>
+        </div>
+      )}
       <DetailPaneIconAction label={folded ? 'Unfold footer' : 'Fold footer'} className="detail-pane-footer__fold"
         aria-expanded={!folded} onClick={() => setFolded(!folded)}>
         <Icon name={folded ? 'disclosureLess' : 'disclosureMore'} size={16} />
@@ -99,7 +103,11 @@ export function DetailPaneFooter({ view, tabs, controls, ariaLabel = 'Detail foo
   );
 }
 
-/** Measures the footer's widths and chooses its fit; label widths are read whether or not the label is shown. */
+/**
+ * Measures the footer's widths and chooses its fit. Every width it reads is intrinsic, the same in every fit: a label's
+ * width whether or not it is shown, and the controls' content rather than their row, which spans the footer once the
+ * controls move above the tabs. So the fit at a width does not depend on the fit before it.
+ */
 function useFooterFit(active: number, tabCount: number, hasControls: boolean) {
   const [value, setValue] = useState<FooterFit>('labels');
   const footerRef = useRef<HTMLDivElement>(null);
@@ -108,7 +116,7 @@ function useFooterFit(active: number, tabCount: number, hasControls: boolean) {
     const footer = footerRef.current!;
     const tabList = footer.querySelector<HTMLElement>('.detail-pane-footer__tabs')!;
     const fold = footer.querySelector<HTMLElement>('.detail-pane-footer__fold')!;
-    const controls = footer.querySelector<HTMLElement>('.detail-pane-footer__controls');
+    const controls = footer.querySelector<HTMLElement>('.detail-pane-footer__controls-content');
     const measure = () => {
       const style = getComputedStyle(footer);
       const gap = Number.parseFloat(style.columnGap) || 0;

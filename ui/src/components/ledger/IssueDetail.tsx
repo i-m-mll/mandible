@@ -1,16 +1,8 @@
 import { Icon } from '../icons/Icon';
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
-import { artifactLinkBadgeLabel, formatAbsoluteTime, formatRelativeTime } from '../../lib/format';
+import { formatAbsoluteTime, formatRelativeTime } from '../../lib/format';
 import { renderInlineMarkdown } from '../../lib/markdown';
 import { isApiErrorStatus } from '../../api';
-import {
-  artifactDetailHref,
-  compactArtifactBlobRef,
-  compactArtifactRef,
-  displayResourceRef,
-  resourceRefHref,
-  versionDetailHref,
-} from '../../resource-refs';
 import { navigateTo, viewHref } from '../../routing';
 import { interfaceNoteAttachment, interfaceNotePagePath, MANDIBLE_INTERFACE_NOTES_APP, type InterfaceNote } from '../../../../src/interface-notes/contract';
 import { setLoadedIssue, useInterfaceNotes } from '../../annotation/interfaceNotesStore';
@@ -19,8 +11,6 @@ import { AttachmentPill, AttachmentPillRow, AttachmentPreviewModal } from '../sh
 import { DetailPaneNotice } from '../shared/DetailPaneNotice';
 import { appTip } from '../shared/AppHoverTips';
 import type {
-  LedgerIssueDetailAssociatedArtifact,
-  LedgerIssueDetailArtifactLink,
   LedgerIssueDetailAuthRequest,
   LedgerIssueDetailProjection,
   LedgerIssueDetailRelationship,
@@ -37,7 +27,6 @@ import { DetailPaneHeader } from '../shared/DetailPaneHeader';
 import { DetailPaneModal } from '../shared/DetailPaneModal';
 import { DetailPaneShell, type DetailPanePresentation } from '../shared/DetailPaneShell';
 import { CollapsiblePanel } from '../shared/CollapsiblePanel';
-import { StatusIndicator } from '@window-shell/react/indicators';
 import { issueState } from '../shared/status';
 import {
   LEDGER_ISSUE_RESOLUTIONS,
@@ -173,7 +162,6 @@ export function LedgerIssueDetail({
   const [workNotesOpen, setWorkNotesOpen] = useState(false);
   const [authEvidenceOpen, setAuthEvidenceOpen] = useState(false);
   const [remainderExpanded, setRemainderExpanded] = useState(true);
-  const [artifactsExpanded, setArtifactsExpanded] = useState(false);
   // Launch-agent (issue ce83a84) is confirm-first: this flag only opens the
   // confirmation dialog, which previews the exact prompt before anything is
   // written or spawned. Distinct from `onStartAgent`, which is the
@@ -195,10 +183,8 @@ export function LedgerIssueDetail({
   );
   const liveSession = detail.sessions.find((session) => session.liveness === 'live') ?? null;
   const timeline = detail.timeline ?? fallbackTimeline(detail);
-  const associatedArtifacts = detail.associated_artifacts ?? [];
   const displayLabels = detail.labels;
   const { children: umbrellaChildren, rest: otherRelationships } = partitionUmbrellaChildren(detail);
-  const dependencies = detail.dependencies ?? [];
   const editingCurrentIssue = editingWorkNotes && workNotesEditorIssueId === detail.id;
   const hasIssueWorkNotes = typeof detail.work_notes === 'string' && (Boolean(onUpdateWorkNotes) || Boolean(detail.work_notes));
   const timelineEntries = buildTimelineEntries(timeline, detail.auth_requests);
@@ -247,7 +233,6 @@ export function LedgerIssueDetail({
 
   useEffect(() => {
     setCommentSaveError(null);
-    setArtifactsExpanded(false);
     setWorkNotesOpen(false);
     setNotePreview(null);
     setNoteError(null);
@@ -542,13 +527,6 @@ export function LedgerIssueDetail({
           </CollapsiblePanel>
         )}
 
-        {dependencies.length > 0 && (
-          <section className="ledger-issue-detail__section ledger-issue-detail__dependencies-section">
-            <SectionTitle title="Prerequisites" count={dependencies.length} />
-            <DependencyList dependencies={dependencies} projectId={detail.project.id} onOpenEntity={onOpenEntity} />
-          </section>
-        )}
-
         <section className="ledger-issue-detail__section">
           {noteError && <DetailPaneNotice severity="error" source="issue:interface-notes">{noteError}</DetailPaneNotice>}
           <div className="ledger-comment-list ledger-timeline-list">
@@ -603,17 +581,6 @@ export function LedgerIssueDetail({
           )}
         </section>
 
-        {associatedArtifacts.length > 0 && (
-          <CollapsiblePanel
-            className="ledger-issue-detail__section ledger-issue-detail__collapsible"
-            title={<ShelfTitle title="Associated Artifacts" count={associatedArtifacts.length} />}
-            expanded={artifactsExpanded}
-            onExpandedChange={setArtifactsExpanded}
-          >
-            <AssociatedArtifactList artifacts={associatedArtifacts} />
-          </CollapsiblePanel>
-        )}
-
 
     </DetailPaneShell>
   );
@@ -628,132 +595,6 @@ function issueProjectRef(detail: LedgerIssueDetailProjection): string {
     detail.project.id
   );
 }
-
-function AssociatedArtifactList({
-  artifacts,
-}: {
-  artifacts: LedgerIssueDetailAssociatedArtifact[];
-}): JSX.Element {
-  return (
-    <div className="ledger-evidence-list">
-      {artifacts.flatMap((artifact) => {
-        const rows: Array<{ key: string; link: LedgerIssueDetailArtifactLink | null; authoredRef: string | null }> = [
-          ...artifact.refs.map((ref) => ({ key: `ref:${ref}`, link: null, authoredRef: ref })),
-          ...artifact.links.map((link) => ({ key: `link:${link.id}`, link, authoredRef: null })),
-        ];
-        if (rows.length === 0) rows.push({ key: 'artifact', link: null, authoredRef: null });
-        return rows.map(({ key, link, authoredRef }) => (
-          <a
-            key={`${artifact.id}:${key}`}
-            className="ledger-evidence-row"
-            href={artifactLinkHref(artifact, link, authoredRef)}
-            title={artifact.uri}
-          >
-            <span>{artifactSourceLabel(link, authoredRef)}</span>
-            <strong>{artifactTitle(artifact)}</strong>
-            <span className="ledger-evidence-row__meta">
-              {link && <ArtifactLinkBadge link={link} />}
-              <code>{artifactTypedRef(artifact, link, authoredRef)}</code>
-              {artifactMetaLabel(artifact) && <span>{artifactMetaLabel(artifact)}</span>}
-            </span>
-          </a>
-        ));
-      })}
-    </div>
-  );
-}
-
-function ArtifactLinkBadge({ link }: { link: LedgerIssueDetailArtifactLink }): JSX.Element {
-  const kind = link.link_kind === 'living' ? 'living' : 'pinned';
-  return (
-    <span className={`type-badge type-badge--sm artifact-link-badge artifact-link-badge--${kind}`}>
-      {artifactLinkBadgeLabel(link)}
-    </span>
-  );
-}
-
-function artifactLinkHref(
-  artifact: LedgerIssueDetailAssociatedArtifact,
-  link: LedgerIssueDetailArtifactLink | null,
-  authoredRef: string | null,
-): string | undefined {
-  if (authoredRef) return resourceRefHref(authoredRef);
-  if (!link) return artifact.ref ? resourceRefHref(artifact.ref) : artifactDetailHref(artifact.id);
-  if (link.target_id) return resourceRefHref(link.target_id);
-
-  const seriesRef = link.series_ref
-    ? logicalArtifactRefFromSeriesId(link.series_ref)
-    : link.series_id
-      ? logicalArtifactRefFromSeriesId(link.series_id)
-      : null;
-  if (link.link_kind === 'living') {
-    return artifactDetailHref(seriesRef ?? artifact.id);
-  }
-
-  return seriesRef && typeof link.resolved_version_no === 'number'
-    ? versionDetailHref(seriesRef, link.resolved_version_no)
-    : artifactDetailHref(artifact.id);
-}
-
-function logicalArtifactRefFromSeriesId(ref: string): string {
-  const trimmed = ref.trim();
-  if (/^artifact-series:/i.test(trimmed)) return trimmed;
-  return `artifact-series:${trimmed.replace(/^artifact:/i, '')}`;
-}
-
-function artifactSourceLabel(
-  link: LedgerIssueDetailArtifactLink | null,
-  authoredRef: string | null,
-): string {
-  if (authoredRef) return 'referenced';
-  if (link) return link.link_type.replace(/_/g, ' ');
-  return 'referenced';
-}
-
-function artifactTitle(artifact: LedgerIssueDetailAssociatedArtifact): string {
-  return artifact.title
-    || artifact.logical_name
-    || artifactFileLabel(artifact.uri)
-    || displayResourceRef(artifact.uri)
-    || compactArtifactBlobRef(`artifact-blob:${artifact.content_hash}`);
-}
-
-function artifactTypedRef(
-  artifact: LedgerIssueDetailAssociatedArtifact,
-  link: LedgerIssueDetailArtifactLink | null,
-  authoredRef: string | null,
-): string {
-  if (authoredRef) return displayResourceRef(authoredRef);
-  if (link?.target_id) return displayResourceRef(link.target_id);
-  if (link?.link_kind === 'living') {
-    const seriesRef = link.series_ref ?? link.series_id;
-    if (seriesRef) return displayResourceRef(seriesRef);
-  }
-  if (link?.series_ref && typeof link.resolved_version_no === 'number') {
-    return `${displayResourceRef(link.series_ref)}@${link.resolved_version_no}`;
-  }
-  if (artifact.ref) return displayResourceRef(artifact.ref);
-  return compactArtifactRef(artifact.id);
-}
-
-function artifactMetaLabel(artifact: LedgerIssueDetailAssociatedArtifact): string {
-  return [
-    artifact.role,
-    artifact.media_type,
-    artifact.provider_id,
-    artifact.availability === 'unchecked' ? null : artifact.availability,
-  ].filter(Boolean).join(' · ');
-}
-
-function artifactFileLabel(uri: string): string {
-  if (!uri.startsWith('file://')) return '';
-  const pathname = uri.slice('file://'.length);
-  const basename = pathname.split(/[\\/]/).filter(Boolean).at(-1) ?? '';
-  return basename && !/^[0-9a-f]{64}$/i.test(basename) ? basename : '';
-}
-
-
-
 
 function fallbackTimeline(detail: LedgerIssueDetailProjection): LedgerIssueTimelineEntry[] {
   return [
@@ -1045,40 +886,7 @@ function MetadataRows({ rows }: { rows: Array<[string, string]> }): JSX.Element 
 
 
 
-/** A related issue's id, qualified with its project when that is not `projectId`. */
-function relatedIssueId(related: LedgerIssueSummaryRef, projectId: string): string {
-  return related.project_id === projectId ? related.display_id : `${related.project_ref}/${related.display_id}`;
-}
 
-
-function DependencyList({
-  dependencies,
-  projectId,
-  onOpenEntity,
-}: {
-  dependencies: LedgerIssueSummaryRef[];
-  projectId: string;
-  onOpenEntity?: LedgerIssueDetailProps['onOpenEntity'];
-}): JSX.Element {
-  return (
-    <div className="ledger-dependency-list">
-      {dependencies.map((dependency) => (
-        <button
-          key={dependency.id}
-          type="button"
-          className="ledger-dependency-row"
-          disabled={!onOpenEntity}
-          onClick={() => onOpenEntity?.('issue', dependency.display_id, dependency.project_ref)}
-        >
-          <code>{relatedIssueId(dependency, projectId)}</code>
-          <strong>{dependency.title}</strong>
-          <StatusIndicator entry={issueState(dependency.status, dependency.resolution)} display="icon" />
-          {dependency.status === 'open' && <span className="ledger-dependency-row__warning">Open prerequisite</span>}
-        </button>
-      ))}
-    </div>
-  );
-}
 
 
 function AuthEvidenceShelf({
@@ -1152,24 +960,6 @@ function AuthEvidenceModal({
 }
 
 
-
-function SectionTitle({ title, count }: { title: string; count?: number }): JSX.Element {
-  return (
-    <h3 className="ledger-section-title">
-      <span>{title}</span>
-      {count !== undefined && <em>{count}</em>}
-    </h3>
-  );
-}
-
-function ShelfTitle({ title, count }: { title: string; count: number }): JSX.Element {
-  return (
-    <>
-      <span>{title}</span>
-      <em className="ledger-collapsible-panel__count">{count}</em>
-    </>
-  );
-}
 
 /** The issue's metadata for its ellipsis menu. */
 function issueMetadata(detail: LedgerIssueDetailProjection): { label: string; value: ReactNode }[] {
