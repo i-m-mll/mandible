@@ -58,7 +58,7 @@ function detail(): LedgerIssueDetailProjection {
 }
 
 function menuItem(name: string): HTMLElement {
-  fireEvent.click(screen.getByRole('button', { name: 'Issue actions' }));
+  fireEvent.click(screen.getByRole('button', { name: 'More' }));
   return within(screen.getByRole('menu')).getByRole('menuitem', { name });
 }
 

@@ -656,9 +656,7 @@ export function ArtifactDetail({
   const canonicalSeriesRef = series ? canonicalArtifactSeriesRef(series.id) : '';
   const immutableArtifactRef = artifact.id;
   const selectedArtifactRef = selectedVersion?.id || immutableArtifactRef;
-  const headerShortId = seriesRefValue ? shortSeriesId(seriesRefValue) : shortArtifactId(artifact.id);
   const headerCopyValue = canonicalSeriesRef || immutableArtifactRef;
-  const headerCopyLabel = series ? 'Copy artifact series ref' : 'Copy artifact ref';
   const latestVersionNo = versions.length > 0 ? Math.max(...versions.map(version => version.version_no)) : null;
   const createdUpdated = artifactCreatedUpdated(artifact, series, versions);
   const identityRows: MetadataRow[] = [
@@ -1149,44 +1147,30 @@ export function ArtifactDetail({
       header={(
         <DetailPaneHeader
           presentation={presentation}
-          variant="versioned"
-          identity={{
-            displayRef: headerShortId,
-            canonicalRef: headerCopyValue,
-            copyLabel: headerCopyLabel,
-            link: { entity: 'artifact', ref: seriesRefValue || shortRouteId(artifact.id) },
-          }}
+          variant="entity"
+          identity={{ ref: shortIdentityRef(headerCopyValue), link: { entity: 'artifact', ref: seriesRefValue || shortRouteId(artifact.id) } }}
           title={detailIdentity.title}
-          supportingMetadata={(
-            <div className="artifact-detail__header-context">
-              <span className="artifact-detail__subline">
-                {[
-                  detailIdentity.filename ? `File: ${detailIdentity.filename}` : '',
-                  artifact.custody_mode,
-                  artifact.role,
-                ].filter(Boolean).join(' · ')}
-              </span>
-              <span className="artifact-detail__dates">
-                <span>Created: {formatTime(createdUpdated.created)}</span>
-                <span>Updated: {formatTime(createdUpdated.updated)}</span>
-              </span>
-            </div>
-          )}
-          state={selectedVersionNo === null ? 'Latest' : undefined}
-          selector={{
+          metadata={[
+            <span className="artifact-detail__subline">
+              {[
+                detailIdentity.filename ? `File: ${detailIdentity.filename}` : '',
+                artifact.custody_mode,
+                artifact.role,
+              ].filter(Boolean).join(' · ')}
+            </span>,
+            <span className="artifact-detail__dates">
+              <span>Created: {formatTime(createdUpdated.created)}</span>
+              <span>Updated: {formatTime(createdUpdated.updated)}</span>
+            </span>,
+          ]}
+          versions={latestVersionNo === null ? undefined : {
             label: 'Artifact version',
-            control: (
-              <ChoiceDropdown label="Artifact version" prompt="History" placement="bottom-end"
-                value={selectedVersionNo === null ? '' : String(selectedVersionNo)}
-                triggerText={latestVersionNo === null ? undefined : `v${selectedVersionNo ?? latestVersionNo}/${latestVersionNo}`}
-                choices={[{ value: '', label: 'Latest' }, ...versions.map(version => ({
-                  value: String(version.version_no), label: `v${version.version_no}${version.label ? ` · ${version.label}` : ''}`,
-                  copy: { value: shortIdentityRef(version.id), label: `Copy ${shortIdentityRef(version.id)}` },
-                }))]}
-                onChange={value => onVersionChange(value ? Number(value) : null)} />
-            ),
-            selectedCanonicalRef: selectedArtifactRef,
-            copyLabel: 'Copy selected artifact-version reference',
+            selected: String(selectedVersionNo ?? latestVersionNo),
+            items: versions.map(version => ({
+              id: String(version.version_no), number: version.version_no, label: version.label || undefined,
+              copyRef: shortIdentityRef(version.id),
+            })),
+            onSelect: value => onVersionChange(Number(value) === latestVersionNo ? null : Number(value)),
           }}
           actions={(
           <div className="artifact-detail__actions">

@@ -11,7 +11,7 @@
  * predicate is actually wired into the pane, and queries by accessible text
  * rather than markup so it does not pin presentation — see test/README.md.
  */
-import { cleanup, fireEvent, render, screen } from "./helpers/dom.js";
+import { cleanup, fireEvent, render, screen, within } from "./helpers/dom.js";
 import { afterEach, describe, expect, it } from "vitest";
 import { createElement } from 'react';
 
@@ -146,25 +146,15 @@ describe("partitionUmbrellaChildren", () => {
   });
 });
 
-describe("umbrella children shelf", () => {
+describe("issue footer children and relationships", () => {
   afterEach(cleanup);
 
-  /**
-   * Every row that opens an issue is a button, in the shelf and in the
-   * relationship list alike, so counting the buttons that name a child counts
-   * the ways a reader can reach it. Two means the pane listed it twice.
-   */
+  /** The links in the open footer panel that name `displayId`. */
   const rowsNaming = (displayId: string): HTMLElement[] =>
-    screen.queryAllByRole("button").filter((el) => (el.textContent ?? "").includes(displayId));
+    within(screen.getByRole("tabpanel")).queryAllByRole("link").filter((el) => (el.textContent ?? "").includes(displayId));
+  const openTab = (name: string) => fireEvent.click(screen.getByRole("tab", { name }));
 
-  it("is wired into the pane: an umbrella lists its child exactly once", () => {
-    render(createElement(LedgerIssueDetail, { detail: detail() }));
-
-    fireEvent.click(screen.getByText("Children").closest("button")!);
-    expect(rowsNaming("d894231")).toHaveLength(1);
-  });
-
-  it("keeps a mixed umbrella's non-child edges in Relationships, still exactly once each", () => {
+  it("lists a child once, under Children and not under Relationships", () => {
     render(createElement(LedgerIssueDetail, {
       detail: detail({
         relationships: [
@@ -178,16 +168,27 @@ describe("umbrella children shelf", () => {
       }),
     }));
 
-    fireEvent.click(screen.getByText("Children").closest("button")!);
-    fireEvent.click(screen.getByText("Relationships").closest("button")!);
+    openTab("Children");
     expect(rowsNaming("d894231")).toHaveLength(1);
+    expect(rowsNaming("7abe784")).toHaveLength(0);
+    openTab("Relationships");
+    expect(rowsNaming("d894231")).toHaveLength(0);
     expect(rowsNaming("7abe784")).toHaveLength(1);
   });
 
-  it("shows the children shelf for any kind with canonical children", () => {
-    render(createElement(LedgerIssueDetail, { detail: detail({ labels: ["ui"] }) }));
+  it("splits relationships into the issues it references and the issues that reference it", () => {
+    render(createElement(LedgerIssueDetail, {
+      detail: detail({
+        relationships: [
+          relationship({ id: "rel-out", relationship_type: "blocks", related_issue: childRef({ id: "a", display_id: "aaaaaaa" }) }),
+          relationship({ id: "rel-in", relationship_type: "blocks", direction: "incoming", related_issue: childRef({ id: "b", display_id: "bbbbbbb" }) }),
+        ],
+      }),
+    }));
 
-    fireEvent.click(screen.getByText("Children").closest("button")!);
-    expect(rowsNaming("d894231")).toHaveLength(1);
+    openTab("Relationships");
+    const group = (name: string) => screen.getByRole("heading", { name }).closest("section")!;
+    expect(within(group("References")).getByRole("link").textContent).toContain("aaaaaaa");
+    expect(within(group("Referenced by")).getByRole("link").textContent).toContain("bbbbbbb");
   });
 });

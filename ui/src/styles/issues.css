@@ -112,8 +112,7 @@
   overflow: hidden;
 }
 
-.artifacts-detail--metadata-open,
-.issues-detail--metadata-open {
+.artifacts-detail--metadata-open {
   overflow: hidden;
 }
 
@@ -153,14 +152,6 @@
   color: var(--text-muted);
   font-size: 11px;
   line-height: 1.35;
-}
-
-.artifact-detail__header-context {
-  display: flex;
-  align-items: center;
-  gap: 5px 12px;
-  min-width: 0;
-  flex-wrap: wrap;
 }
 
 .artifact-detail__actions {

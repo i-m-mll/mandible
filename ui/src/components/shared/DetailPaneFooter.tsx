@@ -1,16 +1,18 @@
+import { StatusIndicator } from '@window-shell/react/indicators';
 import { useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { usePersistedViewState } from '../../hooks/usePersistedViewState';
-import { Icon } from '../icons/Icon';
+import { Icon, type IconName } from '../icons/Icon';
 import { appTip } from './AppHoverTips';
 import { DetailPaneIconAction } from './DetailPaneIconAction';
+import type { StatusEntry } from './status';
 import './DetailPaneFooter.css';
 
 export type DetailPaneFooterTab = {
   id: string;
   label: string;
-  icon: ReactNode;
-  /** A short state such as a count or a duration. It stays visible at every width. */
-  summary?: ReactNode;
+  icon: IconName;
+  /** A short state, such as a count or a duration, and its tone. It stays visible at every width. */
+  summary?: { state?: StatusEntry; text?: string };
   panel: ReactNode;
 };
 
@@ -42,20 +44,22 @@ function footerFit({ available, gap, controls, tabs, active }: FooterWidths): Fo
 }
 
 const foldedNormalizer = (value: unknown) => value === true;
+const tabNormalizer = (value: unknown) => typeof value === 'string' ? value : null;
 
 /**
  * The detail pane's footer: tabs that fold from their own line, and trailing controls that belong to the whole
- * entity. Folding is a per-view preference kept in the browser; a tab chosen while folded unfolds it.
+ * entity. The fold and the active tab are per-view preferences kept in the browser; a tab chosen while folded
+ * unfolds it.
  */
 export function DetailPaneFooter({ view, tabs, controls, ariaLabel = 'Detail footer' }: {
-  /** Names the per-view fold preference. */
+  /** Names the per-view fold and tab preferences. */
   view: string;
   tabs: readonly DetailPaneFooterTab[];
   controls?: ReactNode;
   ariaLabel?: string;
 }): JSX.Element {
   const [folded, setFolded] = usePersistedViewState(`mandible.detail-footer.folded.${view}`, foldedNormalizer, false);
-  const [chosen, setChosen] = useState<string | null>(null);
+  const [chosen, setChosen] = usePersistedViewState(`mandible.detail-footer.tab.${view}`, tabNormalizer, null);
   const activeIndex = Math.max(0, tabs.findIndex(tab => tab.id === chosen));
   const active = tabs[activeIndex];
   const hasControls = controls !== undefined && controls !== null;
@@ -73,10 +77,13 @@ export function DetailPaneFooter({ view, tabs, controls, ariaLabel = 'Detail foo
                 setChosen(tab.id);
                 if (folded) setFolded(false);
               }}>
-              <span className="detail-pane-footer__tab-icon" aria-hidden="true">{tab.icon}</span>
+              <span className="detail-pane-footer__tab-icon" aria-hidden="true"><Icon name={tab.icon} /></span>
               <span className="detail-pane-footer__tab-label" aria-hidden="true"><span>{tab.label}</span></span>
-              {tab.summary !== undefined && tab.summary !== null && (
-                <span className="detail-pane-footer__tab-summary">{tab.summary}</span>
+              {tab.summary && (
+                <span className="detail-pane-footer__tab-summary">
+                  {tab.summary.state && <StatusIndicator entry={tab.summary.state} display="icon" />}
+                  {tab.summary.text}
+                </span>
               )}
             </button>
           );

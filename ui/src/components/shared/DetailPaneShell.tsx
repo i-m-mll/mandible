@@ -61,7 +61,8 @@ export const DetailPaneOverlayContext = createContext<DetailPaneOverlayContextVa
 
 /**
  * Where an entity header places its parts outside the top bar: view actions at the right of the pane row, and
- * metadata at its left, or at the top of the body when the row's left holds the view's tabs.
+ * metadata at its left. A pane row whose left holds the view's tabs has no metadata host; such a view shows its
+ * metadata in its own first tab.
  */
 export type DetailPaneRowHosts = { metadata: HTMLElement | null; actions: HTMLElement | null };
 
@@ -78,12 +79,12 @@ function useHostNode(): [HTMLDivElement | null, (node: HTMLDivElement | null) =>
   return [node, assign];
 }
 
-function usePaneRowHosts(hasTabs: boolean, bodyMetadata: HTMLElement | null) {
+function usePaneRowHosts(hasTabs: boolean) {
   const [rowMetadata, setRowMetadata] = useHostNode();
   const [actions, setActions] = useHostNode();
   const hosts = useMemo<DetailPaneRowHosts>(
-    () => ({ metadata: hasTabs ? bodyMetadata : rowMetadata, actions }),
-    [hasTabs, bodyMetadata, rowMetadata, actions],
+    () => ({ metadata: hasTabs ? null : rowMetadata, actions }),
+    [hasTabs, rowMetadata, actions],
   );
   return { hosts, setRowMetadata, setActions };
 }
@@ -109,7 +110,7 @@ function PaneRowElement({ tabs, className, setRowMetadata, setActions }: {
  * metadata and actions are placed from.
  */
 export function DetailPaneRow({ children }: { children: ReactNode }): JSX.Element {
-  const { hosts, setRowMetadata, setActions } = usePaneRowHosts(false, null);
+  const { hosts, setRowMetadata, setActions } = usePaneRowHosts(false);
   return (
     <DetailPaneRowContext.Provider value={hosts}>
       {children}
@@ -194,9 +195,8 @@ export function DetailPaneShell({
     overlayHostRef.current = node;
     setOverlayHost(node);
   }, []);
-  const [bodyMetadataHost, setBodyMetadataHost] = useHostNode();
   const hasTabs = subheader !== undefined && subheader !== null;
-  const paneRow = usePaneRowHosts(hasTabs, bodyMetadataHost);
+  const paneRow = usePaneRowHosts(hasTabs);
   const scrollOwner = registeredScrollOwner ?? bodyScrollOwner;
   const overlayContext = useMemo(() => ({
     host: overlayHost,
@@ -303,7 +303,6 @@ export function DetailPaneShell({
           data-detail-pane-slot="body"
           ref={setBodyNode}
         >
-          {hasTabs ? <div className="detail-pane-shell__metadata" ref={setBodyMetadataHost} /> : null}
           {children}
         </div>
         {footer !== undefined && footer !== null && (

@@ -5,8 +5,11 @@ import {
   type AuthRequestStatus,
   type AuthRequestType,
   type LivenessState,
+  type ManagedReminderLifecycle,
+  type TaskExecutorFreshness,
   type WorkUnitState,
 } from '../../../../src/contracts';
+import type { BriefingRoundProjection } from '../../api';
 import { Icon, type IconName } from '../icons/Icon';
 
 export type { StatusEntry } from '@window-shell/react/indicators';
@@ -84,10 +87,24 @@ export const STATES = {
     resolved: state('Resolved', 'success', 'stateDone'),
     abandoned: state('Abandoned', 'muted', 'stateBlocked'),
   } satisfies StatusTable<WorkUnitState>,
+  freshness: {
+    current: state('Current', 'success', 'stateDone'),
+    stale: state('Stale', 'warning', 'stateWarning'),
+    unknown: state('Freshness unknown', 'muted', 'stateWaiting'),
+  } satisfies StatusTable<TaskExecutorFreshness>,
+  reminder: {
+    armed: state('Armed', 'waiting', 'stateWaiting'),
+    completed: state('Completed', 'success', 'stateDone'),
+    cancelled: state('Cancelled', 'muted', 'stateStopped'),
+  } satisfies StatusTable<ManagedReminderLifecycle>,
   branch: {
     clean: state('Clean', 'success', 'stateStopped'),
     dirty: state('Dirty', 'warning', 'stateOpen'),
   } satisfies StatusTable<BranchState>,
+  briefingRound: {
+    open: state('Awaiting review', 'waiting', 'stateWaiting'),
+    submitted: state('Submitted', 'success', 'stateDone'),
+  } satisfies StatusTable<BriefingRoundProjection['state']>,
 } as const;
 
 /** A table entry under a more specific label, such as the step it describes. */
@@ -95,8 +112,8 @@ export function relabel(entry: StatusEntry, label: string): StatusEntry {
   return { ...entry, label };
 }
 
-/** A value outside the table, from a newer daemon, shown under its own name. */
-function unlisted(value: string): StatusEntry {
+/** A value outside any table, from a newer daemon or a source with free-form states, shown under its own name. */
+export function unlisted(value: string): StatusEntry {
   return state(value.charAt(0).toUpperCase() + value.slice(1).replaceAll('_', ' '), 'muted', 'stateWaiting');
 }
 

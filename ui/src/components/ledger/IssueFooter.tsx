@@ -1,0 +1,223 @@
+import { StatusIndicator } from '@window-shell/react/indicators';
+import { useContext, useState } from 'react';
+import { openConversationExternally } from '../../api';
+import type {
+  LedgerIssueDetailProjection,
+  LedgerIssueDetailRelationship,
+  LedgerIssueDetailSession,
+  LedgerIssueDetailWorkUnit,
+  LedgerIssueSummaryRef,
+} from '../../api';
+import { formatRelativeTime } from '../../lib/format';
+import { issueRouteHref } from '../../resource-refs';
+import { SessionOpenTargetContext } from '../../session-open-target';
+import { Icon } from '../icons/Icon';
+import { appTip } from '../shared/AppHoverTips';
+import { ContextualAction } from '../shared/ContextualAction';
+import { DetailPaneFooter, type DetailPaneFooterTab } from '../shared/DetailPaneFooter';
+import { DetailPaneIconAction } from '../shared/DetailPaneIconAction';
+import { DetailPaneNotice } from '../shared/DetailPaneNotice';
+import { IssueReferenceRow } from '../shared/IssuePill';
+import { AgentProviderMark } from '../shared/OfficialProviderMark';
+import { issueState, sessionState, workUnitState } from '../shared/status';
+
+type OpenIssue = (displayId: string, projectRef: string) => void;
+type OpenSession = (session: LedgerIssueDetailSession) => void;
+
+/** One of an issue's parent_child edges to a child that resolved. */
+export type IssueChild = LedgerIssueDetailRelationship & { related_issue: LedgerIssueSummaryRef };
+
+/**
+ * The issue's footer: its work units and sessions, the issues it references and is referenced by, and its children.
+ */
+export function IssueFooter({ view, detail, relationships, issueChildren, onOpenIssue, onOpenSession }: {
+  view: string;
+  detail: LedgerIssueDetailProjection;
+  /** The issue's relationships other than its children. */
+  relationships: readonly LedgerIssueDetailRelationship[];
+  issueChildren: readonly IssueChild[];
+  onOpenIssue?: OpenIssue;
+  onOpenSession?: OpenSession;
+}): JSX.Element {
+  const live = detail.sessions.filter((session) => session.liveness === 'live').length;
+  const tabs: DetailPaneFooterTab[] = [
+    {
+      id: 'sessions', label: 'Sessions', icon: 'chat',
+      summary: live > 0
+        ? { state: sessionState('live'), text: `${live} live · ${detail.sessions.length}` }
+        : { text: String(detail.sessions.length) },
+      panel: <SessionsPanel workUnits={detail.work_units} sessions={detail.sessions} onOpenSession={onOpenSession} />,
+    },
+    {
+      id: 'relationships', label: 'Relationships', icon: 'graph', summary: { text: String(relationships.length) },
+      panel: <RelationshipsPanel relationships={relationships} projectId={detail.project.id} onOpenIssue={onOpenIssue} />,
+    },
+    {
+      id: 'children', label: 'Children', icon: 'issues', summary: { text: String(issueChildren.length) },
+      panel: (
+        <div className="issue-footer__issue-rows">
+          {issueChildren.map(({ id, related_issue: child }) => (
+            <IssueRow key={id} issue={child} projectId={detail.project.id} state onOpenIssue={onOpenIssue} />
+          ))}
+        </div>
+      ),
+    },
+  ];
+  return <DetailPaneFooter view={view} tabs={tabs} ariaLabel="Issue footer" />;
+}
+
+function IssueRow({ issue, projectId, state = false, onOpenIssue }: {
+  issue: LedgerIssueSummaryRef;
+  projectId: string;
+  state?: boolean;
+  onOpenIssue?: OpenIssue;
+}): JSX.Element {
+  return (
+    <IssueReferenceRow
+      href={issueRouteHref(issue.display_id, issue.project_ref)}
+      label={issue.project_id === projectId ? issue.display_id : `${issue.project_ref}/${issue.display_id}`}
+      title={issue.title}
+      state={state ? issueState(issue.status, issue.resolution) : undefined}
+      onOpen={onOpenIssue && (() => onOpenIssue(issue.display_id, issue.project_ref))}
+    />
+  );
+}
+
+function RelationshipsPanel({ relationships, projectId, onOpenIssue }: {
+  relationships: readonly LedgerIssueDetailRelationship[];
+  projectId: string;
+  onOpenIssue?: OpenIssue;
+}): JSX.Element {
+  const groups = [
+    { title: 'References', rows: relationships.filter((relationship) => relationship.direction === 'outgoing') },
+    { title: 'Referenced by', rows: relationships.filter((relationship) => relationship.direction === 'incoming') },
+  ];
+  return (
+    <div className="issue-footer__relationships">
+      {groups.map((group) => (
+        <section key={group.title} className="issue-footer__group">
+          <h4 className="issue-footer__heading">{group.title}</h4>
+          <div className="issue-footer__issue-rows">
+            {group.rows.map((relationship) => relationship.related_issue
+              ? <IssueRow key={relationship.id} issue={relationship.related_issue} projectId={projectId} onOpenIssue={onOpenIssue} />
+              : <span key={relationship.id} className="issue-reference-row"><span className="issue-pill issue-pill__id issue-pill--unresolved">missing</span></span>)}
+          </div>
+        </section>
+      ))}
+    </div>
+  );
+}
+
+type SessionTarget = { label: string; icon: 'chat' | 'openLink'; run(): void };
+
+/** Where a click on the session opens it, and where its hover action opens it: the preferred target first. */
+function useSessionTargets(onOpenSession: OpenSession | undefined, onError: (message: string) => void) {
+  const preferred = useContext(SessionOpenTargetContext);
+  return (session: LedgerIssueDetailSession): { primary?: SessionTarget; secondary?: SessionTarget } => {
+    const inMandible: SessionTarget | undefined = onOpenSession && {
+      label: 'Open in Mandible', icon: 'chat', run: () => onOpenSession(session),
+    };
+    const navigation = session.external_navigation;
+    const conversationId = session.conversation_id;
+    const inProvider: SessionTarget | undefined = navigation && conversationId ? {
+      label: navigation.label, icon: 'openLink',
+      run: () => void openConversationExternally(conversationId).catch((error: unknown) => {
+        onError(`${navigation.label} failed: ${error instanceof Error ? error.message : String(error)}`);
+      }),
+    } : undefined;
+    const [primary, secondary] = preferred === 'Provider app' ? [inProvider, inMandible] : [inMandible, inProvider];
+    return primary ? { primary, secondary } : { primary: secondary };
+  };
+}
+
+/**
+ * The session that holds the unit, or held it last: its assignment while it is open, else the session responsible for
+ * it, else the identity that executed it. `session` is that session when the issue lists it.
+ */
+function unitHolder(unit: LedgerIssueDetailWorkUnit, sessions: readonly LedgerIssueDetailSession[]) {
+  const key = unit.assigned_session_id ?? unit.responsibility_session_id;
+  const execution = unit.execution_identity;
+  const executionId = execution && (execution.agent_id ?? execution.session_id);
+  const session = sessions.find((candidate) => key
+    ? candidate.id === key || candidate.provider_session_id === key
+    : Boolean(executionId) && candidate.provider === execution?.provider && candidate.provider_session_id === executionId);
+  if (session) return { session, provider: session.provider, name: sessionName(session) };
+  const id = key ?? executionId;
+  return id ? { session: undefined, provider: unit.provider ?? execution?.provider ?? null, name: id.split(':').at(-1)!.slice(0, 8) } : null;
+}
+
+function sessionName(session: LedgerIssueDetailSession): string {
+  return session.title ?? session.branch ?? session.id;
+}
+
+function SessionsPanel({ workUnits, sessions, onOpenSession }: {
+  workUnits: readonly LedgerIssueDetailWorkUnit[];
+  sessions: readonly LedgerIssueDetailSession[];
+  onOpenSession?: OpenSession;
+}): JSX.Element {
+  const [openError, setOpenError] = useState<string | null>(null);
+  const targets = useSessionTargets(onOpenSession, setOpenError);
+  return (
+    <div className="issue-footer__lists">
+      {openError && (
+        <DetailPaneNotice severity="error" density="compact" source="issue.session-open"
+          actions={<DetailPaneIconAction label="Dismiss" onClick={() => setOpenError(null)}><Icon name="dismiss" /></DetailPaneIconAction>}>
+          {openError}
+        </DetailPaneNotice>
+      )}
+      {workUnits.length > 0 && (
+        <section className="issue-footer__group">
+          <h4 className="issue-footer__heading">Work units</h4>
+          <div className="issue-footer__rows">
+            {workUnits.map((unit) => {
+              const holder = unitHolder(unit, sessions);
+              const target = holder?.session && targets(holder.session).primary;
+              return (
+                <div key={unit.id} className="issue-footer__row">
+                  <StatusIndicator entry={workUnitState(unit.state)} display="icon" />
+                  <span className="issue-footer__row-kind">{unit.kind}</span>
+                  {holder ? (
+                    <button type="button" className="issue-footer__row-main" disabled={!target}
+                      {...appTip(target?.label)} onClick={target?.run}>
+                      <AgentProviderMark provider={holder.provider} className="issue-footer__provider" />
+                      <span className="issue-footer__row-label">{holder.session ? sessionName(holder.session) : holder.name}</span>
+                    </button>
+                  ) : <span className="issue-footer__row-meta">unheld</span>}
+                </div>
+              );
+            })}
+          </div>
+        </section>
+      )}
+      {sessions.length > 0 && (
+        <section className="issue-footer__group">
+          <h4 className="issue-footer__heading">Sessions</h4>
+          <div className="issue-footer__rows">
+            {sessions.map((session) => {
+              const { primary, secondary } = targets(session);
+              const seen = session.last_activity ?? session.last_seen_at;
+              return (
+                <div key={session.id} className="issue-footer__row contextual-action-owner">
+                  <button type="button" className="issue-footer__row-main" disabled={!primary}
+                    {...appTip(primary?.label)} onClick={primary?.run}>
+                    <StatusIndicator entry={sessionState(session.liveness)} display="icon" />
+                    <AgentProviderMark provider={session.provider} className="issue-footer__provider" />
+                    <span className="issue-footer__row-label">{sessionName(session)}</span>
+                    <span className="issue-footer__row-meta">{formatRelativeTime(seen, { zeroIsEmpty: true })}</span>
+                  </button>
+                  {secondary && (
+                    <span className="contextual-action-group">
+                      <ContextualAction aria-label={secondary.label} {...appTip(secondary.label)} onClick={secondary.run}>
+                        <Icon name={secondary.icon} size={14} />
+                      </ContextualAction>
+                    </span>
+                  )}
+                </div>
+              );
+            })}
+          </div>
+        </section>
+      )}
+    </div>
+  );
+}

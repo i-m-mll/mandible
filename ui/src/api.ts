@@ -1372,6 +1372,7 @@ export type {
   LedgerIssueSummaryRef,
   LedgerIssueDetailRelationship,
   LedgerIssueDetailSession,
+  LedgerIssueDetailWorkUnit,
   LedgerIssueDetailAuthRequest,
   LedgerIssueDetailArtifactLink,
   LedgerIssueDetailAssociatedArtifact,
@@ -3366,6 +3367,9 @@ export type BriefingRoundProjection = {
 export type BriefingSubmissionOverlaySummary = {
   id: string;
   ordinal: number;
+  /** The round the set was submitted for, which may be earlier than the selected round. */
+  round_id: string;
+  round_ordinal: number;
   supersedes_submission_id: string | null;
   actor_user_id: string;
   actor: { slug: string; display_name: string | null };
@@ -3384,6 +3388,8 @@ export type BriefingRoundSummary = {
 
 export type BriefingProjection = BriefingRoundProjection & {
   briefing_id: string;
+  /** The Artifact whose versions the rounds pin. */
+  logical_artifact_id: string | null;
   title: string;
   description: string | null;
   publication_mode: 'reviewed-document' | 'published-report' | null;
@@ -4423,13 +4429,17 @@ export function normalizeBriefingProjection(payload: unknown): BriefingProjectio
     const createdAt = briefingOptionalNumber(row.created_at);
     const answerCount = briefingOptionalNumber(row.answer_count);
     const annotationCount = briefingOptionalNumber(row.annotation_count);
-    if (!id || !ordinal || !actorUserId || !actorSlug || createdAt == null || answerCount == null || annotationCount == null
+    const roundId = briefingString(row.round_id);
+    const roundOrdinal = briefingOptionalNumber(row.round_ordinal);
+    if (!id || !ordinal || !roundId || !roundOrdinal || !actorUserId || !actorSlug || createdAt == null || answerCount == null || annotationCount == null
         || answerCount < 0 || annotationCount < 0
         || (row.supersedes_submission_id !== null && typeof row.supersedes_submission_id !== 'string')
         || (actor.display_name !== null && typeof actor.display_name !== 'string')) return null;
     return {
       id,
       ordinal,
+      round_id: roundId,
+      round_ordinal: roundOrdinal,
       supersedes_submission_id: briefingOptionalString(row.supersedes_submission_id),
       actor_user_id: actorUserId,
       actor: { slug: actorSlug, display_name: briefingOptionalString(actor.display_name) },
@@ -4478,6 +4488,7 @@ export function normalizeBriefingProjection(payload: unknown): BriefingProjectio
     ...projection,
     valid: projection.valid && identityValid && overlaysValid,
     briefing_id: briefingId,
+    logical_artifact_id: briefingOptionalString(briefing.logical_artifact_id),
     title: briefingString(briefing.title),
     description: briefingOptionalString(briefing.description),
     publication_mode: briefing.publication_mode === 'reviewed-document' || briefing.publication_mode === 'published-report'

@@ -87,7 +87,7 @@ it('restores two distinct Breakdown visits and their open groups and offsets eve
 it('honors an exact direct destination over a saved Console tab and cancels a deferred old request', async () => {
   window.localStorage.setItem(`auth-review-tab:${navigationRequestId}`, JSON.stringify('console'));
   const file = navigationRequest.change_report!.files[9]!;
-  const fileName = `${file.old_path} → ${file.new_path}`;
+  const fileName = `Renamed ${file.old_path} → ${file.new_path}`;
   window.history.replaceState(null, '', authReviewHref(navigationRequestId, 'diff', { oldPath: file.old_path, newPath: file.new_path }));
   const pending = { ...navigationRequest, diff_summary: undefined, spec_content: undefined, output: undefined };
   const view = render(<RoutedAuthReview requests={[pending]} />);

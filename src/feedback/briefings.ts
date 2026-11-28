@@ -1248,20 +1248,24 @@ export function readBriefing(
   } : null;
   const submissionOverlays = db.prepare(
     `SELECT s.id, s.ordinal, s.supersedes_submission_id, s.actor_user_id, s.created_at,
+            s.round_id, r.ordinal AS round_ordinal,
             u.slug AS actor_slug, u.display_name AS actor_display_name,
             (SELECT COUNT(*) FROM briefing_submission_answers a WHERE a.submission_id = s.id) AS answer_count,
             (SELECT COUNT(*) FROM briefing_submission_annotations a WHERE a.submission_id = s.id) AS annotation_count
        FROM briefing_submissions s
+       JOIN briefing_rounds r ON r.id = s.round_id
        JOIN users u ON u.id = s.actor_user_id
-      WHERE s.round_id = ? AND s.briefing_id = ?
-      ORDER BY s.created_at DESC, s.ordinal DESC, s.id`,
-  ).all(selected.id, briefingId) as Array<{
+      WHERE s.briefing_id = ?
+      ORDER BY r.ordinal DESC, s.created_at DESC, s.ordinal DESC, s.id`,
+  ).all(briefingId) as Array<{
     id: string; ordinal: number; supersedes_submission_id: string | null; actor_user_id: string; created_at: number;
+    round_id: string; round_ordinal: number;
     actor_slug: string; actor_display_name: string | null; answer_count: number; annotation_count: number;
   }>;
   let selectedSubmissionOverlay: null | Record<string, unknown> = null;
   if (options.submissionId) {
-    const summary = submissionOverlays.find((submission) => submission.id === options.submissionId);
+    const summary = submissionOverlays.find((submission) =>
+      submission.id === options.submissionId && submission.round_id === selected.id);
     if (!summary) {
       throw new BriefingStoreError(
         "submission overlay not found for selected round",
@@ -1299,6 +1303,8 @@ export function readBriefing(
     selectedSubmissionOverlay = {
       id: summary.id,
       ordinal: summary.ordinal,
+      round_id: summary.round_id,
+      round_ordinal: summary.round_ordinal,
       supersedes_submission_id: summary.supersedes_submission_id,
       actor_user_id: summary.actor_user_id,
       actor: { slug: summary.actor_slug, display_name: summary.actor_display_name },
@@ -1351,6 +1357,8 @@ export function readBriefing(
       submission_overlays: projectionValid ? submissionOverlays.map((submission) => ({
         id: submission.id,
         ordinal: submission.ordinal,
+        round_id: submission.round_id,
+        round_ordinal: submission.round_ordinal,
         supersedes_submission_id: submission.supersedes_submission_id,
         actor_user_id: submission.actor_user_id,
         actor: { slug: submission.actor_slug, display_name: submission.actor_display_name },
