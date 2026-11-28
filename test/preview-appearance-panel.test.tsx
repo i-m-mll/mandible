@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { installMemoryLocalStorage, previewInstance, mainInstance, render } from './helpers/ui-workspace-fixture';
+import { installMemoryLocalStorage, installPointerEventForTest, previewInstance, mainInstance, render } from './helpers/ui-workspace-fixture';
 import { act, cleanup, fireEvent, screen, waitFor } from './helpers/dom';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { useState } from 'react';
@@ -14,14 +14,13 @@ function Harness({ instance = previewInstance }) {
   </div>;
 }
 const panelKey = `mandible.preview-appearance-panel.v1:${previewInstance.instance_id}`;
-const pointer = (node: Element, type: string, x: number, y: number) => {
-  const event = new Event(type.replace(/pointer(.)/, (_, initial: string) => 'Pointer' + initial.toUpperCase()), { bubbles: true });
-  Object.assign(event, { pointerId: 1, isPrimary: true, button: 0, clientX: x, clientY: y });
-  fireEvent(node, event);
+const pointer = (node: Element, type: 'pointerDown' | 'pointerMove' | 'pointerUp', x: number, y: number) => {
+  fireEvent[type](node, { pointerId: 1, isPrimary: true, button: 0, clientX: x, clientY: y });
 };
 let captured = false;
 beforeEach(() => {
   installMemoryLocalStorage();
+  installPointerEventForTest();
   captured = false;
   vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} });
   vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
@@ -57,10 +56,10 @@ it('keeps the app interactive and retains independent appearance and panel inten
   fireEvent.click(screen.getByRole('button', { name: 'Underlying action 0' }));
   expect(screen.getByRole('button', { name: 'Underlying action 1' })).toBeTruthy();
   const panel = screen.getByRole('dialog', { name: 'Preview appearance' });
-  pointer(handle, 'pointerdown', 500, 500);
+  pointer(handle, 'pointerDown', 500, 500);
   expect(captured).toBe(true);
-  pointer(handle, 'pointermove', 5000, 5000);
-  pointer(handle, 'pointerup', 5000, 5000);
+  pointer(handle, 'pointerMove', 5000, 5000);
+  pointer(handle, 'pointerUp', 5000, 5000);
   expect(captured).toBe(false);
   expect(panel.getBoundingClientRect().right).toBeLessThanOrEqual(innerWidth - 8);
   expect(panel.getBoundingClientRect().bottom).toBeLessThanOrEqual(innerHeight - 8);
@@ -68,9 +67,9 @@ it('keeps the app interactive and retains independent appearance and panel inten
   expect(stored.position).toEqual({ x: Number.parseFloat(panel.style.left), y: Number.parseFloat(panel.style.top) });
   fireEvent.click(screen.getByRole('button', { name: 'Collapse preview appearance' }));
   expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Expand preview appearance' }));
-  pointer(handle, 'pointerdown', 500, 500);
-  pointer(handle, 'pointermove', 5000, 5000);
-  pointer(handle, 'pointerup', 5000, 5000);
+  pointer(handle, 'pointerDown', 500, 500);
+  pointer(handle, 'pointerMove', 5000, 5000);
+  pointer(handle, 'pointerUp', 5000, 5000);
   fireEvent.click(screen.getByRole('button', { name: 'Expand preview appearance' }));
   expect(panel.getBoundingClientRect().bottom).toBeLessThanOrEqual(innerHeight - 8);
   fireEvent.keyDown(handle, { key: 'ArrowLeft' });
@@ -104,7 +103,7 @@ it('suspends for visible app modals without changing open intent or taking focus
   act(() => document.body.append(inactive));
   await waitFor(() => expect(layer.hidden).toBe(false));
   const handle = screen.getByRole('button', { name: 'Move preview appearance' });
-  pointer(handle, 'pointerdown', 500, 500);
+  pointer(handle, 'pointerDown', 500, 500);
   expect(captured).toBe(true);
   const modal = document.createElement('div');
   modal.setAttribute('aria-modal', 'true');
