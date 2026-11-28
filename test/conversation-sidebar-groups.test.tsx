@@ -20,7 +20,6 @@ import type {
 import { ConversationsView, getConversationTitle } from '../ui/src/views/conversations.js';
 import { __resetSharedSseForTests } from '../ui/src/sse-shared.js';
 import type { ConsoleSession } from '../ui/src/state.js';
-import { useChatProjectDisclosure } from '../ui/src/views/chat-project-disclosure';
 import { reconcileShownProjects } from '../ui/src/views/conversation-view-state.js';
 import { queryClient } from '../ui/src/query/client.js';
 import { applyConversationSse } from '../ui/src/query/conversationSse.js';
@@ -319,7 +318,7 @@ describe('conversation sidebar groups', () => {
       kind: 'accepted', delivery_id: `delivery-${id}`, turn_id: `turn-${id}`, snapshot: readyControl,
     });
     const onNewConversation = vi.fn().mockResolvedValue({ conversation_id: id, spawn: spawnReceipt(id, provider, placement) });
-    if (placementKind === 'project') window.sessionStorage.setItem('mandible.chat.expandedProjects:v1', JSON.stringify(['prj-mandible']));
+    if (placementKind === 'project') window.localStorage.setItem('mandible.sidebar.fold:v1:console', JSON.stringify({ 'project:prj-mandible': true }));
     renderView([], onNewConversation, null, 5);
 
     const newChat = placementKind === 'project'
@@ -403,7 +402,7 @@ describe('conversation sidebar groups', () => {
         })],
       };
     });
-    window.sessionStorage.setItem('mandible.chat.expandedProjects:v1', JSON.stringify(['prj-mandible']));
+    window.localStorage.setItem('mandible.sidebar.fold:v1:console', JSON.stringify({ 'project:prj-mandible': true }));
     renderView();
     await screen.findByRole('button', { name: 'Open conversation Project one' });
     await waitFor(() => expect(requests).toContainEqual(expect.objectContaining({
@@ -444,8 +443,8 @@ describe('conversation sidebar groups', () => {
       group_key: 'opaque:chats', cursor: 'pin-cursor', search: 'Pinned', limit: 1,
       project_ids: ['prj-mandible'],
     })));
-    expect(heading.getAttribute('aria-expanded')).toBe('false');
-    fireEvent.click(heading);
+    // A search expands every node without overwriting the stored fold.
+    expect(heading.getAttribute('aria-expanded')).toBe('true');
     expect(screen.getByRole('button', { name: 'Open conversation Pinned one' }).getAttribute('aria-current')).toBe('true');
     expect(screen.getByRole('button', { name: 'Open conversation Pinned two' })).toBeTruthy();
   });
@@ -517,7 +516,7 @@ describe('conversation sidebar groups', () => {
         backend_type: 'acp', transport_lane: 'acp',
       },
     ];
-    window.sessionStorage.setItem('mandible.chat.expandedProjects:v1', JSON.stringify(['prj-mandible']));
+    window.localStorage.setItem('mandible.sidebar.fold:v1:console', JSON.stringify({ 'project:prj-mandible': true }));
     renderView(sessions, vi.fn(), null, 5);
 
     const projectSection = (await screen.findByRole('button', { name: /^Mandible/ })).closest('section') as HTMLElement;
@@ -540,29 +539,6 @@ describe('conversation sidebar groups', () => {
     await waitFor(() => expect(window.location.search).toContain('conversation=indexed-reserved'));
     expect(within(chatsSection).getByRole('button', { name: 'Open session Unscoped chat' })).toBeTruthy();
   });
-});
-
-it('starts folders folded, preserves independent choices on remount, and resets in a new session', () => {
-  let view = renderHook(useChatProjectDisclosure);
-  expect(view.result.current[0].has('project-a')).toBe(false);
-  expect(view.result.current[0].has('project-b')).toBe(false);
-  act(() => view.result.current[1]('project-a'));
-  view.rerender(); // Chat selection or data reconciliation does not reset disclosure.
-  expect(view.result.current[0].has('project-a')).toBe(true);
-  expect(view.result.current[0].has('project-b')).toBe(false);
-  view.unmount();
-  view = renderHook(useChatProjectDisclosure);
-  expect(view.result.current[0].has('project-a')).toBe(true);
-  act(() => view.result.current[1]('project-a'));
-  act(() => view.result.current[1]('project-b'));
-  view.unmount();
-  view = renderHook(useChatProjectDisclosure);
-  expect(view.result.current[0].has('project-a')).toBe(false);
-  expect(view.result.current[0].has('project-b')).toBe(true);
-  view.unmount();
-  window.sessionStorage.clear();
-  view = renderHook(useChatProjectDisclosure);
-  expect([...view.result.current[0]]).toEqual([]);
 });
 
 describe('Chat sidebar liveness follows the active view', () => {

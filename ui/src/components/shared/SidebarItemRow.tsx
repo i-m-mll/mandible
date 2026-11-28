@@ -1,14 +1,22 @@
 import { Icon } from '../icons/Icon';
 import { type ReactNode, useCallback, useLayoutEffect, useRef, useState, type KeyboardEventHandler } from 'react';
+import { FadeText } from '@window-shell/react/indicators';
 import { useAnchoredMenu } from '../../hooks/useAnchoredMenu';
-import { ContextualAction } from './ContextualAction';
+import type { MandibleCommand } from '../../commands';
+import { CommandMenuItems } from './CommandMenuItems';
 import { appTip } from './AppHoverTips';
+import { ContextualAction } from './ContextualAction';
 import { OfficialProviderMark, type OfficialProviderMarkKind } from './OfficialProviderMark';
 import { SidebarReorderHandle } from './SidebarReorderHandle';
 import type { SidebarReorderBinding } from './sidebar-order';
 
 type SidebarItemRowProps = {
+  /** The row's title as plain text. */
   label: string;
+  /** The title as rendered, when it is richer than `label`. */
+  content?: ReactNode;
+  /** The id of the entity the row stands for, so the view can find its row. */
+  itemId?: string;
   selectionLabel: string;
   selectionDescription?: string;
   selected?: boolean;
@@ -56,6 +64,8 @@ export function SidebarLeadingActionRow({
 
 export function SidebarItemRow({
   label,
+  content,
+  itemId,
   selectionLabel,
   selectionDescription,
   selected = false,
@@ -111,11 +121,11 @@ export function SidebarItemRow({
         ref={selectRef}
         type="button"
         className="sidebar-list-item sidebar-item-row__select"
+        data-sidebar-item={itemId}
         aria-label={selectionLabel}
         aria-description={selectionDescription ?? (provider ? `Provider: ${provider.label}` : undefined)}
         aria-current={ariaCurrent}
         tabIndex={tabIndex}
-        {...appTip(label)}
         onClick={onSelect}
         aria-describedby={reorder?.control['aria-describedby']}
         aria-keyshortcuts={reorder?.control['aria-keyshortcuts']}
@@ -126,7 +136,7 @@ export function SidebarItemRow({
       >
         <span className="sidebar-item-row__content">
           {leading ? <span className="sidebar-item-row__leading">{leading}</span> : null}
-          <span className="sidebar-item-row__label">{label}</span>
+          <FadeText className="sidebar-item-row__label">{content ?? label}</FadeText>
           {badges ? <span className="sidebar-item-row__badges">{badges}</span> : null}
         </span>
         {detail !== undefined ? <span className="sidebar-item-row__detail">{detail}</span> : null}
@@ -162,24 +172,21 @@ export function SidebarItemRow({
   );
 }
 
+/** A trailing badge. `tip` is for a badge whose text alone does not say what it counts or means. */
 export function SidebarItemBadge({
   children,
   className,
-  title,
+  tip,
   ariaLabel,
 }: {
   children: ReactNode;
   className?: string;
-  title?: string;
+  tip?: string;
   ariaLabel?: string;
 }): JSX.Element {
   return (
-    <span
-      className={`sidebar-item-row__badge${className ? ` ${className}` : ''}`}
-      title={title}
-      aria-label={ariaLabel}
-    >
-      {children}
+    <span className={`sidebar-item-row__badge${className ? ` ${className}` : ''}`} aria-label={ariaLabel} {...(tip ? appTip(tip) : {})}>
+      <FadeText>{children}</FadeText>
     </span>
   );
 }
@@ -221,20 +228,13 @@ export function SidebarItemPinAction({
   );
 }
 
-export type SidebarItemOverflowAction = {
-  id: string;
-  label: string;
-  ariaLabel?: string;
-  disabled?: boolean;
-  onSelect(): void;
-};
-
+/** A row's overflow menu, whose items are commands. */
 export function SidebarItemOverflowMenu({
   label,
-  actions,
+  commands,
 }: {
   label: string;
-  actions: readonly SidebarItemOverflowAction[];
+  commands: readonly MandibleCommand[];
 }): JSX.Element | null {
   const [open, setOpen] = useState(false);
   const triggerRef = useRef<HTMLButtonElement>(null);
@@ -245,7 +245,7 @@ export function SidebarItemOverflowMenu({
     menuRef,
     onDismiss: () => setOpen(false),
   });
-  if (actions.length === 0) return null;
+  if (commands.length === 0) return null;
 
   return (
     <span
@@ -284,21 +284,7 @@ export function SidebarItemOverflowMenu({
           aria-label={label}
           style={menuStyle}
         >
-          {actions.map((action) => (
-            <button
-              key={action.id}
-              type="button"
-              role="menuitem"
-              aria-label={action.ariaLabel}
-              disabled={action.disabled}
-              onClick={() => {
-                setOpen(false);
-                action.onSelect();
-              }}
-            >
-              {action.label}
-            </button>
-          ))}
+          <CommandMenuItems commands={commands} onClose={() => setOpen(false)} />
         </span>
       ) : null}
     </span>

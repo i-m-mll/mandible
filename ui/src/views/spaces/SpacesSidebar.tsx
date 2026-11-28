@@ -45,11 +45,12 @@ import { SidebarSearchFilterHeader } from '../../components/shared/SidebarSearch
 import { DetailPaneNotice } from '../../components/shared/DetailPaneNotice';
 import { SidebarItemRow, SidebarLeadingActionRow } from '../../components/shared/SidebarItemRow';
 import { SidebarGroupNode } from '../../components/shared/SidebarGroupNode';
+import { useSidebarFold, type SidebarFoldState } from '../../components/shared/sidebar-fold';
 
 import { SpaceTypeIndicator, spaceTypeLabel } from './SpaceTypeIndicator';
 import './SpacesSidebar.css';
 
-const COLLAPSE_STORAGE_KEY = 'spaces-tree:collapsed';
+const LEGACY_COLLAPSE_STORAGE_KEY = 'spaces-tree:collapsed';
 const ORDER_STORAGE_KEY = 'spaces-tree:project-order';
 const SORT_STORAGE_KEY = 'spaces-tree:space-sort';
 const GROUPS_CACHE_KEY = 'spaces-tree:groups:v1';
@@ -116,24 +117,15 @@ function canSeedRenderer(renderer: SpaceRenderer): boolean {
   return SEED_COMPATIBLE_RENDERERS.has(renderer);
 }
 
-function loadCollapseState(): Record<string, boolean> {
-  if (typeof localStorage === 'undefined') return {};
+/** The fold state Spaces kept before the shared fold mechanism: project key to folded. */
+function migrateSpacesFold(): SidebarFoldState {
   try {
-    const raw = localStorage.getItem(COLLAPSE_STORAGE_KEY);
-    if (!raw) return {};
-    const parsed = JSON.parse(raw);
-    return parsed && typeof parsed === 'object' ? (parsed as Record<string, boolean>) : {};
+    const parsed: unknown = JSON.parse(localStorage.getItem(LEGACY_COLLAPSE_STORAGE_KEY) ?? '{}');
+    if (!parsed || typeof parsed !== 'object') return {};
+    return Object.fromEntries(Object.entries(parsed).filter((entry): entry is [string, boolean] => typeof entry[1] === 'boolean')
+      .map(([key, folded]) => [`project:${key}`, !folded]));
   } catch {
     return {};
-  }
-}
-
-function persistCollapseState(state: Record<string, boolean>): void {
-  if (typeof localStorage === 'undefined') return;
-  try {
-    localStorage.setItem(COLLAPSE_STORAGE_KEY, JSON.stringify(state));
-  } catch {
-    // best-effort view state
   }
 }
 
@@ -275,8 +267,6 @@ export function SpacesSidebar({
   const [filter, setFilter] = useState('');
   const [filterMenuOpen, setFilterMenuOpen] = useState(false);
   const [spaceSort, setSpaceSort] = useState<SpaceSort>(() => loadSpaceSort());
-  const [collapsed, setCollapsed] = useState<Record<string, boolean>>(() => loadCollapseState());
-  useEffect(() => persistCollapseState(collapsed), [collapsed]);
   const [order, setOrder] = useState<string[]>(() => loadOrder());
   const [popover, setPopover] = useState<CreatePopover | null>(null);
   const [blankTitle, setBlankTitle] = useState('');
@@ -395,6 +385,7 @@ export function SpacesSidebar({
 
   // --- live filter (case-insensitive substring over project + space names) ---
   const needle = filter.trim().toLowerCase();
+  const fold = useSidebarFold('spaces', Boolean(needle), migrateSpacesFold);
   const matchSpace = useCallback(
     (space: Space) => !needle || space.title.toLowerCase().includes(needle),
     [needle],
@@ -423,10 +414,6 @@ export function SpacesSidebar({
   const updateSpaceSort = useCallback((next: SpaceSort) => {
     setSpaceSort(next);
     persistSpaceSort(next);
-  }, []);
-
-  const toggleCollapse = useCallback((key: string) => {
-    setCollapsed((prev) => ({ ...prev, [key]: !prev[key] }));
   }, []);
 
   const projectReorder = useSidebarReorder({
@@ -768,19 +755,20 @@ export function SpacesSidebar({
 
         {/* FOLDABLE, DRAG-REORDERABLE PROJECT HEADERS */}
         {filteredProjectGroups.map((kg) => {
-          const isCollapsed = Boolean(collapsed[kg.key]) && !needle;
+          const expanded = fold.expanded(`project:${kg.key}`);
           const projectName = kg.group.project_name ?? 'Project';
           return (
             <SidebarGroupNode
               key={kg.key}
               id={`spaces-group-${kg.key}`}
+              derived
               presentation="folder"
               label={projectName}
               count={kg.group.spaces.length}
               countLabel={`${kg.group.spaces.length} space${kg.group.spaces.length === 1 ? '' : 's'} in ${projectName}`}
               countVisibility="interaction"
-              expanded={!isCollapsed}
-              onToggle={() => toggleCollapse(kg.key)}
+              expanded={expanded}
+              onToggle={() => fold.toggle(`project:${kg.key}`)}
               leadingIcon={<Icon name="projects" size={13} />}
               testIds={{
                 root: `spaces-group-${kg.key}`,

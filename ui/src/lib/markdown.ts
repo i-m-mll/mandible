@@ -114,3 +114,18 @@ export function renderInlineMarkdown(source: string): string {
   inlineCache.set(source, html);
   return html;
 }
+
+/** `src` as plain text: its Markdown syntax and markup removed. */
+export function stripMarkdownText(src: string | null | undefined): string {
+  if (!src) return '';
+  return src
+    .replace(/```[\s\S]*?```/g, ' ')
+    .replace(/`([^`]+)`/g, '$1')
+    .replace(/!\[([^\]]*)\]\([^)]+\)/g, '$1')
+    .replace(/\[([^\]]+)\]\([^)]+\)/g, '$1')
+    .replace(/^[\s>#*-]+/gm, '')
+    .replace(/[*_~]{1,3}/g, '')
+    .replace(/<[^>]+>/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}

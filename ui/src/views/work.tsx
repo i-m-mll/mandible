@@ -30,7 +30,7 @@ import { DetailPaneShell } from '../components/shared/DetailPaneShell';
 import { DetailPaneNotice } from '../components/shared/DetailPaneNotice';
 import { formatRelativeTime } from '../lib/format';
 import { browserSessionFetch } from '../client-auth-token';
-import { VIEW_SIDEBAR_HIDDEN_VALUE, VIEW_SIDEBAR_QUERY_PARAM, currentRoute, replaceRoute, routeWithParams } from '../routing';
+import { currentRoute, replaceRoute, routeWithParams } from '../routing';
 import { useViewActive } from '../app-shell';
 import { WORK_SCAN_SKIP_WINDOW_MS } from '../../../src/contracts';
 import { StatusIndicator } from '@window-shell/react/indicators';
@@ -81,6 +81,7 @@ type WorkOverviewProps = {
   onReposChanged?: (repos: WorkRepo[]) => void;
   instance?: InstanceInfo | null;
   params?: Record<string, string>;
+  sidebarHidden?: boolean;
 };
 
 // Bug: b5abaea — Push/sync state types
@@ -557,8 +558,8 @@ export function WorkOverviewView({
   onRescan,
   instance,
   params = {},
+  sidebarHidden = false,
 }: WorkOverviewProps): JSX.Element {
-  const sidebarHidden = params[VIEW_SIDEBAR_QUERY_PARAM] === VIEW_SIDEBAR_HIDDEN_VALUE;
   // The shared operation check stays closed until instance metadata is known.
   const capabilityReason = !instance
     ? 'Waiting for instance capabilities.'
@@ -1315,12 +1316,12 @@ export function WorkOverviewView({
                       badges={(
                         <>
                           {isExcluded ? (
-                            <SidebarItemBadge title="Excluded from scans">excluded</SidebarItemBadge>
+                            <SidebarItemBadge tip="Excluded from scans">excluded</SidebarItemBadge>
                           ) : null}
-                          <SidebarItemBadge title={branchLabel} ariaLabel={branchLabel}>
+                          <SidebarItemBadge tip={branchLabel} ariaLabel={branchLabel}>
                             {totalBranches}
                           </SidebarItemBadge>
-                          <SidebarItemBadge title={`Last activity ${activityLabel}`} ariaLabel={`Last activity ${activityLabel}`}>
+                          <SidebarItemBadge tip={`Last activity ${activityLabel}`} ariaLabel={`Last activity ${activityLabel}`}>
                             {activityLabel}
                           </SidebarItemBadge>
                         </>

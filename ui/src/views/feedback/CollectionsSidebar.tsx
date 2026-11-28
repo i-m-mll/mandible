@@ -1,5 +1,6 @@
 import { NativeSelect } from '../../components/shared/NativeSelect';
-import { type Dispatch, type SetStateAction, useEffect, useMemo, useState } from 'react';
+import { FadeText } from '@window-shell/react/indicators';
+import { type Dispatch, type SetStateAction, useMemo, useState } from 'react';
 
 import { ViewSidebar } from '../../components/ViewSidebar';
 import { VIEW_SIDEBAR_GEOMETRY } from '../../view-sidebar-geometry';
@@ -10,8 +11,8 @@ import {
   SidebarItemBadge,
   SidebarItemOverflowMenu,
   SidebarItemRow,
-  type SidebarItemOverflowAction,
 } from '../../components/shared/SidebarItemRow';
+import type { MandibleCommand } from '../../commands';
 import { useSidebarListNavigation } from '../../hooks/useSidebarListNavigation';
 import { appPath } from '../../../../src/app-routes';
 import { shortRouteId } from '../../routing';
@@ -20,7 +21,8 @@ import {
   orderFeedbackCollections,
   type FeedbackCollection,
 } from './collection-model';
-import { briefingSubgroupKey, migrateBriefingSubgroupKeys, type BriefingCollectionViewState } from './collection-view-state';
+import { briefingSubgroupKey, migrateBriefingFold, type BriefingCollectionViewState } from './collection-view-state';
+import { useSidebarFold } from '../../components/shared/sidebar-fold';
 import type { BriefingBundle, BriefingBundleLayoutEntry, BriefingGroup } from '../../api';
 import { indexBriefingGroupBundleOwners, resolveBriefingGroupProjection } from './briefing-group-projection';
 import { mergeSidebarSubsetOrder, reconcileSidebarOrder, type SidebarReorderBinding } from '../../components/shared/sidebar-order';
@@ -126,10 +128,10 @@ export function CollectionsSidebar({
       const briefings = groupMatches
         ? entry.briefings
         : entry.briefings.filter((briefing) => filteredIds.has(briefing.id));
-      return briefings.length > 0 || !viewState.collectionSourceFilter.trim() ? [{ ...entry, briefings }] : [];
+      return briefings.length > 0 ? [{ ...entry, briefings }] : [];
     });
     return { group, projection, layout, groupMatches };
-  }).filter((entry) => entry.groupMatches || entry.layout.length > 0 || !viewState.collectionSourceFilter.trim()), [
+  }).filter((entry) => entry.layout.length > 0), [
     lifecycleGroups,
     filteredIds,
     viewState.collectionSourceFilter,
@@ -173,25 +175,16 @@ export function CollectionsSidebar({
       ),
     }),
   });
-  const collapsedBundles = useMemo(() => new Set(viewState.collapsedBundleIds), [viewState.collapsedBundleIds]);
-  const collapsedGroups = useMemo(() => new Set(viewState.collapsedGroupIds), [viewState.collapsedGroupIds]);
-  const subgroupKeys = useMemo(() => confirmedLoaded
-    ? migrateBriefingSubgroupKeys(viewState.collapsedGroupSubgroupKeys, groups)
-    : viewState.collapsedGroupSubgroupKeys, [confirmedLoaded, groups, viewState.collapsedGroupSubgroupKeys]);
-  useEffect(() => {
-    if (subgroupKeys === viewState.collapsedGroupSubgroupKeys) return;
-    setViewState((current) => ({ ...current,
-      collapsedGroupSubgroupKeys: migrateBriefingSubgroupKeys(current.collapsedGroupSubgroupKeys, groups),
-    }));
-  }, [subgroupKeys, viewState.collapsedGroupSubgroupKeys, groups, setViewState]);
-  const collapsedSubgroups = useMemo(() => new Set(subgroupKeys), [subgroupKeys]);
-  const bundleExpanded = (bundleId: string) => Boolean(viewState.collectionSourceFilter.trim()) || !collapsedBundles.has(bundleId);
-  const groupExpanded = (groupId: string) => Boolean(viewState.collectionSourceFilter.trim()) || !collapsedGroups.has(groupId);
+  const searching = Boolean(viewState.collectionSourceFilter.trim());
+  const fold = useSidebarFold('briefing', searching, migrateBriefingFold);
+  const bundleExpanded = (bundleId: string) => fold.expanded(`bundle:${bundleId}`);
+  const groupExpanded = (groupId: string) => fold.expanded(`group:${groupId}`);
+  const subgroupExpanded = (subgroupKey: string) => fold.expanded(`subgroup:${subgroupKey}`);
   const navigationRows = useMemo(() => topLevel.flatMap((top) => top.kind === 'group'
     ? (() => { const { group, projection, layout } = top.entry; return groupExpanded(group.id)
       ? layout.flatMap((entry, index) => entry.kind === 'briefing'
         ? [{ key: `group:${projection.ownerGroupId}:${projection.layoutSource?.id ?? 'empty'}:${index}:${entry.briefing.id}`, collection: entry.briefing }]
-        : collapsedSubgroups.has(briefingSubgroupKey(group.id, entry.name)) && !viewState.collectionSourceFilter.trim()
+        : !subgroupExpanded(briefingSubgroupKey(group.id, entry.name))
           ? []
           : entry.briefings.map((briefing) => ({ key: `group:${projection.ownerGroupId}:${projection.layoutSource?.id ?? 'empty'}:${index}:${briefing.id}`, collection: briefing })))
       : []; })()
@@ -200,7 +193,7 @@ export function CollectionsSidebar({
         ? top.entry.members.map((member) => ({ key: `bundle:${top.entry.id}:${member.briefing.id}`, collection: member.briefing }))
         : [])
       : [{ key: `briefing:${top.entry.id}`, collection: top.entry }]),
-  [topLevel, collapsedBundles, collapsedGroups, collapsedSubgroups, viewState.collectionSourceFilter]);
+  [topLevel, fold]);
   const selectedNavigationKey = navigationRows.find((row) => row.collection.id === selectedCollectionId)?.key ?? null;
   const listNavigation = useSidebarListNavigation({
     items: navigationRows,
@@ -211,32 +204,6 @@ export function CollectionsSidebar({
   const navigationIndex = new Map(navigationRows.map((row, index) => [row.key, index]));
   const activeFilterCount = Number(viewState.collectionSort !== 'activity')
     + Number(viewState.collectionLifecycle !== 'active');
-
-  const toggleBundle = (bundleId: string) => {
-    setViewState((current) => ({
-      ...current,
-      collapsedBundleIds: current.collapsedBundleIds.includes(bundleId)
-        ? current.collapsedBundleIds.filter((id) => id !== bundleId)
-        : [...current.collapsedBundleIds, bundleId],
-    }));
-  };
-
-  const toggleGroup = (groupId: string) => {
-    setViewState((current) => ({
-      ...current,
-      collapsedGroupIds: current.collapsedGroupIds.includes(groupId)
-        ? current.collapsedGroupIds.filter((id) => id !== groupId)
-        : [...current.collapsedGroupIds, groupId],
-    }));
-  };
-
-  const toggleSubgroup = (subgroupKey: string) => {
-    setViewState((current) => {
-      const keys = migrateBriefingSubgroupKeys(current.collapsedGroupSubgroupKeys, groups);
-      return { ...current, collapsedGroupSubgroupKeys: keys.includes(subgroupKey)
-        ? keys.filter((key) => key !== subgroupKey) : [...keys, subgroupKey] };
-    });
-  };
 
   const copyBriefingLink = (briefingId: string) => {
     const target = new URL(appPath({ kind: 'entity', entity: 'briefing', ref: shortRouteId(briefingId) }), window.location.origin).href;
@@ -249,11 +216,12 @@ export function CollectionsSidebar({
       occurrence,
       navigationIndex.get(occurrence.key) ?? 0,
     );
-    const overflowActions: SidebarItemOverflowAction[] = [{
-      id: 'copy-link',
-      label: 'Copy link',
-      ariaLabel: `Copy link to ${collection.label}`,
-      onSelect: () => copyBriefingLink(collection.collectionId),
+    const overflowCommands: MandibleCommand[] = [{
+      id: 'briefing.copyLink',
+      title: 'Copy link',
+      label: `Copy link to ${collection.label}`,
+      enabled: true,
+      run: () => copyBriefingLink(collection.collectionId),
     }];
     return (
       <li
@@ -277,7 +245,7 @@ export function CollectionsSidebar({
             <SidebarItemBadge
               className="feedback-collection-row__count"
               ariaLabel={`${collection.unansweredDirectiveCount} unanswered directive${collection.unansweredDirectiveCount === 1 ? '' : 's'}`}
-              title={`${collection.unansweredDirectiveCount} unanswered directive${collection.unansweredDirectiveCount === 1 ? '' : 's'}`}
+              tip={`${collection.unansweredDirectiveCount} unanswered directive${collection.unansweredDirectiveCount === 1 ? '' : 's'}`}
             >
               {collection.unansweredDirectiveCount}
             </SidebarItemBadge>
@@ -285,7 +253,7 @@ export function CollectionsSidebar({
           actions={(
             <SidebarItemOverflowMenu
               label={`Briefing actions for ${collection.label}`}
-              actions={overflowActions}
+              commands={overflowCommands}
             />
           )}
           reorder={reorder}
@@ -322,10 +290,10 @@ export function CollectionsSidebar({
           }}
           summarySlot={activeFilterCount > 0 ? (
             <>
-              {viewState.collectionSort === 'name' ? <span>By name</span> : null}
-              {viewState.collectionSort === 'unanswered-count' ? <span>Needs response</span> : null}
-              {viewState.collectionLifecycle === 'all' ? <span>All</span> : null}
-              {viewState.collectionLifecycle === 'archived' ? <span>Archived</span> : null}
+              {viewState.collectionSort === 'name' ? <FadeText>By name</FadeText> : null}
+              {viewState.collectionSort === 'unanswered-count' ? <FadeText>Needs response</FadeText> : null}
+              {viewState.collectionLifecycle === 'all' ? <FadeText>All</FadeText> : null}
+              {viewState.collectionLifecycle === 'archived' ? <FadeText>Archived</FadeText> : null}
             </>
           ) : undefined}
           panel={filterPanelOpen ? {
@@ -408,13 +376,14 @@ export function CollectionsSidebar({
                 <SidebarGroupNode
                   key={group.id}
                   id={`briefing-group-${group.id}`}
+                  derived
                   presentation="nested"
                   className="feedback-collections-sidebar__group"
                   bodyClassName="feedback-collections-sidebar__group-layout"
                   label={group.name}
                   count={undefined}
                   expanded={expanded}
-                  onToggle={() => toggleGroup(group.id)}
+                  onToggle={() => fold.toggle(`group:${group.id}`)}
                   selection={{
                     selected: selectedGroupId === group.id,
                     label: `Select Briefing group ${group.name}`,
@@ -437,11 +406,12 @@ export function CollectionsSidebar({
                       );
                     }
                     const subgroupKey = briefingSubgroupKey(group.id, entry.name);
-                    const subgroupExpanded = Boolean(viewState.collectionSourceFilter.trim()) || !collapsedSubgroups.has(subgroupKey);
+                    const expanded = subgroupExpanded(subgroupKey);
                     return (
                       <SidebarGroupNode
                         key={`subgroup:${subgroupKey}`}
                         id={`briefing-subgroup-${group.id}-${index}`}
+                  derived
                         presentation="folder"
                         bodyAs="ul"
                         bodyClassName="feedback-collections-sidebar__list"
@@ -449,9 +419,9 @@ export function CollectionsSidebar({
                         count={entry.briefings.length}
                         countLabel={`${entry.briefings.length} Briefing${entry.briefings.length === 1 ? '' : 's'} in ${entry.name}`}
                         countVisibility="interaction"
-                        expanded={subgroupExpanded}
-                        onToggle={() => toggleSubgroup(subgroupKey)}
-                        leadingIcon={<SidebarBriefingBundleIcon expanded={subgroupExpanded} />}
+                        expanded={expanded}
+                        onToggle={() => fold.toggle(`subgroup:${subgroupKey}`)}
+                        leadingIcon={<SidebarBriefingBundleIcon expanded={expanded} />}
                       >
                         {entry.briefings.map((briefing) => renderCollection(
                           { key: `group:${projection.ownerGroupId}:${projection.layoutSource?.id ?? 'empty'}:${index}:${briefing.id}`, collection: briefing },
@@ -469,6 +439,7 @@ export function CollectionsSidebar({
                 <SidebarGroupNode
                   key={bundle.id}
                   id={`briefing-bundle-${bundle.id}`}
+                  derived
                   presentation="folder"
                   bodyAs="ul"
                   bodyClassName="feedback-collections-sidebar__list"
@@ -477,7 +448,7 @@ export function CollectionsSidebar({
                   countLabel={`${bundle.members.length} Briefing${bundle.members.length === 1 ? '' : 's'} in ${bundle.name}`}
                   countVisibility="interaction"
                   expanded={expanded}
-                  onToggle={() => toggleBundle(bundle.id)}
+                  onToggle={() => fold.toggle(`bundle:${bundle.id}`)}
                   leadingIcon={<SidebarBriefingBundleIcon expanded={expanded} />}
                   reorder={topLevelReorder.binding(top.id)}
                 >

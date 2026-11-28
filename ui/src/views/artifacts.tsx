@@ -61,6 +61,7 @@ import { DetailPaneModal } from '../components/shared/DetailPaneModal';
 import { DetailPaneHeader } from '../components/shared/DetailPaneHeader';
 import { DetailPaneMenuTrigger } from '../components/shared/DetailPaneMenuTrigger';
 import { SidebarSearchFilterHeader } from '../components/shared/SidebarSearchFilterHeader';
+import { SidebarItemBadge, SidebarItemRow } from '../components/shared/SidebarItemRow';
 import { DetailPaneShell, type DetailPanePresentation } from '../components/shared/DetailPaneShell';
 import { DetailPaneNotice } from '../components/shared/DetailPaneNotice';
 import { useViewActive, useRegisterInitialRouteLoad } from '../app-shell';
@@ -437,22 +438,19 @@ export function ArtifactsView({
               {series.map((entry, index) => {
                 const navigation = artifactListNavigation.getItemNavigationProps(entry, index);
                 return (
-                  <button
+                  <SidebarItemRow
                     key={seriesRef(entry)}
-                    ref={navigation.ref}
-                    type="button"
+                    selectRef={navigation.ref}
                     tabIndex={navigation.tabIndex}
-                    aria-current={navigation['aria-current']}
-                    className={`sidebar-list-item artifacts-sidebar__item${seriesRef(entry) === selectedSeriesRef ? ' artifacts-sidebar__item--active' : ''}`}
+                    ariaCurrent={navigation['aria-current']}
                     onKeyDown={navigation.onKeyDown}
-                    onClick={() => selectSeries(entry)}
-                  >
-                    <span className="artifacts-sidebar__name">{seriesTitle(entry)}</span>
-                    <span className="artifacts-sidebar__meta">
-                      <span>{shortSeriesId(seriesRef(entry))}</span>
-                      {entry.latest_artifact?.role ? <em>{entry.latest_artifact.role}</em> : null}
-                    </span>
-                  </button>
+                    label={seriesTitle(entry)}
+                    selectionLabel={seriesTitle(entry)}
+                    selectionDescription={shortSeriesId(seriesRef(entry))}
+                    selected={seriesRef(entry) === selectedSeriesRef}
+                    onSelect={() => selectSeries(entry)}
+                    badges={entry.latest_artifact?.role ? <SidebarItemBadge>{entry.latest_artifact.role}</SidebarItemBadge> : undefined}
+                  />
                 );
               })}
       </ViewSidebar>

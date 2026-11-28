@@ -24,6 +24,7 @@ import { DisclosureChevronIcon } from '../components/shared/DisclosureChevronIco
 import { SidebarSearchFilterHeader } from '../components/shared/SidebarSearchFilterHeader';
 import { IconTabList, type IconTab } from '../components/shared/IconTabList';
 import { RequestListRow } from '../components/shared/RequestListRow';
+import { SidebarItemBadge, SidebarItemRow } from '../components/shared/SidebarItemRow';
 import type { MarkdownPreviewPolicy } from '../components/markdown/preview';
 
 import { linkifyResourceRefs as linkifyArtifactRefs } from '../resource-refs';
@@ -31,7 +32,7 @@ import { entityHref, shortRouteId, viewHref } from '../routing';
 import { APPROVAL_SETTINGS_SECTION, approvalRefusal, approveTitle } from './auth-approval';
 import { formatRelativeTime } from '../lib/format';
 import { createCoalescedRefresh } from '../lib/coalesced-refresh';
-import { renderInlineMarkdown, renderMarkdown } from '../lib/markdown';
+import { renderInlineMarkdown, renderMarkdown, stripMarkdownText } from '../lib/markdown';
 import { usePersistedScrollPosition } from '../hooks/usePersistedScrollPosition';
 import { ConsoleOutput } from '../components/console/ConsoleOutput';
 import { type ConsoleOutput as ConsoleOutputData, consoleOutputFromText, consoleRowCount, createConsoleFold } from '../components/console/console-output';
@@ -82,7 +83,7 @@ import { useEntityRoute } from '../hooks/useEntityRoute';
 import { EntityRouteState, isUnopenedEntityRoute } from '../components/shared/EntityRouteState';
 import { authChangeBreakdownStorageKey } from './auth-change-breakdown-state';
 import { AUTH_TYPE_META, isFailedLikeStatus } from './auth-presentation';
-import { ActivityIndicator, StatusIndicator } from '@window-shell/react/indicators';
+import { ActivityIndicator, FadeText, StatusIndicator } from '@window-shell/react/indicators';
 import { authState, relabel, STATES, stepState, type StatusEntry } from '../components/shared/status';
 import { navigateAuthFile, navigateAuthReviewView, useAuthReviewNavigation, type AuthBreakdownSnapshot, type AuthReviewNavigation, type AuthReviewView } from './auth-review-navigation';
 
@@ -245,7 +246,7 @@ function AuthPrerequisiteItem({ prerequisite, findRequest, onSelect, row }: {
   const stateLabel = ready ? 'Complete' : state[0].toUpperCase() + state.slice(1);
   const step = ready ? STATES.step.done : state === 'pending' ? STATES.step.waiting : STATES.step.failed;
   const tip = `${title} · ${stateLabel}`;
-  if (row) return <AuthSidebarItem request={{
+  if (row) return <AuthRequestRow request={{
     ...(known ?? entity), id: reference, title, status: dependency?.status ?? state,
   }} selected={false} onSelect={onSelect} showStatus unresolved={!dependency?.request_id} />;
   return <a className="issue-pill auth-prerequisites__pill" href={entityHref('auth', short)}
@@ -1754,7 +1755,34 @@ function AuthRequestDetail({
 }
 
 /** Compact sidebar list item for the auth queue sidebar layout. */
-function AuthSidebarItem({
+function AuthSidebarRow({ request, selected, onSelect }: {
+  request: AuthRequest;
+  selected: boolean;
+  onSelect: (id: string) => void;
+}): JSX.Element {
+  const id = getAuthId(request);
+  const title = getAuthTitle(request);
+  const typeMeta = AUTH_TYPE_META[getAuthType(request)];
+  const repo = request.repo?.trim() || null;
+  return (
+    <SidebarItemRow
+      itemId={id}
+      label={stripMarkdownText(title)}
+      content={<span dangerouslySetInnerHTML={{ __html: linkifyArtifactRefs(renderInlineMarkdown(title)) }} />}
+      selectionLabel={stripMarkdownText(title)}
+      selected={selected}
+      ariaCurrent={selected ? 'true' : undefined}
+      onSelect={() => onSelect(id)}
+      leading={<StatusIndicator entry={getStatusEntry(request)} display="icon" />}
+      badges={<>
+        <SidebarItemBadge className={typeMeta.cssClass}>{typeMeta.label}</SidebarItemBadge>
+        {repo ? <SidebarItemBadge>{repo}</SidebarItemBadge> : null}
+      </>}
+    />
+  );
+}
+
+function AuthRequestRow({
   request,
   selected,
   onSelect,
@@ -2359,7 +2387,7 @@ export function AuthQueueView({
   useEffect(() => {
     if (!selectedId || deepLinkRef.current.selection !== selectedId) return;
     const timer = setTimeout(() => {
-      const el = document.querySelector(`[data-request-id="${selectedId}"]`);
+      const el = document.querySelector(`[data-sidebar-item="${selectedId}"]`);
       if (el) {
         el.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
       }
@@ -3251,7 +3279,7 @@ export function AuthQueueView({
               active: Boolean(activeFilterSummary),
               onToggle: () => setFilterMenuOpen((prev) => !prev),
             }}
-            summarySlot={activeFilterSummary ? <span>{activeFilterSummary}</span> : undefined}
+            summarySlot={activeFilterSummary ? <FadeText>{activeFilterSummary}</FadeText> : undefined}
             panel={filterMenuOpen ? {
               id: 'auth-filter-panel',
               variant: 'popover',
@@ -3407,7 +3435,7 @@ export function AuthQueueView({
                 </div>
               ) : (
                 filteredSidebarItems.map((request) => (
-                  <AuthSidebarItem
+                  <AuthSidebarRow
                     key={getAuthId(request)}
                     request={request}
                     selected={getAuthId(request) === selectedId}

@@ -150,7 +150,8 @@ describe('AuthQueueView daemon readiness gate', () => {
     const waiting = { ...pendingRequest, id: 'req-2', title: 'Queued update', status: 'approved' };
     render(<AuthQueueView queue={[pendingRequest, waiting]} historyQueue={[]} outputs={{}} selectedAuthId="req-1"
       daemonReady instance={authMainInstance} onApprove={vi.fn()} onReject={vi.fn()} onRetry={vi.fn()} />);
-    expect(screen.getByText('Queued')).toBeTruthy();
+    const row = document.querySelector('[data-sidebar-item="req-2"]')!;
+    expect(row.querySelector('[aria-description="Queued"]')).toBeTruthy();
     expect((screen.getByRole('button', { name: /^Approve/ }) as HTMLButtonElement).disabled).toBe(false);
   });
 

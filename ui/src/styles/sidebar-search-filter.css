@@ -132,14 +132,11 @@
   font-size: calc(11px + var(--chrome-text-increment, 0px));
 }
 
-.sidebar-search-filter__summary > span {
+.sidebar-search-filter__summary > .shell-fade {
   max-width: 100%;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
 
-.sidebar-search-filter__summary > span:not(:only-child) {
+.sidebar-search-filter__summary > .shell-fade:not(:only-child) {
   border: 1px solid var(--neutral-alpha-08);
   border-radius: 999px;
   padding: 2px 7px;

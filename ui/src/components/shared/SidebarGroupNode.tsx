@@ -1,5 +1,6 @@
 import { Icon } from '../icons/Icon';
-import type { ReactNode, MouseEvent as ReactMouseEvent } from 'react';
+import { FadeText } from '@window-shell/react/indicators';
+import { Children, isValidElement, type ReactNode, type MouseEvent as ReactMouseEvent } from 'react';
 import { ContextualAction } from './ContextualAction';
 import { DisclosureChevronIcon } from './DisclosureChevronIcon';
 import { SidebarDisclosureRegion } from './SidebarDisclosureRegion';
@@ -9,6 +10,11 @@ import type { SidebarReorderBinding } from './sidebar-order';
 type SidebarGroupNodeCommonProps = {
   id: string;
   label: string;
+  /**
+   * A node produced by grouping or by the data, as opposed to a section the user curates. It shows only while it has
+   * a visible descendant, or more to load.
+   */
+  derived?: boolean;
   headingDescription?: string;
   expanded: boolean;
   onToggle(): void;
@@ -66,7 +72,20 @@ type SidebarGroupNodeProps = SidebarGroupNodeCommonProps & (
   }
 );
 
-export function SidebarGroupNode({
+/** Whether `children` holds anything visible: a derived node counts only through its own descendants. */
+function hasVisibleDescendant(children: ReactNode): boolean {
+  return Children.toArray(children).some((child) => {
+    if (!isValidElement<SidebarGroupNodeProps>(child) || child.type !== SidebarGroupNode || !child.props.derived) return true;
+    return Boolean(child.props.canShowMore && child.props.onShowMore) || hasVisibleDescendant(child.props.children);
+  });
+}
+
+export function SidebarGroupNode(props: SidebarGroupNodeProps): JSX.Element | null {
+  if (props.derived && !(props.canShowMore && props.onShowMore) && !hasVisibleDescendant(props.children)) return null;
+  return <SidebarGroupNodeFrame {...props} />;
+}
+
+function SidebarGroupNodeFrame({
   id,
   label,
   headingDescription,
@@ -153,7 +172,7 @@ export function SidebarGroupNode({
           onClick={activateHeading}
         >
           {leadingIcon ? <span className="sidebar-group-node__leading" aria-hidden="true">{leadingIcon}</span> : null}
-          <strong>{label}</strong>
+          <FadeText as="strong">{label}</FadeText>
           {count === undefined ? null : <em className="sidebar-group-node__count" aria-label={countLabel}>{count}</em>}
         </button>
         {showDisclosure ? (
