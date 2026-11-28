@@ -79,7 +79,6 @@ import {
   navigateTo,
   replaceRoute,
   routeFromUrl,
-  routeWithParams,
   shortRouteId,
   spacesRoute,
   type SpacesRouteTarget,
@@ -1710,7 +1709,7 @@ function App(): JSX.Element {
         break;
       case 'artifact':
       case 'report':
-        navigate(routeWithParams({ kind: 'entity', entity: 'artifact', ref: id }, { repo: repoId ?? null }, [], ''));
+        navigate(appPath({ kind: 'entity', entity: 'artifact', ref: id }));
         break;
       default:
         break;
@@ -2393,7 +2392,6 @@ function App(): JSX.Element {
           return (
             <LazyArtifactsView
               entityRef={tabRoute.entity?.ref ?? null}
-              initialRepo={tabRoute.params.repo}
               initialRole={tabRoute.params.role}
               sidebarHidden={hiddenViewSidebars.has('artifacts')}
             />

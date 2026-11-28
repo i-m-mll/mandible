@@ -78,13 +78,12 @@ import { readPersistedViewState, usePersistedViewState } from '../hooks/usePersi
 type ArtifactsViewProps = {
   /** The typed ref of an `/artifact/<ref>` path. */
   entityRef?: string | null;
-  initialRepo?: string;
   initialRole?: string;
   sidebarHidden?: boolean;
 };
 
 /** The filters the list request applies; every other field of the query filters the rows it returns. */
-const ARTIFACT_REQUEST_FIELDS = ['repo', 'provider', 'role', 'custody', 'availability', 'scheme', 'location'] as const;
+const ARTIFACT_REQUEST_FIELDS = ['provider', 'role', 'custody', 'availability', 'scheme', 'location'] as const;
 
 const ARTIFACT_QUERY_MODEL = entityQueryModel(ARTIFACT_DECLARATION);
 
@@ -218,7 +217,6 @@ function isAbortError(error: unknown): boolean {
 
 export function ArtifactsView({
   entityRef = null,
-  initialRepo,
   initialRole,
   sidebarHidden = false,
 }: ArtifactsViewProps): JSX.Element {
@@ -264,11 +262,10 @@ export function ArtifactsView({
   useEffect(() => {
     setListViewState((current) => {
       let next = current.query;
-      if (initialRepo) next = withFieldValues(ARTIFACT_QUERY_MODEL, next, 'repo', [initialRepo]);
       if (initialRole) next = withFieldValues(ARTIFACT_QUERY_MODEL, next, 'role', [initialRole]);
       return next === current.query ? current : { ...current, query: next };
     });
-  }, [initialRepo, initialRole, setListViewState]);
+  }, [initialRole, setListViewState]);
 
   const setQuery = (next: string) => setListViewState((current) => ({ ...current, query: next }));
   const listQuery = useQuery({ ...artifactListOptions(artifactSeriesListRequest(query)), enabled: active }, queryClient);
@@ -2071,7 +2068,6 @@ export async function warmInitialData(params: Record<string, string>): Promise<v
     DEFAULT_ARTIFACT_LIST_STATE,
   );
   let listQuery = viewState.query;
-  if (params.repo) listQuery = withFieldValues(ARTIFACT_QUERY_MODEL, listQuery, 'repo', [params.repo]);
   if (params.role) listQuery = withFieldValues(ARTIFACT_QUERY_MODEL, listQuery, 'role', [params.role]);
   const ordered = sortEntityRows(
     ARTIFACT_DECLARATION,
