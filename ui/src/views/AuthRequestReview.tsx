@@ -508,7 +508,7 @@ function AuthReviewLineDiff({ review, pair, shown, index, view, section }: {
   }), [pending]);
   const target = review.navigation && lines.find(line => line.id === review.navigation?.comment.annotation_event_id);
   return <DocumentCommentSurface controller={review.comments} threads={threads} selection={null} drawer={false}
-    gutterSelection={gutterSelection}
+    gutterSelection={gutterSelection} readingMeasure="document"
     position={(range, id) => {
       const side = id ? sideFor(id) : pending?.range.side;
       return side ? lineRef.current?.bounds({ side, startLine: range.start + 1, endLine: range.end }) ?? null : null;
