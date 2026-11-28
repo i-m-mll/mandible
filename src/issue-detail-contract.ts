@@ -1,4 +1,4 @@
-import type { ArtifactRecord, SessionSummary, WorkUnit, WorkUnitLiveness } from "./contracts.js";
+import type { ArtifactRecord, ConversationExternalNavigation, SessionSummary, WorkUnit, WorkUnitLiveness } from "./contracts.js";
 import type { InterfaceNote } from "./interface-notes/contract.js";
 import type { AttributionReadProjection, ReadUserIdentity } from "./identity/contracts.js";
 import type {
@@ -174,6 +174,8 @@ export interface LedgerIssueDetailWorkUnit extends WorkUnit {
 export interface LedgerIssueDetailSession extends SessionSummary {
   owner: ReadUserIdentity | null;
   has_conversation: boolean;
+  /** How to open the session in its provider's own app, when Mandible knows the exact destination. */
+  external_navigation: ConversationExternalNavigation | null;
   link_type: string;
   link_source: string;
   link_created_at: number | null;

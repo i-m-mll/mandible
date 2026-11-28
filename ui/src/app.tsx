@@ -1,4 +1,5 @@
 import { IntegrationIntroduction } from './components/AgentIntegrations';
+import { SESSION_OPEN_TARGET_SETTING, SessionOpenTargetContext, sessionOpenTarget } from './session-open-target';
 import { Icon, type IconName } from './components/icons/Icon';
 import { AppHoverTips, appTip } from './components/shared/AppHoverTips';
 import { CommandRegistryProvider, useRegisterCommands, useShortcutOverrides, type MandibleCommand } from './commands';
@@ -2255,6 +2256,7 @@ function App(): JSX.Element {
         </div>
       )}
       <AppShellProvider value={appShellContext}>
+      <SessionOpenTargetContext.Provider value={sessionOpenTarget(state.settings[SESSION_OPEN_TARGET_SETTING])}>
         <AppFrame
           commands={{ ...historyCommands, viewSidebar: sidebarCommands.view, rightSidebar: sidebarCommands.right }}
           chromeAppearance={chromeAppearancePreview.controller?.themes}
@@ -2524,6 +2526,7 @@ function App(): JSX.Element {
           ) : null}
         </AppFrame>
         <InterfaceNotesMenu ports={mandibleNotesMenuPorts} />
+      </SessionOpenTargetContext.Provider>
       </AppShellProvider>
       {agentationVisible && <AgentationHost appName="Mandible" />}
     </>

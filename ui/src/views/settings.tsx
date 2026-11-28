@@ -1,4 +1,5 @@
 import { EXTERNAL_EDITOR_SETTING, EXTERNAL_EDITORS, parseChatStreamMaxWidthPx } from '../../../src/contracts';
+import { SESSION_OPEN_TARGET_SETTING, SESSION_OPEN_TARGETS } from '../session-open-target';
 import { INTERFACE_NOTES_EMBED, type EmbedGrant } from '../../../src/interface-notes/contract';
 import { AgentIntegrations } from '../components/AgentIntegrations';
 import { currentRoute, subscribeRouteChanges, viewHref } from '../routing';
@@ -1685,6 +1686,14 @@ export function SettingsView(props: SettingsViewProps): JSX.Element {
             settings={settings}
             onSave={saveSetting}
             options={['preview', 'open']}
+          />
+          <SelectInput
+            label="Sessions"
+            desc="Where clicking a session row opens it. Its hover action opens it in the other."
+            settingKey={SESSION_OPEN_TARGET_SETTING}
+            settings={settings}
+            onSave={saveSetting}
+            options={[...SESSION_OPEN_TARGETS]}
           />
         </div>
       </SettingsSectionShell>,

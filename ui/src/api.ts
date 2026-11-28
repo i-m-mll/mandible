@@ -1372,6 +1372,7 @@ export type {
   LedgerIssueSummaryRef,
   LedgerIssueDetailRelationship,
   LedgerIssueDetailSession,
+  LedgerIssueDetailWorkUnit,
   LedgerIssueDetailAuthRequest,
   LedgerIssueDetailArtifactLink,
   LedgerIssueDetailAssociatedArtifact,
