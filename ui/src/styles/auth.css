@@ -854,12 +854,6 @@
   align-self: stretch;
 }
 
-/* Spec panel: rendered markdown prose */
-.spec-panel {
-  font-family: var(--font-sans);
-  line-height: 1.6;
-}
-
 .spec-panel--empty {
   color: var(--text-muted);
   font-style: italic;
@@ -1217,69 +1211,6 @@
 }
 .panel__edit-cancel:hover {
   color: var(--text-primary);
-}
-
-.spec-panel h1,
-.spec-panel h2,
-.spec-panel h3,
-.spec-panel h4 {
-  margin: 0.8em 0 0.4em;
-  font-weight: 600;
-}
-
-.spec-panel p {
-  margin: 0.5em 0;
-}
-
-.spec-panel ul,
-.spec-panel ol {
-  padding-left: 1.5em;
-  margin: 0.5em 0;
-}
-
-.spec-panel li {
-  margin: 0.2em 0;
-}
-
-.spec-panel code {
-  font-family: var(--font-mono);
-  font-size: 0.85em;
-  background: var(--neutral-alpha-06);
-  padding: 0.15em 0.4em;
-  border-radius: 4px;
-}
-
-.ledger-comment-card__body.spec-panel code:not(pre code) {
-  background: transparent;
-  padding: 0;
-  border-radius: 0;
-}
-
-.spec-panel pre {
-  background: rgba(0, 0, 0, 0.3);
-  padding: 12px;
-  border-radius: 8px;
-  overflow-x: auto;
-  font-family: var(--font-mono);
-  line-height: 1.4;
-  margin: 0.5em 0;
-}
-
-.spec-panel pre code {
-  background: none;
-  padding: 0;
-}
-
-.spec-panel blockquote {
-  border-left: 3px solid var(--neutral-alpha-15);
-  margin: 0.5em 0;
-  padding: 0.25em 0 0.25em 1em;
-  color: var(--text-muted);
-}
-
-.spec-panel a {
-  color: var(--accent-blue);
-  text-decoration: underline;
 }
 
 /* Auth card cross-reference links (session, issues) */

@@ -113,7 +113,7 @@ export function useReadingGeometry(input: {
       const style = getComputedStyle(parent);
       const width = canvas.getBoundingClientRect().width;
       if (width <= 0) return;
-      const profileIdentity = JSON.stringify([style.getPropertyValue('--reading-renderer-version').trim(), style.fontFamily, style.fontSize, style.fontWeight, style.fontStyle, style.lineHeight, style.letterSpacing, document.documentElement.dataset.theme]);
+      const profileIdentity = JSON.stringify([style.getPropertyValue('--reading-renderer-version').trim(), style.getPropertyValue('--font-reading').trim(), style.getPropertyValue('--font-reading-size').trim(), style.fontFamily, style.fontSize, style.fontWeight, style.fontStyle, style.lineHeight, style.letterSpacing, document.documentElement.dataset.theme]);
       const next: MeasurementLayout = { width, profileIdentity, responsiveVariant: style.getPropertyValue('--reading-responsive-variant').trim(), styleIdentity: JSON.stringify([fontGeneration.current, profileIdentity]), fonts: [{ font: `${style.fontStyle} ${style.fontWeight} ${style.fontSize} ${style.fontFamily}` }] };
       if (!layoutRef.current || measurementLayoutIdentity(layoutRef.current) !== measurementLayoutIdentity(next)) {
         activeMeasurement.current?.abort();
@@ -123,6 +123,7 @@ export function useReadingGeometry(input: {
     const observer = new ResizeObserver(update); observer.observe(canvas); observer.observe(parent);
     const fontsChanged = () => { fontGeneration.current++; update(); };
     const themeObserver = new MutationObserver(update); themeObserver.observe(document.documentElement, { attributes: true, attributeFilter: ['class', 'style', 'data-theme'] });
+    const appearanceHost = parent.closest('.app-shell'); if (appearanceHost) themeObserver.observe(appearanceHost, { attributes: true, attributeFilter: ['style'] });
     window.addEventListener('resize', update); document.fonts?.addEventListener('loadingdone', fontsChanged); update();
     return () => { observer.disconnect(); themeObserver.disconnect(); window.removeEventListener('resize', update); document.fonts?.removeEventListener('loadingdone', fontsChanged); };
   }, [input.parent]);

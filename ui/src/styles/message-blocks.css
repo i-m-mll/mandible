@@ -44,11 +44,6 @@
 /* msg-text-block — unified markdown text block (replaces .stream-text-block + .block-markdown) */
 .msg-text-block {
   color: var(--text-primary);
-}
-
-.msg-text-block {
-  font-family: var(--font-sans);
-  line-height: 1.6;
   font-weight: 400;
 }
 
@@ -76,7 +71,6 @@
   border: none;
   border-radius: var(--radius-chat-surface);
   padding: var(--space-2) var(--space-3);
-  font-size: var(--text-lg);
   color: var(--text-primary);
   word-break: break-word;
 }

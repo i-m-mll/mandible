@@ -1,15 +1,7 @@
-/* Shared presentation contract for sanitized, rendered Markdown. Keep this
- * stylesheet last so feature-local prose rules cannot accidentally turn a
- * fenced block back into an edge-to-edge band. Raw data/code previews do not
- * opt into this class. Every Markdown surface, including the live
- * `.markdown-document` renderer, reads at the chat message size. */
-.rendered-markdown,
-.markdown-document {
-  font-size: var(--text-lg);
-}
-
+/* The `marked` renderer's half of the Markdown contract; values come from
+ * `markdown-tokens.css`. Keep this stylesheet last so feature-local prose rules
+ * cannot override it. Raw data/code previews do not opt into this class. */
 .rendered-markdown {
-  line-height: 1.6;
   overflow-wrap: anywhere;
 }
 
@@ -30,18 +22,17 @@
   margin-block: 0 var(--space-3);
 }
 
-.rendered-markdown h1,
-.rendered-markdown h2,
-.rendered-markdown h3,
-.rendered-markdown h4,
-.rendered-markdown h5,
-.rendered-markdown h6 {
-  margin: var(--space-5) 0 var(--space-2);
-  color: var(--text-primary);
-  font-size: var(--text-xl);
-  font-weight: 600;
-  line-height: 1.3;
+.rendered-markdown :is(h1, h2, h3, h4, h5, h6) {
+  margin: var(--md-heading-space-before) 0 var(--md-heading-space-after);
+  color: var(--md-heading-color);
+  font-size: var(--md-h4);
+  font-weight: var(--md-heading-weight);
+  line-height: var(--md-heading-line-height);
 }
+
+.rendered-markdown h1 { font-size: var(--md-h1); }
+.rendered-markdown h2 { font-size: var(--md-h2); }
+.rendered-markdown h3 { font-size: var(--md-h3); }
 
 .rendered-markdown ul,
 .rendered-markdown ol {
@@ -58,9 +49,9 @@
 
 .rendered-markdown blockquote {
   margin-inline: 0;
-  padding: var(--space-1) 0 var(--space-1) var(--space-4);
-  border-inline-start: 3px solid var(--border-strong);
-  color: var(--text-secondary);
+  padding: var(--space-1) 0 var(--space-1) var(--md-quote-indent);
+  border-inline-start: var(--md-quote-border);
+  color: var(--md-quote-color);
 }
 
 .rendered-markdown blockquote > :first-child {
@@ -74,28 +65,28 @@
 .rendered-markdown table {
   width: 100%;
   overflow: hidden;
-  border: 1px solid var(--border-muted);
+  border: var(--md-table-border);
   border-spacing: 0;
-  border-radius: var(--radius-md);
-  background: var(--surface-card);
-  font-size: var(--text-sm);
+  border-radius: var(--md-table-radius);
+  background: var(--md-table-bg);
+  font-size: var(--md-table-size);
 }
 
 .rendered-markdown :where(th, td) {
-  padding: var(--space-2) var(--space-3);
-  border-block-end: 1px solid var(--border-faint);
+  padding: var(--md-table-cell-padding);
+  border-block-end: var(--md-table-rule);
   text-align: start;
   vertical-align: top;
 }
 
 .rendered-markdown :where(th, td) + :where(th, td) {
-  border-inline-start: 1px solid var(--border-faint);
+  border-inline-start: var(--md-table-rule);
 }
 
 .rendered-markdown th {
-  background: var(--surface-inset);
-  color: var(--text-primary);
-  font-weight: 600;
+  background: var(--md-table-header-bg);
+  color: var(--md-heading-color);
+  font-weight: var(--md-heading-weight);
 }
 
 .rendered-markdown tr:last-child td {
@@ -103,30 +94,30 @@
 }
 
 .rendered-markdown a {
-  color: var(--accent-fg);
+  color: var(--md-link-color);
   text-decoration: underline;
-  text-underline-offset: 2px;
+  text-underline-offset: var(--md-link-underline-offset);
 }
+
 .rendered-markdown code:not(pre code) {
   background: transparent;
   padding: 0;
   border-radius: 0;
+  font-family: var(--md-code-font);
+  font-size: var(--md-code-size);
 }
 
 .rendered-markdown pre {
   box-sizing: border-box;
-  inline-size: fit-content;
-  min-inline-size: min(20rem, 100%);
   max-inline-size: 100%;
-  margin: var(--space-3) 0;
-  padding: var(--space-3) var(--space-4);
+  padding: var(--md-code-pad-block) var(--md-code-pad-inline);
   overflow-x: auto;
-  border: 1px solid var(--border-muted);
-  border-radius: var(--radius-md);
-  background: var(--surface-code);
-  font-family: var(--font-mono);
-  font-size: var(--text-md);
-  line-height: 1.5;
+  border: var(--md-code-border);
+  border-radius: var(--md-code-radius);
+  background: var(--md-code-bg);
+  font-family: var(--md-code-font);
+  font-size: var(--md-code-size);
+  line-height: var(--md-code-line-height);
 }
 
 .rendered-markdown pre code {
