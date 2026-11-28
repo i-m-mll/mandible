@@ -247,11 +247,8 @@
 }
 
 .sidebar-search-filter__completions {
-  position: absolute;
-  top: calc(100% + 4px);
-  left: 0;
-  right: 0;
-  z-index: var(--z-anchored-menu);
+  position: fixed;
+  inset: auto;
   margin: 0;
   padding: 4px;
   list-style: none;

@@ -1,5 +1,5 @@
 import { Icon, type IconName } from '../icons/Icon';
-import { type ReactNode, useId, useRef, useState, type FocusEventHandler, type KeyboardEvent } from 'react';
+import { type ReactNode, useId, useLayoutEffect, useRef, useState, type FocusEventHandler, type KeyboardEvent } from 'react';
 import type { QueryCompletion } from '../../query/entity-filter';
 import { command, useRegisterCommands } from '../../commands';
 import { appTip } from './AppHoverTips';
@@ -67,6 +67,19 @@ export function SidebarSearchFilterHeader(props: SidebarSearchFilterHeaderProps)
   const completionId = useId();
   const [completing, setCompleting] = useState<{ caret: number; active: number } | null>(null);
   const completion = completing && props.complete ? props.complete(props.value, completing.caret) : null;
+  const completionRef = useRef<HTMLUListElement>(null);
+  const completionShown = Boolean(completion && completing);
+  // The list joins the top layer, above an open filter panel, and sits under the input.
+  useLayoutEffect(() => {
+    const list = completionRef.current;
+    const input = inputRef.current;
+    if (!completionShown || !list || !input) return;
+    const rect = input.getBoundingClientRect();
+    list.style.top = `${rect.bottom + 4}px`;
+    list.style.left = `${rect.left}px`;
+    list.style.width = `${rect.width}px`;
+    if (typeof list.showPopover === 'function' && !list.matches(':popover-open')) list.showPopover();
+  });
   const acceptCompletion = (index: number) => {
     if (!completion) return;
     const option = completion.options[index];
@@ -147,7 +160,7 @@ export function SidebarSearchFilterHeader(props: SidebarSearchFilterHeaderProps)
             onBlur={() => setCompleting(null)}
           />}
           {completion && completing ? (
-            <ul id={completionId} role="listbox" className="sidebar-search-filter__completions" aria-label={props.searchAriaLabel}>
+            <ul ref={completionRef} id={completionId} role="listbox" popover="manual" className="sidebar-search-filter__completions" aria-label={props.searchAriaLabel}>
               {completion.options.map((option, index) => (
                 <li
                   key={option.label}
