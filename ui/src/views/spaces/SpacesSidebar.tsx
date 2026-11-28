@@ -657,6 +657,7 @@ export function SpacesSidebar({
       {/* SCROLLING region — the `.view-sidebar__body` owns overflow; this just
           carries the test-id + content padding (no own scroll, no double bar). */}
       <SidebarArrangedList
+        selectedId={selectedSpaceId}
         className="spaces-tree__scroll"
         testId="spaces-tree-scroll"
         arrangement={arrangement}

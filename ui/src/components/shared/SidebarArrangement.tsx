@@ -36,6 +36,7 @@ import {
 } from './sidebar-order';
 import { SidebarGroupNode } from './SidebarGroupNode';
 import { SidebarItemOverflowMenu, SidebarItemPinAction } from './SidebarItemRow';
+import { SidebarRowWindow } from './SidebarRowWindow';
 
 const NO_PROJECTS = (): readonly string[] => [];
 
@@ -266,11 +267,10 @@ export function useSidebarCategories({ view, order, searching, rowLabel }: {
 export type SidebarCategoriesState = ReturnType<typeof useSidebarCategories>;
 
 /** A category's node: always shown, even empty, so it can take a dropped row. */
-export function SidebarCategoryNode({ categories, category, fold, bodyAs, children }: {
+export function SidebarCategoryNode({ categories, category, fold, children }: {
   categories: SidebarCategoriesState;
   category: SidebarCategory;
   fold: SidebarFold;
-  bodyAs?: 'div' | 'ul';
   children: ReactNode;
 }): JSX.Element {
   const key = `category:${category.id}`;
@@ -279,7 +279,6 @@ export function SidebarCategoryNode({ categories, category, fold, bodyAs, childr
       id={`sidebar-${key.replace(/[^A-Za-z0-9_-]/g, '-')}`}
       presentation="category"
       label={category.label}
-      bodyAs={bodyAs}
       expanded={fold.expanded(key)}
       onToggle={() => fold.toggle(key)}
       reorder={categories.reorder.binding(category.id)}
@@ -477,7 +476,7 @@ export function SidebarArrangedList<T>({
   fold,
   renderRow,
   projectAction,
-  bodyAs = 'div',
+  selectedId,
   className,
   leading,
   restAttributes,
@@ -487,7 +486,8 @@ export function SidebarArrangedList<T>({
   fold: SidebarFold;
   renderRow(row: T, context: SidebarArrangedRowContext<T>): ReactNode;
   projectAction?(projectId: string, label: string): { label: string; icon: ReactNode; onPress(): void };
-  bodyAs?: 'div' | 'ul';
+  /** The selected row's id; its row stays mounted while the list is windowed. */
+  selectedId: string | null;
   className?: string;
   /** Content above Pinned, such as a leading action row. */
   leading?: ReactNode;
@@ -514,7 +514,9 @@ export function SidebarArrangedList<T>({
       drag: pinned ? undefined : categories.dragSource(id),
     });
   };
-  const Rows = bodyAs;
+  const rows = (section: SidebarItemSection<T>) => (section.rows.length === 0 ? null : (
+    <SidebarRowWindow rows={section.rows} getId={getId} keptId={selectedId} renderRow={(item) => row(section, item)} />
+  ));
   const categorySections = arrangement.sections.filter((section) => section.kind === 'category');
   return (
     <div className={className} data-testid={testId} {...projectReorder.list} {...categories.dropTarget(null).handlers}>
@@ -533,16 +535,15 @@ export function SidebarArrangedList<T>({
                   categories={categories}
                   category={categories.list.find((candidate) => candidate.id === category.categoryId)!}
                   fold={fold}
-                  bodyAs={bodyAs}
                 >
-                  {category.rows.map((item) => row(category, item))}
+                  {rows(category)}
                 </SidebarCategoryNode>
               ))}
             </div>
           );
         }
         if (section.kind === 'rest') {
-          return <Rows key={section.key} className="sidebar-arranged-list__rest" {...restAttributes}>{section.rows.map((item) => row(section, item))}</Rows>;
+          return <div key={section.key} className="sidebar-arranged-list__rest" {...restAttributes}>{rows(section)}</div>;
         }
         const expanded = fold.expanded(section.key);
         const projectId = section.kind === 'group' ? section.projectId : null;
@@ -550,10 +551,9 @@ export function SidebarArrangedList<T>({
           id: `sidebar-${section.key.replace(/[^A-Za-z0-9_-]/g, '-')}`,
           derived: true,
           label: section.kind === 'pinned' ? 'Pinned' : section.label,
-          bodyAs,
           expanded,
           onToggle: () => fold.toggle(section.key),
-          children: section.rows.map((item) => row(section, item)),
+          children: rows(section),
         };
         if (projectId === null) {
           return (

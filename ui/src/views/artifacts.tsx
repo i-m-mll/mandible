@@ -402,6 +402,7 @@ export function ArtifactsView({
       >
               {listQuery.isSuccess && arrangement.sections.length === 0 && <div className="artifacts-sidebar__empty">No artifacts</div>}
               <SidebarArrangedList
+                selectedId={selectedSeriesRef}
                 arrangement={arrangement}
                 fold={fold}
                 renderRow={(entry, place) => {

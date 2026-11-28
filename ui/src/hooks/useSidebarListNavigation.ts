@@ -20,6 +20,8 @@ export function useSidebarListNavigation<T>(
   getItemNavigationProps: (item: T, index: number) => SidebarListItemNavigationProps;
 } {
   const itemRefs = useRef(new Map<string, HTMLElement>());
+  /** The row keyboard navigation moved to before it was mounted; it takes focus when it mounts. */
+  const pendingFocusRef = useRef<string | null>(null);
 
   const getItemNavigationProps = (item: T, index: number): SidebarListItemNavigationProps => {
     const key = options.getKey(item);
@@ -28,6 +30,11 @@ export function useSidebarListNavigation<T>(
       ref: (element) => {
         if (element) {
           itemRefs.current.set(key, element);
+          if (pendingFocusRef.current === key) {
+            pendingFocusRef.current = null;
+            element.focus({ preventScroll: true });
+            element.scrollIntoView?.({ block: 'nearest' });
+          }
         } else {
           itemRefs.current.delete(key);
         }
@@ -45,7 +52,9 @@ export function useSidebarListNavigation<T>(
         if (nextIndex === index) return;
         const nextItem = options.items[nextIndex];
         options.onSelect(nextItem);
-        const nextElement = itemRefs.current.get(options.getKey(nextItem));
+        const nextKey = options.getKey(nextItem);
+        const nextElement = itemRefs.current.get(nextKey);
+        pendingFocusRef.current = nextElement ? null : nextKey;
         nextElement?.focus({ preventScroll: true });
         nextElement?.scrollIntoView?.({ block: 'nearest' });
       },

@@ -1266,6 +1266,7 @@ export function WorkOverviewView({
               </div> : null
             ) : (
               <SidebarArrangedList
+                selectedId={selectedRepo?.repoId ?? null}
                 arrangement={arrangement}
                 fold={fold}
                 renderRow={({ repo, repoId, repoTitle, branches, activity, totalBranches }, place) => {

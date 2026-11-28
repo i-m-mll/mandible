@@ -464,6 +464,7 @@ export function CollectionsSidebar({
         ) : (
           <>
             <SidebarArrangedList
+              selectedId={selectedGroupId ?? selectedCollectionId}
               arrangement={orderedArrangement}
               fold={fold}
               restAttributes={topLevelReorder.list}

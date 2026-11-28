@@ -1263,6 +1263,7 @@ export function TasksView({ sidebarHidden, initialTaskKey }: TasksViewProps): JS
           <div className="tasks-sidebar__empty">No tasks match your search and filters.</div>
         ) : (
           <SidebarArrangedList
+            selectedId={selected?.key ?? null}
             arrangement={arrangement}
             fold={fold}
             renderRow={(item, place) => (

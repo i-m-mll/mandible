@@ -3023,6 +3023,7 @@ export function AuthQueueView({
                 </div>
               ) : (
                 <SidebarArrangedList
+                  selectedId={selectedId}
                   arrangement={arrangement}
                   fold={fold}
                   renderRow={(request, place) => (

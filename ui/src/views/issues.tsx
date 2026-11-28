@@ -866,6 +866,7 @@ export function IssuesView({
           </div>
         ) : (
           <SidebarArrangedList
+            selectedId={selectedItemId}
             className="issues-list"
             arrangement={arrangement}
             fold={fold}
