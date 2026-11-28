@@ -1002,51 +1002,7 @@
 }
 
 .message-actions__overflow-menu {
-  margin: 0;
-  background: var(--bg-card);
-  border: 1px solid var(--neutral-alpha-10);
-  border-radius: var(--radius-chat-surface);
-  padding: 5px;
-  min-width: 160px;
-  box-shadow: var(--shadow-soft);
   pointer-events: auto;
-  font-family: var(--font-ui);
-  font-size: var(--font-ui-size);
-}
-
-.message-actions__overflow-item {
-  display: flex;
-  align-items: center;
-  gap: var(--space-2);
-  width: 100%;
-  padding: 7px 8px;
-  background: transparent;
-  border: 0;
-  border-radius: var(--radius-chat-surface);
-  font: inherit;
-  color: var(--text-primary);
-  cursor: pointer;
-  text-align: left;
-  white-space: nowrap;
-  transition: color 0.1s ease;
-}
-
-.message-actions__overflow-item:is(:hover, :focus-visible):not(:disabled) {
-  background: var(--neutral-alpha-05);
-}
-
-.message-actions__overflow-item:focus-visible {
-  outline: 2px solid var(--border-focus);
-  outline-offset: -2px;
-}
-
-.message-actions__overflow-item:disabled {
-  opacity: .45;
-  cursor: not-allowed;
-}
-
-.message-actions__overflow-item > .app-icon {
-  flex: 0 0 auto;
 }
 
 /* Bug: 02d701a — Selected message highlight */

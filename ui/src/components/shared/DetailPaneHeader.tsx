@@ -2,7 +2,7 @@ import { FadeText, StatusIndicator } from '@window-shell/react/indicators';
 import { useContext, useMemo, useRef, useState, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { entityHref, type EntityKind } from '../../../../src/app-routes';
-import { useRegisterCommands, type MandibleCommand } from '../../commands';
+import { command, useRegisterCommands, type MandibleCommand, type RegistryCommand } from '../../commands';
 import { useAnchoredMenu } from '../../hooks/useAnchoredMenu';
 import { shortIdentityRef } from '../../identity-refs';
 import { Icon } from '../icons/Icon';
@@ -343,8 +343,8 @@ function EntityMenu({ identity, versions, menu, registered }: {
   const id = identity.ref;
   const link = identity.link && new URL(entityHref(identity.link.entity, identity.link.ref), window.location.origin).href;
   const copyCommands = useMemo(() => {
-    const copy = (commandId: string, title: string, label: string, value: string): MandibleCommand => ({
-      id: commandId, title, label, context: 'view', enabled: true,
+    const copy = (commandId: 'detail.copyId' | 'detail.copyLink', label: string, value: string) => command(commandId, {
+      label, enabled: true,
       run: () => {
         copyText(value).then(
           () => setCopyFailure(null),
@@ -353,8 +353,8 @@ function EntityMenu({ identity, versions, menu, registered }: {
       },
     });
     return [
-      copy('detail.copyId', 'Copy ID', `Copy ${id}`, id),
-      ...(link ? [copy('detail.copyLink', 'Copy link', `Copy link to ${id}`, link)] : []),
+      copy('detail.copyId', `Copy ${id}`, id),
+      ...(link ? [copy('detail.copyLink', `Copy link to ${id}`, link)] : []),
     ];
   }, [id, link]);
   const versionCommands = useVersionFollowCommands(versions);
@@ -393,13 +393,13 @@ function EntityMenu({ identity, versions, menu, registered }: {
   );
 }
 
-const NO_COMMANDS: readonly MandibleCommand[] = [];
+const NO_COMMANDS: readonly RegistryCommand[] = [];
 
 /**
  * Pin the shown version while following the newest; follow the newest again while pinned. The commands change only when
  * what they offer changes, and always act through the latest `versions`.
  */
-function useVersionFollowCommands(versions: DetailPaneHeaderVersions | undefined): readonly MandibleCommand[] {
+function useVersionFollowCommands(versions: DetailPaneHeaderVersions | undefined): readonly RegistryCommand[] {
   const latest = useRef(versions);
   latest.current = versions;
   const following = versions?.follow?.following;
@@ -410,14 +410,12 @@ function useVersionFollowCommands(versions: DetailPaneHeaderVersions | undefined
     if (following) {
       if (!shown) return NO_COMMANDS;
       const { id, number } = shown;
-      return [{
-        id: 'detail.pinVersion', title: `Pin v${number}`, label: `Pin ${label} v${number}`,
-        context: 'view', enabled: true, run: () => latest.current?.onSelect(id),
-      }];
+      return [command('detail.pinVersion', {
+        display: number, label: `Pin ${label} v${number}`, enabled: true, run: () => latest.current?.onSelect(id),
+      })];
     }
-    return [{
-      id: 'detail.followLatest', title: 'Follow latest', label: `Follow the latest ${label}`,
-      context: 'view', enabled: true, run: () => latest.current?.follow?.onFollow(),
-    }];
+    return [command('detail.followLatest', {
+      label: `Follow the latest ${label}`, enabled: true, run: () => latest.current?.follow?.onFollow(),
+    })];
   }, [following, shown?.id, shown?.number, label]);
 }

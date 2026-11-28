@@ -1,4 +1,4 @@
-import { useRegisterCommands, type MandibleCommand } from '../commands';
+import { command, useRegisterCommands } from '../commands';
 import { NativeSelect } from '../components/shared/NativeSelect';
 import { CommitInput } from '../components/shared/CommitInput';
 import { Icon } from '../components/icons/Icon';
@@ -1562,14 +1562,11 @@ export function TimelineView({ repos, params, sidebarHidden = false, refreshToke
     selectRow(next);
   }, [selectRow, viewState.selectedRowOccurrenceId, visibleRows]);
 
-  const stepCommand = (id: string, title: string, key: string, step: () => void): MandibleCommand => ({
-    id: `timeline.${id}`, title, context: 'view', shortcut: { key }, repeats: true, enabled: true, run: step,
-  });
   useRegisterCommands([
-    stepCommand('nextEvent', 'Next event', 'ArrowRight', () => navigateEvent(1)),
-    stepCommand('previousEvent', 'Previous event', 'ArrowLeft', () => navigateEvent(-1)),
-    stepCommand('nextRow', 'Next row', 'ArrowDown', () => navigateRow(1)),
-    stepCommand('previousRow', 'Previous row', 'ArrowUp', () => navigateRow(-1)),
+    command('timeline.nextEvent', { enabled: true, run: () => navigateEvent(1) }),
+    command('timeline.previousEvent', { enabled: true, run: () => navigateEvent(-1) }),
+    command('timeline.nextRow', { enabled: true, run: () => navigateRow(1) }),
+    command('timeline.previousRow', { enabled: true, run: () => navigateRow(-1) }),
   ]);
 
   const axisTicks = useMemo(() => {

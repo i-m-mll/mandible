@@ -91,7 +91,7 @@ it.each(['user', 'assistant', 'system'] as const)('copies an exact %s message li
   const copyMessageLink = (blockId: string) => { void navigator.clipboard.writeText(messageLinkUrl(window.location.href, 'copy-conversation', blockId)); };
   const view = render(<ChatSurface events={[{ type: 'chat:item', item }]} streaming={true} onCopyMessageLink={copyMessageLink} />);
   fireEvent.contextMenu(await screen.findByText('Live message', visible));
-  expect((screen.getByRole('menuitem', { name: 'Copy link' }) as HTMLButtonElement).disabled).toBe(true);
+  expect(screen.getByRole('menuitem', { name: 'Copy link' }).getAttribute('aria-disabled')).toBe('true');
 
   fireEvent.keyDown(screen.getByRole('menu'), { key: 'Escape' });
   view.rerender(<ChatSurface events={[canonicalEvent(item, 'cblk:copy-conversation:42', { position: 42 })]} streaming={false} onCopyMessageLink={copyMessageLink} />);

@@ -1,4 +1,6 @@
 import { NativeSelect } from '../../components/shared/NativeSelect';
+import { command, unless, useRegisterCommands } from '../../commands';
+import { CommandMenuItems } from '../../components/shared/CommandMenuItems';
 import { Icon } from '../../components/icons/Icon';
 // SpaceCanvas — the NODE half of the editable Spaces canvas renderer (umbrella
 // de56ffa, child 1dfa2e1).
@@ -977,6 +979,11 @@ export function SpaceCanvas(props: SpaceCanvasProps): JSX.Element {
     },
     [selection, items, protectPositionsUntilAck, scheduleFlush],
   );
+  const canvasCommands = [
+    command('spaces.arrangeAll', { enabled: true, run: () => handleArrange('all') }),
+    command('spaces.arrangeSelected', { ...unless(selection.size === 0 && 'Nothing selected'), run: () => handleArrange('selected') }),
+  ];
+  useRegisterCommands(canvasCommands);
 
   // --- "Add items" picker: immediately place a canvas occurrence per new item ---
   const afterAddItem = useCallback(
@@ -1111,38 +1118,9 @@ export function SpaceCanvas(props: SpaceCanvasProps): JSX.Element {
             ...
           </button>
           {actionsMenuOpen && (
-            <div
-              ref={actionsMenuRef}
-              className="space-canvas__overflow-menu app-anchored-menu"
-              role="menu"
-              popover="manual"
-              style={actionsMenuStyle}
-            >
-              <button
-                type="button"
-                role="menuitem"
-                className="space-canvas__overflow-item"
-                onClick={() => {
-                  handleArrange('all');
-                  setActionsMenuOpen(false);
-                }}
-                data-testid="space-canvas-arrange-all"
-              >
-                Arrange all
-              </button>
-              <button
-                type="button"
-                role="menuitem"
-                className="space-canvas__overflow-item"
-                onClick={() => {
-                  handleArrange('selected');
-                  setActionsMenuOpen(false);
-                }}
-                disabled={selection.size === 0}
-                data-testid="space-canvas-arrange-selected"
-              >
-                Re-layout selected
-              </button>
+            <div ref={actionsMenuRef} className="detail-pane-menu app-anchored-menu" role="menu" popover="manual"
+              style={actionsMenuStyle}>
+              <CommandMenuItems commands={canvasCommands} onClose={() => setActionsMenuOpen(false)} />
             </div>
           )}
         </div>

@@ -902,11 +902,6 @@
     flex-wrap: wrap;
   }
 
-  .auth-detail__actions-menu {
-    left: 0;
-    right: auto;
-  }
-
   .auth-card__right-col {
     min-height: 200px;
   }

@@ -39,7 +39,7 @@ import { useProjectionQuery } from "../query/useProjectionQuery";
 import { invalidateProjectionQueries } from "../query/projectionRefresh";
 import { LoadingSkeleton } from '../components/LoadingSkeleton';
 import { DetailPaneHeader, metadataItems } from '../components/shared/DetailPaneHeader';
-import { RegisteredCommands, type MandibleCommand } from '../commands';
+import { command, RegisteredCommands, type RegistryCommand } from '../commands';
 import { DetailPaneShell, type DetailPanePresentation } from '../components/shared/DetailPaneShell';
 import { currentRoute, replaceRoute, routeWithParams } from '../routing';
 import { unlisted } from '../components/shared/status';
@@ -821,12 +821,12 @@ export function GraphDetailPane({
     if (annotation.target.startsWith('artifact:')) onNavigate('artifact', annotation.target);
   };
   const openNode = (target: string) => onNavigate(node.type, target, node.repo_id ?? node.repo);
-  const nodeCommands: MandibleCommand[] = [
-    ...(canNavigate ? [{ id: 'graph.openNode', title: 'Open', label: `Open ${node.label}`, context: 'view' as const, enabled: true as const, run: () => openNode(node.id) }] : []),
-    ...(node.actions ?? []).map((action): MandibleCommand => {
+  const nodeCommands: RegistryCommand[] = [
+    ...(canNavigate ? [command('graph.openNode', { label: `Open ${node.label}`, enabled: true, run: () => openNode(node.id) })] : []),
+    ...(node.actions ?? []).map((action): RegistryCommand => {
       const opensNode = action.kind === 'navigate' || (action.kind === 'preview' && (node.type === 'artifact' || node.type === 'report'));
       const title = `${action.label}${action.requires_auth ? ' *' : ''}`;
-      const id = `graph.action.${action.id}`;
+      const id = `graph.action:${action.id}` as const;
       return action.disabled || !opensNode
         ? { id, title, context: 'view', enabled: false, reason: action.description, run: () => undefined }
         : { id, title, context: 'view', enabled: true, run: () => openNode(action.target ?? node.id) };

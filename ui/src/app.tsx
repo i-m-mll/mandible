@@ -2,7 +2,9 @@ import { IntegrationIntroduction } from './components/AgentIntegrations';
 import { SESSION_OPEN_TARGET_SETTING, SessionOpenTargetContext, sessionOpenTarget } from './session-open-target';
 import { Icon, type IconName } from './components/icons/Icon';
 import { AppHoverTips, appTip } from './components/shared/AppHoverTips';
-import { CommandRegistryProvider, RegisteredCommands, useShortcutOverrides, type MandibleCommand } from './commands';
+import { command, CommandRegistryProvider, RegisteredCommands, unless, useShortcutOverrides, type CatalogueCommand } from './commands';
+import type { RailSlot } from './command-catalogue';
+import { VIEW_TITLES } from './view-titles';
 import { NativeTopBarBand } from './components/NativeTopBarBand';
 import { useAppHistory } from './hooks/useAppHistory';
 import { AppFrame } from './app-frame';
@@ -1052,7 +1054,7 @@ function App(): JSX.Element {
     }
   }, [instanceInfo?.allowed_effects]);
 
-  const { overrides: shortcutOverrides, refresh: refreshShortcutOverrides } = useShortcutOverrides(
+  const shortcutPreferences = useShortcutOverrides(
     Boolean(instanceInfo && canEditUserPreferences(instanceInfo)),
   );
 
@@ -1320,7 +1322,7 @@ function App(): JSX.Element {
         return;
       }
       if (data.key === 'shortcut_overrides') {
-        refreshShortcutOverrides(data.revision as number);
+        shortcutPreferences.refresh(data.revision as number);
         return;
       }
       if (
@@ -1509,7 +1511,7 @@ function App(): JSX.Element {
       outputCoalescer.dispose();
       client.close();
     };
-  }, [accessReady, daemonMonitor, loadDashboardBadges, refreshRailOrder, refreshAppearance, refreshShortcutOverrides]);
+  }, [accessReady, daemonMonitor, loadDashboardBadges, refreshRailOrder, refreshAppearance, shortcutPreferences.refresh]);
 
   // Fallback polling: periodically fetch fresh data so the UI stays current
   // even if the SSE connection drops events or disconnects silently.
@@ -1722,7 +1724,7 @@ function App(): JSX.Element {
   const sessionOverviewNavItem: NavItem = {
     tab: 'overview',
     label: 'Session',
-    title: 'Session Overview',
+    title: VIEW_TITLES.overview,
     icon: 'sessionOverview',
   };
   const showSessionOverviewNav = agentPageBinding !== null;
@@ -1732,20 +1734,20 @@ function App(): JSX.Element {
     {
       tab: 'console',
       label: 'Chat',
-      title: 'Chat',
+      title: VIEW_TITLES.console,
       badge: badges.console,
       icon: 'chat',
     },
     {
       tab: 'timeline',
       label: 'Timeline',
-      title: 'Timeline',
+      title: VIEW_TITLES.timeline,
       icon: 'timeline',
     },
     {
       tab: 'auth',
       label: 'Approvals',
-      title: 'Approvals',
+      title: VIEW_TITLES.auth,
       badge: badges.auth,
       badgeClass: 'tab-badge--auth',
       icon: 'auth',
@@ -1753,31 +1755,31 @@ function App(): JSX.Element {
     {
       tab: 'issues',
       label: 'Issues',
-      title: 'Issues',
+      title: VIEW_TITLES.issues,
       icon: 'issues',
     },
     {
       tab: 'artifacts',
       label: 'Artifacts',
-      title: 'Artifacts',
+      title: VIEW_TITLES.artifacts,
       icon: 'artifacts',
     },
     {
       tab: 'spaces',
       label: 'Spaces',
-      title: 'Spaces',
+      title: VIEW_TITLES.spaces,
       icon: 'spaces',
     },
     {
       tab: 'briefing',
       label: 'Briefing',
-      title: 'Briefing',
+      title: VIEW_TITLES.briefing,
       icon: 'briefing',
     },
     {
       tab: 'notifications',
       label: 'Notifications',
-      title: 'Notifications',
+      title: VIEW_TITLES.notifications,
       badge: badges.notifications,
       icon: 'notifications',
     },
@@ -1787,20 +1789,20 @@ function App(): JSX.Element {
     {
       tab: 'work',
       label: 'Projects',
-      title: 'Projects',
+      title: VIEW_TITLES.work,
       badge: badges.work,
       icon: 'projects',
     },
     {
       tab: 'graph',
       label: 'Graph',
-      title: 'Graph',
+      title: VIEW_TITLES.graph,
       icon: 'graph',
     },
     {
       tab: 'tasks',
       label: 'Tasks',
-      title: 'Tasks',
+      title: VIEW_TITLES.tasks,
       badge: badges.tasks,
       badgeClass: 'tab-badge--tasks-attention',
       icon: 'tasks',
@@ -2120,45 +2122,28 @@ function App(): JSX.Element {
     ...orderedRailItems(false),
     ...state.settings.show_experimental_features !== 'false' ? orderedRailItems(true) : [],
   ];
-  const viewCommand = (tab: ViewTab, title: string, key?: string): MandibleCommand => ({
-    id: `view.${tab}`, title: `Go to ${title}`, shortcut: key === undefined ? undefined : { key, control: true },
-    enabled: true, run: () => goToView(tab),
-  });
   const historyCommands = {
-    back: {
-      id: 'history.back', title: 'Back', shortcut: { key: '[', primary: true },
-      ...navigation.canBack ? { enabled: true } : { enabled: false, reason: 'No earlier page' },
-      run: navigation.back,
-    },
-    forward: {
-      id: 'history.forward', title: 'Forward', shortcut: { key: ']', primary: true },
-      ...navigation.canForward ? { enabled: true } : { enabled: false, reason: 'No later page' },
-      run: navigation.forward,
-    },
-  } satisfies Record<string, MandibleCommand>;
+    back: command('history.back', { ...unless(!navigation.canBack && 'No earlier page'), run: navigation.back }),
+    forward: command('history.forward', { ...unless(!navigation.canForward && 'No later page'), run: navigation.forward }),
+  } satisfies Record<string, CatalogueCommand>;
   const sidebarCommands = {
-    view: {
-      id: 'sidebar.view', title: viewSidebarOpen ? 'Hide view sidebar' : 'Show view sidebar',
-      shortcut: { key: 'B', primary: true },
-      ...viewSidebarAvailable ? { enabled: true } : { enabled: false, reason: 'This view has no sidebar' },
-      run: () => toggleViewSidebar(),
-    },
-    right: {
-      id: 'sidebar.right', title: `${rightSidebarOpen ? 'Hide' : 'Show'} ${rightSidebar.ariaLabel}`,
-      shortcut: { key: 'B', primary: true, alt: true },
-      ...rightSidebarAvailable ? { enabled: true } : { enabled: false, reason: 'Settings has no right sidebar' },
-      run: () => setRightSidebarOpen(!rightSidebarOpen),
-    },
-  } satisfies Record<string, MandibleCommand>;
-  const themeCommands = (['system', 'light', 'dark'] as const).map((mode): MandibleCommand => ({
-    id: `theme.${mode}`, title: `Use ${mode} theme`,
-    ...mode === appThemeMode ? { enabled: false, reason: 'Already in use' } : { enabled: true },
-    run: () => { void saveAppTheme(mode); },
+    view: command('sidebar.view', {
+      display: viewSidebarOpen, ...unless(!viewSidebarAvailable && 'This view has no sidebar'), run: () => toggleViewSidebar(),
+    }),
+    right: command('sidebar.right', {
+      display: { open: rightSidebarOpen, name: rightSidebar.ariaLabel },
+      ...unless(!rightSidebarAvailable && 'Settings has no right sidebar'), run: () => setRightSidebarOpen(!rightSidebarOpen),
+    }),
+  } satisfies Record<string, CatalogueCommand>;
+  const themeCommands = (['system', 'light', 'dark'] as const).map((mode) => command(`theme.${mode}`, {
+    ...unless(mode === appThemeMode && 'Already in use'), run: () => { void saveAppTheme(mode); },
   }));
-  const windowCommands: MandibleCommand[] = [
-    ...railNavItems.map((item, index) => viewCommand(item.tab, item.title, index < 8 ? String(index + 1) : undefined)),
-    viewCommand('settings', 'Settings', '9'),
-    viewCommand('logs', 'Logs', '0'),
+  const windowCommands: CatalogueCommand[] = [
+    ...railNavItems.slice(0, 12).map((item, index) => command(`view.rail${index + 1 as RailSlot}`, {
+      display: item.title, enabled: true, run: () => goToView(item.tab),
+    })),
+    command('view.settings', { enabled: true, run: () => goToView('settings') }),
+    command('view.logs', { enabled: true, run: () => goToView('logs') }),
     historyCommands.back, historyCommands.forward, sidebarCommands.view, sidebarCommands.right, ...themeCommands,
   ];
   const renderTabPanel = (tab: RenderableTab, children: ReactNode): JSX.Element | null => {
@@ -2183,7 +2168,7 @@ function App(): JSX.Element {
   };
 
   const renderAppShell = (children: ReactNode): JSX.Element => (
-    <CommandRegistryProvider overrides={shortcutOverrides} suspended={daemonUnavailable}>
+    <CommandRegistryProvider shortcuts={shortcutPreferences} suspended={daemonUnavailable}>
       <AppShellProvider value={appShellContext}>
       <RegisteredCommands commands={windowCommands} />
       <div

@@ -324,33 +324,6 @@
   flex-shrink: 0;
 }
 
-.conv-actions__menu {
-  min-width: 180px;
-  padding: 6px;
-  border: 1px solid var(--neutral-alpha-10);
-  border-radius: 8px;
-  background: var(--bg-card);
-  box-shadow: var(--shadow-soft);
-}
-
-.conv-actions__menu button {
-  width: 100%;
-  display: block;
-  padding: 7px 9px;
-  border: 0;
-  border-radius: 6px;
-  background: transparent;
-  color: var(--text-primary);
-  cursor: pointer;
-  text-align: left;
-  font-family: var(--font-sans);
-  font-size: 13px;
-}
-
-.conv-actions__menu button:hover {
-  background: var(--neutral-alpha-06);
-}
-
 .chat-live-detail__pane {
   flex: 1;
   min-height: 0;

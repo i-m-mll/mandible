@@ -30,7 +30,8 @@ import type {
 import { AgentDispatchDialog } from '../agent-dispatch/AgentDispatchDialog';
 import { LedgerRenderedBody } from './LedgerRenderedBody';
 import { IssueFooter } from './IssueFooter';
-import { useRegisterCommands, type MandibleCommand } from '../../commands';
+import { command as catalogueCommand, unless, useRegisterCommands, type CatalogueCommand, type RegistryCommand } from '../../commands';
+import type { CatalogueId } from '../../command-catalogue';
 import { AttributionIdentity } from '../shared/DetailHeaderIdentity';
 import { DetailPaneHeader } from '../shared/DetailPaneHeader';
 import { DetailPaneModal } from '../shared/DetailPaneModal';
@@ -321,29 +322,28 @@ export function LedgerIssueDetail({
     }
   };
 
-  const issueCommands = useMemo((): MandibleCommand[] => {
-    const command = (id: string, title: string, run: () => void, guarded = true): MandibleCommand => (
-      guarded && busy
-        ? { id: `issue.${id}`, title, context: 'view', enabled: false, reason: 'An issue action is in progress', run }
-        : { id: `issue.${id}`, title, context: 'view', enabled: true, run }
-    );
-    const commands: MandibleCommand[] = [];
-    if (liveSession) commands.push(command('openConsole', 'Open console', () => navigateTo(viewHref('console', { session: liveSession.id })), false));
-    if (!isInitialDetail && !liveSession && onStartAgent) commands.push(command('resumeWork', 'Resume work', () => void onStartAgent()));
-    if (!isInitialDetail) commands.push(command('launchAgent', 'Launch agent…', () => setLaunchAgentOpen(true)));
-    if (onAddComment) commands.push(command('addComment', 'Add comment', () => setShowComposer(true)));
-    if (hasIssueWorkNotes) commands.push(command('workingNotes', 'Working notes', () => setWorkNotesOpen(true), false));
-    if (onAddToSpace) commands.push(command('addToSpace', 'Add to Space', onAddToSpace));
-    if (pinsLoaded) commands.push(command('hidePins', 'Hide pins', () => void hidePins(), false));
-    else if (pinnableNotes.length > 0) commands.push(command('showPins', 'Show pins', () => void showPins(pinnableNotes[0]!), false));
-    if (onShowChildren && umbrellaChildren.length > 0) commands.push(command('showChildren', 'Show children', () => onShowChildren(detail)));
-    if (detail.auth_requests.length > 0) commands.push(command('approvalEvidence', 'Approval evidence', () => setAuthEvidenceOpen(true), false));
+  const issueCommands = useMemo((): CatalogueCommand[] => {
+    type IssueCommandId = CatalogueId & `issue.${string}`;
+    const command = (id: IssueCommandId, run: () => void, guarded = true): CatalogueCommand => catalogueCommand(id, {
+      ...unless(guarded && busy && 'An issue action is in progress'), run,
+    });
+    const commands: CatalogueCommand[] = [];
+    if (liveSession) commands.push(command('issue.openConsole', () => navigateTo(viewHref('console', { session: liveSession.id })), false));
+    if (!isInitialDetail && !liveSession && onStartAgent) commands.push(command('issue.resumeWork', () => void onStartAgent()));
+    if (!isInitialDetail) commands.push(command('issue.launchAgent', () => setLaunchAgentOpen(true)));
+    if (onAddComment) commands.push(command('issue.addComment', () => setShowComposer(true)));
+    if (hasIssueWorkNotes) commands.push(command('issue.workingNotes', () => setWorkNotesOpen(true), false));
+    if (onAddToSpace) commands.push(command('issue.addToSpace', onAddToSpace));
+    if (pinsLoaded) commands.push(command('issue.hidePins', () => void hidePins(), false));
+    else if (pinnableNotes.length > 0) commands.push(command('issue.showPins', () => void showPins(pinnableNotes[0]!), false));
+    if (onShowChildren && umbrellaChildren.length > 0) commands.push(command('issue.showChildren', () => onShowChildren(detail)));
+    if (detail.auth_requests.length > 0) commands.push(command('issue.approvalEvidence', () => setAuthEvidenceOpen(true), false));
     if (onSetStatus && detail.status === 'open') {
       for (const resolution of LEDGER_ISSUE_CLOSE_RESOLUTIONS) {
-        commands.push(command(`close.${resolution}`, `Close as ${resolution}`, () => void onSetStatus('closed', resolution)));
+        commands.push(command(`issue.close.${resolution}`, () => void onSetStatus('closed', resolution)));
       }
     }
-    if (onSetStatus && detail.status === 'closed') commands.push(command('reopen', 'Reopen issue', () => void onSetStatus('open')));
+    if (onSetStatus && detail.status === 'closed') commands.push(command('issue.reopen', () => void onSetStatus('open')));
     return commands;
   }, [busy, detail, liveSession, isInitialDetail, onStartAgent, onAddComment, hasIssueWorkNotes, onAddToSpace, pinsLoaded,
     pinnableNotes.length, onShowChildren, umbrellaChildren.length, onSetStatus]);
@@ -1193,7 +1193,7 @@ function issueMetadata(detail: LedgerIssueDetailProjection): { label: string; va
   return rows;
 }
 
-const NO_COMMANDS: readonly MandibleCommand[] = [];
+const NO_COMMANDS: readonly RegistryCommand[] = [];
 
 
 

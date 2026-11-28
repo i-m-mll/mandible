@@ -1,4 +1,8 @@
-import { ArrowUp, Check, ChevronLeft, ChevronRight, Pencil } from 'lucide-react';
+import { ArrowUp, Pencil } from 'lucide-react';
+import {
+  command, unless, useRegisterCommands, type CatalogueCommand, type EntityCommand, type MandibleCommand,
+} from '../../commands';
+import { CommandMenuItems } from '../../components/shared/CommandMenuItems';
 import { DetailPaneIconAction } from '../../components/shared/DetailPaneIconAction';
 import { DocumentChangeActions } from '../../components/shared/DocumentChangeActions';
 import { DocumentCommentsButton, useDocumentComments } from '../../components/shared/DocumentComments';
@@ -624,6 +628,39 @@ export function BriefingDocumentRenderer({
       ? comparisonBranches.find(branch => branch.commit === comparisonDefault.commit)?.name ?? comparisonDefault.commit.slice(0, 8)
       : matchingRound && matchingRound.round.id === round?.document?.previous_round_id ? 'previous round'
         : matchingRound?.label ?? (comparisonVersionRef ? `version ${shortRouteId(comparisonVersionRef).replace(/^artifact-version:/, '')}` : null);
+  const compareCommand = (key: string, title: string, value: string, checked: boolean): EntityCommand => ({
+    id: `briefing.compare:${key}`, title, context: 'view', checked, enabled: true, run: () => chooseComparison(value),
+  });
+  const branchComparison = (branch: { name: string; commit: string }, title: string) =>
+    compareCommand(branch.name, title, `${branch.name} ${branch.commit}`, comparisonCommit === branch.commit);
+  const menuComparisons: EntityCommand[] = round ? [
+    ...defaultComparisonLabel && (defaultComparison || displayContext?.proposalBundleId && comparisonChoice)
+      ? [compareCommand('default', `Compare with ${defaultComparisonLabel}`, '', !comparisonChoice)] : [],
+    ...menuBranches.map(branch => branchComparison(branch, `Compare with ${branch.name}`)),
+  ] : [];
+  const pickerComparisons = comparisonBranches.map(branch => branchComparison(branch, branch.name));
+  const branchPickerBack: MandibleCommand = {
+    id: 'briefing.closeBranchPicker', title: 'Compare with', icon: 'menuBack', enabled: true,
+    run: () => { setBranchPicker(false); setActionsOpen(true); },
+  };
+  const branchPickerOpen: MandibleCommand = {
+    id: 'briefing.openBranchPicker', title: 'Another branch…', enabled: true,
+    run: () => { setBranchPicker(true); setActionsOpen(true); },
+  };
+  const clearDisabled = busy || clearBusy || pendingSuggestion
+    || (!round?.selected_submission_overlay && pendingAnnotations.length > 0 && !canMutate);
+  const briefingCommands: CatalogueCommand[] = round ? [
+    ...userKind === 'human' ? [command('briefing.rename', { enabled: true, run: openRename })] : [],
+    ...round.latest_submission_for_actor ? [command('briefing.exportReviewed', {
+      display: exportBusy, ...unless(exportBusy && 'Exporting'), run: () => void exportReviewedMarkdown(),
+    })] : [],
+    ...round.valid ? [command('briefing.clear', { enabled: !clearDisabled, run: requestClear })] : [],
+    ...resultId ? [command('briefing.copyResultId', { display: resultCopied, enabled: true, run: () => void copyResultId() })] : [],
+  ] : [];
+  const sourceCommand = round?.document ? command('briefing.toggleSource', {
+    display: showSource, checked: showSource, enabled: true, run: () => setShowSource(current => !current),
+  }) : null;
+  useRegisterCommands([...briefingCommands, ...menuComparisons, ...sourceCommand ? [sourceCommand] : []]);
   const publishedAt = selectedSummary ? roundTimestamp(selectedSummary) : null;
   const artifactLink = round?.logical_artifact_id && (
     <a href={artifactDetailHref(displayResourceRef(round.logical_artifact_id))} {...appTip('Go to artifact')}>
@@ -734,46 +771,16 @@ export function BriefingDocumentRenderer({
               <DetailPaneMenuTrigger buttonRef={actionsTriggerRef} label="Briefing actions" expanded={actionsOpen}
                 onClick={() => { setBranchPicker(false); setActionsOpen(open => !open); }} />
               {actionsOpen ? (
-                <div ref={actionsMenuRef} className="briefing-detail__actions-menu app-anchored-menu"
+                <div ref={actionsMenuRef} className="detail-pane-menu app-anchored-menu"
                   role="menu" popover="manual" style={actionsMenuStyle}>
                   {branchPicker ? <>
-                    <button type="button" className="detail-pane-menu__item" role="menuitem" onClick={() => setBranchPicker(false)}><ChevronLeft className="app-icon" aria-hidden="true" />Compare with</button>
-                    {comparisonBranches.map(branch => <button key={branch.name} type="button" className="detail-pane-menu__item" role="menuitemradio"
-                      aria-checked={comparisonCommit === branch.commit}
-                      onClick={() => chooseComparison(`${branch.name} ${branch.commit}`)}>
-                      {branch.name}{comparisonCommit === branch.commit && <Check className="app-icon" aria-hidden="true" />}
-                    </button>)}
+                    <CommandMenuItems commands={[branchPickerBack]} onClose={() => setActionsOpen(false)} />
+                    <CommandMenuItems commands={pickerComparisons} onClose={() => setActionsOpen(false)} choices />
                   </> : <>
-                    {userKind === 'human' ? (
-                      <button type="button" role="menuitem" onClick={openRename}>Rename Briefing</button>
-                    ) : null}
-                    {round.latest_submission_for_actor ? (
-                      <button type="button" role="menuitem" disabled={exportBusy} onClick={() => void exportReviewedMarkdown()}>
-                        {exportBusy ? 'Exporting reviewed Markdown…' : 'Export reviewed Markdown'}
-                      </button>
-                    ) : null}
-                    {round.valid && <button type="button" role="menuitem"
-                      disabled={busy || clearBusy || pendingSuggestion || (!round.selected_submission_overlay && pendingAnnotations.length > 0 && !canMutate)}
-                      onClick={requestClear}>Clear</button>}
-                    {resultId && <button type="button" role="menuitem" onClick={() => void copyResultId()}>
-                      {resultCopied ? 'Copied result ID' : 'Copy result ID'}
-                    </button>}
-                    {defaultComparisonLabel && (defaultComparison || displayContext?.proposalBundleId && comparisonChoice) &&
-                      <button type="button" className="detail-pane-menu__item" role="menuitemradio" aria-checked={!comparisonChoice} onClick={() => chooseComparison('')}>
-                        Compare with {defaultComparisonLabel}{!comparisonChoice && <Check className="app-icon" aria-hidden="true" />}
-                      </button>}
-                    {menuBranches.map(branch => <button key={branch.name} type="button" className="detail-pane-menu__item" role="menuitemradio"
-                      aria-checked={comparisonCommit === branch.commit}
-                      onClick={() => chooseComparison(`${branch.name} ${branch.commit}`)}>
-                      Compare with {branch.name}{comparisonCommit === branch.commit && <Check className="app-icon" aria-hidden="true" />}
-                    </button>)}
-                    {comparisonBranches.length > 0 && <button type="button" className="detail-pane-menu__item" role="menuitem" onClick={() => setBranchPicker(true)}>
-                      Another branch…<ChevronRight className="app-icon" aria-hidden="true" />
-                    </button>}
-                    {round.document && <button type="button" className="detail-pane-menu__item" role="menuitemcheckbox" aria-checked={showSource}
-                      onClick={() => { setShowSource(current => !current); setActionsOpen(false); }}>
-                      Show source{showSource && <Check className="app-icon" aria-hidden="true" />}
-                    </button>}
+                    <CommandMenuItems commands={briefingCommands} onClose={() => setActionsOpen(false)} />
+                    <CommandMenuItems commands={menuComparisons} onClose={() => setActionsOpen(false)} choices />
+                    {comparisonBranches.length > 0 && <CommandMenuItems commands={[branchPickerOpen]} onClose={() => setActionsOpen(false)} />}
+                    {sourceCommand && <CommandMenuItems commands={[sourceCommand]} onClose={() => setActionsOpen(false)} />}
                   </>}
                 </div>
               ) : null}

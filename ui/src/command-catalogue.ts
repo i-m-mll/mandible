@@ -1,0 +1,151 @@
+import type { Shortcut } from '@window-shell/browser/commands';
+import type { ViewTab } from '../../src/app-routes';
+
+/** Where a command applies: throughout the window, in whichever view is active, or in one view. */
+export type CommandScope = 'window' | 'views' | ViewTab;
+
+/**
+ * A bindable command as the palette, menus and the keybinding editor name it. `display` gives the title a command shows
+ * from what it acts on or its state now; `title` is its name in the keybinding editor and wherever it runs without one.
+ */
+export type CommandDeclaration = {
+  readonly title: string;
+  readonly scope: CommandScope;
+  readonly shortcut?: Shortcut;
+  readonly repeats?: true;
+  readonly display?: (arg: never) => string;
+};
+
+const RAIL_SLOTS = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12] as const;
+export type RailSlot = (typeof RAIL_SLOTS)[number];
+
+const railCommands = Object.fromEntries(RAIL_SLOTS.map((slot) => [`view.rail${slot}`, {
+  title: `Go to rail item ${slot}`,
+  scope: 'window',
+  ...slot <= 8 && { shortcut: { key: String(slot), control: true } },
+  display: (view: string) => `Go to ${view}`,
+}])) as Record<`view.rail${RailSlot}`, CommandDeclaration & { display(view: string): string }>;
+
+const toggle = (shown: string, hidden: string) => (open: boolean) => open ? shown : hidden;
+const busy = (idle: string, working: string) => (pending: boolean) => pending ? working : idle;
+
+/** Every command a shortcut can be bound to, by id. Commands of one entity among many are not bindable. */
+export const COMMAND_CATALOGUE = {
+  commandPalette: { title: 'Command palette', scope: 'window', shortcut: { key: 'K', primary: true } },
+  ...railCommands,
+  'view.settings': { title: 'Go to Settings', scope: 'window', shortcut: { key: '9', control: true } },
+  'view.logs': { title: 'Go to Logs', scope: 'window', shortcut: { key: '0', control: true } },
+  'history.back': { title: 'Back', scope: 'window', shortcut: { key: '[', primary: true } },
+  'history.forward': { title: 'Forward', scope: 'window', shortcut: { key: ']', primary: true } },
+  'sidebar.view': {
+    title: 'Toggle view sidebar', scope: 'window', shortcut: { key: 'B', primary: true },
+    display: toggle('Hide view sidebar', 'Show view sidebar'),
+  },
+  'sidebar.right': {
+    title: 'Toggle right sidebar', scope: 'window', shortcut: { key: 'B', primary: true, alt: true },
+    display: ({ open, name }: { open: boolean; name: string }) => `${open ? 'Hide' : 'Show'} ${name}`,
+  },
+  'theme.system': { title: 'Use system theme', scope: 'window' },
+  'theme.light': { title: 'Use light theme', scope: 'window' },
+  'theme.dark': { title: 'Use dark theme', scope: 'window' },
+
+  'view.find': {
+    title: 'Find', scope: 'views', shortcut: { key: 'F', primary: true }, display: (search: string) => search,
+  },
+  'detail.copyId': { title: 'Copy ID', scope: 'views' },
+  'detail.copyLink': { title: 'Copy link', scope: 'views' },
+  'detail.pinVersion': { title: 'Pin version', scope: 'views', display: (version: number) => `Pin v${version}` },
+  'detail.followLatest': { title: 'Follow latest', scope: 'views' },
+
+  'issue.openConsole': { title: 'Open console', scope: 'issues' },
+  'issue.resumeWork': { title: 'Resume work', scope: 'issues' },
+  'issue.launchAgent': { title: 'Launch agent…', scope: 'issues' },
+  'issue.addComment': { title: 'Add comment', scope: 'issues' },
+  'issue.workingNotes': { title: 'Working notes', scope: 'issues' },
+  'issue.addToSpace': { title: 'Add to Space', scope: 'issues' },
+  'issue.showPins': { title: 'Show pins', scope: 'issues' },
+  'issue.hidePins': { title: 'Hide pins', scope: 'issues' },
+  'issue.showChildren': { title: 'Show children', scope: 'issues' },
+  'issue.approvalEvidence': { title: 'Approval evidence', scope: 'issues' },
+  'issue.close.delivered': { title: 'Close as delivered', scope: 'issues' },
+  'issue.close.duplicate': { title: 'Close as duplicate', scope: 'issues' },
+  'issue.close.wontfix': { title: 'Close as wontfix', scope: 'issues' },
+  'issue.reopen': { title: 'Reopen issue', scope: 'issues' },
+
+  'auth.showMetadata': { title: 'Show metadata', scope: 'auth' },
+  'auth.responsibility': { title: 'Responsibility', scope: 'auth' },
+  'auth.toggleSource': { title: 'Toggle source', scope: 'auth', display: toggle('Hide source', 'Show source') },
+  'auth.editFile': { title: 'Edit', scope: 'auth' },
+  'auth.discardEdits': { title: 'Discard edits', scope: 'auth' },
+
+  'artifact.openExternally': {
+    title: 'Open externally', scope: 'artifacts', display: busy('Open externally', 'Opening…'),
+  },
+  'artifact.createBriefing': {
+    title: 'Create briefing', scope: 'artifacts', display: busy('Create briefing', 'Creating briefing…'),
+  },
+  'artifact.addToSpace': { title: 'Add to Space', scope: 'artifacts' },
+  'artifact.showMetadata': { title: 'Show metadata', scope: 'artifacts' },
+  'artifact.toggleJsonView': {
+    title: 'Toggle formatted JSON', scope: 'artifacts', display: toggle('Show raw JSON', 'Show formatted JSON'),
+  },
+  'artifact.edit': { title: 'Edit content', scope: 'artifacts', display: toggle('Resume draft', 'Edit content') },
+  'artifact.versionHistory': { title: 'Version history', scope: 'artifacts' },
+  'artifact.diffPrevious': {
+    title: 'Diff vs previous', scope: 'artifacts', display: toggle('Hide diff', 'Diff vs previous'),
+  },
+
+  'chat.parent': { title: 'Go to parent chat', scope: 'console', shortcut: { key: 'Escape' } },
+  'chat.showMetadata': { title: 'View metadata', scope: 'console' },
+  'chat.toggleArchived': { title: 'Archive or restore', scope: 'console', display: toggle('Restore', 'Archive') },
+  'chat.copyMarkdown': {
+    title: 'Copy markdown', scope: 'console', display: busy('Copy markdown', 'Copying markdown…'),
+  },
+  'chat.openMarkdown': {
+    title: 'Open markdown', scope: 'console', display: busy('Open markdown', 'Opening markdown…'),
+  },
+  'chat.toggleStar': { title: 'Star or unstar', scope: 'console', display: toggle('Unstar', 'Star') },
+  'chat.showInGraph': { title: 'Show in graph', scope: 'console' },
+  'chat.resumeInMandible': { title: 'Resume in Mandible', scope: 'console' },
+
+  'session.change': { title: 'Change session', scope: 'overview' },
+
+  'task.requestDisable': {
+    title: 'Request disable', scope: 'tasks', display: busy('Request disable', 'Recording…'),
+  },
+  'task.dryRun': { title: 'Dry run', scope: 'tasks' },
+  'task.enable': { title: 'Enable task', scope: 'tasks' },
+
+  'graph.openNode': { title: 'Open', scope: 'graph' },
+
+  'timeline.nextEvent': { title: 'Next event', scope: 'timeline', shortcut: { key: 'ArrowRight' }, repeats: true },
+  'timeline.previousEvent': {
+    title: 'Previous event', scope: 'timeline', shortcut: { key: 'ArrowLeft' }, repeats: true,
+  },
+  'timeline.nextRow': { title: 'Next row', scope: 'timeline', shortcut: { key: 'ArrowDown' }, repeats: true },
+  'timeline.previousRow': { title: 'Previous row', scope: 'timeline', shortcut: { key: 'ArrowUp' }, repeats: true },
+
+  'briefing.rename': { title: 'Rename Briefing', scope: 'briefing' },
+  'briefing.exportReviewed': {
+    title: 'Export reviewed Markdown', scope: 'briefing', display: busy('Export reviewed Markdown', 'Exporting reviewed Markdown…'),
+  },
+  'briefing.clear': { title: 'Clear', scope: 'briefing' },
+  'briefing.copyResultId': { title: 'Copy result ID', scope: 'briefing', display: busy('Copy result ID', 'Copied result ID') },
+  'briefing.toggleSource': { title: 'Toggle source', scope: 'briefing', display: toggle('Hide source', 'Show source') },
+  'briefing.details': { title: 'Details', scope: 'briefing' },
+
+  'spaces.arrangeAll': { title: 'Arrange all', scope: 'spaces' },
+  'spaces.arrangeSelected': { title: 'Re-layout selected', scope: 'spaces' },
+} as const satisfies Record<string, CommandDeclaration>;
+
+export type CatalogueId = keyof typeof COMMAND_CATALOGUE;
+
+/** What a command's `display` takes, or never when its title is fixed. */
+export type DisplayArg<Id extends CatalogueId> = (typeof COMMAND_CATALOGUE)[Id] extends { display: (arg: infer A) => string }
+  ? A : never;
+
+export const CATALOGUE_IDS = Object.keys(COMMAND_CATALOGUE) as CatalogueId[];
+
+export function isCatalogueId(id: string): id is CatalogueId {
+  return Object.hasOwn(COMMAND_CATALOGUE, id);
+}
