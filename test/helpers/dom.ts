@@ -15,4 +15,7 @@ Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
 const actAsyncWrapper = getConfig().asyncWrapper;
 configure({ asyncUtilTimeout: STATE_DEADLINE_MS, asyncWrapper: callback => guardFixtureWork(() => actAsyncWrapper(callback)) });
 
+// jsdom has no layout, so it ships no ResizeObserver; the app frame observes its controls on mount.
+globalThis.ResizeObserver ??= class { observe() {} unobserve() {} disconnect() {} };
+
 export * from '@testing-library/react';
