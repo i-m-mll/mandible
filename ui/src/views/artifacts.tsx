@@ -1821,7 +1821,7 @@ function basename(locator: string): string {
   return withoutQuery.split(/[\\/]/).pop() ?? '';
 }
 
-function artifactTitle(artifact: ArtifactRecord): string {
+export function artifactTitle(artifact: ArtifactRecord): string {
   const metadataTitle = typeof artifact.metadata.title === 'string' ? artifact.metadata.title : '';
   const filename = typeof artifact.metadata.filename === 'string' ? artifact.metadata.filename : '';
   const logicalName = typeof artifact.metadata.logical_name === 'string' ? artifact.metadata.logical_name : '';

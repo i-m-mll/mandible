@@ -1,10 +1,17 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { normalizePaneLayout, SINGLE_PANE, type PaneLayout } from './pane-layout';
+import { MAX_PANES, normalizePaneLayout, SINGLE_PANE, type PaneLayout } from './pane-layout';
 
 export const APP_RIGHT_SIDEBAR_DEFAULT_MIN_WIDTH = 300;
 export const APP_RIGHT_SIDEBAR_DEFAULT_MAX_WIDTH = 720;
 
-export type AppRightSidebarState = { open: boolean; width: number; layout: PaneLayout };
+export type AppRightSidebarState = {
+  open: boolean;
+  width: number;
+  layout: PaneLayout;
+  /** The pane that last held one of the view's entity tabs, where the next one opens. */
+  entityPane: number;
+};
+type LayoutFields = 'layout' | 'entityPane';
 type Bounds = { minWidth: number; maxWidth: number };
 type StateStorage = Pick<Storage, 'getItem' | 'setItem' | 'removeItem'>;
 
@@ -19,6 +26,9 @@ function normalize(value: unknown, fallback: AppRightSidebarState, { minWidth, m
       ? Math.max(minWidth, Math.min(maxWidth, Math.trunc(record.width)))
       : fallback.width,
     layout: 'layout' in record ? normalizePaneLayout(record.layout) : fallback.layout,
+    entityPane: Number.isInteger(record.entityPane) && (record.entityPane as number) >= 0 && (record.entityPane as number) < MAX_PANES
+      ? record.entityPane as number
+      : fallback.entityPane,
   };
 }
 
@@ -33,7 +43,7 @@ function parse(text: string | null): unknown {
  * keys it migrated from are then removed. A failed write leaves them in place so the next read can migrate again.
  */
 export function loadAppRightSidebarState(storage: StateStorage, scope: string, fallback: AppRightSidebarState, bounds: Bounds, options: {
-  migrate?: () => Partial<Omit<AppRightSidebarState, 'layout'>> | null;
+  migrate?: () => Partial<Omit<AppRightSidebarState, LayoutFields>> | null;
   removeKeys?: readonly string[];
 } = {}): AppRightSidebarState {
   const current = storage.getItem(appRightSidebarStorageKey(scope));
@@ -60,12 +70,12 @@ function browserStorage(): StateStorage | null {
 
 export function useAppRightSidebarState(
   scope: string,
-  fallback: Omit<AppRightSidebarState, 'layout'> & { layout?: PaneLayout } = { open: true, width: 360 },
-  options: { minWidth?: number; maxWidth?: number; migrate?: () => Partial<Omit<AppRightSidebarState, 'layout'>> | null; removeKeys?: readonly string[] } = {},
+  fallback: Omit<AppRightSidebarState, LayoutFields> & { layout?: PaneLayout } = { open: true, width: 360 },
+  options: { minWidth?: number; maxWidth?: number; migrate?: () => Partial<Omit<AppRightSidebarState, LayoutFields>> | null; removeKeys?: readonly string[] } = {},
 ): [AppRightSidebarState, (patch: Partial<AppRightSidebarState>) => void] {
   const minWidth = options.minWidth ?? APP_RIGHT_SIDEBAR_DEFAULT_MIN_WIDTH;
   const maxWidth = options.maxWidth ?? APP_RIGHT_SIDEBAR_DEFAULT_MAX_WIDTH;
-  const fullFallback: AppRightSidebarState = { layout: SINGLE_PANE, ...fallback };
+  const fullFallback: AppRightSidebarState = { layout: SINGLE_PANE, entityPane: 0, ...fallback };
   const inputsRef = useRef({ fallback: fullFallback, migrate: options.migrate, removeKeys: options.removeKeys });
   inputsRef.current = { fallback: fullFallback, migrate: options.migrate, removeKeys: options.removeKeys };
   const loadedScopesRef = useRef(new Set<string>());
