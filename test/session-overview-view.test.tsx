@@ -17,7 +17,7 @@ function overview(id: string): SessionOverview {
     status: 'resolved', as_of: 1,
     session: {
       id, title: `Session ${id}`, provider: 'codex', provider_session_id: id,
-      conversation_id: null, liveness: 'stopped', agent: null, cwd: null, branch: null,
+      conversation_id: null, liveness: 'stopped', task: null, agent: null, cwd: null, branch: null,
       started_at: null, ended_at: null, last_activity: null, process: null,
     },
     children: { items: [], truncated: false, depth_limit: 4, count_limit: 100 },

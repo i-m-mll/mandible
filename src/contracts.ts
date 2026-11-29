@@ -796,7 +796,9 @@ export interface SessionSummary {
   /** The indexed conversation that records this session, when ingested. */
   conversation_id: string | null;
   title: string | null;
-  /** The agent role or name: the process row's agent type, else the provider's agent name. */
+  /** The task its parent's spawn call named, when the session is a subagent whose provider records one. */
+  task: string | null;
+  /** The agent role or name: the process row's agent type, else the role its lineage marker declares, else the provider's agent name. */
   agent: string | null;
   cwd: string | null;
   branch: string | null;
@@ -810,8 +812,6 @@ export interface SessionSummary {
 export interface SessionDescendant extends SessionSummary {
   parent_id: string;
   depth: number;
-  /** The task description the parent gave when it spawned this child, when the provider records one. */
-  task: string | null;
   model: string | null;
 }
 

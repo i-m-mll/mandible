@@ -496,6 +496,11 @@
   max-width: none;
 }
 
+/* An entity's detail pane shown as a right-sidebar tab insets its reading column by a detail box's inner padding. */
+.app-right-sidebar__panel > .detail-pane-shell--sidebar .detail-pane-reading-column {
+  padding-inline: 12px;
+}
+
 .detail-pane-reading-column--prose > .detail-pane-metadata-items {
   padding-bottom: var(--reading-column-gap);
   border-bottom: 1px solid var(--neutral-alpha-06);
