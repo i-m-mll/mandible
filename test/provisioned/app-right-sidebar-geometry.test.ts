@@ -66,7 +66,7 @@ function renderCase(surface: Surface, width: number, theme: 'light' | 'dark', na
           const panes=()=>Array.from(sidebar.querySelectorAll('.app-right-sidebar__pane'));
           const split=()=>sidebar.querySelector('.app-right-sidebar__split');
           const state=()=>({panes:panes().map(rect),separator:split()?rect(split()):null,tabs:panes().map(pane=>Array.from(pane.querySelectorAll('[role=tab]'),tab=>tab.getAttribute('aria-label')))});
-          const choose=async()=>{ await wait(); const item=document.querySelector('[role=menu] [role^=menuitem]'); const focused=document.activeElement===item; const title=item.textContent; item.click(); await wait(); await wait(); return {focused,title}; };
+          const choose=async()=>{ await wait(); const item=document.querySelector('[role=menu] [role^=menuitem]'); const focused=document.activeElement===item; const title=item.textContent; item.click(); await wait(); await wait(); return {focused,title,then:document.activeElement.getAttribute('aria-label')}; };
           sidebar.querySelector('.tab-line__trailing button').click();
           const down=await choose();
           const moved=state();
@@ -402,10 +402,10 @@ describe('production app right sidebar geometry and interaction', () => {
     type Rect = { top: number; bottom: number; height: number };
     type State = { panes: Rect[]; separator: Rect | null; tabs: string[][] };
     const result = renderCase('chat', 1280, 'light', false, false, 1, false, true) as unknown as {
-      sidebar: Rect; down: { focused: boolean; title: string }; up: { focused: boolean; title: string };
+      sidebar: Rect; down: { focused: boolean; title: string; then: string }; up: { focused: boolean; title: string; then: string };
       moved: State; atMax: State; atMin: State; dragged: State; back: State; stored: { layout: { panes: { tabs: string[] }[]; split: number } };
     };
-    expect(result.down).toEqual({ focused: true, title: 'Move to lower pane' });
+    expect(result.down).toEqual({ focused: true, title: 'Move to lower pane', then: 'Issues' });
     expect(result.moved.tabs).toEqual([['Agents', 'Preview'], ['Issues']]);
     const [upper, lower] = result.moved.panes as [Rect, Rect];
     expect(upper.top).toBeGreaterThanOrEqual(result.sidebar.top);
@@ -419,7 +419,7 @@ describe('production app right sidebar geometry and interaction', () => {
     expect(result.stored.layout.panes.map(pane => pane.tabs)).toEqual([['agents', 'preview'], ['issues']]);
     const total = result.dragged.panes[0]!.height + result.dragged.panes[1]!.height;
     expect(result.stored.layout.split * total).toBeCloseTo(220, 0);
-    expect(result.up).toEqual({ focused: true, title: 'Move to upper pane' });
+    expect(result.up).toEqual({ focused: true, title: 'Move to upper pane', then: 'Issues' });
     expect(result.back).toMatchObject({ separator: null, tabs: [['Agents', 'Preview', 'Issues']] });
   });
 

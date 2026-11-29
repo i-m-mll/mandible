@@ -475,6 +475,12 @@ export function AppRightSidebarSurface({
     if (next !== descriptor.layout) descriptor.onLayoutChange(next);
   };
   const activate = (id: string) => change(activateTab(resolved.placed, id));
+  const movedTab = useRef<string | null>(null);
+  useLayoutEffect(() => {
+    const id = movedTab.current;
+    movedTab.current = null;
+    if (id) asideRef.current?.querySelector<HTMLElement>(`#app-right-sidebar-tab-${CSS.escape(id)}`)?.focus({ preventScroll: true });
+  });
   const single = resolved.panes.length === 1 && resolved.panes[0]!.tabs.length === 1;
   const moveFor = (pane: ResolvedPane) => {
     if (single) return null;
@@ -482,7 +488,10 @@ export function AppRightSidebarSurface({
     return {
       toPane,
       title: toPane === 1 ? 'Move to lower pane' : 'Move to upper pane',
-      run: (id: string) => change(moveTab(resolved.placed, id, toPane)),
+      run: (id: string) => {
+        movedTab.current = id;
+        change(moveTab(resolved.placed, id, toPane));
+      },
     };
   };
   const fitted = stacked && height > 0 ? upperPaneSize(height, resolved.split) : null;
