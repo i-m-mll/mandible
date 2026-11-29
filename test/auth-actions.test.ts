@@ -188,6 +188,40 @@ describe("auth request action execution", () => {
     }
   });
 
+  it("announces each applied action with the request's current action list", async () => {
+    const db = createMigratedDb();
+    try {
+      const { repoRoot, issue } = createLedgerIssue(db, "live123", "live");
+      const events: Array<{ event: string; data: unknown }> = [];
+      const queue = new AuthQueue({ db, now: () => 30_000, broadcast: (event) => events.push(event) });
+      const request = (await submitActionMerge(queue, {
+        type: "merge",
+        command: "mandible auth merge feature/live --into main",
+        title: "Live action progress",
+        cwd: repoRoot,
+        repo: path.basename(repoRoot),
+        execution_mode: "remote",
+        actions: [
+          { kind: "label_add", target_issue_ref: issue.short_id, payload: { label: "verified" } },
+          { kind: "comment_add", target_issue_ref: issue.short_id, payload: { body: "Closeout" } },
+        ],
+      }));
+      await approvePausedFixtureRequest(queue, request.id);
+      await completeFixturePublication(queue, request.id);
+
+      const announced = events
+        .filter((event) => event.event === "auth:updated")
+        .map((event) => (event.data as { request: { id: string; actions?: Array<{ state: string }> } }).request)
+        .filter((announcedRequest) => announcedRequest.id === request.id && announcedRequest.actions);
+      expect(announced.map((announcedRequest) => announcedRequest.actions!.map((action) => action.state))).toEqual([
+        ["applied", "staged"],
+        ["applied", "applied"],
+      ]);
+    } finally {
+      db.close();
+    }
+  });
+
   it("records failed actions and continues applying remaining staged actions", async () => {
     const db = createMigratedDb();
     try {

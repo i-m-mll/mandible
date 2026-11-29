@@ -66,7 +66,8 @@ type CompactDetailPaneHeaderProps = {
 };
 
 /** The entity's lifecycle state, shown as its pill; `open` makes the pill open the entity that settled it. */
-export type DetailPaneHeaderState = { entry: StatusEntry; open?: { label: string; run(): void } };
+/** The entity's state; `tip` explains it on hover when its label alone does not. */
+export type DetailPaneHeaderState = { entry: StatusEntry; tip?: string; open?: { label: string; run(): void } };
 
 /** One version of the entity. */
 export type DetailPaneHeaderVersion = {
@@ -253,7 +254,7 @@ function EntityHeader({
           <span id={titleId}>{title}</span>
         </FadeText>
         {state && (
-          <div className="detail-pane-header__state">
+          <div className="detail-pane-header__state" {...appTip(state.open ? undefined : state.tip)}>
             {state.open ? (
               <button type="button" className="detail-pane-header__state-open" {...appTip(state.open.label)}
                 aria-label={state.open.label} onClick={state.open.run}>

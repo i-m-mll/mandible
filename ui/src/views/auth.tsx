@@ -10,6 +10,7 @@ import { ChangeList, type DiffTargetReady } from '../components/ChangeList';
 import { ViewSidebar } from '../components/ViewSidebar';
 import { VIEW_SIDEBAR_GEOMETRY } from '../view-sidebar-geometry';
 import { IssuePill } from '../components/shared/IssuePill';
+import { GroupedReferenceList, ReferenceRow, type ReferenceGroup } from '../components/shared/GroupedReferenceList';
 import { AttributionIdentity, IdentityEvidenceMark, type IdentityEvidence } from '../components/shared/DetailHeaderIdentity';
 import { DetailPaneHeader } from '../components/shared/DetailPaneHeader';
 import { DetailPaneFooter, type DetailPaneFooterSummary, type DetailPaneFooterTab } from '../components/shared/DetailPaneFooter';
@@ -46,6 +47,10 @@ import { ConsoleOutput } from '../components/console/ConsoleOutput';
 import { type ConsoleOutput as ConsoleOutputData, consoleOutputFromText, consoleRowCount, createConsoleFold } from '../components/console/console-output';
 import { readPersistedViewState, writePersistedViewState, usePersistedViewState } from '../hooks/usePersistedViewState';
 import { useLiveLoad } from '../app-shell';
+import { acquireSharedSse } from '../sse-shared';
+import type { SSEPayload } from '../sse-client';
+import { AUTH_PROJECTION_EVENTS } from '../state';
+import { actionEventSubject, reconcileAction, reconcileActionList } from './auth-action-list';
 import {
   fetchAuthHooks,
   cancelApprovalProof,
@@ -472,8 +477,31 @@ function approvalPhaseLabel(phase: ApprovalPhase | undefined): string {
   }
 }
 
+/**
+ * The request's state. A completed request keeps its label, but its icon is that of its post-merge work while that work
+ * is unconfirmed or has failed.
+ */
 function getStatusEntry(request: AuthRequest): StatusEntry {
-  return authState(getAuthStatus(request), getAuthType(request));
+  const entry = authState(getAuthStatus(request), getAuthType(request));
+  const convergence = mergedConvergence(request);
+  return convergence && convergence.state !== 'complete' ? relabel(CONVERGENCE_STEP[convergence.state], entry.label) : entry;
+}
+
+/** What the post-merge work of a completed request has confirmed, for the tip of its state. */
+function getStatusTip(request: AuthRequest): string | undefined {
+  const convergence = mergedConvergence(request);
+  return convergence ? convergenceTitle(convergence) : undefined;
+}
+
+/** The request's state as an icon, whose tip is the state's or its post-merge work's. */
+function statusWithTip(request: AuthRequest): StatusEntry {
+  const entry = getStatusEntry(request);
+  const tip = getStatusTip(request);
+  return tip ? relabel(entry, tip) : entry;
+}
+
+function mergedConvergence(request: AuthRequest): ConvergenceSummary | null {
+  return getAuthStatus(request) === 'completed' ? getConvergence(request) : null;
 }
 
 /**
@@ -601,15 +629,16 @@ function getInlineActionList(request: AuthRequest): AuthRequestAction[] | undefi
   return request.actions;
 }
 
+/** The action's kind as what it does to its object; the heading of its group. */
 function formatActionKind(kind: AuthRequestAction['kind']): string {
   switch (kind) {
-    case 'comment_add': return 'Comment';
+    case 'comment_add': return 'Add comment';
     case 'issue_close': return 'Close issue';
-    case 'issue_keep_open': return 'Keep open';
-    case 'worker_status_set': return 'Worker status';
+    case 'issue_keep_open': return 'Keep issue open';
+    case 'worker_status_set': return 'Set worker status';
     case 'label_add': return 'Add label';
     case 'label_rm': return 'Remove label';
-    case 'checkpoint_add': return 'Checkpoint';
+    case 'checkpoint_add': return 'Add checkpoint';
     case 'link_add': return 'Link issue';
     case 'briefing_group_promote': return 'Promote Briefing Base';
     case 'preview_teardown': return 'Discard preview';
@@ -619,6 +648,12 @@ function formatActionKind(kind: AuthRequestAction['kind']): string {
       // enum string in the pane a human reads before approving a merge.
       return exhausted(kind, String(kind));
   }
+}
+
+/** A machine kind such as `accepted-release` as words: "Accepted release". */
+function humanizeKind(kind: string): string {
+  const words = kind.replace(/[-_]+/g, ' ').trim();
+  return words.charAt(0).toUpperCase() + words.slice(1);
 }
 
 function actionPayloadSummary(action: AuthRequestAction, preview = true): string {
@@ -634,18 +669,17 @@ function actionPayloadSummary(action: AuthRequestAction, preview = true): string
     case 'issue_keep_open':
       return summarize(String(payload.remainder ?? ''), 180);
     case 'worker_status_set':
-      return `Set to ${String(payload.value ?? '')}`;
+      return String(payload.value ?? '');
     case 'label_add':
-      return `Add ${String(payload.label ?? '')}`;
     case 'label_rm':
-      return `Remove ${String(payload.label ?? '')}`;
+      return String(payload.label ?? '');
     case 'checkpoint_add':
-      return `Checkpoint ${String(payload.kind ?? '')}`;
+      return preview ? humanizeKind(String(payload.kind ?? '')) : JSON.stringify(payload.payload ?? {}, null, 2);
     case 'link_add': {
       const target = String(payload.target ?? '');
       const type = payload.type ? ` as ${String(payload.type)}` : '';
       const note = payload.note ? `: ${summarize(String(payload.note), 120)}` : '';
-      return `Link ${target}${type}${note}`;
+      return `${target}${type}${note}`;
     }
     case 'briefing_group_promote': {
       // The one staged action that mutates canonical Briefing Base state, so
@@ -728,118 +762,100 @@ function AuthMergeActions({
     });
   };
 
-  return (
-      <div className="auth-action-bundle__rows">
-        {unrecordedClosures.map(ref => (
-          <div key={ref} className="auth-action-row">
-            <div className="auth-action-row__main">
-              <div className="auth-action-row__top">
-                <span className="auth-action-row__kind">Close issue</span>
-                <IssuePill issueRef={ref} context={repoId} layout="compact-row" />
-              </div>
-            </div>
-          </div>
-        ))}
-        {actions !== undefined && unrecordedClosures.length > 0 && (
-          <div className="auth-action-row__summary">No action status recorded.</div>
+  const groups = new Map<string, ReferenceGroup & { rows: JSX.Element[] }>();
+  const addRow = (title: string, row: JSX.Element) => {
+    const group = groups.get(title) ?? { key: title, title, rows: [] };
+    group.rows.push(row);
+    groups.set(title, group);
+  };
+  const approved = status !== 'pending';
+
+  for (const ref of unrecordedClosures) {
+    addRow('Close issue', (
+      <ReferenceRow key={ref} className="auth-action-row" reference={<IssuePill issueRef={ref} context={repoId} layout="compact-row" />} />
+    ));
+  }
+  for (const action of actionRows) {
+    const vetoed = action.state === 'vetoed';
+    const vetoBusy = inFlightActionIds.has(action.id);
+    const canToggle = canVeto && (action.state === 'staged' || action.state === 'vetoed');
+    const detail = action.outcome_detail || actionPayloadSummary(action, false);
+    const canExpand = Boolean(detail) && (action.kind !== 'issue_close' || action.state !== 'staged');
+    const expanded = canExpand && expandedIds.has(action.id);
+    const holds = conditionalHolds(action);
+    const kindLabel = holds === null ? formatActionKind(action.kind) : 'Close issue when released';
+    const summary = holds !== null ? holds || null : action.kind === 'issue_close' ? null : actionPayloadSummary(action);
+    addRow(kindLabel, (
+      <ReferenceRow
+        key={action.id}
+        className={`auth-action-row auth-action-row--${action.state}${canExpand ? ' auth-action-row--expandable' : ''}${expanded ? ' auth-action-row--expanded' : ''}`}
+        {...appTip(action.outcome_detail ?? undefined)}
+        reference={<IssuePill issueRef={action.target_issue_ref} context={repoId} layout="compact-row" />}
+        summary={summary && <span className="auth-action-row__summary" {...appTip(summary)}>{summary}</span>}
+        detail={expanded && detail && (
+          <div id={`auth-action-detail-${action.id}`} className="auth-action-row__detail">{detail}</div>
         )}
-        {actionRows.map((action) => {
-          const vetoed = action.state === 'vetoed';
-          const vetoBusy = inFlightActionIds.has(action.id);
-          const canToggle = canVeto && (action.state === 'staged' || action.state === 'vetoed');
-          const detail = action.outcome_detail || actionPayloadSummary(action, false);
-          const canExpand = Boolean(detail) && (action.kind !== 'issue_close' || action.state !== 'staged');
-          const expanded = canExpand && expandedIds.has(action.id);
-          const holds = conditionalHolds(action);
-          const kindLabel = holds === null ? formatActionKind(action.kind) : 'Closes when released';
-          const summary = holds !== null ? holds || null : action.kind === 'issue_close' ? null : actionPayloadSummary(action);
-          return (
-            <div
-              key={action.id}
-              className={`auth-action-row auth-action-row--${action.state}${canExpand ? ' auth-action-row--expandable' : ''}${expanded ? ' auth-action-row--expanded' : ''}`}
-              {...appTip(action.outcome_detail ?? undefined)}
-            >
-              <div className="auth-action-row__main">
-                <div className="auth-action-row__top">
-                  <span className="auth-action-row__kind">{kindLabel}</span>
-                  <IssuePill issueRef={action.target_issue_ref} context={repoId} layout="compact-row" />
-                  {summary && <span className="auth-action-row__summary" {...appTip(summary)}>{summary}</span>}
-                </div>
-                {expanded && detail && (
-                  <div id={`auth-action-detail-${action.id}`} className="auth-action-row__detail">{detail}</div>
+        trailing={(
+          <>
+            {canExpand && (
+              <button
+                type="button"
+                className="auth-action-row__expand"
+                aria-expanded={expanded}
+                aria-controls={`auth-action-detail-${action.id}`}
+                aria-label={`${expanded ? 'Collapse' : 'Expand'} ${kindLabel} action`}
+                onClick={() => toggleExpanded(action.id)}
+              >
+                <DisclosureChevronIcon expanded={expanded} size={13} />
+              </button>
+            )}
+            {!canToggle && (approved || action.state !== 'staged') && (
+              <StatusIndicator entry={STATES.action[action.state]} display="icon" />
+            )}
+            {canToggle && (
+              <DetailPaneIconAction
+                label={vetoBusy ? 'Saving' : vetoed ? 'Restore' : 'Veto'}
+                className={`auth-action-row__veto${vetoed ? ' auth-action-row__veto--on' : ''}`}
+                aria-pressed={vetoed}
+                disabled={vetoBusy || !canPerformOperation(
+                  instance,
+                  'POST',
+                  `/api/auth/request/${encodeURIComponent(requestId)}/actions/${encodeURIComponent(action.id)}/veto`,
+                  { vetoed: !vetoed },
                 )}
-              </div>
-              <div className="auth-action-row__controls">
-                {canExpand && (
-                  <button
-                    type="button"
-                    className="auth-action-row__expand"
-                    aria-expanded={expanded}
-                    aria-controls={`auth-action-detail-${action.id}`}
-                    aria-label={`${expanded ? 'Collapse' : 'Expand'} ${kindLabel} action`}
-                    onClick={() => toggleExpanded(action.id)}
-                  >
-                    <DisclosureChevronIcon expanded={expanded} size={13} />
-                  </button>
-                )}
-                {action.state !== 'staged' && !canToggle && (
-                  <StatusIndicator entry={STATES.action[action.state]} display="icon" />
-                )}
-                {canToggle && (
-                  <DetailPaneIconAction
-                    label={vetoBusy ? 'Saving' : vetoed ? 'Restore' : 'Veto'}
-                    className={`auth-action-row__veto${vetoed ? ' auth-action-row__veto--on' : ''}`}
-                    aria-pressed={vetoed}
-                    disabled={vetoBusy || !canPerformOperation(
-                      instance,
-                      'POST',
-                      `/api/auth/request/${encodeURIComponent(requestId)}/actions/${encodeURIComponent(action.id)}/veto`,
-                      { vetoed: !vetoed },
-                    )}
-                    onClick={() => onToggleVeto(requestId, action, !vetoed)}
-                  >
-                    <Icon name={vetoed ? 'resume' : 'dismiss'} size={14} />
-                  </DetailPaneIconAction>
-                )}
-              </div>
-            </div>
-          );
-        })}
-        {heldIssues.filter((issue) => !issue.closes_by).map((issue) => {
-          const holds = describeHolds(issue);
-          return (
-            <div key={issue.issue_id} className="auth-action-row auth-action-row--held">
-              <div className="auth-action-row__main">
-                <div className="auth-action-row__top">
-                  <span className="auth-action-row__kind">Held open</span>
-                  <IssuePill issueRef={issue.issue} context={repoId} layout="compact-row" />
-                  <span className="auth-action-row__summary" {...appTip(holds)}>{holds}</span>
-                </div>
-              </div>
-            </div>
-          );
-        })}
-      </div>
-  );
+                onClick={() => onToggleVeto(requestId, action, !vetoed)}
+              >
+                <Icon name={vetoed ? 'resume' : 'dismiss'} size={14} />
+              </DetailPaneIconAction>
+            )}
+          </>
+        )}
+      />
+    ));
+  }
+  for (const issue of heldIssues.filter((held) => !held.closes_by)) {
+    const holds = describeHolds(issue);
+    addRow('Held open', (
+      <ReferenceRow
+        key={issue.issue_id}
+        className="auth-action-row auth-action-row--held"
+        reference={<IssuePill issueRef={issue.issue} context={repoId} layout="compact-row" />}
+        summary={<span className="auth-action-row__summary" {...appTip(holds)}>{holds}</span>}
+      />
+    ));
+  }
+
+  return <GroupedReferenceList groups={[...groups.values()]} />;
 }
 
-/**
- * The actions' count before the merge; afterwards their progress, applied out of those not vetoed, under the state of
- * the post-merge work.
- */
+/** The actions' count before the merge; afterwards their progress: settled out of those not vetoed. */
 function mergeActionsSummary(request: AuthRequest, actions: AuthRequestAction[] | undefined): DetailPaneFooterSummary {
-  const rows = actions ?? [];
-  const status = getAuthStatus(request);
-  if (status !== 'completed' && !rows.some(action => action.state !== 'staged' && action.state !== 'vetoed')) {
-    return { text: String(rows.filter(action => action.state !== 'vetoed').length) };
-  }
-  const live = rows.filter(action => action.state !== 'vetoed');
+  const live = (actions ?? []).filter(action => action.state !== 'vetoed');
   const settled = live.filter(action => action.state !== 'staged').length;
-  const convergence = status === 'completed' ? getConvergence(request) : null;
-  const state = convergence ? CONVERGENCE_STEP[convergence.state]
-    : live.some(action => action.state === 'failed') ? STATES.step.failed
+  if (getAuthStatus(request) !== 'completed' && settled === 0) return { text: String(live.length) };
+  const state = live.some(action => action.state === 'failed') ? STATES.step.failed
     : settled === live.length ? STATES.step.done : STATES.step.running;
-  return { state: convergence ? relabel(state, convergenceTitle(convergence)) : state, text: `${settled}/${live.length}` };
+  return { state, text: `${settled}/${live.length}` };
 }
 
 /** Check if the request's head_branch no longer exists in the repo's known branches. */
@@ -1077,10 +1093,7 @@ function AuthRequestDetail({
     ? { side: targetFile.side, startLine: targetComment.anchor.start_offset + 1, endLine: targetComment.anchor.end_offset, token: review.navigation.token }
     : undefined;
   const statusEntry = getStatusEntry(request);
-  const completedConvergence = status === 'completed'
-    ? getConvergence(request)
-    : null;
-  const runtimeVerification = completedConvergence?.runtime_verification;
+  const runtimeVerification = mergedConvergence(request)?.runtime_verification;
   const acceptance = request.candidate_acceptance ?? null;
   const acceptanceSummary = useAcceptanceSummary(acceptance);
   const baseAudit = status === 'pending' ? request.base_audit ?? null : null;
@@ -1428,7 +1441,7 @@ function AuthRequestDetail({
         <DetailPaneHeader
           variant="entity"
           identity={{ ref: `auth:${shortRef}`, link: { entity: 'auth', ref: shortRef } }}
-          state={{ entry: statusEntry }}
+          state={{ entry: statusEntry, tip: getStatusTip(request) }}
           versions={revisionVersions}
           menu={{ commands: menuCommands, metadata: menuMetadata }}
           title={<span dangerouslySetInnerHTML={{
@@ -1643,7 +1656,7 @@ function AuthSidebarRow({ request, selected, onSelect, showRepo, actions, reorde
       selected={selected}
       ariaCurrent={selected ? 'true' : undefined}
       onSelect={() => onSelect(id)}
-      leading={<StatusIndicator entry={getStatusEntry(request)} display="icon" />}
+      leading={<StatusIndicator entry={statusWithTip(request)} display="icon" />}
       badges={<>
         <SidebarItemBadge className={typeMeta.cssClass}>{typeMeta.label}</SidebarItemBadge>
         {repo ? <SidebarItemBadge>{repo}</SidebarItemBadge> : null}
@@ -2352,35 +2365,19 @@ export function AuthQueueView({
   const [inFlightActionIds, setInFlightActionIds] = useState<Set<string>>(() => new Set());
   const inFlightActionIdsRef = useRef<Set<string>>(new Set());
 
-  const setActionListForRequest = useCallback((requestId: string, actions: AuthRequestAction[]) => {
-    setActionLists((prev) => {
+  const [actionLoadErrors, setActionLoadErrors] = useState<Map<string, string>>(() => new Map());
+  const reconcileActionsForRequest = useCallback((requestId: string, actions: readonly AuthRequestAction[]) => {
+    setActionLists((prev) => new Map(prev).set(requestId, reconcileActionList(prev.get(requestId), actions)));
+    setActionLoadErrors((prev) => {
+      if (!prev.has(requestId)) return prev;
       const next = new Map(prev);
-      next.set(requestId, actions);
-      return next;
-    });
-  }, []);
-
-  // Install a first-paint action list without overwriting one this session has
-  // already loaded or mutated (issue 80ced49).
-  const seedActionListForRequest = useCallback((requestId: string, actions: AuthRequestAction[]) => {
-    setActionLists((prev) => {
-      if (prev.has(requestId)) return prev;
-      const next = new Map(prev);
-      next.set(requestId, actions);
+      next.delete(requestId);
       return next;
     });
   }, []);
 
   const updateActionForRequest = useCallback((requestId: string, action: AuthRequestAction) => {
-    setActionLists((prev) => {
-      const current = prev.get(requestId) ?? [];
-      const nextActions = current.some((item) => item.id === action.id)
-        ? current.map((item) => (item.id === action.id ? action : item))
-        : [...current, action].sort((a, b) => a.ordinal - b.ordinal);
-      const next = new Map(prev);
-      next.set(requestId, nextActions);
-      return next;
-    });
+    setActionLists((prev) => new Map(prev).set(requestId, reconcileAction(prev.get(requestId), action)));
   }, []);
 
   const [actionErrors, setActionErrors] = useState<Map<string, AuthActionError>>(() => new Map());
@@ -2730,29 +2727,35 @@ export function AuthQueueView({
     };
   }, [observesTransientBlocker, onRefreshAuthProjection]);
 
-  useEffect(() => {
-    if (!selectedRequest) return;
-    const requestId = getAuthId(selectedRequest);
-    const inlineActions = getInlineActionList(selectedRequest);
-    if (inlineActions !== undefined) {
-      // Issue 80ced49: the queue prop's inline actions are a first-paint seed,
-      // not an authoritative refresh. This effect re-runs whenever the selected
-      // request object is re-derived (body hydration rewrites its identity), and
-      // an unconditional re-seed replayed the stale prop over a locally applied
-      // veto toggle, silently reverting the user's action. Seed once per request
-      // and let the actions refetch below carry real server updates.
-      seedActionListForRequest(requestId, inlineActions);
-    }
-    let active = true;
+  const loadActions = useCallback((requestId: string) => {
     getAuthRequestActions(requestId)
-      .then((actions) => {
-        if (active) setActionListForRequest(requestId, actions);
-      })
-      .catch(() => undefined);
-    return () => {
-      active = false;
+      .then((actions) => reconcileActionsForRequest(requestId, actions))
+      .catch((err: unknown) => setActionLoadErrors((prev) => new Map(prev).set(requestId, err instanceof Error ? err.message : String(err))));
+  }, [reconcileActionsForRequest]);
+
+  const selectedInlineActions = selectedRequest ? getInlineActionList(selectedRequest) : undefined;
+  useEffect(() => {
+    if (selectedId && selectedInlineActions) reconcileActionsForRequest(selectedId, selectedInlineActions);
+  }, [selectedId, selectedInlineActions, reconcileActionsForRequest]);
+
+  // The action list follows the server: every auth event naming a request carries its actions, or names the
+  // selected request whose actions are then refetched.
+  useEffect(() => {
+    if (!selectedId) return;
+    loadActions(selectedId);
+    const events = acquireSharedSse();
+    const onEvent = (payload: SSEPayload) => {
+      const subject = actionEventSubject(payload.data);
+      if (subject?.actions) reconcileActionsForRequest(subject.requestId, subject.actions);
+      else if (subject?.requestId === selectedId) loadActions(selectedId);
     };
-  }, [selectedRequest, seedActionListForRequest, setActionListForRequest]);
+    for (const type of AUTH_PROJECTION_EVENTS) events.on(type, onEvent);
+    events.onState((state, meta) => {
+      if (state === 'open' && meta.reconnected) loadActions(selectedId);
+    });
+    events.connect();
+    return () => events.close();
+  }, [selectedId, loadActions, reconcileActionsForRequest]);
 
   // Auto-select first item when sidebar list changes and nothing is selected.
   // Bug: 2eeadd0 — Also clear selectedId when the selected item is no longer
@@ -3018,6 +3021,7 @@ export function AuthQueueView({
           const inlineActions = getInlineActionList(request);
           const requestActions = actionLists.get(id) ?? inlineActions;
           const actionError = actionErrors.get(id) ?? null;
+          const actionLoadError = actionLoadErrors.get(id) ?? null;
           const restoredBreakdown = reviewNavigation.breakdown?.requestId === id ? reviewNavigation.breakdown : undefined;
           return (
             <AuthRequestDetail
@@ -3059,6 +3063,11 @@ export function AuthQueueView({
                   {approvalRefusal(actionError.code)?.setUp && (
                     <>{' '}<a href={viewHref('settings', { section: APPROVAL_SETTINGS_SECTION })}>Set up Touch ID</a></>
                   )}
+                </DetailPaneNotice>
+              ) : actionLoadError ? (
+                <DetailPaneNotice severity="error" density="compact" title="Loading the actions failed"
+                  actions={<button type="button" className="btn btn--ghost" onClick={() => loadActions(id)}>Retry</button>}>
+                  {actionLoadError}
                 </DetailPaneNotice>
               ) : null}
               mergeActions={{

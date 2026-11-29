@@ -120,8 +120,8 @@ it('keeps controls fixed, files on one line and native wheel input inside the it
         const layout = await session.evaluate(`(() => {
           const rect=node=>{const r=node.getBoundingClientRect();return {top:r.top,bottom:r.bottom,right:r.right,left:r.left,height:r.height}};
           return {rows:[...document.querySelectorAll('.auth-action-row')].map(row=>{
-            const title=row.querySelector('.issue-pill__title'),control=row.querySelector('.auth-action-row__veto')??row.querySelector('.auth-action-row__controls .shell-status');
-            return {identity:rect(row.querySelector('.auth-action-row__top')),control:rect(control),row:rect(row),
+            const title=row.querySelector('.issue-pill__title'),control=row.querySelector('.auth-action-row__veto')??row.querySelector('.reference-row__trailing .shell-status');
+            return {identity:rect(row.querySelector('.reference-row__top')),control:rect(control),row:rect(row),
               overflow:row.scrollWidth>row.clientWidth,titleWidth:title.clientWidth,titleScroll:title.scrollWidth,
               fullTitle:title.parentElement.title,text:control.textContent};}),
             detailBranches:document.querySelector('.auth-detail-pane').textContent.includes('feature/navigation')};})()`);
