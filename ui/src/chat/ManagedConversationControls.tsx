@@ -277,7 +277,7 @@ export function ManagedConversationControlActions({ state }: { state: ReturnType
 export function ManagedConversationStopButton({ state }: { state: ReturnType<typeof useManagedConversationControlState> }) {
   if (!state.execution.canInterrupt && !state.interruptPending) return null;
   const stopping = state.interruptPending || state.execution.phase === 'stopping';
-  return <button type="button" className="chat-circle-action conv-compose__send conv-compose__stop"
+  return <button type="button" className="chat-circle-action composer__send conv-compose__stop"
     disabled={state.busy || stopping} title={stopping ? 'Stopping…' : 'Stop turn'} aria-label={stopping ? 'Stopping…' : 'Stop turn'} onClick={state.interrupt}>
     <Icon name="chatStop" size={12} />
   </button>;
