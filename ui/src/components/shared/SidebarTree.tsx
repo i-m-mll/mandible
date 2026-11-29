@@ -298,6 +298,7 @@ export function SidebarTree<T>({
     const style: CSSProperties & Record<'--sidebar-title-column-inset', string> = {
       transform: `translateY(${start}px)`,
       height: `${row.size}px`,
+      paddingTop: row.gap === 0 ? undefined : `${row.gap}px`,
       '--sidebar-title-column-inset': `calc(var(--sidebar-node-root-inset) + ${row.indent} * var(--sidebar-node-icon-column))`,
     };
     const item = index !== null && isTreeItem(row);

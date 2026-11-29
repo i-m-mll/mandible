@@ -3,7 +3,7 @@
 .notification-log {
   list-style: none;
   margin: 0;
-  padding: 0 var(--detail-content-inline-inset) 24px;
+  padding: var(--detail-content-inline-inset) var(--detail-content-inline-inset) 24px;
 }
 
 .notification-row {
