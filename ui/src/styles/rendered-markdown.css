@@ -17,7 +17,7 @@
 .rendered-markdown ul,
 .rendered-markdown ol,
 .rendered-markdown blockquote,
-.rendered-markdown table,
+.rendered-markdown .md-table-scroll,
 .rendered-markdown pre {
   margin-block: 0 var(--space-3);
 }
@@ -64,6 +64,7 @@
 
 .rendered-markdown table {
   width: 100%;
+  margin: 0;
   overflow: hidden;
   border: var(--md-table-border);
   border-spacing: 0;
@@ -73,6 +74,7 @@
 }
 
 .rendered-markdown :where(th, td) {
+  min-width: var(--md-table-cell-min-width);
   padding: var(--md-table-cell-padding);
   border-block-end: var(--md-table-rule);
   text-align: start;
@@ -91,6 +93,11 @@
 
 .rendered-markdown tr:last-child td {
   border-block-end: 0;
+}
+
+.rendered-markdown img {
+  max-width: 100%;
+  height: auto;
 }
 
 .rendered-markdown a {

@@ -1,6 +1,7 @@
-import { Marked, type TokenizerAndRendererExtension } from 'marked';
+import { Marked, Renderer, type Tokens, type TokenizerAndRendererExtension } from 'marked';
 import katex from 'katex';
 
+import { defineOverflowFadeElement, horizontalOverflowFadeHtml } from '../components/shared/OverflowFade';
 import { sanitizeHtml } from '../sanitize';
 
 import { escaped, mathToken, type MathToken } from './markdownMath';
@@ -33,7 +34,18 @@ function mathExtension(block: boolean): TokenizerAndRendererExtension {
 }
 
 // Provider directives use Marked's global lexer; UI syntax must stay local.
-const marked = new Marked({ async: false, gfm: true, breaks: false, extensions: [mathExtension(true), mathExtension(false)] });
+const marked = new Marked(
+  { async: false, gfm: true, breaks: false, extensions: [mathExtension(true), mathExtension(false)] },
+  {
+    useNewRenderer: true,
+    renderer: {
+      table(this: Renderer, token: Tokens.Table) {
+        return horizontalOverflowFadeHtml(Renderer.prototype.table.call(this, token), 'md-table-scroll');
+      },
+    },
+  },
+);
+defineOverflowFadeElement();
 
 function parseMarkdown(source: string): string {
   try {

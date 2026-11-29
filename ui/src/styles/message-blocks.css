@@ -486,6 +486,10 @@
   position: relative;
 }
 
+overflow-fade {
+  display: block;
+}
+
 .overflow-fade__scroll {
   max-height: calc(var(--overflow-fade-lines, 10) * 1.5em);
   overflow-y: auto;
