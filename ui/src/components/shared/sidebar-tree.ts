@@ -1,13 +1,16 @@
 import type { ReactNode } from 'react';
 
-import type { SidebarItemSection } from './sidebar-arrangement';
+import type { SidebarArrangedSection, SidebarGroupSection, SidebarItemSection } from './sidebar-arrangement';
 
 /** Each row's height by kind. No row is measured: the windowed tree positions rows from these alone. */
 export const SIDEBAR_TREE_ROW_PX = { leading: 36, section: 32, item: 32, more: 32, empty: 32 } as const;
-/** The space above a top-level section header that follows another row. */
+/** The space above a group node that follows another, and above the first section after a leading row. */
 export const SIDEBAR_TREE_SECTION_GAP_PX = 8;
-/** The space between the end of a curated section, Pinned or a category, and whatever follows it. */
+/** The space above a top-level section that follows another: twice that between groups. */
 export const SIDEBAR_TREE_CATEGORY_GAP_PX = 2 * SIDEBAR_TREE_SECTION_GAP_PX;
+
+/** A section with a header row: a top-level section, or a group node under the grouping header. */
+export type SidebarHeaderSection<T> = SidebarArrangedSection<T> | SidebarGroupSection<T>;
 
 /** A row nested under an arranged item, such as a Briefing in a group. */
 export type SidebarTreeNode = {
@@ -52,7 +55,7 @@ export type SidebarTreeRow<T> = Place & (
   | { kind: 'leading' }
   /** Stands where the first row would be when there are no sections. */
   | { kind: 'empty' }
-  | { kind: 'section'; section: SidebarItemSection<T> }
+  | { kind: 'section'; section: SidebarHeaderSection<T> }
   | { kind: 'item'; section: SidebarItemSection<T>; item: T; id: string }
   | { kind: 'node'; node: SidebarTreeNode }
   | {
@@ -72,7 +75,7 @@ export type SidebarTreeRow<T> = Place & (
 type Unplaced<R> = R extends unknown ? Omit<R, 'start' | 'gap'> : never;
 
 export type SidebarTreeInput<T> = {
-  sections: readonly SidebarItemSection<T>[];
+  sections: readonly SidebarArrangedSection<T>[];
   getId(row: T): string;
   expanded(foldKey: string): boolean;
   /** Whether a leading row, such as a New action, comes first. */
@@ -89,12 +92,13 @@ export type SidebarTreeInput<T> = {
  */
 export const capsSection = (section: SidebarItemSection<unknown>, paged: boolean) => paged || section.kind === 'group';
 
-/** Whether a section's child titles step in by the icon column, as a project folder's do. */
-const indentsChildren = (section: SidebarItemSection<unknown>) => section.kind === 'group' && section.projectId !== null;
+/** Whether a section has a header row: all do except the rest of an ungrouped view with nothing before it. */
+const headed = (section: SidebarArrangedSection<unknown>) => section.kind !== 'rest' || section.heading !== null;
 
 /**
  * The visible rows of an arranged sidebar, in order: the leading row, then each section's header and, while it is
- * expanded, its items and their expanded nested rows. A capped section shows its first `cap.shown` items and a Show
+ * expanded, its items and their expanded nested rows; under the grouping header, each group node's header and its
+ * items, whose titles step in by the icon column. A capped section shows its first `cap.shown` items and a Show
  * more row, unless that would hide a single item. Every row carries its tree position and its offset.
  */
 export function flattenSidebarTree<T>(input: SidebarTreeInput<T>): SidebarTreeRow<T>[] {
@@ -154,11 +158,19 @@ export function flattenSidebarTree<T>(input: SidebarTreeInput<T>): SidebarTreeRo
   if (input.leading) {
     push({ kind: 'leading', key: 'leading', level: 1, posInSet: 0, setSize: 0, parentKey: null, indent: 0, size: SIDEBAR_TREE_ROW_PX.leading });
   }
-  const topLevel = input.sections.reduce((count, section) => count + (section.kind === 'rest' ? section.rows.length : 1), 0);
+  const pushHeader = (section: SidebarHeaderSection<T>, level: number, posInSet: number, setSize: number, parentKey: string | null) => {
+    const expanded = input.expanded(section.key);
+    push({
+      kind: 'section', section, key: section.key, level, posInSet, setSize, parentKey,
+      indent: 0, size: SIDEBAR_TREE_ROW_PX.section, foldKey: section.key, expanded,
+    });
+    return expanded;
+  };
+  const topLevel = input.sections.reduce((count, section) => count + (section.kind === 'rest' && section.heading === null ? section.rows.length : 1), 0);
   let position = 0;
   for (const section of input.sections) {
-    if (rows.length > 0) gap = Math.max(gap, section.kind === 'rest' ? 0 : SIDEBAR_TREE_SECTION_GAP_PX);
-    if (section.kind === 'rest') {
+    if (rows.length > 0) gap = Math.max(gap, position === 0 ? SIDEBAR_TREE_SECTION_GAP_PX : SIDEBAR_TREE_CATEGORY_GAP_PX);
+    if (section.kind === 'rest' && section.heading === null) {
       const start = rows.length;
       pushItems(section, 1, null, 0);
       for (const row of rows.slice(start)) {
@@ -166,13 +178,15 @@ export function flattenSidebarTree<T>(input: SidebarTreeInput<T>): SidebarTreeRo
       }
       continue;
     }
-    const expanded = input.expanded(section.key);
-    push({
-      kind: 'section', section, key: section.key, level: 1, posInSet: ++position, setSize: topLevel, parentKey: null,
-      indent: 0, size: SIDEBAR_TREE_ROW_PX.section, foldKey: section.key, expanded,
+    if (!pushHeader(section, 1, ++position, topLevel, null)) continue;
+    if (section.kind !== 'grouping') {
+      pushItems(section, 2, section.key, 0);
+      continue;
+    }
+    section.groups.forEach((group, index) => {
+      if (index > 0) gap = SIDEBAR_TREE_SECTION_GAP_PX;
+      if (pushHeader(group, 2, index + 1, section.groups.length, section.key)) pushItems(group, 3, group.key, 1);
     });
-    if (expanded) pushItems(section, 2, section.key, indentsChildren(section) ? 1 : 0);
-    if (section.kind === 'pinned' || section.kind === 'category') gap = SIDEBAR_TREE_CATEGORY_GAP_PX;
   }
   if (input.sections.length === 0) {
     push({ kind: 'empty', key: 'empty', level: 1, posInSet: 0, setSize: 0, parentKey: null, indent: 0, size: SIDEBAR_TREE_ROW_PX.empty });
@@ -206,8 +220,10 @@ export function sidebarTreePath<T>(
     }
     return null;
   };
-  for (const section of input.sections) {
-    const sectionFolds = section.kind === 'rest' ? [] : [section.key];
+  const places = input.sections.flatMap((section) => (section.kind === 'grouping'
+    ? section.groups.map((group) => ({ section: group as SidebarItemSection<T>, folds: [section.key, group.key] }))
+    : [{ section, folds: headed(section) ? [section.key] : [] }]));
+  for (const { section, folds: sectionFolds } of places) {
     const capped = capsSection(section, input.paging?.(section) !== undefined);
     for (const [index, item] of section.rows.entries()) {
       const disclose = capped ? { sectionKey: section.key, count: index + 1 } : null;

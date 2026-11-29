@@ -4,6 +4,8 @@ import type { SidebarCategory } from '../ui/src/api';
 import {
   arrangeSidebarItems,
   placeInSidebarCategory,
+  sidebarRowSections,
+  sidebarSectionLabel,
   type SidebarGroupBy,
 } from '../ui/src/components/shared/sidebar-arrangement';
 import type { EntityField } from '../ui/src/types/entity-metadata';
@@ -24,7 +26,7 @@ const priority: EntityField<Row> = {
   filter: true, group: true, sort: true, value: (row) => row.priority,
 };
 
-function arrange(
+function sections(
   groupBy: SidebarGroupBy,
   pinnedIds: string[] = [],
   projectOrder: string[] = [],
@@ -43,7 +45,18 @@ function arrange(
     fields: [priority],
     projectOrder,
     projectLabel: (id) => id.toUpperCase(),
-  }).map((section) => [section.key, section.rows.map((row) => row.id)]);
+  });
+}
+
+function arrange(...args: Parameters<typeof sections>) {
+  return sidebarRowSections(sections(...args)).map((section) => [section.key, section.rows.map((row) => row.id)]);
+}
+
+/** Each top-level header's label, with the labels of the group nodes under a grouping header. */
+function headers(...args: Parameters<typeof sections>) {
+  return sections(...args).map((section) => (section.kind === 'grouping'
+    ? [section.label, section.groups.map((group) => group.label)]
+    : sidebarSectionLabel(section, 'issues')));
 }
 
 describe('sidebar arrangement', () => {
@@ -71,11 +84,21 @@ describe('sidebar arrangement', () => {
   });
 
   it('heads an enum group with the value\'s declared name', () => {
-    const sections = arrangeSidebarItems({
-      rows, getId: (row) => row.id, pinnedIds: [], groupBy: 'field:priority', projects: (row) => row.projects,
-      fields: [priority], projectOrder: [], projectLabel: (id) => id,
-    });
-    expect(sections.flatMap((section) => (section.kind === 'group' ? [section.label] : []))).toEqual(['Can wait', 'Now']);
+    expect(headers('field:priority')).toEqual([['Priority', ['Can wait', 'Now']], 'Ungrouped']);
+  });
+
+  it('heads the project nodes with Projects and the items with no project with Ungrouped', () => {
+    expect(headers('project', ['e'])).toEqual(['Pinned', ['Projects', ['ALPHA', 'BETA', 'GAMMA']], 'Ungrouped']);
+  });
+
+  it('shows no grouping header without a group, and no Ungrouped section without an ungrouped item', () => {
+    expect(headers('project', [], [], [], true, rows.filter((row) => row.id === 'b'))).toEqual([null]);
+    expect(headers('project', [], [], [], true, rows.filter((row) => row.id === 'a'))).toEqual([['Projects', ['ALPHA']]]);
+  });
+
+  it('heads the ungrouped items with the entity plural under Group by None only when a section precedes them', () => {
+    expect(headers('none', ['c'])).toEqual(['Pinned', 'Issues']);
+    expect(headers('none')).toEqual([null]);
   });
 
   it('lists everything unpinned in one run when not grouped', () => {

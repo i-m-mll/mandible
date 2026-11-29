@@ -64,6 +64,7 @@ import { command, useRegisterCommands, type RegistryCommand } from '../commands'
 import { SidebarSearchFilterHeader } from '../components/shared/SidebarSearchFilterHeader';
 import { SidebarItemRow } from '../components/shared/SidebarItemRow';
 import { SidebarArrangedList, storedSidebarSort, useSidebarArrangement } from '../components/shared/SidebarArrangement';
+import { firstSidebarRow } from '../components/shared/sidebar-arrangement';
 import { EntityFilterMenu, entityFilterCount, useEntityQuery } from '../components/shared/EntityFilterMenu';
 import { entityQueryModel, matchesEntityFilter, parseEntityFilter, withFieldValues } from '../query/entity-filter';
 import { sortEntityRows } from '../query/entity-sort';
@@ -298,7 +299,7 @@ export function ArtifactsView({
     searching: searchingArtifacts,
     filtered: searchingArtifacts || artifactQuery.constrained > 0,
   });
-  const firstSeries = arrangement.sections[0]?.rows[0];
+  const firstSeries = firstSidebarRow(arrangement.sections);
   const defaultSeriesRef = !selection.reference && !routeSelection.hasDeepLink && firstSeries
     ? seriesRef(firstSeries) : null;
   useEffect(() => {
