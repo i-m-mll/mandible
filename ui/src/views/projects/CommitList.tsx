@@ -122,8 +122,8 @@ export type CommitListProps = {
   onSelectBase(): void;
   onCopy(text: string): void;
   generation: number;
-  /** Why commits cannot be read here, or null when they can. */
-  unavailable: string | null;
+  /** Whether this instance may read commits; the pane says why not. */
+  readable: boolean;
 };
 
 /** The commit column: commit search, the compare base, All changes, and the branch's commits. */
@@ -133,7 +133,7 @@ export function CommitList(props: CommitListProps): JSX.Element {
   const searchQuery = useDebounced(query.trim(), QUERY_DEBOUNCE_MS);
   const searching = searchQuery !== '';
   const [historyOpen, setHistoryOpen] = useState(isDefault);
-  const { pages, loadMore } = useCommitPages(repoId, branch, searchQuery, props.generation, props.unavailable === null);
+  const { pages, loadMore } = useCommitPages(repoId, branch, searchQuery, props.generation, props.readable);
   const sentinel = useVisibleSentinel(loadMore);
 
   const commits = pages?.commits ?? [];
@@ -202,31 +202,26 @@ export function CommitList(props: CommitListProps): JSX.Element {
   const more = pages !== null && pages.query === searchQuery && commits.length < pages.total;
   const sentinelShown = more && (branchPoint < 0 || historyOpen);
 
-  let list: ReactNode;
-  if (props.unavailable !== null) {
-    list = <DetailPaneNotice severity="info" placement="inline" density="compact" title="Commits unavailable">{props.unavailable}</DetailPaneNotice>;
-  } else {
-    list = (
-      <>
-        {pages?.error ? (
-          <DetailPaneNotice severity="error" placement="inline" density="compact" title="Commits could not be loaded">{pages.error}</DetailPaneNotice>
-        ) : null}
-        {own.map(commitRow)}
-        {shared.length > 0 ? (
-          <SidebarGroupNode
-            id={`projects-history-${repoId}-${branch}`}
-            presentation="nested"
-            label="Before branch point"
-            expanded={historyOpen}
-            onToggle={() => setHistoryOpen((open) => !open)}
-          >
-            {shared.map(commitRow)}
-          </SidebarGroupNode>
-        ) : null}
-        {sentinelShown ? <div ref={sentinel} className="projects-commits__sentinel" aria-hidden="true" /> : null}
-      </>
-    );
-  }
+  const list: ReactNode = props.readable ? (
+    <>
+      {pages?.error ? (
+        <DetailPaneNotice severity="error" placement="inline" density="compact" title="Commits could not be loaded">{pages.error}</DetailPaneNotice>
+      ) : null}
+      {own.map(commitRow)}
+      {shared.length > 0 ? (
+        <SidebarGroupNode
+          id={`projects-history-${repoId}-${branch}`}
+          presentation="nested"
+          label="Before branch point"
+          expanded={historyOpen}
+          onToggle={() => setHistoryOpen((open) => !open)}
+        >
+          {shared.map(commitRow)}
+        </SidebarGroupNode>
+      ) : null}
+      {sentinelShown ? <div ref={sentinel} className="projects-commits__sentinel" aria-hidden="true" /> : null}
+    </>
+  ) : null;
 
   return (
     <section className="projects-commits" aria-label="Commits">
@@ -260,7 +255,7 @@ export function CommitList(props: CommitListProps): JSX.Element {
               className="projects-commits__search-toggle"
               aria-label="Search commits"
               {...appTip('Search commits')}
-              disabled={props.unavailable !== null}
+              disabled={!props.readable}
               onClick={() => setSearchOpen(true)}
             >
               <Icon name="toolSearch" size={14} />

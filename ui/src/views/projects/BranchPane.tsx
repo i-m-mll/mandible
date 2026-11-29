@@ -54,6 +54,7 @@ export function BranchPane({ repo, branch, links, selection, base, actions, inst
     instance, 'GET', `${repoPath}/branches/${encodeURIComponent(branch.branch)}/commits`,
   ));
   const compareReason = unavailableReason(instance, canPerformOperation(instance, 'GET', `${repoPath}/compare`));
+  const unavailable = commitsReason ?? compareReason;
   const canReadCommit = canPerformOperation(instance, 'GET', `${repoPath}/commits/${encodeURIComponent(base?.rev ?? branch.branch)}`);
 
   const baseCommit = useKeyedRead(
@@ -99,6 +100,8 @@ export function BranchPane({ repo, branch, links, selection, base, actions, inst
           actions={<DetailPaneIconAction label="Dismiss" onClick={() => setCopyFailure(null)}><Icon name="dismiss" /></DetailPaneIconAction>}>
           {copyFailure}
         </DetailPaneNotice>
+      ) : unavailable !== null ? (
+        <DetailPaneNotice severity="info" density="compact" source="projects:history" title="History unavailable">{unavailable}</DetailPaneNotice>
       ) : undefined}
       footer={branchFooter(links)}
     >
@@ -123,19 +126,17 @@ export function BranchPane({ repo, branch, links, selection, base, actions, inst
           }}
           onCopy={copy}
           generation={scanGeneration}
-          unavailable={commitsReason}
+          readable={commitsReason === null}
         />
         <div className="projects-branch__changes">
-          {compareReason !== null ? (
-            <DetailPaneNotice severity="info" placement="inline" title="Changes unavailable">{compareReason}</DetailPaneNotice>
-          ) : (
+          {compareReason === null ? (
             <ChangesPane
               repoId={repo.id}
               request={request}
               commitRev={target.kind === 'commit' && canReadCommit ? target.rev : null}
               generation={scanGeneration}
             />
-          )}
+          ) : null}
         </div>
       </div>
     </DetailPaneShell>
