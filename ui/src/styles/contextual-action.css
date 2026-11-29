@@ -15,6 +15,29 @@
   pointer-events: auto;
 }
 
+/* An owner's hover-only content: no width until the owner is hovered, keyboard-focused, or has a menu open in it,
+   so the content before it gives up the width only while it is shown. */
+.contextual-hover {
+  display: inline-flex;
+  align-items: center;
+  padding-inline-start: var(--space-1);
+  transition: opacity 120ms ease;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .contextual-action-owner:not(:hover, :has(:focus-visible, .contextual-hover [aria-haspopup][aria-expanded='true'])) .contextual-hover {
+    width: 0;
+    padding: 0;
+    overflow: hidden;
+    opacity: 0;
+  }
+}
+
+.contextual-action-owner:has(:focus-visible) > .contextual-hover > .contextual-action-group {
+  opacity: 1;
+  pointer-events: auto;
+}
+
 .contextual-action {
   display: inline-flex;
   align-items: center;
@@ -117,6 +140,7 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
+  .contextual-hover,
   .contextual-action-group,
   .contextual-action {
     transition: none;

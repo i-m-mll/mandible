@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { parseIssueRefTarget } from '../../../../src/ledger/authored-references';
-import { StatusIndicator } from '@window-shell/react/indicators';
+import { FadeText, StatusIndicator } from '@window-shell/react/indicators';
 import { issueRouteHref, resolveResourceRef } from '../../resource-refs';
 import type { StatusEntry } from './status';
 import { appTip } from './AppHoverTips';
@@ -79,7 +79,7 @@ export function IssuePill({ issueRef, context, layout = 'pill' }: IssuePillProps
         title={issue.title ? `${label} ${issue.title}` : label}
       >
         <span className="issue-pill__id">{label}</span>
-        {issue.title && <span className="issue-pill__title">{issue.title}</span>}
+        {issue.title && <FadeText className="issue-pill__title">{issue.title}</FadeText>}
       </a>
     );
   }
@@ -109,7 +109,7 @@ export function IssueReferenceRow({ href, label, title, state, tip, compact = fa
   label: string;
   title: string;
   state?: StatusEntry;
-  /** The row's hover tip; a compact row, which may cut its title short, tips its id and title by default. */
+  /** The row's hover tip. A compact row keeps its title on one line; a title it cuts short tips its full text. */
   tip?: string;
   compact?: boolean;
   onOpen?(): void;
@@ -123,11 +123,11 @@ export function IssueReferenceRow({ href, label, title, state, tip, compact = fa
         event.preventDefault();
         onOpen();
       })}
-      {...appTip(tip ?? (compact && title ? `${label} ${title}` : undefined))}
+      {...appTip(tip)}
     >
       {state && <StatusIndicator entry={state} display="icon" />}
       <span className="issue-pill issue-pill__id">{label}</span>
-      {title && <span className="issue-pill__title">{title}</span>}
+      {title && (compact ? <FadeText className="issue-pill__title">{title}</FadeText> : <span className="issue-pill__title">{title}</span>)}
     </a>
   );
 }

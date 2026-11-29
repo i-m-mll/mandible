@@ -1,4 +1,5 @@
 import { useState, type HTMLAttributes, type ReactNode } from 'react';
+import { FadeText } from '@window-shell/react/indicators';
 import { DisclosureChevronIcon } from './DisclosureChevronIcon';
 import { SidebarItemBadge } from './SidebarItemRow';
 import './GroupedReferenceList.css';
@@ -31,7 +32,7 @@ export function GroupedReferenceList({ groups }: { groups: readonly ReferenceGro
                 onClick={() => toggle(group.key)}
               >
                 <DisclosureChevronIcon expanded={expanded} />
-                <span className="grouped-reference-list__title">{group.title}</span>
+                <FadeText className="grouped-reference-list__title">{group.title}</FadeText>
                 <SidebarItemBadge>{group.rows.length}</SidebarItemBadge>
               </button>
               {group.actions ? <span className="grouped-reference-list__actions">{group.actions}</span> : null}
@@ -45,18 +46,21 @@ export function GroupedReferenceList({ groups }: { groups: readonly ReferenceGro
 }
 
 /**
- * A row of a grouped reference list: the reference, an optional one-line summary after it, trailing state or
- * controls, icon actions revealed while the row is hovered or focused, and an optional detail below.
+ * A row of a grouped reference list: the reference, an optional one-line summary after it, content shown only while
+ * the row is hovered or focused (icon actions, then hover-only facts), trailing state at the right edge, and an
+ * optional detail below. The hover content takes its width from the reference and summary, never from `trailing`.
  */
-export function ReferenceRow({ reference, summary, trailing, actions, detail, className, ...rest }: {
+export function ReferenceRow({ reference, summary, hover, actions, trailing, detail, className, ...rest }: {
   reference: ReactNode;
   summary?: ReactNode;
-  trailing?: ReactNode;
+  hover?: ReactNode;
   actions?: ReactNode;
+  trailing?: ReactNode;
   detail?: ReactNode;
 } & HTMLAttributes<HTMLDivElement>): JSX.Element {
+  const revealed = Boolean(hover || actions);
   return (
-    <div className={`reference-row${actions ? ' contextual-action-owner' : ''}${className ? ` ${className}` : ''}`} {...rest}>
+    <div className={`reference-row${revealed ? ' contextual-action-owner' : ''}${className ? ` ${className}` : ''}`} {...rest}>
       <div className="reference-row__main">
         <div className="reference-row__top">
           {reference}
@@ -64,8 +68,13 @@ export function ReferenceRow({ reference, summary, trailing, actions, detail, cl
         </div>
         {detail}
       </div>
+      {revealed && (
+        <div className="reference-row__hover contextual-hover contextual-action-scope">
+          {actions && <div className="reference-row__actions contextual-action-group">{actions}</div>}
+          {hover}
+        </div>
+      )}
       {trailing && <div className="reference-row__trailing">{trailing}</div>}
-      {actions && <div className="reference-row__actions contextual-action-group">{actions}</div>}
     </div>
   );
 }

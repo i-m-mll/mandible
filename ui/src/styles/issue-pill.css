@@ -29,8 +29,6 @@
 .issue-pill__title {
   min-width: 0;
   max-width: 36ch;
-  overflow: hidden;
-  text-overflow: ellipsis;
   font-family: var(--font-sans);
   color: var(--text-primary);
 }
@@ -63,13 +61,7 @@
   text-decoration: underline;
 }
 
-.issue-reference-row--compact {
-  flex: 1;
-  overflow: hidden;
-}
-
 .issue-reference-row--compact > .issue-pill__title {
   overflow: hidden;
-  text-overflow: ellipsis;
   white-space: nowrap;
 }

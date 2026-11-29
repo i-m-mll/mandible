@@ -11,6 +11,8 @@ import { viewHref } from '../routing';
 import './session-lists.css';
 
 export type SessionAgentListProps = {
+  /** The provider of the session whose descendants these are. */
+  provider: string | null;
   /** The session's descendants, each naming its parent. */
   descendants: readonly SessionDescendant[];
   truncated: boolean;
@@ -78,6 +80,7 @@ function ConversationLink({ id, className, onOpen, children }: {
 
 /** The agents a session spawned, as a tree, then its workflow runs and its other transcripts. */
 export function SessionAgentList({
+  provider,
   descendants,
   truncated,
   limits,
@@ -88,6 +91,8 @@ export function SessionAgentList({
   onOpenConversation,
 }: SessionAgentListProps): JSX.Element {
   const minDepth = Math.min(...descendants.map((child) => child.depth));
+  const providers = new Map(descendants.map((child) => [child.id, child.provider]));
+  const parentProvider = (child: SessionDescendant) => providers.has(child.parent_id) ? providers.get(child.parent_id) : provider;
   const runRows = runs.map((run) => (
     <ReferenceRow
       key={run.id}
@@ -125,6 +130,8 @@ export function SessionAgentList({
           {treeOrder(descendants).map((child) => {
             const duration = agentDuration(child);
             const name = sessionDisplayName(child);
+            const mark = <AgentProviderMark provider={child.provider} className="session-list__provider" />;
+            const markAtRest = child.provider !== parentProvider(child);
             return (
               <ReferenceRow
                 key={child.id}
@@ -134,15 +141,20 @@ export function SessionAgentList({
                 reference={(
                   <ConversationLink id={child.conversation_id} className="session-list__link" onOpen={onOpenConversation}>
                     <StatusIndicator entry={sessionState(child.liveness)} display="icon" />
-                    <AgentProviderMark provider={child.provider} className="session-list__provider" />
-                    <span className="session-list__name">{name}</span>
+                    <FadeText className="session-list__name">{name}</FadeText>
                     {child.agent && child.agent !== name && <span className="type-badge type-badge--sm">{child.agent}</span>}
                   </ConversationLink>
                 )}
                 summary={child.task && child.task !== name ? <FadeText className="session-list__summary">{child.task}</FadeText> : undefined}
-                trailing={(child.model || duration) ? (
+                hover={(
                   <>
-                    {child.model && <span className="session-list__meta">{child.model}</span>}
+                    {child.model && <span className="session-list__fact">{child.model}</span>}
+                    {!markAtRest && mark}
+                  </>
+                )}
+                trailing={markAtRest || duration ? (
+                  <>
+                    {markAtRest && mark}
                     {duration && <span className="session-list__meta">{duration}</span>}
                   </>
                 ) : undefined}
