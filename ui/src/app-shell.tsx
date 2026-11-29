@@ -15,7 +15,8 @@ import {
 import type { IconName } from './components/icons/Icon';
 import { APP_RIGHT_SIDEBAR_DEFAULT_MIN_WIDTH, APP_RIGHT_SIDEBAR_DEFAULT_MAX_WIDTH } from './right-sidebar-state';
 
-export type DrawerLayout = DrawerSize & { presentation: 'dock' | 'overlay' };
+/** `stacked`: the view sidebar spans the content area above the main area and takes no width from it. */
+export type DrawerLayout = DrawerSize & { presentation: 'dock' | 'overlay' | 'stacked' };
 
 export const APP_RAIL_WIDTHS = { icons: 44.8, both: 208 } as const;
 
@@ -292,9 +293,15 @@ export function useRegisterAppRightSidebar(descriptor: AppRightSidebarDescriptor
 }
 
 const MAIN_MINIMUM_WIDTH = 202;
-const closedDrawer: DrawerSize = { open: false, size: 0, min: 0, max: 0 };
 
 type DrawerIntent = { open: boolean; width: number; minWidth?: number; maxWidth?: number };
+
+/**
+ * The narrowest main area beside a docked view sidebar. The main area yields width down to this, then the sidebar
+ * down to its minimum; below that the sidebar stacks above the main area.
+ */
+export const STACKED_VIEW_SIDEBAR_MAIN_WIDTH = 260;
+const stackedDrawer: DrawerLayout = { open: true, size: 0, min: 0, max: 0, presentation: 'stacked' };
 
 export function resolveAppFrameGeometry({ viewportWidth, railWidth, navigationWidth, viewSidebar, rightSidebar }: {
   viewportWidth: number;
@@ -305,12 +312,12 @@ export function resolveAppFrameGeometry({ viewportWidth, railWidth, navigationWi
 }): { left: DrawerLayout; right: DrawerLayout } {
   const width = Math.max(0, viewportWidth - railWidth);
   const navigationOverhang = Math.max(0, navigationWidth - railWidth);
-  const { panes: [left = closedDrawer, right = closedDrawer] } = fitPanes(
-    width, Math.max(MAIN_MINIMUM_WIDTH, navigationOverhang), [
+  const fit = (left: DrawerIntent | null) => fitPanes(
+    width, Math.max(left?.open ? STACKED_VIEW_SIDEBAR_MAIN_WIDTH : MAIN_MINIMUM_WIDTH, navigationOverhang), [
       {
-        open: viewSidebar?.open ?? false,
-        preferredSize: viewSidebar?.width ?? 0,
-        minSize: Math.max(viewSidebar?.minWidth ?? 0, navigationOverhang),
+        open: left?.open ?? false,
+        preferredSize: left?.width ?? 0,
+        minSize: Math.max(left?.minWidth ?? 0, navigationOverhang),
         maxSize: Math.floor(viewportWidth * 0.5),
       },
       {
@@ -320,8 +327,11 @@ export function resolveAppFrameGeometry({ viewportWidth, railWidth, navigationWi
         maxSize: Math.min(rightSidebar?.maxWidth ?? APP_RIGHT_SIDEBAR_DEFAULT_MAX_WIDTH, Math.floor(viewportWidth * 0.6)),
       },
     ],
-  );
-  return { left: { ...left, presentation: 'dock' }, right: { ...right, presentation: 'dock' } };
+  ).panes as [DrawerSize, DrawerSize];
+  const dock = (pane: DrawerSize): DrawerLayout => ({ ...pane, presentation: 'dock' });
+  const [left, right] = fit(viewSidebar);
+  if (viewSidebar?.open && !left.open) return { left: stackedDrawer, right: dock(fit(null)[1]) };
+  return { left: dock(left), right: dock(right) };
 }
 
 export function overlayDrawer(preferred: number, available: number): DrawerLayout {
