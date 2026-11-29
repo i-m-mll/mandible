@@ -1118,7 +1118,7 @@ export async function getRepoBranches<T>(repoId: string): Promise<T[]> {
 export async function getRepoBranchCommits(
   repoId: string,
   branch: string,
-  params: { limit?: number; offset?: number; q?: string } = {},
+  params: { limit?: number; offset?: number; q?: string; merge?: string } = {},
   signal?: AbortSignal,
 ): Promise<RepoCommitPage> {
   const response = await apiGet(
@@ -1126,6 +1126,15 @@ export async function getRepoBranchCommits(
     { signal },
   );
   return (await response.json()) as RepoCommitPage;
+}
+
+/** The merges to unfold, outermost first, to show `rev` in the branch's history; null when the branch does not reach it. */
+export async function getRepoCommitMerges(repoId: string, branch: string, rev: string, signal?: AbortSignal): Promise<string[] | null> {
+  const response = await apiGet(
+    `/api/repos/${encodeURIComponent(repoId)}/branches/${encodeURIComponent(branch)}/commits/${encodeURIComponent(rev)}/merges`,
+    { signal },
+  );
+  return ((await response.json()) as { merges: string[] | null }).merges;
 }
 
 /** One commit by hash or branch name; a branch name reads its tip. */
