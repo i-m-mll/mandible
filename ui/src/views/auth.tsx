@@ -93,7 +93,8 @@ import { AuthChangeBreakdown } from './AuthChangeBreakdown';
 import { useEntityRoute } from '../hooks/useEntityRoute';
 import { EntityRouteState, isUnopenedEntityRoute } from '../components/shared/EntityRouteState';
 import { authChangeBreakdownStorageKey } from './auth-change-breakdown-state';
-import { AUTH_TYPE_META, isFailedLikeStatus } from './auth-presentation';
+import { isFailedLikeStatus } from './auth-presentation';
+import { badgeToneStyle, VOCABULARY, type VocabularyEntry } from '../components/shared/vocabulary';
 import { StatusIndicator } from '@window-shell/react/indicators';
 import { authState, relabel, STATES, stepState, type StatusEntry } from '../components/shared/status';
 import { navigateAuthFile, navigateAuthReviewView, useAuthReviewNavigation, type AuthBreakdownSnapshot, type AuthReviewNavigation, type AuthReviewView } from './auth-review-navigation';
@@ -255,8 +256,7 @@ function AuthPrerequisiteRow({ prerequisite, findRequest, onSelect }: {
   const request: AuthRequest = { ...(known ?? entity), id: reference, title, status: dependency?.status ?? state };
   const lifecycle = getStatusEntry(request);
   const unresolved = !dependency?.request_id;
-  const typeMeta = AUTH_TYPE_META[getAuthType(request)];
-  const repo = request.repo?.trim() || null;
+  const type = VOCABULARY.authType[getAuthType(request)];
   return (
     <SidebarItemRow
       itemId={reference}
@@ -265,10 +265,7 @@ function AuthPrerequisiteRow({ prerequisite, findRequest, onSelect }: {
       selectionLabel={stripMarkdownText(title)}
       onSelect={() => onSelect(reference)}
       leading={<StatusIndicator entry={unresolved ? relabel(STATES.step.failed, lifecycle.label) : lifecycle} display="icon" />}
-      badges={unresolved ? null : <>
-        <SidebarItemBadge className={typeMeta.cssClass}>{typeMeta.label}</SidebarItemBadge>
-        {repo ? <SidebarItemBadge>{repo}</SidebarItemBadge> : null}
-      </>}
+      badges={unresolved ? null : <SidebarItemBadge tone={type.tone}>{type.label}</SidebarItemBadge>}
     />
   );
 }
@@ -1137,7 +1134,7 @@ function AuthRequestDetail({
   }, [autoReturnToAbstractOnSuccess, autoShowConsoleOnApproval, fullId, status]);
 
 
-  const typeMeta = AUTH_TYPE_META[authType];
+  const typeMeta = VOCABULARY.authType[authType];
   const showDiffStats = typeHasDiffStats(authType);
   const hasStats = stats.files != null || stats.additions != null || stats.deletions != null;
   const statsSummary = showDiffStats && hasStats
@@ -1633,20 +1630,17 @@ function AuthRequestDetail({
 }
 
 /** Compact sidebar list item for the auth queue sidebar layout. */
-function AuthSidebarRow({ request, selected, onSelect, showRepo, actions, reorder, drag }: {
+function AuthSidebarRow({ request, selected, onSelect, actions, reorder, drag }: {
   request: AuthRequest;
   selected: boolean;
   onSelect: (id: string) => void;
-  /** Whether the row names its repository, which it does when the list is not grouped by project. */
-  showRepo: boolean;
   actions: ReactNode;
   reorder?: SidebarReorderBinding;
   drag?: SidebarDragSource;
 }): JSX.Element {
   const id = getAuthId(request);
   const title = getAuthTitle(request);
-  const typeMeta = AUTH_TYPE_META[getAuthType(request)];
-  const repo = showRepo ? request.repo?.trim() || null : null;
+  const type = VOCABULARY.authType[getAuthType(request)];
   return (
     <SidebarItemRow
       itemId={id}
@@ -1657,10 +1651,7 @@ function AuthSidebarRow({ request, selected, onSelect, showRepo, actions, reorde
       ariaCurrent={selected ? 'true' : undefined}
       onSelect={() => onSelect(id)}
       leading={<StatusIndicator entry={statusWithTip(request)} display="icon" />}
-      badges={<>
-        <SidebarItemBadge className={typeMeta.cssClass}>{typeMeta.label}</SidebarItemBadge>
-        {repo ? <SidebarItemBadge>{repo}</SidebarItemBadge> : null}
-      </>}
+      badges={<SidebarItemBadge tone={type.tone}>{type.label}</SidebarItemBadge>}
       actions={actions}
       reorder={reorder}
       drag={drag}
@@ -2037,7 +2028,9 @@ export function AuthHooksPanel({
         <div className="auth-hooks-panel__empty">No hooks configured.</div>
       ) : (
         <div className="auth-hooks-panel__list">
-          {hooks.map((hook) => (
+          {hooks.map((hook) => {
+            const hookType: VocabularyEntry | undefined = VOCABULARY.authType[hook.auth_type as AuthRequestType];
+            return (
             <div
               key={hook.id}
               data-settings-searchable
@@ -2061,8 +2054,8 @@ export function AuthHooksPanel({
                 )}
               </div>
               <div className="auth-hooks-panel__item-meta">
-                <span className={`type-badge type-badge--sm ${AUTH_TYPE_META[hook.auth_type as AuthRequestType]?.cssClass ?? 'type-badge--merge'}`}>
-                  {AUTH_TYPE_META[hook.auth_type as AuthRequestType]?.label ?? hook.auth_type}
+                <span className="type-badge type-badge--sm" style={hookType ? badgeToneStyle(hookType.tone) : undefined}>
+                  {hookType?.label ?? hook.auth_type}
                 </span>
                 <span className="auth-hooks-panel__item-repo">{hook.repo_pattern}</span>
               </div>
@@ -2094,7 +2087,8 @@ export function AuthHooksPanel({
                 </div>
               )}
             </div>
-          ))}
+            );
+          })}
         </div>
       )}
     </div>
@@ -2978,7 +2972,6 @@ export function AuthQueueView({
                       request={request}
                       selected={getAuthId(request) === selectedId}
                       onSelect={handleSelect}
-                      showRepo={arrangement.groupBy !== 'project'}
                       actions={place.actions()}
                       reorder={place.reorder}
                       drag={place.drag}

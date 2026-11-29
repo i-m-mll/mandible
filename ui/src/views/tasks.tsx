@@ -61,6 +61,7 @@ import { DetailPaneReadingColumn, DetailPaneShell } from '../components/shared/D
 import { VIEW_SIDEBAR_GEOMETRY } from '../view-sidebar-geometry';
 import { formatAbsoluteTime, formatRelativeTime } from '../lib/format';
 import { readPersistedViewState, usePersistedViewState } from '../hooks/usePersistedViewState';
+import { useProjectLabels } from '../hooks/useProjectLabels';
 import { useLiveLoad } from '../app-shell';
 import { command, unless, useRegisterCommands, type RegistryCommand } from '../commands';
 import { refreshAbandoned } from '../lib/coalesced-refresh';
@@ -72,7 +73,6 @@ import { matchesEntityFilter } from '../query/entity-filter';
 import { TASK_DECLARATION, taskName } from '../types/entity-metadata';
 
 const taskKey = (task: TaskInventoryItem) => task.key;
-const taskProjectLabel = (projectId: string) => projectId;
 
 const TASKS_SELECTION_STATE_KEY = 'mandible.tasks.selection:v1';
 
@@ -921,7 +921,8 @@ export function TasksView({ sidebarHidden, initialTaskKey }: TasksViewProps): JS
 
   const tasks = inventory?.tasks ?? [];
   const executors = inventory?.executors ?? [];
-  const taskQuery = useEntityQuery(TASK_DECLARATION, query, tasks);
+  const projectLabel = useProjectLabels();
+  const taskQuery = useEntityQuery(TASK_DECLARATION, query, tasks, projectLabel);
   const filteredTasks = useMemo(
     () => tasks.filter((item) => matchesEntityFilter(taskQuery.model, taskQuery.filter, item)),
     [taskQuery.filter, taskQuery.model, tasks],
@@ -933,7 +934,7 @@ export function TasksView({ sidebarHidden, initialTaskKey }: TasksViewProps): JS
     declaration: TASK_DECLARATION,
     rows: filteredTasks,
     getId: taskKey,
-    projectLabel: taskProjectLabel,
+    projectLabel,
     rowLabel: taskName,
     searching,
     filtered: searching || taskQuery.constrained > 0,
@@ -1287,9 +1288,7 @@ export function TasksView({ sidebarHidden, initialTaskKey }: TasksViewProps): JS
               ariaCurrent={selected?.key === item.key ? 'true' : undefined}
               onSelect={() => selectTask(item)}
               leading={<StatusIndicator entry={taskState(item)} display="icon" />}
-              badges={item.source_kind === 'mandible' ? (
-                <SidebarItemBadge>{item.reminder.project_key}</SidebarItemBadge>
-              ) : item.activation_condition ? (
+              badges={item.source_kind === 'executor' && item.activation_condition ? (
                 <SidebarItemBadge tip="Important activation recovery required">
                   important
                 </SidebarItemBadge>

@@ -15,6 +15,7 @@ import path from "node:path";
 import type { Db } from "./db.js";
 import { columnExists, tableExists } from "./db-introspection.js";
 import { mediaTypeForPath } from "./artifact-media-type.js";
+import { ARTIFACT_BUNDLE_MEDIA_TYPE } from "./artifact-file-kind.js";
 import {
   readCommittedArtifactFiles, retainArtifactCommit, type CommittedArtifactFile,
 } from "./artifact-commit-source.js";
@@ -2555,7 +2556,7 @@ function finalizeArtifactBundle(
   };
   const bundle = ingestArtifact(db, {
     role: input.role ?? "artifact_bundle",
-    media_type: "application/vnd.mandible.artifact-bundle+json",
+    media_type: ARTIFACT_BUNDLE_MEDIA_TYPE,
     json: manifest,
     logical_name: name,
     metadata: mergeJsonRecords(input.metadata, {

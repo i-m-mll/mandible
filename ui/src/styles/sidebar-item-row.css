@@ -175,8 +175,8 @@
   text-overflow: ellipsis;
   text-align: center;
   border-radius: 999px;
-  background: var(--neutral-alpha-06);
-  color: var(--text-muted);
+  background: var(--badge-bg, var(--neutral-alpha-06));
+  color: var(--badge-fg, var(--text-muted));
   font-size: calc(var(--text-xs) + var(--chrome-text-increment, 0px));
   line-height: 16px;
 }

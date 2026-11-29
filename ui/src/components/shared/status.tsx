@@ -101,9 +101,9 @@ export const STATES = {
     unknown: state('Activation unknown', 'muted', 'stateWaiting'),
   } satisfies StatusTable<TaskActivationState | 'unknown'>,
   reminder: {
-    armed: state('Armed', 'waiting', 'stateWaiting'),
-    completed: state('Completed', 'success', 'stateDone'),
-    cancelled: state('Cancelled', 'muted', 'stateStopped'),
+    armed: state('Armed', 'waiting', 'reminderArmed'),
+    completed: state('Completed', 'success', 'reminderCompleted'),
+    cancelled: state('Cancelled', 'muted', 'reminderCancelled'),
   } satisfies StatusTable<ManagedReminderLifecycle>,
   branch: {
     clean: state('Clean', 'success', 'stateStopped'),
