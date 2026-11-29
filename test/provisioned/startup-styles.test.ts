@@ -34,8 +34,6 @@ function serve(route: Route, page: string, cssHeld: Promise<void>): Promise<void
   if (file) return route.fulfill({ contentType: pathname.endsWith('.js') ? 'text/javascript' : 'application/octet-stream', body: Buffer.from(file.contents) });
   if (pathname === '/api/events' || pathname.startsWith('/api/sse')) return route.fulfill({ contentType: 'text/event-stream', body: '' });
   if (pathname.startsWith('/api/')) return route.fulfill({ contentType: 'application/json', body: JSON.stringify(api[pathname] ?? {}) });
-  // The stylesheet's remote font import: its failure would make the link fire error, not load.
-  if (pathname === '/css2') return route.fulfill({ contentType: 'text/css', body: '' });
   return route.fulfill({ status: 404, body: '' });
 }
 
@@ -57,7 +55,12 @@ it.each(cases)('reveals the app in its final styles when the stylesheet loses th
     // The stylesheet is held until the module script has run, the order a cold cache produces.
     const parsed = new Promise<void>(release => tab.once('domcontentloaded', () => release()));
     const page = stampThemeMode(framed, mode);
-    await tab.route('**/*', route => serve(route, page, parsed));
+    const remote: string[] = [];
+    await tab.route('**/*', route => {
+      const url = new URL(route.request().url());
+      if (url.hostname !== 'localhost') remote.push(url.href);
+      return serve(route, page, parsed);
+    });
     await tab.addInitScript(() => {
       const record = () => {
         const frame = document.getElementById('mandible-startup-frame');
@@ -79,6 +82,7 @@ it.each(cases)('reveals the app in its final styles when the stylesheet loses th
     await tab.waitForFunction(() => !document.getAnimations().some(animation => animation instanceof CSSTransition));
     const settled = await tab.locator('.app-rail__item').first().evaluate(item => getComputedStyle(item).color);
     expect(reveal).toEqual({ transitions: [], color: settled });
+    expect(remote).toEqual([]);
   } finally {
     await browser.close();
   }
