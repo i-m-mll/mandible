@@ -408,6 +408,3 @@ export function AppRightSidebarSurface({
   );
 }
 
-export function ViewSidebarIcon({ open, size = 18 }: { open: boolean; size?: number }): JSX.Element {
-  return <Icon name={open ? 'hideViewSidebar' : 'showViewSidebar'} size={size} />;
-}
