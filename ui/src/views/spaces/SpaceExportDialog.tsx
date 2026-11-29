@@ -69,7 +69,7 @@ export function SpaceExportDialog({ spaceId,projectId,onClose,onImported,savedGe
           : historicalContent.data?.preview ? <pre style={{whiteSpace:'pre-wrap'}}>{historicalContent.data.preview.raw_text ?? historicalContent.data.preview.text}</pre>
           : historicalContent.error || historicalContent.data?.status==='unavailable' || !selectedArtifact
             ? <DetailPaneNotice severity="error">{historicalContent.error?.message ?? historicalContent.data?.reason ?? 'Checkout unavailable; preservation details below.'}</DetailPaneNotice>:null}
-        {selectedArtifact && <a href={`/api/artifacts/${encodeURIComponent(selectedArtifact)}/download`} download>Download exact historical material</a>}
+        {selectedArtifact && <a href={`/api/artifacts/${encodeURIComponent(selectedArtifact)}/bytes?download=1`} download>Download exact historical material</a>}
         {'provenance_json' in selected && <details><summary>Preservation details</summary><pre>{selected.provenance_json}</pre></details>}
         {'state' in selected && selected.state !== 'submitted' && <button disabled={busy} onClick={()=>void action(async()=> {
           const result=await submitSpacePublication(spaceId,selected.id);
