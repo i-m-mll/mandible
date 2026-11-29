@@ -97,7 +97,7 @@ it('reviews changed Git text beside its reasons and uses the same draft in file 
     if (!review.data?.narrative) return null;
     return <>
       <button type="button" onClick={() => setFiles(true)}>File order</button>
-      {files ? <ChangeList files={changeReport.files} scope="narrative-fixture" ariaLabel="File order changes"
+      {files ? <ChangeList files={changeReport.files} scope="narrative-fixture" ariaLabel="File order changes" expandFirst
         loadFile={(_file, index, signal) => getAuthDiffFile(request.id, index, signal)}
         renderTextFile={(_file, pair, index, view) => <AuthReviewTextFile review={review} pair={pair} index={index} view={view} />} /> :
         <AuthReviewNarrative id={request.id} review={review} onFile={() => setFiles(true)} />}
