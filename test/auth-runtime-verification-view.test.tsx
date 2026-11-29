@@ -50,7 +50,7 @@ class FixtureStream {
 beforeEach(() => {
   queryClient.clear(); FixtureStream.instances = [];
   __resetSharedSseForTests(FixtureStream);
-  vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} });
+  vi.stubGlobal('ResizeObserver', class { observe() {} unobserve() {} disconnect() {} });
   Element.prototype.scrollIntoView = vi.fn();
 });
 afterEach(() => queryClient.clear());

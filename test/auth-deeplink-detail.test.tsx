@@ -254,7 +254,7 @@ describe('AuthQueueView deep-linked request outside loaded lists', () => {
     renderDeepLinkedView([], REMOTE_ID);
 
     expect(await screen.findByText(/Archived merge: feature\/old-branch/)).toBeTruthy();
-    expect(screen.queryByText('No requests to show')).toBeNull();
+    expect(screen.queryByText('No requests in this view')).toBeNull();
     expect(fetchMock).toHaveBeenCalledWith(
       `/api/auth/request/${encodeURIComponent(REMOTE_ID)}`,
       expect.anything(),

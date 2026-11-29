@@ -38,7 +38,7 @@ function Harness({ role = 'preview', instanceId = previewInstance.instance_id, o
 }
 
 beforeEach(() => {
-  vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} });
+  vi.stubGlobal('ResizeObserver', class { observe() {} unobserve() {} disconnect() {} });
 });
 
 afterEach(() => cleanup());

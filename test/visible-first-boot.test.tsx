@@ -171,6 +171,7 @@ describe("visible-first dashboard boot", () => {
   it("opens Settings for packaged acceptance and refreshes its affordances on a same-document restart", async () => {
     vi.stubGlobal("ResizeObserver", class {
       observe(): void {}
+      unobserve(): void {}
       disconnect(): void {}
     });
     const instance = {

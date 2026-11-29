@@ -17,7 +17,7 @@ let nextFrame = 0;
 const coordinate = { conversationId: 'conv', positionSpaceId: 'space', position: 42 };
 
 it('registers a merged native source alias on its visible event without matching unrelated source text',()=>{
-  vi.stubGlobal('ResizeObserver',class{observe(){} disconnect(){}});
+  vi.stubGlobal('ResizeObserver',class{observe() {} unobserve() {} disconnect() {}});
   const registered=new Map<number,HTMLElement|null>();
   const row:ReadingRow={...rows[0],sources:[{blockId:'call',position:0},{blockId:'result-alias',position:1},{blockId:'unrelated',position:2}]};
   const view=render(<MeasuredReadingBox row={row} index={0} measurement={{key:row.key,revision:'1'}} pendingHeight={100}

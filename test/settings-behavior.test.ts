@@ -11,7 +11,7 @@ import { AgentIntegrations, IntegrationIntroduction } from '../ui/src/components
 import { DEFAULT_CHILD_RETENTION_SETTINGS } from '../src/conversations/retention-contract';
 
 beforeEach(() => {
-  vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} });
+  vi.stubGlobal('ResizeObserver', class { observe() {} unobserve() {} disconnect() {} });
   for (const instance of [mainInstance, previewInstance, preferenceWritablePreviewInstance]) bindTestInstanceCatalog(instance);
 });
 

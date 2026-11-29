@@ -12,7 +12,7 @@ beforeEach(() => {
     getItem: (key: string) => values.get(key) ?? null,
     setItem: vi.fn((key: string, value: string) => { values.set(key, value); }),
   } });
-  vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} });
+  vi.stubGlobal('ResizeObserver', class { observe() {} unobserve() {} disconnect() {} });
   vi.stubGlobal('fetch', vi.fn(() => Promise.reject(new Error('Offline fixture'))));
   vi.spyOn(HTMLElement.prototype, 'scrollHeight', 'get').mockReturnValue(4000);
   vi.spyOn(HTMLElement.prototype, 'clientHeight', 'get').mockReturnValue(300);

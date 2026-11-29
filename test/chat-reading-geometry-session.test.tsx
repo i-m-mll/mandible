@@ -33,7 +33,7 @@ function canvasWidth(parent: HTMLElement, width: () => number) {
 afterEach(() => { vi.useRealTimers(); cleanup(); document.body.replaceChildren(); jobs.pending = []; vi.unstubAllGlobals(); });
 
 it('finishes a pinned prefix during append and ignores late geometry from an obsolete width', async () => {
-  vi.stubGlobal('ResizeObserver', class { constructor(callback: () => void) { resize = callback; } observe() {} disconnect() {} });
+  vi.stubGlobal('ResizeObserver', class { constructor(callback: () => void) { resize = callback; } observe() {} unobserve() {} disconnect() {} });
   Object.defineProperty(document, 'fonts', { configurable: true, value: new EventTarget() });
   const parent = document.createElement('div'); parent.style.padding = '0px'; parent.style.setProperty('--reading-responsive-variant', 'wide'); document.body.append(parent);
   let width = 400; canvasWidth(parent, () => width);
@@ -65,7 +65,7 @@ it('finishes a pinned prefix during append and ignores late geometry from an obs
 
 
 it('retains nonempty content when a breakpoint discovers a new font generation', async () => {
-  vi.stubGlobal('ResizeObserver', class { constructor(callback: () => void) { resize = callback; } observe() {} disconnect() {} });
+  vi.stubGlobal('ResizeObserver', class { constructor(callback: () => void) { resize = callback; } observe() {} unobserve() {} disconnect() {} });
   const fonts = new EventTarget();
   Object.defineProperty(document, 'fonts', { configurable: true, value: fonts });
   const parent = document.createElement('div'); parent.style.padding = '0px'; parent.style.setProperty('--reading-responsive-variant', 'wide'); document.body.append(parent);
