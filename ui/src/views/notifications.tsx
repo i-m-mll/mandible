@@ -34,7 +34,7 @@ import { formatAbsoluteTime, formatRelativeTime } from '../lib/format';
 import { entityQueryModel, parseEntityFilter, type EntityFilter } from '../query/entity-filter';
 import { currentRoute, entityHref, replaceRoute, routeWithParams, shortRouteId, viewHref } from '../routing';
 import { acquireSharedSse } from '../sse-shared';
-import { notificationDeclaration, notificationRecipients, notificationUnread } from '../types/entity-metadata';
+import { fieldValueLabel, notificationDeclaration, notificationRecipients, notificationUnread } from '../types/entity-metadata';
 import { VIEW_SIDEBAR_GEOMETRY } from '../view-sidebar-geometry';
 
 const VIEW_STATE_KEY = 'mandible.notifications.view:v1';
@@ -111,8 +111,10 @@ function recipientName(row: NotificationListItem): string {
   return row.recipient.kind === 'user' ? 'You' : row.recipient.name;
 }
 
+const KIND = NO_RECIPIENTS.fields.find((field) => field.key === 'kind')!;
+
 function rowTitle(row: NotificationListItem): string {
-  return row.title || row.subject.kind;
+  return row.title || fieldValueLabel(KIND, row.subject.kind);
 }
 
 function Time({ value }: { value: number }): JSX.Element {
@@ -353,12 +355,11 @@ export function NotificationsView({
                 itemId={row.id}
                 label={rowTitle(row)}
                 selectionLabel={`Select ${rowTitle(row)}`}
-                selectionDescription={`${recipientName(row)} · ${state.label}`}
+                selectionDescription={`${recipientName(row)} · ${state.label} · ${formatRelativeTime(row.raised_at, { style: 'recent' })}`}
                 selected={row.id === selectedId}
                 ariaCurrent={row.id === selectedId ? 'true' : undefined}
                 onSelect={() => select(row)}
                 leading={<StatusIndicator entry={state} display="icon" />}
-                detail={formatRelativeTime(row.raised_at, { style: 'recent' })}
                 actions={place.actions()}
                 reorder={place.reorder}
                 drag={place.drag}
