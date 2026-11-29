@@ -110,6 +110,7 @@ export const COMMAND_CATALOGUE = {
   },
   'chat.toggleStar': { title: 'Star or unstar', scope: 'console', display: toggle('Unstar', 'Star') },
   'chat.showInGraph': { title: 'Show in graph', scope: 'console' },
+  'chat.forkedFrom': { title: 'Go to fork origin', scope: 'console', display: (title: string) => `Forked from ${title}` },
   'chat.resumeInMandible': { title: 'Resume in Mandible', scope: 'console' },
 
   'session.change': { title: 'Change session', scope: 'overview' },

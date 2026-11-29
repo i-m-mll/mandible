@@ -40,8 +40,6 @@ const DECLARED_PARENT_ROW_SQL = `(
      AND parent.parent_session_id IS NOT parent.session_id
      AND (parent.source != 'claude_code' OR parent.agent_id IS NULL OR parent.agent_id = parent.session_id)
      AND NOT EXISTS (SELECT 1 FROM conversation_identity_aliases alias WHERE alias.alias_id = parent.id)
-   ORDER BY parent.is_sidechain ASC, parent.started_at ASC, parent.created_at ASC, parent.id ASC
-   LIMIT 1
 )`;
 
 /**

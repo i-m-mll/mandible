@@ -121,7 +121,7 @@ function sidebarResponse(rows: ConversationSidebarConversation[], pinnedIds?: st
 
 function positionWindow(row: Conversation):api.ConversationPositionWindow {
   const payload:api.ConversationPositionWindow={conversation:{...row,block_count:0},body_source:'source',source_version_id:'empty-source',position_space_id:'empty-space',publication_revision:1,
-    blocks:[],children:[],parent:null,revision:0,total:0,reading_context:{positions:[],speaker_runs:[]},display_context:{version:1,fragments:[],activity_runs:[],aliases:[],owners:[]},
+    blocks:[],children:[],parent:null, forked_from: null,revision:0,total:0,reading_context:{positions:[],speaker_runs:[]},display_context:{version:1,fragments:[],activity_runs:[],aliases:[],owners:[]},
     target:{kind:'initial',requested_value:null,position:null,block_id:null,turn_id:null},window:{start_position:null,end_position:null,has_before:false,has_after:false,after_count:0,limit:160}};
   readingSources.set(row.id,payload);return payload;
 }

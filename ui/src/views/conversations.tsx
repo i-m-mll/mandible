@@ -647,6 +647,7 @@ function conversationShell(conversation: Conversation): ConversationWithDetails 
     blocks: [],
     children: [],
     parent: null,
+    forked_from: null,
     position_window: {
       revision: conversation.block_count,
       source_version_id: null,
@@ -1438,7 +1439,7 @@ export function ConversationDetail({
   const conversation = useMemo(() => (
     aggregateQuery.data
       ? flattenConversationTranscript(aggregateQuery.data)
-      : metadataQuery.data?{...conversationShell(metadataQuery.data.conversation),children:metadataQuery.data.children,parent:metadataQuery.data.parent}:initialConversation ? conversationShell(initialConversation) : null
+      : metadataQuery.data?{...conversationShell(metadataQuery.data.conversation),children:metadataQuery.data.children,parent:metadataQuery.data.parent,forked_from:metadataQuery.data.forked_from}:initialConversation ? conversationShell(initialConversation) : null
   ), [aggregateQuery.data, metadataQuery.data,initialConversation]);
   const loading = metadataQuery.isFetching||windowQuery.isFetching;
   const handleArchive = async () => {
@@ -1921,7 +1922,6 @@ export function ConversationDetail({
           load={sessionOverview}
           runs={workflows}
           onOpenRun={setActiveWorkflowId}
-          conversationId={conversationId}
           onOpenConversation={navigateFromActivity}
         />,
       }),
@@ -2277,6 +2277,9 @@ export function ConversationDetail({
     }),
     command('chat.toggleStar', { display: conversation.starred, enabled: true, run: () => { void handleStarToggle(); } }),
     command('chat.showInGraph', { enabled: true, run: navigateToGraph }),
+    ...conversation.forked_from ? [command('chat.forkedFrom', {
+      enabled: true, display: truncate(stripMarkdownText(conversation.forked_from.title || "Untitled"), 80), run: () => onNavigate(conversation.forked_from!.id),
+    })] : [],
     ...linkedConsoleSession && resumable ? [command('chat.resumeInMandible', {
       enabled: true, run: () => navigateTo(viewHref('console', { session: linkedConsoleSession.id })),
     })] : [],

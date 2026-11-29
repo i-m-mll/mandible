@@ -13,6 +13,7 @@ import { CodexParser } from "../src/parsers/codex.js";
 import { backfillCodexSpawnTasks, backfillSubagentSpawnTasks } from "../src/conversations/spawn-task-backfill.js";
 import { backfillConversationEffort } from "../src/conversations/effort-backfill.js";
 import { sessionDisplayName } from "../src/session-name.js";
+import { conversationForkOrigin } from "../src/session-summary.js";
 import SqliteDatabase from "../src/sqlite.js";
 import { SessionRegistry } from "../src/registry.js";
 import { registerSessionRoutes } from "../src/routes/sessions.js";
@@ -47,11 +48,13 @@ function conversation(input: {
   agent_id?: string | null;
   started_at?: string;
   model?: string | null;
+  forked_from?: string;
 }): void {
   db.prepare(`
     INSERT INTO conversations (id, source, source_path, source_hash, source_mtime, title, started_at, session_id,
-                               parent_conversation_id, parent_source, parent_session_id, is_sidechain, agent_id, model)
-    VALUES (?, ?, ?, 'hash', 0, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                               parent_conversation_id, parent_source, parent_session_id, is_sidechain, agent_id, model,
+                               forked_from_session_id)
+    VALUES (?, ?, ?, 'hash', 0, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
   `).run(
     input.id,
     input.source ?? "codex",
@@ -65,6 +68,7 @@ function conversation(input: {
     input.agent_id && input.parent?.session_id === input.session_id ? 1 : 0,
     input.agent_id ?? null,
     input.model ?? null,
+    input.forked_from ?? null,
   );
 }
 
@@ -114,12 +118,39 @@ describe("GET /api/sessions/:id/overview", () => {
       process: { id: "wrap-1", pid: 4242 },
     });
     expect(parent.body.children.items).toMatchObject([{ id: `agent:claude:${CLAUDE_SESSION}:${SUBAGENT}`, provider: "claude", depth: 1 }]);
-    expect(parent.body.conversations.items.map((row: any) => row.id)).toEqual(["main-row"]);
+    expect(parent.body).not.toHaveProperty("conversations");
 
     const child = await overview(SUBAGENT);
     expect(child.status).toBe(200);
     expect(child.body.session).toMatchObject({ id: `agent:claude:${CLAUDE_SESSION}:${SUBAGENT}`, conversation_id: "sub-row", process: null });
     expect(child.body.children.items).toEqual([]);
+  });
+
+  it("lists a session's forks apart from the agents it spawned, and links each fork to its origin", async () => {
+    const CLAUDE_FORK = "5cf1d3b2-7c55-4b54-8e3f-1e7a2dab8f32";
+    conversation({ id: "main-row", session_id: CLAUDE_SESSION, source: "claude_code" });
+    conversation({ id: "sub-row", session_id: CLAUDE_SESSION, source: "claude_code", agent_id: SUBAGENT,
+      parent: { row: "main-row", session_id: CLAUDE_SESSION } });
+    conversation({ id: "fork-row", session_id: CLAUDE_FORK, source: "claude_code", forked_from: CLAUDE_SESSION,
+      started_at: "2026-10-02T10:00:00Z" });
+    conversation({ id: "p-row", session_id: PARENT });
+    conversation({ id: "c-row", session_id: CHILD, parent: { row: "p-row", session_id: PARENT }, forked_from: PARENT });
+    conversation({ id: "codex-fork", session_id: SECOND_CHILD, forked_from: PARENT });
+
+    const claude = await overview(CLAUDE_SESSION);
+    expect(claude.body.children.items.map((child: any) => child.conversation_id)).toEqual(["sub-row"]);
+    expect(claude.body.forks.items).toEqual([
+      { id: "fork-row", title: "title fork-row", started_at: "2026-10-02T10:00:00Z", provider: "claude" },
+    ]);
+    const codex = await overview(PARENT);
+    expect(codex.body.children.items.map((child: any) => child.conversation_id)).toEqual(["c-row"]);
+    expect(codex.body.forks.items.map((fork: any) => fork.id)).toEqual(["codex-fork"]);
+    expect((await overview(CLAUDE_FORK)).body.forks.items).toEqual([]);
+    expect((await overview(SUBAGENT)).body.forks.items).toEqual([]);
+
+    expect(conversationForkOrigin(db, "fork-row")).toEqual({ id: "main-row", title: "title main-row" });
+    expect(conversationForkOrigin(db, "codex-fork")).toEqual({ id: "p-row", title: "title p-row" });
+    expect(conversationForkOrigin(db, "main-row")).toBeNull();
   });
 
   it("lists each touched issue once with its work units nested, issues being worked first, then by recency", async () => {

@@ -22,7 +22,7 @@ function overview(id: string): SessionOverview {
     },
     children: { items: [], truncated: false, depth_limit: 4, count_limit: 100 },
     issues: { items: [] },
-    conversations: { items: [], limit: 100 },
+    forks: { items: [] },
   };
 }
 
@@ -99,9 +99,21 @@ it('lists each descendant directly under its parent, indented one level per gene
     descendants={[child('a', 'root', 1), child('b', 'root', 1), child('a1', 'a', 2), child('b1', 'b', 2), child('a1x', 'a1', 3)]}
     truncated={false}
     limits={{ depth: 5, count: 100 }}
-    transcripts={[]}
+    forks={[]}
   />);
   const rows = [...container.querySelectorAll<HTMLElement>('[data-session-id]')];
   expect(rows.map((row) => row.dataset.sessionId)).toEqual(['a', 'a1', 'a1x', 'b', 'b1']);
   expect(rows.map((row) => row.style.getPropertyValue('--session-list-depth'))).toEqual(['0', '1', '2', '0', '1']);
+});
+
+it('lists forks under their own group, opening a fork in place, and shows no group without forks', () => {
+  const onOpen = vi.fn();
+  const props = { provider: 'codex', descendants: [], truncated: false, limits: { depth: 5, count: 100 }, onOpenConversation: onOpen };
+  const view = render(<SessionAgentList {...props}
+    forks={[{ id: 'fork-row', title: 'Forked thread', started_at: '2026-10-01T10:00:00Z', provider: 'codex' }]} />);
+  expect(screen.getByText('Forks')).toBeTruthy();
+  fireEvent.click(screen.getByText('Forked thread'));
+  expect(onOpen).toHaveBeenCalledWith('fork-row');
+  view.rerender(<SessionAgentList {...props} forks={[]} />);
+  expect(screen.queryByText('Forks')).toBeNull();
 });

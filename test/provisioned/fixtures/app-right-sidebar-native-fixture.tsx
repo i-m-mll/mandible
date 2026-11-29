@@ -157,7 +157,7 @@ function Harness({ surface }: { surface: Surface }): JSX.Element {
       ...common, ariaLabel: 'Chat sidebar', minWidth: CHAT_DETAIL_PREVIEW_MIN_WIDTH, maxWidth: 720,
       tabs: [
         { id: 'issues', label: 'Issues', icon: 'issues', scrollOwner: 'detail', summary: { text: '3' }, content: <ChatIssues load={IDLE_OVERVIEW} linkAction="preview" onPreview={() => undefined} /> },
-        { id: 'agents', label: 'Agents', icon: 'subagentActivity', scrollOwner: 'detail', summary: { text: '2', state: STATES.step.running }, content: <ChatAgents load={IDLE_OVERVIEW} runs={[]} onOpenRun={() => undefined} conversationId="native" onOpenConversation={() => undefined} /> },
+        { id: 'agents', label: 'Agents', icon: 'subagentActivity', scrollOwner: 'detail', summary: { text: '2', state: STATES.step.running }, content: <ChatAgents load={IDLE_OVERVIEW} runs={[]} onOpenRun={() => undefined} onOpenConversation={() => undefined} /> },
         { id: 'preview', label: 'Preview', icon: 'preview', empty: true },
       ],
     };

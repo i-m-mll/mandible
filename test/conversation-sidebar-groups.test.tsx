@@ -124,7 +124,7 @@ function conversation(id: string, title: string, starred = false): ConversationS
 function emptyReadingSource(value: ConversationSidebarConversation): ConversationPositionWindow {
   return { conversation: { ...value, block_count: 0 }, body_source: 'source', source_version_id: 'empty-source',
     position_space_id: 'empty-space', publication_revision: 1, reading_context: { positions: [], speaker_runs: [] },
-    blocks: [], children: [], parent: null, revision: 0, total: 0,
+    blocks: [], children: [], parent: null, forked_from: null, revision: 0, total: 0,
     target: { kind: 'initial', requested_value: null, position: null, block_id: null, turn_id: null },
     window: { start_position: null, end_position: null, has_before: false, has_after: false, after_count: 0, limit: 160 } };
 }

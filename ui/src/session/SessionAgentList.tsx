@@ -1,7 +1,7 @@
 import type { CSSProperties, MouseEvent, ReactNode } from 'react';
 import { FadeText, StatusIndicator } from '@window-shell/react/indicators';
 import { sessionDisplayName } from '../../../src/session-name';
-import type { SessionDescendant, SessionOverviewConversation, WorkflowRun } from '../api';
+import type { SessionDescendant, SessionOverviewFork, WorkflowRun } from '../api';
 import { AgentProviderMark } from '../components/shared/OfficialProviderMark';
 import { DetailPaneNotice } from '../components/shared/DetailPaneNotice';
 import { GroupedReferenceList, ReferenceRow } from '../components/shared/GroupedReferenceList';
@@ -19,9 +19,8 @@ export type SessionAgentListProps = {
   limits: { depth: number; count: number };
   runs?: readonly WorkflowRun[];
   onOpenRun?(id: string): void;
-  transcripts: readonly SessionOverviewConversation[];
-  /** The transcript the host already shows, left out of the transcripts. */
-  currentConversationId?: string;
+  /** Conversations forked from the session. */
+  forks: readonly SessionOverviewFork[];
   /** Opens a conversation in place; without it, the conversation's link navigates. */
   onOpenConversation?(id: string): void;
 };
@@ -78,7 +77,7 @@ function ConversationLink({ id, className, onOpen, children }: {
   return <a className={className} href={conversationHref(id)} onClick={open}>{children}</a>;
 }
 
-/** The agents a session spawned, as a tree, then its workflow runs and its other transcripts. */
+/** The agents a session spawned, as a tree, then its workflow runs and its forks. */
 export function SessionAgentList({
   provider,
   descendants,
@@ -86,8 +85,7 @@ export function SessionAgentList({
   limits,
   runs = [],
   onOpenRun,
-  transcripts,
-  currentConversationId,
+  forks,
   onOpenConversation,
 }: SessionAgentListProps): JSX.Element {
   const minDepth = Math.min(...descendants.map((child) => child.depth));
@@ -111,16 +109,17 @@ export function SessionAgentList({
       trailing={<span className="session-list__meta">{run.completed_workers}/{run.total_workers}</span>}
     />
   ));
-  const transcriptRows = transcripts.filter((conversation) => conversation.id !== currentConversationId).map((conversation) => (
+  const forkRows = forks.map((fork) => (
     <ReferenceRow
-      key={conversation.id}
+      key={fork.id}
       className="session-list__row"
+      data-conversation-id={fork.id}
       reference={(
-        <ConversationLink id={conversation.id} className="session-list__link" onOpen={onOpenConversation}>
-          <FadeText className="session-list__name">{conversation.title || conversation.id.slice(0, 8)}</FadeText>
+        <ConversationLink id={fork.id} className="session-list__link" onOpen={onOpenConversation}>
+          <FadeText className="session-list__name">{fork.title || fork.id.slice(0, 8)}</FadeText>
         </ConversationLink>
       )}
-      trailing={<span className="session-list__meta">{formatRelativeTime(conversation.started_at)}</span>}
+      trailing={<span className="session-list__meta">{formatRelativeTime(fork.started_at)}</span>}
     />
   ));
   return (
@@ -171,7 +170,7 @@ export function SessionAgentList({
       )}
       <GroupedReferenceList groups={[
         { key: 'runs', title: 'Workflow runs', rows: runRows },
-        { key: 'transcripts', title: 'Other transcripts', rows: transcriptRows },
+        { key: 'forks', title: 'Forks', rows: forkRows },
       ]} />
     </div>
   );
