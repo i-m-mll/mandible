@@ -11,7 +11,7 @@ import { DetailPaneShell } from '../../components/shared/DetailPaneShell';
 import { SidebarItemBadge } from '../../components/shared/SidebarItemRow';
 import { STATES } from '../../components/shared/status';
 import { branchFooter } from './BranchFooter';
-import { ChangesPane } from './ChangesPane';
+import { ChangesColumn, ChangesPane } from './ChangesPane';
 import { useKeyedRead } from './use-keyed-read';
 import { CommitList } from './CommitList';
 import { changesTarget, compareRequest, hasUncommittedChanges, shownFocus } from './branch-diff';
@@ -70,6 +70,11 @@ export function BranchPane({ repo, branch, branches, push, onProjectDialog, link
     scanGeneration,
     (signal) => getRepoCommit(repo.id, base!.rev, signal),
   );
+  const selectBase = () => {
+    if (base === null) return;
+    const commit = baseCommit && 'value' in baseCommit ? baseCommit.value.hash : base.rev;
+    actions.selectBranch(repo.id, base.branch, { kind: 'commit', rev: commit });
+  };
   const uncommitted = hasUncommittedChanges(branch);
   const focus = shownFocus(selection.focus, uncommitted);
   const target = changesTarget(focus, branch.branch, isDefault);
@@ -135,26 +140,28 @@ export function BranchPane({ repo, branch, branches, push, onProjectDialog, link
           onQueryChange={(query) => setQueries((current) => ({ ...current, [branch.branch]: query }))}
           onSelect={actions.selectFocus}
           onSetBase={(next) => (next === null ? actions.clearBase(repo.id) : actions.setBase(repo.id, next))}
-          onSelectBase={() => {
-            if (base === null) return;
-            const commit = baseCommit && 'value' in baseCommit ? baseCommit.value.hash : base.rev;
-            actions.selectBranch(repo.id, base.branch, { kind: 'commit', rev: commit });
-          }}
+          onSelectBase={selectBase}
           onCopy={copy}
           generation={scanGeneration}
           readable={commitsReason === null}
           columnRef={setCommitColumn}
         />
-        <div className="projects-branch__changes">
+        <ChangesColumn>
           {compareReason === null ? (
             <ChangesPane
               repoId={repo.id}
               request={request}
               commitRev={target.kind === 'commit' && canReadCommit ? target.rev : null}
               generation={scanGeneration}
+              branch={branch.branch}
+              defaultBranch={defaultBranch}
+              base={base}
+              baseCommit={baseCommit && 'value' in baseCommit ? baseCommit.value : null}
+              onSelectBase={selectBase}
+              onSelectCommit={(rev) => actions.selectFocus({ kind: 'commit', rev })}
             />
           ) : null}
-        </div>
+        </ChangesColumn>
       </div>
     </DetailPaneShell>
   );

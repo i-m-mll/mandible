@@ -1,7 +1,7 @@
 import { StatusIndicator } from '@window-shell/react/indicators';
 import { useCallback, useEffect, useRef, useState, type ReactNode, type Ref } from 'react';
 
-import { getRepoBranchCommits, type RepoCommit, type RepoCommitDetail } from '../../api';
+import { getRepoBranchCommits, getRepoCommitMerges, type RepoCommit, type RepoCommitDetail } from '../../api';
 import { Icon } from '../../components/icons/Icon';
 import { appTip } from '../../components/shared/AppHoverTips';
 import { ContextualAction } from '../../components/shared/ContextualAction';
@@ -9,6 +9,8 @@ import { SidebarGroupNode } from '../../components/shared/SidebarGroupNode';
 import { SidebarItemBadge, SidebarItemRow } from '../../components/shared/SidebarItemRow';
 import { SidebarSearchFilterHeader } from '../../components/shared/SidebarSearchFilterHeader';
 import { DetailPaneNotice } from '../../components/shared/DetailPaneNotice';
+import { OverflowEdgeFades } from '../../components/shared/OverflowFade';
+import { SidebarDisclosureRegion } from '../../components/shared/SidebarDisclosureRegion';
 import { STATES } from '../../components/shared/status';
 import { formatRelativeTime } from '../../lib/format';
 import { isBranchBase, type BranchFocus, type CompareBase } from './projects-state';
@@ -33,11 +35,15 @@ function isAbort(error: unknown): boolean {
   return error instanceof DOMException && error.name === 'AbortError';
 }
 
+function commitSource(query: string, merge: string | null): { q?: string; merge?: string } {
+  return { ...query && { q: query }, ...merge && { merge } };
+}
+
 /**
- * A branch's commits, or those a search matches, newest first, a page at a time. A new query or a scan rereads the
- * pages already shown and keeps them shown until the read settles.
+ * A branch's first-parent chain, the commits a merge brought in, or those a search matches, newest first, a page at
+ * a time. A new query or a scan rereads the pages already shown and keeps them shown until the read settles.
  */
-function useCommitPages(repoId: string, branch: string, query: string, generation: number, enabled: boolean) {
+function useCommitPages(repoId: string, branch: string, query: string, merge: string | null, generation: number, enabled: boolean) {
   const [pages, setPages] = useState<CommitPages | null>(null);
   const shown = useRef(pages);
   shown.current = pages;
@@ -49,14 +55,14 @@ function useCommitPages(repoId: string, branch: string, query: string, generatio
     const controller = new AbortController();
     const current = shown.current;
     const limit = current?.query === query ? Math.min(Math.max(current.commits.length, PAGE_SIZE), MAX_PAGE) : PAGE_SIZE;
-    getRepoBranchCommits(repoId, branch, { limit, offset: 0, ...query && { q: query } }, controller.signal).then(
+    getRepoBranchCommits(repoId, branch, { limit, offset: 0, ...commitSource(query, merge) }, controller.signal).then(
       (page) => setPages({ query, commits: page.commits, total: page.total, error: null }),
       (error: unknown) => {
         if (!isAbort(error)) setPages((previous) => ({ query, commits: previous?.query === query ? previous.commits : [], total: 0, error: errorText(error) }));
       },
     );
     return () => controller.abort();
-  }, [repoId, branch, query, generation, enabled]);
+  }, [repoId, branch, query, merge, generation, enabled]);
 
   const loadMore = useCallback(() => {
     const current = shown.current;
@@ -64,7 +70,7 @@ function useCommitPages(repoId: string, branch: string, query: string, generatio
     const controller = new AbortController();
     loadingMore.current = controller;
     const offset = current.commits.length;
-    getRepoBranchCommits(repoId, branch, { limit: PAGE_SIZE, offset, ...query && { q: query } }, controller.signal).then(
+    getRepoBranchCommits(repoId, branch, { limit: PAGE_SIZE, offset, ...commitSource(query, merge) }, controller.signal).then(
       (page) => setPages((previous) => (previous && previous.query === query && previous.commits.length === offset
         ? { ...previous, commits: [...previous.commits, ...page.commits], total: page.total }
         : previous)),
@@ -74,7 +80,7 @@ function useCommitPages(repoId: string, branch: string, query: string, generatio
     ).finally(() => {
       if (loadingMore.current === controller) loadingMore.current = null;
     });
-  }, [repoId, branch, query]);
+  }, [repoId, branch, query, merge]);
 
   return { pages, loadMore };
 }
@@ -136,8 +142,10 @@ export function CommitList(props: CommitListProps): JSX.Element {
   const searchQuery = useDebounced(query.trim(), QUERY_DEBOUNCE_MS);
   const searching = searchQuery !== '';
   const [historyOpen, setHistoryOpen] = useState(isDefault);
-  const { pages, loadMore } = useCommitPages(repoId, branch, searchQuery, props.generation, props.readable);
+  const [expanded, setExpanded] = useState<ReadonlySet<string>>(() => new Set());
+  const { pages, loadMore } = useCommitPages(repoId, branch, searchQuery, null, props.generation, props.readable);
   const sentinel = useVisibleSentinel(loadMore);
+  const [listElement, setListElement] = useState<HTMLDivElement | null>(null);
 
   const commits = pages?.commits ?? [];
   const newest = commits[0]?.hash ?? null;
@@ -151,11 +159,37 @@ export function CommitList(props: CommitListProps): JSX.Element {
     props.onQueryChange('');
     setSearchOpen(false);
   };
+  const toggleMerge = (hash: string) => setExpanded((current) => {
+    const next = new Set(current);
+    if (!next.delete(hash)) next.add(hash);
+    return next;
+  });
+
+  // The history the branch shares with the default branch folds under its first commit.
+  const branchPoint = searching || isDefault ? -1 : commits.findIndex((commit) => commit.classification === 'pre-branch-point');
+  const own = branchPoint < 0 ? commits : commits.slice(0, branchPoint);
+  const shared = branchPoint < 0 ? [] : commits.slice(branchPoint);
+  const more = pages !== null && pages.query === searchQuery && commits.length < pages.total;
+  const sentinelShown = more && (branchPoint < 0 || historyOpen);
+
+  const chainShown = props.readable && !searching && pages !== null && pages.query === '';
+  const revealError = useReveal({
+    repoId, branch, list: listElement, enabled: chainShown,
+    targets: [selectedHash, base !== null && base.branch === branch ? baseHash : null],
+    onReveal: (rev, merges) => {
+      const outermost = merges[0] ?? rev;
+      if (shared.some((commit) => commit.hash.startsWith(outermost))) setHistoryOpen(true);
+      if (merges.length > 0) setExpanded((current) => new Set([...current, ...merges]));
+    },
+  });
 
   const commitRow = (commit: RepoCommit): JSX.Element => {
     const pinned = baseHash !== null && commit.hash.startsWith(baseHash);
     const baseLabel = pinned ? 'Clear compare base' : 'Set as compare base';
-    return (
+    const merge = !searching && commit.parents.length > 1;
+    const open = merge && expanded.has(commit.hash);
+    const regionId = `projects-merged-${commit.hash}`;
+    const row = (
       <SidebarItemRow
         key={commit.hash}
         itemId={commit.hash}
@@ -167,6 +201,13 @@ export function CommitList(props: CommitListProps): JSX.Element {
         leading={<StatusIndicator entry={STATES.commitClass[commit.classification]} display="icon" />}
         detail={<CommitFacts hash={commit.short_hash} date={commit.date} author={commit.author} />}
         badges={pinned ? <SidebarItemBadge tip="Compare base" ariaLabel="Compare base"><Icon name="pin" size={12} /></SidebarItemBadge> : undefined}
+        disclosure={merge ? {
+          id: `${regionId}-disclosure`,
+          controls: regionId,
+          label: `merged commits of ${commit.short_hash}`,
+          expanded: open,
+          onToggle: () => toggleMerge(commit.hash),
+        } : undefined}
         actions={(
           <>
             <ContextualAction
@@ -196,19 +237,24 @@ export function CommitList(props: CommitListProps): JSX.Element {
         )}
       />
     );
+    if (!merge) return row;
+    return (
+      <div key={commit.hash} className="projects-commits__merge">
+        {row}
+        <SidebarDisclosureRegion id={regionId} controllerId={`${regionId}-disclosure`} expanded={open}>
+          <MergedCommits repoId={repoId} branch={branch} merge={commit.hash} generation={props.generation} renderRow={commitRow} />
+        </SidebarDisclosureRegion>
+      </div>
+    );
   };
-
-  // The history the branch shares with the default branch folds under its first commit.
-  const branchPoint = searching || isDefault ? -1 : commits.findIndex((commit) => commit.classification === 'pre-branch-point');
-  const own = branchPoint < 0 ? commits : commits.slice(0, branchPoint);
-  const shared = branchPoint < 0 ? [] : commits.slice(branchPoint);
-  const more = pages !== null && pages.query === searchQuery && commits.length < pages.total;
-  const sentinelShown = more && (branchPoint < 0 || historyOpen);
 
   const list: ReactNode = props.readable ? (
     <>
       {pages?.error ? (
         <DetailPaneNotice severity="error" placement="inline" density="compact" title="Commits could not be loaded">{pages.error}</DetailPaneNotice>
+      ) : null}
+      {revealError ? (
+        <DetailPaneNotice severity="error" placement="inline" density="compact" title="Commit could not be found in the history">{revealError}</DetailPaneNotice>
       ) : null}
       {own.map(commitRow)}
       {shared.length > 0 ? (
@@ -292,11 +338,95 @@ export function CommitList(props: CommitListProps): JSX.Element {
           />
         ) : null}
       </div>
-      <div className="projects-commits__list" aria-label={`${branch} commits`}>
-        {list}
+      <div className="projects-commits__frame">
+        <div ref={setListElement} className="projects-commits__list" aria-label={`${branch} commits`}>
+          {list}
+        </div>
+        <OverflowEdgeFades scroller={listElement} />
       </div>
     </section>
   );
+}
+
+/** The commits a merge brought in, a page at a time; merges among them fold the same way through `renderRow`. */
+function MergedCommits({ repoId, branch, merge, generation, renderRow }: {
+  repoId: string;
+  branch: string;
+  merge: string;
+  generation: number;
+  renderRow(commit: RepoCommit): JSX.Element;
+}): JSX.Element {
+  const { pages, loadMore } = useCommitPages(repoId, branch, '', merge, generation, true);
+  const more = pages !== null && pages.commits.length < pages.total;
+  const sentinel = useVisibleSentinel(loadMore);
+  return (
+    <>
+      {pages?.error ? (
+        <DetailPaneNotice severity="error" placement="inline" density="compact" title="Merged commits could not be loaded">{pages.error}</DetailPaneNotice>
+      ) : null}
+      {pages?.commits.map(renderRow)}
+      {more ? <div ref={sentinel} className="projects-commits__sentinel" aria-hidden="true" /> : null}
+    </>
+  );
+}
+
+/** The row in `list` of the commit `rev` names by hash or hash prefix. */
+function commitRowOf(list: HTMLElement, rev: string): Element | undefined {
+  return [...list.querySelectorAll('[data-sidebar-item]')].find((row) => row.getAttribute('data-sidebar-item')!.startsWith(rev));
+}
+
+/** Scrolls the row of `rev` in `list` into view once it renders, unless `signal` aborts first. */
+function scrollWhenShown(list: HTMLElement, rev: string, signal: AbortSignal): void {
+  const scroll = () => {
+    const row = commitRowOf(list, rev);
+    if (!row) return false;
+    row.scrollIntoView({ block: 'nearest' });
+    return true;
+  };
+  if (scroll()) return;
+  const observer = new MutationObserver(() => {
+    if (scroll()) observer.disconnect();
+  });
+  observer.observe(list, { childList: true, subtree: true });
+  signal.addEventListener('abort', () => observer.disconnect());
+}
+
+/**
+ * Reveals commits off the first-parent chain. For each target with no row in `list`, asks which merges bring it in,
+ * hands them to `onReveal` to unfold, and scrolls its row into view once it renders. Targets are revealed when they
+ * change or when the chain shows again, so folding a merge afterwards keeps it folded across refetches.
+ */
+function useReveal({ repoId, branch, list, enabled, targets, onReveal }: {
+  repoId: string;
+  branch: string;
+  list: HTMLElement | null;
+  enabled: boolean;
+  targets: readonly (string | null)[];
+  onReveal(rev: string, merges: readonly string[]): void;
+}): string | null {
+  const [error, setError] = useState<string | null>(null);
+  const callback = useRef(onReveal);
+  callback.current = onReveal;
+  const key = targets.filter((rev): rev is string => rev !== null).join(' ');
+
+  useEffect(() => {
+    setError(null);
+    if (!enabled || !list || key === '') return undefined;
+    const controller = new AbortController();
+    for (const rev of key.split(' ')) {
+      if (commitRowOf(list, rev)) continue;
+      getRepoCommitMerges(repoId, branch, rev, controller.signal).then((merges) => {
+        if (merges === null) return;
+        callback.current(rev, merges);
+        scrollWhenShown(list, rev, controller.signal);
+      }, (failure: unknown) => {
+        if (!isAbort(failure)) setError(errorText(failure));
+      });
+    }
+    return () => controller.abort();
+  }, [enabled, list, key, repoId, branch]);
+
+  return error;
 }
 
 function CommitFacts({ hash, date, author }: { hash: string; date: string; author?: string }): JSX.Element {

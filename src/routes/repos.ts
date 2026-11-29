@@ -239,8 +239,32 @@ export function registerRepoRoutes(
     const limit = parsePositiveInteger(queryString(req, "limit"), 50);
     const offset = parsePositiveInteger(queryString(req, "offset"), 0);
     const q = queryString(req, "q");
-    sendJson(res, 200, await repoScanner.getCommits(repo.root, branch, { limit, offset, q }));
+    const merge = queryString(req, "merge");
+    if (merge !== undefined && !/^[0-9a-f]{4,64}$/i.test(merge)) {
+      sendJson(res, 400, { error: "merge must be a commit hash" });
+      return;
+    }
+    sendJson(res, 200, await repoScanner.getCommits(repo.root, branch, { limit, offset, q, merge }));
   }, { operation: { id: "get:/api/repos/:id/branches/:branch/commits", effects: ["process:external"], requestSchema: null, reportingCategory: null }, fileRpc: "deny" });
+
+  server.get("/api/repos/:id/branches/:branch/commits/:rev/merges", async (req, res) => {
+    const repo = resolveRepo(req.params.id ?? "");
+    if (!repo) {
+      sendJson(res, 404, { error: "repo not found" });
+      return;
+    }
+    const branch = req.params.branch ?? "";
+    const rev = req.params.rev ?? "";
+    if (!repoScanner.getBranch(repo.root, branch)) {
+      sendJson(res, 404, { error: "branch not found" });
+      return;
+    }
+    if (!/^[0-9a-f]{4,64}$/i.test(rev)) {
+      sendJson(res, 400, { error: "rev must be a commit hash" });
+      return;
+    }
+    sendJson(res, 200, { merges: await repoScanner.getCommitMerges(repo.root, branch, rev) });
+  }, { operation: { id: "get:/api/repos/:id/branches/:branch/commits/:rev/merges", effects: ["process:external"], requestSchema: null, reportingCategory: null }, fileRpc: "deny" });
 
   server.get("/api/repos/:id/compare", async (req, res) => {
     const repoId = req.params.id;

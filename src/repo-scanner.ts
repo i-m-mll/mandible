@@ -150,7 +150,7 @@ export interface RepoCommitPage {
   default_branch: string;
   merge_base: string | null;
   commits: RepoCommit[];
-  /** Commits on the branch, or those matching the query when one is given. */
+  /** Commits on the branch's first-parent chain, those a merge brought in, or those matching the query. */
   total: number;
   limit: number;
   offset: number;
@@ -1059,10 +1059,15 @@ export class RepoScanner {
       }));
   }
 
+  /**
+   * A page of the branch's first-parent chain, newest first. With `merge`, the commits that merge brought in instead:
+   * for each parent after the first, in order, that parent's first-parent chain less what the first parent reaches.
+   * With a query, every commit reachable from the branch that matches it.
+   */
   async getCommits(
     repoRoot: string,
     branch: string,
-    options: { limit?: number; offset?: number; q?: string } = {},
+    options: { limit?: number; offset?: number; q?: string; merge?: string } = {},
   ): Promise<RepoCommitPage> {
     const limit = Math.min(Math.max(Math.trunc(options.limit ?? 50), 1), 200);
     const offset = Math.max(Math.trunc(options.offset ?? 0), 0);
@@ -1074,7 +1079,9 @@ export class RepoScanner {
     const query = parseCommitQuery(options.q);
     const { facts, total } = query
       ? await this.searchCommits(repoRoot, localBranchRef(branch), query, limit, offset)
-      : await this.pageCommits(repoRoot, localBranchRef(branch), limit, offset);
+      : options.merge
+        ? await this.mergedCommits(repoRoot, options.merge, limit, offset)
+        : await this.pageCommits(repoRoot, localBranchRef(branch), limit, offset);
     const commits: RepoCommit[] = [];
     for (const commit of facts) {
       commits.push({ ...commit, classification: await this.classifyCommit(repoRoot, commit.hash, mergeBase, cherryStatus) });
@@ -1094,12 +1101,54 @@ export class RepoScanner {
 
   private async pageCommits(repoRoot: string, ref: string, limit: number, offset: number): Promise<{ facts: RepoCommitFacts[]; total: number }> {
     const [output, totalRaw] = await Promise.all([
-      runGit(["log", `--max-count=${limit}`, `--skip=${offset}`, `--pretty=format:${COMMIT_FIELDS.join("%x1f")}%x1e`, ref], { cwd: repoRoot, signal: this.scanAbort.signal }),
-      runGit(["rev-list", "--count", ref], { cwd: repoRoot, signal: this.scanAbort.signal }),
+      runGit(["log", "--first-parent", `--max-count=${limit}`, `--skip=${offset}`, `--pretty=format:${COMMIT_FIELDS.join("%x1f")}%x1e`, ref], { cwd: repoRoot, signal: this.scanAbort.signal }),
+      runGit(["rev-list", "--first-parent", "--count", ref], { cwd: repoRoot, signal: this.scanAbort.signal }),
     ]);
     const facts = parseCommitRecords(output ?? "");
     const total = Number.parseInt(totalRaw ?? "", 10);
     return { facts, total: Number.isNaN(total) ? facts.length : total };
+  }
+
+  private async revList(repoRoot: string, args: string[]): Promise<string[]> {
+    return ((await runGit(["rev-list", ...args], { cwd: repoRoot, signal: this.scanAbort.signal })) ?? "").split(/\s+/).filter(Boolean);
+  }
+
+  /** The first-parent chain of each parent of `merge` after the first, in order, less what the first parent reaches. */
+  private async mergedChain(repoRoot: string, merge: string): Promise<string[]> {
+    const [, first, ...further] = await this.revList(repoRoot, ["--parents", "--max-count=1", "--end-of-options", merge]);
+    if (!first) return [];
+    const chain = new Set<string>();
+    for (const parent of further) {
+      for (const hash of await this.revList(repoRoot, ["--first-parent", "--end-of-options", parent, `^${first}`])) chain.add(hash);
+    }
+    return [...chain];
+  }
+
+  private async mergedCommits(repoRoot: string, merge: string, limit: number, offset: number): Promise<{ facts: RepoCommitFacts[]; total: number }> {
+    const hashes = await this.mergedChain(repoRoot, merge);
+    return { facts: await this.readCommits(repoRoot, hashes.slice(offset, offset + limit)), total: hashes.length };
+  }
+
+  /**
+   * The merges to unfold, outermost first, to reach `rev` from the branch's first-parent chain: at each level, the
+   * oldest commit of that level's chain that descends from `rev`. Empty when `rev` is on the chain; null when the
+   * branch does not reach it.
+   */
+  async getCommitMerges(repoRoot: string, branch: string, rev: string): Promise<string[] | null> {
+    const target = await runGit(["rev-parse", "--verify", "--quiet", "--end-of-options", `${rev}^{commit}`], { cwd: repoRoot, absent_exit_codes: [1], signal: this.scanAbort.signal });
+    if (!target) return null;
+    const path: string[] = [];
+    let tip = localBranchRef(branch);
+    let chain = await this.revList(repoRoot, ["--first-parent", tip]);
+    while (!chain.includes(target)) {
+      const descendants = new Set(await this.revList(repoRoot, ["--ancestry-path", `${target}..${tip}`]));
+      const merge = chain.filter((hash) => descendants.has(hash)).at(-1);
+      if (!merge) return null;
+      path.push(merge);
+      tip = merge;
+      chain = await this.mergedChain(repoRoot, merge);
+    }
+    return path;
   }
 
   private async searchCommits(

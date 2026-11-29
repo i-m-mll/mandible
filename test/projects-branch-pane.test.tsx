@@ -18,11 +18,24 @@ const commit = (hash: string) => ({
   hash, short_hash: hash.slice(0, 7), message: `Commit ${hash}`, author: 'A', date: '2026-01-01T00:00:00Z', parents: [], body: '',
 });
 
+// main's first-parent chain is tip, merge, base; the merge brought in topic, and topic's own merge brought in nested.
+const history: Record<string, { hash: string; parents: string[] }[]> = {
+  chain: [{ hash: 'f1'.repeat(20), parents: ['e1'.repeat(20)] }, { hash: 'e1'.repeat(20), parents: ['b1'.repeat(20), 'c1'.repeat(20)] }, { hash: 'b1'.repeat(20), parents: [] }],
+  ['e1'.repeat(20)]: [{ hash: 'c1'.repeat(20), parents: ['b1'.repeat(20), 'd1'.repeat(20)] }],
+  ['c1'.repeat(20)]: [{ hash: 'd1'.repeat(20), parents: ['b1'.repeat(20)] }],
+};
+
 function stubDaemon(links: unknown[] = []) {
   const compares: Record<string, string>[] = [];
   vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
     const url = new URL(String(input), 'http://localhost');
     let body: unknown = [];
+    if (url.pathname.endsWith('/merges')) {
+      body = { merges: url.pathname.includes('d1d1d1') ? ['e1'.repeat(20), 'c1'.repeat(20)] : [] };
+    } else if (url.pathname.endsWith('/branches/main/commits')) {
+      const page = history[url.searchParams.get('merge') ?? 'chain']!.map((entry) => ({ ...commit(entry.hash), parents: entry.parents, classification: 'unique' }));
+      body = { repo_root: '/repo/r1', branch: 'main', default_branch: 'main', merge_base: null, commits: page, total: page.length, limit: 50, offset: 0 };
+    } else
     if (url.pathname === '/api/repos') body = repos;
     else if (url.pathname === '/api/repos/links') body = links;
     else if (url.pathname.endsWith('/compare')) {
@@ -82,4 +95,21 @@ it('offers uncommitted changes only for a dirty worktree, and selects them from 
   show('repo=r1&branch=wip');
   fireEvent.click(await screen.findByRole('button', { name: 'Select uncommitted changes' }));
   await waitFor(() => expect(new URLSearchParams(window.location.search).get('changes')).toBe('uncommitted'));
+});
+
+it('folds the commits a merge brought in under it, and unfolds the merges that hold a selected commit', async () => {
+  stubDaemon();
+  const view = show('repo=r1&branch=main');
+  const rows = async () => [...(await screen.findByLabelText('main commits')).querySelectorAll('[data-sidebar-item]')]
+    .map((row) => row.getAttribute('data-sidebar-item')!.slice(0, 2));
+  await waitFor(async () => expect(await rows()).toEqual(['f1', 'e1', 'b1']));
+  fireEvent.click(screen.getByRole('button', { name: 'Expand merged commits of e1e1e1e' }));
+  await waitFor(async () => expect(await rows()).toEqual(['f1', 'e1', 'c1', 'b1']));
+  view.unmount();
+
+  const scrolled: Element[] = [];
+  Element.prototype.scrollIntoView = vi.fn(function (this: Element) { scrolled.push(this); });
+  show(`repo=r1&branch=main&commit=${'d1'.repeat(20)}`);
+  await waitFor(async () => expect(await rows()).toEqual(['f1', 'e1', 'c1', 'd1', 'b1']));
+  await waitFor(() => expect(scrolled.map((row) => row.getAttribute('data-sidebar-item'))).toEqual(['d1'.repeat(20)]));
 });
