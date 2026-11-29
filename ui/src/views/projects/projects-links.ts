@@ -37,19 +37,26 @@ export function useProjectsLinks({ instance, active, scanGeneration }: {
     if (!active || !allowed || readGeneration.current === scanGeneration) return undefined;
     readGeneration.current = scanGeneration;
     let current = true;
+    let settled = false;
     getRepoLinks().then(indexLinks).then(
       (indexed) => {
+        settled = true;
         if (!current) return;
         setLinks(indexed);
         setError(null);
       },
       (failure: unknown) => {
+        settled = true;
         if (!current) return;
         readGeneration.current = null;
         setError(failure instanceof Error ? failure.message : String(failure));
       },
     );
-    return () => { current = false; };
+    return () => {
+      current = false;
+      // A read abandoned in flight did not read this generation.
+      if (!settled) readGeneration.current = null;
+    };
   }, [active, allowed, scanGeneration]);
   return { links, error };
 }
