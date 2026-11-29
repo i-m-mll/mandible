@@ -65,9 +65,9 @@ function renderCase(surface: Surface, width: number, theme: 'light' | 'dark', na
         if (${twoPane}) {
           const panes=()=>Array.from(sidebar.querySelectorAll('.app-right-sidebar__pane'));
           const split=()=>sidebar.querySelector('.app-right-sidebar__split');
-          const state=()=>({panes:panes().map(rect),separator:split()?rect(split()):null,tabs:panes().map(pane=>Array.from(pane.querySelectorAll('[role=tab]'),tab=>tab.getAttribute('aria-label')))});
+          const state=()=>({panes:panes().map(rect),separator:split()?rect(split()):null,tabs:Array.from(document.querySelectorAll('[role=tablist]'),list=>Array.from(list.querySelectorAll('[role=tab]'),tab=>tab.getAttribute('aria-label')))});
           const choose=async()=>{ await wait(); const item=document.querySelector('[role=menu] [role^=menuitem]'); const focused=document.activeElement===item; const title=item.textContent; item.click(); await wait(); await wait(); return {focused,title,then:document.activeElement.getAttribute('aria-label')}; };
-          sidebar.querySelector('.tab-line__trailing button').click();
+          document.querySelector('.app-frame__right-header .tab-line__trailing button').click();
           const down=await choose();
           const moved=state();
           split().focus(); split().dispatchEvent(new KeyboardEvent('keydown',{key:'End',bubbles:true})); await wait();
@@ -88,7 +88,7 @@ function renderCase(surface: Surface, width: number, theme: 'light' | 'dark', na
         }
         if(!root.querySelector('.app-frame').classList.contains('app-frame--left-open')){ root.querySelector('.app-frame__navigation button:last-child').click(); await wait(); }
         let menuInteraction=null;
-        const menuTrigger=document.querySelector('.app-frame__bar .detail-pane-menu-trigger');
+        const menuTrigger=document.querySelector('.app-frame__main-header .detail-pane-menu-trigger');
         if(menuTrigger){
           edgeClick(menuTrigger); await wait();
           const menu=document.querySelector('[role=menu]'); const menuBounds=rect(menu);
@@ -135,8 +135,8 @@ function renderCase(surface: Surface, width: number, theme: 'light' | 'dark', na
           presentation:sidebar.dataset.presentation,mainInert:document.querySelector('main').hasAttribute('inert'),railInert:document.querySelector('.app-rail').hasAttribute('inert')};
         const scrollOwner=root.classList.contains('native-fixture--chat')?(body.querySelector('.detail-pane-shell__body')||body):body;
         const scrollBefore=scrollOwner.scrollTop; scrollOwner.scrollTop=30;
-        const tabLine=sidebar.querySelector('.app-right-sidebar__tab-line');
-        const initial={toggleCount:toggles().length,pressed:toggles()[0].getAttribute('aria-pressed'),sidebar:rect(sidebar),header:rect(header),body:rect(body),tabLine:tabLine?rect(tabLine):null,rightCell:Array.from(document.querySelector('.app-frame__right').children,node=>node.className),sidebarTablists:sidebar.querySelectorAll('[role=tablist]').length,disabledTabs:Array.from(sidebar.querySelectorAll('[role=tab][aria-disabled=true]'),node=>node.getAttribute('aria-label')),summaries:Array.from(sidebar.querySelectorAll('[role=tab]'),node=>[node.getAttribute('aria-label'),node.querySelector('.tab-line__summary')?.textContent??null,Boolean(node.querySelector('.tab-line__summary .shell-status'))]),scrollMoved:scrollOwner.scrollTop>scrollBefore,
+        const tabLine=document.querySelector('.app-frame__right-header .tab-line');
+        const initial={toggleCount:toggles().length,pressed:toggles()[0].getAttribute('aria-pressed'),sidebar:rect(sidebar),header:rect(header),body:rect(body),tabLine:tabLine?rect(tabLine):null,rightCell:Array.from(document.querySelector('.app-frame__right').children,node=>node.className),sidebarTablists:sidebar.querySelectorAll('[role=tablist]').length,headerTablists:document.querySelectorAll('.app-frame__bar [role=tablist]').length,disabledTabs:Array.from(document.querySelectorAll('[role=tab][aria-disabled=true]'),node=>node.getAttribute('aria-label')),summaries:Array.from(document.querySelectorAll('[role=tab]'),node=>[node.getAttribute('aria-label'),node.querySelector('.tab-line__summary')?.textContent??null,Boolean(node.querySelector('.tab-line__summary .shell-status'))]),scrollMoved:scrollOwner.scrollTop>scrollBefore,
           bodyOverflow:getComputedStyle(body).overflowY, nestedVerticalScroll:Array.from(body.querySelectorAll('*')).filter(n=>['auto','scroll'].includes(getComputedStyle(n).overflowY)).length,
           presentation:sidebar.dataset.presentation,mainInert:document.querySelector('main').hasAttribute('inert'),railInert:document.querySelector('.app-rail').hasAttribute('inert')};
         const overviewPanel=document.querySelector('#app-right-sidebar-panel-issues');
@@ -246,7 +246,7 @@ describe('production app right sidebar geometry and interaction', () => {
     const result = renderCase(surface, width, theme, native, fullRail, scale);
     expect(result.historyActions).toEqual({ back: 1, forward: 1 });
     for (const control of result.controlPaint as Array<{ kind: string; hit: {width:number;height:number}; glyph:{width:number;height:number}; decoration:{width:number;height:number;background:string;pointerEvents:string}; buttonBackground:string;edgeReachable:boolean }>) {
-      expect(control.edgeReachable).toBe(true);
+      expect(control.edgeReachable, JSON.stringify(control)).toBe(true);
       expect(control.decoration.pointerEvents).toBe('none');
     }
     expect(result.autoCollapsed).toEqual({ right: false, rightDisplay: 'grid', view: false });
@@ -264,17 +264,19 @@ describe('production app right sidebar geometry and interaction', () => {
     expect(initial.presentation).toBe('dock');
     const sidebarRect = initial.sidebar as { left: number; right: number; width: number };
     expect(sidebarRect.left, `${result.surface}/${result.width}/${result.theme} sidebar visible`).toBeGreaterThanOrEqual(0);
-    expect(initial.rightCell, 'the header right cell holds only the toggle').toEqual(['app-right-sidebar-toggle']);
-    const headerBottom = (initial.header as { bottom: number }).bottom;
+    expect(initial.rightCell, 'the header right cell holds the tab line host and the toggle').toEqual(['app-frame__right-header', 'app-right-sidebar-toggle']);
+    const header = initial.header as { top: number; bottom: number };
     const bodyTop = (initial.body as { top: number }).top;
+    expect(header.bottom).toBe(bodyTop);
+    expect(initial.sidebarTablists, 'no tab line sits inside a single-pane sidebar').toBe(0);
     if (result.surface === 'chat' || result.surface === 'console') {
-      const tabLine = initial.tabLine as { top: number; bottom: number };
-      expect(initial.sidebarTablists).toBe(1);
-      expect(tabLine.top, 'the tab line sits at the top of the sidebar').toBeCloseTo(headerBottom, 1);
-      expect(tabLine.bottom).toBeCloseTo(bodyTop, 1);
+      const tabLine = initial.tabLine as { top: number; bottom: number; left: number };
+      expect(initial.headerTablists).toBe(1);
+      expect(tabLine.top, 'the tab line sits in the top bar').toBeCloseTo(header.top, 1);
+      expect(tabLine.bottom).toBeCloseTo(header.bottom, 1);
+      expect(tabLine.left, 'the tab line starts at the sidebar edge').toBeCloseTo(sidebarRect.left, 0);
     } else {
-      expect(initial.sidebarTablists, 'a single fixed tab has no tab line').toBe(0);
-      expect(headerBottom).toBe(bodyTop);
+      expect(initial.headerTablists, 'a single fixed tab has no tab line').toBe(0);
     }
     if (result.surface === 'chat') {
       expect(initial.disabledTabs).toEqual(['Preview']);
