@@ -7,7 +7,7 @@ import { diffFileKey, type DiffFileIdentity } from './diff-file-identity';
 import { appTip } from './shared/AppHoverTips';
 import { DetailPaneNotice } from './shared/DetailPaneNotice';
 import { CollapsiblePanel, type CollapsiblePanelProps } from './shared/CollapsiblePanel';
-import { Icon } from './icons/Icon';
+import { Icon, type IconName } from './icons/Icon';
 import { ChangeStatusLetter } from './ChangeStatusLetter';
 import { DetailPaneMenuTrigger } from './shared/DetailPaneMenuTrigger';
 import { CommandMenuItems } from './shared/CommandMenuItems';
@@ -131,8 +131,34 @@ function versionKey(file: ChangeListFile, revision?: string): string {
     : [file.old_path, file.new_path, file.old_object, file.new_object]);
 }
 
-function ChangeBody({ name, markdown, inputKey, load, mode, wrap, wholeFile, onLineSelection, lineTarget, renderTextFile, knownWhitespace }: {
+type FileView = Pick<ViewState, 'mode' | 'wrap' | 'wholeFile'>;
+
+function ToggleControl({ label, icon, pressed, onClick }: { label: string; icon: IconName; pressed: boolean; onClick(): void }) {
+  return <button type="button" className="change-list__control" aria-pressed={pressed} aria-label={label} {...appTip(label)} onClick={onClick}>
+    <Icon name={icon} />
+  </button>;
+}
+
+function FileViewControls({ rendering, view, onViewChange }: {
+  rendering: 'code' | 'partial-code' | 'markdown';
+  view: FileView;
+  onViewChange(change: (current: FileView) => Partial<FileView>): void;
+}) {
+  return <ChangeFileHeaderActions>
+    {rendering !== 'markdown' && <div className="change-list__controls" role="group" aria-label="Diff layout">
+      {(['unified', 'split'] as const).map(mode => <ToggleControl key={mode} label={mode === 'unified' ? 'Unified' : 'Split'}
+        icon={mode === 'unified' ? 'diffUnified' : 'diffSplit'} pressed={view.mode === mode} onClick={() => onViewChange(() => ({ mode }))} />)}
+    </div>}
+    {rendering !== 'markdown' && <ToggleControl label="Wrap" icon="wrapLines" pressed={view.wrap}
+      onClick={() => onViewChange(current => ({ wrap: !current.wrap }))} />}
+    {rendering !== 'partial-code' && <ToggleControl label="Whole file" icon="openMarkdown" pressed={view.wholeFile}
+      onClick={() => onViewChange(current => ({ wholeFile: !current.wholeFile }))} />}
+  </ChangeFileHeaderActions>;
+}
+
+function ChangeBody({ name, markdown, inputKey, load, mode, wrap, wholeFile, onViewChange, onLineSelection, lineTarget, renderTextFile, knownWhitespace }: {
   name: string;
+  onViewChange(change: (current: FileView) => Partial<FileView>): void;
   markdown: boolean;
   inputKey: string;
   load: (signal: AbortSignal) => Promise<DiffFilePair | PierreDiffInput>;
@@ -164,10 +190,13 @@ function ChangeBody({ name, markdown, inputKey, load, mode, wrap, wholeFile, onL
   if (input.kind === 'binary') return <span className="change-list__badge">Binary</span>;
   const whitespaceOnly = knownWhitespace === undefined && input.kind === 'contents' && input.before.contents !== input.after.contents
     && input.before.contents.replace(/\s/g, '') === input.after.contents.replace(/\s/g, '');
+  const renderedMarkdown = input.kind === 'contents' && markdown;
+  const rendering = renderedMarkdown ? 'markdown' : input.kind === 'patch' && input.file.isPartial ? 'partial-code' : 'code';
+  const controls = <FileViewControls rendering={rendering} view={{ mode, wrap, wholeFile }} onViewChange={onViewChange} />;
   const defaultContent = <>
     {whitespaceOnly && <span className="change-list__badge">Whitespace only</span>}
     <Suspense fallback={null}>
-      {input.kind === 'contents' && markdown ? (
+      {renderedMarkdown ? (
         <MarkdownDiff value={input.after.contents} comparison={input.before.contents}
           comparisonLayout={wholeFile ? 'full-document' : undefined} readOnly ariaLabel={name} />
       ) : (
@@ -180,7 +209,7 @@ function ChangeBody({ name, markdown, inputKey, load, mode, wrap, wholeFile, onL
       )}
     </Suspense>
   </>;
-  return <>{result?.kind === 'text' ? renderTextFile?.(result, { wholeFile, mode, wrap, defaultContent }) ?? defaultContent : defaultContent}</>;
+  return <>{controls}{result?.kind === 'text' ? renderTextFile?.(result, { wholeFile, mode, wrap, defaultContent }) ?? defaultContent : defaultContent}</>;
 }
 
 export function ChangeList(props: ChangeListProps) {
@@ -225,8 +254,6 @@ export function ChangeInventoryList({
     onTargetReady?.(target.navigationToken, { kind: 'file', element: element.closest('button') ?? element });
   }, [files, target, targetIndex, contentReady, onTargetReady]);
 
-  const large = useMemo(() => files.length > 12 || files.reduce((sum, file) => sum + (file.additions ?? 0) + (file.deletions ?? 0), 0) > 600, [files]);
-  const partial = files.some(file => file.patch?.isPartial);
   const toggleViewed = (key: string, fileRevision: string) => setView(current => {
     const viewed = { ...current.viewed };
     if (viewed[key] === fileRevision) delete viewed[key];
@@ -236,22 +263,7 @@ export function ChangeInventoryList({
   const counts = (file: ChangeListFile) => file.additions == null || file.deletions == null ? null
     : <span className="change-list__counts"><DiffStat additions={file.additions} deletions={file.deletions} /></span>;
   return (
-    <section className="change-list" aria-label={ariaLabel} data-diff-mode={view.mode}>
-      {files.length > 0 && <div className="change-list__toolbar">
-        <div role="group" aria-label="Diff layout">
-          {(['unified', 'split'] as const).map(mode => {
-            const label = mode === 'unified' ? 'Unified' : 'Split';
-            return <button key={mode} type="button" aria-pressed={view.mode === mode} aria-label={label}
-              {...appTip(label)} onClick={() => setView(current => ({ ...current, mode }))}>
-              <Icon name={mode === 'unified' ? 'diffUnified' : 'diffSplit'} />
-            </button>;
-          })}
-        </div>
-        {!partial && <button type="button" aria-pressed={view.wholeFile} aria-label="Whole file" {...appTip('Whole file')}
-          onClick={() => setView(current => ({ ...current, wholeFile: !current.wholeFile }))}><Icon name="openMarkdown" /></button>}
-        <button type="button" aria-pressed={view.wrap} aria-label="Wrap" {...appTip('Wrap')}
-          onClick={() => setView(current => ({ ...current, wrap: !current.wrap }))}><Icon name="wrapLines" /></button>
-      </div>}
+    <section className="change-list" aria-label={ariaLabel}>
       {files.map((file, index) => {
         const name = file.new_path ?? file.old_path ?? 'Changes';
         const key = viewKey(file, index);
@@ -262,7 +274,7 @@ export function ChangeInventoryList({
         const modeChanged = Boolean(file.old_object && file.new_object && file.old_object.mode !== file.new_object.mode);
         const modeOnly = modeChanged && file.old_object?.oid === file.new_object?.oid;
         const targeted = index === targetIndex && (target?.navigationToken !== handled.current?.token || handled.current?.kind !== 'file');
-        const expanded = targeted || (view.expanded[key] ?? (index === 0 && (expandFirst || !large)));
+        const expanded = targeted || (view.expanded[key] ?? (index === 0 && Boolean(expandFirst)));
         return <ChangeFileDisclosure key={key} file={file}
           expanded={expanded}
           onExpandedChange={next => setView(current => ({
@@ -278,7 +290,7 @@ export function ChangeInventoryList({
               : !modeOnly && counts(file)}
             {viewed !== undefined && viewed !== fileRevision && <span className="change-list__badge">Changed since viewed</span>}
             <span className="change-list__header-controls" ref={headerSlot(key)} />
-            <button type="button" className="change-list__viewed" {...appTip("Mark viewed")}
+            <button type="button" className="change-list__control" {...appTip("Mark viewed")}
               aria-label={`Viewed ${name}`} aria-pressed={viewed === fileRevision}
               onClick={() => toggleViewed(key, fileRevision)}>
               <Icon name="menuSelected" size={14} />
@@ -297,6 +309,7 @@ export function ChangeInventoryList({
             {file.new_object?.mode === '160000' && <code>{file.new_object.oid}</code>}
           </p>}
           {!gitlink && !modeOnly && !binary && <ChangeBody key={fileRevision} inputKey={fileRevision} name={name} mode={view.mode}
+            onViewChange={change => setView(current => ({ ...current, ...change(current) }))}
             markdown={file.review_format ? file.review_format === 'markdown' : isMarkdownFile(name)}
             wrap={view.wrap} wholeFile={view.wholeFile}
             knownWhitespace={file.whitespace_only}

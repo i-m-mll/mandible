@@ -1,5 +1,6 @@
 import { defaultKeymap, history, historyKeymap } from '@codemirror/commands';
 import { markdown } from '@codemirror/lang-markdown';
+import { forceParsing } from '@codemirror/language';
 import { Compartment, EditorSelection, EditorState, StateEffect, StateField } from '@codemirror/state';
 import { Decoration, EditorView, keymap, type DecorationSet } from '@codemirror/view';
 import { type Ref, useImperativeHandle, useLayoutEffect, useRef } from 'react';
@@ -54,6 +55,9 @@ type MarkdownDocumentProps = {
 export type MarkdownChangePosition = { index: number; total: number };
 
 const editLimit = 128 * 1024;
+// A comparison collapses unchanged blocks from the syntax tree, which CodeMirror
+// otherwise parses only near the viewport before the first paint.
+const comparisonParseBudget = 1000;
 
 export function isLargeMarkdownDocument(value: string): boolean {
   return value.length > editLimit;
@@ -276,6 +280,9 @@ function DocumentSurface(props: MarkdownDocumentProps & { syntax: 'markdown' | '
       }),
     });
     view.current = editor;
+    if (initial.comparison !== undefined || initial.operatorComparison !== undefined) {
+      forceParsing(editor, editor.state.doc.length, comparisonParseBudget);
+    }
     notePosition(editor.state);
     return () => {
       view.current = null;
