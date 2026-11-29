@@ -430,13 +430,11 @@ export type AuthRequestType = (typeof AUTH_REQUEST_TYPES)[number];
  * Issue 7d83fe5 — candidate acceptance of a runtime self-update request's
  * current candidate. `stale`: the latest run was for a different candidate.
  */
-/** One stage of a candidate acceptance run; a running stage's elapsed time is up to now. */
-export interface CandidateAcceptancePhase {
-  name: string;
-  status: string;
-  elapsed_ms: number | null;
-  expected_ms: number | null;
-}
+/** One stage of a candidate acceptance run. A running stage gives its start, so a reader derives its elapsed time. */
+export type CandidateAcceptancePhase = { name: string; expected_ms: number | null } & (
+  | { status: "running"; started_at: number }
+  | { status: "passed" | "failed"; elapsed_ms: number | null }
+);
 
 export interface CandidateAcceptanceProjection {
   state: "none" | "running" | "passed" | "failed" | "stale";

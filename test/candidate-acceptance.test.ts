@@ -16,7 +16,7 @@ import { runSupervisedCommand } from '../scripts/process-group-supervisor.mjs';
 import { createAuthCheckRepo, createMigratedDb, insertSiblingMergeRequest } from './helpers/auth-queue-fixtures.js';
 import { readCandidateAcceptanceEvidence } from './helpers/candidate-acceptance-evidence.js';
 import { CandidateAcceptanceRuns, acceptanceScriptWatch, candidateAcceptanceOutcome, runAcceptanceCommand } from '../src/candidate-acceptance.js';
-import { STATE_DEADLINE_MS } from './helpers/wait-until.js';
+import { STATE_DEADLINE_MS, waitUntilPasses } from './helpers/wait-until.js';
 import { acceptanceResultPath, readAcceptanceFailure } from '../scripts/acceptance-result.mjs';
 
 it.skipIf(process.platform !== 'darwin')('self-execs once per PID while preserving argv, process group and the original candidate clock', () => {
@@ -549,4 +549,35 @@ it('passes a stage that runs past its expected duration, with a warning', async 
   phases.timing();
   expect(result.phases!.readiness!.status).toBe('passed');
   expect(result.warnings).toHaveLength(1);
+});
+
+it('projects a running phase by its start, so its duration does not freeze at the projection time', async () => {
+  const db = createMigratedDb();
+  const repo = createAuthCheckRepo();
+  try {
+    insertSiblingMergeRequest(db, repo, 'running-request', 'main');
+    let now = 10_000;
+    let release!: () => void;
+    const gate = new Promise<void>(resolve => { release = resolve; });
+    const runs = new CandidateAcceptanceRuns(db, async ({ onPhase }) => {
+      onPhase?.({ name: 'checkout', status: 'running', elapsed_ms: null });
+      now += 700;
+      onPhase?.({ name: 'checkout', status: 'passed', elapsed_ms: 700 });
+      onPhase?.({ name: 'package_build', status: 'running', elapsed_ms: null });
+      await gate;
+      return { status: 'failed', result: null, error: 'stopped' };
+    }, () => now, () => {});
+    runs.enqueue('running-request', { pin_sha: 'pin', tree_sha: 'tree', base_sha: 'base', head_sha: 'head' },
+      () => ({ repoRoot: repo, pinSha: 'pin', projectId: 'p', workUnitId: 'w', env: {} }));
+    await waitUntilPasses(() => expect(runs.livePhases('running-request')).toHaveLength(2));
+    const first = runs.livePhases('running-request');
+    now += 5_000;
+    expect(runs.livePhases('running-request')).toEqual(first);
+    expect(first).toEqual([
+      { name: 'checkout', status: 'passed', elapsed_ms: 700, expected_ms: 6_000 },
+      { name: 'package_build', status: 'running', started_at: 10_700, expected_ms: 36_000 },
+    ]);
+    release();
+    await runs.idle();
+  } finally { db.close(); fs.rmSync(repo, { recursive: true, force: true }); }
 });
