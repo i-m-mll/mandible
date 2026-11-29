@@ -3,8 +3,8 @@ import { DisclosureChevronIcon } from './DisclosureChevronIcon';
 import { SidebarItemBadge } from './SidebarItemRow';
 import './GroupedReferenceList.css';
 
-/** One kind of reference: its heading, and its rows in order. */
-export type ReferenceGroup = { key: string; title: string; rows: readonly ReactNode[] };
+/** One kind of reference: its heading, optional icon actions on the heading, and its rows in order. */
+export type ReferenceGroup = { key: string; title: string; actions?: ReactNode; rows: readonly ReactNode[] };
 
 /**
  * References to entities grouped by their type, each group under a heading that folds it and shows its count. Groups
@@ -23,16 +23,19 @@ export function GroupedReferenceList({ groups }: { groups: readonly ReferenceGro
         const expanded = !folded.has(group.key);
         return (
           <section key={group.key} className="grouped-reference-list__group" aria-label={group.title}>
-            <button
-              type="button"
-              className="grouped-reference-list__heading"
-              aria-expanded={expanded}
-              onClick={() => toggle(group.key)}
-            >
-              <DisclosureChevronIcon expanded={expanded} />
-              <span className="grouped-reference-list__title">{group.title}</span>
-              <SidebarItemBadge>{group.rows.length}</SidebarItemBadge>
-            </button>
+            <div className="grouped-reference-list__header">
+              <button
+                type="button"
+                className="grouped-reference-list__heading"
+                aria-expanded={expanded}
+                onClick={() => toggle(group.key)}
+              >
+                <DisclosureChevronIcon expanded={expanded} />
+                <span className="grouped-reference-list__title">{group.title}</span>
+                <SidebarItemBadge>{group.rows.length}</SidebarItemBadge>
+              </button>
+              {group.actions ? <span className="grouped-reference-list__actions">{group.actions}</span> : null}
+            </div>
             {expanded && <div className="grouped-reference-list__rows">{group.rows}</div>}
           </section>
         );
@@ -43,16 +46,17 @@ export function GroupedReferenceList({ groups }: { groups: readonly ReferenceGro
 
 /**
  * A row of a grouped reference list: the reference, an optional one-line summary after it, trailing state or
- * controls, and an optional detail below.
+ * controls, icon actions revealed while the row is hovered or focused, and an optional detail below.
  */
-export function ReferenceRow({ reference, summary, trailing, detail, className, ...rest }: {
+export function ReferenceRow({ reference, summary, trailing, actions, detail, className, ...rest }: {
   reference: ReactNode;
   summary?: ReactNode;
   trailing?: ReactNode;
+  actions?: ReactNode;
   detail?: ReactNode;
 } & HTMLAttributes<HTMLDivElement>): JSX.Element {
   return (
-    <div className={`reference-row${className ? ` ${className}` : ''}`} {...rest}>
+    <div className={`reference-row${actions ? ' contextual-action-owner' : ''}${className ? ` ${className}` : ''}`} {...rest}>
       <div className="reference-row__main">
         <div className="reference-row__top">
           {reference}
@@ -61,6 +65,7 @@ export function ReferenceRow({ reference, summary, trailing, detail, className, 
         {detail}
       </div>
       {trailing && <div className="reference-row__trailing">{trailing}</div>}
+      {actions && <div className="reference-row__actions contextual-action-group">{actions}</div>}
     </div>
   );
 }

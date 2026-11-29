@@ -2,7 +2,7 @@
 import { render } from './helpers/notice-test-render';
 import { establishTestClientAccess } from './helpers/local-client-access';
 import { bindTestInstanceCatalog } from './helpers/instance-operation-fixtures';
-import { act, cleanup, fireEvent, screen, waitFor } from './helpers/dom.js';
+import { act, cleanup, waitFor } from './helpers/dom.js';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { createElement } from 'react';
 
@@ -67,7 +67,7 @@ function Work({ active, info }: { active: boolean; info: InstanceInfo }): JSX.El
   );
 }
 
-it('audits on activation, Rescan and scan completion only, never while hidden', async () => {
+it('audits on activation and scan completion only, never while hidden', async () => {
   vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval', 'Date'] });
   const view = render(<Work active info={instance} />);
   await waitFor(() => expect(reads).toEqual(['audit']));
@@ -91,14 +91,11 @@ it('audits on activation, Rescan and scan completion only, never while hidden', 
   view.rerender(<Work active={false} info={instance} />);
   view.rerender(<Work active info={instance} />);
 
-  // Rescan forces a daemon refresh.
-  fireEvent.click(await screen.findByRole('button', { name: 'Run audit' }));
-  await waitFor(() => expect(reads.at(-1)).toBe('audit?refresh=1'));
-  expect(reads).toHaveLength(3);
+  expect(reads).toHaveLength(2);
 
   // While active, the interval rescans and its completion reloads once.
   await act(async () => { vi.advanceTimersByTime(60_000); });
   expect(scans).toBe(1);
   act(() => { window.dispatchEvent(new CustomEvent('repos:scan:completed')); });
-  await waitFor(() => expect(reads.slice(3)).toEqual(['audit']));
+  await waitFor(() => expect(reads.slice(2)).toEqual(['audit']));
 });

@@ -296,7 +296,7 @@ export type TrashCreateOutcome = {
 };
 
 type TrashCreateBody = {
-  entry?: Record<string, unknown>;
+  entry?: { id: string; [key: string]: unknown };
   outcome?: TrashCreateOutcome;
   error?: string;
   code?: string;
@@ -1160,8 +1160,11 @@ export async function getRepoDiffFile(repoId: string, comparison: RepoCompareRes
 /** Read a repository's branch audit; `refresh` makes the daemon rescan instead of serving a fresh stored scan. */
 export async function getRepoAudit(repoId: string, options: { refresh?: boolean } = {}): Promise<RepoAudit> {
   const query = options.refresh ? '?refresh=1' : '';
-  const response = await apiGet(`/api/repos/${encodeURIComponent(repoId)}/audit${query}`);
-  return (await parseMaybeJson(response)) as RepoAudit;
+  const path = `/api/repos/${encodeURIComponent(repoId)}/audit${query}`;
+  const response = await apiGet(path);
+  const audit = await parseMaybeJson(response) as Partial<RepoAudit> | null;
+  if (!Array.isArray(audit?.entries)) throw new ApiError(`GET ${path} returned no audit entries`, response.status, null);
+  return audit as RepoAudit;
 }
 
 /**
@@ -1182,6 +1185,11 @@ export async function createTrashEntry(request: TrashCreateRequest): Promise<Tra
     ? parsed as TrashCreateBody
     : { error: typeof parsed === 'string' ? parsed : `POST /api/v1/trash failed: ${response.status}` };
   return { ok: response.ok, status: response.status, body };
+}
+
+/** Restore a trash entry's branch, and its worktree if it had one. */
+export async function restoreTrashEntry(id: string): Promise<void> {
+  await apiPost(`/api/v1/trash/${encodeURIComponent(id)}/restore`);
 }
 
 export async function getIssueRepos<T>(): Promise<T[]> {
