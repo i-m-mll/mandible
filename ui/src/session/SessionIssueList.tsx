@@ -27,7 +27,7 @@ export function SessionIssueList({ issues }: { issues: readonly SessionOverviewI
         return (
           <ReferenceRow
             key={issue.issue_id}
-            className="session-list__row"
+            className="session-list__row session-list__row--issue"
             data-issue-id={issue.issue_id}
             reference={(
               <a

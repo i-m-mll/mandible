@@ -17,6 +17,12 @@
   min-width: 0;
 }
 
+.session-list__row--issue .reference-row__trailing {
+  flex-wrap: wrap;
+  gap: 2px 4px;
+  max-width: calc(6 * 14px + 5 * 4px);
+}
+
 .session-list__row--agent {
   padding-inline-start: calc(var(--session-list-depth, 0) * 16px);
 }
