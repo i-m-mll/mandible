@@ -12,6 +12,7 @@ import { inlineLedgerReader } from "../src/ledger-reads/index.js";
 import { registerConversationRoutes } from "../src/routes/conversations.js";
 import { Router } from "../src/server.js";
 import { migratedMemoryDb } from "./helpers/ledger-fixtures.js";
+import { conversationAtPathSql, transcriptIdentity } from "../src/conversations/identity.js";
 
 const ORIGIN = "0a7a7a7a-0000-4000-8000-00000000000a";
 const FORK = "0b7b7b7b-0000-4000-8000-00000000000b";
@@ -108,6 +109,9 @@ describe("conversation identity at ingest", () => {
       { path: originSubagent, availability: "available" },
       { path: copiedSubagent, availability: "available" },
     ].sort((a, b) => a.path.localeCompare(b.path)));
+    for (const locator of [originSubagent, copiedSubagent]) {
+      expect(db.prepare(`SELECT c.id FROM conversations c WHERE ${conversationAtPathSql("c")}`).all(locator)).toEqual([{ id: subagentRow.id }]);
+    }
 
     const router = new Router();
     registerConversationRoutes(router, inlineLedgerReader());
@@ -135,5 +139,12 @@ describe("conversation identity at ingest", () => {
     db.prepare("UPDATE conversations SET forked_from_session_id = NULL").run();
     expect(await backfillConversationForkOrigin(db)).toEqual({ conversations: 2, unreadable: 0, recorded: 1 });
     expect(rows().map((row) => row.forked_from_session_id)).toEqual([null, ORIGIN]);
+  });
+
+  it("takes a headerless Codex rollout's whole thread id from its file name, also for a continuing segment", () => {
+    for (const name of [`rollout-2026-08-12T09-55-57-${ORIGIN}.jsonl`, `rollout-2026-08-12T09-55-57-${ORIGIN}_2.jsonl`]) {
+      expect(transcriptIdentity({ source: "codex", path: `/sessions/2026/08/12/${name}`, sessionMetaId: null, forkedFromId: null }).sessionId)
+        .toBe(ORIGIN);
+    }
   });
 });

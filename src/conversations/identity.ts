@@ -59,7 +59,8 @@ export function parseClaudeSubagentPath(filePath: string): ClaudeSubagentPathInf
 export function transcriptIdentity(header: TranscriptHeader): TranscriptIdentity {
   if (header.source === 'codex') {
     const stem = path.basename(header.path, '.jsonl');
-    const sessionId = header.sessionMetaId || (stem.match(/rollout-.*-(.+)$/)?.[1] ?? stem);
+    const sessionId = header.sessionMetaId
+      || (stem.match(/^rollout-\d{4}-\d{2}-\d{2}T\d{2}-\d{2}-\d{2}-([0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})(?:_|$)/i)?.[1] ?? stem);
     const forkedFrom = header.forkedFromId && header.forkedFromId !== sessionId ? header.forkedFromId : null;
     return { source: 'codex', sessionId, agentId: null, forkedFromSessionId: forkedFrom };
   }
@@ -84,31 +85,47 @@ export interface IdentityOwnerRow {
   ended_at: string | null;
 }
 
-/**
- * The conversation row of `identity`, never a retired alias. Ledgers indexed
- * before identity came from the file alone can hold several; the row at
- * `preferredPath`, then one with an available source, then the fullest and
- * latest is chosen.
- */
-export function findConversationByIdentity(
-  db: Db,
-  identity: ConversationIdentity,
-  preferredPath: string,
-): IdentityOwnerRow | undefined {
+/** The conversation row of `identity`; the identity index admits at most one. */
+export function findConversationByIdentity(db: Db, identity: ConversationIdentity): IdentityOwnerRow | undefined {
   return db.prepare(`
     SELECT id, source_path, ended_at
       FROM conversations
      WHERE source = ? AND session_id = ? AND ${CONVERSATION_IDENTITY_AGENT_KEY_SQL} = ?
-       AND NOT EXISTS (SELECT 1 FROM conversation_identity_aliases alias WHERE alias.alias_id = conversations.id)
-     ORDER BY source_path = ? DESC,
-              EXISTS (SELECT 1 FROM conversation_sources s
-                       WHERE s.conversation_id = conversations.id AND s.availability = 'available') DESC,
-              block_count DESC, updated_at DESC, id
-     LIMIT 1
-  `).get(identity.source, identity.sessionId, identity.agentId ?? '', preferredPath) as IdentityOwnerRow | undefined;
+  `).get(identity.source, identity.sessionId, identity.agentId ?? '') as IdentityOwnerRow | undefined;
 }
 
-export const CONVERSATION_IDENTITY_SCHEMA_STATEMENTS = [
+/**
+ * SQL that holds for the conversation `row` whose transcript is at the path
+ * bound to `?1`: its current source path, or any further path of its source.
+ */
+export function conversationAtPathSql(row: string): string {
+  return `${row}.id IN (SELECT id FROM conversations WHERE source_path = ?1
+    UNION SELECT source.conversation_id FROM conversation_source_aliases alias
+      JOIN conversation_sources source ON source.id = alias.source_id WHERE alias.path = ?1)`;
+}
+
+/**
+ * One row per conversation identity and per source path. A creation shell
+ * whose provider session is not yet known has an empty session id and no
+ * identity.
+ */
+export const CONVERSATION_IDENTITY_INDEX_SQL: readonly string[] = [
+  `CREATE UNIQUE INDEX idx_conv_identity
+    ON conversations(source, session_id, ${CONVERSATION_IDENTITY_AGENT_KEY_SQL})
+    WHERE session_id != ''`,
+  'DROP INDEX idx_conv_source_path',
+  'CREATE UNIQUE INDEX idx_conv_source_path ON conversations(source_path)',
+];
+
+const IDENTITY_ALIAS_RECEIPT_TRIGGERS = [
+  `CREATE TRIGGER conversation_identity_aliases_immutable_update BEFORE UPDATE ON conversation_identity_aliases BEGIN
+    SELECT RAISE(ABORT, 'conversation identity repair receipts are immutable'); END`,
+  `CREATE TRIGGER conversation_identity_aliases_immutable_delete BEFORE DELETE ON conversation_identity_aliases BEGIN
+    SELECT RAISE(ABORT, 'conversation identity repair receipts are immutable'); END`,
+] as const;
+
+/** The v209 receipt table, whose retired row outlived its retirement. */
+const CONVERSATION_IDENTITY_V209_SCHEMA_STATEMENTS = [
   `CREATE TABLE conversation_identity_aliases (
     alias_id TEXT PRIMARY KEY REFERENCES conversations(id) ON DELETE RESTRICT,
     canonical_id TEXT NOT NULL REFERENCES conversations(id) ON DELETE RESTRICT,
@@ -116,19 +133,56 @@ export const CONVERSATION_IDENTITY_SCHEMA_STATEMENTS = [
     created_at INTEGER NOT NULL,
     CHECK(alias_id != canonical_id)
   )`,
-  `CREATE TRIGGER conversation_identity_aliases_immutable_update BEFORE UPDATE ON conversation_identity_aliases BEGIN
-    SELECT RAISE(ABORT, 'conversation identity repair receipts are immutable'); END`,
-  `CREATE TRIGGER conversation_identity_aliases_immutable_delete BEFORE DELETE ON conversation_identity_aliases BEGIN
-    SELECT RAISE(ABORT, 'conversation identity repair receipts are immutable'); END`,
+  ...IDENTITY_ALIAS_RECEIPT_TRIGGERS,
 ] as const;
-export const CONVERSATION_IDENTITY_SCHEMA_SQL = CONVERSATION_IDENTITY_SCHEMA_STATEMENTS.join(';\n');
+export const CONVERSATION_IDENTITY_V209_SCHEMA_SQL = CONVERSATION_IDENTITY_V209_SCHEMA_STATEMENTS.join(';\n');
 
+/**
+ * A receipt maps a retired conversation id to the conversation it was folded
+ * into. The retired row is deleted, and its canonical may be retired in turn,
+ * so neither id is a foreign key; `resolveConversationId` follows the chain.
+ */
+const CONVERSATION_IDENTITY_ALIAS_TABLE_SQL = `CREATE TABLE conversation_identity_aliases (
+    alias_id TEXT PRIMARY KEY,
+    canonical_id TEXT NOT NULL,
+    proof_json TEXT NOT NULL,
+    created_at INTEGER NOT NULL,
+    CHECK(alias_id != canonical_id)
+  )`;
+export const CONVERSATION_IDENTITY_SCHEMA_SQL = [CONVERSATION_IDENTITY_ALIAS_TABLE_SQL, ...IDENTITY_ALIAS_RECEIPT_TRIGGERS].join(';\n');
+
+/**
+ * A journal entry is immutable, except that it follows its conversation into
+ * the conversation a receipt folds that one into.
+ */
+export const CONVERSATION_CONTROL_JOURNAL_UPDATE_TRIGGER_SQL = `CREATE TRIGGER conversation_control_journal_immutable_update
+    BEFORE UPDATE ON conversation_control_journal
+    WHEN NEW.id IS NOT OLD.id OR NEW.revision IS NOT OLD.revision OR NEW.generation IS NOT OLD.generation
+      OR NEW.event_kind IS NOT OLD.event_kind OR NEW.event_json IS NOT OLD.event_json OR NEW.created_at IS NOT OLD.created_at
+      OR NEW.conversation_id IS NOT (SELECT canonical_id FROM conversation_identity_aliases WHERE alias_id = OLD.conversation_id)
+    BEGIN
+      SELECT RAISE(ABORT, 'conversation control journal is immutable');
+    END`;
+
+/** The v269 shape changes that let a retired row be deleted; they precede the duplicate repair. */
+export const CONVERSATION_RETIRED_ROW_SCHEMA_SQL: readonly string[] = [
+  CONVERSATION_IDENTITY_ALIAS_TABLE_SQL.replace('conversation_identity_aliases', 'conversation_identity_aliases_next'),
+  'INSERT INTO conversation_identity_aliases_next (alias_id, canonical_id, proof_json, created_at) SELECT alias_id, canonical_id, proof_json, created_at FROM conversation_identity_aliases',
+  'DROP TABLE conversation_identity_aliases',
+  'ALTER TABLE conversation_identity_aliases_next RENAME TO conversation_identity_aliases',
+  ...IDENTITY_ALIAS_RECEIPT_TRIGGERS,
+  'CREATE INDEX idx_conversation_identity_aliases_canonical ON conversation_identity_aliases(canonical_id, alias_id)',
+  'DROP TRIGGER conversation_control_journal_immutable_update',
+  CONVERSATION_CONTROL_JOURNAL_UPDATE_TRIGGER_SQL,
+];
+
+/** Whether the v209 receipt table exists, for reconciling historical migration collisions. */
 export function validateConversationIdentitySchema(db: Db): boolean {
   const rows = db.prepare("SELECT name, sql FROM sqlite_schema WHERE name = 'conversation_identity_aliases' OR name LIKE 'conversation_identity_aliases_immutable_%'")
     .all() as { name: string; sql: string }[];
   if (rows.length === 0) return false;
   const normalize = (sql: string) => sql.replace(/\s+/g, ' ').trim();
-  const expected = CONVERSATION_IDENTITY_SCHEMA_STATEMENTS.map(normalize).sort();
+  const expected = CONVERSATION_IDENTITY_V209_SCHEMA_STATEMENTS.map(normalize).sort();
   const actual = rows.map(row => normalize(row.sql)).sort();
   if (JSON.stringify(actual) !== JSON.stringify(expected)) throw new Error('Unrecognized conversation identity alias schema');
   return true;
@@ -155,12 +209,139 @@ function activeController(row: Row | undefined): boolean {
     && !['stopped', 'failed', 'unknown'].includes(String(row.controller_state));
 }
 
+const SINGLETON_TABLES = ['conversation_control_state', 'conversation_runtime_settings', 'conversation_archive_states', 'conversation_retention_state'] as const;
+
+interface Retirement {
+  references: { table: string; column: string; rows: Row[] }[];
+  collisions: { table: string; rows: Row[] }[];
+  /** Singleton rows of the pair that give way, by table. */
+  discarded: { table: string; conversationId: string }[];
+  active: Row | undefined;
+  aliasControl: Row | undefined;
+  canonicalControl: Row | undefined;
+}
+
+export interface ConversationReferenceColumn { table: string; column: string }
+
+/** The columns that name a conversation row, other than its receipts and sources. */
+export function conversationReferenceColumns(db: Db): ConversationReferenceColumn[] {
+  const tables = db.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%'")
+    .all() as { name: string }[];
+  const result: ConversationReferenceColumn[] = [];
+  for (const { name } of tables) {
+    if (name === 'conversation_identity_aliases' || name === 'conversation_sources') continue;
+    const columns = db.prepare(`PRAGMA table_info("${name}")`).all() as { name: string }[];
+    const foreignKeys = db.prepare(`PRAGMA foreign_key_list("${name}")`).all() as { table: string; from: string }[];
+    for (const column of columns) {
+      if (['conversation_id', 'parent_conversation_id', 'topology_target_conversation_id'].includes(column.name)
+          || foreignKeys.some((key) => key.table === 'conversations' && key.from === column.name)) {
+        result.push({ table: name, column: column.name });
+      }
+    }
+  }
+  return result;
+}
+
+/** Everything that names `aliasId` and how each singleton pair resolves; throws when they cannot merge. */
+function planRetirement(db: Db, aliasId: string, canonicalId: string, columns: readonly ConversationReferenceColumn[]): Retirement {
+  const references: Retirement['references'] = [];
+  for (const { table, column } of columns) {
+    const rows = db.prepare(`SELECT * FROM "${table}" WHERE "${column}" = ?`).all(aliasId) as Row[];
+    if (rows.length) references.push({ table, column, rows });
+  }
+  const aliasControl = db.prepare('SELECT * FROM conversation_control_state WHERE conversation_id = ?').get(aliasId) as Row | undefined;
+  const canonicalControl = db.prepare('SELECT * FROM conversation_control_state WHERE conversation_id = ?').get(canonicalId) as Row | undefined;
+  if (activeController(aliasControl) && activeController(canonicalControl)) {
+    throw new Error(`Conflicting active controllers for Chat identities ${aliasId} and ${canonicalId}`);
+  }
+  const active = activeController(aliasControl) ? aliasControl : activeController(canonicalControl) ? canonicalControl : undefined;
+  const inactive = active === aliasControl ? canonicalControl : aliasControl;
+  if (active && inactive && Number(inactive.generation) >= Number(active.generation)) {
+    throw new Error(`Overlapping historical controller fences for ${aliasId} and ${canonicalId}`);
+  }
+  const collisions: Retirement['collisions'] = [];
+  const discarded: Retirement['discarded'] = [];
+  for (const table of SINGLETON_TABLES) {
+    const from = db.prepare(`SELECT * FROM ${table} WHERE conversation_id = ?`).get(aliasId) as Row | undefined;
+    const to = db.prepare(`SELECT * FROM ${table} WHERE conversation_id = ?`).get(canonicalId) as Row | undefined;
+    if (!from || !to) continue;
+    collisions.push({ table, rows: [from, to] });
+    // Preserve the alias's controller unless the canonical row has the only
+    // active controller. Explicit settings use the latest update; archive
+    // and retention markers retain their canonical state and both receipts.
+    let keepAlias = table === 'conversation_control_state' && !activeController(to);
+    if (table === 'conversation_runtime_settings') {
+      const fromTime = Number(from.updated_at);
+      const toTime = Number(to.updated_at);
+      if (fromTime === toTime && from.options_json !== to.options_json) {
+        throw new Error(`Ambiguous explicit Chat settings for ${aliasId} and ${canonicalId}`);
+      }
+      keepAlias = fromTime > toTime;
+    }
+    discarded.push({ table, conversationId: keepAlias ? canonicalId : aliasId });
+  }
+  return { references, collisions, discarded, active, aliasControl, canonicalControl };
+}
+
 /**
- * Retires `aliasId` into `canonicalId` with an immutable receipt. Every
- * identity-bound reference to the alias moves to the canonical row, user
- * metadata merges, and the alias stays resolvable through
- * `resolveConversationId`. `retainedTables` names tables whose alias rows are
- * derived from the alias's own transcript and stay with it.
+ * Moves the alias's transcript locators onto the canonical conversation's
+ * source: its paths become further aliases and its versions further versions.
+ */
+function moveSources(db: Db, aliasId: string, canonicalId: string): void {
+  const sources = db.prepare('SELECT id, provider FROM conversation_sources WHERE conversation_id = ?').all(aliasId) as { id: string; provider: string }[];
+  for (const source of sources) {
+    const target = db.prepare('SELECT id FROM conversation_sources WHERE conversation_id = ? AND provider = ?')
+      .get(canonicalId, source.provider) as { id: string } | undefined;
+    if (!target) {
+      db.prepare(`UPDATE conversation_sources SET conversation_id = ?,
+          native_session_id = (SELECT session_id FROM conversations WHERE id = ?) WHERE id = ?`)
+        .run(canonicalId, canonicalId, source.id);
+      continue;
+    }
+    db.prepare(`DELETE FROM conversation_source_versions WHERE source_id = ? AND content_sha256 IN
+      (SELECT content_sha256 FROM conversation_source_versions WHERE source_id = ?)`).run(source.id, target.id);
+    db.prepare('UPDATE conversation_source_versions SET source_id = ? WHERE source_id = ?').run(target.id, source.id);
+    db.prepare('UPDATE conversation_source_aliases SET source_id = ? WHERE source_id = ?').run(target.id, source.id);
+    db.prepare('DELETE FROM conversation_sources WHERE id = ?').run(source.id);
+  }
+}
+
+/**
+ * Applies a planned retirement whose receipt is already recorded: references
+ * follow the receipt, transcript locators join the canonical source, and the
+ * retired row is deleted.
+ */
+function applyRetirement(db: Db, aliasId: string, canonicalId: string, plan: Retirement): void {
+  for (const { table, conversationId } of plan.discarded) {
+    db.prepare(`DELETE FROM ${table} WHERE conversation_id = ?`).run(conversationId);
+  }
+  for (const ref of plan.references) {
+    db.prepare(`UPDATE "${ref.table}" SET "${ref.column}" = ? WHERE "${ref.column}" = ?`).run(canonicalId, aliasId);
+  }
+  // A row whose parent was another copy of itself takes its declared parent session's conversation.
+  db.prepare(`UPDATE conversations SET parent_conversation_id = (
+      SELECT parent.id FROM conversations parent
+       WHERE parent.source = conversations.parent_source AND parent.session_id = conversations.parent_session_id
+         AND (parent.source != 'claude_code' OR COALESCE(parent.agent_id, '') = '') AND parent.id != conversations.id)
+    WHERE id = ? AND parent_conversation_id = id`).run(canonicalId);
+  const maxRevision = (db.prepare('SELECT MAX(revision) AS revision FROM conversation_control_journal WHERE conversation_id = ?')
+    .get(canonicalId) as { revision: number | null }).revision ?? 0;
+  db.prepare('UPDATE conversation_control_state SET revision = MAX(revision, ?) WHERE conversation_id = ?').run(maxRevision, canonicalId);
+  if (!plan.active && (plan.aliasControl || plan.canonicalControl)) {
+    const generation = Math.max(Number(plan.aliasControl?.generation ?? 0), Number(plan.canonicalControl?.generation ?? 0)) + 1;
+    db.prepare('UPDATE conversation_control_state SET generation = ? WHERE conversation_id = ?').run(generation, canonicalId);
+    db.prepare("UPDATE conversation_control_outbox SET state = 'uncertain' WHERE conversation_id = ? AND state IN ('pending','delivering')").run(canonicalId);
+  }
+  moveSources(db, aliasId, canonicalId);
+  db.prepare('DELETE FROM conversations WHERE id = ?').run(aliasId);
+}
+
+/**
+ * Retires `alias` into `canonical`, two rows of one conversation, with an
+ * immutable receipt. Every reference to the alias moves to the canonical row,
+ * user metadata merges, the alias's transcript paths and versions join the
+ * canonical source, and the alias row is deleted; its id stays resolvable
+ * through `resolveConversationId`.
  */
 export function foldConversationIdentity(db: Db, fold: {
   alias: Row;
@@ -168,119 +349,32 @@ export function foldConversationIdentity(db: Db, fold: {
   /** Receipt schema and the receipt key naming the alias row. */
   schema: string;
   aliasKey: string;
-  retainedTables?: readonly string[];
+  /** `conversationReferenceColumns(db)`, for callers that fold many rows under one schema. */
+  columns?: readonly ConversationReferenceColumn[];
 }): void {
   const aliasId = String(fold.alias.id);
   const canonicalId = String(fold.canonical.id);
-  const retained = new Set(['conversation_identity_aliases', ...(fold.retainedTables ?? [])]);
   db.transaction(() => {
-    const tables = db.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%'")
-      .all() as { name: string }[];
-    const references: { table: string; column: string; rows: Row[] }[] = [];
-    for (const { name } of tables) {
-      if (retained.has(name)) continue;
-      const columns = db.prepare(`PRAGMA table_info("${name}")`).all() as { name: string }[];
-      const foreignKeys = db.prepare(`PRAGMA foreign_key_list("${name}")`).all() as { table: string; from: string }[];
-      for (const column of columns) {
-        if (!['conversation_id', 'parent_conversation_id', 'topology_target_conversation_id'].includes(column.name)
-            && !foreignKeys.some((key) => key.table === 'conversations' && key.from === column.name)) continue;
-        const rows = db.prepare(`SELECT * FROM "${name}" WHERE "${column.name}" = ?`).all(aliasId) as Row[];
-        if (rows.length) references.push({ table: name, column: column.name, rows });
-      }
-    }
-    const aliasControl = db.prepare('SELECT * FROM conversation_control_state WHERE conversation_id = ?').get(aliasId) as Row | undefined;
-    const canonicalControl = db.prepare('SELECT * FROM conversation_control_state WHERE conversation_id = ?').get(canonicalId) as Row | undefined;
-    if (activeController(aliasControl) && activeController(canonicalControl)) {
-      throw new Error(`Conflicting active controllers for Chat identities ${aliasId} and ${canonicalId}`);
-    }
-    const active = activeController(aliasControl) ? aliasControl : activeController(canonicalControl) ? canonicalControl : undefined;
-    const inactive = active === aliasControl ? canonicalControl : aliasControl;
-    if (active && inactive && Number(inactive.generation) >= Number(active.generation)) {
-      throw new Error(`Overlapping historical controller fences for ${aliasId} and ${canonicalId}`);
-    }
-    const collisions: { table: string; rows: Row[] }[] = [];
-    const singletons = ['conversation_control_state', 'conversation_runtime_settings', 'conversation_archive_states', 'conversation_retention_state'];
-    for (const table of singletons) {
-      if (retained.has(table)) continue;
-      const from = db.prepare(`SELECT * FROM ${table} WHERE conversation_id = ?`).get(aliasId) as Row | undefined;
-      const to = db.prepare(`SELECT * FROM ${table} WHERE conversation_id = ?`).get(canonicalId) as Row | undefined;
-      if (!from || !to) continue;
-      collisions.push({ table, rows: [from, to] });
-      // Preserve the alias's controller unless the canonical row has the only
-      // active controller. Explicit settings use the latest update; archive
-      // and retention markers retain their canonical state and both receipts.
-      let keepAlias = table === 'conversation_control_state' && !activeController(to);
-      if (table === 'conversation_runtime_settings') {
-        const fromTime = Number(from.updated_at);
-        const toTime = Number(to.updated_at);
-        if (fromTime === toTime && from.options_json !== to.options_json) {
-          throw new Error(`Ambiguous explicit Chat settings for ${aliasId} and ${canonicalId}`);
-        }
-        keepAlias = fromTime > toTime;
-      }
-      db.prepare(`DELETE FROM ${table} WHERE conversation_id = ?`).run(keepAlias ? canonicalId : aliasId);
-    }
-    for (const ref of references) {
-      // Documentary references retain their original identity bytes; the
-      // alias resolver keeps them usable.
-      if (ref.table === 'conversation_control_journal') continue;
-      db.prepare(`UPDATE "${ref.table}" SET "${ref.column}" = ? WHERE "${ref.column}" = ?`).run(canonicalId, aliasId);
-    }
-    const maxRevision = (db.prepare('SELECT MAX(revision) AS revision FROM conversation_control_journal WHERE conversation_id IN (?, ?)')
-      .get(aliasId, canonicalId) as { revision: number | null }).revision ?? 0;
-    db.prepare('UPDATE conversation_control_state SET revision = MAX(revision, ?) WHERE conversation_id = ?').run(maxRevision, canonicalId);
-    if (!active && (aliasControl || canonicalControl)) {
-      const generation = Math.max(Number(aliasControl?.generation ?? 0), Number(canonicalControl?.generation ?? 0)) + 1;
-      db.prepare('UPDATE conversation_control_state SET generation = ? WHERE conversation_id = ?').run(generation, canonicalId);
-      db.prepare("UPDATE conversation_control_outbox SET state = 'uncertain' WHERE conversation_id = ? AND state IN ('pending','delivering')").run(canonicalId);
-    }
+    const plan = planRetirement(db, aliasId, canonicalId, fold.columns ?? conversationReferenceColumns(db));
     const tags = [...new Set([...JSON.parse(String(fold.canonical.tags ?? '[]')), ...JSON.parse(String(fold.alias.tags ?? '[]'))])];
     const notes = [...new Set([fold.canonical.notes, fold.alias.notes].filter((note) => typeof note === 'string' && note.length))].join('\n\n');
     db.prepare('UPDATE conversations SET starred = ?, tags = ?, notes = ? WHERE id = ?')
       .run(fold.canonical.starred || fold.alias.starred ? 1 : 0, JSON.stringify(tags), notes || null, canonicalId);
     db.prepare('INSERT INTO conversation_identity_aliases (alias_id, canonical_id, proof_json, created_at) VALUES (?, ?, ?, ?)')
       .run(aliasId, canonicalId, JSON.stringify({
-        schema: fold.schema, [fold.aliasKey]: fold.alias, canonical: fold.canonical, references, collisions,
+        schema: fold.schema, [fold.aliasKey]: fold.alias, canonical: fold.canonical,
+        references: plan.references, collisions: plan.collisions,
       }), Date.now());
+    applyRetirement(db, aliasId, canonicalId, plan);
   })();
 }
 
 /**
- * Historical exception: keep the already indexed transcript ID and turn the
- * empty creation shell into an auditable alias. Never infer identity by title.
+ * Deletes a row retired by an earlier receipt, from when retired rows were
+ * kept: whatever still names it moves to its receipt's canonical.
  */
-export function reconcileConversationIdentities(db: Db): number {
-  const shells = db.prepare(`SELECT shell.* FROM conversations shell
-    JOIN conversation_spawn_requests spawn ON spawn.id = shell.id
-      AND spawn.schema_version = 'mandible-conversation-spawn-request@3'
-      AND spawn.provider = shell.source
-      AND (spawn.provider_session_id IS NULL OR spawn.provider_session_id = shell.session_id)
-    WHERE shell.source_path = 'mandible://chat/' || shell.id
-      AND shell.session_id IS NOT NULL AND shell.session_id != ''
-      AND shell.is_sidechain = 0 AND shell.parent_conversation_id IS NULL AND shell.agent_id IS NULL
-      AND shell.block_count = 0
-      AND NOT EXISTS (SELECT 1 FROM conversation_sources WHERE conversation_id = shell.id)
-      AND NOT EXISTS (SELECT 1 FROM conversation_identity_aliases WHERE alias_id = shell.id)`)
-    .all() as Row[];
-  let repaired = 0;
-  for (const shell of shells) {
-    const matches = db.prepare(`SELECT * FROM conversations c
-      WHERE source = ? AND session_id = ? AND id != ? AND block_count > 0
-        AND is_sidechain = 0 AND parent_conversation_id IS NULL AND agent_id IS NULL
-        AND LOWER(source_path) NOT LIKE '%/subagents/%'
-        AND EXISTS (SELECT 1 FROM conversation_sources source WHERE source.conversation_id = c.id
-          AND source.provider = c.source AND source.native_session_id = c.session_id)
-        AND NOT EXISTS (SELECT 1 FROM conversation_identity_aliases WHERE alias_id = c.id)`)
-      .all(shell.source, shell.session_id, shell.id) as Row[];
-    if (matches.length === 0) continue;
-    if (matches.length !== 1) throw new Error(`Ambiguous native Chat identity for creation shell ${shell.id}`);
-    const canonical = matches[0];
-    db.transaction(() => {
-      foldConversationIdentity(db, { alias: shell, canonical, schema: 'mandible-chat-identity-repair@1', aliasKey: 'shell' });
-      db.prepare('UPDATE conversation_spawn_requests SET provider_session_id = ? WHERE id = ? AND provider_session_id IS NULL')
-        .run(shell.session_id, shell.id);
-    })();
-    repaired++;
-  }
-  return repaired;
+export function deleteRetiredConversation(db: Db, aliasId: string, columns: readonly ConversationReferenceColumn[] = conversationReferenceColumns(db)): void {
+  const receipt = db.prepare('SELECT canonical_id FROM conversation_identity_aliases WHERE alias_id = ?').get(aliasId) as { canonical_id: string } | undefined;
+  if (!receipt) throw new Error(`Conversation ${aliasId} has no retirement receipt`);
+  db.transaction(() => applyRetirement(db, aliasId, receipt.canonical_id, planRetirement(db, aliasId, receipt.canonical_id, columns)))();
 }

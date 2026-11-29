@@ -191,7 +191,7 @@ describe("conversation references", () => {
   it("complete a prefix to the one conversation, or the one session several conversations share", () => {
     const session = "5e5510aa-0000-4000-8000-000000000000";
     insertRow("conversations", { id: "c0a1-main", session_id: session, source: "claude_code" });
-    insertRow("conversations", { id: "c0a1-side", session_id: session, source: "claude_code" });
+    insertRow("conversations", { id: "c0a1-side", session_id: session, source: "claude_code", agent_id: "side" });
     expect(entityRefs.conversation("c0a1-m")).toEqual({ ok: true, id: "c0a1-main" });
     expect(entityRefs.conversation(printed(session))).toEqual({ ok: true, id: session });
     expect(entityRefs.conversation("c0a1")).toEqual({ ok: false, error: "ambiguous", matches: ["c0a1-main", "c0a1-side"] });

@@ -78,11 +78,10 @@ async function overview(ref: string): Promise<{ status: number; body: any }> {
 }
 
 describe("GET /api/sessions/:id/overview", () => {
-  it("lists a Codex thread's descendants across duplicate parent rows, with no process row", async () => {
+  it("lists a Codex thread's descendants, with no process row", async () => {
     conversation({ id: "p-row", session_id: PARENT });
-    conversation({ id: "p-dup", session_id: PARENT, started_at: "2026-10-01T11:00:00Z" });
     conversation({ id: "c-row", session_id: CHILD, parent: { row: "p-row", session_id: PARENT } });
-    conversation({ id: "c2-row", session_id: SECOND_CHILD, parent: { row: "p-dup", session_id: PARENT } });
+    conversation({ id: "c2-row", session_id: SECOND_CHILD, parent: { row: "p-row", session_id: PARENT } });
     conversation({ id: "g-row", session_id: GRANDCHILD, parent: { row: "c-row", session_id: CHILD } });
     const { status, body } = await overview(PARENT);
 

@@ -105,8 +105,6 @@ describe("conversation lineage", () => {
     ]);
     expect(resolutions.map(result => result.status === 'resolved' ? result.conversationId : result.status))
       .toEqual(['claude-parent', 'codex-parent', 'claude-child', 'not_found', 'codex-child']);
-    insert.run('ambiguous-codex', 'codex', '/ambiguous', ROOT, 'Ambiguous', null, null, null);
-    expect(resolveActivityTargets(db, [{ kind: 'thread', provider: 'codex', sessionId: ROOT }])[0].status).toBe('ambiguous');
   });
 
   it("links Codex subagents from rollout headers whichever of parent and child is ingested first", async () => {

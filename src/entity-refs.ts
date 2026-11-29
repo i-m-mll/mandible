@@ -348,20 +348,21 @@ function resolveSessionAliasRef(db: Db, ref: string): RefResolution {
   return NOT_FOUND;
 }
 
-// A conversation is named by its id, its provider session id, or a source's
-// native session id. Several conversations (a session and its sidechains) can
-// share one session id, and the conversation routes choose among them, so a
-// prefix completes to the one conversation it names, else to the one alias.
+// A conversation is named by its id, its provider session id, a source's
+// native session id, or an id retired into it. Several conversations (a session
+// and its sidechains) can share one session id, and the conversation routes
+// choose among them, so a prefix completes to the one conversation it names, else to the one alias.
 const CONVERSATION_ALIASES: readonly IdSource[] = [
   { table: "conversations", column: "id" },
   { table: "conversations", column: "session_id", yields: "id" },
   { table: "conversation_sources", column: "native_session_id", yields: "conversation_id" },
+  { table: "conversation_identity_aliases", column: "alias_id", yields: "canonical_id" },
 ];
 
 function resolveConversationAliasRef(db: Db, ref: string): RefResolution {
   const key = ref.trim();
-  const exact = db.prepare("SELECT id FROM conversations WHERE id = ?").get(key) as { id: string } | undefined;
-  if (exact) return { ok: true, id: resolveConversationId(db, exact.id) };
+  const canonical = resolveConversationId(db, key);
+  if (canonical !== key || db.prepare("SELECT 1 FROM conversations WHERE id = ?").get(key)) return { ok: true, id: canonical };
   if (kindMatches(db, { sources: CONVERSATION_ALIASES }, [key], false, [], MATCH_SAMPLE).has(key)) return { ok: true, id: key };
   if (key.length < MIN_PREFIX_LENGTH) return NOT_FOUND;
   const conversations = new Set<string>();
