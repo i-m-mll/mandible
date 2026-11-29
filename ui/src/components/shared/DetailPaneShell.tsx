@@ -124,16 +124,17 @@ function DetailPaneMetadataItems({ items }: { items: DetailPaneMetadata }): JSX.
 
 /**
  * The centred reading column of a detail body or tab panel: the entity's metadata line as its first row, then
- * `children`, all at one maximum width and one vertical gap. Wide content such as diffs, consoles and timelines
- * belongs outside it.
+ * `children`, all at one maximum width and one vertical gap. `wide` lifts the maximum width for content that needs
+ * the pane, such as source and previews, so the metadata line keeps the width of the content below it.
  */
-export function DetailPaneReadingColumn({ metadata, className, children }: {
+export function DetailPaneReadingColumn({ metadata, measure = 'reading', className, children }: {
   metadata?: DetailPaneMetadata;
+  measure?: 'reading' | 'wide';
   className?: string;
   children?: ReactNode;
 }): JSX.Element {
   return (
-    <div className={classNames('detail-pane-reading-column', className)}>
+    <div className={classNames('detail-pane-reading-column', measure === 'wide' ? 'detail-pane-reading-column--wide' : undefined, className)}>
       {metadata && <DetailPaneMetadataItems items={metadata} />}
       {children}
     </div>

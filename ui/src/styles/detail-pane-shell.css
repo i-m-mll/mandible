@@ -466,6 +466,10 @@
   margin-inline: auto;
 }
 
+.detail-pane-reading-column--wide {
+  max-width: none;
+}
+
 /* Metadata given as items spreads them left, middle and right, and wraps an item that does not fit onto the next line. */
 .detail-pane-metadata-items {
   display: flex;

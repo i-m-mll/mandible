@@ -81,12 +81,15 @@ export function IdentityEvidenceMark({ evidence }: { evidence: IdentityEvidence 
   }
 }
 
+export type AttributionVariant = 'plain' | 'outlined';
+
 export function AttributionIdentity({
   display,
   user,
   attribution,
   source,
   evidence: evidenceOverride,
+  variant = 'plain',
   className = '',
 }: {
   display: string;
@@ -95,16 +98,22 @@ export function AttributionIdentity({
   source?: string | null;
   /** Replaces the evidence derived from the evidence method, when the context says more than the method does. */
   evidence?: IdentityEvidence | null;
+  /** `outlined` draws the identity as a muted bordered tag, for rows where it stands beside other inline text. */
+  variant?: AttributionVariant;
   className?: string;
 }): JSX.Element {
   const [open, setOpen] = useState(false);
+  const outlined = variant === 'outlined';
   const resolvedUser = attribution?.user ?? user ?? null;
   const methodEvidence = attribution?.evidence_method ? evidenceFor(attribution.evidence_method) : null;
   const evidence = evidenceOverride !== undefined ? evidenceOverride : methodEvidence;
-  if (!attribution && !user) return <span className={className || undefined}>{display}</span>;
+  if (!attribution && !user) {
+    const plainClass = [outlined && 'attribution-identity attribution-identity--outlined', className].filter(Boolean).join(' ');
+    return <span className={plainClass || undefined}>{display}</span>;
+  }
 
   return (
-    <span className={`attribution-identity${className ? ` ${className}` : ''}`}>
+    <span className={['attribution-identity', outlined && 'attribution-identity--outlined', className].filter(Boolean).join(' ')}>
       <button
         type="button"
         className="attribution-identity__trigger"

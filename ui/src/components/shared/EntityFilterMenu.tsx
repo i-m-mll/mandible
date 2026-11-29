@@ -72,7 +72,7 @@ function FieldSection<Row>({ model, field, query, onChange, domain }: {
   } else if (field.select === 'one' && field.domain === 'closed') {
     const unconstrained = field.any !== undefined || field.default === undefined;
     body = (
-      <div className="sidebar-search-filter__options sidebar-search-filter__options--segmented" role="group" aria-label={field.label}>
+      <div className="sidebar-search-filter__options" role="group" aria-label={field.label}>
         {unconstrained ? (
           <button
             type="button"
