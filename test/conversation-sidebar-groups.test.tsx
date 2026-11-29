@@ -352,6 +352,32 @@ describe('conversation sidebar groups', () => {
     expect(screen.queryByRole('button', { name: 'New chat in Mandible' })).toBeNull();
   });
 
+  it('lists every chat under one Chats heading when grouped by none, and pages it', async () => {
+    window.localStorage.setItem('mandible.sidebar.group-by:v1:chat', 'none');
+    vi.mocked(api.getSidebarOrderPreference).mockResolvedValue({
+      version: 1, key: 'sidebar_order', value: { pins: { chat: ['pin-1'] }, briefingTopLevelIds: null, projectOrder: [], categories: {} }, revision: 1,
+    });
+    const aborted: string[] = [];
+    vi.spyOn(api, 'getConversationSidebar').mockImplementation(async (params) => {
+      params.signal?.addEventListener('abort', () => aborted.push(params.cursor ?? 'initial'));
+      if (params.cursor === 'more') {
+        return { limit: 1, groups: [group({ key: 'opaque:chats', kind: 'chats', label: 'Chats', total: 2, conversations: [projectOne], next_cursor: null })] };
+      }
+      const pinned = params.pinned_ids?.includes('pin-1')
+        ? [group({ key: 'opaque:pinned', kind: 'pinned', label: 'Pinned', total: 1, conversations: [pinnedOne] })] : [];
+      return { limit: 1, groups: [
+        ...pinned,
+        group({ key: 'opaque:chats', kind: 'chats', label: 'Chats', total: 2, conversations: [pinnedTwo], next_cursor: 'more' }),
+      ] };
+    });
+    renderView();
+    const row = await screen.findByRole('button', { name: 'Open conversation Pinned two' });
+    expect(sectionOf(row)).toBe('Chats');
+    fireEvent.click(screen.getByRole('button', { name: 'Show more' }));
+    expect(sectionOf(await screen.findByRole('button', { name: 'Open conversation Project one' }))).toBe('Chats');
+    expect(aborted).toEqual([]);
+  });
+
   it('refetches membership-changing SSE updates', async () => {
     FakeEventSource.instances = [];
     __resetSharedSseForTests(FakeEventSource as unknown as typeof EventSource);
