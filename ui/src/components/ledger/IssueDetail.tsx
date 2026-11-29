@@ -1,5 +1,5 @@
 import { Icon } from '../icons/Icon';
-import { type FormEvent, type ReactNode, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
+import { type DragEvent as ReactDragEvent, type FormEvent, type ReactNode, useEffect, useMemo, useRef, useState } from 'react';
 import { formatAbsoluteTime, formatRelativeTime } from '../../lib/format';
 import { renderInlineMarkdown } from '../../lib/markdown';
 import { isApiErrorStatus } from '../../api';
@@ -7,11 +7,14 @@ import { navigateTo, viewHref } from '../../routing';
 import { interfaceNoteAttachment, interfaceNotePagePath, MANDIBLE_INTERFACE_NOTES_APP, type InterfaceNote } from '../../../../src/interface-notes/contract';
 import { setLoadedIssue, useInterfaceNotes } from '../../annotation/interfaceNotesStore';
 import { revealToolbarPins } from '../../annotation/toolbarView';
+import type { ChatAttachment } from '../../../../src/conversation-control/attachments';
+import { artifactAttachmentContentUrl } from '../../chat/attachmentApi';
 import { AttachmentPill, AttachmentPillRow, AttachmentPreviewModal } from '../shared/AttachmentPill';
 import { DetailPaneNotice } from '../shared/DetailPaneNotice';
 import { Composer } from '../shared/Composer';
 import { appTip } from '../shared/AppHoverTips';
 import type {
+  IssueCommentInput,
   LedgerIssueDetailAuthRequest,
   LedgerIssueDetailProjection,
   LedgerIssueDetailRelationship,
@@ -21,6 +24,10 @@ import type {
 import { AgentDispatchDialog } from '../agent-dispatch/AgentDispatchDialog';
 import { LedgerRenderedBody } from './LedgerRenderedBody';
 import { IssueFooter } from './IssueFooter';
+import {
+  clearCommentDraft, commentWithAttachments, getCommentDraft, importCommentAttachments, removeCommentDraftAttachment,
+  setCommentDraftText, useCommentDraft, type IssueCommentAttachment,
+} from './issueCommentDraft';
 import { command as catalogueCommand, unless, useRegisterCommands, type CatalogueCommand, type RegistryCommand } from '../../commands';
 import type { CatalogueId } from '../../command-catalogue';
 import { AttributionIdentity } from '../shared/DetailHeaderIdentity';
@@ -51,25 +58,6 @@ type RenderTimelineEntry =
       auth: LedgerIssueDetailAuthRequest;
       created_at: number;
     };
-
-const commentDrafts = new Map<string, string>();
-const commentDraftListeners = new Set<() => void>();
-
-function setCommentDraft(issueId: string, text: string): void {
-  if (text) commentDrafts.set(issueId, text);
-  else commentDrafts.delete(issueId);
-  for (const listener of commentDraftListeners) listener();
-}
-
-function subscribeCommentDrafts(listener: () => void): () => void {
-  commentDraftListeners.add(listener);
-  return () => { commentDraftListeners.delete(listener); };
-}
-
-/** The unsent comment for an issue, kept for the page's lifetime across selection changes and refetches. */
-function useCommentDraft(issueId: string): string {
-  return useSyncExternalStore(subscribeCommentDrafts, () => commentDrafts.get(issueId) ?? '');
-}
 
 type WorkNotesDraft = {
   draft: string;
@@ -134,7 +122,7 @@ type LedgerIssueDetailProps = {
   hydrating?: boolean;
   fullLoadFailed?: boolean;
   actionInFlight?: boolean;
-  onAddComment?: (body: string) => Promise<void> | void;
+  onAddComment?: (comment: IssueCommentInput) => Promise<void> | void;
   onUpdateWorkNotes?: (body: string, expectedRevision: string | null) => Promise<void> | void;
   onSetStatus?: (status: 'open' | 'closed', resolution?: LedgerIssueCloseResolution) => Promise<void> | void;
   onStartAgent?: () => Promise<void> | void;
@@ -170,7 +158,10 @@ export function LedgerIssueDetail({
   onAddToSpace,
   onRemoveNote,
 }: LedgerIssueDetailProps): JSX.Element {
-  const commentText = useCommentDraft(detail.id);
+  const commentDraft = useCommentDraft(detail.id);
+  const commentText = commentDraft.text;
+  const [attachmentImports, setAttachmentImports] = useState(0);
+  const [commentAttachmentPreview, setCommentAttachmentPreview] = useState<ChatAttachment | null>(null);
   const [commentSaveError, setCommentSaveError] = useState<string | null>(null);
   const [workNotesDraft, setWorkNotesDraft] = useState(detail.work_notes ?? '');
   const [editingWorkNotes, setEditingWorkNotes] = useState(false);
@@ -287,16 +278,40 @@ export function LedgerIssueDetail({
     document.getElementById(`comment-${added.id}`)?.scrollIntoView({ block: 'nearest' });
   }, [revealAfter, detail.comments]);
 
+  const commentSendable = Boolean(commentText.trim() || commentDraft.attachments.length);
+  const importCommentFiles = (files: FileList | File[]) => {
+    const batch = Array.from(files);
+    if (!batch.length) return;
+    const importIssueId = detail.id;
+    setCommentSaveError(null);
+    setAttachmentImports((count) => count + 1);
+    void importCommentAttachments(importIssueId, batch)
+      .catch((error: unknown) => {
+        if (workNotesDetailIdRef.current === importIssueId) setCommentSaveError(error instanceof Error ? error.message : String(error));
+      })
+      .finally(() => setAttachmentImports((count) => count - 1));
+  };
+  const handleCommentFileDragOver = (event: ReactDragEvent<HTMLElement>) => {
+    if (event.dataTransfer?.types.includes('Files')) event.preventDefault();
+  };
+  const handleCommentFileDrop = (event: ReactDragEvent<HTMLElement>) => {
+    if (!event.dataTransfer?.types.includes('Files')) return;
+    event.preventDefault();
+    event.stopPropagation();
+    importCommentFiles(event.dataTransfer.files);
+  };
+
   const submitComment = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
-    if (!onAddComment || !commentText.trim() || busy) return;
+    if (!onAddComment || !commentSendable || busy || attachmentImports) return;
     const saveIssueId = detail.id;
+    const submitted = getCommentDraft(saveIssueId);
     const knownComments = new Set(detail.comments.map((comment) => comment.id));
     setCommentSaveError(null);
     setLocalBusy(true);
     try {
-      await onAddComment(commentText.trim());
-      setCommentDraft(saveIssueId, '');
+      await onAddComment({ body: submitted.text.trim(), attachments: submitted.attachments.map((attachment) => attachment.file.id) });
+      if (getCommentDraft(saveIssueId) === submitted) clearCommentDraft(saveIssueId);
       if (workNotesDetailIdRef.current !== saveIssueId) return;
       commentInputRef.current?.blur();
       setRevealAfter(knownComments);
@@ -364,6 +379,13 @@ export function LedgerIssueDetail({
 
   const overlays = (
     <>
+      <AttachmentPreviewModal
+        attachment={commentAttachmentPreview}
+        onClose={() => setCommentAttachmentPreview(null)}
+        contentUrl={artifactAttachmentContentUrl}
+        excludeAboveRef={headerRef}
+        scrollOwnerSelector={ISSUE_DETAIL_SCROLL_OWNER_SELECTORS}
+      />
       <AttachmentPreviewModal
         attachment={notePreview ? interfaceNoteAttachment(notePreview.note, notePreview.ordinal) : null}
         onClose={() => setNotePreview(null)}
@@ -526,10 +548,18 @@ export function LedgerIssueDetail({
           <Composer
             formId={`issue-comment-${detail.id}`}
             value={commentText}
-            onChange={(text) => setCommentDraft(detail.id, text)}
+            onChange={(text) => setCommentDraftText(detail.id, text)}
             onSubmit={(event) => void submitComment(event)}
             submitKey="mod-enter"
-            send={{ kind: 'send', label: 'Comment', busy: localBusy, disabled: busy || !commentText.trim() }}
+            send={{ kind: 'send', label: 'Comment', busy: localBusy, disabled: busy || attachmentImports > 0 || !commentSendable }}
+            attachments={{
+              items: commentDraft.attachments,
+              removeDisabled: localBusy,
+              onRemove: (index) => removeCommentDraftAttachment(detail.id, index),
+              onImport: importCommentFiles,
+              importDisabled: localBusy || attachmentImports > 0,
+              contentUrl: artifactAttachmentContentUrl,
+            }}
             placeholder="Add a comment"
             collapsible
             inputRef={commentInputRef}
@@ -537,6 +567,8 @@ export function LedgerIssueDetail({
         </div>
       )}
       overlays={overlays}
+      onDragOverCapture={onAddComment && handleCommentFileDragOver}
+      onDropCapture={onAddComment && handleCommentFileDrop}
       ariaBusy={hydrating}
     >
       <DetailPaneReadingColumn metadata={[
@@ -581,6 +613,7 @@ export function LedgerIssueDetail({
                 detail={detail}
                 onOpenEntity={onOpenEntity}
                 onOpenNote={(note, ordinal) => setNotePreview({ note, ordinal })}
+                onOpenAttachment={setCommentAttachmentPreview}
                 onRemoveNote={removeNote}
                 removingNotes={removingNotes}
               />
@@ -673,6 +706,7 @@ function TimelineEntryCard({
   detail,
   onOpenEntity,
   onOpenNote,
+  onOpenAttachment,
   onRemoveNote,
   removingNotes,
 }: {
@@ -680,6 +714,7 @@ function TimelineEntryCard({
   detail: LedgerIssueDetailProjection;
   onOpenEntity?: LedgerIssueDetailProps['onOpenEntity'];
   onOpenNote: (note: InterfaceNote, ordinal: number) => void;
+  onOpenAttachment: (attachment: ChatAttachment) => void;
   onRemoveNote?: (note: InterfaceNote, commentId: string) => Promise<void>;
   removingNotes: ReadonlySet<string>;
 }): JSX.Element {
@@ -809,9 +844,32 @@ function TimelineEntryCard({
           ))}
         </AttachmentPillRow>
       ) : (
-        <LedgerRenderedBody className="ledger-comment-card__body spec-panel" source={entry.body} empty={isBody ? 'No description.' : ''} detail={detail} />
+        <CommentBody entry={entry} detail={detail} onOpenAttachment={onOpenAttachment} />
       )}
     </div>
+  );
+}
+
+function CommentBody({ entry, detail, onOpenAttachment }: {
+  entry: Extract<RenderTimelineEntry, { kind: 'body' | 'comment' }>;
+  detail: LedgerIssueDetailProjection;
+  onOpenAttachment: (attachment: ChatAttachment) => void;
+}): JSX.Element {
+  const isBody = entry.kind === 'body';
+  const { text, attachments } = isBody ? { text: entry.body, attachments: [] as IssueCommentAttachment[] } : commentWithAttachments(entry.body, detail);
+  return (
+    <>
+      {(text || !attachments.length) && (
+        <LedgerRenderedBody className="ledger-comment-card__body spec-panel" source={text} empty={isBody ? 'No description.' : ''} detail={detail} />
+      )}
+      {attachments.length > 0 && (
+        <AttachmentPillRow label="Attachments" className="ledger-comment-card__attachments">
+          {attachments.map((attachment) => (
+            <AttachmentPill key={attachment.file.id} attachment={attachment} onOpen={() => onOpenAttachment(attachment)} />
+          ))}
+        </AttachmentPillRow>
+      )}
+    </>
   );
 }
 

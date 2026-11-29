@@ -777,8 +777,8 @@ export function GraphDetailPane({
               presentation={presentation}
               detail={ledgerDetail}
               onOpenEntity={openLedgerEntity}
-              onAddComment={async (body) => {
-                const next = await addLedgerIssueComment(ledgerIssueId, body);
+              onAddComment={async (comment) => {
+                const next = await addLedgerIssueComment(ledgerIssueId, comment);
                 await publishIssueDetail(detailOptions.queryKey, next);
               }}
               onRemoveNote={async (noteId, commentId) => {

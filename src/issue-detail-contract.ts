@@ -228,7 +228,7 @@ export interface LedgerIssueDetailArtifactLink {
 
 export interface LedgerIssueDetailAssociatedArtifact extends Pick<
   ArtifactRecord,
-  "id" | "algorithm" | "content_hash" | "uri" | "media_type" | "role" |
+  "id" | "algorithm" | "content_hash" | "uri" | "media_type" | "role" | "size_bytes" |
   "provider_id" | "manifest_id" | "custody_mode" | "availability" | "created_at"
 > {
   ref: string;
