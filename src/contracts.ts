@@ -102,10 +102,10 @@ export const DOMAIN_EVENTS = Object.freeze({
   WEBHOOK_DELIVERED: "webhook:delivered",
   WEBHOOK_DISMISSED: "webhook:dismissed",
   WEBHOOK_RECEIVED: "webhook:received",
-  WORK_BRANCH_UPDATED: "work:branch:updated",
-  WORK_SCAN_COMPLETED: "work:scan:completed",
-  WORK_SCAN_STARTED: "work:scan:started",
-  WORK_REPO_SCANNED: "work:repo:scanned",
+  REPOS_BRANCH_UPDATED: "repos:branch:updated",
+  REPOS_SCAN_COMPLETED: "repos:scan:completed",
+  REPOS_SCAN_STARTED: "repos:scan:started",
+  REPOS_REPO_SCANNED: "repos:repo:scanned",
   WORKFLOW_UPDATED: "workflow:updated",
 } as const);
 
@@ -117,16 +117,16 @@ export type MandibleEventType = (typeof DOMAIN_EVENTS)[keyof typeof DOMAIN_EVENT
   | (typeof TASK_COMMAND_EVENTS)[keyof typeof TASK_COMMAND_EVENTS]
   | (typeof MANAGED_REMINDER_EVENTS)[keyof typeof MANAGED_REMINDER_EVENTS];
 
-export const WORK_SCAN_PAYLOAD = z.object({ scanned_repos: z.number(), branches_updated: z.number(),
+export const REPOS_SCAN_PAYLOAD = z.object({ scanned_repos: z.number(), branches_updated: z.number(),
   branches_removed: z.number(), missing_repos: z.array(z.string()), duration_ms: z.number() });
-export type WorkScanSummary = z.infer<typeof WORK_SCAN_PAYLOAD>;
+export type RepoScanSummary = z.infer<typeof REPOS_SCAN_PAYLOAD>;
 /** One repository's stored scan was replaced, including a scan that only removed branches. */
-export const WORK_REPO_SCAN_PAYLOAD = z.object({ repo_id: z.string().min(1), branches_updated: z.number(),
+export const REPO_SCAN_PAYLOAD = z.object({ repo_id: z.string().min(1), branches_updated: z.number(),
   branches_removed: z.number() });
-export type WorkRepoScan = z.infer<typeof WORK_REPO_SCAN_PAYLOAD>;
+export type RepoScan = z.infer<typeof REPO_SCAN_PAYLOAD>;
 
-/** A repository scanned within this window is current; scans and the Work view treat it as fresh. */
-export const WORK_SCAN_SKIP_WINDOW_MS = 30_000;
+/** A repository scanned within this window is current; scans and the Projects view treat it as fresh. */
+export const REPOS_SCAN_SKIP_WINDOW_MS = 30_000;
 /** How long a merge approval's Touch ID sheet stays open; the helper is cancelled when it closes. */
 export const OPERATOR_PROOF_WINDOW_MS = 60_000;
 
@@ -135,7 +135,7 @@ export const DASHBOARD_BADGE_COUNTS = z.object({
   auth: BADGE_COUNT,
   /** Unread notifications for the user; session notices never count. */
   notifications: BADGE_COUNT,
-  work: BADGE_COUNT,
+  projects: BADGE_COUNT,
   /** Latest Briefing rounds with no frozen submission from any member. */
   briefing: BADGE_COUNT,
   /** Active, unresolved, unacknowledged operational incidents only. */
@@ -157,11 +157,11 @@ export type EventPayload<E extends MandibleEventType> =
     | typeof DOMAIN_EVENTS.SESSION_ENDED ? import("./types.js").Session
   : E extends typeof DOMAIN_EVENTS.SESSION_CHILD_ADDED | typeof DOMAIN_EVENTS.SESSION_CHILD_ENDED
     ? { parent_id: string; child: import("./types.js").Session }
-  : E extends typeof DOMAIN_EVENTS.WORK_SCAN_COMPLETED ? WorkScanSummary
+  : E extends typeof DOMAIN_EVENTS.REPOS_SCAN_COMPLETED ? RepoScanSummary
   : E extends typeof DOMAIN_EVENTS.DASHBOARD_BADGES ? DashboardBadgeCounts
   : E extends typeof DOMAIN_EVENTS.NOTIFICATION_CHANGED ? NotificationChanged
   : E extends typeof DOMAIN_EVENTS.INTERFACE_NOTE_CHANGED ? InterfaceNoteChangedPayload
-  : E extends typeof DOMAIN_EVENTS.WORK_REPO_SCANNED ? WorkRepoScan
+  : E extends typeof DOMAIN_EVENTS.REPOS_REPO_SCANNED ? RepoScan
   : E extends `briefing:group-${string}` ? { group_id: string; [key: string]: unknown }
   : E extends `briefing:bundle-${string}` ? { bundle_id: string; [key: string]: unknown }
   : E extends BriefingEvent ? { briefing_id: string; round_id?: string | null; [key: string]: unknown }
@@ -245,7 +245,7 @@ export type UserSettingUpdatedEvent = {
 };
 
 /** The views whose sidebar lists entities a user can pin. */
-export const SIDEBAR_PIN_VIEWS = ["chat", "issues", "approvals", "briefings", "artifacts", "spaces", "tasks", "work"] as const;
+export const SIDEBAR_PIN_VIEWS = ["chat", "issues", "approvals", "briefings", "artifacts", "spaces", "tasks", "projects"] as const;
 export type SidebarPinView = (typeof SIDEBAR_PIN_VIEWS)[number];
 
 /** A section the user made in one view's sidebar, holding the items they placed in it, in their order. */
@@ -2760,12 +2760,12 @@ const eventPayloadSchemas = new Map<MandibleEventType, z.ZodType>([
   [DOMAIN_EVENTS.SESSION_EXECUTION_UPDATED, z.object({ provider: z.enum(["claude", "codex"]), provider_session_id: z.string().min(1), observation: SESSION_EXECUTION_OBSERVATION_SCHEMA })],
   [DOMAIN_EVENTS.CONSOLE_STATUS, z.object({ console_session_id: z.string().min(1), kind: z.enum(["started", "stopped", "exit"]), status: z.enum(["running", "stopped", "crashed"]), exitCode: z.number().optional(), signal: z.union([z.string(), z.number()]).nullable().optional(), started_at: z.number().nullable().optional(), stopped_at: z.number().nullable().optional() })],
   [DOMAIN_EVENTS.CONVERSATION_UPDATED, scopedChange("id")],
-  [DOMAIN_EVENTS.WORK_SCAN_COMPLETED, WORK_SCAN_PAYLOAD],
+  [DOMAIN_EVENTS.REPOS_SCAN_COMPLETED, REPOS_SCAN_PAYLOAD],
   [DOMAIN_EVENTS.DASHBOARD_BADGES, DASHBOARD_BADGE_COUNTS],
   [DOMAIN_EVENTS.NOTIFICATION_CHANGED, NOTIFICATION_CHANGED_PAYLOAD],
   // A source instance of an earlier build sends no `app`; null stands for any app.
   [DOMAIN_EVENTS.INTERFACE_NOTE_CHANGED, z.object({ ids: z.array(z.string().min(1)), app: z.string().min(1).nullable().optional(), issue_id: z.string().min(1).nullable() }).strict()],
-  [DOMAIN_EVENTS.WORK_REPO_SCANNED, WORK_REPO_SCAN_PAYLOAD],
+  [DOMAIN_EVENTS.REPOS_REPO_SCANNED, REPO_SCAN_PAYLOAD],
   ...[DOMAIN_EVENTS.SESSION_REGISTERED, DOMAIN_EVENTS.SESSION_UPDATED, DOMAIN_EVENTS.SESSION_ENDED,
     ].map((event): [MandibleEventType, z.ZodType] => [event, scopedChange("id")]),
   ...[DOMAIN_EVENTS.SESSION_CHILD_ADDED, DOMAIN_EVENTS.SESSION_CHILD_ENDED].map((event): [MandibleEventType, z.ZodType] =>

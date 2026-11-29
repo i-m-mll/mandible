@@ -1,4 +1,7 @@
 .diff-stat {
+  margin: 0;
+  font-family: var(--font-mono);
+  font-size: 12px;
   white-space: nowrap;
   font-variant-numeric: tabular-nums;
 }

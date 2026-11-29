@@ -14,7 +14,7 @@ Mandible has two overlapping identity systems:
    `ledger_issues.project_id` points here. Until now a project had only an
    opaque ledger id (`prj_…`), a free-text `display_name`, and a
    `remote_identity` (normalized git remote, e.g. `github.com/mll/feedbax`).
-2. **WorkScanner / `work_repos`** — local discovery. The scanner walks the
+2. **RepoScanner / `work_repos`** — local discovery. The scanner walks the
    filesystem and assigns each checkout a *path-derived* slug id
    (`computeRepoId`), e.g. the directory `~/Main/20 Widgets/widgets` yields
    `20-widgets-widgets`. `ledger_project_checkouts.work_repo_id` stores that id.
@@ -30,7 +30,7 @@ sandbox mount (a translated path) therefore created a phantom project silently.
 
 We make the two layers explicit and give the canonical project a stable,
 human-meaningful **`project_key`** that is independent of both the free-text
-display name and the path-derived WorkScanner id.
+display name and the path-derived RepoScanner id.
 
 ```
 ledger_projects

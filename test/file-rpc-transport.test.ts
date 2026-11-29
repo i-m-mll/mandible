@@ -163,7 +163,7 @@ const legacyAllowedRoutes: Array<[method: "GET" | "POST" | "PATCH" | "PUT" | "DE
   ["PATCH", "/api/sessions/:id/end"],
   ["POST", "/api/sessions/:id/issues"],
   ["GET", "/api/sessions/:id/issues"],
-  ["GET", "/api/work/repos"],
+  ["GET", "/api/repos"],
 ];
 
 function buildPolicyRouter(): Router {
@@ -469,7 +469,7 @@ describe("file RPC transport", () => {
     expect(allowsFileRpcRoute("GET", "/api/conversations/conv-1")).toBe(true);
     expect(allowsFileRpcRoute("GET", "/api/conversations/conv-1/blocks")).toBe(true);
     expect(allowsFileRpcRoute("GET", "/api/conversations/conv-1/forks")).toBe(true);
-    expect(allowsFileRpcRoute("GET", "/api/work/repos")).toBe(true);
+    expect(allowsFileRpcRoute("GET", "/api/repos")).toBe(true);
     expect(allowsFileRpcRoute("GET", "/api/work-units")).toBe(true);
     expect(allowsFileRpcRoute("POST", "/api/work-units/claim")).toBe(true);
     expect(allowsFileRpcRoute("POST", "/api/work-units/activate")).toBe(true);
@@ -561,7 +561,7 @@ describe("file RPC transport", () => {
       ["POST", "/api/sessions/session-1/issues", "session link-issue"],
       ["GET", "/api/conversations/search", "search/conversations search"],
       ["GET", "/api/system/logs", "logs/system log index"],
-      ["GET", "/api/work/repos", "repo lookup helpers"],
+      ["GET", "/api/repos", "repo lookup helpers"],
     ];
 
     for (const [method, pathname, label] of examples) {

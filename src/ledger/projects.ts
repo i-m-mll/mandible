@@ -45,10 +45,10 @@ export interface ResolvedLedgerProject {
 }
 
 /**
- * Collapse a WorkScanner path-derived id back to the canonical project key
+ * Collapse a RepoScanner path-derived id back to the canonical project key
  * when the checkout basename already names that project.
  *
- * WorkScanner historically disambiguated duplicate basenames by prefixing the
+ * RepoScanner historically disambiguated duplicate basenames by prefixing the
  * parent directory, which could leak a checkout-path spelling into durable
  * writer paths. The project registry already owns the stable identity; accept
  * the path-derived spelling only as input and never persist it again.

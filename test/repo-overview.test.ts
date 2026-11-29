@@ -8,9 +8,9 @@ vi.mock("../src/sse", () => ({
   broadcast: vi.fn(),
 }));
 
-import { WorkScanner } from "../src/work-scanner";
+import { RepoScanner } from "../src/repo-scanner";
 import { DOMAIN_EVENTS, parseDomainEvent, type SseEvent } from "../src/contracts";
-import { registerWorkRoutes } from "../src/routes/work";
+import { registerRepoRoutes } from "../src/routes/repos";
 import type { Db } from "../src/db";
 import { Router } from "../src/server";
 import { createMigratedDb as createSharedMigratedDb } from "./helpers/ledger-fixtures.js";
@@ -45,7 +45,7 @@ function createMigratedDb(): Db {
   return db;
 }
 
-describe.sequential("WorkScanner", () => {
+describe.sequential("RepoScanner", () => {
   const tempRoot = fs.mkdtempSync(path.join(os.tmpdir(), "cp-work-"));
   const repoRoot = path.join(tempRoot, "repo");
   const remoteRoot = path.join(tempRoot, "remote.git");
@@ -112,16 +112,16 @@ describe.sequential("WorkScanner", () => {
 
   it("serves only the persisted repo projection without discovering or scanning on GET", async () => {
     const db = createMigratedDb();
-    const scanner = new WorkScanner({
+    const scanner = new RepoScanner({
       db,
       repo_roots: [repoRoot],
       config_path: path.join(tempRoot, "preview", "repos.json"),
     });
     const scan = vi.spyOn(scanner, "scanAllAsync");
     const router = new Router();
-    registerWorkRoutes(router, scanner);
+    registerRepoRoutes(router, scanner);
 
-    const empty = await router.invoke({ method: "GET", url: "/api/work/repos" });
+    const empty = await router.invoke({ method: "GET", url: "/api/repos" });
     expect(empty.status).toBe(503);
     expect(empty.body).toMatchObject({ code: "repo_discovery_pending" });
     expect(scan).not.toHaveBeenCalled();
@@ -132,7 +132,7 @@ describe.sequential("WorkScanner", () => {
          user_modified, created_at, updated_at
        ) VALUES (?, ?, ?, ?, 1, 0, 0, datetime('now'), datetime('now'))`,
     ).run("cached-repo", repoRoot, "Cached repo", "main");
-    const cached = await router.invoke({ method: "GET", url: "/api/work/repos" });
+    const cached = await router.invoke({ method: "GET", url: "/api/repos" });
     expect(cached.status).toBe(200);
     expect(cached.body).toEqual([expect.objectContaining({
       id: "cached-repo",
@@ -144,23 +144,23 @@ describe.sequential("WorkScanner", () => {
 
   it("distinguishes pending and failed cold discovery from a successfully empty inventory", async () => {
     const db = createMigratedDb();
-    const scanner = new WorkScanner({ db, repo_roots: [] });
+    const scanner = new RepoScanner({ db, repo_roots: [] });
     const router = new Router();
-    registerWorkRoutes(router, scanner);
-    expect((await router.invoke({ method: "GET", url: "/api/work/repos" })).status).toBe(503);
+    registerRepoRoutes(router, scanner);
+    expect((await router.invoke({ method: "GET", url: "/api/repos" })).status).toBe(503);
     await scanner.scanAllAsync();
-    expect(await router.invoke({ method: "GET", url: "/api/work/repos" })).toMatchObject({ status: 200, body: [] });
-    const failing = new WorkScanner({ db, repo_roots: [repoRoot] });
+    expect(await router.invoke({ method: "GET", url: "/api/repos" })).toMatchObject({ status: 200, body: [] });
+    const failing = new RepoScanner({ db, repo_roots: [repoRoot] });
     vi.spyOn(failing as unknown as { runRepoInfoRefresh(): Promise<void> }, "runRepoInfoRefresh").mockRejectedValue(new Error("Git unavailable"));
     const failedRouter = new Router();
-    registerWorkRoutes(failedRouter, failing);
+    registerRepoRoutes(failedRouter, failing);
     await expect(failing.scanAllAsync()).rejects.toThrow("Git unavailable");
-    expect(await failedRouter.invoke({ method: "GET", url: "/api/work/repos" })).toMatchObject({ status: 503, body: { code: "repo_discovery_failed" } });
+    expect(await failedRouter.invoke({ method: "GET", url: "/api/repos" })).toMatchObject({ status: 503, body: { code: "repo_discovery_failed" } });
   });
 
   it("preserves the previous repository projection when directory enumeration fails", async () => {
     const db = createMigratedDb();
-    const initial = new WorkScanner({ db, repo_roots: [repoRoot] });
+    const initial = new RepoScanner({ db, repo_roots: [repoRoot] });
     await initial.scanAllAsync();
     const before = db.prepare("SELECT * FROM work_repos ORDER BY root").all();
     const home = fs.mkdtempSync(path.join(tempRoot, "discovery-failure-"));
@@ -175,7 +175,7 @@ describe.sequential("WorkScanner", () => {
           if (String(target) === home) throw Object.assign(new Error("enumeration unavailable"), { code: configured ? "EIO" : "EACCES" });
           return originalRead(target, options as never);
         }) as typeof fs.readdirSync);
-        const scanner = new WorkScanner({ db, default_repo_root: repoRoot, config_path: path.join(home, "missing.json") });
+        const scanner = new RepoScanner({ db, default_repo_root: repoRoot, config_path: path.join(home, "missing.json") });
         await expect(scanner.scanAllAsync()).rejects.toThrow("enumeration unavailable");
         expect(scanner.getRepoDiscoveryStatus()).toBe("failed");
         expect(db.prepare("SELECT * FROM work_repos ORDER BY root").all()).toEqual(before);
@@ -193,7 +193,7 @@ describe.sequential("WorkScanner", () => {
     const db = createMigratedDb();
     const linked = path.join(tempRoot, "linked-probe");
     run(`git worktree add --detach ${linked} main`, repoRoot);
-    const scanner = new WorkScanner({ db, repo_roots: [linked] });
+    const scanner = new RepoScanner({ db, repo_roots: [linked] });
     try {
       await scanner.scanAllAsync();
       expect(scanner.getRepoById(linked)?.last_scanned_at).not.toBeNull();
@@ -224,7 +224,7 @@ describe.sequential("WorkScanner", () => {
        VALUES (?, ?, ?, ?, 1, 0), (?, ?, ?, ?, 1, 0)`,
     ).run("remove-one", repoRoot, "one", "main", "keep-two", remoteRoot, "two", "main");
 
-    const scanner = new WorkScanner({ db, config_path: configPath, config_root: previewRoot });
+    const scanner = new RepoScanner({ db, config_path: configPath, config_root: previewRoot });
     expect(scanner.removeRepo("remove-one")).toBe(true);
     expect(JSON.parse(fs.readFileSync(configPath, "utf8"))).toEqual({ repos: [remoteRoot] });
     expect(db.prepare("SELECT id FROM work_repos ORDER BY id").all()).toEqual([{ id: "keep-two" }]);
@@ -238,7 +238,7 @@ describe.sequential("WorkScanner", () => {
       `INSERT INTO work_repos (id, root, name, default_branch, dir_exists, excluded)
        VALUES (?, ?, ?, ?, 1, 0)`,
     ).run("escape-one", repoRoot, "one", "main");
-    const escapedScanner = new WorkScanner({
+    const escapedScanner = new RepoScanner({
       db,
       config_path: path.join(escapedRoot, "work", "repos.json"),
       config_root: escapedRoot,
@@ -265,7 +265,7 @@ describe.sequential("WorkScanner", () => {
     run("git update-ref refs/remotes/origin/remote-only HEAD", isolatedRepo);
 
     const db = createMigratedDb();
-    const scanner = new WorkScanner({ db, repo_roots: [isolatedRepo] });
+    const scanner = new RepoScanner({ db, repo_roots: [isolatedRepo] });
     try {
       await scanner.scanAllAsync();
       expect(scanner.getBranches(isolatedRepo).map(branch => branch.branch).sort()).toEqual([
@@ -290,7 +290,7 @@ describe.sequential("WorkScanner", () => {
        ) VALUES (?, ?, ?, ?, 1, 0, 0, datetime('now'), datetime('now'))`,
     ).run("canonical-widget", repoRoot, "repo", "main");
 
-    const scanner = new WorkScanner({ db, repo_roots: [repoRoot] });
+    const scanner = new RepoScanner({ db, repo_roots: [repoRoot] });
     await scanner.scanAllAsync();
 
     expect(scanner.getRepos()).toContainEqual(expect.objectContaining({
@@ -301,7 +301,7 @@ describe.sequential("WorkScanner", () => {
 
   it("detects dirty worktrees", async () => {
     const db = createMigratedDb();
-    const scanner = new WorkScanner({ db, repo_roots: [repoRoot] });
+    const scanner = new RepoScanner({ db, repo_roots: [repoRoot] });
     await scanner.scanAllAsync();
 
     const feature = scanner.getBranch(repoRoot, "feature");
@@ -314,15 +314,15 @@ describe.sequential("WorkScanner", () => {
   it("deduplicates concurrent async scans", async () => {
     const db = createMigratedDb();
     const events: string[] = [];
-    const scanner = new WorkScanner({ db, repo_roots: [repoRoot], on_event: (event) => { events.push(event.type); } });
+    const scanner = new RepoScanner({ db, repo_roots: [repoRoot], on_event: (event) => { events.push(event.type); } });
 
     const first = scanner.scanAllAsync();
     const second = scanner.scanAllAsync();
 
     expect(second).toBe(first);
     await first;
-    expect(events.filter((event) => event === "work:scan:started")).toHaveLength(1);
-    expect(events.filter((event) => event === "work:scan:completed")).toHaveLength(1);
+    expect(events.filter((event) => event === "repos:scan:started")).toHaveLength(1);
+    expect(events.filter((event) => event === "repos:scan:completed")).toHaveLength(1);
   });
 
   it("serves the stored scan inside the skip window and rescans when stale or asked", async () => {
@@ -332,7 +332,7 @@ describe.sequential("WorkScanner", () => {
     run('git -c commit.gpgsign=false commit --allow-empty -m "init"', isolatedRepo);
     const db = createMigratedDb();
     const branchNames = () => scanner.getBranches(isolatedRepo).map((branch) => branch.branch);
-    let scanner = new WorkScanner({ db, repo_roots: [isolatedRepo] });
+    let scanner = new RepoScanner({ db, repo_roots: [isolatedRepo] });
     try {
       await scanner.scanAllAsync();
       run("git branch later", isolatedRepo);
@@ -355,7 +355,7 @@ describe.sequential("WorkScanner", () => {
 
       await scanner.stop();
       const events: SseEvent[] = [];
-      scanner = new WorkScanner({ db, repo_roots: [isolatedRepo], scan_skip_window_ms: 0, on_event: (event) => { events.push(event); } });
+      scanner = new RepoScanner({ db, repo_roots: [isolatedRepo], scan_skip_window_ms: 0, on_event: (event) => { events.push(event); } });
       run("git branch stale-window", isolatedRepo);
       await scanner.getRepoScan(isolatedRepo, { refresh: false });
       expect(branchNames()).toEqual(["main", "renamed", "stale-window"]);
@@ -364,7 +364,7 @@ describe.sequential("WorkScanner", () => {
       run("git branch -D stale-window", isolatedRepo);
       await scanner.getRepoScan(isolatedRepo, { refresh: true });
       expect(branchNames()).toEqual(["main", "renamed"]);
-      const repoScans = events.filter((event) => event.type === DOMAIN_EVENTS.WORK_REPO_SCANNED);
+      const repoScans = events.filter((event) => event.type === DOMAIN_EVENTS.REPOS_REPO_SCANNED);
       expect(repoScans.map((event) => event.data)).toEqual([
         { repo_id: expect.any(String), branches_updated: 0, branches_removed: 1 },
       ]);
@@ -376,7 +376,7 @@ describe.sequential("WorkScanner", () => {
 
   it("records upstream and default-branch divergence", async () => {
     const db = createMigratedDb();
-    const scanner = new WorkScanner({ db, repo_roots: [repoRoot] });
+    const scanner = new RepoScanner({ db, repo_roots: [repoRoot] });
     await scanner.scanAllAsync();
 
     expect(scanner.getBranch(repoRoot, "feature")).toMatchObject({

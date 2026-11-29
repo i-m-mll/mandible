@@ -7,7 +7,7 @@ import * as fs from "node:fs";
 import { getDaemonLogger } from "./daemon-log.js";
 import { getDb } from "./db.js";
 import { broadcast } from "./sse.js";
-import type { WorkScanner, RepoInfo } from "./work-scanner.js";
+import type { RepoScanner, RepoInfo } from "./repo-scanner.js";
 
 export type PushScope = "current" | "all_ahead";
 
@@ -266,7 +266,7 @@ async function pushRepo(
   repo: RepoInfo,
   scope: PushScope,
   gitSshEnv: NodeJS.ProcessEnv,
-  scanner: WorkScanner
+  scanner: RepoScanner
 ): Promise<PushRepoResult> {
   const result: PushRepoResult = {
     repoId: repo.id,
@@ -345,7 +345,7 @@ async function pushRepo(
 
 async function pushRepoLikeCli(
   repo: RepoInfo,
-  scanner: WorkScanner
+  scanner: RepoScanner
 ): Promise<PushRepoResult> {
   const result: PushRepoResult = {
     repoId: repo.id,
@@ -448,7 +448,7 @@ function recordPushHistory(sessionId: string, scope: PushScope, result: PushSess
 export function startPushSession(
   repos: RepoInfo[],
   scope: PushScope,
-  scanner: WorkScanner
+  scanner: RepoScanner
 ): { session_id: string; started_at: string } {
   if (activePushSession && !activePushSession.done) {
     throw new Error("A push session is already in progress");
@@ -478,7 +478,7 @@ async function runPushSession(
   sessionId: string,
   repos: RepoInfo[],
   scope: PushScope,
-  scanner: WorkScanner,
+  scanner: RepoScanner,
   startedAt: string
 ): Promise<void> {
   const socketPath = path.join(os.tmpdir(), `mandible-ssh-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`);
@@ -564,7 +564,7 @@ async function runPushSession(
 export async function pushSingleRepo(
   repo: RepoInfo,
   scope: PushScope,
-  scanner: WorkScanner
+  scanner: RepoScanner
 ): Promise<PushRepoResult> {
   if (scope === "current") {
     return pushRepoLikeCli(repo, scanner);

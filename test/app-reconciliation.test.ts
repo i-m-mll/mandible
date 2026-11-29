@@ -31,11 +31,11 @@ describe('app shell', () => {
     installMemoryLocalStorage();
     const firstOrder = JSON.stringify({
       version: 1,
-      groups: { primary: ['issues', 'console'], secondary: ['logs', 'work'] },
+      groups: { primary: ['issues', 'console'], secondary: ['logs', 'projects'] },
     });
     const secondOrder = JSON.stringify({
       version: 1,
-      groups: { primary: ['briefing', 'console'], secondary: ['graph', 'work'] },
+      groups: { primary: ['briefing', 'console'], secondary: ['graph', 'projects'] },
     });
     const settings = stubRailSettingsFetch(firstOrder);
     const events = stubEventSource();
@@ -102,7 +102,7 @@ describe('app shell', () => {
     });
     const secondOrder = JSON.stringify({
       version: 1,
-      groups: { primary: ['graph', 'work'], secondary: [] },
+      groups: { primary: ['graph', 'projects'], secondary: [] },
     });
     const settings = stubRailSettingsFetch(firstOrder);
     const events = stubEventSource();
@@ -121,8 +121,8 @@ describe('app shell', () => {
       data: { version: 1, key: 'app_rail_order', revision: 2 },
     }));
     await waitFor(() => {
-      expect(railGroupLinks(shells[0]!, 'primary')[0]?.dataset.railItem).toBe('work');
-      expect(railGroupLinks(shells[1]!, 'primary')[0]?.dataset.railItem).toBe('work');
+      expect(railGroupLinks(shells[0]!, 'primary')[0]?.dataset.railItem).toBe('projects');
+      expect(railGroupLinks(shells[1]!, 'primary')[0]?.dataset.railItem).toBe('projects');
       expect(railGroupLinks(shells[0]!, 'secondary')[0]?.dataset.railItem).toBe('timeline');
       expect(railGroupLinks(shells[1]!, 'secondary')[0]?.dataset.railItem).toBe('timeline');
     });
@@ -193,7 +193,7 @@ describe('app shell', () => {
         return putResponse;
       }
       if (url === '/api/dashboard/badges') {
-        return Promise.resolve(new Response(JSON.stringify({ auth: 0, briefing: 0, notifications: 0, work: 0, incidents: 0, tasks: 0 }), {
+        return Promise.resolve(new Response(JSON.stringify({ auth: 0, briefing: 0, notifications: 0, projects: 0, incidents: 0, tasks: 0 }), {
           headers: { 'content-type': 'application/json' },
         }));
       }
@@ -231,7 +231,7 @@ describe('app shell', () => {
         key: 'app_rail_order',
         value: JSON.stringify({
           version: 1,
-          groups: { primary: ['issues', 'console'], secondary: ['logs', 'work'] },
+          groups: { primary: ['issues', 'console'], secondary: ['logs', 'projects'] },
         }),
         revision: 2,
       }), { headers: { 'content-type': 'application/json' } }));
@@ -246,7 +246,7 @@ describe('app shell', () => {
   it('removes the reorder toggle and fails closed until authenticated user settings hydrate', async () => {
     const browserCachedOrder = JSON.stringify({
       version: 1,
-      groups: { primary: ['briefing', 'console'], secondary: ['logs', 'work'] },
+      groups: { primary: ['briefing', 'console'], secondary: ['logs', 'projects'] },
     });
     installMemoryLocalStorage({
       mandible_state_cache: JSON.stringify({
@@ -281,7 +281,7 @@ describe('app shell', () => {
         }), { headers: { 'content-type': 'application/json' } }));
       }
       if (url === '/api/dashboard/badges') {
-        return Promise.resolve(new Response(JSON.stringify({ auth: 0, briefing: 0, notifications: 0, work: 0, incidents: 0, tasks: 0 })));
+        return Promise.resolve(new Response(JSON.stringify({ auth: 0, briefing: 0, notifications: 0, projects: 0, incidents: 0, tasks: 0 })));
       }
       return Promise.resolve(new Response(JSON.stringify([])));
     }));
@@ -351,7 +351,7 @@ describe('app shell', () => {
         return Promise.resolve(new Response(JSON.stringify({
           app_rail_order: JSON.stringify({
             version: 1,
-            groups: { primary: ['issues', 'console'], secondary: ['logs', 'work'] },
+            groups: { primary: ['issues', 'console'], secondary: ['logs', 'projects'] },
           }),
         }), { headers: { 'content-type': 'application/json' } }));
       }
@@ -374,7 +374,7 @@ describe('app shell', () => {
   it('keeps repeated pointer frames over one captured target from undoing the drop', async () => {
     const ignoredPreviewOrder = JSON.stringify({
       version: 1,
-      groups: { primary: ['briefing', 'console'], secondary: ['logs', 'work'] },
+      groups: { primary: ['briefing', 'console'], secondary: ['logs', 'projects'] },
     });
     installMemoryLocalStorage({ [APP_RAIL_PREVIEW_ORDER_STORAGE_KEY]: ignoredPreviewOrder });
     installPointerEventForTest();
@@ -408,7 +408,7 @@ describe('app shell', () => {
 
     const unifiedUpper = railGroupLinks(mounted.container, 'primary');
     mockRailRects(unifiedUpper);
-    const projects = unifiedUpper.find((link) => link.dataset.railItem === 'work')!;
+    const projects = unifiedUpper.find((link) => link.dataset.railItem === 'projects')!;
     fireRailPointer(projects, 'pointerdown', { pointerId: 19, button: 0, clientX: 12, clientY: 250 });
     fireRailPointer(projects, 'pointermove', { pointerId: 19, clientX: 12, clientY: 1 });
     fireRailPointer(projects, 'pointermove', { pointerId: 19, clientX: 12, clientY: 1 });
@@ -416,19 +416,19 @@ describe('app shell', () => {
 
     await waitFor(() => expect(settings.putCalls).toHaveBeenCalledTimes(2));
     await waitFor(() => expect(railGroupLinks(mounted.container, 'primary').slice(0, 3)
-      .map((link) => link.dataset.railItem)).toEqual(['work', 'auth', 'console']));
+      .map((link) => link.dataset.railItem)).toEqual(['projects', 'auth', 'console']));
 
     fireEvent.click(screen.getByRole('link', { name: 'Approvals' }));
     await waitFor(() => expect(window.location.pathname).toBe('/auth'));
     expect(railGroupLinks(mounted.container, 'primary').slice(0, 3)
-      .map((link) => link.dataset.railItem)).toEqual(['work', 'auth', 'console']);
+      .map((link) => link.dataset.railItem)).toEqual(['projects', 'auth', 'console']);
 
     mounted.unmount();
     window.history.replaceState(null, '', '/spaces');
     const remounted = render(createElement(App, {}));
     await waitFor(() => expect(railGroupLinks(remounted.container, 'primary').slice(0, 3)
-      .map((link) => link.dataset.railItem)).toEqual(['work', 'auth', 'console']));
-    expect(settings.getStored()).toContain('"primary":["work","auth","console"');
+      .map((link) => link.dataset.railItem)).toEqual(['projects', 'auth', 'console']));
+    expect(settings.getStored()).toContain('"primary":["projects","auth","console"');
     expect(settings.getStored()).toContain('"secondary":["timeline","graph","spaces"]');
     expect(settings.getStored()).not.toContain('"logs"');
     expect(window.localStorage.getItem(APP_RAIL_PREVIEW_ORDER_STORAGE_KEY)).toBe(ignoredPreviewOrder);
@@ -446,7 +446,7 @@ describe('app shell', () => {
     };
     const serverOrder = JSON.stringify({
       version: 1,
-      groups: { primary: ['issues', 'console'], secondary: ['logs', 'work'] },
+      groups: { primary: ['issues', 'console'], secondary: ['logs', 'projects'] },
     });
     const settings = stubRailSettingsFetch(serverOrder);
     stubEventSource();
@@ -455,7 +455,7 @@ describe('app shell', () => {
 
     await waitFor(() => expect(railGroupLinks(container, 'primary')[0]?.dataset.railItem).toBe('console'));
     expect(railGroupLinks(container, 'primary').slice(-3).map((link) => link.dataset.railItem))
-      .toEqual(['notifications', 'work', 'tasks']);
+      .toEqual(['notifications', 'projects', 'tasks']);
     expect(settings.getCalls).not.toHaveBeenCalled();
     expect(settings.putCalls).not.toHaveBeenCalled();
   });

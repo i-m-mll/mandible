@@ -4,6 +4,7 @@ import { CONVERSATION_SOURCES } from '../../../src/parsers/types';
 import type { ArtifactSeriesSummary, BriefingGroup, ConversationSidebarConversation, TaskInventoryItem } from '../api';
 import type { EntitySort } from '../query/entity-sort';
 import { STATES } from '../components/shared/status';
+import { BRANCH_STATUSES, type BranchStatus } from '../views/projects/projects-model';
 import type { AuthRequest } from '../views/auth';
 import { VOCABULARY } from '../components/shared/vocabulary';
 import { spaceTypeLabel } from '../views/spaces/SpaceTypeIndicator';
@@ -98,7 +99,7 @@ export type EntityField<Row> =
   | NumberField<Row>;
 
 export type EntityKind =
-  | 'issue' | 'approval' | 'briefing' | 'briefing-group' | 'conversation' | 'artifact' | 'space' | 'task' | 'work-project';
+  | 'issue' | 'approval' | 'briefing' | 'briefing-group' | 'conversation' | 'artifact' | 'space' | 'task' | 'branch';
 
 export type EntityDeclaration<Row> = {
   entity: EntityKind;
@@ -407,38 +408,58 @@ export const TASK_DECLARATION: ProjectEntityDeclaration<TaskInventoryItem> = {
   defaultSort: 'natural',
 };
 
-/** A project as Work lists it: its checkout, branches and last activity. */
-export type WorkProjectRow = {
+/** A linked issue's state, for the Issue field: open when any linked issue is open. */
+export const BRANCH_ISSUE_STATES = ['open', 'closed', 'none'] as const;
+export type BranchIssueState = (typeof BRANCH_ISSUE_STATES)[number];
+
+/** A local branch as the Projects sidebar lists it, under its repository. */
+export type BranchRow = {
+  /** `<repo id>:<branch>`; Git branch names contain no colon. */
+  id: string;
   repoId: string;
   repoTitle: string;
-  repoPath: string | null;
+  repoPath: string;
+  branch: string;
   excluded: boolean;
-  branchNames: readonly string[];
-  /** Milliseconds since the epoch of its latest branch activity. */
+  status: BranchStatus;
+  issueState: BranchIssueState;
+  /** The ids and titles of the issues its work units belong to. */
+  issues: readonly { id: string; title: string }[];
+  /** Milliseconds since the epoch of its last commit, or 0 when unknown. */
   activity: number;
-  totalBranches: number;
+  /** Commits ahead of the default branch. */
+  ahead: number;
 };
 
 /**
- * Work's projects. Each row is a project, so the declaration has no project resolver and Work offers no Group by
- * Project; `excluded` is read by the server, which lists excluded projects only when asked to.
+ * The Projects view's branches, grouped by repository. A row's project is its repository, not a ledger project;
+ * `excluded` is read by the server, which lists excluded repositories only when asked to.
  */
-export const WORK_PROJECT_DECLARATION: EntityDeclaration<WorkProjectRow> = {
-  entity: 'work-project',
+export const BRANCH_DECLARATION: ProjectEntityDeclaration<BranchRow> = {
+  entity: 'branch',
   fields: [
+    {
+      key: 'status', label: 'Status', type: 'enum',
+      ...vocabulary(BRANCH_STATUSES, { uncommitted: 'Uncommitted', unpushed: 'Unpushed', ahead: 'Ahead', even: 'Even' }),
+      select: 'many', filter: true, group: true, sort: false,
+      value: (row) => row.status,
+    },
+    {
+      key: 'issue', label: 'Issue state', type: 'enum',
+      ...vocabulary(BRANCH_ISSUE_STATES, { open: 'Open issue', closed: 'Closed issue', none: 'No issue' }),
+      select: 'many', filter: true, group: true, sort: false,
+      value: (row) => row.issueState,
+    },
     {
       key: 'excluded', label: 'Excluded', type: 'enum', ...vocabulary(YES_NO, { yes: 'Excluded', no: 'Included' }), select: 'one', any: 'all', default: 'no',
       filter: true, group: false, sort: false,
-      value: (project) => (project.excluded ? 'yes' : 'no'),
+      value: (row) => (row.excluded ? 'yes' : 'no'),
     },
-    {
-      key: 'branch', label: 'Branch', type: 'tags', match: 'contains', filter: true, group: false, sort: false,
-      value: (project) => project.branchNames,
-    },
-    { key: 'name', label: 'Name', type: 'text', ...SORT_ONLY, value: (project) => project.repoTitle },
-    { key: 'activity', label: 'Last activity', type: 'timestamp', ...SORT_ONLY, value: (project) => project.activity || null },
-    { key: 'branches', label: 'Branches', type: 'number', ...SORT_ONLY, value: (project) => project.totalBranches },
+    { key: 'name', label: 'Name', type: 'text', ...SORT_ONLY, value: (row) => row.branch },
+    { key: 'activity', label: 'Last activity', type: 'timestamp', ...SORT_ONLY, value: (row) => row.activity || null },
+    { key: 'ahead', label: 'Ahead', type: 'number', ...SORT_ONLY, value: (row) => row.ahead },
   ],
-  search: (project) => [project.repoTitle, project.repoPath],
+  search: (row) => [row.branch, row.repoTitle, row.repoPath, ...row.issues.flatMap((issue) => [issue.id, issue.title])],
+  projects: (row) => [row.repoId],
   defaultSort: 'activity:desc',
 };

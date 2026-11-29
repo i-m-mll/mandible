@@ -113,7 +113,7 @@ const FIXTURES: Array<[string, RegExp, Fixture]> = [
     repo: 'mandible', head_branch: 'feature/warm', base_branch: 'main', created_at: '2026-10-24T00:00:00.000Z',
   }]],
   ['GET', /^\/api\/notifications$/, () => ({ notifications: [], next_before: null })],
-  ['GET', /^\/api\/work\/repos$/, () => [{ id: 'mandible', name: 'mandible', path: '/repo' }]],
+  ['GET', /^\/api\/repos$/, () => [{ id: 'mandible', name: 'mandible', path: '/repo' }]],
   ['GET', /^\/api\/tasks$/, () => ({
     executors: [],
     tasks: [{
@@ -161,7 +161,7 @@ const FIXTURES: Array<[string, RegExp, Fixture]> = [
   ['GET', /^\/api\/briefings$/, () => ({ briefings: [] })],
   ['GET', /^\/api\/briefing-bundles$/, () => ({ bundles: [] })],
   ['GET', /^\/api\/briefing-groups$/, () => ({ groups: [] })],
-  ['GET', /^\/api\/work\/repos\/mandible\/branches$/, () => [{ name: 'feature/warm-branch', repo_id: 'mandible' }]],
+  ['GET', /^\/api\/repos\/mandible\/branches$/, () => [{ name: 'feature/warm-branch', repo_id: 'mandible' }]],
 ];
 
 class Harness {

@@ -108,7 +108,7 @@ describe("settings routes", () => {
 
     const value = JSON.stringify({
       version: 1,
-      groups: { primary: ["issues", "console"], secondary: ["graph", "work"] },
+      groups: { primary: ["issues", "console"], secondary: ["graph", "projects"] },
     });
     const firstRoutes = new TestRoutes();
     registerSettingsRoutes(firstRoutes);

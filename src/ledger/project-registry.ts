@@ -20,10 +20,10 @@ export { deriveProjectKeyBase, slugifyProjectKey } from "./project-key.js";
 // Issue: 3d85f43 (umbrella ce690eb) — canonical project registry.
 //
 // This module is the single resolution surface between the canonical project
-// namespace (ledger_projects) and the path-derived WorkScanner ids
+// namespace (ledger_projects) and the path-derived RepoScanner ids
 // (ledger_project_checkouts.work_repo_id). `project_key` is the stable,
 // human-meaningful slug that is independent of the free-text display name AND of
-// the path-derived WorkScanner id. WorkScanner ids are treated as LOCAL
+// the path-derived RepoScanner id. RepoScanner ids are treated as LOCAL
 // DISCOVERY METADATA ONLY and never become the canonical project identity here.
 
 export interface RegistryCheckout {
@@ -391,7 +391,7 @@ function resolveProjectPath(db: Db, rows: RefRow[], target: string, observedPath
  * extra symlink evidence for a path the caller reached through an alias.
  *
  * Any other ref is tried, in order, as a project or checkout id, project key,
- * WorkScanner repo id, checkout name, remote identity, and display name. Keys,
+ * RepoScanner repo id, checkout name, remote identity, and display name. Keys,
  * names, and display names compare case-insensitively.
  */
 function resolveProjectRefWithEvidence(

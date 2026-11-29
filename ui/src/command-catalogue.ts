@@ -19,7 +19,7 @@ export type CommandDeclaration = {
 
 /** Each view's default Control+digit chord, which follows the view wherever it sits on the rail. */
 const VIEW_CHORDS: Partial<Record<ViewTab, string>> = {
-  console: '1', graph: '2', auth: '3', issues: '4', notifications: '5', work: '6', artifacts: '7', settings: '9', logs: '0',
+  console: '1', graph: '2', auth: '3', issues: '4', notifications: '5', projects: '6', artifacts: '7', settings: '9', logs: '0',
 };
 
 export type ViewCommandId = `view.${ViewTab}`;

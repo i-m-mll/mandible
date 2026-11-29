@@ -2,10 +2,10 @@ import type {
   BranchData,
   RepoInfo,
   WorktreeInventory,
-} from "./work-scanner.js";
+} from "./repo-scanner.js";
 import { isPreservedAppWorktreePath } from "./worktree-preservation.js";
 
-export type WorkAuditClassification =
+export type RepoAuditClassification =
   | "safe_candidate"
   | "unique_commits"
   | "dirty_worktree"
@@ -14,13 +14,13 @@ export type WorkAuditClassification =
   | "app_managed"
   | "unknown";
 
-export interface WorkAuditProof {
+export interface RepoAuditProof {
   kind: "reachable" | "none" | "unknown";
   default_branch: string;
   merged: boolean | null;
 }
 
-export interface WorkAuditTrashRequest {
+export interface RepoAuditTrashRequest {
   project: string;
   checkout_root: string;
   branch: string;
@@ -28,14 +28,14 @@ export interface WorkAuditTrashRequest {
   issue_refs: string[];
 }
 
-export interface WorkAuditEntry {
+export interface RepoAuditEntry {
   kind: "branch" | "detached_worktree";
   branch: string | null;
-  classification: WorkAuditClassification;
+  classification: RepoAuditClassification;
   preserve_by_default: boolean;
   reason: string;
   blockers: string[];
-  proof: WorkAuditProof;
+  proof: RepoAuditProof;
   ahead_default: number | null;
   behind_default: number | null;
   default_branch: string;
@@ -45,16 +45,16 @@ export interface WorkAuditEntry {
   canonical_project_id: string | null;
   ambiguous_project: boolean;
   worktree_path: string | null;
-  trash_request: WorkAuditTrashRequest | null;
+  trash_request: RepoAuditTrashRequest | null;
   trash_command: string | null;
 }
 
-export interface WorkAuditEnvelope {
+export interface RepoAuditEnvelope {
   repo: Pick<RepoInfo, "id" | "name" | "root" | "default_branch" | "last_scanned_at">;
   maintenance_issue_ref: null;
   maintenance_issue_note: string;
   worktree_inventory_known: boolean;
-  entries: WorkAuditEntry[];
+  entries: RepoAuditEntry[];
 }
 
 const MAINTENANCE_NOTE =
@@ -64,7 +64,7 @@ function shellQuote(value: string): string {
   return `'${value.replaceAll("'", `'\"'\"'`)}'`;
 }
 
-function proofFor(branch: BranchData): WorkAuditProof {
+function proofFor(branch: BranchData): RepoAuditProof {
   if (branch.default_comparison_known !== true) {
     return { kind: "unknown", default_branch: branch.default_branch, merged: null };
   }
@@ -77,7 +77,7 @@ function proofFor(branch: BranchData): WorkAuditProof {
 function classifyBranch(
   branch: BranchData,
   liveInventoryKnown: boolean,
-): { classification: WorkAuditClassification; reason: string } {
+): { classification: RepoAuditClassification; reason: string } {
   const reaping = branch.reaping;
   if (!reaping) {
     return { classification: "unknown", reason: "Authoritative reaping safety facts are unavailable." };
@@ -118,12 +118,12 @@ function classifyBranch(
   return { classification: "unknown", reason: "The branch is not eligible for cleanup." };
 }
 
-function branchEntry(branch: BranchData, repo: RepoInfo, liveInventoryKnown: boolean): WorkAuditEntry {
+function branchEntry(branch: BranchData, repo: RepoInfo, liveInventoryKnown: boolean): RepoAuditEntry {
   const { classification, reason } = classifyBranch(branch, liveInventoryKnown);
   const reaping = branch.reaping;
   const actionable = classification === "safe_candidate" && reaping?.candidate === true
     && Boolean(reaping.canonical_project_id);
-  const trashRequest: WorkAuditTrashRequest | null = actionable
+  const trashRequest: RepoAuditTrashRequest | null = actionable
     ? {
         project: reaping!.canonical_project_id!,
         checkout_root: repo.root,
@@ -173,7 +173,7 @@ function branchEntry(branch: BranchData, repo: RepoInfo, liveInventoryKnown: boo
 function detachedEntry(
   worktree: WorktreeInventory["worktrees"][number],
   repo: RepoInfo,
-): WorkAuditEntry {
+): RepoAuditEntry {
   const appManaged = isPreservedAppWorktreePath(worktree.path);
   return {
     kind: "detached_worktree",
@@ -199,11 +199,11 @@ function detachedEntry(
   };
 }
 
-export function buildWorkAudit(
+export function buildRepoAudit(
   repo: RepoInfo,
   branches: BranchData[],
   inventory: WorktreeInventory,
-): WorkAuditEnvelope {
+): RepoAuditEnvelope {
   const entries = [
     ...branches.map((branch) => branchEntry(branch, repo, inventory.known)),
     ...inventory.worktrees

@@ -4,36 +4,36 @@ import os from "node:os";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
 
-import { dedupeScanRoots, parseWorkScannerScanRoots } from "../src/work-scanner.js";
+import { dedupeScanRoots, parseRepoScannerScanRoots } from "../src/repo-scanner.js";
 
-describe("parseWorkScannerScanRoots", () => {
+describe("parseRepoScannerScanRoots", () => {
   it("reads a JSON array of path/depth entries", () => {
-    expect(parseWorkScannerScanRoots('[{"path":"/srv/code","depth":2},{"path":"/srv/flat"}]')).toEqual([
+    expect(parseRepoScannerScanRoots('[{"path":"/srv/code","depth":2},{"path":"/srv/flat"}]')).toEqual([
       { path: "/srv/code", depth: 2 },
       { path: "/srv/flat", depth: 1 },
     ]);
   });
 
   it("reads a plain separated list at the default depth", () => {
-    expect(parseWorkScannerScanRoots("/srv/a:/srv/b")).toEqual([
+    expect(parseRepoScannerScanRoots("/srv/a:/srv/b")).toEqual([
       { path: "/srv/a", depth: 1 },
       { path: "/srv/b", depth: 1 },
     ]);
-    expect(parseWorkScannerScanRoots("/srv/a\n/srv/b\n")).toEqual([
+    expect(parseRepoScannerScanRoots("/srv/a\n/srv/b\n")).toEqual([
       { path: "/srv/a", depth: 1 },
       { path: "/srv/b", depth: 1 },
     ]);
   });
 
   it("treats absent, empty, and malformed configuration as unconfigured", () => {
-    expect(parseWorkScannerScanRoots(undefined)).toEqual([]);
-    expect(parseWorkScannerScanRoots(null)).toEqual([]);
-    expect(parseWorkScannerScanRoots("   ")).toEqual([]);
-    expect(parseWorkScannerScanRoots("[not json")).toEqual([]);
+    expect(parseRepoScannerScanRoots(undefined)).toEqual([]);
+    expect(parseRepoScannerScanRoots(null)).toEqual([]);
+    expect(parseRepoScannerScanRoots("   ")).toEqual([]);
+    expect(parseRepoScannerScanRoots("[not json")).toEqual([]);
   });
 
   it("drops entries without a usable path and normalizes bad depths", () => {
-    expect(parseWorkScannerScanRoots('[{"depth":3},{"path":""},{"path":"/srv/x","depth":0}]')).toEqual([
+    expect(parseRepoScannerScanRoots('[{"depth":3},{"path":""},{"path":"/srv/x","depth":0}]')).toEqual([
       { path: "/srv/x", depth: 1 },
     ]);
   });

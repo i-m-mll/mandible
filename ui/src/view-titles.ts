@@ -11,7 +11,7 @@ export const VIEW_TITLES: Readonly<Record<ViewTab, string>> = {
   spaces: 'Spaces',
   briefing: 'Briefing',
   notifications: 'Notifications',
-  work: 'Projects',
+  projects: 'Projects',
   graph: 'Graph',
   tasks: 'Tasks',
   settings: 'Settings',
