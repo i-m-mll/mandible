@@ -9,6 +9,7 @@ import { createElement } from 'react';
 import { __resetBrowserSessionForTests } from '../ui/src/client-auth-token';
 import type { InstanceInfo } from '../ui/src/api';
 import { ProjectsView } from '../ui/src/views/projects/ProjectsView';
+import { branchFixture, repoFixture } from './helpers/projects-fixtures';
 
 const copiedPreview: InstanceInfo = {
   role: 'preview',
@@ -36,12 +37,7 @@ afterEach(() => {
 
 it('keeps copied project metadata writable while gating host Git operations', async () => {
   const requests: Array<{ path: string; method: string }> = [];
-  const copiedRepo = {
-    id: 'copied-repo',
-    name: 'Copied repo',
-    path: '/tmp/mandible-preview/repo',
-    default_branch: 'main',
-  };
+  const copiedRepo = repoFixture('copied-repo', 'Copied repo', { root: '/tmp/mandible-preview/repo' });
   vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init: RequestInit = {}) => {
     const url = new URL(String(input), window.location.origin);
     const method = (init.method ?? 'GET').toUpperCase();
@@ -55,6 +51,9 @@ it('keeps copied project metadata writable while gating host Git operations', as
       return new Response(JSON.stringify({ error: 'effect_not_allowed: process:external' }), {
         status: 403, headers: { 'content-type': 'application/json' },
       });
+    }
+    if (url.pathname === '/api/repos/links') {
+      return new Response('[]', { headers: { 'content-type': 'application/json' } });
     }
     if (url.pathname === '/api/repos') {
       return new Response(JSON.stringify([copiedRepo]), { headers: { 'content-type': 'application/json' } });
@@ -75,11 +74,11 @@ it('keeps copied project metadata writable while gating host Git operations', as
   const props = {
     repos: [copiedRepo],
     branchesByRepo: {
-      'copied-repo': [{ name: 'feature/copied', status: 'clean' }],
+      'copied-repo': [branchFixture('feature/copied')],
     },
     onRescan,
     instance: copiedPreview,
-    params: { compare: 'base..feature' },
+    params: { repo: 'copied-repo', branch: 'feature/copied', compare: 'base..feature' },
   };
   const view = render(createElement(ProjectsView, props));
 
@@ -94,20 +93,20 @@ it('keeps copied project metadata writable while gating host Git operations', as
   expect(onRescan).not.toHaveBeenCalled();
   fireEvent.click(pushAll);
 
-  fireEvent.click(screen.getByRole('button', { name: 'Repo settings' }));
-  fireEvent.input(screen.getByRole('textbox', { name: 'Name' }), {
-    target: { value: 'Renamed copied repo' },
-  });
   view.rerender(createElement(ProjectsView, { ...props, sidebarHidden: true }));
   expect(screen.queryByRole('complementary', { name: 'Projects' })).toBeNull();
-  expect((screen.getByRole('textbox', { name: 'Name' }) as HTMLInputElement).value).toBe('Renamed copied repo');
   view.rerender(createElement(ProjectsView, props));
-  expect(screen.getByRole('complementary', { name: 'Projects' })).toBeTruthy();
-  fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+  const projectMenu = () => fireEvent.click(screen.getByRole('button', { name: 'Project actions for Copied repo' }));
+  projectMenu();
+  expect(screen.getByRole('menuitem', { name: 'Push Copied repo' }).getAttribute('aria-disabled')).toBe('true');
+  vi.stubGlobal('prompt', vi.fn(() => 'Renamed copied repo'));
+  fireEvent.click(screen.getByRole('menuitem', { name: 'Rename Copied repo' }));
   await waitFor(() => expect(requests).toContainEqual({ path: '/api/repos/copied-repo', method: 'PUT' }));
 
-  fireEvent.click(screen.getByRole('button', { name: 'Remove repo' }));
-  fireEvent.click(screen.getByRole('button', { name: 'Confirm remove' }));
+  await screen.findByRole('button', { name: 'Project actions for Renamed copied repo' });
+  fireEvent.click(screen.getByRole('button', { name: 'Project actions for Renamed copied repo' }));
+  vi.stubGlobal('confirm', vi.fn(() => true));
+  fireEvent.click(screen.getByRole('menuitem', { name: 'Remove Renamed copied repo' }));
   await waitFor(() => expect(requests).toContainEqual({ path: '/api/repos/copied-repo', method: 'DELETE' }));
 
   window.dispatchEvent(new Event('focus'));

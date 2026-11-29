@@ -18,7 +18,7 @@ describe('SSE handling', () => {
     });
     state = applySSEEvent(state, {
       type: 'repos:branch:updated',
-      data: { repo_id: 'r1', branch: { name: 'main', status: 'dirty' } },
+      data: { repo_id: 'r1', branch: 'main', is_dirty: true },
     });
 
     const badges = selectBadgeCounts(state);

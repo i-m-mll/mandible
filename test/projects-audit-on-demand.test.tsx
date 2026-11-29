@@ -10,6 +10,7 @@ import { __resetBrowserSessionForTests } from '../ui/src/client-auth-token';
 import type { InstanceInfo } from '../ui/src/api';
 import { AppShellProvider, useAppShell } from '../ui/src/app-shell';
 import { ProjectsView } from '../ui/src/views/projects/ProjectsView';
+import { branchFixture, repoFixture } from './helpers/projects-fixtures';
 import { PRODUCTION_EFFECTS } from '../src/security/effect-policy';
 
 const instance: InstanceInfo = {
@@ -18,8 +19,8 @@ const instance: InstanceInfo = {
   instance_id: 'production', installation_id: 'test', public_origin: 'https://app.mandible.localhost:19420',
   backend_generation: 'test', source_db_path: null, source_db_path_source: null,
 };
-const repo = { id: 'repo-a', name: 'Repo A', path: '/tmp/repo-a', default_branch: 'main' };
-const branches = { 'repo-a': [{ name: 'main', status: 'clean' }, { name: 'feature/x', status: 'clean' }] };
+const repo = repoFixture('repo-a', 'Repo A');
+const branches = { 'repo-a': [branchFixture('main'), branchFixture('feature/x')] };
 
 let reads: string[] = [];
 let scans = 0;
@@ -37,11 +38,8 @@ beforeEach(async () => {
       reads.push(`audit${url.search}`);
       return json({ repo: {}, maintenance_issue_ref: null, maintenance_issue_note: '', worktree_inventory_known: true, entries: [] });
     }
-    if (url.pathname.endsWith('/commits')) {
-      reads.push(`commits ${decodeURIComponent(url.pathname.split('/branches/')[1] ?? '').replace(/\/commits$/, '')}`);
-      return json({ repo_root: repo.path, branch: 'feature/x', default_branch: 'main', merge_base: null, commits: [], total: 0, limit: 50, offset: 0 });
-    }
     if (url.pathname === '/api/repos') return json([repo]);
+    if (url.pathname === '/api/repos/links') return json([]);
     return json({});
   }));
 });
@@ -63,7 +61,7 @@ function Work({ active, info }: { active: boolean; info: InstanceInfo }): JSX.El
         branchesByRepo={branches}
         onRescan={async () => { await fetch('/api/repos/scan', { method: 'POST' }); }}
         instance={info}
-        params={{ repo: 'repo-a', branch: 'feature/x' }}
+        params={{ repo: 'repo-a' }}
       />
     </AppShellProvider>
   );
@@ -72,7 +70,7 @@ function Work({ active, info }: { active: boolean; info: InstanceInfo }): JSX.El
 it('audits on activation, Rescan and scan completion only, never while hidden', async () => {
   vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval', 'Date'] });
   const view = render(<Work active info={instance} />);
-  await waitFor(() => expect(reads).toEqual(['audit', 'commits feature/x']));
+  await waitFor(() => expect(reads).toEqual(['audit']));
 
   // Instance identity churn alone reads nothing.
   view.rerender(<Work active info={{ ...instance }} />);
@@ -83,11 +81,11 @@ it('audits on activation, Rescan and scan completion only, never while hidden', 
   act(() => { window.dispatchEvent(new CustomEvent('repos:scan:completed')); });
   await act(async () => { vi.advanceTimersByTime(10 * 60_000); });
   expect(scans).toBe(0);
-  expect(reads).toEqual(['audit', 'commits feature/x']);
+  expect(reads).toEqual(['audit']);
 
-  // Activation refreshes once, keeping the selected branch.
+  // Activation refreshes once.
   view.rerender(<Work active info={{ ...instance }} />);
-  await waitFor(() => expect(reads).toEqual(['audit', 'commits feature/x', 'audit', 'commits feature/x']));
+  await waitFor(() => expect(reads).toEqual(['audit', 'audit']));
 
   // Hiding and re-showing within the skip window with nothing new reads nothing.
   view.rerender(<Work active={false} info={instance} />);
@@ -96,11 +94,11 @@ it('audits on activation, Rescan and scan completion only, never while hidden', 
   // Rescan forces a daemon refresh.
   fireEvent.click(await screen.findByRole('button', { name: 'Run audit' }));
   await waitFor(() => expect(reads.at(-1)).toBe('audit?refresh=1'));
-  expect(reads).toHaveLength(5);
+  expect(reads).toHaveLength(3);
 
   // While active, the interval rescans and its completion reloads once.
   await act(async () => { vi.advanceTimersByTime(60_000); });
   expect(scans).toBe(1);
   act(() => { window.dispatchEvent(new CustomEvent('repos:scan:completed')); });
-  await waitFor(() => expect(reads.slice(5)).toEqual(['audit', 'commits feature/x']));
+  await waitFor(() => expect(reads.slice(3)).toEqual(['audit']));
 });

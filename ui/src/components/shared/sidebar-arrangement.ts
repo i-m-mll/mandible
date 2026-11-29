@@ -50,6 +50,8 @@ export type SidebarArrangementInput<T> = {
   fields?: readonly EntityField<T>[];
   projectOrder: readonly string[];
   projectLabel(projectId: string): string;
+  /** Projects that show their node under Group by Project even while no row is in them. */
+  emptyProjects?: readonly string[];
 };
 
 function fieldValues<T>(field: EntityField<T>, row: T): string[] {
@@ -132,6 +134,9 @@ export function arrangeSidebarItems<T>(input: SidebarArrangementInput<T>): Sideb
       const list = members.get(group);
       if (list) list.push(row); else members.set(group, [row]);
     }
+  }
+  if (input.groupBy === 'project') {
+    for (const project of input.emptyProjects ?? []) if (!members.has(project)) members.set(project, []);
   }
   const present = [...members.keys()];
   const ordered = input.groupBy === 'project'
