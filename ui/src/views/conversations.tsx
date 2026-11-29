@@ -1965,7 +1965,7 @@ export function ConversationDetail({
       }),
       overviewTab(sessionOverview, (overview) => {
         const descendants = overview.children.items;
-        const count = descendants.length + workflows.length;
+        const count = descendants.length + workflows.length + overview.forks.items.length;
         if (count === 0) return null;
         const live = descendants.some(child => sessionState(child.liveness) === STATES.session.live)
           || workflows.some(run => stepState(run.status) === STATES.step.running);
