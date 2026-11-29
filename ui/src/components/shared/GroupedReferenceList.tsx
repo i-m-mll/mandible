@@ -1,8 +1,8 @@
 import type { HTMLAttributes, ReactNode } from 'react';
 import './GroupedReferenceList.css';
 
-/** One kind of reference: its heading, and its rows in order. */
-export type ReferenceGroup = { key: string; title: string; rows: readonly ReactNode[] };
+/** One kind of reference: its heading, optional icon actions on the heading, and its rows in order. */
+export type ReferenceGroup = { key: string; title: string; actions?: ReactNode; rows: readonly ReactNode[] };
 
 /** References to entities grouped by their type, each group under its heading and count. Empty groups are omitted. */
 export function GroupedReferenceList({ groups }: { groups: readonly ReferenceGroup[] }): JSX.Element {
@@ -13,6 +13,7 @@ export function GroupedReferenceList({ groups }: { groups: readonly ReferenceGro
           <h4 className="grouped-reference-list__heading">
             {group.title}
             <span className="grouped-reference-list__count">{group.rows.length}</span>
+            {group.actions ? <span className="grouped-reference-list__actions">{group.actions}</span> : null}
           </h4>
           <div className="grouped-reference-list__rows">{group.rows}</div>
         </section>
@@ -23,16 +24,17 @@ export function GroupedReferenceList({ groups }: { groups: readonly ReferenceGro
 
 /**
  * A row of a grouped reference list: the reference, an optional one-line summary after it, trailing state or
- * controls, and an optional detail below.
+ * controls, icon actions revealed while the row is hovered or focused, and an optional detail below.
  */
-export function ReferenceRow({ reference, summary, trailing, detail, className, ...rest }: {
+export function ReferenceRow({ reference, summary, trailing, actions, detail, className, ...rest }: {
   reference: ReactNode;
   summary?: ReactNode;
   trailing?: ReactNode;
+  actions?: ReactNode;
   detail?: ReactNode;
 } & HTMLAttributes<HTMLDivElement>): JSX.Element {
   return (
-    <div className={`reference-row${className ? ` ${className}` : ''}`} {...rest}>
+    <div className={`reference-row${actions ? ' contextual-action-owner' : ''}${className ? ` ${className}` : ''}`} {...rest}>
       <div className="reference-row__main">
         <div className="reference-row__top">
           {reference}
@@ -41,6 +43,7 @@ export function ReferenceRow({ reference, summary, trailing, detail, className, 
         {detail}
       </div>
       {trailing && <div className="reference-row__trailing">{trailing}</div>}
+      {actions && <div className="reference-row__actions contextual-action-group">{actions}</div>}
     </div>
   );
 }

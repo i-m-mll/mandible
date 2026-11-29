@@ -1,9 +1,11 @@
 import { StatusIndicator } from '@window-shell/react/indicators';
-import { useId, useMemo, useState } from 'react';
+import { type ReactNode, useId, useMemo, useState } from 'react';
 
-import type { InstanceInfo } from '../../api';
+import type { InstanceInfo, RepoAuditEntry } from '../../api';
+import { Icon } from '../../components/icons/Icon';
 import { appTip } from '../../components/shared/AppHoverTips';
-import { DetailPaneFooter } from '../../components/shared/DetailPaneFooter';
+import { ContextualAction } from '../../components/shared/ContextualAction';
+import { DetailPaneIconAction } from '../../components/shared/DetailPaneIconAction';
 import { DetailPaneModal } from '../../components/shared/DetailPaneModal';
 import { DetailPaneNotice } from '../../components/shared/DetailPaneNotice';
 import { DetailPaneShell } from '../../components/shared/DetailPaneShell';
@@ -11,12 +13,12 @@ import { GroupedReferenceList, ReferenceRow } from '../../components/shared/Grou
 import { authState, issueState } from '../../components/shared/status';
 import { formatRelativeTime } from '../../lib/format';
 import { BRANCH_DECLARATION, fieldValueLabel } from '../../types/entity-metadata';
-import { BranchAuditPanel, useBranchAudit } from './BranchAuditPanel';
+import { auditEntryLabel, type BranchAuditState, useBranchAudit } from './useBranchAudit';
 import { ProjectHeader } from './ProjectHeader';
 import type { ProjectDialogKind } from './projects-commands';
 import type { BranchLinks } from './projects-links';
 import {
-  BRANCH_STATUSES, branchActivity, branchStatus, isProtectedBranch, repoTitle, unavailableReason, unpushedCount,
+  BRANCH_STATUSES, branchActivity, branchStatus, isProtectedBranch, repoTitle, unpushedCount,
   type ProjectsActionResult, type Repo, type RepoBranch, type RepoPushState,
 } from './projects-model';
 import type { ProjectsActions } from './projects-state';
@@ -44,7 +46,7 @@ export function ProjectOverview(props: ProjectOverviewProps): JSX.Element {
   const { repo, push, actions, instance, scanGeneration } = props;
   const title = repoTitle(repo);
   const audit = useBranchAudit({ repoId: repo.id, instance, scanGeneration, rescan: actions.rescan });
-  const capability = unavailableReason(instance, false)!;
+  const [bulk, setBulk] = useState<readonly RepoAuditEntry[] | null>(null);
   const { dialog, onDialog } = props;
 
   return (
@@ -69,44 +71,111 @@ export function ProjectOverview(props: ProjectOverviewProps): JSX.Element {
           )}
         />
       )}
-      overlays={dialog ? (
-        <ProjectDialogModal
-          key={dialog}
-          kind={dialog}
-          title={title}
-          onClose={() => onDialog(null)}
-          onRename={(name) => (name === title ? Promise.resolve({ ok: true as const }) : actions.updateRepo(repo.id, { name }))}
-          onRemove={() => actions.removeRepo(repo.id)}
-        />
-      ) : null}
-      footer={{
-        ariaLabel: 'Project footer',
-        content: (
-          <DetailPaneFooter view="projects-project" ariaLabel="Project footer" tabs={[{
-            id: 'audit', label: 'Branch audit', icon: 'history',
-            summary: audit.audit ? { text: String(audit.audit.entries.length) } : undefined,
-            panel: (
-              <BranchAuditPanel
-                audit={audit.audit}
-                loadState={audit.loadState}
-                unavailableReason={audit.canAudit ? null : `Live branch audit is ${capability.toLowerCase()}`}
-                capabilityReason={capability}
-                instance={instance}
-                confirmingKey={audit.confirmingKey}
-                actingKey={audit.actingKey}
-                notice={audit.notice}
-                onRefresh={audit.refresh}
-                onConfirm={audit.confirm}
-                onCancel={audit.cancel}
-                onTrash={audit.trash}
-              />
-            ),
-          }]} />
-        ),
-      }}
+      notice={<AuditNotice audit={audit} />}
+      overlays={(
+        <>
+          {dialog ? (
+            <ProjectDialogModal
+              key={dialog}
+              kind={dialog}
+              title={title}
+              onClose={() => onDialog(null)}
+              onRename={(name) => (name === title ? Promise.resolve({ ok: true as const }) : actions.updateRepo(repo.id, { name }))}
+              onRemove={() => actions.removeRepo(repo.id)}
+            />
+          ) : null}
+          {bulk ? (
+            <TrashAllModal
+              entries={bulk}
+              onClose={() => setBulk(null)}
+              onConfirm={() => {
+                audit.trashAll(bulk);
+                setBulk(null);
+              }}
+            />
+          ) : null}
+        </>
+      )}
     >
-      <ProjectBranches {...props} />
+      <ProjectBranches {...props} audit={audit} onTrashAll={setBulk} />
     </DetailPaneShell>
+  );
+}
+
+function AuditNotice({ audit }: { audit: BranchAuditState }): JSX.Element | null {
+  const { notice } = audit;
+  const dismiss = (
+    <DetailPaneIconAction label="Dismiss" onClick={audit.dismiss}><Icon name="dismiss" /></DetailPaneIconAction>
+  );
+  if (notice?.kind === 'trashed') {
+    return (
+      <DetailPaneNotice
+        severity="success"
+        density="compact"
+        source="projects:trash"
+        actions={(
+          <>
+            <DetailPaneIconAction label={`Restore ${notice.label}`} tip="Restore" disabled={audit.acting}
+              onClick={() => audit.restore(notice.entryId, notice.label)}>
+              <Icon name="restore" />
+            </DetailPaneIconAction>
+            {dismiss}
+          </>
+        )}
+      >
+        {notice.worktreeRemoved ? `Moved ${notice.label} and its worktree to the trash` : `Moved ${notice.label} to the trash`}
+      </DetailPaneNotice>
+    );
+  }
+  if (notice?.kind === 'trashed-all') {
+    return (
+      <DetailPaneNotice severity="success" density="compact" source="projects:trash" actions={dismiss}>
+        {`Moved ${notice.count} branches to the trash`}
+      </DetailPaneNotice>
+    );
+  }
+  if (notice?.kind === 'error') {
+    return <DetailPaneNotice severity="error" density="compact" source="projects:trash" actions={dismiss}>{notice.text}</DetailPaneNotice>;
+  }
+  if (audit.loadError) {
+    return <DetailPaneNotice severity="error" density="compact" source="projects:audit">{`Branch audit could not be read: ${audit.loadError}`}</DetailPaneNotice>;
+  }
+  if (audit.audit && !audit.audit.worktree_inventory_known) {
+    return <DetailPaneNotice severity="warning" density="compact" source="projects:audit">Worktree inventory unknown</DetailPaneNotice>;
+  }
+  return null;
+}
+
+function TrashAllModal({ entries, onClose, onConfirm }: {
+  entries: readonly RepoAuditEntry[];
+  onClose(): void;
+  onConfirm(): void;
+}): JSX.Element {
+  const titleId = useId();
+  return (
+    <DetailPaneModal
+      open
+      onClose={onClose}
+      titleId={titleId}
+      title={`Move ${entries.length} branches to the trash`}
+      closeLabel="Close trash"
+      panelClassName="projects-overview__dialog"
+    >
+      <div className="projects-overview__dialog-form">
+        <div className="projects-overview__dialog-list">
+          {entries.map((entry) => (
+            <ReferenceRow
+              key={auditEntryLabel(entry)}
+              reference={<span className="projects-overview__branch-name">{auditEntryLabel(entry)}</span>}
+            />
+          ))}
+        </div>
+        <div className="projects-overview__dialog-actions">
+          <button type="button" className="btn btn--xs btn--ghost" onClick={onClose}>Cancel</button>
+          <button type="button" className="btn btn--xs btn--danger" autoFocus onClick={onConfirm}>Move to trash</button>
+        </div>
+      </div>
+    </DetailPaneModal>
   );
 }
 
@@ -175,33 +244,96 @@ function ProjectDialogModal({ kind, title, onClose, onRename, onRemove }: {
   );
 }
 
-/** The project's branches, grouped by the sidebar's Status field; protected first, then the most recently active. */
-function ProjectBranches({ repo, branches, links, actions }: ProjectOverviewProps): JSX.Element {
+/**
+ * The project's branches, grouped by the sidebar's Status field, protected first, then the most recently active;
+ * branches the audit marks safe to remove leave their status group for a last one, followed by detached worktrees.
+ */
+function ProjectBranches({ repo, branches, links, actions, audit, onTrashAll }: ProjectOverviewProps & {
+  audit: BranchAuditState;
+  onTrashAll(entries: readonly RepoAuditEntry[]): void;
+}): JSX.Element {
   const groups = useMemo(() => {
+    const entries = audit.audit?.entries ?? [];
+    const byBranch = new Map(entries.filter((entry) => entry.kind === 'branch' && entry.branch).map((entry) => [entry.branch!, entry]));
     const ordered = [...branches].sort((left, right) => (
       Number(isProtectedBranch(right)) - Number(isProtectedBranch(left)) || branchActivity(right) - branchActivity(left)
     ));
-    return BRANCH_STATUSES.map((status) => ({
-      key: status,
-      title: fieldValueLabel(STATUS_FIELD, status),
-      rows: ordered.filter((branch) => branchStatus(branch) === status).map((branch) => (
+    const removable = (branch: RepoBranch) => byBranch.get(branch.branch)?.classification === 'safe_candidate';
+    const row = (branch: RepoBranch) => {
+      const entry = byBranch.get(branch.branch);
+      return (
         <BranchReference
           key={branch.branch}
           repo={repo}
           branch={branch}
           links={links.get(branch.branch) ?? null}
+          action={entry ? <TrashAction entry={entry} audit={audit} /> : undefined}
           onSelect={() => actions.selectBranch(repo.id, branch.branch)}
         />
-      )),
-    }));
-  }, [actions, branches, links, repo]);
+      );
+    };
+    const safe = ordered.filter(removable);
+    const safeEntries = safe.map((branch) => byBranch.get(branch.branch)!).filter((entry) => audit.availability(entry).enabled);
+    const detached = entries.filter((entry) => entry.kind === 'detached_worktree');
+    return [
+      ...BRANCH_STATUSES.map((status) => ({
+        key: status,
+        title: fieldValueLabel(STATUS_FIELD, status),
+        rows: ordered.filter((branch) => !removable(branch) && branchStatus(branch) === status).map(row),
+      })),
+      {
+        key: 'safe',
+        title: 'Safe to remove',
+        actions: safeEntries.length >= 2 ? (
+          <span className="contextual-action-group contextual-action-group--persistent">
+            <ContextualAction aria-label="Move all safe branches to the trash" {...appTip('Move all to the trash')}
+              disabled={audit.acting} onClick={() => onTrashAll(safeEntries)}>
+              <Icon name="trash" size={14} />
+            </ContextualAction>
+          </span>
+        ) : undefined,
+        rows: safe.map(row),
+      },
+      {
+        key: 'detached',
+        title: 'Detached worktrees',
+        rows: detached.map((entry) => (
+          <ReferenceRow
+            key={auditEntryLabel(entry)}
+            className="projects-overview__branch projects-overview__branch--static"
+            reference={<span className="projects-overview__branch-name" {...appTip(auditEntryLabel(entry))}>{auditEntryLabel(entry)}</span>}
+            actions={<TrashAction entry={entry} audit={audit} />}
+          />
+        )),
+      },
+    ];
+  }, [actions, audit, branches, links, repo]);
   return <GroupedReferenceList groups={groups} />;
 }
 
-function BranchReference({ repo, branch, links, onSelect }: {
+function TrashAction({ entry, audit }: { entry: RepoAuditEntry; audit: BranchAuditState }): JSX.Element | null {
+  const availability = audit.availability(entry);
+  const label = `Move ${auditEntryLabel(entry)} to the trash`;
+  return (
+    <ContextualAction
+      aria-label={label}
+      aria-disabled={!availability.enabled || audit.acting || undefined}
+      {...appTip(availability.enabled ? 'Move to the trash' : availability.reason)}
+      onClick={(event) => {
+        event.stopPropagation();
+        if (availability.enabled && !audit.acting) audit.trash(entry);
+      }}
+    >
+      <Icon name="trash" size={14} />
+    </ContextualAction>
+  );
+}
+
+function BranchReference({ repo, branch, links, action, onSelect }: {
   repo: Repo;
   branch: RepoBranch;
   links: BranchLinks | null;
+  action?: ReactNode;
   onSelect(): void;
 }): JSX.Element {
   const issue = links?.issues[0];
@@ -214,6 +346,7 @@ function BranchReference({ repo, branch, links, onSelect }: {
     <ReferenceRow
       className="projects-overview__branch"
       onClick={onSelect}
+      actions={action}
       reference={(
         <button type="button" className="projects-overview__branch-name" aria-label={`Select branch ${branch.branch}`} {...appTip(branch.branch)}>
           {branch.branch}

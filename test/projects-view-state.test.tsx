@@ -87,52 +87,59 @@ describe('ProjectsView', () => {
     return mock;
   }
 
-  it('confirms one branch and announces a truthful branch-only result without resetting view state', async () => {
-    const safe = auditEntry('feature/safe', 'safe_candidate', { worktree_path: null });
-    let rescanResolved = false;
-    let resolveRescan!: () => void;
-    const rescanPromise = new Promise<void>((resolve) => {
-      resolveRescan = () => {
-        rescanResolved = true;
-        resolve();
-      };
-    });
-    const mockFetch = stubAuditFetch(() => rescanResolved ? [] : [safe], {
-      status: 201,
-      body: { entry: { id: 'trash-1' }, outcome: { worktree_removed: false, branch_removed: true, worktree_path: null } },
-    });
-    const onRescan = vi.fn(() => rescanPromise);
+  function renderOverview(branches: string[]): void {
     render(createElement(ProjectsView, {
       instance: mainInstance,
       repos: [repoFixture('r1', 'Repo One')],
-      branchesByRepo: { r1: [branchFixture('feature/safe'), branchFixture('other')] },
-      onRescan,
+      branchesByRepo: { r1: branches.map((branch) => branchFixture(branch)) },
+      onRescan: () => undefined,
       params: { repo: 'r1' },
     }));
+  }
 
-    await screen.findByText('Safe candidates');
-    const search = screen.getByRole('combobox', { name: 'Search branches' }) as HTMLInputElement;
-    fireEvent.change(search, { target: { value: 'feature' } });
-    fireEvent.click(screen.getByRole('button', { name: 'Run audit' }));
-    await waitFor(() => expect(mockFetch.mock.calls.filter(([input]) => String(input).includes('/audit')).length).toBe(2));
-    expect(screen.getByRole('tabpanel', { name: 'Branch audit' })).toBeTruthy();
-    fireEvent.click(screen.getByRole('button', { name: 'Review trash action' }));
-    fireEvent.click(screen.getByRole('button', { name: 'Confirm trash feature/safe' }));
-    expect((await screen.findByText(/Branch ref feature\/safe was removed/)).textContent).toContain('feature/safe');
-    expect(search.value).toBe('feature');
-    expect(screen.getByRole('tabpanel', { name: 'Branch audit' })).toBeTruthy();
-    await waitFor(() => expect(onRescan).toHaveBeenCalledTimes(1));
-    expect(mockFetch.mock.calls.filter(([input]) => String(input).includes('/audit')).length).toBe(2);
-    act(() => resolveRescan());
-    await waitFor(() => expect(mockFetch.mock.calls.filter(([input]) => String(input).includes('/audit')).length).toBe(3));
-    await waitFor(() => expect(screen.queryByRole('button', { name: 'Review trash action' })).toBeNull());
-    const trashCall = mockFetch.mock.calls.find(([input]) => String(input) === '/api/v1/trash');
-    expect(JSON.parse(String((trashCall?.[1] as RequestInit).body))).toMatchObject({ branch: 'feature/safe', reason: 'manual' });
+  const trashButton = (branch: string) => screen.findByRole('button', { name: `Move ${branch} to the trash` });
+
+  it('enables trash for a safe branch, and disables it with its reason for one with unique commits', async () => {
+    const mockFetch = stubAuditFetch([
+      auditEntry('feature/safe', 'safe_candidate'),
+      auditEntry('feature/unique', 'unique_commits', { reason: 'Has 2 commits not on main.' }),
+    ]);
+    renderOverview(['feature/safe', 'feature/unique']);
+    expect((await screen.findByRole('region', { name: 'Safe to remove' })).textContent).toContain('feature/safe');
+    const safe = await trashButton('feature/safe');
+    const unique = await trashButton('feature/unique');
+    expect(safe.getAttribute('aria-disabled')).toBeNull();
+    expect(unique.getAttribute('aria-disabled')).toBe('true');
+    expect(unique.getAttribute('data-app-tip')).toContain('Has 2 commits not on main.');
+    fireEvent.click(unique);
+    expect(mockFetch.mock.calls.some(([input]) => String(input) === '/api/v1/trash')).toBe(false);
   });
 
-  it('treats partial removal as an error while announcing completed removal facts', async () => {
-    const safe = auditEntry('feature/safe', 'safe_candidate');
-    stubAuditFetch([safe], {
+  it('trashes a branch at once, then restores the entry the trash returned', async () => {
+    let trashed = false;
+    const mockFetch = stubAuditFetch(() => trashed ? [] : [auditEntry('feature/safe', 'safe_candidate')], {
+      status: 201,
+      body: { entry: { id: 'trash-1' }, outcome: { worktree_removed: true, branch_removed: true, worktree_path: '/repo/one/worktrees/feature__safe' } },
+    });
+    renderOverview(['feature/safe', 'other']);
+    const search = screen.getByRole('combobox', { name: 'Search branches' }) as HTMLInputElement;
+    fireEvent.change(search, { target: { value: 'feature' } });
+    const button = await trashButton('feature/safe');
+    trashed = true;
+    fireEvent.click(button);
+    const restore = await screen.findByRole('button', { name: 'Restore feature/safe' });
+    const trashCall = mockFetch.mock.calls.find(([input]) => String(input) === '/api/v1/trash');
+    expect(JSON.parse(String((trashCall?.[1] as RequestInit).body))).toMatchObject({ branch: 'feature/safe', reason: 'manual' });
+    expect(search.value).toBe('feature');
+    fireEvent.click(restore);
+    await waitFor(() => expect(mockFetch.mock.calls.some(([input, init]) => (
+      String(input) === '/api/v1/trash/trash-1/restore' && (init as RequestInit | undefined)?.method === 'POST'
+    ))).toBe(true));
+    await waitFor(() => expect(screen.queryByRole('button', { name: 'Restore feature/safe' })).toBeNull());
+  });
+
+  it('reports a partial removal, worktree removed and branch kept, as an error', async () => {
+    stubAuditFetch([auditEntry('feature/safe', 'safe_candidate')], {
       status: 409,
       body: {
         error: 'snapshot is safe but local removal failed',
@@ -144,19 +151,12 @@ describe('ProjectsView', () => {
         } },
       },
     });
-    render(createElement(ProjectsView, {
-      instance: mainInstance,
-      repos: [repoFixture('r1', 'Repo One')],
-      branchesByRepo: { r1: [branchFixture('feature/safe')] },
-      onRescan: () => undefined,
-      params: { repo: 'r1' },
-    }));
-    await screen.findByText('Safe candidates');
-    fireEvent.click(screen.getByRole('button', { name: 'Review trash action' }));
-    fireEvent.click(screen.getByRole('button', { name: 'Confirm trash feature/safe' }));
+    renderOverview(['feature/safe']);
+    fireEvent.click(await trashButton('feature/safe'));
     const alert = await screen.findByRole('alert');
     expect(alert.textContent).toContain('/repo/one/worktrees/feature__safe');
-    expect(alert.textContent).toContain('feature/safe');
+    expect(alert.textContent).toContain('feature/safe was not removed');
+    expect(screen.queryByRole('button', { name: 'Restore feature/safe' })).toBeNull();
   });
 });
 

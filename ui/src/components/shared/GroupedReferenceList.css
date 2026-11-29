@@ -30,7 +30,9 @@
 
 .reference-row {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
+  grid-template-columns: minmax(0, 1fr);
+  grid-auto-columns: auto;
+  grid-auto-flow: column;
   align-items: start;
   gap: 8px;
 }
@@ -51,3 +53,12 @@
   gap: 8px;
   white-space: nowrap;
 }
+
+.reference-row__actions,
+.grouped-reference-list__actions {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.grouped-reference-list__actions { margin-left: auto; }
