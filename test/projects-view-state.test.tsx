@@ -195,9 +195,9 @@ it('keeps cold and failed project discovery distinct from successful empty resul
 it('writes only its own parameters, reads legacy compare links, and leaves other views\' URLs alone', async () => {
   const repos = [repoFixture('r1', 'Repo One'), repoFixture('r2', 'Repo Two')];
   const branchesByRepo = { r1: [branchFixture('main')], r2: [branchFixture('other')] };
-  vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => new Response(
-    JSON.stringify(String(input) === '/api/repos' ? repos : []), { headers: { 'content-type': 'application/json' } },
-  )));
+  vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => (/\/compare|\/commits\//.test(String(input))
+    ? new Response('{}', { status: 404, headers: { 'content-type': 'application/json' } })
+    : new Response(JSON.stringify(String(input) === '/api/repos' ? repos : []), { headers: { 'content-type': 'application/json' } }))));
   window.history.replaceState(null, '', '/projects?repo=r1&branch=main&compare=old..new&mode=range&sidebar=hidden&agent_session=bound&sentinel=a%26b%2Bc');
   const props = { repos, branchesByRepo, instance: mainInstance, onRescan: () => undefined };
   const view = render(createElement(RoutedProjectsView, props));

@@ -55,6 +55,11 @@
   flex: 0 0 auto;
 }
 
+/* The title shrinks, so a long title truncates instead of running under the actions. */
+.collapsible-panel__toggle > span {
+  min-width: 0;
+}
+
 .collapsible-panel__actions {
   display: inline-flex;
   align-items: center;

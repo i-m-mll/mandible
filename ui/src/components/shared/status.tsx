@@ -11,7 +11,7 @@ import {
   type TaskExecutorFreshness,
   type WorkUnitState,
 } from '../../../../src/contracts';
-import type { BriefingRoundProjection } from '../../api';
+import type { BriefingRoundProjection, RepoCommitClassification } from '../../api';
 import { Icon, type IconName } from '../icons/Icon';
 import { IssueProgressRing } from '../icons/IssueProgressRing';
 
@@ -111,6 +111,12 @@ export const STATES = {
     clean: state('Clean', 'success', 'stateStopped'),
     dirty: state('Dirty', 'warning', 'stateOpen'),
   } satisfies StatusTable<BranchState>,
+  /** Where a commit listed on a branch stands against the default branch. */
+  commitClass: {
+    unique: state('On this branch', 'running', 'stateCommitted'),
+    'pre-branch-point': state('Before the branch point', 'muted', 'stateCommitted'),
+    'merged-elsewhere': state('Merged into the default branch', 'success', 'stateDone'),
+  } satisfies StatusTable<RepoCommitClassification>,
   briefingRound: {
     open: state('Awaiting review', 'waiting', 'stateWaiting'),
     submitted: state('Submitted', 'success', 'stateDone'),

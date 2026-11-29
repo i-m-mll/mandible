@@ -16,7 +16,8 @@ import { BRANCH_DECLARATION, type BranchRow } from '../../types/entity-metadata'
 import { VIEW_SIDEBAR_GEOMETRY } from '../../view-sidebar-geometry';
 import type { ProjectsLinks } from './projects-links';
 import { isProtectedBranch, repoTitle, unpushedCount, type Repo, type RepoBranch } from './projects-model';
-import { isBranchBase, type CompareBase, type ProjectsActions, type ProjectsSelection } from './projects-state';
+import { branchCommands } from './projects-commands';
+import type { CompareBase, ProjectsActions, ProjectsSelection } from './projects-state';
 
 /** The id of a branch's sidebar row. Git branch names contain no colon. */
 export function branchRowId(repoId: string, branch: string): string {
@@ -153,27 +154,6 @@ export function ProjectsSidebar(props: ProjectsSidebarProps): JSX.Element {
     ];
   };
 
-  const branchCommands = (row: BranchRow, branch: RepoBranch, base: CompareBase | null): MandibleCommand[] => {
-    const pinnedHere = base !== null && isBranchBase(base) && base.rev === row.branch;
-    return [
-      {
-        id: `projects.base:${row.id}`, title: pinnedHere ? 'Clear compare base' : 'Set as compare base',
-        label: `${pinnedHere ? 'Clear compare base' : 'Set as compare base'} ${row.branch}`, enabled: true,
-        run: () => (pinnedHere
-          ? actions.clearBase(row.repoId)
-          : actions.setBase(row.repoId, { rev: row.branch, branch: row.branch })),
-      },
-      {
-        id: `projects.copyBranch:${row.id}`, title: 'Copy branch name', label: `Copy branch name ${row.branch}`, enabled: true,
-        run: () => props.onCopy(row.branch),
-      },
-      ...branch.worktree_path ? [{
-        id: `projects.copyWorktree:${row.id}`, title: 'Copy worktree path', label: `Copy worktree path of ${row.branch}`, enabled: true as const,
-        run: () => props.onCopy(branch.worktree_path!),
-      }] : [],
-    ];
-  };
-
   return (
     <ViewSidebar
       hidden={props.hidden}
@@ -270,7 +250,7 @@ export function ProjectsSidebar(props: ProjectsSidebarProps): JSX.Element {
               className={row.excluded ? 'projects-branch-row--excluded' : undefined}
               onSelect={() => actions.selectBranch(row.repoId, row.branch)}
               leading={<StatusIndicator entry={STATES.branch[branch.is_dirty ? 'dirty' : 'clean']} display="icon" />}
-              actions={place.actions(branchCommands(row, branch, base), `Branch actions for ${row.branch}`)}
+              actions={place.actions(branchCommands({ repoId: row.repoId, branch, base, actions, copy: props.onCopy }), `Branch actions for ${row.branch}`)}
               reorder={place.reorder}
               drag={place.drag}
               badges={(

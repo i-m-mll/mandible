@@ -1,5 +1,5 @@
 import { FadeText, StatusIndicator } from '@window-shell/react/indicators';
-import { useContext, useMemo, useRef, useState, type ReactNode } from 'react';
+import { Fragment, useContext, useMemo, useRef, useState, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { entityHref, type EntityKind } from '../../../../src/app-routes';
 import { command, useRegisterCommands, type MandibleCommand, type RegistryCommand } from '../../commands';
@@ -311,12 +311,7 @@ function EntityMenu({ identity, versions, menu, registered }: {
   menu: DetailPaneHeaderMenu | undefined;
   registered: boolean;
 }): JSX.Element {
-  const [open, setOpen] = useState(false);
   const [copyFailure, setCopyFailure] = useState<string | null>(null);
-  const triggerRef = useRef<HTMLButtonElement>(null);
-  const menuRef = useRef<HTMLDivElement>(null);
-  const close = () => setOpen(false);
-  const style = useAnchoredMenu({ open, anchorRef: triggerRef, menuRef, onDismiss: close, placement: 'bottom-end' });
   const id = identity.ref;
   const link = identity.link && new URL(entityHref(identity.link.entity, identity.link.ref), window.location.origin).href;
   const copyCommands = useMemo(() => {
@@ -337,29 +332,9 @@ function EntityMenu({ identity, versions, menu, registered }: {
   const versionCommands = useVersionFollowCommands(versions);
   const ownCommands = useMemo(() => [...copyCommands, ...versionCommands], [copyCommands, versionCommands]);
   useRegisterCommands(registered ? ownCommands : NO_COMMANDS);
-  const metadata = menu?.metadata ?? [];
   return (
     <div className="detail-pane-header__menu">
-      <DetailPaneMenuTrigger buttonRef={triggerRef} label="More" expanded={open} onClick={() => setOpen(current => !current)} />
-      {open && (
-        <div ref={menuRef} className="detail-pane-menu app-anchored-menu" role="menu" popover="manual" style={style}>
-          <CommandMenuItems commands={copyCommands} onClose={close} />
-          {versionCommands.length > 0 && <>
-            <div className="detail-pane-menu__separator" role="separator" />
-            <CommandMenuItems commands={versionCommands} onClose={close} />
-          </>}
-          {menu?.commands && menu.commands.length > 0 && <>
-            <div className="detail-pane-menu__separator" role="separator" />
-            <CommandMenuItems commands={menu.commands} onClose={close} />
-          </>}
-          {metadata.length > 0 && <>
-            <div className="detail-pane-menu__separator" role="separator" />
-            <dl className="detail-pane-menu__metadata">
-              {metadata.map(row => <div key={row.label}><dt>{row.label}</dt><dd>{row.value}</dd></div>)}
-            </dl>
-          </>}
-        </div>
-      )}
+      <DetailPaneEllipsisMenu groups={[copyCommands, versionCommands, menu?.commands ?? []]} metadata={menu?.metadata} />
       {copyFailure && (
         <DetailPaneNotice severity="error" density="compact" source="detail.copy"
           actions={<DetailPaneIconAction label="Dismiss" onClick={() => setCopyFailure(null)}><Icon name="dismiss" /></DetailPaneIconAction>}>
@@ -367,6 +342,44 @@ function EntityMenu({ identity, versions, menu, registered }: {
         </DetailPaneNotice>
       )}
     </div>
+  );
+}
+
+/**
+ * An ellipsis whose menu lists groups of commands, then metadata as label and value pairs, each part apart from the
+ * next. The entity header's ellipsis, and a compact header's `menu`.
+ */
+export function DetailPaneEllipsisMenu({ groups, metadata = [], label = 'More' }: {
+  groups: readonly (readonly MandibleCommand[])[];
+  metadata?: DetailPaneHeaderMenu['metadata'];
+  label?: string;
+}): JSX.Element {
+  const [open, setOpen] = useState(false);
+  const triggerRef = useRef<HTMLButtonElement>(null);
+  const menuRef = useRef<HTMLDivElement>(null);
+  const close = () => setOpen(false);
+  const style = useAnchoredMenu({ open, anchorRef: triggerRef, menuRef, onDismiss: close, placement: 'bottom-end' });
+  const filled = groups.filter((group) => group.length > 0);
+  return (
+    <>
+      <DetailPaneMenuTrigger buttonRef={triggerRef} label={label} expanded={open} onClick={() => setOpen(current => !current)} />
+      {open && (
+        <div ref={menuRef} className="detail-pane-menu app-anchored-menu" role="menu" popover="manual" style={style}>
+          {filled.map((group, index) => (
+            <Fragment key={index}>
+              {index > 0 && <div className="detail-pane-menu__separator" role="separator" />}
+              <CommandMenuItems commands={group} onClose={close} />
+            </Fragment>
+          ))}
+          {metadata.length > 0 && <>
+            {filled.length > 0 && <div className="detail-pane-menu__separator" role="separator" />}
+            <dl className="detail-pane-menu__metadata">
+              {metadata.map(row => <div key={row.label}><dt>{row.label}</dt><dd>{row.value}</dd></div>)}
+            </dl>
+          </>}
+        </div>
+      )}
+    </>
   );
 }
 
