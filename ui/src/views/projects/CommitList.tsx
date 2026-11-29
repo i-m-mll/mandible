@@ -11,7 +11,7 @@ import { SidebarSearchFilterHeader } from '../../components/shared/SidebarSearch
 import { DetailPaneNotice } from '../../components/shared/DetailPaneNotice';
 import { STATES } from '../../components/shared/status';
 import { formatRelativeTime } from '../../lib/format';
-import { isBranchBase, type CompareBase } from './projects-state';
+import { isBranchBase, type BranchFocus, type CompareBase } from './projects-state';
 
 const PAGE_SIZE = 50;
 const MAX_PAGE = 200;
@@ -113,11 +113,13 @@ export type CommitListProps = {
   base: CompareBase | null;
   /** The base's commit, once read. */
   baseCommit: RepoCommitDetail | null;
-  /** The selected commit's hash, or null for the default selection. */
-  selectedCommit: string | null;
+  /** Whether the branch's worktree has uncommitted changes to show. */
+  uncommitted: boolean;
+  /** The selected commit or the uncommitted changes, or null for the default selection. */
+  focus: BranchFocus | null;
   query: string;
   onQueryChange(query: string): void;
-  onSelect(commit: string | null): void;
+  onSelect(focus: BranchFocus | null): void;
   onSetBase(base: CompareBase | null): void;
   onSelectBase(): void;
   onCopy(text: string): void;
@@ -126,9 +128,9 @@ export type CommitListProps = {
   readable: boolean;
 };
 
-/** The commit column: commit search, the compare base, All changes, and the branch's commits. */
+/** The commit column: commit search, the compare base, uncommitted changes, All changes, and the branch's commits. */
 export function CommitList(props: CommitListProps): JSX.Element {
-  const { repoId, branch, isDefault, base, baseCommit, selectedCommit, query, onSelect, onSetBase } = props;
+  const { repoId, branch, isDefault, base, baseCommit, focus, query, onSelect, onSetBase } = props;
   const [searchOpen, setSearchOpen] = useState(query !== '');
   const searchQuery = useDebounced(query.trim(), QUERY_DEBOUNCE_MS);
   const searching = searchQuery !== '';
@@ -138,7 +140,7 @@ export function CommitList(props: CommitListProps): JSX.Element {
 
   const commits = pages?.commits ?? [];
   const newest = commits[0]?.hash ?? null;
-  const selectedHash = selectedCommit ?? (isDefault && !searching ? newest : null);
+  const selectedHash = focus?.kind === 'commit' ? focus.rev : focus === null && isDefault && !searching ? newest : null;
   const baseHash = base === null ? null : isBranchBase(base) ? null : base.rev;
   const searchRef = useRef<HTMLDivElement>(null);
   useEffect(() => {
@@ -160,7 +162,7 @@ export function CommitList(props: CommitListProps): JSX.Element {
         selectionLabel={`Select commit ${commit.short_hash} ${commit.message}`}
         selected={commit.hash === selectedHash}
         ariaCurrent={commit.hash === selectedHash ? 'true' : undefined}
-        onSelect={() => onSelect(commit.hash)}
+        onSelect={() => onSelect({ kind: 'commit', rev: commit.hash })}
         leading={<StatusIndicator entry={STATES.commitClass[commit.classification]} display="icon" />}
         detail={<CommitFacts hash={commit.short_hash} date={commit.date} author={commit.author} />}
         badges={pinned ? <SidebarItemBadge tip="Compare base" ariaLabel="Compare base"><Icon name="pin" size={12} /></SidebarItemBadge> : undefined}
@@ -265,13 +267,24 @@ export function CommitList(props: CommitListProps): JSX.Element {
         {base !== null ? (
           <BaseRow base={base} commit={baseCommit} branch={branch} onSelect={props.onSelectBase} onClear={() => onSetBase(null)} />
         ) : null}
+        {props.uncommitted ? (
+          <SidebarItemRow
+            itemId="uncommitted"
+            label="Uncommitted changes"
+            selectionLabel="Select uncommitted changes"
+            selected={focus?.kind === 'uncommitted'}
+            ariaCurrent={focus?.kind === 'uncommitted' ? 'true' : undefined}
+            onSelect={() => onSelect({ kind: 'uncommitted' })}
+            leading={<StatusIndicator entry={STATES.branch.dirty} display="icon" />}
+          />
+        ) : null}
         {!isDefault ? (
           <SidebarItemRow
             itemId="all"
             label="All changes"
             selectionLabel="Select all changes"
-            selected={selectedCommit === null}
-            ariaCurrent={selectedCommit === null ? 'true' : undefined}
+            selected={focus === null}
+            ariaCurrent={focus === null ? 'true' : undefined}
             onSelect={() => onSelect(null)}
             leading={<Icon name="diff" size={14} />}
             badges={<SidebarItemBadge tip={`${props.uniqueCount} commits on this branch`}>{props.uniqueCount}</SidebarItemBadge>}

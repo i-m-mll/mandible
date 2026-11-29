@@ -238,9 +238,9 @@ export function ProjectsView({
     };
     return {
       selectOverview: (repo) => navigate(moveTo(location, memory, { kind: 'overview', repo })),
-      selectBranch: (repo, branch, commit = null) => navigate(moveTo(location, memory, { kind: 'branch', repo, branch, commit })),
-      selectCommit: (commit) => {
-        if (location.selection.kind === 'branch') navigate({ ...location, selection: { ...location.selection, commit } });
+      selectBranch: (repo, branch, focus = null) => navigate(moveTo(location, memory, { kind: 'branch', repo, branch, focus })),
+      selectFocus: (focus) => {
+        if (location.selection.kind === 'branch') navigate({ ...location, selection: { ...location.selection, focus } });
       },
       setBase: (repo, base) => setBase(repo, base),
       clearBase: (repo) => setBase(repo, null),
@@ -371,9 +371,7 @@ export function ProjectsView({
         <DetailPaneNotice severity="error" source="projects:links" title="Branch links could not be loaded">{linksError}</DetailPaneNotice>
       ) : null}
       {push.authPending ? (
-        <DetailPaneNotice severity="info" source="projects:push-auth" title="Push is waiting for authentication">
-          Touch your security key or check your SSH agent.
-        </DetailPaneNotice>
+        <DetailPaneNotice severity="info" source="projects:push-auth">Push is waiting for authentication</DetailPaneNotice>
       ) : null}
       {push.message ? (
         <DetailPaneNotice severity="success" source="projects:push" density="compact">{push.message}</DetailPaneNotice>

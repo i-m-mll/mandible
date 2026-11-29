@@ -14,7 +14,7 @@ import { branchFooter } from './BranchFooter';
 import { ChangesPane } from './ChangesPane';
 import { useKeyedRead } from './use-keyed-read';
 import { CommitList } from './CommitList';
-import { changesTarget, compareRequest } from './branch-diff';
+import { changesTarget, compareRequest, hasUncommittedChanges, shownFocus } from './branch-diff';
 import { branchCommands } from './projects-commands';
 import type { BranchLinks } from './projects-links';
 import { isDefaultBranch, repoTitle, unavailableReason, unpushedCount, type Repo, type RepoBranch } from './projects-model';
@@ -62,7 +62,9 @@ export function BranchPane({ repo, branch, links, selection, base, actions, inst
     scanGeneration,
     (signal) => getRepoCommit(repo.id, base!.rev, signal),
   );
-  const target = changesTarget(selection.commit, branch.branch, isDefault);
+  const uncommitted = hasUncommittedChanges(branch);
+  const focus = shownFocus(selection.focus, uncommitted);
+  const target = changesTarget(focus, branch.branch, isDefault);
   const request = compareRequest(target, { branch: branch.branch, defaultBranch, base });
 
   const unpushed = unpushedCount(branch);
@@ -114,15 +116,16 @@ export function BranchPane({ repo, branch, links, selection, base, actions, inst
           uniqueCount={branch.ahead_default}
           base={base}
           baseCommit={baseCommit && 'value' in baseCommit ? baseCommit.value : null}
-          selectedCommit={selection.commit}
+          uncommitted={uncommitted}
+          focus={focus}
           query={queries[branch.branch] ?? ''}
           onQueryChange={(query) => setQueries((current) => ({ ...current, [branch.branch]: query }))}
-          onSelect={actions.selectCommit}
+          onSelect={actions.selectFocus}
           onSetBase={(next) => (next === null ? actions.clearBase(repo.id) : actions.setBase(repo.id, next))}
           onSelectBase={() => {
             if (base === null) return;
             const commit = baseCommit && 'value' in baseCommit ? baseCommit.value.hash : base.rev;
-            actions.selectBranch(repo.id, base.branch, commit);
+            actions.selectBranch(repo.id, base.branch, { kind: 'commit', rev: commit });
           }}
           onCopy={copy}
           generation={scanGeneration}

@@ -10,6 +10,7 @@ import {
   type TrashCreateOutcome,
 } from '../../api';
 import { useViewActive } from '../../app-shell';
+import { appTip } from '../../components/shared/AppHoverTips';
 import { DetailPaneNotice } from '../../components/shared/DetailPaneNotice';
 import { REPOS_SCAN_SKIP_WINDOW_MS } from '../../../../src/contracts';
 
@@ -100,7 +101,6 @@ function trashOutcomeText(
 }
 
 export function BranchAuditPanel({
-  repoTitle,
   audit,
   loadState,
   unavailableReason,
@@ -114,7 +114,6 @@ export function BranchAuditPanel({
   onCancel,
   onTrash,
 }: {
-  repoTitle: string;
   audit: RepoAudit | null;
   loadState: AuditLoadState;
   unavailableReason: string | null;
@@ -147,27 +146,15 @@ export function BranchAuditPanel({
           className="btn btn--xs btn--ghost"
           disabled={loadState.loading || unavailableReason !== null}
           onClick={onRefresh}
-          title={unavailableReason ?? 'Run a live Git branch audit'}
+          {...appTip(unavailableReason ?? 'Run a live Git branch audit')}
         >
-          {loadState.loading ? 'Auditing\u2026' : 'Run audit'}
+          Run audit
         </button>
       </div>
-          {audit?.maintenance_issue_note ? (
-            <p className="projects-audit__maintenance-note">
-              {audit.maintenance_issue_note}
-              {audit.maintenance_issue_ref ? ` (${audit.maintenance_issue_ref})` : ''}
-            </p>
-          ) : null}
           {audit && !audit.worktree_inventory_known ? (
-            <p className="projects-audit-entry__disabled" role="status">
-              Worktree inventory is unknown. Preserve all entries until a refresh succeeds.
-            </p>
+            <DetailPaneNotice severity="warning" placement="inline" density="compact">Worktree inventory unknown</DetailPaneNotice>
           ) : null}
-          {unavailableReason ? null : loadState.loading && !audit ? (
-            <div className="empty-state">Auditing {repoTitle}\u2026</div>
-          ) : entries.length === 0 ? (
-            <div className="empty-state">No local branch or worktree audit entries.</div>
-          ) : (
+          {unavailableReason ? null : (
             AUDIT_GROUPS.map((group) => {
               const groupEntries = entries.filter((entry) =>
                 group.classifications.includes(entry.classification));
@@ -212,7 +199,7 @@ export function BranchAuditPanel({
                               type="button"
                               className="btn btn--xs btn--danger-outline"
                               disabled={!actionEnabled || actingKey !== null}
-                              aria-describedby={!actionEnabled ? `${domId}-disabled-reason` : undefined}
+                              {...appTip(disabledReason ?? 'Review trash action')}
                               onClick={() => onConfirm(key)}
                             >
                               Review trash action
@@ -236,11 +223,6 @@ export function BranchAuditPanel({
                           <div className="projects-audit-entry__command">
                             <strong>Command:</strong> <code>{entry.trash_command || 'No cleanup command authorized'}</code>
                           </div>
-                          {!actionEnabled ? (
-                            <p id={`${domId}-disabled-reason`} className="projects-audit-entry__disabled">
-                              Action disabled: {disabledReason}
-                            </p>
-                          ) : null}
                           {confirming ? (
                             <div
                               className="projects-audit-confirm"

@@ -128,7 +128,6 @@ export function ProjectOverview(props: ProjectOverviewProps): JSX.Element {
             summary: audit.audit ? { text: String(audit.audit.entries.length) } : undefined,
             panel: (
               <BranchAuditPanel
-                repoTitle={title}
                 audit={audit.audit}
                 loadState={audit.loadState}
                 unavailableReason={audit.canAudit ? null : `Live branch audit is ${capability.toLowerCase()}`}

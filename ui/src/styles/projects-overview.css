@@ -100,20 +100,12 @@
 
 .projects-audit__actions > .detail-pane-notice { flex: 1; }
 
-.projects-audit__maintenance-note,
 .projects-audit-entry__reason,
-.projects-audit-entry__disabled,
 .projects-audit-confirm p {
   margin: 0;
   color: var(--text-muted);
   font-size: 12px;
   line-height: 1.5;
-}
-
-.projects-audit__maintenance-note {
-  padding: 8px 10px;
-  border-left: 3px solid var(--accent-blue);
-  background: rgba(77, 163, 255, 0.07);
 }
 
 .projects-audit-group {
@@ -201,16 +193,9 @@
 }
 
 .projects-audit-entry__blockers,
-.projects-audit-entry__command,
-.projects-audit-entry__disabled {
+.projects-audit-entry__command {
   font-size: 11px;
   overflow-wrap: anywhere;
-}
-
-.projects-audit-entry__disabled {
-  padding: 7px 8px;
-  border: 1px dashed var(--neutral-alpha-10);
-  border-radius: 6px;
 }
 
 .projects-audit-confirm {

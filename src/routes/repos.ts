@@ -44,7 +44,8 @@ function parsePositiveInteger(value: string | undefined, fallback: number): numb
 function parseCompareRequest(mode: string | undefined, from: string | undefined, to: string | undefined): RepoCompareRequest | string {
   if (!to) return "missing compare endpoint to";
   if (mode === "commit") return { mode, to };
-  if (mode !== "merge-base" && mode !== "pair") return "compare mode must be merge-base, pair or commit";
+  if (mode === "worktree") return { mode, to };
+  if (mode !== "merge-base" && mode !== "pair") return "compare mode must be merge-base, pair, commit or worktree";
   if (!from) return "missing compare endpoint from";
   return { mode, from, to };
 }
