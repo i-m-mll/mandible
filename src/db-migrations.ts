@@ -47,6 +47,7 @@ import {
   ISSUE_EVENT_READ_INDEX_SQL,
   createFreshSchemaBaseline,
   USER_SETTINGS_SCHEMA_SQL,
+  SUBAGENT_SPAWN_TASKS_SCHEMA_SQL,
 } from "./db-baseline.js";
 import type { Db } from "./db.js";
 import { AUTH_SNAPSHOT_SHAPE_V212, AUTH_SNAPSHOT_SHAPE_V221, AUTH_SNAPSHOT_SHAPE_V238, AUTH_SNAPSHOT_SHAPE_V240, authRequestSnapshot } from "./auth-request-snapshot.js";
@@ -2543,6 +2544,7 @@ export const MIGRATIONS: readonly Migration[] = [
     "UPDATE OR IGNORE settings SET key = 'sidebar.group_limit' WHERE key = 'conversations.sidebar_group_limit'",
     "DELETE FROM settings WHERE key = 'conversations.sidebar_group_limit'",
   ] },
+  { version: 264, name: "subagent_spawn_tasks", statements: [SUBAGENT_SPAWN_TASKS_SCHEMA_SQL] },
 ];
 
 /**

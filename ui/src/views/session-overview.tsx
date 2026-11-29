@@ -24,8 +24,7 @@ import {
   type SessionOverview,
   type SessionOverviewAmbiguous,
   type SessionOverviewConversation,
-  type SessionOverviewLinkedIssue,
-  type SessionOverviewWorkUnit,
+  type SessionOverviewIssue,
   type SessionSummary,
 } from '../api';
 import { currentRoute, replaceRoute, routeWithParams, shortRouteId, viewHref } from '../routing';
@@ -122,7 +121,7 @@ function sessionLabel(session: SessionSummary): string {
   return session.provider ? `${session.provider.charAt(0).toUpperCase()}${session.provider.slice(1)} session` : 'Session';
 }
 
-function IssueRow({ issue }: { issue: SessionOverviewLinkedIssue }): JSX.Element {
+function IssueRow({ issue }: { issue: SessionOverviewIssue }): JSX.Element {
   const shortId = issue.short_id || issue.issue_id.slice(0, 7);
   const resourceRef = `issue:${shortId}`;
   return (
@@ -134,16 +133,16 @@ function IssueRow({ issue }: { issue: SessionOverviewLinkedIssue }): JSX.Element
       <td>
         <StatusIndicator entry={issueState(issue)} display="icon" />
       </td>
-      <td>{issue.link_type}</td>
+      <td>{issue.link_types.join(', ')}</td>
       <td>{formatTimestamp(issue.last_seen_at ?? issue.created_at)}</td>
     </tr>
   );
 }
 
-function WorkUnitRow({ unit }: { unit: SessionOverviewWorkUnit }): JSX.Element {
+function WorkUnitRow({ issue, unit }: { issue: SessionOverviewIssue; unit: SessionOverviewIssue['work_units'][number] }): JSX.Element {
   return (
     <tr>
-      <td>{unit.issue_id.slice(0, 7)}</td>
+      <td>{issue.short_id}</td>
       <td>{unit.repo_id}</td>
       <td className="session-overview__cell-grow">{unit.branch ?? '—'}</td>
       <td>
@@ -327,23 +326,23 @@ function OverviewSections({ overview }: { overview: SessionOverview }): JSX.Elem
       <SectionTable
         label="Linked issues"
         columns={['Issue', 'Title', 'Status', 'Link', 'Last seen']}
-        count={overview.linked_issues.items.length}
+        count={overview.issues.items.length}
         emptyText="No explicit ledger issue links for this session."
       >
-        {overview.linked_issues.items.map((issue) => (
-          <IssueRow key={`${issue.issue_id}:${issue.link_type}`} issue={issue} />
+        {overview.issues.items.map((issue) => (
+          <IssueRow key={issue.issue_id} issue={issue} />
         ))}
       </SectionTable>
 
       <SectionTable
         label="Work units"
         columns={['Issue', 'Repo', 'Branch', 'State', 'Kind', 'Created']}
-        count={overview.work_units.items.length}
+        count={overview.issues.items.reduce((count, issue) => count + issue.work_units.length, 0)}
         emptyText="No work units held by this session or its descendants."
       >
-        {overview.work_units.items.map((unit) => (
-          <WorkUnitRow key={unit.id} unit={unit} />
-        ))}
+        {overview.issues.items.flatMap((issue) => issue.work_units.map((unit) => (
+          <WorkUnitRow key={unit.id} issue={issue} unit={unit} />
+        )))}
       </SectionTable>
 
       <SectionTable

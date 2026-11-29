@@ -278,6 +278,8 @@ export const REPRODUCIBLE_OR_RUNTIME_TABLES = [
   "work_repos",
   "push_history",
   "conversation_ingest_state",
+  // Spawn descriptions read from parent transcripts at ingestion.
+  "subagent_spawn_tasks",
   "workflow_ingest_state",
   "graph_entities",
   "graph_edges",

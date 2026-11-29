@@ -20,7 +20,7 @@ function overview(id: string): SessionOverview {
       started_at: null, ended_at: null, last_activity: null, process: null,
     },
     children: { items: [], truncated: false, depth_limit: 4, count_limit: 100 },
-    linked_issues: { items: [] }, work_units: { items: [], includes_descendants: true },
+    issues: { items: [] },
     conversations: { items: [], limit: 100 },
   };
 }

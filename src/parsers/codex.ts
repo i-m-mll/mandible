@@ -1040,6 +1040,7 @@ export class CodexParser implements ConversationParser {
       parent: lineage.parent ?? delegatedParent,
       opening,
       createdByAgent,
+      spawnTasks: [],
       blocks,
       ...(options.sourceSnapshot ? { sourceSnapshot: options.sourceSnapshot } : {}),
     };

@@ -2217,6 +2217,7 @@ function mergeAppendConversationMetadata(
     parent: result.parent,
     opening: result.opening,
     createdByAgent: result.createdByAgent,
+    spawnTasks: result.spawnTasks,
     blocks: result.blocks,
     ...(result.providerTitle ? { providerTitle: result.providerTitle } : {}),
     ...(result.providerTitleSource ? { providerTitleSource: result.providerTitleSource } : {}),

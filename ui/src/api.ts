@@ -18,13 +18,19 @@ import { readRestartSnapshot, writeRestartSnapshot } from './query/snapshots';
 import { browserResourceKeys, browserResourceKeysForEvent, refreshBrowserResources } from './query/browserResources';
 import { LIST_ENVELOPE_KEYS } from '../../src/contracts';
 import { INTERFACE_NOTE_CHANGED_EVENT } from "../../src/interface-notes/contract";
-import type { IssueStateFacts, ResolveRefResponse, SessionDescendant, SessionSummary } from '../../src/contracts';
+import type { ResolveRefResponse, SessionOverview, SessionOverviewAmbiguous } from '../../src/contracts';
 import type { DiffFilePair, GitChangeFile } from '../../src/contracts';
 import type { RequestReviewDraft, ReviewDraftMutation, ReviewDraftStamp } from "../../src/feedback/request-draft-types";
 import type { WorkCompareResult } from '../../src/work-scanner';
 export type { WorkCompareResult } from '../../src/work-scanner';
 import type { EntityKind } from '../../src/app-routes';
 export type { SessionDescendant, SessionSummary } from '../../src/contracts';
+export type {
+  SessionOverview,
+  SessionOverviewAmbiguous,
+  SessionOverviewConversation,
+  SessionOverviewIssue,
+} from '../../src/contracts';
 import { browserSessionFetch } from './client-auth-token';
 import { INTERFACE_NOTES_EMBED, type EmbedGrant } from '../../src/interface-notes/contract';
 import { ROUTE_DATA_FRESH_MS } from './query/policy';
@@ -825,71 +831,6 @@ export async function getSessions<T>(query?: string, read: CachedRead<T[]> = {})
   });
   return normalizeList(payload);
 }
-
-// The Session Overview of any session alias, or of an alias prefix naming
-// several sessions, which answers with the candidates.
-export type SessionOverviewLinkedIssue = IssueStateFacts & {
-  issue_id: string;
-  short_id: string;
-  title: string;
-  worker_status: string;
-  kind: string;
-  link_type: string;
-  source: string;
-  created_at: number;
-  last_seen_at: number | null;
-};
-
-export type SessionOverviewWorkUnit = {
-  id: string;
-  issue_id: string;
-  ledger_issue_id: string | null;
-  repo_id: string;
-  branch: string | null;
-  kind: string;
-  state: string;
-  assigned_session_id: string | null;
-  provider: string | null;
-  provider_session_id: string | null;
-  worker_provider_session_id: string | null;
-  created_at: number;
-  resolved_at: number | null;
-};
-
-export type SessionOverviewConversation = {
-  id: string;
-  source: string;
-  title: string;
-  session_id: string;
-  started_at: string;
-  ended_at: string | null;
-  block_count: number;
-  model: string | null;
-  branch: string | null;
-  cwd: string | null;
-};
-
-export type SessionOverview = {
-  as_of: number;
-  status: 'resolved';
-  session: SessionSummary;
-  children: {
-    items: SessionDescendant[];
-    truncated: boolean;
-    depth_limit: number;
-    count_limit: number;
-  };
-  linked_issues: { items: SessionOverviewLinkedIssue[] };
-  work_units: { includes_descendants: boolean; items: SessionOverviewWorkUnit[] };
-  conversations: { limit: number; items: SessionOverviewConversation[] };
-};
-
-export type SessionOverviewAmbiguous = {
-  as_of: number;
-  status: 'ambiguous';
-  truncated: boolean;
-  candidates: SessionSummary[];
-};
 
 export async function getSessionOverview(
   sessionRef: string,
