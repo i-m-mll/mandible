@@ -44,7 +44,7 @@ If you find violations of any of any of these project instructions: It's Always 
 
 When Mandible interface or lifecycle behavior changes, check the current global instructions and Mandible skill for affected workflows; propose necessary policy updates in the dotfiles repository. Keep user-specific workflow conventions out of product mechanisms; see [contract vs. policy](docs/contract-vs-policy.md).
 
-Dotfiles can depend on Mandible, but Mandible cannot depend on dotfiles. If something in dotfiles ought to be available to all users of Mandible, propose so to the user.
+Dotfiles can depend on Mandible, but Mandible cannot depend on dotfiles other than its own. If something in dotfiles ought to be available to all users of Mandible, propose so to the user.
 
 Before ad hoc migration or repair of live data, take a fresh, consistent full SQLite online backup into durable storage such as `~/.mandible/backups/`.  Scheduled metadata backups are separate and do not guarantee a pre-migration snapshot. Test migrations on private fixtures or copies, never the live database; see the [test policy](test/README.md). New or ad hoc repairs should default to a dry run and check integrity in scope or compare foreign-key violations before and after, so unrelated pre-existing violations do not block valid repairs.
 
