@@ -87,6 +87,7 @@ import { readGitCommitFacts } from "./git-object-facts.js";
 import {
   canonicalizeChangeMessage,
   authDescriptionRequirement,
+  mergeTitleRequirement,
   changeMessageDigest,
   isCanonicalChangeMessage,
   validateCanonicalChangeMessage,
@@ -2099,6 +2100,8 @@ export class AuthQueue {
       }
       const descriptionError = authDescriptionRequirement(payload);
       if (descriptionError) throw { status: 400, message: descriptionError };
+      const titleError = (payload.type ?? "merge") === "merge" ? mergeTitleRequirement(payload.title) : null;
+      if (titleError) throw { status: 400, message: titleError };
       const canonical = this.resolveCanonicalChangeMessage(
         payload.commit_message ?? null, payload.canonical_message === true,
         { verification: payload.verification },
@@ -3803,6 +3806,11 @@ export class AuthQueue {
             };
           }
         }
+      }
+
+      if (effectiveType === "merge" && ("title" in payload || "type" in payload)) {
+        const titleError = mergeTitleRequirement(payload.title ?? request.title);
+        if (titleError) throw { status: 400, message: titleError };
       }
 
       for (const field of allowedFields) {

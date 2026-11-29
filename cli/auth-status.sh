@@ -1,4 +1,4 @@
-source "${MANDIBLE_CLI_DIR:-$MANDIBLE_COMMAND_SYNTAX_DIR}/auth-status.generated.sh"
+source "${MANDIBLE_CLI_DIR:-$MANDIBLE_COMMAND_SYNTAX_DIR}/auth-contract.generated.sh"
 
 # Response is the canonical request shape, including for SSE's data envelope.
 # In-flight responses are silent so callers can continue waiting.

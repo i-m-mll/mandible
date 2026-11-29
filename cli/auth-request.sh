@@ -7,7 +7,7 @@
 #
 # Required:
 #   <branch>                Source branch (merge requests only)
-#   --title <text>          Dashboard title
+#   --title <text>          Request title; for a merge, the commit subject (at most 72 characters)
 #
 # Description, required for every approval type:
 #   --message <text>        Authored review document (mutually exclusive with
