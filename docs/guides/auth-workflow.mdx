@@ -44,8 +44,9 @@ The command returns once the request is submitted. Auth results reach the submit
 
 `change-message.md` holds the agent-authored change message: an outcome line,
 then a short `Why:` paragraph, and an optional `Caveats:` section for any
-post-merge manual step. The CLI adds the merge subject prefix and the
-`Verification:` section. Requests carry no separate spec; a substantial design
+post-merge manual step. The CLI makes the subject `Merge <branch>: <title>`
+from the request title (at most 72 characters), puts the message in the body,
+and adds the `Verification:` section. Requests carry no separate spec; a substantial design
 belongs in a tracked document registered as an artifact and linked to the
 issue.
 

@@ -30,7 +30,7 @@ const seeded = JSON.stringify({ version: 1, theme: 'dark', overrides: { dark: { 
 
 function Harness({ role = 'preview', instanceId = previewInstance.instance_id, open = true, glassAvailable = false }: { role?: string; instanceId?: string; open?: boolean; glassAvailable?: boolean }) {
   const preview = useChromeAppearancePreview({ role, instance_id: instanceId }, 'light', glassAvailable);
-  return <AppFrame commands={frameCommands()} chromeAppearance={preview.themes} rail={null} headerHostRef={null} hasMainHeader={false}
+  return <AppFrame commands={frameCommands()} chromeAppearance={preview.themes} rail={null} headerHostRef={null} rightHeaderHostRef={null} hasMainHeader={false}
     viewSidebarAvailable={false} viewSidebarOpen={false} rightSidebarAvailable={false} rightSidebarOpen={false}>
     <span aria-label="theme override">{preview.themeOverride ?? 'none'}</span>
     {open && preview.controller ? <><ChromeAppearanceControls controller={preview.controller} /><ChromeAppearanceActions controller={preview.controller} /></> : null}
@@ -38,7 +38,7 @@ function Harness({ role = 'preview', instanceId = previewInstance.instance_id, o
 }
 
 beforeEach(() => {
-  vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} });
+  vi.stubGlobal('ResizeObserver', class { observe() {} unobserve() {} disconnect() {} });
 });
 
 afterEach(() => cleanup());

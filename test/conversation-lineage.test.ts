@@ -156,8 +156,8 @@ describe("conversation lineage", () => {
     ).run();
     fs.rmSync(childB);
     const registry = new SqliteDatabase(path.join(tempDir, ".codex", "state_5.sqlite"));
-    registry.exec("CREATE TABLE threads (id TEXT PRIMARY KEY, source TEXT NOT NULL, thread_source TEXT, agent_nickname TEXT)");
-    registry.prepare("INSERT INTO threads VALUES (?, ?, 'subagent', 'Locke')").run(
+    registry.exec("CREATE TABLE threads (id TEXT PRIMARY KEY, source TEXT NOT NULL, thread_source TEXT, agent_nickname TEXT, agent_path TEXT)");
+    registry.prepare("INSERT INTO threads VALUES (?, ?, 'subagent', 'Locke', NULL)").run(
       CHILD_B,
       JSON.stringify({ subagent: { thread_spawn: { parent_thread_id: ROOT, depth: 1, agent_nickname: "Locke" } } }),
     );

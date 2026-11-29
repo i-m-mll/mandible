@@ -3,7 +3,7 @@ import { cleanup, render } from './helpers/dom.js';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { UserBubble } from '../ui/src/components/message-blocks/UserBubble';
 
-beforeEach(() => vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} }));
+beforeEach(() => vi.stubGlobal('ResizeObserver', class { observe() {} unobserve() {} disconnect() {} }));
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
 
 const context = `<in-app-browser-context source="ambient-ui-state">

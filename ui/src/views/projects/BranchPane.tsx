@@ -11,18 +11,25 @@ import { DetailPaneShell } from '../../components/shared/DetailPaneShell';
 import { SidebarItemBadge } from '../../components/shared/SidebarItemRow';
 import { STATES } from '../../components/shared/status';
 import { branchFooter } from './BranchFooter';
-import { ChangesPane } from './ChangesPane';
+import { ChangesColumn, ChangesPane } from './ChangesPane';
 import { useKeyedRead } from './use-keyed-read';
 import { CommitList } from './CommitList';
 import { changesTarget, compareRequest, hasUncommittedChanges, shownFocus } from './branch-diff';
 import { branchCommands } from './projects-commands';
 import type { BranchLinks } from './projects-links';
-import { isDefaultBranch, repoTitle, unavailableReason, unpushedCount, type Repo, type RepoBranch } from './projects-model';
+import { ProjectHeader } from './ProjectHeader';
+import type { ProjectDialogKind } from './projects-commands';
+import { isDefaultBranch, unavailableReason, type Repo, type RepoBranch, type RepoPushState } from './projects-model';
 import type { BranchSelection, CompareBase, ProjectsActions } from './projects-state';
 
 export type BranchPaneProps = {
   repo: Repo;
   branch: RepoBranch;
+  /** The repository's branches, which its Push sends. */
+  branches: readonly RepoBranch[];
+  push: RepoPushState;
+  /** Opens a project dialog, which the project overview shows. */
+  onProjectDialog(dialog: ProjectDialogKind): void;
   /** Null while the branch has no work unit, or links are not loaded. */
   links: BranchLinks | null;
   selection: BranchSelection;
@@ -39,8 +46,9 @@ function errorText(error: unknown): string {
 }
 
 /** A branch: its commits beside the changes of the selected commit or of the whole branch, and its references. */
-export function BranchPane({ repo, branch, links, selection, base, actions, instance, scanGeneration }: BranchPaneProps): JSX.Element {
-  const title = `${repoTitle(repo)} / ${branch.branch}`;
+export function BranchPane({ repo, branch, branches, push, onProjectDialog, links, selection, base, actions, instance, scanGeneration }: BranchPaneProps): JSX.Element {
+  const title = branch.branch;
+  const [commitColumn, setCommitColumn] = useState<HTMLElement | null>(null);
   const isDefault = isDefaultBranch(repo, branch);
   const defaultBranch = repo.default_branch || branch.default_branch;
   const [queries, setQueries] = useState<Readonly<Record<string, string>>>({});
@@ -62,12 +70,16 @@ export function BranchPane({ repo, branch, links, selection, base, actions, inst
     scanGeneration,
     (signal) => getRepoCommit(repo.id, base!.rev, signal),
   );
+  const selectBase = () => {
+    if (base === null) return;
+    const commit = baseCommit && 'value' in baseCommit ? baseCommit.value.hash : base.rev;
+    actions.selectBranch(repo.id, base.branch, { kind: 'commit', rev: commit });
+  };
   const uncommitted = hasUncommittedChanges(branch);
   const focus = shownFocus(selection.focus, uncommitted);
   const target = changesTarget(focus, branch.branch, isDefault);
   const request = compareRequest(target, { branch: branch.branch, defaultBranch, base });
 
-  const unpushed = unpushedCount(branch);
   const divergence = `${branch.ahead_default} ahead of and ${branch.behind_default} behind ${defaultBranch}`;
   const metadata = (
     <span className="projects-branch__metadata">
@@ -75,7 +87,6 @@ export function BranchPane({ repo, branch, links, selection, base, actions, inst
       {!isDefault ? (
         <SidebarItemBadge tip={divergence} ariaLabel={divergence}>+{branch.ahead_default} −{branch.behind_default}</SidebarItemBadge>
       ) : null}
-      {unpushed > 0 ? <SidebarItemBadge tip={`${unpushed} unpushed`} ariaLabel={`${unpushed} unpushed`}>↑{unpushed}</SidebarItemBadge> : null}
     </span>
   );
   const menu = (
@@ -96,6 +107,13 @@ export function BranchPane({ repo, branch, links, selection, base, actions, inst
       headerPlacement="frame"
       className="projects-branch"
       bodyClassName="projects-branch__body"
+      leading={{
+        content: (
+          <ProjectHeader repo={repo} branches={branches} push={push} actions={actions} instance={instance}
+            onDialog={onProjectDialog} onSelect={() => actions.selectOverview(repo.id)} />
+        ),
+        edge: commitColumn,
+      }}
       header={<DetailPaneHeader variant="compact" title={title} titleTooltip={title} metadata={metadata} menu={menu} />}
       notice={copyFailure ? (
         <DetailPaneNotice severity="error" density="compact" source="projects:copy"
@@ -122,25 +140,28 @@ export function BranchPane({ repo, branch, links, selection, base, actions, inst
           onQueryChange={(query) => setQueries((current) => ({ ...current, [branch.branch]: query }))}
           onSelect={actions.selectFocus}
           onSetBase={(next) => (next === null ? actions.clearBase(repo.id) : actions.setBase(repo.id, next))}
-          onSelectBase={() => {
-            if (base === null) return;
-            const commit = baseCommit && 'value' in baseCommit ? baseCommit.value.hash : base.rev;
-            actions.selectBranch(repo.id, base.branch, { kind: 'commit', rev: commit });
-          }}
+          onSelectBase={selectBase}
           onCopy={copy}
           generation={scanGeneration}
           readable={commitsReason === null}
+          columnRef={setCommitColumn}
         />
-        <div className="projects-branch__changes">
+        <ChangesColumn>
           {compareReason === null ? (
             <ChangesPane
               repoId={repo.id}
               request={request}
               commitRev={target.kind === 'commit' && canReadCommit ? target.rev : null}
               generation={scanGeneration}
+              branch={branch.branch}
+              defaultBranch={defaultBranch}
+              base={base}
+              baseCommit={baseCommit && 'value' in baseCommit ? baseCommit.value : null}
+              onSelectBase={selectBase}
+              onSelectCommit={(rev) => actions.selectFocus({ kind: 'commit', rev })}
             />
           ) : null}
-        </div>
+        </ChangesColumn>
       </div>
     </DetailPaneShell>
   );

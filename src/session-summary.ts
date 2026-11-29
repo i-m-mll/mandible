@@ -1,5 +1,6 @@
 import { conversationAgentRef } from "./conversation-agent-identity.js";
 import { parseExactAgentRef } from "./ambient-provider-identity.js";
+import { readOpeningLine } from "./lineage-marker.js";
 // What Mandible knows about one agent session, whatever provider runs it and
 // whether or not a process attachment (`sessions` row) exists: identity and
 // liveness from the alias resolver, facts from the indexed conversation, and
@@ -31,6 +32,8 @@ interface ConversationFacts {
   id: string;
   title: string | null;
   agent_id: string | null;
+  opening_line: string | null;
+  task: string | null;
   cwd: string | null;
   branch: string | null;
   started_at: string | null;
@@ -48,8 +51,12 @@ export function sessionConversationTarget(key: string, alias = "c"): { where: st
 function conversationFacts(db: Db, key: string): ConversationFacts | null {
   if (!tableExists(db, "conversations")) return null;
   const target = sessionConversationTarget(key);
-  const row = db.prepare(`SELECT c.id, NULLIF(c.title, '') AS title, c.agent_id, c.cwd, c.branch, c.started_at, c.ended_at
-    FROM conversations c WHERE ${target.where} ORDER BY c.is_sidechain ASC, c.started_at ASC, c.id ASC LIMIT 1`)
+  const spawnTasks = tableExists(db, "subagent_spawn_tasks");
+  const row = db.prepare(`SELECT c.id, NULLIF(c.title, '') AS title, c.agent_id, c.opening_line, ${spawnTasks ? "spawn.task" : "NULL"} AS task,
+           c.cwd, c.branch, c.started_at, c.ended_at
+    FROM conversations c
+    ${spawnTasks ? "LEFT JOIN subagent_spawn_tasks spawn ON spawn.source = c.source AND spawn.session_id = c.session_id AND spawn.agent_id = c.agent_id" : ""}
+    WHERE ${target.where} ORDER BY c.is_sidechain ASC, c.started_at ASC, c.id ASC LIMIT 1`)
     .get(...target.params) as ConversationFacts | undefined;
   return row ?? null;
 }
@@ -71,6 +78,8 @@ export function summarizeResolvedSession(db: Db, resolution: SessionAliasResolut
   const process = processRow(db, resolution.mandible_session_id) as
     (SessionProcess & { cwd: string | null; branch: string | null }) | null;
   const providerAgent = conversation?.agent_id && conversation.agent_id !== id ? conversation.agent_id : null;
+  const opening = conversation?.opening_line ? readOpeningLine(conversation.opening_line) : null;
+  const markedRole = opening?.kind === "marker" ? opening.marker.role : null;
   return {
     id,
     provider: resolution.provider,
@@ -79,7 +88,8 @@ export function summarizeResolvedSession(db: Db, resolution: SessionAliasResolut
     execution: resolution.execution ?? null,
     conversation_id: conversation?.id ?? null,
     title: conversation?.title ?? process?.task ?? null,
-    agent: process?.agent_type ?? providerAgent,
+    task: conversation?.task ?? null,
+    agent: process?.agent_type ?? markedRole ?? providerAgent,
     cwd: conversation?.cwd ?? process?.cwd ?? null,
     branch: conversation?.branch ?? process?.branch ?? null,
     started_at: conversation?.started_at ?? process?.created_at ?? null,
@@ -110,6 +120,7 @@ export function summarizeSessionKey(db: Db, key: string): SessionSummary {
     execution: null,
     conversation_id: null,
     title: null,
+    task: null,
     agent: null,
     cwd: null,
     branch: null,
@@ -143,13 +154,11 @@ export function sessionDescendants(
     for (const parent of frontier) {
       if (!parent.conversationId) continue;
       const parentTarget = sessionConversationTarget(parent.key, "parent");
-      const rows = db.prepare(`SELECT c.source, c.session_id, c.agent_id, c.model, spawn.task FROM conversations c
+      const rows = db.prepare(`SELECT c.source, c.session_id, c.agent_id, c.model FROM conversations c
         JOIN conversations parent ON parent.id = c.parent_conversation_id
-        LEFT JOIN subagent_spawn_tasks spawn
-          ON spawn.source = c.source AND spawn.session_id = c.session_id AND spawn.agent_id = c.agent_id
         WHERE ${parentTarget.where}
         ORDER BY c.started_at ASC, c.id ASC`).all(...parentTarget.params) as Array<{
-          source: string; session_id: string; agent_id: string | null; model: string | null; task: string | null;
+          source: string; session_id: string; agent_id: string | null; model: string | null;
         }>;
       for (const row of rows) {
         const key = conversationAgentRef(row);
@@ -157,7 +166,7 @@ export function sessionDescendants(
         if (depth > SESSION_DESCENDANT_DEPTH_LIMIT || items.length >= SESSION_DESCENDANT_COUNT_LIMIT) return { items, truncated: true };
         seen.add(key);
         const summary = summarizeSessionKey(db, key);
-        items.push({ ...summary, parent_id: parent.key, depth, task: row.task, model: row.model });
+        items.push({ ...summary, parent_id: parent.key, depth, model: row.model });
         next.push({ key, conversationId: summary.conversation_id });
       }
     }

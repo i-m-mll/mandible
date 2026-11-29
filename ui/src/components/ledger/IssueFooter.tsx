@@ -9,8 +9,10 @@ import type {
   LedgerIssueSummaryRef,
 } from '../../api';
 import type { LedgerRelationshipType } from '../../../../src/ledger/types';
+import { sessionDisplayName } from '../../../../src/session-name';
 import { formatRelativeTime } from '../../lib/format';
 import { issueRouteHref } from '../../resource-refs';
+import { viewHref } from '../../routing';
 import { SessionOpenTargetContext } from '../../session-open-target';
 import { Icon } from '../icons/Icon';
 import { appTip } from '../shared/AppHoverTips';
@@ -191,13 +193,16 @@ function unitHolder(unit: LedgerIssueDetailWorkUnit, sessions: readonly LedgerIs
   const session = sessions.find((candidate) => key
     ? candidate.id === key || candidate.provider_session_id === key
     : Boolean(executionId) && candidate.provider === execution?.provider && candidate.provider_session_id === executionId);
-  if (session) return { session, provider: session.provider, name: sessionName(session) };
+  if (session) return { session, provider: session.provider, name: sessionDisplayName(session) };
   const id = key ?? executionId;
   return id ? { session: undefined, provider: unit.provider ?? execution?.provider ?? null, name: id.split(':').at(-1)!.slice(0, 8) } : null;
 }
 
-function sessionName(session: LedgerIssueDetailSession): string {
-  return session.title ?? session.branch ?? session.id;
+/** Where a unit's branch is delivered: into its parent branch, or as the branch that collects others. */
+function unitDelivery(unit: LedgerIssueDetailWorkUnit): { label: string; tip: string } | null {
+  if (unit.kind === 'partition' && unit.parent_branch) return { label: `→ ${unit.parent_branch}`, tip: `Merges into ${unit.parent_branch}` };
+  if (unit.kind === 'integration' && unit.collects > 0) return { label: String(unit.collects), tip: `Collects ${unit.collects} ${unit.collects === 1 ? 'branch' : 'branches'}` };
+  return null;
 }
 
 function SessionsPanel({ workUnits, sessions, onOpenSession }: {
@@ -215,59 +220,51 @@ function SessionsPanel({ workUnits, sessions, onOpenSession }: {
           {openError}
         </DetailPaneNotice>
       )}
-      {workUnits.length > 0 && (
-        <section className="issue-footer__group">
-          <h4 className="issue-footer__heading">Work units</h4>
-          <div className="issue-footer__rows">
-            {workUnits.map((unit) => {
-              const holder = unitHolder(unit, sessions);
-              const target = holder?.session && targets(holder.session).primary;
-              return (
-                <div key={unit.id} className="issue-footer__row">
-                  <StatusIndicator entry={workUnitState(unit.state)} display="icon" />
-                  <span className="issue-footer__row-kind">{unit.kind}</span>
-                  {holder ? (
-                    <button type="button" className="issue-footer__row-main" disabled={!target}
-                      {...appTip(target?.label)} onClick={target?.run}>
-                      <AgentProviderMark provider={holder.provider} className="issue-footer__provider" />
-                      <span className="issue-footer__row-label">{holder.session ? sessionName(holder.session) : holder.name}</span>
-                    </button>
-                  ) : <span className="issue-footer__row-meta">unheld</span>}
-                </div>
-              );
-            })}
-          </div>
-        </section>
-      )}
-      {sessions.length > 0 && (
-        <section className="issue-footer__group">
-          <h4 className="issue-footer__heading">Sessions</h4>
-          <div className="issue-footer__rows">
-            {sessions.map((session) => {
-              const { primary, secondary } = targets(session);
-              const seen = session.last_activity ?? session.last_seen_at;
-              return (
-                <div key={session.id} className="issue-footer__row contextual-action-owner">
-                  <button type="button" className="issue-footer__row-main" disabled={!primary}
-                    {...appTip(primary?.label)} onClick={primary?.run}>
-                    <StatusIndicator entry={sessionState(session.liveness)} display="icon" />
-                    <AgentProviderMark provider={session.provider} className="issue-footer__provider" />
-                    <span className="issue-footer__row-label">{sessionName(session)}</span>
-                    <span className="issue-footer__row-meta">{formatRelativeTime(seen, { zeroIsEmpty: true })}</span>
-                  </button>
-                  {secondary && (
-                    <span className="contextual-action-group">
-                      <ContextualAction aria-label={secondary.label} {...appTip(secondary.label)} onClick={secondary.run}>
-                        <Icon name={secondary.icon} size={14} />
-                      </ContextualAction>
-                    </span>
-                  )}
-                </div>
-              );
-            })}
-          </div>
-        </section>
-      )}
+      <GroupedReferenceList groups={[
+        { key: 'work-units', title: 'Work units', rows: workUnits.map((unit) => {
+          const holder = unitHolder(unit, sessions);
+          const target = holder?.session && targets(holder.session).primary;
+          const delivery = unitDelivery(unit);
+          return (
+            <div key={unit.id} className="issue-footer__row">
+              <StatusIndicator entry={workUnitState(unit.state)} display="icon" />
+              {unit.branch
+                ? <a className="issue-footer__row-branch" href={viewHref('projects', { repo: unit.repo_id, branch: unit.branch })}>{unit.branch}</a>
+                : <span className="issue-footer__row-branch">{unit.id.slice(0, 8)}</span>}
+              {delivery && <span className="type-badge type-badge--sm" {...appTip(delivery.tip)}>{delivery.label}</span>}
+              {holder ? (
+                <button type="button" className="issue-footer__row-main" disabled={!target}
+                  {...appTip(target?.label)} onClick={target?.run}>
+                  <AgentProviderMark provider={holder.provider} className="issue-footer__provider" />
+                  <span className="issue-footer__row-label">{holder.name}</span>
+                </button>
+              ) : <span className="issue-footer__row-meta">unheld</span>}
+            </div>
+          );
+        }) },
+        { key: 'sessions', title: 'Sessions', rows: sessions.map((session) => {
+          const { primary, secondary } = targets(session);
+          const seen = session.last_activity ?? session.last_seen_at;
+          return (
+            <div key={session.id} className="issue-footer__row contextual-action-owner">
+              <button type="button" className="issue-footer__row-main" disabled={!primary}
+                {...appTip(primary?.label)} onClick={primary?.run}>
+                <StatusIndicator entry={sessionState(session.liveness)} display="icon" />
+                <AgentProviderMark provider={session.provider} className="issue-footer__provider" />
+                <span className="issue-footer__row-label">{sessionDisplayName(session)}</span>
+                <span className="issue-footer__row-meta">{formatRelativeTime(seen, { zeroIsEmpty: true })}</span>
+              </button>
+              {secondary && (
+                <span className="contextual-action-group">
+                  <ContextualAction aria-label={secondary.label} {...appTip(secondary.label)} onClick={secondary.run}>
+                    <Icon name={secondary.icon} size={14} />
+                  </ContextualAction>
+                </span>
+              )}
+            </div>
+          );
+        }) },
+      ]} />
     </div>
   );
 }

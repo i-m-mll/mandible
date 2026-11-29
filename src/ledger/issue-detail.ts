@@ -961,6 +961,9 @@ function listWorkUnits(db: Db, issueId: string): LedgerIssueDetailWorkUnit[] {
       ).all(issueId) as Array<Record<string, unknown>>;
 
   const liveness = workUnitLiveness(db, rows.map(mapWorkUnitRow));
+  const collected = db.prepare(
+    "SELECT COUNT(DISTINCT branch) AS n FROM work_units WHERE repo_id = ? AND parent_branch = ?",
+  );
   const seen = new Set<string>();
   const result: LedgerIssueDetailWorkUnit[] = [];
   for (const row of rows) {
@@ -975,6 +978,7 @@ function listWorkUnits(db: Db, issueId: string): LedgerIssueDetailWorkUnit[] {
       last_seen_at: numberOrNull(row.last_seen_at),
       metadata: parseJsonObject(stringOr(row.link_metadata_json, "{}")),
       liveness: liveness(workUnit),
+      collects: workUnit.branch ? (collected.get(workUnit.repo_id, workUnit.branch) as { n: number }).n : 0,
     });
   }
   return result;

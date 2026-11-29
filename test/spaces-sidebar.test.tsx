@@ -120,15 +120,15 @@ describe('SpacesSidebar render + grouping', () => {
     const view = render(<SpacesSidebar {...props} refreshToken={0} />);
     await waitFor(() => expect(loadGroups).toHaveBeenCalledTimes(1));
     const sidebar = screen.getByTestId('spaces-tree-scroll');
-    expect(sidebar.querySelector('.spaces-tree__status')).toBeNull();
+    expect(sidebar.querySelector('.sidebar-tree__empty')).toBeNull();
     finish(sampleGroups());
     await screen.findByText('Roadmap');
     view.rerender(<SpacesSidebar {...props} refreshToken={1} />);
     await waitFor(() => expect(loadGroups).toHaveBeenCalledTimes(2));
     expect(within(sidebar).getByText('Roadmap')).toBeTruthy();
-    expect(sidebar.querySelector('.spaces-tree__status')).toBeNull();
+    expect(sidebar.querySelector('.sidebar-tree__empty')).toBeNull();
     finish([]);
-    await screen.findByTestId('spaces-tree-empty');
+    await waitFor(() => expect(sidebar.querySelector('.sidebar-tree__empty')).not.toBeNull());
     expect(within(sidebar).queryByText('Roadmap')).toBeNull();
   });
 

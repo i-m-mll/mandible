@@ -696,26 +696,11 @@
   padding-top: 8px;
 }
 
-.issue-footer__group { min-width: 0; }
-
-.issue-footer__heading {
-  margin: 0 0 4px;
-  color: var(--text-muted);
-  font-size: 12px;
-  font-weight: 500;
-}
-
 .issue-footer__issue-rows {
   display: flex;
   flex-direction: column;
   gap: 6px;
   padding-top: 6px;
-}
-
-
-.issue-footer__rows {
-  display: flex;
-  flex-direction: column;
 }
 
 .issue-footer__row {
@@ -754,12 +739,17 @@
   white-space: nowrap;
 }
 
-.issue-footer__row-kind {
-  flex: none;
-  min-width: 60px;
-  color: var(--text-secondary);
-  font-size: 12px;
+.issue-footer__row-branch {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  color: var(--text-primary);
+  text-decoration: none;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
+
+a.issue-footer__row-branch:hover { text-decoration: underline; }
 
 .issue-footer__row-meta {
   flex: none;

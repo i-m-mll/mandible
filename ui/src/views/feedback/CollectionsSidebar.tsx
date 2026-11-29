@@ -513,16 +513,7 @@ export function CollectionsSidebar({
       )}
       bodyClassName="feedback-collections-sidebar__body"
     >
-      {!confirmedLoaded ? null : sections.length === 0 ? (
-        <div className="feedback-collections-sidebar__list" data-testid="feedback-collections-sidebar">
-          {topLevelReorder.assistive}
-          <p className="feedback-collections-sidebar__empty" role="status">
-            {collections.length === 0
-              ? 'No Briefings have been reported yet.'
-              : 'No Briefings match this search.'}
-          </p>
-        </div>
-      ) : (
+      {!confirmedLoaded ? null : (
         <SidebarArrangedList
           ariaLabel="Briefings"
           testId="feedback-collections-sidebar"

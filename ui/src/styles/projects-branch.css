@@ -16,6 +16,16 @@
   min-height: 0;
 }
 
+.projects-header__title {
+  all: unset;
+  cursor: pointer;
+}
+
+.projects-header__title:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 2px;
+}
+
 .projects-branch__metadata {
   display: inline-flex;
   align-items: center;
@@ -44,8 +54,18 @@
   align-items: center;
 }
 
+/* The field sits as far from the first row as rows sit from each other's text. */
 .projects-commits__search .sidebar-search-filter {
-  padding: 0;
+  padding: 0 0 5px;
+  border-bottom: 0;
+}
+
+.projects-commits__frame {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-height: 0;
 }
 
 .projects-commits__list {
@@ -70,12 +90,29 @@
   border-radius: var(--radius-sm) var(--radius-sm) 0 0;
 }
 
+/* The commits a merge brought in sit one level in from it. */
+.projects-commits__merge {
+  --sidebar-node-parent-inset: var(--sidebar-title-column-inset, var(--sidebar-node-root-inset));
+}
+
+.projects-commits__merge > .sidebar-disclosure-region {
+  --sidebar-title-column-inset: calc(var(--sidebar-node-parent-inset) + var(--sidebar-node-icon-column));
+}
+
 .projects-commits__sentinel {
   height: 1px;
 }
 
 .projects-branch__changes {
+  position: relative;
+  display: flex;
+  flex-direction: column;
   min-width: 0;
+  min-height: 0;
+}
+
+.projects-branch__changes-scroll {
+  flex: 1;
   min-height: 0;
   overflow-y: auto;
   overscroll-behavior-y: contain;
@@ -103,9 +140,13 @@
 }
 
 .projects-changes__ends {
+  display: inline-flex;
+  align-items: baseline;
+  min-width: 0;
+  overflow: hidden;
   font-family: var(--font-mono);
   color: var(--text-secondary);
-  white-space: nowrap;
+  white-space: pre;
 }
 
 .projects-changes__commit {
@@ -116,10 +157,54 @@
 }
 
 .projects-changes__subject {
+  display: -webkit-box;
   margin: 0;
+  overflow: hidden;
   font-size: var(--text-md);
   font-weight: 600;
   overflow-wrap: anywhere;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  line-clamp: 2;
+}
+
+.projects-changes__hash,
+.projects-changes__base {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+}
+
+.projects-changes__hash {
+  font-family: var(--font-mono);
+}
+
+.projects-changes__hash:hover,
+.projects-changes__base:hover {
+  color: var(--text-primary);
+}
+
+.projects-changes__base {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  min-width: 0;
+  max-width: 100%;
+  vertical-align: bottom;
+}
+
+.projects-changes__base-label {
+  min-width: 0;
+  overflow: hidden;
+  font-family: var(--font-sans);
+  text-overflow: ellipsis;
+}
+
+.projects-changes__full-subject {
+  color: var(--text-primary);
 }
 
 .projects-changes__facts {
@@ -130,9 +215,6 @@
   font-size: var(--text-xs);
 }
 
-.projects-changes__facts > span:first-child {
-  font-family: var(--font-mono);
-}
 
 .projects-changes__body {
   margin-top: var(--space-1);
@@ -152,6 +234,10 @@
   .projects-commits {
     border-right: 0;
     border-bottom: 1px solid var(--neutral-alpha-06);
+  }
+
+  .projects-commits__frame {
+    flex: none;
   }
 
   .projects-commits__list {

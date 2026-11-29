@@ -13,7 +13,7 @@ import SqliteDatabase from "../sqlite.js";
 import type { Db } from "../db.js";
 import { recordConversationParent, type ConversationParent } from "../conversation-lineage.js";
 import { getParserForFile } from "../parsers/index.js";
-import { codexRelocationCandidates, codexThreadLineage, locateCodexRollout } from "../parsers/codex.js";
+import { codexRelocationCandidates, codexThreadLineage, locateCodexRollout, type CodexThreadLineage } from "../parsers/codex.js";
 import type { ConversationSource, ParseResult } from "../parsers/types.js";
 
 /** Lineage records sit at the head of a transcript: header, then the first user message. */
@@ -155,20 +155,21 @@ async function readHeadLines(filePath: string, count: number): Promise<string> {
 }
 
 /** Codex's own thread registry, opened read-only once per Codex home. */
-class CodexThreadRegistry {
+export class CodexThreadRegistry {
   private readonly open = new Map<string, SqliteDatabase | null>();
 
-  threadLineage(rolloutPath: string, threadId: string): DerivedLineage | null {
+  threadLineage(rolloutPath: string, threadId: string): CodexThreadLineage | null {
     const codexRoot = locateCodexRollout(rolloutPath)?.codexRoot;
     const stateDb = codexRoot ? this.database(codexRoot) : null;
     const row = stateDb?.prepare(
-      "SELECT source, thread_source, agent_nickname FROM threads WHERE id = ?",
-    ).get(threadId) as { source: string; thread_source: string | null; agent_nickname: string | null } | undefined;
+      "SELECT source, thread_source, agent_nickname, agent_path FROM threads WHERE id = ?",
+    ).get(threadId) as { source: string; thread_source: string | null; agent_nickname: string | null; agent_path: string | null } | undefined;
     if (!row) return null;
     return codexThreadLineage({
       source: row.source.startsWith("{") ? JSON.parse(row.source) : row.source,
       thread_source: row.thread_source,
       agent_nickname: row.agent_nickname,
+      agent_path: row.agent_path,
     });
   }
 

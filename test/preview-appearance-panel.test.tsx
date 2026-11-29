@@ -22,7 +22,7 @@ beforeEach(() => {
   installMemoryLocalStorage();
   installPointerEventForTest();
   captured = false;
-  vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} });
+  vi.stubGlobal('ResizeObserver', class { observe() {} unobserve() {} disconnect() {} });
   vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
     const panel = this.classList.contains('preview-appearance-panel');
     const x = panel ? Number.parseFloat(this.style.left) : 500;

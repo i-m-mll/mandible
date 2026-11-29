@@ -42,7 +42,7 @@ export const PARSER_CAPABILITIES: ParserCapability[] = [
       "Live app-server tools retain qualified MCP server/tool names, explicit duration, exit/process facts, MCP content and dynamic content items when supplied.",
       "Echoed user_message client_id binds the preceding native user Chat item to its exact submission intent.",
       "Subagent threads are sidechain conversations whose parent is the thread named in the rollout header's session_meta.source.subagent spawn record.",
-      "Spawn records carry no task description apart from the child's prompt, so Codex reports no spawn tasks.",
+      "A subagent thread reports its own spawn task: the task name its parent's spawn_agent call gave, read as the last segment of the header's agent_path. The spawn message itself is encrypted.",
       "Line 1 of the first user message is read for the lineage marker; a message delivered in a create_thread <codex_delegation> envelope is read from its <input>, and its <source_thread_id> is the thread's creator. thread_source = agent_created_thread marks a thread another agent created.",
       "Messages, plans, tools, and semantic activity expose metadata.chat_item using the shared provider-neutral contract.",
       "Reasoning summary arrays preserve ordered provider-authored parts; readable reasoning content is separate and encrypted content is never normalized. Native passthrough turn scope is display-only evidence for adjacent complete-payload reasoning equivalence and never changes canonical item identity.",

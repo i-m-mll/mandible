@@ -122,3 +122,8 @@
     transition: none;
   }
 }
+
+.contextual-action[aria-disabled='true'] {
+  cursor: default;
+  opacity: 0.4;
+}

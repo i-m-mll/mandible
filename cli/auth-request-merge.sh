@@ -3,6 +3,7 @@
 
 prepare_merge_request() {
 source "${MANDIBLE_CLI_DIR}/auth-preflight.sh"
+source "${MANDIBLE_CLI_DIR}/auth-contract.generated.sh"
 
 # --- Repo config helpers ---
 
@@ -127,31 +128,31 @@ reject_machine_owned_lines() {
   fi
 }
 
+# The request title is the merge commit subject; the whole description is the
+# body, with the Verification section placed before any trailing Caveats.
 compose_change_message() {
   local branch_name="$1"
-  local body="$2"
-  local verification="$3"
+  local title="$2"
+  local body="$3"
+  local verification="$4"
 
   # Multi-line values travel through the environment: BSD awk rejects embedded
   # newlines in -v assignments.
   printf '%s\n' "$body" | \
     MANDIBLE_CM_BRANCH="$branch_name" \
+    MANDIBLE_CM_TITLE="$title" \
     MANDIBLE_CM_VERIFICATION="$verification" \
     awk '
     BEGIN {
       branch = ENVIRON["MANDIBLE_CM_BRANCH"]
+      title = ENVIRON["MANDIBLE_CM_TITLE"]
       verification = ENVIRON["MANDIBLE_CM_VERIFICATION"]
     }
     { sub(/\r$/, ""); lines[++n] = $0 }
     END {
-      s = 1
-      while (s <= n && lines[s] ~ /^[ \t]*$/) s++
-      if (s > n) exit 3
-      outcome = lines[s]
-      sub(/^[ \t]+/, "", outcome)
-
-      b1 = s + 1
+      b1 = 1
       while (b1 <= n && lines[b1] ~ /^[ \t]*$/) b1++
+      if (b1 > n) exit 3
       b2 = n
       while (b2 >= b1 && lines[b2] ~ /^[ \t]*$/) b2--
 
@@ -159,24 +160,21 @@ compose_change_message() {
       for (i = b1; i <= b2; i++) {
         if (lines[i] ~ /^Caveats:/) { cav = i; break }
       }
-
-      printf "Merge %s: %s\n", branch, outcome
+      p2 = b2
       if (cav > 0) {
         p2 = cav - 1
         while (p2 >= b1 && lines[p2] ~ /^[ \t]*$/) p2--
-        if (b1 <= p2) {
-          printf "\n"
-          for (i = b1; i <= p2; i++) printf "%s\n", lines[i]
-        }
-        printf "\nVerification:\n%s\n", verification
+      }
+
+      printf "Merge %s: %s\n", branch, title
+      if (b1 <= p2) {
+        printf "\n"
+        for (i = b1; i <= p2; i++) printf "%s\n", lines[i]
+      }
+      printf "\nVerification:\n%s\n", verification
+      if (cav > 0) {
         printf "\n"
         for (i = cav; i <= b2; i++) printf "%s\n", lines[i]
-      } else {
-        if (b1 <= b2) {
-          printf "\n"
-          for (i = b1; i <= b2; i++) printf "%s\n", lines[i]
-        }
-        printf "\nVerification:\n%s\n", verification
       }
     }
   '
@@ -416,8 +414,19 @@ validate_verification_text "$verification_text"
 validate_issue_ref_tokens
 verification_text=$(printf '%s\n' "$verification_text" | canonicalize_verification_text)
 
+# Issue 4cb0003 — the title is the merge commit subject; refuse rather than truncate.
+if [[ "$title" == *$'\n'* || "$title" == *$'\r'* ]]; then
+  echo "Error: a merge request --title must be a single line: it is the merge commit subject." >&2
+  exit 2
+fi
+title_length=$(jq -rn --arg title "$title" '$title | length')
+if (( title_length > MANDIBLE_MERGE_TITLE_MAX_LENGTH )); then
+  echo "Error: a merge request --title is the merge commit subject and may be at most ${MANDIBLE_MERGE_TITLE_MAX_LENGTH} characters; this one has ${title_length}." >&2
+  exit 2
+fi
+
 commit_message=$(compose_change_message \
-  "$branch" "$change_message_body" "$verification_text")
+  "$branch" "$title" "$change_message_body" "$verification_text")
 if [[ -z "$commit_message" ]]; then
   echo "Error: the change message could not be composed" >&2
   exit 1

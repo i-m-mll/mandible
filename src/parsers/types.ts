@@ -248,7 +248,7 @@ export interface AppendParserSourceSnapshot extends ParserSourceSnapshotBase {
 
 export type ParserSourceSnapshot = FullParserSourceSnapshot | AppendParserSourceSnapshot;
 
-/** A subagent of the parsed session and the description its spawn call gave, never its prompt. */
+/** A subagent, the parsed session or one it spawned, and what its spawn call named its task: a description or task name, never its prompt. */
 export interface SpawnTask {
   agentId: string;
   task: string;
@@ -274,7 +274,7 @@ export interface ParseResult {
    * rather than by a person (Codex `thread_source = agent_created_thread`).
    */
   createdByAgent: boolean;
-  /** Subagents this batch records the session spawning, each with the description its spawn call gave. */
+  /** Subagents whose spawn this batch records, the session itself among them when it is one, each with its spawn task. */
   spawnTasks: SpawnTask[];
   blocks: Omit<ConversationBlock, "id" | "conversation_id">[];
   /** Parser-captured JSONL boundary used to keep source indexing aligned. */

@@ -4,6 +4,7 @@ import { FadeText } from '@window-shell/react/indicators';
 import { useAnchoredMenu } from '../../hooks/useAnchoredMenu';
 import type { MandibleCommand } from '../../commands';
 import { CommandMenuItems } from './CommandMenuItems';
+import { DisclosureChevronIcon } from './DisclosureChevronIcon';
 import { appTip } from './AppHoverTips';
 import { ContextualAction } from './ContextualAction';
 import { OfficialProviderMark, type OfficialProviderMarkKind } from './OfficialProviderMark';
@@ -38,6 +39,18 @@ type SidebarItemRowProps = {
   reorder?: SidebarReorderBinding;
   /** Dragging the row onto a category places it there. */
   drag?: SidebarDragSource;
+  /** A fold of the row's children, toggled by its own chevron; selecting the row leaves it as it is. */
+  disclosure?: SidebarItemDisclosure;
+};
+
+export type SidebarItemDisclosure = {
+  /** The id of the chevron, which the folded region names as its controller. */
+  id: string;
+  /** The id of the folded region. */
+  controls: string;
+  label: string;
+  expanded: boolean;
+  onToggle(): void;
 };
 
 type SidebarLeadingActionRowProps = {
@@ -87,13 +100,14 @@ export function SidebarItemRow({
   onKeyDown,
   reorder,
   drag,
+  disclosure,
 }: SidebarItemRowProps): JSX.Element {
   const tree = useSidebarTreeRow();
 
   return (
     <div
       {...reorder ? reorder.root : drag}
-      className={`sidebar-item-row contextual-action-owner${selected ? ' sidebar-item-row--selected' : ''}${reorder ? ' sidebar-reorder-item' : ''}${reorder?.dragging ? ' sidebar-reorder-item--dragging' : ''}${reorder?.dropTarget ? ' sidebar-reorder-item--drop-target' : ''}${className ? ` ${className}` : ''}`}
+      className={`sidebar-item-row contextual-action-owner${selected ? ' sidebar-item-row--selected' : ''}${reorder ? ' sidebar-reorder-item' : ''}${reorder?.dragging ? ' sidebar-reorder-item--dragging' : ''}${reorder?.dropTarget ? ' sidebar-reorder-item--drop-target' : ''}${disclosure ? ` sidebar-item-row--disclosure${disclosure.expanded ? ' sidebar-item-row--expanded' : ''}` : ''}${className ? ` ${className}` : ''}`}
     >
       <button
         ref={selectRef}
@@ -137,6 +151,20 @@ export function SidebarItemRow({
             />
           ) : null}
         </span>
+      ) : null}
+      {disclosure ? (
+        <button
+          id={disclosure.id}
+          type="button"
+          className="sidebar-item-row__disclosure"
+          aria-label={`${disclosure.expanded ? 'Collapse' : 'Expand'} ${disclosure.label}`}
+          aria-expanded={disclosure.expanded}
+          aria-controls={disclosure.controls}
+          tabIndex={tree ? -1 : undefined}
+          onClick={disclosure.onToggle}
+        >
+          <DisclosureChevronIcon expanded={disclosure.expanded} />
+        </button>
       ) : null}
     </div>
   );

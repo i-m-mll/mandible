@@ -844,42 +844,34 @@ export function IssuesView({
           </div>
         )}
 
-        {/* Flat issue list */}
-        {arrangement.sections.length === 0 ? (
-          <div className="issues-tree__empty">
-            {repos.length === 0
-              ? 'No repos with issues found.'
-              : 'No issues match the current filter.'}
-          </div>
-        ) : (
-          <SidebarArrangedList
-            ariaLabel="Issues"
-            selectedId={selectedItemId}
-            onSelect={(item) => selectIssue(item.repo, item.issue.id)}
-            className="issues-list"
-            arrangement={arrangement}
-            fold={fold}
-            renderRow={(item, place) => {
-              const selected = selectedItemId === issueItemId(item);
-              const title = stripMarkdownText(item.issue.title);
-              return (
-                <SidebarItemRow
-                  key={place.key}
-                  ariaCurrent={selected ? 'true' : undefined}
-                  label={title}
-                  content={<span dangerouslySetInnerHTML={{ __html: renderInlineMarkdown(item.issue.title) }} />}
-                  selectionLabel={title}
-                  selected={selected}
-                  onSelect={() => selectIssue(item.repo, item.issue.id)}
-                  leading={<StatusIndicator entry={issueState(item.issue)} display="icon" />}
-                  actions={place.actions()}
-                  reorder={place.reorder}
-                  drag={place.drag}
-                />
-              );
-            }}
-          />
-        )}
+      {/* Flat issue list */}
+        <SidebarArrangedList
+          ariaLabel="Issues"
+          selectedId={selectedItemId}
+          onSelect={(item) => selectIssue(item.repo, item.issue.id)}
+          className="issues-list"
+          arrangement={arrangement}
+          fold={fold}
+          renderRow={(item, place) => {
+            const selected = selectedItemId === issueItemId(item);
+            const title = stripMarkdownText(item.issue.title);
+            return (
+              <SidebarItemRow
+                key={place.key}
+                ariaCurrent={selected ? 'true' : undefined}
+                label={title}
+                content={<span dangerouslySetInnerHTML={{ __html: renderInlineMarkdown(item.issue.title) }} />}
+                selectionLabel={title}
+                selected={selected}
+                onSelect={() => selectIssue(item.repo, item.issue.id)}
+                leading={<StatusIndicator entry={issueState(item.issue)} display="icon" />}
+                actions={place.actions()}
+                reorder={place.reorder}
+                drag={place.drag}
+              />
+            );
+          }}
+        />
       </ViewSidebar>
 
       {/* Right detail panel */}

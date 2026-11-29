@@ -19,6 +19,16 @@ type DetailPaneShellFooter = {
   mode?: 'anchored' | 'overlay';
 };
 
+/**
+ * A top-bar region before the header, for a pane whose body opens with a leading column. The divider between the
+ * regions sits on `edge`'s inline-end border; while `edge` is absent or has no such border, the region takes its
+ * content's width.
+ */
+type DetailPaneShellLeading = {
+  content: ReactNode;
+  edge: HTMLElement | null;
+};
+
 type DetailPaneShellProps = {
   as?: DetailPaneShellAs;
   variant?: DetailPaneShellVariant;
@@ -36,6 +46,8 @@ type DetailPaneShellProps = {
   header?: ReactNode;
   /** Explicit primary compact-header placement; embedded/modal headers remain in the pane. */
   headerPlacement?: 'pane' | 'frame';
+  /** A region before the header, in the header's placement. */
+  leading?: DetailPaneShellLeading;
   /** The view's tabs, on the left of the pane row. */
   subheader?: ReactNode;
   /** One anchored notice boundary between the header region and scrolling body. */
@@ -162,6 +174,38 @@ function assignRef<T>(ref: Ref<T> | undefined, value: T | null): void {
   else if (ref) (ref as { current: T | null }).current = value;
 }
 
+/** The leading region's width: up to its edge's inline-end border, or its content's width without one. */
+function useLeadingWidth(edge: HTMLElement | null): [number | null, (node: HTMLDivElement | null) => void] {
+  const [region, setRegion] = useHostNode();
+  const [width, setWidth] = useState<number | null>(null);
+  useLayoutEffect(() => {
+    if (!region || !edge) { setWidth(null); return undefined; }
+    const measure = () => {
+      const border = Number.parseFloat(getComputedStyle(edge).borderInlineEndWidth) || 0;
+      setWidth(border > 0 ? Math.max(0, edge.getBoundingClientRect().right - border - region.getBoundingClientRect().left) : null);
+    };
+    const observer = new ResizeObserver(measure);
+    observer.observe(edge);
+    if (region.parentElement) observer.observe(region.parentElement);
+    measure();
+    return () => observer.disconnect();
+  }, [edge, region]);
+  return [width, setRegion];
+}
+
+function HeaderRegions({ leading, children }: { leading: DetailPaneShellLeading | undefined; children: ReactNode }): JSX.Element {
+  const [width, setRegion] = useLeadingWidth(leading?.edge ?? null);
+  if (!leading) return <>{children}</>;
+  return (
+    <div className="detail-pane-shell__header-regions">
+      <div className="shell-frame__cell detail-pane-shell__header-leading" ref={setRegion} style={width === null ? undefined : { width }}>
+        {leading.content}
+      </div>
+      <div className="shell-frame__cell detail-pane-shell__header-trailing" data-separated>{children}</div>
+    </div>
+  );
+}
+
 export function DetailPaneShell({
   as: Element = 'article',
   variant = 'default',
@@ -176,6 +220,7 @@ export function DetailPaneShell({
   bodyRef,
   header,
   headerPlacement = 'pane',
+  leading,
   subheader,
   notice,
   footer,
@@ -313,7 +358,7 @@ export function DetailPaneShell({
 
   return (
     <DetailPaneRowContext.Provider value={paneRow.hosts}>
-    {frameHeaderHost ? <FrameHeaderPortal host={frameHeaderHost} headerRef={headerRef as Ref<HTMLDivElement>} labelId={headerLabelId}>{header}</FrameHeaderPortal> : null}
+    {frameHeaderHost ? <FrameHeaderPortal host={frameHeaderHost} headerRef={headerRef as Ref<HTMLDivElement>} labelId={headerLabelId}><HeaderRegions leading={leading}>{header}</HeaderRegions></FrameHeaderPortal> : null}
     <DetailPaneOverlayContext.Provider value={overlayContext}>
       <Element
         className={classNames(
@@ -339,7 +384,7 @@ export function DetailPaneShell({
             ref={headerRef}
           >
             <div id={headerPlacement === 'frame' ? headerLabelId : undefined} className={classNames('detail-pane-shell__header-primary', headerPrimaryClassName)}>
-              {paneHeader}
+              <HeaderRegions leading={leading}>{paneHeader}</HeaderRegions>
             </div>
           </header>
         ) : null}

@@ -27,7 +27,7 @@ beforeEach(() => {
     setItem: (key: string, value: string) => rows.set(key, value),
   } });
   maxScroll = 1000;
-  vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} });
+  vi.stubGlobal('ResizeObserver', class { observe() {} unobserve() {} disconnect() {} });
 });
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
 

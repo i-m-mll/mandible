@@ -373,6 +373,25 @@
   border-bottom: 1px solid var(--neutral-alpha-06);
 }
 
+/* A frame header with a leading region: two top-bar cells, the second separated by the standard divider. */
+.detail-pane-shell__header-regions {
+  display: flex;
+  height: 100%;
+  min-width: 0;
+}
+
+.detail-pane-shell__header-leading {
+  display: flex;
+  align-items: center;
+  flex: 0 1 auto;
+}
+
+.detail-pane-shell__header-trailing {
+  display: flex;
+  align-items: center;
+  flex: 1 1 0;
+}
+
 .app-frame__main-header .detail-pane-header--entity {
   height: 100%;
   padding-inline: 12px 8px;
@@ -475,6 +494,11 @@
 
 .detail-pane-reading-column--wide {
   max-width: none;
+}
+
+/* An entity's detail pane shown as a right-sidebar tab insets its reading column by a detail box's inner padding. */
+.app-right-sidebar__panel > .detail-pane-shell--sidebar .detail-pane-reading-column {
+  padding-inline: 12px;
 }
 
 .detail-pane-reading-column--prose > .detail-pane-metadata-items {
