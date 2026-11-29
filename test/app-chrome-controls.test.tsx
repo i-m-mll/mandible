@@ -13,8 +13,8 @@ it('uses shared quick tips on actual right-sidebar header tabs while retaining t
     return <><AppHoverTips /><AppRightSidebarHeaderControls descriptor={{ id: 'review', kind: 'tabs', ariaLabel: 'Review details',
       open: true, width: 360, onOpenChange: () => undefined, onWidthChange: () => undefined,
       activeTab, onActiveTabChange, tabs: [
-        { id: 'info', label: 'Info', tooltip: 'Review information', icon: <span>I</span>, content: null },
-        { id: 'diff', label: 'Diff', tooltip: 'Review changes', icon: <span>D</span>, content: null },
+        { id: 'info', label: 'Info', icon: 'info', content: null },
+        { id: 'diff', label: 'Diff', icon: 'diff', content: null },
       ] }} /></>;
   }
   render(<Header />);
@@ -26,9 +26,9 @@ it('uses shared quick tips on actual right-sidebar header tabs while retaining t
   expect(info.tabIndex).toBe(0); expect(diff.tabIndex).toBe(-1);
   expect(info.hasAttribute('title')).toBe(false); expect(diff.hasAttribute('title')).toBe(false);
   act(() => info.focus());
-  await screen.findByText('Review information', { selector: '[role=tooltip]' });
+  await screen.findByText('Info', { selector: '[role=tooltip]' });
   fireEvent.keyDown(info, { key: 'ArrowRight' });
-  await screen.findByText('Review changes', { selector: '[role=tooltip]' });
+  await screen.findByText('Diff', { selector: '[role=tooltip]' });
   expect(document.activeElement).toBe(diff);
   expect(diff.getAttribute('aria-selected')).toBe('true');
   expect(diff.tabIndex).toBe(0); expect(info.tabIndex).toBe(-1);

@@ -1912,16 +1912,14 @@ export function ConversationDetail({
       {
         id: 'issues',
         label: 'Issues',
-        tooltip: 'Issues',
-        icon: <Icon name="issues" size={18} />,
+        icon: 'issues' as const,
         scrollOwner: 'detail' as const,
         content: <ChatIssues load={sessionOverview} linkAction={chatEntityLinkAction} onPreview={previewInRightSidebar} />,
       },
       {
         id: 'agents',
         label: 'Agents',
-        tooltip: 'Agents',
-        icon: <Icon name="subagentActivity" size={18} />,
+        icon: 'subagentActivity' as const,
         scrollOwner: 'detail' as const,
         content: <ChatAgents
           load={sessionOverview}
@@ -1934,8 +1932,7 @@ export function ConversationDetail({
       {
         id: 'preview',
         label: 'Preview',
-        tooltip: 'Preview',
-        icon: <Icon name="preview" size={18} />,
+        icon: 'preview' as const,
         scrollOwner: 'detail' as const,
         content: <ChatPreview target={currentRightSidebarViewState.previewTarget} />,
       },

@@ -146,9 +146,9 @@ function Harness({ surface }: { surface: Surface }): JSX.Element {
       onOpenChange: setOpen, onWidthChange: (width) => updateStored({ width }), activeTab: tab,
       onActiveTabChange: setTab,
       tabs: [
-        { id: 'issues', label: 'Issues', tooltip: 'Issues', icon: <TestIcon kind="issues" />, scrollOwner: 'detail', content: <ChatIssues load={IDLE_OVERVIEW} linkAction="preview" onPreview={() => undefined} /> },
-        { id: 'agents', label: 'Agents', tooltip: 'Agents', icon: <TestIcon kind="agents" />, scrollOwner: 'detail', content: <ChatAgents load={IDLE_OVERVIEW} runs={[]} onOpenRun={() => undefined} conversationId="native" onOpenConversation={() => undefined} /> },
-        { id: 'preview', label: 'Preview', tooltip: 'Preview', icon: <TestIcon kind="preview" />, scrollOwner: 'detail', content: <ChatPreview target={null} /> },
+        { id: 'issues', label: 'Issues', icon: 'issues', scrollOwner: 'detail', content: <ChatIssues load={IDLE_OVERVIEW} linkAction="preview" onPreview={() => undefined} /> },
+        { id: 'agents', label: 'Agents', icon: 'subagentActivity', scrollOwner: 'detail', content: <ChatAgents load={IDLE_OVERVIEW} runs={[]} onOpenRun={() => undefined} conversationId="native" onOpenConversation={() => undefined} /> },
+        { id: 'preview', label: 'Preview', icon: 'preview', scrollOwner: 'detail', content: <ChatPreview target={null} /> },
       ],
     };
     if (surface === 'graph') return {
@@ -166,8 +166,8 @@ function Harness({ surface }: { surface: Surface }): JSX.Element {
       onOpenChange: setOpen, onWidthChange: (width) => updateStored({ width }), activeTab: tab,
       onActiveTabChange: setTab,
       tabs: [
-        { id: 'settings', label: 'Session Settings', tooltip: 'Session Settings', icon: <TestIcon kind="settings" />, content: <><p>Terminal settings</p><ScrollFill /></> },
-        { id: 'info', label: 'Message Info', tooltip: 'Message Info', icon: <TestIcon kind="info" />, content: <><p>Message details</p><ScrollFill /></> },
+        { id: 'settings', label: 'Session Settings', icon: 'workSettings', content: <><p>Terminal settings</p><ScrollFill /></> },
+        { id: 'info', label: 'Message Info', icon: 'info', content: <><p>Message details</p><ScrollFill /></> },
       ],
     };
   }, [stored.open, stored.width, surface, tab, streamRevision]);
