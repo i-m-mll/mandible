@@ -266,7 +266,6 @@ function selectConversationProjection(db, windows, pinningReferences) {
        FROM source.conversations c
        JOIN source.sessions s ON s.conversation_id = c.id
       WHERE s.status = 'active'
-         OR COALESCE(s.pinned, 0) = 1
          OR COALESCE(unixepoch(s.updated_at) * 1000, 0) >= @conversations_after_ms`,
   ).run(windows);
 
