@@ -21,7 +21,7 @@ import { summarizeSessionKey } from "../session-summary.js";
 import { projectConversationExternalNavigation, type ExternalNavigationConversation } from "../conversation-external-navigation.js";
 import { parseAuthoredReferences } from "./authored-references.js";
 import { LedgerStore } from "./store.js";
-import { effectiveWorkerStatus, listIssueBranches } from "./issue-work-state.js";
+import { effectiveWorkerStatus, issueProgressByIssue, listIssueBranches } from "./issue-work-state.js";
 import type {
   LedgerActorType,
   LedgerComment,
@@ -227,6 +227,7 @@ export function buildLedgerIssueDetailProjectionWithProfile(
     status: issue.status,
     worker_status: effectiveWorkerStatus(db, issue.id),
     resolution: issue.resolution,
+    ...issueProgressByIssue(db, [issue.id]).get(issue.id)!,
     kind: issue.kind,
     priority: issue.priority,
     source: issue.source,
@@ -1135,6 +1136,7 @@ function getIssueSummary(db: Db, issueId: string): LedgerIssueSummaryRef | null 
     title: row.title,
     status: row.status,
     resolution: row.resolution,
+    ...issueProgressByIssue(db, [row.id]).get(row.id)!,
     kind: row.kind,
     priority: row.priority,
     labels,

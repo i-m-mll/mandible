@@ -472,7 +472,7 @@ export function LedgerIssueDetail({
           }}
           title={<span dangerouslySetInnerHTML={{ __html: renderInlineMarkdown(detail.title) }} />}
           state={{
-            entry: issueState(detail.status, detail.resolution),
+            entry: issueState(detail),
             open: resolvingAuth && onOpenEntity
               ? { label: 'Open the resolving approval', run: () => onOpenEntity('auth_request', resolvingAuth.id) }
               : undefined,

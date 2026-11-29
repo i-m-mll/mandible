@@ -50,7 +50,7 @@ function MatchFacets({ match }: { match: ResolverMatch }): JSX.Element | null {
       return (
         <span className="ledger-issue-detail__labels">
           {match.project ? <SidebarItemBadge>{match.project}</SidebarItemBadge> : null}
-          <StatusIndicator entry={issueState(match.status, match.resolution)} display="icon" />
+          <StatusIndicator entry={issueState(match)} display="icon" />
         </span>
       );
     case 'auth': {

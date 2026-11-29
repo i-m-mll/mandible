@@ -132,7 +132,7 @@ function IssueRow({ issue }: { issue: SessionOverviewLinkedIssue }): JSX.Element
       </td>
       <td className="session-overview__cell-grow">{issue.title}</td>
       <td>
-        <StatusIndicator entry={issueState(issue.status, null)} display="icon" />
+        <StatusIndicator entry={issueState(issue)} display="icon" />
       </td>
       <td>{issue.link_type}</td>
       <td>{formatTimestamp(issue.last_seen_at ?? issue.created_at)}</td>

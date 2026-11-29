@@ -1,11 +1,22 @@
+import type { IssueStateFacts } from "../contracts.js";
 import type { Db } from "../db.js";
 import type { LedgerIssueDetailBranch } from "../issue-detail-contract.js";
+import { ACTIVE_ISSUE_HIERARCHY_SQL } from "./issue-graph.js";
 import type { LedgerIssueBranchRole, LedgerWorkerStatus } from "./types.js";
 
 // Issue d9e59e8 — the work unit is the single source of an issue's branches and
 // of whether it is in progress. Readers derive both here; stored worker status
 // keeps only explicit statements, and `issue_branches` keeps only manual links
 // (branches with no work unit, and the `superseded` role).
+
+/** The SQL predicate that the issue whose id is `issueIdSql` has an open or committed work unit. */
+function claimedSql(issueIdSql: string): string {
+  return `EXISTS (
+      SELECT 1 FROM work_units live_wu
+       WHERE live_wu.ledger_issue_id = ${issueIdSql}
+         AND live_wu.state IN ('open', 'committed')
+    )`;
+}
 
 /**
  * The SQL expression for an issue's effective worker status. An explicit
@@ -15,13 +26,36 @@ import type { LedgerIssueBranchRole, LedgerWorkerStatus } from "./types.js";
 export function effectiveWorkerStatusSql(issueAlias: string): string {
   return `CASE
     WHEN ${issueAlias}.worker_status IN ('done', 'blocked', 'pivot-needed') THEN ${issueAlias}.worker_status
-    WHEN EXISTS (
-      SELECT 1 FROM work_units live_wu
-       WHERE live_wu.ledger_issue_id = ${issueAlias}.id
-         AND live_wu.state IN ('open', 'committed')
-    ) THEN 'in_progress'
+    WHEN ${claimedSql(`${issueAlias}.id`)} THEN 'in_progress'
     ELSE 'none'
   END`;
+}
+
+export type IssueProgress = Pick<IssueStateFacts, "claimed" | "children">;
+
+/** Each issue's claim and direct-child progress, in two queries for any number of ids. */
+export function issueProgressByIssue(db: Db, issueIds: readonly string[]): Map<string, IssueProgress> {
+  const result = new Map<string, IssueProgress>(issueIds.map((id) => [id, { claimed: false, children: null }]));
+  if (issueIds.length === 0) return result;
+  const ids = JSON.stringify(issueIds);
+  const claimed = db.prepare(
+    `SELECT value AS id FROM json_each(?) WHERE ${claimedSql("value")}`,
+  ).all(ids) as Array<{ id: string }>;
+  for (const row of claimed) result.get(row.id)!.claimed = true;
+  const children = db.prepare(
+    `WITH edges AS (${ACTIVE_ISSUE_HIERARCHY_SQL} AND e.source_issue_id IN (SELECT value FROM json_each(?))),
+          kids AS (SELECT DISTINCT source_issue_id, target_issue_id FROM edges)
+     SELECT kids.source_issue_id AS id,
+            COUNT(*) AS total,
+            SUM(child.status = 'closed') AS closed,
+            SUM(child.status = 'open' AND ${claimedSql("child.id")}) AS claimed
+       FROM kids JOIN ledger_issues child ON child.id = kids.target_issue_id
+      GROUP BY kids.source_issue_id`,
+  ).all(ids) as Array<{ id: string; total: number; closed: number; claimed: number }>;
+  for (const row of children) {
+    result.get(row.id)!.children = { total: row.total, closed: row.closed, claimed: row.claimed };
+  }
+  return result;
 }
 
 export function effectiveWorkerStatus(db: Db, issueId: string): LedgerWorkerStatus {

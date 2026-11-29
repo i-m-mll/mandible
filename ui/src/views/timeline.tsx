@@ -76,7 +76,7 @@ import {
 import { IssuePredicateFilter } from './filters/IssuePredicateFilter';
 import { LoadingSkeleton } from '../components/LoadingSkeleton';
 import { ActivityIndicator, StatusIndicator } from '@window-shell/react/indicators';
-import { issueState } from '../components/shared/status';
+import { issueLifecycleState } from '../components/shared/status';
 
 const STORAGE_PREFIX = 'mandible_timeline_view_state:v1';
 const EVENT_TYPES: TimelineEventKind[] = ['body', 'comment', 'state'];
@@ -2269,7 +2269,7 @@ function TimelineInspector({
             ) : null}
           </dl>
           {selectedEvent.state?.status ? (
-            <StatusIndicator entry={issueState(selectedEvent.state.status, selectedEvent.state.resolution)} display="state" />
+            <StatusIndicator entry={issueLifecycleState(selectedEvent.state.status, selectedEvent.state.resolution)} display="state" />
           ) : null}
           <div className="timeline-action-row timeline-action-row--event">
             {expandedEventIds.includes(selectedEvent.id) ? (

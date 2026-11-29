@@ -63,7 +63,7 @@ export function IssueFooter({ view, detail, relationships, issueChildren, onOpen
         panel: (
           <div className="issue-footer__issue-rows">
             {prerequisites.map((prerequisite) => (
-              <IssueRow key={prerequisite.id} issue={prerequisite} projectId={detail.project.id} state onOpenIssue={onOpenIssue} />
+              <IssueRow key={prerequisite.id} issue={prerequisite} projectId={detail.project.id} onOpenIssue={onOpenIssue} />
             ))}
           </div>
         ),
@@ -83,7 +83,7 @@ export function IssueFooter({ view, detail, relationships, issueChildren, onOpen
         panel: (
           <div className="issue-footer__issue-rows">
             {issueChildren.map(({ id, related_issue: child }) => (
-              <IssueRow key={id} issue={child} projectId={detail.project.id} state onOpenIssue={onOpenIssue} />
+              <IssueRow key={id} issue={child} projectId={detail.project.id} onOpenIssue={onOpenIssue} />
             ))}
           </div>
         ),
@@ -109,10 +109,9 @@ function prerequisitesSummary(prerequisites: readonly LedgerIssueSummaryRef[]) {
   };
 }
 
-function IssueRow({ issue, projectId, state = false, onOpenIssue }: {
+function IssueRow({ issue, projectId, onOpenIssue }: {
   issue: LedgerIssueSummaryRef;
   projectId: string;
-  state?: boolean;
   onOpenIssue?: OpenIssue;
 }): JSX.Element {
   return (
@@ -120,7 +119,7 @@ function IssueRow({ issue, projectId, state = false, onOpenIssue }: {
       href={issueRouteHref(issue.display_id, issue.project_ref)}
       label={issue.project_id === projectId ? issue.display_id : `${issue.project_ref}/${issue.display_id}`}
       title={issue.title}
-      state={state ? issueState(issue.status, issue.resolution) : undefined}
+      state={issueState(issue)}
       onOpen={onOpenIssue && (() => onOpenIssue(issue.display_id, issue.project_ref))}
     />
   );
