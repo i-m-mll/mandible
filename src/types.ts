@@ -330,6 +330,15 @@ export interface AuthLifecycleActor {
   authority_path?: "custodian" | "operator" | "system" | "legacy";
 }
 
+/**
+ * Why a request went back to its agent: the operator returned it with a review
+ * submission, or its head branch moved off the reviewed head (`to_sha` null
+ * when the branch no longer exists).
+ */
+export type AuthReturnCause =
+  | { kind: "review_submission"; review_submission_id: string }
+  | { kind: "head_moved"; from_sha: string; to_sha: string | null };
+
 export interface AuthRequestLifecycleEvent {
   request_origin_json?: string | null;
   request_origin?: import("./request-origin.js").RequestOrigin | null;
@@ -350,6 +359,8 @@ export interface AuthRequestLifecycleEvent {
   reason: string | null;
   related_request_id: string | null;
   review_submission_id?: string | null;
+  /** Present exactly on a `returned` event. */
+  return_cause?: AuthReturnCause;
   custody_work_unit_id: string | null;
   custody_generation: number | null;
   authority_path: string | null;

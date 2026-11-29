@@ -45,7 +45,7 @@ needs_rebase → pending (via retry after rebasing or integration)
 - **completed** — Execution succeeded (`exit_code` 0). Completed requests are immutable history; a new attempt requires a new request.
 - **failed** — Execution exited non-zero. `failure_reason` says why in one line, for example `signing failed: user presence not confirmed; no ref changed`. Retry returns the request to `pending` for a new approval. Every execution stays in the request's lifecycle revisions, and `execution_attempts` on the request lists them, so a failure remains visible after a successful retry.
 - **rejected** — The user explicitly declined the request.
-- **returned** — The operator froze a round for the requester to answer. It stays readable, with any comments or change-edit ref, while the requester prepares and submits a successor.
+- **returned** — Back with the requester, for one of two causes: the operator froze a round for the requester to answer, or the head branch moved off the reviewed head. It stays readable, with any comments or change-edit ref, while the requester prepares and submits a successor.
 - **expired** — The request sat in `pending` for longer than the TTL (7 days by default) without action. Expiry is checked every 30 seconds.
 - **withdrawn** — The current responsible actor withdrew a still-pending request with a reason.
 - **superseded** — An explicit replacement atomically made this request inert, or a successful request proved an exact sibling obsolete.

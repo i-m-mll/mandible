@@ -315,7 +315,7 @@ describe("protected delivery evidence", () => {
     if (changed === "hook") fs.writeFileSync(path.join(repo, ".git", "hooks", "pre-merge-commit"), "#!/bin/sh\nexit 0\n", { mode: 0o755 });
     const expectedBase = git(repo, ["rev-parse", "main"]);
     await expect(approving).rejects.toThrow();
-    expect((await queue.getRequest(request.id))?.status).toBe("pending");
+    expect((await queue.getRequest(request.id))?.status).toBe(changed === "head" ? "returned" : "pending");
     expect(executorCalls).toBe(0);
     expect(hookCalls).toBe(0);
     expect(git(repo, ["rev-parse", "main"])).toBe(expectedBase);

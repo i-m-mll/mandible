@@ -861,6 +861,7 @@ export class AuthQueue {
     (await this.recoverStuckRequests());
     this.hookManager.reclaimAllInterruptedRuns();
     await this.resumeHookConvergence();
+    await this.reconcilePending();
     this.startExpiryTimer();
     await this.refreshPendingCandidates(true);
   }
@@ -1312,7 +1313,7 @@ export class AuthQueue {
         return;
       }
       try {
-        (await this.expireStale());
+        (await this.reconcilePending());
         // Issue 75f52ac — crash/overflow backstop: re-run any successful merge
         // whose finalizers never completed, but only when the queue is idle so
         // the 30 s tick never piles work onto an already-busy queue.
@@ -1417,7 +1418,7 @@ export class AuthQueue {
     this.stopExpiryTimer();
     this.handoffCompletionWatcher?.close(); this.handoffCompletionWatcher = null;
     await Promise.allSettled([
-      this.startupRecovery, this.expiryReconciliation, this.restartQueueDispatch, ...this.phaseRuns, ...this.observations, ...this.queuedAdmissions,
+      this.startupRecovery, this.pendingReconciliation, this.restartQueueDispatch, ...this.phaseRuns, ...this.observations, ...this.queuedAdmissions,
       this.finalizerQueue.drain(), this.acceptanceRuns?.stop(), this.generatedStorage?.stop(), ...this.previewTeardowns.values(),
     ]);
   }
@@ -3040,7 +3041,7 @@ export class AuthQueue {
   ): Promise<AuthRequest> {
     const finishObservation = this.beginObservation();
     try {
-      await this.expireStale();
+      await this.reconcilePending();
       this.requireExternalEffects("Candidate snapshot repair");
       const observed = this.observationToken(requestId);
       const proof = await this.inspectPendingCandidateSnapshotRepair(requestId, actor);
@@ -3614,7 +3615,7 @@ export class AuthQueue {
   async getRequest(id: string): Promise<AuthRequest | null> {
     const finishObservation = this.beginObservation();
     try {
-      (await this.expireStale());
+      (await this.reconcilePending());
       return this.getRequestReference(id);
     } finally { finishObservation(); }
   }
@@ -3721,7 +3722,7 @@ export class AuthQueue {
     const finishObservation = this.beginObservation();
     try {
       if ("depends_on_id" in fields) throw { status: 400, message: "depends_on_id is retired; use depends_on_ids." };
-      await this.expireStale();
+      await this.reconcilePending();
       const resolved = resolveId(this.db, "auth_request", id);
       if (!resolved.ok && resolved.error === "ambiguous") {
         throw {
@@ -3949,7 +3950,7 @@ export class AuthQueue {
   async listPending(): Promise<AuthRequest[]> {
     const finishObservation = this.beginObservation();
     try {
-      (await this.expireStale());
+      (await this.reconcilePending());
       const rows = this.db
         .prepare(
           "SELECT * FROM auth_requests WHERE status = 'pending' " +
@@ -3964,7 +3965,7 @@ export class AuthQueue {
   async listActive(): Promise<AuthRequest[]> {
     const finishObservation = this.beginObservation();
     try {
-      (await this.expireStale());
+      (await this.reconcilePending());
       const cutoff = this.now() - RECENT_RESOLVED_MS;
       const rows = this.db
         .prepare(
@@ -4002,7 +4003,7 @@ export class AuthQueue {
   async retry(id: string): Promise<AuthRequest> {
     const finishObservation = this.beginObservation();
     try {
-      await this.expireStale();
+      await this.reconcilePending();
       const request = this.requireRequest(id);
       if (!authRequestHasRetryableStatus(request)) {
         throw new AuthQueueError(
@@ -4044,7 +4045,7 @@ export class AuthQueue {
   async requeue(id: string): Promise<AuthRequest> {
     const finishObservation = this.beginObservation();
     try {
-      await this.expireStale();
+      await this.reconcilePending();
       const request = this.requireRequest(id);
       if (!authRequestHasRetryableStatus(request)) {
         throw new AuthQueueError(
@@ -4086,7 +4087,7 @@ export class AuthQueue {
   async withdraw(id: string, reason: string, actor: AuthLifecycleActor, expectedRevision?: number, expectedGeneration?: number): Promise<AuthRequest> {
     const finishObservation = this.beginObservation();
     try {
-      await this.expireStale();
+      await this.reconcilePending();
       const request = this.requireRequest(id);
       if (request.status !== "pending" && !this.restartQueuedApproval(request)) {
         throw new AuthQueueError(
@@ -4384,6 +4385,8 @@ export class AuthQueue {
       const controller = new AbortController();
       this.operatorProofInFlight.set(request.id, controller);
       try {
+        await this.reconcilePending();
+        if (this.requireRequest(id).status !== "pending") throw new AuthQueueError("invalid_status", "Only pending requests can be approved.");
         if (isAuthMergeCommand(request)) {
           if (!this.operatorSigning) throw new SignedActionRefused({ code: "approval_key_required", detail: "This daemon has no approval signer." });
           const ready = await this.operatorSigning.readyToSign();
@@ -4561,7 +4564,7 @@ export class AuthQueue {
   async approve(id: string, approvedByUserId?: string): Promise<AuthRequest> {
     const finishObservation = this.beginObservation();
     try {
-      await this.expireStale();
+      await this.reconcilePending();
       this.requireExternalEffects("Auth approval and execution");
       let request = this.requireRequest(id);
       if (request.type === "custody-transfer") throw new AuthQueueError("invalid_command", "Custody-transfer approval is retired; explicitly assume responsibility instead.");
@@ -5137,46 +5140,54 @@ export class AuthQueue {
     }
   }
 
-  private async reviewedCandidateRefMismatch(request: AuthRequest) {
-    if (!request.cwd || !request.base_branch || !request.head_branch) return "pin";
+  private async reviewedCandidateRefMismatch(request: AuthRequest): Promise<
+    { kind: "edit" | "pin" | "base" } | { kind: "head"; head: string | null } | null> {
+    if (!request.cwd || !request.base_branch || !request.head_branch) return { kind: "pin" };
     const edit = request.merge_effective_head_sha ? changeEditRef(request.id, request.merge_effective_head_sha) : null;
     const refs = await readCommitRefs(request.cwd, [
       `refs/heads/${request.base_branch}`, `refs/heads/${request.head_branch}`, this.mergeCandidateRef(request.id), ...(edit ? [edit] : []),
     ]);
-    if (edit && refs.get(edit) !== request.merge_effective_head_sha) return "edit";
-    if (refs.get(this.mergeCandidateRef(request.id)) !== request.merge_candidate_pin_sha) return "pin";
-    if (refs.get(`refs/heads/${request.head_branch}`) !== request.merge_head_sha) return "head";
-    if (targetRefValue(refs.get(`refs/heads/${request.base_branch}`), request.merge_preflight_base_sha) !== request.merge_preflight_base_sha) return "base";
+    const head = refs.get(`refs/heads/${request.head_branch}`) ?? null;
+    if (head !== request.merge_head_sha) return { kind: "head", head };
+    if (edit && refs.get(edit) !== request.merge_effective_head_sha) return { kind: "edit" };
+    if (refs.get(this.mergeCandidateRef(request.id)) !== request.merge_candidate_pin_sha) return { kind: "pin" };
+    if (targetRefValue(refs.get(`refs/heads/${request.base_branch}`), request.merge_preflight_base_sha) !== request.merge_preflight_base_sha) return { kind: "base" };
     return null;
   }
 
+  /** Why a pending merge's daemon-owned review refs cannot be approved; a moved head returns the request instead. */
   async reviewCandidateBlocker(request: AuthRequest): Promise<string | null> {
     if (request.status !== "pending" || !request.merge_candidate_pin_sha || !isAuthMergeCommand(request) ||
         request.execution_mode === "remote" || !this.externalEffectsAllowed) return null;
-    try {
-      switch (await this.reviewedCandidateRefMismatch(request)) {
-        case "edit": return "The reviewed edits changed";
-        case "pin": return "The reviewed candidate changed";
-        case "head": return "The reviewed branch changed";
-        case "base": return null; // Approval can refresh a base-only change.
-        case null: return null;
-      }
-    } catch {
-      return "The reviewed Git references are unavailable";
+    let mismatch: Awaited<ReturnType<AuthQueue["reviewedCandidateRefMismatch"]>>;
+    try { mismatch = await this.reviewedCandidateRefMismatch(request); }
+    catch { return "The reviewed Git references are unavailable"; }
+    switch (mismatch?.kind) {
+      case "edit": return "The reviewed edits changed";
+      case "pin": return "The reviewed candidate changed";
+      case "head": this.returnHeadMoved(request, mismatch.head); return null;
+      case "base": return null; // Approval can refresh a base-only change.
+      case undefined: return null;
     }
   }
 
   private async assertReviewedCandidateCurrent(request: AuthRequest): Promise<void> {
     if (!isAuthMergeCommand(request) || request.execution_mode === "remote") return;
+    const mismatch = await this.reviewedCandidateRefMismatch(request);
+    if (mismatch?.kind === "head") {
+      if (this.returnHeadMoved(request, mismatch.head)) {
+        throw new AuthQueueError("invalid_status", "The head branch moved off the reviewed head; the request returned to its agent.", "returned");
+      }
+      throw new AuthQueueError("merge_check_failed", "The reviewed head branch moved.");
+    }
     if (!await this.mergeCandidatePinIsValid(request)) {
       throw new AuthQueueError("merge_check_failed", "Reviewed candidate pin is no longer available.");
     }
-    const mismatch = await this.reviewedCandidateRefMismatch(request);
-    if (mismatch === "edit") {
+    if (mismatch?.kind === "edit") {
       throw new AuthQueueError("merge_check_failed", "The frozen change edit ref changed during approval.");
     }
     if (mismatch) {
-      throw new AuthQueueError("merge_check_failed", "Reviewed base, head or candidate pin changed during approval.");
+      throw new AuthQueueError("merge_check_failed", "Reviewed base or candidate pin changed during approval.");
     }
   }
 
@@ -6082,7 +6093,7 @@ export class AuthQueue {
   async reject(id: string, reason = "Rejected by operator.", actor?: AuthLifecycleActor): Promise<AuthRequest> {
     const finishObservation = this.beginObservation();
     try {
-      await this.expireStale();
+      await this.reconcilePending();
       const request = this.requireRequest(id);
       if (request.status !== "pending") {
         throw new AuthQueueError(
@@ -6131,7 +6142,7 @@ export class AuthQueue {
   async skip(id: string): Promise<AuthRequest> {
     const finishObservation = this.beginObservation();
     try {
-      await this.expireStale();
+      await this.reconcilePending();
       const request = this.requireRequest(id);
       if (request.status !== "pending") {
         throw new AuthQueueError(
@@ -6155,7 +6166,7 @@ export class AuthQueue {
   async appendOutput(id: string, chunk: string): Promise<AuthRequest> {
     const finishObservation = this.beginObservation();
     try {
-      await this.expireStale();
+      await this.reconcilePending();
       this.requireExternalEffects("Executor output delivery");
       const request = this.requireRequest(id);
       // Issue 08a5f04 (review F1) — output is execution evidence: external
@@ -6210,7 +6221,7 @@ export class AuthQueue {
   async setResult(id: string, exitCode: number, output: string, error?: string): Promise<AuthRequest> {
     const finishObservation = this.beginObservation();
     try {
-      await this.expireStale();
+      await this.reconcilePending();
       this.requireExternalEffects("Executor result delivery");
       const request = this.requireRequest(id);
       const observed = this.observationToken(request.id, request);
@@ -6301,23 +6312,75 @@ export class AuthQueue {
     } finally { finishObservation(); }
   }
 
-  private expiryReconciliation: Promise<AuthRequest[]> | null = null;
+  private pendingReconciliation: Promise<void> | null = null;
 
-  async expireStale(): Promise<AuthRequest[]> {
+  /**
+   * The level-triggered reconciliation of pending requests, run before every
+   * read or use of one: a merge whose head branch moved returns to its agent,
+   * then expiry and stuck-approval recovery.
+   */
+  async reconcilePending(): Promise<void> {
     const finishObservation = this.beginObservation();
     try {
-      if (!this.backgroundMaintenance || this.disposed) return [];
-      if (this.expiryReconciliation) return (await this.expiryReconciliation);
-      const run = this.expireStaleInPhase();
-      this.expiryReconciliation = run;
+      if (this.disposed) return;
+      if (this.pendingReconciliation) return (await this.pendingReconciliation);
+      const run = (async () => {
+        await this.returnMovedHeads();
+        if (this.backgroundMaintenance) await this.expireStaleInPhase();
+      })();
+      this.pendingReconciliation = run;
       try { return await run; }
-      finally { if (this.expiryReconciliation === run) this.expiryReconciliation = null; }
+      finally { if (this.pendingReconciliation === run) this.pendingReconciliation = null; }
     } finally { finishObservation(); }
   }
 
-  private async expireStaleInPhase(): Promise<AuthRequest[]> {
+  /**
+   * Issue 52da308 — a pending merge request's head branch is at its reviewed
+   * head (`merge_head_sha`). Every pending local merge whose head branch moved
+   * or was deleted returns to its agent. A checkout whose refs cannot be read
+   * leaves its requests pending; their review blocker names the fault.
+   */
+  private async returnMovedHeads(): Promise<void> {
+    if (!this.allowExternalEffects) return;
+    const requests = (this.db.prepare(`SELECT id FROM auth_requests WHERE status = 'pending'
+      AND merge_head_sha IS NOT NULL AND head_branch IS NOT NULL AND cwd IS NOT NULL`).all() as Array<{ id: string }>)
+      .map(({ id }) => this.requireRequest(id))
+      .filter(request => isAuthMergeCommand(request) && request.execution_mode !== "remote");
+    const byCheckout = new Map<string, AuthRequest[]>();
+    for (const request of requests) byCheckout.set(request.cwd!, [...byCheckout.get(request.cwd!) ?? [], request]);
+    await Promise.all([...byCheckout].map(async ([cwd, checkout]) => {
+      const refs = await readCommitRefs(cwd, checkout.map(request => `refs/heads/${request.head_branch}`)).catch(() => null);
+      if (!refs) return;
+      for (const request of checkout) {
+        const head = refs.get(`refs/heads/${request.head_branch}`) ?? null;
+        if (head !== request.merge_head_sha) this.returnHeadMoved(request, head);
+      }
+    }));
+  }
+
+  /** Returns a pending merge whose head branch is at `head` instead of its reviewed head; false when it is no longer that request. */
+  private returnHeadMoved(observed: AuthRequest, head: string | null): boolean {
+    const returned = this.db.transaction(() => {
+      const request = this.requireRequest(observed.id);
+      if (request.status !== "pending" || request.merge_head_sha !== observed.merge_head_sha || !request.merge_head_sha) return null;
+      const now = this.now();
+      const priorSnapshot = this.currentLifecycleSnapshot(request.id);
+      this.writeResolvedRequest(request,
+        "UPDATE auth_requests SET status = 'returned', resolved_at = ?, updated_at = ? WHERE id = ?", [now, now]);
+      this.appendLifecycleEvent({ requestId: request.id, eventType: "returned", priorStatus: "pending", nextStatus: "returned",
+        actor: { ...systemAction(), authority_path: "system" }, priorSnapshot, headMove: { from_sha: request.merge_head_sha, to_sha: head }, occurredAt: now });
+      return this.requireRequest(request.id);
+    })();
+    if (!returned) return false;
+    this.operatorProofInFlight.get(returned.id)?.abort();
+    this.queueCandidateCleanup(returned, { clearRequestFields: false });
+    this.broadcast({ event: DOMAIN_EVENTS.AUTH_RESOLVED, data: this.buildResolvedPayload(returned) });
+    this.broadcast({ event: DOMAIN_EVENTS.AUTH_LIFECYCLE, data: { request_id: returned.id, lifecycle: "returned" } });
+    return true;
+  }
+
+  private async expireStaleInPhase(): Promise<void> {
     const rows = this.db.prepare("SELECT id FROM auth_requests WHERE status = 'pending' AND expires_at <= ?").all(this.now()) as Array<{ id: string }>;
-    const expired: AuthRequest[] = [];
     for (const { id } of rows) {
         const request = this.requireRequest(id);
         const now = this.now();
@@ -6328,17 +6391,15 @@ export class AuthQueue {
         })();
         const resolved = this.requireRequest(id);
         this.queueCandidateCleanup(resolved);
-        expired.push(resolved);
         this.broadcast({ event: DOMAIN_EVENTS.AUTH_RESOLVED, data: this.buildResolvedPayload(resolved) });
         this.broadcast({ event: DOMAIN_EVENTS.AUTH_LIFECYCLE, data: { request_id: id, lifecycle: "expired" } });
     }
     await this.recoverStuckApproved();
-    return expired;
   }
 
   /**
    * Recover requests stuck in 'approved'/'executing' with no output for >10 min.
-   * Called periodically from expireStale() so stuck requests are recovered at
+   * Called periodically from reconcilePending() so stuck requests are recovered at
    * runtime, not only at startup. Uses the same logic as recoverStuckRequests()
    * Case 2 but with a longer threshold (10 min vs 5 min at startup) since the
    * daemon is known to be running.
@@ -7551,7 +7612,7 @@ export class AuthQueue {
       return;
     }
     // Exact-id lookup (not getRequest): the queue holds the precise id, so we
-    // must not prefix-resolve it, and this avoids getRequest's expireStale side
+    // must not prefix-resolve it, and this avoids getRequest's reconcilePending side
     // effect on the background path.
     const row = this.db
       .prepare("SELECT * FROM auth_requests WHERE id = ?")

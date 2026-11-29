@@ -76,7 +76,7 @@ import {
   authApprovalReview, type ShownAuthApproval,
 } from '../api';
 import { exhausted } from '../../../src/exhaustive';
-import type { AuthConvergence } from '../../../src/types';
+import type { AuthConvergence, AuthReturnCause } from '../../../src/types';
 import {
   type AuthRequestType,
   describeHolds,
@@ -193,6 +193,8 @@ export type AuthRequest = {
   execution_evidence_id?: string | null;
   supersedes_request_id?: string | null;
   superseded_by_request_id?: string | null;
+  /** Why the request last went back to its agent; null when it never did. */
+  return_cause?: AuthReturnCause | null;
   lifecycle_events?: Array<{
     revision: number;
     event_type: string;
@@ -484,10 +486,17 @@ function getStatusEntry(request: AuthRequest): StatusEntry {
   return convergence && convergence.state !== 'complete' ? relabel(CONVERGENCE_STEP[convergence.state], entry.label) : entry;
 }
 
-/** What the post-merge work of a completed request has confirmed, for the tip of its state. */
+/** Why a returned request is back with its agent, or what the post-merge work of a completed one has confirmed, for the tip of its state. */
 function getStatusTip(request: AuthRequest): string | undefined {
+  if (getAuthStatus(request) === 'returned') return headMoveTitle(request.return_cause);
   const convergence = mergedConvergence(request);
   return convergence ? convergenceTitle(convergence) : undefined;
+}
+
+function headMoveTitle(cause: AuthReturnCause | null | undefined): string | undefined {
+  if (cause?.kind !== 'head_moved') return undefined;
+  const from = cause.from_sha.slice(0, 12);
+  return cause.to_sha ? `Branch moved from ${from} to ${cause.to_sha.slice(0, 12)}` : `Branch deleted at ${from}`;
 }
 
 /** The request's state as an icon, whose tip is the state's or its post-merge work's. */
@@ -1062,6 +1071,12 @@ function AuthRequestDetail({
     ? description.source.text : request.commit_message;
   const changeReport = review.readOnly ? review.comparison : request.change_report;
   const revisionVersions = authReviewVersions(review, fullId, onSelectRequest, () => setViewMode('diff'));
+  const successorId = request.superseded_by_request_id;
+  const successorShort = successorId ? findPrerequisiteRequest(successorId)?.short_id : undefined;
+  const successor = successorId ? {
+    label: `Superseded by auth:${typeof successorShort === 'string' ? successorShort : shortRouteId(successorId)}`,
+    run: () => onSelectRequest(successorId),
+  } : undefined;
   const selectFile = (index: number) => {
     const file = review.data?.narrative_report?.files[index];
     if (!file) return;
@@ -1437,7 +1452,7 @@ function AuthRequestDetail({
         <DetailPaneHeader
           variant="entity"
           identity={{ ref: `auth:${shortRef}`, link: { entity: 'auth', ref: shortRef } }}
-          state={{ entry: statusEntry, tip: getStatusTip(request) }}
+          state={{ entry: statusEntry, tip: getStatusTip(request), open: successor }}
           versions={revisionVersions}
           menu={{ commands: menuCommands, metadata: menuMetadata }}
           title={<span dangerouslySetInnerHTML={{

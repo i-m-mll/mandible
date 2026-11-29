@@ -196,7 +196,7 @@ for (const change of ["head", "base", "pin", "object", "hooks"] as const) {
       held.release();
       await expect(approval).rejects.toBeDefined();
       expect(f.calls()).toBe(0);
-      expect(f.queue.getRequestExact(f.request.id)?.status).toBe("pending");
+      expect(f.queue.getRequestExact(f.request.id)?.status).toBe(change === "head" ? "returned" : "pending");
     } finally { held.release(); await approval.catch(() => undefined); restore?.(); await f.close(); }
   });
 }

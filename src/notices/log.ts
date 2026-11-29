@@ -165,7 +165,7 @@ export class NoticeLog {
       { base_branch: string | null } | undefined)?.base_branch ?? "base";
     const text = renderNotice(report, { ...holder, session_id: row.recipient_id }, base);
     this.db.prepare("UPDATE notifications SET basis = ?, text = ?, review_submission_id = ? WHERE id = ?")
-      .run(JSON.stringify(noticeBasis(report)), text, report.review_submission_id ?? null, row.id);
+      .run(JSON.stringify(noticeBasis(report)), text, report.return_cause?.kind === "review_submission" ? report.return_cause.review_submission_id : null, row.id);
     this.changed(row.id);
     return text;
   }

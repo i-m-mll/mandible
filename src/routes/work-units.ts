@@ -109,7 +109,7 @@ interface CustodyAssumeInput {
 
 /** Issue 72b00f8 — the narrow auth-queue surface custody approval needs. */
 export interface WorkUnitRouteOptions {
-  authQueue?: Pick<AuthQueue, "submit" | "raiseNotice">;
+  authQueue?: Pick<AuthQueue, "submit" | "raiseNotice" | "reconcilePending">;
   /** Codex thread-writer lock reader for holder liveness; tests inject it. */
   readCodexTaskLiveness?: ProviderTaskLivenessReader;
 }
@@ -485,6 +485,8 @@ export function registerWorkUnitRoutes(
 
   // POST /api/work-units/activate — mark as committed, update timestamps
   server.post("/api/work-units/activate", async (req, res) => {
+    // Issue 52da308 — a commit on a branch returns its pending request now, not at the next read.
+    await options.authQueue?.reconcilePending();
     const body = readBody<ActivateInput>(req);
 
     if (!body.issue_id || typeof body.issue_id !== "string") {
@@ -622,7 +624,7 @@ export function registerWorkUnitRoutes(
         ...ledgerIssueMetadataFields(db, ledgerLink),
       });
     }
-  }, { operation: { id: "post:/api/work-units/activate", effects: ["ledger:write"], requestSchema: null, reportingCategory: "work_units" }, fileRpc: "allow",
+  }, { operation: { id: "post:/api/work-units/activate", effects: ["ledger:write", "process:external"], requestSchema: null, reportingCategory: "work_units" }, fileRpc: "allow",
     refs: { body: { assigned_session_id: entityRefs.session } } });
 
   server.post("/api/work-units/release", (req, res) => {

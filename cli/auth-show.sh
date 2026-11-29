@@ -19,7 +19,8 @@ fi
 printf '%s\n' "$response" | jq -r '
   def subject: if .kind == "action" then "\(.action) \(.issue)" elif .kind == "finalizer" then .step
     elif .kind == "hook" then .hook_id else .branch end;
-  "\(.id[0:8]) [\(.status)] \(.title)",
+  .id[0:8] as $id |
+  "\($id) [\(.status)] \(.title)",
   (if .lifecycle_revision != null then "  revision \(.lifecycle_revision)" else empty end),
   (if .status == "failed" then
     "  failed: \(.failure_reason)",
@@ -30,6 +31,10 @@ printf '%s\n' "$response" | jq -r '
       "  executions:",
       ($runs[] | "    revision \(.revision) \(.occurred_at / 1000 | floor | strflocaltime("%Y-%m-%d %H:%M:%S")) \(.result)\(if .exit_code != null then " (exit \(.exit_code))" else "" end)\(if .failure_reason then ": \(.failure_reason)" else "" end)")
     else empty end),
+  (.outcome_report.return_cause // empty |
+    if .kind == "head_moved" then
+      "  returned: head branch \(if .to_sha then "moved from \(.from_sha[0:10]) to \(.to_sha[0:10])" else "deleted at \(.from_sha[0:10])" end)"
+    else "  returned with a review: mandible auth review show \($id)" end),
   (if .base_branch then "  \(.repo // "?"): \(.head_branch // "?") -> \(.base_branch)" else empty end),
   (if .merge_preflight_base_sha then "  reviewed base \(.merge_preflight_base_sha[0:10])" else empty end),
   (.base_audit as $a |

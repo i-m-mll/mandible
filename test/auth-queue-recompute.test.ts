@@ -211,9 +211,10 @@ describe("auth queue", () => {
         advanceMainViaAuthorizedMerge(db, repo, "feature/sibling", "merge-hier-sibling");
         await expect(approveFixtureRequest(queue, hier.id)).rejects.toThrow(/Hierarchical merge commands cannot be verified/);
 
-        for (const request of [mutant, expansion, edited, hier]) {
+        for (const request of [mutant, expansion, hier]) {
           expect((await queue.getRequest(request.id))?.status).toBe("pending");
         }
+        expect((await queue.getRequest(edited.id))?.status).toBe("returned");
         expect(calls).toHaveLength(0);
       } finally {
         (await queue.dispose());
@@ -378,7 +379,7 @@ describe("auth queue", () => {
         expect(liveHead).not.toBe(reviewedHead);
         expect(git(repo, ['rev-parse', 'main'])).toBe(baseBefore);
         const pending = (await queue.getRequest(request.id))!;
-        expect(pending.status).toBe('pending');
+        expect(pending.status).toBe('returned');
         expect(pending.merge_head_sha).toBe(reviewedHead);
         expect(git(repo, ['rev-parse', `${pending.merge_candidate_pin_sha}^2`])).toBe(reviewedHead);
       } finally {
@@ -537,10 +538,9 @@ describe("auth queue", () => {
         }
       });
 
-      // Head drift never reaches the recompute guard: the earlier execution
-      // context resolution already reports it specifically. Pinned here so the
-      // one already-honest approval error on this path stays honest.
-      it("keeps head drift reported with both commits, before recompute runs", async () => {
+      // Head drift never reaches the recompute guard: the request returns to
+      // its agent with both commits as its cause (issue 52da308).
+      it("returns a drifted head with both commits, before recompute runs", async () => {
         const repo = createAuthCheckRepo();
         const db = createMigratedDb();
         const calls: Array<NodeJS.ProcessEnv | undefined> = [];
@@ -568,9 +568,9 @@ describe("auth queue", () => {
           } catch (error) {
             message = error instanceof Error ? error.message : String(error);
           }
-          expect(message).toContain("Head branch feature/drifted moved");
-          expect(message).toContain(reviewedHead);
-          expect(message).toContain(newHead);
+          expect(message).toBe("Only pending requests can be approved.");
+          expect(queue.listLifecycleEvents(request.id).at(-1)?.return_cause)
+            .toEqual({ kind: "head_moved", from_sha: reviewedHead, to_sha: newHead });
           expect(calls).toHaveLength(0);
         } finally {
           (await queue.dispose());

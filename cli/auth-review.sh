@@ -63,6 +63,10 @@ if [[ "$json" == 1 ]]; then
 fi
 printf '%s\n' "$response" | jq -r '
   def safe: gsub("[\u0000-\u0008\u000b-\u001f\u007f-\u009f]"; "");
+  if .return_cause.kind == "head_moved" then
+    "\(.request_id[0:8]) returned at revision \(.revision): head branch \(if .return_cause.to_sha then "moved from \(.return_cause.from_sha[0:10]) to \(.return_cause.to_sha[0:10])" else "deleted at \(.return_cause.from_sha[0:10])" end)",
+    "Current status \(.status) at revision \(.lifecycle_revision), custody generation \(.responsibility.custody_generation)"
+  else
   "Review for \(.request_id[0:8]) returned at revision \(.revision)",
   "Current status \(.status) at revision \(.lifecycle_revision), custody generation \(.responsibility.custody_generation)",
   (if .delivered then empty else "Review notice undelivered" end),
@@ -84,4 +88,5 @@ printf '%s\n' "$response" | jq -r '
       elif .operation == "address" then "  Addressed in request \(.request_ref)"
       elif .operation == "resolve" then "  Resolved on request \(.request_ref)"
       else "  Reopened on request \(.request_ref)" end)
-  end)'
+  end)
+  end'

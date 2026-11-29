@@ -2545,6 +2545,18 @@ export const MIGRATIONS: readonly Migration[] = [
     "DELETE FROM settings WHERE key = 'conversations.sidebar_group_limit'",
   ] },
   { version: 264, name: "subagent_spawn_tasks", statements: [SUBAGENT_SPAWN_TASKS_SCHEMA_SQL] },
+  // Issue 52da308 — a request returns for a review submission or a head move.
+  { version: 265, name: "head_moved_returns", requires_foreign_keys_off: true, statements: [
+    "DROP TRIGGER auth_request_lifecycle_events_immutable_update",
+    "DROP TRIGGER auth_request_lifecycle_events_immutable_delete",
+    "DROP INDEX idx_auth_request_lifecycle_events_request",
+    "ALTER TABLE auth_request_lifecycle_events RENAME TO auth_request_lifecycle_events_v264",
+    ...authRequestLifecycleEventsSchemaSql(AUTH_LIFECYCLE_AUTHORITY_PATHS, "return_causes"),
+    `ALTER TABLE auth_request_lifecycle_events ADD COLUMN ${ledgerOriginColumnSql}`,
+    `INSERT INTO auth_request_lifecycle_events (${AUTH_LIFECYCLE_EVENT_COLUMNS}, review_submission_id)
+       SELECT ${AUTH_LIFECYCLE_EVENT_COLUMNS}, review_submission_id FROM auth_request_lifecycle_events_v264`,
+    "DROP TABLE auth_request_lifecycle_events_v264",
+  ] },
 ];
 
 /**

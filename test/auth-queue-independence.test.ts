@@ -102,7 +102,7 @@ describe("auth queue", () => {
     }
   });
 
-  it("repairs only historical candidate drift after branch and main advance", async () => {
+  it("repairs only historical candidate drift after main advances", async () => {
     const repo = createAuthCheckRepo();
     const db = createMigratedDb();
     const queue = new AuthQueue({ db });
@@ -145,11 +145,6 @@ describe("auth queue", () => {
       db.exec("DROP TRIGGER auth_request_lifecycle_events_immutable_delete");
       db.prepare("DELETE FROM auth_request_lifecycle_events WHERE auth_request_id = ? AND revision = 2")
         .run(pending.id);
-      git(repo, ["checkout", "feature/b"]);
-      writeFile(repo, "later.txt", "later\n");
-      git(repo, ["add", "later.txt"]);
-      git(repo, ["commit", "-m", "Advance reviewed branch"]);
-      git(repo, ["checkout", "main"]);
       const secondMerge = signedMergeIntoMain(repo, "feature/c");
       expect(secondMerge).not.toBe(firstMerge);
       const proof = (await queue.inspectPendingCandidateSnapshotRepair(pending.id, actor));
@@ -378,7 +373,7 @@ describe("auth queue", () => {
     }
   });
 
-  it.each([false, true])('keeps an unreviewed out-of-band merge pending even when its branch is deleted: %s', async (deleteBranch) => {
+  it.each([false, true])('never completes an unreviewed out-of-band merge, returning it when its branch is deleted: %s', async (deleteBranch) => {
     const repo = createAuthCheckRepo(); const db = createMigratedDb();
     const queue = new AuthQueue({ db, backgroundMaintenance: false });
     try {
@@ -390,8 +385,8 @@ describe("auth queue", () => {
       const events: SseEvent[] = [];
       const restarted = new AuthQueue({ db, broadcast: event => events.push(event) });
       try {
-        expect((await restarted.getRequest(request.id))).toMatchObject({ status: 'pending', exit_code: null, merge_finalized_at: null, execution_evidence_id: null });
-        expect(events.some(event => event.event === 'auth:merged' || event.event === 'auth:resolved')).toBe(false);
+        expect((await restarted.getRequest(request.id))).toMatchObject({ status: deleteBranch ? 'returned' : 'pending', exit_code: null, merge_finalized_at: null, execution_evidence_id: null });
+        expect(events.some(event => event.event === 'auth:merged')).toBe(false);
       } finally { (await restarted.dispose()); }
     } finally { (await queue.dispose()); db.close(); fs.rmSync(repo, { recursive: true, force: true }); }
   });
@@ -469,8 +464,8 @@ describe("auth queue", () => {
       try {
         const row = (await restarted.getRequest(request.id));
         // Recorded sha is authoritative and disagrees with the live ref: the
-        // request is NOT reconcilable and stays pending.
-        expect(row?.status).toBe("pending");
+        // request is never completed; its moved head returns it.
+        expect(row?.status).toBe("returned");
         expect(row?.exit_code ?? null).toBeNull();
         expect(row?.merge_finalized_at ?? null).toBeNull();
       } finally {
@@ -645,9 +640,9 @@ describe("auth queue", () => {
       expect(git(repo, ["rev-parse", `${refreshed.merge_candidate_pin_sha}^1`])).toBe(newBase);
       expect(git(repo, ["rev-parse", `${refreshed.merge_candidate_pin_sha}^2`])).toBe(other.merge_head_sha);
 
-      // Head drift stays strict: the stale candidate is never re-attested.
+      // A drifted head is never re-attested: the request returns to its agent.
       expect((await queue.getRequest(drifted.id))).toMatchObject({
-        status: "pending",
+        status: "returned",
         merge_preflight_base_sha: drifted.merge_preflight_base_sha,
         merge_candidate_pin_sha: drifted.merge_candidate_pin_sha,
       });
