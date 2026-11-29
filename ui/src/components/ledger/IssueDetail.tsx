@@ -544,7 +544,7 @@ export function LedgerIssueDetail({
       }}
       overlayControl={onAddComment && (
         <div className="ledger-comment-composer">
-          {commentSaveError && <DetailPaneNotice severity="error" density="compact" source="issue:comment">{commentSaveError}</DetailPaneNotice>}
+          {commentSaveError && <DetailPaneNotice severity="error" density="compact" placement="inline" source="issue:comment">{commentSaveError}</DetailPaneNotice>}
           <Composer
             formId={`issue-comment-${detail.id}`}
             value={commentText}

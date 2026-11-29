@@ -1,3 +1,4 @@
+import path from "node:path";
 import { getUserById } from "../users/store.js";
 import { appendStandingNote, mutateStandingNote, parseStandingNoteMutation, parseStandingNoteRange } from "../feedback/standing-notes.js";
 import { artifactStandingNoteRecords, artifactStandingNoteSource, readArtifactStandingNotes, resolveStandingArtifactVersion } from "../feedback/artifact-standing-notes.js";
@@ -911,7 +912,8 @@ export function registerProviderRoutes(app: RouteRegistrar, reader: LedgerReader
 
   app.get("/api/artifacts/:id/bytes", async (req, res) => {
     const db = getDb();
-    const target = artifactMaterializationTarget(resolveArtifactIdentity(db, req.params.id, "surface"));
+    const resolution = resolveArtifactIdentity(db, req.params.id, "surface");
+    const target = artifactMaterializationTarget(resolution);
     if (!target.ok) {
       sendJson(res, 404, { error: target.error.message });
       return;
@@ -920,6 +922,12 @@ export function registerProviderRoutes(app: RouteRegistrar, reader: LedgerReader
     if (!read.ok) {
       sendJson(res, 422, { error: read.reason });
       return;
+    }
+    if (queryString(req, "download") === "1") {
+      const logical = resolution.logical_artifact;
+      const filename = target.value.custody.kind === "git" ? path.basename(target.value.custody.path)
+        : logical?.logical_name ?? (logical?.source_path ? path.basename(logical.source_path) : req.params.id.replace(/[^A-Za-z0-9._-]+/g, "-"));
+      res.header?.("Content-Disposition", `attachment; filename*=UTF-8''${encodeURIComponent(filename)}`);
     }
     res.binary?.(read.bytes, target.value.blob.media_type ?? "application/octet-stream");
   }, { operation: { id: "get:/api/artifacts/:id/bytes", effects: ["ledger:read"], requestSchema: null, reportingCategory: null }, fileRpc: "deny" });
