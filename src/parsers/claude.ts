@@ -15,6 +15,7 @@ import type {
   IncrementalParseInput,
   ParserSourceSnapshot,
   ParseResult,
+  SpawnTask,
 } from "./types.js";
 import type { ConversationParent } from "../conversation-lineage.js";
 import { attachTranscriptChatItem, firstUserMessageOpening } from "./types.js";
@@ -175,6 +176,24 @@ export function parseClaudeSubagentPath(filePath: string): ClaudeSubagentPathInf
  * under <parent>/subagents/; older Claude wrote a sibling agent-<id>.jsonl whose
  * sidechain records carry the parent's session id.
  */
+/**
+ * The spawn task Claude Code records beside a subagent transcript, in its
+ * `agent-<id>.meta.json`. A nested subagent's spawner transcript records no
+ * structured result, so this is the only record of its spawn description.
+ */
+export async function readClaudeSubagentSpawnTask(filePath: string): Promise<SpawnTask | null> {
+  const subagent = parseClaudeSubagentPath(filePath);
+  if (!subagent) return null;
+  let meta: unknown;
+  try {
+    meta = JSON.parse(await fs.promises.readFile(filePath.replace(/\.jsonl$/, ".meta.json"), "utf8"));
+  } catch {
+    return null;
+  }
+  const description = meta && typeof meta === "object" ? (meta as { description?: unknown }).description : undefined;
+  return typeof description === "string" && description ? { agentId: subagent.agentId, task: description } : null;
+}
+
 function claudeTranscriptLineage(
   filePath: string,
   sessionId: string,
@@ -356,6 +375,7 @@ export class ClaudeParser implements ConversationParser {
     const toolUseMap = new Map<string, number>();
     const toolNameMap = new Map<string, string>();
     const agentCalls = new Map<string, {metadata:BlockMetadata; description?:string}>();
+    const spawnTasks: SpawnTask[] = [];
     const commands = new Map<string, string>();
     const chatPartsByBlock = new Map<number, ChatContentPart[]>();
 
@@ -418,6 +438,10 @@ export class ClaudeParser implements ConversationParser {
                   ...(agentResult.description || agentCall?.description ? {labelHint:agentResult.description || agentCall?.description} : {})}]
                 : undefined;
               if (agentCall && targets) agentCall.metadata.display_tool_targets = targets;
+              const spawnTask = agentResult?.description || agentCall?.description;
+              if (targets && spawnTask && agentCall?.metadata.display_tool_operation_kind !== 'subagent-resume') {
+                spawnTasks.push({agentId:targets[0].agentId, task:spawnTask});
+              }
               blocks.push({
                 type: "tool_result",
                 role: "tool",
@@ -692,6 +716,8 @@ export class ClaudeParser implements ConversationParser {
     }
 
     const lineage = claudeTranscriptLineage(filePath, sessionId, hasSidechainRecord);
+    const ownSpawnTask = await readClaudeSubagentSpawnTask(filePath);
+    if (ownSpawnTask) spawnTasks.push(ownSpawnTask);
 
     return {
       conversation: {
@@ -716,6 +742,7 @@ export class ClaudeParser implements ConversationParser {
       parent: lineage.parent,
       opening: firstUserMessageOpening(blocks, options.baseBlockCount === 0),
       createdByAgent: false,
+      spawnTasks,
       blocks,
       ...(options.sourceSnapshot ? { sourceSnapshot: options.sourceSnapshot } : {}),
       ...(providerTitle ? { providerTitle: title } : {}),

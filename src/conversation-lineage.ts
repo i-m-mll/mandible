@@ -14,7 +14,7 @@ import { parseExactAgentRef } from "./ambient-provider-identity.js";
 // parent session never split its family.
 
 import type { Db } from "./db.js";
-import type { ConversationSource, ParseResult, TranscriptOpening } from "./parsers/types.js";
+import type { ConversationSource, ParseResult, SpawnTask, TranscriptOpening } from "./parsers/types.js";
 
 /** The session a conversation's provider names as its creator. */
 export interface ConversationParent {
@@ -215,12 +215,26 @@ function recordOpening(db: Db, conversationId: string, opening: TranscriptOpenin
  * this session. Returns a newly created gap and the identities whose indexed
  * lineage can now be reconciled by the caller.
  */
+/** Record the spawn task of each subagent `conversation`'s session spawned; the first recorded for a subagent is kept. */
+export function recordSpawnTasks(
+  db: Db,
+  conversation: { source: ConversationSource; session_id: string },
+  spawnTasks: readonly SpawnTask[],
+): number {
+  const insert = db.prepare(`INSERT INTO subagent_spawn_tasks (source, session_id, agent_id, task)
+    VALUES (?, ?, ?, ?) ON CONFLICT DO NOTHING`);
+  let recorded = 0;
+  for (const spawn of spawnTasks) recorded += Number(insert.run(conversation.source, conversation.session_id, spawn.agentId, spawn.task).changes);
+  return recorded;
+}
+
 export function linkIngestedConversation(
   db: Db,
   conversation: { id: string; source: ConversationSource; session_id: string },
-  batch: Pick<ParseResult, "parent" | "opening" | "createdByAgent">,
+  batch: Pick<ParseResult, "parent" | "opening" | "createdByAgent" | "spawnTasks">,
 ): { gap: LineageGapKind | null; affected: LineageEvidence[] } {
   const gapBefore = lineageGapOf(db, conversation.id);
+  recordSpawnTasks(db, conversation, batch.spawnTasks);
   if (batch.createdByAgent) {
     db.prepare("UPDATE conversations SET agent_created = 1 WHERE id = ?").run(conversation.id);
   }

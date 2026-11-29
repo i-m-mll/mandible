@@ -18,6 +18,7 @@ import {
   useViewActive,
 } from '../app-shell';
 import { useAppRightSidebarState } from '../right-sidebar-state';
+import type { PaneLayout } from '../pane-layout';
 import { ViewSidebar } from '../components/ViewSidebar';
 import { DetailPaneNotice } from '../components/shared/DetailPaneNotice';
 
@@ -1633,9 +1634,6 @@ export function TimelineView({ repos, params, sidebarHidden = false, refreshToke
   ]);
   const inspectorDescriptor = useMemo(() => ({
     id: 'timeline-inspector',
-    kind: 'panel' as const,
-    title: 'Timeline inspector',
-    icon: <Icon name="preview" size={18} />,
     ariaLabel: 'Timeline inspector',
     open: inspectorSidebar.open,
     width: inspectorSidebar.width,
@@ -1643,7 +1641,9 @@ export function TimelineView({ repos, params, sidebarHidden = false, refreshToke
     maxWidth: MAX_INSPECTOR_WIDTH,
     onOpenChange: (open: boolean) => updateInspectorSidebar({ open }),
     onWidthChange: (width: number) => updateInspectorSidebar({ width }),
-    content: inspectorContent,
+    tabs: [{ id: 'inspector', label: 'Timeline inspector', icon: 'preview' as const, content: inspectorContent }],
+    layout: inspectorSidebar.layout,
+    onLayoutChange: (layout: PaneLayout) => updateInspectorSidebar({ layout }),
   }), [inspectorContent, inspectorSidebar, updateInspectorSidebar]);
 
   useRegisterAppRightSidebar(inspectorDescriptor);

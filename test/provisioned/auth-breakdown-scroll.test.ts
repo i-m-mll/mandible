@@ -123,7 +123,7 @@ it('keeps controls fixed, files on one line and native wheel input inside the it
             const title=row.querySelector('.issue-pill__title'),control=row.querySelector('.auth-action-row__veto')??row.querySelector('.reference-row__trailing .shell-status');
             return {identity:rect(row.querySelector('.reference-row__top')),control:rect(control),row:rect(row),
               overflow:row.scrollWidth>row.clientWidth,titleWidth:title.clientWidth,titleScroll:title.scrollWidth,
-              fullTitle:title.parentElement.title,text:control.textContent};}),
+              fullTitle:title.parentElement.dataset.appTip,text:control.textContent};}),
             detailBranches:document.querySelector('.auth-detail-pane').textContent.includes('feature/navigation')};})()`);
         for (const row of layout.rows) {
           expect(row.overflow, `action overflow at ${width}`).toBe(false);

@@ -10,7 +10,7 @@ import {
 } from '../ui/src/app-shell';
 import { invalidateApiGetCache, clearApiGetCache, invalidateDashboardApiCacheForEvent } from '../ui/src/api';
 import { GraphView } from '../ui/src/views/graph';
-import { useMemo, useState } from 'react';
+import { Fragment, useMemo, useState } from 'react';
 import { queryClient } from '../ui/src/query/client';
 import { clearPersistedDetailCache } from '../ui/src/detail-cache';
 
@@ -93,7 +93,7 @@ function renderGraph(refreshToken = 0, initialFocus?: string) {
     return <AppShellProvider value={context}>
       <GraphView onNavigate={onNavigate} refreshToken={token} initialFocus={focus} />
       <div ref={setNoticeHost} />
-      <div data-testid="graph-inspector">{inspector?.content}</div>
+      <div data-testid="graph-inspector">{inspector?.tabs.map(tab => tab.empty ? null : <Fragment key={tab.id}>{tab.content}</Fragment>)}</div>
     </AppShellProvider>;
   }
   const rendered = render(<Shell token={refreshToken} focus={initialFocus} />);
@@ -267,7 +267,7 @@ describe('GraphView persisted detail panel state', () => {
       view.getDescriptor()!.onWidthChange(400);
     });
     await waitFor(() => {
-      expect(values.get('mandible_app_right_sidebar:graph:v1')).toBe(JSON.stringify({ open: true, width: 400 }));
+      expect(JSON.parse(String(values.get('mandible_app_right_sidebar:graph:v2')))).toMatchObject({ open: true, width: 400 });
     });
 
     const fetchCountBeforeRefetch = vi.mocked(fetch).mock.calls.length;

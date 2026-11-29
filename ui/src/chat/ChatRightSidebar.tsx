@@ -1,21 +1,22 @@
-import { Icon, type IconName } from '../components/icons/Icon';
-import type { ReactNode } from 'react';
-import { DetailPaneShell } from '../components/shared/DetailPaneShell';
-import { SessionOverviewView } from '../views/session-overview';
+import { useQueries } from '@tanstack/react-query';
+import { useMemo, type ReactNode } from 'react';
+import { resolvedArtifactRecord } from '../../../src/artifact-identity';
+import { useViewActive, type AppRightSidebarTab } from '../app-shell';
+import { queryClient } from '../query/client';
+import { artifactResolutionOptions, detailQueryData, issueDetailOptions } from '../query/details';
+import { compactLongIdSegments, displayResourceRef } from '../resource-refs';
+import { artifactTitle } from '../views/artifacts';
 import { ReferenceDetailContent } from '../views/reference-detail';
-import type { ManagedConversationOverview } from '../views/session-overview';
-import type { ChatPreviewTarget } from './ChatEntityLinkBoundary';
-
-export type ChatActivityItemStatus = 'active' | 'finished' | 'waiting' | 'error';
-
-export type ChatActivityItem = {
-  id: string;
-  icon: IconName;
-  label: string;
-  status: ChatActivityItemStatus;
-  meta: string[];
-  onActivate(): void;
-};
+import type { EntityTab } from './entity-tabs-state';
+import type { TabLineSummary } from '../components/shared/TabLine';
+import type { ChatEntityClickAction } from '../../../src/contracts';
+import type { SessionOverview, WorkflowRun } from '../api';
+import { DetailPaneNotice } from '../components/shared/DetailPaneNotice';
+import { DetailPaneShell } from '../components/shared/DetailPaneShell';
+import { SessionAgentList } from '../session/SessionAgentList';
+import { SessionIssueList } from '../session/SessionIssueList';
+import type { SessionOverviewLoad } from '../session/useSessionOverview';
+import { ChatEntityLinkBoundary, type ChatPreviewTarget } from './ChatEntityLinkBoundary';
 
 function ChatSidebarDetail({ children }: { children: ReactNode }): JSX.Element {
   return (
@@ -31,66 +32,125 @@ function ChatSidebarDetail({ children }: { children: ReactNode }): JSX.Element {
   );
 }
 
-export function ChatSessionOverview({ providerSessionId, conversationId, managedConversation }: {
-  providerSessionId: string | null;
-  conversationId: string;
-  managedConversation: ManagedConversationOverview;
+/** The overview's body once resolved, with a notice when it could not be read. */
+function ChatOverviewBody({ load, children }: {
+  load: SessionOverviewLoad;
+  children(overview: SessionOverview): ReactNode;
+}): JSX.Element {
+  const { state, refreshError } = load;
+  const error = state.kind === 'error' ? state.message : refreshError;
+  return (
+    <ChatSidebarDetail>
+      {error && (
+        <DetailPaneNotice severity="error" density="compact" placement="inline" title="Session overview unavailable">
+          {error}
+        </DetailPaneNotice>
+      )}
+      {state.kind === 'resolved' && children(state.overview)}
+    </ChatSidebarDetail>
+  );
+}
+
+type OverviewTab = Omit<Extract<AppRightSidebarTab, { content: ReactNode }>, 'summary' | 'empty'>;
+
+/**
+ * A tab whose state comes from the session overview. Once the overview is resolved the tab carries `summarize`'s
+ * summary, or is empty when that is null; while the overview loads or cannot be read, the tab carries no state.
+ */
+export function overviewTab(load: SessionOverviewLoad, summarize: (overview: SessionOverview) => TabLineSummary | null, tab: OverviewTab): AppRightSidebarTab {
+  if (load.state.kind !== 'resolved') return tab;
+  const summary = summarize(load.state.overview);
+  return summary ? { ...tab, summary } : { id: tab.id, label: tab.label, icon: tab.icon, scrollOwner: tab.scrollOwner, empty: true };
+}
+
+export function ChatIssues({ load, linkAction, onPreview }: {
+  load: SessionOverviewLoad;
+  linkAction: ChatEntityClickAction | null;
+  onPreview(target: ChatPreviewTarget): void;
 }): JSX.Element {
   return (
-    <ChatSidebarDetail>
-      <SessionOverviewView
-        key={conversationId}
-        initialSessionId={null}
-        agentBinding={providerSessionId}
-        managedConversation={managedConversation}
-        embedded
-      />
-    </ChatSidebarDetail>
+    <ChatOverviewBody load={load}>
+      {(overview) => (
+        <ChatEntityLinkBoundary defaultAction={linkAction} onPreview={onPreview}>
+          <SessionIssueList issues={overview.issues.items} />
+        </ChatEntityLinkBoundary>
+      )}
+    </ChatOverviewBody>
   );
 }
 
-export function ChatPreview({ target }: { target: ChatPreviewTarget | null }): JSX.Element {
-  if (target) {
-    return <ReferenceDetailContent target={target} presentation="sidebar" />;
-  }
+export function ChatAgents({ load, runs, onOpenRun, conversationId, onOpenConversation }: {
+  load: SessionOverviewLoad;
+  runs: readonly WorkflowRun[];
+  onOpenRun(id: string): void;
+  conversationId: string;
+  onOpenConversation(id: string): void;
+}): JSX.Element {
   return (
-    <ChatSidebarDetail>
-      <div className="chat-right-sidebar__empty">Nothing selected for preview.</div>
-    </ChatSidebarDetail>
+    <ChatOverviewBody load={load}>
+      {(overview) => (
+        <SessionAgentList
+          descendants={overview.children.items}
+          truncated={overview.children.truncated}
+          limits={{ depth: overview.children.depth_limit, count: overview.children.count_limit }}
+          runs={runs}
+          onOpenRun={onOpenRun}
+          transcripts={overview.conversations.items}
+          currentConversationId={conversationId}
+          onOpenConversation={onOpenConversation}
+        />
+      )}
+    </ChatOverviewBody>
   );
 }
 
-export function ChatActivity({ items }: { items: ChatActivityItem[] }): JSX.Element {
-  return (
-    <ChatSidebarDetail>
-      <div className="chat-right-sidebar__activity">
-        {items.length > 0 ? (
-          <ul className="chat-activity" aria-label="Conversation activity">
-            {items.map((item) => (
-              <li key={item.id}>
-                <button
-                  type="button"
-                  className={`chat-activity__item chat-activity__item--${item.status}`}
-                  onClick={item.onActivate}
-                >
-                  <span className="chat-activity__icon" aria-hidden="true"><Icon name={item.icon} /></span>
-                  <span className="chat-activity__main">
-                    <span className="chat-activity__label">{item.label}</span>
-                    {item.meta.length > 0 ? (
-                      <span className="chat-activity__meta">
-                        {item.meta.map((part, index) => <span key={`${item.id}:${index}`}>{part}</span>)}
-                      </span>
-                    ) : null}
-                  </span>
-                  <span className="chat-activity__status">{item.status}</span>
-                </button>
-              </li>
-            ))}
-          </ul>
-        ) : (
-          <div className="chat-right-sidebar__empty">No subagents or workflow runs.</div>
-        )}
-      </div>
-    </ChatSidebarDetail>
-  );
+/** Each entity tab's title by tab id, once its entity has been read; until then the tab carries its link text. */
+export function useEntityTitles(tabs: readonly EntityTab[]): ReadonlyMap<string, string> {
+  const active = useViewActive();
+  const issues = tabs.filter(tab => tab.target.kind === 'issue');
+  const artifacts = tabs.filter(tab => tab.target.kind === 'artifact');
+  const issueTitles = useQueries({
+    queries: issues.map(({ target }) => ({
+      ...issueDetailOptions(target.ref, target.kind === 'issue' ? target.repoId : undefined),
+      enabled: active,
+    })),
+  }, queryClient);
+  const artifactTitles = useQueries({
+    queries: artifacts.map(({ target }) => ({ ...artifactResolutionOptions(target.ref), enabled: active })),
+  }, queryClient);
+  const entries: [string, string][] = [];
+  issues.forEach((tab, index) => {
+    const detail = detailQueryData(issueTitles[index]!, issueDetailOptions(tab.target.ref, tab.target.kind === 'issue' ? tab.target.repoId : undefined));
+    if (detail?.title) entries.push([tab.id, detail.title]);
+  });
+  artifacts.forEach((tab, index) => {
+    const record = resolvedArtifactRecord(detailQueryData(artifactTitles[index]!, artifactResolutionOptions(tab.target.ref)));
+    if (record) entries.push([tab.id, artifactTitle(record)]);
+  });
+  const key = JSON.stringify(entries);
+  return useMemo(() => new Map(JSON.parse(key) as [string, string][]), [key]);
+}
+
+function entityShortRef(tab: EntityTab): string {
+  return tab.target.kind === 'issue' ? compactLongIdSegments(tab.target.ref) : displayResourceRef(tab.target.ref).replace(/^artifact:/i, '');
+}
+
+/** An entity tab of the chat's right area. */
+export function entityTab(tab: EntityTab, title: string | undefined, { onKeep, onClose }: {
+  onKeep(): void;
+  onClose(): void;
+}): AppRightSidebarTab {
+  return {
+    id: tab.id,
+    label: title ?? tab.target.label,
+    icon: tab.target.kind === 'issue' ? 'issues' : 'artifacts',
+    text: entityShortRef(tab),
+    scrollOwner: 'detail',
+    onClose,
+    content: <ReferenceDetailContent target={tab.target} presentation="sidebar" />,
+    ...tab.kept ? {} : {
+      transient: true,
+      commands: [{ id: `entity-tab.keep:${tab.id}`, title: 'Keep open', enabled: true as const, run: onKeep }],
+    },
+  };
 }

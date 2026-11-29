@@ -23,7 +23,7 @@ function Fixture(): JSX.Element {
     </div></nav>
     <nav className="app-rail__footer"><button className="app-rail__item" id="rail-footer-action">Settings</button></nav>
   </aside>}
-    headerHostRef={setHeader} hasMainHeader viewSidebarAvailable viewSidebarOpen rightSidebar={null} rightSidebarOpen={false}>
+    headerHostRef={setHeader} hasMainHeader viewSidebarAvailable viewSidebarOpen rightSidebarAvailable={false} rightSidebarOpen={false}>
     <aside className="view-sidebar"><span>Sidebar UI</span><input aria-label="Search" /></aside><main className="proof-main"><a id="app-link" href="/b"><span>App navigation</span></a><p>Selectable workspace content</p></main>
   </AppFrame>{header ? createPortal(<button {...appTip('Portaled action')} aria-label="Portaled action"><span>Action</span></button>, header) : null}</div>;
 }

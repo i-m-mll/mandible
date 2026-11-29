@@ -315,12 +315,14 @@ function TimelineView({ active = true, ...props }: TimelineViewProps & { active?
     updateRightSidebar,
     setViewSidebarWidth: () => undefined,
   }), [active, noticeHost, registerMainNoticeHost, rightSidebar, registerRightSidebar, updateRightSidebar]);
-  const toggleLabel = rightSidebar?.open ? `Collapse ${rightSidebar.title}` : `Show ${rightSidebar?.title ?? 'inspector'}`;
+  const toggleLabel = rightSidebar?.open ? `Collapse ${rightSidebar.ariaLabel}` : `Show ${rightSidebar?.ariaLabel ?? 'inspector'}`;
+  const inspectorTab = rightSidebar?.tabs[0];
+  const inspectorContent = inspectorTab && !inspectorTab.empty ? inspectorTab.content : null;
 
   return (
     <TestCommandRegistry><AppShellProvider value={shell}>
       <div className="app-header">
-        {rightSidebar?.content ? (
+        {inspectorContent ? (
           <button
             type="button"
             aria-label={toggleLabel}
@@ -329,13 +331,13 @@ function TimelineView({ active = true, ...props }: TimelineViewProps & { active?
         ) : null}
       </div>
       <RawTimelineView {...props} />
-      {rightSidebar?.open && rightSidebar.content ? (
+      {rightSidebar?.open && inspectorContent ? (
         <aside
           className="app-right-sidebar"
           aria-label={rightSidebar.ariaLabel}
         >
           <div className="app-right-sidebar__content">
-            {rightSidebar.content}
+            {inspectorContent}
           </div>
         </aside>
       ) : null}
@@ -721,8 +723,8 @@ describe('TimelineView', () => {
       const state = JSON.parse(String(stored));
       expect(state.timeWindow.from).toBeGreaterThan(Date.UTC(2026, 0, 1) - 12 * 60 * 60 * 1000);
       expect(state.timeWindow.to).toBeLessThan(Date.UTC(2026, 0, 2));
-      expect(window.localStorage.getItem('mandible_app_right_sidebar:timeline:mandible:v1'))
-        .toBe(JSON.stringify({ open: false, width: 350 }));
+      expect(JSON.parse(String(window.localStorage.getItem('mandible_app_right_sidebar:timeline:mandible:v2'))))
+        .toMatchObject({ open: false, width: 350 });
     });
   });
 

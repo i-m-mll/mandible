@@ -1,7 +1,6 @@
 export { ChatSurface } from './ChatSurface';
 export { ChatOverlay } from './ChatOverlay';
-export { ChatActivity, ChatSessionOverview, ChatPreview } from './ChatRightSidebar';
-export type { ChatActivityItem } from './ChatRightSidebar';
+export { ChatAgents, ChatIssues, entityTab, overviewTab, useEntityTitles } from './ChatRightSidebar';
 export { ChatEntityLinkBoundary } from './ChatEntityLinkBoundary';
 export type { ChatPreviewTarget } from './ChatEntityLinkBoundary';
 export {
