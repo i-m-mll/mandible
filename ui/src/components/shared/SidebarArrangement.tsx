@@ -690,17 +690,33 @@ export function SidebarArrangedList<T>({
     if (path.disclose) disclosure.reveal(path.disclose.sectionKey, path.disclose.count);
   }, [disclosure, fold, path, selectedId]);
 
+  /** The row whose Pin was pressed, and the state it moves to: its Pin in the row's new place takes the focus. */
+  const pinFocus = useRef<{ id: string; pinned: boolean } | null>(null);
   const itemRow = (section: SidebarItemSection<T>, item: T, key: string) => {
     const id = getId(item);
     const pinned = section.kind === 'pinned';
     const label = rowLabel(item);
+    const pinActionRef = (element: HTMLButtonElement | null) => {
+      if (!element || pinFocus.current?.id !== id || pinFocus.current.pinned !== pinned) return;
+      pinFocus.current = null;
+      element.focus({ preventScroll: true });
+    };
     return renderRow(item, {
       key,
       section,
       pinned,
       actions: (commands = [], menuLabel = `Actions for ${label}`) => (
         <>
-          <SidebarItemPinAction label={label} pressed={pinned} disabled={!pins.ready} onPress={() => pins.toggle(id)} />
+          <SidebarItemPinAction
+            label={label}
+            pressed={pinned}
+            disabled={!pins.ready}
+            actionRef={pinActionRef}
+            onPress={() => {
+              pinFocus.current = { id, pinned: !pinned };
+              pins.toggle(id);
+            }}
+          />
           <SidebarItemOverflowMenu label={menuLabel} commands={[...commands, ...categories.itemCommands(id)]} />
         </>
       ),

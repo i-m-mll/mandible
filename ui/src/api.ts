@@ -9,6 +9,7 @@ import { parseManagedChatDefaults, type ManagedChatDefaults } from "../../src/ma
 import { DASHBOARD_BADGE_COUNTS, DOMAIN_EVENTS, isBriefingEvent, OPERATOR_PROOF_WINDOW_MS, type DashboardBadgeCounts } from '../../src/contracts';
 import { parseAppPath } from '../../src/app-routes';
 import { PRODUCTION_ORIGIN } from '../../src/canonical-origin';
+import type { ConversationSidebarSort } from '../../src/conversations/sidebar-order';
 import { queryClient } from './query/client';
 import { detailKeys, detailKeysForEvent } from './query/detailKeys';
 import { isSpaceDocumentQuery, projectionAffectedByEvent, spacePacketMatches } from './query/resourceInvalidation';
@@ -1991,6 +1992,8 @@ export type ConversationSidebarGroup = {
   project_id?: string;
   project_key?: string;
   total: number;
+  /** The order the group pages in; absent for Pinned. */
+  sort?: ConversationSidebarSort;
   conversations: ConversationSidebarConversation[];
   next_cursor: string | null;
 };
@@ -2006,7 +2009,9 @@ export async function getConversationSidebar(params: {
   starred?: boolean;
   search?: string;
   full_text?: boolean;
-  sort?: string;
+  /** The order of every paged group without its own entry in `group_sorts`. */
+  sort?: ConversationSidebarSort;
+  group_sorts?: Readonly<Record<string, ConversationSidebarSort>>;
   min_blocks?: number;
   exclude_subagents?: boolean;
   group_by?: 'project' | 'source' | 'none';
@@ -2027,6 +2032,7 @@ export async function getConversationSidebar(params: {
   if (params.search) query.set('search', params.search);
   if (params.full_text) query.set('full_text', 'true');
   if (params.sort) query.set('sort', params.sort);
+  if (params.group_sorts && Object.keys(params.group_sorts).length > 0) query.set('group_sorts', JSON.stringify(params.group_sorts));
   if (params.min_blocks) query.set('min_blocks', String(params.min_blocks));
   if (params.exclude_subagents) query.set('exclude_subagents', 'true');
   if (params.group_by && params.group_by !== 'project') query.set('group_by', params.group_by);

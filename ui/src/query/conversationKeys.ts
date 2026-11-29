@@ -1,8 +1,9 @@
 import type { ConversationWindowRequest } from '../api';
+import type { ConversationSidebarSort } from '../../../src/conversations/sidebar-order';
 
 type SidebarRequest = Parameters<typeof import('../api').getConversationSidebar>[0];
 
-export type ConversationSidebarFilters = Omit<SidebarRequest, 'cursor' | 'group_key' | 'signal' | 'onPending' | 'snapshot'>;
+export type ConversationSidebarFilters = Omit<SidebarRequest, 'cursor' | 'group_key' | 'group_sorts' | 'signal' | 'onPending' | 'snapshot'>;
 
 function ordered(values: string[] | undefined): string[] {
   return [...new Set(values ?? [])];
@@ -54,8 +55,9 @@ export const conversationKeys = {
   sidebarInitial: (filters: ConversationSidebarFilters) => (
     ['chat', 'sidebar', 'initial', normalizeSidebarFilters(filters)] as const
   ),
-  sidebarPage: (filters: ConversationSidebarFilters, group: string, cursor: string) => (
-    ['chat', 'sidebar', 'page', normalizeSidebarFilters(filters), { group, cursor }] as const
+  /** A page of one group in `sort`: its first page when `cursor` is null. */
+  sidebarPage: (filters: ConversationSidebarFilters, group: string, sort: ConversationSidebarSort, cursor: string | null) => (
+    ['chat', 'sidebar', 'page', normalizeSidebarFilters(filters), { group, sort, cursor }] as const
   ),
   conversations: () => ['chat', 'conversation'] as const,
   routeTargets: () => ['chat', 'route-target'] as const,

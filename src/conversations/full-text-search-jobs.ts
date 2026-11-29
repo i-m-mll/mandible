@@ -1,5 +1,6 @@
 import { createHash, randomUUID } from "node:crypto";
 import { readSnapshot } from "../ledger-reads/snapshot.js";
+import { DEFAULT_CONVERSATION_SIDEBAR_SORT } from "./sidebar-order.js";
 import { ConversationSourceReader } from "./source-reader.js";
 import type { SourceReadFailureKind } from "./source-types.js";
 import type { Db } from "../db.js";
@@ -45,7 +46,7 @@ export function isFullTextSearch(route: string, query: SearchQuery): route is Se
     : (route === "conversation_sidebar" || route === "conversation_list")
       && (query.full_text === "true" || query.full_text === "1") && Boolean(query.search?.trim());
 }
-const PAGE_FIELDS = new Set(["search_id", "observer_token", "cancel", "limit", "page", "offset", "cursor", "group_key", "snapshot_id"]);
+const PAGE_FIELDS = new Set(["search_id", "observer_token", "cancel", "limit", "page", "offset", "cursor", "group_key", "group_sorts", "snapshot_id"]);
 /** The matches a `conversation_search` page needs; the job scans no further than this. */
 export function conversationSearchMatchLimit(query: SearchQuery): number {
   return Math.min(100, Math.max(1, parseInt(query.limit || "20", 10) || 20)) + Math.max(0, parseInt(query.offset || "0", 10) || 0);
@@ -66,7 +67,7 @@ export function fullTextQueryKey(route: string, query: SearchQuery): string {
   }
   if (route === "conversation_sidebar") {
     normalizedQuery.lifecycle = query.lifecycle || "active";
-    normalizedQuery.sort = query.sort === "block_count" ? "block_count" : "started_at";
+    normalizedQuery.sort = query.sort || DEFAULT_CONVERSATION_SIDEBAR_SORT;
   }
   const normalized = Object.entries(normalizedQuery).filter(([key, value]) => !PAGE_FIELDS.has(key) && value !== undefined && value !== "")
     .map(([key, value]) => [key, ["search", "q"].includes(key) ? value!.trim().toLowerCase() : value])

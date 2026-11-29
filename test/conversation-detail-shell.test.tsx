@@ -792,7 +792,7 @@ describe('Chat route intent', () => {
     const pending = deferred<api.ChatRouteResolution>();
     vi.mocked(api.resolveChatRouteTarget).mockReturnValue(pending.promise);
     vi.mocked(api.getConversationSidebar).mockResolvedValue({ limit: 50, groups: [{
-      key: 'chats', kind: 'chats', label: 'Chats', total: 1, next_cursor: null,
+      key: 'chats', kind: 'chats', label: 'Chats', sort: 'started_at:desc', total: 1, next_cursor: null,
       conversations: [{ ...conversation, id: 'A', title: 'Chat A', block_count: 1, canonical_project_id: null, canonical_project_key: null }],
     }] });
     window.history.replaceState(null, '', '/console?session=B&turn=old&agent_session=agent&sidebar=hidden&context=keep');
@@ -831,7 +831,7 @@ describe('Chat route intent', () => {
     const pending = deferred<api.ChatRouteResolution>();
     vi.mocked(api.resolveChatRouteTarget).mockReturnValue(pending.promise);
     vi.mocked(api.getConversationSidebar).mockResolvedValue({ limit: 50, groups: [{
-      key: 'chats', kind: 'chats', label: 'Chats', total: 1, next_cursor: null,
+      key: 'chats', kind: 'chats', label: 'Chats', sort: 'started_at:desc', total: 1, next_cursor: null,
       conversations: [{ ...conversation, id: 'A', title: 'Chat A', block_count: 1, canonical_project_id: null, canonical_project_key: null }],
     }] });
     const routeParams = { session: 'B', turn: 'B-block', sidebar: 'hidden', context: 'chat-context' };

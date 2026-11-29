@@ -6,6 +6,7 @@ import { MAX_ORDERED_SIDEBAR_IDS } from "../host-user-preferences.js";
 import { resolveConversationId } from "../conversations/identity.js";
 import type { ConversationSpawnReceipt } from "../conversation-spawn/types.js";
 import { CONVERSATION_SIDEBAR_GROUP_BYS, type ConversationSidebarGroupBy, type ConversationSidebarProject, type ConversationSidebarRow, type ConversationSidebarSort } from "../conversations/sidebar-projection.js";
+import { DEFAULT_CONVERSATION_SIDEBAR_SORT, parseConversationSidebarSort } from "../conversations/sidebar-order.js";
 
 export interface ConversationRow extends Partial<RetentionNativeProjection> {
   id: string;
@@ -91,6 +92,35 @@ function parseSidebarIds(raw: string | undefined, name: string): string[] {
     throw new Error(`${name} accepts at most ${MAX_ORDERED_SIDEBAR_IDS} ids`);
   }
   return ids;
+}
+
+const MAX_SIDEBAR_GROUP_SORTS = 500;
+
+/** `group_sorts`: a JSON object from group key to the order that group pages in. */
+export function parseSidebarGroupSorts(raw: string | undefined):
+  | { ok: true; value: Record<string, ConversationSidebarSort> }
+  | { ok: false; error: string } {
+  if (raw === undefined || raw === "") return { ok: true, value: {} };
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(raw);
+  } catch {
+    return { ok: false, error: "group_sorts must be a JSON object" };
+  }
+  if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) {
+    return { ok: false, error: "group_sorts must be a JSON object" };
+  }
+  const entries = Object.entries(parsed);
+  if (entries.length > MAX_SIDEBAR_GROUP_SORTS) {
+    return { ok: false, error: `group_sorts accepts at most ${MAX_SIDEBAR_GROUP_SORTS} groups` };
+  }
+  const value: Record<string, ConversationSidebarSort> = {};
+  for (const [key, choice] of entries) {
+    const sort = parseConversationSidebarSort(choice);
+    if (!sort) return { ok: false, error: `group_sorts has an invalid sort for ${key}` };
+    value[key] = sort;
+  }
+  return { ok: true, value };
 }
 
 export function loadSidebarProjects(db: Db): ConversationSidebarProject[] {
@@ -180,7 +210,8 @@ export function conversationSidebarCandidates(db: Db, { query }: { query: Record
     conditions.push("LOWER(c.title) NOT LIKE 'you are a subagent%'");
   }
   const where = conditions.length > 0 ? `WHERE ${conditions.join(" AND ")}` : "";
-  const sort: ConversationSidebarSort = query.sort === "block_count" ? "block_count" : "started_at";
+  const sort = query.sort ? parseConversationSidebarSort(query.sort) : DEFAULT_CONVERSATION_SIDEBAR_SORT;
+  if (!sort) return { ok: false as const, error: { error: "sort must be started_at or block_count, then :asc or :desc" } };
   const querySignature = createHash("sha256").update(JSON.stringify({
     source: query.source || null,
     starred: query.starred || null,
@@ -192,7 +223,6 @@ export function conversationSidebarCandidates(db: Db, { query }: { query: Record
     pinned_ids: pinnedIds,
     placed_ids: placedIds,
     lifecycle,
-    sort,
   })).digest("base64url");
 
   const rows = db.prepare(`SELECT c.id, c.source, c.project_path, c.cwd, c.starred, c.started_at, c.block_count,

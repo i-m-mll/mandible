@@ -6,6 +6,7 @@ import type {
   ConversationSidebarGroup,
   ConversationSidebarResponse,
 } from '../api';
+import type { ConversationSidebarSort } from '../../../src/conversations/sidebar-order';
 export { ReadingWindowRequests } from './readingWindowRequests';
 import { emptyDisplayContext, mergeDisplayContext } from './conversationDisplayContext';
 
@@ -357,19 +358,33 @@ function mergeGroup(current: ConversationSidebarGroup, incoming: ConversationSid
   };
 }
 
+/** A page a group was asked for after the initial read: its first page in `sort` when `cursor` is null. */
+export type ConversationSidebarPage = { group: string; sort: ConversationSidebarSort; cursor: string | null; data: ConversationSidebarResponse };
+
+/**
+ * The groups of the initial read with their later pages appended, each group in the order `sortOf` gives it. A group the
+ * initial read returned in another order starts from its own first page once that page has loaded; until then it keeps
+ * the initial rows, and its `sort` shows that they are not yet in its order.
+ */
 export function mergeSidebarPages(
   initial: ConversationSidebarResponse | undefined,
-  pages: ConversationSidebarResponse[],
+  pages: readonly ConversationSidebarPage[],
+  sortOf: (group: ConversationSidebarGroup) => ConversationSidebarSort | undefined,
 ): ConversationSidebarGroup[] {
   if (!initial) return [];
-  const groups = new Map(initial.groups.map((group) => [group.key, group]));
-  for (const page of pages) {
-    for (const group of page.groups) {
-      const current = groups.get(group.key);
-      groups.set(group.key, current ? mergeGroup(current, group) : group);
-    }
-  }
-  return [...groups.values()];
+  return initial.groups.map((initialGroup) => {
+    const sort = sortOf(initialGroup);
+    if (sort === undefined) return initialGroup;
+    const own = pages.filter((page) => page.group === initialGroup.key && page.sort === sort);
+    const first = initialGroup.sort === sort
+      ? initialGroup
+      : own.find((page) => page.cursor === null)?.data.groups.find((group) => group.key === initialGroup.key);
+    if (!first) return initialGroup;
+    return own
+      .filter((page) => page.cursor !== null)
+      .flatMap((page) => page.data.groups.filter((group) => group.key === initialGroup.key))
+      .reduce(mergeGroup, first);
+  });
 }
 
 export type ConversationAppendPayload = Partial<Conversation> & {
