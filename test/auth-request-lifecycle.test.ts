@@ -12,6 +12,7 @@ import { Router } from "../src/server.js";
 import { uniqueMissingPath } from "./helpers/auth-queue-fixtures.js";
 import { registerAuthRoutes } from "../src/routes/auth.js";
 import { registerWorkUnitRoutes } from "../src/routes/work-units.js";
+import { authHistory } from "../src/ledger-reads/auth-history.js";
 import { setDb } from "../src/db.js";
 import { authenticatedTestRouter } from "./helpers/authenticated-router.js";
 import { AUTH_COMMAND_REVIEW, AUTH_MERGE_REVIEW } from "./helpers/auth-queue-fixtures.js";
@@ -414,6 +415,7 @@ describe("auth request immutable lifecycle", () => {
     const cause = { kind: "head_moved", from_sha: reviewed, to_sha: moved };
     expect(queue.listLifecycleEvents(original.id).at(-1)).toMatchObject({ event_type: "returned", return_cause: cause, authority_path: "system" });
     expect(createOutcomeReporter(db)(original.id)).toMatchObject({ status: "returned", return_cause: cause });
+    expect(authHistory(db, { limit: 50 }).find(row => row.request.id === original.id)?.request.return_cause).toEqual(cause);
 
     const replacement = await submit({ ...await candidate(), supersedes_request_id: original.id,
       expected_revision: queue.lifecycleRevision(original.id)!, expected_custody_generation: 1 });

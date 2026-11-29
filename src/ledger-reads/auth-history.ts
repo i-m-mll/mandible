@@ -7,7 +7,7 @@ import type { Db } from "../db.js";
 import type { AuthRequestSummary, AuthConvergence } from "../types.js";
 import { mapRow, parseChangeReport } from "../auth-request-row.js";
 import { AttributionReadResolver, authAttributionReadFields } from "../identity/read-projection.js";
-import { listAuthExecutionAttempts } from "../auth-lifecycle.js";
+import { latestAuthReturnCause, listAuthExecutionAttempts } from "../auth-lifecycle.js";
 
 // Columns selected for the history list projection. Deliberately excludes the
 // unbounded body blobs `diff_summary`, `spec_content`, and `output` so a
@@ -119,6 +119,7 @@ export function authHistory(db: Db, params: { limit: number; type?: string }) {
       dependencies: (row.depends_on_ids ?? []).map(id => dependencies.get(id)!),
       convergence: convergence.get(row.id)!,
       execution_attempts: listAuthExecutionAttempts(db, row.id),
+      return_cause: latestAuthReturnCause(db, row.id),
       ...authAttributionReadFields(resolver, row),
     },
     selfUpdates: isAuthMergeCommand(row) && selfUpdatingRepos.has(row.repo ?? ""),

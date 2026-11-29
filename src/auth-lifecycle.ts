@@ -94,6 +94,14 @@ function rowCustody(db: Db, requestId: string): { work_unit_id: string; custody_
       { work_unit_id: string; custody_generation: number } | undefined) ?? null;
 }
 
+/** The cause of the request's latest return; null when it has never been returned. */
+export function latestAuthReturnCause(db: Db, requestId: string): AuthReturnCause | null {
+  const row = db.prepare(`SELECT review_submission_id, head_moved_from_sha, head_moved_to_sha FROM auth_request_lifecycle_events
+    WHERE auth_request_id = ? AND event_type = 'returned' ORDER BY revision DESC LIMIT 1`).get(requestId) as
+    { review_submission_id: string | null; head_moved_from_sha: string | null; head_moved_to_sha: string | null } | undefined;
+  return row ? returnCauseField("returned", row.review_submission_id, row.head_moved_from_sha, row.head_moved_to_sha).return_cause! : null;
+}
+
 export function listAuthLifecycleEvents(db: Db, requestId: string): AuthRequestLifecycleEvent[] {
   return db.prepare(
     "SELECT * FROM auth_request_lifecycle_events WHERE auth_request_id = ? ORDER BY revision",

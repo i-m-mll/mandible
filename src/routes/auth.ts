@@ -17,7 +17,7 @@ import { openBranchFileInEditor, parseExternalEditor } from "../external-editor.
 import { getSetting } from "../client-auth/settings-kv.js";
 import { runtimeHandoffLockRefusal } from "../../scripts/runtime-handoff-lock.mjs";
 import { AuthActionValidationError, normalizeAuthActionInputs } from "../auth-actions.js";
-import { listAuthExecutionAttempts } from "../auth-lifecycle.js";
+import { latestAuthReturnCause, listAuthExecutionAttempts } from "../auth-lifecycle.js";
 import { mergeChangeMessageRequirement, authDescriptionRequirement, commitSubjectRequirement } from "../auth-change-message.js";
 import {
   computeAuthMergeReviewMetadata,
@@ -427,6 +427,7 @@ export function registerAuthRoutes(
       responsibility: authQueue.requestResponsibility(request),
       execution_attempts: listAuthExecutionAttempts(db, request.id),
       outcome_report: outcomeReport(request.id),
+      return_cause: latestAuthReturnCause(db, request.id),
     });
   }, { operation: { id: "get:/api/auth/request/:id", effects: ({ instanceRole }) => instanceRole === "preview" ? ["ledger:read"] : ["auth:protected"], requestSchema: null, reportingCategory: null }, fileRpc: "allow" });
 
@@ -941,6 +942,7 @@ export function registerAuthRoutes(
         publication_blocker: publicationBlockers.get(r.id) ?? null,
         base_audit: authQueue.baseAuditForRequest(r.id),
         execution_attempts: listAuthExecutionAttempts(db, r.id),
+        return_cause: latestAuthReturnCause(db, r.id),
         ...authAttributionReadFields(attributionResolver, r),
       };
     });
