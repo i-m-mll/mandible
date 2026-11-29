@@ -79,11 +79,10 @@ export function ChatIssues({ load, linkAction, onPreview }: {
   );
 }
 
-export function ChatAgents({ load, runs, onOpenRun, conversationId, onOpenConversation }: {
+export function ChatAgents({ load, runs, onOpenRun, onOpenConversation }: {
   load: SessionOverviewLoad;
   runs: readonly WorkflowRun[];
   onOpenRun(id: string): void;
-  conversationId: string;
   onOpenConversation(id: string): void;
 }): JSX.Element {
   return (
@@ -96,8 +95,7 @@ export function ChatAgents({ load, runs, onOpenRun, conversationId, onOpenConver
           limits={{ depth: overview.children.depth_limit, count: overview.children.count_limit }}
           runs={runs}
           onOpenRun={onOpenRun}
-          transcripts={overview.conversations.items}
-          currentConversationId={conversationId}
+          forks={overview.forks.items}
           onOpenConversation={onOpenConversation}
         />
       )}

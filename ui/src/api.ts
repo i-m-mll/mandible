@@ -33,7 +33,7 @@ export type { SessionDescendant, SessionSummary } from '../../src/contracts';
 export type {
   SessionOverview,
   SessionOverviewAmbiguous,
-  SessionOverviewConversation,
+  SessionOverviewFork,
   SessionOverviewIssue,
 } from '../../src/contracts';
 import { browserSessionFetch } from './client-auth-token';

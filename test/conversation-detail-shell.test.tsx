@@ -248,7 +248,7 @@ function positionPayload(
     reading_context: { positions: blocks.map(block => ({ position: block.position, activity_owner_position: null, speaker_run_start: block.position })), speaker_runs: blocks.map(block => ({ start: block.position, end: block.position })) },
     blocks,
     children: [],
-    parent: null,
+    parent: null, forked_from: null,
     revision,
     total,
     target: {

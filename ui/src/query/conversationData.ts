@@ -13,6 +13,7 @@ export type ConversationWithDetails = Conversation & {
   blocks: ConversationBlock[];
   children: ConversationChild[];
   parent: ConversationPositionWindow['parent'];
+  forked_from: ConversationPositionWindow['forked_from'];
   position_window: {
     revision: number;
     source_version_id: string | null;
@@ -147,6 +148,7 @@ export type ConversationTranscriptData = {
   publication_revision: number;
   children: ConversationChild[];
   parent: ConversationPositionWindow['parent'];
+  forked_from: ConversationPositionWindow['forked_from'];
   revision: number;
   total: number;
   loaded_intervals: ConversationLoadedInterval[];
@@ -205,6 +207,7 @@ export function conversationTranscriptFromWindow(payload: ConversationPositionWi
     publication_revision: payload.publication_revision,
     children: payload.children,
     parent: payload.parent,
+    forked_from: payload.forked_from,
     revision: payload.revision,
     total: payload.total,
     loaded_intervals: intervals,
@@ -224,6 +227,7 @@ export function flattenConversationTranscript(payload: ConversationTranscriptDat
     blocks: activeConversationBlocks(payload),
     children: payload.children,
     parent: payload.parent,
+    forked_from: payload.forked_from,
     position_window: {
       revision: payload.revision,
       source_version_id: payload.source_version_id,
@@ -328,6 +332,7 @@ export function reconcileConversationWindow(
     conversation: { ...current.conversation, ...incoming.conversation },
     children: incoming.revision >= current.revision ? incoming.children : current.children,
     parent: incoming.revision >= current.revision ? incoming.parent : current.parent,
+    forked_from: incoming.revision >= current.revision ? incoming.forked_from : current.forked_from,
     body_source: incoming.body_source,
     revision: Math.max(current.revision, incoming.revision),
     total,

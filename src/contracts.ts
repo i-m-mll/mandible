@@ -831,17 +831,13 @@ export type SessionOverviewIssue = IssueStateFacts & {
   work_units: { id: string; repo_id: string; branch: string | null; kind: string; state: WorkUnitState; created_at: number }[];
 };
 
-export type SessionOverviewConversation = {
+/** A conversation forked from a session: a new session that started from a copy of its history. */
+export type SessionOverviewFork = {
   id: string;
-  source: string;
   title: string;
-  session_id: string;
   started_at: string;
-  ended_at: string | null;
-  block_count: number;
-  model: string | null;
-  branch: string | null;
-  cwd: string | null;
+  /** As `SessionSummary.provider`; a fork has its origin's provider. */
+  provider: string;
 };
 
 /** `GET /api/sessions/:id/overview` for a ref naming one session. */
@@ -852,7 +848,8 @@ export type SessionOverview = {
   children: { items: SessionDescendant[]; truncated: boolean; depth_limit: number; count_limit: number };
   /** Issues with an open or committed work unit first, then the rest, each group by last activity, newest first. */
   issues: { items: SessionOverviewIssue[] };
-  conversations: { limit: number; items: SessionOverviewConversation[] };
+  /** Conversations forked from this session that it did not spawn, oldest first. */
+  forks: { items: SessionOverviewFork[] };
 };
 
 /** `GET /api/sessions/:id/overview` for a prefix naming several sessions. */
@@ -1017,6 +1014,8 @@ export type ConversationPositionWindow = ConversationSourceSnapshot & {
   source_version_id: string | null;
   children: ConversationChild[];
   parent: ConversationParent | null;
+  /** The conversation of the session this one was forked from, when that session is indexed. */
+  forked_from: ConversationParent | null;
   revision: number;
   total: number;
   target: ConversationPositionTarget;
@@ -1031,7 +1030,7 @@ export type ConversationPositionWindow = ConversationSourceSnapshot & {
   blocks: StoredConversationBlock[];
 };
 
-export type ConversationMetadata = ConversationSourceSnapshot & Pick<ConversationPositionWindow,'conversation'|'children'|'parent'|'total'|'target'> & {projection:'metadata'};
+export type ConversationMetadata = ConversationSourceSnapshot & Pick<ConversationPositionWindow,'conversation'|'children'|'parent'|'forked_from'|'total'|'target'> & {projection:'metadata'};
 
 export type ConversationStructure = ConversationSourceSnapshot & {
   conversation_id: string;

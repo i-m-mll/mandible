@@ -68,7 +68,7 @@ function window(target: ConversationPositionWindow['target'], blocks: Conversati
     position_space_id: 'space-1',
     publication_revision: 1,
     children: [],
-    parent: null,
+    parent: null, forked_from: null,
     revision: total,
     total,
     target,

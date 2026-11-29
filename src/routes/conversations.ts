@@ -14,7 +14,7 @@ import type { ConversationRow } from "../ledger-reads/conversations.js";
 
 import { getDb } from "../db.js";
 import { entityRefs, resolveSessionRef } from "../entity-refs.js";
-import { sessionConversationTarget } from "../session-summary.js";
+import { conversationForkOrigin, sessionConversationTarget } from "../session-summary.js";
 import {
   ClientAuthzError,
   attributionForRequest,
@@ -911,6 +911,7 @@ export function registerConversationRoutes(
         .get(conv.parent_conversation_id) as { id: string; title: string } | undefined
       : undefined;
 
+    const forkedFrom = conversationForkOrigin(db, conv.id);
     const startPosition = readableBlocks[0]?.position ?? null;
     const endPosition = readableBlocks[readableBlocks.length - 1]?.position ?? null;
     const externalNavigation = projectConversationExternalNavigation(db, [conv]).get(conv.id);
@@ -919,7 +920,7 @@ export function registerConversationRoutes(
     const hasBefore = startPosition !== null && startPosition > 0;
     const afterCount = endPosition === null ? 0 : Math.max(0, total - endPosition - 1);
 
-    if(metadataView)return sendJson(res,200,{projection:'metadata',conversation:mapped,children:childrenWithDuration,parent:parent??null,
+    if(metadataView)return sendJson(res,200,{projection:'metadata',conversation:mapped,children:childrenWithDuration,parent:parent??null,forked_from:forkedFrom,
       source_version_id:sourceVersionId,position_space_id:positionSpaceId,publication_revision:publicationRevision,total,
       target:{kind:targetKind,requested_value:requestedValue,position:resolvedBlock?.position??null,block_id:resolvedBlock?.id??null,turn_id:resolvedTurnId}});
 
@@ -933,6 +934,7 @@ export function registerConversationRoutes(
       display_context: displayContext,
       children: childrenWithDuration,
       parent: parent ?? null,
+      forked_from: forkedFrom,
       revision: conv.block_count,
       total,
       target: {
