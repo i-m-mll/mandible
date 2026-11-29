@@ -15,6 +15,7 @@ import { useAnchoredMenu } from '../hooks/useAnchoredMenu';
 import { usePersistedViewState } from '../hooks/usePersistedViewState';
 import type { DiffLineRange, DiffMode, PierreDiffInput } from './PierreFileDiff';
 import './ChangeList.css';
+import { DiffStat } from './shared/DiffStat';
 
 const PierreDiff = lazy(() => import('./PierreFileDiff').then(({ PierreFileDiff }) => ({ default: PierreFileDiff })));
 const ParsedList = lazy(() => import('./ParsedChangeList').then(({ ParsedChangeList }) => ({ default: ParsedChangeList })));
@@ -232,10 +233,8 @@ export function ChangeInventoryList({
     else viewed[key] = fileRevision;
     return { ...current, viewed };
   });
-  const counts = (file: ChangeListFile) => file.additions == null || file.deletions == null ? null : <>
-    <span className="change-list__add">+{file.additions}</span>
-    <span className="change-list__del">−{file.deletions}</span>
-  </>;
+  const counts = (file: ChangeListFile) => file.additions == null || file.deletions == null ? null
+    : <span className="change-list__counts"><DiffStat additions={file.additions} deletions={file.deletions} /></span>;
   return (
     <section className="change-list" aria-label={ariaLabel} data-diff-mode={view.mode}>
       {files.length > 0 && <div className="change-list__toolbar">

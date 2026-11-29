@@ -1,0 +1,12 @@
+.diff-stat {
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+
+.diff-stat--added {
+  color: var(--diff-added-fg);
+}
+
+.diff-stat--removed {
+  color: var(--diff-removed-fg);
+}

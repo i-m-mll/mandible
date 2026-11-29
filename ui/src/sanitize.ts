@@ -1,6 +1,8 @@
 // Bug: e20c88e — Shared DOMPurify-based HTML sanitization for rendered Markdown
 import DOMPurify from 'dompurify';
 
+import { OVERFLOW_FADE_TAG } from './components/shared/OverflowFade';
+
 // Rendered Markdown is prose, never an executable form surface. Provider
 // transcripts can contain XML-like envelopes whose field names overlap real
 // HTML controls (for example <input>); forbid those controls centrally so raw
@@ -16,7 +18,7 @@ const PROSE_FORBIDDEN_TAGS = [
   'textarea',
 ];
 
-const PROSE_SANITIZER_OPTIONS = { FORBID_TAGS: PROSE_FORBIDDEN_TAGS, ADD_TAGS: ['annotation'], ADD_ATTR: ['encoding'] };
+const PROSE_SANITIZER_OPTIONS = { FORBID_TAGS: PROSE_FORBIDDEN_TAGS, ADD_TAGS: ['annotation', OVERFLOW_FADE_TAG], ADD_ATTR: ['encoding'] };
 
 /**
  * Sanitize HTML output from marked before use with dangerouslySetInnerHTML.

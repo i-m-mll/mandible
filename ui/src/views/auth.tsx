@@ -26,7 +26,7 @@ import { CollapsiblePanel } from '../components/shared/CollapsiblePanel';
 import { DisclosureChevronIcon } from '../components/shared/DisclosureChevronIcon';
 import { SidebarSearchFilterHeader } from '../components/shared/SidebarSearchFilterHeader';
 import { IconTabList, type IconTab } from '../components/shared/IconTabList';
-import { SidebarItemBadge, SidebarItemRow } from '../components/shared/SidebarItemRow';
+import { SidebarItemRow, VocabularyBadge } from '../components/shared/SidebarItemRow';
 import { SidebarArrangedList, useSidebarArrangement } from '../components/shared/SidebarArrangement';
 import { useProjectLabels } from '../hooks/useProjectLabels';
 import { useSidebarFold } from '../components/shared/sidebar-fold';
@@ -98,6 +98,7 @@ import { badgeToneStyle, VOCABULARY, type VocabularyEntry } from '../components/
 import { StatusIndicator } from '@window-shell/react/indicators';
 import { authState, relabel, STATES, stepState, type StatusEntry } from '../components/shared/status';
 import { navigateAuthFile, navigateAuthReviewView, useAuthReviewNavigation, type AuthBreakdownSnapshot, type AuthReviewNavigation, type AuthReviewView } from './auth-review-navigation';
+import { DiffStat } from '../components/shared/DiffStat';
 
 function TrackedReviewDocuments({ documents }: { documents: import('../../../src/contracts').TrackedBriefingDocument[] }) {
   return <ul>{documents.map(doc => <li key={`${doc.project_id}:${doc.path}`}>
@@ -256,7 +257,6 @@ function AuthPrerequisiteRow({ prerequisite, findRequest, onSelect }: {
   const request: AuthRequest = { ...(known ?? entity), id: reference, title, status: dependency?.status ?? state };
   const lifecycle = getStatusEntry(request);
   const unresolved = !dependency?.request_id;
-  const type = VOCABULARY.authType[getAuthType(request)];
   return (
     <SidebarItemRow
       itemId={reference}
@@ -265,7 +265,7 @@ function AuthPrerequisiteRow({ prerequisite, findRequest, onSelect }: {
       selectionLabel={stripMarkdownText(title)}
       onSelect={() => onSelect(reference)}
       leading={<StatusIndicator entry={unresolved ? relabel(STATES.step.failed, lifecycle.label) : lifecycle} display="icon" />}
-      badges={unresolved ? null : <SidebarItemBadge tone={type.tone}>{type.label}</SidebarItemBadge>}
+      badges={unresolved ? null : <VocabularyBadge vocabulary={VOCABULARY.authType} value={getAuthType(request)} />}
     />
   );
 }
@@ -1134,11 +1134,11 @@ function AuthRequestDetail({
   }, [autoReturnToAbstractOnSuccess, autoShowConsoleOnApproval, fullId, status]);
 
 
-  const typeMeta = VOCABULARY.authType[authType];
+  const typeMeta = VOCABULARY.authType.entries[authType];
   const showDiffStats = typeHasDiffStats(authType);
   const hasStats = stats.files != null || stats.additions != null || stats.deletions != null;
   const statsSummary = showDiffStats && hasStats
-    ? `${formatNumber(stats.files ?? 0)} files · +${formatNumber(stats.additions ?? 0)} -${formatNumber(stats.deletions ?? 0)}`
+    ? <>{formatNumber(stats.files ?? 0)} files · <DiffStat additions={stats.additions ?? 0} deletions={stats.deletions ?? 0} /></>
     : null;
   const shortRef = requestHash || 'unknown';
   const requester = request.requester ?? null;
@@ -1640,7 +1640,6 @@ function AuthSidebarRow({ request, selected, onSelect, actions, reorder, drag }:
 }): JSX.Element {
   const id = getAuthId(request);
   const title = getAuthTitle(request);
-  const type = VOCABULARY.authType[getAuthType(request)];
   return (
     <SidebarItemRow
       itemId={id}
@@ -1651,7 +1650,7 @@ function AuthSidebarRow({ request, selected, onSelect, actions, reorder, drag }:
       ariaCurrent={selected ? 'true' : undefined}
       onSelect={() => onSelect(id)}
       leading={<StatusIndicator entry={statusWithTip(request)} display="icon" />}
-      badges={<SidebarItemBadge tone={type.tone}>{type.label}</SidebarItemBadge>}
+      badges={<VocabularyBadge vocabulary={VOCABULARY.authType} value={getAuthType(request)} />}
       actions={actions}
       reorder={reorder}
       drag={drag}
@@ -2029,7 +2028,7 @@ export function AuthHooksPanel({
       ) : (
         <div className="auth-hooks-panel__list">
           {hooks.map((hook) => {
-            const hookType: VocabularyEntry | undefined = VOCABULARY.authType[hook.auth_type as AuthRequestType];
+            const hookType: VocabularyEntry | undefined = VOCABULARY.authType.entries[hook.auth_type as AuthRequestType];
             return (
             <div
               key={hook.id}

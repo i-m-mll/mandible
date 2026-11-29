@@ -1,3 +1,7 @@
+import type { HostAppTheme } from "./host-user-preferences.js";
+
+const LIGHT_FRAME = `--frame-chrome: var(--surface-chrome, #efefef); --frame-main: var(--surface-main, #fff); --frame-line: var(--border-muted, #ddd);`;
+
 const style = `<style>
   #mandible-startup-frame {
     --frame-chrome: var(--surface-chrome, #222);
@@ -32,12 +36,9 @@ const style = `<style>
   #mandible-startup-frame > :first-child > i { margin: 14px 0 0 19px; }
   .tauri-window #mandible-startup-frame > :first-child > i { margin-inline-start: 78px; }
   @media (prefers-color-scheme: light) {
-    #mandible-startup-frame {
-      --frame-chrome: var(--surface-chrome, #efefef);
-      --frame-main: var(--surface-main, #fff);
-      --frame-line: var(--border-muted, #ddd);
-    }
+    :root:not([data-theme-mode="dark"]) #mandible-startup-frame { ${LIGHT_FRAME} }
   }
+  :root[data-theme-mode="light"] #mandible-startup-frame { ${LIGHT_FRAME} }
 </style>`;
 
 const markup = `<div id="mandible-startup-frame" aria-hidden="true">
@@ -50,4 +51,12 @@ export function injectStartupFrame(html: string): string {
   return html
     .replace("<!-- mandible-startup-frame-style -->", () => style)
     .replace("<!-- mandible-startup-frame -->", () => markup);
+}
+
+/**
+ * Stamps the host app-theme preference on `<html>` so the startup frame and the
+ * app entry resolve the theme before any script runs or anything renders.
+ */
+export function stampThemeMode(html: string, mode: HostAppTheme): string {
+  return html.replace(/<html\b/, () => `<html data-theme-mode="${mode}"`);
 }
