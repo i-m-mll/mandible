@@ -12,6 +12,7 @@ import type { ChromeAppearanceTheme } from './chrome-appearance';
 import { useNativeWindowPresentation } from './native-window-presentation';
 import { browserResourceKeys, refreshBrowserResources } from './query/browserResources';
 import { invalidateActivityTargets } from './query/activityTargets';
+import { isWorkUnitEvent } from './query/boardIssueInvalidation';
 import { BRIEFING_EVENT_VALUES, DASHBOARD_BADGE_COUNTS, DOMAIN_EVENTS } from '../../src/contracts';
 import { createRoot } from 'react-dom/client';
 import { applyActivityForm } from '@window-shell/browser/activity';
@@ -1274,6 +1275,9 @@ function App(): JSX.Element {
       lastDashboardSseAtRef.current = Date.now();
       if (routeTabRef.current === "issues") scheduleIssuesRefresh();
     };
+    const ledgerEventHandler = (payload: SSEPayload) => {
+      if (isWorkUnitEvent(payload.type, payload.data)) ledgerHandler();
+    };
     // Coalesce streamed auth output: buffer chunks and flush one batched
     // dispatch per frame instead of re-rendering the whole app per chunk. Badge
     // counts do not change on output, so this path skips the per-chunk badge
@@ -1453,6 +1457,12 @@ function App(): JSX.Element {
       client.on('ledger:comment:updated', ledgerHandler),
       client.on('ledger:comment:deleted', ledgerHandler),
       client.on('ledger:label:updated', ledgerHandler),
+      client.on('ledger:work_unit:linked', ledgerHandler),
+      client.on('ledger:relationship:upserted', ledgerHandler),
+      client.on('ledger:relationship:deleted', ledgerHandler),
+      client.on('ledger:relationship:added', ledgerHandler),
+      client.on('ledger:relationship:removed', ledgerHandler),
+      client.on('ledger:event:created', ledgerEventHandler),
       client.on('daemon:reloaded', daemonHandler),
       client.on('console:session:created', handler),
       client.on('console:session:updated', handler),

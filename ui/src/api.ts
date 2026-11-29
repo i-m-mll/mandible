@@ -18,7 +18,7 @@ import { readRestartSnapshot, writeRestartSnapshot } from './query/snapshots';
 import { browserResourceKeys, browserResourceKeysForEvent, refreshBrowserResources } from './query/browserResources';
 import { LIST_ENVELOPE_KEYS } from '../../src/contracts';
 import { INTERFACE_NOTE_CHANGED_EVENT } from "../../src/interface-notes/contract";
-import type { ResolveRefResponse, SessionDescendant, SessionSummary } from '../../src/contracts';
+import type { IssueStateFacts, ResolveRefResponse, SessionDescendant, SessionSummary } from '../../src/contracts';
 import type { DiffFilePair, GitChangeFile } from '../../src/contracts';
 import type { RequestReviewDraft, ReviewDraftMutation, ReviewDraftStamp } from "../../src/feedback/request-draft-types";
 import type { WorkCompareResult } from '../../src/work-scanner';
@@ -828,11 +828,10 @@ export async function getSessions<T>(query?: string, read: CachedRead<T[]> = {})
 
 // The Session Overview of any session alias, or of an alias prefix naming
 // several sessions, which answers with the candidates.
-export type SessionOverviewLinkedIssue = {
+export type SessionOverviewLinkedIssue = IssueStateFacts & {
   issue_id: string;
   short_id: string;
   title: string;
-  status: string;
   worker_status: string;
   kind: string;
   link_type: string;

@@ -45,7 +45,7 @@ import {
   type LedgerStoredWorkerStatus,
 } from "../ledger/types.js";
 import { getUserById } from "../users/store.js";
-import { batchIssueBranches, effectiveWorkerStatusSql } from "../ledger/issue-work-state.js";
+import { batchIssueBranches, effectiveWorkerStatusSql, issueProgressByIssue, type IssueProgress } from "../ledger/issue-work-state.js";
 import {
   buildLedgerIssueDetailInitialProjection,
   buildLedgerIssueDetailProjection,
@@ -639,14 +639,6 @@ function authRequestsByIssue(db: Db, issueIds: string[]): Map<string, unknown[]>
   return grouped;
 }
 
-function directChildCountsByIssue(db: Db, issueIds: string[]): Map<string, number> {
-  const children = new Map<string, Set<string>>(issueIds.map(id => [id, new Set()]));
-  for (const edge of listIssueHierarchyEdges(db, { sourceIds: issueIds })) {
-    children.get(edge.source_issue_id)!.add(edge.target_issue_id);
-  }
-  return new Map([...children].map(([id, ids]) => [id, ids.size]));
-}
-
 function buildUmbrellaChildSummaries(
   db: Db,
   childIds: string[],
@@ -674,7 +666,7 @@ function buildUmbrellaChildSummaries(
   const authRequests = authRequestsByIssue(db, childIds);
   const latestComments = latestCommentsByIssue(db, childIds);
   const closeouts = latestCloseoutsByIssue(db, childIds);
-  const childCounts = directChildCountsByIssue(db, childIds);
+  const progress = issueProgressByIssue(db, childIds);
   const summaries: Array<Record<string, unknown>> = [];
   for (const childId of childIds) {
     const row = byId.get(childId);
@@ -689,7 +681,7 @@ function buildUmbrellaChildSummaries(
       worker_status: row.worker_status,
       labels: childLabels,
       kind: row.kind,
-      child_count: childCounts.get(childId) ?? 0,
+      child_count: progress.get(childId)!.children?.total ?? 0,
       head: requireLedgerIssueHead(heads, childId),
       issue_branches: issueBranches,
       branches: issueBranches,
@@ -707,7 +699,7 @@ export function buildUmbrellaStatus(db: Db, issueId: string, options: { deep?: b
   const umbrella = buildLedgerIssueDetailProjection(db, issueId);
   const childIds = listUmbrellaChildEdgeIds(db, umbrella.id);
   const heads = batchLedgerIssueHeads(db, [umbrella.id, ...childIds]);
-  const deepChildCounts = options.deep ? directChildCountsByIssue(db, childIds) : new Map<string, number>();
+  const deepProgress = options.deep ? issueProgressByIssue(db, childIds) : new Map<string, IssueProgress>();
   const children = options.deep ? childIds.map((childId) => {
     const child = buildLedgerIssueDetailProjection(db, childId);
     const summary: Record<string, unknown> = {
@@ -718,7 +710,7 @@ export function buildUmbrellaStatus(db: Db, issueId: string, options: { deep?: b
       worker_status: child.worker_status,
       labels: child.labels,
       kind: child.kind,
-      child_count: deepChildCounts.get(childId) ?? 0,
+      child_count: deepProgress.get(childId)?.children?.total ?? 0,
       head: requireLedgerIssueHead(heads, child.id),
       issue_branches: child.issue_branches,
       branches: child.issue_branches,

@@ -86,7 +86,8 @@ import { lookupBriefingId, shortBriefingRef } from "../feedback/briefings.js";
 import { ClientAuthzError, requireOperator } from "../client-auth/authz.js";
 import { briefingReadViewer } from "./briefing.js";
 import { resolveProjectRef } from "../ledger/project-registry.js";
-import { effectiveWorkerStatus } from "../ledger/issue-work-state.js";
+import { effectiveWorkerStatus, issueProgressByIssue } from "../ledger/issue-work-state.js";
+import type { LedgerIssue } from "../ledger/types.js";
 import { candidateProjectIds, resolveOperationalIssueRef } from "../ledger/operational-links.js";
 import { projectRouteRef } from "../ledger/issue-detail.js";
 function pinnedDocumentArtifact(db: Db, ref: string): string {
@@ -383,12 +384,14 @@ function resolveIssueRef(
   if (!operational.ok) {
     if (operational.error !== "ambiguous") return notFound(ref, "issue", "not_found");
     const ids = operational.matches ?? [];
-    return ambiguous(ref, "issue", ids.length,
-      newestMatchRows<MatchRow & { project_id: string; status: string; resolution: string | null }>(
-        db, "SELECT id, title, updated_at, project_id, status, resolution FROM ledger_issues", ids),
+    const rows = newestMatchRows<MatchRow & Pick<LedgerIssue, "project_id" | "status" | "resolution">>(
+      db, "SELECT id, title, updated_at, project_id, status, resolution FROM ledger_issues", ids);
+    const progress = issueProgressByIssue(db, rows.map((row) => row.id));
+    return ambiguous(ref, "issue", ids.length, rows,
       (row) => ({
         kind: "issue", ref: issueShortRef(db, row.id), title: row.title, updated_at: row.updated_at,
         project: projectRouteRef(db, row.project_id), status: row.status, resolution: row.resolution,
+        ...progress.get(row.id)!,
       }));
   }
   if (target?.ordinal) return resolveCommentOrdinal(store, operational.issue_id, String(target.ordinal), ref);

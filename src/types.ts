@@ -89,6 +89,7 @@ import type {
 import { AUTH_REQUEST_ACTION_KINDS } from "./contracts.js";
 import type {
   IssueAccounting,
+  IssueStateFacts,
   AuthRequestActionKind,
   AuthRequestActionState,
   AuthRequestOutcome,
@@ -424,14 +425,12 @@ export interface AuthRequestInput {
 
 // --- Issue tracking types ---
 
-export interface GitBugIssue {
+export interface GitBugIssue extends IssueStateFacts {
   id: string;
   repo_id: string;
   repo_name: string;
   title: string;
-  status: "open" | "closed";
   kind?: import("./ledger/types.js").LedgerIssueKind;
-  resolution?: import("./ledger/types.js").LedgerIssueResolution | null;
   priority?: import("./ledger/types.js").LedgerPriority;
   labels: string[];
   author: string;

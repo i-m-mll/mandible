@@ -4,6 +4,7 @@ import {
   type AuthRequestActionState,
   type AuthRequestStatus,
   type AuthRequestType,
+  type IssueStateFacts,
   type LivenessState,
   type ManagedReminderLifecycle,
   type TaskActivationState,
@@ -12,6 +13,7 @@ import {
 } from '../../../../src/contracts';
 import type { BriefingRoundProjection } from '../../api';
 import { Icon, type IconName } from '../icons/Icon';
+import { IssueProgressRing } from '../icons/IssueProgressRing';
 
 export type { StatusEntry } from '@window-shell/react/indicators';
 
@@ -49,7 +51,7 @@ export const STATES = {
     warning: state('Warning', 'warning', 'stateWarning'),
   } satisfies StatusTable<StepState>,
   issue: {
-    open: state('Open', 'waiting', 'stateOpen'),
+    open: state('Open', 'waiting', 'stateWaiting'),
     closed: state('Closed', 'muted', 'stateStopped'),
     delivered: state('Delivered', 'success', 'stateDone'),
     duplicate: state('Duplicate', 'muted', 'stateDuplicate'),
@@ -158,10 +160,26 @@ export function authState(status: string, type: AuthRequestType): StatusEntry {
   return STATES.auth[known];
 }
 
-/** An issue's lifecycle state: open, or closed under its resolution. */
-export function issueState(status: string, resolution: string | null | undefined): StatusEntry {
+/** An issue's lifecycle state alone: open, or closed under its resolution. For historical states, which have no claim or children. */
+export function issueLifecycleState(status: string, resolution: string | null | undefined): StatusEntry {
   if (status === 'open') return STATES.issue.open;
   return resolution ? listed(STATES.issue, resolution) : STATES.issue.closed;
+}
+
+/** A current issue's state: its lifecycle, whether work on it is in progress, and how far its direct children are closed. */
+export function issueState(issue: IssueStateFacts): StatusEntry {
+  const { children } = issue;
+  if (issue.status === 'closed') {
+    const entry = issueLifecycleState(issue.status, issue.resolution);
+    return children && issue.resolution === 'delivered' ? state(entry.label, 'success', 'stateDeliveredAll') : entry;
+  }
+  if (!children) return issue.claimed ? state('Claimed', 'waiting', 'stateClaimed') : STATES.issue.open;
+  const working = children.claimed > 0 ? ` · ${children.claimed} claimed` : issue.claimed ? ' · claimed' : '';
+  return {
+    label: `${children.closed}/${children.total} closed${working}`,
+    color: TONE[children.closed === children.total ? 'success' : 'waiting'],
+    icon: <IssueProgressRing closed={children.closed} total={children.total} dot={working !== ''} />,
+  };
 }
 
 /** A session's liveness; a session record's `active` and `ended` are its live and stopped. */

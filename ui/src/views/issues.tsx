@@ -31,9 +31,8 @@ import { useProjectionQuery } from "../query/useProjectionQuery";
 import { useAppShell, useViewActive } from '../app-shell';
 import { FadeText, StatusIndicator } from '@window-shell/react/indicators';
 import { issueState } from '../components/shared/status';
+import type { IssueStateFacts } from '../../../src/contracts';
 import {
-  LEDGER_ISSUE_RESOLUTIONS,
-  LEDGER_ISSUE_STATUSES,
   normalizeLedgerIssueKind,
   normalizeLedgerIssuePriority,
 } from '../types/issues';
@@ -49,15 +48,13 @@ import { EntityFilterMenu, entityFilterCount, useEntityQuery } from '../componen
 
 // --- Types ---
 
-export type IssueSummary = {
+export type IssueSummary = IssueStateFacts & {
   id: string;
   repo_id: string;
   repo_name: string;
   title: string;
-  status: (typeof LEDGER_ISSUE_STATUSES)[number];
   kind?: string;
   priority?: string;
-  resolution?: (typeof LEDGER_ISSUE_RESOLUTIONS)[number] | null;
   labels: string[];
   author: string;
   created_at: string;
@@ -200,7 +197,6 @@ function synthesizeLedgerIssueDetail(
   const labels = issue.labels ?? [];
   const kind = normalizeLedgerIssueKind(issue.kind);
   const priority = normalizeLedgerIssuePriority(issue.priority);
-  const resolution = issue.resolution ?? null;
   return {
     id: issue.id,
     display_id: issue.id,
@@ -226,7 +222,9 @@ function synthesizeLedgerIssueDetail(
     issue_branches: [],
     dependencies: [],
     dependency_warning: false,
-    resolution,
+    resolution: issue.resolution,
+    claimed: issue.claimed,
+    children: issue.children,
     kind,
     priority,
     source: 'mandible',
@@ -873,7 +871,7 @@ export function IssuesView({
                   selectionLabel={title}
                   selected={selected}
                   onSelect={() => selectIssue(item.repo, item.issue.id)}
-                  leading={<StatusIndicator entry={issueState(item.issue.status, item.issue.resolution)} display="icon" />}
+                  leading={<StatusIndicator entry={issueState(item.issue)} display="icon" />}
                   actions={place.actions()}
                   reorder={place.reorder}
                   drag={place.drag}

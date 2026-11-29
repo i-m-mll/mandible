@@ -33,7 +33,7 @@ import {
   summarizeResolvedSession,
 } from "../session-summary.js";
 import { readBody, sendJson } from "./http.js";
-import { effectiveWorkerStatusSql } from "../ledger/issue-work-state.js";
+import { effectiveWorkerStatusSql, issueProgressByIssue } from "../ledger/issue-work-state.js";
 
 function parseStatus(value: string | undefined): SessionStatus | undefined {
   if (value === "active" || value === "ended" || value === "dead") {
@@ -75,15 +75,17 @@ function sessionOverview(db: Db, resolution: SessionAliasResolution): Record<str
   const family = sessionFamilyAliasIds(resolution, children.items);
   const familyPlaceholders = family.map(() => "?").join(", ");
 
-  const linkedIssues = db.prepare(`
+  const linkedIssueRows = db.prepare(`
     SELECT l.issue_id, l.link_type, l.source, MIN(l.created_at) AS created_at, MAX(l.last_seen_at) AS last_seen_at,
-           i.short_id, i.title, i.status, ${effectiveWorkerStatusSql("i")} AS worker_status, i.kind
+           i.short_id, i.title, i.status, i.resolution, ${effectiveWorkerStatusSql("i")} AS worker_status, i.kind
     FROM ledger_session_issue_links l
     JOIN ledger_issues i ON i.id = l.issue_id
     WHERE l.session_id IN (${ownPlaceholders})
     GROUP BY l.issue_id, l.link_type
     ORDER BY COALESCE(MAX(l.last_seen_at), MIN(l.created_at)) DESC
-  `).all(...own);
+  `).all(...own) as Array<{ issue_id: string }>;
+  const linkedIssueProgress = issueProgressByIssue(db, [...new Set(linkedIssueRows.map((row) => row.issue_id))]);
+  const linkedIssues = linkedIssueRows.map((row) => ({ ...row, ...linkedIssueProgress.get(row.issue_id)! }));
 
   const workUnits = db.prepare(`
     SELECT id, issue_id, ledger_issue_id, repo_id, branch, parent_branch, kind,
