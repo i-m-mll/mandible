@@ -1,5 +1,5 @@
 import { type ReactNode, useEffect, useId, useState } from 'react';
-import type { ChatAttachment } from '../../../../src/conversation-control/attachments';
+import type { ChatAttachment, StoredAttachmentFile } from '../../../../src/conversation-control/attachments';
 import { AnnotationPreviewContent } from '../../chat/AnnotationPreviewContent';
 import { attachmentContentUrl } from '../../chat/attachmentApi';
 import { browserSessionFetch } from '../../client-auth-token';
@@ -55,13 +55,16 @@ export function AttachmentPill({ attachment, highlighted = false, onOpen, onRemo
   );
 }
 
-function useAttachmentText(attachment: ChatAttachment | null): string | null {
+/** Where an attachment's bytes are served: Chat's store by default. */
+export type AttachmentContentUrl = (file: StoredAttachmentFile) => string;
+
+function useAttachmentText(attachment: ChatAttachment | null, contentUrl: AttachmentContentUrl): string | null {
   const [text, setText] = useState<string | null>(null);
   useEffect(() => {
     setText(null);
     if (attachment?.kind !== 'file') return undefined;
     let active = true;
-    void browserSessionFetch(attachmentContentUrl(attachment.file))
+    void browserSessionFetch(contentUrl(attachment.file))
       .then(async (response) => {
         if (!response.ok) throw new Error(`Preview unavailable (${response.status}).`);
         return response.text();
@@ -69,25 +72,26 @@ function useAttachmentText(attachment: ChatAttachment | null): string | null {
       .then((content) => { if (active) setText(content.slice(0, PREVIEW_TEXT_LIMIT)); })
       .catch((error: unknown) => { if (active) setText(error instanceof Error ? error.message : String(error)); });
     return () => { active = false; };
-  }, [attachment]);
+  }, [attachment, contentUrl]);
   return text;
 }
 
 /** The bounded preview of one attachment; `actions` are placed in its header beside the close control. */
-export function AttachmentPreviewModal({ attachment, onClose, actions, excludeAboveRef, scrollOwnerSelector }: {
+export function AttachmentPreviewModal({ attachment, onClose, actions, contentUrl = attachmentContentUrl, excludeAboveRef, scrollOwnerSelector }: {
   attachment: ChatAttachment | null;
   onClose(): void;
   actions?: JSX.Element;
+  contentUrl?: AttachmentContentUrl;
 } & Pick<DetailPaneModalProps, 'excludeAboveRef' | 'scrollOwnerSelector'>): JSX.Element | null {
   const titleId = useId();
-  const text = useAttachmentText(attachment);
+  const text = useAttachmentText(attachment, contentUrl);
   return (
     <DetailPaneModal open={Boolean(attachment)} onClose={onClose} titleId={titleId}
       title={attachment ? attachmentLabel(attachment) : ''} closeLabel="Close attachment preview"
       excludeAboveRef={excludeAboveRef} scrollOwnerSelector={scrollOwnerSelector}
       headerActions={actions} className="attachment-preview-modal" panelClassName="attachment-preview">
       {attachment?.kind === 'annotation' ? <AnnotationPreviewContent annotation={attachment} screenshotUrl={attachmentContentUrl} />
-        : attachment?.kind === 'image' ? <img src={attachmentContentUrl(attachment.file)} alt={attachment.file.name} />
+        : attachment?.kind === 'image' ? <img src={contentUrl(attachment.file)} alt={attachment.file.name} />
           : <pre>{text ?? ''}</pre>}
     </DetailPaneModal>
   );

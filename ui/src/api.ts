@@ -1404,11 +1404,14 @@ export async function getLedgerIssueInitialDetailByIssueId(
   return (await parseMaybeJson(response)) as LedgerIssueDetailProjection;
 }
 
+/** A comment to add: its text and the artifact refs of its attachments. */
+export type IssueCommentInput = { body: string; attachments: readonly string[] };
+
 export async function addLedgerIssueComment(
   issueId: string,
-  body: string,
+  comment: IssueCommentInput,
 ): Promise<LedgerIssueDetailProjection> {
-  const response = await apiPost(`/api/ledger/issues/${encodeURIComponent(issueId)}/comments`, { body });
+  const response = await apiPost(`/api/ledger/issues/${encodeURIComponent(issueId)}/comments`, comment);
   return (await parseMaybeJson(response)) as LedgerIssueDetailProjection;
 }
 

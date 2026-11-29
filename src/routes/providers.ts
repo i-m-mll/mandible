@@ -201,6 +201,9 @@ function linkedEntityQuery(req: RequestLike): { type?: string; id?: string } {
   return { id: combined };
 }
 
+/** Bounds one raw-bytes response, which serves previews of attachment-sized files. */
+const MAX_ARTIFACT_BYTES_RESPONSE = 16 * 1024 * 1024;
+
 export function registerProviderRoutes(app: RouteRegistrar, reader: LedgerReader): void {
   app.get("/api/providers", (_req, res) => {
     sendJson(res, 200, projectArtifactPublicValue(getDb(), { providers: listProviders(getDb()) }));
@@ -905,6 +908,21 @@ export function registerProviderRoutes(app: RouteRegistrar, reader: LedgerReader
     }
     sendJson(res, 200, projectArtifactPublicValue(getDb(), { content }));
   }, { operation: { id: "get:/api/artifacts/:id/content", effects: ["ledger:read"], requestSchema: null, reportingCategory: null }, fileRpc: "allow" });
+
+  app.get("/api/artifacts/:id/bytes", async (req, res) => {
+    const db = getDb();
+    const target = artifactMaterializationTarget(resolveArtifactIdentity(db, req.params.id, "surface"));
+    if (!target.ok) {
+      sendJson(res, 404, { error: target.error.message });
+      return;
+    }
+    const read = await readArtifactBytesFullAsync(db, target.value, MAX_ARTIFACT_BYTES_RESPONSE);
+    if (!read.ok) {
+      sendJson(res, 422, { error: read.reason });
+      return;
+    }
+    res.binary?.(read.bytes, target.value.blob.media_type ?? "application/octet-stream");
+  }, { operation: { id: "get:/api/artifacts/:id/bytes", effects: ["ledger:read"], requestSchema: null, reportingCategory: null }, fileRpc: "deny" });
 
   app.get("/api/artifacts/:id/text", async (req, res) => {
     const db = getDb();

@@ -5,6 +5,7 @@ import {
   patchLedgerIssue,
   spawnIssueAgent,
   isApiErrorStatus,
+  type IssueCommentInput,
   type LedgerIssueDetailActor,
   type LedgerIssueDetailProjection,
 } from '../api';
@@ -698,13 +699,13 @@ export function IssuesView({
     }
   }, [visibleLedgerIssueDetail, actionInFlight, onRescan, detailOptions, handleIssueActionFailure]);
 
-  const handleAddCommentBody = useCallback(async (message: string) => {
-    if (!visibleLedgerIssueDetail || !message.trim() || actionInFlight) return;
+  const handleAddComment = useCallback(async (comment: IssueCommentInput) => {
+    if (!visibleLedgerIssueDetail || actionInFlight) return;
     const selectionKey = selectedIssueKeyRef.current;
     const selectionGeneration = selectedIssueGenerationRef.current;
     setActionInFlight(true);
     try {
-      const detail = await addLedgerIssueComment(visibleLedgerIssueDetail.id, message.trim());
+      const detail = await addLedgerIssueComment(visibleLedgerIssueDetail.id, comment);
       await publishIssueDetail(detailOptions.queryKey, detail);
     } finally {
       if (selectedIssueKeyRef.current === selectionKey && selectedIssueGenerationRef.current === selectionGeneration) setActionInFlight(false);
@@ -901,7 +902,7 @@ export function IssuesView({
               hydrating={detailLoading}
               fullLoadFailed={detailLoadFailed}
               actionInFlight={actionInFlight}
-              onAddComment={handleAddCommentBody}
+              onAddComment={handleAddComment}
               onRemoveNote={async (noteId, commentId) => {
                 await removeInterfaceNoteFromComment(noteId, commentId);
                 await refreshIssueDetail(detailOptions);

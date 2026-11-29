@@ -8,6 +8,10 @@ import { existsSync } from "node:fs";
 import { RepoScanner } from "../repo-scanner.js";
 import { getDb, type Db } from "../db.js";
 import { commentCarriesInterfaceNotes } from "../interface-notes/read.js";
+import { AttachmentValidationError, decodeAttachmentUpload } from "../conversation-control/attachment-store.js";
+import { MAX_MESSAGE_ATTACHMENTS, type StoredAttachmentFile } from "../conversation-control/attachments.js";
+import { commentBodyWithAttachments } from "../ledger/comment-attachments.js";
+import { canonicalLogicalArtifactShortRef, recordArtifactVersion, resolveAndLinkArtifact, resolveArtifactIdentity } from "../provider-artifacts.js";
 import { tableExists } from "../db-introspection.js";
 import {
   resolveSessionAlias,
@@ -190,6 +194,8 @@ function withMarkdownBodyWarnings<T extends object>(
 ): T & { markdown_body_warnings?: MarkdownBodyPolicyWarning[] } {
   return warnings.length > 0 ? { ...payload, markdown_body_warnings: warnings } : payload;
 }
+
+const COMMENT_ATTACHMENT_ROLE = "comment_attachment";
 
 function resolveLedgerIssueId(
   db: Db,
@@ -1670,7 +1676,12 @@ export function registerIssueRoutes(
       sendJson(res, 400, { error: "missing issueId" });
       return;
     }
-    if (!message.trim()) {
+    const attachments: unknown = body?.attachments ?? [];
+    if (!Array.isArray(attachments) || attachments.length > MAX_MESSAGE_ATTACHMENTS || attachments.some((ref) => typeof ref !== "string")) {
+      sendJson(res, 400, { error: `attachments must be at most ${MAX_MESSAGE_ATTACHMENTS} artifact refs` });
+      return;
+    }
+    if (!message.trim() && !attachments.length) {
       sendJson(res, 400, { error: "message is required" });
       return;
     }
@@ -1680,24 +1691,76 @@ export function registerIssueRoutes(
       sendJson(res, resolved.status, { error: resolved.error });
       return;
     }
+    const attachmentRefs: string[] = [];
+    for (const ref of attachments as string[]) {
+      const resolution = resolveArtifactIdentity(db, ref, "link");
+      if (resolution.status !== "resolved" || resolution.kind !== "logical") {
+        sendJson(res, 400, { error: `attachment ${ref} is not a logical artifact` });
+        return;
+      }
+      attachmentRefs.push(canonicalLogicalArtifactShortRef(db, resolution.target_id));
+    }
+    const commentBody = attachmentRefs.length ? commentBodyWithAttachments(message, attachmentRefs) : message;
 
-    const markdownPolicy = applyMarkdownBodyPolicy(res, db, message);
+    const markdownPolicy = applyMarkdownBodyPolicy(res, db, commentBody);
     if (!markdownPolicy.ok) return;
     try {
-      new LedgerStore(db).addComment(resolved.issue_id, {
-        body: message,
-        actor_type: "mandible_user",
-        author_display: "Mandible",
-        attribution: attributionForRequest(db, req),
-        source: "mandible",
-        reopen: body?.reopen === true,
-      });
+      db.transaction(() => {
+        new LedgerStore(db).addComment(resolved.issue_id, {
+          body: commentBody,
+          actor_type: "mandible_user",
+          author_display: "Mandible",
+          attribution: attributionForRequest(db, req),
+          source: "mandible",
+          reopen: body?.reopen === true,
+        });
+        for (const ref of attachmentRefs) {
+          resolveAndLinkArtifact(db, {
+            artifact_ref: ref, entity_type: "issue", entity_id: resolved.issue_id,
+            link_type: "references", role: COMMENT_ATTACHMENT_ROLE, source: "issue_comment",
+          });
+        }
+      }).immediate();
     } catch (error) {
       if (sendSingletonKindConflict(res, error)) return;
       throw error;
     }
     sendLedgerIssueProjection(res, db, resolved.issue_id, markdownPolicy.warnings);
   }, { operation: { id: "post:/api/ledger/issues/:issueId/comments", effects: ["ledger:write"], requestSchema: null, reportingCategory: "ledger" }, fileRpc: "allow" });
+
+  server.post("/api/ledger/issues/:issueId/attachments", (req, res) => {
+    const db = getDb();
+    const resolved = resolveLedgerIssueId(db, getParam(req, "issueId") ?? "");
+    if (!resolved.ok) {
+      sendJson(res, resolved.status, { error: resolved.error });
+      return;
+    }
+    let upload: ReturnType<typeof decodeAttachmentUpload>;
+    try {
+      upload = decodeAttachmentUpload(getBody(req));
+    } catch (error) {
+      if (!(error instanceof AttachmentValidationError)) throw error;
+      sendJson(res, 400, { error: "invalid_attachment", message: error.message });
+      return;
+    }
+    const { project_id } = db.prepare("SELECT project_id FROM ledger_issues WHERE id = ?").get(resolved.issue_id) as { project_id: string };
+    const recorded = recordArtifactVersion(db, {
+      source_kind: "managed",
+      custody_mode: "managed",
+      content_base64: upload.bytes.toString("base64"),
+      logical_name: upload.name,
+      title: upload.name,
+      media_type: upload.media_type,
+      role: COMMENT_ATTACHMENT_ROLE,
+      project: project_id,
+      series_key: `issue-comment-attachment:${resolved.issue_id}:${upload.sha256}`,
+    });
+    const file: StoredAttachmentFile = {
+      id: canonicalLogicalArtifactShortRef(db, recorded.logical_artifact.id),
+      name: upload.name, media_type: upload.media_type, byte_length: upload.byte_length, sha256: upload.sha256,
+    };
+    sendJson(res, 201, file);
+  }, { operation: { id: "post:/api/ledger/issues/:issueId/attachments", effects: ["ledger:write", "files:preview"], requestSchema: null, reportingCategory: "ledger" }, fileRpc: "deny" });
 
   server.post("/api/ledger/issues/:issueId/checkpoints", (req, res) => {
     const issueRef = getParam(req, "issueId");

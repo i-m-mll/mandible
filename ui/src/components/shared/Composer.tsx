@@ -9,7 +9,7 @@ import {
 } from 'react';
 import type { ChatAttachment } from '../../../../src/conversation-control/attachments';
 import { Icon } from '../icons/Icon';
-import { AttachmentPill, AttachmentPillRow, AttachmentPreviewModal, attachmentKey } from './AttachmentPill';
+import { AttachmentPill, AttachmentPillRow, AttachmentPreviewModal, attachmentKey, type AttachmentContentUrl } from './AttachmentPill';
 import './Composer.css';
 
 const ATTACHMENT_ACCEPT = 'text/*,image/png,image/jpeg,image/webp,image/gif,.js,.jsx,.ts,.tsx,.json,.yaml,.yml,.toml,.py,.rs,.go,.sh,.sql,.md,.txt';
@@ -29,6 +29,7 @@ export interface ComposerAttachments {
   /** Absent: the composer offers no add-attachment button. */
   onImport?(files: FileList | File[]): void;
   importDisabled?: boolean;
+  contentUrl?: AttachmentContentUrl;
 }
 
 export interface ComposerProps {
@@ -146,7 +147,7 @@ export function Composer({
         </div>
       )}
       {!collapsed && footer}
-      {attachments && <AttachmentPreviewModal attachment={preview} onClose={() => setPreview(null)} />}
+      {attachments && <AttachmentPreviewModal attachment={preview} contentUrl={attachments.contentUrl} onClose={() => setPreview(null)} />}
     </div>
   );
 }
