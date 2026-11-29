@@ -136,7 +136,7 @@ export function SidebarItemRow({
         {detail !== undefined ? <span className="sidebar-item-row__detail">{detail}</span> : null}
       </button>
       {provider?.mark || actions || reorder?.handleOnly ? (
-        <span className="sidebar-item-row__hover contextual-action-scope">
+        <span className="sidebar-item-row__hover contextual-hover contextual-action-scope">
           {reorder?.handleOnly ? (
             <span className="sidebar-item-row__reorder contextual-action-group">
               <SidebarReorderHandle binding={reorder} />

@@ -381,6 +381,27 @@ describe('which sections the group limit caps', () => {
     expect(rows.some((row) => row.kind === 'more')).toBe(false);
   });
 
+  it('separates the end of Pinned or a category from what follows by twice the space between groups', () => {
+    const rows = flatten([
+      { kind: 'pinned', key: 'pinned', rows: items('p', 2) },
+      { kind: 'category', key: 'category:c', categoryId: 'c', label: 'C', rows: items('c', 2) },
+      { kind: 'group', key: 'g', label: 'G', projectId: null, rows: items('g', 2) },
+      { kind: 'group', key: 'h', label: 'H', projectId: null, rows: items('h', 2) },
+      { kind: 'rest', key: 'rest', rows: items('r', 2) },
+    ]);
+    const gaps = rows.filter((row) => row.gap > 0).map((row) => [row.key, row.gap]);
+    const groupGap = gaps.find(([key]) => key === 'h')![1] as number;
+    expect(groupGap).toBeGreaterThan(0);
+    expect(gaps).toEqual([['category:c', 2 * groupGap], ['g', 2 * groupGap], ['h', groupGap]]);
+    rows.forEach((row, index) => { if (index > 0) expect(row.start).toBe(rows[index - 1]!.start + rows[index - 1]!.size); });
+
+    const afterPinned = flatten([
+      { kind: 'pinned', key: 'pinned', rows: items('p', 1) },
+      { kind: 'rest', key: 'rest', rows: items('r', 1) },
+    ]);
+    expect(afterPinned.find((row) => row.key === 'rest/r0')!.gap).toBe(2 * groupGap);
+  });
+
   it('asks a paged section for a page only once Show more passes the rows it holds', () => {
     const paging = { total: 100, loading: false, onShowMore: () => undefined };
     const section: SidebarItemSection<Row> = { kind: 'rest', key: 'rest', rows: items('r', 2 * LIMIT) };

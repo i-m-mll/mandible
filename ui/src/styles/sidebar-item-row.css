@@ -108,32 +108,12 @@
   gap: 6px;
 }
 
-/* The only container for a row's hover-only content. It has no width until the row is hovered,
-   keyboard-focused, or has its menu open. */
 .sidebar-item-row__hover {
   grid-area: 1 / 2;
   position: relative;
   z-index: 2;
-  display: inline-flex;
-  align-items: center;
   gap: 2px;
-  padding-inline-start: var(--space-1);
   pointer-events: none;
-  transition: opacity 120ms ease;
-}
-
-@media (hover: hover) and (pointer: fine) {
-  .sidebar-item-row:not(:hover, :has(:focus-visible, .sidebar-item-row__overflow--open)) .sidebar-item-row__hover {
-    width: 0;
-    padding: 0;
-    overflow: hidden;
-    opacity: 0;
-  }
-}
-
-.sidebar-item-row:has(.sidebar-item-row__select:focus-visible) > .sidebar-item-row__hover > .contextual-action-group {
-  opacity: 1;
-  pointer-events: auto;
 }
 
 .sidebar-item-row__provider-mark {
@@ -296,8 +276,3 @@
   background: var(--neutral-alpha-06);
 }
 
-@media (prefers-reduced-motion: reduce) {
-  .sidebar-item-row__hover {
-    transition: none;
-  }
-}

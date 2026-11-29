@@ -211,6 +211,8 @@ export interface Conversation {
   cwd: string | null;
   branch: string | null;
   model: string | null;
+  /** The reasoning effort of the latest turn, where the provider records one. */
+  effort: string | null;
   cli_version: string | null;
   is_sidechain: boolean;
   agent_id: string | null;

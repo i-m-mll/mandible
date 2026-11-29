@@ -323,12 +323,6 @@
   box-sizing: border-box;
 }
 
-.sidebar-tree__row--section {
-  display: flex;
-  flex-direction: column;
-  justify-content: flex-end;
-}
-
 .sidebar-tree .sidebar-group-node {
   margin: 0;
 }

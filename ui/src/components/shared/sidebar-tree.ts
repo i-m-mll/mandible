@@ -6,6 +6,8 @@ import type { SidebarItemSection } from './sidebar-arrangement';
 export const SIDEBAR_TREE_ROW_PX = { leading: 36, section: 32, item: 32, more: 32, empty: 32 } as const;
 /** The space above a top-level section header that follows another row. */
 export const SIDEBAR_TREE_SECTION_GAP_PX = 8;
+/** The space between the end of a curated section, Pinned or a category, and whatever follows it. */
+export const SIDEBAR_TREE_CATEGORY_GAP_PX = 2 * SIDEBAR_TREE_SECTION_GAP_PX;
 
 /** A row nested under an arranged item, such as a Briefing in a group. */
 export type SidebarTreeNode = {
@@ -37,7 +39,10 @@ type Place = {
   /** Steps of the icon column the row's title is inset by. */
   indent: number;
   start: number;
+  /** The row's height, including its `gap`. */
   size: number;
+  /** The space above the row's content that separates it from the section before. */
+  gap: number;
   /** The fold key that folds this row's children, for a row that has them. */
   foldKey?: string;
   expanded?: boolean;
@@ -64,7 +69,7 @@ export type SidebarTreeRow<T> = Place & (
   }
 );
 
-type WithoutStart<R> = R extends unknown ? Omit<R, 'start'> : never;
+type Unplaced<R> = R extends unknown ? Omit<R, 'start' | 'gap'> : never;
 
 export type SidebarTreeInput<T> = {
   sections: readonly SidebarItemSection<T>[];
@@ -95,9 +100,11 @@ const indentsChildren = (section: SidebarItemSection<unknown>) => section.kind =
 export function flattenSidebarTree<T>(input: SidebarTreeInput<T>): SidebarTreeRow<T>[] {
   const rows: SidebarTreeRow<T>[] = [];
   let offset = 0;
-  const push = (row: WithoutStart<SidebarTreeRow<T>>) => {
-    rows.push({ ...row, start: offset } as SidebarTreeRow<T>);
-    offset += row.size;
+  let gap = 0;
+  const push = (row: Unplaced<SidebarTreeRow<T>>) => {
+    rows.push({ ...row, start: offset, gap, size: row.size + gap } as SidebarTreeRow<T>);
+    offset += row.size + gap;
+    gap = 0;
   };
   const pushNodes = (nodes: readonly SidebarTreeNode[], level: number, parentKey: string, indent: number) => {
     nodes.forEach((node, index) => {
@@ -150,6 +157,7 @@ export function flattenSidebarTree<T>(input: SidebarTreeInput<T>): SidebarTreeRo
   const topLevel = input.sections.reduce((count, section) => count + (section.kind === 'rest' ? section.rows.length : 1), 0);
   let position = 0;
   for (const section of input.sections) {
+    if (rows.length > 0) gap = Math.max(gap, section.kind === 'rest' ? 0 : SIDEBAR_TREE_SECTION_GAP_PX);
     if (section.kind === 'rest') {
       const start = rows.length;
       pushItems(section, 1, null, 0);
@@ -159,12 +167,12 @@ export function flattenSidebarTree<T>(input: SidebarTreeInput<T>): SidebarTreeRo
       continue;
     }
     const expanded = input.expanded(section.key);
-    const gap = rows.length > 0 ? SIDEBAR_TREE_SECTION_GAP_PX : 0;
     push({
       kind: 'section', section, key: section.key, level: 1, posInSet: ++position, setSize: topLevel, parentKey: null,
-      indent: 0, size: SIDEBAR_TREE_ROW_PX.section + gap, foldKey: section.key, expanded,
+      indent: 0, size: SIDEBAR_TREE_ROW_PX.section, foldKey: section.key, expanded,
     });
     if (expanded) pushItems(section, 2, section.key, indentsChildren(section) ? 1 : 0);
+    if (section.kind === 'pinned' || section.kind === 'category') gap = SIDEBAR_TREE_CATEGORY_GAP_PX;
   }
   if (input.sections.length === 0) {
     push({ kind: 'empty', key: 'empty', level: 1, posInSet: 0, setSize: 0, parentKey: null, indent: 0, size: SIDEBAR_TREE_ROW_PX.empty });

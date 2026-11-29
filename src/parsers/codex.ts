@@ -380,6 +380,13 @@ function isCodexRolloutSourcePath(filePath: string): boolean {
     && (filePath.includes("/.codex/sessions/") || filePath.includes("/.codex/archived_sessions/"));
 }
 
+/** The reasoning effort a rollout record names: a turn_context's `effort`. */
+export function codexRecordEffort(record: { type?: unknown; payload?: unknown }): string | null {
+  if (record.type !== "turn_context" || !record.payload || typeof record.payload !== "object") return null;
+  const effort = (record.payload as { effort?: unknown }).effort;
+  return typeof effort === "string" && effort ? effort : null;
+}
+
 export function isCodexRolloutPath(filePath: string): boolean {
   return isCodexRolloutSourcePath(filePath) && locateCodexRollout(filePath) !== null;
 }
@@ -544,6 +551,7 @@ export class CodexParser implements ConversationParser {
     let cliVersion: string | null = null;
     let model: string | null = null;
     let modelProvider: string | null = null;
+    let effort: string | null = null;
     let startedAt = "";
     let endedAt: string | null = null;
     let seenSessionMeta = false;
@@ -589,6 +597,7 @@ export class CodexParser implements ConversationParser {
       } else if (rec.type === "turn_context") {
         const ctx = rec.payload as CodexTurnContext;
         if (ctx.model && !model) model = ctx.model;
+        effort = codexRecordEffort(rec) ?? effort;
         if (ctx.cwd && !cwd) cwd = ctx.cwd;
       }
     }
@@ -1039,6 +1048,7 @@ export class CodexParser implements ConversationParser {
         cwd,
         branch,
         model: model || (modelProvider ? `${modelProvider}` : null),
+        effort,
         cli_version: cliVersion,
         is_sidechain: lineage.isSubagent,
         agent_id: lineage.agentId,

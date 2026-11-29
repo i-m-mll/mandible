@@ -147,6 +147,24 @@ describe('AuthQueueView daemon readiness gate', () => {
     fireEvent.click(approve);
     expect(onApprove).toHaveBeenCalledOnce();
   });
+  it('advances a running phase and the run total each second without a new projection', async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(100_000);
+    const acceptance = { state: 'running' as const, reason: null, warnings: [], started_at: 90_000, finished_at: null, phases: [
+      { name: 'checkout', status: 'passed' as const, elapsed_ms: 1_250, expected_ms: 6_000 },
+      { name: 'package_build', status: 'running' as const, started_at: 95_000, expected_ms: 36_000 },
+    ] };
+    render(<AuthQueueView queue={[{ ...pendingRequest, candidate_acceptance: acceptance }]} historyQueue={[]} outputs={{}}
+      selectedAuthId="req-1" daemonReady instance={authMainInstance} onApprove={vi.fn()} />);
+    const durations = () => [...document.querySelectorAll('.auth-acceptance__phases tbody tr')].map(row => row.children[2]!.textContent);
+    const footer = () => document.querySelector('.detail-pane-footer__line')!.textContent;
+    expect(durations()).toEqual(['1.3 s', '5 s']);
+    expect(footer()).toContain('0:10');
+    await advanceTimers(1_000);
+    expect(durations()).toEqual(['1.3 s', '6 s']);
+    expect(footer()).toContain('0:11');
+    vi.useRealTimers();
+  });
   it('shows an accepted approval as queued while leaving other approvals actionable', () => {
     const waiting = { ...pendingRequest, id: 'req-2', title: 'Queued update', status: 'approved' };
     render(<AuthQueueView queue={[pendingRequest, waiting]} historyQueue={[]} outputs={{}} selectedAuthId="req-1"

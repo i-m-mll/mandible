@@ -95,6 +95,7 @@ it('lists each descendant directly under its parent, indented one level per gene
   const session = overview('root').session;
   const child = (id: string, parent_id: string, depth: number) => ({ ...session, id, parent_id, depth, task: null, model: null });
   const { container } = render(<SessionAgentList
+    provider="codex"
     descendants={[child('a', 'root', 1), child('b', 'root', 1), child('a1', 'a', 2), child('b1', 'b', 2), child('a1x', 'a1', 3)]}
     truncated={false}
     limits={{ depth: 5, count: 100 }}
