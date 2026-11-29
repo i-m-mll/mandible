@@ -87,7 +87,8 @@ import { readGitCommitFacts } from "./git-object-facts.js";
 import {
   canonicalizeChangeMessage,
   authDescriptionRequirement,
-  mergeTitleRequirement,
+  commitMessageRequirement,
+  commitSubjectRequirement,
   changeMessageDigest,
   isCanonicalChangeMessage,
   validateCanonicalChangeMessage,
@@ -2100,7 +2101,7 @@ export class AuthQueue {
       }
       const descriptionError = authDescriptionRequirement(payload);
       if (descriptionError) throw { status: 400, message: descriptionError };
-      const titleError = (payload.type ?? "merge") === "merge" ? mergeTitleRequirement(payload.title) : null;
+      const titleError = (payload.type ?? "merge") === "merge" ? commitSubjectRequirement(payload.title, "A merge request title") : null;
       if (titleError) throw { status: 400, message: titleError };
       const canonical = this.resolveCanonicalChangeMessage(
         payload.commit_message ?? null, payload.canonical_message === true,
@@ -3809,7 +3810,7 @@ export class AuthQueue {
       }
 
       if (effectiveType === "merge" && ("title" in payload || "type" in payload)) {
-        const titleError = mergeTitleRequirement(payload.title ?? request.title);
+        const titleError = commitSubjectRequirement(payload.title ?? request.title, "A merge request title");
         if (titleError) throw { status: 400, message: titleError };
       }
 
@@ -4471,6 +4472,8 @@ export class AuthQueue {
       const operatorId = this.resolveApproverUserId(caller.user_id);
       const message = cleanCommitMessage(input.message);
       if (!message) throw new AuthQueueError("invalid_command", "The commit message is empty. Nothing was committed.");
+      const messageError = commitMessageRequirement(message);
+      if (messageError) throw new AuthQueueError("invalid_command", `${messageError} Nothing was committed.`);
       if (!this.operatorSigning) throw new SignedActionRefused({ code: "approval_key_required", detail: "This daemon has no approval signer." });
       const ready = await this.operatorSigning.readyToSign();
       if (!ready.ok) throw new SignedActionRefused(ready.error);

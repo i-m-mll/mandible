@@ -428,6 +428,15 @@
         ]
       }
     },
+    "commit-message.check": {
+      "route": ["commit-message", "check"],
+      "grammar": {
+        "kind": "sequence",
+        "items": [
+          {"kind": "choice","items": [{"kind": "option","names": ["-m","--message"],"values": [{"kind": "argument","name": "message","value": {"type": "string"}}]},{"kind": "option","names": ["-F","--file"],"values": [{"kind": "argument","name": "file","value": {"type": "string"}}]}]}
+        ]
+      }
+    },
     "auth.acceptance.run": {
       "route": ["auth", "acceptance", "run"],
       "grammar": {

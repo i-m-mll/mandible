@@ -10,7 +10,7 @@ import {
   canonicalizeChangeMessage,
   changeMessageDigest,
   isCanonicalChangeMessage,
-  MERGE_TITLE_MAX_LENGTH,
+  COMMIT_SUBJECT_MAX_LENGTH,
   validateCanonicalChangeMessage,
 } from "../src/auth-change-message.js";
 import { AuthQueue } from "../src/auth-queue.js";
@@ -392,16 +392,16 @@ describe("auth request CLI change message composition", () => {
     try {
       const args = (title: string) => ["auth", "request", "feature/canonical", "--title", title, "--issue", "7d64d8f",
         "--message", "outcome\n\nWhy:\nBecause.", "--verification", "ok"];
-      const long = await submitAndCapture(args("é".repeat(MERGE_TITLE_MAX_LENGTH + 1)), server.port);
+      const long = await submitAndCapture(args("é".repeat(COMMIT_SUBJECT_MAX_LENGTH + 1)), server.port);
       expect(long.status).toBe(2);
-      expect(long.stderr).toContain(`at most ${MERGE_TITLE_MAX_LENGTH} characters`);
+      expect(long.stderr).toContain(`at most ${COMMIT_SUBJECT_MAX_LENGTH} characters`);
       const multiline = await submitAndCapture(args("one\ntwo"), server.port);
       expect(multiline.status).toBe(2);
       expect(server.bodies).toHaveLength(0);
-      const fits = await submitAndCapture(args("é".repeat(MERGE_TITLE_MAX_LENGTH)), server.port);
+      const fits = await submitAndCapture(args("é".repeat(COMMIT_SUBJECT_MAX_LENGTH)), server.port);
       expect(fits.status, fits.stderr).toBe(0);
       expect(String(server.bodies[0]!.commit_message).split("\n")[0])
-        .toBe(`Merge feature/canonical: ${"é".repeat(MERGE_TITLE_MAX_LENGTH)}`);
+        .toBe(`Merge feature/canonical: ${"é".repeat(COMMIT_SUBJECT_MAX_LENGTH)}`);
     } finally {
       await server.close();
     }
@@ -486,7 +486,7 @@ describe("auth queue canonical message storage", () => {
   it("refuses a merge title over the subject limit on submission and revision", async () => {
     const { db, queue } = newQueue();
     try {
-      const long = "t".repeat(MERGE_TITLE_MAX_LENGTH + 1);
+      const long = "t".repeat(COMMIT_SUBJECT_MAX_LENGTH + 1);
       await expect(queue.submit({ ...canonicalSubmission("outcome"), title: long }))
         .rejects.toThrow(expect.objectContaining({ status: 400 }));
       const request = await queue.submit(canonicalSubmission("outcome"));

@@ -14,7 +14,7 @@ function validateNode(node) {
       && ['string', 'integer', 'enum', 'literal'].includes(node.value.type)
       && (node.value.type !== 'enum' || (Array.isArray(node.value.values) && node.value.values.length > 0));
     case 'option': return Array.isArray(node.names) && node.names.length > 0
-      && node.names.every(name => /^--?[a-z][a-z0-9-]*$/.test(name))
+      && node.names.every(name => /^(-[A-Za-z]|--?[a-z][a-z0-9-]*)$/.test(name))
       && Array.isArray(node.values) && node.values.every(value => value.kind === 'argument' && validateNode(value));
     default: return false;
   }

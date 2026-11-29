@@ -18,7 +18,7 @@ import { getSetting } from "../client-auth/settings-kv.js";
 import { runtimeHandoffLockRefusal } from "../../scripts/runtime-handoff-lock.mjs";
 import { AuthActionValidationError, normalizeAuthActionInputs } from "../auth-actions.js";
 import { listAuthExecutionAttempts } from "../auth-lifecycle.js";
-import { mergeChangeMessageRequirement, authDescriptionRequirement, mergeTitleRequirement } from "../auth-change-message.js";
+import { mergeChangeMessageRequirement, authDescriptionRequirement, commitSubjectRequirement } from "../auth-change-message.js";
 import {
   computeAuthMergeReviewMetadata,
   describeGitFailure,
@@ -193,7 +193,7 @@ export function registerAuthRoutes(
       res.status(400).json({ error: descriptionError, code: (payload.type ?? "merge") === "merge" ? "change_message_required" : "description_required" });
       return;
     }
-    const titleError = (payload.type ?? "merge") === "merge" ? mergeTitleRequirement(payload.title) : null;
+    const titleError = (payload.type ?? "merge") === "merge" ? commitSubjectRequirement(payload.title, "A merge request title") : null;
     if (titleError) {
       res.status(400).json({ error: titleError, code: "merge_title_invalid" });
       return;
