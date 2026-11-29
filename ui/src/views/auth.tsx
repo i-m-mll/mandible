@@ -523,8 +523,7 @@ function getConvergence(request: AuthRequest): ConvergenceSummary | null {
 
 const CONVERGENCE_STEP: Record<ConvergenceSummary['state'], StatusEntry> = {
   complete: STATES.step.done,
-  // Some completed requests stay pending for weeks, so a spinner would never stop.
-  pending: STATES.step.waiting,
+  pending: STATES.step.running,
   failed: STATES.step.failed,
 };
 
