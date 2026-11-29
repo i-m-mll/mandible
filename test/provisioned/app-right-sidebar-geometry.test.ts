@@ -426,6 +426,6 @@ describe('production app right sidebar geometry and interaction', () => {
   it('folds a narrow startup drawer without persisting the fold', () => {
     const result = renderCase('chat', 600, 'dark', false, false, 1, true);
     expect(result.autoCollapsed).toEqual({ right: true, rightDisplay: 'none', view: false });
-    expect(result.stored).toEqual({ open: true, width: 380, layout: { panes: [{ tabs: [], active: null }], split: 0.5 } });
+    expect(result.stored).toEqual({ open: true, width: 380, layout: { panes: [{ tabs: [], active: null }], split: 0.5 }, entityPane: 0 });
   });
 });
