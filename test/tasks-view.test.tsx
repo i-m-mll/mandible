@@ -256,10 +256,10 @@ describe('TasksView', () => {
     render(<TasksView />);
     await waitFor(() => expect(fail).toBeTypeOf('function'));
     const sidebar = screen.getByRole('complementary', { name: 'Tasks' });
-    expect(sidebar.querySelector('.tasks-sidebar__empty')).toBeNull();
+    expect(sidebar.querySelector('.sidebar-tree__empty')).toBeNull();
     fail(new Error('Inventory connection unavailable'));
     await screen.findByText('Inventory connection unavailable');
-    expect(sidebar.querySelector('.tasks-sidebar__empty')).toBeNull();
+    expect(sidebar.querySelector('.sidebar-tree__empty')).toBeNull();
     expect(within(sidebar).queryByRole('alert')).toBeNull();
     expect(document.getElementById('app-operational-notices')?.textContent).toContain('Inventory connection unavailable');
   });

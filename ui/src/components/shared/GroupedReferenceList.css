@@ -1,31 +1,54 @@
 .grouped-reference-list {
+  --grouped-reference-list-chevron: 14px;
+  --grouped-reference-list-chevron-gap: 4px;
   display: flex;
   flex-direction: column;
-  gap: 14px;
+  gap: 16px;
 }
 
 .grouped-reference-list__group { min-width: 0; }
 
 .grouped-reference-list__heading {
   display: flex;
-  align-items: baseline;
-  gap: 6px;
-  margin: 0 0 6px;
+  align-items: center;
+  gap: var(--grouped-reference-list-chevron-gap);
+  max-width: 100%;
+  margin: 0 0 4px;
+  padding: 0;
+  border: 0;
+  background: transparent;
   color: var(--text-muted);
-  font-size: 12px;
+  cursor: pointer;
+  font: inherit;
+  font-size: calc(var(--text-xs) + var(--chrome-text-increment, 0px));
   font-weight: 500;
+  text-align: left;
 }
 
-.grouped-reference-list__count {
-  font-weight: 400;
-  font-variant-numeric: tabular-nums;
-  opacity: 0.75;
+.grouped-reference-list__heading:hover { color: var(--text-secondary); }
+
+.grouped-reference-list__heading:focus-visible {
+  outline: 2px solid var(--border-focus);
+  outline-offset: 2px;
+  border-radius: var(--radius-sm);
 }
+
+.grouped-reference-list__heading > svg { flex: 0 0 var(--grouped-reference-list-chevron); }
+
+.grouped-reference-list__title {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.grouped-reference-list__heading .sidebar-item-row__badge { margin-inline-start: 2px; }
 
 .grouped-reference-list__rows {
   display: flex;
   flex-direction: column;
   gap: 6px;
+  padding-inline-start: calc(var(--grouped-reference-list-chevron) + var(--grouped-reference-list-chevron-gap));
 }
 
 .reference-row {

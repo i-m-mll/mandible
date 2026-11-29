@@ -45,11 +45,6 @@
   min-width: 0;
 }
 
-.feedback-collections-sidebar__empty {
-  margin: 0;
-  color: var(--text-muted);
-  font-size: calc(var(--text-sm) + var(--chrome-text-increment, 0px));
-}
 
 
 .feedback-collection-row {

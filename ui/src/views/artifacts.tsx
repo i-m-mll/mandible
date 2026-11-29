@@ -393,9 +393,9 @@ export function ArtifactsView({
         }
         bodyClassName="artifacts-sidebar__list"
       >
-              {listQuery.isSuccess && arrangement.sections.length === 0 && <div className="artifacts-sidebar__empty">No artifacts</div>}
               <SidebarArrangedList
                 ariaLabel="Artifacts"
+                settled={listQuery.isSuccess}
                 selectedId={selectedSeriesRef}
                 onSelect={selectSeries}
                 arrangement={arrangement}
