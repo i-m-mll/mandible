@@ -38,6 +38,7 @@
   --md-table-radius: var(--radius-md);
   --md-table-header-bg: var(--surface-inset);
   --md-table-cell-padding: 0.5em 0.75em;
+  --md-table-cell-min-width: 8em;
 
   --md-link-color: var(--accent-fg);
   --md-link-underline-offset: 2px;
