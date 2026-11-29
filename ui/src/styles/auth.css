@@ -209,11 +209,6 @@
   flex-direction: column;
 }
 
-.auth-footer__empty {
-  padding-block: 6px;
-  color: var(--text-muted);
-}
-
 .auth-acceptance__reason {
   margin: 6px 0 0;
 }

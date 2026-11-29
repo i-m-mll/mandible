@@ -1100,6 +1100,7 @@ export function ArtifactDetail({
     >
       <DetailPaneReadingColumn
         measure={readingMeasure}
+        prose={readingMeasure === 'reading'}
         metadata={metadataItems(detailIdentity.filename, custodyRole, `Updated ${formatTime(createdUpdated.updated)}`)}
       >
         {resolution?.warnings?.includes('series_latest_not_pinned') && (

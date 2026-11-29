@@ -1,5 +1,6 @@
 import { StatusIndicator } from '@window-shell/react/indicators';
 import { useLayoutEffect, useRef, useState, type ReactNode } from 'react';
+import { OverflowEdgeFades } from './OverflowFade';
 import { usePersistedViewState } from '../../hooks/usePersistedViewState';
 import { Icon, type IconName } from '../icons/Icon';
 import { appTip } from './AppHoverTips';
@@ -7,14 +8,22 @@ import { DetailPaneIconAction } from './DetailPaneIconAction';
 import type { StatusEntry } from './status';
 import './DetailPaneFooter.css';
 
-export type DetailPaneFooterTab = {
-  id: string;
-  label: string;
-  icon: IconName;
-  /** A short state, such as a count or a duration, and its tone. It stays visible at every width. */
-  summary?: { state?: StatusEntry; text?: string };
-  panel: ReactNode;
-};
+/** A short state, such as a count or a duration, and its tone. It stays visible at every width. */
+export type DetailPaneFooterSummary = { state?: StatusEntry; text?: string };
+
+/** A footer tab. An empty tab has nothing to show: it stays on the tab line, muted, and cannot be chosen. */
+export type DetailPaneFooterTab = { id: string; label: string; icon: IconName } & (
+  | { empty: true }
+  | {
+    empty?: false;
+    summary?: DetailPaneFooterSummary;
+    panel: ReactNode;
+  }
+);
+
+type FilledFooterTab = Extract<DetailPaneFooterTab, { panel: ReactNode }>;
+
+const filled = (tab: DetailPaneFooterTab): tab is FilledFooterTab => !tab.empty;
 
 /**
  * How the footer fits its width, widest first: every label on the tab line with the controls; only the active tab's
@@ -49,7 +58,8 @@ const tabNormalizer = (value: unknown) => typeof value === 'string' ? value : nu
 /**
  * The detail pane's footer: tabs that fold from their own line, and trailing controls that belong to the whole
  * entity. The fold and the active tab are per-view preferences kept in the browser; a tab chosen while folded
- * unfolds it.
+ * unfolds it. While the chosen tab is empty the first tab with content shows, and the choice is kept for when the
+ * chosen tab has content again.
  */
 export function DetailPaneFooter({ view, tabs, controls, ariaLabel = 'Detail footer' }: {
   /** Names the per-view fold and tab preferences. */
@@ -60,10 +70,12 @@ export function DetailPaneFooter({ view, tabs, controls, ariaLabel = 'Detail foo
 }): JSX.Element {
   const [folded, setFolded] = usePersistedViewState(`mandible.detail-footer.folded.${view}`, foldedNormalizer, false);
   const [chosen, setChosen] = usePersistedViewState(`mandible.detail-footer.tab.${view}`, tabNormalizer, null);
-  const activeIndex = Math.max(0, tabs.findIndex(tab => tab.id === chosen));
-  const active = tabs[activeIndex];
+  const chosenIndex = tabs.findIndex(tab => tab.id === chosen && filled(tab));
+  const activeIndex = chosenIndex >= 0 ? chosenIndex : tabs.findIndex(filled);
+  const active = activeIndex >= 0 ? tabs[activeIndex] as FilledFooterTab : null;
+  const [panelScroller, setPanelScroller] = useState<HTMLDivElement | null>(null);
   const hasControls = controls !== undefined && controls !== null;
-  const fit = useFooterFit(activeIndex, tabs.length, hasControls);
+  const fit = useFooterFit(activeIndex, tabs.length, hasControls, active !== null);
   return (
     <div className="detail-pane-footer" ref={fit.footerRef} data-fit={fit.value} data-folded={folded || undefined}>
       <div className="detail-pane-footer__tabs" role="tablist" aria-label={ariaLabel}>
@@ -71,15 +83,17 @@ export function DetailPaneFooter({ view, tabs, controls, ariaLabel = 'Detail foo
           const labelled = fit.value === 'labels' || (index === activeIndex && fit.value !== 'icons');
           return (
             <button key={tab.id} type="button" role="tab" aria-selected={!folded && index === activeIndex} aria-label={tab.label}
+              aria-disabled={tab.empty || undefined}
               className="detail-pane-footer__tab" data-labelled={labelled || undefined}
               {...appTip(tab.label)}
               onClick={() => {
+                if (tab.empty) return;
                 setChosen(tab.id);
                 if (folded) setFolded(false);
               }}>
               <span className="detail-pane-footer__tab-icon" aria-hidden="true"><Icon name={tab.icon} /></span>
               <span className="detail-pane-footer__tab-label" aria-hidden="true"><span>{tab.label}</span></span>
-              {tab.summary && (
+              {!tab.empty && tab.summary && (
                 <span className="detail-pane-footer__tab-summary">
                   {tab.summary.state && <StatusIndicator entry={tab.summary.state} display="icon" />}
                   {tab.summary.text}
@@ -94,11 +108,18 @@ export function DetailPaneFooter({ view, tabs, controls, ariaLabel = 'Detail foo
           <div className="detail-pane-footer__controls-content">{controls}</div>
         </div>
       )}
-      <DetailPaneIconAction label={folded ? 'Unfold footer' : 'Fold footer'} className="detail-pane-footer__fold"
-        aria-expanded={!folded} onClick={() => setFolded(!folded)}>
-        <Icon name={folded ? 'disclosureLess' : 'disclosureMore'} size={16} />
-      </DetailPaneIconAction>
-      {!folded && active && <div className="detail-pane-footer__panel" role="tabpanel" aria-label={active.label}>{active.panel}</div>}
+      {active && (
+        <DetailPaneIconAction label={folded ? 'Unfold footer' : 'Fold footer'} className="detail-pane-footer__fold"
+          aria-expanded={!folded} onClick={() => setFolded(!folded)}>
+          <Icon name={folded ? 'disclosureLess' : 'disclosureMore'} size={16} />
+        </DetailPaneIconAction>
+      )}
+      {!folded && active && (
+        <div className="detail-pane-footer__panel-frame">
+          <div className="detail-pane-footer__panel" role="tabpanel" aria-label={active.label} ref={setPanelScroller}>{active.panel}</div>
+          <OverflowEdgeFades scroller={panelScroller} />
+        </div>
+      )}
     </div>
   );
 }
@@ -108,14 +129,14 @@ export function DetailPaneFooter({ view, tabs, controls, ariaLabel = 'Detail foo
  * width whether or not it is shown, and the controls' content rather than their row, which spans the footer once the
  * controls move above the tabs. So the fit at a width does not depend on the fit before it.
  */
-function useFooterFit(active: number, tabCount: number, hasControls: boolean) {
+function useFooterFit(active: number, tabCount: number, hasControls: boolean, foldable: boolean) {
   const [value, setValue] = useState<FooterFit>('labels');
   const footerRef = useRef<HTMLDivElement>(null);
 
   useLayoutEffect(() => {
     const footer = footerRef.current!;
     const tabList = footer.querySelector<HTMLElement>('.detail-pane-footer__tabs')!;
-    const fold = footer.querySelector<HTMLElement>('.detail-pane-footer__fold')!;
+    const fold = footer.querySelector<HTMLElement>('.detail-pane-footer__fold');
     const controls = footer.querySelector<HTMLElement>('.detail-pane-footer__controls-content');
     const measure = () => {
       const style = getComputedStyle(footer);
@@ -126,7 +147,7 @@ function useFooterFit(active: number, tabCount: number, hasControls: boolean) {
         return { bare: tab.getBoundingClientRect().width - label.getBoundingClientRect().width, label: label.scrollWidth };
       });
       setValue(footerFit({
-        available: inner - fold.getBoundingClientRect().width - gap,
+        available: inner - (fold ? fold.getBoundingClientRect().width + gap : 0),
         gap,
         controls: controls?.getBoundingClientRect().width ?? 0,
         tabs,
@@ -139,7 +160,7 @@ function useFooterFit(active: number, tabCount: number, hasControls: boolean) {
     if (controls) observer.observe(controls);
     for (const tab of tabList.children) observer.observe(tab);
     return () => observer.disconnect();
-  }, [active, tabCount, hasControls]);
+  }, [active, tabCount, hasControls, foldable]);
 
   return { value, footerRef };
 }

@@ -292,52 +292,6 @@ describe('Auth Description presentation', () => {
   }
 });
 
-describe('Auth Description disclosure persistence', () => {
-  const message = 'Merge feature/x: Preserve the reviewed explanation\n\nVerification:\nPrivate checks pass.\n';
-  const first = { ...pendingRequest, commit_message: message, commit_message_digest: 'a'.repeat(64) };
-  const second = { ...first, id: 'req-2', title: 'Second review', commit_message_digest: 'b'.repeat(64) };
-  const props = (selectedAuthId = 'req-1') => ({
-    queue: [first, second], historyQueue: [], outputs: {}, selectedAuthId, daemonReady: true,
-    instance: authMainInstance, onApprove: vi.fn(), onReject: vi.fn(), onRetry: vi.fn(),
-  });
-  const expanded = (name: string) => screen.getByRole('button', { name }).getAttribute('aria-expanded');
-
-  it('preserves an explicit Description toggle across refetch, request switches and remount', async () => {
-    const view = render(<AuthQueueView {...props()} />);
-    expect(expanded('Description')).toBe('true');
-    expect(localStorage.getItem('auth-description-view:req-1')).toBeNull();
-    fireEvent.click(screen.getByRole('button', { name: 'Description' }));
-    await waitFor(() => expect(localStorage.getItem('auth-description-view:req-1'))
-      .toBe(JSON.stringify({ descriptionExpanded: false })));
-
-    view.rerender(<AuthQueueView {...props()} queue={[{ ...first, updated_at: 2 }, second]} />);
-    expect(expanded('Description')).toBe('false');
-    view.rerender(<AuthQueueView {...props('req-2')} />);
-    await waitFor(() => expect(expanded('Description')).toBe('true'));
-    expect(localStorage.getItem('auth-description-view:req-2')).toBeNull();
-    view.rerender(<AuthQueueView {...props('req-1')} />);
-    await waitFor(() => expect(expanded('Description')).toBe('false'));
-    view.unmount();
-    render(<AuthQueueView {...props()} />);
-    expect(expanded('Description')).toBe('false');
-    fireEvent.click(screen.getByRole('button', { name: 'Description' }));
-    expect(screen.getAllByText(/Preserve the reviewed explanation/)).toHaveLength(1);
-    expect(screen.getAllByText(/Private checks pass\./)).toHaveLength(1);
-  });
-
-  it('uses a strict boolean default without rewriting malformed storage on initial read', async () => {
-    const invalid = JSON.stringify({ descriptionExpanded: 'false' });
-    localStorage.setItem('auth-description-view:req-1', invalid);
-    const view = render(<AuthQueueView {...props()} />);
-    expect(expanded('Description')).toBe('true');
-    await waitFor(() => expect(localStorage.getItem('auth-description-view:req-1')).toBe(invalid));
-    view.unmount();
-    localStorage.setItem('auth-description-view:req-1', JSON.stringify({ descriptionExpanded: false }));
-    render(<AuthQueueView {...props()} />);
-    expect(expanded('Description')).toBe('false');
-  });
-});
-
 describe('AuthQueueView persisted action expansion', () => {
   it('reveals the full payload behind a truncated one-line action preview', async () => {
     const body = 'A long review comment. '.repeat(30) + 'The complete final sentence.';

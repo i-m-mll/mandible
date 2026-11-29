@@ -19,17 +19,18 @@ let root: Root | null = null;
 
 declare global {
   interface Window {
-    footerFixture: { mount(width: number): void; unmount(): void; resize(width: number): void };
+    footerFixture: { mount(width: number, empty?: readonly string[]): void; unmount(): void; resize(width: number): void };
   }
 }
 
 const host = document.getElementById('host')!;
 
 window.footerFixture = {
-  mount(width) {
+  mount(width, empty = []) {
     host.style.width = `${width}px`;
     root = createRoot(host);
-    flushSync(() => root!.render(<DetailPaneFooter view="fixture" tabs={TABS} controls={CONTROLS} />));
+    const tabs = TABS.map((tab): DetailPaneFooterTab => empty.includes(tab.id) ? { id: tab.id, label: tab.label, icon: tab.icon, empty: true } : tab);
+    flushSync(() => root!.render(<DetailPaneFooter view="fixture" tabs={tabs} controls={CONTROLS} />));
   },
   unmount() {
     root?.unmount();

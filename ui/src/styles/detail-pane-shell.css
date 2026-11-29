@@ -470,6 +470,11 @@
   max-width: none;
 }
 
+.detail-pane-reading-column--prose > .detail-pane-metadata-items {
+  padding-bottom: var(--reading-column-gap);
+  border-bottom: 1px solid var(--neutral-alpha-06);
+}
+
 /* Metadata given as items spreads them left, middle and right, and wraps an item that does not fit onto the next line. */
 .detail-pane-metadata-items {
   display: flex;
