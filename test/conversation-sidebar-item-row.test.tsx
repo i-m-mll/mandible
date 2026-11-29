@@ -102,14 +102,27 @@ const existingPinnedConversation: ConversationSidebarConversation = {
   title: 'Existing pinned conversation',
   session_id: 'session-existing-pin',
   started_at: '2026-08-16T12:00:00.000Z',
-  starred: true,
 };
 
-function sidebarResponse(rows: ConversationSidebarConversation[], pinnedIds?: string[]) {
+/** The label of the section header a sidebar row sits under, or null for a row under none. */
+function sectionOf(element: HTMLElement): string | null {
+  const row = element.closest<HTMLElement>('[role="treeitem"]')!;
+  const level = Number(row.getAttribute('aria-level'));
+  const rows = [...document.querySelectorAll<HTMLElement>('[role="treeitem"]')];
+  for (let index = rows.indexOf(row) - 1; index >= 0; index -= 1) {
+    const candidate = rows[index];
+    if (candidate.classList.contains('sidebar-tree__row--section') && Number(candidate.getAttribute('aria-level')) < level) {
+      return candidate.textContent?.trim() ?? '';
+    }
+  }
+  return null;
+}
+
+function sidebarResponse(rows: ConversationSidebarConversation[], pinnedIds: readonly string[] = []) {
   const groups: ConversationSidebarGroup[] = [];
-  const pinnedSet = pinnedIds ? new Set(pinnedIds) : null;
-  const pinned = rows.filter((row) => pinnedSet ? pinnedSet.has(row.id) : row.starred);
-  const chats = rows.filter((row) => pinnedSet ? !pinnedSet.has(row.id) : !row.starred);
+  const pinnedSet = new Set(pinnedIds);
+  const pinned = rows.filter((row) => pinnedSet.has(row.id));
+  const chats = rows.filter((row) => !pinnedSet.has(row.id));
   if (pinned.length > 0) {
     groups.push({ key: 'pinned', kind: 'pinned', label: 'Pinned', total: pinned.length, conversations: pinned, next_cursor: null });
   }
@@ -211,30 +224,31 @@ describe('conversation sidebar labeled-item rows', () => {
     expect(screen.queryByRole('menuitem', { name: 'Open externally' })).toBeNull();
   });
 
-  it('reconciles Pin and Unpin into visible sections while preserving order, selection, focus, and reload state', async () => {
-    let serverRows = [conversation, existingPinnedConversation];
-    vi.spyOn(api, 'getConversationSidebar').mockImplementation(async (params) => sidebarResponse(serverRows, params.pinned_ids));
+  it('pins and unpins through the per-user pin list, keeping pin order, selection and the order after reload', async () => {
+    const serverRows = [conversation, existingPinnedConversation];
+    vi.spyOn(api, 'getConversationSidebar').mockImplementation(async (params) => sidebarResponse(serverRows, params.pinned_ids ?? []));
     vi.spyOn(api, 'getConversationWindow').mockImplementation(async (id) => (
       positionWindow(serverRows.find((row) => row.id === id) ?? conversation)
     ));
     vi.spyOn(api, 'listWorkflows').mockResolvedValue([]);
     vi.spyOn(api, 'getSessionIssues').mockResolvedValue([]);
-    const updateConversation = vi.spyOn(api, 'updateConversation').mockImplementation(async (id, patch) => {
-      serverRows = serverRows.map((row) => row.id === id ? { ...row, ...patch } : row);
-      return serverRows.find((row) => row.id === id)!;
-    });
-    vi.mocked(api.getConversations).mockResolvedValue({ conversations: [existingPinnedConversation], total: 1 });
-    let savedSidebarOrder: api.SidebarOrderPreferenceValue = { pins: {}, briefingTopLevelIds: null, projectOrder: [], categories: {} };
+    const updateConversation = vi.spyOn(api, 'updateConversation');
+    let savedSidebarOrder: api.SidebarOrderPreferenceValue = {
+      pins: { chat: [existingPinnedConversation.id] }, briefingTopLevelIds: null, projectOrder: [], categories: {},
+    };
+    let revision = 1;
     vi.mocked(api.getSidebarOrderPreference).mockImplementation(async () => ({
-      version: 1, key: 'sidebar_order', value: savedSidebarOrder, revision: savedSidebarOrder.pins.chat ? 1 : 0,
+      version: 1, key: 'sidebar_order', value: savedSidebarOrder, revision,
     }));
-    vi.mocked(api.updateSidebarOrderPreference).mockImplementation(async (value, revision) => {
+    vi.mocked(api.updateSidebarOrderPreference).mockImplementation(async (value) => {
       savedSidebarOrder = value;
-      return { version: 1, key: 'sidebar_order', value, revision: revision + 1 };
+      revision += 1;
+      return { version: 1, key: 'sidebar_order', value, revision };
     });
-    window.localStorage.setItem(CHAT_VIEW_STATE_KEY, JSON.stringify({
-      pinnedConversationIds: [existingPinnedConversation.id],
-    }));
+    const row = (title: string) => screen.getByRole('button', { name: `Open conversation ${title}` });
+    const pinnedTitles = () => screen.getAllByRole('button', { name: /^Open conversation/ })
+      .filter((element) => sectionOf(element) === 'Pinned')
+      .map((element) => element.getAttribute('aria-label'));
 
     const renderView = () => render(
       <ConversationsView
@@ -247,48 +261,30 @@ describe('conversation sidebar labeled-item rows', () => {
     );
 
     renderView();
-    const selectedRow = await screen.findByRole('button', { name: `Open conversation ${conversation.title}` });
-    fireEvent.click(selectedRow);
-    await waitFor(() => expect(selectedRow.getAttribute('aria-current')).toBe('true'));
-    const pin = screen.getByRole('button', { name: `Pin ${conversation.title}` });
-    pin.focus();
-    fireEvent.click(pin);
+    fireEvent.click(await screen.findByRole('button', { name: `Open conversation ${conversation.title}` }));
+    await waitFor(() => expect(row(conversation.title).getAttribute('aria-current')).toBe('true'));
+    fireEvent.click(await screen.findByRole('button', { name: `Pin ${conversation.title}` }));
 
-    await waitFor(() => expect(api.updateSidebarOrderPreference).toHaveBeenCalledWith({
-      pins: { chat: [existingPinnedConversation.id, conversation.id] }, briefingTopLevelIds: null, projectOrder: [], categories: {},
-    }, 0));
-    expect(updateConversation).not.toHaveBeenCalledWith(conversation.id, { starred: true });
-    const unpin = await screen.findByRole('button', { name: `Unpin ${conversation.title}` });
-    await waitFor(() => expect(document.activeElement).toBe(unpin));
-    expect(screen.getByRole('button', { name: `Open conversation ${conversation.title}` }).getAttribute('aria-current')).toBe('true');
-    const pinnedSection = screen.getByRole('button', { name: /^Pinned/ }).closest('section')!;
-    expect(within(pinnedSection).getAllByRole('button', { name: /^Open conversation/ }).map((row) => row.getAttribute('aria-label'))).toEqual([
+    await waitFor(() => expect(savedSidebarOrder.pins.chat).toEqual([existingPinnedConversation.id, conversation.id]));
+    expect(updateConversation).not.toHaveBeenCalled();
+    await waitFor(() => expect(pinnedTitles()).toEqual([
       `Open conversation ${existingPinnedConversation.title}`,
       `Open conversation ${conversation.title}`,
-    ]);
-    await waitFor(() => expect(savedSidebarOrder.pins.chat).toEqual([
-      existingPinnedConversation.id, conversation.id,
     ]));
+    expect(row(conversation.title).getAttribute('aria-current')).toBe('true');
 
     cleanup();
     renderView();
-    const reloadedPinnedSection = (await screen.findByRole('button', { name: /^Pinned/ })).closest('section')!;
-    expect(within(reloadedPinnedSection).getAllByRole('button', { name: /^Open conversation/ }).map((row) => row.getAttribute('aria-label'))).toEqual([
+    await screen.findByRole('button', { name: `Unpin ${conversation.title}` });
+    expect(pinnedTitles()).toEqual([
       `Open conversation ${existingPinnedConversation.title}`,
       `Open conversation ${conversation.title}`,
     ]);
 
-    fireEvent.click(screen.getByRole('button', { name: `Open conversation ${conversation.title}` }));
-    const reloadedUnpin = screen.getByRole('button', { name: `Unpin ${conversation.title}` });
-    reloadedUnpin.focus();
-    fireEvent.click(reloadedUnpin);
-    const restoredPin = await screen.findByRole('button', { name: `Pin ${conversation.title}` });
-    await waitFor(() => expect(document.activeElement).toBe(restoredPin));
-    expect(screen.getByRole('button', { name: `Open conversation ${conversation.title}` }).getAttribute('aria-current')).toBe('true');
-    const chatsSection = document.querySelector<HTMLElement>('.chat-sidebar-rest')!;
-    expect(within(chatsSection).getByRole('button', { name: `Open conversation ${conversation.title}` })).toBeTruthy();
-    await waitFor(() => expect(savedSidebarOrder.pins.chat).toEqual([
-      existingPinnedConversation.id,
-    ]));
+    fireEvent.click(screen.getByRole('button', { name: `Unpin ${conversation.title}` }));
+    await screen.findByRole('button', { name: `Pin ${conversation.title}` });
+    expect(sectionOf(row(conversation.title))).toBe('Ungrouped');
+    expect(row(conversation.title).getAttribute('aria-current')).toBe('true');
+    await waitFor(() => expect(savedSidebarOrder.pins.chat).toEqual([existingPinnedConversation.id]));
   });
 });

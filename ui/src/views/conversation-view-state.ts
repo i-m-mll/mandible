@@ -1,4 +1,3 @@
-import { normalizeOrderedPinIds } from '../components/shared/orderedPins';
 import { usePersistedViewState } from '../hooks/usePersistedViewState';
 import type { CanonicalProject, CanonicalProjectCheckout } from '../api';
 
@@ -7,26 +6,17 @@ export const CHAT_VIEW_STATE_KEY = 'mandible.chat.viewState:v1';
 type ChatViewState = {
   /** The sidebar's search query: free text and field tokens. */
   sidebarQuery: string;
-  pinnedConversationIds: string[];
-  previewPinOverrides: Record<string, boolean>;
   lastSelection: { type: 'conversation' | 'session'; id: string } | null;
 };
 
 export const DEFAULT_CHAT_VIEW_STATE: ChatViewState = {
   sidebarQuery: '',
-  pinnedConversationIds: [],
-  previewPinOverrides: {},
   lastSelection: null,
 };
 
 export function normalizeChatViewState(value: unknown): ChatViewState {
   const row = value && typeof value === 'object' && !Array.isArray(value)
     ? value as Record<string, unknown>
-    : {};
-  const rawOverrides = row.previewPinOverrides
-    && typeof row.previewPinOverrides === 'object'
-    && !Array.isArray(row.previewPinOverrides)
-    ? row.previewPinOverrides as Record<string, unknown>
     : {};
   const rawSelection = row.lastSelection
     && typeof row.lastSelection === 'object'
@@ -42,12 +32,6 @@ export function normalizeChatViewState(value: unknown): ChatViewState {
   return {
     sidebarQuery: typeof row.sidebarQuery === 'string' ? row.sidebarQuery
       : row.conversationLifecycle === 'archived' ? 'lifecycle:archived' : '',
-    pinnedConversationIds: normalizeOrderedPinIds(row.pinnedConversationIds),
-    previewPinOverrides: Object.fromEntries(
-      Object.entries(rawOverrides)
-        .filter((entry): entry is [string, boolean] => Boolean(entry[0].trim()) && typeof entry[1] === 'boolean')
-        .slice(0, 1000),
-    ),
     lastSelection,
   };
 }

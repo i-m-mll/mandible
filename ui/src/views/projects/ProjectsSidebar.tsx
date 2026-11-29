@@ -102,7 +102,7 @@ export function ProjectsSidebar(props: ProjectsSidebarProps): JSX.Element {
     rows,
     getId: rowId,
     projectLabel,
-    emptyProjects,
+    emptyGroups: emptyProjects,
     rowLabel,
     searching,
     filtered: searching || query.constrained > 0,

@@ -83,6 +83,15 @@ describe('sidebar arrangement', () => {
     ]);
   });
 
+  it('shows a reported group with no row in it, for a field as for a project', () => {
+    const reported = (groupBy: SidebarGroupBy, emptyGroups: string[]) => sidebarRowSections(arrangeSidebarItems({
+      rows, getId: (row) => row.id, pinnedIds: ['a', 'd'], groupBy, projects: (row) => row.projects, fields: [priority],
+      projectOrder: [], projectLabel: (id) => id, emptyGroups,
+    })).map((section) => [section.key, section.rows.length]);
+    expect(reported('field:priority', ['low'])).toContainEqual(['field:priority:low', 0]);
+    expect(reported('project', ['gamma'])).toContainEqual(['project:gamma', 0]);
+  });
+
   it('heads an enum group with the value\'s declared name', () => {
     expect(headers('field:priority')).toEqual([['Priority', ['Can wait', 'Now']], 'Ungrouped']);
   });

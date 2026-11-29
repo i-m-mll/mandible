@@ -11,6 +11,7 @@ import { __resetSharedSseForTests } from '../ui/src/sse-shared';
 import { StrictUiFixture, finishUiFixtures, jsonFixture, PENDING_RESPONSE, type FixtureHandler } from './helpers/strict-ui-fixture';
 import type { FullTextSearchPending, FullTextSearchTerminal } from '../src/conversations/full-text-search-contract';
 import { AppShellProvider, useAppShell } from '../ui/src/app-shell';
+import { SidebarGroupLimitContext } from '../ui/src/components/shared/sidebar-group-settings.js';
 import type { ReactNode } from 'react';
 
 vi.mock("@xterm/xterm", () => ({
@@ -86,8 +87,9 @@ function complete(ids: string[], cursor: string | null = null, id = 'search-1', 
   return { ...page(ids, cursor, total), state: 'complete', search_id: id, snapshot_id: id, coverage };
 }
 function view(active = true) {
-  return <Shell active={active}><ConversationsView consoleSessions={[]} initialConversationId={null} initialSessionId={null}
-    sidebarGroupLimit={1} onSelectSession={() => {}} onNewConversation={vi.fn()} /></Shell>;
+  return <Shell active={active}><SidebarGroupLimitContext.Provider value={1}><ConversationsView consoleSessions={[]}
+    initialConversationId={null} initialSessionId={null} onSelectSession={() => {}} onNewConversation={vi.fn()} />
+  </SidebarGroupLimitContext.Provider></Shell>;
 }
 function Shell({ active, children }: { active: boolean; children: ReactNode }) {
   const parent = useAppShell();
@@ -151,7 +153,7 @@ describe('completed search snapshots in Chat', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Show more' }));
     await tick();
     expect(sidebar().getByText('Prior page')).toBeTruthy();
-    const body = document.querySelector('.chat-history-list')!;
+    const body = screen.getByRole('tree', { name: 'Chats' });
     body.scrollTop = 37;
     fullText();
     search('needle absent from titles');

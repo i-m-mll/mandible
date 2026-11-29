@@ -38,40 +38,6 @@
   color: var(--chrome-icon-hover-direct);
 }
 
-.chat-sidebar-global-actions {
-  margin-bottom: 8px;
-}
-
-.chat-project-selection-notice {
-  margin: 0;
-  padding: 6px 10px;
-  color: var(--text-muted);
-  font-size: calc(11px + var(--chrome-text-increment, 0px));
-}
-
-.chat-history-list {
-  flex: 1;
-  overflow-y: auto;
-  padding: 8px 6px 14px;
-}
-
-.chat-project-group__items {
-  margin-left: 0;
-}
-
-.chat-history-item {
-  --sidebar-item-row-padding-block-scale: 1.875;
-  --sidebar-item-row-padding-inline-scale: 1.25;
-  --sidebar-item-row-provider-size: 15px;
-  border-radius: var(--radius-lg);
-  margin-bottom: 2px;
-}
-
-.chat-history-item--subagent {
-  margin-left: 12px;
-  border-left: 2px solid var(--neutral-alpha-08);
-}
-
 .chat-history-item__tags {
   max-width: 86px;
 }
