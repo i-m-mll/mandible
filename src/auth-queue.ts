@@ -3329,7 +3329,7 @@ export class AuthQueue {
     }
     const action = this.withActionCustody(request, actor, expectedRevision, expectedGeneration,
       () => setAuthRequestActionVeto(this.db, request.id, actionId, vetoed, this.now()));
-    this.broadcast({ event: DOMAIN_EVENTS.AUTH_UPDATED, data: { request: this.requireRequest(request.id), action } });
+    this.broadcastActions(request.id, { action });
     return action;
   }
 
@@ -8800,7 +8800,15 @@ export class AuthQueue {
        SET state = ?, applied_at = ?, updated_at = ?, outcome_detail = ?
        WHERE id = ? AND state = 'staged' RETURNING auth_request_id`,
     ).get(state, appliedAt, now, detail, actionId) as { auth_request_id: string } | undefined;
-    if (row) this.raiseNotice(row.auth_request_id);
+    if (!row) return;
+    this.raiseNotice(row.auth_request_id);
+    this.broadcastActions(row.auth_request_id);
+  }
+
+  /** Announces a change to a request's actions, with the request carrying its current action list. */
+  private broadcastActions(requestId: string, data: Record<string, unknown> = {}): void {
+    const request = { ...this.requireRequest(requestId), actions: listAuthRequestActions(this.db, requestId) };
+    this.broadcast({ event: DOMAIN_EVENTS.AUTH_UPDATED, data: { ...data, request } });
   }
 
   private removeActionResolveLink(request: AuthRequest, action: AuthRequestAction, issueId?: string): void {

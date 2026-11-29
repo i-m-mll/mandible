@@ -8,6 +8,7 @@ import type {
   LedgerIssueDetailWorkUnit,
   LedgerIssueSummaryRef,
 } from '../../api';
+import type { LedgerRelationshipType } from '../../../../src/ledger/types';
 import { formatRelativeTime } from '../../lib/format';
 import { issueRouteHref } from '../../resource-refs';
 import { SessionOpenTargetContext } from '../../session-open-target';
@@ -17,6 +18,7 @@ import { ContextualAction } from '../shared/ContextualAction';
 import { DetailPaneFooter, type DetailPaneFooterTab } from '../shared/DetailPaneFooter';
 import { DetailPaneIconAction } from '../shared/DetailPaneIconAction';
 import { DetailPaneNotice } from '../shared/DetailPaneNotice';
+import { GroupedReferenceList } from '../shared/GroupedReferenceList';
 import { IssueReferenceRow } from '../shared/IssuePill';
 import { AgentProviderMark } from '../shared/OfficialProviderMark';
 import { issueState, sessionState, STATES, workUnitState } from '../shared/status';
@@ -47,46 +49,59 @@ export function IssueFooter({ view, detail, relationships, issueChildren, onOpen
   const tabs: DetailPaneFooterTab[] = [
     {
       id: 'sessions', label: 'Sessions', icon: 'chat',
-      summary: live > 0
-        ? { state: sessionState('live'), text: `${live} live · ${detail.sessions.length}` }
-        : { text: String(detail.sessions.length) },
-      panel: <SessionsPanel workUnits={detail.work_units} sessions={detail.sessions} onOpenSession={onOpenSession} />,
+      ...(detail.sessions.length || detail.work_units.length ? {
+        summary: live > 0
+          ? { state: sessionState('live'), text: `${live} live · ${detail.sessions.length}` }
+          : { text: String(detail.sessions.length) },
+        panel: <SessionsPanel workUnits={detail.work_units} sessions={detail.sessions} onOpenSession={onOpenSession} />,
+      } : { empty: true }),
     },
     {
-      id: 'prerequisites', label: 'Prerequisites', icon: 'workflow', summary: prerequisitesSummary(prerequisites),
-      panel: (
-        <div className="issue-footer__issue-rows">
-          {prerequisites.map((prerequisite) => (
-            <IssueRow key={prerequisite.id} issue={prerequisite} projectId={detail.project.id} state onOpenIssue={onOpenIssue} />
-          ))}
-        </div>
-      ),
+      id: 'prerequisites', label: 'Prerequisites', icon: 'workflow',
+      ...(prerequisites.length ? {
+        summary: prerequisitesSummary(prerequisites),
+        panel: (
+          <div className="issue-footer__issue-rows">
+            {prerequisites.map((prerequisite) => (
+              <IssueRow key={prerequisite.id} issue={prerequisite} projectId={detail.project.id} onOpenIssue={onOpenIssue} />
+            ))}
+          </div>
+        ),
+      } : { empty: true }),
     },
     {
-      id: 'relationships', label: 'Relationships', icon: 'graph', summary: { text: String(relationships.length) },
-      panel: <RelationshipsPanel relationships={relationships} projectId={detail.project.id} onOpenIssue={onOpenIssue} />,
+      id: 'relationships', label: 'Relationships', icon: 'graph',
+      ...(relationships.length ? {
+        summary: { text: String(relationships.length) },
+        panel: <RelationshipsPanel relationships={relationships} projectId={detail.project.id} onOpenIssue={onOpenIssue} />,
+      } : { empty: true }),
     },
     {
-      id: 'children', label: 'Children', icon: 'issues', summary: { text: String(issueChildren.length) },
-      panel: (
-        <div className="issue-footer__issue-rows">
-          {issueChildren.map(({ id, related_issue: child }) => (
-            <IssueRow key={id} issue={child} projectId={detail.project.id} state onOpenIssue={onOpenIssue} />
-          ))}
-        </div>
-      ),
+      id: 'children', label: 'Children', icon: 'issues',
+      ...(issueChildren.length ? {
+        summary: { text: String(issueChildren.length) },
+        panel: (
+          <div className="issue-footer__issue-rows">
+            {issueChildren.map(({ id, related_issue: child }) => (
+              <IssueRow key={id} issue={child} projectId={detail.project.id} onOpenIssue={onOpenIssue} />
+            ))}
+          </div>
+        ),
+      } : { empty: true }),
     },
     {
-      id: 'artifacts', label: 'Artifacts', icon: 'artifacts', summary: { text: String(artifacts.length) },
-      panel: <AssociatedArtifactList artifacts={artifacts} />,
+      id: 'artifacts', label: 'Artifacts', icon: 'artifacts',
+      ...(artifacts.length ? {
+        summary: { text: String(artifacts.length) },
+        panel: <AssociatedArtifactList artifacts={artifacts} />,
+      } : { empty: true }),
     },
   ];
   return <DetailPaneFooter view={view} tabs={tabs} ariaLabel="Issue footer" />;
 }
 
 /** Closed prerequisites out of all, done once every one is closed. */
-function prerequisitesSummary(prerequisites: readonly LedgerIssueSummaryRef[]): DetailPaneFooterTab['summary'] {
-  if (!prerequisites.length) return { text: '0' };
+function prerequisitesSummary(prerequisites: readonly LedgerIssueSummaryRef[]) {
   const closed = prerequisites.filter((prerequisite) => prerequisite.status !== 'open').length;
   return {
     state: closed === prerequisites.length ? STATES.step.done : STATES.step.waiting,
@@ -94,10 +109,9 @@ function prerequisitesSummary(prerequisites: readonly LedgerIssueSummaryRef[]): 
   };
 }
 
-function IssueRow({ issue, projectId, state = false, onOpenIssue }: {
+function IssueRow({ issue, projectId, onOpenIssue }: {
   issue: LedgerIssueSummaryRef;
   projectId: string;
-  state?: boolean;
   onOpenIssue?: OpenIssue;
 }): JSX.Element {
   return (
@@ -105,35 +119,43 @@ function IssueRow({ issue, projectId, state = false, onOpenIssue }: {
       href={issueRouteHref(issue.display_id, issue.project_ref)}
       label={issue.project_id === projectId ? issue.display_id : `${issue.project_ref}/${issue.display_id}`}
       title={issue.title}
-      state={state ? issueState(issue.status, issue.resolution) : undefined}
+      state={issueState(issue)}
       onOpen={onOpenIssue && (() => onOpenIssue(issue.display_id, issue.project_ref))}
     />
   );
 }
+
+/** Each relationship type's heading from this issue's side: as the source of the edge, and as its target. */
+const RELATIONSHIP_GROUPS: Record<LedgerRelationshipType, Record<LedgerIssueDetailRelationship['direction'], string>> = {
+  parent_child: { incoming: 'Parent', outgoing: 'Children' },
+  blocks: { incoming: 'Blocked by', outgoing: 'Blocks' },
+  duplicate_of: { incoming: 'Duplicated by', outgoing: 'Duplicate of' },
+  fixed_by: { incoming: 'Fixes', outgoing: 'Fixed by' },
+  caused_by: { incoming: 'Causes', outgoing: 'Caused by' },
+  implements: { incoming: 'Implemented by', outgoing: 'Implements' },
+  tests: { incoming: 'Tested by', outgoing: 'Tests' },
+  related: { incoming: 'Related', outgoing: 'Related' },
+  references: { incoming: 'Referenced by', outgoing: 'References' },
+};
+
+const RELATIONSHIP_GROUP_ORDER = (Object.keys(RELATIONSHIP_GROUPS) as LedgerRelationshipType[])
+  .flatMap((type) => [RELATIONSHIP_GROUPS[type].incoming, RELATIONSHIP_GROUPS[type].outgoing]);
 
 function RelationshipsPanel({ relationships, projectId, onOpenIssue }: {
   relationships: readonly LedgerIssueDetailRelationship[];
   projectId: string;
   onOpenIssue?: OpenIssue;
 }): JSX.Element {
-  const groups = [
-    { title: 'References', rows: relationships.filter((relationship) => relationship.direction === 'outgoing') },
-    { title: 'Referenced by', rows: relationships.filter((relationship) => relationship.direction === 'incoming') },
-  ];
-  return (
-    <div className="issue-footer__relationships">
-      {groups.map((group) => (
-        <section key={group.title} className="issue-footer__group">
-          <h4 className="issue-footer__heading">{group.title}</h4>
-          <div className="issue-footer__issue-rows">
-            {group.rows.map((relationship) => relationship.related_issue
-              ? <IssueRow key={relationship.id} issue={relationship.related_issue} projectId={projectId} onOpenIssue={onOpenIssue} />
-              : <span key={relationship.id} className="issue-reference-row"><span className="issue-pill issue-pill__id issue-pill--unresolved">missing</span></span>)}
-          </div>
-        </section>
-      ))}
-    </div>
-  );
+  const rows = new Map<string, JSX.Element[]>();
+  for (const relationship of relationships) {
+    const title = RELATIONSHIP_GROUPS[relationship.relationship_type][relationship.direction];
+    rows.set(title, [...rows.get(title) ?? [], relationship.related_issue
+      ? <IssueRow key={relationship.id} issue={relationship.related_issue} projectId={projectId} onOpenIssue={onOpenIssue} />
+      : <span key={relationship.id} className="issue-reference-row"><span className="issue-pill issue-pill__id issue-pill--unresolved">missing</span></span>]);
+  }
+  const groups = RELATIONSHIP_GROUP_ORDER.filter((title, index, all) => all.indexOf(title) === index)
+    .map((title) => ({ key: title, title, rows: rows.get(title) ?? [] }));
+  return <GroupedReferenceList groups={groups} />;
 }
 
 type SessionTarget = { label: string; icon: 'chat' | 'openLink'; run(): void };

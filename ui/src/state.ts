@@ -158,7 +158,7 @@ type Action =
 
 type AppAction = Action | { type: 'sse'; payload: SSEPayload };
 
-const AUTH_PROJECTION_EVENTS = new Set([
+export const AUTH_PROJECTION_EVENTS: ReadonlySet<string> = new Set([
   'auth:new',
   'auth:updated',
   'auth:merged',

@@ -83,4 +83,19 @@ describe('detail pane footer', () => {
     expect(await page.evaluate(() => history.length)).toBe(before);
     await page.evaluate(() => window.footerFixture.unmount());
   });
+
+  it('shows the first tab with content while the chosen one is empty, and returns to the choice once it has content', async () => {
+    await page.evaluate(() => { localStorage.clear(); window.footerFixture.mount(1090); });
+    await page.getByRole('tab', { name: 'Prerequisites' }).click();
+    await page.evaluate(() => { window.footerFixture.unmount(); window.footerFixture.mount(1090, ['prerequisites']); });
+    expect(await page.getByRole('tabpanel').getAttribute('aria-label')).toBe('Acceptance');
+    await page.getByRole('tab', { name: 'Prerequisites' }).click({ force: true });
+    expect(await page.getByRole('tabpanel').getAttribute('aria-label')).toBe('Acceptance');
+    await page.evaluate(() => { window.footerFixture.unmount(); window.footerFixture.mount(1090); });
+    expect(await page.getByRole('tabpanel').getAttribute('aria-label')).toBe('Prerequisites');
+    await page.evaluate(() => { window.footerFixture.unmount(); window.footerFixture.mount(1090, ['acceptance', 'actions', 'prerequisites']); });
+    expect(await page.getByRole('tabpanel').count()).toBe(0);
+    expect(await page.getByRole('button', { name: /fold footer/i }).count()).toBe(0);
+    await page.evaluate(() => window.footerFixture.unmount());
+  });
 });

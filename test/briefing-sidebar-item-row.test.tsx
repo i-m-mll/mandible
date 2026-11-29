@@ -157,19 +157,23 @@ afterEach(() => {
 });
 
 describe('Briefing sidebar row actions', () => {
-  it('selects a group separately from its reorder handle and chevron without replacing Current', async () => {
+  it('folds a group from its heading and opens its overview only from its open action', async () => {
     render(<GroupHarness />);
 
-    const groupSelect = screen.getByRole('button', { name: 'Select Briefing group Release review' });
-    const group = treeBranch(() => screen.getByRole('button', { name: 'Select Briefing group Release review' }));
+    const groupHeading = screen.getByRole('button', { name: 'Release review' });
+    const group = treeBranch(() => screen.getByRole('button', { name: 'Release review' }));
     const reorderHandle = await group.findByRole('button', { name: 'Reorder Release review' });
     const disclosure = group.getByRole('button', { name: 'Collapse Release review' });
     expect(reorderHandle.dataset.sidebarReorderHandle).toBe(`group:${groupedUpdates.id}`);
-    expect(groupSelect.hasAttribute('data-sidebar-reorder-handle')).toBe(false);
+    expect(groupHeading.hasAttribute('data-sidebar-reorder-handle')).toBe(false);
     expect(disclosure.getAttribute('aria-expanded')).toBe('true');
     expect(group.getByRole('button', { name: 'Select briefing First briefing' })).toBeTruthy();
 
-    fireEvent.click(groupSelect);
+    fireEvent.click(groupHeading);
+    expect(disclosure.getAttribute('aria-expanded')).toBe('false');
+    expect(screen.queryByRole('heading', { name: 'Release review' })).toBeNull();
+
+    fireEvent.click(group.getByRole('button', { name: 'Open Release review overview' }));
     expect(disclosure.getAttribute('aria-expanded')).toBe('false');
     expect(screen.getByRole('heading', { name: 'Release review' })).toBeTruthy();
     expect(screen.getByRole('button', { name: 'Open First briefing' })).toBeTruthy();
@@ -306,8 +310,8 @@ describe('Briefing sidebar row actions', () => {
       />,
     );
 
-    const agentPolicy = () => treeBranch(screen.getByRole('button', { name: 'Select Briefing group Release review' }));
-    const sara = () => treeBranch(screen.getByRole('button', { name: "Select Briefing group Sara's skill, breakdown" }));
+    const agentPolicy = () => treeBranch(screen.getByRole('button', { name: 'Release review' }));
+    const sara = () => treeBranch(screen.getByRole('button', { name: "Sara's skill, breakdown" }));
 
     expect(agentPolicy().queryByRole('button', { name: /Research/ })).toBeNull();
     expect(agentPolicy().getByRole('button', { name: 'Select briefing First briefing' })).toBeTruthy();
@@ -357,16 +361,16 @@ describe('Briefing sidebar row actions', () => {
       );
     }
     render(<LifecycleHarness />);
-    const shown = () => screen.queryAllByRole('button', { name: /^Select (briefing|Briefing group) / })
-      .map((button) => button.getAttribute('aria-label'));
+    const shown = () => screen.queryAllByRole('button', { name: /^(Select briefing .*|Release review)$/ })
+      .map((button) => button.getAttribute('aria-label') ?? button.textContent);
     const choose = async (menu: string, item: string) => {
       fireEvent.click(screen.getByRole('button', { name: menu }));
       fireEvent.click(await screen.findByRole('menuitem', { name: item }));
     };
     const search = (query: string) => fireEvent.input(screen.getByRole('combobox', { name: 'Search briefings' }), { target: { value: query } });
-    await screen.findByRole('button', { name: 'Select Briefing group Release review' });
+    await screen.findByRole('button', { name: 'Release review' });
     expect(shown()).toEqual([
-      'Select Briefing group Release review', 'Select briefing First briefing', 'Select briefing Second briefing', 'Select briefing Third briefing',
+      'Release review', 'Select briefing First briefing', 'Select briefing Second briefing', 'Select briefing Third briefing',
     ]);
 
     await choose('Briefing actions for Second briefing', 'Archive Second briefing');
@@ -375,7 +379,7 @@ describe('Briefing sidebar row actions', () => {
 
     search('lifecycle:archived');
     await waitFor(() => expect(shown()).toEqual([
-      'Select Briefing group Release review', 'Select briefing First briefing', 'Select briefing Second briefing',
+      'Release review', 'Select briefing First briefing', 'Select briefing Second briefing',
     ]));
 
     await choose('Briefing actions for Second briefing', 'Restore Second briefing');
@@ -390,7 +394,7 @@ describe('Briefing sidebar row actions', () => {
 
     search('');
     await waitFor(() => expect(shown()).toEqual([
-      'Select Briefing group Release review', 'Select briefing First briefing', 'Select briefing Second briefing', 'Select briefing Third briefing',
+      'Release review', 'Select briefing First briefing', 'Select briefing Second briefing', 'Select briefing Third briefing',
     ]));
   });
 

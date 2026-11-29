@@ -76,7 +76,7 @@ it('scopes matching to the same parent and exact name', () => {
     collapsedGroupSubgroupKeys: [briefingSubgroupKey('policy', 'Skills')],
   }));
   const view = render(<Harness groups={[group(bundle('one')), group(bundle('two'), 'other')]} />);
-  const parent = (name: string) => treeBranch(screen.getByRole('button', { name: `Select Briefing group ${name}` }));
+  const parent = (name: string) => treeBranch(screen.getByRole('button', { name }));
   expect(parent('policy').getByRole('button', { name: 'Expand Skills' })).toBeTruthy();
   expect(parent('other').getByRole('button', { name: 'Collapse Skills' })).toBeTruthy();
   view.rerender(<Harness groups={[group(bundle('three', 'skills'))]} />);

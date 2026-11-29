@@ -3,6 +3,7 @@ import os from "node:os";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { artifactPreviewKind, type ArtifactPreviewKind, isSourceLikeFilename } from "./artifact-file-kind.js";
 import type { Db } from "./db.js";
 import {
   resolveArtifactIdentity,
@@ -22,7 +23,7 @@ const HTML_PREVIEW_BYTES = 8 * 1024 * 1024;
 const JSON_COMPLETE_PREVIEW_BYTES = 1 * 1024 * 1024;
 const JSON_PARTIAL_PREVIEW_BYTES = 256 * 1024;
 
-export type ArtifactContentKind = "text" | "markdown" | "json" | "html" | "binary" | "unavailable";
+export type ArtifactContentKind = ArtifactPreviewKind | "unavailable";
 export type ArtifactContentSourceKind = "managed_file" | "repo_locator" | "local_file";
 
 export interface ArtifactContentPreview {
@@ -201,7 +202,7 @@ function artifactContentFromBytes(
     },
     warnings: [] as string[],
   };
-  const kind = previewKind(mediaType, filename);
+  const kind = artifactPreviewKind(mediaType, filename);
   if (kind === "binary") return { ...base, kind, preview: null };
 
   const textPreviewBytes = kind === "html"
@@ -234,23 +235,8 @@ function artifactContentFromBytes(
 
 export function artifactReviewRangeKind(target: ArtifactMaterializationTarget): import("./feedback/review-types.js").ReviewRangeKind | null {
   const artifact = materialDescriptor(target);
-  const kind = previewKind(artifact.media_type ?? inferMediaType(artifact), artifactFilename(artifact));
+  const kind = artifactPreviewKind(artifact.media_type ?? inferMediaType(artifact), artifactFilename(artifact));
   return kind === "binary" ? null : kind === "markdown" ? "text" : "lines";
-}
-
-function previewKind(mediaType: string, filename: string | null): Exclude<ArtifactContentKind, "unavailable"> {
-  const lowerMediaType = mediaType.toLowerCase();
-  const lowerName = (filename ?? "").toLowerCase();
-  if (lowerMediaType.includes("json") || lowerName.endsWith(".json")) return "json";
-  if (lowerMediaType.includes("html") || lowerName.endsWith(".html") || lowerName.endsWith(".htm")) return "html";
-  if (lowerMediaType.includes("markdown") || lowerName.endsWith(".md") || lowerName.endsWith(".markdown")) {
-    return "markdown";
-  }
-  if (lowerMediaType.startsWith("text/") || [".txt", ".log", ".csv", ".tsv"].some((ext) => lowerName.endsWith(ext))) {
-    return "text";
-  }
-  if (isSourceLikeFilename(lowerName)) return "text";
-  return "binary";
 }
 
 function readTextPreviewBytes(bytes: Buffer, maxBytes: number): ArtifactContentPreview | null {
@@ -287,59 +273,6 @@ function inferMediaType(artifact: ArtifactPresentation): string {
   if (isSourceLikeFilename(lowerName)) return "text/plain";
   if (lowerName.endsWith(".txt") || lowerName.endsWith(".log")) return "text/plain";
   return "application/octet-stream";
-}
-
-const SOURCE_TEXT_EXTENSIONS = new Set([
-  ".bash",
-  ".c",
-  ".cc",
-  ".cfg",
-  ".conf",
-  ".cpp",
-  ".css",
-  ".env",
-  ".fish",
-  ".go",
-  ".h",
-  ".hpp",
-  ".ini",
-  ".java",
-  ".jl",
-  ".js",
-  ".jsx",
-  ".kt",
-  ".kts",
-  ".lua",
-  ".mjs",
-  ".php",
-  ".py",
-  ".r",
-  ".rb",
-  ".rs",
-  ".scss",
-  ".sh",
-  ".sql",
-  ".swift",
-  ".toml",
-  ".ts",
-  ".tsx",
-  ".yaml",
-  ".yml",
-  ".zsh",
-]);
-
-const SOURCE_TEXT_FILENAMES = new Set([
-  ".dockerignore",
-  ".env",
-  ".gitignore",
-  "dockerfile",
-  "makefile",
-]);
-
-function isSourceLikeFilename(lowerName: string): boolean {
-  const basename = lowerName.split(/[\\/]/).pop() ?? lowerName;
-  if (SOURCE_TEXT_FILENAMES.has(basename)) return true;
-  return SOURCE_TEXT_EXTENSIONS.has(path.extname(basename));
 }
 
 export function decodeArtifactUtf8(bytes: Buffer): string | null {
@@ -447,8 +380,8 @@ export async function diffArtifacts(db: Db, refA: string, refB: string, format: 
     return fail("one or both artifact refs did not resolve");
   }
 
-  const kindA = previewKind(sideA.media_type, artifactFilename(artifactA));
-  const kindB = previewKind(sideB.media_type, artifactFilename(artifactB));
+  const kindA = artifactPreviewKind(sideA.media_type, artifactFilename(artifactA));
+  const kindB = artifactPreviewKind(sideB.media_type, artifactFilename(artifactB));
   if (kindA === "binary" || kindB === "binary") {
     return fail("artifact content is not text-like; diff is unavailable", "binary");
   }

@@ -1,4 +1,5 @@
 import { displayIssueId, listIssueHierarchyEdges } from "./issue-graph.js";
+import { issueProgressByIssue } from "./issue-work-state.js";
 import { interfaceNoteStatsByIssue } from "../interface-notes/read.js";
 import type { Db } from "../db.js";
 import type {
@@ -97,6 +98,7 @@ function buildProjectIssueSummaries(
   const issueIds = issues.map((issue) => issue.id);
   const labelsByIssue = batchLabelsByIssue(db, issueIds);
   const parentByIssue = batchParentRelationshipsByIssue(db, issueIds);
+  const progressByIssue = issueProgressByIssue(db, issueIds);
   return issues.map((issue) => ({
     id: issue.short_id || issue.id.slice(0, 7),
     repo_id: checkout.repo_id,
@@ -105,6 +107,7 @@ function buildProjectIssueSummaries(
     status: issue.status,
     kind: issue.kind,
     resolution: issue.resolution,
+    ...progressByIssue.get(issue.id)!,
     priority: issue.priority,
     labels: labelsByIssue.get(issue.id) ?? [],
     author: issue.author_display,
@@ -340,6 +343,7 @@ function ledgerIssueToRouteIssue(
     status: detail.status,
     kind: detail.kind,
     resolution: detail.resolution,
+    ...issueProgressByIssue(db, [detail.id]).get(detail.id)!,
     priority: detail.priority,
     labels,
     author: resolvedActorDisplay(detail.author_display, detail.author_actor_type, attribution),

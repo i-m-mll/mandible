@@ -209,11 +209,6 @@
   flex-direction: column;
 }
 
-.auth-footer__empty {
-  padding-block: 6px;
-  color: var(--text-muted);
-}
-
 .auth-acceptance__reason {
   margin: 6px 0 0;
 }
@@ -317,8 +312,7 @@
   padding: 0;
 }
 
-.auth-detail__reference-rows,
-.auth-action-bundle__rows {
+.auth-detail__reference-rows {
   display: flex;
   flex-direction: column;
   gap: 12px;
@@ -396,46 +390,13 @@
   font-weight: 500;
   white-space: nowrap;
   flex-shrink: 0;
+  background: var(--badge-bg, var(--neutral-alpha-06));
+  color: var(--badge-fg, var(--text-muted));
 }
 
 .type-badge--sm {
   padding: 1px 6px;
   font-size: 10px;
-}
-
-.type-badge--merge {
-  background: rgba(77, 163, 255, 0.15);
-  color: var(--accent-blue);
-}
-
-.type-badge--commit {
-  background: rgba(50, 210, 150, 0.15);
-  color: var(--accent-green);
-}
-
-.type-badge--force-push {
-  background: rgba(245, 194, 92, 0.2);
-  color: var(--accent-yellow);
-}
-
-.type-badge--branch-delete {
-  background: rgba(242, 107, 107, 0.15);
-  color: var(--accent-red);
-}
-
-.type-badge--config-change {
-  background: rgba(168, 85, 247, 0.15);
-  color: var(--accent-purple);
-}
-
-.type-badge--data-delete {
-  background: rgba(242, 107, 107, 0.15);
-  color: var(--accent-red);
-}
-
-.type-badge--custody-transfer {
-  background: rgba(245, 194, 92, 0.2);
-  color: var(--accent-yellow);
 }
 
 .artifact-link-badge {
@@ -910,22 +871,6 @@
   background: rgba(77, 163, 255, 0.3);
 }
 
-.auth-action-row {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
-  align-items: start;
-  gap: 8px;
-  background: transparent;
-}
-
-.auth-action-row__controls {
-  white-space: nowrap;
-  display: flex;
-  align-items: center;
-  justify-content: flex-end;
-  gap: 8px;
-}
-
 .auth-action-row__expand {
   flex: none;
   width: 24px;
@@ -945,24 +890,6 @@
 
 .auth-action-row__expand:hover {
   color: var(--text-primary);
-}
-
-.auth-action-row__main {
-  min-width: 0;
-}
-
-.auth-action-row__top {
-  display: flex;
-  align-items: baseline;
-  gap: 8px;
-  min-width: 0;
-}
-
-.auth-action-row__kind {
-  flex: none;
-  white-space: nowrap;
-  color: var(--text-muted);
-  font-weight: 500;
 }
 
 .auth-action-row__summary {

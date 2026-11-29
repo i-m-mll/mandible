@@ -66,7 +66,8 @@ type CompactDetailPaneHeaderProps = {
 };
 
 /** The entity's lifecycle state, shown as its pill; `open` makes the pill open the entity that settled it. */
-export type DetailPaneHeaderState = { entry: StatusEntry; open?: { label: string; run(): void } };
+/** The entity's state; `tip` explains it on hover when its label alone does not. */
+export type DetailPaneHeaderState = { entry: StatusEntry; tip?: string; open?: { label: string; run(): void } };
 
 /** One version of the entity. */
 export type DetailPaneHeaderVersion = {
@@ -109,6 +110,8 @@ type EntityDetailPaneHeaderProps = {
   presentation?: DetailPanePresentation;
   /** `ref` is the ambiguity-safe reference Copy ID copies; `link` is the entity's own route, which Copy link copies. */
   identity: { ref: string; link?: { entity: EntityKind; ref: string } };
+  /** Marks the entity's kind before its title, where the view alone does not tell it apart. */
+  icon?: ReactNode;
   title: ReactNode;
   titleId?: string;
   state?: DetailPaneHeaderState;
@@ -228,6 +231,7 @@ function CompactHeader({
 function EntityHeader({
   presentation = 'main',
   identity,
+  icon,
   title,
   titleId,
   state,
@@ -245,11 +249,12 @@ function EntityHeader({
         data-detail-pane-header-variant="entity"
         data-detail-pane-presentation={presentation}
       >
+        {icon && <span className="detail-pane-header__icon" aria-hidden="true">{icon}</span>}
         <FadeText as="h2" className="detail-pane-header__title">
           <span id={titleId}>{title}</span>
         </FadeText>
         {state && (
-          <div className="detail-pane-header__state">
+          <div className="detail-pane-header__state" {...appTip(state.open ? undefined : state.tip)}>
             {state.open ? (
               <button type="button" className="detail-pane-header__state-open" {...appTip(state.open.label)}
                 aria-label={state.open.label} onClick={state.open.run}>

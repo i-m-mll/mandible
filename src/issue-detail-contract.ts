@@ -1,4 +1,4 @@
-import type { ArtifactRecord, ConversationExternalNavigation, SessionSummary, WorkUnit, WorkUnitLiveness } from "./contracts.js";
+import type { ArtifactRecord, ConversationExternalNavigation, IssueStateFacts, SessionSummary, WorkUnit, WorkUnitLiveness } from "./contracts.js";
 import type { InterfaceNote } from "./interface-notes/contract.js";
 import type { AttributionReadProjection, ReadUserIdentity } from "./identity/contracts.js";
 import type {
@@ -109,15 +109,13 @@ export type LedgerIssueTimelineEntry =
       created_at: number;
     };
 
-export interface LedgerIssueSummaryRef {
+export interface LedgerIssueSummaryRef extends IssueStateFacts {
   id: string;
   display_id: string;
   project_id: string;
   /** The `<project>` of a `<project>/<id>` ref to this issue. */
   project_ref: string;
   title: string;
-  status: LedgerIssueStatus;
-  resolution: LedgerIssueResolution | null;
   kind: LedgerIssueKind;
   priority: LedgerPriority;
   labels: string[];
@@ -244,7 +242,7 @@ export interface LedgerIssueDetailAssociatedArtifact extends Pick<
   links: LedgerIssueDetailArtifactLink[];
 }
 
-export interface LedgerIssueDetailProjection {
+export interface LedgerIssueDetailProjection extends IssueStateFacts {
   id: string;
   display_id: string;
   project: LedgerIssueDetailProject;

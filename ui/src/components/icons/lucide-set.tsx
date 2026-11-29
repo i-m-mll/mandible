@@ -1,4 +1,4 @@
-import { Activity, ArrowDown, ArrowRightLeft, ArrowUp, ArrowUpRight, BadgeCheck, Ban, Bell, Bot, Bug, Check, CheckCheck, Clock, Columns2, CornerUpLeft, ChevronDown, ChevronLeft, ChevronRight, ChevronUp, ChevronsUp, Circle, CircleDashed, CircleDot, GitCommitHorizontal, Replace, Undo2, CloudDownload, CloudUpload, Code, Copy, Download, Ellipsis, FilePenLine, FilePlus2, FileText, FileX2, Fingerprint, GitFork, GitPullRequest, Globe, History, Image, Info, Lightbulb, Link, ListTodo, Menu, MessageSquare, MousePointer2, Package, Paintbrush, Pencil, Play, Plus, Rows2, Search, Settings, ShieldAlert, Square, SquareCheck, SquareTerminal, TriangleAlert, User, Workflow, WrapText, X, type LucideIcon } from 'lucide-react';
+import { Activity, AlarmClock, AlarmClockCheck, AlarmClockOff, File, FileCode, FileImage, FileJson, Files, FileType, ArrowDown, ArrowRightLeft, ArrowUp, ArrowUpRight, BadgeCheck, Ban, Bell, Bot, Bug, Check, CheckCheck, Clock, Columns2, CornerUpLeft, ChevronDown, ChevronLeft, ChevronRight, ChevronUp, ChevronsUp, Circle, CircleDashed, CircleDot, CircleDotDashed, GitCommitHorizontal, Replace, Undo2, CloudDownload, CloudUpload, Code, Copy, Download, Ellipsis, FilePenLine, FilePlus2, FileText, FileX2, Fingerprint, GitFork, GitPullRequest, Globe, History, Image, Info, Lightbulb, Link, ListTodo, Menu, MessageSquare, MousePointer2, Package, Paintbrush, Pencil, Play, Plus, Rows2, Search, Settings, ShieldAlert, Square, SquareCheck, SquareTerminal, TriangleAlert, User, Workflow, WrapText, X, type LucideIcon } from 'lucide-react';
 import type { IconSourceProps } from './types';
 
 function PaintbrushIcon({ size = 16, ...props }: IconSourceProps) {
@@ -16,6 +16,8 @@ export const lucideSet = {
   stateFailed: lucideIcon(X),
   stateWaiting: lucideIcon(CircleDashed),
   stateOpen: lucideIcon(CircleDot),
+  stateClaimed: lucideIcon(CircleDotDashed),
+  stateDeliveredAll: lucideIcon(CheckCheck),
   stateStopped: lucideIcon(Circle),
   stateBlocked: lucideIcon(Ban),
   stateQueued: lucideIcon(Clock),
@@ -25,6 +27,17 @@ export const lucideSet = {
   stateWithdrawn: lucideIcon(Undo2),
   stateSuperseded: lucideIcon(Replace),
   stateDuplicate: lucideIcon(Copy),
+  reminderArmed: lucideIcon(AlarmClock),
+  reminderCompleted: lucideIcon(AlarmClockCheck),
+  reminderCancelled: lucideIcon(AlarmClockOff),
+  contentMarkdown: lucideIcon(FileText),
+  contentText: lucideIcon(FileType),
+  contentSource: lucideIcon(FileCode),
+  contentJson: lucideIcon(FileJson),
+  contentHtml: lucideIcon(Globe),
+  contentImage: lucideIcon(FileImage),
+  contentBundle: lucideIcon(Files),
+  contentBinary: lucideIcon(File),
   identitySeal: lucideIcon(BadgeCheck),
   notifications: lucideIcon(Bell),
   notificationUser: lucideIcon(User),

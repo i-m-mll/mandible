@@ -10,6 +10,7 @@ import { render } from './helpers/notice-test-render';
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 
 import { authMainInstance, bindAuthUiOperations } from './helpers/auth-ui-fixture';
+import { stubEventSource } from './helpers/ui-workspace-fixture';
 
 import { AuthQueueView, type AuthRequest } from '../ui/src/views/auth';
 import { appendConsoleOutput, consoleOutputFromText } from '../ui/src/components/console/console-output';
@@ -292,52 +293,6 @@ describe('Auth Description presentation', () => {
   }
 });
 
-describe('Auth Description disclosure persistence', () => {
-  const message = 'Merge feature/x: Preserve the reviewed explanation\n\nVerification:\nPrivate checks pass.\n';
-  const first = { ...pendingRequest, commit_message: message, commit_message_digest: 'a'.repeat(64) };
-  const second = { ...first, id: 'req-2', title: 'Second review', commit_message_digest: 'b'.repeat(64) };
-  const props = (selectedAuthId = 'req-1') => ({
-    queue: [first, second], historyQueue: [], outputs: {}, selectedAuthId, daemonReady: true,
-    instance: authMainInstance, onApprove: vi.fn(), onReject: vi.fn(), onRetry: vi.fn(),
-  });
-  const expanded = (name: string) => screen.getByRole('button', { name }).getAttribute('aria-expanded');
-
-  it('preserves an explicit Description toggle across refetch, request switches and remount', async () => {
-    const view = render(<AuthQueueView {...props()} />);
-    expect(expanded('Description')).toBe('true');
-    expect(localStorage.getItem('auth-description-view:req-1')).toBeNull();
-    fireEvent.click(screen.getByRole('button', { name: 'Description' }));
-    await waitFor(() => expect(localStorage.getItem('auth-description-view:req-1'))
-      .toBe(JSON.stringify({ descriptionExpanded: false })));
-
-    view.rerender(<AuthQueueView {...props()} queue={[{ ...first, updated_at: 2 }, second]} />);
-    expect(expanded('Description')).toBe('false');
-    view.rerender(<AuthQueueView {...props('req-2')} />);
-    await waitFor(() => expect(expanded('Description')).toBe('true'));
-    expect(localStorage.getItem('auth-description-view:req-2')).toBeNull();
-    view.rerender(<AuthQueueView {...props('req-1')} />);
-    await waitFor(() => expect(expanded('Description')).toBe('false'));
-    view.unmount();
-    render(<AuthQueueView {...props()} />);
-    expect(expanded('Description')).toBe('false');
-    fireEvent.click(screen.getByRole('button', { name: 'Description' }));
-    expect(screen.getAllByText(/Preserve the reviewed explanation/)).toHaveLength(1);
-    expect(screen.getAllByText(/Private checks pass\./)).toHaveLength(1);
-  });
-
-  it('uses a strict boolean default without rewriting malformed storage on initial read', async () => {
-    const invalid = JSON.stringify({ descriptionExpanded: 'false' });
-    localStorage.setItem('auth-description-view:req-1', invalid);
-    const view = render(<AuthQueueView {...props()} />);
-    expect(expanded('Description')).toBe('true');
-    await waitFor(() => expect(localStorage.getItem('auth-description-view:req-1')).toBe(invalid));
-    view.unmount();
-    localStorage.setItem('auth-description-view:req-1', JSON.stringify({ descriptionExpanded: false }));
-    render(<AuthQueueView {...props()} />);
-    expect(expanded('Description')).toBe('false');
-  });
-});
-
 describe('AuthQueueView persisted action expansion', () => {
   it('reveals the full payload behind a truncated one-line action preview', async () => {
     const body = 'A long review comment. '.repeat(30) + 'The complete final sentence.';
@@ -347,7 +302,7 @@ describe('AuthQueueView persisted action expansion', () => {
     const preview = document.querySelector('.auth-action-row__summary')!;
     expect(preview.textContent!.length).toBeLessThan(body.length);
     expect(document.querySelector('.auth-action-row__detail')).toBeNull();
-    fireEvent.click(screen.getByRole('button', { name: 'Expand Comment action' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Expand Add comment action' }));
     expect(document.querySelector('.auth-action-row__detail')?.textContent).toBe(body);
   });
 
@@ -368,12 +323,12 @@ describe('AuthQueueView persisted action expansion', () => {
     const { rerender } = render(<AuthQueueView {...props} queue={[request]} />);
 
     expect(await screen.findByText('Expanded action detail')).toBeTruthy();
-    fireEvent.click(screen.getByRole('button', { name: 'Collapse Comment action' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Collapse Add comment action' }));
     await waitFor(() => expect(localStorage.getItem(storageKey)).toBe('[]'));
 
     rerender(<AuthQueueView {...props} queue={[{ ...request, updated_at: 2 }]} />);
     expect(screen.queryByText('Expanded action detail')).toBeNull();
-    expect(screen.getByRole('button', { name: 'Expand Comment action' })).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Expand Add comment action' })).toBeTruthy();
     expect(localStorage.getItem(storageKey)).toBe('[]');
   });
 });
@@ -567,7 +522,8 @@ it(`restores saved Console${savedOffset} when delayed output becomes reachable (
 }
 }
 
-it('waits for confirmed actions and preserves useful rows throughout a delayed refetch', async () => {
+it('follows the server action list through auth events without reverting a newer local copy', async () => {
+  const events = stubEventSource();
   const replies: Array<{ resolve(response: Response): void; reject(error: Error): void }> = [];
   vi.stubGlobal('fetch', vi.fn((input: string) => {
     if (!String(input).endsWith('/api/auth/request/req-1/actions')) return Promise.reject(new Error('no network in test'));
@@ -577,30 +533,31 @@ it('waits for confirmed actions and preserves useful rows throughout a delayed r
     actions: undefined, action_count: 3, issue_closures: ['close-loading'], issue_references: [],
     diff_summary: '', spec_content: '', output: '',
   };
-  const props = { queue: [], historyQueue: [request], outputs: {}, selectedAuthId: 'req-1',
-    daemonReady: true, instance: authMainInstance, onApprove: () => undefined, onReject: () => undefined };
-  const view = render(<AuthQueueView {...props} />);
+  render(<AuthQueueView queue={[]} historyQueue={[request]} outputs={{}} selectedAuthId="req-1"
+    daemonReady instance={authMainInstance} onApprove={() => undefined} onReject={() => undefined} />);
   await waitFor(() => expect(replies).toHaveLength(1));
   expect(document.querySelectorAll('.auth-action-row')).toHaveLength(1);
   expect(document.querySelector('.auth-action-row a')?.getAttribute('href')).toContain('close-loading');
-  expect(screen.queryByRole('switch')).toBeNull();
-  const respond = (actions: AuthRequestAction[]) => replies.shift()!.resolve(new Response(JSON.stringify({ actions }), {
+  const closure = (state: AuthRequestAction['state'], updated_at: number, outcome_detail: string): AuthRequestAction =>
+    ({ ...deferredAction, kind: 'issue_close', target_issue_ref: 'close-loading', state, updated_at, outcome_detail });
+  replies.shift()!.resolve(new Response(JSON.stringify({ actions: [closure('applied', 5, 'First outcome')] }), {
     headers: { 'content-type': 'application/json' },
   }));
-  const confirmedOutcome = 'Applied closure fixture result';
-  respond([{ ...deferredAction, kind: 'issue_close', state: 'applied', target_issue_ref: 'close-loading', outcome_detail: confirmedOutcome }]);
   fireEvent.click(await screen.findByRole('button', { name: 'Expand Close issue action' }));
-  await screen.findByText(confirmedOutcome);
-  view.rerender(<AuthQueueView {...props} historyQueue={[{ ...request, action_count: undefined, updated_at: 2 }]} />);
+  await screen.findByText('First outcome');
+
+  act(() => events.emit({ type: 'auth:updated', data: { request: { id: 'req-1' } } }));
   await waitFor(() => expect(replies).toHaveLength(1));
-  expect(screen.getByText(confirmedOutcome)).toBeTruthy();
   await act(async () => { replies.shift()!.reject(new Error('Refetch unavailable')); });
-  expect(screen.getByText(confirmedOutcome)).toBeTruthy();
-  view.rerender(<AuthQueueView {...props} historyQueue={[{ ...request, updated_at: 3 }]} />);
-  await waitFor(() => expect(replies).toHaveLength(1));
-  respond([]);
-  await waitFor(() => expect(screen.queryByText(confirmedOutcome)).toBeNull());
-  expect(document.querySelectorAll('.auth-action-row')).toHaveLength(1);
+  expect(screen.getByText('First outcome')).toBeTruthy();
+  await screen.findByText('Refetch unavailable');
+
+  act(() => events.emit({ type: 'auth:updated', data: { request: { id: 'req-1', actions: [closure('applied', 9, 'Newer outcome')] } } }));
+  await screen.findByText('Newer outcome');
+  expect(screen.queryByText('Refetch unavailable')).toBeNull();
+  act(() => events.emit({ type: 'auth:updated', data: { request: { id: 'req-1', actions: [closure('staged', 7, 'Older outcome')] } } }));
+  expect(screen.getByText('Newer outcome')).toBeTruthy();
+  expect(replies).toHaveLength(0);
 });
 
 it('rejects a malformed successful action response instead of confirming an empty list', async () => {

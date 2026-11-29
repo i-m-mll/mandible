@@ -1,9 +1,18 @@
 import type { ResolverResult } from '../../../src/contracts';
 import { parseIssueRefTarget } from '../../../src/ledger/authored-references';
 
+function eventPayload(data: unknown): Record<string, unknown> {
+  return data && typeof data === 'object' ? data as Record<string, unknown> : {};
+}
+
+/** A work unit was created, changed state, or linked to an issue, so an issue's claim may have changed. */
+export function isWorkUnitEvent(type: string, data?: unknown): boolean {
+  return type === 'ledger:work_unit:linked' || (type === 'ledger:event:created' && eventPayload(data).entity_type === 'work_unit');
+}
+
 export function boardIssueAffectedByEvent(key: readonly unknown[], resolution: ResolverResult | undefined, type: string, data?: unknown): boolean {
-  const payload = data && typeof data === 'object' ? data as Record<string, unknown> : {};
-  if (type === 'ledger:work_unit:linked' || (type === 'ledger:event:created' && payload.entity_type === 'work_unit')) return true;
+  const payload = eventPayload(data);
+  if (isWorkUnitEvent(type, payload)) return true;
   const genericIssue = type === 'ledger:event:created' && payload.entity_type === 'issue'
     && typeof payload.event_type === 'string' && /^(issue\.(created|updated|closed|reopened|worker_status\.updated)|label\.updated)$/.test(payload.event_type);
   if (!genericIssue && !/^ledger:issue:(created|updated|closed|reopened)$/.test(type) && type !== 'ledger:label:updated') return false;

@@ -379,6 +379,13 @@
   border-bottom: 0;
 }
 
+.detail-pane-header--entity .detail-pane-header__icon {
+  display: inline-flex;
+  flex: none;
+  margin-right: -2px;
+  color: var(--text-secondary);
+}
+
 .detail-pane-header--entity .detail-pane-header__title {
   flex: 1 1 auto;
   min-width: 48px;
@@ -464,6 +471,15 @@
   max-width: var(--reading-column-width);
   min-width: 0;
   margin-inline: auto;
+}
+
+.detail-pane-reading-column--wide {
+  max-width: none;
+}
+
+.detail-pane-reading-column--prose > .detail-pane-metadata-items {
+  padding-bottom: var(--reading-column-gap);
+  border-bottom: 1px solid var(--neutral-alpha-06);
 }
 
 /* Metadata given as items spreads them left, middle and right, and wraps an item that does not fit onto the next line. */

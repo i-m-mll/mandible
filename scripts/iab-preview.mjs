@@ -1063,7 +1063,7 @@ function printResult(result, json) {
   const url = result.freshUrl ?? result.url;
   if (url) console.log(`URL: ${url}`);
   if (result.pairingUrl) console.log(`Pair new browser: ${result.pairingUrl}`);
-  console.log(`Branch: ${result.branch}`);
+  if (result.branch) console.log(`Branch: ${result.branch}`);
   const worktree = typeof result.worktree === "string" ? result.worktree : result.worktree?.path;
   if (worktree) console.log(`Worktree: ${worktree}`);
   const db = result.db ?? result.previewRoot;
