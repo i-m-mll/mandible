@@ -39,27 +39,6 @@ function meaningfulSession(): string {
   })}`;
 }
 
-function insertLegacyPathDuplicate(
-  id: string,
-  nativeSessionId: string,
-  sourcePath = sessionPath,
-): void {
-  db.prepare(`
-    INSERT INTO conversations (
-      id, source, source_path, source_hash, source_mtime,
-      title, started_at, block_count, session_id
-    ) VALUES (?, 'codex', ?, ?, 0, 'preserved legacy row', datetime('now'), 1, ?)
-  `).run(id, sourcePath, `legacy-hash-${id}`, nativeSessionId);
-  db.prepare(`
-    INSERT INTO conversation_sources (
-      id, conversation_id, provider, native_session_id, parser_format,
-      parser_version, normalization_version, availability, custody_state,
-      current_version_id, created_at, updated_at
-    ) VALUES (?, ?, 'codex', ?, 'codex-jsonl', 'legacy', 'legacy',
-              'unchecked', 'provider', NULL, ?, ?)
-  `).run(`source-${id}`, id, nativeSessionId, Date.now(), Date.now());
-}
-
 function watchConfigs(): Array<{ base: string; glob: string }> {
   return [{ base: watchBase, glob: "**/*.jsonl" }];
 }
@@ -86,37 +65,6 @@ afterEach(() => {
 });
 
 describe("empty conversation ingest state", () => {
-
-  it("detaches the path from a same-identity duplicate without merging its legacy body", async () => {
-    await writeAtTick(meaningfulSession(), 1);
-    await triggerTargetedIngest({ transcriptPath: sessionPath, now: 1_000 });
-    const owner = db.prepare(
-      "SELECT id FROM conversations WHERE source_path = ?",
-    ).get(sessionPath) as { id: string };
-    insertLegacyPathDuplicate("legacy-same-identity", "empty-cache");
-    const events: string[] = [];
-
-    await triggerReconcileForTest({
-      watchConfigs: watchConfigs(),
-      log: (_level, event) => events.push(event),
-    });
-
-    expect(db.prepare(
-      "SELECT id FROM conversations WHERE source_path = ?",
-    ).all(sessionPath)).toEqual([{ id: owner.id }]);
-    expect(db.prepare(
-      "SELECT source_path FROM conversations WHERE id = 'legacy-same-identity'",
-    ).get()).toEqual({
-      source_path: "mandible-preserved://conversation/legacy-same-identity",
-    });
-    expect(db.prepare(`
-      SELECT availability, unavailable_reason FROM conversation_sources
-       WHERE conversation_id = 'legacy-same-identity'
-    `).get()).toEqual({
-      availability: "missing",
-      unavailable_reason: "source path belongs to another conversation",
-    });
-  });
 
   it("does not re-parse an unchanged empty source during reconcile", async () => {
     await writeAtTick(sessionMeta(), 1);

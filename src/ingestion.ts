@@ -15,7 +15,7 @@ import { getDb, type Db } from "./db.js";
 import { getUserHome } from "./platform-paths.js";
 import { projectChildRetentionActivity } from "./conversations/retention-state.js";
 import { reconcileIngestedChildRetention } from "./conversations/retention-ingestion.js";
-import { findConversationByIdentity, foldConversationIdentity, resolveConversationId, type IdentityOwnerRow } from './conversations/identity.js';
+import { findConversationByIdentity, resolveConversationId, type IdentityOwnerRow } from './conversations/identity.js';
 import { createRelocationCandidateFinder, sourcePathRespelling } from "./conversations/relocation.js";
 import { loadClaudeTranscriptIdentity } from "./parsers/claude.js";
 import { broadcast } from "./sse.js";
@@ -1647,6 +1647,7 @@ function repointConversationSource(
   if (!original) return false;
 
   const repoint = db.transaction(() => {
+    detachPathFromOtherConversations(db, toPath, conversationId);
     db.prepare(`
       UPDATE conversations
       SET source_path = ?, updated_at = datetime('now')
@@ -1749,27 +1750,9 @@ async function proveRelocationCandidate(candidate: string): Promise<{
 }
 
 /**
- * Retire a row that ingestion created for a relocated transcript before the
- * move was recognized: the predecessor keeps its id, and the duplicate's id
- * becomes an alias of it.
- */
-function foldRelocatedDuplicate(
-  db: ReturnType<typeof getDb>,
-  predecessorId: string,
-  duplicateId: string,
-): void {
-  foldConversationIdentity(db, {
-    alias: db.prepare("SELECT * FROM conversations WHERE id = ?").get(duplicateId) as Record<string, unknown>,
-    canonical: db.prepare("SELECT * FROM conversations WHERE id = ?").get(predecessorId) as Record<string, unknown>,
-    schema: "mandible-relocation-identity-repair@1",
-    aliasKey: "duplicate",
-  });
-}
-
-/**
  * If a missing source file was relocated by its provider, or survives only as
- * a stale letter-case spelling, follow the move and return its new path. A row ingested at the new path before the move was
- * recognized folds into the original. Returns null when the file is really
+ * a stale letter-case spelling, follow the move and return its new path; any
+ * other row at the new path gives it up. Returns null when the file is really
  * gone, leaving normal cleanup to the caller.
  */
 async function relocateMovedSource(
@@ -1843,25 +1826,6 @@ async function relocateMovedSource(
     return null;
   }
   const [{ candidate, proof, row: match }] = matches;
-  const duplicates = db.prepare(`
-    SELECT c.id FROM conversations c
-     WHERE c.source_path = ? AND c.source = ? AND c.session_id = ? AND c.id != ?
-     ORDER BY c.created_at, c.id
-  `).all(candidate, proof.source, proof.sessionId, match.id) as Array<{ id: string }>;
-  try {
-    for (const duplicate of duplicates) foldRelocatedDuplicate(db, match.id, duplicate.id);
-  } catch (error) {
-    // Conflicting controller state cannot be merged automatically; both rows
-    // stay as they are and the move is not followed.
-    logger("warn", "ingestion_relocation_fold_refused", {
-      from: filePath,
-      candidate,
-      conversation_id: match.id,
-      duplicate_ids: duplicates.map((duplicate) => duplicate.id),
-      error: String(error),
-    });
-    return null;
-  }
   if (!repointConversationSource(db, filePath, candidate, match.id, match.source_id)) return null;
   const stat = await logicalSourceStat(candidate);
   await refreshAppendState(db, candidate, stat, await countCompleteLines(candidate));
@@ -1873,7 +1837,6 @@ async function relocateMovedSource(
     to: candidate,
     conversation_id: match.id,
     session_id: proof.sessionId,
-    folded_duplicates: duplicates.map((duplicate) => duplicate.id),
   });
   return candidate;
 }
@@ -3038,6 +3001,7 @@ async function ingestFilePass(
     });
     const publish = db.transaction(() => {
       const metadata = preservedConversationMetadata(db, conversationId);
+      detachPathFromOtherConversations(db, filePath, conversationId);
       // Insert conversation
       db.prepare(`
         INSERT INTO conversations (
@@ -3093,7 +3057,6 @@ async function ingestFilePass(
         result.conversation.forked_from_session_id,
       );
       prepared.publish();
-      detachPathFromOtherConversations(db, filePath, conversationId);
       writeAppendState(db, nextAppendState);
     });
     try { publish.immediate(); }

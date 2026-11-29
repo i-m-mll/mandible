@@ -2,6 +2,7 @@ import * as crypto from "node:crypto";
 import * as fs from "node:fs";
 import * as path from "node:path";
 import type { Db } from "./db.js";
+import { conversationAtPathSql } from "./conversations/identity.js";
 
 export type WorkflowRunStatus = "pending" | "running" | "completed" | "failed" | "warning";
 export type WorkflowWorkerStatus = "pending" | "running" | "completed" | "failed" | "warning";
@@ -664,7 +665,7 @@ function defaultScriptPath(sessionDir: string, raw: JsonObject | null, runId: st
 }
 
 function findConversationId(db: Db, sourcePath: string): string | null {
-  const row = db.prepare("SELECT id FROM conversations WHERE source_path = ? ORDER BY updated_at DESC LIMIT 1")
+  const row = db.prepare(`SELECT c.id FROM conversations c WHERE ${conversationAtPathSql("c")}`)
     .get(sourcePath) as { id: string } | undefined;
   return row?.id ?? null;
 }

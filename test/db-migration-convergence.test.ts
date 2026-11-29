@@ -42,6 +42,7 @@ import { startDaemon } from "../src/index.js";
 import { checkHealth } from "../src/lifecycle.js";
 import { readArtifactBytesFull } from "../src/artifact-content.js";
 import { readBriefing } from "../src/feedback/briefings.js";
+import { resolveConversationId } from "../src/conversations/identity.js";
 import { setSetting } from "../src/client-auth/settings-kv.js";
 import { recordArtifactVersion } from "./helpers/artifact-http-write-fixtures.js";
 import { appendAuthLifecycleEvent, listAuthExecutionAttempts, listAuthLifecycleEvents } from "../src/auth-lifecycle.js";
@@ -963,7 +964,7 @@ describe("Spaces source cutover", () => {
     fixture.close();
 
     const upgraded = openDb(database);
-    const backup = path.join(tempDir, "backups", fs.readdirSync(path.join(tempDir, "backups"))[0]);
+    const backup = path.join(tempDir, "backups", fs.readdirSync(path.join(tempDir, "backups")).find((name) => name.startsWith("before-spaces-text-"))!);
     const before = new SqliteDatabase(backup, { readonly: true });
     try {
       expect(schemaVersion(before)).toBe("248");
@@ -981,7 +982,7 @@ describe("Spaces source cutover", () => {
     const reopened = openDb(database);
     try {
       expect(getSpaceDocument(reopened, legacySpace.id).generation).toBe(0);
-      expect(fs.readdirSync(path.join(tempDir, "backups"))).toHaveLength(1);
+      expect(fs.readdirSync(path.join(tempDir, "backups")).filter((name) => name.startsWith("before-spaces-text-"))).toHaveLength(1);
     } finally {
       reopened.close();
     }
@@ -1706,5 +1707,96 @@ describe("v263 app-wide sidebar group limit", () => {
       expect(db.prepare("SELECT key, value FROM settings WHERE key LIKE '%group_limit'").all())
         .toEqual([{ key: "sidebar.group_limit", value: "12" }]);
     } finally { db.close(); }
+  });
+});
+
+describe("v268 one row per conversation identity", () => {
+  const ANCESTOR = "0a000000-0000-4000-8000-00000000000a";
+  const THREAD = "0b000000-0000-4000-8000-00000000000b";
+  const ORIGIN = "0c000000-0000-4000-8000-00000000000c";
+  const FORK = "0d000000-0000-4000-8000-00000000000d";
+  const SESSION = "0e000000-0000-4000-8000-00000000000e";
+
+  function seed(db: Db) {
+    const conversation = db.prepare(`INSERT INTO conversations (id, source, source_path, source_hash, source_mtime, started_at,
+      session_id, agent_id, block_count, starred, tags, notes, parent_conversation_id, updated_at)
+      VALUES (@id, @source, @path, 'h', 0, '2026-01-01T00:00:00Z', @session, @agent, @blocks, @starred, @tags, @notes, @parent, @updated)`);
+    const source = db.prepare(`INSERT INTO conversation_sources (id, conversation_id, provider, native_session_id, parser_format,
+      parser_version, normalization_version, availability, created_at, updated_at) VALUES (?, ?, ?, ?, 'f', '1', '1', ?, 1, 1)`);
+    const alias = db.prepare(`INSERT INTO conversation_source_aliases (id, source_id, root_kind, root_path, relative_path, path,
+      alias_kind, availability, first_seen_at, last_seen_at) VALUES (?, ?, 'provider', '/', ?, ?, 'provider', 'available', 1, 1)`);
+    const version = db.prepare(`INSERT INTO conversation_source_versions (id, source_id, content_sha256, byte_length, generation,
+      parser_format, parser_version, normalization_version, created_at) VALUES (?, ?, ?, 1, 'sealed_sha256', 'f', '1', '1', 1)`);
+    const row = (id: string, input: { source?: string; path: string; session: string; agent?: string; blocks?: number;
+      starred?: number; tags?: string; notes?: string; parent?: string; updated?: string; availability?: string; sha?: string }) => {
+      const provider = input.source ?? "codex";
+      conversation.run({ id, source: provider, path: input.path, session: input.session, agent: input.agent ?? null,
+        blocks: input.blocks ?? 1, starred: input.starred ?? 0, tags: input.tags ?? "[]", notes: input.notes ?? null,
+        parent: input.parent ?? null, updated: input.updated ?? "2026-01-01 00:00:00" });
+      if (!input.availability) return;
+      source.run(`${id}-source`, id, provider, input.session, input.availability);
+      if (input.availability === "available") alias.run(`${id}-alias`, `${id}-source`, input.path.slice(1), input.path);
+      version.run(`${id}-version`, `${id}-source`, input.sha ?? `${id}-sha`);
+    };
+    // A Codex thread's correct row, and the stale row indexed under its embedded ancestor's id at the same path.
+    row("ancestor", { path: "/codex/ancestor.jsonl", session: ANCESTOR, availability: "available" });
+    row("thread", { path: "/codex/thread.jsonl", session: THREAD, availability: "available", tags: '["a"]' });
+    row("stale", { path: "/codex/thread.jsonl", session: ANCESTOR, availability: "missing", starred: 1, tags: '["b"]', notes: "kept" });
+    row("child", { path: "/codex/child.jsonl", session: "child-session", parent: "stale", availability: "available" });
+    // A Claude fork stored under its origin's session id.
+    row("origin", { source: "claude_code", path: `/claude/p/${ORIGIN}.jsonl`, session: ORIGIN, availability: "available" });
+    row("fork", { source: "claude_code", path: `/claude/p/${FORK}.jsonl`, session: ORIGIN, availability: "available" });
+    // One subagent transcript under two project directories, with identical bytes.
+    row("sub", { source: "claude_code", path: `/claude/p/${SESSION}/subagents/agent-x.jsonl`, session: SESSION, agent: "x",
+      blocks: 5, availability: "available", sha: "same" });
+    row("sub-copy", { source: "claude_code", path: `/claude/q/${SESSION}/subagents/agent-x.jsonl`, session: SESSION, agent: "x",
+      blocks: 3, availability: "available", sha: "same" });
+    // A row an earlier repair retired but kept, with control history.
+    row("kept", { source: "claude_code", path: "mandible-preserved://conversation/kept", session: SESSION, agent: "x", availability: "missing" });
+    db.prepare(`INSERT INTO conversation_identity_aliases (alias_id, canonical_id, proof_json, created_at) VALUES ('kept', 'sub', '{}', 1)`).run();
+    db.prepare(`INSERT INTO conversation_control_journal (id, conversation_id, revision, generation, event_kind, event_json, created_at)
+      VALUES ('entry', 'kept', 1, 1, 'controller-acquired', '{}', 1)`).run();
+    // Creation shells whose provider session is not yet known.
+    row("shell-1", { path: "mandible://chat/shell-1", session: "" });
+    row("shell-2", { path: "mandible://chat/shell-2", session: "" });
+  }
+
+  it("folds every further row of an identity into one, keeping user metadata, children and locators", () => {
+    const db = migrateFixtureThrough(267);
+    try {
+      seed(db);
+      migrate(db);
+
+      expect(db.prepare("SELECT id FROM conversations ORDER BY id").all().map((row: any) => row.id))
+        .toEqual(["ancestor", "child", "fork", "origin", "shell-1", "shell-2", "sub", "thread"]);
+      for (const [retired, survivor] of [["stale", "thread"], ["sub-copy", "sub"], ["kept", "sub"]]) {
+        expect(resolveConversationId(db, retired)).toBe(survivor);
+      }
+      expect(db.prepare("SELECT starred, tags, notes FROM conversations WHERE id = 'thread'").get())
+        .toEqual({ starred: 1, tags: '["a","b"]', notes: "kept" });
+      expect(db.prepare("SELECT parent_conversation_id FROM conversations WHERE id = 'child'").get())
+        .toEqual({ parent_conversation_id: "thread" });
+      expect(db.prepare("SELECT session_id, forked_from_session_id FROM conversations WHERE id IN ('origin', 'fork') ORDER BY id").all())
+        .toEqual([{ session_id: FORK, forked_from_session_id: ORIGIN }, { session_id: ORIGIN, forked_from_session_id: null }]);
+      expect(db.prepare("SELECT native_session_id FROM conversation_sources WHERE conversation_id = 'fork'").get())
+        .toEqual({ native_session_id: FORK });
+      expect(db.prepare(`SELECT alias.path FROM conversation_source_aliases alias JOIN conversation_sources source ON source.id = alias.source_id
+        WHERE source.conversation_id = 'sub' ORDER BY alias.path`).all().map((row: any) => row.path))
+        .toEqual([`/claude/p/${SESSION}/subagents/agent-x.jsonl`, `/claude/q/${SESSION}/subagents/agent-x.jsonl`]);
+      expect(db.prepare(`SELECT content_sha256 FROM conversation_source_versions version JOIN conversation_sources source
+        ON source.id = version.source_id WHERE source.conversation_id = 'sub' ORDER BY content_sha256`).all())
+        .toEqual([{ content_sha256: "kept-sha" }, { content_sha256: "same" }]);
+      expect(db.prepare("SELECT conversation_id FROM conversation_control_journal").all()).toEqual([{ conversation_id: "sub" }]);
+      expect(db.pragma("foreign_key_check")).toEqual([]);
+
+      const insert = (id: string, sourcePath: string, session: string) => () => db.prepare(`INSERT INTO conversations
+        (id, source, source_path, source_hash, source_mtime, started_at, session_id) VALUES (?, 'codex', ?, 'h', 0, 'now', ?)`)
+        .run(id, sourcePath, session);
+      expect(insert("again", "/codex/elsewhere.jsonl", THREAD)).toThrow(/UNIQUE/);
+      expect(insert("again", "/codex/thread.jsonl", "fresh-session")).toThrow(/UNIQUE/);
+      expect(() => db.prepare("UPDATE conversation_control_journal SET conversation_id = 'thread'").run()).toThrow("immutable");
+    } finally {
+      db.close();
+    }
   });
 });

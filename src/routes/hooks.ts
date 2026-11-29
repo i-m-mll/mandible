@@ -7,6 +7,7 @@ import type { RequestLike, RouteRegistrar } from "../server.js";
 import { broadcastConsoleTelemetry } from "../sse.js";
 import { normalizeClaudeStatusline } from "../parsers/context-usage.js";
 import { readBody, sendJson } from "./http.js";
+import { conversationAtPathSql } from "../conversations/identity.js";
 
 type JsonRecord = Record<string, unknown>;
 
@@ -326,7 +327,7 @@ function resolveHookSession(sessionRef: string | null, transcriptPath: string | 
         ON cs.provider_session_id = c.session_id
         OR cs.id = c.session_id
         OR cs.mandible_session_id = c.session_id
-      WHERE c.source_path = ?
+      WHERE ${conversationAtPathSql("c")}
       ORDER BY cs.updated_at DESC
       LIMIT 1
     `).get(transcriptPath) as { id: string; provider_session_id: string | null; session_id: string | null } | undefined;
@@ -340,7 +341,7 @@ function resolveHookSession(sessionRef: string | null, transcriptPath: string | 
       SELECT s.id, c.session_id AS provider_session_id
       FROM conversations c
       JOIN sessions s ON s.id = c.session_id OR s.conversation_id = c.session_id
-      WHERE c.source_path = ?
+      WHERE ${conversationAtPathSql("c")}
       ORDER BY s.updated_at DESC
       LIMIT 1
     `).get(transcriptPath) as { id: string; provider_session_id: string | null } | undefined;

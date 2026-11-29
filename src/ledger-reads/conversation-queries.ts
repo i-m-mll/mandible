@@ -185,7 +185,7 @@ function listQuery(db: Db, input: {
   const groupMode = query.group === "true" || query.group === "1";
   const excludeSubagents = groupMode || query.exclude_subagents === "true" || query.exclude_subagents === "1";
   const parentIdFilter = query.parent_id ? resolveConversationId(db, query.parent_id) : null;
-  const conditions: string[] = ['NOT EXISTS (SELECT 1 FROM conversation_identity_aliases identity WHERE identity.alias_id = c.id)'];
+  const conditions: string[] = [];
   const params: unknown[] = [];
   // Filter by source
   if (query.source) {

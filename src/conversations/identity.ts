@@ -59,7 +59,8 @@ export function parseClaudeSubagentPath(filePath: string): ClaudeSubagentPathInf
 export function transcriptIdentity(header: TranscriptHeader): TranscriptIdentity {
   if (header.source === 'codex') {
     const stem = path.basename(header.path, '.jsonl');
-    const sessionId = header.sessionMetaId || (stem.match(/rollout-.*-(.+)$/)?.[1] ?? stem);
+    const sessionId = header.sessionMetaId
+      || (stem.match(/^rollout-\d{4}-\d{2}-\d{2}T\d{2}-\d{2}-\d{2}-([0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})(?:_|$)/i)?.[1] ?? stem);
     const forkedFrom = header.forkedFromId && header.forkedFromId !== sessionId ? header.forkedFromId : null;
     return { source: 'codex', sessionId, agentId: null, forkedFromSessionId: forkedFrom };
   }
@@ -91,6 +92,16 @@ export function findConversationByIdentity(db: Db, identity: ConversationIdentit
       FROM conversations
      WHERE source = ? AND session_id = ? AND ${CONVERSATION_IDENTITY_AGENT_KEY_SQL} = ?
   `).get(identity.source, identity.sessionId, identity.agentId ?? '') as IdentityOwnerRow | undefined;
+}
+
+/**
+ * SQL that holds for the conversation `row` whose transcript is at the path
+ * bound to `?1`: its current source path, or any further path of its source.
+ */
+export function conversationAtPathSql(row: string): string {
+  return `${row}.id IN (SELECT id FROM conversations WHERE source_path = ?1
+    UNION SELECT source.conversation_id FROM conversation_source_aliases alias
+      JOIN conversation_sources source ON source.id = alias.source_id WHERE alias.path = ?1)`;
 }
 
 /**

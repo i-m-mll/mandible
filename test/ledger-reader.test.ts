@@ -43,7 +43,6 @@ it("reads current lineage ledger snapshots on workers", async () => {
     const insert = db.prepare(`INSERT INTO conversations (id, source, source_path, source_hash, source_mtime, title, started_at,
       session_id, opening_lineage, parent_source, parent_session_id, created_at, updated_at)
       VALUES (?, ?, ?, 'hash', 1, 'Child', ?, ?, 'child', 'codex', 'unindexed-parent', '2026-01-01', '2026-01-01')`);
-    insert.run('old', 'codex', '/tmp/old', '2026-01-01', 'duplicate');
     insert.run('new', 'codex', '/tmp/new', '2026-10-01', 'duplicate');
     insert.run('other', 'antigravity', '/tmp/other', '2026-10-02', 'other');
 

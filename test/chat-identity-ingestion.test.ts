@@ -7,7 +7,9 @@ import { afterEach, beforeEach, expect, it } from 'vitest';
 import { setDb, migrate, type Db } from '../src/db.js';
 import { ConversationSpawnService } from '../src/conversation-spawn/service.js';
 import { ConversationControlStore } from '../src/conversation-control/store.js';
-import { reconcileConversationIdentities, resolveConversationId } from '../src/conversations/identity.js';
+import { resolveConversationId } from '../src/conversations/identity.js';
+import SqliteDatabase from '../src/sqlite.js';
+import { migrateFixtureThrough } from './helpers/schema-snapshot.js';
 import { resolveExactConversation } from '../src/conversations/freshness.js';
 import { triggerTargetedIngest, ingestBatchForWorker } from '../src/ingestion.js';
 import { registerConversationRoutes } from '../src/routes/conversations.js';
@@ -33,6 +35,18 @@ beforeEach(() => {
     timestamp: '2026-10-06T00:00:00Z', cwd: '/tmp/project', message: { role: 'user', content: 'Testing identity' } })}\n`);
 });
 afterEach(() => { db.close(); fs.rmSync(root, { recursive: true, force: true }); });
+
+/** A file-backed ledger at v267, which still admitted a creation shell beside its transcript's row. */
+function openV267Ledger(): void {
+  db.close();
+  const fixture = migrateFixtureThrough(267);
+  const file = path.join(root, 'v267.db');
+  fs.writeFileSync(file, fixture.serialize());
+  fixture.close();
+  db = new SqliteDatabase(file);
+  db.pragma('foreign_keys = ON');
+  setDb(db);
+}
 
 function shell() {
   const service = new ConversationSpawnService(db);
@@ -60,7 +74,8 @@ it('ingests into the creation identity even when the historical spawn native fie
     .toMatchObject({ id: expect.not.stringMatching(shellId), parent_conversation_id: shellId });
 });
 
-it('repairs an exact historical pair without rekeying transcript material and preserves old routes, pins and newer settings', async () => {
+it('folds an exact historical pair without rekeying transcript material and preserves old routes, pins and newer settings', async () => {
+  openV267Ledger();
   await triggerTargetedIngest({ transcriptPath: transcript, now: 1000 });
   const canonical = db.prepare('SELECT id FROM conversations').get() as { id: string };
   const material = db.prepare('SELECT id, current_version_id FROM conversation_sources').all();
@@ -69,7 +84,7 @@ it('repairs an exact historical pair without rekeying transcript material and pr
   const controls = new ConversationControlStore(db);
   expect(controls.adoptNewController(shellId, 1, 'claude-agent-sdk-v1', 'old-controller', nativeId).ok).toBe(true);
   expect(controls.release(shellId, 1).ok).toBe(true);
-  const journal = db.prepare('SELECT * FROM conversation_control_journal').all();
+  const journal = db.prepare('SELECT * FROM conversation_control_journal ORDER BY id').all() as Record<string, unknown>[];
   db.prepare(`INSERT INTO conversation_control_outbox
     (id, conversation_id, generation, turn_id, operation, message, idempotency_key, state, created_at, updated_at)
     VALUES ('delivery', ?, 1, 'turn', 'send', 'Preserve me', 'request', 'delivered', 100, 200)`).run(shellId);
@@ -78,10 +93,11 @@ it('repairs an exact historical pair without rekeying transcript material and pr
   db.prepare("INSERT INTO conversation_runtime_settings VALUES (?, 2, '{\"model\":\"newer\"}', 200)").run(shellId);
   migrate(db);
   expect(resolveConversationId(db, shellId)).toBe(canonical.id);
+  expect(db.prepare('SELECT id FROM conversations WHERE id = ?').get(shellId)).toBeUndefined();
   expect(resolveExactConversation(db, nativeId).canonicalCandidates).toEqual([canonical.id]);
-  expect(reconcileConversationIdentities(db)).toBe(0);
   expect(db.prepare('SELECT id, current_version_id FROM conversation_sources').all()).toEqual(material);
-  expect(db.prepare('SELECT * FROM conversation_control_journal').all()).toEqual(journal);
+  expect(db.prepare('SELECT * FROM conversation_control_journal ORDER BY id').all())
+    .toEqual(journal.map((entry) => ({ ...entry, conversation_id: canonical.id })));
   expect(db.prepare('SELECT conversation_id, message, state FROM conversation_control_outbox').get())
     .toEqual({ conversation_id: canonical.id, message: 'Preserve me', state: 'delivered' });
   expect(db.prepare('SELECT starred, tags, notes FROM conversations WHERE id = ?').get(canonical.id))
@@ -89,7 +105,7 @@ it('repairs an exact historical pair without rekeying transcript material and pr
   expect(db.prepare('SELECT options_json FROM conversation_runtime_settings WHERE conversation_id = ?').get(canonical.id))
     .toEqual({ options_json: '{"model":"newer"}' });
   const proof = JSON.parse((db.prepare('SELECT proof_json FROM conversation_identity_aliases').get() as { proof_json: string }).proof_json);
-  expect(proof.shell.id).toBe(shellId);
+  expect(proof.duplicate.id).toBe(shellId);
   expect(proof.collisions.find((row: { table: string }) => row.table === 'conversation_runtime_settings').rows).toHaveLength(2);
   expect(() => db.prepare('DELETE FROM conversation_identity_aliases').run()).toThrow('immutable');
   const operator = setupOperator(db, { slug: 'identity-operator', display_name: 'Operator' });
@@ -114,14 +130,16 @@ it('repairs an exact historical pair without rekeying transcript material and pr
   expect(db.prepare('PRAGMA foreign_key_check').all()).toEqual([]);
 });
 
-it('fails atomically when both proven identities have independently active controllers', async () => {
+it('refuses to fold a pair whose identities both have active controllers, changing nothing', async () => {
+  openV267Ledger();
   await triggerTargetedIngest({ transcriptPath: transcript, now: 1000 });
   const canonical = db.prepare('SELECT id FROM conversations').get() as { id: string };
   shell();
   const controls = new ConversationControlStore(db);
   expect(controls.adoptNewController(shellId, 1, 'claude-agent-sdk-v1', 'controller-a', nativeId).ok).toBe(true);
   expect(controls.adoptNewController(canonical.id, 1, 'claude-agent-sdk-v1', 'controller-b', nativeId).ok).toBe(true);
-  expect(() => reconcileConversationIdentities(db)).toThrow('Conflicting active controllers');
+  expect(() => migrate(db)).toThrow('Conflicting active controllers');
+  expect(db.prepare("SELECT value FROM meta WHERE key = 'schema_version'").get()).toEqual({ value: '267' });
   expect(db.prepare('SELECT COUNT(*) AS count FROM conversation_identity_aliases').get()).toEqual({ count: 0 });
   expect(db.prepare('SELECT COUNT(*) AS count FROM conversation_control_state').get()).toEqual({ count: 2 });
 });

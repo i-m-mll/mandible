@@ -67,7 +67,7 @@ async function child(provider: "codex" | "claude_code", role = "archaeologist"):
   if (!parsed) throw new Error("fixture failed to parse");
   const insert = db.prepare(`INSERT OR IGNORE INTO conversations(id,source,source_path,source_hash,source_mtime,title,started_at,session_id,created_at,updated_at)
     VALUES(?,?,?,?,1,?,'2026-01-01',?,'2026-01-01','2026-01-01')`);
-  insert.run(parent, provider, "/parent", "parent", "Parent", parentSession);
+  insert.run(parent, provider, `/${parent}`, "parent", "Parent", parentSession);
   insert.run(id, provider, file, parsed.conversation.source_hash, "Child", nativeId);
   linkIngestedConversation(db, { ...parsed.conversation, id }, parsed);
   await new ConversationSourceStore(db).recordConversation({ conversationId: id, provider, nativeSessionId: nativeId, filePath: file,

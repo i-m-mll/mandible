@@ -145,7 +145,7 @@ export function conversationSidebarCandidates(db: Db, { query }: { query: Record
     return { ok: false as const, error: { error: "group_key is required with cursor" } };
   }
 
-  const conditions: string[] = ['NOT EXISTS (SELECT 1 FROM conversation_identity_aliases identity WHERE identity.alias_id = c.id)'];
+  const conditions: string[] = [];
   const params: unknown[] = [];
   conditions.push(lifecycle === "archived" ? "a.conversation_id IS NOT NULL" : "a.conversation_id IS NULL");
   if (query.source) {
@@ -284,7 +284,7 @@ export function conversationSearchCandidates(db: Db, { source, since, titleOnly,
   needle: string;
   limit: number;
 }) {
-  const conditions: string[] = ["NOT EXISTS (SELECT 1 FROM conversation_identity_aliases identity WHERE identity.alias_id = conversations.id)"];
+  const conditions: string[] = [];
   const params: string[] = [];
   if (source) {
     conditions.push("source = ?");
