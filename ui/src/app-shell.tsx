@@ -401,11 +401,10 @@ function AppRightSidebarPane({ descriptor, pane, tabLine, move, onActivate }: {
       {tabLine && (
         <TabLine ariaLabel={descriptor.ariaLabel} tabs={tabs} active={pane.shown} onActivate={onActivate}
           edge="bottom" idPrefix="app-right-sidebar" className="app-right-sidebar__tab-line" trailing={trailing}
-          onTabContextMenu={(id, event) => {
-            if (commandsFor(id).length === 0) return;
-            event.preventDefault();
-            const item = event.currentTarget as HTMLElement;
+          onTabMenu={(id, item) => {
+            if (commandsFor(id).length === 0) return false;
             setMenu({ tab: id, anchor: item, focus: item.querySelector<HTMLElement>('[role="tab"]') ?? item, placement: 'bottom-start' });
+            return true;
           }} />
       )}
       {menuTab && (

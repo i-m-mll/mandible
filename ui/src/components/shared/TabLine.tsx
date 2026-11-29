@@ -1,5 +1,5 @@
 import { StatusIndicator } from '@window-shell/react/indicators';
-import { useLayoutEffect, useRef, useState, type MouseEvent, type ReactNode } from 'react';
+import { useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { Icon, type IconName } from '../icons/Icon';
 import { appTip } from './AppHoverTips';
 import type { StatusEntry } from './status';
@@ -68,7 +68,7 @@ export function TabLine({
   labels = 'fit',
   edge,
   idPrefix,
-  onTabContextMenu,
+  onTabMenu,
   controls,
   trailing,
   className,
@@ -86,7 +86,8 @@ export function TabLine({
   edge: 'top' | 'bottom';
   /** Gives each tab the id `<idPrefix>-tab-<id>` and points it at the panel `<idPrefix>-panel-<id>`. */
   idPrefix?: string;
-  onTabContextMenu?(id: string, event: MouseEvent): void;
+  /** Opens tab `id`'s menu beside `item`, from a right-click or the context-menu key; false when the tab has none. */
+  onTabMenu?(id: string, item: HTMLElement): boolean;
   controls?: ReactNode;
   trailing?: ReactNode;
   className?: string;
@@ -121,7 +122,7 @@ export function TabLine({
             <div key={tab.id} className="tab-line__item" role="presentation" data-active={isActive || undefined}
               data-selected={(selected && isActive) || undefined}
               data-transient={tab.transient || undefined}
-              onContextMenu={onTabContextMenu ? event => onTabContextMenu(tab.id, event) : undefined}>
+              onContextMenu={onTabMenu ? event => { if (onTabMenu(tab.id, event.currentTarget)) event.preventDefault(); } : undefined}>
               <button type="button" role="tab" className="tab-line__tab"
                 ref={node => { if (node) tabRefs.current.set(tab.id, node); else tabRefs.current.delete(tab.id); }}
                 id={idPrefix ? `${idPrefix}-tab-${tab.id}` : undefined}
@@ -135,6 +136,10 @@ export function TabLine({
                   if (event.key === 'Delete' && tab.onClose) {
                     event.preventDefault();
                     tab.onClose();
+                    return;
+                  }
+                  if (onTabMenu && (event.key === 'ContextMenu' || (event.key === 'F10' && event.shiftKey))) {
+                    if (onTabMenu(tab.id, event.currentTarget.parentElement!)) event.preventDefault();
                     return;
                   }
                   if (!NAVIGATION_KEYS.has(event.key)) return;
