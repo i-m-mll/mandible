@@ -124,6 +124,20 @@ export function mergeChangeMessageRequirement(fields: MergeChangeMessageFields):
   return null;
 }
 
+/** A merge request's title is its merge commit subject, `Merge <branch>: <title>`. */
+export const MERGE_TITLE_MAX_LENGTH = 72;
+
+/** Refuse a merge request title that cannot be its commit subject as given. Returns the refusal text, or null. */
+export function mergeTitleRequirement(title: unknown): string | null {
+  if (typeof title !== "string" || title.trim() === "") return "A merge request requires a nonblank --title: it is the merge commit subject.";
+  if (/[\r\n]/.test(title)) return "A merge request title must be a single line: it is the merge commit subject.";
+  const length = [...title].length;
+  if (length > MERGE_TITLE_MAX_LENGTH) {
+    return `A merge request title is the merge commit subject and may be at most ${MERGE_TITLE_MAX_LENGTH} characters; this one has ${length}.`;
+  }
+  return null;
+}
+
 /** One reviewed Description uses the historical commit_message storage key. */
 export function authDescriptionRequirement(fields: MergeChangeMessageFields & { type?: string }): string | null {
   if (typeof fields.commit_message !== "string" || fields.commit_message.trim() === "") {

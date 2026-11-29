@@ -10,7 +10,7 @@ import ts from 'typescript';
 
 import { computeReachability } from './ui-reachability.mjs';
 import { stderrInheritanceSites } from './stderr-inheritance.mjs';
-import { authStatusDrift } from './generate-auth-status.mjs';
+import { authContractDrift } from './generate-auth-contract.mjs';
 
 const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 
@@ -35,10 +35,10 @@ const TEXT_EXTENSIONS = new Set([
 ]);
 
 const checks = {
-  'shell auth outcomes derive from the current auth contract': authStatusDrift,
+  'shell auth constants derive from the current auth contract': authContractDrift,
 
   'shared bash/zsh helpers avoid zsh special parameters'() {
-    const shared = ['api', 'ledger-client', 'command-syntax', 'git-env', 'canonical-origin', 'auth-status', 'auth-status.generated'];
+    const shared = ['api', 'ledger-client', 'command-syntax', 'git-env', 'canonical-origin', 'auth-status', 'auth-contract.generated'];
     const special = new Set(['status', 'path', 'argv', 'options', 'signals', 'commands', 'functions', 'history', 'pipestatus', 'fpath', 'cdpath']);
     return shared.flatMap(name => {
       const file = `cli/${name}.sh`;

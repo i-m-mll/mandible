@@ -10,6 +10,7 @@ import {
   canonicalizeChangeMessage,
   changeMessageDigest,
   isCanonicalChangeMessage,
+  MERGE_TITLE_MAX_LENGTH,
   validateCanonicalChangeMessage,
 } from "../src/auth-change-message.js";
 import { AuthQueue } from "../src/auth-queue.js";
@@ -346,7 +347,9 @@ describe("auth request CLI change message composition", () => {
       // stays with the structured issue_closures field.
       expect(body.commit_message).toBe(
         [
-          "Merge feature/canonical: merge messages are now agent-authored",
+          "Merge feature/canonical: Canonical change message",
+          "",
+          "merge messages are now agent-authored",
           "",
           "Why:",
           "Merge commits carried no information about a delivery.",
@@ -379,6 +382,26 @@ describe("auth request CLI change message composition", () => {
       expect(noVerification.status).toBe(2);
       expect(noVerification.stderr).toContain("--verification <text>: the checks you ran");
       expect(server.bodies).toHaveLength(0);
+    } finally {
+      await server.close();
+    }
+  });
+
+  it("refuses a merge title longer than the subject limit instead of truncating it", async () => {
+    const server = await submitServer();
+    try {
+      const args = (title: string) => ["auth", "request", "feature/canonical", "--title", title, "--issue", "7d64d8f",
+        "--message", "outcome\n\nWhy:\nBecause.", "--verification", "ok"];
+      const long = await submitAndCapture(args("é".repeat(MERGE_TITLE_MAX_LENGTH + 1)), server.port);
+      expect(long.status).toBe(2);
+      expect(long.stderr).toContain(`at most ${MERGE_TITLE_MAX_LENGTH} characters`);
+      const multiline = await submitAndCapture(args("one\ntwo"), server.port);
+      expect(multiline.status).toBe(2);
+      expect(server.bodies).toHaveLength(0);
+      const fits = await submitAndCapture(args("é".repeat(MERGE_TITLE_MAX_LENGTH)), server.port);
+      expect(fits.status, fits.stderr).toBe(0);
+      expect(String(server.bodies[0]!.commit_message).split("\n")[0])
+        .toBe(`Merge feature/canonical: ${"é".repeat(MERGE_TITLE_MAX_LENGTH)}`);
     } finally {
       await server.close();
     }
@@ -455,6 +478,20 @@ describe("auth queue canonical message storage", () => {
       expect((await queue.getRequest(request.id))?.commit_message_digest).toBe(
         request.commit_message_digest,
       );
+    } finally {
+      db.close();
+    }
+  });
+
+  it("refuses a merge title over the subject limit on submission and revision", async () => {
+    const { db, queue } = newQueue();
+    try {
+      const long = "t".repeat(MERGE_TITLE_MAX_LENGTH + 1);
+      await expect(queue.submit({ ...canonicalSubmission("outcome"), title: long }))
+        .rejects.toThrow(expect.objectContaining({ status: 400 }));
+      const request = await queue.submit(canonicalSubmission("outcome"));
+      await expect(queue.update(request.id, { title: long })).rejects.toThrow(expect.objectContaining({ status: 400 }));
+      expect((await queue.getRequest(request.id))?.title).toBe("Canonical");
     } finally {
       db.close();
     }

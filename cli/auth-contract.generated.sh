@@ -1,4 +1,4 @@
-# Generated from src/contracts.ts by scripts/generate-auth-status.mjs.
+# Generated from src/contracts.ts and src/auth-change-message.ts by scripts/generate-auth-contract.mjs.
 # Exit codes: 0 delivered, 1 terminal failure, 2 in flight, 3 unknown.
 mandible_auth_classify() {
   case "${1:-}" in
@@ -17,3 +17,5 @@ mandible_auth_classify() {
     *) return 3 ;;
   esac
 }
+
+MANDIBLE_MERGE_TITLE_MAX_LENGTH=72
