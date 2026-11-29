@@ -679,12 +679,12 @@ a {
 
 /* The sidebar keeps its full height. Only the selected main surface yields
    vertical room when the anchored outlet has notices. */
-.app-tab-panel:not([hidden]):not(:has(.view-sidebar:not([hidden], [data-layout='overlay']))) {
+.app-tab-panel:not([hidden]):not(:has(.view-sidebar:not([hidden], [data-layout='stacked']))) {
   padding-top: var(--app-operational-notice-height, 0px);
   box-sizing: border-box;
 }
 
-.app-tab-panel:not([hidden]) .view-sidebar:not([hidden], [data-layout='overlay']) ~ :not(.view-sidebar) {
+.app-tab-panel:not([hidden]) .view-sidebar:not([hidden], [data-layout='stacked']) ~ :not(.view-sidebar) {
   padding-top: var(--app-operational-notice-height, 0px);
   box-sizing: border-box;
 }
@@ -805,11 +805,51 @@ a {
 
 .view-sidebar[hidden] { display: none; }
 
-.view-sidebar[data-layout='overlay'] {
+/* Stacked: the sidebar spans its view above the main area, which takes the remaining height. */
+:has(> .view-sidebar[data-layout='stacked']) {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+}
+
+:has(> .view-sidebar[data-layout='stacked']) > :not(.view-sidebar) {
+  flex: 1 1 0;
+  width: auto;
+  min-width: 0;
+  min-height: 0;
+}
+
+.view-sidebar[data-layout='stacked'] {
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr) auto;
+  grid-template-areas: 'header' 'body' 'footer';
+  width: auto;
+  max-width: none;
+  min-width: 0;
+  border-right: 0;
+  border-bottom: 1px solid var(--border-muted);
+}
+
+.view-sidebar[data-layout='stacked'] > .view-sidebar__header { grid-area: header; }
+.view-sidebar[data-layout='stacked'] > .view-sidebar__body { grid-area: body; }
+.view-sidebar[data-layout='stacked'] > .view-sidebar__footer { grid-area: footer; }
+
+.view-sidebar[data-layout='stacked'] > .overflow-fade-edge.view-sidebar__fade {
+  --overflow-fade-color: var(--surface-sidebar);
+  position: relative;
+  grid-area: body;
+  z-index: 1;
+}
+
+.view-sidebar__fade.overflow-fade-edge--above { align-self: start; }
+.view-sidebar__fade.overflow-fade-edge--below { align-self: end; }
+
+.view-sidebar__stack-handle {
   position: absolute;
-  inset: 0 auto 0 0;
-  z-index: 62;
-  box-shadow: var(--shadow-soft);
+  inset: auto 0 -5px 0;
+  z-index: calc(var(--z-app-subdivision) + 1);
+  height: 10px;
+  cursor: row-resize;
 }
 
 

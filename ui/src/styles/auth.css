@@ -1157,20 +1157,6 @@
 }
 
 /* Responsive: stack sidebar above detail on narrow screens */
-@media (max-width: 700px) {
-  .auth-sidebar-layout {
-    flex-direction: column;
-    height: auto;
-  }
-
-  .auth-sidebar {
-    max-height: 40vh;
-  }
-
-  .auth-detail {
-    min-height: 50vh;
-  }
-}
 
 /* LIGHT-THEME OVERRIDE — candidate for token remap */
 :root[data-theme='light'] .auth-sidebar-layout {

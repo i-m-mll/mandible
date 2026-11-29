@@ -599,7 +599,7 @@ function App(): JSX.Element {
   const [navigationWidth, setNavigationWidth] = useState(0);
   const [leftWidthPreview, setLeftWidthPreview] = useState<number | null>(null);
   const [rightWidthPreview, setRightWidthPreview] = useState<number | null>(null);
-  const [revealedDrawer, setRevealedDrawer] = useState<{ side: 'left' | 'right'; owner: string } | null>(null);
+  const [revealedRightSidebar, setRevealedRightSidebar] = useState<string | null>(null);
   const rightSidebarToggleRef = useRef<HTMLButtonElement>(null);
   const { liquidGlassRegular } = useNativeWindowPresentation();
   const [frameHeaderHost, setFrameHeaderHost] = useState<HTMLDivElement | null>(null);
@@ -705,14 +705,10 @@ function App(): JSX.Element {
     rightSidebar: rightSidebarAvailable ? { ...rightSidebar, width: rightWidthPreview ?? rightSidebar.width } : null,
   }), [viewportWidth, frameRailWidth, navigationWidth, viewSidebarGeometry, viewSidebarHidden, leftWidthPreview,
     persistedViewSidebarWidth, rightSidebarAvailable, rightSidebar, rightWidthPreview]);
-  const overlayLeft = revealedDrawer?.side === 'left' && revealedDrawer.owner === route.tab;
-  const overlayRight = revealedDrawer?.side === 'right' && revealedDrawer.owner === rightSidebar.id;
-  const overlayWidth = viewportWidth - frameRailWidth;
-  const viewSidebarLayout = useMemo(() => overlayLeft && !viewSidebarHidden && !docked.left.open
-    ? overlayDrawer(persistedViewSidebarWidth ?? 0, overlayWidth)
-    : docked.left, [overlayLeft, viewSidebarHidden, docked.left, persistedViewSidebarWidth, overlayWidth]);
+  const overlayRight = revealedRightSidebar === rightSidebar.id;
+  const viewSidebarLayout = docked.left;
   const rightSidebarLayout = overlayRight && rightSidebarAvailable && rightSidebar.open && !docked.right.open
-    ? overlayDrawer(rightSidebar.width, overlayWidth)
+    ? overlayDrawer(rightSidebar.width, viewportWidth - frameRailWidth)
     : docked.right;
   const viewSidebarOpen = viewSidebarLayout.open;
   const rightSidebarOpen = rightSidebarLayout.open;
@@ -724,19 +720,15 @@ function App(): JSX.Element {
     return () => window.removeEventListener('resize', update);
   }, []);
   useEffect(() => {
-    if (!revealedDrawer) return;
-    const stillOverlay = revealedDrawer.side === 'left'
-      ? overlayLeft && viewSidebarLayout.presentation === 'overlay'
-      : overlayRight && rightSidebarLayout.presentation === 'overlay';
-    if (!stillOverlay) setRevealedDrawer(null);
-  }, [revealedDrawer, overlayLeft, overlayRight, viewSidebarLayout.presentation, rightSidebarLayout.presentation]);
+    if (revealedRightSidebar && !(overlayRight && rightSidebarLayout.presentation === 'overlay')) setRevealedRightSidebar(null);
+  }, [revealedRightSidebar, overlayRight, rightSidebarLayout.presentation]);
 
   const setRightSidebarOpen = useCallback((open: boolean) => {
     if (overlayRight && !open) {
-      setRevealedDrawer(null);
+      setRevealedRightSidebar(null);
       return;
     }
-    if (open && !docked.right.open) setRevealedDrawer({ side: 'right', owner: rightSidebar.id });
+    if (open && !docked.right.open) setRevealedRightSidebar(rightSidebar.id);
     if (rightSidebar.open !== open) rightSidebar.onOpenChange(open);
   }, [overlayRight, docked.right.open, rightSidebar]);
   const setViewSidebarWidth = useCallback((width: number | null) => {
@@ -2121,14 +2113,7 @@ function App(): JSX.Element {
   };
 
   const toggleViewSidebar = () => {
-    if (viewSidebarLayout.presentation === 'overlay') {
-      setRevealedDrawer(null);
-    } else if (viewSidebarOpen) {
-      if (route.tab) setViewSidebarHidden(route.tab, true);
-    } else if (route.tab) {
-      setRevealedDrawer({ side: 'left', owner: route.tab });
-      if (viewSidebarHidden) setViewSidebarHidden(route.tab, false);
-    }
+    if (route.tab) setViewSidebarHidden(route.tab, viewSidebarOpen);
   };
   const appThemeMode = normalizeAppThemeMode(effectiveSettings.app_theme);
   const goToView = (tab: ViewTab) => tab === 'settings' ? navigateToSettings() : navigate(viewHref(tab));

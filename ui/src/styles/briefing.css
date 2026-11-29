@@ -154,29 +154,6 @@
   .briefing-document__review--with-comments {
     grid-template-columns: minmax(0, 1fr);
   }
-
-  .feedback-collection-shell {
-    flex-direction: column;
-    height: auto;
-  }
-
-  .feedback-collections-sidebar {
-    width: 100% !important;
-    min-width: 0;
-    max-height: 40vh;
-    border-right: none;
-    border-bottom: 1px solid var(--neutral-alpha-06);
-  }
-
-  .view-sidebar__resize-handle {
-    display: none;
-  }
-
-  .feedback-collection-shell__content {
-    height: auto;
-    min-height: 50vh;
-    padding: var(--space-3);
-  }
 }
 
 .briefing-empty, .briefing-error { margin: 0; font-size: var(--text-sm); }
@@ -570,7 +547,6 @@ textarea.briefing-directive__text {
 
 @media (max-width: 700px) {
   .feedback-collection-shell__content {
-    min-height: 50vh;
     padding: 0;
   }
 

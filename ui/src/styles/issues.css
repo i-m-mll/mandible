@@ -571,22 +571,6 @@
 }
 
 @media (max-width: 760px) {
-  .artifacts-view {
-    flex-direction: column;
-  }
-
-  .artifacts-sidebar {
-    width: 100% !important;
-    max-width: none;
-    min-height: 220px;
-    border-right: 0;
-    border-bottom: 1px solid var(--neutral-alpha-06);
-  }
-
-  .artifacts-view .sidebar-drag-handle {
-    display: none;
-  }
-
   .artifact-detail__kv > div,
   .artifact-detail__list-item {
     grid-template-columns: 1fr;
@@ -874,28 +858,6 @@
   }
 }
 
-@media (max-width: 700px) {
-  .issues-view {
-    flex-direction: column;
-    height: auto;
-  }
-
-  .issues-tree {
-    width: 100%;
-    min-width: 0;
-    max-height: 40vh;
-    border-right: none;
-    border-bottom: 1px solid var(--neutral-alpha-06);
-  }
-
-  .view-sidebar__resize-handle {
-    display: none;
-  }
-
-  .issues-detail {
-    min-height: 50vh;
-  }
-}
 
 /* Linked issue/session chips */
 .linked-chips {

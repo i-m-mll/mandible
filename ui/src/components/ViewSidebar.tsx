@@ -1,6 +1,8 @@
-import { type ReactNode, type Ref, useId } from 'react';
+import { type ReactNode, type Ref, useCallback, useId, useLayoutEffect, useState } from 'react';
 import { useAppShell } from '../app-shell';
 import { useSidebarResize } from '../hooks/useSidebarResize';
+import { useStackedSidebarHeight } from '../hooks/useStackedSidebarHeight';
+import { OverflowEdgeFades } from './shared/OverflowFade';
 import { ResizeSeparator } from './shared/ResizeSeparator';
 
 // Shared view-sidebar container (issue e29a8c5). Owns the frame element, the
@@ -90,7 +92,22 @@ export function ViewSidebar(props: ViewSidebarProps): JSX.Element | null {
     storageKey: props.storageKey,
   }, !viewSidebarLayout);
   const layout = viewSidebarLayout ?? standalone.layout;
-  const overlay = viewSidebarLayout?.presentation === 'overlay';
+  const presentation = viewSidebarLayout?.presentation ?? 'dock';
+  const stacked = presentation === 'stacked';
+  const [frame, setFrame] = useState<HTMLElement | null>(null);
+  const [body, setBody] = useState<HTMLDivElement | null>(null);
+  const stackedHeight = useStackedSidebarHeight(props.storageKey, stacked ? frame : null);
+  const [scroller, setScroller] = useState<HTMLElement | null>(null);
+  useLayoutEffect(() => {
+    const next = stacked && body ? body.querySelector<HTMLElement>(':scope > .sidebar-tree') ?? body : null;
+    if (next !== scroller) setScroller(next);
+  });
+  const { containerRef } = props;
+  const setFrameRef = useCallback((node: HTMLElement | null) => {
+    setFrame(node);
+    if (typeof containerRef === 'function') containerRef(node);
+    else if (containerRef) (containerRef as { current: HTMLElement | null }).current = node;
+  }, [containerRef]);
 
   if (props.hidden) return null;
 
@@ -105,32 +122,40 @@ export function ViewSidebar(props: ViewSidebarProps): JSX.Element | null {
   return (
     <Frame
       id={id}
-      ref={props.containerRef as Ref<HTMLDivElement> & Ref<HTMLElement>}
+      ref={setFrameRef as Ref<HTMLDivElement> & Ref<HTMLElement>}
       className={cls}
       data-app-surface="sidebar"
-      data-layout={overlay ? 'overlay' : undefined}
+      data-layout={stacked ? 'stacked' : undefined}
       hidden={!layout.open}
       aria-label={props.ariaLabel}
-      style={{ width: `${layout.size}px`, flexShrink: 0 }}
+      style={stacked
+        ? { height: stackedHeight.layout ? `${stackedHeight.layout.size}px` : undefined, flexShrink: 0 }
+        : { width: `${layout.size}px`, flexShrink: 0 }}
     >
       {/* Handle is the FIRST child and absolutely positioned on the right edge
           (via `.view-sidebar__resize-handle`), so it never participates in flex
           layout and never orphans when hidden. */}
-      {layout.open && !overlay ? (
+      {layout.open && !stacked ? (
         <ResizeSeparator className="sidebar-drag-handle view-sidebar__resize-handle"
           label={`Resize ${props.ariaLabel} sidebar`} controls={id} direction={1} layout={layout}
           onPreview={previewViewSidebarWidth ?? standalone.setPreview}
           onResize={viewSidebarLayout ? setViewSidebarWidth : standalone.setWidth} />
+      ) : null}
+      {stacked && stackedHeight.layout ? (
+        <ResizeSeparator className="view-sidebar__stack-handle" label={`Resize ${props.ariaLabel} sidebar`} controls={id}
+          axis="y" direction={1} layout={stackedHeight.layout}
+          onPreview={stackedHeight.setPreview} onResize={stackedHeight.setHeight} />
       ) : null}
       {props.header !== undefined || props.scrollBody || props.contentLayout ? (
         <>
           {props.header !== undefined ? (
             <div className="view-sidebar__header">{props.header}</div>
           ) : null}
-          <div className={bodyCls}>{props.children}</div>
+          <div ref={setBody} className={bodyCls}>{props.children}</div>
           {props.footer !== undefined ? (
             <div className={footerCls}>{props.footer}</div>
           ) : null}
+          {stacked ? <OverflowEdgeFades scroller={scroller} className="view-sidebar__fade" /> : null}
         </>
       ) : (
         <>
