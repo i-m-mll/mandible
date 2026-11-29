@@ -57,15 +57,14 @@ export function OverflowFade({ children, className = '', lines = 10, direction =
  * Paints the vertical overflow fades of `scroller` without wrapping it: the caller keeps its native scroll box and
  * content geometry, and positions the returned edges over the scroller.
  */
-export function OverflowEdgeFades({ scroller, below: paintBelow = true, className = '' }: {
+export function OverflowEdgeFades({ scroller, className = '' }: {
   scroller: HTMLElement | null;
-  below?: boolean;
   className?: string;
 }): JSX.Element {
   const { above, below } = useOverflowEdges(scroller, 'vertical');
   return <>
     <div aria-hidden="true" className={`overflow-fade-edge overflow-fade-edge--above${above ? ' overflow-fade-edge--visible' : ''}${className ? ` ${className}` : ''}`} />
-    {paintBelow ? <div aria-hidden="true" className={`overflow-fade-edge overflow-fade-edge--below${below ? ' overflow-fade-edge--visible' : ''}${className ? ` ${className}` : ''}`} /> : null}
+    <div aria-hidden="true" className={`overflow-fade-edge overflow-fade-edge--below${below ? ' overflow-fade-edge--visible' : ''}${className ? ` ${className}` : ''}`} />
   </>;
 }
 

@@ -76,6 +76,11 @@
   bottom: calc(var(--detail-pane-scroll-bottom, 0px) + var(--detail-pane-overlay-footer-height, 0px));
 }
 
+/* Content fades out at the floating control's top edge, as at the bottom of the pane. */
+.detail-pane-shell--overlay-control .detail-pane-shell__fade.overflow-fade-edge--below {
+  bottom: var(--detail-pane-overlay-visual-inset, 0px);
+}
+
 .detail-pane-shell__overlay-host {
   position: absolute;
   inset: 0;
