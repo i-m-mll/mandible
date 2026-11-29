@@ -42,7 +42,7 @@ describe('dashboard API GET cache', () => {
   });
 
   it('does not cache a preference GET that started before a successful PUT', async () => {
-    const value = { pins: {}, briefingTopLevelIds: null, projectOrder: [], categories: {} };
+    const value = { pins: {}, briefingTopLevelIds: null, projectOrder: [], categories: {}, sorts: {} };
     const initial = { version: 1, key: 'sidebar_order', value, revision: 1 };
     let finish!: (response: Response) => void;
     vi.stubGlobal('fetch', vi.fn((_url, init) => init?.method === 'PUT'

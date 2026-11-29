@@ -1555,7 +1555,7 @@ export async function updateManagedChatDefaults(value: ManagedChatDefaults): Pro
   return parseManagedChatDefaults(snapshot.value);
 }
 
-export type { SidebarCategory, SidebarOrderPreferenceValue, SidebarOrderPreference, SidebarPinView } from '../../src/contracts';
+export type { SidebarCategory, SidebarOrderPreferenceValue, SidebarOrderPreference, SidebarPinView, SidebarSectionSort } from '../../src/contracts';
 
 function parseSidebarOrderPreference(payload: unknown): SidebarOrderPreference {
   const isRecord = (candidate: unknown): candidate is Record<string, unknown> => Boolean(candidate)

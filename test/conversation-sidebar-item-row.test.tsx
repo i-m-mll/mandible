@@ -54,7 +54,7 @@ beforeEach(async () => {
   Object.defineProperty(window, 'localStorage', { value: storage, configurable: true });
   vi.spyOn(api, 'listCanonicalProjects').mockResolvedValue([]);
   vi.spyOn(api, 'getSidebarOrderPreference').mockResolvedValue({
-    version: 1, key: 'sidebar_order', value: { pins: {}, briefingTopLevelIds: null, projectOrder: [], categories: {} }, revision: 0,
+    version: 1, key: 'sidebar_order', value: { pins: {}, briefingTopLevelIds: null, projectOrder: [], categories: {}, sorts: {} }, revision: 0,
   });
   vi.spyOn(api, 'updateSidebarOrderPreference').mockImplementation(async (value, revision) => ({
     version: 1, key: 'sidebar_order', value, revision: revision + 1,
@@ -224,7 +224,7 @@ describe('conversation sidebar labeled-item rows', () => {
       return serverRows.find((row) => row.id === id)!;
     });
     vi.mocked(api.getConversations).mockResolvedValue({ conversations: [existingPinnedConversation], total: 1 });
-    let savedSidebarOrder: api.SidebarOrderPreferenceValue = { pins: {}, briefingTopLevelIds: null, projectOrder: [], categories: {} };
+    let savedSidebarOrder: api.SidebarOrderPreferenceValue = { pins: {}, briefingTopLevelIds: null, projectOrder: [], categories: {}, sorts: {} };
     vi.mocked(api.getSidebarOrderPreference).mockImplementation(async () => ({
       version: 1, key: 'sidebar_order', value: savedSidebarOrder, revision: savedSidebarOrder.pins.chat ? 1 : 0,
     }));
@@ -255,7 +255,7 @@ describe('conversation sidebar labeled-item rows', () => {
     fireEvent.click(pin);
 
     await waitFor(() => expect(api.updateSidebarOrderPreference).toHaveBeenCalledWith({
-      pins: { chat: [existingPinnedConversation.id, conversation.id] }, briefingTopLevelIds: null, projectOrder: [], categories: {},
+      pins: { chat: [existingPinnedConversation.id, conversation.id] }, briefingTopLevelIds: null, projectOrder: [], categories: {}, sorts: {},
     }, 0));
     expect(updateConversation).not.toHaveBeenCalledWith(conversation.id, { starred: true });
     const unpin = await screen.findByRole('button', { name: `Unpin ${conversation.title}` });

@@ -9,6 +9,7 @@ import {
   type SidebarOrderPreference,
   type SidebarOrderPreferenceValue,
   type SidebarPinView,
+  type SidebarSectionSort,
 } from "./contracts.js";
 
 export type HostAppTheme = "system" | "light" | "dark";
@@ -110,6 +111,21 @@ function normalizeSidebarCategories(value: unknown): SidebarCategory[] | null {
   return result;
 }
 
+const MAX_SIDEBAR_SECTION_KEY = 512;
+const SIDEBAR_SECTION_SORT = /^(?:manual|natural|.+:(?:asc|desc))$/;
+
+/** A view's section order choices, or null when malformed: bounded keys, each naming a sort or `manual`. */
+function normalizeSidebarSectionSorts(value: unknown): Record<string, SidebarSectionSort> | null {
+  if (!isRecord(value)) return null;
+  const entries = Object.entries(value);
+  if (entries.length > MAX_ORDERED_SIDEBAR_IDS) return null;
+  for (const [key, sort] of entries) {
+    if (!key.trim() || key.length > MAX_SIDEBAR_SECTION_KEY) return null;
+    if (typeof sort !== "string" || sort.length > MAX_SIDEBAR_SECTION_KEY || !SIDEBAR_SECTION_SORT.test(sort)) return null;
+  }
+  return Object.fromEntries(entries) as Record<string, SidebarSectionSort>;
+}
+
 /** Views whose pins referred to rows that no longer exist; their saved pins are dropped. */
 const RETIRED_SIDEBAR_PIN_VIEWS: ReadonlySet<string> = new Set(["work"]);
 
@@ -141,7 +157,19 @@ export function normalizeSidebarOrderPreferenceValue(value: unknown): SidebarOrd
       categories[view as SidebarPinView] = normalized;
     }
   }
-  return { pins, briefingTopLevelIds, projectOrder, categories };
+  // Section sorts arrived within version 2; a file written before them has none.
+  const sorts: Partial<Record<SidebarPinView, Record<string, SidebarSectionSort>>> = {};
+  if (value.sorts !== undefined) {
+    if (!isRecord(value.sorts)) return null;
+    for (const [view, choices] of Object.entries(value.sorts)) {
+      if (RETIRED_SIDEBAR_PIN_VIEWS.has(view)) continue;
+      if (!(SIDEBAR_PIN_VIEWS as readonly string[]).includes(view)) return null;
+      const normalized = normalizeSidebarSectionSorts(choices);
+      if (normalized === null) return null;
+      sorts[view as SidebarPinView] = normalized;
+    }
+  }
+  return { pins, briefingTopLevelIds, projectOrder, categories, sorts };
 }
 
 type SidebarOrderFile = {
@@ -156,7 +184,7 @@ function emptySidebarOrderFile(userId: string): SidebarOrderFile {
     version: 2,
     userId,
     revision: 0,
-    value: { pins: {}, briefingTopLevelIds: null, projectOrder: [], categories: {} },
+    value: { pins: {}, briefingTopLevelIds: null, projectOrder: [], categories: {}, sorts: {} },
   };
 }
 
