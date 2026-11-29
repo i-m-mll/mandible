@@ -8,8 +8,7 @@ import { createElement } from 'react';
 
 import { __resetBrowserSessionForTests } from '../ui/src/client-auth-token';
 import type { InstanceInfo } from '../ui/src/api';
-import { ProjectsView } from '../ui/src/views/projects/ProjectsView';
-import { branchFixture, repoFixture } from './helpers/projects-fixtures';
+import { RoutedProjectsView, branchFixture, repoFixture } from './helpers/projects-fixtures';
 
 const copiedPreview: InstanceInfo = {
   role: 'preview',
@@ -78,9 +77,9 @@ it('keeps copied project metadata writable while gating host Git operations', as
     },
     onRescan,
     instance: copiedPreview,
-    params: { repo: 'copied-repo', branch: 'feature/copied', compare: 'base..feature' },
   };
-  const view = render(createElement(ProjectsView, props));
+  window.history.replaceState(null, '', '/projects?repo=copied-repo&branch=feature/copied&compare=base..feature');
+  const view = render(createElement(RoutedProjectsView, props));
 
   const addProject = screen.getByRole('button', { name: 'Add project' }) as HTMLButtonElement;
   const pushAll = screen.getByRole('button', { name: 'Push all' }) as HTMLButtonElement;
@@ -93,20 +92,21 @@ it('keeps copied project metadata writable while gating host Git operations', as
   expect(onRescan).not.toHaveBeenCalled();
   fireEvent.click(pushAll);
 
-  view.rerender(createElement(ProjectsView, { ...props, sidebarHidden: true }));
+  view.rerender(createElement(RoutedProjectsView, { ...props, sidebarHidden: true }));
   expect(screen.queryByRole('complementary', { name: 'Projects' })).toBeNull();
-  view.rerender(createElement(ProjectsView, props));
+  view.rerender(createElement(RoutedProjectsView, props));
   const projectMenu = () => fireEvent.click(screen.getByRole('button', { name: 'Project actions for Copied repo' }));
   projectMenu();
   expect(screen.getByRole('menuitem', { name: 'Push Copied repo' }).getAttribute('aria-disabled')).toBe('true');
-  vi.stubGlobal('prompt', vi.fn(() => 'Renamed copied repo'));
   fireEvent.click(screen.getByRole('menuitem', { name: 'Rename Copied repo' }));
+  fireEvent.change(await screen.findByRole('textbox', { name: 'Project name' }), { target: { value: 'Renamed copied repo' } });
+  fireEvent.click(screen.getByRole('button', { name: 'Rename' }));
   await waitFor(() => expect(requests).toContainEqual({ path: '/api/repos/copied-repo', method: 'PUT' }));
 
   await screen.findByRole('button', { name: 'Project actions for Renamed copied repo' });
   fireEvent.click(screen.getByRole('button', { name: 'Project actions for Renamed copied repo' }));
-  vi.stubGlobal('confirm', vi.fn(() => true));
   fireEvent.click(screen.getByRole('menuitem', { name: 'Remove Renamed copied repo' }));
+  fireEvent.click(await screen.findByRole('button', { name: 'Remove' }));
   await waitFor(() => expect(requests).toContainEqual({ path: '/api/repos/copied-repo', method: 'DELETE' }));
 
   window.dispatchEvent(new Event('focus'));
