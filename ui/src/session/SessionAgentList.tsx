@@ -149,6 +149,7 @@ export function SessionAgentList({
                 hover={(
                   <>
                     {child.model && <span className="session-list__fact">{child.model}</span>}
+                    {child.effort && <span className="session-list__fact">{child.effort}</span>}
                     {!markAtRest && mark}
                   </>
                 )}

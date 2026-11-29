@@ -154,11 +154,11 @@ export function sessionDescendants(
     for (const parent of frontier) {
       if (!parent.conversationId) continue;
       const parentTarget = sessionConversationTarget(parent.key, "parent");
-      const rows = db.prepare(`SELECT c.source, c.session_id, c.agent_id, c.model FROM conversations c
+      const rows = db.prepare(`SELECT c.source, c.session_id, c.agent_id, c.model, c.effort FROM conversations c
         JOIN conversations parent ON parent.id = c.parent_conversation_id
         WHERE ${parentTarget.where}
         ORDER BY c.started_at ASC, c.id ASC`).all(...parentTarget.params) as Array<{
-          source: string; session_id: string; agent_id: string | null; model: string | null;
+          source: string; session_id: string; agent_id: string | null; model: string | null; effort: string | null;
         }>;
       for (const row of rows) {
         const key = conversationAgentRef(row);
@@ -166,7 +166,7 @@ export function sessionDescendants(
         if (depth > SESSION_DESCENDANT_DEPTH_LIMIT || items.length >= SESSION_DESCENDANT_COUNT_LIMIT) return { items, truncated: true };
         seen.add(key);
         const summary = summarizeSessionKey(db, key);
-        items.push({ ...summary, parent_id: parent.key, depth, model: row.model });
+        items.push({ ...summary, parent_id: parent.key, depth, model: row.model, effort: row.effort });
         next.push({ key, conversationId: summary.conversation_id });
       }
     }

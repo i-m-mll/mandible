@@ -1652,7 +1652,7 @@ describe("v257 antigravity provider", () => {
       }
       const kept = db.prepare("SELECT * FROM conversations WHERE id = 'kept'").get();
 
-      migrate(db);
+      migrate(db, 257);
 
       expect(db.prepare("SELECT id FROM conversations ORDER BY id").all()).toEqual([{ id: "child" }, { id: "kept" }]);
       expect(db.prepare("SELECT * FROM conversations WHERE id = 'kept'").get()).toEqual(kept);
