@@ -136,7 +136,6 @@ export const COMMAND_CATALOGUE = {
   'briefing.clear': { title: 'Clear', scope: 'briefing' },
   'briefing.copyResultId': { title: 'Copy result ID', scope: 'briefing', display: busy('Copy result ID', 'Copied result ID') },
   'briefing.toggleSource': { title: 'Toggle source', scope: 'briefing', display: toggle('Hide source', 'Show source') },
-  'briefing.details': { title: 'Details', scope: 'briefing' },
 
   'spaces.arrangeAll': { title: 'Arrange all', scope: 'spaces' },
   'spaces.arrangeSelected': { title: 'Re-layout selected', scope: 'spaces' },

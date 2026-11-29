@@ -1,6 +1,7 @@
 import { Icon } from '../icons/Icon';
 import { FadeText } from '@window-shell/react/indicators';
 import { Children, isValidElement, type ReactNode, type MouseEvent as ReactMouseEvent } from 'react';
+import { appTip } from './AppHoverTips';
 import { ContextualAction } from './ContextualAction';
 import { DisclosureChevronIcon } from './DisclosureChevronIcon';
 import { SidebarDisclosureRegion } from './SidebarDisclosureRegion';
@@ -21,9 +22,11 @@ type SidebarGroupNodeCommonProps = {
   headingDescription?: string;
   expanded: boolean;
   onToggle(): void;
+  /** The node's own detail: the leading hover action opens it, and the header shows while it is open. */
   selection?: {
     selected: boolean;
     label: string;
+    icon: ReactNode;
     onSelect(): void;
   };
   children: ReactNode;
@@ -91,9 +94,9 @@ export function SidebarGroupNode(props: SidebarGroupNodeProps): JSX.Element | nu
 }
 
 function SidebarGroupNodeFrame(props: SidebarGroupNodeProps): JSX.Element {
-  const { id, expanded, selection, children, bodyAs = 'div', bodyClassName = '', showDisclosure = true, canShowMore = false, loadingMore = false, onShowMore, testIds, drop } = props;
+  const { id, expanded, children, bodyAs = 'div', bodyClassName = '', canShowMore = false, loadingMore = false, onShowMore, testIds, drop } = props;
   const bodyId = `${id}-body`;
-  const controllerId = selection && showDisclosure ? `${id}-disclosure` : `${id}-heading`;
+  const controllerId = `${id}-heading`;
   const showMore = canShowMore && onShowMore ? (
     <button
       type="button"
@@ -178,10 +181,6 @@ export function SidebarGroupNodeHeader({
     if (target.closest('button, a, input, select, textarea, [role="button"]')) return;
     onToggle();
   };
-  const activateHeading = () => {
-    selection?.onSelect();
-    onToggle();
-  };
   return (
     <div
       className={`sidebar-group-node__header contextual-action-owner${selection?.selected ? ' sidebar-group-node__header--selected' : ''}`}
@@ -192,10 +191,9 @@ export function SidebarGroupNodeHeader({
         id={headingId}
         type="button"
         className="sidebar-group-node__heading"
-        aria-expanded={selection ? undefined : expanded}
-        aria-controls={selection ? undefined : controls}
+        aria-expanded={expanded}
+        aria-controls={controls}
         aria-current={selection?.selected ? 'page' : undefined}
-        aria-label={selection?.label}
         aria-description={headingDescription}
         data-testid={testIds?.heading}
         aria-describedby={reorder?.control['aria-describedby']}
@@ -203,7 +201,7 @@ export function SidebarGroupNodeHeader({
         tabIndex={tree?.tabIndex}
         {...tree && SIDEBAR_TREE_PRIMARY}
         onKeyDown={reorder?.control.onKeyDown}
-        onClick={activateHeading}
+        onClick={onToggle}
       >
         {leadingIcon ? <span className="sidebar-group-node__leading" aria-hidden="true">{leadingIcon}</span> : null}
         <FadeText as="strong">{label}</FadeText>
@@ -228,13 +226,23 @@ export function SidebarGroupNodeHeader({
           <SidebarReorderHandle binding={reorder} testId={testIds?.dragHandle} />
         </span>
       ) : null}
-      {action || overflow?.commands.length ? (
+      {selection || action || overflow?.commands.length ? (
         <span className={`sidebar-group-node__action-slot contextual-action-group${action?.persistentWhenExpanded && expanded ? ' contextual-action-group--persistent' : ''}`}>
+          {selection ? (
+            <ContextualAction
+              className="sidebar-group-node__action"
+              aria-label={selection.label}
+              {...appTip(selection.label)}
+              onClick={selection.onSelect}
+            >
+              {selection.icon}
+            </ContextualAction>
+          ) : null}
           {action ? (
             <ContextualAction
               className="sidebar-group-node__action"
               aria-label={action.label}
-              title={action.label}
+              {...appTip(action.label)}
               data-testid={testIds?.action}
               onClick={action.onPress}
             >

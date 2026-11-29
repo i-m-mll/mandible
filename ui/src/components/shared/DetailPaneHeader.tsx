@@ -109,6 +109,8 @@ type EntityDetailPaneHeaderProps = {
   presentation?: DetailPanePresentation;
   /** `ref` is the ambiguity-safe reference Copy ID copies; `link` is the entity's own route, which Copy link copies. */
   identity: { ref: string; link?: { entity: EntityKind; ref: string } };
+  /** Marks the entity's kind before its title, where the view alone does not tell it apart. */
+  icon?: ReactNode;
   title: ReactNode;
   titleId?: string;
   state?: DetailPaneHeaderState;
@@ -228,6 +230,7 @@ function CompactHeader({
 function EntityHeader({
   presentation = 'main',
   identity,
+  icon,
   title,
   titleId,
   state,
@@ -245,6 +248,7 @@ function EntityHeader({
         data-detail-pane-header-variant="entity"
         data-detail-pane-presentation={presentation}
       >
+        {icon && <span className="detail-pane-header__icon" aria-hidden="true">{icon}</span>}
         <FadeText as="h2" className="detail-pane-header__title">
           <span id={titleId}>{title}</span>
         </FadeText>

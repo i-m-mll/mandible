@@ -1,4 +1,4 @@
-import { type Dispatch, type SetStateAction, useMemo, useState } from 'react';
+import { type Dispatch, type SetStateAction, useMemo, useRef, useState } from 'react';
 
 import { ViewSidebar } from '../../components/ViewSidebar';
 import { VIEW_SIDEBAR_GEOMETRY } from '../../view-sidebar-geometry';
@@ -12,7 +12,7 @@ import {
   SidebarItemOverflowMenu,
   SidebarItemRow,
 } from '../../components/shared/SidebarItemRow';
-import type { MandibleCommand } from '../../commands';
+import { useRegisterCommands, type EntityCommand, type MandibleCommand } from '../../commands';
 import { appPath } from '../../../../src/app-routes';
 import { shortRouteId } from '../../routing';
 import {
@@ -264,6 +264,19 @@ export function CollectionsSidebar({
     );
   };
 
+  const selectGroupRef = useRef(onSelectGroup);
+  selectGroupRef.current = onSelectGroup;
+  const openGroupCommands = useMemo(() => new Map(groups.map((group): [string, EntityCommand] => [group.id, {
+    id: `briefingGroup.open:${group.id}`,
+    title: 'Open overview',
+    label: `Open ${group.name} overview`,
+    context: 'view',
+    icon: 'info',
+    enabled: true,
+    run: () => selectGroupRef.current?.(group),
+  }])), [groups]);
+  useRegisterCommands(useMemo(() => [...openGroupCommands.values()], [openGroupCommands]));
+
   const lifecycleCommand = (
     target: { kind: 'briefing' | 'group'; id: string; label: string; archived: boolean },
   ): MandibleCommand => ({
@@ -386,7 +399,8 @@ export function CollectionsSidebar({
         onToggle: () => fold.toggle(`group:${group.id}`),
         selection: {
           selected: selectedGroupId === group.id,
-          label: `Select Briefing group ${group.name}`,
+          label: `Open ${group.name} overview`,
+          icon: <Icon name="info" size={14} />,
           onSelect: () => onSelectGroup?.(group),
         },
         headingDescription: `${count} Briefing${count === 1 ? '' : 's'} in ${projection.selectedUpdate ? 'selected proposed update' : 'current layout'}`,
@@ -395,6 +409,7 @@ export function CollectionsSidebar({
         overflow: {
           label: `Briefing group actions for ${group.name}`,
           commands: [
+            openGroupCommands.get(group.id)!,
             lifecycleCommand({ kind: 'group', id: group.id, label: group.name, archived: group.archivedAt != null }),
             ...nodeCategoryCommands,
           ],
@@ -514,7 +529,6 @@ export function CollectionsSidebar({
           selectedId={selectedGroupId ? `group:${selectedGroupId}` : selectedCollectionId ? `briefing:${selectedCollectionId}` : null}
           onSelect={(top) => {
             if (top.kind === 'briefing') onSelect(top.entry);
-            if (top.kind === 'group') onSelectGroup?.(top.entry.group);
           }}
           arrangement={orderedArrangement}
           fold={fold}

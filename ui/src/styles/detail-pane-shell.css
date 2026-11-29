@@ -379,6 +379,13 @@
   border-bottom: 0;
 }
 
+.detail-pane-header--entity .detail-pane-header__icon {
+  display: inline-flex;
+  flex: none;
+  margin-right: -2px;
+  color: var(--text-secondary);
+}
+
 .detail-pane-header--entity .detail-pane-header__title {
   flex: 1 1 auto;
   min-width: 48px;

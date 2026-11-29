@@ -9,10 +9,7 @@ import { Icon, type IconName } from '../../components/icons/Icon';
 import { appTip } from '../../components/shared/AppHoverTips';
 import { ContextualAction } from '../../components/shared/ContextualAction';
 import { DetailPaneHeader } from '../../components/shared/DetailPaneHeader';
-import { DetailPaneMenuTrigger } from '../../components/shared/DetailPaneMenuTrigger';
-import { CommandMenuItems } from '../../components/shared/CommandMenuItems';
-import { command, useRegisterCommands } from '../../commands';
-import { DetailPaneModal } from '../../components/shared/DetailPaneModal';
+import { DetailPaneIconAction } from '../../components/shared/DetailPaneIconAction';
 import { DetailPaneNotice } from '../../components/shared/DetailPaneNotice';
 import { DetailPaneShell } from '../../components/shared/DetailPaneShell';
 import { SidebarBriefingBundleIcon, SidebarGroupNode } from '../../components/shared/SidebarGroupNode';
@@ -134,17 +131,10 @@ export function BriefingGroupDetail({
   const [collapsed, setCollapsed] = useState<ReadonlySet<string>>(new Set());
   const [openTrackedId, setOpenTrackedId] = useState<string | null>(null);
   const [historyOpen, setHistoryOpen] = useState(false);
-  const [moreOpen, setMoreOpen] = useState(false);
-  const [detailsOpen, setDetailsOpen] = useState(false);
   const historyButton = useRef<HTMLButtonElement>(null);
   const historyPanel = useRef<HTMLDivElement>(null);
-  const moreButton = useRef<HTMLButtonElement>(null);
-  const moreMenu = useRef<HTMLDivElement>(null);
   const historyStyle = useAnchoredMenu({
     open: historyOpen, anchorRef: historyButton, menuRef: historyPanel, onDismiss: () => setHistoryOpen(false),
-  });
-  const moreStyle = useAnchoredMenu({
-    open: moreOpen, anchorRef: moreButton, menuRef: moreMenu, onDismiss: () => setMoreOpen(false),
   });
 
   const selectedProposal = group.updates.find(update => update.id === selectedUpdateId);
@@ -241,33 +231,35 @@ export function BriefingGroupDetail({
     );
   };
 
-  const groupCommands = [command('briefing.details', { enabled: true, run: () => setDetailsOpen(true) })];
-  useRegisterCommands(groupCommands);
-
   return (
     <DetailPaneShell
       className="briefing-group-detail"
+      headerPlacement="frame"
       header={(
         <DetailPaneHeader
-          variant="compact"
-          title={group.name}
-          supportingMetadata={<DocumentCount count={documentCount} />}
-          actions={<>
+          variant="entity"
+          identity={{ ref: shortIdentityRef(group.id) }}
+          icon={<Icon name="briefingBundleExpanded" />}
+          title={<span {...appTip(group.name)}>{group.name}</span>}
+          menu={{ metadata: [
+            { label: 'Group', value: group.key },
+            { label: 'Documents', value: documentCount },
+            { label: 'Created', value: dateLabel(group.createdAt) },
+            { label: 'Updated', value: dateLabel(group.updatedAt) },
+            ...group.archivedAt ? [{ label: 'Archived', value: dateLabel(group.archivedAt) }] : [],
+            ...group.destinations.map(destination => ({
+              label: shortIdentityRef(destination.logicalArtifactId),
+              value: destination.routeKeys.join(', ') || destination.publicationMode,
+            })),
+          ] }}
+          actions={(
             <span {...appTip(history.length ? 'History' : 'No decisions yet')}>
-              <ContextualAction ref={historyButton} presentation="compact" aria-label="History" aria-haspopup="dialog"
+              <DetailPaneIconAction ref={historyButton} label="History" tip="History" aria-haspopup="dialog"
                 aria-expanded={historyOpen} disabled={history.length === 0} onClick={() => setHistoryOpen(open => !open)}>
                 <Icon name="history" />
-              </ContextualAction>
+              </DetailPaneIconAction>
             </span>
-            <DetailPaneMenuTrigger buttonRef={moreButton} label="More" expanded={moreOpen}
-              onClick={() => setMoreOpen(open => !open)} />
-            {moreOpen ? (
-              <div ref={moreMenu} className="detail-pane-menu app-anchored-menu" role="menu" aria-label="More"
-                popover="manual" style={moreStyle}>
-                <CommandMenuItems commands={groupCommands} onClose={() => setMoreOpen(false)} />
-              </div>
-            ) : null}
-          </>}
+          )}
         />
       )}
       bodyClassName="briefing-group-detail__body"
@@ -292,19 +284,6 @@ export function BriefingGroupDetail({
             </ul>
           </div>
         ) : null}
-        <DetailPaneModal open={detailsOpen} onClose={() => setDetailsOpen(false)} titleId={`${id}-details`}
-          title="Details" closeLabel="Close details" panelClassName="briefing-detail__metadata">
-          <dl>
-            <div><dt>Group</dt><dd>{group.key}</dd></div>
-            <div><dt>Created</dt><dd>{dateLabel(group.createdAt)}</dd></div>
-            <div><dt>Updated</dt><dd>{dateLabel(group.updatedAt)}</dd></div>
-            {group.archivedAt ? <div><dt>Archived</dt><dd>{dateLabel(group.archivedAt)}</dd></div> : null}
-            {group.destinations.map(destination => (
-              <div key={destination.logicalArtifactId}><dt>{shortIdentityRef(destination.logicalArtifactId)}</dt>
-                <dd>{destination.routeKeys.join(', ') || destination.publicationMode}</dd></div>
-            ))}
-          </dl>
-        </DetailPaneModal>
       </>}
     >
       <div className="briefing-group-detail__sections app-list-chrome">
