@@ -926,7 +926,7 @@ export function registerProviderRoutes(app: RouteRegistrar, reader: LedgerReader
     if (queryString(req, "download") === "1") {
       const logical = resolution.logical_artifact;
       const filename = target.value.custody.kind === "git" ? path.basename(target.value.custody.path)
-        : logical?.logical_name ?? (logical?.source_path ? path.basename(logical.source_path) : `artifact-${req.params.id}`);
+        : logical?.logical_name ?? (logical?.source_path ? path.basename(logical.source_path) : req.params.id.replace(/[^A-Za-z0-9._-]+/g, "-"));
       res.header?.("Content-Disposition", `attachment; filename*=UTF-8''${encodeURIComponent(filename)}`);
     }
     res.binary?.(read.bytes, target.value.blob.media_type ?? "application/octet-stream");
