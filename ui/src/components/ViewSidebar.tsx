@@ -1,4 +1,4 @@
-import { type ReactNode, type Ref, useCallback, useId, useState } from 'react';
+import { type ReactNode, type Ref, useCallback, useId, useLayoutEffect, useState } from 'react';
 import { useAppShell } from '../app-shell';
 import { useSidebarResize } from '../hooks/useSidebarResize';
 import { useStackedSidebarHeight } from '../hooks/useStackedSidebarHeight';
@@ -97,6 +97,11 @@ export function ViewSidebar(props: ViewSidebarProps): JSX.Element | null {
   const [frame, setFrame] = useState<HTMLElement | null>(null);
   const [body, setBody] = useState<HTMLDivElement | null>(null);
   const stackedHeight = useStackedSidebarHeight(props.storageKey, stacked ? frame : null);
+  const [scroller, setScroller] = useState<HTMLElement | null>(null);
+  useLayoutEffect(() => {
+    const next = stacked && body ? body.querySelector<HTMLElement>(':scope > .sidebar-tree') ?? body : null;
+    if (next !== scroller) setScroller(next);
+  });
   const { containerRef } = props;
   const setFrameRef = useCallback((node: HTMLElement | null) => {
     setFrame(node);
@@ -150,7 +155,7 @@ export function ViewSidebar(props: ViewSidebarProps): JSX.Element | null {
           {props.footer !== undefined ? (
             <div className={footerCls}>{props.footer}</div>
           ) : null}
-          {stacked ? <OverflowEdgeFades scroller={body} className="view-sidebar__fade" /> : null}
+          {stacked ? <OverflowEdgeFades scroller={scroller} className="view-sidebar__fade" /> : null}
         </>
       ) : (
         <>

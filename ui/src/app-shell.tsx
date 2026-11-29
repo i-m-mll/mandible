@@ -292,15 +292,15 @@ export function useRegisterAppRightSidebar(descriptor: AppRightSidebarDescriptor
   }, [active, descriptor, updateRightSidebar]);
 }
 
-const MAIN_MINIMUM_WIDTH = 202;
 
 type DrawerIntent = { open: boolean; width: number; minWidth?: number; maxWidth?: number };
 
 /**
- * The narrowest main area beside a docked view sidebar. The main area yields width down to this, then the sidebar
- * down to its minimum; below that the sidebar stacks above the main area.
+ * The narrowest main area. Beside a docked view sidebar the main area yields width down to this, then the sidebar down
+ * to its minimum; below that the sidebar stacks above the main area. At this width an issue's three-item metadata line
+ * has just wrapped to three lines.
  */
-export const STACKED_VIEW_SIDEBAR_MAIN_WIDTH = 260;
+export const MAIN_MINIMUM_WIDTH = 202;
 const stackedDrawer: DrawerLayout = { open: true, size: 0, min: 0, max: 0, presentation: 'stacked' };
 
 export function resolveAppFrameGeometry({ viewportWidth, railWidth, navigationWidth, viewSidebar, rightSidebar }: {
@@ -313,7 +313,7 @@ export function resolveAppFrameGeometry({ viewportWidth, railWidth, navigationWi
   const width = Math.max(0, viewportWidth - railWidth);
   const navigationOverhang = Math.max(0, navigationWidth - railWidth);
   const fit = (left: DrawerIntent | null) => fitPanes(
-    width, Math.max(left?.open ? STACKED_VIEW_SIDEBAR_MAIN_WIDTH : MAIN_MINIMUM_WIDTH, navigationOverhang), [
+    width, Math.max(MAIN_MINIMUM_WIDTH, navigationOverhang), [
       {
         open: left?.open ?? false,
         preferredSize: left?.width ?? 0,
