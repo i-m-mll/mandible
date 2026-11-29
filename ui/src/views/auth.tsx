@@ -85,6 +85,7 @@ import {
   type AuthChangeReport,
   type AuthDependencyProjection,
   type AuthExecutionAttempt,
+  type CandidateAcceptancePhase,
   type CandidateAcceptanceProjection,
   type AuthPublicationBlocker,
   type ProtectedBaseAudit,
@@ -590,9 +591,8 @@ function useNow(ticking: boolean): number {
   return now;
 }
 
-/** The run's state, and its elapsed time while it runs or its duration once it has finished. */
-function useAcceptanceSummary(acceptance: CandidateAcceptanceProjection | null): DetailPaneFooterSummary | undefined {
-  const now = useNow(acceptance?.state === 'running');
+/** The run's state, and its elapsed time at `now` while it runs or its duration once it has finished. */
+function acceptanceFooterSummary(acceptance: CandidateAcceptanceProjection | null, now: number): DetailPaneFooterSummary | undefined {
   if (!acceptance) return undefined;
   const step = acceptanceStep(acceptance);
   const end = acceptance.state === 'running' ? now : acceptance.finished_at;
@@ -600,8 +600,14 @@ function useAcceptanceSummary(acceptance: CandidateAcceptanceProjection | null):
   return { state: relabel(step, acceptanceTip(acceptance, step)), text };
 }
 
-/** The run's reason, warnings and per-stage timings. */
-function AcceptancePanel({ acceptance }: { acceptance: CandidateAcceptanceProjection }) {
+/** A finished phase's duration in tenths of a second; a running phase's elapsed time at `now` in whole seconds. */
+function phaseDuration(phase: CandidateAcceptancePhase, now: number): string {
+  if (phase.status === 'running') return `${Math.max(0, Math.floor((now - phase.started_at) / 1000))} s`;
+  return phase.elapsed_ms === null ? '' : acceptanceSeconds(phase.elapsed_ms);
+}
+
+/** The run's reason, warnings and per-stage timings at `now`. */
+function AcceptancePanel({ acceptance, now }: { acceptance: CandidateAcceptanceProjection; now: number }) {
   return (
     <div className="auth-acceptance">
       {acceptance.reason && <p className="auth-acceptance__reason">{acceptance.reason}</p>}
@@ -618,7 +624,7 @@ function AcceptancePanel({ acceptance }: { acceptance: CandidateAcceptanceProjec
               <tr key={phase.name} className={phase.status === 'failed' ? 'auth-acceptance__phase--failed' : undefined}>
                 <th scope="row">{phase.name.replaceAll('_', ' ')}</th>
                 <td><StatusIndicator entry={stepState(phase.status)} display="icon" /></td>
-                <td>{phase.elapsed_ms === null ? '' : acceptanceSeconds(phase.elapsed_ms)}</td>
+                <td>{phaseDuration(phase, now)}</td>
                 <td>{phase.expected_ms === null ? '' : acceptanceSeconds(phase.expected_ms)}</td>
               </tr>
             ))}
@@ -1107,7 +1113,8 @@ function AuthRequestDetail({
   const statusEntry = getStatusEntry(request);
   const runtimeVerification = mergedConvergence(request)?.runtime_verification;
   const acceptance = request.candidate_acceptance ?? null;
-  const acceptanceSummary = useAcceptanceSummary(acceptance);
+  const acceptanceNow = useNow(acceptance?.state === 'running');
+  const acceptanceSummary = acceptanceFooterSummary(acceptance, acceptanceNow);
   const baseAudit = status === 'pending' ? request.base_audit ?? null : null;
   const foldConflict = useMemo(() => createConsoleFold(foldMergeConflict, false), []);
   const mergeConflict = status === 'executing' && foldConflict(consoleOutput);
@@ -1338,7 +1345,7 @@ function AuthRequestDetail({
   const footerTabs: DetailPaneFooterTab[] = [
     ...(acceptance ? [{
       id: 'acceptance', label: 'Acceptance', icon: 'custodyPackage' as const, summary: acceptanceSummary,
-      panel: <AcceptancePanel acceptance={acceptance} />,
+      panel: <AcceptancePanel acceptance={acceptance} now={acceptanceNow} />,
     }] : []),
     {
       id: 'actions', label: 'Actions on merge', icon: 'tasks',

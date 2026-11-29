@@ -90,7 +90,7 @@ function storedPhases(text: string | null): CandidateAcceptancePhase[] {
   const value = text ? JSON.parse(text) as unknown : null;
   if (!value || typeof value !== "object" || Array.isArray(value)) return [];
   return Object.entries(value as Record<string, { status?: unknown; elapsed_ms?: unknown; expected_ms?: unknown }>).map(([name, phase]) => ({
-    name, status: String(phase?.status ?? "unknown"),
+    name, status: phase?.status === "passed" ? "passed" : "failed",
     elapsed_ms: typeof phase?.elapsed_ms === "number" ? phase.elapsed_ms : null,
     expected_ms: typeof phase?.expected_ms === "number" ? phase.expected_ms : null,
   }));
@@ -164,7 +164,7 @@ export function candidateAcceptanceRefusal(acceptance: CandidateAcceptanceProjec
 export class CandidateAcceptanceRuns {
   private chain: Promise<void> = Promise.resolve();
   private readonly waiting = new Map<string, { candidate: CandidateAcceptanceCandidate; input: () => Omit<CandidateAcceptanceInput, "signal"> }>();
-  private active: { requestId: string; pinSha: string; recordId: string; controller: AbortController; phases: Map<string, { status: string; started_at: number; elapsed_ms: number | null }> } | null = null;
+  private active: { requestId: string; pinSha: string; recordId: string; controller: AbortController; phases: Map<string, { status: AcceptancePhaseEvent["status"]; started_at: number; elapsed_ms: number | null }> } | null = null;
   private stopped = false;
   private paused = false;
 
@@ -183,12 +183,14 @@ export class CandidateAcceptanceRuns {
       .run(this.now(), CANDIDATE_ACCEPTANCE_INTERRUPTED);
   }
 
-  /** The running run's phases so far; a running phase reports its elapsed time until now. */
+  /** The running run's phases so far. */
   livePhases(requestId: string): CandidateAcceptancePhase[] {
     if (this.active?.requestId !== requestId) return [];
-    const now = this.now();
-    return [...this.active.phases].map(([name, phase]) => ({ name, status: phase.status,
-      elapsed_ms: phase.elapsed_ms ?? now - phase.started_at, expected_ms: ACCEPTANCE_STAGES[name as AcceptancePhaseName]?.expectedMs ?? null }));
+    return [...this.active.phases].map(([name, phase]) => {
+      const expected_ms = ACCEPTANCE_STAGES[name as AcceptancePhaseName]?.expectedMs ?? null;
+      return phase.status === "running" ? { name, status: phase.status, started_at: phase.started_at, expected_ms }
+        : { name, status: phase.status, elapsed_ms: phase.elapsed_ms, expected_ms };
+    });
   }
 
   running() {
