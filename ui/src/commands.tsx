@@ -40,6 +40,17 @@ export type RegistryCommand = CatalogueCommand | EntityCommand;
 /** What a menu shows: a registry command, or an item of one row's menu, which has no shortcut. */
 export type MandibleCommand = RegistryCommand | (Command<string, CommandContext> & Offered & { readonly shortcut?: never });
 
+/** A run of a menu's items, set apart from the next; `choices` when its checked items are one choice among them. */
+export type CommandMenuGroup = { readonly commands: readonly CommandMenuEntry[]; readonly choices?: boolean };
+
+/** A menu item that opens a submenu of `groups` in place of running. */
+export type SubmenuCommand = Pick<Command<string, CommandContext>, 'id' | 'title' | 'label'> & Pick<Offered, 'icon'> & {
+  readonly submenu: readonly CommandMenuGroup[];
+};
+
+/** What one menu item shows: a command, or a submenu of commands. */
+export type CommandMenuEntry = MandibleCommand | SubmenuCommand;
+
 type CommandState = { readonly enabled: boolean; readonly reason?: string };
 
 export type CommandRuntime<Id extends CatalogueId> = CommandState & Pick<Offered, 'available' | 'checked' | 'icon'> & {
