@@ -1,5 +1,6 @@
 import * as z from "zod";
 import type { AuthRequestStatus } from "../contracts.js";
+import type { AuthReturnCause } from "../types.js";
 import type { RegisteredRoute } from "./wake/types.js";
 
 /**
@@ -58,7 +59,8 @@ export interface OutcomeReport {
   merge_commit: string | null;
   /** The rejection reason, the first error line, or the superseding request, by status. */
   reason: string | null;
-  review_submission_id?: string;
+  /** Why a `returned` request went back to its agent. */
+  return_cause?: AuthReturnCause;
   steps: OutcomeStep[];
   /**
    * Issue 9395f25 — the landed issues a completed merge left open, kept open

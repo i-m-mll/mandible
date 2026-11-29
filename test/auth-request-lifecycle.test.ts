@@ -11,6 +11,7 @@ import { ClientAuthenticator } from "../src/client-auth/authenticator.js";
 import { Router } from "../src/server.js";
 import { uniqueMissingPath } from "./helpers/auth-queue-fixtures.js";
 import { registerAuthRoutes } from "../src/routes/auth.js";
+import { registerWorkUnitRoutes } from "../src/routes/work-units.js";
 import { setDb } from "../src/db.js";
 import { authenticatedTestRouter } from "./helpers/authenticated-router.js";
 import { AUTH_COMMAND_REVIEW, AUTH_MERGE_REVIEW } from "./helpers/auth-queue-fixtures.js";
@@ -373,6 +374,51 @@ describe("auth request immutable lifecycle", () => {
     expect(db.prepare("SELECT auth_request_id FROM work_units WHERE id = ?")
       .get(original.custody_work_unit_id!)).toEqual({ auth_request_id: resubmitted.id });
     expect((await queue.getRequest(original.id))?.status).toBe("withdrawn");
+  });
+
+  // Issue 52da308 — a pending merge request's head branch is at its reviewed head.
+  it("returns a request whose head branch moved, at any read, and lets the agent supersede it", async () => {
+    const repo = createAuthCheckRepo();
+    const { db, queue, submit } = requesterFixture(repo, "agent:claude:root-session:child-agent");
+    registerWorkRepo(db, repo);
+    const branch = "feature/original";
+    commitOnBranch(repo, branch, { "a.txt": "a\n" });
+    const candidate = async () => {
+      const metadata = await computeAuthMergeReviewMetadata(repo, "main", branch);
+      return { cwd: repo, target_repo_root: repo, merge_head_sha: metadata.changeReport.comparison.head_sha, change_report: metadata.changeReport };
+    };
+    const original = await submit(await candidate());
+    const reviewed = original.merge_head_sha!;
+
+    writeFile(repo, "base.txt", "base\n");
+    git(repo, ["add", "base.txt"]);
+    git(repo, ["commit", "-m", "Advance main"]);
+    expect((await queue.getRequest(original.id))?.status).toBe("pending");
+
+    git(repo, ["checkout", branch]);
+    writeFile(repo, "a.txt", "revised\n");
+    git(repo, ["commit", "-am", "Revise"]);
+    git(repo, ["checkout", "main"]);
+    const moved = git(repo, ["rev-parse", branch]);
+    const preview = new AuthQueue({ db, allowExternalEffects: false, backgroundMaintenance: false });
+    try { expect((await preview.getRequest(original.id))?.status).toBe("pending"); }
+    finally { await preview.dispose(); }
+
+    setDb(db);
+    const router = new Router();
+    registerWorkUnitRoutes(router, {} as never, vi.fn(), { authQueue: queue });
+    await router.invoke({ method: "POST", url: "/api/work-units/activate", body: { issue_id: "f15617a", repo_id: "mandible", branch } });
+    expect(queue.getRequestExact(original.id)?.status).toBe("returned");
+    expect(db.prepare("SELECT recipient_id FROM notifications WHERE subject_id = ?").all(original.id)).toEqual([{ recipient_id: "root-session" }]);
+    expect((await queue.listPending()).map(request => request.id)).not.toContain(original.id);
+    const cause = { kind: "head_moved", from_sha: reviewed, to_sha: moved };
+    expect(queue.listLifecycleEvents(original.id).at(-1)).toMatchObject({ event_type: "returned", return_cause: cause, authority_path: "system" });
+    expect(createOutcomeReporter(db)(original.id)).toMatchObject({ status: "returned", return_cause: cause });
+
+    const replacement = await submit({ ...await candidate(), supersedes_request_id: original.id,
+      expected_revision: queue.lifecycleRevision(original.id)!, expected_custody_generation: 1 });
+    expect(replacement.status).toBe("pending");
+    expect((await queue.getRequest(original.id))?.status).toBe("superseded");
   });
 
   it("keeps rejected delivery work units bound and blocks resubmission", async () => {

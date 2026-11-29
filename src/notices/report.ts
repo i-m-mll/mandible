@@ -3,6 +3,7 @@ import { FINALIZER_STEP_NAMES } from "../auth-queue.js";
 import { extractSuccessfulMergeCommitSha } from "../auth-signature-verification.js";
 import { TEARDOWN_NOT_MERGED } from "../declared-preview-teardown.js";
 import type { Db } from "../db.js";
+import type { AuthReturnCause } from "../types.js";
 import type { IssueAccounting } from "../contracts.js";
 import { currentHolds } from "../landed-issues.js";
 import { shortRef } from "../entity-refs.js";
@@ -163,6 +164,13 @@ function leftOpen(db: Db, accountingJson: string | null): OutcomeReport["left_op
   ];
 }
 
+type ReturnRow = { reason: string | null; review_submission_id: string | null; head_moved_from_sha: string | null; head_moved_to_sha: string | null };
+
+function returnCause(row: ReturnRow): AuthReturnCause {
+  if (row.review_submission_id) return { kind: "review_submission", review_submission_id: row.review_submission_id };
+  return { kind: "head_moved", from_sha: row.head_moved_from_sha!, to_sha: row.head_moved_to_sha };
+}
+
 /** The outcome reporter over `db`: what a settled request did, step by step. */
 export function createOutcomeReporter(db: Db): OutcomeReporter {
   const requestQuery = db.prepare(
@@ -174,7 +182,8 @@ export function createOutcomeReporter(db: Db): OutcomeReporter {
     `SELECT reason FROM auth_request_lifecycle_events
      WHERE auth_request_id = ? AND event_type = 'rejected' ORDER BY revision DESC LIMIT 1`,
   );
-  const returnQuery = db.prepare(`SELECT reason, review_submission_id FROM auth_request_lifecycle_events
+  const returnQuery = db.prepare(`SELECT reason, review_submission_id, head_moved_from_sha, head_moved_to_sha
+    FROM auth_request_lifecycle_events
     WHERE auth_request_id = ? AND event_type = 'returned' ORDER BY revision DESC LIMIT 1`);
   const actionsQuery = db.prepare(
     `SELECT a.kind, COALESCE(i.short_id, a.target_issue_ref) AS issue, a.state,
@@ -192,7 +201,7 @@ export function createOutcomeReporter(db: Db): OutcomeReporter {
     const status = request.status;
     const completedMerge = status === "completed" && request.type === "merge";
 
-    const returned = returnQuery.get(request.id) as { reason: string | null; review_submission_id: string } | undefined;
+    const returned = returnQuery.get(request.id) as ReturnRow | undefined;
     let reason: string | null = null;
     if (status === "rejected") reason = (rejectionQuery.get(request.id) as { reason: string | null } | undefined)?.reason ?? null;
     else if (status === "returned") reason = returned?.reason ?? null;
@@ -219,7 +228,7 @@ export function createOutcomeReporter(db: Db): OutcomeReporter {
       status,
       merge_commit: completedMerge ? extractSuccessfulMergeCommitSha(request.output) : null,
       reason,
-      ...(returned ? { review_submission_id: returned.review_submission_id } : {}),
+      ...(returned ? { return_cause: returnCause(returned) } : {}),
       steps,
       left_open: completedMerge ? leftOpen(db, request.issue_accounting_json) : [],
     };

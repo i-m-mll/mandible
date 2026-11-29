@@ -148,7 +148,7 @@ it('keeps pending lifecycle and registered health work live while preserving sam
       expect(queue.getRequestExact(targets.revise)?.commit_message).toContain('Revised pending action');
 
       clock = epoch + 1_000;
-      await queue.expireStale();
+      await queue.reconcilePending();
       expect(queue.getRequestExact(expiring.id)?.status).toBe('expired');
       expect(queue.getRequestExact(follower.id)?.status).toBe('executing');
       expect(firstReleased).toBe(false);

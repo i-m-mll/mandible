@@ -275,7 +275,7 @@ describe("auth queue", () => {
         title: "Long-running merge", repo: path.basename(repo), base_branch: "main", head_branch: "feature/long-running",
         merge_head_sha: git(repo, ["rev-parse", "feature/long-running"]), cwd: repo }));
       await approveFixtureRequest(queue, request.id); await started;
-      now = 11 * 60 * 1000; (await queue.expireStale());
+      now = 11 * 60 * 1000; (await queue.reconcilePending());
       expect((await queue.getRequest(request.id))).toMatchObject({ status: "executing", exit_code: null, error: null });
       expect(git(repo, ["status", "--porcelain"])).toBe("");
     } finally { (await queue?.dispose()); db.close(); fs.rmSync(repo, { recursive: true, force: true }); }

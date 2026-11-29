@@ -497,17 +497,23 @@ export function registerAuthRoutes(
   app.get("/api/auth/request/:id/review/returned", async (req, res) => {
     const resolved = resolveId(db, "auth_request", req.params.id);
     if (!resolved.ok) { res.status(resolved.error === "ambiguous" ? 409 : 404).json({ error: "Use an unambiguous request reference." }); return; }
-    const submission = returnedRequestReview(db, resolved.id);
-    if (!submission) { res.status(404).json({ error: "This request has no returned review." }); return; }
     const request = authQueue.getRequestExact(resolved.id)!;
+    const returned = authQueue.listLifecycleEvents(resolved.id).filter(event => event.event_type === "returned").at(-1);
+    const state = { request_id: resolved.id, status: request.status,
+      lifecycle_revision: authQueue.lifecycleRevision(resolved.id), responsibility: authQueue.requestResponsibility(request) };
+    if (returned?.return_cause?.kind === "head_moved") {
+      res.json({ ...state, return_cause: returned.return_cause, revision: returned.revision });
+      return;
+    }
+    const submission = returnedRequestReview(db, resolved.id);
+    if (!submission || !returned?.return_cause) { res.status(404).json({ error: "This request has no returned review." }); return; }
     let replacements: string | null = null;
     let replacements_error: string | null = null;
     if (submission.change_edit) {
       try { replacements = await readChangeEditPatch(request.target_repo_root!, submission.change_edit); }
       catch { replacements_error = "The change-edit diff is unavailable in the request checkout."; }
     }
-    res.json({ ...submission, replacements, replacements_error, request_id: resolved.id, status: request.status,
-      lifecycle_revision: authQueue.lifecycleRevision(resolved.id), responsibility: authQueue.requestResponsibility(request) });
+    res.json({ ...submission, replacements, replacements_error, ...state, return_cause: returned.return_cause });
   }, { operation: { id: "get:/api/auth/request/:id/review/returned", effects: ["ledger:read", "process:external"], requestSchema: null, reportingCategory: null }, fileRpc: "allow" });
 
   app.get("/api/auth/request/:id/review/changes", async (req, res) => {

@@ -8,6 +8,7 @@ import type {
   AuthRequestLifecycleEvent,
   AuthRequestLifecycleEventType,
   AuthRequestStatus,
+  AuthReturnCause,
 } from "./types.js";
 
 const AUTH_LIFECYCLE_HISTORY_COLUMNS_V212 = [
@@ -28,6 +29,7 @@ export function appendAuthLifecycleEvent(
     reason?: string | null;
     relatedRequestId?: string | null;
     reviewSubmissionId?: string;
+    headMove?: { from_sha: string; to_sha: string | null };
     custodyGeneration?: number;
     priorSnapshot?: string | null;
     historyShape?: "v212" | "current";
@@ -60,6 +62,7 @@ export function appendAuthLifecycleEvent(
     reason: input.reason?.trim() || null,
     related_request_id: input.relatedRequestId ?? null,
     ...(input.reviewSubmissionId ? { review_submission_id: input.reviewSubmissionId } : {}),
+    ...returnCauseField(input.eventType, input.reviewSubmissionId ?? null, input.headMove?.from_sha ?? null, input.headMove?.to_sha ?? null),
     custody_work_unit_id: rowCustody(db, input.requestId)?.work_unit_id ?? null,
     custody_generation: input.custodyGeneration ?? rowCustody(db, input.requestId)?.custody_generation ?? null,
     authority_path: input.actor?.authority_path ?? (input.actor ? "custodian" : "system"),
@@ -68,10 +71,20 @@ export function appendAuthLifecycleEvent(
   const columns = input.historyShape === "v212" ? AUTH_LIFECYCLE_HISTORY_COLUMNS_V212
     : ["request_origin_json" as const, ...AUTH_LIFECYCLE_HISTORY_COLUMNS_V212,
       ...(input.reviewSubmissionId ? ["review_submission_id" as const] : [])];
-  db.prepare(`INSERT INTO auth_request_lifecycle_events (${columns.join(",")})
-    VALUES (${columns.map(column => `@${column}`).join(",")})`)
-    .run(Object.fromEntries(columns.map(column => [column, event[column]])));
+  const headMove = input.headMove ? { head_moved_from_sha: input.headMove.from_sha, head_moved_to_sha: input.headMove.to_sha } : {};
+  const headColumns = Object.keys(headMove);
+  db.prepare(`INSERT INTO auth_request_lifecycle_events (${[...columns, ...headColumns].join(",")})
+    VALUES (${[...columns, ...headColumns].map(column => `@${column}`).join(",")})`)
+    .run({ ...Object.fromEntries(columns.map(column => [column, event[column]])), ...headMove });
   return event;
+}
+
+function returnCauseField(eventType: AuthRequestLifecycleEventType, reviewSubmissionId: string | null,
+  headMovedFrom: string | null, headMovedTo: string | null): { return_cause?: AuthReturnCause } {
+  if (eventType !== "returned") return {};
+  if (reviewSubmissionId) return { return_cause: { kind: "review_submission", review_submission_id: reviewSubmissionId } };
+  if (headMovedFrom) return { return_cause: { kind: "head_moved", from_sha: headMovedFrom, to_sha: headMovedTo } };
+  throw new Error("A returned lifecycle event needs a review submission or a head move.");
 }
 
 function rowCustody(db: Db, requestId: string): { work_unit_id: string; custody_generation: number } | null {
@@ -84,8 +97,12 @@ function rowCustody(db: Db, requestId: string): { work_unit_id: string; custody_
 export function listAuthLifecycleEvents(db: Db, requestId: string): AuthRequestLifecycleEvent[] {
   return db.prepare(
     "SELECT * FROM auth_request_lifecycle_events WHERE auth_request_id = ? ORDER BY revision",
-  ).all(requestId).map(({ review_submission_id, ...row }: AuthRequestLifecycleEvent) => ({
-    ...row, ...(review_submission_id ? { review_submission_id } : {}), request_origin_json: row.request_origin_json ?? null,
+  ).all(requestId).map(({ review_submission_id, head_moved_from_sha, head_moved_to_sha, ...row }: AuthRequestLifecycleEvent & {
+    head_moved_from_sha?: string | null; head_moved_to_sha?: string | null;
+  }) => ({
+    ...row, ...(review_submission_id ? { review_submission_id } : {}),
+    ...returnCauseField(row.event_type, review_submission_id ?? null, head_moved_from_sha ?? null, head_moved_to_sha ?? null),
+    request_origin_json: row.request_origin_json ?? null,
     request_origin: row.request_origin_json ? JSON.parse(row.request_origin_json) : null,
   })) as AuthRequestLifecycleEvent[];
 }
