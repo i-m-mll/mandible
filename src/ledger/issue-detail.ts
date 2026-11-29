@@ -426,7 +426,7 @@ function upsertAssociatedArtifact(
   artifacts: Map<string, Omit<LedgerIssueDetailAssociatedArtifact, "ref">>,
   artifact: Pick<
     ArtifactRecord,
-    "id" | "algorithm" | "content_hash" | "uri" | "media_type" | "role" | "provider_id" |
+    "id" | "algorithm" | "content_hash" | "uri" | "media_type" | "role" | "size_bytes" | "provider_id" |
     "manifest_id" | "custody_mode" | "availability" | "created_at"
   >,
   source: {
@@ -452,6 +452,7 @@ function upsertAssociatedArtifact(
       uri: artifact.uri,
       media_type: artifact.media_type,
       role: artifact.role,
+      size_bytes: artifact.size_bytes,
       provider_id: artifact.provider_id,
       manifest_id: artifact.manifest_id,
       custody_mode: artifact.custody_mode,
@@ -487,7 +488,7 @@ function upsertAssociatedArtifact(
 
 type IssueDetailLinkedArtifact = Pick<
   ArtifactRecord,
-  "id" | "algorithm" | "content_hash" | "uri" | "media_type" | "role" | "provider_id" |
+  "id" | "algorithm" | "content_hash" | "uri" | "media_type" | "role" | "size_bytes" | "provider_id" |
   "manifest_id" | "custody_mode" | "availability" | "created_at"
 >;
 

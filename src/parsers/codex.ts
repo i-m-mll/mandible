@@ -516,6 +516,7 @@ export class CodexParser implements ConversationParser {
     return this.parseRecords(filePath, records, {
       baseBlockCount: 0,
       baseRecordCount: 0,
+      ownSessionId: (await loadCodexSessionHeader(filePath))?.id,
       sourceHash,
       sourceMtime,
       sourceSnapshot,
@@ -547,6 +548,12 @@ export class CodexParser implements ConversationParser {
       baseBlockCount: number;
       baseRecordCount: number;
       nativeSessionId?: string;
+      /**
+       * The id of the file's own first session_meta. A rollout that continues
+       * another (history_base) reads as its bases' records first, so its own
+       * header can come after a fork origin's.
+       */
+      ownSessionId?: string;
       displayToolCalls?: IncrementalParseInput['displayToolCalls'];
       sourceHash: string;
       sourceMtime: number;
@@ -590,11 +597,13 @@ export class CodexParser implements ConversationParser {
 
       if (rec.type === "session_meta") {
         // Forked Codex rollouts may include parent history containing another
-        // session_meta record. The first record owns this file; later records
-        // describe embedded ancestry and must not replace its identity.
-        if (!seenSessionMeta) {
-          const meta = rec.payload as CodexSessionMeta;
+        // session_meta record, and a rollout that continues another reads as
+        // its bases' records first. The file's own header owns the transcript;
+        // the others describe ancestry and must not replace its identity.
+        const meta = rec.payload as CodexSessionMeta;
+        if (!seenSessionMeta && (!options.ownSessionId || meta.id === options.ownSessionId)) {
           if (meta.id) sessionId = meta.id;
+          if (rec !== firstRec && meta.timestamp) startedAt = meta.timestamp;
           forkedFromId = meta.forked_from_id ?? null;
           if (meta.cwd) cwd = meta.cwd;
           if (meta.cli_version) cliVersion = meta.cli_version;

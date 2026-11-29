@@ -1,4 +1,5 @@
-import type { SidebarCategory } from '../../api';
+import type { SidebarCategory, SidebarSectionSort } from '../../api';
+import { offeredEntitySort, sortEntityRows, type EntitySort } from '../../query/entity-sort';
 import { fieldValueLabel, type EntityDeclaration, type EntityField } from '../../types/entity-metadata';
 import { reconcileSidebarOrder } from './sidebar-order';
 
@@ -160,7 +161,8 @@ export function curatedSidebarSections<T>(input: {
 /**
  * Arrange a view's items: its curated sections, Pinned and then the categories; then, under a grouping, one header
  * over one node per group, in the shared project order for projects and in declared order for an enum field; then the
- * items with no group. Each row keeps the order it came in within its section, except in Pinned.
+ * items with no group. Each row keeps the order it came in within its section, except in Pinned, which takes pin order;
+ * `orderSidebarSections` then applies each section's order.
  */
 export function arrangeSidebarItems<T>(input: SidebarArrangementInput<T>): SidebarArrangedSection<T>[] {
   const { sections, rest: unpinned } = curatedSidebarSections(input);
@@ -205,7 +207,7 @@ export function arrangeSidebarItems<T>(input: SidebarArrangementInput<T>): Sideb
   const project = input.groupBy === 'project';
   const groups = ordered.map((group): SidebarGroupSection<T> => ({
     kind: 'group',
-    key: `${project ? 'project' : input.groupBy}:${group}`,
+    key: sidebarGroupKey(input.groupBy as Exclude<SidebarGroupBy, 'none'>, group),
     label: project ? input.projectLabel(group) : field ? fieldValueLabel(field, group) : group,
     projectId: project ? group : null,
     rows: members.get(group)!,
@@ -217,6 +219,62 @@ export function arrangeSidebarItems<T>(input: SidebarArrangementInput<T>): Sideb
   }
   if (rest.length > 0) sections.push({ kind: 'rest', key: 'rest', heading: sections.length > 0 ? 'ungrouped' : null, rows: rest });
   return sections;
+}
+
+/** The key of the node of one group: a project, or one value of the grouping field. */
+export function sidebarGroupKey(groupBy: Exclude<SidebarGroupBy, 'none'>, group: string): string {
+  return `${groupBy === 'project' ? 'project' : groupBy}:${group}`;
+}
+
+/** The order of a section's rows: a sort, or `manual`, Pinned's stored pin order. */
+export type SidebarSectionOrder = EntitySort | 'manual';
+
+/** A view's own per-section order choices, by section key. */
+export type SidebarSectionSorts = Readonly<Record<string, SidebarSectionOrder>>;
+
+/**
+ * Stored section choices read against a declaration: a sort it no longer offers, or `manual` outside Pinned, is
+ * absent.
+ */
+export function normalizeSidebarSectionSorts<Row>(
+  declaration: Pick<EntityDeclaration<Row>, 'fields' | 'naturalOrder' | 'defaultSort'>,
+  stored: Readonly<Record<string, SidebarSectionSort>> | undefined,
+): SidebarSectionSorts {
+  const result: Record<string, SidebarSectionOrder> = {};
+  for (const [key, choice] of Object.entries(stored ?? {})) {
+    const order = choice === 'manual' ? (key === 'pinned' ? 'manual' : null) : offeredEntitySort(declaration, choice);
+    if (order !== null) result[key] = order;
+  }
+  return result;
+}
+
+/**
+ * The order a section's rows take: its own choice, else its header's (a group under the grouping header), else the
+ * view's Sort. Pinned's default is its stored pin order.
+ */
+export function resolveSidebarSectionOrder(
+  choices: SidebarSectionSorts,
+  viewSort: EntitySort,
+  groupBy: SidebarGroupBy,
+  key: string,
+): SidebarSectionOrder {
+  const own = choices[key];
+  if (own !== undefined) return own;
+  if (key === 'pinned') return 'manual';
+  if (groupBy !== 'none' && key.startsWith(sidebarGroupKey(groupBy, ''))) return choices[`grouping:${groupBy}`] ?? viewSort;
+  return viewSort;
+}
+
+/** `sections` with each section's rows in the order `order` gives its key; `manual` keeps the arranged order. */
+export function orderSidebarSections<T>(
+  sections: readonly SidebarArrangedSection<T>[],
+  declaration: Pick<EntityDeclaration<T>, 'fields'>,
+  order: (key: string) => SidebarSectionOrder,
+): SidebarArrangedSection<T>[] {
+  return mapSidebarSectionRows(sections, (section) => {
+    const resolved = order(section.key);
+    return resolved === 'manual' ? section.rows : [...sortEntityRows(declaration, resolved, section.rows)];
+  });
 }
 
 /** `ids` with `id` pinned last, or with it removed. */

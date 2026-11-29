@@ -15,7 +15,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 const seedSpace = vi.fn();
 // The per-user sidebar order, as the daemon keeps it.
 const savedOrder = vi.hoisted(() => ({
-  current: { version: 1 as const, key: 'sidebar_order' as const, revision: 0, value: { pins: {}, briefingTopLevelIds: null, projectOrder: [] as string[], categories: {} } },
+  current: { version: 1 as const, key: 'sidebar_order' as const, revision: 0, value: { pins: {}, briefingTopLevelIds: null, projectOrder: [] as string[], categories: {}, sorts: {} } },
 }));
 vi.mock('../ui/src/api', async (importActual) => {
   const actual = await importActual<typeof import('../ui/src/api')>();
@@ -97,7 +97,7 @@ function installMemoryLocalStorage(): void {
 beforeEach(() => {
   seedSpace.mockReset();
   installMemoryLocalStorage();
-  savedOrder.current = { ...savedOrder.current, revision: 0, value: { pins: {}, briefingTopLevelIds: null, projectOrder: [], categories: {} } };
+  savedOrder.current = { ...savedOrder.current, revision: 0, value: { pins: {}, briefingTopLevelIds: null, projectOrder: [], categories: {}, sorts: {} } };
 });
 
 /** The project node headed `name`. */

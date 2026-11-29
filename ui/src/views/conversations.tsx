@@ -16,7 +16,7 @@ import {
   SidebarItemPinAction,
   SidebarItemRow,
 } from '../components/shared/SidebarItemRow';
-import type { MandibleCommand } from '../commands';
+import type { CommandMenuEntry } from '../commands';
 import type { OfficialProviderMarkKind } from '../components/shared/OfficialProviderMark';
 import {
   orderByPinnedIds,
@@ -2717,7 +2717,7 @@ function ChatEntryItem({
   onRenameSession?: (label: string | null) => void;
   onOpenExternally?: () => void;
   onToggleArchived?: () => void;
-  categoryCommands?: readonly MandibleCommand[];
+  categoryCommands?: readonly CommandMenuEntry[];
   drag?: SidebarDragSource;
   reorder?: SidebarReorderBinding;
 }): JSX.Element {
@@ -2751,7 +2751,7 @@ function ChatEntryItem({
     onTogglePin?.();
   };
 
-  const overflowCommands: MandibleCommand[] = [
+  const overflowCommands: CommandMenuEntry[] = [
     ...onOpenExternally ? [{ id: 'chat.openExternally', title: 'Open externally', enabled: true as const, run: onOpenExternally }] : [],
     ...onEditTags ? [{ id: 'chat.editTags', title: 'Edit tags', enabled: true as const, run: handleEditTags }] : [],
     ...onRenameSession ? [{ id: 'chat.renameSession', title: 'Rename session', enabled: true as const, run: handleRenameSession }] : [],

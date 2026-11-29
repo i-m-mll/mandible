@@ -173,9 +173,10 @@ describe("conversation custody", () => {
     const base = path.join(codexRoot, "archived_sessions", `rollout-2026-01-01T00-00-00-${baseId}.jsonl`);
     const nearCollision = path.join(codexRoot, "archived_sessions", `rollout-2026-01-01T00-00-00-${baseId}-near.jsonl`);
     const source = path.join(codexRoot, "sessions", "2026", "01", "02", `rollout-2026-01-02T00-00-00-${sessionId}.jsonl`);
-    write(base, jsonl({ type: "session_meta", payload: { id: baseId } }));
+    const baseBytes = jsonl({ type: "session_meta", payload: { id: baseId } });
+    write(base, baseBytes);
     write(nearCollision, jsonl({ type: "session_meta", payload: { id: `${baseId}-near` } }, { type: "event_msg", payload: { message: "wrong near-collision rollout" } }));
-    write(source, jsonl({ type: "session_meta", payload: { id: sessionId, history_base: baseId } }));
+    write(source, jsonl({ type: "session_meta", payload: { id: sessionId, history_base: { thread_id: baseId, end_ordinal_exclusive: 1, end_byte_offset: Buffer.byteLength(baseBytes) } } }));
     write(path.join(codexRoot, "session_index.jsonl"), jsonl({ id: sessionId, thread_name: "selected" }, { id: "other", thread_name: "secret other title" }));
 
     for (const file of [base, source]) {

@@ -796,18 +796,6 @@
   margin-bottom: 12px;
 }
 
-/* Comment form */
-.issue-comment-form {
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-  margin-top: 8px;
-}
-
-.issue-comment-form .btn {
-  align-self: flex-end;
-}
-
 @media (max-width: 900px) {
   .tabs {
     flex-wrap: wrap;

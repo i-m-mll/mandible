@@ -28,6 +28,8 @@ function deferred<T>() {
   return { promise, resolve, reject };
 }
 
+const NOTIFICATIONS: api.NotificationQuery = { kinds: [], unread: null, text: '', groupBy: 'recipient', limit: 5 };
+
 describe('dashboard API GET cache', () => {
   beforeEach(async () => {
     queryClient.clear();
@@ -42,7 +44,7 @@ describe('dashboard API GET cache', () => {
   });
 
   it('does not cache a preference GET that started before a successful PUT', async () => {
-    const value = { pins: {}, briefingTopLevelIds: null, projectOrder: [], categories: {} };
+    const value = { pins: {}, briefingTopLevelIds: null, projectOrder: [], categories: {}, sorts: {} };
     const initial = { version: 1, key: 'sidebar_order', value, revision: 1 };
     let finish!: (response: Response) => void;
     vi.stubGlobal('fetch', vi.fn((_url, init) => init?.method === 'PUT'
@@ -58,12 +60,12 @@ describe('dashboard API GET cache', () => {
   it.each(['read', 'event'])('expires notifications after a read mark: %s', async (mode) => {
     let read = false;
     const fetch = vi.fn(async (_url, init) => jsonResponse(init?.method === 'POST'
-      ? (read = true, {}) : { notifications: read ? [] : [{ id: 'one' }], next_before: null }));
+      ? (read = true, {}) : { notifications: read ? [] : [{ id: 'one' }], groups: [] }));
     vi.stubGlobal('fetch', fetch);
-    expect((await api.getNotifications()).notifications).toHaveLength(1);
+    expect((await api.getNotifications(NOTIFICATIONS)).notifications).toHaveLength(1);
     if (mode === 'read') await api.markNotificationRead('one');
     else { read = true; api.invalidateDashboardApiCacheForEvent('notification:changed'); }
-    expect((await api.getNotifications()).notifications).toHaveLength(0);
+    expect((await api.getNotifications(NOTIFICATIONS)).notifications).toHaveLength(0);
   });
 
   it('resync invalidates GET, detail, and TanStack data without dropping retained values', async () => {
@@ -72,12 +74,12 @@ describe('dashboard API GET cache', () => {
     queryClient.setQueryData(['gap'], { value: 1 });
     const fetch = vi.fn(async () => jsonResponse({ total: 1 }));
     vi.stubGlobal('fetch', fetch);
-    await api.getNotifications();
+    await api.getNotifications(NOTIFICATIONS);
     api.invalidateDashboardCaches();
     expect(readPersistedDetail('timeline', 'one')).toEqual({ rows: [] });
     expect(queryClient.getQueryData(['gap'])).toEqual({ value: 1 });
     expect(queryClient.getQueryState(['gap'])?.isInvalidated).toBe(true);
-    await api.getNotifications();
+    await api.getNotifications(NOTIFICATIONS);
     expect(fetch).toHaveBeenCalledTimes(2);
   });
 

@@ -90,7 +90,7 @@ describe('sidebar reorder', () => {
 
 describe('sidebar order preference', () => {
   const order = (change: Partial<api.SidebarOrderPreference['value']> = {}): api.SidebarOrderPreference['value'] => ({
-    pins: {}, briefingTopLevelIds: null, projectOrder: [], categories: {}, ...change,
+    pins: {}, briefingTopLevelIds: null, projectOrder: [], categories: {}, sorts: {}, ...change,
   });
 
   it('serializes optimistic writes from two views without losing either change', async () => {

@@ -231,17 +231,19 @@ export function CollectionsSidebar({
     filtered: searching || briefingQuery.constrained > 0,
   });
   const sidebarOrder = arrangement.order;
-  const sections = useMemo(() => (arrangement.sort.value !== 'natural' ? arrangement.sections : mapSidebarSectionRows(arrangement.sections, (section) => {
+  const resolveOrder = arrangement.sectionSorts.resolve;
+  const sections = useMemo(() => mapSidebarSectionRows(arrangement.sections, (section) => {
+    if (resolveOrder(section.key) !== 'natural') return section.rows;
     const byId = new Map(section.rows.map((entry) => [entry.id, entry]));
     return reconcileSidebarOrder(section.rows.map((entry) => entry.id), sidebarOrder.value.briefingTopLevelIds)
       .flatMap((id) => byId.get(id) ?? []);
-  })), [arrangement.sections, arrangement.sort.value, sidebarOrder.value.briefingTopLevelIds]);
+  }), [arrangement.sections, resolveOrder, sidebarOrder.value.briefingTopLevelIds]);
   const orderedArrangement = { ...arrangement, sections };
   const rest = sections.find((section) => section.kind === 'rest')?.rows ?? [];
   const topLevelReorder = useSidebarReorder({
     ids: rest.map((entry) => entry.id),
     disabled: !sidebarOrder.ready || searching
-      || lifecycle !== 'active' || arrangement.sort.value !== 'natural',
+      || lifecycle !== 'active' || resolveOrder('rest') !== 'natural',
     label: (id) => {
       const target = rest.find((entry) => entry.id === id);
       return target ? topLevelLabel(target) : id;
