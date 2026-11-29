@@ -30,15 +30,18 @@ export function entitySortDirection(sort: EntitySort): SortDirection {
   return sort.endsWith(':asc') ? 'asc' : 'desc';
 }
 
+/** A stored or typed sort read against a declaration, or null when the declaration does not offer it. */
+export function offeredEntitySort<Row>(declaration: SortDeclaration<Row>, value: unknown): EntitySort | null {
+  if (typeof value !== 'string') return null;
+  const options = entitySortOptions(declaration);
+  if (value === 'natural') return options.some((option) => option.key === 'natural') ? 'natural' : null;
+  const match = /^(.+):(asc|desc)$/.exec(value);
+  return match && match[1] !== 'natural' && options.some((option) => option.key === match[1]) ? value as EntitySort : null;
+}
+
 /** A stored or typed sort read against a declaration; anything it does not offer is its default. */
 export function normalizeEntitySort<Row>(declaration: SortDeclaration<Row>, value: unknown): EntitySort {
-  if (typeof value === 'string') {
-    const options = entitySortOptions(declaration);
-    if (value === 'natural' && options.some((option) => option.key === 'natural')) return 'natural';
-    const match = /^(.+):(asc|desc)$/.exec(value);
-    if (match && match[1] !== 'natural' && options.some((option) => option.key === match[1])) return value as EntitySort;
-  }
-  return declaration.defaultSort;
+  return offeredEntitySort(declaration, value) ?? declaration.defaultSort;
 }
 
 /** The sort a Sort option selects: the natural order, or the field in its current direction, else its initial one. */

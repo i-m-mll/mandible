@@ -255,6 +255,12 @@ export type SidebarCategory = {
   itemIds: string[];
 };
 
+/**
+ * A sidebar section's own order: a sort, `natural` or `<field>:<direction>`, or `manual`, the stored order of the
+ * section's items, which Pinned has.
+ */
+export type SidebarSectionSort = "manual" | "natural" | `${string}:${"asc" | "desc"}`;
+
 export type SidebarOrderPreferenceValue = {
   /**
    * Each view's pinned item ids, in the user's order. A view without an entry has never been pinned in; Chat then
@@ -266,6 +272,8 @@ export type SidebarOrderPreferenceValue = {
   projectOrder: string[];
   /** Each view's categories, in the user's order. An item is in at most one category of a view. */
   categories: Partial<Record<SidebarPinView, SidebarCategory[]>>;
+  /** Each view's per-section order choices, by section key; a section without one inherits its parent's, then the view's. */
+  sorts: Partial<Record<SidebarPinView, Record<string, SidebarSectionSort>>>;
 };
 
 export type SidebarOrderPreference = {

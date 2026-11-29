@@ -14,7 +14,7 @@ const EMPTY_SIDEBAR_ORDER: SidebarOrderPreferenceValue = {
   pins: {},
   briefingTopLevelIds: null,
   projectOrder: [],
-  categories: {},
+  categories: {}, sorts: {},
 };
 
 /** A change to the sidebar order, applied to the latest value, so writes from different views never undo each other. */

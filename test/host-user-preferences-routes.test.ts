@@ -77,14 +77,14 @@ function tempRoot(): string {
   return root;
 }
 
-const EMPTY = { pins: {}, briefingTopLevelIds: null, projectOrder: [], categories: {} };
+const EMPTY = { pins: {}, briefingTopLevelIds: null, projectOrder: [], categories: {}, sorts: {} };
 
 describe("host user sidebar order", () => {
   it("rejects stale and malformed sidebar order writes without losing the durable value", async () => {
     const root = tempRoot();
     const routes = new TestRoutes();
     registerHostUserPreferencesRoutes(routes, new HostUserPreferencesStore(root));
-    const value = { pins: { issues: ["b", "a"] }, briefingTopLevelIds: null, projectOrder: ["prj-two", "prj-one"], categories: {} };
+    const value = { pins: { issues: ["b", "a"] }, briefingTopLevelIds: null, projectOrder: ["prj-two", "prj-one"], categories: {}, sorts: {} };
     await callSidebarOrder(routes, "PUT", { value, expected_revision: 0 });
 
     expect(await callSidebarOrder(routes, "PUT", {
@@ -100,6 +100,9 @@ describe("host user sidebar order", () => {
       { ...value, projectOrder: null },
       { ...value, categories: { issues: [{ id: "c1", label: "Now", itemIds: ["a"] }, { id: "c2", label: "Later", itemIds: ["a"] }] } },
       { ...value, categories: { issues: [{ id: "c1", label: " ", itemIds: [] }] } },
+      { ...value, sorts: { issues: { rest: "sideways" } } },
+      { ...value, sorts: { issues: { " ": "natural" } } },
+      { ...value, sorts: { timeline: { rest: "natural" } } },
     ]) {
       expect(await callSidebarOrder(routes, "PUT", { value: invalid, expected_revision: 1 }))
         .toMatchObject({ statusCode: 400, payload: { code: "invalid_sidebar_order" } });
@@ -132,12 +135,31 @@ describe("host user sidebar order", () => {
         ],
         chat: [{ id: "cat-reading", label: "Reading", itemIds: ["chat-a", "chat-b"] }],
       },
+      sorts: {
+        issues: { pinned: "manual", "grouping:project": "updated:desc", "project:prj-one": "title:asc", rest: "natural" },
+      },
     };
     await first.writeSidebarOrder("user-stable-1", 0, value);
     expect(await second.readSidebarOrder("user-stable-1")).toEqual({
       version: 1, key: "sidebar_order", value, revision: 1,
     });
     expect(fs.statSync(path.join(root, "user-stable-1.sidebar-order.json")).mode & 0o077).toBe(0);
+  });
+
+  it("reads a version 2 file written before section sorts with no sorts and its other values unchanged", async () => {
+    const root = tempRoot();
+    const before = {
+      pins: { issues: ["issue-a"] },
+      briefingTopLevelIds: null,
+      projectOrder: ["prj-one"],
+      categories: { issues: [{ id: "cat-now", label: "Now", itemIds: ["issue-b"] }] },
+    };
+    fs.writeFileSync(path.join(root, "user-stable-1.sidebar-order.json"), JSON.stringify({
+      version: 2, userId: "user-stable-1", revision: 2, value: before,
+    }));
+    expect(await new HostUserPreferencesStore(root).readSidebarOrder("user-stable-1")).toEqual({
+      version: 1, key: "sidebar_order", value: { ...before, sorts: {} }, revision: 2,
+    });
   });
 
   it("carries version 1 Chat pins and Chat's shown projects into the shared order once", async () => {

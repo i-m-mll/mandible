@@ -82,7 +82,7 @@ const scrollTops = new WeakMap<Element, number>();
 beforeEach(() => {
   vi.spyOn(api, 'getSidebarOrderPreference').mockResolvedValue({
     version: 1, key: 'sidebar_order', revision: 1,
-    value: { pins: {}, briefingTopLevelIds: null, projectOrder: [], categories: {} },
+    value: { pins: {}, briefingTopLevelIds: null, projectOrder: [], categories: {}, sorts: {} },
   });
   vi.spyOn(HTMLElement.prototype, 'clientHeight', 'get').mockImplementation(function (this: HTMLElement) {
     return this.classList.contains('sidebar-tree') ? VIEWPORT_PX : 0;
