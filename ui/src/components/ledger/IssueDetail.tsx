@@ -1,5 +1,5 @@
 import { Icon } from '../icons/Icon';
-import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { type FormEvent, type ReactNode, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { formatAbsoluteTime, formatRelativeTime } from '../../lib/format';
 import { renderInlineMarkdown } from '../../lib/markdown';
 import { isApiErrorStatus } from '../../api';
@@ -9,6 +9,7 @@ import { setLoadedIssue, useInterfaceNotes } from '../../annotation/interfaceNot
 import { revealToolbarPins } from '../../annotation/toolbarView';
 import { AttachmentPill, AttachmentPillRow, AttachmentPreviewModal } from '../shared/AttachmentPill';
 import { DetailPaneNotice } from '../shared/DetailPaneNotice';
+import { Composer } from '../shared/Composer';
 import { appTip } from '../shared/AppHoverTips';
 import type {
   LedgerIssueDetailAuthRequest,
@@ -50,6 +51,25 @@ type RenderTimelineEntry =
       auth: LedgerIssueDetailAuthRequest;
       created_at: number;
     };
+
+const commentDrafts = new Map<string, string>();
+const commentDraftListeners = new Set<() => void>();
+
+function setCommentDraft(issueId: string, text: string): void {
+  if (text) commentDrafts.set(issueId, text);
+  else commentDrafts.delete(issueId);
+  for (const listener of commentDraftListeners) listener();
+}
+
+function subscribeCommentDrafts(listener: () => void): () => void {
+  commentDraftListeners.add(listener);
+  return () => { commentDraftListeners.delete(listener); };
+}
+
+/** The unsent comment for an issue, kept for the page's lifetime across selection changes and refetches. */
+function useCommentDraft(issueId: string): string {
+  return useSyncExternalStore(subscribeCommentDrafts, () => commentDrafts.get(issueId) ?? '');
+}
 
 type WorkNotesDraft = {
   draft: string;
@@ -150,7 +170,7 @@ export function LedgerIssueDetail({
   onAddToSpace,
   onRemoveNote,
 }: LedgerIssueDetailProps): JSX.Element {
-  const [commentText, setCommentText] = useState('');
+  const commentText = useCommentDraft(detail.id);
   const [commentSaveError, setCommentSaveError] = useState<string | null>(null);
   const [workNotesDraft, setWorkNotesDraft] = useState(detail.work_notes ?? '');
   const [editingWorkNotes, setEditingWorkNotes] = useState(false);
@@ -158,7 +178,6 @@ export function LedgerIssueDetail({
   const [workNotesBaseRevision, setWorkNotesBaseRevision] = useState<string | null>(detail.work_notes_revision ?? null);
   const [workNotesSaveError, setWorkNotesSaveError] = useState<string | null>(null);
   const [workNotesConflict, setWorkNotesConflict] = useState(false);
-  const [showComposer, setShowComposer] = useState(false);
   const [workNotesOpen, setWorkNotesOpen] = useState(false);
   const [authEvidenceOpen, setAuthEvidenceOpen] = useState(false);
   const [remainderExpanded, setRemainderExpanded] = useState(true);
@@ -173,6 +192,8 @@ export function LedgerIssueDetail({
   const [removingNotes, setRemovingNotes] = useState<ReadonlySet<string>>(new Set());
   const { loadedIssue } = useInterfaceNotes();
   const headerRef = useRef<HTMLElement>(null);
+  const commentInputRef = useRef<HTMLTextAreaElement>(null);
+  const [revealAfter, setRevealAfter] = useState<ReadonlySet<string> | null>(null);
   const workNotesDetailIdRef = useRef(detail.id);
   const workNotesDraftsRef = useRef(new Map<string, WorkNotesDraft>());
   workNotesDetailIdRef.current = detail.id;
@@ -189,10 +210,6 @@ export function LedgerIssueDetail({
   const hasIssueWorkNotes = typeof detail.work_notes === 'string' && (Boolean(onUpdateWorkNotes) || Boolean(detail.work_notes));
   const timelineEntries = buildTimelineEntries(timeline, detail.auth_requests);
   const isInitialDetail = detail.detail_stage === 'initial';
-  const shouldShowFullDetailLoading = (
-    fullLoadFailed ||
-    (isInitialDetail && detail.timeline_partial === true)
-  );
   const projectRef = issueProjectRef(detail);
   const issueRef = `${projectRef}/${detail.display_id}`;
   const issueNotes = detail.comments.flatMap((comment) => comment.notes);
@@ -262,16 +279,27 @@ export function LedgerIssueDetail({
     setWorkNotesConflict(false);
   }, [detail.id, detail.work_notes, detail.work_notes_revision, editingWorkNotes, workNotesEditorIssueId]);
 
-  const submitComment = async () => {
+  useEffect(() => {
+    if (!revealAfter) return;
+    const added = detail.comments.filter((comment) => !revealAfter.has(comment.id)).at(-1);
+    if (!added) return;
+    setRevealAfter(null);
+    document.getElementById(`comment-${added.id}`)?.scrollIntoView({ block: 'nearest' });
+  }, [revealAfter, detail.comments]);
+
+  const submitComment = async (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
     if (!onAddComment || !commentText.trim() || busy) return;
     const saveIssueId = detail.id;
+    const knownComments = new Set(detail.comments.map((comment) => comment.id));
     setCommentSaveError(null);
     setLocalBusy(true);
     try {
       await onAddComment(commentText.trim());
+      setCommentDraft(saveIssueId, '');
       if (workNotesDetailIdRef.current !== saveIssueId) return;
-      setCommentText('');
-      setShowComposer(false);
+      commentInputRef.current?.blur();
+      setRevealAfter(knownComments);
     } catch (error) {
       if (workNotesDetailIdRef.current === saveIssueId) setCommentSaveError(error instanceof Error ? error.message : String(error));
     } finally {
@@ -316,7 +344,7 @@ export function LedgerIssueDetail({
     if (liveSession) commands.push(command('issue.openConsole', () => navigateTo(viewHref('console', { session: liveSession.id })), false));
     if (!isInitialDetail && !liveSession && onStartAgent) commands.push(command('issue.resumeWork', () => void onStartAgent()));
     if (!isInitialDetail) commands.push(command('issue.launchAgent', () => setLaunchAgentOpen(true)));
-    if (onAddComment) commands.push(command('issue.addComment', () => setShowComposer(true)));
+    if (onAddComment) commands.push(command('issue.addComment', () => commentInputRef.current?.focus()));
     if (hasIssueWorkNotes) commands.push(command('issue.workingNotes', () => setWorkNotesOpen(true), false));
     if (onAddToSpace) commands.push(command('issue.addToSpace', onAddToSpace));
     if (pinsLoaded) commands.push(command('issue.hidePins', () => void hidePins(), false));
@@ -492,6 +520,22 @@ export function LedgerIssueDetail({
           />
         ),
       }}
+      overlayControl={onAddComment && (
+        <div className="ledger-comment-composer">
+          {commentSaveError && <DetailPaneNotice severity="error" density="compact" source="issue:comment">{commentSaveError}</DetailPaneNotice>}
+          <Composer
+            formId={`issue-comment-${detail.id}`}
+            value={commentText}
+            onChange={(text) => setCommentDraft(detail.id, text)}
+            onSubmit={(event) => void submitComment(event)}
+            submitKey="mod-enter"
+            send={{ kind: 'send', label: 'Comment', busy: localBusy, disabled: busy || !commentText.trim() }}
+            placeholder="Add a comment"
+            collapsible
+            inputRef={commentInputRef}
+          />
+        </div>
+      )}
       overlays={overlays}
       ariaBusy={hydrating}
     >
@@ -542,43 +586,7 @@ export function LedgerIssueDetail({
               />
             ))}
           </div>
-          {shouldShowFullDetailLoading && (
-            <p className="text-muted">
-              {fullLoadFailed
-                ? 'Full issue detail failed to load.'
-                : detail.timeline_partial
-                  ? 'Loading full issue detail; more timeline entries may appear.'
-                  : 'Loading full issue detail...'}
-            </p>
-          )}
-          {onAddComment && (
-            <div className="ledger-comment-composer">
-              {commentSaveError && <DetailPaneNotice severity="error" density="compact" source="issue:comment">{commentSaveError}</DetailPaneNotice>}
-              {!showComposer ? (
-                <button type="button" className="btn btn--ghost" onClick={() => setShowComposer(true)}>
-                  Add Comment
-                </button>
-              ) : (
-                <>
-                  <textarea
-                    className="issue-comment-form__input"
-                    placeholder="Write a comment..."
-                    rows={compact ? 3 : 4}
-                    value={commentText}
-                    onChange={(event) => setCommentText(event.currentTarget.value)}
-                  />
-                  <div className="ledger-comment-composer__actions">
-                    <button type="button" className="btn btn--active" disabled={busy || !commentText.trim()} onClick={submitComment}>
-                      Submit Comment
-                    </button>
-                    <button type="button" className="btn btn--ghost" disabled={busy} onClick={() => setShowComposer(false)}>
-                      Cancel
-                    </button>
-                  </div>
-                </>
-              )}
-            </div>
-          )}
+          {fullLoadFailed && <DetailPaneNotice severity="error" density="compact" source="issue:detail">Full issue detail failed to load.</DetailPaneNotice>}
         </section>
       </DetailPaneReadingColumn>
     </DetailPaneShell>

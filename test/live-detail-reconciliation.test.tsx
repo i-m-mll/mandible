@@ -46,9 +46,9 @@ describe('live issue detail ownership', () => {
     expect(await screen.findByRole('heading', { name: 'Commented issue' })).toBeTruthy();
     await act(async () => invalidateDashboardApiCacheForEvent('ledger:issue:updated'));
     await waitFor(() => expect(reads).toBe(2));
-    fireEvent.click(screen.getByRole('button', { name: 'Add Comment' }));
-    fireEvent.input(screen.getByPlaceholderText('Write a comment...'), { target: { value: 'Posted comment' } });
-    fireEvent.click(screen.getByRole('button', { name: 'Submit Comment' }));
+    Element.prototype.scrollIntoView = vi.fn();
+    fireEvent.input(screen.getByPlaceholderText('Add a comment'), { target: { value: 'Posted comment' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Comment' }));
     expect(await screen.findByText('Posted comment')).toBeTruthy();
     await act(async () => oldRead.resolve(json({ ...posted, comments: [], timeline: [] })));
     expect(screen.getByText('Posted comment')).toBeTruthy();
@@ -65,8 +65,7 @@ describe('live issue detail ownership', () => {
     await waitFor(() => expect(fetcher).toHaveBeenCalledTimes(1));
     next.resolve(json(issue('Before')));
     await waitFor(() => expect(screen.getAllByRole('heading', { name: 'Before' })).toHaveLength(2));
-    fireEvent.click(screen.getByRole('button', { name: 'Add Comment' }));
-    const draft = screen.getByPlaceholderText('Write a comment...') as HTMLTextAreaElement;
+    const draft = screen.getByPlaceholderText('Add a comment') as HTMLTextAreaElement;
     fireEvent.input(draft, { target: { value: 'Local draft' } });
     const body = document.querySelector('.graph-detail-pane .detail-pane-shell__body') as HTMLElement;
     expect(body).toBeTruthy();
@@ -80,7 +79,7 @@ describe('live issue detail ownership', () => {
     await waitFor(() => expect(screen.getAllByRole('heading', { name: 'After' })).toHaveLength(2));
     expect(screen.getAllByText('After body')).toHaveLength(2);
     expect(screen.getAllByText('After comment')).toHaveLength(2);
-    expect(screen.getByPlaceholderText('Write a comment...')).toBe(draft);
+    expect(screen.getByPlaceholderText('Add a comment')).toBe(draft);
     expect(draft.value).toBe('Local draft');
     expect(body.scrollTop).toBe(71);
     next = deferred<Response>();
