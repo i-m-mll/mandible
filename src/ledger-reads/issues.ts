@@ -1,6 +1,6 @@
 import type { Db } from "../db.js";
 import type { IssueRepoSummary } from "../types.js";
-import type { RepoInfo } from "../work-scanner.js";
+import type { RepoInfo } from "../repo-scanner.js";
 import { listLedgerIssueSummaries } from "../ledger/issue-projection.js";
 
 function filterIssueSummaries(

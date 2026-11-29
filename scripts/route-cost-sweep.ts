@@ -154,10 +154,10 @@ const READS: Record<string, RouteEntry> = {
   "GET /api/auth/request/:id/actions": (fx) => [req(`/api/auth/request/${fx.authRequest}/actions`)],
   "GET /api/auth/request/:id/candidate-acceptance": (fx) => [req(`/api/auth/request/${fx.acceptedAuthRequest}/candidate-acceptance`)],
   "GET /api/auth/history": () => [req("/api/auth/history"), req("/api/auth/history?limit=200")],
-  "GET /api/work/repos": () => [req("/api/work/repos"), req("/api/work/repos?include_excluded=true")],
-  "GET /api/work/repos/:id/branches": (fx) => [req(`/api/work/repos/${enc(fx.workRepo)}/branches`)],
-  "GET /api/work/repos/:id/worktrees": (fx) => [req(`/api/work/repos/${enc(fx.workRepo)}/worktrees`)],
-  "GET /api/work/repos/:id/branch/:name": (fx) => [req(`/api/work/repos/${enc(fx.workRepo)}/branch/${enc(fx.branch)}`)],
+  "GET /api/repos": () => [req("/api/repos"), req("/api/repos?include_excluded=true")],
+  "GET /api/repos/:id/branches": (fx) => [req(`/api/repos/${enc(fx.workRepo)}/branches`)],
+  "GET /api/repos/:id/worktrees": (fx) => [req(`/api/repos/${enc(fx.workRepo)}/worktrees`)],
+  "GET /api/repos/:id/branch/:name": (fx) => [req(`/api/repos/${enc(fx.workRepo)}/branch/${enc(fx.branch)}`)],
   "GET /api/issues/search": (fx) => [req(`/api/issues/search?q=${enc(fx.searchWord)}`), req(`/api/issues/search?q=${enc(fx.searchWord)}&status=all&limit=50`)],
   "GET /api/ledger/issues/:issueId": (fx) => [req(`/api/ledger/issues/${fx.issue}?stage=initial`), req(`/api/ledger/issues/${fx.issue}`), req(`/api/ledger/issues/${fx.umbrella}`)],
   "GET /api/ledger/issues/:issueId/umbrella-status": (fx) => [req(`/api/ledger/issues/${fx.umbrella}/umbrella-status`), req(`/api/ledger/issues/${fx.umbrella}/umbrella-status?deep=1`)],
@@ -476,9 +476,9 @@ const WRITES: Record<string, RouteEntry> = {
   "POST /api/users/operator/signing-key": () => "registers an operator signing key (auth:credentials)",
   "POST /api/users/setup": () => "provisions user credentials (auth:credentials on a preview)",
 
-  "PUT /api/work/repos/:id": (fx) => [post("no-op update", `/api/work/repos/${fx.workRepo}`, {})],
-  "POST /api/work/repos/add": () => "opens a native folder panel and scans the selection with git",
-  "DELETE /api/work/repos/:id": () => "removes a repository's preview files",
+  "PUT /api/repos/:id": (fx) => [post("no-op update", `/api/repos/${fx.workRepo}`, {})],
+  "POST /api/repos/add": () => "opens a native folder panel and scans the selection with git",
+  "DELETE /api/repos/:id": () => "removes a repository's preview files",
 };
 
 function req(url: string): SweepRequest {

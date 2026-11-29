@@ -10,7 +10,7 @@ import { landedCommitOfMerge } from "./auth-signature-verification.js";
 import { freshSessionAliasResolver } from "./session-liveness.js";
 import type { Logger } from "./types.js";
 import type { WorkUnitSessionResolver } from "./work-unit-utils.js";
-import { listLocalBranches } from "./work-scanner.js";
+import { listLocalBranches } from "./repo-scanner.js";
 
 /**
  * Result of looking for an auth request that explains a missing branch.

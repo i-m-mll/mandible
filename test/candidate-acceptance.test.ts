@@ -173,7 +173,7 @@ describe('production acceptance evidence', () => {
     const stopped = JSON.stringify({ level: 'info', message: 'server_stopped' });
     const closedDb = JSON.stringify({ level: 'error', message: 'work_scanner_repo_scan_failed', error: 'The database connection is not open' });
     expect(assessAcceptanceLogs(`${stopped}\n${closedDb}`).failures).toEqual([closedDb]);
-    expect(assessAcceptanceLogs(Array(101).fill(JSON.stringify({ level: 'info', message: 'work:scan:completed' })).join('\n')).failures).toContain('Repeated event storm: work:scan:completed (101 in 10000ms)');
+    expect(assessAcceptanceLogs(Array(101).fill(JSON.stringify({ level: 'info', message: 'repos:scan:completed' })).join('\n')).failures).toContain('Repeated event storm: repos:scan:completed (101 in 10000ms)');
     expect(assessAcceptanceLogs(`${stopped}\n${JSON.stringify({ level: 'info', message: 'daemon_ready' })}`).failures).toEqual([]);
     for (const event of ['ingestion_worker_error', 'ingestion_worker_exit', 'ingestion_reconcile_error']) {
       const warning = JSON.stringify({ level: 'warn', message: event, error: 'SQLite already loaded' });

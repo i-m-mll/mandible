@@ -417,7 +417,7 @@ describe('TimelineView', () => {
 
   it('mounts a warmed expanded projection without changing its request after the response', async () => {
     window.localStorage.setItem('mandible_timeline_view_state:v1:mandible', JSON.stringify({ expandedEventIds: ['event-body'] }));
-    const fetchMock = vi.fn(async (input: RequestInfo | URL) => String(input) === '/api/work/repos'
+    const fetchMock = vi.fn(async (input: RequestInfo | URL) => String(input) === '/api/repos'
       ? new Response(JSON.stringify({ items: [{ id: 'mandible', name: 'mandible' }] }), { headers: { 'content-type': 'application/json' } })
       : timelineResponse(projection()));
     vi.stubGlobal('fetch', fetchMock);
@@ -476,7 +476,7 @@ describe('TimelineView', () => {
   });
 
   it('keeps a restart snapshot visible when its first revalidation fails', async () => {
-    const fetchMock = vi.fn(async (input: RequestInfo | URL) => String(input) === '/api/work/repos'
+    const fetchMock = vi.fn(async (input: RequestInfo | URL) => String(input) === '/api/repos'
       ? new Response(JSON.stringify({ items: [{ id: 'mandible', name: 'mandible' }] }), { headers: { 'content-type': 'application/json' } })
       : timelineResponse(projection()));
     vi.stubGlobal('fetch', fetchMock);

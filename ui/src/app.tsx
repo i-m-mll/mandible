@@ -34,12 +34,12 @@ import {
   getSettings,
   getUserAppRailOrderSetting,
   getUserSetting,
-  getWorkRepos,
+  getRepos,
   invalidateDashboardCaches,
   normalizeInstanceInfo,
   sameInstanceInfo,
   loadOperationCatalog,
-  triggerWorkScan,
+  triggerRepoScan,
   rejectAuthRequest,
   retryAuthRequest,
   scanIssues,
@@ -110,7 +110,7 @@ import {
 } from './auth-preferences';
 import type { AuthRequest } from './views/auth';
 import type { IssueRepoSummary } from './views/issues';
-import type { WorkBranch, WorkRepo } from './views/work';
+import type { RepoBranch, Repo } from './views/projects/ProjectsView';
 import type { GraphNodeType } from './views/graph';
 import {
   appReducer,
@@ -217,7 +217,7 @@ const RENDERABLE_TABS: RenderableTab[] = [
   'overview',
   'auth',
   'artifacts',
-  'work',
+  'projects',
   'issues',
   'settings',
   'notifications',
@@ -242,8 +242,8 @@ const loadConversationsView = () =>
   import('./views/conversations').then((module) => ({ default: module.ConversationsView }));
 const loadSettingsView = () =>
   import('./views/settings').then((module) => ({ default: module.SettingsView }));
-const loadWorkOverviewView = () =>
-  import('./views/work').then((module) => ({ default: module.WorkOverviewView }));
+const loadProjectsView = () =>
+  import('./views/projects/ProjectsView').then((module) => ({ default: module.ProjectsView }));
 const loadLogsView = () =>
   import('./views/logs').then((module) => ({ default: module.LogsView }));
 const loadGraphView = () =>
@@ -265,7 +265,7 @@ const LazyNotificationsView = lazy(loadNotificationsView);
 const LazyIssuesView = lazy(loadIssuesView);
 const LazyConversationsView = lazy(loadConversationsView);
 const LazySettingsView = lazy(loadSettingsView);
-const LazyWorkOverviewView = lazy(loadWorkOverviewView);
+const LazyProjectsView = lazy(loadProjectsView);
 const LazyLogsView = lazy(loadLogsView);
 const LazyGraphView = lazy(loadGraphView);
 const LazyTimelineView = lazy(loadTimelineView);
@@ -281,7 +281,7 @@ const ROUTE_CHUNK_LOADERS: Partial<Record<RenderableTab, () => Promise<unknown>>
   issues: loadIssuesView,
   console: loadConversationsView,
   settings: loadSettingsView,
-  work: loadWorkOverviewView,
+  projects: loadProjectsView,
   logs: loadLogsView,
   graph: loadGraphView,
   timeline: loadTimelineView,
@@ -332,7 +332,7 @@ const INACTIVE_APP_SHELL_CONTEXT: AppShellContextValue = {
   active: false,
 };
 
-function getRepoId(repo: WorkRepo): string {
+function getRepoId(repo: Repo): string {
   return repo.id || repo.name || '';
 }
 
@@ -440,7 +440,7 @@ const RESIZE_RAIL_TABS = new Set<ViewTab | null>([
   'spaces',
   'tasks',
   'timeline',
-  'work',
+  'projects',
 ]);
 
 function isRenderableTab(tab: ViewTab | null): tab is RenderableTab {
@@ -926,24 +926,24 @@ function App(): JSX.Element {
     }
   }, []);
 
-  const loadWorkData = useCallback(async (
+  const loadRepoData = useCallback(async (
     includeBranches: boolean,
     options: RouteDataLoadOptions = {},
   ) => {
-    const repos = await getWorkRepos<WorkRepo>();
-    dispatch({ type: 'setWorkRepos', repos });
+    const repos = await getRepos<Repo>();
+    dispatch({ type: 'setRepos', repos });
     if (!includeBranches) return;
-    const loadRepoBranches = async (repo: WorkRepo) => {
+    const loadRepoBranches = async (repo: Repo) => {
       const repoId = getRepoId(repo);
       if (!repoId) return;
-      const branches = await getRepoBranches<WorkBranch>(repoId);
+      const branches = await getRepoBranches<RepoBranch>(repoId);
       dispatch({ type: 'setRepoBranches', repoId, branches });
     };
     if (!options.background) {
       await Promise.all(repos.map(loadRepoBranches));
       return;
     }
-    if (options.route?.tab !== 'work') return;
+    if (options.route?.tab !== 'projects') return;
     const requestedRepo = options.route.params.repo;
     const selectedRepo = repos.find((repo) => getRepoId(repo) === requestedRepo)
       ?? repos.find((repo) => getRepoId(repo) === 'mandible' || repo.name === 'mandible')
@@ -967,7 +967,7 @@ function App(): JSX.Element {
           await Promise.all([
             refreshAuthProjection(),
             getAuthHistory<AuthRequest>(200).then((history) => dispatch({ type: 'setAuthHistory', history })),
-            loadWorkData(!options.background, options),
+            loadRepoData(!options.background, options),
           ]);
           return;
         case 'console':
@@ -976,7 +976,7 @@ function App(): JSX.Element {
               type: 'setConsoleSessions',
               sessions: sessions.map((session) => ({ pinned: false, unread_count: 0, ...session })),
             })),
-            loadWorkData(false),
+            loadRepoData(false),
           ]);
           return;
         case 'issues':
@@ -991,11 +991,11 @@ function App(): JSX.Element {
           dispatch({ type: 'setSettingsLoadError', error: null });
           await getSettings().then((settings) => dispatch({ type: 'setSettings', settings }));
           return;
-        case 'work':
-          await loadWorkData(true, options);
+        case 'projects':
+          await loadRepoData(true, options);
           return;
         case 'timeline':
-          await loadWorkData(false);
+          await loadRepoData(false);
           return;
         default:
           return;
@@ -1005,7 +1005,7 @@ function App(): JSX.Element {
       if (tab === 'settings') dispatch({ type: 'setSettingsLoadError', error: message });
       if (options.background) throw error;
     }
-  }, [accessReady, loadWorkData, refreshAuthProjection]);
+  }, [accessReady, loadRepoData, refreshAuthProjection]);
   loadVisibleRouteDataRef.current = loadVisibleRouteData;
 
   const refreshRailOrder = useCallback(async (): Promise<void> => {
@@ -1408,11 +1408,11 @@ function App(): JSX.Element {
       );
     };
 
-    // Bug: b5abaea — forward push SSE events to window so WorkOverviewView can subscribe
+    // Bug: b5abaea — forward push SSE events to window so ProjectsView can subscribe
     const pushEventHandler = (payload: SSEPayload) => {
       const data = typeof payload.data === 'object' && payload.data !== null ? payload.data : payload;
       window.dispatchEvent(
-        new CustomEvent('work:push', { detail: { type: payload.type, data } }),
+        new CustomEvent('repos:push', { detail: { type: payload.type, data } }),
       );
     };
 
@@ -1445,10 +1445,10 @@ function App(): JSX.Element {
       client.on('auth:approval_phase', (payload) => {
         window.dispatchEvent(new CustomEvent('auth:approval_phase', { detail: payload.data }));
       }),
-      client.on('work:branch:updated', handler),
-      client.on('work:scan:completed', (payload) => {
+      client.on('repos:branch:updated', handler),
+      client.on('repos:scan:completed', (payload) => {
         handler(payload);
-        window.dispatchEvent(new CustomEvent('work:scan:completed'));
+        window.dispatchEvent(new CustomEvent('repos:scan:completed'));
       }),
       client.on('conversation:new', conversationHandler),
       client.on('conversation:updated', conversationHandler),
@@ -1487,7 +1487,7 @@ function App(): JSX.Element {
       client.on('console:permission:cleared', consolePermissionHandler),
       client.on('mandible:shutting-down', shuttingDownHandler),
       client.on('mandible:rebuild-failed', rebuildFailedHandler),
-      // Bug: b5abaea — push/sync SSE events forwarded to window for WorkOverviewView
+      // Bug: b5abaea — push/sync SSE events forwarded to window for ProjectsView
       client.on('push:started', pushEventHandler),
       client.on('push:repo:progress', pushEventHandler),
       client.on('push:repo:complete', pushEventHandler),
@@ -1566,8 +1566,8 @@ function App(): JSX.Element {
     state.authQueue,
     state.authHistory,
     state.selectedAuthId,
-    state.workRepos,
-    state.workBranches,
+    state.repos,
+    state.repoBranches,
     state.issueRepos,
     state.consoleSessions,
     state.settings,
@@ -1583,11 +1583,11 @@ function App(): JSX.Element {
   // Bug: 72384c5 — flatten work branches into name lists for stale-entry detection in auth view
   const authBranchesByRepo = useMemo(() => {
     const result: Record<string, string[]> = {};
-    for (const [repoId, branches] of Object.entries(state.workBranches)) {
+    for (const [repoId, branches] of Object.entries(state.repoBranches)) {
       result[repoId] = branches.map((b) => b.name || b.branch || '').filter(Boolean);
     }
     return result;
-  }, [state.workBranches]);
+  }, [state.repoBranches]);
   const handleToastDismiss = () => dispatch({ type: 'setDaemonReload', reload: null });
   const handleSelectAuth = (id: string | null) => dispatch({ type: 'setSelectedAuthId', id });
   const handleNavigateAuthRequest = (id: string | null) => {
@@ -1633,16 +1633,16 @@ function App(): JSX.Element {
   const handleRescan = async () => {
     try {
       // Trigger a full scan on the server before fetching results
-      await triggerWorkScan();
-      const repos = await getWorkRepos<WorkRepo>();
-      dispatch({ type: 'setWorkRepos', repos });
+      await triggerRepoScan();
+      const repos = await getRepos<Repo>();
+      dispatch({ type: 'setRepos', repos });
       await Promise.all(
         repos.map(async (repo) => {
           const repoId = getRepoId(repo);
           if (!repoId) {
             return;
           }
-          const branches = await getRepoBranches<WorkBranch>(repoId);
+          const branches = await getRepoBranches<RepoBranch>(repoId);
           dispatch({ type: 'setRepoBranches', repoId, branches });
         }),
       );
@@ -1804,10 +1804,10 @@ function App(): JSX.Element {
 
   const remainingUpperNavItems: NavItem[] = [
     {
-      tab: 'work',
+      tab: 'projects',
       label: 'Projects',
-      title: VIEW_TITLES.work,
-      badge: badges.work,
+      title: VIEW_TITLES.projects,
+      badge: badges.projects,
       icon: 'projects',
     },
     {
@@ -2379,17 +2379,17 @@ function App(): JSX.Element {
             />
           );
         })())}
-        {renderTabPanel('work', (
+        {renderTabPanel('projects', (
           (() => {
-            const tabRoute = routeForTab('work', route, tabRouteSnapshots);
+            const tabRoute = routeForTab('projects', route, tabRouteSnapshots);
             return (
-              <LazyWorkOverviewView
-                repos={state.workRepos}
-                branchesByRepo={state.workBranches}
+              <LazyProjectsView
+                repos={state.repos}
+                branchesByRepo={state.repoBranches}
                 onRescan={handleRescan}
                 instance={instanceInfo}
                 params={tabRoute.params}
-                sidebarHidden={hiddenViewSidebars.has('work')}
+                sidebarHidden={hiddenViewSidebars.has('projects')}
               />
             );
           })()
@@ -2463,7 +2463,7 @@ function App(): JSX.Element {
           const tabRoute = routeForTab('timeline', route, tabRouteSnapshots);
           return (
             <LazyTimelineView
-              repos={state.workRepos}
+              repos={state.repos}
               params={tabRoute.params}
               sidebarHidden={hiddenViewSidebars.has('timeline')}
             />

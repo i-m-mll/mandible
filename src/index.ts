@@ -47,7 +47,7 @@ import { WAKE_EXECUTORS } from "./notices/wake/executors.js";
 import { WakeReconciler } from "./notices/wake/reconciler.js";
 import { WakeRouteStore } from "./notices/wake/routes.js";
 import { createOutcomeReporter } from "./notices/report.js";
-import { registerWorkRoutes } from "./routes/work.js";
+import { registerRepoRoutes } from "./routes/repos.js";
 import { registerIssueRoutes } from "./routes/issues.js";
 import { registerInterfaceNoteRoutes } from "./routes/interface-notes.js";
 import { currentMandibleBuild } from "./interface-notes/receiving-project.js";
@@ -66,7 +66,7 @@ import { registerConversationSpawnRoutes } from "./routes/conversation-spawn.js"
 import { ConversationControlService } from "./conversation-control/service.js";
 import { registerDefaultConversationControllers } from "./conversation-control/default-adapters.js";
 import { registerConversationCustodyRoutes } from "./routes/conversation-custody.js";
-import { WorkScanner } from "./work-scanner.js";
+import { RepoScanner } from "./repo-scanner.js";
 import { registerConsoleRoutes } from "./routes/console.js";
 import { registerGraphRoutes } from "./routes/graph.js";
 import { registerHookRoutes } from "./routes/hooks.js";
@@ -153,7 +153,7 @@ export interface StartOptions {
   clientAuthDir?: string;
 }
 
-export function startBackgroundIngestionAfterStartupWorkScan(
+export function startBackgroundIngestionAfterStartupRepoScan(
   scan: Promise<unknown>,
   start: () => void,
   logger: Logger,
@@ -248,9 +248,9 @@ export async function startDaemon(options: StartOptions = {}): Promise<DaemonHan
   const version = resolveVersion();
   let readyRestartGeneration: string | null = null;
   let closing = false;
-  let startupWorkScanComplete = false;
+  let startupRepoScanComplete = false;
   const updateWarmReadiness = () => {
-    if (closing || !startupWorkScanComplete) return;
+    if (closing || !startupRepoScanComplete) return;
     setDaemonWarm(true);
     if (readyRestartGeneration) {
       restartAvailability?.markWarm(readyRestartGeneration);
@@ -303,15 +303,15 @@ export async function startDaemon(options: StartOptions = {}): Promise<DaemonHan
   const allowTrackedReviewRetention = operationalMutationsAllowed && instance.allowed_effects.includes("files:production");
   registerAuthRoutes(router, authQueue, ledgerReader, allowTrackedReviewRetention);
   registerNoticeRoutes(router, authQueue.notices!, db, { reconciler: wakeReconciler });
-  const workScanner = registerWorkRoutes(router, new WorkScanner({
+  const repoScanner = registerRepoRoutes(router, new RepoScanner({
     config_path: instance.role === "preview"
       ? path.join(instance.preview_root!, "work", "repos.json")
       : undefined,
     config_root: instance.role === "preview" ? instance.preview_root! : undefined,
     on_event: (event) => {
       broadcast(event);
-      if (event.type === "work:scan:completed") {
-        startupWorkScanComplete = true;
+      if (event.type === "repos:scan:completed") {
+        startupRepoScanComplete = true;
         updateWarmReadiness();
       }
     },
@@ -319,7 +319,7 @@ export async function startDaemon(options: StartOptions = {}): Promise<DaemonHan
   // Issue c8817ff — a newly registered checkout becomes a tracked work repository at once.
   onProtectionInputsChanged((reason) => {
     if (reason !== "checkout:add" && reason !== "checkout:relocate") return;
-    workScanner.refreshRepoInfos().catch((error) => getDaemonLogger()("error", "work_repo_refresh_failed", { subsystem: "work-scanner", reason, error: String(error) }));
+    repoScanner.refreshRepoInfos().catch((error) => getDaemonLogger()("error", "work_repo_refresh_failed", { subsystem: "repo-scanner", reason, error: String(error) }));
   });
   registerTrashRoutes(router, db);
   const hostUserPreferences = new HostUserPreferencesStore(instance.user_preferences_root);
@@ -331,18 +331,18 @@ export async function startDaemon(options: StartOptions = {}): Promise<DaemonHan
   };
   // Bug: f3dbb3e — pass sessionRegistry immediately; sessionManager is set after creation via issueDeps ref
   const issueDeps: { sessionRegistry?: import("./registry.js").SessionRegistry; sessionManager?: import("./session-manager.js").SessionManager; conversationControl?: ConversationControlService } = { sessionRegistry };
-  registerIssueRoutes(router, workScanner, issueDeps, ledgerReader);
+  registerIssueRoutes(router, repoScanner, issueDeps, ledgerReader);
   const notesHome = interfaceNotesHome(instance);
   registerInterfaceNoteRoutes(router, db, notesHome, currentMandibleBuild(MANDIBLE_ROOT));
   registerLedgerChangeRoutes(router, db);
   registerSettingsRoutes(router, instance.role, operatorSigning);
   registerUserSettingsRoutes(router, db);
   registerHostUserPreferencesRoutes(router, hostUserPreferences);
-  registerSystemRoutes(router, workScanner, operationalLogStore?.db ?? db);
+  registerSystemRoutes(router, repoScanner, operationalLogStore?.db ?? db);
   const backupService = registerBackupRoutes(router, new MetadataBackupService(db, logger));
 
   const reaperTimer = new ReaperTimer(sessionRegistry, logger);
-  registerSessionRoutes(router, sessionRegistry, workScanner);
+  registerSessionRoutes(router, sessionRegistry, repoScanner);
 
   registerGraphRoutes(router, ledgerReader);
   registerProviderRoutes(router, ledgerReader);
@@ -618,12 +618,12 @@ export async function startDaemon(options: StartOptions = {}): Promise<DaemonHan
   readyRestartGeneration = restartAvailability?.markReady() ?? null;
   logger("info", "daemon_ready", { port: actualPort });
 
-  // Visible-first boot no longer requests /api/work/repos on every route, so
+  // Visible-first boot no longer requests /api/repos on every route, so
   // start the yielding scanner explicitly. Its completion event advances the
   // warm tier after the first reconciliation pass, even when a recent scan is
   // reused from the persisted skip window.
-  const startupWorkScan = operationalMutationsAllowed
-    ? workScanner.scanAllAsync({ skip_recent: true })
+  const startupRepoScan = operationalMutationsAllowed
+    ? repoScanner.scanAllAsync({ skip_recent: true })
     : null;
   const startInstanceIngestion = () => {
     try {
@@ -632,11 +632,11 @@ export async function startDaemon(options: StartOptions = {}): Promise<DaemonHan
       logger("warn", "ingestion_start_failed", { error: String(error) });
     }
   };
-  const cancelStartupIngestion = startupWorkScan
-    ? startBackgroundIngestionAfterStartupWorkScan(startupWorkScan, startInstanceIngestion, logger)
+  const cancelStartupIngestion = startupRepoScan
+    ? startBackgroundIngestionAfterStartupRepoScan(startupRepoScan, startInstanceIngestion, logger)
     : () => undefined;
-  if (!startupWorkScan) {
-    startupWorkScanComplete = true;
+  if (!startupRepoScan) {
+    startupRepoScanComplete = true;
     updateWarmReadiness();
   }
 
@@ -725,7 +725,7 @@ export async function startDaemon(options: StartOptions = {}): Promise<DaemonHan
     const ledgerWarmDrain = ledgerWarmTimer?.stop();
     protectedBranchGuard?.stop();
     cancelStartupIngestion();
-    const scannerDrain = workScanner.stop();
+    const scannerDrain = repoScanner.stop();
     const reaperDrain = reaperTimer.stop();
     // Bug: 645f8a8 — a draining daemon is no longer ready for mutations.
     setDaemonReady(false);

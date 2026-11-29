@@ -151,7 +151,7 @@ async function computeCanonicalKey(inputPath: string, signal: AbortSignal): Prom
 
 /**
  * Every checkout path a free-form repo ref may name: the ref itself, the
- * WorkScanner repos matching id | name | root, then the registered checkout
+ * RepoScanner repos matching id | name | root, then the registered checkout
  * roots of the project the ref resolves to. Absent tables are skipped, so
  * registry-less DBs yield only the ref itself.
  */
@@ -230,7 +230,7 @@ export interface RequestRepoScope {
 }
 
 export interface RequestRepoMatcher {
-  /** Checkout roots the request names directly or through the WorkScanner. */
+  /** Checkout roots the request names directly or through the RepoScanner. */
   roots: string[];
   matches(repoValue: string): boolean;
 }

@@ -9,7 +9,7 @@ export type EntityKind = (typeof ENTITY_KINDS)[number];
 
 export const VIEW_TABS = [
   "issues", "auth", "artifacts", "briefing",
-  "spaces", "console", "work", "settings", "notifications", "logs", "graph", "timeline", "overview", "tasks",
+  "spaces", "console", "projects", "settings", "notifications", "logs", "graph", "timeline", "overview", "tasks",
 ] as const;
 export type ViewTab = (typeof VIEW_TABS)[number];
 
@@ -34,6 +34,9 @@ export type RouteQuery = URLSearchParams | Record<string, string | null | undefi
 const isEntityKind = (value: string): value is EntityKind => (ENTITY_KINDS as readonly string[]).includes(value);
 const isViewTab = (value: string): value is ViewTab => (VIEW_TABS as readonly string[]).includes(value);
 
+/** Retired view paths, which links in ledger text still carry, and the tab each now opens. */
+const RETIRED_VIEW_PATHS: ReadonlyMap<string, ViewTab> = new Map([["work", "projects"]]);
+
 /** Parse a URL pathname (still percent-encoded) into its route. */
 export function parseAppPath(pathname: string): ParsedAppPath {
   if (pathname === "/") return { kind: "startup" };
@@ -41,7 +44,10 @@ export function parseAppPath(pathname: string): ParsedAppPath {
   const match = /^\/([^/]+)(?:\/(.+))?$/.exec(pathname);
   if (!match) return notFound;
   const [, head, rest] = match;
-  if (rest === undefined) return isViewTab(head) ? { kind: "view", tab: head } : notFound;
+  if (rest === undefined) {
+    const tab = isViewTab(head) ? head : RETIRED_VIEW_PATHS.get(head);
+    return tab ? { kind: "view", tab } : notFound;
+  }
   if (!isEntityKind(head)) return notFound;
   let ref: string;
   try {
@@ -50,6 +56,12 @@ export function parseAppPath(pathname: string): ParsedAppPath {
     return notFound;
   }
   return ref.trim() ? { kind: "entity", entity: head, ref } : notFound;
+}
+
+/** The pathname to show for `pathname`: a retired view path becomes its tab's path, with the query left to the caller. */
+export function canonicalAppPathname(pathname: string): string {
+  const route = parseAppPath(pathname);
+  return route.kind === "view" ? appPath(route) : pathname;
 }
 
 /** Build the path of a route. A ref keeps `/`, `:` and `@` literal. */

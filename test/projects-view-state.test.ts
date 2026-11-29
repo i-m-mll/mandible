@@ -5,12 +5,12 @@ import { screen, fireEvent, waitFor, act } from './helpers/dom.js';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { createElement } from 'react';
 
-import { WorkOverviewView } from '../ui/src/views/work';
-import type { WorkCompareResult } from '../src/work-scanner';
+import { ProjectsView } from '../ui/src/views/projects/ProjectsView';
+import type { RepoCompareResult } from '../src/repo-scanner';
 
 beforeEach(() => bindTestInstanceCatalog(mainInstance));
 
-describe('WorkOverviewView', () => {
+describe('ProjectsView', () => {
 
   function auditEntry(
     branch: string | null,
@@ -75,7 +75,7 @@ describe('WorkOverviewView', () => {
           commits: [], total: 0, limit: 50, offset: 0,
         }), { headers: { 'content-type': 'application/json' } });
       }
-      if (url === '/api/work/repos') {
+      if (url === '/api/repos') {
         return new Response(JSON.stringify([
           { id: 'r1', name: 'Repo One', path: '/repo/one', default_branch: 'main' },
         ]), { headers: { 'content-type': 'application/json' } });
@@ -101,7 +101,7 @@ describe('WorkOverviewView', () => {
       body: { entry: { id: 'trash-1' }, outcome: { worktree_removed: false, branch_removed: true, worktree_path: null } },
     });
     const onRescan = vi.fn(() => rescanPromise);
-    render(createElement(WorkOverviewView, {
+    render(createElement(ProjectsView, {
       instance: mainInstance,
       repos: [{ id: 'r1', name: 'Repo One', path: '/repo/one', default_branch: 'main' }],
       branchesByRepo: { r1: [{ name: 'feature/safe', status: 'clean' }, { name: 'other', status: 'clean' }] },
@@ -143,7 +143,7 @@ describe('WorkOverviewView', () => {
         } },
       },
     });
-    render(createElement(WorkOverviewView, {
+    render(createElement(ProjectsView, {
       instance: mainInstance,
       repos: [{ id: 'r1', name: 'Repo One', path: '/repo/one' }],
       branchesByRepo: { r1: [{ name: 'feature/safe', status: 'clean' }] },
@@ -162,28 +162,28 @@ it('keeps cold and failed project discovery distinct from successful empty resul
   let phase: 'pending' | 'ready' | 'failed' | 'empty' = 'pending';
   const projects = [{ id: 'r1', name: 'One', path: '/repo/one' }, { id: 'r2', name: 'Two', path: '/repo/two' }];
   const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
-    if (!String(input).includes('/api/work/repos')) return new Response('{}');
+    if (!String(input).includes('/api/repos')) return new Response('{}');
     if (phase === 'pending' || phase === 'failed') return new Response(JSON.stringify({ code: `repo_discovery_${phase}` }), { status: 503, headers: { 'content-type': 'application/json' } });
     return new Response(JSON.stringify(phase === 'ready' ? projects : []), { headers: { 'content-type': 'application/json' } });
   });
   vi.stubGlobal('fetch', fetchMock);
-  const repoFetchCount = () => fetchMock.mock.calls.filter(([input]) => String(input) === '/api/work/repos').length;
-  render(createElement(WorkOverviewView, { instance: mainInstance, repos: [], branchesByRepo: {}, onRescan: () => undefined }));
+  const repoFetchCount = () => fetchMock.mock.calls.filter(([input]) => String(input) === '/api/repos').length;
+  render(createElement(ProjectsView, { instance: mainInstance, repos: [], branchesByRepo: {}, onRescan: () => undefined }));
   await waitFor(() => expect(repoFetchCount()).toBe(1));
   expect(screen.queryByRole('button', { name: 'Select project One' })).toBeNull();
   phase = 'ready';
-  await act(() => window.dispatchEvent(new CustomEvent('work:scan:completed')));
+  await act(() => window.dispatchEvent(new CustomEvent('repos:scan:completed')));
   await screen.findByRole('button', { name: 'Select project Two' });
   await waitFor(() => expect(screen.getByRole('button', { name: 'Select project One' }).getAttribute('aria-current')).toBe('true'));
   await act(() => fireEvent.click(screen.getByRole('button', { name: 'Select project Two' })));
   await waitFor(() => expect(screen.getByRole('button', { name: 'Select project Two' }).getAttribute('aria-current')).toBe('true'));
   phase = 'failed';
-  await act(() => window.dispatchEvent(new CustomEvent('work:scan:completed')));
+  await act(() => window.dispatchEvent(new CustomEvent('repos:scan:completed')));
   await waitFor(() => expect(repoFetchCount()).toBe(3));
   expect(screen.getByRole('button', { name: 'Select project Two' }).getAttribute('aria-current')).toBe('true');
   expect(screen.getByRole('button', { name: 'Select project One' })).toBeTruthy();
   phase = 'empty';
-  await act(() => window.dispatchEvent(new CustomEvent('work:scan:completed')));
+  await act(() => window.dispatchEvent(new CustomEvent('repos:scan:completed')));
   await waitFor(() => expect(screen.queryByRole('button', { name: 'Select project Two' })).toBeNull());
   expect(repoFetchCount()).toBe(4);
 });
@@ -198,20 +198,20 @@ it('preserves mounted compound targets, absent projects and branches, and unrela
       from: 'old', to: 'new', mode: 'range', range: 'old..new',
       comparison: { base_sha: before, merge_base_sha: before, head_sha: after },
       files: [],
-    } satisfies WorkCompareResult;
+    } satisfies RepoCompareResult;
     vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
       const url = String(input);
-      const body = url === '/api/work/repos' ? repos : url.includes('/commits')
+      const body = url === '/api/repos' ? repos : url.includes('/commits')
         ? { commits: [], total: 0, limit: 50, offset: 0 } : url.includes('/compare')
           ? comparison
           : [];
       return new Response(JSON.stringify(body), { headers: { 'content-type': 'application/json' } });
     }));
     const props = { repos, branchesByRepo, instance: mainInstance, onRescan: () => undefined };
-    window.history.replaceState(null, '', '/work?repo=missing&branch=gone&commit=pinned&compare=old..new&mode=range&sidebar=hidden&agent_session=bound&sentinel=a%26b%2Bc');
-    const view = render(createElement(WorkOverviewView, { ...props, params: { repo: 'missing', branch: 'gone', commit: 'pinned', compare: 'old..new', mode: 'range' } }));
+    window.history.replaceState(null, '', '/projects?repo=missing&branch=gone&commit=pinned&compare=old..new&mode=range&sidebar=hidden&agent_session=bound&sentinel=a%26b%2Bc');
+    const view = render(createElement(ProjectsView, { ...props, params: { repo: 'missing', branch: 'gone', commit: 'pinned', compare: 'old..new', mode: 'range' } }));
     expect(new URLSearchParams(window.location.search).get('repo')).toBe('missing');
-    view.rerender(createElement(WorkOverviewView, { ...props, params: { repo: 'r1', branch: 'gone', commit: 'pinned', compare: 'old..new', mode: 'range' } }));
+    view.rerender(createElement(ProjectsView, { ...props, params: { repo: 'r1', branch: 'gone', commit: 'pinned', compare: 'old..new', mode: 'range' } }));
     expect(screen.queryByRole('list', { name: 'main commits' })).toBeNull();
     fireEvent.click(screen.getByRole('button', { name: 'Select project Repo Two' }));
     await screen.findByRole('list', { name: 'other commits' });
@@ -223,7 +223,7 @@ it('preserves mounted compound targets, absent projects and branches, and unrela
     expect(context.get('agent_session')).toBe('bound');
     expect(context.get('sentinel')).toBe('a&b+c');
     window.history.replaceState(null, '', '/tasks?sentinel=retained');
-    view.rerender(createElement(WorkOverviewView, { ...props, params: {} }));
+    view.rerender(createElement(ProjectsView, { ...props, params: {} }));
     await waitFor(() => expect(`${window.location.pathname}${window.location.search}`).toBe('/tasks?sentinel=retained'));
   });
 

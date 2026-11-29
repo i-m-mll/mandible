@@ -15,7 +15,7 @@ The Batch Push feature lets you push branches and git notes across multiple repo
    - **Branches** — either just the default branch (`current` scope) or all branches that are ahead of their upstream (`all_ahead` scope).
    - **git notes** (`refs/notes/*`) — if any exist in the repo.
 
-3. **Post-push rescan** — After all repos complete, Mandible triggers a work-scanner rescan to update ahead/behind counts in the Projects tab.
+3. **Post-push rescan** — After all repos complete, Mandible triggers a repo-scanner rescan to update ahead/behind counts in the Projects tab.
 
 ## Scopes
 
@@ -50,7 +50,7 @@ Every push session is recorded in the `push_history` table with repo ID, scope, 
 ## API
 
 ```
-POST /api/work/push            — start a batch push session (body: { scope, repo_ids? })
-POST /api/work/repos/:id/push  — push a single repo
-GET  /api/work/push/status     — current push session status
+POST /api/repos/push            — start a batch push session (body: { scope, repo_ids? })
+POST /api/repos/:id/push  — push a single repo
+GET  /api/repos/push/status     — current push session status
 ```

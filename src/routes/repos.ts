@@ -1,5 +1,5 @@
-import { WorkScanner, type BranchData } from "../work-scanner.js";
-import { buildWorkAudit } from "../work-audit.js";
+import { RepoScanner, type BranchData } from "../repo-scanner.js";
+import { buildRepoAudit } from "../repo-audit.js";
 import { startPushSession, pushSingleRepo, getPushStatus, type PushScope } from "../push-manager.js";
 import type { RouteRegistrar } from "../server.js";
 import { queryString, sendJson } from "./http.js";
@@ -70,14 +70,14 @@ export function filterAndSortBranches(
   return sorted;
 }
 
-export function registerWorkRoutes(
+export function registerRepoRoutes(
   server: RouteRegistrar,
-  scanner?: WorkScanner,
+  scanner?: RepoScanner,
   pickProjectFolder = chooseProjectFolder,
-): WorkScanner {
-  const workScanner = scanner ?? new WorkScanner();
+): RepoScanner {
+  const repoScanner = scanner ?? new RepoScanner();
   const resolveRepo = (repoId: string) => {
-    const repo = workScanner.getRepoById(repoId);
+    const repo = repoScanner.getRepoById(repoId);
     if (repo) {
       return repo;
     }
@@ -85,15 +85,15 @@ export function registerWorkRoutes(
     if (!Number.isInteger(index)) {
       return undefined;
     }
-    const repos = workScanner.getCachedRepos();
+    const repos = repoScanner.getCachedRepos();
     return repos[index];
   };
 
-  server.get("/api/work/repos", (req, res) => {
+  server.get("/api/repos", (req, res) => {
     const includeExcluded = queryString(req, "include_excluded") === "true";
-    const repos = workScanner.getCachedRepos();
-    if (repos.length === 0 && workScanner.getRepoDiscoveryStatus() !== "ready") {
-      const failed = workScanner.getRepoDiscoveryStatus() === "failed";
+    const repos = repoScanner.getCachedRepos();
+    if (repos.length === 0 && repoScanner.getRepoDiscoveryStatus() !== "ready") {
+      const failed = repoScanner.getRepoDiscoveryStatus() === "failed";
       sendJson(res, 503, {
         code: failed ? "repo_discovery_failed" : "repo_discovery_pending",
         error: failed ? "Project discovery failed; previous results are retained." : "Project discovery is still pending.",
@@ -103,22 +103,22 @@ export function registerWorkRoutes(
     const visible = repos;
     const filtered = includeExcluded ? visible : visible.filter((r) => !r.excluded);
     sendJson(res, 200, filtered);
-  }, { operation: { id: "get:/api/work/repos", effects: ["ledger:read"], requestSchema: null, reportingCategory: null }, fileRpc: "allow" });
+  }, { operation: { id: "get:/api/repos", effects: ["ledger:read"], requestSchema: null, reportingCategory: null }, fileRpc: "allow" });
 
-  server.put("/api/work/repos/:id", (req, res) => {
+  server.put("/api/repos/:id", (req, res) => {
     const id = req.params.id;
     if (!id) { sendJson(res, 400, { error: "missing repo id" }); return; }
     const repo = resolveRepo(id);
     if (!repo) { sendJson(res, 404, { error: "repo not found" }); return; }
 
     const body = req.body as { name?: string; excluded?: boolean } | undefined;
-    const updated = workScanner.updateRepo(id, body ?? {});
+    const updated = repoScanner.updateRepo(id, body ?? {});
     if (!updated) { sendJson(res, 404, { error: "repo not found" }); return; }
     sendJson(res, 200, updated);
-  }, { operation: { id: "put:/api/work/repos/:id", effects: ["ledger:write"], requestSchema: null, reportingCategory: "work" }, fileRpc: "deny" });
+  }, { operation: { id: "put:/api/repos/:id", effects: ["ledger:write"], requestSchema: null, reportingCategory: "repos" }, fileRpc: "deny" });
 
   let addingProject = false;
-  server.post("/api/work/repos/add", async (req, res) => {
+  server.post("/api/repos/add", async (req, res) => {
     const operator = requireOperator(getDb(), req);
     if (operator.source !== "local_os_user" && operator.source !== "installation_context") {
       throw new ClientAuthzError(403, "local_dashboard_required", "The project folder panel is available from the local dashboard.");
@@ -138,7 +138,7 @@ export function registerWorkRoutes(
         res.status(204).empty?.();
         return;
       }
-      const repo = await workScanner.addRepo(selection.path);
+      const repo = await repoScanner.addRepo(selection.path);
       if (!repo) { sendJson(res, 409, { error: "This project is already tracked." }); return; }
       sendJson(res, 201, repo);
     } catch (error) {
@@ -147,23 +147,23 @@ export function registerWorkRoutes(
       addingProject = false;
     }
   }, { operation: {
-    id: "post:/api/work/repos/add",
+    id: "post:/api/repos/add",
     effects: ({ instanceRole }) => ["ledger:write", instanceRole === "preview" ? "files:preview" : "files:production", "dialog:project-folder"],
     requestSchema: z.strictObject({}),
-    reportingCategory: "work",
+    reportingCategory: "repos",
   }, fileRpc: "deny" });
 
-  server.delete("/api/work/repos/:id", (req, res) => {
+  server.delete("/api/repos/:id", (req, res) => {
     const id = req.params.id;
     const repo = resolveRepo(id ?? "");
     if (!repo) { sendJson(res, 404, { error: "repo not found" }); return; }
 
-    const ok = workScanner.removeRepo(id ?? "");
+    const ok = repoScanner.removeRepo(id ?? "");
     if (!ok) { sendJson(res, 404, { error: "repo not found" }); return; }
     sendJson(res, 200, { ok: true });
-  }, { operation: { id: "delete:/api/work/repos/:id", effects: ({ instanceRole }) => instanceRole === "preview" ? ["ledger:write","files:preview"] : ["ledger:write","files:production"], requestSchema: null, reportingCategory: "work" }, fileRpc: "deny" });
+  }, { operation: { id: "delete:/api/repos/:id", effects: ({ instanceRole }) => instanceRole === "preview" ? ["ledger:write","files:preview"] : ["ledger:write","files:production"], requestSchema: null, reportingCategory: "repos" }, fileRpc: "deny" });
 
-  server.get("/api/work/repos/:id/branches", (req, res) => {
+  server.get("/api/repos/:id/branches", (req, res) => {
     const repoId = req.params.id;
     if (!repoId) {
       sendJson(res, 400, { error: "missing repo id" });
@@ -177,11 +177,11 @@ export function registerWorkRoutes(
 
     const sort = queryString(req, "sort");
     const filter = queryString(req, "filter");
-    const branches = workScanner.getBranches(repo.root);
+    const branches = repoScanner.getBranches(repo.root);
     sendJson(res, 200, filterAndSortBranches(branches, { sort, filter }));
-  }, { operation: { id: "get:/api/work/repos/:id/branches", effects: ["ledger:read"], requestSchema: null, reportingCategory: null }, fileRpc: "deny" });
+  }, { operation: { id: "get:/api/repos/:id/branches", effects: ["ledger:read"], requestSchema: null, reportingCategory: null }, fileRpc: "deny" });
 
-  server.get("/api/work/repos/:id/audit", async (req, res) => {
+  server.get("/api/repos/:id/audit", async (req, res) => {
     const repoId = req.params.id;
     if (!repoId) {
       sendJson(res, 400, { error: "missing repo id" });
@@ -196,7 +196,7 @@ export function registerWorkRoutes(
     const refresh = ["1", "true"].includes(queryString(req, "refresh") ?? "");
     let scan;
     try {
-      scan = await workScanner.getRepoScan(repo.root, { refresh });
+      scan = await repoScanner.getRepoScan(repo.root, { refresh });
     } catch (error) {
       sendJson(res, 503, {
         error: "repository audit refresh failed",
@@ -205,11 +205,11 @@ export function registerWorkRoutes(
       });
       return;
     }
-    const branches = workScanner.getBranches(scan.repo.root);
-    sendJson(res, 200, buildWorkAudit(scan.repo, branches, scan.inventory));
-  }, { operation: { id: "get:/api/work/repos/:id/audit", effects: ["ledger:write","process:external"], requestSchema: null, reportingCategory: null }, fileRpc: "deny" });
+    const branches = repoScanner.getBranches(scan.repo.root);
+    sendJson(res, 200, buildRepoAudit(scan.repo, branches, scan.inventory));
+  }, { operation: { id: "get:/api/repos/:id/audit", effects: ["ledger:write","process:external"], requestSchema: null, reportingCategory: null }, fileRpc: "deny" });
 
-  server.get("/api/work/repos/:id/branches/:branch/commits", async (req, res) => {
+  server.get("/api/repos/:id/branches/:branch/commits", async (req, res) => {
     const repoId = req.params.id;
     const branchName = req.params.branch;
     if (!repoId || !branchName) {
@@ -223,16 +223,16 @@ export function registerWorkRoutes(
     }
 
     const branch = branchName;
-    if (!workScanner.getBranch(repo.root, branch)) {
+    if (!repoScanner.getBranch(repo.root, branch)) {
       sendJson(res, 404, { error: "branch not found" });
       return;
     }
     const limit = parsePositiveInteger(queryString(req, "limit"), 50);
     const offset = parsePositiveInteger(queryString(req, "offset"), 0);
-    sendJson(res, 200, await workScanner.getCommits(repo.root, branch, { limit, offset }));
-  }, { operation: { id: "get:/api/work/repos/:id/branches/:branch/commits", effects: ["process:external"], requestSchema: null, reportingCategory: null }, fileRpc: "deny" });
+    sendJson(res, 200, await repoScanner.getCommits(repo.root, branch, { limit, offset }));
+  }, { operation: { id: "get:/api/repos/:id/branches/:branch/commits", effects: ["process:external"], requestSchema: null, reportingCategory: null }, fileRpc: "deny" });
 
-  server.get("/api/work/repos/:id/compare", async (req, res) => {
+  server.get("/api/repos/:id/compare", async (req, res) => {
     const repoId = req.params.id;
     if (!repoId) {
       sendJson(res, 400, { error: "missing repo id" });
@@ -251,11 +251,11 @@ export function registerWorkRoutes(
       return;
     }
     const mode = parseCompareMode(queryString(req, "mode"));
-    try { sendJson(res, 200, await workScanner.compareRefs(repo.root, from, to, mode)); }
+    try { sendJson(res, 200, await repoScanner.compareRefs(repo.root, from, to, mode)); }
     catch (error) { sendJson(res, 400, { error: error instanceof Error ? error.message : "Unable to compare commits." }); }
-  }, { operation: { id: "get:/api/work/repos/:id/compare", effects: ["process:external"], requestSchema: null, reportingCategory: null }, fileRpc: "deny" });
+  }, { operation: { id: "get:/api/repos/:id/compare", effects: ["process:external"], requestSchema: null, reportingCategory: null }, fileRpc: "deny" });
 
-  server.get("/api/work/repos/:id/compare/file", async (req, res) => {
+  server.get("/api/repos/:id/compare/file", async (req, res) => {
     const repo = resolveRepo(req.params.id);
     if (!repo) {
       sendJson(res, 404, { error: "repo not found" });
@@ -273,9 +273,9 @@ export function registerWorkRoutes(
     const result = await readGitFilePair(repo.root, { merge_base_sha: before, head_sha: after }, { old_path, new_path });
     if (result.ok) sendJson(res, 200, result.file);
     else sendJson(res, result.status, { error: result.error });
-  }, { operation: { id: "get:/api/work/repos/:id/compare/file", effects: ["process:external"], requestSchema: null, reportingCategory: null }, fileRpc: "deny" });
+  }, { operation: { id: "get:/api/repos/:id/compare/file", effects: ["process:external"], requestSchema: null, reportingCategory: null }, fileRpc: "deny" });
 
-  server.get("/api/work/repos/:id/worktrees", (req, res) => {
+  server.get("/api/repos/:id/worktrees", (req, res) => {
     const repoId = req.params.id;
     if (!repoId) {
       sendJson(res, 400, { error: "missing repo id" });
@@ -287,10 +287,10 @@ export function registerWorkRoutes(
       return;
     }
 
-    sendJson(res, 200, workScanner.getWorktrees(repo.root));
-  }, { operation: { id: "get:/api/work/repos/:id/worktrees", effects: ["ledger:read"], requestSchema: null, reportingCategory: null }, fileRpc: "deny" });
+    sendJson(res, 200, repoScanner.getWorktrees(repo.root));
+  }, { operation: { id: "get:/api/repos/:id/worktrees", effects: ["ledger:read"], requestSchema: null, reportingCategory: null }, fileRpc: "deny" });
 
-  server.get("/api/work/repos/:id/branch/:name", (req, res) => {
+  server.get("/api/repos/:id/branch/:name", (req, res) => {
     const repoId = req.params.id;
     const branchName = req.params.name;
     if (!repoId || !branchName) {
@@ -303,13 +303,13 @@ export function registerWorkRoutes(
       return;
     }
 
-    const branch = workScanner.getBranch(repo.root, decodeURIComponent(branchName));
+    const branch = repoScanner.getBranch(repo.root, decodeURIComponent(branchName));
     if (!branch) {
       sendJson(res, 404, { error: "branch not found" });
       return;
     }
     sendJson(res, 200, branch);
-  }, { operation: { id: "get:/api/work/repos/:id/branch/:name", effects: ["ledger:read"], requestSchema: null, reportingCategory: null }, fileRpc: "deny" });
+  }, { operation: { id: "get:/api/repos/:id/branch/:name", effects: ["ledger:read"], requestSchema: null, reportingCategory: null }, fileRpc: "deny" });
 
   // The scanner owns repos.json, work_repos and branches, so checkout
   // relocation registers here rather than with the other project routes.
@@ -319,7 +319,7 @@ export function registerWorkRoutes(
     if (!relocation.ok) { sendJson(res, 400, { ...relocation.error, error: relocation.error.message }); return; }
     try {
       const actor = requireIdentity(req).user_id;
-      const result = await workScanner.relocateCheckout(relocation.value, {
+      const result = await repoScanner.relocateCheckout(relocation.value, {
         actor,
       });
       if (!result.ok) {
@@ -334,19 +334,19 @@ export function registerWorkRoutes(
     }
   }, { operation: { id: "post:/api/projects/checkouts/relocate", effects: ({ instanceRole }) => instanceRole === "preview" ? ["ledger:write","files:preview"] : ["ledger:write","files:production"], requestSchema: null, reportingCategory: "projects" }, fileRpc: "deny" });
 
-  server.post("/api/work/scan", async (_req, res) => {
-    const summary = await workScanner.scanAllAsync();
+  server.post("/api/repos/scan", async (_req, res) => {
+    const summary = await repoScanner.scanAllAsync();
     sendJson(res, 200, summary);
-  }, { operation: { id: "post:/api/work/scan", effects: ["ledger:write","process:external"], requestSchema: null, reportingCategory: "work" }, fileRpc: "deny" });
+  }, { operation: { id: "post:/api/repos/scan", effects: ["ledger:write","process:external"], requestSchema: null, reportingCategory: "repos" }, fileRpc: "deny" });
 
   // --- Push routes (Bug: ea3102a) ---
 
-  server.post("/api/work/push", (req, res) => {
+  server.post("/api/repos/push", (req, res) => {
     const body = req.body as { scope?: PushScope; repo_ids?: string[] } | undefined;
     const scope: PushScope = body?.scope === "all_ahead" ? "all_ahead" : "current";
 
     try {
-      let repos = workScanner.getRepos().filter((r) => !r.excluded && r.exists);
+      let repos = repoScanner.getRepos().filter((r) => !r.excluded && r.exists);
       if (body?.repo_ids && body.repo_ids.length > 0) {
         const idSet = new Set(body.repo_ids);
         repos = repos.filter((r) => idSet.has(r.id));
@@ -355,14 +355,14 @@ export function registerWorkRoutes(
         sendJson(res, 400, { error: "no repos to push" });
         return;
       }
-      const session = startPushSession(repos, scope, workScanner);
+      const session = startPushSession(repos, scope, repoScanner);
       sendJson(res, 202, session);
     } catch (err) {
       sendJson(res, 409, { error: (err as Error).message });
     }
-  }, { operation: { id: "post:/api/work/push", effects: ["ledger:write","files:production","network:publish","process:external"], requestSchema: null, reportingCategory: "work" }, fileRpc: "deny" });
+  }, { operation: { id: "post:/api/repos/push", effects: ["ledger:write","files:production","network:publish","process:external"], requestSchema: null, reportingCategory: "repos" }, fileRpc: "deny" });
 
-  server.post("/api/work/repos/:id/push", async (req, res) => {
+  server.post("/api/repos/:id/push", async (req, res) => {
     const repoId = req.params.id;
     if (!repoId) {
       sendJson(res, 400, { error: "missing repo id" });
@@ -378,16 +378,16 @@ export function registerWorkRoutes(
     const scope: PushScope = body?.scope === "all_ahead" ? "all_ahead" : "current";
 
     try {
-      const result = await pushSingleRepo(repo, scope, workScanner);
+      const result = await pushSingleRepo(repo, scope, repoScanner);
       sendJson(res, 200, result);
     } catch (err) {
       sendJson(res, 500, { error: (err as Error).message });
     }
-  }, { operation: { id: "post:/api/work/repos/:id/push", effects: ["ledger:write","files:production","network:publish","process:external"], requestSchema: null, reportingCategory: "work" }, fileRpc: "deny" });
+  }, { operation: { id: "post:/api/repos/:id/push", effects: ["ledger:write","files:production","network:publish","process:external"], requestSchema: null, reportingCategory: "repos" }, fileRpc: "deny" });
 
-  server.get("/api/work/push/status", (_req, res) => {
+  server.get("/api/repos/push/status", (_req, res) => {
     sendJson(res, 200, getPushStatus());
-  }, { operation: { id: "get:/api/work/push/status", effects: ["ledger:read"], requestSchema: null, reportingCategory: null }, fileRpc: "deny" });
+  }, { operation: { id: "get:/api/repos/push/status", effects: ["ledger:read"], requestSchema: null, reportingCategory: null }, fileRpc: "deny" });
 
-  return workScanner;
+  return repoScanner;
 }

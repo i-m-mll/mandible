@@ -142,7 +142,7 @@ describe("instance effect policy", () => {
     const instance = preview();
     const identity = { effect_ceiling: STANDARD_PREVIEW_EFFECTS };
     const local = [
-      ["GET", "/api/work/repos", ["ledger:read"]],
+      ["GET", "/api/repos", ["ledger:read"]],
       ["GET", "/api/auth/queue", ["ledger:read"]],
       ["POST", "/api/auth/request/request-1/reject", ["ledger:write"]],
       ["GET", "/api/reminders", ["ledger:read"]],
@@ -159,8 +159,8 @@ describe("instance effect policy", () => {
 
     for (const [method, pathname] of [
       ["POST", "/api/auth/check"],
-      ["GET", "/api/work/repos/repo-1/audit"],
-      ["POST", "/api/work/scan"],
+      ["GET", "/api/repos/repo-1/audit"],
+      ["POST", "/api/repos/scan"],
       ["POST", "/api/reminders"],
       ["POST", "/api/webhooks/event-1/deliver"],
       ["GET", "/api/console/sessions"],

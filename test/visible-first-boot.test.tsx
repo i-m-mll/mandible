@@ -85,7 +85,7 @@ describe("visible-first dashboard boot", () => {
       if (url === "/api/client-auth/whoami") return operatorSession();
       if (url === "/api/issues") return jsonResponse({ repos: [] });
       if (url === "/api/settings") return jsonResponse({});
-      if (url === "/api/dashboard/badges") return jsonResponse({ auth: 3, notifications: 2, work: 1, briefing: 0, incidents: 0, tasks: 0 });
+      if (url === "/api/dashboard/badges") return jsonResponse({ auth: 3, notifications: 2, projects: 1, briefing: 0, incidents: 0, tasks: 0 });
       if (url === "/api/health") {
         return jsonResponse({
           status: "ok",
@@ -94,7 +94,7 @@ describe("visible-first dashboard boot", () => {
           instance: null,
         });
       }
-      if (url === "/api/work/repos") return jsonResponse({ repos: [] });
+      if (url === "/api/repos") return jsonResponse({ repos: [] });
       return jsonResponse([]);
     }));
 
@@ -107,14 +107,14 @@ describe("visible-first dashboard boot", () => {
     expect(requests.indexOf("/api/issues")).toBeLessThan(requests.indexOf("/api/dashboard/badges"));
     expect(requests).not.toContain("/api/auth/queue");
     expect(requests.some((url) => url.startsWith("/api/auth/history"))).toBe(false);
-    expect(requests).not.toContain("/api/work/repos");
+    expect(requests).not.toContain("/api/repos");
     expect(requests.some((url) => url.startsWith("/api/conversations"))).toBe(false);
     expect(requests).not.toContain("/api/notifications");
     expect(requests).not.toContain("/api/console/sessions");
 
-    window.history.pushState(null, "", "/work");
+    window.history.pushState(null, "", "/projects");
     window.dispatchEvent(new PopStateEvent("popstate"));
-    await waitFor(() => expect(requests).toContain("/api/work/repos"));
+    await waitFor(() => expect(requests).toContain("/api/repos"));
   });
 
   it("keeps a re-probed instance and takes badge changes only from the push", async () => {
@@ -131,7 +131,7 @@ describe("visible-first dashboard boot", () => {
       requests.push(url);
       if (url === "/api/client-auth/whoami") return operatorSession();
       if (url === "/api/issues") return jsonResponse({ repos: [] });
-      if (url === "/api/dashboard/badges") return jsonResponse({ auth: 3, notifications: 0, work: 0, briefing: 0, incidents: 0, tasks: 0 });
+      if (url === "/api/dashboard/badges") return jsonResponse({ auth: 3, notifications: 0, projects: 0, briefing: 0, incidents: 0, tasks: 0 });
       if (url === "/api/health") {
         return jsonResponse({ status: "ok", ready: true, startup_commit: { hash: "test" }, instance: structuredClone(instance) });
       }
@@ -163,7 +163,7 @@ describe("visible-first dashboard boot", () => {
     expect(settingsReads()).toBe(settingsAfterMount);
     expect(badgeReads()).toBe(1);
 
-    source.emit("message", { type: "dashboard:badges", data: { auth: 4, notifications: 0, work: 0, briefing: 0, incidents: 0, tasks: 0 } });
+    source.emit("message", { type: "dashboard:badges", data: { auth: 4, notifications: 0, projects: 0, briefing: 0, incidents: 0, tasks: 0 } });
     await waitUntilPasses(() => expect(screen.getByLabelText("Approvals").textContent).toContain("4"));
     expect(badgeReads()).toBe(1);
   });
@@ -328,7 +328,7 @@ describe("visible-first dashboard boot", () => {
       requests.push(url);
       if (url === "/api/client-auth/whoami") return operatorSession();
       if (url === "/api/issues") return jsonResponse({ repos: [] });
-      if (url === "/api/dashboard/badges") return jsonResponse({ auth: 0, notifications: 0, work: 0, briefing: 0, incidents: 0, tasks: 0 });
+      if (url === "/api/dashboard/badges") return jsonResponse({ auth: 0, notifications: 0, projects: 0, briefing: 0, incidents: 0, tasks: 0 });
       if (url === "/api/health") {
         return jsonResponse({ status: "ok", ready: true, startup_commit: { hash: "test" } });
       }

@@ -6,10 +6,10 @@ import { expect, it, vi } from "vitest";
 import { ClientAuthenticator } from "../src/client-auth/authenticator.js";
 import { resolveInstanceInfo } from "../src/instance-policy.js";
 import type { chooseProjectFolder } from "../src/project-folder-dialog.js";
-import { registerWorkRoutes } from "../src/routes/work.js";
+import { registerRepoRoutes } from "../src/routes/repos.js";
 import { Router } from "../src/server.js";
 import { setupOperator } from "../src/users/store.js";
-import { WorkScanner } from "../src/work-scanner.js";
+import { RepoScanner } from "../src/repo-scanner.js";
 import { createMigratedDb } from "./helpers/ledger-fixtures.js";
 import { testRuntimeRoot } from "./helpers/runtime-isolation.js";
 
@@ -20,7 +20,7 @@ it("adds only a folder selected by the local operator and leaves cancellation in
   execFileSync("git", ["init", "-q", "-b", "main", repo], { timeout: 5000 });
   const db = createMigratedDb({ setGlobal: true });
   const operator = setupOperator(db, { slug: "operator" });
-  const scanner = new WorkScanner({ db, repo_roots: [], config_path: path.join(root, "repos.json") });
+  const scanner = new RepoScanner({ db, repo_roots: [], config_path: path.join(root, "repos.json") });
   const instance = resolveInstanceInfo({ env: {} });
   const auth = new ClientAuthenticator(db, { instance, secretsDir: path.join(root, "auth") });
   const router = new Router({ clientAuth: auth, instance });
@@ -28,13 +28,13 @@ it("adds only a folder selected by the local operator and leaves cancellation in
     .mockResolvedValueOnce({ ok: true, path: null })
     .mockResolvedValueOnce({ ok: true, path: root })
     .mockResolvedValueOnce({ ok: true, path: repo });
-  registerWorkRoutes(router, scanner, pickFolder);
+  registerRepoRoutes(router, scanner, pickFolder);
   const server = http.createServer((req, res) => { void router.handle(req, res); });
   await new Promise<void>(resolve => server.listen(0, "127.0.0.1", resolve));
   try {
     const base = `http://127.0.0.1:${(server.address() as { port: number }).port}`;
     const csrf = auth.localBrowserIdentity()!.csrf_token!;
-    const post = (body: unknown, headers: Record<string, string>) => fetch(base + "/api/work/repos/add", {
+    const post = (body: unknown, headers: Record<string, string>) => fetch(base + "/api/repos/add", {
       method: "POST",
       headers: { "content-type": "application/json", ...headers },
       body: JSON.stringify(body),

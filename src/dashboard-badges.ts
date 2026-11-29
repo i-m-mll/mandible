@@ -11,7 +11,7 @@ export function readDashboardBadgeCounts(db: Db = getDb()): DashboardBadgeCounts
   return {
     auth: count("SELECT COUNT(*) AS count FROM auth_requests WHERE status IN ('pending', 'needs_rebase')"),
     notifications: countUnreadUserNotifications(db),
-    work: count(
+    projects: count(
       `SELECT COUNT(*) AS count
        FROM branches AS branch
        JOIN work_repos AS repo ON repo.root = branch.repo_root
@@ -48,7 +48,7 @@ const COUNT_NEUTRAL_EVENTS: ReadonlySet<MandibleEventType> = new Set<MandibleEve
 export const DASHBOARD_BADGE_PUSH_DELAY_MS = 500;
 
 function sameCounts(a: DashboardBadgeCounts, b: DashboardBadgeCounts): boolean {
-  return a.auth === b.auth && a.notifications === b.notifications && a.work === b.work
+  return a.auth === b.auth && a.notifications === b.notifications && a.projects === b.projects
     && a.briefing === b.briefing && a.incidents === b.incidents && a.tasks === b.tasks;
 }
 
