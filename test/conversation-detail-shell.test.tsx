@@ -397,6 +397,17 @@ describe('compact detail pane shell', () => {
     expect(descriptor!.layout.panes[0]!.active).toBe('entity:issue:aaa1111');
   });
 
+  it('reads the session overview of the conversation\'s own session, not a control state recorded under its fork origin', async () => {
+    const overview = vi.spyOn(api, 'getSessionOverview').mockRejectedValue(new api.ApiError('missing', 404));
+    const scopedConversation = mockConversationDetail({ ...defaultControl, provider_session_id: 'fork-origin-session' });
+    renderConversationDetail(scopedConversation);
+
+    await screen.findByText(transcriptBlock.content);
+    await waitFor(() => expect(overview).toHaveBeenCalled());
+    expect(overview.mock.calls.map(([ref]) => ref)).not.toContain('fork-origin-session');
+    expect(overview).toHaveBeenCalledWith(conversation.session_id, expect.anything());
+  });
+
   it('uses the server-materialized complete transcript for conversation markdown actions', async () => {
     const writeText = vi.fn().mockResolvedValue(undefined);
     Object.defineProperty(navigator, 'clipboard', {
