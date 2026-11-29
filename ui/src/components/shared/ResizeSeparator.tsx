@@ -6,6 +6,8 @@ export function ResizeSeparator(props: {
   className: string;
   label: string;
   controls: string;
+  /** `x` resizes a width, `y` a height. */
+  axis?: 'x' | 'y';
   direction: 1 | -1;
   layout: PaneLayout;
   onPreview: (size: number | null) => void;
@@ -14,14 +16,14 @@ export function ResizeSeparator(props: {
   const element = useRef<HTMLDivElement>(null);
   const current = useRef(props);
   current.current = props;
-  const { className, label, controls, direction, layout } = props;
+  const { className, label, controls, direction, layout, axis = 'x' } = props;
   useLayoutEffect(() => installSeparator(element.current!, {
-    axis: 'x',
+    axis,
     direction,
     layout: () => current.current.layout,
     onPreview: (size) => current.current.onPreview(size),
     onResize: (size) => current.current.onResize(size),
-  }), [direction]);
+  }), [axis, direction]);
   return <div ref={element} className={`shell-separator ${className}`} role="separator" tabIndex={0}
-    aria-label={label} aria-controls={controls} {...separatorValues(layout, 'x')} />;
+    aria-label={label} aria-controls={controls} {...separatorValues(layout, axis)} />;
 }

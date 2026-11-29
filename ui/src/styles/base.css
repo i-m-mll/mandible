@@ -243,6 +243,24 @@ a {
   grid-template-rows: auto minmax(0, 1fr);
 }
 
+.app-right-sidebar__pane + .app-right-sidebar__pane {
+  border-top: 1px solid var(--border-muted);
+}
+
+.app-right-sidebar__split {
+  position: absolute;
+  inset: calc(var(--app-right-sidebar-split) - 5px) 0 auto 0;
+  z-index: 3;
+  height: 10px;
+  cursor: row-resize;
+  touch-action: none;
+}
+
+.app-right-sidebar__split:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: -4px;
+}
+
 .app-right-sidebar__tab-line {
   grid-row: 1;
   padding-inline: 4px;

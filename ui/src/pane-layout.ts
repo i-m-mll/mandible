@@ -90,3 +90,25 @@ export function normalizePaneLayout(value: unknown): PaneLayout {
   const split = typeof record.split === 'number' && record.split >= 0 && record.split <= 1 ? record.split : SINGLE_PANE.split;
   return { panes, split };
 }
+
+/** The smallest height of a pane while two are shown. */
+export const MIN_PANE_HEIGHT = 160;
+
+export type KeyedPane = { key: number; tabs: readonly string[] };
+
+/**
+ * Gives each shown pane the key of the pane it continues, so a pane whose tabs stay put is not remounted when the other
+ * pane appears or collapses. A pane continues the earlier pane that held its first tab, since a moved tab joins the end
+ * of its new pane; a pane that continues none, or whose predecessor an earlier pane already took, gets a fresh key.
+ */
+export function continuePaneKeys(previous: readonly KeyedPane[], panes: readonly { tabs: readonly string[] }[]): KeyedPane[] {
+  let next = previous.reduce((max, pane) => Math.max(max, pane.key + 1), 0);
+  const taken = new Set<number>();
+  return panes.map(({ tabs }) => {
+    const first = tabs[0];
+    const from = previous.find(pane => first !== undefined && pane.tabs.includes(first) && !taken.has(pane.key));
+    const key = from ? from.key : next++;
+    taken.add(key);
+    return { key, tabs };
+  });
+}

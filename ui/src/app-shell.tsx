@@ -1,11 +1,16 @@
 import { fitPanes, type PaneLayout as DrawerSize } from '@window-shell/browser/layout';
-import { commandControl, type MandibleCommand } from './commands';
+import { commandControl, type MandibleCommand, type RegistryCommand } from './commands';
 import { Icon } from './components/icons/Icon';
 import { ResizeSeparator } from './components/shared/ResizeSeparator';
 import { createContext, type ReactNode, type Ref, type RefObject, useCallback, useContext, useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from 'react';
+import { CommandMenuItems } from './components/shared/CommandMenuItems';
+import { DetailPaneMenuTrigger } from './components/shared/DetailPaneMenuTrigger';
+import { useAnchoredMenu } from './hooks/useAnchoredMenu';
 import { createCoalescedRefresh, type CoalescedRefresh, type RefreshRun } from './lib/coalesced-refresh';
 import { TabLine, type TabLineSummary } from './components/shared/TabLine';
-import { activateTab, resolvePaneLayout, type PaneLayout, type ResolvedPane } from './pane-layout';
+import {
+  activateTab, continuePaneKeys, MIN_PANE_HEIGHT, moveTab, resolvePaneLayout, type KeyedPane, type PaneLayout, type ResolvedPane,
+} from './pane-layout';
 import type { IconName } from './components/icons/Icon';
 import { APP_RIGHT_SIDEBAR_DEFAULT_MIN_WIDTH, APP_RIGHT_SIDEBAR_DEFAULT_MAX_WIDTH } from './right-sidebar-state';
 
@@ -28,6 +33,8 @@ export type AppRightSidebarTab = {
   transient?: boolean;
   /** `detail`: the content owns vertical scrolling and its own header stays anchored. */
   scrollOwner?: 'sidebar' | 'detail';
+  /** Commands for this tab's menu, after the shell's own move command. */
+  commands?: readonly RegistryCommand[];
   /** Present on closable tabs. */
   onClose?(): void;
 } & (
@@ -351,20 +358,61 @@ function hasTabLine(tabs: readonly AppRightSidebarTab[]): boolean {
   return tabs.length > 1 || tabs.some(tab => tab.onClose);
 }
 
-function AppRightSidebarPane({ descriptor, pane, tabLine, onActivate }: {
+type TabMenu = { tab: string; anchor: HTMLElement; focus: HTMLElement; placement: 'bottom-start' | 'bottom-end' };
+
+function AppRightSidebarPane({ descriptor, pane, tabLine, move, onActivate }: {
   descriptor: AppRightSidebarDescriptor;
   pane: ResolvedPane;
   tabLine: boolean;
+  /** The move command's target pane, or null when the pane's tabs cannot move. */
+  move: { toPane: 0 | 1; title: string; run(id: string): void } | null;
   onActivate(id: string): void;
 }): JSX.Element {
   const byId = new Map(descriptor.tabs.map(tab => [tab.id, tab]));
   const tabs = pane.tabs.map(id => byId.get(id)!);
   const detailOwnsScroll = pane.shown !== null && byId.get(pane.shown)!.scrollOwner === 'detail';
+  const [menu, setMenu] = useState<TabMenu | null>(null);
+  const anchorRef = useRef<HTMLElement | null>(null);
+  const focusRef = useRef<HTMLElement | null>(null);
+  const menuRef = useRef<HTMLDivElement>(null);
+  const triggerRef = useRef<HTMLButtonElement>(null);
+  anchorRef.current = menu?.anchor ?? null;
+  focusRef.current = menu?.focus ?? null;
+  const close = () => setMenu(null);
+  const style = useAnchoredMenu({ open: menu !== null, anchorRef, menuRef, focusRef, onDismiss: close, placement: menu?.placement });
+  const shownMenu = menu !== null && style?.visibility === 'visible' ? menu : null;
+  useEffect(() => {
+    if (shownMenu) menuRef.current?.querySelector<HTMLButtonElement>('[role^="menuitem"]')?.focus();
+  }, [shownMenu]);
+  const commandsFor = (id: string): MandibleCommand[] => [
+    ...(move ? [{ id: `pane.move:${id}`, title: move.title, enabled: true as const, run: () => move.run(id) }] : []),
+    ...(byId.get(id)?.commands ?? []),
+  ];
+  const menuTab = menu && pane.tabs.includes(menu.tab) ? menu.tab : null;
+  const menuCommands = menuTab ? commandsFor(menuTab) : [];
+  const active = pane.shown;
+  const trailing = tabLine && active !== null && commandsFor(active).length > 0 ? (
+    <DetailPaneMenuTrigger buttonRef={triggerRef} label={`${byId.get(active)!.label} actions`} title="More"
+      expanded={menuTab !== null && menu?.anchor === triggerRef.current}
+      onClick={() => setMenu(current => current ? null : { tab: active, anchor: triggerRef.current!, focus: triggerRef.current!, placement: 'bottom-end' })} />
+  ) : null;
   return (
     <div className={`app-right-sidebar__pane${detailOwnsScroll ? ' app-right-sidebar__pane--detail-scroll' : ''}`}>
       {tabLine && (
         <TabLine ariaLabel={descriptor.ariaLabel} tabs={tabs} active={pane.shown} onActivate={onActivate}
-          edge="bottom" idPrefix="app-right-sidebar" className="app-right-sidebar__tab-line" />
+          edge="bottom" idPrefix="app-right-sidebar" className="app-right-sidebar__tab-line" trailing={trailing}
+          onTabContextMenu={(id, event) => {
+            if (commandsFor(id).length === 0) return;
+            event.preventDefault();
+            const item = event.currentTarget as HTMLElement;
+            setMenu({ tab: id, anchor: item, focus: item.querySelector<HTMLElement>('[role="tab"]') ?? item, placement: 'bottom-start' });
+          }} />
+      )}
+      {menuTab && (
+        <div ref={menuRef} className="detail-pane-menu app-anchored-menu" role="menu" popover="manual"
+          aria-label={`${byId.get(menuTab)!.label} actions`} style={style}>
+          <CommandMenuItems commands={menuCommands} onClose={() => { close(); menu!.focus.focus({ preventScroll: true }); }} />
+        </div>
       )}
       <div className="app-right-sidebar__body">
         {tabs.map(tab => tab.empty ? null : (
@@ -376,6 +424,22 @@ function AppRightSidebarPane({ descriptor, pane, tabLine, onActivate }: {
       </div>
     </div>
   );
+}
+
+/** The upper pane's height while two panes share `height`, as a separator layout. */
+function upperPaneSize(height: number, split: number): DrawerSize {
+  const { panes: [upper] } = fitPanes(height, MIN_PANE_HEIGHT, [
+    { open: true, preferredSize: Math.round(split * height), minSize: MIN_PANE_HEIGHT },
+  ]);
+  return upper!;
+}
+
+/** Keys the shown panes so that a pane continuing an earlier one keeps its mounted content. */
+function usePaneKeys(panes: readonly ResolvedPane[]): readonly KeyedPane[] {
+  const previous = useRef<readonly KeyedPane[]>([]);
+  const keyed = continuePaneKeys(previous.current, panes);
+  useLayoutEffect(() => { previous.current = keyed; });
+  return keyed;
 }
 
 export function AppRightSidebarSurface({
@@ -393,18 +457,53 @@ export function AppRightSidebarSurface({
 }): JSX.Element {
   const resolved = resolvePaneLayout(descriptor.layout, descriptor.tabs);
   const tabLine = hasTabLine(descriptor.tabs);
-  const activate = (id: string) => {
-    const next = activateTab(resolved.placed, id);
+  const keys = usePaneKeys(resolved.panes);
+  const asideRef = useRef<HTMLElement>(null);
+  const [height, setHeight] = useState(0);
+  const [previewUpper, setPreviewUpper] = useState<number | null>(null);
+  const stacked = resolved.panes.length === 2;
+  useLayoutEffect(() => {
+    if (!stacked) return undefined;
+    const aside = asideRef.current!;
+    const measure = () => setHeight(aside.clientHeight);
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(aside);
+    return () => observer.disconnect();
+  }, [stacked]);
+  const change = (next: PaneLayout) => {
     if (next !== descriptor.layout) descriptor.onLayoutChange(next);
   };
+  const activate = (id: string) => change(activateTab(resolved.placed, id));
+  const single = resolved.panes.length === 1 && resolved.panes[0]!.tabs.length === 1;
+  const moveFor = (pane: ResolvedPane) => {
+    if (single) return null;
+    const toPane: 0 | 1 = pane.index === 0 ? 1 : 0;
+    return {
+      toPane,
+      title: toPane === 1 ? 'Move to lower pane' : 'Move to upper pane',
+      run: (id: string) => change(moveTab(resolved.placed, id, toPane)),
+    };
+  };
+  const fitted = stacked && height > 0 ? upperPaneSize(height, resolved.split) : null;
+  const upper = fitted?.open ? fitted : null;
+  const upperSize = upper ? previewUpper ?? upper.size : undefined;
+  const rows = !stacked ? undefined
+    : upperSize === undefined ? `minmax(0, ${resolved.split}fr) minmax(0, ${1 - resolved.split}fr)`
+    : `${upperSize}px minmax(0, 1fr)`;
   return (
     <aside
+      ref={asideRef}
       id="app-right-sidebar"
-      className={`app-right-sidebar app-right-sidebar--${layout.presentation}`}
+      className={`app-right-sidebar app-right-sidebar--${layout.presentation}${stacked ? ' app-right-sidebar--stacked' : ''}`}
       aria-label={descriptor.ariaLabel}
       hidden={!layout.open}
       data-presentation={layout.presentation}
-      style={{ '--app-right-sidebar-effective-width': `${layout.size}px` } as CSSProperties}
+      style={{
+        '--app-right-sidebar-effective-width': `${layout.size}px`,
+        ...(upperSize !== undefined && { '--app-right-sidebar-split': `${upperSize}px` }),
+        gridTemplateRows: rows,
+      } as CSSProperties}
       onKeyDown={(event) => {
         if (event.key !== 'Escape' || event.defaultPrevented) return;
         event.preventDefault();
@@ -417,10 +516,16 @@ export function AppRightSidebarSurface({
           controls="app-right-sidebar" direction={-1} layout={layout}
           onPreview={onPreviewWidth} onResize={descriptor.onWidthChange} />
       ) : null}
-      {resolved.panes.map(pane => (
-        <AppRightSidebarPane key={pane.index} descriptor={descriptor} pane={pane} tabLine={tabLine} onActivate={activate} />
+      {resolved.panes.map((pane, position) => (
+        <AppRightSidebarPane key={keys[position]!.key} descriptor={descriptor} pane={pane} tabLine={tabLine}
+          move={moveFor(pane)} onActivate={activate} />
       ))}
+      {upper && upperSize !== undefined ? (
+        <ResizeSeparator className="app-right-sidebar__split" label={`Resize ${descriptor.ariaLabel} panes`}
+          controls="app-right-sidebar" axis="y" direction={1} layout={{ ...upper, size: upperSize }}
+          onPreview={setPreviewUpper}
+          onResize={(size) => change({ ...resolved.placed, split: size / height })} />
+      ) : null}
     </aside>
   );
 }
-
