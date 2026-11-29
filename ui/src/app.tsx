@@ -677,11 +677,10 @@ function App(): JSX.Element {
   }, []);
   const fallbackRightSidebar = useMemo<AppRightSidebarDescriptor>(() => ({
     id: 'app-preview',
-    kind: 'panel',
-    title: 'Preview',
     ariaLabel: 'Preview',
-    icon: <Icon name="preview" size={18} />,
-    content: <p className="app-right-sidebar__empty">Select an item to preview it.</p>,
+    tabs: [{ id: 'preview', label: 'Preview', icon: 'preview', content: <p className="app-right-sidebar__empty">Select an item to preview it.</p> }],
+    layout: fallbackRightSidebarState.layout,
+    onLayoutChange: (layout) => updateFallbackRightSidebarState({ layout }),
     open: fallbackRightSidebarState.open,
     width: fallbackRightSidebarState.width,
     onOpenChange: (open) => updateFallbackRightSidebarState({ open }),
@@ -2266,7 +2265,7 @@ function App(): JSX.Element {
           hasMainHeader={frameHeaderOwners > 0}
           viewSidebarAvailable={viewSidebarAvailable}
           viewSidebarOpen={viewSidebarOpen}
-          rightSidebar={rightSidebarAvailable ? rightSidebar : null}
+          rightSidebarAvailable={rightSidebarAvailable}
           rightSidebarOpen={rightSidebarOpen}
           rightToggleRef={rightSidebarToggleRef}
           onNavigationWidthChange={setNavigationWidth}

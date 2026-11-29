@@ -30,6 +30,7 @@ import { ViewSidebar } from '../components/ViewSidebar';
 import { VIEW_SIDEBAR_GEOMETRY } from '../view-sidebar-geometry';
 import { AppOperationalNoticeOutlet, useRegisterAppRightSidebar } from '../app-shell';
 import { useAppRightSidebarState } from '../right-sidebar-state';
+import type { PaneLayout } from '../pane-layout';
 import { queryClient } from '../query/client';
 import { issueDetailOptions, queryErrorMessage, detailQueryData, publishIssueDetail, refreshIssueDetail } from '../query/details';
 import { removeInterfaceNoteFromComment } from '../annotation/interfaceNotesApi';
@@ -1056,9 +1057,6 @@ export function GraphView({
 
   const detailPanelDescriptor = useMemo(() => ({
     id: 'graph-detail',
-    kind: 'panel' as const,
-    title: 'Graph detail',
-    icon: <Icon name="preview" size={18} />,
     ariaLabel: 'Graph detail',
     open: detailPanelOpen,
     width: detailPanelState.width,
@@ -1066,8 +1064,10 @@ export function GraphView({
     maxWidth: MAX_GRAPH_DETAIL_PANEL_WIDTH,
     onOpenChange: (open: boolean) => updateDetailPanelState({ open }),
     onWidthChange: (width: number) => updateDetailPanelState({ width }),
-    content: selectedNode || selectedNodeId ? detailPanelContent : null,
-  }), [detailPanelContent, detailPanelOpen, detailPanelState.width, selectedNode, explicitFocus, updateDetailPanelState]);
+    tabs: [{ id: 'detail', label: 'Graph detail', icon: 'preview' as const, content: selectedNode || selectedNodeId ? detailPanelContent : null }],
+    layout: detailPanelState.layout,
+    onLayoutChange: (layout: PaneLayout) => updateDetailPanelState({ layout }),
+  }), [detailPanelContent, detailPanelOpen, detailPanelState.width, detailPanelState.layout, selectedNode, explicitFocus, updateDetailPanelState]);
 
   useRegisterAppRightSidebar(detailPanelDescriptor);
 

@@ -18,7 +18,9 @@ import {
   resolveAppFrameGeometry,
   type AppRightSidebarDescriptor,
 } from '../../../ui/src/app-shell';
-import { ChatAgents, ChatIssues, ChatPreview } from '../../../ui/src/chat/ChatRightSidebar';
+import { ChatAgents, ChatIssues } from '../../../ui/src/chat/ChatRightSidebar';
+import { STATES } from '../../../ui/src/components/shared/status';
+import type { PaneLayout } from '../../../ui/src/pane-layout';
 
 const IDLE_OVERVIEW = { state: { kind: 'idle' as const }, refreshError: null };
 
@@ -121,7 +123,6 @@ function ChatMain({ descriptor }: { descriptor: AppRightSidebarDescriptor }): JS
 function Harness({ surface }: { surface: Surface }): JSX.Element {
   const scope = `native-${surface}`;
   const [stored, updateStored] = useAppRightSidebarState(scope, { open: true, width: 380 });
-  const [tab, setTab] = useState(surface === 'console' ? 'settings' : 'issues');
   const [streamRevision, setStreamRevision] = useState(0);
   const [viewSidebarOpen, setViewSidebarOpen] = useState(true);
   const [viewportWidth, setViewportWidth] = useState(window.innerWidth);
@@ -140,37 +141,34 @@ function Harness({ surface }: { surface: Surface }): JSX.Element {
     return () => window.removeEventListener('resize', resize);
   }, []);
   const descriptor = useMemo<AppRightSidebarDescriptor>(() => {
+    const common = {
+      id: scope, open: stored.open, width: stored.width, layout: stored.layout,
+      onOpenChange: setOpen, onWidthChange: (width: number) => updateStored({ width }), onLayoutChange: (layout: PaneLayout) => updateStored({ layout }),
+    };
     if (surface === 'chat') return {
-      id: scope, ariaLabel: 'Chat sidebar', kind: 'tabs', open: stored.open, width: stored.width,
-      minWidth: CHAT_DETAIL_PREVIEW_MIN_WIDTH, maxWidth: 720,
-      onOpenChange: setOpen, onWidthChange: (width) => updateStored({ width }), activeTab: tab,
-      onActiveTabChange: setTab,
+      ...common, ariaLabel: 'Chat sidebar', minWidth: CHAT_DETAIL_PREVIEW_MIN_WIDTH, maxWidth: 720,
       tabs: [
-        { id: 'issues', label: 'Issues', icon: 'issues', scrollOwner: 'detail', content: <ChatIssues load={IDLE_OVERVIEW} linkAction="preview" onPreview={() => undefined} /> },
-        { id: 'agents', label: 'Agents', icon: 'subagentActivity', scrollOwner: 'detail', content: <ChatAgents load={IDLE_OVERVIEW} runs={[]} onOpenRun={() => undefined} conversationId="native" onOpenConversation={() => undefined} /> },
-        { id: 'preview', label: 'Preview', icon: 'preview', scrollOwner: 'detail', content: <ChatPreview target={null} /> },
+        { id: 'issues', label: 'Issues', icon: 'issues', scrollOwner: 'detail', summary: { text: '3' }, content: <ChatIssues load={IDLE_OVERVIEW} linkAction="preview" onPreview={() => undefined} /> },
+        { id: 'agents', label: 'Agents', icon: 'subagentActivity', scrollOwner: 'detail', summary: { text: '2', state: STATES.step.running }, content: <ChatAgents load={IDLE_OVERVIEW} runs={[]} onOpenRun={() => undefined} conversationId="native" onOpenConversation={() => undefined} /> },
+        { id: 'preview', label: 'Preview', icon: 'preview', empty: true },
       ],
     };
     if (surface === 'graph') return {
-      id: scope, ariaLabel: 'Graph detail', kind: 'panel', title: 'Graph detail', open: stored.open, width: stored.width,
-      onOpenChange: setOpen, onWidthChange: (width) => updateStored({ width }),
-      content: <><GraphDetailPane node={null} edges={[]} onNavigate={() => undefined} /><ScrollFill /></>,
+      ...common, ariaLabel: 'Graph detail',
+      tabs: [{ id: 'detail', label: 'Graph detail', icon: 'preview', content: <><GraphDetailPane node={null} edges={[]} onNavigate={() => undefined} /><ScrollFill /></> }],
     };
     if (surface === 'timeline') return {
-      id: scope, ariaLabel: 'Timeline inspector', kind: 'panel', title: 'Timeline inspector', open: stored.open, width: stored.width,
-      onOpenChange: setOpen, onWidthChange: (width) => updateStored({ width }),
-      content: <><TimelineInspectorFrame><div className="timeline-inspector__content">Timeline selection</div></TimelineInspectorFrame><ScrollFill /></>,
+      ...common, ariaLabel: 'Timeline inspector',
+      tabs: [{ id: 'inspector', label: 'Timeline inspector', icon: 'preview', content: <><TimelineInspectorFrame><div className="timeline-inspector__content">Timeline selection</div></TimelineInspectorFrame><ScrollFill /></> }],
     };
     return {
-      id: scope, ariaLabel: 'Console details', kind: 'tabs', open: stored.open, width: stored.width,
-      onOpenChange: setOpen, onWidthChange: (width) => updateStored({ width }), activeTab: tab,
-      onActiveTabChange: setTab,
+      ...common, ariaLabel: 'Console details',
       tabs: [
         { id: 'settings', label: 'Session Settings', icon: 'workSettings', content: <><p>Terminal settings</p><ScrollFill /></> },
         { id: 'info', label: 'Message Info', icon: 'info', content: <><p>Message details</p><ScrollFill /></> },
       ],
     };
-  }, [stored.open, stored.width, surface, tab, streamRevision]);
+  }, [stored, surface, streamRevision]);
   const deterministic = conversationLoadFailure(new ApiError('raw', 409, 'provider_metadata_missing'), true);
   const transient = conversationLoadFailure(new ApiError('raw', 503, 'provider_metadata_unavailable'), true);
   const shadowOverride = new URLSearchParams(location.search).get('shadow');
@@ -198,13 +196,13 @@ function Harness({ surface }: { surface: Surface }): JSX.Element {
   return (
     <div className={`app-shell ${railMode === 'icons' ? 'app-shell--rail-icons' : ''} native-fixture native-fixture--${surface}`} style={{ '--app-rail-width': `${railWidth}px`, '--app-view-sidebar-width': `${left.size}px`, '--app-right-sidebar-width': `${layout.size}px` }}>
       <AppShellProvider value={{ active: true, rightSidebar: descriptor, frameHeaderHost: host, registerFrameHeader, registerRightSidebar: () => () => undefined, updateRightSidebar: () => undefined, registerInitialRouteLoad: () => undefined, setViewSidebarWidth: (width) => { if (width !== null) setLeftWidth(width); }, viewSidebarLayout: left, previewViewSidebarWidth: setLeftPreview }}>
-      <AppFrame commands={frameCommands({ viewSidebarOpen: left.open, onViewSidebarToggle: () => setViewSidebarOpen(open => !open), rightSidebarLabel: descriptor.ariaLabel, rightSidebarOpen: layout.open, onRightSidebarOpenChange: setOpen })} chromeAppearance={chromeAppearance} headerHostRef={setHost} hasMainHeader={headerOwners > 0} viewSidebarAvailable viewSidebarOpen={left.open} rightSidebar={descriptor} rightSidebarOpen={layout.open} rightToggleRef={toggleRef} onNavigationWidthChange={setNavigationWidth} rail={<aside className="shell-frame__rail shell-scroll-rail app-rail" data-axis="y"><nav className="app-rail__nav" aria-label="Main navigation"><a className="app-rail__item" href="/console" aria-label="Chats"><TestIcon kind="chat" />{railMode === 'both' ? <span>Chats</span> : null}</a></nav></aside>}>
+      <AppFrame commands={frameCommands({ viewSidebarOpen: left.open, onViewSidebarToggle: () => setViewSidebarOpen(open => !open), rightSidebarLabel: descriptor.ariaLabel, rightSidebarOpen: layout.open, onRightSidebarOpenChange: setOpen })} chromeAppearance={chromeAppearance} headerHostRef={setHost} hasMainHeader={headerOwners > 0} viewSidebarAvailable viewSidebarOpen={left.open} rightSidebarAvailable rightSidebarOpen={layout.open} rightToggleRef={toggleRef} onNavigationWidthChange={setNavigationWidth} rail={<aside className="shell-frame__rail shell-scroll-rail app-rail" data-axis="y"><nav className="app-rail__nav" aria-label="Main navigation"><a className="app-rail__item" href="/console" aria-label="Chats"><TestIcon kind="chat" />{railMode === 'both' ? <span>Chats</span> : null}</a></nav></aside>}>
         <main className={`app-content app-content--${surface}`}>
           <div className="fixture-split">
           <ViewSidebar storageKey="fixture-left" defaultWidth={280} minWidth={118} hidden={!viewSidebarOpen} ariaLabel="Fixture"><div data-paint-probe-content>Left content</div></ViewSidebar>
           {surface === 'chat' ? <ChatMain descriptor={descriptor} /> : <div className="native-main">{surface} main</div>}
           </div>
-          {surface === 'console' ? <button type="button" data-stream-update onClick={() => setStreamRevision(value => value + 1)}>Stream update {streamRevision}</button> : null}
+          {surface === 'console' || surface === 'chat' ? <button type="button" data-stream-update onClick={() => setStreamRevision(value => value + 1)}>Stream update {streamRevision}</button> : null}
           {surface === 'chat' ? <div data-title-errors data-deterministic-retry={String(deterministic.retryable)} data-transient-retry={String(transient.retryable)}>{deterministic.message}|{transient.message}</div> : null}
         </main>
         <AppRightSidebarSurface closeFocusRef={toggleRef} descriptor={descriptor} onOpenChange={setOpen} layout={layout} onPreviewWidth={setRightPreview} />

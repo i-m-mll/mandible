@@ -1,4 +1,6 @@
 import type { ReactNode } from 'react';
+import type { AppRightSidebarTab } from '../app-shell';
+import type { TabLineSummary } from '../components/shared/TabLine';
 import type { ChatEntityClickAction } from '../../../src/contracts';
 import type { SessionOverview, WorkflowRun } from '../api';
 import { DetailPaneNotice } from '../components/shared/DetailPaneNotice';
@@ -6,7 +8,6 @@ import { DetailPaneShell } from '../components/shared/DetailPaneShell';
 import { SessionAgentList } from '../session/SessionAgentList';
 import { SessionIssueList } from '../session/SessionIssueList';
 import type { SessionOverviewLoad } from '../session/useSessionOverview';
-import { ReferenceDetailContent } from '../views/reference-detail';
 import { ChatEntityLinkBoundary, type ChatPreviewTarget } from './ChatEntityLinkBoundary';
 
 function ChatSidebarDetail({ children }: { children: ReactNode }): JSX.Element {
@@ -40,6 +41,18 @@ function ChatOverviewBody({ load, children }: {
       {state.kind === 'resolved' && children(state.overview)}
     </ChatSidebarDetail>
   );
+}
+
+type OverviewTab = Omit<Extract<AppRightSidebarTab, { content: ReactNode }>, 'summary' | 'empty'>;
+
+/**
+ * A tab whose state comes from the session overview. Once the overview is resolved the tab carries `summarize`'s
+ * summary, or is empty when that is null; while the overview loads or cannot be read, the tab carries no state.
+ */
+export function overviewTab(load: SessionOverviewLoad, summarize: (overview: SessionOverview) => TabLineSummary | null, tab: OverviewTab): AppRightSidebarTab {
+  if (load.state.kind !== 'resolved') return tab;
+  const summary = summarize(load.state.overview);
+  return summary ? { ...tab, summary } : { id: tab.id, label: tab.label, icon: tab.icon, scrollOwner: tab.scrollOwner, empty: true };
 }
 
 export function ChatIssues({ load, linkAction, onPreview }: {
@@ -80,16 +93,5 @@ export function ChatAgents({ load, runs, onOpenRun, conversationId, onOpenConver
         />
       )}
     </ChatOverviewBody>
-  );
-}
-
-export function ChatPreview({ target }: { target: ChatPreviewTarget | null }): JSX.Element {
-  if (target) {
-    return <ReferenceDetailContent target={target} presentation="sidebar" />;
-  }
-  return (
-    <ChatSidebarDetail>
-      <div className="chat-right-sidebar__empty">Nothing selected for preview.</div>
-    </ChatSidebarDetail>
   );
 }
