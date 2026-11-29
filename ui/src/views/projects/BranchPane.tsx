@@ -1,8 +1,23 @@
-import type { InstanceInfo } from '../../api';
-import { DetailPaneHeader } from '../../components/shared/DetailPaneHeader';
+import { StatusIndicator } from '@window-shell/react/indicators';
+import { useState } from 'react';
+
+import { canPerformOperation, getRepoCommit, type InstanceInfo } from '../../api';
+import { Icon } from '../../components/icons/Icon';
+import { copyText } from '../../components/shared/DetailHeaderIdentity';
+import { DetailPaneEllipsisMenu, DetailPaneHeader } from '../../components/shared/DetailPaneHeader';
+import { DetailPaneIconAction } from '../../components/shared/DetailPaneIconAction';
+import { DetailPaneNotice } from '../../components/shared/DetailPaneNotice';
 import { DetailPaneShell } from '../../components/shared/DetailPaneShell';
+import { SidebarItemBadge } from '../../components/shared/SidebarItemRow';
+import { STATES } from '../../components/shared/status';
+import { branchFooter } from './BranchFooter';
+import { ChangesPane } from './ChangesPane';
+import { useKeyedRead } from './use-keyed-read';
+import { CommitList } from './CommitList';
+import { changesTarget, compareRequest } from './branch-diff';
+import { branchCommands } from './projects-commands';
 import type { BranchLinks } from './projects-links';
-import { repoTitle, type Repo, type RepoBranch } from './projects-model';
+import { isDefaultBranch, repoTitle, unavailableReason, unpushedCount, type Repo, type RepoBranch } from './projects-model';
 import type { BranchSelection, CompareBase, ProjectsActions } from './projects-state';
 
 export type BranchPaneProps = {
@@ -19,17 +34,110 @@ export type BranchPaneProps = {
   scanGeneration: number;
 };
 
-export function BranchPane({ repo, branch }: BranchPaneProps): JSX.Element {
+function errorText(error: unknown): string {
+  return error instanceof Error ? error.message : String(error);
+}
+
+/** A branch: its commits beside the changes of the selected commit or of the whole branch, and its references. */
+export function BranchPane({ repo, branch, links, selection, base, actions, instance, scanGeneration }: BranchPaneProps): JSX.Element {
   const title = `${repoTitle(repo)} / ${branch.branch}`;
+  const isDefault = isDefaultBranch(repo, branch);
+  const defaultBranch = repo.default_branch || branch.default_branch;
+  const [queries, setQueries] = useState<Readonly<Record<string, string>>>({});
+  const [copyFailure, setCopyFailure] = useState<string | null>(null);
+  const copy = (text: string) => {
+    copyText(text).then(() => setCopyFailure(null), (error: unknown) => setCopyFailure(`Copy failed: ${errorText(error)}`));
+  };
+
+  const repoPath = `/api/repos/${encodeURIComponent(repo.id)}`;
+  const commitsReason = unavailableReason(instance, canPerformOperation(
+    instance, 'GET', `${repoPath}/branches/${encodeURIComponent(branch.branch)}/commits`,
+  ));
+  const compareReason = unavailableReason(instance, canPerformOperation(instance, 'GET', `${repoPath}/compare`));
+  const canReadCommit = canPerformOperation(instance, 'GET', `${repoPath}/commits/${encodeURIComponent(base?.rev ?? branch.branch)}`);
+
+  const baseCommit = useKeyedRead(
+    base !== null && canReadCommit ? JSON.stringify([repo.id, base.rev]) : null,
+    scanGeneration,
+    (signal) => getRepoCommit(repo.id, base!.rev, signal),
+  );
+  const target = changesTarget(selection.commit, branch.branch, isDefault);
+  const request = compareRequest(target, { branch: branch.branch, defaultBranch, base });
+
+  const unpushed = unpushedCount(branch);
+  const divergence = `${branch.ahead_default} ahead of and ${branch.behind_default} behind ${defaultBranch}`;
+  const metadata = (
+    <span className="projects-branch__metadata">
+      {branch.is_dirty ? <StatusIndicator entry={STATES.branch.dirty} display="icon" /> : null}
+      {!isDefault ? (
+        <SidebarItemBadge tip={divergence} ariaLabel={divergence}>+{branch.ahead_default} −{branch.behind_default}</SidebarItemBadge>
+      ) : null}
+      {unpushed > 0 ? <SidebarItemBadge tip={`${unpushed} unpushed`} ariaLabel={`${unpushed} unpushed`}>↑{unpushed}</SidebarItemBadge> : null}
+    </span>
+  );
+  const menu = (
+    <DetailPaneEllipsisMenu
+      groups={[branchCommands({ repoId: repo.id, branch, base, actions, copy })]}
+      metadata={[
+        ...branch.upstream ? [{ label: 'Upstream', value: branch.upstream }] : [],
+        ...branch.worktree_path ? [{ label: 'Worktree', value: branch.worktree_path }] : [],
+        ...branch.last_commit ? [{ label: 'Last commit', value: branch.last_commit.hash }] : [],
+      ]}
+    />
+  );
+
   return (
     <DetailPaneShell
       as="div"
       variant="compact"
       headerPlacement="frame"
       className="projects-branch"
-      header={<DetailPaneHeader variant="compact" title={title} titleTooltip={title} />}
+      bodyClassName="projects-branch__body"
+      header={<DetailPaneHeader variant="compact" title={title} titleTooltip={title} metadata={metadata} menu={menu} />}
+      notice={copyFailure ? (
+        <DetailPaneNotice severity="error" density="compact" source="projects:copy"
+          actions={<DetailPaneIconAction label="Dismiss" onClick={() => setCopyFailure(null)}><Icon name="dismiss" /></DetailPaneIconAction>}>
+          {copyFailure}
+        </DetailPaneNotice>
+      ) : undefined}
+      footer={branchFooter(links)}
     >
-      {null}
+      <div className="projects-branch__layout">
+        <CommitList
+          key={branch.branch}
+          repoId={repo.id}
+          branch={branch.branch}
+          isDefault={isDefault}
+          uniqueCount={branch.ahead_default}
+          base={base}
+          baseCommit={baseCommit && 'value' in baseCommit ? baseCommit.value : null}
+          selectedCommit={selection.commit}
+          query={queries[branch.branch] ?? ''}
+          onQueryChange={(query) => setQueries((current) => ({ ...current, [branch.branch]: query }))}
+          onSelect={actions.selectCommit}
+          onSetBase={(next) => (next === null ? actions.clearBase(repo.id) : actions.setBase(repo.id, next))}
+          onSelectBase={() => {
+            if (base === null) return;
+            const commit = baseCommit && 'value' in baseCommit ? baseCommit.value.hash : base.rev;
+            actions.selectBranch(repo.id, base.branch, commit);
+          }}
+          onCopy={copy}
+          generation={scanGeneration}
+          unavailable={commitsReason}
+        />
+        <div className="projects-branch__changes">
+          {compareReason !== null ? (
+            <DetailPaneNotice severity="info" placement="inline" title="Changes unavailable">{compareReason}</DetailPaneNotice>
+          ) : (
+            <ChangesPane
+              repoId={repo.id}
+              request={request}
+              commitRev={target.kind === 'commit' && canReadCommit ? target.rev : null}
+              generation={scanGeneration}
+            />
+          )}
+        </div>
+      </div>
     </DetailPaneShell>
   );
 }

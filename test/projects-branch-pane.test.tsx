@@ -1,0 +1,73 @@
+// @vitest-environment jsdom
+import { bindTestInstanceCatalog } from './helpers/instance-operation-fixtures';
+import { render, mainInstance } from './helpers/ui-workspace-fixture';
+import { screen, waitFor } from './helpers/dom.js';
+import { beforeEach, expect, it, vi } from 'vitest';
+import { createElement } from 'react';
+
+import { RoutedProjectsView, branchFixture, repoFixture } from './helpers/projects-fixtures';
+
+beforeEach(() => {
+  bindTestInstanceCatalog(mainInstance);
+  window.localStorage.clear();
+});
+
+const repos = [repoFixture('r1', 'Repo One')];
+const branchesByRepo = { r1: [branchFixture('main'), branchFixture('feature/x', { ahead_default: 1 }), branchFixture('other')] };
+const commit = (hash: string) => ({
+  hash, short_hash: hash.slice(0, 7), message: `Commit ${hash}`, author: 'A', date: '2026-01-01T00:00:00Z', parents: [], body: '',
+});
+
+function stubDaemon(links: unknown[] = []) {
+  const compares: Record<string, string>[] = [];
+  vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
+    const url = new URL(String(input), 'http://localhost');
+    let body: unknown = [];
+    if (url.pathname === '/api/repos') body = repos;
+    else if (url.pathname === '/api/repos/links') body = links;
+    else if (url.pathname.endsWith('/compare')) {
+      compares.push(Object.fromEntries(url.searchParams));
+      body = {
+        repo_root: '/repo/r1', mode: url.searchParams.get('mode'), from: 'a'.repeat(40), to: 'b'.repeat(40), files: [],
+        comparison: { base_sha: 'a'.repeat(40), head_sha: 'b'.repeat(40), merge_base_sha: 'a'.repeat(40) },
+      };
+    } else if (url.pathname.includes('/commits/')) body = commit(decodeURIComponent(url.pathname.split('/').pop()!));
+    else if (url.pathname.endsWith('/commits')) {
+      body = { repo_root: '/repo/r1', branch: 'feature/x', default_branch: 'main', merge_base: null, commits: [], total: 0, limit: 50, offset: 0 };
+    }
+    return new Response(JSON.stringify(body), { headers: { 'content-type': 'application/json' } });
+  }));
+  return compares;
+}
+
+function show(search: string) {
+  window.history.replaceState(null, '', `/projects?${search}`);
+  return render(createElement(RoutedProjectsView, { repos, branchesByRepo, instance: mainInstance, onRescan: () => undefined }));
+}
+
+it.each([
+  ['all changes without a base', 'repo=r1&branch=feature/x', { mode: 'merge-base', from: 'main', to: 'feature/x' }],
+  ['a commit without a base', 'repo=r1&branch=feature/x&commit=c0ffee1', { mode: 'commit', to: 'c0ffee1' }],
+  ['the newest commit of the default branch', 'repo=r1&branch=main', { mode: 'commit', to: 'main' }],
+  ['all changes against a base from another branch', 'repo=r1&branch=feature/x&base=dead001&base_branch=other', { mode: 'merge-base', from: 'dead001', to: 'feature/x' }],
+  ['a commit against a base', 'repo=r1&branch=feature/x&commit=c0ffee1&base=dead001&base_branch=other', { mode: 'pair', from: 'dead001', to: 'c0ffee1' }],
+])('diffs %s', async (_case, search, expected) => {
+  const compares = stubDaemon();
+  show(search);
+  await waitFor(() => expect(compares).toHaveLength(1));
+  expect(compares[0]).toEqual(expected);
+});
+
+it('shows the references footer only for a branch with work units', async () => {
+  stubDaemon([{
+    repo_id: 'r1', branch: 'feature/x', auth_requests: [], sessions: [],
+    issues: [{ id: 'abc1234def', display_id: 'abc1234', project_ref: 'one', title: 'Linked issue', status: 'open', resolution: null, claimed: true, children: null }],
+  }]);
+  const linked = show('repo=r1&branch=feature/x');
+  await screen.findByText('Linked issue');
+  linked.unmount();
+  show('repo=r1&branch=other');
+  await screen.findByRole('button', { name: 'Select all changes' });
+  await waitFor(() => expect(screen.getByRole('button', { name: 'Select branch feature/x of Repo One' }).textContent).toContain('abc1234'));
+  expect(screen.queryByLabelText('Branch footer')).toBeNull();
+});
