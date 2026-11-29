@@ -117,22 +117,9 @@ export function useDashboardStartupFrame(
   startupEpoch: string | undefined,
   observedOutage: { current: DaemonOutage | undefined },
 ): void {
-  const [styled, setStyled] = useState(() => {
-    const sheet = document.getElementById('mandible-dashboard-css') as HTMLLinkElement | null;
-    return sheet === null || sheet.media === 'all';
-  });
-  useEffect(() => {
-    if (styled) return;
-    const sheet = document.getElementById('mandible-dashboard-css') as HTMLLinkElement | null;
-    const loaded = () => setStyled(true);
-    if (!sheet || sheet.media === 'all') loaded();
-    else sheet.addEventListener('load', loaded, { once: true });
-    return () => sheet?.removeEventListener('load', loaded);
-  }, [styled]);
-
   const revealed = useRef(false);
   useLayoutEffect(() => {
-    if (!canShowDashboard || !styled) return;
+    if (!canShowDashboard) return;
     if (observedOutage.current) {
       traceOutage('web_outage_ready', observedOutage.current, startupEpoch);
       observedOutage.current = undefined;
@@ -149,5 +136,5 @@ export function useDashboardStartupFrame(
         void reportDesktopDashboardFrame('painted', epoch);
       }));
     });
-  }, [canShowDashboard, styled, startupEpoch, observedOutage]);
+  }, [canShowDashboard, startupEpoch, observedOutage]);
 }

@@ -24,7 +24,8 @@ import { INTERFACE_NOTES_EMBED } from "./interface-notes/contract.js";
 import { ClientAuthzError } from "./client-auth/authz.js";
 import { requestOriginForRequest, withRequestOrigin } from "./request-origin.js";
 import { ENTITY_TAB, parseAppPath } from "./app-routes.js";
-import { injectStartupFrame } from "./startup-frame.js";
+import { injectStartupFrame, stampThemeMode } from "./startup-frame.js";
+import type { HostAppTheme } from "./host-user-preferences.js";
 
 const UNSAFE_METHODS = new Set(["POST", "PUT", "PATCH", "DELETE"]);
 
@@ -965,6 +966,8 @@ export interface ServerOptions {
   clientAuth?: ClientAuthGate;
   /** Built UI assets served under /dist/. Defaults to the checkout's ui/dist. */
   uiDistDir?: string;
+  /** The app-theme mode stamped on the dashboard page. Omitted servers leave the page unstamped. */
+  readAppThemeMode?: () => Promise<HostAppTheme>;
 }
 
 export function createServer(options: ServerOptions, transport: "http" | "local-socket" = "http"): http.Server {
@@ -1155,7 +1158,7 @@ export function createServer(options: ServerOptions, transport: "http" | "local-
       const handled = await router.handle(req, res, transport);
       if (!handled) {
         if (transport === "http" && !isApi && (method === "GET" || method === "HEAD")) {
-          const served = await handleStaticRequest(method, pathname, req, res, instance, uiDistDir, options.startupEpoch);
+          const served = await handleStaticRequest(method, pathname, req, res, instance, uiDistDir, options.startupEpoch, options.readAppThemeMode);
           if (served) {
             return;
           }
@@ -1316,12 +1319,13 @@ async function handleStaticRequest(
   instance: InstanceInfo,
   distDir: string,
   startupEpoch?: string,
+  readAppThemeMode?: () => Promise<HostAppTheme>,
 ): Promise<boolean> {
   const target = resolveStaticPath(pathname, distDir);
   if (!target) {
     return false;
   }
-  return sendFile(req, res, target, method, instance, distDir, startupEpoch);
+  return sendFile(req, res, target, method, instance, distDir, startupEpoch, readAppThemeMode);
 }
 
 const PWA_FILES = new Set([
@@ -1376,6 +1380,7 @@ async function sendFile(
   instance: InstanceInfo,
   distDir: string,
   startupEpoch?: string,
+  readAppThemeMode?: () => Promise<HostAppTheme>,
 ): Promise<boolean> {
   const filePath = target.kind === "shell" ? UI_INDEX_PATH : target.path;
   try {
@@ -1387,7 +1392,8 @@ async function sendFile(
       const raw = await fs.promises.readFile(filePath, "utf8");
       const manifest = await readUiAssetManifest(distDir);
       const revision = manifest?.ui_asset_revision;
-      const html = injectAssetPreloads(injectStartupFrame(raw), manifest);
+      const framed = injectStartupFrame(raw);
+      const html = injectAssetPreloads(readAppThemeMode ? stampThemeMode(framed, await readAppThemeMode()) : framed, manifest);
       const body = stampDashboardEntryUrls(injectBootstrapData(html, instance, revision, startupEpoch), revision);
       res.writeHead(target.status, {
         "Content-Type": getContentType(filePath),

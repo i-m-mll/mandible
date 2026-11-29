@@ -40,6 +40,7 @@ describe("UI static asset delivery", () => {
       const entry = `/dist/app.js?v=${manifest.ui_asset_revision}`;
       expect(html.indexOf("modulepreload")).toBeLessThan(html.indexOf(`src="${entry}"`));
       expect(html.indexOf('id="mandible-startup-frame"')).toBeLessThan(html.indexOf(`src="${entry}"`));
+      expect(html).toContain('<html data-theme-mode="light" lang="en">');
       expect(html).toContain(`href="/dist/app.css?v=${manifest.ui_asset_revision}"`);
       const health = await (await fetch(`${origin}/api/health`)).json();
       expect(health.ui_asset_revision).toMatch(/^[0-9a-f]{64}$/);
@@ -147,6 +148,7 @@ async function startServer(): Promise<{ server: http.Server; origin: string }> {
     getStartupInfo: () => null,
     instance,
     uiDistDir,
+    readAppThemeMode: async () => "light",
   });
   const port = await new Promise<number>((resolve, reject) => {
     server.once("error", reject);

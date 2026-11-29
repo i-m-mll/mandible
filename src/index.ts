@@ -58,7 +58,7 @@ import { raiseOpenUserNotifications } from "./notices/user-notifications.js";
 import { registerSettingsRoutes } from "./routes/settings.js";
 import { registerUserSettingsRoutes } from "./routes/user-settings.js";
 import { registerHostUserPreferencesRoutes } from "./routes/host-user-preferences.js";
-import { HostUserPreferencesStore } from "./host-user-preferences.js";
+import { HostUserPreferencesStore, normalizeAppTheme } from "./host-user-preferences.js";
 import { registerSystemRoutes } from "./routes/system.js";
 import { registerConversationRoutes } from "./routes/conversations.js";
 import { registerConversationControlRoutes } from "./routes/conversation-control.js";
@@ -120,6 +120,7 @@ import { startProtectedBranchGuardProjection } from "./protected-branch-guard.js
 import { onProtectionInputsChanged } from "./protection-inputs.js";
 import { getMandibleConfigPath, getMandibleHomePath } from "./platform-paths.js";
 import { getOperator } from "./users/store.js";
+import { getSetting } from "./client-auth/settings-kv.js";
 import type { Logger, StartupCommitInfo } from "./types.js";
 import { DaemonMemoryDiagnostics, memoryWarningFractionFromEnv } from "./daemon-memory.js";
 import { EventLoopLagDiagnostics } from "./daemon-event-loop.js";
@@ -321,6 +322,13 @@ export async function startDaemon(options: StartOptions = {}): Promise<DaemonHan
     workScanner.refreshRepoInfos().catch((error) => getDaemonLogger()("error", "work_repo_refresh_failed", { subsystem: "work-scanner", reason, error: String(error) }));
   });
   registerTrashRoutes(router, db);
+  const hostUserPreferences = new HostUserPreferencesStore(instance.user_preferences_root);
+  // The mode the client would resolve: the operator's host preference, else the ledger setting.
+  const readAppThemeMode = async () => {
+    const operator = getOperator(db);
+    const preference = operator ? (await hostUserPreferences.readAppTheme(operator.id)).value : null;
+    return preference ?? normalizeAppTheme(getSetting(db, "app_theme")) ?? "system";
+  };
   // Bug: f3dbb3e — pass sessionRegistry immediately; sessionManager is set after creation via issueDeps ref
   const issueDeps: { sessionRegistry?: import("./registry.js").SessionRegistry; sessionManager?: import("./session-manager.js").SessionManager; conversationControl?: ConversationControlService } = { sessionRegistry };
   registerIssueRoutes(router, workScanner, issueDeps, ledgerReader);
@@ -329,7 +337,7 @@ export async function startDaemon(options: StartOptions = {}): Promise<DaemonHan
   registerLedgerChangeRoutes(router, db);
   registerSettingsRoutes(router, instance.role, operatorSigning);
   registerUserSettingsRoutes(router, db);
-  registerHostUserPreferencesRoutes(router, new HostUserPreferencesStore(instance.user_preferences_root));
+  registerHostUserPreferencesRoutes(router, hostUserPreferences);
   registerSystemRoutes(router, workScanner, operationalLogStore?.db ?? db);
   const backupService = registerBackupRoutes(router, new MetadataBackupService(db, logger));
 
@@ -456,6 +464,7 @@ export async function startDaemon(options: StartOptions = {}): Promise<DaemonHan
     fileRpcDir: fileRpcTransport.dir,
     localSocketPath: socketPath,
     clientAuth,
+    readAppThemeMode,
   };
   const server = createServer(serverOptions);
 
