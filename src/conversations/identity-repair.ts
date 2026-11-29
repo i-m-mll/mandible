@@ -99,6 +99,14 @@ function applyRepair(db: Db): IdentityRepairReport {
         forked_from_session_id = COALESCE(?, forked_from_session_id) WHERE id = ?`)
       .run(identity.sessionId, identity.agentId, identity.forkedFromSessionId, row.id);
     db.prepare('UPDATE conversation_sources SET native_session_id = ? WHERE conversation_id = ?').run(identity.sessionId, row.id);
+    // Provider session ids copied per conversation from the stored id name the fork origin, not this transcript.
+    for (const table of ['conversation_control_state', 'conversation_provider_usage']) {
+      db.prepare(`UPDATE ${table} SET provider_session_id = ? WHERE conversation_id = ? AND provider_session_id = ?`)
+        .run(identity.sessionId, row.id, row.session_id);
+    }
+    for (const column of ['provider_session_id', 'native_session_id']) {
+      db.prepare(`UPDATE conversation_spawn_requests SET ${column} = ? WHERE id = ? AND ${column} = ?`).run(identity.sessionId, row.id, row.session_id);
+    }
     report.reidentified++;
   }
 

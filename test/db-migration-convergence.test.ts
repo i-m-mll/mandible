@@ -1746,6 +1746,10 @@ describe("v269 one row per conversation identity", () => {
     // A Claude fork stored under its origin's session id.
     row("origin", { source: "claude_code", path: `/claude/p/${ORIGIN}.jsonl`, session: ORIGIN, availability: "available" });
     row("fork", { source: "claude_code", path: `/claude/p/${FORK}.jsonl`, session: ORIGIN, availability: "available" });
+    db.prepare(`INSERT INTO conversation_control_state (conversation_id, provider, provider_session_id, owner_kind, controller_state,
+      turn_state, updated_at) VALUES ('fork', 'claude_code', ?, 'none', 'stopped', 'none', 1)`).run(ORIGIN);
+    db.prepare(`INSERT INTO conversation_provider_usage (conversation_id, generation, provider_session_id, provider_record_id, snapshot_json,
+      observed_at) VALUES ('fork', 1, ?, 'record', '{}', 1)`).run(ORIGIN);
     // One subagent transcript under two project directories, with identical bytes.
     row("sub", { source: "claude_code", path: `/claude/p/${SESSION}/subagents/agent-x.jsonl`, session: SESSION, agent: "x",
       blocks: 5, availability: "available", sha: "same" });
@@ -1780,6 +1784,9 @@ describe("v269 one row per conversation identity", () => {
         .toEqual([{ session_id: FORK, forked_from_session_id: ORIGIN }, { session_id: ORIGIN, forked_from_session_id: null }]);
       expect(db.prepare("SELECT native_session_id FROM conversation_sources WHERE conversation_id = 'fork'").get())
         .toEqual({ native_session_id: FORK });
+      for (const table of ["conversation_control_state", "conversation_provider_usage"]) {
+        expect(db.prepare(`SELECT provider_session_id FROM ${table} WHERE conversation_id = 'fork'`).get()).toEqual({ provider_session_id: FORK });
+      }
       expect(db.prepare(`SELECT alias.path FROM conversation_source_aliases alias JOIN conversation_sources source ON source.id = alias.source_id
         WHERE source.conversation_id = 'sub' ORDER BY alias.path`).all().map((row: any) => row.path))
         .toEqual([`/claude/p/${SESSION}/subagents/agent-x.jsonl`, `/claude/q/${SESSION}/subagents/agent-x.jsonl`]);
