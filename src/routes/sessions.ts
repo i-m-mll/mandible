@@ -6,7 +6,6 @@ import { navigateToSession } from "../navigate.js";
 import {
   readPidStarts,
   SessionRegistry,
-  syncPinnedPanesTsv,
   type ChildSessionInput,
   type SessionInput,
   type SessionListOptions,
@@ -27,14 +26,14 @@ import {
 import {
   SESSION_DESCENDANT_COUNT_LIMIT,
   SESSION_DESCENDANT_DEPTH_LIMIT,
-  sessionConversationTarget,
   sessionDescendants,
   sessionFamilyAliasIds,
+  sessionForks,
   summarizeResolvedSession,
 } from "../session-summary.js";
 import { readBody, sendJson } from "./http.js";
 import { issueProgressByIssue } from "../ledger/issue-work-state.js";
-import type { SessionOverview, SessionOverviewConversation, SessionOverviewIssue } from "../contracts.js";
+import type { SessionOverview, SessionOverviewIssue } from "../contracts.js";
 
 function parseStatus(value: string | undefined): SessionStatus | undefined {
   if (value === "active" || value === "ended" || value === "dead") {
@@ -65,8 +64,6 @@ function resolveCanonicalRepoId(
   }
   return repoId;
 }
-
-const OVERVIEW_CONVERSATIONS_LIMIT = 20;
 
 type OverviewIssueRow = Omit<SessionOverviewIssue, "link_types" | "work_units" | "claimed" | "children"> & {
   link_types: string | null;
@@ -129,16 +126,6 @@ function sessionOverview(db: Db, resolution: SessionAliasResolution): SessionOve
   const children = sessionDescendants(db, session.id);
   const issues = sessionOverviewIssues(db, sessionAliasIds(resolution), sessionFamilyAliasIds(resolution, children.items));
 
-  const conversationTarget = sessionConversationTarget(session.id);
-  const conversations = db.prepare(`
-    SELECT c.id, c.source, c.title, c.session_id, c.started_at, c.ended_at, c.block_count,
-           c.model, c.branch, c.cwd
-    FROM conversations c
-    WHERE ${conversationTarget.where}
-    ORDER BY c.started_at DESC
-    LIMIT ${OVERVIEW_CONVERSATIONS_LIMIT}
-  `).all(...conversationTarget.params) as SessionOverviewConversation[];
-
   return {
     as_of: Date.now(),
     status: "resolved",
@@ -150,7 +137,7 @@ function sessionOverview(db: Db, resolution: SessionAliasResolution): SessionOve
       count_limit: SESSION_DESCENDANT_COUNT_LIMIT,
     },
     issues: { items: issues },
-    conversations: { limit: OVERVIEW_CONVERSATIONS_LIMIT, items: conversations },
+    forks: { items: sessionForks(db, session) },
   };
 }
 
@@ -209,7 +196,7 @@ export function registerSessionRoutes(
       sendJson(res, 400, { error: "Missing session id" });
       return;
     }
-    const payload = readBody<SessionUpdate & { pinned?: number }>(req);
+    const payload = readBody<SessionUpdate>(req);
     if (Object.hasOwn(payload, "status") && refuseChildProcessScope(req, res)) return;
     const id = resolveSessionId(rawId, res);
     if (!id) return;
@@ -217,10 +204,6 @@ export function registerSessionRoutes(
     if (!updated) {
       sendJson(res, 404, { error: "Session not found" });
       return;
-    }
-    // Bug: 568eca7 — sync pinned-panes.tsv for backward compat with reaper
-    if (payload.pinned !== undefined && updated.nav_pane_id) {
-      syncPinnedPanesTsv(updated.nav_pane_id, Boolean(payload.pinned));
     }
     sendJson(res, 200, updated);
   }, { operation: { id: "patch:/api/sessions/:id", effects: ["process:external"], requestSchema: null, reportingCategory: "sessions" }, fileRpc: "allow" });
@@ -316,12 +299,6 @@ export function registerSessionRoutes(
 
     sendJson(res, 200, { sessions, ...meta });
   }, { operation: { id: "get:/api/sessions", effects: ["ledger:read"], requestSchema: null, reportingCategory: null }, fileRpc: "deny" });
-
-  // Bug: 568eca7 — lightweight endpoint returning just pinned session IDs
-  server.get("/api/sessions/pinned", (_req, res) => {
-    const ids = registry.getPinnedSessionIds();
-    sendJson(res, 200, { ids });
-  }, { operation: { id: "get:/api/sessions/pinned", effects: ["ledger:read"], requestSchema: null, reportingCategory: null }, fileRpc: "deny" });
 
   server.get("/api/sessions/by-pid/:pid", (req, res) => {
     const pidStr = req.params.pid;

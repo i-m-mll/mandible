@@ -179,13 +179,9 @@ it("recovers pending targets in bounded indexed batches and preserves archive ex
       expect.objectContaining({ detail: expect.stringContaining("idx_work_units_pending_assignment") })]));
 });
 
-it("keeps non-worker and ambiguous provider evidence unbound", async () => {
+it("keeps non-worker provider evidence unbound", async () => {
   const id = await claim(); await ingest(parent); await ingest(worker, "coordinator");
   expect(unit(id).worker_provider).toBeNull();
   await ingest(worker);
   expect(unit(id).worker_provider_session_id).toBe(worker);
-  db.prepare(`INSERT INTO conversations(id,source,session_id,source_path,source_hash,source_mtime,started_at)
-    VALUES ('duplicate','codex',?,'/duplicate','',1,'2026-10-21')`).run(worker);
-  reconcileWorkerLineageEvidence(db, evidence());
-  expect(unit(id).worker_provider).toBeNull();
 });

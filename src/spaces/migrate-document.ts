@@ -1,6 +1,3 @@
-import fs from 'node:fs';
-import path from 'node:path';
-import crypto from 'node:crypto';
 import type { Db } from '../db.js';
 import { getSpace } from '../ledger/spaces.js';
 import { spaceDocTree } from './export.js';
@@ -84,13 +81,4 @@ export function convertSpaceDocuments(db: Db, mode: 'apply' | 'dry-run'): SpaceC
     if (error !== rollback) throw error;
   }
   return report!;
-}
-
-export function backupBeforeSpaceCutover(db: Db): void {
-  if (db.name === ':memory:') return;
-  const directory = path.join(path.dirname(path.resolve(db.name)), 'backups');
-  fs.mkdirSync(directory, { recursive: true, mode: 0o700 });
-  const timestamp = new Date().toISOString().replaceAll(':', '-');
-  const backup = path.join(directory, `before-spaces-text-${timestamp}-${crypto.randomUUID()}.db`);
-  db.backupBeforeMigration(backup);
 }

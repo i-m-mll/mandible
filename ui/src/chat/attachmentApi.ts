@@ -13,7 +13,8 @@ function supportedType(file: File): boolean {
     || (CODE_EXTENSION.test(file.name) && (!file.type || file.type === 'application/octet-stream' || file.type.startsWith('text/')));
 }
 
-export async function importAttachment(file: File): Promise<StoredAttachmentFile> {
+/** Uploads one file to an attachment store: Chat's by default, or an issue's (`issueAttachmentEndpoint`). */
+export async function importAttachment(file: File, endpoint = '/api/chat-attachments'): Promise<StoredAttachmentFile> {
   if (!supportedType(file)) throw new Error(`${file.name}: choose a text/code file or PNG, JPEG, WebP, or GIF image.`);
   if (file.size > MAX_ATTACHMENT_BYTES) throw new Error(`${file.name}: files must be 5 MiB or smaller.`);
   const bytes = new Uint8Array(await file.arrayBuffer());
@@ -21,7 +22,7 @@ export async function importAttachment(file: File): Promise<StoredAttachmentFile
   for (let offset = 0; offset < bytes.length; offset += 0x8000) {
     binary += String.fromCharCode(...bytes.subarray(offset, offset + 0x8000));
   }
-  const response = await browserSessionFetch('/api/chat-attachments', {
+  const response = await browserSessionFetch(endpoint, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ name: file.name, media_type: TEXT_TYPES.has(file.type) || IMAGE_TYPES.has(file.type) ? file.type : 'application/octet-stream', data_base64: btoa(binary) }),
@@ -33,4 +34,13 @@ export async function importAttachment(file: File): Promise<StoredAttachmentFile
 
 export function attachmentContentUrl(file: StoredAttachmentFile): string {
   return `/api/chat-attachments/${encodeURIComponent(file.id)}/content`;
+}
+
+/** Issue attachments are artifacts in Mandible custody; the stored file's id is the artifact ref. */
+export function issueAttachmentEndpoint(issueId: string): string {
+  return `/api/ledger/issues/${encodeURIComponent(issueId)}/attachments`;
+}
+
+export function artifactAttachmentContentUrl(file: StoredAttachmentFile): string {
+  return `/api/artifacts/${encodeURIComponent(file.id)}/bytes`;
 }

@@ -350,7 +350,7 @@ function stubEventSource(): { emit: (payload: unknown) => void } {
 
 export const SIDEBAR_ORDER_PATH = '/api/host-preferences/sidebar-order';
 export const EMPTY_SIDEBAR_ORDER_PREFERENCE = {
-  version: 1, key: 'sidebar_order', value: { pins: {}, briefingTopLevelIds: null, projectOrder: [], categories: {} }, revision: 0,
+  version: 1, key: 'sidebar_order', value: { pins: {}, briefingTopLevelIds: null, projectOrder: [], categories: {}, sorts: {} }, revision: 0,
 } as const;
 
 export function userSettingFixture(key: UserSettingKey, value: string | null = null, revision = 0): UserSettingSnapshot {

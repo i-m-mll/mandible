@@ -10,11 +10,11 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import * as api from '../ui/src/api';
 import { __resetBrowserSessionForTests } from '../ui/src/client-auth-token';
 import { SidebarArrangedList, useSidebarArrangement } from '../ui/src/components/shared/SidebarArrangement';
-import type { SidebarItemSection } from '../ui/src/components/shared/sidebar-arrangement';
+import type { SidebarArrangedSection, SidebarGroupSection, SidebarItemSection } from '../ui/src/components/shared/sidebar-arrangement';
 import { resetSidebarDisclosure } from '../ui/src/components/shared/sidebar-disclosure';
 import { useSidebarFold } from '../ui/src/components/shared/sidebar-fold';
 import { SidebarGroupLimitContext } from '../ui/src/components/shared/sidebar-group-settings';
-import { flattenSidebarTree, type SidebarSectionPaging } from '../ui/src/components/shared/sidebar-tree';
+import { flattenSidebarTree, sidebarTreePath, type SidebarSectionPaging } from '../ui/src/components/shared/sidebar-tree';
 import { SidebarItemRow } from '../ui/src/components/shared/SidebarItemRow';
 import { ISSUE_DECLARATION, type IssueRow } from '../ui/src/types/entity-metadata';
 import type { IssueRepoSummary } from '../ui/src/views/issues';
@@ -82,7 +82,7 @@ const scrollTops = new WeakMap<Element, number>();
 beforeEach(() => {
   vi.spyOn(api, 'getSidebarOrderPreference').mockResolvedValue({
     version: 1, key: 'sidebar_order', revision: 1,
-    value: { pins: {}, briefingTopLevelIds: null, projectOrder: [], categories: {} },
+    value: { pins: {}, briefingTopLevelIds: null, projectOrder: [], categories: {}, sorts: {} },
   });
   vi.spyOn(HTMLElement.prototype, 'clientHeight', 'get').mockImplementation(function (this: HTMLElement) {
     return this.classList.contains('sidebar-tree') ? VIEWPORT_PX : 0;
@@ -136,20 +136,20 @@ describe('sidebar tree at ledger scale', () => {
 
     const sizes = new Map(fixture.repos.map((repo) => [repo.repo_id, repo.issues.length]));
     for (const row of mounted) {
-      if (attr(row, 'aria-level') === 1) {
+      if (attr(row, 'aria-level') === 2) {
         expect(attr(row, 'aria-setsize')).toBe(fixture.repos.length);
         continue;
       }
       const repo = row.querySelector<HTMLElement>('[data-sidebar-item]')!.dataset.sidebarItem!.split(':')[0]!;
-      expect(attr(row, 'aria-level')).toBe(2);
+      expect(attr(row, 'aria-level')).toBe(3);
       expect(attr(row, 'aria-setsize')).toBe(sizes.get(repo));
     }
     for (const [previous, next] of mounted.slice(0, -1).map((row, index) => [row, mounted[index + 1]!] as const)) {
-      if (attr(previous, 'aria-level') !== 2) continue;
-      if (attr(next, 'aria-level') === 2 && offsetOf(next) === offsetOf(previous) + parseFloat(previous.style.height)) {
+      if (attr(previous, 'aria-level') !== 3) continue;
+      if (attr(next, 'aria-level') === 3 && offsetOf(next) === offsetOf(previous) + parseFloat(previous.style.height)) {
         expect(attr(next, 'aria-posinset')).toBe(attr(previous, 'aria-posinset') + 1);
       }
-      if (attr(next, 'aria-level') === 1) expect(attr(previous, 'aria-posinset')).toBe(attr(previous, 'aria-setsize'));
+      if (attr(next, 'aria-level') === 2) expect(attr(previous, 'aria-posinset')).toBe(attr(previous, 'aria-setsize'));
     }
   });
 
@@ -170,7 +170,7 @@ describe('sidebar tree at ledger scale', () => {
       fireEvent.keyDown(first, { key: 'End' });
       view.rerender(<Harness rows={[...rows]} selectedId={null} />);
     });
-    const lastIndex = fixture.repos.length + ROW_COUNT - 1;
+    const lastIndex = 1 + fixture.repos.length + ROW_COUNT - 1;
     await waitFor(() => expect(document.activeElement?.closest('[data-tree-index]')?.getAttribute('data-tree-index')).toBe(String(lastIndex)));
     const last = document.activeElement!.closest<HTMLElement>('[role="treeitem"]')!;
     expect(attr(last, 'aria-posinset')).toBe(attr(last, 'aria-setsize'));
@@ -217,7 +217,8 @@ describe('sidebar tree fold motion', () => {
   const fixture = sidebarScaleFixture(ROW_COUNT);
   const rows = rowsOf(fixture.repos);
   const motionRows = (container: HTMLElement) => container.querySelectorAll('[data-motion-key]').length;
-  const disclosure = (container: HTMLElement) => container.querySelector<HTMLElement>('.sidebar-tree__row--section .sidebar-group-node__disclosure')!;
+  /** The first project node's disclosure, below the Projects header. */
+  const disclosure = (container: HTMLElement) => container.querySelectorAll<HTMLElement>('.sidebar-tree__row--section .sidebar-group-node__disclosure')[1]!;
 
   beforeEach(() => {
     const { animate } = Element.prototype;
@@ -241,7 +242,7 @@ describe('sidebar tree fold motion', () => {
 
     fireEvent.click(disclosure(view.container));
     expect(motionRows(view.container)).toBeGreaterThan(0);
-    const leaving = view.container.querySelectorAll('[data-sidebar-item]').length - treeItems(view.container).filter((row) => attr(row, 'aria-level') === 2).length;
+    const leaving = view.container.querySelectorAll('[data-sidebar-item]').length - treeItems(view.container).filter((row) => attr(row, 'aria-level') === 3).length;
     expect(leaving).toBeGreaterThan(0);
     expect(view.container.querySelectorAll('.sidebar-tree__row').length).toBeLessThanOrEqual(MOUNTED_ROW_BOUND);
 
@@ -271,9 +272,10 @@ describe('sidebar tree fold motion', () => {
   });
 });
 
-/** The mounted rows in tree order: a section header, an item by its id, or a Show more row. */
+/** The mounted rows below the Projects header in tree order: a project node, an item by its id, or a Show more row. */
 function layout(container: HTMLElement): string[] {
   return [...container.querySelectorAll<HTMLElement>('[data-tree-index]')]
+    .filter((row) => !(row.classList.contains('sidebar-tree__row--section') && attr(row, 'aria-level') === 1))
     .sort((left, right) => Number(left.dataset.treeIndex) - Number(right.dataset.treeIndex))
     .map((row) => (row.classList.contains('sidebar-tree__row--section') ? 'section'
       : row.classList.contains('sidebar-tree__row--more') ? 'more'
@@ -353,18 +355,24 @@ describe('sidebar groupings capped by the group limit', () => {
 describe('which sections the group limit caps', () => {
   type Row = { id: string };
   const items = (prefix: string, count: number): Row[] => Array.from({ length: count }, (_, index) => ({ id: `${prefix}${index}` }));
-  const flatten = (sections: SidebarItemSection<Row>[], options: {
+  const group = (key: string, rows: Row[], projectId: string | null = null): SidebarGroupSection<Row> => ({ kind: 'group', key, label: key, projectId, rows });
+  const grouping = (...groups: SidebarGroupSection<Row>[]): SidebarArrangedSection<Row> => ({
+    kind: 'grouping', key: 'grouping:project', groupBy: 'project', label: 'Projects', groups,
+  });
+  const rest = (rows: Row[], heading: 'ungrouped' | 'entities' | null = 'ungrouped'): SidebarArrangedSection<Row> => ({ kind: 'rest', key: 'rest', heading, rows });
+  const flatten = (sections: SidebarArrangedSection<Row>[], options: {
     nested?: (row: Row) => ReturnType<NonNullable<Parameters<typeof flattenSidebarTree<Row>>[0]['nested']>>;
     paging?: (section: SidebarItemSection<Row>) => SidebarSectionPaging | undefined;
     shown?: number;
+    folded?: string[];
   } = {}) => flattenSidebarTree<Row>({
-    sections, getId: (row) => row.id, expanded: () => true, leading: false, nested: options.nested, paging: options.paging,
+    sections, getId: (row) => row.id, expanded: (key) => !options.folded?.includes(key), leading: false, nested: options.nested, paging: options.paging,
     cap: { limit: LIMIT, shown: () => options.shown ?? LIMIT },
   });
   const itemCount = (rows: ReturnType<typeof flatten>, key: string) => rows.filter((row) => row.kind === 'item' && row.section.key === key).length;
 
   it('shows every row of a group that would hide only one', () => {
-    const rows = flatten([{ kind: 'group', key: 'g', label: 'G', projectId: null, rows: items('g', LIMIT + 1) }]);
+    const rows = flatten([grouping(group('g', items('g', LIMIT + 1)))]);
     expect(itemCount(rows, 'g')).toBe(LIMIT + 1);
     expect(rows.some((row) => row.kind === 'more')).toBe(false);
   });
@@ -374,37 +382,60 @@ describe('which sections the group limit caps', () => {
     const rows = flatten([
       { kind: 'pinned', key: 'pinned', rows: items('p', many) },
       { kind: 'category', key: 'category:c', categoryId: 'c', label: 'C', rows: items('c', many) },
-      { kind: 'rest', key: 'rest', rows: items('r', many) },
+      rest(items('r', many)),
     ], { nested: (row) => (row.id === 'r0' ? { foldKey: 'r0', nodes: items('n', many).map((node) => ({ key: node.id, render: () => null })) } : undefined) });
     expect([itemCount(rows, 'pinned'), itemCount(rows, 'category:c'), itemCount(rows, 'rest')]).toEqual([many, many, many]);
     expect(rows.filter((row) => row.kind === 'node')).toHaveLength(many);
     expect(rows.some((row) => row.kind === 'more')).toBe(false);
   });
 
-  it('separates the end of Pinned or a category from what follows by twice the space between groups', () => {
+  it('separates top-level sections by twice the space between group nodes', () => {
     const rows = flatten([
       { kind: 'pinned', key: 'pinned', rows: items('p', 2) },
       { kind: 'category', key: 'category:c', categoryId: 'c', label: 'C', rows: items('c', 2) },
-      { kind: 'group', key: 'g', label: 'G', projectId: null, rows: items('g', 2) },
-      { kind: 'group', key: 'h', label: 'H', projectId: null, rows: items('h', 2) },
-      { kind: 'rest', key: 'rest', rows: items('r', 2) },
+      grouping(group('g', items('g', 2)), group('h', items('h', 2))),
+      rest(items('r', 2)),
     ]);
     const gaps = rows.filter((row) => row.gap > 0).map((row) => [row.key, row.gap]);
     const groupGap = gaps.find(([key]) => key === 'h')![1] as number;
     expect(groupGap).toBeGreaterThan(0);
-    expect(gaps).toEqual([['category:c', 2 * groupGap], ['g', 2 * groupGap], ['h', groupGap]]);
+    expect(gaps).toEqual([['category:c', 2 * groupGap], ['grouping:project', 2 * groupGap], ['h', groupGap], ['rest', 2 * groupGap]]);
     rows.forEach((row, index) => { if (index > 0) expect(row.start).toBe(rows[index - 1]!.start + rows[index - 1]!.size); });
+  });
 
-    const afterPinned = flatten([
+  it('places the grouping header, its group nodes, their items and the Ungrouped items in the tree', () => {
+    const rows = flatten([
       { kind: 'pinned', key: 'pinned', rows: items('p', 1) },
-      { kind: 'rest', key: 'rest', rows: items('r', 1) },
+      grouping(group('project:a', items('a', 2), 'a'), group('field:x', items('x', 1))),
+      rest(items('r', 3)),
     ]);
-    expect(afterPinned.find((row) => row.key === 'rest/r0')!.gap).toBe(2 * groupGap);
+    const place = (key: string) => {
+      const row = rows.find((candidate) => candidate.key === key)!;
+      return [row.level, row.posInSet, row.setSize, row.parentKey, row.indent];
+    };
+    expect(place('grouping:project')).toEqual([1, 2, 3, null, 0]);
+    expect(place('field:x')).toEqual([2, 2, 2, 'grouping:project', 0]);
+    expect(place('project:a/a1')).toEqual([3, 2, 2, 'project:a', 1]);
+    expect(place('field:x/x0')).toEqual([3, 1, 1, 'field:x', 1]);
+    expect(place('rest')).toEqual([1, 3, 3, null, 0]);
+    expect(place('rest/r2')).toEqual([2, 3, 3, 'rest', 0]);
+  });
+
+  it('lists ungrouped items at the top level when they have no header', () => {
+    const rows = flatten([rest(items('r', 2), null)]);
+    expect(rows.map((row) => [row.kind, row.level, row.posInSet, row.setSize])).toEqual([['item', 1, 1, 2], ['item', 1, 2, 2]]);
+  });
+
+  it('hides every group node when the grouping header is folded, and unfolds it to reveal an item in a group', () => {
+    const sections = [grouping(group('g', items('g', 2)), group('h', items('h', 2))), rest(items('r', 1))];
+    expect(flatten(sections, { folded: ['grouping:project'] }).map((row) => row.key)).toEqual(['grouping:project', 'rest', 'rest/r0']);
+    expect(sidebarTreePath({ sections, getId: (row) => row.id }, 'h1')?.foldKeys).toEqual(['grouping:project', 'h']);
+    expect(sidebarTreePath({ sections, getId: (row) => row.id }, 'r0')?.foldKeys).toEqual(['rest']);
   });
 
   it('asks a paged section for a page only once Show more passes the rows it holds', () => {
     const paging = { total: 100, loading: false, onShowMore: () => undefined };
-    const section: SidebarItemSection<Row> = { kind: 'rest', key: 'rest', rows: items('r', 2 * LIMIT) };
+    const section = rest(items('r', 2 * LIMIT));
     const more = (shown: number) => flatten([section], { paging: () => paging, shown }).find((row) => row.kind === 'more')!;
     expect(more(LIMIT)).toMatchObject({ next: 2 * LIMIT, fetch: false });
     expect(more(2 * LIMIT)).toMatchObject({ next: 3 * LIMIT, fetch: true });

@@ -329,7 +329,6 @@ describe("metadata backup coverage", () => {
       store.addComment(issue.id, { ...SYSTEM_ACTOR, body: "a comment with 'quotes' and unicode \u00e9" });
       const conversation = db.prepare(`INSERT INTO conversations
         (id, source, source_path, source_hash, source_mtime, started_at, session_id) VALUES (?, ?, ?, ?, ?, ?, ?)`);
-      conversation.run("creation-shell", "claude_code", "mandible://chat/creation-shell", "shell", 1, "2026-10-06T00:00:00Z", "native-session");
       conversation.run("indexed-transcript", "claude_code", "/private/transcript.jsonl", "transcript", 2, "2026-10-06T00:00:01Z", "native-session");
       db.prepare(`INSERT INTO conversation_identity_aliases (alias_id, canonical_id, proof_json, created_at)
         VALUES (?, ?, ?, ?)`).run("creation-shell", "indexed-transcript",

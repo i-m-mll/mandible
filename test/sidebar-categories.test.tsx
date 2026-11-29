@@ -78,7 +78,7 @@ describe('sidebar categories', () => {
   it('saves a category made from a row, and keeps it as an empty drop target until a filter hides it', async () => {
     vi.spyOn(api, 'getSidebarOrderPreference').mockResolvedValue({
       version: 1, key: 'sidebar_order', revision: 3,
-      value: { pins: { tasks: ['a'] }, briefingTopLevelIds: null, projectOrder: [], categories: {} },
+      value: { pins: { tasks: ['a'] }, briefingTopLevelIds: null, projectOrder: [], categories: {}, sorts: {} },
     });
     const update = vi.spyOn(api, 'updateSidebarOrderPreference')
       .mockImplementation(async (value, revision) => ({ version: 1, key: 'sidebar_order', value, revision: revision + 1 }));

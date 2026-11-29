@@ -9,9 +9,8 @@ import { parseExactAgentRef } from "./ambient-provider-identity.js";
 // as one exists, whichever of the two is ingested first. A subagent's parent is
 // the provider's own record; any other child declares its parent with the
 // lineage marker on line 1 of its first user message (`lineage-marker.ts`),
-// and a conversation that should declare one but does not is a lineage gap. Readers find a
-// session's children through every row that indexes it, so duplicate rows of a
-// parent session never split its family.
+// and a conversation that should declare one but does not is a lineage gap. A
+// session has one conversation row, so its children hang from that row.
 
 import type { Db } from "./db.js";
 import type { ConversationSource, ParseResult, SpawnTask, TranscriptOpening } from "./parsers/types.js";
@@ -29,7 +28,7 @@ export interface LineageEvidence extends ConversationParent {
 /**
  * The row that stands for `child`'s declared parent session. A row that is
  * itself a declared child of the same session (a Claude subagent transcript
- * carries its parent's session id) is never a parent, nor is a retired alias.
+ * carries its parent's session id) is never a parent.
  */
 const DECLARED_PARENT_ROW_SQL = `(
   SELECT parent.id
@@ -39,9 +38,6 @@ const DECLARED_PARENT_ROW_SQL = `(
      AND parent.id != conversations.id
      AND parent.parent_session_id IS NOT parent.session_id
      AND (parent.source != 'claude_code' OR parent.agent_id IS NULL OR parent.agent_id = parent.session_id)
-     AND NOT EXISTS (SELECT 1 FROM conversation_identity_aliases alias WHERE alias.alias_id = parent.id)
-   ORDER BY parent.is_sidechain ASC, parent.started_at ASC, parent.created_at ASC, parent.id ASC
-   LIMIT 1
 )`;
 
 /**
@@ -61,8 +57,7 @@ export function recordConversationParent(db: Db, conversationId: string, parent:
   const identity = parseExactAgentRef(parent.sessionId);
   if (identity) {
     const rows = db.prepare(`SELECT id FROM conversations WHERE source = ? AND session_id = ?
-      AND (source != 'claude_code' OR COALESCE(agent_id, session_id) = ?) AND id != ?
-      AND NOT EXISTS (SELECT 1 FROM conversation_identity_aliases alias WHERE alias.alias_id = conversations.id) LIMIT 2`)
+      AND (source != 'claude_code' OR COALESCE(agent_id, session_id) = ?) AND id != ? LIMIT 2`)
       .all(parent.source, identity.provider === "claude" ? identity.session_id : identity.agent_id, identity.agent_id, conversationId) as { id: string }[];
     if (rows.length === 1) db.prepare("UPDATE conversations SET parent_conversation_id = ? WHERE id = ?").run(rows[0].id, conversationId);
     return;

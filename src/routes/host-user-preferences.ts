@@ -11,6 +11,14 @@ import {
 import type { ResponseLike, RouteRegistrar } from "../server.js";
 import { bodyRecord, sendJson } from "./http.js";
 
+/** The chats the original Console showed as pinned by their star, newest first. */
+function starredChatIds(): string[] {
+  return (getDb().prepare(`SELECT c.id FROM conversations c
+    WHERE c.starred = 1 AND c.parent_conversation_id IS NULL
+      AND NOT EXISTS (SELECT 1 FROM conversation_identity_aliases alias WHERE alias.alias_id = c.id)
+    ORDER BY c.started_at DESC, c.id`).all() as Array<{ id: string }>).map((row) => row.id);
+}
+
 function canonicalConversationIds(ids: readonly string[]): string[] {
   return [...new Set(ids.map((id) => resolveConversationId(getDb(), id)))];
 }
@@ -41,7 +49,7 @@ function handleError(res: ResponseLike, error: unknown): void {
 
 export function registerHostUserPreferencesRoutes(
   server: RouteRegistrar,
-  store = new HostUserPreferencesStore(),
+  store = new HostUserPreferencesStore(undefined, starredChatIds),
 ): void {
   server.get("/api/host-preferences/sidebar-order", async (req, res) => {
     try {

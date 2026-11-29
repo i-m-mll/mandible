@@ -11,7 +11,7 @@ import { ConversationSidebarCursorError, buildConversationSidebar, type Conversa
 import { projectConversationExternalNavigation } from "../conversation-external-navigation.js";
 import { mapConversation, mapSearchConversation, mapSidebarConversation } from "../conversations/response-mapping.js";
 import { parseSinceQuery, sourceFromQuery, blockTypeFromRole } from "../conversations/search-query.js";
-import { conversationSidebarCandidates, hydrateSidebarConversations, conversationSearchCandidates, conversationSearchRows, type ProjectedConversationRow, type ConversationRow } from "./conversations.js";
+import { conversationSidebarCandidates, hydrateSidebarConversations, parseSidebarGroupSorts, conversationSearchCandidates, conversationSearchRows, type ProjectedConversationRow, type ConversationRow } from "./conversations.js";
 const FROZEN_SEARCH_FIELDS = ["id", "source", "starred", "tags", "block_count", "session_id", "started_at", "ended_at", "branch", "model", "parent_conversation_id", "project_path", "cwd", "title", "created_at", "updated_at"] as const;
 type FrozenSearchMetadata = Pick<ConversationRow, typeof FROZEN_SEARCH_FIELDS[number]>&Pick<ConversationRow,"children_count">;
 const frozenSearchSelect = FROZEN_SEARCH_FIELDS.map(field => `c.${field}`).join(",");
@@ -36,19 +36,22 @@ export async function conversationSidebar(db: Db, input: {
     const { fullTextSearch } = candidates;
     const searchTargets = new Map<string, string>();
     const finish = (current = candidates, matching?: Set<string>, searchId?: string, pageQuery: SearchQuery = input.query) => {
-      const { pendingSpawns, projects, groupBy, clientPinnedIds, clientPinsAuthoritative, placedIds, limit, groupKey, cursor, sort, querySignature } = current;
+      const { pendingSpawns, projects, groupBy, pinnedIds, placedIds, limit, groupKey, cursor, sort, querySignature } = current;
+      const groupSorts = parseSidebarGroupSorts(pageQuery.group_sorts);
+      if (!groupSorts.ok) return response(400, { error: groupSorts.error });
       const rows = matching ? current.rows.filter((row) => matching.has(row.id)) : current.rows;
       try {
         const groups = buildConversationSidebar({
           rows,
           sort,
+          groupSorts: groupSorts.value,
           querySignature: searchId ? `${querySignature}:${searchId}` : querySignature,
           limit: Math.min(100, Math.max(1, parseInt(pageQuery.limit || String(limit), 10) || limit)),
           groupKey: pageQuery.group_key || groupKey,
           cursor: pageQuery.cursor || cursor,
           projects,
           groupBy,
-          ...(clientPinsAuthoritative ? { pinnedIds: clientPinnedIds } : {}),
+          pinnedIds,
           placedIds,
         });
         if ((pageQuery.group_key || groupKey) && groups.length === 0) {
@@ -79,6 +82,7 @@ export async function conversationSidebar(db: Db, input: {
             ...(group.project_id ? { project_id: group.project_id } : {}),
             ...(group.project_key ? { project_key: group.project_key } : {}),
             total: group.total,
+            ...(group.sort ? { sort: group.sort } : {}),
             conversations: pageConversations.map((row) => ({
               ...mapSidebarConversation(row, fullTextSearch),
               ...(searchTargets.has(row.id)
@@ -185,7 +189,7 @@ function listQuery(db: Db, input: {
   const groupMode = query.group === "true" || query.group === "1";
   const excludeSubagents = groupMode || query.exclude_subagents === "true" || query.exclude_subagents === "1";
   const parentIdFilter = query.parent_id ? resolveConversationId(db, query.parent_id) : null;
-  const conditions: string[] = ['NOT EXISTS (SELECT 1 FROM conversation_identity_aliases identity WHERE identity.alias_id = c.id)'];
+  const conditions: string[] = [];
   const params: unknown[] = [];
   // Filter by source
   if (query.source) {

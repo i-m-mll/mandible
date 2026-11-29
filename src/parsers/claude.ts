@@ -17,10 +17,10 @@ import type {
   ParseResult,
   SpawnTask,
 } from "./types.js";
-import type { ConversationParent } from "../conversation-lineage.js";
 import { attachTranscriptChatItem, firstUserMessageOpening } from "./types.js";
 import { normalizeClaudeTranscriptUsage } from "./context-usage.js";
 import { findJsonlRecord, parseJsonlStringRecords, readJsonlFileRecords } from "./jsonl.js";
+import { parseClaudeSubagentPath, transcriptIdentity, type TranscriptIdentity } from "../conversations/identity.js";
 
 // --- Raw JSONL record shapes ---
 
@@ -120,11 +120,6 @@ interface SessionsIndex {
   entries: SessionsIndexEntry[];
 }
 
-export interface ClaudeSubagentPathInfo {
-  parentSessionId: string;
-  agentId: string;
-}
-
 // --- Helpers ---
 
 function extractTextFromContent(content: string | ClaudeContentBlock[] | undefined): string {
@@ -155,28 +150,6 @@ function tryReadSessionsIndex(jsonlPath: string): SessionsIndexEntry | null {
   }
 }
 
-export function parseClaudeSubagentPath(filePath: string): ClaudeSubagentPathInfo | null {
-  const normalized = filePath.replace(/\\/g, "/");
-  const workflowMatch = normalized.match(/\/([^/]+)\/subagents\/workflows\/wf_[^/]+\/agent-([^/]+)\.jsonl$/);
-  if (workflowMatch) {
-    return {
-      parentSessionId: workflowMatch[1],
-      agentId: workflowMatch[2],
-    };
-  }
-  const match = normalized.match(/\/([^/]+)\/subagents\/agent-([^/]+)\.jsonl$/);
-  if (!match) return null;
-  return {
-    parentSessionId: match[1],
-    agentId: match[2],
-  };
-}
-
-/**
- * A subagent transcript's parent session and agent id. Current Claude nests it
- * under <parent>/subagents/; older Claude wrote a sibling agent-<id>.jsonl whose
- * sidechain records carry the parent's session id.
- */
 /**
  * The spawn task Claude Code records beside a subagent transcript, in its
  * `agent-<id>.meta.json`. A nested subagent's spawner transcript records no
@@ -195,28 +168,6 @@ export async function readClaudeSubagentSpawnTask(filePath: string): Promise<Spa
   return typeof description === "string" && description ? { agentId: subagent.agentId, task: description } : null;
 }
 
-function claudeTranscriptLineage(
-  filePath: string,
-  sessionId: string,
-  isSidechain: boolean,
-): { parent: ConversationParent | null; agentId: string | null } {
-  const nested = parseClaudeSubagentPath(filePath);
-  if (nested) {
-    return { parent: { source: "claude_code", sessionId: nested.parentSessionId }, agentId: nested.agentId };
-  }
-  const fileStem = path.basename(filePath, ".jsonl");
-  const legacyAgentId = isSidechain && sessionId && sessionId !== fileStem
-    ? fileStem.match(/^agent-(.+)$/)?.[1] ?? null
-    : null;
-  return legacyAgentId
-    ? { parent: { source: "claude_code", sessionId }, agentId: legacyAgentId }
-    : { parent: null, agentId: null };
-}
-
-/**
- * The provider-authored session id the parser would assign, read from the
- * transcript's prefix without parsing it. Null when the prefix carries none.
- */
 /** The reasoning effort a transcript record names: an api-request's `params.output_config.effort`. */
 export function claudeRecordEffort(record: { type?: unknown; params?: unknown }): string | null {
   if (record.type !== "api-request" || !record.params || typeof record.params !== "object") return null;
@@ -225,13 +176,18 @@ export function claudeRecordEffort(record: { type?: unknown; params?: unknown })
   return typeof effort === "string" && effort ? effort : null;
 }
 
-export async function loadClaudeNativeSessionId(filePath: string): Promise<string | null> {
+/** The identity of the conversation in a Claude transcript, read from its location and first records without parsing it. */
+export async function loadClaudeTranscriptIdentity(filePath: string): Promise<TranscriptIdentity> {
   const record = await findJsonlRecord<ClaudeRecord>(
     filePath,
     (candidate) => candidate.type !== "file-history-snapshot" && !candidate.isSnapshotUpdate
       && Boolean(candidate.sessionId || candidate.session_id),
   );
-  return record ? record.sessionId || record.session_id || null : null;
+  return transcriptIdentity({
+    source: "claude_code",
+    path: filePath,
+    recordSessionId: record ? record.sessionId || record.session_id || null : null,
+  });
 }
 
 // --- Parser ---
@@ -290,10 +246,8 @@ export class ClaudeParser implements ConversationParser {
         hasSidechainRecord = true;
       }
     }
-    const subagentPath = parseClaudeSubagentPath(filePath);
-
     // Extract metadata from first non-snapshot record
-    let sessionId = options.nativeSessionId ?? "";
+    let recordSessionId = options.nativeSessionId ?? "";
     let cwd: string | null = null;
     let branch: string | null = null;
     let cliVersion: string | null = null;
@@ -314,7 +268,7 @@ export class ClaudeParser implements ConversationParser {
         if (candidate) customProviderTitle = candidate;
       }
       if (rec.type === "file-history-snapshot" || rec.isSnapshotUpdate) continue;
-      if (!sessionId && (rec.sessionId || rec.session_id)) sessionId = rec.sessionId || rec.session_id || "";
+      if (!recordSessionId && (rec.sessionId || rec.session_id)) recordSessionId = rec.sessionId || rec.session_id || "";
       if (!cwd && rec.cwd) cwd = rec.cwd;
       if (!branch && rec.gitBranch) branch = rec.gitBranch;
       if (!cliVersion && rec.version) cliVersion = rec.version;
@@ -326,10 +280,8 @@ export class ClaudeParser implements ConversationParser {
       effort = claudeRecordEffort(rec) ?? effort;
     }
 
-    // Fallback session ID from filename
-    if (!sessionId) {
-      sessionId = path.basename(filePath, ".jsonl");
-    }
+    const identity = transcriptIdentity({ source: "claude_code", path: filePath, recordSessionId: recordSessionId || null });
+    const sessionId = identity.sessionId;
 
     // Try to get title/summary from sessions-index.json
     const indexEntry = tryReadSessionsIndex(filePath);
@@ -372,7 +324,7 @@ export class ClaudeParser implements ConversationParser {
     if (!projectPath) {
       // Path structure: ~/.claude/projects/<encoded-path>/<uuid>.jsonl
       // encoded-path uses - for /
-      const dir = subagentPath ? path.dirname(path.dirname(path.dirname(filePath))) : path.dirname(filePath);
+      const dir = parseClaudeSubagentPath(filePath) ? path.dirname(path.dirname(path.dirname(filePath))) : path.dirname(filePath);
       const dirName = path.basename(dir);
       // Decode: "-home-alice--dotfiles" → "/home/alice/.dotfiles"
       // The encoding replaces / with - and . with - (first char only)
@@ -726,7 +678,6 @@ export class ClaudeParser implements ConversationParser {
       return null;
     }
 
-    const lineage = claudeTranscriptLineage(filePath, sessionId, hasSidechainRecord);
     const ownSpawnTask = await readClaudeSubagentSpawnTask(filePath);
     if (ownSpawnTask) spawnTasks.push(ownSpawnTask);
 
@@ -748,10 +699,11 @@ export class ClaudeParser implements ConversationParser {
         model,
         effort,
         cli_version: cliVersion,
-        is_sidechain: Boolean(subagentPath || hasSidechainRecord || indexEntry?.isSidechain),
-        agent_id: lineage.agentId,
+        is_sidechain: Boolean(identity.agentId || hasSidechainRecord || indexEntry?.isSidechain),
+        agent_id: identity.agentId,
+        forked_from_session_id: identity.forkedFromSessionId,
       },
-      parent: lineage.parent,
+      parent: identity.agentId ? { source: "claude_code", sessionId } : null,
       opening: firstUserMessageOpening(blocks, options.baseBlockCount === 0),
       createdByAgent: false,
       spawnTasks,

@@ -147,9 +147,9 @@ describe("conversation sidebar projection", () => {
   });
 
   it("puts every non-pinned row in Chats and pages Pinned and Chats independently", async () => {
-    insertConversation({ id: "pinned-01", starred: true, cwd: "/Users/me/Main/repo-a" });
-    insertConversation({ id: "pinned-02", starred: true, projectPath: "-Users-me-Main-repo-a" });
-    insertConversation({ id: "pinned-03", starred: true });
+    insertConversation({ id: "pinned-01", cwd: "/Users/me/Main/repo-a" });
+    insertConversation({ id: "pinned-02", projectPath: "-Users-me-Main-repo-a" });
+    insertConversation({ id: "pinned-03" });
     insertConversation({ id: "repo-03", cwd: "/Users/me/Main/repo-a/packages/three" });
     insertConversation({ id: "repo-01", projectPath: "-Users-me-Main-repo-a" });
     insertConversation({ id: "repo-02", projectPath: "/Users/me/Main/repo-a/two" });
@@ -163,7 +163,8 @@ describe("conversation sidebar projection", () => {
 
     const router = new Router();
     registerConversationRoutes(router, inlineLedgerReader());
-    const initial = await router.invoke({ method: "GET", url: "/api/conversations/sidebar?limit=2" });
+    const pins = "pinned_ids=pinned-01,pinned-02,pinned-03";
+    const initial = await router.invoke({ method: "GET", url: `/api/conversations/sidebar?limit=2&${pins}` });
 
     expect(initial.status).toBe(200);
     expect((initial.body as { limit: number }).limit).toBe(2);
@@ -186,11 +187,11 @@ describe("conversation sidebar projection", () => {
 
     const chatsFollow = await router.invoke({
       method: "GET",
-      url: `/api/conversations/sidebar?limit=2&group_key=chats&cursor=${encodeURIComponent(chatsGroup.next_cursor!)}`,
+      url: `/api/conversations/sidebar?limit=2&${pins}&group_key=rest&cursor=${encodeURIComponent(chatsGroup.next_cursor!)}`,
     });
     expect(groupsOf(chatsFollow)).toEqual([
       expect.objectContaining({
-        key: "chats",
+        key: "rest",
         total: 6,
         conversations: [
           expect.objectContaining({ id: "fallback", project_path: "/opt/Fallback" }),
@@ -201,26 +202,26 @@ describe("conversation sidebar projection", () => {
 
     const pinnedStillInitial = await router.invoke({
       method: "GET",
-      url: "/api/conversations/sidebar?limit=2&group_key=pinned",
+      url: `/api/conversations/sidebar?limit=2&${pins}&group_key=pinned`,
     });
     expect(groupsOf(pinnedStillInitial)[0].conversations.map((row) => row.id))
       .toEqual(pinnedGroup.conversations.map((row) => row.id));
 
     const chatsStillInitial = await router.invoke({
       method: "GET",
-      url: "/api/conversations/sidebar?limit=2&group_key=chats",
+      url: `/api/conversations/sidebar?limit=2&${pins}&group_key=rest`,
     });
     expect(groupsOf(chatsStillInitial)[0].conversations.map((row) => row.id))
       .toEqual(chatsGroup.conversations.map((row) => row.id));
   });
 
   it("loads chats placed in categories unpaged with the pinned ones, whatever page their group is on", async () => {
-    insertConversation({ id: "pinned-01", starred: true });
+    insertConversation({ id: "pinned-01" });
     for (const id of ["chat-01", "chat-02", "chat-03", "chat-04"]) insertConversation({ id });
     db.exec("DROP TABLE work_repos");
     const router = new Router();
     registerConversationRoutes(router, inlineLedgerReader());
-    const response = await router.invoke({ method: "GET", url: "/api/conversations/sidebar?limit=1&placed_ids=chat-04,chat-01" });
+    const response = await router.invoke({ method: "GET", url: "/api/conversations/sidebar?limit=1&pinned_ids=pinned-01&placed_ids=chat-04,chat-01" });
     const groups = groupsOf(response);
     expect(groups.map((group) => [group.kind, group.total])).toEqual([["pinned", 3], ["chats", 2]]);
     expect(groups[0].conversations.map((row) => row.id).sort()).toEqual(["chat-01", "chat-04", "pinned-01"]);
@@ -263,62 +264,66 @@ describe("conversation sidebar projection", () => {
 
     const initialBlocks = groupsOf(await router.invoke({
       method: "GET",
-      url: "/api/conversations/sidebar?limit=2&sort=block_count",
+      url: "/api/conversations/sidebar?limit=2&sort=block_count:desc",
     }))[0];
     const nextBlocks = groupsOf(await router.invoke({
       method: "GET",
-      url: `/api/conversations/sidebar?limit=2&sort=block_count&group_key=${encodeURIComponent(initialBlocks.key)}&cursor=${encodeURIComponent(initialBlocks.next_cursor!)}`,
+      url: `/api/conversations/sidebar?limit=2&sort=block_count:desc&group_key=${encodeURIComponent(initialBlocks.key)}&cursor=${encodeURIComponent(initialBlocks.next_cursor!)}`,
     }))[0];
     expect([...initialBlocks.conversations, ...nextBlocks.conversations].map((row) => row.id))
       .toEqual(["older-high", "date-a", "date-b"]);
   });
 
-  it("places projected conversations from their canonical star fact, not a similarly identified console session pin", async () => {
-    insertConversation({
-      id: "continued-starred",
-      source: "claude_code",
-      sourcePath: "/tmp/provider-session-starred.jsonl",
-      title: "Review and take over QA successor briefing task",
-      starred: true,
-    });
-    insertConversation({
-      id: "ordinary-unstarred",
-      source: "claude_code",
-      sourcePath: "/tmp/provider-session-unstarred.jsonl",
-      title: "Ordinary unstarred conversation",
-      starred: false,
-    });
-    db.prepare("INSERT INTO sessions (id, app, pinned, status) VALUES (?, 'claude', 0, 'dead')")
-      .run("session-continued-starred");
-    db.prepare("INSERT INTO sessions (id, app, pinned, status) VALUES (?, 'claude', 1, 'dead')")
-      .run("session-ordinary-unstarred");
-
+  it("pages a group in its own order while the other groups keep the view's", async () => {
+    const alpha = registerProject("alpha", "Alpha", "/workspace/alpha");
+    const hours = [9, 3, 7, 1, 5];
+    hours.forEach((hour, index) => insertConversation({
+      id: `alpha-${index}`,
+      startedAt: `2026-08-18T0${hour}:00:00Z`,
+      cwd: "/workspace/alpha",
+    }));
+    for (const hour of [2, 8, 4]) insertConversation({ id: `loose-${hour}`, startedAt: `2026-08-18T0${hour}:00:00Z` });
     const router = new Router();
     registerConversationRoutes(router, inlineLedgerReader());
-    const groups = groupsOf(await router.invoke({
-      method: "GET",
-      url: "/api/conversations/sidebar?limit=10",
-    }));
+    const alphaKey = `project:${alpha.id}`;
+    const groupSorts = `group_sorts=${encodeURIComponent(JSON.stringify({ [alphaKey]: "started_at:asc" }))}`;
+    const ids = (group: { conversations: Array<{ id: string }> }) => group.conversations.map((row) => row.id);
 
-    expect(groups.find((group) => group.kind === "pinned")?.conversations).toEqual([
-      expect.objectContaining({
-        id: "continued-starred",
-        source: "claude_code",
-        source_path: "/tmp/provider-session-starred.jsonl",
-        session_id: "session-continued-starred",
-        title: "Review and take over QA successor briefing task",
-        starred: true,
-      }),
-    ]);
-    expect(groups.find((group) => group.kind === "chats")?.conversations).toEqual([
-      expect.objectContaining({
-        id: "ordinary-unstarred",
-        session_id: "session-ordinary-unstarred",
-        starred: false,
-      }),
-    ]);
+    const initial = groupsOf(await router.invoke({ method: "GET", url: `/api/conversations/sidebar?limit=2&${groupSorts}` }));
+    const alphaGroup = initial.find((group) => group.key === alphaKey)!;
+    const rest = initial.find((group) => group.kind === "chats")!;
+    expect(ids(alphaGroup)).toEqual(["alpha-3", "alpha-1"]);
+    expect(ids(rest)).toEqual(["loose-8", "loose-4"]);
+
+    const loaded = [...ids(alphaGroup)];
+    let cursor = alphaGroup.next_cursor;
+    while (cursor) {
+      const page = groupsOf(await router.invoke({
+        method: "GET",
+        url: `/api/conversations/sidebar?limit=2&${groupSorts}&group_key=${encodeURIComponent(alphaKey)}&cursor=${encodeURIComponent(cursor)}`,
+      }))[0];
+      loaded.push(...ids(page));
+      cursor = page.next_cursor;
+    }
+    expect(loaded).toEqual(["alpha-3", "alpha-1", "alpha-4", "alpha-2", "alpha-0"]);
+
+    expect(await router.invoke({
+      method: "GET",
+      url: `/api/conversations/sidebar?limit=2&group_key=${encodeURIComponent(alphaKey)}&cursor=${encodeURIComponent(alphaGroup.next_cursor!)}`,
+    })).toMatchObject({ status: 400 });
+    expect(await router.invoke({ method: "GET", url: "/api/conversations/sidebar?sort=title:asc" })).toMatchObject({ status: 400 });
   });
 
+  it("pins only the rows the client names: a star is metadata", async () => {
+    insertConversation({ id: "starred", starred: true });
+    insertConversation({ id: "pinned" });
+    db.exec("DROP TABLE work_repos");
+    const router = new Router();
+    registerConversationRoutes(router, inlineLedgerReader());
+    const groups = groupsOf(await router.invoke({ method: "GET", url: "/api/conversations/sidebar?limit=10&pinned_ids=pinned" }));
+    expect(groups.map((group) => [group.kind, group.conversations.map((row) => row.id)]))
+      .toEqual([["pinned", ["pinned"]], ["chats", ["starred"]]]);
+  });
   it("rejects cursors that are missing a group or reused with different filters", async () => {
     insertConversation({ id: "chat-1" });
     insertConversation({ id: "chat-2" });
@@ -339,11 +344,11 @@ describe("conversation sidebar projection", () => {
     })).toMatchObject({ status: 400 });
     expect(await router.invoke({
       method: "GET",
-      url: `/api/conversations/sidebar?limit=1&group_key=chats&source=codex&cursor=${encodeURIComponent(cursor)}`,
+      url: `/api/conversations/sidebar?limit=1&group_key=rest&source=codex&cursor=${encodeURIComponent(cursor)}`,
     })).toMatchObject({ status: 400 });
     expect(await router.invoke({
       method: "GET",
-      url: `/api/conversations/sidebar?limit=1&pinned_ids=&group_key=chats&cursor=${encodeURIComponent(cursor)}`,
+      url: `/api/conversations/sidebar?limit=1&pinned_ids=other&group_key=rest&cursor=${encodeURIComponent(cursor)}`,
     })).toMatchObject({ status: 400 });
   });
 

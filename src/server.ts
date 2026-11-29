@@ -30,6 +30,7 @@ import type { HostAppTheme } from "./host-user-preferences.js";
 const UNSAFE_METHODS = new Set(["POST", "PUT", "PATCH", "DELETE"]);
 
 const MAX_BODY_BYTES = 1024 * 1024;
+const ATTACHMENT_UPLOAD_PATH = /^\/api\/(?:chat-attachments|ledger\/issues\/[^/]+\/attachments)$/;
 const ROOT_DIR = resolveRootDir();
 const UI_DIR = path.join(ROOT_DIR, "ui");
 const UI_INDEX_PATH = path.join(UI_DIR, "index.html");
@@ -546,7 +547,7 @@ export class Router implements RouteRegistrar {
     const method = req.method ?? "GET";
     let body: unknown = undefined;
     if (method === "POST" || method === "PATCH" || method === "PUT" || method === "DELETE") {
-      const rawBody = await readIncomingBody(req, req.url?.split("?")[0] === "/api/chat-attachments" ? 7 * 1024 * 1024 : MAX_BODY_BYTES);
+      const rawBody = await readIncomingBody(req, ATTACHMENT_UPLOAD_PATH.test(req.url?.split("?")[0] ?? "") ? 7 * 1024 * 1024 : MAX_BODY_BYTES);
       if (rawBody) {
         try { body = JSON.parse(rawBody); } catch { body = rawBody; }
       }

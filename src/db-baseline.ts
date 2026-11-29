@@ -14,7 +14,7 @@ import { LEDGER_ORIGIN_SCHEMA_SQL, MANAGED_SESSION_ORIGIN_INDEX_SQL } from "./le
 import { SPACE_PUBLICATION_AUTH_SCHEMA_SQL } from "./spaces/publication-auth-schema.js";
 import { SPACE_PUBLICATION_SCHEMA_SQL } from "./spaces/publication-schema.js";
 import { CONVERSATION_RUNTIME_SCHEMA_SQL } from "./conversation-control/runtime-schema.js";
-import { CONVERSATION_IDENTITY_SCHEMA_SQL } from './conversations/identity.js';
+import { CONVERSATION_CONTROL_JOURNAL_UPDATE_TRIGGER_SQL, CONVERSATION_IDENTITY_INDEX_SQL, CONVERSATION_IDENTITY_SCHEMA_SQL } from './conversations/identity.js';
 import { ARTIFACT_CUSTODY_TRIGGERS_SQL } from './artifact-custody-schema.js';
 import { ARTIFACT_SOURCE_SCHEMA_SQL } from './artifact-source-schema.js';
 import type { Db } from "./db.js";
@@ -39,7 +39,7 @@ import { ANTIGRAVITY_PROVIDER_SCHEMA_SQL } from "./antigravity-provider-schema.j
  * `test/db-migration-convergence.test.ts` migrates the frozen floor-version fixture to
  * head and fails if the two representations disagree.
  */
-export const BASELINE_SCHEMA_VERSION = 266;
+export const BASELINE_SCHEMA_VERSION = 269;
 
 export const FROZEN_REQUEST_REVIEW_COLUMNS_SQL = [
   "ALTER TABLE auth_requests ADD COLUMN merge_effective_head_sha TEXT",
@@ -287,6 +287,13 @@ export const LEDGER_SESSION_ISSUE_LINKS_SCHEMA_SQL = `CREATE TABLE ledger_sessio
 /** The description each subagent's spawn call gave, keyed by the subagent's conversation identity. */
 /** The reasoning effort of a conversation's latest turn, where its provider records one. */
 export const CONVERSATION_EFFORT_COLUMN_SQL = "ALTER TABLE conversations ADD COLUMN effort TEXT";
+/** The session of the same provider a conversation was forked from. */
+export const CONVERSATION_FORK_ORIGIN_COLUMN_SQL = "ALTER TABLE conversations ADD COLUMN forked_from_session_id TEXT";
+/** The original Console's session pins: a column the reaper's pane pins fed, and a settings list nothing reads. */
+export const RETIRE_CONSOLE_PINS_SQL = [
+  "ALTER TABLE sessions DROP COLUMN pinned",
+  "DELETE FROM settings WHERE key = 'console_pinned_sessions'",
+] as const;
 
 export const SUBAGENT_SPAWN_TASKS_SCHEMA_SQL = `CREATE TABLE subagent_spawn_tasks (
   source TEXT NOT NULL,
@@ -1035,10 +1042,6 @@ const DEFAULT_SETTINGS: ReadonlyArray<readonly [string, string]> = [
     "both"
   ],
   [
-    "console_pinned_sessions",
-    "[]"
-  ],
-  [
     "console_operator_session_id",
     ""
   ],
@@ -1215,6 +1218,11 @@ export function createFreshSchemaBaseline(db: Db, schemaVersion: number): void {
     // The provider rebuild owns the head shape of the tables whose CHECKs name a provider.
     for (const statement of ANTIGRAVITY_PROVIDER_SCHEMA_SQL) db.exec(statement);
     db.exec(CONVERSATION_EFFORT_COLUMN_SQL);
+    db.exec(CONVERSATION_FORK_ORIGIN_COLUMN_SQL);
+    db.exec(RETIRE_CONSOLE_PINS_SQL[0]);
+    db.exec("DROP TRIGGER conversation_control_journal_immutable_update");
+    db.exec(CONVERSATION_CONTROL_JOURNAL_UPDATE_TRIGGER_SQL);
+    for (const statement of CONVERSATION_IDENTITY_INDEX_SQL) db.exec(statement);
     db.prepare("INSERT INTO meta (key, value) VALUES (?, ?)")
       .run("schema_version", String(schemaVersion));
 

@@ -122,13 +122,13 @@ export async function readJsonlFileRecords<T>(filePath: string): Promise<JsonlFi
   }
 }
 
-/** Read only until the first provider record accepted by `match`. */
+/** Read the file's own bytes only until the first provider record accepted by `match`. */
 export async function findJsonlRecord<T>(
   filePath: string,
   match: (record: T) => boolean,
   maxBytes = 256 * 1024,
 ): Promise<T | null> {
-  const handle = await openLogicalSource(filePath);
+  const handle = await openLogicalSource(filePath, { ownBytes: true });
   try {
     const buffer = Buffer.allocUnsafe(maxBytes);
     const { bytesRead } = await handle.read(buffer, 0, maxBytes, 0);

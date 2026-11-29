@@ -7,7 +7,7 @@ import { readOpeningLine } from "./lineage-marker.js";
 // the process attachment when there is one. Every session list — the overview,
 // its children, the issue session lists — reads sessions through this module.
 
-import type { SessionDescendant, SessionProcess, SessionSummary } from "./contracts.js";
+import type { ConversationParent, SessionDescendant, SessionOverviewFork, SessionProcess, SessionSummary } from "./contracts.js";
 import type { Db } from "./db.js";
 import { tableExists } from "./db-introspection.js";
 import {
@@ -56,7 +56,7 @@ function conversationFacts(db: Db, key: string): ConversationFacts | null {
            c.cwd, c.branch, c.started_at, c.ended_at
     FROM conversations c
     ${spawnTasks ? "LEFT JOIN subagent_spawn_tasks spawn ON spawn.source = c.source AND spawn.session_id = c.session_id AND spawn.agent_id = c.agent_id" : ""}
-    WHERE ${target.where} ORDER BY c.is_sidechain ASC, c.started_at ASC, c.id ASC LIMIT 1`)
+    WHERE ${target.where}`)
     .get(...target.params) as ConversationFacts | undefined;
   return row ?? null;
 }
@@ -129,6 +129,30 @@ export function summarizeSessionKey(db: Db, key: string): SessionSummary {
     last_activity: null,
     process: null,
   };
+}
+
+/**
+ * The conversations forked from `session`'s conversation that it did not spawn:
+ * a subagent started with its parent's context is a descendant, not a fork.
+ */
+export function sessionForks(db: Db, session: SessionSummary): SessionOverviewFork[] {
+  if (!session.conversation_id || !session.provider) return [];
+  const rows = db.prepare(`SELECT fork.id, fork.title, fork.started_at
+    FROM conversations origin
+    JOIN conversations fork ON fork.source = origin.source AND fork.forked_from_session_id = origin.session_id
+     AND fork.parent_session_id IS NOT origin.session_id
+    WHERE origin.id = ? AND (origin.source != 'claude_code' OR COALESCE(origin.agent_id, origin.session_id) = origin.session_id)
+    ORDER BY fork.started_at ASC, fork.id ASC`).all(session.conversation_id) as Omit<SessionOverviewFork, "provider">[];
+  return rows.map((row) => ({ ...row, provider: session.provider! }));
+}
+
+/** The conversation of the session `conversationId` was forked from, when that session is indexed. */
+export function conversationForkOrigin(db: Db, conversationId: string): ConversationParent | null {
+  const row = db.prepare(`SELECT origin.id, origin.title
+    FROM conversations fork
+    JOIN conversations origin ON origin.source = fork.source AND ${sessionConversationsSql("origin", "fork.forked_from_session_id")}
+    WHERE fork.id = ?`).get(conversationId) as ConversationParent | undefined;
+  return row ?? null;
 }
 
 export const SESSION_DESCENDANT_DEPTH_LIMIT = 5;

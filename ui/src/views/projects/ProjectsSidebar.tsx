@@ -9,7 +9,7 @@ import { EntityFilterMenu, entityFilterCount, type EntityQueryState } from '../.
 import { SidebarArrangedList, useSidebarArrangement } from '../../components/shared/SidebarArrangement';
 import { SidebarItemBadge, SidebarItemRow } from '../../components/shared/SidebarItemRow';
 import { SidebarSearchFilterHeader } from '../../components/shared/SidebarSearchFilterHeader';
-import type { SidebarItemSection } from '../../components/shared/sidebar-arrangement';
+import { mapSidebarSectionRows, type SidebarArrangedSection } from '../../components/shared/sidebar-arrangement';
 import { useSidebarFold } from '../../components/shared/sidebar-fold';
 import { STATES } from '../../components/shared/status';
 import { BRANCH_DECLARATION, type BranchRow } from '../../types/entity-metadata';
@@ -60,17 +60,16 @@ export type ProjectsSidebarProps = {
 
 /** Within each node, protected branches first, keeping the arrangement's order otherwise. */
 function protectedFirst(
-  sections: readonly SidebarItemSection<BranchRow>[],
+  sections: readonly SidebarArrangedSection<BranchRow>[],
   branchOf: (row: BranchRow) => RepoBranch | undefined,
-): SidebarItemSection<BranchRow>[] {
-  return sections.map((section) => {
-    if (section.kind !== 'group' && section.kind !== 'rest') return section;
+): SidebarArrangedSection<BranchRow>[] {
+  return mapSidebarSectionRows(sections, (section) => {
+    if (section.kind !== 'group' && section.kind !== 'rest') return section.rows;
     const protectedRows = section.rows.filter((row) => {
       const branch = branchOf(row);
       return branch !== undefined && isProtectedBranch(branch);
     });
-    if (protectedRows.length === 0) return section;
-    return { ...section, rows: [...protectedRows, ...section.rows.filter((row) => !protectedRows.includes(row))] };
+    return [...protectedRows, ...section.rows.filter((row) => !protectedRows.includes(row))];
   });
 }
 
@@ -103,7 +102,7 @@ export function ProjectsSidebar(props: ProjectsSidebarProps): JSX.Element {
     rows,
     getId: rowId,
     projectLabel,
-    emptyProjects,
+    emptyGroups: emptyProjects,
     rowLabel,
     searching,
     filtered: searching || query.constrained > 0,

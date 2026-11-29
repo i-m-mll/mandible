@@ -245,31 +245,6 @@ describe("exact conversation freshness", () => {
     expect(JSON.stringify(rpcResponse.body)).toContain("new exact tail");
   });
 
-  it("chooses the sole available duplicate owner and fails closed when two owners are available", async () => {
-    const seeded = await seed("duplicate-session");
-    db.prepare(`
-      INSERT INTO conversations (
-        id, source, source_path, source_hash, source_mtime, title, started_at,
-        session_id, created_at, updated_at, block_count
-      ) VALUES ('duplicate-stale', 'codex', '/missing/duplicate.jsonl', '', 0, 'stale',
-        '2026-08-19T00:00:00Z', 'duplicate-session', datetime('now'), datetime('now'), 0)
-    `).run();
-    expect(resolveExactConversation(db, "duplicate-session").conversationId).toBe(seeded.id);
-
-    const second = await seed("other-native-session");
-    db.prepare("UPDATE conversations SET session_id = 'duplicate-session' WHERE id = ?").run(second.id);
-    db.prepare("UPDATE conversation_sources SET native_session_id = 'duplicate-session' WHERE conversation_id = ?").run(second.id);
-    expect(() => resolveExactConversation(db, "duplicate-session")).toThrowError(ConversationFreshnessError);
-    try {
-      resolveExactConversation(db, "duplicate-session");
-    } catch (error) {
-      expect(error).toMatchObject({
-        code: "ambiguous_ref",
-        candidates: [seeded.id, second.id, "duplicate-stale"].sort(),
-      });
-    }
-  });
-
   it("allows one moving-source retry, then returns source_changed while retaining authored metadata", async () => {
     const seeded = await seed("moving-session");
     const before = db.prepare("SELECT notes, starred FROM conversations WHERE id = ?").get(seeded.id);

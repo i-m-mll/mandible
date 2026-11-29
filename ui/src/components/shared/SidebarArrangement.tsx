@@ -1,15 +1,15 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type DragEvent as ReactDragEvent, type ReactNode } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type DragEvent as ReactDragEvent, type ReactNode } from 'react';
 
 import type { SidebarCategory, SidebarPinView } from '../../api';
-import { command, unless, useRegisterCommands, type MandibleCommand } from '../../commands';
+import { command, unless, useRegisterCommands, type CommandMenuEntry, type MandibleCommand, type SubmenuCommand } from '../../commands';
 import { useSidebarOrderPreference, type SidebarOrder } from '../../hooks/useSidebarOrderPreference';
 import { useSidebarReorder } from '../../hooks/useSidebarReorder';
 import {
+  entitySortDirection,
   entitySortFor,
   entitySortKey as entitySortKeyOf,
   entitySortOptions,
   normalizeEntitySort,
-  sortEntityRows,
   type EntitySort,
 } from '../../query/entity-sort';
 import { ENTITY_PLURALS, type EntityDeclaration } from '../../types/entity-metadata';
@@ -18,13 +18,20 @@ import { appTip } from './AppHoverTips';
 import {
   arrangeSidebarItems,
   normalizeSidebarGroupBy,
+  normalizeSidebarSectionSorts,
+  mapSidebarSectionRows,
+  orderSidebarSections,
   placeInSidebarCategory,
+  resolveSidebarSectionOrder,
   sidebarCategoryOf,
   sidebarGroupByOptions,
+  sidebarRowSections,
+  sidebarSectionLabel,
   togglePinnedId,
   type SidebarGroupBy,
   type SidebarGroupByOption,
   type SidebarItemSection,
+  type SidebarSectionOrder,
 } from './sidebar-arrangement';
 import { useSidebarDisclosure, type SidebarDisclosure } from './sidebar-disclosure';
 import type { SidebarFold } from './sidebar-fold';
@@ -41,6 +48,7 @@ import { SIDEBAR_TREE_PRIMARY, SidebarTree, useSidebarTreeRow } from './SidebarT
 import {
   flattenSidebarTree,
   sidebarTreePath,
+  type SidebarHeaderSection,
   type SidebarSectionPaging,
   type SidebarTreeNesting,
   type SidebarTreeRow,
@@ -60,29 +68,52 @@ function readChoice(choice: ViewChoice, view: SidebarPinView): unknown {
   }
 }
 
-/** A choice a view keeps in the browser, read through `normalize` so a stale value reads as the default. */
+/** Choices browser storage could not keep, held for the running app; and who reads each choice. */
+const unstoredChoices = new Map<string, string>();
+const choiceListeners = new Map<string, Set<() => void>>();
+
+function subscribeChoice(key: string, listener: () => void): () => void {
+  const listeners = choiceListeners.get(key) ?? new Set();
+  choiceListeners.set(key, listeners);
+  listeners.add(listener);
+  return () => { listeners.delete(listener); };
+}
+
+/**
+ * A choice a view keeps in the browser, read through `normalize` so a stale value reads as the default. Every reader
+ * of one view's choice sees the same value.
+ */
 function useStoredChoice<T extends string>(choice: ViewChoice, view: SidebarPinView, normalize: (value: unknown) => T) {
-  const [stored, setStored] = useState(() => readChoice(choice, view));
+  const key = choiceStorageKey(choice, view);
+  const stored = useSyncExternalStore(
+    useCallback((listener: () => void) => subscribeChoice(key, listener), [key]),
+    () => unstoredChoices.get(key) ?? readChoice(choice, view),
+  );
   const value = normalize(stored);
   const setValue = useCallback((next: T) => {
-    setStored(next);
     try {
-      window.localStorage.setItem(choiceStorageKey(choice, view), next);
+      window.localStorage.setItem(key, next);
+      unstoredChoices.delete(key);
     } catch {
-      // The in-memory choice stays usable when browser storage is unavailable.
+      unstoredChoices.set(key, next);
     }
-  }, [choice, view]);
+    choiceListeners.get(key)?.forEach((listener) => listener());
+  }, [key]);
   return [value, setValue] as const;
 }
 
 /** A view's stored Group-by choice, for reads outside a component, such as route warmup. */
-export function storedSidebarGroupBy(view: SidebarPinView, options: readonly SidebarGroupByOption[]): SidebarGroupBy {
-  return normalizeSidebarGroupBy(readChoice('group-by', view), options);
+export function storedSidebarGroupBy(
+  view: SidebarPinView,
+  options: readonly SidebarGroupByOption[],
+  initial?: SidebarGroupBy,
+): SidebarGroupBy {
+  return normalizeSidebarGroupBy(readChoice('group-by', view) ?? initial, options);
 }
 
-/** A view's Group-by choice, kept in the browser per view. */
-export function useSidebarGroupBy(view: SidebarPinView, options: readonly SidebarGroupByOption[]) {
-  return useStoredChoice('group-by', view, (value) => normalizeSidebarGroupBy(value, options));
+/** A view's Group-by choice, kept in the browser per view; `initial` until the user makes one. */
+export function useSidebarGroupBy(view: SidebarPinView, options: readonly SidebarGroupByOption[], initial?: SidebarGroupBy) {
+  return useStoredChoice('group-by', view, (value) => normalizeSidebarGroupBy(value ?? initial, options));
 }
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any -- any row type's declaration reads the same way here
@@ -102,7 +133,18 @@ export function useSidebarSort(view: SidebarPinView, declaration: SortDeclaratio
 
 export type SidebarSortState = ReturnType<typeof useSidebarSort>;
 
-/** Pin and unpin in one view, and reorder its pins. */
+/** `current` with `view`'s order choice for section `key` set, or cleared for `null` so the section inherits. */
+function withSectionSort(
+  current: SidebarOrder['value'],
+  view: SidebarPinView,
+  key: string,
+  choice: SidebarSectionOrder | null,
+): SidebarOrder['value'] {
+  const { [key]: _cleared, ...rest } = current.sorts[view] ?? {};
+  return { ...current, sorts: { ...current.sorts, [view]: choice === null ? rest : { ...rest, [key]: choice } } };
+}
+
+/** Pin and unpin in one view, and reorder its pins; reordering makes Pinned's order manual. */
 export function pinsOf(order: SidebarOrder, view: SidebarPinView) {
   const ids = order.value.pins[view] ?? [];
   return {
@@ -113,10 +155,10 @@ export function pinsOf(order: SidebarOrder, view: SidebarPinView) {
       ...current,
       pins: { ...current.pins, [view]: togglePinnedId(current.pins[view] ?? [], id) },
     })),
-    reorder: (visibleIds: readonly string[], reorderedIds: readonly string[]) => order.patch((current) => ({
+    reorder: (visibleIds: readonly string[], reorderedIds: readonly string[]) => order.patch((current) => withSectionSort({
       ...current,
       pins: { ...current.pins, [view]: mergeSidebarSubsetOrder(current.pins[view] ?? [], visibleIds, reorderedIds) },
-    })),
+    }, view, 'pinned', null)),
   };
 }
 
@@ -177,9 +219,10 @@ export function useSidebarCategories({ view, order, searching, rowLabel }: {
       categories: categories.map((candidate) => (candidate.id === category.id ? { ...candidate, label } : candidate)),
     }));
   };
-  const remove = (category: SidebarCategory) => update((categories) => ({
-    categories: categories.filter((candidate) => candidate.id !== category.id),
-  }));
+  const remove = (category: SidebarCategory) => order.patch((current) => withSectionSort({
+    ...current,
+    categories: { ...current.categories, [view]: (current.categories[view] ?? []).filter((candidate) => candidate.id !== category.id) },
+  }, view, `category:${category.id}`, null));
 
   const ids = list.map((category) => category.id);
   const reorder = useSidebarReorder({
@@ -236,7 +279,7 @@ export function useSidebarCategories({ view, order, searching, rowLabel }: {
   };
 
   /** The category commands of an item's menu. */
-  const itemCommands = (itemId: string): MandibleCommand[] => {
+  const itemCommands = (itemId: string): CommandMenuEntry[] => {
     if (!order.ready) return [];
     const current = categoryOf.get(itemId) ?? null;
     const label = rowLabel(itemId);
@@ -257,7 +300,7 @@ export function useSidebarCategories({ view, order, searching, rowLabel }: {
       }],
     ];
   };
-  const nodeCommands = (category: SidebarCategory): MandibleCommand[] => [
+  const nodeCommands = (category: SidebarCategory): CommandMenuEntry[] => [
     { id: 'sidebar.category.rename', title: 'Rename', label: `Rename ${category.label}`, enabled: true, run: () => rename(category) },
     { id: 'sidebar.category.delete', title: 'Delete', label: `Delete ${category.label}`, enabled: true, run: () => remove(category) },
   ];
@@ -298,6 +341,70 @@ export function SidebarCategoryNode({ categories, category, fold, children }: {
   );
 }
 
+/**
+ * A view's per-section order: each section's own choice, kept in the per-user sidebar order, resolved through its
+ * header to the view's Sort, and the "Sort by" submenu that sets it.
+ */
+export function useSidebarSectionSorts({ view, order, declaration, viewSort, groupBy }: {
+  view: SidebarPinView;
+  order: SidebarOrder;
+  declaration: SortDeclaration;
+  viewSort: EntitySort;
+  groupBy: SidebarGroupBy;
+}) {
+  const stored = order.value.sorts[view];
+  const choices = useMemo(() => normalizeSidebarSectionSorts(declaration, stored), [declaration, stored]);
+  const sortOptions = useMemo(() => entitySortOptions(declaration), [declaration]);
+  const resolve = useCallback(
+    (key: string) => resolveSidebarSectionOrder(choices, viewSort, groupBy, key),
+    [choices, groupBy, viewSort],
+  );
+  const set = useCallback(
+    (key: string, choice: SidebarSectionOrder | null) => order.patch((current) => withSectionSort(current, view, key, choice)),
+    [order.patch, view],
+  );
+  /** The "Sort by" submenu of section `key`, headed `label`; absent while the order cannot be saved or nothing sorts. */
+  const menu = (key: string, label: string): SubmenuCommand[] => {
+    if (!order.ready || sortOptions.length === 0) return [];
+    const own = choices[key];
+    const resolved = resolve(key);
+    const current = resolved === 'manual' ? 'natural' : resolved;
+    const choice = (id: string, title: string, checked: boolean, next: SidebarSectionOrder | null): MandibleCommand => ({
+      id: `sidebar.section.sort.${id}`, title, enabled: true, checked, run: () => set(key, next),
+    });
+    return [{
+      id: 'sidebar.section.sort',
+      title: 'Sort by',
+      label: `Sort ${label} by`,
+      submenu: [
+        {
+          choices: true,
+          commands: [
+            choice('default', key === 'pinned' ? 'Manual' : 'Default', own === undefined || own === 'manual', null),
+            ...sortOptions.map((option) => choice(
+              option.key,
+              option.label,
+              own !== undefined && own !== 'manual' && entitySortKeyOf(own) === option.key,
+              entitySortFor(option, current),
+            )),
+          ],
+        },
+        ...current === 'natural' || resolved === 'manual' ? [] : [{
+          commands: [choice(
+            'descending',
+            'Descending',
+            entitySortDirection(current) === 'desc',
+            `${entitySortKeyOf(current)}:${entitySortDirection(current) === 'desc' ? 'asc' : 'desc'}`,
+          )],
+        }],
+      ],
+    }];
+  };
+  return { viewSort, choices, resolve, set, menu };
+}
+
+export type SidebarSectionSortsState = ReturnType<typeof useSidebarSectionSorts>;
+
 /** Reorder the visible subset of the shared project order. */
 export function reorderProjects(order: SidebarOrder, visibleIds: readonly string[], reorderedIds: readonly string[]): void {
   order.patch((current) => ({
@@ -309,14 +416,16 @@ export function reorderProjects(order: SidebarOrder, visibleIds: readonly string
 type ArrangementOptions<T> = {
   view: SidebarPinView;
   /** The entity's declaration, whose grouping fields become Group-by choices. */
-  declaration: Pick<EntityDeclaration<T>, 'entity' | 'fields' | 'projects' | 'naturalOrder' | 'defaultSort'>;
+  declaration: Pick<EntityDeclaration<T>, 'entity' | 'fields' | 'projects' | 'naturalOrder' | 'defaultSort' | 'defaultGroupBy'>;
   rows: readonly T[];
   getId(row: T): string;
   /** The projects of a row; defaults to the declaration's resolver. */
   projects?: (row: T) => readonly string[];
   projectLabel(projectId: string): string;
-  /** Projects whose node shows under Group by Project even while no row is in them. */
-  emptyProjects?: readonly string[];
+  /** Groups of the current Group-by, project ids or field values, whose node shows even while no row is in them. */
+  emptyGroups?: readonly string[];
+  /** Rows that come first in their section whatever the sort, such as a draft. */
+  first?(row: T): boolean;
   rowLabel(row: T): string;
   /** While searching, nodes cannot be reordered and every row of a capped section shows. */
   searching: boolean;
@@ -327,7 +436,8 @@ type ArrangementOptions<T> = {
 export type SidebarArrangementState<T> = ReturnType<typeof useSidebarArrangement<T>>;
 
 /**
- * A view's sidebar arrangement: Pinned at the top, then its Group-by nodes, then the items with no group. Projects
+ * A view's sidebar arrangement: Pinned at the top, then the categories, then its Group-by header over its nodes, then
+ * the items with no group. Projects
  * follow the one per-user project order. Each Group-by node shows the app's group limit of rows until Show more.
  */
 export function useSidebarArrangement<T>(options: ArrangementOptions<T>) {
@@ -337,12 +447,12 @@ export function useSidebarArrangement<T>(options: ArrangementOptions<T>) {
   const pins = pinsOf(order, options.view);
   const projects = options.projects ?? options.declaration.projects ?? NO_PROJECTS;
   const groupByOptions = useMemo(() => sidebarGroupByOptions(options.declaration), [options.declaration]);
-  const [groupBy, setGroupBy] = useSidebarGroupBy(options.view, groupByOptions);
+  const [groupBy, setGroupBy] = useSidebarGroupBy(options.view, groupByOptions, options.declaration.defaultGroupBy);
   const sort = useSidebarSort(options.view, options.declaration as SortDeclaration);
-  const sortedRows = useMemo(
-    () => sortEntityRows(options.declaration, sort.value, options.rows),
-    [options.declaration, options.rows, sort.value],
-  );
+  const sectionSorts = useSidebarSectionSorts({
+    view: options.view, order, declaration: options.declaration as SortDeclaration, viewSort: sort.value, groupBy,
+  });
+  const { first } = options;
   const rowById = useMemo(() => new Map(options.rows.map((row) => [options.getId(row), row])), [options.getId, options.rows]);
   const categories = useSidebarCategories({
     view: options.view,
@@ -353,19 +463,22 @@ export function useSidebarArrangement<T>(options: ArrangementOptions<T>) {
       return row ? options.rowLabel(row) : id;
     },
   });
-  const sections = useMemo(() => arrangeSidebarItems({
-    rows: sortedRows,
-    getId: options.getId,
-    pinnedIds: pins.ids,
-    categories: categories.list,
-    filtered: options.filtered,
-    groupBy,
-    projects,
-    fields: options.declaration.fields as never,
-    projectOrder: order.value.projectOrder,
-    projectLabel: options.projectLabel,
-    emptyProjects: options.emptyProjects,
-  }), [groupBy, options.declaration, options.getId, options.projectLabel, options.emptyProjects, options.filtered, sortedRows, order.value.projectOrder, pins.ids, categories.list, projects]);
+  const sections = useMemo(() => {
+    const ordered = orderSidebarSections(arrangeSidebarItems({
+      rows: options.rows,
+      getId: options.getId,
+      pinnedIds: pins.ids,
+      categories: categories.list,
+      filtered: options.filtered,
+      groupBy,
+      projects,
+      fields: options.declaration.fields as never,
+      projectOrder: order.value.projectOrder,
+      projectLabel: options.projectLabel,
+      emptyGroups: options.emptyGroups,
+    }), options.declaration, sectionSorts.resolve);
+    return first ? mapSidebarSectionRows(ordered, (section) => [...section.rows.filter(first), ...section.rows.filter((row) => !first(row))]) : ordered;
+  }, [first, groupBy, options.declaration, options.getId, options.projectLabel, options.emptyGroups, options.filtered, options.rows, order.value.projectOrder, pins.ids, categories.list, projects, sectionSorts.resolve]);
 
   const pinnedRows = sections.find((section) => section.kind === 'pinned')?.rows ?? [];
   const pinnedIds = pinnedRows.map(options.getId);
@@ -378,8 +491,8 @@ export function useSidebarArrangement<T>(options: ArrangementOptions<T>) {
     },
     onCommit: (ids) => pins.reorder(pinnedIds, ids),
   });
-  const projectSections = sections.filter((section) => section.kind === 'group' && section.projectId !== null);
-  const projectIds = projectSections.map((section) => (section as { projectId: string }).projectId);
+  const projectIds = sidebarRowSections(sections)
+    .flatMap((section) => (section.kind === 'group' && section.projectId !== null ? [section.projectId] : []));
   const projectReorder = useSidebarReorder({
     ids: projectIds,
     disabled: !order.ready || options.searching,
@@ -394,9 +507,11 @@ export function useSidebarArrangement<T>(options: ArrangementOptions<T>) {
     setGroupBy,
     groupByOptions,
     sort,
+    sectionSorts,
     pins,
     pinReorder,
     projectReorder,
+    projectIds,
     categories,
     groupLimit,
     disclosure,
@@ -504,15 +619,15 @@ export type SidebarArrangedRowContext<T> = {
   section: SidebarItemSection<T>;
   pinned: boolean;
   /** The row's actions: Pin, then its overflow menu, named `menuLabel`, holding `commands` and then the category commands. */
-  actions(commands?: readonly MandibleCommand[], menuLabel?: string): ReactNode;
+  actions(commands?: readonly CommandMenuEntry[], menuLabel?: string): ReactNode;
   reorder?: SidebarReorderBinding;
   /** Dragging the row onto a category places it there. */
   drag?: SidebarDragSource;
 };
 
 /**
- * The arranged sidebar body as one windowed tree: Pinned, then the Group-by nodes, then the ungrouped items, each
- * section's header followed by its rows while it is expanded. Selecting a row by route or keyboard unfolds the
+ * The arranged sidebar body as one windowed tree: Pinned, the categories, the Group-by header and its nodes, then the
+ * ungrouped items, each header followed by its rows while it is expanded. Selecting a row by route or keyboard unfolds the
  * sections that hold it, shows it past its section's cap, and scrolls it into view.
  */
 export function SidebarArrangedList<T>({
@@ -554,7 +669,9 @@ export function SidebarArrangedList<T>({
   /** Content outside the rows, such as a view's own assistive text. */
   children?: ReactNode;
 }): JSX.Element {
-  const { getId, rowLabel, pins, pinReorder, projectReorder, categories, sections, groupLimit, disclosure } = arrangement;
+  const {
+    getId, rowLabel, pins, pinReorder, projectReorder, projectIds, categories, sectionSorts, sections, groupLimit, disclosure,
+  } = arrangement;
   const hasLeading = leading !== undefined && leading !== null;
   const rows = useMemo(() => flattenSidebarTree({
     sections, getId, expanded: (key) => fold.expanded(key), leading: hasLeading, nested, paging,
@@ -573,17 +690,33 @@ export function SidebarArrangedList<T>({
     if (path.disclose) disclosure.reveal(path.disclose.sectionKey, path.disclose.count);
   }, [disclosure, fold, path, selectedId]);
 
+  /** The row whose Pin was pressed, and the state it moves to: its Pin in the row's new place takes the focus. */
+  const pinFocus = useRef<{ id: string; pinned: boolean } | null>(null);
   const itemRow = (section: SidebarItemSection<T>, item: T, key: string) => {
     const id = getId(item);
     const pinned = section.kind === 'pinned';
     const label = rowLabel(item);
+    const pinActionRef = (element: HTMLButtonElement | null) => {
+      if (!element || pinFocus.current?.id !== id || pinFocus.current.pinned !== pinned) return;
+      pinFocus.current = null;
+      element.focus({ preventScroll: true });
+    };
     return renderRow(item, {
       key,
       section,
       pinned,
       actions: (commands = [], menuLabel = `Actions for ${label}`) => (
         <>
-          <SidebarItemPinAction label={label} pressed={pinned} disabled={!pins.ready} onPress={() => pins.toggle(id)} />
+          <SidebarItemPinAction
+            label={label}
+            pressed={pinned}
+            disabled={!pins.ready}
+            actionRef={pinActionRef}
+            onPress={() => {
+              pinFocus.current = { id, pinned: !pinned };
+              pins.toggle(id);
+            }}
+          />
           <SidebarItemOverflowMenu label={menuLabel} commands={[...commands, ...categories.itemCommands(id)]} />
         </>
       ),
@@ -592,34 +725,46 @@ export function SidebarArrangedList<T>({
     });
   };
 
-  const sectionHeader = (section: Exclude<SidebarItemSection<T>, { kind: 'rest' }>) => {
+  const sectionHeader = (section: SidebarHeaderSection<T>) => {
+    const label = sidebarSectionLabel(section, arrangement.plural) ?? '';
+    const sortMenu = sectionSorts.menu(section.key, label);
     const common = {
       id: `sidebar-${section.key.replace(/[^A-Za-z0-9_-]/g, '-')}`,
+      label,
       expanded: fold.expanded(section.key),
       onToggle: () => fold.toggle(section.key),
     };
+    const overflow = (menuLabel: string, commands: readonly CommandMenuEntry[] = []) => (
+      commands.length + sortMenu.length === 0 ? undefined : { label: menuLabel, commands: [...commands, ...sortMenu] }
+    );
     const props: SidebarGroupNodeHeaderProps = section.kind === 'category' ? (() => {
       const category = categories.list.find((candidate) => candidate.id === section.categoryId)!;
       return {
         ...common,
         presentation: 'category',
-        label: category.label,
         reorder: categories.reorder.binding(category.id),
         drop: categories.dropTarget(category.id),
-        overflow: { label: `Category actions for ${category.label}`, commands: categories.nodeCommands(category) },
+        overflow: overflow(`Category actions for ${category.label}`, categories.nodeCommands(category)),
       };
-    })() : section.kind === 'pinned' || section.projectId === null ? {
+    })() : section.kind !== 'group' ? {
       ...common,
       presentation: 'category',
-      label: section.kind === 'pinned' ? 'Pinned' : section.label,
-    } : {
+      overflow: overflow(`Actions for ${label}`),
+    } : section.projectId === null ? {
       ...common,
-      presentation: 'folder',
-      label: section.label,
-      leadingIcon: <Icon name="projects" size={13} />,
-      reorder: projectReorder.binding(section.projectId),
-      ...projectHeading?.(section.projectId, section.label),
-    };
+      presentation: 'nested',
+      overflow: overflow(`Actions for ${label}`),
+    } : (() => {
+      const heading = projectHeading?.(section.projectId, section.label);
+      return {
+        ...common,
+        presentation: 'folder',
+        leadingIcon: <Icon name="projects" size={13} />,
+        reorder: projectReorder.binding(section.projectId),
+        ...heading,
+        overflow: overflow(heading?.overflow?.label ?? `Project actions for ${section.label}`, heading?.overflow?.commands),
+      };
+    })();
     return (
       <div className={sidebarGroupNodeClassName(props)}>
         <SidebarGroupNodeHeader {...props} />
@@ -631,7 +776,7 @@ export function SidebarArrangedList<T>({
     switch (row.kind) {
       case 'leading': return leading;
       case 'empty': return settled ? <div className="sidebar-tree__empty">No {arrangement.plural} to show</div> : null;
-      case 'section': return row.section.kind === 'rest' ? null : sectionHeader(row.section);
+      case 'section': return sectionHeader(row.section);
       case 'item': return itemRow(row.section, row.item, row.key);
       case 'node': return row.node.render();
       case 'more': return <SidebarShowMore row={row} disclosure={disclosure} />;
@@ -660,7 +805,7 @@ export function SidebarArrangedList<T>({
       }}
       containerAttributes={categories.dropTarget(null).handlers}
     >
-      {sections.some((section) => section.kind === 'group' && section.projectId !== null) ? projectReorder.assistive : null}
+      {projectIds.length > 0 ? projectReorder.assistive : null}
       {sections.some((section) => section.kind === 'pinned') ? pinReorder.assistive : null}
       {sections.some((section) => section.kind === 'category') ? categories.reorder.assistive : null}
       {children}

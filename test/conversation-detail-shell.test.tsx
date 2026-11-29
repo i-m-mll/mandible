@@ -77,7 +77,7 @@ beforeEach(async () => {
     body_source: 'source',
   });
   vi.spyOn(api, 'getSidebarOrderPreference').mockResolvedValue({
-    version: 1, key: 'sidebar_order', value: { pins: {}, briefingTopLevelIds: null, projectOrder: [], categories: {} }, revision: 0,
+    version: 1, key: 'sidebar_order', value: { pins: {}, briefingTopLevelIds: null, projectOrder: [], categories: {}, sorts: {} }, revision: 0,
   });
   vi.spyOn(api, 'updateSidebarOrderPreference').mockImplementation(async (value, revision) => ({
     version: 1, key: 'sidebar_order', value, revision: revision + 1,
@@ -248,7 +248,7 @@ function positionPayload(
     reading_context: { positions: blocks.map(block => ({ position: block.position, activity_owner_position: null, speaker_run_start: block.position })), speaker_runs: blocks.map(block => ({ start: block.position, end: block.position })) },
     blocks,
     children: [],
-    parent: null,
+    parent: null, forked_from: null,
     revision,
     total,
     target: {
@@ -395,6 +395,17 @@ describe('compact detail pane shell', () => {
     mounted.rerender(view(first.id));
     await waitFor(() => expect(entityTab()).toBeTruthy());
     expect(descriptor!.layout.panes[0]!.active).toBe('entity:issue:aaa1111');
+  });
+
+  it('reads the session overview of the conversation\'s own session, not a control state recorded under its fork origin', async () => {
+    const overview = vi.spyOn(api, 'getSessionOverview').mockRejectedValue(new api.ApiError('missing', 404));
+    const scopedConversation = mockConversationDetail({ ...defaultControl, provider_session_id: 'fork-origin-session' });
+    renderConversationDetail(scopedConversation);
+
+    await screen.findByText(transcriptBlock.content);
+    await waitFor(() => expect(overview).toHaveBeenCalled());
+    expect(overview.mock.calls.map(([ref]) => ref)).not.toContain('fork-origin-session');
+    expect(overview).toHaveBeenCalledWith(conversation.session_id, expect.anything());
   });
 
   it('uses the server-materialized complete transcript for conversation markdown actions', async () => {
@@ -792,7 +803,7 @@ describe('Chat route intent', () => {
     const pending = deferred<api.ChatRouteResolution>();
     vi.mocked(api.resolveChatRouteTarget).mockReturnValue(pending.promise);
     vi.mocked(api.getConversationSidebar).mockResolvedValue({ limit: 50, groups: [{
-      key: 'chats', kind: 'chats', label: 'Chats', total: 1, next_cursor: null,
+      key: 'chats', kind: 'chats', label: 'Chats', sort: 'started_at:desc', total: 1, next_cursor: null,
       conversations: [{ ...conversation, id: 'A', title: 'Chat A', block_count: 1, canonical_project_id: null, canonical_project_key: null }],
     }] });
     window.history.replaceState(null, '', '/console?session=B&turn=old&agent_session=agent&sidebar=hidden&context=keep');
@@ -831,7 +842,7 @@ describe('Chat route intent', () => {
     const pending = deferred<api.ChatRouteResolution>();
     vi.mocked(api.resolveChatRouteTarget).mockReturnValue(pending.promise);
     vi.mocked(api.getConversationSidebar).mockResolvedValue({ limit: 50, groups: [{
-      key: 'chats', kind: 'chats', label: 'Chats', total: 1, next_cursor: null,
+      key: 'chats', kind: 'chats', label: 'Chats', sort: 'started_at:desc', total: 1, next_cursor: null,
       conversations: [{ ...conversation, id: 'A', title: 'Chat A', block_count: 1, canonical_project_id: null, canonical_project_key: null }],
     }] });
     const routeParams = { session: 'B', turn: 'B-block', sidebar: 'hidden', context: 'chat-context' };

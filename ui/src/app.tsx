@@ -2401,7 +2401,17 @@ function App(): JSX.Element {
             />
           );
         })())}
-        {renderTabPanel('notifications', <LazyNotificationsView instance={instanceInfo} unread={dashboardBadges?.notifications ?? 0} />)}
+        {renderTabPanel('notifications', (() => {
+          const tabRoute = routeForTab('notifications', route, tabRouteSnapshots);
+          return (
+            <LazyNotificationsView
+              instance={instanceInfo}
+              unread={dashboardBadges?.notifications ?? 0}
+              sidebarHidden={hiddenViewSidebars.has('notifications')}
+              initialNotificationId={tabRoute.params.notification ?? null}
+            />
+          );
+        })())}
         {renderTabPanel('console', (() => {
           const tabRoute = routeForTab('console', route, tabRouteSnapshots);
           return (
@@ -2411,9 +2421,7 @@ function App(): JSX.Element {
               initialSessionId={tabRoute.params.session ?? null}
               routeParams={tabRoute.params}
               sidebarHidden={hiddenViewSidebars.has('console')}
-              sidebarGroupLimit={normalizeSidebarGroupLimit(state.settings[SIDEBAR_GROUP_LIMIT_SETTING])}
               chatEntityLinkAction={state.settings.chat_entity_link_action === 'open' ? 'open' : 'preview'}
-              instance={instanceInfo}
               onSelectSession={handleConsoleSelectSession}
               onNewConversation={handleNewConversation}
             />

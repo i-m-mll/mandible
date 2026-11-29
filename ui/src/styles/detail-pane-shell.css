@@ -756,3 +756,11 @@ button.detail-pane-menu__item > .app-icon {
   block-size: var(--space-4);
   flex: none;
 }
+
+.detail-pane-menu__submenu {
+  display: contents;
+}
+
+.detail-pane-menu__command[aria-expanded='true'] {
+  background: var(--neutral-alpha-06);
+}

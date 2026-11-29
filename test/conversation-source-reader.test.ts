@@ -405,27 +405,6 @@ describe("versioned conversation source reader", () => {
     db.close();
   });
 
-  it("does not treat a duplicate provider session id as conversation identity", async () => {
-    const db = migratedMemoryDb();
-    const first = rolloutPath("rollout-2026-08-17T00-00-00-first.jsonl");
-    const second = rolloutPath("rollout-2026-08-17T00-00-00-second.jsonl");
-    writeRecords(first, records());
-    writeRecords(second, records());
-    insertConversation(db, "conversation-a", first, await parse(first));
-    insertConversation(db, "conversation-b", second, await parse(second));
-    await record(db, "conversation-a", first);
-    await record(db, "conversation-b", second);
-    expect(db.prepare(`
-      SELECT conversation_id FROM conversation_sources
-       WHERE provider = 'codex' AND native_session_id = 'duplicate-session'
-       ORDER BY conversation_id
-    `).all()).toEqual([
-      { conversation_id: "conversation-a" },
-      { conversation_id: "conversation-b" },
-    ]);
-    db.close();
-  });
-
   it("uses a full immutable digest rather than the append generation marker", async () => {
     const db = migratedMemoryDb();
     const filePath = rolloutPath();

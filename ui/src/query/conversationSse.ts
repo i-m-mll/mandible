@@ -1,5 +1,5 @@
 import type { QueryClient, QueryKey } from '@tanstack/react-query';
-import type { ConversationSidebarResponse, ConversationPositionWindow } from '../api';
+import type { ConversationSidebarGroup, ConversationSidebarResponse, ConversationPositionWindow } from '../api';
 import {
   mergeConversationSummaryIntoList,
   type ConversationAppendPayload,
@@ -25,12 +25,20 @@ function queryConversationId(key: QueryKey): string | null {
 /**
  * Whether an update to a conversation absent from a sidebar list could add it to that list.
  * Appending to a conversation that already met the block threshold changes neither its
- * started_at rank nor its eligibility, so an unsearched started_at list cannot gain it.
+ * started_at rank nor its eligibility, so an unsearched list of groups in started_at order cannot gain it.
  */
-function mayEnterList(filters: ConversationSidebarFilters | undefined, data: ConversationAppendPayload): boolean {
-  if (filters?.sort === 'block_count' || filters?.search) return true;
+function mayEnterList(
+  filters: ConversationSidebarFilters | undefined,
+  groups: readonly ConversationSidebarGroup[],
+  data: ConversationAppendPayload,
+): boolean {
+  if (groups.some(byBlockCount) || filters?.search) return true;
   const appendedFrom = data.append?.from_position;
   return typeof appendedFrom !== 'number' || appendedFrom < (filters?.min_blocks ?? 0);
+}
+
+function byBlockCount(group: ConversationSidebarGroup): boolean {
+  return group.sort?.startsWith('block_count:') ?? false;
 }
 
 export function applyConversationSse(
@@ -62,7 +70,7 @@ export function applyConversationSse(
       const existing = group.conversations.find((conversation) => conversation.id === data.id);
       if (!existing) return group;
       affected = true;
-      uncertain ||= filters?.sort === 'block_count'
+      uncertain ||= byBlockCount(group)
         ? typeof data.block_count === 'number' && data.block_count !== existing.block_count
         : typeof data.started_at === 'string' && data.started_at !== existing.started_at;
       const result = mergeConversationSummaryIntoList(group.conversations, data);
@@ -70,7 +78,7 @@ export function applyConversationSse(
       return result.applied ? { ...group, conversations: result.conversations } : group;
     });
     if (affected && !uncertain) client.setQueryData(key, { ...cached, groups });
-    else if (affected || (key[2] === 'initial' && (membershipChanged || mayEnterList(filters, data)))) {
+    else if (affected || (key[2] === 'initial' && (membershipChanged || mayEnterList(filters, cached.groups, data)))) {
       markSidebarListsStale(client, key, true);
     }
   }

@@ -40,6 +40,23 @@ function checkMedia(name: string, mediaType: string, bytes: Buffer): void {
   if (!plainText(bytes)) throw new AttachmentValidationError("Text/code attachment is not valid UTF-8 text");
 }
 
+export type DecodedAttachmentUpload = Omit<StoredAttachmentFile, "id"> & { bytes: Buffer };
+
+/** The validated bytes of one uploaded attachment, as Chat and issue comments accept them. */
+export function decodeAttachmentUpload(input: unknown): DecodedAttachmentUpload {
+  const upload = input && typeof input === "object" && !Array.isArray(input) ? input as Record<string, unknown> : {};
+  const { name, media_type: mediaType, data_base64: data } = upload;
+  if (typeof name !== "string" || !safeName(name)) throw new AttachmentValidationError("Attachment name is invalid");
+  if (typeof mediaType !== "string" || typeof data !== "string") throw new AttachmentValidationError("Attachment type and base64 bytes are required");
+  if (data.length > Math.ceil(MAX_ATTACHMENT_BYTES / 3) * 4 + 4 || !/^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/.test(data)) {
+    throw new AttachmentValidationError("Attachment base64 is invalid or exceeds 5 MiB");
+  }
+  const bytes = Buffer.from(data, "base64");
+  if (bytes.length < 1 || bytes.length > MAX_ATTACHMENT_BYTES) throw new AttachmentValidationError("Attachment must contain 1 byte to 5 MiB");
+  checkMedia(name, mediaType, bytes);
+  return { name, media_type: mediaType, byte_length: bytes.length, sha256: createHash("sha256").update(bytes).digest("hex"), bytes };
+}
+
 /** The text of an annotation, as Chat attachments and interface notes accept it. */
 export function validatedAnnotationText(value: unknown): string {
   if (typeof value !== "string" || !value.trim() || value.length > MAX_ANNOTATION_TEXT) {
@@ -84,18 +101,8 @@ export class ChatAttachmentStore {
   }
 
   put(input: { name: string; media_type: string; data_base64: string }): StoredAttachmentFile {
-    if (typeof input.name !== "string" || !safeName(input.name)) throw new AttachmentValidationError("Attachment name is invalid");
-    if (typeof input.media_type !== "string" || typeof input.data_base64 !== "string") throw new AttachmentValidationError("Attachment type and base64 bytes are required");
-    if (input.data_base64.length > Math.ceil(MAX_ATTACHMENT_BYTES / 3) * 4 + 4 || !/^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/.test(input.data_base64)) {
-      throw new AttachmentValidationError("Attachment base64 is invalid or exceeds 5 MiB");
-    }
-    const bytes = Buffer.from(input.data_base64, "base64");
-    if (bytes.length < 1 || bytes.length > MAX_ATTACHMENT_BYTES) throw new AttachmentValidationError("Attachment must contain 1 byte to 5 MiB");
-    checkMedia(input.name, input.media_type, bytes);
-    const file: StoredAttachmentFile = {
-      id: randomUUID(), name: input.name, media_type: input.media_type,
-      byte_length: bytes.length, sha256: createHash("sha256").update(bytes).digest("hex"),
-    };
+    const { bytes, ...metadata } = decodeAttachmentUpload(input);
+    const file: StoredAttachmentFile = { id: randomUUID(), ...metadata };
     fs.mkdirSync(this.root, { recursive: true, mode: 0o700 });
     const destination = this.pathFor(file.id);
     fs.writeFileSync(destination, bytes, { flag: "wx", mode: 0o400 });

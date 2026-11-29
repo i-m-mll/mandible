@@ -2,7 +2,7 @@ import { Icon } from '../icons/Icon';
 import { type ReactNode, useRef, useState, type KeyboardEventHandler } from 'react';
 import { FadeText } from '@window-shell/react/indicators';
 import { useAnchoredMenu } from '../../hooks/useAnchoredMenu';
-import type { MandibleCommand } from '../../commands';
+import type { CommandMenuEntry } from '../../commands';
 import { CommandMenuItems } from './CommandMenuItems';
 import { DisclosureChevronIcon } from './DisclosureChevronIcon';
 import { appTip } from './AppHoverTips';
@@ -251,7 +251,7 @@ export function SidebarItemOverflowMenu({
   commands,
 }: {
   label: string;
-  commands: readonly MandibleCommand[];
+  commands: readonly CommandMenuEntry[];
 }): JSX.Element | null {
   const [open, setOpen] = useState(false);
   const triggerRef = useRef<HTMLButtonElement>(null);

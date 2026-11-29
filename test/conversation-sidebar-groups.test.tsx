@@ -23,6 +23,7 @@ import type { ConsoleSession } from '../ui/src/state.js';
 import { queryClient } from '../ui/src/query/client.js';
 import { applyConversationSse } from '../ui/src/query/conversationSse.js';
 import { AppShellProvider, useAppShell } from '../ui/src/app-shell.js';
+import { SidebarGroupLimitContext } from '../ui/src/components/shared/sidebar-group-settings.js';
 import type { ReactNode } from 'react';
 
 class FakeEventSource {
@@ -79,7 +80,7 @@ beforeEach(async () => {
   Object.defineProperty(window, 'localStorage', { value: storage, configurable: true });
   vi.spyOn(api, 'listCanonicalProjects').mockResolvedValue([]);
   vi.spyOn(api, 'getSidebarOrderPreference').mockResolvedValue({
-    version: 1, key: 'sidebar_order', value: { pins: {}, briefingTopLevelIds: null, projectOrder: [], categories: {} }, revision: 0,
+    version: 1, key: 'sidebar_order', value: { pins: {}, briefingTopLevelIds: null, projectOrder: [], categories: {}, sorts: {} }, revision: 0,
   });
   vi.spyOn(api, 'updateSidebarOrderPreference').mockImplementation(async (value, revision) => ({
     version: 1, key: 'sidebar_order', value, revision: revision + 1,
@@ -124,7 +125,7 @@ function conversation(id: string, title: string, starred = false): ConversationS
 function emptyReadingSource(value: ConversationSidebarConversation): ConversationPositionWindow {
   return { conversation: { ...value, block_count: 0 }, body_source: 'source', source_version_id: 'empty-source',
     position_space_id: 'empty-space', publication_revision: 1, reading_context: { positions: [], speaker_runs: [] },
-    blocks: [], children: [], parent: null, revision: 0, total: 0,
+    blocks: [], children: [], parent: null, forked_from: null, revision: 0, total: 0,
     target: { kind: 'initial', requested_value: null, position: null, block_id: null, turn_id: null },
     window: { start_position: null, end_position: null, has_before: false, has_after: false, after_count: 0, limit: 160 } };
 }
@@ -173,27 +174,40 @@ const canonicalProjects: CanonicalProject[] = [
   },
 ];
 
+/** The label of the section header a sidebar row sits under, or null for a row under none. */
+function sectionOf(element: HTMLElement): string | null {
+  const row = element.closest<HTMLElement>('[role="treeitem"]')!;
+  const level = Number(row.getAttribute('aria-level'));
+  const rows = [...document.querySelectorAll<HTMLElement>('[role="treeitem"]')];
+  for (let index = rows.indexOf(row) - 1; index >= 0; index -= 1) {
+    const candidate = rows[index];
+    if (candidate.classList.contains('sidebar-tree__row--section') && Number(candidate.getAttribute('aria-level')) < level) {
+      return candidate.textContent?.trim() ?? '';
+    }
+  }
+  return null;
+}
+
 function group(overrides: Partial<ConversationSidebarGroup> & Pick<ConversationSidebarGroup, 'key' | 'kind' | 'label'>): ConversationSidebarGroup {
-  return { total: 0, conversations: [], next_cursor: null, ...overrides };
+  return { total: 0, conversations: [], next_cursor: null, ...(overrides.kind === 'pinned' ? {} : { sort: 'started_at:desc' as const }), ...overrides };
 }
 
 function renderView(
   consoleSessions: ConsoleSession[] = [],
   onNewConversation = vi.fn(),
-  instance: InstanceInfo | null = null,
   sidebarGroupLimit = 1,
 ): void {
   render(
     <QueryClientProvider client={queryClient}>
-      <ConversationsView
-        consoleSessions={consoleSessions}
-        initialConversationId={null}
-        initialSessionId={null}
-        sidebarGroupLimit={sidebarGroupLimit}
-        instance={instance}
-        onSelectSession={() => undefined}
-        onNewConversation={onNewConversation}
-      />
+      <SidebarGroupLimitContext.Provider value={sidebarGroupLimit}>
+        <ConversationsView
+          consoleSessions={consoleSessions}
+          initialConversationId={null}
+          initialSessionId={null}
+          onSelectSession={() => undefined}
+          onNewConversation={onNewConversation}
+        />
+      </SidebarGroupLimitContext.Provider>
     </QueryClientProvider>,
   );
 }
@@ -281,11 +295,11 @@ describe('conversation sidebar groups', () => {
     });
     const onNewConversation = vi.fn().mockResolvedValue({ conversation_id: id, spawn: spawnReceipt(id, provider, placement) });
     if (placementKind === 'project') window.localStorage.setItem('mandible.sidebar.fold:v1:console', JSON.stringify({ 'project:prj-mandible': true }));
-    renderView([], onNewConversation, null, 5);
+    renderView([], onNewConversation, 5);
 
     const newChat = placementKind === 'project'
       ? await screen.findByRole('button', { name: 'New chat in Mandible' })
-      : within(screen.getByRole('region', { name: 'Chat actions' })).getByRole('button', { name: 'New chat' });
+      : screen.getByRole('button', { name: 'New chat' });
     fireEvent.click(newChat);
     fireEvent.click(await screen.findByRole('button', { name: provider === 'codex' ? 'Start with Codex (OpenAI)' : 'Start with Claude' }));
     const row = await screen.findByRole('button', { name: provider === 'codex' ? 'Open conversation New Codex chat' : 'Open conversation New Claude chat' });
@@ -333,9 +347,87 @@ describe('conversation sidebar groups', () => {
     const conversationRow = await screen.findByRole('button', {
       name: 'Open conversation Users-mll-Main-10-Projects-05-Utils-mandible',
     });
-    expect(document.querySelector('.chat-sidebar-rest')?.contains(conversationRow)).toBe(true);
+    expect(sectionOf(conversationRow)).toBeNull();
     expect(screen.queryByRole('button', { name: /^Mandible/ })).toBeNull();
     expect(screen.queryByRole('button', { name: 'New chat in Mandible' })).toBeNull();
+  });
+
+  it('lists every chat under one Chats heading when grouped by none, and pages it', async () => {
+    window.localStorage.setItem('mandible.sidebar.group-by:v1:chat', 'none');
+    vi.mocked(api.getSidebarOrderPreference).mockResolvedValue({
+      version: 1, key: 'sidebar_order', value: { pins: { chat: ['pin-1'] }, briefingTopLevelIds: null, projectOrder: [], categories: {}, sorts: {} }, revision: 1,
+    });
+    const aborted: string[] = [];
+    vi.spyOn(api, 'getConversationSidebar').mockImplementation(async (params) => {
+      params.signal?.addEventListener('abort', () => aborted.push(params.cursor ?? 'initial'));
+      if (params.cursor === 'more') {
+        return { limit: 1, groups: [group({ key: 'opaque:chats', kind: 'chats', label: 'Chats', total: 2, conversations: [projectOne], next_cursor: null })] };
+      }
+      const pinned = params.pinned_ids?.includes('pin-1')
+        ? [group({ key: 'opaque:pinned', kind: 'pinned', label: 'Pinned', total: 1, conversations: [pinnedOne] })] : [];
+      return { limit: 1, groups: [
+        ...pinned,
+        group({ key: 'opaque:chats', kind: 'chats', label: 'Chats', total: 2, conversations: [pinnedTwo], next_cursor: 'more' }),
+      ] };
+    });
+    renderView();
+    const row = await screen.findByRole('button', { name: 'Open conversation Pinned two' });
+    expect(sectionOf(row)).toBe('Chats');
+    fireEvent.click(screen.getByRole('button', { name: 'Show more' }));
+    expect(sectionOf(await screen.findByRole('button', { name: 'Open conversation Project one' }))).toBe('Chats');
+    expect(aborted).toEqual([]);
+  });
+
+  it('pages a project in its own sort, starting over from its own first page, without touching the other groups', async () => {
+    vi.mocked(api.listCanonicalProjects).mockResolvedValue(canonicalProjects);
+    vi.mocked(api.getSidebarOrderPreference).mockResolvedValue({
+      version: 1, key: 'sidebar_order', revision: 1,
+      value: { pins: {}, briefingTopLevelIds: null, projectOrder: [], categories: {}, sorts: { chat: { 'project:prj-mandible': 'blocks:desc' } } },
+    });
+    window.localStorage.setItem('mandible.sidebar.fold:v1:console', JSON.stringify({ 'project:prj-mandible': true }));
+    const inProject = (id: string, title: string, blocks: number) => ({
+      ...conversation(id, title), block_count: blocks, canonical_project_id: 'prj-mandible', canonical_project_key: 'mandible',
+    });
+    const project = (sort: 'started_at:desc' | 'block_count:desc', rows: ConversationSidebarConversation[], next_cursor: string | null) => group({
+      key: 'project:prj-mandible', kind: 'project', label: 'Mandible', project_id: 'prj-mandible', project_key: 'mandible',
+      total: 2, sort, conversations: rows, next_cursor,
+    });
+    const requests: Array<Parameters<typeof api.getConversationSidebar>[0]> = [];
+    vi.spyOn(api, 'getConversationSidebar').mockImplementation(async (params) => {
+      requests.push(params);
+      if (params.cursor === 'blocks-more') return { limit: 1, groups: [project('block_count:desc', [inProject('low', 'Fewest blocks', 1)], null)] };
+      if (params.group_key) return { limit: 1, groups: [project('block_count:desc', [inProject('high', 'Most blocks', 9)], 'blocks-more')] };
+      return { limit: 1, groups: [
+        project('started_at:desc', [inProject('low', 'Fewest blocks', 1)], 'started-more'),
+        group({ key: 'rest', kind: 'chats', label: 'Chats', total: 1, conversations: [pinnedOne] }),
+      ] };
+    });
+    renderView();
+    await screen.findByRole('button', { name: 'Open conversation Most blocks' });
+    fireEvent.click(screen.getByRole('button', { name: 'Show more' }));
+    await screen.findByRole('button', { name: 'Open conversation Fewest blocks' });
+    expect(requests.filter((request) => !request.group_key)).toHaveLength(1);
+    expect(requests.filter((request) => request.group_key).map((request) => [request.group_key, request.cursor, request.group_sorts])).toEqual([
+      ['project:prj-mandible', undefined, { 'project:prj-mandible': 'block_count:desc' }],
+      ['project:prj-mandible', 'blocks-more', { 'project:prj-mandible': 'block_count:desc' }],
+    ]);
+  });
+
+  it('keeps the focus on the Pin button as its row moves into and out of Pinned', async () => {
+    vi.spyOn(api, 'getConversationSidebar').mockImplementation(async (params) => {
+      const pinned = params.pinned_ids?.includes(projectOne.id);
+      return { limit: 5, groups: [pinned
+        ? group({ key: 'pinned', kind: 'pinned', label: 'Pinned', total: 1, conversations: [projectOne] })
+        : group({ key: 'rest', kind: 'chats', label: 'Chats', total: 1, conversations: [projectOne] })] };
+    });
+    renderView([], vi.fn(), 5);
+    const pin = await screen.findByRole('button', { name: 'Pin Project one' });
+    await waitFor(() => expect((pin as HTMLButtonElement).disabled).toBe(false));
+    pin.focus();
+    fireEvent.click(pin);
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Unpin Project one' })));
+    fireEvent.click(document.activeElement!);
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Pin Project one' })));
   });
 
   it('refetches membership-changing SSE updates', async () => {
@@ -460,27 +552,23 @@ describe('conversation sidebar groups', () => {
       },
     ];
     window.localStorage.setItem('mandible.sidebar.fold:v1:console', JSON.stringify({ 'project:prj-mandible': true }));
-    renderView(sessions, vi.fn(), null, 5);
+    renderView(sessions, vi.fn(), 5);
 
-    const projectSection = (await screen.findByRole('button', { name: /^Mandible/ })).closest('section') as HTMLElement;
-    const chatsSection = document.querySelector('.chat-sidebar-rest') as HTMLElement;
-    const provisionalRow = within(projectSection).getByRole('button', { name: 'Open session Reserved chat' });
-    expect(within(chatsSection).getByRole('button', { name: 'Open session Unscoped chat' })).toBeTruthy();
-    expect(within(chatsSection).queryByText('Reserved chat')).toBeNull();
+    const provisionalRow = await screen.findByRole('button', { name: 'Open session Reserved chat' });
+    expect(sectionOf(provisionalRow)).toBe('Mandible');
+    expect(sectionOf(screen.getByRole('button', { name: 'Open session Unscoped chat' }))).toBe('Ungrouped');
+    expect(screen.getAllByRole('button', { name: /^Open (session|conversation) Reserved chat$/ })).toHaveLength(1);
     await waitFor(() => expect(provisionalRow.getAttribute('aria-current')).toBe('true'));
 
     indexed = true;
     deliverSse('conversation:new', { id: indexedConversation.id });
 
-    const indexedRow = await within(projectSection).findByRole(
-      'button',
-      { name: 'Open conversation Reserved chat' },
-    );
-    expect(indexedRow).toBe(provisionalRow);
+    const indexedRow = await screen.findByRole('button', { name: 'Open conversation Reserved chat' });
+    expect(sectionOf(indexedRow)).toBe('Mandible');
     expect(indexedRow.getAttribute('aria-current')).toBe('true');
     expect(screen.getAllByRole('button', { name: 'Open conversation Reserved chat' })).toHaveLength(1);
     await waitFor(() => expect(window.location.search).toContain('conversation=indexed-reserved'));
-    expect(within(chatsSection).getByRole('button', { name: 'Open session Unscoped chat' })).toBeTruthy();
+    expect(sectionOf(screen.getByRole('button', { name: 'Open session Unscoped chat' }))).toBe('Ungrouped');
   });
 });
 
@@ -494,15 +582,15 @@ describe('Chat sidebar liveness follows the active view', () => {
     const view = (shown: boolean) => (
       <QueryClientProvider client={queryClient}>
         <Shell active={shown}>
+          <SidebarGroupLimitContext.Provider value={5}>
           <ConversationsView
             consoleSessions={[]}
             initialConversationId={null}
             initialSessionId={null}
-            sidebarGroupLimit={5}
-            instance={null}
             onSelectSession={() => undefined}
             onNewConversation={vi.fn()}
           />
+          </SidebarGroupLimitContext.Provider>
         </Shell>
       </QueryClientProvider>
     );

@@ -207,7 +207,7 @@ describe("Claude provider title ingestion", () => {
     // conversation row's fallback title and source metadata stale.
     const legacyTitle = "This session is being continued from a previous conversation that ran out of context. The summary be";
     db.prepare(`UPDATE conversations
-      SET title = ?, starred = 1, source_hash = ?, source_mtime = ?
+      SET title = ?, source_hash = ?, source_mtime = ?
       WHERE id = ?`).run(
       legacyTitle,
       "append:legacy-title-parser",
@@ -233,16 +233,9 @@ describe("Claude provider title ingestion", () => {
       url: "/api/conversations/sidebar?limit=10",
     });
     expect(sidebar.status).toBe(200);
-    expect(sidebar.body).toEqual(expect.objectContaining({
-      groups: expect.arrayContaining([
-        expect.objectContaining({
-          kind: "pinned",
-          conversations: expect.arrayContaining([
-            expect.objectContaining({ id: indexed.id, title: authoritativeTitle }),
-          ]),
-        }),
-      ]),
-    }));
+    const sidebarGroups = (sidebar.body as { groups: { conversations: { id: string; title: string }[] }[] }).groups;
+    expect(sidebarGroups.flatMap((group) => group.conversations))
+      .toContainEqual(expect.objectContaining({ id: indexed.id, title: authoritativeTitle }));
 
     const detail = await router.invoke({
       method: "GET",

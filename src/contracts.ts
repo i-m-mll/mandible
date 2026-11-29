@@ -245,7 +245,7 @@ export type UserSettingUpdatedEvent = {
 };
 
 /** The views whose sidebar lists entities a user can pin. */
-export const SIDEBAR_PIN_VIEWS = ["chat", "issues", "approvals", "briefings", "artifacts", "spaces", "tasks", "projects"] as const;
+export const SIDEBAR_PIN_VIEWS = ["chat", "issues", "approvals", "briefings", "artifacts", "spaces", "tasks", "projects", "notifications"] as const;
 export type SidebarPinView = (typeof SIDEBAR_PIN_VIEWS)[number];
 
 /** A section the user made in one view's sidebar, holding the items they placed in it, in their order. */
@@ -255,10 +255,15 @@ export type SidebarCategory = {
   itemIds: string[];
 };
 
+/**
+ * A sidebar section's own order: a sort, `natural` or `<field>:<direction>`, or `manual`, the stored order of the
+ * section's items, which Pinned has.
+ */
+export type SidebarSectionSort = "manual" | "natural" | `${string}:${"asc" | "desc"}`;
+
 export type SidebarOrderPreferenceValue = {
   /**
-   * Each view's pinned item ids, in the user's order. A view without an entry has never been pinned in; Chat then
-   * reads its legacy stars.
+   * Each view's pinned item ids, in the user's order. A view without an entry has no pins.
    */
   pins: Partial<Record<SidebarPinView, string[]>>;
   briefingTopLevelIds: string[] | null;
@@ -266,6 +271,8 @@ export type SidebarOrderPreferenceValue = {
   projectOrder: string[];
   /** Each view's categories, in the user's order. An item is in at most one category of a view. */
   categories: Partial<Record<SidebarPinView, SidebarCategory[]>>;
+  /** Each view's per-section order choices, by section key; a section without one inherits its parent's, then the view's. */
+  sorts: Partial<Record<SidebarPinView, Record<string, SidebarSectionSort>>>;
 };
 
 export type SidebarOrderPreference = {
@@ -831,17 +838,13 @@ export type SessionOverviewIssue = IssueStateFacts & {
   work_units: { id: string; repo_id: string; branch: string | null; kind: string; state: WorkUnitState; created_at: number }[];
 };
 
-export type SessionOverviewConversation = {
+/** A conversation forked from a session: a new session that started from a copy of its history. */
+export type SessionOverviewFork = {
   id: string;
-  source: string;
   title: string;
-  session_id: string;
   started_at: string;
-  ended_at: string | null;
-  block_count: number;
-  model: string | null;
-  branch: string | null;
-  cwd: string | null;
+  /** As `SessionSummary.provider`; a fork has its origin's provider. */
+  provider: string;
 };
 
 /** `GET /api/sessions/:id/overview` for a ref naming one session. */
@@ -852,7 +855,8 @@ export type SessionOverview = {
   children: { items: SessionDescendant[]; truncated: boolean; depth_limit: number; count_limit: number };
   /** Issues with an open or committed work unit first, then the rest, each group by last activity, newest first. */
   issues: { items: SessionOverviewIssue[] };
-  conversations: { limit: number; items: SessionOverviewConversation[] };
+  /** Conversations forked from this session that it did not spawn, oldest first. */
+  forks: { items: SessionOverviewFork[] };
 };
 
 /** `GET /api/sessions/:id/overview` for a prefix naming several sessions. */
@@ -1017,6 +1021,8 @@ export type ConversationPositionWindow = ConversationSourceSnapshot & {
   source_version_id: string | null;
   children: ConversationChild[];
   parent: ConversationParent | null;
+  /** The conversation of the session this one was forked from, when that session is indexed. */
+  forked_from: ConversationParent | null;
   revision: number;
   total: number;
   target: ConversationPositionTarget;
@@ -1031,7 +1037,7 @@ export type ConversationPositionWindow = ConversationSourceSnapshot & {
   blocks: StoredConversationBlock[];
 };
 
-export type ConversationMetadata = ConversationSourceSnapshot & Pick<ConversationPositionWindow,'conversation'|'children'|'parent'|'total'|'target'> & {projection:'metadata'};
+export type ConversationMetadata = ConversationSourceSnapshot & Pick<ConversationPositionWindow,'conversation'|'children'|'parent'|'forked_from'|'total'|'target'> & {projection:'metadata'};
 
 export type ConversationStructure = ConversationSourceSnapshot & {
   conversation_id: string;

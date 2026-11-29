@@ -1,11 +1,19 @@
 import { describe, expect, it } from 'vitest';
 
-import type { SidebarCategory } from '../ui/src/api';
+import type { SidebarCategory, SidebarOrderPreferenceValue, SidebarSectionSort } from '../ui/src/api';
+import { pinsOf } from '../ui/src/components/shared/SidebarArrangement';
+import type { SidebarOrder } from '../ui/src/hooks/useSidebarOrderPreference';
 import {
   arrangeSidebarItems,
+  normalizeSidebarSectionSorts,
+  orderSidebarSections,
   placeInSidebarCategory,
+  resolveSidebarSectionOrder,
+  sidebarRowSections,
+  sidebarSectionLabel,
   type SidebarGroupBy,
 } from '../ui/src/components/shared/sidebar-arrangement';
+import type { EntitySort } from '../ui/src/query/entity-sort';
 import type { EntityField } from '../ui/src/types/entity-metadata';
 
 type Row = { id: string; projects: string[]; priority: string | null };
@@ -24,7 +32,7 @@ const priority: EntityField<Row> = {
   filter: true, group: true, sort: true, value: (row) => row.priority,
 };
 
-function arrange(
+function sections(
   groupBy: SidebarGroupBy,
   pinnedIds: string[] = [],
   projectOrder: string[] = [],
@@ -43,7 +51,18 @@ function arrange(
     fields: [priority],
     projectOrder,
     projectLabel: (id) => id.toUpperCase(),
-  }).map((section) => [section.key, section.rows.map((row) => row.id)]);
+  });
+}
+
+function arrange(...args: Parameters<typeof sections>) {
+  return sidebarRowSections(sections(...args)).map((section) => [section.key, section.rows.map((row) => row.id)]);
+}
+
+/** Each top-level header's label, with the labels of the group nodes under a grouping header. */
+function headers(...args: Parameters<typeof sections>) {
+  return sections(...args).map((section) => (section.kind === 'grouping'
+    ? [section.label, section.groups.map((group) => group.label)]
+    : sidebarSectionLabel(section, 'issues')));
 }
 
 describe('sidebar arrangement', () => {
@@ -70,12 +89,31 @@ describe('sidebar arrangement', () => {
     ]);
   });
 
+  it('shows a reported group with no row in it, for a field as for a project', () => {
+    const reported = (groupBy: SidebarGroupBy, emptyGroups: string[]) => sidebarRowSections(arrangeSidebarItems({
+      rows, getId: (row) => row.id, pinnedIds: ['a', 'd'], groupBy, projects: (row) => row.projects, fields: [priority],
+      projectOrder: [], projectLabel: (id) => id, emptyGroups,
+    })).map((section) => [section.key, section.rows.length]);
+    expect(reported('field:priority', ['low'])).toContainEqual(['field:priority:low', 0]);
+    expect(reported('project', ['gamma'])).toContainEqual(['project:gamma', 0]);
+  });
+
   it('heads an enum group with the value\'s declared name', () => {
-    const sections = arrangeSidebarItems({
-      rows, getId: (row) => row.id, pinnedIds: [], groupBy: 'field:priority', projects: (row) => row.projects,
-      fields: [priority], projectOrder: [], projectLabel: (id) => id,
-    });
-    expect(sections.flatMap((section) => (section.kind === 'group' ? [section.label] : []))).toEqual(['Can wait', 'Now']);
+    expect(headers('field:priority')).toEqual([['Priority', ['Can wait', 'Now']], 'Ungrouped']);
+  });
+
+  it('heads the project nodes with Projects and the items with no project with Ungrouped', () => {
+    expect(headers('project', ['e'])).toEqual(['Pinned', ['Projects', ['ALPHA', 'BETA', 'GAMMA']], 'Ungrouped']);
+  });
+
+  it('shows no grouping header without a group, and no Ungrouped section without an ungrouped item', () => {
+    expect(headers('project', [], [], [], true, rows.filter((row) => row.id === 'b'))).toEqual([null]);
+    expect(headers('project', [], [], [], true, rows.filter((row) => row.id === 'a'))).toEqual([['Projects', ['ALPHA']]]);
+  });
+
+  it('heads the ungrouped items with the entity plural under Group by None only when a section precedes them', () => {
+    expect(headers('none', ['c'])).toEqual(['Pinned', 'Issues']);
+    expect(headers('none')).toEqual([null]);
   });
 
   it('lists everything unpinned in one run when not grouped', () => {
@@ -117,5 +155,71 @@ describe('sidebar arrangement', () => {
     const moved = placeInSidebarCategory(categories, 'd', 'empty');
     expect(moved.map((category) => [category.id, category.itemIds])).toEqual([['later', ['a']], ['empty', ['d']]]);
     expect(placeInSidebarCategory(moved, 'd', null).flatMap((category) => category.itemIds)).toEqual(['a']);
+  });
+});
+
+describe('per-section sort', () => {
+  const declaration = { fields: [priority], naturalOrder: 'Default', defaultSort: 'natural' as const };
+  const sortRows: Row[] = [
+    { id: 'r1', projects: ['alpha'], priority: 'low' },
+    { id: 'r2', projects: ['alpha'], priority: 'urgent' },
+    { id: 'r3', projects: ['beta'], priority: 'low' },
+    { id: 'r4', projects: ['beta'], priority: 'urgent' },
+    { id: 'r5', projects: [], priority: 'low' },
+    { id: 'r6', projects: [], priority: 'urgent' },
+  ];
+  const ordered = (
+    choices: Record<string, SidebarSectionSort>,
+    viewSort: EntitySort,
+    groupBy: SidebarGroupBy,
+    pinnedIds: string[] = [],
+  ) => {
+    const sorts = normalizeSidebarSectionSorts(declaration, choices);
+    return Object.fromEntries(sidebarRowSections(orderSidebarSections(
+      sections(groupBy, pinnedIds, ['alpha', 'beta'], [], false, sortRows),
+      declaration,
+      (key) => resolveSidebarSectionOrder(sorts, viewSort, groupBy, key),
+    )).map((section) => [section.key, section.rows.map((row) => row.id)]));
+  };
+
+  it('reorders only the project whose sort is set', () => {
+    expect(ordered({ 'project:beta': 'priority:desc' }, 'natural', 'project')).toEqual({
+      'project:alpha': ['r1', 'r2'], 'project:beta': ['r4', 'r3'], rest: ['r5', 'r6'],
+    });
+  });
+
+  it('applies the Projects header\'s sort to every project without its own, and not to the ungrouped items', () => {
+    expect(ordered({ 'grouping:project': 'priority:desc', 'project:beta': 'priority:asc' }, 'natural', 'project')).toEqual({
+      'project:alpha': ['r2', 'r1'], 'project:beta': ['r3', 'r4'], rest: ['r5', 'r6'],
+    });
+  });
+
+  it('lets the view sort reach only sections with no choice of their own or of their header', () => {
+    expect(ordered({ 'project:alpha': 'natural' }, 'priority:desc', 'project')).toEqual({
+      'project:alpha': ['r1', 'r2'], 'project:beta': ['r4', 'r3'], rest: ['r6', 'r5'],
+    });
+  });
+
+  it('keeps Pinned in pin order by default, sorts it on its own choice, and puts a new pin in sorted place', () => {
+    expect(ordered({}, 'priority:asc', 'none', ['r4', 'r1']).pinned).toEqual(['r4', 'r1']);
+    expect(ordered({ pinned: 'priority:asc' }, 'natural', 'none', ['r4', 'r1']).pinned).toEqual(['r1', 'r4']);
+    expect(ordered({ pinned: 'priority:asc' }, 'natural', 'none', ['r4', 'r1', 'r3']).pinned).toEqual(['r1', 'r3', 'r4']);
+  });
+
+  it('writes the displayed pin order with the move applied, and makes Pinned manual, when a pin is dragged', () => {
+    let value: SidebarOrderPreferenceValue = {
+      pins: { issues: ['r4', 'r1', 'r3'] }, briefingTopLevelIds: null, projectOrder: [], categories: {},
+      sorts: { issues: { pinned: 'priority:asc', rest: 'priority:desc' } },
+    };
+    const order: SidebarOrder = { value, ready: true, notice: null, patch: (update) => { value = update(value); }, reload: async () => {} };
+    pinsOf(order, 'issues').reorder(['r1', 'r3', 'r4'], ['r3', 'r1', 'r4']);
+    expect(value.pins.issues).toEqual(['r3', 'r1', 'r4']);
+    expect(value.sorts.issues).toEqual({ rest: 'priority:desc' });
+  });
+
+  it('reads a sort the declaration no longer offers, or Manual outside Pinned, as no choice', () => {
+    expect(normalizeSidebarSectionSorts(declaration, {
+      pinned: 'manual', rest: 'manual', 'project:alpha': 'retired:asc', 'project:beta': 'priority:asc',
+    })).toEqual({ pinned: 'manual', 'project:beta': 'priority:asc' });
   });
 });

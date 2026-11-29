@@ -1,8 +1,9 @@
 import path from "node:path";
-import { createHash } from "node:crypto";
 
 import {
   compareConversationSidebarRows,
+  conversationSidebarSortValue,
+  parseConversationSidebarSort,
   type ConversationSidebarSort,
 } from "./sidebar-order.js";
 
@@ -40,6 +41,8 @@ export interface ConversationSidebarGroup<Row extends ConversationSidebarRow> {
   project_id?: string;
   project_key?: string;
   total: number;
+  /** The order the group pages in; absent for Pinned, which comes unpaged. */
+  sort?: ConversationSidebarSort;
   rows: Row[];
   next_cursor: string | null;
 }
@@ -55,8 +58,9 @@ interface CursorPayload {
 
 export class ConversationSidebarCursorError extends Error {}
 
+/** A group's key, the same key the client's sidebar arrangement gives the section that shows it. */
 export function conversationProjectGroupKey(projectId: string): string {
-  return `project-${createHash("sha256").update(projectId).digest("base64url")}`;
+  return `project:${projectId}`;
 }
 
 function normalizedAbsolutePath(value: string | null): string | null {
@@ -131,10 +135,6 @@ export function createCanonicalProjectResolver(projects: ConversationSidebarProj
   };
 }
 
-function sortValue(row: ConversationSidebarRow, sort: ConversationSidebarSort): string | number {
-  return sort === "block_count" ? row.block_count : row.started_at;
-}
-
 function encodeCursor(payload: CursorPayload): string {
   return Buffer.from(JSON.stringify(payload), "utf8").toString("base64url");
 }
@@ -146,7 +146,7 @@ function decodeCursor(value: string): CursorPayload {
       parsed.v !== 1
       || typeof parsed.group !== "string"
       || typeof parsed.query !== "string"
-      || (parsed.sort !== "started_at" && parsed.sort !== "block_count")
+      || parseConversationSidebarSort(parsed.sort) === null
       || (typeof parsed.value !== "string" && typeof parsed.value !== "number")
       || typeof parsed.id !== "string"
     ) {
@@ -173,7 +173,7 @@ function paginate<Row extends ConversationSidebarRow>(
       throw new ConversationSidebarCursorError("Conversation sidebar cursor does not match this query");
     }
     const cursorIndex = rows.findIndex(
-      (row) => row.id === decoded.id && sortValue(row, sort) === decoded.value,
+      (row) => row.id === decoded.id && conversationSidebarSortValue(row, sort) === decoded.value,
     );
     if (cursorIndex < 0) {
       throw new ConversationSidebarCursorError("Conversation sidebar cursor is no longer valid");
@@ -189,7 +189,7 @@ function paginate<Row extends ConversationSidebarRow>(
       group: key,
       query: querySignature,
       sort,
-      value: sortValue(last, sort),
+      value: conversationSidebarSortValue(last, sort),
       id: last.id,
     })
     : null;
@@ -198,21 +198,24 @@ function paginate<Row extends ConversationSidebarRow>(
 
 export function buildConversationSidebar<Row extends ConversationSidebarRow>(options: {
   rows: Row[];
+  /** The order of every paged group without its own entry in `groupSorts`. */
   sort: ConversationSidebarSort;
+  groupSorts?: Readonly<Record<string, ConversationSidebarSort>>;
   querySignature: string;
   limit: number;
   groupKey?: string;
   cursor?: string;
   projects?: ConversationSidebarProject[];
   groupBy?: ConversationSidebarGroupBy;
-  pinnedIds?: string[];
+  /** The rows the user pinned, in their order; they come unpaged. */
+  pinnedIds?: readonly string[];
   /** Rows the client places in its own sections, such as categories; they come with the pinned rows, unpaged. */
   placedIds?: readonly string[];
 }): ConversationSidebarGroup<Row>[] {
   const pinned: Row[] = [];
   const chats: Row[] = [];
   const groupBy = options.groupBy ?? "project";
-  const pinnedIds = options.pinnedIds ? new Set(options.pinnedIds) : null;
+  const pinnedIds = new Set(options.pinnedIds ?? []);
   const placedIds = new Set(options.placedIds ?? []);
   const projectRows = new Map<string, Row[]>();
   const fieldRows = new Map<string, Row[]>();
@@ -225,7 +228,7 @@ export function buildConversationSidebar<Row extends ConversationSidebarRow>(opt
       canonical_project_id: project?.id ?? null,
       canonical_project_key: project?.project_key ?? null,
     } as Row;
-    if ((pinnedIds ? pinnedIds.has(row.id) : row.starred === 1) || placedIds.has(row.id)) {
+    if (pinnedIds.has(row.id) || placedIds.has(row.id)) {
       pinned.push(row);
       continue;
     }
@@ -262,27 +265,28 @@ export function buildConversationSidebar<Row extends ConversationSidebarRow>(opt
     });
   }
   for (const [value, rows] of [...fieldRows].sort(([left], [right]) => left.localeCompare(right))) {
-    groups.push({ key: `source:${value}`, kind: "field", label: value, rows });
+    groups.push({ key: `field:source:${value}`, kind: "field", label: value, rows });
   }
-  if (chats.length > 0) groups.push({ key: "chats", kind: "chats", label: "Chats", rows: chats });
+  if (chats.length > 0) groups.push({ key: "rest", kind: "chats", label: "Chats", rows: chats });
 
   const selected = options.groupKey
     ? groups.filter((group) => group.key === options.groupKey)
     : groups;
   return selected.map((group) => {
-    const pinnedPositions = group.kind === "pinned" && options.pinnedIds
-      ? new Map(options.pinnedIds.map((id, index) => [id, index]))
+    const pinnedPositions = group.kind === "pinned"
+      ? new Map((options.pinnedIds ?? []).map((id, index) => [id, index]))
       : null;
+    const sort = options.groupSorts?.[group.key] ?? options.sort;
     const sorted = [...group.rows].sort((left, right) => pinnedPositions
       ? (pinnedPositions.get(left.id) ?? Number.MAX_SAFE_INTEGER)
         - (pinnedPositions.get(right.id) ?? Number.MAX_SAFE_INTEGER)
-        || compareConversationSidebarRows(left, right, options.sort)
-      : compareConversationSidebarRows(left, right, options.sort));
+        || compareConversationSidebarRows(left, right, sort)
+      : compareConversationSidebarRows(left, right, sort));
     if (group.kind === "pinned" && options.cursor) throw new ConversationSidebarCursorError("Pinned chats do not use pagination cursors");
     const page = group.kind === "pinned" ? { rows: sorted, next_cursor: null } : paginate(
       sorted,
       group.key,
-      options.sort,
+      sort,
       options.querySignature,
       options.limit,
       options.cursor ?? null,
@@ -294,6 +298,7 @@ export function buildConversationSidebar<Row extends ConversationSidebarRow>(opt
       ...(group.project_id ? { project_id: group.project_id } : {}),
       ...(group.project_key ? { project_key: group.project_key } : {}),
       total: sorted.length,
+      ...(group.kind === "pinned" ? {} : { sort }),
       rows: page.rows,
       next_cursor: page.next_cursor,
     };

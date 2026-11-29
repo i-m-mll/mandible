@@ -64,11 +64,9 @@ describe("conversation metadata routes", () => {
     expect(await resolve("conversation", "no-such-conversation")).toEqual({ status: "not_found" });
     db.prepare(`INSERT INTO conversations (id, source, source_path, source_hash, source_mtime, title,
       session_id, started_at, created_at, updated_at) VALUES (?, 'codex', '/tmp/second', 'hash2', 1, 'Second', ?, '2026-08-16', '2026-08-16', '2026-08-16')`)
-      .run("abcdef01-0000-4000-8000-000000000002", "provider-session-1");
-    expect(await resolve("session", "mandible-session-1")).toEqual({ status: "ambiguous" });
+      .run("abcdef01-0000-4000-8000-000000000002", "provider-session-2");
     expect(await resolve("conversation", "abcdef01")).toEqual({ status: "ambiguous" });
     expect(await resolve("conversation", canonical)).toEqual({ status: "resolved", selection: { type: "conversation", id: canonical } });
-    db.prepare("UPDATE conversations SET session_id = 'provider-session-2' WHERE source_path = '/tmp/second'").run();
     expect(await resolve("session", "provider-session")).toEqual({ status: "ambiguous" });
   });
 

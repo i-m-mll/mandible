@@ -101,7 +101,7 @@ const positionWindow = {
   body_source: 'source',
   source_version_id: 'fixture-v1',
   children: [],
-  parent: null,
+  parent: null, forked_from: null,
   revision: 9,
   total: blocks.length,
   target: {

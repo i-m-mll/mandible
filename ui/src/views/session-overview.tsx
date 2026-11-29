@@ -183,7 +183,7 @@ function OverviewSections({ overview }: { overview: SessionOverview }): JSX.Elem
           descendants={overview.children.items}
           truncated={overview.children.truncated}
           limits={{ depth: overview.children.depth_limit, count: overview.children.count_limit }}
-          transcripts={overview.conversations.items}
+          forks={overview.forks.items}
         />
       </section>
     </>

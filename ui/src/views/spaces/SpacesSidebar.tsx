@@ -55,7 +55,7 @@ import { EntityFilterMenu, entityFilterCount, useEntityQuery } from '../../compo
 import { matchesEntityFilter } from '../../query/entity-filter';
 import { sortEntityRows } from '../../query/entity-sort';
 import { SPACE_DECLARATION } from '../../types/entity-metadata';
-import { arrangeSidebarItems, sidebarGroupByOptions } from '../../components/shared/sidebar-arrangement';
+import { arrangeSidebarItems, firstSidebarRow, sidebarGroupByOptions } from '../../components/shared/sidebar-arrangement';
 import { reconcileOrderedPinIds } from '../../components/shared/orderedPins';
 import { getSidebarOrderPreference, type SidebarOrderPreferenceValue } from '../../api';
 
@@ -198,7 +198,7 @@ export function defaultInitialSpaceId(
   order: SidebarOrderPreferenceValue | null,
 ): string | null {
   const names = projectNames(groups);
-  return arrangeSidebarItems({
+  return firstSidebarRow(arrangeSidebarItems({
     rows: sortEntityRows(SPACE_DECLARATION, storedSidebarSort('spaces', SPACE_DECLARATION), groups.flatMap((group) => group.spaces)),
     getId: spaceId,
     pinnedIds: order?.pins.spaces ?? [],
@@ -206,7 +206,7 @@ export function defaultInitialSpaceId(
     projects: spaceProjects,
     projectOrder: order?.projectOrder ?? [],
     projectLabel: (id) => names.get(id) ?? id,
-  })[0]?.rows[0]?.id ?? null;
+  }))?.id ?? null;
 }
 
 /** The sidebar order Spaces warms with, read before its view mounts. */
@@ -342,7 +342,7 @@ export function SpacesSidebar({
     patchOrder((current) => ({ ...current, projectOrder: reconcileOrderedPinIds(current.projectOrder, legacy) }));
   }, [orderReady, patchOrder]);
 
-  const firstSpace = arrangement.sections[0]?.rows[0] ?? null;
+  const firstSpace = firstSidebarRow(arrangement.sections) ?? null;
   useEffect(() => {
     if (!loaded || !selectionActive) return;
     if (selectedSpaceId) {

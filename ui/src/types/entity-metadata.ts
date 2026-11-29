@@ -1,7 +1,8 @@
 import type { StatusTable } from '@window-shell/react/indicators';
 import { AUTH_REQUEST_STATUSES, AUTH_REQUEST_TYPES, SPACE_RENDERERS, type Space } from '../../../src/contracts';
 import { CONVERSATION_SOURCES } from '../../../src/parsers/types';
-import type { ArtifactSeriesSummary, BriefingGroup, ConversationSidebarConversation, TaskInventoryItem } from '../api';
+import { NOTIFICATION_SUBJECT_KINDS } from '../../../src/notices/contract';
+import type { ArtifactSeriesSummary, BriefingGroup, ConversationSidebarConversation, NotificationListItem, TaskInventoryItem } from '../api';
 import type { EntitySort } from '../query/entity-sort';
 import { STATES } from '../components/shared/status';
 import { BRANCH_STATUSES, type BranchStatus } from '../views/projects/projects-model';
@@ -48,7 +49,7 @@ export type EnumField<Row> = FieldBase & Vocabulary & {
 };
 
 /** A closed field's values in declared order, and the name menus and group headings give each. */
-type Vocabulary = { values: readonly string[]; valueLabels: Readonly<Record<string, string>> };
+export type Vocabulary = { values: readonly string[]; valueLabels: Readonly<Record<string, string>> };
 
 function vocabulary<Value extends string>(values: readonly Value[], labels: Readonly<Record<Value, string>>): Vocabulary {
   return { values, valueLabels: labels };
@@ -99,7 +100,8 @@ export type EntityField<Row> =
   | NumberField<Row>;
 
 export type EntityKind =
-  | 'issue' | 'approval' | 'briefing' | 'briefing-group' | 'conversation' | 'artifact' | 'space' | 'task' | 'branch';
+  | 'issue' | 'approval' | 'briefing' | 'briefing-group' | 'conversation' | 'artifact' | 'space' | 'task' | 'branch'
+  | 'notification';
 
 /** How a list names several entities of a kind. */
 export const ENTITY_PLURALS: Record<EntityKind, string> = {
@@ -107,11 +109,12 @@ export const ENTITY_PLURALS: Record<EntityKind, string> = {
   approval: 'requests',
   briefing: 'briefings',
   'briefing-group': 'briefing groups',
-  conversation: 'conversations',
+  conversation: 'chats',
   artifact: 'artifacts',
   space: 'spaces',
   task: 'tasks',
   branch: 'branches',
+  notification: 'notifications',
 };
 
 export type EntityDeclaration<Row> = {
@@ -127,6 +130,8 @@ export type EntityDeclaration<Row> = {
   /** The name of the order a view gives its rows itself, where it has one; it is then a Sort choice. */
   naturalOrder?: string;
   defaultSort: EntitySort;
+  /** The Group-by choice a view starts with, where it is not by project or none: a grouping field. */
+  defaultGroupBy?: `field:${string}`;
 };
 
 /** The declaration of an entity kept in projects. */
@@ -476,3 +481,53 @@ export const BRANCH_DECLARATION: ProjectEntityDeclaration<BranchRow> = {
   projects: (row) => [row.repoId],
   defaultSort: 'activity:desc',
 };
+
+const NOTIFICATION_KIND_LABELS = {
+  auth_request: 'Approval', reminder: 'Reminder', credential_leak: 'Credential leak',
+  convergence_failure: 'Convergence failure', message: 'Message',
+} as const;
+
+/** Whether a row is a notification for the user that the user has not read. */
+export function notificationUnread(row: NotificationListItem): boolean {
+  return row.recipient.kind === 'user' && row.delivered_at === null;
+}
+
+/**
+ * The notification log, which the server filters and pages: `kind`, `unread` and the search text are read by the
+ * server. Its recipients are the groups the rows name, the user's first, then sessions in the order given.
+ */
+export function notificationDeclaration(recipients: Vocabulary): EntityDeclaration<NotificationListItem> {
+  return {
+    entity: 'notification',
+    fields: [
+      {
+        key: 'recipient', label: 'Recipient', type: 'enum', ...recipients, select: 'one',
+        filter: false, group: true, sort: false,
+        value: (row) => row.recipient.key,
+      },
+      {
+        key: 'kind', label: 'Kind', type: 'enum', ...vocabulary(NOTIFICATION_SUBJECT_KINDS, NOTIFICATION_KIND_LABELS), select: 'many',
+        filter: true, group: true, sort: false,
+        value: (row) => row.subject.kind,
+      },
+      {
+        key: 'unread', label: 'Unread', type: 'enum', ...vocabulary(['yes'], { yes: 'Unread' }), select: 'one',
+        filter: true, group: false, sort: false,
+        value: (row) => (notificationUnread(row) ? 'yes' : 'no'),
+      },
+    ],
+    search: (row) => [row.title],
+    naturalOrder: 'Newest first',
+    defaultSort: 'natural',
+    defaultGroupBy: 'field:recipient',
+  };
+}
+
+/** The recipients of `rows` as a vocabulary: the user, then each session in the order its first row comes. */
+export function notificationRecipients(rows: readonly NotificationListItem[]): Vocabulary {
+  const labels: Record<string, string> = { user: 'You' };
+  for (const row of rows) {
+    if (row.recipient.kind === 'session' && !(row.recipient.key in labels)) labels[row.recipient.key] = row.recipient.name;
+  }
+  return { values: Object.keys(labels), valueLabels: labels };
+}

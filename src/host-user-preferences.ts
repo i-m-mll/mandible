@@ -9,6 +9,7 @@ import {
   type SidebarOrderPreference,
   type SidebarOrderPreferenceValue,
   type SidebarPinView,
+  type SidebarSectionSort,
 } from "./contracts.js";
 
 export type HostAppTheme = "system" | "light" | "dark";
@@ -110,6 +111,21 @@ function normalizeSidebarCategories(value: unknown): SidebarCategory[] | null {
   return result;
 }
 
+const MAX_SIDEBAR_SECTION_KEY = 512;
+const SIDEBAR_SECTION_SORT = /^(?:manual|natural|.+:(?:asc|desc))$/;
+
+/** A view's section order choices, or null when malformed: bounded keys, each naming a sort or `manual`. */
+function normalizeSidebarSectionSorts(value: unknown): Record<string, SidebarSectionSort> | null {
+  if (!isRecord(value)) return null;
+  const entries = Object.entries(value);
+  if (entries.length > MAX_ORDERED_SIDEBAR_IDS) return null;
+  for (const [key, sort] of entries) {
+    if (!key.trim() || key.length > MAX_SIDEBAR_SECTION_KEY) return null;
+    if (typeof sort !== "string" || sort.length > MAX_SIDEBAR_SECTION_KEY || !SIDEBAR_SECTION_SORT.test(sort)) return null;
+  }
+  return Object.fromEntries(entries) as Record<string, SidebarSectionSort>;
+}
+
 /** Views whose pins referred to rows that no longer exist; their saved pins are dropped. */
 const RETIRED_SIDEBAR_PIN_VIEWS: ReadonlySet<string> = new Set(["work"]);
 
@@ -141,11 +157,23 @@ export function normalizeSidebarOrderPreferenceValue(value: unknown): SidebarOrd
       categories[view as SidebarPinView] = normalized;
     }
   }
-  return { pins, briefingTopLevelIds, projectOrder, categories };
+  // Section sorts arrived within version 2; a file written before them has none.
+  const sorts: Partial<Record<SidebarPinView, Record<string, SidebarSectionSort>>> = {};
+  if (value.sorts !== undefined) {
+    if (!isRecord(value.sorts)) return null;
+    for (const [view, choices] of Object.entries(value.sorts)) {
+      if (RETIRED_SIDEBAR_PIN_VIEWS.has(view)) continue;
+      if (!(SIDEBAR_PIN_VIEWS as readonly string[]).includes(view)) return null;
+      const normalized = normalizeSidebarSectionSorts(choices);
+      if (normalized === null) return null;
+      sorts[view as SidebarPinView] = normalized;
+    }
+  }
+  return { pins, briefingTopLevelIds, projectOrder, categories, sorts };
 }
 
 type SidebarOrderFile = {
-  version: 2;
+  version: 3;
   userId: string;
   revision: number;
   value: SidebarOrderPreferenceValue;
@@ -153,10 +181,10 @@ type SidebarOrderFile = {
 
 function emptySidebarOrderFile(userId: string): SidebarOrderFile {
   return {
-    version: 2,
+    version: 3,
     userId,
     revision: 0,
-    value: { pins: {}, briefingTopLevelIds: null, projectOrder: [], categories: {} },
+    value: { pins: {}, briefingTopLevelIds: null, projectOrder: [], categories: {}, sorts: {} },
   };
 }
 
@@ -168,14 +196,29 @@ function parseJson(raw: string, what: string): unknown {
   }
 }
 
+/** Values an older sidebar order file did not hold, read once when it is carried forward. */
+type SidebarOrderLegacy = {
+  /** Chat's shown projects, which become the shared project order. */
+  projectIds(): string[];
+  /** The chats the original Console pinned by their star, which a file that never pinned in Chat takes as its pins. */
+  chatPins(): readonly string[];
+};
+
+function withChatPins(value: SidebarOrderPreferenceValue, legacy: SidebarOrderLegacy): SidebarOrderPreferenceValue {
+  if (value.pins.chat) return value;
+  const chat = legacy.chatPins().slice(0, MAX_ORDERED_SIDEBAR_IDS);
+  return chat.length === 0 ? value : { ...value, pins: { ...value.pins, chat } };
+}
+
 /**
- * A sidebar order file, carried forward from version 1 when needed. Version 1 kept Chat's pins on their own and had
- * no project order; Chat's shown projects, `legacyProjectIds`, become the shared project order.
+ * A sidebar order file, carried forward to version 3 when needed. Version 1 kept Chat's pins on their own and had no
+ * project order. Before version 3, a file without Chat pins left Chat to read its stars as pins; carrying it forward
+ * makes those its pins, after which a star is only metadata.
  */
 function parseSidebarOrderFile(
   raw: string,
   userId: string,
-  legacyProjectIds: () => string[],
+  legacy: SidebarOrderLegacy,
 ): { file: SidebarOrderFile; migrated: boolean } {
   const record = parseJson(raw, "Sidebar order file");
   if (!isRecord(record) || record.userId !== userId
@@ -188,15 +231,16 @@ function parseSidebarOrderFile(
     const value = normalizeSidebarOrderPreferenceValue({
       pins: pinned === null || pinned === undefined ? {} : { chat: pinned },
       briefingTopLevelIds: record.value.briefingTopLevelIds ?? null,
-      projectOrder: legacyProjectIds(),
+      projectOrder: legacy.projectIds(),
     });
-    if (value) return { file: { version: 2, userId, revision, value }, migrated: true };
+    if (value) return { file: { version: 3, userId, revision, value: withChatPins(value, legacy) }, migrated: true };
   }
-  const value = record.version === 2 ? normalizeSidebarOrderPreferenceValue(record.value) : null;
+  const value = record.version === 2 || record.version === 3 ? normalizeSidebarOrderPreferenceValue(record.value) : null;
   if (value === null) {
-    throw new HostUserPreferencesError("invalid_file", "Sidebar order file does not match schema version 2.");
+    throw new HostUserPreferencesError("invalid_file", "Sidebar order file does not match schema version 3.");
   }
-  return { file: { version: 2, userId, revision, value }, migrated: false };
+  if (record.version === 2) return { file: { version: 3, userId, revision, value: withChatPins(value, legacy) }, migrated: true };
+  return { file: { version: 3, userId, revision, value }, migrated: false };
 }
 
 function sidebarOrderSnapshot(file: SidebarOrderFile): SidebarOrderPreference {
@@ -358,7 +402,11 @@ async function writeFileAtomically(filePath: string, value: HostUserPreferencesF
 }
 
 export class HostUserPreferencesStore {
-  constructor(private readonly root = preferencesRoot()) {}
+  /** `legacyChatPins` reads the chats the original Console pinned by their star, for a file carried forward. */
+  constructor(
+    private readonly root = preferencesRoot(),
+    private readonly legacyChatPins: () => readonly string[] = () => [],
+  ) {}
 
   private filePath(userId: string): string {
     return path.join(this.root, `${safeUserId(userId)}.json`);
@@ -374,7 +422,7 @@ export class HostUserPreferencesStore {
   }
 
   /**
-   * The sidebar order file, created or carried forward to version 2 under its lock on first read so the values it
+   * The sidebar order file, created or carried forward to version 3 under its lock on first read so the values it
    * migrates are written once.
    */
   private async currentSidebarOrder(safeId: string, filePath: string): Promise<SidebarOrderFile> {
@@ -383,12 +431,10 @@ export class HostUserPreferencesStore {
     const legacyRaw = raw === null || (isRecord(record) && record.version === 1)
       ? await readOptional(this.filePath(safeId))
       : null;
-    const legacy = () => legacyChatProjectIds(legacyRaw);
+    const legacy: SidebarOrderLegacy = { projectIds: () => legacyChatProjectIds(legacyRaw), chatPins: this.legacyChatPins };
     if (raw === null) {
-      const projectOrder = legacy();
-      if (projectOrder.length === 0) return emptySidebarOrderFile(safeId);
-      const file = emptySidebarOrderFile(safeId);
-      file.value.projectOrder = projectOrder;
+      const empty = emptySidebarOrderFile(safeId);
+      const file = { ...empty, value: withChatPins({ ...empty.value, projectOrder: legacy.projectIds() }, legacy) };
       await writeFileAtomically(filePath, file);
       return file;
     }
@@ -424,7 +470,7 @@ export class HostUserPreferencesStore {
         throw new HostUserPreferencesRevisionConflict(expectedRevision, sidebarOrderSnapshot(current));
       }
       const next: SidebarOrderFile = {
-        version: 2,
+        version: 3,
         userId: safeId,
         revision: current.revision + 1,
         value,

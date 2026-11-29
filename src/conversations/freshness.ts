@@ -127,7 +127,7 @@ function pinnedSource(db: Db, conversationId: string, candidates: string[]): Pin
       JOIN conversation_source_aliases alias ON alias.id = (
         SELECT candidate.id FROM conversation_source_aliases candidate
          WHERE candidate.source_id = s.id AND (candidate.availability = 'available' OR c.source = 'codex')
-         ORDER BY candidate.last_seen_at DESC, candidate.id
+         ORDER BY candidate.path = c.source_path DESC, candidate.last_seen_at DESC, candidate.id
          LIMIT 1
       )
      WHERE c.id = ?

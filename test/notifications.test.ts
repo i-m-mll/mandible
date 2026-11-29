@@ -83,10 +83,13 @@ it("lists every notification newest first, and only the user's read mark moves t
     ["user", "credential_leak", null, { kind: "conversation", id: "conv-1" }],
     ["user", "convergence_failure", null, { kind: "auth_request", id: "auth-1" }],
   ]);
+  expect(rows[0]).toMatchObject({ title: "Merged" });
+  expect(rows[0]).not.toHaveProperty("text");
   expect(countUnreadUserNotifications(db)).toBe(2);
 
-  const page = await router.invoke({ method: "GET", url: "/api/notifications?limit=3" });
-  expect((page.body as { next_before: number | null }).next_before).toBe(NOW);
+  const detail = await router.invoke({ method: "GET", url: `/api/notifications/${rows[0].id}` });
+  expect(detail.body).toMatchObject({ id: rows[0].id, text: "Merged" });
+  expect((await router.invoke({ method: "GET", url: "/api/notifications/missing" })).status).toBe(404);
 
   const leakRow = rows[2];
   const agent = createUser(db, { slug: "agent", kind: "agent", display_name: "Agent" }, NOW);
@@ -101,6 +104,45 @@ it("lists every notification newest first, and only the user's read mark moves t
   expect(countUnreadUserNotifications(db)).toBe(1);
   const again = await router.invoke({ method: "POST", url: `/api/notifications/${leakRow.id}/read`, body: {} });
   expect((again.body as { delivered_at: number }).delivered_at).toBe(readAt);
+});
+
+it("filters and pages each group on the server, reaching rows older than the first page", async () => {
+  const operator = setupOperator(db, { slug: "operator", display_name: "Operator" }, NOW);
+  openConvergenceAlert();
+  leak();
+  raiseOpenUserNotifications(db);
+  for (let index = 0; index < 6; index += 1) sessionNotice(`s${index}`, NOW + 1000 + index, null);
+  db.prepare("UPDATE notifications SET recipient_id = 'session-a' WHERE recipient_kind = 'session'").run();
+  sessionNotice("tie", NOW + 1000, NOW + 5000);
+  db.prepare("UPDATE notifications SET recipient_id = 'session-a' WHERE id = 'tie'").run();
+  const router = routes(operator);
+  const get = async (query: string) => (await router.invoke({ method: "GET", url: `/api/notifications?${query}` })).body as {
+    notifications: Array<{ id: string; recipient: { key: string }; subject: { kind: string } }>;
+    groups: Array<{ key: string; total: number }>;
+  };
+
+  const grouped = await get("group_by=recipient&limit=2");
+  expect(grouped.groups.sort((a, b) => a.key.localeCompare(b.key))).toEqual([
+    { key: "claude:session-a", total: 7 },
+    { key: "user", total: 2 },
+  ]);
+  expect(grouped.notifications.map((row) => row.recipient.key).sort()).toEqual(["claude:session-a", "claude:session-a", "user", "user"]);
+
+  const seen: string[] = [];
+  let page = await get("group_by=recipient&group=claude:session-a&limit=3");
+  while (page.notifications.length) {
+    seen.push(...page.notifications.map((row) => row.id));
+    const last = page.notifications.at(-1)!;
+    const raisedAt = db.prepare("SELECT raised_at FROM notifications WHERE id = ?").get(last.id) as { raised_at: number };
+    page = await get(`group_by=recipient&group=claude:session-a&limit=3&before=${raisedAt.raised_at}:${last.id}`);
+  }
+  expect(seen).toEqual(["s5", "s4", "s3", "s2", "s1", "tie", "s0"]);
+
+  const unread = await get("unread=true");
+  expect(unread.notifications.map((row) => row.subject.kind).sort()).toEqual(["convergence_failure", "credential_leak"]);
+  const leaks = await get("subject_kind=credential_leak&limit=1");
+  expect(leaks.notifications.map((row) => row.subject.kind)).toEqual(["credential_leak"]);
+  expect((await get("q=MERG")).groups).toEqual([{ key: "", total: 7 }]);
 });
 
 it("marks all of the user's unread notifications read in one action, for the operator only", async () => {

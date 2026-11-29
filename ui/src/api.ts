@@ -9,6 +9,7 @@ import { parseManagedChatDefaults, type ManagedChatDefaults } from "../../src/ma
 import { DASHBOARD_BADGE_COUNTS, DOMAIN_EVENTS, isBriefingEvent, OPERATOR_PROOF_WINDOW_MS, type DashboardBadgeCounts } from '../../src/contracts';
 import { parseAppPath } from '../../src/app-routes';
 import { PRODUCTION_ORIGIN } from '../../src/canonical-origin';
+import type { ConversationSidebarSort } from '../../src/conversations/sidebar-order';
 import { queryClient } from './query/client';
 import { detailKeys, detailKeysForEvent } from './query/detailKeys';
 import { isSpaceDocumentQuery, projectionAffectedByEvent, spacePacketMatches } from './query/resourceInvalidation';
@@ -33,7 +34,7 @@ export type { SessionDescendant, SessionSummary } from '../../src/contracts';
 export type {
   SessionOverview,
   SessionOverviewAmbiguous,
-  SessionOverviewConversation,
+  SessionOverviewFork,
   SessionOverviewIssue,
 } from '../../src/contracts';
 import { browserSessionFetch } from './client-auth-token';
@@ -43,7 +44,8 @@ import type { Query } from '@tanstack/react-query';
 import type { FullTextSearchPending, FullTextSearchResponse } from '../../src/conversations/full-text-search-contract';
 import { FullTextSearchError, isFullTextSearchTerminal, readFullTextSearch, type SearchReadOptions, type SearchSnapshot } from './query/fullTextSearch';
 import type { ChatAttachment } from '../../src/conversation-control/attachments';
-import type { NotificationListItem, NotificationListResponse, ReadAllResult } from '../../src/notices/notification-log';
+import type { NotificationDetail, NotificationListItem, NotificationListResponse, ReadAllResult } from '../../src/notices/notification-log';
+import type { NotificationGroupBy, NotificationSubjectKind } from '../../src/notices/contract';
 import type { GraphNode, GraphMode, GraphPayload } from './types/graph';
 import type { ProjectTimelineInput, ProjectTimelinePage, ProjectTimelineProjection } from './types/timeline';
 import { mergeTimelinePages, sameTimelineRows } from '../../src/timeline-pages';
@@ -1281,19 +1283,45 @@ export async function pushRepo(repoId: string, scope: "current" | "all_ahead"): 
 
 // ── Notifications API ──
 
-export type { NotificationListItem, NotificationListResponse };
+export type { NotificationDetail, NotificationListItem, NotificationListResponse };
 
-export async function getNotifications(
-  options: { before?: number; signal?: AbortSignal } = {},
-): Promise<NotificationListResponse> {
-  const path = options.before === undefined ? '/api/notifications' : `/api/notifications?before=${options.before}`;
-  return cachedApiGetJson<NotificationListResponse>(path, { ...WARMED_ROUTE_GET_OPTIONS, signal: options.signal });
+/** A page of the log under the view's filters: the first rows of each group, or the next rows of one group. */
+export type NotificationQuery = {
+  kinds: readonly NotificationSubjectKind[];
+  unread: boolean | null;
+  text: string;
+  groupBy: NotificationGroupBy | null;
+  limit: number;
+  /** One group's next rows, after the oldest it holds. */
+  group?: { key: string; before: { raised_at: number; id: string } };
+};
+
+export function notificationListPath(query: NotificationQuery): string {
+  const params = new URLSearchParams();
+  if (query.kinds.length) params.set('subject_kind', query.kinds.join(','));
+  if (query.unread !== null) params.set('unread', String(query.unread));
+  if (query.text.trim()) params.set('q', query.text.trim());
+  if (query.groupBy) params.set('group_by', query.groupBy);
+  if (query.group) {
+    params.set('group', query.group.key);
+    params.set('before', `${query.group.before.raised_at}:${query.group.before.id}`);
+  }
+  params.set('limit', String(query.limit));
+  return `/api/notifications?${params}`;
 }
 
-export async function markNotificationRead(id: string): Promise<NotificationListItem> {
+export async function getNotifications(query: NotificationQuery, signal?: AbortSignal): Promise<NotificationListResponse> {
+  return cachedApiGetJson<NotificationListResponse>(notificationListPath(query), { ...WARMED_ROUTE_GET_OPTIONS, signal });
+}
+
+export async function getNotification(id: string, signal?: AbortSignal): Promise<NotificationDetail> {
+  return cachedApiGetJson<NotificationDetail>(`/api/notifications/${encodeURIComponent(id)}`, { ...WARMED_ROUTE_GET_OPTIONS, signal });
+}
+
+export async function markNotificationRead(id: string): Promise<NotificationDetail> {
   const response = await apiPost(`/api/notifications/${encodeURIComponent(id)}/read`, {});
   invalidateApiGetCache('/api/notifications');
-  return await response.json() as NotificationListItem;
+  return await response.json() as NotificationDetail;
 }
 
 export async function markAllNotificationsRead(): Promise<ReadAllResult> {
@@ -1377,11 +1405,14 @@ export async function getLedgerIssueInitialDetailByIssueId(
   return (await parseMaybeJson(response)) as LedgerIssueDetailProjection;
 }
 
+/** A comment to add: its text and the artifact refs of its attachments. */
+export type IssueCommentInput = { body: string; attachments: readonly string[] };
+
 export async function addLedgerIssueComment(
   issueId: string,
-  body: string,
+  comment: IssueCommentInput,
 ): Promise<LedgerIssueDetailProjection> {
-  const response = await apiPost(`/api/ledger/issues/${encodeURIComponent(issueId)}/comments`, { body });
+  const response = await apiPost(`/api/ledger/issues/${encodeURIComponent(issueId)}/comments`, comment);
   return (await parseMaybeJson(response)) as LedgerIssueDetailProjection;
 }
 
@@ -1528,7 +1559,7 @@ export async function updateManagedChatDefaults(value: ManagedChatDefaults): Pro
   return parseManagedChatDefaults(snapshot.value);
 }
 
-export type { SidebarCategory, SidebarOrderPreferenceValue, SidebarOrderPreference, SidebarPinView } from '../../src/contracts';
+export type { SidebarCategory, SidebarOrderPreferenceValue, SidebarOrderPreference, SidebarPinView, SidebarSectionSort } from '../../src/contracts';
 
 function parseSidebarOrderPreference(payload: unknown): SidebarOrderPreference {
   const isRecord = (candidate: unknown): candidate is Record<string, unknown> => Boolean(candidate)
@@ -1961,6 +1992,8 @@ export type ConversationSidebarGroup = {
   project_id?: string;
   project_key?: string;
   total: number;
+  /** The order the group pages in; absent for Pinned. */
+  sort?: ConversationSidebarSort;
   conversations: ConversationSidebarConversation[];
   next_cursor: string | null;
 };
@@ -1976,7 +2009,9 @@ export async function getConversationSidebar(params: {
   starred?: boolean;
   search?: string;
   full_text?: boolean;
-  sort?: string;
+  /** The order of every paged group without its own entry in `group_sorts`. */
+  sort?: ConversationSidebarSort;
+  group_sorts?: Readonly<Record<string, ConversationSidebarSort>>;
   min_blocks?: number;
   exclude_subagents?: boolean;
   group_by?: 'project' | 'source' | 'none';
@@ -1997,6 +2032,7 @@ export async function getConversationSidebar(params: {
   if (params.search) query.set('search', params.search);
   if (params.full_text) query.set('full_text', 'true');
   if (params.sort) query.set('sort', params.sort);
+  if (params.group_sorts && Object.keys(params.group_sorts).length > 0) query.set('group_sorts', JSON.stringify(params.group_sorts));
   if (params.min_blocks) query.set('min_blocks', String(params.min_blocks));
   if (params.exclude_subagents) query.set('exclude_subagents', 'true');
   if (params.group_by && params.group_by !== 'project') query.set('group_by', params.group_by);
