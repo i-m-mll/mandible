@@ -365,7 +365,7 @@ describe('compact detail pane shell', () => {
     expect(firstAttempts).toBeGreaterThanOrEqual(2);
   });
 
-  it('synchronously discards another conversation\'s preview and Preview tab', () => {
+  it('synchronously discards another conversation\'s preview', () => {
     const target = {
       kind: 'issue' as const,
       ref: 'old-issue',
@@ -374,9 +374,9 @@ describe('compact detail pane shell', () => {
     };
     const scoped = scopeConversationRightSidebar(
       'conversation-new',
-      { conversationId: 'conversation-old', previewTarget: target, tab: 'preview' },
+      { conversationId: 'conversation-old', previewTarget: target },
     );
-    expect(scoped).toEqual({ conversationId: 'conversation-new', previewTarget: null, tab: 'issues' });
+    expect(scoped).toEqual({ conversationId: 'conversation-new', previewTarget: null });
   });
 
   it('uses the server-materialized complete transcript for conversation markdown actions', async () => {

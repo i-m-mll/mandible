@@ -1,15 +1,42 @@
-import { fitPanes, type PaneLayout } from '@window-shell/browser/layout';
+import { fitPanes, type PaneLayout as DrawerSize } from '@window-shell/browser/layout';
 import { commandControl, type MandibleCommand } from './commands';
 import { Icon } from './components/icons/Icon';
-import { appTip } from './components/shared/AppHoverTips';
 import { ResizeSeparator } from './components/shared/ResizeSeparator';
 import { createContext, type ReactNode, type Ref, type RefObject, useCallback, useContext, useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from 'react';
 import { createCoalescedRefresh, type CoalescedRefresh, type RefreshRun } from './lib/coalesced-refresh';
-import { TabLine } from './components/shared/TabLine';
+import { TabLine, type TabLineSummary } from './components/shared/TabLine';
+import { activateTab, resolvePaneLayout, type PaneLayout, type ResolvedPane } from './pane-layout';
 import type { IconName } from './components/icons/Icon';
 import { APP_RIGHT_SIDEBAR_DEFAULT_MIN_WIDTH, APP_RIGHT_SIDEBAR_DEFAULT_MAX_WIDTH } from './right-sidebar-state';
 
-type AppRightSidebarCommon = {
+export type DrawerLayout = DrawerSize & { presentation: 'dock' | 'overlay' };
+
+export const APP_RAIL_WIDTHS = { icons: 44.8, both: 208 } as const;
+
+export const CHAT_DETAIL_PREVIEW_MIN_WIDTH = 360;
+
+/** A tab of a right area. A tab with nothing to show is `empty`: it stays on its pane's tab line, muted. */
+export type AppRightSidebarTab = {
+  /** Stable within the view. */
+  id: string;
+  /** Accessible name and hover tip. */
+  label: string;
+  icon: IconName;
+  /** Short text shown beside the icon, such as an entity's short ref. */
+  text?: string;
+  /** A replaceable tab; its text is set in italics. */
+  transient?: boolean;
+  /** `detail`: the content owns vertical scrolling and its own header stays anchored. */
+  scrollOwner?: 'sidebar' | 'detail';
+  /** Present on closable tabs. */
+  onClose?(): void;
+} & (
+  | { empty: true }
+  | { empty?: false; summary?: TabLineSummary; content: ReactNode }
+);
+
+/** A view's right area. The view owns the state; the shell reports intent through the callbacks. */
+export type AppRightSidebarDescriptor = {
   id: string;
   ariaLabel: string;
   open: boolean;
@@ -18,30 +45,10 @@ type AppRightSidebarCommon = {
   maxWidth?: number;
   onOpenChange(open: boolean): void;
   onWidthChange(width: number): void;
+  tabs: readonly AppRightSidebarTab[];
+  layout: PaneLayout;
+  onLayoutChange(layout: PaneLayout): void;
 };
-
-export type DrawerLayout = PaneLayout & { presentation: 'dock' | 'overlay' };
-
-export const APP_RAIL_WIDTHS = { icons: 44.8, both: 208 } as const;
-
-export const CHAT_DETAIL_PREVIEW_MIN_WIDTH = 360;
-
-export type AppRightSidebarDescriptor = AppRightSidebarCommon & (
-  | { kind: 'panel'; title: string; icon?: ReactNode; content: ReactNode }
-  | {
-      kind: 'tabs';
-      tabs: readonly {
-        id: string;
-        label: string;
-        icon: IconName;
-        content: ReactNode;
-        /** Detail content owns vertical scrolling; tabs and nested header remain anchored. */
-        scrollOwner?: 'sidebar' | 'detail';
-      }[];
-      activeTab: string;
-      onActiveTabChange(tab: string): void;
-    }
-);
 
 export type AppShellContextValue = {
   rightSidebar: AppRightSidebarDescriptor | null;
@@ -277,7 +284,7 @@ export function useRegisterAppRightSidebar(descriptor: AppRightSidebarDescriptor
 }
 
 const MAIN_MINIMUM_WIDTH = 202;
-const closedDrawer: PaneLayout = { open: false, size: 0, min: 0, max: 0 };
+const closedDrawer: DrawerSize = { open: false, size: 0, min: 0, max: 0 };
 
 type DrawerIntent = { open: boolean; width: number; minWidth?: number; maxWidth?: number };
 
@@ -339,27 +346,36 @@ export function AppRightSidebarToggleButton({
   );
 }
 
-export function AppRightSidebarHeaderControls({ descriptor }: { descriptor: AppRightSidebarDescriptor }): JSX.Element {
-  return <>
-        {descriptor.kind === 'panel' ? (
-          descriptor.icon ? (
-            <span className="app-right-sidebar__panel-icon" aria-hidden="true" {...appTip(descriptor.title)}>
-              {descriptor.icon}
-            </span>
-          ) : <h2>{descriptor.title}</h2>
-        ) : (
-          <TabLine
-            ariaLabel={descriptor.ariaLabel}
-            tabs={descriptor.tabs}
-            active={descriptor.activeTab}
-            onActivate={descriptor.onActiveTabChange}
-            labels="hidden"
-            edge="bottom"
-            idPrefix="app-right-sidebar"
-          />
-        )}
+/** A view with one tab that can be neither closed nor moved shows no tab line; its content has its own header. */
+function hasTabLine(tabs: readonly AppRightSidebarTab[]): boolean {
+  return tabs.length > 1 || tabs.some(tab => tab.onClose);
+}
 
-  </>;
+function AppRightSidebarPane({ descriptor, pane, tabLine, onActivate }: {
+  descriptor: AppRightSidebarDescriptor;
+  pane: ResolvedPane;
+  tabLine: boolean;
+  onActivate(id: string): void;
+}): JSX.Element {
+  const byId = new Map(descriptor.tabs.map(tab => [tab.id, tab]));
+  const tabs = pane.tabs.map(id => byId.get(id)!);
+  const detailOwnsScroll = pane.shown !== null && byId.get(pane.shown)!.scrollOwner === 'detail';
+  return (
+    <div className={`app-right-sidebar__pane${detailOwnsScroll ? ' app-right-sidebar__pane--detail-scroll' : ''}`}>
+      {tabLine && (
+        <TabLine ariaLabel={descriptor.ariaLabel} tabs={tabs} active={pane.shown} onActivate={onActivate}
+          edge="bottom" idPrefix="app-right-sidebar" className="app-right-sidebar__tab-line" />
+      )}
+      <div className="app-right-sidebar__body">
+        {tabs.map(tab => tab.empty ? null : (
+          <div key={tab.id} className="app-right-sidebar__panel" hidden={pane.shown !== tab.id}
+            {...(tabLine ? { id: `app-right-sidebar-panel-${tab.id}`, role: 'tabpanel', 'aria-labelledby': `app-right-sidebar-tab-${tab.id}` } : {})}>
+            {tab.content}
+          </div>
+        ))}
+      </div>
+    </div>
+  );
 }
 
 export function AppRightSidebarSurface({
@@ -375,12 +391,16 @@ export function AppRightSidebarSurface({
   onPreviewWidth(width: number | null): void;
   closeFocusRef?: RefObject<HTMLButtonElement | null>;
 }): JSX.Element {
-  const detailOwnsScroll = descriptor.kind === 'tabs'
-    && descriptor.tabs.find(tab => tab.id === descriptor.activeTab)?.scrollOwner === 'detail';
+  const resolved = resolvePaneLayout(descriptor.layout, descriptor.tabs);
+  const tabLine = hasTabLine(descriptor.tabs);
+  const activate = (id: string) => {
+    const next = activateTab(resolved.placed, id);
+    if (next !== descriptor.layout) descriptor.onLayoutChange(next);
+  };
   return (
     <aside
       id="app-right-sidebar"
-      className={`app-right-sidebar app-right-sidebar--${layout.presentation}${detailOwnsScroll ? ' app-right-sidebar--detail-scroll' : ''}`}
+      className={`app-right-sidebar app-right-sidebar--${layout.presentation}`}
       aria-label={descriptor.ariaLabel}
       hidden={!layout.open}
       data-presentation={layout.presentation}
@@ -397,13 +417,9 @@ export function AppRightSidebarSurface({
           controls="app-right-sidebar" direction={-1} layout={layout}
           onPreview={onPreviewWidth} onResize={descriptor.onWidthChange} />
       ) : null}
-      <div className="app-right-sidebar__body">
-        {descriptor.kind === 'panel' ? descriptor.content : descriptor.tabs.map((tab) => (
-          <div key={tab.id} id={`app-right-sidebar-panel-${tab.id}`} role="tabpanel" aria-labelledby={`app-right-sidebar-tab-${tab.id}`} hidden={descriptor.activeTab !== tab.id}>
-            {tab.content}
-          </div>
-        ))}
-      </div>
+      {resolved.panes.map(pane => (
+        <AppRightSidebarPane key={pane.index} descriptor={descriptor} pane={pane} tabLine={tabLine} onActivate={activate} />
+      ))}
     </aside>
   );
 }

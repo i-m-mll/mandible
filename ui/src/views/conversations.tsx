@@ -95,7 +95,7 @@ import {
   NewChatProviderPicker,
   ChatAgents,
   ChatIssues,
-  ChatPreview,
+  overviewTab,
   ChatEntityLinkBoundary,
   ChatSurface,
   ContextUsageRing,
@@ -137,6 +137,7 @@ import { chatItemIdentityKey, mergeProviderLiveProjection } from '../../../src/c
 import type { ChatItem } from '../../../src/parsers/types';
 import {
   CHAT_DETAIL_PREVIEW_MIN_WIDTH,
+  type AppRightSidebarDescriptor,
   useAppShell,
   useRegisterInitialRouteLoad,
   useRegisterAppRightSidebar,
@@ -182,7 +183,9 @@ import { sidebarGroupByOptions, type SidebarGroupBy } from '../components/shared
 import { CONVERSATION_DECLARATION, CONVERSATION_SOURCE_LABELS } from '../types/entity-metadata';
 import { ROUTE_DATA_FRESH_MS } from '../query/policy';
 import { StatusIndicator } from '@window-shell/react/indicators';
-import { stepState } from '../components/shared/status';
+import { sessionState, STATES, stepState } from '../components/shared/status';
+import { activateTab } from '../pane-layout';
+import { ReferenceDetailContent } from './reference-detail';
 
 // ── Toast notification ──
 
@@ -270,7 +273,6 @@ export function conversationLoadFailure(
 export type ConversationRightSidebarViewState = {
   conversationId: string;
   previewTarget: ChatPreviewTarget | null;
-  tab: 'issues' | 'agents' | 'preview';
 };
 
 export function scopeConversationRightSidebar(
@@ -279,7 +281,7 @@ export function scopeConversationRightSidebar(
 ): ConversationRightSidebarViewState {
   return state.conversationId === conversationId
     ? state
-    : { conversationId, previewTarget: null, tab: 'issues' };
+    : { conversationId, previewTarget: null };
 }
 
 type ChatDetailFrameProps = {
@@ -1183,7 +1185,6 @@ export function ConversationDetail({
   const [rightSidebarViewState, setRightSidebarViewState] = useState<ConversationRightSidebarViewState>({
     conversationId,
     previewTarget: null,
-    tab: 'issues',
   });
   const [rightSidebarState, updateRightSidebarState] = useAppRightSidebarState('chat', { open: true, width: 420 }, {
     minWidth: CHAT_DETAIL_PREVIEW_MIN_WIDTH,
@@ -1582,18 +1583,14 @@ export function ConversationDetail({
 
   useEffect(() => {
     if (rightSidebarViewState.conversationId !== conversationId) {
-      setRightSidebarViewState({ conversationId, previewTarget: null, tab: 'issues' });
+      setRightSidebarViewState({ conversationId, previewTarget: null });
     }
   }, [conversationId, rightSidebarViewState.conversationId]);
 
   const previewInRightSidebar = useCallback((target: ChatPreviewTarget) => {
-    setRightSidebarViewState(() => ({
-      conversationId,
-      previewTarget: target,
-      tab: 'preview',
-    }));
-    updateRightSidebarState({ open: true });
-  }, [conversationId, updateRightSidebarState]);
+    setRightSidebarViewState({ conversationId, previewTarget: target });
+    updateRightSidebarState({ open: true, layout: activateTab(rightSidebarState.layout, 'preview') });
+  }, [conversationId, rightSidebarState.layout, updateRightSidebarState]);
 
   useEffect(() => {
     const initialSelection = restoredScope.current !== conversationId;
@@ -1893,34 +1890,40 @@ export function ConversationDetail({
     ? control.provider_session_id ?? conversation?.session_id ?? null
     : conversation?.session_id ?? null;
   const sessionOverview = useSessionOverview(rightSidebarState.open ? overviewSessionRef : null);
-  const rightSidebarDescriptor = useMemo(() => conversation ? ({
+  const rightSidebarDescriptor = useMemo((): AppRightSidebarDescriptor | null => conversation ? ({
     id: 'chat-right-sidebar',
-    kind: 'tabs' as const,
     ariaLabel: 'Chat sidebar',
     open: rightSidebarState.open,
     width: rightSidebarState.width,
     minWidth: CHAT_DETAIL_PREVIEW_MIN_WIDTH,
     maxWidth: 720,
-    onOpenChange: (open: boolean) => updateRightSidebarState({ open }),
-    onWidthChange: (width: number) => updateRightSidebarState({ width }),
-    activeTab: currentRightSidebarViewState.tab,
-    onActiveTabChange: (tab: string) => setRightSidebarViewState((current) => ({
-      ...(current.conversationId === conversationId ? current : { conversationId, previewTarget: null, tab: 'issues' as const }),
-      tab: tab === 'preview' ? 'preview' : tab === 'agents' ? 'agents' : 'issues',
-    })),
+    onOpenChange: (open) => updateRightSidebarState({ open }),
+    onWidthChange: (width) => updateRightSidebarState({ width }),
+    layout: rightSidebarState.layout,
+    onLayoutChange: (layout) => updateRightSidebarState({ layout }),
     tabs: [
-      {
+      overviewTab(sessionOverview, (overview) => {
+        const count = overview.issues.items.length;
+        return count === 0 ? null : { text: String(count) };
+      }, {
         id: 'issues',
         label: 'Issues',
-        icon: 'issues' as const,
-        scrollOwner: 'detail' as const,
+        icon: 'issues',
+        scrollOwner: 'detail',
         content: <ChatIssues load={sessionOverview} linkAction={chatEntityLinkAction} onPreview={previewInRightSidebar} />,
-      },
-      {
+      }),
+      overviewTab(sessionOverview, (overview) => {
+        const descendants = overview.children.items;
+        const count = descendants.length + workflows.length;
+        if (count === 0) return null;
+        const live = descendants.some(child => sessionState(child.liveness) === STATES.session.live)
+          || workflows.some(run => stepState(run.status) === STATES.step.running);
+        return { text: String(count), ...(live ? { state: STATES.step.running } : {}) };
+      }, {
         id: 'agents',
         label: 'Agents',
-        icon: 'subagentActivity' as const,
-        scrollOwner: 'detail' as const,
+        icon: 'subagentActivity',
+        scrollOwner: 'detail',
         content: <ChatAgents
           load={sessionOverview}
           runs={workflows}
@@ -1928,14 +1931,14 @@ export function ConversationDetail({
           conversationId={conversationId}
           onOpenConversation={navigateFromActivity}
         />,
-      },
-      {
+      }),
+      currentRightSidebarViewState.previewTarget ? {
         id: 'preview',
         label: 'Preview',
-        icon: 'preview' as const,
-        scrollOwner: 'detail' as const,
-        content: <ChatPreview target={currentRightSidebarViewState.previewTarget} />,
-      },
+        icon: 'preview',
+        scrollOwner: 'detail',
+        content: <ReferenceDetailContent target={currentRightSidebarViewState.previewTarget} presentation="sidebar" />,
+      } : { id: 'preview', label: 'Preview', icon: 'preview', empty: true },
     ],
   }) : null, [chatEntityLinkAction, conversation, conversationId, currentRightSidebarViewState, navigateFromActivity, previewInRightSidebar, rightSidebarState, sessionOverview, updateRightSidebarState, workflows]);
   useRegisterAppRightSidebar(rightSidebarDescriptor);

@@ -236,22 +236,23 @@ a {
   outline-offset: -2px;
 }
 
-.app-right-sidebar__panel-icon {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 34px;
-  height: 34px;
-  color: var(--text-primary);
-}
-
-.app-right-sidebar__body,
-.app-right-sidebar__body > [role='tabpanel'] {
+.app-right-sidebar__pane {
   min-width: 0;
   min-height: 0;
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr);
+}
+
+.app-right-sidebar__tab-line {
+  grid-row: 1;
+  padding-inline: 4px;
+  border-bottom: 1px solid var(--border-muted);
 }
 
 .app-right-sidebar__body {
+  grid-row: 2;
+  min-width: 0;
+  min-height: 0;
   height: 100%;
   overflow: auto;
   /* Scroll anchoring misplaces the retained offset when a hidden sidebar is shown again. */
@@ -259,22 +260,23 @@ a {
   overscroll-behavior: contain;
 }
 
-.app-right-sidebar__body > [role='tabpanel'] {
+.app-right-sidebar__panel {
+  min-width: 0;
   min-height: 100%;
 }
 
-.app-right-sidebar--detail-scroll .app-right-sidebar__body {
+.app-right-sidebar__pane--detail-scroll .app-right-sidebar__body {
   overflow: hidden;
 }
 
-.app-right-sidebar--detail-scroll .app-right-sidebar__body > [role='tabpanel']:not([hidden]) {
+.app-right-sidebar__pane--detail-scroll .app-right-sidebar__panel:not([hidden]) {
   display: flex;
   height: 100%;
   min-height: 0;
   overflow: hidden;
 }
 
-.app-right-sidebar--detail-scroll .app-right-sidebar__body > [role='tabpanel'] > .detail-pane-shell {
+.app-right-sidebar__pane--detail-scroll .app-right-sidebar__panel > .detail-pane-shell {
   flex: 1;
   height: 100%;
 }

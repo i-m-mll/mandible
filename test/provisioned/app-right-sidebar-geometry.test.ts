@@ -56,7 +56,7 @@ function renderCase(surface: Surface, width: number, theme: 'light' | 'dark', na
         const sidebar=document.querySelector('.app-right-sidebar');
         const autoCollapsed={right:sidebar.hidden,rightDisplay:getComputedStyle(sidebar).display,view:!root.querySelector('.app-frame').classList.contains('app-frame--left-open')};
         if (${narrowProof}) {
-          const stored=JSON.parse(localStorage.getItem('mandible_app_right_sidebar:native-${surface}:v1'));
+          const stored=JSON.parse(localStorage.getItem('mandible_app_right_sidebar:native-${surface}:v2'));
           document.title=btoa(JSON.stringify({autoCollapsed,stored}));
           return;
         }
@@ -110,7 +110,8 @@ function renderCase(surface: Surface, width: number, theme: 'light' | 'dark', na
           presentation:sidebar.dataset.presentation,mainInert:document.querySelector('main').hasAttribute('inert'),railInert:document.querySelector('.app-rail').hasAttribute('inert')};
         const scrollOwner=root.classList.contains('native-fixture--chat')?(body.querySelector('.detail-pane-shell__body')||body):body;
         const scrollBefore=scrollOwner.scrollTop; scrollOwner.scrollTop=30;
-        const initial={toggleCount:toggles().length,pressed:toggles()[0].getAttribute('aria-pressed'),sidebar:rect(sidebar),header:rect(header),body:rect(body),scrollMoved:scrollOwner.scrollTop>scrollBefore,
+        const tabLine=sidebar.querySelector('.app-right-sidebar__tab-line');
+        const initial={toggleCount:toggles().length,pressed:toggles()[0].getAttribute('aria-pressed'),sidebar:rect(sidebar),header:rect(header),body:rect(body),tabLine:tabLine?rect(tabLine):null,rightCell:Array.from(document.querySelector('.app-frame__right').children,node=>node.className),sidebarTablists:sidebar.querySelectorAll('[role=tablist]').length,disabledTabs:Array.from(sidebar.querySelectorAll('[role=tab][aria-disabled=true]'),node=>node.getAttribute('aria-label')),summaries:Array.from(sidebar.querySelectorAll('[role=tab]'),node=>[node.getAttribute('aria-label'),node.querySelector('.tab-line__summary')?.textContent??null,Boolean(node.querySelector('.tab-line__summary .shell-status'))]),scrollMoved:scrollOwner.scrollTop>scrollBefore,
           bodyOverflow:getComputedStyle(body).overflowY, nestedVerticalScroll:Array.from(body.querySelectorAll('*')).filter(n=>['auto','scroll'].includes(getComputedStyle(n).overflowY)).length,
           presentation:sidebar.dataset.presentation,mainInert:document.querySelector('main').hasAttribute('inert'),railInert:document.querySelector('.app-rail').hasAttribute('inert')};
         const overviewPanel=document.querySelector('#app-right-sidebar-panel-issues');
@@ -170,7 +171,7 @@ function renderCase(surface: Surface, width: number, theme: 'light' | 'dark', na
           productionClass:body.querySelector('.detail-pane-shell')?.className||null,
           chatGeometry:chat?{header:rect(document.querySelector('.app-frame__bar')),body:rect(chat.querySelector('.detail-pane-shell__body')),overlayControl:rect(chat.querySelector('.detail-pane-shell__overlay-control')),overlayPointerEvents:getComputedStyle(overlayControl).pointerEvents,composer:composerRect,composerMargins,composerPointerEvents:getComputedStyle(composer).pointerEvents,transcript:rect(transcript),transcriptViewport:rect(transcriptScroll),transcriptClearance:parseFloat(getComputedStyle(chat).getPropertyValue('--detail-pane-overlay-control-scroll-space')),transcriptPaddingBottom:parseFloat(transcriptStyle.paddingBottom),transcriptInlineInsets,transcriptScrollState,transcriptOuterState,finalContent:rect(finalContent),mask,mainBackground:getComputedStyle(document.querySelector('.app-content')).backgroundColor}:null,
           runOptions,jumpControl,preservedScrollTop,
-          stored:localStorage.getItem('mandible_app_right_sidebar:native-${surface}:v1'),
+          stored:localStorage.getItem('mandible_app_right_sidebar:native-${surface}:v2'),
           deterministicRetry:titleErrors?.dataset.deterministicRetry,transientRetry:titleErrors?.dataset.transientRetry,titleCopy:titleErrors?.textContent}));
       })().catch(error=>document.title='fixture-error:'+btoa(String(error?.stack||error)));
     `;
@@ -236,7 +237,22 @@ describe('production app right sidebar geometry and interaction', () => {
     expect(initial.presentation).toBe('dock');
     const sidebarRect = initial.sidebar as { left: number; right: number; width: number };
     expect(sidebarRect.left, `${result.surface}/${result.width}/${result.theme} sidebar visible`).toBeGreaterThanOrEqual(0);
-    expect((initial.header as { bottom: number }).bottom).toBe((initial.body as { top: number }).top);
+    expect(initial.rightCell, 'the header right cell holds only the toggle').toEqual(['app-right-sidebar-toggle']);
+    const headerBottom = (initial.header as { bottom: number }).bottom;
+    const bodyTop = (initial.body as { top: number }).top;
+    if (result.surface === 'chat' || result.surface === 'console') {
+      const tabLine = initial.tabLine as { top: number; bottom: number };
+      expect(initial.sidebarTablists).toBe(1);
+      expect(tabLine.top, 'the tab line sits at the top of the sidebar').toBe(headerBottom);
+      expect(tabLine.bottom).toBe(bodyTop);
+    } else {
+      expect(initial.sidebarTablists, 'a single fixed tab has no tab line').toBe(0);
+      expect(headerBottom).toBe(bodyTop);
+    }
+    if (result.surface === 'chat') {
+      expect(initial.disabledTabs).toEqual(['Preview']);
+      expect(initial.summaries).toEqual([['Issues', '3', false], ['Agents', '2', true], ['Preview', null, false]]);
+    }
     expect(result.closed, `${result.surface}/${result.width}/${result.theme} closed toggle`).toMatchObject({
       count: 1,
       pressed: 'false',
@@ -263,7 +279,7 @@ describe('production app right sidebar geometry and interaction', () => {
         });
       }
     }
-    if (result.surface === 'console') expect(result.afterStream).toBe(result.beforeStream);
+    if (result.surface === 'console' || result.surface === 'chat') expect(result.afterStream).toBe(result.beforeStream);
     if (result.surface === 'chat') {
       type Rect = { top: number; bottom: number; left: number; right: number };
       const geometry = result.chatGeometry as {
@@ -358,6 +374,6 @@ describe('production app right sidebar geometry and interaction', () => {
   it('folds a narrow startup drawer without persisting the fold', () => {
     const result = renderCase('chat', 600, 'dark', false, false, 1, true);
     expect(result.autoCollapsed).toEqual({ right: true, rightDisplay: 'none', view: false });
-    expect(result.stored).toEqual({ open: true, width: 380 });
+    expect(result.stored).toEqual({ open: true, width: 380, layout: { panes: [{ tabs: [], active: null }], split: 0.5 } });
   });
 });

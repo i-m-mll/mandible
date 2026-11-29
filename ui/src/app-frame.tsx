@@ -3,11 +3,11 @@ import { commandControl, useEffectiveCommand, type MandibleCommand } from './com
 import { type ReactNode, type Ref, useLayoutEffect, useRef, type CSSProperties } from 'react';
 import { chromeAppearanceFrameStyles, type ChromeAppearanceThemes } from './chrome-appearance';
 
-import { AppRightSidebarHeaderControls, AppRightSidebarToggleButton, type AppRightSidebarDescriptor } from './app-shell';
+import { AppRightSidebarToggleButton } from './app-shell';
 import '@window-shell/browser/titlebar.css';
 import './styles/app-frame.css';
 
-export function AppFrame({ commands, chromeAppearance, rail, layoutClassName = '', children, headerHostRef, hasMainHeader, viewSidebarOpen, viewSidebarAvailable, rightSidebar, rightSidebarOpen, rightToggleRef, onNavigationWidthChange }: {
+export function AppFrame({ commands, chromeAppearance, rail, layoutClassName = '', children, headerHostRef, hasMainHeader, viewSidebarOpen, viewSidebarAvailable, rightSidebarAvailable, rightSidebarOpen, rightToggleRef, onNavigationWidthChange }: {
   commands: Readonly<Record<'back' | 'forward' | 'viewSidebar' | 'rightSidebar', MandibleCommand>>;
   chromeAppearance?: Readonly<ChromeAppearanceThemes>;
   rail: ReactNode;
@@ -17,7 +17,7 @@ export function AppFrame({ commands, chromeAppearance, rail, layoutClassName = '
   hasMainHeader: boolean;
   viewSidebarOpen: boolean;
   viewSidebarAvailable: boolean;
-  rightSidebar: AppRightSidebarDescriptor | null;
+  rightSidebarAvailable: boolean;
   rightSidebarOpen: boolean;
   rightToggleRef?: Ref<HTMLButtonElement>;
   onNavigationWidthChange?(width: number): void;
@@ -51,8 +51,7 @@ export function AppFrame({ commands, chromeAppearance, rail, layoutClassName = '
         {viewSidebarAvailable ? <button type="button" className="app-frame__button" aria-pressed={viewSidebarOpen} {...commandControl(viewSidebar)}><Icon name="viewSidebar" size={18} /></button> : null}
       </div>
       <div className="shell-frame__cell app-frame__main-header" data-separated={hasMainHeader || undefined} ref={headerHostRef} />
-      {rightSidebar ? <div className="shell-frame__cell app-frame__right" data-separated={hasMainHeader || rightSidebarOpen || undefined}>
-        {rightSidebarOpen ? <AppRightSidebarHeaderControls descriptor={rightSidebar} /> : null}
+      {rightSidebarAvailable ? <div className="shell-frame__cell app-frame__right" data-separated={hasMainHeader || rightSidebarOpen || undefined}>
         <AppRightSidebarToggleButton command={rightSidebarCommand} buttonRef={rightToggleRef} open={rightSidebarOpen} />
       </div> : null}
     </header>
