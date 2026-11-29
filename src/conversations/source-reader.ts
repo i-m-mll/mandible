@@ -538,7 +538,7 @@ export class ConversationSourceReader {
           presentationParents.push(row.parent_block_id);
         }
         const parsed = await parser.parseIncremental({
-          filePath: "source-record.jsonl",
+          filePath: observed.aliasPath,
           raw: `${record.toString("utf8")}\n`,
           nativeSessionId: observed.nativeSessionId,
           displayToolCalls,
