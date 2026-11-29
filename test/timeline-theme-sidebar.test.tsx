@@ -45,10 +45,6 @@ describe('Timeline theme switching preserves sidebar intent', () => {
     window.__MANDIBLE_BOOTSTRAP__ = { instance: previewInstance };
     window.history.replaceState(null, '', '/timeline?project=mandible&unknown=keep');
     const view = render(<App />);
-    if (width < NARROW) {
-      await screen.findByRole('button', { name: 'Show view sidebar' });
-      fireEvent.click(screen.getByRole('button', { name: 'Show view sidebar' }));
-    }
     await screen.findByRole('button', { name: 'Hide view sidebar' });
     await screen.findByRole('complementary', { name: 'Timeline controls' });
     await waitFor(() => expect(document.documentElement.dataset.themeMode).toBe('light'));
@@ -62,14 +58,12 @@ describe('Timeline theme switching preserves sidebar intent', () => {
     }
     if (width > NARROW) {
       setViewportWidth(480);
-      await screen.findByRole('button', { name: 'Show view sidebar' });
+      await waitFor(() => expect(screen.getByRole('complementary', { name: 'Timeline controls' }).dataset.layout).toBe('stacked'));
       expect(`${location.pathname}${location.search}`).toBe(hash);
-      fireEvent.click(screen.getByRole('button', { name: 'Show view sidebar' }));
-      await screen.findByRole('button', { name: 'Hide view sidebar' });
-      setViewportWidth(480);
       await chooseTheme('dark');
       expect(`${location.pathname}${location.search}`).toBe(hash);
-      expect(screen.getByRole('complementary', { name: 'Timeline controls' })).toBeTruthy();
+      expect(screen.getByRole('complementary', { name: 'Timeline controls' }).dataset.layout).toBe('stacked');
+      expect(screen.getByRole('button', { name: 'Hide view sidebar' })).toBeTruthy();
     }
     view.unmount();
   });
