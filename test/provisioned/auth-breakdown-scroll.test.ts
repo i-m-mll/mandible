@@ -180,8 +180,14 @@ it('keeps controls fixed, files on one line and native wheel input inside the it
       const headingsBefore = await groupHeadings();
       const wheel = async (selector: string, distance: number) => {
         const point = await session!.evaluate(`(() => {const r=document.querySelector(${JSON.stringify(selector)}).getBoundingClientRect();return {x:r.left+Math.min(40,r.width/2),y:r.top+Math.min(35,r.height/2)}})()`);
-        await session!.send('Input.synthesizeScrollGesture', { ...point, yDistance: distance, xDistance: 0, speed: 3000, preventFling: true, gestureSourceType: 'mouse' });
-        await frames();
+        const settled = session!.evaluate(`new Promise(resolve => {
+          let last = performance.now(); const moved = () => { last = performance.now(); };
+          document.addEventListener('scroll', moved, true);
+          const idle = () => performance.now() - last > 150 ? (document.removeEventListener('scroll', moved, true), resolve(true)) : requestAnimationFrame(idle);
+          requestAnimationFrame(idle);
+        })`);
+        await session!.send('Input.dispatchMouseEvent', { type: 'mouseWheel', ...point, deltaX: 0, deltaY: -distance });
+        await settled;
       };
       await wheel('.auth-change-breakdown__items', -180);
       const middle = await measure();
