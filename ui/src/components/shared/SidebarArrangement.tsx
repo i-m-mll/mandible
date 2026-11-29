@@ -21,6 +21,8 @@ import {
   placeInSidebarCategory,
   sidebarCategoryOf,
   sidebarGroupByOptions,
+  sidebarRowSections,
+  sidebarSectionLabel,
   togglePinnedId,
   type SidebarGroupBy,
   type SidebarGroupByOption,
@@ -41,6 +43,7 @@ import { SIDEBAR_TREE_PRIMARY, SidebarTree, useSidebarTreeRow } from './SidebarT
 import {
   flattenSidebarTree,
   sidebarTreePath,
+  type SidebarHeaderSection,
   type SidebarSectionPaging,
   type SidebarTreeNesting,
   type SidebarTreeRow,
@@ -331,7 +334,8 @@ type ArrangementOptions<T> = {
 export type SidebarArrangementState<T> = ReturnType<typeof useSidebarArrangement<T>>;
 
 /**
- * A view's sidebar arrangement: Pinned at the top, then its Group-by nodes, then the items with no group. Projects
+ * A view's sidebar arrangement: Pinned at the top, then the categories, then its Group-by header over its nodes, then
+ * the items with no group. Projects
  * follow the one per-user project order. Each Group-by node shows the app's group limit of rows until Show more.
  */
 export function useSidebarArrangement<T>(options: ArrangementOptions<T>) {
@@ -382,8 +386,8 @@ export function useSidebarArrangement<T>(options: ArrangementOptions<T>) {
     },
     onCommit: (ids) => pins.reorder(pinnedIds, ids),
   });
-  const projectSections = sections.filter((section) => section.kind === 'group' && section.projectId !== null);
-  const projectIds = projectSections.map((section) => (section as { projectId: string }).projectId);
+  const projectIds = sidebarRowSections(sections)
+    .flatMap((section) => (section.kind === 'group' && section.projectId !== null ? [section.projectId] : []));
   const projectReorder = useSidebarReorder({
     ids: projectIds,
     disabled: !order.ready || options.searching,
@@ -401,6 +405,7 @@ export function useSidebarArrangement<T>(options: ArrangementOptions<T>) {
     pins,
     pinReorder,
     projectReorder,
+    projectIds,
     categories,
     groupLimit,
     disclosure,
@@ -515,8 +520,8 @@ export type SidebarArrangedRowContext<T> = {
 };
 
 /**
- * The arranged sidebar body as one windowed tree: Pinned, then the Group-by nodes, then the ungrouped items, each
- * section's header followed by its rows while it is expanded. Selecting a row by route or keyboard unfolds the
+ * The arranged sidebar body as one windowed tree: Pinned, the categories, the Group-by header and its nodes, then the
+ * ungrouped items, each header followed by its rows while it is expanded. Selecting a row by route or keyboard unfolds the
  * sections that hold it, shows it past its section's cap, and scrolls it into view.
  */
 export function SidebarArrangedList<T>({
@@ -558,7 +563,7 @@ export function SidebarArrangedList<T>({
   /** Content outside the rows, such as a view's own assistive text. */
   children?: ReactNode;
 }): JSX.Element {
-  const { getId, rowLabel, pins, pinReorder, projectReorder, categories, sections, groupLimit, disclosure } = arrangement;
+  const { getId, rowLabel, pins, pinReorder, projectReorder, projectIds, categories, sections, groupLimit, disclosure } = arrangement;
   const hasLeading = leading !== undefined && leading !== null;
   const rows = useMemo(() => flattenSidebarTree({
     sections, getId, expanded: (key) => fold.expanded(key), leading: hasLeading, nested, paging,
@@ -596,9 +601,10 @@ export function SidebarArrangedList<T>({
     });
   };
 
-  const sectionHeader = (section: Exclude<SidebarItemSection<T>, { kind: 'rest' }>) => {
+  const sectionHeader = (section: SidebarHeaderSection<T>) => {
     const common = {
       id: `sidebar-${section.key.replace(/[^A-Za-z0-9_-]/g, '-')}`,
+      label: sidebarSectionLabel(section, arrangement.plural) ?? '',
       expanded: fold.expanded(section.key),
       onToggle: () => fold.toggle(section.key),
     };
@@ -607,19 +613,19 @@ export function SidebarArrangedList<T>({
       return {
         ...common,
         presentation: 'category',
-        label: category.label,
         reorder: categories.reorder.binding(category.id),
         drop: categories.dropTarget(category.id),
         overflow: { label: `Category actions for ${category.label}`, commands: categories.nodeCommands(category) },
       };
-    })() : section.kind === 'pinned' || section.projectId === null ? {
+    })() : section.kind !== 'group' ? {
       ...common,
       presentation: 'category',
-      label: section.kind === 'pinned' ? 'Pinned' : section.label,
+    } : section.projectId === null ? {
+      ...common,
+      presentation: 'nested',
     } : {
       ...common,
       presentation: 'folder',
-      label: section.label,
       leadingIcon: <Icon name="projects" size={13} />,
       reorder: projectReorder.binding(section.projectId),
       ...projectHeading?.(section.projectId, section.label),
@@ -635,7 +641,7 @@ export function SidebarArrangedList<T>({
     switch (row.kind) {
       case 'leading': return leading;
       case 'empty': return settled ? <div className="sidebar-tree__empty">No {arrangement.plural} to show</div> : null;
-      case 'section': return row.section.kind === 'rest' ? null : sectionHeader(row.section);
+      case 'section': return sectionHeader(row.section);
       case 'item': return itemRow(row.section, row.item, row.key);
       case 'node': return row.node.render();
       case 'more': return <SidebarShowMore row={row} disclosure={disclosure} />;
@@ -664,7 +670,7 @@ export function SidebarArrangedList<T>({
       }}
       containerAttributes={categories.dropTarget(null).handlers}
     >
-      {sections.some((section) => section.kind === 'group' && section.projectId !== null) ? projectReorder.assistive : null}
+      {projectIds.length > 0 ? projectReorder.assistive : null}
       {sections.some((section) => section.kind === 'pinned') ? pinReorder.assistive : null}
       {sections.some((section) => section.kind === 'category') ? categories.reorder.assistive : null}
       {children}
