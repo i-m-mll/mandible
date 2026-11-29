@@ -49,14 +49,10 @@
 }
 
 .change-list__badge,
-.change-list__add,
-.change-list__del {
+.change-list__counts {
   font-size: var(--text-xs);
   white-space: nowrap;
 }
-
-.change-list__add { color: var(--status-success-fg); }
-.change-list__del { color: var(--status-error-fg); }
 
 .change-list__title {
   display: flex;

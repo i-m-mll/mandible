@@ -15,6 +15,7 @@ import {
   type AuthChangeBreakdownView,
   type AuthChangeBreakdownViewState,
 } from './auth-change-breakdown-state';
+import { DiffStat } from '../components/shared/DiffStat';
 
 type FileNavigation = { requestId: string; activate?: (file: AuthChangeFile) => void };
 const FileNavigationContext = createContext<FileNavigation>({ requestId: '' });
@@ -163,8 +164,7 @@ function FileMetrics({ file, totalLines }: { file: AuthChangeFile; totalLines: n
   }
   return (
     <>
-      <span className="auth-change-file__added" title="Additions">+{formatCount(file.additions ?? 0)}</span>
-      <span className="auth-change-file__deleted" title="Deletions">−{formatCount(file.deletions ?? 0)}</span>
+      <DiffStat additions={file.additions ?? 0} deletions={file.deletions ?? 0} />
       <span title="Share of changed text lines">{formatShare(lines, totalLines)}</span>
     </>
   );
@@ -180,8 +180,7 @@ function ChangeGroupMetrics({
   return (
     <>
       <span>{formatCount(group.files.length)}</span>
-      <span>+{formatCount(group.additions)}</span>
-      <span>−{formatCount(group.deletions)}</span>
+      <DiffStat additions={group.additions} deletions={group.deletions} />
       <span>{formatShare(groupChangedLines(group), totalLines)}</span>
     </>
   );
@@ -388,8 +387,8 @@ export function AuthChangeBreakdown({
       {report && (
         <div className="auth-change-breakdown__totals" aria-label="Change totals">
           <span><strong>{formatCount(report.totals.files)}</strong> files</span>
-          <span><strong className="auth-change-breakdown__added">+{formatCount(report.totals.additions)}</strong> added</span>
-          <span><strong className="auth-change-breakdown__deleted">−{formatCount(report.totals.deletions)}</strong> deleted</span>
+          <span><strong><DiffStat additions={report.totals.additions} deletions={null} /></strong> added</span>
+          <span><strong><DiffStat additions={null} deletions={report.totals.deletions} /></strong> deleted</span>
           {report.totals.binary_files > 0 && <span><strong>{formatCount(report.totals.binary_files)}</strong> binary</span>}
         </div>
       )}

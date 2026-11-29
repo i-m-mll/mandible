@@ -202,7 +202,7 @@ export const APPROVAL_DECLARATION: ProjectEntityDeclaration<AuthRequest> = {
       value: (request) => request.status ?? request.state ?? null,
     },
     {
-      key: 'type', label: 'Type', type: 'enum', ...vocabulary(AUTH_REQUEST_TYPES, Object.fromEntries(AUTH_REQUEST_TYPES.map((type) => [type, VOCABULARY.authType[type].label])) as Record<(typeof AUTH_REQUEST_TYPES)[number], string>), select: 'many',
+      key: 'type', label: 'Type', type: 'enum', ...vocabulary(AUTH_REQUEST_TYPES, Object.fromEntries(AUTH_REQUEST_TYPES.map((type) => [type, VOCABULARY.authType.entries[type].label])) as Record<(typeof AUTH_REQUEST_TYPES)[number], string>), select: 'many',
       filter: true, group: true, sort: false,
       value: (request) => request.type ?? 'merge',
     },
