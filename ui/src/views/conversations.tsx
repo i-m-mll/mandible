@@ -1999,8 +1999,7 @@ export function ConversationDetail({
       {
         id: 'overview',
         label: 'Session Overview',
-        tooltip: 'Session Overview',
-        icon: <Icon name="conversationOverview" size={18} />,
+        icon: 'conversationOverview' as const,
         scrollOwner: 'detail' as const,
         content: <ChatSessionOverview
           providerSessionId={control?.conversation_id === conversationId
@@ -2013,16 +2012,14 @@ export function ConversationDetail({
       {
         id: 'preview',
         label: 'Preview',
-        tooltip: 'Preview',
-        icon: <Icon name="preview" size={18} />,
+        icon: 'preview' as const,
         scrollOwner: 'detail' as const,
         content: <ChatPreview target={currentRightSidebarViewState.previewTarget} />,
       },
       {
         id: 'activity',
         label: 'Activity',
-        tooltip: 'Activity',
-        icon: <Icon name="conversationActivity" size={18} />,
+        icon: 'conversationActivity' as const,
         scrollOwner: 'detail' as const,
         content: <ChatActivity items={activityItems} />,
       },

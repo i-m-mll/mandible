@@ -245,10 +245,6 @@ a {
   color: var(--text-primary);
 }
 
-.app-right-sidebar__tabs {
-  overflow-x: auto;
-}
-
 .app-right-sidebar__body,
 .app-right-sidebar__body > [role='tabpanel'] {
   min-width: 0;

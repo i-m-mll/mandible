@@ -25,7 +25,7 @@ import { EntityTimestamps } from '../components/shared/EntityTimestamps';
 import { CollapsiblePanel } from '../components/shared/CollapsiblePanel';
 import { DisclosureChevronIcon } from '../components/shared/DisclosureChevronIcon';
 import { SidebarSearchFilterHeader } from '../components/shared/SidebarSearchFilterHeader';
-import { IconTabList, type IconTab } from '../components/shared/IconTabList';
+import { TabLine, type TabLineTab } from '../components/shared/TabLine';
 import { SidebarItemRow, VocabularyBadge } from '../components/shared/SidebarItemRow';
 import { SidebarArrangedList, useSidebarArrangement } from '../components/shared/SidebarArrangement';
 import { useProjectLabels } from '../hooks/useProjectLabels';
@@ -1160,25 +1160,24 @@ function AuthRequestDetail({
   const mergeSha = getStringField(request, 'merge_sha') ?? getStringField(request, 'merged_sha');
   const targetRepo = getStringField(request, 'target_repo_root');
 
-  const modeTabs: readonly IconTab[] = [
-    { id: 'abstract', label: 'Info', tooltip: 'Info', icon: <Icon name="info" size={18} /> },
-    { id: 'console', label: 'Console', tooltip: 'Console', icon: <Icon name="terminal" size={18} /> },
-    ...(authType === 'merge' ? [{ id: 'breakdown', label: 'Breakdown', tooltip: 'Breakdown', icon: <Icon name="workflow" size={18} /> }] : []),
-    { id: 'diff', label: 'Diff', tooltip: 'Diff', icon: <Icon name="diff" size={18} /> },
+  const modeTabs: readonly TabLineTab[] = [
+    { id: 'abstract', label: 'Info', icon: 'info' },
+    { id: 'console', label: 'Console', icon: 'terminal' },
+    ...(authType === 'merge' ? [{ id: 'breakdown', label: 'Breakdown', icon: 'workflow' } as const] : []),
+    { id: 'diff', label: 'Diff', icon: 'diff' },
   ];
   const subheader = (
-    <>
-      <div className="auth-detail__aux-left">
-        <IconTabList
-          ariaLabel="Approval request view"
-          tabs={modeTabs}
-          activeTab={viewMode}
-          onActiveTabChange={(tab) => setViewMode(tab as AuthDetailView)}
-          idPrefix="auth-detail"
-          className="auth-detail__mode-tabs"
-        />
-      </div>
-    </>
+    <div className="auth-detail__aux-left">
+      <TabLine
+        ariaLabel="Approval request view"
+        tabs={modeTabs}
+        active={viewMode}
+        onActivate={(tab) => setViewMode(tab as AuthDetailView)}
+        labels="hidden"
+        edge="bottom"
+        idPrefix="auth-detail"
+      />
+    </div>
   );
 
   const selectedDiffFile = commentTarget ?? navigation.file;
