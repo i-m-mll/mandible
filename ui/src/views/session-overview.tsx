@@ -179,6 +179,7 @@ function OverviewSections({ overview }: { overview: SessionOverview }): JSX.Elem
       <section className="session-overview__section" aria-label="Agents">
         <h3>Agents</h3>
         <SessionAgentList
+          provider={overview.session.provider}
           descendants={overview.children.items}
           truncated={overview.children.truncated}
           limits={{ depth: overview.children.depth_limit, count: overview.children.count_limit }}

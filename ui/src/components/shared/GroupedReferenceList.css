@@ -45,9 +45,6 @@
 
 .grouped-reference-list__title {
   min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
 
 .grouped-reference-list__heading .sidebar-item-row__badge { margin-inline-start: 2px; }
@@ -65,7 +62,6 @@
   grid-auto-columns: auto;
   grid-auto-flow: column;
   align-items: start;
-  gap: 8px;
 }
 
 .reference-row__main { min-width: 0; }
@@ -77,8 +73,18 @@
   min-width: 0;
 }
 
+:where(.reference-row__top) > * {
+  flex: 0 1 auto;
+  min-width: 0;
+}
+
+:where(.reference-row__top) > * + * { flex: 1 1 0; }
+
+.reference-row__hover { gap: 8px; }
+
 .reference-row__trailing {
   display: flex;
+  padding-inline-start: 8px;
   align-items: center;
   justify-content: flex-end;
   gap: 8px;

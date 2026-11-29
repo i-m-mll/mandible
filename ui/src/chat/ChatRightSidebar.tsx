@@ -90,6 +90,7 @@ export function ChatAgents({ load, runs, onOpenRun, conversationId, onOpenConver
     <ChatOverviewBody load={load}>
       {(overview) => (
         <SessionAgentList
+          provider={overview.session.provider}
           descendants={overview.children.items}
           truncated={overview.children.truncated}
           limits={{ depth: overview.children.depth_limit, count: overview.children.count_limit }}
