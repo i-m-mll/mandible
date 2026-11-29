@@ -1137,12 +1137,6 @@
   min-height: 28px;
 }
 
-.auth-sidebar__empty {
-  padding: 20px 14px;
-  color: var(--text-muted);
-  font-size: calc(13px + var(--chrome-text-increment, 0px));
-}
-
 /* Auth detail panel */
 .auth-detail {
   position: relative;

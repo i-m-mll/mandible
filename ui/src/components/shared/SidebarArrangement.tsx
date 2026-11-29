@@ -12,7 +12,7 @@ import {
   sortEntityRows,
   type EntitySort,
 } from '../../query/entity-sort';
-import type { EntityDeclaration } from '../../types/entity-metadata';
+import { ENTITY_PLURALS, type EntityDeclaration } from '../../types/entity-metadata';
 import { Icon } from '../icons/Icon';
 import { appTip } from './AppHoverTips';
 import {
@@ -309,7 +309,7 @@ export function reorderProjects(order: SidebarOrder, visibleIds: readonly string
 type ArrangementOptions<T> = {
   view: SidebarPinView;
   /** The entity's declaration, whose grouping fields become Group-by choices. */
-  declaration: Pick<EntityDeclaration<T>, 'fields' | 'projects' | 'naturalOrder' | 'defaultSort'>;
+  declaration: Pick<EntityDeclaration<T>, 'entity' | 'fields' | 'projects' | 'naturalOrder' | 'defaultSort'>;
   rows: readonly T[];
   getId(row: T): string;
   /** The projects of a row; defaults to the declaration's resolver. */
@@ -402,6 +402,7 @@ export function useSidebarArrangement<T>(options: ArrangementOptions<T>) {
     disclosure,
     getId: options.getId,
     rowLabel: options.rowLabel,
+    plural: ENTITY_PLURALS[options.declaration.entity],
   };
 }
 
@@ -524,6 +525,7 @@ export function SidebarArrangedList<T>({
   nested,
   paging,
   projectHeading,
+  settled = true,
   className,
   leading,
   testId,
@@ -543,6 +545,8 @@ export function SidebarArrangedList<T>({
   paging?(section: SidebarItemSection<T>): SidebarSectionPaging | undefined;
   /** A project node's own controls: a hover action, its own detail, its overflow menu. */
   projectHeading?(projectId: string, label: string): Pick<SidebarGroupNodeHeaderProps, 'action' | 'selection' | 'overflow'>;
+  /** Whether the rows have loaded, so that an empty list says it is empty; by default, they have. */
+  settled?: boolean;
   className?: string;
   /** A row above Pinned, such as a leading action. */
   leading?: ReactNode;
@@ -626,6 +630,7 @@ export function SidebarArrangedList<T>({
   const render = (row: SidebarTreeRow<T>): ReactNode => {
     switch (row.kind) {
       case 'leading': return leading;
+      case 'empty': return settled ? <div className="sidebar-tree__empty">No {arrangement.plural} to show</div> : null;
       case 'section': return row.section.kind === 'rest' ? null : sectionHeader(row.section);
       case 'item': return itemRow(row.section, row.item, row.key);
       case 'node': return row.node.render();

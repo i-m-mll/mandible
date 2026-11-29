@@ -101,6 +101,19 @@ export type EntityField<Row> =
 export type EntityKind =
   | 'issue' | 'approval' | 'briefing' | 'briefing-group' | 'conversation' | 'artifact' | 'space' | 'task' | 'branch';
 
+/** How a list names several entities of a kind. */
+export const ENTITY_PLURALS: Record<EntityKind, string> = {
+  issue: 'issues',
+  approval: 'requests',
+  briefing: 'briefings',
+  'briefing-group': 'briefing groups',
+  conversation: 'conversations',
+  artifact: 'artifacts',
+  space: 'spaces',
+  task: 'tasks',
+  branch: 'branches',
+};
+
 export type EntityDeclaration<Row> = {
   entity: EntityKind;
   fields: readonly EntityField<Row>[];

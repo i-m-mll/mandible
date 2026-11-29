@@ -658,6 +658,7 @@ export function SpacesSidebar({
         selectedId={selectedSpaceId}
         onSelect={selectSpace}
         testId="spaces-tree-scroll"
+        settled={loaded && !loadError}
         arrangement={arrangement}
         fold={fold}
         leading={(
@@ -682,11 +683,6 @@ export function SpacesSidebar({
           },
         })}
       />
-      {loaded && !loadError && arrangement.sections.length === 0 ? (
-        <p className="spaces-tree__status" data-testid="spaces-tree-empty">
-          {needle || spaceQuery.constrained > 0 ? 'No spaces match.' : 'No spaces yet. Create one to get started.'}
-        </p>
-      ) : null}
 
       {/* Popover/overlay stay INSIDE the frame so the containerRef-based
           outside-click handler treats clicks within them as "inside". */}

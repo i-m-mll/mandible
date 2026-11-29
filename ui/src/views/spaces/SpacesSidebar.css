@@ -17,16 +17,6 @@
   overflow: hidden;
 }
 
-.spaces-tree__status {
-  padding: 0.5rem 0.75rem;
-  font-size: calc(0.78rem + var(--chrome-text-increment, 0px));
-  color: var(--text-muted);
-}
-
-.spaces-tree__status--error {
-  color: var(--status-danger);
-}
-
 .spaces-tree__space-type {
   flex: 0 0 auto;
   width: 1.1rem;

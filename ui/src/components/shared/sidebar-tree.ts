@@ -3,7 +3,7 @@ import type { ReactNode } from 'react';
 import type { SidebarItemSection } from './sidebar-arrangement';
 
 /** Each row's height by kind. No row is measured: the windowed tree positions rows from these alone. */
-export const SIDEBAR_TREE_ROW_PX = { leading: 36, section: 32, item: 32, more: 32 } as const;
+export const SIDEBAR_TREE_ROW_PX = { leading: 36, section: 32, item: 32, more: 32, empty: 32 } as const;
 /** The space above a top-level section header that follows another row. */
 export const SIDEBAR_TREE_SECTION_GAP_PX = 8;
 
@@ -45,6 +45,8 @@ type Place = {
 
 export type SidebarTreeRow<T> = Place & (
   | { kind: 'leading' }
+  /** Stands where the first row would be when there are no sections. */
+  | { kind: 'empty' }
   | { kind: 'section'; section: SidebarItemSection<T> }
   | { kind: 'item'; section: SidebarItemSection<T>; item: T; id: string }
   | { kind: 'node'; node: SidebarTreeNode }
@@ -163,6 +165,9 @@ export function flattenSidebarTree<T>(input: SidebarTreeInput<T>): SidebarTreeRo
       indent: 0, size: SIDEBAR_TREE_ROW_PX.section + gap, foldKey: section.key, expanded,
     });
     if (expanded) pushItems(section, 2, section.key, indentsChildren(section) ? 1 : 0);
+  }
+  if (input.sections.length === 0) {
+    push({ kind: 'empty', key: 'empty', level: 1, posInSet: 0, setSize: 0, parentKey: null, indent: 0, size: SIDEBAR_TREE_ROW_PX.empty });
   }
   return rows;
 }

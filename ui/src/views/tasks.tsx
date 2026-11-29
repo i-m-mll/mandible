@@ -1167,10 +1167,7 @@ export function TasksView({ sidebarHidden, initialTaskKey }: TasksViewProps): JS
     return () => window.removeEventListener('task-command:sse', onSse);
   }, [commandId, intentPending, refreshIntent]);
 
-  // "No executor has ever posted" and "an executor posted an empty inventory"
-  // are different facts and must not share a message.
   const neverRegistered = !loading && !error && executors.length === 0 && tasks.length === 0;
-  const registeredButEmpty = !loading && !error && executors.length > 0 && tasks.length === 0;
   const activationCondition = selectedExecutorTask?.activation_condition ?? null;
   const executorHealth = selectedExecutor?.health;
   const detailNotice = activationCondition && selectedExecutorTask ? (
@@ -1261,13 +1258,7 @@ export function TasksView({ sidebarHidden, initialTaskKey }: TasksViewProps): JS
           />
         }
       >
-        {!inventory ? null : neverRegistered ? (
-          <div className="tasks-sidebar__empty">No executor has registered an inventory.</div>
-        ) : registeredButEmpty ? (
-          <div className="tasks-sidebar__empty">The executor reported no tasks.</div>
-        ) : arrangement.sections.length === 0 ? (
-          <div className="tasks-sidebar__empty">No tasks match your search and filters.</div>
-        ) : (
+        {!inventory ? null : (
           <SidebarArrangedList
             ariaLabel="Tasks"
             selectedId={selected?.key ?? null}

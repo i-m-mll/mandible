@@ -2947,36 +2947,24 @@ export function AuthQueueView({
           />
         }
       >
-              {arrangement.sections.length === 0 ? (
-                <div className="auth-sidebar__empty">
-                  {authQuery.filter.text.trim() || authQuery.constrained > 0
-                    ? 'No requests match the filter.'
-                    : filterMode === 'active'
-                      ? 'No active requests.'
-                      : filterMode === 'historical'
-                        ? 'No historical requests.'
-                        : 'No approval requests.'}
-                </div>
-              ) : (
-                <SidebarArrangedList
-                  ariaLabel="Approval requests"
-                  selectedId={selectedId}
-                  onSelect={(request) => handleSelect(getAuthId(request))}
-                  arrangement={arrangement}
-                  fold={fold}
-                  renderRow={(request, place) => (
-                    <AuthSidebarRow
-                      key={place.key}
-                      request={request}
-                      selected={getAuthId(request) === selectedId}
-                      onSelect={handleSelect}
-                      actions={place.actions()}
-                      reorder={place.reorder}
-                      drag={place.drag}
-                    />
-                  )}
-                />
-              )}
+        <SidebarArrangedList
+          ariaLabel="Approval requests"
+          selectedId={selectedId}
+          onSelect={(request) => handleSelect(getAuthId(request))}
+          arrangement={arrangement}
+          fold={fold}
+          renderRow={(request, place) => (
+            <AuthSidebarRow
+              key={place.key}
+              request={request}
+              selected={getAuthId(request) === selectedId}
+              onSelect={handleSelect}
+              actions={place.actions()}
+              reorder={place.reorder}
+              drag={place.drag}
+            />
+          )}
+        />
       </ViewSidebar>
 
       {/* RIGHT detail panel */}

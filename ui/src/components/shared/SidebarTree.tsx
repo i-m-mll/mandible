@@ -39,8 +39,8 @@ export function useSidebarTreeRow(): SidebarTreeRowState | null {
 
 export const SIDEBAR_TREE_PRIMARY = { 'data-sidebar-tree-primary': '' } as const;
 
-const isTreeItem = (row: SidebarTreeRow<unknown>) => row.kind !== 'leading' && row.kind !== 'more';
-const isNavigable = (row: SidebarTreeRow<unknown>) => row.kind !== 'leading';
+const isTreeItem = (row: SidebarTreeRow<unknown>) => row.kind !== 'leading' && row.kind !== 'more' && row.kind !== 'empty';
+const isNavigable = (row: SidebarTreeRow<unknown>) => row.kind !== 'leading' && row.kind !== 'empty';
 
 /** The index of the row at scroll offset `offset`, by binary search over the rows' starts. */
 function rowAt(rows: readonly SidebarTreeRow<unknown>[], offset: number): number {
