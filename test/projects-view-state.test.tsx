@@ -268,3 +268,23 @@ it('renames the project from its overview dialog, and opens a branch from its ov
   fireEvent.click(screen.getByRole('button', { name: 'Select branch feature/dirty' }));
   await waitFor(() => expect(new URLSearchParams(window.location.search).get('branch')).toBe('feature/dirty'));
 });
+
+it('opens the remove dialog on the overview from the sidebar heading menu', async () => {
+  const repos = [repoFixture('r1', 'Repo One')];
+  const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = String(input);
+    if (url === '/api/repos/r1' && init?.method === 'DELETE') return new Response('{}', { headers: { 'content-type': 'application/json' } });
+    if (/\/compare\?|\/commits/.test(url)) return new Response('{}', { status: 404, headers: { 'content-type': 'application/json' } });
+    return new Response(JSON.stringify(url === '/api/repos' ? repos : []), { headers: { 'content-type': 'application/json' } });
+  });
+  vi.stubGlobal('fetch', fetchMock);
+  window.history.replaceState(null, '', '/projects?repo=r1&branch=main');
+  render(createElement(RoutedProjectsView, {
+    repos, branchesByRepo: { r1: [branchFixture('main')] }, instance: mainInstance, onRescan: () => undefined,
+  }));
+  fireEvent.click(await screen.findByRole('button', { name: 'Project actions for Repo One' }));
+  fireEvent.click(screen.getByRole('menuitem', { name: /Remove/ }));
+  await waitFor(() => expect(new URLSearchParams(window.location.search).get('branch')).toBeNull());
+  fireEvent.click(await screen.findByRole('button', { name: 'Remove' }));
+  await waitFor(() => expect(fetchMock.mock.calls.some(([url, init]) => url === '/api/repos/r1' && init?.method === 'DELETE')).toBe(true));
+});

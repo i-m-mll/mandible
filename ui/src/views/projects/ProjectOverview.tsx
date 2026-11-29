@@ -18,11 +18,11 @@ import { useAnchoredMenu } from '../../hooks/useAnchoredMenu';
 import { formatRelativeTime } from '../../lib/format';
 import { BRANCH_DECLARATION, fieldValueLabel } from '../../types/entity-metadata';
 import { BranchAuditPanel, useBranchAudit } from './BranchAuditPanel';
-import { projectCommands } from './projects-commands';
+import { projectCommands, type ProjectDialogKind } from './projects-commands';
 import type { BranchLinks } from './projects-links';
 import {
   BRANCH_STATUSES, branchActivity, branchStatus, isProtectedBranch, repoTitle, unavailableReason, unpushedCount,
-  type Repo, type RepoBranch, type RepoPushState,
+  type ProjectsActionResult, type Repo, type RepoBranch, type RepoPushState,
 } from './projects-model';
 import type { ProjectsActions } from './projects-state';
 
@@ -38,9 +38,10 @@ export type ProjectOverviewProps = {
   scanGeneration: number;
   /** Another registered project has the same title, so the header shows this one's path. */
   titleShared: boolean;
+  /** The open project dialog, which the sidebar's heading menu can also open. */
+  dialog: ProjectDialogKind | null;
+  onDialog(dialog: ProjectDialogKind | null): void;
 };
-
-type ProjectDialog = { kind: 'rename'; name: string; error: string | null } | { kind: 'remove'; error: string | null };
 
 const STATUS_FIELD = BRANCH_DECLARATION.fields.find((field) => field.key === 'status')!;
 
@@ -55,23 +56,14 @@ export function ProjectOverview(props: ProjectOverviewProps): JSX.Element {
   const title = repoTitle(repo);
   const audit = useBranchAudit({ repoId: repo.id, instance, scanGeneration, rescan: actions.rescan });
   const capability = unavailableReason(instance, false)!;
-  const [dialog, setDialog] = useState<ProjectDialog | null>(null);
-  const [busy, setBusy] = useState(false);
+  const { dialog, onDialog } = props;
   const commands = projectCommands({
     repo, instance, actions,
-    rename: () => setDialog({ kind: 'rename', name: title, error: null }),
-    remove: () => setDialog({ kind: 'remove', error: null }),
+    rename: () => onDialog('rename'),
+    remove: () => onDialog('remove'),
   });
   const progress = push.repoProgress.get(repo.id);
   const pushDisabled = !commands.push.enabled || push.active || progress === 'pushing';
-
-  const settle = async (run: () => Promise<{ ok: true } | { ok: false; error: string }>) => {
-    setBusy(true);
-    const result = await run();
-    setBusy(false);
-    if (result.ok) setDialog(null);
-    else setDialog((current) => current && { ...current, error: result.error });
-  };
 
   return (
     <DetailPaneShell
@@ -108,16 +100,12 @@ export function ProjectOverview(props: ProjectOverviewProps): JSX.Element {
       )}
       overlays={dialog ? (
         <ProjectDialogModal
-          dialog={dialog}
+          key={dialog}
+          kind={dialog}
           title={title}
-          busy={busy}
-          onChange={setDialog}
-          onClose={() => setDialog(null)}
-          onRename={(name) => {
-            if (name === title) setDialog(null);
-            else void settle(() => actions.updateRepo(repo.id, { name }));
-          }}
-          onRemove={() => { void settle(() => actions.removeRepo(repo.id)); }}
+          onClose={() => onDialog(null)}
+          onRename={(name) => (name === title ? Promise.resolve({ ok: true as const }) : actions.updateRepo(repo.id, { name }))}
+          onRemove={() => actions.removeRepo(repo.id)}
         />
       ) : null}
       footer={{
@@ -169,18 +157,26 @@ function ProjectMenu({ commands }: { commands: Parameters<typeof CommandMenuItem
   );
 }
 
-function ProjectDialogModal({ dialog, title, busy, onChange, onClose, onRename, onRemove }: {
-  dialog: ProjectDialog;
+function ProjectDialogModal({ kind, title, onClose, onRename, onRemove }: {
+  kind: ProjectDialogKind;
   title: string;
-  busy: boolean;
-  onChange(dialog: ProjectDialog): void;
   onClose(): void;
-  onRename(name: string): void;
-  onRemove(): void;
+  onRename(name: string): Promise<ProjectsActionResult>;
+  onRemove(): Promise<ProjectsActionResult>;
 }): JSX.Element {
   const titleId = useId();
-  const rename = dialog.kind === 'rename';
-  const name = rename ? dialog.name.trim() : '';
+  const rename = kind === 'rename';
+  const [value, setValue] = useState(title);
+  const [error, setError] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const name = value.trim();
+  const settle = async (run: () => Promise<ProjectsActionResult>) => {
+    setBusy(true);
+    const result = await run();
+    setBusy(false);
+    if (result.ok) onClose();
+    else setError(result.error);
+  };
   return (
     <DetailPaneModal
       open
@@ -195,8 +191,8 @@ function ProjectDialogModal({ dialog, title, busy, onChange, onClose, onRename, 
         onSubmit={(event) => {
           event.preventDefault();
           if (rename) {
-            if (name) onRename(name);
-          } else onRemove();
+            if (name) void settle(() => onRename(name));
+          } else void settle(onRemove);
         }}
       >
         {rename ? (
@@ -204,12 +200,12 @@ function ProjectDialogModal({ dialog, title, busy, onChange, onClose, onRename, 
             className="projects-overview__dialog-input"
             aria-label="Project name"
             autoFocus
-            value={dialog.name}
+            value={value}
             disabled={busy}
-            onChange={(event) => onChange({ ...dialog, name: event.target.value, error: null })}
+            onChange={(event) => { setValue(event.target.value); setError(null); }}
           />
         ) : null}
-        {dialog.error ? <DetailPaneNotice severity="error" density="compact">{dialog.error}</DetailPaneNotice> : null}
+        {error ? <DetailPaneNotice severity="error" density="compact">{error}</DetailPaneNotice> : null}
         <div className="projects-overview__dialog-actions">
           <button type="button" className="btn btn--xs btn--ghost" disabled={busy} onClick={onClose}>Cancel</button>
           <button

@@ -31,6 +31,9 @@ export function branchCommands({ repoId, branch, base, actions, copy }: {
   ];
 }
 
+/** The project dialogs that Rename and Remove open. */
+export type ProjectDialogKind = 'rename' | 'remove';
+
 /** What can be done to a project, wherever it is offered: its sidebar heading and its overview header. */
 export type ProjectCommands = Record<'push' | 'rename' | 'exclude' | 'rescan' | 'remove', MandibleCommand>;
 

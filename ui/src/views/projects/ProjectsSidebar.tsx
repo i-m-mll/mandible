@@ -16,7 +16,7 @@ import { BRANCH_DECLARATION, type BranchRow } from '../../types/entity-metadata'
 import { VIEW_SIDEBAR_GEOMETRY } from '../../view-sidebar-geometry';
 import type { ProjectsLinks } from './projects-links';
 import { isProtectedBranch, repoTitle, unpushedCount, type Repo, type RepoBranch } from './projects-model';
-import { branchCommands, projectCommands } from './projects-commands';
+import { branchCommands, projectCommands, type ProjectDialogKind } from './projects-commands';
 import type { CompareBase, ProjectsActions, ProjectsSelection } from './projects-state';
 
 /** The id of a branch's sidebar row. Git branch names contain no colon. */
@@ -54,6 +54,8 @@ export type ProjectsSidebarProps = {
   onPushAll(): void;
   unavailable: CapabilityReason;
   onCopy(text: string): void;
+  /** Opens a project dialog on that project's overview. */
+  onProjectDialog(repo: string, dialog: ProjectDialogKind): void;
 };
 
 /** Within each node, protected branches first, keeping the arrangement's order otherwise. */
@@ -116,16 +118,10 @@ export function ProjectsSidebar(props: ProjectsSidebarProps): JSX.Element {
   const selectedId = selection.kind === 'branch' ? branchRowId(selection.repo, selection.branch) : null;
 
   const projectMenu = (repo: Repo): MandibleCommand[] => {
-    const title = repoTitle(repo);
     const commands = projectCommands({
       repo, instance, actions,
-      rename: () => {
-        const name = window.prompt('Rename project', title)?.trim();
-        if (name && name !== title) void actions.updateRepo(repo.id, { name });
-      },
-      remove: () => {
-        if (window.confirm(`Remove ${title} from Mandible?`)) void actions.removeRepo(repo.id);
-      },
+      rename: () => props.onProjectDialog(repo.id, 'rename'),
+      remove: () => props.onProjectDialog(repo.id, 'remove'),
     });
     return [commands.push, commands.rename, commands.exclude, commands.rescan, commands.remove];
   };

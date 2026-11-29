@@ -10,6 +10,7 @@ import { BRANCH_DECLARATION, type BranchRow } from '../../types/entity-metadata'
 import { BranchPane } from './BranchPane';
 import { ProjectOverview } from './ProjectOverview';
 import { ProjectsSidebar, branchRowId } from './ProjectsSidebar';
+import type { ProjectDialogKind } from './projects-commands';
 import { useProjectsLinks, type BranchLinks } from './projects-links';
 import {
   IDLE_PUSH,
@@ -105,6 +106,7 @@ export function ProjectsView({
   const [push, setPush] = useState<RepoPushState>(IDLE_PUSH);
   const [notice, setNotice] = useState<string | null>(null);
   const [addingProject, setAddingProject] = useState(false);
+  const [projectDialog, setProjectDialog] = useState<{ repo: string; kind: ProjectDialogKind } | null>(null);
   // Each repos:scan:completed advances the generation; data read under an older one is stale.
   const [scanGeneration, setScanGeneration] = useState(0);
   const onRescanRef = useRef(onRescan);
@@ -309,6 +311,10 @@ export function ProjectsView({
   };
 
   const { selection } = location;
+  const overviewRepo = selection.kind === 'overview' ? selection.repo : null;
+  useEffect(() => {
+    setProjectDialog((current) => (current && current.repo !== overviewRepo ? null : current));
+  }, [overviewRepo]);
   const selectedRepo = selection.kind === 'none' ? null : repoById.get(selection.repo) ?? null;
   const selectedBranches = selection.kind === 'none' ? undefined : branchesByRepo[selection.repo];
   const repoLinks = selectedRepo ? links.get(selectedRepo.id) ?? NO_BRANCH_LINKS : NO_BRANCH_LINKS;
@@ -332,6 +338,8 @@ export function ProjectsView({
           instance={instance}
           scanGeneration={scanGeneration}
           titleShared={repos.some((repo) => repo.id !== selectedRepo.id && repoTitle(repo) === repoTitle(selectedRepo))}
+          dialog={projectDialog?.repo === selectedRepo.id ? projectDialog.kind : null}
+          onDialog={(kind) => setProjectDialog(kind ? { repo: selectedRepo.id, kind } : null)}
         />
       );
     }
@@ -409,6 +417,10 @@ export function ProjectsView({
           }}
           unavailable={(allowed) => unavailableReason(instance, allowed)}
           onCopy={copy}
+          onProjectDialog={(repo, kind) => {
+            actions.selectOverview(repo);
+            setProjectDialog({ repo, kind });
+          }}
         />
         <section className="projects-detail" data-app-surface="main" aria-label="Project details">
           {main}
