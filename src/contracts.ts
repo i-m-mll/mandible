@@ -810,7 +810,58 @@ export interface SessionSummary {
 export interface SessionDescendant extends SessionSummary {
   parent_id: string;
   depth: number;
+  /** The task description the parent gave when it spawned this child, when the provider records one. */
+  task: string | null;
+  model: string | null;
 }
+
+/**
+ * An issue a session touches: by an explicit session link, or by a work unit
+ * the session or one of its descendants holds for it.
+ */
+export type SessionOverviewIssue = IssueStateFacts & {
+  issue_id: string;
+  short_id: string;
+  title: string;
+  kind: string;
+  /** Explicit session links to this issue; empty when it is reached only through a work unit. */
+  link_types: string[];
+  last_seen_at: number | null;
+  created_at: number;
+  work_units: { id: string; repo_id: string; branch: string | null; kind: string; state: WorkUnitState; created_at: number }[];
+};
+
+export type SessionOverviewConversation = {
+  id: string;
+  source: string;
+  title: string;
+  session_id: string;
+  started_at: string;
+  ended_at: string | null;
+  block_count: number;
+  model: string | null;
+  branch: string | null;
+  cwd: string | null;
+};
+
+/** `GET /api/sessions/:id/overview` for a ref naming one session. */
+export type SessionOverview = {
+  as_of: number;
+  status: "resolved";
+  session: SessionSummary;
+  children: { items: SessionDescendant[]; truncated: boolean; depth_limit: number; count_limit: number };
+  /** Issues with an open or committed work unit first, then the rest, each group by last activity, newest first. */
+  issues: { items: SessionOverviewIssue[] };
+  conversations: { limit: number; items: SessionOverviewConversation[] };
+};
+
+/** `GET /api/sessions/:id/overview` for a prefix naming several sessions. */
+export type SessionOverviewAmbiguous = {
+  as_of: number;
+  status: "ambiguous";
+  truncated: boolean;
+  candidates: SessionSummary[];
+};
 
 export type WorkUnitLiveness = {
   state: LivenessState;

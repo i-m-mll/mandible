@@ -218,9 +218,12 @@ function recordOpening(db: Db, conversationId: string, opening: TranscriptOpenin
 export function linkIngestedConversation(
   db: Db,
   conversation: { id: string; source: ConversationSource; session_id: string },
-  batch: Pick<ParseResult, "parent" | "opening" | "createdByAgent">,
+  batch: Pick<ParseResult, "parent" | "opening" | "createdByAgent" | "spawnTasks">,
 ): { gap: LineageGapKind | null; affected: LineageEvidence[] } {
   const gapBefore = lineageGapOf(db, conversation.id);
+  const recordSpawnTask = db.prepare(`INSERT INTO subagent_spawn_tasks (source, session_id, agent_id, task)
+    VALUES (?, ?, ?, ?) ON CONFLICT DO NOTHING`);
+  for (const spawn of batch.spawnTasks) recordSpawnTask.run(conversation.source, conversation.session_id, spawn.agentId, spawn.task);
   if (batch.createdByAgent) {
     db.prepare("UPDATE conversations SET agent_created = 1 WHERE id = ?").run(conversation.id);
   }

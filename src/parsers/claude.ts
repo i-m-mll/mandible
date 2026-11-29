@@ -15,6 +15,7 @@ import type {
   IncrementalParseInput,
   ParserSourceSnapshot,
   ParseResult,
+  SpawnTask,
 } from "./types.js";
 import type { ConversationParent } from "../conversation-lineage.js";
 import { attachTranscriptChatItem, firstUserMessageOpening } from "./types.js";
@@ -356,6 +357,7 @@ export class ClaudeParser implements ConversationParser {
     const toolUseMap = new Map<string, number>();
     const toolNameMap = new Map<string, string>();
     const agentCalls = new Map<string, {metadata:BlockMetadata; description?:string}>();
+    const spawnTasks: SpawnTask[] = [];
     const commands = new Map<string, string>();
     const chatPartsByBlock = new Map<number, ChatContentPart[]>();
 
@@ -418,6 +420,10 @@ export class ClaudeParser implements ConversationParser {
                   ...(agentResult.description || agentCall?.description ? {labelHint:agentResult.description || agentCall?.description} : {})}]
                 : undefined;
               if (agentCall && targets) agentCall.metadata.display_tool_targets = targets;
+              const spawnTask = agentResult?.description || agentCall?.description;
+              if (targets && spawnTask && agentCall?.metadata.display_tool_operation_kind !== 'subagent-resume') {
+                spawnTasks.push({agentId:targets[0].agentId, task:spawnTask});
+              }
               blocks.push({
                 type: "tool_result",
                 role: "tool",
@@ -716,6 +722,7 @@ export class ClaudeParser implements ConversationParser {
       parent: lineage.parent,
       opening: firstUserMessageOpening(blocks, options.baseBlockCount === 0),
       createdByAgent: false,
+      spawnTasks,
       blocks,
       ...(options.sourceSnapshot ? { sourceSnapshot: options.sourceSnapshot } : {}),
       ...(providerTitle ? { providerTitle: title } : {}),

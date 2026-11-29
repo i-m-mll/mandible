@@ -88,13 +88,14 @@ import { DetailPaneShell } from '../components/shared/DetailPaneShell';
 import { TerminalPane } from '../components/console/TerminalPane';
 import { ManagedConversationStopButton, ManagedConversationControlActions, ManagedConversationControlFields, useManagedConversationControlState } from '../chat/ManagedConversationControls';
 import { IssuePill } from '../components/shared/IssuePill';
+import { useSessionOverview } from '../session/useSessionOverview';
 import {
   ChatOverlay,
   ChatFailureNotice,
   NewChatProviderPicker,
-  ChatActivity,
+  ChatAgents,
+  ChatIssues,
   ChatPreview,
-  ChatSessionOverview,
   ChatEntityLinkBoundary,
   ChatSurface,
   ContextUsageRing,
@@ -108,7 +109,6 @@ import {
   chatSpawnFailureNotice,
   reduceNewChatDraft,
   type ChatPreviewTarget,
-  type ChatActivityItem,
   type ChatFailureNoticeModel,
   type NewChatDraft,
   type NewChatProvider,
@@ -270,7 +270,7 @@ export function conversationLoadFailure(
 export type ConversationRightSidebarViewState = {
   conversationId: string;
   previewTarget: ChatPreviewTarget | null;
-  tab: 'overview' | 'preview' | 'activity';
+  tab: 'issues' | 'agents' | 'preview';
 };
 
 export function scopeConversationRightSidebar(
@@ -279,7 +279,7 @@ export function scopeConversationRightSidebar(
 ): ConversationRightSidebarViewState {
   return state.conversationId === conversationId
     ? state
-    : { conversationId, previewTarget: null, tab: 'overview' };
+    : { conversationId, previewTarget: null, tab: 'issues' };
 }
 
 type ChatDetailFrameProps = {
@@ -608,14 +608,6 @@ function getSessionTime(session: ConsoleSession): number {
   return session.started_at ?? session.created_at ?? 0;
 }
 
-function parseMetadata(json: string): Record<string, unknown> {
-  try {
-    return JSON.parse(json || '{}');
-  } catch {
-    return {};
-  }
-}
-
 type ChatSelection =
   | { type: 'conversation'; id: string }
   | { type: 'session'; id: string }
@@ -851,82 +843,6 @@ function formatActivityDuration(seconds: number | null): string | null {
   if (seconds == null) return null;
   if (seconds < 60) return `${seconds}s`;
   return `${Math.floor(seconds / 60)}m ${seconds % 60}s`;
-}
-
-function taskLabelFromBlock(block: ConversationBlock): string | null {
-  const metadata = parseMetadata(block.metadata_json);
-  if (metadata.tool_name !== 'Task') return null;
-  const input = metadata.tool_input;
-  if (!input || typeof input !== 'object') return null;
-  const record = input as Record<string, unknown>;
-  const description = typeof record.description === 'string' ? record.description.trim() : '';
-  const subagentType = typeof record.subagent_type === 'string' ? record.subagent_type.trim() : '';
-  return description || subagentType || null;
-}
-
-function buildSubagentActivityItems(
-  children: ConversationChild[],
-  parentBlocks: ConversationBlock[],
-  onNavigate: (id: string) => void,
-): ChatActivityItem[] {
-  const taskLabels = parentBlocks
-    .filter((block) => block.type === 'tool_use')
-    .map(taskLabelFromBlock)
-    .filter((label): label is string => Boolean(label));
-
-  return children.map((child, index) => {
-    const duration = formatActivityDuration(child.duration_seconds);
-    const meta = [
-      `${child.block_count} blocks`,
-      duration,
-      child.model,
-    ].filter((value): value is string => Boolean(value));
-    const fallbackLabel = child.agent_id ? `agent-${child.agent_id}` : stripMarkdownText(child.title) || 'Subagent';
-    return {
-      id: child.id,
-      icon: 'subagentActivity',
-      label: truncate(taskLabels[index] ?? fallbackLabel, 80),
-      status: child.status,
-      meta,
-      onActivate: () => onNavigate(child.id),
-    };
-  });
-}
-
-function formatCompactNumber(value: number | null | undefined): string | null {
-  if (value == null || !Number.isFinite(value)) return null;
-  if (value >= 1000) return `${Math.round(value / 1000)}k`;
-  return String(value);
-}
-
-function workflowActivityStatus(workflow: WorkflowRun): ChatActivityItem['status'] {
-  if (workflow.warnings.length > 0 || workflow.status === 'warning') return 'error';
-  if (workflow.status === 'failed') return 'error';
-  if (workflow.status === 'completed') return 'finished';
-  if (workflow.status === 'running') return 'active';
-  return 'waiting';
-}
-
-function buildWorkflowActivityItems(
-  workflows: WorkflowRun[],
-  onOpen: (id: string) => void,
-): ChatActivityItem[] {
-  return workflows.map((workflow) => {
-    const progress = `${workflow.completed_workers}/${workflow.total_workers}`;
-    const tokens = formatCompactNumber(workflow.total_tokens);
-    return {
-      id: workflow.id,
-      icon: 'workflow',
-      label: truncate(workflow.workflow_name || workflow.provider_run_id, 80),
-      status: workflowActivityStatus(workflow),
-      meta: [
-        progress,
-        tokens ? `${tokens} tok` : null,
-        workflow.warnings.length > 0 ? 'warning' : null,
-      ].filter((value): value is string => Boolean(value)),
-      onActivate: () => onOpen(workflow.id),
-    };
-  });
 }
 
 function WorkflowRunDialog({
@@ -1267,7 +1183,7 @@ export function ConversationDetail({
   const [rightSidebarViewState, setRightSidebarViewState] = useState<ConversationRightSidebarViewState>({
     conversationId,
     previewTarget: null,
-    tab: 'overview',
+    tab: 'issues',
   });
   const [rightSidebarState, updateRightSidebarState] = useAppRightSidebarState('chat', { open: true, width: 420 }, {
     minWidth: CHAT_DETAIL_PREVIEW_MIN_WIDTH,
@@ -1666,7 +1582,7 @@ export function ConversationDetail({
 
   useEffect(() => {
     if (rightSidebarViewState.conversationId !== conversationId) {
-      setRightSidebarViewState({ conversationId, previewTarget: null, tab: 'overview' });
+      setRightSidebarViewState({ conversationId, previewTarget: null, tab: 'issues' });
     }
   }, [conversationId, rightSidebarViewState.conversationId]);
 
@@ -1973,13 +1889,10 @@ export function ConversationDetail({
     [historyEvents, liveProjection, control],
   );
   const providerStreaming = conversationExecutionState(control).isExecuting;
-  const activityItems = useMemo(
-    () => [
-      ...buildSubagentActivityItems(conversation?.children ?? [], blocks, navigateFromActivity),
-      ...buildWorkflowActivityItems(workflows, setActiveWorkflowId),
-    ],
-    [blocks, conversation?.children, navigateFromActivity, workflows],
-  );
+  const overviewSessionRef = control?.conversation_id === conversationId
+    ? control.provider_session_id ?? conversation?.session_id ?? null
+    : conversation?.session_id ?? null;
+  const sessionOverview = useSessionOverview(rightSidebarState.open ? overviewSessionRef : null);
   const rightSidebarDescriptor = useMemo(() => conversation ? ({
     id: 'chat-right-sidebar',
     kind: 'tabs' as const,
@@ -1992,21 +1905,28 @@ export function ConversationDetail({
     onWidthChange: (width: number) => updateRightSidebarState({ width }),
     activeTab: currentRightSidebarViewState.tab,
     onActiveTabChange: (tab: string) => setRightSidebarViewState((current) => ({
-      ...(current.conversationId === conversationId ? current : { conversationId, previewTarget: null, tab: 'overview' as const }),
-      tab: tab === 'preview' ? 'preview' : tab === 'activity' ? 'activity' : 'overview',
+      ...(current.conversationId === conversationId ? current : { conversationId, previewTarget: null, tab: 'issues' as const }),
+      tab: tab === 'preview' ? 'preview' : tab === 'agents' ? 'agents' : 'issues',
     })),
     tabs: [
       {
-        id: 'overview',
-        label: 'Session Overview',
-        icon: 'conversationOverview' as const,
+        id: 'issues',
+        label: 'Issues',
+        icon: 'issues' as const,
         scrollOwner: 'detail' as const,
-        content: <ChatSessionOverview
-          providerSessionId={control?.conversation_id === conversationId
-            ? control.provider_session_id ?? conversation.session_id ?? null
-            : conversation.session_id ?? null}
+        content: <ChatIssues load={sessionOverview} linkAction={chatEntityLinkAction} onPreview={previewInRightSidebar} />,
+      },
+      {
+        id: 'agents',
+        label: 'Agents',
+        icon: 'subagentActivity' as const,
+        scrollOwner: 'detail' as const,
+        content: <ChatAgents
+          load={sessionOverview}
+          runs={workflows}
+          onOpenRun={setActiveWorkflowId}
           conversationId={conversationId}
-          managedConversation={{ conversation, control, spawn: creationReceipt ?? null }}
+          onOpenConversation={navigateFromActivity}
         />,
       },
       {
@@ -2016,15 +1936,8 @@ export function ConversationDetail({
         scrollOwner: 'detail' as const,
         content: <ChatPreview target={currentRightSidebarViewState.previewTarget} />,
       },
-      {
-        id: 'activity',
-        label: 'Activity',
-        icon: 'conversationActivity' as const,
-        scrollOwner: 'detail' as const,
-        content: <ChatActivity items={activityItems} />,
-      },
     ],
-  }) : null, [activityItems, conversation, conversationId, control, creationReceipt, currentRightSidebarViewState, rightSidebarState, updateRightSidebarState]);
+  }) : null, [chatEntityLinkAction, conversation, conversationId, currentRightSidebarViewState, navigateFromActivity, previewInRightSidebar, rightSidebarState, sessionOverview, updateRightSidebarState, workflows]);
   useRegisterAppRightSidebar(rightSidebarDescriptor);
   const isReadOnlyChild = Boolean(conversation?.is_sidechain || conversation?.parent_conversation_id);
   const activeWorkflow = useMemo(

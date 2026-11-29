@@ -1,9 +1,14 @@
-import { migratedMemoryDb } from './helpers/ledger-fixtures.js';
+import fs from "node:fs";
+import path from "node:path";
+import { insertRawLedgerIssue, insertRawLedgerProject, migratedMemoryDb } from './helpers/ledger-fixtures.js';
+import { testRuntimeRoot } from "./helpers/runtime-isolation.js";
 // GET /api/sessions/:id/overview: one overview for any session alias of any
 // provider, with or without a process attachment, children from lineage.
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
+import { linkIngestedConversation } from "../src/conversation-lineage.js";
 import { setDb, type Db } from "../src/db.js";
+import { ClaudeParser } from "../src/parsers/claude.js";
 import { SessionRegistry } from "../src/registry.js";
 import { registerSessionRoutes } from "../src/routes/sessions.js";
 import { Router } from "../src/server.js";
@@ -36,11 +41,12 @@ function conversation(input: {
   parent?: { row: string; session_id: string } | null;
   agent_id?: string | null;
   started_at?: string;
+  model?: string | null;
 }): void {
   db.prepare(`
     INSERT INTO conversations (id, source, source_path, source_hash, source_mtime, title, started_at, session_id,
-                               parent_conversation_id, parent_source, parent_session_id, is_sidechain, agent_id)
-    VALUES (?, ?, ?, 'hash', 0, ?, ?, ?, ?, ?, ?, ?, ?)
+                               parent_conversation_id, parent_source, parent_session_id, is_sidechain, agent_id, model)
+    VALUES (?, ?, ?, 'hash', 0, ?, ?, ?, ?, ?, ?, ?, ?, ?)
   `).run(
     input.id,
     input.source ?? "codex",
@@ -53,6 +59,7 @@ function conversation(input: {
     input.parent?.session_id ?? null,
     input.agent_id && input.parent?.session_id === input.session_id ? 1 : 0,
     input.agent_id ?? null,
+    input.model ?? null,
   );
 }
 
@@ -68,11 +75,6 @@ describe("GET /api/sessions/:id/overview", () => {
     conversation({ id: "c-row", session_id: CHILD, parent: { row: "p-row", session_id: PARENT } });
     conversation({ id: "c2-row", session_id: SECOND_CHILD, parent: { row: "p-dup", session_id: PARENT } });
     conversation({ id: "g-row", session_id: GRANDCHILD, parent: { row: "c-row", session_id: CHILD } });
-    db.prepare(`
-      INSERT INTO work_units (id, issue_id, repo_id, state, worker_provider_session_id, created_at)
-      VALUES ('wu-child', 'abc1234', 'mandible', 'committed', ?, 1000)
-    `).run(GRANDCHILD);
-
     const { status, body } = await overview(PARENT);
 
     expect(status).toBe(200);
@@ -83,7 +85,6 @@ describe("GET /api/sessions/:id/overview", () => {
       [`agent:codex:${GRANDCHILD}`, `agent:codex:${CHILD}`, 2],
     ]);
     for (const child of body.children.items) expect(["live", "stopped", "unknown"]).toContain(child.liveness);
-    expect(body.work_units.items.map((unit: any) => unit.id)).toEqual(["wu-child"]);
     expect(JSON.stringify(body)).not.toContain("available");
   });
 
@@ -114,6 +115,71 @@ describe("GET /api/sessions/:id/overview", () => {
     expect(child.status).toBe(200);
     expect(child.body.session).toMatchObject({ id: `agent:claude:${CLAUDE_SESSION}:${SUBAGENT}`, conversation_id: "sub-row", process: null });
     expect(child.body.children.items).toEqual([]);
+  });
+
+  it("lists each touched issue once with its work units nested, issues being worked first, then by recency", async () => {
+    conversation({ id: "p-row", session_id: PARENT });
+    conversation({ id: "c-row", session_id: CHILD, parent: { row: "p-row", session_id: PARENT } });
+    conversation({ id: "g-row", session_id: GRANDCHILD, parent: { row: "c-row", session_id: CHILD } });
+    const project = insertRawLedgerProject(db, { name: "mandible" });
+    for (const id of ["aaaaaaa1", "bbbbbbb1", "ccccccc1", "ddddddd1", "eeeeeee1"]) insertRawLedgerIssue(db, { id, projectId: project });
+    const link = db.prepare(`INSERT INTO ledger_session_issue_links (session_id, issue_id, link_type, created_at, last_seen_at)
+      VALUES (?, ?, ?, ?, ?)`);
+    link.run(`agent:codex:${PARENT}`, "aaaaaaa1", "worked_on", 100, 3000);
+    link.run(`agent:codex:${PARENT}`, "aaaaaaa1", "coordinates", 200, 2500);
+    link.run(`agent:codex:${PARENT}`, "bbbbbbb1", "worked_on", 100, 5000);
+    link.run(`agent:codex:${PARENT}`, "ddddddd1", "worked_on", 100, 1000);
+    link.run(`agent:codex:${CHILD}`, "eeeeeee1", "worked_on", 100, 9000);
+    const unit = db.prepare(`INSERT INTO work_units (id, issue_id, ledger_issue_id, repo_id, branch, kind, state, worker_provider_session_id, created_at)
+      VALUES (?, ?, ?, 'mandible', ?, 'feature', ?, ?, ?)`);
+    unit.run("wu-grandchild", "ccccccc", "ccccccc1", "feature/c", "committed", GRANDCHILD, 2000);
+    unit.run("wu-old", "ddddddd", "ddddddd1", "feature/d-old", "abandoned", PARENT, 800);
+    unit.run("wu-child", "ddddddd", "ddddddd1", "feature/d", "open", CHILD, 900);
+    unit.run("wu-stranger", "bbbbbbb", "bbbbbbb1", "feature/b", "open", "unrelated-session", 4000);
+
+    const { body } = await overview(PARENT);
+
+    expect(body).not.toHaveProperty("linked_issues");
+    expect(body).not.toHaveProperty("work_units");
+    expect(body.issues.items.map((issue: any) => issue.issue_id)).toEqual(["ccccccc1", "ddddddd1", "bbbbbbb1", "aaaaaaa1"]);
+    const [reached, worked, , linked] = body.issues.items;
+    expect(reached).toMatchObject({ short_id: "ccccccc", link_types: [], last_seen_at: null, claimed: true });
+    expect(reached.work_units).toEqual([
+      { id: "wu-grandchild", repo_id: "mandible", branch: "feature/c", kind: "feature", state: "committed", created_at: 2000 },
+    ]);
+    expect(worked.work_units.map((unit: any) => [unit.id, unit.state])).toEqual([["wu-child", "open"], ["wu-old", "abandoned"]]);
+    expect(linked.link_types.sort()).toEqual(["coordinates", "worked_on"]);
+    expect(linked).toMatchObject({ last_seen_at: 3000, work_units: [] });
+  });
+
+  it("gives each Claude subagent the description its spawn call gave and its model", async () => {
+    const file = path.join(testRuntimeRoot, "home", ".claude/projects/overview", `${CLAUDE_SESSION}.jsonl`);
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    const at = (second: number) => `2026-10-01T10:00:0${second}Z`;
+    fs.writeFileSync(file, [
+      { uuid: "u1", type: "user", timestamp: at(0), sessionId: CLAUDE_SESSION, message: { role: "user", content: "Start" } },
+      { uuid: "a1", parentUuid: "u1", type: "assistant", timestamp: at(1), sessionId: CLAUDE_SESSION, message: { id: "m1", role: "assistant",
+        stop_reason: "tool_use", content: [{ type: "tool_use", id: "toolu_1", name: "Agent",
+          input: { description: "Survey the parsers", prompt: "I am your parent. Read every parser and report." } }] } },
+      { uuid: "r1", parentUuid: "a1", type: "user", timestamp: at(2), sessionId: CLAUDE_SESSION,
+        toolUseResult: { agentId: SUBAGENT, description: "Survey the parsers", status: "async_launched" },
+        message: { role: "user", content: [{ type: "tool_result", tool_use_id: "toolu_1", content: "Launched" }] } },
+    ].map((record) => JSON.stringify(record)).join("\n") + "\n");
+    const parsed = await new ClaudeParser().parse(file);
+    if (!parsed) throw new Error("fixture failed to parse");
+    conversation({ id: "main-row", session_id: CLAUDE_SESSION, source: "claude_code" });
+    conversation({ id: "sub-row", session_id: CLAUDE_SESSION, source: "claude_code", agent_id: SUBAGENT, model: "claude-sonnet-5-5",
+      parent: { row: "main-row", session_id: CLAUDE_SESSION } });
+    conversation({ id: "quiet-row", session_id: CLAUDE_SESSION, source: "claude_code", agent_id: "b0b0b0b0b0b0b0b0b",
+      parent: { row: "main-row", session_id: CLAUDE_SESSION }, started_at: "2026-10-01T10:00:05Z" });
+    linkIngestedConversation(db, { ...parsed.conversation, id: "main-row" }, parsed);
+
+    const { body } = await overview(CLAUDE_SESSION);
+
+    expect(body.children.items.map((child: any) => [child.id, child.task, child.model])).toEqual([
+      [`agent:claude:${CLAUDE_SESSION}:${SUBAGENT}`, "Survey the parsers", "claude-sonnet-5-5"],
+      [`agent:claude:${CLAUDE_SESSION}:b0b0b0b0b0b0b0b0b`, null, null],
+    ]);
   });
 
   it("resolves a unique prefix, lists the sessions an ambiguous prefix names, and 404s an unknown ref", async () => {

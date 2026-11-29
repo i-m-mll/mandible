@@ -3,6 +3,7 @@ import { parseIssueRefTarget } from '../../../../src/ledger/authored-references'
 import { StatusIndicator } from '@window-shell/react/indicators';
 import { issueRouteHref, resolveResourceRef } from '../../resource-refs';
 import type { StatusEntry } from './status';
+import { appTip } from './AppHoverTips';
 
 type IssuePillProps = {
   /** Any issue ref: `<id>` or `<project>/<id>`, as stored or authored. */
@@ -100,14 +101,16 @@ export function IssuePill({ issueRef, context, layout = 'pill' }: IssuePillProps
 
 /**
  * A linked issue as a row: its id pill and its title, with its state when the row knows it. `onOpen` lets the host
- * open the issue in place; otherwise the link navigates.
+ * open the issue in place; otherwise the link navigates through the app's link handling.
  */
-export function IssueReferenceRow({ href, label, title, state, compact = false, onOpen }: {
+export function IssueReferenceRow({ href, label, title, state, tip, compact = false, onOpen }: {
   href: string;
   /** The issue's id, qualified with its project when that is not the context's. */
   label: string;
   title: string;
   state?: StatusEntry;
+  /** The row's hover tip; a compact row, which may cut its title short, tips its id and title by default. */
+  tip?: string;
   compact?: boolean;
   onOpen?(): void;
 }): JSX.Element {
@@ -115,13 +118,12 @@ export function IssueReferenceRow({ href, label, title, state, compact = false, 
     <a
       className={`issue-reference-row${compact ? ' issue-reference-row--compact' : ''}`}
       href={href}
-      onClick={(event) => {
-        event.stopPropagation();
-        if (!onOpen) return;
+      onClick={onOpen && ((event) => {
+        if (event.defaultPrevented || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
         event.preventDefault();
         onOpen();
-      }}
-      title={title ? `${label} ${title}` : label}
+      })}
+      {...appTip(tip ?? (compact && title ? `${label} ${title}` : undefined))}
     >
       {state && <StatusIndicator entry={state} display="icon" />}
       <span className="issue-pill issue-pill__id">{label}</span>
