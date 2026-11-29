@@ -22,6 +22,7 @@ import { navigateTo } from '../../routing';
 import { authReviewHref } from '../auth-review-navigation';
 import type { FeedbackCollection } from './collection-model';
 import { TrackedBriefingDocumentContent } from './TrackedBriefingDocumentPanel';
+import { DiffStat } from '../../components/shared/DiffStat';
 
 type BriefingGroupDetailProps = {
   group: BriefingGroup;
@@ -77,16 +78,6 @@ function withRemovedMembers(
   return result;
 }
 
-function LinesChanged({ additions, deletions }: { additions: number | null; deletions: number | null }) {
-  if (additions === null && deletions === null) return null;
-  return (
-    <>
-      {additions !== null ? <span className="auth-change-file__added" aria-label={`${additions} added`}>+{additions}</span> : null}
-      {deletions !== null ? <span className="auth-change-file__deleted" aria-label={`${deletions} removed`}>−{deletions}</span> : null}
-    </>
-  );
-}
-
 function mergedCounts(files: TrackedBriefingProposal['files']) {
   const sum = (key: 'additions' | 'deletions') => {
     const counted = files.flatMap(file => file[key] ?? []);
@@ -111,7 +102,7 @@ function CustodyChangeCount({ change }: { change: BriefingGroupDocumentChange })
   }, queryClient).data?.stats;
   if (change.kind === 'added') return <SidebarItemBadge ariaLabel="Added document">+1</SidebarItemBadge>;
   if (change.kind === 'removed') return <SidebarItemBadge ariaLabel="Removed document">−1</SidebarItemBadge>;
-  return stats ? <LinesChanged additions={stats.added} deletions={stats.removed} /> : null;
+  return stats ? <DiffStat additions={stats.added} deletions={stats.removed} /> : null;
 }
 
 function groupLeafId(entry: BriefingBundleLeaf) {
@@ -223,7 +214,7 @@ export function BriefingGroupDetail({
             )}
             {hasDraft ? <span className="briefing-group-detail__draft-dot" {...appTip('Unsent comments')} /> : null}
             {change ? <CustodyChangeCount change={change} /> : null}
-            {match ? <LinesChanged {...mergedCounts(files)} /> : null}
+            {match ? <DiffStat {...mergedCounts(files)} /> : null}
           </>}
         />
         {openTracked && tracked && !match ? <TrackedBriefingDocumentContent document={tracked} /> : null}
@@ -298,7 +289,7 @@ export function BriefingGroupDetail({
                     selected={selectedUpdateId === proposal.request_id} ariaPressed={selectedUpdateId === proposal.request_id}
                     onSelect={() => selectPending(proposal.request_id)}
                     badges={<><SidebarItemBadge><DocumentCount count={proposal.members.length} /></SidebarItemBadge>
-                      <LinesChanged {...mergedCounts(proposal.files ?? [])} /></>}
+                      <DiffStat {...mergedCounts(proposal.files ?? [])} /></>}
                     actions={<ContextualAction presentation="compact" aria-label="Open the request"
                       {...appTip('Open the request')} onClick={() => navigateTo(href)}><Icon name="openLink" /></ContextualAction>}
                   />

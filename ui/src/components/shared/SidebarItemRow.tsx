@@ -9,7 +9,7 @@ import { ContextualAction } from './ContextualAction';
 import { OfficialProviderMark, type OfficialProviderMarkKind } from './OfficialProviderMark';
 import { SidebarReorderHandle } from './SidebarReorderHandle';
 import { SIDEBAR_TREE_PRIMARY, useSidebarTreeRow } from './SidebarTree';
-import { badgeToneStyle, type BadgeTone } from './vocabulary';
+import { badgeToneStyle, vocabularyCue, type BadgeTone, type Vocabulary } from './vocabulary';
 import type { SidebarDragSource, SidebarReorderBinding } from './sidebar-order';
 
 type SidebarItemRowProps = {
@@ -169,6 +169,15 @@ export function SidebarItemBadge({
       {children}
     </span>
   );
+}
+
+/** A row's badge for one value of a closed vocabulary; nothing for the vocabulary's assumed value. */
+export function VocabularyBadge<Value extends string>({ vocabulary, value }: {
+  vocabulary: Vocabulary<Value>;
+  value: Value;
+}): JSX.Element | null {
+  const cue = vocabularyCue(vocabulary, value);
+  return cue ? <SidebarItemBadge tone={cue.tone}>{cue.label}</SidebarItemBadge> : null;
 }
 
 type SidebarItemProvider = {

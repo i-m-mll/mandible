@@ -543,16 +543,6 @@
   font: 600 var(--text-md)/1.35 var(--font-mono);
 }
 
-.auth-change-breakdown__totals .auth-change-breakdown__added,
-.auth-change-file__added {
-  color: var(--diff-added-fg);
-}
-
-.auth-change-breakdown__totals .auth-change-breakdown__deleted,
-.auth-change-file__deleted {
-  color: var(--diff-removed-fg);
-}
-
 .auth-change-breakdown__tabs {
   display: flex;
   flex: none;

@@ -22,6 +22,7 @@ import { CompactActivityRow } from '../shared/ChatDisclosure';
 import { presentTool, toolInputObject, type ToolPresentation } from './toolPresentation';
 import { StatusIndicator } from '@window-shell/react/indicators';
 import { STATES } from '../shared/status';
+import { DiffStat } from '../shared/DiffStat';
 
 type ToolUseBlockProps = {
   toolName: string;
@@ -313,7 +314,7 @@ function ToolCard({
     <div className="tool-card__body">
       {semanticInput && <ActivityPayloadBox className="tool-card__input-wrapper">
         {requestMetadata}
-        {diffStats ? <div className="tool-card__diff-stats">+{diffStats.additions} / -{diffStats.deletions}</div> : null}
+        {diffStats ? <div className="tool-card__diff-stats"><DiffStat additions={diffStats.additions} deletions={diffStats.deletions} /></div> : null}
         {renderInputPanel()}
       </ActivityPayloadBox>}
       {result && visibleResult
