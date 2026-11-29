@@ -21,8 +21,13 @@ import { INTERFACE_NOTE_CHANGED_EVENT } from "../../src/interface-notes/contract
 import type { IssueStateFacts, ResolveRefResponse, SessionDescendant, SessionSummary } from '../../src/contracts';
 import type { DiffFilePair, GitChangeFile } from '../../src/contracts';
 import type { RequestReviewDraft, ReviewDraftMutation, ReviewDraftStamp } from "../../src/feedback/request-draft-types";
-import type { RepoCompareResult } from '../../src/repo-scanner';
-export type { RepoCompareResult } from '../../src/repo-scanner';
+import type { RepoCommitDetail, RepoCommitPage, RepoCompareRequest, RepoCompareResult } from '../../src/repo-scanner';
+export type {
+  RepoCommit, RepoCommitClassification, RepoCommitDetail, RepoCommitFacts, RepoCommitPage,
+  RepoCompareMode, RepoCompareRequest, RepoCompareResult,
+} from '../../src/repo-scanner';
+import type { RepoBranchLinks } from '../../src/repo-links';
+export type { RepoBranchLinks, RepoLinkedAuthRequest, RepoLinkedIssue, RepoLinkedSession } from '../../src/repo-links';
 import type { EntityKind } from '../../src/app-routes';
 export type { SessionDescendant, SessionSummary } from '../../src/contracts';
 import { browserSessionFetch } from './client-auth-token';
@@ -260,33 +265,6 @@ export type InstructionDeliverySettings = {
     stderr: string;
   }>;
 };
-
-export type RepoCommitClassification = 'unique' | 'pre-branch-point' | 'merged-elsewhere';
-
-export type RepoCommit = {
-  hash: string;
-  short_hash: string;
-  message: string;
-  author: string;
-  date: string;
-  parents: string[];
-  classification: RepoCommitClassification;
-  is_pre_branch_point: boolean;
-  is_merged_elsewhere: boolean;
-};
-
-export type RepoCommitPage = {
-  repo_root: string;
-  branch: string;
-  default_branch: string;
-  merge_base: string | null;
-  commits: RepoCommit[];
-  total: number;
-  limit: number;
-  offset: number;
-};
-
-export type RepoCompareMode = 'merge-base' | 'range';
 
 export type RepoAuditClassification =
   | 'safe_candidate'
@@ -1181,6 +1159,12 @@ export async function getRepos<T>(): Promise<T[]> {
   return normalizeList(payload);
 }
 
+/** The issues, approval requests and sessions joined to each scanned branch through its work units. */
+export async function getRepoLinks(): Promise<RepoBranchLinks[]> {
+  const response = await apiGet('/api/repos/links');
+  return (await response.json()) as RepoBranchLinks[];
+}
+
 export async function getRepoBranches<T>(repoId: string): Promise<T[]> {
   const payload = await cachedApiGetJson<ApiList<T>>(
     `/api/repos/${encodeURIComponent(repoId)}/branches`,
@@ -1189,24 +1173,28 @@ export async function getRepoBranches<T>(repoId: string): Promise<T[]> {
   return normalizeList(payload);
 }
 
+/** A page of a branch's commits, newest first; with `q`, a page of the commits matching that commit search. */
 export async function getRepoBranchCommits(
   repoId: string,
   branch: string,
-  params: { limit?: number; offset?: number } = {},
+  params: { limit?: number; offset?: number; q?: string } = {},
+  signal?: AbortSignal,
 ): Promise<RepoCommitPage> {
   const response = await apiGet(
     `/api/repos/${encodeURIComponent(repoId)}/branches/${encodeURIComponent(branch)}/commits${buildQuery(params)}`,
+    { signal },
   );
   return (await response.json()) as RepoCommitPage;
 }
 
-export async function getRepoCompare(
-  repoId: string,
-  params: { from: string; to: string; mode?: RepoCompareMode },
-): Promise<RepoCompareResult> {
-  const response = await apiGet(
-    `/api/repos/${encodeURIComponent(repoId)}/compare${buildQuery(params)}`,
-  );
+/** One commit by hash or branch name; a branch name reads its tip. */
+export async function getRepoCommit(repoId: string, rev: string, signal?: AbortSignal): Promise<RepoCommitDetail> {
+  const response = await apiGet(`/api/repos/${encodeURIComponent(repoId)}/commits/${encodeURIComponent(rev)}`, { signal });
+  return (await response.json()) as RepoCommitDetail;
+}
+
+export async function getRepoCompare(repoId: string, request: RepoCompareRequest, signal?: AbortSignal): Promise<RepoCompareResult> {
+  const response = await apiGet(`/api/repos/${encodeURIComponent(repoId)}/compare${buildQuery(request)}`, { signal });
   return (await response.json()) as RepoCompareResult;
 }
 

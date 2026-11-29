@@ -1,4 +1,4 @@
-import { RepoScanner, type BranchData } from "../repo-scanner.js";
+import { RepoScanner, type BranchData, type RepoCompareRequest } from "../repo-scanner.js";
 import { buildRepoAudit } from "../repo-audit.js";
 import { startPushSession, pushSingleRepo, getPushStatus, type PushScope } from "../push-manager.js";
 import type { RouteRegistrar } from "../server.js";
@@ -9,9 +9,9 @@ import { getDb } from "../db.js";
 import { chooseProjectFolder } from "../project-folder-dialog.js";
 import * as z from "zod";
 import { isGitObjectId, readGitFilePair } from "../git-change-review.js";
+import { listRepoBranchLinks } from "../repo-links.js";
 
 type BranchSort = "recency" | "name" | "activity";
-type CompareMode = "merge-base" | "range";
 
 function parseBranchSort(value: string | undefined): BranchSort {
   if (value === "name" || value === "activity") {
@@ -41,8 +41,12 @@ function parsePositiveInteger(value: string | undefined, fallback: number): numb
   return parsed;
 }
 
-function parseCompareMode(value: string | undefined): CompareMode {
-  return value === "range" ? "range" : "merge-base";
+function parseCompareRequest(mode: string | undefined, from: string | undefined, to: string | undefined): RepoCompareRequest | string {
+  if (!to) return "missing compare endpoint to";
+  if (mode === "commit") return { mode, to };
+  if (mode !== "merge-base" && mode !== "pair") return "compare mode must be merge-base, pair or commit";
+  if (!from) return "missing compare endpoint from";
+  return { mode, from, to };
 }
 
 export function filterAndSortBranches(
@@ -104,6 +108,10 @@ export function registerRepoRoutes(
     const filtered = includeExcluded ? visible : visible.filter((r) => !r.excluded);
     sendJson(res, 200, filtered);
   }, { operation: { id: "get:/api/repos", effects: ["ledger:read"], requestSchema: null, reportingCategory: null }, fileRpc: "allow" });
+
+  server.get("/api/repos/links", (_req, res) => {
+    sendJson(res, 200, listRepoBranchLinks(getDb()));
+  }, { operation: { id: "get:/api/repos/links", effects: ["ledger:read"], requestSchema: null, reportingCategory: null }, fileRpc: "deny" });
 
   server.put("/api/repos/:id", (req, res) => {
     const id = req.params.id;
@@ -229,7 +237,8 @@ export function registerRepoRoutes(
     }
     const limit = parsePositiveInteger(queryString(req, "limit"), 50);
     const offset = parsePositiveInteger(queryString(req, "offset"), 0);
-    sendJson(res, 200, await repoScanner.getCommits(repo.root, branch, { limit, offset }));
+    const q = queryString(req, "q");
+    sendJson(res, 200, await repoScanner.getCommits(repo.root, branch, { limit, offset, q }));
   }, { operation: { id: "get:/api/repos/:id/branches/:branch/commits", effects: ["process:external"], requestSchema: null, reportingCategory: null }, fileRpc: "deny" });
 
   server.get("/api/repos/:id/compare", async (req, res) => {
@@ -244,16 +253,28 @@ export function registerRepoRoutes(
       return;
     }
 
-    const from = queryString(req, "from");
-    const to = queryString(req, "to");
-    if (!from || !to) {
-      sendJson(res, 400, { error: "missing compare endpoints" });
+    const request = parseCompareRequest(queryString(req, "mode"), queryString(req, "from"), queryString(req, "to"));
+    if (typeof request === "string") {
+      sendJson(res, 400, { error: request });
       return;
     }
-    const mode = parseCompareMode(queryString(req, "mode"));
-    try { sendJson(res, 200, await repoScanner.compareRefs(repo.root, from, to, mode)); }
+    try { sendJson(res, 200, await repoScanner.compareRefs(repo.root, request)); }
     catch (error) { sendJson(res, 400, { error: error instanceof Error ? error.message : "Unable to compare commits." }); }
   }, { operation: { id: "get:/api/repos/:id/compare", effects: ["process:external"], requestSchema: null, reportingCategory: null }, fileRpc: "deny" });
+
+  server.get("/api/repos/:id/commits/:rev", async (req, res) => {
+    const repo = resolveRepo(req.params.id ?? "");
+    if (!repo) {
+      sendJson(res, 404, { error: "repo not found" });
+      return;
+    }
+    const commit = await repoScanner.getCommit(repo.root, req.params.rev ?? "");
+    if (!commit) {
+      sendJson(res, 404, { error: "commit not found" });
+      return;
+    }
+    sendJson(res, 200, commit);
+  }, { operation: { id: "get:/api/repos/:id/commits/:rev", effects: ["process:external"], requestSchema: null, reportingCategory: null }, fileRpc: "deny" });
 
   server.get("/api/repos/:id/compare/file", async (req, res) => {
     const repo = resolveRepo(req.params.id);
