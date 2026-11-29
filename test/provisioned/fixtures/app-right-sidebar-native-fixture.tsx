@@ -131,6 +131,7 @@ function Harness({ surface }: { surface: Surface }): JSX.Element {
   const [rightPreview, setRightPreview] = useState<number | null>(null);
   const toggleRef = useRef<HTMLButtonElement>(null);
   const [host, setHost] = useState<HTMLDivElement | null>(null);
+  const [rightHeaderHost, setRightHeaderHost] = useState<HTMLDivElement | null>(null);
   const [headerOwners, setHeaderOwners] = useState(0);
   const registerFrameHeader = useCallback(() => { setHeaderOwners(n => n + 1); return () => setHeaderOwners(n => n - 1); }, []);
   const [leftWidth, setLeftWidth] = useState(280);
@@ -194,9 +195,9 @@ function Harness({ surface }: { surface: Surface }): JSX.Element {
     rightSidebar: { ...descriptor, width: rightPreview ?? descriptor.width },
   });
   return (
-    <div className={`app-shell ${railMode === 'icons' ? 'app-shell--rail-icons' : ''} native-fixture native-fixture--${surface}`} style={{ '--app-rail-width': `${railWidth}px`, '--app-view-sidebar-width': `${left.size}px`, '--app-right-sidebar-width': `${layout.size}px` }}>
+    <div className={`app-shell ${railMode === 'icons' ? 'app-shell--rail-icons' : ''} native-fixture native-fixture--${surface}`} style={{ '--app-rail-width': `${railWidth}px`, '--app-view-sidebar-width': `${left.size}px`, '--app-right-sidebar-width': `${layout.size}px`, '--app-right-sidebar-effective-width': `${layout.size}px` }}>
       <AppShellProvider value={{ active: true, rightSidebar: descriptor, frameHeaderHost: host, registerFrameHeader, registerRightSidebar: () => () => undefined, updateRightSidebar: () => undefined, registerInitialRouteLoad: () => undefined, setViewSidebarWidth: (width) => { if (width !== null) setLeftWidth(width); }, viewSidebarLayout: left, previewViewSidebarWidth: setLeftPreview }}>
-      <AppFrame commands={frameCommands({ viewSidebarOpen: left.open, onViewSidebarToggle: () => setViewSidebarOpen(open => !open), rightSidebarLabel: descriptor.ariaLabel, rightSidebarOpen: layout.open, onRightSidebarOpenChange: setOpen })} chromeAppearance={chromeAppearance} headerHostRef={setHost} hasMainHeader={headerOwners > 0} viewSidebarAvailable viewSidebarOpen={left.open} rightSidebarAvailable rightSidebarOpen={layout.open} rightToggleRef={toggleRef} onNavigationWidthChange={setNavigationWidth} rail={<aside className="shell-frame__rail shell-scroll-rail app-rail" data-axis="y"><nav className="app-rail__nav" aria-label="Main navigation"><a className="app-rail__item" href="/console" aria-label="Chats"><TestIcon kind="chat" />{railMode === 'both' ? <span>Chats</span> : null}</a></nav></aside>}>
+      <AppFrame commands={frameCommands({ viewSidebarOpen: left.open, onViewSidebarToggle: () => setViewSidebarOpen(open => !open), rightSidebarLabel: descriptor.ariaLabel, rightSidebarOpen: layout.open, onRightSidebarOpenChange: setOpen })} chromeAppearance={chromeAppearance} headerHostRef={setHost} rightHeaderHostRef={setRightHeaderHost} hasMainHeader={headerOwners > 0} viewSidebarAvailable viewSidebarOpen={left.open} rightSidebarAvailable rightSidebarOpen={layout.open} rightToggleRef={toggleRef} onNavigationWidthChange={setNavigationWidth} rail={<aside className="shell-frame__rail shell-scroll-rail app-rail" data-axis="y"><nav className="app-rail__nav" aria-label="Main navigation"><a className="app-rail__item" href="/console" aria-label="Chats"><TestIcon kind="chat" />{railMode === 'both' ? <span>Chats</span> : null}</a></nav></aside>}>
         <main className={`app-content app-content--${surface}`}>
           <div className="fixture-split">
           <ViewSidebar storageKey="fixture-left" defaultWidth={280} minWidth={118} hidden={!viewSidebarOpen} ariaLabel="Fixture"><div data-paint-probe-content>Left content</div></ViewSidebar>
@@ -205,7 +206,7 @@ function Harness({ surface }: { surface: Surface }): JSX.Element {
           {surface === 'console' || surface === 'chat' ? <button type="button" data-stream-update onClick={() => setStreamRevision(value => value + 1)}>Stream update {streamRevision}</button> : null}
           {surface === 'chat' ? <div data-title-errors data-deterministic-retry={String(deterministic.retryable)} data-transient-retry={String(transient.retryable)}>{deterministic.message}|{transient.message}</div> : null}
         </main>
-        <AppRightSidebarSurface closeFocusRef={toggleRef} descriptor={descriptor} onOpenChange={setOpen} layout={layout} onPreviewWidth={setRightPreview} />
+        <AppRightSidebarSurface closeFocusRef={toggleRef} descriptor={descriptor} onOpenChange={setOpen} layout={layout} headerHost={rightHeaderHost} onPreviewWidth={setRightPreview} />
       </AppFrame>
       </AppShellProvider>
     </div>

@@ -93,7 +93,7 @@
   background: var(--surface-chrome);
 }
 .app-frame__right-header { display: flex; flex: 1 1 0; min-width: 0; height: 100%; }
-.app-frame__right-header:empty { display: none; }
+.app-frame__right-header:is([hidden], :empty) { display: none; }
 .app-frame__right-header > .tab-line { flex: 1 1 0; padding-inline: 4px; }
 .app-frame__right-header .tab-line__tabs { min-height: 0; }
 .app-frame__right .app-right-sidebar-toggle { margin: 0 0 0 auto; }

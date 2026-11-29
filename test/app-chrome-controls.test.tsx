@@ -11,7 +11,7 @@ afterEach(() => { cleanup(); vi.useRealTimers(); });
 it('uses shared quick tips on the right sidebar pane tabs while retaining tab semantics and navigation', async () => {
   function Header() {
     const [layout, onLayoutChange] = useState<PaneLayout>(SINGLE_PANE);
-    return <><AppHoverTips /><AppRightSidebarSurface onOpenChange={() => undefined} onPreviewWidth={() => undefined}
+    return <><AppHoverTips /><AppRightSidebarSurface headerHost={null} onOpenChange={() => undefined} onPreviewWidth={() => undefined}
       layout={{ open: true, size: 360, min: 300, max: 720, presentation: 'dock' }}
       descriptor={{ id: 'review', ariaLabel: 'Review details',
         open: true, width: 360, onOpenChange: () => undefined, onWidthChange: () => undefined,

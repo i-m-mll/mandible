@@ -54,7 +54,7 @@ export function AppFrame({ commands, chromeAppearance, rail, layoutClassName = '
       </div>
       <div className="shell-frame__cell app-frame__main-header" data-separated={hasMainHeader || undefined} ref={headerHostRef} />
       {rightSidebarAvailable ? <div className="shell-frame__cell app-frame__right" data-separated={hasMainHeader || rightSidebarOpen || undefined}>
-        <div className="app-frame__right-header" ref={rightHeaderHostRef} />
+        <div className="app-frame__right-header" ref={rightHeaderHostRef} hidden={!rightSidebarOpen} />
         <AppRightSidebarToggleButton command={rightSidebarCommand} buttonRef={rightToggleRef} open={rightSidebarOpen} />
       </div> : null}
     </header>

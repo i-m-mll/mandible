@@ -52,7 +52,7 @@ function Harness() {
     <button onClick={() => setRevision(n => n + 1)}>Reconcile</button>
     <span aria-label="Liquid Glass available">{String(liquidGlassRegular)}</span>
     <output aria-label="Chosen item">{chosen}</output>
-    <AppFrame commands={frameCommands({ rightSidebarOpen: open, onRightSidebarOpenChange: setOpen })} rail={null} headerHostRef={setHost} hasMainHeader={owners > 0} viewSidebarAvailable={false} viewSidebarOpen={false} rightSidebarAvailable rightSidebarOpen={open}>
+    <AppFrame commands={frameCommands({ rightSidebarOpen: open, onRightSidebarOpenChange: setOpen })} rail={null} headerHostRef={setHost} rightHeaderHostRef={null} hasMainHeader={owners > 0} viewSidebarAvailable={false} viewSidebarOpen={false} rightSidebarAvailable rightSidebarOpen={open}>
       <section hidden={route !== 'chat'}>
         <AppShellProvider value={{ ...context, active: route === 'chat' }}>
           <Selection.Provider value={`selected-${revision}`}>

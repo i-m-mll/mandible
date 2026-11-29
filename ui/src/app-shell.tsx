@@ -532,7 +532,7 @@ export function AppRightSidebarSurface({
       ) : null}
       {resolved.panes.map((pane, position) => (
         <AppRightSidebarPane key={keys[position]!.key} descriptor={descriptor} pane={pane} tabLine={tabLine}
-          tabLineHost={position === 0 && layout.open ? headerHost : null} move={moveFor(pane)} onActivate={activate} />
+          tabLineHost={position === 0 ? headerHost : null} move={moveFor(pane)} onActivate={activate} />
       ))}
       {upper && upperSize !== undefined ? (
         <ResizeSeparator className="app-right-sidebar__split" label={`Resize ${descriptor.ariaLabel} panes`}
