@@ -4,6 +4,87 @@
   padding: 14px 32px 24px;
 }
 
+@media (max-width: 900px) {
+  .projects-overview .detail-pane-shell__body { padding: 12px 16px 20px; }
+}
+
+.projects-overview__path,
+.projects-overview__marker {
+  color: var(--text-muted);
+  font-size: 12px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  min-width: 0;
+}
+
+.projects-overview__branch {
+  align-items: center;
+  margin: 0 -8px;
+  padding: 3px 8px;
+  border-radius: 6px;
+  cursor: pointer;
+}
+
+.projects-overview__branch:hover { background: var(--neutral-alpha-04); }
+
+.projects-overview__branch .reference-row__top { min-width: 0; }
+
+.projects-overview__branch-name {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--text-primary);
+  font: inherit;
+  font-size: 13px;
+  text-align: left;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.projects-overview__issue {
+  flex: 1 1 0;
+  min-width: 0;
+  overflow: hidden;
+  color: var(--text-muted);
+  font-size: 12px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.projects-overview__badge {
+  color: var(--text-muted);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+
+.projects-overview__dialog { width: min(420px, 100%); }
+
+.projects-overview__dialog-form {
+  display: grid;
+  gap: 10px;
+}
+
+.projects-overview__dialog-input {
+  min-width: 0;
+  padding: 6px 8px;
+  border: 1px solid var(--neutral-alpha-12);
+  border-radius: 6px;
+  background: var(--bg-input, transparent);
+  color: var(--text-primary);
+  font: inherit;
+}
+
+.projects-overview__dialog-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
 .projects-audit__content {
   display: grid;
   gap: 14px;
@@ -19,7 +100,6 @@
 
 .projects-audit__actions > .detail-pane-notice { flex: 1; }
 
-.projects-audit__intro,
 .projects-audit__maintenance-note,
 .projects-audit-entry__reason,
 .projects-audit-entry__disabled,

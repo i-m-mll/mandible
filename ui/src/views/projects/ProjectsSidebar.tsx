@@ -16,6 +16,7 @@ import { BRANCH_DECLARATION, type BranchRow } from '../../types/entity-metadata'
 import { VIEW_SIDEBAR_GEOMETRY } from '../../view-sidebar-geometry';
 import type { ProjectsLinks } from './projects-links';
 import { isProtectedBranch, repoTitle, unpushedCount, type Repo, type RepoBranch } from './projects-model';
+import { projectCommands } from './project-commands';
 import { isBranchBase, type CompareBase, type ProjectsActions, type ProjectsSelection } from './projects-state';
 
 /** The id of a branch's sidebar row. Git branch names contain no colon. */
@@ -114,43 +115,19 @@ export function ProjectsSidebar(props: ProjectsSidebarProps): JSX.Element {
   const canPushAll = canPerformOperation(instance, 'POST', '/api/repos/push', { scope: 'all_ahead' });
   const selectedId = selection.kind === 'branch' ? branchRowId(selection.repo, selection.branch) : null;
 
-  const projectCommands = (repo: Repo): MandibleCommand[] => {
+  const projectMenu = (repo: Repo): MandibleCommand[] => {
     const title = repoTitle(repo);
-    const path = `/api/repos/${encodeURIComponent(repo.id)}`;
-    const reason = (method: string, route: string, body?: unknown) => unavailable(canPerformOperation(instance, method, route, body));
-    const state = (blocked: string | null) => (blocked ? { enabled: false as const, reason: blocked } : { enabled: true as const });
-    return [
-      {
-        id: `projects.push:${repo.id}`, title: 'Push', label: `Push ${title}`,
-        ...state(reason('POST', `${path}/push`, { scope: 'current' })),
-        run: () => { void actions.pushRepo(repo.id); },
+    const commands = projectCommands({
+      repo, instance, actions,
+      rename: () => {
+        const name = window.prompt('Rename project', title)?.trim();
+        if (name && name !== title) void actions.updateRepo(repo.id, { name });
       },
-      {
-        id: `projects.rename:${repo.id}`, title: 'Rename', label: `Rename ${title}`,
-        ...state(reason('PUT', path, { name: title })),
-        run: () => {
-          const name = window.prompt('Rename project', title)?.trim();
-          if (name && name !== title) void actions.updateRepo(repo.id, { name });
-        },
+      remove: () => {
+        if (window.confirm(`Remove ${title} from Mandible?`)) void actions.removeRepo(repo.id);
       },
-      {
-        id: `projects.exclude:${repo.id}`, title: repo.excluded ? 'Include' : 'Exclude', label: `${repo.excluded ? 'Include' : 'Exclude'} ${title}`,
-        ...state(reason('PUT', path, { excluded: !repo.excluded })),
-        run: () => { void actions.updateRepo(repo.id, { excluded: !repo.excluded }); },
-      },
-      {
-        id: `projects.rescan:${repo.id}`, title: 'Rescan', label: 'Rescan projects',
-        ...state(reason('POST', '/api/repos/scan')),
-        run: () => { void actions.rescan(); },
-      },
-      {
-        id: `projects.remove:${repo.id}`, title: 'Remove', label: `Remove ${title}`,
-        ...state(reason('DELETE', path)),
-        run: () => {
-          if (window.confirm(`Remove ${title} from Mandible?`)) void actions.removeRepo(repo.id);
-        },
-      },
-    ];
+    });
+    return [commands.push, commands.rename, commands.exclude, commands.rescan, commands.remove];
   };
 
   const branchCommands = (row: BranchRow, branch: RepoBranch, base: CompareBase | null): MandibleCommand[] => {
@@ -246,7 +223,7 @@ export function ProjectsSidebar(props: ProjectsSidebarProps): JSX.Element {
               icon: <Icon name="info" size={14} />,
               onSelect: () => actions.selectOverview(repoId),
             },
-            overflow: repo ? { label: `Project actions for ${label}`, commands: projectCommands(repo) } : undefined,
+            overflow: repo ? { label: `Project actions for ${label}`, commands: projectMenu(repo) } : undefined,
           };
         }}
         renderRow={(row, place) => {
