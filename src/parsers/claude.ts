@@ -60,6 +60,7 @@ interface ClaudeRecord {
   aiTitle?: string;
   customTitle?: string;
   message?: ClaudeMessage;
+  params?: unknown;
   timestamp?: string;
   sessionId?: string;
   session_id?: string;
@@ -216,6 +217,14 @@ function claudeTranscriptLineage(
  * The provider-authored session id the parser would assign, read from the
  * transcript's prefix without parsing it. Null when the prefix carries none.
  */
+/** The reasoning effort a transcript record names: an api-request's `params.output_config.effort`. */
+export function claudeRecordEffort(record: { type?: unknown; params?: unknown }): string | null {
+  if (record.type !== "api-request" || !record.params || typeof record.params !== "object") return null;
+  const config = (record.params as { output_config?: unknown }).output_config;
+  const effort = config && typeof config === "object" ? (config as { effort?: unknown }).effort : undefined;
+  return typeof effort === "string" && effort ? effort : null;
+}
+
 export async function loadClaudeNativeSessionId(filePath: string): Promise<string | null> {
   const record = await findJsonlRecord<ClaudeRecord>(
     filePath,
@@ -289,6 +298,7 @@ export class ClaudeParser implements ConversationParser {
     let branch: string | null = null;
     let cliVersion: string | null = null;
     let model: string | null = null;
+    let effort: string | null = null;
     let startedAt = "";
     let endedAt: string | null = null;
     let generatedProviderTitle = "";
@@ -313,6 +323,7 @@ export class ClaudeParser implements ConversationParser {
       if (!model && rec.type === "assistant" && rec.message?.model) {
         model = rec.message.model;
       }
+      effort = claudeRecordEffort(rec) ?? effort;
     }
 
     // Fallback session ID from filename
@@ -735,6 +746,7 @@ export class ClaudeParser implements ConversationParser {
         cwd,
         branch,
         model,
+        effort,
         cli_version: cliVersion,
         is_sidechain: Boolean(subagentPath || hasSidechainRecord || indexEntry?.isSidechain),
         agent_id: lineage.agentId,

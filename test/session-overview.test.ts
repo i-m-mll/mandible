@@ -11,6 +11,7 @@ import { setDb, type Db } from "../src/db.js";
 import { ClaudeParser } from "../src/parsers/claude.js";
 import { CodexParser } from "../src/parsers/codex.js";
 import { backfillCodexSpawnTasks, backfillSubagentSpawnTasks } from "../src/conversations/spawn-task-backfill.js";
+import { backfillConversationEffort } from "../src/conversations/effort-backfill.js";
 import { sessionDisplayName } from "../src/session-name.js";
 import SqliteDatabase from "../src/sqlite.js";
 import { SessionRegistry } from "../src/registry.js";
@@ -240,6 +241,56 @@ describe("GET /api/sessions/:id/overview", () => {
       ["registry_labels", "Dirac"],
       ["rlrmp2 experiment ledger archaeology", "archaeologist"],
     ]);
+  });
+
+  it.each(["ingestion", "backfill"] as const)("gives each child the effort of its latest turn, recorded by %s, and null when its provider names none", async (path_) => {
+    const root = path.join(testRuntimeRoot, `effort-${path_}`);
+    const rollout = path.join(root, `rollout-2026-11-27T01-50-59-${CHILD}.jsonl`);
+    const claude = path.join(root, "agent-a0a0a0a0a0a0a0a0a.jsonl");
+    const quiet = path.join(root, "agent-b0b0b0b0b0b0b0b0b.jsonl");
+    fs.mkdirSync(root, { recursive: true });
+    const jsonl = (records: unknown[]) => records.map((record) => JSON.stringify(record)).join("\n") + "\n";
+    const reply = (text: string) => ({ type: "response_item", timestamp: "2026-11-27T06:51:01.000Z",
+      payload: { type: "message", role: "assistant", content: [{ type: "output_text", text }] } });
+    fs.writeFileSync(rollout, jsonl([
+      { type: "session_meta", timestamp: "2026-11-27T06:50:59.000Z", payload: { id: CHILD, cwd: "/tmp/project" } },
+      { type: "turn_context", timestamp: "2026-11-27T06:51:00.000Z", payload: { model: "gpt-6.2-sol", effort: "low" } },
+      reply("first"),
+      { type: "turn_context", timestamp: "2026-11-27T06:52:00.000Z", payload: { model: "gpt-6.2-sol", effort: "xhigh" } },
+      reply("x".repeat(600_000)),
+    ]));
+    const user = (uuid: string) => ({ uuid, type: "user", timestamp: "2026-10-01T10:00:01Z", sessionId: CLAUDE_SESSION, isSidechain: true,
+      message: { role: "user", content: "Check one parser." } });
+    fs.writeFileSync(claude, jsonl([
+      user("u1"),
+      { type: "api-request", timestamp: "2026-10-01T10:00:02Z", sessionId: CLAUDE_SESSION, params: { model: "claude-opus-5-5", output_config: { effort: "medium" } } },
+      user("u2"),
+    ]));
+    fs.writeFileSync(quiet, jsonl([user("u3")]));
+    conversation({ id: "p-row", session_id: PARENT });
+    conversation({ id: "c-row", session_id: CHILD, parent: { row: "p-row", session_id: PARENT } });
+    conversation({ id: "main-row", session_id: CLAUDE_SESSION, source: "claude_code" });
+    conversation({ id: "a-row", session_id: CLAUDE_SESSION, source: "claude_code", agent_id: "a0a0a0a0a0a0a0a0a",
+      parent: { row: "main-row", session_id: CLAUDE_SESSION } });
+    conversation({ id: "b-row", session_id: CLAUDE_SESSION, source: "claude_code", agent_id: "b0b0b0b0b0b0b0b0b",
+      parent: { row: "main-row", session_id: CLAUDE_SESSION }, started_at: "2026-10-01T10:00:05Z" });
+    const files: Array<[string, string, ClaudeParser | CodexParser]> = [
+      ["c-row", rollout, new CodexParser()], ["a-row", claude, new ClaudeParser()], ["b-row", quiet, new ClaudeParser()],
+    ];
+    for (const [id, file] of files) db.prepare("UPDATE conversations SET source_path = ? WHERE id = ?").run(file, id);
+    if (path_ === "ingestion") {
+      for (const [id, file, parser] of files) {
+        const parsed = await parser.parse(file);
+        if (!parsed) throw new Error("fixture failed to parse");
+        db.prepare("UPDATE conversations SET effort = ? WHERE id = ?").run(parsed.conversation.effort, id);
+      }
+    } else {
+      expect(await backfillConversationEffort(db)).toMatchObject({ conversations: 3, unreadable: 0, recorded: 2 });
+    }
+
+    const effort = async (ref: string) => (await overview(ref)).body.children.items.map((child: any) => child.effort);
+    expect(await effort(PARENT)).toEqual(["xhigh"]);
+    expect(await effort(CLAUDE_SESSION)).toEqual(["medium", null]);
   });
 
   it("names a session by its task's first line, then its title, then its agent, then its short id, never its provider", () => {

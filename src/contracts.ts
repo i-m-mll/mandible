@@ -811,6 +811,8 @@ export interface SessionDescendant extends SessionSummary {
   parent_id: string;
   depth: number;
   model: string | null;
+  /** The reasoning effort of the conversation's latest turn, where its provider records one. */
+  effort: string | null;
 }
 
 /**

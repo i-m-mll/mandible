@@ -48,6 +48,7 @@ import {
   createFreshSchemaBaseline,
   USER_SETTINGS_SCHEMA_SQL,
   SUBAGENT_SPAWN_TASKS_SCHEMA_SQL,
+  CONVERSATION_EFFORT_COLUMN_SQL,
 } from "./db-baseline.js";
 import type { Db } from "./db.js";
 import { AUTH_SNAPSHOT_SHAPE_V212, AUTH_SNAPSHOT_SHAPE_V221, AUTH_SNAPSHOT_SHAPE_V238, AUTH_SNAPSHOT_SHAPE_V240, authRequestSnapshot } from "./auth-request-snapshot.js";
@@ -2557,6 +2558,7 @@ export const MIGRATIONS: readonly Migration[] = [
        SELECT ${AUTH_LIFECYCLE_EVENT_COLUMNS}, review_submission_id FROM auth_request_lifecycle_events_v264`,
     "DROP TABLE auth_request_lifecycle_events_v264",
   ] },
+  { version: 266, name: "conversation_effort", statements: [CONVERSATION_EFFORT_COLUMN_SQL] },
 ];
 
 /**

@@ -30,12 +30,12 @@ export async function backfillSubagentSpawnTasksOnce(
   db: Db,
   cooperate?: () => Promise<void>,
 ): Promise<{ claude: SpawnTaskBackfillResult | null; codex: CodexSpawnTaskBackfillResult | null } | null> {
-  const claude = await runOnce(db, BACKFILL_MARKER, () => backfillSubagentSpawnTasks(db, cooperate));
-  const codex = await runOnce(db, CODEX_BACKFILL_MARKER, async () => backfillCodexSpawnTasks(db));
+  const claude = await runBackfillOnce(db, BACKFILL_MARKER, () => backfillSubagentSpawnTasks(db, cooperate));
+  const codex = await runBackfillOnce(db, CODEX_BACKFILL_MARKER, async () => backfillCodexSpawnTasks(db));
   return claude || codex ? { claude, codex } : null;
 }
 
-async function runOnce<T extends object>(db: Db, marker: string, run: () => Promise<T>): Promise<T | null> {
+export async function runBackfillOnce<T extends object>(db: Db, marker: string, run: () => Promise<T>): Promise<T | null> {
   if (db.prepare("SELECT 1 FROM meta WHERE key = ?").get(marker)) return null;
   const result = await run();
   db.prepare("INSERT INTO meta (key, value) VALUES (?, ?) ON CONFLICT(key) DO NOTHING")

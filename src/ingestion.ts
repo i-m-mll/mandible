@@ -54,6 +54,7 @@ import { CURRENT_CONVERSATION_SOURCE_EPOCHS } from "./conversations/source-types
 import { readConversationSourceReadiness, type ConversationSourceReadiness } from "./conversations/source-readiness.js";
 import { backfillConversationLineageOnce } from "./conversations/lineage-backfill.js";
 import { backfillSubagentSpawnTasksOnce } from "./conversations/spawn-task-backfill.js";
+import { backfillConversationEffortOnce } from "./conversations/effort-backfill.js";
 import { sparseConversationBlockId, getConversationStructureCache } from "./conversations/structure-cache.js";
 
 // --- Watch configuration ---
@@ -675,6 +676,7 @@ type ExistingConversationRow = {
   cwd: string | null;
   branch: string | null;
   model: string | null;
+  effort: string | null;
   cli_version: string | null;
   distinct_identity_projection_detached: number;
   actual_count: number;
@@ -2213,6 +2215,7 @@ function mergeAppendConversationMetadata(
       cwd: existing.cwd ?? result.conversation.cwd,
       branch: existing.branch ?? result.conversation.branch,
       model: result.conversation.model ?? existing.model,
+      effort: result.conversation.effort ?? existing.effort,
       cli_version: result.conversation.cli_version ?? existing.cli_version,
     },
     parent: result.parent,
@@ -2465,6 +2468,7 @@ function selectConversationsAtPath(db: ReturnType<typeof getDb>, filePath: strin
       c.cwd,
       c.branch,
       c.model,
+      c.effort,
       c.cli_version,
       EXISTS (
         SELECT 1
@@ -3103,13 +3107,13 @@ async function ingestFilePass(
         INSERT INTO conversations (
           id, source, source_path, source_hash, source_mtime,
           title, summary, started_at, ended_at, block_count,
-          session_id, project_path, cwd, branch, model, cli_version,
+          session_id, project_path, cwd, branch, model, effort, cli_version,
           starred, tags, notes, is_sidechain, agent_id,
           created_at, updated_at
         ) VALUES (
           ?, ?, ?, ?, ?,
           ?, ?, ?, ?, ?,
-          ?, ?, ?, ?, ?, ?,
+          ?, ?, ?, ?, ?, ?, ?,
           ?, ?, ?, ?, ?,
           datetime('now'), datetime('now')
         )
@@ -3120,7 +3124,8 @@ async function ingestFilePass(
           started_at = excluded.started_at, ended_at = excluded.ended_at,
           block_count = excluded.block_count, session_id = excluded.session_id,
           project_path = excluded.project_path, cwd = excluded.cwd,
-          branch = excluded.branch, model = excluded.model, cli_version = excluded.cli_version,
+          branch = excluded.branch, model = excluded.model,
+          effort = excluded.effort, cli_version = excluded.cli_version,
           starred = excluded.starred, tags = excluded.tags, notes = excluded.notes,
           is_sidechain = MAX(conversations.is_sidechain, excluded.is_sidechain),
           agent_id = COALESCE(excluded.agent_id, conversations.agent_id),
@@ -3141,6 +3146,7 @@ async function ingestFilePass(
         result.conversation.cwd,
         result.conversation.branch,
         result.conversation.model,
+        result.conversation.effort,
         result.conversation.cli_version,
         metadata.starred,
         metadata.tags,
@@ -3569,6 +3575,8 @@ async function reconcile(runToken: number, options: ReconcileOptions = {}): Prom
     if (backfill) logger("info", "conversation_lineage_backfill", { ...backfill });
     const spawnTasks = await backfillSubagentSpawnTasksOnce(db, options.cooperate);
     if (spawnTasks) logger("info", "subagent_spawn_task_backfill", { ...spawnTasks });
+    const effort = await backfillConversationEffortOnce(db, options.cooperate);
+    if (effort) logger("info", "conversation_effort_backfill", { ...effort });
   }
 }
 
