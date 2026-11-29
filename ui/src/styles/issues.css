@@ -848,7 +848,6 @@
   }
 
   .auth-detail__aux-header {
-    align-items: flex-start;
     flex-wrap: wrap;
   }
 
