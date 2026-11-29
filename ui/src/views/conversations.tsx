@@ -74,9 +74,8 @@ import { applyConversationSse } from '../query/conversationSse';
 import { DetailPaneMenuTrigger } from '../components/shared/DetailPaneMenuTrigger';
 import { DetailPaneNotice } from '../components/shared/DetailPaneNotice';
 import { DetailPaneModal } from '../components/shared/DetailPaneModal';
-import { type ChatAttachment } from '../../../src/conversation-control/attachments';
 import { importAttachmentBatch } from '../chat/attachmentImport';
-import { AttachmentPill, AttachmentPillRow, AttachmentPreviewModal, attachmentKey } from '../components/shared/AttachmentPill';
+import { Composer } from '../components/shared/Composer';
 import {
   activateDraftAttachmentHighlights, adoptLegacyConsoleDraft, clearAcceptedDraft, getAttachmentDraftSnapshot,
   getDraftAttachmentHighlights,
@@ -1197,8 +1196,6 @@ export function ConversationDetail({
   const [attachmentBusy, setAttachmentBusy] = useState(false);
   const attachmentImportQueueRef = useRef<Promise<void>>(Promise.resolve());
   const pendingAttachmentImportsRef = useRef(0);
-  const [attachmentPreview, setAttachmentPreview] = useState<ChatAttachment | null>(null);
-  const attachmentPickerRef = useRef<HTMLInputElement>(null);
   const [continueBusy, setContinueBusy] = useState(false);
   const [continueError, setContinueError] = useState<string | null>(null);
   const [controlFailure, setControlFailure] = useState<ChatFailureNoticeModel | null>(null);
@@ -2248,13 +2245,6 @@ export function ConversationDetail({
     setSubmitIntent(intent);
   }, [sendBlocked, continueDraft, draftAttachments, control?.capability.kind, latestDagUuid, projectPendingIntent, submitIntent, conversationId, managedControlState.draft]);
 
-  const handleComposerKeyDown = useCallback((event: ReactKeyboardEvent<HTMLTextAreaElement>) => {
-    if (event.key !== 'Enter') return;
-    if (event.shiftKey && !event.metaKey && !event.ctrlKey) return;
-    event.preventDefault();
-    event.currentTarget.form?.requestSubmit();
-  }, []);
-
   const handleOpenExternally = useCallback(async () => {
     if (!conversation?.external_navigation) return;
     try {
@@ -2451,102 +2441,81 @@ export function ConversationDetail({
 
   // A read-only child transcript has no composer at all.
   const composerOverlay = isReadOnlyChild ? null : (
-      <div className="conv-compose" data-detail-pane-overlay-visual>
-        <ManagedConversationControlActions state={managedControlState} />
-        {draftAttachments.length > 0 && (
-          <AttachmentPillRow label="Draft attachments">
-            {draftAttachments.map((attachment, index) => (
-              <AttachmentPill key={`${attachmentKey(attachment)}:${index}`} attachment={attachment}
-                highlighted={attachment.kind === 'annotation' && highlightedAttachmentIds.has(attachment.id)}
-                onOpen={() => setAttachmentPreview(attachment)}
-                removeDisabled={Boolean(submitIntent && submitIntent.state !== 'failed')}
-                onRemove={() => { const result = removeDraftAttachment(conversationId, index); if (!result.ok) setContinueError(result.error); }} />
-            ))}
-          </AttachmentPillRow>
-        )}
-        <form id={`conversation-compose-${conversation.id}`} className="conv-compose__form" onSubmit={handleContinueSubmit}>
-          <textarea
-            className="conv-compose__input"
-            value={continueDraft}
-            onChange={(event) => { const result = setDraftText(conversationId, event.currentTarget.value); if (!result.ok) setContinueError(result.error); }}
-            onKeyDown={handleComposerKeyDown}
-            placeholder="Message..."
-            disabled={!canEditDraft}
-            rows={3}
-          />
-        </form>
-        <div className="conv-compose__controls">
-          <input ref={attachmentPickerRef} type="file" multiple hidden
-            accept="text/*,image/png,image/jpeg,image/webp,image/gif,.js,.jsx,.ts,.tsx,.json,.yaml,.yml,.toml,.py,.rs,.go,.sh,.sql,.md,.txt"
-            onChange={(event) => { importFiles(event.currentTarget.files ?? []); event.currentTarget.value = ''; }} />
-          <button type="button" className="conv-compose__add-attachment" aria-label="Add attachments" title="Add attachments"
-            disabled={!canImportAttachments || attachmentBusy} onClick={() => attachmentPickerRef.current?.click()}>
-            <Icon name="addAttachment" />
-          </button>
-          <div
-            ref={runOptionsGeometry.containerRef}
-            className={`conv-compose__runtime${runOptionsGeometry.overflowed ? ' conv-compose__runtime--run-options-overflow' : ''}`}
-          >
+    <Composer
+      formId={`conversation-compose-${conversation.id}`}
+      value={continueDraft}
+      onChange={(text) => { const result = setDraftText(conversationId, text); if (!result.ok) setContinueError(result.error); }}
+      onSubmit={handleContinueSubmit}
+      submitKey="enter"
+      placeholder="Message..."
+      disabled={!canEditDraft}
+      header={<ManagedConversationControlActions state={managedControlState} />}
+      attachments={{
+        items: draftAttachments,
+        highlighted: (attachment) => attachment.kind === 'annotation' && highlightedAttachmentIds.has(attachment.id),
+        removeDisabled: Boolean(submitIntent && submitIntent.state !== 'failed'),
+        onRemove: (index) => { const result = removeDraftAttachment(conversationId, index); if (!result.ok) setContinueError(result.error); },
+        onImport: importFiles,
+        importDisabled: !canImportAttachments || attachmentBusy,
+      }}
+      send={managedControlState.execution.canInterrupt || managedControlState.interruptPending
+        ? { kind: 'replaced', control: <ManagedConversationStopButton state={managedControlState} /> }
+        : {
+            kind: 'send',
+            label: controlPresentation?.submitLabel ?? 'Send',
+            busy: continueBusy,
+            disabled: continueBusy || attachmentBusy || Boolean(submitIntent && !['failed', 'uncertain'].includes(submitIntent.state)) || sendBlocked || (!continueDraft.trim() && !draftAttachments.length),
+          }}
+      controls={(
+        <div
+          ref={runOptionsGeometry.containerRef}
+          className={`conv-compose__runtime${runOptionsGeometry.overflowed ? ' conv-compose__runtime--run-options-overflow' : ''}`}
+        >
+          {hasRunOptions ? (
+            <div
+              ref={runOptionsGeometry.contentRef}
+              className="conv-compose__run-options-inline"
+              aria-label="Run options"
+              aria-hidden={runOptionsGeometry.overflowed ? 'true' : undefined}
+              inert={runOptionsGeometry.overflowed || undefined}
+            >
+              {renderRunOptionFields(true)}
+            </div>
+          ) : null}
+          <span ref={runOptionsGeometry.fixedRef} className="conv-compose__runtime-actions">
             {hasRunOptions ? (
-              <div
-                ref={runOptionsGeometry.contentRef}
-                className="conv-compose__run-options-inline"
-                aria-label="Run options"
-                aria-hidden={runOptionsGeometry.overflowed ? 'true' : undefined}
-                inert={runOptionsGeometry.overflowed || undefined}
-              >
-                {renderRunOptionFields(true)}
-              </div>
-            ) : null}
-            <span ref={runOptionsGeometry.fixedRef} className="conv-compose__runtime-actions">
-              {hasRunOptions ? (
-                <button
-                  ref={runOptionsTriggerRef}
-                  type="button"
-                  className="btn btn--ghost btn--sm conv-compose__run-options-trigger"
-                  data-overflow-trigger
-                  aria-haspopup="dialog"
-                  aria-expanded={composerControlsOpen}
-                  aria-label="Run options"
-                  title="Run options"
-                  onClick={() => setComposerControlsOpen((prev) => !prev)}
-                >
-                  <Icon name="more" />
-                </button>
-              ) : null}
-              <ContextUsageRing usage={usageSummary} size="sm" onClick={openUsage} />
-              {managedControlState.execution.canInterrupt || managedControlState.interruptPending ? (
-                <ManagedConversationStopButton state={managedControlState} />
-              ) : (
               <button
-                type="submit"
-                form={`conversation-compose-${conversation.id}`}
-                className="chat-circle-action conv-compose__send"
-                disabled={continueBusy || attachmentBusy || Boolean(submitIntent && !['failed', 'uncertain'].includes(submitIntent.state)) || sendBlocked || (!continueDraft.trim() && !draftAttachments.length)}
-                title={controlPresentation?.submitLabel ?? 'Send'}
-                aria-label={controlPresentation?.submitLabel ?? 'Send'}
+                ref={runOptionsTriggerRef}
+                type="button"
+                className="btn btn--ghost btn--sm conv-compose__run-options-trigger"
+                data-overflow-trigger
+                aria-haspopup="dialog"
+                aria-expanded={composerControlsOpen}
+                aria-label="Run options"
+                title="Run options"
+                onClick={() => setComposerControlsOpen((prev) => !prev)}
               >
-                {continueBusy ? <Icon name="pending" /> : <Icon name="chatSubmit" />}
+                <Icon name="more" />
               </button>
-              )}
-            </span>
-          </div>
+            ) : null}
+            <ContextUsageRing usage={usageSummary} size="sm" onClick={openUsage} />
+          </span>
         </div>
-        {composerControlsOpen && hasRunOptions && (
-          <div
-            ref={runOptionsMenuRef}
-            className="conv-compose__run-options app-anchored-menu"
-            role="dialog"
-            aria-label="Run options"
-            popover="manual"
-            style={runOptionsMenuStyle}
-          >
-            {renderRunOptionFields()}
-          </div>
-        )}
-        <AttachmentPreviewModal attachment={attachmentPreview} onClose={() => setAttachmentPreview(null)} />
-      </div>
-      );
+      )}
+      footer={composerControlsOpen && hasRunOptions ? (
+        <div
+          ref={runOptionsMenuRef}
+          className="conv-compose__run-options app-anchored-menu"
+          role="dialog"
+          aria-label="Run options"
+          popover="manual"
+          style={runOptionsMenuStyle}
+        >
+          {renderRunOptionFields()}
+        </div>
+      ) : null}
+    />
+  );
 
   const controlFailureNotice = controlFailure ? (
     <ChatFailureNotice
