@@ -47,46 +47,59 @@ export function IssueFooter({ view, detail, relationships, issueChildren, onOpen
   const tabs: DetailPaneFooterTab[] = [
     {
       id: 'sessions', label: 'Sessions', icon: 'chat',
-      summary: live > 0
-        ? { state: sessionState('live'), text: `${live} live · ${detail.sessions.length}` }
-        : { text: String(detail.sessions.length) },
-      panel: <SessionsPanel workUnits={detail.work_units} sessions={detail.sessions} onOpenSession={onOpenSession} />,
+      ...(detail.sessions.length || detail.work_units.length ? {
+        summary: live > 0
+          ? { state: sessionState('live'), text: `${live} live · ${detail.sessions.length}` }
+          : { text: String(detail.sessions.length) },
+        panel: <SessionsPanel workUnits={detail.work_units} sessions={detail.sessions} onOpenSession={onOpenSession} />,
+      } : { empty: true }),
     },
     {
-      id: 'prerequisites', label: 'Prerequisites', icon: 'workflow', summary: prerequisitesSummary(prerequisites),
-      panel: (
-        <div className="issue-footer__issue-rows">
-          {prerequisites.map((prerequisite) => (
-            <IssueRow key={prerequisite.id} issue={prerequisite} projectId={detail.project.id} state onOpenIssue={onOpenIssue} />
-          ))}
-        </div>
-      ),
+      id: 'prerequisites', label: 'Prerequisites', icon: 'workflow',
+      ...(prerequisites.length ? {
+        summary: prerequisitesSummary(prerequisites),
+        panel: (
+          <div className="issue-footer__issue-rows">
+            {prerequisites.map((prerequisite) => (
+              <IssueRow key={prerequisite.id} issue={prerequisite} projectId={detail.project.id} state onOpenIssue={onOpenIssue} />
+            ))}
+          </div>
+        ),
+      } : { empty: true }),
     },
     {
-      id: 'relationships', label: 'Relationships', icon: 'graph', summary: { text: String(relationships.length) },
-      panel: <RelationshipsPanel relationships={relationships} projectId={detail.project.id} onOpenIssue={onOpenIssue} />,
+      id: 'relationships', label: 'Relationships', icon: 'graph',
+      ...(relationships.length ? {
+        summary: { text: String(relationships.length) },
+        panel: <RelationshipsPanel relationships={relationships} projectId={detail.project.id} onOpenIssue={onOpenIssue} />,
+      } : { empty: true }),
     },
     {
-      id: 'children', label: 'Children', icon: 'issues', summary: { text: String(issueChildren.length) },
-      panel: (
-        <div className="issue-footer__issue-rows">
-          {issueChildren.map(({ id, related_issue: child }) => (
-            <IssueRow key={id} issue={child} projectId={detail.project.id} state onOpenIssue={onOpenIssue} />
-          ))}
-        </div>
-      ),
+      id: 'children', label: 'Children', icon: 'issues',
+      ...(issueChildren.length ? {
+        summary: { text: String(issueChildren.length) },
+        panel: (
+          <div className="issue-footer__issue-rows">
+            {issueChildren.map(({ id, related_issue: child }) => (
+              <IssueRow key={id} issue={child} projectId={detail.project.id} state onOpenIssue={onOpenIssue} />
+            ))}
+          </div>
+        ),
+      } : { empty: true }),
     },
     {
-      id: 'artifacts', label: 'Artifacts', icon: 'artifacts', summary: { text: String(artifacts.length) },
-      panel: <AssociatedArtifactList artifacts={artifacts} />,
+      id: 'artifacts', label: 'Artifacts', icon: 'artifacts',
+      ...(artifacts.length ? {
+        summary: { text: String(artifacts.length) },
+        panel: <AssociatedArtifactList artifacts={artifacts} />,
+      } : { empty: true }),
     },
   ];
   return <DetailPaneFooter view={view} tabs={tabs} ariaLabel="Issue footer" />;
 }
 
 /** Closed prerequisites out of all, done once every one is closed. */
-function prerequisitesSummary(prerequisites: readonly LedgerIssueSummaryRef[]): DetailPaneFooterTab['summary'] {
-  if (!prerequisites.length) return { text: '0' };
+function prerequisitesSummary(prerequisites: readonly LedgerIssueSummaryRef[]) {
   const closed = prerequisites.filter((prerequisite) => prerequisite.status !== 'open').length;
   return {
     state: closed === prerequisites.length ? STATES.step.done : STATES.step.waiting,

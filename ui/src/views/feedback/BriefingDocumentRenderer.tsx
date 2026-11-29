@@ -790,9 +790,11 @@ export function BriefingDocumentRenderer({
       footer={round?.valid ? {
         content: <DetailPaneFooter view="briefing" ariaLabel="Briefing footer" tabs={[{
           id: 'annotation-sets', label: 'Annotation sets', icon: 'annotate',
-          summary: { text: String(round.submission_overlays.length) },
-          panel: <AnnotationSets sets={round.submission_overlays} selectedId={selectedOverlayId}
-            onSelect={set => selectSubmissionOverlay(set.id === selectedOverlayId ? null : set)} />,
+          ...(round.submission_overlays.length ? {
+            summary: { text: String(round.submission_overlays.length) },
+            panel: <AnnotationSets sets={round.submission_overlays} selectedId={selectedOverlayId}
+              onSelect={set => selectSubmissionOverlay(set.id === selectedOverlayId ? null : set)} />,
+          } : { empty: true }),
         }]} />,
       } : undefined}
       overlays={(
@@ -841,7 +843,7 @@ export function BriefingDocumentRenderer({
         </>
       )}
     >
-      <DetailPaneReadingColumn metadata={metadata}>{body}</DetailPaneReadingColumn>
+      <DetailPaneReadingColumn metadata={metadata} prose>{body}</DetailPaneReadingColumn>
     </DetailPaneShell>
   );
 }

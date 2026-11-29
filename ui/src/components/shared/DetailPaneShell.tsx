@@ -127,13 +127,15 @@ function DetailPaneMetadataItems({ items }: { items: DetailPaneMetadata }): JSX.
  * `children`, all at one maximum width and one vertical gap. Wide content such as diffs, consoles and timelines
  * belongs outside it.
  */
-export function DetailPaneReadingColumn({ metadata, className, children }: {
+export function DetailPaneReadingColumn({ metadata, prose = false, className, children }: {
   metadata?: DetailPaneMetadata;
+  /** The body is unboxed prose, so a hairline separates it from the metadata line. */
+  prose?: boolean;
   className?: string;
   children?: ReactNode;
 }): JSX.Element {
   return (
-    <div className={classNames('detail-pane-reading-column', className)}>
+    <div className={classNames('detail-pane-reading-column', prose ? 'detail-pane-reading-column--prose' : undefined, className)}>
       {metadata && <DetailPaneMetadataItems items={metadata} />}
       {children}
     </div>

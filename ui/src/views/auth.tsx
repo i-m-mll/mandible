@@ -12,7 +12,7 @@ import { VIEW_SIDEBAR_GEOMETRY } from '../view-sidebar-geometry';
 import { IssuePill } from '../components/shared/IssuePill';
 import { AttributionIdentity, IdentityEvidenceMark, type IdentityEvidence } from '../components/shared/DetailHeaderIdentity';
 import { DetailPaneHeader } from '../components/shared/DetailPaneHeader';
-import { DetailPaneFooter, type DetailPaneFooterTab } from '../components/shared/DetailPaneFooter';
+import { DetailPaneFooter, type DetailPaneFooterSummary, type DetailPaneFooterTab } from '../components/shared/DetailPaneFooter';
 import { DetailPaneIconAction } from '../components/shared/DetailPaneIconAction';
 import { command, useRegisterCommands, type RegistryCommand } from '../commands';
 import { appTip } from '../components/shared/AppHoverTips';
@@ -273,7 +273,6 @@ function AuthPrerequisiteRows({ prerequisites, findRequest, onSelect }: {
   findRequest: FindRequest;
   onSelect: (id: string) => void;
 }) {
-  if (!prerequisites.length) return <div className="auth-footer__empty">No prerequisites</div>;
   return <div className="auth-footer__rows" role="group" aria-label="Request prerequisites">
     {prerequisites.map(prerequisite =>
       <AuthPrerequisiteRow key={prerequisite.id} prerequisite={prerequisite} findRequest={findRequest} onSelect={onSelect} />)}
@@ -281,8 +280,7 @@ function AuthPrerequisiteRows({ prerequisites, findRequest, onSelect }: {
 }
 
 /** Ready prerequisites out of all; done once every one is ready, failed when one can no longer become ready. */
-function prerequisitesSummary(prerequisites: readonly Prerequisite[]): DetailPaneFooterTab['summary'] {
-  if (!prerequisites.length) return { text: '0' };
+function prerequisitesSummary(prerequisites: readonly Prerequisite[]) {
   const ready = prerequisites.filter(prerequisite => prerequisite.ready).length;
   const blocked = prerequisites.some(prerequisite => !prerequisite.ready && prerequisite.state !== 'pending');
   return {
@@ -559,7 +557,7 @@ function useNow(ticking: boolean): number {
 }
 
 /** The run's state, and its elapsed time while it runs or its duration once it has finished. */
-function useAcceptanceSummary(acceptance: CandidateAcceptanceProjection | null): DetailPaneFooterTab['summary'] {
+function useAcceptanceSummary(acceptance: CandidateAcceptanceProjection | null): DetailPaneFooterSummary | undefined {
   const now = useNow(acceptance?.state === 'running');
   if (!acceptance) return undefined;
   const step = acceptanceStep(acceptance);
@@ -676,6 +674,19 @@ function normalizeExpandedActionIds(value: unknown): string[] {
   return Array.from(new Set(value.filter((item): item is string => typeof item === 'string')));
 }
 
+/** The issues a request declares it closes, when it has no recorded actions to close them. */
+function unrecordedIssueClosures(request: AuthRequest, actions: readonly AuthRequestAction[]): string[] {
+  const declared = request.issue_closures ?? request.issues;
+  return actions.length === 0 && Array.isArray(declared)
+    ? uniqueStrings(declared.filter((ref): ref is string => typeof ref === 'string'))
+    : [];
+}
+
+/** Whether the merge will do anything beyond the merge itself: recorded actions, declared closures, or held issues. */
+function hasMergeActions(request: AuthRequest, actions: readonly AuthRequestAction[]): boolean {
+  return actions.length > 0 || unrecordedIssueClosures(request, actions).length > 0 || (request.issue_accounting?.held ?? []).length > 0;
+}
+
 function AuthMergeActions({
   request,
   actions,
@@ -700,20 +711,13 @@ function AuthMergeActions({
   const status = getAuthStatus(request);
   const canVeto = status === 'pending';
   const actionRows = actions ?? [];
-  const declaredClosures = request.issue_closures ?? request.issues;
-  const unrecordedClosures = actionRows.length === 0 && Array.isArray(declaredClosures)
-    ? uniqueStrings(declaredClosures.filter((ref): ref is string => typeof ref === 'string'))
-    : [];
+  const unrecordedClosures = unrecordedIssueClosures(request, actionRows);
   const heldIssues = request.issue_accounting?.held ?? [];
   const conditionalHolds = (action: AuthRequestAction) => {
     if (action.kind !== 'issue_close' || action.payload?.when_released !== true) return null;
     const entry = heldIssues.find((issue) => issue.issue === action.target_issue_ref || issue.issue_id === action.target_issue_ref);
     return entry ? describeHolds(entry) : '';
   };
-
-  if (actionRows.length === 0 && unrecordedClosures.length === 0 && heldIssues.length === 0) {
-    return <div className="auth-footer__empty">No actions on merge</div>;
-  }
 
   const toggleExpanded = (actionId: string) => {
     setExpandedActionIds((prev) => {
@@ -823,7 +827,7 @@ function AuthMergeActions({
  * The actions' count before the merge; afterwards their progress, applied out of those not vetoed, under the state of
  * the post-merge work.
  */
-function mergeActionsSummary(request: AuthRequest, actions: AuthRequestAction[] | undefined): DetailPaneFooterTab['summary'] {
+function mergeActionsSummary(request: AuthRequest, actions: AuthRequestAction[] | undefined): DetailPaneFooterSummary {
   const rows = actions ?? [];
   const status = getAuthStatus(request);
   if (status !== 'completed' && !rows.some(action => action.state !== 'staged' && action.state !== 'vetoed')) {
@@ -883,24 +887,8 @@ async function copyAuthText(value: string): Promise<void> {
   await navigator.clipboard.writeText(value);
 }
 
-type AuthDescriptionViewState = {
-  descriptionExpanded: boolean;
-};
-
 const AUTH_DESCRIPTION_PREVIEW: MarkdownPreviewPolicy = { softBreaks: 'preserve' };
 const MERGE_DESCRIPTION_PREVIEW: MarkdownPreviewPolicy = { softBreaks: 'preserve', sectionLabels: true };
-
-const DEFAULT_AUTH_DESCRIPTION_VIEW_STATE: AuthDescriptionViewState = {
-  descriptionExpanded: true,
-};
-
-function normalizeAuthDescriptionViewState(value: unknown, defaults: Readonly<AuthDescriptionViewState>): AuthDescriptionViewState {
-  const stored = value && typeof value === 'object' && !Array.isArray(value)
-    ? value as Record<string, unknown> : {};
-  return {
-    descriptionExpanded: typeof stored.descriptionExpanded === 'boolean' ? stored.descriptionExpanded : defaults.descriptionExpanded,
-  };
-}
 
 type AuthDetailView = Exclude<AuthReviewView, 'info'> | 'abstract';
 
@@ -951,11 +939,6 @@ function AuthRequestDetail({
     writePersistedViewState(authChangeBreakdownStorageKey(getAuthId(request)), restoredBreakdown.breakdown);
     for (const [key, position] of Object.entries(restoredBreakdown.itemOffsets)) writePersistedViewState(key, position);
   }, [restoredBreakdown]);
-  const [descriptionView, setDescriptionView] = usePersistedViewState(
-    `auth-description-view:${getAuthId(request)}`,
-    normalizeAuthDescriptionViewState,
-    DEFAULT_AUTH_DESCRIPTION_VIEW_STATE,
-  );
   const normalizeDisclosure = (value: unknown, expanded: boolean) => typeof value === 'boolean' ? value : expanded;
   const [showSpec, setShowSpec] = usePersistedViewState(`auth-spec-expanded:${getAuthId(request)}`, normalizeDisclosure, false);
   const [showDirtyNote, setShowDirtyNote] = usePersistedViewState(`auth-protected-root-expanded:${getAuthId(request)}`, normalizeDisclosure, true);
@@ -1077,7 +1060,6 @@ function AuthRequestDetail({
   const selectComment = (comment: RequestReviewComment) => {
     if (review.readOnly) review.selectComparison();
     if (comment.source.kind === 'request_description') {
-      setDescriptionView(current => ({ ...current, descriptionExpanded: true }));
       setViewMode('abstract');
     } else {
       if (comment.source.kind === 'request_narrative') setChangeOrder('narrative');
@@ -1294,6 +1276,9 @@ function AuthRequestDetail({
       ) : commitBranch ? (
         <>{' · '}<code>{commitBranch}</code></>
       ) : null}
+      {request.merge_effective_head_sha && request.merge_head_sha ? (
+        <>{' · verification at '}<code>{request.merge_head_sha.slice(0, 12)}</code></>
+      ) : null}
     </span>
   );
   const resolvedAtMs = isHistoryStatus(status) ? getTimestampMs(request.resolved_at ?? null) : null;
@@ -1332,20 +1317,29 @@ function AuthRequestDetail({
       panel: <AcceptancePanel acceptance={acceptance} />,
     }] : []),
     {
-      id: 'actions', label: 'Actions on merge', icon: 'tasks', summary: mergeActionsSummary(request, mergeActions.actions),
-      panel: mergeActions.panel,
+      id: 'actions', label: 'Actions on merge', icon: 'tasks',
+      ...(hasMergeActions(request, mergeActions.actions ?? []) ? {
+        summary: mergeActionsSummary(request, mergeActions.actions),
+        panel: mergeActions.panel,
+      } : { empty: true }),
     },
     {
-      id: 'prerequisites', label: 'Prerequisites', icon: 'auth', summary: prerequisitesSummary(prerequisites),
-      panel: <AuthPrerequisiteRows prerequisites={prerequisites} findRequest={findPrerequisiteRequest} onSelect={onSelectRequest} />,
+      id: 'prerequisites', label: 'Prerequisites', icon: 'auth',
+      ...(prerequisites.length ? {
+        summary: prerequisitesSummary(prerequisites),
+        panel: <AuthPrerequisiteRows prerequisites={prerequisites} findRequest={findPrerequisiteRequest} onSelect={onSelectRequest} />,
+      } : { empty: true }),
     },
     ...(canIssueLink ? [{
-      id: 'references', label: 'References', icon: 'issues' as const, summary: { text: String(referenceRefs.length) },
-      panel: (
-        <div className="auth-detail__reference-rows">
-          {referenceRefs.map(ref => <IssuePill key={ref} issueRef={ref} context={repoId} layout="compact-row" />)}
-        </div>
-      ),
+      id: 'references', label: 'References', icon: 'issues' as const,
+      ...(referenceRefs.length ? {
+        summary: { text: String(referenceRefs.length) },
+        panel: (
+          <div className="auth-detail__reference-rows">
+            {referenceRefs.map(ref => <IssuePill key={ref} issueRef={ref} context={repoId} layout="compact-row" />)}
+          </div>
+        ),
+      } : { empty: true as const }),
     }] : []),
   ];
 
@@ -1542,7 +1536,7 @@ function AuthRequestDetail({
         </div>
       ) : (
           <div id="auth-detail-panel-abstract" role="tabpanel" aria-labelledby="auth-detail-tab-abstract">
-          <DetailPaneReadingColumn metadata={infoMetadata} className="collapsible-panel-region--persistent-disclosures">
+          <DetailPaneReadingColumn metadata={infoMetadata} prose className="collapsible-panel-region--persistent-disclosures">
             {executionAttempts.length > 0 && (
               <section className="auth-executions" aria-label="Executions">
                 <h3 className="auth-executions__title">Executions</h3>
@@ -1565,18 +1559,13 @@ function AuthRequestDetail({
                 </ol>
               </section>
             )}
-            <CollapsiblePanel
-              title={request.merge_effective_head_sha && request.merge_head_sha
-                ? `Description · verification at ${request.merge_head_sha.slice(0, 12)}` : "Description"}
-              availability={displayedDescription === undefined ? 'unknown' : displayedDescription ? 'available' : 'unavailable'}
-              expanded={descriptionView.descriptionExpanded}
-              onExpandedChange={descriptionExpanded => setDescriptionView(current => ({ ...current, descriptionExpanded }))}
-              bodyClassName="spec-panel"
-            >
-              <AuthReviewMarkdown review={review} binding={review.readOnly ? undefined : description}
-                value={typeof displayedDescription === 'string' ? displayedDescription : ''}
-                label="Request description" previewPolicy={getAuthType(request) === 'merge' ? MERGE_DESCRIPTION_PREVIEW : AUTH_DESCRIPTION_PREVIEW} />
-            </CollapsiblePanel>
+            {displayedDescription ? (
+              <div className="spec-panel">
+                <AuthReviewMarkdown review={review} binding={review.readOnly ? undefined : description}
+                  value={displayedDescription}
+                  label="Request description" previewPolicy={getAuthType(request) === 'merge' ? MERGE_DESCRIPTION_PREVIEW : AUTH_DESCRIPTION_PREVIEW} />
+              </div>
+            ) : null}
             {dirtyAction && (
               <CollapsiblePanel
                 title="Protected-root changes"

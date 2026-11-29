@@ -5,18 +5,25 @@
 }
 
 .icon-tab-list > button {
+  position: relative;
   display: inline-flex;
   align-items: center;
   justify-content: center;
   width: 40px;
   padding: 0;
   border: 0;
-  border-bottom: 2px solid transparent;
   background: transparent;
   color: var(--text-muted);
   font: inherit;
   white-space: nowrap;
   cursor: pointer;
+}
+
+.icon-tab-list > button > span {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  line-height: 0;
 }
 
 .icon-tab-list > button:hover {
@@ -25,8 +32,15 @@
 }
 
 .icon-tab-list > button[aria-selected='true'] {
-  border-bottom-color: var(--accent-blue);
   color: var(--text-primary);
+}
+
+.icon-tab-list > button[aria-selected='true']::after {
+  content: '';
+  position: absolute;
+  inset: auto 0 0;
+  height: 2px;
+  background: var(--accent-blue);
 }
 
 .icon-tab-list .app-icon {
@@ -40,22 +54,5 @@
 }
 
 .icon-tab-list--frame > button {
-  position: relative;
   height: 100%;
-  border-bottom: 0;
-}
-
-.icon-tab-list--frame > button > span {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  line-height: 0;
-}
-
-.icon-tab-list--frame > button[aria-selected='true']::after {
-  content: '';
-  position: absolute;
-  inset: auto 0 0;
-  height: 2px;
-  background: var(--accent-blue);
 }
