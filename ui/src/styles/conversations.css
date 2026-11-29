@@ -302,7 +302,7 @@
 }
 
 /* The transcript remains the full-height scroll owner beneath the floating
- * composer. Paint the lower mask on the overlay host, behind the complete
+ * composer. Paint the mask on the overlay host, from the composer's top edge, behind the complete
  * composer box, so it cannot cover any edge of the composer's own border. */
 .detail-pane-shell--overlay-control .detail-pane-shell__overlay-control {
   --composer-inline-margin: 18px;
@@ -323,7 +323,7 @@
   content: '';
   position: absolute;
   z-index: 0;
-  top: calc(50% - 8px);
+  top: var(--detail-pane-overlay-visual-top, 0px);
   right: var(--composer-inline-margin);
   bottom: 0;
   left: 0;
