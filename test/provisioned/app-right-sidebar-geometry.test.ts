@@ -15,8 +15,9 @@ const styles = bundleAppStyles() + '\n' + ['vendor/window-shell/browser/titlebar
   .map((path) => readFileSync(resolve(path), 'utf8')).join('\n') + `\n.app-header__logo { mask-image: ${logoImage}; -webkit-mask-image: ${logoImage}; }`;
 
 let fixtureBundle: string;
+let fixtureStyles: string;
 
-function renderCase(surface: Surface, width: number, theme: 'light' | 'dark', native = false, fullRail = false, scale = 1, narrowProof = false): Result {
+function renderCase(surface: Surface, width: number, theme: 'light' | 'dark', native = false, fullRail = false, scale = 1, narrowProof = false, twoPane = false): Result {
   const directory = mkdtempSync(join(tmpdir(), 'mandible-right-sidebar-'));
   try {
     const bundle = fixtureBundle;
@@ -61,6 +62,30 @@ function renderCase(surface: Surface, width: number, theme: 'light' | 'dark', na
           return;
         }
         if(sidebar.hidden){ toggles()[0].click(); await wait(); await wait(); }
+        if (${twoPane}) {
+          const panes=()=>Array.from(sidebar.querySelectorAll('.app-right-sidebar__pane'));
+          const split=()=>sidebar.querySelector('.app-right-sidebar__split');
+          const state=()=>({panes:panes().map(rect),separator:split()?rect(split()):null,tabs:panes().map(pane=>Array.from(pane.querySelectorAll('[role=tab]'),tab=>tab.getAttribute('aria-label')))});
+          const choose=async()=>{ await wait(); const item=document.querySelector('[role=menu] [role^=menuitem]'); const focused=document.activeElement===item; const title=item.textContent; item.click(); await wait(); await wait(); return {focused,title,then:document.activeElement.getAttribute('aria-label')}; };
+          sidebar.querySelector('.tab-line__trailing button').click();
+          const down=await choose();
+          const moved=state();
+          split().focus(); split().dispatchEvent(new KeyboardEvent('keydown',{key:'End',bubbles:true})); await wait();
+          const atMax=state();
+          split().dispatchEvent(new KeyboardEvent('keydown',{key:'Home',bubbles:true})); await wait();
+          const atMin=state();
+          const handle=split(); handle.setPointerCapture=()=>{}; handle.hasPointerCapture=()=>false;
+          const y=(atMin.separator.top+atMin.separator.bottom)/2;
+          handle.dispatchEvent(new PointerEvent('pointerdown',{pointerId:9,clientY:y,bubbles:true}));
+          handle.dispatchEvent(new PointerEvent('pointermove',{pointerId:9,clientY:y+60,bubbles:true}));
+          handle.dispatchEvent(new PointerEvent('pointerup',{pointerId:9,clientY:y+60,bubbles:true})); await wait();
+          const dragged=state();
+          const stored=JSON.parse(localStorage.getItem('mandible_app_right_sidebar:native-${surface}:v2'));
+          panes()[1].querySelector('.tab-line__item').dispatchEvent(new MouseEvent('contextmenu',{bubbles:true,cancelable:true}));
+          const up=await choose();
+          document.title=btoa(JSON.stringify({surface:'${surface}',width:${width},theme:'${theme}',sidebar:rect(sidebar),down,moved,atMax,atMin,dragged,stored,up,back:state()}));
+          return;
+        }
         if(!root.querySelector('.app-frame').classList.contains('app-frame--left-open')){ root.querySelector('.app-frame__navigation button:last-child').click(); await wait(); }
         let menuInteraction=null;
         const menuTrigger=document.querySelector('.app-frame__bar .detail-pane-menu-trigger');
@@ -175,7 +200,7 @@ function renderCase(surface: Surface, width: number, theme: 'light' | 'dark', na
           deterministicRetry:titleErrors?.dataset.deterministicRetry,transientRetry:titleErrors?.dataset.transientRetry,titleCopy:titleErrors?.textContent}));
       })().catch(error=>document.title='fixture-error:'+btoa(String(error?.stack||error)));
     `;
-    const html = `<!doctype html><html data-theme="${theme}"${native ? ' data-shell-host="native" data-shell-window-controls="overlay" style="--shell-window-controls-reservation: 88px"' : ''}><head><style>${styles}</style><style>*{box-sizing:border-box}html,body,.app-shell{margin:0;width:100%;height:520px;overflow:clip}.native-main{padding:24px}.native-fixture .app-content{min-width:0;padding:0}.fixture-split{display:flex;min-width:0;height:100%}.fixture-split>.conv-detail{flex:1;min-width:0}.native-fixture .conv-detail{height:100%}.native-fixture--chat .chat-right-sidebar__content::after{content:'';display:block;height:900px}[data-title-errors]{display:none}</style></head><body><script>${bundle}</script><script>${measure}</script></body></html>`;
+    const html = `<!doctype html><html data-theme="${theme}"${native ? ' data-shell-host="native" data-shell-window-controls="overlay" style="--shell-window-controls-reservation: 88px"' : ''}><head><style>${styles}</style><style>${fixtureStyles}</style><style>*{box-sizing:border-box}html,body,.app-shell{margin:0;width:100%;height:520px;overflow:clip}.native-main{padding:24px}.native-fixture .app-content{min-width:0;padding:0}.fixture-split{display:flex;min-width:0;height:100%}.fixture-split>.conv-detail{flex:1;min-width:0}.native-fixture .conv-detail{height:100%}.native-fixture--chat .chat-right-sidebar__content::after{content:'';display:block;height:900px}[data-title-errors]{display:none}</style></head><body><script>${bundle}</script><script>${measure}</script></body></html>`;
     const evidenceDirectory = process.env.MANDIBLE_GEOMETRY_EVIDENCE_DIR;
     const evidenceName = `${surface}-${width}-${theme}-${native ? 'native' : 'browser'}-${fullRail ? 'expanded' : 'icons'}-${scale}`;
     if (evidenceDirectory) mkdirSync(evidenceDirectory, { recursive: true });
@@ -199,9 +224,11 @@ function renderCase(surface: Surface, width: number, theme: 'light' | 'dark', na
 
 describe('production app right sidebar geometry and interaction', () => {
   beforeAll(async () => {
-    fixtureBundle = (await bundleFixture({
-      entryPoints: [resolve('test/provisioned/fixtures/app-right-sidebar-native-fixture.tsx')], loader: { '.css': 'empty' }, minify: true,
-    })).js;
+    const bundled = await bundleFixture({
+      entryPoints: [resolve('test/provisioned/fixtures/app-right-sidebar-native-fixture.tsx')], loader: { '.woff2': 'empty' }, minify: true,
+    });
+    fixtureBundle = bundled.js;
+    fixtureStyles = bundled.css;
   });
   const cases: Array<{ surface: Surface; width: number; theme: 'light' | 'dark'; native?: boolean; fullRail?: boolean; scale?: number }> = [
     { surface: 'chat', width: 1280, theme: 'light' },
@@ -243,8 +270,8 @@ describe('production app right sidebar geometry and interaction', () => {
     if (result.surface === 'chat' || result.surface === 'console') {
       const tabLine = initial.tabLine as { top: number; bottom: number };
       expect(initial.sidebarTablists).toBe(1);
-      expect(tabLine.top, 'the tab line sits at the top of the sidebar').toBe(headerBottom);
-      expect(tabLine.bottom).toBe(bodyTop);
+      expect(tabLine.top, 'the tab line sits at the top of the sidebar').toBeCloseTo(headerBottom, 1);
+      expect(tabLine.bottom).toBeCloseTo(bodyTop, 1);
     } else {
       expect(initial.sidebarTablists, 'a single fixed tab has no tab line').toBe(0);
       expect(headerBottom).toBe(bodyTop);
@@ -369,6 +396,31 @@ describe('production app right sidebar geometry and interaction', () => {
       expect(result).toMatchObject({ deterministicRetry: 'false', transientRetry: 'true' });
       expect(String(result.titleCopy)).not.toContain('provider_metadata_missing');
     }
+  });
+
+  it('stacks two panes that a tab moves between and the separator resizes', () => {
+    type Rect = { top: number; bottom: number; height: number };
+    type State = { panes: Rect[]; separator: Rect | null; tabs: string[][] };
+    const result = renderCase('chat', 1280, 'light', false, false, 1, false, true) as unknown as {
+      sidebar: Rect; down: { focused: boolean; title: string; then: string }; up: { focused: boolean; title: string; then: string };
+      moved: State; atMax: State; atMin: State; dragged: State; back: State; stored: { layout: { panes: { tabs: string[] }[]; split: number } };
+    };
+    expect(result.down).toEqual({ focused: true, title: 'Move to lower pane', then: 'Issues' });
+    expect(result.moved.tabs).toEqual([['Agents', 'Preview'], ['Issues']]);
+    const [upper, lower] = result.moved.panes as [Rect, Rect];
+    expect(upper.top).toBeGreaterThanOrEqual(result.sidebar.top);
+    expect(lower.bottom).toBeCloseTo(result.sidebar.bottom, 0);
+    const middle = (rect: Rect) => (rect.top + rect.bottom) / 2;
+    expect(middle(result.moved.separator!)).toBeCloseTo(upper.bottom, 0);
+    expect(result.atMax.panes[1]!.height).toBeCloseTo(160, 0);
+    expect(result.atMin.panes[0]!.height).toBeCloseTo(160, 0);
+    expect(result.dragged.panes[0]!.height).toBeCloseTo(220, 0);
+    expect(middle(result.dragged.separator!)).toBeCloseTo(result.dragged.panes[0]!.bottom, 0);
+    expect(result.stored.layout.panes.map(pane => pane.tabs)).toEqual([['agents', 'preview'], ['issues']]);
+    const total = result.dragged.panes[0]!.height + result.dragged.panes[1]!.height;
+    expect(result.stored.layout.split * total).toBeCloseTo(220, 0);
+    expect(result.up).toEqual({ focused: true, title: 'Move to upper pane', then: 'Issues' });
+    expect(result.back).toMatchObject({ separator: null, tabs: [['Agents', 'Preview', 'Issues']] });
   });
 
   it('folds a narrow startup drawer without persisting the fold', () => {

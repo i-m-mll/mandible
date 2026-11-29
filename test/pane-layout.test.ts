@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { activateTab, moveTab, resolvePaneLayout, SINGLE_PANE, type PaneLayout } from '../ui/src/pane-layout';
+import { activateTab, continuePaneKeys, moveTab, resolvePaneLayout, SINGLE_PANE, type PaneLayout } from '../ui/src/pane-layout';
 import { appRightSidebarStorageKey, loadAppRightSidebarState } from '../ui/src/right-sidebar-state';
 
 const tabs = (...ids: string[]) => ids.map(id => ({ id }));
@@ -50,6 +50,26 @@ describe('pane layout intent', () => {
     expect(moved.panes).toEqual([{ tabs: ['issues'], active: null }, { tabs: ['agents'], active: 'agents' }]);
     expect(moveTab(moved, 'agents', 0).panes).toEqual([{ tabs: ['issues', 'agents'], active: 'agents' }]);
     expect(moveTab(moved, 'issues', 1).panes).toEqual([{ tabs: ['agents', 'issues'], active: 'issues' }]);
+  });
+});
+
+describe('pane keys', () => {
+  const keysAfter = (from: PaneLayout, to: PaneLayout) => {
+    const before = continuePaneKeys([], from.panes);
+    return { before: before.map(pane => pane.key), after: continuePaneKeys(before, to.panes).map(pane => pane.key) };
+  };
+
+  it('keeps the remaining pane mounted when the upper pane collapses', () => {
+    const two: PaneLayout = { panes: [{ tabs: ['issues'], active: 'issues' }, { tabs: ['agents'], active: 'agents' }], split: 0.5 };
+    const { before, after } = keysAfter(two, moveTab(two, 'issues', 1));
+    expect(after).toEqual([before[1]]);
+  });
+
+  it('keeps the upper pane mounted when a tab splits off below it', () => {
+    const one: PaneLayout = { panes: [{ tabs: ['issues', 'agents'], active: 'issues' }], split: 0.5 };
+    const { before, after } = keysAfter(one, moveTab(one, 'issues', 1));
+    expect(after[0]).toBe(before[0]);
+    expect(after[1]).not.toBe(before[0]);
   });
 });
 
