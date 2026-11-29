@@ -39,6 +39,7 @@ beforeEach(async () => {
       return json({ repo: {}, maintenance_issue_ref: null, maintenance_issue_note: '', worktree_inventory_known: true, entries: [] });
     }
     if (url.pathname === '/api/repos') return json([repo]);
+    if (url.pathname === '/api/repos/links') return json([]);
     return json({});
   }));
 });

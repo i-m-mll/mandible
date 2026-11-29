@@ -14,7 +14,7 @@ import { useSidebarFold } from '../../components/shared/sidebar-fold';
 import { STATES } from '../../components/shared/status';
 import { BRANCH_DECLARATION, type BranchRow } from '../../types/entity-metadata';
 import { VIEW_SIDEBAR_GEOMETRY } from '../../view-sidebar-geometry';
-import type { BranchLinks } from './projects-links';
+import type { ProjectsLinks } from './projects-links';
 import { isProtectedBranch, repoTitle, unpushedCount, type Repo, type RepoBranch } from './projects-model';
 import { isBranchBase, type CompareBase, type ProjectsActions, type ProjectsSelection } from './projects-state';
 
@@ -42,7 +42,7 @@ export type ProjectsSidebarProps = {
   query: EntityQueryState<BranchRow>;
   queryText: string;
   onQueryChange(query: string): void;
-  links: ReadonlyMap<string, ReadonlyMap<string, BranchLinks>>;
+  links: ProjectsLinks;
   selection: ProjectsSelection;
   baseOf(repo: string): CompareBase | null;
   actions: ProjectsActions;
@@ -276,7 +276,7 @@ export function ProjectsSidebar(props: ProjectsSidebarProps): JSX.Element {
               badges={(
                 <>
                   {issue ? (
-                    <SidebarItemBadge tip={issueLinks.map((linked) => `${linked.id} ${linked.title} (${linked.status})`).join('\n')}>
+                    <SidebarItemBadge tip={issueLinks.map((linked) => `${linked.display_id} ${linked.title} (${linked.resolution ?? linked.status})`).join('\n')}>
                       {issue.id}
                     </SidebarItemBadge>
                   ) : null}

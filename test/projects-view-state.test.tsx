@@ -218,3 +218,26 @@ it('writes only its own parameters, reads legacy compare links, and leaves other
   fireEvent.click(screen.getByRole('button', { name: 'Select branch other of Repo Two' }));
   expect(`${window.location.pathname}${window.location.search}`).toBe('/tasks?sentinel=retained');
 });
+
+it('joins each branch to its linked issue, and finds the branch by that issue', async () => {
+  const repos = [repoFixture('r1', 'Repo One')];
+  const links = [{
+    repo_id: 'r1', branch: 'feature/linked', auth_requests: [], sessions: [],
+    issues: [{ id: 'abc1234def', display_id: 'abc1234', project_ref: 'one', title: 'Keyring inventory', status: 'open', resolution: null, claimed: true, children: null }],
+  }];
+  vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
+    const url = String(input);
+    const body = url === '/api/repos' ? repos : url === '/api/repos/links' ? links : [];
+    return new Response(JSON.stringify(body), { headers: { 'content-type': 'application/json' } });
+  }));
+  window.history.replaceState(null, '', '/projects?repo=r1');
+  render(createElement(RoutedProjectsView, {
+    repos, branchesByRepo: { r1: [branchFixture('main'), branchFixture('feature/linked')] }, instance: mainInstance, onRescan: () => undefined,
+  }));
+  const linked = await screen.findByRole('button', { name: 'Select branch feature/linked of Repo One' });
+  await waitFor(() => expect(linked.textContent).toContain('abc1234'));
+  expect(screen.getByRole('button', { name: 'Select branch main of Repo One' }).textContent).not.toContain('abc1234');
+  fireEvent.change(screen.getByRole('combobox', { name: 'Search branches' }), { target: { value: 'keyring' } });
+  await waitFor(() => expect(screen.queryByRole('button', { name: 'Select branch main of Repo One' })).toBeNull());
+  expect(screen.getByRole('button', { name: 'Select branch feature/linked of Repo One' })).toBeTruthy();
+});

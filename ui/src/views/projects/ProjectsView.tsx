@@ -10,7 +10,7 @@ import { BRANCH_DECLARATION, type BranchRow } from '../../types/entity-metadata'
 import { BranchPane } from './BranchPane';
 import { ProjectOverview } from './ProjectOverview';
 import { ProjectsSidebar, branchRowId } from './ProjectsSidebar';
-import type { BranchLinks } from './projects-links';
+import { useProjectsLinks, type BranchLinks } from './projects-links';
 import {
   IDLE_PUSH,
   branchActivity,
@@ -46,7 +46,6 @@ type PushEvent = { type: string; data: Record<string, unknown> };
 
 const REPOS_RESCAN_INTERVAL_MS = 60_000;
 const QUERY_DEBOUNCE_MS = 300;
-const NO_LINKS: ReadonlyMap<string, ReadonlyMap<string, BranchLinks>> = new Map();
 const NO_BRANCH_LINKS: ReadonlyMap<string, BranchLinks> = new Map();
 const NO_PARAMS: Record<string, string> = {};
 
@@ -111,15 +110,15 @@ export function ProjectsView({
   const onRescanRef = useRef(onRescan);
   onRescanRef.current = onRescan;
 
+  const { links, error: linksError } = useProjectsLinks({ instance, active: viewActive, scanGeneration });
   const [queryText, setQueryText] = useState('');
   const query = useDebounced(queryText, QUERY_DEBOUNCE_MS);
-  const links = NO_LINKS;
 
   const rows = useMemo(() => repos.flatMap((repo): BranchRow[] => {
     const title = repoTitle(repo);
     return (branchesByRepo[repo.id] ?? []).map((branch) => {
       const branchLinks = links.get(repo.id)?.get(branch.branch);
-      const issues = branchLinks?.issues ?? [];
+      const linked = branchLinks?.issues ?? [];
       return {
         id: branchRowId(repo.id, branch.branch),
         repoId: repo.id,
@@ -128,8 +127,8 @@ export function ProjectsView({
         branch: branch.branch,
         excluded: repo.excluded,
         status: branchStatus(branch),
-        issueState: issues.length === 0 ? 'none' : issues.some((issue) => issue.status !== 'closed') ? 'open' : 'closed',
-        issues,
+        issueState: linked.length === 0 ? 'none' : linked.some((issue) => issue.status !== 'closed') ? 'open' : 'closed',
+        issues: linked.map((issue) => ({ id: issue.display_id, title: issue.title })),
         activity: branchActivity(branch),
         ahead: branch.ahead_default,
       };
@@ -366,6 +365,9 @@ export function ProjectsView({
         >
           Could not load projects.
         </DetailPaneNotice>
+      ) : null}
+      {linksError ? (
+        <DetailPaneNotice severity="error" source="projects:links" title="Branch links could not be loaded">{linksError}</DetailPaneNotice>
       ) : null}
       {push.authPending ? (
         <DetailPaneNotice severity="info" source="projects:push-auth" title="Push is waiting for authentication">

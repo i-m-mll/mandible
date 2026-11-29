@@ -52,6 +52,9 @@ it('keeps copied project metadata writable while gating host Git operations', as
         status: 403, headers: { 'content-type': 'application/json' },
       });
     }
+    if (url.pathname === '/api/repos/links') {
+      return new Response('[]', { headers: { 'content-type': 'application/json' } });
+    }
     if (url.pathname === '/api/repos') {
       return new Response(JSON.stringify([copiedRepo]), { headers: { 'content-type': 'application/json' } });
     }
