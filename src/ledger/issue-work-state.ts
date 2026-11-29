@@ -1,7 +1,6 @@
 import type { IssueStateFacts } from "../contracts.js";
 import type { Db } from "../db.js";
 import type { LedgerIssueDetailBranch } from "../issue-detail-contract.js";
-import { ACTIVE_ISSUE_HIERARCHY_SQL } from "./issue-graph.js";
 import type { LedgerIssueBranchRole, LedgerWorkerStatus } from "./types.js";
 
 // Issue d9e59e8 — the work unit is the single source of an issue's branches and
@@ -9,12 +8,15 @@ import type { LedgerIssueBranchRole, LedgerWorkerStatus } from "./types.js";
 // keeps only explicit statements, and `issue_branches` keeps only manual links
 // (branches with no work unit, and the `superseded` role).
 
-/** The SQL predicate that the issue whose id is `issueIdSql` has an open or committed work unit. */
+/**
+ * The SQL predicate that the issue whose id is `issueIdSql` is claimed: it has
+ * an open or committed work unit. The set is uncorrelated, so SQLite reads it
+ * once per statement however many issues it tests.
+ */
 function claimedSql(issueIdSql: string): string {
-  return `EXISTS (
-      SELECT 1 FROM work_units live_wu
-       WHERE live_wu.ledger_issue_id = ${issueIdSql}
-         AND live_wu.state IN ('open', 'committed')
+  return `${issueIdSql} IN (
+      SELECT ledger_issue_id FROM work_units
+       WHERE state IN ('open', 'committed') AND ledger_issue_id IS NOT NULL
     )`;
 }
 
@@ -43,14 +45,16 @@ export function issueProgressByIssue(db: Db, issueIds: readonly string[]): Map<s
   ).all(ids) as Array<{ id: string }>;
   for (const row of claimed) result.get(row.id)!.claimed = true;
   const children = db.prepare(
-    `WITH edges AS (${ACTIVE_ISSUE_HIERARCHY_SQL} AND e.source_issue_id IN (SELECT value FROM json_each(?))),
-          kids AS (SELECT DISTINCT source_issue_id, target_issue_id FROM edges)
-     SELECT kids.source_issue_id AS id,
-            COUNT(*) AS total,
-            SUM(child.status = 'closed') AS closed,
-            SUM(child.status = 'open' AND ${claimedSql("child.id")}) AS claimed
-       FROM kids JOIN ledger_issues child ON child.id = kids.target_issue_id
-      GROUP BY kids.source_issue_id`,
+    `SELECT e.source_issue_id AS id,
+            COUNT(DISTINCT child.id) AS total,
+            COUNT(DISTINCT CASE WHEN child.status = 'closed' THEN child.id END) AS closed,
+            COUNT(DISTINCT CASE WHEN child.status = 'open' AND ${claimedSql("child.id")} THEN child.id END) AS claimed
+       FROM ledger_relationship_edges e
+       JOIN ledger_issues child ON child.id = e.target_issue_id AND child.deleted_at IS NULL
+      WHERE e.source_issue_id IN (SELECT value FROM json_each(?))
+        AND +e.source_entity_type = 'issue' AND +e.target_entity_type = 'issue'
+        AND +e.link_type = 'parent_child' AND e.deleted_at IS NULL
+      GROUP BY e.source_issue_id`,
   ).all(ids) as Array<{ id: string; total: number; closed: number; claimed: number }>;
   for (const row of children) {
     result.get(row.id)!.children = { total: row.total, closed: row.closed, claimed: row.claimed };
