@@ -201,7 +201,7 @@ function unitHolder(unit: LedgerIssueDetailWorkUnit, sessions: readonly LedgerIs
 /** Where a unit's branch is delivered: into its parent branch, or as the branch that collects others. */
 function unitDelivery(unit: LedgerIssueDetailWorkUnit): { label: string; tip: string } | null {
   if (unit.kind === 'partition' && unit.parent_branch) return { label: `→ ${unit.parent_branch}`, tip: `Merges into ${unit.parent_branch}` };
-  if (unit.kind === 'integration') return { label: String(unit.collects), tip: `Collects ${unit.collects} ${unit.collects === 1 ? 'branch' : 'branches'}` };
+  if (unit.kind === 'integration' && unit.collects > 0) return { label: String(unit.collects), tip: `Collects ${unit.collects} ${unit.collects === 1 ? 'branch' : 'branches'}` };
   return null;
 }
 
