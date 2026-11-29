@@ -124,17 +124,35 @@ export function mergeChangeMessageRequirement(fields: MergeChangeMessageFields):
   return null;
 }
 
-/** A merge request's title is its merge commit subject, `Merge <branch>: <title>`. */
-export const MERGE_TITLE_MAX_LENGTH = 72;
+/**
+ * The commit subject rule (issue a8bce67), for every commit Mandible or our
+ * agents author: the author-written subject is one nonblank line of at most
+ * this many characters, and a message with a body has a blank line after it.
+ * A merge request's author-written subject is its title, composed into
+ * `Merge <branch>: <title>`.
+ */
+export const COMMIT_SUBJECT_MAX_LENGTH = 72;
 
-/** Refuse a merge request title that cannot be its commit subject as given. Returns the refusal text, or null. */
-export function mergeTitleRequirement(title: unknown): string | null {
-  if (typeof title !== "string" || title.trim() === "") return "A merge request requires a nonblank --title: it is the merge commit subject.";
-  if (/[\r\n]/.test(title)) return "A merge request title must be a single line: it is the merge commit subject.";
-  const length = [...title].length;
-  if (length > MERGE_TITLE_MAX_LENGTH) {
-    return `A merge request title is the merge commit subject and may be at most ${MERGE_TITLE_MAX_LENGTH} characters; this one has ${length}.`;
+/** Refuse an author-written subject that breaks the rule. `role` names it in the refusal. Returns the refusal text, or null. */
+export function commitSubjectRequirement(subject: unknown, role = "The commit subject"): string | null {
+  if (typeof subject !== "string" || subject.trim() === "") return `${role} must be nonblank.`;
+  if (/[\r\n]/.test(subject)) return `${role} must be one line.`;
+  const length = [...subject].length;
+  if (length > COMMIT_SUBJECT_MAX_LENGTH) {
+    return `${role} may be at most ${COMMIT_SUBJECT_MAX_LENGTH} characters; this one has ${length}.`;
   }
+  return null;
+}
+
+/**
+ * Refuse a full commit message whose subject breaks the rule, after the
+ * whitespace cleanup `git commit -m` applies. Returns the refusal text, or null.
+ */
+export function commitMessageRequirement(message: string): string | null {
+  const lines = canonicalizeChangeMessage(message).split("\n");
+  const subjectError = commitSubjectRequirement(lines[0]);
+  if (subjectError) return subjectError;
+  if (lines.length > 2 && lines[1] !== "") return "The commit subject must be followed by a blank line before the body.";
   return null;
 }
 

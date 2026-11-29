@@ -3,7 +3,7 @@
 
 prepare_merge_request() {
 source "${MANDIBLE_CLI_DIR}/auth-preflight.sh"
-source "${MANDIBLE_CLI_DIR}/auth-contract.generated.sh"
+source "${MANDIBLE_CLI_DIR}/commit-subject.sh"
 
 # --- Repo config helpers ---
 
@@ -414,14 +414,10 @@ validate_verification_text "$verification_text"
 validate_issue_ref_tokens
 verification_text=$(printf '%s\n' "$verification_text" | canonicalize_verification_text)
 
-# Issue 4cb0003 — the title is the merge commit subject; refuse rather than truncate.
-if [[ "$title" == *$'\n'* || "$title" == *$'\r'* ]]; then
-  echo "Error: a merge request --title must be a single line: it is the merge commit subject." >&2
-  exit 2
-fi
-title_length=$(jq -rn --arg title "$title" '$title | length')
-if (( title_length > MANDIBLE_MERGE_TITLE_MAX_LENGTH )); then
-  echo "Error: a merge request --title is the merge commit subject and may be at most ${MANDIBLE_MERGE_TITLE_MAX_LENGTH} characters; this one has ${title_length}." >&2
+# Issues 4cb0003 and a8bce67 — the title is the merge commit's author-written
+# subject; refuse rather than truncate.
+if ! title_refusal=$(mandible_commit_subject_refusal "$title" "A merge request --title"); then
+  printf 'Error: %s\n' "${title_refusal:-the commit subject rule could not be applied.}" >&2
   exit 2
 fi
 

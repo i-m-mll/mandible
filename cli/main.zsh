@@ -20,6 +20,7 @@
 #   auth approve <id> --revision N   Approve a request as the operator (Touch ID for merges)
 #   auth deliver <branch> [opts]     Operator's one-command delivery: request, approve, merge
 #   commit -m <message>              Operator's direct commit of staged changes to a protected branch
+#   commit-message check -m|-F ...   Check a commit message against the commit subject rule
 #   auth candidate-repair inspect|apply <id> [opts]
 #   auth replay-archives <id>        Replay Codex archive attempts
 #   auth acceptance run|show <id>    Run or show candidate acceptance of a self-update
@@ -103,6 +104,7 @@ case "${1:-}" in
   umbrella) shift; exec "$MANDIBLE_CLI_DIR/umbrella.sh" "$@" ;;
   description) shift; exec "$MANDIBLE_CLI_DIR/issue.sh" description "$@" ;;
   commit)  shift; exec "$MANDIBLE_CLI_DIR/commit.sh" "$@" ;;
+  commit-message) shift; exec "$MANDIBLE_CLI_DIR/commit-message.sh" "$@" ;;
   auth)
     shift
     case "${1:-}" in

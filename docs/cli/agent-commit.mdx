@@ -1,10 +1,7 @@
 # Issue-aware commits
 
-`commit-linked` is a dotfiles policy wrapper. Mandible supplies issue-file,
-issue-title, session-link, and work-unit APIs. The wrapper owns staging,
-signing, commit prose, and attribution.
+`commit-linked` is a dotfiles policy wrapper. Mandible supplies issue-file, issue-title, session-link, and work-unit APIs, and the commit subject rule through `mandible commit-message check`. The wrapper owns staging, signing, commit prose, and attribution.
 
-Issue associations live in structured ledger records. Commit messages have no
-issue-linking or closure semantics. Use explicit issue references with auth
-requests and explicit closure actions when a successful merge should close an
-issue. Ordinary Git commits do not require Mandible metadata in their messages.
+`mandible commit-message check (-m <message> | -F <file> | -F -)` applies the rule to a full message after Git's whitespace cleanup, without the daemon: the subject is one nonblank line of at most 72 characters, and a body is separated from it by a blank line. It exits 0 when the rule holds, 1 with the reason on stderr when it does not, and 2 on a usage error.
+
+Issue associations live in structured ledger records. Commit messages have no issue-linking or closure semantics. Use explicit issue references with auth requests and explicit closure actions when a successful merge should close an issue. Ordinary Git commits do not require Mandible metadata in their messages.

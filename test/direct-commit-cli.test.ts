@@ -150,3 +150,18 @@ it("an agent context is refused before Mandible is contacted", async () => {
   expect(harness.posts("commit")).toBe(0);
   expect(r.signer.touches).toHaveLength(0);
 });
+
+it("a message that breaks the commit subject rule is refused before the sheet", async () => {
+  const { r } = harness;
+  const main = r.main();
+  stage({ "subject.txt": "subject\n" });
+  const runOn = await commit("Fix the typo\nand explain it on the next line").done;
+  const long = await commit("x".repeat(73)).done;
+  expect(runOn.code).toBe(1);
+  expect(runOn.stderr).toContain("blank line");
+  expect(long.code).toBe(1);
+  expect(long.stderr).toContain("at most 72 characters");
+  expect(r.signer.touches).toHaveLength(0);
+  expect(r.main()).toBe(main);
+  expect(commitRequests()).toEqual([]);
+});

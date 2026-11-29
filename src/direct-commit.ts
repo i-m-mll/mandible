@@ -108,10 +108,9 @@ export function cleanCommitMessage(raw: string): string | null {
 /** The Touch ID sheet's reason: the action, repository, branch, subject and size. */
 export function directCommitReason(staged: StagedCommit, message: string): string {
   const subject = message.split("\n", 1)[0]!;
-  const shown = subject.length > 72 ? `${subject.slice(0, 71)}…` : subject;
   const count = staged.changes.totals.files;
   const files = `${count} ${count === 1 ? "file" : "files"} changed`;
-  return `commit directly to ${staged.branch} of ${staged.repo}: "${shown}" (${files})`;
+  return `commit directly to ${staged.branch} of ${staged.repo}: "${subject}" (${files})`;
 }
 
 /**

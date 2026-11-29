@@ -1,7 +1,7 @@
 import { readFileSync, writeFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { AUTH_REQUEST_STATUSES, computeAuthRequestOutcome } from '../src/contracts.ts';
-import { MERGE_TITLE_MAX_LENGTH } from '../src/auth-change-message.ts';
+import { COMMIT_SUBJECT_MAX_LENGTH } from '../src/auth-change-message.ts';
 
 export const authContractShell = `# Generated from src/contracts.ts and src/auth-change-message.ts by scripts/generate-auth-contract.mjs.
 # Exit codes: 0 delivered, 1 terminal failure, 2 in flight, 3 unknown.
@@ -16,7 +16,7 @@ ${AUTH_REQUEST_STATUSES.map(status => {
   esac
 }
 
-MANDIBLE_MERGE_TITLE_MAX_LENGTH=${MERGE_TITLE_MAX_LENGTH}
+MANDIBLE_COMMIT_SUBJECT_MAX_LENGTH=${COMMIT_SUBJECT_MAX_LENGTH}
 `;
 export const authContractPath = new URL('../cli/auth-contract.generated.sh', import.meta.url);
 export function authContractDrift() {
