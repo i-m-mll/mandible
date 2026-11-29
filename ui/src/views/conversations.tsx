@@ -3101,6 +3101,7 @@ export function ConversationsView({
           snapshot: request.snapshot,
           signal,
         }),
+        staleTime: ROUTE_DATA_FRESH_MS,
         retry: false,
       }).catch(() => undefined);
       return queryKey;
