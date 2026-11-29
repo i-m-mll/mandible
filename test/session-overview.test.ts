@@ -9,6 +9,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { linkIngestedConversation } from "../src/conversation-lineage.js";
 import { setDb, type Db } from "../src/db.js";
 import { ClaudeParser } from "../src/parsers/claude.js";
+import { backfillSubagentSpawnTasks } from "../src/conversations/spawn-task-backfill.js";
 import { SessionRegistry } from "../src/registry.js";
 import { registerSessionRoutes } from "../src/routes/sessions.js";
 import { Router } from "../src/server.js";
@@ -152,11 +153,14 @@ describe("GET /api/sessions/:id/overview", () => {
     expect(linked).toMatchObject({ last_seen_at: 3000, work_units: [] });
   });
 
-  it("gives each Claude subagent the description its spawn call gave and its model", async () => {
-    const file = path.join(testRuntimeRoot, "home", ".claude/projects/overview", `${CLAUDE_SESSION}.jsonl`);
-    fs.mkdirSync(path.dirname(file), { recursive: true });
+  it.each(["ingestion", "backfill"] as const)("gives each Claude subagent its spawn description and model, recorded by %s", async (path_) => {
+    const project = path.join(testRuntimeRoot, "home", ".claude/projects", `overview-${path_}`);
+    const main = path.join(project, `${CLAUDE_SESSION}.jsonl`);
+    const nested = path.join(project, CLAUDE_SESSION, "subagents", "agent-c0c0c0c0c0c0c0c0c.jsonl");
+    fs.mkdirSync(path.dirname(nested), { recursive: true });
     const at = (second: number) => `2026-10-01T10:00:0${second}Z`;
-    fs.writeFileSync(file, [
+    const jsonl = (records: unknown[]) => records.map((record) => JSON.stringify(record)).join("\n") + "\n";
+    fs.writeFileSync(main, jsonl([
       { uuid: "u1", type: "user", timestamp: at(0), sessionId: CLAUDE_SESSION, message: { role: "user", content: "Start" } },
       { uuid: "a1", parentUuid: "u1", type: "assistant", timestamp: at(1), sessionId: CLAUDE_SESSION, message: { id: "m1", role: "assistant",
         stop_reason: "tool_use", content: [{ type: "tool_use", id: "toolu_1", name: "Agent",
@@ -164,20 +168,34 @@ describe("GET /api/sessions/:id/overview", () => {
       { uuid: "r1", parentUuid: "a1", type: "user", timestamp: at(2), sessionId: CLAUDE_SESSION,
         toolUseResult: { agentId: SUBAGENT, description: "Survey the parsers", status: "async_launched" },
         message: { role: "user", content: [{ type: "tool_result", tool_use_id: "toolu_1", content: "Launched" }] } },
-    ].map((record) => JSON.stringify(record)).join("\n") + "\n");
-    const parsed = await new ClaudeParser().parse(file);
-    if (!parsed) throw new Error("fixture failed to parse");
+    ]));
+    fs.writeFileSync(nested, jsonl([{ uuid: "n1", type: "user", timestamp: at(3), sessionId: CLAUDE_SESSION, isSidechain: true,
+      agentId: "c0c0c0c0c0c0c0c0c", message: { role: "user", content: "I am your parent. Check one parser." } }]));
+    fs.writeFileSync(nested.replace(/\.jsonl$/, ".meta.json"), JSON.stringify({ agentType: "worker", description: "Check one parser" }));
     conversation({ id: "main-row", session_id: CLAUDE_SESSION, source: "claude_code" });
+    db.prepare("UPDATE conversations SET source_path = ? WHERE id = 'main-row'").run(main);
     conversation({ id: "sub-row", session_id: CLAUDE_SESSION, source: "claude_code", agent_id: SUBAGENT, model: "claude-sonnet-5-5",
       parent: { row: "main-row", session_id: CLAUDE_SESSION } });
+    conversation({ id: "nested-row", session_id: CLAUDE_SESSION, source: "claude_code", agent_id: "c0c0c0c0c0c0c0c0c",
+      parent: { row: "main-row", session_id: CLAUDE_SESSION }, started_at: "2026-10-01T10:00:03Z" });
+    db.prepare("UPDATE conversations SET source_path = ? WHERE id = 'nested-row'").run(nested);
     conversation({ id: "quiet-row", session_id: CLAUDE_SESSION, source: "claude_code", agent_id: "b0b0b0b0b0b0b0b0b",
       parent: { row: "main-row", session_id: CLAUDE_SESSION }, started_at: "2026-10-01T10:00:05Z" });
-    linkIngestedConversation(db, { ...parsed.conversation, id: "main-row" }, parsed);
+    if (path_ === "ingestion") {
+      for (const [id, file] of [["main-row", main], ["nested-row", nested]]) {
+        const parsed = await new ClaudeParser().parse(file);
+        if (!parsed) throw new Error("fixture failed to parse");
+        linkIngestedConversation(db, { ...parsed.conversation, id }, parsed);
+      }
+    } else {
+      await backfillSubagentSpawnTasks(db);
+    }
 
     const { body } = await overview(CLAUDE_SESSION);
 
     expect(body.children.items.map((child: any) => [child.id, child.task, child.model])).toEqual([
       [`agent:claude:${CLAUDE_SESSION}:${SUBAGENT}`, "Survey the parsers", "claude-sonnet-5-5"],
+      [`agent:claude:${CLAUDE_SESSION}:c0c0c0c0c0c0c0c0c`, "Check one parser", null],
       [`agent:claude:${CLAUDE_SESSION}:b0b0b0b0b0b0b0b0b`, null, null],
     ]);
   });

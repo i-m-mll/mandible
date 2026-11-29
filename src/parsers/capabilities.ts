@@ -76,7 +76,7 @@ export const PARSER_CAPABILITIES: ParserCapability[] = [
       "Exact historical user and system/local_command envelopes expose display-only invocation/output facts; native role, XML content and source identity remain unchanged. Output joins use parentUuid with optional commandRun, and stdout/stderr content is projected once.",
       "User task-notification envelopes require native session-task origin, system promptSource and task_notification turnOrigin before Chat projects authored summary/result as an unlinked tool-summary event. Raw role, content, UUID and source positions stay unchanged; repeated native notifications remain distinct.",
       "Agent/Task operation hints distinguish create from resume/to; structured toolUseResult.agentId supplies scoped subagent targets with authored description labels, not guessed standalone session IDs.",
-      "Spawn tasks pair toolUseResult.agentId with the spawn call's description, recorded once per subagent; resumes and prompts never supply one.",
+      "Spawn tasks pair toolUseResult.agentId with the spawn call's description, and a subagent transcript reports its own from the description in its agent-<id>.meta.json sidecar; resumes and prompts never supply one.",
       "Messages, tools, thinking, progress, summaries, and informational records expose metadata.chat_item using the shared provider-neutral contract.",
       "Native content-block indexes preserve ordered siblings that share one Claude message identity.",
       "Task subagent transcripts under <parent>/subagents/agent-*.jsonl, and legacy sibling agent-*.jsonl sidechain transcripts, are sidechain conversations whose parent is the session they name.",

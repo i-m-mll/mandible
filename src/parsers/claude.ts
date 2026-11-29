@@ -176,6 +176,24 @@ export function parseClaudeSubagentPath(filePath: string): ClaudeSubagentPathInf
  * under <parent>/subagents/; older Claude wrote a sibling agent-<id>.jsonl whose
  * sidechain records carry the parent's session id.
  */
+/**
+ * The spawn task Claude Code records beside a subagent transcript, in its
+ * `agent-<id>.meta.json`. A nested subagent's spawner transcript records no
+ * structured result, so this is the only record of its spawn description.
+ */
+export async function readClaudeSubagentSpawnTask(filePath: string): Promise<SpawnTask | null> {
+  const subagent = parseClaudeSubagentPath(filePath);
+  if (!subagent) return null;
+  let meta: unknown;
+  try {
+    meta = JSON.parse(await fs.promises.readFile(filePath.replace(/\.jsonl$/, ".meta.json"), "utf8"));
+  } catch {
+    return null;
+  }
+  const description = meta && typeof meta === "object" ? (meta as { description?: unknown }).description : undefined;
+  return typeof description === "string" && description ? { agentId: subagent.agentId, task: description } : null;
+}
+
 function claudeTranscriptLineage(
   filePath: string,
   sessionId: string,
@@ -698,6 +716,8 @@ export class ClaudeParser implements ConversationParser {
     }
 
     const lineage = claudeTranscriptLineage(filePath, sessionId, hasSidechainRecord);
+    const ownSpawnTask = await readClaudeSubagentSpawnTask(filePath);
+    if (ownSpawnTask) spawnTasks.push(ownSpawnTask);
 
     return {
       conversation: {
