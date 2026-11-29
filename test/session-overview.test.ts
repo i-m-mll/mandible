@@ -31,9 +31,6 @@ const SUBAGENT = "a1b2c3d4e5f6a7b8c";
 
 beforeEach(() => {
   db = migratedMemoryDb();
-  if (!(db.prepare("SELECT 1 FROM pragma_table_info('conversations') WHERE name = 'forked_from_session_id'").get())) {
-    db.exec("ALTER TABLE conversations ADD COLUMN forked_from_session_id TEXT");
-  }
   setDb(db);
   router = new Router();
   registerSessionRoutes(router, new SessionRegistry(db));
