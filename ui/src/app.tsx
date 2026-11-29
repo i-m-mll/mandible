@@ -2533,9 +2533,14 @@ if (mountNode) {
   if (isRenderableTab(initialRoute.tab)) {
     void ROUTE_CHUNK_LOADERS[initialRoute.tab]?.();
   }
-  createRoot(mountNode).render(<QueryClientProvider client={queryClient}>
+  // Mount only once the stylesheet applies: an app rendered against user-agent
+  // styles starts its CSS transitions from them when the sheet arrives.
+  const mount = () => createRoot(mountNode).render(<QueryClientProvider client={queryClient}>
       <App />
     </QueryClientProvider>);
+  const sheet = document.getElementById('mandible-dashboard-css') as HTMLLinkElement | null;
+  if (!sheet || sheet.media === 'all') mount();
+  else sheet.addEventListener('load', mount, { once: true });
 }
 
 export { App };
