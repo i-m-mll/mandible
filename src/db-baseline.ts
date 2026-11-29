@@ -14,7 +14,7 @@ import { LEDGER_ORIGIN_SCHEMA_SQL, MANAGED_SESSION_ORIGIN_INDEX_SQL } from "./le
 import { SPACE_PUBLICATION_AUTH_SCHEMA_SQL } from "./spaces/publication-auth-schema.js";
 import { SPACE_PUBLICATION_SCHEMA_SQL } from "./spaces/publication-schema.js";
 import { CONVERSATION_RUNTIME_SCHEMA_SQL } from "./conversation-control/runtime-schema.js";
-import { CONVERSATION_IDENTITY_SCHEMA_SQL } from './conversations/identity.js';
+import { CONVERSATION_CONTROL_JOURNAL_UPDATE_TRIGGER_SQL, CONVERSATION_IDENTITY_INDEX_SQL, CONVERSATION_IDENTITY_SCHEMA_SQL } from './conversations/identity.js';
 import { ARTIFACT_CUSTODY_TRIGGERS_SQL } from './artifact-custody-schema.js';
 import { ARTIFACT_SOURCE_SCHEMA_SQL } from './artifact-source-schema.js';
 import type { Db } from "./db.js";
@@ -39,7 +39,7 @@ import { ANTIGRAVITY_PROVIDER_SCHEMA_SQL } from "./antigravity-provider-schema.j
  * `test/db-migration-convergence.test.ts` migrates the frozen floor-version fixture to
  * head and fails if the two representations disagree.
  */
-export const BASELINE_SCHEMA_VERSION = 267;
+export const BASELINE_SCHEMA_VERSION = 268;
 
 export const FROZEN_REQUEST_REVIEW_COLUMNS_SQL = [
   "ALTER TABLE auth_requests ADD COLUMN merge_effective_head_sha TEXT",
@@ -1218,6 +1218,9 @@ export function createFreshSchemaBaseline(db: Db, schemaVersion: number): void {
     for (const statement of ANTIGRAVITY_PROVIDER_SCHEMA_SQL) db.exec(statement);
     db.exec(CONVERSATION_EFFORT_COLUMN_SQL);
     db.exec(CONVERSATION_FORK_ORIGIN_COLUMN_SQL);
+    db.exec("DROP TRIGGER conversation_control_journal_immutable_update");
+    db.exec(CONVERSATION_CONTROL_JOURNAL_UPDATE_TRIGGER_SQL);
+    for (const statement of CONVERSATION_IDENTITY_INDEX_SQL) db.exec(statement);
     db.prepare("INSERT INTO meta (key, value) VALUES (?, ?)")
       .run("schema_version", String(schemaVersion));
 

@@ -1721,8 +1721,6 @@ function detachPathFromOtherConversations(db: ReturnType<typeof getDb>, filePath
 
 type RelocationCandidateFinder = (filePath: string) => Promise<string[]>;
 
-const NOT_IDENTITY_ALIAS_SQL = "NOT EXISTS (SELECT 1 FROM conversation_identity_aliases identity WHERE identity.alias_id = c.id)";
-
 const LATEST_PROVIDER_SOURCE_SQL = `(SELECT cs.id FROM conversation_sources cs
   WHERE cs.conversation_id = c.id AND cs.provider = c.source
   ORDER BY cs.updated_at DESC LIMIT 1)`;
@@ -1752,30 +1750,20 @@ async function proveRelocationCandidate(candidate: string): Promise<{
 
 /**
  * Retire a row that ingestion created for a relocated transcript before the
- * move was recognized. The predecessor keeps its id; the duplicate becomes an
- * alias of it and gives up the path, keeping its own transcript-derived rows.
+ * move was recognized: the predecessor keeps its id, and the duplicate's id
+ * becomes an alias of it.
  */
 function foldRelocatedDuplicate(
   db: ReturnType<typeof getDb>,
   predecessorId: string,
   duplicateId: string,
 ): void {
-  db.transaction(() => {
-    const canonical = db.prepare("SELECT * FROM conversations WHERE id = ?").get(predecessorId) as Record<string, unknown>;
-    const alias = db.prepare("SELECT * FROM conversations WHERE id = ?").get(duplicateId) as Record<string, unknown>;
-    foldConversationIdentity(db, {
-      alias,
-      canonical,
-      schema: "mandible-relocation-identity-repair@1",
-      aliasKey: "duplicate",
-      retainedTables: [
-        "conversation_sources",
-        "conversation_provider_usage",
-      ],
-    });
-    db.prepare("UPDATE conversations SET source_path = ?, updated_at = datetime('now') WHERE id = ?")
-      .run(`mandible-preserved://conversation/${encodeURIComponent(duplicateId)}`, duplicateId);
-  })();
+  foldConversationIdentity(db, {
+    alias: db.prepare("SELECT * FROM conversations WHERE id = ?").get(duplicateId) as Record<string, unknown>,
+    canonical: db.prepare("SELECT * FROM conversations WHERE id = ?").get(predecessorId) as Record<string, unknown>,
+    schema: "mandible-relocation-identity-repair@1",
+    aliasKey: "duplicate",
+  });
 }
 
 /**
@@ -1820,7 +1808,7 @@ async function relocateMovedSource(
     const row = db.prepare(`
       SELECT c.id, ${LATEST_PROVIDER_SOURCE_SQL} AS source_id
         FROM conversations c
-       WHERE c.source_path = ? AND c.source = ? AND c.session_id = ? AND ${NOT_IDENTITY_ALIAS_SQL}
+       WHERE c.source_path = ? AND c.source = ? AND c.session_id = ?
        ORDER BY CASE WHEN EXISTS (
          SELECT 1
            FROM conversation_sources cs
@@ -1857,7 +1845,7 @@ async function relocateMovedSource(
   const [{ candidate, proof, row: match }] = matches;
   const duplicates = db.prepare(`
     SELECT c.id FROM conversations c
-     WHERE c.source_path = ? AND c.source = ? AND c.session_id = ? AND c.id != ? AND ${NOT_IDENTITY_ALIAS_SQL}
+     WHERE c.source_path = ? AND c.source = ? AND c.session_id = ? AND c.id != ?
      ORDER BY c.created_at, c.id
   `).all(candidate, proof.source, proof.sessionId, match.id) as Array<{ id: string }>;
   try {
@@ -2884,7 +2872,7 @@ async function ingestFilePass(
       source: result.conversation.source,
       sessionId: result.conversation.session_id,
       agentId: result.conversation.source === "claude_code" ? result.conversation.agent_id : null,
-    }, filePath);
+    });
     const placement = owner ? await placeFurtherPath(owner, filePath, result) : null;
     const source = result.conversation.source;
     const attached = owner && placement === "alias" && db.transaction(() => {

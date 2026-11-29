@@ -1,6 +1,6 @@
 import { TRACKED_BRIEFING_MEMBER_MIGRATION_SQL, TRACKED_BRIEFING_REVIEW_SCHEMA_SQL } from "./feedback/schema.js";
 import { ANTIGRAVITY_PROVIDER_MIGRATION_SQL } from "./antigravity-provider-schema.js";
-import { backupBeforeSpaceCutover, convertSpaceDocuments } from "./spaces/migrate-document.js";
+import { convertSpaceDocuments } from "./spaces/migrate-document.js";
 import { REQUEST_REVIEW_DRAFT_SCHEMA_SQL } from "./feedback/request-draft-schema.js";
 import { STANDING_REVIEW_ROUND_MIGRATION_SQL, REQUEST_REVIEW_ROUND_MIGRATION_SQL, REVIEW_ROUND_MIGRATION_SQL, REVIEW_THREAD_SCHEMA_SQL } from "./feedback/review-schema.js";
 import { exactAgentRef } from "./ambient-provider-identity.js";
@@ -19,7 +19,8 @@ import { SPACE_PUBLICATION_AUTH_SCHEMA_SQL } from "./spaces/publication-auth-sch
 import { SPACE_PUBLICATION_SCHEMA_SQL } from "./spaces/publication-schema.js";
 import { artifactDescriptiveMetadataJson } from "./artifact-metadata.js";
 import { CONVERSATION_RUNTIME_SCHEMA_SQL } from "./conversation-control/runtime-schema.js";
-import { CONVERSATION_IDENTITY_SCHEMA_SQL, reconcileConversationIdentities, validateConversationIdentitySchema } from './conversations/identity.js';
+import { CONVERSATION_IDENTITY_V209_SCHEMA_SQL, CONVERSATION_RETIRED_ROW_SCHEMA_SQL, validateConversationIdentitySchema } from './conversations/identity.js';
+import { repairConversationIdentities } from './conversations/identity-repair.js';
 import { ARTIFACT_CUSTODY_MIGRATION_SQL, ARTIFACT_CUSTODY_TRIGGERS_SQL } from './artifact-custody-schema.js';
 import { ARTIFACT_SOURCE_SCHEMA_SQL, ARTIFACT_SOURCE_BACKFILL_SQL } from './artifact-source-schema.js';
 import {
@@ -53,7 +54,9 @@ import {
 } from "./db-baseline.js";
 import type { Db } from "./db.js";
 import { AUTH_SNAPSHOT_SHAPE_V212, AUTH_SNAPSHOT_SHAPE_V221, AUTH_SNAPSHOT_SHAPE_V238, AUTH_SNAPSHOT_SHAPE_V240, authRequestSnapshot } from "./auth-request-snapshot.js";
-import { createHash } from "node:crypto";
+import crypto, { createHash } from "node:crypto";
+import fs from "node:fs";
+import path from "node:path";
 import { createRequire } from "node:module";
 import { CONVERSATION_CONTROL_SCHEMA_V163_SQL, CONVERSATION_CONTROL_PENDING_IDENTITY_MIGRATION_SQL, CONVERSATION_CONTROL_KNOWN_OWNERSHIP_MIGRATION_SQL } from "./conversation-control/schema.js";
 import {
@@ -132,6 +135,18 @@ export interface Migration {
   statements: string[];
   /** SQLite cannot toggle foreign_keys from inside a transaction. */
   requires_foreign_keys_off?: boolean;
+  /** Names the full online backup taken into `backups/` beside the ledger before the migration writes. */
+  backup?: string;
+  /** Data transformation run after `statements`, in the same transaction. */
+  apply?: (db: Db) => void;
+}
+
+function backupBeforeMigration(db: Db, label: string): void {
+  if (db.name === ":memory:") return;
+  const directory = path.join(path.dirname(path.resolve(db.name)), "backups");
+  fs.mkdirSync(directory, { recursive: true, mode: 0o700 });
+  const timestamp = new Date().toISOString().replaceAll(":", "-");
+  db.backupBeforeMigration(path.join(directory, `before-${label}-${timestamp}-${crypto.randomUUID()}.db`));
 }
 
 /**
@@ -2255,7 +2270,7 @@ export const MIGRATIONS: readonly Migration[] = [
     "INSERT INTO user_settings SELECT user_id, key, value, revision, updated_at FROM user_settings_v207",
     "DROP TABLE user_settings_v207",
   ] },
-  { version: 209, name: "durable_chat_identity_aliases", statements: [CONVERSATION_IDENTITY_SCHEMA_SQL] },
+  { version: 209, name: "durable_chat_identity_aliases", statements: [CONVERSATION_IDENTITY_V209_SCHEMA_SQL] },
   { version: 210, name: "provider_session_execution", statements: [SESSION_EXECUTION_SCHEMA_SQL] },
   { version: 211, name: "conversation_sidebar_indexes", statements: [...CONVERSATION_SIDEBAR_INDEX_SQL] },
   // Issue cc8fe29 — a failed execution is its own lifecycle state. The
@@ -2497,7 +2512,7 @@ export const MIGRATIONS: readonly Migration[] = [
   // Issue 2927dd8 — a conditional closure that finds its issue still held ends skipped_held.
   { version: 247, name: "skipped_held_action_state", statements: [...AUTH_REQUEST_ACTIONS_REBUILD_SQL], requires_foreign_keys_off: true },
   { version: 248, name: "review_round_document_bindings", statements: [...REVIEW_ROUND_MIGRATION_SQL], requires_foreign_keys_off: true },
-  { version: 249, name: "spaces_document_source", statements: [] },
+  { version: 249, name: "spaces_document_source", statements: [], backup: "spaces-text", apply: (db) => convertSpaceDocuments(db, "apply") },
   { version: 250, name: "request_review_rounds", requires_foreign_keys_off: true, statements: [
     ...REQUEST_REVIEW_ROUND_MIGRATION_SQL,
     NOTICE_REVIEW_SUBMISSION_SQL,
@@ -2561,6 +2576,8 @@ export const MIGRATIONS: readonly Migration[] = [
   ] },
   { version: 266, name: "conversation_effort", statements: [CONVERSATION_EFFORT_COLUMN_SQL] },
   { version: 267, name: "conversation_fork_origin", statements: [CONVERSATION_FORK_ORIGIN_COLUMN_SQL] },
+  { version: 268, name: "one_row_per_conversation_identity", statements: [...CONVERSATION_RETIRED_ROW_SCHEMA_SQL],
+    backup: "conversation-identity-repair", apply: (db) => { repairConversationIdentities(db); } },
 ];
 
 /**
@@ -2782,7 +2799,7 @@ function applySchemaMigrations(db: Db, migrations: readonly Migration[]): void {
     const group = normal;
     normal = [];
     db.transaction(() => {
-      if (group.some(migration => migration.name === "spaces_document_source")) backupBeforeSpaceCutover(db);
+      for (const migration of group) if (migration.backup) backupBeforeMigration(db, migration.backup);
       for (const migration of group) {
         if (migration.version !== 209 || !validateConversationIdentitySchema(db)) {
           for (const statement of migration.statements) db.exec(statement);
@@ -2790,7 +2807,7 @@ function applySchemaMigrations(db: Db, migrations: readonly Migration[]): void {
         if (migration.version === 190) loadHistoricalMigrations().preserveLegacyDocuments(db);
         if (migration.version === 223) seedLegacyAssignmentTargets(db);
         if (migration.version === 233) recoverHistoricalExactAssignments(db);
-        if (migration.name === "spaces_document_source") convertSpaceDocuments(db, "apply");
+        migration.apply?.(db);
         setVersion.run(SCHEMA_VERSION_KEY, String(migration.version));
       }
     })();
@@ -2888,5 +2905,4 @@ export function migrate(db: Db, through: number = CURRENT_SCHEMA_VERSION): void 
     }
   }
   applySchemaMigrations(db, MIGRATIONS.filter((migration) => migration.version > found && migration.version <= through));
-  if (through >= 209) reconcileConversationIdentities(db);
 }
