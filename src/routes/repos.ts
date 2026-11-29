@@ -9,6 +9,7 @@ import { getDb } from "../db.js";
 import { chooseProjectFolder } from "../project-folder-dialog.js";
 import * as z from "zod";
 import { isGitObjectId, readGitFilePair } from "../git-change-review.js";
+import { listRepoBranchLinks } from "../repo-links.js";
 
 type BranchSort = "recency" | "name" | "activity";
 type CompareMode = "merge-base" | "range";
@@ -104,6 +105,10 @@ export function registerRepoRoutes(
     const filtered = includeExcluded ? visible : visible.filter((r) => !r.excluded);
     sendJson(res, 200, filtered);
   }, { operation: { id: "get:/api/repos", effects: ["ledger:read"], requestSchema: null, reportingCategory: null }, fileRpc: "allow" });
+
+  server.get("/api/repos/links", (_req, res) => {
+    sendJson(res, 200, listRepoBranchLinks(getDb()));
+  }, { operation: { id: "get:/api/repos/links", effects: ["ledger:read"], requestSchema: null, reportingCategory: null }, fileRpc: "deny" });
 
   server.put("/api/repos/:id", (req, res) => {
     const id = req.params.id;

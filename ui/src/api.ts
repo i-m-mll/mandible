@@ -23,6 +23,8 @@ import type { DiffFilePair, GitChangeFile } from '../../src/contracts';
 import type { RequestReviewDraft, ReviewDraftMutation, ReviewDraftStamp } from "../../src/feedback/request-draft-types";
 import type { RepoCompareResult } from '../../src/repo-scanner';
 export type { RepoCompareResult } from '../../src/repo-scanner';
+import type { RepoBranchLinks } from '../../src/repo-links';
+export type { RepoBranchLinks, RepoLinkedAuthRequest, RepoLinkedIssue, RepoLinkedSession } from '../../src/repo-links';
 import type { EntityKind } from '../../src/app-routes';
 export type { SessionDescendant, SessionSummary } from '../../src/contracts';
 import { browserSessionFetch } from './client-auth-token';
@@ -1179,6 +1181,12 @@ export async function enrollApprovalKey(input: { confirm_bootstrap?: boolean } =
 export async function getRepos<T>(): Promise<T[]> {
   const payload = await cachedApiGetJson<ApiList<T>>('/api/repos', WARMED_ROUTE_GET_OPTIONS);
   return normalizeList(payload);
+}
+
+/** The issues, approval requests and sessions joined to each scanned branch through its work units. */
+export async function getRepoLinks(): Promise<RepoBranchLinks[]> {
+  const response = await apiGet('/api/repos/links');
+  return (await response.json()) as RepoBranchLinks[];
 }
 
 export async function getRepoBranches<T>(repoId: string): Promise<T[]> {
