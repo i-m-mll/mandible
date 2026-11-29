@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type DragEvent as ReactDragEvent, type ReactNode } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type DragEvent as ReactDragEvent, type ReactNode } from 'react';
 
 import type { SidebarCategory, SidebarPinView } from '../../api';
 import { command, unless, useRegisterCommands, type CommandMenuEntry, type MandibleCommand, type SubmenuCommand } from '../../commands';
@@ -19,6 +19,7 @@ import {
   arrangeSidebarItems,
   normalizeSidebarGroupBy,
   normalizeSidebarSectionSorts,
+  mapSidebarSectionRows,
   orderSidebarSections,
   placeInSidebarCategory,
   resolveSidebarSectionOrder,
@@ -67,18 +68,37 @@ function readChoice(choice: ViewChoice, view: SidebarPinView): unknown {
   }
 }
 
-/** A choice a view keeps in the browser, read through `normalize` so a stale value reads as the default. */
+/** Choices browser storage could not keep, held for the running app; and who reads each choice. */
+const unstoredChoices = new Map<string, string>();
+const choiceListeners = new Map<string, Set<() => void>>();
+
+function subscribeChoice(key: string, listener: () => void): () => void {
+  const listeners = choiceListeners.get(key) ?? new Set();
+  choiceListeners.set(key, listeners);
+  listeners.add(listener);
+  return () => { listeners.delete(listener); };
+}
+
+/**
+ * A choice a view keeps in the browser, read through `normalize` so a stale value reads as the default. Every reader
+ * of one view's choice sees the same value.
+ */
 function useStoredChoice<T extends string>(choice: ViewChoice, view: SidebarPinView, normalize: (value: unknown) => T) {
-  const [stored, setStored] = useState(() => readChoice(choice, view));
+  const key = choiceStorageKey(choice, view);
+  const stored = useSyncExternalStore(
+    useCallback((listener: () => void) => subscribeChoice(key, listener), [key]),
+    () => unstoredChoices.get(key) ?? readChoice(choice, view),
+  );
   const value = normalize(stored);
   const setValue = useCallback((next: T) => {
-    setStored(next);
     try {
-      window.localStorage.setItem(choiceStorageKey(choice, view), next);
+      window.localStorage.setItem(key, next);
+      unstoredChoices.delete(key);
     } catch {
-      // The in-memory choice stays usable when browser storage is unavailable.
+      unstoredChoices.set(key, next);
     }
-  }, [choice, view]);
+    choiceListeners.get(key)?.forEach((listener) => listener());
+  }, [key]);
   return [value, setValue] as const;
 }
 
@@ -402,8 +422,10 @@ type ArrangementOptions<T> = {
   /** The projects of a row; defaults to the declaration's resolver. */
   projects?: (row: T) => readonly string[];
   projectLabel(projectId: string): string;
-  /** Projects whose node shows under Group by Project even while no row is in them. */
-  emptyProjects?: readonly string[];
+  /** Groups of the current Group-by, project ids or field values, whose node shows even while no row is in them. */
+  emptyGroups?: readonly string[];
+  /** Rows that come first in their section whatever the sort, such as a draft. */
+  first?(row: T): boolean;
   rowLabel(row: T): string;
   /** While searching, nodes cannot be reordered and every row of a capped section shows. */
   searching: boolean;
@@ -430,6 +452,7 @@ export function useSidebarArrangement<T>(options: ArrangementOptions<T>) {
   const sectionSorts = useSidebarSectionSorts({
     view: options.view, order, declaration: options.declaration as SortDeclaration, viewSort: sort.value, groupBy,
   });
+  const { first } = options;
   const rowById = useMemo(() => new Map(options.rows.map((row) => [options.getId(row), row])), [options.getId, options.rows]);
   const categories = useSidebarCategories({
     view: options.view,
@@ -440,19 +463,22 @@ export function useSidebarArrangement<T>(options: ArrangementOptions<T>) {
       return row ? options.rowLabel(row) : id;
     },
   });
-  const sections = useMemo(() => orderSidebarSections(arrangeSidebarItems({
-    rows: options.rows,
-    getId: options.getId,
-    pinnedIds: pins.ids,
-    categories: categories.list,
-    filtered: options.filtered,
-    groupBy,
-    projects,
-    fields: options.declaration.fields as never,
-    projectOrder: order.value.projectOrder,
-    projectLabel: options.projectLabel,
-    emptyProjects: options.emptyProjects,
-  }), options.declaration, sectionSorts.resolve), [groupBy, options.declaration, options.getId, options.projectLabel, options.emptyProjects, options.filtered, options.rows, order.value.projectOrder, pins.ids, categories.list, projects, sectionSorts.resolve]);
+  const sections = useMemo(() => {
+    const ordered = orderSidebarSections(arrangeSidebarItems({
+      rows: options.rows,
+      getId: options.getId,
+      pinnedIds: pins.ids,
+      categories: categories.list,
+      filtered: options.filtered,
+      groupBy,
+      projects,
+      fields: options.declaration.fields as never,
+      projectOrder: order.value.projectOrder,
+      projectLabel: options.projectLabel,
+      emptyGroups: options.emptyGroups,
+    }), options.declaration, sectionSorts.resolve);
+    return first ? mapSidebarSectionRows(ordered, (section) => [...section.rows.filter(first), ...section.rows.filter((row) => !first(row))]) : ordered;
+  }, [first, groupBy, options.declaration, options.getId, options.projectLabel, options.emptyGroups, options.filtered, options.rows, order.value.projectOrder, pins.ids, categories.list, projects, sectionSorts.resolve]);
 
   const pinnedRows = sections.find((section) => section.kind === 'pinned')?.rows ?? [];
   const pinnedIds = pinnedRows.map(options.getId);

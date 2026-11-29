@@ -263,8 +263,7 @@ export type SidebarSectionSort = "manual" | "natural" | `${string}:${"asc" | "de
 
 export type SidebarOrderPreferenceValue = {
   /**
-   * Each view's pinned item ids, in the user's order. A view without an entry has never been pinned in; Chat then
-   * reads its legacy stars.
+   * Each view's pinned item ids, in the user's order. A view without an entry has no pins.
    */
   pins: Partial<Record<SidebarPinView, string[]>>;
   briefingTopLevelIds: string[] | null;

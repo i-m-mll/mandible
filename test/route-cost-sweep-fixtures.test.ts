@@ -145,7 +145,6 @@ it("requires usable settings, destination routes, and enough distinct per-pass e
       CREATE TABLE settings (key TEXT, value TEXT);
       INSERT INTO settings VALUES ('user.operator_id', 'operator');
       INSERT INTO settings VALUES (' CLIENT_AUTH.secret ', 'secret');
-      INSERT INTO settings VALUES ('console_pinned_sessions', 'private');
       CREATE TABLE notifications (id TEXT, recipient_kind TEXT, delivered_at INTEGER, raised_at INTEGER);
       CREATE TABLE webhook_events (id TEXT, status TEXT);
     `);

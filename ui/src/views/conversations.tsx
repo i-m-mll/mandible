@@ -7,31 +7,23 @@ import { CancelledError, isCancelledError, useQuery, useQueryClient } from '@tan
 import { ViewSidebar } from '../components/ViewSidebar';
 import { VIEW_SIDEBAR_GEOMETRY } from '../view-sidebar-geometry';
 import { SidebarSearchFilterHeader } from '../components/shared/SidebarSearchFilterHeader';
-import { SidebarGroupNode } from '../components/shared/SidebarGroupNode';
 import { SidebarLeadingActionRow } from '../components/shared/SidebarItemRow';
-import { normalizeSidebarGroupLimit } from '../components/shared/sidebar-group-settings';
+import { normalizeSidebarGroupLimit, useSidebarGroupLimit } from '../components/shared/sidebar-group-settings';
 import {
   SidebarItemBadge,
   SidebarItemOverflowMenu,
-  SidebarItemPinAction,
   SidebarItemRow,
 } from '../components/shared/SidebarItemRow';
 import type { CommandMenuEntry } from '../commands';
 import type { OfficialProviderMarkKind } from '../components/shared/OfficialProviderMark';
-import {
-  orderByPinnedIds,
-  reconcileOrderedPinIds,
-} from '../components/shared/orderedPins';
 import type { ConsoleSession } from '../state';
 import type {
   Conversation,
   ConversationBlock,
   ConversationChild,
-  InstanceInfo,
   ConversationPositionWindow,
   ConversationSource,
   ConversationSidebarGroup,
-  SidebarCategory,
   ConversationSidebarConversation,
   CanonicalProject,
   WorkflowRun,
@@ -127,7 +119,6 @@ import {
   useChatViewState,
 } from './conversation-view-state';
 import { readPersistedViewState } from '../hooks/usePersistedViewState';
-import { compareConversationSidebarRows } from '../../../src/conversations/sidebar-order';
 import { useAnchoredMenu } from '../hooks/useAnchoredMenu';
 import { useIntrinsicOverflowGroup } from '../hooks/useIntrinsicOverflowGroup';
 import { readReadingState } from '../chat/readingState';
@@ -173,14 +164,23 @@ import { markSidebarListsStale, startSidebarRefresh } from '../query/conversatio
 import { FullTextSearchError, type SearchSnapshot } from '../query/fullTextSearch';
 import { queryClient as appQueryClient } from '../query/client';
 import { useSidebarOrderPreference } from '../hooks/useSidebarOrderPreference';
-import { useSidebarReorder } from '../hooks/useSidebarReorder';
-import { reconcileSidebarOrder, type SidebarDragSource, type SidebarReorderBinding } from '../components/shared/sidebar-order';
-import { reorderProjects, SidebarCategoryNode, storedSidebarGroupBy, storedSidebarSort, useSidebarCategories, useSidebarGroupBy, useSidebarSort } from '../components/shared/SidebarArrangement';
+import type { SidebarDragSource, SidebarReorderBinding } from '../components/shared/sidebar-order';
+import {
+  SidebarArrangedList,
+  storedSidebarGroupBy,
+  type SidebarArrangedRowContext,
+  storedSidebarSort,
+  useSidebarArrangement,
+  useSidebarGroupBy,
+  useSidebarSort,
+} from '../components/shared/SidebarArrangement';
+import type { SidebarSectionPaging } from '../components/shared/sidebar-tree';
+import type { SidebarFold } from '../components/shared/sidebar-fold';
 import { EntityFilterMenu, entityFilterCount, useEntityQuery } from '../components/shared/EntityFilterMenu';
 import { entityQueryModel, matchesEntityFilter, parseEntityFilter, type EntityFilter } from '../query/entity-filter';
-import { entitySortDirection, entitySortKey, type EntitySort } from '../query/entity-sort';
+import { entitySortKey, type EntitySort } from '../query/entity-sort';
 import { useProjectLabels } from '../hooks/useProjectLabels';
-import { sidebarGroupByOptions, type SidebarGroupBy } from '../components/shared/sidebar-arrangement';
+import { firstSidebarRow, sidebarGroupByOptions, sidebarRowSections, type SidebarGroupBy, type SidebarItemSection } from '../components/shared/sidebar-arrangement';
 import { CONVERSATION_DECLARATION, CONVERSATION_SOURCE_LABELS } from '../types/entity-metadata';
 import { ROUTE_DATA_FRESH_MS } from '../query/policy';
 import { StatusIndicator } from '@window-shell/react/indicators';
@@ -388,11 +388,9 @@ export function applyConversationSearchParams(
 type ConversationSidebarRequestState = {
   limit: number;
   groupBy: SidebarGroupBy;
-  pinnedConversationIds: string[] | null;
+  pinnedConversationIds: readonly string[];
   /** Every chat in a category, so each loads whichever page its group is on. */
   placedConversationIds: string[];
-  previewPinOverrides: Record<string, boolean>;
-  previewMutationsRejected: boolean;
   query: string;
   searchMode: 'title' | 'full';
   sort: EntitySort;
@@ -423,15 +421,7 @@ function buildConversationSidebarFilters(state: ConversationSidebarRequestState)
     group_by: state.groupBy === 'project' ? 'project' : state.groupBy === 'field:source' ? 'source' : 'none',
     lifecycle: chatLifecycle(filter),
   };
-  if (state.previewMutationsRejected) {
-    const pinnedIds = new Set(state.pinnedConversationIds ?? []);
-    for (const [id, pinned] of Object.entries(state.previewPinOverrides)) {
-      if (pinned) pinnedIds.add(id); else pinnedIds.delete(id);
-    }
-    params.pinned_ids = [...pinnedIds];
-  } else if (state.pinnedConversationIds !== null) {
-    params.pinned_ids = state.pinnedConversationIds;
-  }
+  if (state.pinnedConversationIds.length > 0) params.pinned_ids = [...state.pinnedConversationIds];
   if (state.placedConversationIds.length > 0) params.placed_ids = state.placedConversationIds;
   const sources = filter.values.source ?? [];
   if (sources.length === 1) params.source = sources[0];
@@ -443,7 +433,6 @@ function buildConversationSidebarFilters(state: ConversationSidebarRequestState)
 
 type ConversationWarmupContext = {
   settings?: Record<string, string>;
-  instanceInfo?: InstanceInfo | null;
   sidebarGroupLimit?: number;
 };
 
@@ -487,17 +476,11 @@ export async function warmInitialData(
     normalizeChatViewState,
     DEFAULT_CHAT_VIEW_STATE,
   );
-  const previewMutationsRejected = Boolean(
-    context.instanceInfo
-    && context.instanceInfo.allowed_effects?.includes('ledger:write') !== true,
-  );
   const filters = buildConversationSidebarFilters({
     limit: context.sidebarGroupLimit ?? normalizeSidebarGroupLimit(undefined),
     groupBy: storedSidebarGroupBy('chat', CHAT_GROUP_BY_OPTIONS),
-    pinnedConversationIds: sidebarOrder?.value.pins.chat ?? null,
+    pinnedConversationIds: sidebarOrder?.value.pins.chat ?? [],
     placedConversationIds: (sidebarOrder?.value.categories.chat ?? []).flatMap((category) => category.itemIds),
-    previewPinOverrides: storedViewState.previewPinOverrides,
-    previewMutationsRejected,
     query: storedViewState.sidebarQuery,
     searchMode: 'title',
     sort: storedSidebarSort('chat', CONVERSATION_DECLARATION),
@@ -591,13 +574,6 @@ function isSubagentSession(session: ConsoleSession): boolean {
   return stripMarkdownText(session.label).toLowerCase().startsWith('you are a subagent');
 }
 
-function getConversationTime(conversation: Conversation): number {
-  const ended = conversation.ended_at ? Date.parse(conversation.ended_at) : Number.NaN;
-  if (!Number.isNaN(ended)) return ended;
-  const started = Date.parse(conversation.started_at);
-  return Number.isNaN(started) ? 0 : started;
-}
-
 function getSessionTime(session: ConsoleSession): number {
   return session.started_at ?? session.created_at ?? 0;
 }
@@ -607,40 +583,77 @@ type ChatSelection =
   | { type: 'session'; id: string }
   | { type: 'draft'; id: string }
   | null;
-type ChatEntry = {
-  key: string;
-  time: number;
-  kind: 'conversation' | 'session';
-  conversation?: ConversationSidebarConversation;
-  session?: ConsoleSession;
-  liveSession?: ConsoleSession | null;
-};
+/**
+ * A Chat sidebar row: an indexed conversation, a live session no conversation indexes yet, or the new-chat draft. The
+ * latter two stand in a conversation's shape, so that they sort, group and filter as one.
+ */
+type ChatRow = ConversationSidebarConversation & { entry: ChatRowEntry };
+type ChatRowEntry =
+  | { kind: 'conversation'; liveSession: ConsoleSession | null }
+  | { kind: 'session'; session: ConsoleSession }
+  | { kind: 'draft'; draft: Exclude<NewChatDraft, { state: 'accepted' | 'abandoned' }> };
 
-function getCanonicalConversationProjectId(conversation: Conversation): string | null {
-  const projectId = (conversation as Partial<ConversationSidebarConversation>).canonical_project_id;
-  return typeof projectId === 'string' && projectId ? projectId : null;
-}
 const CHAT_GROUP_BY_OPTIONS = sidebarGroupByOptions(CONVERSATION_DECLARATION);
+const NO_PINS: readonly string[] = [];
+const chatRowId = (row: ChatRow) => row.id;
+const isDraftRow = (row: ChatRow) => row.entry.kind === 'draft';
 
-type ChatProjectGroup = {
-  key: string;
-  label: string;
-  total: number;
-  nextCursor: string | null;
-  entries: ChatEntry[];
-  exactRoot?: string;
-  canonicalProjectId?: string;
-  canonicalProjectKey?: string;
-};
-type ChatSidebarSections = {
-  pinned: ChatProjectGroup | null;
-  /** The user's categories, in their order. */
-  categories: Array<{ category: SidebarCategory; entries: ChatEntry[] }>;
-  /** The Group-by nodes: projects in the shared project order, or one node per field value. */
-  groups: ChatProjectGroup[];
-  /** Chats with no group, which follow the nodes. */
-  chats: ChatProjectGroup | null;
-};
+/** A row that stands in a conversation's shape; `source` is null for a provider not chosen yet, which groups under none. */
+function standInRow(id: string, fields: {
+  source: ConversationSource | null;
+  title: string;
+  startedAt: number;
+  projectId: string | null;
+  entry: ChatRowEntry;
+}): ChatRow {
+  return {
+    id,
+    source: fields.source as ConversationSource,
+    source_path: '',
+    title: fields.title,
+    summary: null,
+    started_at: new Date(fields.startedAt).toISOString(),
+    ended_at: null,
+    block_count: 0,
+    session_id: id,
+    project_path: null,
+    cwd: null,
+    branch: null,
+    model: null,
+    cli_version: null,
+    is_sidechain: false,
+    agent_id: null,
+    starred: false,
+    tags: [],
+    notes: null,
+    parent_conversation_id: null,
+    children_count: 0,
+    canonical_project_id: fields.projectId,
+    canonical_project_key: null,
+    entry: fields.entry,
+  };
+}
+
+/** The sidebar section that shows a server group's rows, or null for the rows it loads with the pinned ones. */
+function chatSectionKey(group: ConversationSidebarGroup): string | null {
+  switch (group.kind) {
+    case 'pinned': return null;
+    case 'project': return group.project_id ? `project:${group.project_id}` : null;
+    case 'field': return `field:${group.key}`;
+    case 'chats': return 'rest';
+  }
+}
+
+/** Chat's projects start folded; every other node starts expanded. */
+function withChatFoldDefaults(fold: SidebarFold): SidebarFold {
+  const byDefault = (node: string) => !node.startsWith('project:');
+  return {
+    expanded: (node, initial) => fold.expanded(node, initial ?? byDefault(node)),
+    toggle: (node, initial) => fold.toggle(node, initial ?? byDefault(node)),
+    reveal: (node, initial) => fold.reveal(node, initial ?? byDefault(node)),
+  };
+}
+
 function conversationShell(conversation: Conversation): ConversationWithDetails {
   return {
     ...conversation,
@@ -822,9 +835,7 @@ export type ConversationsViewProps = {
   initialSessionId: string | null;
   routeParams?: Record<string, string>;
   sidebarHidden?: boolean;
-  sidebarGroupLimit?: number;
   chatEntityLinkAction?: ChatEntityClickAction;
-  instance?: InstanceInfo | null;
   onSelectSession: (sessionId: string) => void;
   onNewConversation: (input: NewChatInput, signal?: AbortSignal) => Promise<{
     conversation_id: string;
@@ -2688,90 +2699,37 @@ export function ConversationDetail({
 
 // ── Sidebar Item ──
 
-function FolderIcon({ size = 13, open = false }: { size?: number; open?: boolean }): JSX.Element {
-  return <Icon name={open ? 'folderOpen' : 'folderClosed'} size={size} />;
-}
-
+/** A conversation or live-session row of the Chat sidebar, with the actions its caller gives it. */
 function ChatEntryItem({
-  entry,
+  row,
   isSelected,
   onClick,
-  onTogglePin,
-  pinned,
-  pinActionRef,
-  onEditTags,
-  onRenameSession,
-  onOpenExternally,
-  onToggleArchived,
-  categoryCommands = [],
+  actions,
   drag,
   reorder,
 }: {
-  entry: ChatEntry;
+  row: ChatRow;
   isSelected: boolean;
   onClick: () => void;
-  onTogglePin?: () => void;
-  pinned?: boolean;
-  pinActionRef?: (element: HTMLButtonElement | null) => void;
-  onEditTags?: (tags: string[]) => void;
-  onRenameSession?: (label: string | null) => void;
-  onOpenExternally?: () => void;
-  onToggleArchived?: () => void;
-  categoryCommands?: readonly CommandMenuEntry[];
+  actions?: ReactNode;
   drag?: SidebarDragSource;
   reorder?: SidebarReorderBinding;
 }): JSX.Element {
-  const conversation = entry.conversation;
-  const session = entry.session;
+  const session = row.entry.kind === 'session' ? row.entry.session : null;
+  const conversation = session ? null : row;
   const isSubAgent = !!conversation?.parent_conversation_id;
   const source = conversation?.source ?? (session ? sourceFromSession(session) : null);
   const providerLabel = source ? SIDEBAR_PROVIDER_LABELS[source] : null;
   const title = conversation ? getConversationTitle(conversation) : getConsoleSessionTitle(session);
-  const canShowActions = Boolean(onTogglePin || onEditTags || onRenameSession || onOpenExternally || onToggleArchived
-    || categoryCommands.length > 0);
-  const isPinned = pinned ?? Boolean(conversation?.starred || session?.pinned);
   const hasBadges = Boolean(conversation?.tags.length || session?.owner);
-
-  const handleEditTags = () => {
-    if (!onEditTags) return;
-    const nextLabel = window.prompt('Edit tags (comma-separated)', conversation?.tags.join(', ') ?? '');
-    if (nextLabel === null) return;
-    onEditTags(parseConversationTagsInput(nextLabel));
-  };
-
-  const handleRenameSession = () => {
-    if (!onRenameSession) return;
-    const nextLabel = window.prompt('Rename session', title);
-    if (nextLabel === null) return;
-    const normalized = stripMarkdownText(nextLabel);
-    onRenameSession(normalized || null);
-  };
-
-  const handleTogglePin = () => {
-    onTogglePin?.();
-  };
-
-  const overflowCommands: CommandMenuEntry[] = [
-    ...onOpenExternally ? [{ id: 'chat.openExternally', title: 'Open externally', enabled: true as const, run: onOpenExternally }] : [],
-    ...onEditTags ? [{ id: 'chat.editTags', title: 'Edit tags', enabled: true as const, run: handleEditTags }] : [],
-    ...onRenameSession ? [{ id: 'chat.renameSession', title: 'Rename session', enabled: true as const, run: handleRenameSession }] : [],
-    ...onToggleArchived ? [{
-      id: conversation?.archived_at ? 'chat.restore' : 'chat.archive',
-      title: conversation?.archived_at ? 'Restore' : 'Archive',
-      enabled: true as const,
-      run: onToggleArchived,
-    }] : [],
-    ...categoryCommands,
-  ];
 
   return (
     <SidebarItemRow
       label={title}
-      selectionLabel={`Open ${entry.kind === 'conversation' ? 'conversation' : 'session'} ${title}`}
+      selectionLabel={`Open ${conversation ? 'conversation' : 'session'} ${title}`}
       provider={providerLabel && source ? { label: providerLabel, mark: CHAT_PROVIDER_MARKS[source] } : undefined}
       selected={isSelected}
       ariaCurrent={isSelected ? 'true' : undefined}
-      className={`chat-history-item${isSubAgent ? ' chat-history-item--subagent' : ''}`}
       reorder={reorder}
       drag={drag}
       onSelect={onClick}
@@ -2793,22 +2751,7 @@ function ChatEntryItem({
           ) : null}
         </>
       ) : undefined}
-      actions={canShowActions ? (
-        <>
-          {onTogglePin ? (
-            <SidebarItemPinAction
-              label={title}
-              pressed={isPinned}
-              actionRef={pinActionRef}
-              onPress={handleTogglePin}
-            />
-          ) : null}
-          <SidebarItemOverflowMenu
-            label={`Chat actions for ${title}`}
-            commands={overflowCommands}
-          />
-        </>
-      ) : undefined}
+      actions={actions}
     />
   );
 }
@@ -2882,9 +2825,7 @@ export function ConversationsView({
   initialSessionId,
   routeParams,
   sidebarHidden = false,
-  sidebarGroupLimit: rawSidebarGroupLimit,
   chatEntityLinkAction = 'preview',
-  instance = null,
   onSelectSession,
   onNewConversation,
 }: ConversationsViewProps): JSX.Element {
@@ -2967,20 +2908,20 @@ export function ConversationsView({
   const chatSort = useSidebarSort('chat', CONVERSATION_DECLARATION);
   const sort = chatSort.value;
   const [filterPanelOpen, setFilterPanelOpen] = useState(false);
-  const fold = useSidebarFold('console', Boolean(chatFilter.text.trim()));
+  const sidebarFold = useSidebarFold('console', Boolean(chatFilter.text.trim()));
+  const fold = useMemo(() => withChatFoldDefaults(sidebarFold), [sidebarFold]);
   const conversationLifecycle = chatLifecycle(chatFilter);
   const [retainedSelection, setRetainedSelection] = useState<ConversationSidebarConversation | null>(null);
   const sidebarOrder = useSidebarOrderPreference();
-  const chatPins = sidebarOrder.value.pins.chat ?? null;
+  const chatPins = sidebarOrder.value.pins.chat ?? NO_PINS;
   const chatCategoryList = sidebarOrder.value.categories.chat;
   const placedConversationIds = useMemo(
     () => (chatCategoryList ?? []).flatMap((category) => category.itemIds),
     [chatCategoryList],
   );
   const [groupBy, setGroupBy] = useSidebarGroupBy('chat', CHAT_GROUP_BY_OPTIONS);
-  const sidebarGroupLimit = normalizeSidebarGroupLimit(rawSidebarGroupLimit);
+  const sidebarGroupLimit = useSidebarGroupLimit();
   const [canonicalProjects, setCanonicalProjects] = useState<CanonicalProject[]>([]);
-  const [visibleTargets, setVisibleTargets] = useState<Map<string, number>>(new Map());
   const [continuationRequests, setContinuationRequests] = useState<Array<{
     group: string;
     cursor: string;
@@ -3033,13 +2974,6 @@ export function ConversationsView({
       client.close();
     };
   }, [queryClient, reconcileCreationReceipt]);
-  const targetsRef = useRef(visibleTargets);
-  targetsRef.current = visibleTargets;
-  const previousGroupLimitRef = useRef(sidebarGroupLimit);
-  const pinActionRefs = useRef(new Map<string, HTMLButtonElement>());
-  const pendingPinFocusKey = useRef<string | null>(null);
-  const pendingPinIntents = useRef(new Map<string, boolean>());
-
   useEffect(() => {
     let active = true;
     let loadingProjects = false;
@@ -3079,46 +3013,12 @@ export function ConversationsView({
     };
   }, []);
 
-  useEffect(() => {
-    const previous = previousGroupLimitRef.current;
-    if (previous === sidebarGroupLimit) return;
-    previousGroupLimitRef.current = sidebarGroupLimit;
-    setVisibleTargets((current) => new Map(
-      Array.from(current, ([key, target]) => [key, target === previous ? sidebarGroupLimit : target]),
-    ));
-  }, [sidebarGroupLimit]);
-
-  useLayoutEffect(() => {
-    const key = pendingPinFocusKey.current;
-    if (!key) return;
-    const action = pinActionRefs.current.get(key);
-    if (!action) return;
-    action.focus({ preventScroll: true });
-    pendingPinFocusKey.current = null;
-  });
-
   const selectedConversationId = selection?.type === 'conversation' ? selection.id : null;
   const selectedSessionId = selection?.type === 'session' ? selection.id : null;
-  const previewMutationsRejected = Boolean(instance && instance.allowed_effects?.includes('ledger:write') !== true);
-  const isConversationPinned = useCallback((conversation: Conversation): boolean => {
-    if (previewMutationsRejected && Object.prototype.hasOwnProperty.call(chatViewState.previewPinOverrides, conversation.id)) {
-      return chatViewState.previewPinOverrides[conversation.id];
-    }
-    if (chatPins !== null) {
-      return chatPins.includes(conversation.id);
-    }
-    if (previewMutationsRejected && chatViewState.pinnedConversationIds.includes(conversation.id)) return true;
-    return conversation.starred;
-  }, [chatViewState.previewPinOverrides, chatViewState.pinnedConversationIds, previewMutationsRejected, chatPins]);
-
   const liveSessions = useMemo(() => {
     return consoleSessions
       .filter(isLiveConsoleSession)
-      .sort((a, b) => {
-        if (a.pinned && !b.pinned) return -1;
-        if (!a.pinned && b.pinned) return 1;
-        return (b.started_at ?? b.created_at) - (a.started_at ?? a.created_at);
-      });
+      .sort((a, b) => (b.started_at ?? b.created_at) - (a.started_at ?? a.created_at));
   }, [consoleSessions]);
 
   useEffect(() => {
@@ -3139,13 +3039,11 @@ export function ConversationsView({
       groupBy,
       pinnedConversationIds: chatPins,
       placedConversationIds,
-      previewPinOverrides: chatViewState.previewPinOverrides,
-      previewMutationsRejected,
       query: search,
       searchMode,
       sort,
     });
-  }, [chatViewState.previewPinOverrides, previewMutationsRejected, groupBy, chatPins, placedConversationIds, sort, search, searchMode]);
+  }, [groupBy, chatPins, placedConversationIds, sort, search, searchMode]);
 
   const registerInitialSidebarLoad = useRegisterInitialRouteLoad();
   const sidebarFiltersJson = JSON.stringify(sidebarRequestParams(sidebarGroupLimit));
@@ -3203,6 +3101,7 @@ export function ConversationsView({
           snapshot: request.snapshot,
           signal,
         }),
+        staleTime: ROUTE_DATA_FRESH_MS,
         retry: false,
       }).catch(() => undefined);
       return queryKey;
@@ -3252,32 +3151,6 @@ export function ConversationsView({
       ? [request.group]
       : []
   )));
-
-  useEffect(() => {
-    if (!sidebarQuery.data || loading || searchError) return;
-    setVisibleTargets((current) => {
-      const next = new Map(current);
-      for (const group of serverGroups) {
-        if (group.kind === 'pinned') continue;
-        if (!next.has(group.key)) next.set(group.key, sidebarGroupLimit);
-      }
-      return next.size === current.size ? current : next;
-    });
-    setContinuationRequests((current) => {
-      let next = current.filter((request) => JSON.stringify(request.filters) === sidebarFiltersJson
-        && request.snapshot?.snapshot_id === snapshot?.snapshot_id);
-      if (next.length === current.length) next = current;
-      for (const group of serverGroups) {
-        if (group.kind === 'pinned') continue;
-        const target = targetsRef.current.get(group.key) ?? sidebarGroupLimit;
-        if (group.conversations.length >= target || !group.next_cursor) continue;
-        if (next.some((request) => request.group === group.key && request.cursor === group.next_cursor)) continue;
-        if (next === current) next = [...current];
-        next.push({ group: group.key, cursor: group.next_cursor, filters: sidebarFilters, snapshot });
-      }
-      return next;
-    });
-  }, [serverGroups, sidebarFilters, sidebarFiltersJson, sidebarGroupLimit, sidebarQuery.data, loading, searchError]);
 
   useEffect(() => {
     if (!searchError || terminalSearch) return;
@@ -3365,36 +3238,15 @@ export function ConversationsView({
       (conversation) => (conversation.identity_aliases ?? []).map((alias) => [alias, conversation.id] as const),
     )));
     if (aliases.size === 0) return;
-    if ([...aliases].some(([alias, id]) => alias in chatViewState.previewPinOverrides
-        && id in chatViewState.previewPinOverrides
-        && chatViewState.previewPinOverrides[id] !== chatViewState.previewPinOverrides[alias])) {
-      setSidebarToast({ message: 'Saved pin choices disagree for the same Chat. Choose its pin state to resolve them.', type: 'error' });
-    }
     const canonical = (id: string) => aliases.get(id) ?? id;
     setSelection((current) => current?.type === 'conversation' && canonical(current.id) !== current.id
       ? { ...current, id: canonical(current.id) } : current);
     setChatViewState((current) => {
-      const overrides = { ...current.previewPinOverrides };
-      for (const [alias, id] of aliases) {
-        if (!(alias in overrides)) continue;
-        if (id in overrides && overrides[id] !== overrides[alias]) {
-          // Neither browser-local choice carries a timestamp. Preserve both
-          // instead of silently deciding which explicit choice was newer.
-          continue;
-        }
-        overrides[id] = overrides[alias];
-        delete overrides[alias];
-      }
-      const next = {
-        ...current,
-        pinnedConversationIds: [...new Set(current.pinnedConversationIds.map(canonical))],
-        previewPinOverrides: overrides,
-        lastSelection: current.lastSelection?.type === 'conversation'
-          ? { ...current.lastSelection, id: canonical(current.lastSelection.id) } : current.lastSelection,
-      };
-      return JSON.stringify(next) === JSON.stringify(current) ? current : next;
+      const lastSelection = current.lastSelection?.type === 'conversation'
+        ? { ...current.lastSelection, id: canonical(current.lastSelection.id) } : current.lastSelection;
+      return lastSelection?.id === current.lastSelection?.id ? current : { ...current, lastSelection };
     });
-  }, [conversationGroups, chatViewState.previewPinOverrides, setChatViewState]);
+  }, [conversationGroups, setChatViewState]);
 
   const liveByProviderSession = useMemo(() => {
     const map = new Map<string, ConsoleSession>();
@@ -3407,182 +3259,113 @@ export function ConversationsView({
   }, [liveSessions]);
 
   const chatFiltered = Boolean(chatFilter.text.trim()) || chatQuery.constrained > 0;
-  const chatCategories = useSidebarCategories({
+  const draftRow = newChatDraft && newChatDraft.state !== 'abandoned' && newChatDraft.state !== 'accepted' ? newChatDraft : null;
+
+  const chatRows = useMemo(() => {
+    const rows: ChatRow[] = displayedConversations.flatMap((group) => group.conversations.map((conversation) => ({
+      ...conversation,
+      entry: {
+        kind: 'conversation' as const,
+        liveSession: conversation.spawn?.native_session_id
+          ? liveSessions.find((session) => session.id === conversation.spawn?.native_session_id) ?? null
+          : liveByProviderSession.get(conversation.session_id) ?? null,
+      },
+    })));
+    const indexedProviderIds = new Set(rows.map((row) => row.session_id));
+    const indexedIds = new Set(rows.map((row) => row.id));
+    if (conversationLifecycle !== 'archived') {
+      for (const session of liveSessions) {
+        if (isSubagentSession(session) || indexedIds.has(session.id)
+            || (session.provider_session_id && indexedProviderIds.has(session.provider_session_id))) continue;
+        rows.push(standInRow(`session:${session.id}`, {
+          source: sourceFromSession(session),
+          title: getConsoleSessionTitle(session),
+          startedAt: getSessionTime(session),
+          projectId: session.canonical_project_id ?? null,
+          entry: { kind: 'session', session },
+        }));
+      }
+    }
+    if (draftRow) {
+      rows.push(standInRow(`draft:${draftRow.id}`, {
+        source: draftRow.state === 'choosing' ? null : draftRow.provider === 'codex' ? 'codex' : 'claude_code',
+        title: 'New chat',
+        startedAt: Date.now(),
+        projectId: draftRow.placement.kind === 'project' ? draftRow.placement.projectId : null,
+        entry: { kind: 'draft', draft: draftRow },
+      }));
+    }
+    return rows;
+  }, [conversationLifecycle, displayedConversations, draftRow, liveByProviderSession, liveSessions]);
+
+  /** The groups the server reports, whose node shows even while none of their rows is loaded or kept. */
+  const reportedGroups = useMemo(() => displayedConversations.flatMap((group) => {
+    if (group.total === 0) return [];
+    if (group.kind === 'project' && group.project_id) return [group.project_id];
+    if (group.kind === 'field') return [group.key.slice(group.key.indexOf(':') + 1)];
+    return [];
+  }), [displayedConversations]);
+
+  const arrangement = useSidebarArrangement<ChatRow>({
     view: 'chat',
-    order: sidebarOrder,
+    declaration: CONVERSATION_DECLARATION,
+    rows: chatRows,
+    getId: chatRowId,
+    projectLabel,
+    emptyGroups: reportedGroups,
+    first: isDraftRow,
+    rowLabel: (row) => (row.entry.kind === 'session' ? getConsoleSessionTitle(row.entry.session) : getConversationTitle(row)),
     searching: Boolean(chatFilter.text.trim()),
-    rowLabel: (id) => getConversationTitle(displayedConversations
-      .flatMap((group) => group.conversations).find((conversation) => conversation.id === id)),
+    filtered: chatFiltered,
   });
 
-  const chatSections = useMemo<ChatSidebarSections>(() => {
-    type WorkingGroup = ChatProjectGroup & { kind: ConversationSidebarGroup['kind'] };
-    const registeredById = new Map(registeredProjects.map((project) => [project.id, project]));
-    const groups = displayedConversations.map((group): WorkingGroup => ({
-      key: group.key,
-      label: group.label,
-      total: group.total,
-      nextCursor: group.next_cursor,
-      kind: group.kind,
-      entries: [],
-      exactRoot: group.kind === 'project' && group.project_id
-        ? registeredById.get(group.project_id)?.root
-        : undefined,
-      canonicalProjectId: group.kind === 'project' ? group.project_id : undefined,
-      canonicalProjectKey: group.kind === 'project' ? group.project_key : undefined,
-    }));
-    const groupByKey = new Map(groups.map((group) => [group.key, group]));
-    const ensureKindGroup = (
-      kind: 'pinned' | 'chats',
-      label: 'Pinned' | 'Chats',
-    ): WorkingGroup => {
-      const existing = groups.find((group) => group.kind === kind);
-      if (existing) return existing;
-      const created: WorkingGroup = {
-        key: kind,
-        kind,
-        label,
-        total: 0,
-        nextCursor: null,
-        entries: [],
-      };
-      groups.push(created);
-      groupByKey.set(created.key, created);
-      return created;
-    };
-
-    /** The group an unpinned item belongs to under the current Group-by, made when the server sent none. */
-    const groupFor = (projectId: string | null, source: string | null): WorkingGroup => {
-      if (groupBy === 'project' && projectId) {
-        const existing = groups.find((group) => group.kind === 'project' && group.canonicalProjectId === projectId);
-        const registered = registeredById.get(projectId);
-        if (existing || !registered) return existing ?? ensureKindGroup('chats', 'Chats');
-        const created: WorkingGroup = {
-          key: `project:${projectId}`, kind: 'project', label: registered.label, total: 0, nextCursor: null, entries: [],
-          exactRoot: registered.root, canonicalProjectId: projectId, canonicalProjectKey: registered.key,
-        };
-        groups.push(created);
-        return created;
-      }
-      if (groupBy === 'field:source' && source) {
-        const key = `source:${source}`;
-        const existing = groups.find((group) => group.key === key);
-        if (existing) return existing;
-        const created: WorkingGroup = { key, kind: 'field', label: source, total: 0, nextCursor: null, entries: [] };
-        groups.push(created);
-        return created;
-      }
-      return ensureKindGroup('chats', 'Chats');
-    };
-
-    const categoryEntries = new Map<string, ChatEntry[]>();
-    for (const sourceGroup of displayedConversations) {
-      const source = groupByKey.get(sourceGroup.key)!;
-      for (const conversation of sourceGroup.conversations) {
-        const pinned = isConversationPinned(conversation);
-        const category = pinned ? undefined : chatCategories.categoryOf.get(conversation.id);
-        const target = pinned
-          ? ensureKindGroup('pinned', 'Pinned')
-          : category !== undefined
-            ? null
-            : source.kind === 'pinned'
-              ? groupFor(getCanonicalConversationProjectId(conversation), conversation.source)
-              : source;
-        if (source.key !== target?.key) {
-          source.total = Math.max(0, source.total - 1);
-          if (target) target.total += 1;
-        }
-        const entries = target?.entries
-          ?? categoryEntries.get(category!)
-          ?? (categoryEntries.set(category!, []), categoryEntries.get(category!)!);
-        entries.push({
-          key: conversation.spawn
-            ? `conversation:${conversation.id}`
-            : liveByProviderSession.has(conversation.session_id)
-              ? `session:${liveByProviderSession.get(conversation.session_id)!.id}`
-              : `conversation:${conversation.id}`,
-          time: getConversationTime(conversation),
-          kind: 'conversation',
-          conversation,
-          liveSession: conversation.spawn?.native_session_id
-            ? liveSessions.find((session) => session.id === conversation.spawn?.native_session_id) ?? null
-            : liveByProviderSession.get(conversation.session_id) ?? null,
-        });
-      }
+  const serverGroupOf = useMemo(() => {
+    const bySection = new Map<string, ConversationSidebarGroup>();
+    for (const group of conversationGroups) {
+      const key = chatSectionKey(group);
+      if (key !== null) bySection.set(key, group);
     }
-    const conversationProviderIds = new Set(
-      displayedConversations.flatMap((group) => group.conversations.map((conversation) => conversation.session_id)),
-    );
-    const conversationLogicalIds = new Set(
-      displayedConversations.flatMap((group) => group.conversations.map((conversation) => conversation.id)),
-    );
-    for (const session of liveSessions) {
-      if (conversationLifecycle === 'archived') continue;
-      if (isSubagentSession(session)) {
-        continue;
-      }
-      if (conversationLogicalIds.has(session.id)
-          || (session.provider_session_id && conversationProviderIds.has(session.provider_session_id))) {
-        continue;
-      }
-      const group = session.pinned
-        ? ensureKindGroup('pinned', 'Pinned')
-        : groupFor(session.canonical_project_id ?? null, sourceFromSession(session));
-      group.total += 1;
-      group.entries.push({
-        key: `session:${session.id}`,
-        time: getSessionTime(session),
-        kind: 'session',
-        session,
-        liveSession: session,
-      });
-    }
+    return bySection;
+  }, [conversationGroups]);
 
-    const entryOrderRow = (entry: ChatEntry) => entry.conversation ?? {
-      id: entry.key,
-      started_at: Number.isFinite(entry.time) ? new Date(entry.time).toISOString() : '',
-      block_count: 0,
-    };
-    const direction = entitySortDirection(sort) === 'asc' ? -1 : 1;
-    const compareEntries = (a: ChatEntry, b: ChatEntry) => direction * compareConversationSidebarRows(
-      entryOrderRow(a),
-      entryOrderRow(b),
-      entitySortKey(sort) === 'blocks' ? 'block_count' : 'started_at',
-    );
-    const sortEntries = (items: ChatEntry[]) => [...items].sort(compareEntries);
+  /** How many rows each server group has been asked to load past its first page, so a refetch loads as many again. */
+  const loadTargets = useRef(new Map<string, number>());
+  const requestPage = useCallback((group: ConversationSidebarGroup) => {
+    if (!group.next_cursor) return;
+    const cursor = group.next_cursor;
+    loadTargets.current.set(group.key, Math.max(loadTargets.current.get(group.key) ?? 0, group.conversations.length + sidebarGroupLimit));
+    const filters = sidebarRequestParams(sidebarGroupLimit) as ConversationSidebarFilters;
+    setContinuationRequests((current) => current.some((request) => request.group === group.key && request.cursor === cursor)
+      ? current
+      : [...current, { group: group.key, cursor, filters, snapshot }]);
+  }, [sidebarGroupLimit, sidebarRequestParams, snapshot?.snapshot_id]);
 
-    for (const group of groups) {
-      group.entries = group.kind === 'pinned'
-        ? orderByPinnedIds(
-          group.entries,
-          chatPins ?? chatViewState.pinnedConversationIds,
-          (entry) => entry.conversation?.id ?? `session:${entry.session?.id ?? entry.key}`,
-          compareEntries,
-        )
-        : sortEntries(group.entries);
-    }
-    ensureKindGroup('chats', 'Chats');
-    const visibleGroups = groups.filter((group) => (
-      group.kind === 'chats' || group.total > 0 || group.entries.length > 0
-    ));
-    const projects = visibleGroups.filter((group) => group.kind === 'project');
-    const projectPosition = new Map(reconcileSidebarOrder(
-      projects.map((group) => group.canonicalProjectId!),
-      sidebarOrder.value.projectOrder,
-    ).map((id, index) => [id, index]));
+  const sidebarPaging = useCallback((section: SidebarItemSection<ChatRow>): SidebarSectionPaging | undefined => {
+    const group = serverGroupOf.get(section.key);
+    if (!group || showingPriorResults || terminalSearch) return undefined;
     return {
-      pinned: visibleGroups.find((group) => group.kind === 'pinned') ?? null,
-      categories: chatCategories.list.flatMap((category) => {
-        const entries = sortEntries(categoryEntries.get(category.id) ?? []);
-        return entries.length === 0 && chatFiltered ? [] : [{ category, entries }];
-      }),
-      groups: [
-        ...projects.sort((left, right) => projectPosition.get(left.canonicalProjectId!)! - projectPosition.get(right.canonicalProjectId!)!),
-        ...visibleGroups.filter((group) => group.kind === 'field'),
-      ],
-      chats: visibleGroups.find((group) => group.kind === 'chats') ?? null,
+      total: section.rows.length + Math.max(0, group.total - group.conversations.length),
+      loading: loadingMoreKeys.has(group.key),
+      onShowMore: () => requestPage(group),
     };
-  }, [chatViewState.pinnedConversationIds, chatCategories.categoryOf, chatCategories.list, chatFiltered, conversationLifecycle, displayedConversations, groupBy, isConversationPinned, liveByProviderSession, liveSessions, registeredProjects, chatPins, sidebarOrder.value.projectOrder, sort]);
+  }, [loadingMoreKeys, requestPage, serverGroupOf, showingPriorResults, terminalSearch]);
+
+  useEffect(() => {
+    if (!sidebarQuery.data || loading || searchError) return;
+    setContinuationRequests((current) => {
+      let next = current.filter((request) => JSON.stringify(request.filters) === sidebarFiltersJson
+        && request.snapshot?.snapshot_id === snapshot?.snapshot_id);
+      if (next.length === current.length) next = current;
+      for (const group of serverGroups) {
+        if (chatSectionKey(group) === null || !group.next_cursor) continue;
+        if (group.conversations.length >= (loadTargets.current.get(group.key) ?? 0)) continue;
+        if (next.some((request) => request.group === group.key && request.cursor === group.next_cursor)) continue;
+        if (next === current) next = [...current];
+        next.push({ group: group.key, cursor: group.next_cursor, filters: sidebarFilters, snapshot });
+      }
+      return next;
+    });
+  }, [serverGroups, sidebarFilters, sidebarFiltersJson, sidebarQuery.data, loading, searchError]);
 
   useEffect(() => {
     if (routeIntentActive || selection?.type !== 'session') return;
@@ -3594,27 +3377,7 @@ export function ConversationsView({
     if (indexed) handleNavigateConversation(indexed.id);
   }, [displayedConversations, handleNavigateConversation, liveSessions, routeIntentActive, selection]);
 
-  useEffect(() => {
-    if (chatPins !== null) return;
-    const effectivePinnedIds = displayedConversations
-      .flatMap((group) => group.conversations)
-      .filter((conversation) => pendingPinIntents.current.get(conversation.id) ?? isConversationPinned(conversation))
-      .map((conversation) => conversation.id);
-    setChatViewState((current) => {
-      const reconciled = reconcileOrderedPinIds(current.pinnedConversationIds, effectivePinnedIds);
-      return reconciled.length === current.pinnedConversationIds.length
-        && reconciled.every((id, index) => id === current.pinnedConversationIds[index])
-        ? current
-        : { ...current, pinnedConversationIds: reconciled };
-    });
-  }, [displayedConversations, isConversationPinned, setChatViewState, chatPins]);
-
-  const firstChatEntry =
-    chatSections.pinned?.entries[0] ??
-    chatSections.categories.find((section) => section.entries.length > 0)?.entries[0] ??
-    chatSections.groups[0]?.entries[0] ??
-    chatSections.chats?.entries[0] ??
-    null;
+  const firstChatRow = firstSidebarRow(arrangement.sections) ?? null;
   const handleUnavailableConversation = useCallback((conversationId: string) => {
     if (routeIntentActive) return;
     setSelection((current) => (
@@ -3636,16 +3399,17 @@ export function ConversationsView({
 
   useEffect(() => {
     if (routeIntentActive || selection) return;
-    if (!firstChatEntry) return;
-    if (firstChatEntry.kind === 'conversation' && firstChatEntry.conversation) {
-      setSelection((current) => current ?? { type: 'conversation', id: firstChatEntry.conversation!.id });
+    if (!firstChatRow) return;
+    const { entry } = firstChatRow;
+    if (entry.kind === 'conversation') {
+      setSelection((current) => current ?? { type: 'conversation', id: firstChatRow.id });
       return;
     }
-    if (firstChatEntry.session) {
-      setSelection((current) => current ?? { type: 'session', id: firstChatEntry.session!.id });
-      onSelectSession(firstChatEntry.session.id);
+    if (entry.kind === 'session') {
+      setSelection((current) => current ?? { type: 'session', id: entry.session.id });
+      onSelectSession(entry.session.id);
     }
-  }, [firstChatEntry, onSelectSession, routeIntentActive, selection, setSelection]);
+  }, [firstChatRow, onSelectSession, routeIntentActive, selection, setSelection]);
 
   const handleSelectSession = (sessionId: string) => {
     setSelection({ type: 'session', id: sessionId });
@@ -3670,93 +3434,23 @@ export function ConversationsView({
     void fetchConversationGroups();
   };
 
-  const showMore = useCallback((group: ChatProjectGroup) => {
-    if (showingPriorResults || terminalSearch) return;
-    const currentTarget = targetsRef.current.get(group.key) ?? sidebarGroupLimit;
-    const nextTarget = currentTarget + sidebarGroupLimit;
-    const nextTargets = new Map(targetsRef.current).set(group.key, nextTarget);
-    targetsRef.current = nextTargets;
-    setVisibleTargets(nextTargets);
-    if (group.entries.length >= nextTarget || !group.nextCursor) return;
-
-    const filters = sidebarRequestParams(sidebarGroupLimit) as ConversationSidebarFilters;
-    setContinuationRequests((current) => current.some((request) => (
-      request.group === group.key && request.cursor === group.nextCursor
-    )) ? current : [...current, { group: group.key, cursor: group.nextCursor!, filters, snapshot }]);
-  }, [sidebarGroupLimit, sidebarRequestParams, showingPriorResults, terminalSearch, snapshot?.snapshot_id]);
-
-  const handleToggleEntryPin = async (entry: ChatEntry) => {
-    if (!entry.conversation) return;
-    if (previewMutationsRejected) {
-      const id = entry.conversation.id;
-      const pinned = !isConversationPinned(entry.conversation);
-      pendingPinIntents.current.set(id, pinned);
-      pendingPinFocusKey.current = entry.key;
-      const aliases = new Set(conversationGroups.flatMap((group) => group.conversations
-        .filter((conversation) => conversation.id === id).flatMap((conversation) => conversation.identity_aliases ?? [])));
-      setChatViewState(current => ({ ...current, previewPinOverrides: {
-        ...Object.fromEntries(Object.entries(current.previewPinOverrides).filter(([key]) => !aliases.has(key))), [id]: pinned,
-      } }));
-      return;
-    }
-    if (!sidebarOrder.ready) {
-      setSidebarToast({ message: sidebarOrder.notice ?? 'Sidebar order is still reconnecting.', type: 'error' });
-      return;
-    }
-    const conversationId = entry.conversation.id;
+  const handleEditTags = async (conversation: ConversationSidebarConversation, tags: string[]) => {
     try {
-      let current = chatPins;
-      if (current === null) {
-        const first = await getConversations({ starred: true, exclude_subagents: true, limit: 200 });
-        if (first.total > 1000) throw new Error('Too many legacy stars to migrate safely');
-        const pages = await Promise.all(Array.from(
-          { length: Math.ceil(first.total / 200) - 1 },
-          (_, index) => getConversations({
-            starred: true,
-            exclude_subagents: true,
-            limit: 200,
-            offset: (index + 1) * 200,
-          }),
-        ));
-        const legacyIds = [first, ...pages].flatMap((page) => page.conversations.map((conversation) => conversation.id));
-        current = reconcileOrderedPinIds(chatViewState.pinnedConversationIds, legacyIds);
-      }
-      const pinned = !current.includes(conversationId);
-      pendingPinIntents.current.set(conversationId, pinned);
-      pendingPinFocusKey.current = entry.key;
-      const next = pinned
-        ? reconcileOrderedPinIds(current, [conversationId])
-        : current.filter((id) => id !== conversationId);
-      sidebarOrder.patch((value) => ({ ...value, pins: { ...value.pins, chat: next } }));
-    } catch {
-      setSidebarToast({ message: 'Pinned chats could not be migrated without losing unseen entries.', type: 'error' });
-    }
-  };
-
-  const handleEditEntryTags = async (entry: ChatEntry, tags: string[]) => {
-    try {
-      if (entry.conversation) {
-        const updated = await updateConversation(entry.conversation.id, { tags });
-        updateConversationInList(updated);
-      }
+      updateConversationInList(await updateConversation(conversation.id, { tags }));
     } catch {
       // keep the current list state if persistence fails
     }
   };
 
-  const handleToggleArchived = async (entry: ChatEntry) => {
-    if (!entry.conversation) return;
-    const archived = !entry.conversation.archived_at;
+  const handleToggleArchived = async (conversation: ConversationSidebarConversation) => {
+    const archived = !conversation.archived_at;
+    const selected = selection?.type === 'conversation' && selection.id === conversation.id;
     try {
-      if (selection?.type === 'conversation' && selection.id === entry.conversation.id) {
-        setRetainedSelection(entry.conversation);
-      }
-      const updated = await updateConversationArchive(entry.conversation.id, archived);
+      if (selected) setRetainedSelection(conversation);
+      const updated = await updateConversationArchive(conversation.id, archived);
       const { block_count, ...metadata } = updated;
       applyConversationSse(queryClient, 'conversation:updated', metadata);
-      if (selection?.type === 'conversation' && selection.id === entry.conversation.id) {
-        setRetainedSelection({ ...entry.conversation, ...updated });
-      }
+      if (selected) setRetainedSelection({ ...conversation, ...updated });
       await queryClient.invalidateQueries({ queryKey: conversationKeys.sidebars() });
       await fetchConversationGroups();
     } catch (error) {
@@ -3767,21 +3461,19 @@ export function ConversationsView({
     }
   };
 
-  const handleRenameSession = async (entry: ChatEntry, label: string | null) => {
+  const handleRenameSession = async (session: ConsoleSession, label: string | null) => {
     try {
-      if (entry.session && label) {
-        await updateConsoleSession(entry.session.id, { label });
-      }
+      if (label) await updateConsoleSession(session.id, { label });
     } catch {
       // keep the current list state if persistence fails
     }
   };
 
-  const handleOpenExternally = async (entry: ChatEntry) => {
-    if (!entry.conversation?.external_navigation) return;
+  const handleOpenExternally = async (conversation: ConversationSidebarConversation) => {
+    if (!conversation.external_navigation) return;
     try {
-      await openConversationExternally(entry.conversation.id);
-      setSidebarToast({ message: `${entry.conversation.external_navigation.label} requested.`, type: 'info' });
+      await openConversationExternally(conversation.id);
+      setSidebarToast({ message: `${conversation.external_navigation.label} requested.`, type: 'info' });
     } catch (error) {
       setSidebarToast({ message: error instanceof Error ? error.message : String(error), type: 'error' });
     }
@@ -3874,67 +3566,97 @@ export function ConversationsView({
     setSelection({ type: 'draft', id });
   };
 
-  const pinnedReorder = useSidebarReorder({
-    ids: chatPins
-      ?? chatSections.pinned?.entries.flatMap((entry) => entry.conversation ? [entry.conversation.id] : [])
-      ?? [],
-    disabled: !sidebarOrder.ready,
-    label: (id) => getConversationTitle(chatSections.pinned?.entries.find((entry) => entry.conversation?.id === id)?.conversation),
-    onCommit: (ids) => sidebarOrder.patch((current) => ({ ...current, pins: { ...current.pins, chat: ids } })),
-  });
-  const visibleProjectIds = chatSections.groups.flatMap((group) => group.canonicalProjectId ? [group.canonicalProjectId] : []);
-  const projectReorder = useSidebarReorder({
-    ids: visibleProjectIds,
-    disabled: !sidebarOrder.ready || Boolean(chatFilter.text.trim()),
-    label: (id) => chatSections.groups.find((group) => group.canonicalProjectId === id)?.label ?? id,
-    onCommit: (ids) => reorderProjects(sidebarOrder, visibleProjectIds, ids),
-  });
-
-  const renderEntry = (entry: ChatEntry, reorder?: SidebarReorderBinding) => (
-    <ChatEntryItem
-      key={entry.key}
-      entry={entry}
-      isSelected={entry.kind === 'conversation'
-        ? selectedConversationId === entry.conversation?.id
-          || (selectedSessionId !== null && selectedSessionId === entry.liveSession?.id)
-        : selectedSessionId === entry.session?.id}
-      pinned={entry.conversation ? isConversationPinned(entry.conversation) : undefined}
-      onTogglePin={entry.conversation ? () => { void handleToggleEntryPin(entry); } : undefined}
-      pinActionRef={entry.conversation ? (element) => {
-        if (element) pinActionRefs.current.set(entry.key, element);
-        else pinActionRefs.current.delete(entry.key);
-      } : undefined}
-      onEditTags={entry.conversation ? (tags) => { void handleEditEntryTags(entry, tags); } : undefined}
-      onRenameSession={!entry.conversation && entry.session
-        ? (label) => { void handleRenameSession(entry, label); }
-        : undefined}
-      onOpenExternally={entry.conversation?.external_navigation
-        ? () => { void handleOpenExternally(entry); }
-        : undefined}
-      onToggleArchived={entry.conversation ? () => { void handleToggleArchived(entry); } : undefined}
-      categoryCommands={entry.conversation ? chatCategories.itemCommands(entry.conversation.id) : undefined}
-      drag={entry.conversation && !reorder ? chatCategories.dragSource(entry.conversation.id) : undefined}
-      reorder={reorder}
-      onClick={() => {
-        if (newChatDraft?.state === 'choosing') discardDraft();
-        if (entry.kind === 'conversation' && entry.conversation) {
-          handleNavigateConversation(entry.conversation.id, entry.conversation.search_target);
-          setRetainedSelection(entry.conversation);
-          return;
-        }
-        if (entry.session) {
-          setRetainedSelection(null);
-          handleSelectSession(entry.session.id);
-        }
-      }}
-    />
+  const registeredRoots = useMemo(
+    () => new Map(registeredProjects.map((project) => [project.id, project.root])),
+    [registeredProjects],
   );
+  const selectedRowId = selection?.type === 'draft' ? `draft:${selection.id}`
+    : selection?.type === 'conversation' ? selection.id
+      : selection?.type === 'session'
+        ? chatRows.find((row) => row.entry.kind === 'conversation' && row.entry.liveSession?.id === selection.id)?.id
+          ?? `session:${selection.id}`
+        : null;
+  const totalVisibleEntries = sidebarRowSections(arrangement.sections).reduce((sum, section) => sum + section.rows.length, 0);
 
-  const totalVisibleEntries =
-    (chatSections.pinned?.entries.length ?? 0) +
-    chatSections.categories.reduce((sum, section) => sum + section.entries.length, 0) +
-    chatSections.groups.reduce((sum, group) => sum + group.entries.length, 0) +
-    (chatSections.chats?.entries.length ?? 0);
+  const openRow = (row: ChatRow) => {
+    const { entry } = row;
+    if (entry.kind === 'draft') {
+      setSelection((current) => current?.type === 'draft' && current.id === entry.draft.id ? current : { type: 'draft', id: entry.draft.id });
+      return;
+    }
+    if (newChatDraft?.state === 'choosing') discardDraft();
+    if (entry.kind === 'conversation') {
+      handleNavigateConversation(row.id, row.search_target);
+      setRetainedSelection(row);
+      return;
+    }
+    setRetainedSelection(null);
+    handleSelectSession(entry.session.id);
+  };
+
+  const conversationCommands = (conversation: ConversationSidebarConversation): CommandMenuEntry[] => [
+    ...conversation.external_navigation ? [{
+      id: 'chat.openExternally', title: 'Open externally', enabled: true as const, run: () => { void handleOpenExternally(conversation); },
+    }] : [],
+    {
+      id: 'chat.editTags', title: 'Edit tags', enabled: true as const, run: () => {
+        const next = window.prompt('Edit tags (comma-separated)', conversation.tags.join(', '));
+        if (next !== null) void handleEditTags(conversation, parseConversationTagsInput(next));
+      },
+    },
+    {
+      id: conversation.archived_at ? 'chat.restore' : 'chat.archive',
+      title: conversation.archived_at ? 'Restore' : 'Archive',
+      enabled: true as const,
+      run: () => { void handleToggleArchived(conversation); },
+    },
+  ];
+
+  const sessionCommands = (session: ConsoleSession): CommandMenuEntry[] => [{
+    id: 'chat.renameSession', title: 'Rename session', enabled: true, run: () => {
+      const next = window.prompt('Rename session', getConsoleSessionTitle(session));
+      if (next !== null) void handleRenameSession(session, stripMarkdownText(next) || null);
+    },
+  }];
+
+  const renderChatRow = (row: ChatRow, place: SidebarArrangedRowContext<ChatRow>) => {
+    const { entry } = row;
+    if (entry.kind === 'draft') {
+      const { draft } = entry;
+      const selected = selection?.type === 'draft' && selection.id === draft.id;
+      return (
+        <SidebarItemRow
+          key={place.key}
+          label="New chat"
+          selectionLabel="Open new chat draft"
+          selected={selected}
+          ariaCurrent={selected ? 'true' : undefined}
+          provider={draft.state === 'choosing' ? undefined : {
+            label: draft.provider === 'codex' ? 'Codex' : 'Claude',
+            mark: draft.provider === 'codex' ? 'openai' : 'anthropic',
+          }}
+          onSelect={() => openRow(row)}
+        />
+      );
+    }
+    const title = entry.kind === 'session' ? getConsoleSessionTitle(entry.session) : getConversationTitle(row);
+    const selected = entry.kind === 'conversation'
+      ? selectedConversationId === row.id || (selectedSessionId !== null && selectedSessionId === entry.liveSession?.id)
+      : selectedSessionId === entry.session.id;
+    return (
+      <ChatEntryItem
+        key={place.key}
+        row={row}
+        isSelected={selected}
+        onClick={() => openRow(row)}
+        actions={entry.kind === 'session'
+          ? <SidebarItemOverflowMenu label={`Chat actions for ${title}`} commands={sessionCommands(entry.session)} />
+          : place.actions(conversationCommands(row), `Chat actions for ${title}`)}
+        drag={entry.kind === 'session' ? undefined : place.drag}
+        reorder={place.reorder}
+      />
+    );
+  };
 
   return (
     <div className="chat-history-view">
@@ -4027,158 +3749,31 @@ export function ConversationsView({
           ) : null}
           </>
         }
-        bodyClassName="chat-history-list"
       >
 
-            <div className="chat-sidebar-global-actions" role="region" aria-label="Chat actions">
-              <SidebarLeadingActionRow
-                label="New chat"
-                icon={<Icon name="newChat" data-sidebar-action-icon="new-chat" size={16} />}
-                onPress={() => openNewSession()}
-              />
-            </div>
-            {chatSections.pinned ? (() => {
-              const group = chatSections.pinned;
-              return (
-                <SidebarGroupNode
-                  id="chat-pinned"
-                  presentation="category"
-                  label={group.label}
-                  headingDescription={`${group.total} pinned chat${group.total === 1 ? '' : 's'}`}
-                  expanded={fold.expanded('section:pinned')}
-                  onToggle={() => fold.toggle('section:pinned')}
-                >
-                  {pinnedReorder.assistive}
-                  {group.entries.map((entry) => renderEntry(
-                    entry,
-                    entry.conversation ? pinnedReorder.binding(entry.conversation.id) : undefined,
-                  ))}
-                </SidebarGroupNode>
-              );
-            })() : null}
-
-            {chatSections.categories.length > 0 ? (
-              <div>
-                {chatCategories.reorder.assistive}
-                {chatSections.categories.map(({ category, entries }) => (
-                  <SidebarCategoryNode key={category.id} categories={chatCategories} category={category} fold={fold}>
-                    {entries.map((entry) => renderEntry(entry))}
-                  </SidebarCategoryNode>
-                ))}
-              </div>
-            ) : null}
-
-            <div {...chatCategories.dropTarget(null).handlers}>
-              {chatSections.groups.some((group) => group.canonicalProjectId) ? projectReorder.assistive : null}
-              {chatSections.groups.map((group, index) => {
-                const project = group.canonicalProjectId ?? null;
-                const foldKey = project ? `project:${project}` : group.key;
-                const expanded = fold.expanded(foldKey, project === null);
-                const target = visibleTargets.get(group.key) ?? sidebarGroupLimit;
-                const label = project ? group.label : SOURCE_LABELS[group.label as ConversationSource] ?? group.label;
-                const common = {
-                  id: `chat-group-${index}`,
-                  derived: true,
-                  bodyClassName: 'chat-project-group__items',
-                  label,
-                  expanded,
-                  onToggle: () => fold.toggle(foldKey, project === null),
-                  canShowMore: !showingPriorResults && !terminalSearch && (group.entries.length > target || group.nextCursor !== null),
-                  loadingMore: loadingMoreKeys.has(group.key),
-                  onShowMore: () => { void showMore(group); },
-                  children: (
-                    <>
-                      {project
-                        && newChatDraft
-                        && newChatDraft.state !== 'abandoned'
-                        && newChatDraft.state !== 'accepted'
-                        && newChatDraft.placement.kind === 'project'
-                        && newChatDraft.placement.projectId === project ? (
-                          <SidebarItemRow
-                        label="New chat"
-                        selectionLabel="Open new chat draft"
-                        selected={selection?.type === 'draft' && selection.id === newChatDraft.id}
-                        ariaCurrent={selection?.type === 'draft' && selection.id === newChatDraft.id ? 'true' : undefined}
-                        provider={newChatDraft.state === 'choosing'
-                          ? undefined
-                          : {
-                              label: newChatDraft.provider === 'codex' ? 'Codex' : 'Claude',
-                              mark: newChatDraft.provider === 'codex' ? 'openai' : 'anthropic',
-                            }}
-                        onSelect={() => setSelection((current) => current?.type === 'draft' && current.id === newChatDraft.id
-                          ? current
-                          : { type: 'draft', id: newChatDraft.id })}
-                      />
-                        ) : null}
-                      {group.entries.slice(0, target).map((entry) => renderEntry(entry))}
-                    </>
-                  ),
-                };
-                if (!project) return <SidebarGroupNode key={group.key} {...common} presentation="category" />;
-                return (
-                  <SidebarGroupNode
-                    key={foldKey}
-                    {...common}
-                    presentation="folder"
-                    count={group.total}
-                    countLabel={`${group.total} chat${group.total === 1 ? '' : 's'} in ${group.label}`}
-                    countVisibility="interaction"
-                    showDisclosure={false}
-                    action={group.exactRoot
-                      ? { label: `New chat in ${group.label}`, icon: <Icon name="newChat" data-sidebar-action-icon="new-chat" size={14} />, onPress: () => openNewSession(group.exactRoot) }
-                      : undefined}
-                    leadingIcon={<FolderIcon open={expanded} />}
-                    reorder={projectReorder.binding(project)}
-                  />
-                );
-              })}
-            </div>
-
-            {chatSections.chats ? (() => {
-              const group = chatSections.chats;
-              const target = visibleTargets.get(group.key) ?? sidebarGroupLimit;
-              const canShowMore = !showingPriorResults && !terminalSearch && (group.entries.length > target || group.nextCursor !== null);
-              return (
-                <div className="chat-sidebar-rest" {...chatCategories.dropTarget(null).handlers}>
-                  {newChatDraft
-                    && newChatDraft.state !== 'abandoned'
-                    && newChatDraft.state !== 'accepted'
-                    && newChatDraft.placement.kind === 'projectless' ? (
-                      <SidebarItemRow
-                        label="New chat"
-                        selectionLabel="Open new chat draft"
-                        selected={selection?.type === 'draft' && selection.id === newChatDraft.id}
-                        ariaCurrent={selection?.type === 'draft' && selection.id === newChatDraft.id ? 'true' : undefined}
-                        provider={newChatDraft.state === 'choosing'
-                          ? undefined
-                          : {
-                              label: newChatDraft.provider === 'codex' ? 'Codex' : 'Claude',
-                              mark: newChatDraft.provider === 'codex' ? 'openai' : 'anthropic',
-                            }}
-                        onSelect={() => setSelection((current) => current?.type === 'draft' && current.id === newChatDraft.id
-                          ? current
-                          : { type: 'draft', id: newChatDraft.id })}
-                      />
-                    ) : null}
-                  {group.entries.slice(0, target).map((entry) => renderEntry(entry))}
-                  {canShowMore ? (
-                    <div className="sidebar-group-node__show-more-row">
-                      <button
-                        type="button"
-                        className="sidebar-group-node__show-more"
-                        onClick={() => { void showMore(group); }}
-                        disabled={loadingMoreKeys.has(group.key)}
-                      >
-                        Show more
-                      </button>
-                    </div>
-                  ) : null}
-                  {totalVisibleEntries === 0 && chatSections.categories.length === 0 && sidebarLoaded && !loading && !searchError && !showingPriorResults ? (
-                    <div className="sidebar-group-node__placeholder">No chats</div>
-                  ) : null}
-                </div>
-              );
-            })() : null}
+        <SidebarArrangedList
+          ariaLabel="Chats"
+          arrangement={arrangement}
+          fold={fold}
+          selectedId={selectedRowId}
+          onSelect={openRow}
+          paging={sidebarPaging}
+          settled={sidebarLoaded && !loading && !searchError && !showingPriorResults}
+          leading={(
+            <SidebarLeadingActionRow
+              label="New chat"
+              icon={<Icon name="newChat" data-sidebar-action-icon="new-chat" size={16} />}
+              onPress={() => openNewSession()}
+            />
+          )}
+          projectHeading={(projectId, label) => {
+            const root = registeredRoots.get(projectId);
+            return root ? {
+              action: { label: `New chat in ${label}`, icon: <Icon name="newChat" data-sidebar-action-icon="new-chat" size={14} />, onPress: () => openNewSession(root) },
+            } : {};
+          }}
+          renderRow={renderChatRow}
+        />
       </ViewSidebar>
 
       {/* Detail pane */}

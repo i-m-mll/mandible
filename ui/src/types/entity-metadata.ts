@@ -109,7 +109,7 @@ export const ENTITY_PLURALS: Record<EntityKind, string> = {
   approval: 'requests',
   briefing: 'briefings',
   'briefing-group': 'briefing groups',
-  conversation: 'conversations',
+  conversation: 'chats',
   artifact: 'artifacts',
   space: 'spaces',
   task: 'tasks',

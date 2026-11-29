@@ -127,11 +127,10 @@ export function conversationSidebarCandidates(db: Db, { query }: { query: Record
   if (!(CONVERSATION_SIDEBAR_GROUP_BYS as readonly string[]).includes(groupBy)) {
     return { ok: false as const, error: { error: `group_by must be one of ${CONVERSATION_SIDEBAR_GROUP_BYS.join(", ")}` } };
   }
-  let clientPinnedIds: string[];
+  let pinnedIds: string[];
   let placedIds: string[];
-  const clientPinsAuthoritative = Object.prototype.hasOwnProperty.call(query, "pinned_ids");
   try {
-    clientPinnedIds = [...new Set(parseSidebarIds(query.pinned_ids, "pinned_ids").map((id) => resolveConversationId(db, id)))];
+    pinnedIds = [...new Set(parseSidebarIds(query.pinned_ids, "pinned_ids").map((id) => resolveConversationId(db, id)))];
     placedIds = [...new Set(parseSidebarIds(query.placed_ids, "placed_ids").map((id) => resolveConversationId(db, id)))];
   } catch (error) {
     return { ok: false as const, error: { error: error instanceof Error ? error.message : String(error) } };
@@ -190,7 +189,7 @@ export function conversationSidebarCandidates(db: Db, { query }: { query: Record
     min_blocks: Number.isFinite(minBlocks) && minBlocks > 0 ? minBlocks : null,
     exclude_subagents: excludeSubagents,
     group_by: groupBy,
-    pinned_ids: clientPinsAuthoritative ? clientPinnedIds : null,
+    pinned_ids: pinnedIds,
     placed_ids: placedIds,
     lifecycle,
     sort,
@@ -268,7 +267,7 @@ export function conversationSidebarCandidates(db: Db, { query }: { query: Record
       rows.push(pending);
     }
   }
-  return { ok: true as const, rows, pendingSpawns, projects, groupBy: groupBy as ConversationSidebarGroupBy, clientPinnedIds, clientPinsAuthoritative, placedIds, limit, groupKey, cursor, sort, querySignature, searchNeedle, fullTextSearch };
+  return { ok: true as const, rows, pendingSpawns, projects, groupBy: groupBy as ConversationSidebarGroupBy, pinnedIds, placedIds, limit, groupKey, cursor, sort, querySignature, searchNeedle, fullTextSearch };
 }
 
 function selectSearchConversations(db: Db, where: string, params: readonly string[]): ConversationRow[] {

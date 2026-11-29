@@ -36,7 +36,7 @@ export async function conversationSidebar(db: Db, input: {
     const { fullTextSearch } = candidates;
     const searchTargets = new Map<string, string>();
     const finish = (current = candidates, matching?: Set<string>, searchId?: string, pageQuery: SearchQuery = input.query) => {
-      const { pendingSpawns, projects, groupBy, clientPinnedIds, clientPinsAuthoritative, placedIds, limit, groupKey, cursor, sort, querySignature } = current;
+      const { pendingSpawns, projects, groupBy, pinnedIds, placedIds, limit, groupKey, cursor, sort, querySignature } = current;
       const rows = matching ? current.rows.filter((row) => matching.has(row.id)) : current.rows;
       try {
         const groups = buildConversationSidebar({
@@ -48,7 +48,7 @@ export async function conversationSidebar(db: Db, input: {
           cursor: pageQuery.cursor || cursor,
           projects,
           groupBy,
-          ...(clientPinsAuthoritative ? { pinnedIds: clientPinnedIds } : {}),
+          pinnedIds,
           placedIds,
         });
         if ((pageQuery.group_key || groupKey) && groups.length === 0) {

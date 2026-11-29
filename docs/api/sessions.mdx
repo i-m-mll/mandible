@@ -79,7 +79,6 @@ Update session fields.
 | Field | Type | Description |
 |---|---|---|
 | `task` | string | Current task description |
-| `pinned` | number | Pin state (0 or 1) |
 | `starred` | number | Star state (0 or 1) |
 
 **Response:** `200 OK` — updated session object.
@@ -169,16 +168,6 @@ Look up a session by process ID.
 
 ```bash
 curl http://localhost:19420/api/sessions/by-pid/12345
-```
-
-### GET /api/sessions/pinned
-
-Get IDs of all pinned sessions.
-
-**Response:** `200 OK`
-
-```json
-{ "ids": ["abc-123", "def-456"] }
 ```
 
 ### POST /api/sessions/:id/issues

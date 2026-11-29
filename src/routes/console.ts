@@ -530,69 +530,6 @@ export function registerConsoleRoutes(
   }, { operation: { id: "post:/api/console/sessions/:id/cancel", effects: ["ledger:read"], requestSchema: null, reportingCategory: "console" }, fileRpc: "deny" });
 
   // ------------------------------------------------------------------
-  // GET /api/console/pinned — ordered list of pinned session IDs
-  // ------------------------------------------------------------------
-  server.get("/api/console/pinned", (req, res) => {
-    const db = getDb();
-    const row = db
-      .prepare("SELECT value FROM settings WHERE key = 'console_pinned_sessions'")
-      .get() as { value: string } | undefined;
-    let ids: string[] = [];
-    try {
-      ids = JSON.parse(row?.value ?? "[]") as string[];
-    } catch {
-      ids = [];
-    }
-    const operatorId = db.prepare(
-      "SELECT value FROM settings WHERE key = 'console_operator_session_id'",
-    ).get()?.value as string | undefined;
-    if (operatorId && !isOperatorRequest(req)) {
-      ids = ids.filter((id) => id !== operatorId);
-    }
-    res.status(200).json({ ids });
-  }, { operation: { id: "get:/api/console/pinned", effects: ["ledger:read"], requestSchema: null, reportingCategory: null }, fileRpc: "deny" });
-
-  // ------------------------------------------------------------------
-  // PUT /api/console/pinned — replace pinned session list
-  // ------------------------------------------------------------------
-  server.put("/api/console/pinned", (req, res) => {
-    const body = (req.body ?? {}) as { ids?: unknown };
-    if (!Array.isArray(body.ids)) {
-      sendJson(res, 400, { error: "missing_ids_array" });
-      return;
-    }
-    const requestedIds = (body.ids as unknown[]).filter((id) => typeof id === "string") as string[];
-    const db = getDb();
-    const operatorId = db.prepare(
-      "SELECT value FROM settings WHERE key = 'console_operator_session_id'",
-    ).get()?.value as string | undefined;
-    let responseIds = requestedIds;
-    let persistedIds = requestedIds;
-    if (operatorId && !isOperatorRequest(req)) {
-      // Non-operators never see the operator pin. Preserve its current shared
-      // membership when they replace their visible list, and do not let them
-      // add it by guessing the hidden ID.
-      const currentRow = db.prepare(
-        "SELECT value FROM settings WHERE key = 'console_pinned_sessions'",
-      ).get() as { value: string } | undefined;
-      let operatorWasPinned = false;
-      try {
-        operatorWasPinned = (JSON.parse(currentRow?.value ?? "[]") as unknown[])
-          .includes(operatorId);
-      } catch {
-        operatorWasPinned = false;
-      }
-      responseIds = requestedIds.filter((id) => id !== operatorId);
-      persistedIds = operatorWasPinned ? [...responseIds, operatorId] : responseIds;
-    }
-    db.prepare(
-      `INSERT INTO settings (key, value, updated_at) VALUES (?, ?, ?)
-       ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at`
-    ).run("console_pinned_sessions", JSON.stringify(persistedIds), Date.now());
-    res.status(200).json({ ids: responseIds });
-  }, { operation: { id: "put:/api/console/pinned", effects: ["ledger:write"], requestSchema: null, reportingCategory: "console" }, fileRpc: "deny" });
-
-  // ------------------------------------------------------------------
   // GET /api/console/operator — operator session details
   // ------------------------------------------------------------------
   server.get("/api/console/operator", (req, res) => {

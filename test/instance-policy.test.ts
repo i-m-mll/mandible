@@ -148,8 +148,6 @@ describe("instance effect policy", () => {
       ["GET", "/api/reminders", ["ledger:read"]],
       ["GET", "/api/webhooks", ["ledger:read"]],
       ["POST", "/api/webhooks/event-1/dismiss", ["ledger:write"]],
-      ["GET", "/api/console/pinned", ["ledger:read"]],
-      ["PUT", "/api/console/pinned", ["ledger:write"]],
     ] as const;
     for (const [method, pathname, effects] of local) {
       const operation = operationForRequest(method, pathname, "preview");

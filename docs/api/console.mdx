@@ -239,32 +239,6 @@ Get token usage statistics for an SDK session.
 { "usage": { "input_tokens": 1234, "output_tokens": 567, ... } }
 ```
 
-### GET /api/console/pinned
-
-Get ordered list of pinned console session IDs.
-
-**Response:** `200 OK`
-
-```json
-{ "ids": ["session-1", "session-2"] }
-```
-
-### PUT /api/console/pinned
-
-Replace the pinned session list.
-
-**Request body:**
-
-| Field | Type | Required | Description |
-|---|---|---|---|
-| `ids` | string[] | yes | Ordered session IDs |
-
-**Response:** `200 OK`
-
-```json
-{ "ids": ["session-1", "session-2"] }
-```
-
 ### GET /api/console/operator
 
 Get the operator session.

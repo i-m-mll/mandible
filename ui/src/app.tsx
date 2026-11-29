@@ -2421,9 +2421,7 @@ function App(): JSX.Element {
               initialSessionId={tabRoute.params.session ?? null}
               routeParams={tabRoute.params}
               sidebarHidden={hiddenViewSidebars.has('console')}
-              sidebarGroupLimit={normalizeSidebarGroupLimit(state.settings[SIDEBAR_GROUP_LIMIT_SETTING])}
               chatEntityLinkAction={state.settings.chat_entity_link_action === 'open' ? 'open' : 'preview'}
-              instance={instanceInfo}
               onSelectSession={handleConsoleSelectSession}
               onNewConversation={handleNewConversation}
             />

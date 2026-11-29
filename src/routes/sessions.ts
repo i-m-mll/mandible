@@ -6,7 +6,6 @@ import { navigateToSession } from "../navigate.js";
 import {
   readPidStarts,
   SessionRegistry,
-  syncPinnedPanesTsv,
   type ChildSessionInput,
   type SessionInput,
   type SessionListOptions,
@@ -197,7 +196,7 @@ export function registerSessionRoutes(
       sendJson(res, 400, { error: "Missing session id" });
       return;
     }
-    const payload = readBody<SessionUpdate & { pinned?: number }>(req);
+    const payload = readBody<SessionUpdate>(req);
     if (Object.hasOwn(payload, "status") && refuseChildProcessScope(req, res)) return;
     const id = resolveSessionId(rawId, res);
     if (!id) return;
@@ -205,10 +204,6 @@ export function registerSessionRoutes(
     if (!updated) {
       sendJson(res, 404, { error: "Session not found" });
       return;
-    }
-    // Bug: 568eca7 — sync pinned-panes.tsv for backward compat with reaper
-    if (payload.pinned !== undefined && updated.nav_pane_id) {
-      syncPinnedPanesTsv(updated.nav_pane_id, Boolean(payload.pinned));
     }
     sendJson(res, 200, updated);
   }, { operation: { id: "patch:/api/sessions/:id", effects: ["process:external"], requestSchema: null, reportingCategory: "sessions" }, fileRpc: "allow" });
@@ -304,12 +299,6 @@ export function registerSessionRoutes(
 
     sendJson(res, 200, { sessions, ...meta });
   }, { operation: { id: "get:/api/sessions", effects: ["ledger:read"], requestSchema: null, reportingCategory: null }, fileRpc: "deny" });
-
-  // Bug: 568eca7 — lightweight endpoint returning just pinned session IDs
-  server.get("/api/sessions/pinned", (_req, res) => {
-    const ids = registry.getPinnedSessionIds();
-    sendJson(res, 200, { ids });
-  }, { operation: { id: "get:/api/sessions/pinned", effects: ["ledger:read"], requestSchema: null, reportingCategory: null }, fileRpc: "deny" });
 
   server.get("/api/sessions/by-pid/:pid", (req, res) => {
     const pidStr = req.params.pid;

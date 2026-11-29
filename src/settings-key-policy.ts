@@ -3,7 +3,6 @@
 const PROTECTED_SETTING_KEYS = new Set([
   "client_auth",
   "console_operator_session_id",
-  "console_pinned_sessions",
   "user.operator_id",
 ]);
 

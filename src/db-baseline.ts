@@ -39,7 +39,7 @@ import { ANTIGRAVITY_PROVIDER_SCHEMA_SQL } from "./antigravity-provider-schema.j
  * `test/db-migration-convergence.test.ts` migrates the frozen floor-version fixture to
  * head and fails if the two representations disagree.
  */
-export const BASELINE_SCHEMA_VERSION = 267;
+export const BASELINE_SCHEMA_VERSION = 268;
 
 export const FROZEN_REQUEST_REVIEW_COLUMNS_SQL = [
   "ALTER TABLE auth_requests ADD COLUMN merge_effective_head_sha TEXT",
@@ -289,6 +289,11 @@ export const LEDGER_SESSION_ISSUE_LINKS_SCHEMA_SQL = `CREATE TABLE ledger_sessio
 export const CONVERSATION_EFFORT_COLUMN_SQL = "ALTER TABLE conversations ADD COLUMN effort TEXT";
 /** The session of the same provider a conversation was forked from. */
 export const CONVERSATION_FORK_ORIGIN_COLUMN_SQL = "ALTER TABLE conversations ADD COLUMN forked_from_session_id TEXT";
+/** The original Console's session pins: a column the reaper's pane pins fed, and a settings list nothing reads. */
+export const RETIRE_CONSOLE_PINS_SQL = [
+  "ALTER TABLE sessions DROP COLUMN pinned",
+  "DELETE FROM settings WHERE key = 'console_pinned_sessions'",
+] as const;
 
 export const SUBAGENT_SPAWN_TASKS_SCHEMA_SQL = `CREATE TABLE subagent_spawn_tasks (
   source TEXT NOT NULL,
@@ -1037,10 +1042,6 @@ const DEFAULT_SETTINGS: ReadonlyArray<readonly [string, string]> = [
     "both"
   ],
   [
-    "console_pinned_sessions",
-    "[]"
-  ],
-  [
     "console_operator_session_id",
     ""
   ],
@@ -1218,6 +1219,7 @@ export function createFreshSchemaBaseline(db: Db, schemaVersion: number): void {
     for (const statement of ANTIGRAVITY_PROVIDER_SCHEMA_SQL) db.exec(statement);
     db.exec(CONVERSATION_EFFORT_COLUMN_SQL);
     db.exec(CONVERSATION_FORK_ORIGIN_COLUMN_SQL);
+    db.exec(RETIRE_CONSOLE_PINS_SQL[0]);
     db.prepare("INSERT INTO meta (key, value) VALUES (?, ?)")
       .run("schema_version", String(schemaVersion));
 
