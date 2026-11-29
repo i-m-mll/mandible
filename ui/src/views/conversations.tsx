@@ -4096,7 +4096,7 @@ export function ConversationsView({
                 >
                   <div className="sidebar-search-filter__section">
                     <span className="sidebar-search-filter__label">Search</span>
-                    <div className="sidebar-search-filter__options sidebar-search-filter__options--segmented" role="group" aria-label="Search">
+                    <div className="sidebar-search-filter__options" role="group" aria-label="Search">
                       {(['title', 'full'] as const).map((mode) => (
                         <button
                           key={mode}

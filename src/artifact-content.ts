@@ -3,6 +3,7 @@ import os from "node:os";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { isSourceLikeFilename } from "./artifact-filenames.js";
 import type { Db } from "./db.js";
 import {
   resolveArtifactIdentity,
@@ -287,59 +288,6 @@ function inferMediaType(artifact: ArtifactPresentation): string {
   if (isSourceLikeFilename(lowerName)) return "text/plain";
   if (lowerName.endsWith(".txt") || lowerName.endsWith(".log")) return "text/plain";
   return "application/octet-stream";
-}
-
-const SOURCE_TEXT_EXTENSIONS = new Set([
-  ".bash",
-  ".c",
-  ".cc",
-  ".cfg",
-  ".conf",
-  ".cpp",
-  ".css",
-  ".env",
-  ".fish",
-  ".go",
-  ".h",
-  ".hpp",
-  ".ini",
-  ".java",
-  ".jl",
-  ".js",
-  ".jsx",
-  ".kt",
-  ".kts",
-  ".lua",
-  ".mjs",
-  ".php",
-  ".py",
-  ".r",
-  ".rb",
-  ".rs",
-  ".scss",
-  ".sh",
-  ".sql",
-  ".swift",
-  ".toml",
-  ".ts",
-  ".tsx",
-  ".yaml",
-  ".yml",
-  ".zsh",
-]);
-
-const SOURCE_TEXT_FILENAMES = new Set([
-  ".dockerignore",
-  ".env",
-  ".gitignore",
-  "dockerfile",
-  "makefile",
-]);
-
-function isSourceLikeFilename(lowerName: string): boolean {
-  const basename = lowerName.split(/[\\/]/).pop() ?? lowerName;
-  if (SOURCE_TEXT_FILENAMES.has(basename)) return true;
-  return SOURCE_TEXT_EXTENSIONS.has(path.extname(basename));
 }
 
 export function decodeArtifactUtf8(bytes: Buffer): string | null {

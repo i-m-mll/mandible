@@ -699,6 +699,7 @@ function TimelineEntryCard({
         <span className="ledger-timeline-event__text">
           <strong>{stateEntryLabel(entry)}</strong>
           <AttributionIdentity
+            variant="outlined"
             display={entry.author.display}
             attribution={entry.author.attribution}
             source={entry.source}
@@ -718,6 +719,7 @@ function TimelineEntryCard({
         <span className="ledger-timeline-event__text">
           <strong>{checkpointEntryLabel(entry.checkpoint_kind)}</strong>
           <AttributionIdentity
+            variant="outlined"
             display={entry.author.display}
             attribution={entry.author.attribution}
             source={entry.source}
@@ -741,6 +743,7 @@ function TimelineEntryCard({
         <span className="ledger-timeline-event__text">
           <strong>{timelineEventLabel(entry)}</strong>
           <AttributionIdentity
+            variant="outlined"
             display={entry.author.display}
             attribution={entry.author.attribution}
             source={entry.source}

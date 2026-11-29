@@ -6,6 +6,7 @@ import { appTip } from '../components/shared/AppHoverTips';
 import { ContextualAction } from '../components/shared/ContextualAction';
 import { Icon } from '../components/icons/Icon';
 import { resolvedArtifactRecord } from "../../../src/artifact-identity.js";
+import { artifactFileExtension, isProseTextFilename } from "../../../src/artifact-filenames.js";
 import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { highlightCode, MAX_HIGHLIGHT_CHARS, type HighlightLanguage as ArtifactHighlightLanguage } from '../lib/codeHighlight';
 import { useQuery } from "@tanstack/react-query";
@@ -566,6 +567,8 @@ export function ArtifactDetail({
   const locatorRows = artifact.aliases ?? [];
   const [lineSourceOpen, setLineSourceOpen] = useState(false);
   const markdownArtifact = content?.status === 'available' && content.kind === 'markdown';
+  const readingMeasure = markdownArtifact || content?.status === 'available' && content.kind === 'text'
+    && isProseTextFilename(content.download.filename ?? '') ? 'reading' : 'wide';
   const active = useViewActive();
   const baseVersion = selectedVersion ?? versions[0] ?? null;
   const previousVersion = selectedVersion
@@ -1096,7 +1099,10 @@ export function ArtifactDetail({
       )}
       overlays={overlays}
     >
-        <DetailPaneReadingColumn metadata={metadataItems(detailIdentity.filename, custodyRole, `Updated ${formatTime(createdUpdated.updated)}`)} />
+      <DetailPaneReadingColumn
+        measure={readingMeasure}
+        metadata={metadataItems(detailIdentity.filename, custodyRole, `Updated ${formatTime(createdUpdated.updated)}`)}
+      >
         {resolution?.warnings?.includes('series_latest_not_pinned') && (
           <DetailPaneNotice severity="warning" density="compact">This reference names no version; it shows the latest.</DetailPaneNotice>
         )}
@@ -1220,6 +1226,7 @@ export function ArtifactDetail({
             )}
           </section>
           )}
+      </DetailPaneReadingColumn>
     </DetailPaneShell>
   );
 }
@@ -1924,7 +1931,7 @@ export function artifactHighlightLanguage(content: ArtifactContentResult): Artif
   if (mediaType.includes('python')) return 'python';
   if (mediaType.includes('x-sh') || mediaType.includes('shellscript')) return 'bash';
   const filename = content.download.filename?.toLowerCase() ?? '';
-  return ARTIFACT_HIGHLIGHT_LANGUAGE_BY_EXTENSION[fileExtension(filename)] ?? null;
+  return ARTIFACT_HIGHLIGHT_LANGUAGE_BY_EXTENSION[artifactFileExtension(filename)] ?? null;
 }
 
 const ARTIFACT_HIGHLIGHT_LANGUAGE_BY_EXTENSION: Record<string, ArtifactHighlightLanguage> = {
@@ -1959,12 +1966,6 @@ const ARTIFACT_HIGHLIGHT_LANGUAGE_BY_EXTENSION: Record<string, ArtifactHighlight
   '.yml': 'yaml',
   '.zsh': 'bash',
 };
-
-function fileExtension(filename: string): string {
-  const basename = filename.split(/[\\/]/).pop() ?? filename;
-  const index = basename.lastIndexOf('.');
-  return index > 0 ? basename.slice(index) : '';
-}
 
 function formatJsonLikePreview(text: string, truncated: boolean): string | null {
   if (truncated) return null;

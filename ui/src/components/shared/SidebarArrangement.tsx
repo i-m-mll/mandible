@@ -415,7 +415,7 @@ export function SidebarGroupBySection({
   return (
     <div className="sidebar-search-filter__section">
       <span className="sidebar-search-filter__label">Group by</span>
-      <div className="sidebar-search-filter__options sidebar-search-filter__options--segmented" role="group" aria-label="Group by">
+      <div className="sidebar-search-filter__options" role="group" aria-label="Group by">
         {options.map((option) => (
           <button
             key={option.value}
@@ -441,7 +441,7 @@ export function SidebarSortSection({ sort }: { sort: SidebarSortState }): JSX.El
     <div className="sidebar-search-filter__section">
       <span className="sidebar-search-filter__label">Sort</span>
       <div className="sidebar-search-filter__sort">
-        <div className="sidebar-search-filter__options sidebar-search-filter__options--segmented" role="group" aria-label="Sort">
+        <div className="sidebar-search-filter__options" role="group" aria-label="Sort">
           {sort.options.map((option) => (
             <button
               key={option.key}
