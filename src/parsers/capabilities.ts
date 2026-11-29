@@ -54,6 +54,7 @@ export const PARSER_CAPABILITIES: ParserCapability[] = [
       "Unknown system/event kinds remain transcript-visible even if marked default_hidden, so provider drift fails visibly.",
       "Archived rollouts under archived_sessions are watched and parsed; `codex archive`/`codex unarchive` is tracked as a source move, not a deletion.",
       "Conversation identity is the id of the rollout's first session_meta; later session_meta records describe embedded ancestry. The first session_meta's forked_from_id is the conversation's fork origin, which is not its parent.",
+      "A rollout whose first session_meta carries history_base = {thread_id, end_ordinal_exclusive, end_byte_offset} continues another rollout: a further page of the same thread (rollout-<ts>-<thread>_<id>.jsonl, named by the id after the underscore), a rewrite after an edited message, or a fork. Its transcript is the base's transcript up to end_byte_offset of the base file's own bytes, then its own records, recursively; a thread's rollouts are one conversation whose current source is its latest rollout. A rollout whose base is missing, or does not end a record at end_byte_offset, is not indexed.",
     ],
   },
   {

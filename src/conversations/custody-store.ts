@@ -1,5 +1,4 @@
-import * as readline from "node:readline";
-import { openLogicalSource, canonicalSourcePath, discoverLogicalSources, readLogicalSourcePrefix, sourceRepresentationExistsSync } from "./logical-source.js";
+import { openLogicalSource, openCodexHistory, CodexHistoryUnavailableError, canonicalSourcePath, sourceRepresentationExistsSync } from "./logical-source.js";
 import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
@@ -156,8 +155,9 @@ function readStableFile(sourcePath: string, afterRead?: (sourcePath: string) => 
   }
 }
 
-async function streamStableFile(sourcePath: string, destination?: string, rootPath?: string, afterRead?: (sourcePath: string) => void): Promise<{ size: number; sha256: string }> {
-  const handle = await openLogicalSource(sourcePath, { rootPath });
+/** Copy and hash a file's own bytes, or with `transcript` hash the whole transcript it reads as. */
+async function streamStableFile(sourcePath: string, destination?: string, rootPath?: string, afterRead?: (sourcePath: string) => void, transcript = false): Promise<{ size: number; sha256: string }> {
+  const handle = await openLogicalSource(sourcePath, { rootPath, ownBytes: !transcript });
   let output: fs.promises.FileHandle | undefined;
   try {
     const before = await handle.stat({ bigint: true });
@@ -241,104 +241,26 @@ function claudeDependencies(source: CustodySource, options: CustodyCaptureOption
   return { providerRoot: claudeRoot, nativeIdentities, dependencies, generated, restore: { capability: "partial" as const, adapter_version: ADAPTER_VERSION, limitations: ["Provider reinjection is staged only; Claude Code resume semantics are not guaranteed.", ...(options.rewind ? [] : ["File-history checkpoints were not requested, so rewind is not promised."])] } };
 }
 
-function extractHistoryBases(data: Buffer): string[] {
-  const ids = new Set<string>();
-  for (const line of data.toString("utf8").split(/\r?\n/)) {
-    if (!line.trim()) continue;
-    try {
-      const parsed = JSON.parse(line) as Record<string, unknown>;
-      const visit = (value: unknown, key = "") => {
-        if (key === "history_base" && typeof value === "string" && value) ids.add(value);
-        else if (value && typeof value === "object") {
-          for (const [childKey, child] of Object.entries(value as Record<string, unknown>)) visit(child, childKey);
-        }
-      };
-      visit(parsed);
-    } catch {
-      // Provider JSONL can contain a partially written final line. The stable
-      // bytes remain captured, but an unreadable record cannot add a base.
-    }
-  }
-  return [...ids].sort();
-}
-
-function extractCodexSessionId(data: Buffer): string | null {
-  for (const line of data.toString("utf8").split(/\r?\n/)) {
-    if (!line.trim()) continue;
-    try {
-      const record = JSON.parse(line) as Record<string, unknown>;
-      if (record.type !== "session_meta" || !record.payload || typeof record.payload !== "object") continue;
-      const id = (record.payload as Record<string, unknown>).id;
-      if (typeof id === "string" && id) return id;
-    } catch {
-      // A partial final provider record cannot establish native identity.
-    }
-  }
-  return null;
-}
-
-async function findCodexRollout(codexRoot: string, id: string): Promise<string | null> {
-  const matches: string[] = [];
-  for (const rootName of ["sessions", "archived_sessions"]) {
-    const root = path.join(codexRoot, rootName);
-    for await (const file of discoverLogicalSources(root)) {
-      const data = await readLogicalSourcePrefix(file);
-      if (extractCodexSessionId(data) === id) matches.push(file);
-    }
-  }
-  if (matches.length > 1) throw new CustodyError(`Codex native session identity is ambiguous: ${id}`, "dependency_ambiguous", 409);
-  return matches[0] ?? null;
-}
-
-async function codexMetadata(file: string): Promise<{ nativeId: string | null; historyBases: string[] }> {
-  const handle = await openLogicalSource(file);
-  const bases = new Set<string>();
-  let nativeId: string | null = null;
-  try {
-    const before = await handle.stat({ bigint: true });
-    const lines = readline.createInterface({ input: handle.createReadStream({ autoClose: false }), crlfDelay: Infinity });
-    for await (const line of lines) {
-      if (line.length > 64 * 1024 * 1024) throw new CustodyError("provider record exceeds metadata scan budget", "unsupported_source");
-      const bytes = Buffer.from(line);
-      nativeId ??= extractCodexSessionId(bytes);
-      for (const id of extractHistoryBases(bytes)) bases.add(id);
-    }
-    const after = await handle.stat({ bigint: true });
-    if (before.size !== after.size || before.mtimeNs !== after.mtimeNs || before.ctimeNs !== after.ctimeNs) {
-      throw new CustodyError("source changed during metadata scan", "source_changed", 409);
-    }
-    return { nativeId, historyBases: [...bases] };
-  } finally { await handle.close(); }
-}
-
 async function codexDependencies(source: CustodySource) {
   const sourcePath = path.resolve(canonicalSourcePath(source.source_path));
   const match = sourcePath.match(/^(.*[/\\]\.codex)[/\\](sessions|archived_sessions)[/\\]/);
   if (!match) throw new CustodyError("Codex source is outside a .codex sessions root", "unsupported_source");
   const codexRoot = match[1];
-  const pending = [sourcePath];
-  const seen = new Set<string>();
-  const dependencies: CustodyDependency[] = [];
-  const sessionIds = new Set<string>([source.session_id]);
-  while (pending.length) {
-    const file = pending.shift()!;
-    if (seen.has(file)) continue;
-    seen.add(file);
-    const metadata = await codexMetadata(file);
-    const nativeId = metadata.nativeId;
-    if (!nativeId) throw new CustodyError(`Codex rollout has no parsed native session identity: ${file}`, "invalid_provider_metadata");
-    if (file === sourcePath && nativeId !== source.session_id) {
-      throw new CustodyError("Codex selected rollout identity does not match the conversation source", "source_version_mismatch", 409);
-    }
-    const relative = assertRelative(path.relative(codexRoot, file), "Codex rollout path");
-    dependencies.push({ source_path: file, archive_path: `providers/codex/${relative}`, provider_relative_path: relative, role: file === sourcePath ? "selected_rollout" : "history_base_rollout", required: true });
-    for (const id of metadata.historyBases) {
-      sessionIds.add(id);
-      const base = await findCodexRollout(codexRoot, id);
-      if (!base) throw new CustodyError(`required Codex history_base rollout is unavailable: ${id}`, "dependency_unavailable", 409);
-      pending.push(base);
-    }
+  const parts = await openCodexHistory(sourcePath).catch((error) => {
+    if (error instanceof CodexHistoryUnavailableError) throw new CustodyError(error.message, "dependency_unavailable", 409);
+    throw error;
+  });
+  await Promise.all(parts.map((part) => part.handle.close()));
+  const head = parts[parts.length - 1];
+  if (!head.sessionId) throw new CustodyError(`Codex rollout has no parsed native session identity: ${sourcePath}`, "invalid_provider_metadata");
+  if (head.sessionId !== source.session_id) {
+    throw new CustodyError("Codex selected rollout identity does not match the conversation source", "source_version_mismatch", 409);
   }
+  const sessionIds = new Set<string>([source.session_id, ...parts.flatMap((part) => part.sessionId ? [part.sessionId] : [])]);
+  const dependencies: CustodyDependency[] = parts.map((part) => {
+    const relative = assertRelative(path.relative(codexRoot, part.path), "Codex rollout path");
+    return { source_path: part.path, archive_path: `providers/codex/${relative}`, provider_relative_path: relative, role: part === head ? "selected_rollout" : "history_base_rollout", required: true };
+  });
   const generated: Array<{ archive_path: string; role: string; data: Buffer }> = [];
   const title = filteredJsonLines(path.join(codexRoot, "session_index.jsonl"), sessionIds);
   if (title) generated.push({ archive_path: "metadata/codex/session_index.jsonl", role: "thread_title_metadata", data: title });
@@ -409,7 +331,7 @@ export class ConversationCustodyStore {
       const discovered = await discover(source, options);
       const dependencyKeys = new Set<string>();
       for (const dependency of discovered.dependencies) {
-        const logical = await openLogicalSource(dependency.source_path, { rootPath: discovered.providerRoot });
+        const logical = await openLogicalSource(dependency.source_path, { rootPath: discovered.providerRoot, ownBytes: true });
         await logical.close();
         if (source.provider !== "codex") assertWithinProviderRoot(discovered.providerRoot, dependency.source_path);
         dependency.archive_path = assertRelative(dependency.archive_path, "archive path");
@@ -428,7 +350,10 @@ export class ConversationCustodyStore {
         if (canonicalSourcePath(path.resolve(dependency.source_path)) === canonicalSourcePath(path.resolve(source.source_path))) {
           if (selectedSourceMatched) throw new CustodyError("selected transcript was discovered more than once", "archive_collision");
           selectedSourceMatched = true;
-          if (source.expected_source_sha256 && observed.sha256 !== source.expected_source_sha256) {
+          const transcript = source.expected_source_sha256 && discovered.dependencies.some((other) => other.role === "history_base_rollout")
+            ? await streamStableFile(dependency.source_path, undefined, discovered.providerRoot, undefined, true)
+            : observed;
+          if (source.expected_source_sha256 && transcript.sha256 !== source.expected_source_sha256) {
             throw new CustodyError("selected transcript bytes no longer match the current sealed source version", "source_changed", 409);
           }
         }

@@ -49,6 +49,12 @@ export interface LogicalSourceOptions {
   cacheBytes?: number;
   reserveBytes?: number;
   onDecode?: (bytes: number) => void;
+  /**
+   * The file's own bytes. By default a Codex rollout that continues another
+   * (`session_meta.history_base`) reads as its whole transcript: each base's
+   * bytes up to the point it is continued from, then its own.
+   */
+  ownBytes?: boolean;
 }
 
 export type LogicalSourceHandle = FileHandle & {
@@ -262,6 +268,12 @@ async function decode(
 
 /** Open seekable logical bytes, keeping the provider descriptor as authority for the lease. */
 export async function openLogicalSource(filename: string, options: LogicalSourceOptions = {}): Promise<LogicalSourceHandle> {
+  if (options.ownBytes || !isCodexLogicalSource(path.resolve(filename))) return openOwnBytes(filename, options);
+  const parts = await openCodexHistory(filename, options);
+  return parts.length === 1 ? parts[0].handle : composeCodexHistory(parts);
+}
+
+async function openOwnBytes(filename: string, options: LogicalSourceOptions): Promise<LogicalSourceHandle> {
   const { handle: provider, physicalPath } = await openProvider(filename, options.rootPath);
   const before = await provider.stat({ bigint: true });
   let reader = provider;
@@ -548,4 +560,206 @@ export async function* discoverLogicalSources(root: string): AsyncGenerator<stri
     }
   }
   yield* walk(root);
+}
+
+/**
+ * A Codex rollout continues another when its header carries
+ * `history_base = {thread_id, end_ordinal_exclusive, end_byte_offset}`: its
+ * transcript is that rollout's transcript up to `end_byte_offset` of the base
+ * file's own bytes (`end_ordinal_exclusive` records in all), then its own
+ * records. `thread_id` names the base rollout: a thread's first rollout by its
+ * thread id, a further one (`rollout-<ts>-<thread>_<id>.jsonl`) by the id after
+ * the underscore. A further rollout of the same thread (paginated history, an
+ * edited message) and a fork both continue this way.
+ */
+export interface CodexHistoryBase {
+  rolloutId: string;
+  endOrdinalExclusive: number;
+  endByteOffset: number;
+}
+
+/** A transcript that cannot be composed because a rollout it continues is missing or does not match its reference. */
+export class CodexHistoryUnavailableError extends Error {}
+
+/** One rollout of a composed Codex transcript, oldest first; the last is the rollout that was opened. */
+export interface CodexHistoryPart {
+  path: string;
+  /** The `id` of the rollout's own first `session_meta`. */
+  sessionId: string | null;
+  handle: LogicalSourceHandle;
+  /** How many of the rollout's own bytes the transcript holds; null for the last, which holds all of them. */
+  byteLength: number | null;
+}
+
+const MAX_HEADER_BYTES = 16 * 1024 * 1024;
+
+async function readRolloutHeader(handle: LogicalSourceHandle, filename: string): Promise<{ sessionId: string | null; historyBase: CodexHistoryBase | null }> {
+  const chunks: Buffer[] = [];
+  let length = 0;
+  let line: string | null = null;
+  while (length < MAX_HEADER_BYTES) {
+    const chunk = Buffer.allocUnsafe(64 * 1024);
+    const { bytesRead } = await handle.read(chunk, 0, chunk.length, length);
+    const newline = chunk.subarray(0, bytesRead).indexOf(0x0a);
+    chunks.push(chunk.subarray(0, newline < 0 ? bytesRead : newline));
+    length += bytesRead;
+    if (newline >= 0 || bytesRead === 0) { line = Buffer.concat(chunks).toString("utf8"); break; }
+  }
+  if (line === null) throw new CodexHistoryUnavailableError(`Codex rollout header exceeds ${MAX_HEADER_BYTES} bytes: ${filename}`);
+  let record: { type?: unknown; payload?: { id?: unknown; history_base?: unknown } };
+  try { record = JSON.parse(line); }
+  catch { return { sessionId: null, historyBase: null }; }
+  if (record?.type !== "session_meta" || !record.payload || typeof record.payload !== "object") return { sessionId: null, historyBase: null };
+  const sessionId = typeof record.payload.id === "string" && record.payload.id ? record.payload.id : null;
+  const base = record.payload.history_base;
+  if (base === undefined || base === null) return { sessionId, historyBase: null };
+  const { thread_id: rolloutId, end_ordinal_exclusive: endOrdinalExclusive, end_byte_offset: endByteOffset } = base as Record<string, unknown>;
+  if (typeof rolloutId !== "string" || !/^[\w-]+$/.test(rolloutId)
+      || !Number.isSafeInteger(endOrdinalExclusive) || (endOrdinalExclusive as number) < 0
+      || !Number.isSafeInteger(endByteOffset) || (endByteOffset as number) < 0) {
+    throw new CodexHistoryUnavailableError(`Codex rollout has an unrecognized history_base: ${filename}`);
+  }
+  return { sessionId, historyBase: { rolloutId, endOrdinalExclusive: endOrdinalExclusive as number, endByteOffset: endByteOffset as number } };
+}
+
+const rolloutLocations = new Map<string, string>();
+
+/** The day directories a UUIDv7 rollout id can be filed under: its UTC day and the days either side, for any local offset. */
+function rolloutDayDirectories(codexRoot: string, rolloutId: string): string[] {
+  if (!/^[0-9a-f]{8}-[0-9a-f]{4}-7/i.test(rolloutId)) return [];
+  const created = parseInt(rolloutId.slice(0, 13).replace("-", ""), 16);
+  return [-1, 0, 1].map((days) => {
+    const day = new Date(created + days * 86_400_000);
+    return path.join(codexRoot, "sessions", String(day.getUTCFullYear()),
+      String(day.getUTCMonth() + 1).padStart(2, "0"), String(day.getUTCDate()).padStart(2, "0"));
+  });
+}
+
+/** The canonical path of the rollout `rolloutId` names under `codexRoot`, live sessions before archived ones. */
+async function findCodexRollout(codexRoot: string, rolloutId: string): Promise<string | null> {
+  const key = `${codexRoot}\0${rolloutId}`;
+  const cached = rolloutLocations.get(key);
+  if (cached && sourceRepresentationExistsSync(cached, "codex")) return cached;
+  const suffixes = [`-${rolloutId}.jsonl`, `_${rolloutId}.jsonl`];
+  for (const directory of [...rolloutDayDirectories(codexRoot, rolloutId), path.join(codexRoot, "archived_sessions")]) {
+    const names = await fs.promises.readdir(directory).catch((error) => {
+      if ((error as NodeJS.ErrnoException).code === "ENOENT") return [] as string[];
+      throw error;
+    });
+    const name = names.map((entry) => entry.replace(/\.zst$/, "")).find((entry) => entry.startsWith("rollout-") && suffixes.some((suffix) => entry.endsWith(suffix)));
+    if (name) {
+      const found = path.join(directory, name);
+      rolloutLocations.set(key, found);
+      return found;
+    }
+  }
+  return null;
+}
+
+/**
+ * The rollouts whose bytes make up the Codex transcript at `filename`, each
+ * opened for its own bytes: the bases it continues, oldest first, then itself.
+ * Ingestion reads their concatenation and custody captures each file.
+ */
+export async function openCodexHistory(filename: string, options: LogicalSourceOptions = {}): Promise<CodexHistoryPart[]> {
+  const parts: CodexHistoryPart[] = [];
+  try {
+    let current = path.resolve(canonicalSourcePath(filename));
+    let byteLength: number | null = null;
+    let opening = openOwnBytes(filename, options);
+    for (;;) {
+      const handle = await opening;
+      const part: CodexHistoryPart = { path: current, sessionId: null, handle, byteLength };
+      parts.unshift(part);
+      const header = await readRolloutHeader(handle, current);
+      part.sessionId = header.sessionId;
+      if (byteLength !== null) {
+        const size = Number((await handle.stat({ bigint: true })).size);
+        const boundary = Buffer.alloc(1, 0x0a);
+        if (byteLength > 0) await handle.read(boundary, 0, 1, byteLength - 1);
+        if (size < byteLength || boundary[0] !== 0x0a) {
+          throw new CodexHistoryUnavailableError(`Codex history base rollout does not end a record at byte ${byteLength}: ${current}`);
+        }
+      }
+      if (!header.historyBase) return parts;
+      const codexRoot = current.match(/^(.*[/\\]\.codex)[/\\](?:sessions|archived_sessions)[/\\]/)?.[1];
+      const base = codexRoot ? await findCodexRollout(codexRoot, header.historyBase.rolloutId) : null;
+      if (!base) throw new CodexHistoryUnavailableError(`Codex history base rollout ${header.historyBase.rolloutId} of ${current} is unavailable`);
+      if (parts.some((part) => part.path === base)) throw new CodexHistoryUnavailableError(`Codex history bases form a cycle at ${base}`);
+      current = base;
+      byteLength = header.historyBase.endByteOffset;
+      opening = openOwnBytes(base, { ...options, rootPath: undefined });
+    }
+  } catch (error) {
+    await Promise.all(parts.map((part) => part.handle.close()));
+    throw error;
+  }
+}
+
+/** One seekable transcript over the parts of a composed Codex history; the head's descriptor stays the authority for change checks. */
+function composeCodexHistory(parts: CodexHistoryPart[]): LogicalSourceHandle {
+  const head = parts[parts.length - 1].handle;
+  const prefixLength = parts.slice(0, -1).reduce((sum, part) => sum + part.byteLength!, 0);
+  const sized = <T extends fs.Stats | fs.BigIntStats>(stat: T): T => Object.assign(Object.create(Object.getPrototypeOf(stat)), stat, {
+    size: typeof stat.size === "bigint" ? BigInt(prefixLength) + stat.size : prefixLength + (stat.size as number),
+  });
+  let cursor = 0;
+  const read = async (buffer: Buffer, offset = 0, length = buffer.byteLength - offset, position: number | null = null) => {
+    if (!Buffer.isBuffer(buffer)) throw new TypeError("composed Codex history reads take a buffer");
+    let at = position ?? cursor;
+    let filled = 0;
+    while (filled < length) {
+      let start = 0;
+      const index = parts.findIndex((part) => {
+        if (part.byteLength === null || at < start + part.byteLength) return true;
+        start += part.byteLength;
+        return false;
+      });
+      const part = parts[index];
+      const within = at - start;
+      const wanted = Math.min(length - filled, part.byteLength === null ? length - filled : part.byteLength - within);
+      const { bytesRead } = await part.handle.read(buffer, offset + filled, wanted, within);
+      filled += bytesRead;
+      at += bytesRead;
+      if (bytesRead < wanted) {
+        if (part.byteLength === null) break;
+        throw new LogicalSourceChangedError(`Codex history base shrank: ${part.path}`);
+      }
+    }
+    if (position === null) cursor = at;
+    return { bytesRead: filled, buffer };
+  };
+  const createReadStream = (streamOptions: { start?: number; end?: number; highWaterMark?: number } = {}) => {
+    const chunkSize = streamOptions.highWaterMark ?? 64 * 1024;
+    const stop = streamOptions.end === undefined ? Infinity : streamOptions.end + 1;
+    return Readable.from((async function* () {
+      for (let position = streamOptions.start ?? 0; position < stop;) {
+        const chunk = Buffer.allocUnsafe(Math.min(chunkSize, stop - position));
+        const { bytesRead } = await read(chunk, 0, chunk.length, position);
+        if (bytesRead === 0) return;
+        position += bytesRead;
+        yield chunk.subarray(0, bytesRead);
+      }
+    })(), { objectMode: false });
+  };
+  const members: Record<string | symbol, unknown> = {
+    read,
+    createReadStream,
+    stat: async (statOptions?: { bigint?: boolean }) => sized(await head.stat(statOptions as { bigint: true })),
+    statSync: () => sized(head.statSync()),
+    close: async () => { await Promise.all(parts.map((part) => part.handle.close())); },
+    logicalHash: null,
+    encoding: head.encoding,
+    physicalPath: head.physicalPath,
+  };
+  return new Proxy(head, {
+    get(target, property) {
+      if (Object.hasOwn(members, property)) return members[property];
+      const value = Reflect.get(target, property, target);
+      if (typeof value === "function") {
+        return () => { throw new TypeError(`composed Codex history does not support ${String(property)}`); };
+      }
+      return value;
+    },
+  }) as LogicalSourceHandle;
 }

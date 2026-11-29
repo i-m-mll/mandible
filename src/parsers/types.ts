@@ -171,7 +171,12 @@ export interface BlockMetadata {
   provider_turn_id?: string;
   /** Caller-supplied user-message identity echoed by the provider; also binds the normalized user Chat item. */
   client_intent_id?: string;
-  /** Zero-based native record ordinal used by the verified source reader. */
+  /**
+   * Zero-based native record ordinal used by the verified source reader, in
+   * the transcript's logical bytes: for a Codex rollout that continues
+   * another (history_base), its bases' records come first, so the ordinal
+   * agrees with Codex's own `end_ordinal_exclusive`.
+   */
   source_record_ordinal?: number;
   /** Stable order when one native record normalizes into several blocks. */
   source_sub_block_ordinal?: number;
