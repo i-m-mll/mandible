@@ -315,6 +315,8 @@ type ArrangementOptions<T> = {
   /** The projects of a row; defaults to the declaration's resolver. */
   projects?: (row: T) => readonly string[];
   projectLabel(projectId: string): string;
+  /** Projects whose node shows under Group by Project even while no row is in them. */
+  emptyProjects?: readonly string[];
   rowLabel(row: T): string;
   /** While searching, nodes cannot be reordered and every row of a capped section shows. */
   searching: boolean;
@@ -362,7 +364,8 @@ export function useSidebarArrangement<T>(options: ArrangementOptions<T>) {
     fields: options.declaration.fields as never,
     projectOrder: order.value.projectOrder,
     projectLabel: options.projectLabel,
-  }), [groupBy, options.declaration, options.getId, options.projectLabel, options.filtered, sortedRows, order.value.projectOrder, pins.ids, categories.list, projects]);
+    emptyProjects: options.emptyProjects,
+  }), [groupBy, options.declaration, options.getId, options.projectLabel, options.emptyProjects, options.filtered, sortedRows, order.value.projectOrder, pins.ids, categories.list, projects]);
 
   const pinnedRows = sections.find((section) => section.kind === 'pinned')?.rows ?? [];
   const pinnedIds = pinnedRows.map(options.getId);
@@ -520,7 +523,7 @@ export function SidebarArrangedList<T>({
   onSelect,
   nested,
   paging,
-  projectAction,
+  projectHeading,
   className,
   leading,
   testId,
@@ -538,7 +541,8 @@ export function SidebarArrangedList<T>({
   nested?(row: T): SidebarTreeNesting | undefined;
   /** For a section the server pages, its total and its "show more". */
   paging?(section: SidebarItemSection<T>): SidebarSectionPaging | undefined;
-  projectAction?(projectId: string, label: string): { label: string; icon: ReactNode; onPress(): void };
+  /** A project node's own controls: a hover action, its own detail, its overflow menu. */
+  projectHeading?(projectId: string, label: string): Pick<SidebarGroupNodeHeaderProps, 'action' | 'selection' | 'overflow'>;
   className?: string;
   /** A row above Pinned, such as a leading action. */
   leading?: ReactNode;
@@ -610,7 +614,7 @@ export function SidebarArrangedList<T>({
       label: section.label,
       leadingIcon: <Icon name="projects" size={13} />,
       reorder: projectReorder.binding(section.projectId),
-      action: projectAction?.(section.projectId, section.label),
+      ...projectHeading?.(section.projectId, section.label),
     };
     return (
       <div className={sidebarGroupNodeClassName(props)}>

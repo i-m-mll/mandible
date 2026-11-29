@@ -669,15 +669,17 @@ export function SpacesSidebar({
           />
         )}
         renderRow={renderSpaceRow}
-        projectAction={(projectId, projectName) => ({
-          label: `Create space in ${projectName}`,
-          icon: <Icon name="addSpace" size={14} />,
-          onPress: () => openChooser({
-            kind: 'project',
-            projectId,
-            projectKey: groups.find((group) => group.project_id === projectId)?.project_key ?? null,
-            projectName,
-          }),
+        projectHeading={(projectId, projectName) => ({
+          action: {
+            label: `Create space in ${projectName}`,
+            icon: <Icon name="addSpace" size={14} />,
+            onPress: () => openChooser({
+              kind: 'project',
+              projectId,
+              projectKey: groups.find((group) => group.project_id === projectId)?.project_key ?? null,
+              projectName,
+            }),
+          },
         })}
       />
       {loaded && !loadError && arrangement.sections.length === 0 ? (

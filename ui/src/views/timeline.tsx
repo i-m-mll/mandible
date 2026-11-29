@@ -25,7 +25,7 @@ import { VIEW_SIDEBAR_GEOMETRY } from '../view-sidebar-geometry';
 import { LedgerRenderedBody } from '../components/ledger/LedgerRenderedBody';
 import { AttributionIdentity } from '../components/shared/DetailHeaderIdentity';
 import { readPersistedViewState, usePersistedViewState } from '../hooks/usePersistedViewState';
-import type { Repo } from './projects/ProjectsView';
+import type { Repo } from './projects/projects-model';
 import {
   TIMELINE_DAY_MS,
   TIMELINE_HOUR_MS,
@@ -522,11 +522,11 @@ function rebuildFilterExpandedPaths(
 }
 
 function repoId(repo: Repo): string {
-  return repo.id || repo.name || '';
+  return repo.id;
 }
 
 function repoTitle(repo: Repo): string {
-  return repo.name || repo.id || repo.root || repo.path || 'Project';
+  return repo.name || repo.id || repo.root;
 }
 
 function defaultProjectRef(repos: Repo[], explicit?: string): string {

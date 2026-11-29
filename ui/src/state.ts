@@ -2,7 +2,7 @@ import { servedBackendGeneration } from './boot-instance';
 import type { AuthRequest } from './views/auth';
 import type { IssueRepoSummary } from './views/issues';
 import type { SessionIdentityMismatch } from './types/session';
-import type { RepoBranch, Repo } from './views/projects/ProjectsView';
+import type { RepoBranch, Repo } from './views/projects/projects-model';
 import type { SSEPayload } from './sse-client';
 import { appendConsoleOutput, type ConsoleOutput, EMPTY_CONSOLE_OUTPUT } from './components/console/console-output';
 
@@ -192,7 +192,7 @@ function getAuthId(request: AuthRequest): string {
 }
 
 function getBranchName(branch: RepoBranch): string {
-  return branch.name || branch.branch || '';
+  return branch.branch;
 }
 
 function unwrapSseData(payload: SSEPayload): Record<string, unknown> | null {
@@ -394,13 +394,7 @@ function selectBadgeCounts(state: AppState): {
     if (!Array.isArray(branches)) {
       return total;
     }
-    const dirtyBranches = branches.filter((branch) => {
-      if (typeof branch.dirty === 'boolean') {
-        return branch.dirty;
-      }
-      return branch.status ? branch.status.toLowerCase() === 'dirty' : false;
-    });
-    return total + dirtyBranches.length;
+    return total + branches.filter((branch) => branch.is_dirty).length;
   }, 0);
   const console = consoleUnreadBadge;
   return { auth, projects, console };
@@ -458,30 +452,11 @@ function applySSEEvent(state: AppState, payload: SSEPayload): AppState {
       }
       return state;
     }
-    case 'repos:branch:updated':
-      {
-        const unwrapped = unwrapSseData(payload);
-        const record = unwrapped && typeof unwrapped === 'object' ? unwrapped : null;
-        const branchPayload =
-          record && record.branch && typeof record.branch === 'object'
-            ? (record.branch as RepoBranch)
-            : record
-              ? (record as RepoBranch)
-              : null;
-        const repoId =
-          (record?.repo_id ?? record?.repo) as
-            | string
-            | undefined;
-        const branch = branchPayload;
-        if (repoId && branch) {
-          return appReducer(state, {
-            type: 'updateBranch',
-            repoId: String(repoId),
-            branch,
-          });
-        }
-      }
-      return state;
+    case 'repos:branch:updated': {
+      const record = unwrapSseData(payload) as (RepoBranch & { repo_id?: unknown }) | null;
+      if (typeof record?.repo_id !== 'string' || typeof record.branch !== 'string') return state;
+      return appReducer(state, { type: 'updateBranch', repoId: record.repo_id, branch: record });
+    }
     case 'console:session:created': {
       // Server sends { session: { id, label, ... } }; unwrapSseData returns that wrapper.
       // Extract the nested .session key so we don't cast { session: {...} } as ConsoleSession.

@@ -110,7 +110,7 @@ import {
 } from './auth-preferences';
 import type { AuthRequest } from './views/auth';
 import type { IssueRepoSummary } from './views/issues';
-import type { RepoBranch, Repo } from './views/projects/ProjectsView';
+import type { RepoBranch, Repo } from './views/projects/projects-model';
 import type { GraphNodeType } from './views/graph';
 import {
   appReducer,
@@ -332,9 +332,6 @@ const INACTIVE_APP_SHELL_CONTEXT: AppShellContextValue = {
   active: false,
 };
 
-function getRepoId(repo: Repo): string {
-  return repo.id || repo.name || '';
-}
 
 function getLastSeenCommit(): string | null {
   if (typeof window === 'undefined') {
@@ -934,7 +931,7 @@ function App(): JSX.Element {
     dispatch({ type: 'setRepos', repos });
     if (!includeBranches) return;
     const loadRepoBranches = async (repo: Repo) => {
-      const repoId = getRepoId(repo);
+      const repoId = repo.id;
       if (!repoId) return;
       const branches = await getRepoBranches<RepoBranch>(repoId);
       dispatch({ type: 'setRepoBranches', repoId, branches });
@@ -945,8 +942,8 @@ function App(): JSX.Element {
     }
     if (options.route?.tab !== 'projects') return;
     const requestedRepo = options.route.params.repo;
-    const selectedRepo = repos.find((repo) => getRepoId(repo) === requestedRepo)
-      ?? repos.find((repo) => getRepoId(repo) === 'mandible' || repo.name === 'mandible')
+    const selectedRepo = repos.find((repo) => repo.id === requestedRepo)
+      ?? repos.find((repo) => repo.id === 'mandible' || repo.name === 'mandible')
       ?? repos[0];
     if (selectedRepo) await loadRepoBranches(selectedRepo);
   }, []);
@@ -1584,7 +1581,7 @@ function App(): JSX.Element {
   const authBranchesByRepo = useMemo(() => {
     const result: Record<string, string[]> = {};
     for (const [repoId, branches] of Object.entries(state.repoBranches)) {
-      result[repoId] = branches.map((b) => b.name || b.branch || '').filter(Boolean);
+      result[repoId] = branches.map((b) => b.branch);
     }
     return result;
   }, [state.repoBranches]);
@@ -1638,7 +1635,7 @@ function App(): JSX.Element {
       dispatch({ type: 'setRepos', repos });
       await Promise.all(
         repos.map(async (repo) => {
-          const repoId = getRepoId(repo);
+          const repoId = repo.id;
           if (!repoId) {
             return;
           }
