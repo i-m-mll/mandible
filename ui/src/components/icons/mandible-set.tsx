@@ -17,10 +17,6 @@ const pin = svgIcon(<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" s
     </svg>);
 
 export const mandibleSet = {
-  rightSidebar: svgIcon(<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-      <rect x="3" y="4" width="18" height="16" rx="2" />
-      <path d="M15 4v16" />
-    </svg>),
   spaces: svgIcon(<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
       <rect x="3" y="3" width="7" height="7" rx="1" />
       <rect x="14" y="3" width="7" height="7" rx="1" />
@@ -261,17 +257,6 @@ export const mandibleSet = {
           <circle cx="12" cy="12" r="7" />
           <path d="M12 2v4M12 18v4M2 12h4M18 12h4" />
         </svg>),
-  showViewSidebar: svgIcon(<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-      <rect x="3" y="4" width="18" height="16" rx="2" />
-      <path d={'M8 12h8'} />
-      <path d={'m10.5 9.5-2.5 2.5 2.5 2.5'} />
-    </svg>),
-  hideViewSidebar: svgIcon(<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-      <rect x="3" y="4" width="18" height="16" rx="2" />
-      {<path d="M9 4v16" />}
-      <path d={'M12 12h5'} />
-      <path d={'m14.5 9.5 2.5 2.5-2.5 2.5'} />
-    </svg>),
   folderClosed: svgIcon(<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
       {(<path d="M3 6.5A2.5 2.5 0 0 1 5.5 4h4l2 2.5h7A2.5 2.5 0 0 1 21 9v8a2.5 2.5 0 0 1-2.5 2.5h-13A2.5 2.5 0 0 1 3 17z" />)}
     </svg>),

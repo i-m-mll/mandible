@@ -3,7 +3,7 @@ import { commandControl, useEffectiveCommand, type MandibleCommand } from './com
 import { type ReactNode, type Ref, useLayoutEffect, useRef, type CSSProperties } from 'react';
 import { chromeAppearanceFrameStyles, type ChromeAppearanceThemes } from './chrome-appearance';
 
-import { AppRightSidebarHeaderControls, AppRightSidebarToggleButton, ViewSidebarIcon, type AppRightSidebarDescriptor } from './app-shell';
+import { AppRightSidebarHeaderControls, AppRightSidebarToggleButton, type AppRightSidebarDescriptor } from './app-shell';
 import '@window-shell/browser/titlebar.css';
 import './styles/app-frame.css';
 
@@ -48,7 +48,7 @@ export function AppFrame({ commands, chromeAppearance, rail, layoutClassName = '
         <span className="shell-titlebar__logo" aria-hidden="true"><span className="app-header__logo" style={{ '--app-header-logo-image': 'url("/header-logo.svg")' } as CSSProperties} /></span>
         <button type="button" className="app-frame__button app-frame__history-button" {...commandControl(back)}><Icon name="historyBack" /></button>
         <button type="button" className="app-frame__button app-frame__history-button" {...commandControl(forward)}><Icon name="historyForward" /></button>
-        {viewSidebarAvailable ? <button type="button" className="app-frame__button" aria-pressed={viewSidebarOpen} {...commandControl(viewSidebar)}><ViewSidebarIcon open={viewSidebarOpen} /></button> : null}
+        {viewSidebarAvailable ? <button type="button" className="app-frame__button" aria-pressed={viewSidebarOpen} {...commandControl(viewSidebar)}><Icon name="viewSidebar" size={18} /></button> : null}
       </div>
       <div className="shell-frame__cell app-frame__main-header" data-separated={hasMainHeader || undefined} ref={headerHostRef} />
       {rightSidebar ? <div className="shell-frame__cell app-frame__right" data-separated={hasMainHeader || rightSidebarOpen || undefined}>
