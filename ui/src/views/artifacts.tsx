@@ -6,7 +6,7 @@ import { appTip } from '../components/shared/AppHoverTips';
 import { ContextualAction } from '../components/shared/ContextualAction';
 import { Icon } from '../components/icons/Icon';
 import { resolvedArtifactRecord } from "../../../src/artifact-identity.js";
-import { artifactFileExtension, isProseTextFilename } from "../../../src/artifact-filenames.js";
+import { artifactFileExtension, artifactPreviewKind, isProseTextFilename } from "../../../src/artifact-file-kind.js";
 import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { highlightCode, MAX_HIGHLIGHT_CHARS, type HighlightLanguage as ArtifactHighlightLanguage } from '../lib/codeHighlight';
 import { useQuery } from "@tanstack/react-query";
@@ -567,8 +567,7 @@ export function ArtifactDetail({
   const locatorRows = artifact.aliases ?? [];
   const [lineSourceOpen, setLineSourceOpen] = useState(false);
   const markdownArtifact = content?.status === 'available' && content.kind === 'markdown';
-  const readingMeasure = markdownArtifact || content?.status === 'available' && content.kind === 'text'
-    && isProseTextFilename(content.download.filename ?? '') ? 'reading' : 'wide';
+  const readingMeasure = artifactReadingMeasure(artifact, selectedVersion);
   const active = useViewActive();
   const baseVersion = selectedVersion ?? versions[0] ?? null;
   const previousVersion = selectedVersion
@@ -1774,6 +1773,13 @@ export function artifactDetailIdentity(
     title: logicalTitle,
     filename: filename && filename !== logicalTitle ? filename : null,
   };
+}
+
+/** Prose artifacts read in the reading column; source, data, previews and bundles keep the pane's width. */
+function artifactReadingMeasure(artifact: ArtifactRecord, selectedVersion: ArtifactVersionRecord | null): 'reading' | 'wide' {
+  const filename = artifactFilename(artifact, selectedVersion);
+  const kind = artifactPreviewKind(artifact.media_type ?? '', filename);
+  return kind === 'markdown' || kind === 'text' && isProseTextFilename(filename) ? 'reading' : 'wide';
 }
 
 function artifactFilename(

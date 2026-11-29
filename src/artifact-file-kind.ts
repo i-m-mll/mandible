@@ -1,3 +1,21 @@
+export type ArtifactPreviewKind = "text" | "markdown" | "json" | "html" | "binary";
+
+/** How an artifact's bytes are previewed, from its media type and file name. */
+export function artifactPreviewKind(mediaType: string, filename: string | null): ArtifactPreviewKind {
+  const lowerMediaType = mediaType.toLowerCase();
+  const lowerName = (filename ?? "").toLowerCase();
+  if (lowerMediaType.includes("json") || lowerName.endsWith(".json")) return "json";
+  if (lowerMediaType.includes("html") || lowerName.endsWith(".html") || lowerName.endsWith(".htm")) return "html";
+  if (lowerMediaType.includes("markdown") || lowerName.endsWith(".md") || lowerName.endsWith(".markdown")) {
+    return "markdown";
+  }
+  if (lowerMediaType.startsWith("text/") || [".txt", ".log", ".csv", ".tsv"].some((ext) => lowerName.endsWith(ext))) {
+    return "text";
+  }
+  if (isSourceLikeFilename(lowerName)) return "text";
+  return "binary";
+}
+
 /** The extension of a file name's last segment, with its dot, lower-cased; empty for none or a leading dot alone. */
 export function artifactFileExtension(filename: string): string {
   const basename = artifactBasename(filename);
