@@ -205,14 +205,15 @@ export function buildConversationSidebar<Row extends ConversationSidebarRow>(opt
   cursor?: string;
   projects?: ConversationSidebarProject[];
   groupBy?: ConversationSidebarGroupBy;
-  pinnedIds?: string[];
+  /** The rows the user pinned, in their order; they come unpaged. */
+  pinnedIds?: readonly string[];
   /** Rows the client places in its own sections, such as categories; they come with the pinned rows, unpaged. */
   placedIds?: readonly string[];
 }): ConversationSidebarGroup<Row>[] {
   const pinned: Row[] = [];
   const chats: Row[] = [];
   const groupBy = options.groupBy ?? "project";
-  const pinnedIds = options.pinnedIds ? new Set(options.pinnedIds) : null;
+  const pinnedIds = new Set(options.pinnedIds ?? []);
   const placedIds = new Set(options.placedIds ?? []);
   const projectRows = new Map<string, Row[]>();
   const fieldRows = new Map<string, Row[]>();
@@ -225,7 +226,7 @@ export function buildConversationSidebar<Row extends ConversationSidebarRow>(opt
       canonical_project_id: project?.id ?? null,
       canonical_project_key: project?.project_key ?? null,
     } as Row;
-    if ((pinnedIds ? pinnedIds.has(row.id) : row.starred === 1) || placedIds.has(row.id)) {
+    if (pinnedIds.has(row.id) || placedIds.has(row.id)) {
       pinned.push(row);
       continue;
     }
@@ -270,8 +271,8 @@ export function buildConversationSidebar<Row extends ConversationSidebarRow>(opt
     ? groups.filter((group) => group.key === options.groupKey)
     : groups;
   return selected.map((group) => {
-    const pinnedPositions = group.kind === "pinned" && options.pinnedIds
-      ? new Map(options.pinnedIds.map((id, index) => [id, index]))
+    const pinnedPositions = group.kind === "pinned"
+      ? new Map((options.pinnedIds ?? []).map((id, index) => [id, index]))
       : null;
     const sorted = [...group.rows].sort((left, right) => pinnedPositions
       ? (pinnedPositions.get(left.id) ?? Number.MAX_SAFE_INTEGER)

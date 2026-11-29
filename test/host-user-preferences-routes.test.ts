@@ -173,6 +173,26 @@ describe("host user sidebar order", () => {
     expect(await store.readAppTheme("user-stable-1")).toMatchObject({ value: "light", revision: 4 });
   });
 
+  it("takes the starred chats as Chat's pins once, for a file that never pinned in Chat", async () => {
+    const root = tempRoot();
+    const write = (userId: string, pins: Record<string, string[]>) => fs.writeFileSync(
+      path.join(root, `${userId}.sidebar-order.json`),
+      JSON.stringify({ version: 2, userId, revision: 2, value: { ...EMPTY, pins } }),
+    );
+    write("user-unpinned", { briefings: ["b"] });
+    write("user-pinned", { chat: ["chat-kept"] });
+    let stars = ["chat-starred"];
+    const store = new HostUserPreferencesStore(root, () => stars);
+
+    expect((await store.readSidebarOrder("user-unpinned")).value.pins).toEqual({ briefings: ["b"], chat: ["chat-starred"] });
+    expect((await store.readSidebarOrder("user-pinned")).value.pins).toEqual({ chat: ["chat-kept"] });
+    expect((await store.readSidebarOrder("user-fresh")).value.pins).toEqual({ chat: ["chat-starred"] });
+    stars = ["chat-starred", "chat-starred-later"];
+    await store.writeSidebarOrder("user-unpinned", 2, { ...EMPTY, pins: { chat: [] } });
+    expect((await store.readSidebarOrder("user-unpinned")).value.pins).toEqual({ chat: [] });
+    expect((await store.readSidebarOrder("user-fresh")).value.pins).toEqual({ chat: ["chat-starred"] });
+  });
+
   it("seeds the shared project order from Chat's shown projects when no sidebar order exists", async () => {
     const root = tempRoot();
     fs.writeFileSync(path.join(root, "user-stable-1.json"), JSON.stringify({

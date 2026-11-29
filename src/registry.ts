@@ -2,18 +2,12 @@ import { exactAgentRef, parseExactAgentRef } from "./ambient-provider-identity.j
 import { DOMAIN_EVENTS } from "./contracts.js";
 import { execFile } from "node:child_process";
 import crypto from "node:crypto";
-import fs from "node:fs";
-import os from "node:os";
-import path from "node:path";
 import SqliteDatabase from "./sqlite.js";
 import { broadcast } from "./sse.js";
 import { AttributionReadResolver } from "./identity/read-projection.js";
 import { parseSessionIdentityMismatch } from "./identity/session-mismatch.js";
 import { resolveSessionOwnerUserId } from "./session-ownership.js";
 import type { Logger, NavMetadataStatus, Session, SessionStatus } from "./types.js";
-
-// Bug: 568eca7 — pinned-panes.tsv location for reaper backward compat
-const PINNED_PANES_TSV = path.join(os.homedir(), ".cache", "claude-reaper", "pinned-panes.tsv");
 
 const CURRENT_PROCESS_PID_START = normalizePidStart(
   new Date(Date.now() - process.uptime() * 1000).toISOString(),
@@ -170,7 +164,6 @@ export interface NavMetadataUpdate {
 export interface SessionUpdate {
   task?: string | null;
   status?: SessionStatus;
-  pinned?: number | null;
 }
 
 export interface ChildSessionInput {
@@ -248,7 +241,6 @@ interface SessionRow {
   status: SessionStatus;
   parent_id: string | null;
   agent_type: string | null;
-  pinned: number | null;
   description: string | null;
   conversation_id: string | null;
   created_at: string;
@@ -296,7 +288,6 @@ CREATE TABLE IF NOT EXISTS sessions (
   agent_type TEXT,
   description TEXT,
   conversation_id TEXT,
-  pinned INTEGER DEFAULT 0,
   last_active TEXT,
   owner_user_id TEXT REFERENCES users(id) ON DELETE SET NULL,
   identity_mismatch_at INTEGER,
@@ -519,7 +510,6 @@ function toSession(row: SessionRow, attributionResolver: AttributionReadResolver
     status: row.status,
     parent_id: row.parent_id ?? null,
     agent_type: row.agent_type ?? null,
-    pinned: row.pinned ?? 0,
     description: row.description ?? null,
     conversation_id: row.conversation_id ?? null,
     created_at: row.created_at,
@@ -536,65 +526,6 @@ function toSession(row: SessionRow, attributionResolver: AttributionReadResolver
       row.identity_mismatch_json,
     ),
   };
-}
-
-/**
- * Check if a pane ID is in the pinned-panes.tsv file.
- * Format: tab-separated lines: scope\thost\tpane_id\tcontext\ttimestamp
- * Bug: 568eca7 — one-way import from reaper's pinned-panes.tsv on session registration
- */
-function isPaneIdPinned(paneId: string): boolean {
-  try {
-    if (!fs.existsSync(PINNED_PANES_TSV)) {
-      return false;
-    }
-    const content = fs.readFileSync(PINNED_PANES_TSV, "utf8");
-    for (const line of content.split("\n")) {
-      if (!line.trim()) continue;
-      const fields = line.split("\t");
-      // pane_id is the 3rd column (index 2)
-      if (fields.length >= 3 && fields[2] === paneId) {
-        return true;
-      }
-    }
-    return false;
-  } catch {
-    return false;
-  }
-}
-
-/**
- * Write or remove an entry in pinned-panes.tsv for backward compat with the reaper.
- * Bug: 568eca7
- */
-export function syncPinnedPanesTsv(paneId: string, pinned: boolean): void {
-  try {
-    const dir = path.dirname(PINNED_PANES_TSV);
-    if (!fs.existsSync(dir)) {
-      fs.mkdirSync(dir, { recursive: true });
-    }
-
-    if (pinned) {
-      // Append if not already present
-      if (!isPaneIdPinned(paneId)) {
-        const timestamp = new Date().toISOString();
-        const line = `all\t\t${paneId}\t\t${timestamp}\n`;
-        fs.appendFileSync(PINNED_PANES_TSV, line, "utf8");
-      }
-    } else {
-      // Remove entries matching this pane ID
-      if (!fs.existsSync(PINNED_PANES_TSV)) return;
-      const content = fs.readFileSync(PINNED_PANES_TSV, "utf8");
-      const lines = content.split("\n").filter((line) => {
-        if (!line.trim()) return false;
-        const fields = line.split("\t");
-        return !(fields.length >= 3 && fields[2] === paneId);
-      });
-      fs.writeFileSync(PINNED_PANES_TSV, lines.length > 0 ? lines.join("\n") + "\n" : "", "utf8");
-    }
-  } catch {
-    // Non-critical — log silently fails are OK
-  }
 }
 
 export class SessionRegistry {
@@ -798,14 +729,6 @@ export class SessionRegistry {
       throw new Error("Failed to register session");
     }
 
-    // Bug: 568eca7 — one-way import: if pane ID is in pinned-panes.tsv, mark session as pinned
-    if (navPaneId && isPaneIdPinned(navPaneId) && !session.pinned) {
-      this.db
-        .prepare("UPDATE sessions SET pinned = 1 WHERE id = ?")
-        .run(session.id);
-      session.pinned = 1;
-    }
-
     broadcast(DOMAIN_EVENTS.SESSION_REGISTERED, session);
     this.announce(session);
     this.endOtherClaims(session);
@@ -830,22 +753,16 @@ export class SessionRegistry {
     const status = update.status ?? session.status;
     const endedAt = status === "active" ? null : session.ended_at ?? now;
 
-    // Bug: 568eca7 — include pinned in updateSession
-    const pinned = update.pinned !== undefined && update.pinned !== null
-      ? update.pinned
-      : null;
-
     this.db
       .prepare(
         `UPDATE sessions SET
           task = COALESCE(?, task),
-          pinned = COALESCE(?, pinned),
           status = ?,
           updated_at = ?,
           ended_at = ?
         WHERE id = ?`,
       )
-      .run(update.task ?? null, pinned, status, now, endedAt, id);
+      .run(update.task ?? null, status, now, endedAt, id);
 
     const updated = this.getSession(id);
     if (updated) {
@@ -1131,17 +1048,6 @@ export class SessionRegistry {
 
     const root = byId.get(id);
     return root ? attach({ ...root }) : null;
-  }
-
-  /**
-   * Return IDs of all pinned sessions (lightweight, for reaper consumption).
-   * Bug: 568eca7
-   */
-  getPinnedSessionIds(): string[] {
-    const rows = this.db
-      .prepare("SELECT id FROM sessions WHERE pinned = 1")
-      .all() as Array<{ id: string }>;
-    return rows.map((row) => row.id);
   }
 
   // Bug: 81c9d85 — update last_active timestamp on activity events

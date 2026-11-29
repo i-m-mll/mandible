@@ -355,7 +355,6 @@ const WRITES: Record<string, RouteEntry> = {
   "PATCH /api/console/sessions/:id/options": () => LIVE_CONSOLE,
   "POST /api/console/sessions/:id/permission/:requestId": () => LIVE_CONSOLE,
   "POST /api/console/sessions/:id/cancel": () => LIVE_CONSOLE,
-  "PUT /api/console/pinned": (fx) => [post("pin one", "/api/console/pinned", { ids: [fx.bigConversation] })],
   "POST /api/webhooks/:id/dismiss": (fx) => {
     const events = fixtureRows("pending webhook events for all passes", fx.webhookEvents, passes);
     return [post("pending event", (pass) => `/api/webhooks/${events[pass - 1]}/dismiss`, {})];

@@ -209,7 +209,6 @@ export interface Session {
   conversation_id: string | null;
   created_at: string;
   updated_at: string;
-  pinned: number;
   ended_at: string | null;
   // Bug: e01653d — real user activity time from JSONL transcript mtime
   last_active: string | null;
