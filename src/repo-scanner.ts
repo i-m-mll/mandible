@@ -1,6 +1,6 @@
 import { DOMAIN_EVENTS, REPOS_SCAN_SKIP_WINDOW_MS, type AuthChangeReport, type GitChangeFile } from "./contracts.js";
 import { collectAuthMergeReview } from "./auth-change-report.js";
-import { resolveCommitSha, resolveMergeBaseSha } from "./auth-context.js";
+import { baseTree, resolveCommitSha, resolveMergeBaseSha } from "./auth-context.js";
 import { execFile } from "child_process";
 import { randomUUID } from "node:crypto";
 import fs from "fs";
@@ -124,16 +124,24 @@ export function deriveReapingSafety(
 
 export type RepoCommitClassification = "unique" | "pre-branch-point" | "merged-elsewhere";
 
-export interface RepoCommit {
+export interface RepoCommitFacts {
   hash: string;
   short_hash: string;
+  /** The subject line. */
   message: string;
   author: string;
   date: string;
   parents: string[];
+}
+
+/** A commit as listed on a branch, classified against the branch's default branch. */
+export interface RepoCommit extends RepoCommitFacts {
   classification: RepoCommitClassification;
-  is_pre_branch_point: boolean;
-  is_merged_elsewhere: boolean;
+}
+
+/** One commit read by revision, with the message body after its subject. */
+export interface RepoCommitDetail extends RepoCommitFacts {
+  body: string;
 }
 
 export interface RepoCommitPage {
@@ -142,19 +150,30 @@ export interface RepoCommitPage {
   default_branch: string;
   merge_base: string | null;
   commits: RepoCommit[];
+  /** Commits on the branch, or those matching the query when one is given. */
   total: number;
   limit: number;
   offset: number;
 }
 
-export type RepoCompareMode = "merge-base" | "range";
+/**
+ * What a comparison diffs. `merge-base`: from the merge base of `from` and `to`
+ * to `to`. `pair`: from one commit to the other, the ancestor first when one is
+ * an ancestor of the other. `commit`: `to` against its first parent.
+ */
+export type RepoCompareRequest =
+  | { mode: "merge-base" | "pair"; from: string; to: string }
+  | { mode: "commit"; to: string };
+
+export type RepoCompareMode = RepoCompareRequest["mode"];
 
 export interface RepoCompareResult {
   repo_root: string;
-  from: string;
-  to: string;
   mode: RepoCompareMode;
-  range: string;
+  /** The start commit actually used, or the null object id when `to` is a root commit diffed against the empty tree. */
+  from: string;
+  /** The end commit actually used. */
+  to: string;
   comparison: AuthChangeReport["comparison"];
   files: GitChangeFile[];
 }
@@ -612,15 +631,13 @@ export async function listLocalBranches(repoRoot: string, signal?: AbortSignal):
     .map((line) => line.slice("refs/heads/".length));
 }
 
-function parseCommitRecord(
-  record: string,
-  classify: (hash: string) => RepoCommitClassification,
-): RepoCommit | null {
+const COMMIT_FIELDS = ["%H", "%h", "%an", "%aI", "%P", "%s"];
+
+function parseCommitRecord(record: string): RepoCommitFacts | null {
   const [hash, shortHash, author, date, parentsRaw, subject] = record.split("\u001f");
   if (!hash || !shortHash) {
     return null;
   }
-  const classification = classify(hash);
   return {
     hash,
     short_hash: shortHash,
@@ -628,10 +645,44 @@ function parseCommitRecord(
     author: author ?? "",
     date: date ?? "",
     parents: parentsRaw ? parentsRaw.split(" ").filter(Boolean) : [],
-    classification,
-    is_pre_branch_point: classification === "pre-branch-point",
-    is_merged_elsewhere: classification === "merged-elsewhere",
   };
+}
+
+function parseCommitRecords(output: string): RepoCommitFacts[] {
+  return output.split("\u001e").map((value) => value.trim()).filter(Boolean)
+    .flatMap((record) => parseCommitRecord(record) ?? []);
+}
+
+/**
+ * A commit search: words that must all occur in the message, authors the
+ * commit must match, and, for a query of one hexadecimal word of four or more
+ * characters, a hash prefix that matches as an alternative to the message.
+ */
+export interface CommitQuery {
+  words: string[];
+  authors: string[];
+  hash_prefix: string | null;
+}
+
+export function parseCommitQuery(q: string | undefined): CommitQuery | null {
+  const tokens = (q ?? "").split(/\s+/).filter(Boolean);
+  const authors = tokens.filter((token) => token.toLowerCase().startsWith("author:"))
+    .map((token) => token.slice("author:".length)).filter(Boolean);
+  const words = tokens.filter((token) => !token.toLowerCase().startsWith("author:"));
+  if (words.length === 0 && authors.length === 0) return null;
+  const hashPrefix = words.length === 1 && authors.length === 0 && /^[0-9a-f]{4,}$/i.test(words[0]!)
+    ? words[0]!.toLowerCase()
+    : null;
+  return { words, authors, hash_prefix: hashPrefix };
+}
+
+function commitQueryArgs(query: CommitQuery): string[] {
+  return [
+    "--regexp-ignore-case",
+    "--fixed-strings",
+    ...(query.words.length > 0 ? ["--all-match", ...query.words.map((word) => `--grep=${word}`)] : []),
+    ...query.authors.map((author) => `--author=${author}`),
+  ];
 }
 
 function parseWorktreeList(output: string): WorktreeInfo[] {
@@ -1009,7 +1060,7 @@ export class RepoScanner {
   async getCommits(
     repoRoot: string,
     branch: string,
-    options: { limit?: number; offset?: number } = {},
+    options: { limit?: number; offset?: number; q?: string } = {},
   ): Promise<RepoCommitPage> {
     const limit = Math.min(Math.max(Math.trunc(options.limit ?? 50), 1), 200);
     const offset = Math.max(Math.trunc(options.offset ?? 0), 0);
@@ -1018,37 +1069,13 @@ export class RepoScanner {
       ? await runGit(["merge-base", localBranchRef(defaultBranch), localBranchRef(branch)], { cwd: repoRoot, absent_exit_codes: [1], signal: this.scanAbort.signal })
       : null;
     const cherryStatus = await this.getCherryStatus(repoRoot, defaultBranch, branch);
-    const format = [
-      "%H",
-      "%h",
-      "%an",
-      "%aI",
-      "%P",
-      "%s",
-    ].join("%x1f");
-    const output = await runGit([
-      "log",
-      `--max-count=${limit}`,
-      `--skip=${offset}`,
-      `--pretty=format:${format}%x1e`,
-      localBranchRef(branch),
-    ], {
-      cwd: repoRoot,
-      signal: this.scanAbort.signal,
-
-    }) ?? "";
-    const totalRaw = await runGit(["rev-list", "--count", localBranchRef(branch)], {
-      cwd: repoRoot,
-      signal: this.scanAbort.signal,
-
-    });
-    const total = Number.parseInt(totalRaw ?? "0", 10);
+    const query = parseCommitQuery(options.q);
+    const { facts, total } = query
+      ? await this.searchCommits(repoRoot, localBranchRef(branch), query, limit, offset)
+      : await this.pageCommits(repoRoot, localBranchRef(branch), limit, offset);
     const commits: RepoCommit[] = [];
-    for (const record of output.split("\u001e").map(value => value.trim()).filter(Boolean)) {
-      const commit = parseCommitRecord(record, () => "unique");
-      if (!commit) continue;
-      const classification = await this.classifyCommit(repoRoot, commit.hash, mergeBase, cherryStatus);
-      commits.push({ ...commit, classification, is_pre_branch_point: classification === "pre-branch-point", is_merged_elsewhere: classification === "merged-elsewhere" });
+    for (const commit of facts) {
+      commits.push({ ...commit, classification: await this.classifyCommit(repoRoot, commit.hash, mergeBase, cherryStatus) });
     }
 
     return {
@@ -1057,31 +1084,105 @@ export class RepoScanner {
       default_branch: defaultBranch || "\u2014",
       merge_base: mergeBase,
       commits,
-      total: Number.isNaN(total) ? commits.length : total,
+      total,
       limit,
       offset,
     };
   }
 
-  async compareRefs(
+  private async pageCommits(repoRoot: string, ref: string, limit: number, offset: number): Promise<{ facts: RepoCommitFacts[]; total: number }> {
+    const [output, totalRaw] = await Promise.all([
+      runGit(["log", `--max-count=${limit}`, `--skip=${offset}`, `--pretty=format:${COMMIT_FIELDS.join("%x1f")}%x1e`, ref], { cwd: repoRoot, signal: this.scanAbort.signal }),
+      runGit(["rev-list", "--count", ref], { cwd: repoRoot, signal: this.scanAbort.signal }),
+    ]);
+    const facts = parseCommitRecords(output ?? "");
+    const total = Number.parseInt(totalRaw ?? "", 10);
+    return { facts, total: Number.isNaN(total) ? facts.length : total };
+  }
+
+  private async searchCommits(
     repoRoot: string,
-    from: string,
-    to: string,
-    mode: RepoCompareMode = "merge-base",
-  ): Promise<RepoCompareResult> {
-    const normalizedMode: RepoCompareMode = mode === "range" ? "range" : "merge-base";
-    const range = normalizedMode === "range" ? `${from}..${to}` : `${from}...${to}`;
-    const [base_sha, head_sha] = await Promise.all([resolveCommitSha(repoRoot, from), resolveCommitSha(repoRoot, to)]);
-    const merge_base_sha = normalizedMode === "range" ? base_sha : await resolveMergeBaseSha(repoRoot, base_sha, head_sha);
-    const comparison = { base_sha, head_sha, merge_base_sha };
+    ref: string,
+    query: CommitQuery,
+    limit: number,
+    offset: number,
+  ): Promise<{ facts: RepoCommitFacts[]; total: number }> {
+    const revList = async (args: string[]) => ((await runGit(["rev-list", ...args, ref], { cwd: repoRoot, signal: this.scanAbort.signal })) ?? "")
+      .split("\n").filter(Boolean);
+    const matching = await revList(commitQueryArgs(query));
+    const prefix = query.hash_prefix;
+    const hashes = prefix === null ? matching : await (async () => {
+      const byMessage = new Set(matching);
+      return (await revList([])).filter((hash) => hash.startsWith(prefix) || byMessage.has(hash));
+    })();
+    const page = hashes.slice(offset, offset + limit);
+    return { facts: await this.readCommits(repoRoot, page), total: hashes.length };
+  }
+
+  private async readCommits(repoRoot: string, hashes: readonly string[]): Promise<RepoCommitFacts[]> {
+    if (hashes.length === 0) return [];
+    const output = await runGit(["log", "--no-walk=unsorted", `--pretty=format:${COMMIT_FIELDS.join("%x1f")}%x1e`, ...hashes], { cwd: repoRoot, signal: this.scanAbort.signal });
+    return parseCommitRecords(output ?? "");
+  }
+
+  /**
+   * The Git revision a project revision names: a scanned local branch by its
+   * full ref, so tags and remote refs of the same name cannot shadow it, or
+   * else a commit hash or hash prefix. Null for anything else.
+   */
+  private revisionRef(repoRoot: string, rev: string): string | null {
+    if (this.getBranch(repoRoot, rev)) return localBranchRef(rev);
+    return /^[0-9a-f]{4,64}$/i.test(rev) ? rev : null;
+  }
+
+  /** One commit by branch name or hash, or null when the revision names none. */
+  async getCommit(repoRoot: string, rev: string): Promise<RepoCommitDetail | null> {
+    const ref = this.revisionRef(repoRoot, rev);
+    if (ref === null) return null;
+    const output = await runGit(
+      ["log", "--max-count=1", `--pretty=format:${[...COMMIT_FIELDS, "%b"].join("%x1f")}`, "--end-of-options", ref, "--"],
+      { cwd: repoRoot, signal: this.scanAbort.signal, absent_exit_codes: [128] },
+    );
+    if (!output) return null;
+    const fields = output.split("\u001f");
+    const facts = parseCommitRecord(fields.slice(0, COMMIT_FIELDS.length).join("\u001f"));
+    return facts && { ...facts, body: fields.slice(COMMIT_FIELDS.length).join("\u001f").trim() };
+  }
+
+  async compareRefs(repoRoot: string, request: RepoCompareRequest): Promise<RepoCompareResult> {
+    const resolve = (rev: string) => {
+      const ref = this.revisionRef(repoRoot, rev);
+      if (ref === null) throw new Error(`Unknown revision ${rev}.`);
+      return resolveCommitSha(repoRoot, ref);
+    };
+    const to = await resolve(request.to);
+    let comparison: AuthChangeReport["comparison"];
+    if (request.mode === "commit") {
+      const parents = (await runGit(["rev-list", "--parents", "--max-count=1", to], { cwd: repoRoot, signal: this.scanAbort.signal }) ?? "").split(" ").slice(1);
+      const parent = parents[0];
+      comparison = parent
+        ? { base_sha: parent, merge_base_sha: parent, head_sha: to }
+        : await (async () => {
+          const unborn = "0".repeat(to.length);
+          return { base_sha: unborn, merge_base_sha: await baseTree(repoRoot, unborn), head_sha: to };
+        })();
+    } else {
+      const from = await resolve(request.from);
+      if (request.mode === "merge-base") {
+        comparison = { base_sha: from, merge_base_sha: await resolveMergeBaseSha(repoRoot, from, to), head_sha: to };
+      } else {
+        const toIsAncestor = await runGit(["merge-base", "--is-ancestor", to, from], { cwd: repoRoot, absent_exit_codes: [1], signal: this.scanAbort.signal }) !== null;
+        const [start, end] = toIsAncestor ? [to, from] : [from, to];
+        comparison = { base_sha: start, merge_base_sha: start, head_sha: end };
+      }
+    }
     const result = await collectAuthMergeReview(repoRoot, comparison);
     if (!result.ok) throw new Error(result.error.message);
     return {
       repo_root: repoRoot,
-      from,
-      to,
-      mode: normalizedMode,
-      range,
+      mode: request.mode,
+      from: comparison.base_sha,
+      to: comparison.head_sha,
       comparison,
       files: result.value.report.files,
     };
