@@ -687,7 +687,7 @@
   color: var(--text-muted);
 }
 
-/* Issue footer panels: work units and sessions, relationships, children. */
+/* Issue footer panels: work units and sessions, prerequisites, children. */
 
 .issue-footer__lists {
   display: grid;
@@ -696,20 +696,7 @@
   padding-top: 8px;
 }
 
-.issue-footer__relationships {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
-  gap: 12px;
-  padding-top: 10px;
-}
-
 .issue-footer__group { min-width: 0; }
-
-.issue-footer__relationships > .issue-footer__group {
-  padding: 8px 12px 10px;
-  border: 1px solid var(--neutral-alpha-08);
-  border-radius: var(--radius-md);
-}
 
 .issue-footer__heading {
   margin: 0 0 4px;
@@ -725,7 +712,6 @@
   padding-top: 6px;
 }
 
-.issue-footer__relationships .issue-footer__issue-rows { padding-top: 0; }
 
 .issue-footer__rows {
   display: flex;

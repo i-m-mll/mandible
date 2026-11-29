@@ -8,6 +8,7 @@ import type {
   LedgerIssueDetailWorkUnit,
   LedgerIssueSummaryRef,
 } from '../../api';
+import type { LedgerRelationshipType } from '../../../../src/ledger/types';
 import { formatRelativeTime } from '../../lib/format';
 import { issueRouteHref } from '../../resource-refs';
 import { SessionOpenTargetContext } from '../../session-open-target';
@@ -17,6 +18,7 @@ import { ContextualAction } from '../shared/ContextualAction';
 import { DetailPaneFooter, type DetailPaneFooterTab } from '../shared/DetailPaneFooter';
 import { DetailPaneIconAction } from '../shared/DetailPaneIconAction';
 import { DetailPaneNotice } from '../shared/DetailPaneNotice';
+import { GroupedReferenceList } from '../shared/GroupedReferenceList';
 import { IssueReferenceRow } from '../shared/IssuePill';
 import { AgentProviderMark } from '../shared/OfficialProviderMark';
 import { issueState, sessionState, STATES, workUnitState } from '../shared/status';
@@ -124,29 +126,37 @@ function IssueRow({ issue, projectId, state = false, onOpenIssue }: {
   );
 }
 
+/** Each relationship type's heading from this issue's side: as the source of the edge, and as its target. */
+const RELATIONSHIP_GROUPS: Record<LedgerRelationshipType, Record<LedgerIssueDetailRelationship['direction'], string>> = {
+  parent_child: { incoming: 'Parent', outgoing: 'Children' },
+  blocks: { incoming: 'Blocked by', outgoing: 'Blocks' },
+  duplicate_of: { incoming: 'Duplicated by', outgoing: 'Duplicate of' },
+  fixed_by: { incoming: 'Fixes', outgoing: 'Fixed by' },
+  caused_by: { incoming: 'Causes', outgoing: 'Caused by' },
+  implements: { incoming: 'Implemented by', outgoing: 'Implements' },
+  tests: { incoming: 'Tested by', outgoing: 'Tests' },
+  related: { incoming: 'Related', outgoing: 'Related' },
+  references: { incoming: 'Referenced by', outgoing: 'References' },
+};
+
+const RELATIONSHIP_GROUP_ORDER = (Object.keys(RELATIONSHIP_GROUPS) as LedgerRelationshipType[])
+  .flatMap((type) => [RELATIONSHIP_GROUPS[type].incoming, RELATIONSHIP_GROUPS[type].outgoing]);
+
 function RelationshipsPanel({ relationships, projectId, onOpenIssue }: {
   relationships: readonly LedgerIssueDetailRelationship[];
   projectId: string;
   onOpenIssue?: OpenIssue;
 }): JSX.Element {
-  const groups = [
-    { title: 'References', rows: relationships.filter((relationship) => relationship.direction === 'outgoing') },
-    { title: 'Referenced by', rows: relationships.filter((relationship) => relationship.direction === 'incoming') },
-  ];
-  return (
-    <div className="issue-footer__relationships">
-      {groups.map((group) => (
-        <section key={group.title} className="issue-footer__group">
-          <h4 className="issue-footer__heading">{group.title}</h4>
-          <div className="issue-footer__issue-rows">
-            {group.rows.map((relationship) => relationship.related_issue
-              ? <IssueRow key={relationship.id} issue={relationship.related_issue} projectId={projectId} onOpenIssue={onOpenIssue} />
-              : <span key={relationship.id} className="issue-reference-row"><span className="issue-pill issue-pill__id issue-pill--unresolved">missing</span></span>)}
-          </div>
-        </section>
-      ))}
-    </div>
-  );
+  const rows = new Map<string, JSX.Element[]>();
+  for (const relationship of relationships) {
+    const title = RELATIONSHIP_GROUPS[relationship.relationship_type][relationship.direction];
+    rows.set(title, [...rows.get(title) ?? [], relationship.related_issue
+      ? <IssueRow key={relationship.id} issue={relationship.related_issue} projectId={projectId} onOpenIssue={onOpenIssue} />
+      : <span key={relationship.id} className="issue-reference-row"><span className="issue-pill issue-pill__id issue-pill--unresolved">missing</span></span>]);
+  }
+  const groups = RELATIONSHIP_GROUP_ORDER.filter((title, index, all) => all.indexOf(title) === index)
+    .map((title) => ({ key: title, title, rows: rows.get(title) ?? [] }));
+  return <GroupedReferenceList groups={groups} />;
 }
 
 type SessionTarget = { label: string; icon: 'chat' | 'openLink'; run(): void };

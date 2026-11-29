@@ -312,8 +312,7 @@
   padding: 0;
 }
 
-.auth-detail__reference-rows,
-.auth-action-bundle__rows {
+.auth-detail__reference-rows {
   display: flex;
   flex-direction: column;
   gap: 12px;
@@ -905,22 +904,6 @@
   background: rgba(77, 163, 255, 0.3);
 }
 
-.auth-action-row {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
-  align-items: start;
-  gap: 8px;
-  background: transparent;
-}
-
-.auth-action-row__controls {
-  white-space: nowrap;
-  display: flex;
-  align-items: center;
-  justify-content: flex-end;
-  gap: 8px;
-}
-
 .auth-action-row__expand {
   flex: none;
   width: 24px;
@@ -940,24 +923,6 @@
 
 .auth-action-row__expand:hover {
   color: var(--text-primary);
-}
-
-.auth-action-row__main {
-  min-width: 0;
-}
-
-.auth-action-row__top {
-  display: flex;
-  align-items: baseline;
-  gap: 8px;
-  min-width: 0;
-}
-
-.auth-action-row__kind {
-  flex: none;
-  white-space: nowrap;
-  color: var(--text-muted);
-  font-weight: 500;
 }
 
 .auth-action-row__summary {

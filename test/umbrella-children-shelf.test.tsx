@@ -176,19 +176,21 @@ describe("issue footer children and relationships", () => {
     expect(rowsNaming("7abe784")).toHaveLength(1);
   });
 
-  it("splits relationships into the issues it references and the issues that reference it", () => {
+  it("groups relationships by their type and direction", () => {
     render(createElement(LedgerIssueDetail, {
       detail: detail({
         relationships: [
           relationship({ id: "rel-out", relationship_type: "blocks", related_issue: childRef({ id: "a", display_id: "aaaaaaa" }) }),
           relationship({ id: "rel-in", relationship_type: "blocks", direction: "incoming", related_issue: childRef({ id: "b", display_id: "bbbbbbb" }) }),
+          relationship({ id: "rel-ref", relationship_type: "references", related_issue: childRef({ id: "c", display_id: "ccccccc" }) }),
         ],
       }),
     }));
 
     openTab("Relationships");
-    const group = (name: string) => screen.getByRole("heading", { name }).closest("section")!;
-    expect(within(group("References")).getByRole("link").textContent).toContain("aaaaaaa");
-    expect(within(group("Referenced by")).getByRole("link").textContent).toContain("bbbbbbb");
+    const group = (name: string) => within(screen.getByRole("region", { name })).getAllByRole("link").map((link) => link.textContent);
+    expect(group("Blocks")).toEqual([expect.stringContaining("aaaaaaa")]);
+    expect(group("Blocked by")).toEqual([expect.stringContaining("bbbbbbb")]);
+    expect(group("References")).toEqual([expect.stringContaining("ccccccc")]);
   });
 });
