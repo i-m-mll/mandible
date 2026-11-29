@@ -1,4 +1,112 @@
+import path from 'node:path';
+
 import type { Db } from '../db.js';
+import type { ConversationSource } from '../parsers/types.js';
+
+/**
+ * The conversation a transcript file holds. A provider session id names one
+ * transcript; a Claude subagent shares its session's id and is told apart by
+ * its agent id, which is null for every other transcript.
+ */
+export interface ConversationIdentity {
+  source: ConversationSource;
+  sessionId: string;
+  agentId: string | null;
+}
+
+export interface TranscriptIdentity extends ConversationIdentity {
+  /** The session of the same provider whose history this one began as a copy of. */
+  forkedFromSessionId: string | null;
+}
+
+/** What a transcript's location and first records say about whose it is. */
+export type TranscriptHeader =
+  | { source: 'claude_code'; path: string; recordSessionId: string | null }
+  | { source: 'codex'; path: string; sessionMetaId: string | null; forkedFromId: string | null };
+
+/**
+ * The agent-id component of a stored row's identity, as SQL over a
+ * `conversations` row. Only Claude subagents have one.
+ */
+export const CONVERSATION_IDENTITY_AGENT_KEY_SQL = "(CASE WHEN source = 'claude_code' THEN COALESCE(agent_id, '') ELSE '' END)";
+
+export interface ClaudeSubagentPathInfo {
+  parentSessionId: string;
+  agentId: string;
+}
+
+/** The session directory and agent id of a transcript under `<session>/subagents/`. */
+export function parseClaudeSubagentPath(filePath: string): ClaudeSubagentPathInfo | null {
+  const normalized = filePath.replace(/\\/g, '/');
+  const match = normalized.match(/\/([^/]+)\/subagents\/workflows\/wf_[^/]+\/agent-([^/]+)\.jsonl$/)
+    ?? normalized.match(/\/([^/]+)\/subagents\/agent-([^/]+)\.jsonl$/);
+  return match ? { parentSessionId: match[1], agentId: match[2] } : null;
+}
+
+/**
+ * The identity of the conversation in a transcript file, from the file alone.
+ *
+ * - Codex: the `id` of the rollout's first `session_meta`; a fork's rollout
+ *   embeds its ancestors' headers after its own. `forked_from_id` names the origin.
+ * - Claude main transcript: the file name stem. A forked or resumed-as-new
+ *   session starts with records copied from its origin, still stamped with the
+ *   origin's `sessionId`; that id is the fork origin.
+ * - Claude subagent (`<session>/subagents/agent-<id>.jsonl`, or a legacy sibling
+ *   `agent-<id>.jsonl`): the `sessionId` its records carry and the agent id in
+ *   its file name. A fork's `subagents/` holds copies of its origin's subagent
+ *   transcripts, which are further paths of the origin's subagents.
+ */
+export function transcriptIdentity(header: TranscriptHeader): TranscriptIdentity {
+  if (header.source === 'codex') {
+    const stem = path.basename(header.path, '.jsonl');
+    const sessionId = header.sessionMetaId || (stem.match(/rollout-.*-(.+)$/)?.[1] ?? stem);
+    const forkedFrom = header.forkedFromId && header.forkedFromId !== sessionId ? header.forkedFromId : null;
+    return { source: 'codex', sessionId, agentId: null, forkedFromSessionId: forkedFrom };
+  }
+  const stem = path.basename(header.path, '.jsonl');
+  const nested = parseClaudeSubagentPath(header.path);
+  const legacyAgentId = nested ? null : stem.match(/^agent-(.+)$/)?.[1] ?? null;
+  if (nested || (legacyAgentId && header.recordSessionId)) {
+    return {
+      source: 'claude_code',
+      sessionId: header.recordSessionId || nested!.parentSessionId,
+      agentId: nested?.agentId ?? legacyAgentId,
+      forkedFromSessionId: null,
+    };
+  }
+  const forkedFrom = header.recordSessionId && header.recordSessionId !== stem ? header.recordSessionId : null;
+  return { source: 'claude_code', sessionId: stem, agentId: null, forkedFromSessionId: forkedFrom };
+}
+
+export interface IdentityOwnerRow {
+  id: string;
+  source_path: string;
+  ended_at: string | null;
+}
+
+/**
+ * The conversation row of `identity`, never a retired alias. Ledgers indexed
+ * before identity came from the file alone can hold several; the row at
+ * `preferredPath`, then one with an available source, then the fullest and
+ * latest is chosen.
+ */
+export function findConversationByIdentity(
+  db: Db,
+  identity: ConversationIdentity,
+  preferredPath: string,
+): IdentityOwnerRow | undefined {
+  return db.prepare(`
+    SELECT id, source_path, ended_at
+      FROM conversations
+     WHERE source = ? AND session_id = ? AND ${CONVERSATION_IDENTITY_AGENT_KEY_SQL} = ?
+       AND NOT EXISTS (SELECT 1 FROM conversation_identity_aliases alias WHERE alias.alias_id = conversations.id)
+     ORDER BY source_path = ? DESC,
+              EXISTS (SELECT 1 FROM conversation_sources s
+                       WHERE s.conversation_id = conversations.id AND s.availability = 'available') DESC,
+              block_count DESC, updated_at DESC, id
+     LIMIT 1
+  `).get(identity.source, identity.sessionId, identity.agentId ?? '', preferredPath) as IdentityOwnerRow | undefined;
+}
 
 export const CONVERSATION_IDENTITY_SCHEMA_STATEMENTS = [
   `CREATE TABLE conversation_identity_aliases (

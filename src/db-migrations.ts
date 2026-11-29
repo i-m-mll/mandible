@@ -49,6 +49,7 @@ import {
   USER_SETTINGS_SCHEMA_SQL,
   SUBAGENT_SPAWN_TASKS_SCHEMA_SQL,
   CONVERSATION_EFFORT_COLUMN_SQL,
+  CONVERSATION_FORK_ORIGIN_COLUMN_SQL,
 } from "./db-baseline.js";
 import type { Db } from "./db.js";
 import { AUTH_SNAPSHOT_SHAPE_V212, AUTH_SNAPSHOT_SHAPE_V221, AUTH_SNAPSHOT_SHAPE_V238, AUTH_SNAPSHOT_SHAPE_V240, authRequestSnapshot } from "./auth-request-snapshot.js";
@@ -2559,6 +2560,7 @@ export const MIGRATIONS: readonly Migration[] = [
     "DROP TABLE auth_request_lifecycle_events_v264",
   ] },
   { version: 266, name: "conversation_effort", statements: [CONVERSATION_EFFORT_COLUMN_SQL] },
+  { version: 267, name: "conversation_fork_origin", statements: [CONVERSATION_FORK_ORIGIN_COLUMN_SQL] },
 ];
 
 /**

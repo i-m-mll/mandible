@@ -123,25 +123,23 @@ describe("conversation lineage", () => {
     expect(rowsOf(GRANDCHILD)[0].parent_conversation_id).toBe(rowsOf(CHILD_A)[0].id);
     expect(rowsOf(ROOT)[0]).toMatchObject({ parent_conversation_id: null, is_sidechain: 0 });
 
-    // A second row of the root (Codex re-ingests a rollout after archiving
-    // it) shares one family; a child ingested now links to one of them.
+    // A second path of the root (a copy left beside its archived rollout) is
+    // the same conversation; a child ingested now links to it.
     const archivedRoot = rolloutPath("archived_sessions", ROOT);
     fs.mkdirSync(path.dirname(archivedRoot), { recursive: true });
     fs.copyFileSync(root, archivedRoot);
     await ingest(archivedRoot);
     const childB = writeRollout(rolloutPath("sessions", CHILD_B), CHILD_B, { parent: ROOT, nickname: "Locke" });
     await ingest(childB);
-    expect(rowsOf(CHILD_B)[0].parent_conversation_id).not.toBeNull();
+    expect(rowsOf(ROOT)).toEqual([expect.objectContaining({ id: rootId })]);
+    expect(rowsOf(CHILD_B)[0].parent_conversation_id).toBe(rootId);
 
     const router = new Router();
     registerConversationRoutes(router, inlineLedgerReader());
-    expect(rowsOf(ROOT)).toHaveLength(2);
-    for (const { id } of rowsOf(ROOT)) {
-      const detail = await router.invoke({ method: "GET", url: `/api/conversations/${id}` });
-      expect(detail.status).toBe(200);
-      const children = (detail.body as { children: Array<{ agent_id: string }> }).children;
-      expect(children.map((child) => child.agent_id).sort()).toEqual(["Leibniz", "Locke"]);
-    }
+    const detail = await router.invoke({ method: "GET", url: `/api/conversations/${rootId}` });
+    expect(detail.status).toBe(200);
+    const children = (detail.body as { children: Array<{ agent_id: string }> }).children;
+    expect(children.map((child) => child.agent_id).sort()).toEqual(["Leibniz", "Locke"]);
     const listed = await router.invoke({ method: "GET", url: `/api/conversations?parent_id=${rowsOf(CHILD_A)[0].id}` });
     expect((listed.body as { total: number }).total).toBe(1);
   });
@@ -236,14 +234,15 @@ describe("conversation lineage", () => {
     ]));
     for (const agentId of ["alpha", "beta"]) {
       await ingest(write(path.join(projectDir, parentSession, "subagents", `agent-${agentId}.jsonl`), [
-        message(`${agentId}-1`, "user", `You are a subagent: ${agentId}`, { sessionId: `child-${agentId}`, isSidechain: true }),
-        message(`${agentId}-2`, "assistant", `${agentId} done`, { isSidechain: true }),
+        message(`${agentId}-1`, "user", `You are a subagent: ${agentId}`, { sessionId: parentSession, isSidechain: true }),
+        message(`${agentId}-2`, "assistant", `${agentId} done`, { sessionId: parentSession, isSidechain: true }),
       ]));
     }
 
-    const parentId = rowsOf(parentSession)[0].id;
+    const parentId = rowsOf(parentSession).find((row) => row.agent_id === null)!.id;
     for (const agentId of ["alpha", "beta"]) {
-      expect(rowsOf(`child-${agentId}`)[0]).toMatchObject({ parent_conversation_id: parentId, is_sidechain: 1, agent_id: agentId });
+      expect(rowsOf(parentSession).find((row) => row.agent_id === agentId))
+        .toMatchObject({ parent_conversation_id: parentId, is_sidechain: 1 });
     }
     const router = new Router();
     registerConversationRoutes(router, inlineLedgerReader());

@@ -87,7 +87,7 @@ afterEach(() => {
 
 describe("empty conversation ingest state", () => {
 
-  it("reconciles same-native-identity path duplicates without merging legacy bodies", async () => {
+  it("detaches the path from a same-identity duplicate without merging its legacy body", async () => {
     await writeAtTick(meaningfulSession(), 1);
     await triggerTargetedIngest({ transcriptPath: sessionPath, now: 1_000 });
     const owner = db.prepare(
@@ -114,10 +114,8 @@ describe("empty conversation ingest state", () => {
        WHERE conversation_id = 'legacy-same-identity'
     `).get()).toEqual({
       availability: "missing",
-      unavailable_reason: "legacy source path projection detached; no available alias",
+      unavailable_reason: "source path belongs to another conversation",
     });
-    expect(events).toContain("ingestion_duplicate_path_ownership_reconciled");
-    expect(events).not.toContain("ingestion_duplicate_conversation_rows");
   });
 
   it("does not re-parse an unchanged empty source during reconcile", async () => {

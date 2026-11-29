@@ -399,10 +399,7 @@ describe("incremental tail ingestion", () => {
 
     expect(db.prepare(
       "SELECT session_id FROM conversations WHERE source_path = ? ORDER BY session_id",
-    ).all(sessionPath)).toEqual([
-      { session_id: "same-mtime-owner-a" },
-      { session_id: "same-mtime-owner-b" },
-    ]);
+    ).all(sessionPath)).toEqual([{ session_id: "same-mtime-owner-b" }]);
   });
 
   it("does not fully parse a redundant same-mtime Codex watcher event", async () => {
@@ -433,10 +430,7 @@ describe("incremental tail ingestion", () => {
 
     expect(db.prepare(
       "SELECT session_id FROM conversations WHERE source_path = ? ORDER BY session_id",
-    ).all(sessionPath)).toEqual([
-      { session_id: "reconcile-same-mtime-a" },
-      { session_id: "reconcile-same-mtime-b" },
-    ]);
+    ).all(sessionPath)).toEqual([{ session_id: "reconcile-same-mtime-b" }]);
   });
 
   it("reconcile does not reparse an unchanged known transcript", async () => {
@@ -518,16 +512,14 @@ describe("incremental tail ingestion", () => {
   });
 
 
-  it("treats a reused path as an alias and preserves both conversation identities", async () => {
+  it("moves a reused path to its parsed identity and keeps the former row's metadata", async () => {
     const sessionPath = await makeCodexSession();
     await writeWithMtime(sessionPath, initialCodexRows("path-owner-a"), 1);
     await triggerTargetedIngest({ transcriptPath: sessionPath, now: 1_000 });
     const original = db.prepare(
       "SELECT id FROM conversations WHERE source_path = ? AND session_id = 'path-owner-a'",
     ).get(sessionPath) as { id: string };
-    const originalBlocks = db.prepare(
-      "SELECT notes, starred FROM conversations WHERE id = ?",
-    ).all(original.id);
+    db.prepare("UPDATE conversations SET starred = 1, notes = 'keep' WHERE id = ?").run(original.id);
 
     await writeWithMtime(sessionPath, initialCodexRows("path-owner-b"), 2);
     await triggerTargetedIngest({ transcriptPath: sessionPath, now: 2_000 });
@@ -535,27 +527,14 @@ describe("incremental tail ingestion", () => {
     await triggerTargetedIngest({ transcriptPath: sessionPath, now: 3_000 });
 
     expect(db.prepare(
-      "SELECT session_id FROM conversations WHERE source_path = ? ORDER BY session_id",
-    ).all(sessionPath)).toEqual([
-      { session_id: "path-owner-a" },
-      { session_id: "path-owner-b" },
-    ]);
+      "SELECT session_id, block_count FROM conversations WHERE source_path = ?",
+    ).all(sessionPath)).toEqual([{ session_id: "path-owner-b", block_count: 3 }]);
     expect(db.prepare(
-      "SELECT notes, starred FROM conversations WHERE id = ?",
-    ).all(original.id)).toEqual(originalBlocks);
+      "SELECT session_id, notes, starred FROM conversations WHERE id = ?",
+    ).get(original.id)).toEqual({ session_id: "path-owner-a", notes: "keep", starred: 1 });
     expect(db.prepare(
-      "SELECT block_count FROM conversations WHERE source_path = ? AND session_id = 'path-owner-b'",
-    ).get(sessionPath)).toEqual({ block_count: 3 });
-    expect(db.prepare(
-      "SELECT COUNT(*) AS count FROM conversation_sources WHERE conversation_id = ?",
-    ).get(original.id)).toEqual({ count: 1 });
-    expect(db.prepare(
-      "SELECT availability, unavailable_reason FROM conversation_sources WHERE conversation_id = ?",
-    ).get(original.id)).toEqual({
-      availability: "missing",
-      unavailable_reason: "source path reused by a distinct conversation identity",
-    });
-
+      "SELECT availability FROM conversation_sources WHERE conversation_id = ?",
+    ).all(original.id)).toEqual([{ availability: "missing" }]);
   });
 });
 
