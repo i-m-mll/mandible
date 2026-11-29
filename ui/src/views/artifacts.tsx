@@ -410,7 +410,7 @@ export function ArtifactsView({
                     selectionDescription={shortSeriesId(seriesRef(entry))}
                     selected={seriesRef(entry) === selectedSeriesRef}
                     onSelect={() => selectSeries(entry)}
-                    leading={entry.latest_artifact ? <StatusIndicator entry={artifactContentEntry(entry.latest_artifact)} display="icon" /> : undefined}
+                    leading={entry.latest_artifact ? <StatusIndicator entry={artifactContentEntry(entry.latest_artifact, entry.latest_version)} display="icon" /> : undefined}
                     actions={place.actions()}
                     reorder={place.reorder}
                     drag={place.drag}
@@ -1792,8 +1792,8 @@ const ARTIFACT_CONTENT: Record<ArtifactContentKind, StatusEntry> = {
   binary: contentKind('Binary', 'contentBinary'),
 };
 
-function artifactContentEntry(artifact: ArtifactRecord): StatusEntry {
-  return ARTIFACT_CONTENT[artifactContentKind(artifact.media_type ?? '', artifactFilename(artifact, null) || null)];
+function artifactContentEntry(artifact: ArtifactRecord, version: ArtifactVersionRecord | null): StatusEntry {
+  return ARTIFACT_CONTENT[artifactContentKind(artifact.media_type ?? '', artifactFilename(artifact, version) || null)];
 }
 
 /** Prose artifacts read in the reading column; source, data, previews and bundles keep the pane's width. */
