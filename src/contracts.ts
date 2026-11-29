@@ -8,6 +8,7 @@ import { SPACE_EVENTS, SPACE_EVENT_VALUES } from "./spaces/events.js";
 // The transcript vocabularies belong to the parser contract; re-export them so
 // daemon and UI read one definition.
 import type { BlockType, ConversationSource, Role } from "./parsers/types.js";
+import type { LedgerIssueResolution, LedgerIssueStatus } from "./ledger/types.js";
 
 export type { BlockType, ConversationSource, Role };
 
@@ -1653,6 +1654,21 @@ export type SpaceFactPacket = {
   edges: SpaceEdge[];
 };
 
+// --- issue state facts -------------------------------------------------------
+
+/** Direct children of an issue: `closed` counts every resolution; `claimed` counts open children that are claimed. */
+export interface IssueChildProgress { total: number; closed: number; claimed: number }
+
+/** What an issue's state mark shows, carried by every projection that shows one. */
+export interface IssueStateFacts {
+  status: LedgerIssueStatus;
+  resolution: LedgerIssueResolution | null;
+  /** The issue has a work unit in state open or committed. */
+  claimed: boolean;
+  /** Null when the issue has no children; otherwise total >= 1. */
+  children: IssueChildProgress | null;
+}
+
 // --- unified ref resolver ---------------------------------------------------
 
 export type ResolverRefKind = 'issue' | 'comment' | 'auth' | 'briefing' | 'artifact' | 'mandible' | 'repo' | 'submission' | 'unknown';
@@ -1663,7 +1679,7 @@ export type ResolverRefKind = 'issue' | 'comment' | 'auth' | 'briefing' | 'artif
  * so a reader can tell same-prefix candidates apart.
  */
 export type ResolverMatch = { ref: string; title: string | null; updated_at: number } & (
-  | { kind: "issue"; project: string | null; status: string; resolution: string | null }
+  | ({ kind: "issue"; project: string | null } & IssueStateFacts)
   | { kind: "auth"; repo: string | null; type: string | null; status: string }
   | { kind: "artifact"; role: string | null }
   | { kind: "briefing" }

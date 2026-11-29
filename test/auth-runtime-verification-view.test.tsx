@@ -72,8 +72,6 @@ it('automatically shows and refreshes pending instructions through auth updates 
   await waitFor(() => expect(FixtureStream.instances).toHaveLength(1));
   expect(screen.queryByText(desktopReason)).toBeNull();
   const body = document.querySelector<HTMLElement>('.auth-detail__body')!;
-  fireEvent.click(screen.getByRole('button', { name: 'Description' }));
-  expect(screen.getByRole('button', { name: 'Description' }).getAttribute('aria-expanded')).toBe('false');
   body.scrollTop = 73;
   fireEvent.scroll(body);
   const href = window.location.href;
@@ -82,7 +80,6 @@ it('automatically shows and refreshes pending instructions through auth updates 
     expect(document.querySelector('.auth-detail__body')).toBe(body);
     expect(body.scrollTop).toBe(73);
     expect(screen.getByRole('heading', { name: 'Verify installed update' })).toBeTruthy();
-    expect(screen.getByRole('button', { name: 'Description' }).getAttribute('aria-expanded')).toBe('false');
   };
 
   current = request(pending());

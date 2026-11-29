@@ -4,9 +4,10 @@ import { useStandingNoteComments } from '../components/shared/StandingNoteCommen
 import { DocumentCommentsButton, DocumentCommentSurface } from '../components/shared/DocumentComments';
 import { appTip } from '../components/shared/AppHoverTips';
 import { ContextualAction } from '../components/shared/ContextualAction';
-import { Icon } from '../components/icons/Icon';
+import { Icon, type IconName } from '../components/icons/Icon';
 import { resolvedArtifactRecord } from "../../../src/artifact-identity.js";
-import { artifactFileExtension, artifactPreviewKind, isProseTextFilename } from "../../../src/artifact-file-kind.js";
+import { artifactContentKind, artifactFileExtension, artifactPreviewKind, isProseTextFilename, type ArtifactContentKind } from "../../../src/artifact-file-kind.js";
+import { StatusIndicator, type StatusEntry } from '@window-shell/react/indicators';
 import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { highlightCode, MAX_HIGHLIGHT_CHARS, type HighlightLanguage as ArtifactHighlightLanguage } from '../lib/codeHighlight';
 import { useQuery } from "@tanstack/react-query";
@@ -61,7 +62,7 @@ import { DetailPaneModal } from '../components/shared/DetailPaneModal';
 import { DetailPaneHeader } from '../components/shared/DetailPaneHeader';
 import { command, useRegisterCommands, type RegistryCommand } from '../commands';
 import { SidebarSearchFilterHeader } from '../components/shared/SidebarSearchFilterHeader';
-import { SidebarItemBadge, SidebarItemRow } from '../components/shared/SidebarItemRow';
+import { SidebarItemRow } from '../components/shared/SidebarItemRow';
 import { SidebarArrangedList, storedSidebarSort, useSidebarArrangement } from '../components/shared/SidebarArrangement';
 import { EntityFilterMenu, entityFilterCount, useEntityQuery } from '../components/shared/EntityFilterMenu';
 import { entityQueryModel, matchesEntityFilter, parseEntityFilter, withFieldValues } from '../query/entity-filter';
@@ -409,7 +410,7 @@ export function ArtifactsView({
                     selectionDescription={shortSeriesId(seriesRef(entry))}
                     selected={seriesRef(entry) === selectedSeriesRef}
                     onSelect={() => selectSeries(entry)}
-                    badges={entry.latest_artifact?.role ? <SidebarItemBadge>{entry.latest_artifact.role}</SidebarItemBadge> : undefined}
+                    leading={entry.latest_artifact ? <StatusIndicator entry={artifactContentEntry(entry.latest_artifact, entry.latest_version)} display="icon" /> : undefined}
                     actions={place.actions()}
                     reorder={place.reorder}
                     drag={place.drag}
@@ -1774,6 +1775,25 @@ export function artifactDetailIdentity(
     title: logicalTitle,
     filename: filename && filename !== logicalTitle ? filename : null,
   };
+}
+
+function contentKind(label: string, icon: IconName): StatusEntry {
+  return { label, color: '--text-muted', icon: <Icon name={icon} size={14} /> };
+}
+
+const ARTIFACT_CONTENT: Record<ArtifactContentKind, StatusEntry> = {
+  markdown: contentKind('Markdown', 'contentMarkdown'),
+  text: contentKind('Text', 'contentText'),
+  source: contentKind('Source', 'contentSource'),
+  json: contentKind('JSON', 'contentJson'),
+  html: contentKind('HTML', 'contentHtml'),
+  image: contentKind('Image', 'contentImage'),
+  bundle: contentKind('Bundle', 'contentBundle'),
+  binary: contentKind('Binary', 'contentBinary'),
+};
+
+function artifactContentEntry(artifact: ArtifactRecord, version: ArtifactVersionRecord | null): StatusEntry {
+  return ARTIFACT_CONTENT[artifactContentKind(artifact.media_type ?? '', artifactFilename(artifact, version) || null)];
 }
 
 /** Prose artifacts read in the reading column; source, data, previews and bundles keep the pane's width. */

@@ -9,6 +9,7 @@ import { ContextualAction } from './ContextualAction';
 import { OfficialProviderMark, type OfficialProviderMarkKind } from './OfficialProviderMark';
 import { SidebarReorderHandle } from './SidebarReorderHandle';
 import { SIDEBAR_TREE_PRIMARY, useSidebarTreeRow } from './SidebarTree';
+import { badgeToneStyle, type BadgeTone } from './vocabulary';
 import type { SidebarDragSource, SidebarReorderBinding } from './sidebar-order';
 
 type SidebarItemRowProps = {
@@ -141,20 +142,30 @@ export function SidebarItemRow({
   );
 }
 
-/** A badge at the row's right edge, for a category or count. `tip` is for a badge whose text alone does not say what it counts or means. */
+/**
+ * A badge at the row's right edge, for a value of a closed vocabulary or a count. `tone` is the vocabulary entry's;
+ * `tip` is for a badge whose text alone does not say what it counts or means.
+ */
 export function SidebarItemBadge({
   children,
   className,
+  tone,
   tip,
   ariaLabel,
 }: {
   children: ReactNode;
   className?: string;
+  tone?: BadgeTone;
   tip?: string;
   ariaLabel?: string;
 }): JSX.Element {
   return (
-    <span className={`sidebar-item-row__badge${className ? ` ${className}` : ''}`} aria-label={ariaLabel} {...(tip ? appTip(tip) : {})}>
+    <span
+      className={`sidebar-item-row__badge${className ? ` ${className}` : ''}`}
+      style={tone ? badgeToneStyle(tone) : undefined}
+      aria-label={ariaLabel}
+      {...(tip ? appTip(tip) : {})}
+    >
       {children}
     </span>
   );

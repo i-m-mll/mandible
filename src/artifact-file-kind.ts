@@ -1,5 +1,10 @@
 export type ArtifactPreviewKind = "text" | "markdown" | "json" | "html" | "binary";
 
+/** What an artifact's bytes are, as its list row shows it: a preview kind, refined where the row can tell more. */
+export type ArtifactContentKind = ArtifactPreviewKind | "source" | "image" | "bundle";
+
+export const ARTIFACT_BUNDLE_MEDIA_TYPE = "application/vnd.mandible.artifact-bundle+json";
+
 /** How an artifact's bytes are previewed, from its media type and file name. */
 export function artifactPreviewKind(mediaType: string, filename: string | null): ArtifactPreviewKind {
   const lowerMediaType = mediaType.toLowerCase();
@@ -14,6 +19,15 @@ export function artifactPreviewKind(mediaType: string, filename: string | null):
   }
   if (isSourceLikeFilename(lowerName)) return "text";
   return "binary";
+}
+
+/** What an artifact's bytes are, from its media type and file name. */
+export function artifactContentKind(mediaType: string, filename: string | null): ArtifactContentKind {
+  const lowerMediaType = mediaType.toLowerCase();
+  if (lowerMediaType === ARTIFACT_BUNDLE_MEDIA_TYPE) return "bundle";
+  if (lowerMediaType.startsWith("image/")) return "image";
+  const preview = artifactPreviewKind(mediaType, filename);
+  return preview === "text" && filename !== null && isSourceLikeFilename(filename) ? "source" : preview;
 }
 
 /** The extension of a file name's last segment, with its dot, lower-cased; empty for none or a leading dot alone. */

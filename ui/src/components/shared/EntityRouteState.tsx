@@ -5,7 +5,7 @@ import type { EntityRouteResolution } from '../../hooks/useEntityRoute';
 import { renderInlineMarkdown } from '../../lib/markdown';
 import { routeWithParams } from '../../routing';
 import { StatusIndicator } from '@window-shell/react/indicators';
-import { AUTH_TYPE_META } from '../../views/auth-presentation';
+import { badgeToneStyle, VOCABULARY } from './vocabulary';
 import { authState, issueState } from './status';
 import { DetailPaneNotice } from './DetailPaneNotice';
 import { SidebarItemBadge } from './SidebarItemRow';
@@ -50,16 +50,16 @@ function MatchFacets({ match }: { match: ResolverMatch }): JSX.Element | null {
       return (
         <span className="ledger-issue-detail__labels">
           {match.project ? <SidebarItemBadge>{match.project}</SidebarItemBadge> : null}
-          <StatusIndicator entry={issueState(match.status, match.resolution)} display="icon" />
+          <StatusIndicator entry={issueState(match)} display="icon" />
         </span>
       );
     case 'auth': {
       const authType = (match.type ?? 'merge') as AuthRequestType;
-      const type = AUTH_TYPE_META[authType];
+      const type = VOCABULARY.authType[authType];
       return (
         <span className="ledger-issue-detail__labels">
           {match.repo ? <SidebarItemBadge>{match.repo}</SidebarItemBadge> : null}
-          {type ? <span className={`type-badge type-badge--sm ${type.cssClass}`}>{type.label}</span> : null}
+          {type ? <span className="type-badge type-badge--sm" style={badgeToneStyle(type.tone)}>{type.label}</span> : null}
           <StatusIndicator entry={authState(match.status, authType)} display="icon" />
         </span>
       );

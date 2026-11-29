@@ -7,6 +7,7 @@ import { systemAction } from "../src/identity/resolver.js";
 import { buildLedgerIssueDetailProjection } from "../src/ledger/issue-detail.js";
 import { getLedgerIssueContentDigest, getLedgerIssueHead } from "../src/ledger/issue-heads.js";
 import { resolveProjectForCheckout } from "../src/ledger/projects.js";
+import { issueProgressByIssue } from "../src/ledger/issue-work-state.js";
 import { LedgerStore } from "../src/ledger/store.js";
 import { buildUmbrellaStatus } from "../src/routes/issues.js";
 import { migratedMemoryDb } from "./helpers/ledger-fixtures.js";
@@ -110,5 +111,47 @@ describe("work-unit derived issue facts", () => {
     expect(new Set(seen).size).toBe(4);
     expect(head).toMatchObject({ last_event_kind: "work_unit.resolved", last_event_at: at + 2 });
     expect(getLedgerIssueContentDigest(db, issue.id)).toBe(contentDigest);
+  });
+
+  it("issue progress counts live direct children and claims only open or committed work units", () => {
+    const parent = makeIssue("Parent");
+    const kids = ["open claimed", "open", "delivered", "duplicate", "wontfix", "deleted", "unlinked", "grandparent"].map((title) => makeIssue(title));
+    const [openClaimed, , delivered, duplicate, wontfix, deleted, unlinked, grandparent] = kids;
+    const link = (source: string, targets: string[]) => store.linkRelationshipEdges({
+      source_entity: { entity_type: "issue", entity_id: source },
+      target_entities: targets.map((id) => ({ entity_type: "issue" as const, entity_id: id })),
+      link_type: "parent_child",
+      actor: SYSTEM_ACTOR,
+    });
+    link(parent.id, kids.map((kid) => kid.id));
+    link(grandparent.id, [makeIssue("Grandchild").id]);
+    store.unlinkRelationshipEdges({
+      source_entity: { entity_type: "issue", entity_id: parent.id },
+      target_entities: [{ entity_type: "issue", entity_id: unlinked.id }],
+      link_type: "parent_child",
+      actor: SYSTEM_ACTOR,
+    });
+    db.prepare("UPDATE ledger_issues SET deleted_at = 1 WHERE id = ?").run(deleted.id);
+    store.setIssueStatus(delivered.id, "closed", "delivered", SYSTEM_ACTOR);
+    store.setIssueStatus(duplicate.id, "closed", "duplicate", SYSTEM_ACTOR);
+    store.setIssueStatus(wontfix.id, "closed", "wontfix", SYSTEM_ACTOR);
+    claim("wu-kid", openClaimed.id, "feature/kid", "committed");
+    claim("wu-closed-kid", delivered.id, "feature/closed-kid", "open");
+
+    const leaves = ["open", "committed", "resolved", "abandoned"].map((state) => {
+      const leaf = makeIssue(`Leaf ${state}`);
+      claim(`wu-${state}`, leaf.id, `feature/${state}`, state);
+      return leaf;
+    });
+    store.setWorkerStatus(leaves[0].id, "done", SYSTEM_ACTOR);
+
+    const progress = issueProgressByIssue(db, [parent.id, ...leaves.map((leaf) => leaf.id)]);
+    expect(progress.get(parent.id)).toEqual({ claimed: false, children: { total: 6, closed: 3, claimed: 1 } });
+    expect(leaves.map((leaf) => progress.get(leaf.id))).toEqual([
+      { claimed: true, children: null },
+      { claimed: true, children: null },
+      { claimed: false, children: null },
+      { claimed: false, children: null },
+    ]);
   });
 });
