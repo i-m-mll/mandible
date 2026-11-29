@@ -3,14 +3,14 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 vi.mock("../src/sse", () => ({ broadcast: vi.fn() }));
 
 import { setDb, type Db } from "../src/db";
-import { buildWorkAudit } from "../src/work-audit";
+import { buildRepoAudit } from "../src/repo-audit";
 import {
   deriveReapingSafety,
   type BranchData,
   type RepoInfo,
-  type WorkScanner,
-} from "../src/work-scanner";
-import { registerWorkRoutes } from "../src/routes/work";
+  type RepoScanner,
+} from "../src/repo-scanner";
+import { registerRepoRoutes } from "../src/routes/repos";
 import { Router } from "../src/server";
 import { migratedMemoryDb } from "./helpers/ledger-fixtures.js";
 
@@ -97,7 +97,7 @@ describe("work audit projection", () => {
       makeBranch("ambiguous", {}, { projectIds: ["project-a", "project-b"] }),
     ];
 
-    const audit = buildWorkAudit(repo, branches, { known: true, worktrees: [] });
+    const audit = buildRepoAudit(repo, branches, { known: true, worktrees: [] });
     const byBranch = new Map(audit.entries.map((entry) => [entry.branch, entry]));
 
     expect(byBranch.get("safe")).toMatchObject({
@@ -151,7 +151,7 @@ describe("work audit projection", () => {
   });
 
   it("includes detached worktrees as deterministic preserve-only entries", () => {
-    const audit = buildWorkAudit(repo, [makeBranch("zeta"), makeBranch("alpha")], {
+    const audit = buildRepoAudit(repo, [makeBranch("zeta"), makeBranch("alpha")], {
       known: true,
       worktrees: [
         { path: "/repos/example/.codex/worktrees/detached", branch: null, is_current: false },
@@ -183,7 +183,7 @@ describe("work audit projection", () => {
   it("exposes unknown worktree inventory without inventing detached rows", () => {
     // Even a branch whose cached scan was previously safe must fail closed
     // when the live inventory probe cannot establish current worktree state.
-    const audit = buildWorkAudit(repo, [makeBranch("unknown-inventory")], {
+    const audit = buildRepoAudit(repo, [makeBranch("unknown-inventory")], {
       known: false,
       worktrees: [],
     });
@@ -200,18 +200,18 @@ describe("work audit projection", () => {
   });
 });
 
-describe("GET /api/work/repos/:id/audit", () => {
+describe("GET /api/repos/:id/audit", () => {
   it("is denied to file RPC and returns 404 for a missing repository", async () => {
     const scanner = {
       scanAll: vi.fn().mockResolvedValue(undefined),
       getRepoById: vi.fn().mockReturnValue(undefined),
       getRepos: vi.fn().mockReturnValue([]),
-    } as unknown as WorkScanner;
+    } as unknown as RepoScanner;
     const router = new Router();
-    registerWorkRoutes(router, scanner);
+    registerRepoRoutes(router, scanner);
 
-    expect(router.resolveFileRpcPolicy("GET", "/api/work/repos/missing/audit")).toBe(false);
-    const response = await router.invoke({ method: "GET", url: "/api/work/repos/missing/audit" });
+    expect(router.resolveFileRpcPolicy("GET", "/api/repos/missing/audit")).toBe(false);
+    const response = await router.invoke({ method: "GET", url: "/api/repos/missing/audit" });
     expect(response).toEqual({ status: 404, body: { error: "repo not found" } });
   });
 
@@ -223,11 +223,11 @@ describe("GET /api/work/repos/:id/audit", () => {
       getRepos: vi.fn().mockReturnValue([repo]),
       getRepoScan,
       getBranches: vi.fn().mockReturnValue([safe]),
-    } as unknown as WorkScanner;
+    } as unknown as RepoScanner;
     const router = new Router();
-    registerWorkRoutes(router, scanner);
+    registerRepoRoutes(router, scanner);
 
-    const response = await router.invoke({ method: "GET", url: "/api/work/repos/repo-1/audit" });
+    const response = await router.invoke({ method: "GET", url: "/api/repos/repo-1/audit" });
     expect(response.status).toBe(200);
     expect(getRepoScan).toHaveBeenCalledWith(repo.root, { refresh: false });
     expect(response.body).toMatchObject({
@@ -237,7 +237,7 @@ describe("GET /api/work/repos/:id/audit", () => {
       entries: [{ branch: "safe", classification: "safe_candidate" }],
     });
 
-    await router.invoke({ method: "GET", url: "/api/work/repos/repo-1/audit?refresh=1" });
+    await router.invoke({ method: "GET", url: "/api/repos/repo-1/audit?refresh=1" });
     expect(getRepoScan).toHaveBeenLastCalledWith(repo.root, { refresh: true });
   });
 
@@ -248,11 +248,11 @@ describe("GET /api/work/repos/:id/audit", () => {
       getRepos: vi.fn().mockReturnValue([repo]),
       getRepoScan: vi.fn().mockRejectedValue(new Error("git status failed")),
       getBranches,
-    } as unknown as WorkScanner;
+    } as unknown as RepoScanner;
     const router = new Router();
-    registerWorkRoutes(router, scanner);
+    registerRepoRoutes(router, scanner);
 
-    const response = await router.invoke({ method: "GET", url: "/api/work/repos/repo-1/audit" });
+    const response = await router.invoke({ method: "GET", url: "/api/repos/repo-1/audit" });
     expect(response).toEqual({
       status: 503,
       body: {

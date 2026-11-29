@@ -164,7 +164,7 @@ The probe only reads health, so it is safe against production.
    production, requests queue and the replay reports how far it fell behind;
    the load then exceeds production's. To profile one route, call it directly
    instead, for example
-   `curl --unix-socket "$SOCK" http://localhost/api/work/repos/mandible/audit`.
+   `curl --unix-socket "$SOCK" http://localhost/api/repos/mandible/audit`.
 
    Keep a profiled run to about five minutes. The profiler keeps every sample
    in memory until exit: under the production mix a profiled preview's RSS grew
@@ -349,7 +349,7 @@ Cache eviction cannot reproduce main-instance startup recovery or maintenance.
   (conversations active in the last 7 days, starred, session-linked or
   referenced), not its effects. The auth queue skips host work
   (`allowExternalEffects` is false), background maintenance is off, routes
-  that need `process:external` (such as the Work audit's git scan) refuse, and
+  that need `process:external` (such as the Projects audit's git scan) refuse, and
   no live agents ingest into it. A stall that depends on any of these shows on
   production only: find its phase there with the probe and confirm the native
   leaf with `--sample`.

@@ -9,7 +9,7 @@ import type {
   GitBugIssueDetail,
   IssueRepoSummary,
 } from "../types.js";
-import type { RepoInfo, WorkScanner } from "../work-scanner.js";
+import type { RepoInfo, RepoScanner } from "../repo-scanner.js";
 import { AttributionReadResolver, resolvedActorDisplay } from "../identity/read-projection.js";
 import { LedgerStore, type ResolveIssueRefResult } from "./store.js";
 import type { LedgerIssue, LedgerIssueDetail } from "./types.js";
@@ -48,13 +48,13 @@ function chunk<T>(items: T[], size: number): T[][] {
  */
 export function listLedgerIssueSummaries(
   db: Db,
-  workScanner: Pick<WorkScanner, "getRepos">,
+  repoScanner: Pick<RepoScanner, "getRepos">,
   options: { hasNotes?: boolean } = {},
 ): IssueRepoSummary[] {
   const notes = options.hasNotes ? interfaceNoteStatsByIssue(db) : null;
   if (notes?.size === 0) return [];
   const noted = notes ? issuesByProject(db, [...notes.keys()]) : null;
-  const checkouts = representativeCheckouts(listCheckouts(db, workScanner.getRepos()));
+  const checkouts = representativeCheckouts(listCheckouts(db, repoScanner.getRepos()));
   const store = new LedgerStore(db);
   const summaries: IssueRepoSummary[] = [];
   for (const checkout of checkouts) {
@@ -173,11 +173,11 @@ function parentProjection(parents: GitBugIssueParentRelationship[]): Pick<GitBug
 
 export function getLedgerIssueDetailForRoute(
   db: Db,
-  workScanner: Pick<WorkScanner, "getRepos" | "getRepoById">,
+  repoScanner: Pick<RepoScanner, "getRepos" | "getRepoById">,
   repoRef: string,
   issueRef: string,
 ): { ok: true; detail: GitBugIssueDetail } | { ok: false; status: 404 | 409; error: string } {
-  const checkout = resolveCheckout(db, workScanner, repoRef);
+  const checkout = resolveCheckout(db, repoScanner, repoRef);
   if (!checkout) return { ok: false, status: 404, error: "repo not found in ledger" };
   const store = new LedgerStore(db);
   const resolved = store.resolveIssueRef(issueRef, { project_id: checkout.project_id });
@@ -187,12 +187,12 @@ export function getLedgerIssueDetailForRoute(
 
 export function resolveLedgerIssueIdForRoute(
   db: Db,
-  workScanner: Pick<WorkScanner, "getRepos" | "getRepoById">,
+  repoScanner: Pick<RepoScanner, "getRepos" | "getRepoById">,
   repoRef: string,
   issueRef: string,
 ): { ok: true; issue_id: string; project_id: string; repo_id: string }
   | { ok: false; status: 404 | 409; error: string } {
-  const checkout = resolveCheckout(db, workScanner, repoRef);
+  const checkout = resolveCheckout(db, repoScanner, repoRef);
   if (!checkout) return { ok: false, status: 404, error: "repo not found in ledger" };
   const resolved = new LedgerStore(db).resolveIssueRef(issueRef, { project_id: checkout.project_id });
   if (!resolved.ok) return resolveError(resolved);
@@ -232,7 +232,7 @@ function listCheckouts(db: Db, repos: RepoInfo[]): CheckoutProjection[] {
     return {
       project_id: row.project_id,
       checkout_id: row.checkout_id,
-      // project_key is the stable public identity. WorkScanner ids identify a
+      // project_key is the stable public identity. RepoScanner ids identify a
       // physical checkout and may be path-derived, so they must never leak into
       // project-scoped issue routes or summary rows.
       repo_id: row.project_key || repo?.id || row.work_repo_id || row.project_id,
@@ -305,15 +305,15 @@ function checkoutRank(checkout: CheckoutProjection): number {
 
 function resolveCheckout(
   db: Db,
-  workScanner: Pick<WorkScanner, "getRepos" | "getRepoById">,
+  repoScanner: Pick<RepoScanner, "getRepos" | "getRepoById">,
   repoRef: string,
 ): CheckoutProjection | null {
   const direct = findCheckoutByRepoRef(db, repoRef);
   if (direct) return direct;
-  const repo = workScanner.getRepoById(repoRef);
+  const repo = repoScanner.getRepoById(repoRef);
   const scannerDirect = repo ? findCheckoutByRepoRef(db, repoRef, repo) : null;
   if (scannerDirect) return scannerDirect;
-  const checkouts = listCheckouts(db, workScanner.getRepos());
+  const checkouts = listCheckouts(db, repoScanner.getRepos());
   return checkouts.find((checkout) =>
     checkout.repo_id === repoRef ||
     checkout.repo_name === repoRef ||

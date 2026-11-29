@@ -13,7 +13,7 @@ import {
   type SessionUpdate,
 } from "../registry.js";
 import { linkSessionToLedgerIssue } from "../ledger/operational-links.js";
-import type { WorkScanner } from "../work-scanner.js";
+import type { RepoScanner } from "../repo-scanner.js";
 import type { ResponseLike, RouteRegistrar } from "../server.js";
 import type { SessionStatus } from "../types.js";
 import { checkSessionIdentity } from "../identity/session-mismatch.js";
@@ -43,15 +43,15 @@ function parseStatus(value: string | undefined): SessionStatus | undefined {
 }
 
 function resolveCanonicalRepoId(
-  workScanner: WorkScanner | undefined,
+  repoScanner: RepoScanner | undefined,
   repoId: string,
   repoName?: string | null,
   _issueId?: string,
 ): string {
-  if (!workScanner) return repoId;
-  const direct = workScanner.getRepoById(repoId);
+  if (!repoScanner) return repoId;
+  const direct = repoScanner.getRepoById(repoId);
   if (direct?.exists) return direct.id;
-  const byName = repoName ? workScanner.getRepoById(repoName) : null;
+  const byName = repoName ? repoScanner.getRepoById(repoName) : null;
   if (byName?.exists) return byName.id;
   // Stripped-dot basename fallback: handles ".dotfiles" → "dotfiles"
   const stripped = repoId.replace(/^\.+/, '');
@@ -150,7 +150,7 @@ function resolveSessionId(id: string, res: ResponseLike): string | null {
 export function registerSessionRoutes(
   server: RouteRegistrar,
   registry: SessionRegistry = new SessionRegistry(getDb()),
-  workScanner?: WorkScanner,
+  repoScanner?: RepoScanner,
 ): void {
   server.post("/api/sessions/register", async (req, res) => {
     const payload = readBody<SessionInput>(req);
@@ -458,7 +458,7 @@ export function registerSessionRoutes(
       return;
     }
     const sessionId = sessionLinkKey(resolution);
-    const canonicalRepoId = resolveCanonicalRepoId(workScanner, body.repo_id, body.repo_name, body.issue_id);
+    const canonicalRepoId = resolveCanonicalRepoId(repoScanner, body.repo_id, body.repo_name, body.issue_id);
     const now = Date.now();
     const link = linkSessionToLedgerIssue(db, {
       session_id: sessionId,

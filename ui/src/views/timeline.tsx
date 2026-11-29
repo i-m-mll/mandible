@@ -5,7 +5,7 @@ import { Icon } from '../components/icons/Icon';
 import { entityHref, navigateTo, routeWithParams } from '../routing';
 import { Fragment, type ReactNode, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type MouseEvent as ReactMouseEvent, type PointerEvent as ReactPointerEvent, type UIEvent as ReactUIEvent, type CSSProperties } from 'react';
 
-import { getWorkRepos } from '../api';
+import { getRepos } from '../api';
 import { queryClient } from '../query/client';
 import { timelineOptions } from '../query/timeline';
 import { detailQueryData } from '../query/snapshots';
@@ -25,7 +25,7 @@ import { VIEW_SIDEBAR_GEOMETRY } from '../view-sidebar-geometry';
 import { LedgerRenderedBody } from '../components/ledger/LedgerRenderedBody';
 import { AttributionIdentity } from '../components/shared/DetailHeaderIdentity';
 import { readPersistedViewState, usePersistedViewState } from '../hooks/usePersistedViewState';
-import type { WorkRepo } from './work';
+import type { Repo } from './projects/ProjectsView';
 import {
   TIMELINE_DAY_MS,
   TIMELINE_HOUR_MS,
@@ -111,7 +111,7 @@ const EMPTY_TIMELINE_ROWS: TimelineRowOccurrence[] = [];
 const FILTER_ROW_URL_PARAM = 'rows';
 
 export type TimelineViewProps = {
-  repos: WorkRepo[];
+  repos: Repo[];
   refreshToken?: number;
   params?: Record<string, string | undefined>;
   sidebarHidden?: boolean;
@@ -459,7 +459,7 @@ function buildProjectTimelineRequest(
 }
 
 export async function warmInitialData(params: Record<string, string>): Promise<void> {
-  const repos = await getWorkRepos<WorkRepo>();
+  const repos = await getRepos<Repo>();
   const urlState = parseUrlState(params);
   const projectRef = defaultProjectRef(repos, urlState.projectRef);
   const persistedState = readPersistedViewState(
@@ -521,15 +521,15 @@ function rebuildFilterExpandedPaths(
   ]);
 }
 
-function repoId(repo: WorkRepo): string {
+function repoId(repo: Repo): string {
   return repo.id || repo.name || '';
 }
 
-function repoTitle(repo: WorkRepo): string {
+function repoTitle(repo: Repo): string {
   return repo.name || repo.id || repo.root || repo.path || 'Project';
 }
 
-function defaultProjectRef(repos: WorkRepo[], explicit?: string): string {
+function defaultProjectRef(repos: Repo[], explicit?: string): string {
   if (explicit) return explicit;
   const current = repos.find((repo) => repo.id === 'mandible' || repo.name === 'mandible');
   return repoId(current ?? repos[0] ?? { id: 'mandible' });

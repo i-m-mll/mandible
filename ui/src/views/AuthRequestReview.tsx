@@ -79,10 +79,10 @@ export function useAuthRequestReview(id: string, status: string, updatedAt: unkn
     if (status !== 'pending') return;
     const recheck = () => { void refresh().catch(() => undefined); };
     window.addEventListener('focus', recheck);
-    window.addEventListener(DOMAIN_EVENTS.WORK_BRANCH_UPDATED, recheck);
+    window.addEventListener(DOMAIN_EVENTS.REPOS_BRANCH_UPDATED, recheck);
     return () => {
       window.removeEventListener('focus', recheck);
-      window.removeEventListener(DOMAIN_EVENTS.WORK_BRANCH_UPDATED, recheck);
+      window.removeEventListener(DOMAIN_EVENTS.REPOS_BRANCH_UPDATED, recheck);
     };
   }, [status, refresh]);
 

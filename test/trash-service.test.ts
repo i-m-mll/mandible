@@ -18,7 +18,7 @@ import {
   type TrashCreateInput,
 } from "../src/trash-service.js";
 import { stagedDeletionsSettled } from "../src/staged-deletion.js";
-import { deriveReapingSafety, WorkScanner } from "../src/work-scanner.js";
+import { deriveReapingSafety, RepoScanner } from "../src/repo-scanner.js";
 import { createLedgerIssue, migratedMemoryDb } from "./helpers/ledger-fixtures.js";
 import { currentHolds } from "../src/landed-issues.js";
 import { waitUntil } from "./helpers/wait-until.js";
@@ -831,7 +831,7 @@ describe.sequential("trash custody", () => {
     git(repoRoot, ["branch", "-m", "main", "trunk"]);
     db.prepare("UPDATE ledger_project_checkouts SET default_branch = 'trunk' WHERE id = ?")
       .run(checkoutId);
-    const scanner = new WorkScanner({ db, repo_roots: [repoRoot] });
+    const scanner = new RepoScanner({ db, repo_roots: [repoRoot] });
     await scanner.scanAllAsync();
 
     expect(scanner.getBranch(repoRoot, "feature/trash")).toMatchObject({

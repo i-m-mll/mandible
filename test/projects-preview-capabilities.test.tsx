@@ -8,7 +8,7 @@ import { createElement } from 'react';
 
 import { __resetBrowserSessionForTests } from '../ui/src/client-auth-token';
 import type { InstanceInfo } from '../ui/src/api';
-import { WorkOverviewView } from '../ui/src/views/work';
+import { ProjectsView } from '../ui/src/views/projects/ProjectsView';
 
 const copiedPreview: InstanceInfo = {
   role: 'preview',
@@ -51,21 +51,21 @@ it('keeps copied project metadata writable while gating host Git operations', as
         headers: { 'content-type': 'application/json' },
       });
     }
-    if (url.pathname === '/api/work/repos/add' && method === 'POST') {
+    if (url.pathname === '/api/repos/add' && method === 'POST') {
       return new Response(JSON.stringify({ error: 'effect_not_allowed: process:external' }), {
         status: 403, headers: { 'content-type': 'application/json' },
       });
     }
-    if (url.pathname === '/api/work/repos') {
+    if (url.pathname === '/api/repos') {
       return new Response(JSON.stringify([copiedRepo]), { headers: { 'content-type': 'application/json' } });
     }
-    if (url.pathname === '/api/work/repos/copied-repo' && method === 'PUT') {
+    if (url.pathname === '/api/repos/copied-repo' && method === 'PUT') {
       const body = JSON.parse(String(init.body)) as { name?: string };
       return new Response(JSON.stringify({ ...copiedRepo, name: body.name ?? copiedRepo.name }), {
         headers: { 'content-type': 'application/json' },
       });
     }
-    if (url.pathname === '/api/work/repos/copied-repo' && method === 'DELETE') {
+    if (url.pathname === '/api/repos/copied-repo' && method === 'DELETE') {
       return new Response(null, { status: 204 });
     }
     return new Response('{}', { headers: { 'content-type': 'application/json' } });
@@ -81,7 +81,7 @@ it('keeps copied project metadata writable while gating host Git operations', as
     instance: copiedPreview,
     params: { compare: 'base..feature' },
   };
-  const view = render(createElement(WorkOverviewView, props));
+  const view = render(createElement(ProjectsView, props));
 
   const addProject = screen.getByRole('button', { name: 'Add project' }) as HTMLButtonElement;
   const pushAll = screen.getByRole('button', { name: 'Push all' }) as HTMLButtonElement;
@@ -90,7 +90,7 @@ it('keeps copied project metadata writable while gating host Git operations', as
   expect(pushAll.getAttribute('aria-disabled')).toBe('true');
   fireEvent.click(addProject);
   await screen.findByText('effect_not_allowed: process:external');
-  expect(requests).toContainEqual({ path: '/api/work/repos/add', method: 'POST' });
+  expect(requests).toContainEqual({ path: '/api/repos/add', method: 'POST' });
   expect(onRescan).not.toHaveBeenCalled();
   fireEvent.click(pushAll);
 
@@ -98,22 +98,22 @@ it('keeps copied project metadata writable while gating host Git operations', as
   fireEvent.input(screen.getByRole('textbox', { name: 'Name' }), {
     target: { value: 'Renamed copied repo' },
   });
-  view.rerender(createElement(WorkOverviewView, { ...props, sidebarHidden: true }));
+  view.rerender(createElement(ProjectsView, { ...props, sidebarHidden: true }));
   expect(screen.queryByRole('complementary', { name: 'Projects' })).toBeNull();
   expect((screen.getByRole('textbox', { name: 'Name' }) as HTMLInputElement).value).toBe('Renamed copied repo');
-  view.rerender(createElement(WorkOverviewView, props));
+  view.rerender(createElement(ProjectsView, props));
   expect(screen.getByRole('complementary', { name: 'Projects' })).toBeTruthy();
   fireEvent.click(screen.getByRole('button', { name: 'Save' }));
-  await waitFor(() => expect(requests).toContainEqual({ path: '/api/work/repos/copied-repo', method: 'PUT' }));
+  await waitFor(() => expect(requests).toContainEqual({ path: '/api/repos/copied-repo', method: 'PUT' }));
 
   fireEvent.click(screen.getByRole('button', { name: 'Remove repo' }));
   fireEvent.click(screen.getByRole('button', { name: 'Confirm remove' }));
-  await waitFor(() => expect(requests).toContainEqual({ path: '/api/work/repos/copied-repo', method: 'DELETE' }));
+  await waitFor(() => expect(requests).toContainEqual({ path: '/api/repos/copied-repo', method: 'DELETE' }));
 
   window.dispatchEvent(new Event('focus'));
   expect(onRescan).not.toHaveBeenCalled();
   expect(requests.filter(({ path }) =>
     /\/audit$|\/commits$|\/compare$/.test(path)
-    || ['/api/work/scan', '/api/work/push', '/api/system/open-path'].includes(path),
+    || ['/api/repos/scan', '/api/repos/push', '/api/system/open-path'].includes(path),
   )).toEqual([]);
 });

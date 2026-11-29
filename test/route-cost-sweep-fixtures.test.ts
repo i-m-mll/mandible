@@ -100,10 +100,10 @@ it("skips only routes depending on a missing fixture and preserves its root reas
       method, path: routePath, operationId: "fixture-test", operationalMutationCategory: null, effects: [],
     }, new Set(), fixtures);
     const dependent = [
-      ["GET", "/api/work/repos/:id/branches"],
-      ["GET", "/api/work/repos/:id/branch/:name"],
+      ["GET", "/api/repos/:id/branches"],
+      ["GET", "/api/repos/:id/branch/:name"],
       ["GET", "/api/issues/:repoId/:issueId/context"],
-      ["PUT", "/api/work/repos/:id"],
+      ["PUT", "/api/repos/:id"],
     ];
     const fixtures = readFixtures(ledger);
     for (const [method, routePath] of dependent) {

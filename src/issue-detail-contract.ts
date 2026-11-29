@@ -145,13 +145,13 @@ export interface LedgerIssueDetailRelationship {
 export interface LedgerIssueDetailProject {
   id: string;
   // Issue: 3d85f43 — stable canonical project slug, independent of display_name
-  // and of the path-derived WorkScanner work_repo_id.
+  // and of the path-derived RepoScanner work_repo_id.
   project_key: string | null;
   display_name: string;
   remote_identity: string;
   upstream_identity: string;
   repo_id: string | null;
-  // The path-derived WorkScanner id for the representative checkout. Local
+  // The path-derived RepoScanner id for the representative checkout. Local
   // discovery metadata only; surfaced so auth-queue/work-unit matching (which
   // keys off this id) keeps working now that repo_id is the canonical key.
   work_repo_id: string | null;

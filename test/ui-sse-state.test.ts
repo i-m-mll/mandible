@@ -17,13 +17,13 @@ describe('SSE handling', () => {
       data: { request: { id: 'a1', status: 'pending' } },
     });
     state = applySSEEvent(state, {
-      type: 'work:branch:updated',
+      type: 'repos:branch:updated',
       data: { repo_id: 'r1', branch: { name: 'main', status: 'dirty' } },
     });
 
     const badges = selectBadgeCounts(state);
     expect(badges.auth).toBe(1);
-    expect(badges.work).toBe(1);
+    expect(badges.projects).toBe(1);
   });
 
   it('appends streaming output as lines, joining a line split across chunks', () => {

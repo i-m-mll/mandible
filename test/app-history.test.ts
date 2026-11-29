@@ -70,3 +70,11 @@ it('intercepts normal anchors to same-origin app paths and leaves server paths a
   expect(window.location.pathname).toBe('/issue/abc1234');
   anchor.remove();
 });
+
+it('opens a retired /work link at /projects with its query', () => {
+  window.history.replaceState(null, '', '/work?repo=mandible&branch=feature%2Fx#top');
+  owner = createAppHistory(window);
+  expect(`${window.location.pathname}${window.location.search}${window.location.hash}`).toBe('/projects?repo=mandible&branch=feature%2Fx#top');
+  owner.push('/work?repo=other');
+  expect(`${window.location.pathname}${window.location.search}`).toBe('/projects?repo=other');
+});

@@ -1,4 +1,4 @@
-import { DOMAIN_EVENTS, WORK_SCAN_SKIP_WINDOW_MS, type AuthChangeReport, type GitChangeFile } from "./contracts.js";
+import { DOMAIN_EVENTS, REPOS_SCAN_SKIP_WINDOW_MS, type AuthChangeReport, type GitChangeFile } from "./contracts.js";
 import { collectAuthMergeReview } from "./auth-change-report.js";
 import { resolveCommitSha, resolveMergeBaseSha } from "./auth-context.js";
 import { execFile } from "child_process";
@@ -122,38 +122,38 @@ export function deriveReapingSafety(
   };
 }
 
-export type WorkCommitClassification = "unique" | "pre-branch-point" | "merged-elsewhere";
+export type RepoCommitClassification = "unique" | "pre-branch-point" | "merged-elsewhere";
 
-export interface WorkCommit {
+export interface RepoCommit {
   hash: string;
   short_hash: string;
   message: string;
   author: string;
   date: string;
   parents: string[];
-  classification: WorkCommitClassification;
+  classification: RepoCommitClassification;
   is_pre_branch_point: boolean;
   is_merged_elsewhere: boolean;
 }
 
-export interface WorkCommitPage {
+export interface RepoCommitPage {
   repo_root: string;
   branch: string;
   default_branch: string;
   merge_base: string | null;
-  commits: WorkCommit[];
+  commits: RepoCommit[];
   total: number;
   limit: number;
   offset: number;
 }
 
-export type WorkCompareMode = "merge-base" | "range";
+export type RepoCompareMode = "merge-base" | "range";
 
-export interface WorkCompareResult {
+export interface RepoCompareResult {
   repo_root: string;
   from: string;
   to: string;
-  mode: WorkCompareMode;
+  mode: RepoCompareMode;
   range: string;
   comparison: AuthChangeReport["comparison"];
   files: GitChangeFile[];
@@ -170,9 +170,9 @@ export interface RepoInfo {
   last_scanned_at: string | null;
 }
 
-export type ScanSummary = import("./contracts.js").WorkScanSummary;
+export type ScanSummary = import("./contracts.js").RepoScanSummary;
 
-export interface WorkScannerOptions {
+export interface RepoScannerOptions {
   db?: Db;
   repo_roots?: string[];
   default_repo_root?: string;
@@ -182,7 +182,7 @@ export interface WorkScannerOptions {
   scan_skip_window_ms?: number;
 }
 
-const workScannerLog = getDaemonLogger();
+const repoScannerLog = getDaemonLogger();
 
 interface WorktreeInfo {
   path: string;
@@ -215,7 +215,7 @@ function yieldToEventLoop(): Promise<void> {
 //
 // These patterns are DELIBERATELY narrow: they match only the known sandbox
 // session-mount shape, never a user's real `~/...` checkout. A path is excluded
-// from WorkScanner discovery AND from sync root selection if it lives under one
+// from RepoScanner discovery AND from sync root selection if it lives under one
 // of these prefixes. Keep this list conservative — broadening it risks hiding a
 // legitimate repository.
 const EPHEMERAL_MOUNT_PATTERNS: RegExp[] = [
@@ -340,8 +340,8 @@ function readReposToml(monorepoRoot: string): string[] {
     return roots;
   } catch (err) {
     if (isAbsentPath(err)) return [];
-    workScannerLog("warn", "work_scanner_repos_toml_read_failed", {
-      subsystem: "work-scanner",
+    repoScannerLog("warn", "work_scanner_repos_toml_read_failed", {
+      subsystem: "repo-scanner",
       path: tomlPath,
       error: String(err),
     });
@@ -360,8 +360,8 @@ function readReposToml(monorepoRoot: string): string[] {
  * manifest — which is what makes a category-organised monorepo keep working
  * without its owner's path being written into the source.
  */
-const WORK_SCANNER_ROOTS_SETTING_KEY = "work_scanner_scan_roots";
-const WORK_SCANNER_ROOTS_ENV_KEY = "MANDIBLE_WORK_SCANNER_ROOTS";
+const REPO_SCANNER_ROOTS_SETTING_KEY = "work_scanner_scan_roots";
+const REPO_SCANNER_ROOTS_ENV_KEY = "MANDIBLE_WORK_SCANNER_ROOTS";
 const DEFAULT_SCAN_DEPTH = 1;
 const MONOREPO_MANIFEST_RELATIVE_PATH = path.join(".projects", "repos.toml");
 
@@ -379,12 +379,12 @@ const DEFAULT_FLAT_REPO_DIR_NAMES = [
   "workspace",
 ];
 
-export interface WorkScannerScanRoot {
+export interface RepoScannerScanRoot {
   path: string;
   depth: number;
 }
 
-function coerceScanRoot(value: unknown): WorkScannerScanRoot | null {
+function coerceScanRoot(value: unknown): RepoScannerScanRoot | null {
   if (typeof value === "string") {
     const trimmed = value.trim();
     return trimmed ? { path: path.resolve(trimmed), depth: DEFAULT_SCAN_DEPTH } : null;
@@ -400,14 +400,14 @@ function coerceScanRoot(value: unknown): WorkScannerScanRoot | null {
   return { path: path.resolve(rawPath), depth };
 }
 
-export function parseWorkScannerScanRoots(raw: string | null | undefined): WorkScannerScanRoot[] {
+export function parseRepoScannerScanRoots(raw: string | null | undefined): RepoScannerScanRoot[] {
   if (!raw || !raw.trim()) return [];
   const trimmed = raw.trim();
   if (trimmed.startsWith("[")) {
     try {
       const parsed = JSON.parse(trimmed) as unknown;
       if (Array.isArray(parsed)) {
-        return parsed.map(coerceScanRoot).filter((r): r is WorkScannerScanRoot => r !== null);
+        return parsed.map(coerceScanRoot).filter((r): r is RepoScannerScanRoot => r !== null);
       }
     } catch {
       // Fall through to the plain-list form below.
@@ -417,17 +417,17 @@ export function parseWorkScannerScanRoots(raw: string | null | undefined): WorkS
   return trimmed
     .split(/[\n:,]/)
     .map((entry) => coerceScanRoot(entry))
-    .filter((r): r is WorkScannerScanRoot => r !== null);
+    .filter((r): r is RepoScannerScanRoot => r !== null);
 }
 
-function configuredScanRoots(): WorkScannerScanRoot[] {
-  const fromEnv = parseWorkScannerScanRoots(process.env[WORK_SCANNER_ROOTS_ENV_KEY]);
+function configuredScanRoots(): RepoScannerScanRoot[] {
+  const fromEnv = parseRepoScannerScanRoots(process.env[REPO_SCANNER_ROOTS_ENV_KEY]);
   if (fromEnv.length > 0) return fromEnv;
   try {
     const row = getDb()
       .prepare("SELECT value FROM settings WHERE key = ?")
-      .get(WORK_SCANNER_ROOTS_SETTING_KEY) as { value: string } | undefined;
-    return parseWorkScannerScanRoots(row?.value);
+      .get(REPO_SCANNER_ROOTS_SETTING_KEY) as { value: string } | undefined;
+    return parseRepoScannerScanRoots(row?.value);
   } catch {
     return [];
   }
@@ -463,9 +463,9 @@ function discoverMonorepoRoots(home: string): string[] {
  * configured root may be a symlink to another; identity comes from the inode, so
  * neither case produces a duplicate scan.
  */
-export function dedupeScanRoots(roots: WorkScannerScanRoot[]): WorkScannerScanRoot[] {
-  const byIdentity = new Map<string, WorkScannerScanRoot>();
-  const unresolved: WorkScannerScanRoot[] = [];
+export function dedupeScanRoots(roots: RepoScannerScanRoot[]): RepoScannerScanRoot[] {
+  const byIdentity = new Map<string, RepoScannerScanRoot>();
+  const unresolved: RepoScannerScanRoot[] = [];
   for (const root of roots) {
     let identity: string | null = null;
     try {
@@ -489,8 +489,8 @@ export function dedupeScanRoots(roots: WorkScannerScanRoot[]): WorkScannerScanRo
   return [...byIdentity.values(), ...unresolved];
 }
 
-function defaultScanRoots(home: string): WorkScannerScanRoot[] {
-  const roots: WorkScannerScanRoot[] = DEFAULT_FLAT_REPO_DIR_NAMES.map((name) => ({
+function defaultScanRoots(home: string): RepoScannerScanRoot[] {
+  const roots: RepoScannerScanRoot[] = DEFAULT_FLAT_REPO_DIR_NAMES.map((name) => ({
     path: path.join(home, name),
     depth: DEFAULT_SCAN_DEPTH,
   }));
@@ -614,8 +614,8 @@ export async function listLocalBranches(repoRoot: string, signal?: AbortSignal):
 
 function parseCommitRecord(
   record: string,
-  classify: (hash: string) => WorkCommitClassification,
-): WorkCommit | null {
+  classify: (hash: string) => RepoCommitClassification,
+): RepoCommit | null {
   const [hash, shortHash, author, date, parentsRaw, subject] = record.split("\u001f");
   if (!hash || !shortHash) {
     return null;
@@ -814,7 +814,7 @@ class RelocationRefused extends Error {
   constructor(readonly failure: RelocationFailure) { super(failure.message); }
 }
 
-export class WorkScanner {
+export class RepoScanner {
   private readonly db: Db;
   private readonly defaultRepoRoot: string;
   private readonly configPath: string;
@@ -832,7 +832,7 @@ export class WorkScanner {
   private readonly repoScans = new Map<string, Promise<{ updated: number; removed: number }>>();
   private activeScan: { promise: Promise<ScanSummary>; skipsRecent: boolean } | null = null;
 
-  constructor(options: WorkScannerOptions = {}) {
+  constructor(options: RepoScannerOptions = {}) {
     this.db = options.db ?? getDb();
     this.defaultRepoRoot = path.resolve(
       resolveHome(options.default_repo_root ?? DEFAULT_REPO_ROOT),
@@ -848,7 +848,7 @@ export class WorkScanner {
       ? normalizeRoots(options.repo_roots)
       : null;
     this.emit = options.on_event ?? ((event) => broadcast(event));
-    this.scanSkipWindowMs = Math.max(0, options.scan_skip_window_ms ?? WORK_SCAN_SKIP_WINDOW_MS);
+    this.scanSkipWindowMs = Math.max(0, options.scan_skip_window_ms ?? REPOS_SCAN_SKIP_WINDOW_MS);
   }
 
   getRepos(): RepoInfo[] {
@@ -1010,7 +1010,7 @@ export class WorkScanner {
     repoRoot: string,
     branch: string,
     options: { limit?: number; offset?: number } = {},
-  ): Promise<WorkCommitPage> {
+  ): Promise<RepoCommitPage> {
     const limit = Math.min(Math.max(Math.trunc(options.limit ?? 50), 1), 200);
     const offset = Math.max(Math.trunc(options.offset ?? 0), 0);
     const defaultBranch = await this.detectDefaultBranch(repoRoot);
@@ -1043,7 +1043,7 @@ export class WorkScanner {
 
     });
     const total = Number.parseInt(totalRaw ?? "0", 10);
-    const commits: WorkCommit[] = [];
+    const commits: RepoCommit[] = [];
     for (const record of output.split("\u001e").map(value => value.trim()).filter(Boolean)) {
       const commit = parseCommitRecord(record, () => "unique");
       if (!commit) continue;
@@ -1067,9 +1067,9 @@ export class WorkScanner {
     repoRoot: string,
     from: string,
     to: string,
-    mode: WorkCompareMode = "merge-base",
-  ): Promise<WorkCompareResult> {
-    const normalizedMode: WorkCompareMode = mode === "range" ? "range" : "merge-base";
+    mode: RepoCompareMode = "merge-base",
+  ): Promise<RepoCompareResult> {
+    const normalizedMode: RepoCompareMode = mode === "range" ? "range" : "merge-base";
     const range = normalizedMode === "range" ? `${from}..${to}` : `${from}...${to}`;
     const [base_sha, head_sha] = await Promise.all([resolveCommitSha(repoRoot, from), resolveCommitSha(repoRoot, to)]);
     const merge_base_sha = normalizedMode === "range" ? base_sha : await resolveMergeBaseSha(repoRoot, base_sha, head_sha);
@@ -1093,7 +1093,7 @@ export class WorkScanner {
     const results = await Promise.allSettled([this.activeScan?.promise, this.repoInfoRefresh, ...this.repoRefreshes.values()]);
     for (const result of results) {
       if (result.status === "rejected" && (result.reason?.cause?.code ?? result.reason?.code) !== "ABORT_ERR") {
-        workScannerLog("warn", "work_scanner_drain_failed", { error: String(result.reason) });
+        repoScannerLog("warn", "work_scanner_drain_failed", { error: String(result.reason) });
       }
     }
   }
@@ -1118,8 +1118,8 @@ export class WorkScanner {
 
     const scan = this.runAsyncScan(skipsRecent).catch((error) => {
       if (this.stopped) return this.emptyScan();
-      workScannerLog("error", "work_scanner_scan_failed", {
-        subsystem: "work-scanner",
+      repoScannerLog("error", "work_scanner_scan_failed", {
+        subsystem: "repo-scanner",
         error: String(error),
       });
       throw error;
@@ -1147,15 +1147,15 @@ export class WorkScanner {
         missing_repos: [],
         duration_ms: Date.now() - start,
       };
-      this.emit({ event: DOMAIN_EVENTS.WORK_SCAN_COMPLETED, type: DOMAIN_EVENTS.WORK_SCAN_COMPLETED, data: summary });
+      this.emit({ event: DOMAIN_EVENTS.REPOS_SCAN_COMPLETED, type: DOMAIN_EVENTS.REPOS_SCAN_COMPLETED, data: summary });
       return summary;
     }
 
     await this.refreshRepoInfos();
     if (this.stopped) return this.emptyScan();
     this.emit({
-      event: DOMAIN_EVENTS.WORK_SCAN_STARTED,
-      type: DOMAIN_EVENTS.WORK_SCAN_STARTED,
+      event: DOMAIN_EVENTS.REPOS_SCAN_STARTED,
+      type: DOMAIN_EVENTS.REPOS_SCAN_STARTED,
       data: { started_at: new Date(start).toISOString() },
     });
 
@@ -1181,8 +1181,8 @@ export class WorkScanner {
         branchesRemoved += result.removed;
         this.markRepoScanned(repo.root);
       } catch (_error) {
-        workScannerLog("error", "work_scanner_repo_scan_failed", {
-          subsystem: "work-scanner",
+        repoScannerLog("error", "work_scanner_repo_scan_failed", {
+          subsystem: "repo-scanner",
           repo_id: repo.id,
           path: repo.root,
           error: String(_error),
@@ -1198,7 +1198,7 @@ export class WorkScanner {
       missing_repos: missingRepos,
       duration_ms: Date.now() - start,
     };
-    this.emit({ event: DOMAIN_EVENTS.WORK_SCAN_COMPLETED, type: DOMAIN_EVENTS.WORK_SCAN_COMPLETED, data: summary });
+    this.emit({ event: DOMAIN_EVENTS.REPOS_SCAN_COMPLETED, type: DOMAIN_EVENTS.REPOS_SCAN_COMPLETED, data: summary });
     return summary;
   }
 
@@ -1371,8 +1371,8 @@ export class WorkScanner {
       }
       this.writeRepoConfig(JSON.stringify(config, null, 2));
     } catch (err) {
-      workScannerLog("error", "work_scanner_repo_config_write_failed", {
-        subsystem: "work-scanner",
+      repoScannerLog("error", "work_scanner_repo_config_write_failed", {
+        subsystem: "repo-scanner",
         path: this.configPath,
         error: String(err),
       });
@@ -1392,8 +1392,8 @@ export class WorkScanner {
 
     // Use the same tracked refresh and shutdown drain as explicit requests.
     void this.refreshRepoAsync(newId).catch((error) => {
-      workScannerLog("error", "work_scanner_add_repo_background_scan_failed", {
-        subsystem: "work-scanner", repo_id: newId, path: resolved, error: String(error),
+      repoScannerLog("error", "work_scanner_add_repo_background_scan_failed", {
+        subsystem: "repo-scanner", repo_id: newId, path: resolved, error: String(error),
       });
     });
 
@@ -1446,8 +1446,8 @@ export class WorkScanner {
     } catch (error) {
       if (transactionActive) {
         try { this.db.exec("ROLLBACK"); } catch (rollbackError) {
-          workScannerLog("error", "work_scanner_repo_delete_rollback_failed", {
-            subsystem: "work-scanner",
+          repoScannerLog("error", "work_scanner_repo_delete_rollback_failed", {
+            subsystem: "repo-scanner",
             repo_id: id,
             error: String(rollbackError),
           });
@@ -1462,8 +1462,8 @@ export class WorkScanner {
             this.writeRepoConfig(previousConfig);
           }
         } catch (restoreError) {
-          workScannerLog("error", "work_scanner_repo_config_restore_failed", {
-            subsystem: "work-scanner",
+          repoScannerLog("error", "work_scanner_repo_config_restore_failed", {
+            subsystem: "repo-scanner",
             path: this.configPath,
             error: String(restoreError),
           });
@@ -1533,8 +1533,8 @@ export class WorkScanner {
         try {
           this.writeRepoConfig(previousConfig);
         } catch (restoreError) {
-          workScannerLog("error", "work_scanner_repo_config_restore_failed", {
-            subsystem: "work-scanner",
+          repoScannerLog("error", "work_scanner_repo_config_restore_failed", {
+            subsystem: "repo-scanner",
             path: this.configPath,
             error: String(restoreError),
           });
@@ -1936,14 +1936,14 @@ export class WorkScanner {
     });
     for (const data of changed) {
       this.emit({
-        event: DOMAIN_EVENTS.WORK_BRANCH_UPDATED,
-        type: DOMAIN_EVENTS.WORK_BRANCH_UPDATED,
+        event: DOMAIN_EVENTS.REPOS_BRANCH_UPDATED,
+        type: DOMAIN_EVENTS.REPOS_BRANCH_UPDATED,
         data: { ...data, repo_id: repoId },
       });
     }
     this.emit({
-      event: DOMAIN_EVENTS.WORK_REPO_SCANNED,
-      type: DOMAIN_EVENTS.WORK_REPO_SCANNED,
+      event: DOMAIN_EVENTS.REPOS_REPO_SCANNED,
+      type: DOMAIN_EVENTS.REPOS_REPO_SCANNED,
       data: { repo_id: repoId, branches_updated: changed.length, branches_removed: removed },
     });
     return { updated: changed.length, removed };
@@ -2013,8 +2013,8 @@ export class WorkScanner {
     repoRoot: string,
     defaultBranch: string,
     branch: string,
-  ): Promise<Map<string, WorkCommitClassification>> {
-    const statusByHash = new Map<string, WorkCommitClassification>();
+  ): Promise<Map<string, RepoCommitClassification>> {
+    const statusByHash = new Map<string, RepoCommitClassification>();
     if (!defaultBranch || defaultBranch === branch) {
       return statusByHash;
     }
@@ -2044,8 +2044,8 @@ export class WorkScanner {
     repoRoot: string,
     hash: string,
     mergeBase: string | null,
-    cherryStatus: Map<string, WorkCommitClassification>,
-  ): Promise<WorkCommitClassification> {
+    cherryStatus: Map<string, RepoCommitClassification>,
+  ): Promise<RepoCommitClassification> {
     const cherryClassification = cherryStatus.get(hash);
     if (cherryClassification === "merged-elsewhere") {
       return cherryClassification;

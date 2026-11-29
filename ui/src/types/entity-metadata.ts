@@ -98,7 +98,7 @@ export type EntityField<Row> =
   | NumberField<Row>;
 
 export type EntityKind =
-  | 'issue' | 'approval' | 'briefing' | 'briefing-group' | 'conversation' | 'artifact' | 'space' | 'task' | 'work-project';
+  | 'issue' | 'approval' | 'briefing' | 'briefing-group' | 'conversation' | 'artifact' | 'space' | 'task' | 'repo';
 
 export type EntityDeclaration<Row> = {
   entity: EntityKind;
@@ -408,7 +408,7 @@ export const TASK_DECLARATION: ProjectEntityDeclaration<TaskInventoryItem> = {
 };
 
 /** A project as Work lists it: its checkout, branches and last activity. */
-export type WorkProjectRow = {
+export type RepoRow = {
   repoId: string;
   repoTitle: string;
   repoPath: string | null;
@@ -423,8 +423,8 @@ export type WorkProjectRow = {
  * Work's projects. Each row is a project, so the declaration has no project resolver and Work offers no Group by
  * Project; `excluded` is read by the server, which lists excluded projects only when asked to.
  */
-export const WORK_PROJECT_DECLARATION: EntityDeclaration<WorkProjectRow> = {
-  entity: 'work-project',
+export const REPO_DECLARATION: EntityDeclaration<RepoRow> = {
+  entity: 'repo',
   fields: [
     {
       key: 'excluded', label: 'Excluded', type: 'enum', ...vocabulary(YES_NO, { yes: 'Excluded', no: 'Included' }), select: 'one', any: 'all', default: 'no',

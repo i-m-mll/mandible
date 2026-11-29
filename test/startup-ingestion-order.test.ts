@@ -3,10 +3,10 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 
-import { startDaemon, startBackgroundIngestionAfterStartupWorkScan, type DaemonHandle } from "../src/index.js";
+import { startDaemon, startBackgroundIngestionAfterStartupRepoScan, type DaemonHandle } from "../src/index.js";
 import { getConversationStructureCache } from '../src/conversations/structure-cache.js';
 import { planConversationReading, type ConversationReadingManifest } from '../src/presentation/reading-manifest.js';
-import { WorkScanner } from '../src/work-scanner.js';
+import { RepoScanner } from '../src/repo-scanner.js';
 import { mintApiToken } from '../src/client-auth/tokens.js';
 import { setupOperator } from '../src/users/store.js';
 import { isDaemonReady, setDaemonReady } from '../src/lifecycle.js';
@@ -28,9 +28,9 @@ describe("startup ingestion ordering", () => {
     vi.stubEnv('MANDIBLE_WORK_SCANNER_ROOTS', JSON.stringify([root]));
     let release!: () => void;
     const gate = new Promise<void>(resolve => { release = resolve; });
-    const originalScan = WorkScanner.prototype.scanAllAsync;
-    let scan!: ReturnType<WorkScanner['scanAllAsync']>;
-    const pendingScan = vi.spyOn(WorkScanner.prototype, 'scanAllAsync').mockImplementationOnce(function (options) {
+    const originalScan = RepoScanner.prototype.scanAllAsync;
+    let scan!: ReturnType<RepoScanner['scanAllAsync']>;
+    const pendingScan = vi.spyOn(RepoScanner.prototype, 'scanAllAsync').mockImplementationOnce(function (options) {
       scan = gate.then(() => originalScan.call(this, options));
       return scan;
     });
@@ -98,7 +98,7 @@ describe("startup ingestion ordering", () => {
     const scan = new Promise<void>((resolve) => { resolveScan = resolve; });
     const start = vi.fn();
     const logger = vi.fn();
-    startBackgroundIngestionAfterStartupWorkScan(scan, start, logger);
+    startBackgroundIngestionAfterStartupRepoScan(scan, start, logger);
     expect(start).not.toHaveBeenCalled();
 
     resolveScan?.();
@@ -108,7 +108,7 @@ describe("startup ingestion ordering", () => {
     const failure = new Error("scanner unavailable");
     const failedStart = vi.fn();
     const failedLogger = vi.fn();
-    startBackgroundIngestionAfterStartupWorkScan(Promise.reject(failure), failedStart, failedLogger);
+    startBackgroundIngestionAfterStartupRepoScan(Promise.reject(failure), failedStart, failedLogger);
     await Promise.resolve();
     await Promise.resolve();
     expect(failedStart).toHaveBeenCalledOnce();
@@ -121,7 +121,7 @@ describe("startup ingestion ordering", () => {
     let resolveScan: (() => void) | undefined;
     const scan = new Promise<void>((resolve) => { resolveScan = resolve; });
     const start = vi.fn();
-    const cancel = startBackgroundIngestionAfterStartupWorkScan(scan, start, vi.fn());
+    const cancel = startBackgroundIngestionAfterStartupRepoScan(scan, start, vi.fn());
 
     cancel();
     resolveScan?.();

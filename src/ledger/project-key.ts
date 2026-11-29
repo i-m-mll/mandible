@@ -26,7 +26,7 @@ export function isGenericProjectKey(slug: string | null | undefined): boolean {
  * Derive a base project key from canonical identity inputs, in priority order:
  * remote-identity tail, then display name, then checkout basename, then — when
  * the basename is itself generic (e.g. `repo`) — the parent directory as a
- * qualifier (`/x/myproj/repo` -> `myproj-repo`). The path-derived WorkScanner id
+ * qualifier (`/x/myproj/repo` -> `myproj-repo`). The path-derived RepoScanner id
  * is deliberately NOT a source. When nothing distinctive is available a generic
  * sentinel is returned (callers dedupe it); the interactive `mandible project
  * add` path requires an explicit `--key` instead of accepting a generic

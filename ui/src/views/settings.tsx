@@ -2027,9 +2027,9 @@ export function SettingsView(props: SettingsViewProps): JSX.Element {
       <SettingsSectionShell key={SETTINGS_SECTIONS.versionControl.id} section={SETTINGS_SECTIONS.versionControl}>
         <SettingsSectionHeader
           section={SETTINGS_SECTIONS.versionControl}
-          description="Comma-separated branch names that only signed merges may move. They are pinned in the Work tab and used as the baseline for ahead/behind counts. Changing the list is a signed action."
+          description="Comma-separated branch names that only signed merges may move. They are pinned in the Projects tab and used as the baseline for ahead/behind counts. Changing the list is a signed action."
         />
-        <div className="settings-view__field" data-settings-searchable data-settings-search-text="protected branches pinned Work tab baseline counts">
+        <div className="settings-view__field" data-settings-searchable data-settings-search-text="protected branches pinned Projects tab baseline counts">
           <input
             type="text"
             className="settings-view__input"

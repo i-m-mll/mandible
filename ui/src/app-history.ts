@@ -1,3 +1,5 @@
+import { canonicalAppPathname } from '../../src/app-routes';
+
 export type AppHistorySnapshot = { canBack: boolean; canForward: boolean; href: string; entryId: string; revision: number };
 export type AppHistoryNavigation = AppHistorySnapshot & { back(): void; forward(): void };
 type Entry = { id: string; href: string };
@@ -71,6 +73,7 @@ export function createAppHistory(host: Window) {
     if (!sameDocument(url)) {
       throw new Error('App history navigation must stay in the current app document.');
     }
+    url.pathname = canonicalAppPathname(url.pathname);
     return url;
   };
   const push = (value: string, state: unknown = null) => {
@@ -101,6 +104,10 @@ export function createAppHistory(host: Window) {
     event.preventDefault();
     if (url.href !== host.location.href) push(url.href);
   };
+  const canonical = canonicalAppPathname(host.location.pathname);
+  if (canonical !== host.location.pathname) {
+    host.history.replaceState(host.history.state, '', `${canonical}${host.location.search}${host.location.hash}`);
+  }
   restore(); updateSnapshot();
   host.addEventListener('popstate', reconcile);
   host.document.addEventListener('click', click);

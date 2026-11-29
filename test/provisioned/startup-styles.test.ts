@@ -23,7 +23,7 @@ const api: Record<string, unknown> = {
   '/api/client-auth/whoami': { authenticated: true, session: { family_id: 'startup', audience: 'production', csrf_token: 'startup-csrf', effect_ceiling: ['ledger:read', 'ledger:write'] } },
   '/api/health': { status: 'ok', ready: true, startup_commit: { hash: 'test', summary: 'test', date: '' }, instance: null },
   '/api/issues': { repos: [] },
-  '/api/dashboard/badges': { auth: 0, notifications: 0, work: 0, briefing: 0, incidents: 0, tasks: 0 },
+  '/api/dashboard/badges': { auth: 0, notifications: 0, projects: 0, briefing: 0, incidents: 0, tasks: 0 },
 };
 
 function serve(route: Route, page: string, cssHeld: Promise<void>): Promise<void> {

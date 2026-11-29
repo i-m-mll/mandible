@@ -2,7 +2,7 @@ import { servedBackendGeneration } from './boot-instance';
 import type { AuthRequest } from './views/auth';
 import type { IssueRepoSummary } from './views/issues';
 import type { SessionIdentityMismatch } from './types/session';
-import type { WorkBranch, WorkRepo } from './views/work';
+import type { RepoBranch, Repo } from './views/projects/ProjectsView';
 import type { SSEPayload } from './sse-client';
 import { appendConsoleOutput, type ConsoleOutput, EMPTY_CONSOLE_OUTPUT } from './components/console/console-output';
 
@@ -113,8 +113,8 @@ type AppState = {
   authQueue: AuthRequest[];
   authHistory: AuthRequest[];
   selectedAuthId: string | null;
-  workRepos: WorkRepo[];
-  workBranches: Record<string, WorkBranch[]>;
+  repos: Repo[];
+  repoBranches: Record<string, RepoBranch[]>;
   authOutputs: Record<string, ConsoleOutput>;
   issueRepos: IssueRepoSummary[];
   daemonReload: DaemonReloadInfo | null;
@@ -140,9 +140,9 @@ type Action =
       exit_code?: number | null;
       error?: string | null;
     }
-  | { type: 'setWorkRepos'; repos: WorkRepo[] }
-  | { type: 'setRepoBranches'; repoId: string; branches: WorkBranch[] }
-  | { type: 'updateBranch'; repoId: string; branch: WorkBranch }
+  | { type: 'setRepos'; repos: Repo[] }
+  | { type: 'setRepoBranches'; repoId: string; branches: RepoBranch[] }
+  | { type: 'updateBranch'; repoId: string; branch: RepoBranch }
   | { type: 'setIssueRepos'; repos: IssueRepoSummary[] }
   | { type: 'setDaemonReload'; reload: DaemonReloadInfo | null }
   | { type: 'setSettings'; settings: Record<string, string> }
@@ -175,8 +175,8 @@ const initialState: AppState = {
   authQueue: [],
   authHistory: [],
   selectedAuthId: null,
-  workRepos: [],
-  workBranches: {},
+  repos: [],
+  repoBranches: {},
   authOutputs: {},
   issueRepos: [],
   daemonReload: null,
@@ -191,7 +191,7 @@ function getAuthId(request: AuthRequest): string {
   return request.id || request.request_id || '';
 }
 
-function getBranchName(branch: WorkBranch): string {
+function getBranchName(branch: RepoBranch): string {
   return branch.name || branch.branch || '';
 }
 
@@ -293,23 +293,23 @@ function appReducer(state: AppState, action: AppAction): AppState {
       });
       return { ...state, authQueue: updated };
     }
-    case 'setWorkRepos':
-      return { ...state, workRepos: action.repos };
+    case 'setRepos':
+      return { ...state, repos: action.repos };
     case 'setRepoBranches':
       return {
         ...state,
-        workBranches: {
-          ...state.workBranches,
+        repoBranches: {
+          ...state.repoBranches,
           [action.repoId]: action.branches,
         },
       };
     case 'updateBranch': {
-      const repoBranches = state.workBranches[action.repoId] || [];
+      const repoBranches = state.repoBranches[action.repoId] || [];
       const updated = upsertById(repoBranches, getBranchName, action.branch);
       return {
         ...state,
-        workBranches: {
-          ...state.workBranches,
+        repoBranches: {
+          ...state.repoBranches,
           [action.repoId]: updated,
         },
       };
@@ -375,13 +375,13 @@ function appReducer(state: AppState, action: AppAction): AppState {
 
 function selectBadgeCounts(state: AppState): {
   auth: number;
-  work: number;
+  projects: number;
   console: number;
 } {
   const authQueue = Array.isArray(state.authQueue) ? state.authQueue : [];
-  const workBranches =
-    state.workBranches && typeof state.workBranches === 'object'
-      ? Object.values(state.workBranches)
+  const repoBranches =
+    state.repoBranches && typeof state.repoBranches === 'object'
+      ? Object.values(state.repoBranches)
       : [];
   const consoleUnreadBadge =
     typeof state.consoleUnreadBadge === 'number' ? state.consoleUnreadBadge : 0;
@@ -390,7 +390,7 @@ function selectBadgeCounts(state: AppState): {
     const status = (request.status || request.state || '').toLowerCase();
     return !status || status === 'pending' || status === 'needs_rebase';
   }).length;
-  const work = workBranches.reduce((total, branches) => {
+  const projects = repoBranches.reduce((total, branches) => {
     if (!Array.isArray(branches)) {
       return total;
     }
@@ -403,7 +403,7 @@ function selectBadgeCounts(state: AppState): {
     return total + dirtyBranches.length;
   }, 0);
   const console = consoleUnreadBadge;
-  return { auth, work, console };
+  return { auth, projects, console };
 }
 
 function applySSEEvent(state: AppState, payload: SSEPayload): AppState {
@@ -458,15 +458,15 @@ function applySSEEvent(state: AppState, payload: SSEPayload): AppState {
       }
       return state;
     }
-    case 'work:branch:updated':
+    case 'repos:branch:updated':
       {
         const unwrapped = unwrapSseData(payload);
         const record = unwrapped && typeof unwrapped === 'object' ? unwrapped : null;
         const branchPayload =
           record && record.branch && typeof record.branch === 'object'
-            ? (record.branch as WorkBranch)
+            ? (record.branch as RepoBranch)
             : record
-              ? (record as WorkBranch)
+              ? (record as RepoBranch)
               : null;
         const repoId =
           (record?.repo_id ?? record?.repo) as
@@ -610,7 +610,7 @@ function withoutLegacyAppRailOrder(settings: Record<string, string> | undefined)
 // Bug: 7136f0d — starredChats removed from cache (Chats tab removed, starring via History tab)
 type CachedFields = Pick<
   AppState,
-  'authQueue' | 'authHistory' | 'workRepos' | 'workBranches' | 'issueRepos'
+  'authQueue' | 'authHistory' | 'repos' | 'repoBranches' | 'issueRepos'
   | 'consoleSessions' | 'settings' | 'selectedAuthId'
 >;
 
@@ -688,8 +688,8 @@ function saveCachedState(state: AppState): void {
       authQueue: state.authQueue,
       authHistory: state.authHistory,
       selectedAuthId: state.selectedAuthId,
-      workRepos: state.workRepos,
-      workBranches: state.workBranches,
+      repos: state.repos,
+      repoBranches: state.repoBranches,
       issueRepos: state.issueRepos,
       consoleSessions: state.consoleSessions,
       settings: withoutLegacyAppRailOrder(state.settings),

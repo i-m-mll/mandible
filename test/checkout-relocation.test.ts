@@ -14,10 +14,10 @@ import { loadSidebarProjects } from '../src/ledger-reads/conversations.js';
 import { getArtifactCurrentSource } from "../src/artifact-source.js";
 import { addOrUpdateCheckout, addProject } from "../src/ledger/project-registry.js";
 import { ClientAuthenticator } from "../src/client-auth/authenticator.js";
-import { registerWorkRoutes } from "../src/routes/work.js";
+import { registerRepoRoutes } from "../src/routes/repos.js";
 import { Router } from "../src/server.js";
 import { createUser, setupOperator } from "../src/users/store.js";
-import { WorkScanner } from "../src/work-scanner.js";
+import { RepoScanner } from "../src/repo-scanner.js";
 import { authenticatedTestRouter } from "./helpers/authenticated-router.js";
 import { recordArtifactVersion } from "./helpers/artifact-http-write-fixtures.js";
 import { createMigratedDb } from "./helpers/ledger-fixtures.js";
@@ -76,7 +76,7 @@ function fixture() {
   ).run(project.id, main.id, old, "a".repeat(40), "b".repeat(40));
   db.prepare("INSERT INTO push_history (id, repo_id, repo_root, scope, status, started_at) VALUES ('push-1', 'repo', ?, 'current', 'completed', 1)")
     .run(old);
-  const scanner = new WorkScanner({ db, config_path: configPath });
+  const scanner = new RepoScanner({ db, config_path: configPath });
   return { old, sibling, worktree, configPath, project, main, linked, artifactId, scanner };
 }
 
@@ -88,7 +88,7 @@ it("moves every root and path under the old root in one step, and a repeat chang
   const f = fixture();
   const operator = setupOperator(db, { display_name: "Operator" });
   const router = authenticatedTestRouter(operator);
-  registerWorkRoutes(router, f.scanner);
+  registerRepoRoutes(router, f.scanner);
   const next = path.join(dir, "dev", "repo");
   const relocate = (old_root: string, new_root: string) =>
     router.invoke({ method: "POST", url: "/api/projects/checkouts/relocate", body: { old_root, new_root } });
@@ -136,7 +136,7 @@ it("refuses an occupied destination and nested roots, and reports unknown roots,
   const f = fixture();
   const operator = setupOperator(db, { display_name: "Operator" });
   const router = authenticatedTestRouter(operator);
-  registerWorkRoutes(router, f.scanner);
+  registerRepoRoutes(router, f.scanner);
   const relocate = (body: Record<string, unknown>) =>
     router.invoke({ method: "POST", url: "/api/projects/checkouts/relocate", body });
   const before = snapshot();
@@ -169,7 +169,7 @@ it("reports each status through the CLI, exiting nonzero only for a refusal", as
   const auth = new ClientAuthenticator(db, { secretsDir: path.join(dir, "credentials") });
   const token = auth.mintApiToken(operator.id).token;
   const router = new Router({ clientAuth: auth });
-  registerWorkRoutes(router, f.scanner);
+  registerRepoRoutes(router, f.scanner);
   const server = http.createServer(async (req, res) => {
     if (req.url === "/api/instance") {
       const operations = router.operationCatalog("test");

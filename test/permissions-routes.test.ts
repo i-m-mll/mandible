@@ -26,7 +26,7 @@ import { registerConversationControlRoutes } from "../src/routes/conversation-co
 import { registerIssueRoutes } from "../src/routes/issues.js";
 import { registerSpacesRoutes } from "../src/routes/spaces.js";
 import { registerProviderRoutes } from "../src/routes/providers.js";
-import { registerWorkRoutes } from "../src/routes/work.js";
+import { registerRepoRoutes } from "../src/routes/repos.js";
 import { Router } from "../src/server.js";
 import { resolveInstanceInfo } from "../src/instance-policy.js";
 import type { ArtifactResolveResult } from "../src/types.js";

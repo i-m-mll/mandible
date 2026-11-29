@@ -1,52 +1,53 @@
-import { NativeSelect } from '../components/shared/NativeSelect';
-import { EntityFilterMenu, entityFilterCount, useEntityQuery } from '../components/shared/EntityFilterMenu';
-import { SidebarArrangedList, useSidebarArrangement } from '../components/shared/SidebarArrangement';
-import { useSidebarFold } from '../components/shared/sidebar-fold';
-import { entityQueryModel, matchesEntityFilter, parseEntityFilter } from '../query/entity-filter';
-import { WORK_PROJECT_DECLARATION, type WorkProjectRow } from '../types/entity-metadata';
+import { NativeSelect } from '../../components/shared/NativeSelect';
+import { EntityFilterMenu, entityFilterCount, useEntityQuery } from '../../components/shared/EntityFilterMenu';
+import { SidebarArrangedList, useSidebarArrangement } from '../../components/shared/SidebarArrangement';
+import { useSidebarFold } from '../../components/shared/sidebar-fold';
+import { entityQueryModel, matchesEntityFilter, parseEntityFilter } from '../../query/entity-filter';
+import { REPO_DECLARATION, type RepoRow } from '../../types/entity-metadata';
 
-const WORK_PROJECT_MODEL = entityQueryModel(WORK_PROJECT_DECLARATION);
-const workProjectId = (project: WorkProjectRow) => project.repoId;
-const workProjectTitle = (project: WorkProjectRow) => project.repoTitle;
-const workProjectLabel = (projectId: string) => projectId;
-import { Icon } from '../components/icons/Icon';
+const REPO_MODEL = entityQueryModel(REPO_DECLARATION);
+const repoRowId = (project: RepoRow) => project.repoId;
+const repoRowTitle = (project: RepoRow) => project.repoTitle;
+const repoRowLabel = (projectId: string) => projectId;
+import { Icon } from '../../components/icons/Icon';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   createTrashEntry,
   canPerformOperation,
-  chooseAndAddWorkProject,
+  chooseAndAddRepo,
   getRepoBranchCommits,
-  getWorkRepoAudit,
-  getWorkCompare,
-  getWorkDiffFile,
+  getRepoAudit,
+  getRepoCompare,
+  getRepoDiffFile,
   pushRepos,
   pushRepo,
-  type WorkCommit,
-  type WorkCommitPage,
-  type WorkCompareMode,
-  type WorkCompareResult,
+  type RepoCommit,
+  type RepoCommitPage,
+  type RepoCompareMode,
+  type RepoCompareResult,
   type TrashCreateOutcome,
-  type WorkAuditEntry,
-  type WorkRepoAudit,
+  type RepoAuditEntry,
+  type RepoAudit,
   type InstanceInfo,
-} from '../api';
-import { ChangeList } from '../components/ChangeList';
-import { ViewSidebar } from '../components/ViewSidebar';
-import { SidebarItemBadge, SidebarItemRow } from '../components/shared/SidebarItemRow';
-import { SidebarSearchFilterHeader } from '../components/shared/SidebarSearchFilterHeader';
-import { DetailPaneFooter } from '../components/shared/DetailPaneFooter';
-import { DetailPaneHeader } from '../components/shared/DetailPaneHeader';
-import { DetailPaneShell } from '../components/shared/DetailPaneShell';
-import { DetailPaneNotice } from '../components/shared/DetailPaneNotice';
-import { formatRelativeTime } from '../lib/format';
-import { browserSessionFetch } from '../client-auth-token';
-import { currentRoute, replaceRoute, routeWithParams } from '../routing';
-import { useViewActive } from '../app-shell';
-import { WORK_SCAN_SKIP_WINDOW_MS } from '../../../src/contracts';
+} from '../../api';
+import { ChangeList } from '../../components/ChangeList';
+import { ViewSidebar } from '../../components/ViewSidebar';
+import { VIEW_SIDEBAR_GEOMETRY } from '../../view-sidebar-geometry';
+import { SidebarItemBadge, SidebarItemRow } from '../../components/shared/SidebarItemRow';
+import { SidebarSearchFilterHeader } from '../../components/shared/SidebarSearchFilterHeader';
+import { DetailPaneFooter } from '../../components/shared/DetailPaneFooter';
+import { DetailPaneHeader } from '../../components/shared/DetailPaneHeader';
+import { DetailPaneShell } from '../../components/shared/DetailPaneShell';
+import { DetailPaneNotice } from '../../components/shared/DetailPaneNotice';
+import { formatRelativeTime } from '../../lib/format';
+import { browserSessionFetch } from '../../client-auth-token';
+import { currentRoute, replaceRoute, routeWithParams } from '../../routing';
+import { useViewActive } from '../../app-shell';
+import { REPOS_SCAN_SKIP_WINDOW_MS } from '../../../../src/contracts';
 import { StatusIndicator } from '@window-shell/react/indicators';
-import { relabel, STATES } from '../components/shared/status';
+import { relabel, STATES } from '../../components/shared/status';
 
-export type WorkRepo = {
+export type Repo = {
   id?: string;
   name?: string;
   path?: string;
@@ -58,7 +59,7 @@ export type WorkRepo = {
   [key: string]: unknown;
 };
 
-export type WorkBranch = {
+export type RepoBranch = {
   name?: string;
   branch?: string;
   worktree?: string;
@@ -84,11 +85,11 @@ export type WorkBranch = {
   [key: string]: unknown;
 };
 
-type WorkOverviewProps = {
-  repos: WorkRepo[];
-  branchesByRepo: Record<string, WorkBranch[]>;
+type ProjectsViewProps = {
+  repos: Repo[];
+  branchesByRepo: Record<string, RepoBranch[]>;
   onRescan: () => void | Promise<void>;
-  onReposChanged?: (repos: WorkRepo[]) => void;
+  onReposChanged?: (repos: Repo[]) => void;
   instance?: InstanceInfo | null;
   params?: Record<string, string>;
   sidebarHidden?: boolean;
@@ -117,32 +118,32 @@ type PushState = {
 
 const PROTECTED_BRANCHES = new Set(['main', 'develop']);
 
-function getRepoId(repo: WorkRepo): string {
+function getRepoId(repo: Repo): string {
   return repo.id || repo.name || '';
 }
 
-function getRepoTitle(repo: WorkRepo, repoId: string): string {
+function getRepoTitle(repo: Repo, repoId: string): string {
   const root = repo.root || repo.path || '';
   const base = root ? root.split(/[\\/]/).filter(Boolean).pop() : '';
   return repo.name || base || repoId || 'Unknown repo';
 }
 
-function getRepoPath(repo: WorkRepo): string | null {
+function getRepoPath(repo: Repo): string | null {
   return repo.root || repo.path || null;
 }
 
-function getBranchName(branch: WorkBranch): string {
+function getBranchName(branch: RepoBranch): string {
   return branch.name || branch.branch || '\u2014';
 }
 
-function isDirty(branch: WorkBranch): boolean {
+function isDirty(branch: RepoBranch): boolean {
   if (typeof branch.dirty === 'boolean') {
     return branch.dirty;
   }
   return branch.status ? branch.status.toLowerCase() === 'dirty' : false;
 }
 
-function getBranchStatus(branch: WorkBranch): 'dirty' | 'clean' {
+function getBranchStatus(branch: RepoBranch): 'dirty' | 'clean' {
   return isDirty(branch) ? 'dirty' : 'clean';
 }
 
@@ -151,11 +152,11 @@ function countPushed(value: number | string[] | undefined): number {
   return value ?? 0;
 }
 
-function isProtectedBranch(branch: WorkBranch): boolean {
+function isProtectedBranch(branch: RepoBranch): boolean {
   return PROTECTED_BRANCHES.has(getBranchName(branch));
 }
 
-function getLastCommitDate(branch: WorkBranch): string | undefined {
+function getLastCommitDate(branch: RepoBranch): string | undefined {
   return (
     branch.last_commit?.date ||
     branch.last_commit?.time ||
@@ -165,7 +166,7 @@ function getLastCommitDate(branch: WorkBranch): string | undefined {
   );
 }
 
-function getBranchTimestamp(branch: WorkBranch): number {
+function getBranchTimestamp(branch: RepoBranch): number {
   const value = getLastCommitDate(branch);
   if (!value) {
     return 0;
@@ -190,8 +191,8 @@ type AuditNotice = {
   text: string;
 };
 
-const WORK_COMMIT_LIMIT = 50;
-const WORK_RESCAN_INTERVAL_MS = 60_000;
+const COMMIT_PAGE_LIMIT = 50;
+const REPOS_RESCAN_INTERVAL_MS = 60_000;
 
 /** When a read was issued, and under which scan generation. */
 type Freshness = { requestedAt: number; generation: number };
@@ -199,13 +200,13 @@ type Freshness = { requestedAt: number; generation: number };
 function isFresh(freshness: Freshness | undefined, generation: number, now: number): boolean {
   return freshness !== undefined
     && freshness.generation === generation
-    && now - freshness.requestedAt < WORK_SCAN_SKIP_WINDOW_MS;
+    && now - freshness.requestedAt < REPOS_SCAN_SKIP_WINDOW_MS;
 }
 
-function sortBranches(branches: WorkBranch[], sortKey: BranchSortKey): WorkBranch[] {
+function sortBranches(branches: RepoBranch[], sortKey: BranchSortKey): RepoBranch[] {
   // Separate pinned (protected) from non-pinned
-  const pinned: WorkBranch[] = [];
-  const rest: WorkBranch[] = [];
+  const pinned: RepoBranch[] = [];
+  const rest: RepoBranch[] = [];
   for (const branch of branches) {
     if (isProtectedBranch(branch)) {
       pinned.push(branch);
@@ -239,7 +240,7 @@ function sortBranches(branches: WorkBranch[], sortKey: BranchSortKey): WorkBranc
   return [...pinned, ...rest];
 }
 
-function getRepoActivity(branches: WorkBranch[]): number {
+function getRepoActivity(branches: RepoBranch[]): number {
   return branches.reduce(
     (latest, branch) => Math.max(latest, getBranchTimestamp(branch)),
     0,
@@ -270,23 +271,23 @@ function parseCompare(value?: string): { from: string | null; to: string | null 
   };
 }
 
-function classificationLabel(commit: WorkCommit): string {
+function classificationLabel(commit: RepoCommit): string {
   if (commit.classification === 'pre-branch-point') return 'inherited';
   if (commit.classification === 'merged-elsewhere') return 'merged elsewhere';
   return 'unique';
 }
 
-function updateWorkHash(params: Record<string, string | null | undefined>): void {
+function updateProjectsRoute(params: Record<string, string | null | undefined>): void {
   if (typeof window === 'undefined') {
     return;
   }
-  if (currentRoute().tab !== 'work') return;
-  replaceRoute(routeWithParams({ kind: 'view', tab: 'work' }, params));
+  if (currentRoute().tab !== 'projects') return;
+  replaceRoute(routeWithParams({ kind: 'view', tab: 'projects' }, params));
 }
 
 const AUDIT_GROUPS: Array<{
   title: string;
-  classifications: WorkAuditEntry['classification'][];
+  classifications: RepoAuditEntry['classification'][];
 }> = [
   { title: 'Safe candidates', classifications: ['safe_candidate'] },
   { title: 'Unique commits', classifications: ['unique_commits'] },
@@ -296,20 +297,20 @@ const AUDIT_GROUPS: Array<{
   { title: 'App-managed or detached', classifications: ['app_managed'] },
 ];
 
-function auditEntryKey(entry: WorkAuditEntry): string {
+function auditEntryKey(entry: RepoAuditEntry): string {
   return `${entry.kind}:${entry.branch ?? ''}:${entry.worktree_path ?? ''}`;
 }
 
-function auditEntryLabel(entry: WorkAuditEntry): string {
+function auditEntryLabel(entry: RepoAuditEntry): string {
   return entry.branch || entry.worktree_path || 'Detached worktree';
 }
 
-function auditClassificationLabel(classification: WorkAuditEntry['classification']): string {
+function auditClassificationLabel(classification: RepoAuditEntry['classification']): string {
   return classification.replaceAll('_', ' ');
 }
 
 function trashOutcomeText(
-  entry: WorkAuditEntry,
+  entry: RepoAuditEntry,
   outcome: TrashCreateOutcome | undefined,
   ok: boolean,
   error: string | undefined,
@@ -367,7 +368,7 @@ function BranchAuditPanel({
   onTrash,
 }: {
   repoTitle: string;
-  audit: WorkRepoAudit | null;
+  audit: RepoAudit | null;
   loadState: AuditLoadState;
   unavailableReason: string | null;
   capabilityReason: string;
@@ -378,7 +379,7 @@ function BranchAuditPanel({
   onRefresh: () => void;
   onConfirm: (key: string) => void;
   onCancel: () => void;
-  onTrash: (entry: WorkAuditEntry) => void;
+  onTrash: (entry: RepoAuditEntry) => void;
 }): JSX.Element {
   const entries = Array.isArray(audit?.entries) ? audit.entries : [];
   const activeNotice = unavailableReason
@@ -387,8 +388,8 @@ function BranchAuditPanel({
       ? { kind: 'error' as const, text: `Branch audit could not be refreshed: ${loadState.error}` }
       : notice;
   return (
-    <div className="work-audit__content">
-      <div className="work-audit__actions">
+    <div className="projects-audit__content">
+      <div className="projects-audit__actions">
         {activeNotice ? (
           <DetailPaneNotice severity={activeNotice.kind === 'error' ? 'error' : 'info'} density="compact">
             {activeNotice.text}
@@ -404,18 +405,18 @@ function BranchAuditPanel({
           {loadState.loading ? 'Auditing\u2026' : 'Run audit'}
         </button>
       </div>
-          <p className="work-audit__intro">
+          <p className="projects-audit__intro">
             Review one local branch at a time. Eligible branches move into reversible Mandible custody;
             remote branches are never deleted here.
           </p>
           {audit?.maintenance_issue_note ? (
-            <p className="work-audit__maintenance-note">
+            <p className="projects-audit__maintenance-note">
               {audit.maintenance_issue_note}
               {audit.maintenance_issue_ref ? ` (${audit.maintenance_issue_ref})` : ''}
             </p>
           ) : null}
           {audit && !audit.worktree_inventory_known ? (
-            <p className="work-audit-entry__disabled" role="status">
+            <p className="projects-audit-entry__disabled" role="status">
               Worktree inventory is unknown. Preserve all entries until a refresh succeeds.
             </p>
           ) : null}
@@ -429,12 +430,12 @@ function BranchAuditPanel({
                 group.classifications.includes(entry.classification));
               if (groupEntries.length === 0) return null;
               return (
-                <section className="work-audit-group" key={group.title}>
+                <section className="projects-audit-group" key={group.title}>
                   <h5>{group.title} <span>{groupEntries.length}</span></h5>
-                  <div className="work-audit-group__entries">
+                  <div className="projects-audit-group__entries">
                     {groupEntries.map((entry) => {
                       const key = auditEntryKey(entry);
-                      const domId = `work-audit-${encodeURIComponent(key)}`;
+                      const domId = `projects-audit-${encodeURIComponent(key)}`;
                       const label = auditEntryLabel(entry);
                       const confirming = confirmingKey === key;
                       const entryEligible = Boolean(
@@ -455,11 +456,11 @@ function BranchAuditPanel({
                           ? null
                           : `Trash actions are ${capabilityReason.toLowerCase()}`;
                       return (
-                        <article className="work-audit-entry" key={key}>
-                          <div className="work-audit-entry__heading">
+                        <article className="projects-audit-entry" key={key}>
+                          <div className="projects-audit-entry__heading">
                             <div>
                               <h6>{label}</h6>
-                              <span className="work-audit-entry__classification">
+                              <span className="projects-audit-entry__classification">
                                 {entry.preserve_by_default ? 'Preserved' : 'Eligible'} ·{' '}
                                 {auditClassificationLabel(entry.classification)}
                               </span>
@@ -474,8 +475,8 @@ function BranchAuditPanel({
                               Review trash action
                             </button>
                           </div>
-                          <p className="work-audit-entry__reason">{entry.reason}</p>
-                          <dl className="work-audit-entry__facts">
+                          <p className="projects-audit-entry__reason">{entry.reason}</p>
+                          <dl className="projects-audit-entry__facts">
                             <div><dt>Proof</dt><dd>{entry.proof.kind}</dd></div>
                             <div><dt>Detail</dt><dd>{entry.proof.merged === null ? 'Merge status unknown' : entry.proof.merged ? `Merged into ${entry.proof.default_branch || 'default'}` : `Not merged into ${entry.proof.default_branch || 'default'}`}</dd></div>
                             <div><dt>Default</dt><dd>{entry.default_branch || 'unknown'}</dd></div>
@@ -485,21 +486,21 @@ function BranchAuditPanel({
                             <div><dt>Path</dt><dd><code>{entry.worktree_path || 'No worktree'}</code></dd></div>
                           </dl>
                           {entry.blockers.length > 0 ? (
-                            <div className="work-audit-entry__blockers">
+                            <div className="projects-audit-entry__blockers">
                               <strong>Blockers:</strong> {entry.blockers.join(', ')}
                             </div>
                           ) : null}
-                          <div className="work-audit-entry__command">
+                          <div className="projects-audit-entry__command">
                             <strong>Command:</strong> <code>{entry.trash_command || 'No cleanup command authorized'}</code>
                           </div>
                           {!actionEnabled ? (
-                            <p id={`${domId}-disabled-reason`} className="work-audit-entry__disabled">
+                            <p id={`${domId}-disabled-reason`} className="projects-audit-entry__disabled">
                               Action disabled: {disabledReason}
                             </p>
                           ) : null}
                           {confirming ? (
                             <div
-                              className="work-audit-confirm"
+                              className="projects-audit-confirm"
                               role="dialog"
                               aria-modal="true"
                               aria-labelledby={`${domId}-confirm-title`}
@@ -510,7 +511,7 @@ function BranchAuditPanel({
                                 {entry.worktree_path ? <> and worktree <code>{entry.worktree_path}</code></> : ' has no worktree'}.
                                 {' '}Mandible will preserve a recoverable snapshot before removing anything.
                               </p>
-                              <div className="work-audit-confirm__actions">
+                              <div className="projects-audit-confirm__actions">
                                 <button
                                   type="button"
                                   className="btn btn--xs btn--danger"
@@ -543,28 +544,28 @@ function BranchAuditPanel({
   );
 }
 
-export function WorkOverviewView({
+export function ProjectsView({
   repos: initialRepos,
   branchesByRepo,
   onRescan,
   instance,
   params = {},
   sidebarHidden = false,
-}: WorkOverviewProps): JSX.Element {
+}: ProjectsViewProps): JSX.Element {
   // The shared operation check stays closed until instance metadata is known.
   const capabilityReason = !instance
     ? 'Waiting for instance capabilities.'
     : instance?.role === 'preview'
       ? 'Unavailable in this copied preview.'
       : 'Unavailable in this instance.';
-  const canRunScan = canPerformOperation(instance, 'POST', '/api/work/scan');
+  const canRunScan = canPerformOperation(instance, 'POST', '/api/repos/scan');
   const canPushAll = canPerformOperation(
     instance,
     'POST',
-    '/api/work/push',
+    '/api/repos/push',
     { scope: 'all_ahead' },
   );
-  const [repos, setRepos] = useState<WorkRepo[]>(initialRepos);
+  const [repos, setRepos] = useState<Repo[]>(initialRepos);
   const [repoLoadState, setRepoLoadState] = useState<"pending" | "ready" | "error">(initialRepos.length > 0 ? "ready" : "pending");
   const routeIdentity = JSON.stringify([params.repo, params.branch, params.commit, params.compare, params.mode]);
   const [appliedRoute, setAppliedRoute] = useState(routeIdentity);
@@ -579,22 +580,22 @@ export function WorkOverviewView({
   const [localCommits, setSelectedCommits] = useState<Record<string, string>>({});
   const selectedCommits = routeChanged && params.repo && params.branch && params.commit
     ? { ...localCommits, [commitKey(params.repo, params.branch)]: params.commit } : localCommits;
-  const [commitPages, setCommitPages] = useState<Record<string, WorkCommitPage>>({});
+  const [commitPages, setCommitPages] = useState<Record<string, RepoCommitPage>>({});
   const [commitLoadState, setCommitLoadState] = useState<Record<string, CommitLoadState>>({});
   const initialCompare = parseCompare(params.compare);
   const [localCompareFrom, setCompareFrom] = useState<string | null>(initialCompare.from);
   const [localCompareTo, setCompareTo] = useState<string | null>(initialCompare.to);
-  const [localCompareMode, setCompareMode] = useState<WorkCompareMode>(
+  const [localCompareMode, setCompareMode] = useState<RepoCompareMode>(
     params.mode === 'range' ? 'range' : 'merge-base',
   );
   const compareFrom = routeChanged ? initialCompare.from : localCompareFrom;
   const compareTo = routeChanged ? initialCompare.to : localCompareTo;
   const compareMode = routeChanged ? (params.mode === 'range' ? 'range' : 'merge-base') : localCompareMode;
-  const [localCompareResult, setCompareResult] = useState<WorkCompareResult | null>(null);
+  const [localCompareResult, setCompareResult] = useState<RepoCompareResult | null>(null);
   const [resolvedCompareKey, setResolvedCompareKey] = useState<string | null>(null);
   const [compareError, setCompareError] = useState<string | null>(null);
   const [compareLoading, setCompareLoading] = useState(false);
-  const [audits, setAudits] = useState<Record<string, WorkRepoAudit>>({});
+  const [audits, setAudits] = useState<Record<string, RepoAudit>>({});
   const [auditLoadStates, setAuditLoadStates] = useState<Record<string, AuditLoadState>>({});
   const [auditConfirmingKey, setAuditConfirmingKey] = useState<string | null>(null);
   const [auditActingKey, setAuditActingKey] = useState<string | null>(null);
@@ -604,7 +605,7 @@ export function WorkOverviewView({
   const commitRequestSequence = useRef<Record<string, number>>({});
   const commitFreshness = useRef<Record<string, Freshness>>({});
   const viewActive = useViewActive();
-  // Each work:scan:completed advances the generation; data read under an older one is stale.
+  // Each repos:scan:completed advances the generation; data read under an older one is stale.
   const [scanGeneration, setScanGeneration] = useState(0);
   const scanGenerationRef = useRef(scanGeneration);
   scanGenerationRef.current = scanGeneration;
@@ -616,7 +617,7 @@ export function WorkOverviewView({
   // Outer-level filters
   const [queryInput, setQueryInput] = useState('');
   const query = useDebounce(queryInput, 300);
-  const queryFilter = useMemo(() => parseEntityFilter(WORK_PROJECT_MODEL, query), [query]);
+  const queryFilter = useMemo(() => parseEntityFilter(REPO_MODEL, query), [query]);
   const branchNeedles = useMemo(
     () => (queryFilter.values.branch ?? []).map((value) => value.toLowerCase()),
     [queryFilter],
@@ -638,7 +639,7 @@ export function WorkOverviewView({
   // Bug: b5abaea — Push/sync state
   const [pushState, setPushState] = useState<PushState>({ active: false, authPending: false, repoProgress: new Map() });
 
-  const canAddProject = canPerformOperation(instance, 'POST', '/api/work/repos/add');
+  const canAddProject = canPerformOperation(instance, 'POST', '/api/repos/add');
   const pushingAll = pushState.active || pushState.authPending;
   const pushProgress = pushState.authPending
     ? 'Authenticating...'
@@ -678,14 +679,14 @@ export function WorkOverviewView({
   // Fetch repos with/without excluded when showExcluded changes
   const fetchRepos = async (withExcluded: boolean) => {
     try {
-      const url = withExcluded ? '/api/work/repos?include_excluded=true' : '/api/work/repos';
+      const url = withExcluded ? '/api/repos?include_excluded=true' : '/api/repos';
       const res = await browserSessionFetch(url);
       if (!res.ok) {
         const body = await res.json().catch(() => ({})) as { code?: string };
         setRepoLoadState(body.code === 'repo_discovery_pending' ? 'pending' : 'error');
         return;
       }
-      const data = await res.json() as WorkRepo[];
+      const data = await res.json() as Repo[];
       if (!Array.isArray(data)) throw new Error('Invalid project response');
       setRepos(data);
       setRepoLoadState('ready');
@@ -700,8 +701,8 @@ export function WorkOverviewView({
 
   useEffect(() => {
     const advance = () => setScanGeneration((generation) => generation + 1);
-    window.addEventListener('work:scan:completed', advance);
-    return () => window.removeEventListener('work:scan:completed', advance);
+    window.addEventListener('repos:scan:completed', advance);
+    return () => window.removeEventListener('repos:scan:completed', advance);
   }, []);
 
   const reposGeneration = useRef(0);
@@ -713,7 +714,7 @@ export function WorkOverviewView({
 
   useEffect(() => {
     if (!viewActive || !canRunScan) return undefined;
-    const interval = window.setInterval(() => { void onRescanRef.current(); }, WORK_RESCAN_INTERVAL_MS);
+    const interval = window.setInterval(() => { void onRescanRef.current(); }, REPOS_RESCAN_INTERVAL_MS);
     return () => window.clearInterval(interval);
   }, [viewActive, canRunScan]);
 
@@ -767,8 +768,8 @@ export function WorkOverviewView({
           break;
       }
     };
-    window.addEventListener('work:push', handler);
-    return () => window.removeEventListener('work:push', handler);
+    window.addEventListener('repos:push', handler);
+    return () => window.removeEventListener('repos:push', handler);
   }, []);
 
   const allRepoRows = useMemo(() => {
@@ -778,7 +779,7 @@ export function WorkOverviewView({
         const repoTitle = getRepoTitle(repo, repoId);
         return { repo, repoId, repoTitle };
       })
-      .map(({ repo, repoId, repoTitle }): WorkProjectRow & {
+      .map(({ repo, repoId, repoTitle }): RepoRow & {
         repo: typeof repo; branches: typeof branchesByRepo[string]; sortKey: BranchSortKey;
       } => {
         const branches = branchesByRepo[repoId] || [];
@@ -806,27 +807,27 @@ export function WorkOverviewView({
         };
       });
   }, [repos, branchesByRepo, branchNeedles, perRepoFilters, perRepoSorts]);
-  const workQuery = useEntityQuery(WORK_PROJECT_DECLARATION, query, allRepoRows);
+  const repoQuery = useEntityQuery(REPO_DECLARATION, query, allRepoRows);
   const filteredRepoRows = useMemo(
-    () => allRepoRows.filter((row) => matchesEntityFilter(workQuery.model, workQuery.filter, row)),
-    [allRepoRows, workQuery.filter, workQuery.model],
+    () => allRepoRows.filter((row) => matchesEntityFilter(repoQuery.model, repoQuery.filter, row)),
+    [allRepoRows, repoQuery.filter, repoQuery.model],
   );
-  const searchingProjects = Boolean(workQuery.filter.text.trim());
-  const fold = useSidebarFold('work', searchingProjects);
+  const searchingProjects = Boolean(repoQuery.filter.text.trim());
+  const fold = useSidebarFold('projects', searchingProjects);
   const arrangement = useSidebarArrangement<typeof allRepoRows[number]>({
-    view: 'work',
-    declaration: WORK_PROJECT_DECLARATION,
+    view: 'projects',
+    declaration: REPO_DECLARATION,
     rows: filteredRepoRows,
-    getId: workProjectId,
-    projectLabel: workProjectLabel,
-    rowLabel: workProjectTitle,
+    getId: repoRowId,
+    projectLabel: repoRowLabel,
+    rowLabel: repoRowTitle,
     searching: searchingProjects,
-    filtered: searchingProjects || workQuery.constrained > 0,
+    filtered: searchingProjects || repoQuery.constrained > 0,
   });
   const selectProject = ({ repoId, branches }: typeof allRepoRows[number]) => {
     const branchName = selectedBranches[repoId] ?? getBranchName(branches[0] ?? {});
     setSelectedRepoId(repoId);
-    updateWorkHash({
+    updateProjectsRoute({
       repo: repoId,
       branch: branchName && branchName !== '\u2014' ? branchName : null,
       commit: null,
@@ -864,7 +865,7 @@ export function WorkOverviewView({
     if (!canPerformOperation(
       instance,
       'GET',
-      `/api/work/repos/${encodeURIComponent(repoId)}/audit`,
+      `/api/repos/${encodeURIComponent(repoId)}/audit`,
     )) {
       setAuditLoadStates((prev) => ({ ...prev, [repoId]: { loading: false, error: null } }));
       return;
@@ -872,7 +873,7 @@ export function WorkOverviewView({
     auditFreshness.current[repoId] = { requestedAt: Date.now(), generation: scanGenerationRef.current };
     setAuditLoadStates((prev) => ({ ...prev, [repoId]: { loading: true, error: null } }));
     try {
-      const audit = await getWorkRepoAudit(repoId, options);
+      const audit = await getRepoAudit(repoId, options);
       if (auditRequestSequence.current[repoId] !== sequence) return;
       setAudits((prev) => ({ ...prev, [repoId]: audit }));
       setAuditLoadStates((prev) => ({ ...prev, [repoId]: { loading: false, error: null } }));
@@ -892,7 +893,7 @@ export function WorkOverviewView({
   const canAuditSelectedRepo = selectedRepoId !== null && canPerformOperation(
     instance,
     'GET',
-    `/api/work/repos/${encodeURIComponent(selectedRepoId)}/audit`,
+    `/api/repos/${encodeURIComponent(selectedRepoId)}/audit`,
   );
   useEffect(() => {
     if (!viewActive || !selectedRepoId) return;
@@ -900,7 +901,7 @@ export function WorkOverviewView({
     void loadAudit(selectedRepoId);
   }, [viewActive, selectedRepoId, canAuditSelectedRepo, scanGeneration]);
 
-  const handleTrashAuditEntry = async (repoId: string, entry: WorkAuditEntry) => {
+  const handleTrashAuditEntry = async (repoId: string, entry: RepoAuditEntry) => {
     if (!entry.trash_request || !canPerformOperation(
       instance,
       'POST',
@@ -963,7 +964,7 @@ export function WorkOverviewView({
       return;
     }
     setSelectedBranches((prev) => ({ ...prev, [selectedRepo.repoId]: fallback }));
-    updateWorkHash({ repo: selectedRepo.repoId, branch: fallback });
+    updateProjectsRoute({ repo: selectedRepo.repoId, branch: fallback });
   }, [selectedRepo, selectedBranches, explicitBranch, routeChanged]);
 
   const commitsRepoId = selectedRepo?.repoId ?? null;
@@ -971,7 +972,7 @@ export function WorkOverviewView({
   const canReadSelectedCommits = commitsRepoId !== null && commitsBranchName !== null && canPerformOperation(
     instance,
     'GET',
-    `/api/work/repos/${encodeURIComponent(commitsRepoId)}/branches/${encodeURIComponent(commitsBranchName)}/commits`,
+    `/api/repos/${encodeURIComponent(commitsRepoId)}/branches/${encodeURIComponent(commitsBranchName)}/commits`,
   );
   useEffect(() => {
     if (!viewActive || !commitsRepoId || !commitsBranchName) {
@@ -989,7 +990,7 @@ export function WorkOverviewView({
     commitRequestSequence.current[key] = sequence;
     commitFreshness.current[key] = { requestedAt: Date.now(), generation: scanGeneration };
     setCommitLoadState((prev) => ({ ...prev, [key]: { loading: true, error: null } }));
-    getRepoBranchCommits(repoId, branchName, { limit: WORK_COMMIT_LIMIT, offset: 0 })
+    getRepoBranchCommits(repoId, branchName, { limit: COMMIT_PAGE_LIMIT, offset: 0 })
       .then((page) => {
         if (commitRequestSequence.current[key] !== sequence) return;
         setCommitPages((prev) => ({ ...prev, [key]: page }));
@@ -1016,7 +1017,7 @@ export function WorkOverviewView({
   const canCompareSelectedRepo = commitsRepoId !== null && canPerformOperation(
     instance,
     'GET',
-    `/api/work/repos/${encodeURIComponent(commitsRepoId)}/compare`,
+    `/api/repos/${encodeURIComponent(commitsRepoId)}/compare`,
   );
   useEffect(() => {
     if (!selectedRepo || !compareFrom || !compareTo) {
@@ -1034,7 +1035,7 @@ export function WorkOverviewView({
     let cancelled = false;
     setCompareLoading(true);
     setCompareError(null);
-    getWorkCompare(selectedRepo.repoId, { from: compareFrom, to: compareTo, mode: compareMode })
+    getRepoCompare(selectedRepo.repoId, { from: compareFrom, to: compareTo, mode: compareMode })
       .then((result) => {
         if (cancelled) return;
         setResolvedCompareKey(compareKey);
@@ -1064,17 +1065,17 @@ export function WorkOverviewView({
     if (!canPerformOperation(
       instance,
       'PUT',
-      `/api/work/repos/${encodeURIComponent(id)}`,
+      `/api/repos/${encodeURIComponent(id)}`,
       patch,
     )) return;
     try {
-      const res = await browserSessionFetch(`/api/work/repos/${encodeURIComponent(id)}`, {
+      const res = await browserSessionFetch(`/api/repos/${encodeURIComponent(id)}`, {
         method: 'PUT',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(patch),
       });
       if (res.ok) {
-        const updated = await res.json() as WorkRepo;
+        const updated = await res.json() as Repo;
         setRepos((prev) => prev.map((r) => getRepoId(r) === id ? updated : r));
       }
     } catch {
@@ -1086,10 +1087,10 @@ export function WorkOverviewView({
     if (!canPerformOperation(
       instance,
       'DELETE',
-      `/api/work/repos/${encodeURIComponent(id)}`,
+      `/api/repos/${encodeURIComponent(id)}`,
     )) return;
     try {
-      const res = await browserSessionFetch(`/api/work/repos/${encodeURIComponent(id)}`, {
+      const res = await browserSessionFetch(`/api/repos/${encodeURIComponent(id)}`, {
         method: 'DELETE',
       });
       if (res.ok) {
@@ -1106,7 +1107,7 @@ export function WorkOverviewView({
     setAddingRepo(true);
     setAddError(null);
     try {
-      const newRepo = await chooseAndAddWorkProject();
+      const newRepo = await chooseAndAddRepo();
       if (newRepo) {
         setRepos((prev) => {
           if (prev.some((repo) => getRepoId(repo) === newRepo.id)) return prev;
@@ -1125,7 +1126,7 @@ export function WorkOverviewView({
     if (!canPerformOperation(
       instance,
       'POST',
-      `/api/work/repos/${encodeURIComponent(repoId)}/push`,
+      `/api/repos/${encodeURIComponent(repoId)}/push`,
       { scope: 'current' },
     )) return;
     setPushState((prev) => {
@@ -1160,41 +1161,39 @@ export function WorkOverviewView({
     }
   };
 
-  const hasActiveFilters = searchingProjects || workQuery.constrained > 0;
+  const hasActiveFilters = searchingProjects || repoQuery.constrained > 0;
   return (
-    <div className="view work-view">
+    <div className="view projects-view">
       {repoLoadState === 'error' ? (
-        <DetailPaneNotice severity="error" source="work:projects" title="Projects could not be refreshed"
+        <DetailPaneNotice severity="error" source="projects:repos" title="Projects could not be refreshed"
           actions={<button type="button" onClick={() => { void fetchRepos(showExcluded); }}>Retry</button>}
         >Could not load projects.</DetailPaneNotice>
       ) : null}
       {pushState.authPending && (
-        <div className="work-auth-status" role="status" aria-live="polite">
+        <div className="projects-auth-status" role="status" aria-live="polite">
           <span aria-hidden="true">!</span>
           <span>Please authenticate via your security key or check your SSH agent...</span>
         </div>
       )}
       {pushState.message && (
-        <div className="work-push-message" role="status" aria-live="polite">
+        <div className="projects-push-message" role="status" aria-live="polite">
           {pushState.message}
         </div>
       )}
       {addError && (
         <DetailPaneNotice severity="error" density="compact" title="Could not add project">{addError}</DetailPaneNotice>
       )}
-      <div className={`work-shell${sidebarHidden ? ' work-shell--sidebar-hidden' : ''}`}>
+      <div className={`projects-shell${sidebarHidden ? ' projects-shell--sidebar-hidden' : ''}`}>
         <ViewSidebar
           hidden={sidebarHidden}
-          storageKey="sidebar-width:work"
-          defaultWidth={340}
-          minWidth={280}
+          {...VIEW_SIDEBAR_GEOMETRY.projects}
           ariaLabel="Projects"
-          className="work-sidebar"
-          bodyClassName="work-repo-list"
+          className="projects-sidebar"
+          bodyClassName="projects-repo-list"
           header={<SidebarSearchFilterHeader
             value={queryInput}
             onValueChange={setQueryInput}
-            complete={workQuery.complete}
+            complete={repoQuery.complete}
             placeholder="Search projects..."
             searchAriaLabel="Search projects"
             clearAriaLabel="Clear project search"
@@ -1202,7 +1201,7 @@ export function WorkOverviewView({
               ariaLabel: 'Advanced filters',
               title: 'Advanced filters',
               open: advancedFiltersOpen,
-              count: entityFilterCount(workQuery, arrangement.sort),
+              count: entityFilterCount(repoQuery, arrangement.sort),
               onToggle: () => setAdvancedFiltersOpen((open) => !open),
             }}
             actions={[
@@ -1224,13 +1223,13 @@ export function WorkOverviewView({
               },
             ]}
             panel={advancedFiltersOpen ? {
-              id: 'work-filter-panel',
+              id: 'projects-filter-panel',
               variant: 'popover',
               ariaLabel: 'Project filter and sort controls',
               onDismiss: () => setAdvancedFiltersOpen(false),
               children: (
                 <EntityFilterMenu
-                  state={workQuery}
+                  state={repoQuery}
                   query={queryInput}
                   onQueryChange={setQueryInput}
                   groupBy={{ options: arrangement.groupByOptions, value: arrangement.groupBy, onChange: arrangement.setGroupBy }}
@@ -1240,10 +1239,10 @@ export function WorkOverviewView({
             } : undefined}
           />}
           footer={pushProgress || showCapabilityNote ? (
-            <div className="work-sidebar__footer">
-              {pushProgress && <span className="work-sidebar__push-progress" role="status">{pushProgress}</span>}
+            <div className="projects-sidebar__footer">
+              {pushProgress && <span className="projects-sidebar__push-progress" role="status">{pushProgress}</span>}
               {showCapabilityNote && (
-                <span className="work-sidebar__capability-note" role="status">
+                <span className="projects-sidebar__capability-note" role="status">
                   Some project actions are {capabilityReason.toLowerCase()}
                 </span>
               )}
@@ -1286,7 +1285,7 @@ export function WorkOverviewView({
                       selectionDescription={selectionDescription}
                       selected={selected}
                       ariaCurrent={selected ? 'true' : undefined}
-                      className={isExcluded ? 'work-project-row--excluded' : undefined}
+                      className={isExcluded ? 'projects-project-row--excluded' : undefined}
                       onSelect={() => selectProject(row)}
                       badges={(
                         <>
@@ -1307,7 +1306,7 @@ export function WorkOverviewView({
               />
             )}
         </ViewSidebar>
-        <section className="work-detail" data-app-surface="main" aria-label="Repository details">
+        <section className="projects-detail" data-app-surface="main" aria-label="Repository details">
           {selectedRepo === null ? (
             <div className="empty-state">{explicitRepo ? `Project unavailable: ${selectedRepoId}` : repoLoadState === "ready" ? "No projects in this view." : "Select a project when it becomes available."}</div>
           ) : (() => {
@@ -1322,7 +1321,7 @@ export function WorkOverviewView({
             const isExcluded = Boolean(repo.excluded);
             const isSettingsOpen = settingsOpenFor === repoId;
             const currentEditName = editName[repoId] ?? repo.name ?? repoTitle;
-            const repoOperationPath = `/api/work/repos/${encodeURIComponent(repoId)}`;
+            const repoOperationPath = `/api/repos/${encodeURIComponent(repoId)}`;
             const canUpdateMetadata = (patch: { name?: string; excluded?: boolean }) =>
               canPerformOperation(instance, 'PUT', repoOperationPath, patch);
             const canRemoveProject = canPerformOperation(instance, 'DELETE', repoOperationPath);
@@ -1341,10 +1340,10 @@ export function WorkOverviewView({
                 as="div"
                 variant="compact"
                 headerPlacement="frame"
-                className={`work-detail-panel${isExcluded ? ' repo-card--excluded' : ''}`}
+                className={`projects-detail-panel${isExcluded ? ' repo-card--excluded' : ''}`}
                 footer={{
                   content: (
-                    <DetailPaneFooter view="work" ariaLabel="Repository footer" tabs={[{
+                    <DetailPaneFooter view="projects" ariaLabel="Repository footer" tabs={[{
                       id: 'audit', label: 'Branch audit', icon: 'history',
                       summary: canRunAudit && Array.isArray(audits[repoId]?.entries) ? { text: String(audits[repoId]!.entries.length) } : undefined,
                       panel: (
@@ -1368,7 +1367,7 @@ export function WorkOverviewView({
                   ),
                   ariaLabel: 'Repository footer',
                 }}
-                bodyClassName="work-detail__body"
+                bodyClassName="projects-detail__body"
                 header={(
                   <DetailPaneHeader
                     variant="compact"
@@ -1392,7 +1391,7 @@ export function WorkOverviewView({
                       <div className="repo-card__header-actions">
                         {showPath ? <span className="text-muted">{repoPath}</span> : null}
                         {isExcluded && (
-                          <span className="work-badge-excluded" title="Excluded from scans">excluded</span>
+                          <span className="projects-badge-excluded" title="Excluded from scans">excluded</span>
                         )}
                         {pushState.repoProgress.get(repoId) === 'pushing' && (
                           <StatusIndicator entry={relabel(STATES.step.running, 'Pushing')} display="icon" />
@@ -1405,12 +1404,12 @@ export function WorkOverviewView({
                         )}
                         <button
                           type="button"
-                          className="work-repo-push-btn"
+                          className="projects-repo-push-btn"
                     disabled={pushState.active || pushState.repoProgress.get(repoId) === 'pushing' || !canPushProject}
                           onClick={() => void handlePushRepo(repoId, repoTitle)}
                           title={!canPushProject ? capabilityReason : 'Push this repo'}
                         >
-                          <span className="work-repo-push-btn__label">
+                          <span className="projects-repo-push-btn__label">
                             {pushState.repoProgress.get(repoId) === 'pushing' ? 'Pushing...' : <><Icon name="push" /> Push</>}
                           </span>
                         </button>
@@ -1432,13 +1431,13 @@ export function WorkOverviewView({
                   />
                 )}
                 overlays={isSettingsOpen ? (
-                  <div className="work-settings-overlay" role="dialog" aria-modal="true" aria-labelledby="work-repo-settings-title">
-                    <div className="work-settings-modal">
-                      <div className="work-settings-modal__header">
-                        <h4 id="work-repo-settings-title">Repo settings</h4>
+                  <div className="projects-settings-overlay" role="dialog" aria-modal="true" aria-labelledby="projects-repo-settings-title">
+                    <div className="projects-settings-modal">
+                      <div className="projects-settings-modal__header">
+                        <h4 id="projects-repo-settings-title">Repo settings</h4>
                         <button
                           type="button"
-                          className="work-settings-modal__close"
+                          className="projects-settings-modal__close"
                           aria-label="Close repo settings"
                           onClick={() => setSettingsOpenFor(null)}
                         >
@@ -1530,7 +1529,7 @@ export function WorkOverviewView({
                   </div>
                 ) : undefined}
               >
-                  <div className="work-detail__controls">
+                  <div className="projects-detail__controls">
                     <input
                       type="search"
                       className="repo-card__filter"
@@ -1580,12 +1579,12 @@ export function WorkOverviewView({
                                       `${repoOperationPath}/branches/${encodeURIComponent(branchName)}/commits`,
                                     );
 
-                                    const writeCompare = (from: string | null, to: string | null, mode: WorkCompareMode = compareMode) => {
+                                    const writeCompare = (from: string | null, to: string | null, mode: RepoCompareMode = compareMode) => {
                                       if (!canCompare && (from !== null || to !== null)) return;
                       setCompareFrom(from);
                       setCompareTo(to);
                       setCompareMode(mode);
-                      updateWorkHash({
+                      updateProjectsRoute({
                         repo: repoId,
                         branch: branchName || null,
                         compare: from ? `${from}..${to ?? ''}` : null,
@@ -1595,18 +1594,18 @@ export function WorkOverviewView({
 
                     const selectBranch = (nextBranchName: string) => {
                       setSelectedBranches((prev) => ({ ...prev, [repoId]: nextBranchName }));
-                      updateWorkHash({ repo: repoId, branch: nextBranchName, commit: null });
+                      updateProjectsRoute({ repo: repoId, branch: nextBranchName, commit: null });
                     };
 
-                    const selectCommit = (commit: WorkCommit) => {
+                    const selectCommit = (commit: RepoCommit) => {
                       setSelectedCommits((prev) => ({
                         ...prev,
                         [commitKey(repoId, branchName)]: commit.hash,
                       }));
-                      updateWorkHash({ repo: repoId, branch: branchName, commit: commit.hash });
+                      updateProjectsRoute({ repo: repoId, branch: branchName, commit: commit.hash });
                     };
 
-                    const addCommitToCompare = (commit: WorkCommit) => {
+                    const addCommitToCompare = (commit: RepoCommit) => {
                       if (!compareFrom || (compareFrom && compareTo)) {
                         writeCompare(commit.hash, null);
                         return;
@@ -1617,8 +1616,8 @@ export function WorkOverviewView({
                     };
 
                     return (
-                      <div className="work-project-browser">
-                        <aside className="work-branch-browser" aria-label="Branches">
+                      <div className="projects-project-browser">
+                        <aside className="projects-branch-browser" aria-label="Branches">
                           {branches.length === 0 ? (
                             <div className="empty-state">
                               {hasActiveFilters || perRepoFilters[repoId]
@@ -1634,13 +1633,13 @@ export function WorkOverviewView({
                                 <button
                                   key={`${repoId}:branch:${name}`}
                                   type="button"
-                                  className={`work-branch-button${selected ? ' work-branch-button--active' : ''}`}
+                                  className={`projects-branch-button${selected ? ' projects-branch-button--active' : ''}`}
                                   onClick={() => selectBranch(name)}
                                 >
                                   <StatusIndicator entry={STATES.branch[status]} display="icon" />
-                                  <span className="work-branch-button__main">
-                                    <span className="work-branch-button__name">{name}</span>
-                                    <span className="work-branch-button__meta">
+                                  <span className="projects-branch-button__main">
+                                    <span className="projects-branch-button__name">{name}</span>
+                                    <span className="projects-branch-button__meta">
                                       {isProtectedBranch(branch) ? 'protected' : `+${branch.ahead_default ?? 0} / -${branch.behind_default ?? 0}`}
                                       {isDirty(branch) ? ' dirty' : ''}
                                     </span>
@@ -1650,10 +1649,10 @@ export function WorkOverviewView({
                             })
                           )}
                         </aside>
-                        <section className="work-commit-browser" aria-label="Commits">
+                        <section className="projects-commit-browser" aria-label="Commits">
                           {activeBranch ? (
                             <>
-                              <div className="work-commit-toolbar">
+                              <div className="projects-commit-toolbar">
                                 <div>
                                   <h4>{branchName}</h4>
                                   <span className="text-muted">
@@ -1666,7 +1665,7 @@ export function WorkOverviewView({
                                         : 'No commit history loaded'}
                                   </span>
                                 </div>
-                                <div className="work-commit-toolbar__actions">
+                                <div className="projects-commit-toolbar__actions">
                                   <button
                                     type="button"
                                     className="btn btn--xs"
@@ -1687,19 +1686,19 @@ export function WorkOverviewView({
                                   </button>
                                 </div>
                               </div>
-                              <div className="work-compare-tray" aria-label="Compare tray">
-                                <div className="work-compare-tray__endpoints">
+                              <div className="projects-compare-tray" aria-label="Compare tray">
+                                <div className="projects-compare-tray__endpoints">
                                   <span>{compareFrom ? compareFrom.slice(0, 12) : 'Select first commit'}</span>
                                   <span aria-hidden="true">..</span>
                                   <span>{compareTo ? compareTo.slice(0, 12) : 'Select second commit'}</span>
                                 </div>
-                                <div className="work-compare-tray__actions">
+                                <div className="projects-compare-tray__actions">
                                   <NativeSelect
-                                    className="work-compare-tray__mode"
+                                    className="projects-compare-tray__mode"
                                     value={compareMode}
                                     disabled={!canCompare}
                                     title={!canCompare ? capabilityReason : undefined}
-                                    onChange={(event) => writeCompare(compareFrom, compareTo, event.currentTarget.value as WorkCompareMode)}
+                                    onChange={(event) => writeCompare(compareFrom, compareTo, event.currentTarget.value as RepoCompareMode)}
                                   >
                                     <option value="merge-base">Merge base</option>
                                     <option value="range">Range</option>
@@ -1732,40 +1731,40 @@ export function WorkOverviewView({
                               ) : loadState?.loading && !commitPage ? (
                                 <div className="empty-state">Loading commits...</div>
                               ) : (
-                                <div className="work-commit-layout">
-                                  <div className="work-commit-list" role="list" aria-label={`${branchName} commits`}>
+                                <div className="projects-commit-layout">
+                                  <div className="projects-commit-list" role="list" aria-label={`${branchName} commits`}>
                                     {(commitPage?.commits ?? []).map((commit) => {
                                       const selected = selectedCommit?.hash === commit.hash;
                                       return (
                                         <button
                                           key={commit.hash}
                                           type="button"
-                                          className={`work-commit-row work-commit-row--${commit.classification}${selected ? ' work-commit-row--active' : ''}`}
+                                          className={`projects-commit-row projects-commit-row--${commit.classification}${selected ? ' projects-commit-row--active' : ''}`}
                                           onClick={() => selectCommit(commit)}
                                         >
-                                          <span className="work-commit-row__marker" aria-hidden="true" />
-                                          <span className="work-commit-row__main">
-                                            <span className="work-commit-row__message">{commit.message || commit.short_hash}</span>
-                                            <span className="work-commit-row__meta">
+                                          <span className="projects-commit-row__marker" aria-hidden="true" />
+                                          <span className="projects-commit-row__main">
+                                            <span className="projects-commit-row__message">{commit.message || commit.short_hash}</span>
+                                            <span className="projects-commit-row__meta">
                                               {commit.short_hash} · {commit.author} · {formatRelativeTime(commit.date, { empty: '\u2014' })}
                                             </span>
                                           </span>
-                                          <span className="work-commit-row__class">{classificationLabel(commit)}</span>
+                                          <span className="projects-commit-row__class">{classificationLabel(commit)}</span>
                                         </button>
                                       );
                                     })}
                                   </div>
-                                  <div className="work-commit-detail">
+                                  <div className="projects-commit-detail">
                                     {selectedCommit ? (
                                       <>
-                                        <div className="work-commit-detail__header">
+                                        <div className="projects-commit-detail__header">
                                           <div>
                                             <h4>{selectedCommit.message || selectedCommit.short_hash}</h4>
                                             <span className="text-muted">
                                               {selectedCommit.hash} · {selectedCommit.author} · {selectedCommit.date}
                                             </span>
                                           </div>
-                                          <div className="work-commit-detail__actions">
+                                          <div className="projects-commit-detail__actions">
                                             <button
                                               type="button"
                                               className="btn btn--xs"
@@ -1789,7 +1788,7 @@ export function WorkOverviewView({
                                             </button>
                                           </div>
                                         </div>
-                                        <dl className="work-commit-detail__facts">
+                                        <dl className="projects-commit-detail__facts">
                                           <div>
                                             <dt>Class</dt>
                                             <dd>{classificationLabel(selectedCommit)}</dd>
@@ -1806,8 +1805,8 @@ export function WorkOverviewView({
                                   </div>
                                 </div>
                               )}
-                              <section className="work-compare-output" aria-label="Compare result">
-                                <div className="work-compare-output__header">
+                              <section className="projects-compare-output" aria-label="Compare result">
+                                <div className="projects-compare-output__header">
                                   <h4>Compare</h4>
                                   {canCompare && compareResult ? <span className="text-muted">{compareResult.range}</span> : null}
                                 </div>
@@ -1822,10 +1821,10 @@ export function WorkOverviewView({
                                 ) : compareResult && selectedRepo ? (
                                   <ChangeList
                                     files={compareResult.files}
-                                    scope={`work:${selectedRepo.repoId}`}
+                                    scope={`projects:${selectedRepo.repoId}`}
                                     revision={`${compareResult.comparison.merge_base_sha}:${compareResult.comparison.head_sha}`}
                                     ariaLabel="Projects compare diff"
-                                    loadFile={(file, _index, signal) => getWorkDiffFile(selectedRepo.repoId, compareResult.comparison, file, signal)}
+                                    loadFile={(file, _index, signal) => getRepoDiffFile(selectedRepo.repoId, compareResult.comparison, file, signal)}
                                   />
                                 ) : (
                                   <div className="empty-state">Select two commits or a branch compare action.</div>
