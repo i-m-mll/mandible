@@ -5,7 +5,7 @@ import type { ArtifactSeriesSummary, BriefingGroup, ConversationSidebarConversat
 import type { EntitySort } from '../query/entity-sort';
 import { STATES } from '../components/shared/status';
 import type { AuthRequest } from '../views/auth';
-import { AUTH_TYPE_META } from '../views/auth-presentation';
+import { VOCABULARY } from '../components/shared/vocabulary';
 import { spaceTypeLabel } from '../views/spaces/SpaceTypeIndicator';
 import type { FeedbackCollection } from '../views/feedback/collection-model';
 import type { IssueRepoSummary, IssueSummary } from '../views/issues';
@@ -202,7 +202,7 @@ export const APPROVAL_DECLARATION: ProjectEntityDeclaration<AuthRequest> = {
       value: (request) => request.status ?? request.state ?? null,
     },
     {
-      key: 'type', label: 'Type', type: 'enum', ...vocabulary(AUTH_REQUEST_TYPES, Object.fromEntries(AUTH_REQUEST_TYPES.map((type) => [type, AUTH_TYPE_META[type].label])) as Record<(typeof AUTH_REQUEST_TYPES)[number], string>), select: 'many',
+      key: 'type', label: 'Type', type: 'enum', ...vocabulary(AUTH_REQUEST_TYPES, Object.fromEntries(AUTH_REQUEST_TYPES.map((type) => [type, VOCABULARY.authType[type].label])) as Record<(typeof AUTH_REQUEST_TYPES)[number], string>), select: 'many',
       filter: true, group: true, sort: false,
       value: (request) => request.type ?? 'merge',
     },
@@ -383,8 +383,8 @@ export function taskName(task: TaskInventoryItem): string {
   return task.source_kind === 'executor' ? task.task.display_name : task.reminder.revision.payload.message;
 }
 
-/** Executor tasks and Mandible's reminders. Neither is kept in projects: a reminder names its project as a badge. */
-export const TASK_DECLARATION: EntityDeclaration<TaskInventoryItem> = {
+/** Executor tasks and Mandible's reminders. A reminder is kept in its project; an executor task is in none. */
+export const TASK_DECLARATION: ProjectEntityDeclaration<TaskInventoryItem> = {
   entity: 'task',
   fields: [
     {
@@ -402,6 +402,7 @@ export const TASK_DECLARATION: EntityDeclaration<TaskInventoryItem> = {
   search: (task) => (task.source_kind === 'executor'
     ? [task.task.display_name, task.task.task_id, task.executor, task.task.management_mode]
     : [task.reminder.revision.payload.message, task.reminder.project_key, task.reminder.lifecycle]),
+  projects: (task) => (task.source_kind === 'mandible' ? [task.reminder.project_id] : []),
   naturalOrder: 'Inventory order',
   defaultSort: 'natural',
 };

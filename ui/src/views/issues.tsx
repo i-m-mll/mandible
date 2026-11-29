@@ -13,7 +13,7 @@ import { VIEW_SIDEBAR_GEOMETRY } from '../view-sidebar-geometry';
 import { LedgerIssueDetail, type LedgerIssueCloseResolution } from '../components/ledger/IssueDetail';
 import { DetailPaneNotice } from '../components/shared/DetailPaneNotice';
 import { SidebarSearchFilterHeader } from '../components/shared/SidebarSearchFilterHeader';
-import { SidebarItemBadge, SidebarItemRow } from '../components/shared/SidebarItemRow';
+import { SidebarItemRow } from '../components/shared/SidebarItemRow';
 import { SidebarArrangedList, useSidebarArrangement } from '../components/shared/SidebarArrangement';
 import { useSidebarFold } from '../components/shared/sidebar-fold';
 import { readPersistedViewState, usePersistedViewState } from '../hooks/usePersistedViewState';
@@ -497,7 +497,6 @@ export function IssuesView({
     filtered: parentFilter !== null || formatEntityFilter(issueQuery.model, issueQuery.filter)
       !== formatEntityFilter(issueQuery.model, parseEntityFilter(issueQuery.model, DEFAULT_ISSUES_FILTER)),
   });
-  const showRepoLabels = arrangement.groupBy !== 'project' && new Set(items.map((item) => item.repo.repo_id)).size > 1;
 
   const selectedIssueSummary = useMemo(() => {
     if (!selectedIssueId) return null;
@@ -875,7 +874,6 @@ export function IssuesView({
                   selected={selected}
                   onSelect={() => selectIssue(item.repo, item.issue.id)}
                   leading={<StatusIndicator entry={issueState(item.issue.status, item.issue.resolution)} display="icon" />}
-                  badges={showRepoLabels ? <SidebarItemBadge>{item.repo.repo_name}</SidebarItemBadge> : undefined}
                   actions={place.actions()}
                   reorder={place.reorder}
                   drag={place.drag}
