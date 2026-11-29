@@ -319,6 +319,11 @@ export function ProjectsView({
   const selectedBranches = selection.kind === 'none' ? undefined : branchesByRepo[selection.repo];
   const repoLinks = selectedRepo ? links.get(selectedRepo.id) ?? NO_BRANCH_LINKS : NO_BRANCH_LINKS;
 
+  const openProjectDialog = (repo: string, kind: ProjectDialogKind) => {
+    actions.selectOverview(repo);
+    setProjectDialog({ repo, kind });
+  };
+
   const main = (() => {
     if (selection.kind === 'none') return null;
     if (!selectedRepo) {
@@ -353,6 +358,9 @@ export function ProjectsView({
         key={selectedRepo.id}
         repo={selectedRepo}
         branch={branch}
+        branches={selectedBranches}
+        push={push}
+        onProjectDialog={(kind) => openProjectDialog(selectedRepo.id, kind)}
         links={repoLinks.get(branch.branch) ?? null}
         selection={selection}
         base={location.base}
@@ -417,10 +425,7 @@ export function ProjectsView({
           }}
           unavailable={(allowed) => unavailableReason(instance, allowed)}
           onCopy={copy}
-          onProjectDialog={(repo, kind) => {
-            actions.selectOverview(repo);
-            setProjectDialog({ repo, kind });
-          }}
+          onProjectDialog={openProjectDialog}
         />
         <section className="projects-detail" data-app-surface="main" aria-label="Project details">
           {main}

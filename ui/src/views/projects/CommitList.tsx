@@ -1,5 +1,5 @@
 import { StatusIndicator } from '@window-shell/react/indicators';
-import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useRef, useState, type ReactNode, type Ref } from 'react';
 
 import { getRepoBranchCommits, type RepoCommit, type RepoCommitDetail } from '../../api';
 import { Icon } from '../../components/icons/Icon';
@@ -126,6 +126,7 @@ export type CommitListProps = {
   generation: number;
   /** Whether this instance may read commits; the pane says why not. */
   readable: boolean;
+  columnRef?: Ref<HTMLElement>;
 };
 
 /** The commit column: commit search, the compare base, uncommitted changes, All changes, and the branch's commits. */
@@ -226,7 +227,7 @@ export function CommitList(props: CommitListProps): JSX.Element {
   ) : null;
 
   return (
-    <section className="projects-commits" aria-label="Commits">
+    <section className="projects-commits" aria-label="Commits" ref={props.columnRef}>
       <div className="projects-commits__fixed">
         {searchOpen ? (
           <div
