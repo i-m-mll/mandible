@@ -88,13 +88,16 @@ import { DetailPaneShell } from '../components/shared/DetailPaneShell';
 import { TerminalPane } from '../components/console/TerminalPane';
 import { ManagedConversationStopButton, ManagedConversationControlActions, ManagedConversationControlFields, useManagedConversationControlState } from '../chat/ManagedConversationControls';
 import { IssuePill } from '../components/shared/IssuePill';
+import { useSessionOverview } from '../session/useSessionOverview';
 import {
   ChatOverlay,
   ChatFailureNotice,
   NewChatProviderPicker,
-  ChatActivity,
-  ChatPreview,
-  ChatSessionOverview,
+  ChatAgents,
+  ChatIssues,
+  entityTab,
+  overviewTab,
+  useEntityTitles,
   ChatEntityLinkBoundary,
   ChatSurface,
   ContextUsageRing,
@@ -108,7 +111,6 @@ import {
   chatSpawnFailureNotice,
   reduceNewChatDraft,
   type ChatPreviewTarget,
-  type ChatActivityItem,
   type ChatFailureNoticeModel,
   type NewChatDraft,
   type NewChatProvider,
@@ -137,6 +139,7 @@ import { chatItemIdentityKey, mergeProviderLiveProjection } from '../../../src/c
 import type { ChatItem } from '../../../src/parsers/types';
 import {
   CHAT_DETAIL_PREVIEW_MIN_WIDTH,
+  type AppRightSidebarDescriptor,
   useAppShell,
   useRegisterInitialRouteLoad,
   useRegisterAppRightSidebar,
@@ -182,7 +185,11 @@ import { sidebarGroupByOptions, type SidebarGroupBy } from '../components/shared
 import { CONVERSATION_DECLARATION, CONVERSATION_SOURCE_LABELS } from '../types/entity-metadata';
 import { ROUTE_DATA_FRESH_MS } from '../query/policy';
 import { StatusIndicator } from '@window-shell/react/indicators';
-import { stepState } from '../components/shared/status';
+import { sessionState, STATES, stepState } from '../components/shared/status';
+import type { PaneLayout } from '../pane-layout';
+import {
+  closeTab, composeLayout, keepEntityTab, previewEntity, splitLayout, useConversationEntityTabs, type ChatTabsState,
+} from '../chat/entity-tabs-state';
 
 // ── Toast notification ──
 
@@ -267,20 +274,8 @@ export function conversationLoadFailure(
   };
 }
 
-export type ConversationRightSidebarViewState = {
-  conversationId: string;
-  previewTarget: ChatPreviewTarget | null;
-  tab: 'overview' | 'preview' | 'activity';
-};
-
-export function scopeConversationRightSidebar(
-  conversationId: string,
-  state: ConversationRightSidebarViewState,
-): ConversationRightSidebarViewState {
-  return state.conversationId === conversationId
-    ? state
-    : { conversationId, previewTarget: null, tab: 'overview' };
-}
+/** The chat's right-area tabs that every conversation has, in their default order. */
+const CHAT_STATIC_TABS = ['issues', 'agents'] as const;
 
 type ChatDetailFrameProps = {
   state: ChatDetailState;
@@ -608,14 +603,6 @@ function getSessionTime(session: ConsoleSession): number {
   return session.started_at ?? session.created_at ?? 0;
 }
 
-function parseMetadata(json: string): Record<string, unknown> {
-  try {
-    return JSON.parse(json || '{}');
-  } catch {
-    return {};
-  }
-}
-
 type ChatSelection =
   | { type: 'conversation'; id: string }
   | { type: 'session'; id: string }
@@ -851,82 +838,6 @@ function formatActivityDuration(seconds: number | null): string | null {
   if (seconds == null) return null;
   if (seconds < 60) return `${seconds}s`;
   return `${Math.floor(seconds / 60)}m ${seconds % 60}s`;
-}
-
-function taskLabelFromBlock(block: ConversationBlock): string | null {
-  const metadata = parseMetadata(block.metadata_json);
-  if (metadata.tool_name !== 'Task') return null;
-  const input = metadata.tool_input;
-  if (!input || typeof input !== 'object') return null;
-  const record = input as Record<string, unknown>;
-  const description = typeof record.description === 'string' ? record.description.trim() : '';
-  const subagentType = typeof record.subagent_type === 'string' ? record.subagent_type.trim() : '';
-  return description || subagentType || null;
-}
-
-function buildSubagentActivityItems(
-  children: ConversationChild[],
-  parentBlocks: ConversationBlock[],
-  onNavigate: (id: string) => void,
-): ChatActivityItem[] {
-  const taskLabels = parentBlocks
-    .filter((block) => block.type === 'tool_use')
-    .map(taskLabelFromBlock)
-    .filter((label): label is string => Boolean(label));
-
-  return children.map((child, index) => {
-    const duration = formatActivityDuration(child.duration_seconds);
-    const meta = [
-      `${child.block_count} blocks`,
-      duration,
-      child.model,
-    ].filter((value): value is string => Boolean(value));
-    const fallbackLabel = child.agent_id ? `agent-${child.agent_id}` : stripMarkdownText(child.title) || 'Subagent';
-    return {
-      id: child.id,
-      icon: 'subagentActivity',
-      label: truncate(taskLabels[index] ?? fallbackLabel, 80),
-      status: child.status,
-      meta,
-      onActivate: () => onNavigate(child.id),
-    };
-  });
-}
-
-function formatCompactNumber(value: number | null | undefined): string | null {
-  if (value == null || !Number.isFinite(value)) return null;
-  if (value >= 1000) return `${Math.round(value / 1000)}k`;
-  return String(value);
-}
-
-function workflowActivityStatus(workflow: WorkflowRun): ChatActivityItem['status'] {
-  if (workflow.warnings.length > 0 || workflow.status === 'warning') return 'error';
-  if (workflow.status === 'failed') return 'error';
-  if (workflow.status === 'completed') return 'finished';
-  if (workflow.status === 'running') return 'active';
-  return 'waiting';
-}
-
-function buildWorkflowActivityItems(
-  workflows: WorkflowRun[],
-  onOpen: (id: string) => void,
-): ChatActivityItem[] {
-  return workflows.map((workflow) => {
-    const progress = `${workflow.completed_workers}/${workflow.total_workers}`;
-    const tokens = formatCompactNumber(workflow.total_tokens);
-    return {
-      id: workflow.id,
-      icon: 'workflow',
-      label: truncate(workflow.workflow_name || workflow.provider_run_id, 80),
-      status: workflowActivityStatus(workflow),
-      meta: [
-        progress,
-        tokens ? `${tokens} tok` : null,
-        workflow.warnings.length > 0 ? 'warning' : null,
-      ].filter((value): value is string => Boolean(value)),
-      onActivate: () => onOpen(workflow.id),
-    };
-  });
 }
 
 function WorkflowRunDialog({
@@ -1264,11 +1175,6 @@ export function ConversationDetail({
   const [control, setControl] = useState<ConversationControlSnapshot | null>(null);
   const [liveProjection, setLiveProjection] = useState<ProviderLiveProjection | null>(null);
   const pendingDurableReconciliationsRef = useRef<Array<Extract<ProviderAdapterEvent, { kind: 'durable-reconciliation' }>>>([]);
-  const [rightSidebarViewState, setRightSidebarViewState] = useState<ConversationRightSidebarViewState>({
-    conversationId,
-    previewTarget: null,
-    tab: 'overview',
-  });
   const [rightSidebarState, updateRightSidebarState] = useAppRightSidebarState('chat', { open: true, width: 420 }, {
     minWidth: CHAT_DETAIL_PREVIEW_MIN_WIDTH,
   });
@@ -1662,22 +1568,25 @@ export function ConversationDetail({
     if (notFound) onUnavailable?.(conversationId);
   }, [conversationId, notFound, onUnavailable]);
 
-  const currentRightSidebarViewState = scopeConversationRightSidebar(conversationId, rightSidebarViewState);
-
-  useEffect(() => {
-    if (rightSidebarViewState.conversationId !== conversationId) {
-      setRightSidebarViewState({ conversationId, previewTarget: null, tab: 'overview' });
-    }
-  }, [conversationId, rightSidebarViewState.conversationId]);
+  const [entityTabs, setEntityTabs] = useConversationEntityTabs(conversationId);
+  const chatTabs = useMemo((): ChatTabsState => ({
+    layout: rightSidebarState.layout, entity: entityTabs, entityPane: rightSidebarState.entityPane,
+  }), [entityTabs, rightSidebarState.entityPane, rightSidebarState.layout]);
+  const composedLayout = useMemo(() => composeLayout(chatTabs.layout, chatTabs.entity, CHAT_STATIC_TABS), [chatTabs]);
+  const changeChatTabs = useCallback((next: ChatTabsState, open?: boolean) => {
+    if (next.entity !== chatTabs.entity) setEntityTabs(next.entity);
+    updateRightSidebarState({ layout: next.layout, entityPane: next.entityPane, ...open !== undefined && { open } });
+  }, [chatTabs.entity, setEntityTabs, updateRightSidebarState]);
+  const changeComposedLayout = useCallback((layout: PaneLayout) => {
+    changeChatTabs(splitLayout(layout, chatTabs));
+  }, [changeChatTabs, chatTabs]);
 
   const previewInRightSidebar = useCallback((target: ChatPreviewTarget) => {
-    setRightSidebarViewState(() => ({
-      conversationId,
-      previewTarget: target,
-      tab: 'preview',
-    }));
-    updateRightSidebarState({ open: true });
-  }, [conversationId, updateRightSidebarState]);
+    const entity = previewEntity(chatTabs.entity, target, chatTabs.entityPane);
+    changeChatTabs(splitLayout(composeLayout(chatTabs.layout, entity, CHAT_STATIC_TABS), { ...chatTabs, entity }), true);
+  }, [changeChatTabs, chatTabs]);
+
+  const entityTitles = useEntityTitles(entityTabs.tabs);
 
   useEffect(() => {
     const initialSelection = restoredScope.current !== conversationId;
@@ -1973,61 +1882,58 @@ export function ConversationDetail({
     [historyEvents, liveProjection, control],
   );
   const providerStreaming = conversationExecutionState(control).isExecuting;
-  const activityItems = useMemo(
-    () => [
-      ...buildSubagentActivityItems(conversation?.children ?? [], blocks, navigateFromActivity),
-      ...buildWorkflowActivityItems(workflows, setActiveWorkflowId),
-    ],
-    [blocks, conversation?.children, navigateFromActivity, workflows],
-  );
-  const rightSidebarDescriptor = useMemo(() => conversation ? ({
+  const overviewSessionRef = control?.conversation_id === conversationId
+    ? control.provider_session_id ?? conversation?.session_id ?? null
+    : conversation?.session_id ?? null;
+  const sessionOverview = useSessionOverview(rightSidebarState.open ? overviewSessionRef : null);
+  const rightSidebarDescriptor = useMemo((): AppRightSidebarDescriptor | null => conversation ? ({
     id: 'chat-right-sidebar',
-    kind: 'tabs' as const,
     ariaLabel: 'Chat sidebar',
     open: rightSidebarState.open,
     width: rightSidebarState.width,
     minWidth: CHAT_DETAIL_PREVIEW_MIN_WIDTH,
     maxWidth: 720,
-    onOpenChange: (open: boolean) => updateRightSidebarState({ open }),
-    onWidthChange: (width: number) => updateRightSidebarState({ width }),
-    activeTab: currentRightSidebarViewState.tab,
-    onActiveTabChange: (tab: string) => setRightSidebarViewState((current) => ({
-      ...(current.conversationId === conversationId ? current : { conversationId, previewTarget: null, tab: 'overview' as const }),
-      tab: tab === 'preview' ? 'preview' : tab === 'activity' ? 'activity' : 'overview',
-    })),
+    onOpenChange: (open) => updateRightSidebarState({ open }),
+    onWidthChange: (width) => updateRightSidebarState({ width }),
+    layout: composedLayout,
+    onLayoutChange: changeComposedLayout,
     tabs: [
-      {
-        id: 'overview',
-        label: 'Session Overview',
-        tooltip: 'Session Overview',
-        icon: <Icon name="conversationOverview" size={18} />,
-        scrollOwner: 'detail' as const,
-        content: <ChatSessionOverview
-          providerSessionId={control?.conversation_id === conversationId
-            ? control.provider_session_id ?? conversation.session_id ?? null
-            : conversation.session_id ?? null}
+      overviewTab(sessionOverview, (overview) => {
+        const count = overview.issues.items.length;
+        return count === 0 ? null : { text: String(count) };
+      }, {
+        id: 'issues',
+        label: 'Issues',
+        icon: 'issues',
+        scrollOwner: 'detail',
+        content: <ChatIssues load={sessionOverview} linkAction={chatEntityLinkAction} onPreview={previewInRightSidebar} />,
+      }),
+      overviewTab(sessionOverview, (overview) => {
+        const descendants = overview.children.items;
+        const count = descendants.length + workflows.length;
+        if (count === 0) return null;
+        const live = descendants.some(child => sessionState(child.liveness) === STATES.session.live)
+          || workflows.some(run => stepState(run.status) === STATES.step.running);
+        return { text: String(count), ...(live ? { state: STATES.step.running } : {}) };
+      }, {
+        id: 'agents',
+        label: 'Agents',
+        icon: 'subagentActivity',
+        scrollOwner: 'detail',
+        content: <ChatAgents
+          load={sessionOverview}
+          runs={workflows}
+          onOpenRun={setActiveWorkflowId}
           conversationId={conversationId}
-          managedConversation={{ conversation, control, spawn: creationReceipt ?? null }}
+          onOpenConversation={navigateFromActivity}
         />,
-      },
-      {
-        id: 'preview',
-        label: 'Preview',
-        tooltip: 'Preview',
-        icon: <Icon name="preview" size={18} />,
-        scrollOwner: 'detail' as const,
-        content: <ChatPreview target={currentRightSidebarViewState.previewTarget} />,
-      },
-      {
-        id: 'activity',
-        label: 'Activity',
-        tooltip: 'Activity',
-        icon: <Icon name="conversationActivity" size={18} />,
-        scrollOwner: 'detail' as const,
-        content: <ChatActivity items={activityItems} />,
-      },
+      }),
+      ...entityTabs.tabs.map(tab => entityTab(tab, entityTitles.get(tab.id), {
+        onKeep: () => setEntityTabs(keepEntityTab(entityTabs, tab.id)),
+        onClose: () => changeComposedLayout(closeTab(composedLayout, tab.id)),
+      })),
     ],
-  }) : null, [activityItems, conversation, conversationId, control, creationReceipt, currentRightSidebarViewState, rightSidebarState, updateRightSidebarState]);
+  }) : null, [changeComposedLayout, chatEntityLinkAction, composedLayout, conversation, conversationId, entityTabs, entityTitles, navigateFromActivity, previewInRightSidebar, rightSidebarState.open, rightSidebarState.width, sessionOverview, setEntityTabs, updateRightSidebarState, workflows]);
   useRegisterAppRightSidebar(rightSidebarDescriptor);
   const isReadOnlyChild = Boolean(conversation?.is_sidechain || conversation?.parent_conversation_id);
   const activeWorkflow = useMemo(

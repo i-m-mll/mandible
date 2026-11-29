@@ -5,7 +5,7 @@ import { custodyGate, responsibilityActor, sameResponsibilitySession, sessionRes
 import { describeCustodyHolder } from "../work-unit-custody.js";
 import type { LedgerReader } from "../ledger-reads/index.js";
 import { existsSync } from "node:fs";
-import { WorkScanner } from "../work-scanner.js";
+import { RepoScanner } from "../repo-scanner.js";
 import { getDb, type Db } from "../db.js";
 import { commentCarriesInterfaceNotes } from "../interface-notes/read.js";
 import { tableExists } from "../db-introspection.js";
@@ -881,12 +881,12 @@ interface ResolvedRouteIssue {
 
 function resolveIssueDetailForRoute(
   db: Db,
-  workScanner: WorkScanner,
+  repoScanner: RepoScanner,
   repoIdParam: string,
   issueId: string,
 ): { ok: true; resolved: ResolvedRouteIssue } | { ok: false; status: 404 | 409 | 500; error: string } {
   try {
-    const result = getLedgerIssueDetailForRoute(db, workScanner, repoIdParam, issueId);
+    const result = getLedgerIssueDetailForRoute(db, repoScanner, repoIdParam, issueId);
     if (result.ok) {
       return {
         ok: true,
@@ -908,7 +908,7 @@ function resolveIssueDetailForRoute(
 // Bug: cbbb3d9 — deps extended with sessionManager for spawn-from-issue endpoint.
 export function registerIssueRoutes(
   server: IssueServer,
-  workScanner: WorkScanner,
+  repoScanner: RepoScanner,
   deps: {
     sessionRegistry?: import("../registry.js").SessionRegistry;
     sessionManager?: import("../session-manager.js").SessionManager;
@@ -950,7 +950,7 @@ export function registerIssueRoutes(
     }
     try {
       const summaries = await reader.run("issue_summaries", {
-        repos: workScanner.getRepos(),
+        repos: repoScanner.getRepos(),
         filters: { repo: repoFilter, project_id: projectFilter, status: statusFilter, resolution: resolutionFilter, label: labelFilter, has_notes: hasNotes },
       });
       sendJson(res, 200, summaries);
@@ -1500,7 +1500,7 @@ export function registerIssueRoutes(
       return;
     }
     const db = getDb();
-    const resolved = resolveLedgerIssueIdForRoute(db, workScanner, repoId, issueId);
+    const resolved = resolveLedgerIssueIdForRoute(db, repoScanner, repoId, issueId);
     if (!resolved.ok) {
       sendJson(res, resolved.status, { error: resolved.error });
       return;
@@ -2128,7 +2128,7 @@ export function registerIssueRoutes(
     const db = getDb();
     const result = resolveIssueDetailForRoute(
       db,
-      workScanner,
+      repoScanner,
       repoIdParam,
       issueId,
     );
@@ -2153,7 +2153,7 @@ export function registerIssueRoutes(
     const db = getDb();
     const resolvedIssue = resolveIssueDetailForRoute(
       db,
-      workScanner,
+      repoScanner,
       repoIdParam,
       issueIdParam,
     );
@@ -2271,10 +2271,10 @@ export function registerIssueRoutes(
     let branchInfo: Record<string, unknown> | null = null;
     const branch = workUnitRow?.branch;
     if (typeof branch === "string" && branch) {
-      const scannerRepos = workScanner.getRepos();
+      const scannerRepos = repoScanner.getRepos();
       const scannerRepo = scannerRepos.find((r) => r.id === repoId);
       if (scannerRepo) {
-        const branches = workScanner.getBranches(scannerRepo.root);
+        const branches = repoScanner.getBranches(scannerRepo.root);
         const branchData = branches.find((b) => b.branch === branch);
         if (branchData) {
           branchInfo = {
@@ -2306,7 +2306,7 @@ export function registerIssueRoutes(
     const db = getDb();
     const resolvedIssue = resolveIssueDetailForRoute(
       db,
-      workScanner,
+      repoScanner,
       repoIdParam,
       issueId,
     );
@@ -2337,7 +2337,7 @@ export function registerIssueRoutes(
   // Resume the explicitly selected assignment; this action never transfers custody.
   server.post("/api/issues/:repoId/:issueId/spawn", managedSessionRoute(async (req, res) => {
     const db = getDb();
-    const resolved = resolveIssueDetailForRoute(db, workScanner, getParam(req, "repoId") ?? "", getParam(req, "issueId") ?? "");
+    const resolved = resolveIssueDetailForRoute(db, repoScanner, getParam(req, "repoId") ?? "", getParam(req, "issueId") ?? "");
     if (!resolved.ok) return sendJson(res, resolved.status, { error: resolved.error });
     const { repoId, issue } = resolved.resolved;
     const ledgerIssueId = resolveContextLedgerIssueId(db, issue.id, repoId);
@@ -2360,8 +2360,8 @@ export function registerIssueRoutes(
     if (conversations.length !== 1) return sendJson(res, 409, { error: "assigned_conversation_ambiguous" });
     const conversation = conversations[0];
     if (assignment.provider !== conversation.source) return sendJson(res, 409, { error: "assigned_provider_conflict" });
-    const repo = workScanner.getRepos().find(value => value.id === repoId);
-    const checkout = repo && typeof row.branch === "string" ? workScanner.getBranches(repo.root).find(value => value.branch === row.branch)?.worktree_path : null;
+    const repo = repoScanner.getRepos().find(value => value.id === repoId);
+    const checkout = repo && typeof row.branch === "string" ? repoScanner.getBranches(repo.root).find(value => value.branch === row.branch)?.worktree_path : null;
     if (!checkout || !existsSync(checkout)) return sendJson(res, 409, { error: "assigned_checkout_unavailable", message: "Restore the assigned branch checkout before resuming." });
     const control = deps?.conversationControl;
     if (!control) return sendJson(res, 503, { error: "conversation_controller_unavailable" });

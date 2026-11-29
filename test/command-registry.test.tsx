@@ -194,7 +194,7 @@ describe('keyboard shortcut editor', () => {
 
 /** The Control+digit chords each view had before the keybinding editor; a chord belongs to its view. */
 const VIEW_CHORDS = {
-  '1': 'console', '2': 'graph', '3': 'auth', '4': 'issues', '5': 'notifications', '6': 'work', '7': 'artifacts',
+  '1': 'console', '2': 'graph', '3': 'auth', '4': 'issues', '5': 'notifications', '6': 'projects', '7': 'artifacts',
   '9': 'settings', '0': 'logs',
 } as const;
 

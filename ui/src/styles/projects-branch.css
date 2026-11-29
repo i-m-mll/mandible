@@ -1,0 +1,161 @@
+/* Projects view: branch pane */
+
+/* The body does not scroll: the commit column and the changes scroll on their own. */
+.projects-branch__body {
+  display: flex;
+  overflow: hidden;
+  container: projects-branch / inline-size;
+}
+
+.projects-branch__layout {
+  display: grid;
+  grid-template-columns: clamp(280px, 30%, 340px) minmax(0, 1fr);
+  grid-template-rows: minmax(0, 1fr);
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+}
+
+.projects-branch__metadata {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+}
+
+.projects-commits {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  border-right: 1px solid var(--neutral-alpha-06);
+}
+
+.projects-commits__fixed {
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  padding: var(--space-1) var(--space-2) 0;
+}
+
+.projects-commits__toolbar {
+  display: flex;
+  justify-content: flex-end;
+  min-height: 28px;
+  align-items: center;
+}
+
+.projects-commits__search .sidebar-search-filter {
+  padding: 0;
+}
+
+.projects-commits__list {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior-y: contain;
+  padding: 0 var(--space-2) var(--space-2);
+}
+
+.projects-commits__facts {
+  color: var(--text-muted);
+  font-size: var(--text-xs);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.projects-commits__base {
+  border-bottom: 1px solid var(--neutral-alpha-06);
+  border-radius: var(--radius-sm) var(--radius-sm) 0 0;
+}
+
+.projects-commits__sentinel {
+  height: 1px;
+}
+
+.projects-branch__changes {
+  min-width: 0;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior-y: contain;
+}
+
+.projects-changes {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  min-width: 0;
+  padding: var(--space-3) var(--detail-content-inline-inset) var(--space-5);
+}
+
+.projects-changes--busy {
+  opacity: 0.6;
+  transition: opacity 120ms ease 150ms;
+}
+
+.projects-changes__range {
+  display: flex;
+  align-items: baseline;
+  gap: var(--space-3);
+  min-width: 0;
+  font-variant-numeric: tabular-nums;
+}
+
+.projects-changes__ends {
+  font-family: var(--font-mono);
+  color: var(--text-secondary);
+  white-space: nowrap;
+}
+
+.projects-changes__commit {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  min-width: 0;
+}
+
+.projects-changes__subject {
+  margin: 0;
+  font-size: var(--text-md);
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.projects-changes__facts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  color: var(--text-muted);
+  font-size: var(--text-xs);
+}
+
+.projects-changes__facts > span:first-child {
+  font-family: var(--font-mono);
+}
+
+.projects-changes__body {
+  margin-top: var(--space-1);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  color: var(--text-secondary);
+  font-size: var(--text-sm);
+}
+
+/* Narrow: the commit column becomes a strip about five rows tall above the changes. */
+@container projects-branch (max-width: 759px) {
+  .projects-branch__layout {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: auto minmax(0, 1fr);
+  }
+
+  .projects-commits {
+    border-right: 0;
+    border-bottom: 1px solid var(--neutral-alpha-06);
+  }
+
+  .projects-commits__list {
+    flex: none;
+    max-height: calc(5 * 46px);
+  }
+}

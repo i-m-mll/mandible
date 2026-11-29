@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, expect, it } from 'vitest';
-import { WorkScanner } from '../src/work-scanner.js';
+import { RepoScanner } from '../src/repo-scanner.js';
 import type { Db } from '../src/db.js';
 
 import { createMigratedDb } from './helpers/ledger-fixtures.js';
@@ -28,7 +28,7 @@ it('cancels an in-flight repository probe and drains before the database closes'
       return { run: () => ({ changes: 0 }), get: () => undefined, all: () => sql.includes('FROM work_repos') ? [{ id: 'test', root, name: 'test', default_branch: 'main', dir_exists: 1, excluded: 0, user_modified: 0, last_scanned_at: null }] : [] };
     },
   } as unknown as Db;
-  const scanner = new WorkScanner({ db, repo_roots: [root], config_path: path.join(root, 'repos.json'), on_event() {} });
+  const scanner = new RepoScanner({ db, repo_roots: [root], config_path: path.join(root, 'repos.json'), on_event() {} });
   const previousPath = process.env.PATH;
   const previousMarker = process.env.SCANNER_PROBE_MARKER;
   process.env.PATH = `${bin}${path.delimiter}${previousPath}`;
@@ -59,7 +59,7 @@ it('keeps timers responsive during slow Git and preserves the snapshot after a s
   git(['-c', 'user.name=Scanner Test', '-c', 'user.email=scanner@example.invalid', '-c', 'commit.gpgsign=false', 'commit', '--allow-empty', '-m', 'initial']);
   git(['branch', 'topic/slash']);
   const db = createMigratedDb();
-  const scanner = new WorkScanner({ db, repo_roots: [repo], config_path: path.join(root, 'repos.json'), on_event() {} });
+  const scanner = new RepoScanner({ db, repo_roots: [repo], config_path: path.join(root, 'repos.json'), on_event() {} });
   const bin = path.join(root, 'bin'); fs.mkdirSync(bin);
   const marker = path.join(root, 'status-pid');
   const wrapper = path.join(bin, 'git');

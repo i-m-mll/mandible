@@ -20,7 +20,7 @@ import { registerAuthRoutes } from "../src/routes/auth.js";
 import { registerProjectRoutes } from "../src/routes/projects.js";
 import { Router } from "../src/server.js";
 import { getOperator } from "../src/users/store.js";
-import { WorkScanner } from "../src/work-scanner.js";
+import { RepoScanner } from "../src/repo-scanner.js";
 import { MERGE_CHANGE_MESSAGE } from "./helpers/auth-delivery-fixtures.js";
 import {
   configureSigningCredential, createLedgerIssue, createMigratedDb, createNoopHookManager, git,
@@ -34,7 +34,7 @@ let root: string;
 let repo: string;
 let db: ReturnType<typeof createMigratedDb>;
 let queue: AuthQueue | undefined;
-let scanner: WorkScanner | undefined;
+let scanner: RepoScanner | undefined;
 
 beforeEach(() => {
   root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "mandible-unborn-")));
@@ -76,7 +76,7 @@ it("creates the protected branch of a newly registered unborn repository from th
   // The tracked-repository list exists and predates the project, as on a configured machine.
   const reposJson = path.join(root, "repos.json");
   fs.writeFileSync(reposJson, JSON.stringify({ repos: [] }));
-  scanner = new WorkScanner({ db, config_path: reposJson, config_root: root });
+  scanner = new RepoScanner({ db, config_path: reposJson, config_root: root });
   registerProjectRoutes(router, null);
   const call = (method: "POST", url: string, body: Record<string, unknown>) =>
     router.invoke({ method, url, body, credential: token, transport: "http" });

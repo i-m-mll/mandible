@@ -3,19 +3,22 @@ import { afterEach, expect, it, vi } from 'vitest';
 import { useState } from 'react';
 import { act, cleanup, fireEvent, render, screen } from './helpers/dom';
 import { AppHoverTips, appTip } from '../ui/src/components/shared/AppHoverTips';
-import { AppRightSidebarHeaderControls } from '../ui/src/app-shell';
+import { AppRightSidebarSurface } from '../ui/src/app-shell';
+import { SINGLE_PANE, type PaneLayout } from '../ui/src/pane-layout';
 
 afterEach(() => { cleanup(); vi.useRealTimers(); });
 
-it('uses shared quick tips on actual right-sidebar header tabs while retaining tab semantics and navigation', async () => {
+it('uses shared quick tips on the right sidebar pane tabs while retaining tab semantics and navigation', async () => {
   function Header() {
-    const [activeTab, onActiveTabChange] = useState('info');
-    return <><AppHoverTips /><AppRightSidebarHeaderControls descriptor={{ id: 'review', kind: 'tabs', ariaLabel: 'Review details',
-      open: true, width: 360, onOpenChange: () => undefined, onWidthChange: () => undefined,
-      activeTab, onActiveTabChange, tabs: [
-        { id: 'info', label: 'Info', tooltip: 'Review information', icon: <span>I</span>, content: null },
-        { id: 'diff', label: 'Diff', tooltip: 'Review changes', icon: <span>D</span>, content: null },
-      ] }} /></>;
+    const [layout, onLayoutChange] = useState<PaneLayout>(SINGLE_PANE);
+    return <><AppHoverTips /><AppRightSidebarSurface onOpenChange={() => undefined} onPreviewWidth={() => undefined}
+      layout={{ open: true, size: 360, min: 300, max: 720, presentation: 'dock' }}
+      descriptor={{ id: 'review', ariaLabel: 'Review details',
+        open: true, width: 360, onOpenChange: () => undefined, onWidthChange: () => undefined,
+        layout, onLayoutChange, tabs: [
+          { id: 'info', label: 'Info', icon: 'info', content: null },
+          { id: 'diff', label: 'Diff', icon: 'diff', content: null },
+        ] }} /></>;
   }
   render(<Header />);
   const info = screen.getByRole('tab', { name: 'Info' });
@@ -26,9 +29,9 @@ it('uses shared quick tips on actual right-sidebar header tabs while retaining t
   expect(info.tabIndex).toBe(0); expect(diff.tabIndex).toBe(-1);
   expect(info.hasAttribute('title')).toBe(false); expect(diff.hasAttribute('title')).toBe(false);
   act(() => info.focus());
-  await screen.findByText('Review information', { selector: '[role=tooltip]' });
+  await screen.findByText('Info', { selector: '[role=tooltip]' });
   fireEvent.keyDown(info, { key: 'ArrowRight' });
-  await screen.findByText('Review changes', { selector: '[role=tooltip]' });
+  await screen.findByText('Diff', { selector: '[role=tooltip]' });
   expect(document.activeElement).toBe(diff);
   expect(diff.getAttribute('aria-selected')).toBe('true');
   expect(diff.tabIndex).toBe(0); expect(info.tabIndex).toBe(-1);

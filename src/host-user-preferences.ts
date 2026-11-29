@@ -110,10 +110,14 @@ function normalizeSidebarCategories(value: unknown): SidebarCategory[] | null {
   return result;
 }
 
+/** Views whose pins referred to rows that no longer exist; their saved pins are dropped. */
+const RETIRED_SIDEBAR_PIN_VIEWS: ReadonlySet<string> = new Set(["work"]);
+
 export function normalizeSidebarOrderPreferenceValue(value: unknown): SidebarOrderPreferenceValue | null {
   if (!isRecord(value) || !isRecord(value.pins)) return null;
   const pins: Partial<Record<SidebarPinView, string[]>> = {};
   for (const [view, ids] of Object.entries(value.pins)) {
+    if (RETIRED_SIDEBAR_PIN_VIEWS.has(view)) continue;
     if (!(SIDEBAR_PIN_VIEWS as readonly string[]).includes(view)) return null;
     const normalized = normalizeOrderedSidebarIds(ids);
     if (normalized === null) return null;
@@ -130,6 +134,7 @@ export function normalizeSidebarOrderPreferenceValue(value: unknown): SidebarOrd
   if (value.categories !== undefined) {
     if (!isRecord(value.categories)) return null;
     for (const [view, list] of Object.entries(value.categories)) {
+      if (RETIRED_SIDEBAR_PIN_VIEWS.has(view)) continue;
       if (!(SIDEBAR_PIN_VIEWS as readonly string[]).includes(view)) return null;
       const normalized = normalizeSidebarCategories(list);
       if (normalized === null) return null;

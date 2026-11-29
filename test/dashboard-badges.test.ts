@@ -47,7 +47,7 @@ describe("dashboard badge aggregate", () => {
     expect(readDashboardBadgeCounts(db)).toEqual({
       auth: 2,
       notifications: 1,
-      work: 1,
+      projects: 1,
       briefing: 0,
       incidents: 0,
       tasks: 0,
@@ -95,7 +95,7 @@ describe("dashboard badge publisher", () => {
       observe: (observer: (type: MandibleEventType) => void) => { observers.push(observer); return () => undefined; },
       broadcast: (event: { data: unknown }) => { pushed.push(event.data); },
     };
-    let counts: DashboardBadgeCounts = { auth: 1, notifications: 0, work: 0, briefing: 0, incidents: 0, tasks: 0 };
+    let counts: DashboardBadgeCounts = { auth: 1, notifications: 0, projects: 0, briefing: 0, incidents: 0, tasks: 0 };
     const read = vi.fn(() => counts);
     attachDashboardBadgePublisher(sse as never, read, () => undefined);
     const emit = (type: MandibleEventType) => observers.forEach((observer) => observer(type));

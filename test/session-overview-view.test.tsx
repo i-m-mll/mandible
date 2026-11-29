@@ -4,6 +4,7 @@ import { render } from './helpers/notice-test-render';
 import { afterEach, expect, it, vi } from 'vitest';
 import { ApiError, getSessionOverview, type SessionOverview } from '../ui/src/api';
 import { SessionOverviewView } from '../ui/src/views/session-overview';
+import { SessionAgentList } from '../ui/src/session/SessionAgentList';
 
 vi.mock('../ui/src/api', async (importOriginal) => ({
   ...await importOriginal<typeof import('../ui/src/api')>(),
@@ -20,7 +21,7 @@ function overview(id: string): SessionOverview {
       started_at: null, ended_at: null, last_activity: null, process: null,
     },
     children: { items: [], truncated: false, depth_limit: 4, count_limit: 100 },
-    linked_issues: { items: [] }, work_units: { items: [], includes_descendants: true },
+    issues: { items: [] },
     conversations: { items: [], limit: 100 },
   };
 }
@@ -88,4 +89,18 @@ it('shows ambiguity for the current explicit target and preserves context on a d
   expect(params.get('sidebar')).toBe('hidden');
   expect(params.get('agent_session')).toBe('bound');
   expect(params.get('sentinel')).toBe('a&b+c');
+});
+
+it('lists each descendant directly under its parent, indented one level per generation', () => {
+  const session = overview('root').session;
+  const child = (id: string, parent_id: string, depth: number) => ({ ...session, id, parent_id, depth, task: null, model: null });
+  const { container } = render(<SessionAgentList
+    descendants={[child('a', 'root', 1), child('b', 'root', 1), child('a1', 'a', 2), child('b1', 'b', 2), child('a1x', 'a1', 3)]}
+    truncated={false}
+    limits={{ depth: 5, count: 100 }}
+    transcripts={[]}
+  />);
+  const rows = [...container.querySelectorAll<HTMLElement>('[data-session-id]')];
+  expect(rows.map((row) => row.dataset.sessionId)).toEqual(['a', 'a1', 'a1x', 'b', 'b1']);
+  expect(rows.map((row) => row.style.getPropertyValue('--session-list-depth'))).toEqual(['0', '1', '2', '0', '1']);
 });

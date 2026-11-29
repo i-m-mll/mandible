@@ -9,7 +9,7 @@ import { daemonStderrLogPath, getDaemonLogger } from "../daemon-log.js";
 import { parseUiNoticePost } from "../ui-notice.js";
 import { broadcast } from "../sse.js";
 import type { RequestLike, RouteRegistrar } from "../server.js";
-import type { WorkScanner } from "../work-scanner.js";
+import type { RepoScanner } from "../repo-scanner.js";
 import { queryNumber, queryString, readBody, sendJson } from "./http.js";
 import { parseJsonObject } from "../row-coerce.js";
 
@@ -161,7 +161,7 @@ function completeTailLines(chunks: Buffer[], discardPartialFirstLine: boolean): 
   return lines.filter((line: string) => line.trim());
 }
 
-export function registerSystemRoutes(server: RouteRegistrar, workScanner: WorkScanner, db?: Db): void {
+export function registerSystemRoutes(server: RouteRegistrar, repoScanner: RepoScanner, db?: Db): void {
   // GET /api/system/logs — query daemon_log when available, with stderr file fallback.
   // Query params:
   //   levels = debug,info | warn | error     (exact level multiselect)
@@ -274,7 +274,7 @@ export function registerSystemRoutes(server: RouteRegistrar, workScanner: WorkSc
     }
 
     // Verify the path is under a known repo root
-    const repos = workScanner.getRepos();
+    const repos = repoScanner.getRepos();
     const knownRoots = repos.map((repo) => {
       try {
         return fs.realpathSync(repo.root);

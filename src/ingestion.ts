@@ -53,6 +53,7 @@ import { ConversationSourceChangedError, ConversationSourceStore } from "./conve
 import { CURRENT_CONVERSATION_SOURCE_EPOCHS } from "./conversations/source-types.js";
 import { readConversationSourceReadiness, type ConversationSourceReadiness } from "./conversations/source-readiness.js";
 import { backfillConversationLineageOnce } from "./conversations/lineage-backfill.js";
+import { backfillSubagentSpawnTasksOnce } from "./conversations/spawn-task-backfill.js";
 import { sparseConversationBlockId, getConversationStructureCache } from "./conversations/structure-cache.js";
 
 // --- Watch configuration ---
@@ -2217,6 +2218,7 @@ function mergeAppendConversationMetadata(
     parent: result.parent,
     opening: result.opening,
     createdByAgent: result.createdByAgent,
+    spawnTasks: result.spawnTasks,
     blocks: result.blocks,
     ...(result.providerTitle ? { providerTitle: result.providerTitle } : {}),
     ...(result.providerTitleSource ? { providerTitleSource: result.providerTitleSource } : {}),
@@ -3565,6 +3567,8 @@ async function reconcile(runToken: number, options: ReconcileOptions = {}): Prom
   if (options.startupPasses && isCurrentIngestionRun(runToken)) {
     const backfill = await backfillConversationLineageOnce(db);
     if (backfill) logger("info", "conversation_lineage_backfill", { ...backfill });
+    const spawnTasks = await backfillSubagentSpawnTasksOnce(db, options.cooperate);
+    if (spawnTasks) logger("info", "subagent_spawn_task_backfill", { ...spawnTasks });
   }
 }
 

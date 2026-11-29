@@ -18,13 +18,24 @@ import { readRestartSnapshot, writeRestartSnapshot } from './query/snapshots';
 import { browserResourceKeys, browserResourceKeysForEvent, refreshBrowserResources } from './query/browserResources';
 import { LIST_ENVELOPE_KEYS } from '../../src/contracts';
 import { INTERFACE_NOTE_CHANGED_EVENT } from "../../src/interface-notes/contract";
-import type { IssueStateFacts, ResolveRefResponse, SessionDescendant, SessionSummary } from '../../src/contracts';
+import type { ResolveRefResponse, SessionOverview, SessionOverviewAmbiguous } from '../../src/contracts';
 import type { DiffFilePair, GitChangeFile } from '../../src/contracts';
 import type { RequestReviewDraft, ReviewDraftMutation, ReviewDraftStamp } from "../../src/feedback/request-draft-types";
-import type { WorkCompareResult } from '../../src/work-scanner';
-export type { WorkCompareResult } from '../../src/work-scanner';
+import type { RepoCommitDetail, RepoCommitPage, RepoCompareRequest, RepoCompareResult } from '../../src/repo-scanner';
+export type {
+  RepoCommit, RepoCommitClassification, RepoCommitDetail, RepoCommitFacts, RepoCommitPage,
+  RepoCompareMode, RepoCompareRequest, RepoCompareResult,
+} from '../../src/repo-scanner';
+import type { RepoBranchLinks } from '../../src/repo-links';
+export type { RepoBranchLinks, RepoLinkedAuthRequest, RepoLinkedIssue, RepoLinkedSession } from '../../src/repo-links';
 import type { EntityKind } from '../../src/app-routes';
 export type { SessionDescendant, SessionSummary } from '../../src/contracts';
+export type {
+  SessionOverview,
+  SessionOverviewAmbiguous,
+  SessionOverviewConversation,
+  SessionOverviewIssue,
+} from '../../src/contracts';
 import { browserSessionFetch } from './client-auth-token';
 import { INTERFACE_NOTES_EMBED, type EmbedGrant } from '../../src/interface-notes/contract';
 import { ROUTE_DATA_FRESH_MS } from './query/policy';
@@ -261,34 +272,7 @@ export type InstructionDeliverySettings = {
   }>;
 };
 
-export type WorkCommitClassification = 'unique' | 'pre-branch-point' | 'merged-elsewhere';
-
-export type WorkCommit = {
-  hash: string;
-  short_hash: string;
-  message: string;
-  author: string;
-  date: string;
-  parents: string[];
-  classification: WorkCommitClassification;
-  is_pre_branch_point: boolean;
-  is_merged_elsewhere: boolean;
-};
-
-export type WorkCommitPage = {
-  repo_root: string;
-  branch: string;
-  default_branch: string;
-  merge_base: string | null;
-  commits: WorkCommit[];
-  total: number;
-  limit: number;
-  offset: number;
-};
-
-export type WorkCompareMode = 'merge-base' | 'range';
-
-export type WorkAuditClassification =
+export type RepoAuditClassification =
   | 'safe_candidate'
   | 'unique_commits'
   | 'dirty_worktree'
@@ -328,10 +312,10 @@ type TrashCreateResult = {
   body: TrashCreateBody;
 };
 
-export type WorkAuditEntry = {
+export type RepoAuditEntry = {
   kind: 'branch' | 'detached_worktree';
   branch: string | null;
-  classification: WorkAuditClassification;
+  classification: RepoAuditClassification;
   preserve_by_default: boolean;
   reason: string;
   blockers: string[];
@@ -353,12 +337,12 @@ export type WorkAuditEntry = {
   trash_command: string | null;
 };
 
-export type WorkRepoAudit = {
+export type RepoAudit = {
   repo: Record<string, unknown>;
   maintenance_issue_ref: string | null;
   maintenance_issue_note: string;
   worktree_inventory_known: boolean;
-  entries: WorkAuditEntry[];
+  entries: RepoAuditEntry[];
 };
 
 type UpdateInstructionDeliveryRequest = {
@@ -790,8 +774,8 @@ export function invalidateDashboardApiCacheForEvent(type: string, data?: unknown
         void refreshBrowserResources(queryClient, [browserResourceKeys.briefingSidebar]);
       }
     }
-  } else if (type.startsWith('work:') || type.startsWith('push:')) {
-    invalidateApiGetCache('/api/work/');
+  } else if (type.startsWith('repos:') || type.startsWith('push:')) {
+    invalidateApiGetCache('/api/repos');
     invalidateCrossEntityProjections(type, data);
   } else if (type.startsWith('ledger:') || type === INTERFACE_NOTE_CHANGED_EVENT) {
     // Covers ledger:issue:*, ledger:comment:*, ledger:label:*, other ledger:*
@@ -825,71 +809,6 @@ export async function getSessions<T>(query?: string, read: CachedRead<T[]> = {})
   });
   return normalizeList(payload);
 }
-
-// The Session Overview of any session alias, or of an alias prefix naming
-// several sessions, which answers with the candidates.
-export type SessionOverviewLinkedIssue = IssueStateFacts & {
-  issue_id: string;
-  short_id: string;
-  title: string;
-  worker_status: string;
-  kind: string;
-  link_type: string;
-  source: string;
-  created_at: number;
-  last_seen_at: number | null;
-};
-
-export type SessionOverviewWorkUnit = {
-  id: string;
-  issue_id: string;
-  ledger_issue_id: string | null;
-  repo_id: string;
-  branch: string | null;
-  kind: string;
-  state: string;
-  assigned_session_id: string | null;
-  provider: string | null;
-  provider_session_id: string | null;
-  worker_provider_session_id: string | null;
-  created_at: number;
-  resolved_at: number | null;
-};
-
-export type SessionOverviewConversation = {
-  id: string;
-  source: string;
-  title: string;
-  session_id: string;
-  started_at: string;
-  ended_at: string | null;
-  block_count: number;
-  model: string | null;
-  branch: string | null;
-  cwd: string | null;
-};
-
-export type SessionOverview = {
-  as_of: number;
-  status: 'resolved';
-  session: SessionSummary;
-  children: {
-    items: SessionDescendant[];
-    truncated: boolean;
-    depth_limit: number;
-    count_limit: number;
-  };
-  linked_issues: { items: SessionOverviewLinkedIssue[] };
-  work_units: { includes_descendants: boolean; items: SessionOverviewWorkUnit[] };
-  conversations: { limit: number; items: SessionOverviewConversation[] };
-};
-
-export type SessionOverviewAmbiguous = {
-  as_of: number;
-  status: 'ambiguous';
-  truncated: boolean;
-  candidates: SessionSummary[];
-};
 
 export async function getSessionOverview(
   sessionRef: string,
@@ -1176,54 +1095,64 @@ export async function enrollApprovalKey(input: { confirm_bootstrap?: boolean } =
   return (await parseMaybeJson(response)) as { credential: OperatorSigningCredential; trust_change: OperatorTrustChange };
 }
 
-export async function getWorkRepos<T>(): Promise<T[]> {
-  const payload = await cachedApiGetJson<ApiList<T>>('/api/work/repos', WARMED_ROUTE_GET_OPTIONS);
+export async function getRepos<T>(): Promise<T[]> {
+  const payload = await cachedApiGetJson<ApiList<T>>('/api/repos', WARMED_ROUTE_GET_OPTIONS);
   return normalizeList(payload);
+}
+
+/** The issues, approval requests and sessions joined to each scanned branch through its work units. */
+export async function getRepoLinks(): Promise<RepoBranchLinks[]> {
+  const response = await apiGet('/api/repos/links');
+  return (await response.json()) as RepoBranchLinks[];
 }
 
 export async function getRepoBranches<T>(repoId: string): Promise<T[]> {
   const payload = await cachedApiGetJson<ApiList<T>>(
-    `/api/work/repos/${encodeURIComponent(repoId)}/branches`,
+    `/api/repos/${encodeURIComponent(repoId)}/branches`,
     WARMED_ROUTE_GET_OPTIONS,
   );
   return normalizeList(payload);
 }
 
+/** A page of a branch's commits, newest first; with `q`, a page of the commits matching that commit search. */
 export async function getRepoBranchCommits(
   repoId: string,
   branch: string,
-  params: { limit?: number; offset?: number } = {},
-): Promise<WorkCommitPage> {
+  params: { limit?: number; offset?: number; q?: string } = {},
+  signal?: AbortSignal,
+): Promise<RepoCommitPage> {
   const response = await apiGet(
-    `/api/work/repos/${encodeURIComponent(repoId)}/branches/${encodeURIComponent(branch)}/commits${buildQuery(params)}`,
+    `/api/repos/${encodeURIComponent(repoId)}/branches/${encodeURIComponent(branch)}/commits${buildQuery(params)}`,
+    { signal },
   );
-  return (await response.json()) as WorkCommitPage;
+  return (await response.json()) as RepoCommitPage;
 }
 
-export async function getWorkCompare(
-  repoId: string,
-  params: { from: string; to: string; mode?: WorkCompareMode },
-): Promise<WorkCompareResult> {
-  const response = await apiGet(
-    `/api/work/repos/${encodeURIComponent(repoId)}/compare${buildQuery(params)}`,
-  );
-  return (await response.json()) as WorkCompareResult;
+/** One commit by hash or branch name; a branch name reads its tip. */
+export async function getRepoCommit(repoId: string, rev: string, signal?: AbortSignal): Promise<RepoCommitDetail> {
+  const response = await apiGet(`/api/repos/${encodeURIComponent(repoId)}/commits/${encodeURIComponent(rev)}`, { signal });
+  return (await response.json()) as RepoCommitDetail;
 }
 
-export async function getWorkDiffFile(repoId: string, comparison: WorkCompareResult['comparison'], file: Pick<GitChangeFile, 'old_path' | 'new_path'>, signal?: AbortSignal): Promise<DiffFilePair> {
+export async function getRepoCompare(repoId: string, request: RepoCompareRequest, signal?: AbortSignal): Promise<RepoCompareResult> {
+  const response = await apiGet(`/api/repos/${encodeURIComponent(repoId)}/compare${buildQuery(request)}`, { signal });
+  return (await response.json()) as RepoCompareResult;
+}
+
+export async function getRepoDiffFile(repoId: string, comparison: RepoCompareResult['comparison'], file: Pick<GitChangeFile, 'old_path' | 'new_path'>, signal?: AbortSignal): Promise<DiffFilePair> {
   const query = buildQuery({
     before: comparison.merge_base_sha, after: comparison.head_sha,
     oldPath: file.old_path ?? undefined, newPath: file.new_path ?? undefined,
   });
-  const response = await apiGet(`/api/work/repos/${encodeURIComponent(repoId)}/compare/file${query}`, { signal });
+  const response = await apiGet(`/api/repos/${encodeURIComponent(repoId)}/compare/file${query}`, { signal });
   return await response.json() as DiffFilePair;
 }
 
 /** Read a repository's branch audit; `refresh` makes the daemon rescan instead of serving a fresh stored scan. */
-export async function getWorkRepoAudit(repoId: string, options: { refresh?: boolean } = {}): Promise<WorkRepoAudit> {
+export async function getRepoAudit(repoId: string, options: { refresh?: boolean } = {}): Promise<RepoAudit> {
   const query = options.refresh ? '?refresh=1' : '';
-  const response = await apiGet(`/api/work/repos/${encodeURIComponent(repoId)}/audit${query}`);
-  return (await parseMaybeJson(response)) as WorkRepoAudit;
+  const response = await apiGet(`/api/repos/${encodeURIComponent(repoId)}/audit${query}`);
+  return (await parseMaybeJson(response)) as RepoAudit;
 }
 
 /**
@@ -1309,27 +1238,27 @@ export async function scanIssues<T>(): Promise<T[]> {
   return normalizeList(payload);
 }
 
-export async function chooseAndAddWorkProject(): Promise<import('../../src/work-scanner').RepoInfo | null> {
-  const response = await apiPost('/api/work/repos/add', {});
+export async function chooseAndAddRepo(): Promise<import('../../src/repo-scanner').RepoInfo | null> {
+  const response = await apiPost('/api/repos/add', {});
   if (response.status === 204) return null;
-  invalidateApiGetCache('/api/work/repos');
+  invalidateApiGetCache('/api/repos');
   return response.json();
 }
 
-export async function triggerWorkScan(): Promise<void> {
-  await apiPost('/api/work/scan');
-  invalidateApiGetCache('/api/work/');
+export async function triggerRepoScan(): Promise<void> {
+  await apiPost('/api/repos/scan');
+  invalidateApiGetCache('/api/repos');
 }
 
 // ── Push/Sync API ── Bug: b5abaea
 
 export async function pushRepos(scope: "current" | "all_ahead", repoIds?: string[]): Promise<unknown> {
-  const response = await apiPost("/api/work/push", { scope, repo_ids: repoIds });
+  const response = await apiPost("/api/repos/push", { scope, repo_ids: repoIds });
   return parseMaybeJson(response);
 }
 
 export async function pushRepo(repoId: string, scope: "current" | "all_ahead"): Promise<unknown> {
-  const response = await apiPost(`/api/work/repos/${encodeURIComponent(repoId)}/push`, { scope });
+  const response = await apiPost(`/api/repos/${encodeURIComponent(repoId)}/push`, { scope });
   return parseMaybeJson(response);
 }
 

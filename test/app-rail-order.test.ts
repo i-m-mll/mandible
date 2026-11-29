@@ -91,9 +91,9 @@ describe('app rail order preference', () => {
 
   it('filters legacy fixed and unknown IDs without resetting surviving upper order', () => {
     expect(reconcileAppRailOrder(
-      ['console', 'timeline', 'work', 'graph', 'tasks'],
+      ['console', 'timeline', 'projects', 'graph', 'tasks'],
       ['logs', 'graph', 'settings', 'console', 'graph', 'unknown'],
-    )).toEqual(['graph', 'console', 'timeline', 'work', 'tasks']);
+    )).toEqual(['graph', 'console', 'timeline', 'projects', 'tasks']);
   });
 
   it('moves only the requested item and leaves missing targets unchanged', () => {

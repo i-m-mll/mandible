@@ -17,16 +17,16 @@ function visibility(page: Page): Promise<Visibility> {
   return page.evaluate(() => {
     const footer = document.querySelector<HTMLElement>('.detail-pane-footer')!;
     const box = footer.getBoundingClientRect();
-    const tabs = footer.querySelector<HTMLElement>('.detail-pane-footer__tabs')!.getBoundingClientRect();
+    const tabs = footer.querySelector<HTMLElement>('.tab-line__tabs')!.getBoundingClientRect();
     const inside = (rect: DOMRect, bounds: DOMRect) => rect.left >= bounds.left - 0.5 && rect.right <= bounds.right + 0.5 && rect.width > 0;
     const clipped: string[] = [];
-    for (const summary of footer.querySelectorAll<HTMLElement>('.detail-pane-footer__tab-summary')) {
+    for (const summary of footer.querySelectorAll<HTMLElement>('.tab-line__summary')) {
       if (!inside(summary.getBoundingClientRect(), tabs)) clipped.push(`summary of ${summary.closest('[role=tab]')!.getAttribute('aria-label')}`);
     }
     for (const control of footer.querySelectorAll<HTMLElement>('button:not([role=tab])')) {
       if (!inside(control.getBoundingClientRect(), box)) clipped.push(control.getAttribute('aria-label') ?? control.textContent ?? '');
     }
-    return { fit: footer.dataset.fit!, clipped };
+    return { fit: footer.querySelector<HTMLElement>('.tab-line')!.dataset.fit!, clipped };
   });
 }
 

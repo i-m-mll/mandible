@@ -459,20 +459,20 @@ describe("CLI instance mutation preflight", () => {
     const denied = { error: "effect_forbidden", missing_effects: ["process:external"] };
     const deny = (method: string, url: string) => listenForInstancePreflight({ routeResponses: [{ method, url, response: { status: 403, body: denied } }] });
     const [scan, link, task] = await Promise.all([
-      deny("POST", "/api/work/scan"),
+      deny("POST", "/api/repos/scan"),
       deny("POST", "/api/sessions/session-1/issues"),
       deny("PATCH", "/api/sessions/session-1"),
     ]);
 
     const [scanned, linked, tasked] = await Promise.all([
-      bash(capture("POST", "/api/work/scan"), scan.port, { MANDIBLE_TEST_ONLY_ALLOW_NON_MAIN_OPERATIONAL_MUTATIONS: "1" }),
+      bash(capture("POST", "/api/repos/scan"), scan.port, { MANDIBLE_TEST_ONLY_ALLOW_NON_MAIN_OPERATIONAL_MUTATIONS: "1" }),
       mandible(["session", "link-issue", "session-1", "--issue", "abc123", "--repo", "mandible"], link.port),
       mandible(["task", "Fixing preview guard"], task.port),
     ]);
 
     expect(scanned.status, scanned.stderr).toBe(0);
     expect(scanned.stdout).toBe(`403\n${JSON.stringify(denied)}`);
-    expect(lines(scan.requests)).toEqual(["GET /api/instance", "POST /api/work/scan"]);
+    expect(lines(scan.requests)).toEqual(["GET /api/instance", "POST /api/repos/scan"]);
     expect(linked.status).not.toBe(0);
     expect(lines(link.requests)).toEqual(["GET /api/instance", "POST /api/sessions/session-1/issues"]);
     expect(tasked.status).not.toBe(0);

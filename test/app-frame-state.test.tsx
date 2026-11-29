@@ -27,6 +27,7 @@ beforeEach(() => {
   vi.mocked(toggleDesktopWindowZoom).mockReset().mockResolvedValue(undefined);
 });
 import { AppShellProvider, type AppShellContextValue, type AppRightSidebarDescriptor } from '../ui/src/app-shell';
+import { SINGLE_PANE } from '../ui/src/pane-layout';
 import { DetailPaneHeader } from '../ui/src/components/shared/DetailPaneHeader';
 import { DetailPaneShell } from '../ui/src/components/shared/DetailPaneShell';
 
@@ -44,14 +45,14 @@ function Harness() {
   const [host, setHost] = useState<HTMLDivElement | null>(null);
   const [owners, setOwners] = useState(0);
   const registerFrameHeader = useCallback(() => { setOwners(n => n + 1); return () => setOwners(n => n - 1); }, []);
-  const descriptor: AppRightSidebarDescriptor = { id: 'test', kind: 'panel', title: 'Preview', ariaLabel: 'Preview', open, width: 300, content: null, onOpenChange: setOpen, onWidthChange: () => undefined };
+  const descriptor: AppRightSidebarDescriptor = { id: 'test', ariaLabel: 'Preview', open, width: 300, tabs: [{ id: 'preview', label: 'Preview', icon: 'preview', content: null }], layout: SINGLE_PANE, onLayoutChange: () => undefined, onOpenChange: setOpen, onWidthChange: () => undefined };
   const context: AppShellContextValue = { active: true, frameHeaderHost: host, registerFrameHeader, rightSidebar: descriptor, registerRightSidebar: () => () => undefined, updateRightSidebar: () => undefined, registerInitialRouteLoad: () => undefined, setViewSidebarWidth: () => undefined };
   return <>
     <button onClick={() => setRoute(route === 'chat' ? 'issue' : 'chat')}>Switch route</button>
     <button onClick={() => setRevision(n => n + 1)}>Reconcile</button>
     <span aria-label="Liquid Glass available">{String(liquidGlassRegular)}</span>
     <output aria-label="Chosen item">{chosen}</output>
-    <AppFrame commands={frameCommands({ rightSidebarOpen: open, onRightSidebarOpenChange: setOpen })} rail={null} headerHostRef={setHost} hasMainHeader={owners > 0} viewSidebarAvailable={false} viewSidebarOpen={false} rightSidebar={descriptor} rightSidebarOpen={open}>
+    <AppFrame commands={frameCommands({ rightSidebarOpen: open, onRightSidebarOpenChange: setOpen })} rail={null} headerHostRef={setHost} hasMainHeader={owners > 0} viewSidebarAvailable={false} viewSidebarOpen={false} rightSidebarAvailable rightSidebarOpen={open}>
       <section hidden={route !== 'chat'}>
         <AppShellProvider value={{ ...context, active: route === 'chat' }}>
           <Selection.Provider value={`selected-${revision}`}>

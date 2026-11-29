@@ -24,7 +24,7 @@ const routeEntryPoints = {
   issues: 'ui/src/views/issues.tsx',
   console: 'ui/src/views/conversations.tsx',
   settings: 'ui/src/views/settings.tsx',
-  work: 'ui/src/views/work.tsx',
+  projects: 'ui/src/views/projects/ProjectsView.tsx',
   logs: 'ui/src/views/logs.tsx',
   graph: 'ui/src/views/graph.tsx',
   timeline: 'ui/src/views/timeline.tsx',
