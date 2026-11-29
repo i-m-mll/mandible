@@ -144,9 +144,9 @@ function Harness({ surface }: { surface: Surface }): JSX.Element {
       onOpenChange: setOpen, onWidthChange: (width) => updateStored({ width }), activeTab: tab,
       onActiveTabChange: setTab,
       tabs: [
-        { id: 'overview', label: 'Session Overview', tooltip: 'Session Overview', icon: <TestIcon kind="overview" />, scrollOwner: 'detail', content: <ChatSessionOverview providerSessionId={null} conversationId="native" /> },
-        { id: 'preview', label: 'Preview', tooltip: 'Preview', icon: <TestIcon kind="preview" />, scrollOwner: 'detail', content: <ChatPreview target={null} /> },
-        { id: 'activity', label: 'Activity', tooltip: 'Activity', icon: <TestIcon kind="activity" />, scrollOwner: 'detail', content: <ChatActivity items={[]} /> },
+        { id: 'overview', label: 'Session Overview', icon: 'conversationOverview', scrollOwner: 'detail', content: <ChatSessionOverview providerSessionId={null} conversationId="native" /> },
+        { id: 'preview', label: 'Preview', icon: 'preview', scrollOwner: 'detail', content: <ChatPreview target={null} /> },
+        { id: 'activity', label: 'Activity', icon: 'conversationActivity', scrollOwner: 'detail', content: <ChatActivity items={[]} /> },
       ],
     };
     if (surface === 'graph') return {
@@ -164,8 +164,8 @@ function Harness({ surface }: { surface: Surface }): JSX.Element {
       onOpenChange: setOpen, onWidthChange: (width) => updateStored({ width }), activeTab: tab,
       onActiveTabChange: setTab,
       tabs: [
-        { id: 'settings', label: 'Session Settings', tooltip: 'Session Settings', icon: <TestIcon kind="settings" />, content: <><p>Terminal settings</p><ScrollFill /></> },
-        { id: 'info', label: 'Message Info', tooltip: 'Message Info', icon: <TestIcon kind="info" />, content: <><p>Message details</p><ScrollFill /></> },
+        { id: 'settings', label: 'Session Settings', icon: 'workSettings', content: <><p>Terminal settings</p><ScrollFill /></> },
+        { id: 'info', label: 'Message Info', icon: 'info', content: <><p>Message details</p><ScrollFill /></> },
       ],
     };
   }, [stored.open, stored.width, surface, tab, streamRevision]);

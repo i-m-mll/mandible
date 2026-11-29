@@ -5,7 +5,8 @@ import { appTip } from './components/shared/AppHoverTips';
 import { ResizeSeparator } from './components/shared/ResizeSeparator';
 import { createContext, type ReactNode, type Ref, type RefObject, useCallback, useContext, useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from 'react';
 import { createCoalescedRefresh, type CoalescedRefresh, type RefreshRun } from './lib/coalesced-refresh';
-import { IconTabList } from './components/shared/IconTabList';
+import { TabLine } from './components/shared/TabLine';
+import type { IconName } from './components/icons/Icon';
 import { APP_RIGHT_SIDEBAR_DEFAULT_MIN_WIDTH, APP_RIGHT_SIDEBAR_DEFAULT_MAX_WIDTH } from './right-sidebar-state';
 
 type AppRightSidebarCommon = {
@@ -32,8 +33,7 @@ export type AppRightSidebarDescriptor = AppRightSidebarCommon & (
       tabs: readonly {
         id: string;
         label: string;
-        tooltip: string;
-        icon: ReactNode;
+        icon: IconName;
         content: ReactNode;
         /** Detail content owns vertical scrolling; tabs and nested header remain anchored. */
         scrollOwner?: 'sidebar' | 'detail';
@@ -348,14 +348,14 @@ export function AppRightSidebarHeaderControls({ descriptor }: { descriptor: AppR
             </span>
           ) : <h2>{descriptor.title}</h2>
         ) : (
-          <IconTabList
+          <TabLine
             ariaLabel={descriptor.ariaLabel}
             tabs={descriptor.tabs}
-            activeTab={descriptor.activeTab}
-            onActiveTabChange={descriptor.onActiveTabChange}
+            active={descriptor.activeTab}
+            onActivate={descriptor.onActiveTabChange}
+            labels="hidden"
+            edge="bottom"
             idPrefix="app-right-sidebar"
-            className="app-right-sidebar__tabs"
-            presentation="frame"
           />
         )}
 

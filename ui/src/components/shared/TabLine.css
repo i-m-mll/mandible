@@ -1,0 +1,136 @@
+.tab-line {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto auto;
+  grid-template-areas: 'tabs controls trailing';
+  align-self: stretch;
+  align-items: center;
+  column-gap: 12px;
+  min-width: 0;
+}
+
+.tab-line:is([data-fit='controls-above'], [data-fit='icons']) {
+  grid-template-areas:
+    'controls controls controls'
+    'tabs tabs trailing';
+}
+
+.tab-line__tabs {
+  grid-area: tabs;
+  display: flex;
+  align-self: stretch;
+  align-items: stretch;
+  min-width: 0;
+  min-height: 40px;
+  overflow: hidden;
+}
+
+.tab-line__item {
+  position: relative;
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+}
+
+.tab-line__item[data-selected]::after {
+  content: '';
+  position: absolute;
+  inset-inline: 0;
+  height: 2px;
+  background: var(--accent-blue);
+}
+
+.tab-line[data-edge='top'] .tab-line__item::after { top: 0; }
+.tab-line[data-edge='bottom'] .tab-line__item::after { bottom: 0; }
+
+.tab-line__tab {
+  display: inline-flex;
+  align-self: stretch;
+  align-items: center;
+  padding: 0 10px;
+  border: 0;
+  background: transparent;
+  color: var(--text-muted);
+  font: inherit;
+  font-size: calc(12px + var(--chrome-text-increment, 0px));
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.tab-line__tab:hover,
+.tab-line__tab[aria-selected='true'] { color: var(--text-primary); }
+.tab-line__tab[aria-disabled='true'] { color: var(--text-disabled); cursor: default; }
+.tab-line__tab:focus-visible { outline: 2px solid var(--border-focus); outline-offset: -2px; }
+
+.tab-line__icon { display: inline-flex; flex: none; }
+.tab-line__icon .app-icon { width: 15px; height: 15px; }
+
+/* A line without labels is a row of square icon targets. */
+.tab-line[data-labels='hidden'] .tab-line__tab { justify-content: center; width: 40px; padding: 0; }
+.tab-line[data-labels='hidden'] .tab-line__icon .app-icon { width: 18px; height: 18px; }
+
+.tab-line__text { padding-left: 6px; }
+.tab-line__item[data-transient] :is(.tab-line__text, .tab-line__label) { font-style: italic; }
+
+.tab-line__label {
+  display: inline-block;
+  max-width: 0;
+  overflow: hidden;
+}
+
+.tab-line__label > span { padding-left: 6px; }
+.tab-line__tab[data-labelled] .tab-line__label { max-width: none; }
+
+.tab-line__summary {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 3px;
+  margin-left: 6px;
+  font-variant-numeric: tabular-nums;
+}
+
+/* The close control keeps its space while hidden, so hovering a tab never changes the line's fit. */
+.tab-line__close {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 18px;
+  height: 18px;
+  margin: 0 6px 0 -4px;
+  padding: 0;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--text-muted);
+  visibility: hidden;
+  cursor: pointer;
+}
+
+.tab-line__close .app-icon { width: 12px; height: 12px; }
+.tab-line__item:is(:hover, [data-active]) > .tab-line__close { visibility: visible; }
+.tab-line__close:hover { background: var(--neutral-alpha-08); color: var(--text-primary); }
+
+.tab-line__controls {
+  grid-area: controls;
+  display: flex;
+  justify-content: flex-end;
+  min-width: 0;
+}
+
+.tab-line__controls-content {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 8px;
+  width: max-content;
+  white-space: nowrap;
+}
+
+/* Above the tabs, the controls are separated from the tab line by a hairline, so the active tab's marker does not
+   point at them. */
+.tab-line:is([data-fit='controls-above'], [data-fit='icons']) .tab-line__controls {
+  padding-block: 6px;
+  border-bottom: 1px solid var(--neutral-alpha-05);
+}
+
+.tab-line__trailing { grid-area: trailing; display: flex; align-items: center; }
