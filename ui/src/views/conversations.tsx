@@ -642,7 +642,7 @@ function standInRow(id: string, fields: {
   return {
     id,
     source: fields.source as ConversationSource,
-    source_path: '',
+    source_path: null,
     title: fields.title,
     summary: null,
     started_at: new Date(fields.startedAt).toISOString(),
@@ -729,7 +729,7 @@ function conversationFromSpawn(
   return {
     id: spawn.reservation_id,
     source,
-    source_path: `mandible://chat/${spawn.reservation_id}`,
+    source_path: null,
     title: source === 'codex' ? 'New Codex chat' : 'New Claude chat',
     summary: null,
     started_at: new Date(spawn.created_at).toISOString(),
@@ -1139,7 +1139,7 @@ function ConversationMetadataModal({
             <span>{conversation.branch || 'unknown'}</span>
           </div>
           <div>
-            <span className="conv-info-grid__label">{conversation.source_path?.startsWith('mandible://') ? 'Requested model' : 'Recorded model'}</span>
+            <span className="conv-info-grid__label">{conversation.source_path === null ? 'Requested model' : 'Recorded model'}</span>
             <span>{conversation.model || parseModelFromArgs(linkedConsoleSession?.args) || 'default'}</span>
           </div>
           <div>

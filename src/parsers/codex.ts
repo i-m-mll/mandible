@@ -1051,7 +1051,6 @@ export class CodexParser implements ConversationParser {
     return {
       conversation: {
         source: "codex",
-        source_path: filePath,
         source_hash: options.sourceHash,
         source_mtime: options.sourceMtime,
         title,

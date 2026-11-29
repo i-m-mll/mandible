@@ -249,7 +249,7 @@ function listQuery(db: Db, input: {
     // Hide sub-agent conversations from the main list
     conditions.push("c.parent_conversation_id IS NULL");
     conditions.push("(c.project_path IS NULL OR c.project_path != 'subagents')");
-    conditions.push("LOWER(c.source_path) NOT LIKE '%/subagents/%'");
+    conditions.push("NOT EXISTS (SELECT 1 FROM conversation_current_paths cur WHERE cur.conversation_id = c.id AND LOWER(cur.path) LIKE '%/subagents/%')");
     conditions.push("LOWER(c.title) NOT LIKE 'you are a subagent%'");
   }
   const where = conditions.length > 0 ? `WHERE ${conditions.join(" AND ")}` : "";

@@ -1,4 +1,5 @@
 import { getDb } from "../db.js";
+import { currentConversationPath } from "./current-path.js";
 import { maskUnverifiedCandidates } from "../credential-leak-scan.js";
 import type { ConversationRow, ProjectedConversationRow } from "../ledger-reads/conversations.js";
 import type { ConversationExternalNavigation } from "../contracts.js";
@@ -21,7 +22,7 @@ export function mapConversation(row: ConversationRow, externalNavigation?: Conve
   return {
     id: row.id,
     source: row.source,
-    source_path: row.source_path,
+    source_path: currentConversationPath(getDb(), row.id),
     source_hash: row.source_hash,
     source_mtime: row.source_mtime,
     title: row.title,

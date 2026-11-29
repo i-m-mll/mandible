@@ -81,26 +81,26 @@ export function transcriptIdentity(header: TranscriptHeader): TranscriptIdentity
 
 export interface IdentityOwnerRow {
   id: string;
-  source_path: string;
+  /** Its current path; null when it has none. */
+  source_path: string | null;
   ended_at: string | null;
 }
 
 /** The conversation row of `identity`; the identity index admits at most one. */
 export function findConversationByIdentity(db: Db, identity: ConversationIdentity): IdentityOwnerRow | undefined {
   return db.prepare(`
-    SELECT id, source_path, ended_at
-      FROM conversations
-     WHERE source = ? AND session_id = ? AND ${CONVERSATION_IDENTITY_AGENT_KEY_SQL} = ?
+    SELECT c.id, cur.path AS source_path, c.ended_at
+      FROM conversations c LEFT JOIN conversation_current_paths cur ON cur.conversation_id = c.id
+     WHERE c.source = ? AND c.session_id = ? AND ${CONVERSATION_IDENTITY_AGENT_KEY_SQL} = ?
   `).get(identity.source, identity.sessionId, identity.agentId ?? '') as IdentityOwnerRow | undefined;
 }
 
 /**
  * SQL that holds for the conversation `row` whose transcript is at the path
- * bound to `?1`: its current source path, or any further path of its source.
+ * bound to `?1`: any path of its source, current or further.
  */
 export function conversationAtPathSql(row: string): string {
-  return `${row}.id IN (SELECT id FROM conversations WHERE source_path = ?1
-    UNION SELECT source.conversation_id FROM conversation_source_aliases alias
+  return `${row}.id IN (SELECT source.conversation_id FROM conversation_source_aliases alias
       JOIN conversation_sources source ON source.id = alias.source_id WHERE alias.path = ?1)`;
 }
 

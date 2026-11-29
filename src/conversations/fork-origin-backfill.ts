@@ -29,8 +29,9 @@ export async function backfillConversationForkOrigin(
   db: Db,
   cooperate?: () => Promise<void>,
 ): Promise<ForkOriginBackfillResult> {
-  const rows = db.prepare(`SELECT id, source_path, session_id FROM conversations
-    WHERE source = 'codex' AND forked_from_session_id IS NULL`)
+  const rows = db.prepare(`SELECT c.id, cur.path AS source_path, c.session_id
+    FROM conversations c JOIN conversation_current_paths cur ON cur.conversation_id = c.id
+    WHERE c.source = 'codex' AND c.forked_from_session_id IS NULL`)
     .all() as Array<{ id: string; source_path: string; session_id: string }>;
   const update = db.prepare("UPDATE conversations SET forked_from_session_id = ? WHERE id = ? AND forked_from_session_id IS NULL");
   const result: ForkOriginBackfillResult = { conversations: rows.length, unreadable: 0, recorded: 0 };

@@ -1187,12 +1187,13 @@ function openIssueStatus(dbPath: string, shortIds: string[]): Map<string, string
  * require at least an hour without changes to avoid active provider logs.
  */
 const FIXTURE_IDLE_MS = 60 * 60 * 1_000;
-const INDEXED_SOURCE_COLUMNS = "c.source_path, v.byte_length, v.file_mtime_ms, state.byte_offset";
+const INDEXED_SOURCE_COLUMNS = "cur.path AS source_path, v.byte_length, v.file_mtime_ms, state.byte_offset";
 /** Candidates whose recorded facts already qualify, so a row limit cannot exclude every idle one. */
 const INDEXED_SOURCE_JOINS = `FROM conversations c
   JOIN conversation_sources s ON s.conversation_id = c.id
   JOIN conversation_source_versions v ON v.id = s.current_version_id
-  JOIN conversation_ingest_state state ON state.file_path = c.source_path
+  JOIN conversation_current_paths cur ON cur.source_id = s.id
+  JOIN conversation_ingest_state state ON state.file_path = cur.path
   WHERE v.byte_length = state.byte_offset AND v.file_mtime_ms <= @idle_before`;
 interface IndexedSourceRow { source_path: string | null; byte_length: number | null; file_mtime_ms: number | null; byte_offset: number | null }
 export function sourceIsIndexed(row: IndexedSourceRow): boolean {

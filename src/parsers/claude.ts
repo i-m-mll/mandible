@@ -684,7 +684,6 @@ export class ClaudeParser implements ConversationParser {
     return {
       conversation: {
         source: "claude_code",
-        source_path: filePath,
         source_hash: options.sourceHash,
         source_mtime: options.sourceMtime,
         title,

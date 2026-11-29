@@ -949,7 +949,8 @@ export type Conversation = Partial<import("./conversations/retention-contract.js
   identity_aliases?: string[];
   id: string;
   source: ConversationSource;
-  source_path: string;
+  /** The transcript's current path; null while a created chat has none. */
+  source_path: string | null;
   title: string;
   summary: string | null;
   started_at: string;

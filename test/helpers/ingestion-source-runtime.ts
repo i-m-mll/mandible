@@ -24,7 +24,7 @@ startIngestion((_level, message) => { if (message === "ingestion_worker_ready") 
 try {
   await triggerExactPathIngest(file);
   assert.ok(workerReady, "exact ingestion must run through the default source-runtime actor");
-  const { id } = db.prepare("SELECT id FROM conversations WHERE source_path = ?").get(file) as { id: string };
+  const { id } = db.prepare("SELECT conversation_id AS id FROM conversation_current_paths WHERE path = ?").get(file) as { id: string };
   const mtime = fs.statSync(file).mtimeMs;
   db.prepare("UPDATE conversation_sources SET parser_version = 'old' WHERE conversation_id = ?").run(id);
   db.prepare("UPDATE conversation_source_versions SET normalization_version = 'old' WHERE source_id IN (SELECT id FROM conversation_sources WHERE conversation_id = ?)").run(id);

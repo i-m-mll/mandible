@@ -1710,6 +1710,33 @@ describe("v263 app-wide sidebar group limit", () => {
   });
 });
 
+describe("v270 current source alias", () => {
+  it("marks the alias at each conversation's source path current and retires the column", () => {
+    const db = migrateFixtureThrough(269);
+    try {
+      const conversation = db.prepare(`INSERT INTO conversations (id, source, source_path, source_hash, source_mtime, started_at, session_id)
+        VALUES (?, 'codex', ?, 'h', 0, '2026-01-01T00:00:00Z', ?)`);
+      const alias = db.prepare(`INSERT INTO conversation_source_aliases (id, source_id, root_kind, root_path, relative_path, path,
+        alias_kind, availability, first_seen_at, last_seen_at) VALUES (?, ?, 'provider', '/', ?, ?, 'active', ?, 1, ?)`);
+      conversation.run("moved", "/codex/archived.jsonl", "moved-session");
+      conversation.run("shell", "mandible://chat/shell", "");
+      db.prepare(`INSERT INTO conversation_sources (id, conversation_id, provider, native_session_id, parser_format,
+        parser_version, normalization_version, created_at, updated_at) VALUES ('moved-source', 'moved', 'codex', 'moved-session', 'f', '1', '1', 1, 1)`).run();
+      // The former path was seen last; the current path is the one the row names.
+      alias.run("current", "moved-source", "codex/archived.jsonl", "/codex/archived.jsonl", "available", 1);
+      alias.run("former", "moved-source", "codex/active.jsonl", "/codex/active.jsonl", "missing", 2);
+
+      migrate(db);
+
+      expect(db.prepare("SELECT conversation_id, path FROM conversation_current_paths ORDER BY conversation_id").all())
+        .toEqual([{ conversation_id: "moved", path: "/codex/archived.jsonl" }]);
+      expect(db.prepare("SELECT 1 FROM pragma_table_info('conversations') WHERE name = 'source_path'").get()).toBeUndefined();
+      expect(() => db.prepare("UPDATE conversation_source_aliases SET is_current = 1 WHERE id = 'former'").run()).toThrow(/UNIQUE/);
+      expect(() => alias.run("copy", "moved-source", "codex/archived.jsonl", "/codex/archived.jsonl", "available", 3)).toThrow(/UNIQUE/);
+    } finally { db.close(); }
+  });
+});
+
 describe("v269 one row per conversation identity", () => {
   const ANCESTOR = "0a000000-0000-4000-8000-00000000000a";
   const THREAD = "0b000000-0000-4000-8000-00000000000b";
@@ -1796,11 +1823,8 @@ describe("v269 one row per conversation identity", () => {
       expect(db.prepare("SELECT conversation_id FROM conversation_control_journal").all()).toEqual([{ conversation_id: "sub" }]);
       expect(db.pragma("foreign_key_check")).toEqual([]);
 
-      const insert = (id: string, sourcePath: string, session: string) => () => db.prepare(`INSERT INTO conversations
-        (id, source, source_path, source_hash, source_mtime, started_at, session_id) VALUES (?, 'codex', ?, 'h', 0, 'now', ?)`)
-        .run(id, sourcePath, session);
-      expect(insert("again", "/codex/elsewhere.jsonl", THREAD)).toThrow(/UNIQUE/);
-      expect(insert("again", "/codex/thread.jsonl", "fresh-session")).toThrow(/UNIQUE/);
+      expect(() => db.prepare(`INSERT INTO conversations (id, source, source_hash, source_mtime, started_at, session_id)
+        VALUES ('again', 'codex', 'h', 0, 'now', ?)`).run(THREAD)).toThrow(/UNIQUE/);
       expect(() => db.prepare("UPDATE conversation_control_journal SET conversation_id = 'thread'").run()).toThrow("immutable");
     } finally {
       db.close();
