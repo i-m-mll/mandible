@@ -7,13 +7,15 @@ import { AppRightSidebarToggleButton } from './app-shell';
 import '@window-shell/browser/titlebar.css';
 import './styles/app-frame.css';
 
-export function AppFrame({ commands, chromeAppearance, rail, layoutClassName = '', children, headerHostRef, hasMainHeader, viewSidebarOpen, viewSidebarAvailable, rightSidebarAvailable, rightSidebarOpen, rightToggleRef, onNavigationWidthChange }: {
+export function AppFrame({ commands, chromeAppearance, rail, layoutClassName = '', children, headerHostRef, rightHeaderHostRef, hasMainHeader, viewSidebarOpen, viewSidebarAvailable, rightSidebarAvailable, rightSidebarOpen, rightToggleRef, onNavigationWidthChange }: {
   commands: Readonly<Record<'back' | 'forward' | 'viewSidebar' | 'rightSidebar', MandibleCommand>>;
   chromeAppearance?: Readonly<ChromeAppearanceThemes>;
   rail: ReactNode;
   layoutClassName?: string;
   children: ReactNode;
   headerHostRef: Ref<HTMLDivElement>;
+  /** Hosts the right sidebar's upper tab line while the sidebar is open. */
+  rightHeaderHostRef: Ref<HTMLDivElement>;
   hasMainHeader: boolean;
   viewSidebarOpen: boolean;
   viewSidebarAvailable: boolean;
@@ -52,6 +54,7 @@ export function AppFrame({ commands, chromeAppearance, rail, layoutClassName = '
       </div>
       <div className="shell-frame__cell app-frame__main-header" data-separated={hasMainHeader || undefined} ref={headerHostRef} />
       {rightSidebarAvailable ? <div className="shell-frame__cell app-frame__right" data-separated={hasMainHeader || rightSidebarOpen || undefined}>
+        <div className="app-frame__right-header" ref={rightHeaderHostRef} />
         <AppRightSidebarToggleButton command={rightSidebarCommand} buttonRef={rightToggleRef} open={rightSidebarOpen} />
       </div> : null}
     </header>

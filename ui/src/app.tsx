@@ -603,6 +603,7 @@ function App(): JSX.Element {
   const rightSidebarToggleRef = useRef<HTMLButtonElement>(null);
   const { liquidGlassRegular } = useNativeWindowPresentation();
   const [frameHeaderHost, setFrameHeaderHost] = useState<HTMLDivElement | null>(null);
+  const [rightSidebarHeaderHost, setRightSidebarHeaderHost] = useState<HTMLDivElement | null>(null);
   const [frameHeaderOwners, setFrameHeaderOwners] = useState(0);
   const registerFrameHeader = useCallback(() => {
     setFrameHeaderOwners(count => count + 1);
@@ -2188,6 +2189,7 @@ function App(): JSX.Element {
           '--app-rail-width': `${frameRailWidth}px`,
           '--app-view-sidebar-width': `${docked.left.size}px`,
           '--app-right-sidebar-width': `${docked.right.size}px`,
+          '--app-right-sidebar-effective-width': `${rightSidebarLayout.size}px`,
           ...appearanceCssVariables(appearance),
         } as CSSProperties}
       >
@@ -2259,6 +2261,7 @@ function App(): JSX.Element {
           chromeAppearance={chromeAppearancePreview.controller?.themes}
           layoutClassName={`app-layout--route-${route.tab}`}
           headerHostRef={setFrameHeaderHost}
+          rightHeaderHostRef={setRightSidebarHeaderHost}
           hasMainHeader={frameHeaderOwners > 0}
           viewSidebarAvailable={viewSidebarAvailable}
           viewSidebarOpen={viewSidebarOpen}
@@ -2517,6 +2520,7 @@ function App(): JSX.Element {
               closeFocusRef={rightSidebarToggleRef}
               onOpenChange={setRightSidebarOpen}
               layout={rightSidebarLayout}
+              headerHost={rightSidebarHeaderHost}
               onPreviewWidth={setRightWidthPreview}
             />
           ) : null}

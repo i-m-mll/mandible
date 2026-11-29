@@ -84,8 +84,11 @@
 .app-frame__main-header .detail-pane-header__compact-metadata { min-width: 0; flex: 0 1 auto; overflow: hidden; }
 .app-frame__main-header .detail-pane-header__actions { flex-shrink: 1; min-width: 0; }
 .app-frame__right { display: flex; align-items: center; flex: none; padding-inline: 8px; gap: 8px; }
-.app-frame--right-open .app-frame__right { width: var(--app-right-sidebar-width); }
-[data-right-drawer='overlay'] .app-frame__right { width: max-content; }
+.app-frame--right-open .app-frame__right { width: var(--app-right-sidebar-effective-width); padding-inline-start: 0; }
+.app-frame__right-header { display: flex; flex: 1 1 0; min-width: 0; height: 100%; }
+.app-frame__right-header:empty { display: none; }
+.app-frame__right-header > .tab-line { flex: 1 1 0; padding-inline: 4px; }
+.app-frame__right-header .tab-line__tabs { min-height: 0; }
 .app-frame__right .app-right-sidebar-toggle { margin: 0 0 0 auto; }
 .app-frame > .app-rail { border-right: 0; padding-top: var(--app-frame-controls-offset); background: transparent; }
 .app-frame::before {

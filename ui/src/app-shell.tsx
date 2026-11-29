@@ -2,6 +2,7 @@ import { fitPanes, type PaneLayout as DrawerSize } from '@window-shell/browser/l
 import { commandControl, type MandibleCommand, type RegistryCommand } from './commands';
 import { Icon } from './components/icons/Icon';
 import { ResizeSeparator } from './components/shared/ResizeSeparator';
+import { createPortal } from 'react-dom';
 import { createContext, type ReactNode, type Ref, type RefObject, useCallback, useContext, useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from 'react';
 import { CommandMenuItems } from './components/shared/CommandMenuItems';
 import { DetailPaneMenuTrigger } from './components/shared/DetailPaneMenuTrigger';
@@ -360,10 +361,12 @@ function hasTabLine(tabs: readonly AppRightSidebarTab[]): boolean {
 
 type TabMenu = { tab: string; anchor: HTMLElement; focus: HTMLElement; placement: 'bottom-start' | 'bottom-end' };
 
-function AppRightSidebarPane({ descriptor, pane, tabLine, move, onActivate }: {
+function AppRightSidebarPane({ descriptor, pane, tabLine, tabLineHost, move, onActivate }: {
   descriptor: AppRightSidebarDescriptor;
   pane: ResolvedPane;
   tabLine: boolean;
+  /** Where the tab line renders when it is not at the top of the pane: the top bar, for the upper pane. */
+  tabLineHost: HTMLElement | null;
   /** The move command's target pane, or null when the pane's tabs cannot move. */
   move: { toPane: 0 | 1; title: string; run(id: string): void } | null;
   onActivate(id: string): void;
@@ -396,17 +399,18 @@ function AppRightSidebarPane({ descriptor, pane, tabLine, move, onActivate }: {
       expanded={menuTab !== null && menu?.anchor === triggerRef.current}
       onClick={() => setMenu(current => current ? null : { tab: active, anchor: triggerRef.current!, focus: triggerRef.current!, placement: 'bottom-end' })} />
   ) : null;
+  const tabLineElement = (
+    <TabLine ariaLabel={descriptor.ariaLabel} tabs={tabs} active={pane.shown} onActivate={onActivate}
+      edge="bottom" idPrefix="app-right-sidebar" className={tabLineHost ? undefined : 'app-right-sidebar__tab-line'} trailing={trailing}
+      onTabMenu={(id, item) => {
+        if (commandsFor(id).length === 0) return false;
+        setMenu({ tab: id, anchor: item, focus: item.querySelector<HTMLElement>('[role="tab"]') ?? item, placement: 'bottom-start' });
+        return true;
+      }} />
+  );
   return (
     <div className={`app-right-sidebar__pane${detailOwnsScroll ? ' app-right-sidebar__pane--detail-scroll' : ''}`}>
-      {tabLine && (
-        <TabLine ariaLabel={descriptor.ariaLabel} tabs={tabs} active={pane.shown} onActivate={onActivate}
-          edge="bottom" idPrefix="app-right-sidebar" className="app-right-sidebar__tab-line" trailing={trailing}
-          onTabMenu={(id, item) => {
-            if (commandsFor(id).length === 0) return false;
-            setMenu({ tab: id, anchor: item, focus: item.querySelector<HTMLElement>('[role="tab"]') ?? item, placement: 'bottom-start' });
-            return true;
-          }} />
-      )}
+      {tabLine && (tabLineHost ? createPortal(tabLineElement, tabLineHost) : tabLineElement)}
       {menuTab && (
         <div ref={menuRef} className="detail-pane-menu app-anchored-menu" role="menu" popover="manual"
           aria-label={`${byId.get(menuTab)!.label} actions`} style={style}>
@@ -446,11 +450,14 @@ export function AppRightSidebarSurface({
   closeFocusRef,
   onOpenChange,
   layout,
+  headerHost,
   onPreviewWidth,
 }: {
   descriptor: AppRightSidebarDescriptor;
   onOpenChange(open: boolean): void;
   layout: DrawerLayout;
+  /** The top bar's host for the upper pane's tab line. */
+  headerHost: HTMLElement | null;
   onPreviewWidth(width: number | null): void;
   closeFocusRef?: RefObject<HTMLButtonElement | null>;
 }): JSX.Element {
@@ -478,7 +485,7 @@ export function AppRightSidebarSurface({
   useLayoutEffect(() => {
     const id = movedTab.current;
     movedTab.current = null;
-    if (id) asideRef.current?.querySelector<HTMLElement>(`#app-right-sidebar-tab-${CSS.escape(id)}`)?.focus({ preventScroll: true });
+    if (id) document.getElementById(`app-right-sidebar-tab-${id}`)?.focus({ preventScroll: true });
   });
   const single = resolved.panes.length === 1 && resolved.panes[0]!.tabs.length === 1;
   const moveFor = (pane: ResolvedPane) => {
@@ -508,7 +515,6 @@ export function AppRightSidebarSurface({
       hidden={!layout.open}
       data-presentation={layout.presentation}
       style={{
-        '--app-right-sidebar-effective-width': `${layout.size}px`,
         ...(upperSize !== undefined && { '--app-right-sidebar-split': `${upperSize}px` }),
         gridTemplateRows: rows,
       } as CSSProperties}
@@ -526,7 +532,7 @@ export function AppRightSidebarSurface({
       ) : null}
       {resolved.panes.map((pane, position) => (
         <AppRightSidebarPane key={keys[position]!.key} descriptor={descriptor} pane={pane} tabLine={tabLine}
-          move={moveFor(pane)} onActivate={activate} />
+          tabLineHost={position === 0 && layout.open ? headerHost : null} move={moveFor(pane)} onActivate={activate} />
       ))}
       {upper && upperSize !== undefined ? (
         <ResizeSeparator className="app-right-sidebar__split" label={`Resize ${descriptor.ariaLabel} panes`}
