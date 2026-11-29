@@ -187,11 +187,11 @@ describe("conversation sidebar projection", () => {
 
     const chatsFollow = await router.invoke({
       method: "GET",
-      url: `/api/conversations/sidebar?limit=2&${pins}&group_key=chats&cursor=${encodeURIComponent(chatsGroup.next_cursor!)}`,
+      url: `/api/conversations/sidebar?limit=2&${pins}&group_key=rest&cursor=${encodeURIComponent(chatsGroup.next_cursor!)}`,
     });
     expect(groupsOf(chatsFollow)).toEqual([
       expect.objectContaining({
-        key: "chats",
+        key: "rest",
         total: 6,
         conversations: [
           expect.objectContaining({ id: "fallback", project_path: "/opt/Fallback" }),
@@ -209,7 +209,7 @@ describe("conversation sidebar projection", () => {
 
     const chatsStillInitial = await router.invoke({
       method: "GET",
-      url: `/api/conversations/sidebar?limit=2&${pins}&group_key=chats`,
+      url: `/api/conversations/sidebar?limit=2&${pins}&group_key=rest`,
     });
     expect(groupsOf(chatsStillInitial)[0].conversations.map((row) => row.id))
       .toEqual(chatsGroup.conversations.map((row) => row.id));
@@ -264,14 +264,54 @@ describe("conversation sidebar projection", () => {
 
     const initialBlocks = groupsOf(await router.invoke({
       method: "GET",
-      url: "/api/conversations/sidebar?limit=2&sort=block_count",
+      url: "/api/conversations/sidebar?limit=2&sort=block_count:desc",
     }))[0];
     const nextBlocks = groupsOf(await router.invoke({
       method: "GET",
-      url: `/api/conversations/sidebar?limit=2&sort=block_count&group_key=${encodeURIComponent(initialBlocks.key)}&cursor=${encodeURIComponent(initialBlocks.next_cursor!)}`,
+      url: `/api/conversations/sidebar?limit=2&sort=block_count:desc&group_key=${encodeURIComponent(initialBlocks.key)}&cursor=${encodeURIComponent(initialBlocks.next_cursor!)}`,
     }))[0];
     expect([...initialBlocks.conversations, ...nextBlocks.conversations].map((row) => row.id))
       .toEqual(["older-high", "date-a", "date-b"]);
+  });
+
+  it("pages a group in its own order while the other groups keep the view's", async () => {
+    const alpha = registerProject("alpha", "Alpha", "/workspace/alpha");
+    const hours = [9, 3, 7, 1, 5];
+    hours.forEach((hour, index) => insertConversation({
+      id: `alpha-${index}`,
+      startedAt: `2026-08-18T0${hour}:00:00Z`,
+      cwd: "/workspace/alpha",
+    }));
+    for (const hour of [2, 8, 4]) insertConversation({ id: `loose-${hour}`, startedAt: `2026-08-18T0${hour}:00:00Z` });
+    const router = new Router();
+    registerConversationRoutes(router, inlineLedgerReader());
+    const alphaKey = `project:${alpha.id}`;
+    const groupSorts = `group_sorts=${encodeURIComponent(JSON.stringify({ [alphaKey]: "started_at:asc" }))}`;
+    const ids = (group: { conversations: Array<{ id: string }> }) => group.conversations.map((row) => row.id);
+
+    const initial = groupsOf(await router.invoke({ method: "GET", url: `/api/conversations/sidebar?limit=2&${groupSorts}` }));
+    const alphaGroup = initial.find((group) => group.key === alphaKey)!;
+    const rest = initial.find((group) => group.kind === "chats")!;
+    expect(ids(alphaGroup)).toEqual(["alpha-3", "alpha-1"]);
+    expect(ids(rest)).toEqual(["loose-8", "loose-4"]);
+
+    const loaded = [...ids(alphaGroup)];
+    let cursor = alphaGroup.next_cursor;
+    while (cursor) {
+      const page = groupsOf(await router.invoke({
+        method: "GET",
+        url: `/api/conversations/sidebar?limit=2&${groupSorts}&group_key=${encodeURIComponent(alphaKey)}&cursor=${encodeURIComponent(cursor)}`,
+      }))[0];
+      loaded.push(...ids(page));
+      cursor = page.next_cursor;
+    }
+    expect(loaded).toEqual(["alpha-3", "alpha-1", "alpha-4", "alpha-2", "alpha-0"]);
+
+    expect(await router.invoke({
+      method: "GET",
+      url: `/api/conversations/sidebar?limit=2&group_key=${encodeURIComponent(alphaKey)}&cursor=${encodeURIComponent(alphaGroup.next_cursor!)}`,
+    })).toMatchObject({ status: 400 });
+    expect(await router.invoke({ method: "GET", url: "/api/conversations/sidebar?sort=title:asc" })).toMatchObject({ status: 400 });
   });
 
   it("pins only the rows the client names: a star is metadata", async () => {
@@ -304,11 +344,11 @@ describe("conversation sidebar projection", () => {
     })).toMatchObject({ status: 400 });
     expect(await router.invoke({
       method: "GET",
-      url: `/api/conversations/sidebar?limit=1&group_key=chats&source=codex&cursor=${encodeURIComponent(cursor)}`,
+      url: `/api/conversations/sidebar?limit=1&group_key=rest&source=codex&cursor=${encodeURIComponent(cursor)}`,
     })).toMatchObject({ status: 400 });
     expect(await router.invoke({
       method: "GET",
-      url: `/api/conversations/sidebar?limit=1&pinned_ids=other&group_key=chats&cursor=${encodeURIComponent(cursor)}`,
+      url: `/api/conversations/sidebar?limit=1&pinned_ids=other&group_key=rest&cursor=${encodeURIComponent(cursor)}`,
     })).toMatchObject({ status: 400 });
   });
 

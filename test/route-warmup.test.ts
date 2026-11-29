@@ -151,7 +151,7 @@ const FIXTURES: Array<[string, RegExp, Fixture]> = [
   ['GET', /^\/api\/conversations\/sidebar$/, () => ({
     limit: 5,
     groups: [{
-      key: 'chats', kind: 'chats', label: 'Chats', total: 1, next_cursor: null,
+      key: 'chats', kind: 'chats', label: 'Chats', sort: 'started_at:desc', total: 1, next_cursor: null,
       conversations: [{
         id: 'conv-warm', source: 'claude', title: 'Warm chat title', canonical_project_id: null, canonical_project_key: null,
         created_at: '2026-10-24T00:00:00.000Z', updated_at: '2026-10-24T00:00:00.000Z', block_count: 3, tags: [], starred: false,

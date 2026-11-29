@@ -76,7 +76,7 @@ function row(id: string): api.ConversationSidebarConversation {
   };
 }
 function page(ids: string[], cursor: string | null = null, total = ids.length): api.ConversationSidebarResponse {
-  return { limit: 1, groups: [{ key: 'chats', kind: 'chats', label: 'Chats', total,
+  return { limit: 1, groups: [{ key: 'chats', kind: 'chats', label: 'Chats', sort: 'started_at:desc', total,
     conversations: ids.map(row), next_cursor: cursor }] };
 }
 function pending(id = 'search-1'): FullTextSearchPending {

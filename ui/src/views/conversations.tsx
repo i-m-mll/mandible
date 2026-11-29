@@ -178,9 +178,11 @@ import type { SidebarSectionPaging } from '../components/shared/sidebar-tree';
 import type { SidebarFold } from '../components/shared/sidebar-fold';
 import { EntityFilterMenu, entityFilterCount, useEntityQuery } from '../components/shared/EntityFilterMenu';
 import { entityQueryModel, matchesEntityFilter, parseEntityFilter, type EntityFilter } from '../query/entity-filter';
-import { entitySortKey, type EntitySort } from '../query/entity-sort';
+import { entitySortDirection, entitySortKey, type EntitySort } from '../query/entity-sort';
 import { useProjectLabels } from '../hooks/useProjectLabels';
-import { firstSidebarRow, sidebarGroupByOptions, sidebarRowSections, type SidebarGroupBy, type SidebarItemSection } from '../components/shared/sidebar-arrangement';
+import { firstSidebarRow, normalizeSidebarSectionSorts, resolveSidebarSectionOrder, sidebarGroupByOptions, sidebarGroupKey, sidebarRowSections, type SidebarGroupBy, type SidebarItemSection, type SidebarSectionOrder } from '../components/shared/sidebar-arrangement';
+import { DEFAULT_CONVERSATION_SIDEBAR_SORT, type ConversationSidebarSort } from '../../../src/conversations/sidebar-order';
+import type { SidebarSectionSort } from '../../../src/contracts';
 import { CONVERSATION_DECLARATION, CONVERSATION_SOURCE_LABELS } from '../types/entity-metadata';
 import { ROUTE_DATA_FRESH_MS } from '../query/policy';
 import { StatusIndicator } from '@window-shell/react/indicators';
@@ -393,8 +395,37 @@ type ConversationSidebarRequestState = {
   placedConversationIds: string[];
   query: string;
   searchMode: 'title' | 'full';
-  sort: EntitySort;
+  order: ChatSidebarOrder;
 };
+
+/** The order each paged server group takes: its section's own choice, else its header's, else the view's Sort. */
+type ChatSidebarOrder = {
+  /** The request's `sort`: the order of every paged group without its own entry in `groupSorts`. */
+  sort: ConversationSidebarSort;
+  groupSorts: Readonly<Record<string, ConversationSidebarSort>>;
+  of(sectionKey: string): ConversationSidebarSort;
+};
+
+/** A Chat section's order as the server pages it; Chat offers no natural order, and only Pinned is manual. */
+function serverSidebarSort(sort: SidebarSectionOrder): ConversationSidebarSort {
+  if (sort === 'manual' || sort === 'natural') return DEFAULT_CONVERSATION_SIDEBAR_SORT;
+  return `${entitySortKey(sort) === 'blocks' ? 'block_count' : 'started_at'}:${entitySortDirection(sort)}`;
+}
+
+function chatSidebarOrder(
+  stored: Readonly<Record<string, SidebarSectionSort>> | undefined,
+  viewSort: EntitySort,
+  groupBy: SidebarGroupBy,
+): ChatSidebarOrder {
+  const choices = normalizeSidebarSectionSorts(CONVERSATION_DECLARATION, stored);
+  const of = (key: string) => serverSidebarSort(resolveSidebarSectionOrder(choices, viewSort, groupBy, key));
+  const sort = of(groupBy === 'none' ? 'rest' : sidebarGroupKey(groupBy, ''));
+  const paged = (key: string) => key === 'rest' || (groupBy !== 'none' && key.startsWith(sidebarGroupKey(groupBy, '')));
+  const groupSorts = Object.fromEntries(['rest', ...Object.keys(choices)]
+    .filter((key) => paged(key) && of(key) !== sort)
+    .map((key) => [key, of(key)]));
+  return { sort, groupSorts, of };
+}
 
 const CHAT_QUERY_MODEL = entityQueryModel(CONVERSATION_DECLARATION);
 
@@ -416,7 +447,7 @@ function buildConversationSidebarFilters(state: ConversationSidebarRequestState)
   const filter = parseEntityFilter(CHAT_QUERY_MODEL, state.query);
   const params: Parameters<typeof getConversationSidebar>[0] = {
     limit: state.limit,
-    sort: entitySortKey(state.sort) === 'blocks' ? 'block_count' : 'started_at',
+    sort: state.order.sort,
     exclude_subagents: true,
     group_by: state.groupBy === 'project' ? 'project' : state.groupBy === 'field:source' ? 'source' : 'none',
     lifecycle: chatLifecycle(filter),
@@ -476,19 +507,21 @@ export async function warmInitialData(
     normalizeChatViewState,
     DEFAULT_CHAT_VIEW_STATE,
   );
+  const groupBy = storedSidebarGroupBy('chat', CHAT_GROUP_BY_OPTIONS);
+  const order = chatSidebarOrder(sidebarOrder?.value.sorts.chat, storedSidebarSort('chat', CONVERSATION_DECLARATION), groupBy);
   const filters = buildConversationSidebarFilters({
     limit: context.sidebarGroupLimit ?? normalizeSidebarGroupLimit(undefined),
-    groupBy: storedSidebarGroupBy('chat', CHAT_GROUP_BY_OPTIONS),
+    groupBy,
     pinnedConversationIds: sidebarOrder?.value.pins.chat ?? [],
     placedConversationIds: (sidebarOrder?.value.categories.chat ?? []).flatMap((category) => category.itemIds),
     query: storedViewState.sidebarQuery,
     searchMode: 'title',
-    sort: storedSidebarSort('chat', CONVERSATION_DECLARATION),
+    order,
   });
   const warmResults = await Promise.allSettled([
     appQueryClient.fetchQuery({
       queryKey: conversationKeys.sidebarInitial(filters),
-      queryFn: ({ signal }) => getConversationSidebar({ ...filters, signal }),
+      queryFn: ({ signal }) => getConversationSidebar({ ...filters, group_sorts: order.groupSorts, signal }),
       staleTime: ROUTE_DATA_FRESH_MS,
       gcTime: WARMED_QUERY_GC_TIME_MS,
     }),
@@ -639,9 +672,22 @@ function chatSectionKey(group: ConversationSidebarGroup): string | null {
   switch (group.kind) {
     case 'pinned': return null;
     case 'project': return group.project_id ? `project:${group.project_id}` : null;
-    case 'field': return `field:${group.key}`;
+    case 'field': return group.key;
     case 'chats': return 'rest';
   }
+}
+
+/** A page of one server group asked for after the initial read: its first page in `sort` when `cursor` is null. */
+type SidebarPageRequest = {
+  group: string;
+  sort: ConversationSidebarSort;
+  cursor: string | null;
+  filters: ConversationSidebarFilters;
+  snapshot?: SearchSnapshot;
+};
+
+function sidebarPageKey(request: SidebarPageRequest) {
+  return conversationKeys.sidebarPage(request.filters, request.group, request.sort, request.cursor);
 }
 
 /** Chat's projects start folded; every other node starts expanded. */
@@ -2922,12 +2968,7 @@ export function ConversationsView({
   const [groupBy, setGroupBy] = useSidebarGroupBy('chat', CHAT_GROUP_BY_OPTIONS);
   const sidebarGroupLimit = useSidebarGroupLimit();
   const [canonicalProjects, setCanonicalProjects] = useState<CanonicalProject[]>([]);
-  const [continuationRequests, setContinuationRequests] = useState<Array<{
-    group: string;
-    cursor: string;
-    filters: ConversationSidebarFilters;
-    snapshot?: SearchSnapshot;
-  }>>([]);
+  const [continuationRequests, setContinuationRequests] = useState<SidebarPageRequest[]>([]);
   const [sidebarToast, setSidebarToast] = useState<ToastState>(null);
   const [newChatDraft, setNewChatDraft] = useState<NewChatDraft | null>(null);
   const acceptedConversationId = newChatDraft?.state === 'accepted' ? newChatDraft.conversationId : null;
@@ -3033,6 +3074,8 @@ export function ConversationsView({
 
   const registeredProjects = useMemo(() => registeredChatProjects(canonicalProjects), [canonicalProjects]);
 
+  const storedSectionSorts = sidebarOrder.value.sorts.chat;
+  const chatOrder = useMemo(() => chatSidebarOrder(storedSectionSorts, sort, groupBy), [storedSectionSorts, sort, groupBy]);
   const sidebarRequestParams = useCallback((limit: number) => {
     return buildConversationSidebarFilters({
       limit,
@@ -3041,9 +3084,9 @@ export function ConversationsView({
       placedConversationIds,
       query: search,
       searchMode,
-      sort,
+      order: chatOrder,
     });
-  }, [groupBy, chatPins, placedConversationIds, sort, search, searchMode]);
+  }, [groupBy, chatPins, placedConversationIds, chatOrder, search, searchMode]);
 
   const registerInitialSidebarLoad = useRegisterInitialRouteLoad();
   const sidebarFiltersJson = JSON.stringify(sidebarRequestParams(sidebarGroupLimit));
@@ -3054,18 +3097,18 @@ export function ConversationsView({
   const sidebarQueryKey = useMemo(() => conversationKeys.sidebarInitial(sidebarFilters), [sidebarFilters]);
   const fetchSidebarInitial = useCallback(
     ({ signal }: { signal: AbortSignal }) => {
-      const initialLoad = getConversationSidebar({ ...sidebarFilters, signal });
+      const initialLoad = getConversationSidebar({ ...sidebarFilters, group_sorts: chatOrder.groupSorts, signal });
       registerInitialSidebarLoad(initialLoad);
       return initialLoad;
     },
-    [registerInitialSidebarLoad, sidebarFilters],
+    [registerInitialSidebarLoad, sidebarFilters, chatOrder.groupSorts],
   );
   const sidebarLive = viewActive;
   const cachedSnapshot = queryClient.getQueryData<import('../api').ConversationSidebarResponse>(sidebarQueryKey)?.snapshot_id;
   const terminalRead = queryClient.getQueryState(sidebarQueryKey)?.error instanceof FullTextSearchError
     || continuationRequests.some((request) => JSON.stringify(request.filters) === sidebarFiltersJson
       && request.snapshot?.snapshot_id === cachedSnapshot
-      && queryClient.getQueryState(conversationKeys.sidebarPage(request.filters, request.group, request.cursor))?.error instanceof FullTextSearchError);
+      && queryClient.getQueryState(sidebarPageKey(request))?.error instanceof FullTextSearchError);
   const sidebarQuery = useQuery({
     queryKey: sidebarQueryKey,
     queryFn: fetchSidebarInitial,
@@ -3091,13 +3134,14 @@ export function ConversationsView({
     if (!sidebarLive || terminalRead) return undefined;
     const keys = continuationRequests.filter((request) => JSON.stringify(request.filters) === sidebarFiltersJson
       && request.snapshot?.snapshot_id === cachedSnapshot).map((request) => {
-      const queryKey = conversationKeys.sidebarPage(request.filters, request.group, request.cursor);
+      const queryKey = sidebarPageKey(request);
       void queryClient.fetchQuery({
         queryKey,
         queryFn: ({ signal }) => getConversationSidebar({
           ...request.filters,
           group_key: request.group,
-          cursor: request.cursor,
+          group_sorts: { [request.group]: request.sort },
+          cursor: request.cursor ?? undefined,
           snapshot: request.snapshot,
           signal,
         }),
@@ -3127,19 +3171,22 @@ export function ConversationsView({
     && request.snapshot?.snapshot_id === snapshot?.snapshot_id
   ));
   const continuationPages = matchingRequests.flatMap((request) => {
-    const data = queryClient.getQueryData<import('../api').ConversationSidebarResponse>(
-      conversationKeys.sidebarPage(request.filters, request.group, request.cursor),
-    );
-    return data ? [data] : [];
+    const data = queryClient.getQueryData<import('../api').ConversationSidebarResponse>(sidebarPageKey(request));
+    return data ? [{ group: request.group, sort: request.sort, cursor: request.cursor, data }] : [];
   });
+  /** The order a server group pages in, or undefined for the rows that load with the pinned ones. */
+  const serverSortOf = useCallback((group: ConversationSidebarGroup) => {
+    const key = chatSectionKey(group);
+    return key === null ? undefined : chatOrder.of(key);
+  }, [chatOrder]);
   const serverGroups = useMemo(
-    () => mergeSidebarPages(completed?.data, continuationPages),
-    [continuationCacheRevision, completed?.data],
+    () => mergeSidebarPages(completed?.data, continuationPages, serverSortOf),
+    [continuationCacheRevision, completed?.data, serverSortOf],
   );
   const sidebarLoaded = completed !== null;
   const loading = sidebarQuery.isFetching;
   const pageError = matchingRequests.map((request) => queryClient.getQueryState(
-    conversationKeys.sidebarPage(request.filters, request.group, request.cursor),
+    sidebarPageKey(request),
   )?.error).find(Boolean);
   const searchError = sidebarQuery.error ?? pageError;
   const terminalSearch = searchError instanceof FullTextSearchError ? searchError : null;
@@ -3147,7 +3194,7 @@ export function ConversationsView({
     completed.filtersJson !== sidebarFiltersJson || loading || searchError
   ));
   const loadingMoreKeys = new Set(continuationRequests.flatMap((request) => (
-    queryClient.getQueryState(conversationKeys.sidebarPage(request.filters, request.group, request.cursor))?.fetchStatus === 'fetching'
+    queryClient.getQueryState(sidebarPageKey(request))?.fetchStatus === 'fetching'
       ? [request.group]
       : []
   )));
@@ -3161,10 +3208,10 @@ export function ConversationsView({
     const filters = sidebarRequestParams(sidebarGroupLimit) as ConversationSidebarFilters;
     await queryClient.fetchQuery({
       queryKey: conversationKeys.sidebarInitial(filters),
-      queryFn: ({ signal }) => getConversationSidebar({ ...filters, signal }),
+      queryFn: ({ signal }) => getConversationSidebar({ ...filters, group_sorts: chatOrder.groupSorts, signal }),
       staleTime: 0,
     });
-  }, [queryClient, sidebarGroupLimit, sidebarRequestParams]);
+  }, [queryClient, sidebarGroupLimit, sidebarRequestParams, chatOrder.groupSorts]);
 
   const acceptedConversation = useMemo(() => newChatDraft?.state === 'accepted'
     ? conversationFromSpawn(newChatDraft.spawn, newChatDraft.placement)
@@ -3302,7 +3349,7 @@ export function ConversationsView({
   const reportedGroups = useMemo(() => displayedConversations.flatMap((group) => {
     if (group.total === 0) return [];
     if (group.kind === 'project' && group.project_id) return [group.project_id];
-    if (group.kind === 'field') return [group.key.slice(group.key.indexOf(':') + 1)];
+    if (group.kind === 'field' && groupBy !== 'none') return [group.key.slice(sidebarGroupKey(groupBy, '').length)];
     return [];
   }), [displayedConversations]);
 
@@ -3331,24 +3378,25 @@ export function ConversationsView({
   /** How many rows each server group has been asked to load past its first page, so a refetch loads as many again. */
   const loadTargets = useRef(new Map<string, number>());
   const requestPage = useCallback((group: ConversationSidebarGroup) => {
-    if (!group.next_cursor) return;
+    const sort = group.sort;
+    if (!group.next_cursor || !sort || sort !== serverSortOf(group)) return;
     const cursor = group.next_cursor;
     loadTargets.current.set(group.key, Math.max(loadTargets.current.get(group.key) ?? 0, group.conversations.length + sidebarGroupLimit));
     const filters = sidebarRequestParams(sidebarGroupLimit) as ConversationSidebarFilters;
-    setContinuationRequests((current) => current.some((request) => request.group === group.key && request.cursor === cursor)
+    setContinuationRequests((current) => current.some((request) => request.group === group.key && request.sort === sort && request.cursor === cursor)
       ? current
-      : [...current, { group: group.key, cursor, filters, snapshot }]);
-  }, [sidebarGroupLimit, sidebarRequestParams, snapshot?.snapshot_id]);
+      : [...current, { group: group.key, sort, cursor, filters, snapshot }]);
+  }, [serverSortOf, sidebarGroupLimit, sidebarRequestParams, snapshot?.snapshot_id]);
 
   const sidebarPaging = useCallback((section: SidebarItemSection<ChatRow>): SidebarSectionPaging | undefined => {
     const group = serverGroupOf.get(section.key);
     if (!group || showingPriorResults || terminalSearch) return undefined;
     return {
       total: section.rows.length + Math.max(0, group.total - group.conversations.length),
-      loading: loadingMoreKeys.has(group.key),
+      loading: loadingMoreKeys.has(group.key) || group.sort !== serverSortOf(group),
       onShowMore: () => requestPage(group),
     };
-  }, [loadingMoreKeys, requestPage, serverGroupOf, showingPriorResults, terminalSearch]);
+  }, [loadingMoreKeys, requestPage, serverGroupOf, serverSortOf, showingPriorResults, terminalSearch]);
 
   useEffect(() => {
     if (!sidebarQuery.data || loading || searchError) return;
@@ -3356,16 +3404,25 @@ export function ConversationsView({
       let next = current.filter((request) => JSON.stringify(request.filters) === sidebarFiltersJson
         && request.snapshot?.snapshot_id === snapshot?.snapshot_id);
       if (next.length === current.length) next = current;
-      for (const group of serverGroups) {
-        if (chatSectionKey(group) === null || !group.next_cursor) continue;
-        if (group.conversations.length >= (loadTargets.current.get(group.key) ?? 0)) continue;
-        if (next.some((request) => request.group === group.key && request.cursor === group.next_cursor)) continue;
+      const ask = (request: SidebarPageRequest) => {
+        if (next.some((asked) => asked.group === request.group && asked.sort === request.sort && asked.cursor === request.cursor)) return;
         if (next === current) next = [...current];
-        next.push({ group: group.key, cursor: group.next_cursor, filters: sidebarFilters, snapshot });
+        next.push(request);
+      };
+      for (const group of serverGroups) {
+        const sort = serverSortOf(group);
+        if (sort === undefined) continue;
+        if (group.sort !== sort) {
+          ask({ group: group.key, sort, cursor: null, filters: sidebarFilters, snapshot });
+          continue;
+        }
+        if (!group.next_cursor) continue;
+        if (group.conversations.length >= (loadTargets.current.get(group.key) ?? 0)) continue;
+        ask({ group: group.key, sort, cursor: group.next_cursor, filters: sidebarFilters, snapshot });
       }
       return next;
     });
-  }, [serverGroups, sidebarFilters, sidebarFiltersJson, sidebarQuery.data, loading, searchError]);
+  }, [serverGroups, serverSortOf, sidebarFilters, sidebarFiltersJson, sidebarQuery.data, loading, searchError]);
 
   useEffect(() => {
     if (routeIntentActive || selection?.type !== 'session') return;

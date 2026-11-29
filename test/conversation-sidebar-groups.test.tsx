@@ -189,7 +189,7 @@ function sectionOf(element: HTMLElement): string | null {
 }
 
 function group(overrides: Partial<ConversationSidebarGroup> & Pick<ConversationSidebarGroup, 'key' | 'kind' | 'label'>): ConversationSidebarGroup {
-  return { total: 0, conversations: [], next_cursor: null, ...overrides };
+  return { total: 0, conversations: [], next_cursor: null, ...(overrides.kind === 'pinned' ? {} : { sort: 'started_at:desc' as const }), ...overrides };
 }
 
 function renderView(
@@ -376,6 +376,58 @@ describe('conversation sidebar groups', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Show more' }));
     expect(sectionOf(await screen.findByRole('button', { name: 'Open conversation Project one' }))).toBe('Chats');
     expect(aborted).toEqual([]);
+  });
+
+  it('pages a project in its own sort, starting over from its own first page, without touching the other groups', async () => {
+    vi.mocked(api.listCanonicalProjects).mockResolvedValue(canonicalProjects);
+    vi.mocked(api.getSidebarOrderPreference).mockResolvedValue({
+      version: 1, key: 'sidebar_order', revision: 1,
+      value: { pins: {}, briefingTopLevelIds: null, projectOrder: [], categories: {}, sorts: { chat: { 'project:prj-mandible': 'blocks:desc' } } },
+    });
+    window.localStorage.setItem('mandible.sidebar.fold:v1:console', JSON.stringify({ 'project:prj-mandible': true }));
+    const inProject = (id: string, title: string, blocks: number) => ({
+      ...conversation(id, title), block_count: blocks, canonical_project_id: 'prj-mandible', canonical_project_key: 'mandible',
+    });
+    const project = (sort: 'started_at:desc' | 'block_count:desc', rows: ConversationSidebarConversation[], next_cursor: string | null) => group({
+      key: 'project:prj-mandible', kind: 'project', label: 'Mandible', project_id: 'prj-mandible', project_key: 'mandible',
+      total: 2, sort, conversations: rows, next_cursor,
+    });
+    const requests: Array<Parameters<typeof api.getConversationSidebar>[0]> = [];
+    vi.spyOn(api, 'getConversationSidebar').mockImplementation(async (params) => {
+      requests.push(params);
+      if (params.cursor === 'blocks-more') return { limit: 1, groups: [project('block_count:desc', [inProject('low', 'Fewest blocks', 1)], null)] };
+      if (params.group_key) return { limit: 1, groups: [project('block_count:desc', [inProject('high', 'Most blocks', 9)], 'blocks-more')] };
+      return { limit: 1, groups: [
+        project('started_at:desc', [inProject('low', 'Fewest blocks', 1)], 'started-more'),
+        group({ key: 'rest', kind: 'chats', label: 'Chats', total: 1, conversations: [pinnedOne] }),
+      ] };
+    });
+    renderView();
+    await screen.findByRole('button', { name: 'Open conversation Most blocks' });
+    fireEvent.click(screen.getByRole('button', { name: 'Show more' }));
+    await screen.findByRole('button', { name: 'Open conversation Fewest blocks' });
+    expect(requests.filter((request) => !request.group_key)).toHaveLength(1);
+    expect(requests.filter((request) => request.group_key).map((request) => [request.group_key, request.cursor, request.group_sorts])).toEqual([
+      ['project:prj-mandible', undefined, { 'project:prj-mandible': 'block_count:desc' }],
+      ['project:prj-mandible', 'blocks-more', { 'project:prj-mandible': 'block_count:desc' }],
+    ]);
+  });
+
+  it('keeps the focus on the Pin button as its row moves into and out of Pinned', async () => {
+    vi.spyOn(api, 'getConversationSidebar').mockImplementation(async (params) => {
+      const pinned = params.pinned_ids?.includes(projectOne.id);
+      return { limit: 5, groups: [pinned
+        ? group({ key: 'pinned', kind: 'pinned', label: 'Pinned', total: 1, conversations: [projectOne] })
+        : group({ key: 'rest', kind: 'chats', label: 'Chats', total: 1, conversations: [projectOne] })] };
+    });
+    renderView([], vi.fn(), 5);
+    const pin = await screen.findByRole('button', { name: 'Pin Project one' });
+    await waitFor(() => expect((pin as HTMLButtonElement).disabled).toBe(false));
+    pin.focus();
+    fireEvent.click(pin);
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Unpin Project one' })));
+    fireEvent.click(document.activeElement!);
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Pin Project one' })));
   });
 
   it('refetches membership-changing SSE updates', async () => {
