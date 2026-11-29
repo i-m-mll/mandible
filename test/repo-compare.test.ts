@@ -6,6 +6,7 @@ import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 vi.mock("../src/sse", () => ({ broadcast: vi.fn() }));
 
 import type { Db } from "../src/db";
+import { readGitFilePair } from "../src/git-change-review";
 import { RepoScanner } from "../src/repo-scanner";
 import { createMigratedDb } from "./helpers/ledger-fixtures.js";
 import { testRuntimeRoot } from "./helpers/runtime-isolation.js";
@@ -45,7 +46,10 @@ afterAll(async () => {
   await scanner.stop();
   db.close();
   fs.rmSync(root, { recursive: true, force: true });
+  fs.rmSync(worktree, { recursive: true, force: true });
 });
+
+const worktree = path.join(testRuntimeRoot, "compare-worktree");
 
 describe("repository compare and commit search", () => {
   it("diffs a pair the same way whichever endpoint is newer", async () => {
@@ -65,5 +69,25 @@ describe("repository compare and commit search", () => {
     const page = await scanner.getCommits(root, "main", { q: "SCANNER fix" });
     expect(page.commits.map((entry) => entry.hash)).toEqual([both]);
     expect(page.total).toBe(1);
+  });
+
+  it("diffs a worktree's uncommitted and untracked files against its HEAD without touching its index", async () => {
+    git("worktree", "add", "-q", "-b", "feature", worktree);
+    fs.writeFileSync(path.join(worktree, "a.txt"), "a\nedited\n");
+    fs.writeFileSync(path.join(worktree, "new.txt"), "fresh\n");
+    const status = () => execFileSync("git", ["status", "--porcelain"], { cwd: worktree }).toString();
+    const before = status();
+    const scanning = new RepoScanner({ db, repo_roots: [root] });
+    try {
+      await scanning.scanAllAsync();
+      const result = await scanning.compareRefs(root, { mode: "worktree", to: "feature" });
+      expect(result.from).toBe(tip);
+      expect(result.files.map((file) => [file.new_path, file.change_kind]).sort()).toEqual([["a.txt", "modified"], ["new.txt", "added"]]);
+      const pair = await readGitFilePair(root, result.comparison, { old_path: null, new_path: "new.txt" });
+      expect(pair).toEqual({ ok: true, file: { kind: "text", before: { name: "new.txt", contents: "" }, after: { name: "new.txt", contents: "fresh\n" } } });
+      expect(status()).toBe(before);
+    } finally {
+      await scanning.stop();
+    }
   });
 });

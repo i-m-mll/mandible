@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { bindTestInstanceCatalog } from './helpers/instance-operation-fixtures';
 import { render, mainInstance } from './helpers/ui-workspace-fixture';
-import { screen, waitFor } from './helpers/dom.js';
+import { fireEvent, screen, waitFor } from './helpers/dom.js';
 import { beforeEach, expect, it, vi } from 'vitest';
 import { createElement } from 'react';
 
@@ -13,7 +13,7 @@ beforeEach(() => {
 });
 
 const repos = [repoFixture('r1', 'Repo One')];
-const branchesByRepo = { r1: [branchFixture('main'), branchFixture('feature/x', { ahead_default: 1 }), branchFixture('other')] };
+const branchesByRepo = { r1: [branchFixture('main'), branchFixture('feature/x', { ahead_default: 1 }), branchFixture('other'), branchFixture('wip', { is_dirty: true, worktree_path: '/repo/r1/worktrees/wip' })] };
 const commit = (hash: string) => ({
   hash, short_hash: hash.slice(0, 7), message: `Commit ${hash}`, author: 'A', date: '2026-01-01T00:00:00Z', parents: [], body: '',
 });
@@ -51,6 +51,8 @@ it.each([
   ['the newest commit of the default branch', 'repo=r1&branch=main', { mode: 'commit', to: 'main' }],
   ['all changes against a base from another branch', 'repo=r1&branch=feature/x&base=dead001&base_branch=other', { mode: 'merge-base', from: 'dead001', to: 'feature/x' }],
   ['a commit against a base', 'repo=r1&branch=feature/x&commit=c0ffee1&base=dead001&base_branch=other', { mode: 'pair', from: 'dead001', to: 'c0ffee1' }],
+  ['a dirty worktree against its HEAD, whatever the base', 'repo=r1&branch=wip&changes=uncommitted&base=dead001&base_branch=other', { mode: 'worktree', to: 'wip' }],
+  ['all changes once the worktree has no uncommitted changes', 'repo=r1&branch=feature/x&changes=uncommitted', { mode: 'merge-base', from: 'main', to: 'feature/x' }],
 ])('diffs %s', async (_case, search, expected) => {
   const compares = stubDaemon();
   show(search);
@@ -70,4 +72,14 @@ it('shows the references footer only for a branch with work units', async () => 
   await screen.findByRole('button', { name: 'Select all changes' });
   await waitFor(() => expect(screen.getByRole('button', { name: 'Select branch feature/x of Repo One' }).textContent).toContain('abc1234'));
   expect(screen.queryByLabelText('Branch footer')).toBeNull();
+});
+
+it('offers uncommitted changes only for a dirty worktree, and selects them from that row', async () => {
+  stubDaemon();
+  const view = show('repo=r1&branch=feature/x');
+  expect(screen.queryByRole('button', { name: 'Select uncommitted changes' })).toBeNull();
+  view.unmount();
+  show('repo=r1&branch=wip');
+  fireEvent.click(await screen.findByRole('button', { name: 'Select uncommitted changes' }));
+  await waitFor(() => expect(new URLSearchParams(window.location.search).get('changes')).toBe('uncommitted'));
 });

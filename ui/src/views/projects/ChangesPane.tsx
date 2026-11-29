@@ -1,3 +1,4 @@
+import { StatusIndicator } from '@window-shell/react/indicators';
 import { useMemo, useState } from 'react';
 
 import {
@@ -13,6 +14,7 @@ import { CollapsiblePanel } from '../../components/shared/CollapsiblePanel';
 import { DetailPaneNotice } from '../../components/shared/DetailPaneNotice';
 import { DiffStat } from '../../components/shared/DiffStat';
 import { appTip } from '../../components/shared/AppHoverTips';
+import { STATES } from '../../components/shared/status';
 import { formatRelativeTime } from '../../lib/format';
 import { useKeyedRead } from './use-keyed-read';
 
@@ -70,8 +72,8 @@ export function ChangesPane({ repoId, request, commitRev, generation }: {
     <section className={`projects-changes${busy ? ' projects-changes--busy' : ''}`} aria-label="Changes" aria-busy={busy || undefined}>
       {result && totals && (
         <div className="projects-changes__range">
-          <span className="projects-changes__ends" {...appTip(`${result.from} → ${result.to}`)}>
-            {shortRev(result.from)} → {shortRev(result.to)}
+          <span className="projects-changes__ends" {...appTip(`${result.from} → ${result.mode === 'worktree' ? 'uncommitted changes' : result.to}`)}>
+            {shortRev(result.from)} → {result.mode === 'worktree' ? <StatusIndicator entry={STATES.branch.dirty} display="icon" /> : shortRev(result.to)}
           </span>
           <DiffStat additions={totals.additions} deletions={totals.deletions} />
         </div>

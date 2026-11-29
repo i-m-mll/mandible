@@ -249,6 +249,7 @@ it('renames the project from its overview dialog, and opens a branch from its ov
     if (url === '/api/repos/r1' && init?.method === 'PUT') {
       return new Response(JSON.stringify({ ...repos[0], name: 'Renamed' }), { headers: { 'content-type': 'application/json' } });
     }
+    if (/\/compare\?|\/commits\//.test(url)) return new Response('{}', { status: 404, headers: { 'content-type': 'application/json' } });
     return new Response(JSON.stringify(url === '/api/repos' ? repos : []), { headers: { 'content-type': 'application/json' } });
   });
   vi.stubGlobal('fetch', fetchMock);

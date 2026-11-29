@@ -159,11 +159,13 @@ export interface RepoCommitPage {
 /**
  * What a comparison diffs. `merge-base`: from the merge base of `from` and `to`
  * to `to`. `pair`: from one commit to the other, the ancestor first when one is
- * an ancestor of the other. `commit`: `to` against its first parent.
+ * an ancestor of the other. `commit`: `to` against its first parent. `worktree`:
+ * the working tree of branch `to`, untracked files included, against its HEAD.
  */
 export type RepoCompareRequest =
   | { mode: "merge-base" | "pair"; from: string; to: string }
-  | { mode: "commit"; to: string };
+  | { mode: "commit"; to: string }
+  | { mode: "worktree"; to: string };
 
 export type RepoCompareMode = RepoCompareRequest["mode"];
 
@@ -172,7 +174,7 @@ export interface RepoCompareResult {
   mode: RepoCompareMode;
   /** The start commit actually used, or the null object id when `to` is a root commit diffed against the empty tree. */
   from: string;
-  /** The end commit actually used. */
+  /** The end commit actually used; in `worktree` mode, the tree of the working tree's contents. */
   to: string;
   comparison: AuthChangeReport["comparison"];
   files: GitChangeFile[];
@@ -602,7 +604,7 @@ const execFileAsync = promisify(execFile);
 // fabricated empty inventories or fresh branch state.
 async function runGit(
   args: string[],
-  options: { cwd: string; absent_exit_codes?: readonly number[]; signal?: AbortSignal },
+  options: { cwd: string; absent_exit_codes?: readonly number[]; signal?: AbortSignal; env?: NodeJS.ProcessEnv },
 ): Promise<string | null> {
   try {
     const { stdout } = await execFileAsync("git", args, {
@@ -611,7 +613,7 @@ async function runGit(
       timeout: 5000,
       killSignal: "SIGKILL",
       encoding: "utf8",
-      env: { ...process.env, GIT_OPTIONAL_LOCKS: "0" },
+      env: { ...process.env, GIT_OPTIONAL_LOCKS: "0", ...options.env },
       maxBuffer: 64 * 1024 * 1024,
     });
     return stdout.trimEnd();
@@ -1155,6 +1157,7 @@ export class RepoScanner {
       if (ref === null) throw new Error(`Unknown revision ${rev}.`);
       return resolveCommitSha(repoRoot, ref);
     };
+    if (request.mode === "worktree") return this.compareWorktree(repoRoot, request.to);
     const to = await resolve(request.to);
     let comparison: AuthChangeReport["comparison"];
     if (request.mode === "commit") {
@@ -1176,16 +1179,37 @@ export class RepoScanner {
         comparison = { base_sha: start, merge_base_sha: start, head_sha: end };
       }
     }
+    return this.compareResult(repoRoot, request.mode, comparison);
+  }
+
+  private async compareResult(repoRoot: string, mode: RepoCompareMode, comparison: AuthChangeReport["comparison"]): Promise<RepoCompareResult> {
     const result = await collectAuthMergeReview(repoRoot, comparison);
     if (!result.ok) throw new Error(result.error.message);
-    return {
-      repo_root: repoRoot,
-      mode: request.mode,
-      from: comparison.base_sha,
-      to: comparison.head_sha,
-      comparison,
-      files: result.value.report.files,
-    };
+    return { repo_root: repoRoot, mode, from: comparison.base_sha, to: comparison.head_sha, comparison, files: result.value.report.files };
+  }
+
+  /**
+   * A branch's working tree against its HEAD. The contents are staged into a throwaway index and written as a tree,
+   * so the worktree's own index, refs and files are untouched; the new objects are unreachable and left to `git gc`.
+   */
+  private async compareWorktree(repoRoot: string, branch: string): Promise<RepoCompareResult> {
+    const worktree = this.getBranch(repoRoot, branch)?.worktree_path;
+    if (!worktree) throw new Error(`Branch ${branch} has no worktree.`);
+    const git = (args: string[], env?: NodeJS.ProcessEnv) => runGit(args, { cwd: worktree, signal: this.scanAbort.signal, env });
+    const head = await resolveCommitSha(worktree, "HEAD");
+    const scratch = fs.mkdtempSync(path.join(os.tmpdir(), "mandible-worktree-index-"));
+    try {
+      const index = { GIT_INDEX_FILE: path.join(scratch, "index") };
+      const realIndex = await git(["rev-parse", "--path-format=absolute", "--git-path", "index"]);
+      if (realIndex && fs.existsSync(realIndex)) fs.copyFileSync(realIndex, index.GIT_INDEX_FILE);
+      else await git(["read-tree", head], index);
+      await git(["add", "--all", "--", ":/"], index);
+      const tree = await git(["write-tree"], index);
+      if (!tree) throw new Error(`Unable to read the working tree of ${branch}.`);
+      return await this.compareResult(repoRoot, "worktree", { base_sha: head, merge_base_sha: head, head_sha: tree });
+    } finally {
+      fs.rmSync(scratch, { recursive: true, force: true });
+    }
   }
 
   async stop(): Promise<void> {

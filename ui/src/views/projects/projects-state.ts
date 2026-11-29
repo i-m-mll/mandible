@@ -18,9 +18,12 @@ export function sameBase(left: CompareBase | null, right: CompareBase | null): b
   return left === right || (left !== null && right !== null && left.rev === right.rev && left.branch === right.branch);
 }
 
-/** A project's overview, or one of its branches; `commit` null is the branch's default selection. */
+/** Within a branch, one commit by hash, or its worktree's uncommitted changes. */
+export type BranchFocus = { kind: 'commit'; rev: string } | { kind: 'uncommitted' };
+
+/** A project's overview, or one of its branches; `focus` null is the branch's default selection. */
 export type OverviewSelection = { kind: 'overview'; repo: string };
-export type BranchSelection = { kind: 'branch'; repo: string; branch: string; commit: string | null };
+export type BranchSelection = { kind: 'branch'; repo: string; branch: string; focus: BranchFocus | null };
 /** `none` only while no project is registered. */
 export type ProjectsSelection = { kind: 'none' } | OverviewSelection | BranchSelection;
 
@@ -38,7 +41,7 @@ const EMPTY_MEMORY: ProjectsMemory = { last: null, branches: {}, bases: {} };
 const MEMORY_KEY = 'mandible.projects.memory:v1';
 
 /** The parameters this view owns; `compare` and `mode` are the old view's, read once and never written. */
-const OWNED_PARAMS = ['repo', 'branch', 'commit', 'base', 'base_branch', 'compare', 'mode'] as const;
+const OWNED_PARAMS = ['repo', 'branch', 'commit', 'changes', 'base', 'base_branch', 'compare', 'mode'] as const;
 
 function nonEmpty(value: string | undefined): string | null {
   return value ? value : null;
@@ -83,10 +86,17 @@ function urlBase(params: Readonly<Record<string, string>>): CompareBase | null {
   return from && branch ? { rev: from, branch } : null;
 }
 
-function urlCommit(params: Readonly<Record<string, string>>): string | null {
-  const commit = nonEmpty(params.commit);
-  if (commit || params.base) return commit;
-  return nonEmpty((params.compare ?? '').split('..')[1]);
+const UNCOMMITTED = 'uncommitted';
+
+function urlFocus(params: Readonly<Record<string, string>>): BranchFocus | null {
+  if (params.changes === UNCOMMITTED) return { kind: 'uncommitted' };
+  const commit = nonEmpty(params.commit) ?? (params.base ? null : nonEmpty((params.compare ?? '').split('..')[1]));
+  return commit === null ? null : { kind: 'commit', rev: commit };
+}
+
+function focusParams(focus: BranchFocus | null): Record<string, string> {
+  if (focus === null) return {};
+  return focus.kind === 'commit' ? { commit: focus.rev } : { changes: UNCOMMITTED };
 }
 
 /**
@@ -102,7 +112,7 @@ export function readProjectsLocation(
   if (repo) {
     const branch = nonEmpty(params.branch);
     return {
-      selection: branch ? { kind: 'branch', repo, branch, commit: urlCommit(params) } : { kind: 'overview', repo },
+      selection: branch ? { kind: 'branch', repo, branch, focus: urlFocus(params) } : { kind: 'overview', repo },
       base: urlBase(params),
     };
   }
@@ -111,7 +121,7 @@ export function readProjectsLocation(
   if (remembered === null) return { selection: { kind: 'none' }, base: null };
   const branch = last?.branch ?? null;
   return {
-    selection: branch ? { kind: 'branch', repo: remembered, branch, commit: null } : { kind: 'overview', repo: remembered },
+    selection: branch ? { kind: 'branch', repo: remembered, branch, focus: null } : { kind: 'overview', repo: remembered },
     base: memory.bases[remembered] ?? null,
   };
 }
@@ -122,7 +132,7 @@ export function projectsRouteParams(location: ProjectsLocation): Record<string, 
   if (selection.kind === 'none') return {};
   return {
     repo: selection.repo,
-    ...selection.kind === 'branch' && { branch: selection.branch, ...selection.commit !== null && { commit: selection.commit } },
+    ...selection.kind === 'branch' && { branch: selection.branch, ...focusParams(selection.focus) },
     ...base !== null && { base: base.rev, base_branch: base.branch },
   };
 }
@@ -191,10 +201,10 @@ export type RepoPatch = { name?: string; excluded?: boolean };
 /** What the panes and the sidebar can do. Selection and base changes write the URL; the rest call the daemon. */
 export type ProjectsActions = {
   selectOverview(repo: string): void;
-  /** `commit` omitted or null is the branch's default selection. */
-  selectBranch(repo: string, branch: string, commit?: string | null): void;
+  /** `focus` omitted or null is the branch's default selection. */
+  selectBranch(repo: string, branch: string, focus?: BranchFocus | null): void;
   /** Within the selected branch; null is its default selection. */
-  selectCommit(commit: string | null): void;
+  selectFocus(focus: BranchFocus | null): void;
   /** Replaces the project's base. */
   setBase(repo: string, base: CompareBase): void;
   clearBase(repo: string): void;
