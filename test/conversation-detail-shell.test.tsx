@@ -14,7 +14,9 @@ import { CHAT_VIEW_STATE_KEY } from '../ui/src/views/conversation-view-state.js'
 import type { Conversation, ConversationBlock, ConversationControlSnapshot, ConversationPositionWindow } from '../ui/src/api.js';
 import { __resetSharedSseForTests } from '../ui/src/sse-shared.js';
 import type { ConsoleSession } from '../ui/src/state.js';
-import { ConversationDetail, ConversationsView, conversationLoadFailure, scopeConversationRightSidebar } from '../ui/src/views/conversations.js';
+import { ConversationDetail, ConversationsView, conversationLoadFailure } from '../ui/src/views/conversations.js';
+import type { AppRightSidebarDescriptor } from '../ui/src/app-shell.js';
+import { __resetEntityTabsForTests } from '../ui/src/chat/entity-tabs-state.js';
 import { chatItemIdentityKey } from '../src/conversation-control/provider-live.js';
 import type { ChatItem } from '../src/parsers/types.js';
 import { queryClient } from '../ui/src/query/client.js';
@@ -51,6 +53,7 @@ beforeEach(async () => {
   readingSources.clear();
   window.localStorage.clear();
   window.sessionStorage.clear();
+  __resetEntityTabsForTests();
   vi.spyOn(api, 'resolveChatRouteTarget').mockImplementation(async (target) => ({ status: 'resolved', selection: target }));
   mockChatViewport();
   mockManagedSettings({ model: conversation.model!, effort: 'medium', permission_mode: 'agent' });
@@ -365,18 +368,33 @@ describe('compact detail pane shell', () => {
     expect(firstAttempts).toBeGreaterThanOrEqual(2);
   });
 
-  it('synchronously discards another conversation\'s preview', () => {
-    const target = {
-      kind: 'issue' as const,
-      ref: 'old-issue',
-      href: '/issue/old-issue',
-      label: 'old-issue',
-    };
-    const scoped = scopeConversationRightSidebar(
-      'conversation-new',
-      { conversationId: 'conversation-old', previewTarget: target },
+  it('returns each conversation\'s entity tabs after switching away and back', async () => {
+    const first = mockConversationDetail(defaultControl, [transcriptBlock]);
+    const second = { ...first, id: 'different-chat', title: 'Different chat' };
+    vi.mocked(api.getConversationWindow).mockImplementation(async (id) => positionPayload(id === second.id ? second : first, [transcriptBlock]));
+    vi.spyOn(api, 'getLedgerIssueDetailByIssueId').mockResolvedValue({ title: 'Previewed issue title' } as Awaited<ReturnType<typeof api.getLedgerIssueDetailByIssueId>>);
+    const target = { kind: 'issue', ref: 'aaa1111', href: '/issue/aaa1111', label: 'issue:aaa1111' };
+    window.localStorage.setItem('mandible_chat_entity_tabs:v1', JSON.stringify({
+      [first.id]: { tabs: [{ target, kept: true, pane: 0 }], active: ['entity:issue:aaa1111'], used_at: 1 },
+    }));
+    let descriptor: AppRightSidebarDescriptor | null = null;
+    const view = (id: string) => (
+      <AppShellProvider value={{ active: true, rightSidebar: null, registerRightSidebar: () => () => undefined,
+        updateRightSidebar: (_owner, next) => { descriptor = next; },
+        registerInitialRouteLoad: () => undefined, setViewSidebarWidth: () => undefined }}>
+        <ConversationsView conversations={[first, second]} consoleSessions={[]} initialConversationId={id}
+          initialSessionId={null} onSelectSession={() => undefined} onNewConversation={() => undefined} />
+      </AppShellProvider>
     );
-    expect(scoped).toEqual({ conversationId: 'conversation-new', previewTarget: null });
+    const entityTab = () => descriptor?.tabs.find(tab => tab.id === 'entity:issue:aaa1111');
+    const mounted = render(view(first.id));
+    await waitFor(() => expect(entityTab()?.label).toBe('Previewed issue title'));
+    expect(descriptor!.layout.panes[0]!.active).toBe('entity:issue:aaa1111');
+    mounted.rerender(view(second.id));
+    await waitFor(() => expect(descriptor?.tabs.map(tab => tab.id)).toEqual(['issues', 'agents']));
+    mounted.rerender(view(first.id));
+    await waitFor(() => expect(entityTab()).toBeTruthy());
+    expect(descriptor!.layout.panes[0]!.active).toBe('entity:issue:aaa1111');
   });
 
   it('uses the server-materialized complete transcript for conversation markdown actions', async () => {
