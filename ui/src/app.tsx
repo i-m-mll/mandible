@@ -2401,7 +2401,17 @@ function App(): JSX.Element {
             />
           );
         })())}
-        {renderTabPanel('notifications', <LazyNotificationsView instance={instanceInfo} unread={dashboardBadges?.notifications ?? 0} />)}
+        {renderTabPanel('notifications', (() => {
+          const tabRoute = routeForTab('notifications', route, tabRouteSnapshots);
+          return (
+            <LazyNotificationsView
+              instance={instanceInfo}
+              unread={dashboardBadges?.notifications ?? 0}
+              sidebarHidden={hiddenViewSidebars.has('notifications')}
+              initialNotificationId={tabRoute.params.notification ?? null}
+            />
+          );
+        })())}
         {renderTabPanel('console', (() => {
           const tabRoute = routeForTab('console', route, tabRouteSnapshots);
           return (

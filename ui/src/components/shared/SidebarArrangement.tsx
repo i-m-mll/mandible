@@ -76,13 +76,17 @@ function useStoredChoice<T extends string>(choice: ViewChoice, view: SidebarPinV
 }
 
 /** A view's stored Group-by choice, for reads outside a component, such as route warmup. */
-export function storedSidebarGroupBy(view: SidebarPinView, options: readonly SidebarGroupByOption[]): SidebarGroupBy {
-  return normalizeSidebarGroupBy(readChoice('group-by', view), options);
+export function storedSidebarGroupBy(
+  view: SidebarPinView,
+  options: readonly SidebarGroupByOption[],
+  initial?: SidebarGroupBy,
+): SidebarGroupBy {
+  return normalizeSidebarGroupBy(readChoice('group-by', view) ?? initial, options);
 }
 
-/** A view's Group-by choice, kept in the browser per view. */
-export function useSidebarGroupBy(view: SidebarPinView, options: readonly SidebarGroupByOption[]) {
-  return useStoredChoice('group-by', view, (value) => normalizeSidebarGroupBy(value, options));
+/** A view's Group-by choice, kept in the browser per view; `initial` until the user makes one. */
+export function useSidebarGroupBy(view: SidebarPinView, options: readonly SidebarGroupByOption[], initial?: SidebarGroupBy) {
+  return useStoredChoice('group-by', view, (value) => normalizeSidebarGroupBy(value ?? initial, options));
 }
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any -- any row type's declaration reads the same way here
@@ -309,7 +313,7 @@ export function reorderProjects(order: SidebarOrder, visibleIds: readonly string
 type ArrangementOptions<T> = {
   view: SidebarPinView;
   /** The entity's declaration, whose grouping fields become Group-by choices. */
-  declaration: Pick<EntityDeclaration<T>, 'entity' | 'fields' | 'projects' | 'naturalOrder' | 'defaultSort'>;
+  declaration: Pick<EntityDeclaration<T>, 'entity' | 'fields' | 'projects' | 'naturalOrder' | 'defaultSort' | 'defaultGroupBy'>;
   rows: readonly T[];
   getId(row: T): string;
   /** The projects of a row; defaults to the declaration's resolver. */
@@ -337,7 +341,7 @@ export function useSidebarArrangement<T>(options: ArrangementOptions<T>) {
   const pins = pinsOf(order, options.view);
   const projects = options.projects ?? options.declaration.projects ?? NO_PROJECTS;
   const groupByOptions = useMemo(() => sidebarGroupByOptions(options.declaration), [options.declaration]);
-  const [groupBy, setGroupBy] = useSidebarGroupBy(options.view, groupByOptions);
+  const [groupBy, setGroupBy] = useSidebarGroupBy(options.view, groupByOptions, options.declaration.defaultGroupBy);
   const sort = useSidebarSort(options.view, options.declaration as SortDeclaration);
   const sortedRows = useMemo(
     () => sortEntityRows(options.declaration, sort.value, options.rows),
