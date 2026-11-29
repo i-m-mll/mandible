@@ -44,8 +44,14 @@
   cursor: pointer;
 }
 
-.session-list__link .shell-status {
+.session-list__link :is(.shell-status, .session-list__provider, .type-badge) {
   align-self: center;
+}
+
+.session-list__provider {
+  height: 10px;
+  flex: none;
+  color: var(--text-secondary);
 }
 
 span.session-list__link {

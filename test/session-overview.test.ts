@@ -9,7 +9,10 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { linkIngestedConversation } from "../src/conversation-lineage.js";
 import { setDb, type Db } from "../src/db.js";
 import { ClaudeParser } from "../src/parsers/claude.js";
-import { backfillSubagentSpawnTasks } from "../src/conversations/spawn-task-backfill.js";
+import { CodexParser } from "../src/parsers/codex.js";
+import { backfillCodexSpawnTasks, backfillSubagentSpawnTasks } from "../src/conversations/spawn-task-backfill.js";
+import { sessionDisplayName } from "../src/session-name.js";
+import SqliteDatabase from "../src/sqlite.js";
 import { SessionRegistry } from "../src/registry.js";
 import { registerSessionRoutes } from "../src/routes/sessions.js";
 import { Router } from "../src/server.js";
@@ -198,6 +201,53 @@ describe("GET /api/sessions/:id/overview", () => {
       [`agent:claude:${CLAUDE_SESSION}:c0c0c0c0c0c0c0c0c`, "Check one parser", null],
       [`agent:claude:${CLAUDE_SESSION}:b0b0b0b0b0b0b0b0b`, null, null],
     ]);
+  });
+
+  it.each(["ingestion", "backfill"] as const)("names each Codex child by its best record, the subagent's task name recorded by %s", async (path_) => {
+    const codexRoot = path.join(testRuntimeRoot, `codex-${path_}`);
+    const rollout = path.join(codexRoot, "sessions", "2026", "11", "27", `rollout-2026-11-27T01-50-59-${CHILD}.jsonl`);
+    const spawn = { parent_thread_id: PARENT, depth: 1, agent_nickname: "Dirac", agent_path: "/root/registry_labels", agent_role: null };
+    fs.mkdirSync(path.dirname(rollout), { recursive: true });
+    fs.writeFileSync(rollout, [
+      { type: "session_meta", timestamp: "2026-11-27T06:50:59.000Z", payload: { id: CHILD, cwd: "/tmp/project",
+        source: { subagent: { thread_spawn: spawn } }, thread_source: "subagent", agent_nickname: "Dirac", agent_path: spawn.agent_path } },
+      { type: "response_item", timestamp: "2026-11-27T06:51:00.000Z",
+        payload: { type: "message", role: "assistant", content: [{ type: "output_text", text: "done" }] } },
+    ].map((record) => JSON.stringify(record)).join("\n") + "\n");
+    conversation({ id: "p-row", session_id: PARENT });
+    conversation({ id: "c-row", session_id: CHILD, agent_id: "Dirac", parent: { row: "p-row", session_id: PARENT } });
+    db.prepare("UPDATE conversations SET title = 'Codex Session', source_path = ? WHERE id = 'c-row'").run(rollout);
+    conversation({ id: "c2-row", session_id: SECOND_CHILD, parent: { row: "p-row", session_id: PARENT }, started_at: "2026-10-01T10:00:05Z" });
+    db.prepare("UPDATE conversations SET title = 'rlrmp2 experiment ledger archaeology', opening_line = ? WHERE id = 'c2-row'")
+      .run(`[mandible child parent=codex:${PARENT} parent-role=coordinator role=archaeologist]`);
+    if (path_ === "ingestion") {
+      const parsed = await new CodexParser().parse(rollout);
+      if (!parsed) throw new Error("fixture failed to parse");
+      linkIngestedConversation(db, { ...parsed.conversation, id: "c-row" }, parsed);
+    } else {
+      fs.rmSync(rollout);
+      const registry = new SqliteDatabase(path.join(codexRoot, "state_5.sqlite"));
+      registry.exec("CREATE TABLE threads (id TEXT PRIMARY KEY, source TEXT NOT NULL, thread_source TEXT, agent_nickname TEXT, agent_path TEXT)");
+      registry.prepare("INSERT INTO threads VALUES (?, ?, 'subagent', 'Dirac', ?)")
+        .run(CHILD, JSON.stringify({ subagent: { thread_spawn: spawn } }), spawn.agent_path);
+      registry.close();
+      expect(backfillCodexSpawnTasks(db)).toMatchObject({ subagents: 1, recorded: 1 });
+    }
+
+    const { body } = await overview(PARENT);
+
+    expect(body.children.items.map((child: any) => [sessionDisplayName(child), child.agent])).toEqual([
+      ["registry_labels", "Dirac"],
+      ["rlrmp2 experiment ledger archaeology", "archaeologist"],
+    ]);
+  });
+
+  it("names a session by its task's first line, then its title, then its agent, then its short id, never its provider", () => {
+    const id = `agent:codex:${CHILD}`;
+    expect(sessionDisplayName({ id, task: "Worker: lane S\nRead the brief", title: "I am a Coordinator", agent: "worker" })).toBe("Worker: lane S");
+    expect(sessionDisplayName({ id, task: null, title: "Feedbax backend integration", agent: null })).toBe("Feedbax backend integration");
+    expect(sessionDisplayName({ id, task: null, title: null, agent: "worker" })).toBe("worker");
+    expect(sessionDisplayName({ id, task: null, title: null, agent: null })).toBe(CHILD.slice(0, 8));
   });
 
   it("resolves a unique prefix, lists the sessions an ambiguous prefix names, and 404s an unknown ref", async () => {

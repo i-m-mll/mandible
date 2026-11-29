@@ -1,6 +1,8 @@
 import type { CSSProperties, MouseEvent, ReactNode } from 'react';
 import { FadeText, StatusIndicator } from '@window-shell/react/indicators';
+import { sessionDisplayName } from '../../../src/session-name';
 import type { SessionDescendant, SessionOverviewConversation, WorkflowRun } from '../api';
+import { AgentProviderMark } from '../components/shared/OfficialProviderMark';
 import { DetailPaneNotice } from '../components/shared/DetailPaneNotice';
 import { GroupedReferenceList, ReferenceRow } from '../components/shared/GroupedReferenceList';
 import { sessionState, stepState } from '../components/shared/status';
@@ -39,12 +41,6 @@ function agentDuration(child: SessionDescendant): string | null {
   const end = endValue ? Date.parse(endValue) : NaN;
   if (Number.isNaN(start) || Number.isNaN(end) || end < start) return null;
   return formatSpan(Math.floor((end - start) / 1000));
-}
-
-function agentName(child: SessionDescendant): string {
-  if (child.agent) return child.agent;
-  if (child.provider) return `${child.provider.charAt(0).toUpperCase()}${child.provider.slice(1)}`;
-  return child.id.slice(0, 8);
 }
 
 /** Descendants in tree order: each child directly after its parent, siblings in listed order. */
@@ -128,6 +124,7 @@ export function SessionAgentList({
         <div className="session-list">
           {treeOrder(descendants).map((child) => {
             const duration = agentDuration(child);
+            const name = sessionDisplayName(child);
             return (
               <ReferenceRow
                 key={child.id}
@@ -137,10 +134,12 @@ export function SessionAgentList({
                 reference={(
                   <ConversationLink id={child.conversation_id} className="session-list__link" onOpen={onOpenConversation}>
                     <StatusIndicator entry={sessionState(child.liveness)} display="icon" />
-                    <span className="session-list__name">{agentName(child)}</span>
+                    <AgentProviderMark provider={child.provider} className="session-list__provider" />
+                    <span className="session-list__name">{name}</span>
+                    {child.agent && child.agent !== name && <span className="type-badge type-badge--sm">{child.agent}</span>}
                   </ConversationLink>
                 )}
-                summary={child.task ? <FadeText className="session-list__summary">{child.task}</FadeText> : undefined}
+                summary={child.task && child.task !== name ? <FadeText className="session-list__summary">{child.task}</FadeText> : undefined}
                 trailing={(child.model || duration) ? (
                   <>
                     {child.model && <span className="session-list__meta">{child.model}</span>}

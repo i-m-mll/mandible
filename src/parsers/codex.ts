@@ -42,6 +42,7 @@ interface CodexSessionMeta {
   thread_source?: string;
   parent_thread_id?: string | null;
   agent_nickname?: string | null;
+  agent_path?: string | null;
   timestamp?: string;
   base_instructions?: string;
   git?: {
@@ -57,6 +58,7 @@ export type CodexSessionSource = string | {
     thread_spawn?: {
       parent_thread_id?: string | null;
       agent_nickname?: string | null;
+      agent_path?: string | null;
     };
     other?: string;
   };
@@ -67,6 +69,8 @@ export interface CodexThreadLineage {
   parent: ConversationParent | null;
   isSubagent: boolean;
   agentId: string | null;
+  /** The task name the parent's `spawn_agent` call gave: the last segment of the thread's agent path. */
+  taskName: string | null;
 }
 
 /**
@@ -79,6 +83,7 @@ export function codexThreadLineage(meta: {
   thread_source?: string | null;
   parent_thread_id?: string | null;
   agent_nickname?: string | null;
+  agent_path?: string | null;
 }): CodexThreadLineage {
   const subagent = typeof meta.source === "object" && meta.source ? meta.source.subagent : undefined;
   const spawn = subagent?.thread_spawn;
@@ -89,6 +94,7 @@ export function codexThreadLineage(meta: {
       : null,
     isSubagent: Boolean(subagent) || meta.thread_source === "subagent",
     agentId: spawn?.agent_nickname ?? meta.agent_nickname ?? subagent?.other ?? null,
+    taskName: (spawn?.agent_path ?? meta.agent_path)?.split("/").filter(Boolean).at(-1) ?? null,
   };
 }
 
@@ -541,7 +547,7 @@ export class CodexParser implements ConversationParser {
     let startedAt = "";
     let endedAt: string | null = null;
     let seenSessionMeta = false;
-    let lineage: CodexThreadLineage = { parent: null, isSubagent: false, agentId: null };
+    let lineage: CodexThreadLineage = { parent: null, isSubagent: false, agentId: null, taskName: null };
     let createdByAgent = false;
     let opening: TranscriptOpening | null = null;
     let delegatedParent: ConversationParent | null = null;
@@ -1040,7 +1046,7 @@ export class CodexParser implements ConversationParser {
       parent: lineage.parent ?? delegatedParent,
       opening,
       createdByAgent,
-      spawnTasks: [],
+      spawnTasks: lineage.agentId && lineage.taskName ? [{ agentId: lineage.agentId, task: lineage.taskName }] : [],
       blocks,
       ...(options.sourceSnapshot ? { sourceSnapshot: options.sourceSnapshot } : {}),
     };

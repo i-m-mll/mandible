@@ -167,6 +167,8 @@ export interface LedgerIssueDetailWorkUnit extends WorkUnit {
   last_seen_at: number | null;
   metadata: Record<string, unknown>;
   liveness: WorkUnitLiveness;
+  /** How many branches of work units in this unit's repository name its branch as their parent branch. */
+  collects: number;
 }
 
 export interface LedgerIssueDetailSession extends SessionSummary {
