@@ -2,7 +2,7 @@ import { requireIdentity, requireOperator } from "../client-auth/authz.js";
 import { DOMAIN_EVENTS } from "../contracts.js";
 import type { Db } from "../db.js";
 import { NOTIFICATION_LIST_QUERY } from "../notices/contract.js";
-import { listNotifications, markUserNotificationRead, markUserNotificationsRead } from "../notices/notification-log.js";
+import { listNotifications, markUserNotificationRead, markUserNotificationsRead, readNotification } from "../notices/notification-log.js";
 import type { RouteRegistrar } from "../server.js";
 import { broadcast } from "../sse.js";
 import { sendJson } from "./http.js";
@@ -14,6 +14,13 @@ export function registerNotificationRoutes(server: RouteRegistrar, db: Db): void
     if (!query.success) return sendJson(res, 400, { error: "invalid_query", issues: query.error.issues });
     sendJson(res, 200, listNotifications(db, query.data));
   }, { operation: { id: "get:/api/notifications", effects: ["ledger:read"], requestSchema: null, reportingCategory: null }, fileRpc: "allow" });
+
+  server.get("/api/notifications/:id", (req, res) => {
+    requireIdentity(req);
+    const notification = readNotification(db, String(req.params.id ?? ""));
+    if (!notification) return sendJson(res, 404, { error: "not_found" });
+    sendJson(res, 200, notification);
+  }, { operation: { id: "get:/api/notifications/:id", effects: ["ledger:read"], requestSchema: null, reportingCategory: null }, fileRpc: "allow" });
 
   server.post("/api/notifications/read", (req, res) => {
     const identity = requireOperator(db, req);
