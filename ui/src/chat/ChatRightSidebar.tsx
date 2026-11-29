@@ -1,5 +1,5 @@
 import { useQueries } from '@tanstack/react-query';
-import type { ReactNode } from 'react';
+import { useMemo, type ReactNode } from 'react';
 import { resolvedArtifactRecord } from '../../../src/artifact-identity';
 import { useViewActive, type AppRightSidebarTab } from '../app-shell';
 import { queryClient } from '../query/client';
@@ -118,16 +118,17 @@ export function useEntityTitles(tabs: readonly EntityTab[]): ReadonlyMap<string,
   const artifactTitles = useQueries({
     queries: artifacts.map(({ target }) => ({ ...artifactResolutionOptions(target.ref), enabled: active })),
   }, queryClient);
-  const titles = new Map<string, string>();
+  const entries: [string, string][] = [];
   issues.forEach((tab, index) => {
     const detail = detailQueryData(issueTitles[index]!, issueDetailOptions(tab.target.ref, tab.target.kind === 'issue' ? tab.target.repoId : undefined));
-    if (detail?.title) titles.set(tab.id, detail.title);
+    if (detail?.title) entries.push([tab.id, detail.title]);
   });
   artifacts.forEach((tab, index) => {
     const record = resolvedArtifactRecord(detailQueryData(artifactTitles[index]!, artifactResolutionOptions(tab.target.ref)));
-    if (record) titles.set(tab.id, artifactTitle(record));
+    if (record) entries.push([tab.id, artifactTitle(record)]);
   });
-  return titles;
+  const key = JSON.stringify(entries);
+  return useMemo(() => new Map(JSON.parse(key) as [string, string][]), [key]);
 }
 
 function entityShortRef(tab: EntityTab): string {
