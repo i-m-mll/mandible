@@ -53,6 +53,7 @@ export const PARSER_CAPABILITIES: ParserCapability[] = [
       "Hidden token_count event blocks preserve Codex task-total/latest accounting and model capacity; current context remains explicitly unavailable because the provider exposes no resident occupancy field.",
       "Unknown system/event kinds remain transcript-visible even if marked default_hidden, so provider drift fails visibly.",
       "Archived rollouts under archived_sessions are watched and parsed; `codex archive`/`codex unarchive` is tracked as a source move, not a deletion.",
+      "Conversation identity is the id of the rollout's first session_meta; later session_meta records describe embedded ancestry. The first session_meta's forked_from_id is the conversation's fork origin, which is not its parent.",
     ],
   },
   {
@@ -80,7 +81,8 @@ export const PARSER_CAPABILITIES: ParserCapability[] = [
       "Spawn tasks pair toolUseResult.agentId with the spawn call's description, and a subagent transcript reports its own from the description in its agent-<id>.meta.json sidecar; resumes and prompts never supply one.",
       "Messages, tools, thinking, progress, summaries, and informational records expose metadata.chat_item using the shared provider-neutral contract.",
       "Native content-block indexes preserve ordered siblings that share one Claude message identity.",
-      "Task subagent transcripts under <parent>/subagents/agent-*.jsonl, and legacy sibling agent-*.jsonl sidechain transcripts, are sidechain conversations whose parent is the session they name.",
+      "Task subagent transcripts under <session>/subagents/agent-*.jsonl, and legacy sibling agent-*.jsonl transcripts, are sidechain conversations identified by the sessionId their records carry and the agent id in their file name; their parent is that session. Copies in a fork's subagents/ directory are further paths of the origin's subagents.",
+      "A main transcript's identity is its file name stem. A fork or resumed-as-new session starts with records copied from its origin and stamped with the origin's sessionId; that id is the conversation's fork origin, not its parent.",
       "Line 1 of the first user message is read for the lineage marker.",
       "Conversation effort is params.output_config.effort of the latest api-request record; a transcript without one has no effort.",
       "Incremental ingestion parses complete appended JSONL records and falls back on cross-chunk tool links.",

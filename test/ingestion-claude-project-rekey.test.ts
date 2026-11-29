@@ -139,43 +139,38 @@ describe("Claude project rekey", () => {
     if (twin) expect(resolveConversationId(db, twin.alias_id)).toBe(original.id);
   });
 
-  it("declines to pair rows when the same transcript lived under two keys", async () => {
+  it("keeps one row per transcript held under two keys, through a move of both", async () => {
     const sibling = path.join(projects, "-tmp-old-place-proj-worktrees-b");
     fs.cpSync(oldDir, sibling, { recursive: true });
     await reconcile();
-    const before = db.prepare("SELECT id, source_path FROM conversations ORDER BY id").all();
+    const before = visible();
+    expect(before).toHaveLength(2);
 
     fs.renameSync(oldDir, newDir);
     fs.renameSync(sibling, path.join(projects, "-tmp-new-proj-worktrees-b"));
     await reconcile();
 
-    expect(db.prepare("SELECT COUNT(*) AS n FROM conversation_identity_aliases").get()).toEqual({ n: 0 });
-    expect(db.prepare(`SELECT id, source_path FROM conversations WHERE id IN (${before.map(() => "?").join(",")}) ORDER BY id`)
-      .all(...before.map((row) => (row as { id: string }).id))).toEqual(before);
+    expect(db.prepare("SELECT COUNT(*) AS n FROM conversations").get()).toEqual({ n: 2 });
+    expect(visible().map((row) => row.id)).toEqual(before.map((row) => row.id));
+    expect(availability(before[0].id)).toEqual(["available"]);
   });
 
-  it("folds a duplicate ingested at the new key back into the original id", async () => {
+  it("makes a newer copy at another key the current source without adding a row", async () => {
     await reconcile();
     const [original] = visible();
 
-    // A copy at the new key while the original is still present: two live
-    // transcripts, two rows. This is also how pre-fix rekeys left duplicates.
     fs.cpSync(oldDir, newDir, { recursive: true });
-    append(main(newDir), [message("u2", "user", "resumed after move"), message("a2", "assistant", "still here")]);
+    append(main(newDir), [
+      message("u2", "user", "resumed after move", { timestamp: "2026-10-30T16:11:00.000Z" }),
+      message("a2", "assistant", "still here", { timestamp: "2026-10-30T16:11:01.000Z" }),
+    ]);
     await reconcile();
-    const duplicate = visible().find((row) => row.source_path === main(newDir))!;
-    expect(duplicate.id).not.toBe(original.id);
-    expect(visible()).toHaveLength(4);
-    db.prepare("UPDATE conversations SET tags = '[\"after-move\"]' WHERE id = ?").run(duplicate.id);
+    expect(visible()).toHaveLength(2);
+    expect(visible()[0]).toMatchObject({ id: original.id, source_path: main(newDir), block_count: 4 });
 
     fs.rmSync(oldDir, { recursive: true });
     await reconcile();
-
-    const after = visible();
-    expect(after).toHaveLength(2);
-    expect(after[0]).toMatchObject({ id: original.id, source_path: main(newDir), block_count: 4 });
-    expect(resolveConversationId(db, duplicate.id)).toBe(original.id);
-    expect(db.prepare("SELECT tags FROM conversations WHERE id = ?").get(original.id)).toEqual({ tags: '["after-move"]' });
+    expect(visible()[0]).toMatchObject({ id: original.id, source_path: main(newDir), block_count: 4 });
     expect(availability(original.id)).toEqual(["available"]);
   });
 });

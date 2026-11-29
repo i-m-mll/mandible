@@ -72,6 +72,7 @@ export const lucideSet = {
   openLink: lucideIcon(ArrowUpRight),
   menuSelected: lucideIcon(Check),
   menuBack: lucideIcon(ChevronLeft),
+  menuSubmenu: lucideIcon(ChevronRight),
   resetDefault: lucideIcon(Undo2),
   restore: lucideIcon(Undo2),
   trash: lucideIcon(Trash2),

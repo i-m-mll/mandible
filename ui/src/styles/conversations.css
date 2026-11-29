@@ -301,27 +301,11 @@
   height: 100%;
 }
 
-.conv-compose {
-  container-type: inline-size;
-  position: relative;
-  z-index: 1;
-  flex: 0 0 auto;
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-  margin: 0 var(--conversation-composer-inline-margin, 18px) 16px;
-  padding: 10px 10px 6px;
-  border: 1px solid var(--neutral-alpha-10);
-  border-radius: var(--radius-chat-surface);
-  background: var(--bg-card);
-  box-shadow: var(--shadow-composer);
-}
-
 /* The transcript remains the full-height scroll owner beneath the floating
  * composer. Paint the lower mask on the overlay host, behind the complete
  * composer box, so it cannot cover any edge of the composer's own border. */
 .detail-pane-shell--overlay-control .detail-pane-shell__overlay-control {
-  --conversation-composer-inline-margin: 18px;
+  --composer-inline-margin: 18px;
   isolation: isolate;
   background: transparent;
 }
@@ -331,7 +315,7 @@
   pointer-events: none;
 }
 
-.chat-detail-frame.detail-pane-shell--overlay-control .conv-compose {
+.chat-detail-frame.detail-pane-shell--overlay-control .composer {
   pointer-events: auto;
 }
 
@@ -340,77 +324,11 @@
   position: absolute;
   z-index: 0;
   top: calc(50% - 8px);
-  right: var(--conversation-composer-inline-margin);
+  right: var(--composer-inline-margin);
   bottom: 0;
   left: 0;
   background: var(--surface-app);
   pointer-events: none;
-}
-
-.conv-compose__form {
-  display: flex;
-  align-items: flex-end;
-  gap: 8px;
-}
-
-.conv-compose__add-attachment { display: inline-flex; align-items: center; justify-content: center; flex: 0 0 auto; min-width: 32px; min-height: 32px; border: 0; background: transparent; color: var(--text-muted); cursor: pointer; padding: 0; }
-.conv-compose__add-attachment .app-icon { width: 13.4px; height: 13.4px; }
-.conv-compose__add-attachment:disabled { opacity: 0.4; cursor: default; }
-
-.conv-compose__input {
-  flex: 1;
-  min-width: 0;
-  min-height: 58px;
-  max-height: 160px;
-  border: 0;
-  border-radius: 6px;
-  background: transparent;
-  color: var(--fg-default);
-  font-family: var(--font-sans);
-  font-size: 14px;
-  line-height: 1.45;
-  padding: 4px 2px;
-  outline: none;
-  resize: none;
-}
-
-.conv-compose__input:focus {
-  box-shadow: none;
-}
-
-.conv-compose__input:disabled {
-  opacity: 0.55;
-}
-
-.conv-compose__send {
-  --chat-circle-action-visual-size: 25.5px;
-  --chat-circle-action-icon-size: 17px;
-  --chat-circle-action-bg: var(--text-primary);
-  --chat-circle-action-fg: var(--surface-app);
-  font-family: var(--font-sans);
-  font-size: 17px;
-  font-weight: 700;
-  line-height: 1;
-}
-
-.conv-compose__send > span {
-  position: relative;
-}
-
-.conv-compose__details {
-  color: var(--text-muted);
-  font-size: 12px;
-}
-
-.conv-compose__details pre {
-  max-height: 160px;
-  overflow: auto;
-  margin: 6px 0 0;
-  padding: 8px;
-  border-radius: 6px;
-  background: var(--neutral-alpha-04);
-  color: var(--text-primary);
-  white-space: pre-wrap;
 }
 
 .conv-star-btn {
@@ -422,17 +340,10 @@
   color: var(--accent-yellow);
 }
 
-.conv-compose__controls,
 .conv-compose__runtime {
   display: flex;
   align-items: center;
   gap: 8px;
-}
-
-.conv-compose__controls {
-  color: var(--text-muted);
-  font-size: 12px;
-  min-width: 0;
 }
 
 .conv-compose__runtime {

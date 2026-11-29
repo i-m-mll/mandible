@@ -1,7 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 
-import { codexRelocationCandidates, codexRolloutPathsEquivalent, isCodexRolloutPath } from "../parsers/codex.js";
+import { codexRelocationCandidates, isCodexRolloutPath } from "../parsers/codex.js";
 
 /**
  * Where a provider may move a transcript without changing the conversation.
@@ -9,17 +9,10 @@ import { codexRelocationCandidates, codexRolloutPathsEquivalent, isCodexRolloutP
  * A source path is a locator, not an identity. Providers relocate transcripts
  * wholesale: `codex archive` moves rollouts between `~/.codex/sessions` and
  * `~/.codex/archived_sessions`, and Claude Code keys `~/.claude/projects/<key>`
- * by the encoded working directory, so moving a project renames the key. Two
- * paths are relocation-equivalent when the provider could have moved one to the
- * other; ingestion still has to prove the parsed native identity before it
- * follows a move.
- *
- * Provider session ids are not unique transcripts on their own: Claude subagent
- * files share their parent's session id, a resumed or forked Claude transcript
- * can carry an earlier session id under its own file name, and project copies
- * hold the same transcript at two live paths. The equivalence class keeps each
- * transcript's position below its provider root, so only the movable prefix is
- * ignored.
+ * by the encoded working directory, so moving a project renames the key.
+ * Ingestion still proves the candidate's identity (`transcriptIdentity`) before
+ * it follows a move. A candidate keeps the transcript's position below its
+ * provider root, so only the movable prefix changes.
  */
 
 interface ClaudeProjectLocation {
@@ -39,15 +32,6 @@ function claudeProjectLocation(filePath: string): ClaudeProjectLocation | null {
     key: parts[claude + 2],
     relative,
   };
-}
-
-/** True when a provider relocation could have moved `left` to `right`. */
-export function sourcePathsRelocationEquivalent(left: string, right: string): boolean {
-  if (path.resolve(left) === path.resolve(right)) return false;
-  if (isCodexRolloutPath(left) || isCodexRolloutPath(right)) return codexRolloutPathsEquivalent(left, right);
-  const a = claudeProjectLocation(left);
-  const b = claudeProjectLocation(right);
-  return Boolean(a && b && a.root === b.root && a.relative === b.relative && a.key !== b.key);
 }
 
 /**

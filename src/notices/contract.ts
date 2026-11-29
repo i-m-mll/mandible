@@ -202,11 +202,25 @@ export const NOTICE_COLLECT_RESPONSE = z.object({
 /** `POST /api/notices/delivered`: sent by the hook after it has written the text to stdout. */
 export const NOTICE_DELIVERED_REQUEST = z.object({ ids: z.array(z.string()).min(1) });
 
-/** `GET /api/notifications`: the log, newest first, for the Notifications view. */
+/** How the Notifications view groups the log; each group pages on its own. */
+export const NOTIFICATION_GROUP_BYS = ["recipient", "kind"] as const;
+export type NotificationGroupBy = (typeof NOTIFICATION_GROUP_BYS)[number];
+
+/**
+ * `GET /api/notifications`: the log, newest first, for the Notifications view. The filters narrow every group and its
+ * total. The page holds the first `limit` rows of each group (of the whole log without `group_by`), or of `group`
+ * alone, older than `before` (`<raised_at>:<id>` of the last row already held).
+ */
 export const NOTIFICATION_LIST_QUERY = z.object({
   recipient_kind: z.enum(["session", "user"]).optional(),
-  undelivered: z.enum(["true", "false"]).optional(),
-  before: z.coerce.number().int().optional(),
+  subject_kind: z.string().transform((value) => value.split(",").filter(Boolean))
+    .pipe(z.array(z.enum(NOTIFICATION_SUBJECT_KINDS))).optional(),
+  /** The user's unread notifications, or every other row. */
+  unread: z.enum(["true", "false"]).optional(),
+  q: z.string().trim().optional(),
+  group_by: z.enum(NOTIFICATION_GROUP_BYS).optional(),
+  group: z.string().optional(),
+  before: z.string().regex(/^-?\d+:.+$/).optional(),
   limit: z.coerce.number().int().min(1).max(200).optional(),
 });
 
@@ -233,6 +247,7 @@ export const NOTICE_ROUTES = {
   collect: "/api/notices/collect",
   delivered: "/api/notices/delivered",
   list: "/api/notifications",
+  detail: "/api/notifications/:id",
   read: "/api/notifications/:id/read",
   read_all: "/api/notifications/read",
 } as const;

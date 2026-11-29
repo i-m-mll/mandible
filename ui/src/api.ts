@@ -43,7 +43,8 @@ import type { Query } from '@tanstack/react-query';
 import type { FullTextSearchPending, FullTextSearchResponse } from '../../src/conversations/full-text-search-contract';
 import { FullTextSearchError, isFullTextSearchTerminal, readFullTextSearch, type SearchReadOptions, type SearchSnapshot } from './query/fullTextSearch';
 import type { ChatAttachment } from '../../src/conversation-control/attachments';
-import type { NotificationListItem, NotificationListResponse, ReadAllResult } from '../../src/notices/notification-log';
+import type { NotificationDetail, NotificationListItem, NotificationListResponse, ReadAllResult } from '../../src/notices/notification-log';
+import type { NotificationGroupBy, NotificationSubjectKind } from '../../src/notices/contract';
 import type { GraphNode, GraphMode, GraphPayload } from './types/graph';
 import type { ProjectTimelineInput, ProjectTimelinePage, ProjectTimelineProjection } from './types/timeline';
 import { mergeTimelinePages, sameTimelineRows } from '../../src/timeline-pages';
@@ -1281,19 +1282,45 @@ export async function pushRepo(repoId: string, scope: "current" | "all_ahead"): 
 
 // ── Notifications API ──
 
-export type { NotificationListItem, NotificationListResponse };
+export type { NotificationDetail, NotificationListItem, NotificationListResponse };
 
-export async function getNotifications(
-  options: { before?: number; signal?: AbortSignal } = {},
-): Promise<NotificationListResponse> {
-  const path = options.before === undefined ? '/api/notifications' : `/api/notifications?before=${options.before}`;
-  return cachedApiGetJson<NotificationListResponse>(path, { ...WARMED_ROUTE_GET_OPTIONS, signal: options.signal });
+/** A page of the log under the view's filters: the first rows of each group, or the next rows of one group. */
+export type NotificationQuery = {
+  kinds: readonly NotificationSubjectKind[];
+  unread: boolean | null;
+  text: string;
+  groupBy: NotificationGroupBy | null;
+  limit: number;
+  /** One group's next rows, after the oldest it holds. */
+  group?: { key: string; before: { raised_at: number; id: string } };
+};
+
+export function notificationListPath(query: NotificationQuery): string {
+  const params = new URLSearchParams();
+  if (query.kinds.length) params.set('subject_kind', query.kinds.join(','));
+  if (query.unread !== null) params.set('unread', String(query.unread));
+  if (query.text.trim()) params.set('q', query.text.trim());
+  if (query.groupBy) params.set('group_by', query.groupBy);
+  if (query.group) {
+    params.set('group', query.group.key);
+    params.set('before', `${query.group.before.raised_at}:${query.group.before.id}`);
+  }
+  params.set('limit', String(query.limit));
+  return `/api/notifications?${params}`;
 }
 
-export async function markNotificationRead(id: string): Promise<NotificationListItem> {
+export async function getNotifications(query: NotificationQuery, signal?: AbortSignal): Promise<NotificationListResponse> {
+  return cachedApiGetJson<NotificationListResponse>(notificationListPath(query), { ...WARMED_ROUTE_GET_OPTIONS, signal });
+}
+
+export async function getNotification(id: string, signal?: AbortSignal): Promise<NotificationDetail> {
+  return cachedApiGetJson<NotificationDetail>(`/api/notifications/${encodeURIComponent(id)}`, { ...WARMED_ROUTE_GET_OPTIONS, signal });
+}
+
+export async function markNotificationRead(id: string): Promise<NotificationDetail> {
   const response = await apiPost(`/api/notifications/${encodeURIComponent(id)}/read`, {});
   invalidateApiGetCache('/api/notifications');
-  return await response.json() as NotificationListItem;
+  return await response.json() as NotificationDetail;
 }
 
 export async function markAllNotificationsRead(): Promise<ReadAllResult> {

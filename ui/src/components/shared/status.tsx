@@ -117,6 +117,13 @@ export const STATES = {
     'pre-branch-point': state('Before the branch point', 'muted', 'stateCommitted'),
     'merged-elsewhere': state('Merged into the default branch', 'success', 'stateDone'),
   } satisfies StatusTable<RepoCommitClassification>,
+  /** A notification for the user is unread or read; one for a session is delivered or not. */
+  notification: {
+    unread: state('Unread', 'running', 'stateOpen'),
+    read: state('Read', 'muted', 'stateDone'),
+    undelivered: state('Undelivered', 'waiting', 'stateWaiting'),
+    delivered: state('Delivered', 'success', 'stateDone'),
+  } satisfies StatusTable<'unread' | 'read' | 'undelivered' | 'delivered'>,
   briefingRound: {
     open: state('Awaiting review', 'waiting', 'stateWaiting'),
     submitted: state('Submitted', 'success', 'stateDone'),

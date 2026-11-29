@@ -1,7 +1,8 @@
 import { useAppShell } from '../app-shell';
 import { type RefObject, useLayoutEffect, useRef, useState, type CSSProperties } from 'react';
 
-export type AnchoredMenuPlacement = 'bottom-start' | 'bottom-end' | 'top-start' | 'top-end';
+/** Below or above the anchor; `right-start` beside it, as a submenu opens, flipping left when the right has no room. */
+export type AnchoredMenuPlacement = 'bottom-start' | 'bottom-end' | 'top-start' | 'top-end' | 'right-start';
 
 type UseAnchoredMenuOptions = {
   open: boolean;
@@ -87,6 +88,28 @@ export function useAnchoredMenu({
       const fitHeight = Math.min(height, maxHeightCap);
       const viewportRight = window.innerWidth - gutter;
       const viewportBottom = window.innerHeight - gutter;
+      if (placement === 'right-start') {
+        const besideRight = anchorBounds.right + gap;
+        const besideLeft = anchorBounds.left - gap - width;
+        const sideLeft = besideRight + width <= viewportRight || besideLeft < gutter ? besideRight : besideLeft;
+        const sideMaxHeight = Math.min(maxHeightCap, Math.max(0, viewportBottom - gutter));
+        const frame = getComputedStyle(menu);
+        const alignedTop = anchorBounds.top - parseFloat(frame.paddingTop || '0') - parseFloat(frame.borderTopWidth || '0');
+        const sideTop = Math.max(gutter, Math.min(alignedTop, viewportBottom - Math.min(height, sideMaxHeight)));
+        commit({
+          position: 'fixed',
+          zIndex: 'var(--z-anchored-menu)',
+          top: sideTop,
+          right: 'auto',
+          bottom: 'auto',
+          left: Math.min(Math.max(gutter, sideLeft), Math.max(gutter, viewportRight - width)),
+          width: intendedWidth,
+          maxHeight: sideMaxHeight,
+          overflowY: height > sideMaxHeight ? 'auto' : undefined,
+          visibility: 'visible',
+        });
+        return;
+      }
       const anchorLeft = anchorBounds.left + anchorInset;
       const anchorRight = anchorBounds.right - anchorInset;
       const preferredLeft = placement.endsWith('end')
@@ -118,6 +141,9 @@ export function useAnchoredMenu({
         overflowY: height > maxHeight ? 'auto' : undefined,
         visibility: 'visible',
       };
+      commit(nextStyle);
+    };
+    const commit = (nextStyle: CSSProperties) => {
       const positionKey = JSON.stringify(nextStyle);
       if (positionKey !== positionKeyRef.current) {
         positionKeyRef.current = positionKey;

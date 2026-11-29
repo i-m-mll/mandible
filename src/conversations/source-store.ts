@@ -348,9 +348,13 @@ export class ConversationSourceStore {
   listAliasesForSources(sourceIds:readonly string[]):Map<string,ConversationSourceAlias[]> {
     const result=new Map<string,ConversationSourceAlias[]>();
     if(sourceIds.length===0)return result;
-    const rows=this.db.prepare(`SELECT id,source_id,root_kind,root_path,relative_path,path,alias_kind,availability
-      FROM conversation_source_aliases WHERE source_id IN (SELECT value FROM json_each(?))
-      ORDER BY source_id,CASE availability WHEN 'available' THEN 0 ELSE 1 END,last_seen_at DESC
+    // The conversation's current path holds the current version; further paths follow.
+    const rows=this.db.prepare(`SELECT alias.id,alias.source_id,alias.root_kind,alias.root_path,alias.relative_path,alias.path,alias.alias_kind,alias.availability
+      FROM conversation_source_aliases alias
+      JOIN conversation_sources source ON source.id = alias.source_id
+      LEFT JOIN conversations c ON c.id = source.conversation_id
+      WHERE alias.source_id IN (SELECT value FROM json_each(?))
+      ORDER BY alias.source_id,CASE alias.availability WHEN 'available' THEN 0 ELSE 1 END,alias.path = c.source_path DESC,alias.last_seen_at DESC
     `).all(JSON.stringify(sourceIds)) as Array<Record<string,unknown>>;
     for(const row of rows){const alias=sourceAlias(row);const existing=result.get(alias.sourceId);if(existing)existing.push(alias);else result.set(alias.sourceId,[alias]);}
     return result;
@@ -395,6 +399,23 @@ export class ConversationSourceStore {
       resolvedPath, input.aliasKind, input.availability ?? "unchecked", now, now,
     );
     return id;
+  }
+
+  /**
+   * Record `filePath` as a further available path of the conversation's
+   * provider source, without changing its current version. False when the
+   * conversation has no source of that provider yet.
+   */
+  attachProviderAlias(conversationId: string, provider: ConversationSource, filePath: string): boolean {
+    const source = this.db.prepare("SELECT id FROM conversation_sources WHERE conversation_id = ? AND provider = ?")
+      .get(conversationId, provider) as { id: string } | undefined;
+    if (!source) return false;
+    const root = sourceRoot(provider, filePath);
+    this.recordAlias({
+      sourceId: source.id, rootKind: "provider", rootPath: root.rootPath, relativePath: root.relativePath,
+      aliasKind: root.aliasKind, availability: "available",
+    });
+    return true;
   }
 
   /** Persist replay context for a parser epoch. Checkpoints contain no bodies. */

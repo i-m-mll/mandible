@@ -37,7 +37,7 @@ function renderCase(surface: Surface, width: number, theme: 'light' | 'dark', na
       window.history.forward=()=>historyActions.forward++;
       const waitForRunOptions = async () => {
         for (let attempt=0; attempt<50; attempt+=1) {
-          const composer=document.querySelector('.conv-compose');
+          const composer=document.querySelector('.composer');
           if (!composer) return;
           const bounds=rect(composer); const inline=document.querySelector('.conv-compose__run-options-inline'); const trigger=document.querySelector('.conv-compose__run-options-trigger');
           const selects=Array.from(inline.querySelectorAll('select'),rect);
@@ -46,7 +46,7 @@ function renderCase(surface: Surface, width: number, theme: 'light' | 'dark', na
           if (collapsed || contained) return;
           await wait();
         }
-        const composer=document.querySelector('.conv-compose'); const inline=document.querySelector('.conv-compose__run-options-inline'); const trigger=document.querySelector('.conv-compose__run-options-trigger');
+        const composer=document.querySelector('.composer'); const inline=document.querySelector('.conv-compose__run-options-inline'); const trigger=document.querySelector('.conv-compose__run-options-trigger');
         const actions=document.querySelector('.conv-compose__runtime-actions');
         throw new Error('Run options did not reconcile: '+JSON.stringify({composer:rect(composer),runtime:rect(inline.parentElement),inline:rect(inline),scrollWidth:inline.scrollWidth,visibility:getComputedStyle(inline).visibility,trigger:getComputedStyle(trigger).display,selects:Array.from(inline.querySelectorAll('select'),rect),actions:rect(actions),actionChildren:Array.from(actions.children,rect)}));
       };
@@ -167,7 +167,7 @@ function renderCase(surface: Surface, width: number, theme: 'light' | 'dark', na
         toggles()[0].click(); await wait(); await wait(); await waitForRunOptions();
         const reopenedScrollOwner=root.classList.contains('native-fixture--chat')?(document.querySelector('.app-right-sidebar__body .detail-pane-shell__body')||document.querySelector('.app-right-sidebar__body')):document.querySelector('.app-right-sidebar__body');
         const reopened={count:toggles().length,pressed:toggles()[0].getAttribute('aria-pressed'),focused:document.activeElement===toggles()[0],scrollTop:reopenedScrollOwner.scrollTop};
-        const chat=document.querySelector('.chat-detail-frame'); const composer=document.querySelector('.conv-compose'); const transcript=document.querySelector('.conv-transcript');
+        const chat=document.querySelector('.chat-detail-frame'); const composer=document.querySelector('.composer'); const transcript=document.querySelector('.conv-transcript');
         const transcriptScroll=document.querySelector('.stream-renderer__scroll'); const finalContent=document.querySelector('[data-transcript-final-content]');
         if(transcriptScroll) transcriptScroll.scrollTop=transcriptScroll.scrollHeight;
         const transcriptScrollState=transcriptScroll?{clientHeight:transcriptScroll.clientHeight,scrollHeight:transcriptScroll.scrollHeight,scrollTop:transcriptScroll.scrollTop}:null;
@@ -185,7 +185,7 @@ function renderCase(surface: Surface, width: number, theme: 'light' | 'dark', na
           top:overlayRect.top+parseFloat(maskStyle.top),bottom:overlayRect.bottom-parseFloat(maskStyle.bottom),background:maskStyle.backgroundColor,zIndex:maskStyle.zIndex}:null;
         const inline=document.querySelector('.conv-compose__run-options-inline'); const trigger=document.querySelector('.conv-compose__run-options-trigger');
         const selectRects=Array.from(inline?.querySelectorAll('select')||[],rect);
-        const submit=document.querySelector('.conv-compose__send'); const submitVisual=submit?getComputedStyle(submit,'::before'):null; const submitIcon=submit?.querySelector('svg');
+        const submit=document.querySelector('.composer__send'); const submitVisual=submit?getComputedStyle(submit,'::before'):null; const submitIcon=submit?.querySelector('svg');
         const jump=document.querySelector('.stream-renderer__scroll-btn'); const jumpVisual=jump?getComputedStyle(jump,'::before'):null; const jumpIcon=jump?.querySelector('svg');
         const runOptions=composer?{visible:getComputedStyle(inline).visibility!=='hidden' && getComputedStyle(inline).display!=='none',selectRects,composer:composerRect}:null;
         const jumpControl=jump?{hit:rect(jump),visual:{width:parseFloat(jumpVisual.width),height:parseFloat(jumpVisual.height)},icon:rect(jumpIcon),label:jump.getAttribute('aria-label'),title:jump.getAttribute('title')}:null;

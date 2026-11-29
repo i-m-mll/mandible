@@ -8,7 +8,7 @@ import { SidebarDisclosureRegion } from './SidebarDisclosureRegion';
 import { SidebarItemOverflowMenu } from './SidebarItemRow';
 import { SidebarReorderHandle } from './SidebarReorderHandle';
 import { SIDEBAR_TREE_PRIMARY, useSidebarTreeRow } from './SidebarTree';
-import type { MandibleCommand } from '../../commands';
+import type { CommandMenuEntry } from '../../commands';
 import type { SidebarDropTarget, SidebarReorderBinding } from './sidebar-order';
 
 type SidebarGroupNodeCommonProps = {
@@ -51,7 +51,7 @@ type SidebarGroupNodeCommonProps = {
     persistentWhenExpanded?: boolean;
   };
   /** The node's overflow menu; it is absent while it has no commands. */
-  overflow?: { label: string; commands: readonly MandibleCommand[] };
+  overflow?: { label: string; commands: readonly CommandMenuEntry[] };
   reorder?: SidebarReorderBinding;
   drop?: SidebarDropTarget;
 };

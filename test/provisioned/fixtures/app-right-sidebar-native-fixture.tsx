@@ -24,6 +24,7 @@ import type { PaneLayout } from '../../../ui/src/pane-layout';
 
 const IDLE_OVERVIEW = { state: { kind: 'idle' as const }, refreshError: null };
 
+import { Composer } from '../../../ui/src/components/shared/Composer';
 import { DetailPaneHeader } from '../../../ui/src/components/shared/DetailPaneHeader';
 import { DetailPaneOverlayContext } from '../../../ui/src/components/shared/DetailPaneShell';
 import { useIntrinsicOverflowGroup } from '../../../ui/src/hooks/useIntrinsicOverflowGroup';
@@ -57,8 +58,15 @@ function RunOption({ label, value }: { label: string; value: string }): JSX.Elem
 function NativeComposer({ layoutKey }: { layoutKey: string }): JSX.Element {
   const geometry = useIntrinsicOverflowGroup(true, `Agent\u0000gpt-5.6-sol\u0000Medium\u0000${layoutKey}`);
   return (
-    <div className="conv-compose" data-detail-pane-overlay-visual>
-      <div className="conv-compose__controls">
+    <Composer
+      formId="native-fixture-compose"
+      value=""
+      onChange={() => {}}
+      onSubmit={(event) => event.preventDefault()}
+      submitKey="enter"
+      placeholder="Message..."
+      send={{ kind: 'send', label: 'Send', busy: false, disabled: false }}
+      controls={(
         <div ref={geometry.containerRef} className={`conv-compose__runtime${geometry.overflowed ? ' conv-compose__runtime--run-options-overflow' : ''}`}>
           <div ref={geometry.contentRef} className="conv-compose__run-options-inline" aria-label="Run options" aria-hidden={geometry.overflowed ? 'true' : undefined} inert={geometry.overflowed || undefined}>
             <RunOption label="Mode" value="Agent" />
@@ -68,11 +76,10 @@ function NativeComposer({ layoutKey }: { layoutKey: string }): JSX.Element {
           <span ref={geometry.fixedRef} className="conv-compose__runtime-actions">
             <button type="button" className="btn btn--ghost btn--sm conv-compose__run-options-trigger" data-overflow-trigger aria-label="Run options" title="Run options"><Icon name="more" /></button>
             <span className="context-usage">42%</span>
-            <button type="button" className="chat-circle-action conv-compose__send" aria-label="Send"><Icon name="chatSubmit" /></button>
           </span>
         </div>
-      </div>
-    </div>
+      )}
+    />
   );
 }
 
