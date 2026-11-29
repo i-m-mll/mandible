@@ -73,8 +73,10 @@
   font-size: var(--md-table-size);
 }
 
+/* A table scrolls rather than narrowing a column below its longest word or its minimum width. */
 .rendered-markdown :where(th, td) {
   min-width: var(--md-table-cell-min-width);
+  overflow-wrap: break-word;
   padding: var(--md-table-cell-padding);
   border-block-end: var(--md-table-rule);
   text-align: start;
