@@ -358,6 +358,34 @@ function setLastSeenCommit(hash: string): void {
   }
 }
 
+function applyRootAppTheme(mode: ReturnType<typeof normalizeAppThemeMode>, prefersDark: boolean, settings: Record<string, string>): ChromeAppearanceTheme {
+  const resolvedTheme = resolveAppThemeMode(mode, prefersDark);
+  const terminalThemeId = normalizeTerminalThemeId(
+    settings[resolvedTheme === 'dark' ? 'terminal_theme_dark' : 'terminal_theme_light'],
+  );
+  const terminalTheme = resolveTerminalTheme(resolvedTheme, terminalThemeId);
+  const root = document.documentElement;
+  root.dataset.themeMode = mode;
+  root.dataset.theme = resolvedTheme;
+  root.dataset.terminalTheme = terminalThemeId;
+  root.style.setProperty('--terminal-bg', terminalTheme.background);
+  root.style.setProperty('--terminal-fg', terminalTheme.foreground);
+  root.style.setProperty('--terminal-cursor', terminalTheme.cursor);
+  root.style.setProperty('--terminal-selection-bg', terminalTheme.selectionBackground);
+  const metaThemeColor = document.querySelector<HTMLMetaElement>('meta[name="theme-color"]');
+  if (metaThemeColor) {
+    metaThemeColor.content = THEME_COLOR_BY_RESOLVED_THEME[resolvedTheme];
+  }
+  return resolvedTheme;
+}
+
+/** The host app-theme preference the daemon stamped on the served page. */
+function stampedAppThemeMode(): ReturnType<typeof normalizeAppThemeMode> | null {
+  if (typeof document === 'undefined') return null;
+  const stamped = document.documentElement.dataset.themeMode;
+  return stamped === undefined ? null : normalizeAppThemeMode(stamped);
+}
+
 function updateRootAppTheme(settings: Record<string, string>, previewTheme?: ChromeAppearanceTheme, onResolved?: (theme: ChromeAppearanceTheme) => void): () => void {
   if (typeof window === 'undefined' || typeof document === 'undefined') {
     return () => undefined;
@@ -367,25 +395,7 @@ function updateRootAppTheme(settings: Record<string, string>, previewTheme?: Chr
     console.error('Failed to update native window theme:', error);
   });
   const query = window.matchMedia('(prefers-color-scheme: dark)');
-  const metaThemeColor = document.querySelector<HTMLMetaElement>('meta[name="theme-color"]');
-  const apply = () => {
-    const resolvedTheme = resolveAppThemeMode(mode, query.matches);
-    const terminalThemeId = normalizeTerminalThemeId(
-      settings[resolvedTheme === 'dark' ? 'terminal_theme_dark' : 'terminal_theme_light'],
-    );
-    const terminalTheme = resolveTerminalTheme(resolvedTheme, terminalThemeId);
-    document.documentElement.dataset.themeMode = mode;
-    document.documentElement.dataset.theme = resolvedTheme;
-    onResolved?.(resolvedTheme);
-    document.documentElement.dataset.terminalTheme = terminalThemeId;
-    document.documentElement.style.setProperty('--terminal-bg', terminalTheme.background);
-    document.documentElement.style.setProperty('--terminal-fg', terminalTheme.foreground);
-    document.documentElement.style.setProperty('--terminal-cursor', terminalTheme.cursor);
-    document.documentElement.style.setProperty('--terminal-selection-bg', terminalTheme.selectionBackground);
-    if (metaThemeColor) {
-      metaThemeColor.content = THEME_COLOR_BY_RESOLVED_THEME[resolvedTheme];
-    }
-  };
+  const apply = () => onResolved?.(applyRootAppTheme(mode, query.matches, settings));
   apply();
   if (mode !== 'system') {
     return () => undefined;
@@ -488,7 +498,7 @@ function App(): JSX.Element {
   const [startupDestinationPending, setStartupDestinationPending] = useState(() =>
     typeof window !== 'undefined' && !hasExplicitStartupDestination(window.location.pathname));
   const [startupSettingsReady, setStartupSettingsReady] = useState(false);
-  const [hostAppTheme, setHostAppTheme] = useState<'system' | 'light' | 'dark' | null>(null);
+  const [hostAppTheme, setHostAppTheme] = useState<'system' | 'light' | 'dark' | null>(stampedAppThemeMode);
   const hostAppThemeRevisionRef = useRef(0);
   const [railDrag, setRailDrag] = useState<AppRailDrag | null>(null);
   const railDragRef = useRef<AppRailDrag | null>(null);
@@ -2529,6 +2539,9 @@ if (mountNode) {
   // deliberately remains in the query and is preserved through navigation.
   adoptAgentSessionFromLocation();
   applyActivityForm();
+  // Resolve the stamped theme before the first render, so no element is first
+  // styled with the other theme's tokens.
+  applyRootAppTheme(stampedAppThemeMode() ?? 'system', window.matchMedia('(prefers-color-scheme: dark)').matches, {});
   const initialRoute = currentRoute();
   if (isRenderableTab(initialRoute.tab)) {
     void ROUTE_CHUNK_LOADERS[initialRoute.tab]?.();

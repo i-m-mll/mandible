@@ -3,12 +3,13 @@ import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { chromium, webkit, type Route } from 'playwright-core';
 import { beforeAll, expect, it } from 'vitest';
-import { injectStartupFrame } from '../../src/startup-frame';
+import type { HostAppTheme } from '../../src/host-user-preferences';
+import { injectStartupFrame, stampThemeMode } from '../../src/startup-frame';
 import { launchTestBrowser } from '../helpers/chromium';
 import { bundleFixture, type FixtureBundle } from '../helpers/fixture-bundle';
 
 const ORIGIN = 'http://localhost';
-const page = injectStartupFrame(readFileSync(resolve('ui/index.html'), 'utf8'));
+const framed = injectStartupFrame(readFileSync(resolve('ui/index.html'), 'utf8'));
 let app: FixtureBundle;
 
 beforeAll(async () => {
@@ -25,7 +26,7 @@ const api: Record<string, unknown> = {
   '/api/dashboard/badges': { auth: 0, notifications: 0, work: 0, briefing: 0, incidents: 0, tasks: 0 },
 };
 
-function serve(route: Route, cssHeld: Promise<void>): Promise<void> {
+function serve(route: Route, page: string, cssHeld: Promise<void>): Promise<void> {
   const { pathname } = new URL(route.request().url());
   if (pathname === '/' || pathname === '/issues') return route.fulfill({ contentType: 'text/html', body: page });
   if (pathname === '/dist/app.css') return cssHeld.then(() => route.fulfill({ contentType: 'text/css', body: app.css }));
@@ -40,16 +41,23 @@ function serve(route: Route, cssHeld: Promise<void>): Promise<void> {
 
 type Reveal = { transitions: string[]; color: string };
 
-it.each([chromium, webkit].map(engine => ({ name: engine.name(), engine })))('reveals the app in its final styles when the stylesheet loses the race in $name', async ({ engine }) => {
+const engines = [chromium, webkit];
+const themes: Array<{ scheme: 'light' | 'dark'; mode: HostAppTheme }> = [
+  { scheme: 'light', mode: 'system' },
+  { scheme: 'dark', mode: 'system' },
+  { scheme: 'dark', mode: 'light' },
+];
+const cases = engines.flatMap(engine => themes.map(theme => ({ name: engine.name(), engine, ...theme })));
+
+it.each(cases)('reveals the app in its final styles when the stylesheet loses the race in $name, $scheme scheme, $mode mode', async ({ engine, scheme, mode }) => {
   const browser = await launchTestBrowser(engine);
   try {
-    // Dark: the root theme is applied by an effect after the first render, so light appearance
-    // still transitions from the dark tokens at reveal (issue 7090ede, pending a design decision).
-    const tab = await browser.newPage({ colorScheme: 'dark' });
+    const tab = await browser.newPage({ colorScheme: scheme });
     tab.setDefaultTimeout(10_000);
     // The stylesheet is held until the module script has run, the order a cold cache produces.
     const parsed = new Promise<void>(release => tab.once('domcontentloaded', () => release()));
-    await tab.route('**/*', route => serve(route, parsed));
+    const page = stampThemeMode(framed, mode);
+    await tab.route('**/*', route => serve(route, page, parsed));
     await tab.addInitScript(() => {
       const record = () => {
         const frame = document.getElementById('mandible-startup-frame');
