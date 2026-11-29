@@ -331,6 +331,7 @@ export function ProjectsView({
           actions={actions}
           instance={instance}
           scanGeneration={scanGeneration}
+          titleShared={repos.some((repo) => repo.id !== selectedRepo.id && repoTitle(repo) === repoTitle(selectedRepo))}
         />
       );
     }

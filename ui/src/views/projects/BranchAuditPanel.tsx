@@ -152,10 +152,6 @@ export function BranchAuditPanel({
           {loadState.loading ? 'Auditing\u2026' : 'Run audit'}
         </button>
       </div>
-          <p className="projects-audit__intro">
-            Review one local branch at a time. Eligible branches move into reversible Mandible custody;
-            remote branches are never deleted here.
-          </p>
           {audit?.maintenance_issue_note ? (
             <p className="projects-audit__maintenance-note">
               {audit.maintenance_issue_note}

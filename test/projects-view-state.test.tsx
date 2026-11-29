@@ -241,3 +241,29 @@ it('joins each branch to its linked issue, and finds the branch by that issue', 
   await waitFor(() => expect(screen.queryByRole('button', { name: 'Select branch main of Repo One' })).toBeNull());
   expect(screen.getByRole('button', { name: 'Select branch feature/linked of Repo One' })).toBeTruthy();
 });
+
+it('renames the project from its overview dialog, and opens a branch from its overview row', async () => {
+  const repos = [repoFixture('r1', 'Repo One')];
+  const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = String(input);
+    if (url === '/api/repos/r1' && init?.method === 'PUT') {
+      return new Response(JSON.stringify({ ...repos[0], name: 'Renamed' }), { headers: { 'content-type': 'application/json' } });
+    }
+    return new Response(JSON.stringify(url === '/api/repos' ? repos : []), { headers: { 'content-type': 'application/json' } });
+  });
+  vi.stubGlobal('fetch', fetchMock);
+  window.history.replaceState(null, '', '/projects?repo=r1');
+  render(createElement(RoutedProjectsView, {
+    repos, branchesByRepo: { r1: [branchFixture('main'), branchFixture('feature/dirty', { is_dirty: true })] }, instance: mainInstance, onRescan: () => undefined,
+  }));
+  expect(screen.getByRole('region', { name: 'Uncommitted' }).textContent).toContain('feature/dirty');
+  fireEvent.click(screen.getByRole('button', { name: 'Project actions' }));
+  fireEvent.click(screen.getByRole('menuitem', { name: /Rename/ }));
+  fireEvent.change(screen.getByRole('textbox', { name: 'Project name' }), { target: { value: 'Renamed' } });
+  fireEvent.click(screen.getByRole('button', { name: 'Rename' }));
+  await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+  const put = fetchMock.mock.calls.find(([, init]) => init?.method === 'PUT');
+  expect(JSON.parse(String(put?.[1]?.body))).toEqual({ name: 'Renamed' });
+  fireEvent.click(screen.getByRole('button', { name: 'Select branch feature/dirty' }));
+  await waitFor(() => expect(new URLSearchParams(window.location.search).get('branch')).toBe('feature/dirty'));
+});

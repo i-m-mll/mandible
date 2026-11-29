@@ -23,19 +23,12 @@
   font-size: calc(14px + var(--chrome-text-increment, 0px));
 }
 
-.repo-card,
 .auth-card {
   background: var(--bg-card);
   padding: 18px;
   border-radius: 16px;
   box-shadow: var(--shadow-soft);
   border: 1px solid var(--neutral-alpha-04);
-}
-
-.repo-card table {
-  width: 100%;
-  border-collapse: collapse;
-  font-size: 14px;
 }
 
 th,
