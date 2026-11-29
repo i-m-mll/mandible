@@ -810,6 +810,9 @@ export interface SessionSummary {
 export interface SessionDescendant extends SessionSummary {
   parent_id: string;
   depth: number;
+  /** The task description the parent gave when it spawned this child, when the provider records one. */
+  task: string | null;
+  model: string | null;
 }
 
 export type WorkUnitLiveness = {

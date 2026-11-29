@@ -18,7 +18,7 @@ import { readRestartSnapshot, writeRestartSnapshot } from './query/snapshots';
 import { browserResourceKeys, browserResourceKeysForEvent, refreshBrowserResources } from './query/browserResources';
 import { LIST_ENVELOPE_KEYS } from '../../src/contracts';
 import { INTERFACE_NOTE_CHANGED_EVENT } from "../../src/interface-notes/contract";
-import type { IssueStateFacts, ResolveRefResponse, SessionDescendant, SessionSummary } from '../../src/contracts';
+import type { IssueStateFacts, ResolveRefResponse, SessionDescendant, SessionSummary, WorkUnitState } from '../../src/contracts';
 import type { DiffFilePair, GitChangeFile } from '../../src/contracts';
 import type { RequestReviewDraft, ReviewDraftMutation, ReviewDraftStamp } from "../../src/feedback/request-draft-types";
 import type { WorkCompareResult } from '../../src/work-scanner';
@@ -828,32 +828,26 @@ export async function getSessions<T>(query?: string, read: CachedRead<T[]> = {})
 
 // The Session Overview of any session alias, or of an alias prefix naming
 // several sessions, which answers with the candidates.
-export type SessionOverviewLinkedIssue = IssueStateFacts & {
-  issue_id: string;
-  short_id: string;
-  title: string;
-  worker_status: string;
-  kind: string;
-  link_type: string;
-  source: string;
-  created_at: number;
-  last_seen_at: number | null;
-};
-
 export type SessionOverviewWorkUnit = {
   id: string;
-  issue_id: string;
-  ledger_issue_id: string | null;
   repo_id: string;
   branch: string | null;
   kind: string;
-  state: string;
-  assigned_session_id: string | null;
-  provider: string | null;
-  provider_session_id: string | null;
-  worker_provider_session_id: string | null;
+  state: WorkUnitState;
   created_at: number;
-  resolved_at: number | null;
+};
+
+/** An issue this session or a descendant touches, through explicit links or held work units. */
+export type SessionOverviewIssue = IssueStateFacts & {
+  issue_id: string;
+  short_id: string;
+  title: string;
+  kind: string;
+  /** Explicit session links to this issue; empty when it is reached only through a work unit. */
+  link_types: string[];
+  last_seen_at: number | null;
+  created_at: number;
+  work_units: SessionOverviewWorkUnit[];
 };
 
 export type SessionOverviewConversation = {
@@ -879,8 +873,7 @@ export type SessionOverview = {
     depth_limit: number;
     count_limit: number;
   };
-  linked_issues: { items: SessionOverviewLinkedIssue[] };
-  work_units: { includes_descendants: boolean; items: SessionOverviewWorkUnit[] };
+  issues: { items: SessionOverviewIssue[] };
   conversations: { limit: number; items: SessionOverviewConversation[] };
 };
 

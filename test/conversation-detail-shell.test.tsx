@@ -376,7 +376,7 @@ describe('compact detail pane shell', () => {
       'conversation-new',
       { conversationId: 'conversation-old', previewTarget: target, tab: 'preview' },
     );
-    expect(scoped).toEqual({ conversationId: 'conversation-new', previewTarget: null, tab: 'overview' });
+    expect(scoped).toEqual({ conversationId: 'conversation-new', previewTarget: null, tab: 'issues' });
   });
 
   it('uses the server-materialized complete transcript for conversation markdown actions', async () => {

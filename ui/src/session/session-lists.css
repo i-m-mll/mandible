@@ -1,0 +1,80 @@
+.session-agent-list {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  min-width: 0;
+}
+
+.session-list {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+
+.session-list__row {
+  align-items: baseline;
+  min-width: 0;
+}
+
+.session-list__row--agent {
+  padding-inline-start: calc(var(--session-list-depth, 0) * 16px);
+}
+
+.session-list__link {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  min-width: 0;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--text-primary);
+  font: inherit;
+  font-size: calc(13px + var(--chrome-text-increment, 0px));
+  line-height: 1.5;
+  text-align: left;
+  text-decoration: none;
+  cursor: pointer;
+}
+
+.session-list__link .shell-status {
+  align-self: center;
+}
+
+span.session-list__link {
+  cursor: default;
+}
+
+.session-list__row .issue-reference-row {
+  flex: 1;
+}
+
+.session-list__row--agent .session-list__link {
+  flex: none;
+  max-width: 60%;
+}
+
+.session-list__name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+a.session-list__link:hover .session-list__name,
+button.session-list__link:hover .session-list__name {
+  text-decoration: underline;
+}
+
+.session-list__summary {
+  flex: 1;
+  color: var(--text-muted);
+  font-size: calc(12px + var(--chrome-text-increment, 0px));
+}
+
+.session-list__meta {
+  color: var(--text-muted);
+  font-size: calc(12px + var(--chrome-text-increment, 0px));
+  font-variant-numeric: tabular-nums;
+}

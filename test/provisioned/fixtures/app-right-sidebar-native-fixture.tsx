@@ -18,7 +18,9 @@ import {
   resolveAppFrameGeometry,
   type AppRightSidebarDescriptor,
 } from '../../../ui/src/app-shell';
-import { ChatActivity, ChatPreview, ChatSessionOverview } from '../../../ui/src/chat/ChatRightSidebar';
+import { ChatAgents, ChatIssues, ChatPreview } from '../../../ui/src/chat/ChatRightSidebar';
+
+const IDLE_OVERVIEW = { state: { kind: 'idle' as const }, refreshError: null };
 
 import { DetailPaneHeader } from '../../../ui/src/components/shared/DetailPaneHeader';
 import { DetailPaneOverlayContext } from '../../../ui/src/components/shared/DetailPaneShell';
@@ -119,7 +121,7 @@ function ChatMain({ descriptor }: { descriptor: AppRightSidebarDescriptor }): JS
 function Harness({ surface }: { surface: Surface }): JSX.Element {
   const scope = `native-${surface}`;
   const [stored, updateStored] = useAppRightSidebarState(scope, { open: true, width: 380 });
-  const [tab, setTab] = useState(surface === 'console' ? 'settings' : 'overview');
+  const [tab, setTab] = useState(surface === 'console' ? 'settings' : 'issues');
   const [streamRevision, setStreamRevision] = useState(0);
   const [viewSidebarOpen, setViewSidebarOpen] = useState(true);
   const [viewportWidth, setViewportWidth] = useState(window.innerWidth);
@@ -144,9 +146,9 @@ function Harness({ surface }: { surface: Surface }): JSX.Element {
       onOpenChange: setOpen, onWidthChange: (width) => updateStored({ width }), activeTab: tab,
       onActiveTabChange: setTab,
       tabs: [
-        { id: 'overview', label: 'Session Overview', tooltip: 'Session Overview', icon: <TestIcon kind="overview" />, scrollOwner: 'detail', content: <ChatSessionOverview providerSessionId={null} conversationId="native" /> },
+        { id: 'issues', label: 'Issues', tooltip: 'Issues', icon: <TestIcon kind="issues" />, scrollOwner: 'detail', content: <ChatIssues load={IDLE_OVERVIEW} linkAction="preview" onPreview={() => undefined} /> },
+        { id: 'agents', label: 'Agents', tooltip: 'Agents', icon: <TestIcon kind="agents" />, scrollOwner: 'detail', content: <ChatAgents load={IDLE_OVERVIEW} runs={[]} onOpenRun={() => undefined} conversationId="native" onOpenConversation={() => undefined} /> },
         { id: 'preview', label: 'Preview', tooltip: 'Preview', icon: <TestIcon kind="preview" />, scrollOwner: 'detail', content: <ChatPreview target={null} /> },
-        { id: 'activity', label: 'Activity', tooltip: 'Activity', icon: <TestIcon kind="activity" />, scrollOwner: 'detail', content: <ChatActivity items={[]} /> },
       ],
     };
     if (surface === 'graph') return {

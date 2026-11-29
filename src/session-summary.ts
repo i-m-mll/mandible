@@ -152,7 +152,7 @@ export function sessionDescendants(
         if (depth > SESSION_DESCENDANT_DEPTH_LIMIT || items.length >= SESSION_DESCENDANT_COUNT_LIMIT) return { items, truncated: true };
         seen.add(key);
         const summary = summarizeSessionKey(db, key);
-        items.push({ ...summary, parent_id: parent.key, depth });
+        items.push({ ...summary, parent_id: parent.key, depth, task: null, model: null });
         next.push({ key, conversationId: summary.conversation_id });
       }
     }

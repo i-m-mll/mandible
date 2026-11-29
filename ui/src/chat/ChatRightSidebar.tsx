@@ -1,21 +1,13 @@
-import { Icon, type IconName } from '../components/icons/Icon';
 import type { ReactNode } from 'react';
+import type { ChatEntityClickAction } from '../../../src/contracts';
+import type { SessionOverview, WorkflowRun } from '../api';
+import { DetailPaneNotice } from '../components/shared/DetailPaneNotice';
 import { DetailPaneShell } from '../components/shared/DetailPaneShell';
-import { SessionOverviewView } from '../views/session-overview';
+import { SessionAgentList } from '../session/SessionAgentList';
+import { SessionIssueList } from '../session/SessionIssueList';
+import type { SessionOverviewLoad } from '../session/useSessionOverview';
 import { ReferenceDetailContent } from '../views/reference-detail';
-import type { ManagedConversationOverview } from '../views/session-overview';
-import type { ChatPreviewTarget } from './ChatEntityLinkBoundary';
-
-export type ChatActivityItemStatus = 'active' | 'finished' | 'waiting' | 'error';
-
-export type ChatActivityItem = {
-  id: string;
-  icon: IconName;
-  label: string;
-  status: ChatActivityItemStatus;
-  meta: string[];
-  onActivate(): void;
-};
+import { ChatEntityLinkBoundary, type ChatPreviewTarget } from './ChatEntityLinkBoundary';
 
 function ChatSidebarDetail({ children }: { children: ReactNode }): JSX.Element {
   return (
@@ -31,21 +23,63 @@ function ChatSidebarDetail({ children }: { children: ReactNode }): JSX.Element {
   );
 }
 
-export function ChatSessionOverview({ providerSessionId, conversationId, managedConversation }: {
-  providerSessionId: string | null;
-  conversationId: string;
-  managedConversation: ManagedConversationOverview;
+/** The overview's body once resolved, with a notice when it could not be read. */
+function ChatOverviewBody({ load, children }: {
+  load: SessionOverviewLoad;
+  children(overview: SessionOverview): ReactNode;
 }): JSX.Element {
+  const { state, refreshError } = load;
+  const error = state.kind === 'error' ? state.message : refreshError;
   return (
     <ChatSidebarDetail>
-      <SessionOverviewView
-        key={conversationId}
-        initialSessionId={null}
-        agentBinding={providerSessionId}
-        managedConversation={managedConversation}
-        embedded
-      />
+      {error && (
+        <DetailPaneNotice severity="error" density="compact" placement="inline" title="Session overview unavailable">
+          {error}
+        </DetailPaneNotice>
+      )}
+      {state.kind === 'resolved' && children(state.overview)}
     </ChatSidebarDetail>
+  );
+}
+
+export function ChatIssues({ load, linkAction, onPreview }: {
+  load: SessionOverviewLoad;
+  linkAction: ChatEntityClickAction | null;
+  onPreview(target: ChatPreviewTarget): void;
+}): JSX.Element {
+  return (
+    <ChatOverviewBody load={load}>
+      {(overview) => (
+        <ChatEntityLinkBoundary defaultAction={linkAction} onPreview={onPreview}>
+          <SessionIssueList issues={overview.issues.items} />
+        </ChatEntityLinkBoundary>
+      )}
+    </ChatOverviewBody>
+  );
+}
+
+export function ChatAgents({ load, runs, onOpenRun, conversationId, onOpenConversation }: {
+  load: SessionOverviewLoad;
+  runs: readonly WorkflowRun[];
+  onOpenRun(id: string): void;
+  conversationId: string;
+  onOpenConversation(id: string): void;
+}): JSX.Element {
+  return (
+    <ChatOverviewBody load={load}>
+      {(overview) => (
+        <SessionAgentList
+          descendants={overview.children.items}
+          truncated={overview.children.truncated}
+          limits={{ depth: overview.children.depth_limit, count: overview.children.count_limit }}
+          runs={runs}
+          onOpenRun={onOpenRun}
+          transcripts={overview.conversations.items}
+          currentConversationId={conversationId}
+          onOpenConversation={onOpenConversation}
+        />
+      )}
+    </ChatOverviewBody>
   );
 }
 
@@ -56,41 +90,6 @@ export function ChatPreview({ target }: { target: ChatPreviewTarget | null }): J
   return (
     <ChatSidebarDetail>
       <div className="chat-right-sidebar__empty">Nothing selected for preview.</div>
-    </ChatSidebarDetail>
-  );
-}
-
-export function ChatActivity({ items }: { items: ChatActivityItem[] }): JSX.Element {
-  return (
-    <ChatSidebarDetail>
-      <div className="chat-right-sidebar__activity">
-        {items.length > 0 ? (
-          <ul className="chat-activity" aria-label="Conversation activity">
-            {items.map((item) => (
-              <li key={item.id}>
-                <button
-                  type="button"
-                  className={`chat-activity__item chat-activity__item--${item.status}`}
-                  onClick={item.onActivate}
-                >
-                  <span className="chat-activity__icon" aria-hidden="true"><Icon name={item.icon} /></span>
-                  <span className="chat-activity__main">
-                    <span className="chat-activity__label">{item.label}</span>
-                    {item.meta.length > 0 ? (
-                      <span className="chat-activity__meta">
-                        {item.meta.map((part, index) => <span key={`${item.id}:${index}`}>{part}</span>)}
-                      </span>
-                    ) : null}
-                  </span>
-                  <span className="chat-activity__status">{item.status}</span>
-                </button>
-              </li>
-            ))}
-          </ul>
-        ) : (
-          <div className="chat-right-sidebar__empty">No subagents or workflow runs.</div>
-        )}
-      </div>
     </ChatSidebarDetail>
   );
 }
