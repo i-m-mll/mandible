@@ -267,7 +267,7 @@ function BranchReference({ repo, branch, links, onSelect }: {
       className="projects-overview__branch"
       onClick={onSelect}
       reference={(
-        <button type="button" className="projects-overview__branch-name" aria-label={`Select branch ${branch.branch}`}>
+        <button type="button" className="projects-overview__branch-name" aria-label={`Select branch ${branch.branch}`} {...appTip(branch.branch)}>
           {branch.branch}
         </button>
       )}
