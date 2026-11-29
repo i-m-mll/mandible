@@ -30,11 +30,14 @@ import { readOpeningLine } from "../lineage-marker.js";
 import { attachTranscriptChatItem } from "./types.js";
 import { normalizeCodexTokenCount } from "./context-usage.js";
 import { findJsonlRecord, parseJsonlStringRecords, readJsonlFileRecords } from "./jsonl.js";
+import { transcriptIdentity } from "../conversations/identity.js";
 
 // --- Raw record shapes ---
 
 interface CodexSessionMeta {
   id: string;
+  /** The thread this one was forked from. */
+  forked_from_id?: string | null;
   cwd?: string;
   cli_version?: string;
   model_provider?: string;
@@ -473,14 +476,20 @@ export async function loadCodexSessionIndexTitle(filePath: string, sessionId: st
   return sessionIndexCache.titles.get(sessionId) ?? null;
 }
 
-/** Read the provider-authored session id without accepting the filename fallback. */
-export async function loadCodexNativeSessionId(filePath: string): Promise<string | null> {
+/** The rollout's own header: its first `session_meta`. Later ones describe embedded ancestry. */
+export async function loadCodexSessionHeader(filePath: string): Promise<{ id: string; forkedFromId: string | null } | null> {
   const record = await findJsonlRecord<CodexRecord>(
     filePath,
     (candidate) => candidate.type === "session_meta",
   );
-  const id = record ? (record.payload as CodexSessionMeta).id : null;
-  return typeof id === "string" && id.trim() ? id : null;
+  const meta = record ? record.payload as CodexSessionMeta : null;
+  if (!meta || typeof meta.id !== "string" || !meta.id.trim()) return null;
+  return { id: meta.id, forkedFromId: typeof meta.forked_from_id === "string" && meta.forked_from_id ? meta.forked_from_id : null };
+}
+
+/** Read the provider-authored session id without accepting the filename fallback. */
+export async function loadCodexNativeSessionId(filePath: string): Promise<string | null> {
+  return (await loadCodexSessionHeader(filePath))?.id ?? null;
 }
 
 // --- Parser ---
@@ -555,6 +564,7 @@ export class CodexParser implements ConversationParser {
     let startedAt = "";
     let endedAt: string | null = null;
     let seenSessionMeta = false;
+    let forkedFromId: string | null = null;
     let lineage: CodexThreadLineage = { parent: null, isSubagent: false, agentId: null, taskName: null };
     let createdByAgent = false;
     let opening: TranscriptOpening | null = null;
@@ -585,6 +595,7 @@ export class CodexParser implements ConversationParser {
         if (!seenSessionMeta) {
           const meta = rec.payload as CodexSessionMeta;
           if (meta.id) sessionId = meta.id;
+          forkedFromId = meta.forked_from_id ?? null;
           if (meta.cwd) cwd = meta.cwd;
           if (meta.cli_version) cliVersion = meta.cli_version;
           if (meta.model_provider) modelProvider = meta.model_provider;
@@ -602,12 +613,8 @@ export class CodexParser implements ConversationParser {
       }
     }
 
-    // Fallback session ID from filename: rollout-<timestamp>-<ULID>.jsonl
-    if (!sessionId) {
-      const basename = path.basename(filePath, ".jsonl");
-      const match = basename.match(/rollout-.*-(.+)$/);
-      sessionId = match ? match[1] : basename;
-    }
+    const identity = transcriptIdentity({ source: "codex", path: filePath, sessionMetaId: sessionId || null, forkedFromId });
+    sessionId = identity.sessionId;
 
     // Build title from Codex's local session index when available, falling back
     // to the first real user message rather than developer/system prompt.
@@ -1052,6 +1059,7 @@ export class CodexParser implements ConversationParser {
         cli_version: cliVersion,
         is_sidechain: lineage.isSubagent,
         agent_id: lineage.agentId,
+        forked_from_session_id: identity.forkedFromSessionId,
       },
       parent: lineage.parent ?? delegatedParent,
       opening,

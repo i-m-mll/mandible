@@ -253,7 +253,7 @@ describe("codex archive relocation", () => {
     ).toMatchObject({ count: 1 });
   });
 
-  it("does not collapse a distinct identity already using the archive path", async () => {
+  it("moves the archive path to its identity's row without collapsing the row that held it", async () => {
     await triggerReconcileForTest({ watchConfigs: watchConfigs() });
     const ingested = conversationRow(sessionPath)!;
     db.prepare(`
@@ -270,14 +270,11 @@ describe("codex archive relocation", () => {
 
     expect(db.prepare(
       "SELECT id FROM conversations WHERE source_path = ? ORDER BY id",
-    ).all(archivedPath)).toEqual([
-      { id: "archive-path-bystander" },
-      { id: ingested.id },
-    ].sort((a, b) => a.id.localeCompare(b.id)));
+    ).all(archivedPath)).toEqual([{ id: ingested.id }]);
     expect(blockCount(ingested.id)).toBe(ingested.block_count);
     expect(db.prepare(
-      "SELECT title FROM conversations WHERE id = 'archive-path-bystander'",
-    ).get()).toEqual({ title: "Bystander" });
+      "SELECT title, source_path FROM conversations WHERE id = 'archive-path-bystander'",
+    ).get()).toEqual({ title: "Bystander", source_path: "mandible-preserved://conversation/archive-path-bystander" });
   });
 
   it("rejects an unrelated archive candidate and ingests it independently", async () => {

@@ -39,7 +39,7 @@ import { ANTIGRAVITY_PROVIDER_SCHEMA_SQL } from "./antigravity-provider-schema.j
  * `test/db-migration-convergence.test.ts` migrates the frozen floor-version fixture to
  * head and fails if the two representations disagree.
  */
-export const BASELINE_SCHEMA_VERSION = 266;
+export const BASELINE_SCHEMA_VERSION = 267;
 
 export const FROZEN_REQUEST_REVIEW_COLUMNS_SQL = [
   "ALTER TABLE auth_requests ADD COLUMN merge_effective_head_sha TEXT",
@@ -287,6 +287,8 @@ export const LEDGER_SESSION_ISSUE_LINKS_SCHEMA_SQL = `CREATE TABLE ledger_sessio
 /** The description each subagent's spawn call gave, keyed by the subagent's conversation identity. */
 /** The reasoning effort of a conversation's latest turn, where its provider records one. */
 export const CONVERSATION_EFFORT_COLUMN_SQL = "ALTER TABLE conversations ADD COLUMN effort TEXT";
+/** The session of the same provider a conversation was forked from. */
+export const CONVERSATION_FORK_ORIGIN_COLUMN_SQL = "ALTER TABLE conversations ADD COLUMN forked_from_session_id TEXT";
 
 export const SUBAGENT_SPAWN_TASKS_SCHEMA_SQL = `CREATE TABLE subagent_spawn_tasks (
   source TEXT NOT NULL,
@@ -1215,6 +1217,7 @@ export function createFreshSchemaBaseline(db: Db, schemaVersion: number): void {
     // The provider rebuild owns the head shape of the tables whose CHECKs name a provider.
     for (const statement of ANTIGRAVITY_PROVIDER_SCHEMA_SQL) db.exec(statement);
     db.exec(CONVERSATION_EFFORT_COLUMN_SQL);
+    db.exec(CONVERSATION_FORK_ORIGIN_COLUMN_SQL);
     db.prepare("INSERT INTO meta (key, value) VALUES (?, ?)")
       .run("schema_version", String(schemaVersion));
 

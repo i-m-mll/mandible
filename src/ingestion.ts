@@ -15,9 +15,9 @@ import { getDb, type Db } from "./db.js";
 import { getUserHome } from "./platform-paths.js";
 import { projectChildRetentionActivity } from "./conversations/retention-state.js";
 import { reconcileIngestedChildRetention } from "./conversations/retention-ingestion.js";
-import { foldConversationIdentity, resolveConversationId } from './conversations/identity.js';
-import { createRelocationCandidateFinder, sourcePathRespelling, sourcePathsRelocationEquivalent } from "./conversations/relocation.js";
-import { loadClaudeNativeSessionId } from "./parsers/claude.js";
+import { findConversationByIdentity, foldConversationIdentity, resolveConversationId, type IdentityOwnerRow } from './conversations/identity.js';
+import { createRelocationCandidateFinder, sourcePathRespelling } from "./conversations/relocation.js";
+import { loadClaudeTranscriptIdentity } from "./parsers/claude.js";
 import { broadcast } from "./sse.js";
 import { getParserForFile } from "./parsers/index.js";
 import {
@@ -55,6 +55,7 @@ import { readConversationSourceReadiness, type ConversationSourceReadiness } fro
 import { backfillConversationLineageOnce } from "./conversations/lineage-backfill.js";
 import { backfillSubagentSpawnTasksOnce } from "./conversations/spawn-task-backfill.js";
 import { backfillConversationEffortOnce } from "./conversations/effort-backfill.js";
+import { backfillConversationForkOriginOnce } from "./conversations/fork-origin-backfill.js";
 import { sparseConversationBlockId, getConversationStructureCache } from "./conversations/structure-cache.js";
 
 // --- Watch configuration ---
@@ -678,7 +679,6 @@ type ExistingConversationRow = {
   model: string | null;
   effort: string | null;
   cli_version: string | null;
-  distinct_identity_projection_detached: number;
   actual_count: number;
 };
 
@@ -1663,6 +1663,62 @@ function repointConversationSource(
   return true;
 }
 
+/**
+ * Where a parsed file stands among the paths of its identity's conversation:
+ * its current source, a further path of it (another copy, or a copy whose
+ * last record is no later), or the destination of a move away from the
+ * current source, which no longer resolves to a file of its own.
+ */
+async function placeFurtherPath(
+  owner: IdentityOwnerRow,
+  filePath: string,
+  result: ParseResult,
+): Promise<"current" | "alias" | "relocated"> {
+  if (owner.source_path === filePath) return "current";
+  if (!await logicalSourceExists(owner.source_path) || await sourcePathRespelling(owner.source_path) === filePath) {
+    return "relocated";
+  }
+  const parsedEnd = Date.parse(result.conversation.ended_at ?? "");
+  const ownerEnd = Date.parse(owner.ended_at ?? "");
+  return parsedEnd > ownerEnd || (Number.isNaN(ownerEnd) && !Number.isNaN(parsedEnd)) ? "current" : "alias";
+}
+
+/**
+ * Give every other row whose current source is `filePath` up that path: it
+ * keeps one of its other available paths, or becomes a preserved locator
+ * whose source is marked missing.
+ */
+function detachPathFromOtherConversations(db: ReturnType<typeof getDb>, filePath: string, ownerId: string): void {
+  const others = db.prepare("SELECT id FROM conversations WHERE source_path = ? AND id != ?")
+    .all(filePath, ownerId) as Array<{ id: string }>;
+  if (others.length === 0) return;
+  const otherAlias = db.prepare(`
+    SELECT alias.path FROM conversation_sources source
+      JOIN conversation_source_aliases alias ON alias.source_id = source.id
+     WHERE source.conversation_id = ? AND alias.availability = 'available' AND alias.path != ?
+       AND NOT EXISTS (SELECT 1 FROM conversations other WHERE other.source_path = alias.path)
+     ORDER BY alias.last_seen_at DESC, alias.id
+     LIMIT 1
+  `);
+  const now = Date.now();
+  for (const other of others) {
+    const alias = otherAlias.get(other.id, filePath) as { path: string } | undefined;
+    db.prepare("UPDATE conversations SET source_path = ?, updated_at = datetime('now') WHERE id = ?")
+      .run(alias?.path ?? `mandible-preserved://conversation/${encodeURIComponent(other.id)}`, other.id);
+    if (alias) continue;
+    db.prepare(`
+      UPDATE conversation_source_versions SET availability = 'missing'
+       WHERE id IN (SELECT current_version_id FROM conversation_sources WHERE conversation_id = ?)
+    `).run(other.id);
+    db.prepare(`
+      UPDATE conversation_sources
+         SET availability = 'missing', unavailable_reason = 'source path belongs to another conversation', updated_at = ?
+       WHERE conversation_id = ?
+    `).run(now, other.id);
+  }
+  logger("info", "ingestion_path_detached", { file: filePath, conversation_id: ownerId, detached_ids: others.map((row) => row.id) });
+}
+
 type RelocationCandidateFinder = (filePath: string) => Promise<string[]>;
 
 const NOT_IDENTITY_ALIAS_SQL = "NOT EXISTS (SELECT 1 FROM conversation_identity_aliases identity WHERE identity.alias_id = c.id)";
@@ -1689,8 +1745,7 @@ async function proveRelocationCandidate(candidate: string): Promise<{
     return { source: parser.source, sessionId: nativeSessionId, blocks: parsed.blocks };
   }
   if (parser?.source === "claude_code") {
-    const sessionId = await loadClaudeNativeSessionId(candidate);
-    return sessionId ? { source: parser.source, sessionId, blocks: null } : null;
+    return { source: parser.source, sessionId: (await loadClaudeTranscriptIdentity(candidate)).sessionId, blocks: null };
   }
   return null;
 }
@@ -1835,51 +1890,6 @@ async function relocateMovedSource(
   return candidate;
 }
 
-/**
- * The reverse of `relocateMovedSource`: a transcript seen at a path no row
- * owns may be a relocated one whose move has not been observed yet. Adopt the
- * single row with the same native identity whose relocation-equivalent path
- * has vanished, or now resolves to this file only through case folding, so the
- * move keeps its conversation id.
- */
-async function adoptRelocatedPredecessor(
-  db: ReturnType<typeof getDb>,
-  filePath: string,
-  source: string,
-  sessionId: string,
-): Promise<boolean> {
-  if (!sessionId) return false;
-  const rows = db.prepare(`
-    SELECT c.id, c.source_path, ${LATEST_PROVIDER_SOURCE_SQL} AS source_id
-      FROM conversations c
-     WHERE c.source = ? AND c.session_id = ? AND c.source_path != ? AND ${NOT_IDENTITY_ALIAS_SQL}
-  `).all(source, sessionId, filePath) as Array<{ id: string; source_path: string; source_id: string | null }>;
-  const predecessors: typeof rows = [];
-  for (const row of rows) {
-    if (!sourcePathsRelocationEquivalent(row.source_path, filePath)) continue;
-    if (await logicalSourceExists(row.source_path) && await sourcePathRespelling(row.source_path) !== filePath) continue;
-    predecessors.push(row);
-  }
-  if (predecessors.length !== 1) {
-    if (predecessors.length > 1) {
-      logger("warn", "ingestion_relocation_predecessor_ambiguous", {
-        file: filePath,
-        conversation_ids: predecessors.map((row) => row.id),
-      });
-    }
-    return false;
-  }
-  const [predecessor] = predecessors;
-  if (!repointConversationSource(db, predecessor.source_path, filePath, predecessor.id, predecessor.source_id)) return false;
-  logger("debug", "ingestion_source_relocated", {
-    from: predecessor.source_path,
-    to: filePath,
-    conversation_id: predecessor.id,
-    session_id: sessionId,
-  });
-  return true;
-}
-
 async function removeConversationForMissingSource(
   db: ReturnType<typeof getDb>,
   filePath: string,
@@ -1954,7 +1964,12 @@ function writeAppendState(
   );
 }
 
-function writeEmptyIngestState(
+/**
+ * Mark a path whose bytes at this size and mtime publish nothing of their own:
+ * it parsed as empty, or it is a further path of a conversation whose current
+ * source is another file. Reconcile and ingestion skip it until it changes.
+ */
+function writeSettledIngestState(
   db: ReturnType<typeof getDb>,
   filePath: string,
   stat: fs.Stats,
@@ -1981,7 +1996,7 @@ function writeEmptyIngestState(
   `).run(filePath, stat.size, Date.now(), stat.mtimeMs, stat.size);
 }
 
-function clearEmptyIngestState(db: ReturnType<typeof getDb>, filePath: string): void {
+function clearSettledIngestState(db: ReturnType<typeof getDb>, filePath: string): void {
   db.prepare(`
     UPDATE conversation_ingest_state
     SET empty_source_mtime = NULL,
@@ -1991,7 +2006,7 @@ function clearEmptyIngestState(db: ReturnType<typeof getDb>, filePath: string): 
   `).run(Date.now(), filePath);
 }
 
-function matchesEmptyIngestState(state: IngestAppendState | null, stat: fs.Stats): boolean {
+function matchesSettledIngestState(state: IngestAppendState | null, stat: fs.Stats): boolean {
   return state?.empty_source_mtime === stat.mtimeMs
     && state.empty_source_size === stat.size;
 }
@@ -2470,17 +2485,6 @@ function selectConversationsAtPath(db: ReturnType<typeof getDb>, filePath: strin
       c.model,
       c.effort,
       c.cli_version,
-      EXISTS (
-        SELECT 1
-          FROM conversation_sources source
-         WHERE source.conversation_id = c.id
-           AND source.availability = 'missing'
-           AND source.unavailable_reason = 'source path reused by a distinct conversation identity'
-           AND NOT EXISTS (
-             SELECT 1 FROM conversation_source_aliases alias
-              WHERE alias.source_id = source.id
-           )
-      ) AS distinct_identity_projection_detached,
       c.block_count AS actual_count
     FROM conversations c
     WHERE c.source_path = ?
@@ -2534,11 +2538,11 @@ async function ingestFilePass(
   // The empty-source cache is only safe before a path has an identity. Once a
   // conversation exists, even identical mtime/size metadata can describe a
   // replacement, so native identity parsing must remain authoritative.
-  if (!options.forceFull && !existing && matchesEmptyIngestState(appendState, stat)) {
+  if (!options.forceFull && !existing && matchesSettledIngestState(appendState, stat)) {
     return;
   }
   if (appendState?.empty_source_mtime !== null && appendState?.empty_source_mtime !== undefined) {
-    clearEmptyIngestState(db, filePath);
+    clearSettledIngestState(db, filePath);
   }
 
   let alreadyIngestedCount = 0;
@@ -2626,22 +2630,6 @@ async function ingestFilePass(
     && await hashFileTailAt(filePath, appendState.byte_offset) === appendState.tail_hash
   ) {
     sameMtimeNativeCodexSessionId = await loadCodexNativeSessionId(filePath);
-    if (sameMtimeNativeCodexSessionId !== null) {
-      const identityOwner = existingRows.find((row) =>
-        row.source === parser.source && row.session_id === sameMtimeNativeCodexSessionId
-      );
-      const repaired = reconcileDuplicateConversationPathOwnership(
-        db,
-        filePath,
-        parser.source,
-        sameMtimeNativeCodexSessionId,
-        identityOwner?.id,
-      );
-      if (repaired.size > 0) {
-        existingRows = existingRows.filter((row) => !repaired.has(row.id));
-        existing = existingRows[0];
-      }
-    }
     if (
       sameMtimeNativeCodexSessionId === null
       || existingRows.some((row) => row.session_id === sameMtimeNativeCodexSessionId)
@@ -2650,14 +2638,9 @@ async function ingestFilePass(
         ? existing
         : existingRows.find((row) => row.session_id === sameMtimeNativeCodexSessionId);
       if (titleOwner) {
+        if (sameMtimeNativeCodexSessionId !== null) db.transaction(() => detachPathFromOtherConversations(db, filePath, titleOwner.id))();
         await syncCodexIndexedTitle(filePath, titleOwner);
       }
-      logDuplicateConversationRows(
-        filePath,
-        existingRows,
-        parser.source,
-        sameMtimeNativeCodexSessionId ?? undefined,
-      );
       logger("debug", "ingestion_same_mtime_unchanged", { file: filePath });
       return;
     }
@@ -2812,7 +2795,6 @@ async function ingestFilePass(
       result = await parser.parse(filePath);
     }
   } catch (error) {
-    logDuplicateConversationRows(filePath, existingRows);
     logger("warn", "ingestion_parse_error", {
       file: filePath,
       source: parser.source,
@@ -2847,7 +2829,6 @@ async function ingestFilePass(
     && result.providerTitle,
   );
   if (!result || (result.blocks.length === 0 && !isProviderTitleOnlyAppend)) {
-    logDuplicateConversationRows(filePath, existingRows);
     logger("debug", "ingestion_skip_empty", { file: filePath, source: parser.source });
     // An empty parse is not evidence that a previously ingested identity ceased
     // to exist. Providers can expose a zero-byte or partially rewritten file
@@ -2863,7 +2844,7 @@ async function ingestFilePass(
         conversation_ids: existingRows.map((row) => row.id),
       });
     }
-    writeEmptyIngestState(db, filePath, stat);
+    writeSettledIngestState(db, filePath, stat);
     return;
   }
 
@@ -2896,76 +2877,43 @@ async function ingestFilePass(
     }
   }
 
-  const repairedDuplicateIds = reconcileDuplicateConversationPathOwnership(
-    db,
-    filePath,
-    result.conversation.source,
-    result.conversation.session_id,
-    existingRows.find((row) =>
-      row.source === result.conversation.source
-      && row.session_id === result.conversation.session_id
-    )?.id,
-  );
-  if (repairedDuplicateIds.size > 0) {
-    existingRows = existingRows.filter((row) => !repairedDuplicateIds.has(row.id));
-    existing = spawnIdentity ? existingRows.find((row) => row.id === spawnIdentity.id) : existingRows[0];
-  }
-  logDuplicateConversationRows(
-    filePath,
-    existingRows,
-    result.conversation.source,
-    result.conversation.session_id,
-  );
-
-  // A path is only an alias. If it has been reused for a different native
-  // session, preserve the old conversation and create (or update) the row that
-  // matches the parsed provider identity. Never choose an identity merely
-  // because it currently occupies this path.
-  if (
-    existing
-    && (existing.source !== result.conversation.source
-      || existing.session_id !== result.conversation.session_id)
-  ) {
-    new ConversationSourceStore(db).recordUnavailable(
-      filePath,
-      "source path reused by a distinct conversation identity",
-    );
-    const identityMatch = existingRows.find((row) =>
-      row.source === result.conversation.source
-      && row.session_id === result.conversation.session_id
-    );
-    existing = identityMatch;
-    ingestMode = "full";
-    forceFullReingest = true;
-    if (existing) {
-      const actualCount = existing.actual_count ?? 0;
-      alreadyIngestedCount = Math.max(actualCount, existing.block_count ?? 0);
-    } else {
-      alreadyIngestedCount = 0;
+  // Paths are locators: the row for a parsed file is the row of its identity.
+  // Any other row at this path loses it when this one is published.
+  if (!spawnIdentity) {
+    const owner = findConversationByIdentity(db, {
+      source: result.conversation.source,
+      sessionId: result.conversation.session_id,
+      agentId: result.conversation.source === "claude_code" ? result.conversation.agent_id : null,
+    }, filePath);
+    const placement = owner ? await placeFurtherPath(owner, filePath, result) : null;
+    const source = result.conversation.source;
+    const attached = owner && placement === "alias" && db.transaction(() => {
+      if (!new ConversationSourceStore(db).attachProviderAlias(owner.id, source, filePath)) return false;
+      detachPathFromOtherConversations(db, filePath, owner.id);
+      writeSettledIngestState(db, filePath, stat);
+      return true;
+    })();
+    if (attached) {
+      logger("debug", "ingestion_further_path_attached", { file: filePath, conversation_id: owner.id });
+      return;
     }
-    logger("info", "ingestion_source_path_reused", {
-      file: filePath,
-      parsed_session_id: result.conversation.session_id,
-      preserved_conversation_ids: existingRows
-        .filter((row) => row.id !== existing?.id)
-        .map((row) => row.id),
-      matched_conversation_id: existing?.id ?? null,
-    });
-  }
-
-  if (
-    !existing
-    && !spawnIdentity
-    && await adoptRelocatedPredecessor(db, filePath, result.conversation.source, result.conversation.session_id)
-  ) {
-    existingRows = selectConversationsAtPath(db, filePath);
-    existing = existingRows.find((row) =>
-      row.source === result.conversation.source
-      && row.session_id === result.conversation.session_id
-    );
-    ingestMode = "full";
-    forceFullReingest = true;
-    alreadyIngestedCount = existing ? Math.max(existing.actual_count ?? 0, existing.block_count ?? 0) : 0;
+    if (placement === "relocated" && owner) {
+      const sourceId = new ConversationSourceStore(db).resolveConversation(owner.id)?.sourceId ?? null;
+      repointConversationSource(db, owner.source_path, filePath, owner.id, sourceId);
+    }
+    if (owner?.id !== existing?.id) {
+      existing = owner
+        ? db.prepare("SELECT *, block_count AS actual_count FROM conversations WHERE id = ?").get(owner.id) as ExistingConversationRow
+        : undefined;
+      alreadyIngestedCount = existing ? Math.max(existing.actual_count ?? 0, existing.block_count ?? 0) : 0;
+      forceFullReingest = true;
+      if (ingestMode === "append") {
+        ingestMode = "full";
+        appendInfo = null;
+        result = await parser.parse(filePath);
+        if (!result || result.blocks.length === 0) return;
+      }
+    }
   }
 
   const agentId = result.conversation.agent_id;
@@ -3108,13 +3056,13 @@ async function ingestFilePass(
           id, source, source_path, source_hash, source_mtime,
           title, summary, started_at, ended_at, block_count,
           session_id, project_path, cwd, branch, model, effort, cli_version,
-          starred, tags, notes, is_sidechain, agent_id,
+          starred, tags, notes, is_sidechain, agent_id, forked_from_session_id,
           created_at, updated_at
         ) VALUES (
           ?, ?, ?, ?, ?,
           ?, ?, ?, ?, ?,
           ?, ?, ?, ?, ?, ?, ?,
-          ?, ?, ?, ?, ?,
+          ?, ?, ?, ?, ?, ?,
           datetime('now'), datetime('now')
         )
         ON CONFLICT(id) DO UPDATE SET
@@ -3129,6 +3077,7 @@ async function ingestFilePass(
           starred = excluded.starred, tags = excluded.tags, notes = excluded.notes,
           is_sidechain = MAX(conversations.is_sidechain, excluded.is_sidechain),
           agent_id = COALESCE(excluded.agent_id, conversations.agent_id),
+          forked_from_session_id = COALESCE(excluded.forked_from_session_id, conversations.forked_from_session_id),
           updated_at = excluded.updated_at
       `).run(
         conversationId,
@@ -3153,8 +3102,10 @@ async function ingestFilePass(
         metadata.notes,
         isSidechain ? 1 : 0,
         agentId,
+        result.conversation.forked_from_session_id,
       );
       prepared.publish();
+      detachPathFromOtherConversations(db, filePath, conversationId);
       writeAppendState(db, nextAppendState);
     });
     try { publish.immediate(); }
@@ -3563,8 +3514,11 @@ async function reconcile(runToken: number, options: ReconcileOptions = {}): Prom
   );
   if (missingAppendPaths.length > 0) {
     const deleteState = db.prepare("DELETE FROM conversation_ingest_state WHERE file_path = ?");
+    const sources = new ConversationSourceStore(db);
     for (const sourcePath of missingAppendPaths) {
-      if (!await logicalSourceExists(sourcePath)) deleteState.run(sourcePath);
+      if (await logicalSourceExists(sourcePath)) continue;
+      deleteState.run(sourcePath);
+      sources.recordUnavailable(sourcePath);
       await options.cooperate?.();
     }
   }
@@ -3577,6 +3531,8 @@ async function reconcile(runToken: number, options: ReconcileOptions = {}): Prom
     if (spawnTasks) logger("info", "subagent_spawn_task_backfill", { ...spawnTasks });
     const effort = await backfillConversationEffortOnce(db, options.cooperate);
     if (effort) logger("info", "conversation_effort_backfill", { ...effort });
+    const forkOrigin = await backfillConversationForkOriginOnce(db, options.cooperate);
+    if (forkOrigin) logger("info", "conversation_fork_origin_backfill", { ...forkOrigin });
   }
 }
 
@@ -3590,175 +3546,6 @@ export async function reconcileForWorker(
     startupPasses,
     ingestChanged,
     cooperate,
-  });
-}
-
-interface DuplicateConversationPathRow {
-  conversation_id: string;
-  source: string;
-  session_id: string;
-  source_path: string;
-  owner_conversation_id: string;
-  owner_source: string;
-  owner_session_id: string;
-}
-
-/**
- * Converge the legacy conversations.source_path projection on the row that
- * ingestion deterministically selected for a freshly proven provider identity.
- *
- * Migration v140 deliberately made aliases unique by path, but pre-v140
- * databases could already contain several conversation rows for one path. The
- * migration preserved every row and used INSERT OR IGNORE for aliases, leaving
- * the non-owner rows with a misleading legacy projection. Provider session ids
- * alone are not unique conversation identities, so the caller must prove the
- * file's native identity and both rows must carry matching source-backed
- * provider/native records. This repair never merges or deletes conversations.
- * It only follows another proven available alias for the non-owner, or assigns
- * a deterministic non-file locator and leaves its normalized blocks available
- * as the safe fallback.
- */
-function reconcileDuplicateConversationPathOwnership(
-  db: ReturnType<typeof getDb>,
-  filePath: string,
-  provider: string,
-  nativeSessionId: string,
-  ownerConversationId?: string,
-): Set<string> {
-  if (!ownerConversationId) return new Set<string>();
-  const duplicates = db.prepare(`
-    SELECT
-      duplicate.id AS conversation_id,
-      duplicate.source,
-      duplicate.session_id,
-      duplicate.source_path,
-      owner.id AS owner_conversation_id,
-      owner.source AS owner_source,
-      owner.session_id AS owner_session_id
-    FROM conversations owner
-    JOIN conversation_sources owner_source
-      ON owner_source.conversation_id = owner.id
-     AND owner_source.provider = owner.source
-     AND owner_source.native_session_id = owner.session_id
-    JOIN conversations duplicate
-      ON duplicate.source_path = owner.source_path
-     AND duplicate.id != owner.id
-    JOIN conversation_sources duplicate_source
-      ON duplicate_source.conversation_id = duplicate.id
-     AND duplicate_source.provider = duplicate.source
-     AND duplicate_source.native_session_id = duplicate.session_id
-     AND duplicate_source.provider = ?
-     AND duplicate_source.native_session_id = ?
-    WHERE owner.id = ?
-      AND owner.source_path = ?
-      AND owner_source.provider = ?
-      AND owner_source.native_session_id = ?
-    ORDER BY duplicate.source_path, duplicate.id
-  `).all(
-    provider,
-    nativeSessionId,
-    ownerConversationId,
-    filePath,
-    provider,
-    nativeSessionId,
-  ) as DuplicateConversationPathRow[];
-  if (duplicates.length === 0) return new Set<string>();
-
-  const availableAlias = db.prepare(`
-    SELECT alias.path
-      FROM conversation_sources source
-      JOIN conversation_source_aliases alias ON alias.source_id = source.id
-     WHERE source.conversation_id = ?
-       AND alias.availability = 'available'
-       AND alias.path != ?
-       AND NOT EXISTS (
-         SELECT 1 FROM conversations other
-          WHERE other.source_path = alias.path
-            AND other.id != ?
-       )
-     ORDER BY alias.last_seen_at DESC, alias.id
-     LIMIT 1
-  `);
-  const updateConversationPath = db.prepare(
-    "UPDATE conversations SET source_path = ? WHERE id = ? AND source_path = ?",
-  );
-  const markSourcesMissing = db.prepare(`
-    UPDATE conversation_sources
-       SET availability = 'missing',
-           unavailable_reason = 'legacy source path projection detached; no available alias',
-           updated_at = ?
-     WHERE conversation_id = ?
-       AND NOT EXISTS (
-         SELECT 1 FROM conversation_source_aliases alias
-          WHERE alias.source_id = conversation_sources.id
-            AND alias.availability = 'available'
-       )
-  `);
-  const markVersionsMissing = db.prepare(`
-    UPDATE conversation_source_versions
-       SET availability = 'missing'
-     WHERE id IN (
-       SELECT current_version_id FROM conversation_sources
-        WHERE conversation_id = ?
-          AND availability = 'missing'
-     )
-  `);
-
-  let repaired = 0;
-  let sameNativeIdentity = 0;
-  const repairedIds = new Set<string>();
-  const repair = db.transaction(() => {
-    for (const duplicate of duplicates) {
-      const alias = availableAlias.get(
-        duplicate.conversation_id,
-        duplicate.source_path,
-        duplicate.conversation_id,
-      ) as { path: string } | undefined;
-      const preservedPath = alias?.path
-        ?? `mandible-preserved://conversation/${encodeURIComponent(duplicate.conversation_id)}`;
-      const updated = updateConversationPath.run(
-        preservedPath,
-        duplicate.conversation_id,
-        duplicate.source_path,
-      );
-      if (updated.changes !== 1) continue;
-      repaired += 1;
-      repairedIds.add(duplicate.conversation_id);
-      sameNativeIdentity += 1;
-      if (!alias) {
-        markSourcesMissing.run(Date.now(), duplicate.conversation_id);
-        markVersionsMissing.run(duplicate.conversation_id);
-      }
-    }
-  });
-  repair();
-
-  if (repaired > 0) {
-    logger("info", "ingestion_duplicate_path_ownership_reconciled", {
-      repaired,
-      same_native_identity: sameNativeIdentity,
-      conversations_preserved: repaired,
-    });
-  }
-  return repairedIds;
-}
-
-function logDuplicateConversationRows(
-  filePath: string,
-  rows: ExistingConversationRow[],
-  provider?: string,
-  nativeSessionId?: string,
-): void {
-  const actionableRows = rows.filter((row) => !row.distinct_identity_projection_detached);
-  const duplicateRows = provider && nativeSessionId
-    ? actionableRows.filter((row) => row.source === provider && row.session_id === nativeSessionId)
-    : actionableRows;
-  const chosen = duplicateRows[0];
-  if (duplicateRows.length <= 1 || !chosen) return;
-  logger("warn", "ingestion_duplicate_conversation_rows", {
-    file: filePath,
-    rows: duplicateRows.length,
-    chosen_conversation_id: chosen.id,
   });
 }
 

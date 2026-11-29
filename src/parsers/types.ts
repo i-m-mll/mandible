@@ -216,6 +216,13 @@ export interface Conversation {
   cli_version: string | null;
   is_sidechain: boolean;
   agent_id: string | null;
+  /**
+   * The session of the same provider this one was forked from: its history
+   * begins as a copy of that session's. Fork lineage is not parentage; the
+   * parent is the session that created this one to do part of its work. Null
+   * when this parse saw no fork record, as an appended batch never does.
+   */
+  forked_from_session_id: string | null;
   starred: boolean;
   tags: string[];
   notes: string | null;
