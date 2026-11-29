@@ -1,5 +1,4 @@
 import { CollapsiblePanel } from '../../../ui/src/components/shared/CollapsiblePanel';
-import { OverflowTopFade } from '../../../ui/src/components/shared/OverflowFade';
 import { appearanceCssVariables, DEFAULT_APPEARANCE_SETTINGS } from '../../../ui/src/appearance-settings';
 import { useCallback, useMemo, useState } from 'react';
 import { render } from './host-render';
@@ -96,7 +95,7 @@ function Harness() {
         return counterfactual ? <div key={row.key} style={{ position: 'absolute', insetInline: 0, top: `${item.start - (items[0]?.start ?? 0)}px` }}>{box}</div> : box;
       }}</ReadingRowStrip>
     </div>
-  </div><OverflowTopFade scroller={parent} contentStart={viewport.engine.options.paddingStart ?? 0} className="stream-renderer__top-fade" /></div>;
+  </div></div>;
 }
 window.addEventListener('error', event => { document.title = `fixture-error:${btoa(String(event.error?.stack ?? event.message))}`; });
 document.title = 'frame-start';
