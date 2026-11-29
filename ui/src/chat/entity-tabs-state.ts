@@ -22,15 +22,20 @@ export function entityTabId(target: ChatPreviewTarget): string {
     : `${PREFIX}${target.ref}`;
 }
 
-/** The layout the right area shows: the view's static tabs, each pane followed by its entity tabs. */
-export function composeLayout(layout: PaneLayout, entity: ConversationEntityTabs): PaneLayout {
+/**
+ * The layout the right area shows: the view's static tabs, each pane followed by its entity tabs. A static tab the
+ * stored layout does not place yet joins the upper pane's static tabs, so it is not placed after entity tabs.
+ */
+export function composeLayout(layout: PaneLayout, entity: ConversationEntityTabs, statics: readonly string[]): PaneLayout {
+  const placed = new Set(layout.panes.flatMap(pane => pane.tabs));
+  const unplaced = statics.filter(id => !placed.has(id));
   const count = Math.min(MAX_PANES, Math.max(layout.panes.length, ...entity.tabs.map(tab => tab.pane + 1)));
   const panes = Array.from({ length: count }, (_, index): StoredPane => {
     const own = entity.tabs.filter(tab => tab.pane === index).map(tab => tab.id);
     const stored = layout.panes[index];
     const active = entity.active[index] ?? null;
     return {
-      tabs: [...stored?.tabs ?? [], ...own],
+      tabs: [...stored?.tabs ?? [], ...index === 0 ? unplaced : [], ...own],
       active: active !== null && own.includes(active) ? active : stored?.active ?? null,
     };
   });

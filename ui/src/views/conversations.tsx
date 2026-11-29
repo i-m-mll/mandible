@@ -274,6 +274,9 @@ export function conversationLoadFailure(
   };
 }
 
+/** The chat's right-area tabs that every conversation has, in their default order. */
+const CHAT_STATIC_TABS = ['issues', 'agents'] as const;
+
 type ChatDetailFrameProps = {
   state: ChatDetailState;
   className?: string;
@@ -1569,7 +1572,7 @@ export function ConversationDetail({
   const chatTabs = useMemo((): ChatTabsState => ({
     layout: rightSidebarState.layout, entity: entityTabs, entityPane: rightSidebarState.entityPane,
   }), [entityTabs, rightSidebarState.entityPane, rightSidebarState.layout]);
-  const composedLayout = useMemo(() => composeLayout(chatTabs.layout, chatTabs.entity), [chatTabs]);
+  const composedLayout = useMemo(() => composeLayout(chatTabs.layout, chatTabs.entity, CHAT_STATIC_TABS), [chatTabs]);
   const changeChatTabs = useCallback((next: ChatTabsState, open?: boolean) => {
     if (next.entity !== chatTabs.entity) setEntityTabs(next.entity);
     updateRightSidebarState({ layout: next.layout, entityPane: next.entityPane, ...open !== undefined && { open } });
@@ -1580,7 +1583,7 @@ export function ConversationDetail({
 
   const previewInRightSidebar = useCallback((target: ChatPreviewTarget) => {
     const entity = previewEntity(chatTabs.entity, target, chatTabs.entityPane);
-    changeChatTabs(splitLayout(composeLayout(chatTabs.layout, entity), { ...chatTabs, entity }), true);
+    changeChatTabs(splitLayout(composeLayout(chatTabs.layout, entity, CHAT_STATIC_TABS), { ...chatTabs, entity }), true);
   }, [changeChatTabs, chatTabs]);
 
   const entityTitles = useEntityTitles(entityTabs.tabs);

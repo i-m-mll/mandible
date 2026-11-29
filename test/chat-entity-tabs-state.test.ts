@@ -6,23 +6,24 @@ import {
 import { activateTab, moveTab, resolvePaneLayout, type PaneLayout } from '../ui/src/pane-layout';
 
 const issue = (ref: string) => ({ kind: 'issue' as const, ref, href: `/issue/${ref}`, label: `issue:${ref}` });
+const STATICS = ['issues', 'agents'];
 const statics: PaneLayout = { panes: [{ tabs: ['issues', 'agents'], active: 'agents' }], split: 0.5 };
 const start: ChatTabsState = { layout: statics, entity: NO_ENTITY_TABS, entityPane: 0 };
 
 /** What the user sees: each pane's tabs and its shown tab. */
 function seen(state: ChatTabsState) {
-  const composed = composeLayout(state.layout, state.entity);
+  const composed = composeLayout(state.layout, state.entity, STATICS);
   const registered = composed.panes.flatMap(pane => pane.tabs).filter(id => id === 'issues' || id === 'agents' || state.entity.tabs.some(tab => tab.id === id));
   return resolvePaneLayout(composed, registered.map(id => ({ id }))).panes.map(pane => ({ tabs: pane.tabs, shown: pane.shown }));
 }
 
 function preview(state: ChatTabsState, ref: string): ChatTabsState {
   const entity = previewEntity(state.entity, issue(ref), state.entityPane);
-  return splitLayout(composeLayout(state.layout, entity), { ...state, entity });
+  return splitLayout(composeLayout(state.layout, entity, STATICS), { ...state, entity });
 }
 
 function change(state: ChatTabsState, intent: (composed: PaneLayout) => PaneLayout): ChatTabsState {
-  return splitLayout(intent(composeLayout(state.layout, state.entity)), state);
+  return splitLayout(intent(composeLayout(state.layout, state.entity, STATICS)), state);
 }
 
 describe('entity tabs', () => {
@@ -52,6 +53,12 @@ describe('entity tabs', () => {
     state = change(state, layout => closeTab(layout, 'entity:issue:aaa'));
     expect(seen(state)).toEqual([{ tabs: ['issues', 'agents'], shown: 'agents' }]);
     expect(state.entity.tabs).toEqual([]);
+  });
+
+  it('places static tabs the stored layout has not placed before entity tabs', () => {
+    expect(seen(preview({ ...start, layout: { panes: [{ tabs: [], active: null }], split: 0.5 } }, 'aaa'))).toEqual([
+      { tabs: ['issues', 'agents', 'entity:issue:aaa'], shown: 'entity:issue:aaa' },
+    ]);
   });
 
   it('opens the next entity tab in the pane an entity tab last moved to, and a conversation without one keeps one pane', () => {
