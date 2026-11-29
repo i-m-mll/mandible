@@ -195,7 +195,7 @@ it('preserves mounted compound targets, absent projects and branches, and unrela
     const after = 'b'.repeat(40);
     const comparison = {
       repo_root: '/repo/one',
-      from: 'old', to: 'new', mode: 'range', range: 'old..new',
+      from: before, to: after, mode: 'pair',
       comparison: { base_sha: before, merge_base_sha: before, head_sha: after },
       files: [],
     } satisfies RepoCompareResult;
@@ -208,10 +208,10 @@ it('preserves mounted compound targets, absent projects and branches, and unrela
       return new Response(JSON.stringify(body), { headers: { 'content-type': 'application/json' } });
     }));
     const props = { repos, branchesByRepo, instance: mainInstance, onRescan: () => undefined };
-    window.history.replaceState(null, '', '/projects?repo=missing&branch=gone&commit=pinned&compare=old..new&mode=range&sidebar=hidden&agent_session=bound&sentinel=a%26b%2Bc');
-    const view = render(createElement(ProjectsView, { ...props, params: { repo: 'missing', branch: 'gone', commit: 'pinned', compare: 'old..new', mode: 'range' } }));
+    window.history.replaceState(null, '', '/projects?repo=missing&branch=gone&commit=pinned&compare=old..new&mode=pair&sidebar=hidden&agent_session=bound&sentinel=a%26b%2Bc');
+    const view = render(createElement(ProjectsView, { ...props, params: { repo: 'missing', branch: 'gone', commit: 'pinned', compare: 'old..new', mode: 'pair' } }));
     expect(new URLSearchParams(window.location.search).get('repo')).toBe('missing');
-    view.rerender(createElement(ProjectsView, { ...props, params: { repo: 'r1', branch: 'gone', commit: 'pinned', compare: 'old..new', mode: 'range' } }));
+    view.rerender(createElement(ProjectsView, { ...props, params: { repo: 'r1', branch: 'gone', commit: 'pinned', compare: 'old..new', mode: 'pair' } }));
     expect(screen.queryByRole('list', { name: 'main commits' })).toBeNull();
     fireEvent.click(screen.getByRole('button', { name: 'Select project Repo Two' }));
     await screen.findByRole('list', { name: 'other commits' });

@@ -23,7 +23,6 @@ import {
   pushRepo,
   type RepoCommit,
   type RepoCommitPage,
-  type RepoCompareMode,
   type RepoCompareResult,
   type TrashCreateOutcome,
   type RepoAuditEntry,
@@ -176,6 +175,7 @@ function getBranchTimestamp(branch: RepoBranch): number {
 }
 
 type BranchSortKey = 'recency' | 'name' | 'ahead';
+type BranchCompareMode = 'merge-base' | 'pair';
 type CommitLoadState = {
   loading: boolean;
   error: string | null;
@@ -585,12 +585,12 @@ export function ProjectsView({
   const initialCompare = parseCompare(params.compare);
   const [localCompareFrom, setCompareFrom] = useState<string | null>(initialCompare.from);
   const [localCompareTo, setCompareTo] = useState<string | null>(initialCompare.to);
-  const [localCompareMode, setCompareMode] = useState<RepoCompareMode>(
-    params.mode === 'range' ? 'range' : 'merge-base',
+  const [localCompareMode, setCompareMode] = useState<BranchCompareMode>(
+    params.mode === 'pair' ? 'pair' : 'merge-base',
   );
   const compareFrom = routeChanged ? initialCompare.from : localCompareFrom;
   const compareTo = routeChanged ? initialCompare.to : localCompareTo;
-  const compareMode = routeChanged ? (params.mode === 'range' ? 'range' : 'merge-base') : localCompareMode;
+  const compareMode = routeChanged ? (params.mode === 'pair' ? 'pair' : 'merge-base') : localCompareMode;
   const [localCompareResult, setCompareResult] = useState<RepoCompareResult | null>(null);
   const [resolvedCompareKey, setResolvedCompareKey] = useState<string | null>(null);
   const [compareError, setCompareError] = useState<string | null>(null);
@@ -673,7 +673,7 @@ export function ProjectsView({
     }
     setCompareFrom(nextCompare.from);
     setCompareTo(nextCompare.to);
-    setCompareMode(params.mode === 'range' ? 'range' : 'merge-base');
+    setCompareMode(params.mode === 'pair' ? 'pair' : 'merge-base');
   }, [routeIdentity]);
 
   // Fetch repos with/without excluded when showExcluded changes
@@ -1579,7 +1579,7 @@ export function ProjectsView({
                                       `${repoOperationPath}/branches/${encodeURIComponent(branchName)}/commits`,
                                     );
 
-                                    const writeCompare = (from: string | null, to: string | null, mode: RepoCompareMode = compareMode) => {
+                                    const writeCompare = (from: string | null, to: string | null, mode: BranchCompareMode = compareMode) => {
                                       if (!canCompare && (from !== null || to !== null)) return;
                       setCompareFrom(from);
                       setCompareTo(to);
@@ -1680,7 +1680,7 @@ export function ProjectsView({
                                     className="btn btn--xs btn--ghost"
                                     disabled={!canCompare}
                                     title={!canCompare ? capabilityReason : undefined}
-                                    onClick={() => writeCompare(defaultBranch as string, branchName, 'range')}
+                                    onClick={() => writeCompare(defaultBranch as string, branchName, 'pair')}
                                   >
                                     vs {defaultBranch}
                                   </button>
@@ -1698,10 +1698,10 @@ export function ProjectsView({
                                     value={compareMode}
                                     disabled={!canCompare}
                                     title={!canCompare ? capabilityReason : undefined}
-                                    onChange={(event) => writeCompare(compareFrom, compareTo, event.currentTarget.value as RepoCompareMode)}
+                                    onChange={(event) => writeCompare(compareFrom, compareTo, event.currentTarget.value as BranchCompareMode)}
                                   >
                                     <option value="merge-base">Merge base</option>
-                                    <option value="range">Range</option>
+                                    <option value="pair">Range</option>
                                   </NativeSelect>
                                   <button
                                     type="button"
@@ -1781,7 +1781,7 @@ export function ProjectsView({
                                               title={!canCompare ? capabilityReason : undefined}
                                               onClick={() => {
                                                 const parent = selectedCommit.parents[0];
-                                                if (parent) writeCompare(parent, selectedCommit.hash, 'range');
+                                                if (parent) writeCompare(parent, selectedCommit.hash, 'pair');
                                               }}
                                             >
                                               Diff parent
@@ -1808,7 +1808,7 @@ export function ProjectsView({
                               <section className="projects-compare-output" aria-label="Compare result">
                                 <div className="projects-compare-output__header">
                                   <h4>Compare</h4>
-                                  {canCompare && compareResult ? <span className="text-muted">{compareResult.range}</span> : null}
+                                  {canCompare && compareResult ? <span className="text-muted">{`${compareResult.from.slice(0, 7)}..${compareResult.to.slice(0, 7)}`}</span> : null}
                                 </div>
                                 {!canCompare && compareFrom && compareTo ? (
                                   <div className="empty-state" role="status">
