@@ -1,5 +1,5 @@
 import { StatusIndicator } from '@window-shell/react/indicators';
-import type { SessionOverviewIssue, SessionOverviewWorkUnit } from '../api';
+import type { SessionOverviewIssue } from '../api';
 import { appTip } from '../components/shared/AppHoverTips';
 import { ReferenceRow } from '../components/shared/GroupedReferenceList';
 import { issueState, workUnitState, type StatusEntry } from '../components/shared/status';
@@ -11,7 +11,7 @@ function linkTypeLabel(type: string): string {
   return words.charAt(0).toUpperCase() + words.slice(1);
 }
 
-function workUnitEntry(unit: SessionOverviewWorkUnit): StatusEntry {
+function workUnitEntry(unit: SessionOverviewIssue['work_units'][number]): StatusEntry {
   const entry = workUnitState(unit.state);
   return { ...entry, label: [entry.label, unit.branch, unit.repo_id].filter(Boolean).join(' · ') };
 }

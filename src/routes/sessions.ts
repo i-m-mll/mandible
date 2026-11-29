@@ -33,7 +33,8 @@ import {
   summarizeResolvedSession,
 } from "../session-summary.js";
 import { readBody, sendJson } from "./http.js";
-import { effectiveWorkerStatusSql, issueProgressByIssue } from "../ledger/issue-work-state.js";
+import { issueProgressByIssue } from "../ledger/issue-work-state.js";
+import type { SessionOverview, SessionOverviewConversation, SessionOverviewIssue } from "../contracts.js";
 
 function parseStatus(value: string | undefined): SessionStatus | undefined {
   if (value === "active" || value === "ended" || value === "dead") {
@@ -67,47 +68,76 @@ function resolveCanonicalRepoId(
 
 const OVERVIEW_CONVERSATIONS_LIMIT = 20;
 
-function sessionOverview(db: Db, resolution: SessionAliasResolution): Record<string, unknown> {
+type OverviewIssueRow = Omit<SessionOverviewIssue, "link_types" | "work_units" | "claimed" | "children"> & {
+  link_types: string | null;
+  work_units: string | null;
+  active: number;
+};
+
+/**
+ * The issues `own` links to and the issues `family` holds work units for, one
+ * row each with its work units nested: issues with an open or committed work
+ * unit first, then by last activity, newest first.
+ */
+function sessionOverviewIssues(db: Db, own: readonly string[], family: readonly string[]): SessionOverviewIssue[] {
+  const rows = db.prepare(`
+    WITH links AS (
+      SELECT issue_id, json_group_array(DISTINCT link_type) AS link_types,
+             MIN(created_at) AS created_at, MAX(last_seen_at) AS last_seen_at
+        FROM ledger_session_issue_links
+       WHERE session_id IN (SELECT value FROM json_each(?1))
+       GROUP BY issue_id
+    ), units AS (
+      SELECT ledger_issue_id AS issue_id,
+             json_group_array(json_object('id', id, 'repo_id', repo_id, 'branch', branch, 'kind', kind,
+               'state', state, 'created_at', created_at) ORDER BY created_at DESC, id) AS work_units,
+             MAX(state IN ('open', 'committed')) AS active,
+             MAX(MAX(created_at, COALESCE(activated_at, 0), COALESCE(last_commit_at, 0), COALESCE(resolved_at, 0))) AS active_at,
+             MIN(created_at) AS created_at
+        FROM work_units
+       WHERE ledger_issue_id IS NOT NULL
+         AND (json_extract(assignment_target_json, '$.agent_ref') IN (SELECT value FROM json_each(?2))
+           OR assigned_session_id IN (SELECT value FROM json_each(?2))
+           OR provider_session_id IN (SELECT value FROM json_each(?2))
+           OR worker_provider_session_id IN (SELECT value FROM json_each(?2)))
+       GROUP BY ledger_issue_id
+    ), touched AS (
+      SELECT issue_id FROM links UNION SELECT issue_id FROM units
+    )
+    SELECT i.id AS issue_id, i.short_id, i.title, i.kind, i.status, i.resolution,
+           l.link_types, l.last_seen_at, MIN(COALESCE(l.created_at, u.created_at), COALESCE(u.created_at, l.created_at)) AS created_at,
+           u.work_units, COALESCE(u.active, 0) AS active
+      FROM touched t
+      JOIN ledger_issues i ON i.id = t.issue_id AND i.deleted_at IS NULL
+      LEFT JOIN links l ON l.issue_id = t.issue_id
+      LEFT JOIN units u ON u.issue_id = t.issue_id
+     ORDER BY active DESC,
+              MAX(COALESCE(l.last_seen_at, l.created_at, 0), COALESCE(u.active_at, 0)) DESC,
+              i.short_id ASC
+  `).all(JSON.stringify(own), JSON.stringify(family)) as OverviewIssueRow[];
+  const progress = issueProgressByIssue(db, rows.map((row) => row.issue_id));
+  return rows.map(({ active: _active, ...row }) => ({
+    ...row,
+    ...progress.get(row.issue_id)!,
+    link_types: row.link_types ? JSON.parse(row.link_types) as string[] : [],
+    work_units: row.work_units ? JSON.parse(row.work_units) as SessionOverviewIssue["work_units"] : [],
+  }));
+}
+
+function sessionOverview(db: Db, resolution: SessionAliasResolution): SessionOverview {
   const session = summarizeResolvedSession(db, resolution);
   const children = sessionDescendants(db, session.id);
-  const own = sessionAliasIds(resolution);
-  const ownPlaceholders = own.map(() => "?").join(", ");
-  const family = sessionFamilyAliasIds(resolution, children.items);
-  const familyPlaceholders = family.map(() => "?").join(", ");
-
-  const linkedIssueRows = db.prepare(`
-    SELECT l.issue_id, l.link_type, l.source, MIN(l.created_at) AS created_at, MAX(l.last_seen_at) AS last_seen_at,
-           i.short_id, i.title, i.status, i.resolution, ${effectiveWorkerStatusSql("i")} AS worker_status, i.kind
-    FROM ledger_session_issue_links l
-    JOIN ledger_issues i ON i.id = l.issue_id
-    WHERE l.session_id IN (${ownPlaceholders})
-    GROUP BY l.issue_id, l.link_type
-    ORDER BY COALESCE(MAX(l.last_seen_at), MIN(l.created_at)) DESC
-  `).all(...own) as Array<{ issue_id: string }>;
-  const linkedIssueProgress = issueProgressByIssue(db, [...new Set(linkedIssueRows.map((row) => row.issue_id))]);
-  const linkedIssues = linkedIssueRows.map((row) => ({ ...row, ...linkedIssueProgress.get(row.issue_id)! }));
-
-  const workUnits = db.prepare(`
-    SELECT id, issue_id, ledger_issue_id, repo_id, branch, parent_branch, kind,
-           state, assigned_session_id, provider, provider_session_id, worker_provider_session_id,
-           created_at, activated_at, last_commit_at, resolved_at, auth_request_id
-    FROM work_units
-    WHERE json_extract(assignment_target_json, '$.agent_ref') IN (${familyPlaceholders})
-       OR assigned_session_id IN (${familyPlaceholders})
-       OR provider_session_id IN (${familyPlaceholders})
-       OR worker_provider_session_id IN (${familyPlaceholders})
-    ORDER BY created_at DESC
-  `).all(...family, ...family, ...family, ...family);
+  const issues = sessionOverviewIssues(db, sessionAliasIds(resolution), sessionFamilyAliasIds(resolution, children.items));
 
   const conversationTarget = sessionConversationTarget(session.id);
   const conversations = db.prepare(`
     SELECT c.id, c.source, c.title, c.session_id, c.started_at, c.ended_at, c.block_count,
-           c.model, c.branch, c.cwd, c.updated_at
+           c.model, c.branch, c.cwd
     FROM conversations c
     WHERE ${conversationTarget.where}
     ORDER BY c.started_at DESC
     LIMIT ${OVERVIEW_CONVERSATIONS_LIMIT}
-  `).all(...conversationTarget.params);
+  `).all(...conversationTarget.params) as SessionOverviewConversation[];
 
   return {
     as_of: Date.now(),
@@ -119,8 +149,7 @@ function sessionOverview(db: Db, resolution: SessionAliasResolution): Record<str
       depth_limit: SESSION_DESCENDANT_DEPTH_LIMIT,
       count_limit: SESSION_DESCENDANT_COUNT_LIMIT,
     },
-    linked_issues: { items: linkedIssues },
-    work_units: { includes_descendants: true, items: workUnits },
+    issues: { items: issues },
     conversations: { limit: OVERVIEW_CONVERSATIONS_LIMIT, items: conversations },
   };
 }
@@ -342,7 +371,7 @@ export function registerSessionRoutes(
   }, { operation: { id: "get:/api/sessions/:id/tree", effects: ["ledger:read"], requestSchema: null, reportingCategory: null }, fileRpc: "deny" });
 
   // The Session Overview for any session alias or alias prefix: the session,
-  // its descendants, linked issues, work units and recent conversations. A
+  // its descendants, the issues it and they touch and recent conversations. A
   // prefix naming several sessions answers with the candidates.
   server.get("/api/sessions/:id/overview", (req, res) => {
     const rawId = req.params.id;

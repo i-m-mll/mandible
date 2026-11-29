@@ -276,7 +276,7 @@ describe("Codex Desktop provider tasks", () => {
       method: "GET",
       url: `/api/sessions/${DESKTOP_TASK}/overview`,
     });
-    expect((overview.body as { linked_issues: { items: Array<{ issue_id: string }> } }).linked_issues.items)
+    expect((overview.body as { issues: { items: Array<{ issue_id: string }> } }).issues.items)
       .toMatchObject([{ issue_id: umbrellaId }]);
   });
 

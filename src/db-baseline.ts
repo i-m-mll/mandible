@@ -39,7 +39,7 @@ import { ANTIGRAVITY_PROVIDER_SCHEMA_SQL } from "./antigravity-provider-schema.j
  * `test/db-migration-convergence.test.ts` migrates the frozen floor-version fixture to
  * head and fails if the two representations disagree.
  */
-export const BASELINE_SCHEMA_VERSION = 263;
+export const BASELINE_SCHEMA_VERSION = 264;
 
 export const FROZEN_REQUEST_REVIEW_COLUMNS_SQL = [
   "ALTER TABLE auth_requests ADD COLUMN merge_effective_head_sha TEXT",
@@ -273,6 +273,15 @@ export const LEDGER_SESSION_ISSUE_LINKS_SCHEMA_SQL = `CREATE TABLE ledger_sessio
         metadata_json TEXT NOT NULL DEFAULT '{}',
         PRIMARY KEY (session_id, issue_id, link_type)
       )`;
+
+/** The description each subagent's spawn call gave, keyed by the subagent's conversation identity. */
+export const SUBAGENT_SPAWN_TASKS_SCHEMA_SQL = `CREATE TABLE subagent_spawn_tasks (
+  source TEXT NOT NULL,
+  session_id TEXT NOT NULL,
+  agent_id TEXT NOT NULL,
+  task TEXT NOT NULL,
+  PRIMARY KEY (source, session_id, agent_id)
+) WITHOUT ROWID`;
 
 export const USER_SETTINGS_SCHEMA_SQL = `CREATE TABLE user_settings (
         user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
@@ -964,6 +973,7 @@ const HEAD_SCHEMA_STATEMENTS: readonly string[] = [
   ...NOTIFICATIONS_SCHEMA_SQL,
   ...SESSION_WAKES_SCHEMA_SQL,
   ...OPERATOR_TRUST_CHANGES_SCHEMA_SQL,
+  SUBAGENT_SPAWN_TASKS_SCHEMA_SQL,
 ];
 
 const DEFAULT_SETTINGS: ReadonlyArray<readonly [string, string]> = [
