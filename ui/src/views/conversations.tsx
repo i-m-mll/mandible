@@ -189,8 +189,8 @@ import { StatusIndicator } from '@window-shell/react/indicators';
 import { sessionState, STATES, stepState } from '../components/shared/status';
 import type { PaneLayout } from '../pane-layout';
 import {
-  closeTab, composeLayout, keepEntityTab, previewEntity, splitLayout, useConversationEntityTabs, type ChatTabsState,
-} from '../chat/entity-tabs-state';
+  closeTab, composeLayout, keepEntityTab, previewEntity, splitLayout, useChatSidebarRecord, type ChatSidebarView, type ChatTabsState,
+} from '../chat/sidebar-state';
 
 // ── Toast notification ──
 
@@ -1625,23 +1625,28 @@ export function ConversationDetail({
     if (notFound) onUnavailable?.(conversationId);
   }, [conversationId, notFound, onUnavailable]);
 
-  const [entityTabs, setEntityTabs] = useConversationEntityTabs(conversationId);
+  const [chatSidebar, setChatSidebar] = useChatSidebarRecord(conversationId);
+  const entityTabs = chatSidebar.entity;
+  const sidebarOpen = chatSidebar.view?.open ?? rightSidebarState.open;
   const chatTabs = useMemo((): ChatTabsState => ({
-    layout: rightSidebarState.layout, entity: entityTabs, entityPane: rightSidebarState.entityPane,
-  }), [entityTabs, rightSidebarState.entityPane, rightSidebarState.layout]);
+    layout: chatSidebar.view?.layout ?? rightSidebarState.layout,
+    entity: entityTabs,
+    entityPane: chatSidebar.view?.entityPane ?? rightSidebarState.entityPane,
+  }), [chatSidebar.view, entityTabs, rightSidebarState.entityPane, rightSidebarState.layout]);
   const composedLayout = useMemo(() => composeLayout(chatTabs.layout, chatTabs.entity, CHAT_STATIC_TABS), [chatTabs]);
-  const changeChatTabs = useCallback((next: ChatTabsState, open?: boolean) => {
-    if (next.entity !== chatTabs.entity) setEntityTabs(next.entity);
-    updateRightSidebarState({ layout: next.layout, entityPane: next.entityPane, ...open !== undefined && { open } });
-  }, [chatTabs.entity, setEntityTabs, updateRightSidebarState]);
+  const changeChatSidebar = useCallback((next: ChatTabsState, open = sidebarOpen) => {
+    const view: ChatSidebarView = { open, layout: next.layout, entityPane: next.entityPane };
+    setChatSidebar({ view, entity: next.entity });
+    updateRightSidebarState(view);
+  }, [setChatSidebar, sidebarOpen, updateRightSidebarState]);
   const changeComposedLayout = useCallback((layout: PaneLayout) => {
-    changeChatTabs(splitLayout(layout, chatTabs));
-  }, [changeChatTabs, chatTabs]);
+    changeChatSidebar(splitLayout(layout, chatTabs));
+  }, [changeChatSidebar, chatTabs]);
 
   const previewInRightSidebar = useCallback((target: ChatPreviewTarget) => {
     const entity = previewEntity(chatTabs.entity, target, chatTabs.entityPane);
-    changeChatTabs(splitLayout(composeLayout(chatTabs.layout, entity, CHAT_STATIC_TABS), { ...chatTabs, entity }), true);
-  }, [changeChatTabs, chatTabs]);
+    changeChatSidebar(splitLayout(composeLayout(chatTabs.layout, entity, CHAT_STATIC_TABS), { ...chatTabs, entity }), true);
+  }, [changeChatSidebar, chatTabs]);
 
   const entityTitles = useEntityTitles(entityTabs.tabs);
 
@@ -1946,11 +1951,11 @@ export function ConversationDetail({
   const rightSidebarDescriptor = useMemo((): AppRightSidebarDescriptor => ({
     id: 'chat-right-sidebar',
     ariaLabel: 'Chat sidebar',
-    open: rightSidebarState.open,
+    open: sidebarOpen,
     width: rightSidebarState.width,
     minWidth: CHAT_DETAIL_PREVIEW_MIN_WIDTH,
     maxWidth: 720,
-    onOpenChange: (open) => updateRightSidebarState({ open }),
+    onOpenChange: (open) => changeChatSidebar(chatTabs, open),
     onWidthChange: (width) => updateRightSidebarState({ width }),
     layout: composedLayout,
     onLayoutChange: changeComposedLayout,
@@ -1985,11 +1990,11 @@ export function ConversationDetail({
         />,
       }),
       ...entityTabs.tabs.map(tab => entityTab(tab, entityTitles.get(tab.id), {
-        onKeep: () => setEntityTabs(keepEntityTab(entityTabs, tab.id)),
+        onKeep: () => changeChatSidebar({ ...chatTabs, entity: keepEntityTab(entityTabs, tab.id) }),
         onClose: () => changeComposedLayout(closeTab(composedLayout, tab.id)),
       })),
     ],
-  }), [changeComposedLayout, chatEntityLinkAction, composedLayout, conversationId, entityTabs, entityTitles, navigateFromActivity, previewInRightSidebar, rightSidebarState.open, rightSidebarState.width, sessionOverview, setEntityTabs, updateRightSidebarState, workflows]);
+  }), [changeChatSidebar, changeComposedLayout, chatEntityLinkAction, chatTabs, composedLayout, conversationId, entityTabs, entityTitles, navigateFromActivity, previewInRightSidebar, rightSidebarState.width, sessionOverview, sidebarOpen, updateRightSidebarState, workflows]);
   useRegisterAppRightSidebar(rightSidebarDescriptor);
   const isReadOnlyChild = Boolean(conversation?.is_sidechain || conversation?.parent_conversation_id);
   const activeWorkflow = useMemo(

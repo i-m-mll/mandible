@@ -7,7 +7,7 @@ import { artifactResolutionOptions, detailQueryData, issueDetailOptions } from '
 import { compactLongIdSegments, displayResourceRef } from '../resource-refs';
 import { artifactTitle } from '../views/artifacts';
 import { ReferenceDetailContent } from '../views/reference-detail';
-import type { EntityTab } from './entity-tabs-state';
+import type { EntityTab } from './sidebar-state';
 import type { TabLineSummary } from '../components/shared/TabLine';
 import type { ChatEntityClickAction } from '../../../src/contracts';
 import type { SessionOverview, WorkflowRun } from '../api';

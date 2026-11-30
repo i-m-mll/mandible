@@ -16,7 +16,8 @@ import { __resetSharedSseForTests } from '../ui/src/sse-shared.js';
 import type { ConsoleSession } from '../ui/src/state.js';
 import { ConversationDetail, ConversationsView, conversationLoadFailure } from '../ui/src/views/conversations.js';
 import type { AppRightSidebarDescriptor } from '../ui/src/app-shell.js';
-import { __resetEntityTabsForTests } from '../ui/src/chat/entity-tabs-state.js';
+import { __resetChatSidebarForTests } from '../ui/src/chat/sidebar-state.js';
+import { activateTab } from '../ui/src/pane-layout.js';
 import { chatItemIdentityKey } from '../src/conversation-control/provider-live.js';
 import type { ChatItem } from '../src/parsers/types.js';
 import { queryClient } from '../ui/src/query/client.js';
@@ -53,7 +54,7 @@ beforeEach(async () => {
   readingSources.clear();
   window.localStorage.clear();
   window.sessionStorage.clear();
-  __resetEntityTabsForTests();
+  __resetChatSidebarForTests();
   vi.spyOn(api, 'resolveChatRouteTarget').mockImplementation(async (target) => ({ status: 'resolved', selection: target }));
   mockChatViewport();
   mockManagedSettings({ model: conversation.model!, effort: 'medium', permission_mode: 'agent' });
@@ -368,33 +369,60 @@ describe('compact detail pane shell', () => {
     expect(firstAttempts).toBeGreaterThanOrEqual(2);
   });
 
-  it('returns each conversation\'s entity tabs after switching away and back', async () => {
+  it('returns each conversation\'s right sidebar after switching away and back, and after a reload', async () => {
     const first = mockConversationDetail(defaultControl, [transcriptBlock]);
     const second = { ...first, id: 'different-chat', title: 'Different chat' };
-    vi.mocked(api.getConversationWindow).mockImplementation(async (id) => positionPayload(id === second.id ? second : first, [transcriptBlock]));
+    const third = { ...first, id: 'unchanged-chat', title: 'Unchanged chat' };
+    vi.mocked(api.getConversationWindow).mockImplementation(async (id) => positionPayload(id === second.id ? second : id === third.id ? third : first, [transcriptBlock]));
     vi.spyOn(api, 'getLedgerIssueDetailByIssueId').mockResolvedValue({ title: 'Previewed issue title' } as Awaited<ReturnType<typeof api.getLedgerIssueDetailByIssueId>>);
     const target = { kind: 'issue', ref: 'aaa1111', href: '/issue/aaa1111', label: 'issue:aaa1111' };
-    window.localStorage.setItem('mandible_chat_entity_tabs:v1', JSON.stringify({
-      [first.id]: { tabs: [{ target, kept: true, pane: 0 }], active: ['entity:issue:aaa1111'], used_at: 1 },
+    window.localStorage.setItem('mandible_chat_right_sidebar:v1', JSON.stringify({
+      [first.id]: {
+        tabs: [{ target, kept: true, pane: 0 }], active: ['entity:issue:aaa1111'],
+        view: { open: true, layout: { panes: [{ tabs: ['issues', 'agents'], active: 'issues' }], split: 0.5 }, entityPane: 0 }, used_at: 1,
+      },
     }));
     let descriptor: AppRightSidebarDescriptor | null = null;
     const view = (id: string) => (
       <AppShellProvider value={{ active: true, rightSidebar: null, registerRightSidebar: () => () => undefined,
         updateRightSidebar: (_owner, next) => { descriptor = next; },
         registerInitialRouteLoad: () => undefined, setViewSidebarWidth: () => undefined }}>
-        <ConversationsView conversations={[first, second]} consoleSessions={[]} initialConversationId={id}
+        <ConversationsView conversations={[first, second, third]} consoleSessions={[]} initialConversationId={id}
           initialSessionId={null} onSelectSession={() => undefined} onNewConversation={() => undefined} />
       </AppShellProvider>
     );
-    const entityTab = () => descriptor?.tabs.find(tab => tab.id === 'entity:issue:aaa1111');
-    const mounted = render(view(first.id));
-    await waitFor(() => expect(entityTab()?.label).toBe('Previewed issue title'));
-    expect(descriptor!.layout.panes[0]!.active).toBe('entity:issue:aaa1111');
+    const shown = () => descriptor!.layout.panes[0]!.active;
+    const expectFirst = async () => {
+      await waitFor(() => expect(descriptor?.tabs.find(tab => tab.id === 'entity:issue:aaa1111')?.label).toBe('Previewed issue title'));
+      expect(descriptor!.open).toBe(true);
+      expect(shown()).toBe('entity:issue:aaa1111');
+    };
+    const expectSecond = async () => {
+      await waitFor(() => expect(descriptor?.tabs.map(tab => tab.id)).toEqual(['issues', 'agents']));
+      expect(descriptor!.open).toBe(false);
+      expect(shown()).toBe('agents');
+    };
+    let mounted = render(view(first.id));
+    await expectFirst();
+    const width = descriptor!.width;
     mounted.rerender(view(second.id));
     await waitFor(() => expect(descriptor?.tabs.map(tab => tab.id)).toEqual(['issues', 'agents']));
+    act(() => descriptor!.onLayoutChange!(activateTab(descriptor!.layout, 'agents')));
+    act(() => descriptor!.onOpenChange(false));
+    await expectSecond();
     mounted.rerender(view(first.id));
-    await waitFor(() => expect(entityTab()).toBeTruthy());
-    expect(descriptor!.layout.panes[0]!.active).toBe('entity:issue:aaa1111');
+    await expectFirst();
+    mounted.rerender(view(third.id));
+    await waitFor(() => expect(descriptor?.open).toBe(false));
+    expect(descriptor!.width).toBe(width);
+
+    mounted.unmount();
+    __resetChatSidebarForTests();
+    descriptor = null;
+    mounted = render(view(second.id));
+    await expectSecond();
+    mounted.rerender(view(first.id));
+    await expectFirst();
   });
 
   it('reads the session overview of the conversation\'s own session, not a control state recorded under its fork origin', async () => {
