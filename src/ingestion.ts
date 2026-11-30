@@ -16,7 +16,7 @@ import { getUserHome } from "./platform-paths.js";
 import { projectChildRetentionActivity } from "./conversations/retention-state.js";
 import { reconcileIngestedChildRetention } from "./conversations/retention-ingestion.js";
 import { findConversationByIdentity, resolveConversationId, type IdentityOwnerRow } from './conversations/identity.js';
-import { currentConversationPath, currentPathSql, setCurrentPath } from './conversations/current-path.js';
+import { allCurrentConversationPaths, currentConversationPath, currentPathSql, setCurrentPath } from './conversations/current-path.js';
 import { createRelocationCandidateFinder, sourcePathRespelling } from "./conversations/relocation.js";
 import { loadClaudeTranscriptIdentity } from "./parsers/claude.js";
 import { broadcast } from "./sse.js";
@@ -3207,25 +3207,21 @@ async function reconcile(runToken: number, options: ReconcileOptions = {}): Prom
   const knownPaths = new Set<string>();
   const scannedBases: string[] = [];
 
-  const rows = db
-    .prepare(`SELECT cur.path AS source_path, c.source_mtime, c.source, c.session_id
-      FROM conversations c JOIN conversation_current_paths cur ON cur.conversation_id = c.id ORDER BY c.rowid`)
-    .all() as Array<{
-      source_path: string;
-      source_mtime: number;
-      source: string;
-      session_id: string;
-    }>;
+  const currentPaths = allCurrentConversationPaths(db);
+  const rows = db.prepare("SELECT id, source_mtime, source, session_id FROM conversations ORDER BY rowid")
+    .all() as Array<{ id: string; source_mtime: number; source: string; session_id: string }>;
   const dbPaths = new Map<string, number>();
   const conversationPaths = new Set<string>();
   const codexSessionIds = new Map<string, Set<string>>();
   for (const row of rows) {
-    dbPaths.set(row.source_path, row.source_mtime);
-    conversationPaths.add(row.source_path);
+    const sourcePath = currentPaths.get(row.id);
+    if (sourcePath === undefined) continue;
+    dbPaths.set(sourcePath, row.source_mtime);
+    conversationPaths.add(sourcePath);
     if (row.source === "codex") {
-      const ids = codexSessionIds.get(row.source_path) ?? new Set<string>();
+      const ids = codexSessionIds.get(sourcePath) ?? new Set<string>();
       ids.add(row.session_id);
-      codexSessionIds.set(row.source_path, ids);
+      codexSessionIds.set(sourcePath, ids);
     }
   }
 
