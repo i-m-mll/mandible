@@ -3,11 +3,12 @@ import { hasArchivedResponsibility } from "./work-unit-worker.js";
 import { mutateWorkUnit } from "./work-unit-history.js";
 import type { SessionExecutionObservation } from "./contracts.js";
 import { formatExecutionEvidence } from "./session-execution-format.js";
-import { recordResponsibilityTransfer } from "./responsibility.js";
+import { ancestorHolderSession, ancestorRefusal, recordResponsibilityTransfer, type AncestorRefusal, type ResponsibilityActor } from "./responsibility.js";
 
 import type { Db } from "./db.js";
 import type { WorkUnit } from "./contracts.js";
 import { shortRef } from "./entity-refs.js";
+import { shellQuote } from "./shell-quote.js";
 import { LedgerStore } from "./ledger/store.js";
 import type { LedgerAttributionInput } from "./ledger/types.js";
 import {
@@ -138,22 +139,31 @@ export function livenessLabel(liveness: HolderLiveness): string {
   return `${meaning}${liveness.responsibility_retained ? "; visibility archive preserves its unresolved responsibility" : ""} (${session}${status}${last})${formatExecutionEvidence(liveness.execution)}`;
 }
 
-function shellQuote(value: string): string {
-  return `'${value.replace(/'/g, `'"'"'`)}'`;
-}
-
-/** The exact custody-assume command for this unit at its current generation. */
+/**
+ * The exact custody-assume command for this unit at its current generation:
+ * the caller takes it, or, with `target`, its runner hands it to `target`.
+ */
 export function takeoverCommand(
   db: Db,
   unit: WorkUnit,
+  target: string | null = null,
 ): string {
-  const reason = `Continue ${unit.branch ?? unit.issue_id}; take over custody.`;
+  const reason = `Continue ${unit.branch ?? unit.issue_id}; ${target ? "hand over" : "take over"} custody.`;
   return [
     "mandible work-unit custody-assume",
     `--id ${shortRef(db, "work_unit", unit.id)}`,
     `--expected-generation ${unit.custody_generation}`,
     `--reason ${shellQuote(reason)}`,
+    ...(target ? [`--session ${shellQuote(target)}`] : []),
   ].join(" ");
+}
+
+/** The refusal of a known descendant of the unit's holder trying to take it, or null when the caller is not one. */
+export function workUnitAncestorRefusal(db: Db, unit: WorkUnit, actor: ResponsibilityActor): AncestorRefusal | null {
+  const ancestor = ancestorHolderSession(db, unit, actor);
+  return ancestor && actor.kind === "agent"
+    ? ancestorRefusal("work unit", ancestor, takeoverCommand(db, unit, actor.session_id))
+    : null;
 }
 
 /** The command by which a caller claims an unheld unit, or registers one, for this issue on this branch. */

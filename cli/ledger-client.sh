@@ -231,11 +231,9 @@ mandible_work_unit_custody_assume() {
   mandible_ledger_request POST "/api/work-units/$(mandible_ledger_urlencode "$id")/custody/assume" "$payload" "$graceful"
 }
 
-# Issue 72b00f8 — read-only custody answer for commit wrappers. Exit 0: the
-# caller holds the branch's unit or may claim it. Exit 3: another credential
-# holds it and is live or of unknown liveness. Exit 4: another credential holds
-# it but has stopped, so the printed takeover command works. Exit 1: the
-# request failed (daemon unreachable or refused); exit 2: usage.
+# Read-only custody answer for commit wrappers. Exit 0: the caller holds the
+# branch's unit, or a session it started does. Exit 3: nobody holds it. Exit 4:
+# another session holds it. Exit 1: the request failed; exit 2: usage.
 mandible_work_unit_custody_check() {
   local repo_id="" branch="" issue_id="" json=0
   local binding
@@ -255,7 +253,7 @@ mandible_work_unit_custody_check() {
     jq -r '.message, (if .adopt_command then "Adopt: \(.adopt_command)" else empty end)' <<< "$response"
   fi
   case "$outcome" in
-    holder) return 0 ;;
+    holder|ancestor) return 0 ;;
     unheld) return 3 ;;
     held) return 4 ;;
     *) mandible_ledger_err "Unknown custody check outcome: $outcome"; return 1 ;;
