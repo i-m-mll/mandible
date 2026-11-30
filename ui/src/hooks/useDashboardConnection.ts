@@ -8,6 +8,7 @@ import {
   type DaemonConnection,
   type DaemonOutage,
 } from '../daemon-readiness';
+import { markAppReload } from '../preview-interaction';
 
 const OUTAGE_KEY = 'mandible:reloading-outage';
 
@@ -76,6 +77,7 @@ export function useDashboardConnection() {
       },
       reload(outage) {
         persistReloadingOutage(outage);
+        markAppReload();
         window.location.reload();
       },
     });

@@ -54,6 +54,7 @@ import {
   type DashboardBadgeCounts,
 } from './api';
 import { readBootInstanceInfo } from './boot-instance';
+import { usePreviewInteraction } from './preview-interaction';
 import {
   AppearanceSettingsContext,
   DEFAULT_APPEARANCE_SETTINGS,
@@ -460,6 +461,7 @@ function App(): JSX.Element {
   const [clientAccess, setClientAccess] = useState(getClientAccessState);
   const [accessEverReady, setAccessEverReady] = useState(clientAccess.phase === 'ready');
   const accessReady = clientAccess.phase === 'ready';
+  const interactionFailure = usePreviewInteraction();
   const { connection, monitor: daemonMonitor, observedOutage, outageIndicator } = useDashboardConnection();
   const daemonReady = connection.phase === 'ready';
   const daemonUnavailable = connection.phase === 'outage';
@@ -2329,6 +2331,11 @@ function App(): JSX.Element {
             actions={<button type="button" onClick={() => { void retryClientAccess(); }}>Retry</button>}
           >
             {clientAccess.failure}
+          </DetailPaneNotice>
+        ) : null}
+        {interactionFailure ? (
+          <DetailPaneNotice severity="error" source="preview-interaction" title="Preview use could not be recorded">
+            {interactionFailure}
           </DetailPaneNotice>
         ) : null}
         {startupDestinationPending && railOrderLoadError ? (

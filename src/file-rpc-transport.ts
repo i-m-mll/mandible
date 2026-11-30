@@ -5,6 +5,7 @@ import path from "node:path";
 import { performance } from "node:perf_hooks";
 import { normalizeAmbientProviderIdentity } from "./ambient-provider-identity.js";
 import type { InstanceInfo, Logger } from "./types.js";
+import type { InteractionWrite } from "./preview-interaction.js";
 import type { Router, RouterInvokeResponse } from "./server.js";
 
 const DEFAULT_FILE_RPC_DIR = path.join(os.homedir(), ".cache", "mandible", "agent-rpc");
@@ -52,6 +53,8 @@ export interface FileRpcTransportOptions {
   env?: NodeJS.ProcessEnv;
   pollIntervalMs?: number;
   responseTtlMs?: number;
+  /** Records an interaction with this preview. Every request here comes from a client other than a browser tab. */
+  recordInteraction?: () => InteractionWrite;
 }
 
 export class FileRpcTransport {
@@ -60,6 +63,7 @@ export class FileRpcTransport {
   private readonly logger?: Logger;
   private readonly pollIntervalMs: number;
   private readonly responseTtlMs: number;
+  private readonly recordInteraction?: () => InteractionWrite;
   private timer: NodeJS.Timeout | null = null;
   private processing = false;
   private readonly activeFiles = new Set<string>();
@@ -71,6 +75,7 @@ export class FileRpcTransport {
     this.logger = options.logger;
     this.pollIntervalMs = options.pollIntervalMs ?? DEFAULT_POLL_INTERVAL_MS;
     this.responseTtlMs = options.responseTtlMs ?? DEFAULT_RESPONSE_TTL_MS;
+    this.recordInteraction = options.recordInteraction;
   }
 
   start(): void {
@@ -257,6 +262,10 @@ export class FileRpcTransport {
     originEnvelope: { request_origin?: unknown } = {},
   ): Promise<RouterInvokeResponse> {
     const pathname = new URL(requestUrl, "http://localhost").pathname;
+    const recorded = this.recordInteraction?.();
+    if (recorded?.ok === false) {
+      this.logger?.("error", "preview_interaction_not_recorded", { method, pathname, error: recorded.error });
+    }
     if (!this.router.resolveFileRpcPolicy(method, requestUrl)) {
       return {
         status: 403,

@@ -27,6 +27,7 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 const require = createRequire(import.meta.url);
 const { liveDbPath } = require("../cli/mandible-paths.cjs");
 import SqliteDatabase from "../src/sqlite.ts";
+import { readLastInteraction, recordInteraction } from "../src/preview-interaction.ts";
 import { effectsForInstance } from "../src/security/effect-policy.ts";
 import { conversationStructureCachePath, CONVERSATION_STRUCTURE_CACHE_VERSION } from "../src/conversations/structure-cache-path.ts";
 import { projectConversationCache } from "../src/conversations/structure-cache.ts";
@@ -104,13 +105,21 @@ export async function main(options) {
   const selected = selectPreviewBranch(git(["rev-parse", "--show-toplevel"], { cwd }).stdout.trim(), options).branch;
   const root = previewPaths(selected).root;
   if (options.dryRun) return createOrReusePreview({ ...options, cwd, branch: selected });
-  return withPreview(root, preview => discardUnlessRunning(preview,
+  return withPreview(root, preview => launchOrRefresh(preview,
     () => createOrReusePreview({ ...options, cwd, branch: selected, preview })), options.effects);
 }
 
-/** A launch or refresh that fails leaves a running preview or none. */
-async function discardUnlessRunning(preview, operation) {
-  try { return await operation(); }
+/**
+ * Run a launch or refresh and record it as an interaction, also when the launch
+ * reuses a running preview. One that fails leaves a running preview or none.
+ */
+async function launchOrRefresh(preview, operation) {
+  try {
+    const result = await operation();
+    const recorded = recordInteraction(preview.root);
+    if (!recorded.ok) throw new Error(`The preview is running, but its last interaction was not recorded: ${recorded.error}`);
+    return result;
+  }
   catch (error) {
     if (['absent', 'running'].includes(inspectPreview(preview.root).state)) throw error;
     try { await preview.discard(); }
@@ -694,7 +703,12 @@ export async function previewStatus(options) {
   if (!options.root) throw new Error('status requires --root and --run-id');
   return withPreview(options.root, preview => preview.state === 'absent'
     ? { ok: true, status: 'absent', runId: options.runId }
-    : { ...exactPreviewRun(preview, options), ok: true, status: preview.state, handle: { root: preview.root, runId: options.runId } });
+    : { ...exactPreviewRun(preview, options), ok: true, status: preview.state, lastInteraction: describeLastInteraction(preview.root), handle: { root: preview.root, runId: options.runId } });
+}
+
+function describeLastInteraction(root) {
+  const last = readLastInteraction(root);
+  return last.ok ? { ...last, at: new Date(last.at).toISOString() } : last;
 }
 
 function previewWorkUnits(worktree, branch) {
@@ -845,6 +859,8 @@ function printResult(result, json) {
   if (db) console.log(`DB: ${db}`);
   if (result.port) console.log(`Port: ${result.port}`);
   if (result.stderrLog) console.log(`Logs: ${result.stderrLog}`);
+  const { lastInteraction } = result;
+  if (lastInteraction) console.log(`Last interaction: ${lastInteraction.ok ? lastInteraction.at : `${lastInteraction.error} (${lastInteraction.detail})`}`);
 }
 
 function resolveProtectedBranch(repoRoot) {
@@ -965,7 +981,7 @@ export async function refreshPreview(options) {
   return withPreview(options.root, async preview => {
     const existing = exactPreviewRun(preview, options);
     if (preview.state !== 'running') throw new Error(`Only a running preview can refresh, and ${preview.reason}. Launch it again.`);
-    return discardUnlessRunning(preview, () => refreshExistingPreview(existing, { branch: existing.branch, worktree: existing.worktree, mode: existing.mode,
+    return launchOrRefresh(preview, () => refreshExistingPreview(existing, { branch: existing.branch, worktree: existing.worktree, mode: existing.mode,
       currentHead: git(["rev-parse", "HEAD"], { cwd: existing.worktree }).stdout.trim(), options }));
   }, options.effects);
 }
