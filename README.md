@@ -69,7 +69,7 @@ mandible db query "select kind, count(*) from ledger_issues group by 1"
 
 A work unit joins one issue, one branch in one repository, and the session attributed to it, through the states `open`, `committed`, `resolved`, and `abandoned`. Work units are the source of an issue's branches and of its in-progress state; the reconciler detects commits, abandoned branches, and dead holders, and resolves units when their merge lands.
 
-Each unit has a durable custodian (the credential that claimed it) and a recorded session. Within one credential the recorded session holds the unit; `custody-check` reports `clear`, `held`, or `takeover_available`, and `custody-assume` transfers a stopped holder's unit with a generation receipt. A live holder, or one whose liveness is unknown, refuses.
+Each unit has a durable custodian (the credential that claimed it) and a recorded session. Within one credential the recorded session holds the unit; `custody-check` reports whether the caller is the `holder`, the unit is `unheld`, or another session `held` it, and `custody-assume` transfers the unit to the caller with a generation receipt.
 
 The worktree tool is policy, not Mandible, but the reference flow is `wt new feature/<name> --issue <id>`, which claims the unit and writes the git-root `.issue` file that `commit-linked` reads. `cli/ledger-client.sh` is the sourceable policy-free client for such wrappers. See [Work units](docs/concepts/work-units.mdx).
 

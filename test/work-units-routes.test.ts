@@ -611,7 +611,7 @@ describe("work unit routes", () => {
     const check = await owned.invoke({ method: "GET", credential: "own",
       url: "/api/work-units/custody-check?repo_id=mandible&branch=feature/retained-native",
       ambient_identity: { provider: "claude", agent_id: "different-native", session_id: "different-native" } });
-    expect(check.body).toMatchObject({ outcome: "takeover_available", holder_liveness: { state: "stopped", responsibility_retained: true } });
+    expect(check.body).toMatchObject({ outcome: "held", holder_liveness: { state: "stopped", responsibility_retained: true } });
     const takeover = await owned.invoke({ method: "POST", url: `/api/work-units/${units[0]}/custody/assume`, credential: "own",
       ambient_identity: { provider: "claude", agent_id: "different-native", session_id: "different-native" },
       body: { expected_generation: 1, reason: "Try taking over an unloaded holder" } });
@@ -619,6 +619,30 @@ describe("work unit routes", () => {
     expect(db.prepare("SELECT assigned_session_id, responsibility_session_id, custody_generation FROM work_units WHERE id = ?").get(units[0]))
       .toEqual({ assigned_session_id: "retained-native", responsibility_session_id: "agent:claude:different-native:different-native", custody_generation: 2 });
 
+  });
+
+  it("tells the caller whether it holds the unit, nobody does, or another session does", async () => {
+    const agent = createUser(db, { slug: "check-owner", kind: "agent", display_name: "Owner" });
+    const credential = addCredential(db, agent.id, { type: "api_token", fingerprint: "check-owner" });
+    const owned = new Router({ clientAuth: { authenticate: () => ({ user_id: agent.id, slug: agent.slug,
+      method: "api_token", source: "in_process", credential_id: credential.id, effect_ceiling: PRODUCTION_EFFECTS }),
+      mode: () => "strict", recordUnattributedWrite: () => undefined } });
+    registerWorkUnitRoutes(owned, {} as never);
+    const main = "019a0000-0000-7000-8000-0000000000d1";
+    const worker = { provider: "claude", agent_id: "worker-subagent", session_id: main };
+    const coordinator = { provider: "claude", agent_id: main, session_id: main };
+    const claim = await owned.invoke({ method: "POST", url: "/api/work-units/claim", credential: "own",
+      ambient_identity: worker, body: { issue_id: "abc123", repo_id: "mandible", branch: "feature/check" } });
+    expect(claim.status, JSON.stringify(claim.body)).toBe(201);
+    const check = (identity: typeof worker, branch: string, issue = "abc123") => owned.invoke({ method: "GET", credential: "own",
+      url: `/api/work-units/custody-check?repo_id=mandible&branch=${encodeURIComponent(branch)}&issue_id=${issue}`, ambient_identity: identity });
+    expect((await check(worker, "feature/check")).body).toMatchObject({ outcome: "holder", adopt_command: null });
+    const byStarter = (await check(coordinator, "feature/check")).body as { outcome: string; adopt_command: string };
+    expect(byStarter.outcome).toBe("held");
+    expect(byStarter.adopt_command).toMatch(/^mandible work-unit custody-assume /);
+    const unheld = (await check(worker, "feature/unclaimed")).body as { outcome: string; adopt_command: string };
+    expect(unheld).toMatchObject({ outcome: "unheld", work_unit: null });
+    expect(unheld.adopt_command).toBe("mandible work-unit claim --issue 'abc123' --repo 'mandible' --branch 'feature/unclaimed'");
   });
 
   it("persists explicit ambient identity from HTTP headers", async () => {
