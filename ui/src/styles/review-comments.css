@@ -94,8 +94,7 @@
 .document-comment.sidebar-item-row {
   display: grid;
   gap: var(--space-1);
-  padding: calc(var(--sidebar-item-row-padding-block) * var(--sidebar-item-row-padding-block-scale))
-    calc(var(--sidebar-item-row-padding-inline) * var(--sidebar-item-row-padding-inline-scale));
+  padding: calc(var(--list-row-spacing) * var(--text-sm) / 2) var(--sidebar-item-row-padding-inline);
   border-radius: var(--radius-sm);
   color: var(--text-primary);
   font-size: var(--text-sm);

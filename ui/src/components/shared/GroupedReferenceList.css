@@ -1,6 +1,4 @@
 .grouped-reference-list {
-  --grouped-reference-list-chevron: 14px;
-  --grouped-reference-list-chevron-gap: 4px;
   display: flex;
   flex-direction: column;
   gap: 16px;
@@ -18,7 +16,7 @@
 .grouped-reference-list__heading {
   display: flex;
   align-items: center;
-  gap: var(--grouped-reference-list-chevron-gap);
+  gap: 4px;
   min-width: 0;
   max-width: 100%;
   margin: 0;
@@ -41,7 +39,7 @@
   border-radius: var(--radius-sm);
 }
 
-.grouped-reference-list__heading > svg { flex: 0 0 var(--grouped-reference-list-chevron); }
+.grouped-reference-list__heading > svg { flex: none; }
 
 .grouped-reference-list__title {
   min-width: 0;
@@ -52,11 +50,10 @@
 .grouped-reference-list__rows {
   display: flex;
   flex-direction: column;
-  gap: 6px;
-  padding-inline-start: calc(var(--grouped-reference-list-chevron) + var(--grouped-reference-list-chevron-gap));
 }
 
 .reference-row {
+  --list-row-text-size: calc(13px + var(--chrome-text-increment, 0px));
   display: grid;
   grid-template-columns: minmax(0, 1fr);
   grid-auto-columns: auto;

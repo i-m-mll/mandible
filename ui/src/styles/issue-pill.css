@@ -40,7 +40,6 @@
 
 .issue-reference-row {
   display: flex;
-  min-height: 24px;
   align-items: baseline;
   gap: 8px;
   min-width: 0;
@@ -54,7 +53,6 @@
   overflow: visible;
   white-space: normal;
   overflow-wrap: anywhere;
-  line-height: 1.5;
 }
 
 .issue-reference-row:hover > .issue-pill__title {

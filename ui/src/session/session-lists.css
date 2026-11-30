@@ -8,7 +8,6 @@
 .session-list {
   display: flex;
   flex-direction: column;
-  gap: 4px;
   min-width: 0;
 }
 
@@ -37,8 +36,7 @@
   background: none;
   color: var(--text-primary);
   font: inherit;
-  font-size: calc(13px + var(--chrome-text-increment, 0px));
-  line-height: 1.5;
+  font-size: var(--list-row-text-size);
   text-align: left;
   text-decoration: none;
   cursor: pointer;

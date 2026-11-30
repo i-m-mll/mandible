@@ -112,7 +112,7 @@ export function SidebarItemRow({
       <button
         ref={selectRef}
         type="button"
-        className="sidebar-list-item sidebar-item-row__select"
+        className="sidebar-list-item sidebar-item-row__select list-row"
         data-sidebar-item={itemId}
         aria-label={selectionLabel}
         aria-description={selectionDescription ?? (provider ? `Provider: ${provider.label}` : undefined)}

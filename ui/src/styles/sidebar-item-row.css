@@ -33,17 +33,14 @@
 }
 
 .sidebar-item-row {
-  --sidebar-item-row-padding-block: 5px;
   --sidebar-item-row-padding-inline: 7px;
-  --sidebar-item-row-padding-block-scale: 1;
-  --sidebar-item-row-padding-inline-scale: 1;
+  --list-row-text-size: calc(var(--text-md) + var(--chrome-text-increment, 0px));
   --sidebar-item-row-provider-size: 12.5px;
   position: relative;
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto auto;
   align-items: center;
   min-width: 0;
-  min-height: 32px;
   border-radius: var(--radius-sm);
   transition: background 0.12s ease;
 }
@@ -72,10 +69,8 @@
   align-items: center;
   width: 100%;
   min-width: 0;
-  min-height: 32px;
-  padding-block: calc(var(--sidebar-item-row-padding-block) * var(--sidebar-item-row-padding-block-scale));
-  padding-inline-end: calc(var(--sidebar-item-row-padding-inline) * var(--sidebar-item-row-padding-inline-scale));
-  padding-inline-start: calc(var(--sidebar-title-column-inset, var(--sidebar-item-row-padding-inline)) + var(--sidebar-item-row-padding-inline) * (var(--sidebar-item-row-padding-inline-scale) - 1));
+  padding-inline-end: var(--sidebar-item-row-padding-inline);
+  padding-inline-start: var(--sidebar-title-column-inset, var(--sidebar-item-row-padding-inline));
   border: 0;
   border-radius: inherit;
   background: transparent;
@@ -127,8 +122,7 @@
   min-width: 0;
   overflow: hidden;
   color: var(--text-primary);
-  font-size: calc(var(--text-md) + var(--chrome-text-increment, 0px));
-  line-height: 1.35;
+  font-size: var(--list-row-text-size);
 }
 
 .sidebar-item-row--selected .sidebar-item-row__label {
