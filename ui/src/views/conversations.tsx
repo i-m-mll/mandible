@@ -3192,11 +3192,12 @@ export function ConversationsView({
   const showingPriorResults = Boolean(completed && (
     completed.filtersJson !== sidebarFiltersJson || loading || searchError
   ));
-  const loadingMoreKeys = new Set(continuationRequests.flatMap((request) => (
+  const resultsForOtherFilters = Boolean(completed && completed.filtersJson !== sidebarFiltersJson);
+  const loadingMoreKeys = useMemo(() => new Set(continuationRequests.flatMap((request) => (
     queryClient.getQueryState(sidebarPageKey(request))?.fetchStatus === 'fetching'
       ? [request.group]
       : []
-  )));
+  ))), [continuationCacheRevision, continuationRequests, queryClient]);
 
   useEffect(() => {
     if (!searchError || terminalSearch) return;
@@ -3389,13 +3390,13 @@ export function ConversationsView({
 
   const sidebarPaging = useCallback((section: SidebarItemSection<ChatRow>): SidebarSectionPaging | undefined => {
     const group = serverGroupOf.get(section.key);
-    if (!group || showingPriorResults || terminalSearch) return undefined;
+    if (!group || terminalSearch) return undefined;
     return {
       total: section.rows.length + Math.max(0, group.total - group.conversations.length),
-      loading: loadingMoreKeys.has(group.key) || group.sort !== serverSortOf(group),
+      loading: resultsForOtherFilters || loadingMoreKeys.has(group.key) || group.sort !== serverSortOf(group),
       onShowMore: () => requestPage(group),
     };
-  }, [loadingMoreKeys, requestPage, serverGroupOf, serverSortOf, showingPriorResults, terminalSearch]);
+  }, [loadingMoreKeys, requestPage, resultsForOtherFilters, serverGroupOf, serverSortOf, terminalSearch]);
 
   useEffect(() => {
     if (!sidebarQuery.data || loading || searchError) return;
