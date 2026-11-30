@@ -21,7 +21,7 @@ let root: string;
 beforeEach(() => { root = fs.mkdtempSync(path.join(os.tmpdir(), "search-jobs-")); process.env.MANDIBLE_CONVERSATION_STRUCTURE_DB = path.join(root, "structure.db"); process.env.MANDIBLE_CONVERSATION_CACHE_DB = path.join(root, "cache.db"); db = migratedMemoryDb(); setDb(db); });
 afterEach(() => { getFullTextSearchJobs(db).close(); getConversationSearchCache(db).close(); db.close(); delete process.env.MANDIBLE_CONVERSATION_CACHE_DB; delete process.env.MANDIBLE_CONVERSATION_STRUCTURE_DB; fs.rmSync(root, { recursive: true, force: true }); });
 async function conversation(id: string, content = "needle"): Promise<string> {
-  db.prepare(`INSERT INTO conversations(id,source,source_path,source_hash,source_mtime,title,started_at,session_id,block_count,tags,created_at,updated_at) VALUES (?,'codex',?,'hash',1,?,'2026-10-01',?,1,'[]','2026-10-01','2026-10-01')`).run(id, path.join(root, id), id, id);
+  db.prepare(`INSERT INTO conversations(id,source,source_hash,source_mtime,title,started_at,session_id,block_count,tags,created_at,updated_at) VALUES (?,'codex','hash',1,?,'2026-10-01',?,1,'[]','2026-10-01','2026-10-01')`).run(id, id, id);
   return nativeSearchSource(db, root, id, content);
 }
 function finish(router: Router, url: string, observer?: SearchObserver) {

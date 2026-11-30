@@ -31,10 +31,10 @@ describe("conversation custody routes", () => {
     fs.mkdirSync(path.dirname(sourcePath), { recursive: true });
     fs.writeFileSync(sourcePath, `${JSON.stringify({ type: "user", sessionId: "session", message: { content: "raw secret bytes" } })}\n`);
     db.prepare(`INSERT INTO conversations (
-      id, source, source_path, source_hash, source_mtime, title, started_at, session_id,
+      id, source, source_hash, source_mtime, title, started_at, session_id,
       starred, tags, notes, created_at, updated_at
-    ) VALUES (?, 'claude_code', ?, 'hash', 1, 'Title', '2026-08-17', 'session', 1, '["keep"]', 'note', '2026-08-17', '2026-08-17')`)
-      .run("conv-route", sourcePath);
+    ) VALUES (?, 'claude_code', 'hash', 1, 'Title', '2026-08-17', 'session', 1, '["keep"]', 'note', '2026-08-17', '2026-08-17')`)
+      .run("conv-route");
     sourceStore = new ConversationSourceStore(db);
     const parsed = await new ClaudeParser().parse(sourcePath);
     if (!parsed) throw new Error('custody fixture did not parse');

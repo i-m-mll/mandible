@@ -61,9 +61,9 @@ it('returns exact clipped run/directive context and a source-backed lazy owner w
     fs.writeFileSync(file, rows.map(row => JSON.stringify(row)).join('\n') + '\n');
     const parsed = await new CodexParser().parse(file);
     if (!parsed) throw new Error('display fixture did not parse');
-    db.prepare(`INSERT INTO conversations(id,source,source_path,source_hash,source_mtime,title,started_at,session_id,block_count,created_at,updated_at)
-      VALUES('display','codex',?,?,?,'Display','2026-11-01','display',?,'2026-11-01','2026-11-01')`)
-      .run(file, parsed.conversation.source_hash, parsed.conversation.source_mtime, parsed.blocks.length);
+    db.prepare(`INSERT INTO conversations(id,source,source_hash,source_mtime,title,started_at,session_id,block_count,created_at,updated_at)
+      VALUES('display','codex',?,?,'Display','2026-11-01','display',?,'2026-11-01','2026-11-01')`)
+      .run(parsed.conversation.source_hash, parsed.conversation.source_mtime, parsed.blocks.length);
     await new ConversationSourceStore(db).recordConversation({ conversationId: 'display', provider: 'codex', nativeSessionId: 'display', filePath: file,
       blocks: parsed.blocks, sourceSnapshot: parsed.sourceSnapshot, ...CURRENT_CONVERSATION_SOURCE_EPOCHS });
     const snapshot = parsed.sourceSnapshot!;

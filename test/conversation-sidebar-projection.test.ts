@@ -10,6 +10,7 @@ import { setDb, type Db } from "../src/db.js";
 import { addOrUpdateCheckout, addProject } from "../src/ledger/project-registry.js";
 import { registerConversationRoutes } from "../src/routes/conversations.js";
 import { Router } from "../src/server.js";
+import { seedCurrentPath } from "./helpers/conversation-path.js";
 import { migratedMemoryDb } from "./helpers/ledger-fixtures.js";
 
 let tempDir: string;
@@ -24,19 +25,17 @@ interface ConversationFixture {
   starred?: boolean;
   projectPath?: string | null;
   cwd?: string | null;
-  sourcePath?: string;
   parentId?: string | null;
 }
 
 function insertConversation(fixture: ConversationFixture): void {
   db.prepare(`INSERT INTO conversations
-    (id, source, source_path, source_hash, source_mtime, title, started_at, session_id,
+    (id, source, source_hash, source_mtime, title, started_at, session_id,
      block_count, starred, project_path, cwd, parent_conversation_id, tags, created_at, updated_at)
-    VALUES (?, ?, ?, ?, 1, ?, ?, ?, ?, ?, ?, ?, ?, '[]', ?, ?)`)
+    VALUES (?, ?, ?, 1, ?, ?, ?, ?, ?, ?, ?, ?, '[]', ?, ?)`)
     .run(
       fixture.id,
       fixture.source ?? "codex",
-      fixture.sourcePath ?? `/tmp/${fixture.id}`,
       `hash-${fixture.id}`,
       fixture.title ?? fixture.id,
       fixture.startedAt ?? "2026-08-18T12:00:00Z",
@@ -49,6 +48,7 @@ function insertConversation(fixture: ConversationFixture): void {
       fixture.startedAt ?? "2026-08-18T12:00:00Z",
       fixture.startedAt ?? "2026-08-18T12:00:00Z",
     );
+  seedCurrentPath(db, fixture.id, `/tmp/${fixture.id}`);
 }
 
 function groupsOf(response: { body: unknown }) {

@@ -135,9 +135,9 @@ describe("backup routes", () => {
     ).run("prj_backup", "Backup Project", "local:backup", "", "local", 1000, 1000);
     db.prepare(
       `INSERT INTO conversations
-        (id, source, source_path, source_hash, source_mtime, started_at, session_id)
-       VALUES (?, ?, ?, ?, ?, ?, ?)`,
-    ).run("conv_backup", "codex", "/tmp/conversation.jsonl", "hash", 1, "2026-06-13T00:00:00Z", "session");
+        (id, source, source_hash, source_mtime, started_at, session_id)
+       VALUES (?, ?, ?, ?, ?, ?)`,
+    ).run("conv_backup", "codex", "hash", 1, "2026-06-13T00:00:00Z", "session");
 
 
     const destination = path.join(tempHome, "configured", "mandible-metadata.sql");
@@ -328,8 +328,8 @@ describe("metadata backup coverage", () => {
       const issue = store.createIssue({ ...SYSTEM_ACTOR, project_id: project.id, title: "Backed up", body: "line one\nline two" });
       store.addComment(issue.id, { ...SYSTEM_ACTOR, body: "a comment with 'quotes' and unicode \u00e9" });
       const conversation = db.prepare(`INSERT INTO conversations
-        (id, source, source_path, source_hash, source_mtime, started_at, session_id) VALUES (?, ?, ?, ?, ?, ?, ?)`);
-      conversation.run("indexed-transcript", "claude_code", "/private/transcript.jsonl", "transcript", 2, "2026-10-06T00:00:01Z", "native-session");
+        (id, source, source_hash, source_mtime, started_at, session_id) VALUES (?, ?, ?, ?, ?, ?)`);
+      conversation.run("indexed-transcript", "claude_code", "transcript", 2, "2026-10-06T00:00:01Z", "native-session");
       db.prepare(`INSERT INTO conversation_identity_aliases (alias_id, canonical_id, proof_json, created_at)
         VALUES (?, ?, ?, ?)`).run("creation-shell", "indexed-transcript",
           JSON.stringify({ schema: "mandible-chat-identity-repair@1", shell: { id: "creation-shell" }, canonical: { id: "indexed-transcript" } }), 1000);

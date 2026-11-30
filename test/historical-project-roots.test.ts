@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { expect,it } from 'vitest';
 import { createMigratedDb } from './helpers/ledger-fixtures.js';
+import { seedCurrentPath } from './helpers/conversation-path.js';
 import { addProject,addOrUpdateCheckout,listProjects,resolveProjectRef } from '../src/ledger/project-registry.js';
 import { registerProjectRoutes } from '../src/routes/projects.js';
 import { registerConversationRoutes } from '../src/routes/conversations.js';
@@ -14,8 +15,8 @@ it('associates evidenced histories through sidebar resolution without granting c
   try {
     const project=addProject(db,{project_key:'moved'});
     const checkout=addOrUpdateCheckout(db,project.id,{root:'/new/moved'}).checkout;
-    const insert=db.prepare("INSERT INTO conversations(id,source,source_path,source_hash,source_mtime,title,started_at,session_id,cwd,block_count) VALUES (?,'codex',?,'hash',1,'conversation','2026-10-01',?,?,1)");
-    for(const [id,cwd] of [['old','/old/moved/worktrees/topic'],['earlier','/earlier/moved'],['neighbor','/old/moved-other'],['current','/new/moved']]) insert.run(id,`/native/${id}`,id,cwd);
+    const insert=db.prepare("INSERT INTO conversations(id,source,source_hash,source_mtime,title,started_at,session_id,cwd,block_count) VALUES (?,'codex','hash',1,'conversation','2026-10-01',?,?,1)");
+    for(const [id,cwd] of [['old','/old/moved/worktrees/topic'],['earlier','/earlier/moved'],['neighbor','/old/moved-other'],['current','/new/moved']]) {insert.run(id,id,cwd);seedCurrentPath(db,id,`/native/${id}`);}
     const router=new Router();registerProjectRoutes(router, null);registerConversationRoutes(router,inlineLedgerReader());
     const url=`/api/projects/${project.id}/historical-roots`;
     const body={root:'/old/moved/',evidence:'Verified project relocation receipt'};

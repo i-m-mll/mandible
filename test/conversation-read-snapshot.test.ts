@@ -13,8 +13,8 @@ it("keeps conversation counts and pages in one snapshot across a writer commit",
   const reader = new SqliteDatabase(dbPath, { readonly: true });
   try {
     writer.prepare(`INSERT INTO conversations
-      (id, source, source_path, source_hash, source_mtime, title, started_at, session_id)
-      VALUES ('conversation', 'codex', '/tmp/snapshot', 'hash', 1, 'Snapshot', '2026-10-25', 'session')`).run();
+      (id, source, source_hash, source_mtime, title, started_at, session_id)
+      VALUES ('conversation', 'codex', 'hash', 1, 'Snapshot', '2026-10-25', 'session')`).run();
     const prepare = reader.prepare.bind(reader);
     let committed = false;
     const spy = vi.spyOn(reader, "prepare").mockImplementation((sql) => {

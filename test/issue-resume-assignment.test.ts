@@ -21,7 +21,7 @@ async function setup() {
  const created=await router.invoke({method:'POST',url:'/api/issues/mandible',body:{title:'Exact resume',body:'Resume existing assignment',project:'mandible',kind:'maintenance'}});
  expect(created.status).toBe(200);const issue=(created.body as {id:string}).id;
  db.prepare("INSERT INTO work_units (id,issue_id,ledger_issue_id,repo_id,branch,state,assigned_session_id,provider,custody_generation,created_at) VALUES ('unit',?,?,'mandible','feature/exact','committed',NULL,'codex',2,1)").run(issue,issue);
- db.prepare(`INSERT INTO conversations (id,source,source_path,source_hash,source_mtime,title,started_at,block_count,session_id,cwd,created_at,updated_at) VALUES ('chat','codex','/tmp/history','hash',1,'Existing','2026-01-01',0,'native',?,'2026-01-01','2026-01-01')`).run(root);
+ db.prepare(`INSERT INTO conversations (id,source,source_hash,source_mtime,title,started_at,block_count,session_id,cwd,created_at,updated_at) VALUES ('chat','codex','hash',1,'Existing','2026-01-01',0,'native',?,'2026-01-01','2026-01-01')`).run(root);
  db.prepare("UPDATE work_units SET assignment_target_json = ? WHERE id = 'unit'").run(JSON.stringify({kind:'native',agent_ref:'agent:codex:native'}));
  const send=(body:unknown)=>router.invoke({method:'POST',url:`/api/issues/mandible/${issue}/spawn`,body});
  return {send,control,missingCheckout(){checkout=null;}};

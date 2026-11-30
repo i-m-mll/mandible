@@ -33,9 +33,23 @@ export const CONVERSATION_CURRENT_PATH_BACKFILL_SQL = `UPDATE conversation_sourc
     JOIN conversation_sources source ON source.conversation_id = c.id AND source.provider = c.source
     JOIN conversation_source_aliases alias ON alias.source_id = source.id AND alias.path = c.source_path)`;
 
-/** `LEFT JOIN` of `row`'s current path as `<as>.path`. */
-export function currentPathJoinSql(row: string, as = "current_path"): string {
-  return `LEFT JOIN conversation_current_paths ${as} ON ${as}.conversation_id = ${row}.id`;
+/**
+ * SQL for `row`'s current path, null when it has none. A scalar subquery, not a
+ * `LEFT JOIN` of the view: SQLite materializes a joined view on the right of a
+ * `LEFT JOIN` instead of searching it by index.
+ */
+export function currentPathSql(row: string): string {
+  return `(SELECT current_path.path FROM conversation_current_paths current_path WHERE current_path.conversation_id = ${row}.id)`;
+}
+
+/**
+ * SQL that holds when `row`'s current path lies under a `subagents/`
+ * directory. Only Claude subagent transcripts live there, and each carries an
+ * agent id, so the path is read for those rows alone.
+ */
+export function currentPathUnderSubagentsSql(row: string): string {
+  return `(${row}.source = 'claude_code' AND ${row}.agent_id IS NOT NULL AND EXISTS (SELECT 1 FROM conversation_current_paths current_path
+    WHERE current_path.conversation_id = ${row}.id AND LOWER(current_path.path) LIKE '%/subagents/%'))`;
 }
 
 /** The conversation whose current path is `filePath`; the alias table admits at most one. */
@@ -45,10 +59,16 @@ export function conversationAtCurrentPath(db: Db, filePath: string): string | nu
   return row?.conversation_id ?? null;
 }
 
-/** The current path of `conversationId`, or null when it has none. */
+const currentPathStatements = new WeakMap<Db, ReturnType<Db["prepare"]>>();
+
+/** The current path of `conversationId`, or null when it has none. Response mapping calls this once per row. */
 export function currentConversationPath(db: Db, conversationId: string): string | null {
-  const row = db.prepare("SELECT path FROM conversation_current_paths WHERE conversation_id = ?").get(conversationId) as
-    | { path: string } | undefined;
+  let statement = currentPathStatements.get(db);
+  if (!statement) {
+    statement = db.prepare("SELECT path FROM conversation_current_paths WHERE conversation_id = ?");
+    currentPathStatements.set(db, statement);
+  }
+  const row = statement.get(conversationId) as { path: string } | undefined;
   return row?.path ?? null;
 }
 

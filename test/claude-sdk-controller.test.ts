@@ -266,8 +266,8 @@ it("buffers SDK startup observations until adoption and fences parent observatio
     const acquired = await service.acquireNew({ conversation_id: "sdk-conversation", provider: "claude_code", generation: 1,
       cwd: "/tmp", runtime_options: { setting_sources: [] } }, (lease) => {
       expect(execution.read("claude", lease.provider_session_id!)).toBeNull();
-      db.prepare(`INSERT INTO conversations (id, source, source_path, source_hash, source_mtime, title, started_at, block_count, session_id, created_at, updated_at)
-        VALUES ('sdk-conversation', 'claude_code', '/tmp/sdk-transcript', 'hash', 1, 'SDK', '2026-01-01', 0, ?, '2026-01-01', '2026-01-01')`).run(lease.provider_session_id);
+      db.prepare(`INSERT INTO conversations (id, source, source_hash, source_mtime, title, started_at, block_count, session_id, created_at, updated_at)
+        VALUES ('sdk-conversation', 'claude_code', 'hash', 1, 'SDK', '2026-01-01', 0, ?, '2026-01-01', '2026-01-01')`).run(lease.provider_session_id);
     });
     expect(acquired.ok, JSON.stringify(acquired)).toBe(true);
     const session = native.options.sessionId!;

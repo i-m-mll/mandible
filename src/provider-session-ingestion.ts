@@ -2,7 +2,7 @@ import { conversationAgentRef, conversationExecutionIdentity } from "./conversat
 import { parseExactAgentRef } from "./ambient-provider-identity.js";
 import type { Db } from "./db.js";
 import { columnExists } from "./db-introspection.js";
-import { currentPathJoinSql } from "./conversations/current-path.js";
+import { currentPathSql } from "./conversations/current-path.js";
 
 import { CONVERSATION_SOURCE_TO_PROVIDER } from "./provider-identities.js";
 export { CONVERSATION_SOURCE_TO_PROVIDER, PROVIDER_TO_CONVERSATION_SOURCE } from "./provider-identities.js";
@@ -50,11 +50,10 @@ export function resolveProviderSessionIngestions(
 ): Map<string, ProviderSessionIngestion> {
   const ids = [...new Set(providerSessionIds)];
   // Migration v223 resolves assignments before v270 gives conversations a current alias.
-  const [pathColumn, pathJoin] = columnExists(db, "conversation_source_aliases", "is_current")
-    ? ["cur.path", currentPathJoinSql("c", "cur")] : ["NULL", ""];
+  const pathColumn = columnExists(db, "conversation_source_aliases", "is_current") ? currentPathSql("c") : "NULL";
   const select = (alias: string, where: string, keys: string[]) => db.prepare(`
     SELECT c.${alias} AS alias, c.session_id, c.agent_id, c.source, ${pathColumn} AS source_path, c.cwd, c.branch, c.updated_at, c.ended_at, c.source_mtime
-      FROM conversations c ${pathJoin}
+      FROM conversations c
      WHERE c.${alias} IN (SELECT value FROM json_each(?))${where}
      ORDER BY c.updated_at DESC, c.id ASC
   `).all(JSON.stringify(keys)) as IngestionRow[];
@@ -71,7 +70,6 @@ export function resolveProviderSessionIngestions(
       FROM json_each(?) target JOIN conversations c ON c.source = json_extract(target.value, '$.source')
       AND c.session_id = json_extract(target.value, '$.session_id')
       AND (c.source != 'claude_code' OR COALESCE(c.agent_id, c.session_id) = json_extract(target.value, '$.agent_id'))
-      ${pathJoin}
       ORDER BY c.updated_at DESC, c.id ASC`).all(JSON.stringify(exactTargets)) as IngestionRow[];
     for (const [id, rows] of groupRows(exactRows)) rowsById.set(id, rows);
   }

@@ -7,6 +7,8 @@ import type { Logger } from "../src/types.js";
 import { resolveSessionAlias, type SessionAliasResolution } from "../src/session-liveness.js";
 import { computeWorkUnitLiveness, mapWorkUnitRow, type WorkUnitSessionResolver } from "../src/work-unit-utils.js";
 import { WorkUnitReconciler } from "../src/work-unit-reconciler.js";
+import { CONVERSATION_CURRENT_PATH_SCHEMA_SQL } from "../src/conversations/current-path.js";
+import { seedCurrentPath } from "./helpers/conversation-path.js";
 
 let db: Db;
 let logs: Array<{ level: string; event: string; data: Record<string, unknown> | undefined }>;
@@ -146,18 +148,30 @@ describe("work unit reconciler", () => {
     db.exec(`
       CREATE TABLE conversations (
         id TEXT PRIMARY KEY, source TEXT NOT NULL, session_id TEXT NOT NULL, agent_id TEXT, is_sidechain INTEGER DEFAULT 0, parent_conversation_id TEXT, parent_source TEXT, parent_session_id TEXT, opening_lineage TEXT, opening_line TEXT,
-        source_path TEXT NOT NULL, cwd TEXT, branch TEXT, updated_at TEXT,
+        cwd TEXT, branch TEXT, updated_at TEXT,
         ended_at TEXT, source_mtime REAL
       );
+      CREATE TABLE conversation_sources (
+        id TEXT PRIMARY KEY, conversation_id TEXT NOT NULL, provider TEXT NOT NULL, native_session_id TEXT NOT NULL,
+        parser_format TEXT, parser_version TEXT, normalization_version TEXT, availability TEXT, created_at INTEGER, updated_at INTEGER,
+        UNIQUE(conversation_id, provider)
+      );
+      CREATE TABLE conversation_source_aliases (
+        id TEXT PRIMARY KEY, source_id TEXT NOT NULL, root_kind TEXT, root_path TEXT, relative_path TEXT, path TEXT NOT NULL UNIQUE,
+        alias_kind TEXT, availability TEXT, first_seen_at INTEGER, last_seen_at INTEGER
+      );
     `);
+    for (const statement of CONVERSATION_CURRENT_PATH_SCHEMA_SQL) db.exec(statement);
     const liveThread = "019a0000-0000-7000-8000-00000000000a";
     const finishedThread = "019a0000-0000-7000-8000-00000000000b";
     const unknownThread = "019a0000-0000-7000-8000-00000000000c";
     const conversation = db.prepare(
-      "INSERT INTO conversations (id, source, session_id, source_path) VALUES (?, 'codex', ?, ?)",
+      "INSERT INTO conversations (id, source, session_id) VALUES (?, 'codex', ?)",
     );
-    conversation.run("conv-live", liveThread, `/rollouts/${liveThread}.jsonl`);
-    conversation.run("conv-finished", finishedThread, `/rollouts/${finishedThread}.jsonl`);
+    for (const [id, thread] of [["conv-live", liveThread], ["conv-finished", finishedThread]]) {
+      conversation.run(id, thread);
+      seedCurrentPath(db, id, `/rollouts/${thread}.jsonl`);
+    }
     const unit = db.prepare(
       "INSERT INTO work_units (id, state, provider, assigned_session_id) VALUES (?, 'committed', 'codex', ?)",
     );

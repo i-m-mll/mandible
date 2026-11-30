@@ -36,9 +36,9 @@ it('hydrates the annotated native indexed batch through the public reading route
     expect(admitted.metadata.chat_item).toEqual(unpaired.metadata.chat_item);
     expect(normalizedPositionIdentity(admitted)).toBe(normalizedPositionIdentity(unpaired));
     for(const wrong of [{...identity,id:'different-call'},{...identity,kind:'function_call'}]) expect((await new CodexParser().parseIncremental({...isolatedInput,displayToolCalls:[wrong]}))!.blocks[0].metadata.display_tool_frame).toBeUndefined();
-    db.prepare(`INSERT INTO conversations(id,source,source_path,source_hash,source_mtime,title,started_at,session_id,block_count,created_at,updated_at)
-      VALUES('native-batch','codex',?,?,?,'Native batch','2026-11-02','native-batch',?,'2026-11-02','2026-11-02')`)
-      .run(file,parsed.conversation.source_hash,parsed.conversation.source_mtime,parsed.blocks.length);
+    db.prepare(`INSERT INTO conversations(id,source,source_hash,source_mtime,title,started_at,session_id,block_count,created_at,updated_at)
+      VALUES('native-batch','codex',?,?,'Native batch','2026-11-02','native-batch',?,'2026-11-02','2026-11-02')`)
+      .run(parsed.conversation.source_hash,parsed.conversation.source_mtime,parsed.blocks.length);
     await new ConversationSourceStore(db).recordConversation({conversationId:'native-batch',provider:'codex',nativeSessionId:'native-batch',filePath:file,
       blocks:parsed.blocks,sourceSnapshot:parsed.sourceSnapshot,...CURRENT_CONVERSATION_SOURCE_EPOCHS});
     const snapshot=parsed.sourceSnapshot!;

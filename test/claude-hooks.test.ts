@@ -62,8 +62,8 @@ describe("execution observation boundaries", () => {
     for (const bad of [{ ...base, error: null }, { ...base, provider: "codex" }, { ...base, hook_event_name: "Interrupt" }, { ...base, hook_event_name: "SubagentStop" }]) {
       expect(post(bad).ok).toBe(false);
     }
-    db.prepare(`INSERT INTO conversations (id, source, source_path, source_hash, source_mtime, title, started_at, block_count, session_id, created_at, updated_at)
-      VALUES ('managed-conversation', 'claude_code', '/tmp/native-1', 'hash', 1, 'Managed', '2026-01-01', 0, 'native-1', '2026-01-01', '2026-01-01')`).run();
+    db.prepare(`INSERT INTO conversations (id, source, source_hash, source_mtime, title, started_at, block_count, session_id, created_at, updated_at)
+      VALUES ('managed-conversation', 'claude_code', 'hash', 1, 'Managed', '2026-01-01', 0, 'native-1', '2026-01-01', '2026-01-01')`).run();
     db.prepare(`INSERT INTO conversation_control_state (conversation_id, provider, provider_session_id, generation, owner_kind, controller_state,
       controller_instance_id, adapter_id, last_authoritative_signal, turn_state, updated_at)
       VALUES ('managed-conversation', 'claude_code', 'native-1', 2, 'mandible', 'ready', 'controller-2', 'adapter', 1, 'none', 1)`).run();
@@ -170,8 +170,9 @@ describe("Claude hook routes", () => {
       session_ref: "claude-session-1",
     });
     expect(
-      db.prepare("SELECT session_id, source_path FROM conversations WHERE source_path = ?").get(transcriptPath),
-    ).toEqual({ session_id: "claude-session-1", source_path: transcriptPath });
+      db.prepare(`SELECT c.session_id, p.path FROM conversations c
+        JOIN conversation_current_paths p ON p.conversation_id = c.id WHERE p.path = ?`).get(transcriptPath),
+    ).toEqual({ session_id: "claude-session-1", path: transcriptPath });
 
     const second = await router.invoke({
       method: "POST",

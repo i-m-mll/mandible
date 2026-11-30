@@ -35,6 +35,7 @@ import {
 import { redactCredential } from "../src/credential-redaction.js";
 import { ConversationSourceReader } from "../src/conversations/source-reader.js";
 import { migratedMemoryDb } from "./helpers/ledger-fixtures.js";
+import { seedCurrentPath } from "./helpers/conversation-path.js";
 
 const LEAKED_TOKEN = `${API_TOKEN_PREFIX}${"L".repeat(43)}`;
 const OTHER_TOKEN = `${API_TOKEN_PREFIX}${"O".repeat(43)}`;
@@ -235,7 +236,7 @@ describe("ingest-time credential redaction", () => {
     }
 
     const mask = credentialMaskFor(credential.id);
-    const conversationId = (db.prepare("SELECT id FROM conversations WHERE source_path = ?")
+    const conversationId = (db.prepare("SELECT id FROM conversations WHERE id IN (SELECT conversation_id FROM conversation_current_paths WHERE path = ?)")
       .get(transcript) as { id: string }).id;
     const sourceResult = await new ConversationSourceReader(db).readAll(conversationId);
     expect(sourceResult.status).toBe("source");
@@ -266,7 +267,7 @@ describe("ingest-time credential redaction", () => {
     await triggerTargetedIngest({ transcriptPath: transcript, now: 1_000 });
 
     const conversation = db
-      .prepare("SELECT title FROM conversations WHERE source_path = ?")
+      .prepare("SELECT title FROM conversations WHERE id IN (SELECT conversation_id FROM conversation_current_paths WHERE path = ?)")
       .get(transcript) as { title: string };
     expect(conversation.title).toBe(`token: ${credentialMaskFor(credential.id)}`);
   });
@@ -315,17 +316,17 @@ interface SeedOptions {
 function seedConversation(conversationId: string, options: SeedOptions): void {
   db.prepare(
     `INSERT INTO conversations
-       (id, source, source_path, source_hash, source_mtime, title, summary,
+       (id, source, source_hash, source_mtime, title, summary,
         started_at, ended_at, block_count, session_id, created_at, updated_at)
-     VALUES (?, 'codex', ?, 'hash', 0, 'Seeded transcript', NULL,
+     VALUES (?, 'codex', 'hash', 0, 'Seeded transcript', NULL,
              '2026-08-12T00:00:00Z', '2026-08-12T01:00:00Z', ?, ?,
              datetime('now'), datetime('now'))`,
   ).run(
     conversationId,
-    options.sourcePath ?? `/nonexistent/${conversationId}.jsonl`,
     options.blocks.length,
     `session-${conversationId}`,
   );
+  seedCurrentPath(db, conversationId, options.sourcePath ?? `/nonexistent/${conversationId}.jsonl`);
   db.prepare("UPDATE conversations SET title = ? WHERE id = ?").run(options.blocks.join("\n"), conversationId);
 }
 

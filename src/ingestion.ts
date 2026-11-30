@@ -16,7 +16,7 @@ import { getUserHome } from "./platform-paths.js";
 import { projectChildRetentionActivity } from "./conversations/retention-state.js";
 import { reconcileIngestedChildRetention } from "./conversations/retention-ingestion.js";
 import { findConversationByIdentity, resolveConversationId, type IdentityOwnerRow } from './conversations/identity.js';
-import { currentConversationPath, currentPathJoinSql, setCurrentPath } from './conversations/current-path.js';
+import { currentConversationPath, currentPathSql, setCurrentPath } from './conversations/current-path.js';
 import { createRelocationCandidateFinder, sourcePathRespelling } from "./conversations/relocation.js";
 import { loadClaudeTranscriptIdentity } from "./parsers/claude.js";
 import { broadcast } from "./sse.js";
@@ -973,8 +973,7 @@ export async function ingestedPathNeedsFollowup(filePath: string): Promise<boole
   const indexed = db.prepare(`
       SELECT state.byte_offset, state.tail_hash, state.empty_source_mtime, state.empty_source_size, c.source_mtime
         FROM conversation_ingest_state state
-        LEFT JOIN conversation_current_paths cur ON cur.path = state.file_path
-        LEFT JOIN conversations c ON c.id = cur.conversation_id
+        LEFT JOIN conversations c ON c.id = (SELECT conversation_id FROM conversation_current_paths WHERE path = state.file_path)
        WHERE state.file_path = ?
        LIMIT 1
     `).get(filePath) as {
@@ -1122,8 +1121,8 @@ async function findTranscriptPathForSession(sessionRef: string | null): Promise<
   try {
     const db = getDb();
     const row = db.prepare(`
-      SELECT c.source, cur.path AS source_path, c.cwd
-      FROM conversations c ${currentPathJoinSql("c", "cur")}
+      SELECT c.source, ${currentPathSql("c")} AS source_path, c.cwd
+      FROM conversations c
       WHERE c.session_id = ?
       ORDER BY c.updated_at DESC
       LIMIT 1
@@ -3210,7 +3209,7 @@ async function reconcile(runToken: number, options: ReconcileOptions = {}): Prom
 
   const rows = db
     .prepare(`SELECT cur.path AS source_path, c.source_mtime, c.source, c.session_id
-      FROM conversations c JOIN conversation_current_paths cur ON cur.conversation_id = c.id`)
+      FROM conversations c JOIN conversation_current_paths cur ON cur.conversation_id = c.id ORDER BY c.rowid`)
     .all() as Array<{
       source_path: string;
       source_mtime: number;

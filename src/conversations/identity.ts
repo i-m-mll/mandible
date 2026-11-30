@@ -2,6 +2,7 @@ import path from 'node:path';
 
 import type { Db } from '../db.js';
 import type { ConversationSource } from '../parsers/types.js';
+import { currentPathSql } from './current-path.js';
 
 /**
  * The conversation a transcript file holds. A provider session id names one
@@ -89,8 +90,8 @@ export interface IdentityOwnerRow {
 /** The conversation row of `identity`; the identity index admits at most one. */
 export function findConversationByIdentity(db: Db, identity: ConversationIdentity): IdentityOwnerRow | undefined {
   return db.prepare(`
-    SELECT c.id, cur.path AS source_path, c.ended_at
-      FROM conversations c LEFT JOIN conversation_current_paths cur ON cur.conversation_id = c.id
+    SELECT c.id, ${currentPathSql("c")} AS source_path, c.ended_at
+      FROM conversations c
      WHERE c.source = ? AND c.session_id = ? AND ${CONVERSATION_IDENTITY_AGENT_KEY_SQL} = ?
   `).get(identity.source, identity.sessionId, identity.agentId ?? '') as IdentityOwnerRow | undefined;
 }

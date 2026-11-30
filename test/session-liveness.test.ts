@@ -19,6 +19,7 @@ import { classifyHolderLiveness } from "../src/work-unit-custody.js";
 import { WorkUnitReconciler } from "../src/work-unit-reconciler.js";
 import { mapWorkUnitRow } from "../src/work-unit-utils.js";
 import { migratedMemoryDb } from "./helpers/ledger-fixtures.js";
+import { seedCurrentPath } from "./helpers/conversation-path.js";
 import { useStubCommand } from "./helpers/event-loop-blocking.js";
 
 const MANDIBLE_SESSION = "sess-coordinator";
@@ -61,8 +62,9 @@ describe("canonical session liveness", () => {
     { session: "ended", console: "stopped", liveness: "stopped" },
   ])("resolves every alias of one agent to $liveness (session $session, console $console)", ({ session, console, liveness }) => {
     seedAgent(session, console);
-    db.prepare(`INSERT INTO conversations (id, source, source_path, source_hash, source_mtime, title, started_at, block_count, session_id, created_at, updated_at)
-      VALUES ('execution-conv', 'codex', '/tmp/execution-thread', 'hash', 1, 'Thread', '2026-01-01', 0, ?, '2026-01-01', '2026-01-01')`).run(PROVIDER_THREAD);
+    db.prepare(`INSERT INTO conversations (id, source, source_hash, source_mtime, title, started_at, block_count, session_id, created_at, updated_at)
+      VALUES ('execution-conv', 'codex', 'hash', 1, 'Thread', '2026-01-01', 0, ?, '2026-01-01', '2026-01-01')`).run(PROVIDER_THREAD);
+    seedCurrentPath(db, "execution-conv", "/tmp/execution-thread");
     nativeCodexFailure(db, 'execution-conv', PROVIDER_THREAD);
 
     for (const alias of [MANDIBLE_SESSION, CONSOLE_SESSION, PROVIDER_THREAD]) {
@@ -85,8 +87,9 @@ describe("canonical session liveness", () => {
 
   it("evaluates current task activity over cloned ledger inputs without another database read", () => {
     seedAgent("ended", "stopped");
-    db.prepare(`INSERT INTO conversations (id, source, source_path, source_hash, source_mtime, title, started_at, session_id, created_at, updated_at)
-      VALUES ('snapshot-task', 'codex', '/tmp/task', 'hash', 1, 'Thread', '2026-01-01', ?, '2026-01-01', '2026-01-01')`).run(PROVIDER_THREAD);
+    db.prepare(`INSERT INTO conversations (id, source, source_hash, source_mtime, title, started_at, session_id, created_at, updated_at)
+      VALUES ('snapshot-task', 'codex', 'hash', 1, 'Thread', '2026-01-01', ?, '2026-01-01', '2026-01-01')`).run(PROVIDER_THREAD);
+    seedCurrentPath(db, "snapshot-task", "/tmp/task");
     nativeCodexFailure(db, "snapshot-task", PROVIDER_THREAD);
     const sources = structuredClone(readSessionAliasSources(db, [PROVIDER_THREAD]));
     const prepare = vi.spyOn(db, "prepare").mockImplementation(() => { throw new Error("liveness must not read the daemon database"); });
@@ -168,8 +171,9 @@ describe("a Codex lock check that cannot complete", () => {
     lockDir = path.join(codexRoot, "thread-writer-locks");
     const rollout = path.join(codexRoot, "sessions", "2026", "10", "21", `rollout-${THREAD}.jsonl`);
     db = migratedMemoryDb();
-    db.prepare("INSERT INTO conversations (id, source, session_id, source_path,source_hash,source_mtime,title,started_at,created_at,updated_at) VALUES ('conv', 'codex', ?, ?,'hash',1,'Chat','2026-01-01','2026-01-01','2026-01-01')")
-      .run(THREAD, rollout);
+    db.prepare("INSERT INTO conversations (id, source, session_id, source_hash,source_mtime,title,started_at,created_at,updated_at) VALUES ('conv', 'codex', ?, 'hash',1,'Chat','2026-01-01','2026-01-01','2026-01-01')")
+      .run(THREAD);
+    seedCurrentPath(db, "conv", rollout);
     nativeCodexFailure(db, "conv", THREAD);
     const unit = db.prepare(
       `INSERT INTO work_units (id, issue_id,repo_id,state, provider, assigned_session_id, worker_provider_session_id, auth_request_id,created_at)

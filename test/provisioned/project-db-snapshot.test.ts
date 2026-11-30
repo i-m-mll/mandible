@@ -10,6 +10,7 @@ import SqliteDatabase from "../../src/sqlite.ts";
 import { afterAll, afterEach, describe, expect, it } from "vitest";
 
 import { openDb, resetDb, setDb, type Db } from "../../src/db.js";
+import { seedCurrentPath } from "../helpers/conversation-path.js";
 
 const SCRIPT = path.join(process.cwd(), "scripts", "project-db-snapshot.mjs");
 const DAY_MS = 24 * 60 * 60 * 1000;
@@ -40,7 +41,6 @@ function createFixture(): { root: string; source: string } {
     CREATE TABLE conversations (
       id TEXT PRIMARY KEY,
       source TEXT NOT NULL,
-      source_path TEXT NOT NULL,
       source_hash TEXT NOT NULL,
       source_mtime INTEGER NOT NULL,
       title TEXT NOT NULL DEFAULT '',
@@ -98,7 +98,6 @@ function createFixture(): { root: string; source: string } {
       id TEXT PRIMARY KEY,
       source_id TEXT NOT NULL REFERENCES conversation_sources(id) ON DELETE CASCADE
     );
-    CREATE INDEX idx_conv_source_path ON conversations(source_path);
   `);
 
   db.prepare("INSERT INTO canonical_records VALUES (?, ?)").run("canonical-1", "one");
@@ -106,11 +105,11 @@ function createFixture(): { root: string; source: string } {
 
   const insertConversation = db.prepare(`
     INSERT INTO conversations (
-      id, source, source_path, source_hash, source_mtime, title, started_at,
+      id, source, source_hash, source_mtime, title, started_at,
       block_count, session_id, project_path, starred, created_at, updated_at,
       parent_conversation_id
     ) VALUES (
-      @id, 'codex', @source_path, @id, @source_mtime, @id, '2026-01-01',
+      @id, 'codex', @id, @source_mtime, @id, '2026-01-01',
       1, @session_id, @project_path, @starred, '2026-01-01', '2026-01-01',
       @parent_conversation_id
     )
@@ -128,7 +127,6 @@ function createFixture(): { root: string; source: string } {
   for (const conversation of conversations) {
     insertConversation.run({
       ...conversation,
-      source_path: `/source/${conversation.id}.jsonl`,
       session_id: `session-${conversation.id}`,
     });
     db.prepare("INSERT INTO conversation_sources VALUES (?, ?)").run(`source-${conversation.id}`, conversation.id);
@@ -197,18 +195,18 @@ function createLegacyTitleFixture(options: { malformed?: boolean } = {}): {
   const db = openDb(source);
   db.prepare(`
     INSERT INTO conversations (
-      id, source, source_path, source_hash, source_mtime, title, started_at,
+      id, source, source_hash, source_mtime, title, started_at,
       block_count, session_id, starred, created_at, updated_at
-    ) VALUES (?, 'claude_code', ?, ?, ?, ?, '2026-08-16T00:00:00.000Z',
+    ) VALUES (?, 'claude_code', ?, ?, ?, '2026-08-16T00:00:00.000Z',
       2, ?, 1, '2026-08-17', '2026-08-17')
   `).run(
     conversationId,
-    transcript,
     "append:12411948:legacy-title-parser",
     sourceTime.getTime() - 5_000,
     "This session is being continued from a previous conversation that ran out of context. The summary be",
     sessionId,
   );
+  seedCurrentPath(db, conversationId, transcript);
   db.prepare(`
     INSERT INTO conversation_ingest_state (
       file_path, byte_offset, line_count, tail_hash, partial_line, updated_at

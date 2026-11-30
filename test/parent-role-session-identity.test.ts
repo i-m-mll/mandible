@@ -24,6 +24,7 @@ import { resolveSessionAlias } from "../src/session-liveness.js";
 import { createUser, setupOperator } from "../src/users/store.js";
 import { authenticatedTestRouter } from "./helpers/authenticated-router.js";
 import { migratedMemoryDb } from "./helpers/ledger-fixtures.js";
+import { seedCurrentPath } from "./helpers/conversation-path.js";
 
 const fakeScanner = {
   getRepos: () => [],
@@ -71,17 +72,17 @@ function seedConsoleSession(options: {
 function seedCodexConversation(sessionId = DESKTOP_TASK): void {
   db.prepare(`
     INSERT INTO conversations (
-      id, source, source_path, source_hash, source_mtime, title,
+      id, source, source_hash, source_mtime, title,
       started_at, session_id, cwd, branch, updated_at
-    ) VALUES (?, 'codex', ?, 'sha', 1, 'Desktop task', ?, ?, '/repo/mandible',
+    ) VALUES (?, 'codex', 'sha', 1, 'Desktop task', ?, ?, '/repo/mandible',
               'feature/d25dc46-codex-task-liveness', ?)
   `).run(
     `conversation-${sessionId}`,
-    `/tmp/.codex/sessions/2026/09/05/rollout-${sessionId}.jsonl`,
     "2026-09-05T19:00:00Z",
     sessionId,
     "2026-09-05T19:01:00Z",
   );
+  seedCurrentPath(db, `conversation-${sessionId}`, `/tmp/.codex/sessions/2026/09/05/rollout-${sessionId}.jsonl`);
 }
 
 /** `caller` is the calling agent's own session, as its ambient provider identity. */

@@ -695,9 +695,9 @@ describe("iab-preview launcher", () => {
       fs.writeFileSync(file, sourceRows.map(row => JSON.stringify(row)).join('\n') + '\n');
       const parsed = await new CodexParser().parse(file);
       if (!parsed) throw new Error('Preview source fixture did not parse');
-      projected.prepare(`INSERT INTO conversations(id,source,source_path,source_hash,source_mtime,title,started_at,session_id,block_count)
-        VALUES('kept','codex',?,?,?,'Preview','2026-11-01','kept',?) ON CONFLICT(id) DO UPDATE SET block_count=excluded.block_count`)
-        .run(file, parsed.conversation.source_hash, parsed.conversation.source_mtime, parsed.blocks.length);
+      projected.prepare(`INSERT INTO conversations(id,source,source_hash,source_mtime,title,started_at,session_id,block_count)
+        VALUES('kept','codex',?,?,'Preview','2026-11-01','kept',?) ON CONFLICT(id) DO UPDATE SET block_count=excluded.block_count`)
+        .run(parsed.conversation.source_hash, parsed.conversation.source_mtime, parsed.blocks.length);
       const version = await new ConversationSourceStore(projected).recordConversation({
         conversationId: 'kept', provider: 'codex', nativeSessionId: 'kept', filePath: file,
         blocks: parsed.blocks, sourceSnapshot: parsed.sourceSnapshot, ...epochs,

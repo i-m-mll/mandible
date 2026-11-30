@@ -146,9 +146,9 @@ beforeEach(() => {
   root = fs.mkdtempSync(path.join(os.tmpdir(), "mandible-conversation-control-"));
   db = migratedMemoryDb();
   db.prepare(`INSERT INTO conversations (
-    id, source, source_path, source_hash, source_mtime, title, started_at,
+    id, source, source_hash, source_mtime, title, started_at,
     block_count, session_id, created_at, updated_at
-  ) VALUES ('conversation-1', 'codex', '/tmp/transcript.jsonl', 'hash', 1, 'Test',
+  ) VALUES ('conversation-1', 'codex', 'hash', 1, 'Test',
     '2026-01-01T00:00:00Z', 0, 'provider-1', '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z')`).run();
 });
 
@@ -601,8 +601,8 @@ describe("authoritative conversation control", () => {
     for (const statement of CONVERSATION_CONTROL_PENDING_IDENTITY_MIGRATION_SQL) db.exec(statement);
     for (const [id, owner] of [["conversation-1", "unknown"], ["conversation-2", "provider-controller"], ["conversation-3", "registered-process"]]) {
       if (id !== "conversation-1") {
-        db.prepare(`INSERT INTO conversations (id, source, source_path, source_hash, source_mtime, title, started_at, block_count, session_id, created_at, updated_at)
-          VALUES (?, 'codex', ?, 'hash', 1, 'Test', '2026-01-01T00:00:00Z', 0, ?, '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z')`).run(id, `/tmp/${id}.jsonl`, `provider-${id}`);
+        db.prepare(`INSERT INTO conversations (id, source, source_hash, source_mtime, title, started_at, block_count, session_id, created_at, updated_at)
+          VALUES (?, 'codex', 'hash', 1, 'Test', '2026-01-01T00:00:00Z', 0, ?, '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z')`).run(id, `provider-${id}`);
       }
       db.prepare(`INSERT INTO conversation_control_state (conversation_id, provider, provider_session_id, revision, generation, owner_kind,
           controller_state, owner_detail_json, last_authoritative_signal, turn_state, turn_id, state_detail_json, updated_at)
@@ -734,9 +734,9 @@ describe("authoritative conversation control", () => {
       chat_item: { type: "message", role: "user" },
     });
     db.prepare(`UPDATE conversations
-      SET source_path = ?, source_hash = ?, source_mtime = ?, block_count = ?
+      SET source_hash = ?, source_mtime = ?, block_count = ?
       WHERE id = 'conversation-1'`).run(
-      sourcePath, parsed.conversation.source_hash, parsed.conversation.source_mtime, parsed.blocks.length,
+      parsed.conversation.source_hash, parsed.conversation.source_mtime, parsed.blocks.length,
     );
     await new ConversationSourceStore(db).recordConversation({
       conversationId: "conversation-1",
