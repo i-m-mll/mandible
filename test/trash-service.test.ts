@@ -678,9 +678,9 @@ describe.sequential("trash custody", () => {
     const request = { project: "trash-test", branch: "feature/trash", reason: "merged" as const, merged_into: "main" };
     const preview = await launchPreview({ root, branch: "feature/trash", worktree: featureWorktree });
 
-    const holder = await holdLock(root);
+    const holder = await holdLock({ root });
     await expect(trashBranch(db, request)).rejects.toMatchObject({ code: "preview_unsettled" });
-    await holder.exit();
+    await holder.release();
     expect(fs.existsSync(featureWorktree) && preview.running()).toBe(true);
 
     expect((await trashBranch(db, request)).result).toBe("removed");

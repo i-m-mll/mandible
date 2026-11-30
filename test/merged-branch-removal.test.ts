@@ -49,10 +49,10 @@ beforeEach(() => {
   home = fs.mkdtempSync(path.join(testRuntimeRoot, "removal-"));
   // Bun keeps os.homedir() as it was at start, so the paths derived from it are set beside HOME.
   vi.stubEnv("HOME", home);
-  vi.stubEnv("MANDIBLE_HOME", path.join(home, ".mandible"));
+  vi.stubEnv("MANDIBLE_HOME", path.join(home, "mandible-home"));
   vi.stubEnv("MANDIBLE_PREVIEW_BASE_DIR", path.join(home, ".cache", "mandible", "previews"));
-  fs.mkdirSync(path.join(home, ".mandible"));
-  db = createMigratedDb({ path: path.join(home, ".mandible", "mandible.db"),
+  fs.mkdirSync(path.join(home, "mandible-home"));
+  db = createMigratedDb({ path: path.join(home, "mandible-home", "mandible.db"),
     operator: { slug: "auth-test-operator", display_name: "Auth Test Operator" }, now: 1 });
   repo = fs.realpathSync(createAuthCheckRepo());
   addProject(db, { project_key: "removal-test", display_name: "Removal Test" }, 1);

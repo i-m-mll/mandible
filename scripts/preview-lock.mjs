@@ -6,8 +6,15 @@ import { withOwnedRunLock } from './owned-run.mjs';
 
 const exists = file => fs.lstatSync(file, { throwIfNoEntry: false }) !== undefined;
 
+/** A busy lock's error says only that one is held, so whoever takes the lock names it. */
+export function nameBusyLock(error, name) {
+  if (error?.code === 'PROCESS_LOCK_BUSY') error.message = `${name}: ${error.message}`;
+  return error;
+}
+
 /** Serializes opening a root's lock file against unlinking it, so two holders never lock different inodes of one path. */
-const acquireNamespace = directory => acquireProcessLock(path.join(directory, '.lock-namespace'), { label: 'Preview lock namespace', waitMs: 10_000 });
+const acquireNamespace = directory => acquireProcessLock(path.join(directory, '.lock-namespace'), { label: 'Preview lock namespace', waitMs: 10_000 })
+  .catch(error => { throw nameBusyLock(error, `Lock namespace guard of ${directory}`); });
 
 /**
  * Run `operation` under the lifecycle lock of a preview or native preview root.
@@ -27,12 +34,16 @@ export async function withPreviewLock(root, operation, { deadOwnerGraceMs } = {}
     ownsNamespace = false;
     await namespace.release();
   };
+  let entered = false;
   try {
     return await withOwnedRunLock(target, async (_token, assertHeld) => {
+      entered = true;
       await releaseNamespace();
       assertHeld();
       return operation();
     }, { recoverStale: true, deadOwnerGraceMs, lock, reacquireLost: false });
+  } catch (error) {
+    throw entered ? error : nameBusyLock(error, `Lock of ${target}`);
   } finally {
     await releaseNamespace();
     await retireAbsent(target, lock);

@@ -187,7 +187,6 @@ import { acceptedReleaseSelection, bindAcceptedRelease } from "./accepted-releas
 import { LegacyAcceptanceEvidenceMissing } from "../scripts/accepted-release.mjs";
 import { GeneratedStorageMaintenance, generatedStorageSliceRunner } from './generated-storage.js';
 import { GeneratedStorageIncident } from './generated-storage-incident.js';
-import { UnsettledStorage } from './generated-storage-unsettled.js';
 import { retireFailedDelivery } from './failed-delivery-retirement.js';
 import { authPublicationSnapshot, authRequestSnapshot, authSnapshotDigest } from "./auth-request-snapshot.js";
 import { NOTICE_STATUSES, type OutcomeReporter } from "./notices/contract.js";
@@ -1381,10 +1380,10 @@ export class AuthQueue {
     const incident = new GeneratedStorageIncident(this.db, authLog);
     const cache = join(getUserHome(), '.cache', 'mandible');
     const runSlice = generatedStorageSliceRunner({ home: getMandibleHome(), cache, db: this.db.name });
-    return new GeneratedStorageMaintenance(runSlice, new UnsettledStorage(join(cache, 'generated-storage-unsettled.json')), pass => {
-      if (pass.entries.some(({ storage, rows }) => storage === 'previews' && rows.some(({ action }) => action === 'discard'))) void this.removeBranches('discarded-preview');
-      const found = incident.observe(pass, pass.observedAt);
-      authLog('info', 'generated_storage_pass', { subsystem: 'auth', outcome: pass.outcome, slices: pass.slices, interrupted: pass.interrupted, unsettled: pass.unsettled.length, duration_ms: pass.durationMs });
+    return new GeneratedStorageMaintenance(runSlice, pass => {
+      if (pass.rows.some(({ storage, action }) => storage === 'previews' && action === 'discard')) void this.removeBranches('discarded-preview');
+      const found = incident.observe(pass);
+      authLog('info', 'generated_storage_pass', { subsystem: 'auth', outcome: pass.outcome, slices: pass.slices, interrupted: pass.interrupted, duration_ms: pass.durationMs });
       if (found) authLog('warn', 'generated_storage_cleanup_pending', { subsystem: 'auth', ...found });
     }, {
       find: () => findMissingWorktrees(join(cache, 'previews')),

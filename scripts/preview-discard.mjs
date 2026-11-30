@@ -9,7 +9,7 @@ import { executionOutboxDir } from '../src/session-execution-outbox.ts';
 import { withInstallationGatewayLock } from './lifecycle-lock.mjs';
 import { saveOwnedMetadata, ownedRunIdentityMatches, inspectRunConsumers, processIdentity } from './owned-run.mjs';
 import { previewBaseDir } from './preview-custody.mjs';
-import { withPreviewLock } from './preview-lock.mjs';
+import { nameBusyLock, withPreviewLock } from './preview-lock.mjs';
 import { GATEWAY_WAIT_MS, discardPreviewRegistration } from './preview-registration.mjs';
 import { classifyPortConsumer } from './preview-port.mjs';
 import { serviceInstallationContext } from './service-definitions.mjs';
@@ -133,8 +133,10 @@ async function discardEntry(entry, { base, home = mandibleHome(), nativeBase = p
   reloadGateway = token => reloadLocalFrontDoor(token, home), gatewayWaitMs = GATEWAY_WAIT_MS, retain = () => ({ keep: false }) }) {
   assertOrdinaryPreviewLifecycleAllowed(home);
   let step = null;
+  let entered = false;
   try {
     const { preview, identity, outside, disposition } = await withInstallationGatewayLock(home, async token => {
+      entered = true;
       const preview = inspectPreview(entry, { base });
       const disposition = retain(preview);
       if (disposition.keep) return { disposition };
@@ -171,7 +173,7 @@ async function discardEntry(entry, { base, home = mandibleHome(), nativeBase = p
     return disposition;
   } catch (error) {
     if (step) throw new PreviewDiscardInterruptedError(step, error);
-    throw error;
+    throw entered ? error : nameBusyLock(error, 'Gateway lock');
   }
 }
 
