@@ -136,28 +136,55 @@ export function previewPaths(branch) {
   return { root, metadata: path.join(root, 'metadata.json') };
 }
 
-/** The metadata of the preview recorded for `branch`, or null when its root records none or another branch's. */
-export function recordedPreview(branch) {
-  let text;
-  try { text = fs.readFileSync(previewPaths(branch).metadata, 'utf8'); }
-  catch (error) { if (error.code === 'ENOENT') return null; throw error; }
-  const metadata = JSON.parse(text);
-  return metadata.branch === branch ? metadata : null;
-}
-
 export function withPreviewLifecycle(branch, operation) {
   return withPreviewLock(previewPaths(branch).root, operation);
 }
 
-function canonical(candidate) {
-  try { return fs.realpathSync(candidate); } catch { return path.resolve(candidate); }
+/** A worktree exists while its `.git` entry does. Only an absent path proves otherwise; any other failure is thrown. */
+export function worktreeExists(worktree) {
+  if (typeof worktree !== 'string') return false;
+  try { fs.statSync(path.join(worktree, '.git')); return true; }
+  catch (error) { if (['ENOENT', 'ENOTDIR'].includes(error.code)) return false; throw error; }
 }
 
-/** Why the branch's worktree cannot be removed while its preview exists, or null. */
-export function previewWorktreeCustodyReason(branch, worktree) {
-  let preview;
-  try { preview = recordedPreview(branch); }
-  catch { return 'preview metadata is unreadable'; }
-  if (!preview?.worktree || (worktree && canonical(preview.worktree) !== canonical(worktree))) return null;
-  return 'its preview exists; discard it first';
+/** The common Git directory of a checkout or worktree that exists, read without starting Git. */
+export function repositoryOf(worktree) {
+  const entry = path.join(worktree, '.git');
+  if (fs.statSync(entry).isDirectory()) return fs.realpathSync(entry);
+  const target = /^gitdir: (.+)$/m.exec(fs.readFileSync(entry, 'utf8'))?.[1];
+  if (!target) throw new Error(`Not a Git worktree: ${worktree}`);
+  const directory = path.resolve(worktree, target);
+  return fs.realpathSync(path.resolve(directory, fs.readFileSync(path.join(directory, 'commondir'), 'utf8').trim()));
+}
+
+/** Whether a preview's metadata records `branch` of the repository of `checkout`. Branches and repositories can share a root name. */
+export function previewServesBranch(metadata, branch, checkout) {
+  return metadata?.branch === branch
+    && (!worktreeExists(metadata.worktree) || repositoryOf(metadata.worktree) === repositoryOf(checkout));
+}
+
+/** The metadata file of a root as it stands, without the proof of identity `inspectPreview` gives. Null when it is absent or unreadable. */
+export function peekPreview(root) {
+  try { return JSON.parse(fs.readFileSync(path.join(root, 'metadata.json'), 'utf8')); }
+  catch { return null; }
+}
+
+/**
+ * The names in the previews cache of the ready previews whose recorded worktree
+ * no longer exists. A root whose metadata cannot be read is not a ready
+ * preview, and one whose worktree cannot be examined is listed in `errors`.
+ */
+export function findMissingWorktrees(base) {
+  const missing = [];
+  const errors = [];
+  let names;
+  try { names = fs.readdirSync(base); }
+  catch (error) { if (error.code === 'ENOENT') return { missing, errors }; throw error; }
+  for (const name of names.filter(name => !name.startsWith('.'))) {
+    const metadata = peekPreview(path.join(base, name));
+    if (metadata?.ownership?.lifecycle?.phase !== 'ready') continue;
+    try { if (!worktreeExists(metadata.worktree)) missing.push(name); }
+    catch (error) { errors.push(error); }
+  }
+  return { missing, errors };
 }

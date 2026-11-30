@@ -5,6 +5,7 @@ import { UnsettledStorage, unsettledDisposition, type StorageObservation, type S
 
 export const STORAGE_PASS_INTERVAL_MS = 60 * 60 * 1000;
 export const STORAGE_RETRY_MS = 60 * 1000;
+export const PREVIEW_WORKTREE_CHECK_MS = 60 * 1000;
 /** There to stop a hung process: a slice takes 5 s and the entry it is on when that runs out. */
 export const STORAGE_SLICE_LIMIT_MS = 120 * 1000;
 
@@ -15,7 +16,7 @@ export type StorageEvent =
   | ({ event: 'slice'; cursor: StorageCursor | null } & GeneratedStorageState);
 /** Reports every event of one slice, the last of them `slice`. Rejects when the slice is killed or fails. */
 export type RunGeneratedStorageSlice = (cursor: StorageCursor | null, report: (event: StorageEvent) => void, signal: AbortSignal) => Promise<void>;
-export type GeneratedStoragePass = GeneratedStorageOutcome & { observedAt: number; slices: number; interrupted: number; durationMs: number };
+export type GeneratedStoragePass = GeneratedStorageOutcome & { entries: StorageObservation['entries']; observedAt: number; slices: number; interrupted: number; durationMs: number };
 
 /** Runs one slice in its own process, so that its synchronous work never blocks the daemon. */
 export function generatedStorageSliceRunner({ home, cache, db, limitMs = STORAGE_SLICE_LIMIT_MS }: { home: string; cache: string; db: string; limitMs?: number }): RunGeneratedStorageSlice {
@@ -43,11 +44,15 @@ export function generatedStorageSliceRunner({ home, cache, db, limitMs = STORAGE
   };
 }
 
+/** The names of the ready previews whose worktree is gone, and what could not be examined. */
+export type FindMissingWorktrees = () => { missing: string[]; errors: unknown[] };
+
 /**
  * Storage passes: at start, once an hour, on request, and a minute after a
  * pass that left something to retry. Anything that makes storage removable
- * calls `enqueue`. One pass runs at a time, and requests made during it
- * coalesce into one more. A pass continues from each slice's cursor, or after
+ * calls `enqueue`. Nothing announces that a preview's worktree was removed, so
+ * a check every minute requests a pass for each one newly found gone. One pass
+ * runs at a time, and requests made during it coalesce into one more. A pass continues from each slice's cursor, or after
  * the entry a slice was stopped on, until every class is covered; cleanup
  * alone is retried, never delivery.
  */
@@ -57,15 +62,30 @@ export class GeneratedStorageMaintenance {
   private stopped = false;
   private hourly: ReturnType<typeof setInterval> | undefined;
   private retry: ReturnType<typeof setTimeout> | undefined;
+  private worktreeCheck: ReturnType<typeof setInterval> | undefined;
+  private missing: ReadonlySet<string> = new Set();
   private readonly controller = new AbortController();
   constructor(private readonly runSlice: RunGeneratedStorageSlice, private readonly unsettled: UnsettledStorage,
-    private readonly observe: (pass: GeneratedStoragePass) => void) {}
+    private readonly observe: (pass: GeneratedStoragePass) => void,
+    private readonly worktrees: { find: FindMissingWorktrees; failed: (error: unknown) => void }) {}
 
   start(): void {
     if (this.stopped || this.hourly) return;
     this.hourly = setInterval(() => this.enqueue(), STORAGE_PASS_INTERVAL_MS);
     this.hourly.unref();
+    this.worktreeCheck = setInterval(() => this.checkWorktrees(), PREVIEW_WORKTREE_CHECK_MS);
+    this.worktreeCheck.unref();
     this.enqueue();
+  }
+
+  private checkWorktrees(): void {
+    try {
+      const { missing, errors } = this.worktrees.find();
+      const before = this.missing;
+      this.missing = new Set(missing);
+      if (missing.some(name => !before.has(name))) this.enqueue();
+      for (const error of errors) this.worktrees.failed(error);
+    } catch (error) { this.worktrees.failed(error); }
   }
 
   enqueue(): void {
@@ -122,13 +142,14 @@ export class GeneratedStorageMaintenance {
     const observedAt = Date.now();
     try { this.unsettled.record({ entries, complete: outcome.outcome === 'completed' }, observedAt); }
     catch (error) { outcome = { outcome: 'failed', error }; }
-    return { ...outcome, unsettled: this.unsettled.list(), observedAt, slices,
+    return { ...outcome, entries, unsettled: this.unsettled.list(), observedAt, slices,
       interrupted: entries.filter(({ rows }) => rows.some(({ action }) => action === 'interrupted')).length, durationMs: observedAt - startedAt };
   }
 
   async stop(): Promise<void> {
     this.stopped = true;
     clearInterval(this.hourly);
+    clearInterval(this.worktreeCheck);
     clearTimeout(this.retry);
     this.controller.abort();
     await this.active;

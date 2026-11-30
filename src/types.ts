@@ -86,11 +86,12 @@ import type {
   AttributionReadProjection,
   ReadUserIdentity,
 } from "./identity/read-projection.js";
-import { AUTH_REQUEST_ACTION_KINDS } from "./contracts.js";
+import { AUTH_REQUEST_ACTION_KINDS, STORED_AUTH_REQUEST_ACTION_KINDS } from "./contracts.js";
 import type {
   IssueAccounting,
   IssueStateFacts,
   AuthRequestActionKind,
+  StoredAuthRequestActionKind,
   AuthRequestActionState,
   AuthRequestOutcome,
   AuthRequestStatus,
@@ -231,8 +232,8 @@ export type { AuthRequestStatus, AuthRequestOutcome };
 // Owned by contracts.ts, which the UI imports directly. Re-exported here so the
 // daemon's existing `./types.js` imports keep working against one definition
 // rather than a second hand-maintained copy that drifts silently.
-export { AUTH_REQUEST_ACTION_KINDS };
-export type { AuthRequestActionKind, AuthRequestActionState };
+export { AUTH_REQUEST_ACTION_KINDS, STORED_AUTH_REQUEST_ACTION_KINDS };
+export type { AuthRequestActionKind, AuthRequestActionState, StoredAuthRequestActionKind };
 
 export interface AuthRequest {
   space_publication_id?: string | null;

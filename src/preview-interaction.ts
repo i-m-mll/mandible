@@ -20,7 +20,7 @@ export type LastInteraction =
   | { ok: true; at: number }
   | { ok: false; error: "missing" | "unreadable"; detail: string };
 
-/** Record an interaction with the preview at `root` now. The time never moves back, even when the clock does. */
+/** Record an interaction with the preview at `root` now. */
 export function recordInteraction(root: string): InteractionWrite {
   let fd: number | null = null;
   try {
@@ -31,7 +31,7 @@ export function recordInteraction(root: string): InteractionWrite {
     );
     const stat = fs.fstatSync(fd);
     if (!stat.isFile()) return { ok: false, error: `${INTERACTION_FILE} is not a regular file` };
-    if (stat.mtimeMs <= Date.now()) fs.writeSync(fd, "\n", 0);
+    fs.writeSync(fd, "\n", 0);
     return { ok: true };
   } catch (thrown) {
     return { ok: false, error: String(thrown) };

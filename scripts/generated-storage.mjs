@@ -6,6 +6,7 @@ import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
 import Database from '../src/sqlite.ts';
 import { runStorageSlice } from './storage-pass.mjs';
+import { previewStorage } from './preview-retention.mjs';
 import { generatedScratchStorage } from './generated-scratch.mjs';
 import { acceptedReleaseStorage } from './accepted-release-retention.mjs';
 import { withAcceptedReleaseRunLock } from './accepted-release-lock.mjs';
@@ -16,6 +17,7 @@ import { withOwnedRunLock, finalizeOwnedRun, saveOwnedMetadata, ownedRunIdentity
 /** Every class a pass covers, in order. A class added here needs nothing else: see `runStorageSlice`. */
 function storageClasses({ home, cache, db, apply }) {
   return [
+    previewStorage(path.join(cache, 'previews'), { home, db, apply }),
     ...['acceptance', 'route-cost-sweep'].map(name => generatedScratchStorage(path.join(cache, name), { apply })),
     { name: 'handoffs', entries: () => [{ key: 'debris', reconcile: () => reconcileHandoffDebris(home, { apply }) }] },
     acceptedReleaseStorage(db, home, { apply, acceptanceCache: path.join(cache, 'acceptance') }),

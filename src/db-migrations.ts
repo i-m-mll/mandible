@@ -2601,6 +2601,12 @@ export const MIGRATIONS: readonly Migration[] = [
        SELECT ${AUTH_LIFECYCLE_EVENT_COLUMNS}, review_submission_id, head_moved_from_sha, head_moved_to_sha FROM auth_request_lifecycle_events_v271`,
     "DROP TABLE auth_request_lifecycle_events_v271",
   ] },
+  { version: 273, name: "kept_for_preview_in_use", statements: [
+    `UPDATE auth_requests SET merge_finalizer_state = replace(merge_finalizer_state, '"reason":"preview_running"', '"reason":"preview_in_use"')
+       WHERE instr(merge_finalizer_state, '"reason":"preview_running"') > 0`,
+    `UPDATE notifications SET basis = replace(basis, ':kept:preview_running"', ':kept:preview_in_use"')
+       WHERE instr(basis, ':kept:preview_running"') > 0`,
+  ] },
 ];
 
 /**

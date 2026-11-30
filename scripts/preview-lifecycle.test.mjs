@@ -9,9 +9,11 @@ import { spawn, spawnSync } from 'node:child_process';
 import SqliteDatabase from '../src/sqlite.ts';
 import { createOwnedRun, saveOwnedMetadata, finalizeOwnedRun, cleanupOwnedRun, processIdentity, recoverLifecycleLock, withOwnedRunLock } from './owned-run.mjs';
 import { acquirePreviewConsumer, publishPreviewConsumer, releasePreviewConsumer } from './preview-custody.mjs';
+import { withInstallationGatewayLock } from './lifecycle-lock.mjs';
+import { reconcileBranchPreview, reconcilePreview } from './preview-retention.mjs';
 import { reconcilePreviewRegistration, discardPreviewRegistration, claimPreviewRegistration } from './preview-registration.mjs';
 import { main, refreshPreview, previewStatus } from './iab-preview.mjs';
-import { discardPreview, discardBranchPreview, inspectPreview, withPreview, previewOutsidePaths, stopPreviewProcess } from './preview-discard.mjs';
+import { discardPreview, inspectPreview, withPreview, previewOutsidePaths, stopPreviewProcess } from './preview-discard.mjs';
 import { trackedSourceDigest } from './build-revision.mjs';
 import { readLastInteraction } from '../src/preview-interaction.ts';
 
@@ -81,7 +83,8 @@ test('registration discard retries a failed gateway reload and preserves serving
   try {
     await request(null, row);
     assert.equal((await fetch(`${origin}/${row.instance_id}`)).status, 200);
-    const discard = (reconcile = reload, instanceId = row.instance_id) => discardPreviewRegistration({ home, instanceId, reload: reconcile });
+    const discard = (reconcile = reload, instanceId = row.instance_id) => withInstallationGatewayLock(home,
+      token => discardPreviewRegistration({ home, instanceId, reload: reconcile, token }));
     await assert.rejects(discard(reload, 'production'), /production/);
     await assert.rejects(discard(async () => { throw new Error('gateway unavailable'); }), /unavailable/);
     assert.equal((await fetch(`${origin}/${row.instance_id}`)).status, 200);
@@ -132,7 +135,6 @@ test('discard refuses a wrong root or run, then removes the whole root without f
   assert.equal(fs.readFileSync(path.join(outside, 'file'), 'utf8'), 'kept');
   const replacement = owned(run.handle.root);
   await assert.rejects(discardPreview(run.handle), /identity changed/);
-  assert.equal((await discardBranchPreview('another-branch', {})).status, 'absent');
   assert.equal((await withPreview(replacement.handle.root, preview => preview.state)), 'stopped');
 }));
 
@@ -147,7 +149,7 @@ test('a lock whose holder was killed is free, a held one is busy, and an absent 
     const exited = new Promise(resolve => holder.once('exit', resolve));
     holder.kill('SIGKILL'); await exited;
     await withPreview(root, async preview => { assert.equal(preview.state, 'debris'); await preview.discard(); });
-    await discardBranchPreview('feature/never-previewed', {});
+    assert.deepEqual(await reconcileBranchPreview({ branch: 'feature/never-previewed', checkout: cache }), { action: 'absent' });
     assert.deepEqual(fs.readdirSync(cache).filter(name => !name.startsWith('.lock-namespace')), []);
   } finally { holder.kill('SIGKILL'); }
 }));
@@ -227,6 +229,8 @@ async function launchFixture() {
   git(['init', '-b', 'main']); git(['config', 'user.name', 'Fixture']); git(['config', 'user.email', 'fixture@example.invalid']); git(['config', 'commit.gpgsign', 'false']);
   git(['add', '.']); git(['commit', '-m', 'fixture']); git(['checkout', '-b', 'feature/owned-fixture']);
   const sourceDb = path.join(base, 'source.db'); const source = new SqliteDatabase(sourceDb); source.exec('CREATE TABLE settings(key TEXT PRIMARY KEY,value TEXT)'); source.close();
+  const ledger = new SqliteDatabase(path.join(home, 'mandible.db'));
+  ledger.exec('CREATE TABLE auth_requests(id TEXT, type TEXT, status TEXT, head_branch TEXT, target_repo_root TEXT, cwd TEXT)');
   let routes = new Map();
   const gateway = http.createServer(async (req, res) => {
     const [, id, ...parts] = req.url.split('/'); const backend = routes.get(id);
@@ -265,10 +269,10 @@ async function launchFixture() {
     for (const [key, value] of [['MANDIBLE_HOME', oldHome], ['MANDIBLE_PREVIEW_BASE_DIR', oldBase], ['MANDIBLE_RUNTIME', oldRuntime]]) {
       if (value === undefined) delete process.env[key]; else process.env[key] = value;
     }
-    await new Promise(resolve => gateway.close(resolve)); db.close(); fs.rmSync(base, { recursive: true, force: true });
+    await new Promise(resolve => gateway.close(resolve)); db.close(); ledger.close(); fs.rmSync(base, { recursive: true, force: true });
   };
   const options = { db: sourceDb, ownerProject: 'fixture', ownerWorkUnit: 'fixture-unit', effects };
-  return Object.assign(fixture, { base, repository, sourceRoot, home, authority, db, git, nativeBase, publicRoot, effects, options, restore });
+  return Object.assign(fixture, { base, repository, sourceRoot, home, authority, db, ledger, git, nativeBase, publicRoot, effects, options, restore });
 }
 
 test('owned setup reuses its run, refresh holds the lock and preserves private edits, and discard removes everything outside its worktree', async () => {
@@ -276,7 +280,7 @@ test('owned setup reuses its run, refresh holds the lock and preserves private e
   const { home, repository, sourceRoot, authority, db, git, publicRoot, effects, options } = fixture;
   let last; let original;
   try {
-    const idleSince = Math.floor(Date.now() / 1000) - 7200;
+    const idleSince = Math.floor(Date.now() / 1000) - 3600;
     const makeIdle = () => fs.utimesSync(path.join(original.previewRoot, 'last-interaction'), idleSince, idleSince);
     const assertInteraction = () => assert.ok(readLastInteraction(original.previewRoot).at > idleSince * 1000);
     last = await main(options);
@@ -477,7 +481,7 @@ test('discard of a dead run whose port another instance serves completes; a list
     listeners.push(await healthListener(protectedRun.port, protectedRun.ownership.instanceId));
     await assert.rejects(discard(protectedRun), /still served by this run/);
     assert.equal(fs.existsSync(protectedRun.db), true);
-    assert.equal(fixture.db.prepare('SELECT COUNT(*) AS count FROM instance_registrations WHERE instance_id = ?').get(protectedRun.ownership.instanceId).count, 1);
+    assert.equal(fixture.db.prepare('SELECT COUNT(*) AS count FROM instance_registrations WHERE instance_id = ?').get(protectedRun.ownership.instanceId).count, 0);
   } finally {
     await Promise.all(listeners.map(server => new Promise(resolve => server.close(resolve))));
     await stopLaunches(fixture); await fixture.restore();

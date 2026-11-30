@@ -49,9 +49,9 @@ printf '%s\n' "$response" | jq -r '
       (if $a.truncated then "    only the newest \($a.checked_commits) commits were checked" else empty end)
     end),
   (.outcome_report // empty | .steps as $steps |
-    ["action", "finalizer", "hook", "branch_removal", "preview_teardown"] as $kinds |
+    ["action", "finalizer", "hook", "branch_removal"] as $kinds |
     {action: ["action", "actions"], finalizer: ["finalizer step", "finalizer steps"], hook: ["hook", "hooks"],
-     branch_removal: ["branch removed", "branches removed"], preview_teardown: ["preview torn down", "previews torn down"]} as $noun |
+     branch_removal: ["branch removed", "branches removed"]} as $noun |
     ([$kinds[] as $k | [$steps[] | select(.kind == $k and .state == "done")] | length | select(. > 0) as $n
       | "\($n) \($noun[$k][if $n == 1 then 0 else 1 end])"] | select(length > 0) | "  done: " + join(", ")),
     ($kinds[] as $k | [$steps[] | select(.kind == $k and .state != "done")] | group_by([.state, .reason])[]
