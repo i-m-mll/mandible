@@ -554,7 +554,7 @@ test('a launched preview is running, and kept for its request, whatever the loca
       assert.deepEqual(JSON.parse(result.stdout), ['running', true, 3], JSON.stringify(reader));
     }
   } finally {
-    for (const [name, value] of Object.entries(locale)) if (value === undefined) delete process.env[name]; else process.env[name] = value;
     await stopLaunches(fixture); await fixture.restore();
+    for (const [name, value] of Object.entries(locale)) if (value === undefined) delete process.env[name]; else process.env[name] = value;
   }
 });
