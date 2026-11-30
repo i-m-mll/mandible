@@ -21,6 +21,8 @@ import { attachTranscriptChatItem, firstUserMessageOpening } from "./types.js";
 import { normalizeClaudeTranscriptUsage } from "./context-usage.js";
 import { findJsonlRecord, parseJsonlStringRecords, readJsonlFileRecords } from "./jsonl.js";
 import { parseClaudeSubagentPath, transcriptIdentity, type TranscriptIdentity } from "../conversations/identity.js";
+import { exactAgentRef } from "../ambient-provider-identity.js";
+import type { ConversationParent } from "../conversation-lineage.js";
 
 // --- Raw JSONL record shapes ---
 
@@ -150,12 +152,16 @@ function tryReadSessionsIndex(jsonlPath: string): SessionsIndexEntry | null {
   }
 }
 
-/**
- * The spawn task Claude Code records beside a subagent transcript, in its
- * `agent-<id>.meta.json`. A nested subagent's spawner transcript records no
- * structured result, so this is the only record of its spawn description.
- */
-export async function readClaudeSubagentSpawnTask(filePath: string): Promise<SpawnTask | null> {
+/** What Claude Code records about a subagent's spawn in its `agent-<id>.meta.json` sidecar. */
+export interface ClaudeSubagentMeta {
+  /** The spawn call's description. A nested subagent's spawner transcript records no structured result, so this is the only record of it. */
+  spawnTask: SpawnTask | null;
+  /** The subagent whose Agent call spawned this one; null when the session's main thread did. */
+  parentAgentId: string | null;
+}
+
+/** Read a subagent transcript's sidecar; null for a main transcript or an unreadable sidecar. */
+export async function readClaudeSubagentMeta(filePath: string): Promise<ClaudeSubagentMeta | null> {
   const subagent = parseClaudeSubagentPath(filePath);
   if (!subagent) return null;
   let meta: unknown;
@@ -164,8 +170,12 @@ export async function readClaudeSubagentSpawnTask(filePath: string): Promise<Spa
   } catch {
     return null;
   }
-  const description = meta && typeof meta === "object" ? (meta as { description?: unknown }).description : undefined;
-  return typeof description === "string" && description ? { agentId: subagent.agentId, task: description } : null;
+  if (!meta || typeof meta !== "object") return null;
+  const { description, parentAgentId } = meta as { description?: unknown; parentAgentId?: unknown };
+  return {
+    spawnTask: typeof description === "string" && description ? { agentId: subagent.agentId, task: description } : null,
+    parentAgentId: typeof parentAgentId === "string" && parentAgentId ? parentAgentId : null,
+  };
 }
 
 /** The reasoning effort a transcript record names: an api-request's `params.output_config.effort`. */
@@ -678,8 +688,8 @@ export class ClaudeParser implements ConversationParser {
       return null;
     }
 
-    const ownSpawnTask = await readClaudeSubagentSpawnTask(filePath);
-    if (ownSpawnTask) spawnTasks.push(ownSpawnTask);
+    const subagentMeta = identity.agentId ? await readClaudeSubagentMeta(filePath) : null;
+    if (subagentMeta?.spawnTask) spawnTasks.push(subagentMeta.spawnTask);
 
     return {
       conversation: {
@@ -702,7 +712,7 @@ export class ClaudeParser implements ConversationParser {
         agent_id: identity.agentId,
         forked_from_session_id: identity.forkedFromSessionId,
       },
-      parent: identity.agentId ? { source: "claude_code", sessionId } : null,
+      parent: identity.agentId ? claudeSubagentParent(sessionId, subagentMeta?.parentAgentId ?? null) : null,
       opening: firstUserMessageOpening(blocks, options.baseBlockCount === 0),
       createdByAgent: false,
       spawnTasks,
@@ -712,6 +722,14 @@ export class ClaudeParser implements ConversationParser {
       ...(providerTitleSource ? { providerTitleSource } : {}),
     };
   }
+}
+
+/** A subagent's parent: the subagent that spawned it, named exactly, or else its session's main thread. */
+function claudeSubagentParent(sessionId: string, parentAgentId: string | null): ConversationParent {
+  return {
+    source: "claude_code",
+    sessionId: parentAgentId ? exactAgentRef({ provider: "claude", agent_id: parentAgentId, session_id: sessionId })! : sessionId,
+  };
 }
 
 function buildAssistantMetadata(rec: ClaudeRecord): BlockMetadata {

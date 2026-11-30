@@ -271,9 +271,10 @@ export interface ParseResult {
   conversation: Omit<Conversation, "id" | "created_at" | "updated_at" | "starred" | "tags" | "notes">;
   /**
    * The session that created this conversation as its subagent or child
-   * thread, as the provider's own transcript records it (a subagent header, or
-   * the Codex `create_thread` delegation that created the thread unless its
-   * marker declares a successor). Null when this parse batch carries no such
+   * thread, as the provider's own transcript records it (a subagent header, a
+   * Claude subagent's sidecar, which names a spawning subagent by exact agent
+   * ref, or the Codex `create_thread` delegation that created the thread
+   * unless its marker declares a successor). Null when this parse batch carries no such
    * record: a top-level session, or an append batch without it.
    */
   parent: ConversationParent | null;

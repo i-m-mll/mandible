@@ -10,7 +10,7 @@ import * as fs from "node:fs";
 import * as readline from "node:readline";
 import type { Db } from "../db.js";
 import { recordSpawnTasks } from "../conversation-lineage.js";
-import { ClaudeParser, readClaudeSubagentSpawnTask } from "../parsers/claude.js";
+import { ClaudeParser, readClaudeSubagentMeta } from "../parsers/claude.js";
 import { CodexThreadRegistry } from "./lineage-backfill.js";
 
 const BACKFILL_MARKER = "subagent_spawn_tasks_backfill_v1";
@@ -94,7 +94,7 @@ export async function backfillSubagentSpawnTasks(
     .all() as Array<{ source_path: string; session_id: string }>;
   result.subagents = subagents.length;
   for (const [index, subagent] of subagents.entries()) {
-    const task = await readClaudeSubagentSpawnTask(subagent.source_path);
+    const task = (await readClaudeSubagentMeta(subagent.source_path))?.spawnTask;
     if (task) result.recorded += recordSpawnTasks(db, { source: "claude_code", session_id: subagent.session_id }, [task]);
     if (index % 100 === 99) await cooperate?.();
   }
