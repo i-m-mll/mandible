@@ -13,6 +13,7 @@ import { reconcilePreviewRegistration, discardPreviewRegistration, claimPreviewR
 import { main, refreshPreview, previewStatus } from './iab-preview.mjs';
 import { discardPreview, discardBranchPreview, inspectPreview, withPreview, previewOutsidePaths, stopPreviewProcess } from './preview-discard.mjs';
 import { trackedSourceDigest } from './build-revision.mjs';
+import { readLastInteraction } from '../src/preview-interaction.ts';
 
 const idle = { inspect: () => ({ idle: true }) };
 const temporary = () => fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'mandible-preview-lifecycle-')));
@@ -275,15 +276,22 @@ test('owned setup reuses its run, refresh holds the lock and preserves private e
   const { home, repository, sourceRoot, authority, db, git, publicRoot, effects, options } = fixture;
   let last; let original;
   try {
+    const idleSince = Math.floor(Date.now() / 1000) - 7200;
+    const makeIdle = () => fs.utimesSync(path.join(original.previewRoot, 'last-interaction'), idleSince, idleSince);
+    const assertInteraction = () => assert.ok(readLastInteraction(original.previewRoot).at > idleSince * 1000);
     last = await main(options);
     original = last;
+    assertInteraction();
+    makeIdle();
+    assert.equal((await previewStatus(original.handle)).lastInteraction.at, new Date(idleSince * 1000).toISOString());
     const staleRefresh = spawnSync(process.execPath, [path.join(sourceRoot, 'scripts/iab-preview.mjs'), 'refresh', '--root', last.previewRoot,
       '--run-id', last.ownership.runId, '--revision', '-1', '--json'], { cwd: repository, encoding: 'utf8', timeout: 5000 });
     assert.equal(staleRefresh.status, 1); assert.match(JSON.parse(staleRefresh.stdout).error, /revision changed/);
     fs.mkdirSync(path.join(last.previewRoot, 'settings', 'users'), { recursive: true });
     const preference = path.join(last.previewRoot, 'settings', 'users', 'fixture.json'); fs.writeFileSync(preference, 'private preference');
     const privateDb = new SqliteDatabase(last.db); privateDb.prepare('INSERT INTO settings VALUES (?, ?)').run('private-edit', 'keep'); privateDb.close();
-    const reused = await main(options); assert.equal(reused.status, 'already-running'); assert.equal(reused.ownership.runId, original.ownership.runId);
+    assert.equal(readLastInteraction(original.previewRoot).at, idleSince * 1000);
+    const reused = await main(options); assertInteraction(); makeIdle(); assert.equal(reused.status, 'already-running'); assert.equal(reused.ownership.runId, original.ownership.runId);
     const metadataFile = path.join(original.previewRoot, 'metadata.json');
     const staleReporting = read(metadataFile);
     staleReporting.message = 'Refreshed historical-source to historical-target';
@@ -303,6 +311,7 @@ test('owned setup reuses its run, refresh holds the lock and preserves private e
       await effects.verifyPublic(metadata);
     } };
     last = await refreshPreview({ ...original.handle, revision: read(metadataFile).ownership.revision, effects: contended });
+    assertInteraction();
     const assertCurrentRefresh = result => {
       assert.equal(result.status, 'refreshed'); assert.equal(result.ok, true);
       assert.equal(result.ownership.lifecycle.phase, 'ready');
