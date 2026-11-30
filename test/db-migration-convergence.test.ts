@@ -1715,6 +1715,27 @@ describe("v260 verbatim message bodies", () => {
   });
 });
 
+describe("v273 branches kept for a preview in use", () => {
+  it("renames the reason in a merge's recorded removals and in the report a notice told", () => {
+    const db = migrateFixtureThrough(272);
+    try {
+      const branches = (reason: string) => JSON.stringify({ remove_merged_branches: { state: "done",
+        output: { branches: [{ branch: "feature/preview_running", result: "kept", reason }] } } });
+      const basis = (reason: string) => JSON.stringify({ open: false, items: [`branch:feature/preview_running:kept:${reason}`] });
+      db.prepare(`INSERT INTO auth_requests (id, command, title, status, created_at, updated_at, expires_at, merge_finalizer_state)
+        VALUES ('merge', 'merge', 'merge', 'completed', 1, 1, 1, ?)`).run(branches("preview_running"));
+      db.prepare(`INSERT INTO notifications (id, subject_kind, subject_id, recipient_kind, recipient_provider, recipient_id,
+        responsible_agent_ref, raised_at, delivered_at, text, basis)
+        VALUES ('notice', 'auth_request', 'merge', 'session', 'codex', 't1', 'agent:codex:t1', 1, 2, 'told', ?)`).run(basis("preview_running"));
+
+      migrate(db);
+
+      expect(db.prepare("SELECT merge_finalizer_state FROM auth_requests").get()).toEqual({ merge_finalizer_state: branches("preview_in_use") });
+      expect(db.prepare("SELECT basis FROM notifications").get()).toEqual({ basis: basis("preview_in_use") });
+    } finally { db.close(); }
+  });
+});
+
 describe("v263 app-wide sidebar group limit", () => {
   it("moves Chat's group limit to the setting every sidebar reads", () => {
     const db = migrateFixtureThrough(262);

@@ -9,7 +9,7 @@ import path from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { AuthQueue, AuthQueueError } from "../src/auth-queue.js";
-import { normalizeAuthActionInput } from "../src/auth-actions.js";
+import { listAuthRequestActions, normalizeAuthActionInput } from "../src/auth-actions.js";
 import type { Db } from "../src/db.js";
 import { getLedgerIssueHead } from "../src/ledger/issue-heads.js";
 import { systemAction } from "../src/identity/resolver.js";
@@ -83,6 +83,31 @@ describe("auth request action schema", () => {
     })).toThrow(/unsupported field 'command'/);
   });
 
+});
+
+describe("a stored preview_teardown action", () => {
+  it("is settled without effect, and no new one can be staged", async () => {
+    expect(() => normalizeAuthActionInput({ kind: "preview_teardown", target_issue_ref: "", payload: { branch: "feature/x" } })).toThrow();
+    const db = createMigratedDb();
+    try {
+      const { repoRoot, issue } = createLedgerIssue(db, "tear123", "tear");
+      const queue = new AuthQueue({ db, hookManager: createNoopHookManager(), backgroundMaintenance: false });
+      vi.spyOn(queue as unknown as { applyDeferredLedgerActions(): Promise<void> }, "applyDeferredLedgerActions").mockResolvedValue();
+      const request = await submitActionMerge(queue, {
+        command: "mandible auth merge feature/tear --into main", title: "Stored teardown", cwd: repoRoot, type: "merge",
+        actions: [{ kind: "comment_add", target_issue_ref: issue.id, payload: { body: "kept" } }],
+      });
+      await approvePausedFixtureRequest(queue, request.id);
+      await completeFixturePublication(queue, request.id);
+      await queue.drainFinalizers();
+      await queue.dispose();
+      db.prepare("UPDATE auth_request_actions SET kind = 'preview_teardown', payload = '{}' WHERE auth_request_id = ?").run(request.id);
+      const restarted = new AuthQueue({ db, hookManager: createNoopHookManager() });
+      await (restarted as unknown as { startupRecovery: Promise<void> }).startupRecovery;
+      expect(listAuthRequestActions(db, request.id)).toMatchObject([{ kind: "preview_teardown", state: "skipped_stale" }]);
+      await restarted.dispose();
+    } finally { db.close(); }
+  });
 });
 
 describe("auth request action execution", () => {

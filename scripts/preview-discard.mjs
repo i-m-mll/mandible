@@ -138,6 +138,7 @@ async function discardEntry(entry, { base, home = mandibleHome(), nativeBase = p
     const { preview, identity, outside, disposition } = await withInstallationGatewayLock(home, async token => {
       entered = true;
       const preview = inspectPreview(entry, { base });
+      // Nothing may be awaited from here until the intent is saved: a use or request in between would go unseen.
       const disposition = retain(preview);
       if (disposition.keep) return { disposition };
       const identity = rootIdentity(entry);

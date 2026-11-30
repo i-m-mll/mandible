@@ -55,6 +55,7 @@ describe.sequential("trash custody", () => {
     tempDir = fs.mkdtempSync(path.join(os.tmpdir(), "mandible-trash-"));
     vi.stubEnv("MANDIBLE_PREVIEW_BASE_DIR", path.join(tempDir, "preview-cache"));
     vi.stubEnv("MANDIBLE_HOME", path.join(tempDir, "mandible-home"));
+    vi.stubEnv("MANDIBLE_DB", path.join(tempDir, "mandible-home", "mandible.db"));
     repoRoot = path.join(tempDir, "repo");
     featureWorktree = path.join(repoRoot, "worktrees", "feature-trash");
     fs.mkdirSync(repoRoot, { recursive: true });
