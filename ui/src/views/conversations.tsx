@@ -180,7 +180,7 @@ import { EntityFilterMenu, entityFilterCount, useEntityQuery } from '../componen
 import { entityQueryModel, matchesEntityFilter, parseEntityFilter, type EntityFilter } from '../query/entity-filter';
 import { entitySortDirection, entitySortKey, type EntitySort } from '../query/entity-sort';
 import { useProjectLabels } from '../hooks/useProjectLabels';
-import { firstSidebarRow, normalizeSidebarSectionSorts, resolveSidebarSectionOrder, sidebarGroupByOptions, sidebarGroupKey, sidebarRowSections, type SidebarGroupBy, type SidebarItemSection, type SidebarSectionOrder } from '../components/shared/sidebar-arrangement';
+import { firstSidebarRow, readSidebarViewOrder, resolveSidebarSectionOrder, sidebarGroupByOptions, sidebarGroupKey, sidebarRowSections, type SidebarGroupBy, type SidebarItemSection, type SidebarSectionOrder } from '../components/shared/sidebar-arrangement';
 import { DEFAULT_CONVERSATION_SIDEBAR_SORT, type ConversationSidebarSort } from '../../../src/conversations/sidebar-order';
 import type { SidebarSectionSort } from '../../../src/contracts';
 import { CONVERSATION_DECLARATION, CONVERSATION_SOURCE_LABELS } from '../types/entity-metadata';
@@ -417,7 +417,7 @@ function chatSidebarOrder(
   viewSort: EntitySort,
   groupBy: SidebarGroupBy,
 ): ChatSidebarOrder {
-  const choices = normalizeSidebarSectionSorts(CONVERSATION_DECLARATION, stored);
+  const choices = readSidebarViewOrder(CONVERSATION_DECLARATION, stored).sections;
   const of = (key: string) => serverSidebarSort(resolveSidebarSectionOrder(choices, viewSort, groupBy, key));
   const sort = of(groupBy === 'none' ? 'rest' : sidebarGroupKey(groupBy, ''));
   const paged = (key: string) => key === 'rest' || (groupBy !== 'none' && key.startsWith(sidebarGroupKey(groupBy, '')));
@@ -508,7 +508,7 @@ export async function warmInitialData(
     DEFAULT_CHAT_VIEW_STATE,
   );
   const groupBy = storedSidebarGroupBy('chat', CHAT_GROUP_BY_OPTIONS);
-  const order = chatSidebarOrder(sidebarOrder?.value.sorts.chat, storedSidebarSort('chat', CONVERSATION_DECLARATION), groupBy);
+  const order = chatSidebarOrder(sidebarOrder?.value.sorts.chat, storedSidebarSort('chat', CONVERSATION_DECLARATION, sidebarOrder?.value), groupBy);
   const filters = buildConversationSidebarFilters({
     limit: context.sidebarGroupLimit ?? normalizeSidebarGroupLimit(undefined),
     groupBy,

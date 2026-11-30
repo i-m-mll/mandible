@@ -1,14 +1,15 @@
 import { describe, expect, it } from 'vitest';
 
 import type { SidebarCategory, SidebarOrderPreferenceValue, SidebarSectionSort } from '../ui/src/api';
-import { pinsOf } from '../ui/src/components/shared/SidebarArrangement';
+import { pinsOf, reorderProjects } from '../ui/src/components/shared/SidebarArrangement';
 import type { SidebarOrder } from '../ui/src/hooks/useSidebarOrderPreference';
 import {
   arrangeSidebarItems,
-  normalizeSidebarSectionSorts,
   orderSidebarSections,
   placeInSidebarCategory,
+  readSidebarViewOrder,
   resolveSidebarSectionOrder,
+  withSidebarOrderChoice,
   sidebarRowSections,
   sidebarSectionLabel,
   type SidebarGroupBy,
@@ -174,7 +175,7 @@ describe('per-section sort', () => {
     groupBy: SidebarGroupBy,
     pinnedIds: string[] = [],
   ) => {
-    const sorts = normalizeSidebarSectionSorts(declaration, choices);
+    const sorts = readSidebarViewOrder(declaration, choices).sections;
     return Object.fromEntries(sidebarRowSections(orderSidebarSections(
       sections(groupBy, pinnedIds, ['alpha', 'beta'], [], false, sortRows),
       declaration,
@@ -218,8 +219,56 @@ describe('per-section sort', () => {
   });
 
   it('reads a sort the declaration no longer offers, or Manual outside Pinned, as no choice', () => {
-    expect(normalizeSidebarSectionSorts(declaration, {
+    expect(readSidebarViewOrder(declaration, {
       pinned: 'manual', rest: 'manual', 'project:alpha': 'retired:asc', 'project:beta': 'priority:asc',
-    })).toEqual({ pinned: 'manual', 'project:beta': 'priority:asc' });
+      view: 'retired:desc', 'groups:project': 'sideways',
+    })).toEqual({ view: null, sections: { pinned: 'manual', 'project:beta': 'priority:asc' }, groups: {} });
+  });
+
+  it('lets a choice on the Projects header reorder every project, including one that had its own', () => {
+    const stored = withSidebarOrderChoice(
+      { 'grouping:project': 'priority:asc', 'project:beta': 'priority:asc', rest: 'priority:asc' },
+      'grouping:project',
+      'priority:desc',
+    );
+    expect(ordered(stored, 'natural', 'project')).toEqual({
+      'project:alpha': ['r2', 'r1'], 'project:beta': ['r4', 'r3'], rest: ['r5', 'r6'],
+    });
+  });
+
+  it('lets the view Sort reorder every section but Pinned, and keep the order of the groups', () => {
+    const stored = withSidebarOrderChoice(
+      { 'grouping:project': 'priority:asc', 'project:beta': 'priority:asc', rest: 'priority:asc', pinned: 'priority:asc', 'groups:project': 'name:desc' },
+      'view',
+      'priority:desc',
+    );
+    expect(stored).toEqual({ pinned: 'priority:asc', 'groups:project': 'name:desc', view: 'priority:desc' });
+    expect(ordered(stored, 'priority:desc', 'project')).toEqual({
+      'project:alpha': ['r2', 'r1'], 'project:beta': ['r4', 'r3'], rest: ['r6', 'r5'],
+    });
+  });
+
+  it('orders the group nodes by name either way, and by the project order under Manual', () => {
+    const groupKeys = (groupOrder: 'name:asc' | 'name:desc' | null) => sidebarRowSections(arrangeSidebarItems({
+      rows, getId: (row) => row.id, pinnedIds: [], groupBy: 'project', projects: (row) => row.projects,
+      projectOrder: ['gamma', 'alpha', 'beta'], projectLabel: (id) => id.toUpperCase(), groupOrder,
+    })).map((section) => section.key);
+    expect(groupKeys('name:asc')).toEqual(['project:alpha', 'project:beta', 'project:gamma', 'rest']);
+    expect(groupKeys('name:desc')).toEqual(['project:gamma', 'project:beta', 'project:alpha', 'rest']);
+    expect(groupKeys(null)).toEqual(['project:gamma', 'project:alpha', 'project:beta', 'rest']);
+  });
+
+  it('keeps the projects in the order shown, with the move applied, when one is dragged while sorted by name', () => {
+    let value: SidebarOrderPreferenceValue = {
+      pins: {}, briefingTopLevelIds: null, projectOrder: ['gamma', 'alpha', 'beta'], categories: {},
+      sorts: { issues: { 'groups:project': 'name:asc' } },
+    };
+    const order: SidebarOrder = { value, ready: true, notice: null, patch: (update) => { value = update(value); }, reload: async () => {} };
+    reorderProjects(order, 'issues', ['alpha', 'beta', 'gamma'], ['beta', 'alpha', 'gamma']);
+    expect(value.sorts.issues).toEqual({});
+    expect(sidebarRowSections(arrangeSidebarItems({
+      rows, getId: (row) => row.id, pinnedIds: [], groupBy: 'project', projects: (row) => row.projects,
+      projectOrder: value.projectOrder, projectLabel: (id) => id,
+    })).map((section) => section.key)).toEqual(['project:beta', 'project:alpha', 'project:gamma', 'rest']);
   });
 });
