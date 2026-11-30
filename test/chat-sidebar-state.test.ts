@@ -1,8 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import {
-  closeTab, composeLayout, ENTITY_TAB_CONVERSATIONS, keepEntityTab, NO_ENTITY_TABS, previewEntity,
-  readConversationEntityTabs, splitLayout, writeConversationEntityTabs, type ChatTabsState,
-} from '../ui/src/chat/entity-tabs-state';
+  CHAT_SIDEBAR_RECORDS, closeTab, composeLayout, keepEntityTab, NO_CHAT_SIDEBAR_RECORD, NO_ENTITY_TABS, previewEntity,
+  readChatSidebarRecord, splitLayout, writeChatSidebarRecord, type ChatTabsState,
+} from '../ui/src/chat/sidebar-state';
 import { activateTab, moveTab, resolvePaneLayout, type PaneLayout } from '../ui/src/pane-layout';
 
 const issue = (ref: string) => ({ kind: 'issue' as const, ref, href: `/issue/${ref}`, label: `issue:${ref}` });
@@ -77,25 +77,38 @@ describe('entity tabs', () => {
   });
 });
 
-describe('entity tab storage', () => {
-  const memoryStorage = () => {
-    const values = new Map<string, string>();
-    return { getItem: (key: string) => values.get(key) ?? null, setItem: (key: string, value: string) => { values.set(key, value); } };
+describe('chat sidebar storage', () => {
+  const memoryStorage = (initial: Record<string, string> = {}) => {
+    const values = new Map(Object.entries(initial));
+    return {
+      getItem: (key: string) => values.get(key) ?? null,
+      setItem: (key: string, value: string) => { values.set(key, value); },
+      removeItem: (key: string) => { values.delete(key); },
+    };
   };
   const read = (storage: ReturnType<typeof memoryStorage>, id: string) =>
-    readConversationEntityTabs(JSON.parse(storage.getItem('mandible_chat_entity_tabs:v1') ?? '{}')[id]);
+    readChatSidebarRecord(JSON.parse(storage.getItem('mandible_chat_right_sidebar:v1') ?? '{}')[id]);
+  const view = { open: false, layout: statics, entityPane: 0 };
 
-  it('keeps the most recently changed conversations', () => {
+  it('keeps the most recently changed chats', () => {
     const storage = memoryStorage();
+    const record = { view, entity: preview(start, 'aaa').entity };
+    for (let index = 0; index <= CHAT_SIDEBAR_RECORDS; index += 1) writeChatSidebarRecord(storage, `c${index}`, record, index);
+    expect(read(storage, 'c0')).toBe(NO_CHAT_SIDEBAR_RECORD);
+    expect(read(storage, `c${CHAT_SIDEBAR_RECORDS}`)).toEqual(record);
+    expect(read(storage, 'c1')).toEqual(record);
+  });
+
+  it('keeps a chat\'s closed sidebar without entity tabs, and the entity tabs chats kept before the sidebar was', () => {
     const tabs = preview(start, 'aaa').entity;
-    for (let index = 0; index <= ENTITY_TAB_CONVERSATIONS; index += 1) writeConversationEntityTabs(storage, `c${index}`, tabs, index);
-    expect(read(storage, 'c0')).toBe(NO_ENTITY_TABS);
-    expect(read(storage, `c${ENTITY_TAB_CONVERSATIONS}`)).toEqual(tabs);
-    expect(read(storage, 'c1')).toEqual(tabs);
+    const storage = memoryStorage({ 'mandible_chat_entity_tabs:v1': JSON.stringify({ old: { tabs: tabs.tabs, active: tabs.active, used_at: 1 } }) });
+    writeChatSidebarRecord(storage, 'new', { view, entity: NO_ENTITY_TABS }, 2);
+    expect(read(storage, 'new')).toEqual({ view, entity: NO_ENTITY_TABS });
+    expect(read(storage, 'old')).toEqual({ view: null, entity: tabs });
   });
 
   it('drops malformed tabs and keeps one transient tab', () => {
-    const value = readConversationEntityTabs({
+    const value = readChatSidebarRecord({
       tabs: [
         { target: issue('aaa'), kept: false, pane: 0 },
         { target: issue('bbb'), kept: false, pane: 0 },
@@ -104,6 +117,6 @@ describe('entity tab storage', () => {
       ],
       active: ['entity:issue:bbb'],
     });
-    expect(value).toEqual({ tabs: [{ id: 'entity:issue:aaa', target: issue('aaa'), kept: false, pane: 0 }], active: [null] });
+    expect(value.entity).toEqual({ tabs: [{ id: 'entity:issue:aaa', target: issue('aaa'), kept: false, pane: 0 }], active: [null] });
   });
 });
