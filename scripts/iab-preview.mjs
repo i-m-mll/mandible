@@ -8,7 +8,7 @@ import { retainFromLedger } from './preview-retention.mjs';
 import { readHealth, previewPorts } from './preview-port.mjs';
 import { PREVIEW_SPACE_POLICY, PREVIEW_SPACE_MARGIN_BYTES, assertStageFits, freeSpaceFloorBytes, sqliteFamilyBytes, volumeSpace } from './preview-space-policy.mjs';
 import {
-  withPreview, inspectPreview, exactPreviewRun, discardPreview, previewInstanceId, previewOutsidePaths, persistPreview, stopPreviewProcess,
+  withPreview, inspectPreview, exactPreviewRun, discardPreview, PreviewDiscardInterruptedError, previewInstanceId, previewOutsidePaths, persistPreview, stopPreviewProcess,
   reloadLocalFrontDoor, assertOrdinaryPreviewLifecycleAllowed, localSessionAuthorityDir, mandibleHome, readPidFile,
   canonicalPath, isPathWithin, expandHome, run, git, readJsonFile, delay, describeError,
 } from './preview-discard.mjs';
@@ -112,7 +112,9 @@ export async function main(options) {
 
 /**
  * Run a launch or refresh and record it as an interaction, also when the launch
- * reuses a running preview. One that fails leaves a running preview or none.
+ * reuses a running preview. One that fails leaves a running preview or none,
+ * unless it could not begin to discard the entry it was replacing, which it
+ * leaves as it was.
  */
 async function launchOrRefresh(preview, operation) {
   try {
@@ -122,7 +124,7 @@ async function launchOrRefresh(preview, operation) {
     return result;
   }
   catch (error) {
-    if (['absent', 'running'].includes(inspectPreview(preview.root).state)) throw error;
+    if (preview.replacementRefused || ['absent', 'running'].includes(inspectPreview(preview.root).state)) throw error;
     try { await preview.discard(); }
     catch (discardError) { throw new AggregateError([error, discardError], "Preview failed and its discard did not complete"); }
     throw new Error(`${describeError(error)}. The preview was discarded.`, { cause: error });
@@ -273,7 +275,10 @@ async function createOrReusePreview(options) {
   }
   bunRuntime(repoRoot);
   if (current.state !== 'absent') {
-    const { keep, reason } = await options.preview.discard(current.state === 'running' ? { retain } : {});
+    const { keep, reason } = await options.preview.discard(current.state === 'running' ? { retain } : {}).catch(error => {
+      options.preview.replacementRefused = !(error instanceof PreviewDiscardInterruptedError);
+      throw error;
+    });
     if (keep) throw new Error(`A preview is already running at ${preview.root}, and ${reason}. Discard it before launching another.`);
   }
 

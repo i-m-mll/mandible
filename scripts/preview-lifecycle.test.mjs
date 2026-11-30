@@ -521,6 +521,11 @@ test('a failed refresh discards the preview, and a launch replaces one whose lau
     const file = path.join(first.previewRoot, 'metadata.json');
     const interrupted = read(file); interrupted.ownership.lifecycle.phase = 'registering'; saveOwnedMetadata(file, interrupted);
     assert.equal(inspectPreview(first.previewRoot).state, 'stopped');
+    const before = fs.readFileSync(file, 'utf8');
+    await withInstallationGatewayLock(fixture.home, () => assert.rejects(main({ ...fixture.options, cwd, effects: { ...effects, gatewayWaitMs: 0 } }),
+      { code: 'PROCESS_LOCK_BUSY', message: /^Gateway lock: / }));
+    assert.equal(fs.readFileSync(file, 'utf8'), before);
+    assert.ok(processIdentity(first.ownership.lifecycle.launch.pid));
     const second = await main({ ...fixture.options, cwd, effects });
     assert.equal(second.status, 'started'); assert.notEqual(second.ownership.runId, first.ownership.runId);
     assert.equal(processIdentity(first.ownership.lifecycle.launch.pid), null);

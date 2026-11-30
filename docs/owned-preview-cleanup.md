@@ -58,7 +58,7 @@ bun run iab-preview -- refresh --root /absolute/preview/root --run-id <run-id> -
 bun run iab-preview -- discard --root /absolute/preview/root --run-id <run-id> --json
 ```
 
-Refresh requires the revision that `status` returns, and that every native consumer has stopped. It builds first, so a failed build leaves the running preview as it was, then replaces the daemon and keeps the preview's data. A launch, or a refresh that has begun replacing the daemon, discards the preview if it fails. A launch that finds a preview the retention function would discard, such as an interrupted one, discards it and starts a new one.
+Refresh requires the revision that `status` returns, and that every native consumer has stopped. It builds first, so a failed build leaves the running preview as it was, then replaces the daemon and keeps the preview's data. A launch, or a refresh that has begun replacing the daemon, discards the preview if it fails. A launch that cannot begin to discard the entry it would replace leaves that entry as it was. A launch that finds a preview the retention function would discard, such as an interrupted one, discards it and starts a new one.
 
 ## Discard
 
