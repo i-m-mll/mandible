@@ -6,6 +6,7 @@ import {
   ApiError,
   getSessionOverview,
   invalidateApiGetCache,
+  retainedSessionOverview,
   type SessionOverview,
   type SessionOverviewAmbiguous,
 } from '../api';
@@ -24,6 +25,16 @@ export type SessionOverviewLoad = {
   refreshError: string | null;
 };
 
+function overviewState(payload: SessionOverview | SessionOverviewAmbiguous): SessionOverviewState {
+  return payload.status === 'ambiguous' ? { kind: 'ambiguous', result: payload } : { kind: 'resolved', overview: payload };
+}
+
+/** What a newly named session shows before its first answer: the overview read earlier in this page load, if any. */
+function initialState(ref: string): SessionOverviewState {
+  const retained = retainedSessionOverview(ref);
+  return retained ? overviewState(retained) : { kind: 'loading' };
+}
+
 /**
  * The live overview of the session `ref` names: loaded on change, every 15 s, on execution events and window focus.
  * The last good snapshot stays visible while a refresh runs. A null ref loads nothing.
@@ -40,12 +51,8 @@ export function useSessionOverview(ref: string | null): SessionOverviewLoad {
     loadedRef.current = ref;
     const setState = (state: SessionOverviewState) => setResult({ ref, state });
     setResult((current) => current.ref === ref && current.state.kind === 'resolved'
-      ? current : { ref, state: { kind: 'loading' } });
-    const show = (payload: SessionOverview | SessionOverviewAmbiguous) => {
-      setState(payload.status === 'ambiguous'
-        ? { kind: 'ambiguous', result: payload }
-        : { kind: 'resolved', overview: payload });
-    };
+      ? current : { ref, state: initialState(ref) });
+    const show = (payload: SessionOverview | SessionOverviewAmbiguous) => setState(overviewState(payload));
     return getSessionOverview(ref, { signal, onCached: refreshing ? undefined : show })
       .then((payload) => {
         if (!signal.aborted) show(payload);
@@ -74,5 +81,5 @@ export function useSessionOverview(ref: string | null): SessionOverviewLoad {
   }, [ref, refresh]);
   return useMemo(() => result.ref === ref
     ? { state: result.state, refreshError: result.error ?? null }
-    : { state: ref ? { kind: 'loading' } : { kind: 'idle' }, refreshError: null }, [ref, result]);
+    : { state: ref ? initialState(ref) : { kind: 'idle' }, refreshError: null }, [ref, result]);
 }

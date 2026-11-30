@@ -59,6 +59,11 @@ export type AppRightSidebarDescriptor = {
   onLayoutChange(layout: PaneLayout): void;
 };
 
+/** A right area none of whose tabs has anything to show. A tab whose state is not yet known is not empty. */
+export function rightSidebarIsEmpty(descriptor: AppRightSidebarDescriptor): boolean {
+  return descriptor.tabs.every(tab => tab.empty);
+}
+
 export type AppShellContextValue = {
   rightSidebar: AppRightSidebarDescriptor | null;
   registerRightSidebar(ownerId: string): () => void;

@@ -1939,7 +1939,7 @@ export function ConversationDetail({
   const providerStreaming = conversationExecutionState(control).isExecuting;
   const overviewSessionRef = conversation?.session_id
     || (control?.conversation_id === conversationId ? control.provider_session_id : null);
-  const sessionOverview = useSessionOverview(rightSidebarState.open ? overviewSessionRef : null);
+  const sessionOverview = useSessionOverview(overviewSessionRef);
   const rightSidebarDescriptor = useMemo((): AppRightSidebarDescriptor | null => conversation ? ({
     id: 'chat-right-sidebar',
     ariaLabel: 'Chat sidebar',
