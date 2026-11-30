@@ -32,9 +32,21 @@
   justify-content: center;
 }
 
+.sidebar-item-row,
+.sidebar-tree__row-probe {
+  --list-row-text-size: calc(var(--text-md) + var(--chrome-text-increment, 0px));
+}
+
+/* A hidden item row from which the windowed tree takes its row height. */
+.sidebar-tree__row-probe {
+  position: absolute;
+  visibility: hidden;
+  pointer-events: none;
+  font-size: var(--list-row-text-size);
+}
+
 .sidebar-item-row {
   --sidebar-item-row-padding-inline: 7px;
-  --list-row-text-size: calc(var(--text-md) + var(--chrome-text-increment, 0px));
   --sidebar-item-row-provider-size: 12.5px;
   position: relative;
   display: grid;
@@ -77,6 +89,7 @@
   color: inherit;
   cursor: pointer;
   font: inherit;
+  line-height: var(--list-row-line-height);
   text-align: left;
 }
 

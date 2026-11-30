@@ -44,7 +44,7 @@ import {
 } from './sidebar-order';
 import { SidebarGroupNode, SidebarGroupNodeHeader, sidebarGroupNodeClassName, type SidebarGroupNodeHeaderProps } from './SidebarGroupNode';
 import { SidebarItemOverflowMenu, SidebarItemPinAction } from './SidebarItemRow';
-import { SIDEBAR_TREE_PRIMARY, SidebarTree, useSidebarTreeRow } from './SidebarTree';
+import { SIDEBAR_TREE_PRIMARY, SidebarTree, useSidebarRowPx, useSidebarTreeRow } from './SidebarTree';
 import {
   flattenSidebarTree,
   sidebarTreePath,
@@ -673,10 +673,11 @@ export function SidebarArrangedList<T>({
     getId, rowLabel, pins, pinReorder, projectReorder, projectIds, categories, sectionSorts, sections, groupLimit, disclosure,
   } = arrangement;
   const hasLeading = leading !== undefined && leading !== null;
+  const { rowPx, probe } = useSidebarRowPx();
   const rows = useMemo(() => flattenSidebarTree({
-    sections, getId, expanded: (key) => fold.expanded(key), leading: hasLeading, nested, paging,
+    sections, getId, expanded: (key) => fold.expanded(key), leading: hasLeading, rowPx, nested, paging,
     cap: { limit: groupLimit, shown: (key) => disclosure.shown(key, groupLimit) },
-  }), [disclosure, fold, getId, groupLimit, hasLeading, nested, paging, sections]);
+  }), [disclosure, fold, getId, groupLimit, hasLeading, rowPx, nested, paging, sections]);
 
   const path = useMemo(
     () => (selectedId === null ? null : sidebarTreePath({ sections, getId, nested, paging }, selectedId)),
@@ -805,6 +806,7 @@ export function SidebarArrangedList<T>({
       }}
       containerAttributes={categories.dropTarget(null).handlers}
     >
+      {probe}
       {projectIds.length > 0 ? projectReorder.assistive : null}
       {sections.some((section) => section.kind === 'pinned') ? pinReorder.assistive : null}
       {sections.some((section) => section.kind === 'category') ? categories.reorder.assistive : null}
