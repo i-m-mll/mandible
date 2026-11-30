@@ -28,6 +28,7 @@ import {
   AUTH_PROTECTED_ROOT_DIRTY_ACTION_COLUMN_SQL,
   AUTH_LIFECYCLE_AUTHORITY_PATHS,
   AUTH_LIFECYCLE_AUTHORITY_PATHS_V212,
+  AUTH_LIFECYCLE_AUTHORITY_PATHS_V242,
   AUTH_REQUEST_LIFECYCLE_EVENTS_SCHEMA_SQL,
   authRequestLifecycleEventsSchemaSql,
   WORKER_THREAD_ARCHIVES_SCHEMA_SQL,
@@ -2522,7 +2523,7 @@ export const MIGRATIONS: readonly Migration[] = [
     "DROP TRIGGER auth_request_lifecycle_events_immutable_delete",
     "DROP INDEX idx_auth_request_lifecycle_events_request",
     "ALTER TABLE auth_request_lifecycle_events RENAME TO auth_request_lifecycle_events_v248",
-    ...authRequestLifecycleEventsSchemaSql(AUTH_LIFECYCLE_AUTHORITY_PATHS, "returns"),
+    ...authRequestLifecycleEventsSchemaSql(AUTH_LIFECYCLE_AUTHORITY_PATHS_V242, "returns"),
     `ALTER TABLE auth_request_lifecycle_events ADD COLUMN ${ledgerOriginColumnSql}`,
     `INSERT INTO auth_request_lifecycle_events (${AUTH_LIFECYCLE_EVENT_COLUMNS})
        SELECT ${AUTH_LIFECYCLE_EVENT_COLUMNS} FROM auth_request_lifecycle_events_v248`,
@@ -2540,7 +2541,7 @@ export const MIGRATIONS: readonly Migration[] = [
     "DROP TRIGGER auth_request_lifecycle_events_immutable_delete",
     "DROP INDEX idx_auth_request_lifecycle_events_request",
     "ALTER TABLE auth_request_lifecycle_events RENAME TO auth_request_lifecycle_events_v254",
-    ...authRequestLifecycleEventsSchemaSql(AUTH_LIFECYCLE_AUTHORITY_PATHS, "decisions"),
+    ...authRequestLifecycleEventsSchemaSql(AUTH_LIFECYCLE_AUTHORITY_PATHS_V242, "decisions"),
     `ALTER TABLE auth_request_lifecycle_events ADD COLUMN ${ledgerOriginColumnSql}`,
     `INSERT INTO auth_request_lifecycle_events (${AUTH_LIFECYCLE_EVENT_COLUMNS}, review_submission_id)
        SELECT ${AUTH_LIFECYCLE_EVENT_COLUMNS}, review_submission_id FROM auth_request_lifecycle_events_v254`,
@@ -2570,7 +2571,7 @@ export const MIGRATIONS: readonly Migration[] = [
     "DROP TRIGGER auth_request_lifecycle_events_immutable_delete",
     "DROP INDEX idx_auth_request_lifecycle_events_request",
     "ALTER TABLE auth_request_lifecycle_events RENAME TO auth_request_lifecycle_events_v264",
-    ...authRequestLifecycleEventsSchemaSql(AUTH_LIFECYCLE_AUTHORITY_PATHS, "return_causes"),
+    ...authRequestLifecycleEventsSchemaSql(AUTH_LIFECYCLE_AUTHORITY_PATHS_V242, "return_causes"),
     `ALTER TABLE auth_request_lifecycle_events ADD COLUMN ${ledgerOriginColumnSql}`,
     `INSERT INTO auth_request_lifecycle_events (${AUTH_LIFECYCLE_EVENT_COLUMNS}, review_submission_id)
        SELECT ${AUTH_LIFECYCLE_EVENT_COLUMNS}, review_submission_id FROM auth_request_lifecycle_events_v264`,
@@ -2588,6 +2589,18 @@ export const MIGRATIONS: readonly Migration[] = [
   ] },
   // Issue 0d19a57 — the sessions an issue lists are the holders of its work units; session-to-issue links retire.
   { version: 271, name: "retire_session_issue_links", statements: ["DROP TABLE IF EXISTS ledger_session_issue_links"] },
+  // Issue 9d83261 — a lifecycle event records `ancestor` when a session acts on a request its descendant holds.
+  { version: 272, name: "ancestor_auth_lifecycle_authority", requires_foreign_keys_off: true, statements: [
+    "DROP TRIGGER auth_request_lifecycle_events_immutable_update",
+    "DROP TRIGGER auth_request_lifecycle_events_immutable_delete",
+    "DROP INDEX idx_auth_request_lifecycle_events_request",
+    "ALTER TABLE auth_request_lifecycle_events RENAME TO auth_request_lifecycle_events_v271",
+    ...authRequestLifecycleEventsSchemaSql(AUTH_LIFECYCLE_AUTHORITY_PATHS, "return_causes"),
+    `ALTER TABLE auth_request_lifecycle_events ADD COLUMN ${ledgerOriginColumnSql}`,
+    `INSERT INTO auth_request_lifecycle_events (${AUTH_LIFECYCLE_EVENT_COLUMNS}, review_submission_id, head_moved_from_sha, head_moved_to_sha)
+       SELECT ${AUTH_LIFECYCLE_EVENT_COLUMNS}, review_submission_id, head_moved_from_sha, head_moved_to_sha FROM auth_request_lifecycle_events_v271`,
+    "DROP TABLE auth_request_lifecycle_events_v271",
+  ] },
 ];
 
 /**

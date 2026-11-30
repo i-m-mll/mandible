@@ -40,7 +40,7 @@ import { CONVERSATION_CURRENT_PATH_SCHEMA_SQL, CONVERSATION_SOURCE_PATH_RETIREME
  * `test/db-migration-convergence.test.ts` migrates the frozen floor-version fixture to
  * head and fails if the two representations disagree.
  */
-export const BASELINE_SCHEMA_VERSION = 271;
+export const BASELINE_SCHEMA_VERSION = 272;
 
 export const FROZEN_REQUEST_REVIEW_COLUMNS_SQL = [
   "ALTER TABLE auth_requests ADD COLUMN merge_effective_head_sha TEXT",
@@ -133,9 +133,11 @@ export const CONVERSATION_SIDEBAR_INDEX_SQL: readonly string[] = [
 
 // Issue cc8fe29 — immutable auth request lifecycle revisions. `failed` records
 // an execution that exited non-zero. v212 built it with the authority paths of
-// its time; v242 rebuilt it to admit `operator`, the user acting without custody.
+// its time; v242 rebuilt it to admit `operator`, the user acting without custody,
+// and v272 to admit `ancestor`, a session acting on a unit its descendant holds.
 export const AUTH_LIFECYCLE_AUTHORITY_PATHS_V212 = ["custodian", "operator_recovery", "system", "legacy"] as const;
-export const AUTH_LIFECYCLE_AUTHORITY_PATHS = ["custodian", "operator", "system", "legacy"] as const;
+export const AUTH_LIFECYCLE_AUTHORITY_PATHS_V242 = ["custodian", "operator", "system", "legacy"] as const;
+export const AUTH_LIFECYCLE_AUTHORITY_PATHS = ["custodian", "ancestor", "operator", "system", "legacy"] as const;
 
 /**
  * `requestReviews` names the shape of the review columns: none, v250 returns,
