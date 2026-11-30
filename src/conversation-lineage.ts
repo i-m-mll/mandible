@@ -303,36 +303,34 @@ export function listLineageGaps(
 }
 
 /**
- * SQL predicate selecting, as `childAlias`, the children of the session that
+ * SQL predicate: the rows `a` and `b` index the same agent. A Claude session
+ * and each of its subagents are distinct agents sharing a session id; any
+ * other provider's session id names one agent, whose rows re-ingestion can
+ * duplicate.
+ */
+function sameAgentSql(a: string, b: string): string {
+  return `${a}.session_id = ${b}.session_id
+    AND (${a}.source != 'claude_code' OR COALESCE(${a}.agent_id, ${a}.session_id) = COALESCE(${b}.agent_id, ${b}.session_id))`;
+}
+
+/**
+ * SQL predicate selecting, as `childAlias`, the children of the agent that
  * the conversation row `conversationIdSql` indexes, across every row of that
- * session and every provider. A row that is itself an in-session child has no
- * children.
+ * agent and every provider.
  */
 export function childrenOfConversationSql(childAlias: string, conversationIdSql = "?"): string {
   return `${childAlias}.parent_conversation_id IN (
     SELECT family.id
       FROM conversations self
-      JOIN conversations family ON family.session_id = self.session_id
+      JOIN conversations family ON ${sameAgentSql("family", "self")}
      WHERE self.id = ${conversationIdSql}
-       AND self.parent_session_id IS NOT self.session_id
   )`;
 }
 
 /**
- * SQL predicate selecting, as `childAlias`, the children of the provider
- * session id bound at `sessionIdSql`, across every row of that session and
- * every provider.
- */
-export function childrenOfSessionSql(childAlias: string, sessionIdSql = "?"): string {
-  return `${childAlias}.parent_conversation_id IN (
-    SELECT family.id FROM conversations family WHERE family.session_id = ${sessionIdSql}
-  )`;
-}
-
-/**
- * The exact agent refs of every session that the conversations of `agentRef`
+ * The exact agent refs of every agent that the conversations of `agentRef`
  * descend from, following `parent_conversation_id` upward through every row
- * of each ancestor session.
+ * of each ancestor agent.
  */
 export function conversationAncestorAgentRefs(db: Db, agentRef: string): string[] {
   const identity = parseExactAgentRef(agentRef);
@@ -349,7 +347,7 @@ export function conversationAncestorAgentRefs(db: Db, agentRef: string): string[
       UNION
       SELECT parent.id, parent.source, parent.session_id, parent.agent_id
         FROM ancestor
-        JOIN conversations family ON family.source = ancestor.source AND family.session_id = ancestor.session_id
+        JOIN conversations family ON family.source = ancestor.source AND ${sameAgentSql("family", "ancestor")}
         JOIN conversations parent ON parent.id = family.parent_conversation_id
     )
     SELECT DISTINCT source, session_id, agent_id FROM ancestor`).all(...rows.map((row) => row.id)) as Array<{ source: string; session_id: string; agent_id: string | null }>;
