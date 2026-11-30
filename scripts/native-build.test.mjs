@@ -94,13 +94,13 @@ test('failed build has exact owned residue, retry succeeds, and repeated cleanup
     await phase('echo retry > build/complete');
     assert.equal(fs.readFileSync(path.join(f.root, 'build/complete'), 'utf8'), 'retry\n');
     await stopNativePreview(f.file);
-    const result = await cleanupNativePreview(f.file, { disposition: 'discard' });
+    const result = await cleanupNativePreview(f.file);
     assert.equal(fs.existsSync(f.root), false);
-    await stopNativePreview(f.file); await cleanupNativePreview(f.file, { disposition: 'discard' });
+    await stopNativePreview(f.file); await cleanupNativePreview(f.file);
     assert.equal(JSON.parse(fs.readFileSync(result.receipt)).cleanup, 'completed');
     assert.equal(fs.readFileSync(path.join(borrowed, 'archive'), 'utf8'), 'keep');
     fs.mkdirSync(f.root); fs.writeFileSync(path.join(f.root, 'foreign'), 'replacement');
-    await assert.rejects(cleanupNativePreview(f.file, { disposition: 'discard' }), /identity changed/);
+    await assert.rejects(cleanupNativePreview(f.file), /identity changed/);
     assert.equal(fs.readFileSync(path.join(f.root, 'foreign'), 'utf8'), 'replacement');
   } finally { f.dispose(); }
 });
@@ -143,12 +143,12 @@ test('build deadline stops its real child group and leaves a reclaimable failure
     assert.equal(processIdentity(f.receipt.buildProcess.pid), null);
     assert.ok(Number(fs.readFileSync(path.join(f.root, 'build/descendant.pid'), 'utf8')) > 1);
     assert.deepEqual(nativeProcessGroupMembers(f.receipt.buildProcess.pid), []);
-    await cleanupNativePreview(f.file, { disposition: 'discard' });
+    await cleanupNativePreview(f.file);
     assert.equal(fs.existsSync(f.root), false);
   } finally { f.dispose(); }
 });
 
-test('pending native build is retained through stop and blocks attachment after teardown begins', async () => {
+test('pending native build is retained through stop and refuses attachment after its parent changes generation', async () => {
   const f = fixture();
   try {
     const parentRoot = path.join(f.base, 'backend'); fs.mkdirSync(parentRoot);
@@ -165,9 +165,9 @@ test('pending native build is retained through stop and blocks attachment after 
     await stopNativePreview(f.file);
     const stopped = JSON.parse(fs.readFileSync(parentFile));
     assert.equal(stopped.ownership.consumers[0].state, 'pending');
-    stopped.ownership.lifecycle.teardown = true; saveOwnedMetadata(parentFile, stopped);
+    stopped.instanceEnv.MANDIBLE_BACKEND_GENERATION = 'c'.repeat(40); saveOwnedMetadata(parentFile, stopped);
     await assert.rejects(publishPreviewConsumer(reservation, {}), /reservation or generation changed/);
-    await cleanupNativePreview(f.file, { disposition: 'discard' });
+    await cleanupNativePreview(f.file);
     assert.equal(JSON.parse(fs.readFileSync(parentFile)).ownership.consumers[0].state, 'released');
     assert.equal(fs.existsSync(parentRoot), true);
   } finally { f.dispose(); }
@@ -212,7 +212,7 @@ test('stopped native run blocks remaining descendants then reacquires with profi
     f.receipt.buildProcess = { pid: leader.pid, remaining: [{ pid: descendant.pid, identity, birth: identity.slice(0, 24) }] };
     f.save();
     assert.throws(() => verifyPreviewConsumerStopped(reservation), /live.*descendant/);
-    await assert.rejects(cleanupNativePreview(f.file, { disposition: 'discard' }), /Stop the native build/);
+    await assert.rejects(cleanupNativePreview(f.file), /Stop the native build/);
     await stopNativePreview(f.file);
     assert.equal(processIdentity(descendant.pid), null);
     const refreshed = JSON.parse(fs.readFileSync(parentFile));
@@ -231,7 +231,7 @@ test('stopped native run blocks remaining descendants then reacquires with profi
     assert.equal(fs.readFileSync(warm, 'utf8'), 'compiled dependency');
     assert.equal(fs.readFileSync(profileFile, 'utf8'), 'keep user state');
     f.receipt.reservation = reacquired; f.receipt.attemptId = reacquired.attemptId; f.save();
-    await cleanupNativePreview(f.file, { disposition: 'discard' });
+    await cleanupNativePreview(f.file);
     assert.equal(JSON.parse(fs.readFileSync(parentFile)).ownership.consumers[0].state, 'released');
   } finally {
     if (descendant && descendant.exitCode === null && descendant.signalCode === null) descendant.kill();
@@ -247,7 +247,7 @@ test('failed inner command cannot leave descendants after its group leader exits
       cwd: f.root, env: process.env, log: path.join(f.root, 'build.log'), budgetMs: 5000, receipt: f.receipt, save: f.save, identity: processIdentity }), /failed/);
     assert.ok(Number(fs.readFileSync(path.join(f.root, 'build/descendant.pid'), 'utf8')) > 1);
     assert.deepEqual(nativeProcessGroupMembers(f.receipt.buildProcess.pid), []);
-    await cleanupNativePreview(f.file, { disposition: 'discard' });
+    await cleanupNativePreview(f.file);
     assert.equal(fs.existsSync(f.root), false);
   } finally { f.dispose(); }
 });
@@ -295,7 +295,7 @@ test('rejected reacquisition and stale failure cannot alter or stop the successf
     assert.equal(fs.readFileSync(f.file, 'utf8'), unchanged);
     assert.equal(processIdentity(app.pid), current.processIdentity);
     await stopNativePreview(f.file);
-    await cleanupNativePreview(f.file, { disposition: 'discard' });
+    await cleanupNativePreview(f.file);
     assert.equal(fs.existsSync(f.root), false);
   } finally {
     if (app && app.exitCode === null && app.signalCode === null) app.kill();

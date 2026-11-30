@@ -360,7 +360,6 @@ function printReport(report) {
     for (const job of report.supervisedPreviews) {
       console.log(`  ${job.label}  pid ${job.pid ?? "-"}  last exit ${job.lastExitStatus}`);
     }
-    console.log("  Remove them with: bun run iab-preview-cleanup -- --apply");
   }
 
   if (report.orphanedPreviewDirs.length > 0) {

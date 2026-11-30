@@ -1,16 +1,16 @@
 #!/usr/bin/env bun
 import fs from "node:fs";
-import { withOwnedRunLock, createOwnedRun, saveOwnedMetadata, finalizeOwnedRun, cleanupOwnedRun, ownedRunIdentityMatches, ownedRunHandle, processIdentity } from "./owned-run.mjs";
-import { previewPaths, previewBaseDir, nativePreviewBaseDir, verifyPreviewConsumerStopped } from "./preview-custody.mjs";
-import { adoptLegacyPreview } from './preview-legacy.mjs';
-import { previewRegistration, retirePreviewRegistration, claimPreviewRegistration } from './preview-registration.mjs';
+import { createOwnedRun, saveOwnedMetadata, ownedRunIdentityMatches, ownedRunHandle, processIdentity } from "./owned-run.mjs";
+import { previewPaths, verifyPreviewConsumerStopped } from "./preview-custody.mjs";
+import { withPreviewLock } from './preview-lock.mjs';
+import { previewRegistration, reconcilePreviewRegistration, claimPreviewRegistration } from './preview-registration.mjs';
 import { readHealth, previewPorts } from './preview-port.mjs';
 import { PREVIEW_SPACE_POLICY, PREVIEW_SPACE_MARGIN_BYTES, assertStageFits, freeSpaceFloorBytes, sqliteFamilyBytes, volumeSpace } from './preview-space-policy.mjs';
 import {
-  finalizePreview, selectedPreviewRun, persistPreview, retirePreviewRuntime, previewConsumerReason, stopPreviewProcess, reconcileRegistration,
+  withPreview, inspectPreview, exactPreviewRun, discardPreview, previewInstanceId, previewOutsidePaths, persistPreview, stopPreviewProcess,
   reloadLocalFrontDoor, assertOrdinaryPreviewLifecycleAllowed, localSessionAuthorityDir, mandibleHome, readPidFile,
   canonicalPath, isPathWithin, expandHome, run, git, readJsonFile, delay, describeError,
-} from './preview-teardown.mjs';
+} from './preview-discard.mjs';
 import { probeJson } from './local-runtime.mjs';
 import https from 'node:https';
 import { localCaPaths } from './local-ca-trust.mjs';
@@ -19,7 +19,7 @@ import http from "node:http";
 import path from "node:path";
 import { spawn, spawnSync } from "node:child_process";
 import { createRequire } from "node:module";
-import { createHash, randomUUID } from "node:crypto";
+import { randomUUID } from "node:crypto";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
 // Issue 24f0316 — the ledger database lives under the durable root now.
@@ -28,7 +28,6 @@ const require = createRequire(import.meta.url);
 const { liveDbPath } = require("../cli/mandible-paths.cjs");
 import SqliteDatabase from "../src/sqlite.ts";
 import { effectsForInstance } from "../src/security/effect-policy.ts";
-import { localApiSocketPath } from "../src/local-api-socket.ts";
 import { conversationStructureCachePath, CONVERSATION_STRUCTURE_CACHE_VERSION } from "../src/conversations/structure-cache-path.ts";
 import { projectConversationCache } from "../src/conversations/structure-cache.ts";
 
@@ -36,28 +35,16 @@ const DEFAULT_DB_PATH = liveDbPath();
 const HEALTH_TIMEOUT_MS = 30_000;
 const APPLICATION_SHELL_MARKER_RE = /<script\b[^>]*\bid=["']mandible-bootstrap["'][^>]*>/i;
 const APPLICATION_SHELL_MAX_BYTES = 512 * 1024;
-const DB_SNAPSHOT_PATTERN = /^mandible-\d{8}-\d{6}\.db$/;
-// Labels a previous version of this launcher submitted to launchd. Previews are
-// plain child processes now; any surviving job under this namespace is a leak to
-// be removed. Deliberately anchored so no label outside it can ever match.
-const LEGACY_PREVIEW_LABEL_PATTERN = /^bio\.mll\.mandible\.preview\./;
-const DB_SNAPSHOT_ARTIFACT_PATTERN = /^mandible-\d{8}-\d{6}\.db(?:-(?:wal|shm)|\.manifest\.json|\.partial-\d+(?:-(?:journal|wal|shm))?|\.manifest\.json\.partial-\d+)?$/;
-/** Phases of a run that has not yet reached `ready` on its first launch. */
-const LAUNCH_PHASES = new Set(['allocating', 'projecting', 'registering', 'failed']);
 const LIFECYCLE_REQUIRED = {
   status: ['--root', '--run-id'],
-  stop: ['--root', '--run-id', '--revision'],
   refresh: ['--root', '--run-id', '--revision'],
-  teardown: ['--root', '--run-id', '--revision'],
-  finalize: ['--root', '--run-id', '--revision'],
+  discard: ['--root', '--run-id'],
 };
 const LIFECYCLE_ARGUMENT_TEXT = { '--root': '--root <preview-root>', '--run-id': '--run-id <id>', '--revision': '--revision <n>' };
-const TEARDOWN_OPTIONS = '--outcome accepted|assessed|failed|abandoned|investigating --summary <text> [--converged] [--disposition discard|transferred --destination <verified-copy> --transfer-reference <accepted-output-ref>] [--review-by <ISO-time>]';
 
 function lifecycleSynopsis(commandName) {
   const required = LIFECYCLE_REQUIRED[commandName].map((flag) => LIFECYCLE_ARGUMENT_TEXT[flag]).join(' ');
-  const teardown = commandName === 'teardown' || commandName === 'finalize' ? ` ${TEARDOWN_OPTIONS}` : '';
-  return `bun run iab-preview -- ${commandName} ${required}${teardown} [--json]`;
+  return `bun run iab-preview -- ${commandName} ${required} [--json]`;
 }
 
 function missingLifecycleArguments(commandName, args) {
@@ -70,11 +57,8 @@ if (process.argv[1] && canonicalPath(process.argv[1]) === canonicalPath(fileURLT
 }
 
 async function runCli() {
-  const lifecycleCommand = ['status', 'stop', 'teardown', 'refresh'].includes(process.argv[2]) ? process.argv[2] : null;
-  const command = lifecycleCommand ?? (process.argv[2] === "finalize" ? "finalize" : process.argv[2] === "cleanup"
-    ? "cleanup"
-    : process.argv[2] === "seed-briefing-demo" ? "seed-briefing-demo"
-      : process.argv[2] === "seed-agents-review" ? "seed-agents-review" : "preview");
+  const command = LIFECYCLE_REQUIRED[process.argv[2]] || ["seed-briefing-demo", "seed-agents-review"].includes(process.argv[2])
+    ? process.argv[2] : "preview";
   const args = parseArgs(command === "preview" ? process.argv.slice(2) : process.argv.slice(3), command);
 
   if (args.help) {
@@ -93,9 +77,8 @@ async function runCli() {
       throw new Error("seed-agents-review requires --artifact-version");
     }
     assertOrdinaryPreviewLifecycleAllowed();
-    let result = command === 'refresh' ? await refreshPreview(args) : command === 'status' ? await previewStatus(args) : command === 'stop' ? await stopPreview(args)
-      : command === 'teardown' || command === "finalize" ? await finalizePreview(args) : command === "cleanup"
-      ? await cleanupPreviewCache(args)
+    let result = command === 'refresh' ? await refreshPreview(args) : command === 'status' ? await previewStatus(args)
+      : command === 'discard' ? await discardPreview(args)
       : command === "seed-briefing-demo" ? await seedBriefingDemo(args) : await main(args);
     if (args.native && result.ok && !args.dryRun) {
       const { launchNativePreview } = await import('./native-preview.mjs');
@@ -121,31 +104,19 @@ export async function main(options) {
   const selected = selectPreviewBranch(git(["rev-parse", "--show-toplevel"], { cwd }).stdout.trim(), options).branch;
   const root = previewPaths(selected).root;
   if (options.dryRun) return createOrReusePreview({ ...options, cwd, branch: selected });
-  const result = await withOwnedRunLock(root, async token => {
-    try { return await createOrReusePreview({ ...options, cwd, branch: selected, lifecycleLockToken: token }); }
-    catch (error) {
-      const file = path.join(root, "metadata.json");
-      const metadata = readJsonFile(file);
-      const lifecycle = metadata?.ownership?.lifecycle;
-      const neverReady = LAUNCH_PHASES.has(lifecycle?.phase);
-      if (lifecycle && (neverReady || metadata.ownership.disposable)) {
-        try {
-          if (neverReady && lifecycle.launch) await stopPreviewProcess(metadata);
-          const active = await previewConsumerReason(metadata, root);
-          if (active) throw new Error(active);
-          if (lifecycle.registration) await reconcileRegistration(metadata, lifecycle.registration, null, options.effects?.reloadGateway);
-          lifecycle.phase = 'retired';
-          saveOwnedMetadata(file, metadata);
-          finalizeOwnedRun(file, { expectedRevision: metadata.ownership.revision, outcome: "failed",
-            disposition: neverReady ? 'discard' : undefined, summary: String(error).slice(0, 2000) });
-          const cleanup = cleanupOwnedRun(file, { apply: true });
-          if (cleanup.action !== "delete-owned" || cleanup.remaining?.length) throw new Error(cleanup.reason);
-        } catch (cleanupError) { throw new AggregateError([error, cleanupError], "Preview failed; cleanup is pending owner action"); }
-      }
-      throw error;
-    }
-  }, { recoverStale: true });
-  return result;
+  return withPreview(root, preview => discardUnlessRunning(preview,
+    () => createOrReusePreview({ ...options, cwd, branch: selected, preview })), options.effects);
+}
+
+/** A launch or refresh that fails leaves a running preview or none. */
+async function discardUnlessRunning(preview, operation) {
+  try { return await operation(); }
+  catch (error) {
+    if (['absent', 'running'].includes(inspectPreview(preview.root).state)) throw error;
+    try { await preview.discard(); }
+    catch (discardError) { throw new AggregateError([error, discardError], "Preview failed and its discard did not complete"); }
+    throw new Error(`${describeError(error)}. The preview was discarded.`, { cause: error });
+  }
 }
 
 /**
@@ -195,7 +166,7 @@ async function createOrReusePreview(options) {
 
   if (options.dryRun) {
     const existing = options.forceNew ? null : await healthyExistingPreview(branch, {
-      worktree, readOnly: true, verifyPublic: options.effects?.verifyPublic,
+      worktree, verifyPublic: options.effects?.verifyPublic,
     });
     const refresh = existing && (existing.health.startup_commit.hash !== git(['rev-parse', 'HEAD'], { cwd: worktree }).stdout.trim()
       || existing.ownership.source?.source_digest !== trackedSourceDigest(worktree));
@@ -211,7 +182,6 @@ async function createOrReusePreview(options) {
       wouldCopyDb: false,
       wouldProjectDb: !existing,
       wouldStart: !existing || Boolean(refresh),
-      wouldAdopt: Boolean(existing && !existing.ownership.lifecycle),
       projection: {
         logs: "all rows from 24h plus warn/error rows from 7d",
         conversations: "whole 7d-active/starred/session-linked/referenced/newest-per-project conversations",
@@ -226,7 +196,7 @@ async function createOrReusePreview(options) {
 
   if (mode === "current-worktree") {
     worktree = repoRoot;
-    const existing = await healthyExistingPreview(branch, { worktree, options, verifyPublic: options.effects?.verifyPublic });
+    const existing = await healthyExistingPreview(branch, { worktree, verifyPublic: options.effects?.verifyPublic });
     if (existing) {
       if (options.artifactVersion) throw new Error("Refusing agents review seed: preview is already running; use --force-new for a pre-start seed.");
       const currentHead = git(["rev-parse", "HEAD"], { cwd: worktree }).stdout.trim();
@@ -245,7 +215,7 @@ async function createOrReusePreview(options) {
   } else {
     const selectedWorktree = worktreeForBranch(repoRoot, branch);
     const existing = !options.forceNew
-      ? await healthyExistingPreview(branch, { worktree: selectedWorktree, options, verifyPublic: options.effects?.verifyPublic })
+      ? await healthyExistingPreview(branch, { worktree: selectedWorktree, verifyPublic: options.effects?.verifyPublic })
       : null;
     if (existing && !options.dryRun) {
       if (options.artifactVersion) throw new Error("Refusing agents review seed: preview is already running; use --force-new for a pre-start seed.");
@@ -286,28 +256,19 @@ async function createOrReusePreview(options) {
     if (!fs.existsSync(prerequisite)) throw new Error(`Preview gateway prerequisite is missing: ${prerequisite}`);
   }
   bunRuntime(repoRoot);
-  fs.mkdirSync(preview.root, { recursive: true });
-  if (fs.existsSync(preview.metadata)) {
-    const active = await previewConsumerReason(readJsonFile(preview.metadata) ?? {}, preview.root);
-    if (active) throw new Error(`Existing preview has an active consumer but failed reuse validation: ${active}. No relaunch or cleanup occurred.`);
-    throw new Error(`Stopped preview material requires finalization before relaunch: ${preview.root}`);
-  }
-  if (fs.readdirSync(preview.root).length) throw new Error(`Unclassified preview material prevents launch: ${preview.root}`);
-  const preStartCleanup = { entries: [], reason: 'Other preview runs retain their own custody' };
+  const current = inspectPreview(preview.root);
+  if (current.state === 'running') throw new Error(`A preview is already running at ${preview.root}. Discard it before launching another.`);
+  if (current.state !== 'absent') await options.preview.discard();
 
   const dbCopy = path.join(preview.root, `mandible-${formatDateTimeForFile(new Date())}.db`);
   const allocation = assertPreviewAllocation(preview.root, sourceDb);
-  const ownership = createOwnedRun({ root: preview.root, instanceId: `preview-${createHash("sha256").update(preview.root).digest("hex").slice(0, 16)}`, ...owner,
-    disposable: options.disposableFixture, outputs: previewOwnedOutputs(path.basename(dbCopy)).map(output => ({ ...output, kind: "generated" })) });
+  fs.mkdirSync(preview.root);
+  const ownership = createOwnedRun({ root: preview.root, instanceId: previewInstanceId(preview.root), ...owner, disposable: true, outputs: [] });
   ownership.allocation = allocation;
-  ownership.lifecycle = { phase: 'allocating', teardown: false };
+  ownership.lifecycle = { phase: 'allocating' };
   ownership.consumers = [];
-  ownership.acquisition = { hostRoot: worktreeHostRoot, ownerBranch: git(['branch', '--show-current'], { cwd: fs.existsSync(worktree) ? worktree : repoRoot }).stdout.trim(),
-    worktree: { path: worktree, branch, base: protectedBranch, created: !fs.existsSync(worktree), state: 'pending' } };
   saveOwnedMetadata(preview.metadata, { branch, worktree, previewRoot: preview.root, sourceDb, db: dbCopy, ownership });
   if (mode !== 'current-worktree') worktree = ensureIntegrationWorktree(repoRoot, worktreeHostRoot, branch, protectedBranch, options);
-  const worktreeStat = fs.lstatSync(worktree);
-  ownership.acquisition.worktree = { ...ownership.acquisition.worktree, path: worktree, state: 'acquired', identity: { dev: worktreeStat.dev, ino: worktreeStat.ino } };
   ownership.revision++;
   saveOwnedMetadata(preview.metadata, { branch, worktree, previewRoot: preview.root, sourceDb, db: dbCopy, ownership });
   if (!options.noBuild) {
@@ -340,58 +301,50 @@ async function createOrReusePreview(options) {
   });
   fs.writeFileSync(stdoutLog, "");
   fs.writeFileSync(stderrLog, "");
-  ownership.lifecycle = { ...ownership.lifecycle, phase: 'registering', registration: null, priorRegistration: null };
+  ownership.lifecycle = { ...ownership.lifecycle, phase: 'registering', registration: null };
   const creating = { branch, worktree, previewRoot: preview.root, sourceDb, db: dbCopy, pidFile, port: null, instanceEnv: null, runScript, stdoutLog, stderrLog, ownership };
-  let health;
-  try {
-    const { port } = await claimPreviewRegistration({ home: mandibleHome(), runId: ownership.runId, ports: options.port ? [options.port] : previewPorts(),
-      intend: port => {
-        creating.port = port;
-        creating.instanceEnv = previewInstanceEnv({ port, dbCopy, sourceDb, pidFile, generation: currentHead });
-        ownership.lifecycle.registration = previewRegistration(creating.instanceEnv);
-        ownership.revision++;
-        saveOwnedMetadata(preview.metadata, creating);
-        return ownership.lifecycle.registration;
-      },
-      reload: token => (options.effects?.reloadGateway ?? reloadLocalFrontDoor)(token) });
-    writeRunScript(runScript, { worktree, port, dbCopy, sourceDb, pidFile, nodePath: bunRuntime(worktree), stdoutLog, stderrLog, generation: currentHead });
-    ownership.outputs = previewOwnedOutputs(path.basename(dbCopy), previewLogSegments(dbCopy)).map(output => ({ ...output, disposition: "pending" }));
-    ownership.state = "active";
-    ownership.revision += 1;
-    saveOwnedMetadata(preview.metadata, creating);
-    await startPreviewProcess({
-      runScript,
-      worktree,
-      port,
+  const { port } = await claimPreviewRegistration({ home: mandibleHome(), runId: ownership.runId, ports: options.port ? [options.port] : previewPorts(),
+    intend: port => {
+      creating.port = port;
+      creating.instanceEnv = previewInstanceEnv({ port, dbCopy, sourceDb, pidFile, generation: currentHead });
+      ownership.lifecycle.registration = previewRegistration(creating.instanceEnv);
+      ownership.revision++;
+      saveOwnedMetadata(preview.metadata, creating);
+      return ownership.lifecycle.registration;
+    },
+    reload: token => (options.effects?.reloadGateway ?? reloadLocalFrontDoor)(token) });
+  writeRunScript(runScript, { worktree, port, dbCopy, sourceDb, pidFile, nodePath: bunRuntime(worktree), stdoutLog, stderrLog, generation: currentHead });
+  ownership.state = "active";
+  ownership.revision += 1;
+  saveOwnedMetadata(preview.metadata, creating);
+  await startPreviewProcess({
+    runScript,
+    worktree,
+    port,
+    dbCopy,
+    sourceDb,
+    pidFile,
+    stdoutLog,
+    stderrLog,
+    metadata: creating,
+  });
+  const health = await waitForPreviewReadiness(
+    port,
+    {
+      head: currentHead,
       dbCopy,
       sourceDb,
-      pidFile,
-      stdoutLog,
-      stderrLog,
-      metadata: creating,
-    });
-    health = await waitForPreviewReadiness(
-      port,
-      {
-        head: currentHead,
-        dbCopy,
-        sourceDb,
-        previewRoot: preview.root,
-      },
-      HEALTH_TIMEOUT_MS,
-      stderrLog,
-    );
-    await (options.effects?.verifyPublic ?? verifyPublicPreview)(creating);
-    if (git(['rev-parse', 'HEAD'], { cwd: worktree }).stdout.trim() !== ownership.source.commit
-      || trackedSourceDigest(worktree) !== ownership.source.source_digest) throw new Error('Candidate source changed during preview launch');
-    ownership.lifecycle.phase = 'ready';
-    ownership.revision++;
-  } catch (error) {
-    ownership.lifecycle.phase = 'failed'; ownership.lifecycle.failure = String(error);
-    saveOwnedMetadata(preview.metadata, creating);
-    throw error;
-  }
-  const { port, instanceEnv } = creating;
+      previewRoot: preview.root,
+    },
+    HEALTH_TIMEOUT_MS,
+    stderrLog,
+  );
+  await (options.effects?.verifyPublic ?? verifyPublicPreview)(creating);
+  if (git(['rev-parse', 'HEAD'], { cwd: worktree }).stdout.trim() !== ownership.source.commit
+    || trackedSourceDigest(worktree) !== ownership.source.source_digest) throw new Error('Candidate source changed during preview launch');
+  ownership.lifecycle.phase = 'ready';
+  ownership.revision++;
+  const { instanceEnv } = creating;
   replaceSymlink(dbCopy, path.join(preview.root, "current.db"));
   const metadata = {
     ok: true,
@@ -407,7 +360,6 @@ async function createOrReusePreview(options) {
     projection,
     userPreferencesSeed,
     agentsReview,
-    preStartCleanup,
     instanceEnv,
     previewRoot: preview.root,
     pidFile,
@@ -425,7 +377,7 @@ async function createOrReusePreview(options) {
 
 async function seedBriefingDemo(options) {
   const custody = validateBriefingDemoCustody();
-  return withOwnedRunLock(custody.previewRoot, () => seedBriefingDemoLocked(options, custody));
+  return withPreviewLock(custody.previewRoot, () => seedBriefingDemoLocked(options, custody));
 }
 
 async function seedBriefingDemoLocked(options, custody) {
@@ -653,82 +605,8 @@ function buildServer(worktree) {
   run(bunRuntime(worktree), [compiler, "-p", path.join(worktree, "tsconfig.json")], { cwd: worktree });
 }
 
-export async function cleanupPreviewCache(options) {
-  const root = previewBaseDir(options.previewBaseDir);
-  const legacyLaunchdCleanup = inspectLegacyPreviewJobs();
-  const report = {
-    ok: true,
-    status: options.apply ? "applied" : "dry-run",
-    previewBaseDir: root,
-    apply: options.apply,
-    legacyLaunchdCleanup,
-    reclaimedBytes: 0,
-    reclaimableBytes: 0,
-    entries: [],
-  };
-
-  if (!fs.existsSync(root)) {
-    return report;
-  }
-
-  const rootEntries = fs.readdirSync(root, { withFileTypes: true }).slice(0, 64);
-  const passDeadline = Date.now() + 5_000;
-  const protectedDbPaths = new Set();
-
-  for (const dirent of rootEntries) {
-    if (Date.now() >= passDeadline) { report.hasMore = true; break; }
-    const entryPath = path.join(root, dirent.name);
-    if (dirent.isDirectory()) {
-      if (path.resolve(entryPath) === path.resolve(options.excludeRoot ?? "/" ) || dirent.name.startsWith(".")) continue;
-      let entry;
-      try { entry = await withOwnedRunLock(entryPath, () => analyzePreviewDirForCleanup(entryPath, options.apply)); }
-      catch (error) { entry = { path: entryPath, action: "skip", reason: String(error), bytes: 0 }; }
-      report.entries.push(entry);
-      for (const dbPath of [entry.metadataDb, entry.currentDb]) {
-        addProtectedSnapshotPaths(protectedDbPaths, dbPath);
-      }
-      report.reclaimableBytes += entry.bytes ?? 0;
-      report.reclaimedBytes += entry.reclaimedBytes ?? 0;
-      await new Promise(resolve => setImmediate(resolve));
-    }
-  }
-
-  for (const dirent of rootEntries) {
-    const entryPath = path.join(root, dirent.name);
-    if (dirent.isFile() && DB_SNAPSHOT_ARTIFACT_PATTERN.test(dirent.name)) {
-      const bytes = fs.statSync(entryPath).size;
-      if (protectedDbPaths.has(canonicalPath(entryPath))) {
-        report.entries.push({
-          path: entryPath,
-          kind: "root-db",
-          action: "skip",
-          reason: "root-level preview database is referenced by preview metadata or current.db",
-          bytes: 0,
-        });
-        continue;
-      }
-      const entry = {
-        path: entryPath,
-        kind: "root-db",
-        action: "skip",
-        reason: "unowned snapshot requires explicit disposition",
-        bytes: 0,
-      };
-      report.entries.push(entry);
-
-    }
-  }
-
-  report.reclaimable = formatBytes(report.reclaimableBytes);
-  report.reclaimed = formatBytes(report.reclaimedBytes);
-  return report;
-}
-
 function parseArgs(argv, commandName) {
-  if (["finalize", 'teardown', 'stop', 'status', 'refresh'].includes(commandName)) return parseFinalizeArgs(argv);
-  if (commandName === "cleanup") {
-    return parseCleanupArgs(argv);
-  }
+  if (LIFECYCLE_REQUIRED[commandName]) return parseLifecycleArgs(argv);
   if (commandName === "seed-briefing-demo") {
     return parseSeedBriefingDemoArgs(argv);
   }
@@ -744,7 +622,6 @@ function parseArgs(argv, commandName) {
     pairBrowser: false,
     port: null,
     artifactVersion: null,
-    disposableFixture: false,
     ownerProject: null,
     ownerWorkUnit: null,
   };
@@ -758,7 +635,6 @@ function parseArgs(argv, commandName) {
     switch (arg) {
       case '--native': options.native = true; break;
       case '--new-instance': options.newInstance = true; break;
-      case "--disposable-fixture": options.disposableFixture = true; break;
       case "--owner-project": options.ownerProject = requireValue(argv, ++index, arg); break;
       case "--owner-work-unit": options.ownerWorkUnit = requireValue(argv, ++index, arg); break;
       case "--branch":
@@ -802,43 +678,23 @@ function parseArgs(argv, commandName) {
   return options;
 }
 
-function parseFinalizeArgs(argv) {
-  const options = { help: false, json: false, converged: false };
-  const fields = { '--run-id': 'runId', "--root": "root", "--revision": "revision", "--outcome": "outcome", "--disposition": "disposition", "--destination": "destination", "--summary": "summary", "--review-by": "reviewBy", "--transfer-reference": "transferReference" };
+function parseLifecycleArgs(argv) {
+  const options = { help: false, json: false };
+  const fields = { '--run-id': 'runId', "--root": "root", "--revision": "revision" };
   for (let i = 0; i < argv.length; i++) {
     if (argv[i] === "--help" || argv[i] === "-h") options.help = true;
     else if (argv[i] === "--json") options.json = true;
-    else if (argv[i] === "--converged") options.converged = true;
     else if (fields[argv[i]]) options[fields[argv[i]]] = requireValue(argv, ++i, argv[i - 1]);
-    else throw new Error(`Unknown finalization option: ${argv[i]}`);
+    else throw new Error(`Unknown lifecycle option: ${argv[i]}`);
   }
   return options;
 }
 
 export async function previewStatus(options) {
   if (!options.root) throw new Error('status requires --root and --run-id');
-  const root = path.resolve(expandHome(options.root));
-  return withOwnedRunLock(root, () => {
-    const selected = selectedPreviewRun(options, root);
-    return { ...selected, ok: true,
-      status: selected.receipt ? selected.cleanup : selected.ownership.lifecycle?.phase
-        ?? (selected.ownership.legacyAdoption ? 'adopting-owned-runtime' : 'legacy-owned-runtime'),
-      handle: { root, runId: options.runId } };
-  });
-}
-
-export async function stopPreview(options) {
-  if (!options.root || options.revision === undefined) throw new Error('stop requires --root, --run-id and --revision');
-  const root = path.resolve(expandHome(options.root));
-  return withOwnedRunLock(root, async () => {
-    const metadata = selectedPreviewRun(options, root);
-    if (metadata.receipt) return { ok: metadata.cleanup === 'completed', status: 'cleaned', ...metadata };
-    if (!metadata.ownership.lifecycle) throw new Error('Adopt legacy runtime custody through supported setup or exact refresh before stopping the preview');
-    metadata.ownership.lifecycle.phase = 'stopping';
-    persistPreview(metadata);
-    await retirePreviewRuntime(metadata, { cleanupChildren: false });
-    return { ...metadata, ok: true, status: 'stopped', handle: ownedRunHandle(metadata) };
-  });
+  return withPreview(options.root, preview => preview.state === 'absent'
+    ? { ok: true, status: 'absent', runId: options.runId }
+    : { ...exactPreviewRun(preview, options), ok: true, status: preview.state, handle: { root: preview.root, runId: options.runId } });
 }
 
 function previewWorkUnits(worktree, branch) {
@@ -859,21 +715,6 @@ function resolvePreviewOwner(worktree, branch, options) {
   return { project: project.id ?? project.project?.id, workUnit: active[0].id };
 }
 
-function previewLogSegments(dbPath) {
-  const db = new SqliteDatabase(dbPath, { readonly: true });
-  try {
-    const value = Number.parseInt(db.prepare("SELECT value FROM settings WHERE key = 'stderr_rotation_keep_segments'").get()?.value ?? "5", 10);
-    return Number.isFinite(value) && value > 0 ? value : 5;
-  } finally { db.close(); }
-}
-
-function previewOwnedOutputs(dbName, keepSegments = 5) {
-  const interactive = [dbName, `${dbName}-wal`, `${dbName}-shm`, `${dbName}.manifest.json`, "artifacts", "chat-attachments", "rich-briefing-demo-artifacts", "agents-review-artifacts", "settings", "config", "conversations", "agent-rpc", "operational", "operational-logs.db", "operational-logs.db-wal", "operational-logs.db-shm", "backups"];
-  const generated = [".snapshot-work", "stdout.log", "stderr.log", "run.sh", "mandible.pid", "cli", "preview-browser-enrollment.json", "current.db"];
-  for (let segment = 1; segment <= keepSegments; segment++) generated.push(`stdout.log.${segment}`, `stderr.log.${segment}`);
-  return [...interactive.map(path => ({ path, kind: "interactive" })), ...generated.map(path => ({ path, kind: "generated" }))];
-}
-
 /**
  * Admit a preview when the volume keeps its free-space floor after this
  * preview's own upper bound: the source ledger and conversation cache it copies.
@@ -882,12 +723,12 @@ export function assertPreviewAllocation(root, sourceDb, options = {}) {
   if (!fs.statSync(sourceDb).isFile()) throw new Error("Preview source database must be a file");
   const sourceCache = options.sourceCache ?? sourceConversationStructureCachePath(sourceDb);
   const requiredBytes = sqliteFamilyBytes(sourceDb) + sqliteFamilyBytes(sourceCache) + PREVIEW_SPACE_MARGIN_BYTES;
-  const { availableBytes, capacityBytes } = volumeSpace(root, options.volume);
+  const { availableBytes, capacityBytes } = volumeSpace(path.dirname(root), options.volume);
   const floorBytes = freeSpaceFloorBytes(capacityBytes);
   if (availableBytes - requiredBytes < floorBytes) {
     throw new Error(`Preview allocation refused (${PREVIEW_SPACE_POLICY}): this preview needs up to ${formatBytes(requiredBytes)}, `
       + `and ${formatBytes(availableBytes)} available would fall below the free-space floor of ${formatBytes(floorBytes)}. `
-      + `Existing previews: ${describePreviewRoots(path.dirname(root))}. Finalize blocked preview owners before allocating; protected material is preserved.`);
+      + `Existing previews: ${describePreviewRoots(path.dirname(root))}. Discard a preview you no longer need, or free space elsewhere.`);
   }
   return { schema: PREVIEW_SPACE_POLICY, requiredBytes, availableBytes, floorBytes };
 }
@@ -914,41 +755,6 @@ function parseSeedBriefingDemoArgs(argv) {
   return options;
 }
 
-function parseCleanupArgs(argv) {
-  const options = {
-    apply: false,
-    help: false,
-    json: false,
-    previewBaseDir: null,
-  };
-
-  for (let index = 0; index < argv.length; index += 1) {
-    const arg = argv[index];
-    switch (arg) {
-      case "--apply":
-        options.apply = true;
-        break;
-      case "--dry-run":
-        options.apply = false;
-        break;
-      case "--help":
-      case "-h":
-        options.help = true;
-        break;
-      case "--json":
-        options.json = true;
-        break;
-      case "--preview-base-dir":
-        options.previewBaseDir = requireValue(argv, ++index, arg);
-        break;
-      default:
-        throw new Error(`Unknown argument: ${arg}`);
-    }
-  }
-
-  return options;
-}
-
 function requireValue(argv, index, flag) {
   const value = argv[index];
   if (!value || value.startsWith("--")) {
@@ -959,7 +765,7 @@ function requireValue(argv, index, flag) {
 
 function printUsage(commandName = "preview") {
   if (LIFECYCLE_REQUIRED[commandName]) {
-    console.log(`Usage: ${lifecycleSynopsis(commandName)}\nLive mutations require the current revision. Stop retains interactive data. Teardown/finalize stops exact consumers, retires the public route and removes disposed bytes. Completed teardown retries resolve the retained exact run receipt.`);
+    console.log(`Usage: ${lifecycleSynopsis(commandName)}\nRefresh requires the current revision, and discards the preview if its daemon cannot be brought back. Discard stops the preview and removes everything its launch created; the worktree stays.`);
     return;
   }
   if (commandName === "seed-agents-review") {
@@ -978,25 +784,6 @@ branch's launcher-owned preview copy after validating metadata custody.
 `);
     return;
   }
-  if (commandName === "cleanup") {
-    console.log(`Usage: bun run iab-preview -- cleanup [options]
-
-Clean stale Mandible IAB preview cache entries.
-
-Options:
-  --dry-run             Report cleanup candidates without deleting them. This is the default.
-  --apply               Delete cleanup candidates.
-  --json                Print machine-readable result JSON.
-  --preview-base-dir P  Override the preview cache root. Defaults to MANDIBLE_PREVIEW_BASE_DIR or ~/.cache/mandible/previews.
-  -h, --help            Show this help.
-
-Cleanup removes only exact disposed outputs of a terminal owned run with a saved
-compact outcome. Active, interactive, legacy and unclassified material is preserved.
-Use finalize to account for stopped preview material before cleanup.
-`);
-    return;
-  }
-
   console.log(`Usage: bun run iab-preview -- [options]
 
 Create or reuse an isolated Mandible preview instance.
@@ -1015,7 +802,6 @@ Options:
   --no-build       Skip frozen dependency installation and Bun build.
   --native         Build and open the matching isolated native application.
   --new-instance   Explicitly acquire another native consumer.
-  --disposable-fixture  Explicitly declare automated fixture mutations disposable.
   --owner-project <id>  Canonical owning project.
   --owner-work-unit <id>  Exact delivery work unit.
   --pair-browser   Mint one bounded pairing URL for a new browser profile.
@@ -1023,7 +809,7 @@ Options:
   -h, --help       Show this help.
 
 Lifecycle commands, for a run created above (its result's handle gives the root and run id; status gives the current revision):
-${['status', 'stop', 'refresh', 'teardown'].map((name) => `  ${lifecycleSynopsis(name)}`).join('\n')}
+${Object.keys(LIFECYCLE_REQUIRED).map((name) => `  ${lifecycleSynopsis(name)}`).join('\n')}
   Run any of them with --help for details.
 
 Default integration branch:
@@ -1034,17 +820,6 @@ Default integration branch:
 function printResult(result, json) {
   if (json) {
     console.log(JSON.stringify(result, null, 2));
-    return;
-  }
-
-  if (result.previewBaseDir) {
-    console.log(`Mandible IAB preview cleanup ${result.status}`);
-    console.log(`Preview cache: ${result.previewBaseDir}`);
-    console.log(`Reclaimable: ${result.reclaimable ?? formatBytes(result.reclaimableBytes ?? 0)}`);
-    if (result.apply) console.log(`Reclaimed: ${result.reclaimed ?? formatBytes(result.reclaimedBytes ?? 0)}`);
-    for (const entry of result.entries ?? []) {
-      console.log(`${entry.action}: ${entry.path} (${formatBytes(entry.bytes ?? 0)}) - ${entry.reason}`);
-    }
     return;
   }
 
@@ -1124,12 +899,6 @@ function worktreeForBranch(repoRoot, branch) {
   return null;
 }
 
-function branchExists(repoRoot, branch) {
-  return spawnSync("git", ["show-ref", "--verify", "--quiet", `refs/heads/${branch}`], {
-    cwd: repoRoot,
-  }).status === 0;
-}
-
 /**
  * Which preview-contract environment variables a recorded instance is missing or
  * has wrong.
@@ -1165,23 +934,14 @@ export async function healthyExistingPreview(branch, expected = {}) {
   if (!metadata.port) return null;
 
   const readiness = await readPreviewReadiness(metadata.port);
-  if (!readiness.ok) return refuseLivePreviewReuse(metadata, preview.root, readiness.reason);
+  if (!readiness.ok) return refuseLivePreviewReuse(preview.root, readiness.reason);
   const { health } = readiness;
-  if (!metadata.ownership || !ownedRunIdentityMatches(preview.root, metadata.ownership)) return refuseLivePreviewReuse(metadata, preview.root, 'owned run lifecycle is not ready: identity is not verified');
-  if (!hasExpectedPreviewFileRpc(metadata, health, preview.root)) return refuseLivePreviewReuse(metadata, preview.root, "file-RPC custody does not match the selected preview root");
+  if (!metadata.ownership || !ownedRunIdentityMatches(preview.root, metadata.ownership)) return refuseLivePreviewReuse(preview.root, 'owned run lifecycle is not ready: identity is not verified');
+  if (!hasExpectedPreviewFileRpc(metadata, health, preview.root)) return refuseLivePreviewReuse(preview.root, "file-RPC custody does not match the selected preview root");
   validatePreviewIdentity(metadata, preview, branch, expected.worktree);
   const drift = previewInstanceEnvDrift(metadata, preview.root);
-  if (!hasExpectedPreviewPolicy(health) || drift.length > 0) return refuseLivePreviewReuse(metadata, preview.root, `instance policy or environment differs: ${drift.join(", ") || describePreviewPolicy(health)}`);
-  if (metadata.ownership && !metadata.ownership.lifecycle) {
-    if (expected.readOnly) {
-      if (metadata.ownership.state !== 'active') return refuseLivePreviewReuse(metadata, preview.root, 'legacy owner is not active');
-      await (expected.verifyPublic ?? verifyPublicPreview)(metadata);
-      return { ...metadata, health, inspectionOnly: true };
-    }
-    await ensurePreviewLifecycle(metadata, preview, expected.options ?? {}, health);
-  }
-  if (!metadata.ownership || !ownedRunIdentityMatches(preview.root, metadata.ownership)
-    || metadata.ownership.lifecycle?.teardown || metadata.ownership.lifecycle?.phase !== 'ready') return refuseLivePreviewReuse(metadata, preview.root, 'owned run lifecycle is not ready');
+  if (!hasExpectedPreviewPolicy(health) || drift.length > 0) return refuseLivePreviewReuse(preview.root, `instance policy or environment differs: ${drift.join(", ") || describePreviewPolicy(health)}`);
+  if (metadata.ownership.lifecycle?.phase !== 'ready') return refuseLivePreviewReuse(preview.root, 'owned run lifecycle is not ready');
   const launch = metadata.ownership.lifecycle.launch;
   const identity = launch?.pid ? processIdentity(launch.pid) : null;
   if (!identity || identity.slice(0, 24) !== launch.startedAt || readPidFile(metadata.pidFile) !== launch.pid
@@ -1195,140 +955,65 @@ export async function healthyExistingPreview(branch, expected = {}) {
   };
 }
 
-async function refuseLivePreviewReuse(metadata, root, reason) {
-  const active = await previewConsumerReason(metadata, root);
-  if (active) throw new Error(`Existing preview is active but cannot be reused: ${reason}; ${active}. No relaunch or cleanup occurred.`);
+function refuseLivePreviewReuse(root, reason) {
+  if (inspectPreview(root).state === 'running') throw new Error(`Existing preview is running but cannot be reused: ${reason}. Discard it before launching another.`);
   return null;
 }
 
 export async function refreshPreview(options) {
   if (!options.root || options.revision === undefined) throw new Error("refresh requires --root, --run-id and --revision");
-  const root = path.resolve(expandHome(options.root));
-  return withOwnedRunLock(root, async token => {
-    const existing = selectedPreviewRun(options, root);
-    if (existing.receipt) throw new Error("Retired preview cannot refresh; finish its teardown");
-    await ensurePreviewLifecycle(existing, previewPaths(existing.branch), { ...options, lifecycleLockToken: token });
-    if (existing.ownership.lifecycle.teardown) throw new Error("Retired preview cannot refresh; finish its teardown");
-    return refreshExistingPreview(existing, { branch: existing.branch, worktree: existing.worktree, mode: existing.mode,
-      currentHead: git(["rev-parse", "HEAD"], { cwd: existing.worktree }).stdout.trim(), options });
-  });
+  return withPreview(options.root, async preview => {
+    const existing = exactPreviewRun(preview, options);
+    if (preview.state !== 'running') throw new Error(`Only a running preview can refresh, and ${preview.reason}. Launch it again.`);
+    return discardUnlessRunning(preview, () => refreshExistingPreview(existing, { branch: existing.branch, worktree: existing.worktree, mode: existing.mode,
+      currentHead: git(["rev-parse", "HEAD"], { cwd: existing.worktree }).stdout.trim(), options }));
+  }, options.effects);
 }
 
-async function ensurePreviewLifecycle(metadata, preview, options, observedHealth = null) {
-  if (metadata.ownership.lifecycle) return metadata;
-  if (!options.lifecycleLockToken) throw new Error('Legacy owned preview requires supported setup or exact refresh to prove and adopt its runtime custody');
-  if (!ownedRunIdentityMatches(preview.root, metadata.ownership) || metadata.previewRoot !== metadata.ownership.root) throw new Error('Legacy preview root identity differs');
-  validatePreviewIdentity(metadata, preview, metadata.branch, metadata.worktree);
-  const registeredWorktree = worktreeForBranch(metadata.worktree, metadata.branch);
-  if (!registeredWorktree || canonicalPath(registeredWorktree) !== canonicalPath(metadata.worktree)
-    || git(['branch', '--show-current'], { cwd: metadata.worktree }).stdout.trim() !== metadata.branch) throw new Error('Legacy preview branch/worktree registration differs');
-  const owner = options.effects?.resolveOwner ? await options.effects.resolveOwner(metadata.worktree, metadata.branch)
-    : resolvePreviewOwner(metadata.worktree, metadata.branch, options);
-  if (owner.project !== metadata.ownership.project || owner.workUnit !== metadata.ownership.workUnit) throw new Error('Legacy preview project/work-unit custody differs');
-  const readiness = observedHealth ? { ok: true, health: observedHealth } : await readPreviewReadiness(metadata.port);
-  const health = readiness.health;
-  const generation = metadata.instanceEnv?.MANDIBLE_BACKEND_GENERATION;
-  const matchesObserved = health => hasExpectedPreviewReadiness(health, {
-    head: generation, dbCopy: metadata.db, sourceDb: metadata.sourceDb, previewRoot: preview.root,
-  }) && health.instance.instance_id === metadata.ownership.instanceId
-    && health.instance.backend_generation === generation
-    && health.instance.installation_id === metadata.instanceEnv.MANDIBLE_INSTALLATION_ID
-    && health.instance.public_origin === metadata.instanceEnv.MANDIBLE_PUBLIC_ORIGIN;
-  if (!readiness.ok || !matchesObserved(health)
-    || metadata.health?.startup_commit?.hash !== generation || health.instance?.instance_id !== metadata.ownership.instanceId
-    || metadata.ownership.source && metadata.ownership.source.commit !== generation) throw new Error('Legacy preview observed generation or policy differs from retained evidence');
-  validateRefreshContract({ ...metadata, health }, preview, { branch: metadata.branch, worktree: metadata.worktree, currentHead: generation });
-  const pid = readPidFile(metadata.pidFile);
-  if (!pid || metadata.restartLifecycle?.mechanism !== 'detached-child' || metadata.restartLifecycle.launcherPid !== pid) throw new Error('Legacy preview lacks matching detached launch/PID evidence');
-  const identity = processIdentity(pid);
-  if (!identity) throw new Error('Legacy preview recorded daemon is no longer live');
-  const launch = { pid, identity, startedAt: identity.slice(0, 24), runScript: metadata.runScript,
-    runtime: bunRuntime(metadata.worktree), worktree: metadata.worktree };
-  const runScript = fs.readFileSync(metadata.runScript, 'utf8');
-  if (fs.lstatSync(metadata.runScript).isSymbolicLink() || !runScript.includes(`cd ${shellQuote(metadata.worktree)}`)
-    || !runScript.includes(`${shellQuote(launch.runtime)} src/index.ts`)
-    || !runScript.includes(`MANDIBLE_BACKEND_GENERATION=${shellQuote(generation)}`)) throw new Error('Legacy preview run script does not prove its retained launch context');
-  const verifyRuntime = async () => {
-    if (processIdentity(pid) !== identity || readPidFile(metadata.pidFile) !== pid || fs.readFileSync(metadata.runScript, 'utf8') !== runScript
-      || !identity.includes(launch.runtime) || !identity.includes('src/index.ts')) throw new Error('Legacy preview process/start identity changed');
-    const cwd = run('lsof', ['-a', '-p', String(pid), '-d', 'cwd', '-Fn']).stdout.split('\n').find(line => line.startsWith('n'))?.slice(1);
-    const listeners = run('lsof', ['-a', '-p', String(pid), `-iTCP:${metadata.port}`, '-sTCP:LISTEN', '-Fp']).stdout
-      .split('\n').filter(line => line.startsWith('p'));
-    if (!cwd || canonicalPath(cwd) !== canonicalPath(metadata.worktree)
-      || listeners.length !== 1 || listeners[0] !== `p${pid}`) throw new Error('Legacy preview listener or launch worktree differs');
-    const fresh = await readPreviewReadiness(metadata.port);
-    if (!fresh.ok || !matchesObserved(fresh.health)) throw new Error('Legacy preview health changed during adoption proof');
-    await (options.effects?.verifyPublic ?? verifyPublicPreview)(metadata);
-  };
-  return adoptLegacyPreview(metadata, { token: options.lifecycleLockToken, home: mandibleHome(), runtime: { commit: generation, launch },
-    registration: previewRegistration(metadata.instanceEnv), verifyRuntime,
-    nativeBase: options.effects?.nativeBase ?? nativePreviewBaseDir(), effects: options.effects });
-}
-
+/** Runs under the preview's lock. The running daemon is untouched until the new build is ready. */
 async function refreshExistingPreview(existing, details) {
   assertCommittedSource(details.worktree);
   const preview = previewPaths(details.branch);
+  const { effects } = details.options;
   if (!existing.ownership || !ownedRunIdentityMatches(preview.root, existing.ownership)) throw new Error("Refresh requires exact owned run custody");
   for (const consumer of existing.ownership.consumers ?? []) {
-    if (consumer.state !== 'released') await withOwnedRunLock(consumer.root, () => verifyPreviewConsumerStopped(consumer));
+    if (consumer.state !== 'released') await withPreviewLock(consumer.root, () => verifyPreviewConsumerStopped(consumer));
   }
   const validated = validateRefreshContract(existing, preview, details);
   const run = existing.ownership;
-  if (run.lifecycle.teardown) throw new Error("Teardown intent prevents refresh");
-  if (run.lifecycle.phase === 'refresh-failed') {
-    await stopPreviewProcess(existing);
-    await retirePreviewRegistration({ home: mandibleHome(), runId: run.runId,
-      registrations: [run.lifecycle.registration, run.lifecycle.refresh?.previous, run.lifecycle.refresh?.desired],
-      reload: details.options.effects?.reloadGateway ?? reloadLocalFrontDoor });
-    run.lifecycle.phase = 'failed-stopped';
-    persistPreview(existing);
-  }
-  const previous = ['failed-stopped', 'retired'].includes(run.lifecycle.phase) ? null : run.lifecycle.registration;
+  if (effects?.build) await effects.build(details.worktree);
+  else runBun(details.worktree, ["run", "--bun", "build"]);
+  const source = JSON.parse(fs.readFileSync(path.join(details.worktree, "dist", "build-revision.json"), "utf8"));
+  if (source.commit !== details.currentHead || source.source_digest !== trackedSourceDigest(details.worktree)) throw new Error("Source changed during refresh build");
   delete existing.message;
   delete existing.previousStartupCommit;
   delete existing.refreshedAt;
   existing.status = 'refreshing'; existing.ok = false;
-  run.lifecycle.phase = "building";
-  persistPreview(existing);
-  if (details.options.effects?.build) await details.options.effects.build(details.worktree);
-  else runBun(details.worktree, ["run", "--bun", "build"]);
-  const source = JSON.parse(fs.readFileSync(path.join(details.worktree, "dist", "build-revision.json"), "utf8"));
-  if (source.commit !== details.currentHead || source.source_digest !== trackedSourceDigest(details.worktree)) throw new Error("Source changed during refresh build");
-  const registration = previewRegistration(validated.instanceEnv);
-  run.lifecycle.refresh = { previous, desired: registration, source };
-  run.lifecycle.phase = "refresh-stopping";
+  run.lifecycle.phase = "refreshing";
   persistPreview(existing);
   await stopPreviewProcess(existing);
+  const previous = run.lifecycle.registration;
+  const registration = previewRegistration(validated.instanceEnv);
   existing.instanceEnv = validated.instanceEnv;
   run.source = source;
   run.lifecycle.registration = registration;
-  run.lifecycle.phase = "refresh-registering";
   persistPreview(existing);
-  try {
-    await reconcileRegistration(existing, previous, registration, details.options.effects?.reloadGateway);
-    writeRunScript(validated.runScript, { ...validated, worktree: details.worktree, nodePath: bunRuntime(details.worktree), generation: details.currentHead });
-    const started = await startPreviewProcess({ ...validated, worktree: details.worktree, metadata: existing });
-    const health = await waitForPreviewReadiness(validated.port, { head: details.currentHead, dbCopy: validated.dbCopy,
-      sourceDb: validated.sourceDb, previewRoot: preview.root }, HEALTH_TIMEOUT_MS, validated.stderrLog);
-    await (details.options.effects?.verifyPublic ?? verifyPublicPreview)(existing);
-    if (git(['rev-parse', 'HEAD'], { cwd: details.worktree }).stdout.trim() !== source.commit
-      || trackedSourceDigest(details.worktree) !== source.source_digest) throw new Error('Candidate source changed during refresh launch');
-    existing.health = health;
-    existing.status = "refreshed"; existing.ok = true;
-    existing.restartLifecycle = started;
-    existing.refreshedAt = new Date().toISOString();
-    run.lifecycle.phase = "ready"; run.state = "active";
-    persistPreview(existing);
-    return withBrowserReadyUrl(existing, { pairBrowser: details.options.pairBrowser });
-  } catch (error) {
-    existing.status = 'refresh-failed'; existing.ok = false;
-    run.lifecycle.phase = "refresh-failed"; run.lifecycle.failure = String(error);
-    persistPreview(existing);
-    const failures = [error];
-    try { await stopPreviewProcess(existing); } catch (failure) { failures.push(failure); }
-    try { await reconcileRegistration(existing, registration, null, details.options.effects?.reloadGateway); run.lifecycle.phase = "failed-stopped"; persistPreview(existing); } catch (failure) { failures.push(failure); }
-    throw new AggregateError(failures, "Refresh failed; interactive preview material retained for exact retry or teardown");
-  }
+  await reconcilePreviewRegistration({ home: mandibleHome(), runId: run.runId, expected: previous, desired: registration,
+    reload: effects?.reloadGateway ?? reloadLocalFrontDoor });
+  writeRunScript(validated.runScript, { ...validated, worktree: details.worktree, nodePath: bunRuntime(details.worktree), generation: details.currentHead });
+  const started = await startPreviewProcess({ ...validated, worktree: details.worktree, metadata: existing });
+  const health = await waitForPreviewReadiness(validated.port, { head: details.currentHead, dbCopy: validated.dbCopy,
+    sourceDb: validated.sourceDb, previewRoot: preview.root }, HEALTH_TIMEOUT_MS, validated.stderrLog);
+  await (effects?.verifyPublic ?? verifyPublicPreview)(existing);
+  if (git(['rev-parse', 'HEAD'], { cwd: details.worktree }).stdout.trim() !== source.commit
+    || trackedSourceDigest(details.worktree) !== source.source_digest) throw new Error('Candidate source changed during refresh launch');
+  existing.health = health;
+  existing.status = "refreshed"; existing.ok = true;
+  existing.restartLifecycle = started;
+  existing.refreshedAt = new Date().toISOString();
+  run.lifecycle.phase = "ready"; run.state = "active";
+  persistPreview(existing);
+  return withBrowserReadyUrl(existing, { pairBrowser: details.options.pairBrowser });
 }
 
 function validatePreviewIdentity(metadata, preview, branch, expectedWorktree) {
@@ -1412,39 +1097,13 @@ export async function withBrowserReadyUrl(preview, options = {}) {
   if (!origin) throw new Error("Preview metadata has no registered public origin.");
   const clean = {
     ...preview,
-    ...(preview.ownership ? { handle: ownedRunHandle(preview), receipt: path.join(path.dirname(preview.ownership.root), '.receipts', `${preview.ownership.runId}.json`) } : {}),
+    ...(preview.ownership ? { handle: ownedRunHandle(preview) } : {}),
     freshUrl: `${origin}/timeline?fresh=${Date.now()}`,
     browserEnrollment: "cookie-or-pairing",
   };
   return options.pairBrowser === true
     ? { ...clean, pairingUrl: clean.freshUrl, browserEnrollment: "interactive-pairing" }
     : clean;
-}
-
-async function analyzePreviewDirForCleanup(dirPath, apply) {
-  const metadataPath = path.join(dirPath, "metadata.json");
-  const metadata = readJsonFile(metadataPath);
-  const result = { path: dirPath, kind: "preview-dir", metadataDb: metadata?.db, currentDb: readSymlinkTarget(path.join(dirPath, "current.db")), bytes: 0 };
-  if (!metadata) return { ...result, action: "skip", reason: "missing or unreadable metadata; manual inspection required" };
-  const active = await previewConsumerReason(metadata, dirPath);
-  if (active) return { ...result, action: "skip-active", reason: active };
-  if (metadata.ownership?.lifecycle?.phase !== 'retired') return { ...result, action: 'skip', reason: 'Owned runtime/gateway retirement is pending or unrecorded; use exact teardown' };
-  return { ...result, ...cleanupOwnedRun(metadataPath, { apply }) };
-}
-
-function addProtectedSnapshotPaths(paths, dbPath) {
-  if (!dbPath) return;
-  const resolved = canonicalPath(dbPath);
-  paths.add(resolved);
-  if (!DB_SNAPSHOT_PATTERN.test(path.basename(resolved))) return;
-  for (const sidecarPath of snapshotSidecarPaths(resolved)) {
-    paths.add(sidecarPath);
-  }
-}
-
-function snapshotSidecarPaths(dbPath) {
-  return [`${dbPath}-wal`, `${dbPath}-shm`, `${dbPath}.manifest.json`]
-    .map((candidate) => canonicalPath(candidate));
 }
 
 function canonicalFuturePath(candidatePath) {
@@ -1609,33 +1268,6 @@ async function startPreviewProcess(details) {
   return { mechanism: "detached-child", launcherPid: child.pid ?? null };
 }
 
-function launchctlCommand() {
-  return process.env.MANDIBLE_IAB_PREVIEW_LAUNCHCTL ||
-    (process.platform === "darwin" && commandExists("launchctl") ? "launchctl" : null);
-}
-
-function inspectLegacyPreviewJobs() {
-  const launchctl = launchctlCommand();
-  if (!launchctl) return { supported: false, labels: [], booted: [] };
-
-  const listed = run(launchctl, ["list"], { allowFailure: true });
-  if (listed.status !== 0) {
-    return { supported: true, labels: [], booted: [], error: "launchctl list failed" };
-  }
-
-  const labels = [];
-  for (const line of String(listed.stdout ?? "").split(/\r?\n/)) {
-    const label = line.trim().split(/\s+/).pop();
-    if (label && LEGACY_PREVIEW_LABEL_PATTERN.test(label)) labels.push(label);
-  }
-  return { supported: true, labels, booted: [] };
-}
-
-function describeCommandResult(command, args, result) {
-  const output = [result.stderr?.trim(), result.stdout?.trim()].filter(Boolean).join("\n") || "no output";
-  return `${command} ${args.join(" ")} exited ${result.status ?? "without status"}: ${output}`;
-}
-
 function writeRunScript(runScript, details) {
   const env = previewInstanceEnv(details);
   fs.mkdirSync(env.MANDIBLE_ARTIFACT_DIR, { recursive: true, mode: 0o700 });
@@ -1666,12 +1298,7 @@ function previewIsolationEnv(previewRoot, sourceDb) {
     MANDIBLE_FILE_RPC_DIR: path.join(previewRoot, "agent-rpc"),
     MANDIBLE_CONFIG_DIR: path.join(previewRoot, "config"),
     // Keep preview client-auth secrets outside disposable cache output.
-    MANDIBLE_CLIENT_AUTH_DIR: path.join(
-      mandibleHome(),
-      "preview-authorities",
-      path.basename(previewRoot),
-      "client-auth",
-    ),
+    MANDIBLE_CLIENT_AUTH_DIR: path.join(previewOutsidePaths({ root: previewRoot }).authority, "client-auth"),
     MANDIBLE_PREVIEW_ROOT: previewRoot,
     MANDIBLE_ARTIFACT_DIR: artifactRoot,
     MANDIBLE_USER_PREFERENCES_DIR: path.join(previewRoot, "settings", "users"),
@@ -1680,10 +1307,8 @@ function previewIsolationEnv(previewRoot, sourceDb) {
     ),
     MANDIBLE_ALLOWED_EFFECTS: JSON.stringify(effectsForInstance("preview", sourceDb)),
     MANDIBLE_WRITABLE_ROOTS: JSON.stringify([previewRoot]),
-    // Recyclable writable state stays under the preview root. Client-auth is
-    // the deliberate exception: its authority id, pepper, and bounded session
-    // fingerprints survive stale cache reclamation in the durable authority
-    // root above. The ledger copy was isolated from the start; these other
+    // Writable state stays under the preview root, except the client-auth
+    // secrets above, which discard removes with it. The ledger copy was isolated from the start; these other
     // paths were missed, so a preview opened the live conversations index
     // read-write and rotated the live daemon's log file.
     MANDIBLE_CONVERSATION_STRUCTURE_DB: path.join(conversationsDir, "structure.db"),
@@ -1700,13 +1325,14 @@ function previewIsolationEnv(previewRoot, sourceDb) {
 
 export function previewInstanceEnv(details) {
   const installationId = readInstallationId();
-  const instanceId = `preview-${createHash("sha256").update(path.dirname(details.dbCopy)).digest("hex").slice(0, 16)}`;
+  const root = path.dirname(details.dbCopy);
+  const instanceId = previewInstanceId(root);
   return {
     MANDIBLE_PORT: String(details.port),
     MANDIBLE_DB: details.dbCopy,
     MANDIBLE_PID_FILE: details.pidFile,
     MANDIBLE_INSTANCE_ID: instanceId,
-    MANDIBLE_SOCKET: localApiSocketPath({ role: "preview", instance_id: instanceId }, { HOME: process.env.HOME }),
+    MANDIBLE_SOCKET: previewOutsidePaths({ root }).socket,
     MANDIBLE_INSTALLATION_ID: installationId,
     MANDIBLE_PUBLIC_ORIGIN: `https://${instanceId}.mandible.localhost:19421`,
     MANDIBLE_BACKEND_GENERATION: details.generation ?? "preview-generation",
@@ -2116,10 +1742,6 @@ function shellQuote(value) {
   return `'${String(value).replaceAll("'", "'\\''")}'`;
 }
 
-
-function shortHash(value) {
-  return String(value).slice(0, 8);
-}
 
 function formatDateStamp(date) {
   return [

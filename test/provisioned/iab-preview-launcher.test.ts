@@ -26,8 +26,7 @@ import { recordArtifactVersion } from "../helpers/artifact-http-write-fixtures.j
 import { getCanonicalArtifactVersion } from '../../src/provider-artifacts.js';
 import { createUser, setupOperator } from "../../src/users/store.js";
 import { insertRawLedgerCheckout, insertRawLedgerProject } from "../helpers/ledger-fixtures.js";
-import { createOwnedRun, saveOwnedMetadata, finalizeOwnedRun } from "../../scripts/owned-run.mjs";
-import { seedPreviewUserPreferences, cleanupPreviewCache, assertPreviewAllocation } from "../../scripts/iab-preview.mjs";
+import { seedPreviewUserPreferences, assertPreviewAllocation } from "../../scripts/iab-preview.mjs";
 
 const SCRIPT = path.join(process.cwd(), "scripts", "iab-preview.mjs");
 const execFileAsync = promisify(execFile);
@@ -635,38 +634,6 @@ function previewContractEnv(details: {
  * test would pass for the wrong reason.
  */
 describe("iab-preview launcher", () => {
-  it("preserves stopped interactive ledger and managed bytes including older snapshots", async () => {
-    const base = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "mandible-preview-cleanup-"))); tempRoots.push(base);
-    const root = path.join(base, "edited"); fs.mkdirSync(root);
-    const db = path.join(root, "mandible-20261004-100000.db");
-    const older = path.join(root, "mandible-20261003-100000.db");
-    fs.writeFileSync(db, "unique ledger edit"); fs.writeFileSync(`${db}-wal`, "uncheckpointed edit"); fs.writeFileSync(older, "older writable edits");
-    fs.mkdirSync(path.join(root, "artifacts")); fs.writeFileSync(path.join(root, "artifacts", "document"), "managed edits");
-    fs.writeFileSync(path.join(root, "metadata.json"), JSON.stringify({ db, previewRoot: root }));
-    fs.symlinkSync(db, path.join(root, "current.db"));
-    const report = await cleanupPreviewCache({ apply: true, previewBaseDir: base });
-    expect(report.reclaimedBytes).toBe(0);
-    expect(fs.readFileSync(`${db}-wal`, "utf8")).toBe("uncheckpointed edit");
-    expect(fs.readFileSync(older, "utf8")).toBe("older writable edits");
-    expect(fs.readFileSync(path.join(root, "artifacts", "document"), "utf8")).toBe("managed edits");
-  });
-
-  it("cleans a disposed fixture after its report while preserving unknown entries", async () => {
-    const base = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "mandible-preview-cleanup-"))); tempRoots.push(base);
-    const root = path.join(base, "fixture"); fs.mkdirSync(root);
-    const file = path.join(root, "metadata.json");
-    const ownership = createOwnedRun({ root, instanceId: "preview-fixture", project: "fixture-project", workUnit: "fixture-work-unit", disposable: true, outputs: [{ path: "db", kind: "interactive" }] });
-    Object.assign(ownership, { lifecycle: { phase: "retired" } });
-    saveOwnedMetadata(file, { ownership }); fs.writeFileSync(path.join(root, "db"), "fixture bytes");
-    const finalized = finalizeOwnedRun(file, { expectedRevision: 1, outcome: "assessed", summary: "Disposable fixture succeeded" });
-    fs.writeFileSync(path.join(root, "unknown"), "unclassified bytes");
-    const report = await cleanupPreviewCache({ apply: true, previewBaseDir: base });
-    expect(report.reclaimedBytes).toBeGreaterThan(0);
-    expect(fs.existsSync(path.join(root, "db"))).toBe(false);
-    expect(fs.readFileSync(path.join(root, "unknown"), "utf8")).toBe("unclassified bytes");
-    expect(fs.existsSync(finalized.ownership.receipt)).toBe(true);
-  });
-
   it("refuses low headroom without changing the existing preview", () => {
     const base = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "mandible-preview-budget-"))); tempRoots.push(base);
     const root = path.join(base, "preview"); fs.mkdirSync(root);
@@ -1297,98 +1264,15 @@ describe("iab-preview launcher", () => {
       "utf8",
     );
 
-    await expect(execFileAsync(process.execPath, [
-      SCRIPT,
-      "--dry-run",
-      "--json",
-    ], {
+    const planned = await execFileAsync(process.execPath, [SCRIPT, "--dry-run", "--json"], {
       cwd: repo,
       encoding: "utf8",
       env: previewLauncherEnv(previewBase),
-    })).rejects.toMatchObject({ code: 1 });
-  });
-
-  it("requires explicit retirement of the exact legacy preview instead of allocating another origin", async () => {
-    const repo = createRepo();
-    git(["checkout", "-b", "integration/test-preview"], repo);
-    const previewBase = fs.mkdtempSync(path.join(os.tmpdir(), "mandible-iab-preview-cache-"));
-    tempRoots.push(previewBase);
-    const previewRoot = path.join(previewBase, "integration-test-preview");
-    const fileRpcDir = path.join(previewRoot, "agent-rpc");
-    const credentialDir = path.join(previewBase, "mandible-home", "preview-authorities", "integration-test-preview", "client-auth");
-    fs.mkdirSync(fileRpcDir, { recursive: true });
-    fs.mkdirSync(credentialDir, { recursive: true });
-    const db = path.join(previewRoot, "mandible-legacy.db");
-    const sourceDb = path.join(repo, "source.db");
-    const pidFile = path.join(previewRoot, "mandible.pid");
-    fs.writeFileSync(db, "legacy copy");
-    fs.writeFileSync(sourceDb, "source");
-    fs.writeFileSync(pidFile, `${process.pid}\n`);
-    fs.symlinkSync(db, path.join(previewRoot, "current.db"));
-    const port = await listenForHealth({
-      ready: true,
-      warm: true,
-      startup_epoch: "legacy-preview",
-      startup_commit: { hash: gitOutput(["rev-parse", "HEAD"], repo), summary: "legacy", date: "" },
-      instance: {
-        role: "preview",
-        operational_mutations: "reject",
-        db_path: db,
-        db_path_source: "iab-preview-copy",
-        source_db_path: sourceDb,
-      },
-      file_rpc_dir: fileRpcDir,
     });
-    const instanceEnv = previewContractEnv({ port, db, sourceDb, previewRoot, pidFile });
-    for (const key of [
-      "MANDIBLE_INSTANCE_ID",
-      "MANDIBLE_INSTALLATION_ID",
-      "MANDIBLE_PUBLIC_ORIGIN",
-      "MANDIBLE_LOCAL_SESSION_AUTHORITY_DIR",
-      "MANDIBLE_CONTEXT_VERIFICATION_KEY",
-      "MANDIBLE_ARTIFACT_DIR",
-      "MANDIBLE_INSTANCE_SOURCE_ARTIFACT_DIR",
-      "MANDIBLE_ALLOWED_EFFECTS",
-      "MANDIBLE_WRITABLE_ROOTS",
-    ]) delete instanceEnv[key];
-    fs.writeFileSync(path.join(previewRoot, "metadata.json"), JSON.stringify({
-      branch: "integration/test-preview",
-      worktree: repo,
-      port,
-      db,
-      sourceDb,
-      previewRoot,
-      instanceEnv,
-    }));
-
-    const launcherEnv = previewLauncherEnv(previewBase);
-    const previousBase = process.env.MANDIBLE_PREVIEW_BASE_DIR;
-    const previousHome = process.env.MANDIBLE_HOME;
-    process.env.MANDIBLE_PREVIEW_BASE_DIR = previewBase;
-    process.env.MANDIBLE_HOME = path.join(previewBase, "mandible-home");
-    try {
-      const launcher = await import(`${pathToFileURL(SCRIPT).href}?legacy-cutover=${Date.now()}`);
-      await expect(launcher.healthyExistingPreview("integration/test-preview", { worktree: repo })).rejects.toThrow();
-    } finally {
-      if (previousBase === undefined) delete process.env.MANDIBLE_PREVIEW_BASE_DIR;
-      else process.env.MANDIBLE_PREVIEW_BASE_DIR = previousBase;
-      if (previousHome === undefined) delete process.env.MANDIBLE_HOME;
-      else process.env.MANDIBLE_HOME = previousHome;
-    }
-
-    const result = await execFileAsync(process.execPath, [SCRIPT, "--json", "--no-build"], {
-      cwd: repo,
-      encoding: "utf8",
-      env: launcherEnv,
-    }).then(
-      () => { throw new Error("legacy preview launch unexpectedly succeeded"); },
-      (error: { stdout?: string }) => error,
-    );
-    expect(JSON.parse(result.stdout ?? "{}").error).toContain("owned run lifecycle");
-    expect(fs.readdirSync(previewRoot).filter((entry) => entry.startsWith("mandible-"))).toEqual(["mandible-legacy.db"]);
+    expect(JSON.parse(planned.stdout)).toMatchObject({ ok: true, wouldStart: true, wouldProjectDb: true });
   });
 
-  it("checks the cutover journal before launchd cleanup or existing-preview refresh", () => {
+  it("checks the cutover journal before any launch", () => {
     const repo = createRepo();
     git(["checkout", "-b", "integration/test-preview"], repo);
     const previewBase = fs.mkdtempSync(path.join(os.tmpdir(), "mandible-iab-preview-cache-"));
@@ -1397,19 +1281,13 @@ describe("iab-preview launcher", () => {
     const authorityDir = path.join(env.MANDIBLE_HOME, "config", "local-sessions");
     fs.mkdirSync(authorityDir, { recursive: true });
     fs.writeFileSync(path.join(authorityDir, "cutover.json"), JSON.stringify({ schema: "mandible-local-session-cutover@1", state: "activating" }));
-    const commandLog = path.join(previewBase, "launchctl.log");
-    const launchctlShim = path.join(previewBase, "launchctl");
-    fs.writeFileSync(launchctlShim, `#!/bin/sh\nprintf '%s\\n' "$*" >> ${JSON.stringify(commandLog)}\n`);
-    fs.chmodSync(launchctlShim, 0o755);
-
     const result = spawnSync(process.execPath, [SCRIPT, "--json", "--dry-run"], {
       cwd: repo,
       encoding: "utf8",
-      env: { ...env, MANDIBLE_IAB_PREVIEW_LAUNCHCTL: launchctlShim },
+      env,
     });
     expect(result.status).toBe(1);
     expect(JSON.parse(result.stdout).error).toContain("cutover is activating");
-    expect(fs.existsSync(commandLog)).toBe(false);
   });
 
   it("does not reuse a preview daemon that owns the shared file-RPC spool", async () => {
@@ -1444,18 +1322,15 @@ describe("iab-preview launcher", () => {
       "utf8",
     );
 
-    await expect(execFileAsync(process.execPath, [
-      SCRIPT,
-      "--dry-run",
-      "--json",
-    ], {
+    const planned = await execFileAsync(process.execPath, [SCRIPT, "--dry-run", "--json"], {
       cwd: repo,
       encoding: "utf8",
       env: previewLauncherEnv(previewBase),
-    })).rejects.toMatchObject({ code: 1 });
+    });
+    expect(JSON.parse(planned.stdout)).toMatchObject({ ok: true, wouldStart: true, wouldProjectDb: true });
   });
 
-  it("rejects health-200/root-404 listeners for reuse and cleanup readiness", async () => {
+  it("does not reuse a health-200/root-404 listener", async () => {
     const repo = createRepo();
     git(["checkout", "-b", "integration/test-preview"], repo);
     const previewBase = fs.mkdtempSync(path.join(os.tmpdir(), "mandible-iab-preview-cache-"));
@@ -1502,24 +1377,8 @@ describe("iab-preview launcher", () => {
       cwd: repo,
       encoding: "utf8",
       env: previewLauncherEnv(previewBase),
-    }).then(() => { throw new Error("Unverified live preview was accepted"); }, error => error);
-    expect(JSON.parse(reuse.stdout)).toMatchObject({
-      ok: false,
-      error: expect.stringContaining("application root returned HTTP 404"),
     });
-    expect(reuse.stdout).not.toContain("Stopped preview material");
-
-    const cleanup = await execFileAsync(process.execPath, [
-      SCRIPT, "cleanup", "--preview-base-dir", previewBase, "--json",
-    ], { cwd: repo, encoding: "utf8", env: process.env });
-    const entry = JSON.parse(cleanup.stdout).entries.find((candidate: { path: string }) => {
-      return candidate.path === previewRoot;
-    });
-    expect(entry).toMatchObject({
-      action: "skip-active",
-    });
-    expect(entry.reason).toContain("recorded port has a consumer");
-    expect(entry.reason).not.toContain("passed health and application shell readiness");
+    expect(JSON.parse(reuse.stdout)).toMatchObject({ ok: true, wouldStart: true, wouldProjectDb: true });
   });
 
   it("keeps fresh-start readiness pending until the exact isolated preview is warm", async () => {
@@ -1632,48 +1491,6 @@ describe("iab-preview launcher", () => {
     });
   });
 
-  it("reports registered preview services without stopping them or the live daemon", () => {
-    const shimDir = fs.mkdtempSync(path.join(os.tmpdir(), "mandible-iab-preview-launchctl-"));
-    const previewBase = fs.mkdtempSync(path.join(os.tmpdir(), "mandible-iab-preview-cache-"));
-    tempRoots.push(shimDir, previewBase);
-    const commandLog = path.join(shimDir, "launchctl.log");
-    const launchctlShim = path.join(shimDir, "launchctl");
-    fs.writeFileSync(launchctlShim, [
-      "#!/bin/sh",
-      `printf '%s\\n' "$*" >> '${commandLog}'`,
-      'if [ "$1" = "list" ]; then',
-      "  printf '%s\\t%s\\t%s\\n' 'PID' 'Status' 'Label'",
-      "  printf '%s\\t%s\\t%s\\n' '4242' '0' 'bio.mll.mandible.preview.19421.foo'",
-      "  printf '%s\\t%s\\t%s\\n' '45805' '0' 'com.mll.mandible'",
-      "  exit 0",
-      "fi",
-      "exit 0",
-      "",
-    ].join("\n"), { mode: 0o755 });
-
-    const result = spawnSync(process.execPath, [
-      SCRIPT, "cleanup", "--apply", "--json", "--preview-base-dir", previewBase,
-    ], {
-      cwd: process.cwd(),
-      encoding: "utf8",
-      env: { ...process.env, MANDIBLE_IAB_PREVIEW_LAUNCHCTL: launchctlShim },
-    });
-
-    expect(result.status, result.stderr).toBe(0);
-    const payload = JSON.parse(result.stdout);
-    expect(payload.legacyLaunchdCleanup).toMatchObject({
-      supported: true,
-      labels: ["bio.mll.mandible.preview.19421.foo"],
-      booted: [],
-    });
-
-    const log = fs.readFileSync(commandLog, "utf8");
-    expect(log).toBe("list\n");
-    // Safety-critical: com.mll.mandible supervises the live Mandible daemon.
-    // Booting it out would stop the user's daemon, so no launchctl subcommand
-    // may ever name a label outside the preview namespace.
-    expect(log).not.toContain("com.mll.mandible");
-  });
 });
 
 it("admits a preview beside existing previews while the volume keeps its floor, and refuses naming them when it would not", () => {

@@ -125,7 +125,7 @@ The probe only reads health, so it is safe against production.
    ROOT=$(jq -r .previewRoot preview.json)
    SOCK=$(jq -r .health.local_socket_path preview.json)
    PIDFILE=$(jq -r .pidFile preview.json)
-   PROF=$(mktemp -d)   # outside $ROOT, which finalize must account for
+   PROF=$(mktemp -d)   # outside $ROOT, which discard removes
    ```
 
    The preview needs one owning delivery work unit. To profile a branch that
@@ -204,13 +204,11 @@ The probe only reads health, so it is safe against production.
         26%   31149  sqliteCall src/sqlite.ts:54
    ```
 
-7. Finalize the preview as soon as the measurement is done:
+7. Discard the preview as soon as the measurement is done:
 
    ```sh
-   bun run iab-preview -- finalize --root "$ROOT" \
-     --run-id "$(jq -r .ownership.runId "$ROOT/metadata.json")" \
-     --revision "$(jq -r .ownership.revision "$ROOT/metadata.json")" \
-     --outcome assessed --disposition discard --summary 'CPU profile for <issue>' --json
+   bun run iab-preview -- discard --root "$ROOT" \
+     --run-id "$(jq -r .ownership.runId "$ROOT/metadata.json")" --json
    ```
 
 ## Route-cost sweep
