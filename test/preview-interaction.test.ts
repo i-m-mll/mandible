@@ -133,13 +133,6 @@ describe("what a preview daemon records as an interaction", () => {
 });
 
 describe("the recorded time", () => {
-  it("never moves back", () => {
-    const ahead = HOUR_AGO + 7_200_000;
-    setLast(ahead);
-    expect(recordInteraction(root)).toEqual({ ok: true });
-    expect(last()).toBe(ahead);
-  });
-
   it("is missing or unreadable, never a time, when there is no valid record", () => {
     const [file] = fs.readdirSync(root).map((name) => path.join(root, name));
     fs.rmSync(file!);

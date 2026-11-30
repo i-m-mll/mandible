@@ -1,12 +1,12 @@
-import { AUTH_REQUEST_ACTION_KINDS } from "./contracts.js";
+import { STORED_AUTH_REQUEST_ACTION_KINDS } from "./contracts.js";
 import { ledgerOriginColumnSql } from "./ledger-origin-schema.js";
 
-/** The staged actions of an auth request; `kind` admits exactly `AUTH_REQUEST_ACTION_KINDS`. */
+/** The staged actions of an auth request; `kind` admits exactly `STORED_AUTH_REQUEST_ACTION_KINDS`. */
 export const AUTH_REQUEST_ACTIONS_TABLE_SQL = `CREATE TABLE auth_request_actions (
         id TEXT PRIMARY KEY,
         auth_request_id TEXT NOT NULL REFERENCES auth_requests(id) ON DELETE CASCADE,
         ordinal INTEGER NOT NULL,
-        kind TEXT NOT NULL CHECK(kind IN (${AUTH_REQUEST_ACTION_KINDS.map((kind) => `'${kind}'`).join(",")})),
+        kind TEXT NOT NULL CHECK(kind IN (${STORED_AUTH_REQUEST_ACTION_KINDS.map((kind) => `'${kind}'`).join(",")})),
         target_issue_ref TEXT NOT NULL,
         payload TEXT NOT NULL,
         state TEXT NOT NULL DEFAULT 'staged' CHECK(state IN ('staged','applied','failed','vetoed','skipped_stale','skipped_held')),

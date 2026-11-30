@@ -21,6 +21,7 @@ const covers = (...events: StorageEvent[][]): Slice => ({ events: [...events.fla
 
 afterEach(() => { vi.useRealTimers(); vi.restoreAllMocks(); });
 
+const noWorktrees = { find: () => ({ missing: [], errors: [] }), failed: () => {} };
 const temporary = () => fs.mkdtempSync(path.join(testRuntimeRoot, 'storage-schedule-'));
 
 /** Maintenance over scripted slices; once they run out, every slice is clean. */
@@ -34,7 +35,7 @@ function maintenance(scripted: Slice[]) {
     const { events, error } = scripted.shift() ?? covers();
     for (const event of events) report(event);
     if (error) throw error;
-  }, pass => { passes.push(pass); findings.push(incident.observe(pass)); });
+  }, pass => { passes.push(pass); findings.push(incident.observe(pass)); }, noWorktrees);
   const open = () => openDaemonIncident(db, GENERATED_STORAGE_TASK) !== null;
   return { daemon, cursors, passes, findings, open };
 }
@@ -83,7 +84,7 @@ it('runs one pass at a time with at most one more queued', async () => {
   vi.useFakeTimers();
   const gates: Array<() => void> = []; let passes = 0;
   const daemon = new GeneratedStorageMaintenance((_cursor, report) => new Promise(resolve => gates.push(() => { report(end()); resolve(); })),
-    () => { passes += 1; });
+    () => { passes += 1; }, noWorktrees);
   daemon.enqueue();
   await vi.advanceTimersByTimeAsync(0);
   for (let request = 0; request < 3; request++) daemon.enqueue();

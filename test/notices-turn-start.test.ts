@@ -37,10 +37,10 @@ it("renders the approved notice text", () => {
     ], left_open: [] });
   expect(renderNotice(report([
     ...kept.map((name) => branch(name, "kept", "not_merged")),
-    branch("integration/mandible-iab-preview-20261102-282088f", "kept", "preview_running"),
+    branch("integration/mandible-iab-preview-20261102-282088f", "kept", "preview_in_use"),
   ]), MAIN, "main")).toBe(`Mandible: auth a6e526bf merged as fdd818f8. Done: 18 issues closed, 16 branches and worktrees removed, 3 hooks passed.
 Kept, commits not in main (8): ${kept.join(" ")}
-Kept, preview running (1): integration/mandible-iab-preview-20261102-282088f
+Kept, preview in use (1): integration/mandible-iab-preview-20261102-282088f
 More: mandible auth show a6e526bf`);
   expect(renderNotice(report(Array.from({ length: 9 }, (_, i) => branch(`more/${i}`, "done", null))), MAIN, "main"))
     .toBe("Mandible: auth a6e526bf merged as fdd818f8. All follow-ups done: 18 issues closed, 25 branches and worktrees removed, 3 hooks passed.");
@@ -49,27 +49,6 @@ More: mandible auth show a6e526bf`);
   expect(renderNotice(failed, { provider: "claude", agent_id: "a9", session_id: "s1" }, "main")).toBe(`Mandible: auth 01234567 failed: exit 3. (submitted by agent a9)
 Failed, timed out (12): h0 h1 h2 h3 h4 h5 h6 h7 h8 h9 +2 more
 More: mandible auth show 01234567`);
-});
-
-it("renders declared preview teardowns: done as a count, the rest grouped by state and reason", () => {
-  const teardown = (name: string, state: OutcomeStep["state"], reason: string | null): OutcomeStep =>
-    ({ kind: "preview_teardown", branch: name, state, reason });
-  const report = (steps: OutcomeStep[]): OutcomeReport => ({ request_id: "a6e526bf-0000-4000-8000-000000000000", type: "merge",
-    status: "completed", merge_commit: "fdd818f8".padEnd(40, "0"), reason: null, steps: [branch("done/0", "done", null), ...steps], left_open: [] });
-  expect(renderNotice(report([teardown("p/1", "done", null), teardown("p/2", "skipped", "vetoed")]), MAIN, "main"))
-    .toBe("Mandible: auth a6e526bf merged as fdd818f8. All follow-ups done: 1 branch and worktree removed, 1 preview torn down.");
-  expect(renderNotice(report([
-    teardown("p/1", "done", null), teardown("p/2", "done", null),
-    teardown("p/3", "withheld", "awaiting_convergence"), teardown("p/4", "pending", null),
-    teardown("p/5", "kept", "not_merged"), teardown("p/6", "failed", "gateway refused"),
-    branch("p/5", "kept", "preview_running"),
-  ]), MAIN, "main")).toBe(`Mandible: auth a6e526bf merged as fdd818f8. Done: 1 branch and worktree removed, 2 previews torn down.
-Withheld teardown, awaiting convergence (1): p/3
-Pending teardown (1): p/4
-Kept teardown, commits not in main (1): p/5
-Failed teardown, gateway refused (1): p/6
-Kept, preview running (1): p/5
-More: mandible auth show a6e526bf`);
 });
 
 let db: Db;
@@ -169,7 +148,7 @@ it("raises a later notice only for a newly failed or kept step, or the last pend
   expect(deliver()).toBe(0);
   set("feature/c", "removed");
   expect(deliver()).toBe(1);
-  set("feature/a", "kept", "preview_running");
+  set("feature/a", "kept", "preview_in_use");
   expect(deliver()).toBe(1);
   set("feature/a", "removed");
   expect(deliver()).toBe(0);

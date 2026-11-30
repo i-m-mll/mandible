@@ -5,7 +5,7 @@ const MAX_MEMBERS = 10;
 
 const BRANCH_REASONS: Record<BranchKeptReason, (base: string) => string> = {
   not_merged: (base) => `commits not in ${base}`,
-  preview_running: () => "preview running",
+  preview_in_use: () => "preview in use",
   uncommitted_changes: () => "uncommitted changes",
   protected: () => "protected branch",
   app_managed: () => "app-managed worktree",
@@ -56,8 +56,7 @@ function member(step: OutcomeStep): string {
     case "action": return step.issue;
     case "finalizer": return step.step;
     case "hook": return step.hook_id;
-    case "branch_removal":
-    case "preview_teardown": return step.branch;
+    case "branch_removal": return step.branch;
   }
 }
 
@@ -65,13 +64,11 @@ function reason(step: OutcomeStep, base: string): string | null {
   if (step.kind === "branch_removal" && step.reason === "trash_refused" && step.detail) return `removal refused: ${brief(step.detail)}`;
   if (step.kind === "branch_removal" && step.reason) return BRANCH_REASONS[step.reason](base);
   if (step.kind === "branch_removal" && step.state === "failed" && step.detail) return brief(step.detail);
-  if (step.kind === "preview_teardown" && step.reason === "not_merged") return BRANCH_REASONS.not_merged(base);
   return step.reason ? brief(step.reason.replaceAll("_", " ")) : null;
 }
 
-/** A teardown's members are branch names, like branch removal's; its label says which. */
 function label(step: OutcomeStep, unfinished: UnfinishedState, base: string): string {
-  const state = step.kind === "preview_teardown" ? `${STATE_LABELS[unfinished]} teardown` : STATE_LABELS[unfinished];
+  const state = STATE_LABELS[unfinished];
   const why = reason(step, base);
   return why ? `${state}, ${why}` : state;
 }
@@ -82,14 +79,13 @@ function label(step: OutcomeStep, unfinished: UnfinishedState, base: string): st
  * request's base branch, named by the "commits not in" reason.
  */
 export function renderNotice(report: OutcomeReport, responsibleAgent: AmbientProviderIdentity, base: string): string {
-  const done = { issues: 0, branches: 0, previews: 0, hooks: 0 };
+  const done = { issues: 0, branches: 0, hooks: 0 };
   const groups = new Map<string, string[]>();
   for (const step of report.steps) {
     if (step.state === "skipped") continue;
     if (step.state === "done") {
       if (step.kind === "action" && step.action === "issue_close") done.issues++;
       else if (step.kind === "branch_removal") done.branches++;
-      else if (step.kind === "preview_teardown") done.previews++;
       else if (step.kind === "hook") done.hooks++;
       continue;
     }
@@ -99,7 +95,6 @@ export function renderNotice(report: OutcomeReport, responsibleAgent: AmbientPro
   const counts = [
     done.issues ? count(done.issues, "issue closed", "issues closed") : null,
     done.branches ? count(done.branches, "branch and worktree removed", "branches and worktrees removed") : null,
-    done.previews ? count(done.previews, "preview torn down", "previews torn down") : null,
     done.hooks ? count(done.hooks, "hook passed", "hooks passed") : null,
   ].filter((part): part is string => part !== null);
   let first = `Mandible: auth ${short(report.request_id)} ${status(report)}.`;

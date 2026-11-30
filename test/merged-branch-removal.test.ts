@@ -3,7 +3,7 @@
  *
  * The merge finalizer lists every branch a merge landed as pending; the
  * checkout's removal runner removes them, records each result in
- * `BRANCH_REMOVAL_OUTPUT`, and retries a branch kept for a running preview once
+ * `BRANCH_REMOVAL_OUTPUT`, and retries a branch kept for a preview in use once
  * the preview is discarded.
  */
 import fs from "node:fs";
@@ -12,24 +12,27 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { AuthQueue } from "../src/auth-queue.js";
 import type { Db } from "../src/db.js";
+import type { GeneratedStorageMaintenance } from "../src/generated-storage.js";
 import { addOrUpdateCheckout, addProject } from "../src/ledger/project-registry.js";
 import { BRANCH_REMOVAL_OUTPUT, REMOVE_MERGED_BRANCHES_STEP, type BranchRemovalOutput } from "../src/notices/contract.js";
 import { createOutcomeReporter } from "../src/notices/report.js";
 import { trashBranch } from "../src/trash-service.js";
-import { createOwnedRun, saveOwnedMetadata } from "../scripts/owned-run.mjs";
-import { discardPreview } from "../scripts/preview-discard.mjs";
+import { withPreview } from "../scripts/preview-discard.mjs";
 import { previewPaths } from "../scripts/preview-custody.mjs";
 import {
   AUTH_MERGE_REVIEW,
   approvePausedFixtureRequest,
   completeFixturePublication,
   createAuthCheckRepo,
-  createMigratedDb,
   createNoopHookManager,
   git,
   registerWorkRepo,
   writeFile,
 } from "./helpers/auth-queue-fixtures.js";
+import { createMigratedDb } from "./helpers/ledger-fixtures.js";
+import { launchPreview } from "./helpers/preview-fixture.js";
+import { expectPrivatePaths } from "./helpers/private-paths.js";
+import { testRuntimeRoot } from "./helpers/runtime-isolation.js";
 import { waitUntil } from "./helpers/wait-until.js";
 
 vi.mock("../src/trash-service.js", async (actual) => {
@@ -37,18 +40,33 @@ vi.mock("../src/trash-service.js", async (actual) => {
   return { ...module, trashBranch: vi.fn(module.trashBranch) };
 });
 
+// A private ledger may only judge previews outside the default cache, and the
+// database guard refuses the default ledger to a test's child processes. So the
+// real slices here cover the cache that MANDIBLE_PREVIEW_BASE_DIR names.
+vi.mock("../src/generated-storage.js", async (actual) => {
+  const module = await actual<typeof import("../src/generated-storage.js")>();
+  const generatedStorageSliceRunner: typeof module.generatedStorageSliceRunner = options =>
+    module.generatedStorageSliceRunner({ ...options, cache: path.dirname(process.env.MANDIBLE_PREVIEW_BASE_DIR!), previews: true });
+  return { ...module, generatedStorageSliceRunner };
+});
+
 const HEAD = "feature/x";
 
 let db: Db;
 let repo: string;
-let previewBase: string;
+let home: string;
 
 beforeEach(() => {
-  db = createMigratedDb();
+  home = fs.mkdtempSync(path.join(testRuntimeRoot, "removal-"));
+  vi.stubEnv("HOME", home);
+  vi.stubEnv("MANDIBLE_HOME", path.join(home, "mandible-home"));
+  vi.stubEnv("MANDIBLE_DB", path.join(home, "mandible-home", "mandible.db"));
+  vi.stubEnv("MANDIBLE_PREVIEW_BASE_DIR", path.join(home, "cache", "previews"));
+  expectPrivatePaths(process.env.MANDIBLE_DB!, home);
+  fs.mkdirSync(path.join(home, "mandible-home"));
+  db = createMigratedDb({ path: path.join(home, "mandible-home", "mandible.db"),
+    operator: { slug: "auth-test-operator", display_name: "Auth Test Operator" }, now: 1 });
   repo = fs.realpathSync(createAuthCheckRepo());
-  previewBase = fs.mkdtempSync(path.join(path.dirname(repo), "mandible-previews-"));
-  vi.stubEnv("MANDIBLE_PREVIEW_BASE_DIR", previewBase);
-  vi.stubEnv("MANDIBLE_HOME", path.join(previewBase, ".home"));
   addProject(db, { project_key: "removal-test", display_name: "Removal Test" }, 1);
   addOrUpdateCheckout(db, "removal-test", { root: repo, name: "repo", default_branch: "main" }, 2);
   registerWorkRepo(db, repo);
@@ -62,8 +80,9 @@ beforeEach(() => {
 afterEach(() => {
   vi.unstubAllEnvs();
   vi.restoreAllMocks();
-  fs.rmSync(previewBase, { recursive: true, force: true });
+  vi.useRealTimers();
   db.close();
+  fs.rmSync(home, { recursive: true, force: true });
 });
 
 /** A `<head>__<name>` lane with its own worktree and one commit, merged into the head unless `merged` is false. */
@@ -80,15 +99,6 @@ function lane(name: string, options: { merged?: boolean } = {}): { branch: strin
     git(repo, ["checkout", "main"]);
   }
   return { branch, worktree };
-}
-
-function recordPreview(branch: string, worktree: string) {
-  const { root, metadata } = previewPaths(branch);
-  fs.mkdirSync(root, { recursive: true });
-  const ownership = createOwnedRun({ root, instanceId: "preview-fixture", project: "removal-test", workUnit: "unit", outputs: [], disposable: true });
-  Object.assign(ownership, { state: "active", lifecycle: { phase: "ready" } });
-  saveOwnedMetadata(metadata, { branch, worktree, ownership });
-  return () => discardPreview({ root, runId: ownership.runId, effects: {} });
 }
 
 async function merge(queue: AuthQueue, at = { root: repo, project: "removal-test" }): Promise<string> {
@@ -143,7 +153,7 @@ describe("merged-branch removal", () => {
     writeFile(ignored.worktree, "notes.local", "kept notes\n");
     const unmerged = lane("unmerged", { merged: false });
     const preview = lane("preview");
-    const discard = recordPreview(preview.branch, preview.worktree);
+    const { root } = await launchPreview({ root: previewPaths(preview.branch).root, ...preview });
     const locked = lane("locked");
     git(repo, ["worktree", "lock", locked.worktree]);
 
@@ -157,7 +167,7 @@ describe("merged-branch removal", () => {
         [clean.branch]: "removed",
         [ignored.branch]: "trashed",
         [unmerged.branch]: "kept not_merged",
-        [preview.branch]: "kept preview_running",
+        [preview.branch]: "kept preview_in_use",
         [locked.branch]: "kept trash_refused",
       });
       const detail = () => BRANCH_REMOVAL_OUTPUT.parse(finalizerState(id)[REMOVE_MERGED_BRANCHES_STEP].output)
@@ -169,9 +179,9 @@ describe("merged-branch removal", () => {
 
       const retry = () => (queue as unknown as { removeBranches(scope: "sweep"): Promise<void> }).removeBranches("sweep");
       await retry();
-      expect(results(id)[preview.branch]).toBe("kept preview_running");
+      expect(results(id)[preview.branch]).toBe("kept preview_in_use");
 
-      await discard();
+      await withPreview(root, entry => entry.discard());
       git(repo, ["worktree", "unlock", locked.worktree]);
       await retry();
       expect(results(id)[locked.branch]).toBe("removed");
@@ -183,6 +193,78 @@ describe("merged-branch removal", () => {
       expect(branchExists(unmerged.branch)).toBe(true);
     } finally {
       await queue.dispose();
+    }
+  });
+
+  it.each([
+    { unit: "left open", name: `${HEAD}__preview`, repo_id: "another-repository", after: "open" },
+    { unit: "resolved by ancestry", name: "integration/preview", repo_id: null, after: "resolved" },
+  ])("keeps the branch of a preview in use with its work unit $unit, and removes it as soon as a pass discards the preview", async ({ name, repo_id, after }) => {
+    const landed = lane("preview");
+    git(repo, ["branch", "-m", landed.branch, name]);
+    db.prepare(`INSERT INTO work_units (id, issue_id, repo_id, branch, kind, state, created_at) VALUES ('unit', 'issue1', ?, ?, 'solo', 'open', 1)`)
+      .run(repo_id ?? path.basename(repo), name);
+    const preview = await launchPreview({ root: previewPaths(name).root, branch: name, worktree: landed.worktree });
+
+    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+    const queue = new AuthQueue({ db, hookManager: createNoopHookManager() });
+    const storage = (queue as unknown as { generatedStorage: GeneratedStorageMaintenance }).generatedStorage;
+    try {
+      const id = await merge(queue);
+      await queue.drainFinalizers();
+      await waitUntil(() => results(id)[HEAD] === "removed" && results(id)[name] !== "pending", "the removals");
+      expect(results(id)[name]).toBe("kept preview_in_use");
+      expect(db.prepare("SELECT state FROM work_units").get()).toEqual({ state: after });
+      expect([branchExists(name), fs.existsSync(landed.worktree), preview.running()]).toEqual([true, true, true]);
+
+      preview.idle(3 * 60 * 60_000);
+      storage.enqueue();
+      await waitUntil(() => results(id)[name] === "removed", "the branch to be removed");
+      expect([branchExists(name), fs.existsSync(landed.worktree), fs.existsSync(preview.root), preview.running()]).toEqual([false, false, false, false]);
+    } finally {
+      await queue.dispose();
+    }
+  });
+
+  it("keeps the branch and its unused preview in the default cache when the ledger is private", async () => {
+    vi.stubEnv("MANDIBLE_PREVIEW_BASE_DIR", undefined);
+    expectPrivatePaths(db.name, home);
+    const landed = lane("preview");
+    const preview = await launchPreview({ root: previewPaths(landed.branch).root, ...landed, idleMs: 3 * 60 * 60_000 });
+    const metadata = () => fs.readFileSync(path.join(preview.root, "metadata.json"), "utf8");
+    const before = metadata();
+    const queue = new AuthQueue({ db, hookManager: createNoopHookManager(), backgroundMaintenance: false });
+    try {
+      const id = await merge(queue);
+      await queue.drainFinalizers();
+      expect(results(id)).toEqual({ [HEAD]: "removed", [landed.branch]: "kept trash_refused" });
+      await expect(trashBranch(db, { project: "removal-test", branch: landed.branch, reason: "merged", merged_into: "main", inferred: true }))
+        .rejects.toMatchObject({ code: "preview_unsettled", message: expect.stringContaining("may not judge") });
+      expect([branchExists(landed.branch), fs.existsSync(landed.worktree), preview.running(), metadata()]).toEqual([true, true, true, before]);
+    } finally {
+      await queue.dispose();
+    }
+  });
+
+  it("retries a kept branch after a restart when something else discarded its preview", async () => {
+    const landed = lane("preview");
+    const preview = await launchPreview({ root: previewPaths(landed.branch).root, ...landed });
+    const stopped = new AuthQueue({ db, hookManager: createNoopHookManager(), backgroundMaintenance: false });
+    const id = await merge(stopped);
+    await stopped.drainFinalizers();
+    expect(results(id)[landed.branch]).toBe("kept preview_in_use");
+    await stopped.dispose();
+    await withPreview(preview.root, entry => entry.discard());
+
+    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+    const restarted = new AuthQueue({ db, hookManager: createNoopHookManager() });
+    try {
+      await (restarted as unknown as { startupRecovery: Promise<void> }).startupRecovery;
+      await vi.advanceTimersByTimeAsync(30_000);
+      await waitUntil(() => results(id)[landed.branch] === "removed", "the branch to be removed");
+      expect(branchExists(landed.branch)).toBe(false);
+    } finally {
+      await restarted.dispose();
     }
   });
 
@@ -266,13 +348,13 @@ describe("merged-branch removal", () => {
       expect(finalizerState(id)[REMOVE_MERGED_BRANCHES_STEP]).toMatchObject({ state: "pending", error: expect.stringContaining("copied auth preview") });
 
       const kept: BranchRemovalOutput = { branches: [HEAD, child.branch].map(branch => ({
-        branch, result: "kept" as const, reason: "preview_running" as const, worktree_path: null,
+        branch, result: "kept" as const, reason: "preview_in_use" as const, worktree_path: null,
       })) };
       const state = finalizerState(id);
       state[REMOVE_MERGED_BRANCHES_STEP] = { state: "done", attempts: 1, at: 0, output: kept } as never;
       db.prepare("UPDATE auth_requests SET merge_finalizer_state = ?, merge_finalized_at = 1 WHERE id = ?").run(JSON.stringify(state), id);
       await (preview as unknown as { removeBranches(scope: "sweep"): Promise<void> }).removeBranches("sweep");
-      expect(results(id)).toEqual({ [HEAD]: "kept preview_running", [child.branch]: "kept preview_running" });
+      expect(results(id)).toEqual({ [HEAD]: "kept preview_in_use", [child.branch]: "kept preview_in_use" });
       expect(branchExists(HEAD) && branchExists(child.branch) && fs.existsSync(child.worktree)).toBe(true);
     } finally {
       await preview.dispose();

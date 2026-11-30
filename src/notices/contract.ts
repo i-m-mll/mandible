@@ -32,7 +32,7 @@ export type OutcomeStepState = (typeof OUTCOME_STEP_STATES)[number];
 
 /** Why a landed branch still exists. */
 export const BRANCH_KEPT_REASONS = [
-  "not_merged", "preview_running", "uncommitted_changes", "protected", "app_managed", "trash_refused",
+  "not_merged", "preview_in_use", "uncommitted_changes", "protected", "app_managed", "trash_refused",
 ] as const;
 export type BranchKeptReason = (typeof BRANCH_KEPT_REASONS)[number];
 
@@ -48,8 +48,7 @@ export type OutcomeStep =
   /** A merge finalizer step other than branch removal. */
   | (StepBase & { kind: "finalizer"; step: string })
   | (StepBase & { kind: "hook"; hook_id: string; required: boolean })
-  | (StepBase & { kind: "branch_removal"; branch: string; reason: BranchKeptReason | null; detail?: string })
-  | (StepBase & { kind: "preview_teardown"; branch: string });
+  | (StepBase & { kind: "branch_removal"; branch: string; reason: BranchKeptReason | null; detail?: string });
 
 export interface OutcomeReport {
   request_id: string;
@@ -79,7 +78,6 @@ export function stepSubject(step: OutcomeStep): string {
     case "finalizer": return step.step;
     case "hook": return step.hook_id;
     case "branch_removal": return step.branch;
-    case "preview_teardown": return step.branch;
   }
 }
 

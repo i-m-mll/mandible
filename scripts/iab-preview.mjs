@@ -3,11 +3,12 @@ import fs from "node:fs";
 import { createOwnedRun, saveOwnedMetadata, ownedRunIdentityMatches, ownedRunHandle, processIdentity } from "./owned-run.mjs";
 import { previewPaths, verifyPreviewConsumerStopped } from "./preview-custody.mjs";
 import { withPreviewLock } from './preview-lock.mjs';
-import { previewRegistration, reconcilePreviewRegistration, claimPreviewRegistration } from './preview-registration.mjs';
+import { previewHost, previewRegistration, reconcilePreviewRegistration, claimPreviewRegistration } from './preview-registration.mjs';
+import { retainFromLedger } from './preview-retention.mjs';
 import { readHealth, previewPorts } from './preview-port.mjs';
 import { PREVIEW_SPACE_POLICY, PREVIEW_SPACE_MARGIN_BYTES, assertStageFits, freeSpaceFloorBytes, sqliteFamilyBytes, volumeSpace } from './preview-space-policy.mjs';
 import {
-  withPreview, inspectPreview, exactPreviewRun, discardPreview, previewInstanceId, previewOutsidePaths, persistPreview, stopPreviewProcess,
+  withPreview, inspectPreview, exactPreviewRun, discardPreview, PreviewDiscardInterruptedError, previewInstanceId, previewOutsidePaths, persistPreview, stopPreviewProcess,
   reloadLocalFrontDoor, assertOrdinaryPreviewLifecycleAllowed, localSessionAuthorityDir, mandibleHome, readPidFile,
   canonicalPath, isPathWithin, expandHome, run, git, readJsonFile, delay, describeError,
 } from './preview-discard.mjs';
@@ -111,7 +112,9 @@ export async function main(options) {
 
 /**
  * Run a launch or refresh and record it as an interaction, also when the launch
- * reuses a running preview. One that fails leaves a running preview or none.
+ * reuses a running preview. One that fails leaves a running preview or none,
+ * unless it could not begin to discard the entry it was replacing, which it
+ * leaves as it was.
  */
 async function launchOrRefresh(preview, operation) {
   try {
@@ -121,7 +124,7 @@ async function launchOrRefresh(preview, operation) {
     return result;
   }
   catch (error) {
-    if (['absent', 'running'].includes(inspectPreview(preview.root).state)) throw error;
+    if (preview.replacementRefused || ['absent', 'running'].includes(inspectPreview(preview.root).state)) throw error;
     try { await preview.discard(); }
     catch (discardError) { throw new AggregateError([error, discardError], "Preview failed and its discard did not complete"); }
     throw new Error(`${describeError(error)}. The preview was discarded.`, { cause: error });
@@ -173,8 +176,14 @@ async function createOrReusePreview(options) {
   const preview = previewPaths(branch);
   const sourceDb = path.resolve(expandHome(options.db ?? process.env.MANDIBLE_DB ?? DEFAULT_DB_PATH));
 
+  // The retention function decides whether a running entry is reused or replaced. Any other is replaced.
+  const retain = retainFromLedger(path.join(mandibleHome(), 'mandible.db'));
+  const current = inspectPreview(preview.root);
+  const kept = current.state === 'running' && retain(current).keep;
+  const reusable = kept && !options.forceNew;
+
   if (options.dryRun) {
-    const existing = options.forceNew ? null : await healthyExistingPreview(branch, {
+    const existing = !reusable ? null : await healthyExistingPreview(branch, {
       worktree, verifyPublic: options.effects?.verifyPublic,
     });
     const refresh = existing && (existing.health.startup_commit.hash !== git(['rev-parse', 'HEAD'], { cwd: worktree }).stdout.trim()
@@ -205,7 +214,7 @@ async function createOrReusePreview(options) {
 
   if (mode === "current-worktree") {
     worktree = repoRoot;
-    const existing = await healthyExistingPreview(branch, { worktree, verifyPublic: options.effects?.verifyPublic });
+    const existing = reusable ? await healthyExistingPreview(branch, { worktree, verifyPublic: options.effects?.verifyPublic }) : null;
     if (existing) {
       if (options.artifactVersion) throw new Error("Refusing agents review seed: preview is already running; use --force-new for a pre-start seed.");
       const currentHead = git(["rev-parse", "HEAD"], { cwd: worktree }).stdout.trim();
@@ -223,7 +232,7 @@ async function createOrReusePreview(options) {
     }
   } else {
     const selectedWorktree = worktreeForBranch(repoRoot, branch);
-    const existing = !options.forceNew
+    const existing = reusable
       ? await healthyExistingPreview(branch, { worktree: selectedWorktree, verifyPublic: options.effects?.verifyPublic })
       : null;
     if (existing && !options.dryRun) {
@@ -265,9 +274,13 @@ async function createOrReusePreview(options) {
     if (!fs.existsSync(prerequisite)) throw new Error(`Preview gateway prerequisite is missing: ${prerequisite}`);
   }
   bunRuntime(repoRoot);
-  const current = inspectPreview(preview.root);
-  if (current.state === 'running') throw new Error(`A preview is already running at ${preview.root}. Discard it before launching another.`);
-  if (current.state !== 'absent') await options.preview.discard();
+  if (current.state !== 'absent') {
+    const { keep, reason } = await options.preview.discard(current.state === 'running' ? { retain } : {}).catch(error => {
+      options.preview.replacementRefused = !(error instanceof PreviewDiscardInterruptedError);
+      throw error;
+    });
+    if (keep) throw new Error(`A preview is already running at ${preview.root}, and ${reason}. Discard it before launching another.`);
+  }
 
   const dbCopy = path.join(preview.root, `mandible-${formatDateTimeForFile(new Date())}.db`);
   const allocation = assertPreviewAllocation(preview.root, sourceDb);
@@ -390,6 +403,8 @@ async function seedBriefingDemo(options) {
 }
 
 async function seedBriefingDemoLocked(options, custody) {
+  const recorded = recordInteraction(custody.previewRoot);
+  if (!recorded.ok) throw new Error(`The interaction was not recorded: ${recorded.error}`);
   if (!options.noBuild) buildServer(custody.worktree);
 
   const manifest = await materializeProjectedBriefingDemo(custody);
@@ -1350,7 +1365,7 @@ export function previewInstanceEnv(details) {
     MANDIBLE_INSTANCE_ID: instanceId,
     MANDIBLE_SOCKET: previewOutsidePaths({ root }).socket,
     MANDIBLE_INSTALLATION_ID: installationId,
-    MANDIBLE_PUBLIC_ORIGIN: `https://${instanceId}.mandible.localhost:19421`,
+    MANDIBLE_PUBLIC_ORIGIN: `https://${previewHost(instanceId)}:19421`,
     MANDIBLE_BACKEND_GENERATION: details.generation ?? "preview-generation",
     MANDIBLE_LOCAL_SESSION_AUTHORITY_DIR: localSessionAuthorityDir(),
     MANDIBLE_CONTEXT_VERIFICATION_KEY: path.join(localSessionAuthorityDir(), "context-verification-key.pem"),

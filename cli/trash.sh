@@ -31,7 +31,10 @@ case "$action" in
     ;;
   create)
     error_file=$(mktemp) || exit 1
-    response=$(MANDIBLE_LEDGER_ERROR_BODY_FILE="$error_file" mandible_trash_create "$@")
+    # Removing a branch can wait up to three minutes for its preview to be discarded.
+    response=$(MANDIBLE_HTTP_TIMEOUT="${MANDIBLE_HTTP_TIMEOUT:-300}" MANDIBLE_HTTP_RETRIES=0 \
+      MANDIBLE_FILE_RPC_TIMEOUT="${MANDIBLE_FILE_RPC_TIMEOUT:-300}" \
+      MANDIBLE_LEDGER_ERROR_BODY_FILE="$error_file" mandible_trash_create "$@")
     status=$?
     if (( status != 0 )); then
       error_response=$(cat "$error_file")

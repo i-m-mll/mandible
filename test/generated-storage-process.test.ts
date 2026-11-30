@@ -17,17 +17,20 @@ const faultEnv = (root: string, point: string, action: 'kill' | 'hang', marker: 
   vi.stubEnv('MANDIBLE_TEST_STORAGE_FAULT', JSON.stringify({ root, point, action, marker }));
 };
 
+type SliceOptions = Omit<Parameters<typeof generatedStorageSliceRunner>[0], 'previews'>;
+
 /** One pass of the real slice process. */
-function startPass(options: Parameters<typeof generatedStorageSliceRunner>[0]) {
+function startPass(options: SliceOptions) {
   const { promise, resolve } = Promise.withResolvers<GeneratedStoragePass>();
   const events: StorageEvent[] = [];
-  const run = generatedStorageSliceRunner(options);
-  const maintenance = new GeneratedStorageMaintenance((cursor, report, signal) => run(cursor, event => { events.push(event); report(event); }, signal), resolve);
+  const run = generatedStorageSliceRunner({ ...options, previews: true });
+  const maintenance = new GeneratedStorageMaintenance((cursor, report, signal) => run(cursor, event => { events.push(event); report(event); }, signal), resolve,
+    { find: () => ({ missing: [], errors: [] }), failed: () => {} });
   maintenance.enqueue();
   return { maintenance, promise, events };
 }
 
-async function pass(options: Parameters<typeof generatedStorageSliceRunner>[0]) {
+async function pass(options: SliceOptions) {
   const { maintenance, promise, events } = startPass(options);
   const result = await promise;
   await maintenance.stop();

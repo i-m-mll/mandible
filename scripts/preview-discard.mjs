@@ -1,16 +1,16 @@
 import fs from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
 import { createHash } from 'node:crypto';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { parseArgs } from 'node:util';
 import { localApiSocketPath } from '../src/local-api-socket.ts';
+import { getMandibleHome as mandibleHome, getUserHome } from '../src/platform-paths.ts';
 import { executionOutboxDir } from '../src/session-execution-outbox.ts';
+import { withInstallationGatewayLock } from './lifecycle-lock.mjs';
 import { saveOwnedMetadata, ownedRunIdentityMatches, inspectRunConsumers, processIdentity } from './owned-run.mjs';
-import { nativePreviewBaseDir, previewBaseDir, previewPaths } from './preview-custody.mjs';
-import { withPreviewLock } from './preview-lock.mjs';
-import { discardPreviewRegistration } from './preview-registration.mjs';
+import { previewBaseDir } from './preview-custody.mjs';
+import { nameBusyLock, withPreviewLock } from './preview-lock.mjs';
+import { GATEWAY_WAIT_MS, discardPreviewRegistration } from './preview-registration.mjs';
 import { classifyPortConsumer } from './preview-port.mjs';
 import { serviceInstallationContext } from './service-definitions.mjs';
 import { readBundleOwner, readBundleLaunch, admitBundleOwner } from './bundle-services.mjs';
@@ -19,10 +19,9 @@ import { installedRuntimeEnvironment, readInstalledRelease, releaseFile } from '
 /**
  * Preview inspection and removal. A preview exists with its daemon running, or
  * it is something to discard. `withPreview` is the only way to reach `discard`,
- * so every removal runs under the root's lifecycle lock. The daemon runs the
- * branch form in a subprocess through this file's command line, because
- * stopping processes and removing a root block. It imports none of the
- * launcher's build or snapshot code.
+ * so every removal runs under the root's lifecycle lock. It imports none of the
+ * launcher's build or snapshot code. What is kept is decided in
+ * `preview-retention.mjs`.
  */
 
 const LOCAL_SESSION_CUTOVER_SCHEMA = "mandible-local-session-cutover@1";
@@ -34,9 +33,8 @@ const rootIdentity = root => {
 };
 
 /** The cache entry `root` names, spelled as the launcher spells it. */
-function previewEntry(root) {
+function previewEntry(root, base) {
   const resolved = path.resolve(expandHome(root));
-  const base = previewBaseDir();
   if (path.basename(resolved).startsWith('.') || canonicalPath(path.dirname(resolved)) !== canonicalPath(base)) {
     throw new Error(`Not a preview root in ${base}: ${resolved}`);
   }
@@ -60,8 +58,8 @@ export function previewOutsidePaths({ root, instanceId = previewInstanceId(root)
  * refresh was interrupted; `debris` has no metadata that proves what it is.
  * Conclusive only under the root's lifecycle lock.
  */
-export function inspectPreview(root) {
-  const entry = previewEntry(root);
+export function inspectPreview(root, { base = previewBaseDir() } = {}) {
+  const entry = previewEntry(root, base);
   const stat = fs.lstatSync(entry, { throwIfNoEntry: false });
   if (!stat) return { root: entry, state: 'absent' };
   const debris = reason => ({ root: entry, state: 'debris', reason });
@@ -84,10 +82,25 @@ export function inspectPreview(root) {
  * is its inspection plus `discard()`. Never waits for another operation: a held
  * lock rejects with code `PROCESS_LOCK_BUSY`. Pass `deadOwnerGraceMs: 0` to
  * also skip the wait for a holder that has just died.
+ *
+ * `discard({ retain })` asks `retain(preview)` once more when it holds the
+ * gateway lock and resolves to its disposition, which leaves the preview as it
+ * was when it is to be kept. `gatewayWaitMs` is how long a discard waits for
+ * that lock. An error other than `PreviewDiscardInterruptedError` means that
+ * the discard changed nothing.
  */
-export async function withPreview(root, operation, { deadOwnerGraceMs, ...effects } = {}) {
-  const entry = previewEntry(root);
-  return withPreviewLock(entry, () => operation({ ...inspectPreview(entry), discard: () => discardEntry(entry, effects) }), { deadOwnerGraceMs });
+export async function withPreview(root, operation, { deadOwnerGraceMs, base = previewBaseDir(), ...effects } = {}) {
+  const entry = previewEntry(root, base);
+  return withPreviewLock(entry, () => operation({ ...inspectPreview(entry, { base }),
+    discard: options => discardEntry(entry, { base, ...effects, ...options }) }), { deadOwnerGraceMs });
+}
+
+/** A discard that stopped at `step` after it began. The entry is not running, whatever is left of it, and is discarded again. */
+export class PreviewDiscardInterruptedError extends Error {
+  constructor(step, cause) {
+    super(`Preview discard interrupted while ${step}: ${describeError(cause)}`, { cause });
+    this.code = 'PREVIEW_DISCARD_INTERRUPTED';
+  }
 }
 
 /** The preview's metadata, when it is exactly the run (and revision) the caller names. */
@@ -108,42 +121,61 @@ export function discardPreview({ root, runId, effects }) {
   }, effects);
 }
 
-/** Discard the preview recorded for `branch`. Branches can share a root name, so another branch's preview is left alone. */
-export function discardBranchPreview(branch, effects) {
-  return withPreview(previewPaths(branch).root, async preview => {
-    if (preview.state === 'debris') throw new Error(`Cannot tell which branch the preview root serves: ${preview.reason}`);
-    if (preview.metadata?.branch !== branch) return { ok: true, status: 'absent', branch };
-    await preview.discard();
-    return { ok: true, status: 'discarded', runId: preview.metadata.ownership.runId };
-  }, effects);
-}
-
 /**
- * Remove everything a launch at `entry` created, and nothing else. Processes
- * stop before any file goes, and `metadata.json` goes last, so an interrupted
- * discard can be run again. Links are removed, never followed.
+ * Remove everything a launch at `entry` created, and nothing else. Nothing
+ * changes before the gateway lock is held. The intent is recorded first and
+ * `metadata.json` goes last, so an interrupted discard is never mistaken for a
+ * running preview and can be run again. The route goes before the daemon, so
+ * nothing else can receive its traffic by taking its port, and processes stop
+ * before any of their files go. Links are removed, never followed.
  */
-async function discardEntry(entry, { home = mandibleHome(), nativeBase = nativePreviewBaseDir(), reloadGateway = reloadLocalFrontDoor } = {}) {
-  assertOrdinaryPreviewLifecycleAllowed();
-  const preview = inspectPreview(entry);
-  const identity = rootIdentity(entry);
-  const instanceId = preview.metadata?.ownership.instanceId ?? previewInstanceId(entry);
-  const outside = previewOutsidePaths({ root: entry, instanceId, home });
+async function discardEntry(entry, { base, home = mandibleHome(), nativeBase = path.join(path.dirname(base), 'native-previews'),
+  reloadGateway = token => reloadLocalFrontDoor(token, home), gatewayWaitMs = GATEWAY_WAIT_MS, retain = () => ({ keep: false }) }) {
+  assertOrdinaryPreviewLifecycleAllowed(home);
+  let step = null;
+  let entered = false;
+  try {
+    const { preview, identity, outside, disposition } = await withInstallationGatewayLock(home, async token => {
+      entered = true;
+      const preview = inspectPreview(entry, { base });
+      // Nothing may be awaited from here until the intent is saved: a use or request in between would go unseen.
+      const disposition = retain(preview);
+      if (disposition.keep) return { disposition };
+      const identity = rootIdentity(entry);
+      const instanceId = preview.metadata?.ownership.instanceId ?? previewInstanceId(entry);
+      const outside = previewOutsidePaths({ root: entry, instanceId, home });
+      if (preview.state === 'debris' && !fs.lstatSync(entry).isSymbolicLink()) {
+        const consumers = inspectRunConsumers(entry);
+        if (!consumers.idle) throw new Error(`Refusing to discard an unidentified preview root in use: ${consumers.reason}`);
+      }
+      if (preview.metadata && preview.metadata.ownership.lifecycle.phase !== 'discarding') {
+        preview.metadata.ownership.lifecycle.phase = 'discarding';
+        preview.metadata.ownership.revision++;
+        saveOwnedMetadata(path.join(entry, 'metadata.json'), preview.metadata);
+      }
+      step = 'removing its route and certificate';
+      await discardPreviewRegistration({ home, instanceId, reload: reloadGateway, token });
+      return { preview, identity, outside, disposition };
+    }, { waitMs: gatewayWaitMs });
+    if (disposition.keep) return disposition;
 
-  await discardNativeChildren(path.join(canonicalPath(path.dirname(entry)), path.basename(entry)), nativeBase);
-  if (preview.metadata) await stopPreviewProcess(preview.metadata);
-  else if (preview.state === 'debris') {
-    const consumers = inspectRunConsumers(entry);
-    if (!consumers.idle) throw new Error(`Refusing to discard an unidentified preview root in use: ${consumers.reason}`);
+    step = 'removing its native previews';
+    await discardNativeChildren(path.join(canonicalPath(path.dirname(entry)), path.basename(entry)), nativeBase);
+    step = 'stopping its daemon';
+    if (preview.metadata) await stopPreviewProcess(preview.metadata);
+    step = 'removing its files outside its root';
+    for (const target of Object.values(outside)) fs.rmSync(target, { recursive: true, force: true });
+    step = 'removing its root';
+    if (rootIdentity(entry) !== identity) throw new Error(`Preview root changed during its discard: ${entry}`);
+    if (preview.metadata) {
+      for (const name of fs.readdirSync(entry)) if (name !== 'metadata.json') fs.rmSync(path.join(entry, name), { recursive: true, force: true });
+    }
+    fs.rmSync(entry, { recursive: true, force: true });
+    return disposition;
+  } catch (error) {
+    if (step) throw new PreviewDiscardInterruptedError(step, error);
+    throw entered ? error : nameBusyLock(error, 'Gateway lock');
   }
-  await discardPreviewRegistration({ home, instanceId, reload: reloadGateway });
-  for (const target of Object.values(outside)) fs.rmSync(target, { recursive: true, force: true });
-
-  if (rootIdentity(entry) !== identity) throw new Error(`Preview root changed during its discard: ${entry}`);
-  if (preview.metadata) {
-    for (const name of fs.readdirSync(entry)) if (name !== 'metadata.json') fs.rmSync(path.join(entry, name), { recursive: true, force: true });
-  }
-  fs.rmSync(entry, { recursive: true, force: true });
 }
 
 /** Each native run records the preview root it is attached to. */
@@ -172,6 +204,11 @@ function launchedProcess(launch) {
   return identity?.slice(0, 24) === launch?.startedAt ? identity : null;
 }
 
+function openPaths(pid, descriptor) {
+  return run('lsof', ['-a', '-p', String(pid), ...(descriptor ? ['-d', descriptor] : []), '-Fn']).stdout
+    .split('\n').filter(line => line.startsWith('n/')).map(line => line.slice(1));
+}
+
 /** Stop the process the run recorded at launch. Never signals another process. */
 export async function stopPreviewProcess(metadata, timeoutMs = 10_000) {
   const launch = metadata.ownership?.lifecycle?.launch;
@@ -180,8 +217,11 @@ export async function stopPreviewProcess(metadata, timeoutMs = 10_000) {
     const identity = launchedProcess(launch);
     if (!identity) return false;
     if (!(identity.includes(launch.runScript) || identity.includes(launch.runtime) && identity.includes('src/index.ts'))) throw new Error('Preview process identity changed; refusing to signal');
-    const cwd = run('lsof', ['-a', '-p', String(pid), '-d', 'cwd', '-Fn']).stdout.split('\n').find(line => line.startsWith('n'))?.slice(1);
-    if (!cwd || canonicalPath(cwd) !== canonicalPath(launch.worktree)) throw new Error('Preview process launch context changed');
+    const cwd = openPaths(pid, 'cwd')[0];
+    // A worktree that was renamed and then deleted leaves its process a directory of another name.
+    const inContext = cwd && canonicalPath(cwd) === canonicalPath(launch.worktree)
+      || !fs.existsSync(launch.worktree) && metadata.previewRoot && openPaths(pid).some(file => isPathWithin(metadata.previewRoot, file));
+    if (!inContext) throw new Error('Preview process launch context changed');
     return true;
   };
   if (!verify()) {
@@ -217,13 +257,13 @@ export async function stopPreviewProcess(metadata, timeoutMs = 10_000) {
   throw new Error(`Preview daemon ${pid} did not exit after SIGTERM and SIGKILL.`);
 }
 
-export function reloadLocalFrontDoor(token) {
-  const context = serviceInstallationContext({ home: mandibleHome() });
+export function reloadLocalFrontDoor(token, home = mandibleHome()) {
+  const context = serviceInstallationContext({ home });
   const owner = readBundleOwner(context);
   let script = path.join(path.dirname(fileURLToPath(import.meta.url)), "local-runtime.mjs");
   let runtime = process.execPath;
   const args = ['reload-gateway'];
-  let environment = { ...process.env, ...(token ? { MANDIBLE_GATEWAY_LOCK_TOKEN: token } : {}) };
+  let environment = { ...process.env, MANDIBLE_HOME: home, ...(token ? { MANDIBLE_GATEWAY_LOCK_TOKEN: token } : {}) };
   if (owner) {
     const resources = path.join(context.bundleRoot, 'Contents/Resources');
     const release = readInstalledRelease(resources);
@@ -242,8 +282,8 @@ export function reloadLocalFrontDoor(token) {
   return result.stdout.trim();
 }
 
-export function assertOrdinaryPreviewLifecycleAllowed() {
-  const journalPath = path.join(localSessionAuthorityDir(), "cutover.json");
+export function assertOrdinaryPreviewLifecycleAllowed(home = mandibleHome()) {
+  const journalPath = path.join(localSessionAuthorityDir(home), "cutover.json");
   if (!fs.existsSync(journalPath)) return;
   let journal;
   try {
@@ -267,15 +307,11 @@ export function assertOrdinaryPreviewLifecycleAllowed() {
   );
 }
 
-export function localSessionAuthorityDir() {
-  return path.join(mandibleHome(), "config", "local-sessions");
+export function localSessionAuthorityDir(home = mandibleHome()) {
+  return path.join(home, "config", "local-sessions");
 }
 
-export function mandibleHome() {
-  return process.env.MANDIBLE_HOME?.trim()
-    ? path.resolve(expandHome(process.env.MANDIBLE_HOME.trim()))
-    : path.join(os.homedir(), ".mandible");
-}
+export { mandibleHome };
 
 export function readPidFile(filePath) {
   try {
@@ -309,8 +345,8 @@ export function isPathWithin(parentPath, candidatePath) {
 }
 
 export function expandHome(value) {
-  if (value === "~") return os.homedir();
-  if (value.startsWith("~/")) return path.join(os.homedir(), value.slice(2));
+  if (value === "~") return getUserHome();
+  if (value.startsWith("~/")) return path.join(getUserHome(), value.slice(2));
   return value;
 }
 
@@ -360,16 +396,4 @@ export function describeError(failure) {
   return failure instanceof AggregateError
     ? `${failure.message}: ${failure.errors.map(describeError).join('; ')}`
     : failure instanceof Error ? failure.message : String(failure);
-}
-
-if (process.argv[1] && canonicalPath(process.argv[1]) === canonicalPath(fileURLToPath(import.meta.url))) {
-  const { values } = parseArgs({ options: { branch: { type: 'string' } } });
-  if (!values.branch?.trim()) {
-    console.error('Usage: bun scripts/preview-discard.mjs --branch <branch>\nDiscards the preview recorded for the branch and prints the result as JSON.');
-    process.exit(2);
-  }
-  let result;
-  try { result = await discardBranchPreview(values.branch); }
-  catch (error) { result = { ok: false, status: 'failed', error: describeError(error) }; }
-  console.log(JSON.stringify(result));
 }

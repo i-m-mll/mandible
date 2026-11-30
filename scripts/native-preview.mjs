@@ -8,6 +8,7 @@ import { spawn, spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { createOwnedRun, saveOwnedMetadata, finalizeOwnedRun, cleanupOwnedRun, processIdentity, processLifetimeMatches, processReleaseBlocked } from './owned-run.mjs';
 import { withPreviewLock } from './preview-lock.mjs';
+import { recordInteraction } from '../src/preview-interaction.ts';
 
 import { nativeCandidate, verifyNativeBundle, buildNativePreview, nativeToolchain, verifyNativeSelection } from './native-build.mjs';
 
@@ -100,6 +101,12 @@ export function nativePreviewInitialPath(initialPath = '/overview') {
   return initialPath;
 }
 
+function recordUse(previewRoot) {
+  const recorded = recordInteraction(previewRoot);
+  if (!recorded.ok) throw new Error(`The interaction with the selected preview was not recorded: ${recorded.error}`);
+}
+
+/** An interaction with the selected preview when it starts, because a build can outlast the rest of the window, and when it ends. */
 export async function launchNativePreview({ branch, bundle, project, workUnit, agentSession, initialPath, selected: supplied, newInstance = false }) {
   initialPath = nativePreviewInitialPath(initialPath);
   if (process.platform !== 'darwin' || Number(run('/usr/bin/sw_vers', ['-productVersion']).split('.')[0]) < 14) {
@@ -122,6 +129,7 @@ export async function launchNativePreview({ branch, bundle, project, workUnit, a
   }
   const candidate = nativeCandidate(selected.worktree);
   verifyNativeSelection(selected, candidate);
+  recordUse(previewRoot);
   const parent = { root: previewRoot, runId: owner.runId };
   const { withPreviewRun, acquirePreviewConsumer, reacquirePreviewConsumer, publishPreviewConsumer, nativePreviewBaseDir } = await import('./preview-custody.mjs');
   const existing = await withPreviewRun(parent, async metadata => {
@@ -253,6 +261,7 @@ export async function launchNativePreview({ branch, bundle, project, workUnit, a
       saveOwnedMetadata(receiptFile, receipt); child.unref();
     });
     await publishPreviewConsumer(reservation, { pid: receipt.pid, processIdentity: receipt.processIdentity, build: candidate });
+    recordUse(previewRoot);
     return receipt;
   } catch (error) {
     return failNativePreviewAttempt({ receiptFile, resumed, reservation, attemptId, error });

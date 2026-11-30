@@ -5,12 +5,16 @@ import SqliteDatabase from '../src/sqlite.ts';
 import { withInstallationGatewayLock } from './lifecycle-lock.mjs';
 import { saveOwnedMetadata } from './owned-run.mjs';
 import { isPortOpen } from './preview-port.mjs';
+import { localCaPaths } from './local-ca-trust.mjs';
 
 const fields = ['instance_id', 'installation_id', 'role', 'public_origin', 'backend_origin', 'backend_generation', 'effect_ceiling_json', 'writable_roots_json'];
 const tuple = row => row ? Object.fromEntries(fields.map(key => [key, row[key]])) : null;
 const originPort = origin => { try { return Number(new URL(origin).port) || null; } catch { return null; } };
-/** Preview registration waits for a concurrent holder of the gateway lock; each hold is one reconciliation and gateway reload. */
-const GATEWAY_WAIT_MS = 60_000;
+/** How long every caller but the daemon's storage pass waits for the gateway lock. */
+export const GATEWAY_WAIT_MS = 60_000;
+
+/** The name the gateway serves a preview instance under. */
+export const previewHost = instanceId => `${instanceId}.mandible.localhost`;
 
 export function previewRegistration(env) {
   return { instance_id: env.MANDIBLE_INSTANCE_ID, installation_id: env.MANDIBLE_INSTALLATION_ID,
@@ -20,26 +24,26 @@ export function previewRegistration(env) {
 }
 
 /**
- * Remove a preview instance's registration, gateway block and binding. The
- * caller holds the lifecycle lock of the instance's root, so no other run can
- * hold its registration. The pending binding outlives the row until the gateway
- * has reloaded, so a failed reload is repeated by the next call.
+ * Remove a preview instance's registration, gateway block and binding, and then
+ * the certificate and key the gateway stored for its host. The caller holds the
+ * gateway lock, whose token is `token`, and the lifecycle lock of the instance's
+ * root, so no other run can hold its registration. The pending binding outlives
+ * the row until the gateway has reloaded, so a failed reload is repeated by the
+ * next call.
  */
-export async function discardPreviewRegistration({ home, instanceId, reload }) {
-  const authority = path.join(home, 'config', 'local-sessions');
-  const bindings = path.join(authority, 'preview-bindings');
+export async function discardPreviewRegistration({ home, instanceId, reload, token }) {
+  const { authorityDir, storageRoot } = localCaPaths(home);
+  const bindings = path.join(authorityDir, 'preview-bindings');
   const file = path.join(bindings, `${instanceId}.json`);
-  const sessions = path.join(authority, 'sessions.db');
-  const registered = () => {
-    if (!fs.existsSync(sessions)) return null;
+  const sessions = path.join(authorityDir, 'sessions.db');
+  let row = null;
+  if (fs.existsSync(sessions)) {
     const db = new SqliteDatabase(sessions, { readonly: true, fileMustExist: true });
-    try { return tuple(db.prepare('SELECT * FROM instance_registrations WHERE instance_id = ?').get(instanceId)); }
+    try { row = tuple(db.prepare('SELECT * FROM instance_registrations WHERE instance_id = ?').get(instanceId)); }
     finally { db.close(); }
-  };
-  if (!registered() && !fs.existsSync(file)) return;
-  await withInstallationGatewayLock(home, async token => {
-    const row = registered();
-    if (row && row.role !== 'preview') throw new Error(`Registration ${instanceId} is not a preview; refusing to remove it`);
+  }
+  if (row && row.role !== 'preview') throw new Error(`Registration ${instanceId} is not a preview; refusing to remove it`);
+  if (row || fs.existsSync(file)) {
     fs.mkdirSync(bindings, { recursive: true });
     if (fs.lstatSync(bindings).isSymbolicLink()) throw new Error('Invalid preview registration custody path');
     saveOwnedMetadata(file, { registration: row, state: 'pending', desired: null });
@@ -50,7 +54,9 @@ export async function discardPreviewRegistration({ home, instanceId, reload }) {
     }
     await reload(token);
     fs.rmSync(file);
-  }, { waitMs: GATEWAY_WAIT_MS });
+  }
+  // Caddy drops the host from its certificate cache before a reload returns, so it neither serves nor rewrites these.
+  fs.rmSync(path.join(storageRoot, 'certificates', 'local', previewHost(instanceId)), { recursive: true, force: true });
 }
 
 export async function reconcilePreviewRegistration(options) {
