@@ -38,14 +38,27 @@
   outline-offset: -1px;
 }
 
+/* The state mark and the id are centred on the title's first line, so neither makes the line taller. */
 .issue-reference-row {
+  --issue-reference-row-line: calc(var(--list-row-line-height) * (13px + var(--chrome-text-increment, 0px)));
   display: flex;
-  align-items: baseline;
+  align-items: flex-start;
   gap: 8px;
   min-width: 0;
   color: var(--text-primary);
   font-size: calc(13px + var(--chrome-text-increment, 0px));
+  line-height: var(--list-row-line-height);
   text-decoration: none;
+}
+
+.issue-reference-row > .shell-status {
+  margin-top: calc((var(--issue-reference-row-line) - 14px) / 2);
+}
+
+.issue-reference-row > .issue-pill {
+  padding-block: 1px;
+  line-height: 14px;
+  margin-top: calc((var(--issue-reference-row-line) - 16px) / 2);
 }
 
 .issue-reference-row > .issue-pill__title {
