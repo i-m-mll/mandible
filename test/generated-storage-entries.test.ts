@@ -6,10 +6,7 @@ import { createPendingRelease } from '../scripts/accepted-release.mjs';
 import { acceptedReleaseStorage } from '../scripts/accepted-release-retention.mjs';
 import { generatedScratchStorage } from '../scripts/generated-scratch.mjs';
 import { generatedStorage } from '../scripts/generated-storage.mjs';
-import { withLifecycleLock } from '../scripts/lifecycle-lock.mjs';
 import { createOwnedRun, finalizeOwnedRun, saveOwnedMetadata } from '../scripts/owned-run.mjs';
-import { acquireProcessLock } from '../scripts/process-lock.mjs';
-import { failedRow } from '../scripts/storage-pass.mjs';
 import { deadOwner, retainedRelease } from './helpers/accepted-release-fixture.js';
 import { installation } from './helpers/storage-installation.js';
 
@@ -50,7 +47,7 @@ describe.skipIf(process.platform !== 'darwin')('storage entries', () => {
     expect(rows.filter(row => row.action === 'delete-owned')).toHaveLength(roots.length);
   });
 
-  it.each(['handoffs', 'release', 'scratch run', 'scratch receipt'])('are cleanup-pending behind a lock whose owner cannot be read: %s', async kind => {
+  it.each(['handoffs', 'release', 'scratch run'])('are cleanup-pending behind a lock whose owner cannot be read: %s', async kind => {
     const { home, db, options } = installation();
     const producer = await deadOwner();
     let lock: string; let key: string;
@@ -62,8 +59,7 @@ describe.skipIf(process.platform !== 'darwin')('storage entries', () => {
       const { root } = await retainedRelease(home, db, 'locked', 'withdrawn', producer);
       [lock, key] = [path.join(path.dirname(root), '.locked.lock'), 'accepted-releases/locked'];
     } else {
-      const { lock: scratch, receipt } = kind === 'scratch run' ? { ...scratchRun(home, 'locked', producer), receipt: null } : scratchReceipt(home, 'locked', producer);
-      [lock, key] = [scratch, receipt ? `receipt/${path.basename(receipt)}` : 'run/locked'];
+      [lock, key] = [scratchRun(home, 'locked', producer).lock, 'run/locked'];
     }
     fs.mkdirSync(lock);
     const actions = async () => (await generatedStorage({ ...options, db, apply: true })).rows.filter(row => row.key === key).map(row => row.action);
@@ -82,39 +78,5 @@ describe.skipIf(process.platform !== 'darwin')('storage entries', () => {
     for (const removed of [pending.root, receipt, root]) fs.rmSync(removed, { recursive: true });
     const rows = (await Promise.all(listed.map(entry => entry.reconcile()))).flat();
     expect(rows.filter(row => ['busy', 'cleanup-pending'].includes(row.action))).toEqual([]);
-  });
-
-  it.each([
-    ['missing', (file: string) => fs.unlinkSync(file)],
-    ['unreadable', (file: string) => fs.writeFileSync(file, '{')],
-    ['only a PID', (file: string) => fs.writeFileSync(file, String(process.pid))],
-    ['left by an earlier holder', (file: string, earlier: string) => fs.writeFileSync(file, earlier)],
-  ])('behind a held basic lock have no hold when its owner record is %s', async (_label, replace) => {
-    const { home } = installation();
-    const lock = path.join(home, '.namespace');
-    const earlier = await acquireProcessLock(lock);
-    const record = fs.readFileSync(`${lock}.owner`, 'utf8');
-    await earlier.release();
-    const held = await acquireProcessLock(lock);
-    const refused = async () => failedRow(await acquireProcessLock(lock).catch((error: unknown) => error));
-    try {
-      expect(await refused()).toMatchObject({ action: 'busy', hold: { id: held.hold, lock, pid: process.pid } });
-      replace(`${lock}.owner`, record);
-      expect(await refused()).toEqual({ action: 'cleanup-pending', reason: expect.stringContaining(lock) });
-    } finally { await held.release(); }
-  });
-
-  it('keep one hold while its owner outlives the kernel guard', async () => {
-    const { home } = installation();
-    const root = path.join(home, 'root');
-    const refused = async () => failedRow(await withLifecycleLock(root, () => undefined, { recoverStale: true }).catch((error: unknown) => error));
-    await expect(withLifecycleLock(root, async () => {
-      const before = await refused();
-      const { guardPid } = JSON.parse(fs.readFileSync(path.join(home, '.root.lock/owner.json'), 'utf8'));
-      process.kill(guardPid, 'SIGKILL');
-      const after = await refused();
-      expect([before.action, after.action]).toEqual(['busy', 'busy']);
-      expect(after.hold!.id).toBe(before.hold!.id);
-    })).rejects.toMatchObject({ code: 'PROCESS_LOCK_LOST' });
   });
 });

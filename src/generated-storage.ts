@@ -1,10 +1,8 @@
 import { fileURLToPath } from 'node:url';
 import { runSupervisedCommand } from '../scripts/process-group-supervisor.mjs';
-import type { GeneratedStorageOutcome, GeneratedStorageState } from './generated-storage-incident.js';
-import { UnsettledStorage, unsettledDisposition, type StorageObservation, type StorageRow } from './generated-storage-unsettled.js';
+import type { GeneratedStorageOutcome, GeneratedStorageState, StorageRow } from './generated-storage-incident.js';
 
 export const STORAGE_PASS_INTERVAL_MS = 60 * 60 * 1000;
-export const STORAGE_RETRY_MS = 60 * 1000;
 /** There to stop a hung process: a slice takes 5 s and the entry it is on when that runs out. */
 export const STORAGE_SLICE_LIMIT_MS = 120 * 1000;
 
@@ -15,7 +13,7 @@ export type StorageEvent =
   | ({ event: 'slice'; cursor: StorageCursor | null } & GeneratedStorageState);
 /** Reports every event of one slice, the last of them `slice`. Rejects when the slice is killed or fails. */
 export type RunGeneratedStorageSlice = (cursor: StorageCursor | null, report: (event: StorageEvent) => void, signal: AbortSignal) => Promise<void>;
-export type GeneratedStoragePass = GeneratedStorageOutcome & { observedAt: number; slices: number; interrupted: number; durationMs: number };
+export type GeneratedStoragePass = GeneratedStorageOutcome & { slices: number; interrupted: number; durationMs: number };
 
 /** Runs one slice in its own process, so that its synchronous work never blocks the daemon. */
 export function generatedStorageSliceRunner({ home, cache, db, limitMs = STORAGE_SLICE_LIMIT_MS }: { home: string; cache: string; db: string; limitMs?: number }): RunGeneratedStorageSlice {
@@ -44,22 +42,19 @@ export function generatedStorageSliceRunner({ home, cache, db, limitMs = STORAGE
 }
 
 /**
- * Storage passes: at start, once an hour, on request, and a minute after a
- * pass that left something to retry. Anything that makes storage removable
- * calls `enqueue`. One pass runs at a time, and requests made during it
- * coalesce into one more. A pass continues from each slice's cursor, or after
- * the entry a slice was stopped on, until every class is covered; cleanup
- * alone is retried, never delivery.
+ * Storage passes: at start, once an hour, and on request. Anything that makes
+ * storage removable calls `enqueue`. One pass runs at a time, and requests
+ * made during it coalesce into one more. A pass continues from each slice's
+ * cursor, or after the entry a slice was stopped on, until every class is
+ * covered. The next pass reconciles again whatever this one left.
  */
 export class GeneratedStorageMaintenance {
   private active: Promise<void> | null = null;
   private pending = false;
   private stopped = false;
   private hourly: ReturnType<typeof setInterval> | undefined;
-  private retry: ReturnType<typeof setTimeout> | undefined;
   private readonly controller = new AbortController();
-  constructor(private readonly runSlice: RunGeneratedStorageSlice, private readonly unsettled: UnsettledStorage,
-    private readonly observe: (pass: GeneratedStoragePass) => void) {}
+  constructor(private readonly runSlice: RunGeneratedStorageSlice, private readonly observe: (pass: GeneratedStoragePass) => void) {}
 
   start(): void {
     if (this.stopped || this.hourly) return;
@@ -78,13 +73,8 @@ export class GeneratedStorageMaintenance {
     try {
       while (this.pending && !this.stopped) {
         this.pending = false;
-        clearTimeout(this.retry);
         const pass = await this.runPass();
         if (!pass) return;
-        if (pass.unsettled.some(record => unsettledDisposition(record, pass.observedAt) === 'retry')) {
-          this.retry = setTimeout(() => this.enqueue(), STORAGE_RETRY_MS);
-          this.retry.unref();
-        }
         this.observe(pass);
       }
     } finally { this.active = null; }
@@ -93,7 +83,7 @@ export class GeneratedStorageMaintenance {
   /** Null when stopped: what an aborted pass saw is not recorded, and the startup pass reconciles it again. */
   private async runPass(): Promise<GeneratedStoragePass | null> {
     const startedAt = Date.now();
-    const entries: StorageObservation['entries'] = [];
+    const rows: StorageRow[] = [];
     let slices = 0;
     let outcome: { outcome: 'failed'; error: unknown } | { outcome: 'completed'; result: GeneratedStorageState } | null = null;
     for (let cursor: StorageCursor | null = null; !outcome;) {
@@ -105,7 +95,7 @@ export class GeneratedStorageMaintenance {
         await this.runSlice(cursor, event => {
           if (event.event === 'start') started = { storage: event.storage, key: event.key };
           else if (event.event === 'slice') finished = event;
-          else { started = null; entries.push(event); }
+          else { started = null; rows.push(...event.rows); }
         }, this.controller.signal);
         if (!finished) failure = new Error('The storage slice ended without a result.');
       } catch (error) { failure = error; }
@@ -113,23 +103,19 @@ export class GeneratedStorageMaintenance {
       const current = started as { storage: string; key: string } | null;
       const result = finished as Extract<StorageEvent, { event: 'slice' }> | null;
       if (failure !== null && current) {
-        entries.push({ ...current, rows: [{ ...current, action: 'interrupted', reason: failure instanceof Error ? failure.message : String(failure) }] });
+        rows.push({ ...current, action: 'interrupted', reason: failure instanceof Error ? failure.message : String(failure) });
         cursor = { storage: current.storage, after: current.key };
       } else if (failure !== null || !result) outcome = { outcome: 'failed', error: failure };
       else if (result.cursor) cursor = result.cursor;
       else outcome = { outcome: 'completed', result: { defects: result.defects, roots: result.roots, payloads: result.payloads } };
     }
-    const observedAt = Date.now();
-    try { this.unsettled.record({ entries, complete: outcome.outcome === 'completed' }, observedAt); }
-    catch (error) { outcome = { outcome: 'failed', error }; }
-    return { ...outcome, unsettled: this.unsettled.list(), observedAt, slices,
-      interrupted: entries.filter(({ rows }) => rows.some(({ action }) => action === 'interrupted')).length, durationMs: observedAt - startedAt };
+    const interrupted = rows.filter(({ action }) => action === 'interrupted').length;
+    return { ...outcome, rows, slices, interrupted, durationMs: Date.now() - startedAt };
   }
 
   async stop(): Promise<void> {
     this.stopped = true;
     clearInterval(this.hourly);
-    clearTimeout(this.retry);
     this.controller.abort();
     await this.active;
   }

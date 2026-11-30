@@ -16,7 +16,7 @@ import { addAuthRequestAction, updateAuthRequestAction, setAuthRequestActionVeto
 import { createMigratedDb } from './helpers/ledger-fixtures.js';
 import { runSupervisedCommand } from '../scripts/process-group-supervisor.mjs';
 import { generatedStorage, acceptedPayloads } from '../scripts/generated-storage.mjs';
-import { ACCEPTED_PAYLOAD_ALARM, GeneratedStorageIncident, GENERATED_STORAGE_TASK, type GeneratedStorageState } from '../src/generated-storage-incident.js';
+import { ACCEPTED_PAYLOAD_ALARM, GeneratedStorageIncident, GENERATED_STORAGE_TASK, type GeneratedStorageState, type StorageRow } from '../src/generated-storage-incident.js';
 import { openDaemonIncident } from '../src/operational-incidents.js';
 import { candidate, deadOwner, retainedRelease as release } from './helpers/accepted-release-fixture.js';
 
@@ -378,7 +378,7 @@ it('reconciles accepted dispositions without cached admission proof and only com
 const handoffName = '65c24abe-1ca0-4bf4-907f-57e6d152c104-f06ef5e5-468e-45e6-af0f-8649713a7ef5';
 const storagePass = (home: string, db: Database, apply = false) => generatedStorage({ home, cache: path.join(home, 'cache'), db, apply });
 const handoffRows = (result: Awaited<ReturnType<typeof storagePass>>) => result.rows.filter(row => row.storage === 'handoffs');
-const completed = (result: Partial<GeneratedStorageState>) => ({ outcome: 'completed' as const, result: { defects: [], roots: [], payloads: 0, ...result }, unsettled: [] });
+const completed = ({ rows = [], ...result }: Partial<GeneratedStorageState> & { rows?: StorageRow[] }) => ({ outcome: 'completed' as const, result: { defects: [], roots: [], payloads: 0, ...result }, rows });
 
 it.each([
   ['empty', {}],
@@ -507,6 +507,32 @@ it('leaves debris to a later pass while admission holds the gateway lock, withou
     expect(openDaemonIncident(db, GENERATED_STORAGE_TASK)).toBeNull();
     releaseGateway(); await hold;
     expect(handoffRows(await storagePass(home, db, true))).toEqual([{ storage: 'handoffs', key: 'debris', directory, action: 'swept' }]);
+  } finally { db.close(); fs.rmSync(home, { recursive: true, force: true }); }
+});
+
+it('separates a held scratch lock, which is busy, from a lock whose owner record is unreadable, which is a finding', async () => {
+  const home = temporary(); const db = retentionDb(path.join(home, 'db'));
+  const incident = new GeneratedStorageIncident(db, () => {});
+  try {
+    const parent = path.join(home, 'cache/acceptance'); const root = path.join(parent, 'interrupted');
+    fs.mkdirSync(root, { recursive: true }); fs.writeFileSync(path.join(root, 'data'), 'generated');
+    const run = createOwnedRun({ root, instanceId: 'interrupted', processOwned: true, disposable: true, outputs: [{ path: 'data', kind: 'generated' }] });
+    const metadata = path.join(root, 'metadata.json'); saveOwnedMetadata(metadata, { ownership: { ...run, processOwner: await deadOwner() } });
+    finalizeOwnedRun(metadata, { expectedRevision: 1, outcome: 'failed', summary: 'Interrupted.' }, idle);
+    fs.unlinkSync(metadata);
+    const receipt = async () => {
+      const result = await storagePass(home, db, true);
+      return { action: result.rows.find(row => 'file' in row)?.action, found: incident.observe(completed(result)) };
+    };
+    await withOwnedRunLock(root, async () => expect(await receipt()).toEqual({ action: 'busy', found: null }));
+    expect(openDaemonIncident(db, GENERATED_STORAGE_TASK)).toBeNull();
+    const lock = path.join(parent, '.interrupted.lock'); fs.mkdirSync(lock);
+    expect(await receipt()).toMatchObject({ action: 'cleanup-pending', found: { pending: [{ action: 'cleanup-pending' }] } });
+    expect(openDaemonIncident(db, GENERATED_STORAGE_TASK)).not.toBeNull();
+    fs.rmdirSync(lock);
+    expect((await receipt()).found).toBeNull();
+    expect(openDaemonIncident(db, GENERATED_STORAGE_TASK)).toBeNull();
+    expect(fs.existsSync(root)).toBe(false);
   } finally { db.close(); fs.rmSync(home, { recursive: true, force: true }); }
 });
 
