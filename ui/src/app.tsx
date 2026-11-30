@@ -677,7 +677,7 @@ function App(): JSX.Element {
   const fallbackRightSidebar = useMemo<AppRightSidebarDescriptor>(() => ({
     id: 'app-preview',
     ariaLabel: 'Preview',
-    tabs: [{ id: 'preview', label: 'Preview', icon: 'preview', content: <p className="app-right-sidebar__empty">Select an item to preview it.</p> }],
+    tabs: [{ id: 'preview', label: 'Preview', icon: 'preview', empty: true }],
     layout: fallbackRightSidebarState.layout,
     onLayoutChange: (layout) => updateFallbackRightSidebarState({ layout }),
     open: fallbackRightSidebarState.open,
