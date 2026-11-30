@@ -147,59 +147,29 @@ A group conversion preview returns the expected Base, the plan digest, and any u
 
 ## Umbrella Coordination
 
-`mandible umbrella adopt <umbrella> <children...> [--json]` explicitly adopts
-the provided child refs into an umbrella. It sends one server-side adoption
-request that creates any missing `parent_child` edges, refreshes the
-`delegation-manifest` checkpoint, and returns the updated umbrella status
-packet.
+`mandible umbrella adopt <umbrella> <children...> [--json]` explicitly adopts the provided child refs into an umbrella. It sends one server-side adoption request that creates any missing `parent_child` edges, refreshes the `delegation-manifest` checkpoint, and returns the updated umbrella status packet.
 
-Umbrella membership is the `parent_child` edge graph created by `umbrella adopt`
-or `mandible issue link <umbrella> <children...> --type parent_child`; there is
-no body Children table and no reconcile command.
+Umbrella membership is the `parent_child` edge graph created by `umbrella adopt` or `mandible issue link <umbrella> <children...> --type parent_child`; there is no body Children table and no reconcile command.
 
-`mandible umbrella status <umbrella> --deep [--json]` keeps the default status
-surface unchanged but inlines child issue bodies, latest closeout checkpoints,
-latest comments, branch links, auth links, and issue state needed for parent
-resumption anomaly checks.
+`mandible umbrella status <umbrella> --deep [--json]` keeps the default status surface unchanged but inlines child issue bodies, latest closeout checkpoints, latest comments, branch links, auth links, and issue state needed for parent resumption anomaly checks.
 
-`mandible umbrella manifest refresh <umbrella> [--json]` refreshes the latest
-`delegation-manifest` checkpoint from the current linked child issue heads on
-the server without changing child edges. Use it on parent resumption instead of
-assembling `issue heads` plus `issue checkpoint add` client-side.
+`mandible umbrella manifest refresh <umbrella> [--json]` refreshes the latest `delegation-manifest` checkpoint from the current linked child issue heads on the server without changing child edges. Use it on parent resumption instead of assembling `issue heads` plus `issue checkpoint add` client-side.
 
 ## Issue Relationship Types
 
-`mandible issue link` and `mandible issue unlink` accept these `--type` values:
-`parent_child`, `blocks`, `duplicate_of`, `related`, `references`, `fixed_by`,
-`caused_by`, `implements`, and `tests`. Invalid type errors print this accepted
-list. File-RPC callers may use the same link/unlink routes and will see the
-transport status/body when a route is denied.
+`mandible issue link` and `mandible issue unlink` accept these `--type` values: `parent_child`, `blocks`, `duplicate_of`, `related`, `references`, `fixed_by`, `caused_by`, `implements`, and `tests`. Invalid type errors print this accepted list. File-RPC callers may use the same link/unlink routes and will see the transport status/body when a route is denied.
 
 ## Checkpoint Payloads
 
-`mandible issue checkpoint add` accepts `--payload '<json>'`, `--payload -` for
-JSON on stdin, and the existing `--payload-file <file-or->` form. Omitting a
-payload still records `{}`.
+`mandible issue checkpoint add` accepts `--payload '<json>'`, `--payload -` for JSON on stdin, and the existing `--payload-file <file-or->` form. Omitting a payload still records `{}`.
 
 ## Ledger Mechanism Client
 
-`cli/ledger-client.sh` is the sourceable Mandible-owned client for policy-free
-ledger mechanism operations. It routes through `cli/api.sh`, so the same
-functions work over loopback HTTP and `MANDIBLE_BASE=file://...` file-RPC. The
-supported sourceable functions are `mandible_work_unit_claim`,
-`mandible_work_unit_activate`, `mandible_work_unit_find`,
-`mandible_work_unit_resolve`, `mandible_work_unit_release`,
-`mandible_issue_title`, `mandible_issue_file_path`, `mandible_issue_file_read`,
-and `mandible_issue_file_write`.
+`cli/ledger-client.sh` is the sourceable Mandible-owned client for policy-free ledger mechanism operations. It routes through `cli/api.sh`, so the same functions work over loopback HTTP and `MANDIBLE_BASE=file://...` file-RPC. The supported sourceable functions are `mandible_work_unit_claim`, `mandible_work_unit_activate`, `mandible_work_unit_find`, `mandible_work_unit_resolve`, `mandible_work_unit_release`, `mandible_issue_title`, `mandible_issue_file_path`, `mandible_issue_file_read`, and `mandible_issue_file_write`.
 
-The client takes explicit mechanism inputs such as issue, repo, branch, session,
-and work-unit IDs. It does not encode worktree layout, branch naming, signing,
-attribution, model, or profile policy. Callers that should continue when the
-daemon or file-RPC spool is unavailable can pass `--graceful` or set
-`MANDIBLE_LEDGER_GRACEFUL=1`.
+The client takes explicit mechanism inputs such as issue, repo, branch, session, and work-unit IDs. It does not encode worktree layout, branch naming, signing, attribution, model, or profile policy. Callers that should continue when the daemon or file-RPC spool is unavailable can pass `--graceful` or set `MANDIBLE_LEDGER_GRACEFUL=1`.
 
-`.issue` files are newline-delimited issue refs at the git root. Blank lines and
-`#` comments are ignored when reading. Issue relationships are structured ledger records; commit prose is not interpreted.
+`.issue` files are newline-delimited issue refs at the git root. Blank lines and `#` comments are ignored when reading. Issue relationships are structured ledger records; commit prose is not interpreted.
 
 ## Does NOT Exist (confirmed absent from source)
 
@@ -220,7 +190,4 @@ daemon or file-RPC spool is unavailable can pass `--graceful` or set
 
 ## `issue report` exit codes
 
-The script itself only uses `die` (exit 1) or `die ... 2` for bad args. A "not found"
-issue ID causes `curl -sf` to exit nonzero (HTTP 404 → curl exit 22), which propagates
-as exit 1 (pipefail). Exit 3 is NOT emitted by this script — if a session saw exit 3,
-it came from the shell environment, not from `mandible issue report`.
+The script itself only uses `die` (exit 1) or `die ... 2` for bad args. A "not found" issue ID causes `curl -sf` to exit nonzero (HTTP 404 → curl exit 22), which propagates as exit 1 (pipefail). Exit 3 is NOT emitted by this script — if a session saw exit 3, it came from the shell environment, not from `mandible issue report`.

@@ -74,19 +74,9 @@ Key optional fields:
 - `verification` — The `Verification:` section text. Required whenever `canonical_message` is true.
 - `narrative` — Optional authored Markdown for a merge review. Change directives resolve unique proposed quotations in files from the inventory. See [Approval Description](../approval-description.md).
 
-Merge requests, including supersessions, require `canonical_message: true`
-with a non-empty `commit_message` and `verification`; the submission route
-refuses them otherwise with code `change_message_required`. A revision that
-edits a merge request's message must leave a canonical message with its
-verification text. Requests submitted before this rule keep their other
-revision, approval, and execution paths.
+Merge requests, including supersessions, require `canonical_message: true` with a non-empty `commit_message` and `verification`; the submission route refuses them otherwise with code `change_message_required`. A revision that edits a merge request's message must leave a canonical message with its verification text. Requests submitted before this rule keep their other revision, approval, and execution paths.
 
-Requests carry no separate spec. The change message states intent; post-merge
-manual steps go under its `Caveats:` section, and a substantial design belongs
-in a tracked document registered as an artifact and linked to the request's
-issue. The submission and revision routes refuse `spec_content`. Requests
-submitted earlier keep their stored spec, which the approval page shows
-read-only.
+Requests carry no separate spec. The change message states intent; post-merge manual steps go under its `Caveats:` section, and a substantial design belongs in a tracked document registered as an artifact and linked to the request's issue. The submission and revision routes refuse `spec_content`. Requests submitted earlier keep their stored spec, which the approval page shows read-only.
 
 - `issue_references` — Issue IDs attached for review context/provenance; these do not close on merge.
 - `issue_closures` — Issue IDs to close on successful merge.
@@ -97,37 +87,13 @@ read-only.
 
 ### Change breakdown
 
-Merge requests show a **Change breakdown** panel beneath the commit message in Info.
-Language, directory, file-role, generated/third-party and largest-file views all use
-one stored file inventory. Rows expose files, additions, deletions and share of
-changed text lines, with contributing files available through expansion or
-directory navigation. View choices persist per request.
+Merge requests show a **Change breakdown** panel beneath the commit message in Info. Language, directory, file-role, generated/third-party and largest-file views all use one stored file inventory. Rows expose files, additions, deletions and share of changed text lines, with contributing files available through expansion or directory navigation. View choices persist per request.
 
-Counts include comments and blank lines. Binary files show byte sizes instead
-of line counts; submodule references are identified separately. Generated and
-third-party files remain included. Generated files are produced by tools;
-third-party files are copied dependencies. The category view partitions files
-into Generated, Third-party, Generated + third-party, and Other files, so each
-file contributes once and totals reconcile.
+Counts include comments and blank lines. Binary files show byte sizes instead of line counts; submodule references are identified separately. Generated and third-party files remain included. Generated files are produced by tools; third-party files are copied dependencies. The category view partitions files into Generated, Third-party, Generated + third-party, and Other files, so each file contributes once and totals reconcile.
 
-Classification uses versioned filename/path rules and committed
-`linguist-language`, `linguist-generated` and `linguist-vendored` attributes.
-Recognized terminal `.template` suffixes use the underlying format (for example,
-`settings.json.template` is JSON configuration). Extensionless regular files
-can supply script-language evidence through a recognized interpreter shebang
-in the pinned committed blob, including `/usr/bin/env -S` forms. Executable
-mode and source-directory names alone do not establish implementation evidence.
-Unknown formats remain Unknown. File-role precedence is fixtures/data, tests,
-documentation, configuration, implementation, then other. These labels describe
-rule-based categories, not inferred purpose or effort.
+Classification uses versioned filename/path rules and committed `linguist-language`, `linguist-generated` and `linguist-vendored` attributes. Recognized terminal `.template` suffixes use the underlying format (for example, `settings.json.template` is JSON configuration). Extensionless regular files can supply script-language evidence through a recognized interpreter shebang in the pinned committed blob, including `/usr/bin/env -S` forms. Executable mode and source-directory names alone do not establish implementation evidence. Unknown formats remain Unknown. File-role precedence is fixtures/data, tests, documentation, configuration, implementation, then other. These labels describe rule-based categories, not inferred purpose or effort.
 
-Reports and their bounded diff previews share pinned commit IDs and Git diff
-rules. User configuration, private attributes and working-tree changes do not
-affect capture. Historical requests without a report show Unavailable; they are
-not recomputed from current branches. Captured classifier versions and report
-bytes remain unchanged when request prose is edited; classifier improvements
-apply to new captures only. Collection failures and candidates over
-10,000 changed files are explicit submission errors.
+Reports and their bounded diff previews share pinned commit IDs and Git diff rules. User configuration, private attributes and working-tree changes do not affect capture. Historical requests without a report show Unavailable; they are not recomputed from current branches. Captured classifier versions and report bytes remain unchanged when request prose is edited; classifier improvements apply to new captures only. Collection failures and candidates over 10,000 changed files are explicit submission errors.
 
 ### Duplicate Detection
 
@@ -139,14 +105,7 @@ Duplicates are detected by two signals:
 
 ### Pairwise Independence
 
-For merge requests, Mandible runs the same read-only merge preflight used by
-`mandible auth check` before queueing. The protected worktree must not have
-tracked dirty state or an in-progress merge, and the candidate branch must
-merge cleanly into the target branch. It must also remain clean after the
-already queued merge requests for the same repo and target branch are simulated
-in queue order. Independent branches may sit in the queue together. A
-conflicting branch is rejected with a file-level clash report and should be
-rebased or consolidated onto an integration branch.
+For merge requests, Mandible runs the same read-only merge preflight used by `mandible auth check` before queueing. The protected worktree must not have tracked dirty state or an in-progress merge, and the candidate branch must merge cleanly into the target branch. It must also remain clean after the already queued merge requests for the same repo and target branch are simulated in queue order. Independent branches may sit in the queue together. A conflicting branch is rejected with a file-level clash report and should be rebased or consolidated onto an integration branch.
 
 ### Mandible Issue Reference Verification
 
@@ -223,24 +182,13 @@ Auth hooks are shell commands that run automatically after a successful auth ope
 
 ### Hook Environment
 
-A hook is operator-registered but not operator-supervised at run time, so it
-receives a **scrubbed allowlist environment**, never the daemon's ambient
-`process.env`. Anything not listed here — API tokens, provider credentials,
-`SSH_AUTH_SOCK`, `MANDIBLE_*` daemon configuration, shell customization — is
-deliberately absent. A hook that needs more must resolve it from the repository
-it runs in.
+A hook is operator-registered but not operator-supervised at run time, so it receives a **scrubbed allowlist environment**, never the daemon's ambient `process.env`. Anything not listed here — API tokens, provider credentials, `SSH_AUTH_SOCK`, `MANDIBLE_*` daemon configuration, shell customization — is deliberately absent. A hook that needs more must resolve it from the repository it runs in.
 
-Inherited from the daemon when set: `HOME`, `USER`, `LOGNAME`, `LANG`, `LC_ALL`,
-`LC_CTYPE`, `TZ`.
+Inherited from the daemon when set: `HOME`, `USER`, `LOGNAME`, `LANG`, `LC_ALL`, `LC_CTYPE`, `TZ`.
 
 Controlled by Mandible:
 
-- `PATH` — `$HOME/.local/bin:$HOME/.cargo/bin:$HOME/bin` followed by a fixed
-  system path. This includes the standard per-user Rustup/Cargo tool location
-  without inheriting arbitrary daemon launcher paths. An inherited PATH would
-  let whatever launched the daemon decide which `git`, `node`, or `npm` a
-  protected-merge finalizer executes. Override with the `auth_hooks.path`
-  setting.
+- `PATH` — `$HOME/.local/bin:$HOME/.cargo/bin:$HOME/bin` followed by a fixed system path. This includes the standard per-user Rustup/Cargo tool location without inheriting arbitrary daemon launcher paths. An inherited PATH would let whatever launched the daemon decide which `git`, `node`, or `npm` a protected-merge finalizer executes. Override with the `auth_hooks.path` setting.
 - `TERM=dumb` and `CI=true` — a finalizer is non-interactive by construction.
 
 Injected facts:
@@ -260,23 +208,14 @@ Injected facts:
 
 - Hooks run **sequentially** in position order.
 - Each hook has a **5-minute timeout** (SIGTERM, then SIGKILL after 5 seconds).
-- Hook failures do **not** change the auth result and never block the queue.
-  The merge already succeeded; a hook failure never authorizes rerunning it.
+- Hook failures do **not** change the auth result and never block the queue. The merge already succeeded; a hook failure never authorizes rerunning it.
 - Hook output is streamed to the same SSE channel as the main execution, prefixed with `[hook: <label>]`.
 
 ### Convergence
 
-Merged is not the same as live. Execution state for each (auth request, hook)
-pair is persisted in `auth_hook_executions` **before** the process is spawned,
-so a daemon that dies between the merge and hook completion leaves a durable
-record instead of losing convergence. Each row snapshots the hook ID and the
-exact command bytes plus their SHA-256 digest at the moment execution begins, so
-a retry reruns those bytes and a later edit to the hook definition is visible
-rather than silently substituted.
+Merged is not the same as live. Execution state for each (auth request, hook) pair is persisted in `auth_hook_executions` **before** the process is spawned, so a daemon that dies between the merge and hook completion leaves a durable record instead of losing convergence. Each row snapshots the hook ID and the exact command bytes plus their SHA-256 digest at the moment execution begins, so a retry reruns those bytes and a later edit to the hook definition is visible rather than silently substituted.
 
-Execution is at-least-once with a bounded budget of 3 attempts per pair. A
-resumed sweep (daemon startup, and the idle tick) reruns runnable rows. **A
-retry reruns the hook command only — never the merge.**
+Execution is at-least-once with a bounded budget of 3 attempts per pair. A resumed sweep (daemon startup, and the idle tick) reruns runnable rows. **A retry reruns the hook command only — never the merge.**
 
 Auth requests therefore report one of three states alongside `completed`:
 
@@ -290,25 +229,15 @@ A required-hook failure:
 
 - leaves the merge successful and the queue unblocked;
 - **withholds deferred issue closures** until convergence completes;
-- notifies the originating session (`auth:convergence` SSE event) and creates
-  exactly one deduplicated alert keyed by (request, hook), with one
-  notification for you;
+- notifies the originating session (`auth:convergence` SSE event) and creates exactly one deduplicated alert keyed by (request, hook), with one notification for you;
 - preserves the hook output and full attempt history on the request;
-- does **not** create a ledger issue. An issue is for a repairable defect, not
-  for every transient host failure.
+- does **not** create a ledger issue. An issue is for a repairable defect, not for every transient host failure.
 
-`POST /api/auth/request/:id/retry-convergence` grants one more attempt and
-reruns the snapshotted hook command.
+`POST /api/auth/request/:id/retry-convergence` grants one more attempt and reruns the snapshotted hook command.
 
 ### Managing Hooks
 
-Registering a hook registers a command that Mandible executes unsupervised on
-the operator's machine after a protected merge. Reading the registry is ordinary
-state; mutating it is an authority grant, so **create, update, and delete
-require the `change_settings` global capability** (`GET` stays open). Reviewed
-protected bytes plus a prior hook registration jointly authorize execution —
-neither alone is sufficient, and a repository cannot opt itself into execution
-by containing an executable file.
+Registering a hook registers a command that Mandible executes unsupervised on the operator's machine after a protected merge. Reading the registry is ordinary state; mutating it is an authority grant, so **create, update, and delete require the `change_settings` global capability** (`GET` stays open). Reviewed protected bytes plus a prior hook registration jointly authorize execution — neither alone is sufficient, and a repository cannot opt itself into execution by containing an executable file.
 
 Hooks are managed via the API:
 
