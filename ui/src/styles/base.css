@@ -177,12 +177,6 @@ a {
   outline-offset: -2px;
 }
 
-.app-right-sidebar__empty {
-  margin: 0;
-  padding: var(--space-4);
-  color: var(--text-muted);
-}
-
 .app-layout {
   min-height: 0;
   min-width: 0;

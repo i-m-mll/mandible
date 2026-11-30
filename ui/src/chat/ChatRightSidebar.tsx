@@ -7,7 +7,7 @@ import { artifactResolutionOptions, detailQueryData, issueDetailOptions } from '
 import { compactLongIdSegments, displayResourceRef } from '../resource-refs';
 import { artifactTitle } from '../views/artifacts';
 import { ReferenceDetailContent } from '../views/reference-detail';
-import type { EntityTab } from './entity-tabs-state';
+import type { EntityTab } from './sidebar-state';
 import type { TabLineSummary } from '../components/shared/TabLine';
 import type { ChatEntityClickAction } from '../../../src/contracts';
 import type { SessionOverview, WorkflowRun } from '../api';
@@ -51,16 +51,20 @@ function ChatOverviewBody({ load, children }: {
   );
 }
 
-type OverviewTab = Omit<Extract<AppRightSidebarTab, { content: ReactNode }>, 'summary' | 'empty'>;
+type OverviewTab = Omit<Extract<AppRightSidebarTab, { content: ReactNode }>, 'summary' | 'empty' | 'pending'>;
 
 /**
  * A tab whose state comes from the session overview. Once the overview is resolved the tab carries `summarize`'s
- * summary, or is empty when that is null; while the overview loads or cannot be read, the tab carries no state.
+ * summary, or is empty when that is null. It is pending while the overview loads, keeps its content to show a read
+ * failure, and is empty when there is no overview to show.
  */
 export function overviewTab(load: SessionOverviewLoad, summarize: (overview: SessionOverview) => TabLineSummary | null, tab: OverviewTab): AppRightSidebarTab {
-  if (load.state.kind !== 'resolved') return tab;
-  const summary = summarize(load.state.overview);
-  return summary ? { ...tab, summary } : { id: tab.id, label: tab.label, icon: tab.icon, scrollOwner: tab.scrollOwner, empty: true };
+  const { state } = load;
+  const summary = state.kind === 'resolved' ? summarize(state.overview) : null;
+  if (summary) return { ...tab, summary };
+  if (state.kind === 'loading') return { ...tab, pending: true };
+  if (state.kind === 'error') return tab;
+  return { id: tab.id, label: tab.label, icon: tab.icon, scrollOwner: tab.scrollOwner, empty: true };
 }
 
 export function ChatIssues({ load, linkAction, onPreview }: {

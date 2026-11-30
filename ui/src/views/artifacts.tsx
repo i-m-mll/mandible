@@ -27,6 +27,7 @@ import {
   getArtifactDiff,
   getArtifactDraft,
   getLedgerIssueDetail,
+  getSidebarOrderPreference,
   openArtifactExternally,
   postArtifactStandingNote,
   postArtifactDraftStandingNote,
@@ -2085,11 +2086,11 @@ export async function warmInitialData(params: Record<string, string>): Promise<v
   );
   let listQuery = viewState.query;
   if (params.role) listQuery = withFieldValues(ARTIFACT_QUERY_MODEL, listQuery, 'role', [params.role]);
-  const ordered = sortEntityRows(
-    ARTIFACT_DECLARATION,
-    storedSidebarSort('artifacts', ARTIFACT_DECLARATION),
-    await queryClient.fetchQuery(artifactListOptions(artifactSeriesListRequest(listQuery))),
-  );
+  const [sidebarOrder, series] = await Promise.all([
+    getSidebarOrderPreference({ warm: true }).catch(() => null),
+    queryClient.fetchQuery(artifactListOptions(artifactSeriesListRequest(listQuery))),
+  ]);
+  const ordered = sortEntityRows(ARTIFACT_DECLARATION, storedSidebarSort('artifacts', ARTIFACT_DECLARATION, sidebarOrder?.value), series);
 
   const selectedSeriesRef = viewState.selectedSeriesRef ?? (ordered[0] ? seriesRef(ordered[0]) : null);
   const selectedVersionNo = viewState.selectedSeriesRef ? viewState.selectedVersionNo : null;

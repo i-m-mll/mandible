@@ -271,7 +271,11 @@ export type SidebarOrderPreferenceValue = {
   projectOrder: string[];
   /** Each view's categories, in the user's order. An item is in at most one category of a view. */
   categories: Partial<Record<SidebarPinView, SidebarCategory[]>>;
-  /** Each view's per-section order choices, by section key; a section without one inherits its parent's, then the view's. */
+  /**
+   * Each view's order choices: `view`, the view's Sort; `groups:<group by>`, the order of a grouping's nodes; and each
+   * section's own order, by section key. A section without one inherits its header's, then the view's. A choice
+   * removes the choices beneath it.
+   */
   sorts: Partial<Record<SidebarPinView, Record<string, SidebarSectionSort>>>;
 };
 

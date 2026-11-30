@@ -97,6 +97,7 @@ import {
   AppRightSidebarSurface,
   overlayDrawer,
   resolveAppFrameGeometry,
+  rightSidebarEmptiness,
   type AppRightSidebarDescriptor,
   type AppShellContextValue,
 } from './app-shell';
@@ -676,7 +677,7 @@ function App(): JSX.Element {
   const fallbackRightSidebar = useMemo<AppRightSidebarDescriptor>(() => ({
     id: 'app-preview',
     ariaLabel: 'Preview',
-    tabs: [{ id: 'preview', label: 'Preview', icon: 'preview', content: <p className="app-right-sidebar__empty">Select an item to preview it.</p> }],
+    tabs: [{ id: 'preview', label: 'Preview', icon: 'preview', empty: true }],
     layout: fallbackRightSidebarState.layout,
     onLayoutChange: (layout) => updateFallbackRightSidebarState({ layout }),
     open: fallbackRightSidebarState.open,
@@ -691,6 +692,10 @@ function App(): JSX.Element {
     : null;
   const frameRailWidth = APP_RAIL_WIDTHS[state.settings.header_display_mode === 'both' ? 'both' : 'icons'];
   const rightSidebarAvailable = route.tab !== 'settings';
+  const settledRightSidebarEmpty = useRef(false);
+  const rightSidebarEmpty = rightSidebarEmptiness(rightSidebar) ?? settledRightSidebarEmpty.current;
+  settledRightSidebarEmpty.current = rightSidebarEmpty;
+  const rightSidebarShown = rightSidebar.open && !rightSidebarEmpty;
   const viewSidebarAvailable = Boolean(viewSidebarGeometry);
   const viewSidebarHidden = route.tab !== null && hiddenViewSidebars.has(route.tab);
   const docked = useMemo(() => resolveAppFrameGeometry({
@@ -702,12 +707,12 @@ function App(): JSX.Element {
       width: leftWidthPreview ?? persistedViewSidebarWidth ?? viewSidebarGeometry.defaultWidth,
       minWidth: viewSidebarGeometry.minWidth,
     } : null,
-    rightSidebar: rightSidebarAvailable ? { ...rightSidebar, width: rightWidthPreview ?? rightSidebar.width } : null,
+    rightSidebar: rightSidebarAvailable ? { ...rightSidebar, open: rightSidebarShown, width: rightWidthPreview ?? rightSidebar.width } : null,
   }), [viewportWidth, frameRailWidth, navigationWidth, viewSidebarGeometry, viewSidebarHidden, leftWidthPreview,
-    persistedViewSidebarWidth, rightSidebarAvailable, rightSidebar, rightWidthPreview]);
+    persistedViewSidebarWidth, rightSidebarAvailable, rightSidebar, rightSidebarShown, rightWidthPreview]);
   const overlayRight = revealedRightSidebar === rightSidebar.id;
   const viewSidebarLayout = docked.left;
-  const rightSidebarLayout = overlayRight && rightSidebarAvailable && rightSidebar.open && !docked.right.open
+  const rightSidebarLayout = overlayRight && rightSidebarAvailable && rightSidebarShown && !docked.right.open
     ? overlayDrawer(rightSidebar.width, viewportWidth - frameRailWidth)
     : docked.right;
   const viewSidebarOpen = viewSidebarLayout.open;
@@ -2128,7 +2133,7 @@ function App(): JSX.Element {
     }),
     right: command('sidebar.right', {
       display: { open: rightSidebarOpen, name: rightSidebar.ariaLabel },
-      ...unless(!rightSidebarAvailable && 'Settings has no right sidebar'), run: () => setRightSidebarOpen(!rightSidebarOpen),
+      ...unless((!rightSidebarAvailable && 'Settings has no right sidebar') || (rightSidebarEmpty && 'Nothing to show')), run: () => setRightSidebarOpen(!rightSidebarOpen),
     }),
   } satisfies Record<string, CatalogueCommand>;
   const themeCommands = (['system', 'light', 'dark'] as const).map((mode) => command(`theme.${mode}`, {

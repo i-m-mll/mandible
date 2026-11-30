@@ -5,12 +5,15 @@ import SqliteDatabase from "../sqlite.js";
 import { pathToFileURL } from "node:url";
 import { configureIngestionWorker, convergeProjectedConversationTitlesForWorker } from "../ingestion.js";
 import { setDb, type Db } from "../db.js";
+import { migrate } from "../db-migrations.js";
 
 export async function convergeProjectedConversationCopy(dbPath: string) {
   const db = new SqliteDatabase(dbPath) as Db;
   try {
     db.pragma("journal_mode = DELETE");
     db.pragma("foreign_keys = ON");
+    // Convergence runs this build's code, so the copy must be at this build's schema.
+    migrate(db);
     setDb(db);
     configureIngestionWorker(() => {}, () => {});
     return await convergeProjectedConversationTitlesForWorker(db);
