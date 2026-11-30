@@ -187,6 +187,7 @@ import { acceptedReleaseSelection, bindAcceptedRelease } from "./accepted-releas
 import { LegacyAcceptanceEvidenceMissing } from "../scripts/accepted-release.mjs";
 import { GeneratedStorageMaintenance, generatedStorageSliceRunner } from './generated-storage.js';
 import { GeneratedStorageIncident } from './generated-storage-incident.js';
+import { UnsettledStorage } from './generated-storage-unsettled.js';
 import { retireFailedDelivery } from './failed-delivery-retirement.js';
 import { authPublicationSnapshot, authRequestSnapshot, authSnapshotDigest } from "./auth-request-snapshot.js";
 import { NOTICE_STATUSES, type OutcomeReporter } from "./notices/contract.js";
@@ -1375,9 +1376,11 @@ export class AuthQueue {
   /** Daemon incidents this queue raised and resolves once their condition clears. */
   private generatedStorageMaintenance(): GeneratedStorageMaintenance {
     const incident = new GeneratedStorageIncident(this.db, authLog);
-    return new GeneratedStorageMaintenance(generatedStorageSliceRunner(getMandibleHome(), this.db.name), pass => {
-      const found = incident.observe(pass);
-      authLog('info', 'generated_storage_pass', { subsystem: 'auth', outcome: pass.outcome, slices: pass.slices, busy: pass.busy, duration_ms: pass.durationMs });
+    const cache = join(getUserHome(), '.cache', 'mandible');
+    const runSlice = generatedStorageSliceRunner({ home: getMandibleHome(), cache, db: this.db.name });
+    return new GeneratedStorageMaintenance(runSlice, new UnsettledStorage(join(cache, 'generated-storage-unsettled.json')), pass => {
+      const found = incident.observe(pass, pass.observedAt);
+      authLog('info', 'generated_storage_pass', { subsystem: 'auth', outcome: pass.outcome, slices: pass.slices, interrupted: pass.interrupted, unsettled: pass.unsettled.length, duration_ms: pass.durationMs });
       if (found) authLog('warn', 'generated_storage_cleanup_pending', { subsystem: 'auth', ...found });
     });
   }

@@ -23,8 +23,8 @@ function storageClasses({ home, cache, db, apply }) {
 }
 
 /** One slice of a pass. The pass is complete when `cursor` is null; otherwise the next slice continues from it. */
-export async function generatedStorage({ home, cache, db, apply = false, cursor, until }) {
-  const slice = await runStorageSlice(storageClasses({ home, cache, db, apply }), { cursor, until });
+export async function generatedStorage({ home, cache, db, apply = false, cursor, until, report }) {
+  const slice = await runStorageSlice(storageClasses({ home, cache, db, apply }), { cursor, until, report });
   const { entries } = readHandoffRoots(home);
   const defects = entries.filter(entry => entry.kind === 'defect');
   const roots = entries.filter(entry => entry.kind === 'root');
@@ -74,7 +74,12 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
     const home = path.resolve(values.home || process.env.MANDIBLE_HOME || path.join(os.homedir(), '.mandible'));
     const cache = path.resolve(values.cache || path.join(os.homedir(), '.cache/mandible'));
     const db = new Database(values.db || process.env.MANDIBLE_DB || path.join(home, 'mandible.db'), { readonly: !values.apply, fileMustExist: true });
-    try { console.log(JSON.stringify(await generatedStorage({ home, cache, db, apply: values.apply, cursor: values.cursor ? JSON.parse(values.cursor) : undefined }))); }
+    // Written synchronously: an entry that hangs must already have been reported.
+    const report = event => fs.writeSync(1, `${JSON.stringify(event)}\n`);
+    try {
+      const { rows: _reported, ...slice } = await generatedStorage({ home, cache, db, apply: values.apply, cursor: values.cursor ? JSON.parse(values.cursor) : undefined, report });
+      report({ event: 'slice', ...slice });
+    }
     finally { db.close(); }
   }
 }

@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { withOwnedRunLock, ownedRunIdentityMatches, finalizeOwnedRun, cleanupOwnedRun, inspectRunConsumers, processIdentity, saveOwnedMetadata, recoverOwnedRunDisposition } from './owned-run.mjs';
-import { lockBusy, runStorageSlice } from './storage-pass.mjs';
+import { failedRow, runStorageSlice } from './storage-pass.mjs';
 
 export function recordScratchProcess(metadataFile, child, group = false, pendingReleaseMetadata) {
   if (!child.pid) return;
@@ -84,7 +84,7 @@ export async function reconcileGeneratedRun(root, { runId, apply = false, inspec
   if (!fs.existsSync(root)) return { root, action: 'absent' };
   if (!fs.existsSync(file)) return { root, action: 'skip', reason: 'unmarked entry' };
   try { return apply ? await withOwnedRunLock(root, reconcile, { recoverStale: true }) : reconcile(); }
-  catch (error) { return { root, action: lockBusy(error) ? 'busy' : 'skip', reason: String(error) }; }
+  catch (error) { return { root, ...failedRow(error, 'skip') }; }
 }
 
 async function reconcileScratchReceipt(parent, file, { apply, inspect }) {
@@ -101,7 +101,7 @@ async function reconcileScratchReceipt(parent, file, { apply, inspect }) {
   } catch (error) {
     // Acceptance settlement removes its own receipts, possibly since this one was listed.
     if (!fs.lstatSync(file, { throwIfNoEntry: false })) return [];
-    return [{ file, action: lockBusy(error) ? 'busy' : 'cleanup-pending', reason: String(error) }];
+    return [{ file, ...failedRow(error) }];
   }
 }
 

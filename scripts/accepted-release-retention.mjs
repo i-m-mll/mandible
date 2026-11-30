@@ -7,7 +7,7 @@ import { withInstallationGatewayLock } from './lifecycle-lock.mjs';
 import { acceptedReleaseHome, retireAcceptedReleaseRunLock, withAcceptedReleaseRunLock } from './accepted-release-lock.mjs';
 import { ACCEPTED_RELEASE_DIRECTORY, VERSIONED_RELEASE_DIRECTORY } from './accepted-release-storage.mjs';
 import { generatedOwnerIdle } from './generated-scratch.mjs';
-import { lockBusy, runStorageSlice } from './storage-pass.mjs';
+import { failedRow, runStorageSlice } from './storage-pass.mjs';
 import { acceptanceScratchPath, clearAcceptanceScratchRecords } from './acceptance-workspace.mjs';
 import { runSupervisedCommand } from './process-group-supervisor.mjs';
 import { fileURLToPath } from 'node:url';
@@ -236,7 +236,9 @@ async function reconcileAcceptedReleaseEntry({ file, root: pendingRoot, recovery
     const claim = mark => claimAcceptedReleaseDisposal(db, reference, receipt, mark);
     return [{ reference, ...await disposeAcceptedRelease(reference, receipt.candidate, 'Operational references released.', { home, claim }) }];
   } catch (error) {
-    return [{ file: file ?? recovery ?? pendingRoot, action: lockBusy(error) ? 'busy' : 'cleanup-pending', reason: String(error) }];
+    // Acceptance may have removed its pending package since it was listed.
+    if (pendingRoot && !fs.lstatSync(pendingRoot, { throwIfNoEntry: false })) return [];
+    return [{ file: file ?? recovery ?? pendingRoot, ...failedRow(error) }];
   }
 }
 

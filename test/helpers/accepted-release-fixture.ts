@@ -20,13 +20,10 @@ export async function deadOwner() {
   return record;
 }
 
-/**
- * A sealed accepted release with its request and passed acceptance in the
- * ledger. `native` adds runtime files to the shipped manifest by role.
- */
-export async function retainedRelease(home: string, db: Database, id: string, status: string, producer: Awaited<ReturnType<typeof deadOwner>>,
-  native: Record<string, string> = {}) {
-  const pending = await createPendingRelease({ storage: path.join(home, 'accepted-releases'), ownership: { runId: id, instanceId: id, project: 'project', workUnit: 'unit' } });
+type Producer = Awaited<ReturnType<typeof deadOwner>>;
+
+async function pendingPackage(storage: string, id: string, native: Record<string, string>) {
+  const pending = await createPendingRelease({ storage, ownership: { runId: id, instanceId: id, project: 'project', workUnit: 'unit' } });
   fs.mkdirSync(pending.resources, { recursive: true });
   const files: Record<string, unknown> = {};
   for (const relative of ['program', ...Object.values(native)]) {
@@ -36,12 +33,33 @@ export async function retainedRelease(home: string, db: Database, id: string, st
   }
   const shipped = { schema: 'mandible-installed-release@1', version: '1', target: `${process.platform}-${process.arch}`, layout: { kind: 'macos-app', roots: { resources: '.' } }, provenance: { commit: candidate.pin_sha, source_digest: 'e'.repeat(64) }, entrypoints: { daemon: 'program' }, native, files } as any;
   fs.writeFileSync(path.join(pending.resources, 'release.json'), JSON.stringify(shipped));
-  const accepted = await retainAcceptedRelease({ pending, candidate, shipped, acceptance: { record_id: id, request_id: id }, evidence: Buffer.from('{}'), expectedDigest: applicationIdentity(pending.app) });
-  const metadataFile = path.join(pending.root, 'metadata.json');
+  return { pending, candidate, shipped, acceptance: { record_id: id, request_id: id }, expectedDigest: applicationIdentity(pending.app) };
+}
+
+function recordRelease(db: Database, id: string, status: string, producer: Producer, accepted: { root: string; reference: string }) {
+  const metadataFile = path.join(accepted.root, 'metadata.json');
   const metadata = JSON.parse(fs.readFileSync(metadataFile, 'utf8')); metadata.ownership.processOwner = producer; saveOwnedMetadata(metadataFile, metadata);
   db.prepare("INSERT INTO auth_requests (id, status, merge_candidate_pin_sha, merge_candidate_tree_sha, merge_preflight_base_sha, merge_head_sha, command, title, created_at, updated_at, expires_at) VALUES (?, ?, ?, ?, ?, ?, 'true', 'fixture', 1, 1, 100)").run(id, status, candidate.pin_sha, candidate.tree_sha, candidate.base_sha, candidate.head_sha);
   db.prepare('INSERT INTO auth_candidate_acceptances (id, auth_request_id, pin_sha, tree_sha, base_sha, head_sha, status, started_at, finished_at, result_json) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 2, ?)').run(id, id, ...Object.values(candidate), 'passed', 1, JSON.stringify({ receipt: accepted.reference }));
-  return { ...accepted, metadataFile, evidence: accepted.receipt.evidence.receipt };
+  return metadataFile;
+}
+
+/**
+ * A sealed accepted release with its request and passed acceptance in the
+ * ledger. `native` adds runtime files to the shipped manifest by role.
+ */
+export async function retainedRelease(home: string, db: Database, id: string, status: string, producer: Producer, native: Record<string, string> = {}) {
+  const accepted = await retainAcceptedRelease({ ...await pendingPackage(path.join(home, 'accepted-releases'), id, native), evidence: Buffer.from('{}') });
+  return { ...accepted, metadataFile: recordRelease(db, id, status, producer, accepted), evidence: accepted.receipt.evidence.receipt };
+}
+
+/** The same in the versioned store, whose per-run locks are retired after disposal. */
+export async function certifiedRelease(home: string, db: Database, id: string, status: string, producer: Producer) {
+  const passed = ['package_build', 'package_verification', 'readiness', 'desktop_interaction', 'health_coverage', 'shutdown', 'log_assessment', 'runtime_scratch_cleanup'];
+  const accepted = await retainAcceptedRelease({ ...await pendingPackage(path.join(home, 'accepted-releases', '.v2'), id, {}),
+    certification: { gates: Object.fromEntries(passed.map(gate => [gate, 'passed'])), interaction: { completed_at: 2, reloads: 2 },
+      health: { started_at: 1, completed_at: 3, periodic_windows: 1 }, shutdown: { desktop_exit: 0, desktop_signal: null } } as any });
+  return { ...accepted, metadataFile: recordRelease(db, id, status, producer, accepted) };
 }
 
 /** Bounded receipt/evidence fixture for metadata-only approval checks. Package

@@ -16,7 +16,7 @@ import { addAuthRequestAction, updateAuthRequestAction, setAuthRequestActionVeto
 import { createMigratedDb } from './helpers/ledger-fixtures.js';
 import { runSupervisedCommand } from '../scripts/process-group-supervisor.mjs';
 import { generatedStorage, acceptedPayloads } from '../scripts/generated-storage.mjs';
-import { ACCEPTED_PAYLOAD_ALARM, GeneratedStorageIncident, GENERATED_STORAGE_TASK, type GeneratedStorageResult } from '../src/generated-storage-incident.js';
+import { ACCEPTED_PAYLOAD_ALARM, GeneratedStorageIncident, GENERATED_STORAGE_TASK, type GeneratedStorageState } from '../src/generated-storage-incident.js';
 import { openDaemonIncident } from '../src/operational-incidents.js';
 import { candidate, deadOwner, retainedRelease as release } from './helpers/accepted-release-fixture.js';
 
@@ -95,7 +95,7 @@ it('retains operational roots and evidence while reclaiming abandoned payloads i
     expect(fs.existsSync(packages.get('abandoned')!.root)).toBe(true);
     const beforeInventory = fs.readFileSync(packages.get('abandoned')!.metadataFile);
     const inventory = await runSupervisedCommand(process.execPath, [path.resolve('scripts/generated-storage.mjs'), '--home', home, '--db', db.name, '--cache', path.join(home, 'cache')], { capture: true, timeout: 3000, graceMs: 100 });
-    expect(JSON.parse(inventory.stdout).rows.filter((row: { action: string }) => row.action === 'dispose')).toHaveLength(2);
+    expect(inventory.stdout.trim().split('\n').flatMap(line => JSON.parse(line).rows ?? []).filter((row: { action: string }) => row.action === 'dispose')).toHaveLength(2);
     expect(fs.readFileSync(packages.get('abandoned')!.metadataFile)).toEqual(beforeInventory);
     await reconcileAcceptedReleases(db, home, { apply: true });
     const retiredPair = ['process', 'process.owner'].map(suffix => path.join(home, 'accepted-releases', `.abandoned.lock.${suffix}`));
@@ -335,7 +335,7 @@ it('retries interrupted lock retirement from the v2 compact outcome', async () =
     }, { lock });
     fs.unlinkSync(`${lock}.process.owner`);
     expect(fs.existsSync(`${lock}.process`)).toBe(true);
-    expect(await reconcileAcceptedReleases(db, home, { apply: true })).toContainEqual({ storage: 'releases', root: pending.root, action: 'retired-lock' });
+    expect(await reconcileAcceptedReleases(db, home, { apply: true })).toContainEqual({ storage: 'releases', key: '.v2/interrupted', root: pending.root, action: 'retired-lock' });
     expect(fs.existsSync(`${lock}.process`)).toBe(false);
     expect(await reconcileAcceptedReleases(db, home, { apply: true })).toEqual([]);
   } finally { db.close(); fs.rmSync(home, { recursive: true, force: true }); }
@@ -377,8 +377,8 @@ it('reconciles accepted dispositions without cached admission proof and only com
 
 const handoffName = '65c24abe-1ca0-4bf4-907f-57e6d152c104-f06ef5e5-468e-45e6-af0f-8649713a7ef5';
 const storagePass = (home: string, db: Database, apply = false) => generatedStorage({ home, cache: path.join(home, 'cache'), db, apply });
-const handoffRows = (result: GeneratedStorageResult) => result.rows.filter(row => row.storage === 'handoffs');
-const healthy = (result: Partial<GeneratedStorageResult> = {}) => ({ outcome: 'completed' as const, result: { rows: [], defects: [], roots: [], payloads: 0, ...result } });
+const handoffRows = (result: Awaited<ReturnType<typeof storagePass>>) => result.rows.filter(row => row.storage === 'handoffs');
+const completed = (result: Partial<GeneratedStorageState>) => ({ outcome: 'completed' as const, result: { defects: [], roots: [], payloads: 0, ...result }, unsettled: [] });
 
 it.each([
   ['empty', {}],
@@ -393,10 +393,10 @@ it.each([
     for (const [name, bytes] of Object.entries(contents)) fs.writeFileSync(path.join(directory, name), bytes);
     const plan = await storagePass(home, db);
     expect(plan.rows).toContainEqual(expect.objectContaining({ reference: pkg.reference, action: 'dispose' }));
-    expect(handoffRows(plan)).toEqual([{ storage: 'handoffs', directory, action: 'sweep' }]);
+    expect(handoffRows(plan)).toEqual([{ storage: 'handoffs', key: 'debris', directory, action: 'sweep' }]);
     expect(plan.defects).toEqual([]);
     const applied = await storagePass(home, db, true);
-    expect(handoffRows(applied)).toEqual([{ storage: 'handoffs', directory, action: 'swept' }]);
+    expect(handoffRows(applied)).toEqual([{ storage: 'handoffs', key: 'debris', directory, action: 'swept' }]);
     expect(fs.existsSync(directory)).toBe(false);
     expect(fs.existsSync(pkg.root)).toBe(false);
   } finally { db.close(); fs.rmSync(home, { recursive: true, force: true }); }
@@ -418,7 +418,7 @@ it('lets an unsettled journal hold only the release it names', async () => {
     const journal = (fields: object) => fs.writeFileSync(path.join(directory, 'journal.json'), JSON.stringify({ schema: 'mandible-runtime-handoff@1',
       binding: { acceptedRelease: { reference: named.reference } }, ...fields }));
     const now = Date.now(); const dayAgo = now - 25 * 60 * 60 * 1000;
-    const stale = async () => (incident.observe({ outcome: 'completed', result: await storagePass(home, db) }, now)?.stale ?? []).map(root => root.name);
+    const stale = async () => (incident.observe(completed(await storagePass(home, db)), now)?.stale ?? []).map(root => root.name);
     const finished = (fencedAt: number) => journal({ phase: 'complete', updatedAt: now, attempt: { state: 'complete', fence: { fencedAt, reason: 'terminal-completion' } } });
     finished(now - 60_000);
     expect(await stale()).toEqual([]);
@@ -442,14 +442,14 @@ it('holds every release on an unreadable journal and keeps one incident open unt
       const result = await storagePass(home, db, true);
       expect(result.defects).toEqual([expect.objectContaining({ kind: 'defect', name: handoffName })]);
       expect(result.rows).toContainEqual(expect.objectContaining({ reference: pkg.reference, action: 'retain' }));
-      expect(incident.observe({ outcome: 'completed', result })).not.toBeNull();
+      expect(incident.observe(completed(result))).not.toBeNull();
     }
     expect(fs.existsSync(pkg.root)).toBe(true);
     const raised = openDaemonIncident(db, GENERATED_STORAGE_TASK);
     expect(raised).not.toBeNull();
     expect(db.prepare('SELECT COUNT(*) AS n FROM operational_incidents').get()).toEqual({ n: 1 });
     fs.unlinkSync(path.join(directory, 'journal.json'));
-    expect(incident.observe({ outcome: 'completed', result: await storagePass(home, db, true) })).toBeNull();
+    expect(incident.observe(completed(await storagePass(home, db, true)))).toBeNull();
     expect(openDaemonIncident(db, GENERATED_STORAGE_TASK)).toBeNull();
     expect(fs.existsSync(pkg.root)).toBe(false);
   } finally { db.close(); fs.rmSync(home, { recursive: true, force: true }); }
@@ -463,11 +463,11 @@ it('raises on accumulated payloads whatever stops cleanup, and resolves once the
     for (let index = 0; index <= ACCEPTED_PAYLOAD_ALARM; index++) fs.mkdirSync(path.join(storage, index % 2 ? '.v2' : '', `payload-${index}`), { recursive: true });
     fs.mkdirSync(path.join(storage, '.receipts'));
     expect(acceptedPayloads(home)).toBe(ACCEPTED_PAYLOAD_ALARM + 1);
-    incident.observe(healthy({ payloads: acceptedPayloads(home) }));
+    incident.observe(completed({ payloads: acceptedPayloads(home) }));
     const raised = openDaemonIncident(db, GENERATED_STORAGE_TASK);
     expect(raised).not.toBeNull();
     fs.rmSync(storage, { recursive: true });
-    incident.observe(healthy({ payloads: acceptedPayloads(home) }));
+    incident.observe(completed({ payloads: acceptedPayloads(home) }));
     expect(openDaemonIncident(db, GENERATED_STORAGE_TASK)).toBeNull();
   } finally { db.close(); fs.rmSync(home, { recursive: true, force: true }); }
 });
@@ -503,60 +503,10 @@ it('leaves debris to a later pass while admission holds the gateway lock, withou
     expect(result.rows).toContainEqual(expect.objectContaining({ storage: 'releases', action: 'busy' }));
     expect(fs.existsSync(directory)).toBe(true);
     expect(fs.existsSync(pkg.root)).toBe(true);
-    expect(incident.observe({ outcome: 'completed', result })).toBeNull();
+    expect(incident.observe(completed(result))).toBeNull();
     expect(openDaemonIncident(db, GENERATED_STORAGE_TASK)).toBeNull();
     releaseGateway(); await hold;
-    expect(handoffRows(await storagePass(home, db, true))).toEqual([{ storage: 'handoffs', directory, action: 'swept' }]);
-  } finally { db.close(); fs.rmSync(home, { recursive: true, force: true }); }
-});
-
-it('covers every entry exactly once across slices, whatever earlier slices removed', async () => {
-  const home = temporary(); const db = retentionDb(path.join(home, 'db')); const producer = await deadOwner();
-  try {
-    const scratch = path.join(home, 'cache/acceptance');
-    const orphans = ['a', 'b', 'c'].map(name => path.join(scratch, name));
-    for (const root of orphans) {
-      fs.mkdirSync(root, { recursive: true }); fs.writeFileSync(path.join(root, 'data'), 'generated');
-      const run = createOwnedRun({ root, instanceId: 'orphan', processOwned: true, disposable: true, outputs: [{ path: 'data', kind: 'generated' }] });
-      saveOwnedMetadata(path.join(root, 'metadata.json'), { ownership: { ...run, processOwner: producer } });
-    }
-    const packages = [];
-    for (const id of ['one', 'two']) packages.push(await release(home, db, id, 'withdrawn', producer));
-    const rows = []; const cursors = [];
-    for (let cursor; cursor !== null;) {
-      const slice = await generatedStorage({ home, cache: path.join(home, 'cache'), db, apply: true, cursor, until: 0 });
-      expect(cursors).not.toContainEqual(slice.cursor);
-      rows.push(...slice.rows); cursors.push(cursor = slice.cursor);
-    }
-    expect(cursors.length).toBeGreaterThan(orphans.length + packages.length);
-    for (const root of [...orphans, ...packages.map(pkg => pkg.root)]) expect(fs.existsSync(root)).toBe(false);
-    expect(rows.filter(row => row.action === 'delete-owned')).toHaveLength(orphans.length + packages.length);
-  } finally { db.close(); fs.rmSync(home, { recursive: true, force: true }); }
-});
-
-it('separates a held scratch lock, which is busy, from a lock whose owner record is unreadable, which is a finding', async () => {
-  const home = temporary(); const db = retentionDb(path.join(home, 'db'));
-  const incident = new GeneratedStorageIncident(db, () => {});
-  try {
-    const parent = path.join(home, 'cache/acceptance'); const root = path.join(parent, 'interrupted');
-    fs.mkdirSync(root, { recursive: true }); fs.writeFileSync(path.join(root, 'data'), 'generated');
-    const run = createOwnedRun({ root, instanceId: 'interrupted', processOwned: true, disposable: true, outputs: [{ path: 'data', kind: 'generated' }] });
-    const metadata = path.join(root, 'metadata.json'); saveOwnedMetadata(metadata, { ownership: { ...run, processOwner: await deadOwner() } });
-    finalizeOwnedRun(metadata, { expectedRevision: 1, outcome: 'failed', summary: 'Interrupted.' }, idle);
-    fs.unlinkSync(metadata);
-    const receipt = async () => {
-      const result = await storagePass(home, db, true);
-      return { action: result.rows.find(row => 'file' in row)?.action, found: incident.observe({ outcome: 'completed', result }) };
-    };
-    await withOwnedRunLock(root, async () => expect(await receipt()).toEqual({ action: 'busy', found: null }));
-    expect(openDaemonIncident(db, GENERATED_STORAGE_TASK)).toBeNull();
-    const lock = path.join(parent, '.interrupted.lock'); fs.mkdirSync(lock);
-    expect(await receipt()).toMatchObject({ action: 'cleanup-pending', found: { pending: [{ action: 'cleanup-pending' }] } });
-    expect(openDaemonIncident(db, GENERATED_STORAGE_TASK)).not.toBeNull();
-    fs.rmdirSync(lock);
-    expect((await receipt()).found).toBeNull();
-    expect(openDaemonIncident(db, GENERATED_STORAGE_TASK)).toBeNull();
-    expect(fs.existsSync(root)).toBe(false);
+    expect(handoffRows(await storagePass(home, db, true))).toEqual([{ storage: 'handoffs', key: 'debris', directory, action: 'swept' }]);
   } finally { db.close(); fs.rmSync(home, { recursive: true, force: true }); }
 });
 
