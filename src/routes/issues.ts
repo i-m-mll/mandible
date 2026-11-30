@@ -1,8 +1,9 @@
 import { parseAssignmentTarget, resolveAssignmentTarget } from "../work-unit-assignment.js";
 import { exactAgentRef } from "../ambient-provider-identity.js";
 import { listIssueHierarchyEdges } from "../ledger/issue-graph.js";
-import { custodyGate, responsibilityActor, sameResponsibilitySession, sessionResponsibilityActor, type CustodyDecision, type ResponsibilityActor } from "../responsibility.js";
+import { ancestorHolderSession, ancestorRefusal, custodyGate, responsibilityActor, sameResponsibilitySession, sessionResponsibilityActor, type AncestorRefusal, type CustodyDecision, type CustodyOwner, type ResponsibilityActor } from "../responsibility.js";
 import { describeCustodyHolder } from "../work-unit-custody.js";
+import { shellQuote } from "../shell-quote.js";
 import type { LedgerReader } from "../ledger-reads/index.js";
 import { existsSync } from "node:fs";
 import { RepoScanner } from "../repo-scanner.js";
@@ -84,7 +85,7 @@ import {
 import type { GitBugIssueDetail } from "../types.js";
 import type { RequestLike, ResponseLike, RouteOptions } from "../server.js";
 import { sendJson } from "./http.js";
-import { entityRefs, resolveCommentRef } from "../entity-refs.js";
+import { entityRefs, resolveCommentRef, shortRef } from "../entity-refs.js";
 import { parseJsonObject } from "../row-coerce.js";
 import { triageLandedOpen } from "../landed-issues.js";
 
@@ -396,12 +397,31 @@ function parentRolePrecondition(db: Db, req: RequestLike, issueId: string, body:
   return null;
 }
 
-/** The custody gate over a parent-role checkpoint's holder. */
-function parentRoleGate(db: Db, payload: Record<string, unknown> | null, actor: ResponsibilityActor): CustodyDecision {
-  return custodyGate(db, {
+/** A parent-role checkpoint's holder as a custody owner. */
+function parentRoleOwner(payload: Record<string, unknown> | null): CustodyOwner {
+  return {
     owner_user_id: typeof payload?.authenticated_user_id === "string" ? payload.authenticated_user_id : null,
     responsibility_session_id: typeof payload?.session_id === "string" ? payload.session_id : null,
-  }, actor);
+  };
+}
+
+/** The custody gate over a parent-role checkpoint's holder. */
+function parentRoleGate(db: Db, payload: Record<string, unknown> | null, actor: ResponsibilityActor): CustodyDecision {
+  return custodyGate(db, parentRoleOwner(payload), actor);
+}
+
+/** The refusal of a known descendant of the parent-role holder trying to take the role, or null when the caller is not one. */
+function parentRoleAncestorRefusal(db: Db, issueId: string, holder: Record<string, unknown> | null, actor: ResponsibilityActor): AncestorRefusal | null {
+  if (!holder || actor.kind !== "agent") return null;
+  const ancestor = ancestorHolderSession(db, parentRoleOwner(holder.payload as Record<string, unknown>), actor);
+  if (!ancestor) return null;
+  return ancestorRefusal("parent role", ancestor, [
+    "mandible issue parent-role assume",
+    shortRef(db, "issue", issueId),
+    `--session ${shellQuote(actor.session_id)}`,
+    `--reason ${shellQuote("Hand the parent role to a descendant.")}`,
+    `--expected-checkpoint ${shortRef(db, "checkpoint", String(holder.checkpoint_id))}`,
+  ].join(" "));
 }
 
 function passedOverReply(db: Db, decision: CustodyDecision): Record<string, unknown> {
@@ -1187,6 +1207,8 @@ export function registerIssueRoutes(
     const actor = responsibilityActor(req);
     const successor = actor.kind === "agent" && sameResponsibilitySession(db, sessionId, actor.session_id) ? actor : sessionResponsibilityActor(db, sessionId);
     const handingOff = successor !== actor;
+    const ancestorHolds = parentRoleAncestorRefusal(db, issueId, holder, actor);
+    if (ancestorHolds) { sendJson(res, 403, ancestorHolds); return; }
     const decision = parentRoleGate(db, (holder?.payload as Record<string, unknown> | undefined) ?? null, actor);
     if (handingOff && !decision.allowed) {
       sendJson(res, 403, { error: "Only the responsible session may hand the role to another session." }); return;

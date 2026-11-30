@@ -177,7 +177,8 @@ import {
   type LedgerStoredWorkerStatus,
 } from "./ledger/types.js";
 import { broadcast as defaultBroadcast } from "./sse.js";
-import { actorHolder, custodyGate, recordResponsibilityTransfer, type ResponsibilityActor, type ResponsibilityHolder } from "./responsibility.js";
+import { actorHolder, ancestorHolderSession, ancestorRefusal, custodyGate, recordResponsibilityTransfer, type AncestorRefusal, type CustodyGrant, type ResponsibilityActor, type ResponsibilityHolder } from "./responsibility.js";
+import { shellQuote } from "./shell-quote.js";
 import { openDaemonIncident, raiseDaemonIncident, resolveDaemonIncident } from "./operational-incidents.js";
 import { promoteBriefingGroupProposal } from "./feedback/briefing-groups.js";
 import { appendAuthLifecycleEvent, listAuthLifecycleEvents, authRequestInitiatingOrigin } from "./auth-lifecycle.js";
@@ -2123,7 +2124,7 @@ export class AuthQueue {
       if (payload.type === "custody-transfer") throw new AuthQueueError("invalid_command", "Custody-transfer approval is retired; explicitly assume responsibility instead.");
       if (payload.type === "commit") throw new AuthQueueError("invalid_command", "Direct commits are made by the operator with mandible commit, not submitted.");
       const requesterUserId = this.resolveRequesterUserId(payload, requestedByUserId);
-      const actor: AuthLifecycleActor = {
+      const requester: AuthLifecycleActor = {
         user_id: requesterUserId,
         evidence_method: payload.requester_evidence_method ?? "session_claim",
         credential_id: payload.requester_credential_id ?? null,
@@ -2135,9 +2136,9 @@ export class AuthQueue {
         : null;
       const predecessorObservation = predecessor ? this.observationToken(predecessor.id, predecessor) : null;
       if (predecessor && !payload.space_publication_id) payload.space_publication_id = authPublicationSnapshot(this.db, predecessor.id)?.id;
-      const custody = predecessor
-        ? this.requireRequestCustody(predecessor, actor, payload.expected_revision, payload.expected_custody_generation)
-        : this.resolveSubmissionCustody(payload, actor);
+      const { custody, actor } = predecessor
+        ? this.requireRequestCustody(predecessor, requester, payload.expected_revision, payload.expected_custody_generation)
+        : this.resolveSubmissionCustody(payload, requester);
       const custodyState = JSON.stringify(this.custodyAuthority({ custody_work_unit_id: custody?.id ?? null }));
       const submissionIdentity = await this.observeRequestIdentities(predecessor ? [payload, predecessor] : [payload]);
       const assertSubmission = () => {
@@ -2776,9 +2777,9 @@ export class AuthQueue {
     }));
   }
 
-  private resolveSubmissionCustody(payload: AuthRequestInput, actor: AuthLifecycleActor): WorkUnitCustody | null {
-    if ((payload.type ?? "merge") !== "merge") return null;
-    if (payload.require_delivery_custody !== true) return null;
+  private resolveSubmissionCustody(payload: AuthRequestInput, actor: AuthLifecycleActor): AuthorizedCustody {
+    if ((payload.type ?? "merge") !== "merge") return { custody: null, actor };
+    if (payload.require_delivery_custody !== true) return { custody: null, actor };
     if (!payload.repo || !payload.head_branch) {
       throw new AuthQueueError("custody_required", "Merge submission requires canonical project and head branch identity.");
     }
@@ -2795,7 +2796,11 @@ export class AuthQueue {
       return wuProject.ok && wuProject.project.id === project.project!.id;
     });
     const custodian = custodyActor(actor);
-    const owned = onBranch.filter((row) => custodyGate(this.db, row, custodian).allowed);
+    const grants = new Map(onBranch.flatMap((row) => {
+      const decision = custodyGate(this.db, row, custodian);
+      return decision.allowed ? [[row.id, decision] as const] : [];
+    }));
+    const owned = onBranch.filter((row) => grants.has(row.id));
     const matches = owned.filter((row) => Boolean(row.ledger_issue_id && issueIds.has(row.ledger_issue_id)));
     if (matches.length !== 1) {
       const where = `branch ${payload.head_branch} of ${payload.repo}`;
@@ -2809,7 +2814,8 @@ export class AuthQueue {
             : `The request names no issue linked to a committed work unit on ${where}; the branch's units are ${units(owned)}. Pass that issue with --issue, --closes-issue or --keeps-open.`;
       throw new AuthQueueError("custody_required", `Merge request has no single delivery work unit. ${reason}`);
     }
-    return matches[0]!;
+    const match = matches[0]!;
+    return { custody: match, actor: authorizedActor(actor, grants.get(match.id)!) };
   }
 
   private requireRequestCustody(
@@ -2817,17 +2823,17 @@ export class AuthQueue {
     actor: AuthLifecycleActor,
     expectedRevision?: number,
     expectedGeneration?: number,
-  ): WorkUnitCustody | null {
-    const custody = this.requestCustodyForActor(request, actor);
+  ): AuthorizedCustody {
+    const { custody, grant } = this.requestCustodyDecision(request, custodyActor(actor));
     this.assertLifecycleCas(request, custody, expectedRevision, expectedGeneration);
-    return custody;
+    return { custody, actor: authorizedActor(actor, grant) };
   }
 
   private requestCustodyForActor(request: AuthRequest, actor: AuthLifecycleActor): WorkUnitCustody | null {
     return this.requestCustodyDecision(request, custodyActor(actor)).custody;
   }
 
-  private requestCustodyDecision(request: AuthRequest, actor: ResponsibilityActor): { custody: WorkUnitCustody | null; passed_over: ResponsibilityHolder | null } {
+  private requestCustodyDecision(request: AuthRequest, actor: ResponsibilityActor): { custody: WorkUnitCustody | null; grant: CustodyGrant } {
     const custody = request.custody_work_unit_id ? this.db.prepare("SELECT * FROM work_units WHERE id = ?")
       .get(request.custody_work_unit_id) as WorkUnitCustody | undefined : null;
     if (request.custody_work_unit_id && !custody) throw new AuthQueueError("custody_required", "The bound delivery work unit is missing.");
@@ -2835,13 +2841,13 @@ export class AuthQueue {
     if (!decision.allowed) {
       throw new AuthQueueError("custody_required", "Another session is responsible for this request; only it, or a session it hands responsibility to, may change it.");
     }
-    return { custody: custody ?? null, passed_over: decision.passed_over };
+    return { custody: custody ?? null, grant: decision };
   }
 
   /** The holder the actor passes over by acting on the request, or null. */
   custodyPassedOver(requestId: string, actor: ResponsibilityActor): ResponsibilityHolder | null {
     if (actor.kind !== "user") return null;
-    return this.requestCustodyDecision(this.requireRequest(requestId), actor).passed_over;
+    return this.requestCustodyDecision(this.requireRequest(requestId), actor).grant.passed_over;
   }
 
   /** A revision that passed over the holder continues the holder's notice. */
@@ -2893,6 +2899,8 @@ export class AuthQueue {
     const request = this.requireRequest(id);
     if (request.custody_work_unit_id) throw new AuthQueueError("custody_required", "Transfer the request's bound work-unit responsibility instead.");
     if (!reason.trim()) throw new AuthQueueError("lifecycle_precondition_required", "A transfer reason is required.");
+    const ancestorHolds = this.requestAncestorRefusal(request, actor);
+    if (ancestorHolds) throw new AuthQueueError("custody_required", ancestorHolds.error, undefined, ancestorHolds);
     this.db.transaction(() => {
       this.assertLifecycleCas(request, null, expectedRevision, expectedGeneration);
       const prior = this.requestResponsibility(request);
@@ -2907,6 +2915,22 @@ export class AuthQueue {
         next, generation: expectedGeneration + 1, reason });
       this.raiseNotice(id);
     })();
+  }
+
+  /** The refusal of a known descendant of an unbound request's holder trying to take it, or null when the caller is not one. */
+  private requestAncestorRefusal(request: AuthRequest, actor: ResponsibilityActor): AncestorRefusal | null {
+    const responsibility = this.requestResponsibility(request);
+    const ancestor = ancestorHolderSession(this.db, responsibility, actor);
+    if (!ancestor || actor.kind !== "agent") return null;
+    const revision = (this.db.prepare("SELECT max(revision) AS revision FROM auth_request_lifecycle_events WHERE auth_request_id = ?")
+      .get(request.id) as { revision: number | null }).revision ?? 0;
+    return ancestorRefusal("approval request", ancestor, [
+      `mandible auth responsibility assume ${shortRef(this.db, "auth_request", request.id)}`,
+      `--reason ${shellQuote("Hand the request to a descendant.")}`,
+      `--expected-revision ${revision}`,
+      `--expected-custody-generation ${responsibility.custody_generation}`,
+      `--session ${shellQuote(actor.session_id)}`,
+    ].join(" "));
   }
 
   private assertLifecycleCas(
@@ -3346,15 +3370,15 @@ export class AuthQueue {
     mutate: () => T,
   ): T {
     if (!actor) return this.db.transaction(mutate).immediate();
-    const custody = this.requireRequestCustody(request, actor, expectedRevision, expectedGeneration);
+    const authorized = this.requireRequestCustody(request, actor, expectedRevision, expectedGeneration);
     const priorSnapshot = authRequestSnapshot(this.db, request.id);
     let result!: T;
     this.db.transaction(() => {
-      this.assertLifecycleCas(request, custody, expectedRevision, expectedGeneration);
+      this.assertLifecycleCas(request, authorized.custody, expectedRevision, expectedGeneration);
       result = mutate();
       this.appendLifecycleEvent({
         requestId: request.id, eventType: "revised", priorStatus: request.status,
-        nextStatus: request.status, actor, priorSnapshot, occurredAt: this.now(),
+        nextStatus: request.status, actor: authorized.actor, priorSnapshot, occurredAt: this.now(),
       });
     })();
     this.noticePassedOverHolder(request, actor);
@@ -3763,9 +3787,8 @@ export class AuthQueue {
         throw { status: 409, message: this.decisionEditMessage(request) };
       }
       const priorSnapshot = authRequestSnapshot(this.db, request.id);
-      const custody = actor
-        ? this.requireRequestCustody(request, actor, expectedRevision, expectedGeneration)
-        : null;
+      const authorized = actor ? this.requireRequestCustody(request, actor, expectedRevision, expectedGeneration) : null;
+      const custody = authorized?.custody ?? null;
 
       // Issue 7d64d8f — `commit_message` is handled explicitly below because a
       // canonical change message must keep its digest in step with its bytes.
@@ -3922,7 +3945,7 @@ export class AuthQueue {
           eventType: "revised",
           priorStatus: "pending",
           nextStatus: "pending",
-          actor: actor ?? {
+          actor: authorized?.actor ?? {
             user_id: request.requested_by_user_id!, evidence_method: "legacy",
             credential_id: null, session_id: request.session_id, authority_path: "legacy",
           },
@@ -4099,7 +4122,7 @@ export class AuthQueue {
       if (!reason.trim()) {
         throw new AuthQueueError("invalid_command", "Withdrawal reason is required.");
       }
-      const custody = this.requireRequestCustody(request, actor, expectedRevision, expectedGeneration);
+      const { custody, actor: lifecycleActor } = this.requireRequestCustody(request, actor, expectedRevision, expectedGeneration);
 
       const now = this.now();
       this.db.transaction(() => {
@@ -4131,7 +4154,7 @@ export class AuthQueue {
           eventType: "withdrawn",
           priorStatus: request.status,
           nextStatus: "withdrawn",
-          actor,
+          actor: lifecycleActor,
           reason,
           occurredAt: now,
         });
@@ -5927,14 +5950,14 @@ export class AuthQueue {
 
   private readReviewFreezeSnapshot(id: string, actor: AuthLifecycleActor, input: ReviewFreezeInput) {
     const request = this.requirePendingReview(id);
-    this.requireRequestCustody(request, actor, input.expected_revision, input.expected_custody_generation);
+    const authorized = this.requireRequestCustody(request, actor, input.expected_revision, input.expected_custody_generation);
     const round = requestReviewRound(request);
     if (round.id !== input.round_id) throw new AuthQueueError("lifecycle_conflict", "The reviewed documents changed. Review them again.");
     const drafts = requestDrafts(this.db, request.id, actor.user_id);
     if (!matchesDraftSnapshot(drafts, input.draft_snapshot ?? [])) {
       throw new AuthQueueError("lifecycle_conflict", "The review drafts changed. Review them again.");
     }
-    return { request, round, drafts };
+    return { request, round, drafts, actor: authorized.actor };
   }
 
   private frozenRequestChangeEdit(request: AuthRequest) {
@@ -5985,7 +6008,7 @@ export class AuthQueue {
     const finishObservation = this.beginObservation();
     try {
       this.requireExternalEffects("Review change-edit preparation");
-      const { request, drafts } = this.readReviewFreezeSnapshot(id, actor, input);
+      const { request, drafts, actor: lifecycleActor } = this.readReviewFreezeSnapshot(id, actor, input);
       if (!isAuthMergeCommand(request) || request.execution_mode === "remote" ||
           !request.cwd || !request.base_branch || !request.head_branch) {
         throw new AuthQueueError("invalid_status", "This request cannot freeze review edits.");
@@ -6012,7 +6035,7 @@ export class AuthQueue {
             throw new AuthQueueError("merge_check_failed", report.reason ?? report.conflicts[0]?.message ?? "The frozen merge preflight failed.");
           }
           return this.repinMergeCandidateInPhase(request, report.target_head_sha, report.queue_fingerprint ?? null, {
-            context, effectiveHead: edit.commit_sha, actor, generation: input.expected_custody_generation,
+            context, effectiveHead: edit.commit_sha, actor: lifecycleActor, generation: input.expected_custody_generation,
             freezeSubmission: () => {
               const current = this.readReviewFreezeSnapshot(id, actor, input).request;
               const submission = this.freezeRequestSubmission(current, actor.user_id, input, edit);
@@ -6037,7 +6060,7 @@ export class AuthQueue {
     if (!prepared.ok) throw new AuthQueueError("lifecycle_conflict", prepared.reason);
     if (prepared.changeEdit) await this.assertFrozenDraftBytes(initial.request, initial.drafts, prepared.changeEdit.commit_sha);
     const result = this.db.transaction(() => {
-      const { request } = readSnapshot();
+      const { request, actor: lifecycleActor } = readSnapshot();
       const now = this.now();
       const submission_id = this.freezeRequestSubmission(request, actor.user_id, input,
         prepared.changeEdit ?? this.frozenRequestChangeEdit(request));
@@ -6045,7 +6068,7 @@ export class AuthQueue {
       this.writeResolvedRequest(request,
         "UPDATE auth_requests SET status = 'returned', resolved_at = ?, updated_at = ? WHERE id = ?", [now, now]);
       this.appendLifecycleEvent({ requestId: request.id, eventType: "returned", priorStatus: "pending", nextStatus: "returned",
-        actor, reason: input.reason, priorSnapshot, reviewSubmissionId: submission_id,
+        actor: lifecycleActor, reason: input.reason, priorSnapshot, reviewSubmissionId: submission_id,
         custodyGeneration: input.expected_custody_generation, occurredAt: now });
       return { request: this.requireRequest(request.id), submission_id };
     })();
@@ -9929,6 +9952,14 @@ export function publicationBlockerFor(request: { id: string; selfUpdates: boolea
   if (!request.selfUpdates || !blocker) return null;
   if (blocker.code === "runtime_handoff_lock") return blocker.owner_request_id === request.id ? null : blocker;
   return request.changesBuildInputs ? blocker : null;
+}
+
+/** A request's delivery work unit, with the actor as the custody gate authorized it. */
+interface AuthorizedCustody { custody: WorkUnitCustody | null; actor: AuthLifecycleActor }
+
+/** The actor with the authority the custody gate granted it: an agent acting on its descendant's unit is `ancestor`. */
+function authorizedActor(actor: AuthLifecycleActor, grant: CustodyGrant): AuthLifecycleActor {
+  return grant.authority === "ancestor" ? { ...actor, authority_path: "ancestor" } : actor;
 }
 
 /** An auth actor's custody role: the route sets `session_id` exactly for an agent. */

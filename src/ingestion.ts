@@ -55,6 +55,7 @@ import { CURRENT_CONVERSATION_SOURCE_EPOCHS } from "./conversations/source-types
 import { readConversationSourceReadiness, type ConversationSourceReadiness } from "./conversations/source-readiness.js";
 import { backfillConversationLineageOnce } from "./conversations/lineage-backfill.js";
 import { backfillSubagentSpawnTasksOnce } from "./conversations/spawn-task-backfill.js";
+import { backfillClaudeSubagentSpawnersOnce } from "./conversations/subagent-spawner-backfill.js";
 import { backfillConversationEffortOnce } from "./conversations/effort-backfill.js";
 import { backfillConversationForkOriginOnce } from "./conversations/fork-origin-backfill.js";
 import { sparseConversationBlockId, getConversationStructureCache } from "./conversations/structure-cache.js";
@@ -3434,6 +3435,8 @@ async function reconcile(runToken: number, options: ReconcileOptions = {}): Prom
   if (options.startupPasses && isCurrentIngestionRun(runToken)) {
     const backfill = await backfillConversationLineageOnce(db);
     if (backfill) logger("info", "conversation_lineage_backfill", { ...backfill });
+    const spawners = await backfillClaudeSubagentSpawnersOnce(db, options.cooperate);
+    if (spawners) logger("info", "claude_subagent_spawner_backfill", { ...spawners });
     const spawnTasks = await backfillSubagentSpawnTasksOnce(db, options.cooperate);
     if (spawnTasks) logger("info", "subagent_spawn_task_backfill", { ...spawnTasks });
     const effort = await backfillConversationEffortOnce(db, options.cooperate);

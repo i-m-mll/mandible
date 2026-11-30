@@ -67,6 +67,33 @@ export function custodyGate(db: Db, owner: CustodyOwner, actor: ResponsibilityAc
 }
 
 /**
+ * The holder's session when the agent `actor` is a known descendant of it. A
+ * descendant does not take an ancestor's item; the ancestor hands it on. Null
+ * without positive evidence of descent, so a session with no known relation
+ * may still take the item explicitly.
+ */
+export function ancestorHolderSession(db: Db, owner: CustodyOwner, actor: ResponsibilityActor): string | null {
+  const ancestor = owner.responsibility_session_id;
+  if (actor.kind !== "agent" || !owner.owner_user_id || !ancestor) return null;
+  if (holdsResponsibility(db, owner, actorHolder(actor))) return null;
+  return descendsFrom(db, actor.session_id, ancestor) ? ancestor : null;
+}
+
+export interface AncestorRefusal { error: string; code: "ancestor_holds"; ancestor_session_id: string; handoff_command: string }
+
+/** The refusal a descendant gets for trying to take `what` from its ancestor, with the handoff the ancestor runs instead. */
+export function ancestorRefusal(what: string, ancestor: string, handoffCommand: string): AncestorRefusal {
+  return {
+    error: `Session ${ancestor} holds this ${what} and is a known ancestor of this session, so this session cannot take it. `
+      + `Ask that session to hand it to you: \`${handoffCommand}\`. Needing to take a parent's ${what} is cause for Proactive Correction `
+      + "of the agent instructions and skills; report it to your parent.",
+    code: "ancestor_holds",
+    ancestor_session_id: ancestor,
+    handoff_command: handoffCommand,
+  };
+}
+
+/**
  * Whether the session `descendant` was started, directly or through others,
  * by `ancestor`: a Claude subagent descends from its session's main thread,
  * and a conversation descends from every session its recorded lineage reaches.

@@ -7,6 +7,8 @@ import { setDb, type Db } from "../src/db.js";
 import { triggerTargetedIngest } from "../src/ingestion.js";
 import { registerConversationRoutes } from "../src/routes/conversations.js";
 import { backfillConversationLineageOnce } from "../src/conversations/lineage-backfill.js";
+import { backfillClaudeSubagentSpawnersOnce } from "../src/conversations/subagent-spawner-backfill.js";
+import { conversationAncestorAgentRefs } from "../src/conversation-lineage.js";
 import SqliteDatabase from "../src/sqlite.js";
 import { Router } from "../src/server.js";
 import { migratedMemoryDb } from "./helpers/ledger-fixtures.js";
@@ -248,5 +250,49 @@ describe("conversation lineage", () => {
     expect(detail.body).toMatchObject({ conversation: { id: parentId, children_count: 2 } });
     const list = await router.invoke({ method: "GET", url: "/api/conversations?exclude_subagents=true" });
     expect(list.body).toMatchObject({ total: 1 });
+  });
+
+  it("links a nested Claude subagent to the subagent its sidecar names, in either arrival order", async () => {
+    const session = "55555555-5555-4555-8555-555555555555";
+    const projectDir = path.join(tempDir, ".claude", "projects", "-tmp-project");
+    const ref = (agent: string) => `agent:claude:${session}:${agent}`;
+    const writeAgent = (agentId: string, meta: Record<string, unknown>) => {
+      const file = path.join(projectDir, session, "subagents", `agent-${agentId}.jsonl`);
+      fs.mkdirSync(path.dirname(file), { recursive: true });
+      fs.writeFileSync(file.replace(/\.jsonl$/, ".meta.json"), JSON.stringify({ description: `task ${agentId}`, ...meta }));
+      fs.writeFileSync(file, [
+        { uuid: `${agentId}-1`, type: "user", timestamp: "2026-11-01T00:00:00.000Z", sessionId: session, isSidechain: true, message: { role: "user", content: `do ${agentId}` } },
+        { uuid: `${agentId}-2`, type: "assistant", timestamp: "2026-11-01T00:00:01.000Z", sessionId: session, isSidechain: true, message: { role: "assistant", content: [{ type: "text", text: "ok" }] } },
+      ].map((row) => JSON.stringify(row)).join("\n") + "\n");
+      return file;
+    };
+    const main = path.join(projectDir, `${session}.jsonl`);
+    fs.mkdirSync(projectDir, { recursive: true });
+    fs.writeFileSync(main, [
+      { uuid: "m1", type: "user", timestamp: "2026-11-01T00:00:00.000Z", sessionId: session, message: { role: "user", content: "coordinate" } },
+      { uuid: "m2", type: "assistant", timestamp: "2026-11-01T00:00:01.000Z", sessionId: session, message: { role: "assistant", content: [{ type: "text", text: "ok" }] } },
+    ].map((row) => JSON.stringify(row)).join("\n") + "\n");
+    const inner = writeAgent("inner", { parentAgentId: "outer", spawnDepth: 2 });
+    const cousin = writeAgent("cousin", { parentAgentId: "sibling", spawnDepth: 2 });
+    await ingest(inner);
+    for (const file of [main, writeAgent("outer", { spawnDepth: 1 }), writeAgent("sibling", { spawnDepth: 1 }), cousin]) await ingest(file);
+
+    const idOf = (agent: string | null) => rowsOf(session).find((row) => row.agent_id === agent)!.id;
+    const parentOf = (agent: string) => rowsOf(session).find((row) => row.agent_id === agent)!.parent_conversation_id;
+    expect([parentOf("outer"), parentOf("sibling"), parentOf("inner"), parentOf("cousin")])
+      .toEqual([idOf(null), idOf(null), idOf("outer"), idOf("sibling")]);
+    expect(conversationAncestorAgentRefs(db, ref("inner")).sort()).toEqual([ref("outer"), ref(session)].sort());
+
+    const router = new Router();
+    registerConversationRoutes(router, inlineLedgerReader());
+    const childrenOf = async (agent: string | null) => ((await router.invoke({ method: "GET", url: `/api/conversations/${idOf(agent)}` }))
+      .body as { children: Array<{ agent_id: string }> }).children.map((child) => child.agent_id).sort();
+    expect(await childrenOf(null)).toEqual(["outer", "sibling"]);
+    expect(await childrenOf("outer")).toEqual(["inner"]);
+
+    db.prepare("UPDATE conversations SET parent_session_id = session_id, parent_conversation_id = ? WHERE agent_id IN ('inner', 'cousin')").run(idOf(null));
+    expect(await backfillClaudeSubagentSpawnersOnce(db)).toMatchObject({ subagents: 4, declared: 2, linked: 2 });
+    expect(await backfillClaudeSubagentSpawnersOnce(db)).toBeNull();
+    expect([parentOf("inner"), parentOf("cousin")]).toEqual([idOf("outer"), idOf("sibling")]);
   });
 });

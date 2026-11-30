@@ -621,7 +621,7 @@ describe("work unit routes", () => {
 
   });
 
-  it("tells the caller whether it holds the unit, nobody does, or another session does", async () => {
+  it("tells the caller whether it holds the unit, a session it started does, nobody does, or another session does", async () => {
     const agent = createUser(db, { slug: "check-owner", kind: "agent", display_name: "Owner" });
     const credential = addCredential(db, agent.id, { type: "api_token", fingerprint: "check-owner" });
     const owned = new Router({ clientAuth: { authenticate: () => ({ user_id: agent.id, slug: agent.slug,
@@ -637,9 +637,10 @@ describe("work unit routes", () => {
     const check = (identity: typeof worker, branch: string, issue = "abc123") => owned.invoke({ method: "GET", credential: "own",
       url: `/api/work-units/custody-check?repo_id=mandible&branch=${encodeURIComponent(branch)}&issue_id=${issue}`, ambient_identity: identity });
     expect((await check(worker, "feature/check")).body).toMatchObject({ outcome: "holder", adopt_command: null });
-    const byStarter = (await check(coordinator, "feature/check")).body as { outcome: string; adopt_command: string };
-    expect(byStarter.outcome).toBe("held");
-    expect(byStarter.adopt_command).toMatch(/^mandible work-unit custody-assume /);
+    expect((await check(coordinator, "feature/check")).body).toMatchObject({ outcome: "ancestor", adopt_command: null });
+    const byStranger = (await check({ provider: "claude", agent_id: "stranger", session_id: "stranger" }, "feature/check")).body as { outcome: string; adopt_command: string };
+    expect(byStranger.outcome).toBe("held");
+    expect(byStranger.adopt_command).toMatch(/^mandible work-unit custody-assume /);
     const unheld = (await check(worker, "feature/unclaimed")).body as { outcome: string; adopt_command: string };
     expect(unheld).toMatchObject({ outcome: "unheld", work_unit: null });
     expect(unheld.adopt_command).toBe("mandible work-unit claim --issue 'abc123' --repo 'mandible' --branch 'feature/unclaimed'");

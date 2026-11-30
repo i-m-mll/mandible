@@ -89,3 +89,53 @@ it("gives a session the authority of a session its conversation lineage reaches"
   expect((await resolve(claude("U", "U"))).status).toBe(403);
   expect(await resolve(claude("T", "T"))).toMatchObject({ status: 200, body: { authority_path: "ancestor" } });
 });
+
+it("records an ancestor's revision and withdrawal of its descendant's request as ancestor authority", async () => {
+  const queue = new AuthQueue({ db });
+  const worker = "agent:claude:S:worker";
+  const request = await queue.submit({ ...AUTH_COMMAND_REVIEW, type: "command", command: "printf reviewed", title: "Reviewed command", repo,
+    session_id: worker, requester_evidence_method: "session_claim" }, user.id);
+  const actor = (session: string) => ({ user_id: user.id, session_id: session, evidence_method: "session_claim", authority_path: "custodian" as const });
+  await queue.update(request.id, { title: "Revised by parent" }, actor("agent:claude:S:S"), 1, 0);
+  await expect(queue.withdraw(request.id, "Sibling", actor("agent:claude:S:sibling"), 2, 0)).rejects.toMatchObject({ code: "custody_required" });
+  await queue.withdraw(request.id, "Parent withdraws", actor("agent:claude:S:S"), 2, 0);
+  expect(queue.listLifecycleEvents(request.id).map(({ event_type, authority_path }) => ({ event_type, authority_path }))).toEqual([
+    { event_type: "submitted", authority_path: "custodian" },
+    { event_type: "revised", authority_path: "ancestor" },
+    { event_type: "withdrawn", authority_path: "ancestor" },
+  ]);
+});
+
+it("refuses a descendant taking its ancestor's unit with the handoff the ancestor runs, and lets an unrelated session take it", async () => {
+  const claimed = await claude("S", "S")("POST", "/api/work-units/claim", { issue_id: issue, repo_id: repo, branch: "feature/ancestor" });
+  const id = (claimed.body as { id: string }).id;
+  const worker = claude("S", "worker");
+  const check = async (actor: ReturnType<typeof claude>) =>
+    (await actor("GET", `/api/work-units/custody-check?repo_id=${repo}&branch=feature/ancestor&issue_id=${issue}`, undefined)).body as
+      { outcome: string; adopt_command: string | null; handoff_command: string | null };
+  const fromWorker = await check(worker);
+  expect(fromWorker).toMatchObject({ outcome: "held", adopt_command: null });
+  const taken = await worker("POST", `/api/work-units/${id}/custody/assume`, { expected_generation: 1, reason: "Take the parent's unit" });
+  expect(taken).toMatchObject({ status: 403, body: { code: "ancestor_holds", ancestor_session_id: "agent:claude:S:S", handoff_command: fromWorker.handoff_command } });
+  const activated = await worker("POST", "/api/work-units/activate", { issue_id: issue, repo_id: repo, branch: "feature/ancestor" });
+  expect(activated.body).toMatchObject({ code: "ancestor_holds", takeover_command: null, handoff_command: fromWorker.handoff_command });
+  expect(custody(id)).toEqual({ responsibility_session_id: "agent:claude:S:S", custody_generation: 1 });
+
+  expect(fromWorker.handoff_command).toMatch(/^mandible work-unit custody-assume --id \S+ --expected-generation 1 --reason '.+' --session 'agent:claude:S:worker'$/);
+  expect(await check(claude("U", "U"))).toMatchObject({ outcome: "held", handoff_command: null });
+  expect((await claude("U", "U")("POST", `/api/work-units/${id}/custody/assume`, { expected_generation: 1, reason: "Unrelated takeover" })).status).toBe(200);
+});
+
+it("refuses a descendant taking its ancestor's unbound approval request", async () => {
+  const queue = new AuthQueue({ db });
+  const request = await queue.submit({ ...AUTH_COMMAND_REVIEW, type: "command", command: "printf reviewed", title: "Reviewed command", repo,
+    session_id: "old", requester_evidence_method: "session_claim" }, user.id);
+  const actor = (session: string) => ({ kind: "agent" as const, user_id: user.id, session_id: session, evidence_method: "session_claim" });
+  queue.assumeRequestResponsibility(request.id, actor("agent:claude:S:S"), "Coordinate review", 1, 0);
+  let refusal: unknown;
+  try { queue.assumeRequestResponsibility(request.id, actor("agent:claude:S:worker"), "Take the parent's request", 1, 1); } catch (error) { refusal = error; }
+  expect(refusal).toMatchObject({ code: "custody_required", details: { code: "ancestor_holds", ancestor_session_id: "agent:claude:S:S" } });
+  expect((refusal as { details: { handoff_command: string } }).details.handoff_command)
+    .toMatch(/^mandible auth responsibility assume \S+ --reason '.+' --expected-revision 1 --expected-custody-generation 1 --session 'agent:claude:S:worker'$/);
+  queue.assumeRequestResponsibility(request.id, actor("unrelated"), "Unrelated takeover", 1, 1);
+});
