@@ -252,12 +252,12 @@ mandible_work_unit_custody_check() {
   if [[ "$json" == "1" ]]; then
     printf '%s\n' "$response"
   else
-    jq -r '.message, (if .warning then "Warning: \(.warning)" else empty end), (if .takeover_command then "Takeover: \(.takeover_command)" else empty end)' <<< "$response"
+    jq -r '.message, (if .adopt_command then "Adopt: \(.adopt_command)" else empty end)' <<< "$response"
   fi
   case "$outcome" in
-    clear) return 0 ;;
-    held) return 3 ;;
-    takeover_available) return 4 ;;
+    holder) return 0 ;;
+    unheld) return 3 ;;
+    held) return 4 ;;
     *) mandible_ledger_err "Unknown custody check outcome: $outcome"; return 1 ;;
   esac
 }
