@@ -10,6 +10,7 @@ import type { Db } from "../src/db.js";
 import { GeneratedStorageMaintenance, PREVIEW_WORKTREE_CHECK_MS, type GeneratedStoragePass } from "../src/generated-storage.js";
 import SqliteDatabase from "../src/sqlite.js";
 import { createOwnedRun, saveOwnedMetadata } from "../scripts/owned-run.mjs";
+import { generatedStorage } from "../scripts/generated-storage.mjs";
 import { findMissingWorktrees } from "../scripts/preview-custody.mjs";
 import { inspectPreview, previewInstanceId } from "../scripts/preview-discard.mjs";
 import { previewRetention, previewStorage, reconcilePreview, retainPreview } from "../scripts/preview-retention.mjs";
@@ -138,6 +139,19 @@ describe("a pass over the previews cache", () => {
     for (let index = 0; index < 3000; index++) fs.writeFileSync(path.join(cache, `.retired-${index}`), "");
     fs.mkdirSync(root("behind"));
     expect(storage.entries().map(({ key }: { key: string }) => key)).toEqual(["behind"]);
+  });
+});
+
+describe("a storage slice", () => {
+  it("reconciles previews only when asked to", async () => {
+    const { home, cache, root } = installation();
+    fs.mkdirSync(root("debris"));
+    const slice = async (options = {}) => {
+      const { rows } = await generatedStorage({ apply: true, home, cache: path.dirname(cache), db, ...options });
+      return (rows as Array<{ storage: string; action: string }>).filter(({ storage }) => storage === "previews").map(({ action }) => action);
+    };
+    expect([await slice(), fs.existsSync(root("debris"))]).toEqual([[], true]);
+    expect([await slice({ previews: true }), fs.existsSync(root("debris"))]).toEqual([["discard"], false]);
   });
 });
 

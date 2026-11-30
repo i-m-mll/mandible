@@ -32,7 +32,7 @@ export function generatedStorageSliceRunner({ home, cache, db, limitMs = STORAGE
       catch (error) { malformed = error; }
     };
     try {
-      await runSupervisedCommand(process.execPath, ['--no-install', script, '--apply', '--home', home, '--cache', cache, '--db', db,
+      await runSupervisedCommand(process.execPath, ['--no-install', script, '--apply', '--previews', '--home', home, '--cache', cache, '--db', db,
         ...(cursor ? ['--cursor', JSON.stringify(cursor)] : [])], { capture: true, timeout: limitMs, graceMs: 500, signal, onOutput });
     } catch (error) {
       const { timedOut, stderr } = error as { timedOut?: boolean; stderr?: string };

@@ -1,6 +1,34 @@
 # Preview lifetime
 
-A preview either exists with its daemon running, or does not exist. Everything a launch creates belongs to the preview and is removed with it, including edits to its copied ledger and files added to its root later. Anything worth keeping belongs on the branch or in the ledger.
+A preview either exists with its daemon running, or does not exist. Everything a launch creates belongs to the preview and is removed with it, including edits to its copied ledger and files added to its root later. Anything worth keeping belongs on the branch or in the ledger. A preview that is not in use is discarded without anyone deciding it.
+
+## Retention
+
+`scripts/preview-retention.mjs` holds the one function that decides whether a preview is kept. The first rule that applies decides:
+
+0. A live process holds the preview's lifecycle lock: the preview is not classified.
+1. The root has no valid metadata or its identity does not match, a discard of it has begun, or its daemon is not running: discard.
+2. Its recorded worktree no longer exists: discard.
+3. Its branch is the head of a merge request that is pending, approved or executing: keep.
+4. It was last used under 2 hours ago: keep.
+5. Otherwise: discard.
+
+The state of the branch's work unit is not considered. A worktree exists while its `.git` entry does. A request counts when its checkout belongs to the preview's repository, or can no longer be identified.
+
+A use is a pointer, key or navigation event in a visible preview tab, a request that does not come from a browser tab (such as the CLI with the preview's `instanceEnv`), a launch (including one that reuses the preview), a refresh, `native-preview launch` or `seed-briefing-demo`. An open tab's own requests and `/api/health` are not. The time of the last use is the modification time of `last-interaction` in the root. A preview with no such file takes the time its last refresh or launch completed. If the time cannot be read for any other reason, the preview is left as it is and reported as `cleanup-pending`.
+
+Some use is not seen:
+
+- Input inside a sandboxed HTML frame, and events made by page scripts.
+- A use that arrives between a discard's last check and its recorded intent. It is treated as one that arrived just after the discard began: the preview is discarded and has to be launched again.
+
+The function is applied in three places:
+
+- **The daemon's storage pass** applies it to every entry of the previews cache. [Candidate acceptance](candidate-acceptance.md) describes when a pass runs. Only the production daemon's pass includes previews. Candidate acceptance runs a candidate's code before approval on the live home, ledger and cache, so its storage slice leaves them out. Every 60 seconds the daemon also looks for ready previews whose worktree has gone, and requests a pass when it finds one that was there at the last check. The end of the 2 hours, a stopped daemon and an interrupted launch have no event, so the hourly pass finds them.
+- **Automatic branch removal** after a merge applies it to the branch's preview. When the preview is kept, so is the branch, with the reason `preview_in_use`. [Merged-branch removal](features/auth-queue.mdx#merged-branch-removal) describes the retry.
+- **A launch** applies it to the existing preview of its branch. A preview that would be discarded is replaced, not reused.
+
+Removing a branch by name discards its preview whether or not it is in use. If the discard reports `busy`, `interrupted` or `cleanup-pending`, the removal is refused with that reason and can be repeated. A root that records no branch, or records another branch or repository, does not hold the branch.
 
 A launch records the preview's project, delivery work unit, instance and root identity in the root's `metadata.json` before it builds or copies data. Setup returns `{root, runId}` as the run's exact handle. A run ID is distinct from the branch-derived instance identity and from the candidate generation.
 
@@ -22,7 +50,7 @@ bun run iab-preview -- refresh --root /absolute/preview/root --run-id <run-id> -
 bun run iab-preview -- discard --root /absolute/preview/root --run-id <run-id> --json
 ```
 
-Refresh requires the revision that `status` returns, and that every native consumer has stopped. It builds first, so a failed build leaves the running preview as it was, then replaces the daemon and keeps the preview's data. A launch, or a refresh that has begun replacing the daemon, discards the preview if it fails. A launch that finds an interrupted preview, or one whose daemon has stopped, discards it and starts a new one.
+Refresh requires the revision that `status` returns, and that every native consumer has stopped. It builds first, so a failed build leaves the running preview as it was, then replaces the daemon and keeps the preview's data. A launch, or a refresh that has begun replacing the daemon, discards the preview if it fails. A launch that finds a preview the retention function would discard, such as an interrupted one, discards it and starts a new one.
 
 ## Discard
 
@@ -30,7 +58,7 @@ Discard removes:
 
 - the preview's native children;
 - its daemon process;
-- its registration, binding and gateway route;
+- its registration, binding and gateway route, and the certificate and key the gateway stored for its host;
 - its directory under `preview-authorities` in the Mandible home;
 - its local-API socket and outbox;
 - its whole root, whether or not a file was declared;
@@ -38,19 +66,19 @@ Discard removes:
 
 It leaves the worktree. The command refuses a path that is not a direct entry of the preview cache, and a root whose metadata does not name the given run and the root's own file identity. Links are removed, never followed. A daemon is signalled only while its start time, command and working directory match the recorded launch. A recorded PID that another process has reused counts as stopped.
 
-`metadata.json` goes last, so an interrupted discard can be repeated. A failed gateway reload leaves a pending binding, which the repeat completes. Discarding a root that no longer exists reports `absent`, and a later run at the same path is never selected. No production daemon restart is needed.
+A discard holds the gateway lock while it records its intent in `metadata.json`, removes the registration, reloads the gateway and removes the host's certificate directory. The gateway's own authority under `pki/` and other hosts' certificates are not touched. It then removes the native children, stops the daemon, and removes the files outside the root and the root itself, with `metadata.json` last. The route goes before the daemon stops, so nothing else can receive its traffic by taking its port. Nothing changes before the gateway lock is held, and the retention function is asked again then, so a use or request that came during the wait counts.
+
+A discard that stops after it has begun is `interrupted`, with the step it stopped at. The recorded intent means that the preview no longer counts as running, so the next pass discards it again even if its daemon still runs. The certificate directory is removed on every discard, including a repeated one. A failed gateway reload leaves a pending binding, which the repeat completes. A process that holds an unidentified root open keeps it, as `cleanup-pending`. Discarding a root that no longer exists reports `absent`, and a later run at the same path is never selected. No production daemon restart is needed.
 
 `scripts/preview-discard.mjs` holds the inspection and the removal. `withPreview(root, operation)` takes the root's lifecycle lock and passes the operation the preview's state (`absent`, `debris`, `stopped` or `running`) and its `discard()`. There is no other way to discard.
 
 ## Locking
 
-Launch, refresh, status and discard hold the root's lifecycle lock from start to finish. None of them waits for another holder: a held lock rejects with code `PROCESS_LOCK_BUSY`, which means an operation is in progress. The lock is a kernel lock, so it is free once its holder dies. Its files are removed on release when the root does not exist. One permanent `.lock-namespace` pair in each directory guards that removal. The lock order is parent preview, native child, installation gateway.
+Launch, refresh, status and discard hold the root's lifecycle lock from start to finish. None of them waits for another holder: a held lock rejects with code `PROCESS_LOCK_BUSY`, which means an operation is in progress, and the message names the lock. The lock is a kernel lock, so it is free once its holder dies. Its files are removed on release when the root does not exist. One permanent `.lock-namespace` pair in each directory guards that removal, and is waited for up to 10 seconds. The lock order is parent preview, native child, installation gateway.
 
-Trashing a branch takes the same lock and refuses while a preview is recorded for that branch and worktree. Discarding the preview releases the branch.
+The daemon's pass does not wait for the gateway lock. A launch, a refresh, `iab-preview -- discard` and branch removal wait for it up to 60 seconds. A discard that cannot take it reports it by name and has changed nothing. Branch removal runs the discard in its own process, with a limit of 180 seconds.
 
 Registration updates compare the complete installed tuple and the run's binding. One installation lock covers the mutation, reading the full registry, and rendering and applying the gateway configuration through `local-runtime`. Unrelated rows remain intact.
-
-A merge request can declare the discard of the preview on a branch it lands (`mandible auth request ... --teardown-preview <branch>`). See [Declared preview teardown](features/auth-queue.mdx#declared-preview-teardown).
 
 ## Logs
 
