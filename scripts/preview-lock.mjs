@@ -1,0 +1,54 @@
+import fs from 'node:fs';
+import path from 'node:path';
+import { acquireProcessLock } from './process-lock.mjs';
+import { retireLifecycleLock } from './lifecycle-lock.mjs';
+import { withOwnedRunLock } from './owned-run.mjs';
+
+const exists = file => fs.lstatSync(file, { throwIfNoEntry: false }) !== undefined;
+
+/** Serializes opening a root's lock file against unlinking it, so two holders never lock different inodes of one path. */
+const acquireNamespace = directory => acquireProcessLock(path.join(directory, '.lock-namespace'), { label: 'Preview lock namespace', waitMs: 10_000 });
+
+/**
+ * Run `operation` under the lifecycle lock of a preview or native preview root.
+ * A live holder is never waited for: the call rejects with code
+ * `PROCESS_LOCK_BUSY`. The lock ends with its process; `deadOwnerGraceMs` bounds
+ * the wait for the kernel to release the lock of a process that has just died.
+ * The lock files are removed on release when the root does not exist.
+ */
+export async function withPreviewLock(root, operation, { deadOwnerGraceMs } = {}) {
+  const target = path.resolve(root);
+  const directory = path.dirname(target);
+  const lock = path.join(directory, `.${path.basename(target)}.lock`);
+  const namespace = await acquireNamespace(directory);
+  let ownsNamespace = true;
+  const releaseNamespace = async () => {
+    if (!ownsNamespace) return;
+    ownsNamespace = false;
+    await namespace.release();
+  };
+  try {
+    return await withOwnedRunLock(target, async (_token, assertHeld) => {
+      await releaseNamespace();
+      assertHeld();
+      return operation();
+    }, { recoverStale: true, deadOwnerGraceMs, lock, reacquireLost: false });
+  } finally {
+    await releaseNamespace();
+    await retireAbsent(target, lock);
+  }
+}
+
+async function retireAbsent(root, lock) {
+  if (exists(root) || !exists(`${lock}.process`)) return;
+  const namespace = await acquireNamespace(path.dirname(root));
+  try {
+    await retireLifecycleLock(lock, () => {
+      namespace.assertHeld();
+      if (exists(root)) throw new Error(`Preview root appeared during lock retirement: ${root}`);
+    });
+  } catch (error) {
+    // Another operation holds the lock now and retires it when it ends.
+    if (error.code !== 'PROCESS_LOCK_BUSY') throw error;
+  } finally { await namespace.release(); }
+}

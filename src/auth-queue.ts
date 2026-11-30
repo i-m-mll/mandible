@@ -8864,15 +8864,13 @@ export class AuthQueue {
    * disposal records nothing, so the next start runs it again.
    */
   private async runPreviewTeardowns(request: AuthRequest): Promise<void> {
-    const mergeSha = extractSuccessfulMergeCommitSha(request.output)?.slice(0, 8) ?? "an unrecorded commit";
-    const summary = `Merged by auth ${shortRef(this.db, "auth_request", request.id)} as ${mergeSha}`;
     let landing: MergeLanding | null = null;
     for (const action of listAuthRequestActions(this.db, request.id)) {
       if (action.kind !== "preview_teardown" || action.state !== "staged") continue;
       let outcome: DeclaredTeardownOutcome;
       try {
         landing ??= await this.mergeLanding(request);
-        outcome = await tearDownDeclaredPreview(landing, String(action.payload.branch), summary, this.phaseAbort.signal);
+        outcome = await tearDownDeclaredPreview(landing, String(action.payload.branch), this.phaseAbort.signal);
       } catch (error) {
         if (this.disposed) return;
         outcome = { state: "failed", detail: (error instanceof Error ? error.message : String(error)).split(/\r?\n/, 1)[0] ?? "" };

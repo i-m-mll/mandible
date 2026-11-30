@@ -19,46 +19,37 @@ export function previewRegistration(env) {
     writable_roots_json: env.MANDIBLE_WRITABLE_ROOTS };
 }
 
-export async function retirePreviewRegistration({ home, runId, registrations, reload }) {
-  return withInstallationGatewayLock(home, async token => {
-    const known = registrations.filter(Boolean).map(tuple);
-    const target = known[0];
-    if (!target || target.role !== 'preview' || !/^preview-[a-f0-9]+$/.test(target.instance_id)) throw new Error('Exact owned preview registration required');
-    const file = path.join(home, 'config/local-sessions/preview-bindings', `${target.instance_id}.json`);
-    const binding = JSON.parse(fs.readFileSync(file, 'utf8'));
-    if (binding.runId !== runId || !['pending', 'registered', 'retired'].includes(binding.state)
-      || !known.some(row => isDeepStrictEqual(row, binding.registration))
-      || binding.state === 'pending' && binding.desired !== null && !isDeepStrictEqual(binding.desired, binding.registration)) {
-      throw new Error('Failed refresh registration custody differs from its recorded intent');
-    }
-    return reconcilePreviewRegistrationLocked({ home, runId, expected: binding.registration, desired: null, reload }, token);
-  }, { waitMs: GATEWAY_WAIT_MS });
-}
-
-/** Adopt an existing serving tuple without changing or reloading its route. */
-export async function withLegacyPreviewRegistration({ home, runId, registration }, operation) {
+/**
+ * Remove a preview instance's registration, gateway block and binding. The
+ * caller holds the lifecycle lock of the instance's root, so no other run can
+ * hold its registration. The pending binding outlives the row until the gateway
+ * has reloaded, so a failed reload is repeated by the next call.
+ */
+export async function discardPreviewRegistration({ home, instanceId, reload }) {
   const authority = path.join(home, 'config', 'local-sessions');
-  if (fs.readFileSync(path.join(home, 'config', 'client-auth', 'authority-id'), 'utf8').trim() !== registration.installation_id) throw new Error('Preview installation authority changed');
-  return withInstallationGatewayLock(home, async () => {
-    const bindings = path.join(authority, 'preview-bindings');
-    if (!/^preview-[a-f0-9]+$/.test(registration.instance_id)
-      || fs.existsSync(bindings) && fs.lstatSync(bindings).isSymbolicLink()) throw new Error('Invalid preview registration custody path');
-    const file = path.join(bindings, `${registration.instance_id}.json`);
-    if (fs.existsSync(file) && (!fs.lstatSync(file).isFile() || fs.lstatSync(file).isSymbolicLink())) throw new Error('Preview registration binding is not an exact regular file');
-    const binding = fs.existsSync(file) ? JSON.parse(fs.readFileSync(file, 'utf8')) : null;
-    const db = new SqliteDatabase(path.join(authority, 'sessions.db'), { readonly: true, fileMustExist: true });
-    try {
-      const current = tuple(db.prepare('SELECT * FROM instance_registrations WHERE instance_id = ?').get(registration.instance_id));
-      if (!isDeepStrictEqual(current, tuple(registration))) throw new Error('Legacy preview registration identity changed');
-      if (binding && (binding.runId !== runId || binding.state !== 'registered'
-        || !isDeepStrictEqual(binding.registration, current))) throw new Error('Legacy preview registration belongs to another acquisition');
-    } finally { db.close(); }
-    return operation(() => {
-      if (!binding) {
-        fs.mkdirSync(bindings, { recursive: true });
-        saveOwnedMetadata(file, { runId, registration: tuple(registration), state: 'registered', adoptedAt: new Date().toISOString() });
-      }
-    });
+  const bindings = path.join(authority, 'preview-bindings');
+  const file = path.join(bindings, `${instanceId}.json`);
+  const sessions = path.join(authority, 'sessions.db');
+  const registered = () => {
+    if (!fs.existsSync(sessions)) return null;
+    const db = new SqliteDatabase(sessions, { readonly: true, fileMustExist: true });
+    try { return tuple(db.prepare('SELECT * FROM instance_registrations WHERE instance_id = ?').get(instanceId)); }
+    finally { db.close(); }
+  };
+  if (!registered() && !fs.existsSync(file)) return;
+  await withInstallationGatewayLock(home, async token => {
+    const row = registered();
+    if (row && row.role !== 'preview') throw new Error(`Registration ${instanceId} is not a preview; refusing to remove it`);
+    fs.mkdirSync(bindings, { recursive: true });
+    if (fs.lstatSync(bindings).isSymbolicLink()) throw new Error('Invalid preview registration custody path');
+    saveOwnedMetadata(file, { registration: row, state: 'pending', desired: null });
+    if (row) {
+      const db = new SqliteDatabase(sessions, { fileMustExist: true });
+      try { db.prepare("DELETE FROM instance_registrations WHERE instance_id = ? AND role = 'preview'").run(instanceId); }
+      finally { db.close(); }
+    }
+    await reload(token);
+    fs.rmSync(file);
   }, { waitMs: GATEWAY_WAIT_MS });
 }
 

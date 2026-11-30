@@ -32,11 +32,9 @@ The owned `build/` directory contains a staged native crate/config, generated bo
 
 Preview builds use Tauri's debug app profile with Rust debug info disabled to reduce compile/link latency. A persistent supervisor owns each build process group until it is quiescent, including descendants left after a command exits. Deadline and failure cleanup stop that group before marking a phase finished. They use the same bundling/preparation path as ordinary builds, with `--bundles app --locked`; no installers are generated. Repeating setup after stopping or naturally closing the app reacquires the same run, preserves its profile/target, regenerates staged sources and rebuilds the selected candidate. A failed relaunch retains that existing profile and warm target with an explicit retry/cleanup reason.
 
-Preparation has a one-minute budget. Cold native compilation has a ten-minute upper bound; its actual time is recorded, and the owned target remains warm until teardown. A running app's files are immutable. Stop it before building a replacement; source changes never silently replace a live app.
+Preparation has a one-minute budget. Cold native compilation has a ten-minute upper bound; its actual time is recorded, and the owned target remains warm until cleanup. A running app's files are immutable. Stop it before building a replacement; source changes never silently replace a live app.
 
 The packaged `build-revision.json` must equal the selected backend's exact candidate, and source identity is checked again after compilation. An explicit `--bundle /absolute/noninstalled.app` is accepted only when its marker matches. Stale bundles are refused. Failure records its cause, stops the exact spawned processes and reclaims generated residue, or records pending cleanup and why.
-
-Supported setup or exact backend refresh adopts older owned previews only after verifying their retained runtime, registration and native receipts. Status remains read-only. Adoption preserves both stopped and live native profiles and records the unique live attachment as the default, even after it is explicitly stopped. A missing backend source digest remains unclaimed until ordinary refresh installs a verified build; native acquisition requires that exact source identity.
 
 ## Native isolation
 
@@ -50,11 +48,11 @@ The command returns after matching page-load evidence. The native receipt contai
 
 ```sh
 bun run native-preview stop --receipt /absolute/native-run/metadata.json
-bun run native-preview cleanup --receipt /absolute/native-run/metadata.json --disposition discard
+bun run native-preview cleanup --receipt /absolute/native-run/metadata.json
 ```
 
-Stop validates process start identity and executable before signaling. Natural window exit is also supported. Stop retains the parent association until the owned profile and build bytes have been disposed. Cleanup requires explicit profile disposition, applies owned-file/consumer checks, and retains a compact outcome and launch receipt in the sibling `.receipts` directory. Repeat stop or cleanup resolves that retained receipt. Foreign/replaced roots and PIDs are refused. Unknown files remain pending rather than being deleted.
+Stop validates process start identity and executable before signaling. Natural window exit is also supported. Stop retains the parent association, profile and build until cleanup. Cleanup removes the whole native root once its processes have stopped, and retains a compact outcome and launch receipt in the sibling `.receipts` directory. Repeat stop or cleanup resolves that retained receipt. Foreign/replaced roots and PIDs are refused.
 
-Native-only operations leave the borrowed backend healthy. Dashboard edits stay in the backend's interactive data store. The parent preview's full teardown can stop and clean only native children explicitly registered to that exact run, then dispose its own resources through the shared lifecycle.
+Native-only operations leave the borrowed backend healthy. Dashboard edits stay in the backend's data. Discarding the parent preview stops and cleans the native runs that record its root as their parent.
 
 Co-Authored-By: Codex (GPT) <codex@openai.com>
