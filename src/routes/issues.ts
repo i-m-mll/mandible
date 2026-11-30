@@ -21,6 +21,7 @@ import {
 } from "../session-liveness.js";
 import { sessionConversationTarget, summarizeSessionKey } from "../session-summary.js";
 import { mapWorkUnitRow, computeWorkUnitLiveness } from "../work-unit-utils.js";
+import { WORK_UNIT_HOLDERS_SQL } from "../work-unit-holders.js";
 import { ledgerIssueLifecycleError, LedgerOpenChildrenError, LedgerSingletonKindError, LedgerStore, openChildRefs, storedWorkerStatusError } from "../ledger/store.js";
 import type { AttributionContext } from "../identity/resolver.js";
 import {
@@ -2260,17 +2261,17 @@ export function registerIssueRoutes(
       };
     }
 
-    // 3. Linked sessions via ledger links.
+    // 3. Sessions that held the issue's work units.
     const sessions = ledgerIssueId
-      ? (db.prepare(
-        `SELECT session_id FROM ledger_session_issue_links
-         WHERE issue_id = ?
-         GROUP BY session_id
-         ORDER BY MIN(created_at) ASC`
-      ).all(ledgerIssueId) as Array<{ session_id: string }>).map((row) => {
-        const summary = summarizeSessionKey(db, row.session_id);
-        return { ...summary, has_conversation: summary.conversation_id !== null };
-      })
+      ? [...new Set((db.prepare(
+        `SELECT h.session_key FROM (${WORK_UNIT_HOLDERS_SQL}) h
+           JOIN work_units w ON w.id = h.work_unit_id
+          WHERE w.ledger_issue_id = ? AND h.session_key != ''
+          ORDER BY w.created_at ASC`
+      ).all(ledgerIssueId) as Array<{ session_key: string }>).map((row) => row.session_key))]
+        .map((key) => summarizeSessionKey(db, key))
+        .filter((summary, index, all) => all.findIndex((other) => other.id === summary.id) === index)
+        .map((summary) => ({ ...summary, has_conversation: summary.conversation_id !== null }))
       : [];
 
     // 4. Auth requests linked to this issue, preferring canonical ledger links
@@ -2357,45 +2358,6 @@ export function registerIssueRoutes(
       branch_info: branchInfo,
     });
   }, { operation: { id: "get:/api/issues/:repoId/:issueId/context", effects: ["ledger:read"], requestSchema: null, reportingCategory: null }, fileRpc: "deny" });
-
-  // GET /api/issues/:repoId/:issueId/sessions — get linked sessions for an issue
-  server.get("/api/issues/:repoId/:issueId/sessions", (req, res) => {
-    const repoIdParam = getParam(req, "repoId");
-    const issueId = getParam(req, "issueId");
-    if (!repoIdParam || !issueId) {
-      sendJson(res, 400, { error: "missing repoId or issueId" });
-      return;
-    }
-    const db = getDb();
-    const resolvedIssue = resolveIssueDetailForRoute(
-      db,
-      repoScanner,
-      repoIdParam,
-      issueId,
-    );
-    if (!resolvedIssue.ok) {
-      sendJson(res, resolvedIssue.status, { error: resolvedIssue.error });
-      return;
-    }
-    const { repoId, issue } = resolvedIssue.resolved;
-    const ledgerIssueId = resolveContextLedgerIssueId(db, issue.id, repoId);
-    const links = ledgerIssueId
-      ? db.prepare(
-        `SELECT DISTINCT session_id, MIN(created_at) AS created_at
-         FROM ledger_session_issue_links
-         WHERE issue_id = ?
-         GROUP BY session_id
-         ORDER BY created_at ASC`
-      ).all(ledgerIssueId) as Array<{ session_id: string; created_at: number }>
-      : [];
-    sendJson(res, 200, links.map((link) => ({
-      session_id: link.session_id,
-      issue_id: issue.id,
-      repo_id: repoId,
-      created_at: link.created_at,
-      ledger_issue_id: ledgerIssueId,
-    })));
-  }, { operation: { id: "get:/api/issues/:repoId/:issueId/sessions", effects: ["ledger:read"], requestSchema: null, reportingCategory: null }, fileRpc: "deny" });
 
   // Resume the explicitly selected assignment; this action never transfers custody.
   server.post("/api/issues/:repoId/:issueId/spawn", managedSessionRoute(async (req, res) => {

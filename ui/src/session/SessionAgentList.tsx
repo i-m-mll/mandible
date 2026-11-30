@@ -1,13 +1,12 @@
-import type { CSSProperties, MouseEvent, ReactNode } from 'react';
+import type { MouseEvent, ReactNode } from 'react';
 import { FadeText, StatusIndicator } from '@window-shell/react/indicators';
-import { sessionDisplayName } from '../../../src/session-name';
 import type { SessionDescendant, SessionOverviewFork, WorkflowRun } from '../api';
-import { AgentProviderMark } from '../components/shared/OfficialProviderMark';
 import { DetailPaneNotice } from '../components/shared/DetailPaneNotice';
 import { GroupedReferenceList, ReferenceRow } from '../components/shared/GroupedReferenceList';
-import { sessionState, stepState } from '../components/shared/status';
+import { stepState } from '../components/shared/status';
 import { formatRelativeTime } from '../lib/format';
 import { viewHref } from '../routing';
+import { SessionItemRow } from './SessionItemRow';
 import './session-lists.css';
 
 export type SessionAgentListProps = {
@@ -126,41 +125,19 @@ export function SessionAgentList({
     <div className="session-agent-list">
       {descendants.length > 0 && (
         <div className="session-list">
-          {treeOrder(descendants).map((child) => {
-            const duration = agentDuration(child);
-            const name = sessionDisplayName(child);
-            const mark = <AgentProviderMark provider={child.provider} className="session-list__provider" />;
-            const markAtRest = child.provider !== parentProvider(child);
-            return (
-              <ReferenceRow
-                key={child.id}
-                className="session-list__row session-list__row--agent"
-                data-session-id={child.id}
-                style={{ '--session-list-depth': child.depth - minDepth } as CSSProperties}
-                reference={(
-                  <ConversationLink id={child.conversation_id} className="session-list__link" onOpen={onOpenConversation}>
-                    <StatusIndicator entry={sessionState(child.liveness)} display="icon" />
-                    <FadeText className="session-list__name">{name}</FadeText>
-                    {child.agent && child.agent !== name && <span className="type-badge type-badge--sm">{child.agent}</span>}
-                  </ConversationLink>
-                )}
-                summary={child.task && child.task !== name ? <FadeText className="session-list__summary">{child.task}</FadeText> : undefined}
-                hover={(
-                  <>
-                    {child.model && <span className="session-list__fact">{child.model}</span>}
-                    {child.effort && <span className="session-list__fact">{child.effort}</span>}
-                    {!markAtRest && mark}
-                  </>
-                )}
-                trailing={markAtRest || duration ? (
-                  <>
-                    {markAtRest && mark}
-                    {duration && <span className="session-list__meta">{duration}</span>}
-                  </>
-                ) : undefined}
-              />
-            );
-          })}
+          {treeOrder(descendants).map((child) => (
+            <SessionItemRow
+              key={child.id}
+              session={child}
+              depth={child.depth - minDepth}
+              providerMarkAtRest={child.provider !== parentProvider(child)}
+              fact={agentDuration(child)}
+              open={child.conversation_id ? {
+                href: conversationHref(child.conversation_id),
+                run: onOpenConversation && (() => onOpenConversation(child.conversation_id!)),
+              } : undefined}
+            />
+          ))}
         </div>
       )}
       {truncated && (

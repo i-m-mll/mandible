@@ -161,8 +161,6 @@ const legacyAllowedRoutes: Array<[method: "GET" | "POST" | "PATCH" | "PUT" | "DE
   ["POST", "/api/sessions/register"],
   ["PATCH", "/api/sessions/:id"],
   ["PATCH", "/api/sessions/:id/end"],
-  ["POST", "/api/sessions/:id/issues"],
-  ["GET", "/api/sessions/:id/issues"],
   ["GET", "/api/repos"],
 ];
 
@@ -475,7 +473,6 @@ describe("file RPC transport", () => {
     expect(allowsFileRpcRoute("POST", "/api/work-units/activate")).toBe(true);
     expect(allowsFileRpcRoute("POST", "/api/work-units/release")).toBe(true);
     expect(allowsFileRpcRoute("PATCH", "/api/work-units/wu-1")).toBe(true);
-    expect(allowsFileRpcRoute("POST", "/api/sessions/session-1/issues")).toBe(true);
     expect(allowsFileRpcRoute("GET", "/api/system/logs")).toBe(true);
     expect(allowsFileRpcRoute("POST", "/api/auth/v2/request")).toBe(true);
     expect(allowsFileRpcRoute("POST", "/api/auth/request/abc/withdraw")).toBe(true);
@@ -517,7 +514,6 @@ describe("file RPC transport", () => {
     expect(allowsFileRpcRoute("POST", "/api/sessions/register")).toBe(true);
     expect(allowsFileRpcRoute("PATCH", "/api/sessions/session-1")).toBe(true);
     expect(allowsFileRpcRoute("PATCH", "/api/sessions/session-1/end")).toBe(true);
-    expect(allowsFileRpcRoute("GET", "/api/sessions/session-1/issues")).toBe(true);
     expect(allowsFileRpcRoute("GET", "/r/issue/abc")).toBe(false);
     expect(allowsFileRpcRoute("GET", "/r/auth/auth-1")).toBe(false);
     expect(allowsFileRpcRoute("GET", "/r/artifact/abcdef1")).toBe(false);
@@ -525,7 +521,6 @@ describe("file RPC transport", () => {
     expect(allowsFileRpcRoute("GET", "/api/events")).toBe(false);
     expect(allowsFileRpcRoute("PATCH", "/api/conversations/conv-1")).toBe(false);
     expect(allowsFileRpcRoute("POST", "/api/conversations/conv-1/fork")).toBe(false);
-    expect(allowsFileRpcRoute("DELETE", "/api/sessions/session-1/issues")).toBe(false);
     expect(allowsFileRpcRoute("PUT", "/api/settings/auto_close_issues_on_merge")).toBe(false);
   });
 
@@ -558,7 +553,6 @@ describe("file RPC transport", () => {
       ["PATCH", "/api/sessions/session-1/end", "wrap end"],
       ["GET", "/api/work-units", "work-unit find"],
       ["PATCH", "/api/work-units/work-unit-1", "work-unit resolve"],
-      ["POST", "/api/sessions/session-1/issues", "session link-issue"],
       ["GET", "/api/conversations/search", "search/conversations search"],
       ["GET", "/api/system/logs", "logs/system log index"],
       ["GET", "/api/repos", "repo lookup helpers"],

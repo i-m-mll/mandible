@@ -6,11 +6,6 @@ import { issueState, workUnitState, type StatusEntry } from '../components/share
 import { issueRouteHref } from '../resource-refs';
 import './session-lists.css';
 
-function linkTypeLabel(type: string): string {
-  const words = type.replace(/_/g, ' ');
-  return words.charAt(0).toUpperCase() + words.slice(1);
-}
-
 function workUnitEntry(unit: SessionOverviewIssue['work_units'][number]): StatusEntry {
   const entry = workUnitState(unit.state);
   return { ...entry, label: [entry.label, unit.branch, unit.repo_id].filter(Boolean).join(' · ') };
@@ -33,7 +28,6 @@ export function SessionIssueList({ issues }: { issues: readonly SessionOverviewI
                 label={shortId}
                 title={issue.title}
                 state={issueState(issue)}
-                tip={issue.link_types.map(linkTypeLabel).join(', ') || undefined}
               />
             )}
             trailing={issue.work_units.length > 0 ? issue.work_units.map((unit) => (

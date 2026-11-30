@@ -189,16 +189,6 @@ mandible issue-file read [cwd]
 mandible issue-file write [--cwd <path>] <issue>...
 ```
 
-### mandible session link-issue
-
-Link a session to an issue/repo pair. The session is a session row id, a console
-session id, or an ingested provider session id; the link is keyed on the provider
-session id when one is known and never creates a session row.
-
-```
-mandible session link-issue <session-id> --issue <id> --repo <repo> [--repo-name <name>] [--graceful]
-```
-
 ### mandible auth list
 
 List active auth requests from the Mandible daemon.

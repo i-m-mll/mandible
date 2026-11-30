@@ -1041,19 +1041,6 @@
         ]
       }
     },
-    "session.link-issue": {
-      "route": ["session", "link-issue"],
-      "grammar": {
-        "kind": "sequence",
-        "items": [
-          {"kind": "choice","items": [{"kind": "argument","name": "session-id","value": {"type": "string"}},{"kind": "option","names": ["--session","--session-id"],"values": [{"kind": "argument","name": "session","value": {"type": "string"}}]}]},
-          {"kind": "option","names": ["--issue","--issue-id"],"values": [{"kind": "argument","name": "id","value": {"type": "string"}}]},
-          {"kind": "option","names": ["--repo","--repo-id"],"values": [{"kind": "argument","name": "repo","value": {"type": "string"}}]},
-          {"kind": "optional","item": {"kind": "sequence","items": [{"kind": "option","names": ["--repo-name"],"values": [{"kind": "argument","name": "name","value": {"type": "string"}}]}]}},
-          {"kind": "optional","item": {"kind": "sequence","items": [{"kind": "option","names": ["--graceful"],"values": []}]}}
-        ]
-      }
-    },
     "conversations.star": {
       "route": ["conversations", "star"],
       "grammar": {

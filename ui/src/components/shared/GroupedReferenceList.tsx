@@ -4,8 +4,11 @@ import { DisclosureChevronIcon } from './DisclosureChevronIcon';
 import { SidebarItemBadge } from './SidebarItemRow';
 import './GroupedReferenceList.css';
 
-/** One kind of reference: its heading, optional icon actions on the heading, and its rows in order. */
-export type ReferenceGroup = { key: string; title: string; actions?: ReactNode; rows: readonly ReactNode[] };
+/**
+ * One kind of reference: its heading, an optional state mark before the title, optional icon actions on the heading,
+ * and its rows in order.
+ */
+export type ReferenceGroup = { key: string; title: string; status?: ReactNode; actions?: ReactNode; rows: readonly ReactNode[] };
 
 /**
  * References to entities grouped by their type, each group under a heading that folds it and shows its count. Groups
@@ -31,6 +34,7 @@ export function GroupedReferenceList({ groups }: { groups: readonly ReferenceGro
                 aria-expanded={expanded}
                 onClick={() => toggle(group.key)}
               >
+                {group.status}
                 <FadeText className="grouped-reference-list__title">{group.title}</FadeText>
                 <SidebarItemBadge>{group.rows.length}</SidebarItemBadge>
                 <DisclosureChevronIcon expanded={expanded} />

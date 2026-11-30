@@ -41,7 +41,6 @@ import {
   getConversations,
   resolveChatRouteTarget,
   getSidebarOrderPreference,
-  getSessionIssues,
   listWorkflows,
   listCanonicalProjects,
   ApiError,
@@ -78,7 +77,6 @@ import {
 import { DetailPaneShell } from '../components/shared/DetailPaneShell';
 import { TerminalPane } from '../components/console/TerminalPane';
 import { ManagedConversationStopButton, ManagedConversationControlActions, ManagedConversationControlFields, useManagedConversationControlState } from '../chat/ManagedConversationControls';
-import { IssuePill } from '../components/shared/IssuePill';
 import { useSessionOverview } from '../session/useSessionOverview';
 import {
   ChatOverlay,
@@ -1077,7 +1075,6 @@ function ConversationMetadataModal({
   linkedConsoleSession,
   control,
   spawn,
-  issueLinks,
   headerRef,
   onClose,
 }: {
@@ -1086,7 +1083,6 @@ function ConversationMetadataModal({
   linkedConsoleSession: ConsoleSession | null;
   control: ConversationControlSnapshot | null;
   spawn: ConversationSpawnReceipt | null;
-  issueLinks: Array<{ issue_id: string; repo_id: string }>;
   headerRef: { current: HTMLElement | null };
   onClose: () => void;
 }): JSX.Element {
@@ -1154,21 +1150,6 @@ function ConversationMetadataModal({
             <span className="conv-info-grid__mono">{conversation.session_id || linkedConsoleSession?.id || 'none'}</span>
           </div>
       </div>
-      {issueLinks.length > 0 && (
-        <div className="conv-modal__section">
-            {issueLinks.length > 0 && (
-              <div className="conv-modal__chips">
-                {issueLinks.map((link) => (
-                  <IssuePill
-                    key={`${link.repo_id}-${link.issue_id}`}
-                    issueRef={link.issue_id}
-                    context={link.repo_id}
-                  />
-                ))}
-              </div>
-            )}
-        </div>
-      )}
     </DetailPaneModal>
   );
 }
@@ -1236,7 +1217,6 @@ export function ConversationDetail({
   });
 
   // Bug: 84cd5ae — linked issue pills in conversation detail
-  const [sessionIssueLinks, setSessionIssueLinks] = useState<Array<{ issue_id: string; repo_id: string }>>([]);
 
   // Fork/control state
   const [toast, setToast] = useState<ToastState>(null);
@@ -1839,29 +1819,6 @@ export function ConversationDetail({
       });
     return () => { active = false; };
   }, [activeWorkflowId, conversation?.session_id, workflowNonce]);
-
-  // Bug: 84cd5ae — fetch linked issues for the conversation's session
-  useEffect(() => {
-    if (!conversation?.session_id) {
-      setSessionIssueLinks([]);
-      return;
-    }
-    let active = true;
-    getSessionIssues(conversation.session_id)
-      .then((data) => {
-        if (active) {
-          setSessionIssueLinks(
-            (data as Array<{ issue_id: string; repo_id: string }>).filter(
-              (d) => d.issue_id && d.repo_id
-            )
-          );
-        }
-      })
-      .catch(() => {
-        if (active) setSessionIssueLinks([]);
-      });
-    return () => { active = false; };
-  }, [conversation?.session_id]);
 
   const handleJumpToLatest = useCallback(async () => {
     setJumpingToLatest(true);
@@ -2664,7 +2621,6 @@ export function ConversationDetail({
         linkedConsoleSession={linkedConsoleSession}
         control={control}
         spawn={creationReceipt ?? null}
-        issueLinks={sessionIssueLinks}
         headerRef={headerRef}
         onClose={() => setInfoOpen(false)}
       />

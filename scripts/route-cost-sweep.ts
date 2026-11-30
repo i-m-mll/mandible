@@ -174,7 +174,6 @@ const READS: Record<string, RouteEntry> = {
   "GET /api/issues/resolutions/:issueId": (fx) => [req(`/api/issues/resolutions/${fx.issueShort}`)],
   "GET /api/issues/:repoId/:issueId": (fx) => [req(`/api/issues/${enc(fx.issueRepo)}/${fx.issueShort}`)],
   "GET /api/issues/:repoId/:issueId/context": (fx) => [req(`/api/issues/${enc(fx.issueRepo)}/${fx.issueShort}/context`)],
-  "GET /api/issues/:repoId/:issueId/sessions": (fx) => [req(`/api/issues/${enc(fx.issueRepo)}/${fx.issueShort}/sessions`)],
   "GET /api/ledger/changes": (fx) => [req(`/api/ledger/changes?project=${enc(fx.projectKey)}&limit=200`)],
   "GET /api/settings/:key": (fx) => fx.settingKeys.map((key) => req(`/api/settings/${enc(key)}`)),
   "GET /api/user-settings/:key": () => ["app_rail_order", "managed_chat_defaults"].map((key) => req(`/api/user-settings/${key}`)),
@@ -184,7 +183,6 @@ const READS: Record<string, RouteEntry> = {
   "GET /api/sessions/:id": (fx) => [req(`/api/sessions/${fx.session}`)],
   "GET /api/sessions/:id/tree": (fx) => [req(`/api/sessions/${fx.session}/tree`)],
   "GET /api/sessions/:id/overview": (fx) => [req(`/api/sessions/${fx.session}/overview`)],
-  "GET /api/sessions/:id/issues": (fx) => [req(`/api/sessions/${fx.session}/issues`)],
   "GET /api/graph": () => [
     ...["issue", "work", "activity", "provenance", "provider-lineage", "artifact-lineage"]
       .map((mode) => req(`/api/graph?mode=${mode}&limit=120`)),

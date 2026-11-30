@@ -342,7 +342,7 @@ export async function startDaemon(options: StartOptions = {}): Promise<DaemonHan
   const backupService = registerBackupRoutes(router, new MetadataBackupService(db, logger));
 
   const reaperTimer = new ReaperTimer(sessionRegistry, logger);
-  registerSessionRoutes(router, sessionRegistry, repoScanner);
+  registerSessionRoutes(router, sessionRegistry);
 
   registerGraphRoutes(router, ledgerReader);
   registerProviderRoutes(router, ledgerReader);

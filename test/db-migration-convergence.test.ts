@@ -1158,6 +1158,25 @@ describe("v200 derived in-progress worker status", () => {
   });
 });
 
+describe("v271 session issue links", () => {
+  it("drops the link table and keeps the issues it named", () => {
+    const db = migrateFixtureThrough(270);
+    try {
+      const project = addProject(db, { project_key: "mandible", display_name: "Mandible" });
+      const issue = new LedgerStore(db).createIssue({ ...SYSTEM_ACTOR, project_id: project.id, title: "Linked" });
+      db.prepare("INSERT INTO ledger_session_issue_links (session_id, issue_id, created_at) VALUES ('s', ?, 1)").run(issue.id);
+
+      migrate(db);
+
+      expect(db.prepare("SELECT name FROM sqlite_master WHERE name LIKE '%session_issue%'").all()).toEqual([]);
+      expect(db.prepare("SELECT id FROM ledger_issues").all()).toEqual([{ id: issue.id }]);
+      expect(db.pragma("foreign_key_check")).toEqual([]);
+    } finally {
+      db.close();
+    }
+  });
+});
+
 describe("v204 session issue links", () => {
   it("rekeys links to the provider session, deletes projection rows, and carries resolvable legacy links", () => {
     const THREAD = "01a072f2-0e05-7a91-abcd-df4dc6a64e62";
@@ -1178,7 +1197,7 @@ describe("v204 session issue links", () => {
       insertLegacy.run("wrap-1", second.id.slice(0, 7));
       insertLegacy.run("wrap-1", "0000000");
 
-      migrate(db);
+      migrate(db, 204);
 
       expect(db.prepare("SELECT session_id, issue_id FROM ledger_session_issue_links ORDER BY session_id, issue_id").all())
         .toEqual([
