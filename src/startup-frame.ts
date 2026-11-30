@@ -22,7 +22,7 @@ const style = `<style>
   #mandible-startup-frame > :last-child {
     border: solid var(--frame-line);
     border-width: 1px 0 0 1px;
-    border-top-left-radius: var(--radius-chat-surface, 18px);
+    border-top-left-radius: var(--shell-inset-radius, 18px);
     background: var(--frame-main);
   }
   #mandible-startup-frame i {
