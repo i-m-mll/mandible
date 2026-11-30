@@ -594,12 +594,11 @@ function registeredChatProjects(projects: CanonicalProject[]): RegisteredChatPro
 }
 
 function isSubagentConversation(conversation: Conversation): boolean {
-  const sourcePath = normalizePathish(conversation.source_path).toLowerCase();
   const projectPath = normalizePathish(conversation.project_path).toLowerCase();
   const title = stripMarkdownText(conversation.title).toLowerCase();
   return Boolean(conversation.parent_conversation_id)
     || projectPath === 'subagents'
-    || sourcePath.includes('/subagents/')
+    || (conversation.source === 'claude_code' && Boolean(conversation.agent_id))
     || title.startsWith('you are a subagent');
 }
 
