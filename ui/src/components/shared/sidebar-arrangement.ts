@@ -106,6 +106,8 @@ export type SidebarArrangementInput<T> = {
   projectLabel(projectId: string): string;
   /** Groups of the current Group-by, project ids or field values, whose node shows even while no row is in them. */
   emptyGroups?: readonly string[];
+  /** The order of the group nodes: by name, else the project order or the field's declared order. */
+  groupOrder?: SidebarGroupOrder | null;
 };
 
 function fieldValues<T>(field: EntityField<T>, row: T): string[] {
@@ -210,6 +212,10 @@ export function arrangeSidebarItems<T>(input: SidebarArrangementInput<T>): Sideb
     projectId: project ? group : null,
     rows: members.get(group)!,
   }));
+  if (input.groupOrder) {
+    const direction = input.groupOrder === 'name:desc' ? -1 : 1;
+    groups.sort((left, right) => direction * left.label.localeCompare(right.label, undefined, { sensitivity: 'base', numeric: true }));
+  }
   if (groups.length > 0) {
     sections.push({
       kind: 'grouping', key: `grouping:${input.groupBy}`, groupBy: input.groupBy, label: project ? 'Projects' : field!.label, groups,
@@ -230,20 +236,64 @@ export type SidebarSectionOrder = EntitySort | 'manual';
 /** A view's own per-section order choices, by section key. */
 export type SidebarSectionSorts = Readonly<Record<string, SidebarSectionOrder>>;
 
+/** The order of a grouping's nodes, when not their project order or declared order. */
+export type SidebarGroupOrder = 'name:asc' | 'name:desc';
+
+/** The stored key of a view's own Sort, the root of its order choices. */
+export const SIDEBAR_VIEW_SORT_KEY = 'view';
+
+/** The stored key of the order of a grouping's nodes. */
+export function sidebarGroupOrderKey(groupBy: Exclude<SidebarGroupBy, 'none'>): `groups:${string}` {
+  return `groups:${groupBy}`;
+}
+
 /**
- * Stored section choices read against a declaration: a sort it no longer offers, or `manual` outside Pinned, is
- * absent.
+ * A view's stored order choices read against its declaration: the view's Sort, each section's own order, and the
+ * order of each grouping's nodes. A sort the declaration no longer offers, or `manual` outside Pinned, is absent.
  */
-export function normalizeSidebarSectionSorts<Row>(
+export type SidebarViewOrder = {
+  view: EntitySort | null;
+  sections: SidebarSectionSorts;
+  groups: Readonly<Record<string, SidebarGroupOrder>>;
+};
+
+export function readSidebarViewOrder<Row>(
   declaration: Pick<EntityDeclaration<Row>, 'fields' | 'naturalOrder' | 'defaultSort'>,
   stored: Readonly<Record<string, SidebarSectionSort>> | undefined,
-): SidebarSectionSorts {
-  const result: Record<string, SidebarSectionOrder> = {};
+): SidebarViewOrder {
+  const sections: Record<string, SidebarSectionOrder> = {};
+  const groups: Record<string, SidebarGroupOrder> = {};
+  let view: EntitySort | null = null;
   for (const [key, choice] of Object.entries(stored ?? {})) {
-    const order = choice === 'manual' ? (key === 'pinned' ? 'manual' : null) : offeredEntitySort(declaration, choice);
-    if (order !== null) result[key] = order;
+    if (key === SIDEBAR_VIEW_SORT_KEY) {
+      view = offeredEntitySort(declaration, choice);
+    } else if (key.startsWith('groups:')) {
+      if (choice === 'name:asc' || choice === 'name:desc') groups[key.slice('groups:'.length)] = choice;
+    } else {
+      const order = choice === 'manual' ? (key === 'pinned' ? 'manual' : null) : offeredEntitySort(declaration, choice);
+      if (order !== null) sections[key] = order;
+    }
   }
-  return result;
+  return { view, sections, groups };
+}
+
+/**
+ * `stored` with the choice at `key` set, or removed for `null`. A choice covers everything beneath it, so it removes
+ * the choices there: the view's Sort removes every section's but Pinned's, and a grouping header's removes its groups'.
+ * The order of group nodes is not beneath either.
+ */
+export function withSidebarOrderChoice(
+  stored: Readonly<Record<string, SidebarSectionSort>>,
+  key: string,
+  choice: SidebarSectionSort | null,
+): Record<string, SidebarSectionSort> {
+  const beneath = key === SIDEBAR_VIEW_SORT_KEY
+    ? (candidate: string) => candidate !== 'pinned' && !candidate.startsWith('groups:')
+    : key.startsWith('grouping:')
+      ? (candidate: string) => candidate.startsWith(sidebarGroupKey(key.slice('grouping:'.length) as Exclude<SidebarGroupBy, 'none'>, ''))
+      : () => false;
+  const kept = Object.fromEntries(Object.entries(stored).filter(([candidate]) => candidate !== key && !beneath(candidate)));
+  return choice === null ? kept : { ...kept, [key]: choice };
 }
 
 /**
