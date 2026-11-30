@@ -6,8 +6,8 @@ import { fileURLToPath } from 'node:url';
 import { localApiSocketPath } from '../src/local-api-socket.ts';
 import { getMandibleHome as mandibleHome, getUserHome } from '../src/platform-paths.ts';
 import { executionOutboxDir } from '../src/session-execution-outbox.ts';
-import { withInstallationGatewayLock } from './lifecycle-lock.mjs';
-import { saveOwnedMetadata, ownedRunIdentityMatches, inspectRunConsumers, processIdentity } from './owned-run.mjs';
+import { observeProcess, parseProcessStart, withInstallationGatewayLock } from './lifecycle-lock.mjs';
+import { saveOwnedMetadata, ownedRunIdentityMatches, inspectRunConsumers } from './owned-run.mjs';
 import { previewBaseDir } from './preview-custody.mjs';
 import { nameBusyLock, withPreviewLock } from './preview-lock.mjs';
 import { GATEWAY_WAIT_MS, discardPreviewRegistration } from './preview-registration.mjs';
@@ -56,6 +56,8 @@ export function previewOutsidePaths({ root, instanceId = previewInstanceId(root)
  * What the cache entry at `root` is. Only `running` is a preview that exists.
  * `stopped` is an owned root whose daemon is not running, or whose launch or
  * refresh was interrupted; `debris` has no metadata that proves what it is.
+ * `unknown`, whatever its phase, has a live process at its daemon's PID that
+ * cannot be compared with the recorded one: see `assertPreviewKnown`.
  * Conclusive only under the root's lifecycle lock.
  */
 export function inspectPreview(root, { base = previewBaseDir() } = {}) {
@@ -71,10 +73,17 @@ export function inspectPreview(root, { base = previewBaseDir() } = {}) {
   try { metadata = JSON.parse(bytes); } catch { return debris('metadata is not JSON'); }
   const run = metadata?.ownership;
   if (!run?.lifecycle || !ownedRunIdentityMatches(entry, run)) return debris('metadata does not identify this root');
+  const { match } = launchedProcess(run.lifecycle.launch);
+  if (match === 'unknown') return { root: entry, state: 'unknown', metadata, reason: `process ${run.lifecycle.launch.pid} may be its daemon: its recorded start cannot be read` };
   if (run.lifecycle.phase !== 'ready') return { root: entry, state: 'stopped', metadata, reason: `interrupted while ${run.lifecycle.phase}` };
-  return launchedProcess(run.lifecycle.launch)
+  return match === 'same'
     ? { root: entry, state: 'running', metadata }
     : { root: entry, state: 'stopped', metadata, reason: 'its daemon is not running' };
+}
+
+/** A preview in state `unknown` may be running, so it is neither judged, replaced nor discarded. */
+export function assertPreviewKnown(preview) {
+  if (preview.state === 'unknown') throw new Error(`Cannot tell whether the preview at ${preview.root} is running: ${preview.reason}`);
 }
 
 /**
@@ -138,6 +147,7 @@ async function discardEntry(entry, { base, home = mandibleHome(), nativeBase = p
     const { preview, identity, outside, disposition } = await withInstallationGatewayLock(home, async token => {
       entered = true;
       const preview = inspectPreview(entry, { base });
+      assertPreviewKnown(preview);
       // Nothing may be awaited from here until the intent is saved: a use or request in between would go unseen.
       const disposition = retain(preview);
       if (disposition.keep) return { disposition };
@@ -198,10 +208,24 @@ export function persistPreview(metadata) {
   saveOwnedMetadata(path.join(metadata.previewRoot, 'metadata.json'), metadata);
 }
 
-/** The identity of the process this launch started, or null when that process has ended, whoever has its PID now. */
-function launchedProcess(launch) {
-  const identity = launch?.pid ? processIdentity(launch.pid) : null;
-  return identity?.slice(0, 24) === launch?.startedAt ? identity : null;
+/**
+ * Whether a process that started at `observed` is the one recorded as started
+ * at `recorded`: `same`, `other` or `unknown`. Earlier launches recorded the
+ * `lstart` text of their own locale and time zone. Every zone is a multiple of
+ * 15 minutes from UTC, from 12 hours behind it to 14 ahead.
+ */
+function compareProcessStart(recorded, observed) {
+  if (/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.000Z$/.test(recorded)) return recorded === observed ? 'same' : 'other';
+  const local = parseProcessStart(recorded);
+  if (!local) return 'unknown';
+  const offset = (Date.parse(local) - Date.parse(observed)) / 60_000;
+  return offset % 15 === 0 && offset >= -12 * 60 && offset <= 14 * 60 ? 'same' : 'other';
+}
+
+/** Whether the process at the launch's PID is the one it started, as `match`, and that process's command. One that has ended is `other`. */
+export function launchedProcess(launch) {
+  const observed = launch?.pid ? observeProcess(launch.pid) : null;
+  return observed ? { match: compareProcessStart(launch.startedAt, observed.startedAt), command: observed.command } : { match: 'other' };
 }
 
 function openPaths(pid, descriptor) {
@@ -214,9 +238,10 @@ export async function stopPreviewProcess(metadata, timeoutMs = 10_000) {
   const launch = metadata.ownership?.lifecycle?.launch;
   const pid = launch?.pid;
   const verify = () => {
-    const identity = launchedProcess(launch);
-    if (!identity) return false;
-    if (!(identity.includes(launch.runScript) || identity.includes(launch.runtime) && identity.includes('src/index.ts'))) throw new Error('Preview process identity changed; refusing to signal');
+    const { match, command } = launchedProcess(launch);
+    if (match === 'unknown') throw new Error(`Cannot tell whether process ${pid} is the preview's daemon; refusing to signal`);
+    if (match === 'other') return false;
+    if (!(command.includes(launch.runScript) || command.includes(launch.runtime) && command.includes('src/index.ts'))) throw new Error('Preview process identity changed; refusing to signal');
     const cwd = openPaths(pid, 'cwd')[0];
     // A worktree that was renamed and then deleted leaves its process a directory of another name.
     const inContext = cwd && canonicalPath(cwd) === canonicalPath(launch.worktree)

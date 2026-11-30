@@ -20,6 +20,37 @@ function readProcessIdentity(pid, until) {
   return result.stdout.trim();
 }
 
+const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+
+/** An English `lstart`, with the day before or after the month, as the ISO time it is in UTC. Null for any other text. */
+export function parseProcessStart(text) {
+  const match = /^(?:Sun|Mon|Tue|Wed|Thu|Fri|Sat) +(?:([A-Z][a-z]{2}) +(\d{1,2})|(\d{1,2}) +([A-Z][a-z]{2})) +(\d{2}:\d{2}:\d{2}) +(\d{4})$/.exec(text);
+  if (!match) return null;
+  const month = MONTHS.indexOf(match[1] ?? match[4]) + 1;
+  const iso = `${match[6]}-${String(month).padStart(2, '0')}-${(match[2] ?? match[3]).padStart(2, '0')}T${match[5]}.000Z`;
+  const time = Date.parse(iso);
+  return Number.isFinite(time) && new Date(time).toISOString() === iso ? iso : null;
+}
+
+/**
+ * When a process started, in UTC, and its command, or null when it has ended.
+ * Unlike `processIdentity`, it reads the same under every locale and time zone.
+ * LC_ALL would override the others, and a C LC_CTYPE escapes non-ASCII paths.
+ */
+export function observeProcess(pid, { until } = {}) {
+  assertLifecycleLockHeld();
+  if (!Number.isInteger(pid) || pid <= 1) throw new Error('Invalid owned process PID');
+  const { LC_ALL, LANG, ...inherited } = process.env;
+  const result = runRuntimeCommand('/bin/ps', ['-ww', '-p', String(pid), '-o', 'lstart=', '-o', 'command='],
+    { until, env: { ...inherited, LC_TIME: 'C', LC_CTYPE: 'UTF-8', TZ: 'UTC' } });
+  if (result.status === 1 && !result.stdout.trim()) return null;
+  if (result.status !== 0) throw new Error(`Cannot inspect owned process: ${result.stderr}`);
+  const observed = result.stdout.trim();
+  const startedAt = parseProcessStart(observed.slice(0, 24));
+  if (!startedAt) throw new Error(`Cannot read when process ${pid} started: ${observed.slice(0, 24)}`);
+  return { startedAt, command: observed.slice(24).trim() };
+}
+
 const lockPath = root => path.join(path.dirname(path.resolve(root)), `.${path.basename(root)}.lock`);
 const busy = (lock, observation) => Object.assign(new ProcessLockBusyError(`Preview lifecycle is locked: ${lock}; owner is live or uncertain`),
   { ownerUnreadable: observation?.ownerUnreadable === true });

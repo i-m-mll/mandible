@@ -4,6 +4,7 @@ import { spawn } from "node:child_process";
 import { once } from "node:events";
 import { afterEach } from "vitest";
 
+import { observeProcess } from "../../scripts/lifecycle-lock.mjs";
 import { createOwnedRun, processIdentity, saveOwnedMetadata } from "../../scripts/owned-run.mjs";
 import { previewInstanceId } from "../../scripts/preview-discard.mjs";
 
@@ -24,9 +25,9 @@ export async function launchPreview({ root, branch, worktree, idleMs = 60_000, r
   daemons.add(daemon);
   await once(daemon.stdout!, "data");
   const ownership = createOwnedRun({ root, instanceId: previewInstanceId(root), project: "fixture", workUnit: "fixture-unit", outputs: [], disposable: true });
-  const identity = processIdentity(daemon.pid!)!;
-  Object.assign(ownership, { state: "active", lifecycle: { phase: "ready", launch: { pid: daemon.pid, identity,
-    startedAt: identity.slice(0, 24), runtime: process.execPath, runScript: path.join(root, "run.sh"), worktree: runIn } } });
+  const launch = { pid: daemon.pid!, startedAt: observeProcess(daemon.pid!)!.startedAt, runtime: process.execPath, runScript: path.join(root, "run.sh"), worktree: runIn };
+  const lifecycle = { phase: "ready", launch };
+  Object.assign(ownership, { state: "active", lifecycle });
   const save = (patch: Record<string, unknown> = {}) => saveOwnedMetadata(path.join(root, "metadata.json"),
     { previewRoot: root, branch, worktree, startedAt: new Date(Date.now() - idleMs).toISOString(), ownership, ...patch });
   const idle = (ms: number) => {
@@ -35,7 +36,13 @@ export async function launchPreview({ root, branch, worktree, idleMs = 60_000, r
     fs.writeFileSync(record, "\n");
     fs.utimesSync(record, at, at);
   };
+  /** Change what the launch recorded, or the phase it reached. */
+  const record = ({ phase = lifecycle.phase, ...patch }: Partial<typeof launch> & { phase?: string }) => {
+    Object.assign(lifecycle, { phase });
+    Object.assign(launch, patch);
+    save();
+  };
   save();
   idle(idleMs);
-  return { root, runId: ownership.runId as string, pid: daemon.pid!, save, idle, running: () => processIdentity(daemon.pid!) !== null };
+  return { root, runId: ownership.runId as string, pid: daemon.pid!, save, idle, record, running: () => processIdentity(daemon.pid!) !== null };
 }

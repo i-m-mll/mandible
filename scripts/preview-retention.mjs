@@ -5,7 +5,7 @@ import { parseArgs } from 'node:util';
 import Database from '../src/sqlite.ts';
 import { readLastInteraction } from '../src/preview-interaction.ts';
 import { previewLedgerRefusal, previewPaths, previewServesBranch, repositoryOf, worktreeExists } from './preview-custody.mjs';
-import { PreviewDiscardInterruptedError, inspectPreview, mandibleHome, withPreview } from './preview-discard.mjs';
+import { PreviewDiscardInterruptedError, assertPreviewKnown, inspectPreview, mandibleHome, withPreview } from './preview-discard.mjs';
 import { failedRow } from './storage-pass.mjs';
 
 export const PREVIEW_USE_WINDOW_MS = 2 * 60 * 60 * 1000;
@@ -40,8 +40,9 @@ function unsettledRequest(db, { branch, worktree }) {
   return requests.find(({ checkout }) => !checkout || !worktreeExists(checkout) || repositoryOf(checkout) === repositoryOf(worktree))?.id ?? null;
 }
 
-/** The retention function applied to an inspected preview, with the installation's ledger in `db`. */
+/** The retention function applied to an inspected preview, with the installation's ledger in `db`. It throws for one that may be running. */
 export function retainPreview(preview, db) {
+  assertPreviewKnown(preview);
   const { metadata } = preview;
   if (preview.state !== 'running') return previewRetention({ running: false, reason: preview.reason }, Date.now());
   if (!worktreeExists(metadata.worktree)) return previewRetention({ running: true, worktreeExists: false }, Date.now());
