@@ -7,6 +7,7 @@ import { withInstallationGatewayLock } from './lifecycle-lock.mjs';
 import { acceptedReleaseHome, retireAcceptedReleaseRunLock, withAcceptedReleaseRunLock } from './accepted-release-lock.mjs';
 import { ACCEPTED_RELEASE_DIRECTORY, VERSIONED_RELEASE_DIRECTORY } from './accepted-release-storage.mjs';
 import { generatedOwnerIdle } from './generated-scratch.mjs';
+import { lockBusy, runStorageSlice } from './storage-pass.mjs';
 import { acceptanceScratchPath, clearAcceptanceScratchRecords } from './acceptance-workspace.mjs';
 import { runSupervisedCommand } from './process-group-supervisor.mjs';
 import { fileURLToPath } from 'node:url';
@@ -102,7 +103,9 @@ async function reconcilePending(db, home, root, apply, acceptanceCache) {
     }
     return { root, ...result };
   };
-  return apply ? withInstallationGatewayLock(home, () => withAcceptedReleaseRunLock(root, collect, { recoverStale: true })) : collect();
+  return apply ? withInstallationGatewayLock(home, () => withAcceptedReleaseRunLock(root, collect, {
+    recoverStale: true, onUnavailable: (_state, reason) => ({ root, action: 'absent', reason }),
+  })) : collect();
 }
 
 /** Historical actions and results are evidence. Only the exact usable selection retains a sealed payload. */
@@ -149,7 +152,6 @@ export function acceptedReleaseDatabaseReferences(db, reference, receipt) {
   return runtimePublicationSelectsRelease(db, identity, selection) ? [`selected by retryable delivery ${hook.id}`] : [];
 }
 
-const cursors = new Map();
 export function claimAcceptedReleaseDisposal(db, reference, receipt, mark) {
   return db.transaction(() => {
     const live = acceptedReleaseDatabaseReferences(db, reference, receipt);
@@ -157,105 +159,101 @@ export function claimAcceptedReleaseDisposal(db, reference, receipt, mark) {
     mark();
   }).immediate();
 }
-export const releaseCursors = () => Object.fromEntries(cursors);
-export const restoreReleaseCursors = state => { for (const [key, value] of Object.entries(state ?? {})) if (Number.isSafeInteger(value) && value >= 0) cursors.set(key, value); };
 
 function releaseEntries(storage) {
   const directory = path.join(storage, '.receipts');
-  const files = fs.existsSync(directory) ? fs.readdirSync(directory).filter(name => name.endsWith('-accepted-release.json')).sort().map(name => ({ file: path.join(directory, name) })) : [];
+  const files = fs.existsSync(directory) ? fs.readdirSync(directory).filter(name => name.endsWith('-accepted-release.json')).map(name => ({ runId: name.slice(0, -'-accepted-release.json'.length), file: path.join(directory, name) })) : [];
   if (fs.existsSync(directory)) for (const name of fs.readdirSync(directory)) {
     const runId = name.endsWith('.json') ? name.slice(0, -5) : '';
     if (/^[a-zA-Z0-9-]+$/.test(runId) && !name.endsWith('-accepted-release.json')
         && !fs.lstatSync(path.join(directory, `${runId}-accepted-release.json`), { throwIfNoEntry: false })) {
-      files.push({ recovery: path.join(storage, runId) });
+      files.push({ runId, recovery: path.join(storage, runId) });
     }
   }
   for (const entry of fs.readdirSync(storage, { withFileTypes: true })) {
     if (!entry.isDirectory() || entry.name.startsWith('.') || fs.existsSync(path.join(directory, `${entry.name}-accepted-release.json`))) continue;
-    if (!fs.lstatSync(path.join(directory, `${entry.name}.json`), { throwIfNoEntry: false })) files.push({ root: path.join(storage, entry.name) });
+    if (!fs.lstatSync(path.join(directory, `${entry.name}.json`), { throwIfNoEntry: false })) files.push({ runId: entry.name, root: path.join(storage, entry.name) });
   }
-  return files.map(entry => ({ ...entry, storage }));
+  return files.map(entry => ({ ...entry, storage, key: `${path.basename(storage)}/${entry.runId}` }));
 }
 
-export async function reconcileAcceptedReleases(db, home, { apply = false, limit = 8, until = Date.now() + 5000, acceptanceCache } = {}) {
-  const location = path.join(home, ACCEPTED_RELEASE_DIRECTORY);
-  if (!fs.existsSync(location)) return [];
-  const storage = fs.realpathSync(location);
-  const versioned = path.join(storage, VERSIONED_RELEASE_DIRECTORY);
-  const versionedEntry = fs.lstatSync(versioned, { throwIfNoEntry: false });
-  if (versionedEntry && !versionedEntry.isDirectory()) throw new Error('Versioned accepted release storage is not canonical.');
-  const files = [...releaseEntries(storage), ...(versionedEntry ? releaseEntries(versioned) : [])];
-  const directory = path.join(storage, '.receipts');
-  const start = cursors.get(directory) ?? 0;
-  const results = [];
-  const roots = readHandoffRoots(home);
-  for (let index = 0; index < files.length && results.length < limit && Date.now() < until; index++) {
-    const { file, root: pendingRoot, recovery, storage: entryStorage } = files[(start + index) % files.length];
-    cursors.set(directory, (start + index + 1) % files.length);
-    try {
-      if (recovery) {
-        const runId = path.basename(recovery);
-        const hasRoot = () => !!fs.lstatSync(recovery, { throwIfNoEntry: false });
-        const outcome = ownedRunReceipt({ root: recovery, runId });
-        if (!outcome) continue;
-        if (outcome.cleanup === 'completed' && !hasRoot()) {
-          if (apply && await retireAcceptedReleaseRunLock(recovery)) results.push({ root: recovery, action: 'retired-lock' });
-          continue;
+async function reconcileAcceptedReleaseEntry({ file, root: pendingRoot, recovery, storage }, { db, home, roots, apply, acceptanceCache }) {
+  try {
+    if (recovery) {
+      const runId = path.basename(recovery);
+      const hasRoot = () => !!fs.lstatSync(recovery, { throwIfNoEntry: false });
+      const outcome = ownedRunReceipt({ root: recovery, runId });
+      if (!outcome) return [];
+      if (outcome.cleanup === 'completed' && !hasRoot()) {
+        return apply && await retireAcceptedReleaseRunLock(recovery) ? [{ root: recovery, action: 'retired-lock' }] : [];
+      }
+      const recover = () => {
+        if (fs.lstatSync(path.join(storage, '.receipts', `${runId}-accepted-release.json`), { throwIfNoEntry: false })) {
+          return { root: recovery, action: 'retain', reasons: ['sealed package belongs to accepted reconciliation'] };
         }
-        const recover = () => {
-          if (fs.lstatSync(path.join(entryStorage, '.receipts', `${runId}-accepted-release.json`), { throwIfNoEntry: false })) {
-            return { root: recovery, action: 'retain', reasons: ['sealed package belongs to accepted reconciliation'] };
-          }
-          if (hasRoot() && outcome.generatedRecovery?.processOwner && !generatedOwnerIdle(outcome.generatedRecovery, recovery)) {
-            return { root: recovery, action: 'retain', reasons: ['acceptance producer lifetime live or uncertain'] };
-          }
-          const result = recoverOwnedRunDisposition(outcome.receipt, { apply });
-          if (apply && result.action === 'disposed' && acceptanceCache
-              && !fs.lstatSync(acceptanceScratchPath(acceptanceCache, runId), { throwIfNoEntry: false })) {
-            clearAcceptanceScratchRecords(acceptanceCache, runId, home);
-          }
-          return { root: recovery, ...result };
-        };
-        results.push(apply ? await withInstallationGatewayLock(home, () => withAcceptedReleaseRunLock(recovery, recover, {
-          mode: 'recover', recoverStale: true, onUnavailable: (state, reason) => ({
-            root: recovery, action: state === 'completed' ? 'disposed' : 'skip', reason,
-          }),
-        })) : recover());
-        continue;
-      }
-      if (pendingRoot) {
-        results.push(await reconcilePending(db, home, pendingRoot, apply, acceptanceCache)); continue;
-      }
-      const bytes = fs.readFileSync(file);
-      const reference = `accepted-release:${createHash('sha256').update(bytes).digest('hex')}:${Buffer.from(file).toString('base64url')}`;
-      const receipt = readImmutableAcceptedRelease(reference);
-      const root = receipt.package.handle.root;
-      const outcome = acceptedReleaseDisposition(receipt);
-      const hasRoot = !!fs.lstatSync(root, { throwIfNoEntry: false });
-      if (!hasRoot && outcome?.cleanup === 'completed') {
-        if (apply) await retireAcceptedReleaseRunLock(root);
-        results.push({ reference, action: 'disposed', reason: 'payload removed; cleanup completed' });
-        continue;
-      }
-      if (!hasRoot && !outcome) { results.push({ reference, action: 'skip', reason: 'missing payload without cleanup evidence' }); continue; }
-      if (outcome) {
-        const reasons = [...acceptedReleaseFilesystemReferences(home, reference, roots), ...acceptedReleaseDatabaseReferences(db, reference, receipt)];
-        if (reasons.length) { results.push({ reference, action: 'retain', reasons }); continue; }
-        const claim = mark => claimAcceptedReleaseDisposal(db, reference, receipt, mark);
-        const result = apply ? await disposeAcceptedRelease(reference, receipt.candidate, 'Resume recorded disposition.', { home, claim })
-          : recoverOwnedRunDisposition(outcome.receipt);
-        results.push({ reference, ...result });
-        continue;
-      }
-      const metadata = JSON.parse(fs.readFileSync(path.join(root, 'metadata.json'), 'utf8'));
-      const run = metadata.ownership;
+        if (hasRoot() && outcome.generatedRecovery?.processOwner && !generatedOwnerIdle(outcome.generatedRecovery, recovery)) {
+          return { root: recovery, action: 'retain', reasons: ['acceptance producer lifetime live or uncertain'] };
+        }
+        const result = recoverOwnedRunDisposition(outcome.receipt, { apply });
+        if (apply && result.action === 'disposed' && acceptanceCache
+            && !fs.lstatSync(acceptanceScratchPath(acceptanceCache, runId), { throwIfNoEntry: false })) {
+          clearAcceptanceScratchRecords(acceptanceCache, runId, home);
+        }
+        return { root: recovery, ...result };
+      };
+      return [apply ? await withInstallationGatewayLock(home, () => withAcceptedReleaseRunLock(recovery, recover, {
+        mode: 'recover', recoverStale: true, onUnavailable: (state, reason) => ({
+          root: recovery, action: state === 'completed' ? 'disposed' : 'skip', reason,
+        }),
+      })) : recover()];
+    }
+    if (pendingRoot) return [await reconcilePending(db, home, pendingRoot, apply, acceptanceCache)];
+    const bytes = fs.readFileSync(file);
+    const reference = `accepted-release:${createHash('sha256').update(bytes).digest('hex')}:${Buffer.from(file).toString('base64url')}`;
+    const receipt = readImmutableAcceptedRelease(reference);
+    const root = receipt.package.handle.root;
+    const outcome = acceptedReleaseDisposition(receipt);
+    const hasRoot = !!fs.lstatSync(root, { throwIfNoEntry: false });
+    if (!hasRoot && outcome?.cleanup === 'completed') {
+      if (apply) await retireAcceptedReleaseRunLock(root);
+      return [{ reference, action: 'disposed', reason: 'payload removed; cleanup completed' }];
+    }
+    if (!hasRoot && !outcome) return [{ reference, action: 'skip', reason: 'missing payload without cleanup evidence' }];
+    if (outcome) {
       const reasons = [...acceptedReleaseFilesystemReferences(home, reference, roots), ...acceptedReleaseDatabaseReferences(db, reference, receipt)];
-      if (run.state !== 'terminal') reasons.push(...acceptedReleaseProducerReferences(metadata));
-      if (reasons.length) { results.push({ reference, action: 'retain', reasons }); continue; }
-      if (!apply) { results.push({ reference, action: 'dispose', reason: 'no operational references' }); continue; }
+      if (reasons.length) return [{ reference, action: 'retain', reasons }];
       const claim = mark => claimAcceptedReleaseDisposal(db, reference, receipt, mark);
-      results.push({ reference, ...await disposeAcceptedRelease(reference, receipt.candidate, 'Operational references released.', { home, claim }) });
-    } catch (error) { results.push({ file, action: error.code === 'PROCESS_LOCK_BUSY' ? 'dispose' : 'cleanup-pending', reason: String(error) }); }
+      const result = apply ? await disposeAcceptedRelease(reference, receipt.candidate, 'Resume recorded disposition.', { home, claim })
+        : recoverOwnedRunDisposition(outcome.receipt);
+      return [{ reference, ...result }];
+    }
+    const metadata = JSON.parse(fs.readFileSync(path.join(root, 'metadata.json'), 'utf8'));
+    const run = metadata.ownership;
+    const reasons = [...acceptedReleaseFilesystemReferences(home, reference, roots), ...acceptedReleaseDatabaseReferences(db, reference, receipt)];
+    if (run.state !== 'terminal') reasons.push(...acceptedReleaseProducerReferences(metadata));
+    if (reasons.length) return [{ reference, action: 'retain', reasons }];
+    if (!apply) return [{ reference, action: 'dispose', reason: 'no operational references' }];
+    const claim = mark => claimAcceptedReleaseDisposal(db, reference, receipt, mark);
+    return [{ reference, ...await disposeAcceptedRelease(reference, receipt.candidate, 'Operational references released.', { home, claim }) }];
+  } catch (error) {
+    return [{ file: file ?? recovery ?? pendingRoot, action: lockBusy(error) ? 'busy' : 'cleanup-pending', reason: String(error) }];
   }
-  return results;
+}
+
+export function acceptedReleaseStorage(db, home, { apply = false, acceptanceCache } = {}) {
+  return { name: 'releases', entries: () => {
+    const location = path.join(home, ACCEPTED_RELEASE_DIRECTORY);
+    if (!fs.existsSync(location)) return [];
+    const storage = fs.realpathSync(location);
+    const versioned = path.join(storage, VERSIONED_RELEASE_DIRECTORY);
+    const versionedEntry = fs.lstatSync(versioned, { throwIfNoEntry: false });
+    if (versionedEntry && !versionedEntry.isDirectory()) throw new Error('Versioned accepted release storage is not canonical.');
+    const context = { db, home, roots: readHandoffRoots(home), apply, acceptanceCache };
+    return [...releaseEntries(storage), ...(versionedEntry ? releaseEntries(versioned) : [])]
+      .map(entry => ({ key: entry.key, reconcile: () => reconcileAcceptedReleaseEntry(entry, context) }));
+  } };
+}
+
+export async function reconcileAcceptedReleases(db, home, { until, ...options } = {}) {
+  return (await runStorageSlice([acceptedReleaseStorage(db, home, options)], { until })).rows;
 }

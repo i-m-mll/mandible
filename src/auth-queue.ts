@@ -185,7 +185,7 @@ import { appendAuthLifecycleEvent, listAuthLifecycleEvents, authRequestInitiatin
 import { authRequestHasRetryableStatus, authRequestCanRepeatExecution } from "./auth-retry.js";
 import { acceptedReleaseSelection, bindAcceptedRelease } from "./accepted-release-selection.js";
 import { LegacyAcceptanceEvidenceMissing } from "../scripts/accepted-release.mjs";
-import { GeneratedStorageMaintenance } from './generated-storage.js';
+import { GeneratedStorageMaintenance, generatedStorageSliceRunner } from './generated-storage.js';
 import { GeneratedStorageIncident } from './generated-storage-incident.js';
 import { retireFailedDelivery } from './failed-delivery-retirement.js';
 import { authPublicationSnapshot, authRequestSnapshot, authSnapshotDigest } from "./auth-request-snapshot.js";
@@ -854,7 +854,7 @@ export class AuthQueue {
   }
 
   private async startRecovery(): Promise<void> {
-    this.generatedStorage?.enqueue();
+    this.generatedStorage?.start();
     this.watchRuntimeHandoffCompletion();
     await this.reconcileRuntimeHandoffs();
     if (this.disposed || !this.isDbOpen()) return;
@@ -1319,7 +1319,6 @@ export class AuthQueue {
         // whose finalizers never completed, but only when the queue is idle so
         // the 30 s tick never piles work onto an already-busy queue.
         if (this.finalizerQueue.idle) {
-          this.generatedStorage?.enqueue();
           (await this.sweepSuccessfulMergeFinalizers());
           void this.removeBranches("sweep");
           // Issue fbf2a58 — periodic backstop for merges whose finalization was
@@ -1376,8 +1375,9 @@ export class AuthQueue {
   /** Daemon incidents this queue raised and resolves once their condition clears. */
   private generatedStorageMaintenance(): GeneratedStorageMaintenance {
     const incident = new GeneratedStorageIncident(this.db, authLog);
-    return new GeneratedStorageMaintenance(getMandibleHome(), this.db.name, pass => {
+    return new GeneratedStorageMaintenance(generatedStorageSliceRunner(getMandibleHome(), this.db.name), pass => {
       const found = incident.observe(pass);
+      authLog('info', 'generated_storage_pass', { subsystem: 'auth', outcome: pass.outcome, slices: pass.slices, busy: pass.busy, duration_ms: pass.durationMs });
       if (found) authLog('warn', 'generated_storage_cleanup_pending', { subsystem: 'auth', ...found });
     });
   }

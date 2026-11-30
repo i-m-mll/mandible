@@ -71,35 +71,28 @@ Each run records its exact project, work-unit owner, instance and generated outp
 
 When a daemon-managed acceptance settles, it reads the bounded failure details for the ledger before deleting the scratch root and its cache checkpoints. If an interrupted run still owns an unsealed package, the compact scratch disposition stays until that package is cleared. An accepted package's certificate belongs to durable release storage.
 
-Generated storage is reconciled asynchronously at daemon startup, on committed
-auth request/selection changes, on the existing idle tick, and before acceptance
-or route-sweep allocation. Process lifetime and recorded process groups establish
-whether interrupted scratch is abandoned; open-file inspection additionally
-checks consumers. Cleanup saves its outcome outside the generated root, removes
-only declared outputs, preserves unknown entries, and retries partial deletion
-without repeating acceptance, publication, merge, or handoff.
+The daemon reconciles generated storage in passes. A pass runs at daemon startup, when an approval request is resolved, updated or changes lifecycle, and once an hour, which covers what no event announces. If a pass leaves an entry because a process holds its lock, another runs 60 seconds later, until none is left for that reason. One pass runs at a time; requests made during it coalesce into one more. Acceptance and the route sweep also reconcile before they allocate, for as long as their own time limits allow.
+
+A pass is complete when it has examined every entry of every storage class: acceptance and route-sweep scratch, then handoff debris, then accepted releases. It runs in slices. A slice that reaches its time limit returns a `cursor`, and the daemon runs the next slice from it at once. The cursor names the last entry examined, so entries added or removed meanwhile never hide another. The daemon logs each pass as `generated_storage_pass` with its slices, busy entries and duration.
+
+Process lifetime and recorded process groups establish whether interrupted scratch is abandoned; open-file inspection additionally checks consumers. Cleanup saves its outcome outside the generated root, removes only declared outputs, preserves unknown entries, and retries partial deletion without repeating acceptance, publication, merge, or handoff.
 
 Accepted packages are disposed by default. An exact package is retained while it is installed or selected by a request that can still execute or retry delivery. A failed, expired, or needs-rebase request keeps its selection while the request can be retried with that candidate. A completed request keeps its selected package while a pre-admission rebuild can still use it. Archived handoff retirement ends retry for the recorded execution. Active producers, handoff operations and filesystem consumers delay cleanup until their custody is released.
 
-Retention is reachability from roots. The roots are the installed release, each unsettled handoff journal (which holds only the releases it names), and the ledger's live selections. Admission writes nothing into its handoff directory before `journal.json`, and it does that work under the installation gateway lock that disposal also takes. The ledger holds the selected release until the publication intent that `freezeRuntimeHandoffPublication` records; from that intent to the first journal write, only the gateway lock that the admission holds protects it. A handoff directory named `<request>-<execution>` without a journal is therefore debris: it holds nothing, and `--apply` removes it under the gateway lock (`handoffs` rows, `swept`). While another process holds that lock, the row stays `sweep` and a later pass removes it. An entry no crash of Mandible can produce is a defect: an unparseable journal or one without schema, binding or phase, a non-string release reference, a symlink entry, a non-canonical handoff root, or unreadable installed or active-handoff ownership. A defect cannot name its release, so it holds every release. It is listed under `defects`. A plain file beside the handoff directories, such as a Finder `.DS_Store`, or a journal-less directory with any other name, is not a handoff and is ignored.
+Retention is reachability from roots. The roots are the installed release, each unsettled handoff journal (which holds only the releases it names), and the ledger's live selections. Admission writes nothing into its handoff directory before `journal.json`, and it does that work under the installation gateway lock that disposal also takes. The ledger holds the selected release until the publication intent that `freezeRuntimeHandoffPublication` records; from that intent to the first journal write, only the gateway lock that the admission holds protects it. A handoff directory named `<request>-<execution>` without a journal is therefore debris: it holds nothing, and `--apply` removes it under the gateway lock (`handoffs` rows, `swept`). While another process holds that lock, the row is `busy` and a later pass removes it. An entry no crash of Mandible can produce is a defect: an unparseable journal or one without schema, binding or phase, a non-string release reference, a symlink entry, a non-canonical handoff root, or unreadable installed or active-handoff ownership. A defect cannot name its release, so it holds every release. It is listed under `defects`. A plain file beside the handoff directories, such as a Finder `.DS_Store`, or a journal-less directory with any other name, is not a handoff and is ignored.
 
-The daemon's maintenance pass raises one `generated-storage-cleanup` operational incident while the pass fails, a defect exists, a row is `cleanup-pending`, a handoff journal that is fenced or is not the active owner still holds a release more than 24 hours after its fence (or, unfenced, its admission deadline) (`roots`), or more than 16 accepted payload directories are present (`payloads`). A disposal that finds the gateway or release lock busy is not stuck: its row stays `dispose` and the next pass retries it. Two consecutive healthy passes resolve it.
+The `generated-storage-cleanup` operational incident reflects the last whole pass. It is raised when the pass failed, a defect exists, a row is `cleanup-pending`, a handoff journal that is fenced or is not the active owner still holds a release more than 24 hours after its fence (or, unfenced, its admission deadline) (`roots`), or more than 16 accepted payload directories are present (`payloads`). The next complete pass without a finding resolves it. A lock that a process holds is not a finding: its row is `busy`. A lock whose owner record is missing or unreadable has no holder to wait for, so a handoff, release or scratch-receipt row that meets one is `cleanup-pending`.
 
 Acquisition and disposal claims share a short SQLite write boundary. Inspection, application hashing and unlink run outside it. Immutable acceptance evidence and release receipts survive payload disposal. The reusable acceptance checkout and unique writable previews are outside collection.
 
 Inspect or apply the same retention decision with:
 
 ```bash
-bun scripts/generated-storage.mjs --limit 1000
-bun scripts/generated-storage.mjs --apply --limit 1000
+bun scripts/generated-storage.mjs
+bun scripts/generated-storage.mjs --apply
 ```
 
-The default bounded pass examines eight entries per category. Its returned
-`cursors` can be supplied as `--cursor '<json>'` to continue; the daemon carries
-them between idle passes. Optional `--home`, `--db` and `--cache` select an
-isolated installation. Inventory opens the ledger read-only and changes no files.
-`disposed` reports intentional payload removal with its durable cleanup outcome.
-`cleanup-pending` retains the reason and is retried by maintenance.
+Each command runs one slice. If the returned `cursor` is not null, pass it as `--cursor '<json>'` to run the next one. `rows` lists the entries by `storage` class. Optional `--home`, `--db` and `--cache` select an isolated installation. Inventory opens the ledger read-only and changes no files. `disposed` reports intentional payload removal with its durable cleanup outcome. `cleanup-pending` retains the reason and is retried by maintenance.
 
 Inspect one exact restored run UUID with the recovery command. It verifies the sealed application and either a recorded discard or the ledger's exact supersession of an unpublished selection. It checks current installation, handoff, ledger and consumer holds. This works even when historical acceptance proof was in deleted scratch storage. Pending requests with missing legacy evidence run fresh acceptance for their exact candidate at daemon startup or when acceptance is retried.
 

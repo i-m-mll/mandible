@@ -126,10 +126,10 @@ it('retires once without rewriting failure, then ordinary cleanup resumes interr
       if (String(file) === f.accepted.app) throw new Error('interrupted unlink');
       return remove(file, options);
     });
-    try { expect((await reconcileAcceptedReleases(f.db, f.home, { apply: true, limit: 100 })).some(x => x.action === 'cleanup-pending')).toBe(true); }
+    try { expect((await reconcileAcceptedReleases(f.db, f.home, { apply: true })).some(x => x.action === 'cleanup-pending')).toBe(true); }
     finally { interrupted.mockRestore(); }
     fs.unlinkSync(f.metadataFile);
-    await reconcileAcceptedReleases(f.db, f.home, { apply: true, limit: 100 });
+    await reconcileAcceptedReleases(f.db, f.home, { apply: true });
     expect(fs.existsSync(f.accepted.root)).toBe(false);
     expect(await f.run()).toMatchObject({ state: 'retired', cleanup: 'completed' });
     expect(f.hook()).toEqual({ ...failure, state: 'retired' });

@@ -77,7 +77,7 @@ it('leaves no claim on any release when arming throws after building its binding
     await expect(armRuntimeHandoff(root)).rejects.toThrow('currently owned native application');
     const directory = handoffDirectory(home, '1b4e28ba-2fa1-41d2-883f-0016d3cca427', '6fa459ea-ee8a-4ca4-894e-db77e160355e');
     expect(fs.existsSync(directory)).toBe(true);
-    await generatedStorage({ home, cache: path.join(home, 'cache'), db, apply: true, limit: 100 });
+    await generatedStorage({ home, cache: path.join(home, 'cache'), db, apply: true });
     expect(fs.existsSync(directory)).toBe(false);
     expect(fs.existsSync(unrelated.root)).toBe(false);
   } finally {

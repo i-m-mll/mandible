@@ -21,7 +21,8 @@ function readProcessIdentity(pid, until) {
 }
 
 const lockPath = root => path.join(path.dirname(path.resolve(root)), `.${path.basename(root)}.lock`);
-const busy = lock => new ProcessLockBusyError(`Preview lifecycle is locked: ${lock}; owner is live or uncertain`);
+const busy = (lock, observation) => Object.assign(new ProcessLockBusyError(`Preview lifecycle is locked: ${lock}; owner is live or uncertain`),
+  { ownerUnreadable: observation?.ownerUnreadable === true });
 
 function inspectOwnership(lock) {
   let stat;
@@ -31,10 +32,10 @@ function inspectOwnership(lock) {
   let owner; let bytes;
   try { bytes = fs.readFileSync(path.join(lock, 'owner.json'), 'utf8'); owner = JSON.parse(bytes); }
   catch (error) {
-    if (error.code === 'ENOENT' || error instanceof SyntaxError) return { state: 'uncertain', stat };
+    if (error.code === 'ENOENT' || error instanceof SyntaxError) return { state: 'uncertain', ownerUnreadable: true, stat };
     throw error;
   }
-  if (!owner.identity || !Number.isInteger(owner.pid) || owner.pid <= 1) return { state: 'uncertain', stat };
+  if (!owner.identity || !Number.isInteger(owner.pid) || owner.pid <= 1) return { state: 'uncertain', ownerUnreadable: true, stat };
   let current;
   try { current = processIdentity(owner.pid); }
   catch { return { state: 'uncertain', stat }; }
@@ -71,7 +72,7 @@ export async function withLifecycleLock(root, operation, { recoverStale = false,
     guard.assertHeld();
     const prior = inspectOwnership(lock);
     if (prior.state === 'stale' && recoverStale) removeOwnership(lock, prior);
-    else if (prior.state !== 'free') throw busy(lock);
+    else if (prior.state !== 'free') throw busy(lock, prior);
     const owner = { pid: process.pid, identity: processIdentity(process.pid), token: randomUUID(),
       guardPid: guard.holderPid, guardIdentity: processIdentity(guard.holderPid) };
     if (!owner.identity || !owner.guardIdentity) throw busy(lock);
@@ -137,7 +138,7 @@ export async function retireLifecycleLock(lock, assertTerminal) {
     }
     const prior = inspectOwnership(lock);
     if (prior.state === 'stale') removeOwnership(lock, prior);
-    else if (prior.state !== 'free') throw busy(lock);
+    else if (prior.state !== 'free') throw busy(lock, prior);
     const fd = fs.openSync(path.dirname(lock), 'r');
     try {
       if (ownerBefore) fs.unlinkSync(owner);
