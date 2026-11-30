@@ -10,7 +10,14 @@ import { App } from '../ui/src/app';
 import * as api from '../ui/src/api';
 import { DEFAULT_CHILD_RETENTION_SETTINGS } from '../src/conversations/retention-contract';
 import { jsonFixture } from './helpers/strict-ui-fixture';
+import { PREVIEW_INTERACTION_ROUTE } from '../src/preview-interaction-route';
 import { chromeAppearancePreviewKey } from '../ui/src/chrome-appearance';
+
+/** Every write the app sent, except reporting that the preview is in use, which is not canonical state. */
+function canonicalWrites() {
+  return vi.mocked(fetch).mock.calls.filter(([input, init]) => init?.method && !['GET', 'HEAD'].includes(init.method)
+    && input !== PREVIEW_INTERACTION_ROUTE);
+}
 
 function stubChromeSettingsFetch(): void {
   stubRailSettingsFetch(undefined, false, [{
@@ -114,7 +121,7 @@ describe('preview chrome appearance controls', () => {
     expect(document.documentElement.dataset.nativeGlass).toBe('regular');
     document.documentElement.removeAttribute('data-shell-host');
     expect(JSON.parse((screen.getByLabelText('Chrome parameters') as HTMLTextAreaElement).value).light.glassTransparency).toBe(0);
-    expect(vi.mocked(fetch).mock.calls.filter(([, init]) => init?.method && !['GET', 'HEAD'].includes(init.method))).toEqual([]);
+    expect(canonicalWrites()).toEqual([]);
   });
 
   it('updates the real frame on input and retains both themes through Settings remount, reconciliation and refresh', () => {
@@ -220,7 +227,7 @@ describe('preview chrome appearance controls', () => {
     act(() => events.emit({ type: 'settings:updated', data: { settings: { app_theme: 'light' } } }));
     expect(container.querySelector<HTMLElement>('.app-frame')!.style.getPropertyValue('--app-shadow-dark-width')).toBe('10.5px');
     expect(document.documentElement.dataset.theme).toBe('dark');
-    const writes = vi.mocked(fetch).mock.calls.filter(([, init]) => init?.method && !['GET', 'HEAD'].includes(init.method));
+    const writes = canonicalWrites();
     expect(writes).toEqual([]);
   });
 
