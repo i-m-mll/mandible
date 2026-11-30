@@ -97,7 +97,7 @@ import {
   AppRightSidebarSurface,
   overlayDrawer,
   resolveAppFrameGeometry,
-  rightSidebarIsEmpty,
+  rightSidebarEmptiness,
   type AppRightSidebarDescriptor,
   type AppShellContextValue,
 } from './app-shell';
@@ -692,7 +692,9 @@ function App(): JSX.Element {
     : null;
   const frameRailWidth = APP_RAIL_WIDTHS[state.settings.header_display_mode === 'both' ? 'both' : 'icons'];
   const rightSidebarAvailable = route.tab !== 'settings';
-  const rightSidebarEmpty = rightSidebarIsEmpty(rightSidebar);
+  const settledRightSidebarEmpty = useRef(false);
+  const rightSidebarEmpty = rightSidebarEmptiness(rightSidebar) ?? settledRightSidebarEmpty.current;
+  settledRightSidebarEmpty.current = rightSidebarEmpty;
   const rightSidebarShown = rightSidebar.open && !rightSidebarEmpty;
   const viewSidebarAvailable = Boolean(viewSidebarGeometry);
   const viewSidebarHidden = route.tab !== null && hiddenViewSidebars.has(route.tab);

@@ -22,7 +22,10 @@ export const APP_RAIL_WIDTHS = { icons: 44.8, both: 208 } as const;
 
 export const CHAT_DETAIL_PREVIEW_MIN_WIDTH = 360;
 
-/** A tab of a right area. A tab with nothing to show is `empty`: it stays on its pane's tab line, muted. */
+/**
+ * A tab of a right area. A tab with nothing to show is `empty`: it stays on its pane's tab line, muted. A `pending` tab
+ * shows its content while it learns whether it has anything to show.
+ */
 export type AppRightSidebarTab = {
   /** Stable within the view. */
   id: string;
@@ -41,7 +44,7 @@ export type AppRightSidebarTab = {
   onClose?(): void;
 } & (
   | { empty: true }
-  | { empty?: false; summary?: TabLineSummary; content: ReactNode }
+  | { empty?: false; pending?: boolean; summary?: TabLineSummary; content: ReactNode }
 );
 
 /** A view's right area. The view owns the state; the shell reports intent through the callbacks. */
@@ -59,9 +62,10 @@ export type AppRightSidebarDescriptor = {
   onLayoutChange(layout: PaneLayout): void;
 };
 
-/** A right area none of whose tabs has anything to show. A tab whose state is not yet known is not empty. */
-export function rightSidebarIsEmpty(descriptor: AppRightSidebarDescriptor): boolean {
-  return descriptor.tabs.every(tab => tab.empty);
+/** Whether a right area has anything to show: `null` while no tab has content and some tab is still pending. */
+export function rightSidebarEmptiness(descriptor: AppRightSidebarDescriptor): boolean | null {
+  if (descriptor.tabs.some(tab => !tab.empty && !tab.pending)) return false;
+  return descriptor.tabs.some(tab => !tab.empty) ? null : true;
 }
 
 export type AppShellContextValue = {
