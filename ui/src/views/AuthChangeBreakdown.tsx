@@ -325,7 +325,7 @@ function BreakdownItems({ requestId, model, state, setState, totalLines, initial
           <button type="button" className="auth-change-group__row auth-change-group__row--outside"
             aria-expanded={expanded} aria-controls={bodyId}
             onClick={() => toggleExpandedGroup(state, setState, group.id)}>
-            <span className="auth-change-group__name"><DisclosureChevronIcon expanded={expanded} size={13} /><span>{group.label}</span></span>
+            <span className="auth-change-group__name"><span>{group.label}</span><DisclosureChevronIcon expanded={expanded} size={13} /></span>
             <ChangeGroupMetrics group={group} totalLines={totalLines} />
           </button>
           {expanded && <ItemViewport initialOffsets={initialOffsets} id={bodyId} groupId={group.id} label={`${group.label} files`}

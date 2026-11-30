@@ -31,6 +31,15 @@ export type TranscriptHeader =
  */
 export const CONVERSATION_IDENTITY_AGENT_KEY_SQL = "(CASE WHEN source = 'claude_code' THEN COALESCE(agent_id, '') ELSE '' END)";
 
+/**
+ * SQL that holds for a Claude subagent transcript, nested under `subagents/`
+ * or a legacy `agent-<id>.jsonl` sibling: the only Claude rows with an agent
+ * id. A subagent is never a top-level chat.
+ */
+export function claudeSubagentSql(row: string): string {
+  return `(${row}.source = 'claude_code' AND ${row}.agent_id IS NOT NULL)`;
+}
+
 export interface ClaudeSubagentPathInfo {
   parentSessionId: string;
   agentId: string;
@@ -87,13 +96,20 @@ export interface IdentityOwnerRow {
   ended_at: string | null;
 }
 
-/** The conversation row of `identity`; the identity index admits at most one. */
-export function findConversationByIdentity(db: Db, identity: ConversationIdentity): IdentityOwnerRow | undefined {
-  return db.prepare(`
+/**
+ * The row of an identity: `session_id != ''` and the agent-key expression
+ * match `idx_conv_identity`'s partial predicate and key, so SQLite searches
+ * that index. A creation shell, whose session id is empty, has no identity.
+ */
+export const CONVERSATION_BY_IDENTITY_SQL = `
     SELECT c.id, ${currentPathSql("c")} AS source_path, c.ended_at
       FROM conversations c
-     WHERE c.source = ? AND c.session_id = ? AND ${CONVERSATION_IDENTITY_AGENT_KEY_SQL} = ?
-  `).get(identity.source, identity.sessionId, identity.agentId ?? '') as IdentityOwnerRow | undefined;
+     WHERE c.source = ? AND c.session_id = ? AND c.session_id != '' AND ${CONVERSATION_IDENTITY_AGENT_KEY_SQL} = ?`;
+
+/** The conversation row of `identity`; the identity index admits at most one. */
+export function findConversationByIdentity(db: Db, identity: ConversationIdentity): IdentityOwnerRow | undefined {
+  return db.prepare(CONVERSATION_BY_IDENTITY_SQL)
+    .get(identity.source, identity.sessionId, identity.agentId ?? '') as IdentityOwnerRow | undefined;
 }
 
 /**

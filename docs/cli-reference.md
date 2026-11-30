@@ -82,7 +82,7 @@ mandible work-unit resolve --id WU --expected-generation N [--auth-request-id AR
 mandible work-unit abandon --id WU --expected-generation N --reason T [--graceful]
 mandible work-unit release --repo R --branch B --expected-generation N --reason T [--graceful]
 mandible work-unit custody-assume --id WU --expected-generation N --reason T [--session S]
-mandible work-unit custody-check --repo R --branch B [--issue I] [--json]   # exit 0 held or initially claimable, 4 explicit assumption required
+mandible work-unit custody-check --repo R --branch B [--issue I] [--json]   # exit 0 caller holds, 3 unheld, 4 held by another
 mandible issue title <id> [--set <title>] [--json] [--graceful]
 mandible issue-file path [cwd]
 mandible issue-file read [cwd]

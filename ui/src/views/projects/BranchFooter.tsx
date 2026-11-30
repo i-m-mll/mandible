@@ -1,7 +1,7 @@
 import { entityHref, shortRouteId, viewHref } from '../../routing';
 import { issueRouteHref } from '../../resource-refs';
 import { DetailPaneFooter } from '../../components/shared/DetailPaneFooter';
-import { GroupedReferenceList } from '../../components/shared/GroupedReferenceList';
+import { GroupedReferenceList, ReferenceRow } from '../../components/shared/GroupedReferenceList';
 import { IssueReferenceRow } from '../../components/shared/IssuePill';
 import { authState, issueState, sessionState } from '../../components/shared/status';
 import type { BranchLinks } from './projects-links';
@@ -13,22 +13,24 @@ export function branchFooter(links: BranchLinks | null): { content: JSX.Element;
     {
       key: 'issues', title: 'Issues',
       rows: links.issues.map((issue) => (
-        <IssueReferenceRow key={issue.id} href={issueRouteHref(issue.display_id, issue.project_ref)}
-          label={issue.display_id} title={issue.title} state={issueState(issue)} />
+        <ReferenceRow key={issue.id} reference={(
+          <IssueReferenceRow href={issueRouteHref(issue.display_id, issue.project_ref)}
+            label={issue.display_id} title={issue.title} state={issueState(issue)} />
+        )} />
       )),
     },
     {
       key: 'auth', title: 'Approval requests',
       rows: links.auth_requests.map((request) => {
         const id = shortRouteId(request.id);
-        return <IssueReferenceRow key={request.id} href={entityHref('auth', id)} label={id} title={request.title} state={authState(request.status, request.type)} />;
+        return <ReferenceRow key={request.id} reference={<IssueReferenceRow href={entityHref('auth', id)} label={id} title={request.title} state={authState(request.status, request.type)} />} />;
       }),
     },
     {
       key: 'sessions', title: 'Sessions',
       rows: links.sessions.map((session) => {
         const id = shortRouteId(session.id);
-        return <IssueReferenceRow key={session.id} href={viewHref('console', { session: session.id })} label={id} title={session.title ?? ''} state={sessionState(session.liveness)} />;
+        return <ReferenceRow key={session.id} reference={<IssueReferenceRow href={viewHref('console', { session: session.id })} label={id} title={session.title ?? ''} state={sessionState(session.liveness)} />} />;
       }),
     },
   ];

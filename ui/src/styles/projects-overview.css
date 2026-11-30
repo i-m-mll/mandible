@@ -21,7 +21,7 @@
 .projects-overview__branch {
   align-items: center;
   margin: 0 -8px;
-  padding: 3px 8px;
+  padding-inline: 8px;
   border-radius: 6px;
   cursor: pointer;
 }
@@ -42,7 +42,7 @@
   background: none;
   color: var(--text-primary);
   font: inherit;
-  font-size: 13px;
+  font-size: var(--list-row-text-size);
   text-align: left;
   text-overflow: ellipsis;
   white-space: nowrap;

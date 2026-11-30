@@ -156,6 +156,11 @@ export function takeoverCommand(
   ].join(" ");
 }
 
+/** The command by which a caller claims an unheld unit, or registers one, for this issue on this branch. */
+export function claimCommand(issueId: string, repoId: string, branch: string): string {
+  return ["mandible work-unit claim", `--issue ${shellQuote(issueId)}`, `--repo ${shellQuote(repoId)}`, `--branch ${shellQuote(branch)}`].join(" ");
+}
+
 export type CustodyAuthorityPath = "explicit_assumption" | "handoff";
 export class CustodyGenerationConflict extends Error {
   constructor() { super("Work-unit responsibility changed; refresh and retry."); }

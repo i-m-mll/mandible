@@ -12,7 +12,7 @@ import { inlineLedgerReader } from "../src/ledger-reads/index.js";
 import { registerConversationRoutes } from "../src/routes/conversations.js";
 import { Router } from "../src/server.js";
 import { migratedMemoryDb } from "./helpers/ledger-fixtures.js";
-import { conversationAtPathSql, transcriptIdentity } from "../src/conversations/identity.js";
+import { CONVERSATION_BY_IDENTITY_SQL, conversationAtPathSql, findConversationByIdentity, transcriptIdentity } from "../src/conversations/identity.js";
 
 const ORIGIN = "0a7a7a7a-0000-4000-8000-00000000000a";
 const FORK = "0b7b7b7b-0000-4000-8000-00000000000b";
@@ -75,6 +75,21 @@ afterEach(() => {
 });
 
 describe("conversation identity at ingest", () => {
+  it("finds a row by identity through the identity index, and never finds a creation shell", () => {
+    const insert = db.prepare(`INSERT INTO conversations (id, source, source_hash, source_mtime, started_at, session_id, agent_id)
+      VALUES (?, ?, 'h', 0, '2026-11-01', ?, ?)`);
+    insert.run("main", "claude_code", ORIGIN, null);
+    insert.run("sub", "claude_code", ORIGIN, "x1");
+    insert.run("shell", "claude_code", "", null);
+    expect(findConversationByIdentity(db, { source: "claude_code", sessionId: ORIGIN, agentId: "x1" })?.id).toBe("sub");
+    expect(findConversationByIdentity(db, { source: "claude_code", sessionId: ORIGIN, agentId: null })?.id).toBe("main");
+    expect(findConversationByIdentity(db, { source: "claude_code", sessionId: "", agentId: null })).toBeUndefined();
+    // Ingestion looks up every parsed file this way; a scan of one provider's rows costs about 90 times as much.
+    const plan = (db.prepare(`EXPLAIN QUERY PLAN ${CONVERSATION_BY_IDENTITY_SQL}`).all("codex", "s", "") as Array<{ detail: string }>)
+      .map((row) => row.detail).join("\n");
+    expect(plan).toMatch(/SEARCH c USING INDEX idx_conv_identity/);
+  });
+
   it("identifies a Claude fork by its file name, records its origin, and keeps copied subagents with the origin", async () => {
     const project = path.join(tempDir, ".claude", "projects", "-tmp-project");
     const origin = [

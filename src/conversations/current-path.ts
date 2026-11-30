@@ -43,13 +43,19 @@ export function currentPathSql(row: string): string {
 }
 
 /**
- * SQL that holds when `row`'s current path lies under a `subagents/`
- * directory. Only Claude subagent transcripts live there, and each carries an
- * agent id, so the path is read for those rows alone.
+ * Every conversation's current path, by conversation id, from one table scan
+ * each of sources and aliases. Searching either by its text key, row by row,
+ * costs several times as much as reading both whole.
  */
-export function currentPathUnderSubagentsSql(row: string): string {
-  return `(${row}.source = 'claude_code' AND ${row}.agent_id IS NOT NULL AND EXISTS (SELECT 1 FROM conversation_current_paths current_path
-    WHERE current_path.conversation_id = ${row}.id AND LOWER(current_path.path) LIKE '%/subagents/%'))`;
+export function allCurrentConversationPaths(db: Db): Map<string, string> {
+  const conversationOf = new Map((db.prepare("SELECT id, conversation_id FROM conversation_sources").all() as
+    Array<{ id: string; conversation_id: string }>).map((row) => [row.id, row.conversation_id]));
+  const paths = new Map<string, string>();
+  for (const alias of db.prepare("SELECT source_id, path FROM conversation_source_aliases NOT INDEXED WHERE is_current = 1").all() as
+    Array<{ source_id: string; path: string }>) {
+    paths.set(conversationOf.get(alias.source_id)!, alias.path);
+  }
+  return paths;
 }
 
 /** The conversation whose current path is `filePath`; the alias table admits at most one. */

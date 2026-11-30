@@ -31,9 +31,9 @@ export function GroupedReferenceList({ groups }: { groups: readonly ReferenceGro
                 aria-expanded={expanded}
                 onClick={() => toggle(group.key)}
               >
-                <DisclosureChevronIcon expanded={expanded} />
                 <FadeText className="grouped-reference-list__title">{group.title}</FadeText>
                 <SidebarItemBadge>{group.rows.length}</SidebarItemBadge>
+                <DisclosureChevronIcon expanded={expanded} />
               </button>
               {group.actions ? <span className="grouped-reference-list__actions">{group.actions}</span> : null}
             </div>
@@ -60,7 +60,7 @@ export function ReferenceRow({ reference, summary, hover, actions, trailing, det
 } & HTMLAttributes<HTMLDivElement>): JSX.Element {
   const revealed = Boolean(hover || actions);
   return (
-    <div className={`reference-row${revealed ? ' contextual-action-owner' : ''}${className ? ` ${className}` : ''}`} {...rest}>
+    <div className={`reference-row list-row${revealed ? ' contextual-action-owner' : ''}${className ? ` ${className}` : ''}`} {...rest}>
       <div className="reference-row__main">
         <div className="reference-row__top">
           {reference}

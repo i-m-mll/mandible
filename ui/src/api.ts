@@ -822,6 +822,12 @@ export async function getSessionOverview(
   );
 }
 
+/** The last overview of the session read in this page load, however old, without a request. */
+export function retainedSessionOverview(sessionRef: string): SessionOverview | SessionOverviewAmbiguous | null {
+  const cached = getJsonCache.get(cacheKeyForGet(`/api/sessions/${encodeURIComponent(sessionRef)}/overview`));
+  return cached ? cached.value as SessionOverview | SessionOverviewAmbiguous : null;
+}
+
 export async function openConversationExternally(conversationId: string): Promise<void> {
   await apiPost(`/api/conversations/${encodeURIComponent(conversationId)}/open-external`);
 }

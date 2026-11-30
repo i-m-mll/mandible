@@ -38,8 +38,9 @@ wt new feature/my-feature --issue abc1234
 
 The `.issue` file connects subsequent `commit-linked` commits to the issue.
 `mandible work-unit find` reports the unit and generation;
-`mandible work-unit custody-check` reports responsibility and the appropriate
-assumption command when needed. The `claim`, `activate`, `custody-assume`,
+`mandible work-unit custody-check` reports whether the caller holds the unit,
+nobody does, or another session does, with the claim or assumption command
+that makes the caller the holder. The `claim`, `activate`, `custody-assume`,
 `release`, and `resolve` commands expose the underlying operations.
 
 A successful merge resolves associated work units and closes the issues named
