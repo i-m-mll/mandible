@@ -34,7 +34,7 @@ The function is applied in three places:
 - Automatic branch removal keeps both the branch and its preview, running or not. It records `trash_refused`.
 - A launch over a running preview is refused with the reason and leaves the preview as it was, also with `--force-new` or `--dry-run`. Other launches are not affected.
 
-Removing a branch by name, `iab-preview -- discard` and a refresh use no ledger, so this does not apply to them. An installation whose home is moved with `MANDIBLE_HOME` does not clean up its previews in the default cache, and its launch cannot judge an existing running root there; explicit discard still works.
+Removing a branch by name, `iab-preview -- discard` and a refresh use no ledger, so this does not apply to them. An installation whose home is moved with `MANDIBLE_HOME` does not clean up its previews in the default cache, and its launch cannot judge an existing running root there; explicit discard still works. When a daemon falls back to the old ledger, `~/.cache/mandible/mandible.db`, because the one in its home is invalid, it also stops cleaning up previews in the default cache.
 
 Removing a branch by name discards its preview whether or not it is in use. If the discard reports `busy`, `interrupted` or `cleanup-pending`, the removal is refused with that reason and can be repeated. A root that records no branch, or records another branch or repository, does not hold the branch.
 
