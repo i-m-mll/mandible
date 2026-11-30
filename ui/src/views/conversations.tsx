@@ -79,7 +79,7 @@ import { DetailPaneShell } from '../components/shared/DetailPaneShell';
 import { TerminalPane } from '../components/console/TerminalPane';
 import { ManagedConversationStopButton, ManagedConversationControlActions, ManagedConversationControlFields, useManagedConversationControlState } from '../chat/ManagedConversationControls';
 import { IssuePill } from '../components/shared/IssuePill';
-import { useSessionOverview } from '../session/useSessionOverview';
+import { useSessionOverview, type SessionOverviewLoad } from '../session/useSessionOverview';
 import {
   ChatOverlay,
   ChatFailureNotice,
@@ -1173,6 +1173,9 @@ function ConversationMetadataModal({
   );
 }
 
+/** The overview of a conversation that is still loading, before it names its session. */
+const PENDING_OVERVIEW: SessionOverviewLoad = { state: { kind: 'loading' }, refreshError: null };
+
 export function ConversationDetail({
   conversationId,
   initialConversation,
@@ -1938,8 +1941,9 @@ export function ConversationDetail({
   const providerStreaming = conversationExecutionState(control).isExecuting;
   const overviewSessionRef = conversation?.session_id
     || (control?.conversation_id === conversationId ? control.provider_session_id : null);
-  const sessionOverview = useSessionOverview(rightSidebarState.open ? overviewSessionRef : null);
-  const rightSidebarDescriptor = useMemo((): AppRightSidebarDescriptor | null => conversation ? ({
+  const loadedOverview = useSessionOverview(overviewSessionRef);
+  const sessionOverview = conversation || initialQueryError ? loadedOverview : PENDING_OVERVIEW;
+  const rightSidebarDescriptor = useMemo((): AppRightSidebarDescriptor => ({
     id: 'chat-right-sidebar',
     ariaLabel: 'Chat sidebar',
     open: rightSidebarState.open,
@@ -1985,7 +1989,7 @@ export function ConversationDetail({
         onClose: () => changeComposedLayout(closeTab(composedLayout, tab.id)),
       })),
     ],
-  }) : null, [changeComposedLayout, chatEntityLinkAction, composedLayout, conversation, conversationId, entityTabs, entityTitles, navigateFromActivity, previewInRightSidebar, rightSidebarState.open, rightSidebarState.width, sessionOverview, setEntityTabs, updateRightSidebarState, workflows]);
+  }), [changeComposedLayout, chatEntityLinkAction, composedLayout, conversationId, entityTabs, entityTitles, navigateFromActivity, previewInRightSidebar, rightSidebarState.open, rightSidebarState.width, sessionOverview, setEntityTabs, updateRightSidebarState, workflows]);
   useRegisterAppRightSidebar(rightSidebarDescriptor);
   const isReadOnlyChild = Boolean(conversation?.is_sidechain || conversation?.parent_conversation_id);
   const activeWorkflow = useMemo(
