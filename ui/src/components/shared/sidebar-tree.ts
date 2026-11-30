@@ -2,8 +2,10 @@ import type { ReactNode } from 'react';
 
 import type { SidebarArrangedSection, SidebarGroupSection, SidebarItemSection } from './sidebar-arrangement';
 
-/** Each row's height by kind. No row is measured: the windowed tree positions rows from these alone. */
-export const SIDEBAR_TREE_ROW_PX = { leading: 36, section: 32, item: 32, more: 32, empty: 32 } as const;
+/** An item row's height before the sidebar's text size is known. */
+export const SIDEBAR_TREE_DEFAULT_ROW_PX = 32;
+/** How much taller a leading row is than an item row. */
+const SIDEBAR_TREE_LEADING_EXTRA_PX = 4;
 /** The space above a group node that follows another, and above the first section after a leading row. */
 export const SIDEBAR_TREE_SECTION_GAP_PX = 8;
 /** The space above a top-level section that follows another: twice that between groups. */
@@ -80,6 +82,11 @@ export type SidebarTreeInput<T> = {
   expanded(foldKey: string): boolean;
   /** Whether a leading row, such as a New action, comes first. */
   leading: boolean;
+  /**
+   * An item row's height: the list row rhythm at the sidebar's text size. Section, Show more and empty rows share it.
+   * No row is measured: the windowed tree positions rows from this alone.
+   */
+  rowPx: number;
   nested?(row: T): SidebarTreeNesting | undefined;
   paging?(section: SidebarItemSection<T>): SidebarSectionPaging | undefined;
   /** The cap on capped sections: `limit` rows by default and per Show more, and how many a section shows now. */
@@ -117,7 +124,7 @@ export function flattenSidebarTree<T>(input: SidebarTreeInput<T>): SidebarTreeRo
       const expanded = foldKey === undefined ? undefined : input.expanded(foldKey);
       push({
         kind: 'node', node, key, level, posInSet: index + 1, setSize: nodes.length, parentKey, indent,
-        size: SIDEBAR_TREE_ROW_PX.item, foldKey, expanded,
+        size: input.rowPx, foldKey, expanded,
       });
       if (expanded) pushNodes(node.children!.nodes, level + 1, key, indent + 1);
     });
@@ -137,7 +144,7 @@ export function flattenSidebarTree<T>(input: SidebarTreeInput<T>): SidebarTreeRo
       const expanded = nesting ? input.expanded(nesting.foldKey) : undefined;
       push({
         kind: 'item', section, item, id, key, level, posInSet: index + 1, setSize, parentKey, indent,
-        size: SIDEBAR_TREE_ROW_PX.item, foldKey: nesting?.foldKey, expanded,
+        size: input.rowPx, foldKey: nesting?.foldKey, expanded,
       });
       if (expanded) pushNodes(nesting!.nodes, level + 1, key, indent + 1);
     });
@@ -146,7 +153,7 @@ export function flattenSidebarTree<T>(input: SidebarTreeInput<T>): SidebarTreeRo
       const firstNew = section.rows[shown];
       push({
         kind: 'more', section, paging, key: `${section.key}/more`, level, posInSet: 0, setSize, parentKey, indent,
-        size: SIDEBAR_TREE_ROW_PX.more,
+        size: input.rowPx,
         next,
         fetch: paging !== undefined && (next === null || next > loaded),
         loading: paging?.loading ?? false,
@@ -156,13 +163,13 @@ export function flattenSidebarTree<T>(input: SidebarTreeInput<T>): SidebarTreeRo
   };
 
   if (input.leading) {
-    push({ kind: 'leading', key: 'leading', level: 1, posInSet: 0, setSize: 0, parentKey: null, indent: 0, size: SIDEBAR_TREE_ROW_PX.leading });
+    push({ kind: 'leading', key: 'leading', level: 1, posInSet: 0, setSize: 0, parentKey: null, indent: 0, size: input.rowPx + SIDEBAR_TREE_LEADING_EXTRA_PX });
   }
   const pushHeader = (section: SidebarHeaderSection<T>, level: number, posInSet: number, setSize: number, parentKey: string | null) => {
     const expanded = input.expanded(section.key);
     push({
       kind: 'section', section, key: section.key, level, posInSet, setSize, parentKey,
-      indent: 0, size: SIDEBAR_TREE_ROW_PX.section, foldKey: section.key, expanded,
+      indent: 0, size: input.rowPx, foldKey: section.key, expanded,
     });
     return expanded;
   };
@@ -189,7 +196,7 @@ export function flattenSidebarTree<T>(input: SidebarTreeInput<T>): SidebarTreeRo
     });
   }
   if (input.sections.length === 0) {
-    push({ kind: 'empty', key: 'empty', level: 1, posInSet: 0, setSize: 0, parentKey: null, indent: 0, size: SIDEBAR_TREE_ROW_PX.empty });
+    push({ kind: 'empty', key: 'empty', level: 1, posInSet: 0, setSize: 0, parentKey: null, indent: 0, size: input.rowPx });
   }
   return rows;
 }

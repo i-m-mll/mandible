@@ -14,7 +14,7 @@ import {
 } from 'react';
 
 import type { SidebarFold } from './sidebar-fold';
-import type { SidebarTreeRow } from './sidebar-tree';
+import { SIDEBAR_TREE_DEFAULT_ROW_PX, type SidebarTreeRow } from './sidebar-tree';
 import { planSidebarTreeMotion, sidebarTreeMotionKeyframes, type SidebarTreeMotion, type SidebarTreeMotionRow } from './sidebar-tree-motion';
 
 const OVERSCAN_ROWS = 10;
@@ -28,6 +28,27 @@ type SidebarTreeRowState = {
 };
 
 const SidebarTreeRowContext = createContext<SidebarTreeRowState | null>(null);
+
+/**
+ * An item row's height at the sidebar's text size, measured from a hidden list row rendered as `probe` inside the
+ * tree, and remeasured when the text size changes. Until the probe is laid out it is the default height.
+ */
+export function useSidebarRowPx(): { rowPx: number; probe: JSX.Element } {
+  const [rowPx, setRowPx] = useState(SIDEBAR_TREE_DEFAULT_ROW_PX);
+  const [node, setNode] = useState<HTMLDivElement | null>(null);
+  useLayoutEffect(() => {
+    if (!node) return;
+    const measure = () => {
+      const height = node.getBoundingClientRect().height;
+      if (height > 0) setRowPx(height);
+    };
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(node);
+    return () => observer.disconnect();
+  }, [node]);
+  return { rowPx, probe: <div ref={setNode} className="sidebar-tree__row-probe list-row" aria-hidden="true">&nbsp;</div> };
+}
 
 /**
  * The tree row a control is rendered in, or null outside a windowed tree. A row's primary control takes the row's

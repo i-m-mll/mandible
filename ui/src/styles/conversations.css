@@ -40,17 +40,6 @@
   background: var(--neutral-alpha-08);
 }
 
-/* Dense conversation lists remain scannable without spending a full control
- * row on each title. This is intentionally scoped to Chat's sidebar. */
-.chat-history-sidebar .sidebar-item-row,
-.chat-history-sidebar .sidebar-item-row__select {
-  min-height: 24px;
-}
-
-.chat-history-sidebar .sidebar-item-row {
-  --sidebar-item-row-padding-block: 3px;
-}
-
 /* ── Conversations view (legacy list classes, still used by detail) ── */
 
 .conv-list-view {

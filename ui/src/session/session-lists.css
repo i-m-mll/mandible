@@ -8,12 +8,10 @@
 .session-list {
   display: flex;
   flex-direction: column;
-  gap: 4px;
   min-width: 0;
 }
 
 .session-list__row {
-  align-items: baseline;
   min-width: 0;
 }
 
@@ -21,6 +19,10 @@
   flex-wrap: wrap;
   gap: 2px 4px;
   max-width: calc(6 * 14px + 5 * 4px);
+}
+
+.session-list__row--issue .reference-row__trailing > span {
+  display: inline-flex;
 }
 
 .session-list__row--agent {
@@ -37,8 +39,7 @@
   background: none;
   color: var(--text-primary);
   font: inherit;
-  font-size: calc(13px + var(--chrome-text-increment, 0px));
-  line-height: 1.5;
+  font-size: var(--list-row-text-size);
   text-align: left;
   text-decoration: none;
   cursor: pointer;

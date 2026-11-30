@@ -20,7 +20,7 @@ import { ContextualAction } from '../shared/ContextualAction';
 import { DetailPaneFooter, type DetailPaneFooterTab } from '../shared/DetailPaneFooter';
 import { DetailPaneIconAction } from '../shared/DetailPaneIconAction';
 import { DetailPaneNotice } from '../shared/DetailPaneNotice';
-import { GroupedReferenceList } from '../shared/GroupedReferenceList';
+import { GroupedReferenceList, ReferenceRow } from '../shared/GroupedReferenceList';
 import { IssueReferenceRow } from '../shared/IssuePill';
 import { AgentProviderMark } from '../shared/OfficialProviderMark';
 import { issueState, sessionState, STATES, workUnitState } from '../shared/status';
@@ -117,13 +117,15 @@ function IssueRow({ issue, projectId, onOpenIssue }: {
   onOpenIssue?: OpenIssue;
 }): JSX.Element {
   return (
-    <IssueReferenceRow
-      href={issueRouteHref(issue.display_id, issue.project_ref)}
-      label={issue.project_id === projectId ? issue.display_id : `${issue.project_ref}/${issue.display_id}`}
-      title={issue.title}
-      state={issueState(issue)}
-      onOpen={onOpenIssue && (() => onOpenIssue(issue.display_id, issue.project_ref))}
-    />
+    <ReferenceRow reference={(
+      <IssueReferenceRow
+        href={issueRouteHref(issue.display_id, issue.project_ref)}
+        label={issue.project_id === projectId ? issue.display_id : `${issue.project_ref}/${issue.display_id}`}
+        title={issue.title}
+        state={issueState(issue)}
+        onOpen={onOpenIssue && (() => onOpenIssue(issue.display_id, issue.project_ref))}
+      />
+    )} />
   );
 }
 
@@ -153,7 +155,7 @@ function RelationshipsPanel({ relationships, projectId, onOpenIssue }: {
     const title = RELATIONSHIP_GROUPS[relationship.relationship_type][relationship.direction];
     rows.set(title, [...rows.get(title) ?? [], relationship.related_issue
       ? <IssueRow key={relationship.id} issue={relationship.related_issue} projectId={projectId} onOpenIssue={onOpenIssue} />
-      : <span key={relationship.id} className="issue-reference-row"><span className="issue-pill issue-pill__id issue-pill--unresolved">missing</span></span>]);
+      : <ReferenceRow key={relationship.id} reference={<span className="issue-reference-row"><span className="issue-pill issue-pill__id issue-pill--unresolved">missing</span></span>} />]);
   }
   const groups = RELATIONSHIP_GROUP_ORDER.filter((title, index, all) => all.indexOf(title) === index)
     .map((title) => ({ key: title, title, rows: rows.get(title) ?? [] }));
@@ -226,7 +228,7 @@ function SessionsPanel({ workUnits, sessions, onOpenSession }: {
           const target = holder?.session && targets(holder.session).primary;
           const delivery = unitDelivery(unit);
           return (
-            <div key={unit.id} className="issue-footer__row">
+            <div key={unit.id} className="issue-footer__row list-row">
               <StatusIndicator entry={workUnitState(unit.state)} display="icon" />
               {unit.branch
                 ? <a className="issue-footer__row-branch" href={viewHref('projects', { repo: unit.repo_id, branch: unit.branch })}>{unit.branch}</a>
@@ -246,7 +248,7 @@ function SessionsPanel({ workUnits, sessions, onOpenSession }: {
           const { primary, secondary } = targets(session);
           const seen = session.last_activity ?? session.last_seen_at;
           return (
-            <div key={session.id} className="issue-footer__row contextual-action-owner">
+            <div key={session.id} className="issue-footer__row list-row contextual-action-owner">
               <button type="button" className="issue-footer__row-main" disabled={!primary}
                 {...appTip(primary?.label)} onClick={primary?.run}>
                 <StatusIndicator entry={sessionState(session.liveness)} display="icon" />

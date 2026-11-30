@@ -366,7 +366,7 @@ describe('which sections the group limit caps', () => {
     shown?: number;
     folded?: string[];
   } = {}) => flattenSidebarTree<Row>({
-    sections, getId: (row) => row.id, expanded: (key) => !options.folded?.includes(key), leading: false, nested: options.nested, paging: options.paging,
+    sections, getId: (row) => row.id, expanded: (key) => !options.folded?.includes(key), leading: false, rowPx: 32, nested: options.nested, paging: options.paging,
     cap: { limit: LIMIT, shown: () => options.shown ?? LIMIT },
   });
   const itemCount = (rows: ReturnType<typeof flatten>, key: string) => rows.filter((row) => row.kind === 'item' && row.section.key === key).length;
