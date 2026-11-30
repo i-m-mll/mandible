@@ -2587,7 +2587,7 @@ export const MIGRATIONS: readonly Migration[] = [
     ...CONVERSATION_CURRENT_PATH_SCHEMA_SQL, CONVERSATION_CURRENT_PATH_BACKFILL_SQL, ...CONVERSATION_SOURCE_PATH_RETIREMENT_SQL,
   ] },
   // Issue 0d19a57 — the sessions an issue lists are the holders of its work units; session-to-issue links retire.
-  { version: 271, name: "retire_session_issue_links", statements: ["DROP TABLE ledger_session_issue_links"] },
+  { version: 271, name: "retire_session_issue_links", statements: ["DROP TABLE IF EXISTS ledger_session_issue_links"] },
 ];
 
 /**
