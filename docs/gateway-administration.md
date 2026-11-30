@@ -13,5 +13,3 @@ This is an OS-account boundary: other accounts and browser TCP clients lose admi
 The Caddy [administrative API](https://caddyserver.com/docs/api) recommends permissioned Unix sockets, and its [network address convention](https://caddyserver.com/docs/conventions#network-addresses) supports an explicit permission suffix. The [reload command](https://caddyserver.com/docs/command-line#caddy-reload) accepts the administrative address separately from the desired configuration.
 
 Run `scripts/bun-runtime.sh --exec test scripts/gateway-admin.test.mjs` for the isolated native contract. It starts the pinned Caddy on private ports, transitions from TCP administration to Unix administration, verifies permissions and absence of an owned TCP admin listener, then reloads real HTTPS main/preview routes without changing PID. It also verifies that substituted admin entries are preserved and refused. It checks that discarding a preview's registration removes only that host's certificate directory, also when the discard is repeated. No production service, system trust or app build is involved.
-
-Co-Authored-By: Codex (GPT) <codex@openai.com>

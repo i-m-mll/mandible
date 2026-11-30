@@ -72,13 +72,13 @@ Discard removes:
 - its whole root, whether or not a file was declared;
 - its lock files.
 
-It leaves the worktree. The command refuses a path that is not a direct entry of the preview cache, and a root whose metadata does not name the given run and the root's own file identity. Links are removed, never followed. A daemon is signalled only while its start time, command and working directory match the recorded launch. A recorded PID that another process has reused counts as stopped.
+It leaves the worktree. The command refuses a path that is not a direct entry of the preview cache, and a root whose metadata does not name the given run and the root's own file identity. Links are removed, never followed. A daemon is signalled only while its start time, command and working directory match the recorded launch. A recorded PID that another process has reused counts as stopped. The start time is recorded in UTC. Earlier launches recorded it as text in their own locale and time zone, and English text still matches. When a process has the recorded PID but the recorded start cannot be read, the preview is `unknown`, whatever its phase: a discard, launch (also with `--force-new`) or refresh refuses it, the storage pass reports it as `cleanup-pending`, and nothing changes.
 
 A discard holds the gateway lock while it records its intent in `metadata.json`, removes the registration, reloads the gateway and removes the host's certificate directory. The gateway's own authority under `pki/` and other hosts' certificates are not touched. It then removes the native children, stops the daemon, and removes the files outside the root and the root itself, with `metadata.json` last. The route goes before the daemon stops, so nothing else can receive its traffic by taking its port. Nothing changes before the gateway lock is held, and the retention function is asked again then, so a use or request that came during the wait counts.
 
 A discard that stops after it has begun is `interrupted`, with the step it stopped at. The recorded intent means that the preview no longer counts as running, so the next pass discards it again even if its daemon still runs. The certificate directory is removed on every discard, including a repeated one. A failed gateway reload leaves a pending binding, which the repeat completes. A process that holds an unidentified root open keeps it, as `cleanup-pending`. Discarding a root that no longer exists reports `absent`, and a later run at the same path is never selected. No production daemon restart is needed.
 
-`scripts/preview-discard.mjs` holds the inspection and the removal. `withPreview(root, operation)` takes the root's lifecycle lock and passes the operation the preview's state (`absent`, `debris`, `stopped` or `running`) and its `discard()`. There is no other way to discard.
+`scripts/preview-discard.mjs` holds the inspection and the removal. `withPreview(root, operation)` takes the root's lifecycle lock and passes the operation the preview's state (`absent`, `debris`, `stopped`, `running` or `unknown`) and its `discard()`. There is no other way to discard.
 
 ## Locking
 

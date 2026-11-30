@@ -9,7 +9,7 @@ import { spawn, spawnSync } from 'node:child_process';
 import SqliteDatabase from '../src/sqlite.ts';
 import { createOwnedRun, saveOwnedMetadata, finalizeOwnedRun, cleanupOwnedRun, processIdentity, recoverLifecycleLock, withOwnedRunLock } from './owned-run.mjs';
 import { acquirePreviewConsumer, publishPreviewConsumer, releasePreviewConsumer } from './preview-custody.mjs';
-import { withInstallationGatewayLock } from './lifecycle-lock.mjs';
+import { observeProcess, withInstallationGatewayLock } from './lifecycle-lock.mjs';
 import { reconcileBranchPreview, reconcilePreview } from './preview-retention.mjs';
 import { reconcilePreviewRegistration, discardPreviewRegistration, claimPreviewRegistration } from './preview-registration.mjs';
 import { main, refreshPreview, previewStatus } from './iab-preview.mjs';
@@ -161,10 +161,9 @@ test('stale PID files cannot signal a live unrelated process; exact launch stops
   const survivor = spawn('/bin/sleep', ['120'], { stdio: 'ignore' });
   try {
     await Promise.all([child, survivor].map(child => new Promise((resolve, reject) => { child.once('spawn', resolve); child.once('error', reject); })));
-    const identity = processIdentity(child.pid);
     const pidFile = path.join(base, 'mandible.pid'); fs.writeFileSync(pidFile, String(survivor.pid));
-    const metadata = { pidFile, ownership: { lifecycle: { launch: { pid: child.pid, identity, startedAt: identity.slice(0, 24), runtime: process.execPath, runScript: path.join(base, 'run.sh'), worktree: base } } } };
-    const recycled = structuredClone(metadata); recycled.ownership.lifecycle.launch.startedAt = 'Thu Jan  1 00:00:00 1970';
+    const metadata = { pidFile, ownership: { lifecycle: { launch: { pid: child.pid, startedAt: observeProcess(child.pid).startedAt, runtime: process.execPath, runScript: path.join(base, 'run.sh'), worktree: base } } } };
+    const recycled = structuredClone(metadata); recycled.ownership.lifecycle.launch.startedAt = '1970-01-01T00:00:00.000Z';
     assert.equal((await stopPreviewProcess(recycled)).outcome, 'already-stopped');
     assert.ok(processIdentity(child.pid));
     await stopPreviewProcess(metadata);
@@ -530,4 +529,32 @@ test('a failed refresh discards the preview, and a launch replaces one whose lau
     assert.equal(second.status, 'started'); assert.notEqual(second.ownership.runId, first.ownership.runId);
     assert.equal(processIdentity(first.ownership.lifecycle.launch.pid), null);
   } finally { await stopLaunches(fixture); await fixture.restore(); }
+});
+
+test('a launched preview is running, and kept for its request, whatever the locale and time zone of its reader', async () => {
+  const fixture = await launchFixture();
+  const locale = Object.fromEntries(['LC_ALL', 'LANG', 'TZ'].map(name => [name, process.env[name]]));
+  try {
+    const cwd = addLane(fixture, 'read');
+    delete process.env.LC_ALL; delete process.env.TZ; process.env.LANG = 'en_CA.UTF-8';
+    const launched = await main({ ...fixture.options, cwd });
+    const idle = new Date(Date.now() - 3 * 60 * 60 * 1000);
+    fs.utimesSync(path.join(launched.previewRoot, 'last-interaction'), idle, idle);
+    fixture.ledger.prepare("INSERT INTO auth_requests VALUES ('request', 'merge', 'pending', ?, ?, ?)").run(launched.branch, cwd, cwd);
+    const script = `const [root, ledger, discard, retention, sqlite] = process.argv.slice(-5);
+      const { inspectPreview } = await import(discard); const { retainPreview } = await import(retention); const { default: Database } = await import(sqlite);
+      const preview = inspectPreview(root); const { keep, rule } = retainPreview(preview, new Database(ledger, { readonly: true }));
+      console.log(JSON.stringify([preview.state, keep, rule]));`;
+    const modules = ['./preview-discard.mjs', './preview-retention.mjs', '../src/sqlite.ts'].map(name => path.join(import.meta.dirname, name));
+    const isolated = Object.fromEntries(['PATH', 'HOME', 'MANDIBLE_HOME', 'MANDIBLE_PREVIEW_BASE_DIR'].map(name => [name, process.env[name]]));
+    for (const reader of [{}, { TZ: 'Asia/Kathmandu' }, { LC_ALL: 'de_DE.UTF-8' }]) {
+      const result = spawnSync(process.execPath, ['-e', script, '--', launched.previewRoot, path.join(fixture.home, 'mandible.db'), ...modules],
+        { encoding: 'utf8', env: { ...isolated, ...reader }, timeout: 20_000 });
+      assert.equal(result.status, 0, result.stderr);
+      assert.deepEqual(JSON.parse(result.stdout), ['running', true, 3], JSON.stringify(reader));
+    }
+  } finally {
+    await stopLaunches(fixture); await fixture.restore();
+    for (const [name, value] of Object.entries(locale)) if (value === undefined) delete process.env[name]; else process.env[name] = value;
+  }
 });

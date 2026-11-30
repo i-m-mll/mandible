@@ -1,6 +1,7 @@
 #!/usr/bin/env bun
 import fs from "node:fs";
-import { createOwnedRun, saveOwnedMetadata, ownedRunIdentityMatches, ownedRunHandle, processIdentity } from "./owned-run.mjs";
+import { createOwnedRun, saveOwnedMetadata, ownedRunIdentityMatches, ownedRunHandle } from "./owned-run.mjs";
+import { observeProcess } from './lifecycle-lock.mjs';
 import { previewPaths, verifyPreviewConsumerStopped } from "./preview-custody.mjs";
 import { withPreviewLock } from './preview-lock.mjs';
 import { previewHost, previewRegistration, reconcilePreviewRegistration, claimPreviewRegistration } from './preview-registration.mjs';
@@ -8,7 +9,7 @@ import { retainFromLedger } from './preview-retention.mjs';
 import { readHealth, previewPorts } from './preview-port.mjs';
 import { PREVIEW_SPACE_POLICY, PREVIEW_SPACE_MARGIN_BYTES, assertStageFits, freeSpaceFloorBytes, sqliteFamilyBytes, volumeSpace } from './preview-space-policy.mjs';
 import {
-  withPreview, inspectPreview, exactPreviewRun, discardPreview, PreviewDiscardInterruptedError, previewInstanceId, previewOutsidePaths, persistPreview, stopPreviewProcess,
+  withPreview, inspectPreview, assertPreviewKnown, launchedProcess, exactPreviewRun, discardPreview, PreviewDiscardInterruptedError, previewInstanceId, previewOutsidePaths, persistPreview, stopPreviewProcess,
   reloadLocalFrontDoor, assertOrdinaryPreviewLifecycleAllowed, localSessionAuthorityDir, mandibleHome, readPidFile,
   canonicalPath, isPathWithin, expandHome, run, git, readJsonFile, delay, describeError,
 } from './preview-discard.mjs';
@@ -113,8 +114,8 @@ export async function main(options) {
 /**
  * Run a launch or refresh and record it as an interaction, also when the launch
  * reuses a running preview. One that fails leaves a running preview or none,
- * unless it could not begin to discard the entry it was replacing, which it
- * leaves as it was.
+ * unless it could not begin to discard the entry it was replacing, or cannot
+ * tell whether its daemon is running. It leaves either as it was.
  */
 async function launchOrRefresh(preview, operation) {
   try {
@@ -124,7 +125,7 @@ async function launchOrRefresh(preview, operation) {
     return result;
   }
   catch (error) {
-    if (preview.replacementRefused || ['absent', 'running'].includes(inspectPreview(preview.root).state)) throw error;
+    if (preview.replacementRefused || ['absent', 'running', 'unknown'].includes(inspectPreview(preview.root).state)) throw error;
     try { await preview.discard(); }
     catch (discardError) { throw new AggregateError([error, discardError], "Preview failed and its discard did not complete"); }
     throw new Error(`${describeError(error)}. The preview was discarded.`, { cause: error });
@@ -179,6 +180,7 @@ async function createOrReusePreview(options) {
   // The retention function decides whether a running entry is reused or replaced. Any other is replaced.
   const retain = retainFromLedger(path.join(mandibleHome(), 'mandible.db'));
   const current = inspectPreview(preview.root);
+  assertPreviewKnown(current);
   const kept = current.state === 'running' && retain(current).keep;
   const reusable = kept && !options.forceNew;
 
@@ -973,10 +975,10 @@ export async function healthyExistingPreview(branch, expected = {}) {
   const drift = previewInstanceEnvDrift(metadata, preview.root);
   if (!hasExpectedPreviewPolicy(health) || drift.length > 0) return refuseLivePreviewReuse(preview.root, `instance policy or environment differs: ${drift.join(", ") || describePreviewPolicy(health)}`);
   if (metadata.ownership.lifecycle?.phase !== 'ready') return refuseLivePreviewReuse(preview.root, 'owned run lifecycle is not ready');
-  const launch = metadata.ownership.lifecycle.launch;
-  const identity = launch?.pid ? processIdentity(launch.pid) : null;
-  if (!identity || identity.slice(0, 24) !== launch.startedAt || readPidFile(metadata.pidFile) !== launch.pid
-    || !identity.includes(launch.runtime) || !identity.includes('src/index.ts')) throw new Error('Ready preview process identity does not match owned launch');
+  const { launch } = metadata.ownership.lifecycle;
+  const { match, command } = launchedProcess(launch);
+  if (match !== 'same' || readPidFile(metadata.pidFile) !== launch.pid
+    || !command.includes(launch.runtime) || !command.includes('src/index.ts')) throw new Error('Ready preview process identity does not match owned launch');
   await (expected.verifyPublic ?? verifyPublicPreview)(metadata);
 
   return {
@@ -987,7 +989,9 @@ export async function healthyExistingPreview(branch, expected = {}) {
 }
 
 function refuseLivePreviewReuse(root, reason) {
-  if (inspectPreview(root).state === 'running') throw new Error(`Existing preview is running but cannot be reused: ${reason}. Discard it before launching another.`);
+  const preview = inspectPreview(root);
+  assertPreviewKnown(preview);
+  if (preview.state === 'running') throw new Error(`Existing preview is running but cannot be reused: ${reason}. Discard it before launching another.`);
   return null;
 }
 
@@ -995,6 +999,7 @@ export async function refreshPreview(options) {
   if (!options.root || options.revision === undefined) throw new Error("refresh requires --root, --run-id and --revision");
   return withPreview(options.root, async preview => {
     const existing = exactPreviewRun(preview, options);
+    assertPreviewKnown(preview);
     if (preview.state !== 'running') throw new Error(`Only a running preview can refresh, and ${preview.reason}. Launch it again.`);
     return launchOrRefresh(preview, () => refreshExistingPreview(existing, { branch: existing.branch, worktree: existing.worktree, mode: existing.mode,
       currentHead: git(["rev-parse", "HEAD"], { cwd: existing.worktree }).stdout.trim(), options }));
@@ -1288,10 +1293,10 @@ async function startPreviewProcess(details) {
   });
   child.unref();
   await new Promise((resolve, reject) => { child.once('spawn', resolve); child.once('error', reject); });
-  const identity = processIdentity(child.pid);
-  if (!identity) throw new Error('Preview launcher exited before acquisition could be recorded');
+  const observed = observeProcess(child.pid);
+  if (!observed) throw new Error('Preview launcher exited before acquisition could be recorded');
   if (!details.metadata?.ownership) throw new Error('Preview launch requires durable run metadata');
-  details.metadata.ownership.lifecycle.launch = { pid: child.pid, identity, startedAt: identity.slice(0, 24),
+  details.metadata.ownership.lifecycle.launch = { pid: child.pid, startedAt: observed.startedAt,
     runScript: details.runScript, runtime: bunRuntime(details.worktree), worktree: details.worktree };
   try { persistPreview(details.metadata); }
   catch (error) { child.stdin.destroy(); throw error; }
