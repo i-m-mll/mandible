@@ -89,3 +89,19 @@ it("gives a session the authority of a session its conversation lineage reaches"
   expect((await resolve(claude("U", "U"))).status).toBe(403);
   expect(await resolve(claude("T", "T"))).toMatchObject({ status: 200, body: { authority_path: "ancestor" } });
 });
+
+it("records an ancestor's revision and withdrawal of its descendant's request as ancestor authority", async () => {
+  const queue = new AuthQueue({ db });
+  const worker = "agent:claude:S:worker";
+  const request = await queue.submit({ ...AUTH_COMMAND_REVIEW, type: "command", command: "printf reviewed", title: "Reviewed command", repo,
+    session_id: worker, requester_evidence_method: "session_claim" }, user.id);
+  const actor = (session: string) => ({ user_id: user.id, session_id: session, evidence_method: "session_claim", authority_path: "custodian" as const });
+  await queue.update(request.id, { title: "Revised by parent" }, actor("agent:claude:S:S"), 1, 0);
+  await expect(queue.withdraw(request.id, "Sibling", actor("agent:claude:S:sibling"), 2, 0)).rejects.toMatchObject({ code: "custody_required" });
+  await queue.withdraw(request.id, "Parent withdraws", actor("agent:claude:S:S"), 2, 0);
+  expect(queue.listLifecycleEvents(request.id).map(({ event_type, authority_path }) => ({ event_type, authority_path }))).toEqual([
+    { event_type: "submitted", authority_path: "custodian" },
+    { event_type: "revised", authority_path: "ancestor" },
+    { event_type: "withdrawn", authority_path: "ancestor" },
+  ]);
+});

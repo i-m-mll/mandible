@@ -325,8 +325,11 @@ export interface AuthLifecycleActor {
   credential_id?: string | null;
   /** The acting agent's exact session; absent exactly when the user acts. */
   session_id?: string | null;
-  /** `operator` for the user, `custodian` for an agent. */
-  authority_path?: "custodian" | "operator" | "system" | "legacy";
+  /**
+   * `operator` for the user, `custodian` for an agent; the custody gate
+   * refines an agent to `ancestor` when it acts on its descendant's request.
+   */
+  authority_path?: "custodian" | "ancestor" | "operator" | "system" | "legacy";
 }
 
 /**
