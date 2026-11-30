@@ -41,7 +41,6 @@ beforeEach(async () => {
   vi.spyOn(api, 'getConversationControl').mockImplementation(() => new Promise(() => {}));
   vi.spyOn(api, 'getConversationLiveProjection').mockImplementation(() => new Promise(() => {}));
   vi.spyOn(api, 'listWorkflows').mockResolvedValue([]);
-  vi.spyOn(api, 'getSessionIssues').mockResolvedValue([]);
   vi.spyOn(api, "listCanonicalProjects").mockResolvedValue([]);
   vi.spyOn(api, "getSidebarOrderPreference").mockResolvedValue({
     version: 1, key: "sidebar_order", value: { pins: {}, briefingTopLevelIds: null, projectOrder: [], categories: {}, sorts: {} }, revision: 0,

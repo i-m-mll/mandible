@@ -1336,12 +1336,6 @@ export async function markAllNotificationsRead(): Promise<ReadAllResult> {
   return await response.json() as ReadAllResult;
 }
 
-export async function getSessionIssues(sessionId: string): Promise<unknown[]> {
-  const response = await apiGet(`/api/sessions/${encodeURIComponent(sessionId)}/issues`);
-  const payload = await parseMaybeJson(response);
-  return Array.isArray(payload) ? payload : [];
-}
-
 import type {
   LedgerIssueDetailProjection,
 } from '../../src/issue-detail-contract';

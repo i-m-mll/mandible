@@ -249,11 +249,6 @@ function listenForInstancePreflight(options: {
         res.end(JSON.stringify({ ok: true }));
         return;
       }
-      if (req.method === "POST" && req.url === "/api/sessions/session-1/issues") {
-        res.writeHead(200, { "Content-Type": "application/json" });
-        res.end(JSON.stringify({ ok: true }));
-        return;
-      }
       if (req.method === "PATCH" && req.url === "/api/sessions/session-1") {
         res.writeHead(200, { "Content-Type": "application/json" });
         res.end(JSON.stringify({ ok: true }));
@@ -458,35 +453,29 @@ describe("CLI instance mutation preflight", () => {
   it("leaves effect denials to the daemon and surfaces them", async () => {
     const denied = { error: "effect_forbidden", missing_effects: ["process:external"] };
     const deny = (method: string, url: string) => listenForInstancePreflight({ routeResponses: [{ method, url, response: { status: 403, body: denied } }] });
-    const [scan, link, task] = await Promise.all([
+    const [scan, task] = await Promise.all([
       deny("POST", "/api/repos/scan"),
-      deny("POST", "/api/sessions/session-1/issues"),
       deny("PATCH", "/api/sessions/session-1"),
     ]);
 
-    const [scanned, linked, tasked] = await Promise.all([
+    const [scanned, tasked] = await Promise.all([
       bash(capture("POST", "/api/repos/scan"), scan.port, { MANDIBLE_TEST_ONLY_ALLOW_NON_MAIN_OPERATIONAL_MUTATIONS: "1" }),
-      mandible(["session", "link-issue", "session-1", "--issue", "abc123", "--repo", "mandible"], link.port),
       mandible(["task", "Fixing preview guard"], task.port),
     ]);
 
     expect(scanned.status, scanned.stderr).toBe(0);
     expect(scanned.stdout).toBe(`403\n${JSON.stringify(denied)}`);
     expect(lines(scan.requests)).toEqual(["GET /api/instance", "POST /api/repos/scan"]);
-    expect(linked.status).not.toBe(0);
-    expect(lines(link.requests)).toEqual(["GET /api/instance", "POST /api/sessions/session-1/issues"]);
     expect(tasked.status).not.toBe(0);
     expect(lines(task.requests)).toEqual([expect.stringMatching(/^GET \/api\/sessions\/by-pid\/\d+$/), "GET /api/instance", "PATCH /api/sessions/session-1"]);
   });
 
-  it("retries transient metadata failures before work-unit, session-link, and comment mutations", async () => {
+  it("retries transient metadata failures before work-unit and comment mutations", async () => {
     const mainPayload = withCatalog(MAIN_INSTANCE);
     const target = await listenForInstancePreflight({
       instance: MAIN_INSTANCE,
       instanceResponses: [
         { status: 503, body: { error: "busy" } },
-        { status: 200, body: mainPayload },
-        { status: 200 },
         { status: 200, body: mainPayload },
         { status: 503, body: { error: "restarting" } },
         { status: 200, body: mainPayload },
@@ -494,10 +483,9 @@ describe("CLI instance mutation preflight", () => {
     });
 
     const claim = await mandible(["work-unit", "claim", "--issue", "abc123", "--repo", "mandible", "--branch", "feature/abc123"], target.port, RETRY_ONCE);
-    const sessionLink = await mandible(["session", "link-issue", "session-1", "--issue", "abc123", "--repo", "mandible"], target.port, RETRY_ONCE);
     const comment = await bash(capture("POST", "/api/ledger/issues/abc/comments", '{"message":"Recovered"}'), target.port, RETRY_ONCE);
 
-    for (const result of [claim, sessionLink, comment]) {
+    for (const result of [claim, comment]) {
       expect(result.status, result.stderr).toBe(0);
       expect(result.stderr).toContain("Mandible request transient failure; retrying");
     }
@@ -506,9 +494,6 @@ describe("CLI instance mutation preflight", () => {
       "GET /api/instance",
       "GET /api/instance",
       "POST /api/work-units/claim",
-      "GET /api/instance",
-      "GET /api/instance",
-      "POST /api/sessions/session-1/issues",
       "GET /api/instance",
       "GET /api/instance",
       "POST /api/ledger/issues/abc/comments",

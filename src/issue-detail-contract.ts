@@ -169,6 +169,8 @@ export interface LedgerIssueDetailWorkUnit extends WorkUnit {
   liveness: WorkUnitLiveness;
   /** How many branches of work units in this unit's repository name its branch as their parent branch. */
   collects: number;
+  /** The `sessions` entries that held this unit. */
+  session_ids: string[];
 }
 
 export interface LedgerIssueDetailSession extends SessionSummary {
@@ -176,11 +178,6 @@ export interface LedgerIssueDetailSession extends SessionSummary {
   has_conversation: boolean;
   /** How to open the session in its provider's own app, when Mandible knows the exact destination. */
   external_navigation: ConversationExternalNavigation | null;
-  link_type: string;
-  link_source: string;
-  link_created_at: number | null;
-  last_seen_at: number | null;
-  metadata: Record<string, unknown>;
 }
 
 export interface LedgerIssueDetailAuthRequest {
@@ -274,6 +271,7 @@ export interface LedgerIssueDetailProjection extends IssueStateFacts {
   dependencies: LedgerIssueSummaryRef[];
   dependency_warning: boolean;
   work_units: LedgerIssueDetailWorkUnit[];
+  /** The sessions that held the issue's work units, once each. */
   sessions: LedgerIssueDetailSession[];
   auth_requests: LedgerIssueDetailAuthRequest[];
   associated_artifacts: LedgerIssueDetailAssociatedArtifact[];

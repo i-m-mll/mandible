@@ -7,6 +7,7 @@ import type { GraphEdge, GraphNode, GraphQueryParams } from "../types.js";
 import { parseJsonObject } from "../row-coerce.js";
 import type { SessionSummary } from "../contracts.js";
 import { summarizeSessionKey } from "../session-summary.js";
+import { WORK_UNIT_HOLDERS_SQL } from "../work-unit-holders.js";
 
 interface ProjectInfo {
   project_id: string;
@@ -302,37 +303,41 @@ function getAuthAnnotations(db: Db): Map<string, AttachmentAnnotation[]> {
   return grouped;
 }
 
-/** Each issue's linked sessions, live ones listed, judged by the canonical session summary. */
+/** The sessions that held each issue's work units, live ones listed, judged by the canonical session summary. */
 function getSessionSummaries(db: Db, issueIds: Set<string>): Map<string, {
   live: AttachmentAnnotation[];
   historical_count: number;
   live_count: number;
 }> {
-  if (!tableExists(db, "ledger_session_issue_links")) return new Map();
+  if (!tableExists(db, "work_units")) return new Map();
   const rows = (db.prepare(
-    `SELECT issue_id, session_id, link_type
-       FROM ledger_session_issue_links
-      ORDER BY COALESCE(last_seen_at, created_at) DESC`,
-  ).all() as Array<{ issue_id: string; session_id: string; link_type: string }>)
+    `SELECT DISTINCT w.ledger_issue_id AS issue_id, h.session_key
+       FROM (${WORK_UNIT_HOLDERS_SQL}) h
+       JOIN work_units w ON w.id = h.work_unit_id
+      WHERE w.ledger_issue_id IS NOT NULL AND h.session_key != ''`,
+  ).all() as Array<{ issue_id: string; session_key: string }>)
     .filter((row) => issueIds.has(row.issue_id));
 
   const sessions = new Map<string, SessionSummary>();
+  const counted = new Set<string>();
   const summaries = new Map<string, { live: AttachmentAnnotation[]; historical_count: number; live_count: number }>();
   for (const row of rows) {
-    const session = sessions.get(row.session_id) ?? summarizeSessionKey(db, row.session_id);
-    sessions.set(row.session_id, session);
+    const session = sessions.get(row.session_key) ?? summarizeSessionKey(db, row.session_key);
+    sessions.set(row.session_key, session);
+    if (counted.has(`${row.issue_id}\0${session.id}`)) continue;
+    counted.add(`${row.issue_id}\0${session.id}`);
     const summary = summaries.get(row.issue_id) ?? { live: [], historical_count: 0, live_count: 0 };
     if (session.liveness === "stopped") {
       summary.historical_count += 1;
     } else {
       summary.live_count += 1;
       summary.live.push({
-        id: `session:${row.session_id}:${row.link_type}`,
+        id: `session:${session.id}`,
         type: "session",
-        label: session.agent ?? session.provider ?? row.session_id,
+        label: session.agent ?? session.provider ?? session.id,
         status: session.liveness,
-        target: `session:${row.session_id}`,
-        link_type: row.link_type,
+        target: `session:${session.id}`,
+        link_type: "work_unit",
       });
     }
     summaries.set(row.issue_id, summary);
@@ -435,11 +440,13 @@ function getIssueActivityTimes(db: Db, issues: IssueRow[]): Map<string, number> 
     }
   }
 
-  if (tableExists(db, "ledger_session_issue_links")) {
+  if (tableExists(db, "work_units")) {
     mergeActivityRows(activityByIssue, db.prepare(
-      `SELECT issue_id, MAX(COALESCE(last_seen_at, created_at)) AS activity_at
-         FROM ledger_session_issue_links
-        GROUP BY issue_id`,
+      `SELECT ledger_issue_id AS issue_id,
+              MAX(MAX(created_at, COALESCE(activated_at, 0), COALESCE(last_commit_at, 0), COALESCE(resolved_at, 0))) AS activity_at
+         FROM work_units
+        WHERE ledger_issue_id IS NOT NULL
+        GROUP BY ledger_issue_id`,
     ).all() as Array<{ issue_id: string; activity_at: number | null }>);
   }
 

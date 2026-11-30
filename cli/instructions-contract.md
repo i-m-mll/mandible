@@ -75,7 +75,6 @@ This section is Mandible's interface contract. It describes daemon and CLI behav
 - {{command issue-file.path}} - Resolve the git-root .issue helper file path for a caller-supplied or current working directory.
 - {{command issue-file.read}} - Read newline-delimited issue refs from the git-root .issue helper file. Blank lines and # comments are ignored.
 - {{command issue-file.write}} - Write newline-delimited issue refs to the git-root .issue helper file for policy wrapper auto-discovery.
-- {{command session.link-issue}} - Link an exact agent or unambiguous session alias to an issue/repo pair. Canonical exact-agent refs preserve provider and Claude enclosing-session scope. Linking never creates a session row. An id Mandible has never seen is refused with the retryable `provider_session_not_ingested`.
 - {{command conversations.list}}, {{command conversations.show}}, {{command conversations.search}} - List, read, or search Mandible's normalized conversation index across providers.
 - {{command conversations.star}} - Star exactly one durable conversation resolved by exact conversation id, exact-agent ref, unambiguous provider alias, or the current exact agent. `--current` never substitutes an enclosing session for a child.
 - {{command conversations.unstar}} - Unstar exactly one durable conversation resolved without prefix ambiguity.

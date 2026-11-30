@@ -8,7 +8,6 @@ import { systemAction } from "../src/identity/resolver.js";
 import {
   applyAuthRequestLedgerCompletion,
   linkAuthRequestToLedgerIssue,
-  linkSessionToLedgerIssue,
   linkWorkUnitToLedgerIssue,
   recordAuthRequestMergeSucceededFact,
   resolveOperationalIssueRef,
@@ -206,7 +205,7 @@ describe("ledger operational links", () => {
     expect(resolveOperationalIssueRef(db, "missing9", home.checkout.root)).toEqual({ ok: false, error: "not_found" });
   });
 
-  it("links work units, sessions, and auth requests to canonical ledger issues", () => {
+  it("links work units and auth requests to canonical ledger issues", () => {
     const project = createProject("repo");
     const issue = createIssue(project.project.id, "abc1234");
     insertWorkUnit("wu_1", "abc1234", project.checkout.root);
@@ -223,11 +222,6 @@ describe("ledger operational links", () => {
       issue_ref: "abc1234",
       repo_ref: project.checkout.root,
     });
-    const sessionResult = linkSessionToLedgerIssue(db, {
-      session_id: "sess_1",
-      issue_ref: "abc1234",
-      repo_ref: project.checkout.root,
-    });
 	const authResults = syncAuthRequestLedgerLinks(db, {
 	  auth_request_id: "auth_1",
 	  repo_ref: project.checkout.root,
@@ -236,15 +230,11 @@ describe("ledger operational links", () => {
     });
 
     expect(workResult).toMatchObject({ ok: true, issue_id: issue.id });
-    expect(sessionResult).toMatchObject({ ok: true, issue_id: issue.id });
     expect(authResults).toHaveLength(1);
     expect(authResults[0]).toMatchObject({ ok: true, issue_id: issue.id });
     expect(
       db.prepare("SELECT ledger_issue_id FROM work_units WHERE id = 'wu_1'").get(),
     ).toEqual({ ledger_issue_id: issue.id });
-    expect(
-      db.prepare("SELECT issue_id, link_type FROM ledger_session_issue_links WHERE session_id = 'sess_1'").get(),
-    ).toEqual({ issue_id: issue.id, link_type: "worked_on" });
 	expect(
 	  db.prepare("SELECT issue_id, link_type FROM ledger_auth_issue_links WHERE auth_request_id = 'auth_1'").get(),
 	).toEqual({ issue_id: issue.id, link_type: "references" });

@@ -87,7 +87,6 @@ mandible issue title <id> [--set <title>] [--json] [--graceful]
 mandible issue-file path [cwd]
 mandible issue-file read [cwd]
 mandible issue-file write [--cwd P] I...
-mandible session link-issue SESSION --issue I --repo R [--repo-name N] [--graceful]
 
 ## LOGS  (raw provider files, not DB)
 mandible logs inventory [--provider codex|claude|all] [--since Nd|YYYY-MM-DD] [--limit N] [--json]
@@ -191,8 +190,7 @@ functions work over loopback HTTP and `MANDIBLE_BASE=file://...` file-RPC. The
 supported sourceable functions are `mandible_work_unit_claim`,
 `mandible_work_unit_activate`, `mandible_work_unit_find`,
 `mandible_work_unit_resolve`, `mandible_work_unit_release`,
-`mandible_issue_title`, `mandible_session_link_issue`,
-`mandible_issue_file_path`, `mandible_issue_file_read`,
+`mandible_issue_title`, `mandible_issue_file_path`, `mandible_issue_file_read`,
 and `mandible_issue_file_write`.
 
 The client takes explicit mechanism inputs such as issue, repo, branch, session,

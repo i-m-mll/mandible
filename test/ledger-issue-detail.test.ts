@@ -328,6 +328,25 @@ describe("ledger issue detail projection", () => {
     ]);
   });
 
+  it("lists each work unit's holders from its custody history, and each holder once", () => {
+    const project = createProject("holders");
+    const issue = new LedgerStore(db).createIssue({ ...SYSTEM_ACTOR, project_id: project.project.id, title: "Held" });
+    const unit = db.prepare(`INSERT INTO work_units (id, issue_id, repo_id, ledger_issue_id, branch, responsibility_session_id, created_at)
+      VALUES (?, ?, 'holders', ?, ?, ?, ?)`);
+    unit.run("wu-handed", issue.id, issue.id, "feature/a", "second", 1);
+    unit.run("wu-kept", issue.id, issue.id, "feature/b", "second", 2);
+    db.prepare(`INSERT INTO responsibility_events (id, entity_kind, entity_id, prior_session_id, new_session_id, generation, reason, occurred_at)
+      VALUES ('handoff', 'work_unit', 'wu-handed', 'first', 'second', 2, 'Handoff', 3)`).run();
+    db.prepare(`INSERT INTO responsibility_events (id, entity_kind, entity_id, prior_session_id, new_session_id, generation, reason, occurred_at)
+      VALUES ('elsewhere', 'auth_request', 'wu-kept', 'stranger', 'second', 2, 'Handoff', 3)`).run();
+
+    const detail = buildLedgerIssueDetailProjection(db, issue.id);
+
+    const holders = Object.fromEntries(detail.work_units.map((workUnit) => [workUnit.id, [...workUnit.session_ids].sort()]));
+    expect(holders).toEqual({ "wu-handed": ["first", "second"], "wu-kept": ["second"] });
+    expect(detail.sessions.map((session) => session.id).sort()).toEqual(["first", "second"]);
+  });
+
   it("omits no-op state events from the timeline", () => {
     const checkout = createProject("repo");
     const store = new LedgerStore(db);

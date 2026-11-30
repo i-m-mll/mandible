@@ -815,29 +815,24 @@ export interface SessionSummary {
   ended_at: string | null;
   last_activity: string | null;
   process: SessionProcess | null;
+  /** The model of the session's conversation. */
+  model: string | null;
+  /** The reasoning effort of the conversation's latest turn, where its provider records one. */
+  effort: string | null;
 }
 
 /** A session in a lineage listing: a child of `parent_id`, `depth` levels down. */
 export interface SessionDescendant extends SessionSummary {
   parent_id: string;
   depth: number;
-  model: string | null;
-  /** The reasoning effort of the conversation's latest turn, where its provider records one. */
-  effort: string | null;
 }
 
-/**
- * An issue a session touches: by an explicit session link, or by a work unit
- * the session or one of its descendants holds for it.
- */
+/** An issue the session or one of its descendants held a work unit for. */
 export type SessionOverviewIssue = IssueStateFacts & {
   issue_id: string;
   short_id: string;
   title: string;
   kind: string;
-  /** Explicit session links to this issue; empty when it is reached only through a work unit. */
-  link_types: string[];
-  last_seen_at: number | null;
   created_at: number;
   work_units: { id: string; repo_id: string; branch: string | null; kind: string; state: WorkUnitState; created_at: number }[];
 };

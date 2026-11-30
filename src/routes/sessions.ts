@@ -1,7 +1,7 @@
 import { parseExactAgentRef } from "../ambient-provider-identity.js";
 import { responsibilityActor } from "../responsibility.js";
 import { getDb } from "../db.js";
-import { entityRefs, resolveId, resolveSessionRef } from "../entity-refs.js";
+import { resolveId, resolveSessionRef } from "../entity-refs.js";
 import { navigateToSession } from "../navigate.js";
 import {
   readPidStarts,
@@ -11,16 +11,12 @@ import {
   type SessionListOptions,
   type SessionUpdate,
 } from "../registry.js";
-import { linkSessionToLedgerIssue } from "../ledger/operational-links.js";
-import type { RepoScanner } from "../repo-scanner.js";
 import type { ResponseLike, RouteRegistrar } from "../server.js";
 import type { SessionStatus } from "../types.js";
 import { checkSessionIdentity } from "../identity/session-mismatch.js";
 import type { Db } from "../db.js";
 import {
   resolveSessionAlias,
-  sessionAliasIds,
-  sessionLinkKey,
   type SessionAliasResolution,
 } from "../session-liveness.js";
 import {
@@ -34,6 +30,7 @@ import {
 import { readBody, sendJson } from "./http.js";
 import { issueProgressByIssue } from "../ledger/issue-work-state.js";
 import type { SessionOverview, SessionOverviewIssue } from "../contracts.js";
+import { WORK_UNIT_HOLDERS_SQL } from "../work-unit-holders.js";
 
 function parseStatus(value: string | undefined): SessionStatus | undefined {
   if (value === "active" || value === "ended" || value === "dead") {
@@ -42,49 +39,19 @@ function parseStatus(value: string | undefined): SessionStatus | undefined {
   return undefined;
 }
 
-function resolveCanonicalRepoId(
-  repoScanner: RepoScanner | undefined,
-  repoId: string,
-  repoName?: string | null,
-  _issueId?: string,
-): string {
-  if (!repoScanner) return repoId;
-  const direct = repoScanner.getRepoById(repoId);
-  if (direct?.exists) return direct.id;
-  const byName = repoName ? repoScanner.getRepoById(repoName) : null;
-  if (byName?.exists) return byName.id;
-  // Stripped-dot basename fallback: handles ".dotfiles" → "dotfiles"
-  const stripped = repoId.replace(/^\.+/, '');
-  if (stripped !== repoId) {
-    const db = getDb();
-    const row = db.prepare(
-      "SELECT id FROM work_repos WHERE id = ? OR name = ? LIMIT 1"
-    ).get(stripped, stripped) as { id: string } | undefined;
-    if (row) return row.id;
-  }
-  return repoId;
-}
-
-type OverviewIssueRow = Omit<SessionOverviewIssue, "link_types" | "work_units" | "claimed" | "children"> & {
-  link_types: string | null;
-  work_units: string | null;
+type OverviewIssueRow = Omit<SessionOverviewIssue, "work_units" | "claimed" | "children"> & {
+  work_units: string;
   active: number;
 };
 
 /**
- * The issues `own` links to and the issues `family` holds work units for, one
- * row each with its work units nested: issues with an open or committed work
- * unit first, then by last activity, newest first.
+ * The issues `family` held work units for, one row each with its work units
+ * nested: issues with an open or committed work unit first, then by last
+ * activity, newest first.
  */
-function sessionOverviewIssues(db: Db, own: readonly string[], family: readonly string[]): SessionOverviewIssue[] {
+function sessionOverviewIssues(db: Db, family: readonly string[]): SessionOverviewIssue[] {
   const rows = db.prepare(`
-    WITH links AS (
-      SELECT issue_id, json_group_array(DISTINCT link_type) AS link_types,
-             MIN(created_at) AS created_at, MAX(last_seen_at) AS last_seen_at
-        FROM ledger_session_issue_links
-       WHERE session_id IN (SELECT value FROM json_each(?1))
-       GROUP BY issue_id
-    ), units AS (
+    WITH units AS (
       SELECT ledger_issue_id AS issue_id,
              json_group_array(json_object('id', id, 'repo_id', repo_id, 'branch', branch, 'kind', kind,
                'state', state, 'created_at', created_at) ORDER BY created_at DESC, id) AS work_units,
@@ -93,38 +60,27 @@ function sessionOverviewIssues(db: Db, own: readonly string[], family: readonly 
              MIN(created_at) AS created_at
         FROM work_units
        WHERE ledger_issue_id IS NOT NULL
-         AND (json_extract(assignment_target_json, '$.agent_ref') IN (SELECT value FROM json_each(?2))
-           OR assigned_session_id IN (SELECT value FROM json_each(?2))
-           OR provider_session_id IN (SELECT value FROM json_each(?2))
-           OR worker_provider_session_id IN (SELECT value FROM json_each(?2)))
+         AND id IN (SELECT work_unit_id FROM (${WORK_UNIT_HOLDERS_SQL}) WHERE session_key IN (SELECT value FROM json_each(?1)))
        GROUP BY ledger_issue_id
-    ), touched AS (
-      SELECT issue_id FROM links UNION SELECT issue_id FROM units
     )
     SELECT i.id AS issue_id, i.short_id, i.title, i.kind, i.status, i.resolution,
-           l.link_types, l.last_seen_at, MIN(COALESCE(l.created_at, u.created_at), COALESCE(u.created_at, l.created_at)) AS created_at,
-           u.work_units, COALESCE(u.active, 0) AS active
-      FROM touched t
-      JOIN ledger_issues i ON i.id = t.issue_id AND i.deleted_at IS NULL
-      LEFT JOIN links l ON l.issue_id = t.issue_id
-      LEFT JOIN units u ON u.issue_id = t.issue_id
-     ORDER BY active DESC,
-              MAX(COALESCE(l.last_seen_at, l.created_at, 0), COALESCE(u.active_at, 0)) DESC,
-              i.short_id ASC
-  `).all(JSON.stringify(own), JSON.stringify(family)) as OverviewIssueRow[];
+           u.created_at, u.work_units, u.active
+      FROM units u
+      JOIN ledger_issues i ON i.id = u.issue_id AND i.deleted_at IS NULL
+     ORDER BY u.active DESC, u.active_at DESC, i.short_id ASC
+  `).all(JSON.stringify(family)) as OverviewIssueRow[];
   const progress = issueProgressByIssue(db, rows.map((row) => row.issue_id));
   return rows.map(({ active: _active, ...row }) => ({
     ...row,
     ...progress.get(row.issue_id)!,
-    link_types: row.link_types ? JSON.parse(row.link_types) as string[] : [],
-    work_units: row.work_units ? JSON.parse(row.work_units) as SessionOverviewIssue["work_units"] : [],
+    work_units: JSON.parse(row.work_units) as SessionOverviewIssue["work_units"],
   }));
 }
 
 function sessionOverview(db: Db, resolution: SessionAliasResolution): SessionOverview {
   const session = summarizeResolvedSession(db, resolution);
   const children = sessionDescendants(db, session.id);
-  const issues = sessionOverviewIssues(db, sessionAliasIds(resolution), sessionFamilyAliasIds(resolution, children.items));
+  const issues = sessionOverviewIssues(db, sessionFamilyAliasIds(resolution, children.items));
 
   return {
     as_of: Date.now(),
@@ -166,7 +122,6 @@ function resolveSessionId(id: string, res: ResponseLike): string | null {
 export function registerSessionRoutes(
   server: RouteRegistrar,
   registry: SessionRegistry = new SessionRegistry(getDb()),
-  repoScanner?: RepoScanner,
 ): void {
   server.post("/api/sessions/register", async (req, res) => {
     const payload = readBody<SessionInput>(req);
@@ -436,104 +391,6 @@ export function registerSessionRoutes(
     }
     sendJson(res, 200, { ok: true });
   }, { operation: { id: "post:/api/sessions/:id/kill", effects: ["process:external"], requestSchema: null, reportingCategory: "sessions" }, fileRpc: "deny" });
-
-  // POST /api/sessions/:id/issues — link a session to an issue. The session is
-  // any alias resolveSessionAlias resolves; the link is keyed on
-  // sessionLinkKey and never creates a sessions row (issue 2043af5).
-  server.post("/api/sessions/:id/issues", (req, res) => {
-    const caller = req.ambient_identity ? responsibilityActor(req) : null;
-    const rawSessionId = caller?.kind === "agent" && req.params.id === req.ambient_identity?.agent_id ? caller.session_id : req.params.id;
-    if (!rawSessionId) {
-      sendJson(res, 400, { error: "Missing session id" });
-      return;
-    }
-    const body = readBody<{ issue_id?: string; repo_id?: string; repo_name?: string }>(req);
-    if (!body.issue_id || !body.repo_id) {
-      sendJson(res, 400, { error: "Missing issue_id or repo_id" });
-      return;
-    }
-    const db = getDb();
-    const resolution = resolveSessionAlias(db, rawSessionId);
-    if (!resolution) {
-      sendJson(res, 409, {
-        error: "Mandible has no session row, console session, or ingested provider transcript for this id yet.",
-        code: "provider_session_not_ingested",
-        provider_session_id: rawSessionId,
-        retryable: true,
-      });
-      return;
-    }
-    const sessionId = sessionLinkKey(resolution);
-    const canonicalRepoId = resolveCanonicalRepoId(repoScanner, body.repo_id, body.repo_name, body.issue_id);
-    const now = Date.now();
-    const link = linkSessionToLedgerIssue(db, {
-      session_id: sessionId,
-      issue_ref: body.issue_id,
-      repo_ref: canonicalRepoId,
-      now,
-    });
-    if (!link.ok) {
-      if (link.error === "ambiguous") {
-        sendJson(res, 409, {
-          error: `Issue ref '${body.issue_id}' matches several ledger issues in repo '${canonicalRepoId}'.`,
-          code: "issue_ambiguous",
-          matches: link.matches ?? [],
-        });
-      } else if (link.error === "not_found") {
-        sendJson(res, 404, {
-          error: `No ledger issue matches '${body.issue_id}' in repo '${canonicalRepoId}'.`,
-          code: "issue_not_found",
-        });
-      } else {
-        sendJson(res, 503, { error: "The issue ledger is unavailable.", code: "ledger_unavailable" });
-      }
-      return;
-    }
-
-    // Issue 499c148 — linking a session to an issue is an authenticated client
-    // claiming that session's work, so it is a natural second checkpoint.
-    const identityWarning = resolution.mandible_session_id
-      ? checkSessionIdentity(db, resolution.mandible_session_id, req.client_identity)
-      : null;
-
-    sendJson(res, 200, {
-      session_id: sessionId,
-      issue_id: body.issue_id,
-      repo_id: canonicalRepoId,
-      created_at: now,
-      ledger_issue_id: link.issue_id,
-      identity_warning: identityWarning,
-    });
-  }, { operation: { id: "post:/api/sessions/:id/issues", effects: ["process:external"], requestSchema: null, reportingCategory: "sessions" }, fileRpc: "allow",
-    refs: { params: { id: entityRefs.session } } });
-
-  // GET /api/sessions/:id/issues — the issues linked to a session under any of
-  // its aliases.
-  server.get("/api/sessions/:id/issues", (req, res) => {
-    const rawSessionId = req.params.id;
-    if (!rawSessionId) {
-      sendJson(res, 400, { error: "Missing session id" });
-      return;
-    }
-    const db = getDb();
-    const resolution = resolveSessionAlias(db, rawSessionId);
-    if (!resolution) {
-      sendJson(res, 404, { error: "Session not found", code: "session_not_found" });
-      return;
-    }
-    const aliases = sessionAliasIds(resolution);
-    const links = db.prepare(
-      `SELECT l.session_id, i.short_id AS issue_id, COALESCE(NULLIF(p.project_key, ''), p.id) AS repo_id,
-              l.issue_id AS ledger_issue_id, l.created_at
-       FROM ledger_session_issue_links l
-       JOIN ledger_issues i ON i.id = l.issue_id
-       JOIN ledger_projects p ON p.id = i.project_id
-       WHERE l.session_id IN (${aliases.map(() => "?").join(", ")})
-       ORDER BY l.created_at ASC`
-    ).all(...aliases);
-    sendJson(res, 200, links);
-  }, { operation: { id: "get:/api/sessions/:id/issues", effects: ["ledger:read"], requestSchema: null, reportingCategory: null }, fileRpc: "allow",
-    refs: { params: { id: entityRefs.session } } });
 
 }
 

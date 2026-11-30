@@ -170,46 +170,6 @@ export function linkWorkUnitToLedgerIssue(
   return { ok: true, issue_id: resolved.issue_id, project_id: resolved.project_id };
 }
 
-export function linkSessionToLedgerIssue(
-  db: Db,
-  input: { session_id: string; issue_ref: string; repo_ref: string; link_type?: string } & LinkOptions,
-): OperationalLinkResult {
-  if (!ledgerOperationalLinksAvailable(db) || !tableExists(db, "ledger_session_issue_links")) {
-    return { ok: false, error: "unavailable", source_table: "ledger_session_issue_links", source_id: input.session_id };
-  }
-  const resolved = resolveOperationalIssueRef(db, input.issue_ref, input.repo_ref);
-  if (!resolved.ok) {
-    return linkError("ledger_session_issue_links", input.session_id, input.issue_ref, input.repo_ref, resolved);
-  }
-  const now = input.now ?? Date.now();
-  const linkType = input.link_type ?? "worked_on";
-  db.prepare(
-    `INSERT INTO ledger_session_issue_links (
-      session_id, issue_id, link_type, source, created_at, last_seen_at, metadata_json
-    ) VALUES (?, ?, ?, ?, ?, ?, ?)
-    ON CONFLICT(session_id, issue_id, link_type) DO UPDATE SET
-      last_seen_at = excluded.last_seen_at,
-      metadata_json = excluded.metadata_json`,
-  ).run(
-    input.session_id,
-    resolved.issue_id,
-    linkType,
-    input.source ?? "session",
-    now,
-    now,
-    JSON.stringify({ legacy_issue_id: input.issue_ref, repo_id: input.repo_ref, ...(input.metadata ?? {}) }),
-  );
-  maybeRecordLinkEvent(db, input.recordEvent, {
-    entity_type: "session",
-    entity_id: input.session_id,
-    event_type: "session.issue_linked",
-    source: "session",
-    project_id: resolved.project_id,
-    payload: { session_id: input.session_id, issue_id: resolved.issue_id, link_type: linkType },
-  });
-  return { ok: true, issue_id: resolved.issue_id, project_id: resolved.project_id };
-}
-
 export function linkAuthRequestToLedgerIssue(
   db: Db,
   input: { auth_request_id: string; issue_ref: string; repo_ref?: string | null; link_type?: string } & LinkOptions,
@@ -897,7 +857,7 @@ function maybeRecordLinkEvent(
     entity_type: string;
     entity_id: string;
     event_type: string;
-    source: "work_unit" | "session" | "auth_queue";
+    source: "work_unit" | "auth_queue";
     project_id: string;
     payload: Record<string, unknown>;
   },

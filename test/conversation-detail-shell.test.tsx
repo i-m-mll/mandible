@@ -195,7 +195,6 @@ function mockConversationDetail(
   vi.spyOn(api, 'getConversationControl').mockResolvedValue(control);
   vi.spyOn(api, 'getConversationWindow').mockResolvedValue(positionPayload(scopedConversation, blocks));
   vi.spyOn(api, 'listWorkflows').mockResolvedValue([]);
-  vi.spyOn(api, 'getSessionIssues').mockResolvedValue([]);
   return scopedConversation;
 }
 

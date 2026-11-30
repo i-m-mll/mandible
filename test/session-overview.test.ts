@@ -152,39 +152,31 @@ describe("GET /api/sessions/:id/overview", () => {
     expect(conversationForkOrigin(db, "main-row")).toBeNull();
   });
 
-  it("lists each touched issue once with its work units nested, issues being worked first, then by recency", async () => {
+  it("lists each issue the family held a work unit for once, issues being worked first, then by recency", async () => {
     conversation({ id: "p-row", session_id: PARENT });
     conversation({ id: "c-row", session_id: CHILD, parent: { row: "p-row", session_id: PARENT } });
     conversation({ id: "g-row", session_id: GRANDCHILD, parent: { row: "c-row", session_id: CHILD } });
     const project = insertRawLedgerProject(db, { name: "mandible" });
-    for (const id of ["aaaaaaa1", "bbbbbbb1", "ccccccc1", "ddddddd1", "eeeeeee1"]) insertRawLedgerIssue(db, { id, projectId: project });
-    const link = db.prepare(`INSERT INTO ledger_session_issue_links (session_id, issue_id, link_type, created_at, last_seen_at)
-      VALUES (?, ?, ?, ?, ?)`);
-    link.run(`agent:codex:${PARENT}`, "aaaaaaa1", "worked_on", 100, 3000);
-    link.run(`agent:codex:${PARENT}`, "aaaaaaa1", "coordinates", 200, 2500);
-    link.run(`agent:codex:${PARENT}`, "bbbbbbb1", "worked_on", 100, 5000);
-    link.run(`agent:codex:${PARENT}`, "ddddddd1", "worked_on", 100, 1000);
-    link.run(`agent:codex:${CHILD}`, "eeeeeee1", "worked_on", 100, 9000);
+    for (const id of ["bbbbbbb1", "ccccccc1", "ddddddd1", "eeeeeee1"]) insertRawLedgerIssue(db, { id, projectId: project });
     const unit = db.prepare(`INSERT INTO work_units (id, issue_id, ledger_issue_id, repo_id, branch, kind, state, worker_provider_session_id, created_at)
       VALUES (?, ?, ?, 'mandible', ?, 'feature', ?, ?, ?)`);
     unit.run("wu-grandchild", "ccccccc", "ccccccc1", "feature/c", "committed", GRANDCHILD, 2000);
     unit.run("wu-old", "ddddddd", "ddddddd1", "feature/d-old", "abandoned", PARENT, 800);
     unit.run("wu-child", "ddddddd", "ddddddd1", "feature/d", "open", CHILD, 900);
     unit.run("wu-stranger", "bbbbbbb", "bbbbbbb1", "feature/b", "open", "unrelated-session", 4000);
+    unit.run("wu-handed", "eeeeeee", "eeeeeee1", "feature/e", "resolved", "unrelated-session", 3000);
+    db.prepare(`INSERT INTO responsibility_events (id, entity_kind, entity_id, prior_session_id, new_session_id, generation, reason, occurred_at)
+      VALUES ('handoff', 'work_unit', 'wu-handed', ?, 'unrelated-session', 2, 'Handoff', 3100)`).run(`agent:codex:${PARENT}`);
 
     const { body } = await overview(PARENT);
 
-    expect(body).not.toHaveProperty("linked_issues");
-    expect(body).not.toHaveProperty("work_units");
-    expect(body.issues.items.map((issue: any) => issue.issue_id)).toEqual(["ccccccc1", "ddddddd1", "bbbbbbb1", "aaaaaaa1"]);
-    const [reached, worked, , linked] = body.issues.items;
-    expect(reached).toMatchObject({ short_id: "ccccccc", link_types: [], last_seen_at: null, claimed: true });
+    expect(body.issues.items.map((issue: any) => issue.issue_id)).toEqual(["ccccccc1", "ddddddd1", "eeeeeee1"]);
+    const [reached, worked] = body.issues.items;
+    expect(reached).toMatchObject({ short_id: "ccccccc", claimed: true });
     expect(reached.work_units).toEqual([
       { id: "wu-grandchild", repo_id: "mandible", branch: "feature/c", kind: "feature", state: "committed", created_at: 2000 },
     ]);
     expect(worked.work_units.map((unit: any) => [unit.id, unit.state])).toEqual([["wu-child", "open"], ["wu-old", "abandoned"]]);
-    expect(linked.link_types.sort()).toEqual(["coordinates", "worked_on"]);
-    expect(linked).toMatchObject({ last_seen_at: 3000, work_units: [] });
   });
 
   it.each(["ingestion", "backfill"] as const)("gives each Claude subagent its spawn description and model, recorded by %s", async (path_) => {

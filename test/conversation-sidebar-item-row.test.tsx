@@ -153,7 +153,6 @@ describe('conversation sidebar labeled-item rows', () => {
       positionWindow(serverRows.find((row) => row.id === id) ?? conversation)
     ));
     vi.spyOn(api, 'listWorkflows').mockResolvedValue([]);
-    vi.spyOn(api, 'getSessionIssues').mockResolvedValue([]);
 
     const renderView = () => render(
       <ConversationsView
@@ -188,7 +187,6 @@ describe('conversation sidebar labeled-item rows', () => {
     vi.spyOn(api, 'getConversationSidebar').mockResolvedValue(sidebarResponse([navigable]));
     vi.spyOn(api, 'getConversationWindow').mockResolvedValue(positionWindow(navigable));
     vi.spyOn(api, 'listWorkflows').mockResolvedValue([]);
-    vi.spyOn(api, 'getSessionIssues').mockResolvedValue([]);
     const openExternally = vi.spyOn(api, 'openConversationExternally').mockResolvedValue();
 
     render(
@@ -231,7 +229,6 @@ describe('conversation sidebar labeled-item rows', () => {
       positionWindow(serverRows.find((row) => row.id === id) ?? conversation)
     ));
     vi.spyOn(api, 'listWorkflows').mockResolvedValue([]);
-    vi.spyOn(api, 'getSessionIssues').mockResolvedValue([]);
     const updateConversation = vi.spyOn(api, 'updateConversation');
     let savedSidebarOrder: api.SidebarOrderPreferenceValue = {
       pins: { chat: [existingPinnedConversation.id] }, briefingTopLevelIds: null, projectOrder: [], categories: {}, sorts: {},

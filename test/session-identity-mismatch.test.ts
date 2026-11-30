@@ -11,9 +11,7 @@ import { setDb, type Db } from "../src/db.js";
 import { Router } from "../src/server.js";
 import { registerSessionRoutes } from "../src/routes/sessions.js";
 import { SessionRegistry } from "../src/registry.js";
-import { addProject } from "../src/ledger/project-registry.js";
-import { LedgerStore } from "../src/ledger/store.js";
-import { SYSTEM_ACTOR, migratedMemoryDb } from "./helpers/ledger-fixtures.js";
+import { migratedMemoryDb } from "./helpers/ledger-fixtures.js";
 import { ClientAuthenticator } from "../src/client-auth/authenticator.js";
 import { addBinding, createUser, setupOperator } from "../src/users/store.js";
 import {
@@ -150,24 +148,6 @@ describe("session identity mismatch detection", () => {
   // The case the flag exists for: the app is untouched and the token is still
   // wrong; the binding merely stopped resolving. Clearing here would be the
   // regression the transition rule must not cause.
-
-  it("checks identity when an authenticated client links a session to an issue", async () => {
-    await register(agentToken);
-    const project = addProject(db, { project_key: "mandible", display_name: "Mandible" });
-    const issue = new LedgerStore(db).createIssue({ ...SYSTEM_ACTOR, project_id: project.id, title: "Linked" });
-
-    const response = await router.invoke({
-      method: "POST",
-      url: "/api/sessions/claude-session/issues",
-      body: { issue_id: issue.id, repo_id: "mandible" },
-      credential: operatorToken,
-      transport: "http",
-    });
-
-    expect(response.status).toBe(200);
-    expect((response.body as { identity_warning: Record<string, unknown> | null }).identity_warning)
-      .toMatchObject({ code: "client_session_identity_mismatch" });
-  });
 
   // The listing reads every row's flag in one batched statement, so it has to
   // keep them attached to the right sessions: flagged, clean, and console rows

@@ -11,7 +11,7 @@ import {
   buildLedgerIssueProjection,
   getLedgerGraphFilterOptions,
 } from "../src/ledger/graph-adapter.js";
-import { linkAuthRequestToLedgerIssue, linkSessionToLedgerIssue } from "../src/ledger/operational-links.js";
+import { linkAuthRequestToLedgerIssue } from "../src/ledger/operational-links.js";
 import { resolveProjectForCheckout } from "../src/ledger/projects.js";
 import { LedgerStore } from "../src/ledger/store.js";
 import type { GraphNode } from "../src/types.js";
@@ -72,6 +72,14 @@ function insertSession(id: string, status: string): void {
   ).run(id, status, path.join(tempDir, "repo"));
 }
 
+/** A work unit on `issueId` held by the session `sessionId`. */
+function insertHeldWorkUnit(sessionId: string, issueId: string): void {
+  db.prepare(
+    `INSERT INTO work_units (id, issue_id, repo_id, ledger_issue_id, responsibility_session_id, created_at)
+     VALUES (?, ?, 'repo', ?, ?, 1)`,
+  ).run(`wu-${sessionId}`, issueId, issueId, sessionId);
+}
+
 function insertAuthRequest(id: string, repo: string): void {
   const now = Date.now();
   db.prepare(
@@ -125,16 +133,8 @@ describe("ledger graph projection", () => {
     });
     insertSession("sess_live", "active");
     insertSession("sess_dead", "dead");
-    linkSessionToLedgerIssue(db, {
-      session_id: "sess_live",
-      issue_ref: "chi1234",
-      repo_ref: checkout.checkout.root,
-    });
-    linkSessionToLedgerIssue(db, {
-      session_id: "sess_dead",
-      issue_ref: "chi1234",
-      repo_ref: checkout.checkout.root,
-    });
+    insertHeldWorkUnit("sess_live", child.id);
+    insertHeldWorkUnit("sess_dead", child.id);
 
     const projection = buildLedgerIssueProjection(db, { mode: "issue", status: "all" });
 
@@ -251,7 +251,7 @@ describe("graph route", () => {
       const issue = createIssue(store, projectId, `lnk${String(index).padStart(4, "0")}`, `Linked ${index}`);
       store.addComment(issue.id, { ...SYSTEM_ACTOR, body: `note ${index}`, author_display: "Codex", actor_type: "agent", source: "session" });
       insertSession(`sess_${index}`, "dead");
-      linkSessionToLedgerIssue(db, { session_id: `sess_${index}`, issue_ref: issue.id, repo_ref: root });
+      insertHeldWorkUnit(`sess_${index}`, issue.id);
     }
   }
 

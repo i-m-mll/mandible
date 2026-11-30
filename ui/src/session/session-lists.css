@@ -25,7 +25,7 @@
   display: inline-flex;
 }
 
-.session-list__row--agent {
+.session-list__row--nested {
   padding-inline-start: calc(var(--session-list-depth, 0) * 16px);
 }
 
