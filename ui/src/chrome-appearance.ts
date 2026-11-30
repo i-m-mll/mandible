@@ -113,7 +113,7 @@ export function chromeAppearanceFrameStyles(themes: Readonly<ChromeAppearanceThe
     styles[`--app-chrome-${theme}-tint-percentage`] = `${number((1 - parameters.glassTransparency) * 100)}%`;
     styles[`--app-shadow-${theme}-width`] = `${number(parameters.widthPx)}px`;
     styles[`--app-shadow-${theme}-linear`] = [...samples].reverse().map(({ distancePx, alpha }) => `${color(alpha)} ${number(parameters.widthPx - distancePx)}px`).join(', ');
-    styles[`--app-shadow-${theme}-radial`] = `transparent var(--radius-chat-surface), ${samples.map(({ distancePx, alpha }) => `${color(alpha)} calc(var(--radius-chat-surface) + ${number(distancePx)}px)`).join(', ')}`;
+    styles[`--app-shadow-${theme}-radial`] = `transparent var(--shell-inset-radius), ${samples.map(({ distancePx, alpha }) => `${color(alpha)} calc(var(--shell-inset-radius) + ${number(distancePx)}px)`).join(', ')}`;
   }
   return styles;
 }

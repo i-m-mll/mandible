@@ -7,7 +7,6 @@
   --app-boundary-shadow-gradient-stops: var(--app-shadow-dark-linear);
   --app-boundary-shadow-radial-stops: var(--app-shadow-dark-radial);
   --shell-rail-width: var(--app-rail-width);
-  --shell-inset-radius: var(--radius-chat-surface);
   --shell-inset-shadow: none;
   --app-frame-controls-offset: var(--space-3);
   flex: 1;
@@ -107,7 +106,7 @@
   box-sizing: border-box;
   border-top: 1px solid var(--app-boundary-line-color);
   border-left: 1px solid var(--app-boundary-line-color);
-  border-top-left-radius: var(--radius-chat-surface);
+  border-top-left-radius: var(--shell-inset-radius);
   z-index: calc(var(--z-app-subdivision) + 1);
   pointer-events: none;
 }
@@ -121,7 +120,7 @@
 /* Isolation keeps the negative shadow above the frame material and below
  * normal content. The disjoint layers meet at the rounded edge's tangents. */
 .app-frame::after {
-  --app-boundary-shadow-outer-radius: calc(var(--radius-chat-surface) + var(--app-boundary-shadow-paint-width));
+  --app-boundary-shadow-outer-radius: calc(var(--shell-inset-radius) + var(--app-boundary-shadow-paint-width));
   content: '';
   grid-column: 2;
   grid-row: 2;
