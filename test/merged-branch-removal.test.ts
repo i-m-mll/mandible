@@ -31,12 +31,23 @@ import {
 } from "./helpers/auth-queue-fixtures.js";
 import { createMigratedDb } from "./helpers/ledger-fixtures.js";
 import { launchPreview } from "./helpers/preview-fixture.js";
+import { expectPrivatePaths } from "./helpers/private-paths.js";
 import { testRuntimeRoot } from "./helpers/runtime-isolation.js";
 import { waitUntil } from "./helpers/wait-until.js";
 
 vi.mock("../src/trash-service.js", async (actual) => {
   const module = await actual<typeof import("../src/trash-service.js")>();
   return { ...module, trashBranch: vi.fn(module.trashBranch) };
+});
+
+// A private ledger may only judge previews outside the default cache, and the
+// database guard refuses the default ledger to a test's child processes. So the
+// real slices here cover the cache that MANDIBLE_PREVIEW_BASE_DIR names.
+vi.mock("../src/generated-storage.js", async (actual) => {
+  const module = await actual<typeof import("../src/generated-storage.js")>();
+  const generatedStorageSliceRunner: typeof module.generatedStorageSliceRunner = options =>
+    module.generatedStorageSliceRunner({ ...options, cache: path.dirname(process.env.MANDIBLE_PREVIEW_BASE_DIR!), previews: true });
+  return { ...module, generatedStorageSliceRunner };
 });
 
 const HEAD = "feature/x";
@@ -47,11 +58,11 @@ let home: string;
 
 beforeEach(() => {
   home = fs.mkdtempSync(path.join(testRuntimeRoot, "removal-"));
-  // Bun keeps os.homedir() as it was at start, so the paths derived from it are set beside HOME.
   vi.stubEnv("HOME", home);
   vi.stubEnv("MANDIBLE_HOME", path.join(home, "mandible-home"));
   vi.stubEnv("MANDIBLE_DB", path.join(home, "mandible-home", "mandible.db"));
-  vi.stubEnv("MANDIBLE_PREVIEW_BASE_DIR", path.join(home, ".cache", "mandible", "previews"));
+  vi.stubEnv("MANDIBLE_PREVIEW_BASE_DIR", path.join(home, "cache", "previews"));
+  expectPrivatePaths(process.env.MANDIBLE_DB!, home);
   fs.mkdirSync(path.join(home, "mandible-home"));
   db = createMigratedDb({ path: path.join(home, "mandible-home", "mandible.db"),
     operator: { slug: "auth-test-operator", display_name: "Auth Test Operator" }, now: 1 });
@@ -210,6 +221,26 @@ describe("merged-branch removal", () => {
       storage.enqueue();
       await waitUntil(() => results(id)[name] === "removed", "the branch to be removed");
       expect([branchExists(name), fs.existsSync(landed.worktree), fs.existsSync(preview.root), preview.running()]).toEqual([false, false, false, false]);
+    } finally {
+      await queue.dispose();
+    }
+  });
+
+  it("keeps the branch and its unused preview in the default cache when the ledger is private", async () => {
+    vi.stubEnv("MANDIBLE_PREVIEW_BASE_DIR", undefined);
+    expectPrivatePaths(db.name, home);
+    const landed = lane("preview");
+    const preview = await launchPreview({ root: previewPaths(landed.branch).root, ...landed, idleMs: 3 * 60 * 60_000 });
+    const metadata = () => fs.readFileSync(path.join(preview.root, "metadata.json"), "utf8");
+    const before = metadata();
+    const queue = new AuthQueue({ db, hookManager: createNoopHookManager(), backgroundMaintenance: false });
+    try {
+      const id = await merge(queue);
+      await queue.drainFinalizers();
+      expect(results(id)).toEqual({ [HEAD]: "removed", [landed.branch]: "kept trash_refused" });
+      await expect(trashBranch(db, { project: "removal-test", branch: landed.branch, reason: "merged", merged_into: "main", inferred: true }))
+        .rejects.toMatchObject({ code: "preview_unsettled", message: expect.stringContaining("may not judge") });
+      expect([branchExists(landed.branch), fs.existsSync(landed.worktree), preview.running(), metadata()]).toEqual([true, true, true, before]);
     } finally {
       await queue.dispose();
     }

@@ -25,6 +25,8 @@ import { waitUntil } from "./helpers/wait-until.js";
 import { useCommandProbe } from "./helpers/event-loop-blocking.js";
 import { holdLock } from "./helpers/lock-holder.js";
 import { launchPreview } from "./helpers/preview-fixture.js";
+import { expectPrivatePaths } from "./helpers/private-paths.js";
+import { testRuntimeRoot } from "./helpers/runtime-isolation.js";
 import { previewPaths } from "../scripts/preview-custody.mjs";
 
 function git(cwd: string, args: string[]): string {
@@ -56,6 +58,7 @@ describe.sequential("trash custody", () => {
     vi.stubEnv("MANDIBLE_PREVIEW_BASE_DIR", path.join(tempDir, "preview-cache"));
     vi.stubEnv("MANDIBLE_HOME", path.join(tempDir, "mandible-home"));
     vi.stubEnv("MANDIBLE_DB", path.join(tempDir, "mandible-home", "mandible.db"));
+    expectPrivatePaths(process.env.MANDIBLE_DB!, tempDir, testRuntimeRoot);
     repoRoot = path.join(tempDir, "repo");
     featureWorktree = path.join(repoRoot, "worktrees", "feature-trash");
     fs.mkdirSync(repoRoot, { recursive: true });

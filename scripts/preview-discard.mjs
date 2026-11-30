@@ -1,10 +1,10 @@
 import fs from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
 import { createHash } from 'node:crypto';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { localApiSocketPath } from '../src/local-api-socket.ts';
+import { getMandibleHome as mandibleHome, getUserHome } from '../src/platform-paths.ts';
 import { executionOutboxDir } from '../src/session-execution-outbox.ts';
 import { withInstallationGatewayLock } from './lifecycle-lock.mjs';
 import { saveOwnedMetadata, ownedRunIdentityMatches, inspectRunConsumers, processIdentity } from './owned-run.mjs';
@@ -311,11 +311,7 @@ export function localSessionAuthorityDir(home = mandibleHome()) {
   return path.join(home, "config", "local-sessions");
 }
 
-export function mandibleHome() {
-  return process.env.MANDIBLE_HOME?.trim()
-    ? path.resolve(expandHome(process.env.MANDIBLE_HOME.trim()))
-    : path.join(os.homedir(), ".mandible");
-}
+export { mandibleHome };
 
 export function readPidFile(filePath) {
   try {
@@ -349,8 +345,8 @@ export function isPathWithin(parentPath, candidatePath) {
 }
 
 export function expandHome(value) {
-  if (value === "~") return os.homedir();
-  if (value.startsWith("~/")) return path.join(os.homedir(), value.slice(2));
+  if (value === "~") return getUserHome();
+  if (value.startsWith("~/")) return path.join(getUserHome(), value.slice(2));
   return value;
 }
 

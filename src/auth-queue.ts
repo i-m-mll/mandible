@@ -122,7 +122,7 @@ import {
 import { canonicalRepoKeyForPath, observeRepoIdentities, RepoIdentityReadSetChanged, requestRepoMatcher, type RepoIdentityObservation, type RequestRepoMatcher } from "./repo-identity.js";
 import { REMOVE_MERGED_BRANCHES_STEP } from "./notices/contract.js";
 import { RETRIED_KEPT_REASONS, awaitsPreviewDiscard, checkoutTopLevel, isRetriedKeptBranch, listLandedBranches, removeLandedBranch, type BranchRemoval, type MergeLanding } from "./merged-branch-removal.js";
-import { findMissingWorktrees } from "../scripts/preview-custody.mjs";
+import { findMissingWorktrees, previewLedgerRefusal } from "../scripts/preview-custody.mjs";
 import { branchHasOwnCommits } from "./trash-service.js";
 import {
   auditProtectedBase,
@@ -1379,14 +1379,18 @@ export class AuthQueue {
   private generatedStorageMaintenance(): GeneratedStorageMaintenance {
     const incident = new GeneratedStorageIncident(this.db, authLog);
     const cache = join(getUserHome(), '.cache', 'mandible');
-    const runSlice = generatedStorageSliceRunner({ home: getMandibleHome(), cache, db: this.db.name });
+    const previews = join(cache, 'previews');
+    const binding = { home: getMandibleHome(), db: this.db.name };
+    const refusal = previewLedgerRefusal({ base: previews, home: binding.home, ledger: binding.db });
+    if (refusal) authLog('warn', 'preview_retention_disabled', { subsystem: 'auth', reason: refusal });
+    const runSlice = generatedStorageSliceRunner({ ...binding, cache, previews: refusal === null });
     return new GeneratedStorageMaintenance(runSlice, pass => {
       if (pass.rows.some(({ storage, action }) => storage === 'previews' && action === 'discard')) void this.removeBranches('discarded-preview');
       const found = incident.observe(pass);
       authLog('info', 'generated_storage_pass', { subsystem: 'auth', outcome: pass.outcome, slices: pass.slices, interrupted: pass.interrupted, duration_ms: pass.durationMs });
       if (found) authLog('warn', 'generated_storage_cleanup_pending', { subsystem: 'auth', ...found });
-    }, {
-      find: () => findMissingWorktrees(join(cache, 'previews')),
+    }, refusal ? null : {
+      find: () => findMissingWorktrees(previews),
       failed: error => authLog('error', 'preview_worktree_check_failed', { subsystem: 'auth', error: errorMessage(error) ?? String(error) }),
     });
   }

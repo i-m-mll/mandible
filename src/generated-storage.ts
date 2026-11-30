@@ -17,7 +17,7 @@ export type RunGeneratedStorageSlice = (cursor: StorageCursor | null, report: (e
 export type GeneratedStoragePass = GeneratedStorageOutcome & { slices: number; interrupted: number; durationMs: number };
 
 /** Runs one slice in its own process, so that its synchronous work never blocks the daemon. */
-export function generatedStorageSliceRunner({ home, cache, db, limitMs = STORAGE_SLICE_LIMIT_MS }: { home: string; cache: string; db: string; limitMs?: number }): RunGeneratedStorageSlice {
+export function generatedStorageSliceRunner({ home, cache, db, previews, limitMs = STORAGE_SLICE_LIMIT_MS }: { home: string; cache: string; db: string; previews: boolean; limitMs?: number }): RunGeneratedStorageSlice {
   const script = fileURLToPath(new URL('../scripts/generated-storage.mjs', import.meta.url));
   return async (cursor, report, signal) => {
     const decoder = new TextDecoder();
@@ -32,7 +32,7 @@ export function generatedStorageSliceRunner({ home, cache, db, limitMs = STORAGE
       catch (error) { malformed = error; }
     };
     try {
-      await runSupervisedCommand(process.execPath, ['--no-install', script, '--apply', '--previews', '--home', home, '--cache', cache, '--db', db,
+      await runSupervisedCommand(process.execPath, ['--no-install', script, '--apply', ...(previews ? ['--previews'] : []), '--home', home, '--cache', cache, '--db', db,
         ...(cursor ? ['--cursor', JSON.stringify(cursor)] : [])], { capture: true, timeout: limitMs, graceMs: 500, signal, onOutput });
     } catch (error) {
       const { timedOut, stderr } = error as { timedOut?: boolean; stderr?: string };
@@ -45,11 +45,13 @@ export function generatedStorageSliceRunner({ home, cache, db, limitMs = STORAGE
 /** The names of the ready previews whose worktree is gone, and what could not be examined. */
 export type FindMissingWorktrees = () => { missing: string[]; errors: unknown[] };
 
+export type PreviewWorktrees = { find: FindMissingWorktrees; failed: (error: unknown) => void };
+
 /**
  * Storage passes: at start, once an hour, and on request. Anything that makes
  * storage removable calls `enqueue`. Nothing announces that a preview's
  * worktree was removed, so a check every minute requests a pass when it finds
- * one newly gone. One pass runs at a time, and requests made during it
+ * one newly gone; with `worktrees` null there is no check. One pass runs at a time, and requests made during it
  * coalesce into one more. A pass continues from each slice's cursor, or after
  * the entry a slice was stopped on, until every class is covered. The next
  * pass reconciles again whatever this one left.
@@ -63,25 +65,28 @@ export class GeneratedStorageMaintenance {
   private missing: ReadonlySet<string> = new Set();
   private readonly controller = new AbortController();
   constructor(private readonly runSlice: RunGeneratedStorageSlice, private readonly observe: (pass: GeneratedStoragePass) => void,
-    private readonly worktrees: { find: FindMissingWorktrees; failed: (error: unknown) => void }) {}
+    private readonly worktrees: PreviewWorktrees | null) {}
 
   start(): void {
     if (this.stopped || this.hourly) return;
     this.hourly = setInterval(() => this.enqueue(), STORAGE_PASS_INTERVAL_MS);
     this.hourly.unref();
-    this.worktreeCheck = setInterval(() => this.checkWorktrees(), PREVIEW_WORKTREE_CHECK_MS);
-    this.worktreeCheck.unref();
+    const { worktrees } = this;
+    if (worktrees) {
+      this.worktreeCheck = setInterval(() => this.checkWorktrees(worktrees), PREVIEW_WORKTREE_CHECK_MS);
+      this.worktreeCheck.unref();
+    }
     this.enqueue();
   }
 
-  private checkWorktrees(): void {
+  private checkWorktrees(worktrees: PreviewWorktrees): void {
     try {
-      const { missing, errors } = this.worktrees.find();
+      const { missing, errors } = worktrees.find();
       const before = this.missing;
       this.missing = new Set(missing);
       if (missing.some(name => !before.has(name))) this.enqueue();
-      for (const error of errors) this.worktrees.failed(error);
-    } catch (error) { this.worktrees.failed(error); }
+      for (const error of errors) worktrees.failed(error);
+    } catch (error) { worktrees.failed(error); }
   }
 
   enqueue(): void {

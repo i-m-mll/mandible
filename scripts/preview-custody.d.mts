@@ -1,4 +1,5 @@
 export function previewBaseDir(override?: string | null): string;
+export function previewLedgerRefusal(binding: { base: string; home: string; ledger: string }): string | null;
 export function previewPaths(branch: string): { root: string; metadata: string };
 export function withPreviewLifecycle<T>(branch: string, operation: () => Promise<T>): Promise<T>;
 export type PreviewMetadata = { branch?: string; worktree?: string };

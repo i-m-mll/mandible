@@ -25,6 +25,7 @@ const isolatedValues: Record<string, string | undefined> = {
   MANDIBLE_USER_PREFERENCES_DIR: undefined,
   MANDIBLE_LOCAL_SESSION_AUTHORITY_DIR: undefined,
   MANDIBLE_CLI_CACHE_DIR: undefined,
+  MANDIBLE_PREVIEW_BASE_DIR: undefined,
   MANDIBLE_FILE_RPC_DIR: path.join(home, '.cache', 'mandible', 'agent-rpc'),
   MANDIBLE_SOCKET: undefined,
   MANDIBLE_DB: undefined,

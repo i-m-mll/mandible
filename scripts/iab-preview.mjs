@@ -174,10 +174,11 @@ async function createOrReusePreview(options) {
   const preview = previewPaths(branch);
   const sourceDb = path.resolve(expandHome(options.db ?? process.env.MANDIBLE_DB ?? DEFAULT_DB_PATH));
 
-  // The retention function decides whether the branch's existing entry is reused or replaced.
+  // The retention function decides whether a running entry is reused or replaced. Any other is replaced.
   const retain = retainFromLedger(path.join(mandibleHome(), 'mandible.db'));
   const current = inspectPreview(preview.root);
-  const reusable = !options.forceNew && current.state === 'running' && retain(current).keep;
+  const kept = current.state === 'running' && retain(current).keep;
+  const reusable = kept && !options.forceNew;
 
   if (options.dryRun) {
     const existing = !reusable ? null : await healthyExistingPreview(branch, {
@@ -272,7 +273,7 @@ async function createOrReusePreview(options) {
   }
   bunRuntime(repoRoot);
   if (current.state !== 'absent') {
-    const { keep, reason } = await options.preview.discard({ retain });
+    const { keep, reason } = await options.preview.discard(current.state === 'running' ? { retain } : {});
     if (keep) throw new Error(`A preview is already running at ${preview.root}, and ${reason}. Discard it before launching another.`);
   }
 

@@ -4,8 +4,8 @@ import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
 import Database from '../src/sqlite.ts';
 import { readLastInteraction } from '../src/preview-interaction.ts';
-import { previewPaths, previewServesBranch, repositoryOf, worktreeExists } from './preview-custody.mjs';
-import { PreviewDiscardInterruptedError, inspectPreview, withPreview } from './preview-discard.mjs';
+import { previewLedgerRefusal, previewPaths, previewServesBranch, repositoryOf, worktreeExists } from './preview-custody.mjs';
+import { PreviewDiscardInterruptedError, inspectPreview, mandibleHome, withPreview } from './preview-discard.mjs';
 import { failedRow } from './storage-pass.mjs';
 
 export const PREVIEW_USE_WINDOW_MS = 2 * 60 * 60 * 1000;
@@ -49,9 +49,18 @@ export function retainPreview(preview, db) {
     lastUsedAt: lastUsedAt(preview.root, metadata) }, Date.now());
 }
 
-/** `retainPreview` with the ledger at `file`, opened read-only and only for a running preview: no other needs it. */
+function assertLedgerMayJudge(binding) {
+  const refusal = previewLedgerRefusal(binding);
+  if (refusal) throw new Error(refusal);
+}
+
+/**
+ * `retainPreview` with the ledger at `file`, which must be allowed to judge the
+ * preview. It is opened read-only and only for a running preview: no other needs it.
+ */
 export function retainFromLedger(file) {
   return preview => {
+    assertLedgerMayJudge({ base: path.dirname(preview.root), home: mandibleHome(), ledger: file });
     if (preview.state !== 'running') return retainPreview(preview, null);
     const db = new Database(file, { readonly: true, fileMustExist: true });
     try { return retainPreview(preview, db); }
@@ -108,6 +117,7 @@ function entryNames(base) {
 
 /** The previews cache as a storage class. The daemon's pass never waits for the gateway lock. */
 export function previewStorage(base, { home, db, apply }) {
+  assertLedgerMayJudge({ base, home, ledger: db.name });
   const retain = preview => retainPreview(preview, db);
   const reconcile = async name => {
     const root = path.join(base, name);

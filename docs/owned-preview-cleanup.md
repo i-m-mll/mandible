@@ -24,9 +24,17 @@ Some use is not seen:
 
 The function is applied in three places:
 
-- **The daemon's storage pass** applies it to every entry of the previews cache. [Candidate acceptance](candidate-acceptance.md) describes when a pass runs. Only the production daemon's pass includes previews. Candidate acceptance runs a candidate's code before approval on the live home, ledger and cache, so its storage slice leaves them out. Every 60 seconds the daemon also looks for ready previews whose worktree has gone, and requests a pass when it finds one that was there at the last check. The end of the 2 hours, a stopped daemon and an interrupted launch have no event, so the hourly pass finds them.
+- **The daemon's storage pass** applies it to every entry of the previews cache. [Candidate acceptance](candidate-acceptance.md) describes when a pass runs. Only a daemon whose ledger may judge the cache includes previews in its passes. Candidate acceptance runs a candidate's code before approval on the live home, ledger and cache, so its storage slice leaves them out. Every 60 seconds the daemon also looks for ready previews whose worktree has gone, and requests a pass when it finds one that was there at the last check. The end of the 2 hours, a stopped daemon and an interrupted launch have no event, so the hourly pass finds them.
 - **Automatic branch removal** after a merge applies it to the branch's preview. When the preview is kept, so is the branch, with the reason `preview_in_use`. [Merged-branch removal](features/auth-queue.mdx#merged-branch-removal) describes the retry.
 - **A launch** applies it to the existing preview of its branch. A preview that would be discarded is replaced, not reused.
+
+`previewLedgerRefusal` in `scripts/preview-custody.mjs` decides whether a ledger may judge the previews in a cache. The default cache, `~/.cache/mandible/previews`, may only be judged with the home `~/.mandible` and its own `mandible.db`. Any ledger may judge a cache elsewhere. Paths are compared after links are resolved. When a ledger may not judge the cache:
+
+- A daemon logs `preview_retention_disabled` once. Its passes leave previews out, and it does not look for missing worktrees.
+- Automatic branch removal keeps both the branch and its preview, running or not. It records `trash_refused`.
+- A launch over a running preview is refused with the reason and leaves the preview as it was, also with `--force-new` or `--dry-run`. Other launches are not affected.
+
+Removing a branch by name, `iab-preview -- discard` and a refresh use no ledger, so this does not apply to them. An installation whose home is moved with `MANDIBLE_HOME` does not clean up its previews in the default cache, and its launch cannot judge an existing running root there; explicit discard still works.
 
 Removing a branch by name discards its preview whether or not it is in use. If the discard reports `busy`, `interrupted` or `cleanup-pending`, the removal is refused with that reason and can be repeated. A root that records no branch, or records another branch or repository, does not hold the branch.
 

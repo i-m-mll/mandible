@@ -1,25 +1,34 @@
 // @vitest-environment node
 import fs from "node:fs";
 import path from "node:path";
-import { spawn } from "node:child_process";
+import { execFileSync, spawn } from "node:child_process";
 import { once } from "node:events";
 import { pathToFileURL } from "node:url";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+import { AuthQueue } from "../src/auth-queue.js";
 import type { Db } from "../src/db.js";
-import { GeneratedStorageMaintenance, PREVIEW_WORKTREE_CHECK_MS, type GeneratedStoragePass } from "../src/generated-storage.js";
+import { GeneratedStorageMaintenance, PREVIEW_WORKTREE_CHECK_MS, generatedStorageSliceRunner, type GeneratedStoragePass, type RunGeneratedStorageSlice } from "../src/generated-storage.js";
 import SqliteDatabase from "../src/sqlite.js";
 import { createOwnedRun, saveOwnedMetadata } from "../scripts/owned-run.mjs";
 import { generatedStorage } from "../scripts/generated-storage.mjs";
-import { findMissingWorktrees } from "../scripts/preview-custody.mjs";
+import { main as launch } from "../scripts/iab-preview.mjs";
+import { findMissingWorktrees, previewBaseDir, previewLedgerRefusal, previewPaths } from "../scripts/preview-custody.mjs";
 import { inspectPreview, previewInstanceId } from "../scripts/preview-discard.mjs";
 import { previewRetention, previewStorage, reconcilePreview, retainPreview } from "../scripts/preview-retention.mjs";
 import { runStorageSlice } from "../scripts/storage-pass.mjs";
+import { createNoopHookManager } from "./helpers/auth-queue-fixtures.js";
 import { createMigratedDb } from "./helpers/ledger-fixtures.js";
 import { holdLock } from "./helpers/lock-holder.js";
 import { launchPreview } from "./helpers/preview-fixture.js";
+import { expectPrivatePaths } from "./helpers/private-paths.js";
 import { testRuntimeRoot } from "./helpers/runtime-isolation.js";
 import { waitUntil } from "./helpers/wait-until.js";
+
+vi.mock("../src/generated-storage.js", async (actual) => ({
+  ...await actual<typeof import("../src/generated-storage.js")>(),
+  generatedStorageSliceRunner: vi.fn(),
+}));
 
 const MINUTE = 60_000;
 const HOUR = 60 * MINUTE;
@@ -250,6 +259,81 @@ describe("a discard", () => {
 
     expect(await at.pass()).toEqual([expect.objectContaining({ key: "preview", action: "discard", reason: "interrupted while discarding" })]);
     expect([at.preview.running(), fs.existsSync(at.preview.root)]).toEqual([false, false]);
+  });
+});
+
+describe("a ledger that may not judge the previews in the default cache", () => {
+  /** A private user home, whose default cache is the one previews resolve to. */
+  function userHome() {
+    const user = path.join(base, "user");
+    vi.stubEnv("HOME", user);
+    const defaults = { base: previewBaseDir(), home: path.join(user, ".mandible"), ledger: path.join(user, ".mandible", "mandible.db") };
+    for (const directory of [defaults.base, defaults.home]) fs.mkdirSync(directory, { recursive: true });
+    return { user, ...defaults };
+  }
+
+  it("is any but the user's own, and may judge a cache elsewhere", () => {
+    const { user, ...own } = userHome();
+    const other = { home: path.join(base, "other"), ledger: path.join(base, "other", "mandible.db") };
+    const alias = path.join(base, "alias");
+    fs.symlinkSync(user, alias);
+    const may = (binding: Partial<typeof own>) => previewLedgerRefusal({ ...own, ...binding }) === null;
+    expect(own.base).toBe(path.join(user, ".cache", "mandible", "previews"));
+    expect({
+      own: may({}),
+      ownThroughLink: may({ home: path.join(alias, ".mandible"), ledger: path.join(alias, ".mandible", "mandible.db") }),
+      privateLedger: may({ ledger: other.ledger }),
+      privateHome: may({ home: other.home }),
+      privateThroughLink: may({ ...other, base: path.join(alias, ".cache", "mandible", "previews") }),
+      elsewhere: may({ ...other, base: path.join(base, "cache", "previews") }),
+    }).toEqual({ own: true, ownThroughLink: true, privateLedger: false, privateHome: false, privateThroughLink: false, elsewhere: true });
+    expect(() => previewStorage(own.base, { home: own.home, db, apply: true })).toThrow("may not judge");
+  });
+
+  it.each([
+    { installation: "the user's own", home: null, ledger: "user/.mandible/mandible.db", previews: true },
+    { installation: "a private ledger", home: null, ledger: "private.db", previews: false },
+    { installation: "a private home with its own ledger", home: "other", ledger: "other/mandible.db", previews: false },
+  ])("decides whether a daemon's slices include previews and its worktree check runs: $installation", async ({ home, ledger, previews }) => {
+    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+    const own = userHome();
+    vi.stubEnv("MANDIBLE_DB", undefined);
+    if (home) {
+      vi.stubEnv("MANDIBLE_HOME", path.join(base, home));
+      fs.mkdirSync(path.join(base, home));
+    }
+    const file = path.join(base, ledger);
+    expectPrivatePaths(file, base);
+    await launchPreview({ root: path.join(own.base, "gone"), branch: "feature/gone", worktree: path.join(base, "gone") });
+    const slice = vi.fn<RunGeneratedStorageSlice>(async (_cursor, report) => report({ event: "slice", cursor: null, defects: [], roots: [], payloads: 0 }));
+    vi.mocked(generatedStorageSliceRunner).mockReset().mockReturnValue(slice);
+    const opened = createMigratedDb({ path: file });
+    const queue = new AuthQueue({ db: opened, hookManager: createNoopHookManager(), broadcast: () => {} });
+    try {
+      await (queue as unknown as { startupRecovery: Promise<void> }).startupRecovery;
+      expect(vi.mocked(generatedStorageSliceRunner).mock.calls).toEqual([[expect.objectContaining({ db: file, previews })]]);
+      await waitUntil(() => slice.mock.calls.length === 1, "the startup pass");
+      await vi.advanceTimersByTimeAsync(PREVIEW_WORKTREE_CHECK_MS);
+      expect(slice).toHaveBeenCalledTimes(previews ? 2 : 1);
+    } finally { await queue.dispose(); opened.close(); }
+  });
+
+  it.each([{ forceNew: false }, { forceNew: true }])("refuses a launch over a running preview and changes nothing: $forceNew", async ({ forceNew }) => {
+    userHome();
+    vi.stubEnv("MANDIBLE_HOME", path.join(base, "other"));
+    expectPrivatePaths(path.join(base, "other", "mandible.db"), base);
+    const repo = path.join(base, "repo");
+    fs.mkdirSync(repo);
+    const git = (...args: string[]) => execFileSync("git", ["-c", "user.name=f", "-c", "user.email=f@example.invalid", "-c", "commit.gpgsign=false", ...args], { cwd: repo, stdio: "pipe" });
+    git("init", "-b", "main");
+    git("commit", "--allow-empty", "-m", "x");
+    git("checkout", "-b", "feature/x");
+    const preview = await launchPreview({ root: previewPaths("feature/x").root, branch: "feature/x", worktree: repo, idleMs: 3 * HOUR });
+    const state = () => fs.readdirSync(preview.root, { recursive: true }).map(String).sort()
+      .map(name => [name, fs.statSync(path.join(preview.root, name)).mtimeMs]);
+    const before = state();
+    await expect(launch({ cwd: repo, forceNew, branch: "feature/x" })).rejects.toThrow("may not judge");
+    expect([preview.running(), state(), fs.existsSync(path.join(base, "other"))]).toEqual([true, before, false]);
   });
 });
 

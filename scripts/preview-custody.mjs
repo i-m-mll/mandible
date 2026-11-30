@@ -1,6 +1,7 @@
 import fs from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
+import { resolvesToProductionDbPath as samePath } from '../cli/production-db-guard.cjs';
+import { getUserHome } from '../src/platform-paths.ts';
 import { ownedRunIdentityMatches, saveOwnedMetadata, ownedRunReceipt, processReleaseBlocked } from './owned-run.mjs';
 import { withPreviewLock } from './preview-lock.mjs';
 
@@ -120,9 +121,23 @@ export async function releasePreviewConsumer(reservation) {
   });
 }
 
+const defaultPreviewBaseDir = () => path.join(getUserHome(), '.cache', 'mandible', 'previews');
+
 export function previewBaseDir(override = null) {
-  const selected = override ?? process.env.MANDIBLE_PREVIEW_BASE_DIR ?? path.join(os.homedir(), '.cache', 'mandible', 'previews');
-  return path.resolve(selected.replace(/^~(?=$|\/)/, os.homedir()));
+  const selected = override ?? process.env.MANDIBLE_PREVIEW_BASE_DIR ?? defaultPreviewBaseDir();
+  return path.resolve(selected.replace(/^~(?=$|\/)/, () => getUserHome()));
+}
+
+/**
+ * Why `ledger`, with Mandible home `home`, may not judge the previews in
+ * `base`, or null when it may. Only the user's own ledger records the requests
+ * that keep the previews in the user's default cache.
+ */
+export function previewLedgerRefusal({ base, home, ledger }) {
+  const userMandible = path.join(getUserHome(), '.mandible');
+  if (!samePath(base, defaultPreviewBaseDir())
+    || samePath(home, userMandible) && samePath(ledger, path.join(userMandible, 'mandible.db'))) return null;
+  return `The ledger ${ledger} with home ${home} may not judge the previews in ${base}: only ${path.join(userMandible, 'mandible.db')} may`;
 }
 
 /** Native runs live beside the previews they attach to. */
