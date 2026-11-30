@@ -6,7 +6,7 @@ import { getConversationStructureCache } from './structure-cache.js';
 
 /** The telemetry owner acquires usage independently of the visible reader's body demand. */
 export async function readLatestPersistedUsage(db:Db,sessionRef:string|null,transcriptPath:string|null,signal?:AbortSignal):Promise<NormalizedUsageTelemetry|undefined>{
-  const candidates=(transcriptPath?db.prepare('SELECT id,source FROM conversations WHERE source_path=?').all(transcriptPath):db.prepare('SELECT id,source FROM conversations WHERE session_id=?').all(sessionRef)) as Array<{id:string;source:string}>;
+  const candidates=(transcriptPath?db.prepare('SELECT c.id,c.source FROM conversation_current_paths cur JOIN conversations c ON c.id=cur.conversation_id WHERE cur.path=?').all(transcriptPath):db.prepare('SELECT id,source FROM conversations WHERE session_id=?').all(sessionRef)) as Array<{id:string;source:string}>;
   if(candidates.length!==1)return undefined;
   const conversation=candidates[0],source=captureReadingPublication(db,conversation.id);if(!source)return undefined;
   const cache=getConversationStructureCache(db),types=conversation.source==='codex'?['event']:['assistant_message'];

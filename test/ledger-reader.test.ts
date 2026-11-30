@@ -40,11 +40,11 @@ it("reads current lineage ledger snapshots on workers", async () => {
   const db = migratedFileDb(dbPath);
   const reader = workerLedgerReaderPool(dbPath, { size: 1 });
   try {
-    const insert = db.prepare(`INSERT INTO conversations (id, source, source_path, source_hash, source_mtime, title, started_at,
+    const insert = db.prepare(`INSERT INTO conversations (id, source, source_hash, source_mtime, title, started_at,
       session_id, opening_lineage, parent_source, parent_session_id, created_at, updated_at)
-      VALUES (?, ?, ?, 'hash', 1, 'Child', ?, ?, 'child', 'codex', 'unindexed-parent', '2026-01-01', '2026-01-01')`);
-    insert.run('new', 'codex', '/tmp/new', '2026-10-01', 'duplicate');
-    insert.run('other', 'antigravity', '/tmp/other', '2026-10-02', 'other');
+      VALUES (?, ?, 'hash', 1, 'Child', ?, ?, 'child', 'codex', 'unindexed-parent', '2026-01-01', '2026-01-01')`);
+    insert.run('new', 'codex', '2026-10-01', 'duplicate');
+    insert.run('other', 'antigravity', '2026-10-02', 'other');
 
     const gaps = await reader.run("lineage_gaps", { since: null, source: null });
     expect(gaps.gaps.map(gap => gap.conversation_id)).toEqual(['other', 'new']);

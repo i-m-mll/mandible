@@ -30,14 +30,14 @@ export interface ConversationSourceReadiness {
 
 /** Metadata readiness only; the source reader still proves the physical bytes. */
 export function readConversationSourceReadiness(db: Db, conversationId: string): ConversationSourceReadiness {
-  const conversation = db.prepare("SELECT source, source_path, block_count FROM conversations WHERE id = ?")
-    .get(conversationId) as { source: string; source_path: string | null; block_count: number } | undefined;
+  const conversation = db.prepare("SELECT source, block_count FROM conversations WHERE id = ?")
+    .get(conversationId) as { source: string; block_count: number } | undefined;
   const store = new ConversationSourceStore(db);
   const source = store.resolveConversation(conversationId);
   const version = source?.currentVersionId ? store.resolveVersion(source.currentVersionId) : null;
   const aliases = source ? store.listAliases(source.sourceId) : [];
   const selectedAlias = aliases.find((alias) => alias.availability === "available") ?? aliases[0];
-  const sourcePath = selectedAlias?.path ?? conversation?.source_path;
+  const sourcePath = selectedAlias?.path;
   const result = (
     status: ConversationSourceReadiness["status"], reason: ConversationSourceReadinessReason,
   ): ConversationSourceReadiness => ({

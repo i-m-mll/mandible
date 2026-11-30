@@ -52,7 +52,7 @@ export const CHECKOUT_PATH_POLICIES: readonly CheckoutPathPolicy[] = [
     "agent_dispatch_events.cwd", "agent_dispatch_events.prompt_path", "console_sessions.cwd", "sessions.cwd",
     "conversations.cwd", "conversations.project_path"),
   ...pin("Historical canonical project association", "ledger_project_historical_roots.root"),
-  ...pin("Provider transcript source", "conversations.source_path", "conversation_ingest_state.file_path",
+  ...pin("Provider transcript source", "conversation_ingest_state.file_path",
     "conversation_source_aliases.root_path", "conversation_source_aliases.relative_path", "conversation_source_aliases.path",
     "console_session_telemetry.transcript_path"),
   ...pin("Workflow run record", "workflow_ingest_state.file_path", "workflow_ingest_state.summary_path",

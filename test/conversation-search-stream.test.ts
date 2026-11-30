@@ -40,9 +40,9 @@ async function fixture(texts: string[], compressed = false, id = "stream", parti
     blocks: [],
   } : null);
   if (!parsed) throw new Error("fixture did not parse");
-  db.prepare(`INSERT INTO conversations (id,source,source_path,source_hash,source_mtime,title,started_at,session_id,block_count,tags,created_at,updated_at)
-    VALUES (?, 'codex', ?, ?, ?, 'Stream', '2026-10-29', ?, ?, '[]', '2026-10-29', '2026-10-29')`)
-    .run(id, filePath, parsed.conversation.source_hash, parsed.conversation.source_mtime, id, parsed.blocks.length);
+  db.prepare(`INSERT INTO conversations (id,source,source_hash,source_mtime,title,started_at,session_id,block_count,tags,created_at,updated_at)
+    VALUES (?, 'codex', ?, ?, 'Stream', '2026-10-29', ?, ?, '[]', '2026-10-29', '2026-10-29')`)
+    .run(id, parsed.conversation.source_hash, parsed.conversation.source_mtime, id, parsed.blocks.length);
   await new ConversationSourceStore(db).recordConversation({ conversationId: id, provider: "codex", nativeSessionId: id, filePath,
     blocks: parsed.blocks.map(block => ({ ...block, legacyId: `${id}-${block.position}` })), ...CURRENT_CONVERSATION_SOURCE_EPOCHS });
   return { filePath, bytes, id };

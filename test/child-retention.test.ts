@@ -65,10 +65,10 @@ async function child(provider: "codex" | "claude_code", role = "archaeologist"):
   fs.writeFileSync(file, records.map(record => JSON.stringify(record)).join("\n") + "\n");
   const parsed = await (provider === "codex" ? new CodexParser() : new ClaudeParser()).parse(file);
   if (!parsed) throw new Error("fixture failed to parse");
-  const insert = db.prepare(`INSERT OR IGNORE INTO conversations(id,source,source_path,source_hash,source_mtime,title,started_at,session_id,created_at,updated_at)
-    VALUES(?,?,?,?,1,?,'2026-01-01',?,'2026-01-01','2026-01-01')`);
-  insert.run(parent, provider, `/${parent}`, "parent", "Parent", parentSession);
-  insert.run(id, provider, file, parsed.conversation.source_hash, "Child", nativeId);
+  const insert = db.prepare(`INSERT OR IGNORE INTO conversations(id,source,source_hash,source_mtime,title,started_at,session_id,created_at,updated_at)
+    VALUES(?,?,?,1,?,'2026-01-01',?,'2026-01-01','2026-01-01')`);
+  insert.run(parent, provider, "parent", "Parent", parentSession);
+  insert.run(id, provider, parsed.conversation.source_hash, "Child", nativeId);
   linkIngestedConversation(db, { ...parsed.conversation, id }, parsed);
   await new ConversationSourceStore(db).recordConversation({ conversationId: id, provider, nativeSessionId: nativeId, filePath: file,
     expectedContentHash: parsed.conversation.source_hash, sourceSnapshot: parsed.sourceSnapshot,
@@ -164,9 +164,9 @@ describe("indexed child retention", () => {
 
   it("keeps native descendants outside the archive effect and preserves local cleanup when queue knowledge is unavailable", async () => {
     const chat = await child("codex");
-    db.prepare(`INSERT INTO conversations(id,source,source_path,source_hash,source_mtime,title,started_at,session_id,
+    db.prepare(`INSERT INTO conversations(id,source,source_hash,source_mtime,title,started_at,session_id,
       parent_source,parent_session_id,parent_conversation_id,is_sidechain,created_at,updated_at)
-      VALUES('active-descendant','codex','/unread','hash',1,'Active','2026-01-01','native-descendant','codex',?,?,1,'2026-01-01','2026-01-01')`)
+      VALUES('active-descendant','codex','hash',1,'Active','2026-01-01','native-descendant','codex',?,?,1,'2026-01-01','2026-01-01')`)
       .run(chat.nativeId, chat.id);
     const native = vi.fn(async () => ({ status: "archived" as const }));
     const service = scheduler({ nativeArchive: native, ensureFresh: async () => ({ conversationId: chat.id, sourceId: "source", sourcePath: chat.file, refreshed: false }) });
@@ -215,8 +215,8 @@ describe("indexed child retention", () => {
   it("keeps a large unrelated index and previews free of native calls before a deadline", async () => {
     const chat = await child("codex");
     db.exec(`WITH RECURSIVE n(x) AS (VALUES(1) UNION ALL SELECT x+1 FROM n WHERE x<10000)
-      INSERT INTO conversations(id,source,source_path,source_hash,source_mtime,title,started_at,session_id,created_at,updated_at)
-      SELECT 'root-'||x,'codex','/unread-large-history/'||x,'hash',1,'Root','2026-01-01','native-'||x,'2026-01-01','2026-01-01' FROM n`);
+      INSERT INTO conversations(id,source,source_hash,source_mtime,title,started_at,session_id,created_at,updated_at)
+      SELECT 'root-'||x,'codex','hash',1,'Root','2026-01-01','native-'||x,'2026-01-01','2026-01-01' FROM n`);
     const fresh = vi.fn(); const native = vi.fn();
     const service = scheduler({ ensureFresh: fresh, nativeArchive: native });
     await service.runDue(); expect(fresh).not.toHaveBeenCalled(); expect(native).not.toHaveBeenCalled();

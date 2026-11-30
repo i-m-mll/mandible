@@ -7,11 +7,11 @@ import { resolveConversationId } from "../conversations/identity.js";
 import type { ConversationSpawnReceipt } from "../conversation-spawn/types.js";
 import { CONVERSATION_SIDEBAR_GROUP_BYS, type ConversationSidebarGroupBy, type ConversationSidebarProject, type ConversationSidebarRow, type ConversationSidebarSort } from "../conversations/sidebar-projection.js";
 import { DEFAULT_CONVERSATION_SIDEBAR_SORT, parseConversationSidebarSort } from "../conversations/sidebar-order.js";
+import { currentPathUnderSubagentsSql } from "../conversations/current-path.js";
 
 export interface ConversationRow extends Partial<RetentionNativeProjection> {
   id: string;
   source: string;
-  source_path: string;
   source_hash: string;
   source_mtime: number;
   title: string;
@@ -206,7 +206,7 @@ export function conversationSidebarCandidates(db: Db, { query }: { query: Record
   if (excludeSubagents) {
     conditions.push("c.parent_conversation_id IS NULL");
     conditions.push("(c.project_path IS NULL OR c.project_path != 'subagents')");
-    conditions.push("LOWER(c.source_path) NOT LIKE '%/subagents/%'");
+    conditions.push(`NOT ${currentPathUnderSubagentsSql("c")}`);
     conditions.push("LOWER(c.title) NOT LIKE 'you are a subagent%'");
   }
   const where = conditions.length > 0 ? `WHERE ${conditions.join(" AND ")}` : "";
@@ -265,7 +265,6 @@ export function conversationSidebarCandidates(db: Db, { query }: { query: Record
       const pending: ProjectedConversationRow = {
         id: spawn.id,
         source,
-        source_path: `mandible://chat/${spawn.id}`,
         source_hash: "",
         source_mtime: spawn.updated_at,
         title,

@@ -436,6 +436,7 @@ class SessionAliasIndex {
       return "unknown";
     }
     if (ingestion?.status !== "ingested" || ingestion.provider !== "codex") return null;
+    if (!ingestion.source_path) return "unknown";
     const read = this.options.readCodexTaskLiveness ?? readCodexTaskLiveness;
     const scan = read(ingestion.source_path, ingestion.provider_session_id).status;
     return scan === "live" ? "live" : scan === "not_live" ? "stopped" : "unknown";

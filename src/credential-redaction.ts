@@ -36,6 +36,7 @@ import { getDaemonLogger } from "./daemon-log.js";
 import type { Db } from "./db.js";
 import { UserRegistryError } from "./users/store.js";
 import { resolveId } from "./entity-refs.js";
+import { currentConversationPath } from "./conversations/current-path.js";
 
 const redactionLog = getDaemonLogger();
 
@@ -1227,12 +1228,11 @@ function discoverSourceBackedCredentialConversations(
   fingerprint: string,
 ): Set<string> {
   const rows = db.prepare(`
-    SELECT DISTINCT c.source_path, c.id AS conversation_id
-      FROM conversations c
-      JOIN conversation_sources source ON source.conversation_id = c.id
+    SELECT cur.path AS source_path, cur.conversation_id
+      FROM conversation_current_paths cur
+      JOIN conversation_sources source ON source.id = cur.source_id
      WHERE source.current_version_id IS NOT NULL
-       AND c.source_path IS NOT NULL
-     ORDER BY c.source_path, c.id
+     ORDER BY cur.path, cur.conversation_id
   `).all() as Array<{ source_path: string; conversation_id: string }>;
   const conversationsByPath = new Map<string, string[]>();
   for (const row of rows) {
@@ -1317,11 +1317,10 @@ function patchSourcesForConversations(
   };
   if (conversationIds.length === 0) return report;
 
-  const lookup = db.prepare("SELECT source_path FROM conversations WHERE id = ?");
   const files = new Set<string>();
   for (const id of conversationIds) {
-    const row = lookup.get(id) as { source_path: string | null } | undefined;
-    if (row?.source_path) files.add(row.source_path);
+    const current = currentConversationPath(db, id);
+    if (current) files.add(current);
   }
   report.candidate_files = files.size;
 

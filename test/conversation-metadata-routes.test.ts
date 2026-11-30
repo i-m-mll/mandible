@@ -29,10 +29,10 @@ beforeEach(() => {
   const authenticator = new ClientAuthenticator(db, { secretsDir: path.join(tempDir, "auth") });
   token = authenticator.mintApiToken(setupOperator(db, { display_name: "Operator" }).id).token;
   db.prepare(`INSERT INTO conversations (
-    id, source, source_path, source_hash, source_mtime, title, started_at, session_id,
+    id, source, source_hash, source_mtime, title, started_at, session_id,
     starred, tags, notes, created_at, updated_at
-  ) VALUES (?, ?, ?, 'hash', 1, ?, '2026-08-16', ?, 0, ?, ?, '2026-08-16', '2026-08-16')`)
-    .run("conv-1", "codex", "/tmp/conv-1", "Provider title", "thread-1", '["keep"]', "first note");
+  ) VALUES (?, ?, 'hash', 1, ?, '2026-08-16', ?, 0, ?, ?, '2026-08-16', '2026-08-16')`)
+    .run("conv-1", "codex", "Provider title", "thread-1", '["keep"]', "first note");
 });
 
 afterEach(() => {
@@ -62,8 +62,8 @@ describe("conversation metadata routes", () => {
     }
     expect(await resolve("session", "no-such-session")).toEqual({ status: "not_found" });
     expect(await resolve("conversation", "no-such-conversation")).toEqual({ status: "not_found" });
-    db.prepare(`INSERT INTO conversations (id, source, source_path, source_hash, source_mtime, title,
-      session_id, started_at, created_at, updated_at) VALUES (?, 'codex', '/tmp/second', 'hash2', 1, 'Second', ?, '2026-08-16', '2026-08-16', '2026-08-16')`)
+    db.prepare(`INSERT INTO conversations (id, source, source_hash, source_mtime, title,
+      session_id, started_at, created_at, updated_at) VALUES (?, 'codex', 'hash2', 1, 'Second', ?, '2026-08-16', '2026-08-16', '2026-08-16')`)
       .run("abcdef01-0000-4000-8000-000000000002", "provider-session-2");
     expect(await resolve("conversation", "abcdef01")).toEqual({ status: "ambiguous" });
     expect(await resolve("conversation", canonical)).toEqual({ status: "resolved", selection: { type: "conversation", id: canonical } });
@@ -71,10 +71,10 @@ describe("conversation metadata routes", () => {
   });
 
   it("resolves exact native Claude children without selecting the enclosing conversation", async () => {
-    db.prepare(`INSERT INTO conversations(id, source, source_path, source_hash, source_mtime, session_id, agent_id, started_at)
-      VALUES ('claude-root', 'claude_code', '/private/root', '', 1, 'enclosing', NULL, '2026-01-01'),
-      ('claude-child', 'claude_code', '/private/child', '', 1, 'enclosing', 'child', '2026-01-01'),
-      ('other-child', 'claude_code', '/private/other', '', 1, 'other', 'child', '2026-01-01')`).run();
+    db.prepare(`INSERT INTO conversations(id, source, source_hash, source_mtime, session_id, agent_id, started_at)
+      VALUES ('claude-root', 'claude_code', '', 1, 'enclosing', NULL, '2026-01-01'),
+      ('claude-child', 'claude_code', '', 1, 'enclosing', 'child', '2026-01-01'),
+      ('other-child', 'claude_code', '', 1, 'other', 'child', '2026-01-01')`).run();
     const router = new Router(); registerConversationRoutes(router, inlineLedgerReader());
     for (const [ref, id] of [['agent:claude:enclosing:child', 'claude-child'], ['agent:claude:other:child', 'other-child'], ['agent:claude:enclosing:enclosing', 'claude-root']]) {
       const resolved = await router.invoke({ method: "GET", url: `/api/conversations/resolve-target?session=${encodeURIComponent(ref)}` });

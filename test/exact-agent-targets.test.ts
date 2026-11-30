@@ -17,6 +17,7 @@ import { ConversationControlStore } from "../src/conversation-control/store.js";
 import { summarizeSessionKey } from "../src/session-summary.js";
 import { getOperator } from "../src/users/store.js";
 import { createMigratedDb, createLedgerProject, createLedgerIssue } from "./helpers/auth-queue-fixtures.js";
+import { seedCurrentPath } from "./helpers/conversation-path.js";
 import { PRODUCTION_EFFECTS } from "../src/security/effect-policy.js";
 
 let db: Db;
@@ -39,8 +40,9 @@ const ref = (agent: string, session = "enclosing") => `agent:claude:${session}:$
 const claim = (agent: string, branch: string, session = "enclosing") => router.invoke({ method: "POST", url: "/api/work-units/claim",
   ambient_identity: context(agent, session), body: { issue_id: issue, repo_id: repo, branch } });
 function transcript(id: string, session: string, agent: string | null) {
-  db.prepare(`INSERT INTO conversations(id, source, session_id, agent_id, source_path, source_hash, source_mtime, started_at)
-    VALUES (?, 'claude_code', ?, ?, ?, '', 1, '2026-11-01')`).run(id, session, agent, `/private/${id}`);
+  db.prepare(`INSERT INTO conversations(id, source, session_id, agent_id, source_hash, source_mtime, started_at)
+    VALUES (?, 'claude_code', ?, ?, '', 1, '2026-11-01')`).run(id, session, agent);
+  seedCurrentPath(db, id, `/private/${id}`);
 }
 
 it("keeps siblings and nested agents in separate custody even when their wrapper principal is shared", async () => {
@@ -154,10 +156,11 @@ it("registers and stops equal native child ids independently under distinct encl
 });
 
 it("uses Codex thread ids even when siblings share a display nickname", () => {
-  db.prepare(`INSERT INTO conversations(id, source, session_id, agent_id, source_path, source_hash, source_mtime, started_at)
-    VALUES ('codex-parent', 'codex', 'parent-thread', NULL, '/private/parent', '', 1, '2026-11-01'),
-    ('codex-one', 'codex', 'thread-one', 'Worker', '/private/one', '', 1, '2026-11-01'),
-    ('codex-two', 'codex', 'thread-two', 'Worker', '/private/two', '', 1, '2026-11-01')`).run();
+  db.prepare(`INSERT INTO conversations(id, source, session_id, agent_id, source_hash, source_mtime, started_at)
+    VALUES ('codex-parent', 'codex', 'parent-thread', NULL, '', 1, '2026-11-01'),
+    ('codex-one', 'codex', 'thread-one', 'Worker', '', 1, '2026-11-01'),
+    ('codex-two', 'codex', 'thread-two', 'Worker', '', 1, '2026-11-01')`).run();
+  for (const [id, file] of [["codex-parent", "parent"], ["codex-one", "one"], ["codex-two", "two"]]) seedCurrentPath(db, id, `/private/${file}`);
   db.prepare(`UPDATE conversations SET parent_source = 'codex', parent_session_id = 'agent:codex:parent-thread',
     parent_conversation_id = 'codex-parent', opening_lineage = 'child', opening_line = ? WHERE id IN ('codex-one','codex-two')`)
     .run('[mandible child parent=codex:agent:codex:parent-thread parent-role=coordinator role=worker]');

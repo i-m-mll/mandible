@@ -55,7 +55,7 @@ describe("startup ingestion ordering", () => {
       expect(daemon.db.prepare('SELECT id FROM conversations').get()).toBeUndefined();
       const seeded=await fetch(origin+'/api/hooks/ingest-nudge',{method:'POST',headers,body:JSON.stringify({transcriptPath:transcript})});
       expect(seeded.status).toBe(202);
-      const conversation=daemon.db.prepare('SELECT id,session_id FROM conversations WHERE source_path=?').get(transcript) as {id:string;session_id:string};
+      const conversation=daemon.db.prepare('SELECT id,session_id FROM conversations WHERE id IN (SELECT conversation_id FROM conversation_current_paths WHERE path = ?)').get(transcript) as {id:string;session_id:string};
       expect(conversation.session_id).toBe('readiness-session');
       getConversationStructureCache(daemon.db).clear();
       const manifestUrl=origin+'/api/conversations/'+conversation.id+'/reading-manifest';

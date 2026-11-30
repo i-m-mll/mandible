@@ -48,14 +48,40 @@ function openPreRepairLedger(): void {
   setDb(db);
 }
 
-function shell() {
+/** A created chat; at v268 its shell row is written as that schema's spawn service wrote it. */
+function shell(preRepair = false) {
   const service = new ConversationSpawnService(db);
   expect(service.reserve({ schema: 'mandible-conversation-spawn-request@3', provider: 'claude_code',
     idempotency_key: shellId, placement: { kind: 'projectless' } }).ok).toBe(true);
   expect(service.begin(shellId).ok).toBe(true);
   expect(service.assignRuntime(shellId, 1, 'creation-controller').ok).toBe(true);
-  expect(service.materializeConversationShell(shellId, 1, '/tmp/project', nativeId).ok).toBe(true);
+  if (preRepair) {
+    db.prepare(`INSERT INTO conversations (id, source, source_path, source_hash, source_mtime, title, started_at, block_count,
+        session_id, project_path, cwd, starred, tags) VALUES (?, 'claude_code', ?, 'digest', 1, 'New Claude chat',
+        '2026-10-06T00:00:00Z', 0, ?, '/tmp/project', '/tmp/project', 0, '[]')`).run(shellId, `mandible://chat/${shellId}`, nativeId);
+  } else {
+    expect(service.materializeConversationShell(shellId, 1, '/tmp/project', nativeId).ok).toBe(true);
+  }
   expect(service.ready(shellId, 1, 'creation-controller', null, {}).ok).toBe(true);
+}
+
+/** At v268, the transcript's row with the source ingestion records for it; returns its id. */
+function preRepairTranscriptRow(): string {
+  const id = 'transcript-row';
+  db.prepare(`INSERT INTO conversations (id, source, source_path, source_hash, source_mtime, title, started_at, block_count,
+      session_id, project_path, cwd, tags) VALUES (?, 'claude_code', ?, 'h', 1, 'Testing identity', '2026-10-06T00:00:00Z', 1,
+      ?, '/tmp/project', '/tmp/project', '[]')`).run(id, transcript, nativeId);
+  db.prepare(`INSERT INTO conversation_sources (id, conversation_id, provider, native_session_id, parser_format, parser_version,
+      normalization_version, availability, created_at, updated_at) VALUES ('transcript-source', ?, 'claude_code', ?, 'f', '1', '1', 'available', 1, 1)`)
+    .run(id, nativeId);
+  db.prepare(`INSERT INTO conversation_source_versions (id, source_id, content_sha256, byte_length, generation, parser_format,
+      parser_version, normalization_version, availability, created_at) VALUES ('transcript-version', 'transcript-source', ?, 1,
+      'sealed_sha256', 'f', '1', '1', 'available', 1)`).run('a'.repeat(64));
+  db.prepare("UPDATE conversation_sources SET current_version_id = 'transcript-version' WHERE id = 'transcript-source'").run();
+  db.prepare(`INSERT INTO conversation_source_aliases (id, source_id, root_kind, root_path, relative_path, path, alias_kind,
+      availability, first_seen_at, last_seen_at) VALUES ('transcript-alias', 'transcript-source', 'provider', ?, ?, ?, 'provider', 'available', 1, 1)`)
+    .run(path.dirname(transcript), path.basename(transcript), transcript);
+  return id;
 }
 
 it('ingests into the creation identity even when the historical spawn native field is missing and excludes sidechains', async () => {
@@ -76,10 +102,9 @@ it('ingests into the creation identity even when the historical spawn native fie
 
 it('folds an exact historical pair without rekeying transcript material and preserves old routes, pins and newer settings', async () => {
   openPreRepairLedger();
-  await triggerTargetedIngest({ transcriptPath: transcript, now: 1000 });
-  const canonical = db.prepare('SELECT id FROM conversations').get() as { id: string };
+  const canonical = { id: preRepairTranscriptRow() };
   const material = db.prepare('SELECT id, current_version_id FROM conversation_sources').all();
-  shell();
+  shell(true);
   db.prepare("UPDATE conversations SET starred = 1, tags = '[\"keep\"]', notes = 'Shell note' WHERE id = ?").run(shellId);
   const controls = new ConversationControlStore(db);
   expect(controls.adoptNewController(shellId, 1, 'claude-agent-sdk-v1', 'old-controller', nativeId).ok).toBe(true);
@@ -108,6 +133,9 @@ it('folds an exact historical pair without rekeying transcript material and pres
   expect(proof.duplicate.id).toBe(shellId);
   expect(proof.collisions.find((row: { table: string }) => row.table === 'conversation_runtime_settings').rows).toHaveLength(2);
   expect(() => db.prepare('DELETE FROM conversation_identity_aliases').run()).toThrow('immutable');
+  // The fixture's version records no file facts; reading the conversation re-reads its transcript.
+  await triggerTargetedIngest({ transcriptPath: transcript, now: 2000 });
+  expect(db.prepare('SELECT id FROM conversations').all()).toEqual([{ id: canonical.id }]);
   const operator = setupOperator(db, { slug: 'identity-operator', display_name: 'Operator' });
   const auth = new ClientAuthenticator(db, { secretsDir: path.join(root, 'auth') });
   const { token } = auth.mintApiToken(operator.id);
@@ -132,9 +160,8 @@ it('folds an exact historical pair without rekeying transcript material and pres
 
 it('refuses to fold a pair whose identities both have active controllers, changing nothing', async () => {
   openPreRepairLedger();
-  await triggerTargetedIngest({ transcriptPath: transcript, now: 1000 });
-  const canonical = db.prepare('SELECT id FROM conversations').get() as { id: string };
-  shell();
+  const canonical = { id: preRepairTranscriptRow() };
+  shell(true);
   const controls = new ConversationControlStore(db);
   expect(controls.adoptNewController(shellId, 1, 'claude-agent-sdk-v1', 'controller-a', nativeId).ok).toBe(true);
   expect(controls.adoptNewController(canonical.id, 1, 'claude-agent-sdk-v1', 'controller-b', nativeId).ok).toBe(true);

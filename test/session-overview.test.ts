@@ -2,6 +2,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { insertRawLedgerIssue, insertRawLedgerProject, migratedMemoryDb } from './helpers/ledger-fixtures.js';
 import { testRuntimeRoot } from "./helpers/runtime-isolation.js";
+import { seedCurrentPath } from "./helpers/conversation-path.js";
 // GET /api/sessions/:id/overview: one overview for any session alias of any
 // provider, with or without a process attachment, children from lineage.
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
@@ -51,14 +52,13 @@ function conversation(input: {
   forked_from?: string;
 }): void {
   db.prepare(`
-    INSERT INTO conversations (id, source, source_path, source_hash, source_mtime, title, started_at, session_id,
+    INSERT INTO conversations (id, source, source_hash, source_mtime, title, started_at, session_id,
                                parent_conversation_id, parent_source, parent_session_id, is_sidechain, agent_id, model,
                                forked_from_session_id)
-    VALUES (?, ?, ?, 'hash', 0, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    VALUES (?, ?, 'hash', 0, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
   `).run(
     input.id,
     input.source ?? "codex",
-    `/tmp/${input.id}.jsonl`,
     `title ${input.id}`,
     input.started_at ?? "2026-10-01T10:00:00Z",
     input.session_id,
@@ -207,12 +207,12 @@ describe("GET /api/sessions/:id/overview", () => {
       agentId: "c0c0c0c0c0c0c0c0c", message: { role: "user", content: "I am your parent. Check one parser." } }]));
     fs.writeFileSync(nested.replace(/\.jsonl$/, ".meta.json"), JSON.stringify({ agentType: "worker", description: "Check one parser" }));
     conversation({ id: "main-row", session_id: CLAUDE_SESSION, source: "claude_code" });
-    db.prepare("UPDATE conversations SET source_path = ? WHERE id = 'main-row'").run(main);
+    seedCurrentPath(db, "main-row", main);
     conversation({ id: "sub-row", session_id: CLAUDE_SESSION, source: "claude_code", agent_id: SUBAGENT, model: "claude-sonnet-5-5",
       parent: { row: "main-row", session_id: CLAUDE_SESSION } });
     conversation({ id: "nested-row", session_id: CLAUDE_SESSION, source: "claude_code", agent_id: "c0c0c0c0c0c0c0c0c",
       parent: { row: "main-row", session_id: CLAUDE_SESSION }, started_at: "2026-10-01T10:00:03Z" });
-    db.prepare("UPDATE conversations SET source_path = ? WHERE id = 'nested-row'").run(nested);
+    seedCurrentPath(db, "nested-row", nested);
     conversation({ id: "quiet-row", session_id: CLAUDE_SESSION, source: "claude_code", agent_id: "b0b0b0b0b0b0b0b0b",
       parent: { row: "main-row", session_id: CLAUDE_SESSION }, started_at: "2026-10-01T10:00:05Z" });
     if (path_ === "ingestion") {
@@ -247,7 +247,8 @@ describe("GET /api/sessions/:id/overview", () => {
     ].map((record) => JSON.stringify(record)).join("\n") + "\n");
     conversation({ id: "p-row", session_id: PARENT });
     conversation({ id: "c-row", session_id: CHILD, agent_id: "Dirac", parent: { row: "p-row", session_id: PARENT } });
-    db.prepare("UPDATE conversations SET title = 'Codex Session', source_path = ? WHERE id = 'c-row'").run(rollout);
+    db.prepare("UPDATE conversations SET title = 'Codex Session' WHERE id = 'c-row'").run();
+    seedCurrentPath(db, "c-row", rollout);
     conversation({ id: "c2-row", session_id: SECOND_CHILD, parent: { row: "p-row", session_id: PARENT }, started_at: "2026-10-01T10:00:05Z" });
     db.prepare("UPDATE conversations SET title = 'rlrmp2 experiment ledger archaeology', opening_line = ? WHERE id = 'c2-row'")
       .run(`[mandible child parent=codex:${PARENT} parent-role=coordinator role=archaeologist]`);
@@ -307,7 +308,7 @@ describe("GET /api/sessions/:id/overview", () => {
     const files: Array<[string, string, ClaudeParser | CodexParser]> = [
       ["c-row", rollout, new CodexParser()], ["a-row", claude, new ClaudeParser()], ["b-row", quiet, new ClaudeParser()],
     ];
-    for (const [id, file] of files) db.prepare("UPDATE conversations SET source_path = ? WHERE id = ?").run(file, id);
+    for (const [id, file] of files) seedCurrentPath(db, id, file);
     if (path_ === "ingestion") {
       for (const [id, file, parser] of files) {
         const parsed = await parser.parse(file);

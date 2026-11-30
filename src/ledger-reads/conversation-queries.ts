@@ -12,6 +12,7 @@ import { projectConversationExternalNavigation } from "../conversation-external-
 import { mapConversation, mapSearchConversation, mapSidebarConversation } from "../conversations/response-mapping.js";
 import { parseSinceQuery, sourceFromQuery, blockTypeFromRole } from "../conversations/search-query.js";
 import { conversationSidebarCandidates, hydrateSidebarConversations, parseSidebarGroupSorts, conversationSearchCandidates, conversationSearchRows, type ProjectedConversationRow, type ConversationRow } from "./conversations.js";
+import { currentPathUnderSubagentsSql } from "../conversations/current-path.js";
 const FROZEN_SEARCH_FIELDS = ["id", "source", "starred", "tags", "block_count", "session_id", "started_at", "ended_at", "branch", "model", "parent_conversation_id", "project_path", "cwd", "title", "created_at", "updated_at"] as const;
 type FrozenSearchMetadata = Pick<ConversationRow, typeof FROZEN_SEARCH_FIELDS[number]>&Pick<ConversationRow,"children_count">;
 const frozenSearchSelect = FROZEN_SEARCH_FIELDS.map(field => `c.${field}`).join(",");
@@ -249,7 +250,7 @@ function listQuery(db: Db, input: {
     // Hide sub-agent conversations from the main list
     conditions.push("c.parent_conversation_id IS NULL");
     conditions.push("(c.project_path IS NULL OR c.project_path != 'subagents')");
-    conditions.push("LOWER(c.source_path) NOT LIKE '%/subagents/%'");
+    conditions.push(`NOT ${currentPathUnderSubagentsSql("c")}`);
     conditions.push("LOWER(c.title) NOT LIKE 'you are a subagent%'");
   }
   const where = conditions.length > 0 ? `WHERE ${conditions.join(" AND ")}` : "";

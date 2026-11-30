@@ -102,7 +102,7 @@ async function seed(sessionId = "fresh-session"): Promise<{ file: string; id: st
   const file = await sourcePath(sessionId);
   await writeAt(file, transcript(sessionId), 1);
   await triggerTargetedIngest({ transcriptPath: file, now: 1_000 });
-  const row = db.prepare("SELECT id FROM conversations WHERE source_path = ?").get(file) as { id: string };
+  const row = db.prepare("SELECT conversation_id AS id FROM conversation_current_paths WHERE path = ?").get(file) as { id: string };
   updateThread(sessionId, { rolloutPath: file });
   return { file, id: row.id };
 }
@@ -273,7 +273,7 @@ describe("exact conversation freshness", () => {
     const freshMarker = "fresh marker";
     await writeAt(file, transcript(sessionId, `${"x".repeat(8192)}${staleMarker}${"y".repeat(8192)}`), 1);
     await triggerTargetedIngest({ transcriptPath: file, now: 1_000 });
-    const seeded = db.prepare("SELECT id FROM conversations WHERE source_path = ?").get(file) as { id: string };
+    const seeded = db.prepare("SELECT conversation_id AS id FROM conversation_current_paths WHERE path = ?").get(file) as { id: string };
     updateThread(sessionId, { rolloutPath: file });
 
     const original = await fsp.stat(file, { bigint: true });
@@ -355,8 +355,8 @@ describe("exact conversation freshness", () => {
       sourcePath: archivedFile,
       refreshed: true,
     });
-    expect(db.prepare("SELECT source_path FROM conversations WHERE id = ?").get(seeded.id))
-      .toEqual({ source_path: archivedFile });
+    expect(db.prepare("SELECT path FROM conversation_current_paths WHERE conversation_id = ?").get(seeded.id))
+      .toEqual({ path: archivedFile });
   });
 
   it("reports unavailable sources explicitly without deleting authored metadata", async () => {

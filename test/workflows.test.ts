@@ -8,6 +8,7 @@ import { registerWorkflowRoutes } from "../src/routes/workflows.js";
 import { Router } from "../src/server.js";
 import { ingestClaudeWorkflowArtifact, listWorkflowRuns } from "../src/workflows.js";
 import { migratedMemoryDb } from "./helpers/ledger-fixtures.js";
+import { seedCurrentPath } from "./helpers/conversation-path.js";
 
 let tempDir = "";
 let db: Db;
@@ -143,16 +144,16 @@ describe("workflow run ingestion", () => {
     const transcript = transcriptPath("wf_fixture-123", "aaa");
     db.prepare(
       `INSERT INTO conversations (
-        id, source, source_path, source_hash, source_mtime, title, started_at,
+        id, source, source_hash, source_mtime, title, started_at,
         session_id, created_at, updated_at
-      ) VALUES (?, 'claude_code', ?, 'hash', 0, 'reader', ?, 'child-aaa', ?, ?)`,
+      ) VALUES (?, 'claude_code', 'hash', 0, 'reader', ?, 'child-aaa', ?, ?)`,
     ).run(
       "conv-aaa",
-      transcript,
       "2026-06-25T22:13:42.792Z",
       "2026-06-25T22:13:42.792Z",
       "2026-06-25T22:13:42.792Z",
     );
+    seedCurrentPath(db, "conv-aaa", transcript);
 
     const workflow = await ingestClaudeWorkflowArtifact(db, summaryPath("wf_fixture-123"));
 

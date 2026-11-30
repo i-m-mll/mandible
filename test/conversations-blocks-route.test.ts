@@ -27,9 +27,9 @@ afterEach(() => {
 
 async function source(count: number) {
   const now = "2026-07-08T12:00:00.000Z";
-  db.prepare(`INSERT INTO conversations (id, source, source_path, source_hash, source_mtime,
+  db.prepare(`INSERT INTO conversations (id, source, source_hash, source_mtime,
     title, started_at, session_id, created_at, updated_at) VALUES
-    ('native', 'codex', '/pending.jsonl', 'hash', 0, 'Native conversation', ?, 'native', ?, ?)`)
+    ('native', 'codex', 'hash', 0, 'Native conversation', ?, 'native', ?, ?)`)
     .run(now, now, now);
   await nativeSearchSource(db, tempDir, "native", Array.from({ length: count }, (_, position) => ({
     role: position % 10 === 0 ? "user" as const : "assistant" as const, text: `content ${position}`,

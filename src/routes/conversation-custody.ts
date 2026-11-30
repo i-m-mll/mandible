@@ -11,7 +11,6 @@ import { readBody, sendJson } from "./http.js";
 interface ConversationCustodyRow {
   id: string;
   source: string;
-  source_path: string;
   session_id: string;
   starred: number;
   tags: string;
@@ -35,7 +34,7 @@ function isMissingSourceSchema(error: unknown): boolean {
 }
 
 function requireConversation(db: Db, id: string): ConversationCustodyRow {
-  const row = db.prepare("SELECT id, source, source_path, session_id, starred, tags, notes FROM conversations WHERE id = ?")
+  const row = db.prepare("SELECT id, source, session_id, starred, tags, notes FROM conversations WHERE id = ?")
     .get(id) as ConversationCustodyRow | undefined;
   if (!row) throw new CustodyError("conversation not found", "conversation_not_found", 404);
   if (!new Set(["claude_code", "codex"]).has(row.source)) {
@@ -91,14 +90,14 @@ export function registerConversationCustodyRoutes(
       ) {
         throw new CustodyError("current conversation source version is not sealed and available", "source_version_mismatch", 409);
       }
-      const availableAlias = source
-        ? sourceStore.listAliases(source.sourceId).find((alias) => alias.availability === "available")
-        : null;
+      // Available paths sort first, then the current one.
+      const alias = sourceStore.listAliases(source.sourceId)[0];
+      if (!alias) throw new CustodyError("conversation source has no path", "source_version_mismatch", 409);
       const body = bodyRecord(req);
       const result = await store.capture({
         conversation_id: conversation.id,
         provider: conversation.source as CustodyProvider,
-        source_path: availableAlias?.path ?? conversation.source_path,
+        source_path: alias.path,
         session_id: conversation.session_id,
         native_identities: source
           ? [source.nativeSessionId, ...(source.currentVersionId ? [source.currentVersionId] : [])]

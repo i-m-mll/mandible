@@ -41,8 +41,9 @@ export async function backfillConversationEffort(
   cooperate?: () => Promise<void>,
 ): Promise<EffortBackfillResult> {
   const started = performance.now();
-  const rows = db.prepare(`SELECT id, source, source_path FROM conversations
-    WHERE effort IS NULL AND parent_conversation_id IS NOT NULL AND source IN ('claude_code', 'codex')`)
+  const rows = db.prepare(`SELECT c.id, c.source, cur.path AS source_path
+    FROM conversations c JOIN conversation_current_paths cur ON cur.conversation_id = c.id
+    WHERE c.effort IS NULL AND c.parent_conversation_id IS NOT NULL AND c.source IN ('claude_code', 'codex')`)
     .all() as Array<{ id: string; source: "claude_code" | "codex"; source_path: string }>;
   const update = db.prepare("UPDATE conversations SET effort = ? WHERE id = ? AND effort IS NULL");
   const result: EffortBackfillResult = { conversations: rows.length, unreadable: 0, recorded: 0, elapsed_ms: 0 };

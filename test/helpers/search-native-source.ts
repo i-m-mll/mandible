@@ -14,7 +14,7 @@ export async function nativeSearchSource(db: Db, rootPath: string, id: string, c
     ...(typeof content === "string" ? [{ role: "assistant", text: content }] : content).map(message => ({ type: "response_item", payload: { type: "message", role: message.role, content: [{ type: message.role === "user" ? "input_text" : "output_text", text: message.text }] } })),
   ].map(record => JSON.stringify(record)).join("\n") + "\n");
   const parsed = (await new CodexParser().parse(filePath))!;
-  db.prepare("UPDATE conversations SET block_count = ?, source_path = ? WHERE id = ?").run(parsed.blocks.length, filePath, id);
+  db.prepare("UPDATE conversations SET block_count = ? WHERE id = ?").run(parsed.blocks.length, id);
   await new ConversationSourceStore(db).recordConversation({ conversationId: id, provider: "codex", nativeSessionId: id, filePath,
     blocks: parsed.blocks, ...CURRENT_CONVERSATION_SOURCE_EPOCHS });
   const bytes = fs.readFileSync(filePath);

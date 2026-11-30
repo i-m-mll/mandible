@@ -261,9 +261,9 @@ describe("global effect route enforcement", () => {
       getSnapshot: vi.fn(() => ({ ok: false, error: { kind: "conversation-not-found" } })),
       getLiveProjection: vi.fn(() => ({ ok: false, error: { kind: "conversation-not-found" } })),
     };
-    db.prepare(`INSERT INTO conversations (id, source, source_path, source_hash, source_mtime, title, started_at,
+    db.prepare(`INSERT INTO conversations (id, source, source_hash, source_mtime, title, started_at,
       block_count, session_id, model, created_at, updated_at)
-      VALUES (?, 'claude_code', '/tmp/copied-transcript.jsonl', 'hash', 1, 'Copied chat',
+      VALUES (?, 'claude_code', 'hash', 1, 'Copied chat',
       '2026-01-01T00:00:00Z', 0, 'provider-1', 'stored-provider-model', '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z')`).run(conversationId);
     const descriptorService = new ConversationControlService(db);
     const discover = vi.fn(async () => ({ ok: false as const, error: {

@@ -51,14 +51,14 @@ async function parse(filePath: string): Promise<ParseResult> {
   return result;
 }
 
-function insertConversation(db: SqliteDatabase, id: string, filePath: string, result: ParseResult): void {
+function insertConversation(db: SqliteDatabase, id: string, result: ParseResult): void {
   db.prepare(`
     INSERT INTO conversations (
-      id, source, source_path, source_hash, source_mtime, title, started_at,
+      id, source, source_hash, source_mtime, title, started_at,
       block_count, session_id, model, tags, created_at, updated_at
-    ) VALUES (?, 'codex', ?, ?, ?, ?, ?, ?, ?, ?, '[]', datetime('now'), datetime('now'))
+    ) VALUES (?, 'codex', ?, ?, ?, ?, ?, ?, ?, '[]', datetime('now'), datetime('now'))
   `).run(
-    id, filePath, result.conversation.source_hash, result.conversation.source_mtime,
+    id, result.conversation.source_hash, result.conversation.source_mtime,
     result.conversation.title, result.conversation.started_at, result.blocks.length,
     result.conversation.session_id, result.conversation.model,
   );
@@ -96,7 +96,7 @@ describe("versioned conversation source reader", () => {
         {type:'response_item',payload:{type:'function_call',call_id:'continuation',name:'wait',arguments:'{"cell_id":"7"}'}},
         {type:'response_item',payload:{type:'function_call_output',call_id:'continuation',output:completed}},
       ]);
-      const parsed=await parse(file);insertConversation(db,'split-output',file,parsed);
+      const parsed=await parse(file);insertConversation(db,'split-output',parsed);
       await record(db,'split-output',file);
       const reader=new ConversationSourceReader(db);
       const read=await reader.readPositions('split-output',[1,3],{maxBatchBytes:1});
@@ -121,7 +121,7 @@ describe("versioned conversation source reader", () => {
         wait('new-wait'),result('new-wait','function_call_output',running),
         wait('terminal'),result('terminal','function_call_output',completed),wait('retired')]);
       const parsed=await parse(file);
-      insertConversation(db,'cells',file,parsed);
+      insertConversation(db,'cells',parsed);
       await record(db,'cells',file);
       const origin=parsed.blocks[6].metadata.display_tool_origin;
       expect(origin?.native_tool_id).toBe('new');
@@ -188,7 +188,7 @@ describe("versioned conversation source reader", () => {
     try {
       const parsed = await new ClaudeParser().parse(filePath);
       if (!parsed) throw new Error('Native multi-item fixture did not parse.');
-      insertConversation(db, 'vector', filePath, parsed);
+      insertConversation(db, 'vector', parsed);
       db.prepare("UPDATE conversations SET source='claude_code' WHERE id='vector'").run();
       await new ConversationSourceStore(db).recordConversation({conversationId: 'vector', provider: 'claude_code', nativeSessionId,
         filePath, blocks: parsed.blocks, sourceSnapshot: parsed.sourceSnapshot, ...CURRENT_CONVERSATION_SOURCE_EPOCHS});
@@ -210,7 +210,7 @@ describe("versioned conversation source reader", () => {
     try {
       const file = rolloutPath();
       writeRecords(file, records());
-      insertConversation(db, 'continuity', file, await parse(file));
+      insertConversation(db, 'continuity', await parse(file));
       const store = new ConversationSourceStore(db);
       await record(db, 'continuity', file);
       const initial = store.resolveConversation('continuity')!;
@@ -240,7 +240,7 @@ describe("versioned conversation source reader", () => {
       const file = rolloutPath();
       writeRecords(file, [records()[0],
         { type: 'response_item', payload: { type: 'message', role: 'user', content: [{ type: 'input_text', text: 'prompt' }] } }]);
-      insertConversation(db, 'intent', file, await parse(file));
+      insertConversation(db, 'intent', await parse(file));
       await record(db, 'intent', file);
       const beforeEcho = new ConversationSourceStore(db).resolveConversation('intent')!.positionSpaceId;
       fs.appendFileSync(file, `${JSON.stringify({ type: 'event_msg', payload: { type: 'user_message', message: 'prompt', client_id: 'intent-exact' } })}\n`);
@@ -259,7 +259,7 @@ describe("versioned conversation source reader", () => {
     writeRecords(filePath, records());
     try {
       const parsed = await parse(filePath);
-      insertConversation(db, "compressed", filePath, parsed);
+      insertConversation(db, "compressed", parsed);
       const version = await record(db, "compressed", filePath);
       const reader = new ConversationSourceReader(db);
       const original = await reader.readAll("compressed");
@@ -290,7 +290,7 @@ describe("versioned conversation source reader", () => {
     for (let i = 0; i < 2; i++) {
       const db = migratedMemoryDb();
       try {
-        insertConversation(db, "identity-fixture", filePath, parsed);
+        insertConversation(db, "identity-fixture", parsed);
         await record(db, "identity-fixture", filePath);
         const result = await new ConversationSourceReader(db).readAll("identity-fixture");
         expect(result.status).toBe("source");
@@ -313,7 +313,7 @@ describe("versioned conversation source reader", () => {
     if (!sourceSnapshot || sourceSnapshot.kind !== "full") {
       throw new Error("full parse did not return its source snapshot");
     }
-    insertConversation(db, "conversation-a", filePath, parsed);
+    insertConversation(db, "conversation-a", parsed);
 
     fs.appendFileSync(filePath, `${JSON.stringify({
       type: "response_item",
@@ -355,7 +355,7 @@ describe("versioned conversation source reader", () => {
     const filePath = rolloutPath();
     writeRecords(filePath, records());
     const parsed = await parse(filePath);
-    insertConversation(db, "conversation-a", filePath, parsed);
+    insertConversation(db, "conversation-a", parsed);
     const versionId = await record(db, "conversation-a", filePath);
 
 
@@ -385,7 +385,7 @@ describe("versioned conversation source reader", () => {
     writeRecords(filePath, records());
     const original = fs.readFileSync(filePath);
     const parsed = await parse(filePath);
-    insertConversation(db, "conversation-a", filePath, parsed);
+    insertConversation(db, "conversation-a", parsed);
     await record(db, "conversation-a", filePath);
     const reader = new ConversationSourceReader(db);
 
@@ -410,7 +410,7 @@ describe("versioned conversation source reader", () => {
     const filePath = rolloutPath();
     writeRecords(filePath, records());
     const parsed = await parse(filePath);
-    insertConversation(db, "conversation-a", filePath, parsed);
+    insertConversation(db, "conversation-a", parsed);
     db.prepare("UPDATE conversations SET source_hash = ? WHERE id = ?")
       .run("append:123:tail", "conversation-a");
     await record(db, "conversation-a", filePath);

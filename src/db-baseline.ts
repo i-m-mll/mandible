@@ -28,6 +28,7 @@ import { CONVERSATION_SPAWN_SCHEMA_SQL } from "./conversation-spawn/schema.js";
 import { TASK_ACTIVATION_SCHEMA_SQL } from "./task-activation-schema.js";
 import { DOTFILES_INSTRUCTION_COMMAND, DOTFILES_INSTRUCTION_LABEL } from "./dotfiles-instruction-hook.js";
 import { ANTIGRAVITY_PROVIDER_SCHEMA_SQL } from "./antigravity-provider-schema.js";
+import { CONVERSATION_CURRENT_PATH_SCHEMA_SQL, CONVERSATION_SOURCE_PATH_RETIREMENT_SQL } from "./conversations/current-path.js";
 
 /**
  * The Mandible schema. This file is the single representation of the head shape
@@ -39,7 +40,7 @@ import { ANTIGRAVITY_PROVIDER_SCHEMA_SQL } from "./antigravity-provider-schema.j
  * `test/db-migration-convergence.test.ts` migrates the frozen floor-version fixture to
  * head and fails if the two representations disagree.
  */
-export const BASELINE_SCHEMA_VERSION = 269;
+export const BASELINE_SCHEMA_VERSION = 270;
 
 export const FROZEN_REQUEST_REVIEW_COLUMNS_SQL = [
   "ALTER TABLE auth_requests ADD COLUMN merge_effective_head_sha TEXT",
@@ -1223,6 +1224,7 @@ export function createFreshSchemaBaseline(db: Db, schemaVersion: number): void {
     db.exec("DROP TRIGGER conversation_control_journal_immutable_update");
     db.exec(CONVERSATION_CONTROL_JOURNAL_UPDATE_TRIGGER_SQL);
     for (const statement of CONVERSATION_IDENTITY_INDEX_SQL) db.exec(statement);
+    for (const statement of [...CONVERSATION_CURRENT_PATH_SCHEMA_SQL, ...CONVERSATION_SOURCE_PATH_RETIREMENT_SQL]) db.exec(statement);
     db.prepare("INSERT INTO meta (key, value) VALUES (?, ?)")
       .run("schema_version", String(schemaVersion));
 

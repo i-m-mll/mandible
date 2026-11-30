@@ -21,11 +21,11 @@ let tempDir = "";
 let db: Db;
 let clock = 1_000_000;
 
-type Row = { id: string; session_id: string; agent_id: string | null; forked_from_session_id: string | null; block_count: number; source_path: string };
+type Row = { id: string; session_id: string; agent_id: string | null; forked_from_session_id: string | null; block_count: number; path: string };
 
 function rows(): Row[] {
-  return db.prepare(`SELECT id, session_id, agent_id, forked_from_session_id, block_count, source_path
-    FROM conversations ORDER BY session_id, agent_id IS NOT NULL`).all() as Row[];
+  return db.prepare(`SELECT c.id, c.session_id, c.agent_id, c.forked_from_session_id, c.block_count, p.path
+    FROM conversations c LEFT JOIN conversation_current_paths p ON p.conversation_id = c.id ORDER BY session_id, agent_id IS NOT NULL`).all() as Row[];
 }
 
 function writeJsonl(filePath: string, records: Array<Record<string, unknown>>): string {
@@ -96,11 +96,11 @@ describe("conversation identity at ingest", () => {
 
     for (const file of [originPath, originSubagent, forkPath, copiedSubagent]) await ingest(file);
 
-    expect(rows().map(({ session_id, agent_id, forked_from_session_id, block_count, source_path }) =>
-      ({ session_id, agent_id, forked_from_session_id, block_count, source_path }))).toEqual([
-      { session_id: ORIGIN, agent_id: null, forked_from_session_id: null, block_count: 2, source_path: originPath },
-      { session_id: ORIGIN, agent_id: "x1", forked_from_session_id: null, block_count: 2, source_path: originSubagent },
-      { session_id: FORK, agent_id: null, forked_from_session_id: ORIGIN, block_count: 4, source_path: forkPath },
+    expect(rows().map(({ session_id, agent_id, forked_from_session_id, block_count, path }) =>
+      ({ session_id, agent_id, forked_from_session_id, block_count, path }))).toEqual([
+      { session_id: ORIGIN, agent_id: null, forked_from_session_id: null, block_count: 2, path: originPath },
+      { session_id: ORIGIN, agent_id: "x1", forked_from_session_id: null, block_count: 2, path: originSubagent },
+      { session_id: FORK, agent_id: null, forked_from_session_id: ORIGIN, block_count: 4, path: forkPath },
     ]);
     const subagentRow = rows().find((row) => row.agent_id === "x1")!;
     expect(db.prepare(`SELECT alias.path, alias.availability FROM conversation_source_aliases alias

@@ -90,7 +90,7 @@ describe("empty conversation ingest state", () => {
       updated_at: 123,
     });
     expect(
-      db.prepare("SELECT id FROM conversations WHERE source_path = ?").get(sessionPath),
+      db.prepare("SELECT id FROM conversations WHERE id IN (SELECT conversation_id FROM conversation_current_paths WHERE path = ?)").get(sessionPath),
     ).toBeUndefined();
   });
 
@@ -102,7 +102,7 @@ describe("empty conversation ingest state", () => {
     await triggerReconcileForTest({ watchConfigs: watchConfigs() });
 
     expect(
-      db.prepare("SELECT session_id, block_count FROM conversations WHERE source_path = ?")
+      db.prepare("SELECT session_id, block_count FROM conversations WHERE id IN (SELECT conversation_id FROM conversation_current_paths WHERE path = ?)")
         .get(sessionPath),
     ).toMatchObject({ session_id: "empty-cache", block_count: 1 });
     expect(
