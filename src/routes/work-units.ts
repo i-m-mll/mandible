@@ -37,6 +37,7 @@ import {
   freshHolderReader,
   holderLabel,
   takeoverCommand,
+  workUnitAncestorRefusal,
   claimCommand,
   transferWorkUnitCustody,
   type CustodyAuthorityPath,
@@ -777,6 +778,8 @@ export function registerWorkUnitRoutes(
       sendJson(res, 409, { error: "Work-unit project identity is not unique." });
       return;
     }
+    const ancestorHolds = workUnitAncestorRefusal(db, unit, actor);
+    if (ancestorHolds) { sendJson(res, 403, ancestorHolds); return; }
     if (unit.custody_generation !== body.expected_generation) {
       sendJson(res, 409, { error: "Responsibility changed; refresh and retry.", code: "custody_generation_conflict" }); return;
     }
@@ -1026,11 +1029,18 @@ function custodyMutation(
   return { ok: true, grant: decision };
 }
 
-/** Ordinary writes by an agent do not transfer responsibility; a held unit refuses a non-holding agent. */
+/**
+ * Ordinary writes by an agent do not transfer responsibility; a held unit
+ * refuses a non-holding agent, and a descendant of the holder is told to ask
+ * for a handoff rather than take the unit over.
+ */
 function holderRefusal(db: ReturnType<typeof getDb>, unit: WorkUnit, actor: ResponsibilityActor): Record<string, unknown> | null {
   if (unit.custody_generation === 0 || custodyGate(db, unit, actor).allowed) return null;
+  const holder = describeCustodyHolder(db, unit.owner_user_id, unit.responsibility_session_id);
+  const ancestorHolds = workUnitAncestorRefusal(db, unit, actor);
+  if (ancestorHolds) return { ...ancestorHolds, holder, takeover_command: null };
   return { error: "Another session is responsible for this unit; ordinary writes do not transfer responsibility.",
-    code: "responsibility_transfer_required", holder: describeCustodyHolder(db, unit.owner_user_id, unit.responsibility_session_id), takeover_command: takeoverCommand(db, unit) };
+    code: "responsibility_transfer_required", holder, takeover_command: takeoverCommand(db, unit) };
 }
 
 /** The authority by which the actor acts on a held unit, or null for an unheld or refused one. */
@@ -1062,15 +1072,17 @@ function custodyAuthorityReply(db: ReturnType<typeof getDb>, grant: CustodyGrant
   return grant?.passed_over ? { custody_passed_over: describeCustodyHolder(db, grant.passed_over.user_id, grant.passed_over.session_id) } : {};
 }
 
-export type CustodyCheckOutcome = "holder" | "unheld" | "held";
+export type CustodyCheckOutcome = "holder" | "ancestor" | "unheld" | "held";
 
 /**
  * Issue df5a901 — whether the calling exact agent (or the user, acting without
- * a session) holds a branch's work unit. `holder`: it does. `unheld`: no unit
- * is registered, or the unit has no holder. `held`: another session holds it,
- * including one the caller started; the caller's ancestor authority does not
- * make it the holder. `adopt_command` makes the caller the holder when the
- * answer is not `holder` and the issue is known.
+ * a session) holds a branch's work unit. `holder`: it does. `ancestor`: a
+ * session the caller started holds it, and the caller acts with its authority
+ * without becoming the holder. `unheld`: no unit is registered, or the unit
+ * has no holder. `held`: another session holds it. `adopt_command` makes the
+ * caller the holder when the answer is `unheld` or `held` and the issue is
+ * known, except for a known descendant of the holder, which gets the
+ * `handoff_command` its ancestor runs instead.
  */
 function custodyCheck(
   db: ReturnType<typeof getDb>,
@@ -1085,7 +1097,7 @@ function custodyCheck(
     kind: unit.kind, state: unit.state, custody_generation: unit.custody_generation,
   } : null;
   const answer = (outcome: CustodyCheckOutcome, message: string, extra: {
-    holder?: CustodyHolder | null; holder_liveness?: HolderLiveness | null; adopt_command?: string | null;
+    holder?: CustodyHolder | null; holder_liveness?: HolderLiveness | null; adopt_command?: string | null; handoff_command?: string | null;
   } = {}) => ({
     outcome,
     message,
@@ -1093,6 +1105,7 @@ function custodyCheck(
     holder: extra.holder ?? null,
     holder_liveness: extra.holder_liveness ?? null,
     adopt_command: extra.adopt_command ?? null,
+    handoff_command: extra.handoff_command ?? null,
   });
   const issueId = unit?.issue_id ?? query.issue_id;
   const claim = issueId ? claimCommand(issueId, query.repo_id, query.branch) : null;
@@ -1100,6 +1113,12 @@ function custodyCheck(
   if (unit.custody_generation === 0 || !unit.owner_user_id) return answer("unheld", "Nobody holds this work unit.", { adopt_command: claim });
   const holder = describeCustodyHolder(db, unit.owner_user_id, unit.responsibility_session_id);
   if (holdsResponsibility(db, unit, actorHolder(actor))) return answer("holder", "You hold this work unit.", { holder });
+  if (heldGrant(db, unit, actor)?.authority === "ancestor") {
+    return answer("ancestor", `${holderLabel(holder)}, a session you started, holds this work unit; you act on it with its authority.`, { holder });
+  }
+  const holder_liveness = classifyHolderLiveness(db, unit, sessionManager, readCodexTask);
+  const ancestorHolds = workUnitAncestorRefusal(db, unit, actor);
+  if (ancestorHolds) return answer("held", ancestorHolds.error, { holder, holder_liveness, handoff_command: ancestorHolds.handoff_command });
   return answer("held", `${holderLabel(holder)} holds this work unit. Existing execution may still be running.`, {
-    holder, holder_liveness: classifyHolderLiveness(db, unit, sessionManager, readCodexTask), adopt_command: takeoverCommand(db, unit) });
+    holder, holder_liveness, adopt_command: takeoverCommand(db, unit) });
 }

@@ -255,6 +255,19 @@ describe("Codex Desktop provider tasks", () => {
 });
 
 describe("explicit parent-role responsibility", () => {
+  it("refuses a descendant of the holder with the handoff the holder runs, and lets an unrelated session assume", async () => {
+    seedSession("old", "active"); seedSession("kid", "active"); seedSession("new", "active");
+    const conversation = db.prepare(`INSERT INTO conversations (id, source, source_hash, source_mtime, started_at, session_id, parent_conversation_id)
+      VALUES (?, 'codex', '', 0, '', ?, ?)`);
+    conversation.run("conv-old", "old", null); conversation.run("conv-kid", "kid", "conv-old");
+    expect((await assume("old")).status).toBe(200);
+    const refused = await assume("kid");
+    expect(refused).toMatchObject({ status: 403, body: { code: "ancestor_holds" } });
+    expect((refused.body as { handoff_command: string }).handoff_command)
+      .toMatch(/^mandible issue parent-role assume \S+ --session '.*kid' --reason '.+' --expected-checkpoint \S+$/);
+    expect((await assume("new")).status).toBe(200);
+  });
+
   it("allows live takeover while refusing stale revision and stale-holder release", async () => {
     seedSession("old", "active"); seedSession("new", "active");
     expect((await assume("old")).status).toBe(200);

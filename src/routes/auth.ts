@@ -1622,7 +1622,8 @@ function handleQueueError(error: unknown, res: ResponseLike): void {
     }
     if (error.code === "requester_control_required" || error.code === "custody_required" ||
         error.code === "operator_required") {
-      res.status(403).json({ error: error.message, code: error.code });
+      const details = error.details && typeof error.details === "object" ? error.details : {};
+      res.status(403).json({ error: error.message, code: error.code, ...details });
       return;
     }
     if (error.code === "custody_conflict" || error.code === "lifecycle_conflict" ||

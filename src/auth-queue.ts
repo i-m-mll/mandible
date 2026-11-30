@@ -177,7 +177,8 @@ import {
   type LedgerStoredWorkerStatus,
 } from "./ledger/types.js";
 import { broadcast as defaultBroadcast } from "./sse.js";
-import { actorHolder, custodyGate, recordResponsibilityTransfer, type ResponsibilityActor, type ResponsibilityHolder } from "./responsibility.js";
+import { actorHolder, ancestorHolderSession, ancestorRefusal, custodyGate, recordResponsibilityTransfer, type AncestorRefusal, type ResponsibilityActor, type ResponsibilityHolder } from "./responsibility.js";
+import { shellQuote } from "./shell-quote.js";
 import { openDaemonIncident, raiseDaemonIncident, resolveDaemonIncident } from "./operational-incidents.js";
 import { promoteBriefingGroupProposal } from "./feedback/briefing-groups.js";
 import { appendAuthLifecycleEvent, listAuthLifecycleEvents, authRequestInitiatingOrigin } from "./auth-lifecycle.js";
@@ -2893,6 +2894,8 @@ export class AuthQueue {
     const request = this.requireRequest(id);
     if (request.custody_work_unit_id) throw new AuthQueueError("custody_required", "Transfer the request's bound work-unit responsibility instead.");
     if (!reason.trim()) throw new AuthQueueError("lifecycle_precondition_required", "A transfer reason is required.");
+    const ancestorHolds = this.requestAncestorRefusal(request, actor);
+    if (ancestorHolds) throw new AuthQueueError("custody_required", ancestorHolds.error, undefined, ancestorHolds);
     this.db.transaction(() => {
       this.assertLifecycleCas(request, null, expectedRevision, expectedGeneration);
       const prior = this.requestResponsibility(request);
@@ -2907,6 +2910,22 @@ export class AuthQueue {
         next, generation: expectedGeneration + 1, reason });
       this.raiseNotice(id);
     })();
+  }
+
+  /** The refusal of a known descendant of an unbound request's holder trying to take it, or null when the caller is not one. */
+  private requestAncestorRefusal(request: AuthRequest, actor: ResponsibilityActor): AncestorRefusal | null {
+    const responsibility = this.requestResponsibility(request);
+    const ancestor = ancestorHolderSession(this.db, responsibility, actor);
+    if (!ancestor || actor.kind !== "agent") return null;
+    const revision = (this.db.prepare("SELECT max(revision) AS revision FROM auth_request_lifecycle_events WHERE auth_request_id = ?")
+      .get(request.id) as { revision: number | null }).revision ?? 0;
+    return ancestorRefusal("approval request", ancestor, [
+      `mandible auth responsibility assume ${shortRef(this.db, "auth_request", request.id)}`,
+      `--reason ${shellQuote("Hand the request to a descendant.")}`,
+      `--expected-revision ${revision}`,
+      `--expected-custody-generation ${responsibility.custody_generation}`,
+      `--session ${shellQuote(actor.session_id)}`,
+    ].join(" "));
   }
 
   private assertLifecycleCas(
