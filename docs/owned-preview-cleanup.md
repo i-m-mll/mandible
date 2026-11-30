@@ -1,22 +1,10 @@
-# Preview output lifetime
+# Preview lifetime
 
-A preview run records its canonical project, delivery work unit, instance, root
-identity and owned output paths in `metadata.json` before acquiring a worktree,
-building or producing a snapshot. A run ID is distinct from branch-derived
-instance identity and candidate generation. Setup returns `{root, runId}` as its
-exact handle and a compact receipt path.
-The owner file uses `mandible-owned-run@1`. Lifecycle operations serialize on one
-sibling lock; an interrupted lock requires inspection of its recorded process.
-Missing or old ownership metadata never grants cleanup permission.
+A preview either exists with its daemon running, or does not exist. Everything a launch creates belongs to the preview and is removed with it, including edits to its copied ledger and files added to its root later. Anything worth keeping belongs on the branch or in the ledger.
+
+A launch records the preview's project, delivery work unit, instance and root identity in the root's `metadata.json` before it builds or copies data. Setup returns `{root, runId}` as the run's exact handle. A run ID is distinct from the branch-derived instance identity and from the candidate generation.
 
 On the protected checkout, the launcher selects the only linked `integration/*` branch with one active work unit. When several are available, pass `--branch` to choose. Starting a new integration preview without an existing owning branch requires the owning project and work unit.
-
-Seed output is generated and disposable until the daemon is made writable.
-Ordinary writable previews may contain unique ledger, document, preferences and
-managed artifact bytes. Process exit, age, a newer snapshot and a code merge do
-not dispose of those bytes. Cleanup preserves them and reports the owner action.
-Automated fixtures may explicitly declare their mutations disposable with
-`--disposable-fixture`; ordinary previews never acquire that flag automatically.
 
 The launcher installs the pinned Bun version through `scripts/bun-runtime.sh`, uses frozen `bun.lock` installation with clonefile storage, and builds and launches with that runtime. Shared/symlinked `node_modules` is refused.
 
@@ -26,108 +14,44 @@ Each projection stage checks the same floor against the volume's current free sp
 
 The ledger projection copies conversations from the last seven days, starred, pinned or active-session conversations, the newest per source and project, those referenced by ledger entities, and their parent closure. Tables that reference a conversation with `ON DELETE CASCADE`, directly or through another such table (such as `conversation_sources` and `conversation_source_versions`), are owned by it: their rows follow the selection instead of pinning conversations into it.
 
-Inspect the exact run, stop it while retaining data, or refresh its candidate:
+## Commands
 
 ```sh
 bun run iab-preview -- status --root /absolute/preview/root --run-id <run-id> --json
-bun run iab-preview -- stop --root /absolute/preview/root --run-id <run-id> --revision 3 --json
 bun run iab-preview -- refresh --root /absolute/preview/root --run-id <run-id> --revision 5 --json
+bun run iab-preview -- discard --root /absolute/preview/root --run-id <run-id> --json
 ```
 
-Live mutations require the revision returned by status. Stop validates the
-recorded process lifetime, executable, working directory, PID file and serving
-instance before signaling. It also retires the registration and reconciles the
-gateway, so another process cannot inherit traffic merely by reusing the port.
-Stop does not dispose of copied ledger or native profile data.
+Refresh requires the revision that `status` returns, and that every native consumer has stopped. It builds first, so a failed build leaves the running preview as it was, then replaces the daemon and keeps the preview's data. A launch, or a refresh that has begun replacing the daemon, discards the preview if it fails. A launch that finds an interrupted preview, or one whose daemon has stopped, discards it and starts a new one.
 
-Resolve owning work and tear down the exact run:
+## Discard
 
-```sh
-bun run iab-preview -- teardown --root /absolute/preview/root --run-id <run-id> \
-  --revision 3 --outcome accepted --converged \
-  --disposition transferred --destination /absolute/accepted/material \
-  --transfer-reference artifact-version:accepted-version \
-  --summary 'Accepted output and verification result' --json
-```
+Discard removes:
 
-Accepted delivery requires completed convergence. `assessed` is a completed
-premerge check, not accepted delivery. `failed` and `abandoned` are terminal owner
-verdicts. Transfer checks the exact interactive files, including database WAL,
-managed files and link bytes, against already materialized intended output named by its established Git or Mandible
-custody reference outside
-the cleanup root. It does not copy a preview into an indefinite archive or merge
-preview ledger edits into production. Explicit owner discard uses
-`--disposition discard`; unresolved interactive material blocks finalization.
+- the preview's native children;
+- its daemon process;
+- its registration, binding and gateway route;
+- its directory under `preview-authorities` in the Mandible home;
+- its local-API socket and outbox;
+- its whole root, whether or not a file was declared;
+- its lock files.
 
-An investigation names its need and delivery work-unit owner and has a review
-deadline within seven days:
+It leaves the worktree. The command refuses a path that is not a direct entry of the preview cache, and a root whose metadata does not name the given run and the root's own file identity. Links are removed, never followed. A daemon is signalled only while its start time, command and working directory match the recorded launch. A recorded PID that another process has reused counts as stopped.
 
-```sh
-bun run iab-preview -- finalize --root /absolute/preview/root --run-id <run-id> \
-  --revision 3 --outcome investigating --review-by 2026-10-06T18:00:00Z \
-  --summary 'Reproduce the failed interaction' --json
-```
+`metadata.json` goes last, so an interrupted discard can be repeated. A failed gateway reload leaves a pending binding, which the repeat completes. Discarding a root that no longer exists reports `absent`, and a later run at the same path is never selected. No production daemon restart is needed.
 
-Until that deadline the run is pre-acceptance work. On expiry, an apply pass saves
-a compact failure outcome and reclaims only generated material after consumer
-checks; unresolved interactive edits remain an actionable owner item. Retention
-beyond accepted delivery requires an explicit project-instruction exception.
+`scripts/preview-discard.mjs` holds the inspection and the removal. `withPreview(root, operation)` takes the root's lifecycle lock and passes the operation the preview's state (`absent`, `debris`, `stopped` or `running`) and its `discard()`. There is no other way to discard.
 
-Finalization saves a compact outcome in the sibling `.receipts/` directory before
-unlinking outputs. Cleanup verifies root identity, metadata revision, terminal
-outcome, receipt, file identities and interactive hashes, and refuses active PIDs,
-occupied ports, registered services that can respawn, or failed open-file
-inspection. Links are enumerated as links; cleanup never follows their targets.
-Only enumerated disposed children are removed. Unknown files keep the directory
-and owner record for recovery. A partial cleanup retries remaining paths without
-repeating publication, transfer or merge.
+## Locking
 
-`finalize` delegates to the same teardown. Teardown records intent before
-stopping children, preventing further native acquisition. Native associations
-reserve their owned run ID before build or spawn, and publish only for the
-unchanged parent candidate. Stopped native build/profile material remains
-associated until terminal cleanup. A stopped exact child can be reacquired for
-rebuild while retaining its warm Cargo target and profile. Lock order is parent
-preview, native child, installation gateway.
+Launch, refresh, status and discard hold the root's lifecycle lock from start to finish. None of them waits for another holder: a held lock rejects with code `PROCESS_LOCK_BUSY`, which means an operation is in progress. The lock is a kernel lock, so it is free once its holder dies. Its files are removed on release when the root does not exist. One permanent `.lock-namespace` pair in each directory guards that removal. The lock order is parent preview, native child, installation gateway.
 
-Registration updates compare the complete installed tuple and durable run
-binding. One installation lock covers mutation, reading the latest full registry,
-rendering and applying the gateway configuration through `local-runtime`.
-Unrelated rows remain intact. A reload failure retains a pending retirement;
-after inspection, retry with the current metadata revision. No production daemon
-restart or gateway shutdown is needed to retire a preview.
+Trashing a branch takes the same lock and refuses while a preview is recorded for that branch and worktree. Discarding the preview releases the branch.
 
-Repeat completed teardown with its original root/run ID to resolve the compact
-receipt after the root is removed. A later run at that path is a different run
-and remains untouched. Receipts retain candidate identity, native associations,
-runtime retirement and worktree custody. Borrowed worktrees remain with their
-owner. Newly acquired worktrees remain retained while the delivery work unit
-is unresolved; subsequent worktree disposition uses `wt`.
+Registration updates compare the complete installed tuple and the run's binding. One installation lock covers the mutation, reading the full registry, and rendering and applying the gateway configuration through `local-runtime`. Unrelated rows remain intact.
 
-A merge request can declare the teardown of the preview on a branch it lands
-(`mandible auth request ... --teardown-preview <branch>`). Once the merge is
-live, the daemon runs the same teardown for the run that branch's root records,
-selected under its lifecycle lock, as `accepted`, converged and `discard`. It
-leaves the worktree, and the receipt's worktree disposition names the merge
-finalizer, which removes the landed branch and its worktree after the teardown.
-The manual `teardown` command keeps its worktree behaviour.
+A merge request can declare the discard of the preview on a branch it lands (`mandible auth request ... --teardown-preview <branch>`). See [Declared preview teardown](features/auth-queue.mdx#declared-preview-teardown).
 
-```sh
-bun run iab-preview -- cleanup --apply --json
-```
+## Logs
 
-A pass examines at most 64 cache entries and yields between entries. Root-level
-unowned snapshots and legacy preview directories remain preserved. No worktree,
-conversation custody, historical artifact or backup reclamation occurs here.
-
-Preview stdout and stderr use their own instance paths and the daemon's configured
-rotation bounds: 16 MiB and five segments by default. Persisted operational-log
-retention remains seven days by default and honors explicit settings. Shutdown
-waits for in-flight retention before closing its database. Startup never performs
-blocking `VACUUM`.
-
-Reports count apparent bytes unlinked; they do not claim measured physical APFS
-recovery. Compact receipts remain outside the removed intermediate root.
-
-Co-Authored-By: Codex (GPT-5) <codex@openai.com>
-Co-Authored-By: Codex (GPT) <codex@openai.com>
+Preview stdout and stderr use their own instance paths and the daemon's configured rotation bounds: 16 MiB and five segments by default. Persisted operational-log retention remains seven days by default and honors explicit settings. Shutdown waits for in-flight retention before closing its database. Startup never performs blocking `VACUUM`.

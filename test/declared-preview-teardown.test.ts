@@ -2,10 +2,10 @@
  * @vitest-environment node
  *
  * A merge request that declares the teardown of a branch's preview ends, once
- * the merge is live, with the preview finalized as accepted and discarded and
- * its branch removed by the merge finalizer. A vetoed declaration, a branch the
- * merge did not land, a merge that is not live, and a preview instance's copy
- * of the ledger leave the preview running.
+ * the merge is live, with the preview discarded and its branch removed by the
+ * merge finalizer. A vetoed declaration, a branch the merge did not land, a
+ * merge that is not live, and a preview instance's copy of the ledger leave
+ * the preview recorded.
  */
 import { spawnSync } from "node:child_process";
 import crypto from "node:crypto";
@@ -46,6 +46,7 @@ beforeEach(() => {
   repo = fs.realpathSync(createAuthCheckRepo());
   previewBase = fs.mkdtempSync(path.join(path.dirname(repo), "mandible-previews-"));
   vi.stubEnv("MANDIBLE_PREVIEW_BASE_DIR", previewBase);
+  vi.stubEnv("MANDIBLE_HOME", path.join(previewBase, ".home"));
   addProject(db, { project_key: "teardown-test", display_name: "Teardown Test" }, 1);
   addOrUpdateCheckout(db, "teardown-test", { root: repo, name: "repo", default_branch: "main" }, 2);
   registerWorkRepo(db, repo);
@@ -81,7 +82,7 @@ function previewLane(name: string, options: { merged?: boolean } = {}): { branch
   fs.writeFileSync(path.join(root, "ledger.db"), `interactive data of ${name}`);
   const ownership = createOwnedRun({ root, instanceId: `preview-${name}`, project: "teardown-test", workUnit: "unit",
     outputs: [{ path: "ledger.db", kind: "interactive" }] });
-  Object.assign(ownership, { state: "active", lifecycle: { phase: "ready", teardown: false }, consumers: [] });
+  Object.assign(ownership, { state: "active", lifecycle: { phase: "ready" }, consumers: [] });
   saveOwnedMetadata(metadata, { previewRoot: root, branch, worktree, ownership });
   return { branch, worktree, root };
 }
@@ -124,13 +125,6 @@ function removal(id: string, branch: string): string | undefined {
   return entry && (entry.reason ? `${entry.result} ${entry.reason}` : entry.result);
 }
 
-function receipts(): Array<Record<string, any>> {
-  const directory = path.join(previewBase, ".receipts");
-  return fs.existsSync(directory)
-    ? fs.readdirSync(directory).map(name => JSON.parse(fs.readFileSync(path.join(directory, name), "utf8")))
-    : [];
-}
-
 function teardownStep(id: string, branch: string) {
   return createOutcomeReporter(db)(id)?.steps.find(step => step.kind === "preview_teardown" && step.branch === branch);
 }
@@ -171,11 +165,6 @@ describe("declared preview teardown", () => {
       expect(action(id, declared.branch).outcome_detail).toMatch(/^Torn down run /);
       expect(fs.existsSync(declared.root)).toBe(false);
       expect(fs.existsSync(declared.worktree)).toBe(false);
-      expect(receipts()).toEqual([expect.objectContaining({
-        branch: declared.branch, outcome: "accepted", converged: true, disposition: "discard",
-        summary: expect.stringMatching(/^Merged by auth \w+ as [0-9a-f]{8}$/),
-        worktreeDisposition: expect.objectContaining({ retained: true }),
-      })]);
       expect(teardownStep(id, declared.branch)).toMatchObject({ state: "done", reason: null });
 
       expect(action(id, vetoed.branch).state).toBe("vetoed");
@@ -233,13 +222,8 @@ describe("declared preview teardown", () => {
       await copy.dispose();
     }
 
-    // A teardown subprocess that died after retiring the runtime, holding the lifecycle lock.
-    const { metadata } = previewPaths(lane.branch);
-    const recorded = JSON.parse(fs.readFileSync(metadata, "utf8"));
-    recorded.ownership.lifecycle = { phase: "retired", teardown: true };
-    recorded.ownership.state = "stopped";
-    recorded.ownership.revision += 1;
-    saveOwnedMetadata(metadata, recorded);
+    // A discard subprocess that died while removing the root, holding the lifecycle lock.
+    fs.rmSync(path.join(lane.root, "ledger.db"));
     const dead = spawnSync(process.execPath, ["-e", "console.log(process.pid)"], { encoding: "utf8" });
     const lock = path.join(previewBase, `.${path.basename(lane.root)}.lock`);
     fs.mkdirSync(lock);
@@ -249,7 +233,6 @@ describe("declared preview teardown", () => {
     try {
       await waitUntil(() => action(id, lane.branch).state === "applied", "the start-up pass to finish the teardown");
       expect(fs.existsSync(lane.root)).toBe(false);
-      expect(receipts()).toEqual([expect.objectContaining({ outcome: "accepted", converged: true, disposition: "discard" })]);
     } finally {
       await restarted.dispose();
     }

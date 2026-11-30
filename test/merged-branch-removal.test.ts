@@ -4,7 +4,7 @@
  * The merge finalizer lists every branch a merge landed as pending; the
  * checkout's removal runner removes them, records each result in
  * `BRANCH_REMOVAL_OUTPUT`, and retries a branch kept for a running preview once
- * the preview is finalized.
+ * the preview is discarded.
  */
 import fs from "node:fs";
 import path from "node:path";
@@ -16,7 +16,8 @@ import { addOrUpdateCheckout, addProject } from "../src/ledger/project-registry.
 import { BRANCH_REMOVAL_OUTPUT, REMOVE_MERGED_BRANCHES_STEP, type BranchRemovalOutput } from "../src/notices/contract.js";
 import { createOutcomeReporter } from "../src/notices/report.js";
 import { trashBranch } from "../src/trash-service.js";
-import { createOwnedRun, finalizeOwnedRun, saveOwnedMetadata } from "../scripts/owned-run.mjs";
+import { createOwnedRun, saveOwnedMetadata } from "../scripts/owned-run.mjs";
+import { discardPreview } from "../scripts/preview-discard.mjs";
 import { previewPaths } from "../scripts/preview-custody.mjs";
 import {
   AUTH_MERGE_REVIEW,
@@ -47,6 +48,7 @@ beforeEach(() => {
   repo = fs.realpathSync(createAuthCheckRepo());
   previewBase = fs.mkdtempSync(path.join(path.dirname(repo), "mandible-previews-"));
   vi.stubEnv("MANDIBLE_PREVIEW_BASE_DIR", previewBase);
+  vi.stubEnv("MANDIBLE_HOME", path.join(previewBase, ".home"));
   addProject(db, { project_key: "removal-test", display_name: "Removal Test" }, 1);
   addOrUpdateCheckout(db, "removal-test", { root: repo, name: "repo", default_branch: "main" }, 2);
   registerWorkRepo(db, repo);
@@ -80,13 +82,13 @@ function lane(name: string, options: { merged?: boolean } = {}): { branch: strin
   return { branch, worktree };
 }
 
-function runningPreview(branch: string, worktree: string) {
+function recordPreview(branch: string, worktree: string) {
   const { root, metadata } = previewPaths(branch);
   fs.mkdirSync(root, { recursive: true });
   const ownership = createOwnedRun({ root, instanceId: "preview-fixture", project: "removal-test", workUnit: "unit", outputs: [], disposable: true });
-  ownership.state = "active";
+  Object.assign(ownership, { state: "active", lifecycle: { phase: "ready" } });
   saveOwnedMetadata(metadata, { branch, worktree, ownership });
-  return () => finalizeOwnedRun(metadata, { expectedRevision: ownership.revision, outcome: "assessed", summary: "done", inspect: () => ({ idle: true }) });
+  return () => discardPreview({ root, runId: ownership.runId, effects: {} });
 }
 
 async function merge(queue: AuthQueue, at = { root: repo, project: "removal-test" }): Promise<string> {
@@ -134,14 +136,14 @@ async function mergeStoppedBeforeRemoval(): Promise<string> {
 }
 
 describe("merged-branch removal", () => {
-  it("records each landed branch, then removes the preview's branch once the preview is finalized", async () => {
+  it("records each landed branch, then removes the preview's branch once the preview is discarded", async () => {
     const clean = lane("clean");
     const ignored = lane("ignored");
     fs.appendFileSync(path.join(repo, ".git", "info", "exclude"), "notes.local\n");
     writeFile(ignored.worktree, "notes.local", "kept notes\n");
     const unmerged = lane("unmerged", { merged: false });
     const preview = lane("preview");
-    const finalizePreview = runningPreview(preview.branch, preview.worktree);
+    const discard = recordPreview(preview.branch, preview.worktree);
     const locked = lane("locked");
     git(repo, ["worktree", "lock", locked.worktree]);
 
@@ -169,7 +171,7 @@ describe("merged-branch removal", () => {
       await retry();
       expect(results(id)[preview.branch]).toBe("kept preview_running");
 
-      finalizePreview();
+      await discard();
       git(repo, ["worktree", "unlock", locked.worktree]);
       await retry();
       expect(results(id)[locked.branch]).toBe("removed");

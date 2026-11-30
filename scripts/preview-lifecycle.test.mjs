@@ -9,13 +9,10 @@ import { spawn, spawnSync } from 'node:child_process';
 import SqliteDatabase from '../src/sqlite.ts';
 import { createOwnedRun, saveOwnedMetadata, finalizeOwnedRun, cleanupOwnedRun, processIdentity, recoverLifecycleLock, withOwnedRunLock } from './owned-run.mjs';
 import { acquirePreviewConsumer, publishPreviewConsumer, releasePreviewConsumer } from './preview-custody.mjs';
-import { reconcilePreviewRegistration, retirePreviewRegistration, claimPreviewRegistration } from './preview-registration.mjs';
-import { main, refreshPreview, previewStatus, stopPreview, healthyExistingPreview } from './iab-preview.mjs';
-import { finalizePreview, stopPreviewProcess } from './preview-teardown.mjs';
+import { reconcilePreviewRegistration, discardPreviewRegistration, claimPreviewRegistration } from './preview-registration.mjs';
+import { main, refreshPreview, previewStatus } from './iab-preview.mjs';
+import { discardPreview, discardBranchPreview, inspectPreview, withPreview, previewOutsidePaths, stopPreviewProcess } from './preview-discard.mjs';
 import { trackedSourceDigest } from './build-revision.mjs';
-import { createHash } from 'node:crypto';
-import { stopNativePreview } from './native-preview.mjs';
-import { verifyNativeSelection } from './native-build.mjs';
 
 const idle = { inspect: () => ({ idle: true }) };
 const temporary = () => fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'mandible-preview-lifecycle-')));
@@ -25,7 +22,7 @@ function owned(root, extra = {}) {
   fs.mkdirSync(root);
   const ownership = createOwnedRun({ root, project: 'fixture', workUnit: 'fixture-unit', instanceId: 'preview-1111111111111111',
     outputs: [{ path: 'ledger.db', kind: 'interactive' }], ...extra });
-  ownership.state = 'active'; ownership.lifecycle = { phase: 'ready', teardown: false };
+  ownership.state = 'active'; ownership.lifecycle = { phase: 'ready' };
   ownership.source = { commit: 'a'.repeat(40), source_digest: 'b'.repeat(64) };
   ownership.consumers = [];
   const metadata = { previewRoot: root, branch: 'fixture', worktree: root, ownership,
@@ -36,7 +33,7 @@ function owned(root, extra = {}) {
   return { file, metadata, handle: { root, runId: ownership.runId } };
 }
 
-test('pending native acquisition blocks teardown and generation drift refuses publication; terminal cleanup releases custody', async () => {
+test('pending native acquisition excludes another and generation drift refuses publication; terminal cleanup releases custody', async () => {
   const base = temporary();
   try {
     const parent = owned(path.join(base, 'parent'));
@@ -48,9 +45,9 @@ test('pending native acquisition blocks teardown and generation drift refuses pu
       expectedGeneration: 'a'.repeat(40), expectedSource: parent.metadata.ownership.source, borrowedBackend: true };
     const reservation = await acquirePreviewConsumer(parent.handle, reserve);
     await assert.rejects(acquirePreviewConsumer(parent.handle, { ...reserve, consumerId: 'another', runId: 'another' }), /already has/);
-    const changed = read(parent.file); changed.ownership.lifecycle.teardown = true; saveOwnedMetadata(parent.file, changed);
+    const changed = read(parent.file); changed.instanceEnv.MANDIBLE_BACKEND_GENERATION = 'c'.repeat(40); saveOwnedMetadata(parent.file, changed);
     await assert.rejects(publishPreviewConsumer(reservation, {}), /reservation or generation/);
-    await assert.rejects(acquirePreviewConsumer(parent.handle, reserve), /not accepting/);
+    await assert.rejects(acquirePreviewConsumer(parent.handle, reserve), /generation changed/);
     await assert.rejects(releasePreviewConsumer(reservation), /cleanup is not completed/);
     finalizeOwnedRun(native.file, { expectedRevision: 1, outcome: 'failed', summary: 'Acquisition cancelled' }, idle);
     cleanupOwnedRun(native.file, { apply: true, ...idle });
@@ -60,7 +57,7 @@ test('pending native acquisition blocks teardown and generation drift refuses pu
   } finally { fs.rmSync(base, { recursive: true, force: true }); }
 });
 
-test('exact registration retirement retries a failed gateway reload and preserves serving unrelated rows', async () => {
+test('registration discard retries a failed gateway reload and preserves serving unrelated rows', async () => {
   const home = temporary();
   const authority = path.join(home, 'config', 'local-sessions');
   fs.mkdirSync(authority, { recursive: true }); fs.mkdirSync(path.join(home, 'config', 'client-auth'));
@@ -83,25 +80,16 @@ test('exact registration retirement retries a failed gateway reload and preserve
   try {
     await request(null, row);
     assert.equal((await fetch(`${origin}/${row.instance_id}`)).status, 200);
-    await assert.rejects(request(row, null, async () => { throw new Error('gateway unavailable'); }), /unavailable/);
-    assert.equal(db.prepare('SELECT * FROM instance_registrations WHERE instance_id = ?').get(row.instance_id), undefined);
+    const discard = (reconcile = reload, instanceId = row.instance_id) => discardPreviewRegistration({ home, instanceId, reload: reconcile });
+    await assert.rejects(discard(reload, 'production'), /production/);
+    await assert.rejects(discard(async () => { throw new Error('gateway unavailable'); }), /unavailable/);
     assert.equal((await fetch(`${origin}/${row.instance_id}`)).status, 200);
-    await assert.rejects(retirePreviewRegistration({ home, runId: 'other-run', registrations: [row], reload }), /custody differs/);
-    await assert.rejects(retirePreviewRegistration({ home, runId: 'fixture-run', registrations: [{ ...row, backend_generation: 'unrecorded' }], reload }), /custody differs/);
-    const bindingFile = path.join(authority, 'preview-bindings', `${row.instance_id}.json`);
-    const pending = read(bindingFile);
-    saveOwnedMetadata(bindingFile, { ...pending, runId: 'foreign-retired-run', state: 'retired' });
-    await assert.rejects(retirePreviewRegistration({ home, runId: 'fixture-run', registrations: [row], reload }), /custody differs/);
-    assert.equal(read(bindingFile).runId, 'foreign-retired-run');
-    saveOwnedMetadata(bindingFile, { ...pending, desired: { ...row, backend_generation: 'unrecorded' } });
-    await assert.rejects(retirePreviewRegistration({ home, runId: 'fixture-run', registrations: [row], reload }), /custody differs/);
-    saveOwnedMetadata(bindingFile, pending);
-    await retirePreviewRegistration({ home, runId: 'fixture-run', registrations: [{ ...row, backend_generation: 'new-candidate' }, row], reload });
+    await discard();
+    assert.equal(fs.existsSync(path.join(authority, 'preview-bindings', `${row.instance_id}.json`)), false);
     assert.equal((await fetch(`${origin}/${row.instance_id}`)).status, 404);
     assert.equal((await fetch(`${origin}/${survivor.instance_id}`)).status, 200);
     assert.equal((await fetch(`${origin}/production`)).status, 200);
     assert.deepEqual(db.prepare('SELECT * FROM instance_registrations WHERE instance_id = ?').get('production'), { ...main, updated_at: 1 });
-    await request(row, null);
     await request(null, row);
     db.prepare('UPDATE instance_registrations SET backend_generation = ? WHERE instance_id = ?').run('foreign', row.instance_id);
     await assert.rejects(request(row, null), /identity changed/);
@@ -109,21 +97,59 @@ test('exact registration retirement retries a failed gateway reload and preserve
   } finally { await new Promise(resolve => gateway.close(resolve)); db.close(); fs.rmSync(home, { recursive: true, force: true }); }
 });
 
-test('exact teardown survives root removal and never selects a replacement at the same path', async () => {
-  const base = temporary(); const previousBase = process.env.MANDIBLE_PREVIEW_BASE_DIR;
-  process.env.MANDIBLE_PREVIEW_BASE_DIR = base;
+/** A private cache and Mandible home, so a discard can only reach fixture state. */
+async function withCache(operation) {
+  const base = temporary(); const home = path.join(base, 'home'); const cache = path.join(base, 'cache'); fs.mkdirSync(cache);
+  const previous = [['MANDIBLE_HOME', process.env.MANDIBLE_HOME], ['MANDIBLE_PREVIEW_BASE_DIR', process.env.MANDIBLE_PREVIEW_BASE_DIR]];
+  process.env.MANDIBLE_HOME = home; process.env.MANDIBLE_PREVIEW_BASE_DIR = cache;
+  try { await operation({ base, home, cache }); }
+  finally {
+    for (const [key, value] of previous) if (value === undefined) delete process.env[key]; else process.env[key] = value;
+    fs.rmSync(base, { recursive: true, force: true });
+  }
+}
+
+test('discard refuses a wrong root or run, then removes the whole root without following links', () => withCache(async ({ base, cache }) => {
+  const run = owned(path.join(cache, 'run'));
+  const outside = path.join(base, 'kept'); fs.mkdirSync(outside); fs.writeFileSync(path.join(outside, 'file'), 'kept');
+  fs.mkdirSync(path.join(run.handle.root, 'backups')); fs.writeFileSync(path.join(run.handle.root, 'backups', 'undeclared.db'), 'undeclared');
+  fs.symlinkSync(outside, path.join(run.handle.root, 'backups', 'link'));
+  fs.symlinkSync(outside, path.join(cache, 'linked-root'));
+  for (const root of [outside, cache, path.join(run.handle.root, 'backups'), path.join(cache, '.receipts')]) {
+    await assert.rejects(discardPreview({ root, runId: run.handle.runId }), /Not a preview root/);
+  }
+  await assert.rejects(discardPreview({ ...run.handle, runId: 'another-run' }), /identity changed/);
+  await assert.rejects(discardPreview({ root: path.join(cache, 'linked-root'), runId: run.handle.runId }), /identity changed/);
+  const moved = path.join(cache, 'moved'); fs.renameSync(run.handle.root, moved); fs.cpSync(moved, run.handle.root, { recursive: true, verbatimSymlinks: true });
+  await assert.rejects(discardPreview(run.handle), /identity changed/);
+  assert.equal(inspectPreview(run.handle.root).state, 'debris');
+  assert.equal(fs.existsSync(path.join(run.handle.root, 'backups', 'undeclared.db')), true);
+  fs.rmSync(run.handle.root, { recursive: true }); fs.renameSync(moved, run.handle.root);
+
+  assert.equal((await discardPreview(run.handle)).status, 'discarded');
+  assert.equal((await discardPreview(run.handle)).status, 'absent');
+  assert.equal(fs.readFileSync(path.join(outside, 'file'), 'utf8'), 'kept');
+  const replacement = owned(run.handle.root);
+  await assert.rejects(discardPreview(run.handle), /identity changed/);
+  assert.equal((await discardBranchPreview('another-branch', {})).status, 'absent');
+  assert.equal((await withPreview(replacement.handle.root, preview => preview.state)), 'stopped');
+}));
+
+test('a lock whose holder was killed is free, a held one is busy, and an absent root keeps no lock files', () => withCache(async ({ cache }) => {
+  const root = path.join(cache, 'run'); fs.mkdirSync(root); fs.writeFileSync(path.join(root, 'leftover'), '');
+  const holder = spawn(process.execPath, ['-e', `import { withPreview } from ${JSON.stringify(path.join(import.meta.dirname, 'preview-discard.mjs'))};
+    await withPreview(process.argv.at(-1), () => new Promise(() => { console.log('held'); setInterval(() => {}, 1000); }));`, root],
+  { stdio: ['ignore', 'pipe', 'inherit'] });
   try {
-    const run = owned(path.join(base, 'run'));
-    const options = { ...run.handle, revision: 1, outcome: 'assessed', disposition: 'discard', summary: 'Fixture interaction assessed' };
-    const cleaned = await finalizePreview(options);
-    assert.equal(cleaned.ok, true); assert.equal(fs.existsSync(run.handle.root), false);
-    assert.equal((await finalizePreview(options)).cleanup, 'completed');
-    const replacement = owned(run.handle.root);
-    assert.equal((await finalizePreview(options)).runId, run.handle.runId);
-    assert.equal(read(replacement.file).ownership.runId, replacement.handle.runId);
-    assert.equal(fs.readFileSync(path.join(replacement.handle.root, 'ledger.db'), 'utf8'), 'interactive fixture');
-  } finally { if (previousBase === undefined) delete process.env.MANDIBLE_PREVIEW_BASE_DIR; else process.env.MANDIBLE_PREVIEW_BASE_DIR = previousBase; fs.rmSync(base, { recursive: true, force: true }); }
-});
+    await new Promise((resolve, reject) => { holder.stdout.once('data', resolve); holder.once('exit', code => reject(new Error(`holder exited ${code}`))); });
+    await assert.rejects(withPreview(root, () => assert.fail('a held lock was taken')), { code: 'PROCESS_LOCK_BUSY' });
+    const exited = new Promise(resolve => holder.once('exit', resolve));
+    holder.kill('SIGKILL'); await exited;
+    await withPreview(root, async preview => { assert.equal(preview.state, 'debris'); await preview.discard(); });
+    await discardBranchPreview('feature/never-previewed', {});
+    assert.deepEqual(fs.readdirSync(cache).filter(name => !name.startsWith('.lock-namespace')), []);
+  } finally { holder.kill('SIGKILL'); }
+}));
 
 test('stale PID files cannot signal a live unrelated process; exact launch stops after identity verification', async () => {
   const base = temporary(); fs.mkdirSync(path.join(base, 'src'));
@@ -135,9 +161,9 @@ test('stale PID files cannot signal a live unrelated process; exact launch stops
     const identity = processIdentity(child.pid);
     const pidFile = path.join(base, 'mandible.pid'); fs.writeFileSync(pidFile, String(survivor.pid));
     const metadata = { pidFile, ownership: { lifecycle: { launch: { pid: child.pid, identity, startedAt: identity.slice(0, 24), runtime: process.execPath, runScript: path.join(base, 'run.sh'), worktree: base } } } };
-    await assert.rejects(stopPreviewProcess(metadata), /pid file identity changed/);
-    assert.ok(processIdentity(survivor.pid));
-    fs.writeFileSync(pidFile, String(child.pid));
+    const recycled = structuredClone(metadata); recycled.ownership.lifecycle.launch.startedAt = 'Thu Jan  1 00:00:00 1970';
+    assert.equal((await stopPreviewProcess(recycled)).outcome, 'already-stopped');
+    assert.ok(processIdentity(child.pid));
     await stopPreviewProcess(metadata);
     assert.equal(processIdentity(child.pid), null); assert.ok(processIdentity(survivor.pid));
   } finally {
@@ -244,10 +270,9 @@ async function launchFixture() {
   return Object.assign(fixture, { base, repository, sourceRoot, home, authority, db, git, nativeBase, publicRoot, effects, options, restore });
 }
 
-async function exercisePreviewLifecycle(legacy = false) {
+test('owned setup reuses its run, refresh holds the lock and preserves private edits, and discard removes everything outside its worktree', async () => {
   const fixture = await launchFixture();
-  const { repository, sourceRoot, authority, db, git, nativeBase, publicRoot, effects, options } = fixture;
-  const legacyChildren = []; let foreignProcess;
+  const { home, repository, sourceRoot, authority, db, git, publicRoot, effects, options } = fixture;
   let last; let original;
   try {
     last = await main(options);
@@ -258,101 +283,6 @@ async function exercisePreviewLifecycle(legacy = false) {
     fs.mkdirSync(path.join(last.previewRoot, 'settings', 'users'), { recursive: true });
     const preference = path.join(last.previewRoot, 'settings', 'users', 'fixture.json'); fs.writeFileSync(preference, 'private preference');
     const privateDb = new SqliteDatabase(last.db); privateDb.prepare('INSERT INTO settings VALUES (?, ?)').run('private-edit', 'keep'); privateDb.close();
-    if (legacy) {
-      const file = path.join(last.previewRoot, 'metadata.json');
-      const old = read(file); const oldLaunch = old.ownership.lifecycle.launch;
-      for (const key of ['lifecycle', 'source', 'acquisition', 'consumers']) delete old.ownership[key];
-      old.ownership.revision = 12;
-      old.restartLifecycle = { mechanism: 'detached-child', launcherPid: oldLaunch.pid };
-      saveOwnedMetadata(file, old);
-      const bindingFile = path.join(authority, 'preview-bindings', `${old.ownership.instanceId}.json`);
-      const oldBinding = read(bindingFile);
-      fs.unlinkSync(bindingFile);
-      const stopped = await legacyNative(old, path.join(nativeBase, 'native-a-stopped'), false);
-      const current = await legacyNative(old, path.join(nativeBase, 'native-z-live'), true);
-      assert.equal(processIdentity(current.pid), read(current.file).processIdentity, 'native fixture identity must remain stable after launch evidence');
-      legacyChildren.push(stopped, current);
-      foreignProcess = spawn('/bin/sleep', ['120'], { stdio: 'ignore' });
-      await new Promise((resolve, reject) => { foreignProcess.once('spawn', resolve); foreignProcess.once('error', reject); });
-      const historical = read(stopped.file);
-      saveOwnedMetadata(stopped.file, { ...historical, pid: foreignProcess.pid });
-      stopped.historical = { ...historical, pid: foreignProcess.pid };
-      const unchanged = fs.readFileSync(file, 'utf8');
-      const childBytes = legacyChildren.map(child => fs.readFileSync(child.file, 'utf8'));
-      const processBefore = [oldLaunch.pid, current.pid, foreignProcess.pid].map(processIdentity);
-      assert.equal((await main({ ...options, dryRun: true })).status, 'dry-run');
-      assert.equal(fs.readFileSync(file, 'utf8'), unchanged);
-      assert.deepEqual(legacyChildren.map(child => fs.readFileSync(child.file, 'utf8')), childBytes);
-      assert.equal(fs.existsSync(bindingFile), false);
-      assert.deepEqual([oldLaunch.pid, current.pid, foreignProcess.pid].map(processIdentity), processBefore);
-      assert.equal(fixture.snapshots, 1);
-      const status = await previewStatus({ ...original.handle, revision: 12 });
-      assert.equal(status.status, 'legacy-owned-runtime'); assert.equal(fs.readFileSync(file, 'utf8'), unchanged);
-      await assert.rejects(stopPreview({ ...original.handle, revision: 12 }), /Adopt legacy runtime custody/);
-      await assert.rejects(healthyExistingPreview(old.branch, { worktree: repository }), /supported setup or exact refresh/);
-      const refresh = () => refreshPreview({ ...original.handle, revision: read(file).ownership.revision, effects });
-      await assert.rejects(refreshPreview({ ...original.handle, revision: 11, effects }), /revision changed/);
-      for (const [mutate, pattern] of [
-        [candidate => candidate.ownership.rootIdentity.ino++, /identity changed/],
-        [candidate => candidate.restartLifecycle.launcherPid++, /launch.PID evidence/],
-      ]) {
-        const changed = structuredClone(old); mutate(changed); saveOwnedMetadata(file, changed);
-        await assert.rejects(refresh(), pattern); assert.equal(fs.readFileSync(file, 'utf8'), JSON.stringify(changed, null, 2) + '\n');
-        saveOwnedMetadata(file, old);
-      }
-      db.prepare('UPDATE instance_registrations SET backend_generation = ? WHERE instance_id = ?').run('foreign', old.ownership.instanceId);
-      await assert.rejects(refresh(), /registration identity changed/);
-      db.prepare('UPDATE instance_registrations SET backend_generation = ? WHERE instance_id = ?').run(old.instanceEnv.MANDIBLE_BACKEND_GENERATION, old.ownership.instanceId);
-      saveOwnedMetadata(bindingFile, { ...oldBinding, runId: 'another-owner' });
-      await assert.rejects(refresh(), /another acquisition/); fs.unlinkSync(bindingFile);
-      const childBefore = read(current.file);
-      saveOwnedMetadata(current.file, { ...childBefore, processIdentity: 'different lifetime' });
-      await assert.rejects(refresh(), /process.start identity/); saveOwnedMetadata(current.file, childBefore);
-      saveOwnedMetadata(current.file, { ...childBefore, manifest: '/unproven/parent/metadata.json' });
-      await assert.rejects(refresh(), /ownership or profile evidence/); saveOwnedMetadata(current.file, childBefore);
-      const stoppedBeforeAdoption = read(stopped.file);
-      saveOwnedMetadata(stopped.file, { ...stoppedBeforeAdoption, processIdentity: 'insufficient' });
-      await assert.rejects(refresh(), /process.start identity/); saveOwnedMetadata(stopped.file, stoppedBeforeAdoption);
-      const ambiguous = await legacyNative(old, path.join(nativeBase, 'native-ambiguous'), true);
-      await assert.rejects(refresh(), /default is ambiguous/);
-      await stopNativePreview(ambiguous.file); fs.rmSync(ambiguous.root, { recursive: true });
-      assert.equal(fs.readFileSync(file, 'utf8'), unchanged);
-      let interrupt = true;
-      effects.afterLegacyChildBound = () => { if (interrupt) { interrupt = false; throw new Error('Interrupted child adoption'); } };
-      await assert.rejects(refresh(), /Interrupted child adoption/);
-      const pending = read(file); assert.equal(pending.ownership.revision, 13);
-      assert.equal(pending.ownership.legacyAdoption.primaryConsumerId, current.runId);
-      assert.equal(read(stopped.file).legacyPreviewAdoption.intentId, pending.ownership.legacyAdoption.id);
-      assert.equal(read(current.file).parent, undefined);
-      await assert.rejects(refresh(), /Native consumer still has a live process/);
-      last = read(file);
-      assert.equal(last.ownership.legacyAdoption.state, 'completed');
-      assert.equal(last.ownership.source, undefined);
-      assert.equal(last.ownership.legacyAdoption.runtime.commit, old.instanceEnv.MANDIBLE_BACKEND_GENERATION);
-      assert.equal(last.ownership.consumers[0].runId, current.runId);
-      assert.equal(last.ownership.consumers.length, 2);
-      const upgradedBytes = fs.readFileSync(file, 'utf8');
-      assert.equal((await previewStatus(original.handle)).status, 'ready');
-      assert.equal(fs.readFileSync(file, 'utf8'), upgradedBytes);
-      assert.equal((await healthyExistingPreview(old.branch, { worktree: repository, verifyPublic: effects.verifyPublic })).ownership.source, undefined);
-      assert.notEqual(last.ownership.consumers[0].source.commit, last.ownership.legacyAdoption.runtime.commit);
-      assert.throws(() => verifyNativeSelection(last, original.ownership.source), /Refresh.*exact source identity/);
-      assert.ok(processIdentity(current.pid)); assert.ok(processIdentity(oldLaunch.pid));
-      await stopNativePreview(current.file);
-      const stoppedBeforeRefresh = read(stopped.file);
-      const unprovenLifetime = { ...stoppedBeforeRefresh }; delete unprovenLifetime.processIdentity;
-      saveOwnedMetadata(stopped.file, unprovenLifetime);
-      await assert.rejects(refresh(), /Native consumer still has a live process/);
-      saveOwnedMetadata(stopped.file, stoppedBeforeRefresh);
-      last = await refresh();
-      assert.ok(processIdentity(foreignProcess.pid));
-      assert.equal(last.ownership.source.commit, git(['rev-parse', 'HEAD']));
-      assert.equal(last.ownership.consumers[0].runId, current.runId);
-      assert.equal(read(current.file).profile, current.profile);
-      assert.equal(fs.readFileSync(path.join(current.profile, 'preferences'), 'utf8'), 'retained selection');
-      assert.equal(fs.readFileSync(path.join(stopped.profile, 'preferences'), 'utf8'), 'retained selection');
-      assert.equal(read(stopped.file).ownership.outputs[0].disposition, 'pending');
-    }
     const reused = await main(options); assert.equal(reused.status, 'already-running'); assert.equal(reused.ownership.runId, original.ownership.runId);
     const metadataFile = path.join(original.previewRoot, 'metadata.json');
     const staleReporting = read(metadataFile);
@@ -365,13 +295,14 @@ async function exercisePreviewLifecycle(legacy = false) {
     fs.appendFileSync(path.join(repository, 'src', 'index.ts'), '\n// candidate edit\n');
     await assert.rejects(main(options), /commit these changes in .* first: src\/index\.ts, src\/candidate\.txt$/);
     git(['add', '.']); git(['commit', '-m', 'next candidate']);
-    fixture.failReload = 2;
-    await assert.rejects(main(options), /Refresh failed/);
-    last = read(path.join(original.previewRoot, 'metadata.json'));
-    assert.equal(last.ownership.lifecycle.phase, 'refresh-failed'); assert.equal(fixture.snapshots, 1);
-    assert.equal(last.status, 'refresh-failed'); assert.equal(last.ok, false);
-    for (const key of ['message', 'previousStartupCommit', 'refreshedAt']) assert.equal(Object.hasOwn(last, key), false);
-    last = await refreshPreview({ ...original.handle, revision: last.ownership.revision, effects });
+    await assert.rejects(main({ ...options, effects: { ...effects, build: async () => { throw new Error('Fixture build failed'); } } }), /Fixture build failed$/);
+    assert.equal((await previewStatus(original.handle)).status, 'running');
+    assert.equal(read(metadataFile).ownership.lifecycle.phase, 'ready');
+    const contended = { ...effects, verifyPublic: async metadata => {
+      await assert.rejects(withPreview(original.previewRoot, () => assert.fail('refresh released its lock')), { code: 'PROCESS_LOCK_BUSY' });
+      await effects.verifyPublic(metadata);
+    } };
+    last = await refreshPreview({ ...original.handle, revision: read(metadataFile).ownership.revision, effects: contended });
     const assertCurrentRefresh = result => {
       assert.equal(result.status, 'refreshed'); assert.equal(result.ok, true);
       assert.equal(result.ownership.lifecycle.phase, 'ready');
@@ -395,63 +326,25 @@ async function exercisePreviewLifecycle(legacy = false) {
     const route = `${publicRoot}/${last.ownership.instanceId}/api/health`;
     fs.mkdirSync(path.join(last.previewRoot, 'chat-attachments', 'attachment-1'), { recursive: true });
     fs.writeFileSync(path.join(last.previewRoot, 'chat-attachments', 'attachment-1', 'note.txt'), 'staged to a Chat in the preview');
-    const teardown = { ...last.handle, revision: last.ownership.revision, outcome: 'assessed', disposition: 'discard', summary: 'Owned fixture complete', effects };
-    const cleaned = await finalizePreview(teardown); assert.equal(cleaned.ok, true); assert.equal((await fetch(route)).status, 404);
-    if (foreignProcess) {
-      assert.ok(processIdentity(foreignProcess.pid), 'teardown must never signal the foreign process reusing a historical PID');
-      const stopped = legacyChildren[0];
-      const receipt = read(path.join(nativeBase, '.receipts', `${stopped.runId}.json`)).nativePreview;
-      for (const key of ['pid', 'processIdentity', 'stoppedAt']) assert.equal(receipt[key], stopped.historical[key]);
+    const outside = previewOutsidePaths({ root: last.previewRoot, home });
+    assert.equal(last.instanceEnv.MANDIBLE_CLIENT_AUTH_DIR, path.join(outside.authority, 'client-auth'));
+    assert.equal(last.instanceEnv.MANDIBLE_SOCKET, outside.socket);
+    for (const directory of [last.instanceEnv.MANDIBLE_CLIENT_AUTH_DIR, outside.outbox]) fs.mkdirSync(directory, { recursive: true });
+    const { pid } = read(metadataFile).ownership.lifecycle.launch;
+    assert.equal((await discardPreview({ ...last.handle, effects })).status, 'discarded');
+    assert.equal((await fetch(route)).status, 404);
+    assert.equal(processIdentity(pid), null);
+    for (const target of [last.previewRoot, outside.authority, outside.outbox, path.join(authority, 'preview-bindings', `${last.ownership.instanceId}.json`)]) {
+      assert.equal(fs.existsSync(target), false, target);
     }
-    assert.equal((await finalizePreview(teardown)).cleanup, 'completed');
+    assert.equal(db.prepare('SELECT COUNT(*) AS count FROM instance_registrations').get().count, 0);
+    assert.deepEqual(fs.readdirSync(path.dirname(last.previewRoot)).filter(name => !name.startsWith('.lock-namespace')), []);
+    assert.equal((await discardPreview({ ...last.handle, effects })).status, 'absent');
     assert.equal(fs.existsSync(repository), true);
   } finally {
-    if (last && fs.existsSync(path.join(last.previewRoot, 'metadata.json'))) {
-      const actual = read(path.join(last.previewRoot, 'metadata.json'));
-      await stopPreviewProcess(actual.ownership.lifecycle ? actual : original);
-    }
-    for (const child of legacyChildren) if (fs.existsSync(child.file)) await stopNativePreview(child.file);
-    if (foreignProcess && foreignProcess.exitCode === null && foreignProcess.signalCode === null) {
-      const exited = new Promise(resolve => foreignProcess.once('exit', resolve)); foreignProcess.kill(); await exited;
-    }
-    await fixture.restore();
+    await stopLaunches(fixture); await fixture.restore();
   }
-}
-
-test('owned setup reuses its run, refresh preserves private edits, interrupted refresh retries, and teardown retires its serving route', () => exercisePreviewLifecycle());
-test('legacy owner adoption preserves runtime and both native profiles, retries partial bindings and uses ordinary refresh', () => exercisePreviewLifecycle(true));
-
-async function legacyNative(parent, root, live) {
-  fs.mkdirSync(root); const profile = path.join(root, 'profile'); fs.mkdirSync(profile);
-  fs.writeFileSync(path.join(profile, 'preferences'), 'retained selection');
-  const app = path.join(root, 'app', 'Fixture.app', 'Contents');
-  fs.mkdirSync(path.join(app, 'MacOS'), { recursive: true }); fs.mkdirSync(path.join(app, 'Resources'));
-  const executable = path.join(app, 'MacOS', 'owned-native'); fs.copyFileSync('/bin/sleep', executable);
-  const signing = spawnSync('/usr/bin/codesign', ['--force', '--sign', '-', executable], { encoding: 'utf8', timeout: 5000 });
-  assert.equal(signing.status, 0, signing.stderr);
-  const build = { commit: 'c'.repeat(40), source_digest: 'd'.repeat(64) };
-  saveOwnedMetadata(path.join(app, 'Resources', 'build-revision.json'), build);
-  const process = spawn(executable, ['120'], { stdio: 'ignore' });
-  await new Promise((resolve, reject) => { process.once('spawn', resolve); process.once('error', reject); });
-  let identity = processIdentity(process.pid);
-  const deadline = Date.now() + 5000;
-  while (!identity?.includes(executable) && Date.now() < deadline) {
-    await new Promise(resolve => setImmediate(resolve));
-    identity = processIdentity(process.pid);
-  }
-  assert.ok(identity?.includes(executable), 'native fixture must reach its exact executable before recording page-load evidence');
-  const ownership = createOwnedRun({ root, instanceId: parent.ownership.instanceId, project: parent.ownership.project, workUnit: parent.ownership.workUnit,
-    outputs: [{ path: 'profile', kind: 'interactive' }, { path: 'app', kind: 'generated' }] });
-  ownership.state = 'active';
-  const file = path.join(root, 'metadata.json');
-  saveOwnedMetadata(file, { schema: 'mandible-native-preview@1', ownership, manifest: path.join(parent.previewRoot, 'metadata.json'),
-    previewRunId: parent.ownership.runId, instanceId: parent.ownership.instanceId, origin: parent.instanceEnv.MANDIBLE_PUBLIC_ORIGIN,
-    executable, executableDigest: createHash('sha256').update(fs.readFileSync(executable)).digest('hex'), profile, build,
-    pid: process.pid, processIdentity: identity, status: 'visible', windowTitle: 'Fixture',
-    window: { pid: process.pid, runId: ownership.runId, profile, instanceId: parent.ownership.instanceId, origin: parent.instanceEnv.MANDIBLE_PUBLIC_ORIGIN } });
-  if (!live) await stopNativePreview(file);
-  return { root, file, process, pid: process.pid, runId: ownership.runId, profile };
-}
+});
 
 function registrationAuthority() {
   const home = temporary();
@@ -558,15 +451,14 @@ function healthListener(port, instanceId) {
   return new Promise((resolve, reject) => { server.once('error', reject); server.listen(port, '127.0.0.1', () => resolve(server)); });
 }
 
-test('teardown of a dead run whose port another instance serves completes; a listener of the run itself blocks it', async () => {
+test('discard of a dead run whose port another instance serves completes; a listener of the run itself blocks it', async () => {
   const fixture = await launchFixture();
   const listeners = [];
   try {
     const wedged = await launchWithDeadDaemon(fixture, 'wedged');
     const foreign = await healthListener(wedged.port, 'preview-ffffffffffffffff'); listeners.push(foreign);
-    const teardown = run => ({ ...run.handle, revision: read(path.join(run.previewRoot, 'metadata.json')).ownership.revision,
-      outcome: 'abandoned', disposition: 'discard', summary: 'Fixture teardown', effects: fixture.effects });
-    assert.equal((await finalizePreview(teardown(wedged))).status, 'cleaned');
+    const discard = run => discardPreview({ ...run.handle, effects: fixture.effects });
+    assert.equal((await discard(wedged)).status, 'discarded');
     assert.equal(fs.existsSync(wedged.previewRoot), false);
     const relaunched = await main({ ...fixture.options, cwd: wedged.worktree });
     assert.equal(relaunched.status, 'started'); assert.notEqual(relaunched.port, wedged.port);
@@ -574,7 +466,7 @@ test('teardown of a dead run whose port another instance serves completes; a lis
 
     const protectedRun = await launchWithDeadDaemon(fixture, 'protected');
     listeners.push(await healthListener(protectedRun.port, protectedRun.ownership.instanceId));
-    await assert.rejects(finalizePreview(teardown(protectedRun)), /still served by this run/);
+    await assert.rejects(discard(protectedRun), /still served by this run/);
     assert.equal(fs.existsSync(protectedRun.db), true);
     assert.equal(fixture.db.prepare('SELECT COUNT(*) AS count FROM instance_registrations WHERE instance_id = ?').get(protectedRun.ownership.instanceId).count, 1);
   } finally {
@@ -595,5 +487,29 @@ test('a launch that never becomes ready removes its root and registration, and t
     assert.equal(fixture.db.prepare('SELECT COUNT(*) AS count FROM instance_registrations').get().count, 0);
     const launched = await main({ ...fixture.options, cwd, effects: { ...fixture.effects, verifyPublic } });
     assert.equal(launched.status, 'started'); assert.equal(launched.previewRoot, root);
+  } finally { await stopLaunches(fixture); await fixture.restore(); }
+});
+
+test('a failed refresh discards the preview, and a launch replaces one whose launcher was killed', async () => {
+  const fixture = await launchFixture();
+  try {
+    const cwd = addLane(fixture, 'interrupted');
+    const refreshed = await main({ ...fixture.options, cwd });
+    fixture.failReload = 1;
+    fs.appendFileSync(path.join(cwd, 'src', 'index.ts'), '\n// next\n'); fixture.git(['-C', cwd, 'commit', '-am', 'next']);
+    const build = async worktree => saveOwnedMetadata(path.join(worktree, 'dist/build-revision.json'),
+      { commit: fixture.git(['-C', worktree, 'rev-parse', 'HEAD']), source_digest: trackedSourceDigest(worktree) });
+    const effects = { ...fixture.effects, build };
+    await assert.rejects(main({ ...fixture.options, cwd, effects }), /The preview was discarded/);
+    assert.equal(inspectPreview(refreshed.previewRoot).state, 'absent');
+    assert.equal(fixture.db.prepare('SELECT COUNT(*) AS count FROM instance_registrations').get().count, 0);
+
+    const first = await main({ ...fixture.options, cwd, effects });
+    const file = path.join(first.previewRoot, 'metadata.json');
+    const interrupted = read(file); interrupted.ownership.lifecycle.phase = 'registering'; saveOwnedMetadata(file, interrupted);
+    assert.equal(inspectPreview(first.previewRoot).state, 'stopped');
+    const second = await main({ ...fixture.options, cwd, effects });
+    assert.equal(second.status, 'started'); assert.notEqual(second.ownership.runId, first.ownership.runId);
+    assert.equal(processIdentity(first.ownership.lifecycle.launch.pid), null);
   } finally { await stopLaunches(fixture); await fixture.restore(); }
 });

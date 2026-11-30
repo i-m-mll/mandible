@@ -33,8 +33,8 @@ test('native cleanup signals only its owned executable and preserves the selecte
     await stopNativePreview(metadata);
     assert.equal(processIdentity(native.pid), null);
     assert.ok(processIdentity(daemon.pid));
-    await assert.rejects(cleanupNativePreview(metadata), /explicitly discard/);
-    const cleaned = await cleanupNativePreview(metadata, { disposition: 'discard' });
+    fs.mkdirSync(path.join(root, 'undeclared')); fs.writeFileSync(path.join(root, 'undeclared', 'file'), 'undeclared');
+    const cleaned = await cleanupNativePreview(metadata);
     assert.equal(fs.existsSync(root), false);
     assert.equal(JSON.parse(fs.readFileSync(cleaned.receipt)).nativePreview.executable, executable);
     assert.ok(processIdentity(daemon.pid));

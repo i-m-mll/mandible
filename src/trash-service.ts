@@ -896,6 +896,7 @@ export async function trashBranch(
   now = Date.now(),
 ): Promise<TrashRemoval> {
   if (!input.project?.trim()) throw new TrashServiceError("project is required", "missing_project");
+  if (!input.branch?.trim()) throw new TrashServiceError("branch is required", "missing_branch");
   const project = await resolveProject(db, input.project);
   return serializedInProject(project.id, async () => {
     let entered = false;
@@ -909,7 +910,6 @@ export async function trashBranch(
 }
 
 async function trashBranchNow(db: Db, input: TrashCreateInput, now: number, project: RegistryProject): Promise<TrashRemoval> {
-  if (!input.branch?.trim()) throw new TrashServiceError("branch is required", "missing_branch");
   if (!["superseded", "merged", "abandoned", "manual"].includes(input.reason)) {
     throw new TrashServiceError("invalid trash reason", "invalid_reason");
   }
@@ -961,7 +961,7 @@ async function trashInCheckout(
       { worktree_path: worktree.path },
     );
   }
-  const custody = await previewWorktreeCustodyReason(branch, worktree?.path ?? null);
+  const custody = previewWorktreeCustodyReason(branch, worktree?.path ?? null);
   if (custody) throw new TrashServiceError(`refusing to trash preview worktree: ${custody}`, "preview_worktree_owned", 409);
   const active = db.prepare(
     `SELECT id FROM trash_entries

@@ -6,7 +6,8 @@ import path from 'node:path';
 import { createHash, randomUUID } from 'node:crypto';
 import { spawn, spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { createOwnedRun, saveOwnedMetadata, withOwnedRunLock, finalizeOwnedRun, cleanupOwnedRun, processIdentity, processLifetimeMatches, processReleaseBlocked } from './owned-run.mjs';
+import { createOwnedRun, saveOwnedMetadata, finalizeOwnedRun, cleanupOwnedRun, processIdentity, processLifetimeMatches, processReleaseBlocked } from './owned-run.mjs';
+import { withPreviewLock } from './preview-lock.mjs';
 
 import { nativeCandidate, verifyNativeBundle, buildNativePreview, nativeToolchain, verifyNativeSelection } from './native-build.mjs';
 
@@ -48,7 +49,7 @@ function terminalNativeReceipt(file) {
 async function nativeOperation(file, options, operation) {
   if (!fs.existsSync(file)) return terminalNativeReceipt(file);
   const initial = ownedReceipt(file);
-  const execute = () => withOwnedRunLock(path.dirname(file), () => {
+  const execute = () => withPreviewLock(path.dirname(file), () => {
     const current = ownedReceipt(file);
     if (options.attemptId && current.attemptId !== options.attemptId) throw new Error('Native launch attempt changed; refusing stale lifecycle action');
     return operation(current);
@@ -106,9 +107,7 @@ export async function launchNativePreview({ branch, bundle, project, workUnit, a
   }
   if ((!branch && !supplied) || !project || !workUnit) throw new Error('launch requires a selected preview, --project and --work-unit');
   const selected = supplied ?? await (await import('./iab-preview.mjs')).healthyExistingPreview(branch);
-  if (!selected || selected.legacyContractDrift?.length || selected.userPreferencesIsolationUpgrade || selected.logIsolationUpgrade) {
-    throw new Error('Selected launcher preview is unavailable or requires explicit Coordinator recovery');
-  }
+  if (!selected) throw new Error('Selected preview is not running');
   const previewRoot = fs.realpathSync(selected.previewRoot);
   const owner = selected.ownership;
   const stat = fs.statSync(previewRoot);
@@ -130,7 +129,7 @@ export async function launchNativePreview({ branch, bundle, project, workUnit, a
     const consumers = metadata.ownership.consumers?.filter(entry => entry.state !== 'released') ?? [];
     if (!consumers.length) return null;
     const consumer = consumers[0];
-    return withOwnedRunLock(consumer.root, () => {
+    return withPreviewLock(consumer.root, () => {
       const current = ownedReceipt(consumer.metadataFile);
       if (['preparing', 'loading'].includes(current.status)) throw new Error('Native launch attempt is still in progress');
       if (current.ownership.state === 'terminal') throw new Error('Native cleanup is pending; complete it before setup');
@@ -173,8 +172,7 @@ export async function launchNativePreview({ branch, bundle, project, workUnit, a
   if (!resumed) fs.mkdirSync(root, { mode: 0o700 });
   const profile = path.join(root, 'profile'); if (!resumed) fs.mkdirSync(profile, { mode: 0o700 });
   const ownership = resumed ? existing.receipt.ownership : createOwnedRun({ root, runId, instanceId: owner.instanceId, project, workUnit,
-    outputs: [{ path: 'profile', kind: 'interactive' }, { path: 'app', kind: 'generated' },
-      { path: 'build', kind: 'generated' }, { path: 'build.log', kind: 'generated' }, { path: 'stdout.log', kind: 'generated' }, { path: 'stderr.log', kind: 'generated' }] });
+    disposable: true, outputs: [] });
   const receiptFile = path.join(root, 'metadata.json');
   const receipt = resumed ? existing.receipt : { schema: 'mandible-native-preview@1', attemptId, ownership, status: 'preparing',
     executable: path.join(root, 'app', `Mandible Preview ${ownership.runId.slice(0, 8)}.app`, 'Contents/MacOS', `mandible-native-preview-${ownership.runId.slice(0, 8)}`),
@@ -191,7 +189,7 @@ export async function launchNativePreview({ branch, bundle, project, workUnit, a
       expectedPriorAttemptId: existing?.consumer?.attemptId,
       expectedGeneration: selected.instanceEnv.MANDIBLE_BACKEND_GENERATION, expectedSource: candidate,
       expectedPriorGeneration: existing?.consumer?.generation, expectedPriorSource: existing?.consumer?.source });
-    await withOwnedRunLock(root, async () => {
+    await withPreviewLock(root, async () => {
       const latest = ownedReceipt(receiptFile);
       if (latest.attemptId !== attemptId || latest.ownership.runId !== receipt.ownership.runId || latest.ownership.state === 'terminal') throw new Error('Native ownership changed before build');
       receipt.ownership = latest.ownership;
@@ -271,7 +269,7 @@ export async function failNativePreviewAttempt({ receiptFile, resumed, reservati
     });
     await stopNativePreview(receiptFile, failureOptions);
     if (!resumed) {
-      const cleanup = await cleanupNativePreview(receiptFile, { ...failureOptions, disposition: 'discard' });
+      const cleanup = await cleanupNativePreview(receiptFile, failureOptions);
       if (cleanup.action === 'skip' || cleanup.action === 'cleanup-pending' || cleanup.remaining?.length) {
         throw new Error(cleanup.reason ?? 'Native generated output cleanup is pending');
       }
@@ -298,14 +296,19 @@ export async function cleanupNativePreview(file, options = {}) {
       || receipt.buildProcess?.remaining?.some(child => processReleaseBlocked(child, stopped))) throw new Error('Stop the native build before cleanup');
     reservation = receipt.reservation;
     if (receipt.ownership.state !== 'terminal') {
+      receipt.ownership.disposable = true;
+      receipt.ownership.outputs = fs.readdirSync(path.dirname(file)).filter(name => name !== path.basename(file))
+        .map(name => ({ path: name, kind: 'generated', disposition: 'pending' }));
+      saveOwnedMetadata(file, receipt);
       const finalized = finalizeOwnedRun(file, { expectedRevision: receipt.ownership.revision,
-        outcome: receipt.error ? 'failed' : 'assessed', disposition: options.disposition,
+        outcome: receipt.error ? 'failed' : 'assessed',
         summary: receipt.error ? `Native preview failed: ${receipt.error}` : 'Native preview closed; owned native outputs reclaimed' });
       const compact = finalized.ownership.receipt;
       const { ownership, ...launch } = receipt;
       saveOwnedMetadata(compact, { ...read(compact), root: receipt.ownership.root, nativePreview: launch });
     }
-    return cleanupOwnedRun(file, { apply: true });
+    // Its processes have stopped, so a reader of these files does not keep them.
+    return cleanupOwnedRun(file, { apply: true, inspect: () => ({ idle: true }) });
   });
   reservation ??= result.nativePreview?.reservation;
   if (reservation && !options.parentLockHeld && !fs.existsSync(path.dirname(file))) {
@@ -326,7 +329,7 @@ if (process.argv[1] && path.resolve(process.argv[1]) === script) {
     let result;
     if (command === 'launch') result = await launchNativePreview({ ...args, workUnit: args['work-unit'], newInstance: args['new-instance'] === 'true', agentSession: args['agent-session'] ?? process.env.CODEX_THREAD_ID, initialPath: args['initial-path'] });
     else if (command === 'stop') result = await stopNativePreview(args.receipt);
-    else if (command === 'cleanup') result = await cleanupNativePreview(args.receipt, { disposition: args.disposition });
+    else if (command === 'cleanup') result = await cleanupNativePreview(args.receipt);
     else throw new Error('Usage: bun run native-preview -- launch --branch <preview-branch> [--bundle <noninstalled.app>] --project <project-id> --work-unit <unit-id> [--agent-session <id>] [--initial-path </path>] | stop|cleanup --receipt <metadata.json>');
     console.log(JSON.stringify(result, null, 2));
   } catch (error) { console.error(JSON.stringify({ ok: false, error: String(error) })); process.exitCode = 1; }
