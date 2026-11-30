@@ -68,7 +68,8 @@ function source(provider: "codex" | "claude"): string {
 async function seed(provider: Parameters<typeof source>[0] = "codex") {
   const file = source(provider);
   await actor.ingest([file]);
-  const conversation = db.prepare("SELECT id, block_count FROM conversations WHERE source_path = ?")
+  const conversation = db.prepare(`SELECT c.id, c.block_count FROM conversations c
+    JOIN conversation_current_paths current ON current.conversation_id = c.id WHERE current.path = ?`)
     .get(file) as { id: string; block_count: number };
   expect(conversation).toBeDefined();
   expect(readConversationSourceReadiness(db, conversation.id).status).toBe("ready");

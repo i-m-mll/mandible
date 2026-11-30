@@ -3,7 +3,7 @@ import { snippetFor } from "../conversations/search-cache.js";
 import { maskUnverifiedCandidates } from "../credential-leak-scan.js";
 import { readSnapshot } from "./snapshot.js";
 import { childrenOfConversationSql } from "../conversation-lineage.js";
-import { resolveConversationId } from "../conversations/identity.js";
+import { claudeSubagentSql, resolveConversationId } from "../conversations/identity.js";
 import type { Db } from "../db.js";
 import { conversationSearchMatchLimit, getFullTextSearchJobs, isFullTextSearch, SearchSnapshotProjectionError, SearchSourcesLostError, UNREAD_FOR_FAILURE, type SearchPlan, type SearchQuery } from "../conversations/full-text-search-jobs.js";
 import type { FullTextSearchUnreadReason } from "../conversations/full-text-search-contract.js";
@@ -249,7 +249,7 @@ function listQuery(db: Db, input: {
     // Hide sub-agent conversations from the main list
     conditions.push("c.parent_conversation_id IS NULL");
     conditions.push("(c.project_path IS NULL OR c.project_path != 'subagents')");
-    conditions.push("LOWER(c.source_path) NOT LIKE '%/subagents/%'");
+    conditions.push(`NOT ${claudeSubagentSql("c")}`);
     conditions.push("LOWER(c.title) NOT LIKE 'you are a subagent%'");
   }
   const where = conditions.length > 0 ? `WHERE ${conditions.join(" AND ")}` : "";

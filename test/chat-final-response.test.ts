@@ -51,8 +51,8 @@ it('gives one final displayed fragment ownership through body-free manifests and
   fs.writeFileSync(file, records.map(record => JSON.stringify(record)).join('\n') + '\n');
   try {
     const parsed = (await new ClaudeParser().parse(file))!;
-    db.prepare(`INSERT INTO conversations(id,source,source_path,source_hash,source_mtime,session_id,block_count,started_at)
-      VALUES('conversation','claude_code',?,?,?,'session',?,'2026-11-02')`).run(file, parsed.conversation.source_hash, parsed.conversation.source_mtime, parsed.blocks.length);
+    db.prepare(`INSERT INTO conversations(id,source,source_hash,source_mtime,session_id,block_count,started_at)
+      VALUES('conversation','claude_code',?,?,'session',?,'2026-11-02')`).run(parsed.conversation.source_hash, parsed.conversation.source_mtime, parsed.blocks.length);
     const store = new ConversationSourceStore(db);
     const legacy = parsed.blocks.map(block => ({ ...block, metadata: {...block.metadata, chat_item: block.metadata.chat_item
       ? {...block.metadata.chat_item, assistant_response: undefined} : undefined} }));
@@ -142,8 +142,8 @@ it('preserves saved final phases and suppresses only empty completion metadata a
     }
     expect(blocks[3].content).toBe('Keep this message');
     expect(events[3].item.parts.map(part => part.text)).toContain('Keep this separate reason');
-    db.prepare(`INSERT INTO conversations(id,source,source_path,source_hash,source_mtime,session_id,block_count,started_at)
-      VALUES('conversation','codex',?,?,?,'session',?,'2026-11-02')`).run(file, parsed.conversation.source_hash, parsed.conversation.source_mtime, blocks.length);
+    db.prepare(`INSERT INTO conversations(id,source,source_hash,source_mtime,session_id,block_count,started_at)
+      VALUES('conversation','codex',?,?,'session',?,'2026-11-02')`).run(parsed.conversation.source_hash, parsed.conversation.source_mtime, blocks.length);
     const store = new ConversationSourceStore(db);
     const stale = parsed.blocks.map(block => ({...block, metadata: {...block.metadata, display_completion_parts: undefined,
       chat_item: block.metadata.chat_item?.type === 'message'

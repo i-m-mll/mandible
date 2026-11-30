@@ -15,9 +15,10 @@ import {
   resolvedArtifactRecord,
 } from "../provider-artifacts.js";
 import type { ArtifactRecord } from "../types.js";
-import type { ConversationExternalNavigation } from "../contracts.js";
+import type { ConversationExternalNavigation, SessionSummary } from "../contracts.js";
 import { mapWorkUnitRow, workUnitLiveness } from "../work-unit-utils.js";
 import { summarizeSessionKey } from "../session-summary.js";
+import { workUnitHolderKeys } from "../work-unit-holders.js";
 import { projectConversationExternalNavigation, type ExternalNavigationConversation } from "../conversation-external-navigation.js";
 import { parseAuthoredReferences } from "./authored-references.js";
 import { LedgerStore } from "./store.js";
@@ -206,10 +207,9 @@ export function buildLedgerIssueDetailProjectionWithProfile(
   const associatedArtifacts = stage === "initial"
     ? []
     : measure("associated_artifacts", () => listAssociatedArtifacts(db, issue.id, issue.body, comments));
-  const workUnits = stage === "initial" ? [] : measure("work_units", () => listWorkUnits(db, issue.id));
-  const sessions = stage === "initial"
-    ? []
-    : measure("sessions", () => listSessions(db, issue.id, attributionResolver));
+  const { workUnits, sessions } = stage === "initial"
+    ? { workUnits: [], sessions: [] }
+    : measure("work_units", () => listWorkUnitsWithHolders(db, issue.id, attributionResolver));
   const authRequests = stage === "initial"
     ? []
     : measure("auth_requests", () => listAuthRequests(db, issue.id, attributionResolver));
@@ -934,7 +934,7 @@ function lifecycleStatusForEvent(eventType: string): LedgerIssueStatus | null {
   return null;
 }
 
-function listWorkUnits(db: Db, issueId: string): LedgerIssueDetailWorkUnit[] {
+function listWorkUnits(db: Db, issueId: string): Omit<LedgerIssueDetailWorkUnit, "session_ids">[] {
   if (!tableExists(db, "work_units")) return [];
   const hasLinks = tableExists(db, "ledger_work_unit_issue_links");
   const rows = hasLinks
@@ -966,7 +966,7 @@ function listWorkUnits(db: Db, issueId: string): LedgerIssueDetailWorkUnit[] {
     "SELECT COUNT(DISTINCT branch) AS n FROM work_units WHERE repo_id = ? AND parent_branch = ?",
   );
   const seen = new Set<string>();
-  const result: LedgerIssueDetailWorkUnit[] = [];
+  const result: Omit<LedgerIssueDetailWorkUnit, "session_ids">[] = [];
   for (const row of rows) {
     const workUnit = mapWorkUnitRow(row);
     if (!workUnit.id || seen.has(workUnit.id)) continue;
@@ -985,36 +985,45 @@ function listWorkUnits(db: Db, issueId: string): LedgerIssueDetailWorkUnit[] {
   return result;
 }
 
-function listSessions(
+/**
+ * The issue's work units, each naming the sessions that held it, and those sessions once each: live first, then by
+ * last activity, newest first.
+ */
+function listWorkUnitsWithHolders(
   db: Db,
   issueId: string,
   attributionResolver: AttributionReadResolver,
-): LedgerIssueDetailSession[] {
-  if (!tableExists(db, "ledger_session_issue_links")) return [];
-  const rows = db.prepare(
-    `SELECT session_id, link_type, source AS link_source, created_at AS link_created_at,
-            last_seen_at, metadata_json AS link_metadata_json
-     FROM ledger_session_issue_links
-     WHERE issue_id = ?
-     ORDER BY COALESCE(last_seen_at, created_at) DESC`,
-  ).all(issueId) as Array<Record<string, unknown>>;
-  const summaries = rows.map((row) => summarizeSessionKey(db, String(row.session_id ?? "")));
-  const externalNavigation = sessionExternalNavigation(db, summaries.map((summary) => summary.conversation_id));
-  const sessions = rows.map((row, index) => {
-    const summary = summaries[index]!;
-    return {
-      ...summary,
-      external_navigation: summary.conversation_id ? externalNavigation.get(summary.conversation_id) ?? null : null,
-      owner: attributionResolver.user(summary.process?.owner_user_id ?? null),
-      has_conversation: summary.conversation_id !== null,
-      link_type: stringOr(row.link_type, "worked_on"),
-      link_source: stringOr(row.link_source, "session"),
-      link_created_at: numberOrNull(row.link_created_at),
-      last_seen_at: numberOrNull(row.last_seen_at),
-      metadata: parseJsonObject(stringOr(row.link_metadata_json, "{}")),
-    };
+): { workUnits: LedgerIssueDetailWorkUnit[]; sessions: LedgerIssueDetailSession[] } {
+  const units = listWorkUnits(db, issueId);
+  const holders = workUnitHolderKeys(db, units.map((unit) => unit.id));
+  const summaries = new Map<string, SessionSummary>();
+  const summaryOf = (key: string) => {
+    const known = summaries.get(key);
+    if (known) return known;
+    const summary = summarizeSessionKey(db, key);
+    summaries.set(key, summary);
+    return summary;
+  };
+  const sessionsById = new Map<string, SessionSummary>();
+  const workUnits = units.map((unit) => {
+    const sessionIds = [...new Set(holders.get(unit.id)!.map((key) => {
+      const summary = summaryOf(key);
+      sessionsById.set(summary.id, summary);
+      return summary.id;
+    }))];
+    return { ...unit, session_ids: sessionIds };
   });
-  return sessions.sort((a, b) => Number(b.liveness === "live") - Number(a.liveness === "live"));
+  const listed = [...sessionsById.values()];
+  const externalNavigation = sessionExternalNavigation(db, listed.map((summary) => summary.conversation_id));
+  const sessions = listed.map((summary) => ({
+    ...summary,
+    external_navigation: summary.conversation_id ? externalNavigation.get(summary.conversation_id) ?? null : null,
+    owner: attributionResolver.user(summary.process?.owner_user_id ?? null),
+    has_conversation: summary.conversation_id !== null,
+  }));
+  const activity = (session: SessionSummary) => session.last_activity ?? session.started_at ?? "";
+  sessions.sort((a, b) => Number(b.liveness === "live") - Number(a.liveness === "live") || activity(b).localeCompare(activity(a)));
+  return { workUnits, sessions };
 }
 
 /** Where each conversation can be opened in its provider's own app, keyed by conversation id. */

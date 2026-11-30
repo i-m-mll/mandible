@@ -21,6 +21,7 @@ import { artifactDescriptiveMetadataJson } from "./artifact-metadata.js";
 import { CONVERSATION_RUNTIME_SCHEMA_SQL } from "./conversation-control/runtime-schema.js";
 import { CONVERSATION_IDENTITY_V209_SCHEMA_SQL, CONVERSATION_RETIRED_ROW_SCHEMA_SQL, validateConversationIdentitySchema } from './conversations/identity.js';
 import { repairConversationIdentities } from './conversations/identity-repair.js';
+import { CONVERSATION_CURRENT_PATH_BACKFILL_SQL, CONVERSATION_CURRENT_PATH_SCHEMA_SQL, CONVERSATION_SOURCE_PATH_RETIREMENT_SQL } from './conversations/current-path.js';
 import { ARTIFACT_CUSTODY_MIGRATION_SQL, ARTIFACT_CUSTODY_TRIGGERS_SQL } from './artifact-custody-schema.js';
 import { ARTIFACT_SOURCE_SCHEMA_SQL, ARTIFACT_SOURCE_BACKFILL_SQL } from './artifact-source-schema.js';
 import {
@@ -2581,6 +2582,12 @@ export const MIGRATIONS: readonly Migration[] = [
   { version: 268, name: "retire_console_pins", statements: [...RETIRE_CONSOLE_PINS_SQL] },
   { version: 269, name: "one_row_per_conversation_identity", statements: [...CONVERSATION_RETIRED_ROW_SCHEMA_SQL],
     backup: "conversation-identity-repair", apply: (db) => { repairConversationIdentities(db); } },
+  // Issue da7ce5f — a conversation's current path is its current source alias.
+  { version: 270, name: "conversation_current_alias", statements: [
+    ...CONVERSATION_CURRENT_PATH_SCHEMA_SQL, CONVERSATION_CURRENT_PATH_BACKFILL_SQL, ...CONVERSATION_SOURCE_PATH_RETIREMENT_SQL,
+  ] },
+  // Issue 0d19a57 — the sessions an issue lists are the holders of its work units; session-to-issue links retire.
+  { version: 271, name: "retire_session_issue_links", statements: ["DROP TABLE IF EXISTS ledger_session_issue_links"] },
 ];
 
 /**

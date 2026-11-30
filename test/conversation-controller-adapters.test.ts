@@ -229,8 +229,8 @@ it("persists authoritative Codex terminal errors through retries, duplicates and
   const execution = new SessionExecutionStore(db);
   try {
     const acquired = await service.acquireNew({ conversation_id: "conversation-1", provider: "codex", generation: 4, cwd: "/tmp" }, (lease) => {
-      db.prepare(`INSERT INTO conversations (id, source, source_path, source_hash, source_mtime, title, started_at, block_count, session_id, created_at, updated_at)
-        VALUES ('conversation-1', 'codex', '/tmp/codex-transcript', 'hash', 1, 'Codex', '2026-01-01', 0, ?, '2026-01-01', '2026-01-01')`).run(lease.provider_session_id);
+      db.prepare(`INSERT INTO conversations (id, source, source_hash, source_mtime, title, started_at, block_count, session_id, created_at, updated_at)
+        VALUES ('conversation-1', 'codex', 'hash', 1, 'Codex', '2026-01-01', 0, ?, '2026-01-01', '2026-01-01')`).run(lease.provider_session_id);
     });
     expect(acquired.ok, JSON.stringify(acquired)).toBe(true);
     const childEnv = spawned.at(-1)!;

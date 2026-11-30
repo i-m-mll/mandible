@@ -321,7 +321,7 @@ export function DetailPaneShell({
   useLayoutEffect(() => {
     const bodyViewport = bodyScrollOwnerRef.current;
     if (!overlayControl || !shellRef.current || !overlayControlRef.current || !scrollOwner || !bodyViewport) {
-      shellRef.current?.style.removeProperty('--detail-pane-overlay-control-scroll-space');
+      for (const property of ['--detail-pane-overlay-control-scroll-space', '--detail-pane-overlay-visual-inset', '--detail-pane-overlay-visual-top']) shellRef.current?.style.removeProperty(property);
       setScrollClearance(0);
       return undefined;
     }
@@ -331,14 +331,14 @@ export function DetailPaneShell({
       shellRef.current.style.setProperty('--detail-pane-overlay-control-height', `${overlayControlRef.current.offsetHeight}px`);
       shellRef.current.style.setProperty('--detail-pane-scrollbar-width', `${Math.max(0, scrollOwner.offsetWidth - scrollOwner.clientWidth)}px`);
       if (visualControl) {
-        const scrollSpace = overlayControlScrollSpace(
-          visualControl.getBoundingClientRect(),
-          bodyViewport.getBoundingClientRect(),
-        );
+        const visualRect = visualControl.getBoundingClientRect();
+        const scrollSpace = overlayControlScrollSpace(visualRect, bodyViewport.getBoundingClientRect());
         shellRef.current.style.setProperty('--detail-pane-overlay-control-scroll-space', `${scrollSpace}px`);
+        shellRef.current.style.setProperty('--detail-pane-overlay-visual-inset', `${shellRef.current.getBoundingClientRect().bottom - visualRect.top}px`);
+        shellRef.current.style.setProperty('--detail-pane-overlay-visual-top', `${visualRect.top - overlayControlRef.current.getBoundingClientRect().top}px`);
         setScrollClearance(scrollSpace);
       } else {
-        shellRef.current.style.removeProperty('--detail-pane-overlay-control-scroll-space');
+        for (const property of ['--detail-pane-overlay-control-scroll-space', '--detail-pane-overlay-visual-inset', '--detail-pane-overlay-visual-top']) shellRef.current.style.removeProperty(property);
         setScrollClearance(0);
       }
     };
@@ -403,7 +403,7 @@ export function DetailPaneShell({
         >
           {children}
         </div>
-        <OverflowEdgeFades scroller={scrollOwner} below={overlayControl === undefined || overlayControl === null} className="detail-pane-shell__fade" />
+        <OverflowEdgeFades scroller={scrollOwner} className="detail-pane-shell__fade" />
         {footer !== undefined && footer !== null && (
           <footer
             className={classNames('detail-pane-shell__footer', footerClassName)}

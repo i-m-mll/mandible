@@ -822,6 +822,12 @@ export async function getSessionOverview(
   );
 }
 
+/** The last overview of the session read in this page load, however old, without a request. */
+export function retainedSessionOverview(sessionRef: string): SessionOverview | SessionOverviewAmbiguous | null {
+  const cached = getJsonCache.get(cacheKeyForGet(`/api/sessions/${encodeURIComponent(sessionRef)}/overview`));
+  return cached ? cached.value as SessionOverview | SessionOverviewAmbiguous : null;
+}
+
 export async function openConversationExternally(conversationId: string): Promise<void> {
   await apiPost(`/api/conversations/${encodeURIComponent(conversationId)}/open-external`);
 }
@@ -1328,12 +1334,6 @@ export async function markAllNotificationsRead(): Promise<ReadAllResult> {
   const response = await apiPost('/api/notifications/read', {});
   invalidateApiGetCache('/api/notifications');
   return await response.json() as ReadAllResult;
-}
-
-export async function getSessionIssues(sessionId: string): Promise<unknown[]> {
-  const response = await apiGet(`/api/sessions/${encodeURIComponent(sessionId)}/issues`);
-  const payload = await parseMaybeJson(response);
-  return Array.isArray(payload) ? payload : [];
 }
 
 import type {

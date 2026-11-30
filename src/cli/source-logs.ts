@@ -57,7 +57,7 @@ async function indexed(): Promise<Array<Record<string, any>>> {
   if (!fs.existsSync(filename)) return [];
   return withCliReadOnlyDatabase(filename, db => {
     const source = provider === "claude" ? "claude_code" : provider;
-    return db.prepare(`SELECT id, source, source_path, source_hash, source_mtime, session_id, title, block_count, updated_at FROM conversations WHERE source_path IS NOT NULL AND source_path != ''${source === "all" ? "" : " AND source = ?"}`).all(...(source === "all" ? [] : [source])) as Array<Record<string, any>>;
+    return db.prepare(`SELECT c.id, c.source, cur.path AS source_path, c.source_hash, c.source_mtime, c.session_id, c.title, c.block_count, c.updated_at FROM conversations c JOIN conversation_current_paths cur ON cur.conversation_id = c.id${source === "all" ? "" : " WHERE c.source = ?"}`).all(...(source === "all" ? [] : [source])) as Array<Record<string, any>>;
   });
 }
 function blocks(args: string[]): number {

@@ -12,7 +12,7 @@ import { inlineLedgerReader } from "../src/ledger-reads/index.js";
 import { registerConversationRoutes } from "../src/routes/conversations.js";
 import { Router } from "../src/server.js";
 import { migratedMemoryDb } from "./helpers/ledger-fixtures.js";
-import { conversationAtPathSql, transcriptIdentity } from "../src/conversations/identity.js";
+import { CONVERSATION_BY_IDENTITY_SQL, conversationAtPathSql, findConversationByIdentity, transcriptIdentity } from "../src/conversations/identity.js";
 
 const ORIGIN = "0a7a7a7a-0000-4000-8000-00000000000a";
 const FORK = "0b7b7b7b-0000-4000-8000-00000000000b";
@@ -21,11 +21,11 @@ let tempDir = "";
 let db: Db;
 let clock = 1_000_000;
 
-type Row = { id: string; session_id: string; agent_id: string | null; forked_from_session_id: string | null; block_count: number; source_path: string };
+type Row = { id: string; session_id: string; agent_id: string | null; forked_from_session_id: string | null; block_count: number; path: string };
 
 function rows(): Row[] {
-  return db.prepare(`SELECT id, session_id, agent_id, forked_from_session_id, block_count, source_path
-    FROM conversations ORDER BY session_id, agent_id IS NOT NULL`).all() as Row[];
+  return db.prepare(`SELECT c.id, c.session_id, c.agent_id, c.forked_from_session_id, c.block_count, p.path
+    FROM conversations c LEFT JOIN conversation_current_paths p ON p.conversation_id = c.id ORDER BY session_id, agent_id IS NOT NULL`).all() as Row[];
 }
 
 function writeJsonl(filePath: string, records: Array<Record<string, unknown>>): string {
@@ -75,6 +75,21 @@ afterEach(() => {
 });
 
 describe("conversation identity at ingest", () => {
+  it("finds a row by identity through the identity index, and never finds a creation shell", () => {
+    const insert = db.prepare(`INSERT INTO conversations (id, source, source_hash, source_mtime, started_at, session_id, agent_id)
+      VALUES (?, ?, 'h', 0, '2026-11-01', ?, ?)`);
+    insert.run("main", "claude_code", ORIGIN, null);
+    insert.run("sub", "claude_code", ORIGIN, "x1");
+    insert.run("shell", "claude_code", "", null);
+    expect(findConversationByIdentity(db, { source: "claude_code", sessionId: ORIGIN, agentId: "x1" })?.id).toBe("sub");
+    expect(findConversationByIdentity(db, { source: "claude_code", sessionId: ORIGIN, agentId: null })?.id).toBe("main");
+    expect(findConversationByIdentity(db, { source: "claude_code", sessionId: "", agentId: null })).toBeUndefined();
+    // Ingestion looks up every parsed file this way; a scan of one provider's rows costs about 90 times as much.
+    const plan = (db.prepare(`EXPLAIN QUERY PLAN ${CONVERSATION_BY_IDENTITY_SQL}`).all("codex", "s", "") as Array<{ detail: string }>)
+      .map((row) => row.detail).join("\n");
+    expect(plan).toMatch(/SEARCH c USING INDEX idx_conv_identity/);
+  });
+
   it("identifies a Claude fork by its file name, records its origin, and keeps copied subagents with the origin", async () => {
     const project = path.join(tempDir, ".claude", "projects", "-tmp-project");
     const origin = [
@@ -96,11 +111,11 @@ describe("conversation identity at ingest", () => {
 
     for (const file of [originPath, originSubagent, forkPath, copiedSubagent]) await ingest(file);
 
-    expect(rows().map(({ session_id, agent_id, forked_from_session_id, block_count, source_path }) =>
-      ({ session_id, agent_id, forked_from_session_id, block_count, source_path }))).toEqual([
-      { session_id: ORIGIN, agent_id: null, forked_from_session_id: null, block_count: 2, source_path: originPath },
-      { session_id: ORIGIN, agent_id: "x1", forked_from_session_id: null, block_count: 2, source_path: originSubagent },
-      { session_id: FORK, agent_id: null, forked_from_session_id: ORIGIN, block_count: 4, source_path: forkPath },
+    expect(rows().map(({ session_id, agent_id, forked_from_session_id, block_count, path }) =>
+      ({ session_id, agent_id, forked_from_session_id, block_count, path }))).toEqual([
+      { session_id: ORIGIN, agent_id: null, forked_from_session_id: null, block_count: 2, path: originPath },
+      { session_id: ORIGIN, agent_id: "x1", forked_from_session_id: null, block_count: 2, path: originSubagent },
+      { session_id: FORK, agent_id: null, forked_from_session_id: ORIGIN, block_count: 4, path: forkPath },
     ]);
     const subagentRow = rows().find((row) => row.agent_id === "x1")!;
     expect(db.prepare(`SELECT alias.path, alias.availability FROM conversation_source_aliases alias

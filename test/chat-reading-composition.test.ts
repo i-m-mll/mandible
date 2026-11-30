@@ -34,8 +34,8 @@ async function fixture(includeResult: boolean, native?: {provider:'codex'|'claud
   fs.writeFileSync(file, records.map(record => JSON.stringify(record)).join('\n') + '\n');
   const parsed = await (provider === 'codex' ? new CodexParser() : new ClaudeParser()).parse(file);
   if (!parsed) throw new Error('Native composition fixture did not parse.');
-  db.prepare(`INSERT INTO conversations(id,source,source_path,source_hash,source_mtime,session_id,block_count,started_at)
-    VALUES('composition',?,?,?,?,'composition',?,'2026-11-01')`).run(provider, file, parsed.conversation.source_hash, parsed.conversation.source_mtime, parsed.blocks.length);
+  db.prepare(`INSERT INTO conversations(id,source,source_hash,source_mtime,session_id,block_count,started_at)
+    VALUES('composition',?,?,?,'composition',?,'2026-11-01')`).run(provider, parsed.conversation.source_hash, parsed.conversation.source_mtime, parsed.blocks.length);
   await new ConversationSourceStore(db).recordConversation({conversationId: 'composition', provider, nativeSessionId: 'composition',
     filePath: file, blocks: parsed.blocks, sourceSnapshot: parsed.sourceSnapshot, ...CURRENT_CONVERSATION_SOURCE_EPOCHS});
   const manifest = readConversationReadingManifest(db, 'composition', captureReadingPublication(db, 'composition')!)!;

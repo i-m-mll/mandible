@@ -154,14 +154,13 @@ export class ConversationSpawnService {
     const title = source === "codex" ? "New Codex chat" : "New Claude chat";
     const iso = new Date(row.created_at).toISOString();
     this.db.prepare(`INSERT INTO conversations (
-      id, source, source_path, source_hash, source_mtime, title, started_at,
+      id, source, source_hash, source_mtime, title, started_at,
       block_count, session_id, project_path, cwd, starred, tags,
       started_at_ms, created_at_ms, updated_at_ms, created_at, updated_at
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?, 0, '[]', ?, ?, ?, ?, ?)
+    ) VALUES (?, ?, ?, ?, ?, ?, 0, ?, ?, ?, 0, '[]', ?, ?, ?, ?, ?)
     `).run(
       reservationId,
       source,
-      `mandible://chat/${reservationId}`,
       row.request_digest,
       row.updated_at,
       title,

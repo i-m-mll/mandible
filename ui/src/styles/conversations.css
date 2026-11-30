@@ -40,17 +40,6 @@
   background: var(--neutral-alpha-08);
 }
 
-/* Dense conversation lists remain scannable without spending a full control
- * row on each title. This is intentionally scoped to Chat's sidebar. */
-.chat-history-sidebar .sidebar-item-row,
-.chat-history-sidebar .sidebar-item-row__select {
-  min-height: 24px;
-}
-
-.chat-history-sidebar .sidebar-item-row {
-  --sidebar-item-row-padding-block: 3px;
-}
-
 /* ── Conversations view (legacy list classes, still used by detail) ── */
 
 .conv-list-view {
@@ -302,7 +291,7 @@
 }
 
 /* The transcript remains the full-height scroll owner beneath the floating
- * composer. Paint the lower mask on the overlay host, behind the complete
+ * composer. Paint the mask on the overlay host, from the composer's top edge, behind the complete
  * composer box, so it cannot cover any edge of the composer's own border. */
 .detail-pane-shell--overlay-control .detail-pane-shell__overlay-control {
   --composer-inline-margin: 18px;
@@ -323,7 +312,7 @@
   content: '';
   position: absolute;
   z-index: 0;
-  top: calc(50% - 8px);
+  top: var(--detail-pane-overlay-visual-top, 0px);
   right: var(--composer-inline-margin);
   bottom: 0;
   left: 0;
@@ -945,18 +934,6 @@
   font-family: var(--font-mono);
 }
 
-.conv-modal__section {
-  margin-top: 16px;
-  padding-top: 14px;
-  border-top: 1px solid var(--neutral-alpha-06);
-}
-
-.conv-modal__chips {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px;
-  margin-top: 8px;
-}
 .chat-right-sidebar__content {
   --chat-content-inline-inset: 18px;
   min-height: 0;

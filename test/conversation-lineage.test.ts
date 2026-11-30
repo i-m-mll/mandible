@@ -71,7 +71,7 @@ async function ingest(filePath: string): Promise<void> {
 
 function rowsOf(sessionId: string): Array<{ id: string; parent_conversation_id: string | null; is_sidechain: number; agent_id: string | null }> {
   return db.prepare(
-    "SELECT id, parent_conversation_id, is_sidechain, agent_id FROM conversations WHERE session_id = ? ORDER BY source_path",
+    "SELECT c.id, c.parent_conversation_id, c.is_sidechain, c.agent_id FROM conversations c LEFT JOIN conversation_current_paths p ON p.conversation_id = c.id WHERE c.session_id = ? ORDER BY p.path",
   ).all(sessionId) as Array<{ id: string; parent_conversation_id: string | null; is_sidechain: number; agent_id: string | null }>;
 }
 
@@ -89,13 +89,13 @@ afterEach(() => {
 describe("conversation lineage", () => {
   it('resolves activity navigation by provider and parent scope rather than coincident native IDs', () => {
     const insert = db.prepare(`INSERT INTO conversations
-      (id, source, source_path, source_hash, source_mtime, started_at, session_id, title, agent_id, parent_source, parent_session_id)
-      VALUES (?, ?, ?, 'fixture', 1, '2026-11-03', ?, ?, ?, ?, ?)`);
-    insert.run('codex-parent', 'codex', '/codex', ROOT, 'Codex parent', null, null, null);
-    insert.run('claude-parent', 'claude_code', '/claude', ROOT, 'Claude parent', null, null, null);
-    insert.run('claude-child', 'claude_code', '/claude-child', ROOT, 'Claude child', 'shared-agent', 'claude_code', ROOT);
-    insert.run('other-child', 'claude_code', '/other-child', CHILD_B, 'Other child', 'shared-agent', 'claude_code', CHILD_B);
-    insert.run('codex-child', 'codex', '/codex-child', CHILD_A, 'Codex child', 'Leibniz', 'codex', ROOT);
+      (id, source, source_hash, source_mtime, started_at, session_id, title, agent_id, parent_source, parent_session_id)
+      VALUES (?, ?, 'fixture', 1, '2026-11-03', ?, ?, ?, ?, ?)`);
+    insert.run('codex-parent', 'codex', ROOT, 'Codex parent', null, null, null);
+    insert.run('claude-parent', 'claude_code', ROOT, 'Claude parent', null, null, null);
+    insert.run('claude-child', 'claude_code', ROOT, 'Claude child', 'shared-agent', 'claude_code', ROOT);
+    insert.run('other-child', 'claude_code', CHILD_B, 'Other child', 'shared-agent', 'claude_code', CHILD_B);
+    insert.run('codex-child', 'codex', CHILD_A, 'Codex child', 'Leibniz', 'codex', ROOT);
     const resolutions = resolveActivityTargets(db, [
       { kind: 'thread', provider: 'claude_code', sessionId: ROOT },
       { kind: 'thread', provider: 'codex', sessionId: ROOT },
@@ -203,14 +203,14 @@ describe("conversation lineage", () => {
     await ingest(write(`${parentSession}.jsonl`, [record("p1", "user"), record("p2", "assistant")]));
 
     const rows = db.prepare(
-      "SELECT source_path, parent_conversation_id, agent_id FROM conversations WHERE session_id = ?",
-    ).all(parentSession) as Array<{ source_path: string; parent_conversation_id: string | null; agent_id: string | null }>;
-    const parent = rows.find((row) => !row.source_path.includes("agent-"))!;
-    const child = rows.find((row) => row.source_path.includes("agent-"))!;
+      "SELECT p.path, c.parent_conversation_id, c.agent_id FROM conversations c JOIN conversation_current_paths p ON p.conversation_id = c.id WHERE c.session_id = ?",
+    ).all(parentSession) as Array<{ path: string; parent_conversation_id: string | null; agent_id: string | null }>;
+    const parent = rows.find((row) => !row.path.includes("agent-"))!;
+    const child = rows.find((row) => row.path.includes("agent-"))!;
     expect(parent.parent_conversation_id).toBeNull();
     expect(child.agent_id).toBe("aaa6e9a");
     expect(child.parent_conversation_id).toBe(
-      (db.prepare("SELECT id FROM conversations WHERE source_path = ?").get(parent.source_path) as { id: string }).id,
+      (db.prepare("SELECT id FROM conversations WHERE id IN (SELECT conversation_id FROM conversation_current_paths WHERE path = ?)").get(parent.path) as { id: string }).id,
     );
   });
 

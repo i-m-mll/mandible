@@ -2,6 +2,7 @@ import path from 'node:path';
 
 import type { Db } from '../db.js';
 import type { ConversationSource } from '../parsers/types.js';
+import { currentPathSql } from './current-path.js';
 
 /**
  * The conversation a transcript file holds. A provider session id names one
@@ -29,6 +30,15 @@ export type TranscriptHeader =
  * `conversations` row. Only Claude subagents have one.
  */
 export const CONVERSATION_IDENTITY_AGENT_KEY_SQL = "(CASE WHEN source = 'claude_code' THEN COALESCE(agent_id, '') ELSE '' END)";
+
+/**
+ * SQL that holds for a Claude subagent transcript, nested under `subagents/`
+ * or a legacy `agent-<id>.jsonl` sibling: the only Claude rows with an agent
+ * id. A subagent is never a top-level chat.
+ */
+export function claudeSubagentSql(row: string): string {
+  return `(${row}.source = 'claude_code' AND ${row}.agent_id IS NOT NULL)`;
+}
 
 export interface ClaudeSubagentPathInfo {
   parentSessionId: string;
@@ -81,26 +91,33 @@ export function transcriptIdentity(header: TranscriptHeader): TranscriptIdentity
 
 export interface IdentityOwnerRow {
   id: string;
-  source_path: string;
+  /** Its current path; null when it has none. */
+  source_path: string | null;
   ended_at: string | null;
 }
 
+/**
+ * The row of an identity: `session_id != ''` and the agent-key expression
+ * match `idx_conv_identity`'s partial predicate and key, so SQLite searches
+ * that index. A creation shell, whose session id is empty, has no identity.
+ */
+export const CONVERSATION_BY_IDENTITY_SQL = `
+    SELECT c.id, ${currentPathSql("c")} AS source_path, c.ended_at
+      FROM conversations c
+     WHERE c.source = ? AND c.session_id = ? AND c.session_id != '' AND ${CONVERSATION_IDENTITY_AGENT_KEY_SQL} = ?`;
+
 /** The conversation row of `identity`; the identity index admits at most one. */
 export function findConversationByIdentity(db: Db, identity: ConversationIdentity): IdentityOwnerRow | undefined {
-  return db.prepare(`
-    SELECT id, source_path, ended_at
-      FROM conversations
-     WHERE source = ? AND session_id = ? AND ${CONVERSATION_IDENTITY_AGENT_KEY_SQL} = ?
-  `).get(identity.source, identity.sessionId, identity.agentId ?? '') as IdentityOwnerRow | undefined;
+  return db.prepare(CONVERSATION_BY_IDENTITY_SQL)
+    .get(identity.source, identity.sessionId, identity.agentId ?? '') as IdentityOwnerRow | undefined;
 }
 
 /**
  * SQL that holds for the conversation `row` whose transcript is at the path
- * bound to `?1`: its current source path, or any further path of its source.
+ * bound to `?1`: any path of its source, current or further.
  */
 export function conversationAtPathSql(row: string): string {
-  return `${row}.id IN (SELECT id FROM conversations WHERE source_path = ?1
-    UNION SELECT source.conversation_id FROM conversation_source_aliases alias
+  return `${row}.id IN (SELECT source.conversation_id FROM conversation_source_aliases alias
       JOIN conversation_sources source ON source.id = alias.source_id WHERE alias.path = ?1)`;
 }
 

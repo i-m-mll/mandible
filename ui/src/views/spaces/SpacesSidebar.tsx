@@ -55,7 +55,7 @@ import { EntityFilterMenu, entityFilterCount, useEntityQuery } from '../../compo
 import { matchesEntityFilter } from '../../query/entity-filter';
 import { sortEntityRows } from '../../query/entity-sort';
 import { SPACE_DECLARATION } from '../../types/entity-metadata';
-import { arrangeSidebarItems, firstSidebarRow, sidebarGroupByOptions } from '../../components/shared/sidebar-arrangement';
+import { arrangeSidebarItems, firstSidebarRow, readSidebarViewOrder, sidebarGroupByOptions } from '../../components/shared/sidebar-arrangement';
 import { reconcileOrderedPinIds } from '../../components/shared/orderedPins';
 import { getSidebarOrderPreference, type SidebarOrderPreferenceValue } from '../../api';
 
@@ -198,11 +198,13 @@ export function defaultInitialSpaceId(
   order: SidebarOrderPreferenceValue | null,
 ): string | null {
   const names = projectNames(groups);
+  const groupBy = storedSidebarGroupBy('spaces', SPACE_GROUP_BY_OPTIONS);
   return firstSidebarRow(arrangeSidebarItems({
-    rows: sortEntityRows(SPACE_DECLARATION, storedSidebarSort('spaces', SPACE_DECLARATION), groups.flatMap((group) => group.spaces)),
+    rows: sortEntityRows(SPACE_DECLARATION, storedSidebarSort('spaces', SPACE_DECLARATION, order), groups.flatMap((group) => group.spaces)),
     getId: spaceId,
     pinnedIds: order?.pins.spaces ?? [],
-    groupBy: storedSidebarGroupBy('spaces', SPACE_GROUP_BY_OPTIONS),
+    groupBy,
+    groupOrder: groupBy === 'none' ? null : readSidebarViewOrder(SPACE_DECLARATION, order?.sorts.spaces).groups[groupBy] ?? null,
     projects: spaceProjects,
     projectOrder: order?.projectOrder ?? [],
     projectLabel: (id) => names.get(id) ?? id,

@@ -57,9 +57,9 @@ export async function backfillConversationLineageOnce(db: Db): Promise<LineageBa
 /** Declare and link the parent of every indexed conversation that has none recorded. */
 export async function backfillConversationLineage(db: Db): Promise<LineageBackfillResult> {
   const rows = db.prepare(`
-    SELECT id, source, source_path, session_id
-      FROM conversations
-     WHERE parent_session_id IS NULL
+    SELECT c.id, c.source, cur.path AS source_path, c.session_id
+      FROM conversations c JOIN conversation_current_paths cur ON cur.conversation_id = c.id
+     WHERE c.parent_session_id IS NULL
   `).all() as UndeclaredRow[];
   const result: LineageBackfillResult = {
     examined: rows.length,

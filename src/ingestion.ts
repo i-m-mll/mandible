@@ -16,6 +16,7 @@ import { getUserHome } from "./platform-paths.js";
 import { projectChildRetentionActivity } from "./conversations/retention-state.js";
 import { reconcileIngestedChildRetention } from "./conversations/retention-ingestion.js";
 import { findConversationByIdentity, resolveConversationId, type IdentityOwnerRow } from './conversations/identity.js';
+import { allCurrentConversationPaths, currentConversationPath, currentPathSql, setCurrentPath } from './conversations/current-path.js';
 import { createRelocationCandidateFinder, sourcePathRespelling } from "./conversations/relocation.js";
 import { loadClaudeTranscriptIdentity } from "./parsers/claude.js";
 import { broadcast } from "./sse.js";
@@ -972,7 +973,7 @@ export async function ingestedPathNeedsFollowup(filePath: string): Promise<boole
   const indexed = db.prepare(`
       SELECT state.byte_offset, state.tail_hash, state.empty_source_mtime, state.empty_source_size, c.source_mtime
         FROM conversation_ingest_state state
-        LEFT JOIN conversations c ON c.source_path = state.file_path
+        LEFT JOIN conversations c ON c.id = (SELECT conversation_id FROM conversation_current_paths WHERE path = state.file_path)
        WHERE state.file_path = ?
        LIMIT 1
     `).get(filePath) as {
@@ -1120,10 +1121,10 @@ async function findTranscriptPathForSession(sessionRef: string | null): Promise<
   try {
     const db = getDb();
     const row = db.prepare(`
-      SELECT source, source_path, cwd
-      FROM conversations
-      WHERE session_id = ?
-      ORDER BY updated_at DESC
+      SELECT c.source, ${currentPathSql("c")} AS source_path, c.cwd
+      FROM conversations c
+      WHERE c.session_id = ?
+      ORDER BY c.updated_at DESC
       LIMIT 1
     `).get(sessionRef) as { source: string; source_path: string | null; cwd: string | null } | undefined;
     const indexed = normalizeTargetPath(row?.source_path ?? null);
@@ -1335,14 +1336,15 @@ export async function convergeProjectedConversationTitlesForWorker(
   const candidates = db.prepare(`
     SELECT
       c.id,
-      c.source_path,
+      cur.path AS source_path,
       c.title,
       c.source_mtime,
       c.block_count,
       state.byte_offset,
       state.partial_line
     FROM conversations c
-    LEFT JOIN conversation_ingest_state state ON state.file_path = c.source_path
+    JOIN conversation_current_paths cur ON cur.conversation_id = c.id
+    LEFT JOIN conversation_ingest_state state ON state.file_path = cur.path
     WHERE c.source = 'claude_code'
     ORDER BY c.id
   `).all() as Array<{
@@ -1641,26 +1643,16 @@ function repointConversationSource(
   conversationId: string,
   sourceId: string | null,
 ): boolean {
-  const original = db.prepare(
-    "SELECT id FROM conversations WHERE id = ? AND source_path = ?",
-  ).get(conversationId, fromPath);
-  if (!original) return false;
+  if (!sourceId || currentConversationPath(db, conversationId) !== fromPath) return false;
 
-  const repoint = db.transaction(() => {
+  db.transaction(() => {
     detachPathFromOtherConversations(db, toPath, conversationId);
-    db.prepare(`
-      UPDATE conversations
-      SET source_path = ?, updated_at = datetime('now')
-      WHERE id = ? AND source_path = ?
-    `).run(toPath, conversationId, fromPath);
+    new ConversationSourceStore(db).recordRelocation(fromPath, toPath, sourceId);
+    db.prepare("UPDATE conversations SET updated_at = datetime('now') WHERE id = ?").run(conversationId);
     // Path-keyed append state cannot prove which historical row owned it.
     // Discard it here; the parsed relocation candidate gets a fresh checkpoint.
     db.prepare("DELETE FROM conversation_ingest_state WHERE file_path = ?").run(fromPath);
-  });
-  repoint();
-  if (sourceId) {
-    new ConversationSourceStore(db).recordRelocation(fromPath, toPath, sourceId);
-  }
+  })();
   return true;
 }
 
@@ -1676,7 +1668,8 @@ async function placeFurtherPath(
   result: ParseResult,
 ): Promise<"current" | "alias" | "relocated"> {
   if (owner.source_path === filePath) return "current";
-  if (!await logicalSourceExists(owner.source_path) || await sourcePathRespelling(owner.source_path) === filePath) {
+  if (owner.source_path === null || !await logicalSourceExists(owner.source_path)
+      || await sourcePathRespelling(owner.source_path) === filePath) {
     return "relocated";
   }
   const parsedEnd = Date.parse(result.conversation.ended_at ?? "");
@@ -1690,23 +1683,24 @@ async function placeFurtherPath(
  * whose source is marked missing.
  */
 function detachPathFromOtherConversations(db: ReturnType<typeof getDb>, filePath: string, ownerId: string): void {
-  const others = db.prepare("SELECT id FROM conversations WHERE source_path = ? AND id != ?")
-    .all(filePath, ownerId) as Array<{ id: string }>;
+  const others = db.prepare("SELECT conversation_id AS id, source_id FROM conversation_current_paths WHERE path = ? AND conversation_id != ?")
+    .all(filePath, ownerId) as Array<{ id: string; source_id: string }>;
   if (others.length === 0) return;
   const otherAlias = db.prepare(`
-    SELECT alias.path FROM conversation_sources source
-      JOIN conversation_source_aliases alias ON alias.source_id = source.id
-     WHERE source.conversation_id = ? AND alias.availability = 'available' AND alias.path != ?
-       AND NOT EXISTS (SELECT 1 FROM conversations other WHERE other.source_path = alias.path)
-     ORDER BY alias.last_seen_at DESC, alias.id
+    SELECT path FROM conversation_source_aliases
+     WHERE source_id = ? AND availability = 'available' AND path != ?
+     ORDER BY last_seen_at DESC, id
      LIMIT 1
   `);
   const now = Date.now();
   for (const other of others) {
-    const alias = otherAlias.get(other.id, filePath) as { path: string } | undefined;
-    db.prepare("UPDATE conversations SET source_path = ?, updated_at = datetime('now') WHERE id = ?")
-      .run(alias?.path ?? `mandible-preserved://conversation/${encodeURIComponent(other.id)}`, other.id);
-    if (alias) continue;
+    const alias = otherAlias.get(other.source_id, filePath) as { path: string } | undefined;
+    db.prepare("UPDATE conversations SET updated_at = datetime('now') WHERE id = ?").run(other.id);
+    if (alias) {
+      setCurrentPath(db, other.source_id, alias.path);
+      continue;
+    }
+    db.prepare("UPDATE conversation_source_aliases SET is_current = 0 WHERE source_id = ? AND is_current = 1").run(other.source_id);
     db.prepare(`
       UPDATE conversation_source_versions SET availability = 'missing'
        WHERE id IN (SELECT current_version_id FROM conversation_sources WHERE conversation_id = ?)
@@ -1721,10 +1715,6 @@ function detachPathFromOtherConversations(db: ReturnType<typeof getDb>, filePath
 }
 
 type RelocationCandidateFinder = (filePath: string) => Promise<string[]>;
-
-const LATEST_PROVIDER_SOURCE_SQL = `(SELECT cs.id FROM conversation_sources cs
-  WHERE cs.conversation_id = c.id AND cs.provider = c.source
-  ORDER BY cs.updated_at DESC LIMIT 1)`;
 
 /**
  * Native identity of a relocation candidate, read from the provider's own
@@ -1789,19 +1779,11 @@ async function relocateMovedSource(
     }
     if (!proof) continue;
     const row = db.prepare(`
-      SELECT c.id, ${LATEST_PROVIDER_SOURCE_SQL} AS source_id
-        FROM conversations c
-       WHERE c.source_path = ? AND c.source = ? AND c.session_id = ?
-       ORDER BY CASE WHEN EXISTS (
-         SELECT 1
-           FROM conversation_sources cs
-           JOIN conversation_source_aliases alias ON alias.source_id = cs.id
-          WHERE cs.conversation_id = c.id
-            AND alias.path = ? AND alias.availability = 'available'
-       ) THEN 0 ELSE 1 END,
-       c.updated_at DESC, c.id
-       LIMIT 1
-    `).get(filePath, proof.source, proof.sessionId, filePath) as { id: string; source_id: string | null } | undefined;
+      SELECT c.id, cur.source_id
+        FROM conversation_current_paths cur
+        JOIN conversations c ON c.id = cur.conversation_id
+       WHERE cur.path = ? AND c.source = ? AND c.session_id = ?
+    `).get(filePath, proof.source, proof.sessionId) as { id: string; source_id: string | null } | undefined;
     if (!row) {
       logger("info", "ingestion_relocation_identity_mismatch", {
         from: filePath,
@@ -1863,7 +1845,7 @@ async function removeConversationForMissingSource(
   // A relocation-shaped path can hold an unrelated transcript. It is not a
   // relocation, but watcher-driven ingestion still needs to index it on its
   // own identity instead of waiting for the next broad reconcile.
-  const owned = db.prepare("SELECT 1 FROM conversations WHERE source_path = ? LIMIT 1");
+  const owned = db.prepare("SELECT 1 FROM conversation_current_paths WHERE path = ?");
   for (const candidate of await findCandidates(filePath)) {
     if (owned.get(candidate) || !await logicalSourceExists(candidate)) continue;
     await ingestFile(candidate);
@@ -2355,9 +2337,10 @@ export function persistExactCodexTitle(
 
 async function syncCodexIndexedTitlesForKnownRows(db: ReturnType<typeof getDb>, cooperate?: () => Promise<void>): Promise<void> {
   const rows = db.prepare(`
-    SELECT id, source_path, session_id, title, block_count
-    FROM conversations
-    WHERE source = 'codex' AND session_id IS NOT NULL AND session_id != ''
+    SELECT c.id, cur.path AS source_path, c.session_id, c.title, c.block_count
+    FROM conversations c
+    JOIN conversation_current_paths cur ON cur.conversation_id = c.id
+    WHERE c.source = 'codex' AND c.session_id IS NOT NULL AND c.session_id != ''
   `).all() as Array<{
     id: string;
     source_path: string;
@@ -2416,7 +2399,7 @@ async function ingestFile(filePath: string, options: IngestFileOptions = {}): Pr
   }
 }
 
-/** Rows whose legacy projection names `filePath`, the path's alias owner first. */
+/** The row whose current path is `filePath`, if any. */
 function selectConversationsAtPath(db: ReturnType<typeof getDb>, filePath: string): ExistingConversationRow[] {
   return db.prepare(`
     SELECT
@@ -2437,16 +2420,9 @@ function selectConversationsAtPath(db: ReturnType<typeof getDb>, filePath: strin
       c.effort,
       c.cli_version,
       c.block_count AS actual_count
-    FROM conversations c
-    WHERE c.source_path = ?
-    ORDER BY CASE WHEN c.id = (
-      SELECT cs.conversation_id
-        FROM conversation_source_aliases alias
-        JOIN conversation_sources cs ON cs.id = alias.source_id
-       WHERE alias.path = c.source_path AND alias.availability = 'available'
-       LIMIT 1
-    ) THEN 0 ELSE 1 END,
-    actual_count DESC, c.updated_at DESC
+    FROM conversation_current_paths cur
+    JOIN conversations c ON c.id = cur.conversation_id
+    WHERE cur.path = ?
   `).all(filePath) as ExistingConversationRow[];
 }
 
@@ -2839,8 +2815,8 @@ async function ingestFilePass(
     const placement = owner ? await placeFurtherPath(owner, filePath, result) : null;
     const source = result.conversation.source;
     const attached = owner && placement === "alias" && db.transaction(() => {
-      if (!new ConversationSourceStore(db).attachProviderAlias(owner.id, source, filePath)) return false;
       detachPathFromOtherConversations(db, filePath, owner.id);
+      if (!new ConversationSourceStore(db).attachProviderAlias(owner.id, source, filePath)) return false;
       writeSettledIngestState(db, filePath, stat);
       return true;
     })();
@@ -2848,7 +2824,7 @@ async function ingestFilePass(
       logger("debug", "ingestion_further_path_attached", { file: filePath, conversation_id: owner.id });
       return;
     }
-    if (placement === "relocated" && owner) {
+    if (placement === "relocated" && owner?.source_path) {
       const sourceId = new ConversationSourceStore(db).resolveConversation(owner.id)?.sourceId ?? null;
       repointConversationSource(db, owner.source_path, filePath, owner.id, sourceId);
     }
@@ -3005,20 +2981,20 @@ async function ingestFilePass(
       // Insert conversation
       db.prepare(`
         INSERT INTO conversations (
-          id, source, source_path, source_hash, source_mtime,
+          id, source, source_hash, source_mtime,
           title, summary, started_at, ended_at, block_count,
           session_id, project_path, cwd, branch, model, effort, cli_version,
           starred, tags, notes, is_sidechain, agent_id, forked_from_session_id,
           created_at, updated_at
         ) VALUES (
-          ?, ?, ?, ?, ?,
+          ?, ?, ?, ?,
           ?, ?, ?, ?, ?,
           ?, ?, ?, ?, ?, ?, ?,
           ?, ?, ?, ?, ?, ?,
           datetime('now'), datetime('now')
         )
         ON CONFLICT(id) DO UPDATE SET
-          source = excluded.source, source_path = excluded.source_path,
+          source = excluded.source,
           source_hash = excluded.source_hash, source_mtime = excluded.source_mtime,
           title = excluded.title, summary = excluded.summary,
           started_at = excluded.started_at, ended_at = excluded.ended_at,
@@ -3034,7 +3010,6 @@ async function ingestFilePass(
       `).run(
         conversationId,
         result.conversation.source,
-        result.conversation.source_path,
         result.conversation.source_hash,
         result.conversation.source_mtime,
         result.conversation.title,
@@ -3232,27 +3207,21 @@ async function reconcile(runToken: number, options: ReconcileOptions = {}): Prom
   const knownPaths = new Set<string>();
   const scannedBases: string[] = [];
 
-  // Get all known source_paths from DB
-  const rows = db
-    .prepare("SELECT source_path, source_mtime, source, session_id FROM conversations")
-    .all() as Array<{
-      source_path: string;
-      source_mtime: number;
-      source: string;
-      session_id: string;
-    }>;
+  const currentPaths = allCurrentConversationPaths(db);
+  const rows = db.prepare("SELECT id, source_mtime, source, session_id FROM conversations ORDER BY rowid")
+    .all() as Array<{ id: string; source_mtime: number; source: string; session_id: string }>;
   const dbPaths = new Map<string, number>();
   const conversationPaths = new Set<string>();
-  const repeatedConversationPaths = new Set<string>();
   const codexSessionIds = new Map<string, Set<string>>();
   for (const row of rows) {
-    dbPaths.set(row.source_path, row.source_mtime);
-    if (conversationPaths.has(row.source_path)) repeatedConversationPaths.add(row.source_path);
-    conversationPaths.add(row.source_path);
+    const sourcePath = currentPaths.get(row.id);
+    if (sourcePath === undefined) continue;
+    dbPaths.set(sourcePath, row.source_mtime);
+    conversationPaths.add(sourcePath);
     if (row.source === "codex") {
-      const ids = codexSessionIds.get(row.source_path) ?? new Set<string>();
+      const ids = codexSessionIds.get(sourcePath) ?? new Set<string>();
       ids.add(row.session_id);
-      codexSessionIds.set(row.source_path, ids);
+      codexSessionIds.set(sourcePath, ids);
     }
   }
 
@@ -3271,15 +3240,8 @@ async function reconcile(runToken: number, options: ReconcileOptions = {}): Prom
     const relocated = await relocateMovedSource(db, sourcePath, findRelocationCandidates);
     if (!relocated) continue;
     relocatedCount += 1;
-    const remaining = db.prepare(
-      "SELECT MAX(source_mtime) AS source_mtime FROM conversations WHERE source_path = ?",
-    ).get(sourcePath) as { source_mtime: number | null };
-    if (remaining.source_mtime === null) {
-      dbPaths.delete(sourcePath);
-      conversationPaths.delete(sourcePath);
-    } else {
-      dbPaths.set(sourcePath, remaining.source_mtime);
-    }
+    dbPaths.delete(sourcePath);
+    conversationPaths.delete(sourcePath);
     dbPaths.set(relocated, sourceMtime);
     relocatedPaths.add(relocated);
     conversationPaths.add(relocated);
@@ -3320,10 +3282,11 @@ async function reconcile(runToken: number, options: ReconcileOptions = {}): Prom
   );
 
   const sealedCodexSources = db.prepare(`
-    SELECT c.source_path, s.conversation_id, s.parser_format, s.parser_version,
+    SELECT cur.path AS source_path, s.conversation_id, s.parser_format, s.parser_version,
            s.normalization_version, s.redaction_epoch, v.byte_length, v.file_mtime_ms,
            v.filesystem_device, v.filesystem_inode, v.filesystem_ctime_ns
       FROM conversations c JOIN conversation_sources s ON s.conversation_id = c.id
+      JOIN conversation_current_paths cur ON cur.source_id = s.id
       JOIN conversation_source_versions v ON v.id = s.current_version_id
      WHERE c.source = 'codex' AND s.provider = 'codex' AND s.native_session_id = c.session_id
        AND s.availability = 'available' AND v.availability = 'available'
@@ -3333,15 +3296,8 @@ async function reconcile(runToken: number, options: ReconcileOptions = {}): Prom
     normalization_version: string; redaction_epoch: number; byte_length: number; file_mtime_ms: number;
     filesystem_device: string | null; filesystem_inode: string | null; filesystem_ctime_ns: string | null;
   }>;
-  const indexedPhysicalSources = new Map<string, typeof sealedCodexSources[number]>();
-  const repeatedPaths = new Set<string>();
-  for (const row of sealedCodexSources) {
-    if (indexedPhysicalSources.has(row.source_path)) repeatedPaths.add(row.source_path);
-    indexedPhysicalSources.set(row.source_path, row);
-  }
-  for (const repeated of repeatedPaths) indexedPhysicalSources.delete(repeated);
-  for (const repeated of repeatedConversationPaths) indexedPhysicalSources.delete(repeated);
-  const conversationsAtPath = db.prepare("SELECT id FROM conversations WHERE source_path = ?");
+  const indexedPhysicalSources = new Map(sealedCodexSources.map((row) => [row.source_path, row] as const));
+  const conversationsAtPath = db.prepare("SELECT conversation_id AS id FROM conversation_current_paths WHERE path = ?");
 
   // Scan filesystem using async generator — yields to the event loop every 50
   // directory entries so the HTTP server stays responsive during startup scans.

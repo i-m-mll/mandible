@@ -147,8 +147,8 @@
 
 .app-frame__header-content { height: 100%; min-width: 0; }
 
-.app-frame__history-button:disabled { opacity: 0.3; cursor: default; }
-.app-frame__history-button:disabled::before { background: transparent; }
+.app-frame > .app-frame__bar :is(.app-frame__button, .app-right-sidebar-toggle):disabled { opacity: 0.3; cursor: default; }
+.app-frame > .app-frame__bar :is(.app-frame__button, .app-right-sidebar-toggle):disabled::before { background: transparent; }
 .app-native-top-bar-band { position: absolute; inset: 0 0 auto; height: var(--shell-header-height); z-index: 80; }
 .app-frame__bar, .app-rail, .view-sidebar { user-select: none; -webkit-user-select: none; }
 :is(.app-frame__bar, .app-rail, .view-sidebar) :is(input, textarea, [contenteditable]:not([contenteditable='false'])) { user-select: text; -webkit-user-select: text; }

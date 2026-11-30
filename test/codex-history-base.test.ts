@@ -74,8 +74,8 @@ function thread() {
   return { base, segment, segment2, fork };
 }
 
-type Row = { id: string; session_id: string; source_path: string; forked_from_session_id: string | null; started_at: string };
-const rows = () => db.prepare("SELECT id, session_id, source_path, forked_from_session_id, started_at FROM conversations ORDER BY session_id").all() as Row[];
+type Row = { id: string; session_id: string; path: string; forked_from_session_id: string | null; started_at: string };
+const rows = () => db.prepare("SELECT c.id, c.session_id, p.path, c.forked_from_session_id, c.started_at FROM conversations c LEFT JOIN conversation_current_paths p ON p.conversation_id = c.id ORDER BY c.session_id").all() as Row[];
 
 beforeEach(() => {
   tempDir = fs.mkdtempSync(path.join(os.tmpdir(), "mandible-history-base-"));
@@ -97,9 +97,9 @@ describe("Codex history_base", () => {
 
     const [thread_, forked] = rows();
     expect(rows()).toHaveLength(2);
-    expect(thread_).toMatchObject({ session_id: THREAD, source_path: segment2, forked_from_session_id: null });
+    expect(thread_).toMatchObject({ session_id: THREAD, path: segment2, forked_from_session_id: null });
     expect(await texts(thread_.id)).toEqual(["one", "first answer", "two", "second answer", "three", "third answer"]);
-    expect(forked).toMatchObject({ session_id: FORK, source_path: fork, forked_from_session_id: THREAD, started_at: "2026-11-23T18:29:58.124Z" });
+    expect(forked).toMatchObject({ session_id: FORK, path: fork, forked_from_session_id: THREAD, started_at: "2026-11-23T18:29:58.124Z" });
     expect(await texts(forked.id)).toEqual(["one", "first answer", "two", "second answer", "fork work", "fork answer"]);
 
     fs.appendFileSync(segment2, user("four", 11) + assistant("fourth answer", 12));

@@ -79,12 +79,12 @@ describe("Claude provider title ingestion", () => {
     await triggerTargetedIngest({ transcriptPath: sessionPath, now: 1_000 });
     db.prepare(`UPDATE conversations
       SET starred = 1, tags = '["research","KeepCase"]', notes = 'durable note'
-      WHERE source_path = ?`).run(sessionPath);
+      WHERE id IN (SELECT conversation_id FROM conversation_current_paths WHERE path = ?)`).run(sessionPath);
 
     await ingestBatchForWorker([sessionPath], true);
 
     expect(db.prepare(
-      "SELECT starred, tags, notes FROM conversations WHERE source_path = ?",
+      "SELECT starred, tags, notes FROM conversations WHERE id IN (SELECT conversation_id FROM conversation_current_paths WHERE path = ?)",
     ).get(sessionPath)).toEqual({
       starred: 1,
       tags: '["research","KeepCase"]',
@@ -105,7 +105,7 @@ describe("Claude provider title ingestion", () => {
     await triggerTargetedIngest({ transcriptPath: sessionPath, now: 1_000 });
 
     const before = db.prepare(
-      "SELECT id, title, block_count FROM conversations WHERE source_path = ?",
+      "SELECT id, title, block_count FROM conversations WHERE id IN (SELECT conversation_id FROM conversation_current_paths WHERE path = ?)",
     ).get(sessionPath) as { id: string; title: string; block_count: number };
     expect(before).toMatchObject({ title: "Original prompt", block_count: 2 });
 
@@ -122,7 +122,7 @@ describe("Claude provider title ingestion", () => {
     await triggerTargetedIngest({ transcriptPath: sessionPath, now: 2_000 });
 
     const after = db.prepare(
-      "SELECT id, title, block_count FROM conversations WHERE source_path = ?",
+      "SELECT id, title, block_count FROM conversations WHERE id IN (SELECT conversation_id FROM conversation_current_paths WHERE path = ?)",
     ).get(sessionPath) as { id: string; title: string; block_count: number };
     const maskedTitle = `Provider renamed ${credentialMaskFor(credential.id)}`;
     expect(after).toEqual({ ...before, title: maskedTitle });
@@ -144,7 +144,7 @@ describe("Claude provider title ingestion", () => {
     await triggerTargetedIngest({ transcriptPath: sessionPath, now: 1_000 });
 
     const before = db.prepare(
-      "SELECT id, block_count FROM conversations WHERE source_path = ?",
+      "SELECT id, block_count FROM conversations WHERE id IN (SELECT conversation_id FROM conversation_current_paths WHERE path = ?)",
     ).get(sessionPath) as { id: string; block_count: number };
     db.prepare("UPDATE conversations SET title = ? WHERE id = ?").run(
       "This session is being continued from a previous conversation that ran out of context.",
@@ -196,7 +196,7 @@ describe("Claude provider title ingestion", () => {
     await triggerTargetedIngest({ transcriptPath: sessionPath, now: 2_000 });
 
     const indexed = db.prepare(
-      "SELECT id, source_mtime, block_count FROM conversations WHERE source_path = ?",
+      "SELECT id, source_mtime, block_count FROM conversations WHERE id IN (SELECT conversation_id FROM conversation_current_paths WHERE path = ?)",
     ).get(sessionPath) as { id: string; source_mtime: number; block_count: number };
     expect(db.prepare(
       "SELECT byte_offset FROM conversation_ingest_state WHERE file_path = ?",
@@ -263,7 +263,7 @@ describe("Claude provider title ingestion", () => {
     await triggerTargetedIngest({ transcriptPath: sessionPath, now: 2_000 });
 
     const renamed = db.prepare(
-      "SELECT id, title, block_count FROM conversations WHERE source_path = ?",
+      "SELECT id, title, block_count FROM conversations WHERE id IN (SELECT conversation_id FROM conversation_current_paths WHERE path = ?)",
     ).get(sessionPath) as { id: string; title: string; block_count: number };
     expect(renamed).toMatchObject({ title: "Explicit operator title", block_count: 2 });
 
@@ -280,7 +280,7 @@ describe("Claude provider title ingestion", () => {
     await triggerTargetedIngest({ transcriptPath: sessionPath, now: 3_000 });
 
     expect(db.prepare(
-      "SELECT id, title, block_count FROM conversations WHERE source_path = ?",
+      "SELECT id, title, block_count FROM conversations WHERE id IN (SELECT conversation_id FROM conversation_current_paths WHERE path = ?)",
     ).get(sessionPath)).toEqual(renamed);
     expect(events).not.toContainEqual({
       event: "conversation:updated",

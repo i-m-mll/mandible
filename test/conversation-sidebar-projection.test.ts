@@ -10,6 +10,7 @@ import { setDb, type Db } from "../src/db.js";
 import { addOrUpdateCheckout, addProject } from "../src/ledger/project-registry.js";
 import { registerConversationRoutes } from "../src/routes/conversations.js";
 import { Router } from "../src/server.js";
+import { seedCurrentPath } from "./helpers/conversation-path.js";
 import { migratedMemoryDb } from "./helpers/ledger-fixtures.js";
 
 let tempDir: string;
@@ -24,19 +25,17 @@ interface ConversationFixture {
   starred?: boolean;
   projectPath?: string | null;
   cwd?: string | null;
-  sourcePath?: string;
   parentId?: string | null;
 }
 
 function insertConversation(fixture: ConversationFixture): void {
   db.prepare(`INSERT INTO conversations
-    (id, source, source_path, source_hash, source_mtime, title, started_at, session_id,
+    (id, source, source_hash, source_mtime, title, started_at, session_id,
      block_count, starred, project_path, cwd, parent_conversation_id, tags, created_at, updated_at)
-    VALUES (?, ?, ?, ?, 1, ?, ?, ?, ?, ?, ?, ?, ?, '[]', ?, ?)`)
+    VALUES (?, ?, ?, 1, ?, ?, ?, ?, ?, ?, ?, ?, '[]', ?, ?)`)
     .run(
       fixture.id,
       fixture.source ?? "codex",
-      fixture.sourcePath ?? `/tmp/${fixture.id}`,
       `hash-${fixture.id}`,
       fixture.title ?? fixture.id,
       fixture.startedAt ?? "2026-08-18T12:00:00Z",
@@ -49,6 +48,7 @@ function insertConversation(fixture: ConversationFixture): void {
       fixture.startedAt ?? "2026-08-18T12:00:00Z",
       fixture.startedAt ?? "2026-08-18T12:00:00Z",
     );
+  seedCurrentPath(db, fixture.id, `/tmp/${fixture.id}`);
 }
 
 function groupsOf(response: { body: unknown }) {
@@ -93,6 +93,34 @@ afterEach(() => {
 });
 
 describe("conversation sidebar projection", () => {
+
+  it("never lists a Claude subagent transcript as a top-level chat, whatever its path, and pages without it", async () => {
+    for (const id of ["main-a", "main-b", "legacy-agent", "nested-agent"]) {
+      insertConversation({ id, source: "claude_code", startedAt: `2026-08-18T12:0${id.length % 10}:00Z` });
+    }
+    // A legacy sibling `agent-<id>.jsonl` and a nested `subagents/agent-<id>.jsonl`, neither linked to its parent yet.
+    db.prepare("UPDATE conversations SET agent_id = 'legacy' WHERE id = 'legacy-agent'").run();
+    db.prepare("UPDATE conversations SET agent_id = 'nested' WHERE id = 'nested-agent'").run();
+    seedCurrentPath(db, "legacy-agent", "/home/.claude/projects/p/agent-legacy.jsonl");
+    seedCurrentPath(db, "nested-agent", "/home/.claude/projects/p/session/subagents/agent-nested.jsonl");
+
+    const router = new Router();
+    registerConversationRoutes(router, inlineLedgerReader());
+    const sidebar = async (query: string) => groupsOf(await router.invoke({ method: "GET", url: `/api/conversations/sidebar?exclude_subagents=true&${query}` }));
+    const [chats] = (await sidebar("limit=1")).filter((group) => group.kind === "chats");
+    expect(chats.total).toBe(2);
+    const seen = [...chats.conversations.map((row) => row.id)];
+    let cursor = chats.next_cursor;
+    while (cursor) {
+      const [page] = (await sidebar(`limit=1&group_key=${encodeURIComponent(chats.key)}&cursor=${encodeURIComponent(cursor)}`))
+        .filter((group) => group.key === chats.key);
+      seen.push(...page.conversations.map((row) => row.id));
+      cursor = page.next_cursor;
+    }
+    expect(seen.sort()).toEqual(["main-a", "main-b"]);
+    const list = await router.invoke({ method: "GET", url: "/api/conversations?exclude_subagents=true" });
+    expect((list.body as { conversations: Array<{ id: string }> }).conversations.map((row) => row.id).sort()).toEqual(["main-a", "main-b"]);
+  });
 
   it("fails closed when equally specific stored roots resolve to different projects", async () => {
     registerProject("alpha", "Alpha", "/workspace/alpha");

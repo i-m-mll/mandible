@@ -271,7 +271,11 @@ export type SidebarOrderPreferenceValue = {
   projectOrder: string[];
   /** Each view's categories, in the user's order. An item is in at most one category of a view. */
   categories: Partial<Record<SidebarPinView, SidebarCategory[]>>;
-  /** Each view's per-section order choices, by section key; a section without one inherits its parent's, then the view's. */
+  /**
+   * Each view's order choices: `view`, the view's Sort; `groups:<group by>`, the order of a grouping's nodes; and each
+   * section's own order, by section key. A section without one inherits its header's, then the view's. A choice
+   * removes the choices beneath it.
+   */
   sorts: Partial<Record<SidebarPinView, Record<string, SidebarSectionSort>>>;
 };
 
@@ -811,29 +815,24 @@ export interface SessionSummary {
   ended_at: string | null;
   last_activity: string | null;
   process: SessionProcess | null;
+  /** The model of the session's conversation. */
+  model: string | null;
+  /** The reasoning effort of the conversation's latest turn, where its provider records one. */
+  effort: string | null;
 }
 
 /** A session in a lineage listing: a child of `parent_id`, `depth` levels down. */
 export interface SessionDescendant extends SessionSummary {
   parent_id: string;
   depth: number;
-  model: string | null;
-  /** The reasoning effort of the conversation's latest turn, where its provider records one. */
-  effort: string | null;
 }
 
-/**
- * An issue a session touches: by an explicit session link, or by a work unit
- * the session or one of its descendants holds for it.
- */
+/** An issue the session or one of its descendants held a work unit for. */
 export type SessionOverviewIssue = IssueStateFacts & {
   issue_id: string;
   short_id: string;
   title: string;
   kind: string;
-  /** Explicit session links to this issue; empty when it is reached only through a work unit. */
-  link_types: string[];
-  last_seen_at: number | null;
   created_at: number;
   work_units: { id: string; repo_id: string; branch: string | null; kind: string; state: WorkUnitState; created_at: number }[];
 };
@@ -949,7 +948,8 @@ export type Conversation = Partial<import("./conversations/retention-contract.js
   identity_aliases?: string[];
   id: string;
   source: ConversationSource;
-  source_path: string;
+  /** The transcript's current path; null while a created chat has none. */
+  source_path: string | null;
   title: string;
   summary: string | null;
   started_at: string;

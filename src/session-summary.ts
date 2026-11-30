@@ -5,7 +5,7 @@ import { readOpeningLine } from "./lineage-marker.js";
 // whether or not a process attachment (`sessions` row) exists: identity and
 // liveness from the alias resolver, facts from the indexed conversation, and
 // the process attachment when there is one. Every session list — the overview,
-// its children, the issue session lists — reads sessions through this module.
+// its children, an issue's work-unit holders — reads sessions through this module.
 
 import type { ConversationParent, SessionDescendant, SessionOverviewFork, SessionProcess, SessionSummary } from "./contracts.js";
 import type { Db } from "./db.js";
@@ -38,6 +38,8 @@ interface ConversationFacts {
   branch: string | null;
   started_at: string | null;
   ended_at: string | null;
+  model: string | null;
+  effort: string | null;
 }
 
 export function sessionConversationTarget(key: string, alias = "c"): { where: string; params: (string | null)[] } {
@@ -53,7 +55,7 @@ function conversationFacts(db: Db, key: string): ConversationFacts | null {
   const target = sessionConversationTarget(key);
   const spawnTasks = tableExists(db, "subagent_spawn_tasks");
   const row = db.prepare(`SELECT c.id, NULLIF(c.title, '') AS title, c.agent_id, c.opening_line, ${spawnTasks ? "spawn.task" : "NULL"} AS task,
-           c.cwd, c.branch, c.started_at, c.ended_at
+           c.cwd, c.branch, c.started_at, c.ended_at, c.model, c.effort
     FROM conversations c
     ${spawnTasks ? "LEFT JOIN subagent_spawn_tasks spawn ON spawn.source = c.source AND spawn.session_id = c.session_id AND spawn.agent_id = c.agent_id" : ""}
     WHERE ${target.where}`)
@@ -96,6 +98,8 @@ export function summarizeResolvedSession(db: Db, resolution: SessionAliasResolut
     ended_at: conversation?.ended_at ?? process?.ended_at ?? null,
     last_activity: resolution.last_activity,
     process: process ? withoutLocation(process) : null,
+    model: conversation?.model ?? null,
+    effort: conversation?.effort ?? null,
   };
 }
 
@@ -105,7 +109,7 @@ function withoutLocation(row: SessionProcess & { cwd: string | null; branch: str
 }
 
 /**
- * Summarize the session a stored key names (an issue link, a work-unit holder).
+ * Summarize the session a stored key names, such as a work-unit holder.
  * A key Mandible cannot resolve is still listed, with no provider and no
  * liveness signal.
  */
@@ -128,6 +132,8 @@ export function summarizeSessionKey(db: Db, key: string): SessionSummary {
     ended_at: null,
     last_activity: null,
     process: null,
+    model: null,
+    effort: null,
   };
 }
 
@@ -178,11 +184,11 @@ export function sessionDescendants(
     for (const parent of frontier) {
       if (!parent.conversationId) continue;
       const parentTarget = sessionConversationTarget(parent.key, "parent");
-      const rows = db.prepare(`SELECT c.source, c.session_id, c.agent_id, c.model, c.effort FROM conversations c
+      const rows = db.prepare(`SELECT c.source, c.session_id, c.agent_id FROM conversations c
         JOIN conversations parent ON parent.id = c.parent_conversation_id
         WHERE ${parentTarget.where}
         ORDER BY c.started_at ASC, c.id ASC`).all(...parentTarget.params) as Array<{
-          source: string; session_id: string; agent_id: string | null; model: string | null; effort: string | null;
+          source: string; session_id: string; agent_id: string | null;
         }>;
       for (const row of rows) {
         const key = conversationAgentRef(row);
@@ -190,7 +196,7 @@ export function sessionDescendants(
         if (depth > SESSION_DESCENDANT_DEPTH_LIMIT || items.length >= SESSION_DESCENDANT_COUNT_LIMIT) return { items, truncated: true };
         seen.add(key);
         const summary = summarizeSessionKey(db, key);
-        items.push({ ...summary, parent_id: parent.key, depth, model: row.model, effort: row.effort });
+        items.push({ ...summary, parent_id: parent.key, depth });
         next.push({ key, conversationId: summary.conversation_id });
       }
     }

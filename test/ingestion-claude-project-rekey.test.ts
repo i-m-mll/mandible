@@ -48,12 +48,13 @@ function reconcile(): Promise<void> {
   return triggerReconcileForTest({ watchConfigs: [{ base: projects, glob: "**/*.jsonl" }] });
 }
 
-function visible(): Array<{ id: string; source_path: string; agent_id: string | null; block_count: number }> {
+function visible(): Array<{ id: string; path: string; agent_id: string | null; block_count: number }> {
   return db.prepare(`
-    SELECT id, source_path, agent_id, block_count FROM conversations c
+    SELECT c.id, p.path, c.agent_id, c.block_count FROM conversations c
+      LEFT JOIN conversation_current_paths p ON p.conversation_id = c.id
      WHERE NOT EXISTS (SELECT 1 FROM conversation_identity_aliases a WHERE a.alias_id = c.id)
      ORDER BY agent_id IS NOT NULL, id
-  `).all() as Array<{ id: string; source_path: string; agent_id: string | null; block_count: number }>;
+  `).all() as Array<{ id: string; path: string; agent_id: string | null; block_count: number }>;
 }
 
 function availability(conversationId: string): string[] {
@@ -90,9 +91,9 @@ describe("Claude project rekey", () => {
     fs.renameSync(oldDir, newDir);
     await reconcile();
 
-    expect(visible().map(({ id, source_path }) => ({ id, source_path }))).toEqual([
-      { id: before[0].id, source_path: main(newDir) },
-      { id: before[1].id, source_path: subagent(newDir) },
+    expect(visible().map(({ id, path }) => ({ id, path }))).toEqual([
+      { id: before[0].id, path: main(newDir) },
+      { id: before[1].id, path: subagent(newDir) },
     ]);
     expect(db.prepare("SELECT COUNT(*) AS n FROM conversations").get()).toEqual({ n: 2 });
     expect(db.prepare("SELECT starred, tags FROM conversations WHERE id = ?").get(before[0].id))
@@ -109,7 +110,7 @@ describe("Claude project rekey", () => {
     await triggerExactPathIngest(main(newDir));
 
     const after = visible();
-    expect(after[0]).toMatchObject({ id: original.id, source_path: main(newDir), block_count: 4 });
+    expect(after[0]).toMatchObject({ id: original.id, path: main(newDir), block_count: 4 });
     expect(db.prepare("SELECT COUNT(*) AS n FROM conversations").get()).toEqual({ n: 2 });
 
     await reconcile();
@@ -130,9 +131,9 @@ describe("Claude project rekey", () => {
     await reconcile();
 
     const after = visible();
-    expect(after.map(({ id, source_path }) => ({ id, source_path }))).toEqual([
-      { id: original.id, source_path: main(recased) },
-      { id: before[1].id, source_path: subagent(recased) },
+    expect(after.map(({ id, path }) => ({ id, path }))).toEqual([
+      { id: original.id, path: main(recased) },
+      { id: before[1].id, path: subagent(recased) },
     ]);
     expect(availability(original.id)).toEqual(["available"]);
     const twin = db.prepare("SELECT alias_id FROM conversation_identity_aliases").get() as { alias_id: string } | undefined;
@@ -166,11 +167,11 @@ describe("Claude project rekey", () => {
     ]);
     await reconcile();
     expect(visible()).toHaveLength(2);
-    expect(visible()[0]).toMatchObject({ id: original.id, source_path: main(newDir), block_count: 4 });
+    expect(visible()[0]).toMatchObject({ id: original.id, path: main(newDir), block_count: 4 });
 
     fs.rmSync(oldDir, { recursive: true });
     await reconcile();
-    expect(visible()[0]).toMatchObject({ id: original.id, source_path: main(newDir), block_count: 4 });
+    expect(visible()[0]).toMatchObject({ id: original.id, path: main(newDir), block_count: 4 });
     expect(availability(original.id)).toEqual(["available"]);
   });
 });

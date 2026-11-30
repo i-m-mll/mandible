@@ -24,6 +24,7 @@ import { resolveSessionAlias } from "../src/session-liveness.js";
 import { createUser, setupOperator } from "../src/users/store.js";
 import { authenticatedTestRouter } from "./helpers/authenticated-router.js";
 import { migratedMemoryDb } from "./helpers/ledger-fixtures.js";
+import { seedCurrentPath } from "./helpers/conversation-path.js";
 
 const fakeScanner = {
   getRepos: () => [],
@@ -71,17 +72,17 @@ function seedConsoleSession(options: {
 function seedCodexConversation(sessionId = DESKTOP_TASK): void {
   db.prepare(`
     INSERT INTO conversations (
-      id, source, source_path, source_hash, source_mtime, title,
+      id, source, source_hash, source_mtime, title,
       started_at, session_id, cwd, branch, updated_at
-    ) VALUES (?, 'codex', ?, 'sha', 1, 'Desktop task', ?, ?, '/repo/mandible',
+    ) VALUES (?, 'codex', 'sha', 1, 'Desktop task', ?, ?, '/repo/mandible',
               'feature/d25dc46-codex-task-liveness', ?)
   `).run(
     `conversation-${sessionId}`,
-    `/tmp/.codex/sessions/2026/09/05/rollout-${sessionId}.jsonl`,
     "2026-09-05T19:00:00Z",
     sessionId,
     "2026-09-05T19:01:00Z",
   );
+  seedCurrentPath(db, `conversation-${sessionId}`, `/tmp/.codex/sessions/2026/09/05/rollout-${sessionId}.jsonl`);
 }
 
 /** `caller` is the calling agent's own session, as its ambient provider identity. */
@@ -250,70 +251,6 @@ describe("Codex Desktop provider tasks", () => {
     });
     expect(db.prepare("SELECT id FROM sessions WHERE conversation_id = ?").get(DESKTOP_TASK))
       .toBeUndefined();
-  });
-
-  it("links an ingested provider task under its thread id without creating a session row", async () => {
-    seedCodexConversation();
-
-    const response = await router.invoke({
-      method: "POST",
-      url: `/api/sessions/${DESKTOP_TASK}/issues`,
-      body: { issue_id: umbrellaId, repo_id: "mandible" },
-    });
-
-    expect(response.status).toBe(200);
-    expect(response.body).toMatchObject({
-      session_id: `agent:codex:${DESKTOP_TASK}`,
-      ledger_issue_id: umbrellaId,
-    });
-    expect(db.prepare("SELECT count(*) AS n FROM sessions").get()).toEqual({ n: 0 });
-
-    const linked = await router.invoke({ method: "GET", url: `/api/sessions/${DESKTOP_TASK}/issues` });
-    expect(linked.status).toBe(200);
-    expect(linked.body).toMatchObject([{ session_id: `agent:codex:${DESKTOP_TASK}`, ledger_issue_id: umbrellaId }]);
-
-    const overview = await router.invoke({
-      method: "GET",
-      url: `/api/sessions/${DESKTOP_TASK}/overview`,
-    });
-    expect((overview.body as { issues: { items: Array<{ issue_id: string }> } }).issues.items)
-      .toMatchObject([{ issue_id: umbrellaId }]);
-  });
-
-  it("keys a wrap session's link on its provider session id and reads it back under either id", async () => {
-    const claudeSession = "4be0c2a1-6b44-4a43-9d2e-0d6f1c9a7e21";
-    db.prepare(
-      "INSERT INTO sessions (id, app, status, conversation_id) VALUES ('wrap-1', 'claude', 'active', ?)",
-    ).run(claudeSession);
-
-    const response = await router.invoke({
-      method: "POST",
-      url: "/api/sessions/wrap-1/issues",
-      body: { issue_id: umbrellaId, repo_id: "mandible" },
-    });
-
-    expect(response.status).toBe(200);
-    expect(response.body).toMatchObject({ session_id: `agent:claude:${claudeSession}:${claudeSession}` });
-    for (const id of ["wrap-1", claudeSession]) {
-      const linked = await router.invoke({ method: "GET", url: `/api/sessions/${id}/issues` });
-      expect(linked.body).toMatchObject([{ session_id: `agent:claude:${claudeSession}:${claudeSession}`, ledger_issue_id: umbrellaId }]);
-    }
-  });
-
-  it("returns a typed retryable result before provider ingestion arrives", async () => {
-    const notIngested = "01a09999-1111-7222-8333-444455556666";
-    const response = await router.invoke({
-      method: "POST",
-      url: `/api/sessions/${notIngested}/issues`,
-      body: { issue_id: umbrellaId, repo_id: "mandible" },
-    });
-
-    expect(response.status).toBe(409);
-    expect(response.body).toMatchObject({
-      code: "provider_session_not_ingested",
-      provider_session_id: notIngested,
-      retryable: true,
-    });
   });
 });
 

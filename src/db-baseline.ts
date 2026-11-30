@@ -28,6 +28,7 @@ import { CONVERSATION_SPAWN_SCHEMA_SQL } from "./conversation-spawn/schema.js";
 import { TASK_ACTIVATION_SCHEMA_SQL } from "./task-activation-schema.js";
 import { DOTFILES_INSTRUCTION_COMMAND, DOTFILES_INSTRUCTION_LABEL } from "./dotfiles-instruction-hook.js";
 import { ANTIGRAVITY_PROVIDER_SCHEMA_SQL } from "./antigravity-provider-schema.js";
+import { CONVERSATION_CURRENT_PATH_SCHEMA_SQL, CONVERSATION_SOURCE_PATH_RETIREMENT_SQL } from "./conversations/current-path.js";
 
 /**
  * The Mandible schema. This file is the single representation of the head shape
@@ -39,7 +40,7 @@ import { ANTIGRAVITY_PROVIDER_SCHEMA_SQL } from "./antigravity-provider-schema.j
  * `test/db-migration-convergence.test.ts` migrates the frozen floor-version fixture to
  * head and fails if the two representations disagree.
  */
-export const BASELINE_SCHEMA_VERSION = 269;
+export const BASELINE_SCHEMA_VERSION = 271;
 
 export const FROZEN_REQUEST_REVIEW_COLUMNS_SQL = [
   "ALTER TABLE auth_requests ADD COLUMN merge_effective_head_sha TEXT",
@@ -271,8 +272,8 @@ export const WORK_UNIT_CUSTODY_EVENTS_SCHEMA_SQL: readonly string[] = [
 
 // Issue 2043af5 — a session-to-issue link is keyed on the provider session id
 // (or a console/wrap session id where that is the only identity). Linking never
-// requires a `sessions` row, so `session_id` has no foreign key. Shared by the
-// fresh baseline and migration v204.
+// requires a `sessions` row, so `session_id` has no foreign key. Migration v204
+// rebuilds the table in this shape; v271 drops it.
 export const LEDGER_SESSION_ISSUE_LINKS_SCHEMA_SQL = `CREATE TABLE ledger_session_issue_links (
         session_id TEXT NOT NULL,
         issue_id TEXT NOT NULL REFERENCES ledger_issues(id) ON DELETE RESTRICT,
@@ -549,7 +550,6 @@ const HEAD_SCHEMA_STATEMENTS: readonly string[] = [
   "CREATE TABLE ledger_reconciliation_mismatches (\n        id TEXT PRIMARY KEY,\n        report_id TEXT NOT NULL REFERENCES ledger_reconciliation_reports(id) ON DELETE CASCADE,\n        project_id TEXT NOT NULL DEFAULT '',\n        repo_id TEXT NOT NULL DEFAULT '',\n        issue_ref TEXT NOT NULL DEFAULT '',\n        mismatch_type TEXT NOT NULL,\n        scanner_value_json TEXT NOT NULL DEFAULT 'null',\n        ledger_value_json TEXT NOT NULL DEFAULT 'null',\n        metadata_json TEXT NOT NULL DEFAULT '{}',\n        created_at INTEGER NOT NULL\n      )",
   "CREATE TABLE ledger_reconciliation_reports (\n        id TEXT PRIMARY KEY,\n        read_mode TEXT NOT NULL CHECK(read_mode IN ('scanner','shadow','ledger')),\n        status TEXT NOT NULL CHECK(status IN ('running','clean','mismatch','failed')),\n        scanner_issue_count INTEGER NOT NULL DEFAULT 0,\n        ledger_issue_count INTEGER NOT NULL DEFAULT 0,\n        scanner_open_count INTEGER NOT NULL DEFAULT 0,\n        ledger_open_count INTEGER NOT NULL DEFAULT 0,\n        scanner_closed_count INTEGER NOT NULL DEFAULT 0,\n        ledger_closed_count INTEGER NOT NULL DEFAULT 0,\n        mismatch_count INTEGER NOT NULL DEFAULT 0,\n        summary_json TEXT NOT NULL DEFAULT '{}',\n        error TEXT,\n        started_at INTEGER NOT NULL,\n        finished_at INTEGER\n      )",
   "CREATE TABLE ledger_relationship_edges (\n        id TEXT PRIMARY KEY,\n        source_entity_type TEXT NOT NULL CHECK(source_entity_type IN ('issue','comment')),\n        source_entity_id TEXT NOT NULL,\n        source_project_id TEXT NOT NULL REFERENCES ledger_projects(id) ON DELETE RESTRICT,\n        source_issue_id TEXT NOT NULL REFERENCES ledger_issues(id) ON DELETE CASCADE,\n        target_entity_type TEXT NOT NULL CHECK(target_entity_type IN ('issue','comment')),\n        target_entity_id TEXT NOT NULL,\n        target_project_id TEXT NOT NULL REFERENCES ledger_projects(id) ON DELETE RESTRICT,\n        target_issue_id TEXT NOT NULL REFERENCES ledger_issues(id) ON DELETE CASCADE,\n        link_type TEXT NOT NULL\n          CHECK(link_type IN ('parent_child','blocks','duplicate_of','related','references','fixed_by','caused_by','implements','tests')),\n        provenance TEXT NOT NULL DEFAULT 'manual'\n          CHECK(provenance IN ('manual','imported','derived','system')),\n        note TEXT,\n        action_id TEXT NOT NULL,\n        actor_id TEXT,\n        actor_type TEXT NOT NULL\n          CHECK(actor_type IN ('mandible_user','agent','system','external_adapter')),\n        source TEXT NOT NULL\n          CHECK(source IN ('mandible','git_bug','auth_queue','session','work_unit','import','system')),\n        metadata_json TEXT NOT NULL DEFAULT '{}',\n        created_at INTEGER NOT NULL,\n        updated_at INTEGER NOT NULL,\n        deleted_at INTEGER, actor_user_id TEXT REFERENCES users(id) ON DELETE RESTRICT, evidence_method TEXT, evidence_id TEXT REFERENCES attribution_evidence(id) ON DELETE SET NULL,\n        UNIQUE(source_entity_type, source_entity_id, target_entity_type, target_entity_id, link_type)\n      )",
-  LEDGER_SESSION_ISSUE_LINKS_SCHEMA_SQL,
   "CREATE TABLE ledger_work_unit_issue_links (\n        work_unit_id TEXT NOT NULL REFERENCES work_units(id) ON DELETE CASCADE,\n        issue_id TEXT NOT NULL REFERENCES ledger_issues(id) ON DELETE RESTRICT,\n        link_type TEXT NOT NULL DEFAULT 'work_unit_tracks',\n        source TEXT NOT NULL DEFAULT 'system',\n        created_at INTEGER NOT NULL,\n        last_seen_at INTEGER,\n        metadata_json TEXT NOT NULL DEFAULT '{}',\n        PRIMARY KEY (work_unit_id, issue_id, link_type)\n      )",
   "CREATE TABLE message_params (\n        id              INTEGER PRIMARY KEY AUTOINCREMENT,\n        session_id      TEXT NOT NULL,\n        message_index   INTEGER NOT NULL,\n        model           TEXT,\n        permission_mode TEXT,\n        max_turns       INTEGER,\n        max_cost_usd    REAL,\n        allowed_tools   TEXT,\n        created_at      INTEGER NOT NULL DEFAULT (unixepoch()), thinking_effort TEXT,\n        UNIQUE(session_id, message_index)\n      )",
   "CREATE TABLE meta (\n  key   TEXT PRIMARY KEY,\n  value TEXT NOT NULL\n)",
@@ -696,7 +696,6 @@ const HEAD_SCHEMA_STATEMENTS: readonly string[] = [
   "CREATE INDEX idx_ledger_relationships_source\n        ON ledger_issue_relationships(source_issue_id)",
   "CREATE INDEX idx_ledger_relationships_target\n        ON ledger_issue_relationships(target_issue_id)",
   "CREATE INDEX idx_ledger_relationships_type\n        ON ledger_issue_relationships(relationship_type)",
-  "CREATE INDEX idx_ledger_session_issue_issue\n        ON ledger_session_issue_links(issue_id)",
   "CREATE INDEX idx_ledger_work_unit_issue_issue\n        ON ledger_work_unit_issue_links(issue_id)",
   "CREATE INDEX idx_message_params_session\n        ON message_params(session_id, message_index DESC)",
   "CREATE INDEX idx_project_artifact_assoc_project\n        ON project_artifact_associations(project_id, association_kind, status)",
@@ -1223,6 +1222,7 @@ export function createFreshSchemaBaseline(db: Db, schemaVersion: number): void {
     db.exec("DROP TRIGGER conversation_control_journal_immutable_update");
     db.exec(CONVERSATION_CONTROL_JOURNAL_UPDATE_TRIGGER_SQL);
     for (const statement of CONVERSATION_IDENTITY_INDEX_SQL) db.exec(statement);
+    for (const statement of [...CONVERSATION_CURRENT_PATH_SCHEMA_SQL, ...CONVERSATION_SOURCE_PATH_RETIREMENT_SQL]) db.exec(statement);
     db.prepare("INSERT INTO meta (key, value) VALUES (?, ?)")
       .run("schema_version", String(schemaVersion));
 

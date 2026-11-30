@@ -92,7 +92,7 @@ it("keeps authenticated authority independent of native origin for Spaces and co
     expect(created.status).toBe(201);
     const id = (created.body as { space: { id: string } }).space.id;
     await router.invoke({ method: "PATCH", url: `/api/spaces/${id}`, credential: token, ambient_identity: claude, body: { title: "Edited" } });
-    db.prepare("INSERT INTO conversations(id,source,source_path,source_hash,source_mtime,title,session_id,started_at,created_at,updated_at) VALUES('conv-origin','codex','/fixture','hash',1,'Provider title','native-fixture','now','now','now')").run();
+    db.prepare("INSERT INTO conversations(id,source,source_hash,source_mtime,title,session_id,started_at,created_at,updated_at) VALUES('conv-origin','codex','hash',1,'Provider title','native-fixture','now','now','now')").run();
     const patch = (body: unknown, origin: typeof codex | null = codex) => router.invoke({ method: "PATCH", url: "/api/conversations/conv-origin", credential: token, ...(origin ? { ambient_identity: origin } : {}), body });
     expect((await patch({ tags_add: ["private tag"], notes: "private note", starred: true, archived: true })).status).toBe(200);
     const changed = history().length;

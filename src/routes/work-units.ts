@@ -1,6 +1,6 @@
 import { serializeAssignmentTarget, assignmentTargetForSession, parseAssignmentTarget, resolveAssignmentTarget } from "../work-unit-assignment.js";
 import { mutateWorkUnit } from "../work-unit-history.js";
-import { actorHolder, custodyGate, responsibilityActor, sessionResponsibilityActor, type CustodyGrant, type CustodyOwner, type ResponsibilityActor } from "../responsibility.js";
+import { actorHolder, custodyGate, holdsResponsibility, responsibilityActor, sessionResponsibilityActor, type CustodyGrant, type CustodyOwner, type ResponsibilityActor } from "../responsibility.js";
 import { randomUUID } from "node:crypto";
 import {
   normalizeAmbientProviderIdentity,
@@ -37,6 +37,7 @@ import {
   freshHolderReader,
   holderLabel,
   takeoverCommand,
+  claimCommand,
   transferWorkUnitCustody,
   type CustodyAuthorityPath,
   type CustodyHolder,
@@ -725,7 +726,7 @@ export function registerWorkUnitRoutes(
     sendJson(res, 200, { work_units: workUnitViews(rows.map(mapRow), sessionManager) });
   }, { operation: { id: "get:/api/work-units", effects: ["ledger:read"], requestSchema: null, reportingCategory: null }, fileRpc: "allow" });
 
-  // Issue 72b00f8 — read-only custody answer for commit wrappers. Registered
+  // Issue df5a901 — read-only custody answer for commit wrappers. Registered
   // before GET /api/work-units/:id so the literal path is not read as an id.
   server.get("/api/work-units/custody-check", async (req, res) => {
     const actor = responsibilityActor(req);
@@ -755,7 +756,7 @@ export function registerWorkUnitRoutes(
     }
     const unit = rows[0] ? mapRow(rows[0]) : null;
     const readCodexTask = await holderReader(unit ? [unit.id] : []);
-    sendJson(res, 200, custodyCheck(db, unit, actor, sessionManager, readCodexTask));
+    sendJson(res, 200, custodyCheck(db, { repo_id: repoId, branch, issue_id: issueParam || null }, unit, actor, sessionManager, readCodexTask));
   }, { operation: { id: "get:/api/work-units/custody-check", effects: ["ledger:read"], requestSchema: null, reportingCategory: null }, fileRpc: "allow" });
 
   server.post("/api/work-units/:id/custody/assume", async (req, res) => {
@@ -1061,17 +1062,19 @@ function custodyAuthorityReply(db: ReturnType<typeof getDb>, grant: CustodyGrant
   return grant?.passed_over ? { custody_passed_over: describeCustodyHolder(db, grant.passed_over.user_id, grant.passed_over.session_id) } : {};
 }
 
-export type CustodyCheckOutcome = "clear" | "held" | "takeover_available";
+export type CustodyCheckOutcome = "holder" | "unheld" | "held";
 
 /**
- * Issue 72b00f8 — whether the calling credential may commit on a branch's work
- * unit. `clear`: the caller holds the unit, or no credential holds it and the
- * caller may claim it. `held`: another responsible session holds it and its session is
- * live or of unknown liveness, so takeover needs the operator. `takeover_available`:
- * another responsible session holds it and its session has stopped.
+ * Issue df5a901 — whether the calling exact agent (or the user, acting without
+ * a session) holds a branch's work unit. `holder`: it does. `unheld`: no unit
+ * is registered, or the unit has no holder. `held`: another session holds it,
+ * including one the caller started; the caller's ancestor authority does not
+ * make it the holder. `adopt_command` makes the caller the holder when the
+ * answer is not `holder` and the issue is known.
  */
 function custodyCheck(
   db: ReturnType<typeof getDb>,
+  query: { repo_id: string; branch: string; issue_id: string | null },
   unit: WorkUnit | null,
   actor: ResponsibilityActor,
   sessionManager: SessionManager,
@@ -1082,24 +1085,21 @@ function custodyCheck(
     kind: unit.kind, state: unit.state, custody_generation: unit.custody_generation,
   } : null;
   const answer = (outcome: CustodyCheckOutcome, message: string, extra: {
-    holder?: CustodyHolder | null; holder_liveness?: HolderLiveness | null;
-    takeover_command?: string | null; warning?: string | null;
+    holder?: CustodyHolder | null; holder_liveness?: HolderLiveness | null; adopt_command?: string | null;
   } = {}) => ({
     outcome,
-    may_commit: outcome === "clear",
     message,
     work_unit: unitFields,
     holder: extra.holder ?? null,
     holder_liveness: extra.holder_liveness ?? null,
-    takeover_command: extra.takeover_command ?? null,
-    warning: extra.warning ?? null,
+    adopt_command: extra.adopt_command ?? null,
   });
-  if (!unit) return answer("clear", "No work unit is registered for this branch; committing claims one.");
+  const issueId = unit?.issue_id ?? query.issue_id;
+  const claim = issueId ? claimCommand(issueId, query.repo_id, query.branch) : null;
+  if (!unit) return answer("unheld", "No work unit is registered for this branch.", { adopt_command: claim });
+  if (unit.custody_generation === 0 || !unit.owner_user_id) return answer("unheld", "Nobody holds this work unit.", { adopt_command: claim });
   const holder = describeCustodyHolder(db, unit.owner_user_id, unit.responsibility_session_id);
-  const liveness = classifyHolderLiveness(db, unit, sessionManager, readCodexTask);
-  const decision = unit.custody_generation === 0 ? null : custodyGate(db, unit, actor);
-  if (!decision || decision.allowed) return answer("clear", "You may work on this unit.", { holder, holder_liveness: liveness,
-    warning: decision?.passed_over || decision?.authority === "ancestor" ? `Held by ${holderLabel(holder)}; it keeps custody.` : null });
-  return answer("takeover_available", "Explicitly assume responsibility before writing. Existing execution may still be running.",
-    { holder, holder_liveness: liveness, takeover_command: takeoverCommand(db, unit) });
+  if (holdsResponsibility(db, unit, actorHolder(actor))) return answer("holder", "You hold this work unit.", { holder });
+  return answer("held", `${holderLabel(holder)} holds this work unit. Existing execution may still be running.`, {
+    holder, holder_liveness: classifyHolderLiveness(db, unit, sessionManager, readCodexTask), adopt_command: takeoverCommand(db, unit) });
 }

@@ -10,6 +10,9 @@ import SqliteDatabase from "../../src/sqlite.ts";
 import { afterAll, afterEach, describe, expect, it } from "vitest";
 
 import { openDb, resetDb, setDb, type Db } from "../../src/db.js";
+import { seedCurrentPath } from "../helpers/conversation-path.js";
+import { migrateFixtureThrough } from "../helpers/schema-snapshot.js";
+import { CURRENT_SCHEMA_VERSION } from "../../src/db-migrations.js";
 
 const SCRIPT = path.join(process.cwd(), "scripts", "project-db-snapshot.mjs");
 const DAY_MS = 24 * 60 * 60 * 1000;
@@ -30,87 +33,19 @@ function createFixture(): { root: string; source: string } {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "mandible-projected-db-test-"));
   tempRoots.push(root);
   const source = path.join(root, "source.db");
-  const db = new SqliteDatabase(source);
-  db.exec(`
-    PRAGMA foreign_keys=ON;
-    CREATE TABLE canonical_records (
-      id TEXT PRIMARY KEY,
-      value TEXT NOT NULL
-    );
-    CREATE TABLE conversations (
-      id TEXT PRIMARY KEY,
-      source TEXT NOT NULL,
-      source_path TEXT NOT NULL,
-      source_hash TEXT NOT NULL,
-      source_mtime INTEGER NOT NULL,
-      title TEXT NOT NULL DEFAULT '',
-      summary TEXT,
-      started_at TEXT NOT NULL,
-      ended_at TEXT,
-      block_count INTEGER NOT NULL DEFAULT 0,
-      session_id TEXT NOT NULL,
-      project_path TEXT,
-      cwd TEXT,
-      branch TEXT,
-      model TEXT,
-      cli_version TEXT,
-      starred INTEGER NOT NULL DEFAULT 0,
-      label TEXT,
-      notes TEXT,
-      created_at TEXT NOT NULL,
-      updated_at TEXT NOT NULL,
-      parent_conversation_id TEXT REFERENCES conversations(id) ON DELETE SET NULL,
-      is_sidechain INTEGER NOT NULL DEFAULT 0,
-      agent_id TEXT,
-      started_at_ms INTEGER,
-      ended_at_ms INTEGER,
-      created_at_ms INTEGER,
-      updated_at_ms INTEGER
-    );
-    CREATE TABLE conversation_ingest_state (
-      file_path TEXT PRIMARY KEY,
-      byte_offset INTEGER NOT NULL DEFAULT 0,
-      line_count INTEGER NOT NULL DEFAULT 0,
-      tail_hash TEXT NOT NULL DEFAULT '',
-      partial_line TEXT NOT NULL DEFAULT '',
-      updated_at INTEGER NOT NULL,
-      empty_source_mtime REAL,
-      empty_source_size INTEGER
-    );
-    CREATE TABLE sessions (
-      id TEXT PRIMARY KEY,
-      status TEXT NOT NULL,
-      pinned INTEGER NOT NULL DEFAULT 0,
-      updated_at TEXT NOT NULL,
-      conversation_id TEXT
-    );
-    CREATE TABLE workflow_runs (id TEXT PRIMARY KEY);
-    CREATE TABLE workflow_workers (
-      id TEXT PRIMARY KEY,
-      workflow_id TEXT NOT NULL REFERENCES workflow_runs(id),
-      conversation_id TEXT REFERENCES conversations(id)
-    );
-    CREATE TABLE conversation_sources (
-      id TEXT PRIMARY KEY,
-      conversation_id TEXT NOT NULL REFERENCES conversations(id) ON DELETE CASCADE
-    );
-    CREATE TABLE conversation_source_versions (
-      id TEXT PRIMARY KEY,
-      source_id TEXT NOT NULL REFERENCES conversation_sources(id) ON DELETE CASCADE
-    );
-    CREATE INDEX idx_conv_source_path ON conversations(source_path);
-  `);
+  const db = openDb(source);
+  db.exec("CREATE TABLE canonical_records (id TEXT PRIMARY KEY, value TEXT NOT NULL)");
 
   db.prepare("INSERT INTO canonical_records VALUES (?, ?)").run("canonical-1", "one");
   db.prepare("INSERT INTO canonical_records VALUES (?, ?)").run("canonical-2", "two");
 
   const insertConversation = db.prepare(`
     INSERT INTO conversations (
-      id, source, source_path, source_hash, source_mtime, title, started_at,
+      id, source, source_hash, source_mtime, title, started_at,
       block_count, session_id, project_path, starred, created_at, updated_at,
       parent_conversation_id
     ) VALUES (
-      @id, 'codex', @source_path, @id, @source_mtime, @id, '2026-01-01',
+      @id, 'codex', @id, @source_mtime, @id, '2026-01-01',
       1, @session_id, @project_path, @starred, '2026-01-01', '2026-01-01',
       @parent_conversation_id
     )
@@ -128,20 +63,25 @@ function createFixture(): { root: string; source: string } {
   for (const conversation of conversations) {
     insertConversation.run({
       ...conversation,
-      source_path: `/source/${conversation.id}.jsonl`,
       session_id: `session-${conversation.id}`,
     });
-    db.prepare("INSERT INTO conversation_sources VALUES (?, ?)").run(`source-${conversation.id}`, conversation.id);
+    db.prepare(`INSERT INTO conversation_sources (id, conversation_id, provider, native_session_id, parser_format,
+      parser_version, normalization_version, created_at, updated_at) VALUES (?, ?, 'codex', ?, 'f', '1', '1', 1, 1)`)
+      .run(`source-${conversation.id}`, conversation.id, `session-${conversation.id}`);
     for (const version of [1, 2]) {
-      db.prepare("INSERT INTO conversation_source_versions VALUES (?, ?)").run(`version-${conversation.id}-${version}`, `source-${conversation.id}`);
+      db.prepare(`INSERT INTO conversation_source_versions (id, source_id, content_sha256, byte_length, generation,
+        parser_format, parser_version, normalization_version, created_at) VALUES (?, ?, ?, 1, 'legacy_hash', 'f', '1', '1', 1)`)
+        .run(`version-${conversation.id}-${version}`, `source-${conversation.id}`, `sha-${version}`);
     }
 
   }
 
-  db.prepare("INSERT INTO sessions VALUES (?, 'active', 0, '2026-01-01', ?)")
+  db.prepare("INSERT INTO sessions (id, app, status, updated_at, conversation_id) VALUES (?, 'claude_code', 'active', '2026-01-01', ?)")
     .run("session-1", "session-old");
-  db.prepare("INSERT INTO workflow_runs VALUES ('workflow-1')").run();
-  db.prepare("INSERT INTO workflow_workers VALUES ('worker-1', 'workflow-1', 'workflow-old')").run();
+  db.prepare(`INSERT INTO workflow_runs (id, provider_run_id, session_id, summary_path, workflow_name, status, format_version,
+    created_at, ingested_at) VALUES ('workflow-1', 'run-1', 'session-workflow-old', '/summary.json', 'w', 'completed', '1', 1, 1)`).run();
+  db.prepare(`INSERT INTO workflow_workers (id, workflow_id, worker_index, label, status, conversation_id)
+    VALUES ('worker-1', 'workflow-1', 0, 'w', 'completed', 'workflow-old')`).run();
 
 
   db.close();
@@ -197,18 +137,18 @@ function createLegacyTitleFixture(options: { malformed?: boolean } = {}): {
   const db = openDb(source);
   db.prepare(`
     INSERT INTO conversations (
-      id, source, source_path, source_hash, source_mtime, title, started_at,
+      id, source, source_hash, source_mtime, title, started_at,
       block_count, session_id, starred, created_at, updated_at
-    ) VALUES (?, 'claude_code', ?, ?, ?, ?, '2026-08-16T00:00:00.000Z',
+    ) VALUES (?, 'claude_code', ?, ?, ?, '2026-08-16T00:00:00.000Z',
       2, ?, 1, '2026-08-17', '2026-08-17')
   `).run(
     conversationId,
-    transcript,
     "append:12411948:legacy-title-parser",
     sourceTime.getTime() - 5_000,
     "This session is being continued from a previous conversation that ran out of context. The summary be",
     sessionId,
   );
+  seedCurrentPath(db, conversationId, transcript);
   db.prepare(`
     INSERT INTO conversation_ingest_state (
       file_path, byte_offset, line_count, tail_hash, partial_line, updated_at
@@ -266,13 +206,12 @@ describe("project-db-snapshot", () => {
     expect(result.status, result.stderr).toBe(0);
     const manifest = JSON.parse(result.stdout);
     expect(manifest.projection.cutoff_ms).toBe(CUTOFF_MS - DAY_MS);
-    expect(manifest.tables.projected_counts).toEqual({
+    expect(manifest.tables.projected_counts).toMatchObject({
       conversations: 6,
       conversation_sources: 6,
       conversation_source_versions: 12,
     });
-    expect(manifest.tables.copied_rows).not.toHaveProperty("daemon_log");
-    expect(manifest.tables.complete_table_count).toBe(5);
+    expect(manifest.tables.copied_rows.canonical_records).toBe(2);
 
     const projected = new SqliteDatabase(output, { readonly: true });
     expect(projected.prepare(
@@ -294,7 +233,7 @@ describe("project-db-snapshot", () => {
     expect(result.status, result.stderr).toBe(0);
     const manifest = JSON.parse(result.stdout);
     expect(manifest.projection.cutoff_ms).toBe(CUTOFF_MS);
-    expect(manifest.tables.projected_counts).toEqual({
+    expect(manifest.tables.projected_counts).toMatchObject({
       conversations: 6,
       conversation_sources: 6,
       conversation_source_versions: 12,
@@ -411,7 +350,6 @@ describe("project-db-snapshot", () => {
     const sidebar = await router.invoke({ method: "GET", url: "/api/conversations/sidebar?limit=10" });
     expect(sidebar.body).toEqual(expect.objectContaining({
       groups: expect.arrayContaining([expect.objectContaining({
-        kind: "pinned",
         conversations: expect.arrayContaining([expect.objectContaining({
           id: fixture.conversationId,
           title: "Review and take over QA successor briefing task",
@@ -429,6 +367,19 @@ describe("project-db-snapshot", () => {
 
     projected.close();
     resetDb({ poison: false });
+  });
+
+  it("projects a ledger one schema version behind this build", () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), "mandible-projected-schema-test-"));
+    tempRoots.push(root);
+    const source = path.join(root, "source.db");
+    const behind = migrateFixtureThrough(CURRENT_SCHEMA_VERSION - 1);
+    fs.writeFileSync(source, behind.serialize());
+    behind.close();
+
+    const result = runSnapshot(source, path.join(root, "preview.db"));
+
+    expect(result.status, result.stderr).toBe(0);
   });
 
   it("does not replace a good projection when title convergence fails", () => {

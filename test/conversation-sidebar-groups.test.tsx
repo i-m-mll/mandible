@@ -378,6 +378,62 @@ describe('conversation sidebar groups', () => {
     expect(aborted).toEqual([]);
   });
 
+  it('keeps Show more mounted and in place through a background refetch and a pending search, and still pages once', async () => {
+    let hold: Promise<void> | null = null;
+    vi.spyOn(api, 'getConversationSidebar').mockImplementation(async (params) => {
+      if (params.cursor === 'more') {
+        return { limit: 1, groups: [group({ key: 'opaque:chats', kind: 'chats', label: 'Chats', total: 2, conversations: [projectOne], next_cursor: null })] };
+      }
+      if (hold) await hold;
+      return { limit: 1, groups: [group({ key: 'opaque:chats', kind: 'chats', label: 'Chats', total: 2, conversations: [pinnedTwo], next_cursor: 'more' })] };
+    });
+    renderView();
+    await screen.findByRole('button', { name: 'Open conversation Pinned two' });
+    const showMore = await screen.findByRole('button', { name: 'Show more' }) as HTMLButtonElement;
+    await waitFor(() => expect(showMore.disabled).toBe(false));
+
+    const lapses: string[] = [];
+    let requireEnabled = true;
+    const observe = () => {
+      const current = screen.queryByRole('button', { name: 'Show more' }) as HTMLButtonElement | null;
+      if (current !== showMore) lapses.push('replaced');
+      else if (requireEnabled && current.disabled) lapses.push('disabled');
+      if (screen.queryByText('No chats in this view')) lapses.push('empty');
+    };
+    const observer = new MutationObserver(observe);
+    observer.observe(document.body, { subtree: true, childList: true, attributes: true, characterData: true });
+
+    let release!: () => void;
+    hold = new Promise<void>((resolve) => { release = resolve; });
+    const calls = vi.mocked(api.getConversationSidebar).mock.calls.length;
+    act(() => { void queryClient.invalidateQueries({ queryKey: ['chat', 'sidebar', 'initial'] }); });
+    await waitFor(() => expect(vi.mocked(api.getConversationSidebar).mock.calls.length).toBeGreaterThan(calls));
+    observe();
+    await act(async () => { release(); await hold; });
+    await waitFor(() => expect(queryClient.isFetching({ queryKey: ['chat', 'sidebar'] })).toBe(0));
+    observe();
+
+    requireEnabled = false;
+    hold = new Promise<void>((resolve) => { release = resolve; });
+    fireEvent.input(screen.getByRole('combobox', { name: 'Search chats' }), { target: { value: 'Pinned' } });
+    await waitFor(() => expect(vi.mocked(api.getConversationSidebar)).toHaveBeenCalledWith(expect.objectContaining({ search: 'Pinned' })));
+    observe();
+    await act(async () => { release(); await hold; });
+    hold = null;
+    requireEnabled = true;
+    await waitFor(() => expect(showMore.disabled).toBe(false));
+    observer.disconnect();
+    expect(lapses).toEqual([]);
+
+    fireEvent.input(screen.getByRole('combobox', { name: 'Search chats' }), { target: { value: '' } });
+    await waitFor(() => expect((screen.getByRole('button', { name: 'Show more' }) as HTMLButtonElement).disabled).toBe(false));
+    fireEvent.click(screen.getByRole('button', { name: 'Show more' }));
+    await screen.findByRole('button', { name: 'Open conversation Project one' });
+    expect(screen.getAllByRole('button', { name: /^Open conversation / }).map((row) => row.getAttribute('aria-label'))).toEqual([
+      'Open conversation Pinned two', 'Open conversation Project one',
+    ]);
+  });
+
   it('pages a project in its own sort, starting over from its own first page, without touching the other groups', async () => {
     vi.mocked(api.listCanonicalProjects).mockResolvedValue(canonicalProjects);
     vi.mocked(api.getSidebarOrderPreference).mockResolvedValue({

@@ -45,7 +45,6 @@
 #   work-unit <subcommand>           Policy-free work-unit lifecycle client
 #   trash <subcommand>               Reversible branch/worktree trash custody
 #   issue-file <subcommand>          Read/write the .issue helper file
-#   session link-issue <id> ...      Link sessions to issues
 #   help                             Show this help
 
 set -euo pipefail
@@ -150,7 +149,6 @@ case "${1:-}" in
   work-unit) shift; exec "$MANDIBLE_CLI_DIR/work-unit.sh" "$@" ;;
   trash) shift; exec "$MANDIBLE_CLI_DIR/trash.sh" "$@" ;;
   issue-file) shift; exec "$MANDIBLE_CLI_DIR/issue-file.sh" "$@" ;;
-  session) shift; exec "$MANDIBLE_CLI_DIR/session.sh" "$@" ;;
   help) shift; if (( $# )); then mandible_command_help "$@"; else usage; fi ;;
   -h|--help) usage ;;
   "") usage >&2; exit 1 ;;

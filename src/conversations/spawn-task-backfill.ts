@@ -60,7 +60,8 @@ export interface CodexSpawnTaskBackfillResult {
 /** Record the task name of every indexed Codex subagent that has none, from Codex's thread registry. */
 export function backfillCodexSpawnTasks(db: Db, registry = new CodexThreadRegistry()): CodexSpawnTaskBackfillResult {
   const started = performance.now();
-  const subagents = db.prepare(`SELECT child.source_path, child.session_id, child.agent_id FROM conversations child WHERE ${missingTaskSql("codex")}`)
+  const subagents = db.prepare(`SELECT cur.path AS source_path, child.session_id, child.agent_id FROM conversations child
+    JOIN conversation_current_paths cur ON cur.conversation_id = child.id WHERE ${missingTaskSql("codex")}`)
     .all() as Array<{ source_path: string; session_id: string; agent_id: string }>;
   let recorded = 0;
   try {
@@ -88,7 +89,8 @@ export async function backfillSubagentSpawnTasks(
 ): Promise<SpawnTaskBackfillResult> {
   const started = performance.now();
   const result: SpawnTaskBackfillResult = { subagents: 0, parents: 0, unreadable: 0, recorded: 0, elapsed_ms: 0 };
-  const subagents = db.prepare(`SELECT child.source_path, child.session_id FROM conversations child WHERE ${MISSING_TASK_SQL}`)
+  const subagents = db.prepare(`SELECT cur.path AS source_path, child.session_id FROM conversations child
+    JOIN conversation_current_paths cur ON cur.conversation_id = child.id WHERE ${MISSING_TASK_SQL}`)
     .all() as Array<{ source_path: string; session_id: string }>;
   result.subagents = subagents.length;
   for (const [index, subagent] of subagents.entries()) {
@@ -98,8 +100,9 @@ export async function backfillSubagentSpawnTasks(
   }
 
   const parents = db.prepare(`
-    SELECT DISTINCT parent.source_path, parent.session_id
+    SELECT DISTINCT cur.path AS source_path, parent.session_id
       FROM conversations child JOIN conversations parent ON parent.id = child.parent_conversation_id
+      JOIN conversation_current_paths cur ON cur.conversation_id = parent.id
      WHERE parent.source = 'claude_code' AND ${MISSING_TASK_SQL}
   `).all() as Array<{ source_path: string; session_id: string }>;
   result.parents = parents.length;

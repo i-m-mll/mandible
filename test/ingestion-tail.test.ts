@@ -23,6 +23,7 @@ import { ensureExactConversationFresh } from "../src/conversations/freshness.js"
 import type { Logger } from "../src/types.js";
 import { waitUntil } from "./helpers/wait-until.js";
 import { migratedMemoryDb } from "./helpers/ledger-fixtures.js";
+import { currentConversationPath } from "../src/conversations/current-path.js";
 
 let tempDir = "";
 let db: Db;
@@ -140,22 +141,22 @@ describe("incremental tail ingestion", () => {
     ) VALUES (?, 'mandible-conversation-spawn-request@3', ?, ?, '{}', 'codex',
       'top-level', 'ready', 1, 'controller-1', ?, 1, 1)`).run(reservationId, reservationId, "a".repeat(64), sessionId);
     db.prepare(`INSERT INTO conversations (
-      id, source, source_path, source_hash, source_mtime, title, started_at,
+      id, source, source_hash, source_mtime, title, started_at,
       block_count, session_id, cwd, created_at, updated_at
-    ) VALUES (?, 'codex', ?, ?, 1, 'New Codex chat', '2026-07-02T00:00:00Z',
+    ) VALUES (?, 'codex', ?, 1, 'New Codex chat', '2026-07-02T00:00:00Z',
       0, ?, '/tmp/project', '2026-07-02T00:00:00Z', '2026-07-02T00:00:00Z')`)
-      .run(reservationId, `mandible://chat/${reservationId}`, "b".repeat(64), sessionId);
+      .run(reservationId, "b".repeat(64), sessionId);
 
     await expect(triggerTargetedIngest({ sessionRef: sessionId, now: 1_000 })).resolves.toMatchObject({
       status: "ingested",
       transcript_path: sessionPath,
     });
     await expect(ensureExactConversationFresh(db, reservationId)).resolves.toMatchObject({ conversationId: reservationId });
-    expect(db.prepare("SELECT id, source_path, title FROM conversations WHERE id = ?").get(reservationId)).toEqual({
+    expect(db.prepare("SELECT id, title FROM conversations WHERE id = ?").get(reservationId)).toEqual({
       id: reservationId,
-      source_path: sessionPath,
       title: "Current exact provider title",
     });
+    expect(currentConversationPath(db, reservationId)).toBe(sessionPath);
   });
 
   it("ingests appended Codex JSONL records without duplicating prior blocks", async () => {
@@ -171,7 +172,7 @@ describe("incremental tail ingestion", () => {
       status: "ingested",
     });
 
-    const conversation = db.prepare("SELECT id, block_count FROM conversations WHERE source_path = ?")
+    const conversation = db.prepare("SELECT id, block_count FROM conversations WHERE id IN (SELECT conversation_id FROM conversation_current_paths WHERE path = ?)")
       .get(sessionPath) as { id: string; block_count: number };
     expect(conversation.block_count).toBe(3);
     const sourcePage = await new ConversationSourceReader(db).readPage(conversation.id, { limit: 10 });
@@ -190,7 +191,7 @@ describe("incremental tail ingestion", () => {
     const sessionPath = await makeCodexSession();
     await writeWithMtime(sessionPath, initialCodexRows(), 1);
     await triggerTargetedIngest({ transcriptPath: sessionPath, now: 1_000 });
-    const before = db.prepare("SELECT id, source_hash, block_count FROM conversations WHERE source_path = ?").get(sessionPath);
+    const before = db.prepare("SELECT id, source_hash, block_count FROM conversations WHERE id IN (SELECT conversation_id FROM conversation_current_paths WHERE path = ?)").get(sessionPath);
     const progress = db.prepare("SELECT byte_offset, line_count FROM conversation_ingest_state WHERE file_path = ?").get(sessionPath);
     const publication = db.prepare("SELECT current_version_id FROM conversation_sources").get();
     await appendWithMtime(sessionPath, assistantRow("unverified tail", 3), 2);
@@ -201,7 +202,7 @@ describe("incremental tail ingestion", () => {
       return prepared;
     });
     await triggerTargetedIngest({ transcriptPath: sessionPath, now: 2_000 });
-    expect(db.prepare("SELECT id, source_hash, block_count FROM conversations WHERE source_path = ?").get(sessionPath)).toEqual(before);
+    expect(db.prepare("SELECT id, source_hash, block_count FROM conversations WHERE id IN (SELECT conversation_id FROM conversation_current_paths WHERE path = ?)").get(sessionPath)).toEqual(before);
     expect(db.prepare("SELECT byte_offset, line_count FROM conversation_ingest_state WHERE file_path = ?").get(sessionPath)).toEqual(progress);
     expect(db.prepare("SELECT current_version_id FROM conversation_sources").get()).toEqual(publication);
   });
@@ -210,7 +211,7 @@ describe("incremental tail ingestion", () => {
     const sessionPath = await makeCodexSession();
     await writeWithMtime(sessionPath, initialCodexRows(), 1);
     await triggerTargetedIngest({ transcriptPath: sessionPath, now: 1_000 });
-    const conversation = db.prepare("SELECT id FROM conversations WHERE source_path = ?")
+    const conversation = db.prepare("SELECT id FROM conversations WHERE id IN (SELECT conversation_id FROM conversation_current_paths WHERE path = ?)")
       .get(sessionPath) as { id: string };
     const priorVersion = db.prepare(`
       SELECT version.byte_length
@@ -260,7 +261,7 @@ describe("incremental tail ingestion", () => {
     const sessionPath = await makeCodexSession();
     await writeWithMtime(sessionPath, initialCodexRows(), 1);
     await triggerTargetedIngest({ transcriptPath: sessionPath, now: 1_000 });
-    const conversation = db.prepare("SELECT id FROM conversations WHERE source_path = ?")
+    const conversation = db.prepare("SELECT id FROM conversations WHERE id IN (SELECT conversation_id FROM conversation_current_paths WHERE path = ?)")
       .get(sessionPath) as { id: string };
     db.prepare("UPDATE conversation_sources SET normalization_version = '1' WHERE conversation_id = ?")
       .run(conversation.id);
@@ -294,7 +295,7 @@ describe("incremental tail ingestion", () => {
     await triggerTargetedIngest({ transcriptPath: sessionPath, now: 2_000 });
 
     expect(readFileSpy.mock.calls.some((call) => call[0] === sessionPath)).toBe(false);
-    const conversation = db.prepare("SELECT block_count FROM conversations WHERE source_path = ?")
+    const conversation = db.prepare("SELECT block_count FROM conversations WHERE id IN (SELECT conversation_id FROM conversation_current_paths WHERE path = ?)")
       .get(sessionPath) as { block_count: number };
     expect(conversation.block_count).toBe(4);
   });
@@ -303,7 +304,7 @@ describe("incremental tail ingestion", () => {
     const sessionPath = await makeCodexSession();
     await writeWithMtime(sessionPath, initialCodexRows(), 1);
     await triggerTargetedIngest({ transcriptPath: sessionPath, now: 1_000 });
-    const conversation = db.prepare("SELECT id FROM conversations WHERE source_path = ?")
+    const conversation = db.prepare("SELECT id FROM conversations WHERE id IN (SELECT conversation_id FROM conversation_current_paths WHERE path = ?)")
       .get(sessionPath) as { id: string };
     const sealedBase = db.prepare(`
       SELECT version.byte_length
@@ -349,7 +350,7 @@ describe("incremental tail ingestion", () => {
       expect(capturedRanges[index].byteStart).toBe(capturedRanges[index - 1].byteEnd);
     }
     expect(capturedRanges.at(-1)?.byteEnd).toBe(fs.statSync(sessionPath).size);
-    expect(db.prepare("SELECT block_count FROM conversations WHERE source_path = ?")
+    expect(db.prepare("SELECT block_count FROM conversations WHERE id IN (SELECT conversation_id FROM conversation_current_paths WHERE path = ?)")
       .get(sessionPath)).toEqual({ block_count: 2 + records.length });
     expect(db.prepare("SELECT byte_offset, line_count FROM conversation_ingest_state WHERE file_path = ?")
       .get(sessionPath)).toEqual({
@@ -363,7 +364,7 @@ describe("incremental tail ingestion", () => {
     await writeWithMtime(sessionPath, `${initialCodexRows()}${assistantRow("before", 3)}`, 1);
     await triggerTargetedIngest({ transcriptPath: sessionPath, now: 1_000 });
     const original = db.prepare(
-      "SELECT id FROM conversations WHERE source_path = ? AND session_id = 'tailtest'",
+      "SELECT id FROM conversations WHERE id IN (SELECT conversation_id FROM conversation_current_paths WHERE path = ?) AND session_id = 'tailtest'",
     ).get(sessionPath) as { id: string };
 
     const rewritten = initialCodexRows("tailtest-rewritten").replace("hello", "rewritten hello");
@@ -372,7 +373,7 @@ describe("incremental tail ingestion", () => {
 
     const conversation = db.prepare(`
       SELECT id, session_id, block_count FROM conversations
-       WHERE source_path = ? AND session_id = 'tailtest-rewritten'
+       WHERE id IN (SELECT conversation_id FROM conversation_current_paths WHERE path = ?) AND session_id = 'tailtest-rewritten'
     `).get(sessionPath) as { id: string; session_id: string; block_count: number };
     expect(conversation).toMatchObject({ session_id: "tailtest-rewritten", block_count: 3 });
     const sourcePage = await new ConversationSourceReader(db).readPage(conversation.id, { limit: 10 });
@@ -398,7 +399,7 @@ describe("incremental tail ingestion", () => {
     await triggerTargetedIngest({ transcriptPath: sessionPath, now: 2_000 });
 
     expect(db.prepare(
-      "SELECT session_id FROM conversations WHERE source_path = ? ORDER BY session_id",
+      "SELECT session_id FROM conversations WHERE id IN (SELECT conversation_id FROM conversation_current_paths WHERE path = ?) ORDER BY session_id",
     ).all(sessionPath)).toEqual([{ session_id: "same-mtime-owner-b" }]);
   });
 
@@ -412,7 +413,7 @@ describe("incremental tail ingestion", () => {
 
     expect(readFileSpy.mock.calls.some((call) => call[0] === sessionPath)).toBe(false);
     expect(db.prepare(
-      "SELECT session_id FROM conversations WHERE source_path = ?",
+      "SELECT session_id FROM conversations WHERE id IN (SELECT conversation_id FROM conversation_current_paths WHERE path = ?)",
     ).all(sessionPath)).toEqual([{ session_id: "same-mtime-unchanged" }]);
   });
 
@@ -429,7 +430,7 @@ describe("incremental tail ingestion", () => {
     await triggerReconcileForTest({ watchConfigs: watchConfigs() });
 
     expect(db.prepare(
-      "SELECT session_id FROM conversations WHERE source_path = ? ORDER BY session_id",
+      "SELECT session_id FROM conversations WHERE id IN (SELECT conversation_id FROM conversation_current_paths WHERE path = ?) ORDER BY session_id",
     ).all(sessionPath)).toEqual([{ session_id: "reconcile-same-mtime-b" }]);
   });
 
@@ -517,7 +518,7 @@ describe("incremental tail ingestion", () => {
     await writeWithMtime(sessionPath, initialCodexRows("path-owner-a"), 1);
     await triggerTargetedIngest({ transcriptPath: sessionPath, now: 1_000 });
     const original = db.prepare(
-      "SELECT id FROM conversations WHERE source_path = ? AND session_id = 'path-owner-a'",
+      "SELECT id FROM conversations WHERE id IN (SELECT conversation_id FROM conversation_current_paths WHERE path = ?) AND session_id = 'path-owner-a'",
     ).get(sessionPath) as { id: string };
     db.prepare("UPDATE conversations SET starred = 1, notes = 'keep' WHERE id = ?").run(original.id);
 
@@ -527,7 +528,7 @@ describe("incremental tail ingestion", () => {
     await triggerTargetedIngest({ transcriptPath: sessionPath, now: 3_000 });
 
     expect(db.prepare(
-      "SELECT session_id, block_count FROM conversations WHERE source_path = ?",
+      "SELECT session_id, block_count FROM conversations WHERE id IN (SELECT conversation_id FROM conversation_current_paths WHERE path = ?)",
     ).all(sessionPath)).toEqual([{ session_id: "path-owner-b", block_count: 3 }]);
     expect(db.prepare(
       "SELECT session_id, notes, starred FROM conversations WHERE id = ?",
@@ -564,7 +565,7 @@ describe("watched tail ingestion", () => {
       && entry.details?.base === WATCHED_CODEX_SESSIONS), "the Codex sessions watcher");
     return sessionPath;
   }
-  const blockCount = (sessionPath: string) => (db.prepare("SELECT block_count FROM conversations WHERE source_path = ?")
+  const blockCount = (sessionPath: string) => (db.prepare("SELECT block_count FROM conversations WHERE id IN (SELECT conversation_id FROM conversation_current_paths WHERE path = ?)")
     .get(sessionPath) as { block_count: number } | undefined)?.block_count;
 
   it("appends watched JSONL records through the incremental path without a reconcile", async () => {

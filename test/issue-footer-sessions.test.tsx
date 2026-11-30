@@ -1,10 +1,11 @@
 // @vitest-environment jsdom
 /**
- * A session row opens the session where the Sessions setting says; its hover action opens it in the other place.
+ * The Sessions tab lists each work unit with the sessions that held it. A session row opens the session where the
+ * Sessions setting says; its hover action opens it in the other place.
  */
 import { cleanup, fireEvent, render, screen, waitFor } from './helpers/dom.js';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import type { LedgerIssueDetailProjection, LedgerIssueDetailSession } from '../ui/src/api';
+import type { LedgerIssueDetailProjection, LedgerIssueDetailSession, LedgerIssueDetailWorkUnit } from '../ui/src/api';
 
 const opened = vi.hoisted(() => ({ external: [] as string[] }));
 vi.mock('../ui/src/api', async (importOriginal) => ({
@@ -19,10 +20,13 @@ const session: LedgerIssueDetailSession = {
   id: 'provider-session-1', provider: 'codex', provider_session_id: 'provider-session-1', liveness: 'live',
   execution: null, conversation_id: 'conversation-1', title: 'Unify storage writers', agent: null, cwd: null,
   branch: null, started_at: null, ended_at: null, last_activity: null, process: null, owner: null,
-  has_conversation: true,
+  model: 'gpt-5', effort: 'high', task: null, has_conversation: true,
   external_navigation: { kind: 'codex-desktop-task', provider_session_id: 'provider-session-1', label: 'Open in Codex' },
-  link_type: 'worked_on', link_source: 'session', link_created_at: 1, last_seen_at: 1, metadata: {},
 };
+
+const unit = (id: string, branch: string) => ({
+  id, branch, state: 'open', kind: 'solo', repo_id: 'demo', parent_branch: null, collects: 0, session_ids: [session.id],
+}) as unknown as LedgerIssueDetailWorkUnit;
 
 function detail(): LedgerIssueDetailProjection {
   const author = { id: null, type: 'mandible_user' as const, display: 'Operator', legacy_display: 'Operator', attribution: null };
@@ -34,7 +38,7 @@ function detail(): LedgerIssueDetailProjection {
       repo_id: 'demo', repo_name: 'demo', repo_root: null, default_branch: 'main' },
     title: 'Sessions', body: '', status: 'open', resolution: null, kind: 'bug', priority: 'high', source: 'mandible', author,
     created_at: 1, updated_at: 1, closed_at: null, aliases: [], labels: [], checkpoints: [], comments: [], timeline: [],
-    relationships: [], work_units: [], sessions: [session], auth_requests: [],
+    relationships: [], work_units: [unit('wu-1', 'feature/one'), unit('wu-2', 'feature/two')], sessions: [session], auth_requests: [],
   };
 }
 
@@ -53,21 +57,29 @@ describe('issue footer session rows', () => {
     opened.external = [];
   });
 
+  it('lists the session under each unit it held and counts it once', () => {
+    renderWith('Mandible chat', () => {});
+    expect(screen.getByRole('tab', { name: /Sessions/ }).textContent).toContain('1 live · 1');
+    for (const branch of ['feature/one', 'feature/two']) {
+      expect(screen.getByRole('region', { name: branch }).textContent).toContain('Unify storage writers');
+    }
+  });
+
   it('opens a session in Mandible on click and in its provider app from the hover action, by default', async () => {
     const entities: string[] = [];
     renderWith('Mandible chat', (type, id) => entities.push(`${type}:${id}`));
-    fireEvent.click(screen.getByText('Unify storage writers'));
+    fireEvent.click(screen.getAllByText('Unify storage writers')[0]!);
     expect(entities).toEqual(['conversation:provider-session-1']);
-    fireEvent.click(screen.getByRole('button', { name: 'Open in Codex' }));
+    fireEvent.click(screen.getAllByRole('button', { name: 'Open in Codex' })[0]!);
     await waitFor(() => expect(opened.external).toEqual(['conversation-1']));
   });
 
   it('swaps the two when the setting prefers the provider app', async () => {
     const entities: string[] = [];
     renderWith('Provider app', (type, id) => entities.push(`${type}:${id}`));
-    fireEvent.click(screen.getByText('Unify storage writers'));
+    fireEvent.click(screen.getAllByText('Unify storage writers')[0]!);
     await waitFor(() => expect(opened.external).toEqual(['conversation-1']));
-    fireEvent.click(screen.getByRole('button', { name: 'Open in Mandible' }));
+    fireEvent.click(screen.getAllByRole('button', { name: 'Open in Mandible' })[0]!);
     expect(entities).toEqual(['conversation:provider-session-1']);
   });
 });

@@ -203,7 +203,6 @@ export interface ConversationBlock {
 export interface Conversation {
   id: string;
   source: ConversationSource;
-  source_path: string;
   source_hash: string;
   source_mtime: number;
   title: string;

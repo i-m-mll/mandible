@@ -18,6 +18,8 @@ import { setDb, type Db } from "../src/db.js";
 import { triggerReconcileForTest, triggerTargetedIngest, triggerExactPathIngest } from "../src/ingestion.js";
 import { getConversationStructureCache } from "../src/conversations/structure-cache.js";
 import { migratedMemoryDb } from "./helpers/ledger-fixtures.js";
+import { seedCurrentPath } from "./helpers/conversation-path.js";
+import { currentConversationPath } from "../src/conversations/current-path.js";
 
 const ROLLOUT_NAME = "rollout-2026-08-11T09-15-00-019f8ab1-archive-move.jsonl";
 const SESSION_ID = "019f8ab1-archive-move";
@@ -71,7 +73,7 @@ function watchConfigs(): Array<{ base: string; glob: string }> {
 
 function conversationRow(sourcePath: string): { id: string; block_count: number } | undefined {
   return db
-    .prepare("SELECT id, block_count FROM conversations WHERE source_path = ?")
+    .prepare("SELECT id, block_count FROM conversations WHERE id IN (SELECT conversation_id FROM conversation_current_paths WHERE path = ?)")
     .get(sourcePath) as { id: string; block_count: number } | undefined;
 }
 
@@ -170,10 +172,10 @@ describe("codex archive relocation", () => {
     }
     await triggerReconcileForTest({ watchConfigs: watchConfigs() });
     for (const file of files) {
-      const version = db.prepare(`SELECT v.filesystem_inode FROM conversations c
-        JOIN conversation_sources s ON s.conversation_id = c.id
+      const version = db.prepare(`SELECT v.filesystem_inode FROM conversation_current_paths p
+        JOIN conversation_sources s ON s.id = p.source_id
         JOIN conversation_source_versions v ON v.id = s.current_version_id
-        WHERE c.source_path = ?`).get(file) as { filesystem_inode: string };
+        WHERE p.path = ?`).get(file) as { filesystem_inode: string };
       expect(version.filesystem_inode).toBe(String(fs.statSync(`${file}.zst`, { bigint: true }).ino));
     }
     const other = path.join(tempDir, "outside", ".codex", "sessions", "rollout-offscan.jsonl");
@@ -258,23 +260,25 @@ describe("codex archive relocation", () => {
     const ingested = conversationRow(sessionPath)!;
     db.prepare(`
       INSERT INTO conversations (
-        id, source, source_path, source_hash, source_mtime, title, started_at,
+        id, source, source_hash, source_mtime, title, started_at,
         block_count, session_id
-      ) VALUES ('archive-path-bystander', 'codex', ?, 'bystander-hash', 0,
+      ) VALUES ('archive-path-bystander', 'codex', 'bystander-hash', 0,
         'Bystander', datetime('now'), 1, 'archive-path-bystander')
-    `).run(archivedPath);
+    `).run();
+    seedCurrentPath(db, "archive-path-bystander", archivedPath);
 
 
     await archiveRollout();
     await triggerReconcileForTest({ watchConfigs: watchConfigs() });
 
     expect(db.prepare(
-      "SELECT id FROM conversations WHERE source_path = ? ORDER BY id",
+      "SELECT id FROM conversations WHERE id IN (SELECT conversation_id FROM conversation_current_paths WHERE path = ?) ORDER BY id",
     ).all(archivedPath)).toEqual([{ id: ingested.id }]);
     expect(blockCount(ingested.id)).toBe(ingested.block_count);
     expect(db.prepare(
-      "SELECT title, source_path FROM conversations WHERE id = 'archive-path-bystander'",
-    ).get()).toEqual({ title: "Bystander", source_path: "mandible-preserved://conversation/archive-path-bystander" });
+      "SELECT title FROM conversations WHERE id = 'archive-path-bystander'",
+    ).get()).toEqual({ title: "Bystander" });
+    expect(currentConversationPath(db, "archive-path-bystander")).toBeNull();
   });
 
   it("rejects an unrelated archive candidate and ingests it independently", async () => {
@@ -291,12 +295,10 @@ describe("codex archive relocation", () => {
     // and explicitly ingest the unrelated candidate without a broad scan.
     await triggerTargetedIngest({ transcriptPath: sessionPath, now: 2_000 });
 
-    expect(db.prepare(
-      "SELECT id, source_path FROM conversations WHERE id = ?",
-    ).get(original.id)).toEqual({ id: original.id, source_path: sessionPath });
+    expect(currentConversationPath(db, original.id)).toBe(sessionPath);
     expect(blockCount(original.id)).toBe(original.block_count);
     expect(db.prepare(
-      "SELECT session_id FROM conversations WHERE source_path = ?",
+      "SELECT session_id FROM conversations WHERE id IN (SELECT conversation_id FROM conversation_current_paths WHERE path = ?)",
     ).get(archivedPath)).toEqual({ session_id: "unrelated-archive-candidate" });
     expect(db.prepare(
       "SELECT availability FROM conversation_sources WHERE conversation_id = ?",
@@ -328,7 +330,7 @@ describe("codex archive relocation", () => {
     ).toMatchObject({ count: 1 });
     expect(db.prepare(`
       SELECT availability FROM conversation_sources
-       WHERE conversation_id = (SELECT id FROM conversations WHERE source_path = ?)
+       WHERE conversation_id = (SELECT id FROM conversations WHERE id IN (SELECT conversation_id FROM conversation_current_paths WHERE path = ?))
     `).get(sessionPath)).toEqual({ availability: "missing" });
     expect(blockCount(conversationRow(sessionPath)!.id)).toBeGreaterThan(0);
   });

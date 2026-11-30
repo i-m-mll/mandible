@@ -41,7 +41,6 @@ import {
   getConversations,
   resolveChatRouteTarget,
   getSidebarOrderPreference,
-  getSessionIssues,
   listWorkflows,
   listCanonicalProjects,
   ApiError,
@@ -78,8 +77,7 @@ import {
 import { DetailPaneShell } from '../components/shared/DetailPaneShell';
 import { TerminalPane } from '../components/console/TerminalPane';
 import { ManagedConversationStopButton, ManagedConversationControlActions, ManagedConversationControlFields, useManagedConversationControlState } from '../chat/ManagedConversationControls';
-import { IssuePill } from '../components/shared/IssuePill';
-import { useSessionOverview } from '../session/useSessionOverview';
+import { useSessionOverview, type SessionOverviewLoad } from '../session/useSessionOverview';
 import {
   ChatOverlay,
   ChatFailureNotice,
@@ -180,7 +178,7 @@ import { EntityFilterMenu, entityFilterCount, useEntityQuery } from '../componen
 import { entityQueryModel, matchesEntityFilter, parseEntityFilter, type EntityFilter } from '../query/entity-filter';
 import { entitySortDirection, entitySortKey, type EntitySort } from '../query/entity-sort';
 import { useProjectLabels } from '../hooks/useProjectLabels';
-import { firstSidebarRow, normalizeSidebarSectionSorts, resolveSidebarSectionOrder, sidebarGroupByOptions, sidebarGroupKey, sidebarRowSections, type SidebarGroupBy, type SidebarItemSection, type SidebarSectionOrder } from '../components/shared/sidebar-arrangement';
+import { firstSidebarRow, readSidebarViewOrder, resolveSidebarSectionOrder, sidebarGroupByOptions, sidebarGroupKey, sidebarRowSections, type SidebarGroupBy, type SidebarItemSection, type SidebarSectionOrder } from '../components/shared/sidebar-arrangement';
 import { DEFAULT_CONVERSATION_SIDEBAR_SORT, type ConversationSidebarSort } from '../../../src/conversations/sidebar-order';
 import type { SidebarSectionSort } from '../../../src/contracts';
 import { CONVERSATION_DECLARATION, CONVERSATION_SOURCE_LABELS } from '../types/entity-metadata';
@@ -189,8 +187,8 @@ import { StatusIndicator } from '@window-shell/react/indicators';
 import { sessionState, STATES, stepState } from '../components/shared/status';
 import type { PaneLayout } from '../pane-layout';
 import {
-  closeTab, composeLayout, keepEntityTab, previewEntity, splitLayout, useConversationEntityTabs, type ChatTabsState,
-} from '../chat/entity-tabs-state';
+  closeTab, composeLayout, keepEntityTab, previewEntity, splitLayout, useChatSidebarRecord, type ChatSidebarView, type ChatTabsState,
+} from '../chat/sidebar-state';
 
 // ── Toast notification ──
 
@@ -417,7 +415,7 @@ function chatSidebarOrder(
   viewSort: EntitySort,
   groupBy: SidebarGroupBy,
 ): ChatSidebarOrder {
-  const choices = normalizeSidebarSectionSorts(CONVERSATION_DECLARATION, stored);
+  const choices = readSidebarViewOrder(CONVERSATION_DECLARATION, stored).sections;
   const of = (key: string) => serverSidebarSort(resolveSidebarSectionOrder(choices, viewSort, groupBy, key));
   const sort = of(groupBy === 'none' ? 'rest' : sidebarGroupKey(groupBy, ''));
   const paged = (key: string) => key === 'rest' || (groupBy !== 'none' && key.startsWith(sidebarGroupKey(groupBy, '')));
@@ -508,7 +506,7 @@ export async function warmInitialData(
     DEFAULT_CHAT_VIEW_STATE,
   );
   const groupBy = storedSidebarGroupBy('chat', CHAT_GROUP_BY_OPTIONS);
-  const order = chatSidebarOrder(sidebarOrder?.value.sorts.chat, storedSidebarSort('chat', CONVERSATION_DECLARATION), groupBy);
+  const order = chatSidebarOrder(sidebarOrder?.value.sorts.chat, storedSidebarSort('chat', CONVERSATION_DECLARATION, sidebarOrder?.value), groupBy);
   const filters = buildConversationSidebarFilters({
     limit: context.sidebarGroupLimit ?? normalizeSidebarGroupLimit(undefined),
     groupBy,
@@ -594,12 +592,11 @@ function registeredChatProjects(projects: CanonicalProject[]): RegisteredChatPro
 }
 
 function isSubagentConversation(conversation: Conversation): boolean {
-  const sourcePath = normalizePathish(conversation.source_path).toLowerCase();
   const projectPath = normalizePathish(conversation.project_path).toLowerCase();
   const title = stripMarkdownText(conversation.title).toLowerCase();
   return Boolean(conversation.parent_conversation_id)
     || projectPath === 'subagents'
-    || sourcePath.includes('/subagents/')
+    || (conversation.source === 'claude_code' && Boolean(conversation.agent_id))
     || title.startsWith('you are a subagent');
 }
 
@@ -642,7 +639,7 @@ function standInRow(id: string, fields: {
   return {
     id,
     source: fields.source as ConversationSource,
-    source_path: '',
+    source_path: null,
     title: fields.title,
     summary: null,
     started_at: new Date(fields.startedAt).toISOString(),
@@ -729,7 +726,7 @@ function conversationFromSpawn(
   return {
     id: spawn.reservation_id,
     source,
-    source_path: `mandible://chat/${spawn.reservation_id}`,
+    source_path: null,
     title: source === 'codex' ? 'New Codex chat' : 'New Claude chat',
     summary: null,
     started_at: new Date(spawn.created_at).toISOString(),
@@ -1078,7 +1075,6 @@ function ConversationMetadataModal({
   linkedConsoleSession,
   control,
   spawn,
-  issueLinks,
   headerRef,
   onClose,
 }: {
@@ -1087,7 +1083,6 @@ function ConversationMetadataModal({
   linkedConsoleSession: ConsoleSession | null;
   control: ConversationControlSnapshot | null;
   spawn: ConversationSpawnReceipt | null;
-  issueLinks: Array<{ issue_id: string; repo_id: string }>;
   headerRef: { current: HTMLElement | null };
   onClose: () => void;
 }): JSX.Element {
@@ -1139,7 +1134,7 @@ function ConversationMetadataModal({
             <span>{conversation.branch || 'unknown'}</span>
           </div>
           <div>
-            <span className="conv-info-grid__label">{conversation.source_path?.startsWith('mandible://') ? 'Requested model' : 'Recorded model'}</span>
+            <span className="conv-info-grid__label">{conversation.source_path === null ? 'Requested model' : 'Recorded model'}</span>
             <span>{conversation.model || parseModelFromArgs(linkedConsoleSession?.args) || 'default'}</span>
           </div>
           <div>
@@ -1155,24 +1150,12 @@ function ConversationMetadataModal({
             <span className="conv-info-grid__mono">{conversation.session_id || linkedConsoleSession?.id || 'none'}</span>
           </div>
       </div>
-      {issueLinks.length > 0 && (
-        <div className="conv-modal__section">
-            {issueLinks.length > 0 && (
-              <div className="conv-modal__chips">
-                {issueLinks.map((link) => (
-                  <IssuePill
-                    key={`${link.repo_id}-${link.issue_id}`}
-                    issueRef={link.issue_id}
-                    context={link.repo_id}
-                  />
-                ))}
-              </div>
-            )}
-        </div>
-      )}
     </DetailPaneModal>
   );
 }
+
+/** The overview of a conversation that is still loading, before it names its session. */
+const PENDING_OVERVIEW: SessionOverviewLoad = { state: { kind: 'loading' }, refreshError: null };
 
 export function ConversationDetail({
   conversationId,
@@ -1237,7 +1220,6 @@ export function ConversationDetail({
   });
 
   // Bug: 84cd5ae — linked issue pills in conversation detail
-  const [sessionIssueLinks, setSessionIssueLinks] = useState<Array<{ issue_id: string; repo_id: string }>>([]);
 
   // Fork/control state
   const [toast, setToast] = useState<ToastState>(null);
@@ -1623,23 +1605,28 @@ export function ConversationDetail({
     if (notFound) onUnavailable?.(conversationId);
   }, [conversationId, notFound, onUnavailable]);
 
-  const [entityTabs, setEntityTabs] = useConversationEntityTabs(conversationId);
+  const [chatSidebar, setChatSidebar] = useChatSidebarRecord(conversationId);
+  const entityTabs = chatSidebar.entity;
+  const sidebarOpen = chatSidebar.view?.open ?? rightSidebarState.open;
   const chatTabs = useMemo((): ChatTabsState => ({
-    layout: rightSidebarState.layout, entity: entityTabs, entityPane: rightSidebarState.entityPane,
-  }), [entityTabs, rightSidebarState.entityPane, rightSidebarState.layout]);
+    layout: chatSidebar.view?.layout ?? rightSidebarState.layout,
+    entity: entityTabs,
+    entityPane: chatSidebar.view?.entityPane ?? rightSidebarState.entityPane,
+  }), [chatSidebar.view, entityTabs, rightSidebarState.entityPane, rightSidebarState.layout]);
   const composedLayout = useMemo(() => composeLayout(chatTabs.layout, chatTabs.entity, CHAT_STATIC_TABS), [chatTabs]);
-  const changeChatTabs = useCallback((next: ChatTabsState, open?: boolean) => {
-    if (next.entity !== chatTabs.entity) setEntityTabs(next.entity);
-    updateRightSidebarState({ layout: next.layout, entityPane: next.entityPane, ...open !== undefined && { open } });
-  }, [chatTabs.entity, setEntityTabs, updateRightSidebarState]);
+  const changeChatSidebar = useCallback((next: ChatTabsState, open = sidebarOpen) => {
+    const view: ChatSidebarView = { open, layout: next.layout, entityPane: next.entityPane };
+    setChatSidebar({ view, entity: next.entity });
+    updateRightSidebarState(view);
+  }, [setChatSidebar, sidebarOpen, updateRightSidebarState]);
   const changeComposedLayout = useCallback((layout: PaneLayout) => {
-    changeChatTabs(splitLayout(layout, chatTabs));
-  }, [changeChatTabs, chatTabs]);
+    changeChatSidebar(splitLayout(layout, chatTabs));
+  }, [changeChatSidebar, chatTabs]);
 
   const previewInRightSidebar = useCallback((target: ChatPreviewTarget) => {
     const entity = previewEntity(chatTabs.entity, target, chatTabs.entityPane);
-    changeChatTabs(splitLayout(composeLayout(chatTabs.layout, entity, CHAT_STATIC_TABS), { ...chatTabs, entity }), true);
-  }, [changeChatTabs, chatTabs]);
+    changeChatSidebar(splitLayout(composeLayout(chatTabs.layout, entity, CHAT_STATIC_TABS), { ...chatTabs, entity }), true);
+  }, [changeChatSidebar, chatTabs]);
 
   const entityTitles = useEntityTitles(entityTabs.tabs);
 
@@ -1841,29 +1828,6 @@ export function ConversationDetail({
     return () => { active = false; };
   }, [activeWorkflowId, conversation?.session_id, workflowNonce]);
 
-  // Bug: 84cd5ae — fetch linked issues for the conversation's session
-  useEffect(() => {
-    if (!conversation?.session_id) {
-      setSessionIssueLinks([]);
-      return;
-    }
-    let active = true;
-    getSessionIssues(conversation.session_id)
-      .then((data) => {
-        if (active) {
-          setSessionIssueLinks(
-            (data as Array<{ issue_id: string; repo_id: string }>).filter(
-              (d) => d.issue_id && d.repo_id
-            )
-          );
-        }
-      })
-      .catch(() => {
-        if (active) setSessionIssueLinks([]);
-      });
-    return () => { active = false; };
-  }, [conversation?.session_id]);
-
   const handleJumpToLatest = useCallback(async () => {
     setJumpingToLatest(true);
     setNavigationError(null);
@@ -1939,15 +1903,16 @@ export function ConversationDetail({
   const providerStreaming = conversationExecutionState(control).isExecuting;
   const overviewSessionRef = conversation?.session_id
     || (control?.conversation_id === conversationId ? control.provider_session_id : null);
-  const sessionOverview = useSessionOverview(rightSidebarState.open ? overviewSessionRef : null);
-  const rightSidebarDescriptor = useMemo((): AppRightSidebarDescriptor | null => conversation ? ({
+  const loadedOverview = useSessionOverview(overviewSessionRef);
+  const sessionOverview = conversation || initialQueryError ? loadedOverview : PENDING_OVERVIEW;
+  const rightSidebarDescriptor = useMemo((): AppRightSidebarDescriptor => ({
     id: 'chat-right-sidebar',
     ariaLabel: 'Chat sidebar',
-    open: rightSidebarState.open,
+    open: sidebarOpen,
     width: rightSidebarState.width,
     minWidth: CHAT_DETAIL_PREVIEW_MIN_WIDTH,
     maxWidth: 720,
-    onOpenChange: (open) => updateRightSidebarState({ open }),
+    onOpenChange: (open) => changeChatSidebar(chatTabs, open),
     onWidthChange: (width) => updateRightSidebarState({ width }),
     layout: composedLayout,
     onLayoutChange: changeComposedLayout,
@@ -1982,11 +1947,11 @@ export function ConversationDetail({
         />,
       }),
       ...entityTabs.tabs.map(tab => entityTab(tab, entityTitles.get(tab.id), {
-        onKeep: () => setEntityTabs(keepEntityTab(entityTabs, tab.id)),
+        onKeep: () => changeChatSidebar({ ...chatTabs, entity: keepEntityTab(entityTabs, tab.id) }),
         onClose: () => changeComposedLayout(closeTab(composedLayout, tab.id)),
       })),
     ],
-  }) : null, [changeComposedLayout, chatEntityLinkAction, composedLayout, conversation, conversationId, entityTabs, entityTitles, navigateFromActivity, previewInRightSidebar, rightSidebarState.open, rightSidebarState.width, sessionOverview, setEntityTabs, updateRightSidebarState, workflows]);
+  }), [changeChatSidebar, changeComposedLayout, chatEntityLinkAction, chatTabs, composedLayout, conversationId, entityTabs, entityTitles, navigateFromActivity, previewInRightSidebar, rightSidebarState.width, sessionOverview, sidebarOpen, updateRightSidebarState, workflows]);
   useRegisterAppRightSidebar(rightSidebarDescriptor);
   const isReadOnlyChild = Boolean(conversation?.is_sidechain || conversation?.parent_conversation_id);
   const activeWorkflow = useMemo(
@@ -2665,7 +2630,6 @@ export function ConversationDetail({
         linkedConsoleSession={linkedConsoleSession}
         control={control}
         spawn={creationReceipt ?? null}
-        issueLinks={sessionIssueLinks}
         headerRef={headerRef}
         onClose={() => setInfoOpen(false)}
       />
@@ -3192,11 +3156,12 @@ export function ConversationsView({
   const showingPriorResults = Boolean(completed && (
     completed.filtersJson !== sidebarFiltersJson || loading || searchError
   ));
-  const loadingMoreKeys = new Set(continuationRequests.flatMap((request) => (
+  const resultsForOtherFilters = Boolean(completed && completed.filtersJson !== sidebarFiltersJson);
+  const loadingMoreKeys = useMemo(() => new Set(continuationRequests.flatMap((request) => (
     queryClient.getQueryState(sidebarPageKey(request))?.fetchStatus === 'fetching'
       ? [request.group]
       : []
-  )));
+  ))), [continuationCacheRevision, continuationRequests, queryClient]);
 
   useEffect(() => {
     if (!searchError || terminalSearch) return;
@@ -3389,13 +3354,13 @@ export function ConversationsView({
 
   const sidebarPaging = useCallback((section: SidebarItemSection<ChatRow>): SidebarSectionPaging | undefined => {
     const group = serverGroupOf.get(section.key);
-    if (!group || showingPriorResults || terminalSearch) return undefined;
+    if (!group || terminalSearch) return undefined;
     return {
       total: section.rows.length + Math.max(0, group.total - group.conversations.length),
-      loading: loadingMoreKeys.has(group.key) || group.sort !== serverSortOf(group),
+      loading: resultsForOtherFilters || loadingMoreKeys.has(group.key) || group.sort !== serverSortOf(group),
       onShowMore: () => requestPage(group),
     };
-  }, [loadingMoreKeys, requestPage, serverGroupOf, serverSortOf, showingPriorResults, terminalSearch]);
+  }, [loadingMoreKeys, requestPage, resultsForOtherFilters, serverGroupOf, serverSortOf, terminalSearch]);
 
   useEffect(() => {
     if (!sidebarQuery.data || loading || searchError) return;

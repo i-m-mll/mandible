@@ -80,9 +80,9 @@ it("gives a session's main thread its subagent's authority without moving custod
 });
 
 it("gives a session the authority of a session its conversation lineage reaches", async () => {
-  const insert = db.prepare(`INSERT INTO conversations (id, source, source_path, source_hash, source_mtime, started_at, session_id, parent_conversation_id)
-    VALUES (?, 'claude_code', ?, '', 0, '', ?, ?)`);
-  insert.run("top", "top", "T", null); insert.run("mid", "mid", "M", "top"); insert.run("leaf", "leaf", "L", "mid");
+  const insert = db.prepare(`INSERT INTO conversations (id, source, source_hash, source_mtime, started_at, session_id, parent_conversation_id)
+    VALUES (?, 'claude_code', '', 0, '', ?, ?)`);
+  insert.run("top", "T", null); insert.run("mid", "M", "top"); insert.run("leaf", "L", "mid");
   const claimed = await claude("L", "L")("POST", "/api/work-units/claim", { issue_id: issue, repo_id: repo, branch: "feature/lineage" });
   const id = (claimed.body as { id: string }).id;
   const resolve = (actor: ReturnType<typeof claude>) => actor("PATCH", `/api/work-units/${id}`, { expected_generation: 1, state: "resolved" });

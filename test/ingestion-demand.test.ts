@@ -58,7 +58,7 @@ function message(text: string): string {
     payload: { type: "message", role: "user", content: [{ type: "input_text", text }] } });
 }
 function blocks(db: Db, file: string): number {
-  return (db.prepare("SELECT block_count FROM conversations WHERE source_path = ?").get(file) as { block_count: number } | undefined)?.block_count ?? 0;
+  return (db.prepare("SELECT block_count FROM conversations WHERE id IN (SELECT conversation_id FROM conversation_current_paths WHERE path = ?)").get(file) as { block_count: number } | undefined)?.block_count ?? 0;
 }
 
 afterEach(async () => {

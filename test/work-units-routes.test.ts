@@ -32,6 +32,7 @@ import os from "node:os";
 import path from "node:path";
 import { clearCodexTaskLivenessCache } from "../src/codex-task-liveness.js";
 import { useCommandProbe } from "./helpers/event-loop-blocking.js";
+import { seedCurrentPath } from "./helpers/conversation-path.js";
 
 let db: Db;
 let router: Router;
@@ -60,11 +61,15 @@ describe("work unit routes", () => {
     const native = "019a0000-0000-7000-8000-00000000000b";
     const parent = "019a0000-0000-7000-8000-00000000000c";
     db.prepare("INSERT INTO sessions(id,app,status,conversation_id) VALUES ('ambiguous-codex','codex','ended',?),('ambiguous-claude','claude','ended',?)").run(native, native);
-    const insert = db.prepare(`INSERT INTO conversations(id,source,session_id,source_path,source_hash,source_mtime,started_at,
+    const statement = db.prepare(`INSERT INTO conversations(id,source,session_id,source_hash,source_mtime,started_at,
       parent_source,parent_session_id,parent_conversation_id,opening_lineage,opening_line)
-      VALUES (?, ?, ?, ?, '', 1, '2026-10-01', ?, ?, ?, ?, ?)`);
-    insert.run("ambiguous-parent", "claude_code", parent, "/ambiguous-parent", null, null, null, "none", null);
-    insert.run("ambiguous-worker", "claude_code", native, "/ambiguous-worker", "claude_code", parent, "ambiguous-parent", "child",
+      VALUES (?, ?, ?, '', 1, '2026-10-01', ?, ?, ?, ?, ?)`);
+    const insert = (id: string, ...[source, session, file, ...rest]: unknown[]) => {
+      statement.run(id, source, session, ...rest);
+      seedCurrentPath(db, id, file as string);
+    };
+    insert("ambiguous-parent", "claude_code", parent, "/ambiguous-parent", null, null, null, "none", null);
+    insert("ambiguous-worker", "claude_code", native, "/ambiguous-worker", "claude_code", parent, "ambiguous-parent", "child",
       `[mandible child parent=claude:${parent} parent-role=coordinator role=worker]`);
     const target = assignmentTargetForSession(db, native);
     expect(target).toEqual({ kind: "alias", session_id: native });
@@ -121,11 +126,15 @@ describe("work unit routes", () => {
     expect(row()).toMatchObject({ assignment_target_json: target, worker_provider: null });
     mutateWorkUnit(db, id, () => db.prepare("UPDATE work_units SET assigned_session_id = NULL, provider_session_id = 'coordinator' WHERE id = ?").run(id));
     expect(row()).toMatchObject({ assignment_target_json: target, assigned_session_id: null, worker_provider: null });
-    const insert = db.prepare(`INSERT INTO conversations(id,source,session_id,source_path,source_hash,source_mtime,started_at,
+    const statement = db.prepare(`INSERT INTO conversations(id,source,session_id,source_hash,source_mtime,started_at,
       parent_source,parent_session_id,parent_conversation_id,opening_lineage,opening_line)
-      VALUES (?, 'codex', ?, ?, '', 1, '2026-10-01', ?, ?, ?, ?, ?)`);
-    insert.run("late-parent", "019a0000-0000-7000-8000-000000000008", "/parent", null, null, null, "none", null);
-    insert.run("late-child", worker, "/child", "codex", "019a0000-0000-7000-8000-000000000008", "late-parent", "child",
+      VALUES (?, 'codex', ?, '', 1, '2026-10-01', ?, ?, ?, ?, ?)`);
+    const insert = (id: string, ...[session, file, ...rest]: unknown[]) => {
+      statement.run(id, session, ...rest);
+      seedCurrentPath(db, id, file as string);
+    };
+    insert("late-parent", "019a0000-0000-7000-8000-000000000008", "/parent", null, null, null, "none", null);
+    insert("late-child", worker, "/child", "codex", "019a0000-0000-7000-8000-000000000008", "late-parent", "child",
       "[mandible child parent=codex:019a0000-0000-7000-8000-000000000008 parent-role=coordinator role=worker]");
     mutateWorkUnit(db, id, () => db.prepare("UPDATE work_units SET state = 'resolved' WHERE id = ?").run(id));
     expect(row()).toMatchObject({ assignment_target_json: target, assigned_session_id: null,
@@ -524,13 +533,17 @@ describe("work unit routes", () => {
     const parent = "019a0000-0000-7000-8000-000000000001";
     const worker = "019a0000-0000-7000-8000-000000000002";
     const creator = "019a0000-0000-7000-8000-000000000003";
-    const insert = db.prepare(`INSERT INTO conversations
-      (id,source,session_id,source_path,source_hash,source_mtime,started_at,parent_source,parent_session_id,
-       parent_conversation_id,opening_lineage,opening_line) VALUES (?, ?, ?, ?, '', 1, '2026-10-01', ?, ?, ?, ?, ?)`);
-    insert.run("parent", source, parent, "/parent", null, null, null, "none", null);
-    insert.run("worker", source, worker, "/worker", source, parent, "parent", "child",
+    const statement = db.prepare(`INSERT INTO conversations
+      (id,source,session_id,source_hash,source_mtime,started_at,parent_source,parent_session_id,
+       parent_conversation_id,opening_lineage,opening_line) VALUES (?, ?, ?, '', 1, '2026-10-01', ?, ?, ?, ?, ?)`);
+    const insert = (id: string, ...[source, session, file, ...rest]: unknown[]) => {
+      statement.run(id, source, session, ...rest);
+      seedCurrentPath(db, id, file as string);
+    };
+    insert("parent", source, parent, "/parent", null, null, null, "none", null);
+    insert("worker", source, worker, "/worker", source, parent, "parent", "child",
       `[mandible child parent=${provider}:${parent} parent-role=coordinator role=worker]`);
-    insert.run("creator", source, creator, "/creator", source, parent, "parent", "child",
+    insert("creator", source, creator, "/creator", source, parent, "parent", "child",
       `[mandible child parent=${provider}:${parent} parent-role=coordinator role=coordinator]`);
     db.prepare("INSERT INTO sessions (id,app,status,conversation_id) VALUES (?, ?, 'ended', ?)").run(worker, provider, worker);
     const claim = await ownedRouter.invoke({ credential: "own", method: "POST", url: "/api/work-units/claim",
@@ -565,8 +578,9 @@ describe("work unit routes", () => {
       method: "api_token", source: "in_process", credential_id: credential.id, effect_ceiling: PRODUCTION_EFFECTS }),
       mode: () => "strict", recordUnattributedWrite: () => undefined } });
     registerWorkUnitRoutes(owned, {} as never);
-    db.prepare(`INSERT INTO conversations(id,source,session_id,source_path,source_hash,source_mtime,started_at)
-      VALUES ('retained-chat','claude_code','retained-native','/retained','',1,'2026-10-01')`).run();
+    db.prepare(`INSERT INTO conversations(id,source,session_id,source_hash,source_mtime,started_at)
+      VALUES ('retained-chat','claude_code','retained-native','',1,'2026-10-01')`).run();
+    seedCurrentPath(db, "retained-chat", "/retained");
     const units: string[] = [];
     for (const native of ["retained-native", "ordinary-native"]) {
       db.prepare("INSERT INTO sessions(id,app,status,conversation_id) VALUES (?, 'claude', 'ended', ?)").run(native, native);
@@ -584,8 +598,9 @@ describe("work unit routes", () => {
       .toEqual({ assigned_session_id: "retained-native", responsibility_session_id: "agent:claude:retained-native:retained-native", custody_generation: 1 });
     expect(db.prepare("SELECT assigned_session_id FROM work_units WHERE id = ?").get(units[1])).toEqual({ assigned_session_id: null });
     const parentNative = "019a0000-0000-7000-8000-00000000000a";
-    db.prepare(`INSERT INTO conversations(id,source,session_id,source_path,source_hash,source_mtime,started_at)
-      VALUES ('retained-parent','claude_code',?,'/retained-parent','',1,'2026-10-01')`).run(parentNative);
+    db.prepare(`INSERT INTO conversations(id,source,session_id,source_hash,source_mtime,started_at)
+      VALUES ('retained-parent','claude_code',?,'',1,'2026-10-01')`).run(parentNative);
+    seedCurrentPath(db, "retained-parent", "/retained-parent");
     db.prepare(`UPDATE conversations SET parent_source='claude_code',parent_session_id=?,parent_conversation_id='retained-parent',
       opening_lineage='child',opening_line=? WHERE id='retained-chat'`)
       .run(parentNative, `[mandible child parent=claude:${parentNative} parent-role=coordinator role=worker]`);
@@ -596,7 +611,7 @@ describe("work unit routes", () => {
     const check = await owned.invoke({ method: "GET", credential: "own",
       url: "/api/work-units/custody-check?repo_id=mandible&branch=feature/retained-native",
       ambient_identity: { provider: "claude", agent_id: "different-native", session_id: "different-native" } });
-    expect(check.body).toMatchObject({ outcome: "takeover_available", holder_liveness: { state: "stopped", responsibility_retained: true } });
+    expect(check.body).toMatchObject({ outcome: "held", holder_liveness: { state: "stopped", responsibility_retained: true } });
     const takeover = await owned.invoke({ method: "POST", url: `/api/work-units/${units[0]}/custody/assume`, credential: "own",
       ambient_identity: { provider: "claude", agent_id: "different-native", session_id: "different-native" },
       body: { expected_generation: 1, reason: "Try taking over an unloaded holder" } });
@@ -604,6 +619,30 @@ describe("work unit routes", () => {
     expect(db.prepare("SELECT assigned_session_id, responsibility_session_id, custody_generation FROM work_units WHERE id = ?").get(units[0]))
       .toEqual({ assigned_session_id: "retained-native", responsibility_session_id: "agent:claude:different-native:different-native", custody_generation: 2 });
 
+  });
+
+  it("tells the caller whether it holds the unit, nobody does, or another session does", async () => {
+    const agent = createUser(db, { slug: "check-owner", kind: "agent", display_name: "Owner" });
+    const credential = addCredential(db, agent.id, { type: "api_token", fingerprint: "check-owner" });
+    const owned = new Router({ clientAuth: { authenticate: () => ({ user_id: agent.id, slug: agent.slug,
+      method: "api_token", source: "in_process", credential_id: credential.id, effect_ceiling: PRODUCTION_EFFECTS }),
+      mode: () => "strict", recordUnattributedWrite: () => undefined } });
+    registerWorkUnitRoutes(owned, {} as never);
+    const main = "019a0000-0000-7000-8000-0000000000d1";
+    const worker = { provider: "claude", agent_id: "worker-subagent", session_id: main };
+    const coordinator = { provider: "claude", agent_id: main, session_id: main };
+    const claim = await owned.invoke({ method: "POST", url: "/api/work-units/claim", credential: "own",
+      ambient_identity: worker, body: { issue_id: "abc123", repo_id: "mandible", branch: "feature/check" } });
+    expect(claim.status, JSON.stringify(claim.body)).toBe(201);
+    const check = (identity: typeof worker, branch: string, issue = "abc123") => owned.invoke({ method: "GET", credential: "own",
+      url: `/api/work-units/custody-check?repo_id=mandible&branch=${encodeURIComponent(branch)}&issue_id=${issue}`, ambient_identity: identity });
+    expect((await check(worker, "feature/check")).body).toMatchObject({ outcome: "holder", adopt_command: null });
+    const byStarter = (await check(coordinator, "feature/check")).body as { outcome: string; adopt_command: string };
+    expect(byStarter.outcome).toBe("held");
+    expect(byStarter.adopt_command).toMatch(/^mandible work-unit custody-assume /);
+    const unheld = (await check(worker, "feature/unclaimed")).body as { outcome: string; adopt_command: string };
+    expect(unheld).toMatchObject({ outcome: "unheld", work_unit: null });
+    expect(unheld.adopt_command).toBe("mandible work-unit claim --issue 'abc123' --repo 'mandible' --branch 'feature/unclaimed'");
   });
 
   it("persists explicit ambient identity from HTTP headers", async () => {

@@ -23,6 +23,7 @@ import {
 } from "./source-observer.js";
 export { ConversationSourceChangedError } from "./source-observer.js";
 import { getConversationStructureCache } from "./structure-cache.js";
+import { MOVED_ALIAS_IS_FURTHER_SQL, setCurrentPath } from "./current-path.js";
 import { parseJsonObjectStrict } from "../row-coerce.js";
 
 interface RecordRange {
@@ -351,10 +352,8 @@ export class ConversationSourceStore {
     // The conversation's current path holds the current version; further paths follow.
     const rows=this.db.prepare(`SELECT alias.id,alias.source_id,alias.root_kind,alias.root_path,alias.relative_path,alias.path,alias.alias_kind,alias.availability
       FROM conversation_source_aliases alias
-      JOIN conversation_sources source ON source.id = alias.source_id
-      LEFT JOIN conversations c ON c.id = source.conversation_id
       WHERE alias.source_id IN (SELECT value FROM json_each(?))
-      ORDER BY alias.source_id,CASE alias.availability WHEN 'available' THEN 0 ELSE 1 END,alias.path = c.source_path DESC,alias.last_seen_at DESC
+      ORDER BY alias.source_id,CASE alias.availability WHEN 'available' THEN 0 ELSE 1 END,alias.is_current DESC,alias.last_seen_at DESC
     `).all(JSON.stringify(sourceIds)) as Array<Record<string,unknown>>;
     for(const row of rows){const alias=sourceAlias(row);const existing=result.get(alias.sourceId);if(existing)existing.push(alias);else result.set(alias.sourceId,[alias]);}
     return result;
@@ -393,7 +392,7 @@ export class ConversationSourceStore {
         source_id = excluded.source_id, root_kind = excluded.root_kind,
         root_path = excluded.root_path, relative_path = excluded.relative_path,
         alias_kind = excluded.alias_kind, availability = excluded.availability,
-        last_seen_at = excluded.last_seen_at
+        last_seen_at = excluded.last_seen_at, ${MOVED_ALIAS_IS_FURTHER_SQL}
     `).run(
       id, input.sourceId, input.rootKind, rootPath, path.relative(rootPath, resolvedPath),
       resolvedPath, input.aliasKind, input.availability ?? "unchecked", now, now,
@@ -640,8 +639,9 @@ export class ConversationSourceStore {
           source_id = excluded.source_id, root_kind = excluded.root_kind,
           root_path = excluded.root_path, relative_path = excluded.relative_path,
           alias_kind = excluded.alias_kind, availability = 'available',
-          last_seen_at = excluded.last_seen_at
+          last_seen_at = excluded.last_seen_at, ${MOVED_ALIAS_IS_FURTHER_SQL}
       `).run(aliasId, sourceId, alias.rootPath, alias.relativePath, aliasPath, alias.aliasKind, now, now);
+      setCurrentPath(this.db, sourceId, aliasPath);
       this.db.prepare(`
         INSERT INTO conversation_source_versions (
           id, source_id, content_sha256, byte_length, file_mtime_ms,
@@ -766,11 +766,12 @@ export class ConversationSourceStore {
           source_id = excluded.source_id, root_kind = excluded.root_kind,
           root_path = excluded.root_path, relative_path = excluded.relative_path,
           alias_kind = excluded.alias_kind, availability = 'available',
-          first_seen_at = excluded.first_seen_at, last_seen_at = excluded.last_seen_at
+          first_seen_at = excluded.first_seen_at, last_seen_at = excluded.last_seen_at, ${MOVED_ALIAS_IS_FURTHER_SQL}
       `).run(
         stableId("csa", source.source_id, resolved), source.source_id, root.rootPath,
         root.relativePath, resolved, root.aliasKind, now, now,
       );
+      setCurrentPath(this.db, source.source_id, resolved);
       this.db.prepare(`
         UPDATE conversation_sources SET availability = 'available', unavailable_reason = NULL, updated_at = ?
          WHERE id = ?

@@ -80,12 +80,12 @@ beforeEach(async () => {
   db = migratedMemoryDb();
   setDb(db);
   const insertConversation = db.prepare(`INSERT INTO conversations
-    (id, source, source_path, source_hash, source_mtime, title, started_at, session_id,
+    (id, source, source_hash, source_mtime, title, started_at, session_id,
      block_count, tags, created_at, updated_at)
-    VALUES (?, 'codex', ?, ?, 1, ?, '2026-08-17', ?, 1, '[]', '2026-08-17', '2026-08-17')`);
-  insertConversation.run("title-only", "/tmp/title", "hash-title", "Needle in title", "session-title");
-  insertConversation.run("body-only", "/tmp/body", "hash-body", "Unrelated title", "session-body");
-  insertConversation.run("revoked-canary", "/tmp/canary", "hash-canary", "Canary title", "session-canary");
+    VALUES (?, 'codex', ?, 1, ?, '2026-08-17', ?, 1, '[]', '2026-08-17', '2026-08-17')`);
+  insertConversation.run("title-only", "hash-title", "Needle in title", "session-title");
+  insertConversation.run("body-only", "hash-body", "Unrelated title", "session-body");
+  insertConversation.run("revoked-canary", "hash-canary", "Canary title", "session-canary");
   await nativeSearchSource(db,path.join(tempDir,"managed"),"title-only","no body match");
   await nativeSearchSource(db,path.join(tempDir,"managed"),"body-only","A Needle across the body");
   await nativeSearchSource(db,path.join(tempDir,"managed"),"revoked-canary",`before ${revokedCanary} after`);
@@ -117,12 +117,11 @@ async function insertSourceBackedConversation(
     title: `Provider title for ${conversationId}`,
   });
   db.prepare(`INSERT INTO conversations
-    (id, source, source_path, source_hash, source_mtime, title, summary, started_at,
+    (id, source, source_hash, source_mtime, title, summary, started_at,
      session_id, block_count, tags, notes, created_at, updated_at)
-    VALUES (?, 'codex', ?, ?, ?, ?, ?, ?, ?, ?, '[]', ?, '2026-08-17', '2026-08-17')`)
+    VALUES (?, 'codex', ?, ?, ?, ?, ?, ?, ?, '[]', ?, '2026-08-17', '2026-08-17')`)
     .run(
       conversationId,
-      sourcePath,
       parsed.conversation.source_hash,
       parsed.conversation.source_mtime,
       parsed.conversation.title,

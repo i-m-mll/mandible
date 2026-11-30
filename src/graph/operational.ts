@@ -371,57 +371,6 @@ function addAuthNodesAndEdges(
   return authNodeIds;
 }
 
-function addSessionIssueEdges(
-  issueNodeIds: Set<string>,
-  humanIds: IssueHumanIdIndex,
-  issueNodeIdByLedgerId: Map<string, string>,
-  sessionNodeIds: Set<string>,
-  edges: Map<string, GraphEdge>,
-): void {
-  const sessionIds = sessionIdsFromGraphNodeIds(sessionNodeIds);
-  if (sessionIds.length === 0 || !tableExists(getDb(), "ledger_session_issue_links")) return;
-  const placeholders = sessionIds.map((_, index) => `:session${index}`);
-  const bindings = Object.fromEntries(
-    sessionIds.map((id, index) => [`session${index}`, id]),
-  );
-
-  // A link is keyed on the provider session id when one is known, so a
-  // session row reaches its links through its own id or its conversation id.
-  const ledgerRows = getDb().prepare(
-    `SELECT s.id AS session_id, l.issue_id AS ledger_issue_id, l.metadata_json
-       FROM sessions s
-       JOIN ledger_session_issue_links l
-         ON l.session_id = s.id OR l.session_id = s.conversation_id
-      WHERE s.id IN (${placeholders.join(", ")})`
-  ).all(bindings) as Array<{ session_id: string; ledger_issue_id: string; metadata_json: string }>;
-  for (const row of ledgerRows) {
-    const sessionNodeId = `session:${row.session_id}`;
-    const issueNodeId = issueNodeIdByLedgerId.get(row.ledger_issue_id)
-      ?? issueNodeIdFromOperationalMetadata(issueNodeIds, humanIds, row.metadata_json);
-    if (issueNodeId && sessionNodeIds.has(sessionNodeId) && issueNodeIds.has(issueNodeId)) {
-      upsertEdge(edges, {
-        id: `ledger_session_issue:${row.session_id}:${row.ledger_issue_id}`,
-        source: sessionNodeId,
-        target: issueNodeId,
-        type: "session_issue",
-        edge_class: "lifecycle",
-        provenance: "ledger_session_issue_links",
-      });
-    }
-  }
-}
-
-export function sessionIdsFromGraphNodeIds(sessionNodeIds: Set<string>): string[] {
-  const ids = new Set<string>();
-  for (const nodeId of sessionNodeIds) {
-    if (nodeId.startsWith("session:")) {
-      const sessionId = nodeId.slice("session:".length);
-      if (sessionId) ids.add(sessionId);
-    }
-  }
-  return Array.from(ids);
-}
-
 function addWorkUnits(
   params: GraphQueryParams,
   nodes: Map<string, GraphNode>,
@@ -555,10 +504,9 @@ export function buildOperationalGraph(
   const includeWorkUnits = spec.node_types.includes("work_unit");
   const sessionRows = includeSessions ? getSessionRows(params, sinceIso, limit) : [];
   const authRows = includeAuthRequests ? getAuthRows(params, sinceMs, limit) : [];
-  const sessionNodeIds = addSessionNodesAndEdges(sessionRows, params, nodes, edges);
+  addSessionNodesAndEdges(sessionRows, params, nodes, edges);
   const humanIds = new IssueHumanIdIndex(issueNodeIds);
   addAuthNodesAndEdges(authRows, issueNodeIds, humanIds, issueNodeIdByLedgerId, nodes, edges);
-  addSessionIssueEdges(issueNodeIds, humanIds, issueNodeIdByLedgerId, sessionNodeIds, edges);
   if (includeWorkUnits) {
     addWorkUnits(params, nodes, edges, issueNodeIdByLedgerId, limit);
   }

@@ -1,5 +1,11 @@
 /* Shared view, table, session, and primitive controls */
 
+/* A row of an item list. `--list-row-text-size` is the size of the row's text; it defaults to the inherited size. */
+.list-row {
+  padding-block: calc(var(--list-row-spacing) * var(--list-row-text-size, 1em) / 2);
+  line-height: var(--list-row-line-height);
+}
+
 .view-header {
   display: flex;
   align-items: center;

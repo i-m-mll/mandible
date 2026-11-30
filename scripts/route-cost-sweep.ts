@@ -174,7 +174,6 @@ const READS: Record<string, RouteEntry> = {
   "GET /api/issues/resolutions/:issueId": (fx) => [req(`/api/issues/resolutions/${fx.issueShort}`)],
   "GET /api/issues/:repoId/:issueId": (fx) => [req(`/api/issues/${enc(fx.issueRepo)}/${fx.issueShort}`)],
   "GET /api/issues/:repoId/:issueId/context": (fx) => [req(`/api/issues/${enc(fx.issueRepo)}/${fx.issueShort}/context`)],
-  "GET /api/issues/:repoId/:issueId/sessions": (fx) => [req(`/api/issues/${enc(fx.issueRepo)}/${fx.issueShort}/sessions`)],
   "GET /api/ledger/changes": (fx) => [req(`/api/ledger/changes?project=${enc(fx.projectKey)}&limit=200`)],
   "GET /api/settings/:key": (fx) => fx.settingKeys.map((key) => req(`/api/settings/${enc(key)}`)),
   "GET /api/user-settings/:key": () => ["app_rail_order", "managed_chat_defaults"].map((key) => req(`/api/user-settings/${key}`)),
@@ -184,7 +183,6 @@ const READS: Record<string, RouteEntry> = {
   "GET /api/sessions/:id": (fx) => [req(`/api/sessions/${fx.session}`)],
   "GET /api/sessions/:id/tree": (fx) => [req(`/api/sessions/${fx.session}/tree`)],
   "GET /api/sessions/:id/overview": (fx) => [req(`/api/sessions/${fx.session}/overview`)],
-  "GET /api/sessions/:id/issues": (fx) => [req(`/api/sessions/${fx.session}/issues`)],
   "GET /api/graph": () => [
     ...["issue", "work", "activity", "provenance", "provider-lineage", "artifact-lineage"]
       .map((mode) => req(`/api/graph?mode=${mode}&limit=120`)),
@@ -1187,12 +1185,13 @@ function openIssueStatus(dbPath: string, shortIds: string[]): Map<string, string
  * require at least an hour without changes to avoid active provider logs.
  */
 const FIXTURE_IDLE_MS = 60 * 60 * 1_000;
-const INDEXED_SOURCE_COLUMNS = "c.source_path, v.byte_length, v.file_mtime_ms, state.byte_offset";
+const INDEXED_SOURCE_COLUMNS = "cur.path AS source_path, v.byte_length, v.file_mtime_ms, state.byte_offset";
 /** Candidates whose recorded facts already qualify, so a row limit cannot exclude every idle one. */
 const INDEXED_SOURCE_JOINS = `FROM conversations c
   JOIN conversation_sources s ON s.conversation_id = c.id
   JOIN conversation_source_versions v ON v.id = s.current_version_id
-  JOIN conversation_ingest_state state ON state.file_path = c.source_path
+  JOIN conversation_current_paths cur ON cur.source_id = s.id
+  JOIN conversation_ingest_state state ON state.file_path = cur.path
   WHERE v.byte_length = state.byte_offset AND v.file_mtime_ms <= @idle_before`;
 interface IndexedSourceRow { source_path: string | null; byte_length: number | null; file_mtime_ms: number | null; byte_offset: number | null }
 export function sourceIsIndexed(row: IndexedSourceRow): boolean {

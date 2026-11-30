@@ -108,6 +108,11 @@
   --diff-modified-fg: var(--status-warning-fg);
   --diff-modified-bg: var(--status-warning-bg);
 
+  /* Vertical rhythm of item lists, in units of a row's text size: the height of its text line, and the space between
+     one row's line and the next. */
+  --list-row-line-height: 1.35;
+  --list-row-spacing: 1;
+
   /* Tier 3: component tokens */
 
   --auth-result-completed: #34d399;

@@ -252,12 +252,12 @@ mandible_work_unit_custody_check() {
   if [[ "$json" == "1" ]]; then
     printf '%s\n' "$response"
   else
-    jq -r '.message, (if .warning then "Warning: \(.warning)" else empty end), (if .takeover_command then "Takeover: \(.takeover_command)" else empty end)' <<< "$response"
+    jq -r '.message, (if .adopt_command then "Adopt: \(.adopt_command)" else empty end)' <<< "$response"
   fi
   case "$outcome" in
-    clear) return 0 ;;
-    held) return 3 ;;
-    takeover_available) return 4 ;;
+    holder) return 0 ;;
+    unheld) return 3 ;;
+    held) return 4 ;;
     *) mandible_ledger_err "Unknown custody check outcome: $outcome"; return 1 ;;
   esac
 }
@@ -384,26 +384,6 @@ mandible_issue_title() {
   else
     printf '%s\n' "$response" | jq -r '.title // ""'
   fi
-}
-
-mandible_session_link_issue() {
-  local session_id="" issue_id="" repo_id="" repo_name="" graceful="${MANDIBLE_LEDGER_GRACEFUL:-0}"
-  local binding
-  binding=$(mandible_bind_arguments "session.link-issue" '{"session_id":[{"option":["session","session-id"]},{"position":0}],"issue_id":{"option":["issue","issue-id"]},"repo_id":{"option":["repo","repo-id"]},"repo_name":{"option":"repo-name"},"graceful":{"option":"graceful","constant":"1"}}' "$@") || return $?
-  eval "$binding"
-
-  [[ -n "$session_id" ]] || mandible_ledger_die "Missing session id" 2 || return $?
-  [[ -n "$issue_id" ]] || mandible_ledger_die "Missing --issue" 2 || return $?
-  [[ -n "$repo_id" ]] || mandible_ledger_die "Missing --repo" 2 || return $?
-  mandible_ledger_require_tools || return $?
-
-  local payload
-  payload=$(jq -n \
-    --arg issue_id "$issue_id" \
-    --arg repo_id "$repo_id" \
-    --arg repo_name "$repo_name" \
-    '{issue_id:$issue_id, repo_id:$repo_id} + (if $repo_name != "" then {repo_name:$repo_name} else {} end)')
-  mandible_ledger_request POST "/api/sessions/$(mandible_ledger_urlencode "$session_id")/issues" "$payload" "$graceful"
 }
 
 mandible_issue_file_path() {
