@@ -12,7 +12,6 @@
 }
 
 .session-list__row {
-  align-items: baseline;
   min-width: 0;
 }
 
@@ -20,6 +19,10 @@
   flex-wrap: wrap;
   gap: 2px 4px;
   max-width: calc(6 * 14px + 5 * 4px);
+}
+
+.session-list__row--issue .reference-row__trailing > span {
+  display: inline-flex;
 }
 
 .session-list__row--agent {
