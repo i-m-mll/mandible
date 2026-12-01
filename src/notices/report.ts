@@ -1,7 +1,5 @@
-import { convergenceStateFromRuns } from "../auth-hooks.js";
 import { FINALIZER_STEP_NAMES } from "../auth-queue.js";
 import { extractSuccessfulMergeCommitSha } from "../auth-signature-verification.js";
-import { TEARDOWN_NOT_MERGED } from "../declared-preview-teardown.js";
 import type { Db } from "../db.js";
 import type { AuthReturnCause } from "../types.js";
 import type { IssueAccounting } from "../contracts.js";
@@ -36,8 +34,6 @@ interface ActionRow {
   kind: string;
   issue: string;
   state: "staged" | "applied" | "failed" | "vetoed" | "skipped_stale" | "skipped_held";
-  branch: string | null;
-  outcome_detail: string | null;
 }
 
 interface HookRow {
@@ -52,7 +48,7 @@ interface StoredFinalizerStep {
   output?: unknown;
 }
 
-const STEP_KIND_ORDER: readonly OutcomeStep["kind"][] = ["action", "finalizer", "hook", "branch_removal", "preview_teardown"];
+const STEP_KIND_ORDER: readonly OutcomeStep["kind"][] = ["action", "finalizer", "hook", "branch_removal"];
 
 function isNoticeStatus(status: string): status is NoticeStatus {
   return (NOTICE_STATUSES as readonly string[]).includes(status);
@@ -81,27 +77,6 @@ function actionStep(row: ActionRow, status: NoticeStatus): OutcomeStep {
     case "skipped_held": return step("skipped", row.state);
     case "staged":
       if (status === "completed") return step("withheld", "awaiting_convergence");
-      if (status === "needs_rebase") return step("withheld", "needs_rebase");
-      return step("skipped", status);
-  }
-}
-
-/**
- * A declared preview teardown. Staged on a completed merge it waits on
- * convergence like a withheld closure, and is pending once convergence no
- * longer holds it.
- */
-function previewTeardownStep(row: ActionRow, status: NoticeStatus, convergenceHolds: boolean): OutcomeStep {
-  const step = (state: OutcomeStepState, reason: string | null): OutcomeStep =>
-    ({ kind: "preview_teardown", branch: row.branch ?? "", state, reason });
-  switch (row.state) {
-    case "applied": return step("done", null);
-    case "failed": return row.outcome_detail === TEARDOWN_NOT_MERGED ? step("kept", TEARDOWN_NOT_MERGED) : step("failed", firstLine(row.outcome_detail));
-    case "vetoed":
-    case "skipped_stale":
-    case "skipped_held": return step("skipped", row.state);
-    case "staged":
-      if (status === "completed") return convergenceHolds ? step("withheld", "awaiting_convergence") : step("pending", null);
       if (status === "needs_rebase") return step("withheld", "needs_rebase");
       return step("skipped", status);
   }
@@ -186,8 +161,7 @@ export function createOutcomeReporter(db: Db): OutcomeReporter {
     FROM auth_request_lifecycle_events
     WHERE auth_request_id = ? AND event_type = 'returned' ORDER BY revision DESC LIMIT 1`);
   const actionsQuery = db.prepare(
-    `SELECT a.kind, COALESCE(i.short_id, a.target_issue_ref) AS issue, a.state,
-            json_extract(a.payload, '$.branch') AS branch, a.outcome_detail
+    `SELECT a.kind, COALESCE(i.short_id, a.target_issue_ref) AS issue, a.state
      FROM auth_request_actions a LEFT JOIN ledger_issues i ON i.id = a.target_issue_ref
      WHERE a.auth_request_id = ? ORDER BY a.ordinal, a.staged_at, a.id`,
   );
@@ -211,13 +185,9 @@ export function createOutcomeReporter(db: Db): OutcomeReporter {
     }
 
     const hooks = hooksQuery.all(request.id) as HookRow[];
-    const convergence = convergenceStateFromRuns(hooks.map((hook) => ({ state: hook.state, required: hook.required === 1 })));
-    const convergenceHolds = convergence === "pending" || convergence === "failed";
     const actions = actionsQuery.all(request.id) as ActionRow[];
     const steps: OutcomeStep[] = [
-      ...actions.map((row) => row.kind === "preview_teardown"
-        ? previewTeardownStep(row, status, convergenceHolds)
-        : actionStep(row, status)),
+      ...actions.map((row) => actionStep(row, status)),
       ...(completedMerge ? finalizerSteps(request) : []),
       ...hooks.map(hookStep),
     ].sort(compareSteps);

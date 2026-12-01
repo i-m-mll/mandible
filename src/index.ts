@@ -28,6 +28,7 @@ import { ReaperTimer } from "./session-reaper.js";
 import { broadcast, SseManager, setSseManager } from "./sse.js";
 import { Router, createServer, createLocalSocketServer, startServer, attachWebSocketUpgrade } from "./server.js";
 import { localApiSocketPath, startLocalApiSocket } from "./local-api-socket.js";
+import { recordInteraction } from "./preview-interaction.js";
 import { FileRpcTransport } from "./file-rpc-transport.js";
 import { SessionExecutionOutbox } from "./session-execution.js";
 import { executionOutboxDir } from "./session-execution-outbox.js";
@@ -436,7 +437,9 @@ export async function startDaemon(options: StartOptions = {}): Promise<DaemonHan
     navEnricher.start();
   }
 
-  const fileRpcTransport = new FileRpcTransport({ router, logger, instance });
+  const previewRoot = instance.role === "preview" ? instance.preview_root : null;
+  const interaction = previewRoot ? { recordInteraction: () => recordInteraction(previewRoot) } : {};
+  const fileRpcTransport = new FileRpcTransport({ router, logger, instance, ...interaction });
   const socketPath = localApiSocketPath(instance);
   const executionOutbox = new SessionExecutionOutbox(executionOutboxDir(socketPath), db, logger);
   const serverOptions: Parameters<typeof createServer>[0] = {
@@ -465,6 +468,7 @@ export async function startDaemon(options: StartOptions = {}): Promise<DaemonHan
     localSocketPath: socketPath,
     clientAuth,
     readAppThemeMode,
+    ...interaction,
   };
   const server = createServer(serverOptions);
 

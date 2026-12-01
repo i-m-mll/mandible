@@ -12,7 +12,11 @@ import { gatewayCaddyfile } from './gateway-config.mjs';
 import { prepareGatewayAdmin, gatewayAdminNeedsRestart, reloadGatewayConfiguration } from './gateway-admin.mjs';
 import { pinnedCaddyBinary } from './pinned-caddy.mjs';
 import { acceptanceGatewayConfig } from './candidate-acceptance.mjs';
-import { setupCaddyfile } from './local-ca-trust.mjs';
+import { localCaPaths, setupCaddyfile } from './local-ca-trust.mjs';
+import tls from 'node:tls';
+import SqliteDatabase from '../src/sqlite.ts';
+import { withInstallationGatewayLock } from './lifecycle-lock.mjs';
+import { discardPreviewRegistration, previewHost } from './preview-registration.mjs';
 
 const listen = server => new Promise(resolve => server.listen(0, '127.0.0.1', () => resolve(server.address().port)));
 const close = server => new Promise(resolve => server.close(resolve));
@@ -97,6 +101,67 @@ test('migrates an owned TCP gateway to private admin, then reloads HTTPS main/pr
     assert.equal(temporary.status, 0); assert.equal(JSON.parse(temporary.stdout).admin.disabled, true);
   } catch (error) { error.message += `\nPrivate gateway log: ${output}`; throw error; }
   finally { await stop(); await Promise.all([close(first), close(second), close(preview)]); fs.rmSync(home, { recursive: true, force: true }); }
+});
+
+test('discarding a registration removes its host certificate, and only that, again if an earlier discard left one', async () => {
+  const binary = pinnedCaddyBinary(path.join(os.userInfo().homedir, '.mandible'));
+  assert.ok(fs.existsSync(binary), 'Provision the pinned Caddy before this explicit native contract.');
+  const home = fs.realpathSync(fs.mkdtempSync('/tmp/mandible-gw-cert-'));
+  const endpoint = prepareGatewayAdmin(home);
+  const { authorityDir, storageRoot } = localCaPaths(home);
+  const config = path.join(authorityDir, 'Caddyfile');
+  const sessions = new SqliteDatabase(path.join(authorityDir, 'sessions.db'));
+  sessions.exec(`CREATE TABLE instance_registrations (instance_id TEXT PRIMARY KEY, installation_id TEXT, role TEXT, public_origin TEXT,
+    backend_origin TEXT, backend_generation TEXT, effect_ceiling_json TEXT, writable_roots_json TEXT, updated_at INTEGER)`);
+  const backend = http.createServer((_request, response) => response.end('served'));
+  let gateway;
+  let output = '';
+  try {
+    const backendPort = await listen(backend);
+    const ports = new Set(); while (ports.size < 2) ports.add(await freePort());
+    const [mainPort, previewPort] = [...ports];
+    const [discarded, survivor] = ['preview-1111111111111111', 'preview-2222222222222222'];
+    const insert = sessions.prepare('INSERT INTO instance_registrations (instance_id, role, public_origin, backend_origin) VALUES (?, ?, ?, ?)');
+    insert.run('production', 'main', `https://app.mandible.localhost:${mainPort}`, `http://127.0.0.1:${backendPort}`);
+    for (const id of [discarded, survivor]) insert.run(id, 'preview', `https://${previewHost(id)}:${previewPort}`, `http://127.0.0.1:${backendPort}`);
+    const write = () => fs.writeFileSync(config, gatewayCaddyfile(sessions.prepare('SELECT * FROM instance_registrations').all(),
+      { storageRoot, adminAddress: endpoint.address }), { mode: 0o600 });
+    const reload = async () => { write(); reloadGatewayConfiguration(binary, home, config); };
+    const served = host => new Promise(resolve => {
+      const socket = tls.connect({ host: '127.0.0.1', port: previewPort, servername: host, rejectUnauthorized: false }, () => { socket.destroy(); resolve(true); });
+      socket.on('error', () => resolve(false));
+    });
+    const certificates = path.join(storageRoot, 'certificates', 'local');
+    // The names, inodes, sizes and times of the files, never their contents.
+    const files = directory => fs.readdirSync(directory, { recursive: true }).sort().map(name => {
+      const { ino, size, mtimeMs } = fs.statSync(path.join(directory, name));
+      return [name, ino, size, mtimeMs];
+    });
+    write();
+    gateway = spawn(binary, ['run', '--config', config, '--adapter', 'caddyfile'], { env: { HOME: home, PATH: '/usr/bin:/bin', XDG_CONFIG_HOME: path.join(home, 'xdg') }, stdio: ['ignore', 'pipe', 'pipe'] });
+    for (const stream of [gateway.stdout, gateway.stderr]) stream.on('data', chunk => { output = (output + chunk).slice(-8000); });
+    await until(async () => await served(previewHost(discarded)) && await served(previewHost(survivor))
+      && fs.existsSync(path.join(certificates, 'app.mandible.localhost')));
+    const others = () => [files(path.join(storageRoot, 'pki')), ...fs.readdirSync(certificates).filter(name => name !== previewHost(discarded)).sort()
+      .map(name => files(path.join(certificates, name)))];
+    const before = others();
+    const discard = () => withInstallationGatewayLock(home, token => discardPreviewRegistration({ home, instanceId: discarded, reload, token }));
+
+    await discard();
+    assert.equal(fs.existsSync(path.join(certificates, previewHost(discarded))), false);
+    assert.equal(await served(previewHost(discarded)), false);
+    assert.equal(await served(previewHost(survivor)), true);
+    assert.deepEqual(others(), before);
+
+    fs.mkdirSync(path.join(certificates, previewHost(discarded)));
+    await discard();
+    assert.equal(fs.existsSync(path.join(certificates, previewHost(discarded))), false);
+    assert.deepEqual(others(), before);
+  } catch (error) { error.message += `\nPrivate gateway log: ${output}`; throw error; }
+  finally {
+    if (gateway && gateway.exitCode === null && gateway.signalCode === null) { const exited = once(gateway, 'exit'); gateway.kill('SIGTERM'); await exited; }
+    sessions.close(); await close(backend); fs.rmSync(home, { recursive: true, force: true });
+  }
 });
 
 test('refuses an unsafe admin directory or substituted socket without replacing it', () => {

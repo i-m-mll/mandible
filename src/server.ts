@@ -1,3 +1,5 @@
+import type { InteractionWrite } from "./preview-interaction.js";
+import { PREVIEW_INTERACTION_ROUTE } from "./preview-interaction-route.js";
 import { withLedgerMutationActor } from "./ledger/mutation-history.js";
 import fs from "node:fs";
 import http from "node:http";
@@ -933,6 +935,24 @@ function isBrowserRequest(headers: http.IncomingHttpHeaders): boolean {
     || headerValue(headers.cookie) !== undefined;
 }
 
+const PASSIVE_ROUTES = new Set(["/api/health", "/api/events/subscribe"]);
+
+/**
+ * Whether a request is someone using this instance through a client other than a
+ * browser tab. No tab can reach the local socket. Over HTTP the proof is a bearer
+ * credential: the gateway removes it from everything it forwards, and a direct
+ * browser request that carries one is refused. A request without either, such as
+ * a launcher's probe, proves nothing.
+ */
+function isClientInteraction(
+  transport: "http" | "local-socket",
+  headers: http.IncomingHttpHeaders,
+  pathname: string,
+): boolean {
+  if (PASSIVE_ROUTES.has(pathname)) return false;
+  return transport === "local-socket" || (!isBrowserRequest(headers) && bearerFromHeaders(headers) !== null);
+}
+
 // --- Server creation ---
 
 export interface ServerOptions {
@@ -965,6 +985,8 @@ export interface ServerOptions {
   // Issue 708dc4c — client-auth gate for boundary telemetry and the dashboard
   // local access boundary. Optional for isolated test servers.
   clientAuth?: ClientAuthGate;
+  /** Records an interaction with this preview. Omitted by every other instance, which then has no interaction route. */
+  recordInteraction?: () => InteractionWrite;
   /** Built UI assets served under /dist/. Defaults to the checkout's ui/dist. */
   uiDistDir?: string;
   /** The app-theme mode stamped on the dashboard page. Omitted servers leave the page unstamped. */
@@ -1036,6 +1058,15 @@ export function createServer(options: ServerOptions, transport: "http" | "local-
     }, { operation: { id: "diagnostics.event_loop_turn", effects: [], requestSchema: null, reportingCategory: null }, fileRpc: "deny" });
   }
 
+  const { recordInteraction } = options;
+  if (recordInteraction) {
+    router.post(PREVIEW_INTERACTION_ROUTE, (_req, res) => {
+      const recorded = recordInteraction();
+      if (recorded.ok) res.json({ ok: true });
+      else res.status(500).json({ error: recorded.error });
+    }, { operation: { id: "preview.record_interaction", effects: [], requestSchema: null, reportingCategory: null }, fileRpc: "deny" });
+  }
+
   router.post("/api/events/subscribe", (_req, res) => {
     res.status(400).json({ error: "stream_transport_required" });
   }, { operation: { id: "events.subscribe", effects: ["ledger:read"], requestSchema: null, reportingCategory: null }, fileRpc: "deny" });
@@ -1091,6 +1122,11 @@ export function createServer(options: ServerOptions, transport: "http" | "local-
     if (embedAsset) {
       await sendEmbedAsset(embedAsset, method, res, uiDistDir);
       return;
+    }
+
+    if (options.recordInteraction && isClientInteraction(transport, req.headers, pathname)) {
+      const recorded = options.recordInteraction();
+      if (!recorded.ok) logger("error", "preview_interaction_not_recorded", { method, pathname, error: recorded.error });
     }
 
     if (pathname === "/api/events/subscribe" && method === "POST") {

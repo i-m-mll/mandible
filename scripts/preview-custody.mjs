@@ -1,12 +1,13 @@
 import fs from 'node:fs';
-import os from 'node:os';
-import { classifyPortConsumer } from './preview-port.mjs';
 import path from 'node:path';
-import { withOwnedRunLock, validateOwnedRunFinalization, ownedRunIdentityMatches, saveOwnedMetadata, ownedRunReceipt, processReleaseBlocked } from './owned-run.mjs';
+import { resolvesToProductionDbPath as samePath } from '../cli/production-db-guard.cjs';
+import { getUserHome } from '../src/platform-paths.ts';
+import { ownedRunIdentityMatches, saveOwnedMetadata, ownedRunReceipt, processReleaseBlocked } from './owned-run.mjs';
+import { withPreviewLock } from './preview-lock.mjs';
 
 export async function withPreviewRun(handle, operation) {
   if (!handle?.root || !handle.runId) throw new Error('Exact preview run handle required');
-  return withOwnedRunLock(handle.root, async () => {
+  return withPreviewLock(handle.root, async () => {
     const file = path.join(handle.root, 'metadata.json');
     const metadata = JSON.parse(fs.readFileSync(file, 'utf8'));
     if (!ownedRunIdentityMatches(handle.root, metadata.ownership) || metadata.ownership.runId !== handle.runId
@@ -19,7 +20,7 @@ export async function withPreviewRun(handle, operation) {
 export function acquirePreviewConsumer(handle, child) {
   return withPreviewRun(handle, (metadata, save) => {
     const run = metadata.ownership;
-    if (run.state !== 'active' || run.lifecycle?.teardown || run.lifecycle?.phase !== 'ready') throw new Error('Preview is not accepting consumers');
+    if (run.state !== 'active' || run.lifecycle?.phase !== 'ready') throw new Error('Preview is not accepting consumers');
     if (child.expectedGeneration !== metadata.instanceEnv.MANDIBLE_BACKEND_GENERATION
       || JSON.stringify(child.expectedSource) !== JSON.stringify(run.source)) throw new Error('Preview generation changed before native acquisition');
     if (!child.runId || child.consumerId !== child.runId || path.resolve(child.metadataFile) !== path.join(path.resolve(child.root), 'metadata.json')) throw new Error('Native consumer requires its exact owned run ID and receipt path');
@@ -44,7 +45,7 @@ export function publishPreviewConsumer(reservation, identity) {
   return withPreviewRun(reservation.parent, (metadata, save) => {
     const run = metadata.ownership;
     const consumer = run.consumers?.find(entry => entry.consumerId === reservation.consumerId);
-    if (!consumer || consumer.state !== 'pending' || run.lifecycle?.teardown
+    if (!consumer || consumer.state !== 'pending'
       || consumer.generation !== metadata.instanceEnv.MANDIBLE_BACKEND_GENERATION
       || JSON.stringify(consumer.source) !== JSON.stringify(run.source)) throw new Error('Preview consumer reservation or generation changed');
     const child = JSON.parse(fs.readFileSync(consumer.metadataFile, 'utf8'));
@@ -77,7 +78,7 @@ export function verifyPreviewConsumerStopped(consumer) {
 }
 
 export function reacquirePreviewConsumer(handle, child) {
-  return withPreviewRun(handle, (metadata, save) => withOwnedRunLock(child.root, () => {
+  return withPreviewRun(handle, (metadata, save) => withPreviewLock(child.root, () => {
     const run = metadata.ownership;
     const previous = run.consumers?.find(entry => entry.consumerId === child.consumerId);
     if (!previous || previous.state === 'released' || previous.runId !== child.runId || previous.root !== child.root
@@ -86,7 +87,7 @@ export function reacquirePreviewConsumer(handle, child) {
       || previous.attemptId !== child.expectedPriorAttemptId) throw new Error('Native reacquisition association changed');
     const receipt = verifyPreviewConsumerStopped(previous);
     if (!child.attemptId || receipt.attemptId !== child.expectedPriorAttemptId) throw new Error('Native reacquisition attempt changed');
-    if (run.state !== 'active' || run.lifecycle.teardown || run.lifecycle.phase !== 'ready'
+    if (run.state !== 'active' || run.lifecycle.phase !== 'ready'
       || child.expectedGeneration !== metadata.instanceEnv.MANDIBLE_BACKEND_GENERATION
       || JSON.stringify(child.expectedSource) !== JSON.stringify(run.source)) throw new Error('Parent preview changed before native reacquisition');
     previous.state = 'pending'; previous.generation = child.expectedGeneration; previous.source = child.expectedSource;
@@ -99,20 +100,14 @@ export function reacquirePreviewConsumer(handle, child) {
   }));
 }
 
-export function releasePreviewConsumer(reservation) {
-  const retainedParent = ownedRunReceipt(reservation.parent);
-  if (retainedParent?.cleanup === 'completed') {
-    const released = retainedParent.consumers?.find(entry => entry.consumerId === reservation.consumerId);
-    if (released?.state === 'released') return Promise.resolve(released);
-    return Promise.reject(new Error('Retired preview receipt does not prove released native consumer'));
-  }
-  if (!fs.existsSync(path.join(reservation.parent.root, 'metadata.json'))) {
-    const parent = ownedRunReceipt(reservation.parent);
-    const consumer = parent?.consumers?.find(entry => entry.consumerId === reservation.consumerId);
-    if (consumer?.state === 'released') return Promise.resolve(consumer);
-    return Promise.reject(new Error('Parent preview receipt does not prove released native consumer'));
-  }
-  return withPreviewRun(reservation.parent, (metadata, save) => {
+/** Discarding a preview removes its native children first, so a parent run that no longer exists holds no consumer. */
+export async function releasePreviewConsumer(reservation) {
+  const { root, runId } = reservation.parent;
+  return withPreviewLock(root, () => {
+    const file = path.join(root, 'metadata.json');
+    const metadata = fs.existsSync(file) ? JSON.parse(fs.readFileSync(file, 'utf8')) : null;
+    if (metadata?.ownership?.runId !== runId) return { ...reservation, state: 'released' };
+    if (!ownedRunIdentityMatches(root, metadata.ownership)) throw new Error('Preview run identity changed');
     const consumer = metadata.ownership.consumers?.find(entry => entry.consumerId === reservation.consumerId);
     if (!consumer) throw new Error('Native consumer reservation missing');
     if (consumer.attemptId !== reservation.attemptId) throw new Error('Native release attempt changed');
@@ -120,18 +115,34 @@ export function releasePreviewConsumer(reservation) {
     const receipt = ownedRunReceipt({ root: consumer.root, runId: consumer.runId });
     if (!receipt || receipt.cleanup !== 'completed') throw new Error('Native child cleanup is not completed');
     consumer.state = 'released'; consumer.receipt = receipt.receipt;
-    save();
+    metadata.ownership.revision++;
+    saveOwnedMetadata(file, metadata);
     return consumer;
   });
 }
 
+const defaultPreviewBaseDir = () => path.join(getUserHome(), '.cache', 'mandible', 'previews');
+
 export function previewBaseDir(override = null) {
-  const selected = override ?? process.env.MANDIBLE_PREVIEW_BASE_DIR ?? path.join(os.homedir(), '.cache', 'mandible', 'previews');
-  return path.resolve(selected.replace(/^~(?=$|\/)/, os.homedir()));
+  const selected = override ?? process.env.MANDIBLE_PREVIEW_BASE_DIR ?? defaultPreviewBaseDir();
+  return path.resolve(selected.replace(/^~(?=$|\/)/, () => getUserHome()));
 }
 
+/**
+ * Why `ledger`, with Mandible home `home`, may not judge the previews in
+ * `base`, or null when it may. Only the user's own ledger records the requests
+ * that keep the previews in the user's default cache.
+ */
+export function previewLedgerRefusal({ base, home, ledger }) {
+  const userMandible = path.join(getUserHome(), '.mandible');
+  if (!samePath(base, defaultPreviewBaseDir())
+    || samePath(home, userMandible) && samePath(ledger, path.join(userMandible, 'mandible.db'))) return null;
+  return `The ledger ${ledger} with home ${home} may not judge the previews in ${base}: only ${path.join(userMandible, 'mandible.db')} may`;
+}
+
+/** Native runs live beside the previews they attach to. */
 export function nativePreviewBaseDir() {
-  return path.join(os.homedir(), '.cache', 'mandible', 'native-previews');
+  return path.join(path.dirname(previewBaseDir()), 'native-previews');
 }
 
 export function previewPaths(branch) {
@@ -140,46 +151,55 @@ export function previewPaths(branch) {
   return { root, metadata: path.join(root, 'metadata.json') };
 }
 
-/** The metadata of the preview recorded for `branch`, or null when its root records none or another branch's. */
-export function recordedPreview(branch) {
-  let text;
-  try { text = fs.readFileSync(previewPaths(branch).metadata, 'utf8'); }
-  catch (error) { if (error.code === 'ENOENT') return null; throw error; }
-  const metadata = JSON.parse(text);
-  return metadata.branch === branch ? metadata : null;
-}
-
 export function withPreviewLifecycle(branch, operation) {
-  return withOwnedRunLock(previewPaths(branch).root, operation);
+  return withPreviewLock(previewPaths(branch).root, operation);
 }
 
-function canonical(candidate) {
-  try { return fs.realpathSync(candidate); } catch { return path.resolve(candidate); }
+/** A worktree exists while its `.git` entry does. Only an absent path proves otherwise; any other failure is thrown. */
+export function worktreeExists(worktree) {
+  if (typeof worktree !== 'string') return false;
+  try { fs.statSync(path.join(worktree, '.git')); return true; }
+  catch (error) { if (['ENOENT', 'ENOTDIR'].includes(error.code)) return false; throw error; }
 }
 
-export async function previewWorktreeCustodyReason(branch, worktree) {
-  const { root, metadata: file } = previewPaths(branch);
-  if (!fs.existsSync(file)) return null;
-  let metadata;
-  try { metadata = JSON.parse(fs.readFileSync(file, 'utf8')); }
-  catch { return 'preview custody metadata is unreadable'; }
-  if (metadata.branch !== branch || !metadata.worktree
-      || (worktree && canonical(metadata.worktree) !== canonical(worktree))) return null;
-  const owner = metadata.ownership;
-  if (owner?.consumers?.some(consumer => consumer.state !== 'released')) return 'preview has attached or pending native/build consumers';
-  if (owner?.lifecycle && owner.lifecycle.phase !== 'retired') return 'preview runtime or gateway retirement is pending';
-  let finalization;
-  try { finalization = validateOwnedRunFinalization(root, owner); }
-  catch { return 'preview finalization receipt cannot be verified'; }
-  if (!finalization.ok) return finalization.reason;
-  if (!owner.outputs.every(output => output.disposition === 'disposable')) return 'preview has unresolved owned outputs';
-  for (const file of new Set([metadata.pidFile, path.join(root, 'mandible.pid')].filter(Boolean))) {
-    let pid;
-    try { pid = Number(fs.readFileSync(file, 'utf8').trim()); } catch { continue; }
-    if (!Number.isInteger(pid) || pid <= 0) continue;
-    try { process.kill(pid, 0); return 'preview still has a live recorded process'; }
-    catch (error) { if (error.code !== 'ESRCH') return 'preview process ownership cannot be verified'; }
+/** The common Git directory of a checkout or worktree that exists, read without starting Git. */
+export function repositoryOf(worktree) {
+  const entry = path.join(worktree, '.git');
+  if (fs.statSync(entry).isDirectory()) return fs.realpathSync(entry);
+  const target = /^gitdir: (.+)$/m.exec(fs.readFileSync(entry, 'utf8'))?.[1];
+  if (!target) throw new Error(`Not a Git worktree: ${worktree}`);
+  const directory = path.resolve(worktree, target);
+  return fs.realpathSync(path.resolve(directory, fs.readFileSync(path.join(directory, 'commondir'), 'utf8').trim()));
+}
+
+/** Whether a preview's metadata records `branch` of the repository of `checkout`. Branches and repositories can share a root name. */
+export function previewServesBranch(metadata, branch, checkout) {
+  return metadata?.branch === branch
+    && (!worktreeExists(metadata.worktree) || repositoryOf(metadata.worktree) === repositoryOf(checkout));
+}
+
+/** The metadata file of a root as it stands, without the proof of identity `inspectPreview` gives. Null when it is absent or unreadable. */
+export function peekPreview(root) {
+  try { return JSON.parse(fs.readFileSync(path.join(root, 'metadata.json'), 'utf8')); }
+  catch { return null; }
+}
+
+/**
+ * The names in the previews cache of the ready previews whose recorded worktree
+ * no longer exists. A root whose metadata cannot be read is not a ready
+ * preview, and one whose worktree cannot be examined is listed in `errors`.
+ */
+export function findMissingWorktrees(base) {
+  const missing = [];
+  const errors = [];
+  let names;
+  try { names = fs.readdirSync(base); }
+  catch (error) { if (error.code === 'ENOENT') return { missing, errors }; throw error; }
+  for (const name of names.filter(name => !name.startsWith('.'))) {
+    const metadata = peekPreview(path.join(base, name));
+    if (metadata?.ownership?.lifecycle?.phase !== 'ready') continue;
+    try { if (!worktreeExists(metadata.worktree)) missing.push(name); }
+    catch (error) { errors.push(error); }
   }
-  if (await classifyPortConsumer(metadata) === 'own') return 'preview still has a port consumer';
-  return null;
+  return { missing, errors };
 }

@@ -2,6 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { withOwnedRunLock, ownedRunIdentityMatches, finalizeOwnedRun, cleanupOwnedRun, inspectRunConsumers, processIdentity, saveOwnedMetadata, recoverOwnedRunDisposition } from './owned-run.mjs';
+import { failedRow, runStorageSlice } from './storage-pass.mjs';
 
 export function recordScratchProcess(metadataFile, child, group = false, pendingReleaseMetadata) {
   if (!child.pid) return;
@@ -18,10 +19,6 @@ export function recordScratchProcess(metadataFile, child, group = false, pending
   metadata.ownership.processes.push(record);
   saveOwnedMetadata(metadataFile, metadata);
 }
-
-const cursors = new Map();
-export const scratchCursors = () => Object.fromEntries(cursors);
-export const restoreScratchCursors = state => { for (const [key, value] of Object.entries(state ?? {})) if (Number.isSafeInteger(value) && value >= 0) cursors.set(key, value); };
 
 function processesIdle(records) {
   for (const record of records) {
@@ -87,38 +84,41 @@ export async function reconcileGeneratedRun(root, { runId, apply = false, inspec
   if (!fs.existsSync(root)) return { root, action: 'absent' };
   if (!fs.existsSync(file)) return { root, action: 'skip', reason: 'unmarked entry' };
   try { return apply ? await withOwnedRunLock(root, reconcile, { recoverStale: true }) : reconcile(); }
-  catch (error) { return { root, action: 'skip', reason: String(error) }; }
+  catch (error) { return { root, ...failedRow(error, 'skip') }; }
+}
+
+async function reconcileScratchReceipt(parent, file, { apply, inspect }) {
+  try {
+    const receipt = JSON.parse(fs.readFileSync(file, 'utf8'));
+    if (typeof receipt.root !== 'string' || path.dirname(receipt.root) !== fs.realpathSync(parent)) {
+      return [{ file, action: 'skip', reason: 'disposition root is outside generated scratch storage' }];
+    }
+    const exists = !!fs.lstatSync(receipt.root, { throwIfNoEntry: false });
+    if (receipt.cleanup === 'completed' && !exists
+        || exists && (!receipt.generatedRecovery || !ownerIdle(receipt.generatedRecovery, receipt.root))) return [];
+    const reconcile = () => recoverOwnedRunDisposition(file, { apply, inspect });
+    return [apply ? await withOwnedRunLock(receipt.root, reconcile, { recoverStale: true }) : reconcile()];
+  } catch (error) {
+    // Acceptance settlement removes its own receipts, possibly since this one was listed.
+    if (!fs.lstatSync(file, { throwIfNoEntry: false })) return [];
+    return [{ file, ...failedRow(error) }];
+  }
 }
 
 /** Only explicitly disposable generated runs with a proven dead lifetime can be recovered. */
-export async function reconcileGeneratedScratch(parent, { apply = false, limit = 8, until = Date.now() + 5000, inspect = inspectRunConsumers } = {}) {
-  if (!fs.existsSync(parent)) return [];
-  const results = [];
-  const entries = fs.readdirSync(parent, { withFileTypes: true }).filter(entry => entry.isDirectory() && !entry.name.startsWith('.'));
-  const receipts = path.join(parent, '.receipts');
-  const recoveryFiles = fs.existsSync(receipts) ? fs.readdirSync(receipts).filter(name => name.endsWith('.json')).map(name => path.join(receipts, name)) : [];
-  const jobs = [...entries.map(entry => ({ root: path.join(parent, entry.name) })), ...recoveryFiles.map(file => ({ file }))];
-  const start = cursors.get(parent) ?? 0;
-  for (let index = 0; index < jobs.length; index++) {
-    if (results.length >= limit || Date.now() >= until) break;
-    const job = jobs[(start + index) % jobs.length];
-    cursors.set(parent, (start + index + 1) % jobs.length);
-    if (job.file) {
-      try {
-        const receipt = JSON.parse(fs.readFileSync(job.file, 'utf8'));
-        if (typeof receipt.root !== 'string' || path.dirname(receipt.root) !== fs.realpathSync(parent)) {
-          results.push({ file: job.file, action: 'skip', reason: 'disposition root is outside generated scratch storage' });
-          continue;
-        }
-        const exists = !!fs.lstatSync(receipt.root, { throwIfNoEntry: false });
-        if (receipt.cleanup === 'completed' && !exists
-            || exists && (!receipt.generatedRecovery || !ownerIdle(receipt.generatedRecovery, receipt.root))) continue;
-        const reconcile = () => recoverOwnedRunDisposition(job.file, { apply, inspect });
-        results.push(apply ? await withOwnedRunLock(receipt.root, reconcile, { recoverStale: true }) : reconcile());
-      } catch (error) { results.push({ file: job.file, action: 'cleanup-pending', reason: String(error) }); }
-      continue;
-    }
-    results.push(await reconcileGeneratedRun(job.root, { apply, inspect }));
-  }
-  return results;
+export function generatedScratchStorage(parent, { apply = false, inspect = inspectRunConsumers } = {}) {
+  return { name: `scratch/${path.basename(parent)}`, entries: () => {
+    if (!fs.existsSync(parent)) return [];
+    const receipts = path.join(parent, '.receipts');
+    return [
+      ...fs.readdirSync(parent, { withFileTypes: true }).filter(entry => entry.isDirectory() && !entry.name.startsWith('.'))
+        .map(({ name }) => ({ key: `run/${name}`, reconcile: async () => [await reconcileGeneratedRun(path.join(parent, name), { apply, inspect })] })),
+      ...(fs.existsSync(receipts) ? fs.readdirSync(receipts) : []).filter(name => name.endsWith('.json'))
+        .map(name => ({ key: `receipt/${name}`, reconcile: () => reconcileScratchReceipt(parent, path.join(receipts, name), { apply, inspect }) })),
+    ];
+  } };
+}
+
+export async function reconcileGeneratedScratch(parent, { until, ...options } = {}) {
+  return (await runStorageSlice([generatedScratchStorage(parent, options)], { until })).rows;
 }

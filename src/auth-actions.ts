@@ -6,18 +6,18 @@ import { resolveOperationalIssueRef } from "./ledger/operational-links.js";
 import { LEDGER_STORED_WORKER_STATUSES } from "./ledger/types.js";
 import { validateBriefingGroupPromotionCandidate } from "./feedback/briefing-groups.js";
 import { BriefingStoreError } from "./feedback/briefings.js";
-import { AUTH_REQUEST_ACTION_KINDS } from "./types.js";
+import { AUTH_REQUEST_ACTION_KINDS, STORED_AUTH_REQUEST_ACTION_KINDS } from "./types.js";
 import type {
   AuthRequest,
   AuthRequestAction,
   AuthRequestActionInput,
   AuthRequestActionKind,
   AuthRequestActionState,
+  StoredAuthRequestActionKind,
 } from "./types.js";
 import { parseJsonObject } from "./row-coerce.js";
 import { resolveId } from "./entity-refs.js";
 import { assertAcceptedReleaseAvailable } from '../scripts/accepted-release.mjs';
-import { recordedPreview } from '../scripts/preview-custody.mjs';
 
 /**
  * Whether a staged action must be withheld when convergence has not completed.
@@ -27,7 +27,7 @@ import { recordedPreview } from '../scripts/preview-custody.mjs';
  * new kind silently defaulting to "apply anyway". Withhold anything that
  * mutates canonical state a human would want to have converged first.
  */
-export const WITHHOLD_UNTIL_CONVERGED: Record<AuthRequestActionKind, boolean> = {
+export const WITHHOLD_UNTIL_CONVERGED: Record<StoredAuthRequestActionKind, boolean> = {
   comment_add: false,
   issue_close: true,
   issue_keep_open: true,
@@ -37,7 +37,7 @@ export const WITHHOLD_UNTIL_CONVERGED: Record<AuthRequestActionKind, boolean> = 
   checkpoint_add: false,
   link_add: false,
   briefing_group_promote: true,
-  preview_teardown: true,
+  preview_teardown: false,
 };
 
 const VALID_ACTION_KINDS: readonly AuthRequestActionKind[] = AUTH_REQUEST_ACTION_KINDS;
@@ -181,7 +181,7 @@ function updateAuthRequestActionLocked(
   now: number,
 ): AuthRequestAction {
   const existing = requireAuthAction(db, request.id, actionId);
-  const action = validateAuthActionForRequest(db, request, normalizeAuthActionInput(input), existing.id);
+  const action = validateAuthActionForRequest(db, request, normalizeAuthActionInput(input));
   db.prepare(
     `UPDATE auth_request_actions
      SET kind = ?, target_issue_ref = ?, payload = ?, target_digest = ?, updated_at = ?
@@ -202,15 +202,10 @@ function validateAuthActionForRequest(
   db: Db,
   request: AuthRequest,
   action: AuthRequestActionInput,
-  replacedActionId: string | null = null,
 ): AuthRequestActionInput {
   if (action.kind === 'checkpoint_add' && action.payload.kind === 'accepted-release') {
     const selection = action.payload.payload as { reference?: string } | undefined;
     assertAcceptedReleaseAvailable(selection?.reference ?? '');
-  }
-  if (action.kind === "preview_teardown") {
-    validatePreviewTeardown(db, request, String(action.payload.branch), replacedActionId);
-    return action;
   }
   if (action.kind !== "briefing_group_promote") return action;
   if (request.type !== "merge") {
@@ -235,23 +230,6 @@ function validateAuthActionForRequest(
       throw new AuthActionValidationError(error.message, error.status);
     }
     throw error;
-  }
-}
-
-/** A declared teardown names a branch's recorded preview, once per merge request. */
-function validatePreviewTeardown(db: Db, request: AuthRequest, branch: string, replacedActionId: string | null): void {
-  if (request.type !== "merge") {
-    throw new AuthActionValidationError("preview_teardown requires a merge auth request");
-  }
-  const declared = db.prepare(
-    `SELECT 1 FROM auth_request_actions
-     WHERE auth_request_id = ? AND kind = 'preview_teardown' AND json_extract(payload, '$.branch') = ? AND id IS NOT ?`,
-  ).get(request.id, branch, replacedActionId);
-  if (declared) {
-    throw new AuthActionValidationError(`preview_teardown is already declared for ${branch}`, 409);
-  }
-  if (!recordedPreview(branch)) {
-    throw new AuthActionValidationError(`no preview is recorded for ${branch}`, 404);
   }
 }
 
@@ -288,7 +266,7 @@ export function replaceAuthRequestActionsLocked(
       if (existing.ordinal !== index + 1) db.prepare("UPDATE auth_request_actions SET ordinal = ? WHERE id = ?").run(index + 1, existing.id);
       continue;
     }
-    const action = validateAuthActionForRequest(db, request, normalizeAuthActionInput(entry.input), existing.id);
+    const action = validateAuthActionForRequest(db, request, normalizeAuthActionInput(entry.input));
     update.run(index + 1, action.kind, action.target_issue_ref, JSON.stringify(action.payload),
       stagedTargetDigest(db, request, action), now, existing.id, request.id);
   }
@@ -386,9 +364,6 @@ function normalizePayload(kind: AuthRequestActionKind, payload: unknown): Record
         ),
         proposal_bundle_ref: requireNonEmptyString(record.proposal_bundle_ref, "proposal_bundle_ref"),
       };
-    case "preview_teardown":
-      rejectUnexpectedKeys(record, ["branch"], kind);
-      return { branch: requireNonEmptyString(record.branch, "branch").replace(/^refs\/heads\//, "") };
   }
 }
 
@@ -466,7 +441,7 @@ function resolveTargetDigest(
 function stagedTargetDigest(
   db: Db,
   request: AuthRequest,
-  action: { kind: AuthRequestActionKind; target_issue_ref: string; payload: Record<string, unknown> },
+  action: { kind: StoredAuthRequestActionKind; target_issue_ref: string; payload: Record<string, unknown> },
 ): string | null {
   const resolved = resolveTargetDigest(db, request, action.target_issue_ref);
   if (resolved.ok) return resolved.digest;
@@ -500,7 +475,7 @@ function mapAuthActionRow(row: Record<string, unknown>): AuthRequestAction {
   // valid kind. Refuse it here instead: the applier switches on this value to
   // decide what to write to the ledger, and the DB CHECK that makes such a row
   // unreachable today is not a reason for the reader to assume it.
-  if (!VALID_ACTION_KINDS.includes(kind as AuthRequestActionKind)) {
+  if (!STORED_AUTH_REQUEST_ACTION_KINDS.includes(kind as StoredAuthRequestActionKind)) {
     throw new AuthActionValidationError(
       `auth_request_actions row ${String(row.id)} has unknown kind '${kind}'`,
       500,
@@ -511,7 +486,7 @@ function mapAuthActionRow(row: Record<string, unknown>): AuthRequestAction {
     id: String(row.id),
     auth_request_id: String(row.auth_request_id),
     ordinal: Number(row.ordinal ?? 0),
-    kind: kind as AuthRequestActionKind,
+    kind: kind as StoredAuthRequestActionKind,
     target_issue_ref: String(row.target_issue_ref ?? ""),
     payload: parseJsonObject(row.payload),
     state: VALID_ACTION_STATES.includes(state) ? state : "failed",

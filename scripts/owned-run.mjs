@@ -74,7 +74,8 @@ function receiptDirectory(root) {
 }
 
 export function inspectRunConsumers(root) {
-  const result = spawnSync('lsof', ['-F', 'n', '+D', root], { encoding: 'utf8', timeout: 5_000 });
+  const target = fs.lstatSync(root, { throwIfNoEntry: false })?.isDirectory() === false ? [root] : ['+D', root];
+  const result = spawnSync('lsof', ['-F', 'n', ...target], { encoding: 'utf8', timeout: 5_000 });
   return consumerInspection(result);
 }
 

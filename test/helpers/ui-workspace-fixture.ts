@@ -1,3 +1,4 @@
+import { PREVIEW_INTERACTION_ROUTE } from '../../src/preview-interaction-route';
 import { registerArtifactFixtureHistory } from './artifact-resolution-fixtures';
 
 import { render as testingRender, screen, fireEvent, waitFor, cleanup, act, within } from '@testing-library/react';
@@ -373,6 +374,7 @@ export function appStartupFixtures(): FixtureHandler[] {
       } });
     } },
     { name: 'interface notes', method: 'GET', path: INTERFACE_NOTE_ROUTES.collection, respond: () => jsonFixture({ notes: [] }) },
+    { name: 'preview interaction', method: 'POST', path: PREVIEW_INTERACTION_ROUTE, respond: () => jsonFixture({ ok: true }) },
     { name: 'dashboard badges', method: 'GET', path: '/api/dashboard/badges', respond: () => jsonFixture({ auth: 3, briefing: 2, notifications: 1, projects: 0, incidents: 0, tasks: 0 }) },
     { name: 'app theme', method: 'GET', path: '/api/host-preferences/app-theme', respond: () => jsonFixture({ version: 1, key: 'app_theme', value: null, revision: 0 } satisfies AppThemePreference) },
     ...Object.values(USER_SETTING_KEYS).map(key => ({

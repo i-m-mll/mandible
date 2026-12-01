@@ -1,5 +1,8 @@
 import { execFile } from "node:child_process";
+import { existsSync } from "node:fs";
 import { promisify } from "node:util";
+
+import { previewPaths } from "../scripts/preview-custody.mjs";
 
 import type { Db } from "./db.js";
 import type { BranchKeptReason, BranchRemovalOutput } from "./notices/contract.js";
@@ -23,15 +26,19 @@ const KEPT_BY_TRASH_CODE: Readonly<Record<string, BranchKeptReason>> = {
   invalid_merge_target: "protected",
   current_worktree: "protected",
   app_managed_worktree: "app_managed",
-  preview_worktree_owned: "preview_running",
-  preview_custody_unavailable: "preview_running",
+  preview_in_use: "preview_in_use",
 };
 
-const RETRIED_KEPT_REASONS: ReadonlySet<BranchKeptReason> = new Set(["preview_running", "trash_refused"]);
-
 /** Kept branches whose blocker can clear without their owner; the daemon retries them. */
+export const RETRIED_KEPT_REASONS = ["preview_in_use", "trash_refused"] as const satisfies readonly BranchKeptReason[];
+
 export function isRetriedKeptBranch(entry: BranchRemoval): boolean {
-  return entry.result === "kept" && entry.reason !== null && RETRIED_KEPT_REASONS.has(entry.reason);
+  return entry.result === "kept" && RETRIED_KEPT_REASONS.some(reason => reason === entry.reason);
+}
+
+/** A branch kept for its preview is retried once that preview's root is gone. */
+export function awaitsPreviewDiscard(entry: BranchRemoval): boolean {
+  return entry.reason === "preview_in_use" && existsSync(previewPaths(entry.branch).root);
 }
 
 async function gitLines(cwd: string, args: string[]): Promise<string[]> {
@@ -110,6 +117,7 @@ export async function removeLandedBranch(
       reason: "merged",
       actor: "merge-finalizer",
       merged_into: landing.target,
+      inferred: true,
       issue_refs: [...landing.issueRefs],
     });
     return {

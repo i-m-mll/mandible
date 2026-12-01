@@ -9,29 +9,15 @@ The `mandible` command is a dispatcher that routes to subcommands. HTTP subcomma
 | `MANDIBLE_PORT` | Daemon backend port (default: `29420`) |
 | `MANDIBLE_BASE` | Daemon base URL (default: `https://app.mandible.localhost:19420`) |
 | `MANDIBLE_SESSION_ID` | Session ID of the process `mandible wrap` launched. Descendants inherit it, but it is a caller's own only when the nearest agent process above the caller (Claude, Codex or Antigravity) is the one that session's row records. A nested `claude -p` or `codex exec` treats it as unset and acts under its own provider session; with several providers' session variables present, the nearest agent's are kept |
-| `MANDIBLE_DB` | Database path (default: `~/.cache/mandible/mandible.db`) |
+| `MANDIBLE_DB` | Database path (default: `~/.mandible/mandible.db`) |
 
 ## Restart availability temporary failures
 
-Before uploading an operational mutation, the CLI checks a small versioned
-receipt under the Mandible cache root. A fresh, instance-matching self-merge
-receipt returns immediately with temporary-failure status (exit `75`, or `503`
-from capture helpers) and does not enter the ordinary HTTP retry loop.
+Before uploading an operational mutation, the CLI checks a small versioned receipt under the Mandible cache root. A fresh, instance-matching self-merge receipt returns immediately with temporary-failure status (exit `75`, or `503` from capture helpers) and does not enter the ordinary HTTP retry loop.
 
-Structured output uses `error: "mandible_restarting"`, `retryable: true`, and
-`request_sent: false`. The last field is emitted only because this check occurs
-before request upload. `phase` is `rebuilding` for the full admission-closed
-window or `shutdown` after the exact restart action begins. Available estimates
-include `retry_after_seconds` (or `eta_exceeded_seconds`), `average_seconds`, and
-`sample_count`. An absent, stale, malformed, future-version, or unrelated-instance
-receipt is ignored; it never turns arbitrary daemon unavailability into a known
-self-merge.
+Structured output uses `error: "mandible_restarting"`, `retryable: true`, and `request_sent: false`. The last field is emitted only because this check occurs before request upload. `phase` is `rebuilding` for the full admission-closed window or `shutdown` after the exact restart action begins. Available estimates include `retry_after_seconds` (or `eta_exceeded_seconds`), `average_seconds`, and `sample_count`. An absent, stale, malformed, future-version, or unrelated-instance receipt is ignored; it never turns arbitrary daemon unavailability into a known self-merge.
 
-The receipt keeps rebuild-start-to-ready, exact-shutdown-to-ready, and
-ready-to-warm samples separately. Only the first two can estimate blocking;
-`warm` remains diagnostic and never delays mutation readiness. A mutation whose
-body may already have reached a transport keeps its existing unknown-outcome,
-do-not-replay handling instead of being reclassified as `request_sent: false`.
+The receipt keeps rebuild-start-to-ready, exact-shutdown-to-ready, and ready-to-warm samples separately. Only the first two can estimate blocking; `warm` remains diagnostic and never delays mutation readiness. A mutation whose body may already have reached a transport keeps its existing unknown-outcome, do-not-replay handling instead of being reclassified as `request_sent: false`.
 
 ## Subcommands
 
@@ -148,16 +134,11 @@ mandible issue label rm <id> <label>
 
 Prefer `mandible issue report <id> --json` when an agent needs issue context for a handoff or planning pass. Agents remain responsible for synthesis and decisions; the CLI output is only a deterministic fact packet.
 
-Revision inspection commands are read-only. They expose stored snapshots and
-derived diffs; they do not restore, edit, or roll back issue descriptions or
-comments. Compatibility aliases `body-history` and `comment-history` are still
-accepted but are not the preferred command names.
+Revision inspection commands are read-only. They expose stored snapshots and derived diffs; they do not restore, edit, or roll back issue descriptions or comments. Compatibility aliases `body-history` and `comment-history` are still accepted but are not the preferred command names.
 
 ### mandible work-unit
 
-Policy-free ledger mechanism client for worktree and commit wrappers. These
-commands are Mandible-owned mechanism; worktree layout, branch naming, signing,
-and attribution policy belong to callers such as dotfiles.
+Policy-free ledger mechanism client for worktree and commit wrappers. These commands are Mandible-owned mechanism; worktree layout, branch naming, signing, and attribution policy belong to callers such as dotfiles.
 
 ```
 mandible work-unit claim --issue <id> --repo <repo> [--branch <branch>] [--parent-branch <branch>] [--kind solo|partition|integration] [--expected-generation N] [--parent-role-checkpoint C] [--session <id>] [--graceful]
@@ -179,9 +160,7 @@ mandible work-unit release --repo <repo> --branch <branch> --expected-generation
 
 ### mandible issue-file
 
-Resolve, read, or write the git-root `.issue` helper file. The format is
-newline-delimited issue refs; blank lines and `#` comments are ignored when
-reading.
+Resolve, read, or write the git-root `.issue` helper file. The format is newline-delimited issue refs; blank lines and `#` comments are ignored when reading.
 
 ```
 mandible issue-file path [cwd]
@@ -197,9 +176,7 @@ List active auth requests from the Mandible daemon.
 mandible auth list [options]
 ```
 
-The active queue includes pending, approved, executing, expired, failed, and
-recently resolved requests. Use this before submitting when a request may
-already exist but the request ID is unknown.
+The active queue includes pending, approved, executing, expired, failed, and recently resolved requests. Use this before submitting when a request may already exist but the request ID is unknown.
 
 **Options:**
 
@@ -220,33 +197,19 @@ Print one auth request, including its protected-base history audit.
 mandible auth show <request> [--json]
 ```
 
-Whenever Mandible reads a merge request's protected base (submission,
-candidate refresh, and approval), it walks the base's first-parent history
-back to the newest recorded Mandible merge into that repo and branch. Each
-commit above it must be signed with one of the operator's `ssh_key`
-credentials. Any other commit is listed with its short SHA, subject, and
-signer or "unsigned", as is a recorded Mandible merge that the branch no
-longer contains. The dashboard request view shows the same list.
+Whenever Mandible reads a merge request's protected base (submission, candidate refresh, and approval), it walks the base's first-parent history back to the newest recorded Mandible merge into that repo and branch. Each commit above it must be signed with one of the operator's `ssh_key` credentials. Any other commit is listed with its short SHA, subject, and signer or "unsigned", as is a recorded Mandible merge that the branch no longer contains. The dashboard request view shows the same list.
 
-The reviewed candidate binds its base, so the operator decides by approving
-or rejecting a request that shows the list. When approval itself establishes
-or moves the base and finds commits the request had not shown, approval
-refuses, names them, and stores them on the request; approving again after
-review proceeds.
+The reviewed candidate binds its base, so the operator decides by approving or rejecting a request that shows the list. When approval itself establishes or moves the base and finds commits the request had not shown, approval refuses, names them, and stores them on the request; approving again after review proceeds.
 
 ### mandible auth check
 
-Check whether a branch can merge cleanly against the target branch and the
-current pairwise-independent auth queue.
+Check whether a branch can merge cleanly against the target branch and the current pairwise-independent auth queue.
 
 ```
 mandible auth check [--branch <branch>] [--repo <name>] [--target <branch>] [--cwd <path>] [--json]
 ```
 
-The check is read-only: it verifies that no tracked worktree changes or
-in-progress merge state would be disturbed, then uses Git's merge-tree
-machinery without writing to the worktree. It reports target conflicts first,
-then the queued request that makes the candidate conflict in queue order.
+The check is read-only: it verifies that no tracked worktree changes or in-progress merge state would be disturbed, then uses Git's merge-tree machinery without writing to the worktree. It reports target conflicts first, then the queued request that makes the candidate conflict in queue order.
 
 ### mandible auth request
 
@@ -292,42 +255,19 @@ The script auto-detects:
 - Protected branch worktree path (from `git worktree list`)
 - Project key (the registered project of the cwd checkout; `--repo` must resolve to the same project)
 
-The daemon captures merge counts and the unified diff from the exact reviewed
-commits. The CLI displays the returned counts rather than computing a second
-set locally.
+The daemon captures merge counts and the unified diff from the exact reviewed commits. The CLI displays the returned counts rather than computing a second set locally.
 
 **Canonical change message:**
 
-`--message` / `--message-file` supply prose only: an outcome line, then `Why:`
-and an optional `Caveats:` section; all of it is the commit body. The CLI owns
-the rest of the template — the `Merge <branch>: <title>` subject from
-`--title`, and the `Verification:` section from `--verification`. A merge title
-over 72 characters, or one spanning lines, is refused rather than truncated.
-Authoring the Verification heading
-or a `#`-leading line is refused. Issue references and closure targets are
-separate structured fields; commit messages have no operational semantics.
+`--message` / `--message-file` supply prose only: an outcome line, then `Why:` and an optional `Caveats:` section; all of it is the commit body. The CLI owns the rest of the template — the `Merge <branch>: <title>` subject from `--title`, and the `Verification:` section from `--verification`. A merge title over 72 characters, or one spanning lines, is refused rather than truncated. Authoring the Verification heading or a `#`-leading line is refused. Issue references and closure targets are separate structured fields; commit messages have no operational semantics.
 
-Every merge request, including a `--supersedes` replacement, must carry the
-message and its verification text. The daemon refuses a merge request without
-them and names the missing flag, so no client can submit one.
+Every merge request, including a `--supersedes` replacement, must carry the message and its verification text. The daemon refuses a merge request without them and names the missing flag, so no client can submit one.
 
-The daemon validates canonical formatting and the Verification section.
-It then records the SHA-256 of the exact stored bytes
-and freezes both once the request leaves `pending`. `mandible auth merge`
-re-verifies that digest against the exact bytes it fetched, asserts they are
-already canonical, and commits them on every merge path, aborting rather than
-falling back. A request submitted before messages were required, and therefore
-carrying none, still merges with git's own default merge message.
+The daemon validates canonical formatting and the Verification section. It then records the SHA-256 of the exact stored bytes and freezes both once the request leaves `pending`. `mandible auth merge` re-verifies that digest against the exact bytes it fetched, asserts they are already canonical, and commits them on every merge path, aborting rather than falling back. A request submitted before messages were required, and therefore carrying none, still merges with git's own default merge message.
 
 **No separate spec:**
 
-Requests carry no spec, and `--spec` / `--spec-file` are unknown options. The
-change message states the request's intent. If something must be done by hand
-after the merge, say what it is and who does it under `Caveats:`. A substantial
-design belongs in a tracked document registered as an artifact and linked to
-the request's issue, where it is versioned and reviewable as a Briefing.
-Requests submitted before this rule keep their stored spec, which the approval
-page shows read-only.
+Requests carry no spec, and `--spec` / `--spec-file` are unknown options. The change message states the request's intent. If something must be done by hand after the merge, say what it is and who does it under `Caveats:`. A substantial design belongs in a tracked document registered as an artifact and linked to the request's issue, where it is versioned and reviewable as a Briefing. Requests submitted before this rule keep their stored spec, which the approval page shows read-only.
 
 **Pre-flight checks:**
 
@@ -341,11 +281,7 @@ The command returns once the request is submitted; exit 0 means submitted.
 
 **Submission interruption:**
 
-`mandible auth request` requires the daemon-owned preflight. If the daemon
-becomes unreachable after preflight but before submission is confirmed, the CLI
-exits 1 without executing anything and says to inspect the queue
-(`mandible auth list`) before retrying. There is no manual merge path:
-`mandible auth merge` refuses without an approved signed candidate.
+`mandible auth request` requires the daemon-owned preflight. If the daemon becomes unreachable after preflight but before submission is confirmed, the CLI exits 1 without executing anything and says to inspect the queue (`mandible auth list`) before retrying. There is no manual merge path: `mandible auth merge` refuses without an approved signed candidate.
 
 ### mandible auth watch
 
@@ -355,19 +291,9 @@ Wait for one auth request to settle and report its outcome.
 mandible auth watch <request> [--timeout <seconds>]
 ```
 
-Opens an authenticated POST stream at `/api/events/subscribe` and waits for the
-request's `auth:resolved` event, reading the request once the subscription is
-registered so an earlier resolution is still reported. It falls back to one
-authenticated status read if that connection closes. The timeout defaults to
-14400 seconds (4 hours). File transport has no event stream, so the command
-refuses there.
+Opens an authenticated POST stream at `/api/events/subscribe` and waits for the request's `auth:resolved` event, reading the request once the subscription is registered so an earlier resolution is still reported. It falls back to one authenticated status read if that connection closes. The timeout defaults to 14400 seconds (4 hours). File transport has no event stream, so the command refuses there.
 
-`auth watch` exits 0 only for `completed`.
-`pending`, `approved`, and `executing` remain in flight. Terminal failures,
-including `needs_rebase`, exit 1 with the recorded reason; `needs_rebase`
-instructs the caller to rebase and retry. Unknown statuses never report success.
-If the final status read is still in flight after SSE closes, the command
-reports that state and exits 1 without claiming delivery.
+`auth watch` exits 0 only for `completed`. `pending`, `approved`, and `executing` remain in flight. Terminal failures, including `needs_rebase`, exit 1 with the recorded reason; `needs_rebase` instructs the caller to rebase and retry. Unknown statuses never report success. If the final status read is still in flight after SSE closes, the command reports that state and exits 1 without claiming delivery.
 
 ### mandible auth merge
 
@@ -393,15 +319,9 @@ mandible auth merge <source-branch> --into <target>
 5. Moves the target branch to the signed commit by compare-and-swap and synchronizes the checkout without overwriting untracked collisions.
 6. Applies explicitly authorized structured issue closure actions.
 7. Closes issues declared in the auth request's `issue_closures` field.
-8. Cleans up merged branches and their worktrees through the trash service
-   (`mandible trash create --merged-into <target>`), which removes a branch
-    with no unique local bytes outright and keeps anything else in reversible
-    trash custody. See [trash custody](../trash-custody.md).
+8. Cleans up merged branches and their worktrees through the trash service (`mandible trash create --merged-into <target>`), which removes a branch with no unique local bytes outright and keeps anything else in reversible trash custody. See [trash custody](../trash-custody.md).
 
-Mandible's core merge preflight does not call user dotfiles scripts. Local
-conventions such as worktree symlink hygiene belong in explicit policy hooks
-or repo-local workflow configuration, separate from the merge-cleanliness
-predicate.
+Mandible's core merge preflight does not call user dotfiles scripts. Local conventions such as worktree symlink hygiene belong in explicit policy hooks or repo-local workflow configuration, separate from the merge-cleanliness predicate.
 
 ### mandible logs
 

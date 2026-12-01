@@ -5,12 +5,16 @@ import SqliteDatabase from '../src/sqlite.ts';
 import { withInstallationGatewayLock } from './lifecycle-lock.mjs';
 import { saveOwnedMetadata } from './owned-run.mjs';
 import { isPortOpen } from './preview-port.mjs';
+import { localCaPaths } from './local-ca-trust.mjs';
 
 const fields = ['instance_id', 'installation_id', 'role', 'public_origin', 'backend_origin', 'backend_generation', 'effect_ceiling_json', 'writable_roots_json'];
 const tuple = row => row ? Object.fromEntries(fields.map(key => [key, row[key]])) : null;
 const originPort = origin => { try { return Number(new URL(origin).port) || null; } catch { return null; } };
-/** Preview registration waits for a concurrent holder of the gateway lock; each hold is one reconciliation and gateway reload. */
-const GATEWAY_WAIT_MS = 60_000;
+/** How long every caller but the daemon's storage pass waits for the gateway lock. */
+export const GATEWAY_WAIT_MS = 60_000;
+
+/** The name the gateway serves a preview instance under. */
+export const previewHost = instanceId => `${instanceId}.mandible.localhost`;
 
 export function previewRegistration(env) {
   return { instance_id: env.MANDIBLE_INSTANCE_ID, installation_id: env.MANDIBLE_INSTALLATION_ID,
@@ -19,47 +23,40 @@ export function previewRegistration(env) {
     writable_roots_json: env.MANDIBLE_WRITABLE_ROOTS };
 }
 
-export async function retirePreviewRegistration({ home, runId, registrations, reload }) {
-  return withInstallationGatewayLock(home, async token => {
-    const known = registrations.filter(Boolean).map(tuple);
-    const target = known[0];
-    if (!target || target.role !== 'preview' || !/^preview-[a-f0-9]+$/.test(target.instance_id)) throw new Error('Exact owned preview registration required');
-    const file = path.join(home, 'config/local-sessions/preview-bindings', `${target.instance_id}.json`);
-    const binding = JSON.parse(fs.readFileSync(file, 'utf8'));
-    if (binding.runId !== runId || !['pending', 'registered', 'retired'].includes(binding.state)
-      || !known.some(row => isDeepStrictEqual(row, binding.registration))
-      || binding.state === 'pending' && binding.desired !== null && !isDeepStrictEqual(binding.desired, binding.registration)) {
-      throw new Error('Failed refresh registration custody differs from its recorded intent');
+/**
+ * Remove a preview instance's registration, gateway block and binding, and then
+ * the certificate and key the gateway stored for its host. The caller holds the
+ * gateway lock, whose token is `token`, and the lifecycle lock of the instance's
+ * root, so no other run can hold its registration. The pending binding outlives
+ * the row until the gateway has reloaded, so a failed reload is repeated by the
+ * next call.
+ */
+export async function discardPreviewRegistration({ home, instanceId, reload, token }) {
+  const { authorityDir, storageRoot } = localCaPaths(home);
+  const bindings = path.join(authorityDir, 'preview-bindings');
+  const file = path.join(bindings, `${instanceId}.json`);
+  const sessions = path.join(authorityDir, 'sessions.db');
+  let row = null;
+  if (fs.existsSync(sessions)) {
+    const db = new SqliteDatabase(sessions, { readonly: true, fileMustExist: true });
+    try { row = tuple(db.prepare('SELECT * FROM instance_registrations WHERE instance_id = ?').get(instanceId)); }
+    finally { db.close(); }
+  }
+  if (row && row.role !== 'preview') throw new Error(`Registration ${instanceId} is not a preview; refusing to remove it`);
+  if (row || fs.existsSync(file)) {
+    fs.mkdirSync(bindings, { recursive: true });
+    if (fs.lstatSync(bindings).isSymbolicLink()) throw new Error('Invalid preview registration custody path');
+    saveOwnedMetadata(file, { registration: row, state: 'pending', desired: null });
+    if (row) {
+      const db = new SqliteDatabase(sessions, { fileMustExist: true });
+      try { db.prepare("DELETE FROM instance_registrations WHERE instance_id = ? AND role = 'preview'").run(instanceId); }
+      finally { db.close(); }
     }
-    return reconcilePreviewRegistrationLocked({ home, runId, expected: binding.registration, desired: null, reload }, token);
-  }, { waitMs: GATEWAY_WAIT_MS });
-}
-
-/** Adopt an existing serving tuple without changing or reloading its route. */
-export async function withLegacyPreviewRegistration({ home, runId, registration }, operation) {
-  const authority = path.join(home, 'config', 'local-sessions');
-  if (fs.readFileSync(path.join(home, 'config', 'client-auth', 'authority-id'), 'utf8').trim() !== registration.installation_id) throw new Error('Preview installation authority changed');
-  return withInstallationGatewayLock(home, async () => {
-    const bindings = path.join(authority, 'preview-bindings');
-    if (!/^preview-[a-f0-9]+$/.test(registration.instance_id)
-      || fs.existsSync(bindings) && fs.lstatSync(bindings).isSymbolicLink()) throw new Error('Invalid preview registration custody path');
-    const file = path.join(bindings, `${registration.instance_id}.json`);
-    if (fs.existsSync(file) && (!fs.lstatSync(file).isFile() || fs.lstatSync(file).isSymbolicLink())) throw new Error('Preview registration binding is not an exact regular file');
-    const binding = fs.existsSync(file) ? JSON.parse(fs.readFileSync(file, 'utf8')) : null;
-    const db = new SqliteDatabase(path.join(authority, 'sessions.db'), { readonly: true, fileMustExist: true });
-    try {
-      const current = tuple(db.prepare('SELECT * FROM instance_registrations WHERE instance_id = ?').get(registration.instance_id));
-      if (!isDeepStrictEqual(current, tuple(registration))) throw new Error('Legacy preview registration identity changed');
-      if (binding && (binding.runId !== runId || binding.state !== 'registered'
-        || !isDeepStrictEqual(binding.registration, current))) throw new Error('Legacy preview registration belongs to another acquisition');
-    } finally { db.close(); }
-    return operation(() => {
-      if (!binding) {
-        fs.mkdirSync(bindings, { recursive: true });
-        saveOwnedMetadata(file, { runId, registration: tuple(registration), state: 'registered', adoptedAt: new Date().toISOString() });
-      }
-    });
-  }, { waitMs: GATEWAY_WAIT_MS });
+    await reload(token);
+    fs.rmSync(file);
+  }
+  // Caddy drops the host from its certificate cache before a reload returns, so it neither serves nor rewrites these.
+  fs.rmSync(path.join(storageRoot, 'certificates', 'local', previewHost(instanceId)), { recursive: true, force: true });
 }
 
 export async function reconcilePreviewRegistration(options) {

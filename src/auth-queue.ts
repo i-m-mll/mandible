@@ -121,7 +121,8 @@ import {
 } from "./auth-recompute-refusal.js";
 import { canonicalRepoKeyForPath, observeRepoIdentities, RepoIdentityReadSetChanged, requestRepoMatcher, type RepoIdentityObservation, type RequestRepoMatcher } from "./repo-identity.js";
 import { REMOVE_MERGED_BRANCHES_STEP } from "./notices/contract.js";
-import { checkoutTopLevel, isRetriedKeptBranch, listLandedBranches, removeLandedBranch, type BranchRemoval, type MergeLanding } from "./merged-branch-removal.js";
+import { RETRIED_KEPT_REASONS, awaitsPreviewDiscard, checkoutTopLevel, isRetriedKeptBranch, listLandedBranches, removeLandedBranch, type BranchRemoval, type MergeLanding } from "./merged-branch-removal.js";
+import { findMissingWorktrees, previewLedgerRefusal } from "../scripts/preview-custody.mjs";
 import { branchHasOwnCommits } from "./trash-service.js";
 import {
   auditProtectedBase,
@@ -135,7 +136,6 @@ import type { ConversationSource } from "./parsers/types.js";
 import { getDaemonLogger } from "./daemon-log.js";
 import { getDb } from "./db.js";
 import { resolveId, shortRef } from "./entity-refs.js";
-import { tearDownDeclaredPreview, type DeclaredTeardownOutcome } from "./declared-preview-teardown.js";
 import type { RestartAvailabilityLifecycle } from "./restart-availability.js";
 import {
   applyAuthRequestLedgerCompletion,
@@ -185,7 +185,7 @@ import { appendAuthLifecycleEvent, listAuthLifecycleEvents, authRequestInitiatin
 import { authRequestHasRetryableStatus, authRequestCanRepeatExecution } from "./auth-retry.js";
 import { acceptedReleaseSelection, bindAcceptedRelease } from "./accepted-release-selection.js";
 import { LegacyAcceptanceEvidenceMissing } from "../scripts/accepted-release.mjs";
-import { GeneratedStorageMaintenance } from './generated-storage.js';
+import { GeneratedStorageMaintenance, generatedStorageSliceRunner } from './generated-storage.js';
 import { GeneratedStorageIncident } from './generated-storage-incident.js';
 import { retireFailedDelivery } from './failed-delivery-retirement.js';
 import { authPublicationSnapshot, authRequestSnapshot, authSnapshotDigest } from "./auth-request-snapshot.js";
@@ -203,7 +203,7 @@ import type {
   AuthLifecycleActor,
   AuthRequestAction,
   AuthRequestActionInput,
-  AuthRequestActionKind,
+  StoredAuthRequestActionKind,
   AuthRequestInput,
   AuthRequestLifecycleEvent,
   AuthRequestOutcome,
@@ -444,7 +444,10 @@ export type IssueAccountingPreview =
   | { ok: true; issue_accounting: IssueAccounting }
   | { ok: false; issue_accounting: IssueAccounting; refusals: IssueAccountingRefusal[]; message: string };
 
-function isIssueDecision(kind: AuthRequestActionKind): boolean {
+/** What asks for branch removals: one merge, the idle tick, or a storage pass that discarded a preview. */
+type BranchRemovalScope = { merge: AuthRequest } | "sweep" | "discarded-preview";
+
+function isIssueDecision(kind: StoredAuthRequestActionKind): boolean {
   return kind === "issue_close" || kind === "issue_keep_open";
 }
 
@@ -854,7 +857,7 @@ export class AuthQueue {
   }
 
   private async startRecovery(): Promise<void> {
-    this.generatedStorage?.enqueue();
+    this.generatedStorage?.start();
     this.watchRuntimeHandoffCompletion();
     await this.reconcileRuntimeHandoffs();
     if (this.disposed || !this.isDbOpen()) return;
@@ -1319,7 +1322,6 @@ export class AuthQueue {
         // whose finalizers never completed, but only when the queue is idle so
         // the 30 s tick never piles work onto an already-busy queue.
         if (this.finalizerQueue.idle) {
-          this.generatedStorage?.enqueue();
           (await this.sweepSuccessfulMergeFinalizers());
           void this.removeBranches("sweep");
           // Issue fbf2a58 — periodic backstop for merges whose finalization was
@@ -1376,9 +1378,20 @@ export class AuthQueue {
   /** Daemon incidents this queue raised and resolves once their condition clears. */
   private generatedStorageMaintenance(): GeneratedStorageMaintenance {
     const incident = new GeneratedStorageIncident(this.db, authLog);
-    return new GeneratedStorageMaintenance(getMandibleHome(), this.db.name, pass => {
+    const cache = join(getUserHome(), '.cache', 'mandible');
+    const previews = join(cache, 'previews');
+    const binding = { home: getMandibleHome(), db: this.db.name };
+    const refusal = previewLedgerRefusal({ base: previews, home: binding.home, ledger: binding.db });
+    if (refusal) authLog('warn', 'preview_retention_disabled', { subsystem: 'auth', reason: refusal });
+    const runSlice = generatedStorageSliceRunner({ ...binding, cache, previews: refusal === null });
+    return new GeneratedStorageMaintenance(runSlice, pass => {
+      if (pass.rows.some(({ storage, action }) => storage === 'previews' && action === 'discard')) void this.removeBranches('discarded-preview');
       const found = incident.observe(pass);
+      authLog('info', 'generated_storage_pass', { subsystem: 'auth', outcome: pass.outcome, slices: pass.slices, interrupted: pass.interrupted, duration_ms: pass.durationMs });
       if (found) authLog('warn', 'generated_storage_cleanup_pending', { subsystem: 'auth', ...found });
+    }, refusal ? null : {
+      find: () => findMissingWorktrees(previews),
+      failed: error => authLog('error', 'preview_worktree_check_failed', { subsystem: 'auth', error: errorMessage(error) ?? String(error) }),
     });
   }
 
@@ -1420,7 +1433,7 @@ export class AuthQueue {
     this.handoffCompletionWatcher?.close(); this.handoffCompletionWatcher = null;
     await Promise.allSettled([
       this.startupRecovery, this.pendingReconciliation, this.restartQueueDispatch, ...this.phaseRuns, ...this.observations, ...this.queuedAdmissions,
-      this.finalizerQueue.drain(), this.acceptanceRuns?.stop(), this.generatedStorage?.stop(), ...this.previewTeardowns.values(),
+      this.finalizerQueue.drain(), this.acceptanceRuns?.stop(), this.generatedStorage?.stop(),
     ]);
   }
 
@@ -3231,7 +3244,7 @@ export class AuthQueue {
   }
 
   /** Whether an action edit changes the issue decisions of a request that accounted for the issues it lands. */
-  private editsIssueDecisions(request: AuthRequest, kinds: Array<AuthRequestActionKind | null>): boolean {
+  private editsIssueDecisions(request: AuthRequest, kinds: Array<StoredAuthRequestActionKind | null>): boolean {
     return Boolean(request.issue_accounting) && kinds.some((kind) => kind !== null && isIssueDecision(kind));
   }
 
@@ -3264,7 +3277,7 @@ export class AuthQueue {
     };
     const decidedIssue = decision && isIssueDecision(decision.kind) ? issueOf(decision.target_issue_ref) : null;
     const rows = listAuthRequestActions(this.db, request.id);
-    const entries: Array<{ id: string | null; input: AuthRequestActionInput }> = [];
+    const entries: Array<{ id: string | null; input: Pick<AuthRequestAction, "kind" | "target_issue_ref" | "payload"> }> = [];
     const undecided = new Set<string>();
     let slot: { index: number; id: string } | null = null;
     for (const row of rows) {
@@ -3293,7 +3306,7 @@ export class AuthQueue {
     const staged = await this.stageIssueDecisions({
       repo: request.repo ?? null, cwd: request.cwd, target_repo_root: request.target_repo_root ?? null,
       baseSha: request.merge_preflight_base_sha, headSha: request.merge_head_sha, ownIssueId: custody?.ledger_issue_id ?? null,
-    }, entries.filter((entry) => !derivedClosure(entry)).map((entry) => entry.input));
+    }, entries.filter((entry) => !derivedClosure(entry)).map((entry) => entry.input as AuthRequestActionInput));
     const syntax = this.decisionEditSyntax(request);
     if (!staged.ok) throw accountingRefusal(staged, syntax);
     const stillClosing = derivedClosures(staged.accounting).filter((issue) => undecided.has(issue.issue_id));
@@ -3345,9 +3358,9 @@ export class AuthQueue {
     return `Request ${ref}'s closures and remainders are its issue_close and issue_keep_open actions, which its requester changes with mandible auth action add|edit|rm ${ref}; what it merges changes only by superseding.`;
   }
 
-  private stagedActionKind(request: AuthRequest, actionId: string): AuthRequestActionKind | null {
+  private stagedActionKind(request: AuthRequest, actionId: string): StoredAuthRequestActionKind | null {
     const row = this.db.prepare("SELECT kind FROM auth_request_actions WHERE auth_request_id = ? AND id = ?").get(request.id, actionId) as
-      { kind: AuthRequestActionKind } | undefined;
+      { kind: StoredAuthRequestActionKind } | undefined;
     return row?.kind ?? null;
   }
 
@@ -7906,14 +7919,15 @@ export class AuthQueue {
   private branchRemovalsStopping = false;
 
   /**
-   * Remove pending branches and retry those kept for a running preview or a
-   * trash refusal, each checkout root in its own runner, so one slow removal
-   * holds up no other repository. A merge kicks the runner of its own
-   * checkout. The idle maintenance tick sweeps every checkout: it is the crash
+   * Remove pending branches and retry those kept for a preview that has since
+   * been discarded or a trash refusal, each checkout root in its own runner, so
+   * one slow removal holds up no other repository. A merge kicks the runner of
+   * its own checkout, and a storage pass that discarded a preview kicks every
+   * one; a preview discarded by anything else is met by the sweep. The idle maintenance tick sweeps every checkout: it is the crash
    * backstop, it also retries `failed` branches, and only its passes count
    * toward failing a checkout the runner cannot reach.
    */
-  private removeBranches(scope: { merge: AuthRequest } | "sweep"): Promise<void> {
+  private removeBranches(scope: BranchRemovalScope): Promise<void> {
     if (!this.allowExternalEffects || this.disposed || this.branchRemovalsStopping) return Promise.resolve();
     const removal = this.dispatchBranchRemovals(scope)
       .catch(error => { if (!this.disposed) authLog("warn", "auth_branch_removal_failed", { subsystem: "auth", error: errorMessage(error) }); })
@@ -7922,12 +7936,12 @@ export class AuthQueue {
     return removal;
   }
 
-  private async dispatchBranchRemovals(scope: { merge: AuthRequest } | "sweep"): Promise<void> {
+  private async dispatchBranchRemovals(scope: BranchRemovalScope): Promise<void> {
     const finishObservation = this.beginObservation();
     try {
       const sweep = scope === "sweep";
       const roots = new Set<string>();
-      for (const request of sweep ? this.branchRemovalRequests(true) : [scope.merge]) {
+      for (const request of typeof scope === "string" ? this.branchRemovalRequests(sweep) : [scope.merge]) {
         const root = await this.mergeCheckoutRoot(request, sweep);
         if (root) roots.add(root);
       }
@@ -7982,9 +7996,9 @@ export class AuthQueue {
              WHERE json_extract(branch.value, '$.result') = 'pending'
                 OR (? AND json_extract(branch.value, '$.result') = 'failed')
                 OR (json_extract(branch.value, '$.result') = 'kept'
-                    AND json_extract(branch.value, '$.reason') IN ('preview_running', 'trash_refused')))
+                    AND json_extract(branch.value, '$.reason') IN (${RETRIED_KEPT_REASONS.map(() => "?").join(", ")})))
         ORDER BY created_at`,
-    ).all(sweep ? 1 : 0) as Record<string, unknown>[]).map(mapRow);
+    ).all(sweep ? 1 : 0, ...RETRIED_KEPT_REASONS) as Record<string, unknown>[]).map(mapRow);
   }
 
   private async mergeCheckoutRoot(request: AuthRequest, sweep: boolean): Promise<string | null> {
@@ -8052,6 +8066,7 @@ export class AuthQueue {
       if (!entry || !branches) continue;
       for (const [index, branch] of branches.entries()) {
         if (branch.result !== "pending" && !isRetriedKeptBranch(branch) && !(sweep && branch.result === "failed")) continue;
+        if (awaitsPreviewDiscard(branch)) continue;
         if (this.branchRemovalsHalted()) return;
         const next = await this.removeLandedBranch(request, landing, branch);
         if (JSON.stringify(next) === JSON.stringify(branch)) continue;
@@ -8566,7 +8581,6 @@ export class AuthQueue {
     // deferred actions (comments, worker status, labels) record what happened
     // and still run before convergence completes.
     const withheld: string[] = [];
-    let teardownsDue = false;
     const supersededBy = this.convergenceForRequest(request.id).superseded_by;
     await forEachInEventLoopSlices(actions, (snapshot) => {
       guard();
@@ -8603,7 +8617,7 @@ export class AuthQueue {
         }
       }
       if (action.kind === "preview_teardown") {
-        teardownsDue = true;
+        this.recordActionOutcome(action.id, "skipped_stale", "Previews are discarded without a declaration.", null);
         return;
       }
       try {
@@ -8634,7 +8648,6 @@ export class AuthQueue {
         });
       }
     });
-    if (teardownsDue) this.startPreviewTeardowns(request);
     if (withheld.length > 0) {
       authLog("info", "auth_issue_closures_withheld", {
         subsystem: "auth",
@@ -8792,7 +8805,7 @@ export class AuthQueue {
         break;
       }
       case "preview_teardown":
-        throw new Error("preview_teardown runs in the request's teardown runner, not in a ledger transaction");
+        throw new Error("preview_teardown is not applied");
       case "briefing_group_promote": {
         if (!request.merge_head_sha) {
           throw new Error("Completed merge request is missing its exact merge head");
@@ -8841,46 +8854,6 @@ export class AuthQueue {
       applied_at: null,
       outcome_detail: null,
     }));
-  }
-
-  private readonly previewTeardowns = new Map<string, Promise<void>>();
-
-  /**
-   * Hand a completed merge's staged teardown declarations to its one runner.
-   * Only an instance with external effects tears previews down; a preview's
-   * copy of the ledger leaves the actions staged.
-   */
-  private startPreviewTeardowns(request: AuthRequest): void {
-    if (!this.allowExternalEffects || this.disposed || this.previewTeardowns.has(request.id)) return;
-    const run = this.runPreviewTeardowns(request)
-      .catch(error => { if (!this.disposed) authLog("warn", "auth_preview_teardown_failed", { subsystem: "auth", auth_request_id: request.id, error: errorMessage(error) }); })
-      .finally(() => { this.previewTeardowns.delete(request.id); });
-    this.previewTeardowns.set(request.id, run);
-  }
-
-  /**
-   * Tear down each declared preview in order and record its outcome, then
-   * retry the branches kept for a running preview. A teardown interrupted by
-   * disposal records nothing, so the next start runs it again.
-   */
-  private async runPreviewTeardowns(request: AuthRequest): Promise<void> {
-    const mergeSha = extractSuccessfulMergeCommitSha(request.output)?.slice(0, 8) ?? "an unrecorded commit";
-    const summary = `Merged by auth ${shortRef(this.db, "auth_request", request.id)} as ${mergeSha}`;
-    let landing: MergeLanding | null = null;
-    for (const action of listAuthRequestActions(this.db, request.id)) {
-      if (action.kind !== "preview_teardown" || action.state !== "staged") continue;
-      let outcome: DeclaredTeardownOutcome;
-      try {
-        landing ??= await this.mergeLanding(request);
-        outcome = await tearDownDeclaredPreview(landing, String(action.payload.branch), summary, this.phaseAbort.signal);
-      } catch (error) {
-        if (this.disposed) return;
-        outcome = { state: "failed", detail: (error instanceof Error ? error.message : String(error)).split(/\r?\n/, 1)[0] ?? "" };
-      }
-      if (this.disposed || !this.isDbOpen()) return;
-      this.recordActionOutcome(action.id, outcome.state, outcome.detail, outcome.state === "applied" ? this.now() : null);
-    }
-    await this.removeBranches({ merge: request });
   }
 
   private recordActionOutcome(
@@ -9830,7 +9803,7 @@ function canSupersedeStatus(status: AuthRequestStatus): boolean {
   return status === "pending" || status === "returned";
 }
 
-function supersessionActionKey(action: Pick<AuthRequestActionInput, "kind" | "target_issue_ref" | "payload">): string {
+function supersessionActionKey(action: Pick<AuthRequestAction, "kind" | "target_issue_ref" | "payload">): string {
   return JSON.stringify([action.kind, action.target_issue_ref, action.payload]);
 }
 

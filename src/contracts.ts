@@ -582,9 +582,11 @@ export const AUTH_REQUEST_ACTION_KINDS = [
   "checkpoint_add",
   "link_add",
   "briefing_group_promote",
-  "preview_teardown",
 ] as const;
 export type AuthRequestActionKind = (typeof AUTH_REQUEST_ACTION_KINDS)[number];
+/** Every kind a stored action may have. One that can no longer be staged stays readable, and is never applied. */
+export const STORED_AUTH_REQUEST_ACTION_KINDS = [...AUTH_REQUEST_ACTION_KINDS, "preview_teardown"] as const;
+export type StoredAuthRequestActionKind = (typeof STORED_AUTH_REQUEST_ACTION_KINDS)[number];
 export type AuthRequestActionState = "staged" | "applied" | "failed" | "skipped_stale" | "skipped_held" | "vetoed";
 
 /** Issue 9395f25 — an issue a merge request lands, by short ref. */
@@ -629,7 +631,8 @@ export type AuthRequestActionInput = {
   payload: Record<string, unknown>;
 };
 
-export type AuthRequestAction = AuthRequestActionInput & {
+export type AuthRequestAction = Omit<AuthRequestActionInput, "kind"> & {
+  kind: StoredAuthRequestActionKind;
   request_origin?: import("./request-origin.js").RequestOrigin | null;
   id: string;
   auth_request_id: string;

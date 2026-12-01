@@ -23,7 +23,10 @@ import { createLedgerIssue, migratedMemoryDb } from "./helpers/ledger-fixtures.j
 import { currentHolds } from "../src/landed-issues.js";
 import { waitUntil } from "./helpers/wait-until.js";
 import { useCommandProbe } from "./helpers/event-loop-blocking.js";
-import { createOwnedRun, saveOwnedMetadata, finalizeOwnedRun } from "../scripts/owned-run.mjs";
+import { holdLock } from "./helpers/lock-holder.js";
+import { launchPreview } from "./helpers/preview-fixture.js";
+import { expectPrivatePaths } from "./helpers/private-paths.js";
+import { testRuntimeRoot } from "./helpers/runtime-isolation.js";
 import { previewPaths } from "../scripts/preview-custody.mjs";
 
 function git(cwd: string, args: string[]): string {
@@ -53,6 +56,9 @@ describe.sequential("trash custody", () => {
   beforeEach(() => {
     tempDir = fs.mkdtempSync(path.join(os.tmpdir(), "mandible-trash-"));
     vi.stubEnv("MANDIBLE_PREVIEW_BASE_DIR", path.join(tempDir, "preview-cache"));
+    vi.stubEnv("MANDIBLE_HOME", path.join(tempDir, "mandible-home"));
+    vi.stubEnv("MANDIBLE_DB", path.join(tempDir, "mandible-home", "mandible.db"));
+    expectPrivatePaths(process.env.MANDIBLE_DB!, tempDir, testRuntimeRoot);
     repoRoot = path.join(tempDir, "repo");
     featureWorktree = path.join(repoRoot, "worktrees", "feature-trash");
     fs.mkdirSync(repoRoot, { recursive: true });
@@ -670,28 +676,38 @@ describe.sequential("trash custody", () => {
     expect(fs.existsSync(path.join(outside, "restored"))).toBe(false);
   });
 
-  it("preserves an ancestry-merged preview until its owned lifecycle is finalized", async () => {
+  it("discards the branch's preview with it, but not debris or another repository's preview at its root", async () => {
     landFeatureCommit();
-    const { root, metadata } = previewPaths("feature/trash");
-    fs.mkdirSync(root, { recursive: true });
-    const ownership = createOwnedRun({ root, instanceId: "preview-fixture", project: projectId, workUnit: "resolved-unit",
-      outputs: [], disposable: true });
-    ownership.state = "active";
-    saveOwnedMetadata(metadata, { branch: "feature/trash", worktree: featureWorktree, ownership });
+    const { root } = previewPaths("feature/trash");
     const request = { project: "trash-test", branch: "feature/trash", reason: "merged" as const, merged_into: "main" };
-    await expect(trashBranch(db, request)).rejects.toMatchObject({ code: "preview_worktree_owned" });
-    expect(fs.existsSync(featureWorktree)).toBe(true);
-    expect(await listTrashEntries(db)).toEqual([]);
-    const finalized = finalizeOwnedRun(metadata, { expectedRevision: ownership.revision, outcome: "assessed", summary: "Preview review complete",
-      inspect: () => ({ idle: true }) });
-    const receiptFile = finalized.ownership.receipt;
-    const receiptBytes = fs.readFileSync(receiptFile, "utf8");
-    fs.writeFileSync(receiptFile, JSON.stringify({ ...JSON.parse(receiptBytes), manifestDigest: "changed" }));
-    await expect(trashBranch(db, request)).rejects.toMatchObject({ code: "preview_worktree_owned" });
-    expect(fs.existsSync(featureWorktree)).toBe(true);
-    fs.writeFileSync(receiptFile, receiptBytes);
+    const preview = await launchPreview({ root, branch: "feature/trash", worktree: featureWorktree });
+
+    const holder = await holdLock({ root });
+    await expect(trashBranch(db, request)).rejects.toMatchObject({ code: "preview_unsettled" });
+    await holder.release();
+    expect(fs.existsSync(featureWorktree) && preview.running()).toBe(true);
+
+    expect((await trashBranch(db, request)).result).toBe("removed");
+    expect([fs.existsSync(featureWorktree), fs.existsSync(root), preview.running()]).toEqual([false, false, false]);
+
+    const branchAgain = () => {
+      git(repoRoot, ["worktree", "add", "-b", "feature/trash", featureWorktree, "main"]);
+      git(featureWorktree, ["commit", "--allow-empty", "-m", "again"]);
+      git(repoRoot, ["merge", "--ff-only", "feature/trash"]);
+    };
+    branchAgain();
+    fs.mkdirSync(root);
+    expect((await trashBranch(db, request)).result).toBe("removed");
+    expect(fs.existsSync(root)).toBe(true);
+    fs.rmSync(root, { recursive: true });
+
+    branchAgain();
+    const other = path.join(tempDir, "other");
+    git(tempDir, ["init", other]);
+    const foreign = await launchPreview({ root, branch: "feature/trash", worktree: other });
     expect((await trashBranch(db, request)).result).toBe("removed");
     expect(fs.existsSync(featureWorktree)).toBe(false);
+    expect(foreign.running() && fs.existsSync(root)).toBe(true);
   });
 
   it("preserves Mandible docs and Codex app-managed worktrees at the public service boundary", async () => {

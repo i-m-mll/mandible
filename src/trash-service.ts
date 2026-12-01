@@ -11,7 +11,8 @@ import { listProjects, resolveProjectRef, resolveProjectRefAsync, type RegistryC
 import { withRepoMaintenancePaused } from "./repo-maintenance.js";
 import { sweepStaged, withStagedRemoval } from "./staged-deletion.js";
 import { isPreservedAppWorktreePath } from "./worktree-preservation.js";
-import { withPreviewLifecycle, previewWorktreeCustodyReason } from "../scripts/preview-custody.mjs";
+import { peekPreview, previewPaths, previewServesBranch, withPreviewLifecycle } from "../scripts/preview-custody.mjs";
+import { discardBranchPreview } from "./branch-preview.js";
 import { parseJsonObject } from "./row-coerce.js";
 import { mutateWorkUnit } from "./work-unit-history.js";
 import {
@@ -67,6 +68,12 @@ export interface TrashCreateInput {
   checkout_root?: string;
   retention_days?: number;
   merged_into?: string;
+  /**
+   * The removal was inferred rather than asked for by the branch's name, so a
+   * preview that the retention function keeps holds the branch. Otherwise the
+   * branch's preview is discarded with it.
+   */
+  inferred?: boolean;
 }
 
 export interface TrashRestoreInput {
@@ -896,20 +903,26 @@ export async function trashBranch(
   now = Date.now(),
 ): Promise<TrashRemoval> {
   if (!input.project?.trim()) throw new TrashServiceError("project is required", "missing_project");
+  if (!input.branch?.trim()) throw new TrashServiceError("branch is required", "missing_branch");
   const project = await resolveProject(db, input.project);
-  return serializedInProject(project.id, async () => {
-    let entered = false;
-    try {
-      return await withPreviewLifecycle(input.branch, () => { entered = true; return trashBranchNow(db, input, now, project); });
-    } catch (error) {
-      if (entered || error instanceof TrashServiceError) throw error;
-      throw new TrashServiceError(`preview custody check failed: ${error instanceof Error ? error.message : String(error)}`, "preview_custody_unavailable", 409);
-    }
-  });
+  return serializedInProject(project.id, () => trashBranchNow(db, input, now, project));
+}
+
+/** Discard the branch's preview, or refuse the removal with what is in its way. */
+async function releaseBranchPreview(db: Db, branch: string, checkout: string, inferred: boolean): Promise<void> {
+  if (!fs.lstatSync(previewPaths(branch).root, { throwIfNoEntry: false })) return;
+  let outcome;
+  try { outcome = await discardBranchPreview(branch, checkout, inferred ? db.name : null); }
+  catch (error) {
+    throw new TrashServiceError(`the discard of its preview did not finish: ${errorText(error)}`, "preview_unsettled", 409);
+  }
+  if (outcome.action === "keep") throw new TrashServiceError(`its preview is kept: ${outcome.reason}`, "preview_in_use", 409);
+  if (outcome.action !== "absent" && outcome.action !== "discard") {
+    throw new TrashServiceError(`its preview was not discarded (${outcome.action}): ${outcome.reason}`, "preview_unsettled", 409);
+  }
 }
 
 async function trashBranchNow(db: Db, input: TrashCreateInput, now: number, project: RegistryProject): Promise<TrashRemoval> {
-  if (!input.branch?.trim()) throw new TrashServiceError("branch is required", "missing_branch");
   if (!["superseded", "merged", "abandoned", "manual"].includes(input.reason)) {
     throw new TrashServiceError("invalid trash reason", "invalid_reason");
   }
@@ -931,6 +944,27 @@ async function trashInCheckout(
   checkout: RegistryCheckout,
 ): Promise<TrashRemoval> {
   await sweepRemoving(checkout.root);
+  const { branch } = await planRemoval(db, input, project, checkout);
+  await releaseBranchPreview(db, branch, checkout.root, input.inferred === true);
+  let entered = false;
+  try {
+    return await withPreviewLifecycle(branch, async () => {
+      entered = true;
+      if (previewServesBranch(peekPreview(previewPaths(branch).root), branch, checkout.root)) {
+        throw new TrashServiceError("a preview of the branch was launched during its removal", "preview_unsettled", 409);
+      }
+      return removePlanned(db, input, now, retentionDays, project, checkout, await planRemoval(db, input, project, checkout));
+    });
+  } catch (error) {
+    if (entered) throw error;
+    throw new TrashServiceError(`the lock of its preview could not be taken: ${errorText(error)}`, "preview_unsettled", 409);
+  }
+}
+
+type RemovalPlan = { branch: string; originalOid: string; evidence: TrashCreateOutcome["merge_evidence"]; worktree: GitWorktree | null };
+
+/** What the removal will act on. Every refusal that can be known without changing anything is made here. */
+async function planRemoval(db: Db, input: TrashCreateInput, project: RegistryProject, checkout: RegistryCheckout): Promise<RemovalPlan> {
   const branch = await validateBranch(checkout.root, input.branch);
   if (protectedBranchNames(db, checkout.default_branch).has(branch)) {
     throw new TrashServiceError(`refusing to trash protected/default branch: ${branch}`, "protected_branch", 409);
@@ -961,8 +995,6 @@ async function trashInCheckout(
       { worktree_path: worktree.path },
     );
   }
-  const custody = await previewWorktreeCustodyReason(branch, worktree?.path ?? null);
-  if (custody) throw new TrashServiceError(`refusing to trash preview worktree: ${custody}`, "preview_worktree_owned", 409);
   const active = db.prepare(
     `SELECT id FROM trash_entries
       WHERE project_id = ? AND branch = ?
@@ -974,7 +1006,18 @@ async function trashInCheckout(
       id: active.id,
     });
   }
+  return { branch, originalOid, evidence, worktree };
+}
 
+async function removePlanned(
+  db: Db,
+  input: TrashCreateInput,
+  now: number,
+  retentionDays: number,
+  project: RegistryProject,
+  checkout: RegistryCheckout,
+  { branch, originalOid, evidence, worktree }: RemovalPlan,
+): Promise<TrashRemoval> {
   const id = randomUUID();
   const ignoredPlan = worktree ? await planIgnored(checkout.root, worktree.path) : null;
   const captured = worktree ? await captureWorktreeTree(worktree.path, originalOid, id) : null;

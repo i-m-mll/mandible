@@ -1,8 +1,11 @@
 export function previewBaseDir(override?: string | null): string;
+export function previewLedgerRefusal(binding: { base: string; home: string; ledger: string }): string | null;
 export function previewPaths(branch: string): { root: string; metadata: string };
-export function recordedPreview(branch: string): { branch: string; worktree?: string; ownership?: { runId: string } } | null;
 export function withPreviewLifecycle<T>(branch: string, operation: () => Promise<T>): Promise<T>;
-export function previewWorktreeCustodyReason(branch: string, worktree: string | null): Promise<string | null>;
+export type PreviewMetadata = { branch?: string; worktree?: string };
+export function peekPreview(root: string): PreviewMetadata | null;
+export function previewServesBranch(metadata: PreviewMetadata | null, branch: string, checkout: string): boolean;
+export function findMissingWorktrees(base: string): { missing: string[]; errors: unknown[] };
 export type PreviewRunHandle = { root: string; runId: string; revision?: number };
 export function withPreviewRun<T>(handle: PreviewRunHandle, operation: (metadata: any, save: () => void) => T | Promise<T>): Promise<T>;
 export function acquirePreviewConsumer(handle: PreviewRunHandle, child: any): Promise<any>;

@@ -258,6 +258,7 @@ const READS: Record<string, RouteEntry> = {
   "GET /api/chat-attachments/:id/content": () => "attachment bytes live outside the ledger snapshot",
 
   "POST /api/diagnostics/event-loop-turn": () => "the sweep's own measurement read",
+  "POST /api/preview/interaction": () => "records that the preview is in use; one small file write outside the ledger",
   "POST /api/events/subscribe": () => "stream subscription; the event stream is served outside the router",
   "POST /api/auth/check": () => "reads, but runs git in the checkout (process:external)",
   "POST /api/timeline/project": (fx) => timelineRequests(fx),

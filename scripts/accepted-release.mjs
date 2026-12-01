@@ -7,6 +7,7 @@ import { withInstallationGatewayLock } from './lifecycle-lock.mjs';
 import { acceptedReleaseHome, releaseRunSchema, retireAcceptedReleaseRunLock, withAcceptedReleaseRunLock } from './accepted-release-lock.mjs';
 import { readBundleOwner } from './bundle-services.mjs';
 import { generatedOwnerIdle } from './generated-scratch.mjs';
+import { failedRow } from './storage-pass.mjs';
 import { readRuntimeHandoffLock, runtimeHandoffSettled, readRuntimeHandoffRetirement } from './runtime-handoff-lock.mjs';
 import { LEGACY_ACCEPTED_RELEASE_SCHEMA, ACCEPTANCE_CERTIFICATE_SCHEMA, ACCEPTANCE_CERTIFICATE_LIMIT, ACCEPTANCE_CONTRACT,
   boundedAcceptanceBytes, validateAcceptanceCertificate } from './acceptance-certificate.mjs';
@@ -133,8 +134,7 @@ export async function reconcileHandoffDebris(home, { apply = false } = {}) {
       return { directory, action: 'swept' };
     }));
   } catch (error) {
-    if (error.code !== 'PROCESS_LOCK_BUSY') throw error;
-    return planned.map(({ directory }) => ({ directory, action: 'sweep', reason: 'installation gateway lock is busy' }));
+    return planned.map(({ directory }) => ({ directory, ...failedRow(error) }));
   }
 }
 
