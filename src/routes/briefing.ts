@@ -15,12 +15,13 @@ import {
   publishBriefingFromArtifactVersion,
   publishBriefingRun,
   publishBriefingReportRound,
-  readBriefing,
+  readAttestedBriefing,
   resolveBriefingId,
   setBriefingArchived,
   submitBriefingRound,
   updateBriefingDescription,
   updateBriefingTitle,
+  verifyReviewSubmissionAs,
 } from "../feedback/briefings.js";
 import type { RequestLike, ResolvedClientIdentity, ResponseLike, RouteRegistrar } from "../server.js";
 import { broadcast } from "../sse.js";
@@ -55,6 +56,8 @@ import { resolveArtifactProject } from "../ledger/resource-projects.js";
 import { resolveArtifactIdentity } from "../provider-artifacts.js";
 import { placeBriefingReport } from "../feedback/briefing-report-destinations.js";
 import { sendJson } from "./http.js";
+import type { OperatorSigningAuthority } from "../operator-signing/authority.js";
+import { SignedActionRefused, sendSigningRefusal } from "../operator-signing/http.js";
 import {
   BRIEFING_COMPOSITION_SCHEMA,
   inspectBriefingDestinationRoutes,
@@ -67,6 +70,10 @@ import {
 import { entityRefs } from "../entity-refs.js";
 
 function handleError(res: ResponseLike, error: unknown): void {
+  if (error instanceof SignedActionRefused) {
+    sendSigningRefusal(res, error.refusal);
+    return;
+  }
   if (error instanceof ClientAuthzError || error instanceof BriefingStoreError) {
     sendJson(res, error.status, { error: error.message, code: error.code,
       ...(error instanceof BriefingStoreError && error.details ? error.details : {}) });
@@ -401,7 +408,8 @@ export function registerBriefingConversionRequests(server: RouteRegistrar, db: D
     }).strict(), reportingCategory: "briefing" }, fileRpc: "allow" });
 }
 
-export function registerBriefingRoutes(server: RouteRegistrar, db: Db, reader: LedgerReader, allowTrackedReviewRetention = true): void {
+export function registerBriefingRoutes(server: RouteRegistrar, db: Db, reader: LedgerReader, operatorSigning: OperatorSigningAuthority | null,
+  allowTrackedReviewRetention = true): void {
   const retentionAllowed = (req: RequestLike) => allowTrackedReviewRetention
     && requireIdentity(req).effect_ceiling.includes("files:production");
   server.get("/api/briefing-destination-routes", (req, res) => {
@@ -1073,7 +1081,7 @@ export function registerBriefingRoutes(server: RouteRegistrar, db: Db, reader: L
     }
   }, { operation: { id: "get:/api/briefings", effects: ["ledger:read"], requestSchema: null, reportingCategory: null }, fileRpc: "allow" });
 
-  server.get("/api/briefings/:briefingId", (req, res) => {
+  server.get("/api/briefings/:briefingId", async (req, res) => {
     try {
       const viewer = briefingReadViewer(db, req);
       const search = new URL(req.url, "http://localhost").searchParams;
@@ -1101,7 +1109,7 @@ export function registerBriefingRoutes(server: RouteRegistrar, db: Db, reader: L
         throw new BriefingStoreError("proposal display context requires group");
       }
       const briefingId = resolveBriefingId(db, req.params.briefingId, viewer);
-      const projection = readBriefing(db, briefingId, {
+      const projection = await readAttestedBriefing(db, briefingId, {
         ...(values[0] ? { roundId: values[0] } : {}),
         ...(comparisonValues[0] ? { comparisonCommit: comparisonValues[0] } : {}),
         ...(submissionValues[0] ? { submissionId: submissionValues[0] } : {}),
@@ -1196,26 +1204,34 @@ export function registerBriefingRoutes(server: RouteRegistrar, db: Db, reader: L
     }
   }, { operation: { id: "post:/api/briefings/:briefingId/rounds/:roundId/annotations", effects: ["ledger:write"], requestSchema: null, reportingCategory: "briefing" }, fileRpc: "deny" });
 
-  server.post("/api/briefings/:briefingId/rounds/:roundId/submit", (req, res) => {
+  server.post("/api/briefings/:briefingId/rounds/:roundId/submit", async (req, res) => {
     try {
       const actor = activeHuman(db, req);
-      const submission = submitBriefingRound(db, req.params.briefingId, req.params.roundId,
-        actor.user.id, body(req));
+      const submission = await submitBriefingRound(db, operatorSigning, req.params.briefingId, req.params.roundId,
+        actor.user.id, body(req), req.signal);
       broadcast(BRIEFING_EVENTS.submitted, { briefing_id: req.params.briefingId,
         round_id: req.params.roundId });
       sendJson(res, 200, submission);
     } catch (error) {
       handleError(res, error);
     }
-  }, { operation: { id: "post:/api/briefings/:briefingId/rounds/:roundId/submit", effects: ["ledger:write"], requestSchema: null, reportingCategory: "briefing" }, fileRpc: "deny" });
+  }, { operation: { id: "post:/api/briefings/:briefingId/rounds/:roundId/submit", effects: ({ instanceRole }) => instanceRole === "preview" ? ["ledger:write"] : ["ledger:write", "auth:credentials"], requestSchema: null, reportingCategory: "briefing" }, fileRpc: "deny" });
 
-  server.get("/api/briefings/:briefingId/rounds/:roundId/submissions/:submissionId/export", (req, res) => {
+  server.get("/api/briefings/:briefingId/rounds/:roundId/submissions/:submissionId/export", async (req, res) => {
     try {
       const viewer = briefingReadViewer(db, req);
-      sendJson(res, 200, exportBriefingSubmissionMarkdown(db, req.params.briefingId, req.params.roundId,
+      sendJson(res, 200, await exportBriefingSubmissionMarkdown(db, req.params.briefingId, req.params.roundId,
         req.params.submissionId, viewer.userId));
     } catch (error) {
       handleError(res, error);
     }
   }, { operation: { id: "get:/api/briefings/:briefingId/rounds/:roundId/submissions/:submissionId/export", effects: ["ledger:read"], requestSchema: null, reportingCategory: null }, fileRpc: "allow" });
+
+  server.get("/api/review/submissions/:submissionId/verification", async (req, res) => {
+    try {
+      sendJson(res, 200, await verifyReviewSubmissionAs(db, req.params.submissionId, briefingReadViewer(db, req)));
+    } catch (error) {
+      handleError(res, error);
+    }
+  }, { operation: { id: "get:/api/review/submissions/:submissionId/verification", effects: ["ledger:read"], requestSchema: null, reportingCategory: null }, fileRpc: "allow" });
 }

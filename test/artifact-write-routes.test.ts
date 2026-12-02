@@ -1,4 +1,5 @@
 import { inlineLedgerReader } from "../src/ledger-reads/index.js";
+import { fixtureOperatorSigning } from "./helpers/operator-signing-fixtures.js";
 import { SseManager, setSseManager } from "../src/sse.js";
 import { runCli } from "./helpers/cli-process.js";
 import { artifactRepo } from "./helpers/artifact-repo-fixtures.js";
@@ -240,7 +241,7 @@ describe("artifact write authorization", () => {
 
   it("publishes recurring report rounds across project associations", async () => {
     const publisher = createUser(db, { slug: "agent-schedule", kind: "agent", display_name: "Scheduler" });
-    router = authenticatedTestRouter(publisher); registerBriefingRoutes(router, db, inlineLedgerReader(() => db));
+    router = authenticatedTestRouter(publisher); registerBriefingRoutes(router, db, inlineLedgerReader(() => db), fixtureOperatorSigning(db));
     const body = {
       schema: "mandible-briefing-run@1", briefing_key: "permission-report", title: "Report",
       task_identity: "agent-schedule/daily-digest", run_id: "first", run_key: "first",

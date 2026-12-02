@@ -4,6 +4,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { fixtureOperatorSigning } from "./helpers/operator-signing-fixtures.js";
 
 import { configureSigningCredential, git } from "./helpers/auth-queue-fixtures.js";
 import { setDb, type Db } from "../src/db.js";
@@ -60,7 +61,7 @@ describe("client-auth durable attribution", () => {
     operatorToken = authenticator.mintApiToken(operator.id).token;
     controllerSnapshot = vi.fn();
     authEvents = [];
-    authQueue = new AuthQueue({ db, broadcast: (event) => authEvents.push(event), backgroundMaintenance: false });
+    authQueue = new AuthQueue({ db, broadcast: (event) => authEvents.push(event), backgroundMaintenance: false, operatorSigning: fixtureOperatorSigning(db) });
     router = new Router({ clientAuth: authenticator });
     registerAuthRoutes(router, authQueue, inlineLedgerReader(() => authQueue.db));
     registerIssueRoutes(router, {

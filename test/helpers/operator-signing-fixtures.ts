@@ -1,67 +1,33 @@
-import { execFile, spawn } from "node:child_process";
-import { copyFileSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { copyFileSync, mkdtempSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { promisify } from "node:util";
 import type { ApprovalCaller, AuthQueue } from "../../src/auth-queue.js";
 import type { Db } from "../../src/db.js";
 import { OperatorSigningAuthority } from "../../src/operator-signing/authority.js";
-import type { CreateOutcome, KeyState, KeyStatus, OperatorSigner, SignOutcome, SignRequest } from "../../src/operator-signing/signer.js";
-import { getOperator } from "../../src/users/store.js";
-
-const run = promisify(execFile);
-
-/** Signing is spawned, like the real helper, so tests can hold the touch at the child boundary. */
-function spawned(program: string, args: string[]): Promise<void> {
-  return new Promise((resolve, reject) => {
-    const child = spawn(program, args, { stdio: "ignore" });
-    child.on("error", reject);
-    child.on("close", (code) => code === 0 ? resolve() : reject(new Error(`${program} exited ${code}`)));
-  });
-}
+import type { KeyState, KeyStatus, OperatorSigner, SignOutcome, SignRequest } from "../../src/operator-signing/signer.js";
+import { SoftwareOperatorSigner as SoftwareKeySigner } from "../../src/operator-signing/software-signer.js";
+import { addAttributionEvidence, getOperator } from "../../src/users/store.js";
 
 /**
- * A software stand-in for the approval helper: the key file is an unencrypted
- * OpenSSH ECDSA P-256 private key, and every sign is one simulated touch.
- * `next` scripts the helper's next sign outcome; `states` overrides status.
+ * The software signer with a record of every touch: `next` scripts the
+ * helper's next sign outcome; `states` overrides status.
  */
-export class SoftwareOperatorSigner implements OperatorSigner {
+export class SoftwareOperatorSigner extends SoftwareKeySigner {
   touches: SignRequest[] = [];
   next: SignOutcome[] = [];
   states = new Map<string, { state: KeyState; detail?: string }>();
 
-  async create(key: string): Promise<CreateOutcome> {
-    await run("ssh-keygen", ["-q", "-t", "ecdsa", "-b", "256", "-N", "", "-C", "", "-f", key]);
-    const publicKey = readFileSync(`${key}.pub`, "utf8").trim();
-    rmSync(`${key}.pub`, { force: true });
-    return { result: "created", public_key: publicKey };
+  override async status(keys: readonly string[]): Promise<KeyStatus[]> {
+    const real = await super.status(keys);
+    return real.map((status) => {
+      const override = this.states.get(status.key);
+      return override ? { key: status.key, state: override.state, public_key: null, detail: override.detail ?? null } : status;
+    });
   }
 
-  async status(keys: readonly string[]): Promise<KeyStatus[]> {
-    return Promise.all(keys.map(async (key): Promise<KeyStatus> => {
-      const override = this.states.get(key);
-      if (override) return { key, state: override.state, public_key: null, detail: override.detail ?? null };
-      if (!existsSync(key)) return { key, state: "key_missing", public_key: null, detail: null };
-      const { stdout } = await run("ssh-keygen", ["-y", "-f", key]);
-      return { key, state: "usable", public_key: stdout.trim(), detail: null };
-    }));
-  }
-
-  async sign(request: SignRequest, signal?: AbortSignal): Promise<SignOutcome> {
+  override async sign(request: SignRequest, signal?: AbortSignal): Promise<SignOutcome> {
     this.touches.push(request);
-    const scripted = this.next.shift();
-    if (scripted) return scripted;
-    if (signal?.aborted) return { result: "cancelled" };
-    if (!existsSync(request.key)) return { result: "key_missing" };
-    const dir = mkdtempSync(path.join(os.tmpdir(), "mandible-soft-sign-"));
-    try {
-      const message = path.join(dir, "message");
-      writeFileSync(message, request.message);
-      await spawned("ssh-keygen", ["-q", "-Y", "sign", "-f", request.key, "-n", request.namespace, message]);
-      return { result: "signed", signature: readFileSync(`${message}.sig`, "utf8") };
-    } finally {
-      rmSync(dir, { recursive: true, force: true });
-    }
+    return this.next.shift() ?? super.sign(request, signal);
   }
 }
 
@@ -82,9 +48,27 @@ export function operatorCaller(userId: string): ApprovalCaller {
   return { user_id: userId, evidence_method: "local_default", identity_method: "local_default", source: "local", credential_id: null };
 }
 
-/** Approve as the operator, giving a queue built without a signer the fixture's software signer. */
-export function approveAsFixtureOperator(queue: AuthQueue, id: string, userId?: string): ReturnType<AuthQueue["approveAsOperator"]> {
+/** Approve as the operator, giving a queue built without a signer the fixture's software signer with an enrolled key. */
+export async function approveAsFixtureOperator(queue: AuthQueue, id: string, userId?: string): ReturnType<AuthQueue["approveAsOperator"]> {
   const internals = queue as unknown as { db: Db; operatorSigning: OperatorSigningAuthority | null };
-  internals.operatorSigning ??= fixtureOperatorSigning(internals.db);
+  internals.operatorSigning ??= await enrolledFixtureSigning(internals.db);
   return queue.approveAsOperator(id, operatorCaller(userId ?? getOperator(internals.db)!.id), queue.lifecycleRevision(id)!);
+}
+
+/**
+ * Evidence for a fixture submission row that no test verifies: it satisfies
+ * the schema's attestation trigger and carries no signature.
+ */
+export function unsignedStatementEvidence(db: Db): string {
+  return addAttributionEvidence(db, { evidence_method: "credential_signature", credential_id: null, details: {} }).id;
+}
+
+/** The operator's signing authority with an approval key enrolled through the software signer. */
+export async function enrolledFixtureSigning(db: Db, signer: OperatorSigner = new SoftwareOperatorSigner()): Promise<OperatorSigningAuthority> {
+  const signing = fixtureOperatorSigning(db, signer);
+  if (!(await signing.readyToSign()).ok) {
+    const enrolled = await signing.enroll(undefined, { confirmBootstrap: true });
+    if (!enrolled.ok) throw new Error(`Fixture enrollment failed: ${enrolled.error.detail}`);
+  }
+  return signing;
 }

@@ -6,13 +6,17 @@ import {
   appendRequestNarrativeAnswer, ensureRequestReviewRound, readRequestReviewSource, requestNarrativeAnswerMembers,
   requestReviewRound, resolveRequestReviewComment, type NarrativeAnswerMutation,
 } from "./feedback/request-review.js";
-import { appendReviewAnnotation, appendReviewThreadEvent, effectiveReviewAnnotations, freezeReviewSubmission, type ReviewAnnotationMutation } from "./feedback/review-store.js";
+import {
+  appendReviewAnnotation, appendReviewThreadEvent, commitReviewSubmission, effectiveReviewAnnotations, prepareReviewSubmission,
+  reviewSubmissionStatement, type ReviewActor, type ReviewAnnotationMutation, type ReviewRoundOwner, type ReviewSubmissionInput,
+  type SubmissionAttestationClaim, type SubmissionContent, type SubmissionDecision, type SubmissionOutcome,
+} from "./feedback/review-store.js";
 import type { ReviewThreadActor, ReviewThreadMutation } from "./feedback/review-types.js";
 import {
   carryRequestDrafts, insertCarriedDrafts, matchesDraftSnapshot, mutateRequestDraft,
   prepareRequestReviewChangeEdit, readEditFile, requestDrafts, requestOwnedDrafts, requestOwnedDraftStamps,
 } from "./feedback/request-drafts.js";
-import type { RequestReviewDraft, ReviewDraftMutation, ReviewDraftStamp } from "./feedback/request-draft-types.js";
+import type { RequestReviewDraft, ReviewChangeEdit, ReviewDraftMutation, ReviewDraftStamp } from "./feedback/request-draft-types.js";
 import { withLedgerMutationActor } from "./ledger/mutation-history.js";
 import { withRequestOrigin } from "./request-origin.js";
 import { mutateWorkUnit } from "./work-unit-history.js";
@@ -21,7 +25,8 @@ import { mapRow, parseChangeReport } from "./auth-request-row.js";
 import { listAuthHistorySummaries } from "./ledger-reads/auth-history.js";
 import { forEachInEventLoopSlices } from "./event-loop-slices.js";
 import { assertAuthPublication, bindAuthPublication } from "./auth-publication.js";
-import type { OperatorSigningAuthority } from "./operator-signing/authority.js";
+import { OPERATOR_STATEMENT_NAMESPACE, statementBytes, type OperatorSigningAuthority } from "./operator-signing/authority.js";
+import { reviewedMergeMessage, reviewStatementDigest, withReviewTrailer } from "./feedback/review-attestation.js";
 import { SignedActionRefused } from "./operator-signing/http.js";
 import { buildCommit, commitTime, defaultMergeMessage, signedCommitObject, writeCommitObject } from "./commit-object.js";
 import type { EvidenceMethod } from "./users/types.js";
@@ -521,6 +526,11 @@ type RestartQueueRelease = "released" | "waiting" | "needs_approval";
 type ReviewDecisionInput = { round_id: string; annotation_event_ids: string[]; answer_event_ids?: string[] };
 type ApprovalReview = ReviewDecisionInput & { proof_digest: string };
 type ApprovalExecutionContext = { cwd: string; target_repo_root: string; repo: string | null; merge_head_sha: string };
+type PreparedRequestSubmission = {
+  actor: ReviewActor & { owner: Extract<ReviewRoundOwner, { kind: "request_revision" }> };
+  input: ReviewSubmissionInput;
+  content: SubmissionContent;
+};
 type ReviewFreezeInput = ReviewDecisionInput & {
   expected_revision: number; expected_custody_generation: number; draft_snapshot?: ReviewDraftStamp[];
 };
@@ -4384,13 +4394,17 @@ export class AuthQueue {
     this.broadcast({ event: DOMAIN_EVENTS.AUTH_APPROVAL_PHASE, data: { request_id: requestId, phase } });
   }
 
-  private readonly operatorProofs = new Map<string, { digest: string; evidenceId: string; evidenceMethod: EvidenceMethod; credentialId: string | null; userId: string; expiresAt: number; review: ApprovalReview; revision: number; mergeSha?: string }>();
+  private readonly operatorProofs = new Map<string, {
+    digest: string; evidenceId: string; credentialId: string; userId: string; expiresAt: number; review: ApprovalReview; revision: number;
+    submission: PreparedRequestSubmission; attestation: SubmissionAttestationClaim; mergeSha?: string;
+  }>();
 
   /**
    * The exact merge commit an approval signs: the retained submit-time tree,
-   * the reviewed base and head, the reviewed message, and the time of the click.
+   * the reviewed base and head, the reviewed message with the trailer that
+   * binds the approval's review statement, and the time of the click.
    */
-  private async buildReviewedMergeCommit(request: AuthRequest, at: number): Promise<Buffer> {
+  private async buildReviewedMergeCommit(request: AuthRequest, at: number, reviewDigest: string): Promise<Buffer> {
     const { cwd, merge_candidate_tree_sha: tree, merge_preflight_base_sha: base, head_branch: branch } = request;
     const head = request.merge_effective_head_sha ?? request.merge_head_sha;
     if (!cwd || !tree || !base || !head || !branch) {
@@ -4398,7 +4412,7 @@ export class AuthQueue {
     }
     const identity = this.operatorCommitIdentity();
     const message = request.commit_message_digest ? this.reviewedChangeMessage(request) : await defaultMergeMessage(cwd, request.merge_head_sha ?? head, branch);
-    return buildCommit({ tree, parents: mergeParents(base, head), message, identity, time: commitTime(at) });
+    return buildCommit({ tree, parents: mergeParents(base, head), message: withReviewTrailer(message, reviewDigest), identity, time: commitTime(at) });
   }
 
   private reviewedChangeMessage(request: AuthRequest): string {
@@ -4419,10 +4433,11 @@ export class AuthQueue {
   /**
    * The operator's manual approval of the request at `reviewedRevision`, the
    * lifecycle revision the approver was shown; any other revision is refused
-   * before signing. A protected merge is a signed action: the enrolled
-   * approval key signs the reviewed merge commit itself, with one touch,
-   * inside this request. Every other approval is a courtesy action: it needs
-   * no proof and its evidence records the caller client auth resolved.
+   * before signing. Every approval is a signed action with one touch: the
+   * enrolled approval key signs the `review_submission` statement, outcome
+   * `approve`. For a protected merge it signs the reviewed merge commit, whose
+   * `Mandible-Review` trailer carries the statement's digest; for any other
+   * request it signs the statement itself.
    */
   async approveAsOperator(id: string, caller: ApprovalCaller, reviewedRevision: number, shown?: ApprovalReview): Promise<AuthRequest> {
     const finishObservation = this.beginObservation();
@@ -4448,11 +4463,10 @@ export class AuthQueue {
       try {
         await this.reconcilePending();
         if (this.requireRequest(id).status !== "pending") throw new AuthQueueError("invalid_status", "Only pending requests can be approved.");
-        if (isAuthMergeCommand(request)) {
-          if (!this.operatorSigning) throw new SignedActionRefused({ code: "approval_key_required", detail: "This daemon has no approval signer." });
-          const ready = await this.operatorSigning.readyToSign();
-          if (!ready.ok) throw new SignedActionRefused(ready.error);
-        }
+        if (!this.operatorSigning) throw new SignedActionRefused({ code: "approval_key_required", detail: "This daemon has no approval signer." });
+        const signing = this.operatorSigning;
+        const ready = await signing.readyToSign();
+        if (!ready.ok) throw new SignedActionRefused(ready.error);
         const admission = this.observationToken(request.id, request);
         await this.assertRequestRepoExecutionCertain(request);
         if (this.disposed || !this.isDbOpen() || controller.signal.aborted) throw new SignedActionRefused({ code: "cancelled", detail: "Signing was cancelled." });
@@ -4474,44 +4488,48 @@ export class AuthQueue {
         const digest = this.approvalDigest(request, review, revision);
         const issuedAt = this.now();
         const expiresAt = issuedAt + OPERATOR_PROOF_WINDOW_MS;
-        if (isAuthMergeCommand(request)) {
-          if (!this.operatorSigning) throw new SignedActionRefused({ code: "approval_key_required", detail: "This daemon has no approval signer." });
-          const unsigned = await this.buildReviewedMergeCommit(request, issuedAt);
-          await this.assertReviewedCandidateCurrent(request);
-          this.assertObservation(request.id, observed);
-          this.assertReviewApproval(request, operatorId, review);
-          if (controller.signal.aborted) throw new SignedActionRefused({ code: "cancelled", detail: "Signing was cancelled." });
-          this.broadcastApprovalPhase(request.id, "awaiting_signature");
-          let expired = false;
-          const expiry = setTimeout(() => { expired = true; controller.abort(); }, OPERATOR_PROOF_WINDOW_MS);
-          const signed = await this.operatorSigning.commitSigner(
-            `approve merging ${request.head_branch} into ${request.base_branch} of ${request.repo ?? request.cwd} (request ${request.id.slice(0, 8)})`,
-          ).sign(unsigned, "git", controller.signal).finally(() => clearTimeout(expiry));
-          if (expired) throw new AuthQueueError("invalid_status", "The approval window closed before Touch ID; approve again.");
-          if (this.disposed || !this.isDbOpen() || controller.signal.aborted) throw new SignedActionRefused({ code: "cancelled", detail: "Signing was cancelled." });
-          if (!signed.ok) throw new SignedActionRefused(signed.error);
-          if (this.now() >= expiresAt || this.approvalDigest(request, review, revision) !== digest ||
-            !authorizedMergeSignerLines(this.db, operatorId, signed.value.credential_id).length) {
-            throw new AuthQueueError("invalid_status", "Operator proof expired or the reviewed request changed; approve the current request again.");
-          }
-          const commitSha = await writeCommitObject(request.cwd!, signedCommitObject(unsigned, signed.value.signature));
-          const evidence = addAttributionEvidence(this.db, {
-            evidence_method: "credential_signature", credential_id: signed.value.credential_id,
-            details: { auth_request_id: request.id, signer_user_id: operatorId, authorizer_user_id: operatorId, verified: true,
-              signed_commit_sha: commitSha, signature: signed.value.signature, action_digest: digest,
-              restart_queue_context: this.restartQueueContext(request),
-              reviewed_revision: reviewedRevision, reviewed_proof_digest: review.proof_digest },
-          }, this.now());
-          this.operatorProofs.set(request.id, { digest, evidenceId: evidence.id, evidenceMethod: "credential_signature", credentialId: signed.value.credential_id, userId: operatorId, expiresAt, review, revision, mergeSha: commitSha });
-        } else {
-          const evidence = addAttributionEvidence(this.db, {
-            evidence_method: caller.evidence_method, credential_id: caller.credential_id,
-            details: { auth_request_id: request.id, authorizer_user_id: operatorId, verified: false, action_digest: digest,
-              restart_queue_context: this.restartQueueContext(request),
-              caller: { user_id: caller.user_id, method: caller.identity_method, source: caller.source, credential_id: caller.credential_id } },
-          }, this.now());
-          this.operatorProofs.set(request.id, { digest, evidenceId: evidence.id, evidenceMethod: caller.evidence_method, credentialId: null, userId: operatorId, expiresAt, review, revision });
+        const submission = this.db.transaction(() =>
+          this.prepareRequestSubmission(request, operatorId, review, this.frozenRequestChangeEdit(request))).deferred();
+        const decision = this.requestDecision(request, { kind: "approve", approval_digest: digest }, review.proof_digest);
+        const statement = statementBytes(operatorId, { kind: "review_submission", content: reviewSubmissionStatement(submission.content, decision) },
+          issuedAt, randomUUID());
+        const merge = isAuthMergeCommand(request);
+        const unsigned = merge ? await this.buildReviewedMergeCommit(request, issuedAt, reviewStatementDigest(statement)) : null;
+        if (merge) await this.assertReviewedCandidateCurrent(request);
+        this.assertObservation(request.id, observed);
+        this.assertReviewApproval(request, operatorId, review);
+        if (controller.signal.aborted) throw new SignedActionRefused({ code: "cancelled", detail: "Signing was cancelled." });
+        this.broadcastApprovalPhase(request.id, "awaiting_signature");
+        let expired = false;
+        const expiry = setTimeout(() => { expired = true; controller.abort(); }, OPERATOR_PROOF_WINDOW_MS);
+        const subject = merge ? `merging ${request.head_branch} into ${request.base_branch} of ${request.repo ?? request.cwd}` : `"${request.title}"`;
+        const reason = `approve ${subject} (request ${request.id.slice(0, 8)})`;
+        const signed = await (unsigned
+          ? signing.commitSigner(reason).sign(unsigned, "git", controller.signal)
+          : signing.signWithApprovalKey(OPERATOR_STATEMENT_NAMESPACE, statement, reason, controller.signal)).finally(() => clearTimeout(expiry));
+        if (expired) throw new AuthQueueError("invalid_status", "The approval window closed before Touch ID; approve again.");
+        if (this.disposed || !this.isDbOpen() || controller.signal.aborted) throw new SignedActionRefused({ code: "cancelled", detail: "Signing was cancelled." });
+        if (!signed.ok) throw new SignedActionRefused(signed.error);
+        if (this.now() >= expiresAt || this.approvalDigest(request, review, revision) !== digest ||
+          !authorizedMergeSignerLines(this.db, operatorId, signed.value.credential_id).length) {
+          throw new AuthQueueError("invalid_status", "Operator proof expired or the reviewed request changed; approve the current request again.");
         }
+        const commitSha = unsigned ? await writeCommitObject(request.cwd!, signedCommitObject(unsigned, signed.value.signature)) : null;
+        const evidence = addAttributionEvidence(this.db, {
+          evidence_method: "credential_signature", credential_id: signed.value.credential_id,
+          details: { auth_request_id: request.id, signer_user_id: operatorId, authorizer_user_id: operatorId, verified: true,
+            signature: signed.value.signature, statement, action_digest: digest,
+            restart_queue_context: this.restartQueueContext(request),
+            reviewed_revision: reviewedRevision, reviewed_proof_digest: review.proof_digest,
+            ...(unsigned
+              ? { namespace: "git", signed_commit_sha: commitSha, commit_payload: unsigned.toString("utf8") }
+              : { namespace: OPERATOR_STATEMENT_NAMESPACE }) },
+        }, this.now());
+        const attestation: SubmissionAttestationClaim = commitSha
+          ? { kind: "merge_commit", evidence_id: evidence.id, commit_sha: commitSha, decision }
+          : { kind: "operator_statement", evidence_id: evidence.id, decision };
+        this.operatorProofs.set(request.id, { digest, evidenceId: evidence.id, credentialId: signed.value.credential_id, userId: operatorId,
+          expiresAt, review, revision, submission, attestation, ...(commitSha ? { mergeSha: commitSha } : {}) });
         return (await this.approve(request.id, operatorId));
       } finally {
         this.operatorProofInFlight.delete(request.id);
@@ -4685,7 +4703,7 @@ export class AuthQueue {
       this.db.transaction(() => {
         this.enforceDependencyReadiness(request);
         this.assertReviewApproval(request, approverUserId, operatorProof!.review);
-        const reviewSubmissionId = this.freezeRequestSubmission(request, approverUserId, operatorProof!.review);
+        const reviewSubmissionId = this.commitRequestSubmission(operatorProof!.submission, operatorProof!.attestation);
         this.writeResolvedRequest(
           request,
           "UPDATE auth_requests SET status = 'approved', approved_at = ?, updated_at = ?, approved_by_user_id = ?, execution_evidence_id = NULL, merge_atomic_enabled = ?, error = NULL WHERE id = ?",
@@ -4699,7 +4717,7 @@ export class AuthQueue {
         this.db.prepare("UPDATE auth_requests SET execution_evidence_id = ? WHERE id = ?").run(operatorProof!.evidenceId, request.id);
         const approvalActor: AuthLifecycleActor = {
           user_id: approverUserId,
-          evidence_method: operatorProof!.evidenceMethod,
+          evidence_method: "credential_signature",
           evidence_id: operatorProof!.evidenceId,
           credential_id: exactCredentialId,
         };
@@ -6105,32 +6123,50 @@ export class AuthQueue {
   private frozenRequestChangeEdit(request: AuthRequest) {
     if (!request.merge_effective_head_sha) return null;
     const edit = this.db.prepare("SELECT * FROM request_review_change_edits WHERE request_id = ? AND commit_sha = ?")
-      .get(request.id, request.merge_effective_head_sha) as import("./feedback/request-draft-types.js").ReviewChangeEdit | undefined;
+      .get(request.id, request.merge_effective_head_sha) as ReviewChangeEdit | undefined;
     if (!edit || edit.parent_sha !== request.merge_head_sha || edit.ref !== changeEditRef(request.id, request.merge_effective_head_sha)) {
       throw new AuthQueueError("lifecycle_conflict", "The frozen change edit is unavailable.");
     }
     return edit;
   }
 
-  private freezeRequestSubmission(
-    request: AuthRequest, userId: string, review: ReviewDecisionInput,
-    changeEdit = this.frozenRequestChangeEdit(request),
-  ): string {
+  /**
+   * The submission a request's lifecycle event freezes, prepared without
+   * writing: the operator's review as `review` names it. A refusal is a
+   * lifecycle conflict.
+   */
+  private prepareRequestSubmission(
+    request: AuthRequest, userId: string, review: ReviewDecisionInput, changeEdit: ReviewChangeEdit | null,
+  ): PreparedRequestSubmission {
     const round = requestReviewRound(request);
     if (round.id !== review.round_id) throw new AuthQueueError("lifecycle_conflict", "The reviewed documents changed.");
     ensureRequestReviewRound(this.db, round);
     const prior = this.db.prepare("SELECT id FROM briefing_submissions WHERE round_id = ? AND actor_user_id = ? ORDER BY ordinal DESC LIMIT 1")
       .get(round.id, userId) as { id: string } | undefined;
-    const frozen = freezeReviewSubmission(this.db, { roundId: round.id, owner: round.owner, actorUserId: userId }, {
+    const actor = { roundId: round.id, owner: round.owner, actorUserId: userId };
+    const input = {
       annotationEventIds: review.annotation_event_ids,
       answers: requestNarrativeAnswerMembers(this.db, request, round, userId, review.answer_event_ids ?? []),
       comparisonTargets: round.bindings.map(binding => ({ document_binding_id: binding.id, target: binding.comparison_target })),
       supersedesSubmissionId: prior?.id ?? null, changeEdit,
-    }, this.now());
-    if (!frozen.ok) {
-      if (frozen.reason === "submission_noop" && prior) return prior.id;
-      throw new AuthQueueError("lifecycle_conflict", `The review could not be submitted (${frozen.reason}).`);
-    }
+    };
+    const prepared = prepareReviewSubmission(this.db, actor, input);
+    if (!prepared.ok) throw new AuthQueueError("lifecycle_conflict", `The review could not be submitted (${prepared.reason}).`);
+    return { actor, input, content: prepared.content };
+  }
+
+  /** What a signed outcome decides about the request's current revision. */
+  private requestDecision(request: AuthRequest, outcome: SubmissionOutcome, proofDigest = this.reviewApprovalProof(request)): SubmissionDecision {
+    return {
+      owner: { kind: "request_revision", auth_request_id: request.id, lifecycle_revision: this.lifecycleRevision(request.id)!, proof_digest: proofDigest },
+      outcome,
+    };
+  }
+
+  /** Insert a prepared request submission in the caller's write transaction; a changed review refuses as a lifecycle conflict. */
+  private commitRequestSubmission(prepared: PreparedRequestSubmission, attestation: SubmissionAttestationClaim): string {
+    const frozen = commitReviewSubmission(this.db, prepared.actor, prepared.input, prepared.content, attestation, this.now());
+    if (!frozen.ok) throw new AuthQueueError("lifecycle_conflict", `The review changed before it was recorded (${frozen.reason}). Review it again.`);
     return frozen.submission.submission_id;
   }
 
@@ -6180,7 +6216,7 @@ export class AuthQueue {
             context, effectiveHead: edit.commit_sha, actor: lifecycleActor, generation: input.expected_custody_generation,
             freezeSubmission: () => {
               const current = this.readReviewFreezeSnapshot(id, actor, input).request;
-              const submission = this.freezeRequestSubmission(current, actor.user_id, input, edit);
+              const submission = this.commitRequestSubmission(this.prepareRequestSubmission(current, actor.user_id, input, edit), { kind: "checkpoint" });
               this.db.prepare("DELETE FROM request_review_drafts WHERE request_id = ? AND actor_user_id = ?").run(current.id, actor.user_id);
               return submission;
             },
@@ -6194,26 +6230,52 @@ export class AuthQueue {
     } finally { finishObservation(); }
   }
 
-  async returnRequestReview(id: string, actor: AuthLifecycleActor, input: ReviewFreezeInput & { reason?: string }): Promise<{ request: AuthRequest; submission_id: string }> {
+  /**
+   * The operator returns the request with their review: a signed action. The
+   * approval key signs the `review_submission` statement, outcome `return`,
+   * after one touch; the submission and the return are recorded in the
+   * transaction that checks the statement still names the current review.
+   * `signal` cancels the sheet. A return supersedes an approval in flight.
+   */
+  async returnRequestReview(id: string, actor: AuthLifecycleActor, input: ReviewFreezeInput & { reason?: string },
+    signal?: AbortSignal): Promise<{ request: AuthRequest; submission_id: string }> {
     const readSnapshot = () => this.readReviewFreezeSnapshot(id, actor, input);
     const initial = readSnapshot();
+    if (!this.operatorSigning) throw new SignedActionRefused({ code: "approval_key_required", detail: "This daemon has no approval signer." });
+    const signing = this.operatorSigning;
+    const ready = await signing.readyToSign();
+    if (!ready.ok) throw new SignedActionRefused(ready.error);
     if (initial.drafts.some(draft => draft.text !== null)) this.requireExternalEffects("Review change-edit preparation");
-    const prepared = await prepareRequestReviewChangeEdit(this.db, initial.request, initial.drafts);
-    if (!prepared.ok) throw new AuthQueueError("lifecycle_conflict", prepared.reason);
-    if (prepared.changeEdit) await this.assertFrozenDraftBytes(initial.request, initial.drafts, prepared.changeEdit.commit_sha);
-    const result = this.db.transaction(() => {
-      const { request, actor: lifecycleActor } = readSnapshot();
-      const now = this.now();
-      const submission_id = this.freezeRequestSubmission(request, actor.user_id, input,
-        prepared.changeEdit ?? this.frozenRequestChangeEdit(request));
-      const priorSnapshot = this.currentLifecycleSnapshot(request.id);
-      this.writeResolvedRequest(request,
-        "UPDATE auth_requests SET status = 'returned', resolved_at = ?, updated_at = ? WHERE id = ?", [now, now]);
-      this.appendLifecycleEvent({ requestId: request.id, eventType: "returned", priorStatus: "pending", nextStatus: "returned",
-        actor: lifecycleActor, reason: input.reason, priorSnapshot, reviewSubmissionId: submission_id,
-        custodyGeneration: input.expected_custody_generation, occurredAt: now });
-      return { request: this.requireRequest(request.id), submission_id };
-    })();
+    const edit = await prepareRequestReviewChangeEdit(this.db, initial.request, initial.drafts);
+    if (!edit.ok) throw new AuthQueueError("lifecycle_conflict", edit.reason);
+    if (edit.changeEdit) await this.assertFrozenDraftBytes(initial.request, initial.drafts, edit.changeEdit.commit_sha);
+    const changeEdit = edit.changeEdit ?? this.frozenRequestChangeEdit(initial.request);
+    const { request: shown } = readSnapshot();
+    const prepared = this.db.transaction(() => this.prepareRequestSubmission(shown, actor.user_id, input, changeEdit)).deferred();
+    const decision = this.requestDecision(shown, { kind: "return" });
+    const signed = await signing.signStatement(
+      { kind: "review_submission", content: reviewSubmissionStatement(prepared.content, decision) },
+      `return ${shown.head_branch ? `the merge of ${shown.head_branch}` : `request ${shown.id.slice(0, 8)}`} with your review`,
+      signal,
+      (evidence, signature) => {
+        const { request, actor: lifecycleActor } = readSnapshot();
+        if (canonicalJson(this.requestDecision(request, { kind: "return" })) !== canonicalJson(decision)) {
+          return { ok: false, error: { code: "stale", detail: "The request changed during signing; review it again." } };
+        }
+        const now = this.now();
+        const submission_id = this.commitRequestSubmission(prepared, { kind: "operator_statement", evidence_id: evidence.id, decision });
+        const priorSnapshot = this.currentLifecycleSnapshot(request.id);
+        this.writeResolvedRequest(request,
+          "UPDATE auth_requests SET status = 'returned', resolved_at = ?, updated_at = ? WHERE id = ?", [now, now]);
+        this.appendLifecycleEvent({ requestId: request.id, eventType: "returned", priorStatus: "pending", nextStatus: "returned",
+          actor: { ...lifecycleActor, evidence_method: "credential_signature", evidence_id: evidence.id, credential_id: signature.credential_id },
+          reason: input.reason, priorSnapshot, reviewSubmissionId: submission_id,
+          custodyGeneration: input.expected_custody_generation, occurredAt: now });
+        return { ok: true, value: { request: this.requireRequest(request.id), submission_id } };
+      },
+    );
+    if (!signed.ok) throw new SignedActionRefused(signed.error);
+    const result = signed.value;
     this.operatorProofInFlight.get(result.request.id)?.abort();
     this.queueCandidateCleanup(result.request, { clearRequestFields: false });
     this.broadcast({ event: DOMAIN_EVENTS.AUTH_RESOLVED, data: this.buildResolvedPayload(result.request) });
@@ -6375,7 +6437,7 @@ export class AuthQueue {
       const published = (await readGitCommitFacts(cwd, mergeSha, options));
       const parents = published.parents;
       if (parents.join(" ") !== mergeParents(state.prepared.base_sha, state.prepared.head_sha).join(" ") || published.tree !== state.prepared.tree_sha) return "Published commit differs from the exact reviewed candidate.";
-      if (request.commit_message_digest && canonicalizeChangeMessage(published.message) !== request.commit_message) return "Published commit message differs from the reviewed canonical message.";
+      if (request.commit_message_digest && canonicalizeChangeMessage(reviewedMergeMessage(published.message)) !== request.commit_message) return "Published commit message differs from the reviewed canonical message.";
       (await childOutput("git", ["merge-base", "--is-ancestor", mergeSha, `refs/heads/${request.base_branch}`], { cwd, ...options, stdio: "ignore" }));
     } catch {
       return "Exact signed candidate publication could not be verified on the protected branch.";

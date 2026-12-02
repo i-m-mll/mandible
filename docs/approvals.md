@@ -2,7 +2,7 @@
 
 Mandible acts on an operator approval in one of two ways. A signed action takes a signature from the operator's approval key, which the Mac's Secure Enclave produces only after it has matched an enrolled fingerprint. A courtesy action takes one click. The interface labels each one, and the ledger records them differently.
 
-The Touch ID gate covers exactly three things: merges into protected branches through Mandible's merge path, the operator's direct commits to protected branches, and changes to the trust set (the approval key and which branches are protected). Nothing else is gated. A courtesy-approved request runs whatever command it carries, including one that runs `git update-ref` on a protected branch, and nothing run outside Mandible passes through the gate at all. The protected-branch guard and the base audit can show such changes afterwards; they cannot prevent them.
+The Touch ID gate covers exactly four things: merges into protected branches through Mandible's merge path, the operator's direct commits to protected branches, changes to the trust set (the approval key and which branches are protected), and the operator's review outcomes (submitting a briefing round, returning a request, and approving a request). Nothing else is gated. An approved request runs whatever command it carries, including one that runs `git update-ref` on a protected branch, and nothing run outside Mandible passes through the gate at all. The protected-branch guard and the base audit can show such changes afterwards; they cannot prevent them.
 
 ## Signed actions
 
@@ -11,18 +11,31 @@ These need one Touch ID match each:
 - A merge into a protected branch. The approval key signs the merge commit itself, so the protected history is checkable with stock `git verify-commit` against the approval key, and GitHub shows it as Verified if the key is registered there as a Signing key.
 - A direct commit to a protected branch with `mandible commit` (see [Committing directly](#committing-directly)). The approval key signs that commit in the same way.
 - A change to whom the gate trusts or what it covers: enrolling the approval key, and adding or removing a project's protected branch. A branch is protected exactly when its project lists it; see [Protected-branch guard](protected-branch-guard.md#what-counts-as-protected).
+- A review outcome: submitting a briefing round, returning a request, or approving a request that is not a merge. The approval key signs a statement of the submission itself: its round, the outcome, each reviewed document, every comment with its body, every answer with its value, and any frozen change-edit commit. Approving a merge signs the merge commit, which carries the statement's digest in a `Mandible-Review` trailer, so the one touch covers both. See [Signed review submissions](#signed-review-submissions).
 
 Mandible verifies every signature against the enrolled public key before it acts. A yes/no answer from macOS LocalAuthentication is never treated as authorization, because any process running as the operator can produce the same answer.
 
-The approval key is the operator's only signing key; Mandible trusts no key held elsewhere, such as a YubiKey. Buttons name the action ("Approve", "Save"); a signed merge approval is shown afterwards as "Signed". With no usable approval key, approving a protected merge is refused before Mandible does any work, and the interface says "Touch ID is not set up" with a link to Settings → Approvals.
+The approval key is the operator's only signing key; Mandible trusts no key held elsewhere, such as a YubiKey. Buttons name the action ("Approve", "Return", "Submit", "Save"); a signed outcome is shown afterwards as "Signed". With no usable approval key, a signed action is refused before Mandible does any work, and the interface says "Touch ID is not set up" with a link to Settings → Approvals.
 
 One click opens one sheet. Mandible runs one signed action at a time: while a sheet is open, any other signed action is refused at once without a sheet. **Cancel any other Touch ID prompt.**
 
 ## Courtesy actions
 
-Every other approval and operator action is a courtesy action. Examples include drafting and freezing edits, submitting or returning a review round, rejecting a request, approving a briefing-group conversion, and changing unsigned settings. Each action keeps its identity and capability checks. Its evidence records the authenticated caller with `verified: false`.
+Every other operator action is a courtesy action. Examples include commenting, drafting and freezing edits, replying to and resolving comment threads, writing standing notes, rejecting a request, approving a briefing-group conversion, and changing unsigned settings. Each action keeps its identity and capability checks. Its evidence records the authenticated caller with `verified: false`.
 
-Once approved, the interface labels these "Courtesy approval". A courtesy approval is never shown as operator-verified: any process running as the operator can perform one through Mandible's local API, the socket, or the CLI. None of these actions lets such a process do anything it could not already do directly.
+A courtesy action is never shown as operator-verified: any process running as the operator can perform one through Mandible's local API, the socket, or the CLI. None of these actions lets such a process do anything it could not already do directly. A merge into an unprotected target needs no approval at all; it is neither signed nor a courtesy approval.
+
+## Signed review submissions
+
+Agents act on what the operator submits: they apply approved wording, implement requested fixes, and merge. A submission is the user's word only when its attestation is `signed`. Every projection of a submission carries `attestation`, which Mandible computes on each read by verifying the stored submission, and never reads from a stored flag:
+
+| State | Meaning |
+| --- | --- |
+| `signed` | The enrolled approval key signed a statement naming exactly this submission of this round, and the stored comments, answers, documents and change edit equal what it names. The result gives the key's fingerprint and the time it was signed. |
+| `unattested` | `legacy`: recorded before submissions were signed. `checkpoint`: a freeze of edits, which decides nothing; the return or approval that names its edit commit is signed. |
+| `invalid` | The signature, the key's enrollment, the statement's submission or round, or the stored content does not match; `reason` says which. |
+
+`mandible review verify <submission>` prints the signed statement and exits 0 only for `signed`. `mandible briefing show` and `mandible request review show` print the attestation with the submission.
 
 ## One-touch merge approval
 
@@ -36,7 +49,7 @@ Pending requests accept selected-text comments and full-file drafts. Freeze edit
 
 Approval certifies the reviewed candidate: the pinned merge of one head commit onto the base, with the Description, verification and issue closures written for that head. A pending merge request's head branch is therefore always at its reviewed head. When the head branch moves or is deleted, Mandible returns the request to its responsible agent, with the old and new head as the cause, before any read or use of it shows it: the approval queue, the request and its review, approval itself, startup, the idle tick, and `mandible work-unit activate`, which `commit-linked` runs after each commit. The agent supersedes it with `mandible request merge --supersedes <id>` once the branch is ready, or withdraws it. A base-only move leaves the request pending; approval re-pins the candidate onto the new base. A preview instance, which cannot read host Git state, leaves requests as they are.
 
-The same queue can hold a courtesy approval. Dispatch checks the reviewed command, hook plan, and custody. The durable execution transition precedes the command, so interruption recovery can distinguish a queued approval from a command that may have run. After a restart, an abandoned predecessor publication or an unverifiable receipt returns its queued requests for fresh approval.
+The same queue holds the approvals of requests that are not merges. Dispatch checks the reviewed command, hook plan, and custody. The durable execution transition precedes the command, so interruption recovery can distinguish a queued approval from a command that may have run. After a restart, an abandoned predecessor publication or an unverifiable receipt returns its queued requests for fresh approval.
 
 The approval dialog follows what the approval helper reports:
 
@@ -51,7 +64,7 @@ The approval dialog follows what the approval helper reports:
 
 ## Approving from a terminal
 
-`mandible request approve <request> --revision <n>` is the operator's terminal approval for a clean merge or courtesy request. Use the observed revision from `mandible request show <request>`. For a round with operator comments or directive answers, or with frozen edits, capture its exact review using `mandible request review approval <request> > review.json`. Review that receipt with its pinned Git comparison and approve it using `mandible request approve <request> --review review.json`. Mandible refuses an outdated proof and raises a single Touch ID sheet for a valid protected merge. The command waits for settlement and exits 0 for completion, 1 for refusal or execution failure, and 2 for usage errors. Interrupting it cancels the sheet and leaves the request pending.
+`mandible request approve <request> --revision <n>` is the operator's terminal approval for a request with nothing submitted in its review round. Use the observed revision from `mandible request show <request>`. For a round with operator comments or directive answers, or with frozen edits, capture its exact review using `mandible request review approval <request> > review.json`. Review that receipt with its pinned Git comparison and approve it using `mandible request approve <request> --review review.json`. Mandible refuses an outdated proof and raises a single Touch ID sheet. The command waits for settlement and exits 0 for completion, 1 for refusal or execution failure, and 2 for usage errors. Interrupting it cancels the sheet and leaves the request pending.
 
 `mandible request deliver <branch> --title <text> --message <text> --verification <text>` is the operator's whole delivery of a branch from its checkout: it uses `--issue`, or the open issue with exactly that title, or files one (kind `feature` unless `--kind` says otherwise); activates the work unit; withdraws a pending request for the same branches; submits a request that closes the issue; and approves it with one touch. It ends merged, or with no pending request left and the issue open for a rerun.
 
@@ -72,7 +85,7 @@ A published commit is recorded as a completed `commit` request with its message,
 
 ## What the gate proves, and what it does not
 
-- **It proves a matching finger touched, not what the operator believed they were approving.** An agent running as the operator can raise its own Touch ID sheet. If the operator touches it, the enclave signs whatever that agent asked for. A hardware key would have the same limit. Mandible's sheet appears immediately after the operator clicks Approve or runs `mandible request approve`, `mandible request deliver` or `mandible commit`, and at no other time, so **cancel any Touch ID prompt you did not expect.**
+- **It proves a matching finger touched, not what the operator believed they were approving.** An agent running as the operator can raise its own Touch ID sheet. If the operator touches it, the enclave signs whatever that agent asked for. A hardware key would have the same limit. Mandible's sheet appears immediately after the operator clicks Approve, Return or Submit, or runs `mandible request approve`, `mandible request deliver` or `mandible commit`, and at no other time, so **cancel any Touch ID prompt you did not expect.**
 - **The name on the sheet proves nothing.** The sheet names the requesting app, "Mandible", and the reason text Mandible supplies. Another program can show a sheet with the same name and text.
 - **It does not stop a same-user process that bypasses Mandible.** Everything Mandible owns, and every repository, is writable by the operator's macOS user, and agents run as that user. A process that replaces Mandible's key list, guard files, or code, or moves a branch with plain git and hooks disabled, is not stopped by any local mechanism. The remaining gate is the remote: a push to GitHub needs a physical YubiKey touch, provided no token able to push exists. Forged history is still detectable, because no such process can produce the approval key's signature.
 - **The approval key lives and dies with this Mac's enclave.** It cannot be exported or backed up. It does not survive erasing the Mac or moving to a new Mac, and macOS invalidates it when the enrolled fingerprints change. In each case the operator enrolls a new key in Settings. With no usable key to sign the change, the new enrollment is a recorded bootstrap event. Someone who knows the account password can enroll a new fingerprint and then a new key; Settings → Approvals shows a warning for the latest bootstrap that replaced a key, and the record is how the operator sees that it happened.

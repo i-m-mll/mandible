@@ -808,11 +808,10 @@ describe("iab-preview launcher", () => {
     const projection = JSON.parse(projectionResult.stdout);
     expect(projection.briefingDemo).toMatchObject({
       result: "upgraded",
-      schema: "mandible-rich-briefing-demo@2",
+      schema: "mandible-rich-briefing-demo@3",
       artifact_root: path.join(fs.realpathSync.native(targetRoot), "rich-briefing-demo-artifacts"),
       semantic_state: {
-        round_one_frozen_answer_count: 6,
-        round_one_frozen_annotation_count: 2,
+        round_one_submission: null,
         round_two_answers: 0,
         round_two_annotations: 0,
         round_two_submission: null,
@@ -898,9 +897,9 @@ describe("iab-preview launcher", () => {
       ok: true,
       status: "upgraded",
       result: "upgraded",
-      schema: "mandible-rich-briefing-demo@2",
+      schema: "mandible-rich-briefing-demo@3",
       briefing: { key: RICH_BRIEFING_DEMO.briefingKey, title: RICH_BRIEFING_DEMO.title },
-      semantic_state: { round_one_frozen_answer_count: 6, round_two_answers: 0, material_revision: true },
+      semantic_state: { round_one_submission: null, round_two_answers: 0, material_revision: true },
     });
     expect(firstPayload.briefing.id).not.toBe(retired.briefingId);
     expect(firstPayload.rounds).toHaveLength(2);
@@ -966,10 +965,9 @@ describe("iab-preview launcher", () => {
       sourceDb: fs.realpathSync.native(fixture.sourceDb),
       artifactRoot: path.join(fs.realpathSync.native(fixture.previewRoot), "rich-briefing-demo-artifacts"),
       briefing: { title: "Release candidate readiness review" },
-      schema: "mandible-rich-briefing-demo@2",
+      schema: "mandible-rich-briefing-demo@3",
       semantic_state: {
-        round_one_frozen_answer_count: 6,
-        round_one_frozen_annotation_count: 2,
+        round_one_submission: null,
         round_two_answers: 0,
         round_two_annotations: 0,
         round_two_submission: null,
@@ -1008,7 +1006,7 @@ describe("iab-preview launcher", () => {
     dbAfterSecond.close();
     expect(firstCounts).toEqual({
       briefings: { n: 1 }, rounds: { n: 2 }, answers: { n: 6 }, annotations: { n: 2 },
-      submissions: { n: 1 }, versions: { n: 2 },
+      submissions: { n: 0 }, versions: { n: 2 },
     });
     expect(fileHash(fixture.sourceDb)).toBe(sourceHash);
     expect(inventory(fixture.sourceRoot)).toEqual(sourceInventory);

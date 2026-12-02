@@ -515,7 +515,7 @@ export function registerAuthRoutes(
       res.json({ ...state, return_cause: returned.return_cause, revision: returned.revision });
       return;
     }
-    const submission = returnedRequestReview(db, resolved.id);
+    const submission = await returnedRequestReview(db, resolved.id);
     if (!submission || !returned?.return_cause) { res.status(404).json({ error: "This request has no returned review." }); return; }
     let replacements: string | null = null;
     let replacements_error: string | null = null;
@@ -593,7 +593,7 @@ export function registerAuthRoutes(
     try {
       const input = reviewReturn.safeParse(readBody(req));
       if (!input.success) { res.status(400).json({ error: "Invalid review return." }); return; }
-      const { request, submission_id } = await authQueue.returnRequestReview(req.params.id, authReviewOperator(db, req), input.data);
+      const { request, submission_id } = await authQueue.returnRequestReview(req.params.id, authReviewOperator(db, req), input.data, req.signal);
       res.json({ request_id: request.id, status: request.status, submission_id });
     } catch (error) { handleQueueError(error, res); }
   }, { authenticated: true }), { operation: { id: "post:/api/auth/request/:id/return", effects: ({ instanceRole }) => instanceRole === "preview" ? ["ledger:write"] : ["auth:protected"], requestSchema: null, reportingCategory: "auth" }, fileRpc: "deny" });

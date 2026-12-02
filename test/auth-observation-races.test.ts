@@ -182,7 +182,7 @@ for (const change of ["description", "command", "authority", "custody", "withdra
 for (const change of ["head", "base", "pin", "object", "hooks"] as const) {
   it(`rejects ${change} changes while the approval awaits the touch`, async () => {
     const f = await fixture();
-    const held = holdChild((kind, program, args) => kind === "spawn" && program === "ssh-keygen" && args.includes("sign"));
+    const held = holdChild((kind, program, args) => kind === "spawn" && path.basename(program) === "ssh-keygen" && args.includes("sign"));
     const approval = approveAsFixtureOperator(f.queue, f.request.id, f.signing.operatorId);
     let restore: (() => void) | undefined;
     try {

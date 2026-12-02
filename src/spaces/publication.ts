@@ -124,7 +124,7 @@ export const publicationRunner: PublicationRunner = {
       '--repo',worktree,'--branch',publication.branch!]);
     const existing = await readPublicationAuth(worktree,publication);
     if (existing) return existing;
-    await run(worktree,executable('mandible'),['auth','request' ,publication.branch!,
+    await run(worktree,executable('mandible'),['request','merge',publication.branch!,
       '--title',publication.message,'--issue',publication.issue_id,'--space-publication',publication.id,'--message',
       `${publication.message}\n\nWhy:\nPublish the selected Spaces document revision while retaining an editable managed copy.`,
       '--verification',`Frozen source ${publication.source_revision}; destination checked before writing; signed issue-linked commit ${publication.commit_sha}.`,
@@ -137,7 +137,7 @@ export const publicationRunner: PublicationRunner = {
 async function readPublicationAuth(worktree:string,publication:SpacePublication):Promise<string | null> {
   if (await run(worktree,'git',['rev-parse','HEAD']) !== publication.commit_sha)
     throw new ExportError('stale_destination','Publication branch changed after its signed commit; inspect the retained proposal before submission');
-  const listed = JSON.parse(await run(worktree,executable('mandible'),['auth','list','--repo',worktree,'--head',publication.branch!,'--json'])) as {requests:Array<{id:string;head_branch:string;merge_head_sha:string;status:string;space_publication_id?:string | null}>};
+  const listed = JSON.parse(await run(worktree,executable('mandible'),['request','list','--repo',worktree,'--head',publication.branch!,'--json'])) as {requests:Array<{id:string;head_branch:string;merge_head_sha:string;status:string;space_publication_id?:string | null}>};
   if(!Array.isArray(listed.requests))throw new ExportError('git_failed','Invalid auth queue response');
   const requests=listed.requests.filter(request=>request.head_branch===publication.branch);
   if(requests.length>1)throw new ExportError('git_failed','Multiple requests belong to this publication branch; inspect the queue');

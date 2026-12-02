@@ -21,7 +21,7 @@ try {
   const row = rows[0];
   selection = validateAcceptedReleaseSelection(db, request, { acceptanceId: row.id, reference: JSON.parse(row.result_json ?? 'null')?.receipt }).selection;
 } finally { db.close(); }
-const result = spawnSync('mandible', ['auth', 'action', 'add', canonicalRequestId, '--kind', 'checkpoint_add', '--issue', issue,
+const result = spawnSync('mandible', ['request', 'action', 'add', canonicalRequestId, '--kind', 'checkpoint_add', '--issue', issue,
   '--checkpoint-kind', ACCEPTED_RELEASE_CHECKPOINT, '--checkpoint-payload-json', JSON.stringify(selection),
   '--expected-revision', revision, '--expected-custody-generation', generation, '--json'], { stdio: 'inherit', timeout: 30_000 });
 if (result.error) throw result.error;

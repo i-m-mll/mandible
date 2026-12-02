@@ -236,7 +236,7 @@ describe('AuthQueueView daemon readiness gate', () => {
       dependencies: [{ ...blockedRequest.dependencies![0], state: 'ready', status: 'completed', outcome: 'succeeded', exit_code: 0 }],
     }]} />);
     fireEvent.click(screen.getByRole('button', { name: /^Approve/ }));
-    expect(onApprove).toHaveBeenCalledWith('req-1');
+    expect(onApprove).toHaveBeenCalledWith('req-1', undefined, expect.any(AbortSignal));
   });
 
   it('disables Approve and fires no approval action while the daemon is not ready', () => {
@@ -259,7 +259,27 @@ describe('AuthQueueView daemon readiness gate', () => {
 
     fireEvent.click(approve);
     expect(onApprove).toHaveBeenCalledTimes(1);
-    expect(onApprove).toHaveBeenCalledWith('req-1');
+    expect(onApprove).toHaveBeenCalledWith('req-1', undefined, expect.any(AbortSignal));
+  });
+
+  it('cancels a waiting approval by aborting its request, leaving no refusal behind', async () => {
+    let received: AbortSignal | undefined;
+    const onApprove = vi.fn((_id: string, _proof: unknown, signal: AbortSignal) => new Promise<void>((_resolve, reject) => {
+      received = signal;
+      signal.addEventListener('abort', () => reject(new DOMException('Aborted', 'AbortError')));
+    }));
+    render(
+      <AuthQueueView queue={[pendingRequest]} historyQueue={[]} outputs={{}} selectedAuthId="req-1" daemonReady
+        instance={authMainInstance} onApprove={onApprove} onReject={() => undefined} onRetry={() => undefined} onDismiss={() => undefined} />,
+    );
+    fireEvent.click(screen.getByRole('button', { name: /^Approve/ }));
+    const cancel = await screen.findByRole('button', { name: 'Cancel' });
+    expect((screen.getByRole('button', { name: /^Approve/ }) as HTMLButtonElement).disabled).toBe(true);
+    fireEvent.click(cancel);
+    expect(received?.aborted).toBe(true);
+    await waitFor(() => expect(screen.queryByRole('button', { name: 'Cancel' })).toBeNull());
+    expect(screen.queryByText('Approval action failed')).toBeNull();
+    expect((screen.getByRole('button', { name: /^Approve/ }) as HTMLButtonElement).disabled).toBe(false);
   });
 
   it('sends a signed approval to Settings when Touch ID is not set up', async () => {

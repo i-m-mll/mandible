@@ -10,6 +10,7 @@ import { inlineLedgerReader } from "../../src/ledger-reads/index.js";
 import { resolveInstanceInfo } from "../../src/instance-policy.js";
 import { registerClientAuthRoutes } from "../../src/routes/client-auth.js";
 import { registerAuthRoutes } from "../../src/routes/auth.js";
+import { registerBriefingRoutes } from "../../src/routes/briefing.js";
 import { registerIssueRoutes } from "../../src/routes/issues.js";
 import { registerProjectRoutes } from "../../src/routes/projects.js";
 import { registerWorkUnitRoutes } from "../../src/routes/work-units.js";
@@ -17,6 +18,7 @@ import { Router } from "../../src/server.js";
 import { SseManager, setSseManager } from "../../src/sse.js";
 import { createLedgerProject } from "./auth-queue-fixtures.js";
 import { rig, type Rig } from "./approval-gate-rig.js";
+import { fixtureOperatorSigning } from "./operator-signing-fixtures.js";
 
 const markerEnv = /^(CLAUDE|CODEX_|ANTIGRAVITY_|MANDIBLE_(MANAGED_|SESSION_|EXECUTION_CONTEXT$|AGENT_REF$))/;
 
@@ -26,8 +28,8 @@ export interface CliRun {
 }
 
 /**
- * The approval rig served over HTTP by the real auth, issue, work-unit and
- * project routes and a real SSE manager, with the operator's CLI spawned against it.
+ * The approval rig served over HTTP by the real auth, briefing, issue, work-unit
+ * and project routes and a real SSE manager, with the operator's CLI spawned against it.
  */
 export interface OperatorCliRig {
   r: Rig;
@@ -57,6 +59,7 @@ export async function operatorCliRig({ browserPage }: { browserPage?: string } =
   const reader = inlineLedgerReader(() => r.db);
   if (browserPage) registerClientAuthRoutes(router, auth);
   registerAuthRoutes(router, r.queue, reader);
+  registerBriefingRoutes(router, r.db, reader, fixtureOperatorSigning(r.db, r.signer));
   registerIssueRoutes(router, { getRepos: () => [], getRepoById: () => undefined, getBranches: () => [] } as never, undefined, reader);
   registerWorkUnitRoutes(router, {} as never, undefined, { authQueue: r.queue });
   registerProjectRoutes(router, null);

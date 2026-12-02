@@ -854,7 +854,7 @@ function printResult(result, json) {
     return;
   }
 
-  if (result.schema === "mandible-rich-briefing-demo@2") {
+  if (result.schema === "mandible-rich-briefing-demo@3") {
     console.log(`Mandible rich Briefing demo ${result.status}`);
     console.log(`SqliteDatabase: ${result.db}`);
     console.log(`Source database: ${result.sourceDb}`);

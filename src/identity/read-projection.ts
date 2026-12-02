@@ -1,5 +1,4 @@
 import type { Db } from "../db.js";
-import { isAuthMergeCommand } from "../auth-context.js";
 import { agentUserProvider } from "../users/store.js";
 import { storedEvidenceMethod, type UserKind } from "../users/types.js";
 
@@ -154,8 +153,6 @@ export function authAttributionReadFields(
     requested_by_user_id?: string | null;
     approved_by_user_id?: string | null;
     execution_evidence_id?: string | null;
-    command?: string | null;
-    type?: string | null;
     approval_required?: boolean | null;
   },
 ): AuthAttributionReadFields {
@@ -167,9 +164,7 @@ export function authAttributionReadFields(
     // Derived from the recorded verification RESULT, not from the evidence
     // method name. Those disagree whenever verification failed.
     merge_signature: resolver.mergeSignatureClaim(request.execution_evidence_id),
-    // Only the operator's direct commit (issue a7cc881) creates a "commit" request.
-    approval_tier: request.approval_required === false ? "none"
-      : isAuthMergeCommand(request) || request.type === "commit" ? "signed" : "courtesy",
+    approval_tier: request.approval_required === false ? "none" : "signed",
     lifecycle_revision: resolver.lifecycleRevision(request.id),
   };
 }

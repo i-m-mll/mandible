@@ -15,7 +15,7 @@ import { ChildRetentionSettings } from '../components/settings/ChildRetentionSet
 import { KeyboardShortcuts } from '../components/settings/KeyboardShortcuts';
 import { SettingsToggle as Toggle } from '../components/settings/SettingsToggle';
 import SigningSettings from '../components/settings/SigningSettings';
-import { APPROVAL_SETTINGS_SECTION } from './auth-approval';
+import { APPROVAL_SETTINGS_SECTION } from '../components/shared/SignedAction';
 import { formatRelativeTime } from '../lib/format';
 import {
   desktopHostOperationsGranted,

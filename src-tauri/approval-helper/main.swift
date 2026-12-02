@@ -131,6 +131,15 @@ func biometricContext() throws -> LAContext {
     return context
 }
 
+func biometricAccess() throws -> SecAccessControl {
+    var error: Unmanaged<CFError>?
+    guard let access = SecAccessControlCreateWithFlags(nil, kSecAttrAccessibleWhenUnlockedThisDeviceOnly,
+                                                       [.privateKeyUsage, .biometryCurrentSet], &error) else {
+        throw error!.takeRetainedValue() as Error
+    }
+    return access
+}
+
 func readKeyFile(_ path: String) throws -> KeyFile {
     let data: Data
     do { data = try Data(contentsOf: URL(fileURLWithPath: path)) }
@@ -167,12 +176,8 @@ func create(key path: String) throws -> Outcome {
     try requireOwnerOnlyDirectory(of: path)
     guard SecureEnclave.isAvailable else { throw Failure(detail: "this Mac has no Secure Enclave") }
     try biometricContext().invalidate()
-    var error: Unmanaged<CFError>?
-    guard let access = SecAccessControlCreateWithFlags(nil, kSecAttrAccessibleWhenUnlockedThisDeviceOnly,
-                                                       [.privateKeyUsage, .biometryCurrentSet], &error) else {
-        throw error!.takeRetainedValue() as Error
-    }
-    let key = try SecureEnclave.P256.Signing.PrivateKey(accessControl: access)
+    let key: SecureEnclave.P256.Signing.PrivateKey
+    do { key = try SecureEnclave.P256.Signing.PrivateKey(accessControl: try biometricAccess()) } catch { throw lockoutOr(error) }
     let publicKey = SSHSignature.publicKeyLine(key.publicKey)
     let encoder = JSONEncoder()
     encoder.outputFormatting = [.sortedKeys]
@@ -181,17 +186,49 @@ func create(key path: String) throws -> Outcome {
 }
 
 /// Asks the enclave to use the key while forbidding interaction: a usable key refuses only for lack of interaction.
-func probe(_ file: KeyFile) throws {
+func probeEnclave(_ keyData: Data) throws {
     let context = try biometricContext()
     defer { context.invalidate() }
     context.interactionNotAllowed = true
     do {
-        let key = try SecureEnclave.P256.Signing.PrivateKey(dataRepresentation: file.key, authenticationContext: context)
+        let key = try SecureEnclave.P256.Signing.PrivateKey(dataRepresentation: keyData, authenticationContext: context)
         _ = try key.signature(for: Data())
         throw Failure(detail: "the enclave signed without authentication")
     } catch let error as NSError where error.domain == LAErrorDomain && error.code == LAError.notInteractive.rawValue {
         return
     }
+}
+
+func isInteractionNotAllowed(_ error: Error) -> Bool {
+    var next: NSError? = error as NSError
+    while let current = next {
+        if current.domain == NSOSStatusErrorDomain && OSStatus(current.code) == errSecInteractionNotAllowed { return true }
+        next = current.userInfo[NSUnderlyingErrorKey] as? NSError
+    }
+    return false
+}
+
+/// Whether the enclave refuses biometry-bound keys until the login password is entered, as in macOS's periodic
+/// lockout, while LocalAuthentication still reports biometry available. The enclave then refuses even to generate
+/// such a key. A key generated now cannot have been invalidated by an enrollment change, so this is never true
+/// of an invalidated enrolled key alone.
+func biometryNeedsPassword() -> Bool {
+    do {
+        let fresh = try SecureEnclave.P256.Signing.PrivateKey(accessControl: try biometricAccess())
+        try probeEnclave(fresh.dataRepresentation)
+        return false
+    } catch {
+        return isInteractionNotAllowed(error)
+    }
+}
+
+/// Rethrows an enclave error, as the password lockout when that is its cause.
+func lockoutOr(_ error: Error) -> Error {
+    isInteractionNotAllowed(error) && biometryNeedsPassword() ? Refusal.biometryLockedOut : error
+}
+
+func probe(_ file: KeyFile) throws {
+    do { try probeEnclave(file.key) } catch { throw lockoutOr(error) }
 }
 
 func status(keys: [String]) -> Outcome {
@@ -218,9 +255,11 @@ func sign(key path: String, namespace: String, message: Data, reason: String) th
     let context = try biometricContext()
     defer { context.invalidate() }
     context.localizedReason = reason
-    let key = try SecureEnclave.P256.Signing.PrivateKey(dataRepresentation: file.key, authenticationContext: context)
-    let signature = try key.signature(for: SSHSignature.signedData(namespace: namespace, message: message))
-    return .signed(signature: SSHSignature.armored(publicKey: key.publicKey, namespace: namespace, signature: signature))
+    do {
+        let key = try SecureEnclave.P256.Signing.PrivateKey(dataRepresentation: file.key, authenticationContext: context)
+        let signature = try key.signature(for: SSHSignature.signedData(namespace: namespace, message: message))
+        return .signed(signature: SSHSignature.armored(publicKey: key.publicKey, namespace: namespace, signature: signature))
+    } catch { throw lockoutOr(error) }
 }
 
 let request = parseRequest(FileHandle.standardInput.readDataToEndOfFile())

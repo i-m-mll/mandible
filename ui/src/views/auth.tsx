@@ -6,6 +6,7 @@ import { AuthReviewRejectComposer, AuthReviewMarkdown, AuthReviewTextFile, AuthR
   useAuthRequestReview, type AuthRequestReviewState } from './AuthRequestReview';
 import { AuthReviewNarrative } from './AuthReviewNarrative';
 import type { RequestReviewComment } from '../../../src/feedback/request-review';
+import type { SubmissionAttestationView } from '../../../src/feedback/review-attestation';
 import { ChangeList, type DiffTargetReady } from '../components/ChangeList';
 import { ViewSidebar } from '../components/ViewSidebar';
 import { VIEW_SIDEBAR_GEOMETRY } from '../view-sidebar-geometry';
@@ -37,8 +38,8 @@ import { EntityFilterMenu, entityFilterCount, useEntityQuery } from '../componen
 import type { MarkdownPreviewPolicy } from '../components/markdown/preview';
 
 import { linkifyResourceRefs as linkifyArtifactRefs } from '../resource-refs';
-import { shortRouteId, viewHref } from '../routing';
-import { APPROVAL_SETTINGS_SECTION, approvalRefusal, approveTitle } from './auth-approval';
+import { shortRouteId } from '../routing';
+import { SignedActionNotice, signedActionTip, submissionEvidence, useSignedActions, type SignedActions } from '../components/shared/SignedAction';
 import { formatRelativeTime } from '../lib/format';
 import { createCoalescedRefresh } from '../lib/coalesced-refresh';
 import { renderInlineMarkdown, renderMarkdown, stripMarkdownText } from '../lib/markdown';
@@ -53,7 +54,6 @@ import { AUTH_PROJECTION_EVENTS } from '../state';
 import { actionEventSubject, reconcileAction, reconcileActionList } from './auth-action-list';
 import {
   fetchAuthHooks,
-  cancelApprovalProof,
   canPerformOperation,
   getAuthRequestActions,
   getAuthRequestDetail,
@@ -320,7 +320,7 @@ type AuthQueueViewProps = {
   onSelectAuth?: (id: string | null) => void;
   /** Explicit row/filter navigation; passive selection updates only notify onSelectAuth. */
   onNavigateRequest?: (id: string | null) => void;
-  onApprove: (requestId: string, proof?: ShownAuthApproval) => void | Promise<void>;
+  onApprove: (requestId: string, proof: ShownAuthApproval | undefined, signal: AbortSignal) => Promise<void>;
   onReject: (requestId: string, reason?: string) => void | Promise<void>;
   onRetry: (requestId: string) => void | Promise<void>;
   onRefreshAuthProjection?: (signal: AbortSignal) => Promise<void>;
@@ -359,25 +359,19 @@ function getAuthType(request: AuthRequest): AuthRequestType {
   return request.type ?? 'merge';
 }
 
-/** A request the daemon did not classify is shown as a courtesy approval, which claims nothing. */
 function getApprovalTier(request: AuthRequest): ApprovalTier {
-  return request.approval_tier ?? 'courtesy';
+  return request.approval_tier ?? 'signed';
 }
 
 /**
- * What the request itself says about its approval, which outranks the execution
- * evidence's method; undefined leaves the evidence to that method.
+ * What the request itself says about its approval, which outranks the execution evidence's method; undefined leaves
+ * the evidence to that method. The approved submission's attestation decides; an approval recorded before
+ * submissions were signed has only its merge signature, if any. `approved` is null when the review records no
+ * approved submission, and undefined until the review is read.
  */
-function approverEvidence(request: AuthRequest, signature: MergeSignatureClaim): IdentityEvidence | undefined {
+function approverEvidence(request: AuthRequest, approved: SubmissionAttestationView | null | undefined, signature: MergeSignatureClaim): IdentityEvidence | undefined {
   if (getApprovalTier(request) === 'none') return undefined;
-  if (getApprovalTier(request) === 'courtesy') {
-    if (!request.approver) return undefined;
-    return {
-      kind: 'exception',
-      label: 'Courtesy approval',
-      tip: "Not operator-verified: any process running as you can perform a courtesy approval through Mandible's local API.",
-    };
-  }
+  if (approved && approved.state !== 'unattested') return submissionEvidence(approved);
   switch (signature.state) {
     case 'verified':
       return { kind: 'seal', tip: 'The approval key signed this merge after a Touch ID match.' };
@@ -388,7 +382,7 @@ function approverEvidence(request: AuthRequest, signature: MergeSignatureClaim):
         tip: signature.reason ? `The merge signature did not verify: ${signature.reason}` : 'The merge signature did not verify.',
       };
     case 'none':
-      return undefined;
+      return request.approver && approved !== undefined ? submissionEvidence(approved ?? { state: 'unattested', reason: 'legacy' }) : undefined;
   }
 }
 
@@ -469,16 +463,6 @@ function foldMergeConflict(reported: boolean, line: string): boolean {
   // eslint-disable-next-line no-control-regex
   const text = line.replace(/\x1b\[[0-9;]*[a-zA-Z]/g, '').toLowerCase();
   return MERGE_CONFLICT_MARKERS.some(marker => text.includes(marker));
-}
-
-type ApprovalPhase = 'updating_candidate' | 'awaiting_signature';
-
-function approvalPhaseLabel(phase: ApprovalPhase | undefined): string {
-  switch (phase) {
-    case 'updating_candidate': return 'Base moved; updating the merge…';
-    case 'awaiting_signature': return 'Touch ID to approve. If the system sheet is not in front, click it.';
-    default: return 'Checking the request…';
-  }
 }
 
 /**
@@ -937,6 +921,7 @@ function AuthRequestDetail({
   renderActions,
   onReject,
   onReturned,
+  signed,
   canWriteReview,
   executionOutput,
   notice,
@@ -957,6 +942,7 @@ function AuthRequestDetail({
   renderActions: (review: AuthRequestReviewState, openCandidate: () => void, rejectButton: RefObject<HTMLButtonElement | null>) => JSX.Element | null;
   onReject: (id: string, reason: string) => void | Promise<void>;
   onReturned?: (signal: AbortSignal) => Promise<void>;
+  signed: SignedActions;
   canWriteReview: boolean;
   executionOutput?: ConsoleOutputData;
   notice?: JSX.Element | null;
@@ -1067,7 +1053,7 @@ function AuthRequestDetail({
   const stats = getStats(request);
   const fullId = getAuthId(request);
   const status = getAuthStatus(request);
-  const review = useAuthRequestReview(fullId, status, request.updated_at, request.lifecycle_revision, canWriteReview, onReject, onReturned);
+  const review = useAuthRequestReview(fullId, status, request.updated_at, request.lifecycle_revision, canWriteReview, signed, onReject, onReturned);
   const [changeOrder, setChangeOrder] = usePersistedViewState<'narrative' | 'files'>(
     `auth-change-order:${fullId}`, value => value === 'files' ? 'files' : 'narrative', 'narrative',
   );
@@ -1176,7 +1162,7 @@ function AuthRequestDetail({
   const latestLifecycle = request.lifecycle_events?.at(-1) ?? null;
   // A daemon that predates `merge_signature` sends nothing; absent evidence is
   // "none", never "verified".
-  const approvalEvidence = approverEvidence(request, request.merge_signature ?? { state: 'none' });
+  const approvalEvidence = approverEvidence(request, review.data && (review.data.approved?.attestation ?? null), request.merge_signature ?? { state: 'none' });
 
   const createdAt = formatMetadataTimestamp(request.created_at ?? null);
   const lastExecutedAt = formatMetadataTimestamp(request.last_executed_at ?? null);
@@ -1424,7 +1410,10 @@ function AuthRequestDetail({
         {review.error && !review.rejecting &&
           <DetailPaneNotice density="compact" severity="error">{review.error}</DetailPaneNotice>}
         {review.data?.returned && <DetailPaneNotice severity={review.data.returned.delivered ? 'info' : 'warning'}
-          density="compact" title={review.data.returned.delivered ? 'Review delivered' : 'Review notice undelivered'}>
+          density="compact" title={<>
+            {review.data.returned.delivered ? 'Review delivered' : 'Review notice undelivered'}{' '}
+            <IdentityEvidenceMark evidence={submissionEvidence(review.data.returned.attestation)} />
+          </>}>
           {review.data.returned.reason}
         </DetailPaneNotice>}
         {runtimeVerification && (
@@ -2363,27 +2352,18 @@ export function AuthQueueView({
     },
     [],
   );
-  // The daemon reports where a click-to-sheet approval stands. It renders in
-  // place: nothing here may raise a window or take focus from the Touch ID sheet,
-  // because the sheet stops matching while it is not frontmost.
-  const [approvalPhases, setApprovalPhases] = useState<Map<string, ApprovalPhase>>(() => new Map());
+  // The daemon reports where a click-to-sheet approval stands.
+  const signed = useSignedActions();
+  const { step: signingStep } = signed;
   useEffect(() => {
     const listener = (event: Event) => {
       const detail = (event as CustomEvent<{ request_id?: unknown; phase?: unknown }>).detail;
       if (typeof detail?.request_id !== 'string' || (detail.phase !== 'updating_candidate' && detail.phase !== 'awaiting_signature')) return;
-      const { request_id: requestId, phase } = detail;
-      if (!inFlightRef.current.has(requestId)) return;
-      setApprovalPhases((prev) => new Map(prev).set(requestId, phase));
+      signingStep(detail.request_id, detail.phase);
     };
     window.addEventListener('auth:approval_phase', listener);
     return () => window.removeEventListener('auth:approval_phase', listener);
-  }, []);
-  useEffect(() => {
-    setApprovalPhases((prev) => {
-      if ([...prev.keys()].every((id) => inFlight.has(id))) return prev;
-      return new Map([...prev].filter(([id]) => inFlight.has(id)));
-    });
-  }, [inFlight]);
+  }, [signingStep]);
   const [actionLists, setActionLists] = useState<Map<string, AuthRequestAction[]>>(() => new Map());
   const [inFlightActionIds, setInFlightActionIds] = useState<Set<string>>(() => new Set());
   const inFlightActionIdsRef = useRef<Set<string>>(new Set());
@@ -2470,16 +2450,13 @@ export function AuthQueueView({
     [clearActionError, setActionError, setInFlightState, daemonReady, instance],
   );
 
-  const handleApprove = useCallback(
-    (id: string, proof?: ShownAuthApproval) => runAction(
-      id,
-      requestId => proof ? onApprove(requestId, proof) : onApprove(requestId),
-      'Approval failed. Try again.',
-      { kind: 'approve', proof },
-      (requestId) => `/api/auth/request/${encodeURIComponent(requestId)}/approve`,
-    ),
-    [runAction, onApprove],
-  );
+  const { run: runSigned } = signed;
+  const handleApprove = useCallback((id: string, proof?: ShownAuthApproval) => {
+    if (!daemonReady || !canPerformOperation(instance, 'POST', `/api/auth/request/${encodeURIComponent(id)}/approve`)) return;
+    clearActionError(id);
+    runSigned(id, 'approve', signal => onApprove(id, proof, signal), 'checking')
+      .catch((err) => setActionError(id, err, 'Approval failed. Try again.', { kind: 'approve', proof }));
+  }, [clearActionError, daemonReady, instance, onApprove, runSigned, setActionError]);
 
   // Track retry-specific in-flight state so the button label stays exact.
   const [retryingIds, setRetryingIds] = useState<Set<string>>(() => new Set());
@@ -2835,7 +2812,7 @@ export function AuthQueueView({
     const actionDisabled = inFlight.has(id);
     if (status === 'approved') return null;
     const isExecuting = status === 'executing';
-    const isSubmitting = actionDisabled && !isExecuting && !isFailed;
+    const signing = signed.states.get(id)?.kind === 'signing';
 
     if (isFailed) {
       const isRetrying = retryingIds.has(id);
@@ -2854,29 +2831,7 @@ export function AuthQueueView({
     }
 
     if (review.readOnly) return null;
-    // During the inFlight window (API call in progress, status still 'pending'),
-    // show a single disabled "Submitting…" button so users get immediate feedback.
-    if (isSubmitting) {
-      return (
-        <div className="auth-actions">
-          <button
-            type="button"
-            className="btn btn--success btn--submitting"
-            disabled
-          >
-            {approvalPhaseLabel(approvalPhases.get(id))}
-          </button>
-          {getApprovalTier(request) === 'signed' && (
-            <button type="button" className="btn btn--ghost" onClick={() => {
-              void cancelApprovalProof(id).catch((error) => setActionError(id, error, 'Could not cancel signing.', { kind: 'approve' }));
-            }}>Cancel signing</button>
-          )}
-        </div>
-      );
-    }
-
-    const tier = getApprovalTier(request);
-    if (isExecuting || tier === 'none') return null;
+    if (isExecuting || getApprovalTier(request) === 'none') return null;
 
 
 
@@ -2895,7 +2850,7 @@ export function AuthQueueView({
       : acceptance === 'stale' ? 'Package acceptance is out of date'
       : acceptance === 'none' ? 'Package acceptance is required' : null;
     const prepareAllowed = canPerformOperation(instance, 'POST', `/api/auth/request/${encodeURIComponent(id)}/review/freeze`);
-    const approveBlocked = review.busy ? 'Review update in progress'
+    const approveBlocked = signing ? 'Signing' : review.busy ? 'Review update in progress'
       : !approvalAllowed ? 'Approval is unavailable'
       : acceptanceBlocker ?? (dependencyBlocked ? 'Prerequisites are incomplete'
       : request.publication_blocker ? `${publicationBlockerTitle(request.publication_blocker)}: ${request.publication_blocker.message}`
@@ -2909,10 +2864,10 @@ export function AuthQueueView({
     const returning = review.openDraftCommentCount + editedPaths.size;
     // Resolving a thread hides it from the badge, but its annotation still belongs to the unsent round.
     const hasUnsentReview = review.draftCommentCount > 0 || editedPaths.size > 0;
-    const returnBlocked = !review.available || review.busy || !currentReview
+    const returnBlocked = signing ? 'Signing' : !review.available || review.busy || !currentReview
       ? 'Return is unavailable' : review.drafts.hasConflicts ? 'Resolve draft conflicts'
       : hasUnsentReview ? null : 'No comments or edits to return';
-    const approvalTip = approveBlocked ?? (review.drafts.hasEdits ? 'Review edited candidate' : approveTitle(tier));
+    const approvalTip = approveBlocked ?? (review.drafts.hasEdits ? 'Review edited candidate' : signedActionTip('approve'));
     return (
       <div className="auth-actions">
         <span className="auth-action-tip" tabIndex={approveBlocked ? 0 : undefined} {...appTip(approvalTip)}>
@@ -2924,11 +2879,11 @@ export function AuthQueueView({
             }}>Approve</button>
         </span>
         {status === 'pending' && <>
-          <span className="auth-action-tip" tabIndex={returnBlocked ? 0 : undefined} {...appTip(returnBlocked ?? undefined)}>
+          <span className="auth-action-tip" tabIndex={returnBlocked ? 0 : undefined} {...appTip(returnBlocked ?? signedActionTip('return'))}>
             <button type="button" className="btn btn--ghost" disabled={Boolean(returnBlocked)}
               aria-description={returning ? `${returning} unsent` : undefined} onClick={review.returnToRequester}>Return</button>
           </span>
-          <button type="button" className="btn btn--danger" ref={rejectButton} disabled={!rejectAllowed || review.busy}
+          <button type="button" className="btn btn--danger" ref={rejectButton} disabled={!rejectAllowed || review.busy || signing}
             onClick={review.openReject}>Reject</button>
         </>}
       </div>
@@ -3048,11 +3003,14 @@ export function AuthQueueView({
               history={isHistory}
               branchMerged={isHistory && !isFailed && isBranchMerged(request, branchesByRepo)}
               executionOutput={outputs[id]}
-              notice={actionError ? (
+              notice={signed.states.has(id) ? (
+                <SignedActionNotice state={signed.states.get(id)} source="auth:signed-action"
+                  onCancel={() => signed.cancel(id)} onDismiss={() => signed.dismiss(id)} />
+              ) : actionError ? (
                 <DetailPaneNotice
-                  severity={approvalRefusal(actionError.code)?.severity ?? 'error'}
+                  severity="error"
                   density="compact"
-                  title={approvalRefusal(actionError.code)?.title ?? 'Approval action failed'}
+                  title="Approval action failed"
                   actions={(
                     <>
                       <button
@@ -3072,10 +3030,7 @@ export function AuthQueueView({
                     </>
                   )}
                 >
-                  {approvalRefusal(actionError.code)?.body ?? actionError.message}
-                  {approvalRefusal(actionError.code)?.setUp && (
-                    <>{' '}<a href={viewHref('settings', { section: APPROVAL_SETTINGS_SECTION })}>Set up Touch ID</a></>
-                  )}
+                  {actionError.message}
                 </DetailPaneNotice>
               ) : actionLoadError ? (
                 <DetailPaneNotice severity="error" density="compact" title="Loading the actions failed"
@@ -3098,6 +3053,7 @@ export function AuthQueueView({
               renderActions={(review, openCandidate, rejectButton) => renderDetailActions(request, review, openCandidate, rejectButton)}
               onReject={onReject}
               onReturned={onRefreshAuthProjection}
+              signed={signed}
               canWriteReview={daemonReady && canPerformOperation(instance, 'POST', `/api/auth/request/${encodeURIComponent(id)}/return`)}
               autoShowConsoleOnApproval={autoShowConsoleOnApproval}
               autoReturnToAbstractOnSuccess={autoReturnToAbstractOnSuccess}

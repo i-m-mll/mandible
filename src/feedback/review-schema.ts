@@ -319,3 +319,53 @@ export const STANDING_REVIEW_ROUND_MIGRATION_SQL = [
   standingIndex,
   ...STANDING_NOTE_SCHEMA_SQL,
 ];
+
+/**
+ * Every submission records how it is attested (issue 53bfdde), and a request's
+ * lifecycle event references a submission of the matching kind: a return or an
+ * approval a signed one, a freeze (`revised`) a checkpoint. The column's
+ * default is `legacy`, which marks the submissions that predate attestation and
+ * which no insert may take, so a submission that does not name its attestation
+ * is refused: as strict as a column with no default, without rebuilding a table
+ * that eight others reference.
+ */
+export const REVIEW_SUBMISSION_ATTESTATION_SCHEMA_SQL = [
+  `ALTER TABLE briefing_submissions ADD COLUMN attestation_kind TEXT NOT NULL DEFAULT 'legacy'
+    CHECK(attestation_kind IN ('operator_statement','merge_commit','checkpoint','legacy'))`,
+  "ALTER TABLE briefing_submissions ADD COLUMN attestation_evidence_id TEXT REFERENCES attribution_evidence(id) ON DELETE RESTRICT",
+  "ALTER TABLE briefing_submissions ADD COLUMN attestation_commit_sha TEXT",
+  `CREATE UNIQUE INDEX uq_briefing_submissions_attestation_evidence
+    ON briefing_submissions(attestation_evidence_id) WHERE attestation_evidence_id IS NOT NULL`,
+  `CREATE TRIGGER briefing_submissions_attestation_insert
+    BEFORE INSERT ON briefing_submissions BEGIN
+      SELECT CASE
+        WHEN NEW.attestation_kind = 'legacy' THEN RAISE(ABORT, 'A review submission must be attested')
+        WHEN NOT ((NEW.attestation_kind = 'operator_statement' AND NEW.attestation_evidence_id IS NOT NULL AND NEW.attestation_commit_sha IS NULL)
+          OR (NEW.attestation_kind = 'merge_commit' AND NEW.attestation_evidence_id IS NOT NULL AND NEW.attestation_commit_sha IS NOT NULL)
+          OR (NEW.attestation_kind = 'checkpoint' AND NEW.attestation_evidence_id IS NULL AND NEW.attestation_commit_sha IS NULL))
+          THEN RAISE(ABORT, 'Review submission attestation is malformed')
+        WHEN NEW.attestation_evidence_id IS NOT NULL AND NOT EXISTS (
+          SELECT 1 FROM attribution_evidence e WHERE e.id = NEW.attestation_evidence_id AND e.evidence_method = 'credential_signature')
+          THEN RAISE(ABORT, 'A signed review submission requires its signature evidence')
+        WHEN NEW.attestation_kind <> 'operator_statement' AND EXISTS (
+          SELECT 1 FROM review_rounds r WHERE r.id = NEW.round_id AND r.owner_kind = 'briefing')
+          THEN RAISE(ABORT, 'A briefing submission must be signed by the operator')
+      END;
+    END`,
+  `CREATE TRIGGER auth_lifecycle_review_submission_attestation
+    BEFORE INSERT ON auth_request_lifecycle_events WHEN NEW.review_submission_id IS NOT NULL BEGIN
+      SELECT CASE
+        WHEN NEW.event_type IN ('returned', 'approved') AND NOT EXISTS (SELECT 1 FROM briefing_submissions s
+          WHERE s.id = NEW.review_submission_id AND s.attestation_kind IN ('operator_statement', 'merge_commit'))
+          THEN RAISE(ABORT, 'A returned or approved request must reference a signed review submission')
+        WHEN NEW.event_type = 'revised' AND NOT EXISTS (SELECT 1 FROM briefing_submissions s
+          WHERE s.id = NEW.review_submission_id AND s.attestation_kind = 'checkpoint')
+          THEN RAISE(ABORT, 'A revised request must reference a checkpoint review submission')
+      END;
+    END`,
+  `CREATE TRIGGER briefing_submissions_attestation_immutable
+    BEFORE UPDATE OF attestation_kind, attestation_evidence_id, attestation_commit_sha ON briefing_submissions
+    WHEN OLD.attestation_kind IS NOT NEW.attestation_kind OR OLD.attestation_evidence_id IS NOT NEW.attestation_evidence_id
+      OR OLD.attestation_commit_sha IS NOT NEW.attestation_commit_sha
+    BEGIN SELECT RAISE(ABORT, 'Review submission attestations are immutable'); END`,
+] as const;

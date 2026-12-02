@@ -2,6 +2,7 @@ import type { BriefingGroupProposalChanges, TrackedBriefingDocument, TrackedBrie
 import type { StandingNoteMutation } from '../../src/feedback/standing-notes';
 import type { ReviewRange, StandingNote, StandingNotePresentation } from '../../src/feedback/review-types';
 import type { RequestReview } from '../../src/feedback/request-review';
+import type { SubmissionAttestationView } from '../../src/feedback/review-attestation';
 import type { ReviewAnnotationMutation } from '../../src/feedback/review-store';
 import type { CarriedReviewRange, ReviewDocumentReference } from "../../src/feedback/review-types";
 import { reviewRangeMatches } from "../../src/feedback/review-ranges";
@@ -420,7 +421,7 @@ async function throwOnError(response: Response, method: string, path: string): P
 
 type JsonWriteMethod = 'POST' | 'PATCH' | 'PUT';
 
-function sendJsonRequest(method: JsonWriteMethod, path: string, body?: unknown, fetchImpl?: typeof fetch): Promise<Response> {
+function sendJsonRequest(method: JsonWriteMethod, path: string, body?: unknown, fetchImpl?: typeof fetch, signal?: AbortSignal): Promise<Response> {
   return browserSessionFetch(path, {
     method,
     headers: {
@@ -428,16 +429,17 @@ function sendJsonRequest(method: JsonWriteMethod, path: string, body?: unknown, 
       'Content-Type': 'application/json',
     },
     body: body ? JSON.stringify(body) : undefined,
+    signal,
   }, fetchImpl);
 }
 
-async function apiWrite(method: JsonWriteMethod, path: string, body?: unknown, fetchImpl?: typeof fetch): Promise<Response> {
-  const response = await sendJsonRequest(method, path, body, fetchImpl);
+async function apiWrite(method: JsonWriteMethod, path: string, body?: unknown, fetchImpl?: typeof fetch, signal?: AbortSignal): Promise<Response> {
+  const response = await sendJsonRequest(method, path, body, fetchImpl, signal);
   if (!response.ok) await throwOnError(response, method, path);
   return response;
 }
 
-const apiPost = (path: string, body?: unknown): Promise<Response> => apiWrite('POST', path, body);
+const apiPost = (path: string, body?: unknown, signal?: AbortSignal): Promise<Response> => apiWrite('POST', path, body, undefined, signal);
 const apiPatch = (path: string, body?: unknown): Promise<Response> => apiWrite('PATCH', path, body);
 const apiPut = (path: string, body?: unknown): Promise<Response> => apiWrite('PUT', path, body);
 
@@ -954,11 +956,12 @@ export async function freezeAuthReview(requestId: string, review: AuthReviewProj
   });
 }
 
+/** Signed: the response waits for the Touch ID match, and aborting `signal` closes the sheet. */
 export async function returnAuthReview(requestId: string, review: AuthReviewProjection, reason: string,
-  draft_snapshot: ReviewDraftStamp[]): Promise<void> {
+  draft_snapshot: ReviewDraftStamp[], signal?: AbortSignal): Promise<void> {
   await apiPost(`/api/auth/request/${encodeURIComponent(requestId)}/return`, {
     ...review.precondition, ...authApprovalReview(review), reason, draft_snapshot,
-  });
+  }, signal);
 }
 
 type RequestResponsibilitySnapshot = {
@@ -1009,8 +1012,12 @@ export async function cancelApprovalProof(requestId: string): Promise<void> {
   if (!response.ok) throw new Error('Could not cancel operator signing.');
 }
 
-/** Approve the request at `lifecycleRevision`, the revision that was shown; the server refuses any other. */
-export async function approveAuthRequest(requestId: string, lifecycleRevision: number | null, review?: AuthApprovalReview): Promise<'approved' | 'executing' | null> {
+/**
+ * Approve the request at `lifecycleRevision`, the revision that was shown; the server refuses any other. Aborting
+ * `signal` cancels the Touch ID sheet.
+ */
+export async function approveAuthRequest(requestId: string, lifecycleRevision: number | null, review?: AuthApprovalReview,
+  signal?: AbortSignal): Promise<'approved' | 'executing' | null> {
   // Bug: 58d93ee — extract server error message so the dashboard can surface it
   // (e.g. invalid_command: "Auth request has no command set")
   // Bug: 737df04 — wrap in AbortController so the fetch does not hang indefinitely
@@ -1021,6 +1028,8 @@ export async function approveAuthRequest(requestId: string, lifecycleRevision: n
   const APPROVE_TIMEOUT_MS = OPERATOR_PROOF_WINDOW_MS + 15_000;
   const controller = new AbortController();
   const timeoutId = setTimeout(() => controller.abort(), APPROVE_TIMEOUT_MS);
+  const cancelled = () => controller.abort();
+  signal?.addEventListener('abort', cancelled, { once: true });
 
   const path = `/api/auth/request/${encodeURIComponent(requestId)}/approve`;
   let response: Response;
@@ -1033,13 +1042,16 @@ export async function approveAuthRequest(requestId: string, lifecycleRevision: n
     });
   } catch (e) {
     clearTimeout(timeoutId);
+    signal?.removeEventListener('abort', cancelled);
     if (e instanceof Error && e.name === 'AbortError') {
       await cancelApprovalProof(requestId).catch(() => undefined);
+      if (signal?.aborted) throw e;
       throw new Error('Approve timed out — Mandible may be starting up. Try again in a moment.');
     }
     throw e;
   }
   clearTimeout(timeoutId);
+  signal?.removeEventListener('abort', cancelled);
 
   if (!response.ok) {
     let message = `POST ${path} failed: ${response.status}`;
@@ -3357,7 +3369,7 @@ export type BriefingRoundProjection = {
   briefing_key: string;
   binding_digest: string;
   created_at: number;
-  latest_submission_for_actor: null | { id: string; ordinal: number };
+  latest_submission_for_actor: null | { id: string; ordinal: number; attestation: SubmissionAttestationView | null };
   document: null | {
     artifact_version_id: string;
     content_hash: string;
@@ -3392,6 +3404,8 @@ export type BriefingSubmissionOverlaySummary = {
   created_at: number;
   answer_count: number;
   annotation_count: number;
+  /** Present on the selected set only; the briefing detail verifies no other. */
+  attestation: SubmissionAttestationView | null;
 };
 
 export type BriefingRoundSummary = {
@@ -3740,6 +3754,7 @@ export function normalizeBriefingRoundProjection(payload: unknown): BriefingRoun
   const latestSubmissionForActor = root.latest_submission_for_actor == null ? null : {
     id: briefingString(actorLatest.id),
     ordinal: briefingOptionalNumber(actorLatest.ordinal) ?? 0,
+    attestation: submissionAttestationView(actorLatest.attestation),
   };
   if (latestSubmissionForActor !== null
       && (!latestSubmissionForActor.id || latestSubmissionForActor.ordinal < 1)) valid = false;
@@ -4348,6 +4363,26 @@ export async function getBriefingSidebarSnapshot(
   return { briefings: list.briefings, bundles, groups, invalidBriefings: [...invalidBriefings.values()] };
 }
 
+function submissionAttestationView(value: unknown): SubmissionAttestationView | null {
+  const row = briefingRecord(value);
+  const reason = briefingString(row.reason);
+  switch (row.state) {
+    case 'signed': {
+      const fingerprint = briefingString(row.fingerprint);
+      const credentialId = briefingString(row.credential_id);
+      const issuedAt = briefingOptionalNumber(row.issued_at);
+      return fingerprint && credentialId && issuedAt !== null
+        ? { state: 'signed', fingerprint, credential_id: credentialId, issued_at: issuedAt } : null;
+    }
+    case 'unattested':
+      return reason === 'legacy' || reason === 'checkpoint' ? { state: 'unattested', reason } : null;
+    case 'invalid':
+      return { state: 'invalid', reason };
+    default:
+      return null;
+  }
+}
+
 export function normalizeBriefingProjection(payload: unknown): BriefingProjection {
   const root = briefingRecord(payload);
   const briefing = briefingRecord(root.briefing);
@@ -4471,6 +4506,7 @@ export function normalizeBriefingProjection(payload: unknown): BriefingProjectio
       created_at: createdAt,
       answer_count: answerCount,
       annotation_count: annotationCount,
+      attestation: submissionAttestationView(row.attestation),
     };
   };
   const rawOverlays = Array.isArray(selected.submission_overlays) ? selected.submission_overlays : [];
@@ -4643,6 +4679,7 @@ export async function postBriefingSubmission(
     annotations?: ReadonlyArray<{ annotation_event_id: string }>;
     comparison_target?: ReviewDocumentReference | null;
   },
+  signal?: AbortSignal,
 ): Promise<{
   submission_id: string;
   ordinal: number;
@@ -4658,7 +4695,7 @@ export async function postBriefingSubmission(
     })),
     annotation_event_ids: (input.annotations ?? []).map((annotation) => annotation.annotation_event_id),
     ...(input.comparison_target !== undefined ? { comparison_target: input.comparison_target } : {}),
-  });
+  }, signal);
   markBriefingReadsStale(briefingId);
   const root = briefingRecord(await parseMaybeJson(response));
   const result = {
