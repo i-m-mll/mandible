@@ -20,7 +20,7 @@ Mandible records every notification it raises, for you or for an agent session, 
 
 A fact raises at most one notification for you. Facts that were already open when Mandible was upgraded, or that were recorded before an operator was configured, are raised once at the next daemon start.
 
-The fact itself stays where it was recorded: the credential-leak alert in `webhook_events`, the convergence alert in `auth_hook_alerts`, the reminder occurrence in `managed_task_occurrences`. A notification is the record that someone was told.
+The fact itself stays where it was recorded: the credential-leak alert in `webhook_events`, the convergence alert in `request_hook_alerts`, the reminder occurrence in `managed_task_occurrences`. A notification is the record that someone was told.
 
 ## The view
 
@@ -47,7 +47,7 @@ Lists notifications newest first.
 | `before` | Only rows after this one in the order, as `<raised_at>:<id>` |
 | `limit` | Rows per group, at most 200 (default 100) |
 
-The response is `{ notifications, groups }`. `groups` gives each group's row count under the filters; without `group_by` there is one group, keyed `""`. Each notification has `id`, `subject` (`{ kind, id }`), `recipient` (`{ kind: "user", key: "user", user_id }` or `{ kind: "session", key, provider, session_id, responsible_agent_ref, name, conversation_id }`), `sender_agent_ref` (a message's sender, `null` otherwise and for a message sent from a shell), `raised_at`, `delivered_at`, `title` (the first line of the text) and `target`, the entity the subject opens (`{ kind: "auth_request" | "conversation" | "reminder", id }` or `null`).
+The response is `{ notifications, groups }`. `groups` gives each group's row count under the filters; without `group_by` there is one group, keyed `""`. Each notification has `id`, `subject` (`{ kind, id }`), `recipient` (`{ kind: "user", key: "user", user_id }` or `{ kind: "session", key, provider, session_id, responsible_agent_ref, name, conversation_id }`), `sender_agent_ref` (a message's sender, `null` otherwise and for a message sent from a shell), `raised_at`, `delivered_at`, `title` (the first line of the text) and `target`, the entity the subject opens (`{ kind: "request" | "conversation" | "reminder", id }` or `null`).
 
 ### `GET /api/notifications/:id`
 

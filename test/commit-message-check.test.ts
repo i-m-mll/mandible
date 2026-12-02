@@ -2,7 +2,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { expect, it } from "vitest";
-import { commitMessageRequirement } from "../src/auth-change-message.js";
+import { commitMessageRequirement } from "../src/request-change-message.js";
 import { runCli, scratchDir } from "./helpers/cli-process.js";
 
 const VALID = [

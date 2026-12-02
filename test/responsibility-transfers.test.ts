@@ -2,10 +2,10 @@ import { afterEach, beforeEach, expect, it } from "vitest";
 import { setDb, type Db } from "../src/db.js";
 import { Router } from "../src/server.js";
 import { registerWorkUnitRoutes } from "../src/routes/work-units.js";
-import { AuthQueue } from "../src/auth-queue.js";
+import { RequestQueue } from "../src/request-queue.js";
 import { getOperator } from "../src/users/store.js";
 import { PRODUCTION_EFFECTS } from "../src/security/effect-policy.js";
-import { createMigratedDb, createLedgerProject, createLedgerIssue, AUTH_COMMAND_REVIEW } from "./helpers/auth-queue-fixtures.js";
+import { createMigratedDb, createLedgerProject, createLedgerIssue, REQUEST_COMMAND_REVIEW } from "./helpers/request-queue-fixtures.js";
 
 let db: Db;
 let router: Router;
@@ -49,8 +49,8 @@ it("explicitly transfers live responsibility, fences stale actors, and hands off
 });
 
 it("lets the successor withdraw an unbound approval request while preserving authorship, review revisions and approval state", async () => {
-  const queue = new AuthQueue({ db });
-  const request = await queue.submit({ ...AUTH_COMMAND_REVIEW, type: "command", command: "printf reviewed", title: "Reviewed command", repo,
+  const queue = new RequestQueue({ db });
+  const request = await queue.submit({ ...REQUEST_COMMAND_REVIEW, type: "command", command: "printf reviewed", title: "Reviewed command", repo,
     session_id: "old", requester_evidence_method: "session_claim" }, user.id);
   const actor = (session: string) => ({ kind: "agent" as const, user_id: user.id, session_id: session, evidence_method: "session_claim" });
   queue.assumeRequestResponsibility(request.id, actor("new"), "Continue review", 1, 0);
@@ -91,9 +91,9 @@ it("gives a session the authority of a session its conversation lineage reaches"
 });
 
 it("records an ancestor's revision and withdrawal of its descendant's request as ancestor authority", async () => {
-  const queue = new AuthQueue({ db });
+  const queue = new RequestQueue({ db });
   const worker = "agent:claude:S:worker";
-  const request = await queue.submit({ ...AUTH_COMMAND_REVIEW, type: "command", command: "printf reviewed", title: "Reviewed command", repo,
+  const request = await queue.submit({ ...REQUEST_COMMAND_REVIEW, type: "command", command: "printf reviewed", title: "Reviewed command", repo,
     session_id: worker, requester_evidence_method: "session_claim" }, user.id);
   const actor = (session: string) => ({ user_id: user.id, session_id: session, evidence_method: "session_claim", authority_path: "custodian" as const });
   await queue.update(request.id, { title: "Revised by parent" }, actor("agent:claude:S:S"), 1, 0);
@@ -127,8 +127,8 @@ it("refuses a descendant taking its ancestor's unit with the handoff the ancesto
 });
 
 it("refuses a descendant taking its ancestor's unbound approval request", async () => {
-  const queue = new AuthQueue({ db });
-  const request = await queue.submit({ ...AUTH_COMMAND_REVIEW, type: "command", command: "printf reviewed", title: "Reviewed command", repo,
+  const queue = new RequestQueue({ db });
+  const request = await queue.submit({ ...REQUEST_COMMAND_REVIEW, type: "command", command: "printf reviewed", title: "Reviewed command", repo,
     session_id: "old", requester_evidence_method: "session_claim" }, user.id);
   const actor = (session: string) => ({ kind: "agent" as const, user_id: user.id, session_id: session, evidence_method: "session_claim" });
   queue.assumeRequestResponsibility(request.id, actor("agent:claude:S:S"), "Coordinate review", 1, 0);

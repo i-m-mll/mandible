@@ -14,7 +14,7 @@ beforeEach(()=> {
     if(url.includes('whoami'))return new Response(JSON.stringify({authenticated:true,session:{csrf_token:'csrf'}}),{status:200,headers:{'content-type':'application/json'}});
     if(url.endsWith('/publications') && method==='GET')return new Response(JSON.stringify({publications,destinations:[],history:[{id:'history',kind:'checkout-file',content:'preserved divergent bytes',artifact_ref:null,blocks_json:null,provenance_json:'{}'}]}),{status:200,headers:{'content-type':'application/json'}});
     if(url.endsWith('/publications') && method==='POST') {
-      const publication={id:'prepared',path:'docs/test.md',state:'prepared',content:'selected immutable bytes',snapshot_ref:'pinned',source_revision:'hash',auth_request_id:null};
+      const publication={id:'prepared',path:'docs/test.md',state:'prepared',content:'selected immutable bytes',snapshot_ref:'pinned',source_revision:'hash',request_id:null};
       publications.push(publication);return new Response(JSON.stringify(publication),{status:201,headers:{'content-type':'application/json'}});
     }
     throw new Error(`Unexpected request ${method} ${url}`);

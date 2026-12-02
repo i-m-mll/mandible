@@ -76,11 +76,11 @@ export const COMMAND_CATALOGUE = {
   'issue.close.wontfix': { title: 'Close as wontfix', scope: 'issues' },
   'issue.reopen': { title: 'Reopen issue', scope: 'issues' },
 
-  'auth.showMetadata': { title: 'Show metadata', scope: 'requests' },
-  'auth.responsibility': { title: 'Responsibility', scope: 'requests' },
-  'auth.toggleSource': { title: 'Toggle source', scope: 'requests', display: toggle('Hide source', 'Show source') },
-  'auth.editFile': { title: 'Edit', scope: 'requests' },
-  'auth.discardEdits': { title: 'Discard edits', scope: 'requests' },
+  'request.showMetadata': { title: 'Show metadata', scope: 'requests' },
+  'request.responsibility': { title: 'Responsibility', scope: 'requests' },
+  'request.toggleSource': { title: 'Toggle source', scope: 'requests', display: toggle('Hide source', 'Show source') },
+  'request.editFile': { title: 'Edit', scope: 'requests' },
+  'request.discardEdits': { title: 'Discard edits', scope: 'requests' },
 
   'artifact.openExternally': {
     title: 'Open externally', scope: 'artifacts', display: busy('Open externally', 'Opening…'),

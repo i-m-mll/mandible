@@ -47,7 +47,7 @@ unclassified, or when a request does not succeed.
   --source-db <path>    Ledger to snapshot (default: the installation ledger, MANDIBLE_DB or MANDIBLE_HOME/mandible.db)
   --work-root <path>    Parent directory for this sweep's private working files
   --budget-ms <n>       Total budget including preparation and cleanup
-  --diagnostic         Nonqualifying auth-queue phase probe, at most one confirmation
+  --diagnostic         Nonqualifying request-queue phase probe, at most one confirmation
   --representative     Qualifying required release families, two passes, one lifetime, no confirmations
   --threshold-ms <n>    Fail at or above this turn (default HANDLER_TURN_BUDGET_MS)
   --passes <n>          Requests per variant; the first is cold (default 2)
@@ -111,7 +111,7 @@ if (!(thresholdMs > 0) || !Number.isInteger(passes) || passes < 1) {
   console.error("route-cost-sweep: --threshold-ms must be positive and --passes a positive integer");
   process.exit(2);
 }
-const only = opts.diagnostic ? /^\/api\/auth\/queue$/ : opts.only ? new RegExp(opts.only) : null;
+const only = opts.diagnostic ? /^\/api\/requests\/queue$/ : opts.only ? new RegExp(opts.only) : null;
 const sourceDb = path.resolve(opts["source-db"] ?? resolveLedgerDbPath());
 
 function log(message: string) {
@@ -150,10 +150,10 @@ type Plan =
 type RouteEntry = (fx: Fixtures) => SweepRequest[] | string;
 
 const READS: Record<string, RouteEntry> = {
-  "GET /api/auth/request/:id": (fx) => [req(`/api/auth/request/${fx.authRequest}`)],
-  "GET /api/auth/request/:id/actions": (fx) => [req(`/api/auth/request/${fx.authRequest}/actions`)],
-  "GET /api/auth/request/:id/candidate-acceptance": (fx) => [req(`/api/auth/request/${fx.acceptedAuthRequest}/candidate-acceptance`)],
-  "GET /api/auth/history": () => [req("/api/auth/history"), req("/api/auth/history?limit=200")],
+  "GET /api/requests/:id": (fx) => [req(`/api/requests/${fx.request}`)],
+  "GET /api/requests/:id/actions": (fx) => [req(`/api/requests/${fx.request}/actions`)],
+  "GET /api/requests/:id/candidate-acceptance": (fx) => [req(`/api/requests/${fx.acceptedRequest}/candidate-acceptance`)],
+  "GET /api/requests/history": () => [req("/api/requests/history"), req("/api/requests/history?limit=200")],
   "GET /api/repos": () => [req("/api/repos"), req("/api/repos?include_excluded=true")],
   "GET /api/repos/:id/branches": (fx) => [req(`/api/repos/${enc(fx.workRepo)}/branches`)],
   "GET /api/repos/:id/worktrees": (fx) => [req(`/api/repos/${enc(fx.workRepo)}/worktrees`)],
@@ -260,7 +260,7 @@ const READS: Record<string, RouteEntry> = {
   "POST /api/diagnostics/event-loop-turn": () => "the sweep's own measurement read",
   "POST /api/preview/interaction": () => "records that the preview is in use; one small file write outside the ledger",
   "POST /api/events/subscribe": () => "stream subscription; the event stream is served outside the router",
-  "POST /api/auth/check": () => "reads, but runs git in the checkout (process:external)",
+  "POST /api/requests/check": () => "reads, but runs git in the checkout (process:external)",
   "POST /api/timeline/project": (fx) => timelineRequests(fx),
   "POST /api/briefing-destination-routes/plan": (fx) => [post("current routes", "/api/briefing-destination-routes/plan", destinationRouteManifest(fx))],
 };
@@ -272,7 +272,7 @@ const READS: Record<string, RouteEntry> = {
  */
 const BUDGET_EXCEPTIONS: Record<string, { issue: string }> = {};
 
-const AUTH_TRANSITION = "auth queue transition; needs a pending request in a particular state, owned by the caller's session";
+const REQUEST_TRANSITION = "request queue transition; needs a pending request in a particular state, owned by the caller's session";
 const LIVE_CONSOLE = "acts on a live console agent process";
 const NOT_DRIVEN = "not driven yet: ";
 const SWEEP_TAG = "route-cost-sweep";
@@ -311,7 +311,7 @@ const WRITES: Record<string, RouteEntry> = {
   "POST /api/ledger/issues/:issueId/checkpoints": (fx) => [
     post("closeout", `/api/ledger/issues/${fx.issue}/checkpoints`, {
       kind: "closeout",
-      payload: { worker_status: "done", branch: `feature/${SWEEP_TAG}`, auth_request: "", blockers: [], next_action: "" },
+      payload: { worker_status: "done", branch: `feature/${SWEEP_TAG}`, request: "", blockers: [], next_action: "" },
     }),
   ],
   "PATCH /api/ledger/comments/:commentId": (fx) => [
@@ -340,7 +340,7 @@ const WRITES: Record<string, RouteEntry> = {
   "POST /api/work-units/release-issue": () => `${NOT_DRIVEN}takes the caller's snapshot of the issue's work-unit generations`,
   "POST /api/work-units/:id/custody/assume": () => `${NOT_DRIVEN}needs a work unit whose holder is dead, at its current custody generation`,
   "PATCH /api/work-units/:id": (fx) => [
-    post("request", `/api/work-units/${fx.workUnit}`, { auth_request_id: null }),
+    post("request", `/api/work-units/${fx.workUnit}`, { request_id: null }),
   ],
 
   "POST /api/notifications/:id/read": (fx) => {
@@ -458,18 +458,18 @@ const WRITES: Record<string, RouteEntry> = {
   "POST /api/knowledge-backrefs": () => `${NOT_DRIVEN}needs a backref payload`,
   "POST /api/artifacts/:id/knowledge-backrefs": () => `${NOT_DRIVEN}needs a backref payload`,
 
-  "POST /api/auth/v2/request": () => "submits a merge request for a live branch",
-  "POST /api/auth/request/:id/actions": () => AUTH_TRANSITION,
-  "PUT /api/auth/request/:id/actions/:actionId": () => AUTH_TRANSITION,
-  "DELETE /api/auth/request/:id/actions/:actionId": () => AUTH_TRANSITION,
-  "POST /api/auth/request/:id/actions/:actionId/veto": () => AUTH_TRANSITION,
-  "PUT /api/auth/v2/request/:id": () => AUTH_TRANSITION,
-  "POST /api/auth/request/:id/execute": () => AUTH_TRANSITION,
-  "POST /api/auth/request/:id/withdraw": () => AUTH_TRANSITION,
-  "POST /api/auth/request/:id/reject": () => AUTH_TRANSITION,
-  "POST /api/auth/request/:id/skip": () => AUTH_TRANSITION,
-  "POST /api/auth/request/:id/retry": () => AUTH_TRANSITION,
-  "POST /api/auth/request/:id/requeue": () => AUTH_TRANSITION,
+  "POST /api/requests": () => "submits a merge request for a live branch",
+  "POST /api/requests/:id/actions": () => REQUEST_TRANSITION,
+  "PUT /api/requests/:id/actions/:actionId": () => REQUEST_TRANSITION,
+  "DELETE /api/requests/:id/actions/:actionId": () => REQUEST_TRANSITION,
+  "POST /api/requests/:id/actions/:actionId/veto": () => REQUEST_TRANSITION,
+  "PUT /api/requests/:id": () => REQUEST_TRANSITION,
+  "POST /api/requests/:id/execute": () => REQUEST_TRANSITION,
+  "POST /api/requests/:id/withdraw": () => REQUEST_TRANSITION,
+  "POST /api/requests/:id/reject": () => REQUEST_TRANSITION,
+  "POST /api/requests/:id/skip": () => REQUEST_TRANSITION,
+  "POST /api/requests/:id/retry": () => REQUEST_TRANSITION,
+  "POST /api/requests/:id/requeue": () => REQUEST_TRANSITION,
   "POST /api/users/operator/signing-key": () => "registers an operator signing key (auth:credentials)",
   "POST /api/users/setup": () => "provisions user credentials (auth:credentials on a preview)",
 
@@ -540,7 +540,7 @@ export function selectRepresentatives(planned: Planned[], fx: Fixtures): Planned
     ["GET /api/graph", request => String(request.url).includes("limit=120")],
     ["GET /api/artifacts", request => String(request.url).includes("limit=500")],
     ["GET /api/artifacts/series", request => String(request.url).includes("summary=true")],
-    ["GET /api/auth/queue", () => true],
+    ["GET /api/requests/queue", () => true],
     ["GET /api/ledger/issues/:issueId/umbrella-status", request => String(request.url).includes("deep=1")],
     ["GET /api/sessions/:id/overview", () => true],
     ["GET /api/briefings/:briefingId", () => true],
@@ -635,11 +635,11 @@ export function readFixtures(dbPath: string) {
   const bodyRevision = lazy((db) => one<{ id: string }>(db, "body revision", `
       SELECT id FROM ledger_body_revisions WHERE entity_type = 'issue_body' AND issue_id = ? ORDER BY revision_no DESC LIMIT 1`, issue().id));
   const searchWord = "daemon";
-  const authRequest = lazy((db) => one<{ id: string }>(db, "request", `
-      SELECT r.id FROM auth_requests r JOIN auth_request_actions a ON a.auth_request_id = r.id
+  const request = lazy((db) => one<{ id: string }>(db, "request", `
+      SELECT r.id FROM requests r JOIN request_actions a ON a.request_id = r.id
       GROUP BY r.id ORDER BY count(*) DESC, r.created_at DESC LIMIT 1`));
-  const acceptedAuthRequest = lazy((db) => one<{ request_id: string }>(db, "accepted request", `
-      SELECT auth_request_id AS request_id FROM auth_candidate_acceptances ORDER BY started_at DESC LIMIT 1`));
+  const acceptedRequest = lazy((db) => one<{ request_id: string }>(db, "accepted request", `
+      SELECT request_id AS request_id FROM request_candidate_acceptances ORDER BY started_at DESC LIMIT 1`));
   const branch = lazy((db) => one<{ branch: string }>(db, "branch", `
       SELECT branch FROM branches WHERE repo_root = ? AND is_worktree = 1 ORDER BY updated_at DESC LIMIT 1`, checkout().root));
   const workUnit = lazy((db) => one<{ id: string; repo_id: string; branch: string }>(db, "work unit", `
@@ -720,8 +720,8 @@ export function readFixtures(dbPath: string) {
     get comment() { return comment().entity_id; },
     get bodyRevision() { return bodyRevision().id; },
     searchWord,
-    get authRequest() { return authRequest().id; },
-    get acceptedAuthRequest() { return acceptedAuthRequest().request_id; },
+    get request() { return request().id; },
+    get acceptedRequest() { return acceptedRequest().request_id; },
     get branch() { return branch().branch; },
     get workUnit() { return workUnit().id; },
     get workUnitRepo() { return workUnit().repo_id; },
@@ -741,7 +741,7 @@ export function readFixtures(dbPath: string) {
       const db = new SqliteDatabase(dbPath, { readonly: true, fileMustExist: true });
       try {
         const count = (table: string) => (db.prepare(`SELECT count(*) AS n FROM ${table}`).get() as { n: number }).n;
-        const tables = Object.fromEntries(["ledger_issues", "ledger_comments", "sessions", "conversations", "artifact", "artifact_version", "work_units", "briefings", "auth_requests"].map(table => [table, count(table)]));
+        const tables = Object.fromEntries(["ledger_issues", "ledger_comments", "sessions", "conversations", "artifact", "artifact_version", "work_units", "briefings", "requests"].map(table => [table, count(table)]));
         return { tables, selected: { umbrella: umbrella(),
           session: { id: session().id, children: (db.prepare("SELECT count(*) AS n FROM sessions WHERE parent_id = ?").get(session().id) as { n: number }).n },
           briefing: { id: briefing().id, rounds: (db.prepare("SELECT round_count AS n FROM briefings WHERE id = ?").get(briefing().id) as { n: number }).n },
@@ -1216,7 +1216,7 @@ function isWrite(route: CatalogRoute): boolean {
 async function main() {
   const totalMs = Number(opts["budget-ms"]);
   if (!Number.isFinite(totalMs) || totalMs <= 5_000 || (opts.diagnostic && totalMs > 45_000)) throw new Error("Invalid total sweep budget; diagnostics require at most 45000 ms including cleanup");
-  if (opts.diagnostic && (opts["cpu-prof"] || opts["fresh-each"] || opts.evict || opts.only)) throw new Error("Diagnostic plan is fixed: auth queue, no profiler/eviction/fresh-each/route override");
+  if (opts.diagnostic && (opts["cpu-prof"] || opts["fresh-each"] || opts.evict || opts.only)) throw new Error("Diagnostic plan is fixed: request queue, no profiler/eviction/fresh-each/route override");
   if (opts.representative && (opts.diagnostic || opts["cpu-prof"] || opts["fresh-each"] || opts.evict || opts.only || passes !== 2 || thresholdMs !== HANDLER_TURN_BUDGET_MS)) throw new Error("Representative plan requires two passes, the production threshold and no diagnostic/only/fresh-each/eviction/profile overrides");
   budget = sweepBudgetForEnvironment(totalMs);
   const stamp = new Date().toISOString().replace(/[-:]/g, "").replace(/\..*/, "");

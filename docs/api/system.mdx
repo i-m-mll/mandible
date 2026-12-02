@@ -61,21 +61,21 @@ fallback.
 
 | Param | Type | Description |
 |---|---|---|
-| `topic` | string | Topic prefix filter (e.g., `auth:` for auth events only). Multiple topics separated by commas. |
+| `topic` | string | Topic prefix filter (e.g., `request:` for request events only). Multiple topics separated by commas. |
 
 **Event format:**
 
 ```
-data: {"type":"auth:resolved","data":{"request_id":"...","status":"completed"},"timestamp":"2025-03-20T10:30:00Z"}
+data: {"type":"request:resolved","data":{"request_id":"...","status":"completed"},"timestamp":"2025-03-20T10:30:00Z"}
 ```
 
 **Event types:**
 
 | Type | Description |
 |---|---|
-| `auth:resolved` | Request reached terminal state |
+| `request:resolved` | Request reached terminal state |
 | `conversation:updated` | Conversation metadata changed |
-| `daemon:reloaded` | Daemon restarted (includes recent auth results) |
+| `daemon:reloaded` | Daemon restarted (includes recent request results) |
 | `mandible:shutting-down` | The old daemon has finished update preparation and drain and is exiting. Carries `request_id` and `startup_epoch`. |
 | `mandible:rebuilding` | Legacy administrative announcement |
 | `mandible:rebuild-failed` | The merge landed, but Mandible did not update; carries the message |
@@ -84,7 +84,7 @@ data: {"type":"auth:resolved","data":{"request_id":"...","status":"completed"},"
 curl -N -X POST https://app.mandible.localhost:19420/api/events/subscribe \
   -H "Authorization: Bearer $MANDIBLE_TOKEN" \
   -H 'Content-Type: application/json' \
-  -d '{"topics":["auth:"]}'
+  -d '{"topics":["request:"]}'
 ```
 
 ## Logs
@@ -109,7 +109,7 @@ boundary, so a page can be short or empty while `has_older` is true.
 | `level` | string | Minimum level when `levels` is absent (default: `info`) |
 | `subsystem`, `event` | string | Exact match |
 | `q` | string | Substring match over event, subsystem, fields, and entity ids |
-| `related` | string | Entity id, optionally typed: `issue:`, `auth:`, `artifact:`, `session:`, `repo:` |
+| `related` | string | Entity id, optionally typed: `issue:`, `request:`, `artifact:`, `session:`, `repo:` |
 | `since`, `until` | string | Timestamp bounds (ISO or epoch milliseconds) |
 | `before` | string | `older_cursor` from a previous response |
 | `limit` | number | Max entries (default: 200, max: 1000) |

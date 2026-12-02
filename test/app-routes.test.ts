@@ -18,7 +18,7 @@ describe("app route table", () => {
     }
   });
 
-  it("drops the retired auth paths while saved tab ids still name the Requests view", () => {
+  it("drops the retired request paths while saved tab ids still name the Requests view", () => {
     expect(parseAppPath("/requests")).toEqual({ kind: "view", tab: "requests" });
     expect(parseAppPath("/auth")).toEqual({ kind: "not_found", path: "/auth" });
     expect(parseAppPath("/auth/abc1234")).toEqual({ kind: "not_found", path: "/auth/abc1234" });

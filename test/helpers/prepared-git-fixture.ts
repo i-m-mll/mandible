@@ -48,8 +48,8 @@ export function preparedGitFixture<T>(prefix: string, build: (root: string) => T
   };
 }
 
-/** The identical main/feature history used by the auth merge and request CLIs. */
-export const authCliRepo = preparedGitFixture("auth-cli", (repo) => {
+/** The identical main/feature history used by the merge and request CLIs. */
+export const requestCliRepo = preparedGitFixture("request-cli", (repo) => {
   const git = (args: string[]) => execFileSync("git", args, { cwd: repo, timeout: 5_000 });
   git(["init", "-b", "main"]);
   configureFixtureGit(repo, "Mandible Test", "mandible-test@example.invalid");

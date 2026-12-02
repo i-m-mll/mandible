@@ -1,12 +1,12 @@
 import type { StatusTable } from '@window-shell/react/indicators';
-import { AUTH_REQUEST_STATUSES, AUTH_REQUEST_TYPES, SPACE_RENDERERS, type Space } from '../../../src/contracts';
+import { REQUEST_STATUSES, REQUEST_TYPES, SPACE_RENDERERS, type Space } from '../../../src/contracts';
 import { CONVERSATION_SOURCES } from '../../../src/parsers/types';
 import { NOTIFICATION_SUBJECT_KINDS } from '../../../src/notices/contract';
 import type { ArtifactSeriesSummary, BriefingGroup, ConversationSidebarConversation, NotificationListItem, TaskInventoryItem } from '../api';
 import type { EntitySort } from '../query/entity-sort';
 import { STATES } from '../components/shared/status';
 import { BRANCH_STATUSES, type BranchStatus } from '../views/projects/projects-model';
-import type { AuthRequest } from '../views/auth';
+import type { MandibleRequest } from '../views/request';
 import { VOCABULARY } from '../components/shared/vocabulary';
 import { spaceTypeLabel } from '../views/spaces/SpaceTypeIndicator';
 import type { FeedbackCollection } from '../views/feedback/collection-model';
@@ -217,7 +217,7 @@ export function isHistoricalApprovalStatus(status: string): boolean {
   return HISTORICAL_APPROVAL_STATUSES.has(status);
 }
 
-export const APPROVAL_DECLARATION: ProjectEntityDeclaration<AuthRequest> = {
+export const APPROVAL_DECLARATION: ProjectEntityDeclaration<MandibleRequest> = {
   entity: 'approval',
   fields: [
     {
@@ -226,12 +226,12 @@ export const APPROVAL_DECLARATION: ProjectEntityDeclaration<AuthRequest> = {
       value: (request) => (isHistoricalApprovalStatus(approvalStatus(request)) ? 'historical' : 'active'),
     },
     {
-      key: 'status', label: 'Status', type: 'enum', ...stateVocabulary(AUTH_REQUEST_STATUSES, STATES.auth), select: 'many',
+      key: 'status', label: 'Status', type: 'enum', ...stateVocabulary(REQUEST_STATUSES, STATES.request), select: 'many',
       filter: true, group: true, sort: true,
       value: (request) => approvalStatus(request),
     },
     {
-      key: 'type', label: 'Kind', type: 'enum', ...vocabulary(AUTH_REQUEST_TYPES, Object.fromEntries(AUTH_REQUEST_TYPES.map((type) => [type, VOCABULARY.authType.entries[type].label])) as Record<(typeof AUTH_REQUEST_TYPES)[number], string>), select: 'many',
+      key: 'type', label: 'Kind', type: 'enum', ...vocabulary(REQUEST_TYPES, Object.fromEntries(REQUEST_TYPES.map((type) => [type, VOCABULARY.requestType.entries[type].label])) as Record<(typeof REQUEST_TYPES)[number], string>), select: 'many',
       filter: true, group: true, sort: false,
       value: (request) => request.type ?? 'merge',
     },
@@ -493,7 +493,7 @@ export const BRANCH_DECLARATION: ProjectEntityDeclaration<BranchRow> = {
 };
 
 const NOTIFICATION_KIND_LABELS = {
-  auth_request: 'Request', reminder: 'Reminder', credential_leak: 'Credential leak',
+  request: 'Request', reminder: 'Reminder', credential_leak: 'Credential leak',
   convergence_failure: 'Convergence failure', message: 'Message',
 } as const;
 

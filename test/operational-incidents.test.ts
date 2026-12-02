@@ -110,7 +110,7 @@ describe("operational incident ledger and reconciliation", () => {
 
     expect(resolveDaemonIncident(db, { incidentId: first, task, observedAt: 4_000 })).toBeNull();
     expect(getOperationalIncident(db, second).resolved).toBe(false);
-    expect(resolveDaemonIncident(db, { incidentId: second, task: "auth-idle-convergence", observedAt: 4_000 })).toBeNull();
+    expect(resolveDaemonIncident(db, { incidentId: second, task: "request-idle-convergence", observedAt: 4_000 })).toBeNull();
     expect(resolveDaemonIncident(db, { incidentId: second, task, observedAt: 4_000 })).toEqual({ incident_id: second });
     expect(getOperationalIncident(db, second)).toMatchObject({ resolved: true, resolution_kind: "successful_run" });
   });

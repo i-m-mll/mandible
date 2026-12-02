@@ -11,7 +11,7 @@ import {
   buildLedgerIssueProjection,
   getLedgerGraphFilterOptions,
 } from "../src/ledger/graph-adapter.js";
-import { linkAuthRequestToLedgerIssue } from "../src/ledger/operational-links.js";
+import { linkRequestToLedgerIssue } from "../src/ledger/operational-links.js";
 import { resolveProjectForCheckout } from "../src/ledger/projects.js";
 import { LedgerStore } from "../src/ledger/store.js";
 import type { GraphNode } from "../src/types.js";
@@ -80,10 +80,10 @@ function insertHeldWorkUnit(sessionId: string, issueId: string): void {
   ).run(`wu-${sessionId}`, issueId, issueId, sessionId);
 }
 
-function insertAuthRequest(id: string, repo: string): void {
+function insertRequest(id: string, repo: string): void {
   const now = Date.now();
   db.prepare(
-    `INSERT INTO auth_requests (
+    `INSERT INTO requests (
       id, type, command, title, repo, commit_message, issue_ids, issues,
       execution_mode, status, created_at, updated_at, expires_at, output
     ) VALUES (?, 'merge', 'git merge feature/x', 'Merge feature/x', ?, NULL, NULL, NULL,
@@ -124,9 +124,9 @@ describe("ledger graph projection", () => {
       metadata: { order: 3 },
     });
 
-    insertAuthRequest("auth_1", checkout.checkout.root);
-    linkAuthRequestToLedgerIssue(db, {
-      auth_request_id: "auth_1",
+    insertRequest("request_1", checkout.checkout.root);
+    linkRequestToLedgerIssue(db, {
+      request_id: "request_1",
       issue_ref: "chi1234",
       repo_ref: checkout.checkout.root,
       link_type: "resolves",
@@ -158,18 +158,18 @@ describe("ledger graph projection", () => {
       }),
     ]);
 
-    expect(parentNode.summary).toMatchObject({ children: 1, auth_evidence: 0 });
+    expect(parentNode.summary).toMatchObject({ children: 1, request_evidence: 0 });
     expect(parentNode.detail?.layout).toMatchObject({ role: "umbrella_parent", rank: 0 });
     expect(childNode.summary).toMatchObject({
       comments: 1,
       parents: 1,
-      auth_evidence: 1,
+      request_evidence: 1,
       live_sessions: 1,
       historical_sessions: 1,
     });
     expect(childNode.detail?.layout).toMatchObject({ role: "umbrella_child", rank: 1, order: 3 });
     expect(childNode.detail?.annotations).toEqual([
-      expect.objectContaining({ type: "auth_request", target: "auth_request:auth_1", link_type: "resolves" }),
+      expect.objectContaining({ type: "request", target: "request:request_1", link_type: "resolves" }),
       expect.objectContaining({ type: "session", target: "session:sess_live", status: "live" }),
     ]);
   });
@@ -270,7 +270,7 @@ describe("graph route", () => {
     expect(many).toBe(few);
   });
 
-  it("links an auth request to every displayed issue its reference is a prefix of, in issue order", async () => {
+  it("links a request to every displayed issue its reference is a prefix of, in issue order", async () => {
     const checkout = createProject("repo");
     const store = new LedgerStore(db);
     const shortIds = ["abd3333", "abc2222", "abc1111"];
@@ -278,12 +278,12 @@ describe("graph route", () => {
       const issue = createIssue(store, checkout.project.id, `pre${index}000`, `Prefixed ${shortId}`);
       db.prepare("UPDATE ledger_issues SET short_id = ?, updated_at = ? WHERE id = ?").run(shortId, 10_000 - index, issue.id);
     });
-    insertAuthRequest("auth_prefix", checkout.checkout.root);
-    db.prepare("UPDATE auth_requests SET issue_references = ? WHERE id = ?").run(JSON.stringify(["abc"]), "auth_prefix");
+    insertRequest("request_prefix", checkout.checkout.root);
+    db.prepare("UPDATE requests SET issue_references = ? WHERE id = ?").run(JSON.stringify(["abc"]), "request_prefix");
 
     const response = await graphRouter().invoke({ method: "GET", url: "/api/graph?mode=activity" });
     const edges = (response.body as { edges: Array<{ source: string; target: string; type: string }> }).edges
-      .filter((edge) => edge.source === "auth_request:auth_prefix" && edge.type === "auth_issue");
+      .filter((edge) => edge.source === "request:request_prefix" && edge.type === "request_issue");
 
     expect(edges.map((edge) => edge.target.split(":")[2])).toEqual(["abc2222", "abc1111"]);
   });

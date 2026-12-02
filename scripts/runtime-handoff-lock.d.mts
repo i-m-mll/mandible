@@ -1,5 +1,5 @@
-import type { AuthRuntimeVerification } from '../src/types.js';
-export interface RuntimePendingVerification extends AuthRuntimeVerification {
+import type { RequestRuntimeVerification } from '../src/types.js';
+export interface RuntimePendingVerification extends RequestRuntimeVerification {
   requestId: string;
   executionId: string;
   hookId: string;

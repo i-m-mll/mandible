@@ -86,7 +86,7 @@ it('parses Issues filter tokens as the Issues view always has', () => {
 it('edits one field of an Issues filter and keeps the rest', () => {
   expect(toggleFieldValue(ISSUES, 'status:open kind:bug', 'kind', 'feature')).toBe('status:open kind:bug,feature');
   expect(toggleFieldValue(ISSUES, 'status:open kind:bug', 'kind', 'bug')).toBe('status:open');
-  expect(withFieldValues(ISSUES, 'auth status:open resolution:wontfix', 'resolution', [])).toBe('auth status:open');
+  expect(withFieldValues(ISSUES, 'request status:open resolution:wontfix', 'resolution', [])).toBe('request status:open');
 });
 
 it('matches issues on every field constraint and on title, id, or repo text', () => {

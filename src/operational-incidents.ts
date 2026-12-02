@@ -62,8 +62,8 @@ const REMEDIATION_STATES: readonly OperationalIncidentRemediation[] = [
   "none",
   "triaging",
   "fix_prepared",
-  "awaiting_auth",
-  "auth_expired",
+  "awaiting_request",
+  "request_expired",
   "awaiting_deploy",
   "awaiting_verification",
   "complete",
@@ -742,7 +742,7 @@ function workflowEvent(
     fromRemediation?: OperationalIncidentRemediation | null;
     toRemediation?: OperationalIncidentRemediation | null;
     agentDispatchEventId?: string | null;
-    authRequestId?: string | null;
+    requestId?: string | null;
     deployRef?: string | null;
     verificationRunId?: string | null;
     reason?: string | null;
@@ -756,7 +756,7 @@ function workflowEvent(
        id, incident_id, kind, authority, actor_user_id,
        from_attention_state, to_attention_state,
        from_remediation_state, to_remediation_state,
-       agent_dispatch_event_id, auth_request_id, deploy_ref,
+       agent_dispatch_event_id, request_id, deploy_ref,
        verification_run_id, reason, metadata_json, created_at
      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
   ).run(
@@ -770,7 +770,7 @@ function workflowEvent(
     values.fromRemediation ?? null,
     values.toRemediation ?? null,
     values.agentDispatchEventId ?? null,
-    values.authRequestId ?? null,
+    values.requestId ?? null,
     values.deployRef ?? null,
     values.verificationRunId ?? null,
     values.reason ?? null,
@@ -925,9 +925,9 @@ export function rollBackFailedAgentDispatch(
 
 const SERVER_REMEDIATION_TRANSITIONS: Readonly<Record<string, readonly string[]>> = {
   triaging: ["fix_prepared"],
-  fix_prepared: ["awaiting_auth"],
-  awaiting_auth: ["auth_expired", "awaiting_deploy"],
-  auth_expired: ["awaiting_auth"],
+  fix_prepared: ["awaiting_request"],
+  awaiting_request: ["request_expired", "awaiting_deploy"],
+  request_expired: ["awaiting_request"],
   awaiting_deploy: ["awaiting_verification"],
 };
 
@@ -940,7 +940,7 @@ export function transitionOperationalIncidentRemediation(
     authority: "user" | "server";
     actorUserId?: string | null;
     agentDispatchEventId?: string | null;
-    authRequestId?: string | null;
+    requestId?: string | null;
     deployRef?: string | null;
     verificationRunId?: string | null;
     reason?: string | null;
@@ -962,7 +962,7 @@ export function transitionOperationalIncidentRemediation(
     let legal = false;
     if (kind === "prepare_fix_confirmed") {
       legal = options.authority === "user"
-        && (row.remediation_state === "none" || row.remediation_state === "auth_expired")
+        && (row.remediation_state === "none" || row.remediation_state === "request_expired")
         && to === "triaging";
     } else if (kind === "dispatch_failed") {
       legal = options.authority === "server"
@@ -989,7 +989,7 @@ export function transitionOperationalIncidentRemediation(
       fromRemediation: row.remediation_state,
       toRemediation: to,
       agentDispatchEventId: options.agentDispatchEventId,
-      authRequestId: options.authRequestId,
+      requestId: options.requestId,
       deployRef: options.deployRef,
       verificationRunId: options.verificationRunId,
       reason: options.reason,

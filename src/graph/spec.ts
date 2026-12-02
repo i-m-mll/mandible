@@ -30,8 +30,8 @@ export const GRAPH_PERSPECTIVES: Array<Omit<GraphModeDescriptor, "count" | "avai
     id: "work",
     label: "Work",
     kind: "perspective",
-    description: "How work moves through repos, branches, sessions, issues, and auth.",
-    summary: "How work moves through repos, branches, sessions, issues, and auth.",
+    description: "How work moves through repos, branches, sessions, issues, and request.",
+    summary: "How work moves through repos, branches, sessions, issues, and request.",
   },
   {
     id: "provider-lineage",
@@ -106,14 +106,14 @@ const PRESET_SPECS: Record<GraphPreset, GraphSpec> = {
   },
   work: {
     preset: "work",
-    node_types: ["issue", "work_unit", "branch", "session", "auth_request"],
+    node_types: ["issue", "work_unit", "branch", "session", "request"],
     edge_types: [
       ...STRUCTURAL_ISSUE_EDGES,
-      "auth_issue",
+      "request_issue",
       "session_issue",
       "session_parent",
       "issue_has_work_unit",
-      "auth_request_references_issue",
+      "request_references_issue",
     ],
     edge_classes: ["semantic", "lifecycle"],
     filters: {
@@ -131,10 +131,10 @@ const PRESET_SPECS: Record<GraphPreset, GraphSpec> = {
   },
   activity: {
     preset: "activity",
-    node_types: ["issue", "session", "auth_request"],
+    node_types: ["issue", "session", "request"],
     edge_types: [
       ...STRUCTURAL_ISSUE_EDGES,
-      "auth_issue",
+      "request_issue",
       "session_issue",
       "session_parent",
     ],

@@ -37,7 +37,7 @@ Mandible is an operations manager for AI agents. It consists of:
 | Part | What it does |
 |---|---|
 | Daemon (`src/`) | A Bun process serving the HTTP API, Server-Sent Events, WebSocket terminal I/O, and the app from one port. It runs ingestion, the approvals queue, the work-unit reconciler, the session reaper, reminders, and backups. |
-| CLI (`bin/mandible`, `cli/`) | Shell scripts over the daemon API. Local calls use the owner-only Unix socket `~/.cache/mandible/local-api/production.sock`. A sandboxed agent with no loopback access sets `MANDIBLE_BASE=file:///path/to/spool` instead: the daemon watches the spool under `~/.cache/mandible/agent-rpc/`, answers request files in place, and serves ledger reads and writes, auth submission and listing, and work-unit mutation over it, never approval, merge, or admin routes. |
+| CLI (`bin/mandible`, `cli/`) | Shell scripts over the daemon API. Local calls use the owner-only Unix socket `~/.cache/mandible/local-api/production.sock`. A sandboxed agent with no loopback access sets `MANDIBLE_BASE=file:///path/to/spool` instead: the daemon watches the spool under `~/.cache/mandible/agent-rpc/`, answers request files in place, and serves ledger reads and writes, request submission and listing, and work-unit mutation over it, never approval, merge, or admin routes. |
 | App (`ui/`, `src-tauri/`) | A React single-page app served by the daemon at `https://app.mandible.localhost:19420`, optionally wrapped in a Tauri macOS window that also controls the launchd services. |
 | Hooks (`hooks/`) | Claude Code lifecycle hook scripts that attach a process to its session, and a Git `reference-transaction` guard for protected branches. |
 
@@ -95,7 +95,7 @@ Pending requests can be withdrawn by their requester or atomically superseded by
 
 #### Approval hooks and convergence
 
-Operator-registered hooks run after a successful operation, matched by repository pattern and request type, in a scrubbed allowlist environment. Each execution is recorded before it starts with the exact command bytes, retried up to three times, and never reruns the merge. A request therefore reports convergence as `complete`, `pending`, or `failed`; a failed required hook withholds the deferred issue closures until it succeeds. Registering a hook needs the `change_settings` capability. See [Approvals queue](docs/features/auth-queue.mdx) and [Approvals end to end](docs/guides/auth-workflow.mdx).
+Operator-registered hooks run after a successful operation, matched by repository pattern and request type, in a scrubbed allowlist environment. Each execution is recorded before it starts with the exact command bytes, retried up to three times, and never reruns the merge. A request therefore reports convergence as `complete`, `pending`, or `failed`; a failed required hook withholds the deferred issue closures until it succeeds. Registering a hook needs the `change_settings` capability. See [Approvals queue](docs/features/request-queue.mdx) and [Approvals end to end](docs/guides/request-workflow.mdx).
 
 #### The branch guard
 

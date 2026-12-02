@@ -43,7 +43,7 @@ The differences that the container must absorb without behavior change:
    names and gives them `position: relative; z-index: 2; box-shadow:
    var(--shadow-rail)` when the layout is `app-layout--view-sidebar-open`:
    ```
-   .app-layout--view-sidebar-open .auth-sidebar,
+   .app-layout--view-sidebar-open .request-sidebar,
    .app-layout--view-sidebar-open .inbox-sidebar,
    .app-layout--view-sidebar-open .issues-tree,
    .app-layout--view-sidebar-open .artifacts-sidebar,
@@ -228,14 +228,14 @@ Delete the 8-selector block (~1012–1023) and replace with:
 }
 ```
 
-Note the existing enumerated rule also covered `.auth-sidebar`,
+Note the existing enumerated rule also covered `.request-sidebar`,
 `.inbox-sidebar`, `.artifacts-sidebar`, `.chat-history-sidebar` — these are NOT
-in scope for the four-view migration (auth/inbox/artifacts/history are separate
+in scope for the four-view migration (request/inbox/artifacts/history are separate
 split-pane layouts, not `useSidebarResize` rails). **Keep those four selectors**
 in a trimmed enumerated rule, OR add `.view-sidebar` as an additional selector
 without removing them. Safest minimal diff: keep the existing rule but **remove
 only** `.issues-tree`, `.graph-sidebar`, `.spaces-tree`, `.timeline-sidebar`
-from it and add a single `.view-sidebar` selector. Verify auth/inbox/artifacts/
+from it and add a single `.view-sidebar` selector. Verify request/inbox/artifacts/
 history rails visually unchanged.
 
 ### 2b. Standardize the resize handle
@@ -290,7 +290,7 @@ padding:0 is independent).
 
 > Architectural-reflection note (per project CLAUDE.md "Architectural
 > reflection"): this is a pure UI-container refactor — no work-unit, issue,
-> branch, merge, or auth-queue semantics change, so no `~/.claude/CLAUDE.md`
+> branch, merge, or request-queue semantics change, so no `~/.claude/CLAUDE.md`
 > update is implied. The Dataful UX-state rule is the binding constraint and is
 > satisfied by preserving every persistence key.
 
@@ -500,7 +500,7 @@ scope.
 
 - **R1 — rail shadow loss.** Editing the enumerated `app-layout--view-sidebar-
   open` rule (§2a) can drop the rail shadow on a sidebar if its class is removed
-  without `.view-sidebar` taking over. Mitigation: keep auth/inbox/artifacts/
+  without `.view-sidebar` taking over. Mitigation: keep request/inbox/artifacts/
   history selectors; verify all eight rails still show `--shadow-rail`.
 - **R2 — width reset (Dataful UX violation).** A mistyped `storageKey` resets a
   user's saved width. Mitigation: the keys are enumerated in §1; assert each in

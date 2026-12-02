@@ -73,13 +73,13 @@ const BRIEFING_GROUP_SCHEMA_SQL: readonly string[] = [
     prior_base_bundle_id TEXT REFERENCES briefing_bundles(id) ON DELETE RESTRICT,
     proposal_bundle_id TEXT NOT NULL REFERENCES briefing_bundles(id) ON DELETE RESTRICT,
     resulting_base_bundle_id TEXT REFERENCES briefing_bundles(id) ON DELETE RESTRICT,
-    auth_request_id TEXT REFERENCES auth_requests(id) ON DELETE RESTRICT,
+    request_id TEXT REFERENCES requests(id) ON DELETE RESTRICT,
     merge_head_sha TEXT,
     created_at INTEGER NOT NULL,
     CHECK((kind = 'promoted' AND resulting_base_bundle_id = proposal_bundle_id
-      AND auth_request_id IS NOT NULL AND length(merge_head_sha) = 40)
+      AND request_id IS NOT NULL AND length(merge_head_sha) = 40)
       OR (kind = 'dismissed' AND resulting_base_bundle_id IS NULL)),
-    UNIQUE(auth_request_id, group_id, proposal_bundle_id)
+    UNIQUE(request_id, group_id, proposal_bundle_id)
   )`,
   `CREATE INDEX IF NOT EXISTS idx_briefing_group_dispositions_group
     ON briefing_group_dispositions(group_id, created_at DESC, id DESC)`,

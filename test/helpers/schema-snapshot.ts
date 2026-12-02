@@ -109,10 +109,10 @@ export function settingsRows(db: Db): Array<{ key: string; value: string }> {
   }>;
 }
 
-export function builtinAuthHooks(db: Db): Array<Record<string, string | number>> {
+export function builtinRequestHooks(db: Db): Array<Record<string, string | number>> {
   return db.prepare(
-    `SELECT id, repo_pattern, auth_type, command, label, enabled, builtin, position
-       FROM auth_hooks
+    `SELECT id, repo_pattern, request_type, command, label, enabled, builtin, position
+       FROM request_hooks
       WHERE builtin = 1
       ORDER BY id`,
   ).all() as Array<Record<string, string | number>>;

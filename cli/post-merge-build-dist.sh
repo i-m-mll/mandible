@@ -27,8 +27,8 @@ desktop_command="${MANDIBLE_POST_MERGE_DESKTOP_COMMAND:-bash cli/install-desktop
 build_needed=false
 desktop_build_needed=false
 instruction_install_needed=false
-merge_base_sha="${MANDIBLE_AUTH_MERGE_BASE_SHA:-}"
-merge_head_sha="${MANDIBLE_AUTH_MERGE_COMMIT_SHA:-${MANDIBLE_AUTH_MERGE_HEAD_SHA:-}}"
+merge_base_sha="${MANDIBLE_REQUEST_MERGE_BASE_SHA:-}"
+merge_head_sha="${MANDIBLE_REQUEST_MERGE_COMMIT_SHA:-${MANDIBLE_REQUEST_MERGE_HEAD_SHA:-}}"
 if [[ -n "$merge_base_sha" || -n "$merge_head_sha" ]]; then
   if [[ -z "$merge_base_sha" || -z "$merge_head_sha" ]]; then
     err "[post-merge-build] original merge range requires both base and head revisions"
@@ -77,7 +77,7 @@ fi
 # Managed self-updates must replace the loaded definition and the build only
 # after the old process drains. Admission returns 75 after the prepared helper
 # owns the transition and has published its live drain permission.
-if [[ "$build_needed" == "true" && "${MANDIBLE_AUTH_REPO:-}" == "mandible" && "${MANDIBLE_HOOK_ID:-}" == "builtin-mandible-rebuild" && -z "${MANDIBLE_RUNTIME_HANDOFF_JOURNAL:-}" ]]; then
+if [[ "$build_needed" == "true" && "${MANDIBLE_REQUEST_REPO:-}" == "mandible" && "${MANDIBLE_HOOK_ID:-}" == "builtin-mandible-rebuild" && -z "${MANDIBLE_RUNTIME_HANDOFF_JOURNAL:-}" ]]; then
   "$runtime" "$repo_root/scripts/runtime-handoff.mjs" arm "$repo_root"
 fi
 

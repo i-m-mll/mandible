@@ -50,7 +50,7 @@ export { EVIDENCE_METHODS, assertEvidenceMethod, isEvidenceMethod, type Evidence
  * A resolved write principal. `user_id` names the acting user; `evidence_method`
  * is one of the locked vocabulary values; `evidence_id` optionally points at an
  * `attribution_evidence` row; `authorizer_user_id` names a distinct user who
- * authorized the action (e.g. the approver of an auth-queue merge).
+ * authorized the action (e.g. the approver of a request-queue merge).
  */
 export interface AttributionContext {
   user_id: string;
@@ -270,7 +270,7 @@ export function resolveProviderSessionAttributionResult(
 }
 
 /**
- * Resolve an auth session reference using the same fail-closed binding
+ * Resolve a request session reference using the same fail-closed binding
  * rules as live session writes. The session id itself is a
  * `provider_session_env` signal; when the Mandible session row exists, its app
  * is an additional claim that must resolve to the same user.

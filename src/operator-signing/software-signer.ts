@@ -3,7 +3,7 @@ import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "no
 import os from "node:os";
 import path from "node:path";
 
-import { trustedSshKeygenPath } from "../auth-signature-verification.js";
+import { trustedSshKeygenPath } from "../request-signature-verification.js";
 import type { CreateOutcome, KeyStatus, OperatorSigner, SignOutcome, SignRequest } from "./signer.js";
 
 /**

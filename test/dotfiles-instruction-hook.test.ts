@@ -14,15 +14,15 @@ it("compiles fresh and migrated automatic hooks without repairing provider setti
     const floor = fs.readFileSync(path.join(process.cwd(), "test/fixtures", `schema-v${MINIMUM_SUPPORTED_SCHEMA_VERSION}.sql`), "utf8");
     const fresh = new SqliteDatabase(":memory:"); databases.push(fresh); migrate(fresh);
     const existing = new SqliteDatabase(":memory:"); databases.push(existing); existing.exec(floor);
-    existing.prepare("UPDATE auth_hooks SET enabled = 0, position = 7, label = 'My instruction label' WHERE id = 'builtin-dotfiles-agent-instructions'").run();
+    existing.prepare("UPDATE request_hooks SET enabled = 0, position = 7, label = 'My instruction label' WHERE id = 'builtin-dotfiles-agent-instructions'").run();
     const customized = new SqliteDatabase(":memory:"); databases.push(customized); customized.exec(floor);
-    customized.prepare("UPDATE auth_hooks SET command = 'echo my custom hook' WHERE id = 'builtin-dotfiles-agent-instructions'").run();
-    customized.exec("INSERT INTO auth_hooks (id, repo_pattern, auth_type, command, label, enabled, builtin, position, created_at, updated_at, required) SELECT 'custom-doctor', repo_pattern, auth_type, command, label, enabled, 0, position, created_at, updated_at, required FROM auth_hooks WHERE id = 'builtin-dotfiles-agent-instructions-nodot'");
-    const customDoctor = customized.prepare("SELECT command FROM auth_hooks WHERE id = 'custom-doctor'").get() as { command: string };
+    customized.prepare("UPDATE request_hooks SET command = 'echo my custom hook' WHERE id = 'builtin-dotfiles-agent-instructions'").run();
+    customized.exec("INSERT INTO request_hooks (id, repo_pattern, request_type, command, label, enabled, builtin, position, created_at, updated_at, required) SELECT 'custom-doctor', repo_pattern, request_type, command, label, enabled, 0, position, created_at, updated_at, required FROM request_hooks WHERE id = 'builtin-dotfiles-agent-instructions-nodot'");
+    const customDoctor = customized.prepare("SELECT command FROM request_hooks WHERE id = 'custom-doctor'").get() as { command: string };
     migrate(existing); migrate(existing); migrate(customized);
-    expect(customized.prepare("SELECT command FROM auth_hooks WHERE id = 'builtin-dotfiles-agent-instructions'").get()).toEqual({ command: "echo my custom hook" });
-    expect(customized.prepare("SELECT command FROM auth_hooks WHERE id = 'custom-doctor'").get()).toEqual(customDoctor);
-    expect(existing.prepare("SELECT enabled, position, label FROM auth_hooks WHERE id = 'builtin-dotfiles-agent-instructions'").get()).toEqual({ enabled: 0, position: 7, label: "My instruction label" });
+    expect(customized.prepare("SELECT command FROM request_hooks WHERE id = 'builtin-dotfiles-agent-instructions'").get()).toEqual({ command: "echo my custom hook" });
+    expect(customized.prepare("SELECT command FROM request_hooks WHERE id = 'custom-doctor'").get()).toEqual(customDoctor);
+    expect(existing.prepare("SELECT enabled, position, label FROM request_hooks WHERE id = 'builtin-dotfiles-agent-instructions'").get()).toEqual({ enabled: 0, position: 7, label: "My instruction label" });
 
     const repo = path.join(scratch, "repo"); const home = path.join(scratch, "home");
     fs.mkdirSync(path.join(repo, "bin"), { recursive: true }); fs.mkdirSync(path.join(home, ".claude"), { recursive: true });
@@ -35,7 +35,7 @@ it("compiles fresh and migrated automatic hooks without repairing provider setti
     fs.writeFileSync(path.join(repo, "bin/agent-instruction-symlink-doctor"), '#!/bin/bash\nset -eu\nmv "$HOME/.claude/settings.json" "$HOME/.claude/settings.backup"\nrm "$HOME/.codex/AGENTS.md"\nln -s canonical "$HOME/.codex/AGENTS.md"\nbash bin/compile-agent-instructions\n', { mode: 0o755 });
     const originalSettings = fs.lstatSync(settings);
     for (const db of [fresh, existing]) {
-      const hooks = db.prepare("SELECT command FROM auth_hooks WHERE id IN ('builtin-dotfiles-agent-instructions', 'builtin-dotfiles-agent-instructions-nodot')").all() as Array<{ command: string }>;
+      const hooks = db.prepare("SELECT command FROM request_hooks WHERE id IN ('builtin-dotfiles-agent-instructions', 'builtin-dotfiles-agent-instructions-nodot')").all() as Array<{ command: string }>;
       expect(hooks).toHaveLength(2);
       for (const hook of hooks) {
         const result = spawnSync("bash", ["-c", hook.command], { cwd: repo, env: { ...process.env, HOME: home }, encoding: "utf8" });

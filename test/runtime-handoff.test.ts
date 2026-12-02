@@ -383,7 +383,7 @@ it('consumes durable acceptance without probing a removed package, fences the he
   const f = fixture();
   const database = path.join(f.home, 'acceptance.db');
   const db = new SqliteDatabase(database);
-  db.exec('CREATE TABLE auth_hook_executions (id TEXT, auth_request_id TEXT, hook_id TEXT, state TEXT, output TEXT, command_digest TEXT)');
+  db.exec('CREATE TABLE request_hook_executions (id TEXT, request_id TEXT, hook_id TEXT, state TEXT, output TEXT, command_digest TEXT)');
   const bridge = path.join(f.home, 'bridge.mjs'); fs.writeFileSync(bridge, 'foreign');
   const binding = { ...f.binding, hookId: 'hook', commandDigest: 'command', acceptedRelease: undefined, domain: `gui/${process.getuid!()}`,
     priorBackend: { argv: ['/runtime', bridge] }, legacyBridgeSha256: createHash('sha256').update('bridge').digest('hex') };
@@ -392,7 +392,7 @@ it('consumes durable acceptance without probing a removed package, fences the he
   const receiptDigest = createHash('sha256').update(JSON.stringify(receipt)).digest('hex');
   const journal = { ...f.journal, binding, bindingDigest: digest, database, helperLabel: 'fixture-helper',
     attempt: { id: 'attempt', state: 'complete', effects: {}, receipt, receiptDigest }, cleanup: { state: 'pending' } };
-  db.prepare('INSERT INTO auth_hook_executions VALUES (?,?,?,?,?,?)').run(binding.executionId, binding.requestId, binding.hookId, 'complete', runtimeReceiptAcceptanceMarker(journal), binding.commandDigest);
+  db.prepare('INSERT INTO request_hook_executions VALUES (?,?,?,?,?,?)').run(binding.executionId, binding.requestId, binding.hookId, 'complete', runtimeReceiptAcceptanceMarker(journal), binding.commandDigest);
   db.close();
   fs.writeFileSync(f.file, JSON.stringify(journal));
   const active = path.join(f.home, 'config/local-sessions/handoff-active.json');
@@ -419,14 +419,14 @@ it('releases the lock at the terminal fence without acknowledgment, and cleanup 
   const f = fixture();
   const database = path.join(f.home, 'acceptance.db');
   const db = new SqliteDatabase(database);
-  db.exec('CREATE TABLE auth_hook_executions (id TEXT, auth_request_id TEXT, hook_id TEXT, state TEXT, output TEXT, command_digest TEXT)');
+  db.exec('CREATE TABLE request_hook_executions (id TEXT, request_id TEXT, hook_id TEXT, state TEXT, output TEXT, command_digest TEXT)');
   const binding = { ...f.binding, hookId: 'hook', commandDigest: 'command', domain: `gui/${process.getuid!()}` };
   const digest = bindingDigest(binding);
   const receipt = { schema: 'mandible-runtime-receipt@2', bindingDigest: digest, attemptId: 'attempt' };
   const receiptDigest = createHash('sha256').update(JSON.stringify(receipt)).digest('hex');
   const journal = { ...f.journal, binding, bindingDigest: digest, database, helperLabel: 'fixture-historical-helper',
     attempt: { id: 'attempt', state: 'complete', effects: {}, receipt, receiptDigest, fence: { reason: 'terminal-completion' } }, cleanup: { state: 'pending' } };
-  db.prepare('INSERT INTO auth_hook_executions VALUES (?,?,?,?,?,?)').run(binding.executionId, binding.requestId, binding.hookId, 'complete', runtimeReceiptAcceptanceMarker(journal), binding.commandDigest);
+  db.prepare('INSERT INTO request_hook_executions VALUES (?,?,?,?,?,?)').run(binding.executionId, binding.requestId, binding.hookId, 'complete', runtimeReceiptAcceptanceMarker(journal), binding.commandDigest);
   db.close();
   const bytes = JSON.stringify(journal); fs.writeFileSync(f.file, bytes);
   const active = path.join(f.home, 'config/local-sessions/handoff-active.json');
@@ -467,8 +467,8 @@ it('runs historical cleanup with current installed code and reports only the rea
     attempt: { id: 'attempt', state: 'complete', receipt,
       receiptDigest: createHash('sha256').update(JSON.stringify(receipt)).digest('hex'), fence: { reason: 'terminal-completion' } }, cleanup: { state: 'pending' } };
   const db = new SqliteDatabase(journal.database);
-  db.exec('CREATE TABLE auth_hook_executions (id TEXT, auth_request_id TEXT, hook_id TEXT, state TEXT, output TEXT, command_digest TEXT)');
-  db.prepare('INSERT INTO auth_hook_executions VALUES (?,?,?,?,?,?)').run(binding.executionId, binding.requestId, binding.hookId, 'complete', runtimeReceiptAcceptanceMarker(journal), binding.commandDigest);
+  db.exec('CREATE TABLE request_hook_executions (id TEXT, request_id TEXT, hook_id TEXT, state TEXT, output TEXT, command_digest TEXT)');
+  db.prepare('INSERT INTO request_hook_executions VALUES (?,?,?,?,?,?)').run(binding.executionId, binding.requestId, binding.hookId, 'complete', runtimeReceiptAcceptanceMarker(journal), binding.commandDigest);
   db.close();
   fs.writeFileSync(f.file, JSON.stringify(journal));
   fs.rmSync(f.binding.nativeApp, { recursive: true });
@@ -530,7 +530,7 @@ it.each([false, true])('settles cleanup independently while a process holds the 
   const { packageSha256 } = verifiedCleanupInstallation(f);
   const database = path.join(f.home, 'acceptance.db');
   const db = new SqliteDatabase(database);
-  db.exec('CREATE TABLE auth_hook_executions (id TEXT, auth_request_id TEXT, hook_id TEXT, state TEXT, output TEXT, command_digest TEXT)');
+  db.exec('CREATE TABLE request_hook_executions (id TEXT, request_id TEXT, hook_id TEXT, state TEXT, output TEXT, command_digest TEXT)');
   const { previous, staging } = acceptedInstallPaths(f.binding);
   fs.mkdirSync(path.join(previous, 'Contents'), { recursive: true });
   fs.mkdirSync(staging);
@@ -550,7 +550,7 @@ it.each([false, true])('settles cleanup independently while a process holds the 
       attempt: { id: 'attempt', state: 'complete', effects: { prepare, replace: { completedAt: 1, previous, packageSha256 } },
         receipt, receiptDigest: createHash('sha256').update(JSON.stringify(receipt)).digest('hex'),
         fence: { reason: 'terminal-completion' } }, cleanup: { state: 'pending' } };
-    db.prepare('INSERT INTO auth_hook_executions VALUES (?,?,?,?,?,?)').run(binding.executionId, binding.requestId, binding.hookId, 'complete', runtimeReceiptAcceptanceMarker(journal), binding.commandDigest);
+    db.prepare('INSERT INTO request_hook_executions VALUES (?,?,?,?,?,?)').run(binding.executionId, binding.requestId, binding.hookId, 'complete', runtimeReceiptAcceptanceMarker(journal), binding.commandDigest);
     db.close();
     fs.writeFileSync(f.file, JSON.stringify(journal));
     vi.mocked(childProcess.spawnSync).mockImplementation((program, args, options) => {
@@ -585,8 +585,8 @@ it('cleans up a superseded delivery whose installed root a later install replace
   const { runtimeDir, verification, packageSha256 } = verifiedCleanupInstallation(f);
   const database = path.join(f.home, 'superseded.db');
   const db = new SqliteDatabase(database);
-  db.exec(`CREATE TABLE auth_hook_executions (id TEXT, auth_request_id TEXT, hook_id TEXT, state TEXT, output TEXT, command_digest TEXT);
-    CREATE TABLE auth_go_live_supersessions (auth_request_id TEXT PRIMARY KEY, successor_request_id TEXT)`);
+  db.exec(`CREATE TABLE request_hook_executions (id TEXT, request_id TEXT, hook_id TEXT, state TEXT, output TEXT, command_digest TEXT);
+    CREATE TABLE request_go_live_supersessions (request_id TEXT PRIMARY KEY, successor_request_id TEXT)`);
   const terminal = (requestId: string) => {
     const binding = { ...f.binding, requestId, hookId: 'hook', commandDigest: 'command', domain: `gui/${process.getuid!()}`, installationId: 'installation' };
     const { previous, staging } = stagedInstallPaths(binding);
@@ -608,7 +608,7 @@ it('cleans up a superseded delivery whose installed root a later install replace
   fs.rmSync(path.dirname(f.file), { recursive: true });
   const superseded = terminal('superseded-request');
   const current = terminal('current-request');
-  db.prepare('INSERT INTO auth_hook_executions VALUES (?,?,?,?,?,?)').run(superseded.binding.executionId, superseded.binding.requestId,
+  db.prepare('INSERT INTO request_hook_executions VALUES (?,?,?,?,?,?)').run(superseded.binding.executionId, superseded.binding.requestId,
     'hook', 'pending', `MANDIBLE_RUNTIME_HANDOFF_PENDING:${superseded.journal.bindingDigest}`, 'command');
   const active = path.join(runtimeDir, 'handoff-active.json');
   const activeBytes = JSON.stringify({ journal: current.file, bindingDigest: current.journal.bindingDigest });
@@ -623,7 +623,7 @@ it('cleans up a superseded delivery whose installed root a later install replace
   await expect(cleanupRuntimeHandoff(superseded.file)).rejects.toThrow('Cleanup requires an accepted or superseded terminal delivery.');
   for (const bundle of [superseded.previous, superseded.staging]) expect(fs.existsSync(bundle)).toBe(true);
 
-  db.prepare('INSERT INTO auth_go_live_supersessions VALUES (?, ?)').run(superseded.binding.requestId, current.binding.requestId);
+  db.prepare('INSERT INTO request_go_live_supersessions VALUES (?, ?)').run(superseded.binding.requestId, current.binding.requestId);
   db.close();
   expect(await cleanupRuntimeHandoff(superseded.file)).toEqual({ cleanup: 'complete' });
   const settled = readRuntimeHandoff(f.home, superseded.binding.requestId, superseded.binding.executionId)!;
@@ -733,7 +733,7 @@ it('preserves obsolete caches when historical completion lacks current trusted r
   const f = fixture();
   const database = path.join(f.home, 'cache-acceptance.db');
   const db = new SqliteDatabase(database);
-  db.exec('CREATE TABLE auth_hook_executions(id TEXT,auth_request_id TEXT,hook_id TEXT,state TEXT,output TEXT,command_digest TEXT)');
+  db.exec('CREATE TABLE request_hook_executions(id TEXT,request_id TEXT,hook_id TEXT,state TEXT,output TEXT,command_digest TEXT)');
   const binding = { ...f.binding, hookId: 'hook', commandDigest: 'command', domain: `gui/${process.getuid!()}` };
   const digest = bindingDigest(binding);
   const receipt = { schema: 'mandible-runtime-receipt@2', bindingDigest: digest, attemptId: 'attempt' };
@@ -741,7 +741,7 @@ it('preserves obsolete caches when historical completion lacks current trusted r
     attempt: { id: 'attempt', state: 'complete', effects: { drain: { completedAt: 1, processes: {} } }, receipt,
       receiptDigest: createHash('sha256').update(JSON.stringify(receipt)).digest('hex'), fence: { reason: 'terminal-completion' } },
     cleanup: { state: 'pending' } };
-  db.prepare('INSERT INTO auth_hook_executions VALUES(?,?,?,?,?,?)').run(binding.executionId, binding.requestId,
+  db.prepare('INSERT INTO request_hook_executions VALUES(?,?,?,?,?,?)').run(binding.executionId, binding.requestId,
     binding.hookId, 'complete', runtimeReceiptAcceptanceMarker(journal), binding.commandDigest);
   db.close();
   const obsolete = `${database}.conversation-structure.db.v18`;

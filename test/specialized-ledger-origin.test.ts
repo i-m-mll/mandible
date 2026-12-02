@@ -10,10 +10,10 @@ import { withRequestOrigin } from "../src/request-origin.js";
 import { publishBriefingRun, parseBriefingRunRequest, readBriefing, updateBriefingTitle } from "../src/feedback/briefings.js";
 import { mutateLedgerRecord } from "../src/ledger/mutation-history.js";
 import { mutateWorkUnit } from "../src/work-unit-history.js";
-import { appendAuthLifecycleEvent, listAuthLifecycleEvents } from "../src/auth-lifecycle.js";
-import { listAuthRequestActions } from "../src/auth-actions.js";
-import { AuthQueue } from "../src/auth-queue.js";
-import { AUTH_COMMAND_REVIEW } from "./helpers/auth-queue-fixtures.js";
+import { appendRequestLifecycleEvent, listRequestLifecycleEvents } from "../src/request-lifecycle.js";
+import { listRequestActions } from "../src/request-actions.js";
+import { RequestQueue } from "../src/request-queue.js";
+import { REQUEST_COMMAND_REVIEW } from "./helpers/request-queue-fixtures.js";
 import type { Db } from "../src/db.js";
 
 const codex = { provider: "codex", agent_id: "origin-codex", session_id: null };
@@ -84,18 +84,18 @@ it("rolls specialized state and provenance back together and suppresses unchange
 
 it("keeps queued initiating origins durable while recording the system executor independently", async () => {
   const { db } = fixture();
-  const queue = new AuthQueue({ db, backgroundMaintenance: false });
+  const queue = new RequestQueue({ db, backgroundMaintenance: false });
   cleanups.push(() => queue.dispose());
-  const request = await withRequestOrigin(codex, () => queue.submit({ ...AUTH_COMMAND_REVIEW,
+  const request = await withRequestOrigin(codex, () => queue.submit({ ...REQUEST_COMMAND_REVIEW,
     type: "config-change", command: "true", title: "Origin fixture", execution_mode: "remote" }));
   const actor = systemAction();
-  withRequestOrigin(claude, () => appendAuthLifecycleEvent(db, { requestId: request.id,
+  withRequestOrigin(claude, () => appendRequestLifecycleEvent(db, { requestId: request.id,
     eventType: "revised", priorStatus: "pending", nextStatus: "pending", occurredAt: 2,
     actor: { user_id: actor.user_id, evidence_method: "system_internal", authority_path: "system" } }));
-  const event = listAuthLifecycleEvents(db, request.id).at(-1)!;
+  const event = listRequestLifecycleEvents(db, request.id).at(-1)!;
   expect(event).toMatchObject({ request_origin: codex, actor_user_id: actor.user_id, authority_path: "system" });
   expect(event.request_origin).not.toEqual(claude);
-  expect(listAuthRequestActions(db, request.id)).toEqual([]);
+  expect(listRequestActions(db, request.id)).toEqual([]);
 });
 
 it("records the original actor when an authorized mutation retires that actor", () => {

@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
-# The commit subject rule of src/auth-change-message.ts
+# The commit subject rule of src/request-change-message.ts
 # (commitSubjectRequirement, commitMessageRequirement), for clients that run
 # without the daemon. Each function prints the refusal and returns 1, or
 # returns 0 when the rule holds.
-source "$(cd "$(dirname "${BASH_SOURCE[0]:-$0}")" && pwd -P)/auth-contract.generated.sh"
+source "$(cd "$(dirname "${BASH_SOURCE[0]:-$0}")" && pwd -P)/request-contract.generated.sh"
 
 _mandible_commit_rule() {
   local mode="$1" text="$2" role="${3:-The commit subject}" refusal

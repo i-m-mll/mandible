@@ -26,7 +26,7 @@ export type SpacePublication = {
   id: string; space_id: string; source_revision: string; snapshot_ref: string; content: string; source_history_id: string | null;
   repo_id: string; path: string; expected_destination_sha256: string | null; expected_destination_mode: '100644' | '100755' | null; issue_id: string; message: string;
   branch: string | null; worktree: string | null; commit_sha: string | null; version_ref: string | null;
-  auth_request_id: string | null; state: 'prepared' | 'committed' | 'submitted'; created_at: number;
+  request_id: string | null; state: 'prepared' | 'committed' | 'submitted'; created_at: number;
 };
 const hash = (bytes: string | Buffer): string => crypto.createHash('sha256').update(bytes).digest('hex');
 function destinationState(root: string, relative: string): { sha256:string | null; mode:'100644' | '100755' | null } {
@@ -122,28 +122,28 @@ export const publicationRunner: PublicationRunner = {
   async submit(worktree,publication,db) {
     await run(worktree,executable('mandible'),['work-unit','activate','--issue',publication.issue_id,
       '--repo',worktree,'--branch',publication.branch!]);
-    const existing = await readPublicationAuth(worktree,publication);
+    const existing = await readPublicationRequest(worktree,publication);
     if (existing) return existing;
     await run(worktree,executable('mandible'),['request','merge',publication.branch!,
       '--title',publication.message,'--issue',publication.issue_id,'--space-publication',publication.id,'--message',
       `${publication.message}\n\nWhy:\nPublish the selected Spaces document revision while retaining an editable managed copy.`,
       '--verification',`Frozen source ${publication.source_revision}; destination checked before writing; signed issue-linked commit ${publication.commit_sha}.`,
       '--dirty-policy','block']);
-    const submitted = await readPublicationAuth(worktree,getPublication(db,publication.space_id,publication.id));
+    const submitted = await readPublicationRequest(worktree,getPublication(db,publication.space_id,publication.id));
     if (!submitted) throw new ExportError('git_failed','Submission outcome is uncertain. Inspect this publication branch in the approvals queue before retrying; the signed proposal is retained.');
     return submitted;
   },
 };
-async function readPublicationAuth(worktree:string,publication:SpacePublication):Promise<string | null> {
+async function readPublicationRequest(worktree:string,publication:SpacePublication):Promise<string | null> {
   if (await run(worktree,'git',['rev-parse','HEAD']) !== publication.commit_sha)
     throw new ExportError('stale_destination','Publication branch changed after its signed commit; inspect the retained proposal before submission');
   const listed = JSON.parse(await run(worktree,executable('mandible'),['request','list','--repo',worktree,'--head',publication.branch!,'--json'])) as {requests:Array<{id:string;head_branch:string;merge_head_sha:string;status:string;space_publication_id?:string | null}>};
-  if(!Array.isArray(listed.requests))throw new ExportError('git_failed','Invalid auth queue response');
+  if(!Array.isArray(listed.requests))throw new ExportError('git_failed','Invalid request queue response');
   const requests=listed.requests.filter(request=>request.head_branch===publication.branch);
   if(requests.length>1)throw new ExportError('git_failed','Multiple requests belong to this publication branch; inspect the queue');
   const request=requests[0];
   if(!request)return null;
-  if(request.id !== publication.auth_request_id || request.space_publication_id !== publication.id)throw new ExportError('stale_destination','Existing request is not atomically bound to this publication; inspect the retained proposal before submission');
+  if(request.id !== publication.request_id || request.space_publication_id !== publication.id)throw new ExportError('stale_destination','Existing request is not atomically bound to this publication; inspect the retained proposal before submission');
   if(request.merge_head_sha!==publication.commit_sha)throw new ExportError('stale_destination','Existing request reviews different bytes');
   if(['rejected','withdrawn','expired','failed'].includes(request.status))throw new ExportError('git_failed',`Existing publication request is ${request.status}; inspect it and prepare a new publication if another attempt is needed`);
   return request.id;
@@ -195,10 +195,10 @@ async function executePublicationValue(db: Db, spaceId: string, id: string, runn
     const proposal = destinationState(publication.worktree!,publication.path);
     if (proposal.sha256 !== publication.source_revision || proposal.mode !== (publication.expected_destination_mode ?? '100644'))
       throw new ExportError('stale_destination','Publication checkout changed after committing; the signed snapshot is retained.');
-    const auth = await runner.submit(publication.worktree!,publication,db);
+    const mandibleRequest = await runner.submit(publication.worktree!,publication,db);
     const bound = getPublication(db,spaceId,id);
-    if(bound.state !== 'submitted' || bound.auth_request_id !== auth)
-      throw new ExportError('git_failed','Auth submission did not atomically bind this publication; the signed proposal is retained for inspection');
+    if(bound.state !== 'submitted' || bound.request_id !== mandibleRequest)
+      throw new ExportError('git_failed','Request submission did not atomically bind this publication; the signed proposal is retained for inspection');
     return bound;
   } finally { executing.delete(id); }
 }

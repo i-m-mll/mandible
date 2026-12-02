@@ -114,7 +114,7 @@ cmd_setup() {
 # Issue 499c148 — print the identity the daemon resolves for THIS shell's
 # credential. The mismatch this catches is an agent session inheriting a human
 # operator's token: writes still succeed, attributed to the wrong user, until
-# the auth-request gate refuses the submission hours later.
+# the request gate refuses the submission hours later.
 cmd_whoami() {
   local json=0 response
   local binding

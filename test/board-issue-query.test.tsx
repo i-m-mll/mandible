@@ -146,7 +146,7 @@ describe('Board issue Query lifecycle', () => {
     await waitFor(() => expect(facts().facts['item-0']?.worker_status).toBe('blocked'));
     mode = 'ambiguous';
     vi.useFakeTimers();
-    for (const type of ['heartbeat', 'auth:output', 'session:updated', 'space:occurrence:updated']) invalidateDashboardApiCacheForEvent(type, { space_id: 'board' });
+    for (const type of ['heartbeat', 'request:output', 'session:updated', 'space:occurrence:updated']) invalidateDashboardApiCacheForEvent(type, { space_id: 'board' });
     await flushEvents();
     expect(fetcher).toHaveBeenCalledTimes(2);
     invalidateDashboardApiCacheForEvent('ledger:issue:created', { issue_id: canonical('b') });

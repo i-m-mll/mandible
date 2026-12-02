@@ -224,7 +224,7 @@ it('writes only its own parameters, reads legacy compare links, and leaves other
 it('joins each branch to its linked issue, and finds the branch by that issue', async () => {
   const repos = [repoFixture('r1', 'Repo One')];
   const links = [{
-    repo_id: 'r1', branch: 'feature/linked', auth_requests: [], sessions: [],
+    repo_id: 'r1', branch: 'feature/linked', requests: [], sessions: [],
     issues: [{ id: 'abc1234def', display_id: 'abc1234', project_ref: 'one', title: 'Keyring inventory', status: 'open', resolution: null, claimed: true, children: null }],
   }];
   vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {

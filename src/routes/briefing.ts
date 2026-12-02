@@ -1,6 +1,6 @@
 import * as z from "zod";
 import { prepareBriefingConversionRequest, planTrackedBriefingGroupConversion } from "../feedback/convert-tracked-briefing-group.js";
-import type { AuthQueue } from "../auth-queue.js";
+import type { RequestQueue } from "../request-queue.js";
 import type { LedgerReader } from "../ledger-reads/index.js";
 import { attributionForRequest, ClientAuthzError, isLocalHumanRequest, isOperator, requireAttribution, requireIdentity, requireOperator } from "../client-auth/authz.js";
 import { createHash, randomUUID } from "node:crypto";
@@ -387,7 +387,7 @@ function requireBriefingConversionAccess(db: Db, req: RequestLike): void {
   }
 }
 
-export function registerBriefingConversionRequests(server: RouteRegistrar, db: Db, queue: Pick<AuthQueue, "submit" | "lifecycleRevision">): void {
+export function registerBriefingConversionRequests(server: RouteRegistrar, db: Db, queue: Pick<RequestQueue, "submit" | "lifecycleRevision">): void {
   server.post("/api/briefing-groups/:groupId/tracking-conversion/requests", async (req, res) => {
     try {
       requireBriefingConversionAccess(db, req);
@@ -659,7 +659,7 @@ export function registerBriefingRoutes(server: RouteRegistrar, db: Db, reader: L
     try {
       const viewer = groupUpdateViewer(db, req);
       const requestBody = body(req);
-      const allowed = ["expected_base_bundle_ref", "proposal_bundle_ref", "auth_request_ref", "merge_head_sha"];
+      const allowed = ["expected_base_bundle_ref", "proposal_bundle_ref", "request_ref", "merge_head_sha"];
       const unexpected = Object.keys(requestBody).filter((key) => !allowed.includes(key));
       if (unexpected.length) throw new BriefingStoreError(`request body contains unsupported field '${unexpected[0]}'`);
       const result = promoteBriefingGroupProposal(db, {
@@ -668,7 +668,7 @@ export function registerBriefingRoutes(server: RouteRegistrar, db: Db, reader: L
           ? requestBody.expected_base_bundle_ref : "",
         proposalBundleRef: typeof requestBody.proposal_bundle_ref === "string"
           ? requestBody.proposal_bundle_ref : "",
-        authRequestRef: typeof requestBody.auth_request_ref === "string" ? requestBody.auth_request_ref : "",
+        requestRef: typeof requestBody.request_ref === "string" ? requestBody.request_ref : "",
         mergeHeadSha: typeof requestBody.merge_head_sha === "string" ? requestBody.merge_head_sha : "",
       }, { ...viewer, retainTrackedReviewRefs: retentionAllowed(req) });
       if (result.changed) broadcast(BRIEFING_EVENTS.groupProposalPromoted, {
@@ -710,7 +710,7 @@ export function registerBriefingRoutes(server: RouteRegistrar, db: Db, reader: L
       });
       sendJson(res, 200, result);
     } catch (error) { handleError(res, error); }
-  }, { operation: { id: "post:/api/briefing-groups/:groupId/review-dispositions", effects: ["ledger:write", "auth:protected"], requestSchema: null, reportingCategory: "briefing" }, fileRpc: "allow" });
+  }, { operation: { id: "post:/api/briefing-groups/:groupId/review-dispositions", effects: ["ledger:write", "request:protected"], requestSchema: null, reportingCategory: "briefing" }, fileRpc: "allow" });
 
   server.post("/api/briefing-groups/:groupId/review-candidates", (req, res) => {
     try {

@@ -1,5 +1,5 @@
 import { inlineLedgerReader } from "../src/ledger-reads/index.js";
-import { createInstalledServiceHookManager, createServiceDefinitionInspector, AUTH_MERGE_REVIEW } from "./helpers/auth-queue-fixtures.js";
+import { createInstalledServiceHookManager, createServiceDefinitionInspector, REQUEST_MERGE_REVIEW } from "./helpers/request-queue-fixtures.js";
 // @vitest-environment node
 // Issue a09b4d2 — a runtime handoff lock blocks publication while preserving
 // queue admission and the review work that can safely happen before release.
@@ -10,15 +10,15 @@ import path from "node:path";
 import * as childProcess from 'node:child_process';
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { waitUntilPasses } from "./helpers/wait-until.js";
-import { AuthQueue } from "../src/auth-queue.js";
+import { RequestQueue } from "../src/request-queue.js";
 import { requestReviewRound } from "../src/feedback/request-review.js";
 import { acceptedReleaseReceiptFixture } from './helpers/accepted-release-fixture.js';
 import { acceptedReleaseSelection, bindAcceptedRelease } from '../src/accepted-release-selection.js';
-import { collectAuthMergeReview } from "../src/auth-change-report.js";
+import { collectRequestMergeReview } from "../src/request-change-report.js";
 import { CandidateAcceptanceRuns, latestCandidateAcceptance, type CandidateAcceptanceInput, type CandidateAcceptanceOutcome } from "../src/candidate-acceptance.js";
 import { setDb } from "../src/db.js";
-import { registerAuthRoutes } from "../src/routes/auth.js";
-import type { AuthRequestInput, SseEvent } from "../src/types.js";
+import { registerRequestRoutes } from "../src/routes/request.js";
+import type { RequestInput, SseEvent } from "../src/types.js";
 import { addCredential, createUser, getOperator } from "../src/users/store.js";
 import { bindingDigest, retireFailedRuntimeHandoff } from "../scripts/runtime-handoff.mjs";
 import { readImmutableAcceptedRelease } from "../scripts/accepted-release.mjs";
@@ -28,9 +28,9 @@ import { authenticatedTestRouter } from "./helpers/authenticated-router.js";
 import { useCommandProbe } from "./helpers/event-loop-blocking.js";
 import { preparedGitFixture } from "./helpers/prepared-git-fixture.js";
 import {
-  advanceMainViaAuthorizedMerge, approveFixtureRequest, commitOnBranch, configureSigningCredential, createAuthCheckRepo, createLedgerIssue, createLedgerProject,
+  advanceMainViaAuthorizedMerge, approveFixtureRequest, commitOnBranch, configureSigningCredential, createRequestCheckRepo, createLedgerIssue, createLedgerProject,
   createMigratedDb, git, publishFixtureExecution, registerWorkRepo, trackTempPath, waitForStatus,
-} from "./helpers/auth-queue-fixtures.js";
+} from "./helpers/request-queue-fixtures.js";
 import { approveAsFixtureOperator, fixtureOperatorSigning, operatorCaller, SoftwareOperatorSigner } from "./helpers/operator-signing-fixtures.js";
 vi.mock('node:child_process', async original => ({ ...await original<typeof import('node:child_process')>(), spawnSync: vi.fn((await original<typeof import('node:child_process')>()).spawnSync) }));
 const actualSpawnSync = (await vi.importActual<typeof import('node:child_process')>('node:child_process')).spawnSync;
@@ -38,7 +38,7 @@ const actualSpawnSync = (await vi.importActual<typeof import('node:child_process
 let repo: string;
 let home: string;
 let db: ReturnType<typeof createMigratedDb>;
-let queue: AuthQueue;
+let queue: RequestQueue;
 let operatorId: string;
 let projectId: string;
 let credentialId: string;
@@ -47,7 +47,7 @@ let runs: AcceptanceRun[];
 let inspector: ReturnType<typeof createServiceDefinitionInspector>;
 
 const selfUpdateRepo = preparedGitFixture("runtime-self-update", (root) => {
-  const source = createAuthCheckRepo();
+  const source = createRequestCheckRepo();
   commitOnBranch(source, "feature/self-update", { "runtime.txt": "candidate\n" });
   commitOnBranch(source, "feature/other", { "other.txt": "other\n" });
   fs.cpSync(source, root, { recursive: true });
@@ -75,12 +75,12 @@ function holdHandoffLock(phase = "failed", qualifiedHelper = false, requestId = 
 interface AcceptanceRun { input: CandidateAcceptanceInput; settle: (outcome: CandidateAcceptanceOutcome) => void }
 
 /** Submit a self-update with durable custody of its delivery work unit, which names the acceptance owner. */
-async function submit(branch = "feature/self-update", patch: Partial<AuthRequestInput> = {}) {
+async function submit(branch = "feature/self-update", patch: Partial<RequestInput> = {}) {
   if (!patch.supersedes_request_id) {
     db.prepare(`INSERT INTO work_units (id, issue_id, ledger_issue_id, repo_id, branch, kind, state, created_at, owner_user_id, responsibility_session_id, custody_generation)
       VALUES (?, ?, ?, ?, ?, 'solo', 'committed', 1, ?, ?, 1)`).run(`wu-${branch}`, issue.id, issue.id, path.basename(repo), branch, operatorId, null);
   }
-  return (await queue.submit({ ...AUTH_MERGE_REVIEW,  type: "merge", title: "Self-update", command: `mandible auth merge ${branch} --into main`,
+  return (await queue.submit({ ...REQUEST_MERGE_REVIEW,  type: "merge", title: "Self-update", command: `mandible auth merge ${branch} --into main`,
     repo: path.basename(repo), cwd: repo, base_branch: "main", head_branch: branch,
     merge_head_sha: git(repo, ["rev-parse", branch]), execution_mode: "local",
     requester_evidence_method: "api_token", requester_credential_id: credentialId, require_delivery_custody: true,
@@ -99,7 +99,7 @@ async function acceptanceOf(id: string) {
 async function reviewedChanges(branch: string) {
   const base = git(repo, ["rev-parse", "main"]);
   const head = git(repo, ["rev-parse", branch]);
-  const result = await collectAuthMergeReview(repo, {
+  const result = await collectRequestMergeReview(repo, {
     base_sha: base, head_sha: head, merge_base_sha: git(repo, ["merge-base", base, head]),
   }, { report: true, diffSummary: false });
   if (!result.ok) throw new Error(result.error.message);
@@ -112,7 +112,7 @@ function acceptanceExecutor(input: CandidateAcceptanceInput) {
     input.signal.addEventListener("abort", () => settle({ status: "failed", result: null, error: "stopped" }));
   }).then(outcome => {
     if (outcome.status !== 'passed') return outcome;
-    const row = db.prepare('SELECT pin_sha, tree_sha, base_sha, head_sha FROM auth_candidate_acceptances WHERE id = ?')
+    const row = db.prepare('SELECT pin_sha, tree_sha, base_sha, head_sha FROM request_candidate_acceptances WHERE id = ?')
       .get(input.env.MANDIBLE_ACCEPTANCE_ID!) as import('../src/candidate-acceptance.js').CandidateAcceptanceCandidate;
     if (outcome.result && typeof outcome.result === 'object' && 'receipt' in outcome.result) return outcome;
     return { ...outcome, result: { ...outcome.result as object, receipt: acceptedReleaseReceiptFixture(home, row,
@@ -133,11 +133,11 @@ beforeEach(() => {
   projectId = createLedgerProject(db, repo).project.id;
   git(repo, ["config", "core.hooksPath", ".git/hooks"]);
   // This repository self-updates the installation, as `mandible` does.
-  db.prepare("UPDATE auth_hooks SET repo_pattern = ? WHERE id = 'builtin-mandible-rebuild'").run(path.basename(repo));
+  db.prepare("UPDATE request_hooks SET repo_pattern = ? WHERE id = 'builtin-mandible-rebuild'").run(path.basename(repo));
   credentialId = addCredential(db, operatorId, { type: "api_token", fingerprint: `self-update-${randomUUID()}` }).id;
   issue = createLedgerIssue(db, projectId, "5e1f0d0", "Self-update");
   runs = [];
-  queue = new AuthQueue({ db, hookManager: createInstalledServiceHookManager(db, { serviceDefinitionInspector: inspector }), backgroundMaintenance: false,
+  queue = new RequestQueue({ db, hookManager: createInstalledServiceHookManager(db, { serviceDefinitionInspector: inspector }), backgroundMaintenance: false,
     executor: async () => new Promise(() => {}), candidateAcceptanceExecutor: acceptanceExecutor });
 });
 
@@ -191,16 +191,16 @@ describe("runtime handoff lock gate", () => {
 
     // A request admitted to the repo chain before the lock appeared is parked
     // if publication is blocked by the time its execution turn begins.
-    db.prepare("UPDATE auth_requests SET status = 'executing' WHERE id = ?").run(replacement.id);
+    db.prepare("UPDATE requests SET status = 'executing' WHERE id = ?").run(replacement.id);
     const execution = queue as unknown as { executeInBackground(request: unknown): Promise<void> };
     await execution.executeInBackground((await queue.getRequest(replacement.id))!);
     expect((await queue.getRequest(replacement.id))?.status).toBe("pending");
 
     // Other repositories do not self-update the installation and stay unaffected.
-    db.prepare("UPDATE auth_hooks SET repo_pattern = 'mandible' WHERE id = 'builtin-mandible-rebuild'").run();
+    db.prepare("UPDATE request_hooks SET repo_pattern = 'mandible' WHERE id = 'builtin-mandible-rebuild'").run();
     expect((await queue.checkMergeIndependence({ repo: path.basename(repo), cwd: repo, base_branch: "main", head_branch: "feature/other" }))).toMatchObject({ status: "clean", publication_blocker: null });
 
-    db.prepare("UPDATE auth_hooks SET repo_pattern = ? WHERE id = 'builtin-mandible-rebuild'").run(path.basename(repo));
+    db.prepare("UPDATE request_hooks SET repo_pattern = ? WHERE id = 'builtin-mandible-rebuild'").run(path.basename(repo));
     fs.unlinkSync(lock.lockPath);
     await queue.refreshPendingCandidates();
     expect(runs).toHaveLength(2);
@@ -234,9 +234,9 @@ describe('automatic accepted-package binding', () => {
     legacy.start();
     legacy.enqueue(first.id, candidate, () => ({ repoRoot: repo, pinSha: candidate.pin_sha, projectId, workUnitId: first.custody_work_unit_id!, env: {} }));
     await legacy.idle();
-    expect(db.prepare('SELECT id, kind FROM auth_request_actions WHERE auth_request_id = ?').all(first.id).filter((row: any) => row.kind !== 'issue_close')).toEqual([]);
-    const accepted = db.prepare("SELECT id FROM auth_candidate_acceptances WHERE auth_request_id = ? AND status = 'passed'").get(first.id) as { id: string };
-    queue = new AuthQueue({ db, hookManager: createInstalledServiceHookManager(db, { serviceDefinitionInspector: inspector }), backgroundMaintenance: false,
+    expect(db.prepare('SELECT id, kind FROM request_actions WHERE request_id = ?').all(first.id).filter((row: any) => row.kind !== 'issue_close')).toEqual([]);
+    const accepted = db.prepare("SELECT id FROM request_candidate_acceptances WHERE request_id = ? AND status = 'passed'").get(first.id) as { id: string };
+    queue = new RequestQueue({ db, hookManager: createInstalledServiceHookManager(db, { serviceDefinitionInspector: inspector }), backgroundMaintenance: false,
       executor: async () => new Promise(() => {}), candidateAcceptanceExecutor: acceptanceExecutor });
     await expect(approveAsFixtureOperator(queue, first.id, operatorId)).rejects.toThrow('Accepted package selection is not ready');
     const revision = queue.listLifecycleEvents(first.id).at(-1)!.revision;
@@ -263,7 +263,7 @@ describe('automatic accepted-package binding', () => {
     await waitUntilPasses(() => expect(runs).toHaveLength(1));
     runs[0].settle({ status: 'passed', result: { diagnostics: 'x'.repeat(70_000) }, error: null });
     await queue.drainCandidateAcceptances();
-    const accepted = db.prepare('SELECT id, status, result_json FROM auth_candidate_acceptances WHERE auth_request_id = ? ORDER BY rowid DESC LIMIT 1')
+    const accepted = db.prepare('SELECT id, status, result_json FROM request_candidate_acceptances WHERE request_id = ? ORDER BY rowid DESC LIMIT 1')
       .get(request.id) as { id: string; status: string; result_json: string };
     expect(accepted.status).toBe('passed');
     expect(accepted.result_json!.length).toBeLessThan(64 * 1024);
@@ -297,7 +297,7 @@ describe('automatic accepted-package binding', () => {
     await queue.drainCandidateAcceptances();
     const newSelection = acceptedReleaseSelection(db, current, queue.listActions(request.id), false).selection;
     expect(newSelection.reference).not.toBe(oldSelection.reference);
-    expect(db.prepare('SELECT status FROM auth_candidate_acceptances WHERE id = ?').get(oldSelection.acceptanceId))
+    expect(db.prepare('SELECT status FROM request_candidate_acceptances WHERE id = ?').get(oldSelection.acceptanceId))
       .toEqual({ status: 'passed' });
   });
 
@@ -306,7 +306,7 @@ describe('automatic accepted-package binding', () => {
     await waitUntilPasses(() => expect(runs).toHaveLength(1));
     if (change === 'custody') db.prepare('UPDATE work_units SET custody_generation = custody_generation + 1 WHERE id = ?').run(request.custody_work_unit_id);
     if (change === 'lifecycle') await queue.update(request.id, { title: 'Explicit pending revision' });
-    if (change === 'pin') db.prepare('UPDATE auth_requests SET merge_candidate_pin_sha = ? WHERE id = ?').run('f'.repeat(40), request.id);
+    if (change === 'pin') db.prepare('UPDATE requests SET merge_candidate_pin_sha = ? WHERE id = ?').run('f'.repeat(40), request.id);
     const wrongOwner = change === 'package owner' ? { receipt: acceptedReleaseReceiptFixture(home, {
       pin_sha: request.merge_candidate_pin_sha!, tree_sha: request.merge_candidate_tree_sha!, base_sha: request.merge_preflight_base_sha!, head_sha: request.merge_head_sha!,
     }) } : {};
@@ -314,14 +314,14 @@ describe('automatic accepted-package binding', () => {
     await queue.drainCandidateAcceptances();
     expect(latestCandidateAcceptance(db, request.id)).toMatchObject({ status: 'failed', error: expect.stringContaining('recording its verdict on the request failed') });
     expect(releaseActions(request.id)).toEqual([]);
-    expect(db.prepare("SELECT id FROM auth_candidate_acceptances WHERE status IN ('running', 'passed')").all()).toEqual([]);
+    expect(db.prepare("SELECT id FROM request_candidate_acceptances WHERE status IN ('running', 'passed')").all()).toEqual([]);
   });
 
   it('rolls back the selection and verdict when the canonical revision cannot be written', async () => {
     const request = await submit();
     await waitUntilPasses(() => expect(runs).toHaveLength(1));
     const revisions = queue.listLifecycleEvents(request.id);
-    db.exec("CREATE TRIGGER refuse_binding_revision BEFORE INSERT ON auth_request_lifecycle_events BEGIN SELECT RAISE(ABORT, 'revision fixture failure'); END");
+    db.exec("CREATE TRIGGER refuse_binding_revision BEFORE INSERT ON request_lifecycle_events BEGIN SELECT RAISE(ABORT, 'revision fixture failure'); END");
     runs[0].settle({ status: 'passed', result: {}, error: null });
     await queue.drainCandidateAcceptances();
     expect(latestCandidateAcceptance(db, request.id)).toMatchObject({ status: 'failed', error: expect.stringContaining('revision fixture failure') });
@@ -352,7 +352,7 @@ describe('automatic accepted-package binding', () => {
     await waitUntilPasses(() => expect(runs).toHaveLength(2));
     runs[1].settle({ status: 'passed', result: {}, error: null });
     await queue.drainCandidateAcceptances();
-    const latest = db.prepare('SELECT id, status FROM auth_candidate_acceptances WHERE auth_request_id = ? ORDER BY rowid DESC LIMIT 1')
+    const latest = db.prepare('SELECT id, status FROM request_candidate_acceptances WHERE request_id = ? ORDER BY rowid DESC LIMIT 1')
       .get(request.id) as { id: string; status: string };
     if (change === 'unchanged') {
       expect(latest.status).toBe('passed');
@@ -448,12 +448,12 @@ describe("candidate acceptance gate", () => {
 
     setDb(db);
     const router = authenticatedTestRouter(getOperator(db)!);
-    registerAuthRoutes(router, queue, inlineLedgerReader(() => db));
-    for (const url of [`/api/auth/request/${request.id}`, "/api/auth/queue", "/api/auth/history"]) {
+    registerRequestRoutes(router, queue, inlineLedgerReader(() => db));
+    for (const url of [`/api/requests/${request.id}`, "/api/requests/queue", "/api/requests/history"]) {
       inspector.mockClear();
-      if (url === "/api/auth/history") db.prepare("UPDATE auth_requests SET status = 'failed', resolved_at = 1").run();
+      if (url === "/api/requests/history") db.prepare("UPDATE requests SET status = 'failed', resolved_at = 1").run();
       const response = await router.invoke({ method: "GET", url });
-      if (url === "/api/auth/history") db.prepare("UPDATE auth_requests SET status = 'pending', resolved_at = NULL").run();
+      if (url === "/api/requests/history") db.prepare("UPDATE requests SET status = 'pending', resolved_at = NULL").run();
       expect(response.status).toBe(200);
       const body = response.body as { requests?: Array<{ publication_blocker: unknown }>; publication_blocker?: unknown };
       const blocker = { code: category, message: refusal.message };
@@ -469,7 +469,7 @@ describe("candidate acceptance gate", () => {
     expect((await queue.getRequest(request.id))!.status).toBe("pending");
 
     inspector.mockResolvedValue(await createServiceDefinitionInspector()());
-    db.prepare("UPDATE auth_requests SET status = 'executing' WHERE id = ?").run(request.id);
+    db.prepare("UPDATE requests SET status = 'executing' WHERE id = ?").run(request.id);
     const execution = queue as unknown as {
       reserveRepoAdmission(request: unknown, install: (key: string) => void): Promise<void>;
       executionChains: Map<string, Promise<void>>;
@@ -623,8 +623,8 @@ describe("candidate acceptance gate", () => {
     expect(runs[0]!.input.signal.aborted).toBe(true);
     expect(latestCandidateAcceptance(db, original.id)).toMatchObject({ status: "failed", error: "Acceptance stopped because the request was superseded." });
     await waitUntilPasses(() => expect(runs).toHaveLength(2));
-    const open = db.prepare("SELECT auth_request_id FROM auth_candidate_acceptances WHERE status = 'running'").all();
-    expect(open).toEqual([{ auth_request_id: replacement.id }]);
+    const open = db.prepare("SELECT request_id FROM request_candidate_acceptances WHERE status = 'running'").all();
+    expect(open).toEqual([{ request_id: replacement.id }]);
     expect(runs[1]!.input.pinSha).toBe((await queue.getRequest(replacement.id))!.merge_candidate_pin_sha);
   });
 
@@ -676,10 +676,10 @@ describe("candidate acceptance gate", () => {
     const request = (await submit());
     await waitUntilPasses(() => expect(runs).toHaveLength(1));
     (await queue.dispose());
-    queue = new AuthQueue({ db, hookManager: createInstalledServiceHookManager(db, { serviceDefinitionInspector: inspector }), executor: async () => new Promise(() => {}), candidateAcceptanceExecutor: acceptanceExecutor });
+    queue = new RequestQueue({ db, hookManager: createInstalledServiceHookManager(db, { serviceDefinitionInspector: inspector }), executor: async () => new Promise(() => {}), candidateAcceptanceExecutor: acceptanceExecutor });
     await waitUntilPasses(() => expect(runs).toHaveLength(2));
     expect(runs[1]!.input.pinSha).toBe(runs[0]!.input.pinSha);
-    expect(db.prepare("SELECT status, error FROM auth_candidate_acceptances WHERE auth_request_id = ? ORDER BY started_at, rowid").all(request.id))
+    expect(db.prepare("SELECT status, error FROM request_candidate_acceptances WHERE request_id = ? ORDER BY started_at, rowid").all(request.id))
       .toEqual([{ status: "failed", error: expect.stringContaining("daemon restarted") }, { status: "running", error: null }]);
   });
 });
@@ -690,13 +690,13 @@ describe("rebuild failure", () => {
     const events: SseEvent[] = [];
     const failed: string[] = [];
     const restart = vi.fn();
-    db.prepare("UPDATE auth_hooks SET repo_pattern = '*', command = ? WHERE id = 'builtin-mandible-rebuild'")
+    db.prepare("UPDATE request_hooks SET repo_pattern = '*', command = ? WHERE id = 'builtin-mandible-rebuild'")
       .run("printf 'Another handoff owns this installation; preserving it.\\n' >&2; exit 1");
-    queue = new AuthQueue({ db, hookManager: createInstalledServiceHookManager(db, { serviceDefinitionInspector: inspector }), backgroundMaintenance: false, restartFn: restart,
+    queue = new RequestQueue({ db, hookManager: createInstalledServiceHookManager(db, { serviceDefinitionInspector: inspector }), backgroundMaintenance: false, restartFn: restart,
       broadcast: (event) => { events.push(event); },
       restartAvailability: { markRebuildStarted: (id = "") => id, markShutdownStarted: () => true, markRebuildFailed: (id) => { failed.push(id); return true; } },
       executor: async (options) => publishFixtureExecution(queue, options) });
-    const request = (await queue.submit({ ...AUTH_MERGE_REVIEW,  type: "merge", command: "mandible auth merge feature/self-update --into main", title: "Self-update",
+    const request = (await queue.submit({ ...REQUEST_MERGE_REVIEW,  type: "merge", command: "mandible auth merge feature/self-update --into main", title: "Self-update",
       repo: "mandible", cwd: repo, base_branch: "main", head_branch: "feature/self-update",
       merge_head_sha: git(repo, ["rev-parse", "feature/self-update"]), execution_mode: "daemon" }));
     await approveFixtureRequest(queue, request.id);
@@ -738,10 +738,10 @@ it("retires a failed handoff under current request responsibility without granti
   const journalBytes = fs.readFileSync(held.journalPath);
   const requestId = JSON.parse(journalBytes.toString()).binding.requestId;
   const now = Date.now();
-  db.prepare(`INSERT INTO auth_requests (id, command, title, type, status, created_at, updated_at, expires_at,
+  db.prepare(`INSERT INTO requests (id, command, title, type, status, created_at, updated_at, expires_at,
     requested_by_user_id, session_id) VALUES (?, 'reviewed command', 'Failed handoff', 'command', 'failed', ?, ?, ?, ?, 'author')`)
     .run(requestId, now, now, now + 60_000, operatorId);
-  db.prepare("INSERT INTO auth_request_responsibility (auth_request_id, owner_user_id, responsibility_session_id, custody_generation) VALUES (?, ?, 'successor', 1)")
+  db.prepare("INSERT INTO request_responsibility (request_id, owner_user_id, responsibility_session_id, custody_generation) VALUES (?, ?, 'successor', 1)")
     .run(requestId, operatorId);
   await expect(queue.retireRuntimeHandoff({ bindingDigest: held.digest, reason: "Retire failed attempt" }, {
     user_id: operatorId, session_id: 'author', evidence_method: 'session_claim',
@@ -752,6 +752,6 @@ it("retires a failed handoff under current request responsibility without granti
   });
   expect(readRuntimeHandoffLock(home)).toBeNull();
   expect(fs.readFileSync(held.journalPath)).toEqual(journalBytes);
-  expect(db.prepare("SELECT approved_by_user_id, execution_evidence_id FROM auth_requests WHERE id = ?").get(requestId))
+  expect(db.prepare("SELECT approved_by_user_id, execution_evidence_id FROM requests WHERE id = ?").get(requestId))
     .toEqual({ approved_by_user_id: null, execution_evidence_id: null });
 });

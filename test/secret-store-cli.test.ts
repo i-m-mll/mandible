@@ -171,7 +171,7 @@ function cli(chain: Keychain, stub: StubDaemon, args: string[], extra: Record<st
   return runCli(args, { env: cliEnv(chain, stub, extra), inheritEnv: false });
 }
 
-const authOf = (requests: StubRequest[], url: string) => requests.find((request) => request.method === "GET" && request.url === url)?.headers.authorization ?? "";
+const requestOf = (requests: StubRequest[], url: string) => requests.find((request) => request.method === "GET" && request.url === url)?.headers.authorization ?? "";
 const posted = (stub: StubDaemon) => stub.requests.some((request) => request.method === "POST");
 
 describe("secret backend seam", () => {
@@ -388,7 +388,7 @@ describe("direct CLI agent credential resolution", () => {
       const result = await cli(chain, stub, ["user", "list", "--json"], { ...marker, ...reads });
 
       expect(result.status, result.stderr).toBe(0);
-      expect(authOf(stub.requests, "/api/users"), JSON.stringify(marker)).toBe(expected);
+      expect(requestOf(stub.requests, "/api/users"), JSON.stringify(marker)).toBe(expected);
       expect(chain.argv()).not.toContain("codex-keychain-token");
     }));
     const ambient = keychain().seam('printf "%s|%s" "$(api_ambient_provider)" "$(api_ambient_session_id)"', { CODEX_SESSION_ID: "codex-session" });
@@ -403,8 +403,8 @@ describe("direct CLI agent credential resolution", () => {
     const result = await cli(chain, stub, ["user", "list", "--json"], { CODEX_THREAD_ID: "thread-id", MANDIBLE_TOKEN: "inherited-agent-token", ...reads });
 
     expect(result.status, result.stderr).toBe(0);
-    expect(authOf(stub.requests, "/api/client-auth/whoami")).toBe("Bearer inherited-agent-token");
-    expect(authOf(stub.requests, "/api/users")).toBe("Bearer inherited-agent-token");
+    expect(requestOf(stub.requests, "/api/client-auth/whoami")).toBe("Bearer inherited-agent-token");
+    expect(requestOf(stub.requests, "/api/users")).toBe("Bearer inherited-agent-token");
     expect(chain.argv()).not.toContain(" -w");
   });
 
@@ -420,7 +420,7 @@ describe("direct CLI agent credential resolution", () => {
       chain.seed("mandible-operator", "mll", "operator-token");
       const stub = await userDaemon(user);
       const result = await cli(chain, stub, ["user", "list", "--json"], { CODEX_THREAD_ID: "thread-id", MANDIBLE_TOKEN: "rejected-inherited-token", ...reads });
-      return { ...result, auth: authOf(stub.requests, "/api/users") };
+      return { ...result, auth: requestOf(stub.requests, "/api/users") };
     }));
     const unverifiable = keychain();
     unverifiable.seed("mandible-agent-codex", "codex-agent", "codex-keychain-token");
@@ -445,7 +445,7 @@ describe("direct CLI agent credential resolution", () => {
       const result = await cli(chain, stub, ["user", "list", "--json"], { CODEX_SESSION_ID: "codex-session", ...reads, ...state });
 
       expect(result.status, result.stderr).toBe(0);
-      expect(authOf(stub.requests, "/api/users")).toBe("");
+      expect(requestOf(stub.requests, "/api/users")).toBe("");
     }));
   });
 
@@ -457,7 +457,7 @@ describe("direct CLI agent credential resolution", () => {
     const result = await cli(chain, stub, ["user", "list", "--json"], reads);
 
     expect(result.status, result.stderr).toBe(0);
-    expect(authOf(stub.requests, "/api/users")).toBe("Bearer operator-token");
+    expect(requestOf(stub.requests, "/api/users")).toBe("Bearer operator-token");
   });
 
   it("projects no agent credential, stored or inherited, into the file transport", () => {

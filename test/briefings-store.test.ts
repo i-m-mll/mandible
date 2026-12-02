@@ -91,25 +91,25 @@ function seedPromotionFixture() {
   return { base, proposal, group, viewer };
 }
 
-function insertSuccessfulMergeAuth(authId: string, mergeHead: string): void {
-  db.prepare(`INSERT INTO auth_requests (
+function insertSuccessfulMergeRequest(requestId: string, mergeHead: string): void {
+  db.prepare(`INSERT INTO requests (
     id, command, title, status, created_at, updated_at, resolved_at, expires_at,
     exit_code, output, repo, base_branch, head_branch, type, merge_head_sha
   ) VALUES (?, 'git merge', 'Merge policy', 'completed', 1, 2, 2, 999999,
     0, '', 'dotfiles', 'main', 'feature/policy', 'merge', ?)`)
-    .run(authId, mergeHead);
+    .run(requestId, mergeHead);
 }
 
 function insertPromotionAction(
-  authId: string,
+  requestId: string,
   payload: { group_ref: string; expected_base_bundle_ref: string; proposal_bundle_ref: string },
 ): void {
-  db.prepare(`INSERT INTO auth_request_actions (
-    id, auth_request_id, ordinal, kind, target_issue_ref, payload, state,
+  db.prepare(`INSERT INTO request_actions (
+    id, request_id, ordinal, kind, target_issue_ref, payload, state,
     target_digest, staged_at, updated_at, applied_at, outcome_detail
   ) VALUES (?, ?, 1, 'briefing_group_promote', 'policy-issue', ?, 'staged',
     NULL, 1, 1, NULL, NULL)`)
-    .run(`${authId}-action`, authId, JSON.stringify(payload));
+    .run(`${requestId}-action`, requestId, JSON.stringify(payload));
 }
 
 function insertCompositionProvenance(
@@ -357,7 +357,7 @@ describe("artifact-backed Briefing rounds", () => {
       prior_base: { id: bundles[0].id },
       proposal: { id: bundles[2].id },
       resulting_base: null,
-      auth_request_id: null,
+      request_id: null,
       merge_head_sha: null,
     }] } });
     expect(createBriefingGroup(db, { key: "empty", name: "Empty", bundleRefs: [], viewer }, 1_350).current).toBeNull();
@@ -407,47 +407,47 @@ describe("artifact-backed Briefing rounds", () => {
     const group = createBriefingGroup(db, {
       key: "policy", name: "Policy", currentBundleRef: base.id, bundleRefs: [promoted.id, survivor.id], viewer,
     }, 1_200);
-    const authId = "auth-request-000000000000000000000000";
+    const requestId = "request-000000000000000000000000";
     const mergeHead = "a".repeat(40);
-    db.prepare(`INSERT INTO auth_requests (
+    db.prepare(`INSERT INTO requests (
       id, command, title, status, created_at, updated_at, resolved_at, expires_at,
       exit_code, output, repo, base_branch, head_branch, type, merge_head_sha
     ) VALUES (?, 'git merge', 'Merge accepted policy', 'completed', 1, 2, 2, 999999,
       0, '', 'dotfiles', 'main', 'feature/policy', 'merge', ?)`)
-      .run(authId, mergeHead);
-    db.prepare(`INSERT INTO auth_request_actions (
-      id, auth_request_id, ordinal, kind, target_issue_ref, payload, state,
+      .run(requestId, mergeHead);
+    db.prepare(`INSERT INTO request_actions (
+      id, request_id, ordinal, kind, target_issue_ref, payload, state,
       target_digest, staged_at, updated_at, applied_at, outcome_detail
     ) VALUES ('promotion-action', ?, 1, 'briefing_group_promote', 'policy-issue', ?, 'staged',
       NULL, 1, 1, NULL, NULL)`)
-      .run(authId, JSON.stringify({
+      .run(requestId, JSON.stringify({
         group_ref: group.id,
         expected_base_bundle_ref: base.id,
         proposal_bundle_ref: promoted.id,
       }));
-    db.prepare(`INSERT INTO auth_hook_executions (
-      id, auth_request_id, hook_id, hook_label, command, command_digest, position, required,
+    db.prepare(`INSERT INTO request_hook_executions (
+      id, request_id, hook_id, hook_label, command, command_digest, position, required,
       state, attempts, max_attempts, exit_code, output, attempt_history, started_at, finished_at,
       created_at, updated_at
     ) VALUES ('hook-run', ?, 'hook', 'Compile', 'true', ?, 0, 1,
       'complete', 1, 3, 0, '', '[]', 1, 2, 1, 2)`)
-      .run(authId, digest("c"));
+      .run(requestId, digest("c"));
     const roundsBefore = db.prepare("SELECT * FROM briefing_rounds ORDER BY id").all();
     // A successful Git merge alone must not advance reviewed policy. Exercise
     // the failed-installation state, then the same action after convergence.
-    db.prepare("UPDATE auth_hook_executions SET state = 'failed', exit_code = 1 WHERE id = 'hook-run'").run();
+    db.prepare("UPDATE request_hook_executions SET state = 'failed', exit_code = 1 WHERE id = 'hook-run'").run();
     expect(() => promoteBriefingGroupProposal(db, {
       groupRef: group.id, expectedBaseBundleRef: base.id, proposalBundleRef: promoted.id,
-      authRequestRef: authId, mergeHeadSha: mergeHead,
+      requestRef: requestId, mergeHeadSha: mergeHead,
     }, viewer, 1_250)).toThrow();
     expect(readBriefingGroup(db, group.id, viewer).current?.id).toBe(base.id);
-    db.prepare("UPDATE auth_hook_executions SET state = 'complete', exit_code = 0 WHERE id = 'hook-run'").run();
+    db.prepare("UPDATE request_hook_executions SET state = 'complete', exit_code = 0 WHERE id = 'hook-run'").run();
 
     const applied = promoteBriefingGroupProposal(db, {
       groupRef: group.id,
       expectedBaseBundleRef: base.id,
       proposalBundleRef: promoted.id,
-      authRequestRef: authId,
+      requestRef: requestId,
       mergeHeadSha: mergeHead,
     }, viewer, 1_300);
     expect(applied).toMatchObject({
@@ -457,7 +457,7 @@ describe("artifact-backed Briefing rounds", () => {
         kind: "promoted",
         prior_base: { id: base.id },
         proposal: { id: promoted.id },
-        auth_request_id: authId,
+        request_id: requestId,
         merge_head_sha: mergeHead,
       },
     });
@@ -466,14 +466,14 @@ describe("artifact-backed Briefing rounds", () => {
       groupRef: group.id,
       expectedBaseBundleRef: base.id,
       proposalBundleRef: promoted.id,
-      authRequestRef: authId,
+      requestRef: requestId,
       mergeHeadSha: mergeHead,
     }, viewer, 1_400)).toMatchObject({ changed: false, group: { current: { id: promoted.id } } });
     expect(() => promoteBriefingGroupProposal(db, {
       groupRef: group.id,
       expectedBaseBundleRef: survivor.id,
       proposalBundleRef: promoted.id,
-      authRequestRef: authId,
+      requestRef: requestId,
       mergeHeadSha: mergeHead,
     }, viewer, 1_500)).toThrowError(expect.objectContaining({ code: "promotion_authorization_mismatch" }));
     expect(db.prepare("SELECT COUNT(*) AS count FROM briefing_group_dispositions").get()).toEqual({ count: 1 });
@@ -482,24 +482,24 @@ describe("artifact-backed Briefing rounds", () => {
   it("rejects unrelated successful requests and exact-action drift", () => {
     const { base, proposal, group, viewer } = seedPromotionFixture();
     const mergeHead = "b".repeat(40);
-    insertSuccessfulMergeAuth("unrelated-auth-request", mergeHead);
-    insertSuccessfulMergeAuth("drifted-auth-request", mergeHead);
-    insertPromotionAction("drifted-auth-request", {
+    insertSuccessfulMergeRequest("unrelated-request", mergeHead);
+    insertSuccessfulMergeRequest("drifted-request", mergeHead);
+    insertPromotionAction("drifted-request", {
       group_ref: group.id,
       expected_base_bundle_ref: proposal.id,
       proposal_bundle_ref: proposal.id,
     });
 
-    const promote = (authRequestRef: string) => promoteBriefingGroupProposal(db, {
+    const promote = (requestRef: string) => promoteBriefingGroupProposal(db, {
       groupRef: group.id,
       expectedBaseBundleRef: base.id,
       proposalBundleRef: proposal.id,
-      authRequestRef,
+      requestRef,
       mergeHeadSha: mergeHead,
     }, viewer, 1_300);
-    expect(() => promote("unrelated-auth-request"))
+    expect(() => promote("unrelated-request"))
       .toThrowError(expect.objectContaining({ code: "promotion_authorization_mismatch" }));
-    expect(() => promote("drifted-auth-request"))
+    expect(() => promote("drifted-request"))
       .toThrowError(expect.objectContaining({ code: "promotion_authorization_mismatch" }));
     expect(db.prepare("SELECT current_bundle_id FROM briefing_groups WHERE id = ?").get(group.id))
       .toEqual({ current_bundle_id: base.id });
@@ -507,41 +507,41 @@ describe("artifact-backed Briefing rounds", () => {
 
   it("fails closed when promotion authorization or convergence schema is missing", () => {
     const { base, proposal, group, viewer } = seedPromotionFixture();
-    const authId = "missing-schema-auth-request";
+    const requestId = "missing-schema-request";
     const mergeHead = "c".repeat(40);
-    insertSuccessfulMergeAuth(authId, mergeHead);
+    insertSuccessfulMergeRequest(requestId, mergeHead);
     const input = {
       groupRef: group.id,
       expectedBaseBundleRef: base.id,
       proposalBundleRef: proposal.id,
-      authRequestRef: authId,
+      requestRef: requestId,
       mergeHeadSha: mergeHead,
     };
 
-    db.prepare("DROP TABLE auth_request_actions").run();
+    db.prepare("DROP TABLE request_actions").run();
     expect(() => promoteBriefingGroupProposal(db, input, viewer, 1_300))
       .toThrowError(expect.objectContaining({ code: "promotion_authorization_unavailable" }));
     expect(db.prepare("SELECT current_bundle_id FROM briefing_groups WHERE id = ?").get(group.id))
       .toEqual({ current_bundle_id: base.id });
   });
 
-  it("fails closed when auth hook convergence records are unavailable", () => {
+  it("fails closed when request hook convergence records are unavailable", () => {
     const { base, proposal, group, viewer } = seedPromotionFixture();
-    const authId = "missing-hooks-auth-request";
+    const requestId = "missing-hooks-request";
     const mergeHead = "d".repeat(40);
-    insertSuccessfulMergeAuth(authId, mergeHead);
-    insertPromotionAction(authId, {
+    insertSuccessfulMergeRequest(requestId, mergeHead);
+    insertPromotionAction(requestId, {
       group_ref: group.id,
       expected_base_bundle_ref: base.id,
       proposal_bundle_ref: proposal.id,
     });
-    db.prepare("DROP TABLE auth_hook_executions").run();
+    db.prepare("DROP TABLE request_hook_executions").run();
 
     expect(() => promoteBriefingGroupProposal(db, {
       groupRef: group.id,
       expectedBaseBundleRef: base.id,
       proposalBundleRef: proposal.id,
-      authRequestRef: authId,
+      requestRef: requestId,
       mergeHeadSha: mergeHead,
     }, viewer, 1_300)).toThrowError(expect.objectContaining({ code: "promotion_convergence_unavailable" }));
     expect(db.prepare("SELECT current_bundle_id FROM briefing_groups WHERE id = ?").get(group.id))

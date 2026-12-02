@@ -17,7 +17,7 @@ it("examines a bounded window per logs request and seeks keyed filters by index"
       "INSERT INTO daemon_log (id, ts, level, event, subsystem, fields_json) VALUES (?, ?, 'info', ?, ?, ?)",
     );
     store.db.exec("BEGIN");
-    insert.run("old", 1, "auth_failure", "auth", '{"detail":"needle"}');
+    insert.run("old", 1, "request_failure", "request", '{"detail":"needle"}');
     for (let index = 0; index < LOG_WINDOW_ROWS; index += 1) {
       insert.run(`new-${index}`, 2 + index, "http_request", "http", "{}");
     }
@@ -33,7 +33,7 @@ it("examines a bounded window per logs request and seeks keyed filters by index"
       return payload!;
     };
 
-    expect((await logs({ subsystem: "auth" })).entries.map((entry) => entry.id)).toEqual(["old"]);
+    expect((await logs({ subsystem: "request" })).entries.map((entry) => entry.id)).toEqual(["old"]);
     const head = await logs({ q: "needle" });
     expect(head).toMatchObject({ entries: [], has_older: true });
     expect((await logs({ q: "needle", before: head.older_cursor! })).entries.map((entry) => entry.id)).toEqual(["old"]);

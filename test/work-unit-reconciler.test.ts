@@ -2,7 +2,7 @@ import SqliteDatabase from "../src/sqlite.ts";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
 import { setDb, type Db } from "../src/db.js";
-import { createAuthCheckRepo, git } from "./helpers/auth-queue-fixtures.js";
+import { createRequestCheckRepo, git } from "./helpers/request-queue-fixtures.js";
 import type { Logger } from "../src/types.js";
 import { resolveSessionAlias, type SessionAliasResolution } from "../src/session-liveness.js";
 import { computeWorkUnitLiveness, mapWorkUnitRow, type WorkUnitSessionResolver } from "../src/work-unit-utils.js";
@@ -38,7 +38,7 @@ beforeEach(() => {
       worker_provider_session_id TEXT,
       worker_agent_ref TEXT,
       activated_at INTEGER,
-      auth_request_id TEXT,
+      request_id TEXT,
       resolved_at INTEGER,
       landed_commit TEXT,
       created_at INTEGER NOT NULL DEFAULT 0
@@ -202,28 +202,28 @@ describe("work unit reconciler", () => {
   });
 
   it("abandons committed work only when Git confirms its branch is gone", async () => {
-    const repo = createAuthCheckRepo();
+    const repo = createRequestCheckRepo();
     git(repo, ["branch", "feature/not-yet-scanned"]);
     const insert = db.prepare(
-      "INSERT INTO work_units (id, state, branch, repo_id, auth_request_id) VALUES (?, 'committed', ?, ?, ?)",
+      "INSERT INTO work_units (id, state, branch, repo_id, request_id) VALUES (?, 'committed', ?, ?, ?)",
     );
     insert.run("wu-gone", "feature/deleted", repo, null);
     insert.run("wu-uncached", "feature/not-yet-scanned", repo, null);
-    insert.run("wu-auth", "feature/deleted", repo, "auth-1");
+    insert.run("wu-request", "feature/deleted", repo, "request-1");
     insert.run("wu-unresolvable", "feature/deleted", "no-such-repo", null);
 
     await reconciler().reconcile();
 
     expect(db.prepare("SELECT id, state FROM work_units ORDER BY id").all()).toEqual([
-      { id: "wu-auth", state: "committed" },
       { id: "wu-gone", state: "abandoned" },
+      { id: "wu-request", state: "committed" },
       { id: "wu-uncached", state: "committed" },
       { id: "wu-unresolvable", state: "committed" },
     ]);
   });
 
   it("does not abandon a deleted branch while its exact provider task is live", async () => {
-    const repo = createAuthCheckRepo();
+    const repo = createRequestCheckRepo();
     db.prepare(
       `INSERT INTO work_units (
         id, state, branch, repo_id, provider, provider_session_id, worker_provider_session_id
@@ -278,8 +278,8 @@ describe("work unit reconciler", () => {
     });
   });
 
-  it("resolves a deleted branch from a successful same-project auth alias instead of abandoning it", async () => {
-    const repo = createAuthCheckRepo();
+  it("resolves a deleted branch from a successful same-project request alias instead of abandoning it", async () => {
+    const repo = createRequestCheckRepo();
     db.exec(`
       CREATE TABLE ledger_projects (
         id TEXT PRIMARY KEY, project_key TEXT NOT NULL, display_name TEXT NOT NULL,
@@ -295,7 +295,7 @@ describe("work unit reconciler", () => {
         id TEXT PRIMARY KEY, project_id TEXT NOT NULL, status TEXT NOT NULL,
         deleted_at INTEGER
       );
-      CREATE TABLE auth_requests (
+      CREATE TABLE requests (
         id TEXT PRIMARY KEY, type TEXT NOT NULL, head_branch TEXT,
         repo TEXT, cwd TEXT, target_repo_root TEXT, status TEXT NOT NULL,
         exit_code INTEGER, created_at INTEGER NOT NULL, resolved_at INTEGER,
@@ -314,8 +314,8 @@ describe("work unit reconciler", () => {
       ) VALUES (
         'wu-delivered', 'dot123', 'dotfiles', 'feature/dot123', 'committed', 10
       );
-      INSERT INTO auth_requests VALUES (
-        'auth-dotfiles', 'merge', 'feature/dot123', '.dotfiles',
+      INSERT INTO requests VALUES (
+        'request-dotfiles', 'merge', 'feature/dot123', '.dotfiles',
         '${repo}', '${repo}', 'completed', 0, 20, 30, 40, ''
       );
     `);
@@ -323,10 +323,10 @@ describe("work unit reconciler", () => {
     await reconciler().reconcile();
 
     expect(db.prepare(
-      "SELECT state, auth_request_id, resolved_at FROM work_units WHERE id = 'wu-delivered'",
+      "SELECT state, request_id, resolved_at FROM work_units WHERE id = 'wu-delivered'",
     ).get()).toEqual({
       state: "resolved",
-      auth_request_id: "auth-dotfiles",
+      request_id: "request-dotfiles",
       resolved_at: 30,
     });
   });

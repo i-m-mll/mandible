@@ -354,7 +354,7 @@ describe('owner-only local API socket', () => {
   });
   it('serves the event stream over the local socket', async () => {
     await new Promise<void>((resolve, reject) => {
-      const req = http.request({ socketPath, path: '/api/events/subscribe?topic=auth:', method: 'POST' }, res => {
+      const req = http.request({ socketPath, path: '/api/events/subscribe?topic=request:', method: 'POST' }, res => {
         expect(res.statusCode).toBe(200);
         expect(res.headers['content-type']).toBe('text/event-stream');
         req.destroy(); resolve();
@@ -379,7 +379,7 @@ describe('owner-only local API socket', () => {
     const headers = { 'X-Mandible-Managed-Client': '1', 'X-Mandible-Managed-App': 'codex',
       'X-Mandible-Managed-Session-Id': 'stream-session' };
     await new Promise<void>((resolve, reject) => {
-      const req = http.request({ socketPath, path: '/api/events/subscribe?topic=auth:', method: 'POST', headers }, res => {
+      const req = http.request({ socketPath, path: '/api/events/subscribe?topic=request:', method: 'POST', headers }, res => {
         expect(res.statusCode).toBe(200);
         req.destroy(); resolve();
       });

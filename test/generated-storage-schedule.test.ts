@@ -1,13 +1,13 @@
 import { afterEach, expect, it, vi } from 'vitest';
 import fs from 'node:fs';
 import path from 'node:path';
-import { AuthQueue } from '../src/auth-queue.js';
+import { RequestQueue } from '../src/request-queue.js';
 import { GeneratedStorageMaintenance, STORAGE_PASS_INTERVAL_MS, type GeneratedStoragePass, type StorageEvent } from '../src/generated-storage.js';
 import { GENERATED_STORAGE_TASK, GeneratedStorageIncident, type GeneratedStorageFindings } from '../src/generated-storage-incident.js';
 import { openDaemonIncident } from '../src/operational-incidents.js';
 import { DOMAIN_EVENTS } from '../src/contracts.js';
 import { createMigratedDb } from './helpers/ledger-fixtures.js';
-import { createNoopHookManager } from './helpers/auth-queue-fixtures.js';
+import { createNoopHookManager } from './helpers/request-queue-fixtures.js';
 import { testRuntimeRoot } from './helpers/runtime-isolation.js';
 
 const storage = 'releases';
@@ -44,7 +44,7 @@ it('starts a pass at startup, on approval-request events and hourly, and none on
   vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
   const requested = vi.spyOn(GeneratedStorageMaintenance.prototype, 'enqueue').mockImplementation(() => {});
   const db = createMigratedDb({ path: path.join(temporary(), 'ledger.db') });
-  const queue = new AuthQueue({ db, hookManager: createNoopHookManager(), broadcast: () => {} });
+  const queue = new RequestQueue({ db, hookManager: createNoopHookManager(), broadcast: () => {} });
   const internals = queue as unknown as { startupRecovery: Promise<void>; sweepSuccessfulMergeFinalizers: () => Promise<void>; broadcast: (event: unknown) => void };
   try {
     await internals.startupRecovery;
@@ -53,7 +53,7 @@ it('starts a pass at startup, on approval-request events and hourly, and none on
     await vi.advanceTimersByTimeAsync(10 * 30_000);
     expect(idleWork).toHaveBeenCalled();
     expect(requested).toHaveBeenCalledTimes(1);
-    for (const [index, event] of [DOMAIN_EVENTS.AUTH_RESOLVED, DOMAIN_EVENTS.AUTH_UPDATED, DOMAIN_EVENTS.AUTH_LIFECYCLE].entries()) {
+    for (const [index, event] of [DOMAIN_EVENTS.REQUEST_RESOLVED, DOMAIN_EVENTS.REQUEST_UPDATED, DOMAIN_EVENTS.REQUEST_LIFECYCLE].entries()) {
       internals.broadcast({ event, data: { request_id: 'request', status: 'denied' } });
       expect(requested).toHaveBeenCalledTimes(index + 2);
     }

@@ -39,7 +39,7 @@ function createSidebarOrderStore() {
   let queue = Promise.resolve();
   let request = 0;
   let intent = 0;
-  let authEpoch = 0;
+  let requestEpoch = 0;
   let pendingWrites = 0;
   let firstLoad = true;
   let stop: (() => void) | null = null;
@@ -52,11 +52,11 @@ function createSidebarOrderStore() {
   const load = async () => {
     const current = ++request;
     const currentIntent = intent;
-    const epoch = authEpoch;
+    const epoch = requestEpoch;
     const warm = firstLoad;
     firstLoad = false;
     const show = (preference: SidebarOrderPreference) => {
-      if (current !== request || currentIntent !== intent || epoch !== authEpoch
+      if (current !== request || currentIntent !== intent || epoch !== requestEpoch
           || pendingWrites > 0 || preference.revision < revision) return;
       revision = preference.revision;
       durable = preference.value;
@@ -65,7 +65,7 @@ function createSidebarOrderStore() {
     try {
       show(await getSidebarOrderPreference({ warm, onCached: warm ? show : undefined }));
     } catch (error) {
-      if (current !== request || epoch !== authEpoch || pendingWrites > 0) return;
+      if (current !== request || epoch !== requestEpoch || pendingWrites > 0) return;
       if (error instanceof ApiError && error.code === 'local_access_unavailable') {
         set({ ready: false, notice: null });
         return;
@@ -83,7 +83,7 @@ function createSidebarOrderStore() {
     void load();
     const refresh = () => { if (document.visibilityState === 'visible') void load(); };
     const unsubscribe = subscribeClientAccessState((state) => {
-      authEpoch += 1;
+      requestEpoch += 1;
       request += 1;
       if (state.phase === 'ready') {
         void queue.finally(() => load());
@@ -115,23 +115,23 @@ function createSidebarOrderStore() {
     if (!snapshot.ready) return;
     intent += 1;
     pendingWrites += 1;
-    const epoch = authEpoch;
+    const epoch = requestEpoch;
     set({ value: update(snapshot.value) });
     queue = queue.catch(() => undefined).then(async () => {
       try {
         let base = durable;
         for (let attempt = 0; attempt < 2; attempt += 1) {
-          if (epoch !== authEpoch) return;
+          if (epoch !== requestEpoch) return;
           try {
             const saved = await updateSidebarOrderPreference(update(base), revision);
-            if (epoch !== authEpoch) return;
+            if (epoch !== requestEpoch) return;
             revision = saved.revision;
             durable = saved.value;
             set({ value: pendingWrites > 1 ? snapshot.value : saved.value, ready: true, notice: null });
             return;
           } catch (error) {
             if (!isApiErrorStatus(error, 409) || attempt > 0) {
-              if (epoch !== authEpoch) return;
+              if (epoch !== requestEpoch) return;
               set({
                 value: durable,
                 notice: error instanceof ApiError && error.code === 'local_access_unavailable'
@@ -141,13 +141,13 @@ function createSidebarOrderStore() {
             }
             try {
               const current = await getSidebarOrderPreference();
-              if (epoch !== authEpoch) return;
+              if (epoch !== requestEpoch) return;
               revision = current.revision;
               durable = current.value;
               base = current.value;
               set({ value: update(current.value) });
             } catch {
-              if (epoch !== authEpoch) return;
+              if (epoch !== requestEpoch) return;
               set({ value: durable, notice: 'Sidebar order conflict recovery failed. Reload to retry.' });
               return;
             }

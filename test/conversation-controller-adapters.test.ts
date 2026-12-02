@@ -106,7 +106,7 @@ describe("structured conversation controller adapters", () => {
 
 
 
-  it("uses Codex managed auth and exact App Server turn identity for steering", async () => {
+  it("uses Codex managed request and exact App Server turn identity for steering", async () => {
     const calls: Array<{ command: string; args: readonly string[] }> = [];
     const adapter = new CodexAppServerControllerAdapter({ spawnProcess: spawner("codex", calls), codexExecutable: "codex" });
     adapters.push(adapter);

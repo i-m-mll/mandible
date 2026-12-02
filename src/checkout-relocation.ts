@@ -45,9 +45,9 @@ export const CHECKOUT_PATH_POLICIES: readonly CheckoutPathPolicy[] = [
   ...["source_json", "previous_source_json"].map(name =>
     localSource("artifact_source_move", name, { disposition: "pin", reason: "Immutable source-move history" })),
   ...pin("Immutable artifact custody", "artifact_version.repo_path", "artifact_version.observed_path"),
-  ...pin("Approval snapshot", "auth_requests.cwd", "auth_requests.target_repo_root"),
+  ...pin("Approval snapshot", "requests.cwd", "requests.target_repo_root"),
   ...pin("Enumerated authority, not a filesystem path",
-    "auth_request_lifecycle_events.authority_path", "work_unit_custody_events.authority_path"),
+    "request_lifecycle_events.authority_path", "work_unit_custody_events.authority_path"),
   ...pin("Session or dispatch working directory as recorded",
     "agent_dispatch_events.cwd", "agent_dispatch_events.prompt_path", "console_sessions.cwd", "sessions.cwd",
     "conversations.cwd", "conversations.project_path"),

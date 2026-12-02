@@ -91,7 +91,7 @@ async function call(method: string, url: string, body?: unknown) {
 
 async function checkedResolve(url: string): Promise<ResolveRefResponse> {
   if (!approvalRouter) {
-    approvalSecrets = fs.mkdtempSync(path.join(testRuntimeRoot, "mandible-auth-ref-test-"));
+    approvalSecrets = fs.mkdtempSync(path.join(testRuntimeRoot, "mandible-request-ref-test-"));
     const authenticator = new ClientAuthenticator(db, { secretsDir: approvalSecrets });
     const reader = createUser(db, { slug: "approval-reader", kind: "agent", display_name: "Approval Reader" });
     approvalToken = authenticator.mintApiToken(reader.id).token;
@@ -392,11 +392,11 @@ describe("unified ref resolver", () => {
     twins.forEach((id) => seedProject(id, "Twin"));
     createLedgerIssue(db, { project_id: twins[0], alias: 'aaa1111', title: 'Only in one twin' });
     twins.forEach((id, index) => createLedgerIssue(db, { project_id: id, alias: 'bbb2222', title: `Twin ${index}` }));
-    const insertAuth = db.prepare(`INSERT INTO auth_requests (id, command, title, repo, created_at, updated_at, expires_at)
+    const insertRequest = db.prepare(`INSERT INTO requests (id, command, title, repo, created_at, updated_at, expires_at)
       VALUES (?, 'true', 'Merge', 'spaces-test', 1, ?, 9999999999999)`);
-    const authIds = Array.from({ length: RESOLVER_MATCH_LIMIT + 2 }, (_, index) =>
+    const requestIds = Array.from({ length: RESOLVER_MATCH_LIMIT + 2 }, (_, index) =>
       `2257522a-${String(index).padStart(4, "0")}-467b-b3f8-491aea66754c`);
-    authIds.forEach((id, index) => insertAuth.run(id, (index * 7919) % 1000));
+    requestIds.forEach((id, index) => insertRequest.run(id, (index * 7919) % 1000));
     const insertBriefing = db.prepare("INSERT INTO briefings (id, briefing_key, title, created_at, updated_at) VALUES (?, ?, ?, 1, 1)");
     const briefingIds = ["75e6ecb5-9927-4687-a8d5-34f8c030ad0c", "75e6ecb5-1111-4687-a8d5-34f8c030ad0c"];
     briefingIds.forEach((id, index) => insertBriefing.run(id, `b${index}`, `Briefing ${index}`));
@@ -408,7 +408,7 @@ describe("unified ref resolver", () => {
     const cases: Array<[kind: string, resolved: string, missing: string, colliding: string, total: number]> = [
       ["issue", unique.short_id, "0000000", "abc1234", 2],
       ["issue", "Twin/aaa1111", "Twin/ccc3333", "Twin/bbb2222", 2],
-      ["request", authIds[0], "ffffffff", "2257522a", authIds.length],
+      ["request", requestIds[0], "ffffffff", "2257522a", requestIds.length],
       ["briefing", briefingIds[0], "ffffffff", "75e6ecb5", 2],
       ["artifact", `artifact-blob:${hashes[0]}`, `artifact-blob:${"9".repeat(64)}`, "artifact-blob:abcdef1", 2],
     ];
@@ -547,11 +547,11 @@ describe("unified ref resolver", () => {
 
   it("resolves exact and unique request prefixes, under both reference kinds, without writing issue links or closure actions", async () => {
     const ids = ["2257522a-39a2-467b-b3f8-491aea66754c", "2257522a-49a2-467b-b3f8-491aea66754c"];
-    const insert = db.prepare(`INSERT INTO auth_requests (id, command, title, repo, created_at, updated_at, expires_at)
+    const insert = db.prepare(`INSERT INTO requests (id, command, title, repo, created_at, updated_at, expires_at)
       VALUES (?, 'true', 'Merge feature/x', 'spaces-test', 1, 1, 9999999999999)`);
     ids.forEach(id => insert.run(id));
     const resolve = async (ref: string) => (await checkedResolve(`/api/refs/resolve?ref=${encodeURIComponent(ref)}`)).resolution;
-    for (const prefix of ["request", "auth"]) {
+    for (const prefix of ["request", "request"]) {
       expect(await resolve(`${prefix}:${ids[0]}`), prefix).toMatchObject({ kind: "request", status: "resolved", entity: { id: ids[0], short_id: "2257522a-3", title: "Merge feature/x" } });
       expect(await resolve(`${prefix}:2257522a-4`), prefix).toMatchObject({ status: "resolved", entity: { id: ids[1], short_id: "2257522a-4" } });
       expect(await resolve(`${prefix}:2257522a`), prefix).toMatchObject({ kind: "request", status: "ambiguous", entity: null });
@@ -564,10 +564,10 @@ describe("unified ref resolver", () => {
     const store = new LedgerStore(db);
     const issue = store.createIssue({ ...SYSTEM_ACTOR, project_id: PROJECT_ID, title: "Approval mention", body: `[auth:${ids[0]}]`, kind: "feature" });
     store.addComment(issue.id, { ...SYSTEM_ACTOR, body: `[auth:${ids[1]}]` });
-    for (const table of ["ledger_issue_relationships", "ledger_relationship_edges", "ledger_auth_issue_links", "auth_request_actions"]) {
+    for (const table of ["ledger_issue_relationships", "ledger_relationship_edges", "ledger_request_issue_links", "request_actions"]) {
       expect(db.prepare(`SELECT COUNT(*) AS count FROM ${table}`).get()).toEqual({ count: 0 });
     }
-    expect(db.prepare("SELECT status FROM auth_requests ORDER BY id").all()).toEqual([{ status: "pending" }, { status: "pending" }]);
+    expect(db.prepare("SELECT status FROM requests ORDER BY id").all()).toEqual([{ status: "pending" }, { status: "pending" }]);
   });
 
   it("resolves Briefing refs for both stored id spellings without writing issue links", async () => {
@@ -607,19 +607,19 @@ describe("unified ref resolver", () => {
 
   it("resolves approval metadata independently of project association", async () => {
     const id = "2257522a-39a2-467b-b3f8-491aea66754c";
-    db.prepare(`INSERT INTO auth_requests (id, command, title, created_at, updated_at, expires_at)
+    db.prepare(`INSERT INTO requests (id, command, title, created_at, updated_at, expires_at)
       VALUES (?, 'true', 'Hidden metadata', 1, 1, 9999999999999)`).run(id);
     const resolve = async () => (await checkedResolve(`/api/spaces/resolve?ref=auth:${id}`)).resolution;
     expect(await resolve()).toMatchObject({ status: "resolved", entity: { short_id: "2257522a", title: "Hidden metadata" } });
-    db.prepare("UPDATE auth_requests SET repo = 'unknown-project'").run();
+    db.prepare("UPDATE requests SET repo = 'unknown-project'").run();
     expect(await resolve()).toMatchObject({ status: "resolved", entity: { short_id: "2257522a", title: "Hidden metadata" } });
     db.prepare("UPDATE ledger_projects SET display_name = 'Shared'").run();
-    db.prepare("UPDATE auth_requests SET repo = 'Shared'").run();
+    db.prepare("UPDATE requests SET repo = 'Shared'").run();
     expect(await resolve()).toMatchObject({ status: "resolved", entity: { short_id: "2257522a", title: "Hidden metadata" } });
-    db.prepare("UPDATE auth_requests SET repo = ?, target_repo_root = ?").run(PROJECT_ID, OTHER_PROJECT_ID);
+    db.prepare("UPDATE requests SET repo = ?, target_repo_root = ?").run(PROJECT_ID, OTHER_PROJECT_ID);
     expect(await resolve()).toMatchObject({ status: "resolved", entity: { short_id: "2257522a", title: "Hidden metadata" } });
     addOrUpdateCheckout(db, PROJECT_ID, { root: "/fixture/approval-checkout", name: "Approval checkout", default_branch: "main" });
-    db.prepare("UPDATE auth_requests SET repo = NULL, target_repo_root = ?").run("/fixture/approval-checkout");
+    db.prepare("UPDATE requests SET repo = NULL, target_repo_root = ?").run("/fixture/approval-checkout");
     expect(await resolve()).toMatchObject({ status: "resolved", entity: { short_id: "2257522a" } });
   });
 });

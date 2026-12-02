@@ -13,7 +13,7 @@ import { RuntimeHealthObservationError } from '../src/runtime-health-contract.ts
 import { createHash } from 'node:crypto';
 import { createOwnedRun, saveOwnedMetadata, withOwnedRunLock } from '../scripts/owned-run.mjs';
 import { runSupervisedCommand } from '../scripts/process-group-supervisor.mjs';
-import { createAuthCheckRepo, createMigratedDb, insertSiblingMergeRequest } from './helpers/auth-queue-fixtures.js';
+import { createRequestCheckRepo, createMigratedDb, insertSiblingMergeRequest } from './helpers/request-queue-fixtures.js';
 import { readCandidateAcceptanceEvidence } from './helpers/candidate-acceptance-evidence.js';
 import { CandidateAcceptanceRuns, acceptanceScriptWatch, candidateAcceptanceOutcome, runAcceptanceCommand } from '../src/candidate-acceptance.js';
 import { STATE_DEADLINE_MS, waitUntilPasses } from './helpers/wait-until.js';
@@ -149,7 +149,7 @@ describe('production acceptance evidence', () => {
   it('preserves historical failed evidence without adding route claims to bundle acceptance', () => {
     const initial = { trial: 0, pass: 1, status: 200, worst_turn_ms: 6.6 };
     const route = { complete: false, counts: { measured: 173 },
-      measured: [{ route: 'GET /api/auth/queue', initial_readings: [initial] }] };
+      measured: [{ route: 'GET /api/requests/queue', initial_readings: [initial] }] };
     const result = { candidate: 'candidate', status: 'failed', error: 'Route-cost sweep timed out',
       checks: { route_cost: route, log_digest: 'retained-log-digest' }, provenance: {} };
     expect(route.measured[0].initial_readings).toEqual([initial]);
@@ -391,7 +391,7 @@ it.each([false, true])('records nested acceptance diagnostics through private cl
   const scratch = fs.mkdtempSync(path.join(os.tmpdir(), 'mandible-acceptance-evidence-'));
   const home = path.join(scratch, 'private'); fs.mkdirSync(home);
   const db = createMigratedDb();
-  const repo = createAuthCheckRepo();
+  const repo = createRequestCheckRepo();
   try {
     const daemonLog = `${(oversized ? '\u001b' : 'startup detail\n').repeat(1000)}daemon failed startup`;
     const gatewayLog = `${oversized ? '\u001b'.repeat(9000) : ''}no certificate available for app.mandible.localhost`;
@@ -553,7 +553,7 @@ it('passes a stage that runs past its expected duration, with a warning', async 
 
 it('projects a running phase by its start, so its duration does not freeze at the projection time', async () => {
   const db = createMigratedDb();
-  const repo = createAuthCheckRepo();
+  const repo = createRequestCheckRepo();
   try {
     insertSiblingMergeRequest(db, repo, 'running-request', 'main');
     let now = 10_000;

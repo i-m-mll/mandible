@@ -7,11 +7,11 @@ import { readFileSync, readdirSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import ts from 'typescript';
-import { createRequire } from 'node:module';
 
 import { computeReachability } from './ui-reachability.mjs';
 import { stderrInheritanceSites } from './stderr-inheritance.mjs';
-import { authContractDrift } from './generate-auth-contract.mjs';
+import { requestContractDrift } from './generate-request-contract.mjs';
+import { residualReport } from './retired-names.mjs';
 
 const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 
@@ -36,10 +36,10 @@ const TEXT_EXTENSIONS = new Set([
 ]);
 
 const checks = {
-  'shell auth constants derive from the current auth contract': authContractDrift,
+  'shell request constants derive from the current request contract': requestContractDrift,
 
   'shared bash/zsh helpers avoid zsh special parameters'() {
-    const shared = ['api', 'ledger-client', 'command-syntax', 'git-env', 'canonical-origin', 'auth-status', 'auth-contract.generated'];
+    const shared = ['api', 'ledger-client', 'command-syntax', 'git-env', 'canonical-origin', 'request-status', 'request-contract.generated'];
     const special = new Set(['status', 'path', 'argv', 'options', 'signals', 'commands', 'functions', 'history', 'pipestatus', 'fpath', 'cdpath']);
     return shared.flatMap(name => {
       const file = `cli/${name}.sh`;
@@ -51,26 +51,9 @@ const checks = {
       });
     });
   },
-  // `mandible auth` was renamed to `mandible request` (issue 9d82a0e); the old
-  // name must not leak back into the routes, calls in code, the contract, or the docs.
-  'the retired auth command name stays out of routes, code, contract and docs'() {
-    const { loadCommands, renderCommands } = createRequire(import.meta.url)('../cli/command-syntax.cjs');
-    const routes = Object.entries(loadCommands())
-      .filter(([, entry]) => entry.route[0].split('|').includes('auth'))
-      .map(([key, entry]) => `cli/command-syntax.json: ${key} routes \`mandible ${entry.route.join(' ')}\`; use \`mandible request\``);
-    const stale = /mandible auth\b|\bauth requests?\b/i;
-    const texts = [
-      ['cli/instructions-contract.md (rendered)', renderCommands(read('cli/instructions-contract.md'))],
-      ...walk('docs', (file) => TEXT_EXTENSIONS.has(path.extname(file))).map((file) => [file, read(file)]),
-    ];
-    const invocation = /\[\s*['"]auth['"]\s*,\s*['"][a-z-]+['"]\s*,|\bmandible auth [a-z]/;
-    const code = ['src', 'ui/src', 'scripts', 'cli', 'hooks'].flatMap((root) => walk(root, (file) => TEXT_EXTENSIONS.has(path.extname(file))))
-      .filter((file) => file !== 'cli/main.zsh');
-    const calls = code.flatMap((file) => read(file).split('\n').flatMap((line, index) =>
-      invocation.test(line) ? [`${file}:${index + 1}: invokes the retired \`mandible auth\` route: ${line.match(invocation)[0]}`] : []));
-    return [...routes, ...calls, ...texts.flatMap(([file, text]) => text.split('\n').flatMap((line, index) =>
-      stale.test(line) ? [`${file}:${index + 1}: names the retired \`mandible auth\` or "auth request": ${line.match(stale)[0]}`] : []))];
-  },
+  // Requests had an older name until issue 4501b79. scripts/retired-names.mjs
+  // lists the words that keep its letters with another meaning.
+  'no tracked text carries the retired request name': () => residualReport(REPO_ROOT),
 
   // grep treats a file with a NUL byte as binary and reports no match, so one
   // pasted separator silently blinds every grep-based audit (issue ee0055a).
@@ -115,7 +98,7 @@ const checks = {
   // `IF NOT EXISTS` never alters an existing database.
   'service modules carry no fallback schema DDL'() {
     const ddl = /CREATE\s+(?:UNIQUE\s+)?(?:TABLE|INDEX)\s+IF\s+NOT\s+EXISTS/i;
-    return ['src/auth-hooks.ts', 'src/repo-scanner.ts', 'src/auth-queue.ts']
+    return ['src/request-hooks.ts', 'src/repo-scanner.ts', 'src/request-queue.ts']
       .filter((file) => ddl.test(read(file)))
       .map((file) => `${file}: CREATE ... IF NOT EXISTS; add a migration in src/db-migrations.ts instead`);
   },

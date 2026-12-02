@@ -192,7 +192,7 @@ describe('sidebar keyboard ownership', () => {
     const view = renderWithCommands(
       <div>
         <section hidden aria-hidden="true">
-          <SearchHeader label="Search auth requests" />
+          <SearchHeader label="Search requests" />
         </section>
         <section>
           <SearchHeader label="Filter issues" />

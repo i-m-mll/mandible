@@ -73,7 +73,7 @@ function pushReducer(state: RepoPushState, { type, data }: PushEvent): RepoPushS
   switch (type) {
     case 'push:started':
       return {
-        ...state, active: true, authPending: false, repoCount: typeof data.repo_count === 'number' ? data.repo_count : null,
+        ...state, active: true, requestPending: false, repoCount: typeof data.repo_count === 'number' ? data.repo_count : null,
         completedCount: 0, repoProgress: new Map(),
       };
     case 'push:repo:progress':
@@ -82,11 +82,11 @@ function pushReducer(state: RepoPushState, { type, data }: PushEvent): RepoPushS
       return { ...state, completedCount: state.completedCount + 1, repoProgress: progress(data.repoId, data.error ? 'error' : 'done') };
     case 'push:complete':
     case 'push:error':
-      return { ...state, active: false, authPending: false };
+      return { ...state, active: false, requestPending: false };
     case 'push:auth:pending':
-      return { ...state, authPending: true };
+      return { ...state, requestPending: true };
     case 'push:auth:complete':
-      return { ...state, authPending: false };
+      return { ...state, requestPending: false };
     default:
       return state;
   }
@@ -301,8 +301,8 @@ export function ProjectsView({
     }
   };
 
-  const pushingAll = push.active || push.authPending;
-  const pushProgress = push.authPending
+  const pushingAll = push.active || push.requestPending;
+  const pushProgress = push.requestPending
     ? 'Authenticating...'
     : push.active ? `Pushing... (${push.completedCount}/${push.repoCount ?? '?'})` : null;
 
@@ -386,7 +386,7 @@ export function ProjectsView({
       {linksError ? (
         <DetailPaneNotice severity="error" source="projects:links" title="Branch links could not be loaded">{linksError}</DetailPaneNotice>
       ) : null}
-      {push.authPending ? (
+      {push.requestPending ? (
         <DetailPaneNotice severity="info" source="projects:push-auth">Push is waiting for authentication</DetailPaneNotice>
       ) : null}
       {push.message ? (

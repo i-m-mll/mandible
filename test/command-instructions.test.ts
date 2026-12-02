@@ -23,8 +23,8 @@ describe("one CLI grammar", () => {
     expect(parsed.options.issue).toEqual(references);
     expect(parsed.options["closes-issue"]).toEqual(closures);
     expect(parsed.options.verification).toBe(verification);
-    const callSite = fs.readFileSync("cli/auth-request.sh", "utf8")
-      .match(/mandible_bind_main_arguments "@request \$auth_type" '([^']+)'/)!;
+    const callSite = fs.readFileSync("cli/request.sh", "utf8")
+      .match(/mandible_bind_main_arguments "@request \$request_type" '([^']+)'/)!;
     const binding = syntax.bindEntry("@request merge", JSON.parse(callSite[1]), argv);
     for (const shell of ["bash", "zsh"]) {
       const result = spawnSync(shell, ["-c", `${binding}\nprintf '%s\\n' "\${ISSUE_REFERENCES[@]}"; printf 'closures\\n'; printf '%s\\n' "\${ISSUE_CLOSURES[@]}"; printf 'verification\\n%s' "$verification_text"`], { encoding: "utf8", timeout: 5_000 });

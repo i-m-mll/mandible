@@ -6,7 +6,7 @@ import { once } from "node:events";
 import { pathToFileURL } from "node:url";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { AuthQueue } from "../src/auth-queue.js";
+import { RequestQueue } from "../src/request-queue.js";
 import type { Db } from "../src/db.js";
 import { GeneratedStorageMaintenance, PREVIEW_WORKTREE_CHECK_MS, generatedStorageSliceRunner, type GeneratedStoragePass, type RunGeneratedStorageSlice } from "../src/generated-storage.js";
 import SqliteDatabase from "../src/sqlite.js";
@@ -17,7 +17,7 @@ import { findMissingWorktrees, previewBaseDir, previewLedgerRefusal, previewPath
 import { inspectPreview, previewInstanceId } from "../scripts/preview-discard.mjs";
 import { previewRetention, previewStorage, reconcilePreview, retainPreview } from "../scripts/preview-retention.mjs";
 import { runStorageSlice } from "../scripts/storage-pass.mjs";
-import { createNoopHookManager } from "./helpers/auth-queue-fixtures.js";
+import { createNoopHookManager } from "./helpers/request-queue-fixtures.js";
 import { createMigratedDb } from "./helpers/ledger-fixtures.js";
 import { holdLock } from "./helpers/lock-holder.js";
 import { launchPreview } from "./helpers/preview-fixture.js";
@@ -66,7 +66,7 @@ function checkout(name: string): string {
 }
 
 function request(id: string, patch: { status: string; head: string; cwd: string | null }) {
-  db.prepare(`INSERT INTO auth_requests (id, command, title, status, created_at, updated_at, expires_at, head_branch, cwd)
+  db.prepare(`INSERT INTO requests (id, command, title, status, created_at, updated_at, expires_at, head_branch, cwd)
     VALUES (?, 'merge', 'merge', ?, 1, 1, 1, ?, ?)`).run(id, patch.status, patch.head, patch.cwd);
 }
 
@@ -308,7 +308,7 @@ describe("a ledger that may not judge the previews in the default cache", () => 
     const slice = vi.fn<RunGeneratedStorageSlice>(async (_cursor, report) => report({ event: "slice", cursor: null, defects: [], roots: [], payloads: 0 }));
     vi.mocked(generatedStorageSliceRunner).mockReset().mockReturnValue(slice);
     const opened = createMigratedDb({ path: file });
-    const queue = new AuthQueue({ db: opened, hookManager: createNoopHookManager(), broadcast: () => {} });
+    const queue = new RequestQueue({ db: opened, hookManager: createNoopHookManager(), broadcast: () => {} });
     try {
       await (queue as unknown as { startupRecovery: Promise<void> }).startupRecovery;
       expect(vi.mocked(generatedStorageSliceRunner).mock.calls).toEqual([[expect.objectContaining({ db: file, previews })]]);

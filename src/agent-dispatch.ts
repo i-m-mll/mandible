@@ -355,7 +355,7 @@ function requireIncidentReady(incident: OperationalIncidentProjection): void {
       { remediation: incident.remediation },
     );
   }
-  if (incident.remediation !== "none" && incident.remediation !== "auth_expired") {
+  if (incident.remediation !== "none" && incident.remediation !== "request_expired") {
     throw new AgentDispatchError(
       `prepare-fix is unavailable while remediation is '${incident.remediation}'`,
       409,

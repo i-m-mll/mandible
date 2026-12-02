@@ -1,5 +1,5 @@
 import { servedBackendGeneration } from './boot-instance';
-import type { AuthRequest } from './views/auth';
+import type { MandibleRequest } from './views/request';
 import type { IssueRepoSummary } from './views/issues';
 import type { SessionIdentityMismatch } from './types/session';
 import type { RepoBranch, Repo } from './views/projects/projects-model';
@@ -111,12 +111,12 @@ type ConsoleSessionPayload =
 export type { ConsoleSession, ConsoleSessionPayload };
 
 type AppState = {
-  authQueue: AuthRequest[];
-  authHistory: AuthRequest[];
-  selectedAuthId: string | null;
+  requestQueue: MandibleRequest[];
+  requestHistory: MandibleRequest[];
+  selectedRequestId: string | null;
   repos: Repo[];
   repoBranches: Record<string, RepoBranch[]>;
-  authOutputs: Record<string, ConsoleOutput>;
+  requestOutputs: Record<string, ConsoleOutput>;
   issueRepos: IssueRepoSummary[];
   daemonReload: DaemonReloadInfo | null;
   settings: Record<string, string>;
@@ -127,14 +127,14 @@ type AppState = {
 };
 
 type Action =
-  | { type: 'setAuthQueue'; queue: AuthRequest[] }
-  | { type: 'setAuthHistory'; history: AuthRequest[] }
-  | { type: 'setSelectedAuthId'; id: string | null }
-  | { type: 'upsertAuth'; request: AuthRequest }
-  | { type: 'authOutput'; requestId: string; chunk: string }
-  | { type: 'authAccepted'; requestId: string; status: 'approved' | 'executing' }
+  | { type: 'setRequestQueue'; queue: MandibleRequest[] }
+  | { type: 'setRequestHistory'; history: MandibleRequest[] }
+  | { type: 'setSelectedRequestId'; id: string | null }
+  | { type: 'upsertRequest'; request: MandibleRequest }
+  | { type: 'requestOutput'; requestId: string; chunk: string }
+  | { type: 'requestAccepted'; requestId: string; status: 'approved' | 'executing' }
   | {
-      type: 'authResolved';
+      type: 'requestResolved';
       requestId: string;
       status: string;
       resolved_at?: number;
@@ -159,26 +159,26 @@ type Action =
 
 type AppAction = Action | { type: 'sse'; payload: SSEPayload };
 
-export const AUTH_PROJECTION_EVENTS: ReadonlySet<string> = new Set([
-  'auth:new',
-  'auth:updated',
-  'auth:merged',
-  'auth:resolved',
-  'auth:finalized',
-  'auth:lifecycle',
+export const REQUEST_PROJECTION_EVENTS: ReadonlySet<string> = new Set([
+  'request:new',
+  'request:updated',
+  'request:merged',
+  'request:resolved',
+  'request:finalized',
+  'request:lifecycle',
 ]);
 
-export function authEventRequiresProjectionRefresh(type: string): boolean {
-  return AUTH_PROJECTION_EVENTS.has(type);
+export function requestEventRequiresProjectionRefresh(type: string): boolean {
+  return REQUEST_PROJECTION_EVENTS.has(type);
 }
 
 const initialState: AppState = {
-  authQueue: [],
-  authHistory: [],
-  selectedAuthId: null,
+  requestQueue: [],
+  requestHistory: [],
+  selectedRequestId: null,
   repos: [],
   repoBranches: {},
-  authOutputs: {},
+  requestOutputs: {},
   issueRepos: [],
   daemonReload: null,
   settings: {},
@@ -188,7 +188,7 @@ const initialState: AppState = {
   consoleUnreadBadge: 0,
 };
 
-function getAuthId(request: AuthRequest): string {
+function getRequestId(request: MandibleRequest): string {
   return request.id || request.request_id || '';
 }
 
@@ -223,13 +223,13 @@ function upsertById<T>(items: T[], getId: (item: T) => string, nextItem: T): T[]
 }
 
 /**
- * Extract the request id and text from an `auth:output` SSE payload.
+ * Extract the request id and text from an `request:output` SSE payload.
  * Bug: f690657 — the payload shape is { type, data: { request_id, stream, text,
  * timestamp } }, so request_id and text are nested under `data`, not top-level.
  * Shared by the reducer and the app-level output coalescer so both agree on the
  * event shape.
  */
-function parseAuthOutputEvent(payload: SSEPayload): { requestId: string; text: string } {
+function parseRequestOutputEvent(payload: SSEPayload): { requestId: string; text: string } {
   const outputData =
     payload.data && typeof payload.data === 'object'
       ? (payload.data as Record<string, unknown>)
@@ -239,8 +239,8 @@ function parseAuthOutputEvent(payload: SSEPayload): { requestId: string; text: s
   return { requestId, text };
 }
 
-/** Extract the request id from an `auth:resolved` SSE payload ('' if absent). */
-function parseAuthResolvedId(payload: SSEPayload): string {
+/** Extract the request id from an `request:resolved` SSE payload ('' if absent). */
+function parseRequestResolvedId(payload: SSEPayload): string {
   const rd = (payload.data && typeof payload.data === 'object' ? payload.data : {}) as Record<
     string,
     unknown
@@ -253,34 +253,34 @@ function appReducer(state: AppState, action: AppAction): AppState {
   switch (action.type) {
     case 'sse':
       return applySSEEvent(state, action.payload);
-    case 'setAuthQueue':
-      return { ...state, authQueue: action.queue };
-    case 'setAuthHistory':
-      return { ...state, authHistory: action.history };
-    case 'setSelectedAuthId':
-      return { ...state, selectedAuthId: action.id };
-    case 'upsertAuth': {
-      const updated = upsertById(state.authQueue, getAuthId, action.request);
-      return { ...state, authQueue: updated };
+    case 'setRequestQueue':
+      return { ...state, requestQueue: action.queue };
+    case 'setRequestHistory':
+      return { ...state, requestHistory: action.history };
+    case 'setSelectedRequestId':
+      return { ...state, selectedRequestId: action.id };
+    case 'upsertRequest': {
+      const updated = upsertById(state.requestQueue, getRequestId, action.request);
+      return { ...state, requestQueue: updated };
     }
-    case 'authOutput':
+    case 'requestOutput':
       return {
         ...state,
-        authOutputs: {
-          ...state.authOutputs,
-          [action.requestId]: appendConsoleOutput(state.authOutputs[action.requestId] ?? EMPTY_CONSOLE_OUTPUT, action.chunk),
+        requestOutputs: {
+          ...state.requestOutputs,
+          [action.requestId]: appendConsoleOutput(state.requestOutputs[action.requestId] ?? EMPTY_CONSOLE_OUTPUT, action.chunk),
         },
       };
-    case 'authAccepted': {
-      const authQueue = state.authQueue.map(request =>
-        getAuthId(request) === action.requestId && request.status === 'pending'
+    case 'requestAccepted': {
+      const requestQueue = state.requestQueue.map(request =>
+        getRequestId(request) === action.requestId && request.status === 'pending'
           ? { ...request, status: action.status }
           : request);
-      return { ...state, authQueue };
+      return { ...state, requestQueue };
     }
-    case 'authResolved': {
-      const updated = state.authQueue.map((request) => {
-        const id = getAuthId(request);
+    case 'requestResolved': {
+      const updated = state.requestQueue.map((request) => {
+        const id = getRequestId(request);
         if (id !== action.requestId) {
           return request;
         }
@@ -292,7 +292,7 @@ function appReducer(state: AppState, action: AppAction): AppState {
           ...(action.error !== undefined ? { error: action.error } : {}),
         };
       });
-      return { ...state, authQueue: updated };
+      return { ...state, requestQueue: updated };
     }
     case 'setRepos':
       return { ...state, repos: action.repos };
@@ -375,11 +375,11 @@ function appReducer(state: AppState, action: AppAction): AppState {
 }
 
 function selectBadgeCounts(state: AppState): {
-  auth: number;
+  request: number;
   projects: number;
   console: number;
 } {
-  const authQueue = Array.isArray(state.authQueue) ? state.authQueue : [];
+  const requestQueue = Array.isArray(state.requestQueue) ? state.requestQueue : [];
   const repoBranches =
     state.repoBranches && typeof state.repoBranches === 'object'
       ? Object.values(state.repoBranches)
@@ -387,7 +387,7 @@ function selectBadgeCounts(state: AppState): {
   const consoleUnreadBadge =
     typeof state.consoleUnreadBadge === 'number' ? state.consoleUnreadBadge : 0;
 
-  const auth = authQueue.filter((request) => {
+  const requestBadge = requestQueue.filter((request) => {
     const status = approvalStatus(request);
     return status === 'pending' || status === 'needs_rebase';
   }).length;
@@ -398,44 +398,44 @@ function selectBadgeCounts(state: AppState): {
     return total + branches.filter((branch) => branch.is_dirty).length;
   }, 0);
   const console = consoleUnreadBadge;
-  return { auth, projects, console };
+  return { request: requestBadge, projects, console };
 }
 
 function applySSEEvent(state: AppState, payload: SSEPayload): AppState {
   switch (payload.type) {
-    case 'auth:new':
-    case 'auth:updated':
-      // Bug: f690657 — auth:updated was not handled; server broadcasts it when
+    case 'request:new':
+    case 'request:updated':
+      // Bug: f690657 — request:updated was not handled; server broadcasts it when
       // update() changes fields without a status transition. Treat it the same
-      // as auth:new (upsert) so the UI stays in sync with server state.
+      // as request:new (upsert) so the UI stays in sync with server state.
       if (payload.data && typeof payload.data === 'object') {
         const nested = payload.data as Record<string, unknown>;
-        const req = (nested.request ?? nested) as AuthRequest;
+        const req = (nested.request ?? nested) as MandibleRequest;
         if (req && typeof req === 'object') {
-          return appReducer(state, { type: 'upsertAuth', request: req });
+          return appReducer(state, { type: 'upsertRequest', request: req });
         }
       }
       return state;
-    case 'auth:output': {
-      const { requestId: outputId, text: outputText } = parseAuthOutputEvent(payload);
+    case 'request:output': {
+      const { requestId: outputId, text: outputText } = parseRequestOutputEvent(payload);
       if (outputId && outputText) {
         return appReducer(state, {
-          type: 'authOutput',
+          type: 'requestOutput',
           requestId: outputId,
           chunk: outputText,
         });
       }
       return state;
     }
-    // Issue 75f52ac — auth:merged is the early row-flip event, broadcast right
+    // Issue 75f52ac — request:merged is the early row-flip event, broadcast right
     // after the git merge succeeds and before the background finalizers run. Its
     // payload is the resolved shape minus action_outcomes, so it maps onto the
-    // same authResolved reducer action; a following auth:resolved is a no-op-safe
+    // same requestResolved reducer action; a following request:resolved is a no-op-safe
     // reconciliation carrying the completed action_outcomes.
-    case 'auth:merged':
-    case 'auth:resolved': {
+    case 'request:merged':
+    case 'request:resolved': {
       const rd = (payload.data && typeof payload.data === 'object' ? payload.data : {}) as Record<string, unknown>;
-      const rId = parseAuthResolvedId(payload) || undefined;
+      const rId = parseRequestResolvedId(payload) || undefined;
       const rStatus = rd.status ?? rd.decision;
       if (rId && rStatus) {
         const resolvedAt = typeof rd.resolved_at === 'number' ? rd.resolved_at : undefined;
@@ -443,7 +443,7 @@ function applySSEEvent(state: AppState, payload: SSEPayload): AppState {
         const error =
           rd.error == null ? undefined : typeof rd.error === 'string' ? rd.error : String(rd.error);
         return appReducer(state, {
-          type: 'authResolved',
+          type: 'requestResolved',
           requestId: String(rId),
           status: String(rStatus),
           resolved_at: resolvedAt,
@@ -586,11 +586,11 @@ function withoutLegacyAppRailOrder(settings: Record<string, string> | undefined)
 // Bug: 7136f0d — starredChats removed from cache (Chats tab removed, starring via History tab)
 type CachedFields = Pick<
   AppState,
-  'authQueue' | 'authHistory' | 'repos' | 'repoBranches' | 'issueRepos'
-  | 'consoleSessions' | 'settings' | 'selectedAuthId'
+  'requestQueue' | 'requestHistory' | 'repos' | 'repoBranches' | 'issueRepos'
+  | 'consoleSessions' | 'settings' | 'selectedRequestId'
 >;
 
-// Bug: 9860b1c, b794add — Filter stale resolved auth items on cache load so they
+// Bug: 9860b1c, b794add — Filter stale resolved request items on cache load so they
 // never appear on initial render before the fresh API fetch overwrites them.
 const RECENT_RESOLVED_MS = 3_600_000; // 1 hour
 const RECENT_HISTORY_MS = 86_400_000; // 24 hours
@@ -609,10 +609,10 @@ function loadCachedState(): Partial<AppState> {
     if (cached.settings) cached.settings = withoutLegacyAppRailOrder(cached.settings);
     const now = Date.now();
 
-    // Filter authQueue: drop dismissed/rejected/expired items whose resolved_at
+    // Filter requestQueue: drop dismissed/rejected/expired items whose resolved_at
     // is older than 1 hour so they do not flash on screen before the API fetch.
-    if (Array.isArray(cached.authQueue)) {
-      cached.authQueue = cached.authQueue.filter((item) => {
+    if (Array.isArray(cached.requestQueue)) {
+      cached.requestQueue = cached.requestQueue.filter((item) => {
         const status = ((item.status || item.state || '') as string).toLowerCase();
         const isResolved =
           status === 'dismissed' || status === 'withdrawn' || status === 'superseded' || status === 'returned' || status === 'rejected' || status === 'expired';
@@ -628,9 +628,9 @@ function loadCachedState(): Partial<AppState> {
       });
     }
 
-    // Filter authHistory: drop items older than 24 hours to keep the cache lean.
-    if (Array.isArray(cached.authHistory)) {
-      cached.authHistory = cached.authHistory.filter((item) => {
+    // Filter requestHistory: drop items older than 24 hours to keep the cache lean.
+    if (Array.isArray(cached.requestHistory)) {
+      cached.requestHistory = cached.requestHistory.filter((item) => {
         const resolvedAt =
           typeof item.resolved_at === 'number'
             ? item.resolved_at
@@ -661,9 +661,9 @@ function saveCachedState(state: AppState): void {
   try {
     if (typeof window === 'undefined') return;
     const toCache: CachedFields = {
-      authQueue: state.authQueue,
-      authHistory: state.authHistory,
-      selectedAuthId: state.selectedAuthId,
+      requestQueue: state.requestQueue,
+      requestHistory: state.requestHistory,
+      selectedRequestId: state.selectedRequestId,
       repos: state.repos,
       repoBranches: state.repoBranches,
       issueRepos: state.issueRepos,
@@ -682,6 +682,6 @@ export {
   loadCachedState,
   saveCachedState,
   selectBadgeCounts,
-  parseAuthOutputEvent,
-  parseAuthResolvedId,
+  parseRequestOutputEvent,
+  parseRequestResolvedId,
 };

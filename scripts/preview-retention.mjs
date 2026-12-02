@@ -35,7 +35,7 @@ function lastUsedAt(root, metadata) {
 
 /** The unsettled merge request whose head is this preview's branch. A request whose repository cannot be told counts. */
 function unsettledRequest(db, { branch, worktree }) {
-  const requests = db.prepare(`SELECT id, COALESCE(target_repo_root, cwd) AS checkout FROM auth_requests
+  const requests = db.prepare(`SELECT id, COALESCE(target_repo_root, cwd) AS checkout FROM requests
     WHERE type = 'merge' AND head_branch = ? AND status IN ('pending', 'approved', 'executing')`).all(branch);
   return requests.find(({ checkout }) => !checkout || !worktreeExists(checkout) || repositoryOf(checkout) === repositoryOf(worktree))?.id ?? null;
 }

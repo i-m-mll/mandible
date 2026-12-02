@@ -15,7 +15,7 @@ import { Composer } from '../shared/Composer';
 import { appTip } from '../shared/AppHoverTips';
 import type {
   IssueCommentInput,
-  LedgerIssueDetailAuthRequest,
+  LedgerIssueDetailRequest,
   LedgerIssueDetailProjection,
   LedgerIssueDetailRelationship,
   LedgerIssueSummaryRef,
@@ -43,7 +43,7 @@ import {
 
 const LEDGER_TIME_OPTIONS = { zeroIsEmpty: true } as const;
 
-type EntityType = 'issue' | 'session' | 'auth_request' | 'conversation';
+type EntityType = 'issue' | 'session' | 'request' | 'conversation';
 const ISSUE_DETAIL_SCROLL_OWNER_SELECTORS = [
   '.issues-detail',
   '.graph-detail-pane',
@@ -54,8 +54,8 @@ type RenderTimelineEntry =
   | LedgerIssueTimelineEntry
   | {
       id: string;
-      kind: 'auth';
-      auth: LedgerIssueDetailAuthRequest;
+      kind: 'request';
+      mandibleRequest: LedgerIssueDetailRequest;
       created_at: number;
     };
 
@@ -170,7 +170,7 @@ export function LedgerIssueDetail({
   const [workNotesSaveError, setWorkNotesSaveError] = useState<string | null>(null);
   const [workNotesConflict, setWorkNotesConflict] = useState(false);
   const [workNotesOpen, setWorkNotesOpen] = useState(false);
-  const [authEvidenceOpen, setAuthEvidenceOpen] = useState(false);
+  const [requestEvidenceOpen, setRequestEvidenceOpen] = useState(false);
   const [remainderExpanded, setRemainderExpanded] = useState(true);
   // Launch-agent (issue ce83a84) is confirm-first: this flag only opens the
   // confirmation dialog, which previews the exact prompt before anything is
@@ -189,9 +189,9 @@ export function LedgerIssueDetail({
   const workNotesDraftsRef = useRef(new Map<string, WorkNotesDraft>());
   workNotesDetailIdRef.current = detail.id;
   const busy = actionInFlight || localBusy;
-  const resolvingAuth = detail.auth_requests.find((auth) =>
-    (auth.link_type === 'resolves' || auth.link_type === 'fixed_by') &&
-    (auth.status === 'completed' || auth.status === 'approved' || auth.status === 'executing')
+  const resolvingRequest = detail.requests.find((mandibleRequest) =>
+    (mandibleRequest.link_type === 'resolves' || mandibleRequest.link_type === 'fixed_by') &&
+    (mandibleRequest.status === 'completed' || mandibleRequest.status === 'approved' || mandibleRequest.status === 'executing')
   );
   const liveSession = detail.sessions.find((session) => session.liveness === 'live') ?? null;
   const timeline = detail.timeline ?? fallbackTimeline(detail);
@@ -199,7 +199,7 @@ export function LedgerIssueDetail({
   const { children: umbrellaChildren, rest: otherRelationships } = partitionUmbrellaChildren(detail);
   const editingCurrentIssue = editingWorkNotes && workNotesEditorIssueId === detail.id;
   const hasIssueWorkNotes = typeof detail.work_notes === 'string' && (Boolean(onUpdateWorkNotes) || Boolean(detail.work_notes));
-  const timelineEntries = buildTimelineEntries(timeline, detail.auth_requests);
+  const timelineEntries = buildTimelineEntries(timeline, detail.requests);
   const isInitialDetail = detail.detail_stage === 'initial';
   const projectRef = issueProjectRef(detail);
   const issueRef = `${projectRef}/${detail.display_id}`;
@@ -365,7 +365,7 @@ export function LedgerIssueDetail({
     if (pinsLoaded) commands.push(command('issue.hidePins', () => void hidePins(), false));
     else if (pinnableNotes.length > 0) commands.push(command('issue.showPins', () => void showPins(pinnableNotes[0]!), false));
     if (onShowChildren && umbrellaChildren.length > 0) commands.push(command('issue.showChildren', () => onShowChildren(detail)));
-    if (detail.auth_requests.length > 0) commands.push(command('issue.approvalEvidence', () => setAuthEvidenceOpen(true), false));
+    if (detail.requests.length > 0) commands.push(command('issue.approvalEvidence', () => setRequestEvidenceOpen(true), false));
     if (onSetStatus && detail.status === 'open') {
       for (const resolution of LEDGER_ISSUE_CLOSE_RESOLUTIONS) {
         commands.push(command(`issue.close.${resolution}`, () => void onSetStatus('closed', resolution)));
@@ -493,11 +493,11 @@ export function LedgerIssueDetail({
           onClose={() => setLaunchAgentOpen(false)}
         />
       )}
-      {authEvidenceOpen && (
-        <AuthEvidenceModal
-          authRequests={detail.auth_requests}
+      {requestEvidenceOpen && (
+        <RequestEvidenceModal
+          requests={detail.requests}
           onOpenEntity={onOpenEntity}
-          onClose={() => setAuthEvidenceOpen(false)}
+          onClose={() => setRequestEvidenceOpen(false)}
         />
       )}
     </>
@@ -523,8 +523,8 @@ export function LedgerIssueDetail({
           title={<span dangerouslySetInnerHTML={{ __html: renderInlineMarkdown(detail.title) }} />}
           state={{
             entry: issueState(detail),
-            open: resolvingAuth && onOpenEntity
-              ? { label: 'Open the resolving merge request', run: () => onOpenEntity('auth_request', resolvingAuth.id) }
+            open: resolvingRequest && onOpenEntity
+              ? { label: 'Open the resolving merge request', run: () => onOpenEntity('request', resolvingRequest.id) }
               : undefined,
           }}
           menu={{ commands: issueCommands, metadata: issueMetadata(detail) }}
@@ -675,18 +675,18 @@ function fallbackTimeline(detail: LedgerIssueDetailProjection): LedgerIssueTimel
 
 function buildTimelineEntries(
   timeline: LedgerIssueTimelineEntry[],
-  authRequests: LedgerIssueDetailAuthRequest[],
+  requests: LedgerIssueDetailRequest[],
 ): RenderTimelineEntry[] {
-  const authEntries = authRequests
-    .filter((auth) => auth.status === 'completed')
-    .map((auth) => ({
-      id: `auth:${auth.id}:${auth.link_type}`,
-      kind: 'auth' as const,
-      auth,
-      created_at: auth.resolved_at ?? auth.approved_at ?? auth.link_created_at ?? auth.created_at ?? 0,
+  const requestEntries = requests
+    .filter((mandibleRequest) => mandibleRequest.status === 'completed')
+    .map((mandibleRequest) => ({
+      id: `request:${mandibleRequest.id}:${mandibleRequest.link_type}`,
+      kind: 'request' as const,
+      mandibleRequest,
+      created_at: mandibleRequest.resolved_at ?? mandibleRequest.approved_at ?? mandibleRequest.link_created_at ?? mandibleRequest.created_at ?? 0,
     }))
     .filter((entry) => entry.created_at > 0);
-  return [...timeline, ...authEntries].sort((a, b) => {
+  return [...timeline, ...requestEntries].sort((a, b) => {
     const timeDelta = a.created_at - b.created_at;
     if (timeDelta !== 0) return timeDelta;
     return timelineRank(a) - timelineRank(b);
@@ -696,7 +696,7 @@ function buildTimelineEntries(
 function timelineRank(entry: RenderTimelineEntry): number {
   if (entry.kind === 'body') return 0;
   if (entry.kind === 'comment') return 1;
-  if (entry.kind === 'auth') return 2;
+  if (entry.kind === 'request') return 2;
   if (entry.kind === 'checkpoint') return 3;
   return 4;
 }
@@ -718,18 +718,18 @@ function TimelineEntryCard({
   onRemoveNote?: (note: InterfaceNote, commentId: string) => Promise<void>;
   removingNotes: ReadonlySet<string>;
 }): JSX.Element {
-  if (entry.kind === 'auth') {
+  if (entry.kind === 'request') {
     return (
       <button
         type="button"
-        className="ledger-timeline-event ledger-timeline-event--auth"
+        className="ledger-timeline-event ledger-timeline-event--request"
         disabled={!onOpenEntity}
-        onClick={() => onOpenEntity?.('auth_request', entry.auth.id)}
+        onClick={() => onOpenEntity?.('request', entry.mandibleRequest.id)}
       >
         <span className="ledger-timeline-event__dot" aria-hidden="true" />
         <span className="ledger-timeline-event__text">
-          <strong>{authEvidenceLinkLabel(entry.auth)}</strong>
-          <span>{entry.auth.title || entry.auth.id}</span>
+          <strong>{requestEvidenceLinkLabel(entry.mandibleRequest)}</strong>
+          <span>{entry.mandibleRequest.title || entry.mandibleRequest.id}</span>
         </span>
         <time>{formatRelativeTime(entry.created_at, LEDGER_TIME_OPTIONS)}</time>
       </button>
@@ -957,38 +957,38 @@ function MetadataRows({ rows }: { rows: Array<[string, string]> }): JSX.Element 
 
 
 
-function AuthEvidenceShelf({
-  authRequests,
+function RequestEvidenceShelf({
+  requests,
   onOpenEntity,
 }: {
-  authRequests: LedgerIssueDetailAuthRequest[];
+  requests: LedgerIssueDetailRequest[];
   onOpenEntity?: LedgerIssueDetailProps['onOpenEntity'];
 }): JSX.Element {
   return (
     <div className="ledger-evidence-list">
-      {authRequests.map((auth) => (
+      {requests.map((mandibleRequest) => (
         <button
-          key={`${auth.id}:${auth.link_type}`}
+          key={`${mandibleRequest.id}:${mandibleRequest.link_type}`}
           type="button"
           className="ledger-evidence-row"
           disabled={!onOpenEntity}
-          onClick={() => onOpenEntity?.('auth_request', auth.id)}
+          onClick={() => onOpenEntity?.('request', mandibleRequest.id)}
         >
-          <span>{authEvidenceLinkLabel(auth)}</span>
-          <strong>{auth.title || auth.id}</strong>
-          <code>{auth.status}{auth.head_branch ? ` · ${auth.head_branch}` : ''}</code>
+          <span>{requestEvidenceLinkLabel(mandibleRequest)}</span>
+          <strong>{mandibleRequest.title || mandibleRequest.id}</strong>
+          <code>{mandibleRequest.status}{mandibleRequest.head_branch ? ` · ${mandibleRequest.head_branch}` : ''}</code>
         </button>
       ))}
     </div>
   );
 }
 
-function AuthEvidenceModal({
-  authRequests,
+function RequestEvidenceModal({
+  requests,
   onOpenEntity,
   onClose,
 }: {
-  authRequests: LedgerIssueDetailAuthRequest[];
+  requests: LedgerIssueDetailRequest[];
   onOpenEntity?: LedgerIssueDetailProps['onOpenEntity'];
   onClose: () => void;
 }): JSX.Element {
@@ -1015,8 +1015,8 @@ function AuthEvidenceModal({
             <Icon name="close" />
           </button>
         </div>
-        <AuthEvidenceShelf
-          authRequests={authRequests}
+        <RequestEvidenceShelf
+          requests={requests}
           onOpenEntity={onOpenEntity ? (type, id, repoId) => {
             onClose();
             onOpenEntity(type, id, repoId);
@@ -1146,8 +1146,8 @@ function displayLabel(label: string): string {
   return label;
 }
 
-function authEvidenceLinkLabel(auth: LedgerIssueDetailAuthRequest): string {
-  if (auth.link_type === 'resolves' || auth.link_type === 'fixed_by') return 'resolved by';
-  if (auth.link_type === 'references') return 'referenced by';
-  return `${auth.link_type.replace(/_/g, ' ')} by`;
+function requestEvidenceLinkLabel(mandibleRequest: LedgerIssueDetailRequest): string {
+  if (mandibleRequest.link_type === 'resolves' || mandibleRequest.link_type === 'fixed_by') return 'resolved by';
+  if (mandibleRequest.link_type === 'references') return 'referenced by';
+  return `${mandibleRequest.link_type.replace(/_/g, ' ')} by`;
 }

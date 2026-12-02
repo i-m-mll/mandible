@@ -37,12 +37,12 @@ However, `d3` itself re-exports all submodules as a single package. Since esbuil
 Shared graph type definitions. Defining them here (not in `graph.tsx`) makes them importable by GraphCanvas without circular deps.
 
 ```typescript
-export type GraphNodeType = 'issue' | 'session' | 'auth_request' | 'branch'
+export type GraphNodeType = 'issue' | 'session' | 'request' | 'branch'
 export type GraphEdgeType =
   | 'session_issue'
   | 'session_parent'
-  | 'auth_branch'
-  | 'auth_issue'
+  | 'request_branch'
+  | 'request_issue'
   | 'branch_issue'
   | 'umbrella_child'
 
@@ -260,9 +260,9 @@ Node colors (use CSS variables from style.css):
 |------|-----------|-------|
 | session | active=true | `var(--accent-green)` with `.graph-node--pulse` animation |
 | session | ended | `rgba(154,164,178,0.5)` (text-muted half opacity) |
-| auth_request | pending | `var(--accent-yellow)` |
-| auth_request | approved/completed | `var(--accent-green)` |
-| auth_request | failed/rejected | `var(--accent-red)` |
+| request | pending | `var(--accent-yellow)` |
+| request | approved/completed | `var(--accent-green)` |
+| request | failed/rejected | `var(--accent-red)` |
 | issue | labels includes 'umbrella' | `#a855f7` (purple, not in CSS vars — add as `--accent-purple`) |
 | issue | labels includes 'error' | `var(--accent-red)` |
 | issue | labels includes 'feature' | `var(--accent-blue)` |
@@ -282,8 +282,8 @@ const handleClick = (node: SimGraphNode) => {
     onNavigate('issue', node.id, node.repo);
   } else if (node.type === 'session') {
     onNavigate('session', node.id);
-  } else if (node.type === 'auth_request') {
-    onNavigate('auth_request', node.id);
+  } else if (node.type === 'request') {
+    onNavigate('request', node.id);
   } else if (node.type === 'branch') {
     onNavigate('branch', node.id, node.repo);
   }
@@ -304,11 +304,11 @@ if (!src?.x || !tgt?.x) return null;
 Edge styling per type:
 - `session_issue`: solid, `rgba(77,163,255,0.4)`, strokeWidth=1.5
 - `umbrella_child`: dashed (`4 3`), `rgba(168,85,247,0.4)`, strokeWidth=1
-- `auth_branch`, `auth_issue`: dotted (`2 4`), `rgba(245,194,92,0.4)`, strokeWidth=1
+- `request_branch`, `request_issue`: dotted (`2 4`), `rgba(245,194,92,0.4)`, strokeWidth=1
 - `branch_issue`: solid, `rgba(154,164,178,0.3)`, strokeWidth=1
 - `session_parent`: solid, `rgba(154,164,178,0.25)`, strokeWidth=1, dashed
 
-Arrow marker (`url(#graph-arrow)`) on `session_issue` and `auth_branch` edges only.
+Arrow marker (`url(#graph-arrow)`) on `session_issue` and `request_branch` edges only.
 
 Fat invisible hit area (transparent line, strokeWidth=10) overlaid for hover events (same pattern as GoGCanvas).
 
@@ -387,7 +387,7 @@ const visibleNodes = useMemo(() => {
     if (statusFilter === 'open') {
       if (n.type === 'session' && n.status !== 'running' && n.status !== 'active') return false;
       if (n.type === 'issue' && n.status !== 'open') return false;
-      // auth_request and branch: always include regardless of status filter
+      // request and branch: always include regardless of status filter
     }
     return true;
   });
@@ -425,8 +425,8 @@ const handleNavigate = (type: GraphNodeType, id: string, repoId?: string) => {
     navigateTo(appPath({ kind: 'entity', entity: 'issue', ref: `${repoId}/${id}` }));
   } else if (type === 'session') {
     navigateTo(`/console?session=${encodeURIComponent(id)}`);
-  } else if (type === 'auth_request') {
-    navigateTo(appPath({ kind: 'entity', entity: 'auth', ref: id }));
+  } else if (type === 'request') {
+    navigateTo(appPath({ kind: 'entity', entity: 'request', ref: id }));
   } else if (type === 'branch') {
     navigateTo(`/work${repoId ? '?repo=' + encodeURIComponent(repoId) : ''}`);
   }
@@ -674,7 +674,7 @@ Add graph route. Changes:
 |-----------|-------------------|--------|
 | `issue` | `('issue', node.id, node.repo)` | `/issue/<repo>/<id>` |
 | `session` | `('session', node.id)` | `/console?session=…` |
-| `auth_request` | `('auth_request', node.id)` | `/request/<id>` |
+| `request` | `('request', node.id)` | `/request/<id>` |
 | `branch` | `('branch', node.id, node.repo)` | `/work?repo=…` |
 
 ---
@@ -722,7 +722,7 @@ Use `import * as d3 from 'd3'` (consistent with GoGCanvas blueprint). esbuild wi
 
 - **Empty graph:** GraphCanvas receives `nodes=[]`, `edges=[]`. The simulation runs with no nodes — harmless. Show a "no data" message in `GraphView` when `!loading && !error && visibleNodes.length === 0`.
 - **Simulation on unmount:** `useEffect` cleanup must call `simRef.current?.stop()` to prevent tick callbacks on an unmounted component. Set `simRef.current = null` after stopping.
-- **Diamond shape for auth_request:** Render as `<rect width="20" height="20" transform="rotate(45)" />` centered at origin. The `<g transform="translate(x,y)">` handles positioning.
+- **Diamond shape for request:** Render as `<rect width="20" height="20" transform="rotate(45)" />` centered at origin. The `<g transform="translate(x,y)">` handles positioning.
 - **Label truncation:** Truncate at 20 chars with `…` suffix. Full label is shown in tooltip. Branches may show `branch` field instead of `label` if shorter.
 - **Type assertion on D3-resolved edges:** After simulation runs, `edge.source` and `edge.target` become `SimGraphNode` objects. TypeScript does not know this — cast with `as SimGraphNode` and guard for undefined before rendering.
 - **Tooltip positioning:** `position: fixed` with `clientX`/`clientY` from the mouse event. Clamp to viewport to prevent overflow: check if `x + tooltipWidth > window.innerWidth` and flip to `x - tooltipWidth - 12` if so.

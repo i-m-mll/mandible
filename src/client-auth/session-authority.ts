@@ -126,7 +126,7 @@ export class LocalSessionAuthority {
     return new SignJWT({
       uid: context.user_id,
       slug: context.slug, effects, csrf: context.csrf_token,
-      generation: preview.backend_generation, auth_time: context.evidence.authenticated_at,
+      generation: preview.backend_generation, request_time: context.evidence.authenticated_at,
     })
       .setProtectedHeader({ alg: "EdDSA", typ: "JWT" })
       .setIssuer(this.installationId).setAudience(preview.instance_id)
@@ -150,7 +150,7 @@ export class LocalSessionAuthority {
       return {
         user_id: payload.uid, slug: payload.slug, audience: registration.instance_id,
         effect_ceiling: payload.effects as Effect[], csrf_token: payload.csrf,
-        evidence: { authenticated_at: Number(payload.auth_time) },
+        evidence: { authenticated_at: Number(payload.request_time) },
       };
     } catch { return null; }
   }

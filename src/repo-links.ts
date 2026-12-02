@@ -1,4 +1,4 @@
-import type { AuthRequestStatus, AuthRequestType, IssueStateFacts, LivenessState } from "./contracts.js";
+import type { RequestStatus, RequestType, IssueStateFacts, LivenessState } from "./contracts.js";
 import type { Db } from "./db.js";
 import { displayIssueId } from "./ledger/issue-graph.js";
 import { projectRouteRef } from "./ledger/issue-detail.js";
@@ -13,11 +13,11 @@ export type RepoLinkedIssue = IssueStateFacts & {
   title: string;
 };
 
-export interface RepoLinkedAuthRequest {
+export interface RepoLinkedRequest {
   id: string;
   title: string;
-  type: AuthRequestType;
-  status: AuthRequestStatus;
+  type: RequestType;
+  status: RequestStatus;
 }
 
 export interface RepoLinkedSession {
@@ -31,7 +31,7 @@ export interface RepoBranchLinks {
   repo_id: string;
   branch: string;
   issues: RepoLinkedIssue[];
-  auth_requests: RepoLinkedAuthRequest[];
+  requests: RepoLinkedRequest[];
   sessions: RepoLinkedSession[];
 }
 
@@ -39,14 +39,14 @@ interface WorkUnitRow {
   repo_id: string;
   branch: string;
   ledger_issue_id: string | null;
-  auth_request_id: string | null;
+  request_id: string | null;
   assigned_session_id: string | null;
 }
 
 /** The links of every scanned branch that has at least one work unit. */
 export function listRepoBranchLinks(db: Db): RepoBranchLinks[] {
   const units = db.prepare(
-    `SELECT wu.repo_id, wu.branch, wu.ledger_issue_id, wu.auth_request_id, wu.assigned_session_id
+    `SELECT wu.repo_id, wu.branch, wu.ledger_issue_id, wu.request_id, wu.assigned_session_id
        FROM work_units wu
       WHERE wu.branch IS NOT NULL
         AND EXISTS (
@@ -57,7 +57,7 @@ export function listRepoBranchLinks(db: Db): RepoBranchLinks[] {
   ).all() as WorkUnitRow[];
 
   const issues = issuesById(db, units.flatMap((unit) => unit.ledger_issue_id ?? []));
-  const authRequests = authRequestsById(db, units.flatMap((unit) => unit.auth_request_id ?? []));
+  const requests = requestsById(db, units.flatMap((unit) => unit.request_id ?? []));
   const sessions = new Map<string, RepoLinkedSession>();
   const session = (key: string): RepoLinkedSession => {
     let summary = sessions.get(key);
@@ -74,11 +74,11 @@ export function listRepoBranchLinks(db: Db): RepoBranchLinks[] {
     const key = `${unit.repo_id}\u0000${unit.branch}`;
     let links = byBranch.get(key);
     if (!links) {
-      links = { repo_id: unit.repo_id, branch: unit.branch, issues: [], auth_requests: [], sessions: [] };
+      links = { repo_id: unit.repo_id, branch: unit.branch, issues: [], requests: [], sessions: [] };
       byBranch.set(key, links);
     }
     appendUnique(links.issues, unit.ledger_issue_id && issues.get(unit.ledger_issue_id));
-    appendUnique(links.auth_requests, unit.auth_request_id && authRequests.get(unit.auth_request_id));
+    appendUnique(links.requests, unit.request_id && requests.get(unit.request_id));
     appendUnique(links.sessions, unit.assigned_session_id && session(unit.assigned_session_id));
   }
   return [...byBranch.values()];
@@ -119,9 +119,9 @@ function issuesById(db: Db, ids: readonly string[]): Map<string, RepoLinkedIssue
   }]));
 }
 
-function authRequestsById(db: Db, ids: readonly string[]): Map<string, RepoLinkedAuthRequest> {
+function requestsById(db: Db, ids: readonly string[]): Map<string, RepoLinkedRequest> {
   const rows = db.prepare(
-    `SELECT id, title, type, status FROM auth_requests WHERE id IN (SELECT value FROM json_each(?))`,
-  ).all(JSON.stringify([...new Set(ids)])) as RepoLinkedAuthRequest[];
+    `SELECT id, title, type, status FROM requests WHERE id IN (SELECT value FROM json_each(?))`,
+  ).all(JSON.stringify([...new Set(ids)])) as RepoLinkedRequest[];
   return new Map(rows.map((row) => [row.id, row]));
 }

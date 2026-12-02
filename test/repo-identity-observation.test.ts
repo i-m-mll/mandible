@@ -3,14 +3,14 @@ import fs from "node:fs";
 import path from "node:path";
 import http from "node:http";
 import { afterEach, expect, it, vi } from "vitest";
-import { AUTH_COMMAND_REVIEW, AUTH_MERGE_REVIEW, approveFixtureRequest, awaitFixtureResolution, commitOnBranch, createAuthCheckRepo, createMigratedDb, createLedgerProject, createLedgerIssue, createNoopHookManager, insertWorkUnit, publishFixtureExecution, registerWorkRepo, git } from "./helpers/auth-queue-fixtures.js";
+import { REQUEST_COMMAND_REVIEW, REQUEST_MERGE_REVIEW, approveFixtureRequest, awaitFixtureResolution, commitOnBranch, createRequestCheckRepo, createMigratedDb, createLedgerProject, createLedgerIssue, createNoopHookManager, insertWorkUnit, publishFixtureExecution, registerWorkRepo, git } from "./helpers/request-queue-fixtures.js";
 import { canonicalRepoKeyForPath, clearRepoIdentityCache, observeRepoIdentities } from "../src/repo-identity.js";
 import { migratedMemoryDb } from "./helpers/ledger-fixtures.js";
 import { resolveProjectForCheckout } from "../src/ledger/projects.js";
 import { testRuntimeRoot } from "./helpers/runtime-isolation.js";
 import { setDb } from "../src/db.js";
 import { WorkUnitReconciler } from "../src/work-unit-reconciler.js";
-import { AuthQueue } from "../src/auth-queue.js";
+import { RequestQueue } from "../src/request-queue.js";
 import { registerWorkUnitRoutes } from "../src/routes/work-units.js";
 import { authenticatedTestRouter } from "./helpers/authenticated-router.js";
 import { addAttributionEvidence, addCredential, createUser, getAttributionEvidence, getOperator } from "../src/users/store.js";
@@ -49,7 +49,7 @@ async function stagedExecutions(paths: string[]) {
   const running = new Set<string>();
   const runningAtStart = new Map<string, string[]>();
   const signals = new Map<string, { entered: ReturnType<typeof barrier>; release: ReturnType<typeof barrier> }>();
-  const queue = new AuthQueue({ db, backgroundMaintenance: false, hookManager: createNoopHookManager(), executor: async options => {
+  const queue = new RequestQueue({ db, backgroundMaintenance: false, hookManager: createNoopHookManager(), executor: async options => {
     started.push(options.request_id);
     runningAtStart.set(options.request_id, [...running]);
     running.add(options.request_id);
@@ -64,7 +64,7 @@ async function stagedExecutions(paths: string[]) {
   const requests = [];
   try {
     for (const [index, cwd] of paths.entries()) {
-      const request = await queue.submit({ ...AUTH_COMMAND_REVIEW, type: "config-change", command: `private fixture ${index}`, title: `Private admission ${index}`, cwd });
+      const request = await queue.submit({ ...REQUEST_COMMAND_REVIEW, type: "config-change", command: `private fixture ${index}`, title: `Private admission ${index}`, cwd });
       signals.set(request.id, { entered: barrier(), release: barrier() });
       await approveFixtureRequest(queue, request.id);
       requests.push(queue.getRequestExact(request.id)!);
@@ -79,7 +79,7 @@ afterEach(() => { observation.reset(); clearRepoIdentityCache(); vi.restoreAllMo
 
 it.each(["cold", "expired", "new alias", "transient failure"])("keeps a timer and HTTP read responsive during %s real Git identity observation", async mode => {
   clearRepoIdentityCache();
-  const repo = createAuthCheckRepo();
+  const repo = createRequestCheckRepo();
   const canonical = fs.realpathSync(git(repo, ["rev-parse", "--path-format=absolute", "--git-common-dir"]));
   let input = repo;
   if (mode !== "cold") await canonicalRepoKeyForPath(repo);
@@ -114,18 +114,18 @@ it.each(["cold", "expired", "new alias", "transient failure"])("keeps a timer an
 });
 
 it("keeps the first cold merge submission responsive through real identity observation", async () => {
-  const repo = createAuthCheckRepo();
+  const repo = createRequestCheckRepo();
   const db = createMigratedDb();
   registerWorkRepo(db, repo);
   createLedgerProject(db, repo);
   commitOnBranch(repo, "feature/cold", { "cold.txt": "cold submission\n" });
   const head = git(repo, ["rev-parse", "feature/cold"]);
-  const queue = new AuthQueue({ db, backgroundMaintenance: false, hookManager: createNoopHookManager() });
+  const queue = new RequestQueue({ db, backgroundMaintenance: false, hookManager: createNoopHookManager() });
   clearRepoIdentityCache();
   const hold = holdIdentity(fs.realpathSync(repo));
   observation.synchronous = 0;
   observation.trace = true;
-  const pending = queue.submit({ ...AUTH_MERGE_REVIEW, type: "merge", title: "Cold submission", command: "mandible auth merge feature/cold --into main",
+  const pending = queue.submit({ ...REQUEST_MERGE_REVIEW, type: "merge", title: "Cold submission", command: "mandible auth merge feature/cold --into main",
     repo: path.basename(repo), cwd: repo, base_branch: "main", head_branch: "feature/cold", merge_head_sha: head });
   let settled = false;
   void pending.then(() => { settled = true; }, () => { settled = true; });
@@ -141,12 +141,12 @@ it("keeps the first cold merge submission responsive through real identity obser
 });
 
 it.each(["custody", "registry", "unchanged"])("binds original submission authority across cold identity observation: %s", async change => {
-  const repo = createAuthCheckRepo();
+  const repo = createRequestCheckRepo();
   const db = createMigratedDb();
   setDb(db);
   registerWorkRepo(db, repo);
   const project = createLedgerProject(db, repo).project;
-  const otherProject = createLedgerProject(db, createAuthCheckRepo()).project;
+  const otherProject = createLedgerProject(db, createRequestCheckRepo()).project;
   const issue = createLedgerIssue(db, project.id, "c01d123", "Private cold submission");
   const operator = getOperator(db)!;
   const credential = addCredential(db, operator.id, { type: "api_token", fingerprint: `submit-owner-${change}` });
@@ -157,12 +157,12 @@ it.each(["custody", "registry", "unchanged"])("binds original submission authori
     .run(issue.id, project.project_key, branch, operator.id, null);
   const router = authenticatedTestRouter(operator, { credentialId: credential.id });
   registerWorkUnitRoutes(router, {} as never);
-  const queue = new AuthQueue({ db, backgroundMaintenance: false, hookManager: createNoopHookManager() });
+  const queue = new RequestQueue({ db, backgroundMaintenance: false, hookManager: createNoopHookManager() });
   const head = git(repo, ["rev-parse", branch]);
-  const beforePins = git(repo, ["for-each-ref", "--format=%(refname)", "refs/mandible/auth-candidates/"]);
+  const beforePins = git(repo, ["for-each-ref", "--format=%(refname)", "refs/mandible/request-candidates/"]);
   clearRepoIdentityCache();
   const hold = holdIdentity(repo);
-  const pending = queue.submit({ ...AUTH_MERGE_REVIEW, type: "merge", title: "Original delivery authority", command: `mandible auth merge ${branch} --into main`,
+  const pending = queue.submit({ ...REQUEST_MERGE_REVIEW, type: "merge", title: "Original delivery authority", command: `mandible auth merge ${branch} --into main`,
     repo: project.project_key, cwd: repo, base_branch: "main", head_branch: branch, merge_head_sha: head,
     require_delivery_custody: true, issue_references: [issue.id], requester_evidence_method: "api_token", requester_credential_id: credential.id,
   }, operator.id);
@@ -180,19 +180,19 @@ it.each(["custody", "registry", "unchanged"])("binds original submission authori
     if (change === "unchanged") {
       const request = await pending;
       expect(request.status).toBe("pending");
-      expect(db.prepare("SELECT auth_request_id FROM work_units WHERE id = 'submission-unit'").get())
-        .toEqual({ auth_request_id: request.id });
+      expect(db.prepare("SELECT request_id FROM work_units WHERE id = 'submission-unit'").get())
+        .toEqual({ request_id: request.id });
     } else {
       await expect(pending).rejects.toMatchObject({ code: change === "custody" ? "custody_conflict" : "lifecycle_conflict" });
-      expect(db.prepare("SELECT COUNT(*) AS count FROM auth_requests").get()).toEqual({ count: 0 });
-      expect(db.prepare("SELECT auth_request_id FROM work_units WHERE id = 'submission-unit'").get()).toEqual({ auth_request_id: null });
-      expect(git(repo, ["for-each-ref", "--format=%(refname)", "refs/mandible/auth-candidates/"])).toBe(beforePins);
+      expect(db.prepare("SELECT COUNT(*) AS count FROM requests").get()).toEqual({ count: 0 });
+      expect(db.prepare("SELECT request_id FROM work_units WHERE id = 'submission-unit'").get()).toEqual({ request_id: null });
+      expect(git(repo, ["for-each-ref", "--format=%(refname)", "refs/mandible/request-candidates/"])).toBe(beforePins);
     }
   } finally { hold.release(); await pending.catch(() => undefined); await queue.dispose(); db.close(); }
 });
 
 it.each(["unchanged", "authority"])("validates bound custody at cold admission and accepts its owned resolution successor: %s", async change => {
-  const repo = createAuthCheckRepo();
+  const repo = createRequestCheckRepo();
   const db = createMigratedDb();
   setDb(db);
   registerWorkRepo(db, repo);
@@ -212,16 +212,16 @@ it.each(["unchanged", "authority"])("validates bound custody at cold admission a
   let executions = 0;
   let resolvedState: string | undefined;
   let resolutions = 0;
-  const queue = new AuthQueue({ db, backgroundMaintenance: false, hookManager: createNoopHookManager(),
+  const queue = new RequestQueue({ db, backgroundMaintenance: false, hookManager: createNoopHookManager(),
     broadcast: event => {
-      if (event.event === "auth:resolved") {
+      if (event.event === "request:resolved") {
         resolutions++;
         resolvedState = (db.prepare("SELECT state FROM work_units WHERE id = 'bound-unit'").get() as { state: string }).state;
       }
     },
     executor: async options => { executions++; enteredExecutor.resolve(); await releaseExecutor.promise; return publishFixtureExecution(queue, options); },
   });
-  const request = await queue.submit({ ...AUTH_MERGE_REVIEW, type: "merge", title: "Owned custody transition", command: `mandible auth merge ${branch} --into main`,
+  const request = await queue.submit({ ...REQUEST_MERGE_REVIEW, type: "merge", title: "Owned custody transition", command: `mandible auth merge ${branch} --into main`,
     repo: project.project_key, cwd: repo, base_branch: "main", head_branch: branch, merge_head_sha: git(repo, ["rev-parse", branch]),
     require_delivery_custody: true, issue_references: [issue.id], requester_evidence_method: "api_token", requester_credential_id: credential.id,
   }, operator.id);
@@ -262,7 +262,7 @@ it.each(["unchanged", "authority"])("validates bound custody at cold admission a
 });
 
 it("keeps cold execution admission responsive and reserves duplicate admission before awaiting identity", async () => {
-  const f = await stagedExecutions([createAuthCheckRepo()]);
+  const f = await stagedExecutions([createRequestCheckRepo()]);
   clearRepoIdentityCache();
   const request = f.requests[0]!;
   const hold = holdIdentity(request.target_repo_root ?? request.cwd!);
@@ -281,10 +281,10 @@ it("keeps cold execution admission responsive and reserves duplicate admission b
 });
 
 it("preserves alias invocation order when identity answers reverse, while another repository executes concurrently", async () => {
-  const repo = createAuthCheckRepo();
+  const repo = createRequestCheckRepo();
   const alias = path.join(testRuntimeRoot, "reverse-admission-alias");
   fs.symlinkSync(repo, alias);
-  const f = await stagedExecutions([repo, alias, createAuthCheckRepo()]);
+  const f = await stagedExecutions([repo, alias, createRequestCheckRepo()]);
   clearRepoIdentityCache();
   const holds = f.requests.map(request => holdIdentity({ exactPath: request.target_repo_root ?? request.cwd! }));
   const admissions = f.requests.map(request => f.admit(request));
@@ -308,7 +308,7 @@ it("preserves alias invocation order when identity answers reverse, while anothe
 });
 
 it.each(["dispose", "revise"])("rejects a pending identity admission after its owner must %s", async scenario => {
-  const f = await stagedExecutions([createAuthCheckRepo()]);
+  const f = await stagedExecutions([createRequestCheckRepo()]);
   clearRepoIdentityCache();
   const request = f.requests[0]!;
   const hold = holdIdentity(request.target_repo_root ?? request.cwd!);
@@ -336,7 +336,7 @@ it.each(["dispose", "revise"])("rejects a pending identity admission after its o
 
 it("shares a pending child without letting one canceled consumer cancel another", async () => {
   clearRepoIdentityCache();
-  const repo = createAuthCheckRepo();
+  const repo = createRequestCheckRepo();
   const hold = holdIdentity();
   const controller = new AbortController();
   const first = canonicalRepoKeyForPath(repo, controller.signal);
@@ -355,8 +355,8 @@ it("shares a pending child without letting one canceled consumer cancel another"
 it("waits for every canceled identity child before rejecting the batch", async () => {
   clearRepoIdentityCache();
   const db = migratedMemoryDb();
-  const firstRepo = createAuthCheckRepo();
-  const secondRepo = createAuthCheckRepo();
+  const firstRepo = createRequestCheckRepo();
+  const secondRepo = createRequestCheckRepo();
   const firstHold = holdIdentity(firstRepo);
   const secondHold = holdIdentity(secondRepo);
   const controller = new AbortController();
@@ -375,11 +375,11 @@ it("waits for every canceled identity child before rejecting the batch", async (
   } finally { firstHold.release(); secondHold.release(); await pending.catch(() => undefined); db.close(); }
 });
 
-it("reaps all pending auth-pipeline identity observations before reconciler stop completes", async () => {
+it("reaps all pending request-pipeline identity observations before reconciler stop completes", async () => {
   clearRepoIdentityCache();
   const db = createMigratedDb();
   setDb(db);
-  const repos = [createAuthCheckRepo(), createAuthCheckRepo()];
+  const repos = [createRequestCheckRepo(), createRequestCheckRepo()];
   const aliases = repos.map((repo, index) => {
     const alias = path.join(testRuntimeRoot, `pipeline-alias-${index}`);
     fs.symlinkSync(repo, alias);
@@ -388,12 +388,12 @@ it("reaps all pending auth-pipeline identity observations before reconciler stop
   for (const [index, repo] of repos.entries()) {
     const project = createLedgerProject(db, repo).project;
     insertWorkUnit(db, { id: `pipeline-unit-${index}`, issueShortId: `private-${index}`, ledgerIssueId: null as any,
-      repoId: project.project_key!, assignedSessionId: "", authRequestId: null as any });
+      repoId: project.project_key!, assignedSessionId: "", requestId: null as any });
     const branch = `feature/missing-${index}`;
     db.prepare("UPDATE work_units SET branch = ?, assigned_session_id = NULL WHERE id = ?").run(branch, `pipeline-unit-${index}`);
-    db.prepare(`INSERT INTO auth_requests (id,type,command,title,status,repo,cwd,head_branch,created_at,updated_at,expires_at)
+    db.prepare(`INSERT INTO requests (id,type,command,title,status,repo,cwd,head_branch,created_at,updated_at,expires_at)
       VALUES (?, 'merge', 'private retained merge', 'Private pipeline', 'pending', ?, ?, ?, ?, ?, ?)`)
-      .run(`pipeline-auth-${index}`, project.project_key, aliases[index], branch, Date.now() + 1000, Date.now(), Date.now() + 60_000);
+      .run(`pipeline-request-${index}`, project.project_key, aliases[index], branch, Date.now() + 1000, Date.now(), Date.now() + 60_000);
     await canonicalRepoKeyForPath(repo);
   }
   const holds = aliases.map(holdIdentity);
@@ -419,7 +419,7 @@ it("reaps all pending auth-pipeline identity observations before reconciler stop
 it.each(["auto-commit", "abandon"])("preserves explicit work-unit changes during %s identity observation", async passName => {
   const db = createMigratedDb();
   setDb(db);
-  const repo = createAuthCheckRepo();
+  const repo = createRequestCheckRepo();
   const project = createLedgerProject(db, repo).project;
   const operator = getOperator(db)!;
   const credential = addCredential(db, operator.id, { type: "api_token", fingerprint: `reconciler-owner-${passName}` });
@@ -452,7 +452,7 @@ it.each(["auto-commit", "abandon"])("preserves explicit work-unit changes during
 
 it("does not repopulate a cleared cache from an older pending generation", async () => {
   clearRepoIdentityCache();
-  const repo = createAuthCheckRepo();
+  const repo = createRequestCheckRepo();
   const firstHold = holdIdentity();
   const first = canonicalRepoKeyForPath(repo);
   await firstHold.reached(first);
@@ -468,7 +468,7 @@ it("does not repopulate a cleared cache from an older pending generation", async
 it("rejects a captured registry decision after a checkout binding changes", async () => {
   clearRepoIdentityCache();
   const db = migratedMemoryDb();
-  const repo = createAuthCheckRepo();
+  const repo = createRequestCheckRepo();
   const { project } = resolveProjectForCheckout(db, { root: repo, name: path.basename(repo), defaultBranch: "main", remoteUrl: "" });
   const hold = holdIdentity();
   const pending = observeRepoIdentities(db, [project.project_key]);
@@ -483,16 +483,16 @@ it("rejects a captured registry decision after a checkout binding changes", asyn
 
 it.each(["bookkeeping", "reviewed head", "approver", "recorded SHA"])("guards recorded merge evidence while allowing unrelated finalizer progress: %s", async change => {
   const db = createMigratedDb();
-  const historyRepo = createAuthCheckRepo();
-  const probeRepo = createAuthCheckRepo();
+  const historyRepo = createRequestCheckRepo();
+  const probeRepo = createRequestCheckRepo();
   for (const repo of [historyRepo, probeRepo]) { registerWorkRepo(db, repo); createLedgerProject(db, repo); }
-  const queue = new AuthQueue({ db, backgroundMaintenance: false, hookManager: createNoopHookManager(), executor: options => publishFixtureExecution(queue, options) });
+  const queue = new RequestQueue({ db, backgroundMaintenance: false, hookManager: createNoopHookManager(), executor: options => publishFixtureExecution(queue, options) });
   let hold: ReturnType<typeof holdIdentity> | undefined;
   let pending: Promise<any> | undefined;
   try {
     const submit = async (repo: string, branch: string) => {
       commitOnBranch(repo, branch, { "evidence.txt": `${branch}\n` });
-      return queue.submit({ ...AUTH_MERGE_REVIEW, type: "merge", title: branch, command: `mandible auth merge ${branch} --into main`,
+      return queue.submit({ ...REQUEST_MERGE_REVIEW, type: "merge", title: branch, command: `mandible auth merge ${branch} --into main`,
         repo: path.basename(repo), cwd: repo, base_branch: "main", head_branch: branch, merge_head_sha: git(repo, ["rev-parse", branch]) });
     };
     const historical = await submit(historyRepo, "feature/history");
@@ -506,24 +506,24 @@ it.each(["bookkeeping", "reviewed head", "approver", "recorded SHA"])("guards re
     pending = (queue as any).recordedQueueMerges(queue.getRequestExact(probe.id)!);
     void pending!.catch(() => undefined);
     await hold.reached(pending!);
-    if (change === "bookkeeping") db.prepare("UPDATE auth_requests SET merge_finalizer_state = ?, updated_at = ? WHERE id = ?")
+    if (change === "bookkeeping") db.prepare("UPDATE requests SET merge_finalizer_state = ?, updated_at = ? WHERE id = ?")
       .run('{"archive_worker_threads":{"state":"done","attempts":2}}', Date.now() + 1, historical.id);
-    if (change === "reviewed head") db.prepare("UPDATE auth_requests SET merge_head_sha = ? WHERE id = ?").run("b".repeat(40), historical.id);
+    if (change === "reviewed head") db.prepare("UPDATE requests SET merge_head_sha = ? WHERE id = ?").run("b".repeat(40), historical.id);
     if (change === "approver") {
       const other = createUser(db, { slug: "other-historical-approver", kind: "human", display_name: "Other approver" });
-      db.prepare("UPDATE auth_requests SET approved_by_user_id = ? WHERE id = ?").run(other.id, historical.id);
+      db.prepare("UPDATE requests SET approved_by_user_id = ? WHERE id = ?").run(other.id, historical.id);
     }
     if (change === "recorded SHA") {
       const previous = getAttributionEvidence(db, completed.execution_evidence_id!)!;
       const replacement = addAttributionEvidence(db, { evidence_method: "credential_signature", credential_id: previous.credential_id,
         details: { commit_sha: "b".repeat(40) } });
-      db.prepare("UPDATE auth_requests SET execution_evidence_id = ? WHERE id = ?").run(replacement.id, historical.id);
+      db.prepare("UPDATE requests SET execution_evidence_id = ? WHERE id = ?").run(replacement.id, historical.id);
     }
     hold.release();
     if (change === "bookkeeping") {
       const evidence = await pending;
       expect(() => evidence.assertCurrent()).not.toThrow();
-      db.prepare("UPDATE auth_requests SET updated_at = ? WHERE id = ?").run(Date.now() + 2, historical.id);
+      db.prepare("UPDATE requests SET updated_at = ? WHERE id = ?").run(Date.now() + 2, historical.id);
       expect(() => evidence.assertCurrent()).not.toThrow();
     } else await expect(pending).rejects.toThrow("Recorded merge evidence changed");
   } finally { hold?.release(); await pending?.catch(() => undefined); await queue.dispose(); db.close(); }
@@ -531,12 +531,12 @@ it.each(["bookkeeping", "reviewed head", "approver", "recorded SHA"])("guards re
 
 it("does not retire a negative ancestry candidate whose authority changes while identity is held", async () => {
   const db = createMigratedDb();
-  const repo = createAuthCheckRepo();
+  const repo = createRequestCheckRepo();
   registerWorkRepo(db, repo); createLedgerProject(db, repo);
   commitOnBranch(repo, "feature/negative", { "negative.txt": "not merged\n" });
   commitOnBranch(repo, "feature/candidate", { "candidate.txt": "candidate\n" });
-  const queue = new AuthQueue({ db, now: () => 10_000, backgroundMaintenance: false, workUnitAbandonedScanRetentionMs: 1000, hookManager: createNoopHookManager() });
-  const request = await queue.submit({ ...AUTH_MERGE_REVIEW, type: "merge", title: "Negative ancestry", command: "mandible auth merge feature/candidate --into main",
+  const queue = new RequestQueue({ db, now: () => 10_000, backgroundMaintenance: false, workUnitAbandonedScanRetentionMs: 1000, hookManager: createNoopHookManager() });
+  const request = await queue.submit({ ...REQUEST_MERGE_REVIEW, type: "merge", title: "Negative ancestry", command: "mandible auth merge feature/candidate --into main",
     repo: path.basename(repo), cwd: repo, base_branch: "main", head_branch: "feature/candidate", merge_head_sha: git(repo, ["rev-parse", "feature/candidate"]) });
   db.prepare(`INSERT INTO work_units (id,issue_id,repo_id,branch,kind,state,created_at) VALUES ('negative-unit','private',?,'feature/negative','solo','abandoned',0)`).run(path.basename(repo));
   clearRepoIdentityCache();

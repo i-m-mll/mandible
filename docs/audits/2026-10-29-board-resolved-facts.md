@@ -27,7 +27,7 @@ Branch: `feature/3a82d98-board-facts`, based on reviewed `d4cd46f`.
   native EventTarget integration failed under the existing jsdom runtime.
 - Source invalidation targets canonical/requested identities. Identity-less
   work-unit envelopes invalidate the facts family. Ordinary Space movement,
-  heartbeats, auth output and unrelated session events do not refresh facts.
+  heartbeats, request output and unrelated session events do not refresh facts.
   The shared projection scheduler dispatches eligible keys independently of
   slow cohort members while retaining per-key trailing reconciliation.
 - Selection, collapse, filter, rename/filter drafts and scroll remain browser

@@ -52,7 +52,7 @@ The default view. Shows all tracked agent sessions in a tree structure (parent s
 - **Terminal navigation** --- "Go to" button to jump to the session's Zellij/tmux pane
 - **Actions** --- pin (protect from reaper), kill, navigate
 
-### Auth
+### Request
 
 The approvals queue. Shows pending merge requests submitted by agents, with:
 
@@ -117,11 +117,11 @@ Capture the approvals queue before an explicit restart, then wait for exact prod
 
 ```bash
 runtime="$(scripts/bun-runtime.sh)"
-mandible request list --json > /tmp/mandible-auth-before-restart.json
+mandible request list --json > /tmp/mandible-request-before-restart.json
 "$runtime" scripts/local-runtime.mjs status
 "$runtime" scripts/local-runtime.mjs restart
 "$runtime" scripts/local-runtime.mjs status
-mandible request list --json > /tmp/mandible-auth-after-restart.json
+mandible request list --json > /tmp/mandible-request-after-restart.json
 ```
 
 Compare the snapshots by request ID. Queued and completed requests must remain in the ledger. Startup recovery must resume interrupted execution or report its precise failure. The controller verifies the installation, main instance, build generation, and HTTPS front door; a new PID or an open TCP port alone is insufficient evidence.

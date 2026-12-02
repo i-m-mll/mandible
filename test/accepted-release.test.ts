@@ -26,7 +26,7 @@ function passingResult(shipped: unknown) {
   });
 }
 import { acceptedReleaseSelection } from '../src/accepted-release-selection.js';
-import { createAuthCheckRepo, insertSiblingMergeRequest } from './helpers/auth-queue-fixtures.js';
+import { createRequestCheckRepo, insertSiblingMergeRequest } from './helpers/request-queue-fixtures.js';
 import { createMigratedDb } from './helpers/ledger-fixtures.js';
 
 it('reads and acquires a previously sealed receipt larger than 1 MiB, preserving historical evidence', async () => {
@@ -59,10 +59,10 @@ it('reads and acquires a previously sealed receipt larger than 1 MiB, preserving
     const bytes = fs.readFileSync(file);
     expect(bytes.length).toBeGreaterThan(1024 * 1024);
     const db = createMigratedDb({ path: path.join(base, 'ledger.db') });
-    const repo = createAuthCheckRepo();
+    const repo = createRequestCheckRepo();
     try {
       insertSiblingMergeRequest(db, repo, 'request', 'main');
-      db.prepare("INSERT INTO auth_candidate_acceptances (id, auth_request_id, pin_sha, tree_sha, base_sha, head_sha, status, started_at, finished_at, result_json) VALUES ('record', 'request', ?, ?, ?, ?, 'passed', 1, 2, ?)")
+      db.prepare("INSERT INTO request_candidate_acceptances (id, request_id, pin_sha, tree_sha, base_sha, head_sha, status, started_at, finished_at, result_json) VALUES ('record', 'request', ?, ?, ?, ?, 'passed', 1, 2, ?)")
         .run(candidate.pin_sha, candidate.tree_sha, candidate.base_sha, candidate.head_sha, JSON.stringify({ receipt: accepted.reference }));
       const request = { id: 'request', merge_candidate_pin_sha: candidate.pin_sha, merge_candidate_tree_sha: candidate.tree_sha,
         merge_preflight_base_sha: candidate.base_sha, merge_head_sha: candidate.head_sha };
@@ -162,21 +162,21 @@ it('verifies the sealed app after losing the acceptance cache and refuses change
     expect(proofBytes.toString()).not.toContain('diagnostic detail');
     expect(reference.length).toBeLessThanOrEqual(512);
     const database = path.join(root, 'ledger.db');
-    const db = createMigratedDb({ path: database, operator: { slug: 'auth-test-operator' }, now: 1 });
-    const repo = createAuthCheckRepo();
+    const db = createMigratedDb({ path: database, operator: { slug: 'request-test-operator' }, now: 1 });
+    const repo = createRequestCheckRepo();
     let storedReference: string;
     try {
       insertSiblingMergeRequest(db, repo, 'request', 'main');
       const runs = new CandidateAcceptanceRuns(db, async () => ({ status: 'passed', result: { status: 'passed', receipt: reference, diagnostics: 'x'.repeat(70_000) }, error: null }), Date.now, () => {});
       runs.enqueue('request', candidate, () => ({ repoRoot: repo, pinSha: candidate.pin_sha, projectId: 'project', workUnitId: 'work-unit', env: {} }));
       await runs.idle();
-      const row = db.prepare('SELECT status, result_json FROM auth_candidate_acceptances WHERE auth_request_id = ?').get('request') as { status: string; result_json: string };
+      const row = db.prepare('SELECT status, result_json FROM request_candidate_acceptances WHERE request_id = ?').get('request') as { status: string; result_json: string };
       expect(row.status).toBe('passed');
       expect(row.result_json.length).toBeLessThan(64 * 1024);
       storedReference = JSON.parse(row.result_json).receipt;
       const request = { id: 'request', merge_candidate_pin_sha: candidate.pin_sha, merge_candidate_tree_sha: candidate.tree_sha,
         merge_preflight_base_sha: candidate.base_sha, merge_head_sha: candidate.head_sha };
-      const acceptance = db.prepare('SELECT id FROM auth_candidate_acceptances WHERE auth_request_id = ?').get('request') as { id: string };
+      const acceptance = db.prepare('SELECT id FROM request_candidate_acceptances WHERE request_id = ?').get('request') as { id: string };
       const action = { kind: 'checkpoint_add', state: 'staged', payload: { kind: 'accepted-release', payload: { acceptanceId: acceptance.id, reference: storedReference } } };
       expect(acceptedReleaseSelection(db, request, [action]).receipt.candidate).toEqual(candidate);
       fs.appendFileSync(retainedProof, '\n');
@@ -188,7 +188,7 @@ it('verifies the sealed app after losing the acceptance cache and refuses change
       }
       expect(() => acceptedReleaseSelection(db, { ...request, id: 'different-request' }, [action])).toThrow('exact request and candidate');
       expect(() => acceptedReleaseSelection(db, { ...request, merge_head_sha: 'f'.repeat(40) }, [action])).toThrow('exact request and candidate');
-      db.prepare("UPDATE auth_requests SET status = 'rejected' WHERE id = 'request'").run();
+      db.prepare("UPDATE requests SET status = 'rejected' WHERE id = 'request'").run();
       const runtimeDir = path.join(root, 'home/config/local-sessions');
       fs.mkdirSync(runtimeDir, { recursive: true });
       const owner = path.join(runtimeDir, 'bundle-owner.json');
@@ -300,10 +300,10 @@ it('seals negotiated v2 authority without cache, verifies its manifest on demand
     fs.appendFileSync(manifest, '\n');
     expect(() => readAcceptedInstalledRelease(certificate, pending.resources)).toThrow('Installed manifest differs');
     const db = createMigratedDb({ path: path.join(root, 'ledger.db') });
-    const repo = createAuthCheckRepo();
+    const repo = createRequestCheckRepo();
     try {
       insertSiblingMergeRequest(db, repo, 'request', 'main');
-      db.prepare("INSERT INTO auth_candidate_acceptances (id, auth_request_id, pin_sha, tree_sha, base_sha, head_sha, status, started_at, finished_at, result_json) VALUES ('record', 'request', ?, ?, ?, ?, 'passed', 1, 2, ?)")
+      db.prepare("INSERT INTO request_candidate_acceptances (id, request_id, pin_sha, tree_sha, base_sha, head_sha, status, started_at, finished_at, result_json) VALUES ('record', 'request', ?, ?, ?, ?, 'passed', 1, 2, ?)")
         .run(candidate.pin_sha, candidate.tree_sha, candidate.base_sha, candidate.head_sha, JSON.stringify({ receipt: reference }));
       const request = { id: 'request', custody_work_unit_id: 'unit', merge_candidate_pin_sha: candidate.pin_sha,
         merge_candidate_tree_sha: candidate.tree_sha, merge_preflight_base_sha: candidate.base_sha, merge_head_sha: candidate.head_sha };

@@ -10,7 +10,7 @@ const blocks: InspectableBlock[] = [
   {
     type: "user_message",
     role: "user",
-    content: "Please inspect auth logs",
+    content: "Please inspect request logs",
     position: 0,
     timestamp: "2026-05-20T10:00:00.000Z",
     metadata: {},

@@ -35,7 +35,7 @@ type LogFacetValue = {
 };
 
 type LogEntityFacetValue = LogFacetValue & {
-  type: "issue" | "auth_request" | "artifact" | "session" | "repo";
+  type: "issue" | "request" | "artifact" | "session" | "repo";
 };
 
 type LogFacets = {
@@ -65,7 +65,7 @@ type SqlClause = { sql: string; params: unknown[] };
 
 const ENTITY_COLUMNS = [
   ["issue", "issue_id"],
-  ["auth_request", "auth_request_id"],
+  ["request", "request_id"],
   ["artifact", "artifact_id"],
   ["session", "session_id"],
   ["repo", "repo_id"],
@@ -253,7 +253,7 @@ export function registerSystemRoutes(server: RouteRegistrar, repoScanner: RepoSc
   server.post("/api/admin/rebuilding", (_req, res) => {
     broadcast(DOMAIN_EVENTS.MANDIBLE_REBUILDING, {});
     sendJson(res, 200, { ok: true });
-  }, { operation: { id: "post:/api/admin/rebuilding", effects: ["auth:protected","maintenance:shared"], requestSchema: null, reportingCategory: "system" }, fileRpc: "deny" });
+  }, { operation: { id: "post:/api/admin/rebuilding", effects: ["request:protected","maintenance:shared"], requestSchema: null, reportingCategory: "system" }, fileRpc: "deny" });
 
   server.post("/api/system/open-path", globalCapabilityRoute("open_path", (req, res) => {
     const body = readBody<{ path?: string }>(req);
@@ -352,7 +352,7 @@ function queryDaemonLog(db: Db, filters: LogFilters): {
       subsystem: string;
       fields_json: string;
       issue_id: string | null;
-      auth_request_id: string | null;
+      request_id: string | null;
       artifact_id: string | null;
       session_id: string | null;
       repo_id: string | null;
@@ -368,7 +368,7 @@ function queryDaemonLog(db: Db, filters: LogFilters): {
       subsystem: row.subsystem,
       time: new Date(row.ts).toISOString(),
       issue_id: row.issue_id,
-      auth_request_id: row.auth_request_id,
+      request_id: row.request_id,
       artifact_id: row.artifact_id,
       session_id: row.session_id,
       repo_id: row.repo_id,
@@ -558,7 +558,7 @@ function parseRelatedFilter(raw: string): {
     return { type: "issue", column: "issue_id", value: value.slice("issue:".length) };
   }
   if (lower.startsWith("auth_request:") || lower.startsWith("auth:")) {
-    return { type: "auth_request", column: "auth_request_id", value: value.replace(/^auth(?:_request)?:/i, "") };
+    return { type: "request", column: "request_id", value: value.replace(/^auth(?:_request)?:/i, "") };
   }
   if (lower.startsWith("artifact:") || lower.startsWith("artifact-version:") || lower.startsWith("artifact-blob:")) {
     return { type: "artifact", column: "artifact_id", value };
@@ -590,7 +590,7 @@ function matchesFallbackFilters(entry: LogEntry, filters: LogFilters): boolean {
     const related = parseRelatedFilter(filters.related);
     const candidates = [
       entry.issue_id,
-      entry.auth_request_id,
+      entry.request_id,
       entry.artifact_id,
       entry.session_id,
       entry.repo_id,

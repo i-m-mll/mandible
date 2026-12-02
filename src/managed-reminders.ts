@@ -107,7 +107,7 @@ function canonicalPayload(
       );
     }
     predicate = {
-      kind: "auth_merge_count_gte",
+      kind: "request_merge_count_gte",
       project_id: predicateProject.id,
       ...(request.predicate.base_branch !== undefined
         ? { base_branch: request.predicate.base_branch }
@@ -295,13 +295,13 @@ function capabilityFor(
       }
       const count = db.prepare(
         `SELECT COUNT(*) AS count, MAX(completed_at) AS latest_completed_at
-           FROM auth_request_merge_succeeded_facts WHERE ${clauses.join(" AND ")}`,
+           FROM request_merge_succeeded_facts WHERE ${clauses.join(" AND ")}`,
       ).get(...params) as { count: number; latest_completed_at: number | null };
       return count.count >= predicate.threshold
         ? {
-            occurrence_key: `auth_merge_count_gte:${predicate.threshold}`,
+            occurrence_key: `request_merge_count_gte:${predicate.threshold}`,
             evidence: {
-              kind: "auth_merge_count_gte",
+              kind: "request_merge_count_gte",
               project_id: predicate.project_id,
               ...(predicate.base_branch !== undefined ? { base_branch: predicate.base_branch } : {}),
               ...(predicate.canonical_message !== undefined

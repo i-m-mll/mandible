@@ -2,7 +2,7 @@
  * Git answers that depend only on object ids never change: a commit's type,
  * tree, parents and message, whether one commit is an ancestor of another, and
  * whether a commit's signature verifies against a fixed set of allowed signers.
- * The auth queue's idle tick asks these questions about the same commits every
+ * The request queue's idle tick asks these questions about the same commits every
  * 30 seconds, and each answer is a synchronous Git child on the request event
  * loop, so the daemon asks each one once (issue 63c9031).
  *

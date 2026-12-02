@@ -115,12 +115,12 @@
 
   /* Tier 3: component tokens */
 
-  --auth-result-completed: #34d399;
-  --auth-result-completed-bg: #34d39922;
-  --auth-result-problem: #f87171;
-  --auth-result-problem-bg: #f8717122;
-  --auth-result-neutral: #9ca3af;
-  --auth-result-neutral-bg: #9ca3af22;
+  --request-result-completed: #34d399;
+  --request-result-completed-bg: #34d39922;
+  --request-result-problem: #f87171;
+  --request-result-problem-bg: #f8717122;
+  --request-result-neutral: #9ca3af;
+  --request-result-neutral-bg: #9ca3af22;
 
   --terminal-bg: var(--surface-page);
   --terminal-fg: var(--text-primary);
@@ -135,7 +135,7 @@
   --graph-node-stroke: rgba(255, 255, 255, 0.15);
   --graph-edge-session: rgba(77, 163, 255, 0.4);
   --graph-edge-umbrella: rgba(168, 85, 247, 0.4);
-  --graph-edge-auth: rgba(245, 194, 92, 0.4);
+  --graph-edge-request: rgba(245, 194, 92, 0.4);
   --graph-edge-parent: rgba(154, 164, 178, 0.25);
   --graph-edge-muted: rgba(154, 164, 178, 0.2);
   --graph-arrow: rgba(77, 163, 255, 0.5);
@@ -234,12 +234,12 @@
   --text-subdued: var(--neutral-8);
   --border-focus: rgba(11, 99, 206, 0.64);
 
-  --auth-result-completed: #047857;
-  --auth-result-completed-bg: var(--status-success-bg);
-  --auth-result-problem: #b42318;
-  --auth-result-problem-bg: var(--status-danger-bg);
-  --auth-result-neutral: #5f6b7a;
-  --auth-result-neutral-bg: rgba(95, 107, 122, 0.12);
+  --request-result-completed: #047857;
+  --request-result-completed-bg: var(--status-success-bg);
+  --request-result-problem: #b42318;
+  --request-result-problem-bg: var(--status-danger-bg);
+  --request-result-neutral: #5f6b7a;
+  --request-result-neutral-bg: rgba(95, 107, 122, 0.12);
   --terminal-bg: var(--neutral-1);
   --terminal-fg: var(--text-primary);
   --graph-node-muted: rgba(95, 107, 122, 0.48);
@@ -251,7 +251,7 @@
   --graph-node-stroke: rgba(15, 23, 42, 0.18);
   --graph-edge-session: rgba(11, 99, 206, 0.42);
   --graph-edge-umbrella: rgba(124, 58, 237, 0.38);
-  --graph-edge-auth: rgba(154, 91, 0, 0.4);
+  --graph-edge-request: rgba(154, 91, 0, 0.4);
   --graph-edge-parent: rgba(95, 107, 122, 0.28);
   --graph-edge-muted: rgba(95, 107, 122, 0.22);
   --graph-arrow: rgba(11, 99, 206, 0.56);

@@ -1,6 +1,6 @@
-import { DOMAIN_EVENTS, REPOS_SCAN_SKIP_WINDOW_MS, type AuthChangeReport, type GitChangeFile } from "./contracts.js";
-import { collectAuthMergeReview } from "./auth-change-report.js";
-import { baseTree, resolveCommitSha, resolveMergeBaseSha } from "./auth-context.js";
+import { DOMAIN_EVENTS, REPOS_SCAN_SKIP_WINDOW_MS, type RequestChangeReport, type GitChangeFile } from "./contracts.js";
+import { collectRequestMergeReview } from "./request-change-report.js";
+import { baseTree, resolveCommitSha, resolveMergeBaseSha } from "./request-context.js";
 import { execFile } from "child_process";
 import { randomUUID } from "node:crypto";
 import fs from "fs";
@@ -177,7 +177,7 @@ export interface RepoCompareResult {
   from: string;
   /** The end commit actually used; in `worktree` mode, the tree of the working tree's contents. */
   to: string;
-  comparison: AuthChangeReport["comparison"];
+  comparison: RequestChangeReport["comparison"];
   files: GitChangeFile[];
 }
 
@@ -1209,7 +1209,7 @@ export class RepoScanner {
     };
     if (request.mode === "worktree") return this.compareWorktree(repoRoot, request.to);
     const to = await resolve(request.to);
-    let comparison: AuthChangeReport["comparison"];
+    let comparison: RequestChangeReport["comparison"];
     if (request.mode === "commit") {
       const parents = (await runGit(["rev-list", "--parents", "--max-count=1", to], { cwd: repoRoot, signal: this.scanAbort.signal }) ?? "").split(" ").slice(1);
       const parent = parents[0];
@@ -1232,8 +1232,8 @@ export class RepoScanner {
     return this.compareResult(repoRoot, request.mode, comparison);
   }
 
-  private async compareResult(repoRoot: string, mode: RepoCompareMode, comparison: AuthChangeReport["comparison"]): Promise<RepoCompareResult> {
-    const result = await collectAuthMergeReview(repoRoot, comparison);
+  private async compareResult(repoRoot: string, mode: RepoCompareMode, comparison: RequestChangeReport["comparison"]): Promise<RepoCompareResult> {
+    const result = await collectRequestMergeReview(repoRoot, comparison);
     if (!result.ok) throw new Error(result.error.message);
     return { repo_root: repoRoot, mode, from: comparison.base_sha, to: comparison.head_sha, comparison, files: result.value.report.files };
   }

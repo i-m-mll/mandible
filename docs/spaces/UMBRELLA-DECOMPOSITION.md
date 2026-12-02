@@ -54,7 +54,7 @@ splits and one new foundational child:
 | Document custody / export | 1 | **SPLIT into 4** (schema+identity / export backend+worktree / drift / dialog+repo-file UI) | C13a, C13b, C13c, C13d |
 | Document renderer + block editor | 1 | **SPLIT into 3** (parser/sanitizer pipeline+deps / read-only renderer / block editor) | C14a, C14b, C14c |
 | HumbleB ingest-as-source | 1 | keep (under a8fbc09) | C15 |
-| Auth-merge / docs promotion | 1 | keep — **auth.ts is a regression TEST, real code is `cli/auth-merge.sh`** | C16 |
+| Merge / docs promotion | 1 | keep — **request.ts is a regression TEST, real code is `cli/request-land.sh`** | C16 |
 | Board/kanban | 1 | keep — **custom-column model resolved (metadata_json, no new table)** | C17 |
 | Graph demotion + default-route flip | 1 | keep — **owned surfaces corrected (all fallbacks + nav demote)** | C18 |
 | CLAUDE.md / contract reflection (dotfiles) | 1 | keep | C19 |
@@ -115,9 +115,9 @@ splits and one new foundational child:
 >   default; committing to a repo is always an explicit user action via an export
 >   dialog (no auto-track, no silent auto-commit).
 > - **Docs-branch promotion via a short-lived proxy branch.** Routine doc commits
->   are agent-key linked commits on a long-lived docs branch (never the auth
+>   are agent-key linked commits on a long-lived docs branch (never the request
 >   queue); only explicit promotion to protected `main` uses the approvals queue, via a
->   throwaway `promote/docs/<ts>` proxy branch so auth-merge cleanup cannot
+>   throwaway `promote/docs/<ts>` proxy branch so request-land cleanup cannot
 >   destroy the docs worktree.
 > - **HumbleB is deferred to ingest-as-source v1 only** (under umbrella a8fbc09);
 >   live paragraph-level backrefs and `mandible.space_snapshot.v1` are explicitly
@@ -147,7 +147,7 @@ chain**, not slot reservation.)
 
 These are umbrella-wide ACs; each child's own AC list cites the ones that apply.
 
-1. **Route write/auth boundaries (every `/api/spaces` route owner).** Every
+1. **Route write/request boundaries (every `/api/spaces` route owner).** Every
    mutating route enforces project-scope validation, guards destructive ops, and
    the child that adds the route also adds its **own** `src/file-rpc-transport.ts`
    allowlist entry (read vs. write allowlisting is explicit and per-route, never
@@ -161,7 +161,7 @@ These are umbrella-wide ACs; each child's own AC list cites the ones that apply.
    renderer-security (sanitizer/iframe) tests (C14a/C14b).
 3. **dist/build hygiene (every UI child).** `git ls-files dist ui/dist` must be
    empty (project `CLAUDE.md`); no `dist/`/`ui/dist/` committed on any branch.
-4. **Architectural-reflection mandate (backend/auth children: C1, C2, C11, C13a,
+4. **Architectural-reflection mandate (backend/request children: C1, C2, C11, C13a,
    C13b, C16).** Per the project `CLAUDE.md`, actively reflect on the global
    `~/.claude/CLAUDE.md` conventions and, if implicated, file a dotfiles issue.
    The contract-reflection child (C19) owns the dotfiles change itself.
@@ -206,7 +206,7 @@ These are umbrella-wide ACs; each child's own AC list cites the ones that apply.
 | TBD | Read-only document renderer | `feature/spaces-document-renderer` | pending |
 | TBD | Block editor | `feature/spaces-block-editor` | pending |
 | TBD | Make Space documents ingestable as HumbleB sources | `feature/spaces-humbleb` | pending |
-| TBD | Auth-merge / docs-branch promotion flow | `feature/spaces-docs-promotion` | pending |
+| TBD | Merge / docs-branch promotion flow | `feature/spaces-docs-promotion` | pending |
 | TBD | Board/kanban renderer | `feature/spaces-board` | pending |
 | TBD | Graph demotion + default-route flip | `feature/spaces-graph-demotion` | pending |
 | TBD | CLAUDE.md / Interface-Contract reflection (dotfiles) | `feature/spaces-contract-reflection` | pending |
@@ -343,7 +343,7 @@ These are umbrella-wide ACs; each child's own AC list cites the ones that apply.
     extension convention C11/C13b follow; mutations reference it.
   - Routes register through `registerSpacesRoutes(router)` from `src/index.ts`;
     C2's routes self-allowlist in `src/file-rpc-transport.ts`.
-  - **Standing ACs:** route write/auth boundaries (#1); architectural-reflection (#4).
+  - **Standing ACs:** route write/request boundaries (#1); architectural-reflection (#4).
 - **Non-goals:** No CLI, no SSE plumbing internals (C5), no `/blocks*` routes (C11),
   no export/drift routes (C13b), no UI. Does **not** extract the predicate
   evaluator (C7a owns that; C2 consumes it).
@@ -494,7 +494,7 @@ These are umbrella-wide ACs; each child's own AC list cites the ones that apply.
     and still rejects a non-allowlisted route.
   - The per-route allowlist convention is documented; a test asserts blanket
     `/api/spaces*` is NOT used (each route is enumerated by its owner).
-  - **Standing AC:** route write/auth boundaries (#1).
+  - **Standing AC:** route write/request boundaries (#1).
 - **Non-goals:** No route handlers (C2/C11/C13b), no UI subscription logic, no CLI.
   Does **not** define the event enum (C2) or allowlist the spaces CRUD/block/export
   routes (their owners self-allowlist).
@@ -791,7 +791,7 @@ These are umbrella-wide ACs; each child's own AC list cites the ones that apply.
   renderable shell**, not just route+nav. Concretely:
   - Add `'spaces'` to the `Route['tab']` type union (`ui/src/routing.ts:2`) **and**
     the duplicated runtime allow-array (`ui/src/routing.ts:52` — the
-    `['auth','artifacts',...]` list used to validate the parsed path).
+    `['request','artifacts',...]` list used to validate the parsed path).
   - Add a top-level `Spaces` nav item to `primaryNavItems` (`ui/src/app.tsx:990`,
     with the `NavItem` type at `ui/src/app.tsx:150-159`).
   - Add Spaces to `VIEW_SIDEBAR_TABS` (`ui/src/app.tsx:160-168`) if Spaces uses the
@@ -878,7 +878,7 @@ These are umbrella-wide ACs; each child's own AC list cites the ones that apply.
   - `/blocks*` routes implemented, tested, and self-allowlisted; mutations emit
     `space:block:changed`.
   - **Block identity model agrees with C12** (round-trip), via the hard C12→C11 edge.
-  - **Standing AC:** route write/auth boundaries (#1); architectural-reflection (#4).
+  - **Standing AC:** route write/request boundaries (#1); architectural-reflection (#4).
 - **Non-goals:** No document editor/renderer UI (C14b/c); no serialization format
   (C12); no `block` CLI (C4b); no export/custody (C13*).
 - **Dependencies:** **C1** (serial migration predecessor — C11 starts after C1
@@ -1019,10 +1019,10 @@ These are umbrella-wide ACs; each child's own AC list cites the ones that apply.
     writes / lock on the managed worktree (standing AC #6).
   - Export/register/untracked routes registered, self-allowlisted, and emit
     `space:export:*` events.
-  - **Standing ACs:** route write/auth boundaries (#1); architectural-reflection
+  - **Standing ACs:** route write/request boundaries (#1); architectural-reflection
     (#4); docs-branch worktree lifecycle (#6).
 - **Non-goals:** No `space_exports` migration (C13a); no drift detection (C13c); no
-  export dialog / repo-file-registration UI (C13d); no `cli/auth-merge.sh` /
+  export dialog / repo-file-registration UI (C13d); no `cli/request-land.sh` /
   promotion flow (C16); no serialization format (C12).
 - **Dependencies:** **C13a** (the `space_exports` table), **C12** (serialization),
   **C14b** (the renderer it commits from — needs a rendered document; if C14b is not
@@ -1030,7 +1030,7 @@ These are umbrella-wide ACs; each child's own AC list cites the ones that apply.
   export path needs C14c). **C2** (route scaffold + event enum).
 - **Sibling-ownership note:** Owns export-and-track, the docs-branch worktree
   lifecycle, the linked-commit surface, and the export routes; must NOT modify
-  `cli/auth-merge.sh` / the promotion proxy-branch flow (C16) or build the export
+  `cli/request-land.sh` / the promotion proxy-branch flow (C16) or build the export
   dialog UI (C13d).
 
 ---
@@ -1246,7 +1246,7 @@ These are umbrella-wide ACs; each child's own AC list cites the ones that apply.
 
 ---
 
-### C16 — Auth-merge / docs-branch promotion flow
+### C16 — Merge / docs-branch promotion flow
 
 - **Title:** `Docs-branch promotion via short-lived proxy branch`
 - **Labels:** `feature`, `maintenance`
@@ -1255,42 +1255,42 @@ These are umbrella-wide ACs; each child's own AC list cites the ones that apply.
   branch (**develop if present, else main**; verified here = `main`) **without
   destroying the docs worktree**: on explicit promotion, cut a throwaway
   `promote/docs/<ts>` branch from the docs-branch head and submit **that** to the
-  approvals queue, so `cleanup_merged_worktrees` (`cli/auth-merge.sh:410`, called after
+  approvals queue, so `cleanup_merged_worktrees` (`cli/request-land.sh:410`, called after
   every successful merge) tears down only the disposable proxy worktree. Optionally
   implement `--preserve-head-branch` (recorded alternative). **Promotion mechanism =
   a `cli/space.sh promote-docs` subcommand** (the helper that cuts the proxy branch
   and submits the request). **The `Mandible-Issue:` trailer gate in
-  `src/routes/auth.ts` ALREADY rejects bare-commit branches** (verified: the auth
+  `src/routes/request.ts` ALREADY rejects bare-commit branches** (verified: the request
   route's `git log --no-merges` at ~871 and the `Mandible-Issue:` scan at ~893
-  reject commits missing the trailer). So **C16's `src/routes/auth.ts` work is a
+  reject commits missing the trailer). So **C16's `src/routes/request.ts` work is a
   REGRESSION TEST, not a code change** — the test asserts a bare-commit docs branch
   is rejected by the existing gate. **The real code change is the
-  `cli/auth-merge.sh` proxy/cleanup half** + the `promote-docs` subcommand. **This
-  child MODIFIES auth/merge infrastructure (`cli/auth-merge.sh`), so per the global
+  `cli/request-land.sh` proxy/cleanup half** + the `promote-docs` subcommand. **This
+  child MODIFIES request/merge infrastructure (`cli/request-land.sh`), so per the global
   rule it submits its OWN request from the protected-branch (`main`) checkout**
   so the stored merge command exists on the target branch at merge time. (The
   `cli/space.sh promote-docs` subcommand is owned by the CLI child / C4 surface; C16
-  owns the auth-merge half + the regression test and coordinates the subcommand.)
-- **Owned surfaces:** `cli/auth-merge.sh` (proxy-branch handling / optional
+  owns the request-land half + the regression test and coordinates the subcommand.)
+- **Owned surfaces:** `cli/request-land.sh` (proxy-branch handling / optional
   `--preserve-head-branch`, `cleanup_merged_worktrees:410` interaction — the **code
-  change** half); a **regression test** asserting the existing `src/routes/auth.ts`
-  gate rejects a bare-commit docs branch (test only — no `auth.ts` code change); the
-  `cli/space.sh promote-docs` subcommand (coordinated with C4); auth-merge tests.
+  change** half); a **regression test** asserting the existing `src/routes/request.ts`
+  gate rejects a bare-commit docs branch (test only — no `request.ts` code change); the
+  `cli/space.sh promote-docs` subcommand (coordinated with C4); request-land tests.
 - **Acceptance criteria:**
   - Promotion cuts `promote/docs/<ts>` from the docs-branch head and submits that
     branch; the long-lived docs branch + worktree survive a successful merge (tested
     against the cleanup path).
   - A **regression test** asserts a bare-commit docs branch is rejected by the
-    existing `src/routes/auth.ts` `Mandible-Issue:` gate (no `auth.ts` code change).
+    existing `src/routes/request.ts` `Mandible-Issue:` gate (no `request.ts` code change).
   - The child's own delivery request is submitted from the protected-branch
     (`main`) checkout (documented procedure).
-  - **Standing AC:** architectural-reflection (#4 — auth/merge infra).
+  - **Standing AC:** architectural-reflection (#4 — request/merge infra).
 - **Non-goals:** No custody/export logic (C13*); no document UI; no contract-text
-  edits (C19); **no `src/routes/auth.ts` code change** (regression test only).
+  edits (C19); **no `src/routes/request.ts` code change** (regression test only).
 - **Dependencies:** **C13b** (the docs-branch / linked-commit backend contract — not
   all of C13). Couples to **C4** for the `promote-docs` subcommand surface.
-- **Sibling-ownership note:** Sole owner of `cli/auth-merge.sh` changes in this
-  umbrella + the auth.ts regression test; must NOT change `src/routes/auth.ts` code
+- **Sibling-ownership note:** Sole owner of `cli/request-land.sh` changes in this
+  umbrella + the request.ts regression test; must NOT change `src/routes/request.ts` code
   or duplicate custody/export logic (C13*). **Special handling: the only child whose
   own request is submitted from the protected-branch checkout.**
 
@@ -1380,11 +1380,11 @@ These are umbrella-wide ACs; each child's own AC list cites the ones that apply.
 - **Scope:** Propose the `~/.claude/CLAUDE.md` + **Mandible Interface Contract**
   updates implied by Spaces: the `mandible space ...` command surface (contract
   version bump + command list, incl. `block` and `promote-docs`) and the decided
-  docs-branch document-commit flow (agent-key linked commits on a docs branch; auth
+  docs-branch document-commit flow (agent-key linked commits on a docs branch; request
   queue only on explicit promotion via a proxy branch). Filed in the **dotfiles
   repo**, not Mandible. Do NOT edit the compiled `~/.claude/CLAUDE.md` directly — it
-  is a dotfiles change requiring its own feature worktree + auth. **This child owns
-  the dotfiles change itself** (standing AC #4: backend/auth children reflect and
+  is a dotfiles change requiring its own feature worktree + request. **This child owns
+  the dotfiles change itself** (standing AC #4: backend/request children reflect and
   file dotfiles issues; this is where those land).
 - **Owned surfaces:** dotfiles-repo source for the Mandible Interface Contract
   fragment and the global `CLAUDE.md` module (the source that compiles into
@@ -1437,7 +1437,7 @@ C13a spaces-exports-schema (chain link 3; needs C11)
       │     └─> C13d spaces-export-ui (dialog + repo-file reg; defines custody-UX rule)
       │           └─> C14c spaces-block-editor (consumes custody-UX rule)
       ├─> C15 spaces-humbleb  (also needs C12, C5 allowlist; under a8fbc09)
-      └─> C16 spaces-docs-promotion (auth-merge cleanup half + auth.ts regression test; from main)
+      └─> C16 spaces-docs-promotion (request-land cleanup half + request.ts regression test; from main)
 
 C7b ──> C17 spaces-board (custom columns in spaces.metadata_json)
 {C8, C9a, C10, C7c} ──> C18 spaces-graph-demotion
@@ -1497,8 +1497,8 @@ Shared files touched by more than one child, with the serialization/region rule:
 | `src/spaces/events.ts` | C2 (owns + extension convention), C5 (consumes), C11 (`space:block:changed`), C13b (`space:export:*`/`space:document:*`) | C2 creates + freezes the enum + the extension convention; C5 imports; C11/C13b append their event names per that convention. |
 | `src/ledger/issue-predicate.ts` (extracted) + `src/types.ts` / `ui/src/types/timeline.ts` (predicate shape) | C7a (owns) | C7a extracts the evaluator and reconciles the backend/UI predicate shape; C2 + C7b consume it. |
 | `src/routes/issues.ts` `POST /api/ledger/relationships` | C4 (CLI promote-edge), C9b (canvas promote) | **Reused, not modified** — both call the existing route; no new relationship writer. |
-| `src/routes/auth.ts` | C16 (regression test only) | The `Mandible-Issue:` gate already rejects bare-commit branches; C16 adds a regression test, **no code change**. |
-| `cli/auth-merge.sh` | C16 | Sole owner (cleanup / proxy-branch half — the real code change). |
+| `src/routes/request.ts` | C16 (regression test only) | The `Mandible-Issue:` gate already rejects bare-commit branches; C16 adds a regression test, **no code change**. |
+| `cli/request-land.sh` | C16 | Sole owner (cleanup / proxy-branch half — the real code change). |
 | `bin/mandible` + `cli/space.sh` | C4 (core + dispatch), C4b (`block` subcommands), C16 (`promote-docs` subcommand, coordinated) | C4 owns `space)` dispatch + core `cli/space.sh`; C4b adds `block` subcommands (disjoint region); the `promote-docs` subcommand is coordinated between C4 and C16. |
 | `ui/src/artifact-links.ts` → `ui/src/resource-refs.ts` | C6 | C6 replaces it; C12 extends the resulting module (grammar only). |
 | `ui/src/components/ledger/IssueDetail.tsx` | C6 (linkify call site), C7c (Add-to-Space + `hasIssueActions`/`onAddToSpace` at `:26-36`,`:68-75`) | **C6 before C7c** — disjoint regions: linkify call (C6), Add-to-Space + gating flip (C7c). |
@@ -1567,9 +1567,9 @@ DAG dependencies (build order), not ledger relationship edges.
    schema (C13a) / backend+worktree+linked-commit+routes (C13b) / drift (C13c) /
    dialog+repo-file UI (C13d).
 
-5. **C16 special handling (auth/merge infra).** The `src/routes/auth.ts`
-   `Mandible-Issue:` gate **already** rejects bare-commit branches — C16's auth.ts
-   work is a **regression test**, and the real code is the `cli/auth-merge.sh`
+5. **C16 special handling (request/merge infra).** The `src/routes/request.ts`
+   `Mandible-Issue:` gate **already** rejects bare-commit branches — C16's request.ts
+   work is a **regression test**, and the real code is the `cli/request-land.sh`
    proxy/cleanup half + the `cli/space.sh promote-docs` subcommand. Its own delivery
    request is submitted **from the protected-branch (`main`) checkout**.
 

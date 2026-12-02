@@ -10,7 +10,7 @@ import { DetailPaneModal } from '../../components/shared/DetailPaneModal';
 import { DetailPaneNotice } from '../../components/shared/DetailPaneNotice';
 import { DetailPaneShell } from '../../components/shared/DetailPaneShell';
 import { GroupedReferenceList, ReferenceRow } from '../../components/shared/GroupedReferenceList';
-import { authState, issueState } from '../../components/shared/status';
+import { requestState, issueState } from '../../components/shared/status';
 import { formatRelativeTime } from '../../lib/format';
 import { BRANCH_DECLARATION, fieldValueLabel } from '../../types/entity-metadata';
 import { auditEntryLabel, type BranchAuditState, useBranchAudit } from './useBranchAudit';
@@ -340,7 +340,7 @@ function BranchReference({ repo, branch, links, action, onSelect }: {
   onSelect(): void;
 }): JSX.Element {
   const issue = links?.issues[0];
-  const pending = links?.auth_requests.filter((request) => request.status === 'pending') ?? [];
+  const pending = links?.requests.filter((request) => request.status === 'pending') ?? [];
   const unpushed = unpushedCount(branch);
   const defaultName = repo.default_branch || branch.default_branch;
   const divergence = `${branch.ahead_default} ahead of and ${branch.behind_default} behind ${defaultName}`;
@@ -363,8 +363,8 @@ function BranchReference({ repo, branch, links, action, onSelect }: {
       trailing={(
         <>
           {pending.map((request) => (
-            <span key={request.id} {...appTip(`${request.title} (${authState(request.status, request.type).label})`)}>
-              <StatusIndicator entry={authState(request.status, request.type)} display="icon" />
+            <span key={request.id} {...appTip(`${request.title} (${requestState(request.status, request.type).label})`)}>
+              <StatusIndicator entry={requestState(request.status, request.type)} display="icon" />
             </span>
           ))}
           {branch.ahead_default > 0 || branch.behind_default > 0 ? (

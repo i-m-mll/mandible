@@ -12,7 +12,7 @@ import { createPendingRelease, disposePendingRelease, retainAcceptedRelease, app
 import { reconcileAcceptedReleases, acceptedReleaseDatabaseReferences } from '../scripts/accepted-release-retention.mjs';
 import { retireAcceptedReleaseRunLock, withAcceptedReleaseRunLock } from '../scripts/accepted-release-lock.mjs';
 import { installedFileIdentity } from '../scripts/installed-release.mjs';
-import { addAuthRequestAction, updateAuthRequestAction, setAuthRequestActionVeto } from '../src/auth-actions.js';
+import { addRequestAction, updateRequestAction, setRequestActionVeto } from '../src/request-actions.js';
 import { createMigratedDb } from './helpers/ledger-fixtures.js';
 import { runSupervisedCommand } from '../scripts/process-group-supervisor.mjs';
 import { generatedStorage, acceptedPayloads } from '../scripts/generated-storage.mjs';
@@ -67,7 +67,7 @@ it('recovers dead disposable scratch and interrupted deletion; live, unknown, an
 });
 
 function stageSelection(db: Database, request: string, pkg: Awaited<ReturnType<typeof release>>) {
-  return addAuthRequestAction(db, { id: request } as any, { kind: 'checkpoint_add', target_issue_ref: 'issue',
+  return addRequestAction(db, { id: request } as any, { kind: 'checkpoint_add', target_issue_ref: 'issue',
     payload: { kind: 'accepted-release', payload: { acceptanceId: pkg.receipt.acceptance.record_id, reference: pkg.reference } } }, 1);
 }
 
@@ -128,7 +128,7 @@ it('retains operational roots and evidence while reclaiming abandoned payloads i
     pendingMetadata.ownership.processOwner = producer;
     pendingMetadata.pendingAcceptance = { recordId: 'abandoned', requestId: 'abandoned', scratchRoot: scratch, runId: scratchOwner.runId };
     saveOwnedMetadata(unsealedFile, pendingMetadata);
-    db.prepare("UPDATE auth_candidate_acceptances SET status = 'failed' WHERE id = 'abandoned'").run();
+    db.prepare("UPDATE request_candidate_acceptances SET status = 'failed' WHERE id = 'abandoned'").run();
     const remove = fs.rmSync;
     const interrupted = vi.spyOn(fs, 'rmSync').mockImplementation((file, options) => {
       if (String(file) === unsealed.app) throw new Error('interrupted pending package unlink');
@@ -156,9 +156,9 @@ it('serializes reference acquisition with disposal and protects sealed/running a
   const home = temporary(); const db = retentionDb(path.join(home, 'db')); const producer = await deadOwner();
   try {
     const pkg = await release(home, db, 'race', 'withdrawn', producer);
-    db.prepare("UPDATE auth_candidate_acceptances SET status = 'running', finished_at = NULL, result_json = NULL").run();
+    db.prepare("UPDATE request_candidate_acceptances SET status = 'running', finished_at = NULL, result_json = NULL").run();
     expect(acceptedReleaseDatabaseReferences(db, pkg.reference, pkg.receipt)).toContain('acceptance producer running');
-    db.prepare("UPDATE auth_candidate_acceptances SET status = 'failed', finished_at = 2").run();
+    db.prepare("UPDATE request_candidate_acceptances SET status = 'failed', finished_at = 2").run();
     const metadata = JSON.parse(fs.readFileSync(pkg.metadataFile, 'utf8')); metadata.ownership.processOwner = { pid: process.pid, identity: processIdentity(process.pid) }; saveOwnedMetadata(pkg.metadataFile, metadata);
     expect((await reconcileAcceptedReleases(db, home, { apply: true }))[0].action).toBe('retain');
     metadata.ownership.processOwner = producer; saveOwnedMetadata(pkg.metadataFile, metadata);
@@ -170,34 +170,34 @@ it('serializes reference acquisition with disposal and protects sealed/running a
     expect(denied[0].action).toBe('busy');
     db.transaction(() => {
       assertAcceptedReleaseAvailable(pkg.reference);
-      db.prepare("UPDATE auth_requests SET status = 'pending'").run();
-      db.prepare("UPDATE auth_candidate_acceptances SET status = 'passed', result_json = ?").run(JSON.stringify({ receipt: pkg.reference }));
+      db.prepare("UPDATE requests SET status = 'pending'").run();
+      db.prepare("UPDATE request_candidate_acceptances SET status = 'passed', result_json = ?").run(JSON.stringify({ receipt: pkg.reference }));
     }).immediate();
     const staged = stageSelection(db, 'race', pkg);
     releaseGateway(); await hold;
     expect((await reconcileAcceptedReleases(db, home, { apply: true }))[0].action).toBe('retain');
-    db.prepare("UPDATE auth_requests SET status = 'withdrawn'").run();
-    db.prepare('DELETE FROM auth_request_actions WHERE id = ?').run(staged.id);
+    db.prepare("UPDATE requests SET status = 'withdrawn'").run();
+    db.prepare('DELETE FROM request_actions WHERE id = ?').run(staged.id);
     const disposalRace = reconcileAcceptedReleases(db, home, { apply: true });
     let carried: { id: string };
     db.transaction(() => {
-      db.prepare("UPDATE auth_requests SET status = 'pending' WHERE id = 'race'").run();
+      db.prepare("UPDATE requests SET status = 'pending' WHERE id = 'race'").run();
       carried = stageSelection(db, 'race', pkg);
     }).immediate();
     expect((await disposalRace)[0]).toMatchObject({ action: 'cleanup-pending', reason: expect.stringContaining('Reference acquired before disposal claim') });
     expect(fs.existsSync(pkg.app)).toBe(true);
     expect(acceptedReleaseDatabaseReferences(db, pkg.reference, pkg.receipt)).toContain('selected by live request race');
-    db.prepare('DELETE FROM auth_request_actions WHERE id = ?').run(carried!.id);
-    db.prepare("UPDATE auth_requests SET status = 'withdrawn' WHERE id = 'race'").run();
+    db.prepare('DELETE FROM request_actions WHERE id = ?').run(carried!.id);
+    db.prepare("UPDATE requests SET status = 'withdrawn' WHERE id = 'race'").run();
     const claim = (mark: () => void) => db.transaction(() => {
       expect(acceptedReleaseDatabaseReferences(db, pkg.reference, pkg.receipt)).toEqual([]);
       mark();
       expect(() => assertAcceptedReleaseAvailable(pkg.reference)).toThrow('claimed for disposal');
       const action = { kind: 'checkpoint_add', target_issue_ref: 'issue', payload: { kind: 'accepted-release', payload: { reference: pkg.reference } } };
-      expect(() => addAuthRequestAction(db, { id: 'race' } as any, action, 1)).toThrow('claimed for disposal');
-      db.prepare("INSERT INTO auth_request_actions (id, auth_request_id, kind, state, payload, ordinal, staged_at, updated_at, target_issue_ref) VALUES ('action', 'race', 'checkpoint_add', 'vetoed', ?, 1, 1, 1, 'issue')").run(JSON.stringify(action.payload));
-      expect(() => updateAuthRequestAction(db, { id: 'race' } as any, 'action', action, 1)).toThrow('claimed for disposal');
-      expect(() => setAuthRequestActionVeto(db, 'race', 'action', false, 1)).toThrow('claimed for disposal');
+      expect(() => addRequestAction(db, { id: 'race' } as any, action, 1)).toThrow('claimed for disposal');
+      db.prepare("INSERT INTO request_actions (id, request_id, kind, state, payload, ordinal, staged_at, updated_at, target_issue_ref) VALUES ('action', 'race', 'checkpoint_add', 'vetoed', ?, 1, 1, 1, 'issue')").run(JSON.stringify(action.payload));
+      expect(() => updateRequestAction(db, { id: 'race' } as any, 'action', action, 1)).toThrow('claimed for disposal');
+      expect(() => setRequestActionVeto(db, 'race', 'action', false, 1)).toThrow('claimed for disposal');
     }).immediate();
     await disposeAcceptedRelease(pkg.reference, candidate, 'Final operational reference released', { home, claim });
     expect(fs.existsSync(pkg.root)).toBe(false);
@@ -210,28 +210,28 @@ it('keeps exact retryable selections and reclaims dismissed or superseded reques
   try {
     const pkg = await release(home, db, 'retry', 'failed', producer);
     const selection = stageSelection(db, 'retry', pkg);
-    const status = db.prepare("UPDATE auth_requests SET status = ? WHERE id = 'retry'");
+    const status = db.prepare("UPDATE requests SET status = ? WHERE id = 'retry'");
     for (const eligible of ['failed', 'expired', 'needs_rebase']) {
       status.run(eligible);
       expect(await reconcileAcceptedReleases(db, home, { apply: true })).toContainEqual(
         expect.objectContaining({ reference: pkg.reference, action: 'retain' }));
       expect(fs.existsSync(pkg.app)).toBe(true);
     }
-    db.prepare("UPDATE auth_requests SET merge_candidate_pin_sha = ? WHERE id = 'retry'").run('e'.repeat(40));
+    db.prepare("UPDATE requests SET merge_candidate_pin_sha = ? WHERE id = 'retry'").run('e'.repeat(40));
     expect(acceptedReleaseDatabaseReferences(db, pkg.reference, pkg.receipt)).toEqual([]);
-    db.prepare("UPDATE auth_requests SET merge_candidate_pin_sha = ? WHERE id = 'retry'").run(candidate.pin_sha);
+    db.prepare("UPDATE requests SET merge_candidate_pin_sha = ? WHERE id = 'retry'").run(candidate.pin_sha);
     status.run('dismissed');
-    db.prepare("UPDATE auth_requests SET last_executed_at = 2 WHERE id = 'retry'").run();
-    db.prepare(`INSERT INTO auth_hook_executions (id, auth_request_id, hook_id, command, command_digest, required,
+    db.prepare("UPDATE requests SET last_executed_at = 2 WHERE id = 'retry'").run();
+    db.prepare(`INSERT INTO request_hook_executions (id, request_id, hook_id, command, command_digest, required,
       state, attempts, max_attempts, created_at, updated_at)
       VALUES ('old-hook', 'retry', 'builtin-mandible-rebuild', 'true', ?, 1, 'failed', 0, 3, 1, 2)`).run('a'.repeat(64));
     expect(acceptedReleaseDatabaseReferences(db, pkg.reference, pkg.receipt)).toEqual([]);
     status.run('superseded');
-    db.prepare("UPDATE auth_request_actions SET state = 'vetoed' WHERE id = ?").run(selection.id);
+    db.prepare("UPDATE request_actions SET state = 'vetoed' WHERE id = ?").run(selection.id);
     await reconcileAcceptedReleases(db, home, { apply: true });
     expect(fs.existsSync(pkg.app)).toBe(false);
-    expect(db.prepare("SELECT status, last_executed_at FROM auth_requests WHERE id = 'retry'").get()).toEqual({ status: 'superseded', last_executed_at: 2 });
-    expect(db.prepare("SELECT attempts, state FROM auth_hook_executions WHERE id = 'old-hook'").get()).toEqual({ attempts: 0, state: 'failed' });
+    expect(db.prepare("SELECT status, last_executed_at FROM requests WHERE id = 'retry'").get()).toEqual({ status: 'superseded', last_executed_at: 2 });
+    expect(db.prepare("SELECT attempts, state FROM request_hook_executions WHERE id = 'old-hook'").get()).toEqual({ attempts: 0, state: 'failed' });
   } finally { db.close(); fs.rmSync(home, { recursive: true, force: true }); }
 });
 
@@ -250,8 +250,8 @@ it('reclaims an interrupted unsealed package from its own process records after 
       processes: [activeConsumer] };
     const save = () => saveOwnedMetadata(metadataFile, { ownership: { ...pending.ownership, processOwner: producer }, pendingAcceptance });
     save();
-    db.prepare("INSERT INTO auth_requests (id, status, command, title, created_at, updated_at, expires_at) VALUES ('request', 'dismissed', 'true', 'fixture', 1, 2, 100)").run();
-    db.prepare("INSERT INTO auth_candidate_acceptances (id, auth_request_id, pin_sha, tree_sha, base_sha, head_sha, status, started_at, finished_at) VALUES (?, 'request', ?, ?, ?, ?, 'failed', 1, 2)")
+    db.prepare("INSERT INTO requests (id, status, command, title, created_at, updated_at, expires_at) VALUES ('request', 'dismissed', 'true', 'fixture', 1, 2, 100)").run();
+    db.prepare("INSERT INTO request_candidate_acceptances (id, request_id, pin_sha, tree_sha, base_sha, head_sha, status, started_at, finished_at) VALUES (?, 'request', ?, ?, ?, ?, 'failed', 1, 2)")
       .run(runId, ...Object.values(candidate));
     expect(await reconcileAcceptedReleases(db, home, { apply: true })).toContainEqual(
       expect.objectContaining({ root: pending.root, action: 'retain', reasons: ['pending producer live or uncertain'] }));

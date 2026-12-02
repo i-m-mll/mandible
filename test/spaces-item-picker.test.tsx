@@ -67,7 +67,7 @@ function candidate(over: Partial<PickerCandidate> = {}): PickerCandidate {
     key: 'issue:i1',
     ref_type: 'issue',
     ref_id: 'i1',
-    title: 'Auth flow',
+    title: 'Request flow',
     projectLabel: 'alpha',
     ...over,
   };
@@ -75,7 +75,7 @@ function candidate(over: Partial<PickerCandidate> = {}): PickerCandidate {
 
 describe('SpaceItemPicker component', () => {
   const loadIssues = async (): Promise<PickerCandidate[]> => [
-    candidate({ key: 'issue:i1', ref_id: 'i1', title: 'Auth flow' }),
+    candidate({ key: 'issue:i1', ref_id: 'i1', title: 'Request flow' }),
     candidate({ key: 'issue:i2', ref_id: 'i2', title: 'Rendering pipeline' }),
   ];
   const loadArtifacts = async (): Promise<PickerCandidate[]> => [
@@ -93,7 +93,7 @@ describe('SpaceItemPicker component', () => {
     render(
       createElement(SpaceItemPicker, { spaceId: 'sp1', projectId: 'prj1', loadIssues, loadArtifacts, addItem, afterAdd, onAdded }),
     );
-    fireEvent.click(await screen.findByText('Auth flow'));
+    fireEvent.click(await screen.findByText('Request flow'));
     fireEvent.click(screen.getByText('Benchmark chart'));
 
     fireEvent.click(screen.getByTestId('space-item-picker-add'));
@@ -164,7 +164,7 @@ describe('SpaceCanvas afterAdd placement round trip', () => {
       note: null, metadata: {}, created_at: 0, updated_at: 0,
     };
     const newItem = {
-      id: 'new-item', space_id: 'sp1', ref_type: 'issue', ref_id: 'i1', ref_uri: null, title: 'Auth flow',
+      id: 'new-item', space_id: 'sp1', ref_type: 'issue', ref_id: 'i1', ref_uri: null, title: 'Request flow',
       metadata: {}, created_at: 0, updated_at: 0,
     };
 
@@ -175,7 +175,7 @@ describe('SpaceCanvas afterAdd placement round trip', () => {
       const method = (init?.method ?? 'GET').toUpperCase();
       if (method === 'GET' && url.includes('/api/graph')) {
         return new Response(
-          JSON.stringify({ nodes: [{ id: 'n1', type: 'issue', label: 'Auth flow', detail: { ledger_issue_id: 'i1' } }], edges: [] }),
+          JSON.stringify({ nodes: [{ id: 'n1', type: 'issue', label: 'Request flow', detail: { ledger_issue_id: 'i1' } }], edges: [] }),
           { headers: { 'content-type': 'application/json' } },
         );
       }
@@ -224,7 +224,7 @@ describe('SpaceCanvas afterAdd placement round trip', () => {
 
     // Open the add-items picker, pick the issue, add it.
     fireEvent.click(await screen.findByTestId('space-canvas-add-items'));
-    fireEvent.click(await screen.findByText('Auth flow'));
+    fireEvent.click(await screen.findByText('Request flow'));
     fireEvent.click(screen.getByTestId('space-item-picker-add'));
 
     await waitFor(() => expect(itemsPosted).toBe(1));
@@ -239,7 +239,7 @@ describe('SpaceCanvas afterAdd placement round trip', () => {
     );
     // And the reloaded occurrence is drawn on the canvas, with no shelf UI.
     await waitFor(() => expect(screen.getByTestId('space-canvas-node')).toBeTruthy());
-    expect(screen.getByText('Auth flow')).toBeTruthy();
+    expect(screen.getByText('Request flow')).toBeTruthy();
     expect(screen.queryByTestId('space-canvas-shelf')).toBeNull();
 
     vi.unstubAllGlobals();

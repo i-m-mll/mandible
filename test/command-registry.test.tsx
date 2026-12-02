@@ -24,7 +24,7 @@ vi.mock('../ui/src/api', async (importActual) => ({
 
 vi.mock('../ui/src/views/conversations', () => ({ ConversationsView: () => null }));
 vi.mock('../ui/src/views/issues', () => ({ IssuesView: () => null }));
-vi.mock('../ui/src/views/auth', () => ({ AuthQueueView: () => null }));
+vi.mock('../ui/src/views/request', () => ({ RequestQueueView: () => null }));
 vi.mock('../ui/src/views/graph', () => ({ GraphView: () => null }));
 vi.mock('../ui/src/views/spaces/SpacesTab', () => ({ SpacesTab: () => null }));
 
@@ -216,9 +216,9 @@ describe('view commands', () => {
   it('opens the same view from a chord whatever the rail order', async () => {
     installMemoryLocalStorage();
     stubRailSettingsFetch(
-      JSON.stringify({ version: 1, groups: { primary: ['issues', 'auth', 'console'], secondary: ['spaces', 'graph'] } }),
+      JSON.stringify({ version: 1, groups: { primary: ['issues', 'request', 'console'], secondary: ['spaces', 'graph'] } }),
       false,
-      [{ name: 'view data', method: 'GET', path: /^\/api\/(console|issues|auth|graph)\b/, respond: () => new Response(null, { status: 404 }) }],
+      [{ name: 'view data', method: 'GET', path: /^\/api\/(console|issues|requests|graph)\b/, respond: () => new Response(null, { status: 404 }) }],
     );
     stubEventSource();
     window.history.replaceState(null, '', '/spaces');

@@ -11,7 +11,7 @@
 //   - repo://<repo>@<ref>/<path>    (repo-relative custody refs)
 //   - issue:<id>[#<n>]              (Mandible issue refs; #<n> is a comment ordinal)
 //   - comment:<issue>#<comment>     (legacy Mandible comment refs)
-//   - request:<id-or-prefix>        (Mandible request refs; stored `auth:` text means the same)
+//   - request:<id-or-prefix>        (Mandible request refs; stored `request:` text means the same)
 //   - briefing:<id-or-prefix>       (Mandible Briefing refs)
 //   - mandible:///<kind>/<ref>      (app-route entity refs)
 //
@@ -67,7 +67,7 @@ const ARTIFACT_VERSION_REF = /^artifact-version:([^\s]+)$/i;
 const ARTIFACT_BLOB_REF = /^artifact-blob:([0-9a-f]{7,64})$/i;
 const ISSUE_REF = /^issue:([^\s\]]+)$/i;
 const COMMENT_REF = /^comment:([^\s\]]+)$/i;
-// Request ids are global, so the authority has no project qualifier. `auth:` is
+// Request ids are global, so the authority has no project qualifier. `request:` is
 // the retired spelling that stored ledger text still carries.
 const REQUEST_REF = /^(?:request|auth):([^\s\]\/#]+)$/i;
 // Briefing ids are global too. Some legacy ids store a `briefing:` prefix, so

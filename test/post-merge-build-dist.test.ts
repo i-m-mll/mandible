@@ -131,8 +131,8 @@ exec "$REAL_GIT" "$@"
       MANDIBLE_TEST_TRACE: trace,
       MANDIBLE_TEST_DESKTOP_TRACE: desktopTrace,
       MANDIBLE_TEST_RUNTIME_TRACE: runtimeTrace,
-      MANDIBLE_AUTH_MERGE_BASE_SHA: replay ? base : "",
-      MANDIBLE_AUTH_MERGE_HEAD_SHA: replay ? head : "",
+      MANDIBLE_REQUEST_MERGE_BASE_SHA: replay ? base : "",
+      MANDIBLE_REQUEST_MERGE_HEAD_SHA: replay ? head : "",
     },
   });
   const read = (file: string) => (fs.existsSync(file) ? fs.readFileSync(file, "utf8") : null);

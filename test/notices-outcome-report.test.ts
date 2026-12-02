@@ -4,14 +4,14 @@ import path from "node:path";
 import { randomUUID } from "node:crypto";
 import { spawn } from "node:child_process";
 import { expect, it } from "vitest";
-import { AuthHookManager } from "../src/auth-hooks.js";
-import { AuthQueue } from "../src/auth-queue.js";
+import { RequestHookManager } from "../src/request-hooks.js";
+import { RequestQueue } from "../src/request-queue.js";
 import { ClientAuthenticator } from "../src/client-auth/authenticator.js";
 import { inlineLedgerReader } from "../src/ledger-reads/index.js";
 import { createOutcomeReporter } from "../src/notices/report.js";
 import { renderNotice } from "../src/notices/render.js";
 import type { IssueAccounting } from "../src/contracts.js";
-import { registerAuthRoutes } from "../src/routes/auth.js";
+import { registerRequestRoutes } from "../src/routes/request.js";
 import { Router } from "../src/server.js";
 import { getOperator } from "../src/users/store.js";
 import { LedgerStore } from "../src/ledger/store.js";
@@ -23,7 +23,7 @@ const MERGE_SHA = "a".repeat(40);
 
 function insertRequest(db: Db, fields: { status: string; output?: string; error?: string; finalizer?: unknown; accounting?: IssueAccounting }): string {
   const id = randomUUID();
-  db.prepare(`INSERT INTO auth_requests (id, type, command, title, status, output, error, merge_finalizer_state, issue_accounting_json, created_at, updated_at, expires_at)
+  db.prepare(`INSERT INTO requests (id, type, command, title, status, output, error, merge_finalizer_state, issue_accounting_json, created_at, updated_at, expires_at)
     VALUES (?, 'merge', 'true', 'Fixture', ?, ?, ?, ?, ?, 1, 1, ?)`)
     .run(id, fields.status, fields.output ?? "", fields.error ?? null,
       fields.finalizer === undefined ? null : JSON.stringify(fields.finalizer),
@@ -32,12 +32,12 @@ function insertRequest(db: Db, fields: { status: string; output?: string; error?
 }
 
 function insertAction(db: Db, requestId: string, ordinal: number, issue: string, state: string): void {
-  db.prepare(`INSERT INTO auth_request_actions (id, auth_request_id, ordinal, kind, target_issue_ref, payload, state, staged_at, updated_at)
+  db.prepare(`INSERT INTO request_actions (id, request_id, ordinal, kind, target_issue_ref, payload, state, staged_at, updated_at)
     VALUES (?, ?, ?, 'issue_close', ?, '{}', ?, 1, 1)`).run(randomUUID(), requestId, ordinal, issue, state);
 }
 
 function insertHook(db: Db, requestId: string, hookId: string, state: string, exitCode: number | null): void {
-  db.prepare(`INSERT INTO auth_hook_executions (id, auth_request_id, hook_id, command, command_digest, required, state, exit_code, created_at, updated_at)
+  db.prepare(`INSERT INTO request_hook_executions (id, request_id, hook_id, command, command_digest, required, state, exit_code, created_at, updated_at)
     VALUES (?, ?, ?, 'true', ?, 1, ?, ?, 1, 1)`).run(randomUUID(), requestId, hookId, "0".repeat(64), state, exitCode);
 }
 
@@ -74,7 +74,7 @@ function seed(db: Db) {
   insertHook(db, merge, "notify", "complete", 0);
 
   const rejected = insertRequest(db, { status: "rejected" });
-  db.prepare(`INSERT INTO auth_request_lifecycle_events (id, auth_request_id, revision, event_type, next_status, snapshot_json, snapshot_sha256, reason, occurred_at)
+  db.prepare(`INSERT INTO request_lifecycle_events (id, request_id, revision, event_type, next_status, snapshot_json, snapshot_sha256, reason, occurred_at)
     VALUES (?, ?, 1, 'rejected', 'rejected', '{}', ?, 'Not this week', 1)`).run(randomUUID(), rejected, "0".repeat(64));
   const failed = insertRequest(db, { status: "failed", error: "merge conflict in src/a.ts\nfull trace" });
   const pending = insertRequest(db, { status: "pending" });
@@ -133,9 +133,9 @@ it("serves the report through `mandible request show`", async () => {
   const db = createMigratedDb({ operator: { slug: "outcome-report-cli" } });
   const auth = new ClientAuthenticator(db, { secretsDir: path.join(dir, "credentials") });
   const token = auth.mintApiToken(getOperator(db)!.id).token;
-  const queue = new AuthQueue({ db, hookManager: new AuthHookManager(db), backgroundMaintenance: false });
+  const queue = new RequestQueue({ db, hookManager: new RequestHookManager(db), backgroundMaintenance: false });
   const router = new Router({ clientAuth: auth });
-  registerAuthRoutes(router, queue, inlineLedgerReader(() => db));
+  registerRequestRoutes(router, queue, inlineLedgerReader(() => db));
   const server = http.createServer(async (req, res) => {
     if (req.url === "/api/instance") {
       res.setHeader("Content-Type", "application/json");

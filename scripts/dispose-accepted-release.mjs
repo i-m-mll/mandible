@@ -11,10 +11,10 @@ const db = new Database(process.env.MANDIBLE_DB || path.join(home, 'mandible.db'
 let reference;
 let candidate;
 try {
-  const requests = db.prepare('SELECT * FROM auth_requests WHERE id = ? OR id LIKE ?').all(requestId, `${requestId}%`);
-  const rows = db.prepare('SELECT * FROM auth_candidate_acceptances WHERE id = ? OR id LIKE ?').all(acceptanceId, `${acceptanceId}%`);
+  const requests = db.prepare('SELECT * FROM requests WHERE id = ? OR id LIKE ?').all(requestId, `${requestId}%`);
+  const rows = db.prepare('SELECT * FROM request_candidate_acceptances WHERE id = ? OR id LIKE ?').all(acceptanceId, `${acceptanceId}%`);
   if (requests.length !== 1 || rows.length !== 1
-      || rows[0].auth_request_id !== requests[0].id || rows[0].status !== 'passed') throw new Error('Disposal requires the exact passed acceptance of this request.');
+      || rows[0].request_id !== requests[0].id || rows[0].status !== 'passed') throw new Error('Disposal requires the exact passed acceptance of this request.');
   const row = rows[0]; reference = JSON.parse(row.result_json).receipt;
   candidate = Object.fromEntries(['pin_sha', 'tree_sha', 'base_sha', 'head_sha'].map(key => [key, row[key]]));
   readImmutableAcceptedRelease(reference, candidate);

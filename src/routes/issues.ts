@@ -509,8 +509,8 @@ function refreshDelegationManifest(
   return checkpointResponse(checkpoint);
 }
 
-function repoAuthQueueSummary(db: Db, projection: LedgerIssueDetailProjection): Record<string, unknown> {
-  if (!tableExists(db, "auth_requests")) {
+function repoRequestQueueSummary(db: Db, projection: LedgerIssueDetailProjection): Record<string, unknown> {
+  if (!tableExists(db, "requests")) {
     return { repo: projection.project.repo_id, active_requests: [], pending_requests: [] };
   }
   const repoAliases = new Set([
@@ -521,7 +521,7 @@ function repoAuthQueueSummary(db: Db, projection: LedgerIssueDetailProjection): 
   ].filter((value): value is string => typeof value === "string" && value.length > 0));
   const rows = db.prepare(
     `SELECT id, type, title, status, repo, base_branch, head_branch, created_at, updated_at, resolved_at
-     FROM auth_requests
+     FROM requests
      WHERE status IN ('pending', 'approved', 'executing', 'failed', 'expired', 'needs_rebase')
      ORDER BY created_at DESC`,
   ).all() as Array<Record<string, unknown>>;
@@ -622,19 +622,19 @@ function labelsByIssue(db: Db, issueIds: string[]): Map<string, string[]> {
   return labels;
 }
 
-function authRequestsByIssue(db: Db, issueIds: string[]): Map<string, unknown[]> {
-  if (issueIds.length === 0 || !tableExists(db, "ledger_auth_issue_links") || !tableExists(db, "auth_requests")) {
+function requestsByIssue(db: Db, issueIds: string[]): Map<string, unknown[]> {
+  if (issueIds.length === 0 || !tableExists(db, "ledger_request_issue_links") || !tableExists(db, "requests")) {
     return new Map();
   }
   const { sql, bindings } = placeholders(issueIds, "issue");
   const rows = db.prepare(
-    `SELECT l.issue_id, l.auth_request_id, l.link_type, l.source AS link_source,
+    `SELECT l.issue_id, l.request_id, l.link_type, l.source AS link_source,
             l.created_at AS link_created_at, l.metadata_json AS link_metadata_json,
             ar.type, ar.title, ar.status, ar.repo, ar.base_branch, ar.head_branch,
             ar.created_at, ar.approved_at, ar.resolved_at, ar.skipped_at,
             ar.exit_code, ar.error
-       FROM ledger_auth_issue_links l
-       LEFT JOIN auth_requests ar ON ar.id = l.auth_request_id
+       FROM ledger_request_issue_links l
+       LEFT JOIN requests ar ON ar.id = l.request_id
       WHERE l.issue_id IN (${sql})
       ORDER BY l.issue_id, ar.created_at DESC, l.created_at DESC`,
   ).all(bindings) as Array<Record<string, unknown>>;
@@ -643,7 +643,7 @@ function authRequestsByIssue(db: Db, issueIds: string[]): Map<string, unknown[]>
     const issueId = String(row.issue_id);
     const group = grouped.get(issueId) ?? [];
     group.push({
-      id: String(row.auth_request_id ?? ""),
+      id: String(row.request_id ?? ""),
       type: String(row.type ?? "merge"),
       title: String(row.title ?? ""),
       status: String(row.status ?? "unknown"),
@@ -657,7 +657,7 @@ function authRequestsByIssue(db: Db, issueIds: string[]): Map<string, unknown[]>
       exit_code: row.exit_code ?? null,
       error: row.error ?? null,
       link_type: String(row.link_type ?? "references"),
-      link_source: String(row.link_source ?? "auth_queue"),
+      link_source: String(row.link_source ?? "request_queue"),
       link_created_at: row.link_created_at ?? null,
       metadata: parseJsonObject(row.link_metadata_json),
     });
@@ -690,7 +690,7 @@ function buildUmbrellaChildSummaries(
   const byId = new Map(rows.map((row) => [row.id, row]));
   const labels = labelsByIssue(db, childIds);
   const branches = batchIssueBranches(db, childIds);
-  const authRequests = authRequestsByIssue(db, childIds);
+  const requests = requestsByIssue(db, childIds);
   const latestComments = latestCommentsByIssue(db, childIds);
   const closeouts = latestCloseoutsByIssue(db, childIds);
   const progress = issueProgressByIssue(db, childIds);
@@ -712,7 +712,7 @@ function buildUmbrellaChildSummaries(
       head: requireLedgerIssueHead(heads, childId),
       issue_branches: issueBranches,
       branches: issueBranches,
-      auth_requests: authRequests.get(childId) ?? [],
+      requests: requests.get(childId) ?? [],
       latest_comment: latestComments.get(childId) ?? null,
       latest_closeout: closeouts.get(childId) ?? null,
       remainder: row.remainder === null ? null : { text: row.remainder, set_at: row.remainder_set_at! },
@@ -741,7 +741,7 @@ export function buildUmbrellaStatus(db: Db, issueId: string, options: { deep?: b
       head: requireLedgerIssueHead(heads, child.id),
       issue_branches: child.issue_branches,
       branches: child.issue_branches,
-      auth_requests: child.auth_requests,
+      requests: child.requests,
       latest_comment: latestComment(child),
       latest_closeout: latestCheckpoint(child, "closeout"),
       remainder: child.remainder,
@@ -783,7 +783,7 @@ export function buildUmbrellaStatus(db: Db, issueId: string, options: { deep?: b
     },
     delegation_manifest: latestCheckpoint(umbrella, "delegation-manifest"),
     children,
-    auth_queue: repoAuthQueueSummary(db, umbrella),
+    request_queue: repoRequestQueueSummary(db, umbrella),
   };
 }
 
@@ -2298,18 +2298,18 @@ export function registerIssueRoutes(
 
     // 4. Requests linked to this issue, preferring canonical ledger links
     // and keeping legacy JSON issue matching for pre-ledger rows.
-    const authRows = db
+    const requestRows = db
       .prepare(
         `SELECT id, title, status, head_branch,
                 issue_references, issue_closures, issue_ids, issues, created_at
-         FROM auth_requests
+         FROM requests
          ORDER BY created_at DESC`
       )
       .all() as Array<Record<string, unknown>>;
 
     // Bug: f3dbb3e — bidirectional prefix matching for issue IDs (same fix
-    // as auth-queue.ts resolveWorkUnitsOnMerge)
-    const legacyAuthRequests = authRows
+    // as request-queue.ts resolveWorkUnitsOnMerge)
+    const legacyRequests = requestRows
       .filter((row) => {
         const refs = [
           ...parseJsonStringArray(row.issue_references),
@@ -2328,20 +2328,20 @@ export function registerIssueRoutes(
         head_branch: row.head_branch ?? null,
         created_at: row.created_at ?? null,
       }));
-    const authRequestsById = new Map(legacyAuthRequests.map((row) => [row.id, row]));
-    if (ledgerIssueId && tableExists(db, "ledger_auth_issue_links")) {
-      const canonicalAuthRows = db
+    const requestsById = new Map(legacyRequests.map((row) => [row.id, row]));
+    if (ledgerIssueId && tableExists(db, "ledger_request_issue_links")) {
+      const canonicalRequestRows = db
         .prepare(
           `SELECT ar.id, ar.title, ar.status, ar.head_branch, ar.created_at
-           FROM ledger_auth_issue_links l
-           JOIN auth_requests ar ON ar.id = l.auth_request_id
+           FROM ledger_request_issue_links l
+           JOIN requests ar ON ar.id = l.request_id
            WHERE l.issue_id = ?
            ORDER BY ar.created_at DESC`
         )
         .all(ledgerIssueId) as Array<Record<string, unknown>>;
-      for (const row of canonicalAuthRows) {
+      for (const row of canonicalRequestRows) {
         const id = String(row.id ?? "");
-        authRequestsById.set(id, {
+        requestsById.set(id, {
           id,
           title: String(row.title ?? ""),
           status: String(row.status ?? ""),
@@ -2350,7 +2350,7 @@ export function registerIssueRoutes(
         });
       }
     }
-    const authRequests = Array.from(authRequestsById.values())
+    const requests = Array.from(requestsById.values())
       .sort((a, b) => Number(b.created_at ?? 0) - Number(a.created_at ?? 0));
 
     // 5. Branch info from work scanner if available
@@ -2376,7 +2376,7 @@ export function registerIssueRoutes(
       issue,
       work_unit: workUnit,
       sessions,
-      auth_requests: authRequests,
+      requests: requests,
       branch_info: branchInfo,
     });
   }, { operation: { id: "get:/api/issues/:repoId/:issueId/context", effects: ["ledger:read"], requestSchema: null, reportingCategory: null }, fileRpc: "deny" });

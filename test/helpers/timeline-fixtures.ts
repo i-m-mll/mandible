@@ -20,7 +20,7 @@ export interface TimelineFixture {
     closed: LedgerIssue;
     deleted: LedgerIssue;
     loner: LedgerIssue;
-    authDone: LedgerIssue;
+    requestDone: LedgerIssue;
   };
   comments: {
     rootARefs: string;
@@ -28,7 +28,7 @@ export interface TimelineFixture {
     manyRefs: string;
   };
   operationalEvents: {
-    authCompleted: string;
+    requestCompleted: string;
   };
 }
 
@@ -109,14 +109,14 @@ export function createTimelineFixture(tempDir: string): TimelineFixture {
     aliases: [{ alias_kind: "git_bug_short", alias: "loner" }],
     created_at: BASE + 80,
   });
-  const authDone = store.createIssue({
+  const requestDone = store.createIssue({
     ...SYSTEM_ACTOR,
     project_id: checkout.project.id,
-    title: "Auth completed issue",
-    body: "Auth completion should appear as an operational event.",
+    title: "Request completed issue",
+    body: "Request completion should appear as an operational event.",
     kind: "feature",
     labels: ["feature"],
-    aliases: [{ alias_kind: "git_bug_short", alias: "authdone" }],
+    aliases: [{ alias_kind: "git_bug_short", alias: "requestdone" }],
     created_at: BASE + 90,
   });
   const rootA = store.createIssue({
@@ -209,26 +209,26 @@ export function createTimelineFixture(tempDir: string): TimelineFixture {
      SET created_at = ?
      WHERE created_at < ?`,
   ).run(BASE + 155, BASE);
-  const authCompleted = store.recordEvent({
+  const requestCompleted = store.recordEvent({
     ...SYSTEM_ACTOR,
-    entity_type: "auth_request",
-    entity_id: "auth_timeline_1",
-    event_type: "auth_request.completed",
+    entity_type: "request",
+    entity_id: "request_timeline_1",
+    event_type: "request.completed",
     actor_type: "system",
-    source: "auth_queue",
+    source: "request_queue",
     project_id: checkout.project.id,
     payload: {
-      auth_request_id: "auth_timeline_1",
-      issue_id: authDone.id,
+      request_id: "request_timeline_1",
+      issue_id: requestDone.id,
     },
     occurred_at: BASE + 190,
   });
   store.setIssueStatus(
-    authDone.id,
+    requestDone.id,
     "closed",
     "delivered",
     { ...SYSTEM_ACTOR, actor_type: "system", actor_id: null },
-    "auth_queue",
+    "request_queue",
   );
   db.prepare(
     `UPDATE ledger_events
@@ -262,8 +262,8 @@ export function createTimelineFixture(tempDir: string): TimelineFixture {
      WHERE entity_type = 'issue'
        AND entity_id = ?
        AND event_type = 'issue.closed'
-       AND source = 'auth_queue'`,
-  ).run(BASE + 195, BASE + 195, authDone.id);
+       AND source = 'request_queue'`,
+  ).run(BASE + 195, BASE + 195, requestDone.id);
   db.prepare("UPDATE ledger_issues SET deleted_at = ?, updated_at = ? WHERE id = ?")
     .run(BASE + 170, BASE + 170, deleted.id);
 
@@ -274,8 +274,8 @@ export function createTimelineFixture(tempDir: string): TimelineFixture {
       id: checkout.project.id,
       display_name: checkout.project.display_name,
     },
-    issues: { rootA, rootB, shared, nested, cycle, closed, deleted, loner, authDone },
+    issues: { rootA, rootB, shared, nested, cycle, closed, deleted, loner, requestDone },
     comments: { rootARefs, sharedNested, manyRefs },
-    operationalEvents: { authCompleted: authCompleted.id },
+    operationalEvents: { requestCompleted: requestCompleted.id },
   };
 }

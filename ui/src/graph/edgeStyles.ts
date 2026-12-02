@@ -46,9 +46,9 @@ const BLOCKING_DEPENDENCY_EDGE_TYPES = new Set([
 ]);
 
 const OPERATIONAL_EDGE_TYPES = new Set([
-  'auth_issue',
-  'auth_request_references_issue',
-  'auth_work_unit',
+  'request_issue',
+  'request_references_issue',
+  'request_work_unit',
   'issue_has_work_unit',
   'session_issue',
   'session_parent',
@@ -141,7 +141,7 @@ export function classifyGraphEdge(edge: GraphEdge): GraphEdgeClassification {
   if (
     familyHint === 'operational'
     || OPERATIONAL_EDGE_TYPES.has(type)
-    || type.includes('auth')
+    || type.includes('request')
     || type.includes('session')
     || type.includes('work_unit')
     || type.includes('branch')

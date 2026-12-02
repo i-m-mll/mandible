@@ -56,15 +56,15 @@ describe("mandible-reminder@1 parser", () => {
     expect(request({ kind: "at", at: "2026-08-14T12:00:00Z" }).predicate.kind).toBe("at");
     expect(request({ kind: "issue_closed", issue: "abc" }).predicate.kind).toBe("issue_closed");
     expect(request({
-      kind: "auth_merge_count_gte",
+      kind: "request_merge_count_gte",
       project: "reminder-project",
       threshold: 2,
-    }).predicate.kind).toBe("auth_merge_count_gte");
+    }).predicate.kind).toBe("request_merge_count_gte");
     expect(() => request({ kind: "cron", expression: "* * * * *" })).toThrow(/must be one of/);
     expect(() => request({ kind: "at", at: "2026-08-14T12:00:00Z", url: "https://example.test" }))
       .toThrow(/unknown field\(s\): url/);
     expect(() => request({
-      kind: "auth_merge_count_gte",
+      kind: "request_merge_count_gte",
       project: "reminder-project",
       threshold: 0,
     })).toThrow(/positive integer/);
@@ -133,7 +133,7 @@ describe("managed reminder service", () => {
     )).toThrow(/different canonical payload/);
   });
 
-  it("reconciles issue_closed and auth_merge_count_gte as level predicates", () => {
+  it("reconciles issue_closed and request_merge_count_gte as level predicates", () => {
     db.prepare(
       `INSERT INTO ledger_issues (
          id, short_id, project_id, title, body, status, kind, priority,
@@ -153,17 +153,17 @@ describe("managed reminder service", () => {
     expect(reconcileManagedReminders(db, NOW + 20)).toMatchObject({ fired: 1 });
 
     db.prepare(
-      `INSERT INTO auth_request_merge_succeeded_facts (
-         auth_request_id, project_id, base_branch, completed_at, canonical_message, recorded_at
+      `INSERT INTO request_merge_succeeded_facts (
+         request_id, project_id, base_branch, completed_at, canonical_message, recorded_at
        ) VALUES
          ('merge-1', ?, 'develop', ?, 1, ?),
          ('merge-2', ?, 'main', ?, 1, ?),
          ('merge-3', ?, 'develop', ?, 0, ?)`,
     ).run(projectId, NOW, NOW, projectId, NOW, NOW, projectId, NOW, NOW);
-    const authReminder = createManagedReminder(
+    const requestReminder = createManagedReminder(
       db,
       request({
-        kind: "auth_merge_count_gte",
+        kind: "request_merge_count_gte",
         project: "reminder-project",
         base_branch: "develop",
         canonical_message: true,
@@ -172,9 +172,9 @@ describe("managed reminder service", () => {
       { userId, evidenceMethod: "api_token" },
       { now: NOW + 30, projectId },
     );
-    expect(authReminder.reminder.lifecycle).toBe("armed");
+    expect(requestReminder.reminder.lifecycle).toBe("armed");
     db.prepare(
-      `INSERT INTO auth_request_merge_succeeded_facts
+      `INSERT INTO request_merge_succeeded_facts
        VALUES ('merge-4', ?, 'develop', ?, 1, ?)`,
     ).run(projectId, NOW + 40, NOW + 40);
     expect(reconcileManagedReminders(db, NOW + 50)).toMatchObject({ fired: 1 });

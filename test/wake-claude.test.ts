@@ -64,7 +64,7 @@ describe("Claude wake executor", () => {
   beforeEach(() => { dir = fs.mkdtempSync("/tmp/mwake-"); });
   afterEach(() => { fs.rmSync(dir, { recursive: true, force: true }); });
 
-  it("posts the auth line then the user line from a child that exits without waiting on the socket", async () => {
+  it("posts the request line then the user line from a child that exits without waiting on the socket", async () => {
     const socket = path.join(dir, "inbox.sock");
     const spawned: Spawned[] = [];
     const inbox = fakeInbox(socket, spawned);
@@ -74,7 +74,7 @@ describe("Claude wake executor", () => {
       expect(result).toEqual({ ok: true, value: undefined });
       const [post] = await waitUntil(() => inbox.received.length === 1 && inbox.received, "the inbox to read the post");
       expect(post.split("\n").filter(Boolean).map(line => JSON.parse(line))).toEqual([
-        { type: "auth", token: TOKEN },
+        { type: "request", token: TOKEN },
         { type: "user", message: { role: "user", content: TEXT } },
       ]);
       expect(spawned).toHaveLength(1);

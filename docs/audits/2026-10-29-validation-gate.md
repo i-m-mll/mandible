@@ -11,7 +11,7 @@ The repair keeps tests for observable custody, qualification, capability, and re
 
 ## Validation
 
-- The auth worker passed 99 focused checks across six files; the CLI and preview worker passed 12 across two files.
+- The request worker passed 99 focused checks across six files; the CLI and preview worker passed 12 across two files.
 - `bun run check` and the backend, channel, and UI typechecks passed on the integrated branch.
 - The timed full default gate passed 423 of 423 files and 2,944 of 2,944 tests. Runner wall was 59.75 seconds, external elapsed time was 59.81 seconds, total charged occupancy was 580.69 seconds, and the slowest file occupied 18.62 seconds. The timing gate reported no violations and the checkout remained clean apart from this audit note.
 

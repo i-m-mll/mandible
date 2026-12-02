@@ -1,10 +1,10 @@
-import type { AuthChangeReport, DiffFilePair, GitChangeFile, GitFileObject } from "./contracts.js";
-import { authGitEnv, isUnbornBase, readCommitRefs } from "./auth-context.js";
+import type { RequestChangeReport, DiffFilePair, GitChangeFile, GitFileObject } from "./contracts.js";
+import { requestGitEnv, isUnbornBase, readCommitRefs } from "./request-context.js";
 import { childOutput } from "./child-observation.js";
 
 const OID = /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/;
 const MAX_TEXT_BYTES = 16 * 1024 * 1024;
-type Comparison = AuthChangeReport["comparison"];
+type Comparison = RequestChangeReport["comparison"];
 type PairResult = { ok: true; file: DiffFilePair } | { ok: false; status: 404 | 413; error: string };
 
 export function isGitObjectId(value: string): boolean {
@@ -13,7 +13,7 @@ export function isGitObjectId(value: string): boolean {
 
 function runGit(cwd: string, args: string[], input?: string): Promise<Buffer> {
   return childOutput("git", args, {
-    cwd, input, timeout: 5_000, maxBuffer: MAX_TEXT_BYTES, env: { ...authGitEnv(), GIT_NO_REPLACE_OBJECTS: "1" },
+    cwd, input, timeout: 5_000, maxBuffer: MAX_TEXT_BYTES, env: { ...requestGitEnv(), GIT_NO_REPLACE_OBJECTS: "1" },
   });
 }
 
@@ -48,7 +48,7 @@ export async function readGitFilePair(cwd: string, comparison: Pick<Comparison, 
 }
 
 function reviewRefs(requestId: string, comparison: Comparison) {
-  const root = `refs/mandible/auth-revisions/${requestId}/${comparison.base_sha}/${comparison.head_sha}`;
+  const root = `refs/mandible/request-revisions/${requestId}/${comparison.base_sha}/${comparison.head_sha}`;
   return [
     [`${root}/head`, comparison.head_sha],
     ...(!isUnbornBase(comparison.base_sha) ? [[`${root}/base`, comparison.base_sha]] : []),

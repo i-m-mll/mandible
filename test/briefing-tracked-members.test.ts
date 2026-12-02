@@ -1,8 +1,8 @@
 import { existsSync } from "node:fs";
 import path from "node:path";
 import { expect, it } from "vitest";
-import { computeAuthMergeReviewMetadata } from "../src/auth-context.js";
-import { AuthQueue } from "../src/auth-queue.js";
+import { computeRequestMergeReviewMetadata } from "../src/request-context.js";
+import { RequestQueue } from "../src/request-queue.js";
 import { setSetting } from "../src/client-auth/settings-kv.js";
 import type { Db } from "../src/db.js";
 import { createBriefingBundle, replaceBriefingBundleLayout, type BriefingBundleViewer } from "../src/feedback/briefing-bundles.js";
@@ -18,14 +18,14 @@ import Database from "../src/sqlite.js";
 import { createUser } from "../src/users/store.js";
 import { recordArtifactVersion } from "./helpers/artifact-http-write-fixtures.js";
 import {
-  AUTH_MERGE_REVIEW, createAuthCheckRepo, createNoopHookManager, git, registerWorkRepo, uniqueMissingPath, waitForStatus, writeFile,
-} from "./helpers/auth-queue-fixtures.js";
+  REQUEST_MERGE_REVIEW, createRequestCheckRepo, createNoopHookManager, git, registerWorkRepo, uniqueMissingPath, waitForStatus, writeFile,
+} from "./helpers/request-queue-fixtures.js";
 import { approveAsFixtureOperator, operatorCaller, fixtureOperatorSigning } from "./helpers/operator-signing-fixtures.js";
 import { runCli, startStubDaemon, type StubDaemon } from "./helpers/cli-process.js";
 import { migratedFileDb } from "./helpers/ledger-fixtures.js";
 
 function createConversionTransport(db: Db) {
-  const queue = new AuthQueue({ db, hookManager: createNoopHookManager(), backgroundMaintenance: false,
+  const queue = new RequestQueue({ db, hookManager: createNoopHookManager(), backgroundMaintenance: false,
     executor: async () => { throw new Error("A native Briefing conversion must not start a shell command"); } });
   const operator = createUser(db, { slug: "operator", kind: "human", display_name: "Operator" });
   setSetting(db, "user.operator_id", operator.id);
@@ -54,8 +54,8 @@ function commit(repo: string, subject: string) {
 }
 
 function seedMixedBriefingGroup(db: Db, viewer: BriefingBundleViewer) {
-  const firstRepo = createAuthCheckRepo();
-  const secondRepo = createAuthCheckRepo();
+  const firstRepo = createRequestCheckRepo();
+  const secondRepo = createRequestCheckRepo();
   const register = (projectKey: string, root: string) => {
     registerWorkRepo(db, root);
     const project = addProject(db, { project_key: projectKey });
@@ -114,7 +114,7 @@ function runAgentCli(daemon: StubDaemon, args: string[]) {
   return runCli(args, { env: { ...daemon.env, MANDIBLE_TOKEN: "agent", MANDIBLE_NO_KEYCHAIN_TOKEN: "1" } });
 }
 
-async function submitCrossProjectProposals(queue: AuthQueue, userId: string,
+async function submitCrossProjectProposals(queue: RequestQueue, userId: string,
   { firstRepo, secondRepo, source }: ReturnType<typeof seedMixedBriefingGroup>) {
   git(firstRepo, ["switch", "-c", "feature/review"]);
   git(firstRepo, ["mv", "shared.md", "renamed.md"]);
@@ -127,8 +127,8 @@ async function submitCrossProjectProposals(queue: AuthQueue, userId: string,
   const secondHead = commit(secondRepo, "Edit the second project's shared path");
   git(secondRepo, ["switch", "main"]);
   const submit = async (project: string, repo: string, merge_head_sha: string, depends_on_ids: string[] = []) => {
-    const { changeReport } = await computeAuthMergeReviewMetadata(repo, "main", "feature/review");
-    return queue.submit({ ...AUTH_MERGE_REVIEW, type: "merge", depends_on_ids, repo: project, cwd: repo, target_repo_root: repo,
+    const { changeReport } = await computeRequestMergeReviewMetadata(repo, "main", "feature/review");
+    return queue.submit({ ...REQUEST_MERGE_REVIEW, type: "merge", depends_on_ids, repo: project, cwd: repo, target_repo_root: repo,
       command: "mandible auth merge feature/review --into main", title: "Review instructions",
       base_branch: "main", head_branch: "feature/review", merge_head_sha, change_report: changeReport }, userId);
   };

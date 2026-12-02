@@ -49,7 +49,7 @@ import type {
   LedgerIssueDetailProject,
   LedgerIssueDetailWorkUnit,
   LedgerIssueDetailSession,
-  LedgerIssueDetailAuthRequest,
+  LedgerIssueDetailRequest,
   LedgerIssueDetailArtifactLink,
   LedgerIssueDetailAssociatedArtifact,
   LedgerIssueDetailProjection,
@@ -67,7 +67,7 @@ export type {
   LedgerIssueDetailProject,
   LedgerIssueDetailWorkUnit,
   LedgerIssueDetailSession,
-  LedgerIssueDetailAuthRequest,
+  LedgerIssueDetailRequest,
   LedgerIssueDetailArtifactLink,
   LedgerIssueDetailAssociatedArtifact,
   LedgerIssueDetailProjection,
@@ -210,9 +210,9 @@ export function buildLedgerIssueDetailProjectionWithProfile(
   const { workUnits, sessions } = stage === "initial"
     ? { workUnits: [], sessions: [] }
     : measure("work_units", () => listWorkUnitsWithHolders(db, issue.id, attributionResolver));
-  const authRequests = stage === "initial"
+  const requests = stage === "initial"
     ? []
-    : measure("auth_requests", () => listAuthRequests(db, issue.id, attributionResolver));
+    : measure("requests", () => listRequests(db, issue.id, attributionResolver));
   const timelinePartial = stage === "initial" && (options.commentLimit ?? 50) > 0 && comments.length >= (options.commentLimit ?? 50);
 
   const projection: LedgerIssueDetailProjection = {
@@ -246,7 +246,7 @@ export function buildLedgerIssueDetailProjectionWithProfile(
     dependency_warning: workMetadata.dependency_warning,
     work_units: workUnits,
     sessions,
-    auth_requests: authRequests,
+    requests: requests,
     associated_artifacts: associatedArtifacts,
     detail_stage: stage,
     timeline_partial: timelinePartial,
@@ -266,7 +266,7 @@ export function buildLedgerIssueDetailProjectionWithProfile(
             relationships: relationships.length,
             work_units: workUnits.length,
             sessions: sessions.length,
-            auth_requests: authRequests.length,
+            requests: requests.length,
             associated_artifacts: associatedArtifacts.length,
           },
         }
@@ -1036,27 +1036,27 @@ function sessionExternalNavigation(db: Db, conversationIds: readonly (string | n
   return projectConversationExternalNavigation(db, conversations);
 }
 
-function listAuthRequests(
+function listRequests(
   db: Db,
   issueId: string,
   attributionResolver: AttributionReadResolver,
-): LedgerIssueDetailAuthRequest[] {
-  if (!tableExists(db, "ledger_auth_issue_links") || !tableExists(db, "auth_requests")) return [];
+): LedgerIssueDetailRequest[] {
+  if (!tableExists(db, "ledger_request_issue_links") || !tableExists(db, "requests")) return [];
   return db.prepare(
-    `SELECT l.auth_request_id, l.link_type, l.source AS link_source,
+    `SELECT l.request_id, l.link_type, l.source AS link_source,
             l.created_at AS link_created_at, l.metadata_json AS link_metadata_json,
             ar.type, ar.title, ar.status, ar.repo, ar.base_branch, ar.head_branch,
             ar.created_at, ar.approved_at, ar.resolved_at, ar.skipped_at,
             ar.exit_code, ar.error, ar.requested_by_user_id,
             ar.approved_by_user_id, ar.execution_evidence_id
-     FROM ledger_auth_issue_links l
-     LEFT JOIN auth_requests ar ON ar.id = l.auth_request_id
+     FROM ledger_request_issue_links l
+     LEFT JOIN requests ar ON ar.id = l.request_id
      WHERE l.issue_id = ?
      ORDER BY ar.created_at DESC, l.created_at DESC`,
   ).all(issueId).map((row: unknown) => {
     const record = row as Record<string, unknown>;
     return {
-      id: String(record.auth_request_id ?? ""),
+      id: String(record.request_id ?? ""),
       type: stringOr(record.type, "merge"),
       title: stringOr(record.title, ""),
       status: stringOr(record.status, "unknown"),
@@ -1075,7 +1075,7 @@ function listAuthRequests(
         evidence_id: nullableString(record.execution_evidence_id),
       }),
       link_type: stringOr(record.link_type, "references"),
-      link_source: stringOr(record.link_source, "auth_queue"),
+      link_source: stringOr(record.link_source, "request_queue"),
       link_created_at: numberOrNull(record.link_created_at),
       metadata: parseJsonObject(stringOr(record.link_metadata_json, "{}")),
     };

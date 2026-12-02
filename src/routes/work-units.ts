@@ -27,7 +27,7 @@ import {
   normalizeWorkUnitSessionId,
   workUnitViews,
 } from "../work-unit-utils.js";
-import type { AuthQueue } from "../auth-queue.js";
+import type { RequestQueue } from "../request-queue.js";
 import type { ProviderTaskLivenessReader } from "../session-liveness.js";
 import type { WorkUnit } from "../contracts.js";
 import {
@@ -96,7 +96,7 @@ interface PatchInput {
   reason?: string;
   state?: string;
   assigned_session_id?: string | null;
-  auth_request_id?: string | null;
+  request_id?: string | null;
   provider?: string | null;
   provider_session_id?: string | null;
   ambient_identity?: unknown;
@@ -109,9 +109,9 @@ interface CustodyAssumeInput {
   target_session_id?: string | null;
 }
 
-/** Issue 72b00f8 — the narrow auth-queue surface custody approval needs. */
+/** Issue 72b00f8 — the narrow request-queue surface custody approval needs. */
 export interface WorkUnitRouteOptions {
-  authQueue?: Pick<AuthQueue, "submit" | "raiseNotice" | "reconcilePending">;
+  requestQueue?: Pick<RequestQueue, "submit" | "raiseNotice" | "reconcilePending">;
   /** Codex thread-writer lock reader for holder liveness; tests inject it. */
   readCodexTaskLiveness?: ProviderTaskLivenessReader;
 }
@@ -224,7 +224,7 @@ function resolveLedgerIssueId(
 /**
  * A work unit exists to deliver one ledger issue. Refuse, before anything is
  * written, a ref that names no issue or several, rather than creating a unit
- * that auth submission can never bind.
+ * that request submission can never bind.
  */
 function refuseUnresolvedIssue(
   db: ReturnType<typeof getDb>,
@@ -255,7 +255,7 @@ export function registerWorkUnitRoutes(
   options: WorkUnitRouteOptions = {},
 ): void {
   const db = getDb();
-  const raise_notice = options.authQueue ? (requestId: string) => options.authQueue!.raiseNotice(requestId) : null;
+  const raise_notice = options.requestQueue ? (requestId: string) => options.requestQueue!.raiseNotice(requestId) : null;
   /**
    * The Codex reader for this request's holder decisions, over lock scans made
    * for it. Taken before the handler reads anything else, so the decision and
@@ -305,8 +305,8 @@ export function registerWorkUnitRoutes(
       const changingKind = body.kind !== undefined && body.kind !== current.kind;
       const ancestry = current as typeof current & { parent_branch: string | null };
       const changingParent = body.parent_branch != null && body.parent_branch !== ancestry.parent_branch;
-      if (changingParent && (ancestry.parent_branch || current.auth_request_id)) {
-        sendJson(res, 409, { error: current.auth_request_id ? "Auth-bound work-unit ancestry cannot change." : "Existing parent branch conflicts with the requested parent." });
+      if (changingParent && (ancestry.parent_branch || current.request_id)) {
+        sendJson(res, 409, { error: current.request_id ? "Request-bound work-unit ancestry cannot change." : "Existing parent branch conflicts with the requested parent." });
         return;
       }
       let grant: CustodyGrant | null = null;
@@ -316,9 +316,9 @@ export function registerWorkUnitRoutes(
         grant = mutation.grant;
       }
       if (changingKind) {
-        if (current.auth_request_id || current.kind === "integration") {
-          sendJson(res, 409, { error: current.auth_request_id
-            ? "Auth-bound work-unit kind cannot change."
+        if (current.request_id || current.kind === "integration") {
+          sendJson(res, 409, { error: current.request_id
+            ? "Request-bound work-unit kind cannot change."
             : "Integration work units cannot be downgraded; their custody guards remain in force." });
           return;
         }
@@ -393,7 +393,7 @@ export function registerWorkUnitRoutes(
       const corrected = db.transaction(() => {
         if (updates.length > 0) {
           const guard = changingKind
-            ? " AND custody_generation = ? AND owner_user_id IS ? AND responsibility_session_id IS ? AND kind = ? AND auth_request_id IS NULL"
+            ? " AND custody_generation = ? AND owner_user_id IS ? AND responsibility_session_id IS ? AND kind = ? AND request_id IS NULL"
             : "";
           const changed = mutateWorkUnit(db, existing.id, () => db.prepare(`UPDATE work_units SET ${updates.join(", ")} WHERE id = ?${guard}`)
             .run(...params, existing.id, ...(changingKind ? [body.expected_generation, current.owner_user_id, current.responsibility_session_id, current.kind] : [])), attributionForRequest(db, req), custodyAuthorityPayload(grant));
@@ -488,7 +488,7 @@ export function registerWorkUnitRoutes(
   // POST /api/work-units/activate — mark as committed, update timestamps
   server.post("/api/work-units/activate", async (req, res) => {
     // Issue 52da308 — a commit on a branch returns its pending request now, not at the next read.
-    await options.authQueue?.reconcilePending();
+    await options.requestQueue?.reconcilePending();
     const body = readBody<ActivateInput>(req);
 
     if (!body.issue_id || typeof body.issue_id !== "string") {
@@ -877,9 +877,9 @@ export function registerWorkUnitRoutes(
       const mutation = custodyMutation(db, req, existing, body.expected_generation);
       if (!mutation.ok) { sendJson(res, mutation.status, mutation.refusal); return; }
       grant = mutation.grant;
-      if (existing.auth_request_id && ((body.state !== undefined && body.state !== existing.state) ||
-          ("auth_request_id" in body && body.auth_request_id !== existing.auth_request_id))) {
-        sendJson(res, 409, { error: "Auth-bound delivery state is owned by the auth lifecycle." });
+      if (existing.request_id && ((body.state !== undefined && body.state !== existing.state) ||
+          ("request_id" in body && body.request_id !== existing.request_id))) {
+        sendJson(res, 409, { error: "Request-bound delivery state is owned by the request lifecycle." });
         return;
       }
     }
@@ -915,9 +915,9 @@ export function registerWorkUnitRoutes(
       params.push(normalizeWorkUnitSessionId(body.assigned_session_id));
     }
 
-    if ("auth_request_id" in body) {
-      updates.push("auth_request_id = ?");
-      params.push(body.auth_request_id ?? null);
+    if ("request_id" in body) {
+      updates.push("request_id = ?");
+      params.push(body.request_id ?? null);
     }
 
     if (ambientIdentity) {
@@ -943,7 +943,7 @@ export function registerWorkUnitRoutes(
     const workUnit = mapRow(updatedRow);
     sendJson(res, 200, { ...workUnitViews([workUnit], sessionManager)[0], ...custodyAuthorityReply(db, grant) });
   }, { operation: { id: "patch:/api/work-units/:id", effects: ["ledger:write"], requestSchema: null, reportingCategory: "work_units" }, fileRpc: "allow",
-    refs: { params: { id: entityRefs.workUnit }, body: { auth_request_id: entityRefs.authRequest, assigned_session_id: entityRefs.session } } });
+    refs: { params: { id: entityRefs.workUnit }, body: { request_id: entityRefs.request, assigned_session_id: entityRefs.session } } });
 }
 
 /**
@@ -954,7 +954,7 @@ export function registerWorkUnitRoutes(
 function assignInitialCustody(db: ReturnType<typeof getDb>, workUnitId: string, actor: ResponsibilityActor): { ok: true } | { ok: false; error: string } {
   const row = db.prepare("SELECT * FROM work_units WHERE id = ?").get(workUnitId) as CustodyRow;
   if (row.custody_generation > 0 && custodyGate(db, row, actor).allowed) return { ok: true };
-  if (row.custody_generation > 0 || row.auth_request_id) return { ok: false, error: "Another session is responsible for this unit; only it, or a session it hands responsibility to, may change it." };
+  if (row.custody_generation > 0 || row.request_id) return { ok: false, error: "Another session is responsible for this unit; only it, or a session it hands responsibility to, may change it." };
   const holder = actorHolder(actor);
   db.prepare(`UPDATE work_units SET owner_user_id = ?, responsibility_session_id = ?, custody_generation = 1 WHERE id = ? AND custody_generation = 0`)
     .run(holder.user_id, holder.session_id, workUnitId);
@@ -978,7 +978,7 @@ function findExistingWorkUnit(
   const lookup = buildWorkUnitLookup(db, issueId, repoId);
   const candidates = db.prepare(`SELECT id, state, branch, ledger_issue_id, assigned_session_id
     FROM work_units WHERE ${lookup.identity} AND state IN ('open', 'committed')
-      ${branch ? "AND (branch = ? OR (branch IS NULL AND auth_request_id IS NULL))" : ""}`)
+      ${branch ? "AND (branch = ? OR (branch IS NULL AND request_id IS NULL))" : ""}`)
     .all(...lookup.params, ...(branch ? [branch] : [])) as ExistingWorkUnit[];
   const exact = branch ? candidates.filter(row => row.branch === branch) : candidates;
   const matches = exact.length ? exact : candidates;
@@ -1009,7 +1009,7 @@ type CustodyRow = {
   owner_user_id: string | null;
   responsibility_session_id: string | null;
   custody_generation: number;
-  auth_request_id: string | null;
+  request_id: string | null;
 };
 
 type CustodyMutation =

@@ -1,4 +1,4 @@
-import { authGitEnv } from "./auth-context.js";
+import { requestGitEnv } from "./request-context.js";
 import { childOutput } from "./child-observation.js";
 import type { Signed } from "./operator-signing/authority.js";
 
@@ -89,7 +89,7 @@ export function commitTime(at: number): CommitInput["time"] {
 /** The message `git merge <branch>` would write in `cwd`, which is on the target branch. */
 export async function defaultMergeMessage(cwd: string, head: string, branch: string): Promise<string> {
   const message = await childOutput("git", ["fmt-merge-msg"], {
-    cwd, encoding: "utf8", timeout: 5_000, env: authGitEnv(), input: `${head}\t\tbranch '${branch}' of .\n`,
+    cwd, encoding: "utf8", timeout: 5_000, env: requestGitEnv(), input: `${head}\t\tbranch '${branch}' of .\n`,
   });
   return `${message.replace(/\n+$/, "")}\n`;
 }
@@ -97,7 +97,7 @@ export async function defaultMergeMessage(cwd: string, head: string, branch: str
 /** Write the signed object into the repository. No ref is changed. */
 export async function writeCommitObject(cwd: string, object: Buffer): Promise<string> {
   const sha = (await childOutput("git", ["hash-object", "-t", "commit", "-w", "--stdin"], {
-    cwd, encoding: "utf8", timeout: 5_000, env: authGitEnv(), input: object,
+    cwd, encoding: "utf8", timeout: 5_000, env: requestGitEnv(), input: object,
   })).trim();
   if (!SHA.test(sha)) throw new Error("git hash-object did not return an object id.");
   return sha;

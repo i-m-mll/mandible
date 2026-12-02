@@ -6,13 +6,13 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { type Db } from "../src/db.js";
 import { systemAction } from "../src/identity/resolver.js";
 import {
-  applyAuthRequestLedgerCompletion,
-  linkAuthRequestToLedgerIssue,
+  applyRequestLedgerCompletion,
+  linkRequestToLedgerIssue,
   linkWorkUnitToLedgerIssue,
-  recordAuthRequestMergeSucceededFact,
+  recordRequestMergeSucceededFact,
   resolveOperationalIssueRef,
   runOperationalLinkBackfill,
-  syncAuthRequestLedgerLinks,
+  syncRequestLedgerLinks,
 } from "../src/ledger/operational-links.js";
 import { resolveProjectForCheckout } from "../src/ledger/projects.js";
 import { LedgerStore } from "../src/ledger/store.js";
@@ -69,7 +69,7 @@ function insertWorkUnit(id: string, issueId: string, repoId: string): void {
   ).run(id, issueId, repoId, `feature/${id}`, Date.now());
 }
 
-function insertAuthRequest(input: {
+function insertRequest(input: {
 	  id: string;
 	  repo: string;
 	  issueReferences?: string[] | null;
@@ -80,7 +80,7 @@ function insertAuthRequest(input: {
 }): void {
   const now = Date.now();
 	db.prepare(
-	  `INSERT INTO auth_requests (
+	  `INSERT INTO requests (
 	      id, type, command, title, repo, commit_message,
 	      issue_references, issue_closures, issue_ids, issues,
 	      execution_mode, status, created_at, updated_at, expires_at, output
@@ -103,73 +103,73 @@ function insertAuthRequest(input: {
 describe("ledger operational links", () => {
   it("records one request-scoped merge success fact without issue links and on retry", async () => {
     const project = createProject("unlinked");
-    insertAuthRequest({ id: "auth_unlinked", repo: project.checkout.root });
+    insertRequest({ id: "request_unlinked", repo: project.checkout.root });
     db.prepare(
-      `UPDATE auth_requests
+      `UPDATE requests
           SET status = 'completed', exit_code = 0, resolved_at = 12345,
               updated_at = 12345, base_branch = 'develop',
               commit_message_digest = ?
         WHERE id = ?`,
-    ).run("a".repeat(64), "auth_unlinked");
+    ).run("a".repeat(64), "request_unlinked");
 
     const input = {
-      auth_request_id: "auth_unlinked",
+      request_id: "request_unlinked",
       repo_ref: project.checkout.root,
     };
-    (await recordAuthRequestMergeSucceededFact(db, input.auth_request_id));
-    (await recordAuthRequestMergeSucceededFact(db, input.auth_request_id));
+    (await recordRequestMergeSucceededFact(db, input.request_id));
+    (await recordRequestMergeSucceededFact(db, input.request_id));
 
     expect(db.prepare(
-      `SELECT auth_request_id, project_id, base_branch, completed_at, canonical_message
-         FROM auth_request_merge_succeeded_facts`,
+      `SELECT request_id, project_id, base_branch, completed_at, canonical_message
+         FROM request_merge_succeeded_facts`,
     ).all()).toEqual([{
-      auth_request_id: "auth_unlinked",
+      request_id: "request_unlinked",
       project_id: project.project.id,
       base_branch: "develop",
       completed_at: 12345,
       canonical_message: 1,
     }]);
     expect(new LedgerStore(db).listEvents({
-      entity_type: "auth_request",
-      entity_id: "auth_unlinked",
+      entity_type: "request",
+      entity_id: "request_unlinked",
     })).toEqual([]);
-    db.prepare("DELETE FROM auth_requests WHERE id = ?").run("auth_unlinked");
+    db.prepare("DELETE FROM requests WHERE id = ?").run("request_unlinked");
     expect(db.prepare(
-      "SELECT COUNT(*) AS count FROM auth_request_merge_succeeded_facts WHERE auth_request_id = ?",
-    ).get("auth_unlinked")).toEqual({ count: 1 });
+      "SELECT COUNT(*) AS count FROM request_merge_succeeded_facts WHERE request_id = ?",
+    ).get("request_unlinked")).toEqual({ count: 1 });
   });
 
   it("keeps one merge success fact while preserving per-linked-issue completion events", async () => {
     const project = createProject("multi-linked");
     const first = createIssue(project.project.id, "first11");
     const second = createIssue(project.project.id, "second2");
-    insertAuthRequest({
-      id: "auth_multi",
+    insertRequest({
+      id: "request_multi",
       repo: project.checkout.root,
       issueClosures: ["first11", "second2"],
     });
     db.prepare(
-      `UPDATE auth_requests
+      `UPDATE requests
           SET status = 'completed', exit_code = 0, resolved_at = 23456,
               updated_at = 23456, base_branch = 'main'
         WHERE id = ?`,
-    ).run("auth_multi");
+    ).run("request_multi");
 
-    (await recordAuthRequestMergeSucceededFact(db, "auth_multi"));
-    await applyAuthRequestLedgerCompletion(db, {
-      auth_request_id: "auth_multi",
+    (await recordRequestMergeSucceededFact(db, "request_multi"));
+    await applyRequestLedgerCompletion(db, {
+      request_id: "request_multi",
       repo_ref: project.checkout.root,
       issue_closures: ["first11", "second2"],
     });
 
     expect(db.prepare(
-      "SELECT COUNT(*) AS count FROM auth_request_merge_succeeded_facts WHERE auth_request_id = ?",
-    ).get("auth_multi")).toEqual({ count: 1 });
+      "SELECT COUNT(*) AS count FROM request_merge_succeeded_facts WHERE request_id = ?",
+    ).get("request_multi")).toEqual({ count: 1 });
     expect(db.prepare(
       `SELECT COUNT(*) AS count FROM ledger_events
-        WHERE entity_type = 'auth_request' AND entity_id = ?
-          AND event_type = 'auth_request.completed'`,
-    ).get("auth_multi")).toEqual({ count: 2 });
+        WHERE entity_type = 'request' AND entity_id = ?
+          AND event_type = 'request.completed'`,
+    ).get("request_multi")).toEqual({ count: 2 });
     expect(new LedgerStore(db).getIssue(first.id).status).toBe("closed");
     expect(new LedgerStore(db).getIssue(second.id).status).toBe("closed");
   });
@@ -205,13 +205,13 @@ describe("ledger operational links", () => {
     expect(resolveOperationalIssueRef(db, "missing9", home.checkout.root)).toEqual({ ok: false, error: "not_found" });
   });
 
-  it("links work units and auth requests to canonical ledger issues", () => {
+  it("links work units and requests to canonical ledger issues", () => {
     const project = createProject("repo");
     const issue = createIssue(project.project.id, "abc1234");
     insertWorkUnit("wu_1", "abc1234", project.checkout.root);
     insertSession("sess_1");
-    insertAuthRequest({
-      id: "auth_1",
+    insertRequest({
+      id: "request_1",
       repo: project.checkout.root,
       issueIds: ["abc1234"],
       commitMessage: "Merge work\n\nMandible-Issue: abc1234\n",
@@ -222,31 +222,31 @@ describe("ledger operational links", () => {
       issue_ref: "abc1234",
       repo_ref: project.checkout.root,
     });
-	const authResults = syncAuthRequestLedgerLinks(db, {
-	  auth_request_id: "auth_1",
+	const requestResults = syncRequestLedgerLinks(db, {
+	  request_id: "request_1",
 	  repo_ref: project.checkout.root,
 	  issue_references: ["abc1234"],
 	  commit_message: "Merge work\n\nMandible-Issue: abc1234\n",
     });
 
     expect(workResult).toMatchObject({ ok: true, issue_id: issue.id });
-    expect(authResults).toHaveLength(1);
-    expect(authResults[0]).toMatchObject({ ok: true, issue_id: issue.id });
+    expect(requestResults).toHaveLength(1);
+    expect(requestResults[0]).toMatchObject({ ok: true, issue_id: issue.id });
     expect(
       db.prepare("SELECT ledger_issue_id FROM work_units WHERE id = 'wu_1'").get(),
     ).toEqual({ ledger_issue_id: issue.id });
 	expect(
-	  db.prepare("SELECT issue_id, link_type FROM ledger_auth_issue_links WHERE auth_request_id = 'auth_1'").get(),
+	  db.prepare("SELECT issue_id, link_type FROM ledger_request_issue_links WHERE request_id = 'request_1'").get(),
 	).toEqual({ issue_id: issue.id, link_type: "references" });
   });
 
-  it("ignores all issue-looking text in auth commit messages", () => {
+  it("ignores all issue-looking text in request commit messages", () => {
     const project = createProject("trailers");
     const referenced = createIssue(project.project.id, "abc1234");
     const closed = createIssue(project.project.id, "def5678");
     createIssue(project.project.id, "badcafe", "Legacy generic issue");
-    insertAuthRequest({
-      id: "auth_trailers",
+    insertRequest({
+      id: "request_trailers",
       repo: project.checkout.root,
       commitMessage: [
         "Merge work",
@@ -259,8 +259,8 @@ describe("ledger operational links", () => {
       ].join("\n"),
     });
 
-    const results = syncAuthRequestLedgerLinks(db, {
-      auth_request_id: "auth_trailers",
+    const results = syncRequestLedgerLinks(db, {
+      request_id: "request_trailers",
       repo_ref: project.checkout.root,
       commit_message: [
         "Merge work",
@@ -274,7 +274,7 @@ describe("ledger operational links", () => {
     });
 
     expect(results).toEqual([]);
-    expect(db.prepare("SELECT * FROM ledger_auth_issue_links WHERE auth_request_id = 'auth_trailers'").all()).toEqual([]);
+    expect(db.prepare("SELECT * FROM ledger_request_issue_links WHERE request_id = 'request_trailers'").all()).toEqual([]);
   });
 
   it("backfills legacy operational rows and persists unresolved mismatches", () => {
@@ -305,30 +305,30 @@ describe("ledger operational links", () => {
     ).toEqual({ count: 1 });
   });
 
-  it("closes only explicitly resolving auth links when an auth request completes", async () => {
+  it("closes only explicitly resolving request links when a request completes", async () => {
     const project = createProject("repo");
     const resolvedIssue = createIssue(project.project.id, "done123", "Resolved issue");
     const referencedIssue = createIssue(project.project.id, "note123", "Referenced issue");
-    insertAuthRequest({
-      id: "auth_2",
+    insertRequest({
+      id: "request_2",
       repo: project.checkout.root,
       issueClosures: ["done123"],
     });
     db.prepare(
-      `UPDATE auth_requests
+      `UPDATE requests
           SET status = 'completed', exit_code = 0, resolved_at = 34567,
               updated_at = 34567, base_branch = 'main'
         WHERE id = ?`,
-    ).run("auth_2");
-    linkAuthRequestToLedgerIssue(db, {
-      auth_request_id: "auth_2",
+    ).run("request_2");
+    linkRequestToLedgerIssue(db, {
+      request_id: "request_2",
       issue_ref: "note123",
       repo_ref: project.checkout.root,
       link_type: "references",
     });
 
-    const results = await applyAuthRequestLedgerCompletion(db, {
-      auth_request_id: "auth_2",
+    const results = await applyRequestLedgerCompletion(db, {
+      request_id: "request_2",
       repo_ref: project.checkout.root,
       issue_closures: ["done123"],
       merge_output: 'MANDIBLE_MERGE_RESULT {"merge_sha":"abc123def4567890","declared_issues":["done123"],"auto_close_issues":[]}',
@@ -348,14 +348,14 @@ describe("ledger operational links", () => {
         .listEvents({ entity_type: "issue", entity_id: resolvedIssue.id })
         .some((event) => (
           event.event_type === "issue.closed" &&
-          event.source === "auth_queue" &&
+          event.source === "request_queue" &&
           /^[0-9a-f]{64}$/.test(event.id)
         )),
     ).toBe(true);
     expect(
       new LedgerStore(db)
-        .listEvents({ entity_type: "auth_request", entity_id: "auth_2" })
-        .some((event) => event.event_type === "auth_request.completed"),
+        .listEvents({ entity_type: "request", entity_id: "request_2" })
+        .some((event) => event.event_type === "request.completed"),
     ).toBe(true);
     expect(
       db.prepare("SELECT commit_sha FROM issue_resolutions WHERE issue_id = ?").get("done123"),
@@ -373,8 +373,8 @@ describe("ledger operational links", () => {
       .listEvents({ entity_type: "issue", entity_id: resolvedIssue.id })
       .filter((event) => event.event_type === "issue.closed");
     const completedEvent = new LedgerStore(db)
-      .listEvents({ entity_type: "auth_request", entity_id: "auth_2" })
-      .find((event) => event.event_type === "auth_request.completed");
+      .listEvents({ entity_type: "request", entity_id: "request_2" })
+      .find((event) => event.event_type === "request.completed");
     expect(completedEvent).toBeDefined();
     expect(completedEvent!.occurred_at).toBeLessThanOrEqual(timelineEvents[0].occurred_at);
   });
@@ -382,13 +382,13 @@ describe("ledger operational links", () => {
   it("ignores retired automatic-closure metadata", async () => {
     const project = createProject("repo");
     const resolvedIssue = createIssue(project.project.id, "done789", "Trailer issue");
-    insertAuthRequest({
-      id: "auth_3",
+    insertRequest({
+      id: "request_3",
       repo: project.checkout.root,
     });
 
-    await applyAuthRequestLedgerCompletion(db, {
-      auth_request_id: "auth_3",
+    await applyRequestLedgerCompletion(db, {
+      request_id: "request_3",
       repo_ref: project.checkout.root,
       merge_output: 'MANDIBLE_MERGE_RESULT {"merge_sha":"fed456abc1237890","declared_issues":[],"auto_close_issues":["done789"]}',
     });
@@ -398,8 +398,8 @@ describe("ledger operational links", () => {
     });
     expect(
       db.prepare(
-        "SELECT link_type FROM ledger_auth_issue_links WHERE auth_request_id = ? AND issue_id = ?",
-      ).get("auth_3", resolvedIssue.id),
+        "SELECT link_type FROM ledger_request_issue_links WHERE request_id = ? AND issue_id = ?",
+      ).get("request_3", resolvedIssue.id),
     ).toBeUndefined();
     expect(
       db.prepare("SELECT COUNT(*) AS count FROM ledger_comments WHERE issue_id = ?")
@@ -407,25 +407,25 @@ describe("ledger operational links", () => {
     ).toEqual({ count: 0 });
   });
 
-  it("does not replay an old auth closure after an issue is reopened", async () => {
+  it("does not replay an old request closure after an issue is reopened", async () => {
     const project = createProject("repo");
     const resolvedIssue = createIssue(project.project.id, "oldbug1", "Reopened issue");
     const store = new LedgerStore(db);
-    insertAuthRequest({
-      id: "auth_replay",
+    insertRequest({
+      id: "request_replay",
       repo: project.checkout.root,
       issues: ["oldbug1"],
     });
 
-    await applyAuthRequestLedgerCompletion(db, {
-      auth_request_id: "auth_replay",
+    await applyRequestLedgerCompletion(db, {
+      request_id: "request_replay",
       repo_ref: project.checkout.root,
       issues: ["oldbug1"],
     });
     const resolvedAt = Date.now();
     db.prepare(
-      "UPDATE auth_requests SET status = 'completed', resolved_at = ?, updated_at = ?, exit_code = 0 WHERE id = ?",
-    ).run(resolvedAt, resolvedAt, "auth_replay");
+      "UPDATE requests SET status = 'completed', resolved_at = ?, updated_at = ?, exit_code = 0 WHERE id = ?",
+    ).run(resolvedAt, resolvedAt, "request_replay");
 
     await waitUntil(() => Date.now() > resolvedAt, "the clock to pass the resolution time", 1);
     store.setIssueStatus(
@@ -441,8 +441,8 @@ describe("ledger operational links", () => {
 
     expect(reopenedAt).toBeGreaterThan(resolvedAt);
 
-    await applyAuthRequestLedgerCompletion(db, {
-      auth_request_id: "auth_replay",
+    await applyRequestLedgerCompletion(db, {
+      request_id: "request_replay",
       repo_ref: project.checkout.root,
       issues: ["oldbug1"],
     });

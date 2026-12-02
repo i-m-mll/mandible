@@ -80,7 +80,7 @@ export interface RequestLike {
   // is unauthenticated. Downstream attribution wiring consumes this; the gate
   // itself performs authentication only, not authorization.
   client_identity?: ResolvedClientIdentity | null;
-  /** Classified auth failure; raw bearer material is never exposed to routes. */
+  /** Classified request failure; raw bearer material is never exposed to routes. */
   /** Aborts when the underlying HTTP client disconnects before a response completes. */
   signal?: AbortSignal;
   target_instance_id?: string | null;
@@ -271,6 +271,7 @@ interface CompiledRoute {
   path: string;
   regex: RegExp;
   paramNames: string[];
+  rank: number[];
   handler: RouteHandler;
   options: RouteOptions;
 }
@@ -287,6 +288,20 @@ function compileRoute(pattern: string): { regex: RegExp; paramNames: string[] } 
     return name ? "([^/]+)" : "(.+)";
   });
   return { regex: new RegExp(`^${regexStr}$`), paramNames };
+}
+
+// Routes are kept in match order, which the operation catalog also carries: per
+// segment a literal outranks a parameter, which outranks a trailing wildcard, so
+// registration order never decides which route serves a path.
+function routeRank(pattern: string): number[] {
+  return pattern.split("/").filter(Boolean).map(segment => segment.startsWith("*") ? 2 : segment.startsWith(":") ? 1 : 0);
+}
+
+function compareRank(a: readonly number[], b: readonly number[]): number {
+  for (let i = 0; i < Math.min(a.length, b.length); i++) {
+    if (a[i] !== b[i]) return a[i] - b[i];
+  }
+  return 0;
 }
 
 class HttpResponse implements ResponseLike {
@@ -447,7 +462,9 @@ export class Router implements RouteRegistrar {
       throw new Error(`Incomplete operation descriptor: ${method} ${path}`);
     }
     const { regex, paramNames } = compileRoute(path);
-    this.routes.push({ method, path, regex, paramNames, handler, options });
+    const route = { method, path, regex, paramNames, rank: routeRank(path), handler, options };
+    const after = this.routes.findIndex(existing => compareRank(route.rank, existing.rank) < 0);
+    this.routes.splice(after < 0 ? this.routes.length : after, 0, route);
   }
 
   resolveFileRpcPolicy(method: string, requestUrl: string): boolean {

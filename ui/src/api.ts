@@ -29,7 +29,7 @@ export type {
   RepoCompareMode, RepoCompareRequest, RepoCompareResult,
 } from '../../src/repo-scanner';
 import type { RepoBranchLinks } from '../../src/repo-links';
-export type { RepoBranchLinks, RepoLinkedAuthRequest, RepoLinkedIssue, RepoLinkedSession } from '../../src/repo-links';
+export type { RepoBranchLinks, RepoLinkedRequest, RepoLinkedIssue, RepoLinkedSession } from '../../src/repo-links';
 import type { EntityKind } from '../../src/app-routes';
 export type { SessionDescendant, SessionSummary } from '../../src/contracts';
 export type {
@@ -62,7 +62,7 @@ import type {
   ArtifactDraftWriteResult as ContractArtifactDraftPublishResult,
   ArtifactDraftRecord as ContractArtifactDraftRecord,
   ArtifactVersionRecord as ContractArtifactVersionRecord,
-  AuthRequestAction as ContractAuthRequestAction,
+  RequestAction as ContractRequestAction,
   Conversation as ContractConversation,
   ConversationChild as ContractConversationChild,
   ConversationPositionWindow as ContractConversationPositionWindow,
@@ -115,7 +115,7 @@ export type {
   SeedSpaceRequest,
   SeedSpaceResult,
 } from '../../src/contracts';
-export type AuthRequestAction = ContractAuthRequestAction;
+export type RequestAction = ContractRequestAction;
 
 export type InstanceInfo = {
   role: 'main' | 'preview' | 'dev' | 'test';
@@ -765,11 +765,11 @@ export function invalidateDashboardApiCacheForEvent(type: string, data?: unknown
     invalidateApiGetCache('/api/console/sessions');
     invalidateApiGetCache('/api/conversations');
     invalidateCrossEntityProjections(type, data);
-  } else if (type.startsWith('auth:')) {
-    invalidateApiGetCache('/api/auth/');
-    if (type !== 'auth:output') invalidateCrossEntityProjections(type, data);
-    if (type === DOMAIN_EVENTS.AUTH_NEW || type === DOMAIN_EVENTS.AUTH_UPDATED
-      || type === DOMAIN_EVENTS.AUTH_MERGED || type === DOMAIN_EVENTS.AUTH_RESOLVED || type === DOMAIN_EVENTS.AUTH_FINALIZED) {
+  } else if (type.startsWith('request:')) {
+    invalidateApiGetCache('/api/requests/');
+    if (type !== 'request:output') invalidateCrossEntityProjections(type, data);
+    if (type === DOMAIN_EVENTS.REQUEST_NEW || type === DOMAIN_EVENTS.REQUEST_UPDATED
+      || type === DOMAIN_EVENTS.REQUEST_MERGED || type === DOMAIN_EVENTS.REQUEST_RESOLVED || type === DOMAIN_EVENTS.REQUEST_FINALIZED) {
       const sidebar = queryClient.getQueryData<BriefingSidebarSnapshot>(browserResourceKeys.briefingSidebar);
       if (sidebar?.groups.some(group => group.current?.layout.some(entry => entry.kind === 'tracked'
         || (entry.kind === 'subgroup' && entry.members?.some(member => member.kind === 'tracked'))))) {
@@ -839,15 +839,15 @@ export async function patchSession(sessionId: string, body: Record<string, unkno
   return parseMaybeJson(response);
 }
 
-export async function refreshAuthQueue<T>(signal?: AbortSignal): Promise<T[]> {
-  invalidateApiGetCache((key) => key === cacheKeyForGet('/api/auth/queue'));
-  const payload = await cachedApiGetJson<ApiList<T>>('/api/auth/queue', { ...WARMED_ROUTE_GET_OPTIONS, signal });
+export async function refreshRequestQueue<T>(signal?: AbortSignal): Promise<T[]> {
+  invalidateApiGetCache((key) => key === cacheKeyForGet('/api/requests/queue'));
+  const payload = await cachedApiGetJson<ApiList<T>>('/api/requests/queue', { ...WARMED_ROUTE_GET_OPTIONS, signal });
   return normalizeList(payload);
 }
 
-export async function getAuthHistory<T>(limit?: number): Promise<T[]> {
+export async function getRequestHistory<T>(limit?: number): Promise<T[]> {
   const query = limit != null ? `?limit=${limit}` : '';
-  const payload = await cachedApiGetJson<ApiList<T>>(`/api/auth/history${query}`, WARMED_ROUTE_GET_OPTIONS);
+  const payload = await cachedApiGetJson<ApiList<T>>(`/api/requests/history${query}`, WARMED_ROUTE_GET_OPTIONS);
   return normalizeList(payload);
 }
 
@@ -878,136 +878,136 @@ export async function resolveEntityRoute(kind: EntityKind, ref: string, signal?:
 
 // Bug: 0de95bf — history list rows omit diff/spec/output body blobs; the
 // detail route serves the full body, fetched when a request is selected.
-export async function getAuthRequestDetail(requestId: string): Promise<Record<string, unknown> | null> {
-  const response = await apiGet(`/api/auth/request/${encodeURIComponent(requestId)}`);
+export async function getRequestDetail(requestId: string): Promise<Record<string, unknown> | null> {
+  const response = await apiGet(`/api/requests/${encodeURIComponent(requestId)}`);
   const payload = await parseMaybeJson(response);
   return payload && typeof payload === 'object' ? (payload as Record<string, unknown>) : null;
 }
 
-export async function getAuthDiffFile(requestId: string, index: number, signal?: AbortSignal, against?: string, round?: string, revision?: string): Promise<DiffFilePair> {
+export async function getRequestDiffFile(requestId: string, index: number, signal?: AbortSignal, against?: string, round?: string, revision?: string): Promise<DiffFilePair> {
   const query = new URLSearchParams();
   if (against) query.set('against', against);
   if (round) query.set('round', round);
   if (revision) query.set('revision', revision);
-  const response = await apiGet(`/api/auth/request/${encodeURIComponent(requestId)}/files/${index}${query.size ? `?${query}` : ''}`, { signal });
+  const response = await apiGet(`/api/requests/${encodeURIComponent(requestId)}/files/${index}${query.size ? `?${query}` : ''}`, { signal });
   return await response.json() as DiffFilePair;
 }
 
-export async function openAuthFileInEditor(requestId: string, path: string): Promise<void> {
-  await apiPost(`/api/auth/request/${encodeURIComponent(requestId)}/open-in-editor`, { path });
+export async function openRequestFileInEditor(requestId: string, path: string): Promise<void> {
+  await apiPost(`/api/requests/${encodeURIComponent(requestId)}/open-in-editor`, { path });
 }
 
-export type AuthReviewPrecondition = { expected_revision: number | null; expected_custody_generation: number };
-export type AuthReviewProjection = RequestReview & {
-  precondition: AuthReviewPrecondition;
+export type RequestReviewPrecondition = { expected_revision: number | null; expected_custody_generation: number };
+export type RequestReviewProjection = RequestReview & {
+  precondition: RequestReviewPrecondition;
   status: string;
   proof_digest: string;
   review_candidate_blocker: string | null;
 };
-export async function getAuthReview(requestId: string, signal?: AbortSignal): Promise<AuthReviewProjection> {
-  const response = await apiGet(`/api/auth/request/${encodeURIComponent(requestId)}/review`, { signal });
+export async function getRequestReview(requestId: string, signal?: AbortSignal): Promise<RequestReviewProjection> {
+  const response = await apiGet(`/api/requests/${encodeURIComponent(requestId)}/review`, { signal });
   return await response.json();
 }
 
-export async function getAuthReviewComparison(requestId: string, target: { kind: 'against' | 'revision'; id: string }, signal: AbortSignal) {
-  const response = await apiGet(`/api/auth/request/${encodeURIComponent(requestId)}/review/changes?${target.kind}=${encodeURIComponent(target.id)}`, { signal });
-  return await response.json() as import('../../src/contracts').AuthChangeReport;
+export async function getRequestReviewComparison(requestId: string, target: { kind: 'against' | 'revision'; id: string }, signal: AbortSignal) {
+  const response = await apiGet(`/api/requests/${encodeURIComponent(requestId)}/review/changes?${target.kind}=${encodeURIComponent(target.id)}`, { signal });
+  return await response.json() as import('../../src/contracts').RequestChangeReport;
 }
 
-export async function annotateAuthReview(requestId: string, precondition: AuthReviewPrecondition,
+export async function annotateRequestReview(requestId: string, precondition: RequestReviewPrecondition,
   document_binding_id: string, mutation: ReviewAnnotationMutation): Promise<void> {
-  await apiPost(`/api/auth/request/${encodeURIComponent(requestId)}/review/annotations`, { ...precondition, document_binding_id, mutation });
+  await apiPost(`/api/requests/${encodeURIComponent(requestId)}/review/annotations`, { ...precondition, document_binding_id, mutation });
 }
 
-export async function answerAuthReview(requestId: string, review: AuthReviewProjection, directive_key: string,
+export async function answerRequestReview(requestId: string, review: RequestReviewProjection, directive_key: string,
   mutation: import('../../src/feedback/request-review').NarrativeAnswerMutation): Promise<void> {
-  await apiPost(`/api/auth/request/${encodeURIComponent(requestId)}/review/answers`, {
+  await apiPost(`/api/requests/${encodeURIComponent(requestId)}/review/answers`, {
     ...review.precondition, round_id: review.round.id, directive_key, mutation,
   });
 }
 
-export async function mutateAuthReviewThread(requestId: string, precondition: AuthReviewPrecondition,
+export async function mutateRequestReviewThread(requestId: string, precondition: RequestReviewPrecondition,
   comment_id: string, mutation: import('../../src/feedback/review-types').ReviewThreadMutation): Promise<void> {
-  await apiPost(`/api/auth/request/${encodeURIComponent(requestId)}/review/thread-events`, { ...precondition, comment_id, mutation });
+  await apiPost(`/api/requests/${encodeURIComponent(requestId)}/review/thread-events`, { ...precondition, comment_id, mutation });
 }
 
-export async function mutateAuthReviewDraft(requestId: string, review: AuthReviewProjection, path: string,
+export async function mutateRequestReviewDraft(requestId: string, review: RequestReviewProjection, path: string,
   expected_generation: number, mutation: ReviewDraftMutation): Promise<RequestReviewDraft> {
-  const response = await apiPost(`/api/auth/request/${encodeURIComponent(requestId)}/review/drafts`, {
+  const response = await apiPost(`/api/requests/${encodeURIComponent(requestId)}/review/drafts`, {
     ...review.precondition, round_id: review.round.id, path, expected_generation, mutation,
   });
   return await response.json();
 }
 
-export type AuthApprovalReview = {
+export type RequestApprovalReview = {
   proof_digest: string; round_id: string; annotation_event_ids: string[]; answer_event_ids?: string[];
 };
 
-export type ShownAuthApproval = { revision: number | null; review: AuthApprovalReview };
+export type ShownRequestApproval = { revision: number | null; review: RequestApprovalReview };
 
-export function authApprovalReview(review: AuthReviewProjection): AuthApprovalReview {
+export function requestApprovalReview(review: RequestReviewProjection): RequestApprovalReview {
   return { proof_digest: review.proof_digest, round_id: review.round.id,
     annotation_event_ids: review.active_annotation_event_ids, answer_event_ids: review.active_answer_event_ids };
 }
 
-export async function freezeAuthReview(requestId: string, review: AuthReviewProjection, draft_snapshot: ReviewDraftStamp[]): Promise<void> {
-  await apiPost(`/api/auth/request/${encodeURIComponent(requestId)}/review/freeze`, {
-    ...review.precondition, ...authApprovalReview(review), draft_snapshot,
+export async function freezeRequestReview(requestId: string, review: RequestReviewProjection, draft_snapshot: ReviewDraftStamp[]): Promise<void> {
+  await apiPost(`/api/requests/${encodeURIComponent(requestId)}/review/freeze`, {
+    ...review.precondition, ...requestApprovalReview(review), draft_snapshot,
   });
 }
 
 /** Signed: the response waits for the Touch ID match, and aborting `signal` closes the sheet. */
-export async function returnAuthReview(requestId: string, review: AuthReviewProjection, reason: string,
+export async function returnRequestReview(requestId: string, review: RequestReviewProjection, reason: string,
   draft_snapshot: ReviewDraftStamp[], signal?: AbortSignal): Promise<void> {
-  await apiPost(`/api/auth/request/${encodeURIComponent(requestId)}/return`, {
-    ...review.precondition, ...authApprovalReview(review), reason, draft_snapshot,
+  await apiPost(`/api/requests/${encodeURIComponent(requestId)}/return`, {
+    ...review.precondition, ...requestApprovalReview(review), reason, draft_snapshot,
   }, signal);
 }
 
 type RequestResponsibilitySnapshot = {
   owner_user_id: string | null; responsibility_session_id: string | null; custody_generation: number;
 };
-export async function changeAuthResponsibility(requestId: string, action: 'assume' | 'release' | 'withdraw',
+export async function changeRequestResponsibility(requestId: string, action: 'assume' | 'release' | 'withdraw',
   detail: Record<string, unknown>, reason: string): Promise<void> {
   const owner = detail.responsibility as RequestResponsibilitySnapshot;
   const events = detail.lifecycle_events as Array<{ revision: number }>;
   const workUnitId = detail.custody_work_unit_id as string | null;
   const body = { reason, expected_generation: owner.custody_generation,
     expected_revision: events.at(-1)?.revision, expected_custody_generation: owner.custody_generation };
-  const url = action === 'withdraw' ? `/api/auth/request/${encodeURIComponent(requestId)}/withdraw`
+  const url = action === 'withdraw' ? `/api/requests/${encodeURIComponent(requestId)}/withdraw`
     : workUnitId ? action === 'assume' ? `/api/work-units/${encodeURIComponent(workUnitId)}/custody/assume` : '/api/work-units/release'
-    : `/api/auth/request/${encodeURIComponent(requestId)}/responsibility/${action}`;
+    : `/api/requests/${encodeURIComponent(requestId)}/responsibility/${action}`;
   const response = await apiPost(url, { ...body, ...(workUnitId && action === 'release' ? { id: workUnitId } : {}) });
   if (!response.ok) throw new Error((await response.json()).error ?? 'Responsibility changed; refresh and retry.');
 }
 
-export async function getAuthRequestActions(requestId: string): Promise<AuthRequestAction[]> {
-  const response = await apiGet(`/api/auth/request/${encodeURIComponent(requestId)}/actions`);
+export async function getRequestActions(requestId: string): Promise<RequestAction[]> {
+  const response = await apiGet(`/api/requests/${encodeURIComponent(requestId)}/actions`);
   const payload = await parseMaybeJson(response);
   if (payload && typeof payload === 'object' && Array.isArray((payload as { actions?: unknown }).actions)) {
-    return (payload as { actions: AuthRequestAction[] }).actions;
+    return (payload as { actions: RequestAction[] }).actions;
   }
   throw new Error('Approval action response did not contain an action list.');
 }
 
-export async function setAuthRequestActionVeto(
+export async function setRequestActionVeto(
   requestId: string,
   actionId: string,
   vetoed: boolean,
-): Promise<AuthRequestAction> {
+): Promise<RequestAction> {
   const response = await apiPost(
-    `/api/auth/request/${encodeURIComponent(requestId)}/actions/${encodeURIComponent(actionId)}/veto`,
+    `/api/requests/${encodeURIComponent(requestId)}/actions/${encodeURIComponent(actionId)}/veto`,
     { vetoed },
   );
   const payload = await parseMaybeJson(response);
   if (payload && typeof payload === 'object' && (payload as { action?: unknown }).action) {
-    return (payload as { action: AuthRequestAction }).action;
+    return (payload as { action: RequestAction }).action;
   }
   throw new Error('Invalid action veto response.');
 }
 
 export async function cancelApprovalProof(requestId: string): Promise<void> {
-  const path = `/api/auth/request/${encodeURIComponent(requestId)}/cancel-proof`;
+  const path = `/api/requests/${encodeURIComponent(requestId)}/cancel-proof`;
   const response = await apiWrite('POST', path);
   if (!response.ok) throw new Error('Could not cancel operator signing.');
 }
@@ -1016,10 +1016,10 @@ export async function cancelApprovalProof(requestId: string): Promise<void> {
  * Approve the request at `lifecycleRevision`, the revision that was shown; the server refuses any other. Aborting
  * `signal` cancels the Touch ID sheet.
  */
-export async function approveAuthRequest(requestId: string, lifecycleRevision: number | null, review?: AuthApprovalReview,
+export async function approveRequest(requestId: string, lifecycleRevision: number | null, review?: RequestApprovalReview,
   signal?: AbortSignal): Promise<'approved' | 'executing' | null> {
   // Bug: 58d93ee — extract server error message so the dashboard can surface it
-  // (e.g. invalid_command: "Auth request has no command set")
+  // (e.g. invalid_command: "Request has no command set")
   // Bug: 737df04 — wrap in AbortController so the fetch does not hang indefinitely
   // if Mandible is mid-startup-scan and the event loop is saturated. The
   // server closes the Touch ID sheet after OPERATOR_PROOF_WINDOW_MS; the extra
@@ -1031,7 +1031,7 @@ export async function approveAuthRequest(requestId: string, lifecycleRevision: n
   const cancelled = () => controller.abort();
   signal?.addEventListener('abort', cancelled, { once: true });
 
-  const path = `/api/auth/request/${encodeURIComponent(requestId)}/approve`;
+  const path = `/api/requests/${encodeURIComponent(requestId)}/approve`;
   let response: Response;
   try {
     response = await browserSessionFetch(path, {
@@ -1070,12 +1070,12 @@ export async function approveAuthRequest(requestId: string, lifecycleRevision: n
   return body?.status === 'approved' || body?.status === 'executing' ? body.status : null;
 }
 
-export async function rejectAuthRequest(requestId: string, reason?: string): Promise<void> {
-  await apiPost(`/api/auth/request/${encodeURIComponent(requestId)}/reject`, { reason });
+export async function rejectRequest(requestId: string, reason?: string): Promise<void> {
+  await apiPost(`/api/requests/${encodeURIComponent(requestId)}/reject`, { reason });
 }
 
-export async function retryAuthRequest(requestId: string): Promise<void> {
-  await apiPost(`/api/auth/request/${encodeURIComponent(requestId)}/retry`);
+export async function retryRequest(requestId: string): Promise<void> {
+  await apiPost(`/api/requests/${encodeURIComponent(requestId)}/retry`);
 }
 
 export type OperatorSigningCredential = {
@@ -1380,7 +1380,7 @@ export type {
   LedgerIssueDetailRelationship,
   LedgerIssueDetailSession,
   LedgerIssueDetailWorkUnit,
-  LedgerIssueDetailAuthRequest,
+  LedgerIssueDetailRequest,
   LedgerIssueDetailArtifactLink,
   LedgerIssueDetailAssociatedArtifact,
   LedgerIssueDetailProjection,
@@ -2267,7 +2267,7 @@ export type LogFacetValue = {
 };
 
 export type LogEntityFacetValue = LogFacetValue & {
-  type: 'issue' | 'auth_request' | 'artifact' | 'session' | 'repo';
+  type: 'issue' | 'request' | 'artifact' | 'session' | 'repo';
 };
 
 export type LogFacets = {
@@ -2285,7 +2285,7 @@ export type LogEntry = {
   subsystem?: string;
   time?: string;
   issue_id?: string | null;
-  auth_request_id?: string | null;
+  request_id?: string | null;
   artifact_id?: string | null;
   session_id?: string | null;
   repo_id?: string | null;
@@ -2909,12 +2909,12 @@ export async function resolveArtifact(ref: string, options: { signal?: AbortSign
   return payload.resolution;
 }
 
-// --- Auth hooks API (Bug: 242d0c7) ---
+// --- Request hooks API (Bug: 242d0c7) ---
 
-export type AuthHook = {
+export type RequestHook = {
   id: string;
   repo_pattern: string;
-  auth_type: string;
+  request_type: string;
   command: string;
   label: string;
   enabled: boolean;
@@ -2924,33 +2924,33 @@ export type AuthHook = {
   updated_at: number;
 };
 
-type AuthHookInput = {
+type RequestHookInput = {
   repo_pattern: string;
-  auth_type?: string;
+  request_type?: string;
   command: string;
   label?: string;
   enabled?: boolean;
   position?: number;
 };
 
-export async function fetchAuthHooks(): Promise<AuthHook[]> {
-  const response = await apiGet('/api/auth/hooks');
-  const payload = await parseMaybeJson(response) as { hooks?: AuthHook[] };
+export async function fetchRequestHooks(): Promise<RequestHook[]> {
+  const response = await apiGet('/api/requests/hooks');
+  const payload = await parseMaybeJson(response) as { hooks?: RequestHook[] };
   return payload?.hooks ?? [];
 }
 
-export async function createAuthHook(input: AuthHookInput): Promise<AuthHook> {
-  const response = await apiPost('/api/auth/hooks', input);
-  return (await parseMaybeJson(response)) as AuthHook;
+export async function createRequestHook(input: RequestHookInput): Promise<RequestHook> {
+  const response = await apiPost('/api/requests/hooks', input);
+  return (await parseMaybeJson(response)) as RequestHook;
 }
 
-export async function updateAuthHook(id: string, fields: Partial<AuthHookInput> & { enabled?: boolean }): Promise<AuthHook> {
-  const response = await apiPut(`/api/auth/hooks/${id}`, fields);
-  return (await parseMaybeJson(response)) as AuthHook;
+export async function updateRequestHook(id: string, fields: Partial<RequestHookInput> & { enabled?: boolean }): Promise<RequestHook> {
+  const response = await apiPut(`/api/requests/hooks/${id}`, fields);
+  return (await parseMaybeJson(response)) as RequestHook;
 }
 
-export async function deleteAuthHook(id: string): Promise<void> {
-  await apiDelete(`/api/auth/hooks/${id}`);
+export async function deleteRequestHook(id: string): Promise<void> {
+  await apiDelete(`/api/requests/hooks/${id}`);
 }
 
 // ---------------------------------------------------------------------------
@@ -4044,7 +4044,7 @@ export type BriefingGroupDisposition = {
   priorBase: BriefingBundle | null;
   proposal: BriefingBundle;
   resultingBase: BriefingBundle | null;
-  authRequestId: string | null;
+  requestId: string | null;
   mergeHeadSha: string | null;
   reviewBindingDigest?: string | null;
   compositionRunId?: string | null;
@@ -4214,7 +4214,7 @@ function normalizeBriefingGroups(payload: unknown, invalid: InvalidBriefingRow[]
         priorBase,
         proposal,
         resultingBase,
-        authRequestId: briefingOptionalString(row.auth_request_id),
+        requestId: briefingOptionalString(row.request_id),
         mergeHeadSha: briefingOptionalString(row.merge_head_sha),
         reviewBindingDigest: briefingOptionalString(row.review_binding_digest),
         compositionRunId: briefingOptionalString(row.composition_run_id),
@@ -4808,8 +4808,8 @@ function normalizeOperationalIncidentRemediation(value: unknown): ContractOperat
   switch (value) {
     case 'triaging':
     case 'fix_prepared':
-    case 'awaiting_auth':
-    case 'auth_expired':
+    case 'awaiting_request':
+    case 'request_expired':
     case 'awaiting_deploy':
     case 'awaiting_verification':
     case 'complete':
@@ -5221,7 +5221,7 @@ function normalizeTaskInventoryItem(value: unknown): TaskInventoryItem | null {
     const revisionId = briefingOptionalString(revision.id);
     const predicateKind = briefingOptionalString(predicate.kind);
     if (!id || !projectId || !projectKey || !revisionId
-      || !['at', 'issue_closed', 'auth_merge_count_gte'].includes(predicateKind ?? '')) {
+      || !['at', 'issue_closed', 'request_merge_count_gte'].includes(predicateKind ?? '')) {
       return null;
     }
     return {

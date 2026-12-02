@@ -68,7 +68,7 @@ export type LedgerActorType = (typeof LEDGER_ACTOR_TYPES)[number];
 export const LEDGER_EVENT_SOURCES = [
   "mandible",
   "git_bug",
-  "auth_queue",
+  "request_queue",
   "session",
   "work_unit",
   "import",

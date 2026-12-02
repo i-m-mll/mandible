@@ -9,7 +9,7 @@ handler DSL, or a campaign to split every large file. Those abstractions would a
 without enforcing a shared behavioral contract.
 
 Ten narrower proposals are justified. Each isolates a policy that is currently duplicated or
-interleaved with orchestration: issue-reference resolution, artifact-list filters, three auth
+interleaved with orchestration: issue-reference resolution, artifact-list filters, three request
 proof/replay engines, issue-route domains, artifact identity resolution, keyed UI detail loads,
 ingestion persistence states, and graph projection. Their combined value is fewer bugs involving
 ambiguity, authority, ordering, stale data, and commit/publication boundaries. Most add explicit
@@ -36,8 +36,8 @@ follow-on work.
 | --- | --- | ---: | --- |
 | Entity handling | Accept canonical issue-ref resolver | −70 to −95 lines | One ambiguity, prefix, alias, and project-scope policy |
 | Artifact lists | Accept filter contract with two storage adapters | −60 to −100 lines | Canonical/legacy filter parity |
-| Auth merge checking | Accept `AuthMergeChecker` | +25 to +45 lines | Stable queue/target fingerprints and error classes |
-| Deferred auth actions | Accept `DeferredActionExecutor` | +20 to +35 lines | Independent, idempotent outcomes and replay |
+| Merge checking | Accept `RequestMergeChecker` | +25 to +45 lines | Stable queue/target fingerprints and error classes |
+| Deferred request actions | Accept `DeferredActionExecutor` | +20 to +35 lines | Independent, idempotent outcomes and replay |
 | Work-unit merge proof | Accept `MergeWorkUnitResolver` | +25 to +45 lines | Correct repository, branch-containment, and archive attribution |
 | Issue HTTP surface | Accept domain-first route decomposition | +85 to +140 lines | Route-order, file-RPC, and umbrella semantic parity |
 | Artifact identity | Accept strict discriminated resolver boundary | −30 to −90 lines | Canonical target completeness and explicit resolution mode |
@@ -75,7 +75,7 @@ Issue resolution is independently implemented in about 160 production lines:
 | Ledger | `LedgerStore.resolveIssueRef` | 74 |
 | Artifact graph/link resolution | `issueMatches` | 48 |
 | Repo artifact scanner | `resolveIssueId` | 18 |
-| Auth closure | exact-only local variant | remainder |
+| Request closure | exact-only local variant | remainder |
 
 The accepted seam is ledger-owned and returns a match set plus a discriminated single-result
 wrapper. Prefix policy (`exact`, `exact-or-prefix`, and minimum prefix length) and canonical
@@ -84,7 +84,7 @@ duplicated lines, and add 70–100 matrix-test lines: a net production reduction
 70–95 lines at low migration complexity.
 
 This prevents alias/prefix disagreement, ambiguity being treated as absence, wildcard escaping
-drift, project-scope and case drift, and different auth/scanner behavior from CLI behavior.
+drift, project-scope and case drift, and different request/scanner behavior from CLI behavior.
 
 ### Accepted: artifact-list filter contract with storage adapters
 
@@ -119,7 +119,7 @@ capability-dependent filters, cross-store pagination mismatch, and divergent lin
 
 ### Current shape and dependency map
 
-`src/auth-queue.ts` has grown to 2,939 lines. `AuthQueue` holds 14 state fields, 81 ordinary
+`src/request-queue.ts` has grown to 2,939 lines. `RequestQueue` holds 14 state fields, 81 ordinary
 methods, a constructor, a getter, and eight file helpers. The meaningful clusters are:
 
 | Cluster | Methods | Lines |
@@ -134,14 +134,14 @@ methods, a constructor, a getter, and eight file helpers. The meaningful cluster
 | Lifecycle, archive facade, and common guards | 14 | 199 |
 
 ```text
-routes/auth.ts
+routes/request.ts
     |
     v
-AuthQueue facade / lifecycle / execution
-    |-- AuthMergeChecker --------> queue snapshot + Git
+RequestQueue facade / lifecycle / execution
+    |-- RequestMergeChecker --------> queue snapshot + Git
     |
-afterSuccessfulMerge (stays visible in AuthQueue)
-    |-- AuthMergeChecker --------> post-merge revalidation
+afterSuccessfulMerge (stays visible in RequestQueue)
+    |-- RequestMergeChecker --------> post-merge revalidation
     |-- DeferredActionExecutor --> DB + LedgerStore
     |-- MergeWorkUnitResolver ---> DB + Git
     |-- codex-thread-archive.ts --> existing extracted service
@@ -150,14 +150,14 @@ afterSuccessfulMerge (stays visible in AuthQueue)
 recovery --> queue lookup + resolved payload + broadcast + afterSuccessfulMerge
 ```
 
-The ordering at `auth-queue.ts:1630` is load-bearing: dismiss duplicates, revalidate queued
+The ordering at `request-queue.ts:1630` is load-bearing: dismiss duplicates, revalidate queued
 requests, apply ledger completion, resolve work units, archive worker threads, then mark the
 merge finalized. The decomposition keeps that sequence visible.
 
-### Accepted: `AuthMergeChecker`
+### Accepted: `RequestMergeChecker`
 
 Move roughly 399 lines of merge-check methods and exclusive helpers behind a checker that sees
-a narrow queued-merge snapshot but never calls back into `AuthQueue`. Wiring and explicit types
+a narrow queued-merge snapshot but never calls back into `RequestQueue`. Wiring and explicit types
 add an estimated 35–55 lines, for net repository growth of 25–45 lines. The seam prevents stale
 target or queue fingerprints, queue-order simulation errors, and Git infrastructure failures
 being classified as merge conflicts. Existing cache, invalidation, conflict, error, and
@@ -166,7 +166,7 @@ revalidation tests provide a migration harness.
 ### Accepted: `DeferredActionExecutor`
 
 Move roughly 271 lines of execution, outcome, and idempotency behavior beside
-`src/auth-actions.ts`. Keep staged-action CRUD and overall ledger-completion ordering in the
+`src/request-actions.ts`. Keep staged-action CRUD and overall ledger-completion ordering in the
 facade. The new API adds about 25–40 lines, or 20–35 net repository lines. It prevents one failed
 action from suppressing later actions, replayed comments/checkpoints, vetoed closes retaining
 `resolves` links, stale-digest closes applying unintentionally, and legacy close behavior
@@ -177,14 +177,14 @@ diverging from staged actions.
 Move the eight-method, 319-line proof-and-update cluster to a DB/Git service returning a typed
 resolution summary. Explicit types and wiring add about 30–50 lines, or 25–45 net repository
 lines. This prevents cross-repository work-unit resolution, attributing an already-landed
-abandoned unit to the wrong request, losing integration-child containment, dropping the auth
+abandoned unit to the wrong request, losing integration-child containment, dropping the request
 request on explicit closure, and archiving the wrong worker task.
 
-Together, these three extractions move about 989 lines and 27 methods out of `AuthQueue` for
+Together, these three extractions move about 989 lines and 27 methods out of `RequestQueue` for
 70–125 net new lines. The cost is justified by isolating three independently testable proof and
 replay engines, not by reducing the facade's line count.
 
-### Rejected AuthQueue extractions
+### Rejected RequestQueue extractions
 
 - A recovery service is rejected for now. Its 192 lines call queue lookup, payload construction,
   broadcast, and successful-merge finalization; extraction would create callbacks or a cycle and
@@ -329,7 +329,7 @@ Conversation, Inbox, Graph, Work, and Logs have different scroll, interaction, o
 
 Across the five conventional split browsers, outer components contain 70 state hooks and 39
 effects; their primary detail components contain another 64 state hooks and 24 effects. The
-numbers are large, but most state is domain-specific: artifact versions/content/drafts, auth
+numbers are large, but most state is domain-specific: artifact versions/content/drafts, request
 execution/readiness/actions, issue caching/scroll/persistence, conversation streaming and
 composition, and Inbox polymorphism. Only asynchronous detail-key coherence repeats as one
 behavioral contract.
@@ -427,7 +427,7 @@ the design-review issue with a deliberate `references` relationship.
 | --- | --- | --- |
 | [issue:2322726] | Canonical issue-reference resolver | Reused the open provider-resolution issue and extended its implementation boundary |
 | [issue:093cd54] | Canonical/legacy artifact-list filter contract | New focused issue |
-| [issue:17d34a0] | `AuthMergeChecker` | New focused issue |
+| [issue:17d34a0] | `RequestMergeChecker` | New focused issue |
 | [issue:4ddefaf] | `DeferredActionExecutor` | New focused issue; related completed behavior is [issue:05966a5] |
 | [issue:ba10046] | `MergeWorkUnitResolver` | New focused issue; related completed behavior is [issue:5f95d77] |
 | [issue:dd2a266] | Issue coordination and route-family decomposition | New focused issue |
@@ -456,7 +456,7 @@ timeline split, or `SessionManager` split.
 
 The six archaeology passes were read-only and independently scoped. The worker session checked
 their principal measurements and behavioral claims against the integrated source, including the
-first-match route shadow, issue resolver variants, auth finalization order, optional artifact
+first-match route shadow, issue resolver variants, request finalization order, optional artifact
 target fields, canonical/legacy export joins, wrong-key graph detail retention, ingestion
 transition boundaries, and graph route/domain ownership inversion.
 

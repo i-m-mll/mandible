@@ -85,7 +85,7 @@ describe("visible-first dashboard boot", () => {
       if (url === "/api/client-auth/whoami") return operatorSession();
       if (url === "/api/issues") return jsonResponse({ repos: [] });
       if (url === "/api/settings") return jsonResponse({});
-      if (url === "/api/dashboard/badges") return jsonResponse({ auth: 3, notifications: 2, projects: 1, briefing: 0, incidents: 0, tasks: 0 });
+      if (url === "/api/dashboard/badges") return jsonResponse({ request: 3, notifications: 2, projects: 1, briefing: 0, incidents: 0, tasks: 0 });
       if (url === "/api/health") {
         return jsonResponse({
           status: "ok",
@@ -105,8 +105,8 @@ describe("visible-first dashboard boot", () => {
     expect(screen.getByLabelText("Projects").textContent).toContain("1");
 
     expect(requests.indexOf("/api/issues")).toBeLessThan(requests.indexOf("/api/dashboard/badges"));
-    expect(requests).not.toContain("/api/auth/queue");
-    expect(requests.some((url) => url.startsWith("/api/auth/history"))).toBe(false);
+    expect(requests).not.toContain("/api/requests/queue");
+    expect(requests.some((url) => url.startsWith("/api/requests/history"))).toBe(false);
     expect(requests).not.toContain("/api/repos");
     expect(requests.some((url) => url.startsWith("/api/conversations"))).toBe(false);
     expect(requests).not.toContain("/api/notifications");
@@ -131,7 +131,7 @@ describe("visible-first dashboard boot", () => {
       requests.push(url);
       if (url === "/api/client-auth/whoami") return operatorSession();
       if (url === "/api/issues") return jsonResponse({ repos: [] });
-      if (url === "/api/dashboard/badges") return jsonResponse({ auth: 3, notifications: 0, projects: 0, briefing: 0, incidents: 0, tasks: 0 });
+      if (url === "/api/dashboard/badges") return jsonResponse({ request: 3, notifications: 0, projects: 0, briefing: 0, incidents: 0, tasks: 0 });
       if (url === "/api/health") {
         return jsonResponse({ status: "ok", ready: true, startup_commit: { hash: "test" }, instance: structuredClone(instance) });
       }
@@ -155,7 +155,7 @@ describe("visible-first dashboard boot", () => {
     expect(settingsAfterMount).toBeGreaterThan(0);
 
     for (let i = 0; i < 3; i++) {
-      source.emit("message", { type: "auth:new", data: { request: { id: `a${i}`, status: "pending" } } });
+      source.emit("message", { type: "request:new", data: { request: { id: `a${i}`, status: "pending" } } });
     }
     await vi.advanceTimersByTimeAsync(16_000);
 
@@ -163,7 +163,7 @@ describe("visible-first dashboard boot", () => {
     expect(settingsReads()).toBe(settingsAfterMount);
     expect(badgeReads()).toBe(1);
 
-    source.emit("message", { type: "dashboard:badges", data: { auth: 4, notifications: 0, projects: 0, briefing: 0, incidents: 0, tasks: 0 } });
+    source.emit("message", { type: "dashboard:badges", data: { request: 4, notifications: 0, projects: 0, briefing: 0, incidents: 0, tasks: 0 } });
     await waitUntilPasses(() => expect(screen.getByLabelText("Requests").textContent).toContain("4"));
     expect(badgeReads()).toBe(1);
   });
@@ -329,7 +329,7 @@ describe("visible-first dashboard boot", () => {
       requests.push(url);
       if (url === "/api/client-auth/whoami") return operatorSession();
       if (url === "/api/issues") return jsonResponse({ repos: [] });
-      if (url === "/api/dashboard/badges") return jsonResponse({ auth: 0, notifications: 0, projects: 0, briefing: 0, incidents: 0, tasks: 0 });
+      if (url === "/api/dashboard/badges") return jsonResponse({ request: 0, notifications: 0, projects: 0, briefing: 0, incidents: 0, tasks: 0 });
       if (url === "/api/health") {
         return jsonResponse({ status: "ok", ready: true, startup_commit: { hash: "test" } });
       }
@@ -348,7 +348,7 @@ describe("visible-first dashboard boot", () => {
     // the shared client into the 'open' state, then deliver a live event to bump
     // the freshness clock.
     source.onopen?.();
-    source.emit("message", { type: "auth:new", data: { request: { id: "a", status: "pending" } } });
+    source.emit("message", { type: "request:new", data: { request: { id: "a", status: "pending" } } });
     await Promise.resolve();
     const issueRequestsAfterSse = requests.filter((url) => url === "/api/issues").length;
 

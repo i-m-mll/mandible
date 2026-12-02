@@ -93,7 +93,7 @@ describe("SseManager heartbeat", () => {
 
     const topicReq = makeRequest();
     const topicRes = makeResponse();
-    manager.addClient(topicReq, topicRes, ["auth:"]); // topic-filtered client
+    manager.addClient(topicReq, topicRes, ["request:"]); // topic-filtered client
 
     manager.startHeartbeat(15_000);
     vi.advanceTimersByTime(15_000);
@@ -147,14 +147,14 @@ describe("broadcastSpaceEvent", () => {
     const spaceRes = makeResponse();
     manager.addClient(spaceReq, spaceRes, ["space:"]);
 
-    const authReq = makeRequest();
-    const authRes = makeResponse();
-    manager.addClient(authReq, authRes, ["auth:"]);
+    const requestReq = makeRequest();
+    const requestRes = makeResponse();
+    manager.addClient(requestReq, requestRes, ["request:"]);
 
     broadcastSpaceEvent(SPACE_EVENTS.SPACE_OCCURRENCE_MOVED, { space_id: "spc-2" });
 
     expect(parsePayloads(spaceRes).some((e) => e.type === SPACE_EVENTS.SPACE_OCCURRENCE_MOVED)).toBe(true);
-    expect(parsePayloads(authRes).some((e) => e.type === SPACE_EVENTS.SPACE_OCCURRENCE_MOVED)).toBe(false);
+    expect(parsePayloads(requestRes).some((e) => e.type === SPACE_EVENTS.SPACE_OCCURRENCE_MOVED)).toBe(false);
   });
 
   it("rejects ad-hoc strings that are not in the frozen space:* enum without broadcasting", () => {

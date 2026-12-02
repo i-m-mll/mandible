@@ -95,15 +95,15 @@ export async function auditProtectedBase(db: Db, input: ProtectedBaseAuditInput)
 
 export function saveProtectedBaseAudit(db: Db, requestId: string, audit: ProtectedBaseAudit): void {
   db.prepare(
-    `INSERT INTO auth_base_audits (auth_request_id, base_sha, result_json, checked_at)
+    `INSERT INTO request_base_audits (request_id, base_sha, result_json, checked_at)
      VALUES (?, ?, ?, ?)
-     ON CONFLICT(auth_request_id) DO UPDATE SET
+     ON CONFLICT(request_id) DO UPDATE SET
        base_sha = excluded.base_sha, result_json = excluded.result_json, checked_at = excluded.checked_at`,
   ).run(requestId, audit.base_sha, JSON.stringify(audit), audit.checked_at);
 }
 
 export function loadProtectedBaseAudit(db: Db, requestId: string): ProtectedBaseAudit | null {
-  const row = db.prepare("SELECT result_json FROM auth_base_audits WHERE auth_request_id = ?")
+  const row = db.prepare("SELECT result_json FROM request_base_audits WHERE request_id = ?")
     .get(requestId) as { result_json: string } | undefined;
   return row ? JSON.parse(row.result_json) as ProtectedBaseAudit : null;
 }

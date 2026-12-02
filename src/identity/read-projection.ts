@@ -7,14 +7,14 @@ import type {
   ReadCredentialIdentity,
   AttributionReadProjection,
   MergeSignatureClaim,
-  AuthAttributionReadFields,
+  RequestAttributionReadFields,
 } from "./contracts.js";
 export type {
   ReadUserIdentity,
   ReadCredentialIdentity,
   AttributionReadProjection,
   MergeSignatureClaim,
-  AuthAttributionReadFields,
+  RequestAttributionReadFields,
 } from "./contracts.js";
 
 interface EvidenceRow {
@@ -39,7 +39,7 @@ export class AttributionReadResolver {
   constructor(private readonly db: Db) {}
 
   lifecycleRevision(requestId: string): number | null {
-    return (this.db.prepare("SELECT MAX(revision) AS revision FROM auth_request_lifecycle_events WHERE auth_request_id = ?")
+    return (this.db.prepare("SELECT MAX(revision) AS revision FROM request_lifecycle_events WHERE request_id = ?")
       .get(requestId) as { revision: number | null }).revision;
   }
 
@@ -146,7 +146,7 @@ export function resolvedActorDisplay(
   return (attribution?.user?.display_name ?? legacyDisplay) || fallback;
 }
 
-export function authAttributionReadFields(
+export function requestAttributionReadFields(
   resolver: AttributionReadResolver,
   request: {
     id: string;
@@ -155,7 +155,7 @@ export function authAttributionReadFields(
     execution_evidence_id?: string | null;
     approval_required?: boolean | null;
   },
-): AuthAttributionReadFields {
+): RequestAttributionReadFields {
   const executionEvidence = resolver.attribution({ evidence_id: request.execution_evidence_id });
   return {
     requester: resolver.user(request.requested_by_user_id),

@@ -50,7 +50,7 @@ export function graphPayload(db: Db, { params, providerId, root }: { params: Ret
               "issue.updated_at",
               "issue.created_at",
               "comments.created_at/updated_at",
-              "auth_links.created_at/auth.updated_at/resolved_at",
+              "request_links.created_at/request.updated_at/resolved_at",
               "session_links.created_at/last_seen_at",
             ],
             relationship_time_semantics: "endpoint_eligibility",

@@ -4,7 +4,7 @@ import os from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, expect, it } from "vitest";
 import { listCredentials } from "../src/users/store.js";
-import { git } from "./helpers/auth-queue-fixtures.js";
+import { git } from "./helpers/request-queue-fixtures.js";
 import { operatorCliRig, type OperatorCliRig } from "./helpers/operator-cli-rig.js";
 import { row } from "./helpers/approval-gate-rig.js";
 
@@ -22,7 +22,7 @@ function stage(files: Record<string, string>): void {
 }
 
 function commitRequests(): Array<Record<string, unknown>> {
-  return harness.r.db.prepare("SELECT * FROM auth_requests WHERE type = 'commit'").all() as Array<Record<string, unknown>>;
+  return harness.r.db.prepare("SELECT * FROM requests WHERE type = 'commit'").all() as Array<Record<string, unknown>>;
 }
 
 function verifyWithApprovalKey(ref: string): void {
@@ -60,7 +60,7 @@ it("one touch commits the index onto the protected branch like git commit -m, le
   const [request] = commitRequests();
   expect(request).toMatchObject({ status: "completed", exit_code: 0, base_branch: "main", commit_message: "Fix the typo\n\nWith a body.\n", files_changed: 1 });
   const token = harness.auth.mintApiToken(r.operatorId).token;
-  const get = (suffix = "") => fetch(`${harness.base}/api/auth/request/${request!.id}${suffix}`,
+  const get = (suffix = "") => fetch(`${harness.base}/api/requests/${request!.id}${suffix}`,
     { headers: { Authorization: `Bearer ${token}` } });
   const detail = await get();
   expect(detail.status).toBe(200);

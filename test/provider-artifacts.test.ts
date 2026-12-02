@@ -651,7 +651,7 @@ describe("provider/artifact substrate", () => {
     expect(edgeTypes).toContain("derived_from");
     expect(edgeTypes).toContain("requested_by");
     expect(getProviderCapabilities(db, "feedbax")?.actions).toContainEqual(
-      expect.objectContaining({ id: "feedbax.start_training_run", requires_auth: true }),
+      expect.objectContaining({ id: "feedbax.start_training_run", requires_request: true }),
     );
   });
 

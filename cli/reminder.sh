@@ -51,7 +51,7 @@ print_reminder() {
       .revision.payload.predicate
       | if .kind == "at" then "at " + .at
         elif .kind == "issue_closed" then "issue_closed " + (.issue_id | mandible_short_id)
-        else "auth_merge_count_gte project=" + (.project_id | mandible_short_id)
+        else "request_merge_count_gte project=" + (.project_id | mandible_short_id)
           + " threshold=" + (.threshold | tostring)
           + (if .base_branch == null then "" else " base_branch=" + .base_branch end)
           + (if .canonical_message == null then "" else " canonical_message=" + (.canonical_message | tostring) end)
@@ -70,9 +70,9 @@ print_reminder() {
 
 cmd_create() {
   local project="" message="" idempotency_key="" at="" issue_closed=""
-  local auth_merge_count="" base_branch="" canonical_message="" json=0
+  local request_merge_count="" base_branch="" canonical_message="" json=0
   local binding
-  binding=$(mandible_bind_arguments "reminder.create" '{"project":{"option":"project"},"message":{"option":"message"},"idempotency_key":{"option":"idempotency-key"},"at":{"option":"at"},"issue_closed":{"option":"issue-closed"},"auth_merge_count":{"option":"merge-count-gte"},"base_branch":{"option":"base-branch"},"canonical_message":{"option":"canonical-message"},"json":{"option":"json","constant":"1"}}' "$@") || return $?
+  binding=$(mandible_bind_arguments "reminder.create" '{"project":{"option":"project"},"message":{"option":"message"},"idempotency_key":{"option":"idempotency-key"},"at":{"option":"at"},"issue_closed":{"option":"issue-closed"},"request_merge_count":{"option":"merge-count-gte"},"base_branch":{"option":"base-branch"},"canonical_message":{"option":"canonical-message"},"json":{"option":"json","constant":"1"}}' "$@") || return $?
   eval "$binding"
 
   [[ -n "$project" ]] || fail "create requires --project"
@@ -82,12 +82,12 @@ cmd_create() {
   local trigger_count=0
   [[ -z "$at" ]] || (( trigger_count += 1 ))
   [[ -z "$issue_closed" ]] || (( trigger_count += 1 ))
-  [[ -z "$auth_merge_count" ]] || (( trigger_count += 1 ))
+  [[ -z "$request_merge_count" ]] || (( trigger_count += 1 ))
   (( trigger_count == 1 )) || fail "create requires exactly one of --at, --issue-closed, or --merge-count-gte"
   if [[ -n "$base_branch" || -n "$canonical_message" ]]; then
-    [[ -n "$auth_merge_count" ]] || fail "--base-branch and --canonical-message require --merge-count-gte"
+    [[ -n "$request_merge_count" ]] || fail "--base-branch and --canonical-message require --merge-count-gte"
   fi
-  if [[ -n "$auth_merge_count" && ! "$auth_merge_count" =~ ^[1-9][0-9]*$ ]]; then
+  if [[ -n "$request_merge_count" && ! "$request_merge_count" =~ ^[1-9][0-9]*$ ]]; then
     fail "--merge-count-gte must be a positive integer"
   fi
   if [[ -n "$canonical_message" && "$canonical_message" != "true" && "$canonical_message" != "false" ]]; then
@@ -102,9 +102,9 @@ cmd_create() {
     predicate="$(jq -n --arg issue "$issue_closed" '{kind:"issue_closed", issue:$issue}')"
   else
     predicate="$(jq -n \
-      --arg project "$project" --arg threshold "$auth_merge_count" \
+      --arg project "$project" --arg threshold "$request_merge_count" \
       --arg base_branch "$base_branch" --arg canonical_message "$canonical_message" \
-      '{kind:"auth_merge_count_gte", project:$project, threshold:($threshold | tonumber)}
+      '{kind:"request_merge_count_gte", project:$project, threshold:($threshold | tonumber)}
        + (if $base_branch == "" then {} else {base_branch:$base_branch} end)
        + (if $canonical_message == "" then {} else {canonical_message:($canonical_message == "true")} end)')"
   fi

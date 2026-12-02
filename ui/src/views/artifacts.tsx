@@ -2059,7 +2059,7 @@ function formatTime(value: number): string {
 
 function linkedEntityHref(type: string, id: string, repoId: string | null): string {
   if (type === 'issue') return issueRouteHref(id, repoId);
-  if (type === 'auth_request') return entityHref('request', shortRouteId(id));
+  if (type === 'request') return entityHref('request', shortRouteId(id));
   if (type === 'session') return viewHref('console', { session: id });
   if (type === 'provider_manifest') return viewHref('graph', { mode: 'provider-lineage', focus: id });
   return viewHref('graph', { focus: id });

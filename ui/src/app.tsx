@@ -21,10 +21,10 @@ import { type ReactNode, lazy, Suspense, useCallback, useEffect, useLayoutEffect
 import { QueryClientProvider } from '@tanstack/react-query';
 
 import {
-  approveAuthRequest, type ShownAuthApproval,
+  approveRequest, type ShownRequestApproval,
   startProviderChat,
-  getAuthHistory,
-  refreshAuthQueue,
+  getRequestHistory,
+  refreshRequestQueue,
   getConsoleSessions,
   getDashboardBadges,
   getAppThemePreference,
@@ -40,8 +40,8 @@ import {
   sameInstanceInfo,
   loadOperationCatalog,
   triggerRepoScan,
-  rejectAuthRequest,
-  retryAuthRequest,
+  rejectRequest,
+  retryRequest,
   scanIssues,
   updateAppThemePreference,
   updateSetting,
@@ -91,7 +91,7 @@ import {
 import { useHiddenViewSidebars } from './view-sidebar-visibility';
 import { moveRetiredViewState } from './retired-view-state';
 import { appPath, VIEW_TABS } from '../../src/app-routes';
-import { replaceAuthRequestRoute } from './views/auth-review-navigation';
+import { replaceRequestRoute } from './views/request-review-navigation';
 import { RouteNotFound } from './components/shared/EntityRouteState';
 import {
   AppShellProvider,
@@ -106,27 +106,27 @@ import {
 import { useAppRightSidebarState } from './right-sidebar-state';
 
 import {
-  AUTH_AUTO_RETURN_TO_OVERVIEW_SETTING,
-  AUTH_AUTO_SHOW_CONSOLE_SETTING,
-  AUTH_RETAIN_FINALIZED_SELECTION_SETTING,
+  REQUEST_AUTO_RETURN_TO_OVERVIEW_SETTING,
+  REQUEST_AUTO_SHOW_CONSOLE_SETTING,
+  REQUEST_RETAIN_FINALIZED_SELECTION_SETTING,
   enabledSetting,
-} from './auth-preferences';
-import type { AuthRequest } from './views/auth';
+} from './request-preferences';
+import type { MandibleRequest } from './views/request';
 import type { IssueRepoSummary } from './views/issues';
 import type { RepoBranch, Repo } from './views/projects/projects-model';
 import type { GraphNodeType } from './views/graph';
 import {
   appReducer,
-  authEventRequiresProjectionRefresh,
+  requestEventRequiresProjectionRefresh,
   initialState,
   loadCachedState,
   saveCachedState,
   selectBadgeCounts,
-  parseAuthOutputEvent,
-  parseAuthResolvedId,
+  parseRequestOutputEvent,
+  parseRequestResolvedId,
 } from './state';
-import { createAuthOutputCoalescer } from './auth-output-coalescer';
-import { createAuthProjectionRefresh } from './auth-projection-refresh';
+import { createRequestOutputCoalescer } from './request-output-coalescer';
+import { createRequestProjectionRefresh } from './request-projection-refresh';
 import type { BugRef, ConsoleSessionPayload } from './state';
 import {
   normalizeAppThemeMode,
@@ -233,8 +233,8 @@ const RENDERABLE_TABS: RenderableTab[] = [
   'tasks',
 ];
 
-const loadAuthQueueView = () =>
-  import('./views/auth').then((module) => ({ default: module.AuthQueueView }));
+const loadRequestQueueView = () =>
+  import('./views/request').then((module) => ({ default: module.RequestQueueView }));
 const loadArtifactsView = () =>
   import('./views/artifacts').then((module) => ({ default: module.ArtifactsView }));
 const loadNotificationsView = () =>
@@ -262,7 +262,7 @@ const loadBriefingView = () =>
 const loadTasksView = () =>
   import('./views/tasks').then((module) => ({ default: module.TasksView }));
 
-const LazyAuthQueueView = lazy(loadAuthQueueView);
+const LazyRequestQueueView = lazy(loadRequestQueueView);
 const LazyArtifactsView = lazy(loadArtifactsView);
 const LazyNotificationsView = lazy(loadNotificationsView);
 const LazyIssuesView = lazy(loadIssuesView);
@@ -278,7 +278,7 @@ const LazyBriefingView = lazy(loadBriefingView);
 const LazyTasksView = lazy(loadTasksView);
 
 const ROUTE_CHUNK_LOADERS: Partial<Record<RenderableTab, () => Promise<unknown>>> = {
-  requests: loadAuthQueueView,
+  requests: loadRequestQueueView,
   artifacts: loadArtifactsView,
   notifications: loadNotificationsView,
   issues: loadIssuesView,
@@ -643,11 +643,11 @@ function App(): JSX.Element {
   };
   const routeWarmupSettingsLoadRef = useRef<Promise<void>>(Promise.resolve());
   const activeRouteDataLoadRef = useRef<Promise<void>>(Promise.resolve());
-  const authProjectionRefreshRef = useRef<ReturnType<typeof createAuthProjectionRefresh<AuthRequest>> | null>(null);
-  if (!authProjectionRefreshRef.current) {
-    authProjectionRefreshRef.current = createAuthProjectionRefresh<AuthRequest>(
-      refreshAuthQueue,
-      (queue) => dispatch({ type: 'setAuthQueue', queue }),
+  const requestProjectionRefreshRef = useRef<ReturnType<typeof createRequestProjectionRefresh<MandibleRequest>> | null>(null);
+  if (!requestProjectionRefreshRef.current) {
+    requestProjectionRefreshRef.current = createRequestProjectionRefresh<MandibleRequest>(
+      refreshRequestQueue,
+      (queue) => dispatch({ type: 'setRequestQueue', queue }),
     );
   }
   const activeRouteInitialLoadsRef = useRef(new Set<Promise<unknown>>());
@@ -950,9 +950,9 @@ function App(): JSX.Element {
     if (selectedRepo) await loadRepoBranches(selectedRepo);
   }, []);
 
-  const refreshAuthProjection = useCallback(async (signal?: AbortSignal): Promise<void> => {
+  const refreshRequestProjection = useCallback(async (signal?: AbortSignal): Promise<void> => {
     if (!accessReady) return;
-    await authProjectionRefreshRef.current!.refresh(signal);
+    await requestProjectionRefreshRef.current!.refresh(signal);
   }, [accessReady]);
 
   const loadVisibleRouteData = useCallback(async (
@@ -964,8 +964,8 @@ function App(): JSX.Element {
       switch (tab) {
         case 'requests':
           await Promise.all([
-            refreshAuthProjection(),
-            getAuthHistory<AuthRequest>(200).then((history) => dispatch({ type: 'setAuthHistory', history })),
+            refreshRequestProjection(),
+            getRequestHistory<MandibleRequest>(200).then((history) => dispatch({ type: 'setRequestHistory', history })),
             loadRepoData(!options.background, options),
           ]);
           return;
@@ -1004,7 +1004,7 @@ function App(): JSX.Element {
       if (tab === 'settings') dispatch({ type: 'setSettingsLoadError', error: message });
       if (options.background) throw error;
     }
-  }, [accessReady, loadRepoData, refreshAuthProjection]);
+  }, [accessReady, loadRepoData, refreshRequestProjection]);
   loadVisibleRouteDataRef.current = loadVisibleRouteData;
 
   const refreshRailOrder = useCallback(async (): Promise<void> => {
@@ -1234,20 +1234,20 @@ function App(): JSX.Element {
         void loadVisibleRouteDataRef.current('issues');
       }, 1000);
     };
-    let authProjectionRefreshTimer: number | null = null;
-    const scheduleAuthProjectionRefresh = () => {
-      if (routeTabRef.current !== 'requests' || authProjectionRefreshTimer !== null) return;
-      authProjectionRefreshTimer = window.setTimeout(() => {
-        authProjectionRefreshTimer = null;
+    let requestProjectionRefreshTimer: number | null = null;
+    const scheduleRequestProjectionRefresh = () => {
+      if (routeTabRef.current !== 'requests' || requestProjectionRefreshTimer !== null) return;
+      requestProjectionRefreshTimer = window.setTimeout(() => {
+        requestProjectionRefreshTimer = null;
         void loadVisibleRouteDataRef.current('requests');
       }, 50);
     };
     const handler = (payload: SSEPayload) => {
       lastDashboardSseAtRef.current = Date.now();
-      if (authEventRequiresProjectionRefresh(payload.type)) authProjectionRefreshRef.current!.notePush();
+      if (requestEventRequiresProjectionRefresh(payload.type)) requestProjectionRefreshRef.current!.notePush();
       dispatch({ type: 'sse', payload });
-      if (authEventRequiresProjectionRefresh(payload.type)) {
-        scheduleAuthProjectionRefresh();
+      if (requestEventRequiresProjectionRefresh(payload.type)) {
+        scheduleRequestProjectionRefresh();
       }
     };
     const briefingHandler = () => {
@@ -1287,24 +1287,24 @@ function App(): JSX.Element {
     const ledgerEventHandler = (payload: SSEPayload) => {
       if (isWorkUnitEvent(payload.type, payload.data)) ledgerHandler();
     };
-    // Coalesce streamed auth output: buffer chunks and flush one batched
+    // Coalesce streamed request output: buffer chunks and flush one batched
     // dispatch per frame instead of re-rendering the whole app per chunk. Badge
     // counts do not change on output, so this path skips the per-chunk badge
     // fetch and dashboard-cache invalidation entirely.
-    const outputCoalescer = createAuthOutputCoalescer((requestId, chunk) =>
-      dispatch({ type: 'authOutput', requestId, chunk }),
+    const outputCoalescer = createRequestOutputCoalescer((requestId, chunk) =>
+      dispatch({ type: 'requestOutput', requestId, chunk }),
     );
-    const authOutputHandler = (payload: SSEPayload) => {
+    const requestOutputHandler = (payload: SSEPayload) => {
       lastDashboardSseAtRef.current = Date.now();
-      const { requestId, text } = parseAuthOutputEvent(payload);
+      const { requestId, text } = parseRequestOutputEvent(payload);
       if (requestId && text) {
         outputCoalescer.push(requestId, text);
       }
     };
-    const authResolvedHandler = (payload: SSEPayload) => {
+    const requestResolvedHandler = (payload: SSEPayload) => {
       // Terminal flush: drain this request's buffered output before applying the
       // resolution so the final chunk is never dropped or delivered late.
-      const requestId = parseAuthResolvedId(payload);
+      const requestId = parseRequestResolvedId(payload);
       if (requestId) {
         outputCoalescer.flush(requestId);
       }
@@ -1429,20 +1429,20 @@ function App(): JSX.Element {
       client.on('session:registered', handler),
       client.on('session:updated', handler),
       client.on('session:ended', handler),
-      client.on('auth:new', handler),
-      client.on('auth:updated', handler),
-      client.on('auth:output', authOutputHandler),
-      // Issue 75f52ac — auth:merged flips the row early (perceived-latency fix);
+      client.on('request:new', handler),
+      client.on('request:updated', handler),
+      client.on('request:output', requestOutputHandler),
+      // Issue 75f52ac — request:merged flips the row early (perceived-latency fix);
       // it reuses the resolved handler (terminal output flush + row dispatch).
-      client.on('auth:merged', authResolvedHandler),
-      client.on('auth:resolved', authResolvedHandler),
-      client.on('auth:finalized', handler),
-      client.on('auth:lifecycle', handler),
-      client.on(DOMAIN_EVENTS.AUTH_REVIEW_UPDATED, (payload) => {
-        window.dispatchEvent(new CustomEvent(DOMAIN_EVENTS.AUTH_REVIEW_UPDATED, { detail: payload.data }));
+      client.on('request:merged', requestResolvedHandler),
+      client.on('request:resolved', requestResolvedHandler),
+      client.on('request:finalized', handler),
+      client.on('request:lifecycle', handler),
+      client.on(DOMAIN_EVENTS.REQUEST_REVIEW_UPDATED, (payload) => {
+        window.dispatchEvent(new CustomEvent(DOMAIN_EVENTS.REQUEST_REVIEW_UPDATED, { detail: payload.data }));
       }),
-      client.on('auth:approval_phase', (payload) => {
-        window.dispatchEvent(new CustomEvent('auth:approval_phase', { detail: payload.data }));
+      client.on('request:approval_phase', (payload) => {
+        window.dispatchEvent(new CustomEvent('request:approval_phase', { detail: payload.data }));
       }),
       client.on('repos:branch:updated', handler),
       client.on('repos:scan:completed', (payload) => {
@@ -1521,7 +1521,7 @@ function App(): JSX.Element {
 
     return () => {
       if (issuesRefreshTimer !== null) window.clearTimeout(issuesRefreshTimer);
-      if (authProjectionRefreshTimer !== null) window.clearTimeout(authProjectionRefreshTimer);
+      if (requestProjectionRefreshTimer !== null) window.clearTimeout(requestProjectionRefreshTimer);
       unsubscribes.forEach((unsubscribe) => unsubscribe());
       offState();
       outputCoalescer.dispose();
@@ -1562,9 +1562,9 @@ function App(): JSX.Element {
     }, 500);
     return () => window.clearTimeout(timer);
   }, [
-    state.authQueue,
-    state.authHistory,
-    state.selectedAuthId,
+    state.requestQueue,
+    state.requestHistory,
+    state.selectedRequestId,
     state.repos,
     state.repoBranches,
     state.issueRepos,
@@ -1579,8 +1579,8 @@ function App(): JSX.Element {
   const headerDisplayMode = (state.settings.header_display_mode ?? 'icons') as 'text' | 'icons' | 'both';
   const railDisplayMode = headerDisplayMode === 'both' ? 'both' : 'icons';
 
-  // Bug: 72384c5 — flatten work branches into name lists for stale-entry detection in auth view
-  const authBranchesByRepo = useMemo(() => {
+  // Bug: 72384c5 — flatten work branches into name lists for stale-entry detection in request view
+  const requestBranchesByRepo = useMemo(() => {
     const result: Record<string, string[]> = {};
     for (const [repoId, branches] of Object.entries(state.repoBranches)) {
       result[repoId] = branches.map((b) => b.branch);
@@ -1588,9 +1588,9 @@ function App(): JSX.Element {
     return result;
   }, [state.repoBranches]);
   const handleToastDismiss = () => dispatch({ type: 'setDaemonReload', reload: null });
-  const handleSelectAuth = (id: string | null) => dispatch({ type: 'setSelectedAuthId', id });
-  const handleNavigateAuthRequest = (id: string | null) => {
-    if (routeRef.current.tab === 'requests') replaceAuthRequestRoute(id);
+  const handleSelectRequest = (id: string | null) => dispatch({ type: 'setSelectedRequestId', id });
+  const handleNavigateRequest = (id: string | null) => {
+    if (routeRef.current.tab === 'requests') replaceRequestRoute(id);
   };
 
   useEffect(() => {
@@ -1603,32 +1603,32 @@ function App(): JSX.Element {
     return () => window.clearTimeout(timer);
   }, [state.daemonReload?.hash]);
 
-  const handleApprove = async (requestId: string, proof: ShownAuthApproval | undefined, signal: AbortSignal) => {
-    const shown = state.authQueue.find((request) => request.id === requestId);
-    const status = await approveAuthRequest(requestId, proof ? proof.revision : shown?.lifecycle_revision ?? null, proof?.review, signal);
+  const handleApprove = async (requestId: string, proof: ShownRequestApproval | undefined, signal: AbortSignal) => {
+    const shown = state.requestQueue.find((request) => request.id === requestId);
+    const status = await approveRequest(requestId, proof ? proof.revision : shown?.lifecycle_revision ?? null, proof?.review, signal);
     if (status) {
-      authProjectionRefreshRef.current!.notePush();
-      dispatch({ type: 'authAccepted', requestId, status });
+      requestProjectionRefreshRef.current!.notePush();
+      dispatch({ type: 'requestAccepted', requestId, status });
     }
   };
 
   const handleReject = async (requestId: string, reason?: string) => {
-    await rejectAuthRequest(requestId, reason);
-    authProjectionRefreshRef.current!.notePush();
-    dispatch({ type: 'authResolved', requestId, status: 'rejected' });
+    await rejectRequest(requestId, reason);
+    requestProjectionRefreshRef.current!.notePush();
+    dispatch({ type: 'requestResolved', requestId, status: 'rejected' });
   };
 
   const handleRetry = async (requestId: string) => {
     try {
-      await retryAuthRequest(requestId);
-      authProjectionRefreshRef.current!.notePush();
-      dispatch({ type: 'authResolved', requestId, status: 'pending' });
+      await retryRequest(requestId);
+      requestProjectionRefreshRef.current!.notePush();
+      dispatch({ type: 'requestResolved', requestId, status: 'pending' });
     } catch {
       return;
     }
   };
 
-  // Bug: 2c826ca — allow editing auth request fields from the dashboard
+  // Bug: 2c826ca — allow editing request fields from the dashboard
   const handleRescan = async () => {
     try {
       // Trigger a full scan on the server before fetching results
@@ -1722,8 +1722,8 @@ function App(): JSX.Element {
       case 'session':
         navigate(viewHref('console', { session: id.replace(/^session:/, '') }));
         break;
-      case 'auth_request':
-        navigate(appPath({ kind: 'entity', entity: 'request', ref: shortRouteId(id.replace(/^auth_request:/, '')) }));
+      case 'request':
+        navigate(appPath({ kind: 'entity', entity: 'request', ref: shortRouteId(id.replace(/^request:/, '')) }));
         break;
       case 'artifact':
       case 'report':
@@ -1764,10 +1764,10 @@ function App(): JSX.Element {
       tab: 'requests',
       label: VIEW_TITLES.requests,
       title: VIEW_TITLES.requests,
-      badge: badges.auth,
+      badge: badges.request,
       badgeLabel: (count) => `${count} waiting for approval`,
-      badgeClass: 'tab-badge--auth',
-      icon: 'auth',
+      badgeClass: 'tab-badge--request',
+      icon: 'request',
     },
     {
       tab: 'issues',
@@ -2356,27 +2356,27 @@ function App(): JSX.Element {
         {renderTabPanel('requests', (() => {
           const tabRoute = routeForTab('requests', route, tabRouteSnapshots);
           return (
-            <LazyAuthQueueView
-              queue={state.authQueue}
-              historyQueue={state.authHistory}
-              outputs={state.authOutputs}
-              branchesByRepo={authBranchesByRepo}
-              selectedAuthId={state.selectedAuthId}
+            <LazyRequestQueueView
+              queue={state.requestQueue}
+              historyQueue={state.requestHistory}
+              outputs={state.requestOutputs}
+              branchesByRepo={requestBranchesByRepo}
+              selectedRequestId={state.selectedRequestId}
               entityRef={tabRoute.entity?.ref ?? null}
               reviewRouteParams={tabRoute.params}
               reviewRouteActive={route.tab === 'requests'}
               sidebarHidden={hiddenViewSidebars.has('requests')}
               daemonReady={daemonReady}
               instance={instanceInfo}
-              onSelectAuth={handleSelectAuth}
-              onNavigateRequest={handleNavigateAuthRequest}
+              onSelectedRequestChange={handleSelectRequest}
+              onNavigateRequest={handleNavigateRequest}
               onApprove={handleApprove}
               onReject={handleReject}
               onRetry={handleRetry}
-              autoShowConsoleOnApproval={enabledSetting(state.settings, AUTH_AUTO_SHOW_CONSOLE_SETTING)}
-              autoReturnToAbstractOnSuccess={enabledSetting(state.settings, AUTH_AUTO_RETURN_TO_OVERVIEW_SETTING)}
-              retainFinalizedSelection={enabledSetting(state.settings, AUTH_RETAIN_FINALIZED_SELECTION_SETTING)}
-              onRefreshAuthProjection={refreshAuthProjection}
+              autoShowConsoleOnApproval={enabledSetting(state.settings, REQUEST_AUTO_SHOW_CONSOLE_SETTING)}
+              autoReturnToAbstractOnSuccess={enabledSetting(state.settings, REQUEST_AUTO_RETURN_TO_OVERVIEW_SETTING)}
+              retainFinalizedSelection={enabledSetting(state.settings, REQUEST_RETAIN_FINALIZED_SELECTION_SETTING)}
+              onRefreshRequestProjection={refreshRequestProjection}
             />
           );
         })())}

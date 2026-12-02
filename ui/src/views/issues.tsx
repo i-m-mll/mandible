@@ -250,7 +250,7 @@ function synthesizeLedgerIssueDetail(
     relationships: [],
     work_units: [],
     sessions: [],
-    auth_requests: [],
+    requests: [],
     associated_artifacts: [],
     detail_stage: 'initial',
     timeline_partial: true,
@@ -754,7 +754,7 @@ export function IssuesView({
     }
   }, [selectedRepoId, selectedIssueId, actionInFlight, visibleLedgerIssueDetail]);
 
-  const handleOpenLedgerEntity = useCallback((type: 'issue' | 'session' | 'auth_request' | 'conversation', id: string, repoId?: string) => {
+  const handleOpenLedgerEntity = useCallback((type: 'issue' | 'session' | 'request' | 'conversation', id: string, repoId?: string) => {
     if (type === 'issue') {
       const project = repoId ?? selectedRepoId;
       navigateTo(appPath({ kind: 'entity', entity: 'issue', ref: project ? `${project}/${id}` : id }));
@@ -768,8 +768,8 @@ export function IssuesView({
       navigateTo(viewHref('console', { session: id.replace(/^session:/, '') }));
       return;
     }
-    if (type === 'auth_request') {
-      navigateTo(appPath({ kind: 'entity', entity: 'request', ref: shortRouteId(id.replace(/^auth_request:/, '')) }));
+    if (type === 'request') {
+      navigateTo(appPath({ kind: 'entity', entity: 'request', ref: shortRouteId(id.replace(/^request:/, '')) }));
     }
   }, [selectedRepoId]);
 

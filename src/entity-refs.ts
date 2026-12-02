@@ -68,8 +68,8 @@ const ID_KINDS = {
     sources: [{ table: "artifact_version", column: "id", spell: (key) => `artifact-version:${key}` }],
     minPrefix: 7,
   },
-  auth_request: byId("auth_requests"),
-  auth_action: byId("auth_request_actions"),
+  request: byId("requests"),
+  request_action: byId("request_actions"),
   binding: { ...byId("user_bindings"), readableBy: "user_id = ?" },
   body_revision: byId("ledger_body_revisions"),
   // Legacy Briefing ids store the `briefing:` typed-ref prefix themselves.
@@ -391,7 +391,7 @@ const bindReadable = (kind: IdKind): RefResolver => (ref, caller) => {
 
 /** Route-input resolvers, bound to the daemon database, for `RouteOptions.refs`. */
 export const entityRefs = {
-  authRequest: bind("auth_request"),
+  request: bind("request"),
   binding: bindReadable("binding"),
   bodyRevision: bind("body_revision"),
   briefingRound: bind("briefing_round"),
