@@ -98,13 +98,13 @@ export const AUTH_SNAPSHOT_SHAPE_V246: AuthSnapshotShape = Object.freeze({
 });
 
 export const AUTH_SNAPSHOT_SHAPE: AuthSnapshotShape = Object.freeze({
-  request: Object.freeze([...AUTH_SNAPSHOT_SHAPE_V246.request, "narrative", "merge_effective_head_sha", "frozen_change_report_json"]),
+  request: Object.freeze([...AUTH_SNAPSHOT_SHAPE_V246.request, "narrative", "merge_effective_head_sha", "frozen_change_report_json", "approval_required"]),
   actions: AUTH_SNAPSHOT_SHAPE_V246.actions,
 });
 
 // Columns added after receipts existed appear only when set, so receipts
 // recorded before them keep verifying.
-const OMITTED_WHEN_NULL = ["depends_on_ids", "space_publication_id", "protected_root_dirty_action_json", "issue_accounting_json", "narrative", "merge_effective_head_sha", "frozen_change_report_json"];
+const OMITTED_WHEN_NULL = ["depends_on_ids", "space_publication_id", "protected_root_dirty_action_json", "issue_accounting_json", "narrative", "merge_effective_head_sha", "frozen_change_report_json", "approval_required"];
 const JSON_REQUEST_COLUMNS = ["depends_on_ids", "issue_ids", "issues", "issue_references", "issue_closures", "merge_finalizer_state", "change_report_json", "protected_root_dirty_action_json", "issue_accounting_json", "frozen_change_report_json"];
 
 export function authRequestSnapshot(db: Db, requestId: string, shape: AuthSnapshotShape = AUTH_SNAPSHOT_SHAPE): string {

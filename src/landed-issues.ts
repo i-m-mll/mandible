@@ -408,7 +408,8 @@ interface TriageUnitRow {
   ledger_issue_id: string;
   state: string;
   landed_commit: string | null;
-  by_completed_request: number;
+  /** The target of the completed merge request that resolved the unit, if one did. */
+  request_base: string | null;
 }
 
 /**
@@ -424,7 +425,7 @@ export async function triageLandedOpen(db: Db, projectId: string): Promise<Lande
   ).all(projectId) as TriageIssueRow[];
   const units = db.prepare(
     `SELECT wu.ledger_issue_id, wu.state, wu.landed_commit,
-            EXISTS (SELECT 1 FROM auth_requests r WHERE r.id = wu.auth_request_id AND r.type = 'merge' AND r.status = 'completed') AS by_completed_request
+            (SELECT r.base_branch FROM auth_requests r WHERE r.id = wu.auth_request_id AND r.type = 'merge' AND r.status = 'completed') AS request_base
        FROM work_units wu JOIN ledger_issues i ON i.id = wu.ledger_issue_id
       WHERE i.project_id = ? AND i.status = 'open' AND wu.state IN ('open', 'committed', 'resolved')`,
   ).all(projectId) as TriageUnitRow[];
@@ -452,15 +453,17 @@ export async function triageLandedOpen(db: Db, projectId: string): Promise<Lande
     return own.some((unit) => unit.state === "resolved") && !own.some((unit) => unit.state !== "resolved") && !hasOpenChild.has(issue.id);
   });
   const underClosed = issues.filter((issue) => (parentsOf.get(issue.id) ?? []).some((parent) => parent.status === "closed"));
+  const protectedNames = protectedBranchNames(db, projectId);
+  const viaProtectedRequest = (unit: TriageUnitRow) => unit.request_base !== null && protectedNames.has(unit.request_base);
   const needsReach = [...new Set([...landed, ...underClosed])].filter((issue) =>
-    (unitsByIssue.get(issue.id) ?? []).some((unit) => unit.state === "resolved" && !unit.by_completed_request && unit.landed_commit));
+    (unitsByIssue.get(issue.id) ?? []).some((unit) => unit.state === "resolved" && !viaProtectedRequest(unit) && unit.landed_commit));
   const onProtected = needsReach.length > 0 ? await protectedCommits(db, projectId) : new Set<string>();
 
   const reachOf = (issueId: string): LandedReach | null => {
     const resolved = (unitsByIssue.get(issueId) ?? []).filter((unit) => unit.state === "resolved");
     if (resolved.length === 0) return null;
-    if (resolved.some((unit) => unit.by_completed_request || (unit.landed_commit && onProtected.has(unit.landed_commit.toLowerCase())))) return "protected";
-    return resolved.some((unit) => unit.landed_commit) ? "unprotected" : "unknown";
+    if (resolved.some((unit) => viaProtectedRequest(unit) || (unit.landed_commit && onProtected.has(unit.landed_commit.toLowerCase())))) return "protected";
+    return resolved.some((unit) => unit.landed_commit || unit.request_base !== null) ? "unprotected" : "unknown";
   };
   const row = (issue: TriageIssueRow, parent: { issue: string; status: string } | null): LandedOpenRow => ({
     issue: issue.short_id || issue.id,

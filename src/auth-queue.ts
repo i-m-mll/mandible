@@ -149,6 +149,7 @@ import {
 } from "./ledger/operational-links.js";
 import { getLedgerIssueContentDigest } from "./ledger/issue-heads.js";
 import { resolveProjectRef } from "./ledger/project-registry.js";
+import { protectedBranchNames } from "./protected-branches.js";
 import {
   SUBMISSION_DECISION_SYNTAX, accountLandedIssues, branchTip, currentHolds, describeAccountingRefusals,
   type DecisionSyntax, type IssueAccounting, type IssueAccountingRefusal,
@@ -400,7 +401,7 @@ function completionSignal(): { promise: Promise<void>; resolve(): void } {
 }
 
 export class AuthQueueError extends Error {
-  readonly code: "not_found" | "invalid_status" | "invalid_command" | "issue_accounting_refused" | "merge_conflict" | "merge_check_failed" | "requester_control_required" | "action_disposition_required" | "target_mismatch" | "custody_required" | "custody_conflict" | "lifecycle_precondition_required" | "lifecycle_conflict" | "recovery_refused" | "operator_required";
+  readonly code: "not_found" | "invalid_status" | "invalid_command" | "issue_accounting_refused" | "merge_conflict" | "merge_check_failed" | "requester_control_required" | "action_disposition_required" | "target_mismatch" | "custody_required" | "custody_conflict" | "lifecycle_precondition_required" | "lifecycle_conflict" | "recovery_refused" | "operator_required" | "approval_required";
   readonly status?: AuthRequestStatus;
   readonly details?: unknown;
 
@@ -1767,7 +1768,7 @@ export class AuthQueue {
     const rows = this.db
       .prepare(
         "SELECT * FROM auth_requests WHERE status IN ('approved', 'executing') " +
-          "AND exit_code IS NULL AND approved_at < ?"
+          "AND exit_code IS NULL AND COALESCE(approved_at, last_executed_at) < ?"
       )
       .all(cutoff) as Record<string, unknown>[];
     const recoveredSuccessIds: string[] = [];
@@ -1805,7 +1806,9 @@ export class AuthQueue {
       const initial = mapRow(row);
       if (excludeInFlight && this.inFlight.has(initial.id)) continue;
       const request = this.requireRequest(initial.id);
-      if (!["approved", "executing"].includes(request.status) || request.exit_code !== null || request.approved_at === null || request.approved_at >= cutoff) continue;
+      if (!["approved", "executing"].includes(request.status) || request.exit_code !== null) continue;
+      const startedAt = request.approved_at ?? (request.approval_required === false ? request.last_executed_at : null);
+      if (startedAt === null || startedAt >= cutoff) continue;
       if (this.restartQueuedApproval(request)) continue;
       const observed = this.observationToken(request.id, request);
       if (this.hookManager.runtimeHandoffOwnsRequest(request.id)) continue;
@@ -1895,7 +1898,7 @@ export class AuthQueue {
   ): Promise<StaleMergeRecovery> {
     const baseSha = request.merge_preflight_base_sha;
     const candidateTree = request.merge_candidate_tree_sha;
-    if (!baseSha || !candidateTree || !request.base_branch || !request.head_branch || !request.approved_by_user_id) {
+    if (!baseSha || !candidateTree || !request.base_branch || !request.head_branch || !this.mergeAuthorizer(request)) {
       return { outcome: "failed", detail: "atomic merge recovery metadata is incomplete" };
     }
     const atomicState = extractAtomicMergeState(request.output);
@@ -1929,9 +1932,9 @@ export class AuthQueue {
     if (parents.join(" ") !== mergeParents(baseSha, expectedHead).join(" ") || targetTree !== candidateTree) {
       return { outcome: "failed", detail: "target ref does not match the pinned atomic merge commit" };
     }
-    const signature = (await verifyApprovedMerge(this.db, cwd, request, prepared.merge_sha));
+    const signature = (await this.publicationAuthority(request, cwd, prepared.merge_sha));
     if (!signature.verified) {
-      return { outcome: "failed", detail: `atomic merge signature is not authorized: ${signature.reason}` };
+      return { outcome: "failed", detail: `atomic merge publication is not authorized: ${signature.reason}` };
     }
     const currentBranch = (await git(["symbolic-ref", "--quiet", "--short", "HEAD"]));
     if (currentBranch !== request.base_branch) {
@@ -2250,6 +2253,16 @@ export class AuthQueue {
       }
 
       const accounted = await this.accountSubmissionIssues(payload, mergeCheck, custody);
+      const approvalRequired = !isAuthMergeCommand(payload) ||
+        this.mergeGated(payload.repo, payload.base_branch, payload.approval_required === true);
+      if (!approvalRequired && (mergeCheck.status !== "clean" || !candidateTreeSha || !payload.merge_head_sha || !canonical.message)) {
+        throw new AuthQueueError(
+          "merge_check_failed",
+          "A merge that needs no approval executes from its exact candidate, and none could be computed for this request.",
+          undefined,
+          mergeCheck,
+        );
+      }
 
       const now = this.now();
       const requestId = randomUUID();
@@ -2280,6 +2293,7 @@ export class AuthQueue {
         merge_candidate_tree_sha: candidateTreeSha,
         merge_candidate_pin_sha: null,
         merge_atomic_enabled: false,
+        approval_required: approvalRequired,
         merge_preflight_base_sha: mergeCheck.status === "clean" ? mergeCheck.target_head_sha ?? null : null,
         merge_preflight_queue_fingerprint: mergeCheck.status === "clean" ? mergeCheck.queue_fingerprint ?? null : null,
         merge_finalized_at: null,
@@ -2338,6 +2352,7 @@ export class AuthQueue {
         space_publication_id,
         merge_candidate_pin_sha,
         merge_atomic_enabled,
+        approval_required,
         merge_preflight_base_sha,
         merge_preflight_queue_fingerprint,
         merge_finalized_at,
@@ -2395,6 +2410,7 @@ export class AuthQueue {
         @space_publication_id,
         @merge_candidate_pin_sha,
         @merge_atomic_enabled,
+        @approval_required,
         @merge_preflight_base_sha,
         @merge_preflight_queue_fingerprint,
         @merge_finalized_at,
@@ -2479,6 +2495,7 @@ export class AuthQueue {
           space_publication_id: request.space_publication_id ?? null,
           merge_candidate_pin_sha: request.merge_candidate_pin_sha ?? null,
           merge_atomic_enabled: request.merge_atomic_enabled ? 1 : 0,
+          approval_required: request.approval_required ? 1 : 0,
           merge_preflight_base_sha: request.merge_preflight_base_sha ?? null,
           merge_preflight_queue_fingerprint: request.merge_preflight_queue_fingerprint ?? null,
           merge_finalized_at: request.merge_finalized_at,
@@ -2788,6 +2805,13 @@ export class AuthQueue {
       const resolved = resolveOperationalIssueRef(this.db, ref, repo);
       return resolved.ok ? [resolved.issue_id] : [];
     }));
+  }
+
+  /** Whether a merge into `base` of project `repo` waits for approval: asked for, or the target is protected; an unresolvable target does. */
+  mergeGated(repo: string | null | undefined, base: string | null | undefined, asked: boolean): boolean {
+    if (asked || !repo || !base) return true;
+    const project = resolveProjectRef(this.db, repo);
+    return !project.ok || protectedBranchNames(this.db, project.project.id).has(base);
   }
 
   private resolveSubmissionCustody(payload: AuthRequestInput, actor: AuthLifecycleActor): AuthorizedCustody {
@@ -4407,6 +4431,7 @@ export class AuthQueue {
       let request = this.requireRequest(id);
       if (request.type === "custody-transfer") throw new AuthQueueError("invalid_command", "Custody-transfer approval is retired; explicitly assume responsibility instead.");
       if (request.status !== "pending") throw new AuthQueueError("invalid_status", "Only pending requests can be approved.");
+      if (request.approval_required === false) throw new AuthQueueError("invalid_status", "This merge needs no approval; its submitter executes it.");
       if (this.operatorProofInFlight.has(request.id)) throw new AuthQueueError("invalid_status", "Operator signing is already in progress.");
       if (this.lifecycleRevision(request.id) !== reviewedRevision) {
         throw new AuthQueueError("lifecycle_conflict", "The request changed since it was shown; review it again before approving.");
@@ -4604,6 +4629,7 @@ export class AuthQueue {
       this.requireExternalEffects("Auth approval and execution");
       let request = this.requireRequest(id);
       if (request.type === "custody-transfer") throw new AuthQueueError("invalid_command", "Custody-transfer approval is retired; explicitly assume responsibility instead.");
+      if (request.approval_required === false) throw new AuthQueueError("invalid_status", "This merge needs no approval; its submitter executes it.");
       if (request.status !== "pending") {
         throw new AuthQueueError(
           "invalid_status",
@@ -4705,6 +4731,108 @@ export class AuthQueue {
       const current = this.getRequestById(approved.id);
       return current && (current.status === "approved" || current.status === "pending") ? current : approved;
     } finally { finishObservation(); }
+  }
+
+  /**
+   * Issue 672154b — the execution of a merge that needs no approval, beside
+   * approve(). The submitter's own process made `mergeSha` over the admitted
+   * candidate; it is published through the same compare-and-swap routine and
+   * finalized like an approved merge. No operator proof or approval key is
+   * involved. A target that has become protected leaves the request pending,
+   * now gated.
+   */
+  async executeUngated(id: string, mergeSha: string, actor: AuthLifecycleActor, expectedRevision?: number, expectedGeneration?: number): Promise<AuthRequest> {
+    const finishObservation = this.beginObservation();
+    try {
+      await this.reconcilePending();
+      this.requireExternalEffects("Ungated merge execution");
+      const request = this.requireRequest(id);
+      if (request.approval_required !== false) throw new AuthQueueError("invalid_status", "This merge waits for approval; it cannot be executed by its submitter.");
+      if (request.status !== "pending") throw new AuthQueueError("invalid_status", `Request is ${request.status}, cannot execute.`, request.status);
+      if (this.inFlight.has(request.id)) throw new AuthQueueError("invalid_status", "An earlier execution of this request is still settling.");
+      const { custody, actor: lifecycleActor } = this.requireRequestCustody(request, actor, expectedRevision, expectedGeneration);
+      const observed = this.observationToken(request.id, request);
+      await this.assertRequestRepoExecutionCertain(request);
+      const mismatch = await this.ungatedCommitMismatch(request, mergeSha);
+      if (mismatch) throw new AuthQueueError("invalid_command", `${mismatch} No ref or worktree was changed.`);
+      if (this.restartAdmissionOwner || this.hookManager.selfUpdatesRuntime(request.repo) || (await this.publicationBlockerForRequest(request))) {
+        throw new AuthQueueError("lifecycle_conflict", "A Mandible update holds publication into this repository; retry the merge after it.");
+      }
+      this.assertObservation(request.id, observed);
+      const now = this.now();
+      const gated = this.db.transaction(() => {
+        this.assertLifecycleCas(request, custody, expectedRevision, expectedGeneration);
+        this.enforceDependencyReadiness(request);
+        if (this.mergeGated(request.repo, request.base_branch, false)) {
+          const priorSnapshot = this.currentLifecycleSnapshot(request.id);
+          this.db.prepare("UPDATE auth_requests SET approval_required = 1, updated_at = ? WHERE id = ? AND status = 'pending'").run(now, request.id);
+          this.appendLifecycleEvent({
+            requestId: request.id, eventType: "revised", priorStatus: "pending", nextStatus: "pending",
+            actor: systemAction(), priorSnapshot, reason: `${request.base_branch} became protected; the merge waits for approval.`, occurredAt: now,
+          });
+          return true;
+        }
+        const evidence = addAttributionEvidence(this.db, {
+          evidence_method: (request.requester_evidence_method ?? lifecycleActor.evidence_method) as EvidenceMethod,
+          credential_id: request.requester_credential_id ?? null,
+          details: { auth_request_id: request.id, authorizer_user_id: request.requested_by_user_id, gate: "none", commit_sha: mergeSha },
+        }, now);
+        const moved = this.db.prepare(
+          `UPDATE auth_requests SET status = 'executing', last_executed_at = ?, updated_at = ?, merge_atomic_enabled = 1,
+             execution_evidence_id = ?, error = NULL WHERE id = ? AND status = 'pending' AND approval_required = 0`,
+        ).run(now, now, evidence.id, request.id);
+        if (moved.changes !== 1) throw new AuthQueueError("invalid_status", "Request changed before execution started.");
+        this.appendLifecycleEvent({
+          requestId: request.id, eventType: "executing", priorStatus: "pending", nextStatus: "executing",
+          actor: lifecycleActor, occurredAt: now,
+        });
+        return false;
+      })();
+      const current = this.requireRequest(request.id);
+      this.broadcast({ event: DOMAIN_EVENTS.AUTH_UPDATED, data: { request: current } });
+      if (gated) throw new AuthQueueError("approval_required", `${request.base_branch} became protected; the merge now waits for approval.`, "pending");
+      this.broadcast({ event: DOMAIN_EVENTS.AUTH_LIFECYCLE, data: { request_id: current.id, lifecycle: "executing", approved_by_user_id: null } });
+      this.executionEnvs.set(current.id, {
+        MANDIBLE_AUTH_UNGATED: "1",
+        MANDIBLE_AUTH_MERGE_SHA: mergeSha,
+        MANDIBLE_AUTH_EXPECTED_HEAD_SHA: current.merge_head_sha!,
+        MANDIBLE_AUTH_CANDIDATE_BASE_SHA: current.merge_preflight_base_sha!,
+        MANDIBLE_AUTH_CANDIDATE_HEAD_SHA: current.merge_head_sha!,
+        MANDIBLE_AUTH_CANDIDATE_TREE_SHA: current.merge_candidate_tree_sha!,
+      });
+      await this.executeInBackground(current);
+      await this.inFlight.get(current.id)?.catch(() => undefined);
+      return this.requireRequest(current.id);
+    } finally { finishObservation(); }
+  }
+
+  /** Who authorized a merge's publication: its approver, or for a merge that needs no approval, its submitter. */
+  private mergeAuthorizer(request: AuthRequest): string | null {
+    return request.approval_required === false ? request.requested_by_user_id : request.approved_by_user_id;
+  }
+
+  /**
+   * Issue 672154b — the publication check of a merge commit beyond its tree and
+   * parents: an approved merge carries its approver's signature; a merge that
+   * needs no approval carries its admitted change message.
+   */
+  private async publicationAuthority(request: AuthRequest, cwd: string, mergeSha: string, at?: number | null): Promise<MergeSignatureVerification> {
+    if (request.approval_required !== false) return verifyApprovedMerge(this.db, cwd, request, mergeSha, at);
+    const mismatch = await this.ungatedCommitMismatch({ ...request, target_repo_root: cwd }, mergeSha);
+    return { verified: mismatch === null, commit_sha: mergeSha, fingerprint: null, credential_id: null, user_id: request.requested_by_user_id, reason: mismatch };
+  }
+
+  /** Why `mergeSha` is not the admitted candidate of an ungated request, or null when it is. */
+  private async ungatedCommitMismatch(request: AuthRequest, mergeSha: string): Promise<string | null> {
+    const cwd = request.target_repo_root ?? request.cwd;
+    if (!cwd || !request.merge_preflight_base_sha || !request.merge_head_sha || !request.merge_candidate_tree_sha) return "The request has no admitted candidate.";
+    let facts: Awaited<ReturnType<typeof readGitCommitFacts>>;
+    try { facts = await readGitCommitFacts(cwd, mergeSha, { timeout: 5_000, env: authGitEnv() }); }
+    catch { return `Merge commit ${mergeSha} is not an available commit in ${cwd}.`; }
+    if (facts.tree !== request.merge_candidate_tree_sha) return "The merge commit's tree is not the admitted candidate tree.";
+    if (facts.parents.join(" ") !== mergeParents(request.merge_preflight_base_sha, request.merge_head_sha).join(" ")) return "The merge commit's parents are not the admitted base and head.";
+    if (canonicalizeChangeMessage(facts.message) !== request.commit_message) return "The merge commit's message is not the admitted change message.";
+    return null;
   }
 
   /**
@@ -5874,22 +6002,23 @@ export class AuthQueue {
       if (request.approved_by_user_id) legacy.authorizer_user_id = request.approved_by_user_id;
       return legacy;
     }
-    if (!request.approved_by_user_id) {
-      throw new Error("Auth execution evidence is missing its approving user.");
+    const authorizer = this.mergeAuthorizer(request);
+    if (!authorizer) {
+      throw new Error("Auth execution evidence is missing its authorizing user.");
     }
     const evidence = getAttributionEvidence(this.db, request.execution_evidence_id);
     if (!evidence) {
       throw new Error(`Auth execution evidence '${request.execution_evidence_id}' is missing.`);
     }
     assertEvidenceMethod(evidence.evidence_method);
-    if (evidence.details.authorizer_user_id !== request.approved_by_user_id) {
-      throw new Error("Auth execution evidence authorizer does not match the approved request.");
+    if (evidence.details.authorizer_user_id !== authorizer) {
+      throw new Error("Auth execution evidence authorizer does not match the request.");
     }
     return {
       user_id: systemAction().user_id,
       evidence_method: evidence.evidence_method,
       evidence_id: evidence.id,
-      authorizer_user_id: request.approved_by_user_id,
+      authorizer_user_id: authorizer,
     };
   }
 
@@ -6233,14 +6362,14 @@ export class AuthQueue {
     if (request.type !== "merge") return null;
     const mergeSha = extractSuccessfulMergeCommitSha(request.output);
     if (!mergeSha) return "Missing or malformed merge publication receipt.";
-    if (!request.approved_by_user_id || !request.merge_preflight_base_sha || !request.merge_head_sha || !request.merge_candidate_tree_sha) return "Merge publication has no exact reviewed candidate or approving user.";
+    if (!this.mergeAuthorizer(request) || !request.merge_preflight_base_sha || !request.merge_head_sha || !request.merge_candidate_tree_sha) return "Merge publication has no exact reviewed candidate or authorizing user.";
     const state = extractAtomicMergeState(request.output);
     if (state.invalid || !state.prepared || state.prepared.merge_sha !== mergeSha || state.prepared.base_sha !== request.merge_preflight_base_sha ||
       state.prepared.head_sha !== (request.merge_effective_head_sha ?? request.merge_head_sha) || state.prepared.tree_sha !== request.merge_candidate_tree_sha) return "Merge publication receipt does not match the prepared reviewed candidate.";
     const cwd = request.target_repo_root ?? request.cwd;
     if (!cwd) return "Merge publication repository is unavailable.";
-    const signature = (await verifyApprovedMerge(this.db, cwd, request, mergeSha));
-    if (!signature.verified) return `Merge publication signature is not authorized: ${signature.reason}.`;
+    const signature = (await this.publicationAuthority(request, cwd, mergeSha));
+    if (!signature.verified) return `Merge publication is not authorized: ${signature.reason}.`;
     try {
       const options = { timeout: 5_000, env: authGitEnv() };
       const published = (await readGitCommitFacts(cwd, mergeSha, options));
@@ -7123,7 +7252,7 @@ export class AuthQueue {
         auth_request_id: current.id,
         repo_ref: current.repo ?? current.cwd ?? current.target_repo_root ?? null,
         merge_output: current.output,
-        approved_by_user_id: current.approved_by_user_id,
+        authorizer_user_id: this.mergeAuthorizer(current),
         execution_evidence_id: current.execution_evidence_id,
       }, () => this.assertExecution(current.id, execution));
       this.raiseNotice(current.id);
@@ -8118,6 +8247,7 @@ export class AuthQueue {
   }
 
   private assertPublicationAuthority(request: AuthRequest, credentialId: string | null): void {
+    if (request.approval_required === false) return;
     if (!request.approved_by_user_id || !credentialId || authorizedMergeSignerLines(this.db, request.approved_by_user_id, credentialId).length === 0) {
       throw new AuthQueueError("invalid_status", "Publication signer is no longer authorized.");
     }
@@ -8132,6 +8262,11 @@ export class AuthQueue {
 
   private async prepareSuccessfulSignatureEvidence(request: AuthRequest): Promise<(stored: AuthRequest) => AuthRequest> {
     if (!isAuthMergeCommand(request) || !request.requested_by_user_id) return stored => stored;
+    if (request.approval_required === false) {
+      const failure = await this.successfulMergeEvidenceFailure(request);
+      if (failure) throw new AuthQueueError("invalid_status", `Exact publication evidence became unavailable during completion; retain the request for recovery. ${failure}`);
+      return stored => stored;
+    }
 
     const commitSha = extractSuccessfulMergeCommitSha(request.output);
     const cwd = request.target_repo_root ?? request.cwd;
@@ -8549,7 +8684,7 @@ export class AuthQueue {
         issues: null,
         commit_message: request.commit_message,
         merge_output: request.output,
-        approved_by_user_id: request.approved_by_user_id,
+        authorizer_user_id: this.mergeAuthorizer(request),
         execution_evidence_id: request.execution_evidence_id,
       }, () => this.assertExecution(request.id, execution));
     } catch (error) {
@@ -8741,7 +8876,7 @@ export class AuthQueue {
           issue_closures: [action.target_issue_ref],
           closure_issue_ids: [issueId],
           merge_output: request.output,
-          approved_by_user_id: request.approved_by_user_id,
+          authorizer_user_id: this.mergeAuthorizer(request),
           execution_evidence_id: request.execution_evidence_id,
         });
         const closedIssue = store.getIssue(issueId);

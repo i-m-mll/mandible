@@ -8,7 +8,7 @@ A branch is protected exactly when its Mandible project lists it. Each project k
 
 The operator adds or removes protection from the project's menu in the app, with `mandible project protect|unprotect <project> <branch>...`, or through `GET`/`PUT /api/projects/:ref/protected-branches` (`{"branches": [...]}`). Each change is a signed trust change; see [Approvals and the Touch ID gate](approvals.md).
 
-`mandible git-guard check <branch>` answers whether `<branch>` is protected in the repository of the current directory, from the projection the hook enforces and without calling the daemon: exit 0 protected, 1 not protected, 2 cannot tell (no projection, a malformed one, or not in a Git repository). Tools that need this answer, such as `commit-linked` and `wt merge`, ask it rather than keeping a list of their own.
+`mandible git-guard check <branch>` answers whether `<branch>` is protected in the repository of the current directory, from the projection the hook enforces and without calling the daemon: exit 0 protected, 1 not protected, 2 cannot tell (no projection, a malformed one, or not in a Git repository). Tools that need this answer, such as `commit-linked`, ask it rather than keeping a list of their own. `mandible auth target <branch>` answers from the same projection whether `<branch>` is a landing target, protected or the default branch of the repository's main checkout, with the same exit codes; `wt merge` asks it, because work reaches a landing target only through `mandible auth request`. It reports 2 for a projection written before default branches were projected.
 
 ## Signer rule
 
@@ -35,9 +35,9 @@ The upstream rule lets `git pull --ff-only` and similar syncs bring in collabora
 
 ## Projection
 
-The hook never calls the daemon. The production daemon writes two files under `$MANDIBLE_HOME/git-guard/` (default `~/.mandible/git-guard/`) at startup and whenever a project's protected branches, a checkout's registration or project, the operator identity, or an operator signing credential changes:
+The hook never calls the daemon. The production daemon writes two files under `$MANDIBLE_HOME/git-guard/` (default `~/.mandible/git-guard/`) at startup and whenever a project's protected branches, a checkout's registration, project or default branch, the operator identity, or an operator signing credential changes:
 
-- `protected-refs`: a header line; `names<TAB><ref>...` listing every protected ref name; then `<git common dir><TAB>refs/heads/<name>` per protected branch. The Git common directory, with symlinks resolved, identifies a repository, so all of its worktrees match.
+- `protected-refs`: a header line; `names<TAB><ref>...` listing every protected ref name; then `<git common dir><TAB>refs/heads/<name>` per protected branch; then `default<TAB><git common dir><TAB>refs/heads/<name>` per repository whose main checkout has a default branch. The hook reads only the protected lines. The Git common directory, with symlinks resolved, identifies a repository, so all of its worktrees match.
 - `allowed_signers`: the operator's signing keys in ssh-keygen allowed-signers format.
 
 Both are generated from the projects' protected branches and the user registry (`src/protected-branch-guard.ts`) and are not edited by hand. Preview and copy instances never write them.

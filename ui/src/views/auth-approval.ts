@@ -94,7 +94,7 @@ export function approvalRefusal(code: string | null): ApprovalRefusal | null {
   return REFUSALS[code.slice(PREFIX.length) as SigningRefusalCode] ?? null;
 }
 
-export function approveTitle(tier: ApprovalTier): string {
+export function approveTitle(tier: Exclude<ApprovalTier, 'none'>): string {
   return tier === 'signed'
     ? 'Signs the merge commit with your approval key. macOS shows a Touch ID sheet right after this click and at no other time; cancel any sheet you did not expect.'
     : 'One click, recorded as an interface action. It is not operator-verified, because any process running as you can perform it.';

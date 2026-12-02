@@ -297,6 +297,30 @@ describe('AuthQueueView daemon readiness gate', () => {
 
 });
 
+// Issue 672154b — an ungated merge lands through its requester's own merge
+// commit: no human approves it, so it never offers approval and shows no approver.
+describe('Ungated merge requests', () => {
+  const ungated: AuthRequest = { ...pendingRequest, id: 'req-u', approval_required: false, approval_tier: 'none' };
+  const show = (queue: AuthRequest[], historyQueue: AuthRequest[]) => render(
+    <AuthQueueView queue={queue} historyQueue={historyQueue} outputs={{}} selectedAuthId="req-u" daemonReady
+      instance={authMainInstance} onApprove={() => undefined} onReject={() => undefined}
+      onRetry={() => undefined} onDismiss={() => undefined} />,
+  );
+
+  it('offers no approval while the admitted merge waits for its commit', () => {
+    show([ungated], []);
+    expect(screen.queryByRole('button', { name: /^Approve/ })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Reject' })).toBeNull();
+  });
+
+  it('shows a completed ungated merge in history without an approver or approval evidence', () => {
+    show([], [{ ...ungated, status: 'completed', resolved_at: 2, approved_by_user_id: null, approver: null,
+      merge_signature: { state: 'unverified', reason: 'signed by an agent key' } }]);
+    expect(screen.queryByLabelText('Approval attribution')).toBeNull();
+    expect(screen.queryByRole('button', { name: /^Approve/ })).toBeNull();
+  });
+});
+
 describe('Auth Description presentation', () => {
   for (const type of ['config-change', 'custody-transfer'] as const) {
     it(`renders multiline ${type} review text without Git fallback and sanitizes Markdown`, () => {

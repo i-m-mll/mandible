@@ -244,25 +244,39 @@ verify_atomic_merge_not_empty() {
   fi
 }
 
-# The daemon signs the exact merge commit at approval (issue e523950); this
-# script never invokes a signer. It checks that the signed object is the
-# reviewed merge, and cas_update_and_sync_target verifies its signature.
-require_signed_merge_commit() {
-  local tree_sha=$1
-  local first_parent=$2
-  local second_parent=$3
-  local merge_sha=${MANDIBLE_AUTH_SIGNED_MERGE_SHA:-}
+# This script never invokes a signer. The merge commit was made before it runs:
+# signed by the daemon with the approval key at approval (issue e523950), or,
+# for a merge that needs no approval, by its submitter over the admitted
+# candidate (issue 672154b). It checks that the object is the reviewed merge;
+# cas_update_and_sync_target applies the variant's publication check.
+require_merge_commit() {
+  local merge_sha=$1
+  local tree_sha=$2
+  local first_parent=$3
+  local second_parent=$4
   [[ "$merge_sha" =~ ^[0-9a-f]{40,64}$ ]] || {
-    err "${RED}No approval-signed merge commit was supplied; approve the request again. No ref or worktree was changed.${RESET}"
+    err "${RED}No merge commit was supplied. No ref or worktree was changed.${RESET}"
     return 1
   }
   if [[ "$(git cat-file -t "$merge_sha" 2>/dev/null || true)" != "commit" ]] || \
      [[ "$(git rev-parse --verify "${merge_sha}^{tree}" 2>/dev/null || true)" != "$tree_sha" ]] || \
      [[ "$(git rev-list --parents -n 1 "$merge_sha" 2>/dev/null || true)" != "$merge_sha $(merge_parents "$first_parent" "$second_parent")" ]]; then
-    err "${RED}The approval-signed commit ${merge_sha} is not the reviewed merge; approve the request again. No ref or worktree was changed.${RESET}"
+    err "${RED}The commit ${merge_sha} is not the reviewed merge. No ref or worktree was changed.${RESET}"
     return 1
   fi
   printf '%s' "$merge_sha"
+}
+
+# The publication check of each variant, beyond tree and parents: an approved
+# merge must carry an approving user's signature; a merge that needs no
+# approval was checked against its admitted message by the daemon, and the
+# reference-transaction guard refuses it on a protected branch.
+verify_publication() {
+  case "$MERGE_VARIANT" in
+    gated) verify_atomic_merge_signature "$1" ;;
+    ungated) return 0 ;;
+    *) err "${RED}Unknown merge variant '${MERGE_VARIANT}'; refusing ref update.${RESET}"; return 1 ;;
+  esac
 }
 
 verify_atomic_merge_signature() {
@@ -389,7 +403,7 @@ cas_update_and_sync_target() {
     err "${RED}Merge not applied: the protected checkout's submodules cannot reach the merged commits. No ref or checkout was changed.${RESET}"
     return 1
   fi
-  verify_atomic_merge_signature "$merge_sha" || return 1
+  verify_publication "$merge_sha" || return 1
   local prepared_marker applied_marker
   prepared_marker="MANDIBLE_MERGE_PREPARED $(jq -nc --arg merge_sha "$merge_sha" --arg base_sha "$expected_sha" --arg head_sha "${MANDIBLE_AUTH_CANDIDATE_HEAD_SHA:-}" --arg tree_sha "${MANDIBLE_AUTH_CANDIDATE_TREE_SHA:-}" '{merge_sha:$merge_sha,base_sha:$base_sha,head_sha:$head_sha,tree_sha:$tree_sha}')"
   persist_atomic_marker "$prepared_marker" || {
@@ -568,7 +582,13 @@ main() {
   local source=${sources[0]}
   export GIT_NO_REPLACE_OBJECTS=1
 
-  [[ "${MANDIBLE_AUTH_ATOMIC:-}" == "1" ]] || die "Protected merges require a reviewed signed candidate; submit an auth request. No protected state changed." 1
+  if [[ "${MANDIBLE_AUTH_ATOMIC:-}" == "1" ]]; then
+    MERGE_VARIANT=gated
+  elif [[ "${MANDIBLE_AUTH_UNGATED:-}" == "1" ]]; then
+    MERGE_VARIANT=ungated
+  else
+    die "Protected merges require a reviewed signed candidate; submit an auth request. No protected state changed." 1
+  fi
   [[ ! -f "$(git rev-parse --git-dir)/MERGE_HEAD" ]] || die "Interrupted legacy merge state requires operator recovery; candidate publication cannot resume it." 1
 
 
@@ -614,10 +634,16 @@ main() {
   elif [[ "$effective_head" != "$source_head" ]]; then
     die "Reviewed source head and candidate head differ. No ref or worktree was changed." 1
   fi
-  merge_tree=$(require_cached_candidate_tree "$atomic_base" "$effective_head") || exit 1
+  if [[ "$MERGE_VARIANT" == gated ]]; then
+    merge_tree=$(require_cached_candidate_tree "$atomic_base" "$effective_head") || exit 1
+    merge_sha=${MANDIBLE_AUTH_SIGNED_MERGE_SHA:-}
+  else
+    merge_tree=${MANDIBLE_AUTH_CANDIDATE_TREE_SHA:-}
+    merge_sha=${MANDIBLE_AUTH_MERGE_SHA:-}
+  fi
   verify_atomic_merge_not_empty "$merge_tree" "$atomic_base" || exit 1
-  merge_sha=$(require_signed_merge_commit "$merge_tree" "$atomic_base" "$effective_head") || exit 1
-  auth_phase "publishing approval-signed merge commit ${merge_sha}; atomically advancing ${target}..."
+  merge_sha=$(require_merge_commit "$merge_sha" "$merge_tree" "$atomic_base" "$effective_head") || exit 1
+  auth_phase "publishing merge commit ${merge_sha}; atomically advancing ${target}..."
   cas_update_and_sync_target "$target" "$atomic_base" "$merge_sha" "$source"
   local cas_status=$?
   (( cas_status == 0 )) || exit "$cas_status"

@@ -466,6 +466,7 @@ const WRITES: Record<string, RouteEntry> = {
   "DELETE /api/auth/request/:id/actions/:actionId": () => AUTH_TRANSITION,
   "POST /api/auth/request/:id/actions/:actionId/veto": () => AUTH_TRANSITION,
   "PUT /api/auth/v2/request/:id": () => AUTH_TRANSITION,
+  "POST /api/auth/request/:id/execute": () => AUTH_TRANSITION,
   "POST /api/auth/request/:id/withdraw": () => AUTH_TRANSITION,
   "POST /api/auth/request/:id/reject": () => AUTH_TRANSITION,
   "POST /api/auth/request/:id/skip": () => AUTH_TRANSITION,

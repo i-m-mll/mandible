@@ -49,20 +49,14 @@ git_common=$(git rev-parse --path-format=absolute --git-common-dir 2>/dev/null) 
 repo_root=$(dirname "$git_common")
 repo=$(basename "$repo_root")
 work_repo_id=$(printf '%s' "$repo" | sed 's/^\.*//')
-base_branch=$(detect_trunk_branch)
+source "$cli_dir/auth-pending.sh"
 
-request_state() {
-  api_get "/api/auth/request/$(urlencode "$1")"
-}
-
-withdraw_pending() {
-  local request_id="$1" reason="$2" current
-  current=$(request_state "$request_id") || return 1
-  [[ "$(jq -r '.status' <<<"$current")" == pending ]] || return 0
-  "$cli_dir/auth-withdraw.sh" "$request_id" --reason "$reason" \
-    --expected-revision "$(jq -r '.lifecycle_revision' <<<"$current")" \
-    --expected-custody-generation "$(jq -r '.responsibility.custody_generation // 0' <<<"$current")" >/dev/null
-}
+# The target is the one the request will get: Mandible resolves it as for a submission.
+target_check=$(api_send POST /api/auth/check "$(jq -nc --arg repo "$repo" --arg head "$branch" --arg cwd "$repo_root" \
+  '{repo: $repo, head_branch: $head, cwd: $cwd, actions: []}')") \
+  || { printf '%s\n' 'Error: could not resolve the merge target.' >&2; exit 1; }
+base_branch=$(jq -r '.check.base_branch // empty' <<<"$target_check")
+[[ -n "$base_branch" ]] || { printf 'Error: Mandible found no merge target for %s.\n' "$branch" >&2; exit 1; }
 
 # Requests for the same delivery are settled before anything is written.
 queue=$(api_get /api/auth/queue) || { printf '%s\n' 'Error: could not read the auth queue.' >&2; exit 1; }
@@ -95,7 +89,7 @@ fi
 }
 
 for pending_id in $(jq -r '.[].id' <<<"$same_delivery"); do
-  withdraw_pending "$pending_id" "Replaced by a new delivery of the same branch." || {
+  auth_withdraw_pending "$pending_id" "Replaced by a new delivery of the same branch." || {
     printf 'Error: could not withdraw pending auth request %s.\n' "${pending_id:0:8}" >&2
     exit 1
   }
@@ -104,16 +98,18 @@ done
 request_args=("$branch" --title "$title" --closes-issue "$issue" --message "$message" --verification "$verification" --json)
 [[ -z "$dirty_policy" ]] || request_args+=(--dirty-policy "$dirty_policy")
 submitted=$("$cli_dir/auth-request.sh" "${request_args[@]}") || exit 1
+[[ "$(jq -r '.executed' <<<"$submitted")" != true ]] || exit 0
 request_id=$(jq -r '.request_id' <<<"$submitted")
-revision=$(jq -r '.lifecycle_revision' <<<"$submitted")
+revision=$(auth_request_state "$request_id" | jq -r '.lifecycle_revision') \
+  || { printf 'Error: could not read auth request %s.\n' "${request_id:0:8}" >&2; exit 1; }
 
 # A request left pending by a refused, cancelled or interrupted approval is
 # withdrawn, so the delivery leaves nothing behind and a rerun starts clean.
 settle() {
   local result="$1" status
-  status=$(request_state "$request_id" | jq -r '.status') || status=unknown
+  status=$(auth_request_state "$request_id" | jq -r '.status') || status=unknown
   if [[ "$status" == pending ]]; then
-    withdraw_pending "$request_id" "The operator's approval did not complete." \
+    auth_withdraw_pending "$request_id" "The operator's approval did not complete." \
       || printf 'Error: auth request %s is still pending and could not be withdrawn.\n' "${request_id:0:8}" >&2
     exit "$result"
   fi

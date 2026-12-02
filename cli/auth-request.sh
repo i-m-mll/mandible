@@ -1,6 +1,14 @@
 #!/usr/bin/env bash
-# mandible auth request: Submit an auth request to Mandible. It returns once the
-# request is submitted; `mandible auth watch <request>` waits for its resolution.
+# mandible auth request: Submit an auth request to Mandible.
+#
+# A merge into a target Mandible does not gate (not protected, and no
+# --approval) executes before this command returns: Mandible admits the merge
+# and returns its candidate, this command makes the merge commit with the
+# caller's own Git configuration (signed exactly when commit.gpgSign is true),
+# and Mandible lands it with the same accounting as an approved merge. Any
+# failure before Mandible lands it withdraws the request. A gated request
+# returns once submitted; `mandible auth watch <request>` waits for its
+# resolution.
 #
 # Usage: {{command auth.request}}
 #        {{command auth.request.command}}
@@ -47,7 +55,9 @@
 #   --diff-summary <text>   Unified diff for a non-merge request (the daemon captures a merge's own)
 #   --repo <project>        Registered project (merge: resolved from the cwd checkout and must match it)
 #   --cwd <path>            Merge: protected worktree override. Other types: required execution directory
-#   --target <branch>       Override auto-detected target/base branch (default: protected branch)
+#   --target <branch>       Target branch (default: the work unit's parent branch, else the
+#                           repository's merge base, as Mandible decides)
+#   --approval              Wait for human approval even when the target is not protected
 #   --depends-on <id>       Repeat for each prerequisite that must finish before approval
 #   --supersedes <id>       Atomically replace this exact pending or returned request
 #   --narrative <file>      Markdown reasons and change references
@@ -81,8 +91,9 @@
 #   --force / -f             Skip CWD validation checks
 #
 # Exit codes:
-#   0   Request submitted
-#   1   Runtime failure (unreachable daemon, bad server response)
+#   0   Gated request submitted, or ungated merge landed
+#   1   Runtime failure (unreachable daemon, bad server response, or an
+#       ungated merge that did not land)
 #   2   Usage/validation error
 #   3   Refused as a duplicate: an existing request in THIS repo already covers
 #       this branch pair. Nothing was queued (issue 608d1db). Duplicate
@@ -169,8 +180,9 @@ space_publication_id=""
 promote_briefing_group=""
 promote_briefing_expected_base=""
 promote_briefing_proposal=""
+approval_required=0
 
-binding=$(mandible_bind_main_arguments "@auth request" '{"space_publication_id":{"option":"space-publication"},"title":{"option":"title"},"auth_type":{"option":"type"},"command":{"option":"command"},"command_set":{"option":"command","constant":"1"},"change_message_text":{"option":"message"},"change_message_set":[{"option":"message","constant":"1"},{"option":"message-file","constant":"1"}],"change_message_file":{"option":"message-file"},"verification_text":{"option":"verification"},"narrative_file":{"option":"narrative"},"narrative_set":{"option":"narrative","constant":"1"},"diff_summary":{"option":"diff-summary"},"post_merge_handoff":{"option":"handoff"},"dirty_policy":{"option":"dirty-policy"},"dirty_branch_prefix":{"option":"dirty-branch-prefix"},"DEPENDS_ON_IDS":{"option":"depends-on","array":true},"supersedes_request_id":{"option":"supersedes"},"expected_revision":{"option":"expected-revision"},"expected_custody_generation":{"option":"expected-custody-generation"},"SUPERSEDED_ACTION_DISPOSITIONS":{"option":"drop-superseded-action","array":true},"ISSUE_REFERENCES":{"option":["issue","ref-issue","references-issue"],"array":true},"ISSUE_CLOSURES":{"option":["closes-issue","close-issue"],"array":true},"KEEPS_OPEN":{"option":"keeps-open","array":true},"promote_briefing_group":{"option":"promote-briefing","valueIndex":0},"promote_briefing_expected_base":{"option":"promote-briefing","valueIndex":1},"promote_briefing_proposal":{"option":"promote-briefing","valueIndex":2},"repo":{"option":"repo"},"cwd_override":{"option":"cwd"},"target_override":{"option":"target"},"json":{"option":"json","constant":"1"},"force":{"option":["force","f"],"constant":"true"},"branch":{"position":0}}' "$@") || exit $?
+binding=$(mandible_bind_main_arguments "@auth request" '{"space_publication_id":{"option":"space-publication"},"title":{"option":"title"},"auth_type":{"option":"type"},"command":{"option":"command"},"command_set":{"option":"command","constant":"1"},"change_message_text":{"option":"message"},"change_message_set":[{"option":"message","constant":"1"},{"option":"message-file","constant":"1"}],"change_message_file":{"option":"message-file"},"verification_text":{"option":"verification"},"narrative_file":{"option":"narrative"},"narrative_set":{"option":"narrative","constant":"1"},"diff_summary":{"option":"diff-summary"},"post_merge_handoff":{"option":"handoff"},"dirty_policy":{"option":"dirty-policy"},"dirty_branch_prefix":{"option":"dirty-branch-prefix"},"DEPENDS_ON_IDS":{"option":"depends-on","array":true},"supersedes_request_id":{"option":"supersedes"},"expected_revision":{"option":"expected-revision"},"expected_custody_generation":{"option":"expected-custody-generation"},"SUPERSEDED_ACTION_DISPOSITIONS":{"option":"drop-superseded-action","array":true},"ISSUE_REFERENCES":{"option":["issue","ref-issue","references-issue"],"array":true},"ISSUE_CLOSURES":{"option":["closes-issue","close-issue"],"array":true},"KEEPS_OPEN":{"option":"keeps-open","array":true},"promote_briefing_group":{"option":"promote-briefing","valueIndex":0},"promote_briefing_expected_base":{"option":"promote-briefing","valueIndex":1},"promote_briefing_proposal":{"option":"promote-briefing","valueIndex":2},"repo":{"option":"repo"},"cwd_override":{"option":"cwd"},"target_override":{"option":"target"},"json":{"option":"json","constant":"1"},"approval_required":{"option":"approval","constant":"1"},"force":{"option":["force","f"],"constant":"true"},"branch":{"position":0}}' "$@") || exit $?
 eval "$binding"
 # The daemon resolves a relative path against its own working directory.
 [[ -z "$cwd_override" ]] || cwd_override=$(api_resolve_user_path "$cwd_override")
@@ -230,8 +242,8 @@ if [[ "$auth_type" == "merge" ]]; then
     exit 2
   fi
 else
-  if [[ -n "$branch" || -n "$target_override" || -n "$dirty_policy" || -n "$dirty_branch_prefix" || "$force" == "true" || -n "$verification_text" || -n "$post_merge_handoff" || ${#ISSUE_CLOSURES[@]} -gt 0 || ${#KEEPS_OPEN[@]} -gt 0 ]]; then
-    echo "Error: branches, verification, closure, handoff, and protected-root options require --type merge" >&2
+  if [[ -n "$branch" || -n "$target_override" || "$approval_required" == 1 || -n "$dirty_policy" || -n "$dirty_branch_prefix" || "$force" == "true" || -n "$verification_text" || -n "$post_merge_handoff" || ${#ISSUE_CLOSURES[@]} -gt 0 || ${#KEEPS_OPEN[@]} -gt 0 ]]; then
+    echo "Error: branches, verification, closure, handoff, approval, and protected-root options require --type merge" >&2
     exit 2
   fi
   if [[ $command_set -ne 1 || -z "${command//[[:space:]]/}" ]]; then
@@ -355,6 +367,68 @@ if [[ -n "$promote_briefing_group" ]]; then
     ')
 fi
 
+# --- Ungated merge ---
+# Mandible admitted the merge without a human gate and returned its candidate.
+# The merge commit is made here, in the caller's environment, so it carries the
+# caller's identity and signature; Mandible then checks it against the
+# candidate and lands it. A failure before Mandible lands the commit withdraws
+# the request; a commit is never retried unsigned.
+
+source "${MANDIBLE_CLI_DIR}/auth-pending.sh"
+became_gated=0
+
+abandon_ungated_merge() {
+  printf 'Error: %s\n' "$1" >&2
+  if auth_withdraw_pending "$request_id" "The ungated merge did not land: $1"; then
+    printf 'Withdrew auth request %s.\n' "$(api_short_id "$request_id")" >&2
+  else
+    printf 'Error: auth request %s could not be withdrawn; withdraw it with mandible auth withdraw.\n' "$(api_short_id "$request_id")" >&2
+  fi
+  exit 1
+}
+
+land_ungated_merge() {
+  local base_sha head_sha tree_sha message_file sign_flag merge_sha execute_file execute_status executed
+  local -a parents
+  base_sha=$(jq -r '.candidate.base_sha' <<<"$response")
+  head_sha=$(jq -r '.candidate.head_sha' <<<"$response")
+  tree_sha=$(jq -r '.candidate.tree_sha' <<<"$response")
+  message_file=$(api_temp_file)
+  jq -j '.candidate.message' <<<"$response" >"$message_file"
+  if is_unborn "$base_sha"; then
+    parents=(-p "$head_sha")
+  else
+    parents=(-p "$base_sha" -p "$head_sha")
+  fi
+  sign_flag=""
+  [[ "$(git -C "$target_cwd" config --type=bool --get commit.gpgSign || true)" != true ]] || sign_flag="-S"
+  if ! merge_sha=$(git -C "$target_cwd" commit-tree ${sign_flag:+"$sign_flag"} "${parents[@]}" -F "$message_file" "$tree_sha"); then
+    abandon_ungated_merge "git commit-tree${sign_flag:+ -S} could not make the merge commit."
+  fi
+  execute_file=$(api_temp_file)
+  execute_status=$(api_send_capture POST "/api/auth/request/$(urlencode "$request_id")/execute" \
+    "$(jq -c --arg sha "$merge_sha" '{merge_commit_sha: $sha, expected_revision: .lifecycle_revision, expected_custody_generation: .custody_generation}' <<<"$response")" \
+    "$execute_file") || execute_status=""
+  executed=$(cat "$execute_file")
+  if [[ "$execute_status" =~ ^2 ]]; then
+    response=$(jq -c --argjson executed "$executed" --arg sha "$merge_sha" \
+      '. + {request: $executed.request, executed: $executed.executed, merge_commit_sha: $sha}' <<<"$response")
+    [[ "$(jq -r '.executed' <<<"$response")" == true ]] && return 0
+    printf 'Error: auth request %s failed while landing %s: %s\n' "$(api_short_id "$request_id")" "$merge_sha" \
+      "$(jq -r '.error // .request.error // "no error reported"' <<<"$executed")" >&2
+    exit 1
+  fi
+  if [[ "$execute_status" == 409 && "$(jq -r '.code' <<<"$executed" 2>/dev/null)" == approval_required ]]; then
+    became_gated=1
+    response=$(jq -c '. + {gated: true, executed: false}' <<<"$response")
+    return 0
+  fi
+  if [[ "$execute_status" == 409 && "$(jq -r '.code' <<<"$executed" 2>/dev/null)" == lifecycle_conflict ]]; then
+    abandon_ungated_merge "a Mandible update holds publication, so merge commit ${merge_sha} did not land: $(jq -r '.error // empty' <<<"$executed")"
+  fi
+  abandon_ungated_merge "Mandible did not land merge commit ${merge_sha} (HTTP ${execute_status:-unreachable}): $(jq -r '.error // empty' <<<"$executed" 2>/dev/null)"
+}
+
 # --- Submit to Mandible ---
 
 payload=$(jq -nc \
@@ -384,6 +458,7 @@ payload=$(jq -nc \
   --argjson issue_closures "$issue_closures_json" \
   --argjson actions "$actions_json" \
   --argjson protected_root_dirty_action "$protected_root_dirty_action_json" \
+  --arg approval_required "$approval_required" \
   '{
     command: $command,
     cwd: $cwd,
@@ -410,7 +485,8 @@ payload=$(jq -nc \
     protected_root_dirty_action: $protected_root_dirty_action
   } + (if $supersedes_request_id != "" and ($depends_on_ids | length) == 0 then {} else {depends_on_ids:$depends_on_ids} end)
     + (if $space_publication_id == "" then {} else {space_publication_id:$space_publication_id} end)
-    + (if $narrative == "" then {} else {narrative:$narrative} end)') || exit $?
+    + (if $narrative == "" then {} else {narrative:$narrative} end)
+    + (if $approval_required == "1" then {approval_required:true} else {} end)') || exit $?
 
 # Bug: de8d29c — use -w to capture HTTP status separately so we can distinguish
 # a 409 Conflict (duplicate) from a connection failure. curl -sf treats HTTP 4xx
@@ -489,6 +565,9 @@ else
     echo "Error: no request_id in response: $response" >&2
     exit 1
   fi
+  if [[ "$(jq -r '.gated' <<<"$response")" == false ]]; then
+    land_ungated_merge
+  fi
   if [[ $json -eq 1 ]]; then
     printf '%s\n' "$response" | jq .
     exit 0
@@ -497,7 +576,7 @@ else
   echo "Auth request submitted: $(api_short_id "$request_id")"
   echo "Title: ${title}"
   if [[ "$auth_type" == "merge" ]]; then
-    echo "Branch: ${head_branch} -> ${base_branch}"
+    echo "Branch: ${head_branch} -> $(jq -r '.request.base_branch' <<<"$response")"
   else
     echo "Type: ${auth_type}"
   fi
@@ -519,5 +598,12 @@ else
         (if (.kept_open | length) > 0 then "Kept open:", (.kept_open[] | "  \(.issue) \(.title): \(.remainder)") else empty end),
         (if (held_open | length) > 0 then "Held open:", (held_open[] | "  \(.issue) \(.title): held by \(holds)") else empty end)
     '
+    if [[ "$(jq -r '.executed' <<<"$response")" == true ]]; then
+      echo "Merged: $(jq -r '.merge_commit_sha' <<<"$response")"
+    elif [[ $became_gated -eq 1 ]]; then
+      echo "Awaiting approval: the target became protected before the merge landed."
+    else
+      echo "Awaiting approval."
+    fi
   fi
 fi

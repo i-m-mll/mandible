@@ -5,6 +5,7 @@ import type { SessionIdentityMismatch } from './types/session';
 import type { RepoBranch, Repo } from './views/projects/projects-model';
 import type { SSEPayload } from './sse-client';
 import { appendConsoleOutput, type ConsoleOutput, EMPTY_CONSOLE_OUTPUT } from './components/console/console-output';
+import { approvalStatus } from './types/entity-metadata';
 
 type BugRef = {
   repo_id: string;
@@ -387,8 +388,8 @@ function selectBadgeCounts(state: AppState): {
     typeof state.consoleUnreadBadge === 'number' ? state.consoleUnreadBadge : 0;
 
   const auth = authQueue.filter((request) => {
-    const status = (request.status || request.state || '').toLowerCase();
-    return !status || status === 'pending' || status === 'needs_rebase';
+    const status = approvalStatus(request);
+    return status === 'pending' || status === 'needs_rebase';
   }).length;
   const projects = repoBranches.reduce((total, branches) => {
     if (!Array.isArray(branches)) {
