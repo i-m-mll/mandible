@@ -42,7 +42,8 @@ import {
   resolveGroupId,
   setBriefingGroupArchived,
 } from "../src/feedback/briefing-groups.js";
-import { createUser } from "../src/users/store.js";
+import { createUser, getOperatorId } from "../src/users/store.js";
+import { enrolledFixtureSigning, unsignedStatementEvidence } from "./helpers/operator-signing-fixtures.js";
 import { addProject, addOrUpdateCheckout } from "../src/ledger/project-registry.js";
 import { recordArtifactVersion } from "./helpers/artifact-http-write-fixtures.js";
 import { testRuntimeRoot } from "./helpers/runtime-isolation.js";
@@ -139,10 +140,16 @@ function insertOperatorSubmission(bundleId: string, suffix = "one"): string {
   const prior = db.prepare(`SELECT id FROM briefing_submissions WHERE round_id = ? AND actor_user_id = ?
     ORDER BY ordinal DESC LIMIT 1`).get(round.round_id, humanId) as { id: string } | undefined;
   db.prepare(`INSERT INTO briefing_submissions
-    (id, round_id, briefing_id, ordinal, supersedes_submission_id, actor_user_id, created_at)
-    VALUES (?, ?, ?, ?, ?, ?, ?)`).run(id, round.round_id, round.briefing_id, ordinal, prior?.id ?? null,
-      humanId, 1_250 + ordinal);
+    (id, round_id, briefing_id, ordinal, supersedes_submission_id, actor_user_id, created_at, attestation_kind, attestation_evidence_id)
+    VALUES (?, ?, ?, ?, ?, ?, ?, 'operator_statement', ?)`).run(id, round.round_id, round.briefing_id, ordinal, prior?.id ?? null,
+      humanId, 1_250 + ordinal, unsignedStatementEvidence(db));
   return id;
+}
+
+async function submitAsOperator(briefingId: string, roundId: string, actorUserId: string, payload: unknown, now?: number) {
+  if (!getOperatorId(db)) setSetting(db, "user.operator_id", actorUserId);
+  return submitBriefingRound(db, await enrolledFixtureSigning(db), briefingId, roundId, actorUserId, payload, undefined,
+    now === undefined ? undefined : () => now);
 }
 
 beforeEach(() => {
@@ -159,7 +166,7 @@ afterEach(() => {
 });
 
 describe("review document bindings", () => {
-  it("keeps a carried comment outside the current round's submission", () => {
+  it("keeps a carried comment outside the current round's submission", async () => {
     const quote = "Keep the red marker.";
     const before = `${quote}\n`;
     const after = "Keep the blue marker.\n";
@@ -170,10 +177,10 @@ describe("review document bindings", () => {
     const firstRound = first.round_id!;
     const { annotation_event_ids } = applyBriefingAnnotations(db, first.briefing_id, firstRound, humanId,
       [{ operation: "set", kind: "comment", start_offset: 0, end_offset: quote.length, quote, body: `Review ${quote}` }]);
-    expect(() => submitBriefingRound(db, first.briefing_id, firstRound, humanId, {
+    await expect(submitAsOperator(first.briefing_id, firstRound, humanId, {
       answers: [], annotation_event_ids: [...annotation_event_ids, annotation_event_ids[0]],
-    })).toThrowError(expect.objectContaining({ code: "stale_submission_annotations" }));
-    const frozen = submitBriefingRound(db, first.briefing_id, firstRound, humanId, { answers: [], annotation_event_ids });
+    })).rejects.toThrowError(expect.objectContaining({ code: "stale_submission_annotations" }));
+    const frozen = await submitAsOperator(first.briefing_id, firstRound, humanId, { answers: [], annotation_event_ids });
 
     const secondVersion = recordArtifactVersion(db, { source_kind: "managed", artifact_id: first.logical_artifact_id,
       logical_name: "review.md", content: after }).artifact_version;
@@ -184,14 +191,14 @@ describe("review document bindings", () => {
     expect(current.document.comparison_base?.target).toEqual({ kind: "artifact_version", artifact_version_id: firstVersion.id });
     expect(current.carried_annotations).toMatchObject([{ annotation_event_id: annotation_event_ids[0], quote }]);
     expect(current.annotations).toEqual([]);
-    expect(() => submitBriefingRound(db, first.briefing_id, second.round_id!, humanId, { answers: [], annotation_event_ids }))
-      .toThrowError(expect.objectContaining({ code: "stale_submission_annotations" }));
+    await expect(submitAsOperator(first.briefing_id, second.round_id!, humanId, { answers: [], annotation_event_ids }))
+      .rejects.toThrowError(expect.objectContaining({ code: "stale_submission_annotations" }));
     expect(readBriefing(db, first.briefing_id, { ...viewer, roundId: firstRound, submissionId: frozen.submission_id })
       ?.selected_round?.selected_submission_overlay?.annotations)
       .toMatchObject([{ annotation_event_id: annotation_event_ids[0], quote, start_offset: 0 }]);
   });
 
-  it("pins the protected comparison at publication and records the branch commit the reviewer actually saw", () => {
+  it("pins the protected comparison at publication and records the branch commit the reviewer actually saw", async () => {
     const repo = path.join(root, "tracked");
     fs.mkdirSync(repo);
     const git = (...args: string[]) => execFileSync("git", ["-C", repo, ...args], {
@@ -232,7 +239,7 @@ describe("review document bindings", () => {
     const { annotation_event_ids } = applyBriefingAnnotations(db, briefing.briefing_id, roundId, humanId, [
       { operation: "set", kind: "comment", start_offset: 0, end_offset: 4, quote: "Text", body: "Reviewed." },
     ]);
-    const submitted = submitBriefingRound(db, briefing.briefing_id, roundId, humanId, {
+    const submitted = await submitAsOperator(briefing.briefing_id, roundId, humanId, {
       answers: [], annotation_event_ids, comparison_target: display.comparison_base!.target,
     });
     const submittedOverlay = readBriefing(db, briefing.briefing_id, { ...viewer, submissionId: submitted.submission_id });
@@ -784,7 +791,7 @@ describe("artifact-backed Briefing rounds", () => {
       .toThrowError(expect.objectContaining({ code: "briefing_collection_placement_conflict" }));
   });
 
-  it("renames populated Briefings and bundles without changing any other stored byte", () => {
+  it("renames populated Briefings and bundles without changing any other stored byte", async () => {
     const receipt = publishBriefingRun(db, request(), publisherId, 1_000);
     const markdown = request().document!.markdown;
     const quote = "Daily";
@@ -796,7 +803,7 @@ describe("artifact-backed Briefing rounds", () => {
     const answer = applyBriefingAnswers(db, receipt.briefing_id, receipt.round_id!, humanId, [{
       directive_key: "paper", operation: "set", expected_response_event_id: null, value: { verdict: "keep" },
     }], 1_200);
-    submitBriefingRound(db, receipt.briefing_id, receipt.round_id!, humanId, {
+    await submitAsOperator(receipt.briefing_id, receipt.round_id!, humanId, {
       answers: [{ directive_key: "paper", response_event_id: answer.answer_event_ids[0] }],
       annotation_event_ids: annotation.annotation_event_ids, supersedes_submission_id: null,
     }, 1_300);
@@ -873,7 +880,7 @@ describe("artifact-backed Briefing rounds", () => {
     });
   });
 
-  it("binds directive-free exact Markdown as an annotation-only Briefing without weakening run ingestion", () => {
+  it("binds directive-free exact Markdown as an annotation-only Briefing without weakening run ingestion", async () => {
     const sourcePath = path.join(root, "AGENTS.review.md");
     const baseSource = "# Agent instructions\n\nOriginal policy text.\n";
     fs.writeFileSync(sourcePath, baseSource);
@@ -901,9 +908,9 @@ describe("artifact-backed Briefing rounds", () => {
     expect(listBriefings(db, { userId: humanId, operator: false })).toMatchObject([
       { id: receipt.briefing_id, unanswered_directive_count: 0 },
     ]);
-    expect(() => submitBriefingRound(db, receipt.briefing_id, receipt.round_id!, humanId, {
+    await expect(submitAsOperator(receipt.briefing_id, receipt.round_id!, humanId, {
       answers: [], annotation_event_ids: [], supersedes_submission_id: null,
-    })).toThrowError(expect.objectContaining({ code: "submission_empty" }));
+    })).rejects.toThrowError(expect.objectContaining({ code: "submission_empty" }));
     expect(() => publishBriefingRun(db, request("# Plain run\n"), publisherId)).toThrow(/no spec-item directives/);
   });
 
@@ -1014,7 +1021,7 @@ describe("artifact-backed Briefing rounds", () => {
     ]);
   });
 
-  it("reuses one exact v3 artifact version and exports only current frozen text choices", () => {
+  it("reuses one exact v3 artifact version and exports only current frozen text choices", async () => {
     const markdown = `# Agent policy
 
 Ordinary prose stays exact.
@@ -1045,23 +1052,24 @@ Review note prompt.
       artifact_version_ref: artifact.version.id, profile: "mandible-briefing.v3", responder_user_ids: [humanId],
     }, 1_001).round_id).toBe(receipt.round_id);
     expect(db.prepare("SELECT COUNT(*) AS n FROM artifact_version").get()).toEqual({ n: 1 });
-    expect(() => exportBriefingSubmissionMarkdown(db, receipt.briefing_id, receipt.round_id!, "missing", humanId))
-      .toThrow(/submission not found/);
+    await expect(exportBriefingSubmissionMarkdown(db, receipt.briefing_id, receipt.round_id!, "missing", humanId))
+      .rejects.toThrow(/submission not found/);
     const answer = applyBriefingAnswers(db, receipt.briefing_id, receipt.round_id!, humanId, [{
       directive_key: "push", operation: "set", expected_response_event_id: null, value: { option_key: "scoped" },
     }], 1_100).answers[0];
-    const submission = submitBriefingRound(db, receipt.briefing_id, receipt.round_id!, humanId, {
+    const submission = await submitAsOperator(receipt.briefing_id, receipt.round_id!, humanId, {
       answers: [{ directive_key: "push", response_event_id: answer.response_event_id }],
       annotation_event_ids: [], supersedes_submission_id: null,
     }, 1_200);
-    const exported = exportBriefingSubmissionMarkdown(db, receipt.briefing_id, receipt.round_id!, submission.submission_id, humanId);
+    const exported = await exportBriefingSubmissionMarkdown(db, receipt.briefing_id, receipt.round_id!, submission.submission_id, humanId);
     expect(exported.content).toBe("# Agent policy\n\nOrdinary prose stays exact.\n\nPush only with current authorization.\n\nReview note prompt.");
     expect(exported.sha256).toMatch(/^[a-f0-9]{64}$/);
+    expect(exported.attestation.state).toBe("signed");
     applyBriefingAnswers(db, receipt.briefing_id, receipt.round_id!, humanId, [{
       directive_key: "push", operation: "set", expected_response_event_id: answer.response_event_id, value: { option_key: "current" },
     }], 1_300);
-    expect(() => exportBriefingSubmissionMarkdown(db, receipt.briefing_id, receipt.round_id!, submission.submission_id, humanId))
-      .toThrow(/non-current/);
+    await expect(exportBriefingSubmissionMarkdown(db, receipt.briefing_id, receipt.round_id!, submission.submission_id, humanId))
+      .rejects.toThrow(/non-current/);
   });
   it("replays immutable run identities, records quiet receipts, and reuses only unchanged artifact versions", () => {
     const first = publishBriefingRun(db, request(), publisherId, 1_000);
@@ -1092,7 +1100,7 @@ Review note prompt.
     expect(db.prepare("SELECT COUNT(*) AS n FROM briefing_rounds").get()).toEqual({ n: 2 });
   });
 
-  it("scopes directive instances and frozen corrections to one actor and one round", () => {
+  it("scopes directive instances and frozen corrections to one actor and one round", async () => {
     const first = publishBriefingRun(db, request(), publisherId, 1_000);
     const detail = readBriefing(db, first.briefing_id, { actorUserId: humanId, operator: false })!;
     const selected = detail.selected_round!;
@@ -1114,22 +1122,22 @@ Review note prompt.
       value: { verdict: "keep" },
     }], 1_201)).toThrowError(/unchanged/);
     const answer = set.answers[0] as { response_event_id: string };
-    const submission = submitBriefingRound(db, first.briefing_id, first.round_id!, humanId, {
+    const submission = await submitAsOperator(first.briefing_id, first.round_id!, humanId, {
       answers: [{ directive_key: "paper", response_event_id: answer.response_event_id }],
       annotation_event_ids: annotations.annotation_event_ids,
       supersedes_submission_id: null,
     }, 1_300);
-    expect(() => submitBriefingRound(db, first.briefing_id, first.round_id!, humanId, {
+    await expect(submitAsOperator(first.briefing_id, first.round_id!, humanId, {
       answers: [{ directive_key: "paper", response_event_id: answer.response_event_id }],
       annotation_event_ids: annotations.annotation_event_ids,
       supersedes_submission_id: submission.submission_id,
-    }, 1_301)).toThrowError(/unchanged/);
+    }, 1_301)).rejects.toThrowError(/unchanged/);
 
     const correctionSet = applyBriefingAnswers(db, first.briefing_id, first.round_id!, humanId, [{
       directive_key: "paper", operation: "set", expected_response_event_id: answer.response_event_id,
       value: { verdict: "dismiss" },
     }], 1_400);
-    const corrected = submitBriefingRound(db, first.briefing_id, first.round_id!, humanId, {
+    const corrected = await submitAsOperator(first.briefing_id, first.round_id!, humanId, {
       answers: [{ directive_key: "paper", response_event_id: (correctionSet.answers[0] as { response_event_id: string }).response_event_id }],
       annotation_event_ids: annotations.annotation_event_ids,
       supersedes_submission_id: submission.submission_id,
@@ -1172,7 +1180,7 @@ Review note prompt.
     expect(item.id).toBeTruthy();
   });
 
-  it("fails closed on membership, quote, stale membership, required, and artifact integrity gates", () => {
+  it("fails closed on membership, quote, stale membership, required, and artifact integrity gates", async () => {
     const outsider = createUser(db, { slug: "outsider", kind: "human", display_name: "Outsider" }).id;
     const first = publishBriefingRun(db, request(), publisherId, 1_000);
     expect(readBriefing(db, first.briefing_id, { actorUserId: outsider, operator: false })).toBeNull();
@@ -1180,9 +1188,9 @@ Review note prompt.
     expect(() => applyBriefingAnnotations(db, first.briefing_id, first.round_id!, humanId, [{
       operation: "set", kind: "comment", start_offset: 0, end_offset: 4, quote: "nope", body: "x", replacement_text: null,
     }])).toThrowError(/quote/);
-    expect(() => submitBriefingRound(db, first.briefing_id, first.round_id!, humanId, {
+    await expect(submitAsOperator(first.briefing_id, first.round_id!, humanId, {
       answers: [], annotation_event_ids: [], supersedes_submission_id: null,
-    })).toThrowError(/required/);
+    })).rejects.toThrowError(/required/);
     const version = db.prepare("SELECT blob_id FROM artifact_version WHERE id = ?").get(first.artifact_version_id) as { blob_id: string };
     const blob = db.prepare("SELECT storage_uri FROM artifact_blob WHERE id = ?").get(version.blob_id) as { storage_uri: string };
     fs.writeFileSync(blob.storage_uri.replace(/^file:\/\//, ""), "tampered");
@@ -1246,9 +1254,9 @@ Review note prompt.
     db.prepare("INSERT INTO briefing_members (briefing_id, user_id, created_at) VALUES (?, ?, 0)").run(published.briefing_id, other);
     expect(() => db.prepare(
       `INSERT INTO briefing_submissions
-        (id, round_id, briefing_id, ordinal, supersedes_submission_id, actor_user_id, created_at)
-       VALUES ('other-sub', ?, ?, 1, NULL, ?, 0)`,
-    ).run(published.round_id, published.briefing_id, other)).not.toThrow();
+        (id, round_id, briefing_id, ordinal, supersedes_submission_id, actor_user_id, created_at, attestation_kind, attestation_evidence_id)
+       VALUES ('other-sub', ?, ?, 1, NULL, ?, 0, 'operator_statement', ?)`,
+    ).run(published.round_id, published.briefing_id, other, unsignedStatementEvidence(db))).not.toThrow();
     expect(() => db.prepare(
       `INSERT INTO briefing_submission_answers
         (submission_id, round_id, actor_user_id, directive_instance_id, response_event_id, position)

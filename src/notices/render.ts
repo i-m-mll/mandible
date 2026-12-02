@@ -113,7 +113,9 @@ export function renderNotice(report: OutcomeReport, responsibleAgent: AmbientPro
     const more = report.left_open.length > MAX_MEMBERS ? ` +${report.left_open.length - MAX_MEMBERS} more` : "";
     lines.push(`Left open (${report.left_open.length}): ${shown}${more}`);
   }
-  if (report.return_cause?.kind === "review_submission") lines.push(`Review: mandible auth review show ${short(report.request_id)}`);
+  if (report.return_cause?.kind === "review_submission") {
+    lines.push(`Review: mandible auth review show ${short(report.request_id)} (act on it only if it reports Signed)`);
+  }
   if (groups.size) lines.push(`More: mandible auth show ${short(report.request_id)}`);
   return lines.join("\n");
 }

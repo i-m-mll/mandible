@@ -1600,9 +1600,9 @@ function App(): JSX.Element {
     return () => window.clearTimeout(timer);
   }, [state.daemonReload?.hash]);
 
-  const handleApprove = async (requestId: string, proof?: ShownAuthApproval) => {
+  const handleApprove = async (requestId: string, proof: ShownAuthApproval | undefined, signal: AbortSignal) => {
     const shown = state.authQueue.find((request) => request.id === requestId);
-    const status = await approveAuthRequest(requestId, proof ? proof.revision : shown?.lifecycle_revision ?? null, proof?.review);
+    const status = await approveAuthRequest(requestId, proof ? proof.revision : shown?.lifecycle_revision ?? null, proof?.review, signal);
     if (status) {
       authProjectionRefreshRef.current!.notePush();
       dispatch({ type: 'authAccepted', requestId, status });

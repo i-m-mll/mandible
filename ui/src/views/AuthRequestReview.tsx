@@ -20,6 +20,7 @@ import {
 import { DetailPaneNotice } from '../components/shared/DetailPaneNotice';
 import { ContextualAction } from '../components/shared/ContextualAction';
 import { appTip } from '../components/shared/AppHoverTips';
+import type { SignedActions } from '../components/shared/SignedAction';
 import { Icon } from '../components/icons/Icon';
 import { ChoiceDropdown } from '../components/shared/ChoiceDropdown';
 import type { DetailPaneHeaderVersions } from '../components/shared/DetailPaneHeader';
@@ -34,6 +35,7 @@ type Selection = ReviewRange & { bindingId: string };
 type Navigation = { comment: RequestReviewComment; token: string };
 
 export function useAuthRequestReview(id: string, status: string, updatedAt: unknown, revision: number | null | undefined, canWrite: boolean,
+  signed: SignedActions,
   onReject: (id: string, reason: string) => void | Promise<void>,
   onReturned?: (signal: AbortSignal) => Promise<void>,
 ) {
@@ -161,7 +163,12 @@ export function useAuthRequestReview(id: string, status: string, updatedAt: unkn
   const returnToRequester = () => {
     if (!available || !data) return;
     void act(async () => {
-      await returnAuthReview(id, data, '', await drafts.flush());
+      const draftSnapshot = await drafts.flush();
+      const returned = await signed.run(id, 'return', async signal => {
+        await returnAuthReview(id, data, '', draftSnapshot, signal);
+        return true;
+      });
+      if (!returned) return;
       setData(old => old && { ...old, status: 'returned' });
       await refresh().catch(() => undefined);
       if (onReturned) void onReturned(new AbortController().signal).catch(() => undefined);

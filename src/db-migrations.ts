@@ -2,7 +2,7 @@ import { TRACKED_BRIEFING_MEMBER_MIGRATION_SQL, TRACKED_BRIEFING_REVIEW_SCHEMA_S
 import { ANTIGRAVITY_PROVIDER_MIGRATION_SQL } from "./antigravity-provider-schema.js";
 import { convertSpaceDocuments } from "./spaces/migrate-document.js";
 import { REQUEST_REVIEW_DRAFT_SCHEMA_SQL } from "./feedback/request-draft-schema.js";
-import { STANDING_REVIEW_ROUND_MIGRATION_SQL, REQUEST_REVIEW_ROUND_MIGRATION_SQL, REVIEW_ROUND_MIGRATION_SQL, REVIEW_THREAD_SCHEMA_SQL } from "./feedback/review-schema.js";
+import { STANDING_REVIEW_ROUND_MIGRATION_SQL, REQUEST_REVIEW_ROUND_MIGRATION_SQL, REVIEW_ROUND_MIGRATION_SQL, REVIEW_THREAD_SCHEMA_SQL, REVIEW_SUBMISSION_ATTESTATION_SCHEMA_SQL } from "./feedback/review-schema.js";
 import { exactAgentRef } from "./ambient-provider-identity.js";
 import { GLOBAL_GRANT_SCHEMA_SQL, GLOBAL_GRANT_INDEX_SQL } from "./permissions/schema.js";
 import { INTERFACE_NOTE_EMBED_GRANTS_SQL } from "./interface-notes/schema.js";
@@ -2617,6 +2617,8 @@ export const MIGRATIONS: readonly Migration[] = [
   ], apply: (db) => { seedProtectionFromCompletedMerges(db); } },
   // Issue 672154b — a merge request records whether it waits for approval.
   { version: 275, name: "auth_request_approval_gate", statements: [AUTH_APPROVAL_REQUIRED_COLUMN_SQL] },
+  // Issue 53bfdde — every review submission records its attestation; existing ones are legacy.
+  { version: 276, name: "review_submission_attestation", statements: [...REVIEW_SUBMISSION_ATTESTATION_SCHEMA_SQL] },
 ];
 
 /**

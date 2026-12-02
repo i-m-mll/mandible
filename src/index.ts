@@ -119,15 +119,15 @@ import { checkSchemaCompatibility } from "./db-migrations.js";
 import { materializeCoworkCliCache } from "./cowork-cli-cache.js";
 import { startProtectedBranchGuardProjection } from "./protected-branch-guard.js";
 import { onProtectionInputsChanged } from "./protection-inputs.js";
-import { getMandibleConfigPath, getMandibleHomePath } from "./platform-paths.js";
+import { getMandibleHomePath } from "./platform-paths.js";
 import { getOperator } from "./users/store.js";
 import { getSetting } from "./client-auth/settings-kv.js";
 import type { Logger, StartupCommitInfo } from "./types.js";
 import { DaemonMemoryDiagnostics, memoryWarningFractionFromEnv } from "./daemon-memory.js";
 import { EventLoopLagDiagnostics } from "./daemon-event-loop.js";
 import { EventLoopStallIncident } from "./event-loop-stall-incident.js";
-import { OperatorSigningAuthority } from "./operator-signing/authority.js";
-import { HelperOperatorSigner, registerApprovalHelperBundle, resolveApprovalHelperPath } from "./operator-signing/signer.js";
+import { enrollPreviewApprovalKey, instanceOperatorSigning } from "./operator-signing/instance-signing.js";
+import { registerApprovalHelperBundle, resolveApprovalHelperPath } from "./operator-signing/signer.js";
 import {
   RestartAvailabilityStore,
   restartAvailabilityInstanceKey,
@@ -283,13 +283,20 @@ export async function startDaemon(options: StartOptions = {}): Promise<DaemonHan
     logger, instance, clientAuth, registerWakeRoute: (identity, route) => wakeReconciler.registerFromCommand(identity, route),
   });
   const sessionRegistry = new SessionRegistry(db, logger);
-  const approvalHelper = resolveApprovalHelperPath();
+  const approvalHelper = instance.role === "preview" ? null : resolveApprovalHelperPath();
   if (approvalHelper && process.platform === "darwin") {
     void registerApprovalHelperBundle(approvalHelper).then((registered) => {
       if (!registered.ok) logger("warn", "approval_helper_registration_failed", { detail: registered.detail });
     });
   }
-  const operatorSigning = new OperatorSigningAuthority(db, new HelperOperatorSigner(approvalHelper), getMandibleConfigPath("approval-keys"));
+  const operatorSigning = instanceOperatorSigning(db, instance);
+  if (instance.role === "preview") {
+    void enrollPreviewApprovalKey(operatorSigning).then((enrolled) => {
+      if (!enrolled.ok) logger("warn", "preview_approval_key_enrollment_failed", { detail: enrolled.detail });
+    }, (error: unknown) => {
+      logger("warn", "preview_approval_key_enrollment_failed", { error: String(error) });
+    });
+  }
   const authQueue = new AuthQueue({
     operatorSigning,
     backgroundMaintenance: operationalMutationsAllowed,
@@ -400,7 +407,7 @@ export async function startDaemon(options: StartOptions = {}): Promise<DaemonHan
   registerTimelineRoutes(router, ledgerReader);
   registerSpacesRoutes(router);
   // Issue: ce22a3a — briefing ingestion, review queue, and decision routes
-  registerBriefingRoutes(router, db, ledgerReader, allowTrackedReviewRetention);
+  registerBriefingRoutes(router, db, ledgerReader, operatorSigning, allowTrackedReviewRetention);
   registerBriefingConversionRequests(router, db, authQueue);
   // Issue: ce83a84 — human-only agent dispatch (preview, dispatch, events)
   registerAgentDispatchRoutes(router, db);

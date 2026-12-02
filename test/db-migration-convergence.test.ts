@@ -41,7 +41,7 @@ import { MIGRATIONS } from "../src/db-migrations.js";
 import { startDaemon } from "../src/index.js";
 import { checkHealth } from "../src/lifecycle.js";
 import { readArtifactBytesFull } from "../src/artifact-content.js";
-import { readBriefing } from "../src/feedback/briefings.js";
+import { publishBriefingFromArtifactVersion, readBriefing } from "../src/feedback/briefings.js";
 import { resolveConversationId } from "../src/conversations/identity.js";
 import { setSetting } from "../src/client-auth/settings-kv.js";
 import { recordArtifactVersion } from "./helpers/artifact-http-write-fixtures.js";
@@ -1733,6 +1733,27 @@ describe("v273 branches kept for a preview in use", () => {
       expect(db.prepare("SELECT merge_finalizer_state FROM auth_requests").get()).toEqual({ merge_finalizer_state: branches("preview_in_use") });
       expect(db.prepare("SELECT basis FROM notifications").get()).toEqual({ basis: basis("preview_in_use") });
     } finally { db.close(); }
+  });
+});
+
+describe("v276 review submission attestation", () => {
+  it("marks every existing submission legacy and refuses a new one that names no attestation", () => {
+    const db = migrateFixtureThrough(275);
+    try {
+      setSetting(db, "artifact_root", tempDir);
+      const user = createUser(db, { slug: "review-operator", display_name: "Review operator", kind: "human" });
+      const { artifact_version: version } = recordArtifactVersion(db, { source_kind: "managed", series_key: "attested", logical_name: "r.md", content: "Text.\n" });
+      const published = publishBriefingFromArtifactVersion(db, { profile: "mandible-briefing.v3", title: "Attested",
+        artifact_version_ref: version.id, responder_user_ids: [user.id] });
+      const insert = db.prepare(`INSERT INTO briefing_submissions (id, round_id, briefing_id, ordinal, actor_user_id, created_at)
+        VALUES (?, ?, ?, ?, ?, 1)`);
+      insert.run("before", published.round_id, published.briefing_id, 1, user.id);
+      migrate(db);
+      expect(db.prepare("SELECT attestation_kind FROM briefing_submissions WHERE id = 'before'").get()).toEqual({ attestation_kind: "legacy" });
+      expect(() => insert.run("after", published.round_id, published.briefing_id, 2, user.id)).toThrow(/must be attested/);
+    } finally {
+      db.close();
+    }
   });
 });
 

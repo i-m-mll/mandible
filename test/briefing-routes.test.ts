@@ -1,4 +1,5 @@
 // @vitest-environment node
+import { enrolledFixtureSigning, fixtureOperatorSigning, unsignedStatementEvidence } from "./helpers/operator-signing-fixtures.js";
 import { inlineLedgerReader } from "../src/ledger-reads/index.js";
 import fs from "node:fs";
 import path from "node:path";
@@ -96,8 +97,14 @@ beforeEach(() => {
   createUser(db, { slug: "agent-schedule", kind: "agent", display_name: "Publisher" });
   humanId = createUser(db, { slug: "human", kind: "human", display_name: "Human" }).id;
   router = new Router({ clientAuth: new SlugGate(() => db) });
-  registerBriefingRoutes(router, db, inlineLedgerReader(() => db));
+  registerBriefingRoutes(router, db, inlineLedgerReader(() => db), fixtureOperatorSigning(db));
 });
+
+/** Only the operator submits a review, signed with the fixture's software key. */
+async function humanIsSubmittingOperator() {
+  setSetting(db, "user.operator_id", humanId);
+  await enrolledFixtureSigning(db);
+}
 
 afterEach(() => {
   db.close();
@@ -296,7 +303,7 @@ describe("plural Briefing routes", () => {
       clientAuth: new SlugGate(() => db),
       instance: copiedPreviewInstance(),
     });
-    registerBriefingRoutes(rejectMode, db, inlineLedgerReader(() => db));
+    registerBriefingRoutes(rejectMode, db, inlineLedgerReader(() => db), fixtureOperatorSigning(db));
     expect(await rejectMode.invoke({ method: "POST", url: "/api/briefing-destination-routes/plan",
       credential: "human", body: manifest })).toMatchObject({ status: 200, body: { changed: true } });
     expect(await rejectMode.invoke({ method: "POST", url: "/api/briefing-destination-routes",
@@ -565,6 +572,7 @@ describe("plural Briefing routes", () => {
   });
 
   it("exports one exact actor-owned frozen v3 submission through authenticated GET", async () => {
+    await humanIsSubmittingOperator();
     const markdown = `# Policy\n\n:::spec-item{key="wording" type="text_variant" required="true"}\n::alternative[One]{key="one"}\nOne.\n::alternative[Two]{key="two"}\nTwo.\n:::`;
     const file = path.join(root, "review.md"); fs.writeFileSync(file, markdown);
     const artifact = recordArtifactVersion(db, { source_kind: "local_only", path: file,
@@ -600,6 +608,7 @@ describe("plural Briefing routes", () => {
   });
 
   it.each(["accepted", "rejected"] as const)("reviews a manual addition with exact destination ownership (%s)", async (decision) => {
+    await humanIsSubmittingOperator();
     setSetting(db, "user.operator_id", humanId);
     const artifact = recordArtifactVersion(db, { source_kind: "managed", content: "# Maintenance\n\nReport.\n",
       series_key: "test:manual-review", logical_name: "Maintenance.md", role: "briefing-document",
@@ -711,9 +720,9 @@ describe("plural Briefing routes", () => {
       WHERE bm.bundle_id = ? AND r.artifact_version_id != ?`).get(proposalBundleId, artifact.version.id) as
       { briefing_id: string; round_id: string };
     db.prepare(`INSERT INTO briefing_submissions
-      (id, round_id, briefing_id, ordinal, supersedes_submission_id, actor_user_id, created_at)
-      VALUES ('route-review-submission', ?, ?, 1, NULL, ?, 2)`)
-      .run(review.round_id, review.briefing_id, humanId);
+      (id, round_id, briefing_id, ordinal, supersedes_submission_id, actor_user_id, created_at, attestation_kind, attestation_evidence_id)
+      VALUES ('route-review-submission', ?, ?, 1, NULL, ?, 2, 'operator_statement', ?)`)
+      .run(review.round_id, review.briefing_id, humanId, unsignedStatementEvidence(db));
     const shown = await router.invoke({ method: "GET", url: `/api/briefing-groups/${group.id}`,
       credential: "human" });
     const candidate = (shown.body as { group: { review_candidates: Array<{ binding_digest: string }> } })
@@ -748,6 +757,7 @@ describe("plural Briefing routes", () => {
   });
 
   it("lists logical identities, selects rounds, and executes the actor-scoped answer/submit family", async () => {
+    await humanIsSubmittingOperator();
     const published = await router.invoke({ method: "POST", url: "/api/briefings/runs", body: payload(), credential: "agent-schedule" });
     const ids = published.body as { briefing_id: string; round_id: string };
     expect(await router.invoke({ method: "GET", url: "/api/briefings" })).toMatchObject({ status: 401 });
@@ -815,6 +825,7 @@ describe("plural Briefing routes", () => {
   });
 
   it("allows local Briefing writes on an isolated preview copy", async () => {
+    await humanIsSubmittingOperator();
     const published = await router.invoke({
       method: "POST", url: "/api/briefings/runs", body: payload(), credential: "agent-schedule",
     });
@@ -823,7 +834,7 @@ describe("plural Briefing routes", () => {
       clientAuth: new SlugGate(() => db),
       instance: copiedPreviewInstance(),
     });
-    registerBriefingRoutes(preview, db, inlineLedgerReader(() => db));
+    registerBriefingRoutes(preview, db, inlineLedgerReader(() => db), fixtureOperatorSigning(db));
 
     const answer = await preview.invoke({
       method: "POST",
@@ -888,7 +899,7 @@ describe("plural Briefing routes", () => {
       clientAuth: new SlugGate(() => db),
       instance: copiedPreviewInstance(),
     });
-    registerBriefingRoutes(preview, db, inlineLedgerReader(() => db));
+    registerBriefingRoutes(preview, db, inlineLedgerReader(() => db), fixtureOperatorSigning(db));
 
     const selected = await preview.invoke({
       method: "GET", url: `/api/briefings/${ids.briefing_id}?round=${ids.round_id}`, credential: "operator",
@@ -906,6 +917,7 @@ describe("plural Briefing routes", () => {
   });
 
   it("lets active agents read as the operator on every credential, while responses stay human", async () => {
+    await humanIsSubmittingOperator();
     setSetting(db, "user.operator_id", humanId);
     const published = await router.invoke({ method: "POST", url: "/api/briefings/runs", body: payload(), credential: "agent-schedule" });
     const ids = published.body as { briefing_id: string; round_id: string };
@@ -963,7 +975,7 @@ describe("plural Briefing routes", () => {
       clientAuth: new SlugGate(() => db),
       instance: copiedPreviewInstance(),
     });
-    registerBriefingRoutes(preview, db, inlineLedgerReader(() => db));
+    registerBriefingRoutes(preview, db, inlineLedgerReader(() => db), fixtureOperatorSigning(db));
     const request = (credential?: string) => preview.invoke({
       method: "POST",
       url: `/api/briefings/${ids.briefing_id}/rounds/${ids.round_id}/answers`,

@@ -1,6 +1,6 @@
 import { SPACE_DOCUMENT_SCHEMA_SQL } from "./spaces/document-schema.js";
 import { REQUEST_REVIEW_DRAFT_SCHEMA_SQL } from "./feedback/request-draft-schema.js";
-import { STANDING_REVIEW_ROUND_SCHEMA_SQL, REVIEW_EVIDENCE_SCHEMA_SQL, REVIEW_THREAD_SCHEMA_SQL, STANDING_NOTE_SCHEMA_SQL } from "./feedback/review-schema.js";
+import { STANDING_REVIEW_ROUND_SCHEMA_SQL, REVIEW_EVIDENCE_SCHEMA_SQL, REVIEW_SUBMISSION_ATTESTATION_SCHEMA_SQL, REVIEW_THREAD_SCHEMA_SQL, STANDING_NOTE_SCHEMA_SQL } from "./feedback/review-schema.js";
 import { GLOBAL_GRANT_SCHEMA_SQL, GLOBAL_GRANT_INDEX_SQL } from "./permissions/schema.js";
 import { HISTORICAL_PROJECT_ROOTS_SCHEMA_SQL } from "./ledger/historical-root-schema.js";
 import { INTERFACE_NOTES_SCHEMA_SQL } from "./interface-notes/schema.js";
@@ -41,7 +41,7 @@ import { CONVERSATION_CURRENT_PATH_SCHEMA_SQL, CONVERSATION_SOURCE_PATH_RETIREME
  * `test/db-migration-convergence.test.ts` migrates the frozen floor-version fixture to
  * head and fails if the two representations disagree.
  */
-export const BASELINE_SCHEMA_VERSION = 275;
+export const BASELINE_SCHEMA_VERSION = 276;
 
 // Issue 672154b — whether a merge request waits for human approval. Null on
 // requests made before the gate was recorded, which all waited.
@@ -1229,6 +1229,7 @@ export function createFreshSchemaBaseline(db: Db, schemaVersion: number): void {
     for (const statement of CONVERSATION_IDENTITY_INDEX_SQL) db.exec(statement);
     for (const statement of [...CONVERSATION_CURRENT_PATH_SCHEMA_SQL, ...CONVERSATION_SOURCE_PATH_RETIREMENT_SQL]) db.exec(statement);
     db.exec(AUTH_APPROVAL_REQUIRED_COLUMN_SQL);
+    for (const statement of REVIEW_SUBMISSION_ATTESTATION_SCHEMA_SQL) db.exec(statement);
     db.prepare("INSERT INTO meta (key, value) VALUES (?, ?)")
       .run("schema_version", String(schemaVersion));
 

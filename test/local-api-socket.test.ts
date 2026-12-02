@@ -1,4 +1,5 @@
 // @vitest-environment node
+import { fixtureOperatorSigning } from "./helpers/operator-signing-fixtures.js";
 import { migratedFileDb, createLedgerProject, createLedgerIssue } from './helpers/ledger-fixtures.js';
 import fs from 'node:fs';
 import { spawn } from 'node:child_process';
@@ -410,7 +411,7 @@ it('shares ledger surfaces between two active local agent sessions without proje
   registerIssueRoutes(router, { getRepos: () => [], getRepoById: () => undefined, getBranches: () => [] } as never, undefined, reader);
   registerProviderRoutes(router, reader);
   registerSpacesRoutes(router);
-  registerBriefingRoutes(router, db, reader);
+  registerBriefingRoutes(router, db, reader, fixtureOperatorSigning(db));
   registerProjectRoutes(router, null);
   const project = addProject(db, { project_key: 'shared-ledger' });
   const other = addProject(db, { project_key: 'other-ledger' });
