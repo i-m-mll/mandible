@@ -18,11 +18,44 @@
 #      branch's remote-tracking upstream (syncing from the remote).
 # Deleting an existing protected branch is always refused.
 #
-# Failure behavior: without a projection Mandible is not set up, so the update
-# is allowed with a one-line warning for main/develop (the shipped default of
-# the protected_branches setting). An error while checking a protected ref
-# refuses that update. Refs and repositories that are not protected exit
-# before any check runs.
+# A branch is protected exactly when its Mandible project lists it (issue
+# c98cd80). Without a projection Mandible is not set up and nothing is
+# protected. An error while checking a protected ref refuses that update.
+# Refs and repositories that are not protected exit before any check runs.
+#
+# `mandible git-guard check <branch>` answers from the same projection whether
+# <branch> is protected in the repository of the current directory: exit 0
+# protected, 1 not protected, 2 cannot tell.
+
+tab='	'
+guard_dir=${MANDIBLE_HOME:-$HOME/.mandible}/git-guard
+refs_file=$guard_dir/protected-refs
+signers_file=$guard_dir/allowed_signers
+
+if [ "${1-}" = check ]; then
+  if [ $# -ne 2 ] || [ -z "$2" ]; then
+    echo 'usage: mandible git-guard check <branch>' >&2
+    exit 2
+  fi
+  names_line=
+  { read -r _ && read -r names_line; } <"$refs_file" 2>/dev/null || {
+    printf 'mandible: no protected-branch projection at %s (start Mandible to write it)\n' "$refs_file" >&2
+    exit 2
+  }
+  case $names_line in
+    names | "names$tab"*) ;;
+    *)
+      printf 'mandible: protected-branch projection %s is malformed (restart Mandible to rewrite it)\n' "$refs_file" >&2
+      exit 2
+      ;;
+  esac
+  common=$(git rev-parse --path-format=absolute --git-common-dir 2>/dev/null </dev/null) || {
+    echo 'mandible: not in a Git repository' >&2
+    exit 2
+  }
+  grep -qxF "$common${tab}refs/heads/${2#refs/heads/}" "$refs_file" && exit 0
+  exit 1
+fi
 
 [ "${1-}" = prepared ] || exit 0
 
@@ -32,7 +65,6 @@
 # or a clone) hands the remainder to a single `cat`.
 nl='
 '
-tab='	'
 input=
 count=0
 while [ "$count" -lt 32 ] && IFS= read -r line; do
@@ -54,25 +86,9 @@ for line in $input; do
 done
 unset IFS
 
-guard_dir=${MANDIBLE_HOME:-$HOME/.mandible}/git-guard
-refs_file=$guard_dir/protected-refs
-signers_file=$guard_dir/allowed_signers
 ssh_keygen=/usr/bin/ssh-keygen
 
-if [ ! -f "$refs_file" ]; then
-  names=
-  IFS=$nl
-  for line in $heads; do
-    case $line in
-      *' refs/heads/main' | *' refs/heads/develop') names="$names ${line##* refs/heads/}" ;;
-    esac
-  done
-  if [ -n "$names" ]; then
-    printf 'mandible: protected-branch guard has no data at %s; allowing unchecked update of%s (start Mandible to enable the guard)\n' \
-      "$refs_file" "$names" >&2
-  fi
-  exit 0
-fi
+[ -f "$refs_file" ] || exit 0
 
 # Stage 1: keep only updates whose ref name is protected in some repository.
 # Line 2 of the projection lists every protected ref name, so this costs two
@@ -104,12 +120,17 @@ while IFS= read -r line; do
   esac
 done <"$refs_file"
 
-hint="Protected branches change only through Mandible: submit an approval request with 'mandible auth request' (see 'mandible help auth request'), or, as the operator, commit staged changes with 'mandible commit -m <message>'."
-refused=0
+hints=
 
+# refuse <message> <branch> <current tip, empty when the branch has no commits>
 refuse() {
   printf 'mandible: refusing to %s\n' "$1" >&2
-  refused=1
+  if [ -n "$3" ]; then
+    hint="'$2' is protected in this project. Merge into it with an approval request ('mandible auth request'; see 'mandible help auth request'); the operator can commit staged changes with 'mandible commit -m <message>' or lift its protection in the project's menu."
+  else
+    hint="'$2' is protected in this project and has no commits yet. The operator can lift its protection in the project's menu to make the first commit, then protect it again."
+  fi
+  hints=$hints$hint$nl
 }
 
 is_zero() {
@@ -123,7 +144,7 @@ is_zero() {
 # realpath keys Mandible writes.
 common=$(git rev-parse --path-format=absolute --git-common-dir 2>/dev/null </dev/null)
 if [ -z "$common" ]; then
-  printf 'mandible: refusing to update a branch protected in Mandible: cannot resolve this repository to check it.\nmandible: %s\n' "$hint" >&2
+  printf 'mandible: refusing to update a branch Mandible may protect: cannot resolve this repository to check it.\n' >&2
   exit 1
 fi
 
@@ -206,7 +227,7 @@ check_update() {
       grep -qxF "$old $ref" "$common/packed-refs"; then
       return 0
     fi
-    refuse "delete protected branch '$branch'."
+    refuse "delete protected branch '$branch'." "$branch" "$current"
     return
   fi
 
@@ -215,7 +236,7 @@ check_update() {
   check_error=
   operator_signed "$new" && return 0
   synced_from_upstream "$branch" "$current" "$new" && return 0
-  refuse "move protected branch '$branch' to $short: ${check_error:-the commit is not signed by an operator key}."
+  refuse "move protected branch '$branch' to $short: ${check_error:-the commit is not signed by an operator key}." "$branch" "$current"
 }
 
 IFS=$nl
@@ -228,8 +249,11 @@ for line in $candidates; do
 done
 unset IFS
 
-if [ "$refused" -ne 0 ]; then
-  printf 'mandible: %s\n' "$hint" >&2
+if [ -n "$hints" ]; then
+  IFS=$nl
+  for hint in $hints; do
+    printf 'mandible: %s\n' "$hint" >&2
+  done
   exit 1
 fi
 exit 0

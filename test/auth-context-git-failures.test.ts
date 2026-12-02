@@ -12,6 +12,7 @@ import {
 } from "../src/auth-context.js";
 import type { Db } from "../src/db.js";
 import { createMigratedDb as createSharedMigratedDb } from "./helpers/ledger-fixtures.js";
+import { registerFixtureCheckout } from "./helpers/auth-queue-fixtures.js";
 
 // Issue 2205073 — verifyLocalBranch used to map every execFileSync failure to
 // "local branch 'X' does not exist". A real EMFILE (watcher fd exhaustion)
@@ -59,6 +60,7 @@ function registerRepo(db: Db, repo: string): void {
     `INSERT OR REPLACE INTO work_repos (id, root, name, default_branch, dir_exists, excluded)
      VALUES (?, ?, ?, 'main', 1, 0)`,
   ).run(path.basename(repo), repo, path.basename(repo));
+  registerFixtureCheckout(db, repo);
 }
 
 describe("classifyGitFailure", () => {

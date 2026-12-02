@@ -87,6 +87,8 @@ it("creates the protected branch of a newly registered unborn repository from th
   const registered = await call("POST", "/api/projects/unborn/checkouts", { root: repo });
   expect(registered.status, JSON.stringify(registered.body)).toBe(200);
   await scanner.refreshRepoInfos();
+  // The scan records the unborn branch HEAD names as the checkout's default branch, a base a merge may target.
+  expect(db.prepare("SELECT default_branch FROM ledger_project_checkouts WHERE root = ?").get(repo)).toEqual({ default_branch: "main" });
   const project = { project: (added.body as { project: { id: string; project_key: string } }).project };
   const issue = createLedgerIssue(db, project.project.id, "c8817ff", "Unborn target");
   db.prepare(`INSERT INTO work_units

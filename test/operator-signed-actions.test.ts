@@ -9,14 +9,16 @@ import { ClientAuthenticator } from "../src/client-auth/authenticator.js";
 import { attributionForRequest } from "../src/client-auth/authz.js";
 import { Router } from "../src/server.js";
 import { registerUserRoutes } from "../src/routes/users.js";
-import { registerSettingsRoutes } from "../src/routes/settings.js";
+import { registerProjectRoutes } from "../src/routes/projects.js";
+import { addProject } from "../src/ledger/project-registry.js";
+import { protectedBranchNames } from "../src/protected-branches.js";
 import { OPERATOR_STATEMENT_NAMESPACE, OperatorSigningAuthority, listTrustChanges, verifySshSignature } from "../src/operator-signing/authority.js";
 import { addBinding, createUser, listCredentials, setupOperator } from "../src/users/store.js";
 import { SoftwareOperatorSigner } from "./helpers/operator-signing-fixtures.js";
 
 let db: Db; let root: string; let auth: ClientAuthenticator; let router: Router;
 let agentId: string; let operatorId: string; let operatorToken: string; let agentToken: string;
-let signer: SoftwareOperatorSigner; let signing: OperatorSigningAuthority;
+let signer: SoftwareOperatorSigner; let signing: OperatorSigningAuthority; let projectId: string;
 beforeEach(() => {
   root = fs.mkdtempSync(path.join(os.tmpdir(), "mandible-signed-actions-"));
   db = migratedFileDb(path.join(root, "db")); setDb(db);
@@ -29,15 +31,16 @@ beforeEach(() => {
   signer = new SoftwareOperatorSigner();
   signing = new OperatorSigningAuthority(db, signer, path.join(root, "approval-keys"));
   router = new Router({ clientAuth: auth });
-  registerUserRoutes(router, signing); registerSettingsRoutes(router, "main", signing);
+  registerUserRoutes(router, signing); registerProjectRoutes(router, signing);
+  projectId = addProject(db, { project_key: "demo" }).id;
   router.post("/api/write", (req, res) => res.json({ user: req.client_identity?.user_id, session: req.client_identity?.session_id,
     attribution: attributionForRequest(db, req) }), { operation: { id: "ordinary-write", effects: ["ledger:write"], requestSchema: null, reportingCategory: "ledger" }, fileRpc: "allow" });
 });
 afterEach(() => { db.close(); fs.rmSync(root, { recursive: true, force: true }); });
 
 const asOperator = (method: string, url: string, body: unknown = {}) => router.invoke({ method, url, body, credential: operatorToken, transport: "http" });
-const setBranches = (value: string) => asOperator("PUT", "/api/settings/protected_branches", { value });
-const branches = () => (db.prepare("SELECT value FROM settings WHERE key = 'protected_branches'").get() as { value: string } | undefined)?.value;
+const setBranches = (branches: string[]) => asOperator("PUT", "/api/projects/demo/protected-branches", { branches });
+const branches = () => [...protectedBranchNames(db, projectId)];
 const enroll = (confirm_bootstrap?: boolean) => asOperator("POST", "/api/users/operator/approval-key", confirm_bootstrap ? { confirm_bootstrap } : {});
 const enclaveKey = () => listCredentials(db, operatorId).find((credential) => credential.custody === "enclave")!;
 
@@ -57,16 +60,16 @@ it("performs courtesy actions on the route's identity check alone, without a tou
 
 it("refuses a signed action without an enrolled key, then bootstraps enrollment and signs with one touch", async () => {
   const before = branches();
-  expect(await setBranches('["main"]')).toMatchObject({ status: 409, body: { code: "operator_signature_approval_key_required" } });
-  expect(branches()).toBe(before);
+  expect(await setBranches(["main"])).toMatchObject({ status: 409, body: { code: "operator_signature_approval_key_required" } });
+  expect(branches()).toEqual(before);
 
   const enrolled = await enroll();
   expect(enrolled.status, JSON.stringify(enrolled.body)).toBe(201);
   expect(enrolled.body).toMatchObject({ trust_change: { kind: "approval_key_enrollment", authorization: "bootstrap" } });
   expect(signer.touches).toHaveLength(1);
 
-  expect((await setBranches('["main"]')).status).toBe(200);
-  expect(branches()).toBe('["main"]');
+  expect((await setBranches(["main"])).status).toBe(200);
+  expect(branches()).toEqual(["main"]);
   expect(signer.touches).toHaveLength(2);
   expect(signer.touches[1]).toMatchObject({ namespace: OPERATOR_STATEMENT_NAMESPACE, key: signing.keyPath(enclaveKey().fingerprint) });
   const [change] = listTrustChanges(db).filter((entry) => entry.kind === "protected_branches");
@@ -84,20 +87,20 @@ it("refuses forged, foreign, cancelled and failed helper output without changing
   if (foreignSignature.result !== "signed") throw new Error("fixture signing failed");
 
   signer.next.push({ result: "signed", signature: foreignSignature.signature });
-  expect(await setBranches("[]")).toMatchObject({ status: 403, body: { code: "operator_signature_untrusted_signature" } });
+  expect(await setBranches(["develop"])).toMatchObject({ status: 403, body: { code: "operator_signature_untrusted_signature" } });
   signer.next.push({ result: "signed", signature: "-----BEGIN SSH SIGNATURE-----\nAAAA\n-----END SSH SIGNATURE-----\n" });
-  expect(await setBranches("[]")).toMatchObject({ status: 403, body: { code: "operator_signature_untrusted_signature" } });
+  expect(await setBranches(["develop"])).toMatchObject({ status: 403, body: { code: "operator_signature_untrusted_signature" } });
   signer.next.push({ result: "cancelled" });
-  expect(await setBranches("[]")).toMatchObject({ status: 409, body: { code: "operator_signature_cancelled" } });
+  expect(await setBranches(["develop"])).toMatchObject({ status: 409, body: { code: "operator_signature_cancelled" } });
   signer.next.push({ result: "failed", detail: "helper crashed" });
-  expect(await setBranches("[]")).toMatchObject({ status: 502, body: { code: "operator_signature_signing_failed" } });
-  expect(branches()).toBe(before);
+  expect(await setBranches(["develop"])).toMatchObject({ status: 502, body: { code: "operator_signature_signing_failed" } });
+  expect(branches()).toEqual(before);
   expect(listTrustChanges(db).map((entry) => entry.kind)).toEqual(["approval_key_enrollment"]);
 });
 
 it("replaces a usable key with both signatures and revokes the old key", async () => {
   expect((await enroll()).status).toBe(201);
-  expect((await setBranches('["main"]')).status).toBe(200);
+  expect((await setBranches(["main"])).status).toBe(200);
   const first = enclaveKey();
   const signedChange = listTrustChanges(db).find((entry) => entry.kind === "protected_branches")!;
 
@@ -109,7 +112,7 @@ it("replaces a usable key with both signatures and revokes the old key", async (
   expect(old).toMatchObject({ status: "revoked", custody: "enclave" });
   expect(enclaveKey().id).not.toBe(first.id);
   expect(await verifySshSignature(old.public_material!, OPERATOR_STATEMENT_NAMESPACE, signedChange.statement, signedChange.signatures[0]!.signature)).toBe(true);
-  expect((await setBranches("[]")).status).toBe(200);
+  expect((await setBranches(["develop"])).status).toBe(200);
   expect(signer.touches.at(-1)!.key).toBe(signing.keyPath(enclaveKey().fingerprint));
 });
 

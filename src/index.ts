@@ -336,7 +336,7 @@ export async function startDaemon(options: StartOptions = {}): Promise<DaemonHan
   const notesHome = interfaceNotesHome(instance);
   registerInterfaceNoteRoutes(router, db, notesHome, currentMandibleBuild(MANDIBLE_ROOT));
   registerLedgerChangeRoutes(router, db);
-  registerSettingsRoutes(router, instance.role, operatorSigning);
+  registerSettingsRoutes(router, instance.role);
   registerUserSettingsRoutes(router, db);
   registerHostUserPreferencesRoutes(router, hostUserPreferences);
   registerSystemRoutes(router, repoScanner, operationalLogStore?.db ?? db);

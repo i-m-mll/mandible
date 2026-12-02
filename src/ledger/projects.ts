@@ -307,7 +307,6 @@ export function resolveProjectForCheckout(
           .get(id) as LedgerProjectCheckout;
         db.afterCommit(() => notifyProtectionInputsChanged("checkout:add"));
       } else {
-        const previousDefaultBranch = checkout.default_branch;
         db.prepare(
           `UPDATE ledger_project_checkouts
            SET project_id = ?, work_repo_id = ?, name = ?, default_branch = ?,
@@ -325,7 +324,6 @@ export function resolveProjectForCheckout(
         checkout = db
           .prepare("SELECT * FROM ledger_project_checkouts WHERE id = ?")
           .get(checkout.id) as LedgerProjectCheckout;
-        if (checkout.default_branch !== previousDefaultBranch) db.afterCommit(() => notifyProtectionInputsChanged("checkout:default_branch"));
       }
     });
     checkout = db.prepare("SELECT * FROM ledger_project_checkouts WHERE id = ?").get(checkoutId) as LedgerProjectCheckout;

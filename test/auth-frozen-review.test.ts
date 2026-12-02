@@ -20,7 +20,7 @@ import { addOrUpdateCheckout, addProject } from "../src/ledger/project-registry.
 import { buildProtectedBranchGuardProjection, writeProtectedBranchGuardProjection } from "../src/protected-branch-guard.js";
 import {
   AUTH_MERGE_REVIEW, commitOnBranch, configureSigningCredential, createAuthCheckRepo, createMigratedDb,
-  git, registerWorkRepo, waitForStatus, writeFile,
+  git, registerFixtureCheckout, registerWorkRepo, waitForStatus, writeFile,
 } from "./helpers/auth-queue-fixtures.js";
 import { fixtureOperatorSigning, operatorCaller, SoftwareOperatorSigner } from "./helpers/operator-signing-fixtures.js";
 
@@ -92,6 +92,7 @@ it("freezes and lands the reviewed merge with a single signature and exact revie
     registerWorkRepo(db, repo);
     addProject(db, { project_key: "frozen-fixture" });
     addOrUpdateCheckout(db, "frozen-fixture", { root: repo, default_branch: "main" });
+    registerFixtureCheckout(db, repo);
     const credential = configureSigningCredential(db, repo);
     const viewer = { userId: credential.operatorId, operator: true };
     const bundle = createBriefingBundle(db, { name: "Notes", briefingRefs: [], viewer });

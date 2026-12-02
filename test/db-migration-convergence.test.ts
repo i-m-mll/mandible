@@ -1736,6 +1736,41 @@ describe("v273 branches kept for a preview in use", () => {
   });
 });
 
+describe("v274 per-project protected branches", () => {
+  it("keeps protection only where a merge into the branch completed, finding the project by root, moved root or repo name", () => {
+    const db = migrateFixtureThrough(273);
+    try {
+      const project = db.prepare(`INSERT INTO ledger_projects (id, display_name, project_key, created_at, updated_at) VALUES (?, ?, ?, 1, 1)`);
+      const checkout = db.prepare(`INSERT INTO ledger_project_checkouts (id, project_id, root, name, default_branch, created_at, updated_at)
+        VALUES (?, ?, ?, ?, 'main', 1, 1)`);
+      for (const key of ["tool", "lab", "site", "idle"]) project.run(`prj_${key}`, key === "site" ? "site.example" : key, key);
+      checkout.run("chk_tool", "prj_tool", "/dev/tool", "tool");
+      checkout.run("chk_lab", "prj_lab", "/dev/lab", "lab");
+      checkout.run("chk_site", "prj_site", "/www/site.example", "site.example");
+      checkout.run("chk_idle", "prj_idle", "/dev/idle", "idle");
+      const request = db.prepare(`INSERT INTO auth_requests (id, type, command, title, status, repo, base_branch, cwd, target_repo_root, created_at, updated_at, expires_at)
+        VALUES (?, ?, 'merge', 'merge', ?, ?, ?, ?, ?, 1, 1, 1)`);
+      request.run("by-root", "merge", "completed", "tool", "main", null, "/dev/tool");
+      request.run("by-moved-root", "merge", "completed", "lab", "develop", null, "/old/Projects/lab");
+      request.run("by-worktree-cwd", "merge", "completed", "feature__x", "main", "/old/Projects/lab/worktrees/develop", null);
+      request.run("by-repo", "merge", "completed", "site.example", "main", null, null);
+      request.run("pending", "merge", "pending", "idle", "main", null, "/dev/idle");
+      request.run("commit", "commit", "completed", "idle", "main", "/dev/idle", "/dev/idle");
+      db.prepare("INSERT INTO settings (key, value, updated_at) VALUES ('protected_branches', 'main,develop', 1) ON CONFLICT(key) DO UPDATE SET value = excluded.value").run();
+
+      migrate(db);
+
+      expect(db.prepare("SELECT project_id, branch FROM project_protected_branches ORDER BY project_id, branch").all()).toEqual([
+        { project_id: "prj_lab", branch: "develop" },
+        { project_id: "prj_lab", branch: "main" },
+        { project_id: "prj_site", branch: "main" },
+        { project_id: "prj_tool", branch: "main" },
+      ]);
+      expect(db.prepare("SELECT value FROM settings WHERE key = 'protected_branches'").get()).toBeUndefined();
+    } finally { db.close(); }
+  });
+});
+
 describe("v263 app-wide sidebar group limit", () => {
   it("moves Chat's group limit to the setting every sidebar reads", () => {
     const db = migrateFixtureThrough(262);
