@@ -86,7 +86,7 @@ function runAsync(
 }
 
 /**
- * `submitResponse` overrides the POST /api/auth/request reply so a test can
+ * `submitResponse` overrides the POST /api/auth/v2/request reply so a test can
  * drive a non-201 path (Issue 608d1db — the duplicate refusal). Defaults to the
  * 201 success reply every pre-existing caller expects.
  */

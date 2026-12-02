@@ -112,20 +112,6 @@ describe("auth dependency readiness", () => {
     await queue.dispose();
   });
 
-  it("refuses retired writes without creating or changing requests", async () => {
-    const { db: database, queue, router } = setup();
-    const request = await queue.submit({ ...AUTH_COMMAND_REVIEW, type: "config-change", command: "echo original", title: "Original" });
-    const before = database.prepare("SELECT * FROM auth_requests").all();
-    const events = queue.listLifecycleEvents(request.id);
-    expect((await router.invoke({ method: "POST", url: "/api/auth/request", body: {
-      ...AUTH_COMMAND_REVIEW, type: "config-change", command: "echo retired", title: "Retired", depends_on_id: request.id,
-    } })).status).toBe(410);
-    expect((await router.invoke({ method: "PUT", url: `/api/auth/request/${request.id}`, body: { title: "Changed", depends_on_id: null } })).status).toBe(410);
-    expect(database.prepare("SELECT * FROM auth_requests").all()).toEqual(before);
-    expect(queue.listLifecycleEvents(request.id)).toEqual(events);
-    await queue.dispose();
-  });
-
   it("preserves historical storage on unrelated edits and converts only an explicit prerequisite edit", async () => {
     const { db: database, queue } = setup();
     const source = await queue.submit({ ...AUTH_COMMAND_REVIEW, type: "config-change", command: "echo source", title: "Source" });

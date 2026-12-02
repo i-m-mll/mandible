@@ -5,7 +5,7 @@
 // token authenticates as (`req.client_identity`, resolved by the client-auth
 // gate) and the user its session bindings resolve to (`app_name` /
 // `provider_session_env`, resolved by the fail-closed attribution resolver).
-// `POST /api/auth/request` already refuses a submission when the two disagree
+// `POST /api/auth/v2/request` already refuses a submission when the two disagree
 // (`resolveAuthRequester`, `requester_identity_mismatch`), but nothing before
 // that gate looked, so a session launched with the wrong token could run for
 // hours writing ledger rows under the wrong user and only discover it at
