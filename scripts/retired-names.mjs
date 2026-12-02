@@ -82,6 +82,8 @@ export const KEPT = [
   { pattern: /join\((?:root|tempDir), ["']auth["']\)/g, reason: 'client-auth secret directory in tests' },
   { files: /^(?:cli\/main\.zsh|test\/)/, pattern: /\bmandible auth\b/g, reason: 'the `mandible auth` refusal and stored command text of existing requests' },
   { files: /^test\//, pattern: /\[["']auth["'], ["'](?:request|merge)["']/g, reason: 'argv of the `mandible auth` refusal' },
+  { files: /^(?:scripts\/ledger-request-names\.(?:mjs|d\.mts)|test\/ledger-request-names\.test\.ts)$/, pattern: /\bauth_\w*/g, reason: 'request table names of a ledger below the rename migration, read until the schema floor passes it (issue 4501b79)' },
+  { files: /^test\/request-hooks\.test\.ts$/, pattern: /"MANDIBLE_AUTH_"/g, reason: 'asserts the retired hook environment prefix is gone' },
   { files: /^test\/app-rail-order\.test\.ts$/, pattern: /'auth', 'work'/g, reason: 'a rail order saved under retired tab ids' },
   { files: /^test\//, pattern: /\bharness\.auth\b/g, reason: 'the ClientAuthenticator of test/helpers/operator-cli-rig.ts' },
 ];
