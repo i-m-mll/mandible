@@ -17,7 +17,7 @@ const GONE: ReadonlySet<ApprovalKeyState> = new Set(['key_missing', 'key_invalid
 
 const UNAVAILABLE_NOW: Partial<Record<ApprovalKeyState, string>> = {
   biometry_unavailable: 'Touch ID is unavailable right now.',
-  biometry_locked_out: 'Touch ID is locked; unlock the Mac with your password.',
+  biometry_locked_out: 'Touch ID is off: lock the screen and unlock it by typing your password. A password typed into an app\u2019s sheet does not switch it back on.',
   no_interactive_session: 'No macOS login session.',
 };
 
