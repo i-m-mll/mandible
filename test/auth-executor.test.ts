@@ -205,6 +205,7 @@ describe("executeAuthCommand", () => {
     try {
       for (const name of ["src", "bin", "stale", "old-checkout"]) fs.mkdirSync(path.join(root, name));
       fs.copyFileSync(path.resolve("src/auth-executor.ts"), path.join(root, "src/auth-executor.ts"));
+      fs.copyFileSync(path.resolve("src/request-env.ts"), path.join(root, "src/request-env.ts"));
       fs.symlinkSync(path.resolve("scripts"), path.join(root, "scripts"), "dir");
       fs.writeFileSync(path.join(root, "stale/mandible"), '#!/bin/bash\necho stale-shim-selected >&2\nexit 91\n', { mode: 0o700 });
       fs.writeFileSync(path.join(root, "bin/mandible"), [

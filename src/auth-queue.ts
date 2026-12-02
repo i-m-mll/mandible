@@ -40,6 +40,7 @@ import { join } from "node:path";
 import { promisify } from "node:util";
 import SqliteDatabase from "./sqlite.js";
 
+import { withRequestEnvNames } from "./request-env.js";
 import { executeAuthCommand, type AuthExecutionResult } from "./auth-executor.js";
 import {
   authorizedMergeSignerLines,
@@ -7056,12 +7057,12 @@ export class AuthQueue {
       ],
       {
         cwd: request.cwd ?? request.target_repo_root ?? undefined,
-        env: {
+        env: withRequestEnvNames({
           ...process.env,
           GIT_OPTIONAL_LOCKS: "0",
           MANDIBLE_AUTH_MERGE_SOURCE_ONLY: "1",
           MANDIBLE_AUTH_REQUEST_ID: request.id,
-        },
+        }),
       },
     );
     const output = `${result.stdout ?? ""}${result.stderr ?? ""}`;
