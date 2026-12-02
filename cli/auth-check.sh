@@ -44,7 +44,7 @@ if [[ -n "$target_override" ]]; then
 elif [[ -n "$repo" && -z "$cwd_override" ]]; then
   base_branch=""
 else
-  base_branch=$(detect_protected_branch)
+  base_branch=$(detect_trunk_branch)
 fi
 
 if [[ -n "$cwd_override" ]]; then
