@@ -73,6 +73,7 @@ export function mapRow(row: Record<string, unknown>): AuthRequest {
       ? null
       : String(row.merge_candidate_pin_sha),
     merge_atomic_enabled: row.merge_atomic_enabled === 1 || row.merge_atomic_enabled === true,
+    approval_required: row.approval_required == null ? null : row.approval_required === 1 || row.approval_required === true,
     merge_preflight_base_sha: row.merge_preflight_base_sha == null ? null : String(row.merge_preflight_base_sha),
     merge_preflight_queue_fingerprint: row.merge_preflight_queue_fingerprint == null
       ? null

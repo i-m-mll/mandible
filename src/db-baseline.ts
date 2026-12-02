@@ -41,7 +41,12 @@ import { CONVERSATION_CURRENT_PATH_SCHEMA_SQL, CONVERSATION_SOURCE_PATH_RETIREME
  * `test/db-migration-convergence.test.ts` migrates the frozen floor-version fixture to
  * head and fails if the two representations disagree.
  */
-export const BASELINE_SCHEMA_VERSION = 274;
+export const BASELINE_SCHEMA_VERSION = 275;
+
+// Issue 672154b — whether a merge request waits for human approval. Null on
+// requests made before the gate was recorded, which all waited.
+export const AUTH_APPROVAL_REQUIRED_COLUMN_SQL =
+  "ALTER TABLE auth_requests ADD COLUMN approval_required INTEGER CHECK(approval_required IN (0, 1))";
 
 export const FROZEN_REQUEST_REVIEW_COLUMNS_SQL = [
   "ALTER TABLE auth_requests ADD COLUMN merge_effective_head_sha TEXT",
@@ -1223,6 +1228,7 @@ export function createFreshSchemaBaseline(db: Db, schemaVersion: number): void {
     db.exec(CONVERSATION_CONTROL_JOURNAL_UPDATE_TRIGGER_SQL);
     for (const statement of CONVERSATION_IDENTITY_INDEX_SQL) db.exec(statement);
     for (const statement of [...CONVERSATION_CURRENT_PATH_SCHEMA_SQL, ...CONVERSATION_SOURCE_PATH_RETIREMENT_SQL]) db.exec(statement);
+    db.exec(AUTH_APPROVAL_REQUIRED_COLUMN_SQL);
     db.prepare("INSERT INTO meta (key, value) VALUES (?, ?)")
       .run("schema_version", String(schemaVersion));
 

@@ -34,6 +34,7 @@ import {
   WORKER_THREAD_ARCHIVES_SCHEMA_SQL,
   BASELINE_SCHEMA_VERSION,
   FROZEN_REQUEST_REVIEW_COLUMNS_SQL,
+  AUTH_APPROVAL_REQUIRED_COLUMN_SQL,
   AUTH_PREREQUISITE_SCHEMA_SQL,
   SESSION_EXECUTION_SCHEMA_SQL,
   LEDGER_SESSION_ISSUE_LINKS_SCHEMA_SQL,
@@ -2614,6 +2615,8 @@ export const MIGRATIONS: readonly Migration[] = [
     ...PROJECT_PROTECTED_BRANCHES_SCHEMA_SQL,
     "DELETE FROM settings WHERE key = 'protected_branches'",
   ], apply: (db) => { seedProtectionFromCompletedMerges(db); } },
+  // Issue 672154b — a merge request records whether it waits for approval.
+  { version: 275, name: "auth_request_approval_gate", statements: [AUTH_APPROVAL_REQUIRED_COLUMN_SQL] },
 ];
 
 /**

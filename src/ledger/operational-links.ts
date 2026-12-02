@@ -302,7 +302,7 @@ function* authRequestLedgerCompletion(
     issues?: string[] | null;
     commit_message?: string | null;
     merge_output?: string | null;
-    approved_by_user_id?: string | null;
+    authorizer_user_id?: string | null;
     execution_evidence_id?: string | null;
     resolution?: LedgerIssueResolution;
     /**
@@ -363,7 +363,7 @@ function* authRequestLedgerCompletion(
         payload: {
           auth_request_id: input.auth_request_id,
           issue_id: issueId,
-          approved_by_user_id: input.approved_by_user_id ?? null,
+          authorizer_user_id: input.authorizer_user_id ?? null,
           execution_evidence_id: input.execution_evidence_id ?? null,
         },
       });
@@ -413,7 +413,7 @@ export async function applyWithheldAuthRequestClosures(
     auth_request_id: string;
     repo_ref?: string | null;
     merge_output?: string | null;
-    approved_by_user_id?: string | null;
+    authorizer_user_id?: string | null;
     execution_evidence_id?: string | null;
     resolution?: LedgerIssueResolution;
   },
@@ -561,27 +561,27 @@ export async function recordAuthRequestMergeSucceededFact(db: Db, authRequestId:
 function authFinalizationActor(
   db: Db,
   input: {
-    approved_by_user_id?: string | null;
+    authorizer_user_id?: string | null;
     execution_evidence_id?: string | null;
   },
 ): LedgerActorInput {
-  const approvedBy = input.approved_by_user_id ?? null;
+  const authorizer = input.authorizer_user_id ?? null;
   const evidenceId = input.execution_evidence_id ?? null;
   if (!evidenceId) {
     const attribution = systemAction();
-    if (approvedBy) attribution.authorizer_user_id = approvedBy;
+    if (authorizer) attribution.authorizer_user_id = authorizer;
     return { actor_type: "system", attribution };
   }
-  if (!approvedBy) {
-    throw new Error("Auth finalization evidence requires an approving user.");
+  if (!authorizer) {
+    throw new Error("Auth finalization evidence requires an authorizing user.");
   }
   const evidence = getAttributionEvidence(db, evidenceId);
   if (!evidence) {
     throw new Error(`Auth finalization evidence '${evidenceId}' is missing.`);
   }
   assertEvidenceMethod(evidence.evidence_method);
-  if (evidence.details.authorizer_user_id !== approvedBy) {
-    throw new Error("Auth finalization evidence authorizer does not match the approved request.");
+  if (evidence.details.authorizer_user_id !== authorizer) {
+    throw new Error("Auth finalization evidence authorizer does not match the request.");
   }
   return {
     actor_type: "system",
@@ -589,7 +589,7 @@ function authFinalizationActor(
       ...systemAction(),
       evidence_method: evidence.evidence_method,
       evidence_id: evidence.id,
-      authorizer_user_id: approvedBy,
+      authorizer_user_id: authorizer,
     },
   };
 }

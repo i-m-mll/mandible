@@ -60,7 +60,7 @@ Prerequisites are canonicalized into a sorted, deduplicated set. Missing or ambi
 | `session_id` | string | no | Submitting session ID |
 | `cwd` | string | no | Working directory for command execution |
 | `repo` | string | no | Repository name (auto-derived from `cwd` if missing) |
-| `base_branch` | string | no | Target branch |
+| `base_branch` | string | no | Target branch. When absent, the parent branch recorded on the head branch's unresolved work units, else the checkout's default branch, else the project's only protected branch |
 | `head_branch` | string | no | Source branch |
 | `files_changed` | number | no | Number of files changed; computed server-side for merges |
 | `additions` | number | no | Lines added; computed server-side for merges |
@@ -76,6 +76,7 @@ Prerequisites are canonicalized into a sorted, deduplicated set. Missing or ambi
 | `issues` | — | — | Retired; refused. Name close-on-merge issues in `issue_closures` |
 | `depends_on_ids` | string[] | no | Direct prerequisite request references; all must succeed before approval |
 | `execution_mode` | string | no | `daemon` or `remote` |
+| `approval_required` | boolean | no | Merge only. Wait for human approval although the target is unprotected |
 | `supersedes_request_id` | string | no | Exact pending request to supersede atomically |
 | `superseded_action_dispositions` | object[] | no | `{ordinal, reason}` for each staged predecessor action not carried identically |
 
@@ -87,8 +88,10 @@ rule keep their stored `spec_content`, which the detail route returns read-only.
 **Response:** `201 Created`
 
 ```json
-{ "request_id": "a1b2c3d4-...", "files_changed": 3, "additions": 24, "deletions": 8 }
+{ "request_id": "a1b2c3d4-...", "files_changed": 3, "additions": 24, "deletions": 8, "request": { "...": "..." }, "gated": true }
 ```
+
+A merge waits for approval (`gated: true`, and the request's `approval_required` is true) when its target is protected in its project or the submitter set `approval_required`. Otherwise it needs no approval: the response has `gated: false` and the admitted candidate, `"candidate": { "base_sha", "head_sha", "tree_sha", "message" }`, and the request stays `pending` until its submitter executes it with `POST /api/auth/request/:id/execute`, withdraws it, or it expires. Such a request cannot be approved. Issue accounting and the merge check run at submission either way. For an unborn base the merge has the head as its only parent.
 
 Merge submission captures an immutable `change_report` from the exact reviewed
 commits. The request detail exposes the shared `AuthChangeReport` contract,
@@ -314,6 +317,27 @@ Requeue an auth request.
 ```json
 { "request_id": "...", "status": "pending" }
 ```
+
+### POST /api/auth/request/:id/execute
+
+Execute a merge that needs no approval, as its current responsible actor. The submitter made the merge commit over the admitted candidate (`git commit-tree <tree_sha> -p <base_sha> -p <head_sha>` with the candidate message, signed exactly when its own Git configuration signs commits); writing it moves no ref.
+
+**Request body:** `{ "merge_commit_sha": "<full commit id>", "expected_revision": 1, "expected_custody_generation": 1 }`
+
+The daemon checks that the commit's tree, parents and message are the admitted candidate's, re-reads the project's protected branches in the transaction that moves the request to `executing`, and publishes the commit through the same compare-and-swap and checkout synchronization as an approved merge, followed by the same finalization (issue closures, work-unit resolution, branch and worktree removal). It answers when execution has settled.
+
+**Response:** `200 OK`
+
+```json
+{ "request": { "...": "...", "status": "completed" }, "executed": true }
+```
+
+`executed` is false when the publication failed; the request is then `failed` with its error.
+
+**Error responses:**
+- `400` — `merge_commit_sha` is not a full commit id
+- `409` — The request waits for approval or is not pending; or `code: "approval_required"` when its target became protected, which leaves the request pending for approval; or `code: "lifecycle_conflict"` while a Mandible update holds publication
+- `422` — The commit is missing or is not the admitted candidate; nothing changed
 
 ### POST /api/auth/request/:id/withdraw
 

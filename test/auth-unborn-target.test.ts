@@ -67,7 +67,7 @@ function commitFeature(branch: string, file: string, content: string): string {
   return commit;
 }
 
-it("creates the protected branch of a newly registered unborn repository from the approved head", async () => {
+it("creates the target branch of a newly registered unborn repository from the approved head", async () => {
   const { operatorId } = configureSigningCredential(db, repo);
   fs.appendFileSync(path.join(repo, ".git", "info", "exclude"), "\n.mandible-test-signing-key*\n");
   const authenticator = new ClientAuthenticator(db, { secretsDir: path.join(root, "secrets") });
@@ -122,7 +122,7 @@ it("creates the protected branch of a newly registered unborn repository from th
     body: {
       ...MERGE_CHANGE_MESSAGE, type: "merge", title: "First history", command: "mandible auth merge feature/first --into main",
       cwd: repo, repo: project.project.project_key, base_branch: "main", head_branch: "feature/first",
-      issue_references: ["c8817ff"], execution_mode: "local",
+      issue_references: ["c8817ff"], execution_mode: "local", approval_required: true,
     },
   });
   expect(submitted.status, JSON.stringify(submitted.body)).toBe(201);
