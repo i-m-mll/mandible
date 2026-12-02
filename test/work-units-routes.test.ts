@@ -22,11 +22,11 @@ import { systemAction } from "../src/identity/resolver.js";
 import { addGrant } from "../src/permissions/store.js";
 import { createLedgerIssue, migratedMemoryDb } from "./helpers/ledger-fixtures.js";
 import { addCredential, createUser } from "../src/users/store.js";
-import { AuthQueue } from "../src/auth-queue.js";
+import { RequestQueue } from "../src/request-queue.js";
 import {
-  configureSigningCredential, createAuthCheckRepo, createLedgerIssue as createAuthLedgerIssue,
+  configureSigningCredential, createRequestCheckRepo, createLedgerIssue as createRequestLedgerIssue,
   createLedgerProject, createMigratedDb, createNoopHookManager,
-} from "./helpers/auth-queue-fixtures.js";
+} from "./helpers/request-queue-fixtures.js";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -276,8 +276,8 @@ describe("work unit routes", () => {
   async function createBoundWorkUnit(
     issueId: string,
     branch: string,
-    authRequestId: string,
-    authStatus: "pending" | "withdrawn",
+    requestId: string,
+    requestStatus: "pending" | "withdrawn",
   ): Promise<string> {
     const response = await router.invoke({
       method: "POST",
@@ -288,12 +288,12 @@ describe("work unit routes", () => {
     const id = (response.body as { id: string }).id;
     const now = Date.now();
     db.prepare(
-      `INSERT INTO auth_requests
+      `INSERT INTO requests
        (id, command, title, status, created_at, updated_at, expires_at, output)
        VALUES (?, 'git merge', 'Bound request', ?, ?, ?, ?, '')`,
-    ).run(authRequestId, authStatus, now, now, now + 60_000);
-    db.prepare("UPDATE work_units SET auth_request_id = ? WHERE id = ?")
-      .run(authRequestId, id);
+    ).run(requestId, requestStatus, now, now, now + 60_000);
+    db.prepare("UPDATE work_units SET request_id = ? WHERE id = ?")
+      .run(requestId, id);
     return id;
   }
 
@@ -301,7 +301,7 @@ describe("work unit routes", () => {
     const branchAId = await createBoundWorkUnit(
       "pending-branches",
       "feature/pending-a",
-      "auth-pending-a",
+      "request-pending-a",
       "pending",
     );
 
@@ -319,21 +319,21 @@ describe("work unit routes", () => {
     expect(branchB.status).toBe(201);
     expect((branchB.body as { id: string }).id).not.toBe(branchAId);
     expect(db.prepare(
-      `SELECT branch, state, auth_request_id, provider_session_id
+      `SELECT branch, state, request_id, provider_session_id
        FROM work_units WHERE id = ?`,
     ).get(branchAId)).toEqual({
       branch: "feature/pending-a",
       state: "committed",
-      auth_request_id: "auth-pending-a",
+      request_id: "request-pending-a",
       provider_session_id: null,
     });
   });
 
-  it("keeps withdrawn auth history on superseded branch A when replacement branch B activates", async () => {
+  it("keeps withdrawn request history on superseded branch A when replacement branch B activates", async () => {
     const branchAId = await createBoundWorkUnit(
       "withdrawn-branches",
       "feature/superseded-a",
-      "auth-withdrawn-a",
+      "request-withdrawn-a",
       "withdrawn",
     );
 
@@ -351,10 +351,10 @@ describe("work unit routes", () => {
     expect(branchB.status).toBe(201);
     expect((branchB.body as { id: string }).id).not.toBe(branchAId);
     expect(db.prepare(
-      `SELECT branch, auth_request_id FROM work_units WHERE id = ?`,
+      `SELECT branch, request_id FROM work_units WHERE id = ?`,
     ).get(branchAId)).toEqual({
       branch: "feature/superseded-a",
-      auth_request_id: "auth-withdrawn-a",
+      request_id: "request-withdrawn-a",
     });
   });
 
@@ -362,7 +362,7 @@ describe("work unit routes", () => {
     const id = await createBoundWorkUnit(
       "same-branch",
       "feature/same-branch",
-      "auth-same-branch",
+      "request-same-branch",
       "pending",
     );
 
@@ -391,9 +391,9 @@ describe("work unit routes", () => {
     expect(claim.body).toMatchObject({ id, state: "committed", existing: true });
     expect(activate.body).toMatchObject({ id, state: "committed" });
     expect(db.prepare(
-      `SELECT COUNT(*) AS count, MIN(auth_request_id) AS auth_request_id
+      `SELECT COUNT(*) AS count, MIN(request_id) AS request_id
        FROM work_units WHERE issue_id = 'same-branch'`,
-    ).get()).toEqual({ count: 1, auth_request_id: "auth-same-branch" });
+    ).get()).toEqual({ count: 1, request_id: "request-same-branch" });
   });
 
   it("adopts only an unbound null-branch unit and keeps later branches unique", async () => {

@@ -91,7 +91,7 @@ export function buildProtectedBranchGuardProjection(db: Db): ProtectedBranchGuar
       refs.add(`${commonDir}\trefs/heads/${name}`);
     }
     // A merge request's target is validated against the checkout at the
-    // repository's main working tree (src/auth-context.ts mergeBaseBranches).
+    // repository's main working tree (src/request-context.ts mergeBaseBranches).
     const defaultBranch = checkout.default_branch.trim();
     if (defaultBranch && !/\s/.test(defaultBranch) && realpathOrNull(checkout.root) === path.dirname(commonDir)) {
       defaults.add(`${commonDir}\trefs/heads/${defaultBranch}`);

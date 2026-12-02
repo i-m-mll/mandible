@@ -6,7 +6,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { AuthQueue } from "../src/auth-queue.js";
+import { RequestQueue } from "../src/request-queue.js";
 import { migrate, openDb, setDb, type Db } from "../src/db.js";
 import type { MessageReach, MessageView } from "../src/notices/messages.js";
 import { createOutcomeReporter } from "../src/notices/report.js";
@@ -18,7 +18,7 @@ import { PRODUCTION_EFFECTS } from "../src/security/effect-policy.js";
 import { applyExecutionEnvelope, SessionExecutionStore } from "../src/session-execution.js";
 import { Router } from "../src/server.js";
 import { getOperator, setupOperator } from "../src/users/store.js";
-import { createMigratedDb } from "./helpers/auth-queue-fixtures.js";
+import { createMigratedDb } from "./helpers/request-queue-fixtures.js";
 import { startDaemon } from "../src/index.js";
 import { fileRpc, runCli, scratchDir, startStubDaemon } from "./helpers/cli-process.js";
 
@@ -27,14 +27,14 @@ const CLAUDE_ROUTE: RegisteredRoute = { provider: "claude", socket: "/tmp/cc-soc
 
 type Answer = Result<void, WakeFailure> | "pending";
 
-let db: Db, queue: AuthQueue, router: Router, routes: WakeRouteStore, reconciler: WakeReconciler;
+let db: Db, queue: RequestQueue, router: Router, routes: WakeRouteStore, reconciler: WakeReconciler;
 let calls: WakeTarget[], answer: Answer, release: () => void, clock: number, logs: string[], root: string;
 let stopWatch: () => void;
 
 function setup(sendWaitMs?: number): void {
   db = createMigratedDb(); setDb(db);
   const user = getOperator(db)!;
-  queue = new AuthQueue({ db, outcomeReporter: createOutcomeReporter(db) });
+  queue = new RequestQueue({ db, outcomeReporter: createOutcomeReporter(db) });
   root = scratchDir("wake-routes");
   routes = new WakeRouteStore();
   const executor: WakeExecutor = (target) => {

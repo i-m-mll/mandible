@@ -16,8 +16,8 @@ describe("daemon-bound operation affordances", () => {
       bindTestInstanceCatalog(instance);
       expect(canPerformOperation(instance, 'GET', '/api/conversations/one/control/options')).toBe(true);
     }
-    expect(canPerformOperation(preview, 'POST', '/api/auth/check')).toBe(false);
-    expect(canPerformOperation(MAIN_CLI_INSTANCE, 'POST', '/api/auth/check')).toBe(true);
+    expect(canPerformOperation(preview, 'POST', '/api/requests/check')).toBe(false);
+    expect(canPerformOperation(MAIN_CLI_INSTANCE, 'POST', '/api/requests/check')).toBe(true);
   });
 
   it("shares the canonical run catalog while keeping each reader's values private", () => {
@@ -36,7 +36,7 @@ describe("daemon-bound operation affordances", () => {
     expect(bindOperationCatalog(preview, catalog)).toBe(true);
     expect(canPerformOperation(undefined, "POST", "/api/ledger/issues/one/comments")).toBe(false);
     expect(canPerformOperation(preview, "POST", "/api/ledger/issues/one/comments")).toBe(true);
-    expect(canPerformOperation(preview, "POST", "/api/auth/check")).toBe(false);
+    expect(canPerformOperation(preview, "POST", "/api/requests/check")).toBe(false);
     expect(canPerformOperation(preview, "POST", "/api/unknown-operation")).toBe(false);
     expect(canPerformOperation(preview, "POST", "/api/artifacts/ingest", { content: "private bytes" })).toBe(true);
     // A body's custody is evaluated at daemon ingress, rather than copied into the UI.
@@ -47,7 +47,7 @@ describe("daemon-bound operation affordances", () => {
   it("refuses missing, malformed, and stale-generation catalogs", () => {
     const catalog = registeredOperationRouter(preview).operationCatalog("test");
     for (const invalid of [null, { ...catalog, schema: "old" }, { ...catalog, runtime: { ...catalog.runtime, backend_generation: "stale" } },
-      { ...catalog, routes: [{ method: "POST", path: "/api/auth/check" }] }]) {
+      { ...catalog, routes: [{ method: "POST", path: "/api/requests/check" }] }]) {
       expect(bindOperationCatalog(preview, invalid)).toBe(false);
       expect(canPerformOperation(preview, "POST", "/api/ledger/issues/one/comments")).toBe(false);
     }

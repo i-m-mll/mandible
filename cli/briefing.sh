@@ -257,7 +257,7 @@ emit_group() {
         if .current == null then "none" else "\(.current.id | mandible_short_id)  \(if .current.name == "Original" then "Base" else .current.name end)" end
       )\n\([.updates[]? | "  proposal: \(.id | mandible_short_id)  \(.name)"] | join("\n"))\n  history: \((.history // []) | length)" , (.current.layout[]? | if .kind == "subgroup" then .members[]? else . end
         | select(.kind == "tracked") | "  tracked \(.tracked.project_key)/\(.tracked.path)"),
-        (.tracked_proposals[]? | "  pending auth:\(.request_ref)  \(.project_key)  \(.title)")'
+        (.tracked_proposals[]? | "  pending request:\(.request_ref)  \(.project_key)  \(.title)")'
   fi
 }
 
@@ -315,7 +315,7 @@ cmd_group_convert() {
     printf '%s\n' "$response" | jq .
   elif (( submit )); then
     printf '%s\n' "$response" | api_jq_human '
-      "Requested approval auth:\(.request_id | mandible_short_id)"'
+      "Requested approval request:\(.request_id | mandible_short_id)"'
   else
     printf '%s\n' "$response" | api_jq_human '
       .plan | "Base \(.base_bundle_id | mandible_short_id)", "Plan digest \(.plan_digest)",
@@ -355,18 +355,18 @@ cmd_group_rename() {
 }
 
 cmd_group_promote() {
-  local group_ref="" expected_base="" proposal="" auth_request="" merge_head="" json=0 response payload
+  local group_ref="" expected_base="" proposal="" request="" merge_head="" json=0 response payload
   local binding
-  binding=$(mandible_bind_arguments "briefing.group.promote" '{"expected_base":{"option":"expected-base"},"proposal":{"option":"proposal"},"auth_request":{"option":"request"},"merge_head":{"option":"merge-head"},"json":{"option":"json","constant":"1"},"group_ref":{"position":0}}' "$@") || return $?
+  binding=$(mandible_bind_arguments "briefing.group.promote" '{"expected_base":{"option":"expected-base"},"proposal":{"option":"proposal"},"request":{"option":"request"},"merge_head":{"option":"merge-head"},"json":{"option":"json","constant":"1"},"group_ref":{"position":0}}' "$@") || return $?
   eval "$binding"
-  [[ -n "$group_ref" && -n "$expected_base" && -n "$proposal" && -n "$auth_request" ]] \
+  [[ -n "$group_ref" && -n "$expected_base" && -n "$proposal" && -n "$request" ]] \
     || die "Usage: $(mandible_command_syntax briefing.group.promote)" 2
   [[ "$merge_head" =~ '^[0-9a-fA-F]{40}$' ]] \
     || die "--merge-head requires one exact 40-character Git commit id" 2
   command -v jq >/dev/null 2>&1 || die "jq not found" 1
   payload="$(jq -n --arg expected "$expected_base" --arg proposal "$proposal" \
-    --arg auth "$auth_request" --arg head "$merge_head" \
-    '{expected_base_bundle_ref:$expected,proposal_bundle_ref:$proposal,auth_request_ref:$auth,merge_head_sha:$head}')"
+    --arg request "$request" --arg head "$merge_head" \
+    '{expected_base_bundle_ref:$expected,proposal_bundle_ref:$proposal,request_ref:$request,merge_head_sha:$head}')"
   response="$(api_send POST "/api/briefing-groups/$(urlencode "$group_ref")/promotions/apply" "$payload")" \
     || die "Failed to apply guarded Briefing group promotion." 1
   if (( json )); then

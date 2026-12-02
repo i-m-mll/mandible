@@ -27,7 +27,7 @@ const LEDGER_BACKUP_TABLES = [
   "ledger_reconciliation_reports",
   "ledger_reconciliation_mismatches",
   "ledger_work_unit_issue_links",
-  "ledger_auth_issue_links",
+  "ledger_request_issue_links",
   "ledger_commit_issue_links",
   "ledger_operational_link_reports",
   "ledger_operational_link_mismatches",
@@ -37,10 +37,10 @@ export const METADATA_BACKUP_TABLES = [
   "meta",
   "settings",
   "interface_note_embed_grants",
-  "auth_requests",
-  "auth_request_responsibility",
+  "requests",
+  "request_responsibility",
   "responsibility_events",
-  "auth_request_actions",
+  "request_actions",
   "sessions",
   "console_sessions",
   "console_session_usage",
@@ -77,17 +77,17 @@ export const METADATA_BACKUP_TABLES = [
   // mark is what keeps a restored install from archiving threads again.
   "worker_thread_archives",
   "webhook_events",
-  "auth_hooks",
+  "request_hooks",
   // Issue 27241e6 — durable post-merge convergence state. Not reproducible:
   // the execution rows are the only record of which hook command actually ran
   // for a merge and how many attempts it took, and the alerts are open operator
-  // notices. Listed after `auth_hooks` and `auth_requests` so their logical
+  // notices. Listed after `request_hooks` and `requests` so their logical
   // parents restore first.
-  "auth_hook_executions",
-  "auth_hook_alerts",
+  "request_hook_executions",
+  "request_hook_alerts",
   // Issue 077f152 — the go-live evidence that settled a predecessor's
   // withheld actions; its successor's own receipt may have been cleaned up.
-  "auth_go_live_supersessions",
+  "request_go_live_supersessions",
   "notifications",
   "message_params",
   "providers",
@@ -150,9 +150,9 @@ export const METADATA_BACKUP_TABLES = [
   // revisions of every request, the protected-base audit and candidate
   // acceptance each approval was judged against, and the immutable work-unit
   // custody receipts that authorize request mutation.
-  "auth_request_lifecycle_events",
-  "auth_base_audits",
-  "auth_candidate_acceptances",
+  "request_lifecycle_events",
+  "request_base_audits",
+  "request_candidate_acceptances",
   "work_unit_custody_events",
   // User groups, group membership, and permission grants (issue a0379a3 /
   // umbrella 8e2e8b2, migration 111). Canonical registry data describing who
@@ -234,10 +234,10 @@ export const METADATA_BACKUP_TABLES = [
   "task_activation_conditions",
   "task_activation_condition_events",
   // Durable successful-merge facts (migration 129). These are retained
-  // predicate evidence and cannot be reconstructed after auth-request pruning.
+  // predicate evidence and cannot be reconstructed after request pruning.
   // The ledger_projects parent is emitted above; keep these facts before the
   // managed reminders whose predicates may depend on them.
-  "auth_request_merge_succeeded_facts",
+  "request_merge_succeeded_facts",
   // Managed reminders (issue e257e5c, migration 130). Stable tasks own one
   // immutable revision; idempotency receipts, bounded occurrences, and
   // audit events are all durable and non-reproducible. Keep parents first.

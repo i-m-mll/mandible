@@ -9,11 +9,11 @@ import path from "node:path";
 import { spawn } from "node:child_process";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { setDb, type Db } from "../src/db.js";
-import { AuthQueue } from "../src/auth-queue.js";
+import { RequestQueue } from "../src/request-queue.js";
 import { FileRpcTransport, defaultFileRpcDirForInstance } from "../src/file-rpc-transport.js";
 import { addProject } from "../src/ledger/project-registry.js";
 import { registerProjectRoutes } from "../src/routes/projects.js";
-import { registerAuthRoutes } from "../src/routes/auth.js";
+import { registerRequestRoutes } from "../src/routes/request.js";
 import { Router, type RouteHandler } from "../src/server.js";
 import { createLedgerIssue, createLedgerProject, migratedMemoryDb } from "./helpers/ledger-fixtures.js";
 import { LedgerStore } from "../src/ledger/store.js";
@@ -34,15 +34,15 @@ afterEach(() => {
 it("denies the production approval route over file RPC before request lookup", async () => {
   const db = migratedMemoryDb();
   setDb(db);
-  const queue = new AuthQueue({ db, backgroundMaintenance: false });
+  const queue = new RequestQueue({ db, backgroundMaintenance: false });
   try {
     const router = new Router();
-    registerAuthRoutes(router, queue, inlineLedgerReader(() => queue.db));
+    registerRequestRoutes(router, queue, inlineLedgerReader(() => queue.db));
     const transport = new FileRpcTransport({ router, dir: tempDir });
     fs.writeFileSync(path.join(tempDir, "denied.request.json"), JSON.stringify({
       id: "denied",
       method: "POST",
-      path: "/api/auth/request/not-a-request/approve",
+      path: "/api/requests/not-a-request/approve",
     }));
 
     await transport.processOnce();
@@ -109,19 +109,19 @@ const legacyAllowedRoutes: Array<[method: "GET" | "POST" | "PATCH" | "PUT" | "DE
   ["GET", "/api/ledger/comments/:commentId/revisions"],
   ["PATCH", "/api/ledger/comments/:commentId"],
   ["GET", "/api/ledger/body-revisions/:revisionId"],
-  ["GET", "/api/auth/queue"],
-  ["GET", "/api/auth/request/:id"],
-  ["POST", "/api/auth/check"],
-  ["POST", "/api/auth/v2/request"],
-  ["POST", "/api/auth/request/:id/execute"],
-  ["POST", "/api/auth/request/:id/withdraw"],
-  ["POST", "/api/auth/request/:id/candidate-snapshot-repair/inspect"],
-  ["POST", "/api/auth/request/:id/candidate-snapshot-repair/apply"],
-  ["POST", "/api/auth/request/:id/replay-codex-archives"],
-  ["GET", "/api/auth/request/:id/actions"],
-  ["POST", "/api/auth/request/:id/actions"],
-  ["PUT", "/api/auth/request/:id/actions/:actionId"],
-  ["DELETE", "/api/auth/request/:id/actions/:actionId"],
+  ["GET", "/api/requests/queue"],
+  ["GET", "/api/requests/:id"],
+  ["POST", "/api/requests/check"],
+  ["POST", "/api/requests"],
+  ["POST", "/api/requests/:id/execute"],
+  ["POST", "/api/requests/:id/withdraw"],
+  ["POST", "/api/requests/:id/candidate-snapshot-repair/inspect"],
+  ["POST", "/api/requests/:id/candidate-snapshot-repair/apply"],
+  ["POST", "/api/requests/:id/replay-codex-archives"],
+  ["GET", "/api/requests/:id/actions"],
+  ["POST", "/api/requests/:id/actions"],
+  ["PUT", "/api/requests/:id/actions/:actionId"],
+  ["DELETE", "/api/requests/:id/actions/:actionId"],
   ["GET", "/api/artifacts"],
   ["GET", "/api/artifacts/resolve"],
   ["GET", "/api/artifacts/logical"],
@@ -399,9 +399,9 @@ describe("file RPC transport", () => {
   it("denies routes outside the file transport allowlist", async () => {
     const router = new Router();
     registerProjectRoutes(router, null);
-    router.post("/api/auth/request/:id/approve", (_req, res) => {
+    router.post("/api/requests/:id/approve", (_req, res) => {
       res.json({ ok: true });
-    }, { operation: { id: "fixture:post:/api/auth/request/:id/approve", effects: ["ledger:write"], requestSchema: null, reportingCategory: "data-write" }, fileRpc: "deny" });
+    }, { operation: { id: "fixture:post:/api/requests/:id/approve", effects: ["ledger:write"], requestSchema: null, reportingCategory: "data-write" }, fileRpc: "deny" });
     const transport = new FileRpcTransport({ router, dir: tempDir, responseTtlMs: 60_000 });
 
     fs.writeFileSync(
@@ -409,7 +409,7 @@ describe("file RPC transport", () => {
       JSON.stringify({
         id: "req-2",
         method: "POST",
-        path: "/api/auth/request/auth-1/approve",
+        path: "/api/requests/request-1/approve",
       }),
       "utf8",
     );
@@ -461,7 +461,7 @@ describe("file RPC transport", () => {
     }
   });
 
-  it("keeps auth approval and admin endpoints out of the allowlist", () => {
+  it("keeps request approval and admin endpoints out of the allowlist", () => {
     expect(allowsFileRpcRoute("GET", "/api/conversations")).toBe(true);
     expect(allowsFileRpcRoute("GET", "/api/conversations/sources")).toBe(true);
     expect(allowsFileRpcRoute("GET", "/api/conversations/search")).toBe(true);
@@ -475,18 +475,18 @@ describe("file RPC transport", () => {
     expect(allowsFileRpcRoute("POST", "/api/work-units/release")).toBe(true);
     expect(allowsFileRpcRoute("PATCH", "/api/work-units/wu-1")).toBe(true);
     expect(allowsFileRpcRoute("GET", "/api/system/logs")).toBe(true);
-    expect(allowsFileRpcRoute("POST", "/api/auth/v2/request")).toBe(true);
-    expect(allowsFileRpcRoute("POST", "/api/auth/request/abc/withdraw")).toBe(true);
-    expect(allowsFileRpcRoute("POST", "/api/auth/request/abc/candidate-snapshot-repair/inspect")).toBe(true);
-    expect(allowsFileRpcRoute("POST", "/api/auth/request/abc/candidate-snapshot-repair/apply")).toBe(true);
-    expect(allowsFileRpcRoute("POST", "/api/auth/request/abc/replay-codex-archives")).toBe(true);
-    expect(allowsFileRpcRoute("GET", "/api/auth/request/abc/actions")).toBe(true);
-    expect(allowsFileRpcRoute("POST", "/api/auth/request/abc/actions")).toBe(true);
-    expect(allowsFileRpcRoute("PUT", "/api/auth/request/abc/actions/def")).toBe(true);
-    expect(allowsFileRpcRoute("DELETE", "/api/auth/request/abc/actions/def")).toBe(true);
-    expect(allowsFileRpcRoute("POST", "/api/auth/request/abc/actions/def/veto")).toBe(false);
-    expect(allowsFileRpcRoute("POST", "/api/auth/check")).toBe(true);
-    expect(allowsFileRpcRoute("GET", "/api/auth/queue")).toBe(true);
+    expect(allowsFileRpcRoute("POST", "/api/requests")).toBe(true);
+    expect(allowsFileRpcRoute("POST", "/api/requests/abc/withdraw")).toBe(true);
+    expect(allowsFileRpcRoute("POST", "/api/requests/abc/candidate-snapshot-repair/inspect")).toBe(true);
+    expect(allowsFileRpcRoute("POST", "/api/requests/abc/candidate-snapshot-repair/apply")).toBe(true);
+    expect(allowsFileRpcRoute("POST", "/api/requests/abc/replay-codex-archives")).toBe(true);
+    expect(allowsFileRpcRoute("GET", "/api/requests/abc/actions")).toBe(true);
+    expect(allowsFileRpcRoute("POST", "/api/requests/abc/actions")).toBe(true);
+    expect(allowsFileRpcRoute("PUT", "/api/requests/abc/actions/def")).toBe(true);
+    expect(allowsFileRpcRoute("DELETE", "/api/requests/abc/actions/def")).toBe(true);
+    expect(allowsFileRpcRoute("POST", "/api/requests/abc/actions/def/veto")).toBe(false);
+    expect(allowsFileRpcRoute("POST", "/api/requests/check")).toBe(true);
+    expect(allowsFileRpcRoute("GET", "/api/requests/queue")).toBe(true);
     expect(allowsFileRpcRoute("GET", "/api/artifacts/resolve")).toBe(true);
     expect(allowsFileRpcRoute("GET", "/api/artifacts/logical")).toBe(true);
     expect(allowsFileRpcRoute("GET", "/api/artifacts/blobs")).toBe(true);
@@ -516,9 +516,9 @@ describe("file RPC transport", () => {
     expect(allowsFileRpcRoute("PATCH", "/api/sessions/session-1")).toBe(true);
     expect(allowsFileRpcRoute("PATCH", "/api/sessions/session-1/end")).toBe(true);
     expect(allowsFileRpcRoute("GET", "/r/issue/abc")).toBe(false);
-    expect(allowsFileRpcRoute("GET", "/r/auth/auth-1")).toBe(false);
+    expect(allowsFileRpcRoute("GET", "/r/request/request-1")).toBe(false);
     expect(allowsFileRpcRoute("GET", "/r/artifact/abcdef1")).toBe(false);
-    expect(allowsFileRpcRoute("POST", "/api/auth/request/abc/approve")).toBe(false);
+    expect(allowsFileRpcRoute("POST", "/api/requests/abc/approve")).toBe(false);
     expect(allowsFileRpcRoute("GET", "/api/events")).toBe(false);
     expect(allowsFileRpcRoute("PATCH", "/api/conversations/conv-1")).toBe(false);
     expect(allowsFileRpcRoute("POST", "/api/conversations/conv-1/fork")).toBe(false);
@@ -527,7 +527,7 @@ describe("file RPC transport", () => {
 
   it("keeps the daemon-backed CLI route examples available over file RPC", () => {
     const examples: Array<[string, string, string]> = [
-      ["GET", "/api/issues", "issue list/auth alias lookup"],
+      ["GET", "/api/issues", "issue list/request alias lookup"],
       ["POST", "/api/issues/mandible", "issue new"],
       ["GET", "/api/ledger/issues/abc", "issue show/report/title"],
       ["PATCH", "/api/ledger/issues/abc", "issue close/open/description edit"],
@@ -539,9 +539,9 @@ describe("file RPC transport", () => {
       ["PATCH", "/api/projects/mandible", "project update"],
       ["POST", "/api/projects/mandible/checkouts", "project add-checkout"],
       ["POST", "/api/projects/checkouts", "project update-checkout"],
-      ["POST", "/api/auth/check", "auth check"],
-      ["POST", "/api/auth/v2/request", "auth request"],
-      ["POST", "/api/auth/request/auth-1/replay-codex-archives", "auth replay-archives"],
+      ["POST", "/api/requests/check", "request check"],
+      ["POST", "/api/requests", "request"],
+      ["POST", "/api/requests/request-1/replay-codex-archives", "request replay-archives"],
       ["GET", "/api/artifacts/art-1", "artifact show"],
       ["GET", "/api/artifacts/art-1/content", "artifact content"],
       ["POST", "/api/artifacts/scan-repos", "artifact scan-repos"],

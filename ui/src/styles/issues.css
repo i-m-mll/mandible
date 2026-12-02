@@ -807,32 +807,32 @@
     gap: 12px;
   }
 
-  .auth-card__panels {
+  .request-card__panels {
     grid-template-columns: 1fr;
   }
 
-  .auth-detail__header-primary {
+  .request-detail__header-primary {
     grid-template-columns: 1fr;
   }
 
-  .auth-detail__header-actions {
+  .request-detail__header-actions {
     justify-content: flex-start;
   }
 
-  .auth-detail__aux-header {
+  .request-detail__aux-header {
     flex-wrap: wrap;
   }
 
-  .auth-card__right-col {
+  .request-card__right-col {
     min-height: 200px;
   }
 
-  .auth-list {
+  .request-list {
     max-height: none;
   }
 
-  .auth-card__row--primary,
-  .auth-card__row--stats {
+  .request-card__row--primary,
+  .request-card__row--stats {
     flex-wrap: wrap;
   }
 

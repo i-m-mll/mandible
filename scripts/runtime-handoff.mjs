@@ -1,5 +1,5 @@
 #!/usr/bin/env bun
-// A finite convergence worker, owned by one already-applied auth publication.
+// A finite convergence worker, owned by one already-applied request publication.
 import fs from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
@@ -11,7 +11,7 @@ import { runtimeEnvironment } from './runtime-environment.mjs';
 import { ownedDesktopRoute } from './desktop-route.mjs';
 import { readRuntimeHandoffLock, runtimeHandoffLockFile, runtimeHandoffLockRefusal, runtimeHandoffBindingDigest, readRuntimeHandoffRetirement } from './runtime-handoff-lock.mjs';
 import { RuntimeObservationError, observationPending, runtimeObservationAcceptance, runRuntimeCommand, runtimeNow, runtimeObservationTimeout, withRuntimeBudget } from './runtime-observation.mjs';
-import { authHookTimeoutMs } from '../src/auth-hook-timeout.ts';
+import { requestHookTimeoutMs } from '../src/request-hook-timeout.ts';
 import { withLifecycleLock, withInstallationGatewayLock, inspectLifecycleLock, assertLifecycleLockHeld, processIdentity as lockProcessIdentity } from './lifecycle-lock.mjs';
 import { prepareAcceptedApplication, installAcceptedApplication } from './accepted-app-install.mjs';
 import { activationDatabase, installStagedApplication, preparedApplicationContext, stagedInstallPaths, validatePreparedDaemon } from './staged-app-install.mjs';
@@ -498,7 +498,7 @@ function plist(journal, helper) {
 }
 export async function armRuntimeHandoff(root) {
   const home = path.resolve(process.env.MANDIBLE_HOME || path.join(os.userInfo().homedir, '.mandible'));
-  const identity = { binding: { home, requestId: process.env.MANDIBLE_AUTH_REQUEST_ID, executionId: process.env.MANDIBLE_HOOK_EXECUTION_ID } };
+  const identity = { binding: { home, requestId: process.env.MANDIBLE_REQUEST_ID, executionId: process.env.MANDIBLE_HOOK_EXECUTION_ID } };
   let journal;
   while (!journal) {
     try { journal = await withRuntimeObservation(identity, () => armRuntimeHandoffOwned(root)); }
@@ -513,7 +513,7 @@ export async function armRuntimeHandoff(root) {
 async function armRuntimeHandoffOwned(root) {
   if (process.platform !== 'darwin') throw new Error('Production runtime handoff requires macOS launchd.');
   const home = path.resolve(process.env.MANDIBLE_HOME || path.join(os.userInfo().homedir, '.mandible'));
-  const requestId = process.env.MANDIBLE_AUTH_REQUEST_ID;
+  const requestId = process.env.MANDIBLE_REQUEST_ID;
   const executionId = process.env.MANDIBLE_HOOK_EXECUTION_ID;
   const existing = readRuntimeHandoff(home, requestId, executionId);
   if (existing) {
@@ -535,7 +535,7 @@ async function armRuntimeHandoffOwned(root) {
   let approved; let hookStartedAt;
   try {
     approved = await freezeRuntimeHandoffPublication(authority, preliminary);
-    hookStartedAt = authority.prepare('SELECT started_at FROM auth_hook_executions WHERE id = ? AND auth_request_id = ?').get(executionId, requestId)?.started_at;
+    hookStartedAt = authority.prepare('SELECT started_at FROM request_hook_executions WHERE id = ? AND request_id = ?').get(executionId, requestId)?.started_at;
   } finally { authority.close(); }
   if (!Number.isFinite(hookStartedAt)) throw new Error('The admitting hook execution has no recorded start.');
   const accepted = verifyUpdaterClosure(approved.acceptedRelease.reference);
@@ -545,8 +545,8 @@ async function armRuntimeHandoffOwned(root) {
   for (const key of Object.keys(environment)) if (/TOKEN|SECRET|KEYCHAIN|API_KEY/.test(key)) delete environment[key];
   const binding = { ...captured, accountHome: context.accountHome, handoffProtocol: 2,
     delivery: 'accepted-release', requestId, executionId, hookId: process.env.MANDIBLE_HOOK_ID, commandDigest: process.env.MANDIBLE_HOOK_COMMAND_DIGEST,
-    mergeBase: process.env.MANDIBLE_AUTH_MERGE_BASE_SHA || undefined, mergeHead: process.env.MANDIBLE_AUTH_MERGE_HEAD_SHA || undefined,
-    mergeCommit: process.env.MANDIBLE_AUTH_MERGE_COMMIT_SHA || undefined,
+    mergeBase: process.env.MANDIBLE_REQUEST_MERGE_BASE_SHA || undefined, mergeHead: process.env.MANDIBLE_REQUEST_MERGE_HEAD_SHA || undefined,
+    mergeCommit: process.env.MANDIBLE_REQUEST_MERGE_COMMIT_SHA || undefined,
     nativeApp: path.resolve(process.env.MANDIBLE_DESKTOP_INSTALL_PATH || "/Applications/Mandible.app"),
     runtime: { path: runtime, version: accepted.release.provenance.bun_revision, sha256: runtimeHash } };
   assertNativePredecessor(binding);
@@ -569,7 +569,7 @@ async function armRuntimeHandoffOwned(root) {
   binding.predecessorHandoffProtocol = previous.handoff_protocol ?? 1;
   if (![1, 2].includes(binding.predecessorHandoffProtocol)) throw new Error('Unsupported predecessor handoff protocol.');
   const journal = { schema: 'mandible-runtime-handoff@1', binding, bindingDigest: '', phase: 'preparing', attempts: 0,
-    deadline: Math.min(Date.now() + ADMISSION_WINDOW_MS, hookStartedAt + authHookTimeoutMs(preliminary.hookId)), stages: {}, environment,
+    deadline: Math.min(Date.now() + ADMISSION_WINDOW_MS, hookStartedAt + requestHookTimeoutMs(preliminary.hookId)), stages: {}, environment,
     database,
     helperLabel: `bio.mll.mandible.runtime-handoff.${hash(`${home}:${requestId}:${executionId}`).slice(0, 16)}` };
   Object.assign(binding, approved);
@@ -864,7 +864,7 @@ export function readRuntimeRecoveryAttempts(home, requestId, executionId) {
 async function readRuntimeObservationAcceptance(journal) {
   const db = new SqliteDatabase(journal.database, { readonly: true, fileMustExist: true });
   try {
-    const run = db.prepare('SELECT id, auth_request_id, hook_id, state, output, command_digest FROM auth_hook_executions WHERE id = ? AND auth_request_id = ?').get(journal.binding.executionId, journal.binding.requestId);
+    const run = db.prepare('SELECT id, request_id, hook_id, state, output, command_digest FROM request_hook_executions WHERE id = ? AND request_id = ?').get(journal.binding.executionId, journal.binding.requestId);
     const state = runtimeObservationAcceptance(run, journal);
     if (state === 'inconsistent') throw new Error('Runtime observation acceptance is unresolved or inconsistent; preserving its evidence and owner.');
     return state;
@@ -880,7 +880,7 @@ async function cleanupAuthority(journal) {
   if (await readRuntimeObservationAcceptance(journal) === 'accepted') return 'accepted';
   const db = new SqliteDatabase(journal.database, { readonly: true, fileMustExist: true });
   try {
-    return db.prepare('SELECT 1 FROM auth_go_live_supersessions WHERE auth_request_id = ?').get(journal.binding.requestId) ? 'superseded' : null;
+    return db.prepare('SELECT 1 FROM request_go_live_supersessions WHERE request_id = ?').get(journal.binding.requestId) ? 'superseded' : null;
   } finally { db.close(); }
 }
 

@@ -1,12 +1,12 @@
-import { approvePausedFixtureRequest, completeFixturePublication, createAuthCheckRepo, commitOnBranch, git, registerWorkRepo, AUTH_MERGE_REVIEW } from "./helpers/auth-queue-fixtures.js";
+import { approvePausedFixtureRequest, completeFixturePublication, createRequestCheckRepo, commitOnBranch, git, registerWorkRepo, REQUEST_MERGE_REVIEW } from "./helpers/request-queue-fixtures.js";
 
 import fs from "node:fs";
 import path from "node:path";
 import { createHash, randomUUID } from "node:crypto";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { AuthQueue } from "../src/auth-queue.js";
-import { AuthHookManager, type RuntimeHandoffClient, type RuntimeHandoffJournal } from "../src/auth-hooks.js";
+import { RequestQueue } from "../src/request-queue.js";
+import { RequestHookManager, type RuntimeHandoffClient, type RuntimeHandoffJournal } from "../src/request-hooks.js";
 import { MANDIBLE_REBUILD_HOOK_ID } from "../src/runtime-build-scope.js";
 import type { Db } from "../src/db.js";
 import { addAttributionEvidence, getOperator } from "../src/users/store.js";
@@ -24,7 +24,7 @@ const recovery = (db: Db) => ({ mode: "verify-current" as const,
 
 function fixture() {
   const db = createMigratedDb({ setGlobal: true, operator: { slug: "go-live-test", display_name: "Go-live test" }, now: 1 });
-  const repoRoot = createAuthCheckRepo();
+  const repoRoot = createRequestCheckRepo();
   tempDirs.push(repoRoot);
   registerWorkRepo(db, repoRoot);
   const project = createLedgerProject(db, repoRoot, { defaultBranch: "main", remoteUrl: "" });
@@ -34,7 +34,7 @@ function fixture() {
 
 /** A rebuild hook row in the given state, as a self-update records it. */
 function rebuild(db: Db, requestId: string, state: "complete" | "failed" | "retired" | "pending", finishedAt = Date.now()) {
-  db.prepare(`INSERT OR REPLACE INTO auth_hook_executions (id, auth_request_id, hook_id, hook_label, command, command_digest, position, required,
+  db.prepare(`INSERT OR REPLACE INTO request_hook_executions (id, request_id, hook_id, hook_label, command, command_digest, position, required,
       state, attempts, max_attempts, exit_code, output, attempt_history, started_at, finished_at, created_at, updated_at)
     VALUES (?, ?, ?, 'Rebuild', 'rebuild', ?, 0, 1, ?, 1, 1, ?, 'Terminal installed root changed.', '[]', 1, ?, 1, ?)`)
     .run(randomUUID(), requestId, MANDIBLE_REBUILD_HOOK_ID, "0".repeat(64), state, state === "complete" ? 0 : 1, finishedAt, finishedAt);
@@ -50,8 +50,8 @@ const sha256 = (text: string) => createHash("sha256").update(text).digest("hex")
 function replacedHandoff(db: Db, requestId: string): RuntimeHandoffJournal {
   const executionId = randomUUID();
   const commandDigest = "c".repeat(64);
-  db.prepare("DELETE FROM auth_hook_executions WHERE auth_request_id = ? AND hook_id = ?").run(requestId, MANDIBLE_REBUILD_HOOK_ID);
-  db.prepare(`INSERT INTO auth_hook_executions (id, auth_request_id, hook_id, command, command_digest, state, attempts, exit_code, output, created_at, updated_at)
+  db.prepare("DELETE FROM request_hook_executions WHERE request_id = ? AND hook_id = ?").run(requestId, MANDIBLE_REBUILD_HOOK_ID);
+  db.prepare(`INSERT INTO request_hook_executions (id, request_id, hook_id, command, command_digest, state, attempts, exit_code, output, created_at, updated_at)
     VALUES (?, ?, ?, 'rebuild', ?, 'pending', 1, 75, ?, 1, 1)`).run(executionId, requestId, MANDIBLE_REBUILD_HOOK_ID, commandDigest, `MANDIBLE_RUNTIME_HANDOFF_PENDING:${"a".repeat(64)}`);
   const binding = { requestId, executionId, hookId: MANDIBLE_REBUILD_HOOK_ID, commandDigest, root: "/fixture" };
   const publication = { schema: "mandible-runtime-publication@1", ...binding };
@@ -85,9 +85,9 @@ function replacedRootRuntime(journals: Map<string, RuntimeHandoffJournal>) {
   return { client, cleaned };
 }
 
-async function merge(queue: AuthQueue, repoRoot: string, branch: string, actions: Array<{ target: string }>, before?: (id: string) => void) {
+async function merge(queue: RequestQueue, repoRoot: string, branch: string, actions: Array<{ target: string }>, before?: (id: string) => void) {
   commitOnBranch(repoRoot, `feature/${branch}`, { [`${branch}.txt`]: `${branch}\n` });
-  const request = await queue.submit({ ...AUTH_MERGE_REVIEW, type: "merge", command: `mandible auth merge feature/${branch} --into main`,
+  const request = await queue.submit({ ...REQUEST_MERGE_REVIEW, type: "merge", command: `mandible auth merge feature/${branch} --into main`,
     title: branch, cwd: repoRoot, repo: path.basename(repoRoot), execution_mode: "daemon", base_branch: "main",
     head_branch: `feature/${branch}`, merge_head_sha: git(repoRoot, ["rev-parse", `feature/${branch}`]),
     actions: actions.map(({ target }) => ({ kind: "issue_close" as const, target_issue_ref: target, payload: {} })) });
@@ -101,12 +101,12 @@ async function merge(queue: AuthQueue, repoRoot: string, branch: string, actions
 describe("superseded go-live", () => {
   it("settles a predecessor's withheld closures at startup from an already verified successor, and recover reports it", async () => {
     const { db, repoRoot, issue } = fixture();
-    let queue: AuthQueue | undefined;
+    let queue: RequestQueue | undefined;
     try {
       const open = issue("open1");
       const closedByHand = issue("hand1");
       const store = new LedgerStore(db);
-      queue = new AuthQueue({ db, hookManager: new AuthHookManager(db), backgroundMaintenance: false });
+      queue = new RequestQueue({ db, hookManager: new RequestHookManager(db), backgroundMaintenance: false });
       const predecessor = await merge(queue, repoRoot, "pred", [{ target: open.short_id }, { target: closedByHand.short_id }],
         id => rebuild(db, id, "failed"));
       expect(queue.listActions(predecessor).map(action => action.state)).toEqual(["staged", "staged"]);
@@ -115,7 +115,7 @@ describe("superseded go-live", () => {
       rebuild(db, successor, "complete");
       await queue.dispose();
 
-      queue = new AuthQueue({ db, hookManager: new AuthHookManager(db), backgroundMaintenance: true });
+      queue = new RequestQueue({ db, hookManager: new RequestHookManager(db), backgroundMaintenance: true });
       await (queue as unknown as { startupRecovery: Promise<void> }).startupRecovery;
 
       expect(store.getIssue(open.id)).toMatchObject({ status: "closed", resolution: "delivered" });
@@ -132,10 +132,10 @@ describe("superseded go-live", () => {
 
   it("settles a retired predecessor as soon as a containing successor converges", async () => {
     const { db, repoRoot, issue } = fixture();
-    let queue: AuthQueue | undefined;
+    let queue: RequestQueue | undefined;
     try {
       const target = issue("retired1");
-      queue = new AuthQueue({ db, hookManager: new AuthHookManager(db), backgroundMaintenance: false });
+      queue = new RequestQueue({ db, hookManager: new RequestHookManager(db), backgroundMaintenance: false });
       const predecessor = await merge(queue, repoRoot, "retired", [{ target: target.short_id }], id => rebuild(db, id, "retired"));
       expect(new LedgerStore(db).getIssue(target.id).status).toBe("open");
       await merge(queue, repoRoot, "live", [], id => rebuild(db, id, "complete"));
@@ -147,9 +147,9 @@ describe("superseded go-live", () => {
   it("ends a replaced handoff whose request has no withheld actions, cleaning it up and resolving its stuck incident", async () => {
     vi.stubEnv("MANDIBLE_HOME", fs.mkdtempSync(path.join(testRuntimeRoot, "replaced-handoff-")));
     const { db, repoRoot } = fixture();
-    let queue: AuthQueue | undefined;
+    let queue: RequestQueue | undefined;
     try {
-      queue = new AuthQueue({ db, hookManager: new AuthHookManager(db), backgroundMaintenance: false });
+      queue = new RequestQueue({ db, hookManager: new RequestHookManager(db), backgroundMaintenance: false });
       const predecessor = await merge(queue, repoRoot, "replaced", []);
       const successor = await merge(queue, repoRoot, "replacing", []);
       rebuild(db, successor, "complete");
@@ -159,14 +159,14 @@ describe("superseded go-live", () => {
       raiseDaemonIncident(db, { task, exitClass: "runner" });
 
       const runtime = replacedRootRuntime(journals);
-      queue = new AuthQueue({ db, hookManager: new AuthHookManager(db, { handoffClient: runtime.client }), backgroundMaintenance: true });
+      queue = new RequestQueue({ db, hookManager: new RequestHookManager(db, { handoffClient: runtime.client }), backgroundMaintenance: true });
       await (queue as unknown as { startupRecovery: Promise<void> }).startupRecovery;
 
       expect(queue.convergenceForRequest(predecessor)).toMatchObject({ state: "complete", superseded_by: { successor_request_id: successor } });
       await waitUntil(() => runtime.cleaned.length > 0, "the replaced handoff's cleanup to run");
       expect(runtime.cleaned).toEqual([predecessor]);
       expect(openDaemonIncident(db, task)).toBeNull();
-      expect(db.prepare("SELECT state FROM auth_hook_executions WHERE auth_request_id = ? AND hook_id = ?").get(predecessor, MANDIBLE_REBUILD_HOOK_ID))
+      expect(db.prepare("SELECT state FROM request_hook_executions WHERE request_id = ? AND hook_id = ?").get(predecessor, MANDIBLE_REBUILD_HOOK_ID))
         .toEqual({ state: "pending" });
     } finally { await queue?.dispose(); db.close(); }
   });
@@ -174,9 +174,9 @@ describe("superseded go-live", () => {
   it("keeps a replaced handoff stuck, without cleanup, when the live version does not contain its merge", async () => {
     vi.stubEnv("MANDIBLE_HOME", fs.mkdtempSync(path.join(testRuntimeRoot, "uncontained-handoff-")));
     const { db, repoRoot } = fixture();
-    let queue: AuthQueue | undefined;
+    let queue: RequestQueue | undefined;
     try {
-      queue = new AuthQueue({ db, hookManager: new AuthHookManager(db), backgroundMaintenance: false });
+      queue = new RequestQueue({ db, hookManager: new RequestHookManager(db), backgroundMaintenance: false });
       const earlier = await merge(queue, repoRoot, "earlier", []);
       const later = await merge(queue, repoRoot, "later", []);
       rebuild(db, earlier, "complete", Date.now() + 60_000);
@@ -184,7 +184,7 @@ describe("superseded go-live", () => {
       const journals = new Map([[later, replacedHandoff(db, later)]]);
 
       const runtime = replacedRootRuntime(journals);
-      queue = new AuthQueue({ db, hookManager: new AuthHookManager(db, { handoffClient: runtime.client }), backgroundMaintenance: true });
+      queue = new RequestQueue({ db, hookManager: new RequestHookManager(db, { handoffClient: runtime.client }), backgroundMaintenance: true });
       await (queue as unknown as { startupRecovery: Promise<void> }).startupRecovery;
       await queue.resumeHookConvergence();
 
@@ -196,10 +196,10 @@ describe("superseded go-live", () => {
 
   it("keeps refusing recovery, saying why, when the live version does not contain the merge", async () => {
     const { db, repoRoot, issue } = fixture();
-    let queue: AuthQueue | undefined;
+    let queue: RequestQueue | undefined;
     try {
       const target = issue("later1");
-      queue = new AuthQueue({ db, hookManager: new AuthHookManager(db), backgroundMaintenance: false });
+      queue = new RequestQueue({ db, hookManager: new RequestHookManager(db), backgroundMaintenance: false });
       const earlier = await merge(queue, repoRoot, "earlier", []);
       const later = await merge(queue, repoRoot, "later", [{ target: target.short_id }], id => rebuild(db, id, "failed"));
       // The earlier merge went live only after the later one had merged.

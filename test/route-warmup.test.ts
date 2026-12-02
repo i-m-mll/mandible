@@ -83,7 +83,7 @@ const WARM_TIMELINE = {
 /** Each modeled request has an explicit method and path. */
 const FIXTURES: Array<[string, RegExp, Fixture]> = [
   ['GET', /^\/api\/console\/sessions$/, () => []],
-  ['GET', /^\/api\/auth\/history$/, () => []],
+  ['GET', /^\/api\/requests\/history$/, () => []],
   ['GET', /^\/api\/projects$/, () => ({ projects: [] })],
   ['GET', /^\/api\/interface-notes\/embed-grants$/, () => ({ grants: [] })],
   ['GET', /^\/api\/tasks\/commands$/, () => ({ commands: [] })],
@@ -108,8 +108,8 @@ const FIXTURES: Array<[string, RegExp, Fixture]> = [
     body: 'Warm issue body',
     stage: search.get('stage') === 'initial' ? 'initial' : 'full',
   })],
-  ['GET', /^\/api\/auth\/queue$/, () => [{
-    id: 'auth-warm', type: 'merge', status: 'pending', title: 'Warm auth request',
+  ['GET', /^\/api\/requests\/queue$/, () => [{
+    id: 'request-warm', type: 'merge', status: 'pending', title: 'Warm request',
     repo: 'mandible', head_branch: 'feature/warm', base_branch: 'main', created_at: '2026-10-24T00:00:00.000Z',
   }]],
   ['GET', /^\/api\/notifications$/, () => ({ notifications: [], next_before: null })],
@@ -352,7 +352,7 @@ describe('startup route warmup', () => {
     await harness.settle();
     expect(harness.routeRequests()).not.toEqual([]);
     const afterWarm = harness.requested.length;
-    for (const type of ['ledger:issue:updated', 'conversation:updated', 'auth:request:updated', 'space:updated', 'tasks.updated']) {
+    for (const type of ['ledger:issue:updated', 'conversation:updated', 'request:request:updated', 'space:updated', 'tasks.updated']) {
       act(() => harness.events.emit({ type, data: {} }));
     }
     await harness.settle();

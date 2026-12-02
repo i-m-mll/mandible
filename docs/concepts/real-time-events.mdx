@@ -22,7 +22,7 @@ You'll receive a stream of `data:` lines, each containing a JSON event:
 
 data: {"type":"session:registered","data":{...},"timestamp":"2026-03-22T10:00:00.000Z"}
 
-data: {"type":"auth:new","data":{...},"timestamp":"2026-03-22T10:00:01.000Z"}
+data: {"type":"request:new","data":{...},"timestamp":"2026-03-22T10:00:01.000Z"}
 ```
 
 Lines beginning with `:` are SSE comments. The `: connected` comment confirms the connection. Heartbeat comments are sent every 15 seconds to keep the connection alive through proxies and NAT gateways that kill idle connections.
@@ -39,7 +39,7 @@ Every event has three fields:
 }
 ```
 
-- **`type`** --- A colon-delimited string identifying the event. The prefix before the first colon is the topic (e.g., `session`, `auth`, `console`).
+- **`type`** --- A colon-delimited string identifying the event. The prefix before the first colon is the topic (e.g., `session`, `request`, `console`).
 - **`data`** --- The event payload. Structure varies by event type.
 - **`timestamp`** --- ISO 8601 timestamp of when the event was emitted.
 
@@ -51,10 +51,10 @@ You can subscribe to a subset of events in the JSON request body:
 curl -N -X POST https://app.mandible.localhost:19420/api/events/subscribe \
   -H "Authorization: Bearer $MANDIBLE_TOKEN" \
   -H 'Content-Type: application/json' \
-  -d '{"topics":["auth:","session:"]}'
+  -d '{"topics":["request:","session:"]}'
 ```
 
-Topic matching is prefix-based: `topic=auth:` matches `auth:new`, `auth:resolved`, `auth:lifecycle`, `auth:output`, and any other event whose type starts with `auth:`.
+Topic matching is prefix-based: `topic=request:` matches `request:new`, `request:resolved`, `request:lifecycle`, `request:output`, and any other event whose type starts with `request:`.
 
 Without a topic list, the authenticated client receives all events. The old
 anonymous `GET /api/events` endpoint and browser `EventSource` path do not
@@ -73,14 +73,14 @@ exist.
 | `session:child:ended` | Child session ended | `{ parent_id, child }` |
 | `session:metadata-warning` | Terminal metadata enrichment issue | `{ session_id, message }` |
 
-### `auth:` --- Approvals queue
+### `request:` --- Approvals queue
 
 | Event | Description | Data |
 |---|---|---|
-| `auth:new` | New request submitted | Request object |
-| `auth:resolved` | Request completed, rejected, expired, withdrawn, or was superseded | Request object |
-| `auth:lifecycle` | Immutable lifecycle revision appended | Request ID, transition, reason, and related request when applicable |
-| `auth:output` | Execution output chunk (stdout/stderr during merge) | `{ request_id, stream, text }` |
+| `request:new` | New request submitted | Request object |
+| `request:resolved` | Request completed, rejected, expired, withdrawn, or was superseded | Request object |
+| `request:lifecycle` | Immutable lifecycle revision appended | Request ID, transition, reason, and related request when applicable |
+| `request:output` | Execution output chunk (stdout/stderr during merge) | `{ request_id, stream, text }` |
 
 ### `console:` --- Console sessions
 
@@ -174,7 +174,7 @@ When building an SSE client for Mandible:
 ```javascript
 const response = await browserSessionFetch('/api/events/subscribe', {
   method: 'POST',
-  body: JSON.stringify({ topics: ['auth:', 'session:'] }),
+  body: JSON.stringify({ topics: ['request:', 'session:'] }),
 });
 const reader = response.body.getReader();
 // Decode complete SSE lines, then reconnect with bounded backoff on EOF.

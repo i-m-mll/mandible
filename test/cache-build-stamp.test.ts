@@ -15,12 +15,12 @@ beforeEach(() => window.localStorage.clear());
 
 it('discards browser caches of server data written by a different backend build', () => {
   serveBuild('old');
-  saveCachedState({ ...initialState, selectedAuthId: 'cached' });
-  expect(writePersistedDetail('auth', 'cached', { candidate_acceptance: { state: 'running' } })).toBe(true);
-  expect(loadCachedState().selectedAuthId).toBe('cached');
-  expect(readPersistedDetail('auth', 'cached')).not.toBeNull();
+  saveCachedState({ ...initialState, selectedRequestId: 'cached' });
+  expect(writePersistedDetail('request', 'cached', { candidate_acceptance: { state: 'running' } })).toBe(true);
+  expect(loadCachedState().selectedRequestId).toBe('cached');
+  expect(readPersistedDetail('request', 'cached')).not.toBeNull();
 
   serveBuild('new');
   expect(loadCachedState()).toEqual({});
-  expect(readPersistedDetail('auth', 'cached')).toBeNull();
+  expect(readPersistedDetail('request', 'cached')).toBeNull();
 });

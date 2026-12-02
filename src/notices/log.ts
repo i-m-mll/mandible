@@ -14,7 +14,7 @@ import {
 import { frameMessage } from "./messages.js";
 import { renderNotice } from "./render.js";
 
-/** Who answers for a request now, as `AuthQueue.requestResponsibility` gives it. */
+/** Who answers for a request now, as `RequestQueue.requestResponsibility` gives it. */
 export interface RequestHolder {
   owner_user_id: string | null;
   responsibility_session_id: string | null;
@@ -46,7 +46,7 @@ interface LatestRow {
 
 interface OwedBase { id: string; subject_id: string; recipient_id: string; responsible_agent_ref: string }
 type OwedRow =
-  | OwedBase & { subject_kind: "auth_request"; text: string | null; sender_agent_ref: null }
+  | OwedBase & { subject_kind: "request"; text: string | null; sender_agent_ref: null }
   | OwedBase & { subject_kind: "reminder"; text: string; sender_agent_ref: null }
   | OwedBase & { subject_kind: "message"; text: string; sender_agent_ref: string | null };
 
@@ -78,7 +78,7 @@ export class NoticeLog {
       WHERE responsible_agent_ref = ?4 AND delivered_at IS NULL AND subject_kind = 'message'
       ORDER BY raised_at, seq`);
     this.latest = db.prepare(`SELECT id, delivered_at, basis, recipient_provider, recipient_id, responsible_agent_ref
-      FROM notifications WHERE subject_kind = 'auth_request' AND subject_id = ? ORDER BY raised_at DESC, rowid DESC LIMIT 1`);
+      FROM notifications WHERE subject_kind = 'request' AND subject_id = ? ORDER BY raised_at DESC, rowid DESC LIMIT 1`);
   }
 
   /**
@@ -121,7 +121,7 @@ export class NoticeLog {
     }
     const id = randomUUID();
     this.db.prepare(`INSERT INTO notifications (id, subject_kind, subject_id, recipient_kind, recipient_provider,
-      recipient_id, responsible_agent_ref, raised_at) VALUES (?, 'auth_request', ?, 'session', ?, ?, ?, ?)`)
+      recipient_id, responsible_agent_ref, raised_at) VALUES (?, 'request', ?, 'session', ?, ?, ?, ?)`)
       .run(id, requestId, recipient.provider, recipient.session_id, recipient.agent_ref, this.now());
     this.changed(id);
   }
@@ -156,12 +156,12 @@ export class NoticeLog {
   /** A row's text as handed over: a message framed, a reminder as raised, a settlement notice rendered from the current report. */
   private render(row: OwedRow): string | null {
     if (row.subject_kind === "message") return frameMessage(row.id, row.sender_agent_ref, row.text);
-    if (row.subject_kind !== "auth_request") return row.text;
+    if (row.subject_kind !== "request") return row.text;
     const report = this.reporter(row.subject_id);
     if (!report) return null;
     const holder = parseExactAgentRef(row.responsible_agent_ref);
     if (!holder) throw new Error(`Notification ${row.id} names no exact agent.`);
-    const base = (this.db.prepare("SELECT base_branch FROM auth_requests WHERE id = ?").get(row.subject_id) as
+    const base = (this.db.prepare("SELECT base_branch FROM requests WHERE id = ?").get(row.subject_id) as
       { base_branch: string | null } | undefined)?.base_branch ?? "base";
     const text = renderNotice(report, { ...holder, session_id: row.recipient_id }, base);
     this.db.prepare("UPDATE notifications SET basis = ?, text = ?, review_submission_id = ? WHERE id = ?")
@@ -182,7 +182,7 @@ export class NoticeLog {
         const row = mark.get(this.now(), id) as { subject_kind: string; subject_id: string } | undefined;
         if (!row) continue;
         this.changed(id);
-        if (row.subject_kind === "auth_request") this.raise(row.subject_id, { kind: "change" });
+        if (row.subject_kind === "request") this.raise(row.subject_id, { kind: "change" });
       }
     }).immediate();
   }
@@ -212,14 +212,14 @@ export class NoticeLog {
    */
   private enclosingSession(agent: AmbientProviderIdentity, requestId: string, workUnitId: string | null): string {
     if (agent.session_id) return agent.session_id;
-    const entity = workUnitId ? ["work_unit", workUnitId] : ["auth_request", requestId];
+    const entity = workUnitId ? ["work_unit", workUnitId] : ["request", requestId];
     const origins = [
       this.db.prepare(`SELECT request_origin_json AS origin FROM responsibility_events
         WHERE entity_kind = ? AND entity_id = ? ORDER BY occurred_at DESC, rowid DESC LIMIT 1`).get(...entity),
       workUnitId ? this.db.prepare(`SELECT request_origin_json AS origin FROM work_unit_custody_events
         WHERE work_unit_id = ? ORDER BY new_generation DESC LIMIT 1`).get(workUnitId) : undefined,
-      this.db.prepare(`SELECT request_origin_json AS origin FROM auth_request_lifecycle_events
-        WHERE auth_request_id = ? AND event_type = 'submitted' ORDER BY revision LIMIT 1`).get(requestId),
+      this.db.prepare(`SELECT request_origin_json AS origin FROM request_lifecycle_events
+        WHERE request_id = ? AND event_type = 'submitted' ORDER BY revision LIMIT 1`).get(requestId),
     ] as Array<{ origin: string | null } | undefined>;
     for (const row of origins) {
       const origin = row?.origin ? normalizeAmbientProviderIdentity(JSON.parse(row.origin)) : null;

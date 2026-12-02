@@ -4,7 +4,7 @@ import { render } from './helpers/notice-test-render';
 import { useRef, useState } from 'react';
 import { afterEach, expect, it } from 'vitest';
 
-import type { AuthRequest } from '../ui/src/api';
+import type { MandibleRequest } from '../ui/src/api';
 import { EntityFilterMenu, useEntityQuery } from '../ui/src/components/shared/EntityFilterMenu';
 import { entityQueryModel, toggleFieldValue } from '../ui/src/query/entity-filter';
 import { useAnchoredMenu } from '../ui/src/hooks/useAnchoredMenu';
@@ -13,7 +13,7 @@ import { APPROVAL_DECLARATION } from '../ui/src/types/entity-metadata';
 afterEach(cleanup);
 
 const branches = Array.from({ length: 20 }, (_, index) => `feature/lane-${String(index).padStart(2, '0')}`);
-const rows = branches.map((branch, index) => ({ id: `r${index}`, status: 'pending', type: 'merge', head_branch: branch, project_ids: [] }) as unknown as AuthRequest);
+const rows = branches.map((branch, index) => ({ id: `r${index}`, status: 'pending', type: 'merge', head_branch: branch, project_ids: [] }) as unknown as MandibleRequest);
 
 function Harness({ initial = '' }: { initial?: string }) {
   const [query, setQuery] = useState(initial);

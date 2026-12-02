@@ -30,8 +30,8 @@ function leak(): void {
 
 function openConvergenceAlert(): void {
   db.prepare(
-    `INSERT INTO auth_hook_alerts (id, auth_request_id, hook_id, hook_label, detail, created_at, updated_at)
-     VALUES ('alert-1', 'auth-1', 'hook-1', 'Deploy', 'Deploy hook exited 1', ?, ?)`,
+    `INSERT INTO request_hook_alerts (id, request_id, hook_id, hook_label, detail, created_at, updated_at)
+     VALUES ('alert-1', 'request-1', 'hook-1', 'Deploy', 'Deploy hook exited 1', ?, ?)`,
   ).run(NOW - 1000, NOW - 1000);
 }
 
@@ -39,7 +39,7 @@ function sessionNotice(id: string, raisedAt: number, deliveredAt: number | null)
   db.prepare(
     `INSERT INTO notifications (id, subject_kind, subject_id, recipient_kind, recipient_provider, recipient_id,
        responsible_agent_ref, raised_at, delivered_at, text)
-     VALUES (?, 'auth_request', 'auth-1', 'session', 'claude', ?, 'claude:agent-1', ?, ?, 'Merged')`,
+     VALUES (?, 'request', 'request-1', 'session', 'claude', ?, 'claude:agent-1', ?, ?, 'Merged')`,
   ).run(id, `session-${id}`, raisedAt, deliveredAt);
 }
 
@@ -78,10 +78,10 @@ it("lists every notification newest first, and only the user's read mark moves t
   expect(list.status).toBe(200);
   const rows = (list.body as { notifications: Array<Record<string, any>> }).notifications;
   expect(rows.map((row) => [row.recipient.kind, row.subject.kind, row.delivered_at, row.target])).toEqual([
-    ["session", "auth_request", null, { kind: "auth_request", id: "auth-1" }],
-    ["session", "auth_request", NOW + 2000, { kind: "auth_request", id: "auth-1" }],
+    ["session", "request", null, { kind: "request", id: "request-1" }],
+    ["session", "request", NOW + 2000, { kind: "request", id: "request-1" }],
     ["user", "credential_leak", null, { kind: "conversation", id: "conv-1" }],
-    ["user", "convergence_failure", null, { kind: "auth_request", id: "auth-1" }],
+    ["user", "convergence_failure", null, { kind: "request", id: "request-1" }],
   ]);
   expect(rows[0]).toMatchObject({ title: "Merged" });
   expect(rows[0]).not.toHaveProperty("text");

@@ -1,15 +1,15 @@
 // Issue 499c148 — surface client-token / session-binding user disagreements at
-// session registration instead of only at the auth-request gate.
+// session registration instead of only at the request gate.
 //
 // An agent session carries two independent identities: the user its bearer
 // token authenticates as (`req.client_identity`, resolved by the client-auth
 // gate) and the user its session bindings resolve to (`app_name` /
 // `provider_session_env`, resolved by the fail-closed attribution resolver).
-// `POST /api/auth/v2/request` already refuses a submission when the two disagree
-// (`resolveAuthRequester`, `requester_identity_mismatch`), but nothing before
+// `POST /api/requests` already refuses a submission when the two disagree
+// (`resolveRequester`, `requester_identity_mismatch`), but nothing before
 // that gate looked, so a session launched with the wrong token could run for
 // hours writing ledger rows under the wrong user and only discover it at
-// end-of-day auth submission.
+// end-of-day request submission.
 //
 // This module compares the two identities wherever a session row is registered
 // or linked by an authenticated client and records the disagreement on the
@@ -103,7 +103,7 @@ function describe(who: SessionIdentityPrincipal): string {
   return who.slug ? `${who.slug} (${who.kind ?? "unknown kind"})` : who.user_id;
 }
 
-// The enforcement clause is deliberately precise. `resolveAuthRequester` refuses
+// The enforcement clause is deliberately precise. `resolveRequester` refuses
 // with `requester_identity_mismatch` only when both sides resolve and disagree;
 // if the session binding stops resolving the submission is allowed through and
 // attributed to the client. Promising an unconditional refusal would send an
@@ -114,7 +114,7 @@ function mismatchMessage(
 ): string {
   return `This session's client token authenticates as ${describe(client)}, but its session`
     + ` bindings resolve to ${describe(binding)}. Ledger writes are being attributed to`
-    + ` ${describe(client)}, and auth-request submission is refused while both identities`
+    + ` ${describe(client)}, and request submission is refused while both identities`
     + ` resolve and disagree. Run \`mandible user whoami\` to inspect the effective client`
     + " identity.";
 }

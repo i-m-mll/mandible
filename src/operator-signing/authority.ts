@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 
 import { observeChild } from "../child-observation.js";
-import { trustedSshKeygenPath } from "../auth-signature-verification.js";
+import { trustedSshKeygenPath } from "../request-signature-verification.js";
 import type { Db } from "../db.js";
 import type { CommitSigner } from "../commit-object.js";
 import { resolveOpenSshPublicKey } from "./public-key.js";

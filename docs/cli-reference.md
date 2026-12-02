@@ -153,7 +153,7 @@ A group conversion preview returns the expected Base, the plan digest, and any u
 
 Umbrella membership is the `parent_child` edge graph created by `umbrella adopt` or `mandible issue link <umbrella> <children...> --type parent_child`; there is no body Children table and no reconcile command.
 
-`mandible umbrella status <umbrella> --deep [--json]` keeps the default status surface unchanged but inlines child issue bodies, latest closeout checkpoints, latest comments, branch links, auth links, and issue state needed for parent resumption anomaly checks.
+`mandible umbrella status <umbrella> --deep [--json]` keeps the default status surface unchanged but inlines child issue bodies, latest closeout checkpoints, latest comments, branch links, request links, and issue state needed for parent resumption anomaly checks.
 
 `mandible umbrella manifest refresh <umbrella> [--json]` refreshes the latest `delegation-manifest` checkpoint from the current linked child issue heads on the server without changing child edges. Use it on parent resumption instead of assembling `issue heads` plus `issue checkpoint add` client-side.
 

@@ -14,9 +14,9 @@ import { graphSpecForMode, uniqueList } from "./spec.js";
 // Bug: 22a54d4 — endpoint closure, capping, legends, and counts moved out of the HTTP route module
 
 const MODE_LAYER_ORDER: Partial<Record<GraphMode, string[]>> = {
-  activity: ["auth_request", "issue", "session"],
+  activity: ["request", "issue", "session"],
   issue: ["issue"],
-  work: ["repo", "issue", "work_unit", "branch", "session", "auth_request"],
+  work: ["repo", "issue", "work_unit", "branch", "session", "request"],
   "provider-lineage": ["provider", "issue", "provider_spec", "provider_manifest", "run", "analysis", "artifact"],
   "artifact-lineage": ["artifact", "dataset", "model", "report"],
   provenance: ["provider", "provider_manifest", "artifact", "analysis", "report"],
@@ -95,7 +95,7 @@ function nodeTypeAllowed(node: GraphNode, spec: GraphSpec): boolean {
 
 const LEGEND_LABELS: Record<string, string> = {
   issue: "Issues",
-  auth_request: "Requests",
+  request: "Requests",
   work_unit: "Work units",
   provider_spec: "Provider specs",
   provider_manifest: "Provider manifests",
@@ -104,8 +104,8 @@ const LEGEND_LABELS: Record<string, string> = {
   parent: "Parent/child hierarchy",
   session_parent: "Session lineage",
   session_issue: "Session evidence",
-  auth_issue: "Request evidence",
-  auth_request_references_issue: "Request references",
+  request_issue: "Request evidence",
+  request_references_issue: "Request references",
   issue_has_work_unit: "Issue work units",
   references: "Text references",
   related: "Related issues",
@@ -116,7 +116,7 @@ const LEGEND_LABELS: Record<string, string> = {
 
 const LEGEND_DESCRIPTIONS: Record<string, string> = {
   issue: "Canonical ledger issue nodes. The Issues lens intentionally shows only this node family.",
-  auth_request: "Request nodes, shown in operational lenses.",
+  request: "Request nodes, shown in operational lenses.",
   work_unit: "Work-unit nodes linked to issues or sessions.",
   session: "Agent or terminal session nodes, shown in operational lenses.",
   parent_child: "Structural parent-to-child issue relationships, including umbrella and parent labels.",
@@ -127,8 +127,8 @@ const LEGEND_DESCRIPTIONS: Record<string, string> = {
   curated_related: "Curated related issue links; weak overlay, hidden by default in issue structure.",
   blocks: "Planning or dependency edges where one issue blocks another.",
   implements: "Edges showing implementation or work satisfying an issue.",
-  auth_issue: "Requests attached to issue evidence.",
-  auth_request_references_issue: "Requests that reference an issue without necessarily resolving it.",
+  request_issue: "Requests attached to issue evidence.",
+  request_references_issue: "Requests that reference an issue without necessarily resolving it.",
   session_issue: "Sessions linked to issue work or discussion.",
   session_parent: "Parent-child session lineage.",
   issue_has_work_unit: "Issue-to-work-unit operational links.",
@@ -145,7 +145,7 @@ function descriptionForLegendId(id: string, kind: "node" | "edge"): string {
 const NODE_COLORS: Record<string, string> = {
   issue: "#2f6fed",
   session: "#0f9f6e",
-  auth_request: "#d97706",
+  request: "#d97706",
   work_unit: "#7c3aed",
   branch: "#64748b",
   provider: "#0f766e",
@@ -167,11 +167,11 @@ const EDGE_VISUALS: Record<string, GraphLegendItem["visual"]> = {
   implements: { color: "#7c3aed", stroke_width: 2, route: "orthogonal" },
   references: { color: "#94a3b8", stroke_width: 1, dash: "4 4", opacity: 0.65, route: "smooth" },
   related: { color: "#94a3b8", stroke_width: 1, dash: "4 4", opacity: 0.65, route: "smooth" },
-  auth_issue: { color: "#d97706", stroke_width: 1.5, route: "smooth" },
+  request_issue: { color: "#d97706", stroke_width: 1.5, route: "smooth" },
   session_issue: { color: "#0f9f6e", stroke_width: 1.5, route: "smooth" },
   session_parent: { color: "#0f9f6e", stroke_width: 1.5, dash: "5 3", route: "smooth" },
   issue_has_work_unit: { color: "#7c3aed", stroke_width: 1.5, route: "smooth" },
-  auth_request_references_issue: { color: "#d97706", stroke_width: 1.5, dash: "5 3", route: "smooth" },
+  request_references_issue: { color: "#d97706", stroke_width: 1.5, dash: "5 3", route: "smooth" },
 };
 
 function graphNodeLegend(candidateNodes: GraphNode[], spec: GraphSpec): GraphLegendItem[] {

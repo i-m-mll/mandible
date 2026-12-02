@@ -1,12 +1,12 @@
 import type { ReactNode } from 'react';
 import type { EntityKind } from '../../../../src/app-routes';
-import type { AuthRequestType, ResolverMatch } from '../../../../src/contracts';
+import type { RequestType, ResolverMatch } from '../../../../src/contracts';
 import type { EntityRouteResolution } from '../../hooks/useEntityRoute';
 import { renderInlineMarkdown } from '../../lib/markdown';
 import { routeWithParams } from '../../routing';
 import { StatusIndicator } from '@window-shell/react/indicators';
 import { badgeToneStyle, VOCABULARY, vocabularyCue } from './vocabulary';
-import { authState, issueState } from './status';
+import { requestState, issueState } from './status';
 import { DetailPaneNotice } from './DetailPaneNotice';
 import { SidebarItemBadge } from './SidebarItemRow';
 import { DetailPaneShell } from './DetailPaneShell';
@@ -54,13 +54,13 @@ function MatchFacets({ match }: { match: ResolverMatch }): JSX.Element | null {
         </span>
       );
     case 'request': {
-      const authType = (match.type ?? 'merge') as AuthRequestType;
-      const type = vocabularyCue(VOCABULARY.authType, authType);
+      const requestType = (match.type ?? 'merge') as RequestType;
+      const type = vocabularyCue(VOCABULARY.requestType, requestType);
       return (
         <span className="ledger-issue-detail__labels">
           {match.repo ? <SidebarItemBadge>{match.repo}</SidebarItemBadge> : null}
           {type ? <span className="type-badge type-badge--sm" style={badgeToneStyle(type.tone)}>{type.label}</span> : null}
-          <StatusIndicator entry={authState(match.status, authType)} display="icon" />
+          <StatusIndicator entry={requestState(match.status, requestType)} display="icon" />
         </span>
       );
     }

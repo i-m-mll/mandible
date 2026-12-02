@@ -79,7 +79,7 @@ export function decodeObservationError(text) {
 
 export function runtimeObservationAcceptance(run, journal) {
   const b = journal.binding;
-  if (!run || run.id !== b.executionId || run.auth_request_id !== b.requestId
+  if (!run || run.id !== b.executionId || run.request_id !== b.requestId
       || run.hook_id !== b.hookId || run.command_digest !== b.commandDigest) return 'inconsistent';
   if (run.state !== 'complete') return ['pending', 'running', 'failed'].includes(run.state) ? 'unaccepted' : 'inconsistent';
   const current = runtimeHandoffDisposition(journal);

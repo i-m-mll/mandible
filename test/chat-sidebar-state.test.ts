@@ -112,7 +112,7 @@ describe('chat sidebar storage', () => {
       tabs: [
         { target: issue('aaa'), kept: false, pane: 0 },
         { target: issue('bbb'), kept: false, pane: 0 },
-        { target: { kind: 'auth', ref: 'x', href: '', label: '' }, kept: true, pane: 0 },
+        { target: { kind: 'request', ref: 'x', href: '', label: '' }, kept: true, pane: 0 },
         { target: issue('ccc'), kept: true, pane: 5 },
       ],
       active: ['entity:issue:bbb'],

@@ -1,7 +1,7 @@
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { authGitEnv } from "../auth-context.js";
+import { requestGitEnv } from "../request-context.js";
 import { childOutput, observeChild } from "../child-observation.js";
 import { buildCommit, writeCommitObject } from "../commit-object.js";
 import { Buffer } from "node:buffer";
@@ -9,7 +9,7 @@ import type { GitFileObject } from "../contracts.js";
 import { isGitObjectId } from "../git-change-review.js";
 import type { ReviewChangeEdit } from "./request-draft-types.js";
 
-const gitEnv = () => ({ ...authGitEnv(), GIT_NO_REPLACE_OBJECTS: "1", GIT_LITERAL_PATHSPECS: "1" });
+const gitEnv = () => ({ ...requestGitEnv(), GIT_NO_REPLACE_OBJECTS: "1", GIT_LITERAL_PATHSPECS: "1" });
 
 export function changeEditRef(requestId: string, sha: string): string {
   return `refs/mandible/change-edits/${requestId}/${sha}`;

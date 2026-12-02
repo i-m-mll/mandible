@@ -2,19 +2,19 @@ import { execFileSync, spawnSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { AuthQueue } from "../../src/auth-queue.js";
+import { RequestQueue } from "../../src/request-queue.js";
 import type { Db } from "../../src/db.js";
 import { buildCommit, signedCommitObject } from "../../src/commit-object.js";
 import type { SignOutcome, SignRequest } from "../../src/operator-signing/signer.js";
-import type { AuthRequest } from "../../src/types.js";
+import type { MandibleRequest } from "../../src/types.js";
 import { addCredential } from "../../src/users/store.js";
 import {
-  AUTH_MERGE_REVIEW, commitOnBranch, configureSigningCredential, createAuthCheckRepo, createMigratedDb,
+  REQUEST_MERGE_REVIEW, commitOnBranch, configureSigningCredential, createRequestCheckRepo, createMigratedDb,
   createNoopHookManager, git, publishFixtureExecution, registerWorkRepo, trackTempPath,
-} from "./auth-queue-fixtures.js";
+} from "./request-queue-fixtures.js";
 import { fixtureOperatorSigning, operatorCaller, SoftwareOperatorSigner } from "./operator-signing-fixtures.js";
 
-export type Executor = NonNullable<ConstructorParameters<typeof AuthQueue>[0]>["executor"];
+export type Executor = NonNullable<ConstructorParameters<typeof RequestQueue>[0]>["executor"];
 export type ExecOptions = Parameters<NonNullable<Executor>>[0];
 
 /** A software signer whose sign can be blocked. */
@@ -50,7 +50,7 @@ export function sshSign(key: string, bytes: Buffer): string {
 }
 
 /** Attacker-prepared commit X with the reviewed tree, parents and message; signed by `key` or unsigned. */
-export function forgeX(repo: string, request: AuthRequest, key: string | null, seconds = 1_794_700_000): string {
+export function forgeX(repo: string, request: MandibleRequest, key: string | null, seconds = 1_794_700_000): string {
   const unsigned = buildCommit({
     tree: request.merge_candidate_tree_sha!, parents: [request.merge_preflight_base_sha!, request.merge_head_sha!],
     message: request.commit_message!, identity: { name: "Mandible Test", email: "mandible-test@localhost" },
@@ -62,7 +62,7 @@ export function forgeX(repo: string, request: AuthRequest, key: string | null, s
   return written.stdout.trim();
 }
 
-export function markers(request: AuthRequest, mergeSha: string): { prepared: string; applied: string; result: string; all: string } {
+export function markers(request: MandibleRequest, mergeSha: string): { prepared: string; applied: string; result: string; all: string } {
   const prepared = `MANDIBLE_MERGE_PREPARED ${JSON.stringify({ merge_sha: mergeSha, base_sha: request.merge_preflight_base_sha, head_sha: request.merge_head_sha, tree_sha: request.merge_candidate_tree_sha })}`;
   const applied = `MANDIBLE_MERGE_APPLIED ${JSON.stringify({ merge_sha: mergeSha, base_sha: request.merge_preflight_base_sha })}`;
   const result = `MANDIBLE_MERGE_RESULT ${JSON.stringify({ merge_sha: mergeSha, repo_id: request.repo, declared_issues: [] })}`;
@@ -81,20 +81,20 @@ export interface Held { started: Promise<ExecOptions>; release: (result?: { exit
 export interface Rig {
   repo: string;
   db: Db;
-  queue: AuthQueue;
+  queue: RequestQueue;
   signer: ScriptedSigner;
   operatorId: string;
   enclaveCredentialId: string;
   execs: ExecOptions[];
   hold(): Held;
-  submit(branch: string, files?: Record<string, string>): Promise<AuthRequest>;
-  approve(id: string): Promise<AuthRequest>;
+  submit(branch: string, files?: Record<string, string>): Promise<MandibleRequest>;
+  approve(id: string): Promise<MandibleRequest>;
   main(): string;
   dispose(): Promise<void>;
 }
 
 export function rig(): Rig {
-  const repo = createAuthCheckRepo();
+  const repo = createRequestCheckRepo();
   const db = createMigratedDb();
   const signing = configureSigningCredential(db, repo);
   git(repo, ["config", "--unset", "user.signingkey"]);
@@ -102,7 +102,7 @@ export function rig(): Rig {
   const execs: ExecOptions[] = [];
   const mode: { kind: "publish" | "hold" } = { kind: "publish" };
   let holder: { resolve: (o: ExecOptions) => void; done: Promise<{ exit_code: number; output: string }>; finish: (r: { exit_code: number; output: string }) => void } | null = null;
-  let queue!: AuthQueue;
+  let queue!: RequestQueue;
   const executor: Executor = async (opts) => {
     execs.push(opts);
     if (mode.kind === "publish") return publishFixtureExecution(queue, opts);
@@ -111,7 +111,7 @@ export function rig(): Rig {
     const r = await h.done;
     return { exit_code: r.exit_code, signal: null, stdout: "", stderr: r.output, output: r.output, started_at: Date.now(), finished_at: Date.now() };
   };
-  queue = new AuthQueue({ db, hookManager: createNoopHookManager(), backgroundMaintenance: false,
+  queue = new RequestQueue({ db, hookManager: createNoopHookManager(), backgroundMaintenance: false,
     operatorSigning: fixtureOperatorSigning(db, signer), executor });
   registerWorkRepo(db, repo);
   const r: Rig = {
@@ -127,7 +127,7 @@ export function rig(): Rig {
     },
     async submit(branch, files = { [`${branch.replace(/\//g, "_")}.txt`]: `${branch}\n` }) {
       commitOnBranch(repo, branch, files);
-      return queue.submit({ ...AUTH_MERGE_REVIEW, type: "merge", command: `mandible auth merge ${branch} --into main`,
+      return queue.submit({ ...REQUEST_MERGE_REVIEW, type: "merge", command: `mandible auth merge ${branch} --into main`,
         title: `Merge ${branch}`, cwd: repo, repo: path.basename(repo), base_branch: "main", head_branch: branch,
         merge_head_sha: git(repo, ["rev-parse", branch]) });
     },
@@ -149,7 +149,7 @@ export function registerExternalOperatorKey(r: Rig): { key: string; credentialId
 }
 
 export function row(db: Db, id: string): Record<string, unknown> {
-  return db.prepare("SELECT * FROM auth_requests WHERE id = ?").get(id) as Record<string, unknown>;
+  return db.prepare("SELECT * FROM requests WHERE id = ?").get(id) as Record<string, unknown>;
 }
 
 export function insertEvidence(db: Db, id: string, credentialId: string | null, details: Record<string, unknown>): void {

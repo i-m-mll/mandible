@@ -193,7 +193,7 @@ describe('app shell', () => {
         return putResponse;
       }
       if (url === '/api/dashboard/badges') {
-        return Promise.resolve(new Response(JSON.stringify({ auth: 0, briefing: 0, notifications: 0, projects: 0, incidents: 0, tasks: 0 }), {
+        return Promise.resolve(new Response(JSON.stringify({ request: 0, briefing: 0, notifications: 0, projects: 0, incidents: 0, tasks: 0 }), {
           headers: { 'content-type': 'application/json' },
         }));
       }
@@ -281,7 +281,7 @@ describe('app shell', () => {
         }), { headers: { 'content-type': 'application/json' } }));
       }
       if (url === '/api/dashboard/badges') {
-        return Promise.resolve(new Response(JSON.stringify({ auth: 0, briefing: 0, notifications: 0, projects: 0, incidents: 0, tasks: 0 })));
+        return Promise.resolve(new Response(JSON.stringify({ request: 0, briefing: 0, notifications: 0, projects: 0, incidents: 0, tasks: 0 })));
       }
       return Promise.resolve(new Response(JSON.stringify([])));
     }));

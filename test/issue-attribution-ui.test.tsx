@@ -99,7 +99,7 @@ function detail(): LedgerIssueDetailProjection {
     relationships: [],
     work_units: [],
     sessions: [],
-    auth_requests: [],
+    requests: [],
   };
 }
 

@@ -28,7 +28,7 @@ export interface AttributionReadProjection {
  *
  * `verified_signature: boolean` could not express the middle case. A merge
  * whose signature verification *failed* still records
- * `evidence_method: "credential_signature"` (auth-queue.ts writes that method
+ * `evidence_method: "credential_signature"` (request-queue.ts writes that method
  * unconditionally, including from its `catch`, and puts the result in the
  * evidence `details` bag), so deriving the badge from the method name reported
  * "Verified signature" for a signature that had not verified. The state the
@@ -50,7 +50,7 @@ export type MergeSignatureClaim =
  */
 export type ApprovalTier = "signed" | "none";
 
-export interface AuthAttributionReadFields {
+export interface RequestAttributionReadFields {
   requester: ReadUserIdentity | null;
   approver: ReadUserIdentity | null;
   execution_evidence: AttributionReadProjection | null;

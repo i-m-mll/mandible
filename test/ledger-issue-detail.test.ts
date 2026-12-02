@@ -338,7 +338,7 @@ describe("ledger issue detail projection", () => {
     db.prepare(`INSERT INTO responsibility_events (id, entity_kind, entity_id, prior_session_id, new_session_id, generation, reason, occurred_at)
       VALUES ('handoff', 'work_unit', 'wu-handed', 'first', 'second', 2, 'Handoff', 3)`).run();
     db.prepare(`INSERT INTO responsibility_events (id, entity_kind, entity_id, prior_session_id, new_session_id, generation, reason, occurred_at)
-      VALUES ('elsewhere', 'auth_request', 'wu-kept', 'stranger', 'second', 2, 'Handoff', 3)`).run();
+      VALUES ('elsewhere', 'request', 'wu-kept', 'stranger', 'second', 2, 'Handoff', 3)`).run();
 
     const detail = buildLedgerIssueDetailProjection(db, issue.id);
 

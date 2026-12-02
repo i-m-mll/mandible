@@ -76,7 +76,7 @@ describe("graph filters", () => {
     expect(params.status).toBe("all");
     expect(params.spec).toMatchObject({
       preset: "work",
-      node_types: expect.arrayContaining(["issue", "work_unit", "session", "auth_request"]),
+      node_types: expect.arrayContaining(["issue", "work_unit", "session", "request"]),
       filters: {
         repos: ["HumbleB", "mandible", "feedbax"],
         branches: ["main", "develop"],
@@ -112,18 +112,18 @@ describe("graph edge perspectives", () => {
       type: "related",
       edge_class: "semantic",
     };
-    const auth: GraphEdge = {
-      id: "auth:a:b",
-      source: "auth_request:a",
+    const request: GraphEdge = {
+      id: "request:a:b",
+      source: "request:a",
       target: "issue:b",
-      type: "auth_issue",
+      type: "request_issue",
       edge_class: "lifecycle",
     };
 
     for (const mode of ["activity", "work"] as const) {
-      expect(graphEdgesForMode(mode, [reference, related, auth])).toEqual([auth]);
+      expect(graphEdgesForMode(mode, [reference, related, request])).toEqual([request]);
     }
-    expect(graphEdgesForMode("issue", [reference, related, auth])).toEqual([]);
+    expect(graphEdgesForMode("issue", [reference, related, request])).toEqual([]);
   });
 
 });

@@ -5,7 +5,7 @@ import path from "node:path";
 import SqliteDatabase from "../src/sqlite.ts";
 import { afterEach, describe, expect, it } from "vitest";
 import { HostUserPreferencesStore } from "../src/host-user-preferences.js";
-import { isPersistentIabPreviewBranch } from "../src/auth-preview-policy.js";
+import { isPersistentIabPreviewBranch } from "../src/request-preview-policy.js";
 import { resolveInstanceInfo } from "../src/instance-policy.js";
 import { authorizeEffects, effectsForInstance, STANDARD_PREVIEW_EFFECTS, validatePreviewWritableRoots } from "../src/security/effect-policy.js";
 import { openDb, PRODUCTION_DB_PATH } from "../src/db.js";
@@ -67,7 +67,7 @@ describe("instance effect policy", () => {
       ["POST", "/api/spaces/space/publications/publication/submit", {}],
       ["POST", "/api/spaces/space/document/export", { dest_path: "/tmp/export.md" }],
       ["POST", "/api/spaces/documents/import", { project: "project", commit: "commit", path: "doc.md", title: "Document" }],
-      ["POST", "/api/auth/request/request/cancel-proof", {}],
+      ["POST", "/api/requests/request/cancel-proof", {}],
     ] as const) {
       expect(authorizeEffects(instance, identity, operationForRequest(method, url, "preview", body)!)).toMatchObject({ allowed: false });
     }
@@ -143,8 +143,8 @@ describe("instance effect policy", () => {
     const identity = { effect_ceiling: STANDARD_PREVIEW_EFFECTS };
     const local = [
       ["GET", "/api/repos", ["ledger:read"]],
-      ["GET", "/api/auth/queue", ["ledger:read"]],
-      ["POST", "/api/auth/request/request-1/reject", ["ledger:write"]],
+      ["GET", "/api/requests/queue", ["ledger:read"]],
+      ["POST", "/api/requests/request-1/reject", ["ledger:write"]],
       ["GET", "/api/reminders", ["ledger:read"]],
       ["GET", "/api/webhooks", ["ledger:read"]],
       ["POST", "/api/webhooks/event-1/dismiss", ["ledger:write"]],
@@ -156,7 +156,7 @@ describe("instance effect policy", () => {
     }
 
     for (const [method, pathname] of [
-      ["POST", "/api/auth/check"],
+      ["POST", "/api/requests/check"],
       ["GET", "/api/repos/repo-1/audit"],
       ["POST", "/api/repos/scan"],
       ["POST", "/api/reminders"],
@@ -169,8 +169,8 @@ describe("instance effect policy", () => {
 
     const main = resolveInstanceInfo({ env: {} });
     const ledgerOnly = { effect_ceiling: ["ledger:read", "ledger:write"] as const };
-    expect(authorizeEffects(main, ledgerOnly, operationForRequest("GET", "/api/auth/queue", "main")))
-      .toMatchObject({ allowed: false, missing: ["auth:protected"] });
+    expect(authorizeEffects(main, ledgerOnly, operationForRequest("GET", "/api/requests/queue", "main")))
+      .toMatchObject({ allowed: false, missing: ["request:protected"] });
   });
 
   it("lets a preview read signing-key status and enroll into its own data, but not touch production credentials", () => {
@@ -269,7 +269,7 @@ describe("instance effect policy", () => {
 
   it("intersects request effects with both session and preview ceilings", () => {
     const instance = preview();
-    const session = { effect_ceiling: ["ledger:read", "ledger:write", "files:preview", "auth:protected"] as const };
+    const session = { effect_ceiling: ["ledger:read", "ledger:write", "files:preview", "request:protected"] as const };
     expect(authorizeEffects(instance, session, operationForRequest("GET", "/api/issues"))).toEqual({ allowed: true });
     expect(authorizeEffects(instance, session, operationForRequest("POST", "/api/issues/mandible"))).toEqual({ allowed: true });
     const runOptionsRead = operationForRequest("GET", "/api/console/run-options");
@@ -279,10 +279,10 @@ describe("instance effect policy", () => {
     const sessionOptionsRead = operationForRequest("GET", "/api/console/sessions/session-id/options");
     expect(sessionOptionsRead?.effects).toEqual(["process:external"]);
     expect(authorizeEffects(instance, session, sessionOptionsRead)).toMatchObject({ allowed: false });
-    expect(authorizeEffects(instance, session, operationForRequest("GET", "/api/auth/requests"))).toMatchObject({ allowed: false });
+    expect(authorizeEffects(instance, session, operationForRequest("GET", "/api/requests"))).toMatchObject({ allowed: false });
     for (const action of ["inspect", "apply"]) {
-      const operation = operationForRequest("POST", `/api/auth/request/abc/candidate-snapshot-repair/${action}`);
-      expect(operation?.effects).toContain("auth:protected");
+      const operation = operationForRequest("POST", `/api/requests/abc/candidate-snapshot-repair/${action}`);
+      expect(operation?.effects).toContain("request:protected");
       expect(authorizeEffects(instance, session, operation)).toMatchObject({ allowed: false });
     }
     expect(authorizeEffects(instance, session, operationForRequest("POST", "/api/webhooks"))).toMatchObject({ allowed: false });

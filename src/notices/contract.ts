@@ -1,6 +1,6 @@
 import * as z from "zod";
-import type { AuthRequestStatus } from "../contracts.js";
-import type { AuthReturnCause } from "../types.js";
+import type { RequestStatus } from "../contracts.js";
+import type { RequestReturnCause } from "../types.js";
 import type { RegisteredRoute } from "./wake/types.js";
 
 /**
@@ -20,7 +20,7 @@ import type { RegisteredRoute } from "./wake/types.js";
 /** Statuses that end or suspend a request; a notice is owed from the first of them. */
 export const NOTICE_STATUSES = [
   "completed", "failed", "rejected", "returned", "withdrawn", "superseded", "expired", "dismissed", "needs_rebase",
-] as const satisfies readonly AuthRequestStatus[];
+] as const satisfies readonly RequestStatus[];
 
 /**
  * `pending` completes without the owner. `withheld` waits on another step.
@@ -43,7 +43,7 @@ interface StepBase {
 }
 
 export type OutcomeStep =
-  /** A staged action of the request (`auth_request_actions`); `issue` is the short issue ref. */
+  /** A staged action of the request (`request_actions`); `issue` is the short issue ref. */
   | (StepBase & { kind: "action"; action: string; issue: string })
   /** A merge finalizer step other than branch removal. */
   | (StepBase & { kind: "finalizer"; step: string })
@@ -59,7 +59,7 @@ export interface OutcomeReport {
   /** The rejection reason, the first error line, or the superseding request, by status. */
   reason: string | null;
   /** Why a `returned` request went back to its agent. */
-  return_cause?: AuthReturnCause;
+  return_cause?: RequestReturnCause;
   steps: OutcomeStep[];
   /**
    * Issue 9395f25 — the landed issues a completed merge left open, kept open
@@ -108,7 +108,7 @@ export function noticeBasisAdvanced(told: NoticeBasis, current: NoticeBasis): bo
 
 /**
  * The merge finalizer's branch-removal step is stored in
- * `auth_requests.merge_finalizer_state` under this name, with this output. The
+ * `requests.merge_finalizer_state` under this name, with this output. The
  * report reads branch outcomes from here and from nowhere else.
  */
 export const REMOVE_MERGED_BRANCHES_STEP = "remove_merged_branches";
@@ -150,7 +150,7 @@ export interface NoticeCaller extends NoticeRecipient {
   agent_id?: string;
 }
 
-export const NOTIFICATION_SUBJECT_KINDS = ["auth_request", "reminder", "credential_leak", "convergence_failure", "message"] as const;
+export const NOTIFICATION_SUBJECT_KINDS = ["request", "reminder", "credential_leak", "convergence_failure", "message"] as const;
 export type NotificationSubjectKind = (typeof NOTIFICATION_SUBJECT_KINDS)[number];
 
 /** One row of the notification log. */

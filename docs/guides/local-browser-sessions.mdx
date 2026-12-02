@@ -16,7 +16,7 @@ The gateway and daemon require the exact registered host and origin for browser 
 
 Each preview has a distinct registered HTTPS hostname, a copied ledger, a private loopback backend, and its own generation, effect ceiling, and writable roots. The front door asks production to sign a five-second context for each preview request. The context is scoped to that preview and its generation; it is a transport proof, not a human access session. The gateway strips cookies and bearer credentials before forwarding. Direct preview requests have no local human identity.
 
-The standard preview allows reads, writes to its copied ledger, and files beneath its registered preview root. Protected auth, production and shared files, external processes, provider sends, network publication, background delivery, and shared maintenance fail closed.
+The standard preview allows reads, writes to its copied ledger, and files beneath its registered preview root. Protected request, production and shared files, external processes, provider sends, network publication, background delivery, and shared maintenance fail closed.
 
 ## Connection failure
 

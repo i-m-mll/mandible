@@ -75,7 +75,7 @@ it.each([
 
 it('shows the references footer only for a branch with work units', async () => {
   stubDaemon([{
-    repo_id: 'r1', branch: 'feature/x', auth_requests: [], sessions: [],
+    repo_id: 'r1', branch: 'feature/x', requests: [], sessions: [],
     issues: [{ id: 'abc1234def', display_id: 'abc1234', project_ref: 'one', title: 'Linked issue', status: 'open', resolution: null, claimed: true, children: null }],
   }]);
   const linked = show('repo=r1&branch=feature/x');

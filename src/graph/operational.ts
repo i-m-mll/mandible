@@ -20,7 +20,7 @@ import { parseJsonObject } from "../row-coerce.js";
 
 // Bug: 7a141c3 — graph API implementation
 // Bug: 50c4afb — typed graph modes for the React Flow graph workspace
-// Bug: 22a54d4 — ledger/session/auth/work-unit projection moved out of the HTTP route module
+// Bug: 22a54d4 — ledger/session/request/work-unit projection moved out of the HTTP route module
 
 function msToIso(ms: number): string {
   return new Date(ms).toISOString();
@@ -248,7 +248,7 @@ function addSessionNodesAndEdges(
   return sessionNodeIds;
 }
 
-interface AuthRow {
+interface RequestRow {
   id: string;
   title: string;
   status: string | null;
@@ -261,12 +261,12 @@ interface AuthRow {
   created_at: number;
 }
 
-function getAuthRows(params: GraphQueryParams, sinceMs: number | null, limit: number): AuthRow[] {
+function getRequestRows(params: GraphQueryParams, sinceMs: number | null, limit: number): RequestRow[] {
   const db = getDb();
   let query = `
     SELECT id, title, status, repo, head_branch,
            issue_references, issue_closures, issue_ids, issues, created_at
-      FROM auth_requests
+      FROM requests
      WHERE 1=1
   `;
   const bindings: Record<string, unknown> = {};
@@ -280,40 +280,40 @@ function getAuthRows(params: GraphQueryParams, sinceMs: number | null, limit: nu
   bindings.limit = limit;
 
   try {
-    return db.prepare(query).all(bindings) as AuthRow[];
+    return db.prepare(query).all(bindings) as RequestRow[];
   } catch {
     return [];
   }
 }
 
-function addAuthNodesAndEdges(
-  authRows: AuthRow[],
+function addRequestNodesAndEdges(
+  requestRows: RequestRow[],
   issueNodeIds: Set<string>,
   humanIds: IssueHumanIdIndex,
   issueNodeIdByLedgerId: Map<string, string>,
   nodes: Map<string, GraphNode>,
   edges: Map<string, GraphEdge>,
 ): Set<string> {
-  const authNodeIds = new Set<string>();
-  for (const auth of authRows) {
-    const nodeId = `auth_request:${auth.id}`;
-    authNodeIds.add(nodeId);
+  const requestNodeIds = new Set<string>();
+  for (const request of requestRows) {
+    const nodeId = `request:${request.id}`;
+    requestNodeIds.add(nodeId);
     upsertNode(nodes, {
       id: nodeId,
-      type: "auth_request",
-      label: auth.title,
-      status: auth.status ?? undefined,
-      repo: auth.repo ?? undefined,
-      branch: auth.head_branch ?? undefined,
-      created_at: new Date(auth.created_at).toISOString(),
-      actions: [{ id: "open-auth", label: "Open Auth", kind: "navigate", target: nodeId }],
+      type: "request",
+      label: request.title,
+      status: request.status ?? undefined,
+      repo: request.repo ?? undefined,
+      branch: request.head_branch ?? undefined,
+      created_at: new Date(request.created_at).toISOString(),
+      actions: [{ id: "open-request", label: "Open Request", kind: "navigate", target: nodeId }],
     });
   }
 
-  for (const auth of authRows) {
+  for (const request of requestRows) {
     const refs = new Set<string>();
     try {
-      for (const field of [auth.issue_references, auth.issue_closures, auth.issues]) {
+      for (const field of [request.issue_references, request.issue_closures, request.issues]) {
         const parsed = field ? JSON.parse(field) : [];
         if (Array.isArray(parsed)) parsed.forEach((ref) => typeof ref === "string" && refs.add(ref));
       }
@@ -323,32 +323,32 @@ function addAuthNodesAndEdges(
 
     for (const ref of refs) {
       for (const issueNodeId of humanIds.nodesWithPrefix(ref)) {
-        const authNodeId = `auth_request:${auth.id}`;
-        if (authNodeIds.has(authNodeId)) {
+        const requestNodeId = `request:${request.id}`;
+        if (requestNodeIds.has(requestNodeId)) {
           upsertEdge(edges, {
-            id: `auth_issue:${auth.id}:${issueNodeId}`,
-            source: authNodeId,
+            id: `request_issue:${request.id}:${issueNodeId}`,
+            source: requestNodeId,
             target: issueNodeId,
-            type: "auth_issue",
+            type: "request_issue",
             edge_class: "lifecycle",
-            provenance: "auth_requests",
+            provenance: "requests",
           });
         }
       }
     }
   }
 
-  if (tableExists(getDb(), "ledger_auth_issue_links")) {
-    const authIds = Array.from(authNodeIds);
-    if (authIds.length > 0) {
-      const placeholders = authIds.map((_, index) => `:auth${index}`);
-      const bindings = Object.fromEntries(authIds.map((id, index) => [`auth${index}`, id]));
+  if (tableExists(getDb(), "ledger_request_issue_links")) {
+    const requestIds = Array.from(requestNodeIds);
+    if (requestIds.length > 0) {
+      const placeholders = requestIds.map((_, index) => `:request${index}`);
+      const bindings = Object.fromEntries(requestIds.map((id, index) => [`request${index}`, id]));
       const rows = getDb().prepare(
-        `SELECT auth_request_id, issue_id AS ledger_issue_id, metadata_json
-         FROM ledger_auth_issue_links
-         WHERE auth_request_id IN (${placeholders.join(", ")})`
+        `SELECT request_id, issue_id AS ledger_issue_id, metadata_json
+         FROM ledger_request_issue_links
+         WHERE request_id IN (${placeholders.join(", ")})`
       ).all(bindings) as Array<{
-        auth_request_id: string;
+        request_id: string;
         ledger_issue_id: string;
         metadata_json: string;
       }>;
@@ -357,18 +357,18 @@ function addAuthNodesAndEdges(
           ?? issueNodeIdFromOperationalMetadata(issueNodeIds, humanIds, row.metadata_json);
         if (!issueNodeId) continue;
         upsertEdge(edges, {
-          id: `ledger_auth_issue:${row.auth_request_id}:${row.ledger_issue_id}`,
-          source: `auth_request:${row.auth_request_id}`,
+          id: `ledger_request_issue:${row.request_id}:${row.ledger_issue_id}`,
+          source: `request:${row.request_id}`,
           target: issueNodeId,
-          type: "auth_issue",
+          type: "request_issue",
           edge_class: "lifecycle",
-          provenance: "ledger_auth_issue_links",
+          provenance: "ledger_request_issue_links",
         });
       }
     }
   }
 
-  return authNodeIds;
+  return requestNodeIds;
 }
 
 function addWorkUnits(
@@ -386,14 +386,14 @@ function addWorkUnits(
     kind: string;
     state: string;
     assigned_session_id: string | null;
-    auth_request_id: string | null;
+    request_id: string | null;
     ledger_issue_id: string | null;
     created_at: number;
   }
   const bindings: Record<string, unknown> = { limit };
   let query = `
     SELECT id, issue_id, repo_id, branch, kind, state, assigned_session_id,
-           auth_request_id, ledger_issue_id, created_at
+           request_id, ledger_issue_id, created_at
       FROM work_units
      WHERE 1=1
   `;
@@ -448,14 +448,14 @@ function addWorkUnits(
         });
       }
     }
-    if (work.auth_request_id) {
-      const authId = `auth_request:${work.auth_request_id}`;
-      if (nodes.has(authId)) {
+    if (work.request_id) {
+      const requestId = `request:${work.request_id}`;
+      if (nodes.has(requestId)) {
         upsertEdge(edges, {
-          id: `auth_work_unit:${authId}:${nodeId}`,
-          source: authId,
+          id: `request_work_unit:${requestId}:${nodeId}`,
+          source: requestId,
           target: nodeId,
-          type: "auth_request_references_issue",
+          type: "request_references_issue",
           edge_class: "lifecycle",
           provenance: "work_units",
         });
@@ -500,13 +500,13 @@ export function buildOperationalGraph(
     upsertEdge(edges, edge);
   }
   const includeSessions = spec.node_types.includes("session");
-  const includeAuthRequests = spec.node_types.includes("auth_request");
+  const includeRequests = spec.node_types.includes("request");
   const includeWorkUnits = spec.node_types.includes("work_unit");
   const sessionRows = includeSessions ? getSessionRows(params, sinceIso, limit) : [];
-  const authRows = includeAuthRequests ? getAuthRows(params, sinceMs, limit) : [];
+  const requestRows = includeRequests ? getRequestRows(params, sinceMs, limit) : [];
   addSessionNodesAndEdges(sessionRows, params, nodes, edges);
   const humanIds = new IssueHumanIdIndex(issueNodeIds);
-  addAuthNodesAndEdges(authRows, issueNodeIds, humanIds, issueNodeIdByLedgerId, nodes, edges);
+  addRequestNodesAndEdges(requestRows, issueNodeIds, humanIds, issueNodeIdByLedgerId, nodes, edges);
   if (includeWorkUnits) {
     addWorkUnits(params, nodes, edges, issueNodeIdByLedgerId, limit);
   }
@@ -540,7 +540,7 @@ export function graphFilterOptions(): GraphPayload["filters"] {
   for (const branch of ledgerFilters.branches) branches.add(branch);
 
   try {
-    const rows = db.prepare("SELECT DISTINCT repo, head_branch FROM auth_requests").all() as Array<{
+    const rows = db.prepare("SELECT DISTINCT repo, head_branch FROM requests").all() as Array<{
       repo: string | null;
       head_branch: string | null;
     }>;
@@ -549,7 +549,7 @@ export function graphFilterOptions(): GraphPayload["filters"] {
       if (row.head_branch) branches.add(row.head_branch);
     }
   } catch {
-    // auth_requests can be absent in older local databases.
+    // requests can be absent in older local databases.
   }
 
   try {
@@ -596,10 +596,10 @@ export function graphModeCounts(): Record<GraphMode, number> {
   const db = getDb();
   const issueCount = countLedgerGraphIssues(db, "all") ?? 0;
   const sessionCount = countTableRows("sessions");
-  const authCount = countTableRows("auth_requests");
+  const requestCount = countTableRows("requests");
   const workCount = countTableRows("work_units");
   return {
-    activity: issueCount + sessionCount + authCount,
+    activity: issueCount + sessionCount + requestCount,
     issue: issueCount,
     work: workCount,
     provenance: getIndexedGraphCount(db, "provenance"),
@@ -608,7 +608,7 @@ export function graphModeCounts(): Record<GraphMode, number> {
   };
 }
 
-const COUNT_TABLE_ALLOWLIST = new Set(["sessions", "auth_requests", "work_units"]);
+const COUNT_TABLE_ALLOWLIST = new Set(["sessions", "requests", "work_units"]);
 
 function countTableRows(table: string): number {
   if (!COUNT_TABLE_ALLOWLIST.has(table)) return 0;

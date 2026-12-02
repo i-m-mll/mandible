@@ -2,7 +2,7 @@ import { execFile } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import { childOutput } from "./child-observation.js";
-import { authGitEnv, parseWorktreePorcelain } from "./auth-context.js";
+import { requestGitEnv, parseWorktreePorcelain } from "./request-context.js";
 import { EXTERNAL_EDITORS, type ExternalEditor } from "./contracts.js";
 
 export type EditorOpener = (editor: ExternalEditor, filePath: string) => Promise<void>;
@@ -35,7 +35,7 @@ export async function openBranchFileInEditor(input: {
   let porcelain: string;
   try {
     porcelain = await childOutput("git", ["worktree", "list", "--porcelain"], {
-      cwd: input.repoRoot, encoding: "utf-8", timeout: 10000, env: authGitEnv(), stdio: ["ignore", "pipe", "pipe"],
+      cwd: input.repoRoot, encoding: "utf-8", timeout: 10000, env: requestGitEnv(), stdio: ["ignore", "pipe", "pipe"],
     });
   } catch (error) {
     return { ok: false, status: 500, reason: `Unable to list worktrees: ${error instanceof Error ? error.message : String(error)}` };

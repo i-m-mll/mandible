@@ -89,7 +89,7 @@ describe("legacy actor tuple is frozen (F1: stable ids)", () => {
       event_type: "issue.updated",
       actor_id: "session-xyz",
       actor_type: "agent",
-      source: "auth_queue",
+      source: "request_queue",
       payload: { a: 1 },
       occurred_at: 1_700_000_000_000,
       observed_at: 1_700_000_000_001,

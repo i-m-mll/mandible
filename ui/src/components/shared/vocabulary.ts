@@ -1,5 +1,5 @@
 import type { CSSProperties } from 'react';
-import { AUTH_REQUEST_TYPES, requestKindName, type AuthRequestType } from '../../../../src/contracts';
+import { REQUEST_TYPES, requestKindName, type RequestType } from '../../../../src/contracts';
 
 const TONE = {
   info: { fg: '--status-info-fg', bg: '--status-info-bg' },
@@ -26,7 +26,7 @@ export type Vocabulary<Value extends string> = {
   assumed?: NoInfer<Value>;
 };
 
-const REQUEST_KIND_TONES: Record<AuthRequestType, BadgeTone> = {
+const REQUEST_KIND_TONES: Record<RequestType, BadgeTone> = {
   'merge': 'info',
   'commit': 'success',
   'force-push': 'warning',
@@ -38,9 +38,9 @@ const REQUEST_KIND_TONES: Record<AuthRequestType, BadgeTone> = {
 
 /** Every closed vocabulary the app shows as a badge. Free text and projects are never badges. */
 export const VOCABULARY = {
-  authType: {
-    entries: Object.fromEntries(AUTH_REQUEST_TYPES.map((type) => [type, { label: requestKindName(type), tone: REQUEST_KIND_TONES[type] }])) as Record<AuthRequestType, VocabularyEntry>,
-  } satisfies Vocabulary<AuthRequestType>,
+  requestType: {
+    entries: Object.fromEntries(REQUEST_TYPES.map((type) => [type, { label: requestKindName(type), tone: REQUEST_KIND_TONES[type] }])) as Record<RequestType, VocabularyEntry>,
+  } satisfies Vocabulary<RequestType>,
 } as const;
 
 /** The cue a row shows for `value`, or null when `value` is the vocabulary's assumed one. */

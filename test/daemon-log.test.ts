@@ -125,7 +125,7 @@ describe("daemon logger", () => {
     logger("info", "info_row_kept", {
       subsystem: "test",
       issue_id: "issue-1",
-      auth_request_id: "auth-1",
+      request_id: "request-1",
       artifact_id: "artifact-1",
       session_id: "session-1",
       repo_id: "repo-1",
@@ -148,7 +148,7 @@ describe("daemon logger", () => {
       .get() as Record<string, unknown>;
     expect(info).toMatchObject({
       issue_id: "issue-1",
-      auth_request_id: "auth-1",
+      request_id: "request-1",
       artifact_id: "artifact-1",
       session_id: "session-1",
       repo_id: "repo-1",
@@ -382,16 +382,16 @@ describe("system log route daemon_log source", () => {
          (id, ts, level, event, subsystem, fields_json, issue_id)
          VALUES (?, ?, ?, ?, ?, '{}', ?)`,
       );
-      insertPrimary.run("a", 1_000, "warn", "first-a", "auth", "issue-1");
-      insertPrimary.run("b", 2_000, "error", "duplicate-b", "auth", "issue-1");
-      insertPrimary.run("c", 3_000, "warn", "primary-c", "auth", "issue-1");
+      insertPrimary.run("a", 1_000, "warn", "first-a", "request", "issue-1");
+      insertPrimary.run("b", 2_000, "error", "duplicate-b", "request", "issue-1");
+      insertPrimary.run("c", 3_000, "warn", "primary-c", "request", "issue-1");
 
       const routes = new TestRoutes();
       registerSystemRoutes(routes, { getRepos: () => [] }, opened.db);
       const newest = createResponse();
       await routes.handler("GET", "/api/system/logs")(request({
         levels: "warn,error",
-        subsystem: "auth",
+        subsystem: "request",
         related: "issue:issue-1",
         limit: "2",
       }), newest);
@@ -403,11 +403,11 @@ describe("system log route daemon_log source", () => {
       expect(payload.entries.map((entry) => entry.id)).toEqual(["b", "c"]);
       expect(payload.facets.entity_refs).toEqual([{ type: "issue", value: "issue-1", count: 3 }]);
 
-      insertPrimary.run("d", 4_000, "warn", "new-d", "auth", "issue-1");
+      insertPrimary.run("d", 4_000, "warn", "new-d", "request", "issue-1");
       const older = createResponse();
       await routes.handler("GET", "/api/system/logs")(request({
         levels: "warn,error",
-        subsystem: "auth",
+        subsystem: "request",
         related: "issue:issue-1",
         limit: "2",
         before: payload.older_cursor,

@@ -2207,7 +2207,7 @@ function TimelineInspector({
           repo_id: project?.repo_id ?? project?.repo_name ?? project?.display_name ?? selectedEvent.issue.project_id,
           display_name: project?.display_name ?? project?.repo_name ?? selectedEvent.issue.project_id,
         },
-        auth_requests: [],
+        requests: [],
       }
     : null;
   return (

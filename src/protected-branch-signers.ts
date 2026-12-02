@@ -20,7 +20,7 @@ import {
   trustedSshKeygenPath,
   verificationEnv,
   type SigningCredentialRow,
-} from "./auth-signature-verification.js";
+} from "./request-signature-verification.js";
 import type { Db } from "./db.js";
 import { getOperatorId } from "./users/store.js";
 

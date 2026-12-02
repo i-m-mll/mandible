@@ -96,7 +96,7 @@ const NODE_LEGEND_FALLBACKS: Record<string, { label: string; description: string
     label: 'Issues',
     description: 'Issues in the current lens. The Issues lens starts here, so other node families stay hidden unless another lens or filter includes them.',
   },
-  auth_request: {
+  request: {
     label: 'Requests',
     description: 'Merge and command requests and their current review state.',
   },
@@ -143,11 +143,11 @@ const EDGE_LEGEND_FALLBACKS: Record<string, { label: string; description: string
     label: 'Curated related',
     description: 'Manually curated non-structural relationship between issues.',
   },
-  auth_issue: {
+  request_issue: {
     label: 'Approval evidence',
     description: 'Requests attached to the issues they reference.',
   },
-  auth_request_references_issue: {
+  request_references_issue: {
     label: 'Request references',
     description: 'Operational request references to issues.',
   },
@@ -227,7 +227,7 @@ const MODE_LABELS: Record<GraphMode, string> = {
 
 const MODE_SUMMARIES: Record<GraphMode, string> = {
   issue: 'Open issues with structural relationships first.',
-  work: 'Issues with work, auth, session, and branch context.',
+  work: 'Issues with work, request, session, and branch context.',
   activity: 'Recent operational and ledger activity.',
   provenance: 'Evidence, commits, sessions, and provider context.',
   'provider-lineage': 'Provider, manifest, run, and artifact flow.',
@@ -290,7 +290,7 @@ function nodeColor(node: GraphNode): string {
   if (node.type === 'session') {
     return node.active || node.status === 'active' ? 'var(--accent-green)' : appColors.graphNodeMutedStrong;
   }
-  if (node.type === 'auth_request') {
+  if (node.type === 'request') {
     if (node.status === 'pending' || node.status === 'executing') return 'var(--accent-yellow)';
     if (node.status === 'completed') return 'var(--accent-green)';
     if (node.status === 'failed' || node.status === 'rejected') return 'var(--accent-red)';
@@ -749,14 +749,14 @@ export function GraphDetailPane({
     );
   }
   if (ledgerIssueId) {
-    const openLedgerEntity = (type: 'issue' | 'session' | 'auth_request' | 'conversation', id: string, repoId?: string) => {
+    const openLedgerEntity = (type: 'issue' | 'session' | 'request' | 'conversation', id: string, repoId?: string) => {
       if (type === 'issue') {
         const repo = repoId ?? ledgerDetail?.project.repo_id ?? node.repo_id ?? node.repo;
         onNavigate('issue', `issue:${repo ?? ''}:${id}`, repo ?? undefined);
         return;
       }
-      if (type === 'auth_request') {
-        onNavigate('auth_request', id);
+      if (type === 'request') {
+        onNavigate('request', id);
         return;
       }
       if (type === 'session' || type === 'conversation') {
@@ -814,10 +814,10 @@ export function GraphDetailPane({
   const detailEntries = firstEntries(node.detail, 8);
   const summaryEntries = firstEntries(node.summary, 8);
   const annotations = nodeAnnotations(node).slice(0, 12);
-  const canNavigate = node.type === 'issue' || node.type === 'session' || node.type === 'auth_request' || node.type === 'artifact' || node.type === 'report';
+  const canNavigate = node.type === 'issue' || node.type === 'session' || node.type === 'request' || node.type === 'artifact' || node.type === 'report';
   const navigateAnnotation = (annotation: GraphAnnotation) => {
     if (!annotation.target) return;
-    if (annotation.target.startsWith('auth_request:')) onNavigate('auth_request', annotation.target);
+    if (annotation.target.startsWith('request:')) onNavigate('request', annotation.target);
     if (annotation.target.startsWith('session:')) onNavigate('session', annotation.target);
     if (annotation.target.startsWith('artifact:')) onNavigate('artifact', annotation.target);
   };
@@ -826,7 +826,7 @@ export function GraphDetailPane({
     ...(canNavigate ? [command('graph.openNode', { label: `Open ${node.label}`, enabled: true, run: () => openNode(node.id) })] : []),
     ...(node.actions ?? []).map((action): RegistryCommand => {
       const opensNode = action.kind === 'navigate' || (action.kind === 'preview' && (node.type === 'artifact' || node.type === 'report'));
-      const title = `${action.label}${action.requires_auth ? ' *' : ''}`;
+      const title = `${action.label}${action.requires_request ? ' *' : ''}`;
       const id = `graph.action:${action.id}` as const;
       return action.disabled || !opensNode
         ? { id, title, context: 'view', enabled: false, reason: action.description, run: () => undefined }
@@ -1200,7 +1200,7 @@ export function GraphView({
                 </div>
                 {spec.preset === 'issue' && nodeLegend.length === 1 && nodeLegend[0]?.id === 'issue' && (
                   <div className="graph-row-note">
-                    Only issue nodes are shown in this lens by default; auth and session evidence stays attached to issue details.
+                    Only issue nodes are shown in this lens by default; request and session evidence stays attached to issue details.
                   </div>
                 )}
               </div>
@@ -1258,7 +1258,7 @@ export function GraphView({
               }}
               onNodeDoubleClick={(_event, node) => {
                 const graphNode = (node.data as { node: GraphNode }).node;
-                if (graphNode && (graphNode.type === 'issue' || graphNode.type === 'session' || graphNode.type === 'auth_request' || graphNode.type === 'artifact' || graphNode.type === 'report')) {
+                if (graphNode && (graphNode.type === 'issue' || graphNode.type === 'session' || graphNode.type === 'request' || graphNode.type === 'artifact' || graphNode.type === 'report')) {
                   onNavigate(graphNode.type, graphNode.id, graphNode.repo_id ?? graphNode.repo);
                 }
               }}

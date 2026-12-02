@@ -152,7 +152,7 @@ export interface LedgerIssueDetailProject {
   upstream_identity: string;
   repo_id: string | null;
   // The path-derived RepoScanner id for the representative checkout. Local
-  // discovery metadata only; surfaced so auth-queue/work-unit matching (which
+  // discovery metadata only; surfaced so request-queue/work-unit matching (which
   // keys off this id) keeps working now that repo_id is the canonical key.
   work_repo_id: string | null;
   repo_name: string | null;
@@ -180,7 +180,7 @@ export interface LedgerIssueDetailSession extends SessionSummary {
   external_navigation: ConversationExternalNavigation | null;
 }
 
-export interface LedgerIssueDetailAuthRequest {
+export interface LedgerIssueDetailRequest {
   id: string;
   type: string;
   title: string;
@@ -273,7 +273,7 @@ export interface LedgerIssueDetailProjection extends IssueStateFacts {
   work_units: LedgerIssueDetailWorkUnit[];
   /** The sessions that held the issue's work units, once each. */
   sessions: LedgerIssueDetailSession[];
-  auth_requests: LedgerIssueDetailAuthRequest[];
+  requests: LedgerIssueDetailRequest[];
   associated_artifacts: LedgerIssueDetailAssociatedArtifact[];
   detail_stage: "initial" | "full";
   timeline_partial: boolean;

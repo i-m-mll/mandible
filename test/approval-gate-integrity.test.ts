@@ -1,14 +1,14 @@
 /** @vitest-environment node */
 import path from "node:path";
 import { describe, expect, it } from "vitest";
-import type { AuthQueue } from "../src/auth-queue.js";
-import type { AuthRequest } from "../src/types.js";
-import { commitOnBranch, git } from "./helpers/auth-queue-fixtures.js";
+import type { RequestQueue } from "../src/request-queue.js";
+import type { MandibleRequest } from "../src/types.js";
+import { commitOnBranch, git } from "./helpers/request-queue-fixtures.js";
 import { operatorCaller } from "./helpers/operator-signing-fixtures.js";
 import { forgeX, insertEvidence, markers, newKey, plainMove, registerExternalOperatorKey, rig, row, type Rig } from "./helpers/approval-gate-rig.js";
 import { listCredentials, revokeCredential } from "../src/users/store.js";
 
-async function settle(queue: AuthQueue): Promise<void> {
+async function settle(queue: RequestQueue): Promise<void> {
   const internal = queue as unknown as { inFlight: Map<string, Promise<unknown>> };
   for (let i = 0; i < 50 && internal.inFlight.size; i += 1) await Promise.allSettled([...internal.inFlight.values()]);
 }
@@ -48,10 +48,10 @@ describe("only the approved merge of a request completes it", () => {
       const request = await r.submit("feature/sql-row");
       const forged = forgeX(r.repo, request, null);
       plainMove(r.repo, forged);
-      insertEvidence(r.db, "forged-publication", r.enclaveCredentialId, { auth_request_id: request.id, signer_user_id: r.operatorId,
+      insertEvidence(r.db, "forged-publication", r.enclaveCredentialId, { request_id: request.id, signer_user_id: r.operatorId,
         authorizer_user_id: r.operatorId, verified: true, publication_verified: true, commit_sha: forged });
       const now = Date.now();
-      r.db.prepare("UPDATE auth_requests SET status = 'executing', approved_at = ?, updated_at = ?, approved_by_user_id = ?, merge_atomic_enabled = 1, execution_evidence_id = 'forged-publication' WHERE id = ?")
+      r.db.prepare("UPDATE requests SET status = 'executing', approved_at = ?, updated_at = ?, approved_by_user_id = ?, merge_atomic_enabled = 1, execution_evidence_id = 'forged-publication' WHERE id = ?")
         .run(now, now, r.operatorId, request.id);
       await attempt(() => r.queue.setResult(request.id, 0, `${markers(request, forged).result}\n`));
       await settle(r.queue);
@@ -67,10 +67,10 @@ describe("only the approved merge of a request completes it", () => {
         const base = r.main();
         const head = git(r.repo, ["rev-parse", "feature/forged-baseline"]);
         const tree = git(r.repo, ["merge-tree", "--write-tree", base, head]).split(/\s+/)[0]!;
-        const forged = forgeX(r.repo, { merge_candidate_tree_sha: tree, merge_preflight_base_sha: base, merge_head_sha: head, commit_message: "Forged\n" } as AuthRequest,
+        const forged = forgeX(r.repo, { merge_candidate_tree_sha: tree, merge_preflight_base_sha: base, merge_head_sha: head, commit_message: "Forged\n" } as MandibleRequest,
           signer === "unsigned" ? null : newKey().key);
         insertEvidence(r.db, "forged-baseline", r.enclaveCredentialId, { verified: true, publication_verified: true, commit_sha: forged, signer_user_id: r.operatorId });
-        r.db.prepare(`INSERT INTO auth_requests (id, session_id, type, command, title, cwd, repo, base_branch, head_branch, merge_head_sha, status, exit_code,
+        r.db.prepare(`INSERT INTO requests (id, session_id, type, command, title, cwd, repo, base_branch, head_branch, merge_head_sha, status, exit_code,
             created_at, updated_at, resolved_at, expires_at, output, execution_mode, files_changed, additions, deletions, approved_by_user_id, execution_evidence_id)
           VALUES ('forged-baseline-request', NULL, 'merge', 'mandible auth merge feature/forged-baseline --into main', 'Forged', ?, ?, 'main', 'feature/forged-baseline', ?, 'completed', 0,
             100, 100, 100, 1000, '', 'daemon', 0, 0, 0, ?, 'forged-baseline')`).run(r.repo, path.basename(r.repo), head, r.operatorId);
@@ -147,13 +147,13 @@ describe("a signer revoked later still counts for merges recorded before its rev
     const base = r.main();
     const head = git(r.repo, ["rev-parse", "feature/historical"]);
     const tree = git(r.repo, ["merge-tree", "--write-tree", base, head]).split(/\s+/)[0]!;
-    const sha = forgeX(r.repo, { merge_candidate_tree_sha: tree, merge_preflight_base_sha: base, merge_head_sha: head, commit_message: "Historical\n" } as AuthRequest, external.key);
+    const sha = forgeX(r.repo, { merge_candidate_tree_sha: tree, merge_preflight_base_sha: base, merge_head_sha: head, commit_message: "Historical\n" } as MandibleRequest, external.key);
     insertEvidence(r.db, "historical-approval", external.credentialId, { verified: true, commit_sha: sha, signer_user_id: r.operatorId, authorizer_user_id: r.operatorId });
-    r.db.prepare(`INSERT INTO auth_requests (id, session_id, type, command, title, cwd, repo, base_branch, head_branch, merge_head_sha, status, exit_code,
+    r.db.prepare(`INSERT INTO requests (id, session_id, type, command, title, cwd, repo, base_branch, head_branch, merge_head_sha, status, exit_code,
         created_at, updated_at, resolved_at, expires_at, output, execution_mode, files_changed, additions, deletions, approved_by_user_id, execution_evidence_id)
       VALUES ('historical-request', NULL, 'merge', 'mandible auth merge feature/historical --into main', 'Historical', ?, ?, 'main', 'feature/historical', ?, 'completed', 0,
         ?, ?, ?, ?, ?, 'daemon', 0, 0, 0, ?, 'historical-approval')`)
-      .run(r.repo, path.basename(r.repo), head, recordedAt, recordedAt, recordedAt, recordedAt + 1000, `${markers({ repo: path.basename(r.repo) } as AuthRequest, sha).result}\n`, r.operatorId);
+      .run(r.repo, path.basename(r.repo), head, recordedAt, recordedAt, recordedAt, recordedAt + 1000, `${markers({ repo: path.basename(r.repo) } as MandibleRequest, sha).result}\n`, r.operatorId);
     plainMove(r.repo, sha);
     return { sha, credentialId: external.credentialId };
   }

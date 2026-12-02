@@ -418,7 +418,7 @@ cmd_report() {
       relationships,
       work_units,
       sessions,
-      auth_requests,
+      requests,
       timeline,
       conflicts
     }'
@@ -438,7 +438,7 @@ cmd_report() {
       "relationships: \((.relationships // []) | length)",
       "work_units: \((.work_units // []) | length)",
       "sessions: \((.sessions // []) | length)",
-      "auth_requests: \((.auth_requests // []) | length)",
+      "requests: \((.requests // []) | length)",
       "",
       "body:",
       (.body // ""),

@@ -273,16 +273,16 @@ function getCommentStats(db: Db, issueIds: Set<string>): Map<string, { count: nu
   ]));
 }
 
-function getAuthAnnotations(db: Db): Map<string, AttachmentAnnotation[]> {
-  if (!tableExists(db, "ledger_auth_issue_links") || !tableExists(db, "auth_requests")) return new Map();
+function getRequestAnnotations(db: Db): Map<string, AttachmentAnnotation[]> {
+  if (!tableExists(db, "ledger_request_issue_links") || !tableExists(db, "requests")) return new Map();
   const rows = db.prepare(
-    `SELECT l.issue_id, l.auth_request_id, l.link_type, a.title, a.status
-       FROM ledger_auth_issue_links l
-       JOIN auth_requests a INDEXED BY idx_auth_requests_activity ON a.id = l.auth_request_id
+    `SELECT l.issue_id, l.request_id, l.link_type, a.title, a.status
+       FROM ledger_request_issue_links l
+       JOIN requests a INDEXED BY idx_requests_activity ON a.id = l.request_id
       ORDER BY l.created_at DESC`,
   ).all() as Array<{
     issue_id: string;
-    auth_request_id: string;
+    request_id: string;
     link_type: string;
     title: string;
     status: string | null;
@@ -291,11 +291,11 @@ function getAuthAnnotations(db: Db): Map<string, AttachmentAnnotation[]> {
   for (const row of rows) {
     const annotations = grouped.get(row.issue_id) ?? [];
     annotations.push({
-      id: `auth:${row.auth_request_id}:${row.link_type}`,
-      type: "auth_request",
-      label: row.title || row.auth_request_id,
+      id: `request:${row.request_id}:${row.link_type}`,
+      type: "request",
+      label: row.title || row.request_id,
       status: row.status ?? undefined,
-      target: `auth_request:${row.auth_request_id}`,
+      target: `request:${row.request_id}`,
       link_type: row.link_type,
     });
     grouped.set(row.issue_id, annotations);
@@ -413,8 +413,8 @@ function getIssueActivityTimes(db: Db, issues: IssueRow[]): Map<string, number> 
     ).all() as Array<{ issue_id: string; activity_at: number | null }>);
   }
 
-  if (tableExists(db, "ledger_auth_issue_links")) {
-    if (tableExists(db, "auth_requests")) {
+  if (tableExists(db, "ledger_request_issue_links")) {
+    if (tableExists(db, "requests")) {
       mergeActivityRows(activityByIssue, db.prepare(
         `SELECT l.issue_id,
                 MAX(CASE
@@ -427,14 +427,14 @@ function getIssueActivityTimes(db: Db, issues: IssueRow[]): Map<string, number> 
                     THEN a.resolved_at
                   ELSE l.created_at
                 END) AS activity_at
-           FROM ledger_auth_issue_links l
-           LEFT JOIN auth_requests a INDEXED BY idx_auth_requests_activity ON a.id = l.auth_request_id
+           FROM ledger_request_issue_links l
+           LEFT JOIN requests a INDEXED BY idx_requests_activity ON a.id = l.request_id
           GROUP BY l.issue_id`,
       ).all() as Array<{ issue_id: string; activity_at: number | null }>);
     } else {
       mergeActivityRows(activityByIssue, db.prepare(
         `SELECT issue_id, MAX(created_at) AS activity_at
-           FROM ledger_auth_issue_links
+           FROM ledger_request_issue_links
           GROUP BY issue_id`,
       ).all() as Array<{ issue_id: string; activity_at: number | null }>);
     }
@@ -674,7 +674,7 @@ export function buildLedgerIssueProjection(
     const aliasesByIssue = getAliasRows(db, issueIds);
     const labelsByIssue = getLabelsByIssue(db, issueIds);
     const commentStats = getCommentStats(db, issueIds);
-    const authByIssue = getAuthAnnotations(db);
+    const requestByIssue = getRequestAnnotations(db);
     const sessionsByIssue = getSessionSummaries(db, issueIds);
     const layoutHints = buildLayoutHints(visibleIssueIds, relationships);
     const attributionResolver = new AttributionReadResolver(db);
@@ -698,7 +698,7 @@ export function buildLedgerIssueProjection(
       const project = projectInfos.get(issue.project_id);
       const aliases = aliasesByIssue.get(issue.id) ?? [];
       const labels = labelsByIssue.get(issue.id) ?? [];
-      const authAnnotations = authByIssue.get(issue.id) ?? [];
+      const requestAnnotations = requestByIssue.get(issue.id) ?? [];
       const sessionSummary = sessionsByIssue.get(issue.id) ?? { live: [], historical_count: 0, live_count: 0 };
       const comments = commentStats.get(issue.id);
       const relationshipSummary = relationshipCounts.get(issue.id) ?? { incoming: 0, outgoing: 0, children: 0, parents: 0 };
@@ -706,7 +706,7 @@ export function buildLedgerIssueProjection(
       const nodeId = node.id;
       const facts = issueDetails.get(issue.id)!;
       const bodyExcerpt = facts.body.trim().slice(0, 360);
-      const annotations = [...authAnnotations, ...sessionSummary.live];
+      const annotations = [...requestAnnotations, ...sessionSummary.live];
       const activityAt = graphActivityAt(issue);
       const authorAttribution = attributionResolver.attribution({
         user_id: facts.author_user_id,
@@ -737,7 +737,7 @@ export function buildLedgerIssueProjection(
           comments: comments?.count ?? 0,
           children: relationshipSummary.children,
           parents: relationshipSummary.parents,
-          auth_evidence: authAnnotations.length,
+          request_evidence: requestAnnotations.length,
           live_sessions: sessionSummary.live_count,
           historical_sessions: sessionSummary.historical_count,
           graph_activity_at: toIso(activityAt),
@@ -768,7 +768,7 @@ export function buildLedgerIssueProjection(
             "issue.updated_at",
             "issue.created_at",
             "comments.created_at/updated_at",
-            "auth_links.created_at/auth.updated_at/resolved_at",
+            "request_links.created_at/request.updated_at/resolved_at",
             "session_links.created_at/last_seen_at",
           ],
           latest_comment_at: comments?.latest_comment_at,

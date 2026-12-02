@@ -24,7 +24,7 @@ or timer work. It cannot reproduce a stall that comes from main-instance work
 or from the live ledger's cache state:
 
 - A preview's effects can't exceed its role's ceiling. Shared maintenance
-  (auth startup recovery, the startup work scan, ingestion) runs only on the
+  (request startup recovery, the startup work scan, ingestion) runs only on the
   main instance.
 - A preview's ledger copy was just written, so it is fully in the OS file
   cache. The route-cost sweep's `--evict` mode reproduces cold ledger reads
@@ -290,7 +290,7 @@ Useful options:
   cleanup and reporting. An existing process-group supervisor owns the sweep
   worker, so synchronous SQLite/cache work cannot block deadline enforcement.
 - `--diagnostic --budget-ms 45000` is a nonqualifying phase probe of
-  `GET /api/auth/queue`, with at most one initial and one confirmation daemon
+  `GET /api/requests/queue`, with at most one initial and one confirmation daemon
   lifetime. It reuses the catalog daemon for the initial measurement and never
   produces qualifying acceptance, even when the observed route is below budget.
   It does not enable profiling or native packaging.
@@ -337,7 +337,7 @@ curl --unix-socket "$SOCK" http://localhost/api/issues
 Use the preview's socket for `SOCK`. Against production, obtain the owner's
 agreement before evicting the live ledger: the next reads will pay the cold
 I/O cost. Run `scripts/daemon-stall-probe.mjs --sample --duration 180` during
-that verification, then open Issues, Auth and Graph. Compare request durations
+that verification, then open Issues, Request and Graph. Compare request durations
 with coincident loop stalls; reader threads should keep cold I/O off the loop.
 Cache eviction cannot reproduce main-instance startup recovery or maintenance.
 

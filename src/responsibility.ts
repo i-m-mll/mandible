@@ -129,7 +129,7 @@ export function holdsResponsibility(db: Db, owner: CustodyOwner, holder: Respons
   return owner.owner_user_id === holder.user_id && sameResponsibilitySession(db, owner.responsibility_session_id, holder.session_id);
 }
 export function recordResponsibilityTransfer(db: Db, input: {
-  kind: "work_unit" | "auth_request"; id: string; prior: ResponsibilityHolder | null;
+  kind: "work_unit" | "request"; id: string; prior: ResponsibilityHolder | null;
   next: ResponsibilityHolder | null; generation: number; reason: string;
 }): void {
   db.prepare(`INSERT INTO responsibility_events (id, entity_kind, entity_id, prior_user_id, prior_session_id,

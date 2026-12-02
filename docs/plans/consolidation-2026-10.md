@@ -82,7 +82,7 @@ Five independently ownable worker lanes are sufficient:
 
 The contract and digest lanes have first priority. The other lanes can proceed independently against the agreed behavior. Workers own implementation choices within these boundaries and return removed independent behaviors, verification results, and residuals. They use user-visible threads and issue-linked `wt` worktrees. The parent integrates all lanes into one candidate and resolves any shared-file changes.
 
-After integration stabilizes, run repository-required type/build/default gates and the relevant retained extended tests once. The parent owns the required exact-candidate production daemon plus packaged desktop gate, including representative interaction and launch-log assessment. Record the exact tested revision and convergence/operator requirements before protected auth submission. This planning pass ran no tests and changed no repository or live runtime state.
+After integration stabilizes, run repository-required type/build/default gates and the relevant retained extended tests once. The parent owns the required exact-candidate production daemon plus packaged desktop gate, including representative interaction and launch-log assessment. Record the exact tested revision and convergence/operator requirements before protected request submission. This planning pass ran no tests and changed no repository or live runtime state.
 
 ## Dependency and precedent decisions
 

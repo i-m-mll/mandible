@@ -7,7 +7,7 @@ import type { NotificationSubjectKind } from "./contract.js";
 
 /** The facts that raise a notification for the user rather than for a session. */
 export type UserNotificationSubject = {
-  kind: Exclude<NotificationSubjectKind, "auth_request">;
+  kind: Exclude<NotificationSubjectKind, "request">;
   id: string;
 };
 
@@ -51,7 +51,7 @@ export function raiseOpenUserNotifications(db: Db): number {
     ).all() as OpenFact[]),
     ...(db.prepare(
       `SELECT 'convergence_failure' AS kind, id, detail AS text, created_at AS raised_at
-         FROM auth_hook_alerts WHERE acknowledged_at IS NULL`,
+         FROM request_hook_alerts WHERE acknowledged_at IS NULL`,
     ).all() as OpenFact[]),
     ...(db.prepare(
       `SELECT 'reminder' AS kind, task_id AS id, json_extract(payload_json, '$.message') AS text, created_at AS raised_at

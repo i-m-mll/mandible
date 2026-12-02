@@ -395,7 +395,7 @@
   flex-shrink: 0;
 }
 
-.ledger-timeline-event--auth .ledger-timeline-event__dot {
+.ledger-timeline-event--request .ledger-timeline-event__dot {
   background: rgba(77,163,255,0.72);
 }
 

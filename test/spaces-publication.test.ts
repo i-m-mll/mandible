@@ -101,7 +101,7 @@ it('publishes the frozen bytes once, and later editing leaves Git publication pi
   git(proposal,'config','user.name','Fixture');git(proposal,'config','user.email','fixture@example.test');git(proposal,'config','gpg.format','ssh');git(proposal,'config','user.signingkey',signingKey);git(proposal,'config','commit.gpgsign','true');
   const runner:PublicationRunner={createWorktree:()=>proposal,commit:(directory,value)=> {
     git(directory,'add',value.path);git(directory,'commit','-m','Fixture publication');git(repo,'fetch',directory,'HEAD:refs/heads/fixture-proposal');return git(directory,'rev-parse','HEAD');
-  },submit:(_directory,value)=>{submissions++;db.prepare("UPDATE space_publications SET auth_request_id='fixture-auth',state='submitted' WHERE id=?").run(value.id);return 'fixture-auth';}};
+  },submit:(_directory,value)=>{submissions++;db.prepare("UPDATE space_publications SET request_id='fixture-request',state='submitted' WHERE id=?").run(value.id);return 'fixture-request';}};
   const submitter={provider:"claude",agent_id:null,session_id:"publication-submitter"};
   const published=await withRequestOrigin(submitter,()=>executePublication(db,space,publication.id,runner));
   const lifecycle=db.prepare("SELECT payload_json FROM ledger_events WHERE entity_type='space_publication' AND event_type='space_publication.updated'").all() as Array<{payload_json:string}>;
@@ -156,7 +156,7 @@ it('rechecks the destination after a committed submission failure without changi
   expect(getPublication(db,space,prepared.id)).toEqual(committed);expect(submissions).toBe(1);
   fs.writeFileSync(path.join(proposal,'doc.md'),prepared.content);fs.chmodSync(path.join(proposal,'doc.md'),0o755);
   await expect(executePublication(db,space,prepared.id,runner)).rejects.toThrow('Publication checkout changed');
-  fs.chmodSync(path.join(proposal,'doc.md'),0o644);runner.submit=()=> 'unbound-auth';
+  fs.chmodSync(path.join(proposal,'doc.md'),0o644);runner.submit=()=> 'unbound-request';
   await expect(executePublication(db,space,prepared.id,runner)).rejects.toThrow('did not atomically bind');
   expect(getPublication(db,space,prepared.id)).toEqual(committed);
   expect(execFileSync('git',['show',`${committed.commit_sha}:doc.md`],{cwd:repo,encoding:'utf8',timeout:10_000})).toBe(prepared.content);

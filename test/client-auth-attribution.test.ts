@@ -1,18 +1,18 @@
 import { inlineLedgerReader } from "../src/ledger-reads/index.js";
-import { AUTH_COMMAND_REVIEW } from "./helpers/auth-queue-fixtures.js";
+import { REQUEST_COMMAND_REVIEW } from "./helpers/request-queue-fixtures.js";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { fixtureOperatorSigning } from "./helpers/operator-signing-fixtures.js";
 
-import { configureSigningCredential, git } from "./helpers/auth-queue-fixtures.js";
+import { configureSigningCredential, git } from "./helpers/request-queue-fixtures.js";
 import { setDb, type Db } from "../src/db.js";
-import { AuthQueue } from "../src/auth-queue.js";
+import { RequestQueue } from "../src/request-queue.js";
 import { ClientAuthenticator } from "../src/client-auth/authenticator.js";
 import { resolveProjectForCheckout } from "../src/ledger/projects.js";
 import { registerIssueRoutes } from "../src/routes/issues.js";
-import { registerAuthRoutes } from "../src/routes/auth.js";
+import { registerRequestRoutes } from "../src/routes/request.js";
 import { Router } from "../src/server.js";
 import type { SseEvent } from "../src/types.js";
 import {
@@ -38,8 +38,8 @@ describe("client-auth durable attribution", () => {
   let operatorId: string;
   let operatorToken: string;
   let controllerSnapshot: ReturnType<typeof vi.fn>;
-  let authEvents: SseEvent[];
-  let authQueue: AuthQueue;
+  let requestEvents: SseEvent[];
+  let requestQueue: RequestQueue;
 
   beforeEach(() => {
     tempDir = fs.mkdtempSync(path.join(os.tmpdir(), "mandible-client-auth-attribution-"));
@@ -60,10 +60,10 @@ describe("client-auth durable attribution", () => {
     });
     operatorToken = authenticator.mintApiToken(operator.id).token;
     controllerSnapshot = vi.fn();
-    authEvents = [];
-    authQueue = new AuthQueue({ db, broadcast: (event) => authEvents.push(event), backgroundMaintenance: false, operatorSigning: fixtureOperatorSigning(db) });
+    requestEvents = [];
+    requestQueue = new RequestQueue({ db, broadcast: (event) => requestEvents.push(event), backgroundMaintenance: false, operatorSigning: fixtureOperatorSigning(db) });
     router = new Router({ clientAuth: authenticator });
-    registerAuthRoutes(router, authQueue, inlineLedgerReader(() => authQueue.db));
+    registerRequestRoutes(router, requestQueue, inlineLedgerReader(() => requestQueue.db));
     registerIssueRoutes(router, {
       getRepos: () => [],
       getRepoById: () => undefined,
@@ -74,7 +74,7 @@ describe("client-auth durable attribution", () => {
   });
 
   afterEach(async () => {
-    (await authQueue.dispose());
+    (await requestQueue.dispose());
     db.close();
     fs.rmSync(tempDir, { recursive: true, force: true });
   });
@@ -249,14 +249,14 @@ describe("client-auth durable attribution", () => {
     expect(controllerSnapshot).not.toHaveBeenCalled();
   });
 
-  it("rejects an auth requester that supplies only ambient provider identity", async () => {
+  it("rejects a request requester that supplies only ambient provider identity", async () => {
     const submit = (sessionId: string) => router.invoke({
       method: "POST",
-      url: "/api/auth/v2/request",
-      body: { ...AUTH_COMMAND_REVIEW,
+      url: "/api/requests",
+      body: { ...REQUEST_COMMAND_REVIEW,
         type: "config-change",
         command: "echo codex",
-        title: "Codex desktop auth request",
+        title: "Codex desktop request",
         session_id: sessionId,
       },
       ambient_identity: {
@@ -276,43 +276,43 @@ describe("client-auth durable attribution", () => {
       status: 401,
       body: { error: "authentication_required" },
     });
-    expect(db.prepare("SELECT COUNT(*) AS n FROM auth_requests").get()).toEqual({ n: 0 });
+    expect(db.prepare("SELECT COUNT(*) AS n FROM requests").get()).toEqual({ n: 0 });
   });
 
   it("persists requester and approver users while treating session ids as credential-bound provenance", async () => {
     const agent = createUser(db, {
-      slug: "auth-request-agent",
+      slug: "request-agent",
       kind: "agent",
-      display_name: "Auth Request Agent",
+      display_name: "Request Agent",
     });
     addBinding(db, agent.slug, {
       binding_type: "provider_session_env",
-      value: "auth-request-agent-session",
+      value: "request-agent-session",
     });
     const agentToken = authenticator.mintApiToken(agent.id).token;
 
     const submitted = await router.invoke({
       method: "POST",
-      url: "/api/auth/v2/request",
+      url: "/api/requests",
       body: {
-        ...AUTH_COMMAND_REVIEW,
+        ...REQUEST_COMMAND_REVIEW,
         type: "config-change",
         command: "echo attributed",
-        title: "Attributed auth request",
-        session_id: "auth-request-agent-session",
+        title: "Attributed request",
+        session_id: "request-agent-session",
         execution_mode: "remote",
         cwd: tempDir,
       },
       credential: agentToken,
-      ambient_identity: { provider: "codex", agent_id: "auth-request-agent-session", session_id: null },
+      ambient_identity: { provider: "codex", agent_id: "request-agent-session", session_id: null },
       transport: "http",
     });
     expect(submitted.status).toBe(201);
     const requestId = (submitted.body as { request_id: string }).request_id;
-    expect(authEvents.find((event) => event.event === "auth:new")?.data).toMatchObject({
+    expect(requestEvents.find((event) => event.event === "request:new")?.data).toMatchObject({
       request: {
         id: requestId,
-        requester: { id: agent.id, display_name: "Auth Request Agent", kind: "agent" },
+        requester: { id: agent.id, display_name: "Request Agent", kind: "agent" },
       },
     });
 
@@ -329,10 +329,10 @@ describe("client-auth durable attribution", () => {
       // verification fails, so the method name alone claims nothing.
       details: { verified: true, fingerprint: `SHA256:${"S".repeat(43)}` },
     });
-    db.prepare("UPDATE auth_requests SET execution_evidence_id = ? WHERE id = ?")
+    db.prepare("UPDATE requests SET execution_evidence_id = ? WHERE id = ?")
       .run(executionEvidence.id, requestId);
-    (await authQueue.update(requestId, { title: "Attributed auth request with signature" }));
-    expect(authEvents.findLast((event) => event.event === "auth:updated")?.data).toMatchObject({
+    (await requestQueue.update(requestId, { title: "Attributed request with signature" }));
+    expect(requestEvents.findLast((event) => event.event === "request:updated")?.data).toMatchObject({
       request: {
         execution_evidence: {
           evidence_method: "credential_signature",
@@ -344,9 +344,9 @@ describe("client-auth durable attribution", () => {
 
     const denied = await router.invoke({
       method: "POST",
-      url: `/api/auth/request/${requestId}/approve`,
+      url: `/api/requests/${requestId}/approve`,
       credential: agentToken,
-      ambient_identity: { provider: "codex", agent_id: "auth-request-agent-session", session_id: null },
+      ambient_identity: { provider: "codex", agent_id: "request-agent-session", session_id: null },
       transport: "http",
     });
     expect(denied.status).toBe(403);
@@ -355,24 +355,24 @@ describe("client-auth durable attribution", () => {
     configureSigningCredential(db, tempDir);
     const approved = await router.invoke({
       method: "POST",
-      url: `/api/auth/request/${requestId}/approve`,
-      body: { lifecycle_revision: (db.prepare("SELECT MAX(revision) AS revision FROM auth_request_lifecycle_events WHERE auth_request_id = ?").get(requestId) as { revision: number }).revision },
+      url: `/api/requests/${requestId}/approve`,
+      body: { lifecycle_revision: (db.prepare("SELECT MAX(revision) AS revision FROM request_lifecycle_events WHERE request_id = ?").get(requestId) as { revision: number }).revision },
       credential: operatorToken,
       transport: "http",
     });
     expect(approved.status).toBe(202);
-    expect(authEvents.findLast((event) => event.event === "auth:updated")?.data).toMatchObject({
+    expect(requestEvents.findLast((event) => event.event === "request:updated")?.data).toMatchObject({
       request: {
         id: requestId,
         approver: { id: operatorId, display_name: "Operator", kind: "human" },
       },
     });
-    db.prepare("UPDATE auth_requests SET execution_evidence_id = ? WHERE id = ?")
+    db.prepare("UPDATE requests SET execution_evidence_id = ? WHERE id = ?")
       .run(executionEvidence.id, requestId);
 
     const detail = await router.invoke({
       method: "GET",
-      url: `/api/auth/request/${requestId}`,
+      url: `/api/requests/${requestId}`,
       credential: operatorToken,
       transport: "http",
     });
@@ -381,7 +381,7 @@ describe("client-auth durable attribution", () => {
       requested_by_user_id: agent.id,
       approved_by_user_id: operatorId,
       execution_evidence_id: executionEvidence.id,
-      requester: { id: agent.id, display_name: "Auth Request Agent", kind: "agent" },
+      requester: { id: agent.id, display_name: "Request Agent", kind: "agent" },
       approver: { id: operatorId, display_name: "Operator", kind: "human" },
       execution_evidence: {
         evidence_method: "credential_signature",
@@ -396,7 +396,7 @@ describe("client-auth durable attribution", () => {
       .run(JSON.stringify({ verified: false, reason: "verification_error" }), executionEvidence.id);
     const failedDetail = await router.invoke({
       method: "GET",
-      url: `/api/auth/request/${requestId}`,
+      url: `/api/requests/${requestId}`,
     });
     expect(failedDetail.body).toMatchObject({
       merge_signature: { state: "unverified", reason: "verification_error" },
@@ -406,7 +406,7 @@ describe("client-auth durable attribution", () => {
       .run(executionEvidence.id);
     const nonSignatureDetail = await router.invoke({
       method: "GET",
-      url: `/api/auth/request/${requestId}`,
+      url: `/api/requests/${requestId}`,
     });
     expect(nonSignatureDetail.body).toMatchObject({
       execution_evidence: { evidence_method: "session_claim" },
@@ -415,46 +415,46 @@ describe("client-auth durable attribution", () => {
 
     const mismatched = await router.invoke({
       method: "POST",
-      url: "/api/auth/v2/request",
-      body: { ...AUTH_COMMAND_REVIEW,
+      url: "/api/requests",
+      body: { ...REQUEST_COMMAND_REVIEW,
         type: "config-change",
         command: "echo mismatch",
-        title: "Mismatched auth request",
-        session_id: "auth-request-agent-session",
+        title: "Mismatched request",
+        session_id: "request-agent-session",
       },
       credential: operatorToken,
       transport: "http",
     });
     expect(mismatched.status).toBe(201);
-    expect((await authQueue.getRequest((mismatched.body as { request_id: string }).request_id))?.requested_by_user_id)
+    expect((await requestQueue.getRequest((mismatched.body as { request_id: string }).request_id))?.requested_by_user_id)
       .toBe(operatorId);
 
     const conflictingAgent = createUser(db, {
-      slug: "auth-conflicting-app-agent",
+      slug: "request-conflicting-app-agent",
       kind: "agent",
-      display_name: "Auth Conflicting App Agent",
+      display_name: "Request Conflicting App Agent",
     });
     addBinding(db, conflictingAgent.slug, {
       binding_type: "app_name",
-      value: "conflicting-auth-app",
+      value: "conflicting-request-app",
     });
     db.prepare("INSERT INTO sessions (id, app, status) VALUES (?, ?, 'active')")
-      .run("auth-request-agent-session", "conflicting-auth-app");
+      .run("request-agent-session", "conflicting-request-app");
     const conflicting = await router.invoke({
       method: "POST",
-      url: "/api/auth/v2/request",
-      body: { ...AUTH_COMMAND_REVIEW,
+      url: "/api/requests",
+      body: { ...REQUEST_COMMAND_REVIEW,
         type: "config-change",
         command: "echo conflict",
         title: "Conflicting session claims",
-        session_id: "auth-request-agent-session",
+        session_id: "request-agent-session",
       },
       credential: agentToken,
-      ambient_identity: { provider: "codex", agent_id: "auth-request-agent-session", session_id: null },
+      ambient_identity: { provider: "codex", agent_id: "request-agent-session", session_id: null },
       transport: "http",
     });
     expect(conflicting.status).toBe(201);
-    expect((await authQueue.getRequest((conflicting.body as { request_id: string }).request_id))?.requested_by_user_id)
+    expect((await requestQueue.getRequest((conflicting.body as { request_id: string }).request_id))?.requested_by_user_id)
       .toBe(agent.id);
   });
 });

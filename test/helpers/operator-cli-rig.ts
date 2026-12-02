@@ -9,14 +9,14 @@ import { setDb } from "../../src/db.js";
 import { inlineLedgerReader } from "../../src/ledger-reads/index.js";
 import { resolveInstanceInfo } from "../../src/instance-policy.js";
 import { registerClientAuthRoutes } from "../../src/routes/client-auth.js";
-import { registerAuthRoutes } from "../../src/routes/auth.js";
+import { registerRequestRoutes } from "../../src/routes/request.js";
 import { registerBriefingRoutes } from "../../src/routes/briefing.js";
 import { registerIssueRoutes } from "../../src/routes/issues.js";
 import { registerProjectRoutes } from "../../src/routes/projects.js";
 import { registerWorkUnitRoutes } from "../../src/routes/work-units.js";
 import { Router } from "../../src/server.js";
 import { SseManager, setSseManager } from "../../src/sse.js";
-import { createLedgerProject } from "./auth-queue-fixtures.js";
+import { createLedgerProject } from "./request-queue-fixtures.js";
 import { rig, type Rig } from "./approval-gate-rig.js";
 import { fixtureOperatorSigning } from "./operator-signing-fixtures.js";
 
@@ -51,17 +51,17 @@ export async function operatorCliRig({ browserPage }: { browserPage?: string } =
   setSseManager(sse);
   const resolved = new Set<string>();
   sse.observeEvents((event) => {
-    if (event.type === "auth:resolved") resolved.add((event.data as { request_id: string }).request_id);
+    if (event.type === "request:resolved") resolved.add((event.data as { request_id: string }).request_id);
   });
   const auth = new ClientAuthenticator(r.db, { secretsDir: fs.mkdtempSync(path.join(os.tmpdir(), "operator-cli-credentials-")) });
   const token = auth.mintApiToken(r.operatorId).token;
   const router = new Router({ clientAuth: auth });
   const reader = inlineLedgerReader(() => r.db);
   if (browserPage) registerClientAuthRoutes(router, auth);
-  registerAuthRoutes(router, r.queue, reader);
+  registerRequestRoutes(router, r.queue, reader);
   registerBriefingRoutes(router, r.db, reader, fixtureOperatorSigning(r.db, r.signer));
   registerIssueRoutes(router, { getRepos: () => [], getRepoById: () => undefined, getBranches: () => [] } as never, undefined, reader);
-  registerWorkUnitRoutes(router, {} as never, undefined, { authQueue: r.queue });
+  registerWorkUnitRoutes(router, {} as never, undefined, { requestQueue: r.queue });
   registerProjectRoutes(router, null);
   const posts = new Map<string, number>();
   let gate: (() => Promise<unknown>) | null = null;
@@ -79,7 +79,7 @@ export async function operatorCliRig({ browserPage }: { browserPage?: string } =
     }
     if (req.url === "/api/events/subscribe") {
       if (gate) await gate();
-      sse.addClient(req, res, ["auth:"]);
+      sse.addClient(req, res, ["request:"]);
       return;
     }
     if (req.method === "POST") {

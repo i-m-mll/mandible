@@ -160,13 +160,13 @@ mandible_work_unit_abandon() { mandible_work_unit_transition abandoned "$@"; }
 mandible_work_unit_transition() {
   local state="$1"
   shift
-  local action="resolve" id="" auth_request_id="" expected_generation="" reason="" graceful="${MANDIBLE_LEDGER_GRACEFUL:-0}"
+  local action="resolve" id="" request_id="" expected_generation="" reason="" graceful="${MANDIBLE_LEDGER_GRACEFUL:-0}"
   local spec
   if [[ "$state" == abandoned ]]; then
     action="abandon"
     spec='{"id":{"option":"id"},"expected_generation":{"option":"expected-generation"},"reason":{"option":"reason"},"graceful":{"option":"graceful","constant":"1"}}'
   else
-    spec='{"id":{"option":"id"},"expected_generation":{"option":"expected-generation"},"auth_request_id":{"option":"request-id"},"graceful":{"option":"graceful","constant":"1"}}'
+    spec='{"id":{"option":"id"},"expected_generation":{"option":"expected-generation"},"request_id":{"option":"request-id"},"graceful":{"option":"graceful","constant":"1"}}'
   fi
   local binding
   binding=$(mandible_bind_arguments "work-unit.$action" "$spec" "$@") || return $?
@@ -178,10 +178,10 @@ mandible_work_unit_transition() {
   fi
   mandible_ledger_require_tools || return $?
   local payload
-  payload=$(jq -n --arg state "$state" --arg reason "$reason" --arg auth_request_id "$auth_request_id" --argjson expected_generation "$expected_generation" \
+  payload=$(jq -n --arg state "$state" --arg reason "$reason" --arg request_id "$request_id" --argjson expected_generation "$expected_generation" \
     '{state:$state,expected_generation:$expected_generation}
       + (if $reason != "" then {reason:$reason} else {} end)
-      + (if $auth_request_id != "" then {auth_request_id:$auth_request_id} else {} end)')
+      + (if $request_id != "" then {request_id:$request_id} else {} end)')
   mandible_ledger_request PATCH "/api/work-units/$(mandible_ledger_urlencode "$id")" "$payload" "$graceful"
 }
 

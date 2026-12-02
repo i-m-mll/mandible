@@ -21,7 +21,7 @@ it("sends ordinary and protected local calls without inherited or Keychain token
     const child = spawn("bash", ["-c", `source "$API_HELPER"
 secret_get() { echo forbidden-keychain-read >&2; return 99; }
 api_keychain_operator_token() { echo forbidden-keychain-read >&2; return 99; }
-for route in /api/health /api/auth/v2/request /api/users/agent/tokens; do
+for route in /api/health /api/requests /api/users/agent/tokens; do
   out=$(api_temp_file); api_http_exchange POST "$route" '{}' "$out"
 done`], { env: { ...process.env, HOME: root, API_HELPER: path.resolve("cli/api.sh"),
       MANDIBLE_BASE: "", MANDIBLE_SOCKET: socket, MANDIBLE_TOKEN: "stale-token", MANDIBLE_NO_KEYCHAIN_TOKEN: "1",

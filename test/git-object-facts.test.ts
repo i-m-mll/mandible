@@ -3,16 +3,16 @@ import fs from "node:fs";
 import path from "node:path";
 import os from "node:os";
 import { describe, expect, it } from "vitest";
-import { authGitEnv } from "../src/auth-context.js";
+import { requestGitEnv } from "../src/request-context.js";
 import { gitCommitFacts, readGitCommitFacts } from "../src/git-object-facts.js";
-import { verifyMergeCommitSignature } from "../src/auth-signature-verification.js";
-import { commitOnBranch, configureSigningCredential, createAuthCheckRepo, createMigratedDb, git, tamperLooseGitObject, trackTempPath } from "./helpers/auth-queue-fixtures.js";
+import { verifyMergeCommitSignature } from "../src/request-signature-verification.js";
+import { commitOnBranch, configureSigningCredential, createRequestCheckRepo, createMigratedDb, git, tamperLooseGitObject, trackTempPath } from "./helpers/request-queue-fixtures.js";
 
-const options = () => ({ env: authGitEnv(), timeout: 5_000 });
+const options = () => ({ env: requestGitEnv(), timeout: 5_000 });
 
 describe("immutable Git commit facts", () => {
   it("reads exact tree, all parents and Unicode message, independent of refs and replacement objects", async () => {
-    const repo = createAuthCheckRepo();
+    const repo = createRequestCheckRepo();
     const base = git(repo, ["rev-parse", "HEAD"]);
     commitOnBranch(repo, "feature/facts", { "facts.txt": "new bytes\n" });
     const head = git(repo, ["rev-parse", "feature/facts"]);
@@ -27,8 +27,8 @@ describe("immutable Git commit facts", () => {
   });
 
   it("retries unavailable objects and keeps repository identities separate", async () => {
-    const first = createAuthCheckRepo();
-    const second = createAuthCheckRepo();
+    const first = createRequestCheckRepo();
+    const second = createRequestCheckRepo();
     const oid = git(first, ["rev-parse", "HEAD"]);
     expect((await gitCommitFacts(first, oid, options())).parents).toEqual([]);
     const object = path.join(second, ".git", "objects", oid.slice(0, 2), oid.slice(2));
@@ -40,7 +40,7 @@ describe("immutable Git commit facts", () => {
   });
 
   it("observes corruption and deletion despite a warm immutable fact cache", async () => {
-    const repo = createAuthCheckRepo();
+    const repo = createRequestCheckRepo();
     const oid = git(repo, ["rev-parse", "HEAD"]);
     await gitCommitFacts(repo, oid, options());
     const restore = tamperLooseGitObject(repo, oid, object => { object[object.indexOf(Buffer.from("\n\n")) + 2]! ^= 1; });
@@ -53,7 +53,7 @@ describe("immutable Git commit facts", () => {
   });
 
   it("refuses a signed replacement as evidence for an unsigned original commit", async () => {
-    const repo = createAuthCheckRepo();
+    const repo = createRequestCheckRepo();
     const db = createMigratedDb();
     try {
       const original = git(repo, ["rev-parse", "HEAD"]);
@@ -66,13 +66,13 @@ describe("immutable Git commit facts", () => {
   });
 
   it("preserves Git's conversion of legacy commit message encodings", async () => {
-    const repo = createAuthCheckRepo();
+    const repo = createRequestCheckRepo();
     const tree = git(repo, ["rev-parse", "HEAD^{tree}"]);
     const content = Buffer.concat([
       Buffer.from(`tree ${tree}\nauthor Facts <facts@example.invalid> 1 +0000\ncommitter Facts <facts@example.invalid> 1 +0000\nencoding ISO-8859-1\n\ncaf`),
       Buffer.from([0xe9, 0x0a]),
     ]);
-    const oid = execFileSync("git", ["hash-object", "-t", "commit", "-w", "--stdin"], { cwd: repo, env: authGitEnv(), input: content, encoding: "utf8", timeout: 5_000 }).trim();
+    const oid = execFileSync("git", ["hash-object", "-t", "commit", "-w", "--stdin"], { cwd: repo, env: requestGitEnv(), input: content, encoding: "utf8", timeout: 5_000 }).trim();
     expect((await gitCommitFacts(repo, oid, options())).message).toBe("café");
   });
 

@@ -133,7 +133,7 @@ The output is an attention list, not a proof of semantic equivalence.
   exceed its 100 kB default `--max-size`. Re-running with `--max-size 10mb` will
   raise both the analyzed-file count and the clone count by more than 20 %.
 - **P8 — `jscpd` default line cap.** P7 was wrong; lifting `--max-size` added one
-  file. `src/auth-queue.ts` (6,900 lines) is still absent from the analyzed set,
+  file. `src/request-queue.ts` (6,900 lines) is still absent from the analyzed set,
   which points at `jscpd`'s `--max-lines` default of 1000 rather than its size
   cap. Re-running with `--max-lines 100000 --max-size 10mb` will raise the
   analyzed file count above 400 and more than double the clone count (173 to
@@ -170,7 +170,7 @@ Both tools were pointed at the same five directories with comparable minimums
 `jaccardMin 0.35`).
 
 **`jscpd` skips large files by default, and does not say so.** Its `--max-lines`
-default of 1000 excluded `src/auth-queue.ts` (6,900 lines),
+default of 1000 excluded `src/request-queue.ts` (6,900 lines),
 `src/provider-artifacts.ts`, `src/ledger/store.ts`, `src/ingestion.ts`,
 `ui/src/app.tsx` and `ui/src/api.ts` — that is, every module a leanness pass
 most wants examined. Lifting the cap doubled the analyzed corpus (104,883 to
@@ -273,10 +273,10 @@ the shared module was present and the duplicates were bypassing it.
 
 ### The scanner cannot support reopening R6
 
-`src/auth-queue.ts` was singled out for a reopened recovery-service extraction
+`src/request-queue.ts` was singled out for a reopened recovery-service extraction
 because it grew to roughly 6,900 lines. Neither tool finds duplication there.
 This scanner returns four pairs touching the file — `tailLines` shared with
-`src/routes/auth.ts`, two SQL templates, and `retry` / `requeue` at NCD 0.126.
+`src/routes/request.ts`, two SQL templates, and `retry` / `requeue` at NCD 0.126.
 `jscpd`, once its line cap is lifted so it can see the file at all, reports four
 clones totalling 40 duplicated lines out of 6,900, about 0.6 %.
 

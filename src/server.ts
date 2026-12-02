@@ -80,7 +80,7 @@ export interface RequestLike {
   // is unauthenticated. Downstream attribution wiring consumes this; the gate
   // itself performs authentication only, not authorization.
   client_identity?: ResolvedClientIdentity | null;
-  /** Classified auth failure; raw bearer material is never exposed to routes. */
+  /** Classified request failure; raw bearer material is never exposed to routes. */
   /** Aborts when the underlying HTTP client disconnects before a response completes. */
   signal?: AbortSignal;
   target_instance_id?: string | null;

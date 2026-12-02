@@ -10,7 +10,7 @@ import ts from 'typescript';
 
 import { computeReachability } from './ui-reachability.mjs';
 import { stderrInheritanceSites } from './stderr-inheritance.mjs';
-import { authContractDrift } from './generate-auth-contract.mjs';
+import { requestContractDrift } from './generate-request-contract.mjs';
 import { residualReport } from './retired-names.mjs';
 
 const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -36,10 +36,10 @@ const TEXT_EXTENSIONS = new Set([
 ]);
 
 const checks = {
-  'shell auth constants derive from the current auth contract': authContractDrift,
+  'shell request constants derive from the current request contract': requestContractDrift,
 
   'shared bash/zsh helpers avoid zsh special parameters'() {
-    const shared = ['api', 'ledger-client', 'command-syntax', 'git-env', 'canonical-origin', 'auth-status', 'auth-contract.generated'];
+    const shared = ['api', 'ledger-client', 'command-syntax', 'git-env', 'canonical-origin', 'request-status', 'request-contract.generated'];
     const special = new Set(['status', 'path', 'argv', 'options', 'signals', 'commands', 'functions', 'history', 'pipestatus', 'fpath', 'cdpath']);
     return shared.flatMap(name => {
       const file = `cli/${name}.sh`;
@@ -98,7 +98,7 @@ const checks = {
   // `IF NOT EXISTS` never alters an existing database.
   'service modules carry no fallback schema DDL'() {
     const ddl = /CREATE\s+(?:UNIQUE\s+)?(?:TABLE|INDEX)\s+IF\s+NOT\s+EXISTS/i;
-    return ['src/auth-hooks.ts', 'src/repo-scanner.ts', 'src/auth-queue.ts']
+    return ['src/request-hooks.ts', 'src/repo-scanner.ts', 'src/request-queue.ts']
       .filter((file) => ddl.test(read(file)))
       .map((file) => `${file}: CREATE ... IF NOT EXISTS; add a migration in src/db-migrations.ts instead`);
   },

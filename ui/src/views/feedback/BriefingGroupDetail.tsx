@@ -19,7 +19,7 @@ import { shortIdentityRef } from '../../identity-refs';
 import { formatRelativeTime } from '../../lib/format';
 import { queryClient } from '../../query/client';
 import { navigateTo } from '../../routing';
-import { authReviewHref } from '../auth-review-navigation';
+import { requestReviewHref } from '../request-review-navigation';
 import type { FeedbackCollection } from './collection-model';
 import { TrackedBriefingDocumentContent } from './TrackedBriefingDocumentPanel';
 import { DiffStat } from '../../components/shared/DiffStat';
@@ -203,7 +203,7 @@ export function BriefingGroupDetail({
           selected={openTracked}
           onSelect={() => {
             if (entry.kind === 'briefing') onSelectBriefing?.(entry.briefing);
-            else if (selectedRequest && firstFile) navigateTo(authReviewHref(selectedRequest.request_ref, 'diff', {
+            else if (selectedRequest && firstFile) navigateTo(requestReviewHref(selectedRequest.request_ref, 'diff', {
               oldPath: firstFile.old_path, newPath: firstFile.new_path,
             }));
             else setOpenTrackedId(openTracked ? null : leafId);
@@ -281,7 +281,7 @@ export function BriefingGroupDetail({
         {trackedProposals.length || group.updates.length ? (
           <ul className="feedback-collections-sidebar__list" aria-label="Pending changes">
             {trackedProposals.map(proposal => {
-              const href = authReviewHref(proposal.request_ref, 'diff');
+              const href = requestReviewHref(proposal.request_ref, 'diff');
               return (
                 <li key={proposal.request_id} className="feedback-collection-row">
                   <SidebarItemRow label={proposal.title} selectionLabel={proposal.title}

@@ -1,9 +1,9 @@
 import type { ColorToken, StatusEntry, StatusTable } from '@window-shell/react/indicators';
 import {
-  AUTH_REQUEST_STATUSES,
-  type AuthRequestActionState,
-  type AuthRequestStatus,
-  type AuthRequestType,
+  REQUEST_STATUSES,
+  type RequestActionState,
+  type RequestStatus,
+  type RequestType,
   type IssueStateFacts,
   type LivenessState,
   type ManagedReminderLifecycle,
@@ -57,7 +57,7 @@ export const STATES = {
     duplicate: state('Duplicate', 'muted', 'stateDuplicate'),
     wontfix: state("Won't fix", 'muted', 'stateBlocked'),
   } satisfies StatusTable<IssueState>,
-  auth: {
+  request: {
     pending: state('Pending', 'waiting', 'stateWaiting'),
     approved: state('Queued', 'running', 'stateQueued'),
     executing: running('Running'),
@@ -70,7 +70,7 @@ export const STATES = {
     withdrawn: state('Withdrawn', 'muted', 'stateWithdrawn'),
     superseded: state('Superseded', 'muted', 'stateSuperseded'),
     dismissed: state('Dismissed', 'muted', 'stateStopped'),
-  } satisfies StatusTable<AuthRequestStatus>,
+  } satisfies StatusTable<RequestStatus>,
   action: {
     staged: state('Staged', 'waiting', 'stateWaiting'),
     applied: state('Done', 'success', 'stateDone'),
@@ -78,7 +78,7 @@ export const STATES = {
     skipped_stale: state('Skipped stale', 'muted', 'stateBlocked'),
     skipped_held: state('Still held', 'muted', 'stateBlocked'),
     vetoed: state('Vetoed', 'muted', 'stateBlocked'),
-  } satisfies StatusTable<AuthRequestActionState>,
+  } satisfies StatusTable<RequestActionState>,
   session: {
     live: state('Live', 'success', 'stateOpen'),
     stopped: state('Stopped', 'muted', 'stateStopped'),
@@ -144,7 +144,7 @@ function listed<State extends string>(table: StatusTable<State>, value: string):
   return value in table ? table[value as State] : unlisted(value);
 }
 
-const EXECUTING_LABEL: Record<AuthRequestType, string> = {
+const EXECUTING_LABEL: Record<RequestType, string> = {
   merge: 'Merging',
   commit: 'Committing',
   'force-push': 'Force-pushing',
@@ -154,7 +154,7 @@ const EXECUTING_LABEL: Record<AuthRequestType, string> = {
   'custody-transfer': 'Transferring',
 };
 
-const COMPLETED_LABEL: Record<AuthRequestType, string> = {
+const COMPLETED_LABEL: Record<RequestType, string> = {
   merge: 'Merged',
   commit: 'Committed',
   'force-push': 'Force-pushed',
@@ -165,12 +165,12 @@ const COMPLETED_LABEL: Record<AuthRequestType, string> = {
 };
 
 /** An approval request's lifecycle state. Post-merge work is a step of a completed request, not a state of its own. */
-export function authState(status: string, type: AuthRequestType): StatusEntry {
-  if (!(AUTH_REQUEST_STATUSES as readonly string[]).includes(status)) return unlisted(status);
-  const known = status as AuthRequestStatus;
-  if (known === 'executing') return relabel(STATES.auth.executing, EXECUTING_LABEL[type]);
-  if (known === 'completed') return relabel(STATES.auth.completed, COMPLETED_LABEL[type]);
-  return STATES.auth[known];
+export function requestState(status: string, type: RequestType): StatusEntry {
+  if (!(REQUEST_STATUSES as readonly string[]).includes(status)) return unlisted(status);
+  const known = status as RequestStatus;
+  if (known === 'executing') return relabel(STATES.request.executing, EXECUTING_LABEL[type]);
+  if (known === 'completed') return relabel(STATES.request.completed, COMPLETED_LABEL[type]);
+  return STATES.request[known];
 }
 
 /** An issue's lifecycle state alone: open, or closed under its resolution. For historical states, which have no claim or children. */

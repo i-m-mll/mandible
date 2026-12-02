@@ -161,7 +161,7 @@ beforeEach(async () => {
       family_id: 'test-family', audience: 'production', csrf_token: 'test-csrf',
       effect_ceiling: [
         'ledger:read', 'ledger:write', 'files:preview', 'files:production',
-        'auth:protected', 'auth:credentials', 'process:external', 'provider:send',
+        'request:protected', 'auth:credentials', 'process:external', 'provider:send',
         'network:publish', 'delivery:background', 'maintenance:shared',
       ],
     },
@@ -375,7 +375,7 @@ export function appStartupFixtures(): FixtureHandler[] {
     } },
     { name: 'interface notes', method: 'GET', path: INTERFACE_NOTE_ROUTES.collection, respond: () => jsonFixture({ notes: [] }) },
     { name: 'preview interaction', method: 'POST', path: PREVIEW_INTERACTION_ROUTE, respond: () => jsonFixture({ ok: true }) },
-    { name: 'dashboard badges', method: 'GET', path: '/api/dashboard/badges', respond: () => jsonFixture({ auth: 3, briefing: 2, notifications: 1, projects: 0, incidents: 0, tasks: 0 }) },
+    { name: 'dashboard badges', method: 'GET', path: '/api/dashboard/badges', respond: () => jsonFixture({ request: 3, briefing: 2, notifications: 1, projects: 0, incidents: 0, tasks: 0 }) },
     { name: 'app theme', method: 'GET', path: '/api/host-preferences/app-theme', respond: () => jsonFixture({ version: 1, key: 'app_theme', value: null, revision: 0 } satisfies AppThemePreference) },
     ...Object.values(USER_SETTING_KEYS).map(key => ({
       name: 'user setting ' + key, method: 'GET', path: '/api/user-settings/' + key,
@@ -413,8 +413,8 @@ function stubRailSettingsFetch(initialSetting?: string, failPut = false, additio
       return jsonFixture(userSettingFixture('app_rail_order', stored ?? null, revision));
     } },
     { name: 'empty spaces', method: 'GET', path: '/api/spaces', respond: () => jsonFixture({ groups: [] }) },
-    { name: 'empty approval queue', method: 'GET', path: '/api/auth/queue', respond: () => jsonFixture([]) },
-    { name: 'empty approval history', method: 'GET', path: '/api/auth/history', respond: () => jsonFixture([]) },
+    { name: 'empty approval queue', method: 'GET', path: '/api/requests/queue', respond: () => jsonFixture([]) },
+    { name: 'empty approval history', method: 'GET', path: '/api/requests/history', respond: () => jsonFixture([]) },
     { name: 'empty work repositories', method: 'GET', path: '/api/repos', respond: () => jsonFixture([]) },
     { name: 'empty projects', method: 'GET', path: '/api/projects', respond: () => jsonFixture({ projects: [] }) },
     { name: 'empty sidebar order', method: 'GET', path: SIDEBAR_ORDER_PATH, respond: () => jsonFixture(EMPTY_SIDEBAR_ORDER_PREFERENCE) },
@@ -607,7 +607,7 @@ function issueDetailProjection({
     relationships: [],
     work_units: [],
     sessions: [],
-    auth_requests: [],
+    requests: [],
     associated_artifacts: [],
     detail_stage: stage,
     timeline_partial: timelinePartial ?? stage === 'initial',

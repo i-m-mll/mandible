@@ -9,7 +9,7 @@ import { runSupervisedCommand } from "../scripts/process-group-supervisor.mjs";
 it("requires the whole catalog to be classified and every release family to be available", () => {
   const fixtures = { bigConversation: "large", conversations: ["large"], projectKey: "project", umbrella: "umbrella", session: "session", briefing: "briefing", searchWord: "daemon", project: "project" } as any;
   const routes = [
-    "POST /api/timeline/project", "GET /api/graph", "GET /api/artifacts", "GET /api/artifacts/series", "GET /api/auth/queue",
+    "POST /api/timeline/project", "GET /api/graph", "GET /api/artifacts", "GET /api/artifacts/series", "GET /api/requests/queue",
     "GET /api/ledger/issues/:issueId/umbrella-status", "GET /api/sessions/:id/overview", "GET /api/briefings/:briefingId",
     "GET /api/conversations/sidebar", "GET /api/conversations/:id/structure", "GET /api/conversations/:id/blocks", "GET /api/work-units",
   ].map(key => {

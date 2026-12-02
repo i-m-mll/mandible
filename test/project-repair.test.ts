@@ -159,7 +159,7 @@ it.each(["spawn", "reminder", "artifact-source", "artifact-lineage", "work-unit"
     expected = "conversation_spawn_requests.request_json:placement";
   } else if (kind === "reminder") {
     createManagedReminder(db, parseManagedReminderCreateRequest({ schema: "mandible-reminder@1", project: source.id, message: "Keep digest", idempotency_key: "pin-reminder",
-      predicate: { kind: "auth_merge_count_gte", project: source.id, threshold: 1 } }), { userId: user.id, evidenceMethod: "api_token" });
+      predicate: { kind: "request_merge_count_gte", project: source.id, threshold: 1 } }), { userId: user.id, evidenceMethod: "api_token" });
     expected = "managed_task_revisions.payload_json:predicate";
   } else if (kind.startsWith("artifact")) {
     db.prepare("INSERT INTO artifact(id,identity_key,source_project_id,created_at,updated_at) VALUES ('artifact','pin',?,1,1)").run(source.id);
@@ -175,8 +175,8 @@ it.each(["spawn", "reminder", "artifact-source", "artifact-lineage", "work-unit"
     db.prepare("INSERT INTO work_units(id,issue_id,repo_id,state,created_at) VALUES ('unit','historical',?,'resolved',1)").run(source.project_key);
     expected = "work_units.repo_id:repository";
   } else {
-    db.prepare("INSERT INTO auth_requests(id,command,title,status,created_at,updated_at,expires_at,repo,target_repo_root) VALUES ('request','merge','Historical','completed',1,1,2,'unknown',?)").run(checkout.root);
-    expected = "auth_requests.target_repo_root:repository";
+    db.prepare("INSERT INTO requests(id,command,title,status,created_at,updated_at,expires_at,repo,target_repo_root) VALUES ('request','merge','Historical','completed',1,1,2,'unknown',?)").run(checkout.root);
+    expected = "requests.target_repo_root:repository";
   }
   const before = snapshot();
   expect(ok(await repairRegistry(db, { merge })).merge!.conflicts).toContainEqual(expect.objectContaining({ kind: "historical_reference", value: expected, count: 1 }));
@@ -200,7 +200,7 @@ it("pins Git custody without rewriting version identity or the logical owner", a
 
 it("keeps repair responsive while resolving unrelated historical repository paths", async () => {
   const { merge } = pair();
-  const insert = db.prepare(`INSERT INTO auth_requests(id,command,title,status,created_at,updated_at,expires_at,cwd)
+  const insert = db.prepare(`INSERT INTO requests(id,command,title,status,created_at,updated_at,expires_at,cwd)
     VALUES (?,'merge','Historical','completed',1,1,2,?)`);
   for (let index = 0; index < 25; index++) insert.run(`request-${index}`, path.join(root, `missing-${index}`));
   let last = performance.now(), longestTurnMs = 0, ticks = 0;
@@ -223,7 +223,7 @@ it("keeps repair responsive while resolving unrelated historical repository path
 it.each(["registry", "references", "schema"])("revalidates %s drift after external observation without holding a write lock", async changed => {
   const { source, merge } = pair();
   const missing = path.join(root, "pending-observation");
-  db.prepare(`INSERT INTO auth_requests(id,command,title,status,created_at,updated_at,expires_at,cwd)
+  db.prepare(`INSERT INTO requests(id,command,title,status,created_at,updated_at,expires_at,cwd)
     VALUES ('pending','merge','Historical','completed',1,1,2,?)`).run(missing);
   db.prepare("UPDATE ledger_projects SET project_key='' WHERE id=?").run(source.id);
   let signalStarted!: () => void, release!: () => void;
@@ -240,7 +240,7 @@ it.each(["registry", "references", "schema"])("revalidates %s drift after extern
     await Promise.race([started, pending.then(() => { throw new Error("Repair completed before observing its repository references"); })]);
     expect(db.inTransaction).toBe(false);
     if (changed === "registry") db.prepare("UPDATE ledger_projects SET display_name='Changed' WHERE id=?").run(source.id);
-    else if (changed === "references") db.prepare("UPDATE auth_requests SET cwd=? WHERE id='pending'").run(path.join(root, "different-checkout"));
+    else if (changed === "references") db.prepare("UPDATE requests SET cwd=? WHERE id='pending'").run(path.join(root, "different-checkout"));
     else db.exec("CREATE TABLE late_reference(scope TEXT REFERENCES ledger_projects(id) ON DELETE CASCADE)");
     const before = snapshot();
     release();

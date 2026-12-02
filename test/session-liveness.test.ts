@@ -176,11 +176,11 @@ describe("a Codex lock check that cannot complete", () => {
     seedCurrentPath(db, "conv", rollout);
     nativeCodexFailure(db, "conv", THREAD);
     const unit = db.prepare(
-      `INSERT INTO work_units (id, issue_id,repo_id,state, provider, assigned_session_id, worker_provider_session_id, auth_request_id,created_at)
+      `INSERT INTO work_units (id, issue_id,repo_id,state, provider, assigned_session_id, worker_provider_session_id, request_id,created_at)
        VALUES (?, 'issue-1','fixture',?, 'codex', ?, ?, ?,1)`,
     );
     unit.run("wu-held", "committed", THREAD, null, null);
-    unit.run("wu-merged", "resolved", null, THREAD, "auth-1");
+    unit.run("wu-merged", "resolved", null, THREAD, "request-1");
     db.prepare("UPDATE work_units SET assignment_target_json = ? WHERE id IN ('wu-held','wu-merged')")
       .run(JSON.stringify({ kind: "native", agent_ref: `agent:codex:${THREAD}` }));
     setDb(db);

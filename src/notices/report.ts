@@ -1,7 +1,7 @@
-import { FINALIZER_STEP_NAMES } from "../auth-queue.js";
-import { extractSuccessfulMergeCommitSha } from "../auth-signature-verification.js";
+import { FINALIZER_STEP_NAMES } from "../request-queue.js";
+import { extractSuccessfulMergeCommitSha } from "../request-signature-verification.js";
 import type { Db } from "../db.js";
-import type { AuthReturnCause } from "../types.js";
+import type { RequestReturnCause } from "../types.js";
 import type { IssueAccounting } from "../contracts.js";
 import { currentHolds } from "../landed-issues.js";
 import { shortRef } from "../entity-refs.js";
@@ -141,7 +141,7 @@ function leftOpen(db: Db, accountingJson: string | null): OutcomeReport["left_op
 
 type ReturnRow = { reason: string | null; review_submission_id: string | null; head_moved_from_sha: string | null; head_moved_to_sha: string | null };
 
-function returnCause(row: ReturnRow): AuthReturnCause {
+function returnCause(row: ReturnRow): RequestReturnCause {
   if (row.review_submission_id) return { kind: "review_submission", review_submission_id: row.review_submission_id };
   return { kind: "head_moved", from_sha: row.head_moved_from_sha!, to_sha: row.head_moved_to_sha };
 }
@@ -151,22 +151,22 @@ export function createOutcomeReporter(db: Db): OutcomeReporter {
   const requestQuery = db.prepare(
     `SELECT id, type, status, output, error, superseded_by_request_id, merge_finalizer_state, merge_finalized_at,
             issue_accounting_json
-     FROM auth_requests WHERE id = ?`,
+     FROM requests WHERE id = ?`,
   );
   const rejectionQuery = db.prepare(
-    `SELECT reason FROM auth_request_lifecycle_events
-     WHERE auth_request_id = ? AND event_type = 'rejected' ORDER BY revision DESC LIMIT 1`,
+    `SELECT reason FROM request_lifecycle_events
+     WHERE request_id = ? AND event_type = 'rejected' ORDER BY revision DESC LIMIT 1`,
   );
   const returnQuery = db.prepare(`SELECT reason, review_submission_id, head_moved_from_sha, head_moved_to_sha
-    FROM auth_request_lifecycle_events
-    WHERE auth_request_id = ? AND event_type = 'returned' ORDER BY revision DESC LIMIT 1`);
+    FROM request_lifecycle_events
+    WHERE request_id = ? AND event_type = 'returned' ORDER BY revision DESC LIMIT 1`);
   const actionsQuery = db.prepare(
     `SELECT a.kind, COALESCE(i.short_id, a.target_issue_ref) AS issue, a.state
-     FROM auth_request_actions a LEFT JOIN ledger_issues i ON i.id = a.target_issue_ref
-     WHERE a.auth_request_id = ? ORDER BY a.ordinal, a.staged_at, a.id`,
+     FROM request_actions a LEFT JOIN ledger_issues i ON i.id = a.target_issue_ref
+     WHERE a.request_id = ? ORDER BY a.ordinal, a.staged_at, a.id`,
   );
   const hooksQuery = db.prepare(
-    "SELECT hook_id, required, state, exit_code FROM auth_hook_executions WHERE auth_request_id = ?",
+    "SELECT hook_id, required, state, exit_code FROM request_hook_executions WHERE request_id = ?",
   );
 
   return (requestId) => {
@@ -181,7 +181,7 @@ export function createOutcomeReporter(db: Db): OutcomeReporter {
     else if (status === "returned") reason = returned?.reason ?? null;
     else if (status === "failed") reason = firstLine(request.error);
     else if (status === "superseded" && request.superseded_by_request_id) {
-      reason = shortRef(db, "auth_request", request.superseded_by_request_id);
+      reason = shortRef(db, "request", request.superseded_by_request_id);
     }
 
     const hooks = hooksQuery.all(request.id) as HookRow[];

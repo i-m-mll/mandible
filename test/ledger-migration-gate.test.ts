@@ -340,7 +340,7 @@ describe("ledger issue routes", () => {
     store.addIssueCheckpoint(child.id, {
       ...SYSTEM_ACTOR,
       kind: "closeout",
-      payload: { worker_status: "done", branch: "feature/child", auth_request: null },
+      payload: { worker_status: "done", branch: "feature/child", request: null },
       actor_type: "agent",
     });
     store.addComment(child.id, { ...SYSTEM_ACTOR, body: "Finished child", actor_type: "agent" });
@@ -348,11 +348,11 @@ describe("ledger issue routes", () => {
     store.addIssueBranch(child.id, "feature/child", "primary", SYSTEM_ACTOR);
     const now = Date.now();
     db.prepare(
-      `INSERT INTO auth_requests (
+      `INSERT INTO requests (
         id, type, command, title, repo, base_branch, head_branch,
         execution_mode, status, created_at, updated_at, expires_at, output
       ) VALUES (
-        'auth_pending', 'merge', 'git merge feature/child', 'Merge child',
+        'request_pending', 'merge', 'git merge feature/child', 'Merge child',
         ?, 'main', 'feature/child', 'daemon', 'pending', ?, ?, ?, ''
       )`,
     ).run(repoInfo.id, now, now, now + 60_000);
@@ -381,8 +381,8 @@ describe("ledger issue routes", () => {
           latest_closeout: { kind: "closeout" },
         },
       ],
-      auth_queue: {
-        pending_requests: [{ id: "auth_pending", head_branch: "feature/child" }],
+      request_queue: {
+        pending_requests: [{ id: "request_pending", head_branch: "feature/child" }],
       },
     });
     expect((response.body as { children: Array<{ body?: string }> }).children[0]).not.toHaveProperty("body");
@@ -422,7 +422,7 @@ describe("ledger issue routes", () => {
     store.addIssueCheckpoint(child.id, {
       ...SYSTEM_ACTOR,
       kind: "closeout",
-      payload: { worker_status: "done", branch: "feature/deep", auth_request: null },
+      payload: { worker_status: "done", branch: "feature/deep", request: null },
       actor_type: "agent",
     });
     store.addComment(child.id, { ...SYSTEM_ACTOR, body: "Deep child latest comment", actor_type: "agent" });
@@ -448,7 +448,7 @@ describe("ledger issue routes", () => {
           latest_comment: { body: "Deep child latest comment" },
           latest_closeout: { kind: "closeout" },
           issue_branches: [{ branch: "feature/deep" }],
-          auth_requests: [],
+          requests: [],
           relationships: expect.any(Array),
           sessions: expect.any(Array),
           work_units: expect.any(Array),

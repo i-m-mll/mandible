@@ -520,13 +520,13 @@ function readBriefingGroupHistory(
 ): BriefingGroupDisposition[] {
   if (!tableExists(db, "briefing_group_dispositions")) return [];
   const rows = db.prepare(`SELECT request_origin_json, id, kind, prior_base_bundle_id, proposal_bundle_id,
-      resulting_base_bundle_id, auth_request_id, merge_head_sha, created_at, tracked_snapshot_json
+      resulting_base_bundle_id, request_id, merge_head_sha, created_at, tracked_snapshot_json
     FROM briefing_group_dispositions WHERE group_id = ? ORDER BY created_at DESC, id DESC`)
     .all(groupId) as Array<{
       request_origin_json: string | null;
       id: string; kind: "promoted" | "dismissed"; prior_base_bundle_id: string | null;
       proposal_bundle_id: string; resulting_base_bundle_id: string | null;
-      auth_request_id: string | null; merge_head_sha: string | null; created_at: number; tracked_snapshot_json: string | null;
+      request_id: string | null; merge_head_sha: string | null; created_at: number; tracked_snapshot_json: string | null;
     }>;
   const mergeBound = rows.map((row): BriefingGroupDisposition => {
     const historical = historicalBundles(db, row.tracked_snapshot_json, viewer);
@@ -538,7 +538,7 @@ function readBriefingGroupHistory(
       proposal: historical(row.proposal_bundle_id),
       resulting_base: row.resulting_base_bundle_id === null
         ? null : historical(row.resulting_base_bundle_id),
-      auth_request_id: row.auth_request_id,
+      request_id: row.request_id,
       merge_head_sha: row.merge_head_sha,
       review_binding_digest: null,
       composition_run_id: null,
@@ -618,7 +618,7 @@ function readBriefingGroupHistory(
       prior_base: historical(row.expected_base_bundle_id),
       proposal: historical(row.proposal_bundle_id),
       resulting_base: historical(row.resulting_base_bundle_id),
-      auth_request_id: null,
+      request_id: null,
       merge_head_sha: null,
       review_binding_digest: row.binding_digest,
       composition_run_id: row.composition_run_id,
@@ -642,7 +642,7 @@ export type BriefingGroupPromotionInput = {
   groupRef: string;
   expectedBaseBundleRef: string;
   proposalBundleRef: string;
-  authRequestRef: string;
+  requestRef: string;
   mergeHeadSha: string;
 };
 
@@ -764,14 +764,14 @@ export function validateBriefingGroupPromotionCandidate(
   return { groupId, expectedBaseBundleId, proposalBundleId };
 }
 
-function resolveAuthRequestId(db: Db, authRequestRef: string): string {
-  const ref = authRequestRef.trim();
-  if (!ref) throw new BriefingStoreError("auth_request_ref must be nonblank");
-  if (!tableExists(db, "auth_requests")) {
+function resolveRequestId(db: Db, requestRef: string): string {
+  const ref = requestRef.trim();
+  if (!ref) throw new BriefingStoreError("request_ref must be nonblank");
+  if (!tableExists(db, "requests")) {
     throw new BriefingStoreError("Request schema is unavailable", 409,
       "promotion_authorization_unavailable");
   }
-  const resolved = resolveId(db, "auth_request", ref);
+  const resolved = resolveId(db, "request", ref);
   if (resolved.ok) return resolved.id;
   if (resolved.error === "ambiguous") throw new BriefingStoreError("Request reference is ambiguous", 409, "ambiguous_ref");
   throw new BriefingStoreError("Request not found", 404, "not_found");
@@ -779,17 +779,17 @@ function resolveAuthRequestId(db: Db, authRequestRef: string): string {
 
 function requirePromotionAuthorization(
   db: Db,
-  authRequestId: string,
+  requestId: string,
   input: { groupId: string; expectedBaseBundleId: string; proposalBundleId: string },
 ): void {
-  if (!tableExists(db, "auth_request_actions")) {
+  if (!tableExists(db, "request_actions")) {
     throw new BriefingStoreError("Request action schema is unavailable", 409,
       "promotion_authorization_unavailable");
   }
   const rows = db.prepare(
-    `SELECT state, payload FROM auth_request_actions
-     WHERE auth_request_id = ? AND kind = 'briefing_group_promote'`,
-  ).all(authRequestId) as Array<{ state: string; payload: string }>;
+    `SELECT state, payload FROM request_actions
+     WHERE request_id = ? AND kind = 'briefing_group_promote'`,
+  ).all(requestId) as Array<{ state: string; payload: string }>;
   const exact = rows.some((row) => {
     if (row.state !== "staged" && row.state !== "applied" && row.state !== "failed") return false;
     const payload = parseJsonObject(row.payload);
@@ -807,29 +807,29 @@ function requirePromotionAuthorization(
   }
 }
 
-function requireSuccessfulMergeConvergence(db: Db, authRequestId: string, mergeHeadSha: string): void {
+function requireSuccessfulMergeConvergence(db: Db, requestId: string, mergeHeadSha: string): void {
   if (!/^[0-9a-f]{40}$/i.test(mergeHeadSha)) {
     throw new BriefingStoreError("merge_head_sha must be one exact 40-character Git commit id");
   }
   const request = db.prepare(
-    "SELECT status, type, exit_code, merge_head_sha FROM auth_requests WHERE id = ?",
-  ).get(authRequestId) as {
+    "SELECT status, type, exit_code, merge_head_sha FROM requests WHERE id = ?",
+  ).get(requestId) as {
     status: string; type: string; exit_code: number | null; merge_head_sha: string | null;
   } | undefined;
   if (!request || request.status !== "completed" || request.type !== "merge" || request.exit_code !== 0) {
-    throw new BriefingStoreError("Request is not a completed successful merge", 409, "promotion_auth_not_successful");
+    throw new BriefingStoreError("Request is not a completed successful merge", 409, "promotion_request_not_successful");
   }
   if (request.merge_head_sha?.toLowerCase() !== mergeHeadSha.toLowerCase()) {
     throw new BriefingStoreError("Request merge head does not match the guarded transition", 409,
       "promotion_merge_head_drift");
   }
-  if (!tableExists(db, "auth_hook_executions")) {
+  if (!tableExists(db, "request_hook_executions")) {
     throw new BriefingStoreError("Request convergence schema is unavailable", 409,
       "promotion_convergence_unavailable");
   }
   const runs = db.prepare(
-    "SELECT state, required FROM auth_hook_executions WHERE auth_request_id = ?",
-  ).all(authRequestId) as Array<{ state: string; required: number }>;
+    "SELECT state, required FROM request_hook_executions WHERE request_id = ?",
+  ).all(requestId) as Array<{ state: string; required: number }>;
   if (runs.some((run) => run.state === "pending" || run.state === "running")
       || runs.some((run) => run.required === 1 && run.state !== "complete")) {
     throw new BriefingStoreError("Request convergence is not complete", 409,
@@ -846,15 +846,15 @@ export function promoteBriefingGroupProposal(
   const groupId = resolveGroupId(db, input.groupRef);
   const expectedBaseBundleId = resolveBundleId(db, input.expectedBaseBundleRef);
   const proposalBundleId = resolveBundleId(db, input.proposalBundleRef);
-  const authRequestId = resolveAuthRequestId(db, input.authRequestRef);
+  const requestId = resolveRequestId(db, input.requestRef);
   const mergeHeadSha = input.mergeHeadSha.trim().toLowerCase();
-  requirePromotionAuthorization(db, authRequestId, { groupId, expectedBaseBundleId, proposalBundleId });
-  requireSuccessfulMergeConvergence(db, authRequestId, mergeHeadSha);
+  requirePromotionAuthorization(db, requestId, { groupId, expectedBaseBundleId, proposalBundleId });
+  requireSuccessfulMergeConvergence(db, requestId, mergeHeadSha);
 
   const result = db.transaction(() => {
     const replay = db.prepare(`SELECT id, prior_base_bundle_id, merge_head_sha FROM briefing_group_dispositions
-      WHERE auth_request_id = ? AND group_id = ? AND proposal_bundle_id = ?`)
-      .get(authRequestId, groupId, proposalBundleId) as {
+      WHERE request_id = ? AND group_id = ? AND proposal_bundle_id = ?`)
+      .get(requestId, groupId, proposalBundleId) as {
         id: string; prior_base_bundle_id: string | null; merge_head_sha: string | null;
       } | undefined;
     const group = db.prepare("SELECT current_bundle_id FROM briefing_groups WHERE id = ?")
@@ -892,10 +892,10 @@ export function promoteBriefingGroupProposal(
       .run(proposalBundleId, now, groupId);
     db.prepare(`INSERT INTO briefing_group_dispositions (request_origin_json,
       id, group_id, kind, prior_base_bundle_id, proposal_bundle_id, resulting_base_bundle_id,
-      auth_request_id, merge_head_sha, created_at, tracked_snapshot_json
+      request_id, merge_head_sha, created_at, tracked_snapshot_json
     ) VALUES (?, ?, ?, 'promoted', ?, ?, ?, ?, ?, ?, ?)`)
       .run(requestOriginJson(), dispositionId, groupId, expectedBaseBundleId, proposalBundleId, proposalBundleId,
-        authRequestId, mergeHeadSha, now, snapshot);
+        requestId, mergeHeadSha, now, snapshot);
     return { dispositionId, changed: true };
   }).immediate();
   const group = readBriefingGroup(db, groupId, viewer);
@@ -1173,7 +1173,7 @@ export function configureBriefingGroup(
       && bundleId !== currentBundleId);
     const recordDismissal = db.prepare(`INSERT INTO briefing_group_dispositions (request_origin_json,
       id, group_id, kind, prior_base_bundle_id, proposal_bundle_id, resulting_base_bundle_id,
-      auth_request_id, merge_head_sha, created_at, tracked_snapshot_json
+      request_id, merge_head_sha, created_at, tracked_snapshot_json
     ) VALUES (?, ?, ?, 'dismissed', ?, ?, NULL, NULL, NULL, ?, ?)`);
     const reader = trackedBriefingReader(db);
     dismissed.forEach(bundleId => recordDismissal.run(requestOriginJson(), randomUUID(), groupId,

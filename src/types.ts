@@ -6,17 +6,17 @@ import type { RuntimeDeliveryReference } from "./runtime-handoff-proof.js";
 // the UI imports directly and is dependency-light, so it owns them; types.ts
 // re-exports so every existing `./types.js` import keeps resolving to ONE
 // definition instead of a copy that drifts without any compile error.
-import type { ProtectedRootDirtyAction } from "./auth-protected-root-dirty-action.js";
+import type { ProtectedRootDirtyAction } from "./request-protected-root-dirty-action.js";
 import type {
-  AuthRequestAction,
-  AuthDependencyProjection,
-  AuthDependencyReadiness,
-  AuthExecutionMode,
-  AuthRequestType,
-  AuthRequestActionInput,
-  AuthPublicationBlocker,
-  AuthChangeReport,
-  AuthOutputChunk,
+  RequestAction,
+  RequestDependencyProjection,
+  RequestDependencyReadiness,
+  RequestExecutionMode,
+  RequestType,
+  RequestActionInput,
+  RequestPublicationBlocker,
+  RequestChangeReport,
+  RequestOutputChunk,
   ArtifactRecord,
   ArtifactIdentitySourceKind,
   ArtifactBlobRecord,
@@ -41,15 +41,15 @@ import type {
   WorkUnit,
 } from "./contracts.js";
 export type {
-  AuthRequestAction,
-  AuthDependencyProjection,
-  AuthDependencyReadiness,
-  AuthExecutionMode,
-  AuthRequestType,
-  AuthRequestActionInput,
-  AuthPublicationBlocker,
-  AuthChangeReport,
-  AuthOutputChunk,
+  RequestAction,
+  RequestDependencyProjection,
+  RequestDependencyReadiness,
+  RequestExecutionMode,
+  RequestType,
+  RequestActionInput,
+  RequestPublicationBlocker,
+  RequestChangeReport,
+  RequestOutputChunk,
   ArtifactRecord,
   ArtifactIdentitySourceKind,
   ArtifactBlobRecord,
@@ -86,15 +86,15 @@ import type {
   AttributionReadProjection,
   ReadUserIdentity,
 } from "./identity/read-projection.js";
-import { AUTH_REQUEST_ACTION_KINDS, STORED_AUTH_REQUEST_ACTION_KINDS } from "./contracts.js";
+import { REQUEST_ACTION_KINDS, STORED_REQUEST_ACTION_KINDS } from "./contracts.js";
 import type {
   IssueAccounting,
   IssueStateFacts,
-  AuthRequestActionKind,
-  StoredAuthRequestActionKind,
-  AuthRequestActionState,
-  AuthRequestOutcome,
-  AuthRequestStatus,
+  RequestActionKind,
+  StoredRequestActionKind,
+  RequestActionState,
+  RequestOutcome,
+  RequestStatus,
 } from "./contracts.js";
 import type { SessionIdentityMismatch } from "./identity/session-mismatch.js";
 import type { AnthropicBillingPosture } from "./claude-lane-policy.js";
@@ -126,7 +126,7 @@ export interface HealthResponse {
   rebuild_failure?: RebuildFailure;
   // Bug: 645f8a8 — lifecycle-owned readiness. true only once the daemon has
   // finished the critical startup work that makes normal dashboard mutations
-  // (auth approve/reject, etc.) safe. A listening server can still report false.
+  // (request approve/reject, etc.) safe. A listening server can still report false.
   ready?: boolean;
   // Second readiness tier. false means the daemon is mutation-safe but its
   // first deferred startup reconciliation is still populating cached data.
@@ -221,21 +221,21 @@ export interface Session {
   children?: Session[];
 }
 
-// --- Auth types (P3) ---
+// --- Request types (P3) ---
 
 // Lifecycle status and terminal outcome are owned by contracts.ts, alongside
-// `computeAuthRequestOutcome`, which is the one mapping between them. Note
+// `computeRequestOutcome`, which is the one mapping between them. Note
 // "approved" is legacy — kept for DB backward compat; recovery converts it to
 // "executing". Outcome `null` means "still in lifecycle", so anything that
 // widens the status union must be classified in that function.
-export type { AuthRequestStatus, AuthRequestOutcome };
+export type { RequestStatus, RequestOutcome };
 // Owned by contracts.ts, which the UI imports directly. Re-exported here so the
 // daemon's existing `./types.js` imports keep working against one definition
 // rather than a second hand-maintained copy that drifts silently.
-export { AUTH_REQUEST_ACTION_KINDS, STORED_AUTH_REQUEST_ACTION_KINDS };
-export type { AuthRequestActionKind, AuthRequestActionState, StoredAuthRequestActionKind };
+export { REQUEST_ACTION_KINDS, STORED_REQUEST_ACTION_KINDS };
+export type { RequestActionKind, RequestActionState, StoredRequestActionKind };
 
-export interface AuthRequest {
+export interface MandibleRequest {
   space_publication_id?: string | null;
   id: string;
   session_id: string | null;
@@ -244,7 +244,7 @@ export interface AuthRequest {
   requester_credential_id?: string | null;
   approved_by_user_id: string | null;
   execution_evidence_id: string | null;
-  type: AuthRequestType;
+  type: RequestType;
   command: string;
   title: string;
   cwd: string | null;
@@ -253,7 +253,7 @@ export interface AuthRequest {
   commit_message: string | null;
   // Issue 7d64d8f — SHA-256 of the canonical change message bytes. Non-null
   // exactly when `commit_message` is an agent-authored canonical change
-  // message that cli/auth-merge.sh must use verbatim as the merge commit
+  // message that cli/request-land.sh must use verbatim as the merge commit
   // message. Null for legacy/free-form review text.
   commit_message_digest?: string | null;
   /**
@@ -265,7 +265,7 @@ export interface AuthRequest {
   /** Issue 8ae6b5f — where a protected-root dirty policy moved uncommitted work. */
   protected_root_dirty_action?: ProtectedRootDirtyAction | null;
   repo?: string;
-  publication_blocker?: AuthPublicationBlocker | null;
+  publication_blocker?: RequestPublicationBlocker | null;
   base_branch?: string;
   head_branch?: string;
   merge_head_sha?: string | null;
@@ -285,9 +285,9 @@ export interface AuthRequest {
   // Issue 75f52ac — per-step durable state for the background finalizer queue.
   // JSON object keyed by step name: { [step]: { state, attempts, error?, at } }.
   // Null until Stage 3 finalizers run; lets crash recovery resume mid-queue and
-  // surfaces failed steps in the auth:finalized payload and detail views.
+  // surfaces failed steps in the request:finalized payload and detail views.
   merge_finalizer_state?: string | null;
-  change_report?: AuthChangeReport | null;
+  change_report?: RequestChangeReport | null;
   files_changed?: number;
   additions?: number;
   deletions?: number;
@@ -299,9 +299,9 @@ export interface AuthRequest {
   /** @deprecated Legacy close-on-merge issue list. Use issue_closures. */
   issues?: string[] | null;
   depends_on_ids?: string[];
-  dependencies?: AuthDependencyProjection[];
-  execution_mode: AuthExecutionMode;
-  status: AuthRequestStatus;
+  dependencies?: RequestDependencyProjection[];
+  execution_mode: RequestExecutionMode;
+  status: RequestStatus;
   /** Issue cc8fe29 — why a `failed` execution failed, derived from its recorded error. */
   failure_reason?: string | null;
   created_at: number;
@@ -321,11 +321,11 @@ export interface AuthRequest {
   custody_work_unit_id?: string | null;
 }
 
-export type AuthRequestLifecycleEventType =
+export type RequestLifecycleEventType =
   | "legacy_snapshot" | "submitted" | "revised" | "approved" | "executing"
   | "rejected" | "returned" | "withdrawn" | "superseded" | "needs_rebase" | "expired" | "completed" | "failed";
 
-export interface AuthLifecycleActor {
+export interface RequestLifecycleActor {
   user_id: string;
   evidence_method: string;
   evidence_id?: string | null;
@@ -344,19 +344,19 @@ export interface AuthLifecycleActor {
  * submission, or its head branch moved off the reviewed head (`to_sha` null
  * when the branch no longer exists).
  */
-export type AuthReturnCause =
+export type RequestReturnCause =
   | { kind: "review_submission"; review_submission_id: string }
   | { kind: "head_moved"; from_sha: string; to_sha: string | null };
 
-export interface AuthRequestLifecycleEvent {
+export interface RequestLifecycleEvent {
   request_origin_json?: string | null;
   request_origin?: import("./request-origin.js").RequestOrigin | null;
   id: string;
-  auth_request_id: string;
+  request_id: string;
   revision: number;
-  event_type: AuthRequestLifecycleEventType;
-  prior_status: AuthRequestStatus | null;
-  next_status: AuthRequestStatus;
+  event_type: RequestLifecycleEventType;
+  prior_status: RequestStatus | null;
+  next_status: RequestStatus;
   snapshot_json: string;
   snapshot_sha256: string;
   prior_snapshot_json: string | null;
@@ -369,7 +369,7 @@ export interface AuthRequestLifecycleEvent {
   related_request_id: string | null;
   review_submission_id?: string | null;
   /** Present exactly on a `returned` event. */
-  return_cause?: AuthReturnCause;
+  return_cause?: RequestReturnCause;
   custody_work_unit_id: string | null;
   custody_generation: number | null;
   authority_path: string | null;
@@ -377,24 +377,24 @@ export interface AuthRequestLifecycleEvent {
 }
 
 /**
- * Projected auth-request shape for list surfaces (history sidebar).
+ * Projected request shape for list surfaces (history sidebar).
  *
  * Omits the unbounded body blobs (`diff_summary`, `spec_content`, `output`)
  * so a 50–200 row list does not serialize megabytes of diff/spec/console text
- * on the main thread. The detail route (`GET /api/auth/request/:id`) still
+ * on the main thread. The detail route (`GET /api/requests/:id`) still
  * returns the full body, which the UI fetches on selection. `action_count`
  * is resolved in a single batched query rather than per-row.
  */
-export type AuthRequestSummary = Omit<
-  AuthRequest,
+export type RequestSummary = Omit<
+  MandibleRequest,
   "diff_summary" | "spec_content" | "narrative" | "output" | "change_report"
 > & { action_count: number };
 
-export interface AuthRequestInput {
+export interface RequestInput {
   narrative?: string;
   space_publication_id?: string | null;
   session_id?: string | null;
-  type?: AuthRequestType;
+  type?: RequestType;
   command: string;
   title: string;
   cwd?: string | null;
@@ -416,7 +416,7 @@ export interface AuthRequestInput {
   head_branch?: string;
   merge_head_sha?: string | null;
   /** Route-owned immutable report; never accepted from request callers. */
-  change_report?: AuthChangeReport | null;
+  change_report?: RequestChangeReport | null;
   /**
    * Issue 8ae6b5f — what an explicit protected-root dirty policy did before a
    * merge submission. Validated by the route; stored on the request.
@@ -429,11 +429,11 @@ export interface AuthRequestInput {
   issue_references?: string[] | null;
   issue_closures?: string[] | null;
   depends_on_ids?: string[];
-  execution_mode?: AuthExecutionMode;
+  execution_mode?: RequestExecutionMode;
   target_repo_root?: string | null;
   /** Issue 672154b — the submitter asks for human approval on an unprotected target. */
   approval_required?: boolean;
-  actions?: AuthRequestActionInput[];
+  actions?: RequestActionInput[];
   /** Verified request-boundary provenance; route-owned, never caller-authored. */
   requester_evidence_method?: string | null;
   requester_credential_id?: string | null;
@@ -500,7 +500,7 @@ export interface IssueRepoSummary {
   repo_name: string;
   repo_root: string;
   // Issue 3d85f43: the canonical project key (when this summary is ledger-backed),
-  // so the repo filter and auth-list alias lookup round-trip the key the issue
+  // so the repo filter and request-list alias lookup round-trip the key the issue
   // detail surface and /r/issue redirect emit. Optional: scanner-only summaries
   // omit it.
   project_key?: string;
@@ -525,7 +525,7 @@ export type TimelineEventKind =
   | "issue_state"
   | "label"
   | "commit"
-  | "auth_request"
+  | "request"
   | "session"
   | "work_unit";
 export type TimelineRowOccurrenceKind = "root" | "promoted_root" | "explicit_root" | "transient" | "member";
@@ -991,7 +991,7 @@ export type GraphNodeType =
   | "work_unit"
   | "session"
   | "conversation"
-  | "auth_request"
+  | "request"
   | "branch"
   | "commit"
   | "preset"
@@ -1011,12 +1011,12 @@ export type GraphNodeType =
 export type GraphEdgeType =
   | "session_issue"
   | "session_parent"
-  | "auth_issue"
+  | "request_issue"
   | "umbrella_child"
   | "repo_contains_issue"
   | "issue_has_work_unit"
   | "work_unit_uses_branch"
-  | "auth_request_references_issue"
+  | "request_references_issue"
   | "provider_emitted_manifest"
   | "manifest_declares"
   | "manifest_references_artifact"
@@ -1033,7 +1033,7 @@ export type GraphEdgeType =
   | (string & {});
 
 export type GraphEdgeClass = "provenance" | "lifecycle" | "semantic" | "provider" | (string & {});
-export type GraphActionKind = "navigate" | "preview" | "validate" | "ingest" | "compute" | "auth_request" | (string & {});
+export type GraphActionKind = "navigate" | "preview" | "validate" | "ingest" | "compute" | "request" | (string & {});
 export type GraphEndpointPolicy = "strict" | "include-context";
 export type GraphLayoutStrategy = "structured" | "explore";
 
@@ -1042,7 +1042,7 @@ export interface GraphAction {
   label: string;
   kind: GraphActionKind;
   target?: string;
-  requires_auth?: boolean;
+  requires_request?: boolean;
   disabled?: boolean;
   description?: string;
 }
@@ -1099,7 +1099,7 @@ export interface GraphSpec {
     status: {
       issue?: string[];
       session?: string[];
-      auth_request?: string[];
+      request?: string[];
       work_unit?: string[];
       artifact?: string[];
       provider?: string[];
@@ -1181,7 +1181,7 @@ export interface GraphQueryParams {
   spec?: GraphSpec;
   repo?: string;       // filter by repo name/id
   repos?: string[];    // multi-select repo filter values
-  branch?: string;     // filter by branch name (sessions and auth_requests)
+  branch?: string;     // filter by branch name (sessions and requests)
   branches?: string[]; // multi-select branch filter values
   since?: string;      // ISO timestamp or relative like "3d", "1w", "2h"
   limit?: number;      // max nodes to return (default 120)
@@ -1390,12 +1390,12 @@ export interface WebhookEventRow {
   delivered_to: string | null;
 }
 
-// --- Auth hook types (Bug: 4afab83) ---
+// --- Request hook types (Bug: 4afab83) ---
 
-export interface AuthHook {
+export interface RequestHook {
   id: string;
   repo_pattern: string;        // glob pattern matching repo name, or "*" for all repos
-  auth_type: AuthRequestType;  // which auth action type triggers this hook
+  request_type: RequestType;  // which request action type triggers this hook
   command: string;             // shell command to run in the repo directory
   label: string;               // human-readable description
   enabled: boolean;
@@ -1412,9 +1412,9 @@ export interface AuthHook {
   updated_at: number;
 }
 
-export interface AuthHookInput {
+export interface RequestHookInput {
   repo_pattern: string;
-  auth_type: AuthRequestType;
+  request_type: RequestType;
   command: string;
   label: string;
   enabled?: boolean;
@@ -1422,7 +1422,7 @@ export interface AuthHookInput {
   required?: boolean;
 }
 
-export interface AuthHookExecutionResult {
+export interface RequestHookExecutionResult {
   hook_id: string;
   label: string;
   exit_code: number | null;
@@ -1440,9 +1440,9 @@ export interface AuthHookExecutionResult {
  * attempt budget is exhausted; before that a failed attempt returns the row to
  * `pending` so a later sweep reruns the hook command — never the merge.
  */
-export type AuthHookRunState = "pending" | "running" | "complete" | "failed" | "retired";
+export type RequestHookRunState = "pending" | "running" | "complete" | "failed" | "retired";
 
-export interface AuthHookRunAttempt {
+export interface RequestHookRunAttempt {
   attempt: number;
   started_at: number;
   finished_at: number;
@@ -1451,9 +1451,9 @@ export interface AuthHookRunAttempt {
   outcome: "ok" | "failed" | "timeout" | "spawn_error" | "interrupted";
 }
 
-export interface AuthHookRun {
+export interface RequestHookRun {
   id: string;
-  auth_request_id: string;
+  request_id: string;
   hook_id: string;
   hook_label: string;
   /** Command bytes snapshotted when execution began; retries rerun exactly these. */
@@ -1463,12 +1463,12 @@ export interface AuthHookRun {
   runtime_delivery: RuntimeDeliveryReference | null;
   position: number;
   required: boolean;
-  state: AuthHookRunState;
+  state: RequestHookRunState;
   attempts: number;
   max_attempts: number;
   exit_code: number | null;
   output: string;
-  attempt_history: AuthHookRunAttempt[];
+  attempt_history: RequestHookRunAttempt[];
   started_at: number | null;
   finished_at: number | null;
   created_at: number;
@@ -1476,12 +1476,12 @@ export interface AuthHookRun {
 }
 
 /** Issue 27241e6 — convergence state of one merged request. */
-export type AuthConvergenceState = "none" | "complete" | "pending" | "failed";
+export type RequestConvergenceState = "none" | "complete" | "pending" | "failed";
 
-export interface AuthConvergenceHookSummary {
+export interface RequestConvergenceHookSummary {
   hook_id: string;
   label: string;
-  state: AuthHookRunState;
+  state: RequestHookRunState;
   required: boolean;
   attempts: number;
   max_attempts: number;
@@ -1493,16 +1493,16 @@ export interface AuthConvergenceHookSummary {
   finished_at: number | null;
 }
 
-export interface AuthConvergence {
-  state: AuthConvergenceState;
-  hooks: AuthConvergenceHookSummary[];
-  runtime_verification?: AuthRuntimeVerification;
+export interface RequestConvergence {
+  state: RequestConvergenceState;
+  hooks: RequestConvergenceHookSummary[];
+  runtime_verification?: RequestRuntimeVerification;
   /** A later self-update's verified go-live contains this merge; it stands in for this request's own rebuild. */
-  superseded_by?: AuthGoLiveSupersession;
+  superseded_by?: RequestGoLiveSupersession;
 }
 
 /** Issue 077f152 — the later verified go-live that made this request's merge live. */
-export interface AuthGoLiveSupersession {
+export interface RequestGoLiveSupersession {
   successor_request_id: string;
   merge_sha: string;
   successor_merge_sha: string;
@@ -1510,19 +1510,19 @@ export interface AuthGoLiveSupersession {
 }
 
 /** The supersession of one request, with the withheld actions it settled. */
-export interface AuthGoLiveSupersessionReport extends AuthGoLiveSupersession {
-  settled: Array<Pick<AuthRequestAction, "id" | "kind" | "target_issue_ref" | "state" | "outcome_detail">>;
+export interface RequestGoLiveSupersessionReport extends RequestGoLiveSupersession {
+  settled: Array<Pick<RequestAction, "id" | "kind" | "target_issue_ref" | "state" | "outcome_detail">>;
 }
 
-export interface AuthRuntimeVerification {
+export interface RequestRuntimeVerification {
   phase: 'verification-pending';
   code: string;
   reason: string;
 }
 
-export interface AuthHookAlert {
+export interface RequestHookAlert {
   id: string;
-  auth_request_id: string;
+  request_id: string;
   hook_id: string;
   hook_label: string;
   session_id: string | null;

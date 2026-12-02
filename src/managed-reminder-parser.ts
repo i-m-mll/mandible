@@ -86,7 +86,7 @@ export function parseManagedReminderCreateRequest(body: unknown): ManagedReminde
   } else if (kind === "issue_closed") {
     rejectUnknown(predicate, ["kind", "issue"], "predicate");
     parsedPredicate = { kind, issue: nonEmptyString(predicate.issue, "predicate.issue") };
-  } else if (kind === "auth_merge_count_gte") {
+  } else if (kind === "request_merge_count_gte") {
     rejectUnknown(
       predicate,
       ["kind", "project", "base_branch", "canonical_message", "threshold"],
@@ -107,7 +107,7 @@ export function parseManagedReminderCreateRequest(body: unknown): ManagedReminde
     };
   } else {
     throw new ManagedReminderValidationError(
-      "predicate.kind must be one of: at, issue_closed, auth_merge_count_gte",
+      "predicate.kind must be one of: at, issue_closed, request_merge_count_gte",
     );
   }
   return {
@@ -124,7 +124,7 @@ export function canonicalReminderPayloadJson(payload: ManagedReminderPayload): s
   const predicate: Record<string, unknown> = { kind: payload.predicate.kind };
   if (payload.predicate.kind === "at") predicate.at = payload.predicate.at;
   if (payload.predicate.kind === "issue_closed") predicate.issue_id = payload.predicate.issue_id;
-  if (payload.predicate.kind === "auth_merge_count_gte") {
+  if (payload.predicate.kind === "request_merge_count_gte") {
     predicate.project_id = payload.predicate.project_id;
     if (payload.predicate.base_branch !== undefined) predicate.base_branch = payload.predicate.base_branch;
     if (payload.predicate.canonical_message !== undefined) {

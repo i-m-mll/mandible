@@ -20,7 +20,7 @@ import {
   type OperationalLogStore,
 } from "./operational-log-db.js";
 import { allowsOperationalMutations, resolveInstanceInfo } from "./instance-policy.js";
-import { AuthQueue } from "./auth-queue.js";
+import { RequestQueue } from "./request-queue.js";
 import { runCandidateAcceptance } from "./candidate-acceptance.js";
 import { NavMetadataEnricher } from "./nav-enrichment.js";
 import { SessionRegistry } from "./registry.js";
@@ -41,7 +41,7 @@ import {
   writePidFile,
 } from "./lifecycle.js";
 import { registerSessionRoutes } from "./routes/sessions.js";
-import { registerAuthRoutes } from "./routes/auth.js";
+import { registerRequestRoutes } from "./routes/request.js";
 import { registerNoticeRoutes } from "./routes/notices.js";
 import { DEFAULT_WAKE_ENVIRONMENT } from "./notices/wake/environment.js";
 import { WAKE_EXECUTORS } from "./notices/wake/executors.js";
@@ -77,7 +77,7 @@ import { registerWebhookRoutes } from "./routes/webhooks.js";
 import { SessionManager } from "./session-manager.js";
 import { registerBackupRoutes } from "./routes/backup.js";
 import { MetadataBackupService } from "./metadata-backup-service.js";
-import { registerAuthHookRoutes } from "./routes/auth-hooks.js";
+import { registerRequestHookRoutes } from "./routes/request-hooks.js";
 import { registerTimelineRoutes } from "./routes/timeline.js";
 import { workerLedgerReaderPool } from "./ledger-reads/index.js";
 import { registerSpacesRoutes } from "./routes/spaces.js";
@@ -185,7 +185,7 @@ export async function startDaemon(options: StartOptions = {}): Promise<DaemonHan
   // Bug: 645f8a8 — arm the readiness gate before any startup work. Health
   // reports ready:false from the moment the listener accepts connections until
   // critical init completes below, so a page loaded mid-startup keeps the
-  // splash up and auth/dashboard mutations are blocked.
+  // splash up and request/dashboard mutations are blocked.
   setDaemonReady(false);
   setDaemonWarm(false);
   startupInfo = null;
@@ -297,7 +297,7 @@ export async function startDaemon(options: StartOptions = {}): Promise<DaemonHan
       logger("warn", "preview_approval_key_enrollment_failed", { error: String(error) });
     });
   }
-  const authQueue = new AuthQueue({
+  const requestQueue = new RequestQueue({
     operatorSigning,
     backgroundMaintenance: operationalMutationsAllowed,
     allowExternalEffects: operationalMutationsAllowed,
@@ -309,8 +309,8 @@ export async function startDaemon(options: StartOptions = {}): Promise<DaemonHan
     outcomeReporter: createOutcomeReporter(db),
   });
   const allowTrackedReviewRetention = operationalMutationsAllowed && instance.allowed_effects.includes("files:production");
-  registerAuthRoutes(router, authQueue, ledgerReader, allowTrackedReviewRetention);
-  registerNoticeRoutes(router, authQueue.notices!, db, { reconciler: wakeReconciler });
+  registerRequestRoutes(router, requestQueue, ledgerReader, allowTrackedReviewRetention);
+  registerNoticeRoutes(router, requestQueue.notices!, db, { reconciler: wakeReconciler });
   const repoScanner = registerRepoRoutes(router, new RepoScanner({
     config_path: instance.role === "preview"
       ? path.join(instance.preview_root!, "work", "repos.json")
@@ -388,11 +388,11 @@ export async function startDaemon(options: StartOptions = {}): Promise<DaemonHan
     },
     logger,
   });
-  registerDefaultConversationControllers(conversationControl, authQueue.notices!);
+  registerDefaultConversationControllers(conversationControl, requestQueue.notices!);
   // Bug: f3dbb3e — late-bind sessionManager into issue route deps for canonical liveness
   issueDeps.sessionManager = sessionManager;
   issueDeps.conversationControl = conversationControl;
-  registerWorkUnitRoutes(router, sessionManager, logger, { authQueue });
+  registerWorkUnitRoutes(router, sessionManager, logger, { requestQueue });
   raiseOpenUserNotifications(db);
   registerNotificationRoutes(router, db);
   registerDashboardRoutes(router, db);
@@ -400,15 +400,15 @@ export async function startDaemon(options: StartOptions = {}): Promise<DaemonHan
   registerConsoleRoutes(router, sessionManager);
   registerConversationSpawnRoutes(router, db, conversationControl);
   registerHookRoutes(router);
-  // Bug: 4afab83 — auth hooks CRUD routes
-  registerAuthHookRoutes(router);
+  // Bug: 4afab83 — request hooks CRUD routes
+  registerRequestHookRoutes(router);
   // Bug: 9f66ad9 — webhook ingestion endpoint with session routing
   registerWebhookRoutes(router, sessionManager);
   registerTimelineRoutes(router, ledgerReader);
   registerSpacesRoutes(router);
   // Issue: ce22a3a — briefing ingestion, review queue, and decision routes
   registerBriefingRoutes(router, db, ledgerReader, operatorSigning, allowTrackedReviewRetention);
-  registerBriefingConversionRequests(router, db, authQueue);
+  registerBriefingConversionRequests(router, db, requestQueue);
   // Issue: ce83a84 — human-only agent dispatch (preview, dispatch, events)
   registerAgentDispatchRoutes(router, db);
   // Issue: 0bc2279 — executor task inventory (registered-publisher POST, read projection)
@@ -453,8 +453,8 @@ export async function startDaemon(options: StartOptions = {}): Promise<DaemonHan
     db, sse, logger, version, router,
     startupEpoch,
     getStartupInfo: () => startupInfo,
-    isRebuilding: () => authQueue.isShuttingDown,
-    getRebuildFailure: () => authQueue.rebuildFailure,
+    isRebuilding: () => requestQueue.isShuttingDown,
+    getRebuildFailure: () => requestQueue.rebuildFailure,
     // Bug: 645f8a8 — report lifecycle-owned readiness in health.
     isReady: () => isDaemonReady(),
     isWarm: () => isDaemonWarm(),
@@ -611,7 +611,7 @@ export async function startDaemon(options: StartOptions = {}): Promise<DaemonHan
   // Bug: 645f8a8 — critical startup work is complete: the server is listening,
   // routes are registered, the DB is open, the pid file is written, the session
   // manager has initialized. Normal dashboard
-  // mutations (auth approve/reject, etc.) are now safe. Flip the readiness gate
+  // mutations (request approve/reject, etc.) are now safe. Flip the readiness gate
   // so health reports ready:true and the UI can drop the splash / re-enable
   // mutation controls. Deferred background scans (issue scan, session
   // discovery) run after this point and intentionally do NOT gate readiness.
@@ -681,7 +681,7 @@ export async function startDaemon(options: StartOptions = {}): Promise<DaemonHan
       const usable = keys.some((key) => key.state === "usable");
       if (!usable) {
         logger("warn", keys.length === 0 ? "approval_key_not_enrolled" : "approval_key_unusable", {
-          subsystem: "auth",
+          subsystem: "request",
           states: keys.map((key) => ({ fingerprint: key.credential.fingerprint, state: key.state, detail: key.detail })),
         });
       }
@@ -731,7 +731,7 @@ export async function startDaemon(options: StartOptions = {}): Promise<DaemonHan
     : { stop: () => undefined };
 
   const closeOwned = async () => {
-    const authorityDrain = authQueue.dispose();
+    const authorityDrain = requestQueue.dispose();
     void authorityDrain.catch(() => undefined);
     const ledgerWarmDrain = ledgerWarmTimer?.stop();
     protectedBranchGuard?.stop();

@@ -1,7 +1,7 @@
 import { copyFileSync, mkdtempSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import type { ApprovalCaller, AuthQueue } from "../../src/auth-queue.js";
+import type { ApprovalCaller, RequestQueue } from "../../src/request-queue.js";
 import type { Db } from "../../src/db.js";
 import { OperatorSigningAuthority } from "../../src/operator-signing/authority.js";
 import type { KeyState, KeyStatus, OperatorSigner, SignOutcome, SignRequest } from "../../src/operator-signing/signer.js";
@@ -49,7 +49,7 @@ export function operatorCaller(userId: string): ApprovalCaller {
 }
 
 /** Approve as the operator, giving a queue built without a signer the fixture's software signer with an enrolled key. */
-export async function approveAsFixtureOperator(queue: AuthQueue, id: string, userId?: string): ReturnType<AuthQueue["approveAsOperator"]> {
+export async function approveAsFixtureOperator(queue: RequestQueue, id: string, userId?: string): ReturnType<RequestQueue["approveAsOperator"]> {
   const internals = queue as unknown as { db: Db; operatorSigning: OperatorSigningAuthority | null };
   internals.operatorSigning ??= await enrolledFixtureSigning(internals.db);
   return queue.approveAsOperator(id, operatorCaller(userId ?? getOperator(internals.db)!.id), queue.lifecycleRevision(id)!);

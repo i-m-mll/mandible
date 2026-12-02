@@ -40,7 +40,7 @@ import { startDaemon } from "../src/index.js";
 import { checkHealth } from "../src/lifecycle.js";
 import { testRuntimeRoot } from "./helpers/runtime-isolation.js";
 import {
-  builtinAuthHooks,
+  builtinRequestHooks,
   FLOOR_FIXTURE,
   metaRows,
   schemaVersion,
@@ -78,7 +78,7 @@ describe("floor to head", () => {
       expect(tableInfo(migrated)).toEqual(tableInfo(fresh));
       expect(metaRows(migrated)).toEqual(metaRows(fresh));
       expect(settingsRows(migrated)).toEqual(settingsRows(fresh));
-      expect(builtinAuthHooks(migrated)).toEqual(builtinAuthHooks(fresh));
+      expect(builtinRequestHooks(migrated)).toEqual(builtinRequestHooks(fresh));
       expect(seededUsers(migrated)).toEqual(seededUsers(fresh));
     } finally {
       migrated.close();

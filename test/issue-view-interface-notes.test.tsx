@@ -53,7 +53,7 @@ function detail(): LedgerIssueDetailProjection {
       { id: 'issue-1:body', kind: 'body', ordinal: 0, body: 'Body', author, source: 'mandible', created_at: 1, updated_at: 1 },
       { ...comment, kind: 'comment', comment_id: 'comment-1' },
     ],
-    relationships: [], work_units: [], sessions: [], auth_requests: [],
+    relationships: [], work_units: [], sessions: [], requests: [],
   };
 }
 

@@ -13,9 +13,9 @@ const db = new Database(process.env.MANDIBLE_DB || path.join(process.env.MANDIBL
 let selection;
 let canonicalRequestId;
 try {
-  const requests = db.prepare('SELECT * FROM auth_requests WHERE id = ? OR id LIKE ?').all(requestId, `${requestId}%`);
+  const requests = db.prepare('SELECT * FROM requests WHERE id = ? OR id LIKE ?').all(requestId, `${requestId}%`);
   const request = requests[0];
-  const rows = db.prepare('SELECT * FROM auth_candidate_acceptances WHERE id = ? OR id LIKE ?').all(acceptanceId, `${acceptanceId}%`);
+  const rows = db.prepare('SELECT * FROM request_candidate_acceptances WHERE id = ? OR id LIKE ?').all(acceptanceId, `${acceptanceId}%`);
   if (requests.length !== 1 || !['pending', 'failed'].includes(request.status) || rows.length !== 1) throw new Error('Selection requires an exact mutable request and an unambiguous acceptance.');
   canonicalRequestId = request.id;
   const row = rows[0];

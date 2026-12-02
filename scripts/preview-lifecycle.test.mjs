@@ -229,7 +229,7 @@ async function launchFixture() {
   git(['add', '.']); git(['commit', '-m', 'fixture']); git(['checkout', '-b', 'feature/owned-fixture']);
   const sourceDb = path.join(base, 'source.db'); const source = new SqliteDatabase(sourceDb); source.exec('CREATE TABLE settings(key TEXT PRIMARY KEY,value TEXT)'); source.close();
   const ledger = new SqliteDatabase(path.join(home, 'mandible.db'));
-  ledger.exec('CREATE TABLE auth_requests(id TEXT, type TEXT, status TEXT, head_branch TEXT, target_repo_root TEXT, cwd TEXT)');
+  ledger.exec('CREATE TABLE requests(id TEXT, type TEXT, status TEXT, head_branch TEXT, target_repo_root TEXT, cwd TEXT)');
   let routes = new Map();
   const gateway = http.createServer(async (req, res) => {
     const [, id, ...parts] = req.url.split('/'); const backend = routes.get(id);
@@ -540,7 +540,7 @@ test('a launched preview is running, and kept for its request, whatever the loca
     const launched = await main({ ...fixture.options, cwd });
     const idle = new Date(Date.now() - 3 * 60 * 60 * 1000);
     fs.utimesSync(path.join(launched.previewRoot, 'last-interaction'), idle, idle);
-    fixture.ledger.prepare("INSERT INTO auth_requests VALUES ('request', 'merge', 'pending', ?, ?, ?)").run(launched.branch, cwd, cwd);
+    fixture.ledger.prepare("INSERT INTO requests VALUES ('request', 'merge', 'pending', ?, ?, ?)").run(launched.branch, cwd, cwd);
     const script = `const [root, ledger, discard, retention, sqlite] = process.argv.slice(-5);
       const { inspectPreview } = await import(discard); const { retainPreview } = await import(retention); const { default: Database } = await import(sqlite);
       const preview = inspectPreview(root); const { keep, rule } = retainPreview(preview, new Database(ledger, { readonly: true }));

@@ -38,7 +38,7 @@ bash "${MANDIBLE_CLI_DIR}/issue.sh" triage --repo /mounted/repo --json --limit 2
 bash "${MANDIBLE_CLI_DIR}/conversations.sh" list --json --limit 20
 bash "${MANDIBLE_CLI_DIR}/conversations.sh" blocks <session-id> --json
 bash "${MANDIBLE_CLI_DIR}/issue.sh" new -t "Title" -m "Rendered Markdown body" --label feature
-bash "${MANDIBLE_CLI_DIR}/auth-request.sh" merge feature/name --title "Merge feature/name" --issue abc1234
+bash "${MANDIBLE_CLI_DIR}/request.sh" merge feature/name --title "Merge feature/name" --issue abc1234
 ```
 
 Run commands from the target repo cwd when the CLI needs repo inference. If that

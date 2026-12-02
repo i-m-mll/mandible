@@ -14,11 +14,11 @@ import fs from "node:fs";
 import path from "node:path";
 import { promisify } from "node:util";
 import type { Db } from "./db.js";
-import { authGitEnv } from "./auth-context.js";
+import { requestGitEnv } from "./request-context.js";
 import { describeHolds, type AccountedIssue, type ClosureReason, type IssueAccounting } from "./contracts.js";
 import { protectedBranchNames } from "./protected-branches.js";
 import { observeRepoIdentities, requestRepoMatcher, type RequestRepoScope } from "./repo-identity.js";
-import { isUnbornBase } from "./auth-context.js";
+import { isUnbornBase } from "./request-context.js";
 
 export type { AccountedIssue, IssueAccounting };
 
@@ -76,7 +76,7 @@ interface UnitRow {
 
 async function git(root: string, args: string[]): Promise<string> {
   const { stdout } = await execFileAsync("git", args, {
-    cwd: root, env: authGitEnv(), encoding: "utf8", timeout: GIT_TIMEOUT_MS, maxBuffer: 64 * 1024 * 1024,
+    cwd: root, env: requestGitEnv(), encoding: "utf8", timeout: GIT_TIMEOUT_MS, maxBuffer: 64 * 1024 * 1024,
   });
   return String(stdout);
 }
@@ -185,7 +185,7 @@ export async function accountLandedIssues(db: Db, input: LandedScanInput): Promi
     if (landed.has(sha)) return Promise.resolve(true);
     if (!contained.has(sha)) {
       contained.set(sha, execFileAsync("git", ["merge-base", "--is-ancestor", sha, input.headSha], {
-        cwd: input.gitRoot, env: authGitEnv(), timeout: GIT_TIMEOUT_MS,
+        cwd: input.gitRoot, env: requestGitEnv(), timeout: GIT_TIMEOUT_MS,
       }).then(() => true, async (error: { code?: unknown }) => {
         if (error.code === 1) return false;
         if (!(await commitExists(input.gitRoot, sha))) return false;
@@ -425,7 +425,7 @@ export async function triageLandedOpen(db: Db, projectId: string): Promise<Lande
   ).all(projectId) as TriageIssueRow[];
   const units = db.prepare(
     `SELECT wu.ledger_issue_id, wu.state, wu.landed_commit,
-            (SELECT r.base_branch FROM auth_requests r WHERE r.id = wu.auth_request_id AND r.type = 'merge' AND r.status = 'completed') AS request_base
+            (SELECT r.base_branch FROM requests r WHERE r.id = wu.request_id AND r.type = 'merge' AND r.status = 'completed') AS request_base
        FROM work_units wu JOIN ledger_issues i ON i.id = wu.ledger_issue_id
       WHERE i.project_id = ? AND i.status = 'open' AND wu.state IN ('open', 'committed', 'resolved')`,
   ).all(projectId) as TriageUnitRow[];
@@ -490,7 +490,7 @@ export async function triageLandedOpen(db: Db, projectId: string): Promise<Lande
 }
 
 async function commitExists(root: string, sha: string): Promise<boolean> {
-  return execFileAsync("git", ["cat-file", "-e", `${sha}^{commit}`], { cwd: root, env: authGitEnv(), timeout: GIT_TIMEOUT_MS })
+  return execFileAsync("git", ["cat-file", "-e", `${sha}^{commit}`], { cwd: root, env: requestGitEnv(), timeout: GIT_TIMEOUT_MS })
     .then(() => true, (error: { code?: unknown }) => {
       if (error.code === 1 || error.code === 128) return false;
       throw error;
@@ -522,7 +522,7 @@ export function currentHolds(db: Db, entry: IssueAccounting["held"][number]): st
   const live = new Set((db.prepare(
     `SELECT wu.id FROM work_units wu
       WHERE wu.id IN (SELECT value FROM json_each(?)) AND wu.state IN ('open', 'committed')
-        AND NOT EXISTS (SELECT 1 FROM auth_requests r WHERE r.id = wu.auth_request_id AND r.status = 'completed' AND r.exit_code = 0)`,
+        AND NOT EXISTS (SELECT 1 FROM requests r WHERE r.id = wu.request_id AND r.status = 'completed' AND r.exit_code = 0)`,
   ).all(JSON.stringify(entry.unmerged_units.map((unit) => unit.id))) as Array<{ id: string }>).map((row) => row.id));
   const openChildren = (db.prepare(
     `SELECT child.short_id FROM ledger_relationship_edges e

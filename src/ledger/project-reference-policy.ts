@@ -24,7 +24,7 @@ export const PROJECT_REFERENCE_POLICIES: readonly ProjectReferencePolicy[] = [
   move("ledger_relationship_edges", "source_project_id"), move("ledger_relationship_edges", "target_project_id"),
   move("ledger_commit_issue_links"), move("ledger_reconciliation_mismatches"),
   move("artifact", "source_project_id"), move("project_artifact_associations"), move("spaces"),
-  move("trash_entries"), move("auth_request_merge_succeeded_facts"), move("briefing_destination_mutations"),
+  move("trash_entries"), move("request_merge_succeeded_facts"), move("briefing_destination_mutations"),
   move("ledger_project_historical_roots"), move("interface_note_embed_grants"),
   column("ledger_project_checkouts", "project_id", { disposition: "merge", handler: "checkout" }),
   column("project_protected_branches", "project_id", { disposition: "merge", handler: "protection" }),
@@ -46,10 +46,10 @@ export const PROJECT_REFERENCE_POLICIES: readonly ProjectReferencePolicy[] = [
     disposition: "pin", reason: "Frozen typed spawn placement" },
   { key: "managed_task_revisions.payload_json:predicate", locator: { kind: "json", table: "managed_task_revisions",
     column: "payload_json", path: "$.predicate.project_id",
-    discriminator: "json_extract(VALUE, '$.schema') = 'mandible-reminder@1' AND json_extract(VALUE, '$.predicate.kind') = 'auth_merge_count_gte'" },
+    discriminator: "json_extract(VALUE, '$.schema') = 'mandible-reminder@1' AND json_extract(VALUE, '$.predicate.kind') = 'request_merge_count_gte'" },
     disposition: "pin", reason: "Frozen reminder predicate" },
   ...[{ table: "work_units", column: "repo_id" },
-    ...["repo", "cwd", "target_repo_root"].map(column => ({ table: "auth_requests", column }))]
+    ...["repo", "cwd", "target_repo_root"].map(column => ({ table: "requests", column }))]
     .map((locator): ProjectReferencePolicy => ({ key: `${locator.table}.${locator.column}:repository`, locator: { kind: "repository", ...locator },
       disposition: "pin", reason: "Durable work-unit or approval repository identity" })),
 ];

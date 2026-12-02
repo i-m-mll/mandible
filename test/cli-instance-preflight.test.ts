@@ -209,7 +209,7 @@ function listenForInstancePreflight(options: {
         res.end(JSON.stringify(healthInstance ? { ready: true, ...withCatalog(healthInstance) } : { ready: true }));
         return;
       }
-      if (req.method === "POST" && req.url === "/api/auth/check") {
+      if (req.method === "POST" && req.url === "/api/requests/check") {
         res.writeHead(200, { "Content-Type": "application/json" });
         res.end(JSON.stringify({ check: { status: "clean" } }));
         return;
@@ -437,7 +437,7 @@ describe("CLI instance mutation preflight", () => {
     const sends: Array<[string, (port: number) => Promise<{ status: number | null; stdout: string; stderr: string }>, string]> = [
       ["comment", (port) => bash(capture("POST", "/api/ledger/issues/abc/comments", '{"message":"New comment"}'), port), "POST /api/ledger/issues/abc/comments"],
       ["settings", (port) => bash(capture("PUT", "/api/settings/app_theme"), port), "PUT /api/settings/app_theme"],
-      ["auth check", (port) => bash(capture("POST", "/api/auth/check", '{"repo":"mandible"}'), port), "POST /api/auth/check"],
+      ["request check", (port) => bash(capture("POST", "/api/requests/check", '{"repo":"mandible"}'), port), "POST /api/requests/check"],
       ["project", (port) => mandible(["project", "add", "--key", "demo"], port), "POST /api/projects"],
     ];
     await Promise.all(sends.map(async ([label, send, sent]) => {

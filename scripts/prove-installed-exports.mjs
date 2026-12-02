@@ -48,7 +48,7 @@ const db = openDb(env.MANDIBLE_DB); setDb(db);
 setupOperator(db, { display_name: 'Fixture', email: 'fixture@example.invalid' });
 const claude = createUser(db, { slug: 'export-proof-claude', kind: 'agent', display_name: 'Fixture Claude' });
 addBinding(db, claude.id, { binding_type: 'provider_session_env', value: 'CLAUDE_CODE_SESSION_ID' });
-const auth = new ClientAuthenticator(db, { instance, secretsDir: path.join(scratch, 'auth'), sessionAuthorityDir: path.join(scratch, 'sessions') });
+const auth = new ClientAuthenticator(db, { instance, secretsDir: path.join(scratch, 'request'), sessionAuthorityDir: path.join(scratch, 'sessions') });
 const router = new Router({ clientAuth: auth, instance });
 const registry = new SessionRegistry(db, () => undefined);
 registerSessionRoutes(router, registry);

@@ -14,10 +14,10 @@ afterEach(() => {
 
 describe('LogsView', () => {
   it('parses shareable query filters', () => {
-    expect(parseLogsSearch('?levels=error,warn&subsystem=auth&event=auth_failure&q=needle&related=issue:abc')).toMatchObject({
+    expect(parseLogsSearch('?levels=error,warn&subsystem=request&event=request_failure&q=needle&related=issue:abc')).toMatchObject({
       levels: ['error', 'warn'],
-      subsystem: 'auth',
-      event: 'auth_failure',
+      subsystem: 'request',
+      event: 'request_failure',
       q: 'needle',
       related: 'issue:abc',
     });

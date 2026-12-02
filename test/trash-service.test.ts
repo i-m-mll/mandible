@@ -211,7 +211,7 @@ describe.sequential("trash custody", () => {
       project: "trash-test",
       branch: "feature/trash",
       reason: "merged",
-      actor: "auth-merge",
+      actor: "request-land",
     }, 1_000);
 
     expect(created.outcome.ignored).toMatchObject({

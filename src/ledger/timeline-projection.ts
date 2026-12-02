@@ -117,7 +117,7 @@ const TIMELINE_PAGE_LOAD_ROWS = 16;
 const MAX_DEPTH = 8;
 const DEFAULT_STATUSES: LedgerIssueStatus[] = ["open"];
 const DEFAULT_EVENT_KINDS: TimelineEventKind[] = [
-  "auth_request",
+  "request",
   "body",
   "comment",
   "commit",
@@ -125,7 +125,7 @@ const DEFAULT_EVENT_KINDS: TimelineEventKind[] = [
   "label",
 ];
 const VALID_EVENT_KINDS = new Set<TimelineEventKind>([
-  "auth_request",
+  "request",
   "backlink",
   "body",
   "comment",
@@ -137,7 +137,7 @@ const VALID_EVENT_KINDS = new Set<TimelineEventKind>([
   "work_unit",
 ]);
 const STATE_EVENT_TYPES_BY_KIND: Record<TimelineEventKind, string[]> = {
-  auth_request: ["auth_request.issue_linked", "auth_request.completed"],
+  request: ["request.issue_linked", "request.completed"],
   backlink: [],
   body: [],
   comment: [],
@@ -153,7 +153,7 @@ const STATE_EVENT_TYPES_BY_KIND: Record<TimelineEventKind, string[]> = {
  * `payload.issue_id`; every other Timeline event type is recorded on the issue.
  */
 const LINKED_EVENT_TYPES: ReadonlySet<string> = new Set(
-  (["auth_request", "commit", "session", "work_unit"] as const).flatMap((kind) => STATE_EVENT_TYPES_BY_KIND[kind]),
+  (["request", "commit", "session", "work_unit"] as const).flatMap((kind) => STATE_EVENT_TYPES_BY_KIND[kind]),
 );
 
 export function buildProjectTimelineProjection(
@@ -1065,11 +1065,11 @@ function buildEventsForRow(
   if (stateEventTypes.length === 0) return result.sort(compareTimelineEvents);
   const stateEvents = eventSource.stateEvents(issue.id);
   let stateOrdinal = comments.length + 1;
-  const hasAuthCompletion = stateEvents.some((event) => (
-    event.event_type === "auth_request.completed"
+  const hasRequestCompletion = stateEvents.some((event) => (
+    event.event_type === "request.completed"
   ));
   for (const event of stateEvents) {
-    if (event.event_type === "issue.closed" && event.source === "auth_queue" && hasAuthCompletion) continue;
+    if (event.event_type === "issue.closed" && event.source === "request_queue" && hasRequestCompletion) continue;
     const parsed = parseStatePayload(event);
     if (!parsed) continue;
     addIfInWindow(result, {
@@ -1225,7 +1225,7 @@ function parseStatePayload(event: StateEventRow): {
     : null;
   const label = typeof payload.label === "string" ? payload.label : "";
   const linkType = typeof payload.link_type === "string" ? payload.link_type : "";
-  const authRequestId = typeof payload.auth_request_id === "string" ? payload.auth_request_id : "";
+  const requestId = typeof payload.request_id === "string" ? payload.request_id : "";
   const commitSha = typeof payload.commit_sha === "string" ? payload.commit_sha : "";
   const sessionId = typeof payload.session_id === "string" ? payload.session_id : "";
   const workUnitId = typeof payload.work_unit_id === "string" ? payload.work_unit_id : "";
@@ -1241,7 +1241,7 @@ function parseStatePayload(event: StateEventRow): {
       label,
       present: payload.present === true,
       link_type: linkType,
-      auth_request_id: authRequestId,
+      request_id: requestId,
       commit_sha: commitSha,
       session_id: sessionId,
       work_unit_id: workUnitId,
@@ -1256,7 +1256,7 @@ function stateHeadline(input: {
   label: string;
   present: boolean;
   link_type: string;
-  auth_request_id: string;
+  request_id: string;
   commit_sha: string;
   session_id: string;
   work_unit_id: string;
@@ -1271,14 +1271,14 @@ function stateHeadline(input: {
       ? `Commit ${input.commit_sha.slice(0, 12)} linked`
       : "Commit linked";
   }
-  if (input.event_type === "auth_request.issue_linked") {
-    return input.auth_request_id
-      ? `Request ${input.auth_request_id} linked`
+  if (input.event_type === "request.issue_linked") {
+    return input.request_id
+      ? `Request ${input.request_id} linked`
       : "Request linked";
   }
-  if (input.event_type === "auth_request.completed") {
-    return input.auth_request_id
-      ? `Request ${input.auth_request_id} completed`
+  if (input.event_type === "request.completed") {
+    return input.request_id
+      ? `Request ${input.request_id} completed`
       : "Request completed";
   }
   if (input.event_type === "session.issue_linked") {

@@ -45,7 +45,7 @@ function detail(labels: string[]): LedgerIssueDetailProjection {
     relationships: [],
     work_units: [],
     sessions: [],
-    auth_requests: [],
+    requests: [],
     associated_artifacts: [],
   };
 }
