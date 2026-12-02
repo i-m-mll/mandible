@@ -22,7 +22,7 @@ export async function deadOwner() {
 
 type Producer = Awaited<ReturnType<typeof deadOwner>>;
 
-async function pendingPackage(storage: string, id: string, native: Record<string, string>) {
+export async function pendingPackage(storage: string, id: string, native: Record<string, string>) {
   const pending = await createPendingRelease({ storage, ownership: { runId: id, instanceId: id, project: 'project', workUnit: 'unit' } });
   fs.mkdirSync(pending.resources, { recursive: true });
   const files: Record<string, unknown> = {};

@@ -11,6 +11,7 @@ import { acceptedReleaseSelection, AcceptedReleaseSelectionRefusal, type Accepte
 import { authorizedMergeSignerLines, extractAtomicMergeState, extractSuccessfulMergeCommitSha, verifyApprovedMerge } from "./request-signature-verification.js";
 import { addAttributionEvidence, getAttributionEvidence } from "./users/store.js";
 import { systemAction } from "./identity/resolver.js";
+import { ledgerRequestNames } from "../scripts/ledger-request-names.mjs";
 
 export interface RuntimePublicationBinding {
   requestId: string;
@@ -96,8 +97,9 @@ const fail = (reason: string): never => { throw new RuntimePublicationRefusal(`R
 const digest = (value: unknown) => createHash("sha256").update(JSON.stringify(value)).digest("hex");
 
 function readPublicationState(db: Db, binding: RuntimeHookIdentity & Pick<RuntimePublicationBinding, 'delivery' | 'acceptedRelease' | 'mergeCommit' | 'mergeBase' | 'mergeHead'>) {
-  const row = db.prepare("SELECT * FROM requests WHERE id = ?").get(binding.requestId) as Record<string, any> | undefined;
-  const hook = db.prepare("SELECT * FROM request_hook_executions WHERE id = ?").get(binding.executionId) as Record<string, any> | undefined;
+  const names = ledgerRequestNames(db);
+  const row = db.prepare(`SELECT * FROM ${names.requests} WHERE id = ?`).get(binding.requestId) as Record<string, any> | undefined;
+  const hook = db.prepare(`SELECT ${names.withRequestId} FROM ${names.request_hook_executions} WHERE id = ?`).get(binding.executionId) as Record<string, any> | undefined;
   if (hook?.state === 'retired') fail('delivery was explicitly retired');
   if (!row || !hook || binding.hookId !== "builtin-mandible-rebuild" || row.type !== "merge" || !["executing", "completed"].includes(row.status) ||
       row.status === "completed" && row.exit_code !== 0 || !row.approved_by_user_id ||
@@ -105,7 +107,7 @@ function readPublicationState(db: Db, binding: RuntimeHookIdentity & Pick<Runtim
       createHash("sha256").update(hook.command).digest("hex") !== binding.commandDigest) throw new RuntimePublicationRefusal("Runtime handoff publication refused: request or hook binding differs");
   const commit = extractSuccessfulMergeCommitSha(row.output ?? "");
   if (!commit || binding.mergeCommit && binding.mergeCommit !== commit) fail("exact publication receipt is unavailable");
-  const events = db.prepare("SELECT revision, snapshot_json, snapshot_sha256 FROM request_lifecycle_events WHERE request_id = ? AND next_status IN ('approved', 'executing') ORDER BY revision DESC").all(row.id) as Array<{ revision: number; snapshot_json: string; snapshot_sha256: string }>;
+  const events = db.prepare(`SELECT revision, snapshot_json, snapshot_sha256 FROM ${names.request_lifecycle_events} WHERE ${names.request_id} = ? AND next_status IN ('approved', 'executing') ORDER BY revision DESC`).all(row.id) as Array<{ revision: number; snapshot_json: string; snapshot_sha256: string }>;
   const event = events[0];
   if (!event || createHash("sha256").update(event.snapshot_json).digest("hex") !== event.snapshot_sha256) fail("latest frozen approval snapshot is unavailable or corrupt");
   const snapshot = JSON.parse(event!.snapshot_json);
@@ -123,7 +125,7 @@ function readPublicationState(db: Db, binding: RuntimeHookIdentity & Pick<Runtim
   let liveSelection: { state: string; payload: string } | undefined;
   if (selected) {
     if (binding.acceptedRelease && JSON.stringify(binding.acceptedRelease) !== JSON.stringify(selected.selection)) fail('accepted release selection changed');
-    liveSelection = db.prepare('SELECT state, payload FROM request_actions WHERE id = ? AND request_id = ?').get(
+    liveSelection = db.prepare(`SELECT state, payload FROM ${names.request_actions} WHERE id = ? AND ${names.request_id} = ?`).get(
       snapshot.actions.find((action: any) => action.kind === 'checkpoint_add' && action.payload?.kind === 'accepted-release').id, row.id) as { state: string; payload: string } | undefined;
     if (!liveSelection || !['staged', 'applied'].includes(liveSelection.state)
         || JSON.stringify(JSON.parse(liveSelection.payload).payload) !== JSON.stringify(selected.selection)) fail('accepted release selection was removed or vetoed');
@@ -198,8 +200,9 @@ export async function verifyRuntimeHandoffPublication(db: Db, binding: RuntimePu
   if ((await git(["rev-parse", "HEAD"])) !== commit || (await git(["rev-parse", `refs/heads/${row.base_branch}`])) !== commit ||
       (await git(["write-tree"])) !== tree || (await git(["status", "--porcelain", "--untracked-files=no"]))) fail("exact applied checkout differs");
   if (state.frozen.commit_message_digest && canonicalizeChangeMessage(reviewedMergeMessage(published.message)) !== state.frozen.commit_message) fail("canonical merge message differs");
-  if (JSON.stringify(db.prepare("SELECT * FROM requests WHERE id = ?").get(binding.requestId)) !== JSON.stringify(row) ||
-      JSON.stringify(db.prepare("SELECT * FROM request_hook_executions WHERE id = ?").get(binding.executionId)) !== JSON.stringify(hook)) fail("request or hook changed during publication observation");
+  const names = ledgerRequestNames(db);
+  if (JSON.stringify(db.prepare(`SELECT * FROM ${names.requests} WHERE id = ?`).get(binding.requestId)) !== JSON.stringify(row) ||
+      JSON.stringify(db.prepare(`SELECT ${names.withRequestId} FROM ${names.request_hook_executions} WHERE id = ?`).get(binding.executionId)) !== JSON.stringify(hook)) fail("request or hook changed during publication observation");
   if (authorizedMergeSignerLines(db, row.approved_by_user_id, signature.credential_id).length === 0) fail("publication signer is no longer authorized");
   const proof = publicationProof(state, signature.credential_id!);
   checkFrozenCandidate(binding, proof.frozenCandidate);

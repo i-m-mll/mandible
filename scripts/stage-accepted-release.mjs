@@ -3,6 +3,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import Database from '../src/sqlite.ts';
+import { ledgerRequestNames } from './ledger-request-names.mjs';
 import { validateAcceptedReleaseSelection, ACCEPTED_RELEASE_CHECKPOINT } from '../src/accepted-release-selection.ts';
 
 const [requestId, acceptanceId, issue, revision, generation] = process.argv.slice(2);
@@ -13,9 +14,10 @@ const db = new Database(process.env.MANDIBLE_DB || path.join(process.env.MANDIBL
 let selection;
 let canonicalRequestId;
 try {
-  const requests = db.prepare('SELECT * FROM requests WHERE id = ? OR id LIKE ?').all(requestId, `${requestId}%`);
+  const names = ledgerRequestNames(db);
+  const requests = db.prepare(`SELECT * FROM ${names.requests} WHERE id = ? OR id LIKE ?`).all(requestId, `${requestId}%`);
   const request = requests[0];
-  const rows = db.prepare('SELECT * FROM request_candidate_acceptances WHERE id = ? OR id LIKE ?').all(acceptanceId, `${acceptanceId}%`);
+  const rows = db.prepare(`SELECT ${names.withRequestId} FROM ${names.request_candidate_acceptances} WHERE id = ? OR id LIKE ?`).all(acceptanceId, `${acceptanceId}%`);
   if (requests.length !== 1 || !['pending', 'failed'].includes(request.status) || rows.length !== 1) throw new Error('Selection requires an exact mutable request and an unambiguous acceptance.');
   canonicalRequestId = request.id;
   const row = rows[0];

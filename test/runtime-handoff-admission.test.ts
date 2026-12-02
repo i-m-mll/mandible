@@ -72,7 +72,7 @@ it('leaves no claim on any release when arming throws after building its binding
     // A predecessor without an owned native application fails admission once the binding is built.
     vi.doMock('../scripts/local-runtime.mjs', () => ({ createHandoffContext: () => ({ accountHome: home }), captureRuntimeHandoff: async () => ({ home }) }));
     for (const [key, value] of Object.entries({ MANDIBLE_HOME: home, MANDIBLE_DB: database, MANDIBLE_REQUEST_ID: '1b4e28ba-2fa1-41d2-883f-0016d3cca427', MANDIBLE_HOOK_EXECUTION_ID: '6fa459ea-ee8a-4ca4-894e-db77e160355e',
-      MANDIBLE_HOOK_ID: 'builtin-mandible-rebuild', MANDIBLE_HOOK_COMMAND_DIGEST: 'f'.repeat(64) })) vi.stubEnv(key, value);
+      MANDIBLE_HOOK_ID: 'builtin-mandible-rebuild', MANDIBLE_HOOK_COMMAND_DIGEST: 'f'.repeat(64), MANDIBLE_HOOK_STARTED_AT: String(Date.now()) })) vi.stubEnv(key, value);
     db.prepare("UPDATE request_hook_executions SET request_id = '1b4e28ba-2fa1-41d2-883f-0016d3cca427'").run();
     await expect(armRuntimeHandoff(root)).rejects.toThrow('currently owned native application');
     const directory = handoffDirectory(home, '1b4e28ba-2fa1-41d2-883f-0016d3cca427', '6fa459ea-ee8a-4ca4-894e-db77e160355e');
