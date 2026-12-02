@@ -1052,8 +1052,8 @@ Review note prompt.
       artifact_version_ref: artifact.version.id, profile: "mandible-briefing.v3", responder_user_ids: [humanId],
     }, 1_001).round_id).toBe(receipt.round_id);
     expect(db.prepare("SELECT COUNT(*) AS n FROM artifact_version").get()).toEqual({ n: 1 });
-    expect(() => exportBriefingSubmissionMarkdown(db, receipt.briefing_id, receipt.round_id!, "missing", humanId))
-      .toThrow(/submission not found/);
+    await expect(exportBriefingSubmissionMarkdown(db, receipt.briefing_id, receipt.round_id!, "missing", humanId))
+      .rejects.toThrow(/submission not found/);
     const answer = applyBriefingAnswers(db, receipt.briefing_id, receipt.round_id!, humanId, [{
       directive_key: "push", operation: "set", expected_response_event_id: null, value: { option_key: "scoped" },
     }], 1_100).answers[0];
@@ -1061,14 +1061,15 @@ Review note prompt.
       answers: [{ directive_key: "push", response_event_id: answer.response_event_id }],
       annotation_event_ids: [], supersedes_submission_id: null,
     }, 1_200);
-    const exported = exportBriefingSubmissionMarkdown(db, receipt.briefing_id, receipt.round_id!, submission.submission_id, humanId);
+    const exported = await exportBriefingSubmissionMarkdown(db, receipt.briefing_id, receipt.round_id!, submission.submission_id, humanId);
     expect(exported.content).toBe("# Agent policy\n\nOrdinary prose stays exact.\n\nPush only with current authorization.\n\nReview note prompt.");
     expect(exported.sha256).toMatch(/^[a-f0-9]{64}$/);
+    expect(exported.attestation.state).toBe("signed");
     applyBriefingAnswers(db, receipt.briefing_id, receipt.round_id!, humanId, [{
       directive_key: "push", operation: "set", expected_response_event_id: answer.response_event_id, value: { option_key: "current" },
     }], 1_300);
-    expect(() => exportBriefingSubmissionMarkdown(db, receipt.briefing_id, receipt.round_id!, submission.submission_id, humanId))
-      .toThrow(/non-current/);
+    await expect(exportBriefingSubmissionMarkdown(db, receipt.briefing_id, receipt.round_id!, submission.submission_id, humanId))
+      .rejects.toThrow(/non-current/);
   });
   it("replays immutable run identities, records quiet receipts, and reuses only unchanged artifact versions", () => {
     const first = publishBriefingRun(db, request(), publisherId, 1_000);

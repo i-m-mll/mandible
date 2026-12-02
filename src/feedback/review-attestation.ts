@@ -95,3 +95,17 @@ export async function verifyReviewSubmission(db: Db, submissionId: string): Prom
   if (canonicalJson(stored) !== canonicalJson(signedContent)) return invalid("The stored submission differs from the signed statement.");
   return { state: "signed", statement: content, fingerprint: credential.fingerprint, credential_id: credential.id, issued_at: signed.issued_at };
 }
+
+/** A submission's attestation as API projections carry it: the verification without the statement the submission's own rows already show. */
+export type SubmissionAttestationView =
+  | Omit<Extract<SubmissionVerification, { state: "signed" }>, "statement">
+  | Exclude<SubmissionVerification, { state: "signed" }>;
+
+/** The attestation of a submission that exists; computed by `verifyReviewSubmission`, never read from a stored flag. */
+export async function submissionAttestation(db: Db, submissionId: string): Promise<SubmissionAttestationView> {
+  const verified = await verifyReviewSubmission(db, submissionId);
+  if (!verified) throw new Error(`Review submission ${submissionId} does not exist.`);
+  if (verified.state !== "signed") return verified;
+  const { statement: _statement, ...view } = verified;
+  return view;
+}

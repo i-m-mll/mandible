@@ -96,6 +96,7 @@ const ID_KINDS = {
     scope: "project_id",
   },
   reminder: byId("managed_tasks"),
+  review_submission: byId("briefing_submissions"),
   reminder_occurrence: byId("managed_task_occurrences"),
   session_row: byId("sessions"),
   space: byId("spaces"),

@@ -141,6 +141,7 @@ case "${1:-}" in
   db)      shift; exec "$MANDIBLE_CLI_DIR/db.sh" "$@" ;;
   artifact) shift; exec "$MANDIBLE_CLI_DIR/artifact.sh" "$@" ;;
   briefing) shift; exec "$MANDIBLE_CLI_DIR/briefing.sh" "$@" ;;
+  review) shift; exec "$MANDIBLE_CLI_DIR/review.sh" "$@" ;;
   space) shift; exec "$MANDIBLE_CLI_DIR/space.sh" "$@" ;;
   project) shift; exec "$MANDIBLE_CLI_DIR/project.sh" "$@" ;;
   user) shift; exec "$MANDIBLE_CLI_DIR/user.sh" "$@" ;;

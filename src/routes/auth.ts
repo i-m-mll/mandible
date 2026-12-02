@@ -515,7 +515,7 @@ export function registerAuthRoutes(
       res.json({ ...state, return_cause: returned.return_cause, revision: returned.revision });
       return;
     }
-    const submission = returnedRequestReview(db, resolved.id);
+    const submission = await returnedRequestReview(db, resolved.id);
     if (!submission || !returned?.return_cause) { res.status(404).json({ error: "This request has no returned review." }); return; }
     let replacements: string | null = null;
     let replacements_error: string | null = null;

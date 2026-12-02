@@ -15,12 +15,13 @@ import {
   publishBriefingFromArtifactVersion,
   publishBriefingRun,
   publishBriefingReportRound,
-  readBriefing,
+  readAttestedBriefing,
   resolveBriefingId,
   setBriefingArchived,
   submitBriefingRound,
   updateBriefingDescription,
   updateBriefingTitle,
+  verifyReviewSubmissionAs,
 } from "../feedback/briefings.js";
 import type { RequestLike, ResolvedClientIdentity, ResponseLike, RouteRegistrar } from "../server.js";
 import { broadcast } from "../sse.js";
@@ -1080,7 +1081,7 @@ export function registerBriefingRoutes(server: RouteRegistrar, db: Db, reader: L
     }
   }, { operation: { id: "get:/api/briefings", effects: ["ledger:read"], requestSchema: null, reportingCategory: null }, fileRpc: "allow" });
 
-  server.get("/api/briefings/:briefingId", (req, res) => {
+  server.get("/api/briefings/:briefingId", async (req, res) => {
     try {
       const viewer = briefingReadViewer(db, req);
       const search = new URL(req.url, "http://localhost").searchParams;
@@ -1108,7 +1109,7 @@ export function registerBriefingRoutes(server: RouteRegistrar, db: Db, reader: L
         throw new BriefingStoreError("proposal display context requires group");
       }
       const briefingId = resolveBriefingId(db, req.params.briefingId, viewer);
-      const projection = readBriefing(db, briefingId, {
+      const projection = await readAttestedBriefing(db, briefingId, {
         ...(values[0] ? { roundId: values[0] } : {}),
         ...(comparisonValues[0] ? { comparisonCommit: comparisonValues[0] } : {}),
         ...(submissionValues[0] ? { submissionId: submissionValues[0] } : {}),
@@ -1216,13 +1217,21 @@ export function registerBriefingRoutes(server: RouteRegistrar, db: Db, reader: L
     }
   }, { operation: { id: "post:/api/briefings/:briefingId/rounds/:roundId/submit", effects: ({ instanceRole }) => instanceRole === "preview" ? ["ledger:write"] : ["ledger:write", "auth:credentials"], requestSchema: null, reportingCategory: "briefing" }, fileRpc: "deny" });
 
-  server.get("/api/briefings/:briefingId/rounds/:roundId/submissions/:submissionId/export", (req, res) => {
+  server.get("/api/briefings/:briefingId/rounds/:roundId/submissions/:submissionId/export", async (req, res) => {
     try {
       const viewer = briefingReadViewer(db, req);
-      sendJson(res, 200, exportBriefingSubmissionMarkdown(db, req.params.briefingId, req.params.roundId,
+      sendJson(res, 200, await exportBriefingSubmissionMarkdown(db, req.params.briefingId, req.params.roundId,
         req.params.submissionId, viewer.userId));
     } catch (error) {
       handleError(res, error);
     }
   }, { operation: { id: "get:/api/briefings/:briefingId/rounds/:roundId/submissions/:submissionId/export", effects: ["ledger:read"], requestSchema: null, reportingCategory: null }, fileRpc: "allow" });
+
+  server.get("/api/review/submissions/:submissionId/verification", async (req, res) => {
+    try {
+      sendJson(res, 200, await verifyReviewSubmissionAs(db, req.params.submissionId, briefingReadViewer(db, req)));
+    } catch (error) {
+      handleError(res, error);
+    }
+  }, { operation: { id: "get:/api/review/submissions/:submissionId/verification", effects: ["ledger:read"], requestSchema: null, reportingCategory: null }, fileRpc: "allow" });
 }

@@ -37,6 +37,7 @@ import {
 } from "./briefing-directives.js";
 import { resolveGroupDisplayComparisonBase } from "./briefing-groups.js";
 import { canonicalJson } from "../canonical-json.js";
+import { submissionAttestation, verifyReviewSubmission } from "./review-attestation.js";
 import { resolveId, shortRef, type RefResolution } from "../entity-refs.js";
 import { isEvidenceMethod, type EvidenceMethod } from "../users/types.js";
 
@@ -1266,7 +1267,7 @@ export function readBriefing(
     round_id: string; round_ordinal: number;
     actor_slug: string; actor_display_name: string | null; answer_count: number; annotation_count: number;
   }>;
-  let selectedSubmissionOverlay: null | Record<string, unknown> = null;
+  let selectedSubmissionOverlay: null | (Record<string, unknown> & { id: string }) = null;
   if (options.submissionId) {
     const summary = submissionOverlays.find((submission) =>
       submission.id === options.submissionId && submission.round_id === selected.id);
@@ -1373,6 +1374,23 @@ export function readBriefing(
       selected_submission_overlay: projectionValid ? selectedSubmissionOverlay : null,
     },
   };
+}
+
+/**
+ * `readBriefing` with the attestation of each submission it projects, computed
+ * by `verifyReviewSubmission`; the briefing detail API returns this.
+ */
+export async function readAttestedBriefing(db: Db, briefingId: string, options: Parameters<typeof readBriefing>[2]) {
+  const projection = readBriefing(db, briefingId, options);
+  if (!projection?.selected_round) return projection;
+  const round = projection.selected_round;
+  const attest = async <T extends { id: string }>(submission: T | null) =>
+    submission && { ...submission, attestation: await submissionAttestation(db, submission.id) };
+  const [latest_submission, selected_submission_overlay] = await Promise.all([
+    attest(round.latest_submission),
+    attest(round.selected_submission_overlay),
+  ]);
+  return { ...projection, selected_round: { ...round, latest_submission, selected_submission_overlay } };
 }
 
 function requireRoundResponder(db: Db, briefingId: string, roundId: string, actorUserId: string, now: number) {
@@ -1600,11 +1618,11 @@ export async function submitBriefingRound(
   ));
 }
 
-/** Read-only export of one actor-owned frozen v3 submission. */
-export function exportBriefingSubmissionMarkdown(
+/** Read-only export of one actor-owned frozen v3 submission, with its attestation. */
+export async function exportBriefingSubmissionMarkdown(
   db: Db, briefingId: string, roundId: string, submissionId: string, actorUserId: string,
 ) {
-  return db.transaction(() => {
+  const exported = db.transaction(() => {
     const round = db.prepare("SELECT profile FROM briefing_rounds WHERE id = ? AND briefing_id = ?")
       .get(roundId, briefingId) as { profile: string } | undefined;
     if (!round || round.profile !== BRIEFING_PROFILE_V3) {
@@ -1645,4 +1663,24 @@ export function exportBriefingSubmissionMarkdown(
     }
     return { content, sha256: createHash("sha256").update(Buffer.from(content, "utf8")).digest("hex") };
   }).deferred();
+  return { ...exported, attestation: await submissionAttestation(db, submissionId) };
+}
+
+/**
+ * Verify one review submission, named by id or unique prefix, as `viewer`: a
+ * briefing submission is visible to the operator and the briefing's members,
+ * a request submission to anyone who can read requests.
+ */
+export async function verifyReviewSubmissionAs(db: Db, submissionRef: string, viewer: BriefingViewer) {
+  const resolved = resolveId(db, "review_submission", submissionRef);
+  if (!resolved.ok && resolved.error === "ambiguous") {
+    throw new BriefingStoreError("submission reference is ambiguous", 409, "ambiguous_submission");
+  }
+  const briefing = resolved.ok ? db.prepare("SELECT briefing_id FROM briefing_submissions WHERE id = ?")
+    .get(resolved.id) as { briefing_id: string | null } : undefined;
+  if (!resolved.ok || !briefing
+      || (briefing.briefing_id !== null && !viewer.operator && !briefingMemberAllows(db, briefing.briefing_id, viewer.userId))) {
+    throw new BriefingStoreError("submission not found", 404, "submission_not_found");
+  }
+  return { submission_id: resolved.id, ...(await verifyReviewSubmission(db, resolved.id))! };
 }

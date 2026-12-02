@@ -83,11 +83,14 @@ cmd_show() {
         (.replacement_text // empty | "    replacement: \(indented)");
       def answer_line: "  \(.directive_key): \(.value | tojson)";
       def response_lines: (.answers[] | answer_line), (.annotations[] | annotation_lines);
+      def attestation_line: if .state == "signed" then "  attestation: signed  key \(.fingerprint)  \(.issued_at / 1000 | floor | todate)"
+        elif .state == "unattested" then "  attestation: unattested (\(.reason))"
+        else "  attestation: invalid: \(.reason)" end;
       "\(.briefing.id | mandible_briefing_ref)  \(.briefing.title)",
       "round \(.round.ordinal) of \(.briefing.round_count)  \(.round.id | mandible_short_id)  \(.round.artifact_version_id | mandible_typed_short_ref)",
       (if .submission == null then "submission: none" else
         (.submission | "submission \(.ordinal)  \(.id | mandible_short_id)  \(.actor.slug)  \(.created_at / 1000 | floor | todate)  annotations=\(.annotations | length)  answers=\(.answers | length)",
-          response_lines)
+          (.attestation | attestation_line), response_lines)
       end),
       (if (.unsubmitted.answers + .unsubmitted.annotations | length) == 0 then empty else
         "unsubmitted  annotations=\(.unsubmitted.annotations | length)  answers=\(.unsubmitted.answers | length)",
