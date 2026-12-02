@@ -163,13 +163,6 @@ export function registerAuthRoutes(
     }
   }, { operation: { id: "post:/api/auth/check", effects: ["process:external"], requestSchema: null, reportingCategory: null }, fileRpc: "allow" });
 
-  app.post("/api/auth/request", (_req, res) => {
-    res.status(410).json({ error: "Request writes require /api/auth/v2/request and depends_on_ids; update your client." });
-  }, { operation: { id: "post:/api/auth/request", effects: [], requestSchema: null, reportingCategory: null }, fileRpc: "allow" });
-  app.put("/api/auth/request/:id", (_req, res) => {
-    res.status(410).json({ error: "Request writes require /api/auth/v2/request/:id and depends_on_ids; update your client." });
-  }, { operation: { id: "put:/api/auth/request/:id", effects: [], requestSchema: null, reportingCategory: null }, fileRpc: "allow" });
-
   app.post("/api/auth/v2/request", async (req, res) => {
     const body = readBody<Record<string, unknown>>(req);
     if (Object.hasOwn(body, "spec_content")) {

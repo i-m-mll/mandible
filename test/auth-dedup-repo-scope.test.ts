@@ -33,7 +33,7 @@ let testRequesterCredentialId = "";
 const tempRoots: string[] = [];
 
 // Minimal registrar: injects an
-// authenticated client identity so POST /api/auth/request reaches the handler.
+// authenticated client identity so POST /api/auth/v2/request reaches the handler.
 class TestRouteResponse implements ResponseLike {
   statusCode = 200;
   body: unknown;
@@ -254,7 +254,7 @@ describe("auth request duplicate detection is repo-scoped", () => {
   });
 });
 
-describe("POST /api/auth/request duplicate refusal", () => {
+describe("POST /api/auth/v2/request duplicate refusal", () => {
   async function postRequest(
     app: TestRouteRegistrar,
     body: Record<string, unknown>,
