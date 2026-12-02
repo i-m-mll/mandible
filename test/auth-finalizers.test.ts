@@ -32,6 +32,7 @@ import {
   insertConsoleSession,
   insertMandibleSession,
   insertWorkUnit,
+  pausedFixtureExecution,
   publishFixtureExecution,
   registerWorkRepo,
   waitForStatus,
@@ -62,7 +63,7 @@ function resolveAncestry(queue: AuthQueue, request: unknown): Promise<string[]> 
 /** A merge (or commit) request approved through operator proof and paused at execution. */
 async function submitSuccessfulRequest(
   queue: AuthQueue,
-  options: { type?: "merge" | "commit"; issue_closures?: string[] } = {},
+  options: { type?: "merge" | "commit" | "config-change"; command?: string; issue_closures?: string[] } = {},
 ): Promise<string> {
   const type = options.type ?? "merge";
   const repo = createAuthCheckRepo();
@@ -70,7 +71,7 @@ async function submitSuccessfulRequest(
   commitOnBranch(repo, "feature/x", { "finalizer.txt": "reviewed\n" });
   const request = (await queue.submit({ ...(type === "merge" ? AUTH_MERGE_REVIEW : AUTH_COMMAND_REVIEW),
     type,
-    command: type === "merge" ? "mandible auth merge feature/x --into main" : "mandible auth commit",
+    command: options.command ?? (type === "merge" ? "mandible auth merge feature/x --into main" : "mandible auth commit"),
     title: "Finalizer test",
     repo: "finalizer-repo",
     cwd: repo,
@@ -246,6 +247,31 @@ describe("staged finalizer lifecycle", () => {
       expect(eventsFor(events, id, "auth:merged")).toHaveLength(0);
       expect(eventsFor(events, id, "auth:resolved")).toHaveLength(1);
       expect(eventsFor(events, id, "auth:finalized")).toHaveLength(1);
+    } finally {
+      (await queue.dispose());
+      db.close();
+    }
+  });
+
+  it("classifies a request as a merge by its type, never by its stored command", async () => {
+    const db = createMigratedDb();
+    const events: SseEvent[] = [];
+    const queue = new AuthQueue({ db, broadcast: (event) => events.push(event) });
+    try {
+      const merge = await submitSuccessfulRequest(queue, { command: "land whatever was reviewed" });
+      expect(pausedFixtureExecution(merge).mandibleArgs).toEqual(["request", "land", "feature/x", "--into", "main"]);
+      await completeFixturePublication(queue, merge);
+
+      const command = "mandible request land feature/x --into main";
+      const other = await submitSuccessfulRequest(queue, { type: "config-change", command });
+      expect(pausedFixtureExecution(other)).toMatchObject({ command, mandibleArgs: undefined });
+      await completeFixturePublication(queue, other);
+      await queue.drainFinalizers();
+
+      expect(eventsFor(events, merge, "auth:merged")).toHaveLength(1);
+      expect((await queue.getRequest(merge))?.merge_finalized_at).not.toBeNull();
+      expect(eventsFor(events, other, "auth:merged")).toHaveLength(0);
+      expect((await queue.getRequest(other))?.merge_finalized_at).toBeNull();
     } finally {
       (await queue.dispose());
       db.close();
