@@ -37,7 +37,7 @@ it("verifies a briefing submission from its stored rows, in review verify and br
 
   const signed = await run(["review", "verify", submission.submission_id.slice(0, 8)]);
   expect(signed.code, signed.stderr + signed.stdout).toBe(0);
-  expect(signed.stdout).toMatch(/^signed /);
+  expect(signed.stdout).toMatch(/^signed  submission \S+  submit  briefing /);
   expect(signed.stdout).toContain("Wednesday is safer.");
   expect((await run(["briefing", "show", round.briefing_id])).stdout).toContain("attestation: signed");
 
