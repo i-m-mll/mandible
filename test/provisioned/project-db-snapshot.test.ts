@@ -11,6 +11,8 @@ import { afterAll, afterEach, describe, expect, it } from "vitest";
 
 import { openDb, resetDb, setDb, type Db } from "../../src/db.js";
 import { seedCurrentPath } from "../helpers/conversation-path.js";
+import { migrateFixtureThrough } from "../helpers/schema-snapshot.js";
+import { CURRENT_SCHEMA_VERSION } from "../../src/db-migrations.js";
 
 const SCRIPT = path.join(process.cwd(), "scripts", "project-db-snapshot.mjs");
 const DAY_MS = 24 * 60 * 60 * 1000;
@@ -364,6 +366,19 @@ describe("project-db-snapshot", () => {
 
     projected.close();
     resetDb({ poison: false });
+  });
+
+  it("projects a ledger one schema version behind this build", () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), "mandible-projected-schema-test-"));
+    tempRoots.push(root);
+    const source = path.join(root, "source.db");
+    const behind = migrateFixtureThrough(CURRENT_SCHEMA_VERSION - 1);
+    fs.writeFileSync(source, behind.serialize());
+    behind.close();
+
+    const result = runSnapshot(source, path.join(root, "preview.db"));
+
+    expect(result.status, result.stderr).toBe(0);
   });
 
   it("does not replace a good projection when title convergence fails", () => {

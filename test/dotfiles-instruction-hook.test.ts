@@ -14,11 +14,11 @@ it("compiles fresh and migrated automatic hooks without repairing provider setti
     const floor = fs.readFileSync(path.join(process.cwd(), "test/fixtures", `schema-v${MINIMUM_SUPPORTED_SCHEMA_VERSION}.sql`), "utf8");
     const fresh = new SqliteDatabase(":memory:"); databases.push(fresh); migrate(fresh);
     const existing = new SqliteDatabase(":memory:"); databases.push(existing); existing.exec(floor);
-    existing.prepare("UPDATE request_hooks SET enabled = 0, position = 7, label = 'My instruction label' WHERE id = 'builtin-dotfiles-agent-instructions'").run();
+    existing.prepare("UPDATE auth_hooks SET enabled = 0, position = 7, label = 'My instruction label' WHERE id = 'builtin-dotfiles-agent-instructions'").run();
     const customized = new SqliteDatabase(":memory:"); databases.push(customized); customized.exec(floor);
-    customized.prepare("UPDATE request_hooks SET command = 'echo my custom hook' WHERE id = 'builtin-dotfiles-agent-instructions'").run();
-    customized.exec("INSERT INTO request_hooks (id, repo_pattern, request_type, command, label, enabled, builtin, position, created_at, updated_at, required) SELECT 'custom-doctor', repo_pattern, request_type, command, label, enabled, 0, position, created_at, updated_at, required FROM request_hooks WHERE id = 'builtin-dotfiles-agent-instructions-nodot'");
-    const customDoctor = customized.prepare("SELECT command FROM request_hooks WHERE id = 'custom-doctor'").get() as { command: string };
+    customized.prepare("UPDATE auth_hooks SET command = 'echo my custom hook' WHERE id = 'builtin-dotfiles-agent-instructions'").run();
+    customized.exec("INSERT INTO auth_hooks (id, repo_pattern, auth_type, command, label, enabled, builtin, position, created_at, updated_at, required) SELECT 'custom-doctor', repo_pattern, auth_type, command, label, enabled, 0, position, created_at, updated_at, required FROM auth_hooks WHERE id = 'builtin-dotfiles-agent-instructions-nodot'");
+    const customDoctor = customized.prepare("SELECT command FROM auth_hooks WHERE id = 'custom-doctor'").get() as { command: string };
     migrate(existing); migrate(existing); migrate(customized);
     expect(customized.prepare("SELECT command FROM request_hooks WHERE id = 'builtin-dotfiles-agent-instructions'").get()).toEqual({ command: "echo my custom hook" });
     expect(customized.prepare("SELECT command FROM request_hooks WHERE id = 'custom-doctor'").get()).toEqual(customDoctor);
