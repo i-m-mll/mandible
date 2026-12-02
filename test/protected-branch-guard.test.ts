@@ -246,7 +246,7 @@ describe("protected-branch guard hook", () => {
   });
 
   // Issue 672154b — `wt merge` asks this to refuse a branch that work reaches only through a merge request.
-  it("answers auth target with protected and default branches from the same projection", () => {
+  it("answers auth target with protected and default branches from the same projection, rewritten at daemon start", () => {
     const target = (cwd: string, branch: string) => spawnSync(LAUNCHER, ["auth", "target", branch], { cwd, encoding: "utf8", env: gitEnv() }).status;
     expect(target(worktree, "main")).toBe(0);
     expect(target(worktree, "release")).toBe(0);
@@ -255,6 +255,8 @@ describe("protected-branch guard hook", () => {
     const refsFile = path.join(guardDir, PROTECTED_REFS_FILE);
     fs.writeFileSync(refsFile, fs.readFileSync(refsFile, "utf8").replace("projection v2.", "projection v1."));
     expect(target(work, "release")).toBe(2);
+    startProtectedBranchGuardProjection({ db, logger: () => undefined, dir: guardDir }).stop();
+    expect(target(work, "release")).toBe(0);
   });
 
   it("refuses the first commit of an unborn protected branch and says how to make it", () => {

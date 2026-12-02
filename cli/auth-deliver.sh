@@ -49,9 +49,14 @@ git_common=$(git rev-parse --path-format=absolute --git-common-dir 2>/dev/null) 
 repo_root=$(dirname "$git_common")
 repo=$(basename "$repo_root")
 work_repo_id=$(printf '%s' "$repo" | sed 's/^\.*//')
-base_branch=$(detect_trunk_branch)
-
 source "$cli_dir/auth-pending.sh"
+
+# The target is the one the request will get: Mandible resolves it as for a submission.
+target_check=$(api_send POST /api/auth/check "$(jq -nc --arg repo "$repo" --arg head "$branch" --arg cwd "$repo_root" \
+  '{repo: $repo, head_branch: $head, cwd: $cwd, actions: []}')") \
+  || { printf '%s\n' 'Error: could not resolve the merge target.' >&2; exit 1; }
+base_branch=$(jq -r '.check.base_branch // empty' <<<"$target_check")
+[[ -n "$base_branch" ]] || { printf 'Error: Mandible found no merge target for %s.\n' "$branch" >&2; exit 1; }
 
 # Requests for the same delivery are settled before anything is written.
 queue=$(api_get /api/auth/queue) || { printf '%s\n' 'Error: could not read the auth queue.' >&2; exit 1; }

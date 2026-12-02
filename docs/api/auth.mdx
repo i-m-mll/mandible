@@ -23,11 +23,12 @@ without writing to the worktree.
 
 | Field | Type | Required | Description |
 |---|---|---|---|
-| `cwd` | string | yes | Protected-branch worktree path used for Git checks |
-| `base_branch` | string | yes | Target branch |
+| `cwd` | string | no | Target worktree path used for Git checks; resolved from `repo` when absent |
+| `base_branch` | string | no | Target branch; when absent, chosen as a merge request would choose it |
 | `head_branch` | string | yes | Candidate branch |
 | `repo` | string | no | Repository name used to filter queued requests |
 | `request_id` | string | no | Existing request ID to exclude during revalidation |
+| `approval_required` | boolean | no | Ask as a request submitted with `--approval` would |
 
 **Response:** `200 OK`
 
@@ -40,9 +41,12 @@ without writing to the worktree.
     "head_branch": "feature/foo",
     "checked_requests": 2,
     "conflicts": []
-  }
+  },
+  "gated": false
 }
 ```
+
+`gated` says whether a request for this merge would wait for approval: when asked, or when the target is protected.
 
 ### POST /api/auth/v2/request
 

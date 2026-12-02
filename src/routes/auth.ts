@@ -156,6 +156,7 @@ export function registerAuthRoutes(
       const preview = await authQueue.previewIssueAccounting(resolved, report, actions);
       res.status(200).json({
         check: report,
+        gated: authQueue.mergeGated(resolved.repo, resolved.base_branch, body.approval_required === true),
         issue_accounting: preview?.issue_accounting ?? null,
         issue_accounting_refusal: preview && !preview.ok ? { message: preview.message, refusals: preview.refusals } : null,
       });

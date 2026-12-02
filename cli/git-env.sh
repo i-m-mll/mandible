@@ -5,15 +5,6 @@
 # for Mandible CLI internals regardless of caller environment.
 export GIT_OPTIONAL_LOCKS=0
 
-# The repository's trunk: develop when it exists, otherwise main.
-detect_trunk_branch() {
-  if git show-ref --verify --quiet refs/heads/develop 2>/dev/null; then
-    echo "develop"
-  else
-    echo "main"
-  fi
-}
-
 # Issue c8817ff — a target branch with no commits yet is unborn. Its base is
 # Git's null object id, the old value `git update-ref` takes to require that
 # the ref does not exist.

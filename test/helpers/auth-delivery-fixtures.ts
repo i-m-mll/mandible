@@ -20,17 +20,21 @@ export async function approveWithTestOperator(queue: AuthQueue, request: AuthReq
   return approveAsFixtureOperator(queue, request.id, operatorId);
 }
 
-/** Publish the merge commit the request's approval signed, as the executor does. */
+/**
+ * Publish the request's merge commit, as the executor does: the commit its
+ * approval signed, or for a merge that needs no approval, the one its submitter
+ * made and executed.
+ */
 export function publishTestCandidate(db: Db, repo: string, request: AuthRequest): { mergeSha: string; output: string } {
   const base = request.merge_preflight_base_sha;
   const head = request.merge_effective_head_sha ?? request.merge_head_sha;
   const tree = request.merge_candidate_tree_sha;
   if (!base || !head || !tree || !request.base_branch) throw new Error("Fixture requires a reviewed candidate.");
-  const signed = request.execution_evidence_id ? getAttributionEvidence(db, request.execution_evidence_id)?.details.signed_commit_sha : null;
-  if (typeof signed !== "string") throw new Error("Fixture requires an approval that signed the merge commit.");
-  const mergeSha = signed;
+  const details = request.execution_evidence_id ? getAttributionEvidence(db, request.execution_evidence_id)?.details : null;
+  const mergeSha = request.approval_required === false ? details?.commit_sha : details?.signed_commit_sha;
+  if (typeof mergeSha !== "string") throw new Error("Fixture requires an approval that signed the merge commit, or a submitter's executed commit.");
   if (git(repo, ["rev-list", "--parents", "-n", "1", mergeSha]) !== `${mergeSha} ${base} ${head}` || git(repo, ["rev-parse", `${mergeSha}^{tree}`]) !== tree) {
-    throw new Error("The approval-signed commit is not the reviewed merge.");
+    throw new Error("The published commit is not the reviewed merge.");
   }
   const prepared = `MANDIBLE_MERGE_PREPARED ${JSON.stringify({ merge_sha: mergeSha, base_sha: base, head_sha: head, tree_sha: tree })}`;
   git(repo, ["update-ref", `refs/heads/${request.base_branch}`, mergeSha, base]);

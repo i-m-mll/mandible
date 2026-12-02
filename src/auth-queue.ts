@@ -2253,8 +2253,8 @@ export class AuthQueue {
       }
 
       const accounted = await this.accountSubmissionIssues(payload, mergeCheck, custody);
-      const approvalRequired = !isAuthMergeCommand(payload) || payload.approval_required === true ||
-        this.targetProtected(payload.repo, payload.base_branch);
+      const approvalRequired = !isAuthMergeCommand(payload) ||
+        this.mergeGated(payload.repo, payload.base_branch, payload.approval_required === true);
       if (!approvalRequired && (mergeCheck.status !== "clean" || !candidateTreeSha || !payload.merge_head_sha || !canonical.message)) {
         throw new AuthQueueError(
           "merge_check_failed",
@@ -2807,9 +2807,9 @@ export class AuthQueue {
     }));
   }
 
-  /** Whether a merge into `base` of project `repo` waits for approval by protection; an unresolvable target does. */
-  private targetProtected(repo: string | null | undefined, base: string | null | undefined): boolean {
-    if (!repo || !base) return true;
+  /** Whether a merge into `base` of project `repo` waits for approval: asked for, or the target is protected; an unresolvable target does. */
+  mergeGated(repo: string | null | undefined, base: string | null | undefined, asked: boolean): boolean {
+    if (asked || !repo || !base) return true;
     const project = resolveProjectRef(this.db, repo);
     return !project.ok || protectedBranchNames(this.db, project.project.id).has(base);
   }
@@ -4763,7 +4763,7 @@ export class AuthQueue {
       const gated = this.db.transaction(() => {
         this.assertLifecycleCas(request, custody, expectedRevision, expectedGeneration);
         this.enforceDependencyReadiness(request);
-        if (this.targetProtected(request.repo, request.base_branch)) {
+        if (this.mergeGated(request.repo, request.base_branch, false)) {
           const priorSnapshot = this.currentLifecycleSnapshot(request.id);
           this.db.prepare("UPDATE auth_requests SET approval_required = 1, updated_at = ? WHERE id = ? AND status = 'pending'").run(now, request.id);
           this.appendLifecycleEvent({

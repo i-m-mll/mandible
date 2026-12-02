@@ -2,7 +2,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { afterEach, beforeEach, expect, it } from "vitest";
-import { git } from "./helpers/auth-queue-fixtures.js";
+import { AUTH_MERGE_REVIEW, git } from "./helpers/auth-queue-fixtures.js";
 import { newKey } from "./helpers/approval-gate-rig.js";
 import { operatorCliRig, type OperatorCliRig } from "./helpers/operator-cli-rig.js";
 
@@ -84,4 +84,18 @@ it("an agent context writes nothing to the ledger", async () => {
   expect(result.code).toBe(1);
   expect(["ledger_issues", "work_units", "auth_requests"].map((table) => count(`SELECT COUNT(*) AS n FROM ${table}`))).toEqual(before);
   expect(harness.r.signer.touches).toHaveLength(0);
+});
+
+it("replaces an earlier pending request for the branch into the target Mandible chose, beside a develop branch", async () => {
+  const { r } = harness;
+  git(r.repo, ["branch", "develop", "main"]);
+  const earlier = await r.queue.submit({ ...AUTH_MERGE_REVIEW, type: "merge", command: `mandible auth merge ${BRANCH} --into main`,
+    title: "Earlier delivery", cwd: r.repo, repo: path.basename(r.repo), base_branch: "main", head_branch: BRANCH,
+    merge_head_sha: git(r.repo, ["rev-parse", BRANCH]) });
+  const head = git(r.repo, ["rev-parse", BRANCH]);
+  const result = await deliver();
+  expect(result.code, result.stderr).toBe(0);
+  await settled();
+  expect((await r.queue.getRequest(earlier.id))!.status).toBe("withdrawn");
+  expect(git(r.repo, ["rev-parse", "main^2"])).toBe(head);
 });
