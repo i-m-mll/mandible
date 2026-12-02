@@ -29,7 +29,7 @@ For source development, complete the [secure local connection setup](../guides/l
 
 The daemon performs several initialization steps:
 
-1. **Database creation** --- If `~/.mandible/mandible.db` doesn't exist, it creates the database and runs all schema migrations for sessions, auth requests, conversations, work units, console sessions, and more.
+1. **Database creation** --- If `~/.mandible/mandible.db` doesn't exist, it creates the database and runs all schema migrations for sessions, requests, conversations, work units, console sessions, and more.
 
 2. **Conversation ingestion** --- Sets up file watchers on `~/.claude/projects/` and `~/.codex/sessions/` to detect new and changed conversation transcripts. Existing transcripts are indexed on first run.
 
@@ -54,7 +54,7 @@ The default view. Shows all tracked agent sessions in a tree structure (parent s
 
 ### Auth
 
-The auth queue. Shows pending merge requests submitted by agents, with:
+The approvals queue. Shows pending merge requests submitted by agents, with:
 
 - **Diff summary** --- files changed, additions, deletions
 - **Spec content** --- the agent's description of the work
@@ -90,7 +90,7 @@ Aggregated Mandible ledger issues from all registered repositories. Grouped by r
 ### Additional tabs (overflow menu)
 
 - **Projects** --- registered git repositories with branch lists, ahead/behind counts, dirty state, worktree detection
-- **Graph** --- D3 force-directed knowledge graph connecting sessions, issues, and auth requests
+- **Graph** --- D3 force-directed knowledge graph connecting sessions, issues, and requests
 - **Review** --- side-by-side or unified diff viewer for any repo/base/head combination
 - **Notifications** --- every notification raised for you or for an agent session, newest first
 - **Settings** --- reaper timeouts, notification preferences, theme, quiet hours, pre-tool hooks
@@ -113,15 +113,15 @@ The production macOS installation uses owned launchd definitions with the pinned
 
 ### Runtime status and restart
 
-Capture the auth queue before an explicit restart, then wait for exact production readiness:
+Capture the approvals queue before an explicit restart, then wait for exact production readiness:
 
 ```bash
 runtime="$(scripts/bun-runtime.sh)"
-mandible auth list --json > /tmp/mandible-auth-before-restart.json
+mandible request list --json > /tmp/mandible-auth-before-restart.json
 "$runtime" scripts/local-runtime.mjs status
 "$runtime" scripts/local-runtime.mjs restart
 "$runtime" scripts/local-runtime.mjs status
-mandible auth list --json > /tmp/mandible-auth-after-restart.json
+mandible request list --json > /tmp/mandible-auth-after-restart.json
 ```
 
 Compare the snapshots by request ID. Queued and completed requests must remain in the ledger. Startup recovery must resume interrupted execution or report its precise failure. The controller verifies the installation, main instance, build generation, and HTTPS front door; a new PID or an open TCP port alone is insufficient evidence.

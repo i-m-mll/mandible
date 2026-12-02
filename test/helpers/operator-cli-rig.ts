@@ -63,7 +63,7 @@ export async function operatorCliRig({ browserPage }: { browserPage?: string } =
   const posts = new Map<string, number>();
   let gate: (() => Promise<unknown>) | null = null;
   const server = http.createServer(async (req, res) => {
-    if (browserPage && req.method === "GET" && req.url?.startsWith("/auth/")) {
+    if (browserPage && req.method === "GET" && req.url?.startsWith("/request/")) {
       res.writeHead(200, { "Content-Type": "text/html" }).end(browserPage);
       return;
     }

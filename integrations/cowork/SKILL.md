@@ -1,6 +1,6 @@
 ---
 name: mandible-cowork
-description: Drive a host Mandible ledger from a sandboxed Cowork session through the daemon file-RPC transport. Use for Mandible issues, comments, labels, auth requests, artifacts, coordination umbrellas, status archaeology, and implementation work that needs ledger state.
+description: Drive a host Mandible ledger from a sandboxed Cowork session through the daemon file-RPC transport. Use for Mandible issues, comments, labels, requests, artifacts, coordination umbrellas, status archaeology, and implementation work that needs ledger state.
 ---
 
 # Mandible from Cowork
@@ -38,7 +38,7 @@ bash "${MANDIBLE_CLI_DIR}/issue.sh" triage --repo /mounted/repo --json --limit 2
 bash "${MANDIBLE_CLI_DIR}/conversations.sh" list --json --limit 20
 bash "${MANDIBLE_CLI_DIR}/conversations.sh" blocks <session-id> --json
 bash "${MANDIBLE_CLI_DIR}/issue.sh" new -t "Title" -m "Rendered Markdown body" --label feature
-bash "${MANDIBLE_CLI_DIR}/auth-request.sh" feature/name --title "Merge feature/name" --issue abc1234
+bash "${MANDIBLE_CLI_DIR}/auth-request.sh" merge feature/name --title "Merge feature/name" --issue abc1234
 ```
 
 Run commands from the target repo cwd when the CLI needs repo inference. If that
@@ -77,10 +77,10 @@ atomically and leaves cleanup to the daemon.
 
 - Do not mutate `.git` state through mounted directories. No branch creation,
   commits, ref updates, worktree operations, or lockfile cleanup through mounts.
-- Signing and merge approval are host-only. Submit auth requests only after the
+- Signing and merge approval are host-only. Submit merge requests only after the
   branch already exists with host-side commits; approval remains a user action.
 - Do not blind-retry writes after a timeout or nonzero CLI exit. Verify with an
-  issue report, comment lookup, auth list, or artifact lookup first.
+  issue report, comment lookup, request list, or artifact lookup first.
 - Issue bodies and comments must be valid rendered Markdown with real newline
   characters, not literal `\n` escapes.
 - The skill contains only Mandible interface facts. User policy lives in the
@@ -99,7 +99,7 @@ This section is Mandible's interface contract. It describes daemon and CLI behav
 ## Commands
 
 - `mandible issue report <id> [--json]` - Print deterministic issue context for handoff and planning.
-- `mandible umbrella status <id> [--deep] [--json]` - Print one deterministic coordinator fact packet: umbrella body/revision/head, latest delegation manifest, child summaries, parent-role holder state, and repo auth queue summary. --deep includes child bodies, latest closeouts/comments, branch/auth links, and issue state for parent resumption.
+- `mandible umbrella status <id> [--deep] [--json]` - Print one deterministic coordinator fact packet: umbrella body/revision/head, latest delegation manifest, child summaries, parent-role holder state, and repo approvals queue summary. --deep includes child bodies, latest closeouts/comments, branch/request links, and issue state for parent resumption.
 - `mandible umbrella adopt <umbrella> <children...> [--json]` - Idempotently adopt explicit children into an umbrella, create missing parent_child edges, refresh the delegation-manifest checkpoint server-side, and return the updated umbrella status fact packet. This command and `mandible issue link --type parent_child` are the only ways to establish umbrella membership.
 - `mandible umbrella manifest refresh <umbrella> [--json]` - Refresh the umbrella delegation-manifest checkpoint from current linked child issue heads server-side without changing parent_child edges, and return the updated umbrella status fact packet.
 - `mandible issue parent-role status|assume <umbrella> [--session <id>] [--mechanism <name>] [--override] [--json]` - Inspect or record advisory parent-role holder state. --session accepts a registered Mandible session id or a registered provider session/thread id; the daemon resolves the alias to its canonical session, stores both identities, and rejects an unknown or unregistered id with an actionable error. Liveness comes from the canonical session-liveness rule, which answers live, stopped, or unknown when a check cannot complete: a live or unknown holder conflict requires an explicit override while a stopped holder is informational.
@@ -115,18 +115,18 @@ This section is Mandible's interface contract. It describes daemon and CLI behav
 - `mandible issue comment add <issue-ref> -m <text> [--reopen]` - Append rendered Markdown comments with real newline characters and return the issue lifecycle status; --reopen atomically reopens and comments.
 - `mandible issue description edit <issue-ref> -m <text>` - Edit issue descriptions while preserving body revision history.
 - `mandible issue label add|rm <id> <label>` - Mirror portable issue facts such as mandible:status:<value> labels.
-- `mandible auth list [--repo <repo>] [--head <branch>] [--base <branch>] [--status <status>] [--json]` - Find existing auth requests before submitting duplicates.
-- `mandible auth check [--branch <branch>] [--repo <repo>] [--target <branch>] [--json]` - Report whether a merge is clean against the target and queued pairwise-independent requests.
-- `mandible auth request <branch> --title <text> --issue <id> [--closes-issue <id>] (--message <text> | --message-file <file>) --verification <text>` - Submit protected-branch auth work. The change message and verification text are required. Use --issue for reference context and --closes-issue only for intended closure.
+- `mandible request list [--repo <repo>] [--head <branch>] [--base <branch>] [--status <status>] [--json]` - Find existing requests before submitting duplicates.
+- `mandible request check [--branch <branch>] [--repo <repo>] [--target <branch>] [--json]` - Report whether a merge is clean against the target and queued pairwise-independent requests.
+- `mandible request merge <branch> --title <text> --issue <id> [--closes-issue <id>] (--message <text> | --message-file <file>) --verification <text>` - Submit a merge request. The change message and verification text are required. Use --issue for reference context and --closes-issue only for intended closure.
 - `mandible instructions install [--target <file>] [--worktree <path>] [--force]` - Refresh configured instruction targets, or update one explicit target. Configured targets support managed-block and standalone modes; tracked protected-branch writes are refused unless --force is explicit.
 - `mandible instructions targets list|add|rm <path> [--mode managed-block|standalone]` - Configure where the generated Mandible instruction fragment is written.
 - `mandible instructions post-export get|set|clear <command>` - Configure an optional command to run after instruction targets refresh, such as a module compiler.
 
-## Auth Requests
+## Requests
 
-- Protected-branch merges are asynchronous: submit an auth request, stop, and let the user approve in Mandible.
-- Approval and merge execution are user actions, in the dashboard or the operator's own `mandible auth approve`, which refuses agent sessions. Agents do not approve, merge, or bypass the auth queue.
-- Multiple pending merge requests may coexist when they are pairwise independent. Run `mandible auth check` before submitting when unsure; submission rejects clashes with file-level conflict context. Planned related branches still integrate first.
+- Protected-branch merges are asynchronous: submit a request, stop, and let the user approve in Mandible.
+- Approval and merge execution are user actions, in the dashboard or the operator's own `mandible request approve`, which refuses agent sessions. Agents do not approve, merge, or bypass the approvals queue.
+- Multiple pending merge requests may coexist when they are pairwise independent. Run `mandible request check` before submitting when unsure; submission rejects clashes with file-level conflict context. Planned related branches still integrate first.
 
 ## Coordination
 
@@ -134,15 +134,15 @@ This section is Mandible's interface contract. It describes daemon and CLI behav
 - Umbrella membership is the set of `parent_child` relationship edges from the umbrella to its children, created by `mandible umbrella adopt` or `mandible issue link --type parent_child` and removed by `mandible issue unlink`. Umbrella bodies carry the plan and rationale, not a membership table; read children and their live state from `mandible umbrella status` or the issue's children shelf in the Mandible app.
 - Delegation manifests are stored as `delegation-manifest` checkpoints; refresh digests with `mandible umbrella manifest refresh <umbrella>` before resuming.
 - `mandible issue changed --since-issue` compares the umbrella's own issue head as well as child manifest entries. Parent sessions that need their own baseline should pass `--checkpoint <id>` instead of relying on the latest shared checkpoint.
-- Worker closeout records `worker_status`, branch/auth pointers, blockers, and recommended next action in the child issue.
+- Worker closeout records `worker_status`, branch/request pointers, blockers, and recommended next action in the child issue.
 - Mutating work-unit requests may carry allowlisted ambient provider identity as `{provider, provider_session_id}`; Mandible persists only those fields on work units and never stores the caller environment.
-- Successful auth merges archive reliably linked terminal Codex worker threads for closed child issues. Resolved work units with `provider=codex` and a provider session id can archive directly without `console_sessions`; legacy console-session links still work. Live parent-role holders and active sessions are not archived. Codex resume dispatch unarchives the provider thread before sending follow-up work.
+- Successful merge requests archive reliably linked terminal Codex worker threads for closed child issues. Resolved work units with `provider=codex` and a provider session id can archive directly without `console_sessions`; legacy console-session links still work. Live parent-role holders and active sessions are not archived. Codex resume dispatch unarchives the provider thread before sending follow-up work.
 - Use `worker_status` and issue-branch links for coordination state; open/closed issue lifecycle remains separate.
 
 ## Transports
 
 - Default CLI transport is loopback HTTP via `MANDIBLE_BASE=http://127.0.0.1:<port>`.
-- Sandboxed agents without loopback can use `MANDIBLE_BASE=file:///path/to/spool` for issue, auth submission/listing, work-unit mutation, coordinator, conversation index, repo listing, and daemon-indexed log routes.
-- The file transport denies approval, merge, admin, and config routes; auth approval remains a user action.
+- Sandboxed agents without loopback can use `MANDIBLE_BASE=file:///path/to/spool` for issue, request submission/listing, work-unit mutation, coordinator, conversation index, repo listing, and daemon-indexed log routes.
+- The file transport denies approval, merge, admin, and config routes; approval remains a user action.
 
 <!-- END MANDIBLE MANAGED INSTRUCTIONS -->

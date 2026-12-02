@@ -321,14 +321,14 @@ ensure_clean_with_dirty_policy() {
   tracked_status=$(printf '%s\n' "$status" | grep -v '^??' || true)
   case "$policy" in
     block)
-      echo "Error: protected branch worktree is dirty; auth request will not modify it." >&2
+      echo "Error: protected branch worktree is dirty; the merge request will not modify it." >&2
       echo "$status" >&2
       echo "Move, commit, or explicitly request --dirty-policy stash or --dirty-policy branch-off." >&2
       exit 1
       ;;
     allow-untracked)
       if [[ -n "$tracked_status" ]]; then
-        echo "Error: protected branch worktree has tracked/staged changes; auth request will not modify it." >&2
+        echo "Error: protected branch worktree has tracked/staged changes; the merge request will not modify it." >&2
         echo "$status" >&2
         exit 1
       fi
@@ -342,13 +342,13 @@ ensure_clean_with_dirty_policy() {
       timestamp=$(date +%Y%m%d-%H%M%S)
       untracked_list=$(mktemp)
       if ! snapshot=$(snapshot_dirty_state "$target" "$include_untracked" \
-        "${base}: mandible protected-root dirty state before auth request ${source}" "$untracked_list"); then
+        "${base}: mandible protected-root dirty state before merge request " "$untracked_list"); then
         rm -f "$untracked_list"
         echo "Error: dirty policy ${policy} could not snapshot protected-root changes; the protected root was not modified." >&2
         exit 1
       fi
       snapshot_ref="refs/mandible/protected-root-dirty/${timestamp}-$(safe_branch_component "$source")"
-      if ! git -C "$target" update-ref -m "auth request ${source}" "$snapshot_ref" "$snapshot" ""; then
+      if ! git -C "$target" update-ref -m "merge request " "$snapshot_ref" "$snapshot" ""; then
         rm -f "$untracked_list"
         echo "Error: could not record protected-root snapshot ${snapshot} at ${snapshot_ref}; the protected root was not modified." >&2
         exit 1
@@ -372,7 +372,7 @@ ensure_clean_with_dirty_policy() {
       fi
 
       if [[ "$policy" == "stash" ]]; then
-        message="Protected-root changes were preserved as stash commit ${snapshot} at ${snapshot_ref} before auth request submission. Restore them with: ${restore}"
+        message="Protected-root changes were preserved as stash commit ${snapshot} at ${snapshot_ref} before merge request submission. Restore them with: ${restore}"
         echo "Warning: $message" >&2
         build_dirty_action_json "$policy" "stashed" "$status" "" "" "$snapshot" "$message"
         return 0
@@ -394,7 +394,7 @@ ensure_clean_with_dirty_policy() {
         exit 1
       fi
       git -C "$target" update-ref -d "$snapshot_ref" "$snapshot"
-      message="Protected-root changes were moved to branch ${shelve_branch} at ${shelve_root} before auth request submission."
+      message="Protected-root changes were moved to branch ${shelve_branch} at ${shelve_root} before merge request submission."
       echo "Warning: $message" >&2
       build_dirty_action_json "$policy" "branched-off" "$status" "$shelve_branch" "$shelve_root" "" "$message"
       return 0
@@ -436,7 +436,7 @@ canonical_message="true"
 local_repo_root=$(local_git_repo_root || true)
 if [[ -z "$local_repo_root" ]]; then
   echo "Error: cannot resolve the cwd git repo${repo:+ while target repo '${repo}' was requested}." >&2
-  echo "Run mandible auth request from the target repo worktree, or submit through the daemon/API route when local git context is unavailable." >&2
+  echo "Run mandible request merge from the target repo worktree, or submit through the daemon/API route when local git context is unavailable." >&2
   exit 1
 fi
 if ! local_project=$(resolve_registered_project "$local_repo_root"); then
@@ -450,7 +450,7 @@ if [[ -n "$repo" ]]; then
   fi
   if [[ "${target_project%%$'\t'*}" != "${local_project%%$'\t'*}" ]]; then
     echo "Error: cwd git repo '${local_repo_root}' is project '${local_project#*$'\t'}', which does not match target repo '${repo}' (project '${target_project#*$'\t'}')." >&2
-    echo "Run mandible auth request from the target repo worktree, or submit through the daemon/API route when local git context is unavailable." >&2
+    echo "Run mandible request merge from the target repo worktree, or submit through the daemon/API route when local git context is unavailable." >&2
     exit 1
   fi
 fi
@@ -565,13 +565,13 @@ protected_root_dirty_action_json=$(ensure_clean_with_dirty_policy \
   "$target_cwd" "$base_branch" "$branch" "$dirty_policy" "$dirty_branch_prefix" "$configured_include_untracked")
 
 # --- Pre-flight: check merge cleanliness through Mandible ---
-# This is the same read-only preflight used by `mandible auth check` and the
+# This is the same read-only preflight used by `mandible request check` and the
 # merge executor. It deliberately does not call user dotfiles policy scripts.
 mandible_auth_merge_preflight "$target_cwd" "$branch" "$base_branch" "$repo"
 
 # --- Build command and metadata ---
 
-printf -v command 'mandible auth merge %q --into %q' "$branch" "$base_branch"
+printf -v command 'mandible request land %q --into %q' "$branch" "$base_branch"
 head_branch="$branch"
 execution_mode="daemon"
 

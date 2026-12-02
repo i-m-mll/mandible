@@ -20,10 +20,10 @@ export function branchFooter(links: BranchLinks | null): { content: JSX.Element;
       )),
     },
     {
-      key: 'auth', title: 'Approval requests',
+      key: 'auth', title: 'Merge requests',
       rows: links.auth_requests.map((request) => {
         const id = shortRouteId(request.id);
-        return <ReferenceRow key={request.id} reference={<IssueReferenceRow href={entityHref('auth', id)} label={id} title={request.title} state={authState(request.status, request.type)} />} />;
+        return <ReferenceRow key={request.id} reference={<IssueReferenceRow href={entityHref('request', id)} label={id} title={request.title} state={authState(request.status, request.type)} />} />;
       }),
     },
     {

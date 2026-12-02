@@ -10,7 +10,7 @@
  * Issue 27241e6 — hook execution is durable, bounded, and honest:
  *
  *   - Execution state lives in `auth_hook_executions`, one row per
- *     (auth request, hook), written BEFORE the process is spawned. A daemon
+ *     (request, hook), written BEFORE the process is spawned. A daemon
  *     that dies between the merge and hook completion therefore leaves a
  *     durable record of unfinished convergence instead of losing it.
  *   - Each row snapshots the hook id and the exact command bytes plus their
@@ -854,7 +854,7 @@ export class AuthHookManager {
   }
 
   /**
-   * Auth request ids with at least one runnable hook row. Used by the daemon's
+   * Request ids with at least one runnable hook row. Used by the daemon's
    * startup and periodic sweeps to resume convergence lost to a crash.
    */
   listRequestIdsWithRunnableHooks(limit = 50): string[] {
@@ -965,7 +965,7 @@ export class AuthHookManager {
   }
 
   /**
-   * Execute all matching hooks for a completed auth request.
+   * Execute all matching hooks for a completed request.
    *
    * Hooks run sequentially in position order. If a hook fails, subsequent hooks
    * still run: the merge already succeeded and the queue must not block. The

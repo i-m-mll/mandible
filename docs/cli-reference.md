@@ -47,39 +47,39 @@ mandible issue revision diff <old-rev-id> <new-rev-id> [--force]
 mandible issue refs backfill [--dry-run] [--apply] [--repo R] [--issue I] [--since D] [--until D] [--json]
 mandible issue markdown <audit|normalize|export> [opts]
 
-## AUTH
-mandible auth list [--json] [--repo R] [--head B] [--base B] [--status S] [--type T]
-mandible auth check [--branch B] [--repo R] [--target B] [--cwd P] [--closes-issue <id>]... [--keeps-open <id>=<what remains>]... [--approval] [--json]
-mandible auth request <branch> --title <text> [--issue <id>]... [--closes-issue <id>]... [--keeps-open <id>=<what remains>]...
+## REQUESTS
+mandible request list [--json] [--repo R] [--head B] [--base B] [--status S] [--type T]
+mandible request check [--branch B] [--repo R] [--target B] [--cwd P] [--closes-issue <id>]... [--keeps-open <id>=<what remains>]... [--approval] [--json]
+mandible request merge <branch> --title <text> [--issue <id>]... [--closes-issue <id>]... [--keeps-open <id>=<what remains>]...
   (--message T | --message-file F) --verification T [--narrative F] [--target B] [--approval]
-mandible auth request --type <type> --command <command> --cwd <path> --repo <ref> --title <text> --issue <id>
-  [--type merge|force-push|branch-delete|config-change|data-delete]
   [--promote-briefing GROUP EXPECTED-BASE PROPOSAL]
   [--diff-summary T] [--handoff T] [--repo R]
   [--cwd P] [--target B] [--depends-on ID] [--dirty-policy block|allow-untracked|stash|branch-off]
   [--supersedes ID --expected-revision N --expected-custody-generation N] [--drop-superseded-action ORDINAL:REASON]...
   [--json] [--force|-f]
-mandible auth watch <request> [--timeout <seconds>]
-mandible auth withdraw <request-id> --reason <text> --expected-revision <n> --expected-custody-generation <n> [--json]
-mandible auth review show <returned-request> [--json]
-mandible auth review reply <request> <comment> --message <text> [--json]
-mandible auth review address <request> <comment> [--json]
-mandible auth review approval <request> > review.json    # operator only
-mandible auth approve <request> (--revision <n> | --review <file>)    # operator only
-mandible auth deliver <branch> --title <text> (--message T | --message-file F) --verification T
+mandible request force-push|branch-delete|config-change|data-delete --command <command> --cwd <path> --repo <ref> --title <text> --issue <id>
+  (--message T | --message-file F) [--narrative F] [--depends-on ID] [--json]
+mandible request watch <request> [--timeout <seconds>]
+mandible request withdraw <request-id> --reason <text> --expected-revision <n> --expected-custody-generation <n> [--json]
+mandible request review show <returned-request> [--json]
+mandible request review reply <request> <comment> --message <text> [--json]
+mandible request review address <request> <comment> [--json]
+mandible request review approval <request> > review.json    # operator only
+mandible request approve <request> (--revision <n> | --review <file>)    # operator only
+mandible request deliver <branch> --title <text> (--message T | --message-file F) --verification T
   [--issue <id>] [--kind <kind>] [--dirty-policy block|allow-untracked|stash|branch-off]    # operator only
-mandible auth merge <branch> [opts]    # executes the merge; invoked by daemon
+mandible request land <branch> [opts]    # executes the merge; invoked by daemon
 mandible commit -m <message>    # operator only; commits the staged changes to the protected branch with one touch
 mandible commit-message check (-m <message> | -F <file>|-)    # exit 0 valid, 1 refused (reason on stderr), 2 usage; no daemon
 mandible git-guard check <branch>    # exit 0 protected in this repository's project, 1 not, 2 cannot tell; reads the guard projection, no daemon
-mandible auth target <branch>        # exit 0 landing target (protected, or the main checkout's default branch), 1 not, 2 cannot tell; same projection, no daemon
+mandible request target <branch>        # exit 0 landing target (protected, or the main checkout's default branch), 1 not, 2 cannot tell; same projection, no daemon
 
 ## LEDGER MECHANISM CLIENT
 source cli/ledger-client.sh
 mandible work-unit claim --issue I --repo R [--branch B] [--parent-branch B] [--kind solo|partition|integration] [--expected-generation N] [--parent-role-checkpoint C] [--session S] [--graceful]
 mandible work-unit activate --issue I --repo R [--branch B] [--session S] [--worker] [--graceful]
 mandible work-unit find --repo R (--issue I | --branch B) [--state open|committed|resolved|abandoned] [--graceful]
-mandible work-unit resolve --id WU --expected-generation N [--auth-request-id AR] [--graceful]
+mandible work-unit resolve --id WU --expected-generation N [--request-id AR] [--graceful]
 mandible work-unit abandon --id WU --expected-generation N --reason T [--graceful]
 mandible work-unit release --repo R --branch B --expected-generation N --reason T [--graceful]
 mandible work-unit custody-assume --id WU --expected-generation N --reason T [--session S]
@@ -142,7 +142,7 @@ mandible instructions post-export clear
 ## TASK / MISC
 mandible task "<description>" | --clear
 mandible help | -h | --help
-mandible auth help | -h | --help | ""   → shows auth subcommand list (does NOT error)
+mandible request help | -h | --help | ""   → shows request subcommand list (does NOT error)
 ```
 
 A group conversion preview returns the expected Base, the plan digest, and any unresolved custody proposals. An agent can submit the reviewed plan with `--request`. The operator approves it in Approvals. The daemon revalidates the plan and takes an online backup before converting the group.
@@ -179,12 +179,12 @@ The client takes explicit mechanism inputs such as issue, repo, branch, session,
 - `mandible issue list --limit N` — no `--limit` in `cmd_list`
 - `mandible issue show --json` — `cmd_show` takes one positional arg only
 - `mandible logs inventory --until` — `inventory` subparser has only `--since`, not `--until` (`--until` exists only under `logs inspect --parse`)
-- `mandible auth --help` as a lone flag — does NOT error; dispatcher matches `""|-h|--help|help` and prints auth usage (was previously reported as "Unknown auth subcommand")
+- `mandible request --help` as a lone flag — does NOT error; dispatcher matches `""|-h|--help|help` and prints request usage (was previously reported as "Unknown request subcommand")
 
 ## `--help` behavior per top-level command
 
 - `mandible help|--help|-h` → prints usage, exits 0
-- `mandible auth ""|-h|--help|help` → prints auth subcommand list, exits 0 (does NOT error)
+- `mandible request ""|-h|--help|help` → prints request subcommand list, exits 0 (does NOT error)
 - `mandible issue -h|--help` → prints issue usage, exits 0
 - `mandible logs -h|--help|help` → prints logs usage, exits 0
 - `mandible conversations -h|--help|help` → prints conversations usage, exits 0

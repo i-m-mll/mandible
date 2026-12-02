@@ -4,11 +4,11 @@
  * app path. Query parameters are view state and are not part of a route.
  */
 
-export const ENTITY_KINDS = ["issue", "auth", "artifact", "briefing"] as const;
+export const ENTITY_KINDS = ["issue", "request", "artifact", "briefing"] as const;
 export type EntityKind = (typeof ENTITY_KINDS)[number];
 
 export const VIEW_TABS = [
-  "issues", "auth", "artifacts", "briefing",
+  "issues", "requests", "artifacts", "briefing",
   "spaces", "console", "projects", "settings", "notifications", "logs", "graph", "timeline", "overview", "tasks",
 ] as const;
 export type ViewTab = (typeof VIEW_TABS)[number];
@@ -16,7 +16,7 @@ export type ViewTab = (typeof VIEW_TABS)[number];
 /** The tab an entity path opens, with that entity selected. */
 export const ENTITY_TAB: Readonly<Record<EntityKind, ViewTab>> = {
   issue: "issues",
-  auth: "auth",
+  request: "requests",
   artifact: "artifacts",
   briefing: "briefing",
 };
@@ -34,8 +34,16 @@ export type RouteQuery = URLSearchParams | Record<string, string | null | undefi
 const isEntityKind = (value: string): value is EntityKind => (ENTITY_KINDS as readonly string[]).includes(value);
 const isViewTab = (value: string): value is ViewTab => (VIEW_TABS as readonly string[]).includes(value);
 
-/** Retired view paths, which links in ledger text still carry, and the tab each now opens. */
-const RETIRED_VIEW_PATHS: ReadonlyMap<string, ViewTab> = new Map([["work", "projects"]]);
+/**
+ * Retired tab ids and the tab each now names. Links in ledger text and
+ * browser-local or saved per-tab state still carry them.
+ */
+const RETIRED_VIEW_TABS: ReadonlyMap<string, ViewTab> = new Map([["work", "projects"], ["auth", "requests"]]);
+
+/** The tab a stored or linked tab id names: a current id as is, a retired id as its successor, otherwise null. */
+export function viewTabFromId(id: string): ViewTab | null {
+  return isViewTab(id) ? id : RETIRED_VIEW_TABS.get(id) ?? null;
+}
 
 /** Parse a URL pathname (still percent-encoded) into its route. */
 export function parseAppPath(pathname: string): ParsedAppPath {
@@ -45,7 +53,7 @@ export function parseAppPath(pathname: string): ParsedAppPath {
   if (!match) return notFound;
   const [, head, rest] = match;
   if (rest === undefined) {
-    const tab = isViewTab(head) ? head : RETIRED_VIEW_PATHS.get(head);
+    const tab = viewTabFromId(head);
     return tab ? { kind: "view", tab } : notFound;
   }
   if (!isEntityKind(head)) return notFound;

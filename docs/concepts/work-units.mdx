@@ -44,7 +44,7 @@ that makes the caller the holder. The `claim`, `activate`, `custody-assume`,
 `release`, and `resolve` commands expose the underlying operations.
 
 A successful merge resolves associated work units and closes the issues named
-as closure targets on the approval request. A positively identified child worker
+as closure targets on the request. A positively identified child worker
 may become eligible for archive after its assigned units resolve; unknown
 liveness defers that cleanup. Reconciliation also detects commits and confirms
 branch deletion before abandoning work.

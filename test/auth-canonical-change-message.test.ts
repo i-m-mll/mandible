@@ -319,8 +319,8 @@ describe("auth request CLI change message composition", () => {
 
       const result = await submitAndCapture(
         [
-          "auth",
           "request",
+          "merge",
           "feature/canonical",
           "--title",
           "Canonical change message",
@@ -340,7 +340,7 @@ describe("auth request CLI change message composition", () => {
       expect(result.status, result.stderr).toBe(0);
       expect(server.bodies).toHaveLength(1);
       const body = server.bodies[0]!;
-      expect(body.command).toBe("mandible auth merge feature/canonical --into main");
+      expect(body.command).toBe("mandible request land feature/canonical --into main");
       expect(body.canonical_message).toBe(true);
       expect(body.verification).toBe("Focused vitest suites pass.");
       // The closure issue is referenced, never closed, by the message: closure
@@ -371,7 +371,7 @@ describe("auth request CLI change message composition", () => {
   it("refuses a merge request without a change message or verification, naming the flag", async () => {
     const server = await submitServer();
     try {
-      const base = ["auth", "request", "feature/canonical", "--title", "x", "--issue", "7d64d8f"];
+      const base = ["request", "merge", "feature/canonical", "--title", "x", "--issue", "7d64d8f"];
       const noMessage = await submitAndCapture([...base, "--verification", "ok"], server.port);
       expect(noMessage.status).toBe(2);
       expect(noMessage.stderr).toContain("(--message <text> | --message-file <file>): the canonical change message");
@@ -390,7 +390,7 @@ describe("auth request CLI change message composition", () => {
   it("refuses a merge title longer than the subject limit instead of truncating it", async () => {
     const server = await submitServer();
     try {
-      const args = (title: string) => ["auth", "request", "feature/canonical", "--title", title, "--issue", "7d64d8f",
+      const args = (title: string) => ["request", "merge", "feature/canonical", "--title", title, "--issue", "7d64d8f",
         "--message", "outcome\n\nWhy:\nBecause.", "--verification", "ok"];
       const long = await submitAndCapture(args("é".repeat(COMMIT_SUBJECT_MAX_LENGTH + 1)), server.port);
       expect(long.status).toBe(2);
@@ -419,7 +419,7 @@ describe("auth request CLI change message composition", () => {
         ["--message", message, "--verification", "ok", "--issue", "7d64d8f\nMandible-Issue: deadbee"],
       ]) {
         const result = await submitAndCapture(
-          ["auth", "request", "feature/canonical", "--title", "x", "--issue", "7d64d8f", ...args],
+          ["request", "merge", "feature/canonical", "--title", "x", "--issue", "7d64d8f", ...args],
           server.port,
         );
         expect(result.status, args.join(" ")).toBe(2);

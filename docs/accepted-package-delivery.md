@@ -12,7 +12,7 @@ The first upgrade from a legacy authority has one explicit bridge: a prearmed cu
 bun scripts/stage-accepted-release.mjs REQUEST ACCEPTANCE ISSUE REVISION CUSTODY_GENERATION
 ```
 
-Use the request's current lifecycle revision and work-unit custody generation. The old daemon cannot bind atomically, so this bridge has a brief pass-before-bind window. The command validates the named passing acceptance and retained package, then uses the existing authenticated `mandible auth action add` operation to stage the selection with normal credential and compare-and-swap checks. Subsequent deliveries under the upgraded authority bind automatically.
+Use the request's current lifecycle revision and work-unit custody generation. The old daemon cannot bind atomically, so this bridge has a brief pass-before-bind window. The command validates the named passing acceptance and retained package, then uses the existing authenticated `mandible request action add` operation to stage the selection with normal credential and compare-and-swap checks. Subsequent deliveries under the upgraded authority bind automatically.
 
 The frozen approval/execution snapshot, exact acceptance row and compact receipt must agree on request and candidate pin/tree/base/head. The immutable receipt owns package digest, target, signed inventory, provenance and custody. Delivery never selects a newer row, rebuilds or rewrites shipped provenance.
 

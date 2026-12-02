@@ -9,7 +9,7 @@ const syntax = createRequire(import.meta.url)("../cli/command-syntax.cjs");
 const inert = (...option: string[]) => ({ _: { option, inert: true } });
 
 describe("one CLI grammar", () => {
-  it("parses and binds a bulk auth submission without losing closure/reference order or values", () => {
+  it("parses and binds a bulk merge request submission without losing closure/reference order or values", () => {
     const references = Array.from({ length: 7 }, (_, i) => `reference-${i}`);
     const closures = Array.from({ length: 26 }, (_, i) => `closure-${i}`);
     const verification = `Verified exact candidate. ${"check passed; ".repeat(50)}$(literal) 'quoted'`;
@@ -18,21 +18,21 @@ describe("one CLI grammar", () => {
       "--repo", "mandible", "--cwd", "/tmp/private candidate",
       ...closures.flatMap(id => ["--closes-issue", id]),
       ...references.slice(1).flatMap(id => ["--issue", id])];
-    const parsed = syntax.parse(["auth", "request", ...argv]);
-    expect(parsed.command).toBe("auth.request");
+    const parsed = syntax.parse(["request", "merge", ...argv]);
+    expect(parsed.command).toBe("request.merge");
     expect(parsed.options.issue).toEqual(references);
     expect(parsed.options["closes-issue"]).toEqual(closures);
     expect(parsed.options.verification).toBe(verification);
     const callSite = fs.readFileSync("cli/auth-request.sh", "utf8")
-      .match(/mandible_bind_main_arguments "@auth request" '([^']+)'/)!;
-    const binding = syntax.bindEntry("@auth request", JSON.parse(callSite[1]), argv);
+      .match(/mandible_bind_main_arguments "@request \$auth_type" '([^']+)'/)!;
+    const binding = syntax.bindEntry("@request merge", JSON.parse(callSite[1]), argv);
     for (const shell of ["bash", "zsh"]) {
       const result = spawnSync(shell, ["-c", `${binding}\nprintf '%s\\n' "\${ISSUE_REFERENCES[@]}"; printf 'closures\\n'; printf '%s\\n' "\${ISSUE_CLOSURES[@]}"; printf 'verification\\n%s' "$verification_text"`], { encoding: "utf8", timeout: 5_000 });
       expect(result.status, result.stderr).toBe(0);
       expect(result.stdout).toBe([...references, "closures", ...closures, "verification"].join("\n") + "\n" + verification);
     }
-    expect(() => syntax.parse(["auth", "request", ...argv, "--unknown"])).toThrow("Unknown option");
-    expect(() => syntax.parse(["auth", "request", ...argv.slice(0, argv.indexOf("--verification")),
+    expect(() => syntax.parse(["request", "merge", ...argv, "--unknown"])).toThrow("Unknown option");
+    expect(() => syntax.parse(["request", "merge", ...argv.slice(0, argv.indexOf("--verification")),
       ...argv.slice(argv.indexOf("--verification") + 2)])).toThrow("Missing required option");
   });
 
@@ -55,9 +55,9 @@ describe("one CLI grammar", () => {
   it("preserves internal parser defects instead of reporting them as another command variant mismatch", () => {
     const commands = structuredClone(syntax.loadCommands());
     const fault = new RangeError("injected parser defect");
-    Object.defineProperty(commands["auth.request"].grammar.items[1].value, "type", { get() { throw fault; } });
+    Object.defineProperty(commands["request.merge"].grammar.items[1].value, "type", { get() { throw fault; } });
     let caught: unknown;
-    try { syntax.parse(["auth", "request", "feature/x", "--title", "t", "--issue", "one", "--message", "m", "--verification", "v"], commands); }
+    try { syntax.parse(["request", "merge", "feature/x", "--title", "t", "--issue", "one", "--message", "m", "--verification", "v"], commands); }
     catch (error) { caught = error; }
     expect(caught).toBe(fault);
     const invalid = spawnSync(process.execPath, ["cli/command-syntax.cjs", "parse", "issue", "report", "id", "--unknown"], { encoding: "utf8", timeout: 5_000 });
@@ -135,17 +135,17 @@ describe("one CLI grammar", () => {
     const changeMessage = ["--message", "m", "--verification", "v"];
     expect(syntax.bindEntry("work-unit.claim", { issue: options.issue, ...inert("repo-id") }, ["--issue-id", "i", "--repo-id", "r"]))
       .toBe("issue='i'");
-    expect(syntax.bindEntry("@auth request", { refs: options.refs, group: options.group, ...inert("title", "message", "verification") },
+    expect(syntax.bindEntry("@request merge", { refs: options.refs, group: options.group, ...inert("title", "message", "verification") },
       ["feature/x", "--title", "t", "--issue", "one", "--issue", "two", "--promote-briefing", "g", "b", "p", ...changeMessage]))
       .toBe("refs=('one' 'two')\ngroup='g'");
-    expect(syntax.bindEntry("@auth request", { publication: { option: "space-publication" }, ...inert("title", "issue", "message", "verification") },
+    expect(syntax.bindEntry("@request merge", { publication: { option: "space-publication" }, ...inert("title", "issue", "message", "verification") },
       ["feature/x", "--title", "t", "--issue", "one", "--space-publication", "frozen-row", ...changeMessage]))
       .toBe("publication='frozen-row'");
-    expect(() => syntax.parse(["auth", "request", "feature/x", "--title", "t", "--issue", "one", "--space-publication"]))
+    expect(() => syntax.parse(["request", "merge", "feature/x", "--title", "t", "--issue", "one", "--space-publication"]))
       .toThrow();
-    expect(syntax.parse(["auth", "request", "feature/x", "--title", "t", "--closes-issue", "one", ...changeMessage]).options["closes-issue"])
+    expect(syntax.parse(["request", "merge", "feature/x", "--title", "t", "--closes-issue", "one", ...changeMessage]).options["closes-issue"])
       .toBe("one");
-    expect(syntax.bindEntry("auth.withdraw", { request: { position: 0 }, ...inert("reason", "expected-revision", "expected-custody-generation") },
+    expect(syntax.bindEntry("request.withdraw", { request: { position: 0 }, ...inert("reason", "expected-revision", "expected-custody-generation") },
       ["abc/def", "--reason", "abandoned", "--expected-revision", "4", "--expected-custody-generation", "2"]))
       .toBe("request='abc/def'");
     expect(syntax.bindEntry("wrap", { argv: { rest: 0 } }, ["--", "command", "--help"]))
@@ -154,7 +154,7 @@ describe("one CLI grammar", () => {
       .toMatchObject({ options: { name: "smoke", "dry-run": true }, positionals: ["report.md"] });
     expect(syntax.parse(["artifact", "snapshot", "artifact-version:one", "--from", "report.md", "--json"]).options.from)
       .toBe("report.md");
-    expect(syntax.parse(["auth", "list", "--head", "feature/topic", "--type", "merge"]).options)
+    expect(syntax.parse(["request", "list", "--head", "feature/topic", "--type", "merge"]).options)
       .toEqual({ head: "feature/topic", type: "merge" });
     expect(syntax.bindEntry("project.repair", { source: { option: "merge", valueIndex: 0 }, target: { option: "merge", valueIndex: 1 } },
       ["--merge", "a", "b"]))

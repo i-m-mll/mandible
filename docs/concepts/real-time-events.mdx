@@ -73,12 +73,12 @@ exist.
 | `session:child:ended` | Child session ended | `{ parent_id, child }` |
 | `session:metadata-warning` | Terminal metadata enrichment issue | `{ session_id, message }` |
 
-### `auth:` --- Auth queue
+### `auth:` --- Approvals queue
 
 | Event | Description | Data |
 |---|---|---|
-| `auth:new` | New auth request submitted | Auth request object |
-| `auth:resolved` | Request completed, rejected, expired, withdrawn, or was superseded | Auth request object |
+| `auth:new` | New request submitted | Request object |
+| `auth:resolved` | Request completed, rejected, expired, withdrawn, or was superseded | Request object |
 | `auth:lifecycle` | Immutable lifecycle revision appended | Request ID, transition, reason, and related request when applicable |
 | `auth:output` | Execution output chunk (stdout/stderr during merge) | `{ request_id, stream, text }` |
 
@@ -156,7 +156,7 @@ When the daemon restarts (e.g., after an update), clients that connect within th
 
 - The commit hash and summary of the running Mandible version
 - The daemon uptime at the time of connection
-- Any auth requests that completed recently (within the 60-second window)
+- Any requests that completed recently (within the 60-second window)
 - Issue references and explicit closure targets from those requests
 
 The dashboard uses this to show a "daemon restarted" notification with version info and any merge results that the user might have missed during the restart.

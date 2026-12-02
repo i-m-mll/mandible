@@ -4,7 +4,7 @@ import { computeAuthRequestOutcome, isAuthDependencyReady } from "./contracts.js
 import { decodeAuthDependencies } from "./auth-request-row.js";
 import { resolveIds } from "./entity-refs.js";
 
-const authReference = (reference: string): string => reference.trim().replace(/^auth:/, "");
+const authReference = (reference: string): string => reference.trim().replace(/^(?:request|auth):/, "");
 
 export function authDependencies(db: Db, requestedIds: string[]): Map<string, AuthDependencyProjection> {
   const resolutions = resolveIds(db, "auth_request", requestedIds.map(authReference));

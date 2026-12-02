@@ -507,7 +507,7 @@ function closeAuthRequestIssue(
 /**
  * Record the request-scoped successful-merge fact. Unlike
  * auth_request.completed, this is not coupled to issue links and remains after
- * the auth request itself is pruned.
+ * the request itself is pruned.
  */
 export async function recordAuthRequestMergeSucceededFact(db: Db, authRequestId: string, guard: () => void = () => {}): Promise<void> {
   if (!tableExists(db, "auth_request_merge_succeeded_facts")) return;
@@ -537,7 +537,7 @@ export async function recordAuthRequestMergeSucceededFact(db: Db, authRequestId:
     request.repo,
   ]);
   if (!projectId) {
-    throw new Error(`Cannot resolve canonical project for successful auth request '${authRequestId}'`);
+    throw new Error(`Cannot resolve canonical project for successful request '${authRequestId}'`);
   }
   const current = db.prepare("SELECT id, type, status, exit_code, repo, cwd, target_repo_root, base_branch, resolved_at, updated_at, commit_message_digest FROM auth_requests WHERE id = ?").get(authRequestId);
   if (JSON.stringify(current) !== JSON.stringify(request)) throw new Error("Auth execution changed during canonical project observation.");

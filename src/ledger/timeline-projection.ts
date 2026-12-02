@@ -1273,13 +1273,13 @@ function stateHeadline(input: {
   }
   if (input.event_type === "auth_request.issue_linked") {
     return input.auth_request_id
-      ? `Auth request ${input.auth_request_id} linked`
-      : "Auth request linked";
+      ? `Request ${input.auth_request_id} linked`
+      : "Request linked";
   }
   if (input.event_type === "auth_request.completed") {
     return input.auth_request_id
-      ? `Auth request ${input.auth_request_id} completed`
-      : "Auth request completed";
+      ? `Request ${input.auth_request_id} completed`
+      : "Request completed";
   }
   if (input.event_type === "session.issue_linked") {
     return input.session_id ? `Session ${input.session_id} linked` : "Session linked";

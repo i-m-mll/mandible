@@ -1,12 +1,12 @@
-# Auth Queue
+# Approvals Queue
 
-The auth queue is Mandible's mechanism for gating destructive or privileged operations behind user authentication. When an agent needs to perform an action that requires elevated trust — merging into a protected branch, force-pushing, deleting data — it submits an auth request. The request enters a queue visible in the dashboard, where the user reviews it and either approves (triggering execution with their signing key) or rejects it.
+The approvals queue is Mandible's mechanism for gating destructive or privileged operations behind user authentication. When an agent needs to perform an action that requires elevated trust — merging into a protected branch, force-pushing, deleting data — it submits a request. The request enters a queue visible in the dashboard, where the user reviews it and either approves (triggering execution with their signing key) or rejects it.
 
 This decouples the agent's work from the moment of authentication. The agent submits and moves on; the user authenticates when they're ready.
 
-## Auth Request Types
+## Request Types
 
-Every auth request carries a `type` field that describes what kind of operation is being requested. The queue supports six types:
+Every request carries a `type` field that describes what kind of operation is being requested. The queue supports six types:
 
 | Type | Description |
 |------|-------------|
@@ -21,7 +21,7 @@ The type defaults to `merge` if not specified, which maintains backward compatib
 
 ## Request Lifecycle
 
-An auth request moves through a well-defined state machine:
+A request moves through a well-defined state machine:
 
 ```
 pending → executing → completed (exit_code 0)
@@ -54,23 +54,23 @@ Every transition appends an immutable revision containing the resulting request/
 
 ## Submitting Requests
 
-Requests are typically submitted via `mandible auth request`, which carries authored messages and issue IDs to the API. The daemon captures the immutable change inventory and counts. Use `mandible auth list --repo <repo> --head <branch> --base <branch>` to find an existing request and `mandible auth check --branch <branch> --repo <repo>` to check independence. The submission API endpoint is:
+Requests are typically submitted via `mandible request merge`, which carries authored messages and issue IDs to the API. The daemon captures the immutable change inventory and counts. Use `mandible request list --repo <repo> --head <branch> --base <branch>` to find an existing request and `mandible request check --branch <branch> --repo <repo>` to check independence. The submission API endpoint is:
 
 ```
 POST /api/auth/v2/request
 ```
 
 Required fields:
-- `command` — The shell command to execute upon approval (e.g., `mandible auth merge feature/my-branch`).
+- `command` — The shell command to execute upon approval (e.g., `mandible request land feature/my-branch`).
 - `title` — A human-readable description shown in the dashboard.
 
 Key optional fields:
-- `type` — One of the six auth request types. Defaults to `merge`.
+- `type` — One of the six request types. Defaults to `merge`.
 - `session_id` — Links the request to the agent session that submitted it.
 - `repo`, `base_branch`, `head_branch` — Branch metadata for merge requests.
 - `diff_summary` — Unified diff content; merge submission replaces it with the server capture.
 - `commit_message` — The proposed merge commit message. Its prose does not establish issue links or closure intent.
-- `canonical_message` — Declares `commit_message` to be the agent-authored canonical change message. The daemon validates the machine-owned envelope (a `Verification:` section matching the `verification` field, no `#`-leading lines), canonicalizes the bytes, stores them back, and records the SHA-256 of those exact bytes in `commit_message_digest`; `mandible auth merge` then commits exactly those bytes. Both are immutable once the request leaves `pending`; an explicit `canonical_message: false` demotes the message back to free-form review text while still pending.
+- `canonical_message` — Declares `commit_message` to be the agent-authored canonical change message. The daemon validates the machine-owned envelope (a `Verification:` section matching the `verification` field, no `#`-leading lines), canonicalizes the bytes, stores them back, and records the SHA-256 of those exact bytes in `commit_message_digest`; `mandible request land` then commits exactly those bytes. Both are immutable once the request leaves `pending`; an explicit `canonical_message: false` demotes the message back to free-form review text while still pending.
 - `verification` — The `Verification:` section text. Required whenever `canonical_message` is true.
 - `narrative` — Optional authored Markdown for a merge review. Change directives resolve unique proposed quotations in files from the inventory. See [Approval Description](../approval-description.md).
 
@@ -105,7 +105,7 @@ Duplicates are detected by two signals:
 
 ### Pairwise Independence
 
-For merge requests, Mandible runs the same read-only merge preflight used by `mandible auth check` before queueing. The protected worktree must not have tracked dirty state or an in-progress merge, and the candidate branch must merge cleanly into the target branch. It must also remain clean after the already queued merge requests for the same repo and target branch are simulated in queue order. Independent branches may sit in the queue together. A conflicting branch is rejected with a file-level clash report and should be rebased or consolidated onto an integration branch.
+For merge requests, Mandible runs the same read-only merge preflight used by `mandible request check` before queueing. The protected worktree must not have tracked dirty state or an in-progress merge, and the candidate branch must merge cleanly into the target branch. It must also remain clean after the already queued merge requests for the same repo and target branch are simulated in queue order. Independent branches may sit in the queue together. A conflicting branch is rejected with a file-level clash report and should be rebased or consolidated onto an integration branch.
 
 ### Mandible Issue Reference Verification
 
@@ -113,7 +113,7 @@ Merge requests use structured issue references and explicit issue-closure action
 
 ## Reviewing and Acting on Requests
 
-The dashboard and `mandible auth list` display the auth queue with all active requests. For each request, the user sees:
+The dashboard and `mandible request list` display the approvals queue with all active requests. For each request, the user sees:
 
 - Title and type
 - Repository and branch information
@@ -132,7 +132,7 @@ Select text in Description, the narrative, or a changed file to comment on the e
 
 **Reject** (`POST /api/auth/request/:id/reject`) — Declines the request with an optional reason. The submitting session is notified.
 
-**Return** (`POST /api/auth/request/:id/return`) — Saves the operator's review round, optionally with a reason and frozen edits. This courtesy action takes no Touch ID. The responsible agent can use `mandible auth review show <request>` to read the static round, answer comments, and prepare a guarded successor. If it contains a change-edit ref, the requester can fetch it and incorporate it. A successor retains review history and carries the operator's changes into its drafts.
+**Return** (`POST /api/auth/request/:id/return`) — Saves the operator's review round, optionally with a reason and frozen edits. This courtesy action takes no Touch ID. The responsible agent can use `mandible request review show <request>` to read the static round, answer comments, and prepare a guarded successor. If it contains a change-edit ref, the requester can fetch it and incorporate it. A successor retains review history and carries the operator's changes into its drafts.
 
 **Skip** (`POST /api/auth/request/:id/skip`) — Moves the request to the back of the queue without rejecting it. Useful when you want to approve a different request first.
 
@@ -172,7 +172,7 @@ Auth hooks are shell commands that run automatically after a successful auth ope
 | Field | Description |
 |-------|-------------|
 | `repo_pattern` | A glob pattern matching repository names, or `*` for all repos. |
-| `auth_type` | Which auth request type triggers this hook (e.g., `merge`, `commit`). |
+| `auth_type` | Which request type triggers this hook (e.g., `merge`, `commit`). |
 | `command` | The shell command to execute. Runs via `bash -c`. |
 | `label` | A human-readable description shown in the dashboard and execution output. |
 | `enabled` | Whether the hook is active. Disabled hooks are skipped during execution. |
@@ -193,7 +193,7 @@ Controlled by Mandible:
 
 Injected facts:
 
-- `MANDIBLE_AUTH_REQUEST_ID` — The completed auth request's ID.
+- `MANDIBLE_AUTH_REQUEST_ID` — The completed request's ID.
 - `MANDIBLE_AUTH_TYPE` — The type of auth action (merge, commit, etc.).
 - `MANDIBLE_AUTH_REPO` — The repository name.
 - `MANDIBLE_AUTH_BRANCH` — The head branch.
@@ -213,11 +213,11 @@ Injected facts:
 
 ### Convergence
 
-Merged is not the same as live. Execution state for each (auth request, hook) pair is persisted in `auth_hook_executions` **before** the process is spawned, so a daemon that dies between the merge and hook completion leaves a durable record instead of losing convergence. Each row snapshots the hook ID and the exact command bytes plus their SHA-256 digest at the moment execution begins, so a retry reruns those bytes and a later edit to the hook definition is visible rather than silently substituted.
+Merged is not the same as live. Execution state for each (request, hook) pair is persisted in `auth_hook_executions` **before** the process is spawned, so a daemon that dies between the merge and hook completion leaves a durable record instead of losing convergence. Each row snapshots the hook ID and the exact command bytes plus their SHA-256 digest at the moment execution begins, so a retry reruns those bytes and a later edit to the hook definition is visible rather than silently substituted.
 
 Execution is at-least-once with a bounded budget of 3 attempts per pair. A resumed sweep (daemon startup, and the idle tick) reruns runnable rows. **A retry reruns the hook command only — never the merge.**
 
-Auth requests therefore report one of three states alongside `completed`:
+Requests therefore report one of three states alongside `completed`:
 
 | Convergence | Meaning |
 |---|---|
@@ -248,14 +248,14 @@ Hooks are managed via the API:
 
 ## Dependency Chains
 
-Auth requests declare direct prerequisites with `depends_on_ids`. Every prerequisite must complete with exit code 0 before the dependent request can be approved or executed; its background finalizer need not have finished. Pending, failed, rejected, withdrawn, superseded, missing, or ambiguous requests block readiness.
+Requests declare direct prerequisites with `depends_on_ids`. Every prerequisite must complete with exit code 0 before the dependent request can be approved or executed; its background finalizer need not have finished. Pending, failed, rejected, withdrawn, superseded, missing, or ambiguous requests block readiness.
 
 Queue and history details show every direct prerequisite with a navigable request reference, readiness, status, and outcome. Missing projection data also blocks approval. Finalization refreshes readiness while preserving the current selection.
 
 Repeat `--depends-on` to declare multiple prerequisites:
 
 ```bash
-mandible auth request feature/client --depends-on auth:a1b2c3d --depends-on auth:b2c3d4e --depends-on auth:c3d4e5f
+mandible request merge feature/client --depends-on auth:a1b2c3d --depends-on auth:b2c3d4e --depends-on auth:c3d4e5f
 ```
 
 The daemon resolves references and stores a sorted, deduplicated set. New submissions reject missing or ambiguous references and cycles. The v2 create and revise routes accept `depends_on_ids`; omitting it on revision preserves the set, while `[]` clears it.
@@ -270,13 +270,13 @@ On successful merge, the queue automatically resolves associated work units --- 
 
 After resolution, Mandible archives reliably linked terminal Codex worker threads for the closed child issues. The archive target is the Codex provider thread ID from the console session; live parent-role holders, active Mandible sessions, and running console sessions are skipped.
 
-This closes the loop between the auth queue, the issue tracker, and the work-unit lifecycle.
+This closes the loop between the approvals queue, the issue tracker, and the work-unit lifecycle.
 
 ## Merged-branch removal
 
 The last merge finalizer step, `remove_merged_branches`, lists every local branch the merge landed as `pending` in `merge_finalizer_state.remove_merged_branches.output`; the merge finalizes without waiting for their removal. Its candidates are the head branch (unless the stored command ends in `--preserve-head-branch`), the head's `<head>__*` children, and the branches of this repository's work units that the request closes or that the merge resolved by ancestry. No agent removes a merged worktree by hand.
 
-Each checkout root has one removal runner, which removes its branches with their worktrees through the [trash service](../trash-custody.md), one at a time, so a slow removal in one repository holds up no other. A finalized merge starts the runner of its own checkout, and the daemon's 30-second maintenance pass sweeps every checkout as the backstop. `mandible auth show` lists a branch as pending until its runner records the result, even though every finalizer step reads done.
+Each checkout root has one removal runner, which removes its branches with their worktrees through the [trash service](../trash-custody.md), one at a time, so a slow removal in one repository holds up no other. A finalized merge starts the runner of its own checkout, and the daemon's 30-second maintenance pass sweeps every checkout as the backstop. `mandible request show` lists a branch as pending until its runner records the result, even though every finalizer step reads done.
 
 Each result is written as it lands, so a daemon restart resumes the pending entries. A result is `removed` (proven merged, nothing unique), `trashed` (proven merged, unique bytes kept in reversible custody), `kept` with a reason (`not_merged`, `protected`, `app_managed`, `preview_in_use` or `trash_refused`), or `failed`. A `trash_refused` record carries `detail`, the trash service's message saying why, and the notice shows it. A branch is kept as `preview_in_use` when its [preview](../owned-preview-cleanup.md#retention) is in use or awaits a decision. A storage pass that discards a preview starts a retry of the kept branches. The 30-second sweep also retries such a branch once nothing is left at its preview's root, whatever discarded the preview, including after a restart. Another preview or debris at the same root name delays that retry until the root is gone. A preview that is being launched, or whose discard did not finish, is recorded as `trash_refused`. Each runner pass retries a branch kept as `trash_refused`. A record is rewritten when its result changes; branches kept for another reason are left to their owner. When three maintenance sweeps in a row cannot reach the merge's checkout, because it no longer exists or Git cannot resolve it, the branches still to remove become `failed` with that reason in `detail`, and the owner is told once. Later sweeps keep retrying them, and once the checkout is back a removal rewrites the record. A self-merge restart lets each runner finish the removal in hand, within the same drain cap, and leaves the rest pending for the restarted daemon. A preview instance's copied ledger removes and retries nothing.
 
@@ -288,11 +288,11 @@ This ensures the queue never gets permanently stuck, even after unclean daemon r
 
 ## Result Delivery
 
-After an auth request resolves (completed, rejected, withdrawn, superseded, expired), the result is broadcast via SSE (`auth:resolved` event) and recorded as a notification for the submitting session; see [Notifications](/features/notifications).
+After a request resolves (completed, rejected, withdrawn, superseded, expired), the result is broadcast via SSE (`auth:resolved` event) and recorded as a notification for the submitting session; see [Notifications](/features/notifications).
 
 ## SSE Events
 
-The auth queue broadcasts these SSE event types:
+The approvals queue broadcasts these SSE event types:
 
 | Event | When |
 |-------|------|

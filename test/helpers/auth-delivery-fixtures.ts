@@ -47,7 +47,7 @@ export function publishTestCandidate(db: Db, repo: string, request: AuthRequest)
 
 /**
  * Issue 4720024 — the canonical change message every merge request must carry,
- * as route payload fields and as the equivalent `mandible auth request` flags.
+ * as route payload fields and as the equivalent `mandible request merge` flags.
  */
 export const MERGE_CHANGE_MESSAGE = {
   canonical_message: true,

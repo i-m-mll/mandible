@@ -9,23 +9,23 @@ mandible_auth_report() {
   case "$classification" in
     0)
       exit_code=$(printf '%s' "$response" | jq -r '.exit_code // "null"')
-      printf 'Auth request %s: completed (exit %s)\n' "$request_id" "$exit_code"
+      printf 'Request %s: completed (exit %s)\n' "$request_id" "$exit_code"
       ;;
     1)
       detail=$(printf '%s' "$response" | jq -r '.failure_reason // .error // "no reason recorded"')
       if [[ "$request_status" == needs_rebase ]]; then
-        printf 'Auth request %s: needs_rebase -- rebase the source branch and retry the request. %s\n' "$request_id" "$detail"
+        printf 'Request %s: needs_rebase -- rebase the source branch and retry the request. %s\n' "$request_id" "$detail"
       elif [[ "$request_status" == returned ]]; then
-        printf 'Auth request %s returned for revision. Review with: mandible auth review show %s\n' "$request_id" "$request_id"
+        printf 'Request %s returned for revision. Review with: mandible request review show %s\n' "$request_id" "$request_id"
       elif [[ "$request_status" == failed ]]; then
         exit_code=$(printf '%s' "$response" | jq -r '.exit_code // "null"')
-        printf 'Auth request %s: failed (exit %s) -- %s\n' "$request_id" "$exit_code" "$detail"
+        printf 'Request %s: failed (exit %s) -- %s\n' "$request_id" "$exit_code" "$detail"
       else
-        printf 'Auth request %s: %s -- %s\n' "$request_id" "$request_status" "$detail"
+        printf 'Request %s: %s -- %s\n' "$request_id" "$request_status" "$detail"
       fi
       ;;
     2) ;;
-    *) printf "Auth request %s: unknown status '%s'; check dashboard.\n" "$request_id" "$request_status" >&2 ;;
+    *) printf "Request %s: unknown status '%s'; check dashboard.\n" "$request_id" "$request_status" >&2 ;;
   esac
   return "$classification"
 }
@@ -87,10 +87,10 @@ mandible_auth_watch() {
     mandible_auth_report "$short_id" "$final" || result=$?
     [[ "$result" == 0 ]] && return 0
     if [[ "$result" == 2 ]]; then
-      printf 'Auth request %s: still in progress (%s) after SSE ended; check dashboard.\n' "$short_id" "$(printf '%s' "$final" | jq -r '.status')" >&2
+      printf 'Request %s: still in progress (%s) after SSE ended; check dashboard.\n' "$short_id" "$(printf '%s' "$final" | jq -r '.status')" >&2
     fi
     return 1
   fi
-  printf 'Auth request %s: SSE connection lost, status unknown. Check dashboard.\n' "$short_id" >&2
+  printf 'Request %s: SSE connection lost, status unknown. Check dashboard.\n' "$short_id" >&2
   return 1
 }

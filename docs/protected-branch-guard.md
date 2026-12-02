@@ -8,7 +8,7 @@ A branch is protected exactly when its Mandible project lists it. Each project k
 
 The operator adds or removes protection from the project's menu in the app, with `mandible project protect|unprotect <project> <branch>...`, or through `GET`/`PUT /api/projects/:ref/protected-branches` (`{"branches": [...]}`). Each change is a signed trust change; see [Approvals and the Touch ID gate](approvals.md).
 
-`mandible git-guard check <branch>` answers whether `<branch>` is protected in the repository of the current directory, from the projection the hook enforces and without calling the daemon: exit 0 protected, 1 not protected, 2 cannot tell (no projection, a malformed one, or not in a Git repository). Tools that need this answer, such as `commit-linked`, ask it rather than keeping a list of their own. `mandible auth target <branch>` answers from the same projection whether `<branch>` is a landing target, protected or the default branch of the repository's main checkout, with the same exit codes; `wt merge` asks it, because work reaches a landing target only through `mandible auth request`. It reports 2 for a projection written before default branches were projected.
+`mandible git-guard check <branch>` answers whether `<branch>` is protected in the repository of the current directory, from the projection the hook enforces and without calling the daemon: exit 0 protected, 1 not protected, 2 cannot tell (no projection, a malformed one, or not in a Git repository). Tools that need this answer, such as `commit-linked`, ask it rather than keeping a list of their own. `mandible request target <branch>` answers from the same projection whether `<branch>` is a landing target, protected or the default branch of the repository's main checkout, with the same exit codes; `wt merge` asks it, because work reaches a landing target only through `mandible request merge`. It reports 2 for a projection written before default branches were projected.
 
 ## Signer rule
 
@@ -29,7 +29,7 @@ In the `prepared` state, for each update of a protected `refs/heads/<name>`:
 | Deletion of an existing protected branch | refused |
 | Anything else | refused |
 
-A refusal names the branch and says that it is protected in this project: merge into it with `mandible auth request`, or, as the operator, commit staged changes with `mandible commit -m <message>`, which signs the commit with the approval key, or lift its protection in the project's menu. For a protected branch with no commits yet, which neither a merge nor `mandible commit` can create, it says only that the operator can lift protection to make the first commit.
+A refusal names the branch and says that it is protected in this project: merge into it with `mandible request merge`, or, as the operator, commit staged changes with `mandible commit -m <message>`, which signs the commit with the approval key, or lift its protection in the project's menu. For a protected branch with no commits yet, which neither a merge nor `mandible commit` can create, it says only that the operator can lift protection to make the first commit.
 
 The upstream rule lets `git pull --ff-only` and similar syncs bring in collaborators' or hosting-provider merges that the operator did not sign. It applies only to a fast-forward, only to the branch's configured upstream under `refs/remotes/<remote>/`, and only when that remote has a URL. A local process can still forge a remote-tracking ref; the protected-history check of umbrella 0cda998 surfaces such commits when Mandible next reads the branch.
 

@@ -35,7 +35,7 @@ async function watch(mode: 'sse' | 'poll', statuses: string[]) {
   await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve));
   const port = (server.address() as { port: number }).port;
   try {
-    const args = ['auth', 'watch', 'watch123'];
+    const args = ['request', 'watch', 'watch123'];
     const result = await new Promise<{ code: number | null; output: string }>((resolve, reject) => {
       const child = spawn(path.join(process.cwd(), 'bin/mandible'), args, {
         cwd: root, env: { ...process.env, MANDIBLE_BASE: `http://127.0.0.1:${port}`, PATH: `${root}/adapters:${process.env.PATH}`, MANDIBLE_HTTP_RETRIES: '0' },

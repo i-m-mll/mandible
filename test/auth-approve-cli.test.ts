@@ -19,7 +19,7 @@ function revision(id: string): string {
 }
 
 function approve(args: string[], env?: Record<string, string>) {
-  return harness.mandible(["auth", "approve", ...args], { env });
+  return harness.mandible(["request", "approve", ...args], { env });
 }
 
 it("approves the saved frozen review with one touch, even when publication settles before the subscription", async () => {
@@ -57,7 +57,7 @@ it("approves the saved frozen review with one touch, even when publication settl
   const name = request.id.slice(0, 8);
   const reviewFile = path.join(repo, ".git", "saved-review.json");
   const saveReview = async () => {
-    const saved = await harness.mandible(["auth", "review", "approval", name]).done;
+    const saved = await harness.mandible(["request", "review", "approval", name]).done;
     expect(saved.code, saved.stderr).toBe(0);
     fs.writeFileSync(reviewFile, saved.stdout);
   };

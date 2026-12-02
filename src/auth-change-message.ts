@@ -3,9 +3,9 @@ import { createHash } from "node:crypto";
 /**
  * Canonical change message (issue 7d64d8f).
  *
- * One auth request carries at most one *canonical change message*: the
+ * One request carries at most one *canonical change message*: the
  * agent-authored merge commit message, composed at request time by
- * `mandible auth request`, reviewed as part of the request, and consumed
+ * `mandible request merge`, reviewed as part of the request, and consumed
  * verbatim by `cli/auth-merge.sh` as the merge commit message.
  *
  * Canonical bytes are defined so that the CLI (bash, `shasum -a 256`) and the
@@ -159,7 +159,7 @@ export function commitMessageRequirement(message: string): string | null {
 /** One reviewed Description uses the historical commit_message storage key. */
 export function authDescriptionRequirement(fields: MergeChangeMessageFields & { type?: string }): string | null {
   if (typeof fields.commit_message !== "string" || fields.commit_message.trim() === "") {
-    return "Every approval request requires a nonblank Description: pass --message <text> or --message-file <file> (API: commit_message).";
+    return "Every request requires a nonblank Description: pass --message <text> or --message-file <file> (API: commit_message).";
   }
   if ((fields.type ?? "merge") === "merge") return mergeChangeMessageRequirement(fields);
   if (fields.canonical_message === true || fields.verification != null) {

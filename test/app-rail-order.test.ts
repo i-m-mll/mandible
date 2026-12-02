@@ -17,12 +17,18 @@ import type { ViewTab } from '../src/app-routes';
 
 describe('app rail order preference', () => {
   it('starts at the first visible saved destination while preserving explicit routes', () => {
-    const primary = reconcileAppRailOrder(['console', 'auth', 'issues'], ['issues', 'console']) as ViewTab[];
+    const primary = reconcileAppRailOrder(['console', 'requests', 'issues'], ['issues', 'console']) as ViewTab[];
     expect(startupRailDestination('/', primary, ['graph'], false)).toBe('/issues');
-    expect(startupRailDestination('/auth/abc', primary, ['graph'], false)).toBeNull();
+    expect(startupRailDestination('/request/abc', primary, ['graph'], false)).toBeNull();
     expect(startupRailDestination('/', [], ['graph'], false)).toBeNull();
     expect(startupRailDestination('/', [], ['graph'], true)).toBe('/graph');
   });
+  it('keeps the saved place of a tab saved under its retired id', () => {
+    const saved = JSON.stringify({ version: 1, groups: { primary: ['console', 'auth', 'work'], secondary: ['graph'] } });
+    expect(parseAppRailOrderSetting(saved).groups.primary).toEqual(['console', 'requests', 'projects']);
+    expect(readAppRailPreviewOrder({ getItem: () => saved })?.groups.primary).toEqual(['console', 'requests', 'projects']);
+  });
+
   it('uses a versioned canonical settings value rather than browser storage', () => {
     expect(APP_RAIL_ORDER_SETTING_KEY).toBe('app_rail_order');
     expect(serializeAppRailOrderSetting({
@@ -77,9 +83,9 @@ describe('app rail order preference', () => {
 
   it('preserves surviving saved order, filters invalid duplicates, and appends missing IDs', () => {
     expect(reconcileAppRailOrder(
-      ['console', 'timeline', 'auth', 'issues', 'briefing'],
+      ['console', 'timeline', 'requests', 'issues', 'briefing'],
       ['retired', 'issues', 'console', 'issues'],
-    )).toEqual(['issues', 'console', 'timeline', 'auth', 'briefing']);
+    )).toEqual(['issues', 'console', 'timeline', 'requests', 'briefing']);
   });
 
   it('appends newly added or conditionally returning items in canonical order', () => {

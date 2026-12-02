@@ -144,7 +144,7 @@ export function parseChangeReport(value: unknown): AuthRequest["change_report"] 
 
 export function decodeAuthDependencies(row: Record<string, unknown>): string[] {
   if (row.depends_on_ids == null) return row.depends_on_id == null ? [] : [String(row.depends_on_id)];
-  if (row.depends_on_id != null) throw new Error("Stored auth request has both scalar and set prerequisites.");
+  if (row.depends_on_id != null) throw new Error("Stored request has both scalar and set prerequisites.");
   const ids: unknown = JSON.parse(String(row.depends_on_ids));
   if (!Array.isArray(ids) || ids.some(id => typeof id !== "string" || !id.trim())) {
     throw new Error("Stored auth prerequisites must be an array of nonempty request identities.");

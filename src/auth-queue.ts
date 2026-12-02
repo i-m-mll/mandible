@@ -440,7 +440,7 @@ type StagedIssueDecisions =
   | { ok: true; accounting: IssueAccounting; actions: AuthRequestActionInput[]; closures: string[] }
   | { ok: false; refusals: IssueAccountingRefusal[]; accounting: IssueAccounting };
 
-/** What `auth check` reports submission would decide. */
+/** What `request check` reports submission would decide. */
 export type IssueAccountingPreview =
   | { ok: true; issue_accounting: IssueAccounting }
   | { ok: false; issue_accounting: IssueAccounting; refusals: IssueAccountingRefusal[]; message: string };
@@ -465,7 +465,7 @@ export interface AuthMergeConflict {
   message: string;
 }
 
-// Issue fbf2a58 — a queued auth request whose head branch ref no longer exists
+// Issue fbf2a58 — a queued request whose head branch ref no longer exists
 // (already merged and torn down, or manually deleted). Distinct from a merge
 // conflict: it contributes no bytes and cannot be simulated, so it is reported
 // as a stale-request condition with remediation rather than a conflict.
@@ -582,7 +582,7 @@ const GIT_OID_RE = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/i;
 const REFS_HEADS_PREFIX = "refs/heads/";
 
 // Issue 060c9c8 — hierarchical/multi-source merge execution has been removed
-// from the auth queue path entirely (cli/auth-merge.sh no longer accepts
+// from the approvals queue path entirely (cli/auth-merge.sh no longer accepts
 // `--hierarchical`). Approve-time canonical-command verification
 // (enforceCanonicalMergeCommand) refuses any such command shape — canonical
 // forms are single-source only — so every local daemon approval/execution
@@ -1054,7 +1054,7 @@ export class AuthQueue {
    * Issue 7d83fe5 — the single path that starts candidate acceptance. The
    * daemon calls it when a self-update request is submitted or superseded, when
    * its candidate is re-pinned onto a moved base, and from
-   * refreshPendingCandidates; `mandible auth acceptance run` calls it through
+   * refreshPendingCandidates; `mandible request acceptance run` calls it through
    * runCandidateAcceptance. A candidate the base moved past is re-pinned
    * first, which starts its run. A run of the current candidate that is open
    * or still has its passing evidence is kept. A lost legacy proof requires a
@@ -1169,7 +1169,7 @@ export class AuthQueue {
     } finally { finishObservation(); }
   }
 
-  /** `mandible auth acceptance run`: ensure acceptance once merges on the request's repository have settled. */
+  /** `mandible request acceptance run`: ensure acceptance once merges on the request's repository have settled. */
   async runCandidateAcceptance(request: AuthRequest): Promise<CandidateAcceptanceProjection | null> {
     const finishObservation = this.beginObservation();
     try {
@@ -1451,7 +1451,7 @@ export class AuthQueue {
   }
 
   /**
-   * Recover auth requests that got stuck in 'approved' status because the
+   * Recover requests that got stuck in 'approved' status because the
    * daemon was killed (e.g. by the post-merge hook) before the executor could
    * record the result.
    *
@@ -1518,7 +1518,7 @@ export class AuthQueue {
    * Issue fbf2a58 — reconcile merge requests whose merge already landed but
    * whose status finalization was lost.
    *
-   * A terminal-executed `mandible auth merge` in the Mandible repo triggers a
+   * A terminal-executed `mandible request land` in the Mandible repo triggers a
    * post-merge dist rebuild that restarts the daemon. If the finalize write
    * races that restart it can be lost, leaving the request 'pending'/'approved'
    * even though its head is already merged. The stale row then poisons queue
@@ -1832,7 +1832,7 @@ export class AuthQueue {
           requeueRecovered(request);
           requeuedIds.push(request.id);
         } else {
-          completeRecovered(request, 1, `Interrupted auth merge (${context}): ${recovery.detail}`);
+          completeRecovered(request, 1, `Interrupted merge (${context}): ${recovery.detail}`);
           recoveredFailureIds.push(request.id);
         }
         continue;
@@ -2188,7 +2188,7 @@ export class AuthQueue {
         const files = firstConflict?.files.length ? ` (${firstConflict.files.join(", ")})` : "";
         throw new AuthQueueError(
           "merge_conflict",
-          `Auth request conflicts with ${firstConflict?.scope === "queue" ? `pending request ${firstConflict.request_id?.slice(0, 8)}` : "the target branch"}${files}. Consolidate the branches onto an integration branch or rebase before submitting.`,
+          `Request conflicts with ${firstConflict?.scope === "queue" ? `pending request ${firstConflict.request_id?.slice(0, 8)}` : "the target branch"}${files}. Consolidate the branches onto an integration branch or rebase before submitting.`,
           undefined,
           mergeCheck
         );
@@ -2196,7 +2196,7 @@ export class AuthQueue {
       if (mergeCheck.status === "error") {
         throw new AuthQueueError(
           "merge_check_failed",
-          `Auth request merge preflight failed: ${mergeCheck.reason ?? "unknown error"}`,
+          `Request merge preflight failed: ${mergeCheck.reason ?? "unknown error"}`,
           undefined,
           mergeCheck
         );
@@ -2675,7 +2675,7 @@ export class AuthQueue {
   /**
    * Issue 2c30125 — the one rule that turns a merge's actions into its issue
    * accounting and staged actions, shared by submission, decision edits and
-   * `auth check`. Actions keep their places; the closures fill the closure
+   * `request check`. Actions keep their places; the closures fill the closure
    * places children first, and the closures the accounting derives follow.
    * Issue 2927dd8 — the conditional closures of held issues come last,
    * children first, marked `when_released`; only the accounting sets that mark.
@@ -2755,7 +2755,7 @@ export class AuthQueue {
 
   /**
    * Issue 2c30125 — what submission would decide for a branch, for
-   * `auth check`. Stores nothing; null when the check resolved no target head.
+   * `request check`. Stores nothing; null when the check resolved no target head.
    */
   async previewIssueAccounting(input: AuthMergeCheckInput, report: AuthMergeCheckReport, actions: readonly AuthRequestActionInput[]): Promise<IssueAccountingPreview | null> {
     if (!input.cwd || !input.head_branch || !report.target_head_sha) return null;
@@ -2789,7 +2789,7 @@ export class AuthQueue {
   /**
    * The issues a merge request names: its references and closures, and the
    * targets of its issue decisions. Submission binds the delivery work unit
-   * by these, and `auth check` previews that binding by the same set.
+   * by these, and `request check` previews that binding by the same set.
    */
   private namedIssueIds(
     refs: Pick<AuthRequestInput, "issue_references" | "issue_closures">,
@@ -2961,8 +2961,8 @@ export class AuthQueue {
     if (!ancestor || actor.kind !== "agent") return null;
     const revision = (this.db.prepare("SELECT max(revision) AS revision FROM auth_request_lifecycle_events WHERE auth_request_id = ?")
       .get(request.id) as { revision: number | null }).revision ?? 0;
-    return ancestorRefusal("approval request", ancestor, [
-      `mandible auth responsibility assume ${shortRef(this.db, "auth_request", request.id)}`,
+    return ancestorRefusal("request", ancestor, [
+      `mandible request responsibility assume ${shortRef(this.db, "auth_request", request.id)}`,
       `--reason ${shellQuote("Hand the request to a descendant.")}`,
       `--expected-revision ${revision}`,
       `--expected-custody-generation ${responsibility.custody_generation}`,
@@ -3185,14 +3185,14 @@ export class AuthQueue {
     if (explicit) {
       const user = getUserById(this.db, explicit);
       if (!user || user.status !== "active") {
-        throw new Error(`Auth requester user '${explicit}' is not active.`);
+        throw new Error(`Requester user '${explicit}' is not active.`);
       }
       return user.id;
     }
     if (payload.session_id) {
       const resolved = resolveSessionIdAttributionResult(this.db, payload.session_id);
       if (resolved.status === "conflict") {
-        throw new Error("Auth requester session claims resolve to conflicting users.");
+        throw new Error("Requester session claims resolve to conflicting users.");
       }
       if (resolved.status === "resolved") return resolved.attribution.user_id;
     }
@@ -3217,7 +3217,7 @@ export class AuthQueue {
     }
     const userId = candidate?.trim() || operator.id;
     if (userId !== operator.id) {
-      throw new AuthQueueError("operator_required", "Only the configured operator can approve auth requests.");
+      throw new AuthQueueError("operator_required", "Only the configured operator can approve requests.");
     }
     return operator.id;
   }
@@ -3371,15 +3371,15 @@ export class AuthQueue {
     const precondition = `--expected-revision ${this.lifecycleRevision(request.id) ?? 0} --expected-custody-generation ${this.requestResponsibility(request).custody_generation}`;
     return {
       decide: (decision, issue) => decision === "close"
-        ? `mandible auth action add ${ref} --kind issue_close --issue ${issue} ${precondition}`
-        : `mandible auth action add ${ref} --kind issue_keep_open --issue ${issue} --remainder '<what remains>' ${precondition}`,
+        ? `mandible request action add ${ref} --kind issue_close --issue ${issue} ${precondition}`
+        : `mandible request action add ${ref} --kind issue_keep_open --issue ${issue} --remainder '<what remains>' ${precondition}`,
       name: (decision, issue) => `${decision === "close" ? "issue_close" : "issue_keep_open"} ${issue}`,
     };
   }
 
   private decisionEditMessage(request: AuthRequest): string {
     const ref = shortRef(this.db, "auth_request", request.id);
-    return `Request ${ref}'s closures and remainders are its issue_close and issue_keep_open actions, which its requester changes with mandible auth action add|edit|rm ${ref}; what it merges changes only by superseding.`;
+    return `Request ${ref}'s closures and remainders are its issue_close and issue_keep_open actions, which its requester changes with mandible request action add|edit|rm ${ref}; what it merges changes only by superseding.`;
   }
 
   private stagedActionKind(request: AuthRequest, actionId: string): StoredAuthRequestActionKind | null {
@@ -3555,7 +3555,7 @@ export class AuthQueue {
             request_id: request.id,
             head_branch: request.head_branch,
             message:
-              `Queued auth request ${request.id} references head branch ` +
+              `Queued request ${request.id} references head branch ` +
               `'${request.head_branch}', which no longer exists in ${cwd} ` +
               `(already merged and torn down, or deleted). Reconcile the auth ` +
               `queue or dismiss the stale request before rechecking.`,
@@ -3653,7 +3653,7 @@ export class AuthQueue {
           queue_fingerprint: queueFingerprint,
           reason:
             `${staleRequests.length} queued request(s) reference a head branch ` +
-            `that no longer exists; reconcile the auth queue or dismiss them.`,
+            `that no longer exists; reconcile the approvals queue or dismiss them.`,
         };
       }
 
@@ -3973,7 +3973,7 @@ export class AuthQueue {
         if (result.changes !== 1) {
           throw {
             status: 409,
-            message: "Auth request changed before the update could be applied; retry.",
+            message: "Request changed before the update could be applied; retry.",
           };
         }
         updated = this.readRequestByExactId(requestId)!;
@@ -4325,7 +4325,7 @@ export class AuthQueue {
     if (lock) throw new AuthQueueError("merge_check_failed", `${runtimeHandoffLockRefusal(lock)} No protected state changed.`);
     // Bug: 58d93ee — guard against null/empty command before spawning execution
     if (!request.command?.trim()) {
-      throw new AuthQueueError("invalid_command", "Auth request has no command set — update the request with a valid command before approving");
+      throw new AuthQueueError("invalid_command", "Request has no command set — update the request with a valid command before approving");
     }
     // Issue 08a5f04 (review F2) — the stored command must byte-equal the
     // canonical form derived from the reviewed structured fields before any
@@ -4869,7 +4869,7 @@ export class AuthQueue {
     if (HIERARCHICAL_MERGE_COMMAND_RE.test(request.command)) {
       throw new AuthQueueError(
         "invalid_command",
-        "Hierarchical merge commands cannot be verified against a single reviewed head and are not approvable through the auth queue; submit one auth request per source branch instead.",
+        "Hierarchical merge commands cannot be verified against a single reviewed head and are not approvable; submit one merge request per source branch instead.",
       );
     }
     const allowed = canonicalAuthMergeCommands(request.head_branch, request.base_branch);
@@ -4882,7 +4882,7 @@ export class AuthQueue {
     if (!allowed.includes(request.command)) {
       throw new AuthQueueError(
         "invalid_command",
-        `Auth merge command does not match the canonical form for the reviewed branches (expected \`mandible auth merge ${request.head_branch} --into ${request.base_branch}\`). The stored command may have been altered after review; resubmit the request.`,
+        `Auth merge command does not match the canonical form for the reviewed branches (expected \`mandible request land ${request.head_branch} --into ${request.base_branch}\`). The stored command may have been altered after review; resubmit the request.`,
       );
     }
   }
@@ -5038,7 +5038,7 @@ export class AuthQueue {
   private localMergeArguments(request: AuthRequest): string[] | undefined {
     if (request.execution_mode === "remote" || !isAuthMergeCommand(request)) return undefined;
     this.enforceCanonicalMergeCommand(request);
-    const args = ["auth", "merge", request.head_branch!, "--into", request.base_branch!];
+    const args = ["request", "land", request.head_branch!, "--into", request.base_branch!];
     return args;
   }
 
@@ -5235,7 +5235,7 @@ export class AuthQueue {
         request.merge_candidate_tree_sha,
         ...mergeParents(request.merge_preflight_base_sha, request.merge_effective_head_sha ?? request.merge_head_sha).flatMap((parent) => ["-p", parent]),
         "-m",
-        `mandible auth candidate pin ${request.id}`,
+        `mandible request candidate pin ${request.id}`,
       ],
       {
         cwd: request.cwd,
@@ -6980,7 +6980,7 @@ export class AuthQueue {
   private async recoveredAtomicMergeReceipt(request: AuthRequest, mergeSha: string): Promise<string> {
     const script = cliScript("auth-merge.sh");
     if (!existsSync(script)) {
-      throw new Error(`auth merge receipt helper is unavailable at ${script}`);
+      throw new Error(`merge receipt helper is unavailable at ${script}`);
     }
     const result = await execFileAsync(
       "bash",
@@ -7195,7 +7195,7 @@ export class AuthQueue {
       const current = this.requireRequest(request.id);
       appendAuthLifecycleEvent(this.db, { requestId: request.id, eventType: "revised", priorStatus: current.status, nextStatus: current.status,
         actor: systemAction(), relatedRequestId: supersession.successor_request_id, occurredAt: supersession.recorded_at,
-        reason: `Live through auth request ${supersession.successor_request_id.slice(0, 8)}: its verified go-live of merge ${supersession.successor_merge_sha.slice(0, 12)} contains merge ${supersession.merge_sha.slice(0, 12)}.` });
+        reason: `Live through request ${supersession.successor_request_id.slice(0, 8)}: its verified go-live of merge ${supersession.successor_merge_sha.slice(0, 12)} contains merge ${supersession.merge_sha.slice(0, 12)}.` });
     }).immediate();
     authLog("info", "auth_go_live_superseded", { subsystem: "auth", auth_request_id: request.id,
       successor_request_id: supersession.successor_request_id, merge_sha: supersession.merge_sha, successor_merge_sha: supersession.successor_merge_sha });
@@ -7365,7 +7365,7 @@ export class AuthQueue {
     try {
       this.requireExternalEffects("Hook convergence retry");
       const request = this.getRequestReference(requestId);
-      if (!request) throw new AuthQueueError("not_found", "Auth request not found.");
+      if (!request) throw new AuthQueueError("not_found", "Request not found.");
       if (request.status !== "completed" || request.exit_code !== 0) {
         throw new AuthQueueError(
           "invalid_status",
@@ -7401,7 +7401,7 @@ export class AuthQueue {
           if (error instanceof AuthQueueError) throw error;
           const detail = error instanceof Error ? error.message : String(error);
           throw new AuthQueueError("recovery_refused", succession.kind === "not_contained"
-            ? `Verification-only recovery refused: the running version went live through auth request ${succession.latest_request_id.slice(0, 8)} (merge ${succession.latest_merge_sha.slice(0, 12)}), which does not contain this request's merge ${succession.merge_sha.slice(0, 12)}, so it cannot settle this request; this request's own receipt no longer matches: ${detail}`
+            ? `Verification-only recovery refused: the running version went live through request ${succession.latest_request_id.slice(0, 8)} (merge ${succession.latest_merge_sha.slice(0, 12)}), which does not contain this request's merge ${succession.merge_sha.slice(0, 12)}, so it cannot settle this request; this request's own receipt no longer matches: ${detail}`
             : `Verification-only recovery refused: ${detail}`);
         }
         if (verification.outcome === 'pending') return { ...this.convergenceForRequest(request.id), verification };
@@ -8305,7 +8305,7 @@ export class AuthQueue {
       }
       const verifiedAt = stored.resolved_at ?? this.now();
       const current = this.readRequestByExactId(request.id);
-      if (!current) throw new Error(`Auth request '${request.id}' disappeared during finalization.`);
+      if (!current) throw new Error(`Request '${request.id}' disappeared during finalization.`);
       if (current.execution_evidence_id !== (authorizationEvidence?.id ?? null)) {
         const existing = current.execution_evidence_id
           ? getAttributionEvidence(this.db, current.execution_evidence_id)
@@ -8339,7 +8339,7 @@ export class AuthQueue {
         throw new Error("Auth signature evidence pointer update was not applied.");
       }
       const finalized = this.readRequestByExactId(request.id);
-      if (!finalized) throw new Error(`Auth request '${request.id}' disappeared during finalization.`);
+      if (!finalized) throw new Error(`Request '${request.id}' disappeared during finalization.`);
       return finalized;
     })();
   }
@@ -8447,7 +8447,7 @@ export class AuthQueue {
       // ENOTDIR, so every fatal — none of which sets those — was classified as
       // a conflict. Since a fatal never prints `CONFLICT (...)`, the result was
       // `conflict` with an empty file list: an infrastructure failure reported
-      // to `mandible auth check` as a clean-looking merge conflict, which is
+      // to `mandible request check` as a clean-looking merge conflict, which is
       // exactly the distinction policy requires be preserved.
       if (failure.kind === "exit" && failure.status === 1) {
         return {
@@ -8480,7 +8480,7 @@ export class AuthQueue {
   ): Promise<string> {
     return (await childOutput(
       "git",
-      ["commit-tree", tree, ...mergeParents(firstParent, secondParent).flatMap((parent) => ["-p", parent]), "-m", "mandible auth check synthetic merge"],
+      ["commit-tree", tree, ...mergeParents(firstParent, secondParent).flatMap((parent) => ["-p", parent]), "-m", "mandible request check synthetic merge"],
       {
         cwd,
         encoding: "utf8",
@@ -8760,7 +8760,7 @@ export class AuthQueue {
           const outcome = withRequestOrigin(action.request_origin ?? null,
             () => this.applyDeferredLedgerAction(request, action));
           const detail = supersededBy && WITHHOLD_UNTIL_CONVERGED[action.kind]
-            ? [`Settled by the verified go-live of auth request ${supersededBy.successor_request_id.slice(0, 8)}.`, outcome.detail].filter(Boolean).join(" ")
+            ? [`Settled by the verified go-live of request ${supersededBy.successor_request_id.slice(0, 8)}.`, outcome.detail].filter(Boolean).join(" ")
             : outcome.detail;
           if (!action.id.startsWith("legacy:")) {
             this.recordActionOutcome(action.id, outcome.state, detail, outcome.appliedAt);
@@ -9211,7 +9211,7 @@ export class AuthQueue {
    * Consumers rely on this completed state at auth:resolved, so it runs before
    * that broadcast. Observe identity before the DB-only commit; no ancestry scan:
    * 1. Work units whose auth_request_id matches the completed request
-   * 2. Work units whose branch matches the auth request's head_branch
+   * 2. Work units whose branch matches the request's head_branch
    * 4. Work units of the issues the request's applying closures name that it
    *    landed (closureUnitsLanded, issue 618ae40)
    * The ancestry scan (original step 3) and retention sweep spawn git and move
@@ -9685,7 +9685,7 @@ export class AuthQueue {
     batch?: AncestryBatch,
   ): Promise<boolean> {
     // Abandoned work needs request-specific evidence; base ancestry alone can
-    // match stale work that landed before this auth request.
+    // match stale work that landed before this request.
     const targets = options.requestHeadOnly
       ? [
           completed.merge_head_sha,
@@ -9911,7 +9911,7 @@ export class AuthQueue {
     if (result.changes !== 1) {
       throw new AuthQueueError(
         "not_found",
-        `Auth request ${request.id} changed before the write could be applied.`
+        `Request ${request.id} changed before the write could be applied.`
       );
     }
   }

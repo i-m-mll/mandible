@@ -233,7 +233,7 @@ This is a backend-architecture change to project/repo identity, so per the
   `localhost:19420/r/issue/<id>`. Those use ledger ids / short ids and are
   unaffected by `project_key`; the key changes only the *project* label shown
   next to an issue, not the issue's own redirectable id.
-- **Repo identity in commits/auth.** Auth requests and `.issue`/work-unit
+- **Repo identity in commits/auth.** Requests and `.issue`/work-unit
   mechanism calls key off repo *paths* and branch names, not the project_key, so
   they are unaffected. The registry makes "which project does this checkout
   belong to" explicit, which strengthens (does not change) the existing

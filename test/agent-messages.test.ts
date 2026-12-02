@@ -87,7 +87,7 @@ describe("message lifecycle", () => {
     expect(forMain.map((notice) => notice.id)).toEqual([toMain.id, fromShell.id, expect.any(String)]);
     expect(forMain[0].text).toBe(`Mandible: message ${toMain.short_id} from agent:claude:s1:a1:\nDone with the parser\nMandible: end of message ${toMain.short_id}`);
     expect(forMain[1].text).toBe(`Mandible: message ${fromShell.short_id} from a shell:\nFrom outside\nMandible: end of message ${fromShell.short_id}`);
-    expect(forMain[2].text).toContain(`auth ${rejected.id.slice(0, 8)} rejected`);
+    expect(forMain[2].text).toContain(`request ${rejected.id.slice(0, 8)} rejected`);
     expect((await collect({ provider: "claude", session_id: "s1", agent_id: "s1" })).map((notice) => notice.id))
       .toEqual(forMain.map((notice) => notice.id));
 

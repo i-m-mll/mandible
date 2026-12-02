@@ -94,7 +94,7 @@ function newestFirst(rows: Iterable<NotificationListItem>): NotificationListItem
 function targetLink(target: NotificationTarget): { href: string; label: string } {
   switch (target.kind) {
     case 'auth_request':
-      return { href: entityHref('auth', target.id), label: `auth:${shortRouteId(target.id)}` };
+      return { href: entityHref('request', target.id), label: `request:${shortRouteId(target.id)}` };
     case 'conversation':
       return { href: viewHref('console', { conversation: target.id }), label: `conversation:${shortRouteId(target.id)}` };
     case 'reminder':

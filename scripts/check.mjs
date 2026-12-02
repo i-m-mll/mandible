@@ -7,6 +7,7 @@ import { readFileSync, readdirSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import ts from 'typescript';
+import { createRequire } from 'node:module';
 
 import { computeReachability } from './ui-reachability.mjs';
 import { stderrInheritanceSites } from './stderr-inheritance.mjs';
@@ -50,6 +51,22 @@ const checks = {
       });
     });
   },
+  // `mandible auth` was renamed to `mandible request` (issue 9d82a0e); the old
+  // name must not leak back into the routes, the contract, or the docs.
+  'the retired auth command name stays out of routes, contract and docs'() {
+    const { loadCommands, renderCommands } = createRequire(import.meta.url)('../cli/command-syntax.cjs');
+    const routes = Object.entries(loadCommands())
+      .filter(([, entry]) => entry.route[0].split('|').includes('auth'))
+      .map(([key, entry]) => `cli/command-syntax.json: ${key} routes \`mandible ${entry.route.join(' ')}\`; use \`mandible request\``);
+    const stale = /mandible auth\b|\bauth requests?\b/i;
+    const texts = [
+      ['cli/instructions-contract.md (rendered)', renderCommands(read('cli/instructions-contract.md'))],
+      ...walk('docs', (file) => TEXT_EXTENSIONS.has(path.extname(file))).map((file) => [file, read(file)]),
+    ];
+    return [...routes, ...texts.flatMap(([file, text]) => text.split('\n').flatMap((line, index) =>
+      stale.test(line) ? [`${file}:${index + 1}: names the retired \`mandible auth\` or "auth request": ${line.match(stale)[0]}`] : []))];
+  },
+
   // grep treats a file with a NUL byte as binary and reports no match, so one
   // pasted separator silently blinds every grep-based audit (issue ee0055a).
   'source files contain no NUL bytes'() {

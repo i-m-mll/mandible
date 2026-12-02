@@ -1,7 +1,7 @@
 // Shared resource-ref parser (Spaces UMBRELLA-PLAN §8).
 //
 // One parser/linkifier used by the issue renderer, the artifacts UI, and the
-// auth review surfaces. It recognizes the canonical Mandible resource-ref forms
+// request review surfaces. It recognizes the canonical Mandible resource-ref forms
 // as plain text and as markdown-link hrefs:
 //
 //   - artifact:<id-or-prefix>       (logical artifact)
@@ -11,7 +11,7 @@
 //   - repo://<repo>@<ref>/<path>    (repo-relative custody refs)
 //   - issue:<id>[#<n>]              (Mandible issue refs; #<n> is a comment ordinal)
 //   - comment:<issue>#<comment>     (legacy Mandible comment refs)
-//   - auth:<id-or-prefix>           (Mandible auth request refs)
+//   - request:<id-or-prefix>        (Mandible request refs; stored `auth:` text means the same)
 //   - briefing:<id-or-prefix>       (Mandible Briefing refs)
 //   - mandible:///<kind>/<ref>      (app-route entity refs)
 //
@@ -30,7 +30,7 @@ import { entityHref, parseAppPath } from '../../src/app-routes';
 
 // --- ref grammar -------------------------------------------------------------
 
-export type ResourceRefKind = 'artifact' | 'repo' | 'mandible' | 'issue' | 'comment' | 'auth' | 'briefing' | 'submission' | 'unknown';
+export type ResourceRefKind = 'artifact' | 'repo' | 'mandible' | 'issue' | 'comment' | 'request' | 'briefing' | 'submission' | 'unknown';
 
 export interface ParsedResourceRef {
   /** The original matched ref text (trimmed of trailing punctuation). */
@@ -67,8 +67,9 @@ const ARTIFACT_VERSION_REF = /^artifact-version:([^\s]+)$/i;
 const ARTIFACT_BLOB_REF = /^artifact-blob:([0-9a-f]{7,64})$/i;
 const ISSUE_REF = /^issue:([^\s\]]+)$/i;
 const COMMENT_REF = /^comment:([^\s\]]+)$/i;
-// Auth request ids are global, so the authority has no project qualifier.
-const AUTH_REF = /^auth:([^\s\]\/#]+)$/i;
+// Request ids are global, so the authority has no project qualifier. `auth:` is
+// the retired spelling that stored ledger text still carries.
+const REQUEST_REF = /^(?:request|auth):([^\s\]\/#]+)$/i;
 // Briefing ids are global too. Some legacy ids store a `briefing:` prefix, so
 // the server link route owns resolution of both id spellings.
 const BRIEFING_REF = /^briefing:([^\s\]\/#]+)$/i;
@@ -144,8 +145,10 @@ function recognizeBuiltin(candidate: string): ParsedResourceRef | null {
   if (COMMENT_REF.test(raw)) {
     return { raw, canonical: raw, kind: 'comment', display: compactCommentRef(raw) };
   }
-  if (AUTH_REF.test(raw)) {
-    return { raw, canonical: raw, kind: 'auth', display: compactAuthRef(raw) };
+  const request = REQUEST_REF.exec(raw);
+  if (request) {
+    const canonical = `request:${request[1]}`;
+    return { raw, canonical, kind: 'request', display: compactRequestRef(canonical) };
   }
   if (BRIEFING_REF.test(raw)) {
     return { raw, canonical: raw, kind: 'briefing', display: compactBriefingRef(raw) };
@@ -244,10 +247,10 @@ function compactCommentRef(ref: string): string {
   );
 }
 
-function compactAuthRef(ref: string): string {
+function compactRequestRef(ref: string): string {
   return ref.replace(
-    /^auth:(.+)$/i,
-    (_match, id: string) => `auth:${compactLongIdSegments(id)}`,
+    /^request:(.+)$/i,
+    (_match, id: string) => `request:${compactLongIdSegments(id)}`,
   );
 }
 
@@ -285,10 +288,10 @@ export function resourceRefHref(ref: string): string | undefined {
   if (SUBMISSION_REF.test(trimmed)) return undefined;
   const issue = issueAuthorityFromResourceRef(trimmed) ?? commentAuthorityFromResourceRef(trimmed);
   if (issue) return issueRouteHref(issue.ref, issue.repoId, issue.comment);
-  // Auth and Briefing refs pass through untouched so a full id keeps its power
+  // Request and Briefing refs pass through untouched so a full id keeps its power
   // to disambiguate; the resolver owns prefixes and legacy id spellings.
-  const auth = AUTH_REF.exec(trimmed);
-  if (auth) return entityHref('auth', auth[1]);
+  const request = REQUEST_REF.exec(trimmed);
+  if (request) return entityHref('request', request[1]);
   if (BRIEFING_REF.test(trimmed)) return entityHref('briefing', trimmed);
   if (trimmed.startsWith('mandible://')) return mandibleAppHref(trimmed) ?? trimmed;
   return artifactDetailHref(trimmed);
@@ -428,7 +431,7 @@ export async function resolveResourceRef(
 
 // --- linkify -----------------------------------------------------------------
 
-const CUSTOM_BRACKET_PATTERN = /\[((?:artifact|artifact-series|artifact-version|artifact-blob|repo|mandible|issue|comment|auth|briefing|submission):[^\]\s]+)\]/gi;
+const CUSTOM_BRACKET_PATTERN = /\[((?:artifact|artifact-series|artifact-version|artifact-blob|repo|mandible|issue|comment|request|auth|briefing|submission):[^\]\s]+)\]/gi;
 
 function trimTrailingPunctuation(value: string): string {
   return value.replace(/[.,;:!?]+$/g, '');

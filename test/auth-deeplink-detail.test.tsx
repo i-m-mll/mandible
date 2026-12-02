@@ -1,7 +1,7 @@
 import { useAppHistory } from '../ui/src/hooks/useAppHistory';
 // @vitest-environment jsdom
 import { establishTestClientAccess } from './helpers/local-client-access';
-// Bug: 2cddba2 — an entity path (`/auth/<ref>`) to a resolved/archived
+// Bug: 2cddba2 — an entity path (`/request/<ref>`) to a resolved/archived
 // request outside the loaded queue/history lists must fetch the request from
 // the by-id detail route and render the detail pane from that record, instead
 // of falling through to the empty-view placeholder (or having the sidebar
@@ -89,7 +89,7 @@ function stubFetchWithDetailRoute(
     const resolve = new URL(url, 'http://app.invalid');
     if (resolve.pathname === '/api/refs/resolve') {
       const ref = resolve.searchParams.get('ref')!;
-      return Promise.resolve(Response.json({ resolution: { kind: 'auth', ref, status: 'resolved', entity: { id: canonical(ref) } } }));
+      return Promise.resolve(Response.json({ resolution: { kind: 'request', ref, status: 'resolved', entity: { id: canonical(ref) } } }));
     }
     const match = url.match(/^\/api\/auth\/request\/([^/]+)$/);
     if (match) {
@@ -152,18 +152,18 @@ afterEach(() => {
   cleanup();
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
-  window.history.replaceState(null, '', '/auth');
+  window.history.replaceState(null, '', '/requests');
 });
 
 describe('AuthQueueView deep-linked request outside loaded lists', () => {
   it('updates route identity for a row choice, preserves context, and restores that choice on refresh', async () => {
     stubFetchWithDetailRoute(() => new Response(JSON.stringify(remoteDetailPayload), { status: 200, headers: { 'Content-Type': 'application/json' } }));
     const chosen = { ...pendingRequest, id: 'req-chosen', title: 'Chosen request C' };
-    window.history.replaceState(null, '', `/auth/${REMOTE_ID}?sidebar=hidden&agent_session=agent1&opaque=keep`);
+    window.history.replaceState(null, '', `/request/${REMOTE_ID}?sidebar=hidden&agent_session=agent1&opaque=keep`);
     const view = render(<RoutedAuthView queue={[pendingRequest, chosen]} />);
     expect(await screen.findByText(remoteDetailPayload.title)).toBeTruthy();
     fireEvent.click(screen.getByText(chosen.title));
-    await waitFor(() => expect(routeFromUrl(window.location)).toMatchObject({ entity: { kind: 'auth', ref: chosen.id }, params: { sidebar: 'hidden', agent_session: 'agent1', opaque: 'keep' } }));
+    await waitFor(() => expect(routeFromUrl(window.location)).toMatchObject({ entity: { kind: 'request', ref: chosen.id }, params: { sidebar: 'hidden', agent_session: 'agent1', opaque: 'keep' } }));
     view.unmount();
     render(<RoutedAuthView queue={[pendingRequest, chosen]} />);
     await waitFor(() => expect(screen.getAllByText(chosen.title)).toHaveLength(2));
@@ -171,11 +171,11 @@ describe('AuthQueueView deep-linked request outside loaded lists', () => {
 
   it('clears route identity for a filter choice without losing navigation context', async () => {
     stubFetchWithDetailRoute(() => new Response(JSON.stringify(remoteDetailPayload), { status: 200, headers: { 'Content-Type': 'application/json' } }));
-    window.history.replaceState(null, '', `/auth/${REMOTE_ID}?sidebar=hidden&agent_session=agent1&opaque=keep`);
+    window.history.replaceState(null, '', `/request/${REMOTE_ID}?sidebar=hidden&agent_session=agent1&opaque=keep`);
     render(<RoutedAuthView queue={[pendingRequest]} />);
     expect(await screen.findByText(remoteDetailPayload.title)).toBeTruthy();
-    fireEvent.input(screen.getByRole('combobox', { name: 'Search approval requests' }), { target: { value: 'Self-merge' } });
-    await waitFor(() => expect(routeFromUrl(window.location)).toMatchObject({ path: { kind: 'view', tab: 'auth' }, params: { sidebar: 'hidden', agent_session: 'agent1', opaque: 'keep' } }));
+    fireEvent.input(screen.getByRole('combobox', { name: 'Search requests' }), { target: { value: 'Self-merge' } });
+    await waitFor(() => expect(routeFromUrl(window.location)).toMatchObject({ path: { kind: 'view', tab: 'requests' }, params: { sidebar: 'hidden', agent_session: 'agent1', opaque: 'keep' } }));
     expect(screen.getAllByText(pendingRequest.title!)).toHaveLength(2);
   });
 
@@ -237,7 +237,7 @@ describe('AuthQueueView deep-linked request outside loaded lists', () => {
     stubFetchWithDetailRoute(() => new Response(JSON.stringify(remoteDetailPayload), { status: 200, headers: { 'Content-Type': 'application/json' } }));
     renderDeepLinkedView([pendingRequest], REMOTE_ID);
     expect(await screen.findByText(remoteDetailPayload.title)).toBeTruthy();
-    fireEvent.input(screen.getByRole('combobox', { name: 'Search approval requests' }), { target: { value: 'Self-merge' } });
+    fireEvent.input(screen.getByRole('combobox', { name: 'Search requests' }), { target: { value: 'Self-merge' } });
     await waitFor(() => expect(screen.getAllByText(pendingRequest.title!)).toHaveLength(2));
   });
 

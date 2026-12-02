@@ -632,7 +632,7 @@ describe("work-unit resolution on merge", () => {
         ).run(`wu-${index}`, issue.id, projects[index]!.project_key, branch, operator.id);
       }
       for (const [index, repo] of repos.entries()) {
-        // As `mandible auth request --closes-issue` sends it, with the custody the merge route requires.
+        // As `mandible request merge --closes-issue` sends it, with the custody the merge route requires.
         requests.push(await queue.submit({ ...AUTH_MERGE_REVIEW,
           type: "merge",
           command: `mandible auth merge ${branch} --into main`,

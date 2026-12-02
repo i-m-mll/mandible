@@ -166,7 +166,7 @@ mandible_work_unit_transition() {
     action="abandon"
     spec='{"id":{"option":"id"},"expected_generation":{"option":"expected-generation"},"reason":{"option":"reason"},"graceful":{"option":"graceful","constant":"1"}}'
   else
-    spec='{"id":{"option":"id"},"expected_generation":{"option":"expected-generation"},"auth_request_id":{"option":"auth-request-id"},"graceful":{"option":"graceful","constant":"1"}}'
+    spec='{"id":{"option":"id"},"expected_generation":{"option":"expected-generation"},"auth_request_id":{"option":"request-id"},"graceful":{"option":"graceful","constant":"1"}}'
   fi
   local binding
   binding=$(mandible_bind_arguments "work-unit.$action" "$spec" "$@") || return $?

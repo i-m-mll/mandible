@@ -223,7 +223,7 @@ describe('sidebar visibility and derived nodes', () => {
     let view = renderHook(useHiddenViewSidebars);
     act(() => view.result.current[1]('issues', true));
     expect(view.result.current[0].has('issues')).toBe(true);
-    expect(view.result.current[0].has('auth')).toBe(false);
+    expect(view.result.current[0].has('requests')).toBe(false);
     expect(window.location.href).toBe(href);
     expect(window.history.length).toBe(entries);
     view.unmount();

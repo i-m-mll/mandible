@@ -5,7 +5,7 @@ export const VIEW_TITLES: Readonly<Record<ViewTab, string>> = {
   overview: 'Session Overview',
   console: 'Chat',
   timeline: 'Timeline',
-  auth: 'Approvals',
+  requests: 'Requests',
   issues: 'Issues',
   artifacts: 'Artifacts',
   spaces: 'Spaces',

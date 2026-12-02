@@ -89,6 +89,7 @@ import {
   viewHref,
 } from './routing';
 import { useHiddenViewSidebars } from './view-sidebar-visibility';
+import { moveRetiredViewState } from './retired-view-state';
 import { appPath, VIEW_TABS } from '../../src/app-routes';
 import { replaceAuthRequestRoute } from './views/auth-review-navigation';
 import { RouteNotFound } from './components/shared/EntityRouteState';
@@ -217,7 +218,7 @@ async function warmRouteModule(
 
 const RENDERABLE_TABS: RenderableTab[] = [
   'overview',
-  'auth',
+  'requests',
   'artifacts',
   'projects',
   'issues',
@@ -277,7 +278,7 @@ const LazyBriefingView = lazy(loadBriefingView);
 const LazyTasksView = lazy(loadTasksView);
 
 const ROUTE_CHUNK_LOADERS: Partial<Record<RenderableTab, () => Promise<unknown>>> = {
-  auth: loadAuthQueueView,
+  requests: loadAuthQueueView,
   artifacts: loadArtifactsView,
   notifications: loadNotificationsView,
   issues: loadIssuesView,
@@ -408,6 +409,8 @@ type NavItem = {
   label: string;
   title: string;
   badge?: number;
+  /** What the badge counts, given its count. */
+  badgeLabel?: (count: number) => string;
   badgeClass?: string;
   icon: IconName;
 };
@@ -429,7 +432,7 @@ const APP_RAIL_DRAG_THRESHOLD_PX = 6;
 
 // Tabs that use the shared resize-rail layout (<ViewSidebar>). Issue e29a8c5.
 const RESIZE_RAIL_TABS = new Set<ViewTab | null>([
-  'auth',
+  'requests',
   'artifacts',
   'briefing',
   'console',
@@ -959,7 +962,7 @@ function App(): JSX.Element {
     if (!accessReady) return;
     try {
       switch (tab) {
-        case 'auth':
+        case 'requests':
           await Promise.all([
             refreshAuthProjection(),
             getAuthHistory<AuthRequest>(200).then((history) => dispatch({ type: 'setAuthHistory', history })),
@@ -1233,10 +1236,10 @@ function App(): JSX.Element {
     };
     let authProjectionRefreshTimer: number | null = null;
     const scheduleAuthProjectionRefresh = () => {
-      if (routeTabRef.current !== 'auth' || authProjectionRefreshTimer !== null) return;
+      if (routeTabRef.current !== 'requests' || authProjectionRefreshTimer !== null) return;
       authProjectionRefreshTimer = window.setTimeout(() => {
         authProjectionRefreshTimer = null;
-        void loadVisibleRouteDataRef.current('auth');
+        void loadVisibleRouteDataRef.current('requests');
       }, 50);
     };
     const handler = (payload: SSEPayload) => {
@@ -1587,7 +1590,7 @@ function App(): JSX.Element {
   const handleToastDismiss = () => dispatch({ type: 'setDaemonReload', reload: null });
   const handleSelectAuth = (id: string | null) => dispatch({ type: 'setSelectedAuthId', id });
   const handleNavigateAuthRequest = (id: string | null) => {
-    if (routeRef.current.tab === 'auth') replaceAuthRequestRoute(id);
+    if (routeRef.current.tab === 'requests') replaceAuthRequestRoute(id);
   };
 
   useEffect(() => {
@@ -1720,7 +1723,7 @@ function App(): JSX.Element {
         navigate(viewHref('console', { session: id.replace(/^session:/, '') }));
         break;
       case 'auth_request':
-        navigate(appPath({ kind: 'entity', entity: 'auth', ref: shortRouteId(id.replace(/^auth_request:/, '')) }));
+        navigate(appPath({ kind: 'entity', entity: 'request', ref: shortRouteId(id.replace(/^auth_request:/, '')) }));
         break;
       case 'artifact':
       case 'report':
@@ -1758,10 +1761,11 @@ function App(): JSX.Element {
       icon: 'timeline',
     },
     {
-      tab: 'auth',
-      label: 'Approvals',
-      title: VIEW_TITLES.auth,
+      tab: 'requests',
+      label: VIEW_TITLES.requests,
+      title: VIEW_TITLES.requests,
       badge: badges.auth,
+      badgeLabel: (count) => `${count} waiting for approval`,
       badgeClass: 'tab-badge--auth',
       icon: 'auth',
     },
@@ -2111,7 +2115,8 @@ function App(): JSX.Element {
         {railDisplayMode === 'both' && <span className="app-rail__label">{item.label}</span>}
 
         {item.badge ? (
-          <span className={`tab-badge app-rail__badge${item.badgeClass ? ` ${item.badgeClass}` : ''}`}>
+          <span className={`tab-badge app-rail__badge${item.badgeClass ? ` ${item.badgeClass}` : ''}`}
+            {...(item.badgeLabel ? { 'aria-label': item.badgeLabel(item.badge), ...appTip(item.badgeLabel(item.badge), 'right') } : {})}>
             {item.badge}
           </span>
         ) : null}
@@ -2348,8 +2353,8 @@ function App(): JSX.Element {
             {railOrderLoadError}
           </DetailPaneNotice>
         ) : null}
-        {renderTabPanel('auth', (() => {
-          const tabRoute = routeForTab('auth', route, tabRouteSnapshots);
+        {renderTabPanel('requests', (() => {
+          const tabRoute = routeForTab('requests', route, tabRouteSnapshots);
           return (
             <LazyAuthQueueView
               queue={state.authQueue}
@@ -2359,8 +2364,8 @@ function App(): JSX.Element {
               selectedAuthId={state.selectedAuthId}
               entityRef={tabRoute.entity?.ref ?? null}
               reviewRouteParams={tabRoute.params}
-              reviewRouteActive={route.tab === 'auth'}
-              sidebarHidden={hiddenViewSidebars.has('auth')}
+              reviewRouteActive={route.tab === 'requests'}
+              sidebarHidden={hiddenViewSidebars.has('requests')}
               daemonReady={daemonReady}
               instance={instanceInfo}
               onSelectAuth={handleSelectAuth}
@@ -2543,6 +2548,11 @@ if (mountNode) {
   // Adopt the page-local binding before the first route parse. The parameter
   // deliberately remains in the query and is preserved through navigation.
   adoptAgentSessionFromLocation();
+  try {
+    moveRetiredViewState(window.localStorage);
+  } catch {
+    // Without browser storage there is no stored view state to move.
+  }
   applyActivityForm();
   // Resolve the stamped theme before the first render, so no element is first
   // styled with the other theme's tokens.

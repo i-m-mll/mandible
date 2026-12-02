@@ -1,6 +1,6 @@
 ---
 name: mandible
-description: Use Mandible to inspect and update its local issue ledger, artifacts, approval requests, and indexed agent conversations. Applies when the user requests Mandible operations or the project uses Mandible for coordination.
+description: Use Mandible to inspect and update its local issue ledger, artifacts, requests, and indexed agent conversations. Applies when the user requests Mandible operations or the project uses Mandible for coordination.
 ---
 
 # Mandible
@@ -14,7 +14,7 @@ Search with `mandible issue search <words>` before creating a duplicate.
 Use short entity IDs in discussion. Use authored references such as `[issue:<id>]` in ledger text.
 
 Issue records describe work. Artifacts retain versioned files. Briefings present artifacts for review.
-Approval requests guard actions requiring human approval; submitting a request does not grant approval.
+Requests ask Mandible to act on a repository; a request that requires approval waits for the operator, and submitting one does not grant approval.
 Conversation commands inspect the normalized index; `mandible logs` reads provider-native transcripts.
 
 Follow the user's and project's own policies for roles, branches, worktrees, signing, and approvals.

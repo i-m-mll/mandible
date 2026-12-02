@@ -1,6 +1,6 @@
 /**
  * Approver-facing wording for candidate-acceptance failures. The approver reads
- * a failure on the auth request to decide whether to fix the branch or rerun,
+ * a failure on the request to decide whether to fix the branch or rerun,
  * so every failure names what was checked and ends with whose fault it points to.
  */
 

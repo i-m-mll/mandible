@@ -5,11 +5,20 @@ export const AUTHORED_REFERENCE_KINDS = [
   "artifact-version",
   "artifact-series",
   "artifact-blob",
-  "auth",
+  "request",
   "briefing",
 ] as const;
 
 export type AuthoredReferenceKind = (typeof AUTHORED_REFERENCE_KINDS)[number];
+
+/** Retired reference kinds that stored ledger text still carries, and the kind each now means. */
+const RETIRED_REFERENCE_KINDS: ReadonlyMap<string, AuthoredReferenceKind> = new Map([["auth", "request"]]);
+
+/** The kind a written reference prefix means, or null when it names no reference kind. */
+export function authoredReferenceKind(prefix: string): AuthoredReferenceKind | null {
+  if ((AUTHORED_REFERENCE_KINDS as readonly string[]).includes(prefix)) return prefix as AuthoredReferenceKind;
+  return RETIRED_REFERENCE_KINDS.get(prefix) ?? null;
+}
 
 export interface AuthoredReference {
   kind: AuthoredReferenceKind;
@@ -20,7 +29,7 @@ export interface AuthoredReference {
 }
 
 const AUTHORED_REFERENCE_PATTERN = new RegExp(
-  `\\[(${AUTHORED_REFERENCE_KINDS.join("|")}):([^\\]\\s]+)\\]`,
+  `\\[(${[...AUTHORED_REFERENCE_KINDS, ...RETIRED_REFERENCE_KINDS.keys()].join("|")}):([^\\]\\s]+)\\]`,
   "g",
 );
 
@@ -34,7 +43,7 @@ export function parseAuthoredReferences(
   for (const match of source.matchAll(AUTHORED_REFERENCE_PATTERN)) {
     const start = match.index ?? 0;
     if (isProtected(protectedRanges, start)) continue;
-    const kind = match[1] as AuthoredReferenceKind;
+    const kind = authoredReferenceKind(match[1])!;
     const target = match[2];
     if (!isValidTarget(kind, target)) continue;
     references.push({ kind, raw: match[0], target, start, end: start + match[0].length });
@@ -101,8 +110,8 @@ function isValidTarget(kind: AuthoredReferenceKind, target: string): boolean {
   if (kind === "issue") return parseIssueRefTarget(target) !== null;
   if (kind === "comment") return parseCommentRefTarget(target) !== null;
   if (kind === "artifact") return !/^sha256:/i.test(target);
-  // Auth request and Briefing ids are global, so there is no project-qualified form.
-  if (kind === "auth" || kind === "briefing") return /^[^\/#]+$/.test(target);
+  // Request and Briefing ids are global, so there is no project-qualified form.
+  if (kind === "request" || kind === "briefing") return /^[^\/#]+$/.test(target);
   return true;
 }
 

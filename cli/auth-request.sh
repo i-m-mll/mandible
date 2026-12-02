@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# mandible auth request: Submit an auth request to Mandible.
+# mandible request merge|<kind>: Submit a merge request, or a request of another kind, to Mandible.
 #
 # A merge into a target Mandible does not gate (not protected, and no
 # --approval) executes before this command returns: Mandible admits the merge
@@ -7,17 +7,17 @@
 # caller's own Git configuration (signed exactly when commit.gpgSign is true),
 # and Mandible lands it with the same accounting as an approved merge. Any
 # failure before Mandible lands it withdraws the request. A gated request
-# returns once submitted; `mandible auth watch <request>` waits for its
+# returns once submitted; `mandible request watch <request>` waits for its
 # resolution.
 #
-# Usage: {{command auth.request}}
-#        {{command auth.request.command}}
+# Usage: {{command request.merge}}
+#        {{command request.command}}
 #
 # Required:
 #   <branch>                Source branch (merge requests only)
 #   --title <text>          Request title; for a merge, the commit subject (at most 72 characters)
 #
-# Description, required for every approval type:
+# Description, required for every kind:
 #   --message <text>        Authored review document (mutually exclusive with
 #                           --message-file)
 #   --message-file <file>   Read the authored Description from a file
@@ -81,8 +81,7 @@
 #   --promote-briefing <group> <expected-base> <proposal>
 #                           After successful convergence, promote the exact
 #                           active proposal to this Briefing group's Base
-#   --command <command>     Exact shell command for a non-merge request; reviewed before execution
-#   --type <type>           Auth request type (default: merge; options: merge, force-push, branch-delete, config-change, data-delete)
+#   --command <command>     Exact shell command for a request of a kind other than merge; reviewed before execution
 #   --handoff <text>        Post-merge handoff note for next session
 #   --dirty-policy <policy> Protected-root dirty policy: block, allow-untracked, stash, branch-off
 #   --dirty-branch-prefix <prefix>
@@ -100,7 +99,7 @@
 #       detection is scoped to the repository, so the same branch name in a
 #       different repo submits normally.
 #
-# Bug: c23f479 -- unified auth request submission + polling
+# Bug: c23f479 -- unified request submission + polling
 #
 # NOTE: If this script or the mandible CLI is being renamed/moved in the branch
 # being merged, submit the request from the main worktree instead — the stored
@@ -127,7 +126,7 @@ source "$API_HELPER"
 auth_request_exit() {
   [[ -z "${tmp_response:-}" ]] || rm -f "$tmp_response"
   api_cleanup_temp_files
-  [[ -z "$stopped_command" ]] || printf 'Error: mandible auth request stopped: `%s` exited %s.\n' "$stopped_command" "$stopped_status" >&2
+  [[ -z "$stopped_command" ]] || printf 'Error: mandible request merge stopped: `%s` exited %s.\n' "$stopped_command" "$stopped_status" >&2
 }
 trap auth_request_exit EXIT
 
@@ -136,14 +135,13 @@ MANDIBLE_CLI_DIR="${MANDIBLE_CLI_DIR:-$(cd "$(dirname "$0")" && pwd)}"
 # --- Usage ---
 
 usage() {
-  mandible_command_help auth request
+  mandible_command_help request
 }
 
 # --- Argument parsing ---
 
 branch=""
 title=""
-auth_type="merge"
 command=""
 command_set=0
 base_branch=""
@@ -182,7 +180,9 @@ promote_briefing_expected_base=""
 promote_briefing_proposal=""
 approval_required=0
 
-binding=$(mandible_bind_main_arguments "@auth request" '{"space_publication_id":{"option":"space-publication"},"title":{"option":"title"},"auth_type":{"option":"type"},"command":{"option":"command"},"command_set":{"option":"command","constant":"1"},"change_message_text":{"option":"message"},"change_message_set":[{"option":"message","constant":"1"},{"option":"message-file","constant":"1"}],"change_message_file":{"option":"message-file"},"verification_text":{"option":"verification"},"narrative_file":{"option":"narrative"},"narrative_set":{"option":"narrative","constant":"1"},"diff_summary":{"option":"diff-summary"},"post_merge_handoff":{"option":"handoff"},"dirty_policy":{"option":"dirty-policy"},"dirty_branch_prefix":{"option":"dirty-branch-prefix"},"DEPENDS_ON_IDS":{"option":"depends-on","array":true},"supersedes_request_id":{"option":"supersedes"},"expected_revision":{"option":"expected-revision"},"expected_custody_generation":{"option":"expected-custody-generation"},"SUPERSEDED_ACTION_DISPOSITIONS":{"option":"drop-superseded-action","array":true},"ISSUE_REFERENCES":{"option":["issue","ref-issue","references-issue"],"array":true},"ISSUE_CLOSURES":{"option":["closes-issue","close-issue"],"array":true},"KEEPS_OPEN":{"option":"keeps-open","array":true},"promote_briefing_group":{"option":"promote-briefing","valueIndex":0},"promote_briefing_expected_base":{"option":"promote-briefing","valueIndex":1},"promote_briefing_proposal":{"option":"promote-briefing","valueIndex":2},"repo":{"option":"repo"},"cwd_override":{"option":"cwd"},"target_override":{"option":"target"},"json":{"option":"json","constant":"1"},"approval_required":{"option":"approval","constant":"1"},"force":{"option":["force","f"],"constant":"true"},"branch":{"position":0}}' "$@") || exit $?
+auth_type="${1:?request kind}"
+shift
+binding=$(mandible_bind_main_arguments "@request $auth_type" '{"space_publication_id":{"option":"space-publication"},"title":{"option":"title"},"command":{"option":"command"},"command_set":{"option":"command","constant":"1"},"change_message_text":{"option":"message"},"change_message_set":[{"option":"message","constant":"1"},{"option":"message-file","constant":"1"}],"change_message_file":{"option":"message-file"},"verification_text":{"option":"verification"},"narrative_file":{"option":"narrative"},"narrative_set":{"option":"narrative","constant":"1"},"diff_summary":{"option":"diff-summary"},"post_merge_handoff":{"option":"handoff"},"dirty_policy":{"option":"dirty-policy"},"dirty_branch_prefix":{"option":"dirty-branch-prefix"},"DEPENDS_ON_IDS":{"option":"depends-on","array":true},"supersedes_request_id":{"option":"supersedes"},"expected_revision":{"option":"expected-revision"},"expected_custody_generation":{"option":"expected-custody-generation"},"SUPERSEDED_ACTION_DISPOSITIONS":{"option":"drop-superseded-action","array":true},"ISSUE_REFERENCES":{"option":["issue","ref-issue","references-issue"],"array":true},"ISSUE_CLOSURES":{"option":["closes-issue","close-issue"],"array":true},"KEEPS_OPEN":{"option":"keeps-open","array":true},"promote_briefing_group":{"option":"promote-briefing","valueIndex":0},"promote_briefing_expected_base":{"option":"promote-briefing","valueIndex":1},"promote_briefing_proposal":{"option":"promote-briefing","valueIndex":2},"repo":{"option":"repo"},"cwd_override":{"option":"cwd"},"target_override":{"option":"target"},"json":{"option":"json","constant":"1"},"approval_required":{"option":"approval","constant":"1"},"force":{"option":["force","f"],"constant":"true"},"branch":{"position":0}}' "$@") || exit $?
 eval "$binding"
 # The daemon resolves a relative path against its own working directory.
 [[ -z "$cwd_override" ]] || cwd_override=$(api_resolve_user_path "$cwd_override")
@@ -218,14 +218,14 @@ if [[ $narrative_set -eq 1 ]] && { [[ ! -f "$narrative_file" || ! -s "$narrative
   exit 2
 fi
 
-# Validate auth type
+# The kind is the verb the dispatcher routed on.
 valid_types="merge force-push branch-delete config-change data-delete"
 if [[ "$auth_type" == *[[:space:]]* || " $valid_types " != *" $auth_type "* ]]; then
-  echo "Error: invalid --type '$auth_type'. Must be one of: $valid_types" >&2
+  echo "Error: invalid request kind '$auth_type'. Must be one of: $valid_types" >&2
   exit 2
 fi
 if [[ -n "$promote_briefing_group" && "$auth_type" != "merge" ]]; then
-  echo "Error: --promote-briefing requires --type merge" >&2
+  echo "Error: --promote-briefing requires a merge request" >&2
   exit 2
 fi
 if [[ "$auth_type" == "merge" ]]; then
@@ -243,15 +243,15 @@ if [[ "$auth_type" == "merge" ]]; then
   fi
 else
   if [[ -n "$branch" || -n "$target_override" || "$approval_required" == 1 || -n "$dirty_policy" || -n "$dirty_branch_prefix" || "$force" == "true" || -n "$verification_text" || -n "$post_merge_handoff" || ${#ISSUE_CLOSURES[@]} -gt 0 || ${#KEEPS_OPEN[@]} -gt 0 ]]; then
-    echo "Error: branches, verification, closure, handoff, approval, and protected-root options require --type merge" >&2
+    echo "Error: branches, verification, closure, handoff, approval, and protected-root options require a merge request" >&2
     exit 2
   fi
   if [[ $command_set -ne 1 || -z "${command//[[:space:]]/}" ]]; then
-    echo "Error: --type $auth_type requires an explicit non-empty --command; no operation is inferred" >&2
+    echo "Error: mandible request $auth_type requires an explicit non-empty --command; no operation is inferred" >&2
     exit 2
   fi
   if [[ -z "$cwd_override" || -z "$repo" ]]; then
-    echo "Error: command requests require explicit --cwd and --repo execution context" >&2
+    echo "Error: $auth_type requests require explicit --cwd and --repo execution context" >&2
     exit 2
   fi
 fi
@@ -380,9 +380,9 @@ became_gated=0
 abandon_ungated_merge() {
   printf 'Error: %s\n' "$1" >&2
   if auth_withdraw_pending "$request_id" "The ungated merge did not land: $1"; then
-    printf 'Withdrew auth request %s.\n' "$(api_short_id "$request_id")" >&2
+    printf 'Withdrew request %s.\n' "$(api_short_id "$request_id")" >&2
   else
-    printf 'Error: auth request %s could not be withdrawn; withdraw it with mandible auth withdraw.\n' "$(api_short_id "$request_id")" >&2
+    printf 'Error: request %s could not be withdrawn; withdraw it with mandible request withdraw.\n' "$(api_short_id "$request_id")" >&2
   fi
   exit 1
 }
@@ -414,7 +414,7 @@ land_ungated_merge() {
     response=$(jq -c --argjson executed "$executed" --arg sha "$merge_sha" \
       '. + {request: $executed.request, executed: $executed.executed, merge_commit_sha: $sha}' <<<"$response")
     [[ "$(jq -r '.executed' <<<"$response")" == true ]] && return 0
-    printf 'Error: auth request %s failed while landing %s: %s\n' "$(api_short_id "$request_id")" "$merge_sha" \
+    printf 'Error: request %s failed while landing %s: %s\n' "$(api_short_id "$request_id")" "$merge_sha" \
       "$(jq -r '.error // .request.error // "no error reported"' <<<"$executed")" >&2
     exit 1
   fi
@@ -508,7 +508,7 @@ if [[ "$http_status" == "409" ]]; then
   # Bug: 16985e8 — server detected a duplicate.
   #
   # Issue 608d1db — this is a refusal, not an outcome. It previously echoed the
-  # caller's own --title and branch under an "Auth request (existing)" heading
+  # caller's own --title and branch under an "Request (existing)" heading
   # and fell through to the SSE watch with exit 0, so a submitter saw its own
   # arguments printed beside a foreign request's id and concluded it had
   # queued. Nothing is queued here, so: report only the *stored* request's
@@ -527,7 +527,7 @@ if [[ "$http_status" == "409" ]]; then
   existing_base=$(printf '%s' "$response" | jq -r '.existing.base_branch // empty' 2>/dev/null || echo "")
 
   {
-    echo "Error: auth request REFUSED as a duplicate. Nothing was queued."
+    echo "Error: request REFUSED as a duplicate. Nothing was queued."
     echo "No new request was created by this submission."
     echo ""
     echo "The existing request that caused this refusal:"
@@ -543,7 +543,7 @@ if [[ "$http_status" == "409" ]]; then
     fi
     if [[ -z "$existing_title$existing_repo$existing_head" ]]; then
       echo "  (this daemon did not report the stored request's details;"
-      echo "   run 'mandible auth list' or open the dashboard to inspect it)"
+      echo "   run 'mandible request list' or open the dashboard to inspect it)"
     fi
     echo ""
     echo "If that request is the same work, update it:"
@@ -573,12 +573,12 @@ else
     exit 0
   fi
 
-  echo "Auth request submitted: $(api_short_id "$request_id")"
+  echo "$(tr '[:lower:]' '[:upper:]' <<<"${auth_type:0:1}")${auth_type:1} request submitted: $(api_short_id "$request_id")"
   echo "Title: ${title}"
   if [[ "$auth_type" == "merge" ]]; then
     echo "Branch: ${head_branch} -> $(jq -r '.request.base_branch' <<<"$response")"
   else
-    echo "Type: ${auth_type}"
+    echo "Kind: ${auth_type}"
   fi
   if [[ "$auth_type" == "merge" ]]; then
     files_changed=$(printf '%s' "$response" | jq -r '.files_changed // empty' 2>/dev/null || echo "")
@@ -599,11 +599,13 @@ else
         (if (held_open | length) > 0 then "Held open:", (held_open[] | "  \(.issue) \(.title): held by \(holds)") else empty end)
     '
     if [[ "$(jq -r '.executed' <<<"$response")" == true ]]; then
-      echo "Merged: $(jq -r '.merge_commit_sha' <<<"$response")"
+      echo "Landed: $(jq -r '.merge_commit_sha' <<<"$response")"
     elif [[ $became_gated -eq 1 ]]; then
-      echo "Awaiting approval: the target became protected before the merge landed."
+      echo "Waiting for approval in the approvals queue: the target became protected before the merge landed."
     else
-      echo "Awaiting approval."
+      echo "Waiting for approval in the approvals queue."
     fi
+  else
+    echo "Waiting for approval in the approvals queue."
   fi
 fi

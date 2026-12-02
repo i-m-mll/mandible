@@ -22,7 +22,7 @@ import type { Logger } from "./types.js";
  *   protected branch of each registered repository; then one
  *   `default\t<git common dir>\t<refs/heads/name>` line per repository whose
  *   main checkout names a default branch. Protected and default branches are
- *   the landing targets `mandible auth target` reports. Keying by the resolved
+ *   the landing targets `mandible request target` reports. Keying by the resolved
  *   Git common directory makes every worktree of a repository match.
  * - `allowed_signers`: the operator's signing credentials
  *   (src/protected-branch-signers.ts) in ssh-keygen allowed-signers format.

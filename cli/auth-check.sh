@@ -1,11 +1,11 @@
 #!/usr/bin/env bash
-# mandible auth check: Check whether a branch is independent from the auth queue, what its merge decides for the issues it lands, and whether its request would wait for approval.
+# mandible request check: Check whether a branch is independent from the auth queue, what its merge decides for the issues it lands, and whether its request would wait for approval.
 #
 # Without --target, Mandible chooses the target as a request would: the work
 # unit's parent branch, else the repository's merge base. --approval asks as
-# `mandible auth request --approval` would.
+# `mandible request merge --approval` would.
 #
-# Usage: {{command auth.check}}
+# Usage: {{command request.check}}
 
 source "$(cd "$(dirname "${BASH_SOURCE[0]:-$0}")" && pwd -P)/command-syntax.sh"
 
@@ -27,10 +27,10 @@ ISSUE_CLOSURES=()
 KEEPS_OPEN=()
 
 usage() {
-  mandible_command_help auth check
+  mandible_command_help request check
 }
 
-binding=$(mandible_bind_main_arguments "auth.check" '{"branch":[{"option":"branch"},{"position":0}],"repo":{"option":"repo"},"target_override":{"option":["target","base"]},"cwd_override":{"option":"cwd"},"ISSUE_CLOSURES":{"option":["closes-issue","close-issue"],"array":true},"KEEPS_OPEN":{"option":"keeps-open","array":true},"json":{"option":"json","constant":"1"},"approval_required":{"option":"approval","constant":"1"}}' "$@") || exit $?
+binding=$(mandible_bind_main_arguments "request.check" '{"branch":[{"option":"branch"},{"position":0}],"repo":{"option":"repo"},"target_override":{"option":["target","base"]},"cwd_override":{"option":"cwd"},"ISSUE_CLOSURES":{"option":["closes-issue","close-issue"],"array":true},"KEEPS_OPEN":{"option":"keeps-open","array":true},"json":{"option":"json","constant":"1"},"approval_required":{"option":"approval","constant":"1"}}' "$@") || exit $?
 eval "$binding"
 # The daemon resolves a relative path against its own working directory.
 [[ -z "$cwd_override" ]] || cwd_override=$(api_resolve_user_path "$cwd_override")

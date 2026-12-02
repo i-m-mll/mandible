@@ -27,7 +27,7 @@
 #
 # `mandible git-guard check <branch>` answers from the same projection whether
 # <branch> is protected in the repository of the current directory: exit 0
-# protected, 1 not protected, 2 cannot tell. `mandible auth target <branch>`
+# protected, 1 not protected, 2 cannot tell. `mandible request target <branch>`
 # answers whether it is a landing target, protected or the repository's
 # default branch (projection lines `default<TAB><git common dir><TAB>ref`),
 # with the same exit codes.
@@ -42,7 +42,7 @@ case ${1-} in
     if [ $# -ne 2 ] || [ -z "$2" ]; then
       case $1 in
         check) echo 'usage: mandible git-guard check <branch>' >&2 ;;
-        target) echo 'usage: mandible auth target <branch>' >&2 ;;
+        target) echo 'usage: mandible request target <branch>' >&2 ;;
       esac
       exit 2
     fi
@@ -146,7 +146,7 @@ hints=
 refuse() {
   printf 'mandible: refusing to %s\n' "$1" >&2
   if [ -n "$3" ]; then
-    hint="'$2' is protected in this project. Merge into it with an approval request ('mandible auth request'; see 'mandible help auth request'); the operator can commit staged changes with 'mandible commit -m <message>' or lift its protection in the project's menu."
+    hint="'$2' is protected in this project. Merge into it with a merge request ('mandible request merge'; see 'mandible help request merge'); the operator can commit staged changes with 'mandible commit -m <message>' or lift its protection in the project's menu."
   else
     hint="'$2' is protected in this project and has no commits yet. The operator can lift its protection in the project's menu to make the first commit, then protect it again."
   fi

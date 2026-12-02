@@ -342,7 +342,7 @@ const WRITES: Record<string, RouteEntry> = {
   "POST /api/work-units/release-issue": () => `${NOT_DRIVEN}takes the caller's snapshot of the issue's work-unit generations`,
   "POST /api/work-units/:id/custody/assume": () => `${NOT_DRIVEN}needs a work unit whose holder is dead, at its current custody generation`,
   "PATCH /api/work-units/:id": (fx) => [
-    post("auth request", `/api/work-units/${fx.workUnit}`, { auth_request_id: null }),
+    post("request", `/api/work-units/${fx.workUnit}`, { auth_request_id: null }),
   ],
 
   "POST /api/notifications/:id/read": (fx) => {
@@ -637,10 +637,10 @@ export function readFixtures(dbPath: string) {
   const bodyRevision = lazy((db) => one<{ id: string }>(db, "body revision", `
       SELECT id FROM ledger_body_revisions WHERE entity_type = 'issue_body' AND issue_id = ? ORDER BY revision_no DESC LIMIT 1`, issue().id));
   const searchWord = "daemon";
-  const authRequest = lazy((db) => one<{ id: string }>(db, "auth request", `
+  const authRequest = lazy((db) => one<{ id: string }>(db, "request", `
       SELECT r.id FROM auth_requests r JOIN auth_request_actions a ON a.auth_request_id = r.id
       GROUP BY r.id ORDER BY count(*) DESC, r.created_at DESC LIMIT 1`));
-  const acceptedAuthRequest = lazy((db) => one<{ request_id: string }>(db, "accepted auth request", `
+  const acceptedAuthRequest = lazy((db) => one<{ request_id: string }>(db, "accepted request", `
       SELECT auth_request_id AS request_id FROM auth_candidate_acceptances ORDER BY started_at DESC LIMIT 1`));
   const branch = lazy((db) => one<{ branch: string }>(db, "branch", `
       SELECT branch FROM branches WHERE repo_root = ? AND is_worktree = 1 ORDER BY updated_at DESC LIMIT 1`, checkout().root));

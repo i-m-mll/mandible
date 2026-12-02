@@ -390,7 +390,7 @@ export function authReviewVersions(review: AuthRequestReviewState, id: string, o
     selected: review.target?.kind === 'revision' ? review.target.id : id,
     items: versions.map((version, index) => ({
       id: version.id, number: index + 1, label: version.short_id, state: STATES.auth[version.status],
-      copyRef: `auth:${version.short_id}${version.id.includes('@') ? version.id.slice(version.id.indexOf('@')) : ''}`,
+      copyRef: `request:${version.short_id}${version.id.includes('@') ? version.id.slice(version.id.indexOf('@')) : ''}`,
     })),
     onSelect: revision => {
       if (revision.includes('@')) {

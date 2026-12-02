@@ -213,7 +213,7 @@ describe("protected-branch guard hook", () => {
     const agentCommit = git(work, signedBy(agentKey, ["commit", "-q", "--allow-empty", "-m", "direct"]));
     expect(agentCommit.status).not.toBe(0);
     expect(agentCommit.stderr).toContain("refusing to move protected branch 'main'");
-    expect(agentCommit.stderr).toContain("mandible auth request");
+    expect(agentCommit.stderr).toContain("mandible request merge");
     expect(git(work, ["commit", "-q", "--allow-empty", "-m", "unsigned"]).status).not.toBe(0);
     expect(git(work, ["update-ref", "refs/heads/main", "feature"]).status).not.toBe(0);
     expect(git(worktree, ["update-ref", "refs/heads/main", "feature"]).status).not.toBe(0);
@@ -247,7 +247,7 @@ describe("protected-branch guard hook", () => {
 
   // Issue 672154b — `wt merge` asks this to refuse a branch that work reaches only through a merge request.
   it("answers auth target with protected and default branches from the same projection, rewritten at daemon start", () => {
-    const target = (cwd: string, branch: string) => spawnSync(LAUNCHER, ["auth", "target", branch], { cwd, encoding: "utf8", env: gitEnv() }).status;
+    const target = (cwd: string, branch: string) => spawnSync(LAUNCHER, ["request", "target", branch], { cwd, encoding: "utf8", env: gitEnv() }).status;
     expect(target(worktree, "main")).toBe(0);
     expect(target(worktree, "release")).toBe(0);
     expect(target(work, "feature")).toBe(1);

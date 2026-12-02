@@ -59,7 +59,7 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-describe('Approval Hooks settings editor', () => {
+describe('Request Hooks settings editor', () => {
   it('finishes a pending edit before switching to another hook', async () => {
     const updates = setupFetch([hook('hook-a', 'Alpha', 'echo alpha'), hook('hook-b', 'Beta', 'echo beta')]);
     render(<AuthHooksPanel instance={instance} />);

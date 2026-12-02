@@ -389,7 +389,7 @@ export function computeAuthRequestOutcome(status: AuthRequestStatus): AuthReques
   }
 }
 
-/** Issue cc8fe29 — one execution of an auth request, read from its lifecycle revisions. */
+/** Issue cc8fe29 — one execution of a request, read from its lifecycle revisions. */
 export interface AuthExecutionAttempt {
   revision: number;
   occurred_at: number;
@@ -436,6 +436,11 @@ export const AUTH_REQUEST_TYPES = [
   "merge", "commit", "force-push", "branch-delete", "config-change", "data-delete", "custody-transfer",
 ] as const;
 export type AuthRequestType = (typeof AUTH_REQUEST_TYPES)[number];
+
+/** The name of a request of kind `type`, e.g. "Merge request" or "Force-push request". */
+export function requestKindName(type: AuthRequestType): string {
+  return `${type[0].toUpperCase()}${type.slice(1)} request`;
+}
 
 /**
  * Issue 7d83fe5 — candidate acceptance of a runtime self-update request's
@@ -1731,7 +1736,7 @@ export interface IssueStateFacts {
 
 // --- unified ref resolver ---------------------------------------------------
 
-export type ResolverRefKind = 'issue' | 'comment' | 'auth' | 'briefing' | 'artifact' | 'mandible' | 'repo' | 'submission' | 'unknown';
+export type ResolverRefKind = 'issue' | 'comment' | 'request' | 'briefing' | 'artifact' | 'mandible' | 'repo' | 'submission' | 'unknown';
 
 /** One candidate of an ambiguous ref: its shortest unambiguous ref, which opens it at `/<kind>/<ref>`. */
 /**
@@ -1740,7 +1745,7 @@ export type ResolverRefKind = 'issue' | 'comment' | 'auth' | 'briefing' | 'artif
  */
 export type ResolverMatch = { ref: string; title: string | null; updated_at: number } & (
   | ({ kind: "issue"; project: string | null } & IssueStateFacts)
-  | { kind: "auth"; repo: string | null; type: string | null; status: string }
+  | { kind: "request"; repo: string | null; type: string | null; status: string }
   | { kind: "artifact"; role: string | null }
   | { kind: "briefing" }
 );

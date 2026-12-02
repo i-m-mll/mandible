@@ -143,7 +143,7 @@ function explainBaseTransition(detail: Record<string, unknown>): string {
     case "commit_not_a_recorded_queue_merge":
       return (
         `${range}: commit ${commit} on the base is not a completed queue merge recorded by Mandible. A merge ` +
-        `performed outside the auth queue cannot be attested. ${REQUEUE}`
+        `performed outside the approvals queue cannot be attested. ${REQUEUE}`
       );
     case "not_a_two_parent_merge":
       return (

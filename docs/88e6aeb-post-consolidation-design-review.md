@@ -25,7 +25,7 @@ classes or makes a risky change materially more local. Moving code or reducing f
 its own sake is not a benefit.
 
 The measurements below come from the checked-in TypeScript and TSX sources at that commit.
-Six independent read-only archaeology passes covered entity persistence, auth queue behavior,
+Six independent read-only archaeology passes covered entity persistence, approvals queue behavior,
 issue HTTP routes, artifact identity, UI list/detail composition, and cross-cutting seams. The
 worker session rechecked their evidence and decisions against the source before filing any
 follow-on work.
@@ -115,7 +115,7 @@ capability-dependent filters, cross-store pagination mismatch, and divergent lin
 - A cross-entity issue/artifact resolver is rejected. Artifact identity/version/blob/living-link
   semantics and issue project/alias/prefix semantics only share a verb.
 
-## 2. Auth queue decomposition
+## 2. Approvals queue decomposition
 
 ### Current shape and dependency map
 
@@ -243,7 +243,7 @@ first-match ordered (`src/server.ts:338–349`). Today `POST /api/issues/:repoId
 line 1650, before `POST /api/issues/resolutions` at line 2102; the generic route therefore
 appears to shadow the resolution endpoint despite a nearby comment claiming the opposite.
 Other prevented bug classes are file-RPC policy drift, batch/single umbrella digest divergence,
-compatibility-merge drift across context/session/auth/work-unit projections, and silent loss of
+compatibility-merge drift across context/session/request/work-unit projections, and silent loss of
 optional PATCH registration.
 
 ### Rejected route abstractions
@@ -324,7 +324,7 @@ and caller-specific precedence drift during the next authority transition.
 ### Current economics
 
 The original “six shell-backed, five hand-rolled” count is stale. The integrated tree has three
-direct entity detail types using `DetailPaneShell`: artifact, auth request, and ledger issue.
+direct entity detail types using `DetailPaneShell`: artifact, request, and ledger issue.
 Conversation, Inbox, Graph, Work, and Logs have different scroll, interaction, or layout models.
 
 Across the five conventional split browsers, outer components contain 70 state hooks and 39
@@ -400,7 +400,7 @@ from the route file by 15 focused graph tests.
 ```text
 graph/spec.ts          query compatibility, presets, normalized GraphSpec
 graph/selection.ts     endpoint closure, capping, legends and counts
-graph/operational.ts   ledger/session/auth/work-unit projection
+graph/operational.ts   ledger/session/request/work-unit projection
 routes/graph.ts        request parsing and payload assembly
 ```
 

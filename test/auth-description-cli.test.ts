@@ -23,7 +23,7 @@ describe("command approval Description authoring", () => {
     const file = path.join(cwd, "description.md");
     fs.writeFileSync(file,text);
     for (const authoring of [["--message",text],["--message-file",file]]) {
-      const result = await runCli(["auth","request","--type","config-change","--command","echo exact-private-action",
+      const result = await runCli(["request","config-change","--command","echo exact-private-action",
         "--cwd",cwd,"--repo","mandible","--title","Load configuration","--issue","2ca1df1",...authoring], { cwd, env: stub.env });
       expect(result.status, result.stderr).toBe(0);
     }
@@ -40,7 +40,7 @@ describe("command approval Description authoring", () => {
     const stub = await startStubDaemon(({url}) => { if(url === "/api/auth/v2/request")submitted++; return {body:{}}; });
     cleanups.push(() => stub.close());
     const cwd = scratchDir("description-refusal");
-    const base=["auth","request","--type","config-change","--command","echo private","--cwd",cwd,"--repo","mandible",
+    const base=["request","config-change","--command","echo private","--cwd",cwd,"--repo","mandible",
       "--title","Private","--issue","2ca1df1"];
     for (const flags of [[],["--message"," \n "],["--message","Explain action","--verification","ok"],
       ["--message","Explain action","--handoff","next"],["--message","Explain action","--dirty-policy","stash"]]) {

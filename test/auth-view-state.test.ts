@@ -11,7 +11,7 @@ import { AuthQueueView } from '../ui/src/views/auth';
 import { rememberEntityRoute } from '../ui/src/query/entityRoute';
 
 function routedAuth(id: string): string {
-  rememberEntityRoute('auth', id, { id });
+  rememberEntityRoute('request', id, { id });
   return id;
 }
 
@@ -41,8 +41,9 @@ describe('AuthQueueView', () => {
     await waitFor(() => expect(document.querySelector('[data-sidebar-item="req-retained-final"]')).toBeTruthy());
     expect(window.sessionStorage.getItem('mandible.auth.retained-finalized-selection')).toBe(completed.id);
     fireEvent.click(document.querySelector('[data-sidebar-item="req-next"]') as Element);
+    await waitFor(() => expect(window.sessionStorage.getItem('mandible.auth.retained-finalized-selection')).toBeNull());
+    fireEvent.input(screen.getByLabelText('Search requests'), { target: { value: 'queue:active' } });
     await waitFor(() => expect(document.querySelector('[data-sidebar-item="req-retained-final"]')).toBeNull());
-    expect(window.sessionStorage.getItem('mandible.auth.retained-finalized-selection')).toBeNull();
   });
 
   it('clears finalized retention when a new deep link selects another request', async () => {
@@ -82,16 +83,36 @@ describe('AuthQueueView', () => {
     }));
     await waitFor(() => expect(window.sessionStorage.getItem('mandible.auth.retained-finalized-selection')).toBe(finalized.id));
 
-    fireEvent.input(screen.getByLabelText('Search approval requests'), {
+    fireEvent.input(screen.getByLabelText('Search requests'), {
       target: { value: 'Filter next' },
     });
     await waitFor(() => expect(document.querySelector('[data-sidebar-item="req-filter-next"]')?.getAttribute('aria-current')).toBe('true'));
     expect(window.sessionStorage.getItem('mandible.auth.retained-finalized-selection')).toBeNull();
 
-    fireEvent.input(screen.getByLabelText('Search approval requests'), { target: { value: '' } });
-    fireEvent.click(screen.getByRole('button', { name: 'Advanced approval filters' }));
+    fireEvent.input(screen.getByLabelText('Search requests'), { target: { value: '' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Advanced request filters' }));
     fireEvent.click(screen.getByRole('button', { name: 'All' }));
     await waitFor(() => expect(document.querySelector('[data-sidebar-item="req-filter-final"]')).toBeTruthy());
+  });
+
+  it('lists a merge request that needed no approval, after the requests waiting for approval, and filters it by kind and state', async () => {
+    const landed = { id: 'req-ungated', title: 'Ungated merge', type: 'merge', repo: 'mandible', status: 'completed',
+      approval_required: false, exit_code: 0, created_at: 3, resolved_at: 4 };
+    const running = { id: 'req-ungated-running', title: 'Ungated merge landing', type: 'merge', repo: 'mandible', status: 'pending',
+      approval_required: false, created_at: 2 };
+    const waiting = { id: 'req-force', title: 'Force push', type: 'force-push', repo: 'mandible', status: 'pending',
+      approval_required: true, created_at: 1 };
+    render(createElement(AuthQueueView, {
+      queue: [running, waiting], historyQueue: [landed], outputs: {}, entityRef: null,
+      onApprove: () => undefined, onReject: () => undefined,
+    }));
+    const rows = () => [...document.querySelectorAll<HTMLElement>('[data-sidebar-item]')].map((row) => row.dataset.sidebarItem);
+    await waitFor(() => expect(rows()).toEqual(['req-force', 'req-ungated-running', 'req-ungated']));
+    const search = screen.getByLabelText('Search requests');
+    fireEvent.input(search, { target: { value: 'type:merge status:completed' } });
+    await waitFor(() => expect(rows()).toEqual(['req-ungated']));
+    fireEvent.input(search, { target: { value: 'type:force-push' } });
+    await waitFor(() => expect(rows()).toEqual(['req-force']));
   });
 
   it('keeps canonical approval Description references navigable and authored HTML inert', () => {

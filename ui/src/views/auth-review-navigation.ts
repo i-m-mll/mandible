@@ -17,11 +17,11 @@ type ReviewHistory = { version: 2; entryId: string; breakdown?: AuthBreakdownSna
 const HISTORY_KEY = 'mandibleAuthReview';
 const AUTH_REVIEW_SELECTORS = ['view', 'diff_old', 'diff_new'] as const;
 
-/** Replace the current Approvals route with the request the view selected, or with the bare view. */
+/** Replace the current Requests route with the request the view selected, or with the bare view. */
 export function replaceAuthRequestRoute(id: string | null): void {
-  if (id) rememberEntityRoute('auth', shortRouteId(id), { id });
+  if (id) rememberEntityRoute('request', shortRouteId(id), { id });
   replaceRoute(routeWithParams(
-    id ? { kind: 'entity', entity: 'auth', ref: shortRouteId(id) } : { kind: 'view', tab: 'auth' },
+    id ? { kind: 'entity', entity: 'request', ref: shortRouteId(id) } : { kind: 'view', tab: 'requests' },
     {},
     AUTH_REVIEW_SELECTORS,
   ));
@@ -57,20 +57,20 @@ function historyState(review: ReviewHistory): Record<string, unknown> {
 }
 
 export function authReviewHref(requestId: string, view: AuthReviewView, file?: DiffFileIdentity): string {
-  return routeWithParams({ kind: 'entity', entity: 'auth', ref: shortRouteId(requestId) }, {
+  return routeWithParams({ kind: 'entity', entity: 'request', ref: shortRouteId(requestId) }, {
     view, diff_old: file?.oldPath ?? null, diff_new: file?.newPath ?? null,
   }, AUTH_REVIEW_SELECTORS);
 }
 
 export function navigateAuthFile(requestId: string, file: DiffFileIdentity, breakdown: AuthBreakdownSnapshot): void {
-  rememberEntityRoute('auth', shortRouteId(requestId), { id: requestId });
+  rememberEntityRoute('request', shortRouteId(requestId), { id: requestId });
   const origin = reviewHistory();
   replaceRoute(authReviewHref(requestId, 'breakdown'), historyState({ version: 2, entryId: origin?.entryId ?? crypto.randomUUID(), breakdown }));
   navigateTo(authReviewHref(requestId, 'diff', file), historyState({ version: 2, entryId: crypto.randomUUID() }));
 }
 
 export function navigateAuthReviewView(requestId: string, view: AuthReviewView, file?: DiffFileIdentity): void {
-  rememberEntityRoute('auth', shortRouteId(requestId), { id: requestId });
+  rememberEntityRoute('request', shortRouteId(requestId), { id: requestId });
   navigateTo(authReviewHref(requestId, view, file), historyState({ version: 2, entryId: crypto.randomUUID() }));
 }
 

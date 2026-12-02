@@ -166,7 +166,7 @@ describe("auth merge Mandible preflight", () => {
     const lockPath = path.join(tempDir, ".git", "index.lock");
     fs.writeFileSync(lockPath, "", "utf8");
 
-    const result = run(["auth", "merge", "feature/demo"]);
+    const result = run(["request", "land", "feature/demo"]);
 
     expect(result.status).toBe(1);
     expect(result.stderr).toContain("Git lock file(s) are present before auth merge");
@@ -180,7 +180,7 @@ describe("auth merge Mandible preflight", () => {
   it("fails closed when the reviewed target head is stale", async () => {
     const authCheck = await listenForAuthCheck();
 
-    const result = await runAsync(["auth", "merge", "feature/demo"], tempDir, {
+    const result = await runAsync(["request", "land", "feature/demo"], tempDir, {
       MANDIBLE_AUTH_ATOMIC: "1",
       MANDIBLE_PORT: String(authCheck.port),
       MANDIBLE_BASE: `http://127.0.0.1:${authCheck.port}`,
@@ -211,7 +211,7 @@ describe("auth merge Mandible preflight", () => {
     const before = git(["rev-parse", "main"]);
     const index = fs.readFileSync(path.join(tempDir, ".git", "index"));
 
-    const result = await runAsync(["auth", "merge", "feature/demo"], tempDir, {
+    const result = await runAsync(["request", "land", "feature/demo"], tempDir, {
       MANDIBLE_AUTH_ATOMIC: "1",
       MANDIBLE_PORT: String(authCheck.port),
       MANDIBLE_BASE: `http://127.0.0.1:${authCheck.port}`,
@@ -233,7 +233,7 @@ describe("auth merge Mandible preflight", () => {
     const mergeHead = fs.readFileSync(path.join(tempDir, ".git", "MERGE_HEAD"), "utf8");
     const index = git(["write-tree"]);
 
-    const result = run(["auth", "merge", "feature/demo"], tempDir, { MANDIBLE_AUTH_ATOMIC: "1" });
+    const result = run(["request", "land", "feature/demo"], tempDir, { MANDIBLE_AUTH_ATOMIC: "1" });
 
     expect(result.status).toBe(1);
     expect(result.stderr).toContain("requires operator recovery");

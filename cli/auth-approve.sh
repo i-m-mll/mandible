@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# mandible auth approve: the operator's own approval of one pending request at
+# mandible request approve: the operator's own approval of one pending request at
 # the lifecycle revision they reviewed. A protected merge raises the approval
 # key's single Touch ID sheet; the command then waits for the request to settle.
 
@@ -11,7 +11,7 @@ source "${MANDIBLE_CLI_DIR:-$MANDIBLE_COMMAND_SYNTAX_DIR}/auth-status.sh"
 request_id=""
 revision=""
 review_file=""
-binding=$(mandible_bind_main_arguments "auth.approve" '{"request_id":{"position":0},"revision":{"option":"revision"},"review_file":{"option":"review"}}' "$@") || exit $?
+binding=$(mandible_bind_main_arguments "request.approve" '{"request_id":{"position":0},"revision":{"option":"revision"},"review_file":{"option":"review"}}' "$@") || exit $?
 eval "$binding"
 if api_managed_client_markers_present; then
   printf '%s\n' 'Error: auth approve is the operator'\''s own command; agent and managed sessions cannot approve.' >&2
@@ -53,7 +53,7 @@ cancel_approval() {
     kill_tree "$approval_pid"
     wait "$approval_pid" 2>/dev/null || true
   fi
-  printf 'Auth request %s: approval cancelled.\n' "$request_id" >&2
+  printf 'Request %s: approval cancelled.\n' "$request_id" >&2
   api_cleanup_temp_files
   exit 130
 }
@@ -72,7 +72,7 @@ trap - INT TERM
 http_status=$(cat "$status_file")
 if [[ "$http_status" != 202 ]]; then
   detail=$(jq -r '[.error, .code] | map(select(. != null)) | join(" ")' "$response_file" 2>/dev/null || true)
-  printf 'Error: auth request %s was not approved (HTTP %s)%s\n' "$request_id" "$http_status" "${detail:+: $detail}" >&2
+  printf 'Error: request %s was not approved (HTTP %s)%s\n' "$request_id" "$http_status" "${detail:+: $detail}" >&2
   exit 1
 fi
 mandible_auth_watch "$(jq -r '.request_id' "$response_file")"

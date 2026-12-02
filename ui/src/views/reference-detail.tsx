@@ -93,7 +93,7 @@ export function IssueReferenceDetail({
         if (type === 'issue') {
           navigateTo(entityHref('issue', repoId ? `${repoId}/${id}` : id));
         } else if (type === 'auth_request') {
-          navigateTo(entityHref('auth', shortRouteId(id)));
+          navigateTo(entityHref('request', shortRouteId(id)));
         } else if (type === 'session') {
           navigateTo(viewHref('console', { session: id }));
         }

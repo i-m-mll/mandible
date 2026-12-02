@@ -483,7 +483,7 @@ describe("landed issue accounting", () => {
     const request = await submit("feature/veto");
     const childClosure = queue.listActions(request.id).find((action) => action.target_issue_ref === child.short_id)!;
 
-    expect(() => queue.setActionVeto(request.id, childClosure.id, true)).toThrow("mandible auth action add|edit|rm");
+    expect(() => queue.setActionVeto(request.id, childClosure.id, true)).toThrow("mandible request action add|edit|rm");
   });
 
   it("finds an issue whose unit wt merge resolved into the integration branch after that branch is gone", async () => {

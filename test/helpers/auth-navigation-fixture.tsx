@@ -31,13 +31,13 @@ export function RoutedAuthReview({ requests = [navigationRequest], history = [],
   useMemo(() => {
     for (const request of [...requests, ...history]) {
       const ref = shortRouteId(request.id);
-      if (!queryClient.getQueryData(entityRouteKey('auth', ref))) rememberEntityRoute('auth', ref, { id: request.id });
+      if (!queryClient.getQueryData(entityRouteKey('request', ref))) rememberEntityRoute('request', ref, { id: request.id });
     }
   }, [requests, history]);
   const navigation = useAppHistory();
   const route = routeFromUrl(new URL(navigation.href));
   const authRoute = useRef(route);
-  if (route.tab === 'auth') authRoute.current = route;
+  if (route.tab === 'requests') authRoute.current = route;
   const [noticeHost, setNoticeHost] = useState<HTMLElement | null>(null);
   const registerMainNoticeHost = useCallback((host: HTMLElement) => {
     setNoticeHost(host);

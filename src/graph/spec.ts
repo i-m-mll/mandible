@@ -61,7 +61,7 @@ const STRUCTURAL_ISSUE_EDGES = ["umbrella_child", "parent_child", "parent", "blo
 const PRESET_LABELS: Record<GraphPreset, { label: string; description: string }> = {
   activity: {
     label: "Activity",
-    description: "Recent operational state plus issue/work/auth/session edges.",
+    description: "Recent operational state plus issue/work/request/session edges.",
   },
   issues: {
     label: "Issues",
@@ -69,7 +69,7 @@ const PRESET_LABELS: Record<GraphPreset, { label: string; description: string }>
   },
   work: {
     label: "Work",
-    description: "Issues, work units, sessions, auth requests, and lifecycle edges.",
+    description: "Issues, work units, sessions, requests, and lifecycle edges.",
   },
   "provider-lineage": {
     label: "Provider Lineage",

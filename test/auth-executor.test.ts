@@ -216,7 +216,7 @@ describe("executeAuthCommand", () => {
       ].join("\n") + "\n", { mode: 0o700 });
       await new Promise<void>(resolve => server.listen(socket, resolve));
       const { executeAuthCommand } = await import(/* @vite-ignore */ pathToFileURL(path.join(root, "src/auth-executor.ts")).href);
-      const args = ["auth", "merge", "feature/qualified", "--into", "main", "--preserve-head-branch"];
+      const args = ["request", "land", "feature/qualified", "--into", "main", "--preserve-head-branch"];
       const options = {
         request_id: "read-only-request", command: `mandible ${args.join(" ")}`, mandibleArgs: args,
         cwd: path.join(root, "old-checkout"), timeoutMs: 5000,

@@ -209,7 +209,7 @@ function validateAuthActionForRequest(
   }
   if (action.kind !== "briefing_group_promote") return action;
   if (request.type !== "merge") {
-    throw new AuthActionValidationError("briefing_group_promote requires a merge auth request");
+    throw new AuthActionValidationError("briefing_group_promote requires a merge request");
   }
   try {
     const resolved = validateBriefingGroupPromotionCandidate(db, {
@@ -463,7 +463,7 @@ export function requireAuthAction(db: Db, requestId: string, actionId: string): 
   const row = resolved.ok
     ? db.prepare("SELECT * FROM auth_request_actions WHERE id = ? AND auth_request_id = ?").get(resolved.id, requestId) as Record<string, unknown> | undefined
     : undefined;
-  if (!row) throw new AuthActionValidationError("Auth request action not found.", 404);
+  if (!row) throw new AuthActionValidationError("Request action not found.", 404);
   return mapAuthActionRow(row);
 }
 

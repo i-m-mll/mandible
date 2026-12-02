@@ -1,14 +1,14 @@
-# Auth Queue API
+# Approvals Queue API
 
-The auth queue manages protected-branch merges and other authenticated actions. Agents submit requests; the user approves via the dashboard or terminal.
+The approvals queue manages protected-branch merges and other authenticated actions. Agents submit requests; the user approves via the dashboard or terminal.
 
-Projects organize the local OS owner’s ledger and do not restrict local agents. Canonical project identity still scopes approval requests. Active identity, current responsibility, exact signed scope, global effect capabilities, transport credentials, browser-origin checks and preview limits remain enforced.
+Projects organize the local OS owner’s ledger and do not restrict local agents. Canonical project identity still scopes requests. Active identity, current responsibility, exact signed scope, global effect capabilities, transport credentials, browser-origin checks and preview limits remain enforced.
 
 ## Types
 
-Auth request types: `merge`, `commit`, `force-push`, `branch-delete`, `config-change`, `data-delete`. A `commit` request is only ever the record of the operator's direct commit (`POST /api/auth/commit`); submission and revision refuse it.
+Request types: `merge`, `commit`, `force-push`, `branch-delete`, `config-change`, `data-delete`. A `commit` request is only ever the record of the operator's direct commit (`POST /api/auth/commit`); submission and revision refuse it.
 
-Auth request statuses: `pending`, `executing`, `approved`, `needs_rebase`, `completed` (exit 0), `failed` (non-zero exit, with `failure_reason`), `rejected`, `withdrawn`, `superseded`, `expired`, and legacy `dismissed`.
+Request statuses: `pending`, `executing`, `approved`, `needs_rebase`, `completed` (exit 0), `failed` (non-zero exit, with `failure_reason`), `rejected`, `withdrawn`, `superseded`, `expired`, and legacy `dismissed`.
 
 ## Endpoints
 
@@ -50,7 +50,7 @@ without writing to the worktree.
 
 ### POST /api/auth/v2/request
 
-Submit a new auth request. The legacy create and revise URLs (`POST /api/auth/request` and `PUT /api/auth/request/:id`) return `410 Gone`. Read and lifecycle URLs remain unchanged.
+Submit a new request. The legacy create and revise URLs (`POST /api/auth/request` and `PUT /api/auth/request/:id`) return `410 Gone`. Read and lifecycle URLs remain unchanged.
 
 Prerequisites are canonicalized into a sorted, deduplicated set. Missing or ambiguous references, self-references, and cycles are rejected. `depends_on_id` is not accepted on v2 writes. Detail, queue, and history responses expose `depends_on_ids` and one `dependencies` projection per declared reference. Each projection includes `requested_id`, resolved `request_id` (or null), `state`, `status`, `outcome`, and `exit_code`. States are `pending`, `failed`, `ready`, `missing`, and `ambiguous`. Only `ready`, a `completed` request with exit code 0, satisfies a prerequisite; it does not wait for the prerequisite's finalizer.
 
@@ -60,7 +60,7 @@ Prerequisites are canonicalized into a sorted, deduplicated set. Missing or ambi
 |---|---|---|---|
 | `command` | string | yes | Shell command to execute on approval |
 | `title` | string | yes | Dashboard display title |
-| `type` | string | no | Auth request type (default: `merge`) |
+| `type` | string | no | Request type (default: `merge`) |
 | `session_id` | string | no | Submitting session ID |
 | `cwd` | string | no | Working directory for command execution |
 | `repo` | string | no | Repository name (auto-derived from `cwd` if missing) |
@@ -114,7 +114,7 @@ Collection errors or the 10,000-file limit reject submission explicitly.
 curl -X POST http://localhost:19420/api/auth/v2/request \
   -H 'Content-Type: application/json' \
   -d '{
-    "command": "mandible auth merge feature/foo --into main",
+    "command": "mandible request land feature/foo --into main",
     "title": "Merge feature/foo: add widget",
     "type": "merge",
     "cwd": "/path/to/repo",
@@ -128,7 +128,7 @@ curl -X POST http://localhost:19420/api/auth/v2/request \
 
 ### GET /api/auth/request/:id
 
-Get details of a single auth request. Supports prefix matching on the ID.
+Get details of a single request. Supports prefix matching on the ID.
 
 **Response:** `200 OK`
 
@@ -171,7 +171,7 @@ curl http://localhost:19420/api/auth/request/a1b2c3d4
 
 ### PUT /api/auth/v2/request/:id
 
-Revise a pending auth request. Terminal and executing requests are immutable; submit an explicit replacement for changed reviewed bytes.
+Revise a pending request. Terminal and executing requests are immutable; submit an explicit replacement for changed reviewed bytes.
 
 **Request body:** Any supported mutable metadata subset from POST (except requester identity and supersession fields). `spec_content` is refused. Omitting `depends_on_ids` preserves the set; an explicit `[]` clears it. A revision remains subject to reviewed-byte and lifecycle guards.
 
@@ -195,15 +195,15 @@ Retired. Returns `410 Gone` without changing durable request or lifecycle record
 
 ### GET /api/auth/queue
 
-List the active auth queue: pending, approved, executing, expired, failed, and
-recently resolved auth requests. Agents should prefer `mandible auth list` when
+List the active approvals queue: pending, approved, executing, expired, failed, and
+recently resolved requests. Agents should prefer `mandible request list` when
 the CLI is available and use this endpoint as the raw API fallback.
 
 **Query params:**
 
 | Param | Type | Description |
 |---|---|---|
-| `type` | string | Filter by auth request type |
+| `type` | string | Filter by request type |
 
 **Response:** `200 OK`
 
@@ -229,13 +229,13 @@ curl http://localhost:19420/api/auth/queue?type=merge
 
 ### GET /api/auth/history
 
-List completed/terminal auth requests.
+List completed/terminal requests.
 
 **Query params:**
 
 | Param | Type | Description |
 |---|---|---|
-| `type` | string | Filter by auth request type |
+| `type` | string | Filter by request type |
 | `limit` | number | Max results (default: 50, max: 200) |
 
 **Response:** `200 OK` — same shape as `/api/auth/queue`.
@@ -250,7 +250,7 @@ Freeze the operator's saved edits into a new immutable merge review revision. Se
 
 ### POST /api/auth/request/:id/approve
 
-Approve a pending request. The body is `{"lifecycle_revision": <n>}`, the request's `lifecycle_revision` as the caller last read it; a missing value returns `400 lifecycle_precondition_required`, and a request that has changed since returns `409 lifecycle_conflict` before any signature is asked for. While another signed action is waiting for Touch ID, the approval is refused with `operator_signature_signing_in_progress`. For a protected merge, Mandible builds the exact merge commit from the retained candidate (tree, base and head parents, reviewed message, operator identity, and the time of the click) and the operator's approval key signs it with one Touch ID match. That signature is the merge commit's signature; the executor publishes the signed commit and never invokes a signer. A cancelled, failed, or expired signature, or a request that changed while the sheet was up, leaves the request pending with nothing written. Any other approval is a courtesy approval: it needs no signature, its evidence records the caller with `verified: false`, and the dashboard labels it "Courtesy approval, not operator-verified". A refused signature returns `409` (`403` for `untrusted_signature`, `502` for `signing_failed`) with `code` set to `operator_signature_<reason>`, where the reason is what the approval helper reported: `cancelled`, `biometry_unavailable`, `biometry_locked_out`, `no_interactive_session`, `key_invalidated`, or `key_missing`; or `approval_key_required` when no key is enrolled. Every auth request carries `approval_tier`, `signed` or `courtesy`. Success normally transitions to `executing`. While a Mandible update holds execution admission, a local approval can remain `approved` until its executor is admitted. A held approval can be withdrawn and returns to `pending` if its reviewed state or authority changes before dispatch. A caller with no attributable identity is refused with `403 attribution_required`. Protected merges require local isolated candidate publication; unsupported native preparation hooks fail before effects; native post hooks use the frozen convergence plan.
+Approve a pending request. The body is `{"lifecycle_revision": <n>}`, the request's `lifecycle_revision` as the caller last read it; a missing value returns `400 lifecycle_precondition_required`, and a request that has changed since returns `409 lifecycle_conflict` before any signature is asked for. While another signed action is waiting for Touch ID, the approval is refused with `operator_signature_signing_in_progress`. For a protected merge, Mandible builds the exact merge commit from the retained candidate (tree, base and head parents, reviewed message, operator identity, and the time of the click) and the operator's approval key signs it with one Touch ID match. That signature is the merge commit's signature; the executor publishes the signed commit and never invokes a signer. A cancelled, failed, or expired signature, or a request that changed while the sheet was up, leaves the request pending with nothing written. Any other approval is a courtesy approval: it needs no signature, its evidence records the caller with `verified: false`, and the dashboard labels it "Courtesy approval, not operator-verified". A refused signature returns `409` (`403` for `untrusted_signature`, `502` for `signing_failed`) with `code` set to `operator_signature_<reason>`, where the reason is what the approval helper reported: `cancelled`, `biometry_unavailable`, `biometry_locked_out`, `no_interactive_session`, `key_invalidated`, or `key_missing`; or `approval_key_required` when no key is enrolled. Every request carries `approval_tier`, `signed` or `courtesy`. Success normally transitions to `executing`. While a Mandible update holds execution admission, a local approval can remain `approved` until its executor is admitted. A held approval can be withdrawn and returns to `pending` if its reviewed state or authority changes before dispatch. A caller with no attributable identity is refused with `403 attribution_required`. Protected merges require local isolated candidate publication; unsupported native preparation hooks fail before effects; native post hooks use the frozen convergence plan.
 
 For a frozen merge, include `review: { proof_digest, round_id, annotation_event_ids }` from the displayed review alongside `lifecycle_revision`. A review with comments requires its exact annotation membership. Approval records the complete submitted review, including an empty submission for a clean approval. Save and freeze any active drafts before approving. A changed requester ref, frozen edit ref, candidate pin or protected base is refused before signing and checked again for publication. A frozen revision refreshed onto a new protected base must be reviewed again.
 
@@ -294,7 +294,7 @@ Operator-only rejection of a pending request. This is distinct from requester wi
 
 ### POST /api/auth/request/:id/skip
 
-Skip an auth request (defer for later).
+Skip a request (defer for later).
 
 **Response:** `200 OK`
 
@@ -304,7 +304,7 @@ Skip an auth request (defer for later).
 
 ### POST /api/auth/request/:id/retry
 
-Retry a failed auth request. Resets status to `pending`.
+Retry a failed request. Resets status to `pending`.
 
 **Response:** `200 OK`
 
@@ -314,7 +314,7 @@ Retry a failed auth request. Resets status to `pending`.
 
 ### POST /api/auth/request/:id/requeue
 
-Requeue an auth request.
+Requeue a request.
 
 **Response:** `200 OK`
 
@@ -359,7 +359,7 @@ Withdraw a pending request or an approval queued for a Mandible update as its cu
 
 ### POST /api/auth/request/:id/output
 
-Append execution output to an auth request (used by the executor during command execution).
+Append execution output to a request (used by the executor during command execution).
 
 **Request body:**
 
@@ -375,7 +375,7 @@ Append execution output to an auth request (used by the executor during command 
 
 ### POST /api/auth/request/:id/result
 
-Record the final result of an auth request execution.
+Record the final result of a request execution.
 
 **Request body:**
 
@@ -427,7 +427,7 @@ Create a new hook.
 | Field | Type | Required | Description |
 |---|---|---|---|
 | `repo_pattern` | string | yes | Glob pattern for repo name (`*` for all) |
-| `auth_type` | string | yes | Auth request type that triggers this hook |
+| `auth_type` | string | yes | Request type that triggers this hook |
 | `command` | string | yes | Shell command to run |
 | `label` | string | yes | Human-readable description |
 | `enabled` | boolean | no | Whether the hook is active (default: true) |
@@ -463,7 +463,7 @@ Delete a hook. Requires `change_settings`. Built-in hooks cannot be deleted (ret
 ## Convergence
 
 `status: "completed"` with `exit_code: 0` says the merge landed. It does not say
-the machine is running the merged bytes. Every auth request projection
+the machine is running the merged bytes. Every request projection
 (`GET /api/auth/queue`, `GET /api/auth/history`, `GET /api/auth/request/:id`,
 and the `auth:resolved` / `auth:merged` SSE payloads) carries a `convergence`
 object:

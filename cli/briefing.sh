@@ -354,7 +354,7 @@ cmd_group_rename() {
 cmd_group_promote() {
   local group_ref="" expected_base="" proposal="" auth_request="" merge_head="" json=0 response payload
   local binding
-  binding=$(mandible_bind_arguments "briefing.group.promote" '{"expected_base":{"option":"expected-base"},"proposal":{"option":"proposal"},"auth_request":{"option":"auth-request"},"merge_head":{"option":"merge-head"},"json":{"option":"json","constant":"1"},"group_ref":{"position":0}}' "$@") || return $?
+  binding=$(mandible_bind_arguments "briefing.group.promote" '{"expected_base":{"option":"expected-base"},"proposal":{"option":"proposal"},"auth_request":{"option":"request"},"merge_head":{"option":"merge-head"},"json":{"option":"json","constant":"1"},"group_ref":{"position":0}}' "$@") || return $?
   eval "$binding"
   [[ -n "$group_ref" && -n "$expected_base" && -n "$proposal" && -n "$auth_request" ]] \
     || die "Usage: $(mandible_command_syntax briefing.group.promote)" 2

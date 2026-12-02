@@ -400,7 +400,7 @@ describe('app shell', () => {
 
     await waitFor(() => expect(settings.putCalls).toHaveBeenCalledTimes(1));
     await waitFor(() => expect(railGroupLinks(mounted.container, 'primary').slice(0, 2)
-      .map((link) => link.dataset.railItem)).toEqual(['auth', 'console']));
+      .map((link) => link.dataset.railItem)).toEqual(['requests', 'console']));
 
     // The optimistic order precedes persistence; start the next drag only after its save completes.
     await waitFor(() => expect(within(screen.getByRole('navigation', { name: 'Main navigation' }))
@@ -416,19 +416,19 @@ describe('app shell', () => {
 
     await waitFor(() => expect(settings.putCalls).toHaveBeenCalledTimes(2));
     await waitFor(() => expect(railGroupLinks(mounted.container, 'primary').slice(0, 3)
-      .map((link) => link.dataset.railItem)).toEqual(['projects', 'auth', 'console']));
+      .map((link) => link.dataset.railItem)).toEqual(['projects', 'requests', 'console']));
 
-    fireEvent.click(screen.getByRole('link', { name: 'Approvals' }));
-    await waitFor(() => expect(window.location.pathname).toBe('/auth'));
+    fireEvent.click(screen.getByRole('link', { name: 'Requests' }));
+    await waitFor(() => expect(window.location.pathname).toBe('/requests'));
     expect(railGroupLinks(mounted.container, 'primary').slice(0, 3)
-      .map((link) => link.dataset.railItem)).toEqual(['projects', 'auth', 'console']);
+      .map((link) => link.dataset.railItem)).toEqual(['projects', 'requests', 'console']);
 
     mounted.unmount();
     window.history.replaceState(null, '', '/spaces');
     const remounted = render(createElement(App, {}));
     await waitFor(() => expect(railGroupLinks(remounted.container, 'primary').slice(0, 3)
-      .map((link) => link.dataset.railItem)).toEqual(['projects', 'auth', 'console']));
-    expect(settings.getStored()).toContain('"primary":["projects","auth","console"');
+      .map((link) => link.dataset.railItem)).toEqual(['projects', 'requests', 'console']));
+    expect(settings.getStored()).toContain('"primary":["projects","requests","console"');
     expect(settings.getStored()).toContain('"secondary":["timeline","graph","spaces"]');
     expect(settings.getStored()).not.toContain('"logs"');
     expect(window.localStorage.getItem(APP_RAIL_PREVIEW_ORDER_STORAGE_KEY)).toBe(ignoredPreviewOrder);

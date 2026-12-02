@@ -194,7 +194,7 @@ describe('keyboard shortcut editor', () => {
 
 /** The Control+digit chords each view had before the keybinding editor; a chord belongs to its view. */
 const VIEW_CHORDS = {
-  '1': 'console', '2': 'graph', '3': 'auth', '4': 'issues', '5': 'notifications', '6': 'projects', '7': 'artifacts',
+  '1': 'console', '2': 'graph', '3': 'requests', '4': 'issues', '5': 'notifications', '6': 'projects', '7': 'artifacts',
   '9': 'settings', '0': 'logs',
 } as const;
 
@@ -224,7 +224,7 @@ describe('view commands', () => {
     window.history.replaceState(null, '', '/spaces');
     render(createElement(App, {}));
     await screen.findByRole('link', { name: 'Chat' });
-    for (const [key, tab] of [['1', 'console'], ['4', 'issues'], ['3', 'auth'], ['2', 'graph']] as const) {
+    for (const [key, tab] of [['1', 'console'], ['4', 'issues'], ['3', 'requests'], ['2', 'graph']] as const) {
       press(document.body, { key, code: `Digit${key}`, ctrlKey: true });
       await waitFor(() => expect(window.location.pathname).toBe(`/${tab}`));
     }

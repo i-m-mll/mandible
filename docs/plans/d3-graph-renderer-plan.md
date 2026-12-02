@@ -249,7 +249,7 @@ The `data-tick={tick}` attribute on the `<svg>` causes Preact to reconcile when 
 Node dimensions:
 - Session: circle, r=10
 - Issue: circle, r=14 (slightly larger)
-- Auth request: rotated square (diamond), 18x18 rotated 45°
+- Request: rotated square (diamond), 18x18 rotated 45°
 - Branch: rect, 44x18, rx=3
 
 Implemented as a `<g transform="translate(x,y)">` group containing the shape and a `<text>` label below (or inside for branches). The `transform` is the current simulation x,y position read from `nodesRef`.
@@ -674,7 +674,7 @@ Add graph route. Changes:
 |-----------|-------------------|--------|
 | `issue` | `('issue', node.id, node.repo)` | `/issue/<repo>/<id>` |
 | `session` | `('session', node.id)` | `/console?session=…` |
-| `auth_request` | `('auth_request', node.id)` | `/auth/<id>` |
+| `auth_request` | `('auth_request', node.id)` | `/request/<id>` |
 | `branch` | `('branch', node.id, node.repo)` | `/work?repo=…` |
 
 ---

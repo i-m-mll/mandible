@@ -149,7 +149,7 @@ const SETTINGS_SECTIONS = {
   appearance: { id: 'settings-appearance', title: 'Appearance' },
   shortcuts: { id: 'settings-shortcuts', title: 'Keyboard shortcuts' },
   auth: { id: APPROVAL_SETTINGS_SECTION, title: 'Approvals' },
-  authHooks: { id: 'settings-auth-hooks', title: 'Approval Hooks' },
+  authHooks: { id: 'settings-auth-hooks', title: 'Request Hooks' },
   maintenance: { id: 'settings-maintenance', title: 'Maintenance' },
   backup: { id: 'settings-backup', title: 'Backup' },
 } as const;
@@ -1986,7 +1986,7 @@ export function SettingsView(props: SettingsViewProps): JSX.Element {
       <SettingsSectionShell key={SETTINGS_SECTIONS.authHooks.id} section={SETTINGS_SECTIONS.authHooks}>
         <SettingsSectionHeader
           section={SETTINGS_SECTIONS.authHooks}
-          description="Repo-specific post-approval hook configuration."
+          description="Repo-specific hooks that run after a request executes."
         />
         <div className="settings-view__section-body">
           <AuthHooksPanel

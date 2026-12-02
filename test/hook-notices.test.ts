@@ -34,7 +34,7 @@ const CASES: Array<{ provider: string; payload: string; read: (stdout: string) =
 ];
 const sessionOf = (payload: Record<string, unknown>) => (payload.session_id ?? payload.conversationId) as string;
 
-const ROWS = ["Mandible: message 1a2b3c4d from agent:codex:t1:\nRebase onto main.\nMandible: end of message 1a2b3c4d", "Mandible: auth 01234567 expired."];
+const ROWS = ["Mandible: message 1a2b3c4d from agent:codex:t1:\nRebase onto main.\nMandible: end of message 1a2b3c4d", "Mandible: merge request 01234567 expired."];
 // Rows handed over in one call are separated by a blank line.
 const TEXT = ROWS.join("\n\n");
 let dir: string, socket: string, server: http.Server;

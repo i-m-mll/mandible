@@ -100,7 +100,7 @@ export async function collectAuthMergeReview(
         ? failure.result
         : {
           kind: "environment_failed",
-          message: `Unable to capture auth merge review: ${failure instanceof Error ? failure.message : String(failure)}`,
+          message: `Unable to capture merge review: ${failure instanceof Error ? failure.message : String(failure)}`,
         },
     };
   }

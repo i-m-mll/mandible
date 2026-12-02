@@ -769,7 +769,7 @@ export function IssuesView({
       return;
     }
     if (type === 'auth_request') {
-      navigateTo(appPath({ kind: 'entity', entity: 'auth', ref: shortRouteId(id.replace(/^auth_request:/, '')) }));
+      navigateTo(appPath({ kind: 'entity', entity: 'request', ref: shortRouteId(id.replace(/^auth_request:/, '')) }));
     }
   }, [selectedRepoId]);
 

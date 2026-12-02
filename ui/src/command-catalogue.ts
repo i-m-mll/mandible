@@ -19,7 +19,7 @@ export type CommandDeclaration = {
 
 /** Each view's default Control+digit chord, which follows the view wherever it sits on the rail. */
 const VIEW_CHORDS: Partial<Record<ViewTab, string>> = {
-  console: '1', graph: '2', auth: '3', issues: '4', notifications: '5', projects: '6', artifacts: '7', settings: '9', logs: '0',
+  console: '1', graph: '2', requests: '3', issues: '4', notifications: '5', projects: '6', artifacts: '7', settings: '9', logs: '0',
 };
 
 export type ViewCommandId = `view.${ViewTab}`;
@@ -76,11 +76,11 @@ export const COMMAND_CATALOGUE = {
   'issue.close.wontfix': { title: 'Close as wontfix', scope: 'issues' },
   'issue.reopen': { title: 'Reopen issue', scope: 'issues' },
 
-  'auth.showMetadata': { title: 'Show metadata', scope: 'auth' },
-  'auth.responsibility': { title: 'Responsibility', scope: 'auth' },
-  'auth.toggleSource': { title: 'Toggle source', scope: 'auth', display: toggle('Hide source', 'Show source') },
-  'auth.editFile': { title: 'Edit', scope: 'auth' },
-  'auth.discardEdits': { title: 'Discard edits', scope: 'auth' },
+  'auth.showMetadata': { title: 'Show metadata', scope: 'requests' },
+  'auth.responsibility': { title: 'Responsibility', scope: 'requests' },
+  'auth.toggleSource': { title: 'Toggle source', scope: 'requests', display: toggle('Hide source', 'Show source') },
+  'auth.editFile': { title: 'Edit', scope: 'requests' },
+  'auth.discardEdits': { title: 'Discard edits', scope: 'requests' },
 
   'artifact.openExternally': {
     title: 'Open externally', scope: 'artifacts', display: busy('Open externally', 'Opening…'),

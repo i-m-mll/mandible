@@ -19,15 +19,16 @@ afterEach(() => {
 
 describe("normalizeLegacySingleSourceMergeCommand", () => {
   it("normalizes exactly the legacy single-source shape for the resolved head", () => {
-    expect(
-      normalizeLegacySingleSourceMergeCommand("mandible auth merge feature/x", "feature/x", "main"),
-    ).toBe("mandible auth merge feature/x --into main");
+    for (const legacy of ["mandible auth merge feature/x", "mandible request land feature/x"]) {
+      expect(normalizeLegacySingleSourceMergeCommand(legacy, "feature/x", "main"))
+        .toBe("mandible request land feature/x --into main");
+    }
   });
 
   it("returns null for every non-matching shape", () => {
     const cases: Array<[string | null, string, string]> = [
       // Already canonical — nothing to normalize.
-      ["mandible auth merge feature/x --into main", "feature/x", "main"],
+      ["mandible request land feature/x --into main", "feature/x", "main"],
       // Branch argument differs from the resolved head.
       ["mandible auth merge feature/other", "feature/x", "main"],
       // Extra flags / hierarchical / multi-source shapes.
@@ -58,11 +59,11 @@ describe("canonicalAuthMergeCommands hostile-HOME guard", () => {
   it("includes the absolute-prefix variants for a safe home path", () => {
     vi.spyOn(os, "homedir").mockReturnValue("/Users/normal_user-1.2");
     const commands = canonicalAuthMergeCommands("feature/x", "main");
-    expect(commands).toContain("mandible auth merge feature/x --into main");
-    expect(commands).toContain(
-      "/Users/normal_user-1.2/.dotfiles/bin/mandible auth merge feature/x --into main",
-    );
-    expect(commands).toHaveLength(4);
+    for (const route of ["request land", "auth merge"]) {
+      expect(commands).toContain(`mandible ${route} feature/x --into main`);
+      expect(commands).toContain(`/Users/normal_user-1.2/.dotfiles/bin/mandible ${route} feature/x --into main`);
+    }
+    expect(commands).toHaveLength(8);
   });
 
   it("fails closed to the bare prefix when the home path carries hostile bytes", () => {
@@ -79,6 +80,8 @@ describe("canonicalAuthMergeCommands hostile-HOME guard", () => {
       vi.spyOn(os, "homedir").mockReturnValue(home);
       const commands = canonicalAuthMergeCommands("feature/x", "main");
       expect(commands).toEqual([
+        "mandible request land feature/x --into main",
+        "mandible request land feature/x --into main --preserve-head-branch",
         "mandible auth merge feature/x --into main",
         "mandible auth merge feature/x --into main --preserve-head-branch",
       ]);

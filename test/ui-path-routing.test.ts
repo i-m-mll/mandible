@@ -15,7 +15,7 @@ describe('route table parsing', () => {
     ['/issues', 'issues', null],
     ['/briefing', 'briefing', null],
     ['/issue/mandible/4c26383', 'issues', { kind: 'issue', ref: 'mandible/4c26383' }],
-    ['/auth/2257522a', 'auth', { kind: 'auth', ref: '2257522a' }],
+    ['/request/2257522a', 'requests', { kind: 'request', ref: '2257522a' }],
     ['/artifact/artifact-series:abcdef1@3', 'artifacts', { kind: 'artifact', ref: 'artifact-series:abcdef1@3' }],
     ['/briefing/a%20b', 'briefing', { kind: 'briefing', ref: 'a b' }],
   ])('opens %s in its tab with its entity', (pathname, tab, entity) => {

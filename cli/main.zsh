@@ -12,22 +12,23 @@
 #   changes --project <ref>          Read the bounded ledger change feed
 #   umbrella status <id>             Print coordinator fact packet
 #   description <subcommand>         Alias for issue description operations
-#   auth list [opts]                 List active auth requests
-#   auth action <subcommand>         Manage staged auth request actions
-#   auth check [opts]                Check queued merge independence and approval gate
-#   auth target <branch>             Is <branch> a landing target (exit 0 yes, 1 no, 2 cannot tell)
-#   auth request [branch] [opts]     Submit an approval request
-#   auth withdraw <id> --reason ... --expected-revision N --expected-custody-generation N
-#   auth approve <id> --revision N   Approve a request as the operator (Touch ID for merges)
-#   auth deliver <branch> [opts]     Operator's one-command delivery: request, approve, merge
+#   request merge <branch> [opts]    Submit a merge request
+#   request <kind> --command ...     Submit a force-push, branch-delete, config-change or data-delete request
+#   request list|show|watch [opts]   List, show or wait for requests
+#   request action <subcommand>      Manage staged request actions
+#   request check [opts]             Check queued merge independence and approval gate
+#   request target <branch>          Is <branch> a landing target (exit 0 yes, 1 no, 2 cannot tell)
+#   request withdraw <id> --reason ... --expected-revision N --expected-custody-generation N
+#   request approve <id> --revision N  Approve a request as the operator (Touch ID for merges)
+#   request deliver <branch> [opts]  Operator's one-command delivery: request, approve, merge
 #   commit -m <message>              Operator's direct commit of staged changes to a protected branch
 #   commit-message check -m|-F ...   Check a commit message against the commit subject rule
-#   auth candidate-repair inspect|apply <id> [opts]
-#   auth replay-archives <id>        Replay Codex archive attempts
-#   auth acceptance run|show <id>    Run or show candidate acceptance of a self-update
-#   auth retry-convergence <id>     Retry failed convergence hooks without merging
-#   auth handoff status|recover|retire  Inspect, recover or retire the runtime handoff
-#   auth merge <branch> [opts]       Execute authenticated merge
+#   request candidate-repair inspect|apply <id> [opts]
+#   request replay-archives <id>     Replay Codex archive attempts
+#   request acceptance run|show <id> Run or show candidate acceptance of a self-update
+#   request retry-convergence <id>   Retry failed convergence hooks without merging
+#   request handoff status|recover|retire  Inspect, recover or retire the runtime handoff
+#   request land <branch> [opts]     Execute an approved merge (run by the daemon)
 #   logs <subcommand>                Inspect source logs and retained daemon telemetry
 #   conversations <subcommand>       Inspect DB-backed conversations
 #   db <subcommand>                  Read-only SQL over the live ledger database
@@ -55,6 +56,19 @@ export GIT_OPTIONAL_LOCKS=0
 # Resolve script's own directory robustly — no realpath (not standard on macOS)
 export MANDIBLE_CLI_DIR="$(cd "$(dirname "$0")" && pwd -P)"
 case "${1:-}" in
+  auth)
+    # Ledger text and transcripts keep showing `mandible auth`; name the command that replaced it and run nothing.
+    verb=${2:-}
+    case $verb in
+      request)
+        verb=merge
+        for (( i = 3; i <= $#; i++ )); do
+          case ${@[i]} in --type) verb=${@[i+1]:-merge} ;; --type=*) verb=${@[i]#--type=} ;; esac
+        done ;;
+      merge) verb=land ;;
+    esac
+    print -ru2 -- "mandible auth is now mandible request: use \`mandible request${verb:+ $verb}\`"
+    exit 2 ;;
   hook)
     shift
     case "${1:-}" in
@@ -73,10 +87,6 @@ api_cleanup_temp_files
 
 usage() {
   mandible_command_help
-}
-
-auth_usage() {
-  mandible_command_help auth
 }
 
 case "${1:-}" in
@@ -105,22 +115,22 @@ case "${1:-}" in
   description) shift; exec "$MANDIBLE_CLI_DIR/issue.sh" description "$@" ;;
   commit)  shift; exec "$MANDIBLE_CLI_DIR/commit.sh" "$@" ;;
   commit-message) shift; exec "$MANDIBLE_CLI_DIR/commit-message.sh" "$@" ;;
-  auth)
+  request)
     shift
     case "${1:-}" in
-      ""|-h|--help|help) auth_usage ;;
+      ""|-h|--help|help) mandible_command_help request ;;
+      merge|force-push|branch-delete|config-change|data-delete) exec "$MANDIBLE_CLI_DIR/auth-request.sh" "$@" ;;
       list)    shift; exec "$MANDIBLE_CLI_DIR/auth-list.sh" "$@" ;;
       show)    shift; exec "$MANDIBLE_CLI_DIR/auth-show.sh" "$@" ;;
       watch)   shift; exec "$MANDIBLE_CLI_DIR/auth-watch.sh" "$@" ;;
       review)
         case "${2:-}" in
           show|approval|reply|address) shift; exec "$MANDIBLE_CLI_DIR/auth-review.sh" "$@" ;;
-          ""|-h|--help|help) mandible_command_help auth review ;;
-          *) mandible_command_help auth review >&2; exit 2 ;;
+          ""|-h|--help|help) mandible_command_help request review ;;
+          *) mandible_command_help request review >&2; exit 2 ;;
         esac ;;
       action)  shift; exec "$MANDIBLE_CLI_DIR/auth-action.sh" "$@" ;;
       check)   shift; exec "$MANDIBLE_CLI_DIR/auth-check.sh" "$@" ;;
-      request) shift; exec "$MANDIBLE_CLI_DIR/auth-request.sh" "$@" ;;
       responsibility) shift; exec "$MANDIBLE_CLI_DIR/auth-responsibility.sh" "$@" ;;
       withdraw) shift; exec "$MANDIBLE_CLI_DIR/auth-withdraw.sh" "$@" ;;
       approve) shift; exec "$MANDIBLE_CLI_DIR/auth-approve.sh" "$@" ;;
@@ -131,8 +141,8 @@ case "${1:-}" in
       retry-convergence) shift; exec "$MANDIBLE_CLI_DIR/auth-retry-convergence.sh" "$@" ;;
       retire-delivery) shift; exec "$MANDIBLE_CLI_DIR/auth-retire-delivery.sh" "$@" ;;
       handoff) shift; exec "$MANDIBLE_CLI_DIR/auth-handoff.sh" "$@" ;;
-      merge)   shift; exec "$MANDIBLE_CLI_DIR/auth-merge.sh" "$@" ;;
-      *) echo "Unknown auth subcommand: ${1:-}" >&2; usage >&2; exit 1 ;;
+      land)    shift; exec "$MANDIBLE_CLI_DIR/auth-merge.sh" "$@" ;;
+      *) echo "Unknown request subcommand: ${1:-}" >&2; mandible_command_help request >&2; exit 1 ;;
     esac
     ;;
   logs)    shift; exec "$MANDIBLE_CLI_DIR/logs.sh" "$@" ;;

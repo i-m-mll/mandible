@@ -760,7 +760,7 @@ worktree/issue/auth conventions, so per the Mandible "Architectural reflection"
 mandate this must be reflected against the global conventions:
 
 - **New `mandible space ...` commands** are additions to the **Mandible Interface
-  Contract** (the contract currently enumerates `mandible issue/auth/work-unit/...`
+  Contract** (the contract currently enumerates `mandible issue/request/work-unit/...`
   but no `space` surface). The contract version and command list need updating.
 - **Document-commit auth flow (decided).** The **default custody of an authored
   document is Mandible custody** — a document stays Mandible-owned until the user
@@ -768,17 +768,17 @@ mandate this must be reflected against the global conventions:
   **no silent auto-commit and no "auto-track all documents for a repo" default.**
   When the user *does* commit, the document lands on a dedicated **docs branch**,
   not protected `main`. Routine document commits are **agent-key signed linked
-  commits** (`commit-linked` / `agent-commit`) and **never hit the auth queue**;
-  the auth queue is invoked **only** when the user explicitly asks to promote the
+  commits** (`commit-linked` / `agent-commit`) and **never hit the approvals queue**;
+  the approvals queue is invoked **only** when the user explicitly asks to promote the
   docs branch into protected `main`. Promotion goes through a **short-lived
   `promote/docs/<ts>` proxy branch** so auth-merge cleanup does not destroy the
   long-lived docs worktree (see `DOCUMENT-CUSTODY-DESIGN.md` §4.2,
   `cli/auth-merge.sh:410` `cleanup_merged_worktrees`). This interacts with the
-  global "Branches, Worktrees, and Signing" and "Mandible Auth Requests" sections.
+  global "Branches, Worktrees, and Signing" and "Mandible Requests" sections.
 - **Auth/merge infra change → protected-branch checkout.** The promotion-flow
   child (proxy branch and/or `--preserve-head-branch`) **modifies auth/merge
   infrastructure**, so per the global `~/.claude/CLAUDE.md` rule it must submit its
-  own auth request **from the protected-`main` checkout** (so the stored merge
+  own request **from the protected-`main` checkout** (so the stored merge
   command exists on the target branch at merge time).
 - **Recommendation:** file a **dotfiles-repo** Mandible issue proposing the
   `~/.claude/CLAUDE.md` + Interface-Contract updates (the `mandible space`
@@ -988,7 +988,7 @@ prior one merges (`assertMigrationSequence`, `src/db.ts:2020`; main at v82,
 | TBD | **C14b Read-only document renderer**: read-only render over `space_blocks` + embeds via C14a; replaces `marked.parse` at **`ui/src/views/artifacts.tsx:687`** (the ~13 other `marked` callers out of scope); renders repo-authoritative Markdown/`spaces-doc.v1`. *Depends on C14a, C12, C6, C11, C3, C10.* | `feature/spaces-document-renderer` | TBD |
 | TBD | **C14c Block editor**: editor over `space_blocks` via C11; renders through C14b; custody-aware gating per C13d; **embed-on-delete DEFERRED — implementer MUST prompt the user** (§14). *Depends on C14b, C11, C13d, C3, C10.* | `feature/spaces-block-editor` | TBD |
 | TBD | **C15 Make Space documents ingestable as HumbleB sources** (v1 SHRUNK, under **a8fbc09**): export Space doc as SOURCE through the existing bridge (`humbleb-repo/humbleb/sources/mandible.py`) — `source_type='artifact'`, repo-authoritative; parameterize `d25bac5` (`:285,:368`). **DEFER live backrefs + `space_snapshot.v1`.** *Depends on C13b, C12, C5 allowlist.* | `feature/spaces-humbleb` | TBD |
-| TBD | **C16 Auth-merge / docs-branch promotion** (**modifies auth/merge infra**): `promote/docs/<ts>` proxy branch leaving the long-lived docs worktree intact; `cleanup_merged_worktrees` (`cli/auth-merge.sh:410`) tears down only the proxy; promotion via `cli/space.sh promote-docs`. **The `src/routes/auth.ts` `Mandible-Issue:` gate ALREADY rejects bare commits — C16's auth.ts work is a REGRESSION TEST, not code**; the code change is the `cli/auth-merge.sh` half. **Submits its own auth request from the protected (`main`) checkout.** *Depends on C13b.* | `feature/spaces-docs-promotion` | TBD |
+| TBD | **C16 Auth-merge / docs-branch promotion** (**modifies auth/merge infra**): `promote/docs/<ts>` proxy branch leaving the long-lived docs worktree intact; `cleanup_merged_worktrees` (`cli/auth-merge.sh:410`) tears down only the proxy; promotion via `cli/space.sh promote-docs`. **The `src/routes/auth.ts` `Mandible-Issue:` gate ALREADY rejects bare commits — C16's auth.ts work is a REGRESSION TEST, not code**; the code change is the `cli/auth-merge.sh` half. **Submits its own request from the protected (`main`) checkout.** *Depends on C13b.* | `feature/spaces-docs-promotion` | TBD |
 | TBD | **C17 Board/kanban renderer**: columns/swimlanes/WIP via `section_id`/`sort_key`; **default columns = issue `worker_status`; custom columns (filter or manual) PERSIST in `spaces.metadata_json` (NO new table)**. *Depends on C2, C7b, C3, C10.* | `feature/spaces-board` | TBD |
 | TBD | **C18 Graph demotion + default-route flip**: demote graph (`src/routes/graph.ts:31-73` perspectives kept); flip ALL default-`graph` fallbacks (`ui/src/routing.ts:14,23,35,37,54`) to Spaces + demote Graph nav (`ui/src/app.tsx:990-1044`) **only after Spaces is useful**. *Depends on C8, C9a, C10, C7c (before, on `graph.tsx`).* | `feature/spaces-graph-demotion` | TBD |
 | TBD | **C19 CLAUDE.md / Interface-Contract reflection** (**dotfiles**): propose `mandible space` commands + docs-branch commit flow; owns the dotfiles change. *Depends on C4/C4b, C16.* | `feature/spaces-contract-reflection` (dotfiles) | TBD |
@@ -1048,7 +1048,7 @@ complementary surface, not in place of it** (§1).
 
 > **Resolved (no longer open):**
 > - **Document branch/auth** — documents live on a **docs branch** with agent-key
->   linked commits; the auth queue is invoked only on explicit user-requested
+>   linked commits; the approvals queue is invoked only on explicit user-requested
 >   promotion to `main` via a short-lived proxy branch (§9, §13,
 >   `DOCUMENT-CUSTODY-DESIGN.md` §4).
 > - **`spaces.project_id` `ON DELETE`** — **RESTRICT** (Spaces are precious; a

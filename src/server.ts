@@ -1593,7 +1593,7 @@ type EmbedAsset = { kind: "script"; dest: "script" } | { kind: "bridge"; dest: "
 /**
  * A cross-site request admitted for its destination. `document`: the embed document
  * itself, which a cross-site page loads with that page's Origin, so the remaining
- * checks do not apply. `authorization`: a preview gateway's forward-auth request for
+ * checks do not apply. `authorization`: a preview gateway's forward-request for
  * such a document, which carries this instance's Origin and passes the remaining
  * checks like any other request.
  */

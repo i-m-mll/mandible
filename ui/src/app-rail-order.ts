@@ -1,5 +1,5 @@
 import { moveSidebarItem, reconcileSidebarOrder } from './components/shared/sidebar-order';
-import { parseAppPath, viewHref, type ViewTab } from '../../src/app-routes';
+import { parseAppPath, viewHref, viewTabFromId, type ViewTab } from '../../src/app-routes';
 
 export const APP_RAIL_ORDER_SETTING_KEY = 'app_rail_order';
 export const APP_RAIL_ORDER_VERSION = 1 as const;
@@ -73,10 +73,14 @@ export function normalizeAppRailOrderPreference(
   return {
     version: APP_RAIL_ORDER_VERSION,
     groups: {
-      primary: [...value.groups.primary],
-      secondary: [...value.groups.secondary],
+      primary: value.groups.primary.map(currentRailId),
+      secondary: value.groups.secondary.map(currentRailId),
     },
   };
+}
+
+function currentRailId(id: string): string {
+  return viewTabFromId(id) ?? id;
 }
 
 function tryParseAppRailOrderSetting(value: string | undefined): AppRailOrderPreference | null {

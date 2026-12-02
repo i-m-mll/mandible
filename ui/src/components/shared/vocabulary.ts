@@ -1,5 +1,5 @@
 import type { CSSProperties } from 'react';
-import type { AuthRequestType } from '../../../../src/contracts';
+import { AUTH_REQUEST_TYPES, requestKindName, type AuthRequestType } from '../../../../src/contracts';
 
 const TONE = {
   info: { fg: '--status-info-fg', bg: '--status-info-bg' },
@@ -26,19 +26,20 @@ export type Vocabulary<Value extends string> = {
   assumed?: NoInfer<Value>;
 };
 
+const REQUEST_KIND_TONES: Record<AuthRequestType, BadgeTone> = {
+  'merge': 'info',
+  'commit': 'success',
+  'force-push': 'warning',
+  'branch-delete': 'danger',
+  'config-change': 'purple',
+  'data-delete': 'danger',
+  'custody-transfer': 'warning',
+};
+
 /** Every closed vocabulary the app shows as a badge. Free text and projects are never badges. */
 export const VOCABULARY = {
   authType: {
-    entries: {
-      'merge': { label: 'Merge', tone: 'info' },
-      'commit': { label: 'Commit', tone: 'success' },
-      'force-push': { label: 'Force Push', tone: 'warning' },
-      'branch-delete': { label: 'Delete', tone: 'danger' },
-      'config-change': { label: 'Config', tone: 'purple' },
-      'data-delete': { label: 'Delete Data', tone: 'danger' },
-      'custody-transfer': { label: 'Custody', tone: 'warning' },
-    },
-    assumed: 'merge',
+    entries: Object.fromEntries(AUTH_REQUEST_TYPES.map((type) => [type, { label: requestKindName(type), tone: REQUEST_KIND_TONES[type] }])) as Record<AuthRequestType, VocabularyEntry>,
   } satisfies Vocabulary<AuthRequestType>,
 } as const;
 

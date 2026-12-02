@@ -17,7 +17,7 @@ import { resolveProjectRef } from "./ledger/project-registry.js";
  *
  * These keys are used to (a) serialize auth-merge execution per physical repo
  * while letting distinct repos run concurrently, and (b) match work units to
- * completed auth requests across repo-string aliases.
+ * completed requests across repo-string aliases.
  */
 
 interface CacheEntry {
@@ -222,7 +222,7 @@ export async function observeRepoIdentities(db: Db, refs: readonly (string | nul
   };
 }
 
-/** The repository fields of an auth request, submitted or stored. */
+/** The repository fields of a request, submitted or stored. */
 export interface RequestRepoScope {
   repo?: string | null;
   cwd?: string | null;

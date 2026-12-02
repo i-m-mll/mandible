@@ -7,22 +7,22 @@ export MANDIBLE_HTTP_TIMEOUT="${MANDIBLE_HTTP_TIMEOUT:-300}"
 source "${MANDIBLE_CLI_DIR:-$(cd "$(dirname "$0")" && pwd)}/api.sh"
 source "$(cd "$(dirname "${BASH_SOURCE[0]:-$0}")" && pwd -P)/command-syntax.sh"
 
-usage='Usage: mandible auth handoff status [--json]
-       mandible auth handoff recover <request> [--json]
-       mandible auth handoff retire --binding-digest <sha256> --reason <text> [--json]'
+usage='Usage: mandible request handoff status [--json]
+       mandible request handoff recover <request> [--json]
+       mandible request handoff retire --binding-digest <sha256> --reason <text> [--json]'
 action="${1:-}"
 [[ "$action" == status || "$action" == recover || "$action" == retire ]] || { printf '%s\n' "$usage" >&2; exit 2; }
 shift
 digest="" reason="" json=0 request_id=""
 if [[ "$action" == status ]]; then
-  binding=$(mandible_bind_main_arguments "auth.handoff.status" '{"json":{"option":"json","constant":"1"}}' "$@") || exit $?
+  binding=$(mandible_bind_main_arguments "request.handoff.status" '{"json":{"option":"json","constant":"1"}}' "$@") || exit $?
 elif [[ "$action" == recover ]]; then
   request_id="${1:-}"
   [[ -n "$request_id" && "$request_id" != -* ]] || { printf '%s\n' "$usage" >&2; exit 2; }
   shift
-  binding=$(mandible_bind_main_arguments "auth.handoff.recover" '{"json":{"option":"json","constant":"1"}}' "$request_id" "$@") || exit $?
+  binding=$(mandible_bind_main_arguments "request.handoff.recover" '{"json":{"option":"json","constant":"1"}}' "$request_id" "$@") || exit $?
 else
-  binding=$(mandible_bind_main_arguments "auth.handoff.retire" '{"digest":{"option":"binding-digest"},"reason":{"option":"reason"},"json":{"option":"json","constant":"1"}}' "$@") || exit $?
+  binding=$(mandible_bind_main_arguments "request.handoff.retire" '{"digest":{"option":"binding-digest"},"reason":{"option":"reason"},"json":{"option":"json","constant":"1"}}' "$@") || exit $?
 fi
 eval "$binding"
 command -v jq >/dev/null 2>&1 || { printf '%s\n' 'Error: jq is required.' >&2; exit 1; }
@@ -32,7 +32,7 @@ if [[ "$action" == status ]]; then
   printf '%s\n' "$response" | jq -r '
     if .lock == null then "No self-update holds the runtime handoff lock."
     else .lock as $l |
-      "Runtime handoff lock held by auth request \(($l.requestId // "unknown")[0:8]), phase \($l.phase // "unknown").",
+      "Runtime handoff lock held by request \(($l.requestId // "unknown")[0:8]), phase \($l.phase // "unknown").",
       (if .message then "  \(.message)" else empty end),
       "  lock \($l.file)",
       (if $l.error then "  error: \($l.error)" else empty end),
@@ -51,13 +51,13 @@ if [[ "$action" == recover ]]; then
   # it never reruns the merge, a build, an installer or a restart.
   payload='{"mode":"verify-current"}'
   response=$(api_send POST "/api/auth/request/$(urlencode "$request_id")/retry-convergence" "$payload") || {
-    printf 'Error: verification-only recovery refused for auth request %s; the failed handoff and its evidence are unchanged.\n' "$request_id" >&2
+    printf 'Error: verification-only recovery refused for request %s; the failed handoff and its evidence are unchanged.\n' "$request_id" >&2
     exit 1
   }
   if [[ "$json" == 1 ]]; then printf '%s\n' "$response" | jq .; exit 0; fi
   printf '%s\n' "$response" | jq -r '
     if .supersession then .supersession as $s |
-      "Auth request \(.request_id[0:8]) was superseded by auth request \($s.successor_request_id[0:8]): its verified go-live of merge \($s.successor_merge_sha[0:12]) contains this merge \($s.merge_sha[0:12]).",
+      "Request \(.request_id[0:8]) was superseded by request \($s.successor_request_id[0:8]): its verified go-live of merge \($s.successor_merge_sha[0:12]) contains this merge \($s.merge_sha[0:12]).",
       (if ($s.settled | length) == 0 then "  Nothing was withheld." else ($s.settled[] | "  \(.kind) \(.target_issue_ref): \(.state)\(if .outcome_detail then " (\(.outcome_detail))" else "" end)") end)
     elif .verification.outcome == "pending" then
       "Runtime handoff verification is pending for request \(.request_id[0:8]): \(.verification.reason)",

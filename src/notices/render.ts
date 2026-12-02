@@ -97,7 +97,7 @@ export function renderNotice(report: OutcomeReport, responsibleAgent: AmbientPro
     done.branches ? count(done.branches, "branch and worktree removed", "branches and worktrees removed") : null,
     done.hooks ? count(done.hooks, "hook passed", "hooks passed") : null,
   ].filter((part): part is string => part !== null);
-  let first = `Mandible: auth ${short(report.request_id)} ${status(report)}.`;
+  let first = `Mandible: ${report.type} request ${short(report.request_id)} ${status(report)}.`;
   if (counts.length) first += ` ${groups.size ? "Done" : "All follow-ups done"}: ${counts.join(", ")}.`;
   if (responsibleAgent.agent_id && responsibleAgent.agent_id !== responsibleAgent.session_id) {
     first += ` (submitted by agent ${responsibleAgent.agent_id})`;
@@ -113,7 +113,7 @@ export function renderNotice(report: OutcomeReport, responsibleAgent: AmbientPro
     const more = report.left_open.length > MAX_MEMBERS ? ` +${report.left_open.length - MAX_MEMBERS} more` : "";
     lines.push(`Left open (${report.left_open.length}): ${shown}${more}`);
   }
-  if (report.return_cause?.kind === "review_submission") lines.push(`Review: mandible auth review show ${short(report.request_id)}`);
-  if (groups.size) lines.push(`More: mandible auth show ${short(report.request_id)}`);
+  if (report.return_cause?.kind === "review_submission") lines.push(`Review: mandible request review show ${short(report.request_id)}`);
+  if (groups.size) lines.push(`More: mandible request show ${short(report.request_id)}`);
   return lines.join("\n");
 }

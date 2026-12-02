@@ -408,7 +408,7 @@ describe("unified ref resolver", () => {
     const cases: Array<[kind: string, resolved: string, missing: string, colliding: string, total: number]> = [
       ["issue", unique.short_id, "0000000", "abc1234", 2],
       ["issue", "Twin/aaa1111", "Twin/ccc3333", "Twin/bbb2222", 2],
-      ["auth", authIds[0], "ffffffff", "2257522a", authIds.length],
+      ["request", authIds[0], "ffffffff", "2257522a", authIds.length],
       ["briefing", briefingIds[0], "ffffffff", "75e6ecb5", 2],
       ["artifact", `artifact-blob:${hashes[0]}`, `artifact-blob:${"9".repeat(64)}`, "artifact-blob:abcdef1", 2],
     ];
@@ -545,20 +545,22 @@ describe("unified ref resolver", () => {
     expect(repoResolution.detail).toBeTruthy();
   });
 
-  it("resolves exact and unique approval prefixes without writing issue links or closure actions", async () => {
+  it("resolves exact and unique request prefixes, under both reference kinds, without writing issue links or closure actions", async () => {
     const ids = ["2257522a-39a2-467b-b3f8-491aea66754c", "2257522a-49a2-467b-b3f8-491aea66754c"];
     const insert = db.prepare(`INSERT INTO auth_requests (id, command, title, repo, created_at, updated_at, expires_at)
       VALUES (?, 'true', 'Merge feature/x', 'spaces-test', 1, 1, 9999999999999)`);
     ids.forEach(id => insert.run(id));
     const resolve = async (ref: string) => (await checkedResolve(`/api/refs/resolve?ref=${encodeURIComponent(ref)}`)).resolution;
-    expect(await resolve(`auth:${ids[0]}`)).toMatchObject({ kind: "auth", status: "resolved", entity: { id: ids[0], short_id: "2257522a-3", title: "Merge feature/x" } });
-    expect(await resolve("auth:2257522a-4")).toMatchObject({ status: "resolved", entity: { short_id: "2257522a-4" } });
-    expect(await resolve("auth:2257522a")).toMatchObject({ kind: "auth", status: "ambiguous", entity: null });
-    expect(await resolve("auth:ffffffff")).toMatchObject({ kind: "auth", status: "not_found", entity: null });
-    expect(await resolve(`mandible:///auth/${ids[0]}`)).toMatchObject({ kind: "auth", status: "resolved", entity: { short_id: "2257522a-3" } });
-    expect(await resolve(`mandible:///auth/${ids[0]}?issue=missing`)).toMatchObject({ kind: "auth", status: "resolved" });
-    const refs = parseAuthoredReferences("See [auth:2257522a-3], not [auth:spaces-test/2257522a-4], `[auth:2257522a-4]`, or \n```\n[auth:2257522a-4]\n```\n[link](https://example.test/[auth:2257522a-4]).");
-    expect(refs.map(ref => [ref.kind, ref.target])).toEqual([["auth", "2257522a-3"]]);
+    for (const prefix of ["request", "auth"]) {
+      expect(await resolve(`${prefix}:${ids[0]}`), prefix).toMatchObject({ kind: "request", status: "resolved", entity: { id: ids[0], short_id: "2257522a-3", title: "Merge feature/x" } });
+      expect(await resolve(`${prefix}:2257522a-4`), prefix).toMatchObject({ status: "resolved", entity: { id: ids[1], short_id: "2257522a-4" } });
+      expect(await resolve(`${prefix}:2257522a`), prefix).toMatchObject({ kind: "request", status: "ambiguous", entity: null });
+      expect(await resolve(`${prefix}:ffffffff`), prefix).toMatchObject({ kind: "request", status: "not_found", entity: null });
+    }
+    expect(await resolve(`mandible:///request/${ids[0]}`)).toMatchObject({ kind: "request", status: "resolved", entity: { short_id: "2257522a-3" } });
+    expect(await resolve(`mandible:///request/${ids[0]}?issue=missing`)).toMatchObject({ kind: "request", status: "resolved" });
+    const refs = parseAuthoredReferences("See [request:2257522a-3] and [auth:2257522a-4], not [request:spaces-test/2257522a-4], `[auth:2257522a-4]`, or \n```\n[request:2257522a-4]\n```\n[link](https://example.test/[auth:2257522a-4]).");
+    expect(refs.map(ref => [ref.kind, ref.target])).toEqual([["request", "2257522a-3"], ["request", "2257522a-4"]]);
     const store = new LedgerStore(db);
     const issue = store.createIssue({ ...SYSTEM_ACTOR, project_id: PROJECT_ID, title: "Approval mention", body: `[auth:${ids[0]}]`, kind: "feature" });
     store.addComment(issue.id, { ...SYSTEM_ACTOR, body: `[auth:${ids[1]}]` });
