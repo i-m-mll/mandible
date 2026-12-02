@@ -9,7 +9,7 @@
 #   POST /api/projects/<ref>/checkouts   add-checkout
 #   POST /api/projects/checkouts         update-checkout (by root)
 #   POST /api/projects/checkouts/relocate relocate-checkout
-#   GET  /api/projects/<ref>/protected-branches  show (protected branches)
+#   GET  /api/projects/<ref>/protected-branches  protect, unprotect (current set)
 #   PUT  /api/projects/<ref>/protected-branches  protect, unprotect (full resulting set)
 #   GET  /api/projects/audit             audit
 #   POST /api/projects/repair            repair
@@ -81,12 +81,8 @@ cmd_show() {
   response=$(cat "$tmp_response")
   rm -f "$tmp_response"
   if [[ "$status_code" =~ ^2 ]]; then
-    local protection
-    protection=$(api_get "$(protected_branches_path "$(printf '%s' "$response" | jq -r '.project.project_key')")") \
-      || die "${RED}Failed to read protected branches.${RESET}" 1
-    response=$(jq -n --argjson record "$response" --argjson protection "$protection" '$record + {protected_branches: $protection.branches}')
     emit "$response" "$json" \
-      '"key: \(.project.project_key)\ndisplay: \(.project.display_name)\nremote: \(.project.remote_identity // "-")\nnamespace: \(.project.namespace_policy // "-")\nopen: \(.project.open_issue_count) closed: \(.project.closed_issue_count)\nprotected: \(if (.protected_branches | length) == 0 then "-" else .protected_branches | join(", ") end)\ncheckouts:\n\([.project.checkouts[]? | "  \(.root) (\(.work_repo_id // "-"))"] | join("\n"))"'
+      '"key: \(.project.project_key)\ndisplay: \(.project.display_name)\nremote: \(.project.remote_identity // "-")\nnamespace: \(.project.namespace_policy // "-")\nopen: \(.project.open_issue_count) closed: \(.project.closed_issue_count)\nprotected: \(if (.project.protected_branches | length) == 0 then "-" else .project.protected_branches | join(", ") end)\ncheckouts:\n\([.project.checkouts[]? | "  \(.root) (\(.work_repo_id // "-"))"] | join("\n"))"'
   else
     local errmsg suggestions
     errmsg=$(printf '%s' "$response" | jq -r '.error // "not found"')
