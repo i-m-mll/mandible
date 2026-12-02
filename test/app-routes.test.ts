@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { appHref, parseAppPath, type AppRoute } from "../src/app-routes.js";
+import { appHref, parseAppPath, viewTabFromId, type AppRoute } from "../src/app-routes.js";
 
 describe("app route table", () => {
   it("round-trips entity refs through their path, keeping typed-ref punctuation literal", () => {
@@ -16,5 +16,12 @@ describe("app route table", () => {
       const url = new URL(href, "https://app.mandible.localhost:19420");
       expect(parseAppPath(url.pathname)).toEqual(route);
     }
+  });
+
+  it("drops the retired auth paths while saved tab ids still name the Requests view", () => {
+    expect(parseAppPath("/requests")).toEqual({ kind: "view", tab: "requests" });
+    expect(parseAppPath("/auth")).toEqual({ kind: "not_found", path: "/auth" });
+    expect(parseAppPath("/auth/abc1234")).toEqual({ kind: "not_found", path: "/auth/abc1234" });
+    expect(viewTabFromId("auth")).toBe("requests");
   });
 });

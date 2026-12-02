@@ -34,13 +34,13 @@ export type RouteQuery = URLSearchParams | Record<string, string | null | undefi
 const isEntityKind = (value: string): value is EntityKind => (ENTITY_KINDS as readonly string[]).includes(value);
 const isViewTab = (value: string): value is ViewTab => (VIEW_TABS as readonly string[]).includes(value);
 
-/**
- * Retired tab ids and the tab each now names. Links in ledger text and
- * browser-local or saved per-tab state still carry them.
- */
-const RETIRED_VIEW_TABS: ReadonlyMap<string, ViewTab> = new Map([["work", "projects"], ["auth", "requests"]]);
+/** Retired view paths, which links in ledger text still carry, and the tab each now opens. */
+const RETIRED_VIEW_PATHS: ReadonlyMap<string, ViewTab> = new Map([["work", "projects"]]);
 
-/** The tab a stored or linked tab id names: a current id as is, a retired id as its successor, otherwise null. */
+/** Retired tab ids that saved and browser-local per-tab state still carry, and the tab each now names. */
+const RETIRED_VIEW_TABS: ReadonlyMap<string, ViewTab> = new Map([...RETIRED_VIEW_PATHS, ["auth", "requests"]]);
+
+/** The tab a stored tab id names: a current id as is, a retired id as its successor, otherwise null. */
 export function viewTabFromId(id: string): ViewTab | null {
   return isViewTab(id) ? id : RETIRED_VIEW_TABS.get(id) ?? null;
 }
@@ -53,7 +53,7 @@ export function parseAppPath(pathname: string): ParsedAppPath {
   if (!match) return notFound;
   const [, head, rest] = match;
   if (rest === undefined) {
-    const tab = viewTabFromId(head);
+    const tab = isViewTab(head) ? head : RETIRED_VIEW_PATHS.get(head);
     return tab ? { kind: "view", tab } : notFound;
   }
   if (!isEntityKind(head)) return notFound;

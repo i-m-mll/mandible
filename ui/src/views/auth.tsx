@@ -2184,6 +2184,9 @@ export function AuthQueueView({
   const [retainedFinalizedId, setRetainedFinalizedId] = useState<string | null>(() => (
     typeof sessionStorage === 'undefined' ? null : sessionStorage.getItem(RETAINED_FINALIZED_AUTH_KEY)
   ));
+  // The id being retained, visible to the auto-select effect in the same commit
+  // as its finalization, before the retained state renders and lists the row.
+  const retainingIdRef = useRef<string | null>(retainedFinalizedId);
 
   const clearRetainedFinalized = useCallback(() => {
     if (retainedFinalizedId) {
@@ -2195,6 +2198,7 @@ export function AuthQueueView({
       });
     }
     setRetainedFinalizedId(null);
+    retainingIdRef.current = null;
     if (typeof sessionStorage !== 'undefined') sessionStorage.removeItem(RETAINED_FINALIZED_AUTH_KEY);
   }, [retainedFinalizedId]);
 
@@ -2258,6 +2262,7 @@ export function AuthQueueView({
         });
 
         if (retainFinalizedSelection && selectedId === id) {
+          retainingIdRef.current = id;
           setRetainedFinalizedId(id);
           if (typeof sessionStorage !== 'undefined') sessionStorage.setItem(RETAINED_FINALIZED_AUTH_KEY, id);
           continue;
@@ -2783,6 +2788,7 @@ export function AuthQueueView({
     if (deepLinkRef.current.selection || (entityRef && !initialRequestId)) return;
     if (
       selectedId &&
+      !(selectedId === retainingIdRef.current && retainedFinalizedId !== selectedId) &&
       filteredSidebarItems.length === 0
     ) {
       // Sidebar is now empty — clear the orphaned selection.
@@ -2792,6 +2798,7 @@ export function AuthQueueView({
     }
     if (
       selectedId &&
+      !(selectedId === retainingIdRef.current && retainedFinalizedId !== selectedId) &&
       !filteredSidebarItems.some((item) => getAuthId(item) === selectedId)
     ) {
       // Selected item no longer in the filtered list — promote first item.

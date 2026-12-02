@@ -32,6 +32,7 @@ describe('AuthQueueView', () => {
       queue: [completed, pending], outputs: {}, entityRef: routedAuth(completed.id),
       onApprove: () => undefined, onReject: () => undefined,
     }));
+    fireEvent.input(screen.getByLabelText('Search requests'), { target: { value: 'queue:active' } });
     await waitFor(() => expect(document.querySelector('[data-sidebar-item="req-retained-final"]')?.getAttribute('aria-current')).toBe('true'));
     view.rerender(createElement(AuthQueueView, {
       queue: [{ ...completed, status: 'completed' }, pending], outputs: {}, entityRef: routedAuth(completed.id),
@@ -41,9 +42,8 @@ describe('AuthQueueView', () => {
     await waitFor(() => expect(document.querySelector('[data-sidebar-item="req-retained-final"]')).toBeTruthy());
     expect(window.sessionStorage.getItem('mandible.auth.retained-finalized-selection')).toBe(completed.id);
     fireEvent.click(document.querySelector('[data-sidebar-item="req-next"]') as Element);
-    await waitFor(() => expect(window.sessionStorage.getItem('mandible.auth.retained-finalized-selection')).toBeNull());
-    fireEvent.input(screen.getByLabelText('Search requests'), { target: { value: 'queue:active' } });
     await waitFor(() => expect(document.querySelector('[data-sidebar-item="req-retained-final"]')).toBeNull());
+    expect(window.sessionStorage.getItem('mandible.auth.retained-finalized-selection')).toBeNull();
   });
 
   it('clears finalized retention when a new deep link selects another request', async () => {
