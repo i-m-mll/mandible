@@ -4,6 +4,7 @@ import { useAnchoredMenu } from '../../hooks/useAnchoredMenu';
 import { usePersistedViewState } from '../../hooks/usePersistedViewState';
 import { formatRelativeTime } from '../../lib/format';
 import type { MarkdownDocumentHandle, MarkdownSourceRange } from '../MarkdownDocument';
+import { movedCommentRangeKey } from '../../retired-view-state';
 import { appTip } from './AppHoverTips';
 import { ContextualAction } from './ContextualAction';
 import { DetailPaneNotice } from './DetailPaneNotice';
@@ -44,6 +45,14 @@ export type DocumentCommentSelection = {
   onEdit?: () => void;
   onCopyLink?: () => void | Promise<void>;
 };
+
+/** The comment range a `#comment-range=<navigation key>:<start>:<end>` link names. */
+export function commentRangeFromHash(hash: string): { navigationKey: string; range: MarkdownSourceRange } | null {
+  const fragment = new URLSearchParams(hash.replace(/^#/, '')).get('comment-range');
+  const match = fragment === null ? null : /^(.*):(\d+):(\d+)$/.exec(fragment);
+  if (!match) return null;
+  return { navigationKey: movedCommentRangeKey(match[1]), range: { start: Number(match[2]), end: Number(match[3]) } };
+}
 
 export function useDocumentComments(scopeKey: string, drawerState?: {
   open: boolean;
@@ -350,11 +359,9 @@ export function DocumentCommentSurface({ controller, threads, selection, documen
   }
 
   useLayoutEffect(() => {
-    const fragment = new URLSearchParams(window.location.hash.slice(1)).get('comment-range');
-    if (!fragment || !navigationKey) return;
-    const match = /^(.*):(\d+):(\d+)$/.exec(fragment);
-    if (!match || match[1] !== navigationKey) return;
-    const start = Number(match[2]), end = Number(match[3]);
+    const target = commentRangeFromHash(window.location.hash);
+    if (!target || !navigationKey || target.navigationKey !== navigationKey) return;
+    const { start, end } = target.range;
     if (end > start) {
       navigate({ start, end }, true);
       documentRef?.current?.select({ start, end });
