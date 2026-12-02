@@ -156,6 +156,7 @@ export function authAttributionReadFields(
     execution_evidence_id?: string | null;
     command?: string | null;
     type?: string | null;
+    approval_required?: boolean | null;
   },
 ): AuthAttributionReadFields {
   const executionEvidence = resolver.attribution({ evidence_id: request.execution_evidence_id });
@@ -167,7 +168,8 @@ export function authAttributionReadFields(
     // method name. Those disagree whenever verification failed.
     merge_signature: resolver.mergeSignatureClaim(request.execution_evidence_id),
     // Only the operator's direct commit (issue a7cc881) creates a "commit" request.
-    approval_tier: isAuthMergeCommand(request) || request.type === "commit" ? "signed" : "courtesy",
+    approval_tier: request.approval_required === false ? "none"
+      : isAuthMergeCommand(request) || request.type === "commit" ? "signed" : "courtesy",
     lifecycle_revision: resolver.lifecycleRevision(request.id),
   };
 }

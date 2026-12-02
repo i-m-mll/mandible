@@ -47,8 +47,10 @@ export type MergeSignatureClaim =
  * key signs the merge commit after a Touch ID match. Every other request is a
  * `courtesy` approval: one click, recorded as an interface action and never as
  * operator-verified, because any process running as the operator can perform it.
+ * An ungated merge (an unprotected target, approval not asked for) is `none`:
+ * no human approves it.
  */
-export type ApprovalTier = "signed" | "courtesy";
+export type ApprovalTier = "signed" | "courtesy" | "none";
 
 export interface AuthAttributionReadFields {
   requester: ReadUserIdentity | null;

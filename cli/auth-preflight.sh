@@ -38,3 +38,14 @@ mandible_auth_merge_preflight() {
   fi
   rm -f "$errors"
 }
+
+# The target Mandible chooses for a merge of <head> from the repository at
+# <root> when none is named. Prints the branch; fails when Mandible names none.
+mandible_auth_resolve_merge_base() {
+  local repo="$1" root="$2" head_branch="$3" payload response base
+  payload=$(jq -nc --arg repo "$repo" --arg root "$root" --arg head "$head_branch" '{repo: $repo, head_branch: $head, base_branch: null, cwd: $root, actions: []}')
+  response=$(api_send POST "/api/auth/check" "$payload") || return 1
+  base=$(jq -r '.check.base_branch // empty' <<<"$response")
+  [[ -n "$base" ]] || return 1
+  printf '%s' "$base"
+}

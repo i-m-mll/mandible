@@ -202,6 +202,16 @@ export const ISSUE_DECLARATION: ProjectEntityDeclaration<IssueRow> = {
 const APPROVAL_QUEUES = ['active', 'historical'] as const;
 const HISTORICAL_APPROVAL_STATUSES = new Set(['completed', 'rejected', 'withdrawn', 'superseded', 'returned', 'dismissed', 'error']);
 
+/**
+ * The status a request presents. An ungated merge Mandible has admitted but not
+ * yet landed waits for its requester's merge commit, not for approval, so it
+ * presents as executing and never as pending.
+ */
+export function approvalStatus(request: { status?: string; state?: string; approval_required?: boolean | null }): string {
+  const status = request.status || request.state || 'pending';
+  return status === 'pending' && request.approval_required === false ? 'executing' : status;
+}
+
 /** Whether an approval status is final, which puts the request in the historical queue. */
 export function isHistoricalApprovalStatus(status: string): boolean {
   return HISTORICAL_APPROVAL_STATUSES.has(status);
@@ -213,12 +223,12 @@ export const APPROVAL_DECLARATION: ProjectEntityDeclaration<AuthRequest> = {
     {
       key: 'queue', label: 'Queue', type: 'enum', ...vocabulary(APPROVAL_QUEUES, { active: 'Active', historical: 'Historical' }), select: 'one', any: 'all', default: 'active',
       filter: true, group: false, sort: false,
-      value: (request) => (isHistoricalApprovalStatus(request.status ?? request.state ?? '') ? 'historical' : 'active'),
+      value: (request) => (isHistoricalApprovalStatus(approvalStatus(request)) ? 'historical' : 'active'),
     },
     {
       key: 'status', label: 'Status', type: 'enum', ...stateVocabulary(AUTH_REQUEST_STATUSES, STATES.auth), select: 'many',
       filter: true, group: true, sort: true,
-      value: (request) => request.status ?? request.state ?? null,
+      value: (request) => approvalStatus(request),
     },
     {
       key: 'type', label: 'Type', type: 'enum', ...vocabulary(AUTH_REQUEST_TYPES, Object.fromEntries(AUTH_REQUEST_TYPES.map((type) => [type, VOCABULARY.authType.entries[type].label])) as Record<(typeof AUTH_REQUEST_TYPES)[number], string>), select: 'many',

@@ -673,7 +673,10 @@ export function recordObservedDefaultBranches(db: Db, observed: ReadonlyArray<{ 
       entity_id: checkout.id,
       project_id: checkout.project_id,
       snapshot: () => db.prepare("SELECT id, project_id, work_repo_id, root, name, default_branch, remote_url FROM ledger_project_checkouts WHERE id = ?").get(checkout.id) ?? null,
-    }, () => db.prepare("UPDATE ledger_project_checkouts SET default_branch = ?, updated_at = ? WHERE id = ? AND default_branch = ''").run(branch, now, checkout.id));
+    }, () => {
+      db.prepare("UPDATE ledger_project_checkouts SET default_branch = ?, updated_at = ? WHERE id = ? AND default_branch = ''").run(branch, now, checkout.id);
+      db.afterCommit(() => notifyProtectionInputsChanged("checkout:default_branch"));
+    });
   }
 }
 
@@ -729,6 +732,9 @@ export function addOrUpdateCheckout(
         existing.id,
       );
       if (existing.project_id !== project.id) db.afterCommit(() => notifyProtectionInputsChanged("checkout:project"));
+      else if ((input.default_branch ?? existing.default_branch) !== existing.default_branch) {
+        db.afterCommit(() => notifyProtectionInputsChanged("checkout:default_branch"));
+      }
     } else {
       const id = checkoutId;
       db.prepare(
