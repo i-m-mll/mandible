@@ -81,25 +81,31 @@ it("first-run setup does not adopt a user that already has signing keys", async 
   expect(listCredentials(db, second.id)).toHaveLength(1);
 });
 
-it("changing a registered checkout's default branch is a signed trust change", async () => {
+it("a project's protected branches change only by a signed trust change, and its default branch protects nothing", async () => {
   const repo = path.join(root, "repo");
   fs.mkdirSync(repo); execFileSync("git", ["init", "-q", "-b", "trunk", repo]);
   expect((await asOperator("POST", "/api/projects", { project_key: "demo", display_name: "Demo" })).status).toBe(201);
   expect((await asOperator("POST", "/api/projects/demo/checkouts", { root: repo, default_branch: "trunk" })).status).toBe(200);
-  expect(signer.touches).toHaveLength(0);
   const refs = () => buildProtectedBranchGuardProjection(db).protectedRefs.map(([, ref]) => ref);
-  const covered = refs();
-  const changes = listTrustChanges(db).length;
-
-  const agent = await router.invoke({ method: "POST", url: "/api/projects/checkouts", body: { project: "demo", root: repo, default_branch: "release" }, credential: agentToken, transport: "http" });
-  expect(agent.status).toBe(403);
-  signer.next.push({ result: "cancelled" });
-  expect((await asOperator("POST", "/api/projects/demo/checkouts", { root: repo, default_branch: "" })).status).toBe(409);
-  expect(refs()).toEqual(covered);
-  expect(listTrustChanges(db)).toHaveLength(changes);
-
+  expect(refs()).toEqual([]);
   expect((await asOperator("POST", "/api/projects/demo/checkouts", { root: repo, default_branch: "release" })).status).toBe(200);
-  expect(refs()).not.toEqual(covered);
-  expect(listTrustChanges(db)).toHaveLength(changes + 1);
-  expect(signer.touches).toHaveLength(2);
+  expect(signer.touches).toHaveLength(0);
+
+  const put = (branches: unknown, credential = operatorToken) =>
+    router.invoke({ method: "PUT", url: "/api/projects/demo/protected-branches", body: { branches }, credential, transport: "http" });
+  expect((await put(["trunk"], agentToken)).status).toBe(403);
+  expect((await put(["bad branch"])).status).toBe(400);
+  signer.next.push({ result: "cancelled" });
+  expect((await put(["trunk"])).status).toBe(409);
+  expect(refs()).toEqual([]);
+  expect(listTrustChanges(db)).toHaveLength(1);
+
+  expect(await put(["trunk", "develop"])).toMatchObject({ status: 200, body: { branches: ["develop", "trunk"] } });
+  expect(refs()).toEqual(["refs/heads/develop", "refs/heads/trunk"]);
+  expect(await asOperator("GET", "/api/projects/demo/protected-branches")).toMatchObject({ status: 200, body: { branches: ["develop", "trunk"] } });
+  expect(await put(["trunk", "develop"])).toMatchObject({ status: 200, body: { branches: ["develop", "trunk"] } });
+  expect(await put([])).toMatchObject({ status: 200, body: { branches: [] } });
+  expect(refs()).toEqual([]);
+  expect(listTrustChanges(db).filter((change) => change.kind === "protected_branches")).toHaveLength(2);
+  expect(signer.touches).toHaveLength(3);
 });

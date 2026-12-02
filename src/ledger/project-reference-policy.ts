@@ -6,7 +6,7 @@ type Locator =
   | { kind: "column"; table: string; column: string }
   | { kind: "json"; table: string; column: string; path: string; discriminator: string }
   | { kind: "repository"; table: string; column: string };
-type Disposition = { disposition: "move" } | { disposition: "merge"; handler: "checkout" | "feed" }
+type Disposition = { disposition: "move" } | { disposition: "merge"; handler: "checkout" | "feed" | "protection" }
   | { disposition: "pin"; reason: string };
 export type ProjectReferencePolicy = {
   key: string;
@@ -27,6 +27,7 @@ export const PROJECT_REFERENCE_POLICIES: readonly ProjectReferencePolicy[] = [
   move("trash_entries"), move("auth_request_merge_succeeded_facts"), move("briefing_destination_mutations"),
   move("ledger_project_historical_roots"), move("interface_note_embed_grants"),
   column("ledger_project_checkouts", "project_id", { disposition: "merge", handler: "checkout" }),
+  column("project_protected_branches", "project_id", { disposition: "merge", handler: "protection" }),
   column("ledger_change_feed_state", "project_id", { disposition: "merge", handler: "feed" }),
   column("ledger_change_log", "project_id", { disposition: "merge", handler: "feed" }),
   pin("artifact_version", "source_project_id", "Immutable artifact custody"),

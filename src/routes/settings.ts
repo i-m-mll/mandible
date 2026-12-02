@@ -10,11 +10,7 @@ import { isProtectedIdentitySettingKey } from "../settings-key-policy.js";
 import { globalCapabilityRoute } from "../permissions/routes.js";
 import type { RouteRegistrar } from "../server.js";
 import type { InstanceRole } from "../types.js";
-import { readBody, sendJson, sendUnexpectedError } from "./http.js";
-import { notifyProtectionInputsChanged } from "../protection-inputs.js";
-import type { OperatorSigningAuthority } from "../operator-signing/authority.js";
-import { sendSigningRefusal } from "../operator-signing/http.js";
-import { parseProtectedBranchSetting, readProtectedBranchSetting } from "../protected-branches.js";
+import { readBody, sendJson } from "./http.js";
 import { CHILD_RETENTION_SETTINGS_SCHEMA, CHILD_RETENTION_SETTINGS_KEY } from "../conversations/retention-contract.js";
 import { readChildRetentionSettings, writeChildRetentionSettings } from "../conversations/retention-state.js";
 
@@ -237,7 +233,7 @@ function clientAuthSettingForbidden(): { error: string; code: string; hint: stri
   };
 }
 
-export function registerSettingsRoutes(server: RouteRegistrar, instanceRole: InstanceRole = "main", operatorSigning: OperatorSigningAuthority | null = null): void {
+export function registerSettingsRoutes(server: RouteRegistrar, instanceRole: InstanceRole = "main"): void {
   const db = getDb();
 
   server.get("/api/settings/integrations", (_req, res) => {
@@ -393,6 +389,10 @@ export function registerSettingsRoutes(server: RouteRegistrar, instanceRole: Ins
       sendJson(res, 403, clientAuthSettingForbidden());
       return;
     }
+    if (key === "protected_branches") {
+      sendJson(res, 400, { error: "Protected branches are set per project: PUT /api/projects/:ref/protected-branches.", code: "retired_setting" });
+      return;
+    }
     const body = readBody<{ value?: unknown }>(req);
     if (typeof body.value !== "string") {
       sendJson(res, 400, { error: "Missing or invalid value (must be string)" });
@@ -416,23 +416,7 @@ export function registerSettingsRoutes(server: RouteRegistrar, instanceRole: Ins
       `INSERT INTO settings (key, value, updated_at) VALUES (?, ?, ?)
        ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at`
     ).run(key, value, Date.now());
-    if (key === "protected_branches") {
-      // The protected-branch list is what the gate covers: changing it is a signed action.
-      if (!operatorSigning) { sendJson(res, 409, { error: "This instance has no approval signer.", code: "operator_signature_signing_failed" }); return; }
-      let signed;
-      try {
-        signed = await operatorSigning.authorizeTrustChange("protected_branches",
-          { from: readProtectedBranchSetting(db), to: parseProtectedBranchSetting(value) },
-          "change which branches Mandible protects", req.signal, write);
-      } catch (error) {
-        sendUnexpectedError(res, error, "settings");
-        return;
-      }
-      if (!signed.ok) { sendSigningRefusal(res, signed.error); return; }
-      notifyProtectionInputsChanged("setting:protected_branches");
-    } else {
-      write();
-    }
+    write();
 
     // Dual-write tier 2 settings to dotfiles.conf
     const TIER2_MAP: Record<string, string> = {
@@ -450,5 +434,6 @@ export function registerSettingsRoutes(server: RouteRegistrar, instanceRole: Ins
       value: body.value,
       deprecated: DEPRECATED_REAPER_SETTINGS.has(key) || undefined,
     });
-  }), { operation: { id: "put:/api/settings/:key", effects: ({ params }) => params.key === "protected_branches" ? ["ledger:write", "auth:credentials"] : ["ledger:write"], requestSchema: null, reportingCategory: "settings" }, fileRpc: "deny" });
+  // Per-key effects: the published catalog leaves them unresolved (null), and the UI defers to the server per key.
+  }), { operation: { id: "put:/api/settings/:key", effects: () => ["ledger:write"], requestSchema: null, reportingCategory: "settings" }, fileRpc: "deny" });
 }

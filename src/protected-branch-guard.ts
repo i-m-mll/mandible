@@ -24,7 +24,8 @@ import type { Logger } from "./types.js";
  * - `allowed_signers`: the operator's signing credentials
  *   (src/protected-branch-signers.ts) in ssh-keygen allowed-signers format.
  *
- * Both are derived from the protection config and the user registry; they are
+ * Both are derived from the projects' protected branches (src/protected-branches.ts)
+ * and the user registry; they are
  * never edited by hand and are not a second source of truth.
  */
 export const PROTECTED_REFS_FILE = "protected-refs";
@@ -72,14 +73,14 @@ export function resolveGitCommonDir(root: string): string | null {
 
 export function buildProtectedBranchGuardProjection(db: Db): ProtectedBranchGuardProjection {
   const checkouts = db
-    .prepare("SELECT root, default_branch FROM ledger_project_checkouts ORDER BY root")
-    .all() as Array<{ root: string; default_branch: string }>;
+    .prepare("SELECT root, project_id FROM ledger_project_checkouts ORDER BY root")
+    .all() as Array<{ root: string; project_id: string }>;
   const refs = new Set<string>();
   for (const checkout of checkouts) {
     const commonDir = resolveGitCommonDir(checkout.root);
     // Tabs and newlines would corrupt the line format; such paths stay unprotected.
     if (!commonDir || /[\t\n\r]/.test(commonDir)) continue;
-    for (const name of protectedBranchNames(db, checkout.default_branch)) {
+    for (const name of protectedBranchNames(db, checkout.project_id)) {
       if (/[\s]/.test(name)) continue;
       refs.add(`${commonDir}\trefs/heads/${name}`);
     }

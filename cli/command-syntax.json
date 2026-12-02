@@ -14,6 +14,7 @@
     "hook.session-execution": {"route":["hook","session-execution"],"grammar":{"kind":"sequence","items":[{"kind":"argument","name":"provider","value":{"type":"enum","values":["claude","codex"]}}]}},
     "hook.notices": {"route":["hook","notices"],"grammar":{"kind":"sequence","items":[{"kind":"argument","name":"provider","value":{"type":"enum","values":["claude","codex","antigravity"]}}]}},
     "git-guard": {"route":["git-guard"],"grammar":{"kind":"sequence","items":[{"kind":"argument","name":"phase","value":{"type":"enum","values":["prepared","committed","aborted"]}}]}},
+    "git-guard.check": {"route":["git-guard","check"],"grammar":{"kind":"sequence","items":[{"kind":"argument","name":"branch","value":{"type":"string"}}]}},
     "changes": {
       "route": ["changes"],
       "grammar": {

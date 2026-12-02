@@ -46,6 +46,7 @@ import {
   SYSTEM_ACTOR,
 } from "./ledger-fixtures.js";
 import { LedgerStore } from "../../src/ledger/store.js";
+import { addOrUpdateCheckout, addProject, resolveProjectRef } from "../../src/ledger/project-registry.js";
 import {
   addCredential,
   addEnclaveApprovalKey,
@@ -342,7 +343,9 @@ export function createMigratedDb(): Db {
 }
 
 export function createLedgerProject(db: Db, root: string) {
-  return createSharedLedgerProject(db, root, { mkdir: true, defaultBranch: "main", remoteUrl: "" });
+  const project = createSharedLedgerProject(db, root, { mkdir: true, defaultBranch: "main", remoteUrl: "" });
+  registerFixtureCheckout(db, root);
+  return project;
 }
 
 /** A delivery issue whose work is done, so the merge that lands it closes it by default. */
@@ -376,6 +379,21 @@ export function registerWorkRepo(
     `INSERT OR REPLACE INTO work_repos (id, root, name, default_branch, dir_exists, excluded)
      VALUES (?, ?, ?, ?, 1, 0)`
   ).run(path.basename(repoRoot), fs.realpathSync(repoRoot), path.basename(repoRoot), defaultBranch);
+  registerFixtureCheckout(db, repoRoot, defaultBranch);
+}
+
+/** The repository's project checkout, whose project protects its default branch. */
+export function registerFixtureCheckout(db: Db, repoRoot: string, defaultBranch = "main"): void {
+  const root = fs.realpathSync(repoRoot);
+  let existing = db.prepare("SELECT project_id FROM ledger_project_checkouts WHERE root = ?").get(root) as { project_id: string } | undefined;
+  if (existing) {
+    db.prepare("UPDATE ledger_project_checkouts SET default_branch = ? WHERE root = ?").run(defaultBranch, root);
+  } else {
+    const key = `fixture-${createHash("sha256").update(root).digest("hex").slice(0, 12)}`;
+    if (!resolveProjectRef(db, key).ok) addProject(db, { project_key: key });
+    existing = { project_id: addOrUpdateCheckout(db, key, { root, default_branch: defaultBranch }).checkout.project_id };
+  }
+  db.prepare("INSERT OR IGNORE INTO project_protected_branches (project_id, branch, created_at) VALUES (?, ?, 0)").run(existing.project_id, defaultBranch);
 }
 
 // --- users, credentials, evidence -----------------------------------------

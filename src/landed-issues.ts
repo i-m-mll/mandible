@@ -496,11 +496,12 @@ async function commitExists(root: string, sha: string): Promise<boolean> {
 
 /** Every commit reachable from a protected branch of the project's checkouts. */
 async function protectedCommits(db: Db, projectId: string): Promise<Set<string>> {
-  const checkouts = db.prepare("SELECT root, default_branch FROM ledger_project_checkouts WHERE project_id = ? ORDER BY root")
-    .all(projectId) as Array<{ root: string; default_branch: string | null }>;
+  const names = protectedBranchNames(db, projectId);
+  if (names.size === 0) return new Set();
+  const checkouts = db.prepare("SELECT root FROM ledger_project_checkouts WHERE project_id = ? ORDER BY root")
+    .all(projectId) as Array<{ root: string }>;
   const root = checkouts.map((checkout) => checkout.root).find((candidate) => path.isAbsolute(candidate) && fs.existsSync(candidate));
   if (!root) throw new Error("No checkout of this project exists on disk to read which commits are on a protected branch.");
-  const names = new Set(checkouts.flatMap((checkout) => [...protectedBranchNames(db, checkout.default_branch)]));
   const existing = (await git(root, ["for-each-ref", "--format=%(refname)", ...[...names].map((name) => `refs/heads/${name}`)]))
     .split("\n").map((line) => line.trim()).filter(Boolean);
   if (existing.length === 0) return new Set();
