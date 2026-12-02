@@ -74,10 +74,11 @@ it("reports a returned request's attestation alike in auth review show and revie
     ...precondition(), round_id: review.round.id, annotation_event_ids: [annotationEventId], draft_snapshot: [],
   });
 
-  const signed = (await verifyReviewSubmission(r.db, returned.submission_id))!.state === "signed";
+  expect((await verifyReviewSubmission(r.db, returned.submission_id))!.state).toBe("signed");
   const shown = await run(["auth", "review", "show", request.id.slice(0, 8)]);
   expect(shown.code, shown.stderr).toBe(0);
-  expect(shown.stdout).toContain(signed ? "Signed by the approval key" : "Unattested (checkpoint)");
+  expect(shown.stdout).toContain("Signed by the approval key");
   const verified = await run(["review", "verify", returned.submission_id]);
-  expect(verified.code, verified.stderr).toBe(signed ? 0 : 1);
+  expect(verified.code, verified.stderr).toBe(0);
+  expect(verified.stdout).toContain("Say why.");
 });
