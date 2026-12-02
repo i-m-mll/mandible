@@ -43,14 +43,12 @@ export type MergeSignatureClaim =
   | { state: "unverified"; reason: string | null };
 
 /**
- * How an auth request is approved. A protected merge is `signed`: the approval
- * key signs the merge commit after a Touch ID match. Every other request is a
- * `courtesy` approval: one click, recorded as an interface action and never as
- * operator-verified, because any process running as the operator can perform it.
- * An ungated merge (an unprotected target, approval not asked for) is `none`:
- * no human approves it.
+ * How an auth request is approved. A request that needs approval is `signed`:
+ * the operator's approval key signs the review statement after a Touch ID match,
+ * and for a protected merge the merge commit that carries it. An ungated merge
+ * (an unprotected target, approval not asked for) is `none`: no human approves it.
  */
-export type ApprovalTier = "signed" | "courtesy" | "none";
+export type ApprovalTier = "signed" | "none";
 
 export interface AuthAttributionReadFields {
   requester: ReadUserIdentity | null;

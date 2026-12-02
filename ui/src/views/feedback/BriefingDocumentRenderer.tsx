@@ -33,7 +33,9 @@ import {
 } from '../../api';
 import { useRouteLoad, useViewActive } from '../../app-shell';
 import { appTip } from '../../components/shared/AppHoverTips';
-import { DetailHeaderIdentity } from '../../components/shared/DetailHeaderIdentity';
+import { DetailHeaderIdentity, IdentityEvidenceMark } from '../../components/shared/DetailHeaderIdentity';
+import { SignedActionNotice, signedActionTip, submissionEvidence, useSignedActions } from '../../components/shared/SignedAction';
+import type { SubmissionAttestationView } from '../../../../src/feedback/review-attestation';
 import { DetailPaneHeader } from '../../components/shared/DetailPaneHeader';
 import { DetailPaneFooter } from '../../components/shared/DetailPaneFooter';
 import { STATES } from '../../components/shared/status';
@@ -191,6 +193,7 @@ export function BriefingDocumentRenderer({
   const [exportBusy, setExportBusy] = useState(false);
   const [exportError, setExportError] = useState<string | null>(null);
   const [mutationError, setMutationError] = useState<string | null>(null);
+  const signed = useSignedActions();
   const [selectedOverlayId, setSelectedOverlayId] = useState<string | null>(initialOverlayId);
   const comparisonPreferenceKey = `mandible:briefing-comparison:${briefingId}:${roundId ?? 'latest'}`;
   const [comparisonPreference, setComparisonPreference] = useState<{ scope: string; value: string } | null>(null);
@@ -449,7 +452,7 @@ export function BriefingDocumentRenderer({
           });
         }
       }
-      const submission = await postBriefingSubmission(briefingId, submittedRoundId, {
+      const submission = await signed.run(briefingId, 'send', signal => postBriefingSubmission(briefingId, submittedRoundId, {
         ...(round.latest_submission_for_actor
           ? { supersedes_submission_id: round.latest_submission_for_actor.id }
           : {}),
@@ -458,7 +461,11 @@ export function BriefingDocumentRenderer({
         annotations: (round.annotations ?? []).map((annotation) => ({
           annotation_event_id: annotation.annotation_event_id,
         })),
-      });
+      }, signal));
+      if (!submission) {
+        if (mutationIsCurrent()) await reconcile(selectedOverlayId);
+        return;
+      }
       const submittedScope = draftStorageScope(briefingId, round);
       if (submittedScope) saveBriefingDraft(storageOrNull(), userId, submittedScope, {});
       if (!mutationIsCurrent()) return;
@@ -647,6 +654,8 @@ export function BriefingDocumentRenderer({
     id: 'briefing.openBranchPicker', title: 'Another branch…', enabled: true,
     run: () => { setBranchPicker(true); setActionsOpen(true); },
   };
+  const attestations = new Map([round?.latest_submission_for_actor, round?.selected_submission_overlay]
+    .flatMap(submission => submission?.attestation ? [[submission.id, submission.attestation] as const] : []));
   const clearDisabled = busy || clearBusy || pendingSuggestion
     || (!round?.selected_submission_overlay && pendingAnnotations.length > 0 && !canMutate);
   const briefingCommands: CatalogueCommand[] = round ? [
@@ -719,7 +728,10 @@ export function BriefingDocumentRenderer({
       bodyClassName="briefing-detail__body"
       headerRef={headerRef}
       ariaBusy={load.loading}
-      notice={load.error || exportError || mutationError || (round && !round.valid) || documentFailure ? (
+      notice={<>
+        <SignedActionNotice state={signed.states.get(briefingId)} source="briefing:signed-action"
+          onCancel={() => signed.cancel(briefingId)} onDismiss={() => signed.dismiss(briefingId)} />
+        {load.error || exportError || mutationError || (round && !round.valid) || documentFailure ? (
         <DetailPaneNotice severity="error" density="compact" title="Briefing needs attention">
           {[
             load.error,
@@ -729,7 +741,8 @@ export function BriefingDocumentRenderer({
             documentFailure,
           ].filter(Boolean).join(' · ')}
         </DetailPaneNotice>
-      ) : null}
+        ) : null}
+      </>}
       header={(
         <DetailPaneHeader
           variant="entity"
@@ -761,7 +774,7 @@ export function BriefingDocumentRenderer({
                 + (round.standing_notes?.filter(note => !note.resolved).length ?? 0)
               } />}
               {round.valid && !round.selected_submission_overlay && <DetailPaneIconAction className="briefing-send" label={pendingAnnotations.length ? `Send (${pendingAnnotations.length})` : 'Send'}
-                tip={sendRestriction ?? 'Send'} aria-disabled={submitDisabled} aria-busy={busy}
+                tip={sendRestriction ?? signedActionTip('send')} aria-disabled={submitDisabled} aria-busy={busy}
                 onClick={() => { if (!submitDisabled) void submit(); }}>
                 <ArrowUp className="app-icon" aria-hidden="true" />
                 {pendingAnnotations.length > 0 && <span className="sidebar-search-filter__badge" aria-hidden="true">{pendingAnnotations.length}</span>}
@@ -792,7 +805,7 @@ export function BriefingDocumentRenderer({
           id: 'annotation-sets', label: 'Annotation sets', icon: 'annotate',
           ...(round.submission_overlays.length ? {
             summary: { text: String(round.submission_overlays.length) },
-            panel: <AnnotationSets sets={round.submission_overlays} selectedId={selectedOverlayId}
+            panel: <AnnotationSets sets={round.submission_overlays} selectedId={selectedOverlayId} attestations={attestations}
               onSelect={set => selectSubmissionOverlay(set.id === selectedOverlayId ? null : set)} />,
           } : { empty: true }),
         }]} />,
@@ -849,9 +862,10 @@ export function BriefingDocumentRenderer({
 }
 
 /** Every round's annotation sets, newest round first; a set from another round opens that round. */
-function AnnotationSets({ sets, selectedId, onSelect }: {
+function AnnotationSets({ sets, selectedId, attestations, onSelect }: {
   sets: readonly BriefingSubmissionOverlaySummary[];
   selectedId: string | null;
+  attestations: ReadonlyMap<string, SubmissionAttestationView>;
   onSelect(set: BriefingSubmissionOverlaySummary): void;
 }): JSX.Element {
   return (
@@ -863,7 +877,10 @@ function AnnotationSets({ sets, selectedId, onSelect }: {
             aria-pressed={set.id === selectedId} aria-label={`Round ${set.round_ordinal} annotation set by ${actor}`}
             onClick={() => onSelect(set)}>
             <span className="briefing-annotation-sets__round">Round {set.round_ordinal}</span>
-            <span className="briefing-annotation-sets__actor">{actor}</span>
+            <span className="briefing-annotation-sets__actor">
+              {actor}
+              {attestations.has(set.id) && <>{' '}<IdentityEvidenceMark evidence={submissionEvidence(attestations.get(set.id)!)} /></>}
+            </span>
             <span className="briefing-annotation-sets__count">{set.annotation_count} annotation{set.annotation_count === 1 ? '' : 's'}</span>
             <time dateTime={new Date(set.created_at).toISOString()}>{occurrenceDateTimeFormatter.format(new Date(set.created_at))}</time>
           </button>
