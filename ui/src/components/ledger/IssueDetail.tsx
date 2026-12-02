@@ -524,7 +524,7 @@ export function LedgerIssueDetail({
           state={{
             entry: issueState(detail),
             open: resolvingAuth && onOpenEntity
-              ? { label: 'Open the resolving approval', run: () => onOpenEntity('auth_request', resolvingAuth.id) }
+              ? { label: 'Open the resolving merge request', run: () => onOpenEntity('auth_request', resolvingAuth.id) }
               : undefined,
           }}
           menu={{ commands: issueCommands, metadata: issueMetadata(detail) }}
@@ -1011,7 +1011,7 @@ function AuthEvidenceModal({
       >
         <div className="ledger-issue-modal__header">
           <h3>Approval Evidence</h3>
-          <button type="button" className="ledger-icon-button" aria-label="Close auth evidence" onClick={onClose}>
+          <button type="button" className="ledger-icon-button" aria-label="Close approval evidence" onClick={onClose}>
             <Icon name="close" />
           </button>
         </div>

@@ -13,7 +13,7 @@ import { DetailPaneShell } from './DetailPaneShell';
 
 const KIND_LABEL: Record<EntityKind, string> = {
   issue: 'Issue',
-  auth: 'Approval',
+  request: 'Request',
   artifact: 'Artifact',
   briefing: 'Briefing',
 };
@@ -53,7 +53,7 @@ function MatchFacets({ match }: { match: ResolverMatch }): JSX.Element | null {
           <StatusIndicator entry={issueState(match)} display="icon" />
         </span>
       );
-    case 'auth': {
+    case 'request': {
       const authType = (match.type ?? 'merge') as AuthRequestType;
       const type = vocabularyCue(VOCABULARY.authType, authType);
       return (

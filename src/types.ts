@@ -1475,7 +1475,7 @@ export interface AuthHookRun {
   updated_at: number;
 }
 
-/** Issue 27241e6 — convergence state of one merged auth request. */
+/** Issue 27241e6 — convergence state of one merged request. */
 export type AuthConvergenceState = "none" | "complete" | "pending" | "failed";
 
 export interface AuthConvergenceHookSummary {

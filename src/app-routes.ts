@@ -4,11 +4,11 @@
  * app path. Query parameters are view state and are not part of a route.
  */
 
-export const ENTITY_KINDS = ["issue", "auth", "artifact", "briefing"] as const;
+export const ENTITY_KINDS = ["issue", "request", "artifact", "briefing"] as const;
 export type EntityKind = (typeof ENTITY_KINDS)[number];
 
 export const VIEW_TABS = [
-  "issues", "auth", "artifacts", "briefing",
+  "issues", "requests", "artifacts", "briefing",
   "spaces", "console", "projects", "settings", "notifications", "logs", "graph", "timeline", "overview", "tasks",
 ] as const;
 export type ViewTab = (typeof VIEW_TABS)[number];
@@ -16,7 +16,7 @@ export type ViewTab = (typeof VIEW_TABS)[number];
 /** The tab an entity path opens, with that entity selected. */
 export const ENTITY_TAB: Readonly<Record<EntityKind, ViewTab>> = {
   issue: "issues",
-  auth: "auth",
+  request: "requests",
   artifact: "artifacts",
   briefing: "briefing",
 };
@@ -36,6 +36,14 @@ const isViewTab = (value: string): value is ViewTab => (VIEW_TABS as readonly st
 
 /** Retired view paths, which links in ledger text still carry, and the tab each now opens. */
 const RETIRED_VIEW_PATHS: ReadonlyMap<string, ViewTab> = new Map([["work", "projects"]]);
+
+/** Retired tab ids that saved and browser-local per-tab state still carry, and the tab each now names. */
+const RETIRED_VIEW_TABS: ReadonlyMap<string, ViewTab> = new Map([...RETIRED_VIEW_PATHS, ["auth", "requests"]]);
+
+/** The tab a stored tab id names: a current id as is, a retired id as its successor, otherwise null. */
+export function viewTabFromId(id: string): ViewTab | null {
+  return isViewTab(id) ? id : RETIRED_VIEW_TABS.get(id) ?? null;
+}
 
 /** Parse a URL pathname (still percent-encoded) into its route. */
 export function parseAppPath(pathname: string): ParsedAppPath {

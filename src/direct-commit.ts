@@ -3,7 +3,7 @@
  * committed onto its protected branch as `git commit` would, but signed with
  * the approval key so the protected-branch guard accepts it.
  *
- * This module reads the checkout and moves the branch; the auth queue signs
+ * This module reads the checkout and moves the branch; the approvals queue signs
  * and records (AuthQueue.commitAsOperator).
  */
 

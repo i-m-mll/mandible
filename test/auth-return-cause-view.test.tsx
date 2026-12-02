@@ -58,10 +58,10 @@ it('turns an open pending request into Returned with the head move as its tip wh
     { name: 'auth queue', method: 'GET', path: '/api/auth/queue', respond: () => jsonFixture([current]) },
     { name: 'auth history', method: 'GET', path: '/api/auth/history', respond: () => jsonFixture([]) },
     ...reviewFixtures,
-    { name: 'resolve route', method: 'GET', path: '/api/refs/resolve', respond: () => jsonFixture({ resolution: { kind: 'auth', ref: id.slice(0, 8), status: 'resolved', entity: { id } } }) },
+    { name: 'resolve route', method: 'GET', path: '/api/refs/resolve', respond: () => jsonFixture({ resolution: { kind: 'request', ref: id.slice(0, 8), status: 'resolved', entity: { id } } }) },
   ]);
   window.__MANDIBLE_BOOTSTRAP__ = { instance: mainInstance };
-  window.history.replaceState(null, '', `/auth/${id.slice(0, 8)}?view=info`);
+  window.history.replaceState(null, '', `/request/${id.slice(0, 8)}?view=info`);
   const view = render(<App />);
   await screen.findByRole('heading', { name: 'Ship the change' });
   await waitFor(() => expect(FixtureStream.instances).toHaveLength(1));
@@ -80,7 +80,7 @@ it('names a deleted branch, keeps a review return without a cause tip, and links
   const props = { historyQueue: [], outputs: {}, selectedAuthId: id, entityRef: id.slice(0, 8), daemonReady: true, instance: mainInstance,
     onApprove: vi.fn(), onReject: vi.fn(), onRetry: vi.fn(), onSelectAuth: vi.fn() };
   stubRailSettingsFetch(undefined, false, reviewFixtures);
-  rememberEntityRoute('auth', id.slice(0, 8), { id });
+  rememberEntityRoute('request', id.slice(0, 8), { id });
   const view = render(<AuthQueueView {...props} queue={[request({ status: 'returned', return_cause: { kind: 'head_moved', from_sha: from, to_sha: null } })]} />);
   expect(headerState().getAttribute('data-app-tip')).toBe(`Branch deleted at ${from.slice(0, 12)}`);
 
@@ -93,7 +93,7 @@ it('names a deleted branch, keeps a review return without a cause tip, and links
     request({ status: 'superseded', superseded_by_request_id: successorId, return_cause: { kind: 'head_moved', from_sha: from, to_sha: to } }),
     successor,
   ]} />);
-  fireEvent.click(screen.getByRole('button', { name: 'Superseded by auth:abcdef01' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Superseded by request:abcdef01' }));
   expect(props.onSelectAuth).toHaveBeenLastCalledWith(successorId);
   view.unmount();
 });

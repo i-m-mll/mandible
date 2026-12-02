@@ -32,7 +32,7 @@
 ## 0. Sizing methodology
 
 Each child must fit **one worker session**: one `feature/spaces-<lane>` branch
-(sub-lanes use the `__` separator), one auth request, completable in roughly one
+(sub-lanes use the `__` separator), one request, completable in roughly one
 context window. The Round-4 reviews showed several Round-3 children were still
 too large or crossed hidden integration surfaces. The final sizing applies these
 splits and one new foundational child:
@@ -116,7 +116,7 @@ splits and one new foundational child:
 >   dialog (no auto-track, no silent auto-commit).
 > - **Docs-branch promotion via a short-lived proxy branch.** Routine doc commits
 >   are agent-key linked commits on a long-lived docs branch (never the auth
->   queue); only explicit promotion to protected `main` uses the auth queue, via a
+>   queue); only explicit promotion to protected `main` uses the approvals queue, via a
 >   throwaway `promote/docs/<ts>` proxy branch so auth-merge cleanup cannot
 >   destroy the docs worktree.
 > - **HumbleB is deferred to ingest-as-source v1 only** (under umbrella a8fbc09);
@@ -1255,11 +1255,11 @@ These are umbrella-wide ACs; each child's own AC list cites the ones that apply.
   branch (**develop if present, else main**; verified here = `main`) **without
   destroying the docs worktree**: on explicit promotion, cut a throwaway
   `promote/docs/<ts>` branch from the docs-branch head and submit **that** to the
-  auth queue, so `cleanup_merged_worktrees` (`cli/auth-merge.sh:410`, called after
+  approvals queue, so `cleanup_merged_worktrees` (`cli/auth-merge.sh:410`, called after
   every successful merge) tears down only the disposable proxy worktree. Optionally
   implement `--preserve-head-branch` (recorded alternative). **Promotion mechanism =
   a `cli/space.sh promote-docs` subcommand** (the helper that cuts the proxy branch
-  and submits the auth request). **The `Mandible-Issue:` trailer gate in
+  and submits the request). **The `Mandible-Issue:` trailer gate in
   `src/routes/auth.ts` ALREADY rejects bare-commit branches** (verified: the auth
   route's `git log --no-merges` at ~871 and the `Mandible-Issue:` scan at ~893
   reject commits missing the trailer). So **C16's `src/routes/auth.ts` work is a
@@ -1267,7 +1267,7 @@ These are umbrella-wide ACs; each child's own AC list cites the ones that apply.
   is rejected by the existing gate. **The real code change is the
   `cli/auth-merge.sh` proxy/cleanup half** + the `promote-docs` subcommand. **This
   child MODIFIES auth/merge infrastructure (`cli/auth-merge.sh`), so per the global
-  rule it submits its OWN auth request from the protected-branch (`main`) checkout**
+  rule it submits its OWN request from the protected-branch (`main`) checkout**
   so the stored merge command exists on the target branch at merge time. (The
   `cli/space.sh promote-docs` subcommand is owned by the CLI child / C4 surface; C16
   owns the auth-merge half + the regression test and coordinates the subcommand.)
@@ -1282,7 +1282,7 @@ These are umbrella-wide ACs; each child's own AC list cites the ones that apply.
     against the cleanup path).
   - A **regression test** asserts a bare-commit docs branch is rejected by the
     existing `src/routes/auth.ts` `Mandible-Issue:` gate (no `auth.ts` code change).
-  - The child's own delivery auth request is submitted from the protected-branch
+  - The child's own delivery request is submitted from the protected-branch
     (`main`) checkout (documented procedure).
   - **Standing AC:** architectural-reflection (#4 — auth/merge infra).
 - **Non-goals:** No custody/export logic (C13*); no document UI; no contract-text
@@ -1292,7 +1292,7 @@ These are umbrella-wide ACs; each child's own AC list cites the ones that apply.
 - **Sibling-ownership note:** Sole owner of `cli/auth-merge.sh` changes in this
   umbrella + the auth.ts regression test; must NOT change `src/routes/auth.ts` code
   or duplicate custody/export logic (C13*). **Special handling: the only child whose
-  own auth request is submitted from the protected-branch checkout.**
+  own request is submitted from the protected-branch checkout.**
 
 ---
 
@@ -1571,7 +1571,7 @@ DAG dependencies (build order), not ledger relationship edges.
    `Mandible-Issue:` gate **already** rejects bare-commit branches — C16's auth.ts
    work is a **regression test**, and the real code is the `cli/auth-merge.sh`
    proxy/cleanup half + the `cli/space.sh promote-docs` subcommand. Its own delivery
-   auth request is submitted **from the protected-branch (`main`) checkout**.
+   request is submitted **from the protected-branch (`main`) checkout**.
 
 6. **C15 cross-repo (HumbleB) + a8fbc09.** C15 edits the HumbleB repo; cross-repo
    `parent_child` links unsupported (bracket refs only); needs

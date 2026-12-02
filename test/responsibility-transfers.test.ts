@@ -136,6 +136,6 @@ it("refuses a descendant taking its ancestor's unbound approval request", async 
   try { queue.assumeRequestResponsibility(request.id, actor("agent:claude:S:worker"), "Take the parent's request", 1, 1); } catch (error) { refusal = error; }
   expect(refusal).toMatchObject({ code: "custody_required", details: { code: "ancestor_holds", ancestor_session_id: "agent:claude:S:S" } });
   expect((refusal as { details: { handoff_command: string } }).details.handoff_command)
-    .toMatch(/^mandible auth responsibility assume \S+ --reason '.+' --expected-revision 1 --expected-custody-generation 1 --session 'agent:claude:S:worker'$/);
+    .toMatch(/^mandible request responsibility assume \S+ --reason '.+' --expected-revision 1 --expected-custody-generation 1 --session 'agent:claude:S:worker'$/);
   queue.assumeRequestResponsibility(request.id, actor("unrelated"), "Unrelated takeover", 1, 1);
 });

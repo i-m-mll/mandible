@@ -16,7 +16,7 @@ beforeEach(() => {
   vi.stubGlobal('fetch', vi.fn(() => Promise.reject(new Error('Offline fixture'))));
   vi.spyOn(HTMLElement.prototype, 'scrollHeight', 'get').mockReturnValue(4000);
   vi.spyOn(HTMLElement.prototype, 'clientHeight', 'get').mockReturnValue(300);
-  window.history.replaceState({ unrelated: 'preserved' }, '', `/auth/${navigationRequestId}?sidebar=hidden&agent_session=fixture-agent`);
+  window.history.replaceState({ unrelated: 'preserved' }, '', `/request/${navigationRequestId}?sidebar=hidden&agent_session=fixture-agent`);
 });
 afterEach(() => { cleanup(); vi.restoreAllMocks(); vi.unstubAllGlobals(); });
 
@@ -175,7 +175,7 @@ it('retains canonical detail content across compact-route summary reconciliation
   }));
   window.localStorage.setItem(`auth-review-tab:${id}`, JSON.stringify('diff'));
   window.localStorage.setItem(`auth-review-scroll:${id}:diff`, '184');
-  window.history.replaceState(null, '', `/auth/${id.slice(0, 8)}?view=diff`);
+  window.history.replaceState(null, '', `/request/${id.slice(0, 8)}?view=diff`);
   const view = render(<RoutedAuthReview requests={[summary]} />);
   const fileViewControls = () => within(diff()).queryAllByRole('button', { name: /^Viewed / });
   await waitFor(() => expect(fileViewControls()).toHaveLength(40));

@@ -167,7 +167,7 @@ describe("runtime handoff lock gate", () => {
       status: "clean",
       publication_blocker: {
         code: "runtime_handoff_lock",
-        message: expect.stringMatching(/self-update from auth request f3ecce00 failed while going live: Candidate runtime readiness failed\./),
+        message: expect.stringMatching(/self-update from request f3ecce00 failed while going live: Candidate runtime readiness failed\./),
       },
     });
 
@@ -187,7 +187,7 @@ describe("runtime handoff lock gate", () => {
     expect((await queue.getRequest(original.id))?.status).toBe("superseded");
     expect((await queue.getRequest(replacement.id))?.status).toBe("pending");
     await waitUntilPasses(() => expect(runs).toHaveLength(2));
-    await expect(approveAsFixtureOperator(queue, replacement.id, operatorId)).rejects.toThrow(/self-update from auth request f3ecce00/);
+    await expect(approveAsFixtureOperator(queue, replacement.id, operatorId)).rejects.toThrow(/self-update from request f3ecce00/);
 
     // A request admitted to the repo chain before the lock appeared is parked
     // if publication is blocked by the time its execution turn begins.
@@ -499,7 +499,7 @@ describe("candidate acceptance gate", () => {
     runs[0]!.settle({ status: "passed", result: { status: "passed" }, error: null });
     await queue.drainCandidateAcceptances();
     expect(await acceptanceOf(request.id)).toMatchObject({ state: "passed" });
-    await expect(approveAsFixtureOperator(queue, request.id, operatorId)).rejects.toThrow(/self-update from auth request f3ecce00/);
+    await expect(approveAsFixtureOperator(queue, request.id, operatorId)).rejects.toThrow(/self-update from request f3ecce00/);
     fs.unlinkSync(lock.lockPath);
     await queue.refreshPendingCandidates();
     expect(runs).toHaveLength(1);

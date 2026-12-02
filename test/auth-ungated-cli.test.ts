@@ -1,6 +1,6 @@
 /** @vitest-environment node */
 /**
- * Issue 672154b — `mandible auth request` through the real routes: a merge into
+ * Issue 672154b — `mandible request merge` through the real routes: a merge into
  * an unprotected default branch lands before the command returns, with the
  * same issue accounting as an approved merge; a request that names no target
  * goes to the parent branch recorded on its work unit.
@@ -49,13 +49,13 @@ async function workOn(branch: string, parent: string | null, from = "main") {
 }
 
 async function approvalLine(branch: string): Promise<string | undefined> {
-  const checked = await harness.mandible(["auth", "check", branch], { cwd: harness.r.repo, env: gitEnv }).done;
+  const checked = await harness.mandible(["request", "check", branch], { cwd: harness.r.repo, env: gitEnv }).done;
   expect(checked.code, checked.stderr).toBe(0);
   return checked.stdout.split("\n").find((line) => line.startsWith("Approval:"));
 }
 
 function request(branch: string, args: string[]) {
-  return harness.mandible(["auth", "request", branch, "--title", `Land ${branch}`, ...MERGE_CHANGE_MESSAGE_FLAGS, ...args],
+  return harness.mandible(["request", "merge", branch, "--title", `Land ${branch}`, ...MERGE_CHANGE_MESSAGE_FLAGS, ...args],
     { cwd: harness.r.repo, env: gitEnv }).done;
 }
 
@@ -78,7 +78,7 @@ it("lands a merge into an unprotected default branch at submission and closes th
   expect(result.code, result.stderr).toBe(0);
 
   const main = git(r.repo, ["rev-parse", "main"]);
-  expect(result.stdout).toContain(`Merged: ${main}`);
+  expect(result.stdout).toContain(`Landed: ${main}`);
   expect(git(r.repo, ["rev-parse", "main^2"])).toBe(head);
   expect(r.signer.touches).toHaveLength(0);
   await settled();

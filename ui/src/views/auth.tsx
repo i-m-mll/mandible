@@ -89,6 +89,7 @@ import {
   type CandidateAcceptanceProjection,
   type AuthPublicationBlocker,
   type ProtectedBaseAudit,
+  requestKindName,
 } from '../../../src/contracts';
 import { AuthChangeBreakdown } from './AuthChangeBreakdown';
 import { useEntityRoute } from '../hooks/useEntityRoute';
@@ -255,7 +256,7 @@ function AuthPrerequisiteRow({ prerequisite, findRequest, onSelect }: {
   const { id, dependency, state } = prerequisite;
   const reference = dependency?.request_id ?? id;
   const known = findRequest(reference);
-  const resolved = useEntityRoute('auth', known ? null : dependency?.request_id);
+  const resolved = useEntityRoute('request', known ? null : dependency?.request_id);
   const entity = resolved.status === 'resolved' ? resolved.entity : undefined;
   const short = typeof (known?.short_id ?? entity?.short_id) === 'string' ? String(known?.short_id ?? entity?.short_id) : shortRouteId(reference);
   const title = known ? getAuthTitle(known) : typeof entity?.title === 'string' && entity.title ? entity.title : short;
@@ -303,7 +304,7 @@ type AuthQueueViewProps = {
   /** Known branch names per repo — used to detect stale entries whose branch was merged & deleted. */
   branchesByRepo?: Record<string, string[]>;
   selectedAuthId?: string | null;
-  /** The ref of an `/auth/<ref>` path: the view selects and scrolls to the request it names. */
+  /** The ref of an `/request/<ref>` path: the view selects and scrolls to the request it names. */
   entityRef?: string | null;
   reviewRouteParams?: Record<string, string>;
   reviewRouteActive?: boolean;
@@ -347,7 +348,7 @@ function retainKnownAuthBody(request: AuthRequest, known?: AuthBodyProjection): 
 }
 
 function getAuthTitle(request: AuthRequest): string {
-  return request.title || request.summary || 'Approval Request';
+  return request.title || request.summary || requestKindName(getAuthType(request));
 }
 
 function getAuthStatus(request: AuthRequest): string {
@@ -1069,7 +1070,7 @@ function AuthRequestDetail({
   const successorId = request.superseded_by_request_id;
   const successorShort = successorId ? findPrerequisiteRequest(successorId)?.short_id : undefined;
   const successor = successorId ? {
-    label: `Superseded by auth:${typeof successorShort === 'string' ? successorShort : shortRouteId(successorId)}`,
+    label: `Superseded by request:${typeof successorShort === 'string' ? successorShort : shortRouteId(successorId)}`,
     run: () => onSelectRequest(successorId),
   } : undefined;
   const selectFile = (index: number) => {
@@ -1145,7 +1146,6 @@ function AuthRequestDetail({
   }, [autoReturnToAbstractOnSuccess, autoShowConsoleOnApproval, fullId, status]);
 
 
-  const typeMeta = VOCABULARY.authType.entries[authType];
   const showDiffStats = typeHasDiffStats(authType);
   const hasStats = stats.files != null || stats.additions != null || stats.deletions != null;
   const statsSummary = showDiffStats && hasStats
@@ -1180,7 +1180,7 @@ function AuthRequestDetail({
   const subheader = (
     <div className="auth-detail__aux-left">
       <TabLine
-        ariaLabel="Approval request view"
+        ariaLabel="Request view"
         tabs={modeTabs}
         active={viewMode}
         onActivate={(tab) => setViewMode(tab as AuthDetailView)}
@@ -1224,7 +1224,7 @@ function AuthRequestDetail({
               setUnmatchedTarget(result.kind === 'unavailable' ? token : null);
               scrollRestoring.resolveTarget();
             }}
-            ariaLabel="Approval request changes"
+            ariaLabel="Request changes"
           />
   );
 
@@ -1233,8 +1233,8 @@ function AuthRequestDetail({
       open={metadataOpen}
       onClose={() => setMetadataOpen(false)}
       titleId="auth-metadata-title"
-      title="Approval metadata"
-      closeLabel="Close auth metadata"
+      title="Request metadata"
+      closeLabel="Close request metadata"
       excludeAboveRef={headerRef}
       scrollOwnerSelector=".auth-detail"
       scrollLockClassName="auth-detail--metadata-open"
@@ -1290,7 +1290,7 @@ function AuthRequestDetail({
 
   const branchMetadata = (
     <span className="auth-detail__branch-meta">
-      {typeMeta.label.toLowerCase()}
+      {requestKindName(authType)}
       {(headBranch && baseBranch) ? (
         <>{' · '}<code>{headBranch}</code>{' \u2192 '}<code>{baseBranch}</code></>
       ) : commitBranch ? (
@@ -1310,7 +1310,7 @@ function AuthRequestDetail({
       : <EntityTimestamps createdAt={request.created_at} updatedAt={request.updated_at} createdBy={requesterDisplayName} />,
   );
   const seal = (approver || approvalEvidence) && status !== 'pending' && (
-    <span className="auth-detail__attribution" aria-label="Approval attribution">
+    <span className="auth-detail__attribution" aria-label="Request attribution">
       {approver ? (
         <>
           Approved by{' '}
@@ -1403,7 +1403,7 @@ function AuthRequestDetail({
       bodyClassName={`auth-detail__body${viewMode === 'console' ? ' auth-detail__body--console' : ''}`}
       headerRef={headerRef}
       subheader={subheader}
-      footer={{ content: <DetailPaneFooter view="auth" tabs={footerTabs} controls={footerControls} ariaLabel="Approval footer" />, ariaLabel: 'Approval footer' }}
+      footer={{ content: <DetailPaneFooter view="requests" tabs={footerTabs} controls={footerControls} ariaLabel="Request footer" />, ariaLabel: 'Request footer' }}
       notice={<>
         {notice}
         {mergeConflict && <DetailPaneNotice severity="warning" density="compact">Merge needs attention in the terminal</DetailPaneNotice>}
@@ -1450,7 +1450,7 @@ function AuthRequestDetail({
       header={(
         <DetailPaneHeader
           variant="entity"
-          identity={{ ref: `auth:${shortRef}`, link: { entity: 'auth', ref: shortRef } }}
+          identity={{ ref: `request:${shortRef}`, link: { entity: 'request', ref: shortRef } }}
           state={{ entry: statusEntry, tip: getStatusTip(request), open: successor }}
           versions={revisionVersions}
           menu={{ commands: menuCommands, metadata: menuMetadata }}
@@ -1463,7 +1463,7 @@ function AuthRequestDetail({
               <AuthReviewCommentsButton review={review} />
             </>
           )}
-          actionsLabel="Approval actions"
+          actionsLabel="Request actions"
         />
       )}
     >
@@ -1834,7 +1834,7 @@ export function AuthHooksPanel({
 
   const handleCreate = async () => {
     if (!createAllowed) {
-      setActionError('Approval hook changes are unavailable in this instance.');
+      setActionError('Request hook changes are unavailable in this instance.');
       return;
     }
     setActionError(null);
@@ -1906,15 +1906,15 @@ export function AuthHooksPanel({
   return (
     <div className="auth-hooks-panel">
       <div className="auth-hooks-panel__header">
-        <h2 className="auth-hooks-panel__title">Approval Hooks</h2>
+        <h2 className="auth-hooks-panel__title">Request Hooks</h2>
         <div className="auth-hooks-panel__actions">
           <button
             type="button"
             className="auth-hooks-panel__add-button"
             onClick={() => void handleAdd()}
             disabled={!createAllowed}
-            aria-label="Add approval hook"
-            title="Add approval hook"
+            aria-label="Add request hook"
+            title="Add request hook"
           >
             <Icon name="addHook" size={16} />
           </button>
@@ -1931,19 +1931,19 @@ export function AuthHooksPanel({
       </div>
 
       {loadError && readAvailable && (
-        <DetailPaneNotice severity="error" density="compact" title="Approval Hooks could not be loaded" actions={
+        <DetailPaneNotice severity="error" density="compact" title="Request Hooks could not be loaded" actions={
           <button type="button" className="btn btn--ghost btn--sm" onClick={() => { void loadHooks(); }}>Retry loading</button>
         }>{loadError}</DetailPaneNotice>
       )}
-      {actionError && <DetailPaneNotice severity="error" density="compact" title="Approval Hooks action failed">{actionError}</DetailPaneNotice>}
+      {actionError && <DetailPaneNotice severity="error" density="compact" title="Request Hooks action failed">{actionError}</DetailPaneNotice>}
       {!readAvailable && (
-        <DetailPaneNotice severity="info" density="compact" title="Approval Hooks unavailable">
-          This instance cannot read approval-hook configuration.
+        <DetailPaneNotice severity="info" density="compact" title="Request Hooks unavailable">
+          This instance cannot read request-hook configuration.
         </DetailPaneNotice>
       )}
       {readAvailable && changesUnavailable && (
         <DetailPaneNotice severity="info" density="compact" title="Approval-hook changes unavailable">
-          This instance can read approval hooks, but cannot change their configuration.
+          This instance can read request hooks, but cannot change their configuration.
         </DetailPaneNotice>
       )}
 
@@ -1972,24 +1972,22 @@ export function AuthHooksPanel({
             />
           </div>
           <div className="auth-hooks-panel__form-row" data-settings-searchable>
-            <label>Approval type</label>
+            <label>Request kind</label>
             <NativeSelect
               value={formType}
               onChange={(e) => setFormType((e.target as HTMLSelectElement).value as AuthRequestType)}
               disabled={!formChangesAllowed}
-              aria-label="Approval type"
+              aria-label="Request kind"
             >
-              <option value="merge">Merge</option>
-              <option value="force-push">Force Push</option>
-              <option value="branch-delete">Branch Delete</option>
-              <option value="config-change">Config Change</option>
-              <option value="data-delete">Data Delete</option>
+              {(['merge', 'force-push', 'branch-delete', 'config-change', 'data-delete'] as const).map((kind) => (
+                <option key={kind} value={kind}>{requestKindName(kind)}</option>
+              ))}
             </NativeSelect>
           </div>
           <div className="auth-hooks-panel__form-row" data-settings-searchable>
             <label>Command</label>
             <textarea
-              placeholder="Shell command to run after approval action"
+              placeholder="Shell command to run after the request executes"
               value={formCommand}
               rows={3}
               onChange={(e) => setFormCommand((e.target as HTMLTextAreaElement).value)}
@@ -2018,8 +2016,8 @@ export function AuthHooksPanel({
                   className="auth-hooks-panel__add-button auth-hooks-panel__add-button--commit"
                   onClick={() => void handleCreate()}
                   disabled={!formChangesAllowed || !formRepo.trim() || !formCommand.trim()}
-                  aria-label="Create approval hook"
-                  title="Create approval hook"
+                  aria-label="Create request hook"
+                  title="Create request hook"
                 >
                   <Icon name="addHook" size={16} />
                 </button>
@@ -2033,7 +2031,7 @@ export function AuthHooksPanel({
       )}
 
       {!readAvailable ? (
-        <div className="auth-hooks-panel__empty">Approval hooks are unavailable in this instance.</div>
+        <div className="auth-hooks-panel__empty">Request hooks are unavailable in this instance.</div>
       ) : loading ? (
         <div className="auth-hooks-panel__empty">Loading hooks...</div>
       ) : loadError ? null : hooks.length === 0 ? (
@@ -2131,7 +2129,7 @@ export function AuthQueueView({
   retainFinalizedSelection = true,
 }: AuthQueueViewProps): JSX.Element {
   const reviewNavigation = useAuthReviewNavigation(reviewRouteParams, reviewRouteActive);
-  const routeResolution = useEntityRoute('auth', entityRef);
+  const routeResolution = useEntityRoute('request', entityRef);
   const initialRequestId = routeResolution.status === 'resolved' && typeof routeResolution.entity.id === 'string'
     ? routeResolution.entity.id : undefined;
   const [authSearch, setAuthSearch] = useState('');
@@ -2175,6 +2173,9 @@ export function AuthQueueView({
   const [retainedFinalizedId, setRetainedFinalizedId] = useState<string | null>(() => (
     typeof sessionStorage === 'undefined' ? null : sessionStorage.getItem(RETAINED_FINALIZED_AUTH_KEY)
   ));
+  // The id being retained, visible to the auto-select effect in the same commit
+  // as its finalization, before the retained state renders and lists the row.
+  const retainingIdRef = useRef<string | null>(retainedFinalizedId);
 
   const clearRetainedFinalized = useCallback(() => {
     if (retainedFinalizedId) {
@@ -2186,6 +2187,7 @@ export function AuthQueueView({
       });
     }
     setRetainedFinalizedId(null);
+    retainingIdRef.current = null;
     if (typeof sessionStorage !== 'undefined') sessionStorage.removeItem(RETAINED_FINALIZED_AUTH_KEY);
   }, [retainedFinalizedId]);
 
@@ -2249,6 +2251,7 @@ export function AuthQueueView({
         });
 
         if (retainFinalizedSelection && selectedId === id) {
+          retainingIdRef.current = id;
           setRetainedFinalizedId(id);
           if (typeof sessionStorage !== 'undefined') sessionStorage.setItem(RETAINED_FINALIZED_AUTH_KEY, id);
           continue;
@@ -2327,8 +2330,11 @@ export function AuthQueueView({
       .sort((a, b) => getResolvedAtMs(b) - getResolvedAtMs(a));
   }, [queue, historyQueue, recentlyResolved, activeIds]);
 
+  // Requests waiting for approval come first, so the list opens as the approvals queue.
   const orderedActiveQueue = useMemo(
-    () => [...activeQueue].sort((a, b) => (getCreatedAtMs(b) ?? 0) - (getCreatedAtMs(a) ?? 0)),
+    () => [...activeQueue].sort((a, b) =>
+      Number(getAuthStatus(b) === 'pending') - Number(getAuthStatus(a) === 'pending')
+      || (getCreatedAtMs(b) ?? 0) - (getCreatedAtMs(a) ?? 0)),
     [activeQueue],
   );
 
@@ -2550,7 +2556,7 @@ export function AuthQueueView({
 
   const queueRows = useMemo(() => [...queue, ...(historyQueue ?? [])], [queue, historyQueue]);
   const authQuery = useEntityQuery(APPROVAL_DECLARATION, authSearch, queueRows, projectLabel);
-  const filterMode = authQuery.filter.values.queue?.[0] ?? 'active';
+  const filterMode = authQuery.filter.values.queue?.[0] ?? 'all';
 
   // The queue chooses the source list, which keeps recently resolved requests in the active queue for a while.
   const sidebarItems = useMemo((): AuthRequest[] => {
@@ -2582,7 +2588,7 @@ export function AuthQueueView({
   }, [authQuery.filter, authQuery.model, sidebarItems]);
 
   const searchingApprovals = Boolean(authQuery.filter.text.trim());
-  const fold = useSidebarFold('auth', searchingApprovals);
+  const fold = useSidebarFold('requests', searchingApprovals);
   const arrangement = useSidebarArrangement<AuthRequest>({
     view: 'approvals',
     declaration: APPROVAL_DECLARATION,
@@ -2595,7 +2601,7 @@ export function AuthQueueView({
   });
 
   // Find the selected request from whichever loaded list contains it. The
-  // selection is always a full id: an `/auth/<ref>` path resolves to one first.
+  // selection is always a full id: an `/request/<ref>` path resolves to one first.
   const selectedListRequest = useMemo((): AuthRequest | null => {
     if (!selectedId) return null;
     return (
@@ -2759,6 +2765,7 @@ export function AuthQueueView({
     if (deepLinkRef.current.selection || (entityRef && !initialRequestId)) return;
     if (
       selectedId &&
+      !(selectedId === retainingIdRef.current && retainedFinalizedId !== selectedId) &&
       filteredSidebarItems.length === 0
     ) {
       // Sidebar is now empty — clear the orphaned selection.
@@ -2768,6 +2775,7 @@ export function AuthQueueView({
     }
     if (
       selectedId &&
+      !(selectedId === retainingIdRef.current && retainedFinalizedId !== selectedId) &&
       !filteredSidebarItems.some((item) => getAuthId(item) === selectedId)
     ) {
       // Selected item no longer in the filtered list — promote first item.
@@ -2885,17 +2893,17 @@ export function AuthQueueView({
   return (
     <div className="auth-sidebar-layout">
       <ViewSidebar
-        {...VIEW_SIDEBAR_GEOMETRY.auth}
+        {...VIEW_SIDEBAR_GEOMETRY.requests}
         className="auth-sidebar"
-        ariaLabel="Approval requests"
+        ariaLabel="Requests"
         hidden={sidebarHidden}
         header={
           <SidebarSearchFilterHeader
             value={authSearch}
             onValueChange={(value) => { releaseDeepLink(); setAuthSearch(value); }}
-            placeholder="Search approval requests..."
-            searchAriaLabel="Search approval requests"
-            clearAriaLabel="Clear auth search"
+            placeholder="Search requests..."
+            searchAriaLabel="Search requests"
+            clearAriaLabel="Clear request search"
             inputType="text"
             onBlurWithin={(event) => {
                 if (!event.currentTarget.contains(event.relatedTarget as Node | null)) {
@@ -2904,8 +2912,8 @@ export function AuthQueueView({
               }}
             complete={authQuery.complete}
             filterTrigger={{
-              ariaLabel: 'Advanced approval filters',
-              title: 'Advanced approval filters',
+              ariaLabel: 'Advanced request filters',
+              title: 'Advanced request filters',
               open: filterMenuOpen,
               count: entityFilterCount(authQuery, arrangement.sort),
               onToggle: () => setFilterMenuOpen((prev) => !prev),
@@ -2913,7 +2921,7 @@ export function AuthQueueView({
             panel={filterMenuOpen ? {
               id: 'auth-filter-panel',
               variant: 'popover',
-              ariaLabel: 'Approval filter and sort controls',
+              ariaLabel: 'Request filter and sort controls',
               onDismiss: () => setFilterMenuOpen(false),
               children: (
                 <EntityFilterMenu
@@ -2929,7 +2937,7 @@ export function AuthQueueView({
         }
       >
         <SidebarArrangedList
-          ariaLabel="Approval requests"
+          ariaLabel="Requests"
           selectedId={selectedId}
           onSelect={(request) => handleSelect(getAuthId(request))}
           arrangement={arrangement}
@@ -2954,14 +2962,14 @@ export function AuthQueueView({
         style={{ position: 'relative' }}
       >
         {isUnopenedEntityRoute(routeResolution) && (routeResolution.status !== 'resolving' || !selectedRequest) ? (
-          <EntityRouteState kind="auth" resolution={routeResolution} />
+          <EntityRouteState kind="request" resolution={routeResolution} />
         ) : !selectedRequest ? (
           <div className="auth-detail__empty">
             <p className="text-muted">
               {selectedId && selectedNotFound
-                ? `Approval request ${selectedId.slice(0, 8)} was not found — it may have been deleted or expired.`
+                ? `Request ${selectedId.slice(0, 8)} was not found — it may have been deleted or expired.`
                 : selectedId && selectedFetchFailed
-                  ? `Failed to load approval request ${selectedId.slice(0, 8)} — the daemon may be unavailable.`
+                  ? `Failed to load request ${selectedId.slice(0, 8)} — the daemon may be unavailable.`
                   : selectedId && !selectedListRequest
                     ? 'Loading request…'
                     : 'No requests in this view'}
@@ -3014,8 +3022,8 @@ export function AuthQueueView({
                         Retry
                       </button>
                       <ContextualAction
-                        aria-label="Dismiss auth error"
-                        title="Dismiss auth error"
+                        aria-label="Dismiss request error"
+                        title="Dismiss request error"
                         onClick={() => clearActionError(id)}
                       >
                         <Icon name="dismiss" /></ContextualAction>

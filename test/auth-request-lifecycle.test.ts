@@ -129,7 +129,7 @@ describe("auth request immutable lifecycle", () => {
       const response = await invoke("GET", `/api/auth/request/${id}/review/returned`);
       expect(response.status, JSON.stringify(response.body)).toBe(200);
       const rpc = fileRpc(request => ({ status: response.status, body: response.body }));
-      try { return await runCli(["auth", "review", "show", id.slice(0, 8)], { env: rpc.env }); }
+      try { return await runCli(["request", "review", "show", id.slice(0, 8)], { env: rpc.env }); }
       finally { await rpc.responder.stop(); }
     };
     const context = { provider: "claude", agent_id: "review-requester", session_id: "review-requester" };
@@ -138,7 +138,7 @@ describe("auth request immutable lifecycle", () => {
       const ambient_identity = typeof signal === "string" ? normalizeAmbientProviderIdentity(JSON.parse(signal)) : null;
       return agentRouter.invoke({ method, url, body, ambient_identity });
     });
-    const requestCommand = (args: string[]) => runCli(["auth", "review", ...args], {
+    const requestCommand = (args: string[]) => runCli(["request", "review", ...args], {
       env: { ...agentCli.env, MANDIBLE_EXECUTION_CONTEXT: JSON.stringify(context), MANDIBLE_NO_KEYCHAIN_TOKEN: "1" },
     });
 
@@ -293,7 +293,7 @@ describe("auth request immutable lifecycle", () => {
       expect(emptyCli.stdout).toContain("No comments");
       expect(emptyCli.stdout).toContain("Review notice undelivered");
       const notices = queue.notices!.collect({ provider: "claude", session_id: "review-requester" });
-      expect(notices.map(notice => notice.text).join("\n")).toContain(`mandible auth review show ${unbound.id.slice(0, 8)}`);
+      expect(notices.map(notice => notice.text).join("\n")).toContain(`mandible request review show ${unbound.id.slice(0, 8)}`);
       queue.notices!.delivered(notices.map(notice => notice.id));
       queue.assumeRequestResponsibility(unbound.id, { kind: "user", user_id: operator.id }, "Take responsibility", 2, 0);
       const durable = await invoke("GET", `${unboundUrl}/review/returned`);

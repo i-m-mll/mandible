@@ -74,7 +74,7 @@ it("retries a failed hook through the CLI and real route without replaying the m
     });
     const port = (server.address() as { port: number }).port;
     const run = (...args: string[]) => new Promise<{ code: number | null; stdout: string; stderr: string }>((resolve, reject) => {
-      const child = spawn("zsh", ["bin/mandible", "auth", "retry-convergence", requestId, ...args], {
+      const child = spawn("zsh", ["bin/mandible", "request", "retry-convergence", requestId, ...args], {
         cwd: process.cwd(), timeout: 15_000,
         env: { ...process.env, MANDIBLE_BASE: `http://127.0.0.1:${port}`, MANDIBLE_TOKEN: token,
           MANDIBLE_HTTP_RETRIES: "3", MANDIBLE_NO_KEYCHAIN_TOKEN: "1" },
@@ -117,7 +117,7 @@ it("retries a failed hook through the CLI and real route without replaying the m
     const unconfirmed = await run();
     expect(unconfirmed.code).toBe(1);
     expect(unconfirmed.stderr).toContain("outcome unconfirmed");
-    expect(unconfirmed.stderr).toContain(`mandible auth show ${requestId}`);
+    expect(unconfirmed.stderr).toContain(`mandible request show ${requestId}`);
     expect(unconfirmed.stdout).not.toContain("complete");
     expect(posts).toBe(postsBeforeDisconnect + 1);
     expect(executor.mock.calls.length).toBe(mergeExecutions);

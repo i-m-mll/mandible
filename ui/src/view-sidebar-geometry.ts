@@ -2,8 +2,6 @@ import type { ViewTab } from '../../src/app-routes';
 
 export type ViewSidebarGeometry = {
   storageKey: string;
-  /** A key this route's width was once stored under, moved to `storageKey` on first read. */
-  retiredStorageKey?: string;
   defaultWidth: number;
   minWidth: number;
 };
@@ -13,7 +11,7 @@ export type ViewSidebarGeometry = {
  * Storage keys and defaults preserve each route's existing persisted state.
  */
 export const VIEW_SIDEBAR_GEOMETRY = {
-  auth: { storageKey: 'sidebar-width:auth', defaultWidth: 320, minWidth: 190 },
+  requests: { storageKey: 'sidebar-width:requests', defaultWidth: 320, minWidth: 190 },
   artifacts: { storageKey: 'sidebar-width:artifacts', defaultWidth: 320, minWidth: 240 },
   briefing: { storageKey: 'sidebar-width:briefing', defaultWidth: 360, minWidth: 230 },
   console: { storageKey: 'sidebar-width:conversations', defaultWidth: 320, minWidth: 190 },
@@ -23,7 +21,7 @@ export const VIEW_SIDEBAR_GEOMETRY = {
   tasks: { storageKey: 'sidebar-width:tasks', defaultWidth: 340, minWidth: 240 },
   notifications: { storageKey: 'sidebar-width:notifications', defaultWidth: 340, minWidth: 240 },
   timeline: { storageKey: 'mandible_timeline_sidebar_width:v1', defaultWidth: 320, minWidth: 260 },
-  projects: { storageKey: 'sidebar-width:projects', retiredStorageKey: 'sidebar-width:work', defaultWidth: 340, minWidth: 280 },
+  projects: { storageKey: 'sidebar-width:projects', defaultWidth: 340, minWidth: 280 },
 } as const satisfies Partial<Record<ViewTab, ViewSidebarGeometry>>;
 
 export type ViewSidebarRoute = keyof typeof VIEW_SIDEBAR_GEOMETRY;
@@ -36,18 +34,10 @@ export function viewSidebarGeometryForRoute(tab: ViewTab | null): ViewSidebarGeo
     : null;
 }
 
-function carryOverStoredWidth(from: string, to: string): void {
-  const retired = localStorage.getItem(from);
-  if (retired === null) return;
-  if (localStorage.getItem(to) === null) localStorage.setItem(to, retired);
-  localStorage.removeItem(from);
-}
-
 export function readInitialViewSidebarWidth(
   geometry: ViewSidebarGeometry,
 ): number {
   if (typeof localStorage !== 'undefined' && typeof localStorage.getItem === 'function') {
-    if (geometry.retiredStorageKey) carryOverStoredWidth(geometry.retiredStorageKey, geometry.storageKey);
     const stored = localStorage.getItem(geometry.storageKey);
     if (stored) {
       const parsed = parseInt(stored, 10);

@@ -62,7 +62,7 @@ export function bindAuthPublication(db: Db, request: AuthRequest, id: string): v
   return mutateSpaceRecord(db, "space_publications", id, publication.space_id, () => {
     assertAuthPublication(db, request, id);
     const row = db.prepare("SELECT auth_request_id,state FROM space_publications WHERE id=?").get(id) as { auth_request_id: string | null; state: string };
-    if (row.auth_request_id && row.auth_request_id !== request.supersedes_request_id) throw new Error("Publication already has an auth request; inspect it before preparing another publication.");
+    if (row.auth_request_id && row.auth_request_id !== request.supersedes_request_id) throw new Error("Publication already has a request; inspect it before preparing another publication.");
     const result = db.prepare("UPDATE space_publications SET auth_request_id=?,state='submitted' WHERE id=? AND auth_request_id IS ? AND state=?").run(request.id,id,row.auth_request_id,row.state);
     if (result.changes !== 1) throw new Error("Publication binding changed; inspect it before preparing another publication.");
   });

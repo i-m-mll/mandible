@@ -36,7 +36,7 @@ Mandible is an operations manager for AI agents. It consists of:
 
 | Part | What it does |
 |---|---|
-| Daemon (`src/`) | A Bun process serving the HTTP API, Server-Sent Events, WebSocket terminal I/O, and the app from one port. It runs ingestion, the auth queue, the work-unit reconciler, the session reaper, reminders, and backups. |
+| Daemon (`src/`) | A Bun process serving the HTTP API, Server-Sent Events, WebSocket terminal I/O, and the app from one port. It runs ingestion, the approvals queue, the work-unit reconciler, the session reaper, reminders, and backups. |
 | CLI (`bin/mandible`, `cli/`) | Shell scripts over the daemon API. Local calls use the owner-only Unix socket `~/.cache/mandible/local-api/production.sock`. A sandboxed agent with no loopback access sets `MANDIBLE_BASE=file:///path/to/spool` instead: the daemon watches the spool under `~/.cache/mandible/agent-rpc/`, answers request files in place, and serves ledger reads and writes, auth submission and listing, and work-unit mutation over it, never approval, merge, or admin routes. |
 | App (`ui/`, `src-tauri/`) | A React single-page app served by the daemon at `https://app.mandible.localhost:19420`, optionally wrapped in a Tauri macOS window that also controls the launchd services. |
 | Hooks (`hooks/`) | Claude Code lifecycle hook scripts that attach a process to its session, and a Git `reference-transaction` guard for protected branches. |
@@ -45,7 +45,7 @@ The daemon's loopback backend port is `29420`; browsers and the desktop reach it
 
 ## The ledger
 
-Entities are referenced by short id with a kind prefix, as in `issue:58e452e`, `auth:bb4c211`, or `artifact-version:1a2b3c4d`. In authored Markdown, `[issue:<id>]`, `[issue:<id>#<n>]`, `[auth:<id>]`, `[briefing:<id>]`, and the artifact forms resolve to links; only `[issue:...]` references are recorded as relationships. Every entity has a web link, `https://app.mandible.localhost:19420/<kind>/<ref>`; the same link with `/r` before the kind hands that path to the desktop app.
+Entities are referenced by short id with a kind prefix, as in `issue:58e452e`, `request:bb4c211`, or `artifact-version:1a2b3c4d`. In authored Markdown, `[issue:<id>]`, `[issue:<id>#<n>]`, `[request:<id>]`, `[briefing:<id>]`, and the artifact forms resolve to links; only `[issue:...]` references are recorded as relationships. Every entity has a web link, `https://app.mandible.localhost:19420/<kind>/<ref>`; the same link with `/r` before the kind hands that path to the desktop app.
 
 ### Issues
 
@@ -75,12 +75,12 @@ The worktree tool is policy, not Mandible, but the reference flow is `wt new fea
 
 ### Approvals
 
-An approval request (auth request) is how an agent asks for an operation it may not perform itself: a merge into a protected branch, or an explicit command reviewed under one of the types `force-push`, `branch-delete`, `config-change`, `data-delete`. Submission is asynchronous and never runs the operation. The operator commits staged changes onto a protected branch directly with `mandible commit -m <message>`, recorded as a `commit` request; see [Approvals and the Touch ID gate](docs/approvals.md).
+A request (request) is how an agent asks for an operation it may not perform itself: a merge into a protected branch, or an explicit command reviewed under one of the types `force-push`, `branch-delete`, `config-change`, `data-delete`. Submission is asynchronous and never runs the operation. The operator commits staged changes onto a protected branch directly with `mandible commit -m <message>`, recorded as a `commit` request; see [Approvals and the Touch ID gate](docs/approvals.md).
 
 ```bash
-mandible auth list --head feature/x                       # find an existing request first
-mandible auth check --branch feature/x --repo <repo>      # clean against the target and the queue?
-mandible auth request feature/x --title 'Merge feature/x: outcome' \
+mandible request list --head feature/x                       # find an existing request first
+mandible request check --branch feature/x --repo <repo>      # clean against the target and the queue?
+mandible request merge feature/x --title 'Merge feature/x: outcome' \
   --closes-issue <id> --message-file change.md \
   --verification 'bun run test passes'
 ```
@@ -95,7 +95,7 @@ Pending requests can be withdrawn by their requester or atomically superseded by
 
 #### Approval hooks and convergence
 
-Operator-registered hooks run after a successful operation, matched by repository pattern and request type, in a scrubbed allowlist environment. Each execution is recorded before it starts with the exact command bytes, retried up to three times, and never reruns the merge. A request therefore reports convergence as `complete`, `pending`, or `failed`; a failed required hook withholds the deferred issue closures until it succeeds. Registering a hook needs the `change_settings` capability. See [Auth queue](docs/features/auth-queue.mdx) and [Approvals end to end](docs/guides/auth-workflow.mdx).
+Operator-registered hooks run after a successful operation, matched by repository pattern and request type, in a scrubbed allowlist environment. Each execution is recorded before it starts with the exact command bytes, retried up to three times, and never reruns the merge. A request therefore reports convergence as `complete`, `pending`, or `failed`; a failed required hook withholds the deferred issue closures until it succeeds. Registering a hook needs the `change_settings` capability. See [Approvals queue](docs/features/auth-queue.mdx) and [Approvals end to end](docs/guides/auth-workflow.mdx).
 
 #### The branch guard
 
@@ -125,7 +125,7 @@ A briefing presents one artifact version for review. The operator selects text, 
 The daemon watches `~/.claude/projects/` and `~/.codex/sessions/`, parses each transcript into typed blocks, and stores them compressed. The provider's file remains the veridical record; `mandible logs inspect` reads it directly, and `mandible conversations` reads the index.
 
 ```bash
-mandible conversations search "auth request" --provider claude --since 7d
+mandible conversations search "request" --provider claude --since 7d
 mandible conversations show <id|session-id> --blocks
 mandible conversations star <ref>; mandible conversations tag add <ref> <tag>
 mandible conversations comment <ref> -m 'note'

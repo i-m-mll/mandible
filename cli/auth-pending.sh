@@ -1,4 +1,4 @@
-# Sourced helpers for a requester settling its own pending auth request.
+# Sourced helpers for a requester settling its own pending request.
 # Requires api.sh.
 
 auth_request_state() {

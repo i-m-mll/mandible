@@ -63,7 +63,7 @@ that have only the spool mount and no usable CLI copy.
 - Cowork cannot reach `127.0.0.1:19420`; use `MANDIBLE_BASE=file://...`.
 - Do not mutate `.git` through mounted directories. Branch creation, worktree
   operations, commits, ref updates, and lockfile cleanup must happen host-side.
-- Auth request submission is allowed through file-RPC, but approval and merge
+- Request submission is allowed through file-RPC, but approval and merge
   execution remain user actions in Mandible.
 - Do not blind-retry writes after a timeout or nonzero exit. Verify first with
   `issue report`, `comment show`, `auth list`, or an artifact lookup.
@@ -75,7 +75,7 @@ that have only the spool mount and no usable CLI copy.
 The file transport allows issue, artifact, conversation-index, repo-listing,
 daemon-indexed log, and auth-submission routes needed for agent coordination.
 It denies approval, merge, admin, and configuration routes. A Cowork session may
-prepare or submit an auth request only after the branch exists with host-side
+prepare or submit a request only after the branch exists with host-side
 commits; the user still approves with their normal Mandible workflow.
 
 ## Distributed Install State

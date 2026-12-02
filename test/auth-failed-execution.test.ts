@@ -83,8 +83,8 @@ describe("failed auth execution", () => {
     const short = request.id.slice(0, 8);
 
     const [show, list] = await Promise.all([
-      runCli(["auth", "show", short], { env: stub.env }),
-      runCli(["auth", "list"], { env: stub.env }),
+      runCli(["request", "show", short], { env: stub.env }),
+      runCli(["request", "list"], { env: stub.env }),
     ]);
     expect(show.status, show.stderr).toBe(0);
     expect(show.stdout).toContain(`${short} [failed] Signed commit`);
@@ -96,7 +96,7 @@ describe("failed auth execution", () => {
     expect(list.stdout).toContain(`failed: ${REASON}`);
 
     phase = "completed";
-    const history = await runCli(["auth", "show", short], { env: stub.env });
+    const history = await runCli(["request", "show", short], { env: stub.env });
     expect(history.status, history.stderr).toBe(0);
     expect(history.stdout).toContain(`${short} [completed] Signed commit`);
     expect(history.stdout).not.toContain("retry:");

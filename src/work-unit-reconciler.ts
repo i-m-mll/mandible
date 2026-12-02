@@ -13,7 +13,7 @@ import type { WorkUnitSessionResolver } from "./work-unit-utils.js";
 import { listLocalBranches } from "./repo-scanner.js";
 
 /**
- * Result of looking for an auth request that explains a missing branch.
+ * Result of looking for a request that explains a missing branch.
  * `none` is a proven absence; `unknown` is a failed lookup. Only `none` may
  * abandon a work unit.
  */
@@ -279,7 +279,7 @@ export class WorkUnitReconciler {
   }
 
   /**
-   * Whether an auth request in flight explains this work unit's missing branch.
+   * Whether a request in flight explains this work unit's missing branch.
    *
    * Three outcomes, not two. The caller ABANDONS a committed work unit when no
    * request matches, so "the query failed" and "no request matches" must not

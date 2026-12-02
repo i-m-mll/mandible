@@ -91,7 +91,7 @@ line or block islands.
 ## Out Of Scope
 
 - No C11/C12 storage or grammar changes.
-- No protected-branch merge, push, auth request, or integration preview merge.
+- No protected-branch merge, push, request, or integration preview merge.
 - No direct ForumMagnum code copying.
 - No full Markdown WYSIWYG system beyond heading-line and inline-reference
   source/display switching needed for this issue.

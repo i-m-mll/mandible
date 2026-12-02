@@ -21,8 +21,7 @@ let homeDir = "";
  * the message themselves.
  */
 function withChangeMessage(args: string[]): string[] {
-  const typeIndex = args.indexOf("--type");
-  if (args[0] !== "auth" || args[1] !== "request" || (typeIndex >= 0 && args[typeIndex + 1] !== "merge")) return args;
+  if (args[0] !== "request" || args[1] !== "merge") return args;
   if (["--message", "--message-file", "--verification"].some((flag) => args.includes(flag))) return args;
   return [...args, ...MERGE_CHANGE_MESSAGE_FLAGS];
 }
@@ -203,7 +202,7 @@ describe("action-specific request preparation", () => {
   it("omits an unspecified prerequisite set on supersession so the daemon inherits it", async () => {
     const server = await listenForAuthRequest();
     try {
-      const result = await runAsync(["auth", "request", "--type", "config-change", "--command", "echo reviewed",
+      const result = await runAsync(["request", "config-change", "--command", "echo reviewed",
         "--repo", "example", "--cwd", tempDir, "--title", "Settings", "--issue", "settings123",
         "--message", "Apply reviewed settings.", "--supersedes", "prior123", "--expected-revision", "1",
         "--expected-custody-generation", "1"], tempDir, { MANDIBLE_BASE: `http://127.0.0.1:${server.port}` });
@@ -219,7 +218,7 @@ describe("action-specific request preparation", () => {
     const command = "printf '%s\\n' 'reviewed $value `literal`' > should-not-exist";
     try {
       const result = await runAsync([
-        "auth", "request", "--type", "config-change", "--command", command,
+        "request", "config-change", "--command", command,
         "--cwd", ".", "--repo", "example", "--title", "Apply reviewed settings",
         "--issue", "settings123", "--message", "Apply the reviewed settings without changing application data.",
         "--depends-on", "source123", "--depends-on", "validation123",
@@ -242,13 +241,30 @@ describe("action-specific request preparation", () => {
     }
   });
 
-  it.each([
-    { args: ["--type", "data-delete"], error: "requires an explicit non-empty --command" },
-    { args: ["--type", "merge", "feature/demo", "--command", "echo override"], error: "--command cannot override a merge" },
-  ])("refuses ambiguous operation inputs: $error", async ({ args }) => {
+  it.each(["force-push", "branch-delete", "config-change", "data-delete"])("submits a %s request through its own verb", async (kind) => {
     const server = await listenForAuthRequest();
     try {
-      const result = await runAsync(["auth", "request", ...args, "--title", "Review", "--issue", "example"], tempDir, {
+      const result = await runAsync(["request", kind, "--command", "echo reviewed", "--cwd", ".", "--repo", "example",
+        "--title", "Review", "--issue", "example", "--message", "Run the reviewed command."], tempDir, {
+        MANDIBLE_BASE: `http://127.0.0.1:${server.port}`,
+      });
+      expect(result.status, result.stderr).toBe(0);
+      expect(server.bodies).toHaveLength(1);
+      expect(server.bodies[0]).toMatchObject({ type: kind, command: "echo reviewed" });
+    } finally {
+      await server.close();
+    }
+  });
+
+  it.each([
+    { argv: ["request", "data-delete"], refused: "a command request without --command" },
+    { argv: ["request", "merge", "feature/demo", "--command", "echo override"], refused: "--command on a merge request" },
+    { argv: ["request", "merge", "feature/demo", "--type", "merge"], refused: "--type on a merge request" },
+    { argv: ["request", "config-change", "--type", "config-change", "--command", "echo x", "--cwd", ".", "--repo", "example"], refused: "--type on a command request" },
+  ])("refuses $refused", async ({ argv }) => {
+    const server = await listenForAuthRequest();
+    try {
+      const result = await runAsync([...argv, "--title", "Review", "--issue", "example", "--message", "Review it."], tempDir, {
         MANDIBLE_BASE: `http://127.0.0.1:${server.port}`,
       });
       expect(result.status).toBe(2);
@@ -259,9 +275,23 @@ describe("action-specific request preparation", () => {
     }
   });
 
+  it("refuses the retired `mandible auth` namespace without submitting", async () => {
+    const server = await listenForAuthRequest();
+    try {
+      const result = await runAsync(["auth", "request", "x", "--title", "Review", "--issue", "example"], tempDir, {
+        MANDIBLE_BASE: `http://127.0.0.1:${server.port}`,
+      });
+      expect(result.status).toBe(2);
+      expect(result.stderr).toContain("mandible request merge");
+      expect(server.urls).toEqual([]);
+    } finally {
+      await server.close();
+    }
+  });
+
   it("never executes a command when queue submission is unavailable", () => {
     const result = run([
-      "auth", "request", "--type", "data-delete", "--command", "touch should-not-exist",
+      "request", "data-delete", "--command", "touch should-not-exist",
       "--cwd", homeDir, "--repo", "example", "--title", "Review", "--issue", "example", "--message", "Delete the explicitly reviewed private fixture.",
     ]);
     expect(result.status).toBe(1);
@@ -274,7 +304,7 @@ describe("action-specific request preparation", () => {
 // projects, and the request carries the project key, not the directory name.
 describe("auth request repo context validation", () => {
   useGitRepo();
-  const merge = ["auth", "request", "feature/demo", "--title", "Merge feature/demo", "--issue", "bbb6c2e"];
+  const merge = ["request", "merge", "feature/demo", "--title", "Merge feature/demo", "--issue", "bbb6c2e"];
   const differentKey = { "/": "demo-key", "demo-key": "demo-key", "other-key": "other-key" };
 
   async function submit(args: string[]) {
@@ -303,7 +333,7 @@ describe("auth request repo context validation", () => {
     const { result, bodies, checkBodies } = await submit(["--repo", "other-key"]);
     expect(result.status).toBe(1);
     expect(result.stderr).toContain("is project 'demo-key', which does not match target repo 'other-key'");
-    expect(result.stderr).toContain("Run mandible auth request from the target repo worktree");
+    expect(result.stderr).toContain("Run mandible request merge from the target repo worktree");
     expect(checkBodies).toEqual([]);
     expect(bodies).toEqual([]);
   });
@@ -351,7 +381,7 @@ describe("auth request duplicate refusal", () => {
     fs.writeFileSync(narrativePath, narrative);
     try {
       const result = await runAsync([
-        "auth", "request", "feature/demo",
+        "request", "merge", "feature/demo",
         "--title", CALLER_TITLE,
         "--issue", "608d1db",
         "--narrative", narrativePath,
@@ -400,8 +430,8 @@ describe("auth request protected-root dirty policy", () => {
     fs.writeFileSync(path.join(tempDir, "tracked.txt"), "dirty\n", "utf8");
 
     const result = await request([
-      "auth",
       "request",
+      "merge",
       "feature/demo",
       "--title",
       "Merge feature/demo",
@@ -435,8 +465,8 @@ describe("auth request protected-root dirty policy", () => {
     fs.writeFileSync(path.join(tempDir, "untracked.txt"), "local\n", "utf8");
 
     const result = await request([
-      "auth",
       "request",
+      "merge",
       "feature/demo",
       "--title",
       "Merge feature/demo",
@@ -468,8 +498,8 @@ describe("auth request protected-root dirty policy", () => {
     fs.writeFileSync(path.join(tempDir, "untracked.txt"), "local\n", "utf8");
 
     const result = await request([
-      "auth",
       "request",
+      "merge",
       "feature/demo",
       "--title",
       "Merge feature/demo",
@@ -506,7 +536,7 @@ it("submits a merge into an unborn protected branch", async () => {
   git(["worktree", "add", "-q", worktree, "feature/first"]);
   const server = await listenForAuthRequest();
   try {
-    const result = await runAsync(["auth", "request", "feature/first", "--title", "First history", "--issue", "first123"],
+    const result = await runAsync(["request", "merge", "feature/first", "--title", "First history", "--issue", "first123"],
       worktree, { MANDIBLE_BASE: `http://127.0.0.1:${server.port}` });
     expect(result.status, result.stderr).toBe(0);
     expect(server.bodies).toHaveLength(1);
@@ -538,7 +568,7 @@ describe("auth request with a long worktree listing", () => {
     ].join("\n"), { mode: 0o755 });
     const server = await listenForAuthRequest();
     try {
-      const result = await runAsync(["auth", "request", "feature/demo", "--title", "Merge feature/demo", "--issue", "9904147"],
+      const result = await runAsync(["request", "merge", "feature/demo", "--title", "Merge feature/demo", "--issue", "9904147"],
         tempDir, { MANDIBLE_BASE: `http://127.0.0.1:${server.port}`, PATH: `${adapterDir}:${process.env.PATH}` });
       expect(result.status, result.stderr).toBe(0);
       expect(server.bodies).toHaveLength(1);
@@ -550,7 +580,7 @@ describe("auth request with a long worktree listing", () => {
 });
 
 // Issue 672154b — a merge into a target Mandible does not gate lands before
-// `mandible auth request` returns: Mandible returns the admitted candidate, the
+// `mandible request merge` returns: Mandible returns the admitted candidate, the
 // CLI makes the merge commit with the caller's Git configuration, and Mandible
 // lands it. A merge that does not land leaves no pending request behind.
 describe("auth request into an ungated target", () => {
@@ -619,7 +649,7 @@ describe("auth request into an ungated target", () => {
     await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
     const { port } = server.address() as { port: number };
     try {
-      const result = await runAsync(["auth", "request", "feature/demo", "--title", "Land the demo", "--issue", "672154b", ...args],
+      const result = await runAsync(["request", "merge", "feature/demo", "--title", "Land the demo", "--issue", "672154b", ...args],
         tempDir, { MANDIBLE_BASE: `http://127.0.0.1:${port}`, ...env });
       return { result, candidate, submitted, executed, executeBodies, withdrawn };
     } finally {
@@ -669,7 +699,7 @@ describe("auth request into an ungated target", () => {
     const { result, withdrawn } = await landing(() => ({ status: 409, body: { error: "main is protected", code: "approval_required" } }));
     expect(result.status, result.stderr).toBe(0);
     expect(withdrawn).toEqual([]);
-    expect(result.stdout).toContain("Awaiting approval");
+    expect(result.stdout).toContain("Waiting for approval");
   });
 
   it("only submits when approval is asked for", async () => {

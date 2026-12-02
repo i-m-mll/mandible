@@ -38,17 +38,17 @@ it("renders the approved notice text", () => {
   expect(renderNotice(report([
     ...kept.map((name) => branch(name, "kept", "not_merged")),
     branch("integration/mandible-iab-preview-20261102-282088f", "kept", "preview_in_use"),
-  ]), MAIN, "main")).toBe(`Mandible: auth a6e526bf merged as fdd818f8. Done: 18 issues closed, 16 branches and worktrees removed, 3 hooks passed.
+  ]), MAIN, "main")).toBe(`Mandible: merge request a6e526bf merged as fdd818f8. Done: 18 issues closed, 16 branches and worktrees removed, 3 hooks passed.
 Kept, commits not in main (8): ${kept.join(" ")}
 Kept, preview in use (1): integration/mandible-iab-preview-20261102-282088f
-More: mandible auth show a6e526bf`);
+More: mandible request show a6e526bf`);
   expect(renderNotice(report(Array.from({ length: 9 }, (_, i) => branch(`more/${i}`, "done", null))), MAIN, "main"))
-    .toBe("Mandible: auth a6e526bf merged as fdd818f8. All follow-ups done: 18 issues closed, 25 branches and worktrees removed, 3 hooks passed.");
+    .toBe("Mandible: merge request a6e526bf merged as fdd818f8. All follow-ups done: 18 issues closed, 25 branches and worktrees removed, 3 hooks passed.");
   const failed: OutcomeReport = { request_id: "0123456789", type: "command", status: "failed", merge_commit: null, reason: "exit 3", steps:
     Array.from({ length: 12 }, (_, i): OutcomeStep => ({ kind: "hook", hook_id: `h${i}`, required: true, state: "failed", reason: "timed out" })), left_open: [] };
-  expect(renderNotice(failed, { provider: "claude", agent_id: "a9", session_id: "s1" }, "main")).toBe(`Mandible: auth 01234567 failed: exit 3. (submitted by agent a9)
+  expect(renderNotice(failed, { provider: "claude", agent_id: "a9", session_id: "s1" }, "main")).toBe(`Mandible: command request 01234567 failed: exit 3. (submitted by agent a9)
 Failed, timed out (12): h0 h1 h2 h3 h4 h5 h6 h7 h8 h9 +2 more
-More: mandible auth show 01234567`);
+More: mandible request show 01234567`);
 });
 
 let db: Db;
@@ -70,7 +70,7 @@ const texts = (provider: "claude" | "codex", session: string) => queue.notices!.
 it("tells the root session of the responsible agent once, and only that session", async () => {
   const request = await submit("agent:claude:s1:a1");
   await queue.reject(request.id, "Not this week", { ...operator, user_id: user.id });
-  const line = `Mandible: auth ${request.id.slice(0, 8)} rejected: Not this week. (submitted by agent a1)`;
+  const line = `Mandible: command request ${request.id.slice(0, 8)} rejected: Not this week. (submitted by agent a1)`;
   expect(texts("claude", "a1")).toEqual([]);
   expect(texts("codex", "s1")).toEqual([]);
   expect(texts("claude", "s1")).toEqual([line]);
@@ -87,10 +87,10 @@ it("finds a Codex thread's root session from its recorded origin and follows a h
   const request = await withRequestOrigin({ provider: "codex", agent_id: "t2", session_id: "r2" }, () => submit("agent:codex:t2"));
   await queue.reject(request.id, "No", { ...operator, user_id: user.id });
   expect(texts("codex", "t2")).toEqual([]);
-  expect(texts("codex", "r2")).toEqual([`Mandible: auth ${request.id.slice(0, 8)} rejected: No. (submitted by agent t2)`]);
+  expect(texts("codex", "r2")).toEqual([`Mandible: command request ${request.id.slice(0, 8)} rejected: No. (submitted by agent t2)`]);
   queue.assumeRequestResponsibility(request.id, { kind: "agent", user_id: user.id, session_id: "agent:claude:s3:s3" }, "Hand off", 2, 0);
   expect(texts("codex", "r2")).toEqual([]);
-  expect(texts("claude", "s3")).toEqual([`Mandible: auth ${request.id.slice(0, 8)} rejected: No.`]);
+  expect(texts("claude", "s3")).toEqual([`Mandible: command request ${request.id.slice(0, 8)} rejected: No.`]);
 });
 
 it("tells a session nothing about the request it withdrew itself", async () => {
@@ -111,13 +111,13 @@ it("raises a second notice when the report changes after delivery, and only then
   log.raise(id, { kind: "change" });
   expect(deliver()).toEqual([]);
   log.raise(id, { kind: "transition", actor: null });
-  expect(deliver()).toEqual([`Mandible: auth ${id.slice(0, 8)} completed.\nPending (1): rebuild\nMore: mandible auth show ${id.slice(0, 8)}`]);
+  expect(deliver()).toEqual([`Mandible: command request ${id.slice(0, 8)} completed.\nPending (1): rebuild\nMore: mandible request show ${id.slice(0, 8)}`]);
   log.raise(id, { kind: "change" });
   expect(deliver()).toEqual([]);
   db.prepare("UPDATE auth_hook_executions SET state = 'complete' WHERE auth_request_id = ?").run(id);
   log.raise(id, { kind: "change" });
   log.raise(id, { kind: "change" });
-  expect(deliver()).toEqual([`Mandible: auth ${id.slice(0, 8)} completed. All follow-ups done: 1 hook passed.`]);
+  expect(deliver()).toEqual([`Mandible: command request ${id.slice(0, 8)} completed. All follow-ups done: 1 hook passed.`]);
   log.raise(id, { kind: "change" });
   expect(deliver()).toEqual([]);
 });
@@ -240,7 +240,7 @@ it("tells a Mandible-hosted Claude chat in process unless its settings already r
   const delivered: string[][] = [];
   const callers: NoticeCaller[] = [];
   const notices = {
-    collect: (caller: NoticeCaller) => { callers.push(caller); return caller.agent_id ? [] : [{ id: "n1", text: "Mandible: auth 01234567 expired." }]; },
+    collect: (caller: NoticeCaller) => { callers.push(caller); return caller.agent_id ? [] : [{ id: "n1", text: "Mandible: merge request 01234567 expired." }]; },
     delivered: (ids: readonly string[]) => { delivered.push([...ids]); },
   };
   const hooks = async () => {
@@ -258,7 +258,7 @@ it("tells a Mandible-hosted Claude chat in process unless its settings already r
     expect(callers).toEqual([{ provider: "claude", session_id: "s1", agent_id: "a1" }]);
     expect(delivered).toEqual([]);
     expect(await told!(prompt() as never, undefined, { signal }))
-      .toEqual({ hookSpecificOutput: { hookEventName: "UserPromptSubmit", additionalContext: "Mandible: auth 01234567 expired." } });
+      .toEqual({ hookSpecificOutput: { hookEventName: "UserPromptSubmit", additionalContext: "Mandible: merge request 01234567 expired." } });
     expect(delivered).toEqual([["n1"]]);
     fs.mkdirSync(path.join(cwd, ".claude"));
     fs.writeFileSync(path.join(cwd, ".claude", "settings.json"), JSON.stringify({ hooks: { UserPromptSubmit: [{ matcher: "", hooks: [{ type: "command", command: "mandible hook notices claude" }] }] } }));

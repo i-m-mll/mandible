@@ -18,7 +18,7 @@ function outdirArgument(argv) {
   return value;
 }
 const routeEntryPoints = {
-  auth: 'ui/src/views/auth.tsx',
+  requests: 'ui/src/views/auth.tsx',
   artifacts: 'ui/src/views/artifacts.tsx',
   notifications: 'ui/src/views/notifications.tsx',
   issues: 'ui/src/views/issues.tsx',

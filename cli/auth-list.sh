@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
-# mandible auth list: List active Mandible auth requests.
+# mandible request list: List active Mandible requests.
 #
-# Usage: mandible auth list [options]
+# Usage: mandible request list [options]
 source "$(cd "$(dirname "${BASH_SOURCE[0]:-$0}")" && pwd -P)/command-syntax.sh"
 
 set -u
@@ -19,14 +19,14 @@ status_filter=""
 type_filter=""
 
 usage() {
-  mandible_command_help auth list
+  mandible_command_help request list
 }
 
-binding=$(mandible_bind_main_arguments "auth.list" '{"json":{"option":"json","constant":"1"},"repo_filter":{"option":"repo"},"head_filter":{"option":"head"},"base_filter":{"option":"base"},"status_filter":{"option":"status"},"type_filter":{"option":"type"}}' "$@") || exit $?
+binding=$(mandible_bind_main_arguments "request.list" '{"json":{"option":"json","constant":"1"},"repo_filter":{"option":"repo"},"head_filter":{"option":"head"},"base_filter":{"option":"base"},"status_filter":{"option":"status"},"type_filter":{"option":"type"}}' "$@") || exit $?
 eval "$binding"
 
 if ! command -v jq >/dev/null 2>&1; then
-  printf '%s\n' "Error: jq is required for mandible auth list." >&2
+  printf '%s\n' "Error: jq is required for mandible request list." >&2
   exit 1
 fi
 

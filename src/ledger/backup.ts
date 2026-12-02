@@ -147,7 +147,7 @@ export const METADATA_BACKUP_TABLES = [
   // Every authorization of a change to the operator's trust set, with its signatures.
   "operator_trust_changes",
   // Reviewed-record audit chain for protected merges: the hashed lifecycle
-  // revisions of every auth request, the protected-base audit and candidate
+  // revisions of every request, the protected-base audit and candidate
   // acceptance each approval was judged against, and the immutable work-unit
   // custody receipts that authorize request mutation.
   "auth_request_lifecycle_events",

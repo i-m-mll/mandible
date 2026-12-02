@@ -15,7 +15,7 @@ it('returns a quoted review through the CLI and signs a separately frozen edit o
     const page = await browser.newPage();
     page.setDefaultTimeout(5000);
     const reviewLoaded = page.waitForResponse(response => response.request().method() === 'GET' && response.url().endsWith('/review'));
-    await page.goto(`${harness.base}/auth/${request.id.slice(0, 8)}`);
+    await page.goto(`${harness.base}/request/${request.id.slice(0, 8)}`);
     const reviewResponse = await reviewLoaded;
     expect(reviewResponse.ok(), await reviewResponse.text()).toBe(true);
 
@@ -49,7 +49,7 @@ it('returns a quoted review through the CLI and signs a separately frozen edit o
     expect(await page.getByRole('dialog').count()).toBe(0);
 
     const token = harness.auth.mintApiToken(requester.id).token;
-    const read = await harness.mandible(['auth', 'review', 'show', request.id.slice(0, 8), '--json'], { env: { MANDIBLE_TOKEN: token } }).done;
+    const read = await harness.mandible(['request', 'review', 'show', request.id.slice(0, 8), '--json'], { env: { MANDIBLE_TOKEN: token } }).done;
     expect(read.code, read.stderr).toBe(0);
     expect(JSON.parse(read.stdout)).toMatchObject({
       submission_id, status: 'returned',
@@ -61,7 +61,7 @@ it('returns a quoted review through the CLI and signs a separately frozen edit o
     const editableRequest = await harness.submit('feature/browser-approve', 'Approve the edited proposal', 'proposal.md',
       'Clarify the proposal.\n\n:::change{path="proposal.md"}\nProposed wording\n:::\n');
 
-    await page.goto(`${harness.base}/auth/${editableRequest.id.slice(0, 8)}`);
+    await page.goto(`${harness.base}/request/${editableRequest.id.slice(0, 8)}`);
     await page.getByRole('tab', { name: 'Diff', exact: true }).click();
     await page.getByRole('button', { name: 'File order', exact: true }).click();
     const proposal = page.locator('.document-comment-surface__text [aria-label="proposal.md after"]');

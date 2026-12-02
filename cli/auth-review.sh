@@ -16,7 +16,7 @@ case "$action" in
   reply) bindings='{"request":{"position":0},"comment":{"position":1},"message":{"option":"message"}}' ;;
   address) bindings='{"request":{"position":0},"comment":{"position":1}}' ;;
 esac
-binding=$(mandible_bind_main_arguments "auth.review.$action" "$bindings" "$@") || exit $?
+binding=$(mandible_bind_main_arguments "request.review.$action" "$bindings" "$@") || exit $?
 eval "$binding"
 
 if [[ "$action" == "approval" ]]; then

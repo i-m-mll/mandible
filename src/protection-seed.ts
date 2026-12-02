@@ -4,7 +4,7 @@ import type { Db } from "./db.js";
 
 /**
  * Issue c98cd80 — migration v274 keeps protection for each (project, branch)
- * that has at least one completed merge approval request into that branch.
+ * that has at least one completed merge request into that branch.
  *
  * `auth_requests` names no project, and many requests predate checkout moves
  * (their roots are gone) or record only a worktree as cwd. A request belongs

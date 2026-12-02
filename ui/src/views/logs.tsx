@@ -131,7 +131,7 @@ function updateRoute(filters: LogFilters): void {
 
 function logEntityHref(type: LogEntityFacetValue['type'], id: string, repoId?: string | null): string {
   if (type === 'issue') return issueRouteHref(id, repoId);
-  if (type === 'auth_request') return entityHref('auth', shortRouteId(id));
+  if (type === 'auth_request') return entityHref('request', shortRouteId(id));
   if (type === 'artifact') return artifactDetailHref(id);
   if (type === 'session') return viewHref('console', { session: id });
   return viewHref('graph', { focus: id });
@@ -305,7 +305,7 @@ function mergeLogEntries(current: LogEntry[], incoming: LogEntry[]): LogEntry[] 
 }
 
 function facetLabel(facet: LogEntityFacetValue): string {
-  if (facet.type === 'auth_request') return `auth:${facet.value}`;
+  if (facet.type === 'auth_request') return `request:${facet.value}`;
   return `${facet.type}:${facet.value}`;
 }
 

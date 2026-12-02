@@ -768,13 +768,13 @@ function resolveAuthRequestId(db: Db, authRequestRef: string): string {
   const ref = authRequestRef.trim();
   if (!ref) throw new BriefingStoreError("auth_request_ref must be nonblank");
   if (!tableExists(db, "auth_requests")) {
-    throw new BriefingStoreError("Auth request schema is unavailable", 409,
+    throw new BriefingStoreError("Request schema is unavailable", 409,
       "promotion_authorization_unavailable");
   }
   const resolved = resolveId(db, "auth_request", ref);
   if (resolved.ok) return resolved.id;
-  if (resolved.error === "ambiguous") throw new BriefingStoreError("Auth request reference is ambiguous", 409, "ambiguous_ref");
-  throw new BriefingStoreError("Auth request not found", 404, "not_found");
+  if (resolved.error === "ambiguous") throw new BriefingStoreError("Request reference is ambiguous", 409, "ambiguous_ref");
+  throw new BriefingStoreError("Request not found", 404, "not_found");
 }
 
 function requirePromotionAuthorization(
@@ -783,7 +783,7 @@ function requirePromotionAuthorization(
   input: { groupId: string; expectedBaseBundleId: string; proposalBundleId: string },
 ): void {
   if (!tableExists(db, "auth_request_actions")) {
-    throw new BriefingStoreError("Auth request action schema is unavailable", 409,
+    throw new BriefingStoreError("Request action schema is unavailable", 409,
       "promotion_authorization_unavailable");
   }
   const rows = db.prepare(
@@ -800,7 +800,7 @@ function requirePromotionAuthorization(
   });
   if (!exact) {
     throw new BriefingStoreError(
-      "Auth request does not authorize this exact Briefing group promotion",
+      "Request does not authorize this exact Briefing group promotion",
       409,
       "promotion_authorization_mismatch",
     );
@@ -817,14 +817,14 @@ function requireSuccessfulMergeConvergence(db: Db, authRequestId: string, mergeH
     status: string; type: string; exit_code: number | null; merge_head_sha: string | null;
   } | undefined;
   if (!request || request.status !== "completed" || request.type !== "merge" || request.exit_code !== 0) {
-    throw new BriefingStoreError("Auth request is not a completed successful merge", 409, "promotion_auth_not_successful");
+    throw new BriefingStoreError("Request is not a completed successful merge", 409, "promotion_auth_not_successful");
   }
   if (request.merge_head_sha?.toLowerCase() !== mergeHeadSha.toLowerCase()) {
-    throw new BriefingStoreError("Auth request merge head does not match the guarded transition", 409,
+    throw new BriefingStoreError("Request merge head does not match the guarded transition", 409,
       "promotion_merge_head_drift");
   }
   if (!tableExists(db, "auth_hook_executions")) {
-    throw new BriefingStoreError("Auth request convergence schema is unavailable", 409,
+    throw new BriefingStoreError("Request convergence schema is unavailable", 409,
       "promotion_convergence_unavailable");
   }
   const runs = db.prepare(
@@ -832,7 +832,7 @@ function requireSuccessfulMergeConvergence(db: Db, authRequestId: string, mergeH
   ).all(authRequestId) as Array<{ state: string; required: number }>;
   if (runs.some((run) => run.state === "pending" || run.state === "running")
       || runs.some((run) => run.required === 1 && run.state !== "complete")) {
-    throw new BriefingStoreError("Auth request convergence is not complete", 409,
+    throw new BriefingStoreError("Request convergence is not complete", 409,
       "promotion_convergence_incomplete");
   }
 }

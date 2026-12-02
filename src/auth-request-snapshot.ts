@@ -1,5 +1,5 @@
 /**
- * The canonical serialization of an auth request that lifecycle revisions hash.
+ * The canonical serialization of a request that lifecycle revisions hash.
  * Lifecycle compare-and-swap compares the latest revision's digest with this
  * serialization of the current row, so every writer of a revision, including
  * schema migrations, uses this one serializer.
@@ -115,7 +115,7 @@ export function authRequestSnapshot(db: Db, requestId: string, shape: AuthSnapsh
   const row = db.prepare(`SELECT ${columns.join(", ")} FROM auth_requests WHERE id = ?`).get(requestId) as
     | Record<string, unknown>
     | undefined;
-  if (!row) throw new Error(`Auth request '${requestId}' is missing.`);
+  if (!row) throw new Error(`Request '${requestId}' is missing.`);
   const request = Object.fromEntries(Object.entries(row).filter(([key, value]) => !OMITTED_WHEN_NULL.includes(key) || value !== null).map(([key, value]) => [
     key,
     key === "narrative" && typeof value === "string" ? { sha256: authSnapshotDigest(value) }

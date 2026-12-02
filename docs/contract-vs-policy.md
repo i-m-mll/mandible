@@ -8,7 +8,7 @@ policies can use; it should not require one user's conventions.
 
 The [interface contract](../cli/instructions-contract.md) is the source for
 Mandible's command and lifecycle behavior. It covers the ledger, work units,
-agent sessions, artifacts, approval requests, and available transports. The
+agent sessions, artifacts, requests, and available transports. The
 command registry supplies its command synopses. `mandible instructions install`
 exports the contract to configured targets; those destinations and any surrounding
 instructions are user policy.

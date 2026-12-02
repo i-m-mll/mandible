@@ -1,7 +1,7 @@
 /**
  * Issue 8ae6b5f — the protected-root dirty action.
  *
- * When `mandible auth request` finds the protected checkout dirty and an
+ * When `mandible request merge` finds the protected checkout dirty and an
  * explicit `--dirty-policy` (allow-untracked, stash, or branch-off) lets it
  * continue, the CLI sends the structured action it took. A merge request
  * stores it in `auth_requests.protected_root_dirty_action_json`: it says where

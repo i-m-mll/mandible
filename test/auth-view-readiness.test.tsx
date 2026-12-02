@@ -336,7 +336,7 @@ describe('Ungated merge requests', () => {
   it('shows a completed ungated merge in history without an approver or approval evidence', () => {
     show([], [{ ...ungated, status: 'completed', resolved_at: 2, approved_by_user_id: null, approver: null,
       merge_signature: { state: 'unverified', reason: 'signed by an agent key' } }]);
-    expect(screen.queryByLabelText('Approval attribution')).toBeNull();
+    expect(screen.queryByLabelText('Request attribution')).toBeNull();
     expect(screen.queryByRole('button', { name: /^Approve/ })).toBeNull();
   });
 });
@@ -715,7 +715,7 @@ for (const history of [false, true]) {
     const onSelectAuth = vi.fn();
     const props = { outputs: {}, selectedAuthId: 'req-1', entityRef: 'req-1', daemonReady: true, instance: authMainInstance,
       onNavigateRequest, onSelectAuth };
-    rememberEntityRoute('auth', 'req-1', { id: 'req-1' });
+    rememberEntityRoute('request', 'req-1', { id: 'req-1' });
     const view = render(<AuthQueueView {...props} queue={history ? [] : [request]} historyQueue={history ? [request] : []} />);
     const prerequisitesTab = () => screen.getByRole('tab', { name: 'Prerequisites' });
     expect(prerequisitesTab().textContent).toContain('1/5');

@@ -46,8 +46,8 @@ launchctl unsetenv BUN_OPTIONS
 kill -TERM <pid>
 ```
 
-If a merged request's convergence hook failed, `mandible auth retry-convergence
-<request>` executes that hook again without merging again. `mandible auth
+If a merged request's convergence hook failed, `mandible request retry-convergence
+<request>` executes that hook again without merging again. `mandible request
 handoff recover <request>` only verifies an already-live exact generation; it
 does not run a build or restart. Resolve service-definition drift through the
 lifecycle command before retrying. A held handoff lock must be resolved through
@@ -60,15 +60,15 @@ turns, event-loop stalls and required readings.
 ## Recover convergence after a repair
 
 After fixing a condition that caused a post-merge hook to fail, run
-`mandible auth retry-convergence <request> [--hook <id>] [--json]` to rerun
+`mandible request retry-convergence <request> [--hook <id>] [--json]` to rerun
 its snapshotted command without repeating the merge. `complete` confirms
 convergence; `pending` means the retry was admitted and is still running;
 `failed` exits nonzero. If the daemon disappears during a self-update, the
-outcome is unconfirmed. Inspect `mandible auth show <request>` once it returns
+outcome is unconfirmed. Inspect `mandible request show <request>` once it returns
 before deciding whether another explicit retry is needed. The CLI never
 reposts automatically.
 
-`mandible auth handoff recover <request>` is verification-only: use it when
+`mandible request handoff recover <request>` is verification-only: use it when
 the exact merged generation is already live. It observes that generation and
 settles the failed handoff without rerunning a hook, build, installer, restart
 or merge. A handoff that still needs repair must be repaired before recovery.
@@ -345,7 +345,7 @@ Cache eviction cannot reproduce main-instance startup recovery or maintenance.
 
 - A preview runs the code under test on a projected copy of production's data
   (conversations active in the last 7 days, starred, session-linked or
-  referenced), not its effects. The auth queue skips host work
+  referenced), not its effects. The approvals queue skips host work
   (`allowExternalEffects` is false), background maintenance is off, routes
   that need `process:external` (such as the Projects audit's git scan) refuse, and
   no live agents ingest into it. A stall that depends on any of these shows on

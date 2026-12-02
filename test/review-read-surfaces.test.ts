@@ -75,7 +75,7 @@ it("reports a returned request's attestation alike in auth review show and revie
   });
 
   expect((await verifyReviewSubmission(r.db, returned.submission_id))!.state).toBe("signed");
-  const shown = await run(["auth", "review", "show", request.id.slice(0, 8)]);
+  const shown = await run(["request", "review", "show", request.id.slice(0, 8)]);
   expect(shown.code, shown.stderr).toBe(0);
   expect(shown.stdout).toContain("Signed by the approval key");
   const verified = await run(["review", "verify", returned.submission_id]);

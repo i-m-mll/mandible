@@ -28,7 +28,7 @@ describe("reminder CLI", () => {
     const cases: Array<[string[], string]> = [
       [["--at", "2026-08-15T12:00:00Z"], "--idempotency-key"],
       [["--idempotency-key", "review-20", "--at", "2026-08-15T12:00:00Z", "--issue-closed", "54a7bda"], "Arguments do not match"],
-      [["--idempotency-key", "review-20", "--auth-merge-count-gte", "0"], "Invalid value for --auth-merge-count-gte"],
+      [["--idempotency-key", "review-20", "--merge-count-gte", "0"], "Invalid value for --merge-count-gte"],
       [["--idempotency-key", "review-20", "--at", "2026-08-15T12:00:00Z", "--base-branch", "develop"], "Arguments do not match"],
     ];
 

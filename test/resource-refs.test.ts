@@ -20,15 +20,16 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-describe('approval references', () => {
+describe('request references', () => {
   it('preserves full lookup and navigation authority while protecting code', () => {
     const fullId = '2257522a-39a2-467b-b3f8-491aea66754c';
-    expect(parseResourceRef(`auth:${fullId}`)).toMatchObject({ kind: 'auth', canonical: `auth:${fullId}` });
-    expect(parseResourceRef('auth:mandible/2257522a')).toBeNull();
+    expect(parseResourceRef(`request:${fullId}`)).toMatchObject({ kind: 'request', canonical: `request:${fullId}` });
+    expect(parseResourceRef(`auth:${fullId}`)).toMatchObject({ kind: 'request', canonical: `request:${fullId}` });
+    expect(parseResourceRef('request:mandible/2257522a')).toBeNull();
     const container = document.createElement('div');
-    container.innerHTML = linkifyResourceRefs(`<p>[auth:${fullId}]</p><code>[auth:2257522b]</code><pre>[auth:2257522c]</pre><a href="auth:${fullId}">Review</a>`);
+    container.innerHTML = linkifyResourceRefs(`<p>[request:${fullId}] [auth:${fullId}]</p><code>[request:2257522b]</code><pre>[auth:2257522c]</pre><a href="request:${fullId}">Review</a>`);
     const anchors = container.querySelectorAll<HTMLAnchorElement>('a.resource-ref__link');
-    expect(anchors).toHaveLength(2);
+    expect(anchors).toHaveLength(3);
     expect(container.querySelector('code a')).toBeNull();
     expect(container.querySelector('pre a')).toBeNull();
   });
@@ -110,7 +111,8 @@ describe('resource ref navigation', () => {
     ['issue:mandible/5096e37', 'issue', 'mandible/5096e37', {}],
     ['issue:abc1234#3', 'issue', 'abc1234', { comment: '3' }],
     [`comment:${ISSUE_ID64}#${COMMENT_ID64}`, 'issue', ISSUE_ID64, { comment: COMMENT_ID64 }],
-    ['auth:2257522a-39a2-467b-b3f8-491aea66754c', 'auth', '2257522a-39a2-467b-b3f8-491aea66754c', {}],
+    ['request:2257522a-39a2-467b-b3f8-491aea66754c', 'request', '2257522a-39a2-467b-b3f8-491aea66754c', {}],
+    ['auth:2257522a-39a2-467b-b3f8-491aea66754c', 'request', '2257522a-39a2-467b-b3f8-491aea66754c', {}],
     ['briefing:8d34a5d3', 'briefing', 'briefing:8d34a5d3', {}],
     ['artifact-series:abcdef0@2', 'artifact', 'artifact-series:abcdef0@2', {}],
     [`artifact-blob:${HASH64}`, 'artifact', `artifact-blob:${HASH64}`, {}],

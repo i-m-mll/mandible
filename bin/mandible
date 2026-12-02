@@ -7,7 +7,7 @@ while [ -L "$script" ]; do
   case "$link" in /*) script=$link ;; *) script=$directory/$link ;; esac
 done
 case "${1-}:${2-}" in
-  git-guard:* | auth:target)
+  git-guard:* | request:target)
     if [ "$1" = git-guard ]; then shift; else shift 2; set -- target "$@"; fi
     case "${MANDIBLE_RELEASE_ROOT:-/}" in /*) ;; *) echo 'MANDIBLE_RELEASE_ROOT must be absolute' >&2; exit 1 ;; esac
     exec "${MANDIBLE_RELEASE_ROOT:-${script%/*}/..}/hooks/git/reference-transaction" "$@"

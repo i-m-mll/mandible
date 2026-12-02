@@ -147,7 +147,7 @@ export function candidateAcceptanceProjection(
 
 /** Null when the current candidate passed; otherwise why approval refuses. */
 export function candidateAcceptanceRefusal(acceptance: CandidateAcceptanceProjection, requestId: string): string | null {
-  const run = `\`mandible auth acceptance run ${requestId.slice(0, 8)}\``;
+  const run = `\`mandible request acceptance run ${requestId.slice(0, 8)}\``;
   switch (acceptance.state) {
     case "passed": return null;
     case "running": return "Candidate acceptance of this exact candidate is in progress. Approve after it passes.";

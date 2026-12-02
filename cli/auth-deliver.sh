@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# mandible auth deliver: the operator's own delivery of a branch from its
+# mandible request deliver: the operator's own delivery of a branch from its
 # checkout, in one command: issue, work unit, request, approval, merge. It ends
 # merged (exit 0) or with no pending request left (exit 1, or 130 when
 # interrupted).
@@ -19,9 +19,9 @@ verification=""
 issue=""
 kind="feature"
 dirty_policy=""
-binding=$(mandible_bind_main_arguments "auth.deliver" '{"branch":{"position":0},"title":{"option":"title"},"message_text":{"option":"message"},"message_file":{"option":"message-file"},"message_set":[{"option":"message","constant":"1"},{"option":"message-file","constant":"1"}],"verification":{"option":"verification"},"issue":{"option":"issue"},"kind":{"option":"kind"},"dirty_policy":{"option":"dirty-policy"}}' "$@") || exit $?
+binding=$(mandible_bind_main_arguments "request.deliver" '{"branch":{"position":0},"title":{"option":"title"},"message_text":{"option":"message"},"message_file":{"option":"message-file"},"message_set":[{"option":"message","constant":"1"},{"option":"message-file","constant":"1"}],"verification":{"option":"verification"},"issue":{"option":"issue"},"kind":{"option":"kind"},"dirty_policy":{"option":"dirty-policy"}}' "$@") || exit $?
 eval "$binding"
-usage='Usage: mandible auth deliver <branch> --title <text> (--message <text> | --message-file <file>) --verification <text> [--issue <id>] [--kind <kind>] [--dirty-policy <policy>]'
+usage='Usage: mandible request deliver <branch> --title <text> (--message <text> | --message-file <file>) --verification <text> [--issue <id>] [--kind <kind>] [--dirty-policy <policy>]'
 if [[ -z "$branch" || -z "${title//[[:space:]]/}" || "$message_set" != 1 || -z "${verification//[[:space:]]/}" ]] \
   || [[ -n "$message_text" && -n "$message_file" ]]; then
   printf '%s\n' "$usage" >&2
@@ -64,7 +64,7 @@ same_delivery=$(jq -c --arg repo "$repo" --arg head "$branch" --arg base "$base_
   '[.requests[] | select(.repo == $repo and .head_branch == $head and .base_branch == $base and (.status == "pending" or .status == "approved" or .status == "executing"))]' <<<"$queue")
 in_flight=$(jq -r '[.[] | select(.status != "pending") | "\(.id[0:8]) (\(.status))"] | join(", ")' <<<"$same_delivery")
 if [[ -n "$in_flight" ]]; then
-  printf 'Error: %s -> %s is already being delivered by auth request %s; wait for it to settle.\n' "$branch" "$base_branch" "$in_flight" >&2
+  printf 'Error: %s -> %s is already being delivered by request %s; wait for it to settle.\n' "$branch" "$base_branch" "$in_flight" >&2
   exit 1
 fi
 
@@ -90,18 +90,18 @@ fi
 
 for pending_id in $(jq -r '.[].id' <<<"$same_delivery"); do
   auth_withdraw_pending "$pending_id" "Replaced by a new delivery of the same branch." || {
-    printf 'Error: could not withdraw pending auth request %s.\n' "${pending_id:0:8}" >&2
+    printf 'Error: could not withdraw pending request %s.\n' "${pending_id:0:8}" >&2
     exit 1
   }
 done
 
-request_args=("$branch" --title "$title" --closes-issue "$issue" --message "$message" --verification "$verification" --json)
+request_args=(merge "$branch" --title "$title" --closes-issue "$issue" --message "$message" --verification "$verification" --json)
 [[ -z "$dirty_policy" ]] || request_args+=(--dirty-policy "$dirty_policy")
 submitted=$("$cli_dir/auth-request.sh" "${request_args[@]}") || exit 1
 [[ "$(jq -r '.executed' <<<"$submitted")" != true ]] || exit 0
 request_id=$(jq -r '.request_id' <<<"$submitted")
 revision=$(auth_request_state "$request_id" | jq -r '.lifecycle_revision') \
-  || { printf 'Error: could not read auth request %s.\n' "${request_id:0:8}" >&2; exit 1; }
+  || { printf 'Error: could not read request %s.\n' "${request_id:0:8}" >&2; exit 1; }
 
 # A request left pending by a refused, cancelled or interrupted approval is
 # withdrawn, so the delivery leaves nothing behind and a rerun starts clean.
@@ -110,10 +110,10 @@ settle() {
   status=$(auth_request_state "$request_id" | jq -r '.status') || status=unknown
   if [[ "$status" == pending ]]; then
     auth_withdraw_pending "$request_id" "The operator's approval did not complete." \
-      || printf 'Error: auth request %s is still pending and could not be withdrawn.\n' "${request_id:0:8}" >&2
+      || printf 'Error: request %s is still pending and could not be withdrawn.\n' "${request_id:0:8}" >&2
     exit "$result"
   fi
-  printf 'Error: auth request %s was approved but did not complete (%s).\n' "${request_id:0:8}" "$status" >&2
+  printf 'Error: request %s was approved but did not complete (%s).\n' "${request_id:0:8}" "$status" >&2
   exit 1
 }
 

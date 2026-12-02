@@ -153,16 +153,24 @@ function truncate(value: string, max: number): string {
   return value.length <= max ? value : `${value.slice(0, max)}...`;
 }
 
+/**
+ * The executor route a merge request's stored command names: `request land`
+ * today, `auth merge` in requests stored before the CLI rename. Stored
+ * commands are reviewed history and are never rewritten, so both stay
+ * recognized; new requests store only the first.
+ */
+const MERGE_EXECUTOR_ROUTES = ["request land", "auth merge"] as const;
+
 export function isAuthMergeCommand(input: AuthMergeContextInput): boolean {
   const command = input.command ?? "";
-  return command.includes("auth merge") || command.includes("auth-merge");
+  return MERGE_EXECUTOR_ROUTES.some(route => command.includes(route)) || command.includes("auth-merge");
 }
 
 /**
  * Issue 08a5f04 (review F2) — the canonical auth merge command space.
  *
  * The submission CLI (cli/auth-request.sh) builds
- * `${HOME}/.dotfiles/bin/mandible auth merge <head> --into <base>`; a bare
+ * `${HOME}/.dotfiles/bin/mandible request land <head> --into <base>`; a bare
  * `mandible` prefix is the enumerated PATH-resolved equivalent, and
  * `--preserve-head-branch` is the one legitimate execution modifier that is
  * not representable in structured fields. Everything a merge execution does is
@@ -188,16 +196,18 @@ export function canonicalAuthMergeCommands(
 ): string[] {
   if (!headBranch || !baseBranch) return [];
   if (!isSafeBranchName(headBranch) || !isSafeBranchName(baseBranch)) return [];
-  const core = `auth merge ${headBranch} --into ${baseBranch}`;
+  const cores = MERGE_EXECUTOR_ROUTES.map(route => `${route} ${headBranch} --into ${baseBranch}`);
   const prefixes = ["mandible"];
   const homeDir = safeCanonicalHomeDir();
   if (homeDir) {
     prefixes.push(path.join(homeDir, ".dotfiles/bin/mandible"));
   }
   const commands: string[] = [];
-  for (const prefix of prefixes) {
-    commands.push(`${prefix} ${core}`);
-    commands.push(`${prefix} ${core} --preserve-head-branch`);
+  for (const core of cores) {
+    for (const prefix of prefixes) {
+      commands.push(`${prefix} ${core}`);
+      commands.push(`${prefix} ${core} --preserve-head-branch`);
+    }
   }
   return commands;
 }
@@ -229,11 +239,12 @@ function safeCanonicalHomeDir(): string | null {
  * Issue 08a5f04 — normalize the legacy
  * single-source merge command shape at submission time.
  *
- * Older submitters (raw API clients) stored `mandible auth merge <branch>` with no `--into <base>`;
+ * Older submitters (raw API clients) stored `mandible request land <branch>` (or
+ * `mandible request land <branch>`) with no `--into <base>`;
  * canonical enforcement at approval refuses that shape. When the submitted
  * command matches EXACTLY the legacy single-source shape, its one argument
  * byte-equals the server-resolved head branch, and both resolved branches are
- * safe names, this returns the canonical `mandible auth merge <head> --into
+ * safe names, this returns the canonical `mandible request land <head> --into
  * <base>` form so the reviewed row is canonical from the start. Anything else
  * — extra flags, a different branch argument, multi-source shapes — returns
  * null and the command is stored as-is (approval will refuse it, as designed).
@@ -248,9 +259,9 @@ export function normalizeLegacySingleSourceMergeCommand(
 ): string | null {
   if (!command || !headBranch || !baseBranch) return null;
   if (!isSafeBranchName(headBranch) || !isSafeBranchName(baseBranch)) return null;
-  const match = /^mandible auth merge (\S+)$/.exec(command);
+  const match = /^mandible (?:request land|auth merge) (\S+)$/.exec(command);
   if (!match || match[1] !== headBranch) return null;
-  return `mandible auth merge ${headBranch} --into ${baseBranch}`;
+  return `mandible request land ${headBranch} --into ${baseBranch}`;
 }
 
 function isSafeBranchName(value: string): boolean {
@@ -328,7 +339,7 @@ export async function resolveAuthMergeExecutionContext(
   }
   const branchCommit = (field: "base_branch" | "head_branch", branch: string): string => {
     const oid = refs.get(`refs/heads/${branch}`);
-    if (!oid) throw new AuthExecutionContextError(`Invalid '${field}' for auth merge execution context: local branch '${branch}' does not exist in ${repo.root}.`);
+    if (!oid) throw new AuthExecutionContextError(`Invalid '${field}' for merge execution context: local branch '${branch}' does not exist in ${repo.root}.`);
     return oid;
   };
   const headSha = branchCommit("head_branch", headBranch);
@@ -469,7 +480,7 @@ async function resolveRefCommit(repoRoot: string, ref: string, label: string): P
   } catch (error) {
     // Issue 2205073 — say whether git answered "no such ref" or never ran.
     throw new AuthExecutionContextError(
-      `Unable to resolve auth merge head commit for ${label}: ` +
+      `Unable to resolve merge head commit for ${label}: ` +
         describeGitFailure(classifyGitFailure(error, GIT_REF_TIMEOUT_MS))
     );
   }
@@ -477,7 +488,7 @@ async function resolveRefCommit(repoRoot: string, ref: string, label: string): P
     return sha;
   }
   throw new AuthExecutionContextError(
-    `Unable to resolve auth merge head commit for ${label}: git resolved the ref to an empty value.`
+    `Unable to resolve merge head commit for ${label}: git resolved the ref to an empty value.`
   );
 }
 
@@ -569,7 +580,7 @@ function requireValidBranch(field: "base_branch" | "head_branch", value: string 
   }
   if (!isSafeBranchName(value)) {
     throw new AuthExecutionContextError(
-      `Invalid '${field}' for auth merge execution context: ${value}`
+      `Invalid '${field}' for merge execution context: ${value}`
     );
   }
   return value;
@@ -584,13 +595,13 @@ async function resolveRegisteredTargetRepo(
     const normalized = normalizeExistingPath(explicitTarget);
     if (!normalized) {
       throw new AuthExecutionContextError(
-        `Invalid or unregistered 'target_repo_root' for auth merge execution context: ${explicitTarget}`
+        `Invalid or unregistered 'target_repo_root' for merge execution context: ${explicitTarget}`
       );
     }
     const repo = findRegisteredRepo(db, normalized);
     if (!repo) {
       throw new AuthExecutionContextError(
-        `Invalid or unregistered 'target_repo_root' for auth merge execution context: ${explicitTarget}`
+        `Invalid or unregistered 'target_repo_root' for merge execution context: ${explicitTarget}`
       );
     }
     return repo;
@@ -621,14 +632,14 @@ async function resolveRegisteredTargetRepo(
   const cwdRepoRoot = cwdProbe.root;
   if (!cwdRepoRoot) {
     throw new AuthExecutionContextError(
-      `Invalid or unregistered 'cwd' for auth merge execution context: ${cwd}`
+      `Invalid or unregistered 'cwd' for merge execution context: ${cwd}`
     );
   }
 
   const repo = findRegisteredRepo(db, cwdRepoRoot);
   if (!repo) {
     throw new AuthExecutionContextError(
-      `Invalid or unregistered 'cwd' for auth merge execution context: ${cwd}`
+      `Invalid or unregistered 'cwd' for merge execution context: ${cwd}`
     );
   }
   return repo;
@@ -753,7 +764,7 @@ function validateProtectedBaseBranch(db: Db, repo: { root: string }, baseBranch:
   const bases = mergeBaseBranches(db, repo.root);
   if (!bases?.protectedBranches.has(baseBranch) && bases?.defaultBranch !== baseBranch) {
     throw new AuthExecutionContextError(
-      `Invalid 'base_branch' for auth merge execution context: ${baseBranch} is neither protected in this project nor the default branch of ${repo.root}.`
+      `Invalid 'base_branch' for merge execution context: ${baseBranch} is neither protected in this project nor the default branch of ${repo.root}.`
     );
   }
 }
@@ -774,14 +785,14 @@ async function verifyHeadAheadOfBase(repoRoot: string, baseBranch: string, headB
     )).trim();
   } catch (error) {
     throw new AuthExecutionContextError(
-      `Unable to validate auth merge branch ancestry for ${headBranch} onto ${baseBranch}: ` +
+      `Unable to validate merge branch ancestry for ${headBranch} onto ${baseBranch}: ` +
         describeGitFailure(classifyGitFailure(error, 10000))
     );
   }
   const count = Number(output);
   if (!Number.isFinite(count) || count <= 0) {
     throw new AuthExecutionContextError(
-      `Invalid 'head_branch' for auth merge execution context: ${headBranch} is not ahead of ${baseBranch}.`
+      `Invalid 'head_branch' for merge execution context: ${headBranch} is not ahead of ${baseBranch}.`
     );
   }
 }

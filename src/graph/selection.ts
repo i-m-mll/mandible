@@ -95,7 +95,7 @@ function nodeTypeAllowed(node: GraphNode, spec: GraphSpec): boolean {
 
 const LEGEND_LABELS: Record<string, string> = {
   issue: "Issues",
-  auth_request: "Auth requests",
+  auth_request: "Requests",
   work_unit: "Work units",
   provider_spec: "Provider specs",
   provider_manifest: "Provider manifests",
@@ -104,8 +104,8 @@ const LEGEND_LABELS: Record<string, string> = {
   parent: "Parent/child hierarchy",
   session_parent: "Session lineage",
   session_issue: "Session evidence",
-  auth_issue: "Auth evidence",
-  auth_request_references_issue: "Auth references",
+  auth_issue: "Request evidence",
+  auth_request_references_issue: "Request references",
   issue_has_work_unit: "Issue work units",
   references: "Text references",
   related: "Related issues",
@@ -116,7 +116,7 @@ const LEGEND_LABELS: Record<string, string> = {
 
 const LEGEND_DESCRIPTIONS: Record<string, string> = {
   issue: "Canonical ledger issue nodes. The Issues lens intentionally shows only this node family.",
-  auth_request: "Protected-branch auth request nodes, shown in operational lenses.",
+  auth_request: "Request nodes, shown in operational lenses.",
   work_unit: "Work-unit nodes linked to issues or sessions.",
   session: "Agent or terminal session nodes, shown in operational lenses.",
   parent_child: "Structural parent-to-child issue relationships, including umbrella and parent labels.",
@@ -127,8 +127,8 @@ const LEGEND_DESCRIPTIONS: Record<string, string> = {
   curated_related: "Curated related issue links; weak overlay, hidden by default in issue structure.",
   blocks: "Planning or dependency edges where one issue blocks another.",
   implements: "Edges showing implementation or work satisfying an issue.",
-  auth_issue: "Auth requests attached to issue evidence.",
-  auth_request_references_issue: "Auth requests that reference an issue without necessarily resolving it.",
+  auth_issue: "Requests attached to issue evidence.",
+  auth_request_references_issue: "Requests that reference an issue without necessarily resolving it.",
   session_issue: "Sessions linked to issue work or discussion.",
   session_parent: "Parent-child session lineage.",
   issue_has_work_unit: "Issue-to-work-unit operational links.",

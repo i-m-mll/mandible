@@ -14,7 +14,7 @@ Mandible records every notification it raises, for you or for an agent session, 
 | Credential leak | You | The credential scan finds an active credential in a conversation. |
 | Convergence failure | You | A required post-merge hook exhausts its attempts. |
 | Reminder | You | A reminder created with `mandible reminder create` fires. |
-| Auth request | The submitting session | The request resolves. |
+| Request | The submitting session | The request resolves. |
 | Reminder | The session that armed it | The reminder fires. |
 | Message | The exact agent it names | An agent or a shell runs `mandible message send`. |
 
@@ -28,7 +28,7 @@ The sidebar lists the log, newest first, grouped by recipient: your notification
 
 Each row shows its first line and when it was raised. Its icon is its state: unread or read for you, delivered or undelivered for a session. An undelivered session notification is ordinary state: it records that nobody was told, and it does not count toward any badge.
 
-Selecting a row shows its full text and a link to its subject: the auth request, the conversation that holds the leaked credential or that received the message, or the reminder's task. The header menu holds the recipient and the raised and read or delivered times. Selecting an unread notification for you marks it read; **Mark all read** in the sidebar header marks every unread notification for you read at once. The rail badge counts your unread notifications and nothing else.
+Selecting a row shows its full text and a link to its subject: the request, the conversation that holds the leaked credential or that received the message, or the reminder's task. The header menu holds the recipient and the raised and read or delivered times. Selecting an unread notification for you marks it read; **Mark all read** in the sidebar header marks every unread notification for you read at once. The rail badge counts your unread notifications and nothing else.
 
 ## API
 

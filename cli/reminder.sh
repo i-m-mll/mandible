@@ -72,7 +72,7 @@ cmd_create() {
   local project="" message="" idempotency_key="" at="" issue_closed=""
   local auth_merge_count="" base_branch="" canonical_message="" json=0
   local binding
-  binding=$(mandible_bind_arguments "reminder.create" '{"project":{"option":"project"},"message":{"option":"message"},"idempotency_key":{"option":"idempotency-key"},"at":{"option":"at"},"issue_closed":{"option":"issue-closed"},"auth_merge_count":{"option":"auth-merge-count-gte"},"base_branch":{"option":"base-branch"},"canonical_message":{"option":"canonical-message"},"json":{"option":"json","constant":"1"}}' "$@") || return $?
+  binding=$(mandible_bind_arguments "reminder.create" '{"project":{"option":"project"},"message":{"option":"message"},"idempotency_key":{"option":"idempotency-key"},"at":{"option":"at"},"issue_closed":{"option":"issue-closed"},"auth_merge_count":{"option":"merge-count-gte"},"base_branch":{"option":"base-branch"},"canonical_message":{"option":"canonical-message"},"json":{"option":"json","constant":"1"}}' "$@") || return $?
   eval "$binding"
 
   [[ -n "$project" ]] || fail "create requires --project"
@@ -83,12 +83,12 @@ cmd_create() {
   [[ -z "$at" ]] || (( trigger_count += 1 ))
   [[ -z "$issue_closed" ]] || (( trigger_count += 1 ))
   [[ -z "$auth_merge_count" ]] || (( trigger_count += 1 ))
-  (( trigger_count == 1 )) || fail "create requires exactly one of --at, --issue-closed, or --auth-merge-count-gte"
+  (( trigger_count == 1 )) || fail "create requires exactly one of --at, --issue-closed, or --merge-count-gte"
   if [[ -n "$base_branch" || -n "$canonical_message" ]]; then
-    [[ -n "$auth_merge_count" ]] || fail "--base-branch and --canonical-message require --auth-merge-count-gte"
+    [[ -n "$auth_merge_count" ]] || fail "--base-branch and --canonical-message require --merge-count-gte"
   fi
   if [[ -n "$auth_merge_count" && ! "$auth_merge_count" =~ ^[1-9][0-9]*$ ]]; then
-    fail "--auth-merge-count-gte must be a positive integer"
+    fail "--merge-count-gte must be a positive integer"
   fi
   if [[ -n "$canonical_message" && "$canonical_message" != "true" && "$canonical_message" != "false" ]]; then
     fail "--canonical-message must be true or false"

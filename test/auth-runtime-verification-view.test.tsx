@@ -63,10 +63,10 @@ it('automatically shows and refreshes pending instructions through auth updates 
     { name: 'selected auth queue', method: 'GET', path: '/api/auth/queue', respond: () => { reads(); return jsonFixture([current, other]); } },
     { name: 'auth history', method: 'GET', path: '/api/auth/history', respond: () => jsonFixture([]) },
     ...reviewFixtures,
-    { name: 'resolve route', method: 'GET', path: '/api/refs/resolve', respond: () => jsonFixture({ resolution: { kind: 'auth', ref: id.slice(0, 8), status: 'resolved', entity: { id } } }) },
+    { name: 'resolve route', method: 'GET', path: '/api/refs/resolve', respond: () => jsonFixture({ resolution: { kind: 'request', ref: id.slice(0, 8), status: 'resolved', entity: { id } } }) },
   ]);
   window.__MANDIBLE_BOOTSTRAP__ = { instance: mainInstance };
-  window.history.replaceState(null, '', `/auth/${id.slice(0, 8)}?view=info`);
+  window.history.replaceState(null, '', `/request/${id.slice(0, 8)}?view=info`);
   const view = render(<App />);
   await screen.findByRole('heading', { name: 'Verify installed update' });
   await waitFor(() => expect(FixtureStream.instances).toHaveLength(1));
@@ -122,7 +122,7 @@ it('clears the notice from an omitted pending projection even while convergence 
   const props = { historyQueue: [], outputs: {}, selectedAuthId: id, entityRef: id.slice(0, 8), daemonReady: true, instance: mainInstance,
     onApprove: vi.fn(), onReject: vi.fn(), onRetry: vi.fn(), onSelectAuth: vi.fn() };
   stubRailSettingsFetch(undefined, false, reviewFixtures);
-  rememberEntityRoute('auth', id.slice(0, 8), { id });
+  rememberEntityRoute('request', id.slice(0, 8), { id });
   const view = render(<AuthQueueView {...props} queue={[request(pending())]} />);
   expect(screen.getByText(desktopReason)).toBeTruthy();
   const selections = [...props.onSelectAuth.mock.calls];

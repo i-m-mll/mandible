@@ -31,7 +31,7 @@ beforeEach(async () => {
 afterEach(async () => harness.close());
 
 function deliver(env?: Record<string, string>) {
-  return harness.mandible(["auth", "deliver", BRANCH, "--title", TITLE,
+  return harness.mandible(["request", "deliver", BRANCH, "--title", TITLE,
     "--message", `${TITLE}\n\nWhy:\nThe store's branch is protected, so these commits arrive by this merge.`,
     "--verification", "The tool generated the commits.", "--dirty-policy", "allow-untracked"], { cwd: harness.r.repo, env }).done;
 }

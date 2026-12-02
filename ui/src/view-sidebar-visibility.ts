@@ -2,7 +2,8 @@ import { useCallback, useSyncExternalStore } from 'react';
 import type { ViewTab } from './routing';
 
 /** Which views' sidebars the user hid. Browser state per view, never part of the URL, so history does not replay it. */
-const STORAGE_KEY = 'mandible.view-sidebar.hidden:v1';
+export const HIDDEN_VIEW_SIDEBARS_STORAGE_KEY = 'mandible.view-sidebar.hidden:v1';
+const STORAGE_KEY = HIDDEN_VIEW_SIDEBARS_STORAGE_KEY;
 const NONE: ReadonlySet<string> = new Set();
 const listeners = new Set<() => void>();
 let memory: string | null = null;

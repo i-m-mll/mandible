@@ -35,7 +35,7 @@ describe("auth list", () => {
       return undefined;
     });
 
-    const byPath = await runCli(["auth", "list", "--repo", "/tmp/registered/mandible", "--json"], { env: stub.env });
+    const byPath = await runCli(["request", "list", "--repo", "/tmp/registered/mandible", "--json"], { env: stub.env });
 
     expect(byPath.status, byPath.stderr).toBe(0);
     expect(JSON.parse(byPath.stdout).requests.map((request: { repo: string }) => request.repo)).toEqual(["mandible"]);
@@ -52,7 +52,7 @@ describe("auth check", () => {
     });
     const cwd = scratchDir("auth-check-relative-cwd");
 
-    const result = await runCli(["auth", "check", "--repo", "repo", "--branch", "feature/live", "--cwd", "."], { cwd, env: stub.env });
+    const result = await runCli(["request", "check", "--repo", "repo", "--branch", "feature/live", "--cwd", "."], { cwd, env: stub.env });
 
     expect(result.status, result.stderr).toBe(0);
     expect(bodies).toHaveLength(1);
@@ -71,7 +71,7 @@ describe("auth check", () => {
       }
       : undefined);
 
-    const result = await runCli(["auth", "check", "--repo", "repo", "--branch", "feature/live"], { cwd: scratchDir("auth-check-blocked"), env: stub.env });
+    const result = await runCli(["request", "check", "--repo", "repo", "--branch", "feature/live"], { cwd: scratchDir("auth-check-blocked"), env: stub.env });
 
     expect(result.status, result.stderr).toBe(0);
     expect(result.stdout).toContain("Auth check: clean");
@@ -95,7 +95,7 @@ describe("auth check", () => {
       }
       : undefined);
 
-    const result = await runCli(["auth", "check", "--repo", "repo", "--branch", "feature/live"], { cwd: scratchDir("auth-check"), env: stub.env });
+    const result = await runCli(["request", "check", "--repo", "repo", "--branch", "feature/live"], { cwd: scratchDir("auth-check"), env: stub.env });
 
     expect(result.status).toBe(1);
     expect(result.stderr).toContain("stale queue request");
@@ -117,7 +117,7 @@ describe("auth action", () => {
     cleanups.push(() => responder.stop());
 
     const refused = await Promise.all(Object.entries(forms).map(([subcommand, args]) =>
-      runCli(["auth", "action", subcommand, ...args, "--expected-custody-generation", "2"], { env })));
+      runCli(["request", "action", subcommand, ...args, "--expected-custody-generation", "2"], { env })));
     for (const result of refused) {
       expect(result.status, result.stderr).toBe(2);
       expect(result.stderr).toContain("--expected-revision");
@@ -125,7 +125,7 @@ describe("auth action", () => {
     expect(responder.requests).toEqual([]);
 
     const sent = await Promise.all(Object.entries(forms).map(([subcommand, args]) =>
-      runCli(["auth", "action", subcommand, ...args, "--expected-revision", "4", "--expected-custody-generation", "3"], { env })));
+      runCli(["request", "action", subcommand, ...args, "--expected-revision", "4", "--expected-custody-generation", "3"], { env })));
 
     for (const result of sent) expect(result.status, result.stderr).toBe(0);
     expect(responder.requests.map((request) => request.body)).toEqual(Object.keys(forms).map(() =>
@@ -141,12 +141,12 @@ it('retires a failed delivery with guarded explicit intent and displays truthful
       { kind: 'hook', hook_id: 'builtin-mandible-rebuild', required: true, state: 'skipped', reason: 'retired' },
     ] } } }));
   cleanups.push(() => responder.stop());
-  const result = await runCli(['auth', 'retire-delivery', id, '--reason', 'Replaced by corrected delivery', '--expected-revision', '4', '--expected-custody-generation', '2'], { env });
+  const result = await runCli(['request', 'retire-delivery', id, '--reason', 'Replaced by corrected delivery', '--expected-revision', '4', '--expected-custody-generation', '2'], { env });
   expect(result.status, result.stderr).toBe(0);
   expect(result.stdout).toContain('retired; cleanup pending');
   expect(responder.requests[0]).toMatchObject({ method: 'POST', path: `/api/auth/request/${id}/retire-delivery`,
     body: { reason: 'Replaced by corrected delivery', expected_revision: 4, expected_custody_generation: 2 } });
-  const show = await runCli(['auth', 'show', id], { env });
+  const show = await runCli(['request', 'show', id], { env });
   expect(show.status, show.stderr).toBe(0);
   expect(show.stdout).toMatch(/hook skipped, retired \(1\): builtin-mandible-rebuild/);
 });
@@ -168,7 +168,7 @@ describe("auth handoff verification", () => {
       verification: { outcome: "pending", reason: pendingReason, retainedFailure: state === "failed" } };
     const { env, responder } = fileRpc(() => ({ status: 200, body: response }));
     cleanups.push(() => responder.stop());
-    const human = await runCli(["auth", "handoff", "recover", requestId], { env });
+    const human = await runCli(["request", "handoff", "recover", requestId], { env });
 
     expect(human.status, human.stderr).toBe(0);
     expect(human.stdout).toMatch(/verification.*(?:pending|unconfirmed)/i);
@@ -187,7 +187,7 @@ describe("auth handoff verification", () => {
       custody_passed_over: { user_id: "agent-user", user_slug: "claude-agent", session_id: "agent:claude:abcdef1234" } };
     const { env, responder } = fileRpc(() => ({ status: 200, body: response }));
     cleanups.push(() => responder.stop());
-    const result = await runCli(["auth", "handoff", "recover", requestId], { env });
+    const result = await runCli(["request", "handoff", "recover", requestId], { env });
 
     expect(result.status, result.stderr).toBe(0);
     expect(result.stderr.trim().split("\n").filter(line => line.includes("claude-agent"))).toEqual(
@@ -208,7 +208,7 @@ describe("auth handoff verification", () => {
       cleanups: [{ request_id: requestId, reason: "Quit or restart: claude --resume fixture (pid 7)", blockers: [], attempted_at: 4 }] };
     const { env, responder } = fileRpc(() => ({ status: 200, body: response }));
     cleanups.push(() => responder.stop());
-    const human = await runCli(["auth", "handoff", "status"], { env });
+    const human = await runCli(["request", "handoff", "status"], { env });
 
     expect(human.status, human.stderr).toBe(0);
     expect(human.stdout).toMatch(/lock held/i);

@@ -4,8 +4,8 @@ set -euo pipefail
 source "${MANDIBLE_CLI_DIR:-$(cd "$(dirname "$0")" && pwd)}/api.sh"
 mandible_prepare_syntax_runtime || exit $?
 
-usage='Usage: mandible auth candidate-repair inspect <request> [--json]
-       mandible auth candidate-repair apply <request> --expected-revision <n> --expected-custody-generation <n> --expected-current-snapshot-sha256 <sha256> [--json]'
+usage='Usage: mandible request candidate-repair inspect <request> [--json]
+       mandible request candidate-repair apply <request> --expected-revision <n> --expected-custody-generation <n> --expected-current-snapshot-sha256 <sha256> [--json]'
 action="${1:-}"
 [[ "$action" == inspect || "$action" == apply ]] || { printf '%s\n' "$usage" >&2; exit 2; }
 shift
@@ -13,7 +13,7 @@ request_id="${1:-}"
 [[ -n "$request_id" && "$request_id" != -* ]] || { printf '%s\n' "$usage" >&2; exit 2; }
 shift
 revision="" generation="" digest="" json=0
-binding=$(mandible_bind_main_arguments "auth.candidate-repair.${action}" '{"revision":{"option":"expected-revision"},"generation":{"option":"expected-custody-generation"},"digest":{"option":"expected-current-snapshot-sha256"},"json":{"option":"json","constant":"1"}}' "$request_id" "$@") || exit $?
+binding=$(mandible_bind_main_arguments "request.candidate-repair.${action}" '{"revision":{"option":"expected-revision"},"generation":{"option":"expected-custody-generation"},"digest":{"option":"expected-current-snapshot-sha256"},"json":{"option":"json","constant":"1"}}' "$request_id" "$@") || exit $?
 eval "$binding"
 if [[ "$action" == apply ]] && { [[ ! "$revision" =~ ^[0-9]+$ ]] || [[ ! "$generation" =~ ^[0-9]+$ ]] || [[ ! "$digest" =~ ^[0-9a-f]{64}$ ]]; }; then
   printf '%s\n' "$usage" >&2
@@ -31,12 +31,12 @@ else
 fi
 if [[ "$action" == inspect ]]; then
   response=$(api_send POST "/api/auth/request/$(urlencode "$request_id")/candidate-snapshot-repair/inspect" "$payload") || {
-    printf 'Error: candidate snapshot inspection refused for auth request %s.\n' "$request_id" >&2
+    printf 'Error: candidate snapshot inspection refused for request %s.\n' "$request_id" >&2
     exit 1
   }
 else
   response=$(api_send POST "/api/auth/request/$(urlencode "$request_id")/candidate-snapshot-repair/apply" "$payload") || {
-  printf 'Error: candidate snapshot %s refused for auth request %s.\n' "$action" "$request_id" >&2
+  printf 'Error: candidate snapshot %s refused for request %s.\n' "$action" "$request_id" >&2
   exit 1
   }
 fi

@@ -75,7 +75,7 @@ function candidate(base: string, head: string, requestId = "atomic-test"): {
 } {
   const tree = git(["merge-tree", "--write-tree", base, head]).split(/\s+/)[0]!;
   const pin = git(
-    ["commit-tree", tree, "-p", base, "-p", head, "-m", `mandible auth candidate pin ${requestId}`],
+    ["commit-tree", tree, "-p", base, "-p", head, "-m", `mandible request candidate pin ${requestId}`],
     repo,
     {
       GIT_AUTHOR_NAME: "Mandible",

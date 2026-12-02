@@ -26,7 +26,7 @@ const query = () => screen.getByTestId('query').textContent;
 
 it('offers a many-valued field through a combobox that narrows, selects by keyboard, and writes the buttons\' query', () => {
   render(<Harness />);
-  expect(within(screen.getByRole('group', { name: 'Type' })).getByRole('button', { name: 'Merge' })).toBeTruthy();
+  expect(within(screen.getByRole('group', { name: 'Kind' })).getByRole('button', { name: 'Merge request' })).toBeTruthy();
   const input = screen.getByRole('combobox', { name: 'Branch' });
   expect(input.getAttribute('aria-expanded')).toBe('false');
 

@@ -221,7 +221,7 @@ export const APPROVAL_DECLARATION: ProjectEntityDeclaration<AuthRequest> = {
   entity: 'approval',
   fields: [
     {
-      key: 'queue', label: 'Queue', type: 'enum', ...vocabulary(APPROVAL_QUEUES, { active: 'Active', historical: 'Historical' }), select: 'one', any: 'all', default: 'active',
+      key: 'queue', label: 'Queue', type: 'enum', ...vocabulary(APPROVAL_QUEUES, { active: 'Active', historical: 'Historical' }), select: 'one', any: 'all', default: 'all',
       filter: true, group: false, sort: false,
       value: (request) => (isHistoricalApprovalStatus(approvalStatus(request)) ? 'historical' : 'active'),
     },
@@ -231,7 +231,7 @@ export const APPROVAL_DECLARATION: ProjectEntityDeclaration<AuthRequest> = {
       value: (request) => approvalStatus(request),
     },
     {
-      key: 'type', label: 'Type', type: 'enum', ...vocabulary(AUTH_REQUEST_TYPES, Object.fromEntries(AUTH_REQUEST_TYPES.map((type) => [type, VOCABULARY.authType.entries[type].label])) as Record<(typeof AUTH_REQUEST_TYPES)[number], string>), select: 'many',
+      key: 'type', label: 'Kind', type: 'enum', ...vocabulary(AUTH_REQUEST_TYPES, Object.fromEntries(AUTH_REQUEST_TYPES.map((type) => [type, VOCABULARY.authType.entries[type].label])) as Record<(typeof AUTH_REQUEST_TYPES)[number], string>), select: 'many',
       filter: true, group: true, sort: false,
       value: (request) => request.type ?? 'merge',
     },
@@ -493,7 +493,7 @@ export const BRANCH_DECLARATION: ProjectEntityDeclaration<BranchRow> = {
 };
 
 const NOTIFICATION_KIND_LABELS = {
-  auth_request: 'Approval', reminder: 'Reminder', credential_leak: 'Credential leak',
+  auth_request: 'Request', reminder: 'Reminder', credential_leak: 'Credential leak',
   convergence_failure: 'Convergence failure', message: 'Message',
 } as const;
 

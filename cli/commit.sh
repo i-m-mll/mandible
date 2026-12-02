@@ -57,4 +57,4 @@ if [[ "$http_status" != 201 ]]; then
   printf 'Error: not committed (HTTP %s)%s\n' "$http_status" "${detail:+: $detail}" >&2
   exit 1
 fi
-jq -r '"[\(.branch) \(.commit_sha[0:7])] \(.title)\n \(.files_changed) file\(if .files_changed == 1 then "" else "s" end) changed, \(.additions) insertions(+), \(.deletions) deletions(-)\nauth request \(.request_id[0:8])"' "$response_file"
+jq -r '"[\(.branch) \(.commit_sha[0:7])] \(.title)\n \(.files_changed) file\(if .files_changed == 1 then "" else "s" end) changed, \(.additions) insertions(+), \(.deletions) deletions(-)\nrequest \(.request_id[0:8])"' "$response_file"

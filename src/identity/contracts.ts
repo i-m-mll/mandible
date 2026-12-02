@@ -43,7 +43,7 @@ export type MergeSignatureClaim =
   | { state: "unverified"; reason: string | null };
 
 /**
- * How an auth request is approved. A request that needs approval is `signed`:
+ * How a request is approved. A request that needs approval is `signed`:
  * the operator's approval key signs the review statement after a Touch ID match,
  * and for a protected merge the merge commit that carries it. An ungated merge
  * (an unprotected target, approval not asked for) is `none`: no human approves it.

@@ -140,7 +140,7 @@ describe("auth queue", () => {
         broadcast: (event) => events.push(event),
         executor: async (options) => {
           cwds.push(options.cwd);
-          expect(options.mandibleArgs).toEqual(["auth", "merge", "feature/signed-interactive", "--into", "main"]);
+          expect(options.mandibleArgs).toEqual(["request", "land", "feature/signed-interactive", "--into", "main"]);
           expect(options.env?.MANDIBLE_AUTH_SIGNED_MERGE_SHA).toMatch(/^[0-9a-f]{40}$/);
           return publishFixtureExecution(queue, options);
         },
@@ -526,8 +526,10 @@ describe("auth queue", () => {
     registerAuthRoutes(router, queue, inlineLedgerReader(() => queue.db));
     try {
       const submissions = [
-        { command: "mandible auth merge feature/channel-legacy", head_branch: "feature/channel-legacy" },
-        { command: "mandible auth merge feature/channel-canonical --into main", head_branch: "feature/channel-canonical", base_branch: "main" },
+        { command: "mandible auth merge feature/channel-legacy", head_branch: "feature/channel-legacy",
+          stored: "mandible request land feature/channel-legacy --into main" },
+        { command: "mandible auth merge feature/channel-canonical --into main", head_branch: "feature/channel-canonical", base_branch: "main",
+          stored: "mandible auth merge feature/channel-canonical --into main" },
       ];
       for (const submission of submissions) {
         const result = await router.invoke({
@@ -535,7 +537,7 @@ describe("auth queue", () => {
           url: "/api/auth/v2/request",
           body: {
             ...MERGE_CHANGE_MESSAGE,
-            ...submission,
+            command: submission.command, head_branch: submission.head_branch, base_branch: submission.base_branch,
             title: `Merge ${submission.head_branch}`,
             cwd: repo,
             session_id: "agent:codex:cmd-norm-session",
@@ -547,7 +549,7 @@ describe("auth queue", () => {
         const requestId = (result.body as { request_id: string }).request_id;
         expect((await queue.getRequest(requestId))).toMatchObject({
           base_branch: "main",
-          command: `mandible auth merge ${submission.head_branch} --into main`,
+          command: submission.stored,
         });
         expect((await approveFixtureRequest(queue, requestId)).status).toBe("executing");
         await waitForStatus(queue, requestId, "failed");

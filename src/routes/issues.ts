@@ -2296,7 +2296,7 @@ export function registerIssueRoutes(
         .map((summary) => ({ ...summary, has_conversation: summary.conversation_id !== null }))
       : [];
 
-    // 4. Auth requests linked to this issue, preferring canonical ledger links
+    // 4. Requests linked to this issue, preferring canonical ledger links
     // and keeping legacy JSON issue matching for pre-ledger rows.
     const authRows = db
       .prepare(

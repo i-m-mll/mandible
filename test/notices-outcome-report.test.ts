@@ -128,7 +128,7 @@ it("reports each consequent action of a settled request with its state, stably",
 });
 
 
-it("serves the report through `mandible auth show`", async () => {
+it("serves the report through `mandible request show`", async () => {
   const dir = fs.mkdtempSync(path.join(testRuntimeRoot, "outcome-report-cli-"));
   const db = createMigratedDb({ operator: { slug: "outcome-report-cli" } });
   const auth = new ClientAuthenticator(db, { secretsDir: path.join(dir, "credentials") });
@@ -155,7 +155,7 @@ it("serves the report through `mandible auth show`", async () => {
     });
     const port = (server.address() as { port: number }).port;
     const show = (...args: string[]) => new Promise<{ code: number | null; stdout: string; stderr: string }>((resolve, reject) => {
-      const child = spawn("zsh", ["bin/mandible", "auth", "show", ...args], {
+      const child = spawn("zsh", ["bin/mandible", "request", "show", ...args], {
         cwd: process.cwd(), timeout: 15_000,
         env: { ...process.env, MANDIBLE_BASE: `http://127.0.0.1:${port}`, MANDIBLE_TOKEN: token, MANDIBLE_NO_KEYCHAIN_TOKEN: "1" },
         stdio: ["ignore", "pipe", "pipe"],

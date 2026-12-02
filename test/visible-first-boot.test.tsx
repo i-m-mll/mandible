@@ -100,7 +100,7 @@ describe("visible-first dashboard boot", () => {
 
     render(createElement(App, {}));
     await waitFor(() => expect(requests).toContain("/api/dashboard/badges"));
-    await waitFor(() => expect(screen.getByLabelText("Approvals").textContent).toContain("3"));
+    await waitFor(() => expect(screen.getByLabelText("Requests").textContent).toContain("3"));
     expect(screen.getByLabelText("Notifications").textContent).toContain("2");
     expect(screen.getByLabelText("Projects").textContent).toContain("1");
 
@@ -150,7 +150,7 @@ describe("visible-first dashboard boot", () => {
     const source = MockEventSource.instances[0];
     source.onopen?.();
     await vi.advanceTimersByTimeAsync(1_000);
-    await waitUntilPasses(() => expect(screen.getByLabelText("Approvals").textContent).toContain("3"));
+    await waitUntilPasses(() => expect(screen.getByLabelText("Requests").textContent).toContain("3"));
     const settingsAfterMount = settingsReads();
     expect(settingsAfterMount).toBeGreaterThan(0);
 
@@ -164,7 +164,7 @@ describe("visible-first dashboard boot", () => {
     expect(badgeReads()).toBe(1);
 
     source.emit("message", { type: "dashboard:badges", data: { auth: 4, notifications: 0, projects: 0, briefing: 0, incidents: 0, tasks: 0 } });
-    await waitUntilPasses(() => expect(screen.getByLabelText("Approvals").textContent).toContain("4"));
+    await waitUntilPasses(() => expect(screen.getByLabelText("Requests").textContent).toContain("4"));
     expect(badgeReads()).toBe(1);
   });
 

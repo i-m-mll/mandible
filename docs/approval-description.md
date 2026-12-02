@@ -2,7 +2,7 @@
 
 Every new approval carries one authored Description explaining the action being approved. It must contain non-whitespace text. The queue validates it before Git observations or request writes; the API, CLI and internal producers follow the same contract. Replacing a request requires a new valid Description. Editing Description follows the normal pending-request revision path and invalidates an earlier approval proof.
 
-`mandible auth request` accepts `--message <text>` or `--message-file <file>` for every supported action. Non-merge actions use ordinary explanatory Markdown. `--verification`, protected-root policy, handoff and issue-closure options belong only to merge requests.
+`mandible request merge` accepts `--message <text>` or `--message-file <file>` for every supported action. Non-merge actions use ordinary explanatory Markdown. `--verification`, protected-root policy, handoff and issue-closure options belong only to merge requests.
 
 A merge uses the same document as its exact reviewed Git message. The CLI composes the merge subject and structured Verification section, then the daemon canonicalizes and hashes those exact bytes. Description is the sole review display of that document. Other actions do not receive an inferred Git message.
 

@@ -58,7 +58,7 @@ No issue-detail request is used for Board facts.
 
 ## Delivery boundary
 
-The coordinator owns the stable combined full default gate, build, auth request
+The coordinator owns the stable combined full default gate, build, request
 and exact-candidate runtime acceptance. This worker has not run or substituted
 for those gates. Relationship predicates and full issue-detail enrichment remain
 outside this finite repair, as specified in [issue:3a82d98#2]. No instruction or

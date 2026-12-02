@@ -1,17 +1,17 @@
 #!/usr/bin/env bash
-# Show one auth request with its protected-base history audit (issue 117ba80).
+# Show one request with its protected-base history audit (issue 117ba80).
 set -euo pipefail
 source "${MANDIBLE_CLI_DIR:-$(cd "$(dirname "$0")" && pwd)}/api.sh"
 source "$(cd "$(dirname "${BASH_SOURCE[0]:-$0}")" && pwd -P)/command-syntax.sh"
 
-usage='Usage: mandible auth show <request> [--json]'
+usage='Usage: mandible request show <request> [--json]'
 request=""
 json=0
-binding=$(mandible_bind_main_arguments "auth.show" '{"request":{"position":0},"json":{"option":"json","constant":"1"}}' "$@") || exit $?
+binding=$(mandible_bind_main_arguments "request.show" '{"request":{"position":0},"json":{"option":"json","constant":"1"}}' "$@") || exit $?
 eval "$binding"
 [[ -n "$request" ]] || { printf '%s\n' "$usage" >&2; exit 2; }
 command -v jq >/dev/null 2>&1 || { printf '%s\n' 'Error: jq is required.' >&2; exit 1; }
-response=$(api_get "/api/auth/request/$(urlencode "$request")") || { printf 'Error: could not read auth request %s.\n' "$request" >&2; exit 1; }
+response=$(api_get "/api/auth/request/$(urlencode "$request")") || { printf 'Error: could not read request %s.\n' "$request" >&2; exit 1; }
 if [[ "$json" == 1 ]]; then
   printf '%s\n' "$response" | jq .
   exit 0
@@ -34,7 +34,7 @@ printf '%s\n' "$response" | jq -r '
   (.outcome_report.return_cause // empty |
     if .kind == "head_moved" then
       "  returned: head branch \(if .to_sha then "moved from \(.from_sha[0:10]) to \(.to_sha[0:10])" else "deleted at \(.from_sha[0:10])" end)"
-    else "  returned with a review: mandible auth review show \($id)" end),
+    else "  returned with a review: mandible request review show \($id)" end),
   (if .base_branch then "  \(.repo // "?"): \(.head_branch // "?") -> \(.base_branch)" else empty end),
   (if .merge_preflight_base_sha then "  reviewed base \(.merge_preflight_base_sha[0:10])" else empty end),
   (.base_audit as $a |

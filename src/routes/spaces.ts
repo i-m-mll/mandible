@@ -6,7 +6,7 @@ import * as z from "zod";
 import { documentArtifactImportEffects, documentHistoryImportEffects } from "../security/document-import-effects.js";
 import { getDb, type Db } from "../db.js";
 import { entityRefs, resolveCommentRef, resolveId, shortRef } from "../entity-refs.js";
-import { parseIssueRefTarget } from "../ledger/authored-references.js";
+import { authoredReferenceKind, parseIssueRefTarget } from "../ledger/authored-references.js";
 import { batchLabelsByIssue } from "../ledger/issue-projection.js";
 import { LedgerStore } from "../ledger/store.js";
 import { ENTITY_KINDS, parseAppPath, type EntityKind } from "../app-routes.js";
@@ -316,7 +316,7 @@ function resolveUnifiedRef(db: Db, req: RequestLike, rawRef: string, context?: s
     const rest = ref.slice(colon + 1);
     if (prefix === "issue") return resolveIssueRef(db, store, rest, ref, context);
     if (prefix === "comment") return resolveCommentResult(db, rest, ref);
-    if (prefix === "auth") return resolveAuthRef(db, rest, ref);
+    if (authoredReferenceKind(prefix) === "request") return resolveRequestRef(db, rest, ref);
     if (prefix === "briefing") return resolveBriefingRef(db, req, ref, ref);
     if (prefix === "artifact") return resolveArtifactResult(db, ref);
     if (prefix === "uri" && rest) return resolveArtifactResult(db, rest);
@@ -338,8 +338,8 @@ function resolveEntityRef(db: Db, req: RequestLike, store: LedgerStore, kind: En
   switch (kind) {
     case "issue":
       return resolveIssueRef(db, store, ref, displayRef, context);
-    case "auth":
-      return resolveAuthRef(db, ref, displayRef);
+    case "request":
+      return resolveRequestRef(db, ref, displayRef);
     case "briefing":
       return resolveBriefingRef(db, req, ref, displayRef);
     case "artifact":
@@ -425,18 +425,18 @@ function resolveCommentOrdinal(store: LedgerStore, issueId: string, selector: st
     : notFound(ref, "comment", "comment not found");
 }
 
-function resolveAuthRef(db: Db, refValue: string, ref: string): ResolverResult {
+function resolveRequestRef(db: Db, refValue: string, ref: string): ResolverResult {
   const resolved = resolveId(db, "auth_request", refValue.trim(), { allMatches: true });
   if (!resolved.ok) {
     return resolved.error === "ambiguous"
-      ? ambiguous(ref, "auth", resolved.matches.length,
+      ? ambiguous(ref, "request", resolved.matches.length,
         newestMatchRows<MatchRow & { repo: string | null; type: string | null; status: string }>(
           db, "SELECT id, title, updated_at, repo, type, status FROM auth_requests", resolved.matches),
         (row) => ({
-          kind: "auth", ref: shortRef(db, "auth_request", row.id), title: row.title, updated_at: row.updated_at,
+          kind: "request", ref: shortRef(db, "auth_request", row.id), title: row.title, updated_at: row.updated_at,
           repo: row.repo?.trim() || null, type: row.type, status: row.status,
         }))
-      : notFound(ref, "auth", "not_found");
+      : notFound(ref, "request", "not_found");
   }
   const request = db.prepare(
     `SELECT id, type, title, status, repo, target_repo_root, base_branch, head_branch,
@@ -444,7 +444,7 @@ function resolveAuthRef(db: Db, refValue: string, ref: string): ResolverResult {
        FROM auth_requests WHERE id = ?`,
   ).get(resolved.id) as Record<string, unknown>;
   const { target_repo_root: _root, ...entity } = request;
-  return { ref, kind: "auth", status: "resolved", entity: { ...entity, short_id: shortRef(db, "auth_request", request.id as string) } };
+  return { ref, kind: "request", status: "resolved", entity: { ...entity, short_id: shortRef(db, "auth_request", request.id as string) } };
 }
 
 // A Briefing ref, with or without its `briefing:` prefix, resolves through the

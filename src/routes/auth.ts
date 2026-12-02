@@ -166,10 +166,10 @@ export function registerAuthRoutes(
   }, { operation: { id: "post:/api/auth/check", effects: ["process:external"], requestSchema: null, reportingCategory: null }, fileRpc: "allow" });
 
   app.post("/api/auth/request", (_req, res) => {
-    res.status(410).json({ error: "Auth request writes require /api/auth/v2/request and depends_on_ids; update your client." });
+    res.status(410).json({ error: "Request writes require /api/auth/v2/request and depends_on_ids; update your client." });
   }, { operation: { id: "post:/api/auth/request", effects: [], requestSchema: null, reportingCategory: null }, fileRpc: "allow" });
   app.put("/api/auth/request/:id", (_req, res) => {
-    res.status(410).json({ error: "Auth request writes require /api/auth/v2/request/:id and depends_on_ids; update your client." });
+    res.status(410).json({ error: "Request writes require /api/auth/v2/request/:id and depends_on_ids; update your client." });
   }, { operation: { id: "put:/api/auth/request/:id", effects: [], requestSchema: null, reportingCategory: null }, fileRpc: "allow" });
 
   app.post("/api/auth/v2/request", async (req, res) => {
@@ -187,7 +187,7 @@ export function registerAuthRoutes(
     if ("issues" in body) { res.status(400).json({ error: ISSUES_REFUSAL }); return; }
     const payload = parseAuthRequestPayload(body);
     if (!payload) {
-      res.status(400).json({ error: "Invalid auth request payload." });
+      res.status(400).json({ error: "Invalid request payload." });
       return;
     }
     const descriptionError = authDescriptionRequirement(payload);
@@ -257,7 +257,7 @@ export function registerAuthRoutes(
         payload.merge_head_sha = resolved.headSha;
         // Issue 08a5f04 — submission-time (never approval-time) normalization
         // of the legacy single-source command shape: the reviewed row must
-        // already carry the canonical `mandible auth merge <head> --into
+        // already carry the canonical `mandible request land <head> --into
         // <base>` bytes that approve-time canonical enforcement accepts.
         // Non-matching shapes are stored as-is and refused at approval.
         const normalizedCommand = normalizeLegacySingleSourceMergeCommand(
@@ -343,7 +343,7 @@ export function registerAuthRoutes(
       if (duplicate) {
         res.status(409).json({
           error:
-            "Duplicate auth request — this repo already has a pending or approved request " +
+            "Duplicate request — this repo already has a pending or approved request " +
             "for this branch. Nothing was queued.",
           request_id: duplicate.id,
           status: duplicate.status,
@@ -400,7 +400,7 @@ export function registerAuthRoutes(
         });
         return;
       }
-      res.status(404).json({ error: "Auth request not found." });
+      res.status(404).json({ error: "Request not found." });
       return;
     }
 
@@ -489,7 +489,7 @@ export function registerAuthRoutes(
   app.get("/api/auth/request/:id/review", async (req, res) => {
     try {
       const request = await authQueue.getRequest(req.params.id);
-      if (!request) { res.status(404).json({ error: "Auth request not found." }); return; }
+      if (!request) { res.status(404).json({ error: "Request not found." }); return; }
       const precondition = { expected_revision: authQueue.lifecycleRevision(request.id),
         expected_custody_generation: authQueue.requestResponsibility(request).custody_generation };
       const viewer = requireAttribution(db, req);
@@ -610,7 +610,7 @@ export function registerAuthRoutes(
     const body = readBody<Record<string, unknown>>(req);
     try {
       const current = (await authQueue.getRequest(req.params.id));
-      if (!current) { res.status(404).json({ error: "Auth request not found." }); return; }
+      if (!current) { res.status(404).json({ error: "Request not found." }); return; }
       const control = authMutationControl(db, req, res, current, body);
       if (!control) return;
       const passedOver = passedOverReply(db, authQueue, req, current.id);
@@ -626,7 +626,7 @@ export function registerAuthRoutes(
     const body = readBody<Record<string, unknown>>(req);
     try {
       const current = (await authQueue.getRequest(req.params.id));
-      if (!current) { res.status(404).json({ error: "Auth request not found." }); return; }
+      if (!current) { res.status(404).json({ error: "Request not found." }); return; }
       const control = authMutationControl(db, req, res, current, body);
       if (!control) return;
       const passedOver = passedOverReply(db, authQueue, req, current.id);
@@ -648,7 +648,7 @@ export function registerAuthRoutes(
     const body = readBody<Record<string, unknown>>(req);
     try {
       const current = (await authQueue.getRequest(req.params.id));
-      if (!current) { res.status(404).json({ error: "Auth request not found." }); return; }
+      if (!current) { res.status(404).json({ error: "Request not found." }); return; }
       const control = authMutationControl(db, req, res, current, body);
       if (!control) return;
       const passedOver = passedOverReply(db, authQueue, req, current.id);
@@ -668,7 +668,7 @@ export function registerAuthRoutes(
     }
     try {
       const current = (await authQueue.getRequest(req.params.id));
-      if (!current) { res.status(404).json({ error: "Auth request not found." }); return; }
+      if (!current) { res.status(404).json({ error: "Request not found." }); return; }
       const control = authMutationControl(db, req, res, current, body);
       if (!control) return;
       const passedOver = passedOverReply(db, authQueue, req, current.id);
@@ -697,7 +697,7 @@ export function registerAuthRoutes(
           });
           return;
         }
-        res.status(404).json({ error: "Auth request not found." });
+        res.status(404).json({ error: "Request not found." });
         return;
       }
       if (current.type === "custody-transfer" || result.payload.type === "custody-transfer") {
@@ -741,7 +741,7 @@ export function registerAuthRoutes(
   app.delete("/api/auth/request/:id", (_req, res) => {
     res.status(410).json({
       code: "auth_request_delete_removed",
-      error: "Auth requests are immutable records. Pending requesters must use withdrawal.",
+      error: "Requests are immutable records. Pending requesters must use withdrawal.",
     });
   }, { operation: { id: "delete:/api/auth/request/:id", effects: ["auth:protected"], requestSchema: null, reportingCategory: "auth" }, fileRpc: "deny" });
 
@@ -749,7 +749,7 @@ export function registerAuthRoutes(
     const body = readBody<Record<string, unknown>>(req);
     try {
       const request = await authQueue.getRequest(req.params.id);
-      if (!request) { res.status(404).json({ error: "Auth request not found." }); return; }
+      if (!request) { res.status(404).json({ error: "Request not found." }); return; }
       if (request.repo && !validateAuthProject(db, res, request.repo)) return;
       if (typeof body.reason !== "string" || !body.reason.trim() || !Number.isInteger(body.expected_revision) || !Number.isInteger(body.expected_custody_generation)) {
         res.status(400).json({ error: "reason, expected_revision and expected_custody_generation required" }); return;
@@ -776,7 +776,7 @@ export function registerAuthRoutes(
     try {
       const current = (await authQueue.getRequest(req.params.id));
       if (!current) {
-        res.status(404).json({ error: "Auth request not found." });
+        res.status(404).json({ error: "Request not found." });
         return;
       }
       const control = authMutationControl(db, req, res, current, body);
@@ -798,7 +798,7 @@ export function registerAuthRoutes(
     try {
       const current = (await authQueue.getRequest(req.params.id));
       if (!current) {
-        res.status(404).json({ error: "Auth request not found." });
+        res.status(404).json({ error: "Request not found." });
         return;
       }
       const control = authMutationControl(db, req, res, current, body);
@@ -816,7 +816,7 @@ export function registerAuthRoutes(
     const body = readBody<Record<string, unknown>>(req);
     try {
       const request = authQueue.getRequestReference(req.params.id);
-      if (!request) throw new AuthQueueError("not_found", "Auth request not found.");
+      if (!request) throw new AuthQueueError("not_found", "Request not found.");
       const control = authMutationControl(db, req, res, request, body, true);
       if (!control) return;
       res.json({ ...passedOverReply(db, authQueue, req, request.id), ...(await authQueue.inspectPendingCandidateSnapshotRepair(request.id, control.actor)) });
@@ -829,7 +829,7 @@ export function registerAuthRoutes(
     const body = readBody<Record<string, unknown>>(req);
     try {
       const request = authQueue.getRequestReference(req.params.id);
-      if (!request) throw new AuthQueueError("not_found", "Auth request not found.");
+      if (!request) throw new AuthQueueError("not_found", "Request not found.");
       const control = authMutationControl(db, req, res, request, body, true);
       if (!control) return;
       const expectedDigest = body.expected_current_snapshot_sha256;
@@ -852,7 +852,7 @@ export function registerAuthRoutes(
     try {
       const body = readBody<Record<string, unknown>>(req);
       const request = authQueue.getRequestReference(req.params.id);
-      if (!request) { res.status(404).json({ error: 'Auth request not found.' }); return; }
+      if (!request) { res.status(404).json({ error: 'Request not found.' }); return; }
       const control = authMutationControl(db, req, res, request, body, true);
       if (!control) return;
       const passedOver = passedOverReply(db, authQueue, req, request.id);
@@ -873,7 +873,7 @@ export function registerAuthRoutes(
         : undefined;
       if (body.mode !== undefined && body.mode !== 'retry' && body.mode !== 'verify-current') { res.status(400).json({ error: 'Unknown convergence mode.' }); return; }
       const request = authQueue.getRequestReference(req.params.id);
-      if (!request) { res.status(404).json({ error: 'Auth request not found.' }); return; }
+      if (!request) { res.status(404).json({ error: 'Request not found.' }); return; }
       const control = body.mode === 'verify-current' ? authMutationControl(db, req, res, request, body) : null;
       if (body.mode === 'verify-current' && !control) return;
       const passedOver = control ? passedOverReply(db, authQueue, req, request.id) : {};
@@ -891,7 +891,7 @@ export function registerAuthRoutes(
   app.post("/api/auth/request/:id/candidate-acceptance", async (req, res) => {
     try {
       const request = authQueue.getRequestReference(req.params.id);
-      if (!request) { res.status(404).json({ error: "Auth request not found." }); return; }
+      if (!request) { res.status(404).json({ error: "Request not found." }); return; }
       const requester = resolveAuthRequester(db, req, { command: "candidate-acceptance", title: "candidate-acceptance" });
       if (!requester.ok) { res.status(requester.status).json({ error: requester.error, code: requester.code }); return; }
       if (!validateAuthProject(db, res, request.repo)) return;
@@ -904,7 +904,7 @@ export function registerAuthRoutes(
   app.get("/api/auth/request/:id/candidate-acceptance", (req, res) => {
     try {
       const request = authQueue.getRequestReference(req.params.id);
-      if (!request) { res.status(404).json({ error: "Auth request not found." }); return; }
+      if (!request) { res.status(404).json({ error: "Request not found." }); return; }
       res.json({ request_id: request.id, acceptance: authQueue.candidateAcceptanceForRequest(request) });
     } catch (error) {
       handleQueueError(error, res);
@@ -1180,11 +1180,11 @@ function resolveAuthRequester(
       : resolveSessionIdAttributionResult(db, payload.session_id)
     : { status: "no_match" as const };
   if (sessionResolution.status === "conflict") {
-    return { ok: false, status: 403, code: "requester_session_conflict", error: "Auth request session claims resolve to conflicting users." };
+    return { ok: false, status: 403, code: "requester_session_conflict", error: "Request session claims resolve to conflicting users." };
   }
   const attribution = sessionResolution.status === "resolved" ? sessionResolution.attribution : null;
   if (!attribution) {
-    return { ok: false, status: 401, code: "requester_identity_required", error: "Auth request submission requires an authenticated client or an unambiguous session binding." };
+    return { ok: false, status: 401, code: "requester_identity_required", error: "Request submission requires an authenticated client or an unambiguous session binding." };
   }
   return {
     ok: true,
@@ -1286,7 +1286,7 @@ function numberField(value: unknown): number | undefined {
 function validateAuthProject(db: Db, res: ResponseLike, repo: string | undefined): boolean {
   const resolved = repo ? resolveProjectRef(db, repo) : { ok: false as const };
   if (!resolved.ok) {
-    res.status(409).json({ error: "Auth request project identity is missing or ambiguous." });
+    res.status(409).json({ error: "Request project identity is missing or ambiguous." });
     return false;
   }
   return true;

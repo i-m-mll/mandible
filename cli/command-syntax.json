@@ -260,8 +260,8 @@
         ]
       }
     },
-    "auth.list": {
-      "route": ["auth", "list"],
+    "request.list": {
+      "route": ["request", "list"],
       "grammar": {
         "kind": "sequence",
         "items": [
@@ -274,8 +274,8 @@
         ]
       }
     },
-    "auth.check": {
-      "route": ["auth", "check"],
+    "request.check": {
+      "route": ["request", "check"],
       "grammar": {
         "kind": "sequence",
         "items": [
@@ -290,9 +290,9 @@
         ]
       }
     },
-    "auth.target": {"route":["auth","target"],"grammar":{"kind":"sequence","items":[{"kind":"argument","name":"branch","value":{"type":"string"}}]}},
-    "auth.request": {
-      "route": ["auth", "request"],
+    "request.target": {"route":["request","target"],"grammar":{"kind":"sequence","items":[{"kind":"argument","name":"branch","value":{"type":"string"}}]}},
+    "request.merge": {
+      "route": ["request", "merge"],
       "grammar": {
         "kind": "sequence",
         "items": [
@@ -308,8 +308,6 @@
           {"kind": "optional","item": {"kind": "option","names": ["--narrative"],"values": [{"kind": "argument","name": "file","value": {"type": "string"}}]}},
           {"kind": "repeat","min": 0,"item": {"kind": "sequence","items": [{"kind": "option","names": ["--depends-on"],"values": [{"kind": "argument","name": "request","value": {"type": "string"}}]}]}},
           {"kind": "optional","item": {"kind": "option","names": ["--json"],"values": []}},
-          {"kind": "optional","item": {"kind": "option","names": ["--type"],"values": [{"kind": "argument","name": "value","value": {"type": "string"}}]}},
-          {"kind": "optional","item": {"kind": "option","names": ["--command"],"values": [{"kind": "argument","name": "value","value": {"type": "string"}}]}},
           {"kind": "optional","item": {"kind": "option","names": ["--diff-summary"],"values": [{"kind": "argument","name": "value","value": {"type": "string"}}]}},
           {"kind": "optional","item": {"kind": "option","names": ["--handoff"],"values": [{"kind": "argument","name": "value","value": {"type": "string"}}]}},
           {"kind": "optional","item": {"kind": "option","names": ["--dirty-policy"],"values": [{"kind": "argument","name": "value","value": {"type": "string"}}]}},
@@ -322,8 +320,8 @@
         ]
       }
     },
-    "auth.show": {
-      "route": ["auth", "show"],
+    "request.show": {
+      "route": ["request", "show"],
       "grammar": {
         "kind": "sequence",
         "items": [
@@ -332,8 +330,8 @@
         ]
       }
     },
-    "auth.watch": {
-      "route": ["auth", "watch"],
+    "request.watch": {
+      "route": ["request", "watch"],
       "grammar": {
         "kind": "sequence",
         "items": [
@@ -342,8 +340,8 @@
         ]
       }
     },
-    "auth.review.show": {
-      "route": ["auth", "review", "show"],
+    "request.review.show": {
+      "route": ["request", "review", "show"],
       "grammar": {
         "kind": "sequence",
         "items": [
@@ -352,8 +350,8 @@
         ]
       }
     },
-    "auth.review.approval": {
-      "route": ["auth", "review", "approval"],
+    "request.review.approval": {
+      "route": ["request", "review", "approval"],
       "grammar": {
         "kind": "sequence",
         "items": [
@@ -361,8 +359,8 @@
         ]
       }
     },
-    "auth.review.reply": {
-      "route": ["auth", "review", "reply"],
+    "request.review.reply": {
+      "route": ["request", "review", "reply"],
       "grammar": {
         "kind": "sequence",
         "items": [
@@ -372,8 +370,8 @@
         ]
       }
     },
-    "auth.review.address": {
-      "route": ["auth", "review", "address"],
+    "request.review.address": {
+      "route": ["request", "review", "address"],
       "grammar": {
         "kind": "sequence",
         "items": [
@@ -382,8 +380,8 @@
         ]
       }
     },
-    "auth.withdraw": {
-      "route": ["auth", "withdraw"],
+    "request.withdraw": {
+      "route": ["request", "withdraw"],
       "grammar": {
         "kind": "sequence",
         "items": [
@@ -395,8 +393,8 @@
         ]
       }
     },
-    "auth.approve": {
-      "route": ["auth", "approve"],
+    "request.approve": {
+      "route": ["request", "approve"],
       "grammar": {
         "kind": "sequence",
         "items": [
@@ -408,8 +406,8 @@
         ]
       }
     },
-    "auth.deliver": {
-      "route": ["auth", "deliver"],
+    "request.deliver": {
+      "route": ["request", "deliver"],
       "grammar": {
         "kind": "sequence",
         "items": [
@@ -441,8 +439,8 @@
         ]
       }
     },
-    "auth.acceptance.run": {
-      "route": ["auth", "acceptance", "run"],
+    "request.acceptance.run": {
+      "route": ["request", "acceptance", "run"],
       "grammar": {
         "kind": "sequence",
         "items": [
@@ -451,8 +449,8 @@
         ]
       }
     },
-    "auth.acceptance.show": {
-      "route": ["auth", "acceptance", "show"],
+    "request.acceptance.show": {
+      "route": ["request", "acceptance", "show"],
       "grammar": {
         "kind": "sequence",
         "items": [
@@ -461,8 +459,8 @@
         ]
       }
     },
-    "auth.retire-delivery": {
-      "route": ["auth", "retire-delivery"],
+    "request.retire-delivery": {
+      "route": ["request", "retire-delivery"],
       "grammar": { "kind": "sequence", "items": [
         {"kind":"argument","name":"request","value":{"type":"string"}},
         {"kind":"option","names":["--reason"],"values":[{"kind":"argument","name":"text","value":{"type":"string"}}]},
@@ -471,8 +469,8 @@
         {"kind":"optional","item":{"kind":"option","names":["--json"],"values":[]}}
       ]}
     },
-    "auth.retry-convergence": {
-      "route": ["auth", "retry-convergence"],
+    "request.retry-convergence": {
+      "route": ["request", "retry-convergence"],
       "grammar": {
         "kind": "sequence",
         "items": [
@@ -482,8 +480,8 @@
         ]
       }
     },
-    "auth.handoff.status": {
-      "route": ["auth", "handoff", "status"],
+    "request.handoff.status": {
+      "route": ["request", "handoff", "status"],
       "grammar": {
         "kind": "sequence",
         "items": [
@@ -491,8 +489,8 @@
         ]
       }
     },
-    "auth.handoff.recover": {
-      "route": ["auth", "handoff", "recover"],
+    "request.handoff.recover": {
+      "route": ["request", "handoff", "recover"],
       "grammar": {
         "kind": "sequence",
         "items": [
@@ -501,8 +499,8 @@
         ]
       }
     },
-    "auth.handoff.retire": {
-      "route": ["auth", "handoff", "retire"],
+    "request.handoff.retire": {
+      "route": ["request", "handoff", "retire"],
       "grammar": {
         "kind": "sequence",
         "items": [
@@ -512,8 +510,8 @@
         ]
       }
     },
-    "auth.replay-archives": {
-      "route": ["auth", "replay-archives"],
+    "request.replay-archives": {
+      "route": ["request", "replay-archives"],
       "grammar": {
         "kind": "sequence",
         "items": [
@@ -522,9 +520,9 @@
         ]
       }
     },
-    "auth.responsibility.assume": {
+    "request.responsibility.assume": {
       "route": [
-        "auth",
+        "request",
         "responsibility",
         "assume"
       ],
@@ -614,9 +612,9 @@
         ]
       }
     },
-    "auth.responsibility.release": {
+    "request.responsibility.release": {
       "route": [
-        "auth",
+        "request",
         "responsibility",
         "release"
       ],
@@ -756,7 +754,7 @@
         "items": [
           {"kind": "option","names": ["--id"],"values": [{"kind": "argument","name": "work-unit-id","value": {"type": "string"}}]},
           {"kind": "option","names": ["--expected-generation"],"values": [{"kind": "argument","name": "n","value": {"type": "integer","min": 0}}]},
-          {"kind": "optional","item": {"kind": "sequence","items": [{"kind": "option","names": ["--auth-request-id"],"values": [{"kind": "argument","name": "id","value": {"type": "string"}}]}]}},
+          {"kind": "optional","item": {"kind": "sequence","items": [{"kind": "option","names": ["--request-id"],"values": [{"kind": "argument","name": "id","value": {"type": "string"}}]}]}},
           {"kind": "optional","item": {"kind": "sequence","items": [{"kind": "option","names": ["--graceful"],"values": []}]}}
         ]
       }
@@ -1394,7 +1392,7 @@
           {"kind": "argument","name": "group-ref","value": {"type": "string"}},
           {"kind": "option","names": ["--expected-base"],"values": [{"kind": "argument","name": "bundle-ref","value": {"type": "string"}}]},
           {"kind": "option","names": ["--proposal"],"values": [{"kind": "argument","name": "bundle-ref","value": {"type": "string"}}]},
-          {"kind": "option","names": ["--auth-request"],"values": [{"kind": "argument","name": "request-ref","value": {"type": "string"}}]},
+          {"kind": "option","names": ["--request"],"values": [{"kind": "argument","name": "request-ref","value": {"type": "string"}}]},
           {"kind": "option","names": ["--merge-head"],"values": [{"kind": "argument","name": "sha","value": {"type": "string"}}]},
           {"kind": "optional","item": {"kind": "sequence","items": [{"kind": "option","names": ["--json"],"values": []}]}}
         ]
@@ -1832,12 +1830,11 @@
         ]
       }
     },
-    "auth.request.command": {
-      "route": ["auth", "request"],
+    "request.command": {
+      "route": ["request", "force-push|branch-delete|config-change|data-delete"],
       "grammar": {
         "kind": "sequence",
         "items": [
-          {"kind": "option","names": ["--type"],"values": [{"kind": "argument","name": "force-push|branch-delete|config-change|data-delete","value": {"type": "enum","values": ["force-push","branch-delete","config-change","data-delete"]}}]},
           {"kind": "option","names": ["--command"],"values": [{"kind": "argument","name": "command","value": {"type": "string"}}]},
           {"kind": "option","names": ["--cwd"],"values": [{"kind": "argument","name": "path","value": {"type": "string"}}]},
           {"kind": "option","names": ["--repo"],"values": [{"kind": "argument","name": "ref","value": {"type": "string"}}]},
@@ -2711,7 +2708,7 @@
           {"kind": "option","names": ["--project"],"values": [{"kind": "argument","name": "project","value": {"type": "string"}}]},
           {"kind": "option","names": ["--message"],"values": [{"kind": "argument","name": "message","value": {"type": "string"}}]},
           {"kind": "option","names": ["--idempotency-key"],"values": [{"kind": "argument","name": "idempotency-key","value": {"type": "string"}}]},
-          {"kind": "choice","items": [{"kind": "option","names": ["--at"],"values": [{"kind": "argument","name": "at","value": {"type": "string"}}]},{"kind": "option","names": ["--issue-closed"],"values": [{"kind": "argument","name": "issue-closed","value": {"type": "string"}}]},{"kind": "sequence","items": [{"kind": "option","names": ["--auth-merge-count-gte"],"values": [{"kind": "argument","name": "auth-merge-count-gte","value": {"type": "integer","min": 1}}]},{"kind": "optional","item": {"kind": "option","names": ["--base-branch"],"values": [{"kind": "argument","name": "base-branch","value": {"type": "string"}}]}},{"kind": "optional","item": {"kind": "option","names": ["--canonical-message"],"values": [{"kind": "argument","name": "canonical-message","value": {"type": "enum","values": ["true","false"]}}]}}]}]},
+          {"kind": "choice","items": [{"kind": "option","names": ["--at"],"values": [{"kind": "argument","name": "at","value": {"type": "string"}}]},{"kind": "option","names": ["--issue-closed"],"values": [{"kind": "argument","name": "issue-closed","value": {"type": "string"}}]},{"kind": "sequence","items": [{"kind": "option","names": ["--merge-count-gte"],"values": [{"kind": "argument","name": "merge-count-gte","value": {"type": "integer","min": 1}}]},{"kind": "optional","item": {"kind": "option","names": ["--base-branch"],"values": [{"kind": "argument","name": "base-branch","value": {"type": "string"}}]}},{"kind": "optional","item": {"kind": "option","names": ["--canonical-message"],"values": [{"kind": "argument","name": "canonical-message","value": {"type": "enum","values": ["true","false"]}}]}}]}]},
           {"kind": "optional","item": {"kind": "option","names": ["--json"],"values": []}}
         ]
       }
@@ -2933,8 +2930,8 @@
         ]
       }
     },
-    "auth.candidate-repair.apply": {
-      "route": ["auth", "candidate-repair", "apply"],
+    "request.candidate-repair.apply": {
+      "route": ["request", "candidate-repair", "apply"],
       "grammar": {
         "kind": "sequence",
         "items": [
@@ -3197,8 +3194,8 @@
         ]
       }
     },
-    "auth.merge": {
-      "route": ["auth", "merge"],
+    "request.land": {
+      "route": ["request", "land"],
       "grammar": {
         "kind": "sequence",
         "items": [
@@ -3321,8 +3318,8 @@
         ]
       }
     },
-    "auth.action.list": {
-      "route": ["auth", "action", "list"],
+    "request.action.list": {
+      "route": ["request", "action", "list"],
       "grammar": {
         "kind": "sequence",
         "items": [
@@ -3331,8 +3328,8 @@
         ]
       }
     },
-    "auth.action.add": {
-      "route": ["auth", "action", "add"],
+    "request.action.add": {
+      "route": ["request", "action", "add"],
       "grammar": {
         "kind": "sequence",
         "items": [
@@ -3356,8 +3353,8 @@
         ]
       }
     },
-    "auth.action.rm": {
-      "route": ["auth", "action", "rm"],
+    "request.action.rm": {
+      "route": ["request", "action", "rm"],
       "grammar": {
         "kind": "sequence",
         "items": [
@@ -3369,8 +3366,8 @@
         ]
       }
     },
-    "auth.action.edit": {
-      "route": ["auth", "action", "edit"],
+    "request.action.edit": {
+      "route": ["request", "action", "edit"],
       "grammar": {
         "kind": "sequence",
         "items": [
@@ -3514,8 +3511,8 @@
         ]
       }
     },
-    "auth.candidate-repair.inspect": {
-      "route": ["auth", "candidate-repair", "inspect"],
+    "request.candidate-repair.inspect": {
+      "route": ["request", "candidate-repair", "inspect"],
       "grammar": {
         "kind": "sequence",
         "items": [

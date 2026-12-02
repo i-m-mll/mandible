@@ -5,7 +5,7 @@ Mandible-Issue: e16807c
 Mandible-Issue: d25bac5
 Mandible-Issue: 80edc41
 
-Mandible owns operational provenance, issue/work/auth/session state, artifact references, and optional artifact custody. HumbleB owns document snapshots, chunks/spans, extracted claims, entities, confidence, and epistemic provenance. Project/provider repos remain authoritative for source documents and native provider artifacts when those objects naturally live in a repo. HumbleB is also the editor and git custodian of explicitly managed authoring directories and repositories (see [Custodian-Managed Authoring](#custodian-managed-authoring)).
+Mandible owns operational provenance, issue/work/request/session state, artifact references, and optional artifact custody. HumbleB owns document snapshots, chunks/spans, extracted claims, entities, confidence, and epistemic provenance. Project/provider repos remain authoritative for source documents and native provider artifacts when those objects naturally live in a repo. HumbleB is also the editor and git custodian of explicitly managed authoring directories and repositories (see [Custodian-Managed Authoring](#custodian-managed-authoring)).
 
 ## Ownership Matrix
 

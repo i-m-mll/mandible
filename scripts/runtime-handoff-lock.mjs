@@ -103,18 +103,18 @@ export function readRuntimeHandoffLock(home) {
 
 /** The visible refusal for every action that needs the lock to be free. */
 export function runtimeHandoffLockRefusal(lock) {
-  const request = lock.requestId ? `auth request ${lock.requestId.slice(0, 8)}` : 'an earlier auth request';
-  const recover = lock.requestId ? `\`mandible auth handoff recover ${lock.requestId.slice(0, 8)}\`` : '`mandible auth handoff recover <request>`';
-  const retire = `\`mandible auth handoff retire --binding-digest ${lock.bindingDigest ?? '<digest>'} --reason <text>\``;
+  const request = lock.requestId ? `request ${lock.requestId.slice(0, 8)}` : 'an earlier request';
+  const recover = lock.requestId ? `\`mandible request handoff recover ${lock.requestId.slice(0, 8)}\`` : '`mandible request handoff recover <request>`';
+  const retire = `\`mandible request handoff retire --binding-digest ${lock.bindingDigest ?? '<digest>'} --reason <text>\``;
   const detail = text => (text ? `: ${String(text).trim().replace(/[.\s]*$/, '')}.` : '.');
   switch (lock.state) {
     case 'unreadable':
-      return `Mandible cannot tell which self-update is in progress${detail(lock.error)} Until it can, no self-update can go live. This is a Mandible fault, not a problem with this request. Run \`mandible auth handoff status\` and report what it shows; the lock is ${lock.file}.`;
+      return `Mandible cannot tell which self-update is in progress${detail(lock.error)} Until it can, no self-update can go live. This is a Mandible fault, not a problem with this request. Run \`mandible request handoff status\` and report what it shows; the lock is ${lock.file}.`;
     case 'failed':
       return `The self-update from ${request} failed while going live${detail(lock.error)} Mandible keeps that update in place so it can be recovered, and no other self-update can go live until it is resolved. If the new version is running anyway, Mandible notices by itself; ${recover} makes it check now. If that version never went live, abandon it with ${retire}.`;
     case 'verifying':
       return `The self-update from ${request} is installed, but Mandible has not yet confirmed that the new version is running correctly${detail(lock.verification?.reason ?? lock.lastObservation?.reason)} No other self-update can go live until it does. Mandible keeps checking by itself, so this usually clears without you; ${recover} makes it check now. If that version never went live, abandon it with ${retire}.`;
     default:
-      return `Mandible is still installing the self-update from ${request}, and only one self-update can go live at a time. This is expected and usually takes a minute or two: wait for it to finish, then try again. \`mandible auth handoff status\` shows its progress.`;
+      return `Mandible is still installing the self-update from ${request}, and only one self-update can go live at a time. This is expected and usually takes a minute or two: wait for it to finish, then try again. \`mandible request handoff status\` shows its progress.`;
   }
 }

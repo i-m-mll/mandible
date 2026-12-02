@@ -35,7 +35,7 @@ die() {
 }
 
 usage() {
-  mandible_command_help auth merge
+  mandible_command_help request land
 }
 
 
@@ -421,7 +421,7 @@ cas_update_and_sync_target() {
   if [[ -n "${MANDIBLE_AUTH_CHANGE_EDIT_REF:-}" ]]; then
     updates+=("verify ${MANDIBLE_AUTH_CHANGE_EDIT_REF} ${MANDIBLE_AUTH_CANDIDATE_HEAD_SHA}")
   fi
-  if ! printf '%s\n' "${updates[@]}" | git update-ref -m "mandible auth merge ${MANDIBLE_AUTH_REQUEST_ID:-unknown}" --stdin; then
+  if ! printf '%s\n' "${updates[@]}" | git update-ref -m "mandible request land ${MANDIBLE_AUTH_REQUEST_ID:-unknown}" --stdin; then
     err "${RED}Reviewed refs moved during ref update; compare-and-swap refused. No worktree was changed.${RESET}"
     return 1
   fi
@@ -469,7 +469,7 @@ restore_unsynced_target() {
   local target=$1 expected_sha=$2 merge_sha=$3 sync_error=$4 blockers
   blockers=$(checkout_sync_check "$expected_sha" "$merge_sha") || true
   if [[ "$(git write-tree 2>/dev/null)" != "$(tree_of "$expected_sha")" ]] || \
-     ! git update-ref -m "mandible auth merge ${MANDIBLE_AUTH_REQUEST_ID:-unknown} not synced" \
+     ! git update-ref -m "mandible request land ${MANDIBLE_AUTH_REQUEST_ID:-unknown} not synced" \
        "refs/heads/${target}" "$expected_sha" "$merge_sha"; then
     err "$sync_error"
     err "${RED}Target ref advanced to ${merge_sha} and the protected checkout could not follow it, and the ref could not be restored; recovery is required.${RESET}"
@@ -486,7 +486,7 @@ current_repo_id() {
   basename "$root"
 }
 
-# Bug: 297677f — include issues declared in the auth request's issues field.
+# Bug: 297677f — include issues declared in the request's issues field.
 # Bug: 7b83c1f — prefer issue_closures; issues remains legacy close-on-merge.
 collect_declared_issues() {
   # Requires MANDIBLE_AUTH_REQUEST_ID to be set by the executor
@@ -495,7 +495,7 @@ collect_declared_issues() {
     return 0
   fi
 
-  # Issue 70dffb8 — read the auth request through the shared api.sh client
+  # Issue 70dffb8 — read the request through the shared api.sh client
   # instead of a hardcoded http://127.0.0.1:<port> base. GET /api/auth/request/:id
   # is registered fileRpc:"allow" and GETs never enter the operational-mutation
   # preflight, so api_get is a faithful swap: it resolves MANDIBLE_BASE (or the
@@ -508,7 +508,7 @@ collect_declared_issues() {
   local MANDIBLE_HTTP_TIMEOUT="$resolved_timeout"
   local MANDIBLE_HTTP_RETRIES="$resolved_retries"
 
-  # Query the auth request for issues
+  # Query the request for issues
   local response
   response=$(api_get "/api/auth/request/${request_id}" 2>/dev/null) || return 0
 
@@ -566,7 +566,7 @@ main() {
   local -a sources=()
 
   local binding
-  binding=$(mandible_bind_arguments "auth.merge" '{"target":{"option":"into"},"sources":{"rest":0}}' "$@") || return $?
+  binding=$(mandible_bind_arguments "request.land" '{"target":{"option":"into"},"sources":{"rest":0}}' "$@") || return $?
   eval "$binding"
 
   if [[ -z "$target" ]]; then
@@ -587,7 +587,7 @@ main() {
   elif [[ "${MANDIBLE_AUTH_UNGATED:-}" == "1" ]]; then
     MERGE_VARIANT=ungated
   else
-    die "Protected merges require a reviewed signed candidate; submit an auth request. No protected state changed." 1
+    die "Protected merges require a reviewed signed candidate; submit a merge request. No protected state changed." 1
   fi
   [[ ! -f "$(git rev-parse --git-dir)/MERGE_HEAD" ]] || die "Interrupted legacy merge state requires operator recovery; candidate publication cannot resume it." 1
 
@@ -601,7 +601,7 @@ main() {
   fi
 
   # Pre-flight: ensure tracked worktree state and the candidate merge are clean.
-  # The definition lives behind `mandible auth check`; this path does not call
+  # The definition lives behind `mandible request check`; this path does not call
   # user dotfiles policy scripts or weaker local fallbacks.
   if ! run_merge_preflight "$(pwd)" "$source" "$target"; then
     exit 1

@@ -13,13 +13,13 @@ it('round-trips exact identities and routing context for Git file shapes', () =>
     [null, 'new file'], ['deleted', null], ['old space', 'new space'], ['source', 'copy'],
     ['café\tname', 'café\tname'], ['mode only', 'mode only'], ['dir b/name', 'dir b/name'],
   ];
-  window.history.replaceState(null, '', '/auth?sidebar=hidden&agent_session=abc&filter=mine');
+  window.history.replaceState(null, '', '/requests?sidebar=hidden&agent_session=abc&filter=mine');
   for (const [oldPath, newPath] of paths) {
     const route = routeOf(authReviewHref('request-1', 'diff', { oldPath: oldPath!, newPath: newPath! }));
-    expect(route).toMatchObject({ entity: { kind: 'auth', ref: 'request-1' }, params: { view: 'diff', sidebar: 'hidden', agent_session: 'abc', filter: 'mine' } });
+    expect(route).toMatchObject({ entity: { kind: 'request', ref: 'request-1' }, params: { view: 'diff', sidebar: 'hidden', agent_session: 'abc', filter: 'mine' } });
     expect([route.params.diff_old ?? null, route.params.diff_new ?? null]).toEqual([oldPath, newPath]);
   }
-  window.history.replaceState(null, '', '/auth/request-1?diff_old=old&diff_new=new&sidebar=hidden');
+  window.history.replaceState(null, '', '/request/request-1?diff_old=old&diff_new=new&sidebar=hidden');
   const manual = routeOf(authReviewHref('request-2', 'console'));
   expect(manual.params.diff_old).toBeUndefined();
   expect(manual.params.diff_new).toBeUndefined();

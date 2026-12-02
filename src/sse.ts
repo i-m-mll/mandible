@@ -141,7 +141,7 @@ export class SseManager {
       return;
     }
 
-    // Query recently-completed auth requests (within the daemon uptime window)
+    // Query recently-completed requests (within the daemon uptime window)
     let recentRequests: Array<{ id: string; title: string }> = [];
     const issueRefs: Array<{ repo_id: string; issue_id: string }> = [];
     try {

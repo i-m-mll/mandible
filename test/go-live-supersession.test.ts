@@ -205,7 +205,7 @@ describe("superseded go-live", () => {
       // The earlier merge went live only after the later one had merged.
       rebuild(db, earlier, "complete", Date.now() + 60_000);
       await expect(queue.retryHookConvergence(later, undefined, recovery(db)))
-        .rejects.toMatchObject({ code: "recovery_refused", message: expect.stringContaining(`went live through auth request ${earlier.slice(0, 8)}`) });
+        .rejects.toMatchObject({ code: "recovery_refused", message: expect.stringContaining(`went live through request ${earlier.slice(0, 8)}`) });
       expect(queue.listActions(later)[0].state).toBe("staged");
       expect(new LedgerStore(db).getIssue(target.id).status).toBe("open");
     } finally { await queue?.dispose(); db.close(); }
