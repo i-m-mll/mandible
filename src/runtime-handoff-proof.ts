@@ -246,7 +246,7 @@ export async function freezeRuntimeHandoffPublication(db: Db, binding: RuntimePu
       ...binding, ...proof, publicationEvidence: { evidenceId: existing.id, digest: payloadDigest },
     });
     const authorization = state.row.execution_evidence_id ? getAttributionEvidence(db, state.row.execution_evidence_id) : null;
-    const details = { request_id: state.row.id, authorizer_user_id: state.row.approved_by_user_id,
+    const details = { auth_request_id: state.row.id, authorizer_user_id: state.row.approved_by_user_id,
       executor_user_id: systemAction().user_id,
       signer_user_id: state.row.approved_by_user_id, verified: true, publication_verified: true,
       commit_sha: state.commit, target_head_sha: state.commit, fingerprint: credential.fingerprint,
@@ -283,7 +283,7 @@ function readFrozenPublicationAuthority(db: Db, binding: RuntimePublicationBindi
     const expected = publicationPayload(binding, state, { credentialId, fingerprint: credential.fingerprint }, payload!.repository.canonicalRoot);
     if (JSON.stringify(payload) !== JSON.stringify(expected)
         || evidence!.details.verified !== true || evidence!.details.publication_verified !== true
-        || evidence!.details.request_id !== state.row.id || evidence!.details.commit_sha !== state.commit
+        || evidence!.details.auth_request_id !== state.row.id || evidence!.details.commit_sha !== state.commit
         || evidence!.details.authorizer_user_id !== state.row.approved_by_user_id || evidence!.details.signer_user_id !== state.row.approved_by_user_id
         || evidence!.details.fingerprint !== credential.fingerprint) fail("frozen publication evidence differs");
     const proof = publicationProof(state, credentialId);

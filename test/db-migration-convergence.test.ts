@@ -23,6 +23,7 @@
  *   3. Delete every test, here or elsewhere, that starts from a version below
  *      the new floor.
  */
+import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import SqliteDatabase from "../src/sqlite.ts";
@@ -40,6 +41,11 @@ import { startDaemon } from "../src/index.js";
 import { checkHealth } from "../src/lifecycle.js";
 import { readLedgerChangeFeed } from "../src/ledger/change-feed.js";
 import { addProject } from "../src/ledger/project-registry.js";
+import { searchLedgerIssues } from "../src/ledger/issue-search.js";
+import { signedCommitObject } from "../src/commit-object.js";
+import { verifyReviewSubmission } from "../src/feedback/review-attestation.js";
+import { verifyApprovedMerge, type ApprovedMergeRequest } from "../src/request-signature-verification.js";
+import { getAttributionEvidence } from "../src/users/store.js";
 import { requestSnapshot, requestSnapshotDigest } from "../src/request-snapshot.js";
 import { testRuntimeRoot } from "./helpers/runtime-isolation.js";
 import {
@@ -125,7 +131,7 @@ describe("one version behind head", () => {
 describe("v277-v278 request names", () => {
   const SEED = fs.readFileSync(path.join(process.cwd(), "test", "fixtures", "request-rename-v276-seed.sql"), "utf8");
 
-  it("keeps every request, its history and its references reachable under the new names", () => {
+  it("keeps every request, its history and its references reachable under the new names", async () => {
     const db = migrateFixtureThrough(MINIMUM_SUPPORTED_SCHEMA_VERSION);
     try {
       db.exec(SEED);
@@ -150,6 +156,20 @@ describe("v277-v278 request names", () => {
       expect(db.prepare("SELECT label, source FROM ledger_labels").all()).toEqual([{ label: "landed", source: "request_queue" }]);
       expect(db.prepare("SELECT id, subject_kind FROM notifications").all()).toEqual([{ id: "notification", subject_kind: "request" }]);
       expect(db.prepare("SELECT id, permission FROM permission_grants").all()).toEqual([{ id: "grant", permission: "approve_request" }]);
+      expect(db.prepare("SELECT rowid, id FROM ledger_issues ORDER BY rowid").all()).toEqual([{ rowid: 1, id: "issue" }, { rowid: 42, id: "sparse" }]);
+      expect(searchLedgerIssues(db, { expression: '"Sparse"*', projectIds: ["project"], status: "all", limit: 5 }).map(({ id }) => id)).toEqual(["sparse"]);
+
+      const signed = db.prepare("SELECT id, approved_by_user_id, execution_evidence_id FROM requests WHERE id = 'signed-request'").get() as ApprovedMergeRequest;
+      const approval = getAttributionEvidence(db, signed.execution_evidence_id!)!;
+      const repo = path.join(tempDir, "repo");
+      execFileSync("git", ["init", "-q", repo]);
+      const commitSha = execFileSync("git", ["hash-object", "-t", "commit", "-w", "--stdin"], {
+        cwd: repo, encoding: "utf8",
+        input: signedCommitObject(Buffer.from(approval.details.commit_payload as string), approval.details.signature as string),
+      }).trim();
+      expect(await verifyApprovedMerge(db, repo, signed, commitSha)).toMatchObject({ verified: true, credential_id: "credential", user_id: "operator" });
+      expect(await verifyReviewSubmission(db, "submission")).toMatchObject({ state: "signed", credential_id: "credential" });
+
       expect(db.prepare("SELECT key, value FROM settings WHERE key LIKE 'request%' ORDER BY key").all()).toEqual([
         { key: "request.auto_return_to_overview_on_success", value: "false" },
         { key: "request.auto_show_console_on_approval", value: "false" },

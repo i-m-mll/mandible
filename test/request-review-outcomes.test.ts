@@ -82,7 +82,7 @@ describe("returning a request", () => {
     expect(signer.touches.map((touch) => touch.namespace)).toEqual(["mandible-operator"]);
     expect(returned.request.status).toBe("returned");
     expect(await verifyReviewSubmission(db, returned.submission_id)).toMatchObject({ state: "signed", statement: {
-      owner: { kind: "request_revision", request_id: request.id }, outcome: { kind: "return" },
+      owner: { kind: "request_revision", auth_request_id: request.id }, outcome: { kind: "return" },
       annotations: [{ event_id: note, body: "Name the setting this changes." }] } });
   });
 
@@ -139,7 +139,7 @@ describe("the request submission boundary", () => {
       comparisonTargets: round.bindings.map((binding) => ({ document_binding_id: binding.id, target: binding.comparison_target })) };
     const prepared = prepareReviewSubmission(db, submitting, input);
     if (!prepared.ok) throw new Error(prepared.reason);
-    const decision = { owner: { kind: "request_revision" as const, request_id: other.id, lifecycle_revision: 1, proof_digest: "shown" },
+    const decision = { owner: { kind: "request_revision" as const, auth_request_id: other.id, lifecycle_revision: 1, proof_digest: "shown" },
       outcome: { kind: "return" as const } };
     expect(commitReviewSubmission(db, submitting, input, prepared.content, { kind: "operator_statement", evidence_id: evidenceId, decision }, 1))
       .toEqual({ ok: false, reason: "attestation_mismatch" });

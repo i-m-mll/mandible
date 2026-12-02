@@ -312,7 +312,7 @@ export async function verifyApprovedMerge(
   const approval = approvalEvidence(db, request.execution_evidence_id);
   const signed = approval?.details.signed_commit_sha;
   if (signed !== undefined && (approval!.evidence_method !== "credential_signature"
-    || approval!.details.request_id !== request.id || !isValidCommitSha(signed) || signed !== commitSha)) {
+    || approval!.details.auth_request_id !== request.id || !isValidCommitSha(signed) || signed !== commitSha)) {
     return unverified(commitSha, "not_the_signed_merge");
   }
   const verification = await verifyMergeCommitSignature(db, cwd, commitSha, recordedAt);

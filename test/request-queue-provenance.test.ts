@@ -122,7 +122,7 @@ describe("request queue", () => {
         const base1 = advanceMainViaAuthorizedMerge(db, repo, "feature/ev-sib-1", "merge-ev-1");
         const genuineEvidence = addAttributionEvidence(db, {
           evidence_method: "credential_signature",
-          details: { request_id: "merge-ev-1", commit_sha: base1, verified: true },
+          details: { auth_request_id: "merge-ev-1", commit_sha: base1, verified: true },
         });
         db.prepare("UPDATE requests SET execution_evidence_id = ?, output = ? WHERE id = ?")
           .run(genuineEvidence.id, mergeResultOutput("f".repeat(40)), "merge-ev-1");
@@ -138,7 +138,7 @@ describe("request queue", () => {
         advanceMainViaAuthorizedMerge(db, repo, "feature/ev-sib-2", "merge-ev-2");
         const shaLessEvidence = addAttributionEvidence(db, {
           evidence_method: "credential_signature",
-          details: { request_id: "merge-ev-2", verified: true },
+          details: { auth_request_id: "merge-ev-2", verified: true },
         });
         db.prepare("UPDATE requests SET execution_evidence_id = ? WHERE id = ?")
           .run(shaLessEvidence.id, "merge-ev-2");

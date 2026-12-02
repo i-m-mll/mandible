@@ -25,7 +25,7 @@ review_main() {
   else
     printf '%s\n' "$response" | api_jq_human '
       if .state == "signed" then
-        "signed  submission \(.submission_id | mandible_short_id)  \(.statement.outcome.kind)  \(.statement.owner.kind) \(.statement.owner.briefing_id // .statement.owner.request_id | mandible_short_id)",
+        "signed  submission \(.submission_id | mandible_short_id)  \(.statement.outcome.kind)  \(.statement.owner.kind) \(.statement.owner.briefing_id // .statement.owner.auth_request_id | mandible_short_id)",
         "key \(.fingerprint)  credential \(.credential_id | mandible_short_id)  signed \(.issued_at / 1000 | floor | todate)"
       elif .state == "unattested" then "unattested (\(.reason))  submission \(.submission_id | mandible_short_id)"
       else "invalid  submission \(.submission_id | mandible_short_id): \(.reason)" end'

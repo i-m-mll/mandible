@@ -262,7 +262,7 @@ it('enforces real request custody and generation at the RequestQueue retirement 
   f.db.prepare("UPDATE requests SET cwd = ?, repo = 'fixture', base_branch = 'main', head_branch = 'feature/x', commit_message = 'Retire fixture merge\n' WHERE id = ?").run(repo, f.id);
   const commit = forgeX(repo, f.read(), key.key);
   git(repo, ['update-ref', 'refs/heads/main', commit]);
-  const evidence = addAttributionEvidence(f.db, { evidence_method: 'credential_signature', credential_id: signer.id, details: { request_id: f.id, signed_commit_sha: commit } });
+  const evidence = addAttributionEvidence(f.db, { evidence_method: 'credential_signature', credential_id: signer.id, details: { auth_request_id: f.id, signed_commit_sha: commit } });
   f.db.prepare('UPDATE requests SET execution_evidence_id = ?, output = ? WHERE id = ?').run(evidence.id, `${markers(f.read(), commit).all}post-completion hook retries`, f.id);
   const queue = new RequestQueue({ db: f.db, backgroundMaintenance: false, broadcast: () => {} });
   try {

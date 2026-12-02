@@ -294,7 +294,8 @@ function rebuildStatements({ table, create, columns, dependents }: RebuiltTable)
   }
   return [
     create,
-    `INSERT INTO ${table}__v278 (${columns.join(", ")}) SELECT ${columns.map((column) => values[column] ?? column).join(", ")} FROM ${table}`,
+    // Rowids are kept: issue search, event cursors and notification sequences are keyed by them.
+    `INSERT INTO ${table}__v278 (rowid, ${columns.join(", ")}) SELECT rowid, ${columns.map((column) => values[column] ?? column).join(", ")} FROM ${table}`,
     `DROP TABLE ${table}`,
     `ALTER TABLE ${table}__v278 RENAME TO ${table}`,
     ...dependents,
