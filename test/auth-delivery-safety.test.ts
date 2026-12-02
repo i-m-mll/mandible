@@ -15,7 +15,8 @@ import {
 import { publishTestCandidate } from "./helpers/auth-delivery-fixtures.js";
 import { runtimeObservationAcceptance } from "../scripts/runtime-observation.mjs";
 import { waitUntil } from "./helpers/wait-until.js";
-import { approveAsFixtureOperator, fixtureOperatorSigning, SoftwareOperatorSigner } from "./helpers/operator-signing-fixtures.js";
+import { approveAsFixtureOperator, enrolledFixtureSigning, SoftwareOperatorSigner } from "./helpers/operator-signing-fixtures.js";
+import { verifyReviewSubmission } from "../src/feedback/review-attestation.js";
 
 let repo: string;
 let db: ReturnType<typeof createMigratedDb>;
@@ -449,6 +450,7 @@ describe("consequential non-Git approval", () => {
     const request = (await queue.submit({ ...AUTH_COMMAND_REVIEW,  type: "config-change", title: "Change configuration", command: "echo approved", cwd: repo }));
     const before = protectedState();
     await expect((async () => (await queue.approve(request.id))())).rejects.toThrow("fresh operator approval");
+    (queue as unknown as { operatorSigning: unknown }).operatorSigning = await enrolledFixtureSigning(db);
     const cancelled = approveAsFixtureOperator(queue, request.id, operatorId);
     queue.cancelOperatorProof(request.id, operatorId);
     await expect(cancelled).rejects.toThrow("cancelled");
@@ -461,17 +463,18 @@ describe("consequential non-Git approval", () => {
     expect(hookCalls).toBe(0);
     expect(protectedState()).toEqual(before);
   });
-  it("approves a non-Git request as a courtesy action recording the resolved caller", async () => {
+  it("approves a non-Git request with one touch that signs its review statement", async () => {
     const signer = new SoftwareOperatorSigner();
-    (queue as unknown as { operatorSigning: unknown }).operatorSigning = fixtureOperatorSigning(db, signer);
+    (queue as unknown as { operatorSigning: unknown }).operatorSigning = await enrolledFixtureSigning(db, signer);
+    signer.touches = [];
     const request = (await queue.submit({ ...AUTH_COMMAND_REVIEW,  type: "config-change", title: "Change configuration", command: "echo approved", cwd: repo }));
     const approved = await approveAsFixtureOperator(queue, request.id, operatorId);
     expect(approved.status).toBe("executing");
-    expect(signer.touches).toEqual([]);
-    const evidence = getAttributionEvidence(db, approved.execution_evidence_id!);
-    expect(evidence?.evidence_method).toBe("local_default");
-    expect(evidence?.details).toMatchObject({ verified: false, auth_request_id: request.id, caller: { user_id: operatorId, method: "local_default" } });
-    expect(evidence?.details).not.toHaveProperty("signature");
+    expect(signer.touches.map((touch) => touch.namespace)).toEqual(["mandible-operator"]);
+    expect(getAttributionEvidence(db, approved.execution_evidence_id!)).toMatchObject({ evidence_method: "credential_signature", details: { auth_request_id: request.id } });
+    const approval = queue.listLifecycleEvents(request.id).find((event) => event.event_type === "approved")!;
+    expect(await verifyReviewSubmission(db, approval.review_submission_id!)).toMatchObject({
+      state: "signed", statement: { owner: { auth_request_id: request.id }, outcome: { kind: "approve" } } });
   });
 
 });

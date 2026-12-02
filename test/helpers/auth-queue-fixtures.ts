@@ -452,6 +452,10 @@ export function configureSigningCredential(
   }).trim().split(/\s+/)[1]!;
   // The test key is both the enrolled approval key and the repo's git signer.
   const credential = addEnclaveApprovalKey(db, operator.id, { fingerprint, public_material: publicMaterial });
+  // The enrollment record an approval key has; review submissions verify against it.
+  db.prepare(`INSERT INTO operator_trust_changes (id, operator_user_id, kind, authorization, statement, signatures_json, created_at)
+    VALUES (?, ?, 'approval_key_enrollment', 'bootstrap', '{}', ?, ?)`)
+    .run(randomUUID(), operator.id, JSON.stringify([{ credential_id: credential.id, role: "new_key", signature: "" }]), Date.now());
   installFixtureApprovalKey(db, fingerprint, keyPath);
   git(repo, ["config", "gpg.format", "ssh"]);
   git(repo, ["config", "user.signingkey", keyPath]);

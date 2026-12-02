@@ -321,7 +321,9 @@ export const STANDING_REVIEW_ROUND_MIGRATION_SQL = [
 ];
 
 /**
- * Every submission records how it is attested (issue 53bfdde). The column's
+ * Every submission records how it is attested (issue 53bfdde), and a request's
+ * lifecycle event references a submission of the matching kind: a return or an
+ * approval a signed one, a freeze (`revised`) a checkpoint. The column's
  * default is `legacy`, which marks the submissions that predate attestation and
  * which no insert may take, so a submission that does not name its attestation
  * is refused: as strict as a column with no default, without rebuilding a table
@@ -348,6 +350,17 @@ export const REVIEW_SUBMISSION_ATTESTATION_SCHEMA_SQL = [
         WHEN NEW.attestation_kind <> 'operator_statement' AND EXISTS (
           SELECT 1 FROM review_rounds r WHERE r.id = NEW.round_id AND r.owner_kind = 'briefing')
           THEN RAISE(ABORT, 'A briefing submission must be signed by the operator')
+      END;
+    END`,
+  `CREATE TRIGGER auth_lifecycle_review_submission_attestation
+    BEFORE INSERT ON auth_request_lifecycle_events WHEN NEW.review_submission_id IS NOT NULL BEGIN
+      SELECT CASE
+        WHEN NEW.event_type IN ('returned', 'approved') AND NOT EXISTS (SELECT 1 FROM briefing_submissions s
+          WHERE s.id = NEW.review_submission_id AND s.attestation_kind IN ('operator_statement', 'merge_commit'))
+          THEN RAISE(ABORT, 'A returned or approved request must reference a signed review submission')
+        WHEN NEW.event_type = 'revised' AND NOT EXISTS (SELECT 1 FROM briefing_submissions s
+          WHERE s.id = NEW.review_submission_id AND s.attestation_kind = 'checkpoint')
+          THEN RAISE(ABORT, 'A revised request must reference a checkpoint review submission')
       END;
     END`,
   `CREATE TRIGGER briefing_submissions_attestation_immutable

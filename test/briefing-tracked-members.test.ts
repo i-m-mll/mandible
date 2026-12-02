@@ -20,7 +20,7 @@ import { recordArtifactVersion } from "./helpers/artifact-http-write-fixtures.js
 import {
   AUTH_MERGE_REVIEW, createAuthCheckRepo, createNoopHookManager, git, registerWorkRepo, uniqueMissingPath, waitForStatus, writeFile,
 } from "./helpers/auth-queue-fixtures.js";
-import { operatorCaller, fixtureOperatorSigning } from "./helpers/operator-signing-fixtures.js";
+import { approveAsFixtureOperator, operatorCaller, fixtureOperatorSigning } from "./helpers/operator-signing-fixtures.js";
 import { runCli, startStubDaemon, type StubDaemon } from "./helpers/cli-process.js";
 import { migratedFileDb } from "./helpers/ledger-fixtures.js";
 
@@ -163,7 +163,7 @@ it("qualifies tracked paths by project and keeps reviewed pins and custody histo
     expect(await requestConversion(blocked.plan_digest)).toMatchObject({
       status: 409, body: { code: "conversion_plan_drift" },
     });
-    const approve = (id: string) => queue.approveAsOperator(id, operatorCaller(viewer.userId), queue.lifecycleRevision(id)!);
+    const approve = (id: string) => approveAsFixtureOperator(queue, id, viewer.userId);
     const stale = await requestConversion(ready.plan_digest);
     expect(stale.status).toBe(201);
     const staleId = (stale.body as { request_id: string }).request_id;

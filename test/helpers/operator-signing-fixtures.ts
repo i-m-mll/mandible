@@ -48,10 +48,10 @@ export function operatorCaller(userId: string): ApprovalCaller {
   return { user_id: userId, evidence_method: "local_default", identity_method: "local_default", source: "local", credential_id: null };
 }
 
-/** Approve as the operator, giving a queue built without a signer the fixture's software signer. */
-export function approveAsFixtureOperator(queue: AuthQueue, id: string, userId?: string): ReturnType<AuthQueue["approveAsOperator"]> {
+/** Approve as the operator, giving a queue built without a signer the fixture's software signer with an enrolled key. */
+export async function approveAsFixtureOperator(queue: AuthQueue, id: string, userId?: string): ReturnType<AuthQueue["approveAsOperator"]> {
   const internals = queue as unknown as { db: Db; operatorSigning: OperatorSigningAuthority | null };
-  internals.operatorSigning ??= fixtureOperatorSigning(internals.db);
+  internals.operatorSigning ??= await enrolledFixtureSigning(internals.db);
   return queue.approveAsOperator(id, operatorCaller(userId ?? getOperator(internals.db)!.id), queue.lifecycleRevision(id)!);
 }
 
