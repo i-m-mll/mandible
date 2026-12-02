@@ -274,7 +274,7 @@ This closes the loop between the approvals queue, the issue tracker, and the wor
 
 ## Merged-branch removal
 
-The last merge finalizer step, `remove_merged_branches`, lists every local branch the merge landed as `pending` in `merge_finalizer_state.remove_merged_branches.output`; the merge finalizes without waiting for their removal. Its candidates are the head branch (unless the stored command ends in `--preserve-head-branch`), the head's `<head>__*` children, and the branches of this repository's work units that the request closes or that the merge resolved by ancestry. No agent removes a merged worktree by hand.
+The last merge finalizer step, `remove_merged_branches`, lists every local branch the merge landed as `pending` in `merge_finalizer_state.remove_merged_branches.output`; the merge finalizes without waiting for their removal. Its candidates are the head branch, the head's `<head>__*` children, and the branches of this repository's work units that the request closes or that the merge resolved by ancestry. No agent removes a merged worktree by hand.
 
 Each checkout root has one removal runner, which removes its branches with their worktrees through the [trash service](../trash-custody.md), one at a time, so a slow removal in one repository holds up no other. A finalized merge starts the runner of its own checkout, and the daemon's 30-second maintenance pass sweeps every checkout as the backstop. `mandible request show` lists a branch as pending until its runner records the result, even though every finalizer step reads done.
 

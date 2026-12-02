@@ -1,6 +1,5 @@
 import { childOutput } from "./child-observation.js";
 import { realpathSync } from "node:fs";
-import os from "node:os";
 import path from "node:path";
 
 import type { Db } from "./db.js";
@@ -151,117 +150,6 @@ export function describeGitFailure(failure: GitFailure, retryAction: string = "a
 
 function truncate(value: string, max: number): string {
   return value.length <= max ? value : `${value.slice(0, max)}...`;
-}
-
-/**
- * The executor route a merge request's stored command names: `request land`
- * today, `auth merge` in requests stored before the CLI rename. Stored
- * commands are reviewed history and are never rewritten, so both stay
- * recognized; new requests store only the first.
- */
-const MERGE_EXECUTOR_ROUTES = ["request land", "auth merge"] as const;
-
-export function isAuthMergeCommand(input: AuthMergeContextInput): boolean {
-  const command = input.command ?? "";
-  return MERGE_EXECUTOR_ROUTES.some(route => command.includes(route)) || command.includes("auth-merge");
-}
-
-/**
- * Issue 08a5f04 (review F2) — the canonical auth merge command space.
- *
- * The submission CLI (cli/auth-request.sh) builds
- * `${HOME}/.dotfiles/bin/mandible request land <head> --into <base>`; a bare
- * `mandible` prefix is the enumerated PATH-resolved equivalent, and
- * `--preserve-head-branch` is the one legitimate execution modifier that is
- * not representable in structured fields. Everything a merge execution does is
- * derived from these structured fields, so approval refuses any stored command
- * that does not byte-equal one of these forms: a mutated command can never
- * execute, and shell-expansion evasion is impossible because only these exact
- * byte sequences are executable. Multi-source commands have no canonical form
- * (no per-source reviewed head exists) and are therefore not approvable
- * through the queue; hierarchical merge execution itself was removed in issue
- * 060c9c8.
- *
- * The absolute-prefix variants embed os.homedir() and the whole command later
- * runs through `bash -c`, so a daemon launched with a metacharacter-bearing
- * HOME could otherwise smuggle hostile bytes into an "approvable" command.
- * When the home path contains anything outside a strict safe byte set the
- * absolute-prefix variants are omitted entirely (fail closed to the bare
- * `mandible` prefix) rather than emitting a dangerous byte form. Argv-based
- * execution is the long-term fix (issue fff66b9).
- */
-export function canonicalAuthMergeCommands(
-  headBranch: string | null | undefined,
-  baseBranch: string | null | undefined,
-): string[] {
-  if (!headBranch || !baseBranch) return [];
-  if (!isSafeBranchName(headBranch) || !isSafeBranchName(baseBranch)) return [];
-  const cores = MERGE_EXECUTOR_ROUTES.map(route => `${route} ${headBranch} --into ${baseBranch}`);
-  const prefixes = ["mandible"];
-  const homeDir = safeCanonicalHomeDir();
-  if (homeDir) {
-    prefixes.push(path.join(homeDir, ".dotfiles/bin/mandible"));
-  }
-  const commands: string[] = [];
-  for (const core of cores) {
-    for (const prefix of prefixes) {
-      commands.push(`${prefix} ${core}`);
-      commands.push(`${prefix} ${core} --preserve-head-branch`);
-    }
-  }
-  return commands;
-}
-
-/** Whether the request keeps its head branch after the merge (`--preserve-head-branch`). */
-export function preservesHeadBranch(request: { command: string }): boolean {
-  return request.command.endsWith(" --preserve-head-branch");
-}
-
-// Issue 08a5f04 (review advisory) — bytes allowed in a home path that may be
-// embedded verbatim in a canonical command executed via `bash -c`. No
-// whitespace and no shell metacharacters: alnum, `/`, `.`, `_`, `-` only.
-const SAFE_HOME_PATH = /^\/[A-Za-z0-9._/-]*$/;
-
-function safeCanonicalHomeDir(): string | null {
-  let home: string;
-  try {
-    home = os.homedir();
-  } catch {
-    return null;
-  }
-  if (!home || !SAFE_HOME_PATH.test(home) || home.includes("..")) {
-    return null;
-  }
-  return home;
-}
-
-/**
- * Issue 08a5f04 — normalize the legacy
- * single-source merge command shape at submission time.
- *
- * Older submitters (raw API clients) stored `mandible request land <branch>` (or
- * `mandible request land <branch>`) with no `--into <base>`;
- * canonical enforcement at approval refuses that shape. When the submitted
- * command matches EXACTLY the legacy single-source shape, its one argument
- * byte-equals the server-resolved head branch, and both resolved branches are
- * safe names, this returns the canonical `mandible request land <head> --into
- * <base>` form so the reviewed row is canonical from the start. Anything else
- * — extra flags, a different branch argument, multi-source shapes — returns
- * null and the command is stored as-is (approval will refuse it, as designed).
- *
- * This normalization runs only at POST submission, never at approval: the
- * reviewed row must already carry the canonical bytes the approver sees.
- */
-export function normalizeLegacySingleSourceMergeCommand(
-  command: string | null | undefined,
-  headBranch: string | null | undefined,
-  baseBranch: string | null | undefined,
-): string | null {
-  if (!command || !headBranch || !baseBranch) return null;
-  if (!isSafeBranchName(headBranch) || !isSafeBranchName(baseBranch)) return null;
-  const match = /^mandible (?:request land|auth merge) (\S+)$/.exec(command);
-  if (!match || match[1] !== headBranch) return null;
-  return `mandible request land ${headBranch} --into ${baseBranch}`;
 }
 
 function isSafeBranchName(value: string): boolean {

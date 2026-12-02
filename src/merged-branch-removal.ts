@@ -64,20 +64,18 @@ async function worktreesByBranch(root: string): Promise<Map<string, string>> {
 }
 
 /**
- * The local branches a merge landed, each `pending`: the head branch unless the
- * request preserves it, its `<head>__*` children, then the given work-unit
- * branches. Names absent from the checkout are not candidates.
+ * The local branches a merge landed, each `pending`: the head branch, its
+ * `<head>__*` children, then the given work-unit branches. Names absent from the checkout are not candidates.
  */
 export async function listLandedBranches(
   root: string,
   head: string | null,
-  preserveHead: boolean,
   workUnitBranches: readonly string[],
 ): Promise<BranchRemoval[]> {
   const local = await gitLines(root, ["for-each-ref", "--format=%(refname:short)", "refs/heads/"]);
   const present = new Set(local);
   const children = head ? local.filter(branch => branch.startsWith(`${head}__`)).sort() : [];
-  const ordered = [...(head && !preserveHead ? [head] : []), ...children, ...[...workUnitBranches].sort()];
+  const ordered = [...(head ? [head] : []), ...children, ...[...workUnitBranches].sort()];
   const worktrees = await worktreesByBranch(root);
   return [...new Set(ordered)].filter(branch => present.has(branch)).map(branch => ({
     branch, result: "pending", reason: null, worktree_path: worktrees.get(branch) ?? null,

@@ -715,6 +715,14 @@ export async function publishFixtureExecution(queue: AuthQueue, options: Paramet
 
 const originalFixtureExecutors = new WeakMap<AuthQueue, NonNullable<ConstructorParameters<typeof AuthQueue>[0]['executor']>>();
 const pausedFixtureExecutions = new WeakMap<AuthQueue, Map<string, (output: string) => void>>();
+const pausedFixtureOptions = new Map<string, Parameters<NonNullable<ConstructorParameters<typeof AuthQueue>[0]['executor']>>[0]>();
+
+/** What the queue handed the executor for a paused fixture request. */
+export function pausedFixtureExecution(id: string) {
+  const options = pausedFixtureOptions.get(id);
+  if (!options) throw new Error('Fixture execution was not paused.');
+  return options;
+}
 
 /** Pause the real execution boundary after genuine proof, retaining the ordinary result path. */
 export async function approvePausedFixtureRequest(queue: AuthQueue, id: string): Promise<void> {
@@ -724,6 +732,7 @@ export async function approvePausedFixtureRequest(queue: AuthQueue, id: string):
   const releases = pausedFixtureExecutions.get(queue) ?? new Map();
   pausedFixtureExecutions.set(queue, releases);
   (queue as unknown as { executor: NonNullable<ConstructorParameters<typeof AuthQueue>[0]['executor']> }).executor = async options => {
+    pausedFixtureOptions.set(options.request_id, options);
     const output = await new Promise<string>(resolve => {
       releases.set(options.request_id, resolve); started();
     });
