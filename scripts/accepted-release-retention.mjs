@@ -15,6 +15,7 @@ import { requestCanRepeatExecution, requestHasRetryableStatus } from '../src/req
 import { findRuntimeDeliveryIntents, runtimePublicationSelectsRelease } from '../src/runtime-handoff-proof.ts';
 import { MANDIBLE_REBUILD_HOOK_ID } from '../src/runtime-build-scope.ts';
 import { readRuntimeHandoffRetirement } from './runtime-handoff-lock.mjs';
+import { ledgerRequestNames } from './ledger-request-names.mjs';
 
 function producerAuthority(producer) {
   const file = path.join(producer.scratchRoot, 'metadata.json');
@@ -74,7 +75,8 @@ async function reconcilePending(db, home, root, apply, acceptanceCache) {
     if (!durableProcesses && (!scratch || !generatedOwnerIdle(scratch))) return { reasons: ['producer consumers live or uncertain'] };
     const sealed = path.join(path.dirname(root), '.receipts', `${run.runId}-accepted-release.json`);
     if (fs.existsSync(sealed)) return { reasons: ['sealed package belongs to accepted reconciliation'] };
-    const row = db.prepare('SELECT status, request_id FROM request_candidate_acceptances WHERE id = ?').get(producer.recordId);
+    const names = ledgerRequestNames(db);
+    const row = db.prepare(`SELECT status, ${names.request_id} AS request_id FROM ${names.request_candidate_acceptances} WHERE id = ?`).get(producer.recordId);
     if (!row || row.request_id !== producer.requestId || row.status !== 'failed') return { reasons: ['acceptance outcome unresolved'] };
     const consumers = inspectRunConsumers(root);
     if (!consumers.idle) return { reasons: [consumers.reason] };
@@ -86,7 +88,7 @@ async function reconcilePending(db, home, root, apply, acceptanceCache) {
     if (!apply) return { root, action: 'dispose', reason: 'failed pending acceptance; producer and consumers stopped' };
     const { metadata, run, producer, sealed, processes } = state;
     db.transaction(() => {
-      const row = db.prepare('SELECT status FROM request_candidate_acceptances WHERE id = ?').get(producer.recordId);
+      const row = db.prepare(`SELECT status FROM ${ledgerRequestNames(db).request_candidate_acceptances} WHERE id = ?`).get(producer.recordId);
       if (row?.status !== 'failed' || fs.existsSync(sealed)) throw new Error('Pending acceptance authority changed.');
       if (run.state !== 'terminal') {
         run.processes = processes;
@@ -111,17 +113,18 @@ async function reconcilePending(db, home, root, apply, acceptanceCache) {
 /** Historical actions and results are evidence. Only the exact usable selection retains a sealed payload. */
 export function acceptedReleaseDatabaseReferences(db, reference, receipt) {
   const { record_id: recordId, request_id: requestId } = receipt.acceptance;
-  const row = db.prepare("SELECT * FROM request_candidate_acceptances WHERE id = ? OR json_extract(result_json, '$.receipt') = ?").get(recordId ?? null, reference);
+  const names = ledgerRequestNames(db);
+  const row = db.prepare(`SELECT ${names.withRequestId} FROM ${names.request_candidate_acceptances} WHERE id = ? OR json_extract(result_json, '$.receipt') = ?`).get(recordId ?? null, reference);
   if (!row || (recordId && row.id !== recordId) || (requestId && row.request_id !== requestId)) return [];
   if (row.status === 'running') return ['acceptance producer running'];
   if (row.status !== 'passed' || JSON.parse(row.result_json ?? 'null')?.receipt !== reference
       || Object.entries(receipt.candidate).some(([field, value]) => row[field] !== value)) return [];
 
-  const request = db.prepare('SELECT * FROM requests WHERE id = ?').get(row.request_id);
+  const request = db.prepare(`SELECT * FROM ${names.requests} WHERE id = ?`).get(row.request_id);
   if (!request || row.pin_sha !== request.merge_candidate_pin_sha || row.tree_sha !== request.merge_candidate_tree_sha
       || row.base_sha !== request.merge_preflight_base_sha || row.head_sha !== (request.merge_effective_head_sha ?? request.merge_head_sha)
       || request.custody_work_unit_id && request.custody_work_unit_id !== receipt.retention.work_unit) return [];
-  const actions = db.prepare(`SELECT state, payload FROM request_actions WHERE request_id = ?
+  const actions = db.prepare(`SELECT state, payload FROM ${names.request_actions} WHERE ${names.request_id} = ?
     AND kind = 'checkpoint_add' AND json_extract(payload, '$.kind') = 'accepted-release'`).all(request.id);
   if (actions.length !== 1) return [];
   const action = actions[0];
@@ -136,7 +139,7 @@ export function acceptedReleaseDatabaseReferences(db, reference, receipt) {
   const retryDelivery = request.status === 'completed' && request.exit_code === 0 && ['staged', 'applied'].includes(action.state);
   if (!retryRequest && !retryDelivery) return [];
 
-  const hook = db.prepare('SELECT * FROM request_hook_executions WHERE request_id = ? AND hook_id = ?').get(request.id, MANDIBLE_REBUILD_HOOK_ID);
+  const hook = db.prepare(`SELECT * FROM ${names.request_hook_executions} WHERE ${names.request_id} = ? AND hook_id = ?`).get(request.id, MANDIBLE_REBUILD_HOOK_ID);
   const identity = hook && { requestId: request.id, executionId: hook.id, hookId: hook.hook_id, commandDigest: hook.command_digest };
   const admitted = !!identity && findRuntimeDeliveryIntents(db, [identity]).size > 0;
   if (retryRequest) {

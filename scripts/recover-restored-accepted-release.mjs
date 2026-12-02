@@ -6,6 +6,7 @@ import { createHash } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
 import Database from '../src/sqlite.ts';
+import { ledgerRequestNames } from './ledger-request-names.mjs';
 import { acceptedReleaseFilesystemReferences, applicationIdentity, readImmutableAcceptedRelease } from './accepted-release.mjs';
 import { acceptedReleaseDatabaseReferences, acceptedReleaseProducerReferences } from './accepted-release-retention.mjs';
 import { purgeQuarantinedRelease } from './restored-release-purge.mjs';
@@ -112,13 +113,14 @@ function dispositionAuthority(db, reference, receipt, outcome) {
   if (!legacy && (typeof record_id !== 'string' || !record_id || typeof request_id !== 'string' || !request_id)) {
     throw new Error('Sealed release has incomplete acceptance identity.');
   }
-  const rows = db.prepare(`SELECT a.id, a.request_id, a.status, a.pin_sha, a.tree_sha, a.base_sha, a.head_sha,
+  const names = ledgerRequestNames(db);
+  const rows = db.prepare(`SELECT a.id, a.${names.request_id} AS request_id, a.status, a.pin_sha, a.tree_sha, a.base_sha, a.head_sha,
     json_extract(a.result_json, '$.receipt') AS reference, r.custody_work_unit_id, r.id AS request_exists,
     r.status AS request_status, r.superseded_by_request_id, r.merge_finalized_at
-    FROM request_candidate_acceptances a LEFT JOIN requests r ON r.id = a.request_id
+    FROM ${names.request_candidate_acceptances} a LEFT JOIN ${names.requests} r ON r.id = a.${names.request_id}
     WHERE a.id = ? OR substr(json_extract(a.result_json, '$.receipt'), -length(?)) = ?`).all(record_id, locator, locator);
-  const selections = db.prepare(`SELECT id, state, replacement_action_id, request_id,
-    json_extract(payload, '$.payload.acceptanceId') AS acceptance_id, json_extract(payload, '$.payload.reference') AS reference FROM request_actions
+  const selections = db.prepare(`SELECT id, state, replacement_action_id, ${names.request_id} AS request_id,
+    json_extract(payload, '$.payload.acceptanceId') AS acceptance_id, json_extract(payload, '$.payload.reference') AS reference FROM ${names.request_actions}
     WHERE kind = 'checkpoint_add' AND json_extract(payload, '$.kind') = 'accepted-release'
     AND substr(json_extract(payload, '$.payload.reference'), -length(?)) = ?`).all(locator, locator);
   const row = rows[0];
@@ -130,9 +132,9 @@ function dispositionAuthority(db, reference, receipt, outcome) {
       && selections.some(selection => selection.request_id === row.request_id)) {
     if (outcome) return { kind: 'ledger', acceptanceId: row.id, requestId: row.request_id };
     const selection = selections.length === 1 ? selections[0] : null;
-    const replacement = selection?.replacement_action_id && db.prepare('SELECT request_id FROM request_actions WHERE id = ?')
+    const replacement = selection?.replacement_action_id && db.prepare(`SELECT ${names.request_id} AS request_id FROM ${names.request_actions} WHERE id = ?`)
       .get(selection.replacement_action_id);
-    const startedDelivery = db.prepare('SELECT 1 FROM request_hook_executions WHERE request_id = ? AND attempts > 0 LIMIT 1').get(row.request_id);
+    const startedDelivery = db.prepare(`SELECT 1 FROM ${names.request_hook_executions} WHERE ${names.request_id} = ? AND attempts > 0 LIMIT 1`).get(row.request_id);
     if (!legacy && row.request_status === 'superseded' && row.superseded_by_request_id && row.merge_finalized_at === null
         && selection?.state === 'vetoed' && replacement?.request_id === row.superseded_by_request_id && !startedDelivery) {
       return { kind: 'superseded', acceptanceId: row.id, requestId: row.request_id, selectionId: selection.id,

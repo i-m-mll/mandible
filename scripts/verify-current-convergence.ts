@@ -7,6 +7,7 @@ import { inManagedSessionContext, resolveAmbientProviderIdentity } from '../src/
 import { resolveProjectRef } from '../src/ledger/project-registry.js';
 import { getMandibleHome } from '../src/platform-paths.js';
 import { previewPaintedRuntimeHandoff, readRuntimeHandoff } from './runtime-handoff.mjs';
+import { ledgerRequestNames } from './ledger-request-names.mjs';
 
 const [requestRef, operation, proof, ...extra] = process.argv.slice(2);
 if (!requestRef || !/^[a-zA-Z0-9-]{7,128}$/.test(requestRef) || extra.length
@@ -15,7 +16,7 @@ if (!requestRef || !/^[a-zA-Z0-9-]{7,128}$/.test(requestRef) || extra.length
   throw new Error('Usage: verify-current-convergence.ts <request> [--preview-painted | --complete-painted <proof>]');
 }
 function resolveRequest(db: SqliteDatabase) {
-  const ids = db.prepare('SELECT id FROM requests WHERE id GLOB ? LIMIT 2').all(`${requestRef}*`) as {id:string}[];
+  const ids = db.prepare(`SELECT id FROM ${ledgerRequestNames(db).requests} WHERE id GLOB ? LIMIT 2`).all(`${requestRef}*`) as {id:string}[];
   if (ids.length !== 1) throw new Error('An unambiguous exact request is required.');
   return ids[0].id;
 }
@@ -23,7 +24,8 @@ if (operation === '--preview-painted') {
   const db = new SqliteDatabase(getDbPath(), { readonly: true, fileMustExist: true });
   try {
     const request = resolveRequest(db);
-    const hook = db.prepare("SELECT id FROM request_hook_executions WHERE request_id=? AND hook_id='builtin-mandible-rebuild'").get(request) as {id:string} | undefined;
+    const names = ledgerRequestNames(db);
+    const hook = db.prepare(`SELECT id FROM ${names.request_hook_executions} WHERE ${names.request_id}=? AND hook_id='builtin-mandible-rebuild'`).get(request) as {id:string} | undefined;
     const journal = hook && readRuntimeHandoff(getMandibleHome(), request, hook.id);
     if (!journal) throw new Error('An exact recorded runtime handoff is required.');
     process.stdout.write(JSON.stringify(await previewPaintedRuntimeHandoff(journal)) + '\n');

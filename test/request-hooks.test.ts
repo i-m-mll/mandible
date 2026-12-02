@@ -1,6 +1,5 @@
 import { REQUEST_COMMAND_REVIEW } from "./helpers/request-queue-fixtures.js";
 import { waitUntil } from "./helpers/wait-until.js";
-import { requestEnvName } from "../src/request-env.js";
 import { approveFixtureRequest, createRequestCheckRepo } from "./helpers/request-queue-fixtures.js";
 /**
  * Post-merge hooks (issue 27241e6): a scrubbed environment, durable execution
@@ -186,14 +185,6 @@ describe("request hook execution environment (issue 27241e6)", () => {
         "MANDIBLE_HOOK_EXECUTION_ID",
         "MANDIBLE_HOOK_COMMAND_DIGEST",
         "MANDIBLE_HOOK_STARTED_AT",
-        "MANDIBLE_REQUEST_ID",
-        "MANDIBLE_REQUEST_TYPE",
-        "MANDIBLE_REQUEST_REPO",
-        "MANDIBLE_REQUEST_BRANCH",
-        "MANDIBLE_REQUEST_BASE_BRANCH",
-        "MANDIBLE_REQUEST_MERGE_BASE_SHA",
-        "MANDIBLE_REQUEST_MERGE_HEAD_SHA",
-        "MANDIBLE_REQUEST_MERGE_COMMIT_SHA",
         "MANDIBLE_INSTALLATION_ID",
         "MANDIBLE_RUNTIME",
       ]);
@@ -231,17 +222,13 @@ describe("request hook execution environment (issue 27241e6)", () => {
       expect(dumped).toContain("MANDIBLE_HOOK_ID=");
       expect(dumped).toContain("MANDIBLE_HOOK_ATTEMPT=1");
 
-      // Issue 4501b79: each MANDIBLE_REQUEST_* fact is also exported under its
-      // request name, and the attempt's recorded start is exported.
       const observed = Object.fromEntries(dumped.trimEnd().split("\n").map((line) => [line.slice(0, line.indexOf("=")), line.slice(line.indexOf("=") + 1)]));
-      const requestNames = Object.keys(observed).filter((key) => key.startsWith("MANDIBLE_REQUEST_")).sort();
-      expect(requestNames).toEqual([
-        "MANDIBLE_REQUEST_BASE_BRANCH", "MANDIBLE_REQUEST_BRANCH", "MANDIBLE_REQUEST_MERGE_BASE_SHA", "MANDIBLE_REQUEST_MERGE_COMMIT_SHA",
-        "MANDIBLE_REQUEST_MERGE_HEAD_SHA", "MANDIBLE_REQUEST_REPO", "MANDIBLE_REQUEST_ID", "MANDIBLE_REQUEST_TYPE",
+      expect(Object.keys(observed).filter((key) => key.startsWith("MANDIBLE_REQUEST_")).sort()).toEqual([
+        "MANDIBLE_REQUEST_BASE_BRANCH", "MANDIBLE_REQUEST_BRANCH", "MANDIBLE_REQUEST_ID", "MANDIBLE_REQUEST_MERGE_BASE_SHA",
+        "MANDIBLE_REQUEST_MERGE_COMMIT_SHA", "MANDIBLE_REQUEST_MERGE_HEAD_SHA", "MANDIBLE_REQUEST_REPO", "MANDIBLE_REQUEST_TYPE",
       ]);
-      for (const key of requestNames) expect(observed[requestEnvName(key)]).toBe(observed[key]);
+      expect(Object.keys(observed).filter((key) => key.startsWith("MANDIBLE_AUTH_"))).toEqual([]);
       expect(observed.MANDIBLE_REQUEST_ID).toBe("req-convergence-1");
-      expect(observed.MANDIBLE_REQUEST_MERGE_HEAD_SHA).toBe(observed.MANDIBLE_REQUEST_MERGE_HEAD_SHA);
       const run = manager.getRun("req-convergence-1", observed.MANDIBLE_HOOK_ID)!;
       expect(observed.MANDIBLE_HOOK_STARTED_AT).toBe(String(run.started_at));
     } finally {

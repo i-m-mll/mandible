@@ -24,6 +24,7 @@ import SqliteDatabase from '../src/sqlite.ts';
 import { verifyRuntimeHandoffAuthority } from '../src/runtime-handoff-proof.ts';
 import { assertCacheTransitionFileIdentities, cacheFileIdentity, cacheTransitionReceiptPath, incompatibleConversationCachePaths, OBSOLETE_CACHE_SUFFIXES, publishCacheInvalidationReceipt, validateCacheInvalidationReceipt } from '../src/conversations/cache-transition-receipt.ts';
 import { conversationStructureCachePath } from '../src/conversations/structure-cache-path.ts';
+import { ledgerRequestNames } from './ledger-request-names.mjs';
 
 const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
 /** The longest an attempt may take before its drain; the hook that waits for admission may set less. */
@@ -532,12 +533,10 @@ async function armRuntimeHandoffOwned(root) {
   const { freezeRuntimeHandoffPublication } = await import(pathToFileURL(path.join(root, 'src/runtime-handoff-proof.ts')).href);
   const { default: Database } = await import(pathToFileURL(path.join(root, 'src/sqlite.ts')).href);
   const authority = new Database(database, { fileMustExist: true });
-  let approved; let hookStartedAt;
-  try {
-    approved = await freezeRuntimeHandoffPublication(authority, preliminary);
-    hookStartedAt = authority.prepare('SELECT started_at FROM request_hook_executions WHERE id = ? AND request_id = ?').get(executionId, requestId)?.started_at;
-  } finally { authority.close(); }
-  if (!Number.isFinite(hookStartedAt)) throw new Error('The admitting hook execution has no recorded start.');
+  let approved;
+  try { approved = await freezeRuntimeHandoffPublication(authority, preliminary); } finally { authority.close(); }
+  const hookStartedAt = Number(process.env.MANDIBLE_HOOK_STARTED_AT);
+  if (!Number.isFinite(hookStartedAt)) throw new Error('The admitting daemon supplied no MANDIBLE_HOOK_STARTED_AT for this hook execution.');
   const accepted = verifyUpdaterClosure(approved.acceptedRelease.reference);
   const runtime = releaseFile(accepted.resources, accepted.release.native.bun, accepted.release.layout);
   const runtimeHash = accepted.release.files[accepted.release.native.bun].sha256;
@@ -864,7 +863,8 @@ export function readRuntimeRecoveryAttempts(home, requestId, executionId) {
 async function readRuntimeObservationAcceptance(journal) {
   const db = new SqliteDatabase(journal.database, { readonly: true, fileMustExist: true });
   try {
-    const run = db.prepare('SELECT id, request_id, hook_id, state, output, command_digest FROM request_hook_executions WHERE id = ? AND request_id = ?').get(journal.binding.executionId, journal.binding.requestId);
+    const names = ledgerRequestNames(db);
+    const run = db.prepare(`SELECT id, ${names.request_id} AS request_id, hook_id, state, output, command_digest FROM ${names.request_hook_executions} WHERE id = ? AND ${names.request_id} = ?`).get(journal.binding.executionId, journal.binding.requestId);
     const state = runtimeObservationAcceptance(run, journal);
     if (state === 'inconsistent') throw new Error('Runtime observation acceptance is unresolved or inconsistent; preserving its evidence and owner.');
     return state;
@@ -880,7 +880,8 @@ async function cleanupAuthority(journal) {
   if (await readRuntimeObservationAcceptance(journal) === 'accepted') return 'accepted';
   const db = new SqliteDatabase(journal.database, { readonly: true, fileMustExist: true });
   try {
-    return db.prepare('SELECT 1 FROM request_go_live_supersessions WHERE request_id = ?').get(journal.binding.requestId) ? 'superseded' : null;
+    const names = ledgerRequestNames(db);
+    return db.prepare(`SELECT 1 FROM ${names.request_go_live_supersessions} WHERE ${names.request_id} = ?`).get(journal.binding.requestId) ? 'superseded' : null;
   } finally { db.close(); }
 }
 

@@ -21,6 +21,15 @@ import { runtimeReceiptAcceptanceMarker } from '../scripts/runtime-observation.m
 import { createHash } from 'node:crypto';
 import * as childProcess from 'node:child_process';
 import SqliteDatabase from '../src/sqlite.js';
+import { CURRENT_SCHEMA_VERSION } from '../src/db-migrations.js';
+
+/** A ledger holding only the handoff's request tables, at the current schema. */
+function handoffLedger(database: string, tables: string) {
+  const db = new SqliteDatabase(database);
+  db.exec(`CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT); ${tables}`);
+  db.prepare("INSERT INTO meta VALUES ('schema_version', ?)").run(String(CURRENT_SCHEMA_VERSION));
+  return db;
+}
 vi.mock('node:child_process', async original => ({ ...await original<typeof import('node:child_process')>(), spawnSync: vi.fn((await original<typeof import('node:child_process')>()).spawnSync) }));
 const originalSpawn = (await vi.importActual<typeof import('node:child_process')>('node:child_process')).spawnSync;
 const roots: string[] = [];
@@ -382,8 +391,7 @@ it('preserves unknown installation ownership instead of treating a failed phase 
 it('consumes durable acceptance without probing a removed package, fences the helper, and retries cleanup separately', async () => {
   const f = fixture();
   const database = path.join(f.home, 'acceptance.db');
-  const db = new SqliteDatabase(database);
-  db.exec('CREATE TABLE request_hook_executions (id TEXT, request_id TEXT, hook_id TEXT, state TEXT, output TEXT, command_digest TEXT)');
+  const db = handoffLedger(database, 'CREATE TABLE request_hook_executions (id TEXT, request_id TEXT, hook_id TEXT, state TEXT, output TEXT, command_digest TEXT)');
   const bridge = path.join(f.home, 'bridge.mjs'); fs.writeFileSync(bridge, 'foreign');
   const binding = { ...f.binding, hookId: 'hook', commandDigest: 'command', acceptedRelease: undefined, domain: `gui/${process.getuid!()}`,
     priorBackend: { argv: ['/runtime', bridge] }, legacyBridgeSha256: createHash('sha256').update('bridge').digest('hex') };
@@ -418,8 +426,7 @@ it('consumes durable acceptance without probing a removed package, fences the he
 it('releases the lock at the terminal fence without acknowledgment, and cleanup removes only its own lock file', async () => {
   const f = fixture();
   const database = path.join(f.home, 'acceptance.db');
-  const db = new SqliteDatabase(database);
-  db.exec('CREATE TABLE request_hook_executions (id TEXT, request_id TEXT, hook_id TEXT, state TEXT, output TEXT, command_digest TEXT)');
+  const db = handoffLedger(database, 'CREATE TABLE request_hook_executions (id TEXT, request_id TEXT, hook_id TEXT, state TEXT, output TEXT, command_digest TEXT)');
   const binding = { ...f.binding, hookId: 'hook', commandDigest: 'command', domain: `gui/${process.getuid!()}` };
   const digest = bindingDigest(binding);
   const receipt = { schema: 'mandible-runtime-receipt@2', bindingDigest: digest, attemptId: 'attempt' };
@@ -466,8 +473,7 @@ it('runs historical cleanup with current installed code and reports only the rea
   const journal = { ...f.journal, binding, bindingDigest: receipt.bindingDigest, database: path.join(f.home, 'acceptance.db'),
     attempt: { id: 'attempt', state: 'complete', receipt,
       receiptDigest: createHash('sha256').update(JSON.stringify(receipt)).digest('hex'), fence: { reason: 'terminal-completion' } }, cleanup: { state: 'pending' } };
-  const db = new SqliteDatabase(journal.database);
-  db.exec('CREATE TABLE request_hook_executions (id TEXT, request_id TEXT, hook_id TEXT, state TEXT, output TEXT, command_digest TEXT)');
+  const db = handoffLedger(journal.database, 'CREATE TABLE request_hook_executions (id TEXT, request_id TEXT, hook_id TEXT, state TEXT, output TEXT, command_digest TEXT)');
   db.prepare('INSERT INTO request_hook_executions VALUES (?,?,?,?,?,?)').run(binding.executionId, binding.requestId, binding.hookId, 'complete', runtimeReceiptAcceptanceMarker(journal), binding.commandDigest);
   db.close();
   fs.writeFileSync(f.file, JSON.stringify(journal));
@@ -529,8 +535,7 @@ it.each([false, true])('settles cleanup independently while a process holds the 
   const f = fixture();
   const { packageSha256 } = verifiedCleanupInstallation(f);
   const database = path.join(f.home, 'acceptance.db');
-  const db = new SqliteDatabase(database);
-  db.exec('CREATE TABLE request_hook_executions (id TEXT, request_id TEXT, hook_id TEXT, state TEXT, output TEXT, command_digest TEXT)');
+  const db = handoffLedger(database, 'CREATE TABLE request_hook_executions (id TEXT, request_id TEXT, hook_id TEXT, state TEXT, output TEXT, command_digest TEXT)');
   const { previous, staging } = acceptedInstallPaths(f.binding);
   fs.mkdirSync(path.join(previous, 'Contents'), { recursive: true });
   fs.mkdirSync(staging);
@@ -584,8 +589,7 @@ it('cleans up a superseded delivery whose installed root a later install replace
   const f = fixture();
   const { runtimeDir, verification, packageSha256 } = verifiedCleanupInstallation(f);
   const database = path.join(f.home, 'superseded.db');
-  const db = new SqliteDatabase(database);
-  db.exec(`CREATE TABLE request_hook_executions (id TEXT, request_id TEXT, hook_id TEXT, state TEXT, output TEXT, command_digest TEXT);
+  const db = handoffLedger(database, `CREATE TABLE request_hook_executions (id TEXT, request_id TEXT, hook_id TEXT, state TEXT, output TEXT, command_digest TEXT);
     CREATE TABLE request_go_live_supersessions (request_id TEXT PRIMARY KEY, successor_request_id TEXT)`);
   const terminal = (requestId: string) => {
     const binding = { ...f.binding, requestId, hookId: 'hook', commandDigest: 'command', domain: `gui/${process.getuid!()}`, installationId: 'installation' };
@@ -732,8 +736,7 @@ it('reclaims a failed attempt’s owned stage after archiving its retirement', a
 it('preserves obsolete caches when historical completion lacks current trusted runtime proof', async () => {
   const f = fixture();
   const database = path.join(f.home, 'cache-acceptance.db');
-  const db = new SqliteDatabase(database);
-  db.exec('CREATE TABLE request_hook_executions(id TEXT,request_id TEXT,hook_id TEXT,state TEXT,output TEXT,command_digest TEXT)');
+  const db = handoffLedger(database, 'CREATE TABLE request_hook_executions(id TEXT,request_id TEXT,hook_id TEXT,state TEXT,output TEXT,command_digest TEXT)');
   const binding = { ...f.binding, hookId: 'hook', commandDigest: 'command', domain: `gui/${process.getuid!()}` };
   const digest = bindingDigest(binding);
   const receipt = { schema: 'mandible-runtime-receipt@2', bindingDigest: digest, attemptId: 'attempt' };

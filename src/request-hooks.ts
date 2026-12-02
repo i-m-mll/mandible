@@ -123,7 +123,6 @@ export const REQUEST_HOOK_MAX_ATTEMPTS = 3;
 const MAX_PERSISTED_OUTPUT_CHARS = 64 * 1024;
 
 import { requestHookTimeoutMs } from "./request-hook-timeout.js";
-import { withRequestEnvNames } from "./request-env.js";
 export { requestHookTimeoutMs };
 
 // --- Execution environment contract (issue 27241e6) ---------------------------
@@ -249,7 +248,7 @@ export function buildRequestHookEnv(
   env.MANDIBLE_HOOK_EXECUTION_ID = context.execution_id;
   env.MANDIBLE_HOOK_COMMAND_DIGEST = context.command_digest;
   env.MANDIBLE_HOOK_STARTED_AT = String(context.started_at);
-  return withRequestEnvNames(env);
+  return env;
 }
 
 export function requestHookCommandDigest(command: string): string {

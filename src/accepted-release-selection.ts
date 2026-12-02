@@ -6,6 +6,7 @@ import { addRequestAction, updateRequestAction, listRequestActions } from './req
 import { appendRequestLifecycleEvent, listRequestLifecycleEvents } from './request-lifecycle.js';
 import { requestSnapshot } from './request-snapshot.js';
 import { systemAction } from './identity/resolver.js';
+import { ledgerRequestNames } from '../scripts/ledger-request-names.mjs';
 
 export const ACCEPTED_RELEASE_CHECKPOINT = 'accepted-release';
 export class AcceptedReleaseSelectionRefusal extends Error {}
@@ -80,7 +81,8 @@ export function readAcceptedReleaseDispositionSelection(db: Db, request: Record<
 
 function readSelection(db: Db, request: Record<string, any>, selection: AcceptedReleaseSelection, readReceipt: typeof readAcceptedReleaseReceipt) {
   if (!selection || typeof selection.acceptanceId !== 'string' || typeof selection.reference !== 'string') throw new AcceptedReleaseSelectionRefusal('Invalid accepted-release selection.');
-  const row = db.prepare('SELECT * FROM request_candidate_acceptances WHERE id = ?').get(selection.acceptanceId) as Record<string, any> | undefined;
+  const names = ledgerRequestNames(db);
+  const row = db.prepare(`SELECT ${names.withRequestId} FROM ${names.request_candidate_acceptances} WHERE id = ?`).get(selection.acceptanceId) as Record<string, any> | undefined;
   const candidate: AcceptedReleaseCandidate = { pin_sha: request.merge_candidate_pin_sha, tree_sha: request.merge_candidate_tree_sha,
     base_sha: request.merge_preflight_base_sha, head_sha: request.merge_effective_head_sha ?? request.merge_head_sha };
   if (!row || row.request_id !== request.id || row.status !== 'passed'

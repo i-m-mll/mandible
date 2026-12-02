@@ -12,6 +12,8 @@ import { computeReachability } from './ui-reachability.mjs';
 import { stderrInheritanceSites } from './stderr-inheritance.mjs';
 import { requestContractDrift } from './generate-request-contract.mjs';
 import { residualReport } from './retired-names.mjs';
+import { REQUEST_RENAME_SCHEMA_VERSION } from './ledger-request-names.mjs';
+import { MINIMUM_SUPPORTED_SCHEMA_VERSION } from '../src/db-migrations.ts';
 
 const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 
@@ -54,6 +56,13 @@ const checks = {
   // Requests had an older name until issue 4501b79. scripts/retired-names.mjs
   // lists the words that keep its letters with another meaning.
   'no tracked text carries the retired request name': () => residualReport(REPO_ROOT),
+
+  // Scripts read the installation ledger at the predecessor's schema until no
+  // supported ledger predates the request rename.
+  'the predecessor request names outlive no supported schema': () =>
+    MINIMUM_SUPPORTED_SCHEMA_VERSION >= REQUEST_RENAME_SCHEMA_VERSION
+      ? [`src/db-migrations.ts: MINIMUM_SUPPORTED_SCHEMA_VERSION ${MINIMUM_SUPPORTED_SCHEMA_VERSION} has passed the request rename (${REQUEST_RENAME_SCHEMA_VERSION}); delete scripts/ledger-request-names.mjs and name the request tables directly`]
+      : [],
 
   // grep treats a file with a NUL byte as binary and reports no match, so one
   // pasted separator silently blinds every grep-based audit (issue ee0055a).
