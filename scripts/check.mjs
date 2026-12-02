@@ -7,11 +7,11 @@ import { readFileSync, readdirSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import ts from 'typescript';
-import { createRequire } from 'node:module';
 
 import { computeReachability } from './ui-reachability.mjs';
 import { stderrInheritanceSites } from './stderr-inheritance.mjs';
 import { authContractDrift } from './generate-auth-contract.mjs';
+import { residualReport } from './retired-names.mjs';
 
 const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 
@@ -51,26 +51,9 @@ const checks = {
       });
     });
   },
-  // `mandible auth` was renamed to `mandible request` (issue 9d82a0e); the old
-  // name must not leak back into the routes, calls in code, the contract, or the docs.
-  'the retired auth command name stays out of routes, code, contract and docs'() {
-    const { loadCommands, renderCommands } = createRequire(import.meta.url)('../cli/command-syntax.cjs');
-    const routes = Object.entries(loadCommands())
-      .filter(([, entry]) => entry.route[0].split('|').includes('auth'))
-      .map(([key, entry]) => `cli/command-syntax.json: ${key} routes \`mandible ${entry.route.join(' ')}\`; use \`mandible request\``);
-    const stale = /mandible auth\b|\bauth requests?\b/i;
-    const texts = [
-      ['cli/instructions-contract.md (rendered)', renderCommands(read('cli/instructions-contract.md'))],
-      ...walk('docs', (file) => TEXT_EXTENSIONS.has(path.extname(file))).map((file) => [file, read(file)]),
-    ];
-    const invocation = /\[\s*['"]auth['"]\s*,\s*['"][a-z-]+['"]\s*,|\bmandible auth [a-z]/;
-    const code = ['src', 'ui/src', 'scripts', 'cli', 'hooks'].flatMap((root) => walk(root, (file) => TEXT_EXTENSIONS.has(path.extname(file))))
-      .filter((file) => file !== 'cli/main.zsh');
-    const calls = code.flatMap((file) => read(file).split('\n').flatMap((line, index) =>
-      invocation.test(line) ? [`${file}:${index + 1}: invokes the retired \`mandible auth\` route: ${line.match(invocation)[0]}`] : []));
-    return [...routes, ...calls, ...texts.flatMap(([file, text]) => text.split('\n').flatMap((line, index) =>
-      stale.test(line) ? [`${file}:${index + 1}: names the retired \`mandible auth\` or "auth request": ${line.match(stale)[0]}`] : []))];
-  },
+  // Requests had an older name until issue 4501b79. scripts/retired-names.mjs
+  // lists the words that keep its letters with another meaning.
+  'no tracked text carries the retired request name': () => residualReport(REPO_ROOT),
 
   // grep treats a file with a NUL byte as binary and reports no match, so one
   // pasted separator silently blinds every grep-based audit (issue ee0055a).
