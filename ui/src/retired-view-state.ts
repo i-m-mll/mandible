@@ -1,10 +1,12 @@
 import { viewTabFromId } from '../../src/app-routes';
 import { HIDDEN_VIEW_SIDEBARS_STORAGE_KEY } from './view-sidebar-visibility';
 
-type StateStorage = Pick<Storage, 'getItem' | 'setItem' | 'removeItem'>;
+type StateStorage = Pick<Storage, 'getItem' | 'setItem' | 'removeItem' | 'key' | 'length'>;
+
+type Move = readonly [from: string, to: string];
 
 /** Browser-local keys of retired tabs and the key each moved to. */
-const MOVED_KEYS: ReadonlyArray<readonly [from: string, to: string]> = [
+const MOVED_KEYS: readonly Move[] = [
   ['sidebar-width:work', 'sidebar-width:projects'],
   ['sidebar-width:auth', 'sidebar-width:requests'],
   ['sidebar-width:auth:stacked-height', 'sidebar-width:requests:stacked-height'],
@@ -13,18 +15,50 @@ const MOVED_KEYS: ReadonlyArray<readonly [from: string, to: string]> = [
   ['mandible.detail-footer.tab.auth', 'mandible.detail-footer.tab.requests'],
 ];
 
+/** Prefixes of browser-local keys per request, as named before and after the auth → request rename (issue 4501b79). */
+const MOVED_PREFIXES: readonly Move[] = [
+  ['auth-action-expanded:', 'request-action-expanded:'],
+  ['auth-breakdown-scroll:', 'request-breakdown-scroll:'],
+  ['auth-change-order:', 'request-change-order:'],
+  ['auth-protected-root-expanded:', 'request-protected-root-expanded:'],
+  ['auth-review-scroll:', 'request-review-scroll:'],
+  ['auth-review-tab:', 'request-review-tab:'],
+  ['auth-spec-expanded:', 'request-spec-expanded:'],
+  ['mandible:auth:change-breakdown:v1:', 'mandible:request:change-breakdown:v1:'],
+  ['mandible:changes:auth:', 'mandible:changes:request:'],
+];
+
+/** Tab-local keys renamed by the auth → request rename. */
+const MOVED_SESSION_KEYS: readonly Move[] = [
+  ['mandible.auth.retained-finalized-selection', 'mandible.request.retained-finalized-selection'],
+];
+
+function moveKey(storage: StateStorage, from: string, to: string): void {
+  const value = storage.getItem(from);
+  if (value === null) return;
+  if (storage.getItem(to) === null) storage.setItem(to, value);
+  storage.removeItem(from);
+}
+
+function moveKeys(storage: StateStorage, keys: readonly Move[], prefixes: readonly Move[] = []): void {
+  for (const [from, to] of keys) moveKey(storage, from, to);
+  if (prefixes.length === 0) return;
+  const stored = Array.from({ length: storage.length }, (_, index) => storage.key(index));
+  for (const key of stored) {
+    if (key === null) continue;
+    const move = prefixes.find(([from]) => key.startsWith(from));
+    if (move) moveKey(storage, key, move[1] + key.slice(move[0].length));
+  }
+}
+
 /**
- * Move browser-local view state stored under a retired tab to its successor, once, before anything reads it. A value
+ * Move browser-local view state stored under a retired name to its successor, once, before anything reads it. A value
  * already stored under the new key wins.
  */
-export function moveRetiredViewState(storage: StateStorage): void {
-  for (const [from, to] of MOVED_KEYS) {
-    const value = storage.getItem(from);
-    if (value === null) continue;
-    if (storage.getItem(to) === null) storage.setItem(to, value);
-    storage.removeItem(from);
-  }
-  const hidden = storage.getItem(HIDDEN_VIEW_SIDEBARS_STORAGE_KEY);
+export function moveRetiredViewState(local: StateStorage, session: StateStorage): void {
+  moveKeys(session, MOVED_SESSION_KEYS);
+  moveKeys(local, MOVED_KEYS, MOVED_PREFIXES);
+  const hidden = local.getItem(HIDDEN_VIEW_SIDEBARS_STORAGE_KEY);
   if (hidden === null) return;
   let tabs: unknown;
   try {
@@ -35,5 +69,5 @@ export function moveRetiredViewState(storage: StateStorage): void {
   if (!Array.isArray(tabs)) return;
   const current = [...new Set(tabs.map((tab) => (typeof tab === 'string' ? viewTabFromId(tab) ?? tab : tab)))];
   const next = JSON.stringify(current);
-  if (next !== hidden) storage.setItem(HIDDEN_VIEW_SIDEBARS_STORAGE_KEY, next);
+  if (next !== hidden) local.setItem(HIDDEN_VIEW_SIDEBARS_STORAGE_KEY, next);
 }

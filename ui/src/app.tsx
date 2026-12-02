@@ -2549,7 +2549,7 @@ if (mountNode) {
   // deliberately remains in the query and is preserved through navigation.
   adoptAgentSessionFromLocation();
   try {
-    moveRetiredViewState(window.localStorage);
+    moveRetiredViewState(window.localStorage, window.sessionStorage);
   } catch {
     // Without browser storage there is no stored view state to move.
   }
