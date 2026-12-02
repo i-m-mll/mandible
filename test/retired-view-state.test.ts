@@ -2,6 +2,7 @@
 import { beforeEach, expect, it } from 'vitest';
 import { renderHook } from './helpers/dom.js';
 import { readSidebarFold } from '../ui/src/components/shared/sidebar-fold';
+import { commentRangeFromHash } from '../ui/src/components/shared/DocumentComments';
 import { moveRetiredViewState } from '../ui/src/retired-view-state';
 import { readInitialViewSidebarWidths } from '../ui/src/view-sidebar-geometry';
 import { useHiddenViewSidebars } from '../ui/src/view-sidebar-visibility';
@@ -71,4 +72,11 @@ it('finds per-request state stored before the auth to request rename under its n
   });
   expect(window.sessionStorage.getItem('mandible.request.retained-finalized-selection')).toBe(id);
   expect(window.sessionStorage.getItem('mandible.auth.retained-finalized-selection')).toBeNull();
+});
+
+it('opens a comment range link copied before the auth to request rename at its range', () => {
+  const copied = `#${new URLSearchParams({ 'comment-range': 'auth.binding-7.12:40:96' })}`;
+  expect(commentRangeFromHash(copied)).toEqual({ navigationKey: 'request.binding-7.12', range: { start: 40, end: 96 } });
+  const current = `#${new URLSearchParams({ 'comment-range': 'artifact.notes.md:3:9' })}`;
+  expect(commentRangeFromHash(current)).toEqual({ navigationKey: 'artifact.notes.md', range: { start: 3, end: 9 } });
 });

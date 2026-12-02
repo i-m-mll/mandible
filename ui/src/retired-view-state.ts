@@ -33,6 +33,11 @@ const MOVED_SESSION_KEYS: readonly Move[] = [
   ['mandible.auth.retained-finalized-selection', 'mandible.request.retained-finalized-selection'],
 ];
 
+/** The navigation key of a copied `#comment-range` link, as named after the auth → request rename (issue 4501b79). */
+export function movedCommentRangeKey(key: string): string {
+  return key.startsWith('auth.') ? `request.${key.slice('auth.'.length)}` : key;
+}
+
 function moveKey(storage: StateStorage, from: string, to: string): void {
   const value = storage.getItem(from);
   if (value === null) return;
