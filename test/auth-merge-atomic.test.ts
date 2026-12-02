@@ -285,7 +285,7 @@ describe("atomic auth merge", () => {
     const cached = candidate(base, head);
     const index = git(["write-tree"]);
     const cases: Array<[string, string]> = [
-      ["", "No approval-signed merge commit was supplied"],
+      ["", "No merge commit was supplied"],
       [signedMerge(base, head, cached.tree, null), "not trusted for the approving user"],
       [signedMerge(head, base, cached.tree), "is not the reviewed merge"],
       [signedMerge(base, head, git(["rev-parse", `${base}^{tree}`])), "is not the reviewed merge"],
@@ -299,6 +299,30 @@ describe("atomic auth merge", () => {
       expect(fs.existsSync(path.join(repo, "feature.txt"))).toBe(false);
       expect(result.stderr).not.toContain("MANDIBLE_MERGE_APPLIED");
     }
+  });
+
+  it("publishes a submitter's unsigned merge without approval only when it is the admitted candidate", () => {
+    const base = git(["rev-parse", "main"]);
+    const head = git(["rev-parse", "feature/atomic"]);
+    const tree = git(["merge-tree", "--write-tree", base, head]).split(/\s+/)[0]!;
+    const index = git(["write-tree"]);
+    const ungated = (sha: string) => runAtomic(base, head, { tree, pin: "", ref: "" }, {
+      MANDIBLE_AUTH_ATOMIC: "", MANDIBLE_AUTH_UNGATED: "1", MANDIBLE_AUTH_MERGE_SHA: sha,
+      MANDIBLE_AUTH_CANDIDATE_PIN_SHA: "", MANDIBLE_AUTH_CANDIDATE_REF: "", MANDIBLE_AUTH_ALLOWED_SIGNERS: "",
+      MANDIBLE_AUTH_SIGNED_MERGE_SHA: "",
+    });
+    for (const sha of [signedMerge(head, base, tree, null), signedMerge(base, head, git(["rev-parse", `${base}^{tree}`]), null)]) {
+      const refused = ungated(sha);
+      expect(refused.status).not.toBe(0);
+      expect(refused.stderr).toContain("is not the reviewed merge");
+      expect(git(["rev-parse", "main"])).toBe(base);
+      expect(git(["write-tree"])).toBe(index);
+    }
+    const merge = signedMerge(base, head, tree, null);
+    const published = ungated(merge);
+    expect(published.status, String(published.stderr)).toBe(0);
+    expect(git(["rev-parse", "main"])).toBe(merge);
+    expect(fs.readFileSync(path.join(repo, "feature.txt"), "utf8")).toBe("feature\n");
   });
 
   it("durably checkpoints PREPARED and APPLIED through the real output endpoint", async () => {

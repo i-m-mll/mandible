@@ -5,6 +5,7 @@ import path from "node:path";
 
 import type { Db } from "./db.js";
 import { protectedBranchNames } from "./protected-branches.js";
+import { resolveProjectRef } from "./ledger/project-registry.js";
 import { collectAuthMergeReview } from "./auth-change-report.js";
 import type { AuthChangeReport } from "./contracts.js";
 
@@ -722,6 +723,30 @@ export function defaultMergeBase(db: Db, repoRoot: string): string | null {
   if (!bases) return null;
   if (bases.defaultBranch) return bases.defaultBranch;
   return bases.protectedBranches.size === 1 ? [...bases.protectedBranches][0]! : null;
+}
+
+/**
+ * Issue 672154b — the target of a merge request that names none: the parent
+ * branch recorded on the head branch's unresolved work units when it was cut,
+ * else the repository's merge base. Units that disagree on the parent leave
+ * the caller to name the target.
+ */
+export function defaultMergeTarget(db: Db, repoRoot: string, headBranch: string | null | undefined): string | null {
+  const normalized = normalizeExistingPath(repoRoot) ?? path.resolve(repoRoot);
+  const checkouts = db.prepare("SELECT root, project_id FROM ledger_project_checkouts").all() as Array<{ root: string; project_id: string }>;
+  const checkout = checkouts.find((row) => row.root === normalized) ?? checkouts.find((row) => normalizeExistingPath(row.root) === normalized);
+  if (checkout && headBranch) {
+    const parents = new Set((db.prepare(
+      "SELECT repo_id, parent_branch FROM work_units WHERE branch = ? AND resolved_at IS NULL AND parent_branch IS NOT NULL AND parent_branch <> ''",
+    ).all(headBranch) as Array<{ repo_id: string; parent_branch: string }>)
+      .filter((row) => { const project = resolveProjectRef(db, row.repo_id); return project.ok && project.project.id === checkout.project_id; })
+      .map((row) => row.parent_branch));
+    if (parents.size > 1) {
+      throw new AuthExecutionContextError(`The work units on ${headBranch} record different parent branches (${[...parents].sort().join(", ")}); name the target.`);
+    }
+    if (parents.size === 1) return [...parents][0]!;
+  }
+  return defaultMergeBase(db, repoRoot);
 }
 
 function validateProtectedBaseBranch(db: Db, repo: { root: string }, baseBranch: string): void {

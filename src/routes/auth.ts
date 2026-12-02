@@ -21,7 +21,7 @@ import { latestAuthReturnCause, listAuthExecutionAttempts } from "../auth-lifecy
 import { mergeChangeMessageRequirement, authDescriptionRequirement, commitSubjectRequirement } from "../auth-change-message.js";
 import {
   computeAuthMergeReviewMetadata,
-  defaultMergeBase,
+  defaultMergeTarget,
   describeGitFailure,
   isAuthMergeCommand,
   normalizeExistingPath,
@@ -232,13 +232,13 @@ export function registerAuthRoutes(
         return;
       }
       try {
-        // Issue 08a5f04 — legacy submitters (raw API clients) omit base_branch entirely; `mandible auth merge <branch>`
-        // means "into the repository's merge base" (src/auth-context.ts defaultMergeBase). Resolve that
+        // A request that names no base_branch targets the head's recorded parent,
+        // else the repository's merge base (src/auth-context.ts defaultMergeTarget). Resolve that
         // default here so execution-context resolution (which validates the
         // base as protected, existing, and behind the head) can run. All
         // fail-closed validation below applies to the defaulted value.
         if (!payload.base_branch && payload.cwd) {
-          payload.base_branch = detectMergeBase(db, payload.cwd) ?? undefined;
+          payload.base_branch = detectMergeTarget(db, payload.cwd, payload.head_branch) ?? undefined;
         }
         const resolved = (await resolveAuthMergeExecutionContext(db, payload));
         payload.cwd = resolved.executionCwd;
@@ -368,11 +368,18 @@ export function registerAuthRoutes(
         ...passedOverReply(db, authQueue, req, request.id),
         request_id: request.id,
         lifecycle_revision: authQueue.lifecycleRevision(request.id),
+        custody_generation: authQueue.requestResponsibility(request).custody_generation,
         files_changed: request.files_changed,
         additions: request.additions,
         deletions: request.deletions,
         issue_accounting: request.issue_accounting ?? null,
         publication_blocker: await authQueue.publicationBlockerForRequest(request),
+        request,
+        gated: request.approval_required !== false,
+        ...(request.approval_required === false ? { candidate: {
+          base_sha: request.merge_preflight_base_sha, head_sha: request.merge_head_sha,
+          tree_sha: request.merge_candidate_tree_sha, message: request.commit_message,
+        } } : {}),
       });
     } catch (error) {
       handleQueueError(error, res);
@@ -756,6 +763,30 @@ export function registerAuthRoutes(
   };
   app.post("/api/auth/request/:id/responsibility/assume", modifyRequestResponsibility("assume"), { operation: { id: "post:/api/auth/request/:id/responsibility/assume", effects: ["ledger:write"], requestSchema: null, reportingCategory: "auth" }, fileRpc: "allow" });
   app.post("/api/auth/request/:id/responsibility/release", modifyRequestResponsibility("release"), { operation: { id: "post:/api/auth/request/:id/responsibility/release", effects: ["ledger:write"], requestSchema: null, reportingCategory: "auth" }, fileRpc: "allow" });
+
+  // Issue 672154b — the submitter hands over the merge commit it made for a
+  // merge that needs no approval; the daemon checks and publishes it.
+  app.post("/api/auth/request/:id/execute", async (req, res) => {
+    const body = readBody<Record<string, unknown>>(req);
+    if (typeof body.merge_commit_sha !== "string" || !/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/.test(body.merge_commit_sha)) {
+      res.status(400).json({ error: "merge_commit_sha must be a full lowercase commit id." });
+      return;
+    }
+    try {
+      const current = (await authQueue.getRequest(req.params.id));
+      if (!current) {
+        res.status(404).json({ error: "Auth request not found." });
+        return;
+      }
+      const control = authMutationControl(db, req, res, current, body);
+      if (!control) return;
+      const request = await authQueue.executeUngated(current.id, body.merge_commit_sha, control.actor,
+        numberField(body.expected_revision), numberField(body.expected_custody_generation));
+      res.json({ request, executed: request.status === "completed" });
+    } catch (error) {
+      handleQueueError(error, res);
+    }
+  }, { operation: { id: "post:/api/auth/request/:id/execute", effects: ["auth:protected"], requestSchema: null, reportingCategory: "auth" }, fileRpc: "allow" });
 
   app.post("/api/auth/request/:id/withdraw", async (req, res) => {
     const body = readBody<Record<string, unknown>>(req);
@@ -1176,6 +1207,7 @@ const SPEC_CONTENT_REFUSAL =
 
 function parseAuthRequestPayload(body: Record<string, unknown>): AuthRequestInput | null {
   if (body.narrative !== undefined && typeof body.narrative !== "string") return null;
+  if (body.approval_required !== undefined && typeof body.approval_required !== "boolean") return null;
   if (body.depends_on_ids !== undefined && (!Array.isArray(body.depends_on_ids) || body.depends_on_ids.some(id => typeof id !== "string" || !id.trim()))) return null;
   if (body.space_publication_id !== undefined && (typeof body.space_publication_id !== "string" || !body.space_publication_id.trim())) return null;
   if (typeof body.command !== "string" || typeof body.title !== "string") {
@@ -1234,6 +1266,7 @@ function parseAuthRequestPayload(body: Record<string, unknown>): AuthRequestInpu
     depends_on_ids: body.depends_on_ids as string[] | undefined,
     execution_mode: executionMode,
     target_repo_root: typeof body.target_repo_root === "string" ? body.target_repo_root : null,
+    approval_required: body.approval_required === true,
     narrative: typeof body.narrative === "string" ? body.narrative : undefined,
     actions: body.actions === undefined ? undefined : body.actions as AuthRequestInput["actions"],
     supersedes_request_id: typeof body.supersedes_request_id === "string" ? body.supersedes_request_id : null,
@@ -1326,7 +1359,7 @@ function resolveAuthCheckPayload(db: Db, payload: AuthMergeCheckInput): AuthMerg
     resolved.cwd = registeredAuthCheckRepoRoot(db, resolved.repo);
   }
   if (resolved.cwd && !resolved.base_branch) {
-    resolved.base_branch = detectMergeBase(db, resolved.cwd);
+    resolved.base_branch = detectMergeTarget(db, resolved.cwd, resolved.head_branch ?? undefined);
   }
   return resolved;
 }
@@ -1364,8 +1397,8 @@ function registeredAuthCheckRepoRoot(db: Db, repoRef: string): string | null {
   return null;
 }
 
-/** The merge base for a request that names none, from the repository `cwd` is in (src/auth-context.ts defaultMergeBase). */
-function detectMergeBase(db: Db, cwd: string): string | null {
+/** The target of a request that names none, from the repository `cwd` is in (src/auth-context.ts defaultMergeTarget). */
+function detectMergeTarget(db: Db, cwd: string, headBranch: string | undefined): string | null {
   let commonDir: string;
   try {
     commonDir = execFileSync("git", ["rev-parse", "--path-format=absolute", "--git-common-dir"], {
@@ -1374,7 +1407,7 @@ function detectMergeBase(db: Db, cwd: string): string | null {
   } catch {
     return null;
   }
-  return defaultMergeBase(db, path.dirname(commonDir));
+  return defaultMergeTarget(db, path.dirname(commonDir), headBranch);
 }
 
 // Bug: 297677f — parse a string array field (for issues)
@@ -1628,7 +1661,7 @@ function handleQueueError(error: unknown, res: ResponseLike): void {
       return;
     }
     if (error.code === "custody_conflict" || error.code === "lifecycle_conflict" ||
-        error.code === "lifecycle_precondition_required" || error.code === "recovery_refused") {
+        error.code === "lifecycle_precondition_required" || error.code === "recovery_refused" || error.code === "approval_required") {
       res.status(409).json({ error: error.message, code: error.code });
       return;
     }

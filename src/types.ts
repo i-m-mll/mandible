@@ -273,6 +273,12 @@ export interface AuthRequest {
   merge_candidate_tree_sha?: string | null;
   merge_candidate_pin_sha?: string | null;
   merge_atomic_enabled?: boolean;
+  /**
+   * Issue 672154b — whether the merge waits for human approval: its target is
+   * protected, or its submitter asked for approval. Null on requests made
+   * before the gate was recorded, which all waited.
+   */
+  approval_required?: boolean | null;
   merge_preflight_base_sha?: string | null;
   merge_preflight_queue_fingerprint?: string | null;
   merge_finalized_at?: number | null;
@@ -425,6 +431,8 @@ export interface AuthRequestInput {
   depends_on_ids?: string[];
   execution_mode?: AuthExecutionMode;
   target_repo_root?: string | null;
+  /** Issue 672154b — the submitter asks for human approval on an unprotected target. */
+  approval_required?: boolean;
   actions?: AuthRequestActionInput[];
   /** Verified request-boundary provenance; route-owned, never caller-authored. */
   requester_evidence_method?: string | null;

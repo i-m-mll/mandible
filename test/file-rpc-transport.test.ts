@@ -113,6 +113,7 @@ const legacyAllowedRoutes: Array<[method: "GET" | "POST" | "PATCH" | "PUT" | "DE
   ["GET", "/api/auth/request/:id"],
   ["POST", "/api/auth/check"],
   ["POST", "/api/auth/v2/request"],
+  ["POST", "/api/auth/request/:id/execute"],
   ["POST", "/api/auth/request/:id/withdraw"],
   ["POST", "/api/auth/request/:id/candidate-snapshot-repair/inspect"],
   ["POST", "/api/auth/request/:id/candidate-snapshot-repair/apply"],

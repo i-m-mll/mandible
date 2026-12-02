@@ -603,14 +603,19 @@ describe("landed issue accounting", () => {
     const onIntegration = git(repo, ["rev-parse", "integration/lanes"]);
     const onMain = git(repo, ["rev-parse", "main"]);
     const requestId = "11111111-0000-4000-8000-000000000000";
-    db.prepare(`INSERT INTO auth_requests (id, type, command, title, status, output, created_at, updated_at, expires_at)
-      VALUES (?, 'merge', 'true', 'Fixture', 'completed', '', 1, 1, 1)`).run(requestId);
+    const unprotectedRequestId = "22222222-0000-4000-8000-000000000000";
+    const completedInto = (id: string, base: string) => db.prepare(`INSERT INTO auth_requests (id, type, command, title, status, output, base_branch, created_at, updated_at, expires_at)
+      VALUES (?, 'merge', 'true', 'Fixture', 'completed', '', ?, 1, 1, 1)`).run(id, base);
+    completedInto(requestId, "main");
+    completedInto(unprotectedRequestId, "release");
     const resolved = (id: string, of: { id: string }, landed: string | null, authRequestId: string | null = null) =>
       db.prepare(`INSERT INTO work_units (id, issue_id, ledger_issue_id, repo_id, branch, kind, state, landed_commit, auth_request_id, created_at)
         VALUES (?, ?, ?, ?, NULL, 'solo', 'resolved', ?, ?, 1)`).run(id, of.id, of.id, path.basename(repo), landed, authRequestId);
 
     const byRequest = issue("Merged by request", "done");
     resolved("wu-request", byRequest, null, requestId);
+    const byUngatedRequest = issue("Merged into an unprotected branch by request", "done");
+    resolved("wu-ungated-request", byUngatedRequest, null, unprotectedRequestId);
     const onProtected = issue("Landed on main", "done");
     resolved("wu-main", onProtected, onMain);
     const inIntegration = issue("Sitting in integration");
@@ -634,7 +639,7 @@ describe("landed issue accounting", () => {
     const triage = await triageLandedOpen(db, projectId);
     const reach = Object.fromEntries(triage.without_remainder.map((row) => [row.issue_id, row.reach]));
     expect(reach).toEqual({
-      [byRequest.id]: "protected", [onProtected.id]: "protected", [inIntegration.id]: "unprotected", [legacy.id]: "unknown",
+      [byRequest.id]: "protected", [byUngatedRequest.id]: "unprotected", [onProtected.id]: "protected", [inIntegration.id]: "unprotected", [legacy.id]: "unknown",
     });
     expect(triage.with_remainder).toEqual([expect.objectContaining({ issue_id: kept.id, remainder: "Waits on the release", reach: "protected" })]);
     expect(triage.under_closed_parent).toEqual([expect.objectContaining({
