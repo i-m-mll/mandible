@@ -52,8 +52,8 @@ const checks = {
     });
   },
   // `mandible auth` was renamed to `mandible request` (issue 9d82a0e); the old
-  // name must not leak back into the routes, the contract, or the docs.
-  'the retired auth command name stays out of routes, contract and docs'() {
+  // name must not leak back into the routes, calls in code, the contract, or the docs.
+  'the retired auth command name stays out of routes, code, contract and docs'() {
     const { loadCommands, renderCommands } = createRequire(import.meta.url)('../cli/command-syntax.cjs');
     const routes = Object.entries(loadCommands())
       .filter(([, entry]) => entry.route[0].split('|').includes('auth'))
@@ -63,7 +63,12 @@ const checks = {
       ['cli/instructions-contract.md (rendered)', renderCommands(read('cli/instructions-contract.md'))],
       ...walk('docs', (file) => TEXT_EXTENSIONS.has(path.extname(file))).map((file) => [file, read(file)]),
     ];
-    return [...routes, ...texts.flatMap(([file, text]) => text.split('\n').flatMap((line, index) =>
+    const invocation = /\[\s*['"]auth['"]\s*,\s*['"][a-z-]+['"]\s*,|\bmandible auth [a-z]/;
+    const code = ['src', 'ui/src', 'scripts', 'cli', 'hooks'].flatMap((root) => walk(root, (file) => TEXT_EXTENSIONS.has(path.extname(file))))
+      .filter((file) => file !== 'cli/main.zsh');
+    const calls = code.flatMap((file) => read(file).split('\n').flatMap((line, index) =>
+      invocation.test(line) ? [`${file}:${index + 1}: invokes the retired \`mandible auth\` route: ${line.match(invocation)[0]}`] : []));
+    return [...routes, ...calls, ...texts.flatMap(([file, text]) => text.split('\n').flatMap((line, index) =>
       stale.test(line) ? [`${file}:${index + 1}: names the retired \`mandible auth\` or "auth request": ${line.match(stale)[0]}`] : []))];
   },
 
