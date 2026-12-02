@@ -215,8 +215,8 @@ describe("work unit reconciler", () => {
     await reconciler().reconcile();
 
     expect(db.prepare("SELECT id, state FROM work_units ORDER BY id").all()).toEqual([
-      { id: "wu-request", state: "committed" },
       { id: "wu-gone", state: "abandoned" },
+      { id: "wu-request", state: "committed" },
       { id: "wu-uncached", state: "committed" },
       { id: "wu-unresolvable", state: "committed" },
     ]);

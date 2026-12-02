@@ -75,8 +75,8 @@ describe("failed request execution", () => {
     const bodies: Record<string, unknown> = { failed: failedDetail, completed: completedDetail };
     let phase = "failed";
     const stub = await startStubDaemon(({ url }) => {
-      if (url.startsWith("/api/requests/")) return { body: bodies[phase] };
       if (url.startsWith("/api/requests/queue")) return { body: failedQueue };
+      if (url.startsWith("/api/requests/")) return { body: bodies[phase] };
       return undefined;
     });
     cleanups.push(() => stub.close());
