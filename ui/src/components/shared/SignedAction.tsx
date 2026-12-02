@@ -43,8 +43,8 @@ const REFUSALS: Record<SigningRefusalCode, SigningRefusal> = {
     setUp: false,
   },
   biometry_locked_out: {
-    title: 'Touch ID locked',
-    body: 'macOS locked Touch ID after too many failed matches. Unlock the Mac with your account password, then try again.',
+    title: 'Touch ID is off',
+    body: 'Touch ID appears to be switched off until you enter your password. Lock the screen and unlock it by typing your password. If the lock screen doesn\u2019t ask for your password, or this keeps happening, restart your Mac.',
     severity: 'warning',
     setUp: false,
   },

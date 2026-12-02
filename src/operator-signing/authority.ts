@@ -75,6 +75,8 @@ export interface OperatorStatement {
 
 const NOT_SET_UP = "Touch ID is not set up: enroll in Settings → Approvals.";
 
+const TOUCH_ID_OFF = "Touch ID appears to be switched off until you enter your password. Lock the screen and unlock it by typing your password. If the lock screen doesn't ask for your password, or this keeps happening, restart your Mac.";
+
 const refuse = (code: SigningRefusalCode, detail: string): { ok: false; error: SigningRefusal } => ({ ok: false, error: { code, detail } });
 
 /** Exact bytes of a typed statement; the order of keys is fixed by construction. */
@@ -96,6 +98,7 @@ function isTransientKeyState(state: KeyState): state is "biometry_unavailable" |
 function signOutcomeRefusal(outcome: Exclude<SignOutcome, { result: "signed" }>): { ok: false; error: SigningRefusal } {
   switch (outcome.result) {
     case "cancelled": return refuse("cancelled", "Signing was cancelled.");
+    case "biometry_locked_out": return refuse("biometry_locked_out", TOUCH_ID_OFF);
     case "failed": return refuse("signing_failed", outcome.detail);
     default: return refuse(outcome.result, `The approval key cannot sign: ${outcome.result}.`);
   }
@@ -186,6 +189,7 @@ export class OperatorSigningAuthority {
       case "failed": return refuse("signing_failed", status.detail ?? "The approval helper could not check the approval key.");
       case "key_missing": return refuse("key_missing", `${NOT_SET_UP} The approval key file is missing.`);
       case "key_invalidated": return refuse("key_invalidated", `${NOT_SET_UP} The enrolled fingerprints changed, so the Secure Enclave will not use the approval key again.`);
+      case "biometry_locked_out": return refuse("biometry_locked_out", TOUCH_ID_OFF);
       default: return refuse(status.state, `The approval key cannot sign now: ${status.state}.`);
     }
   }
