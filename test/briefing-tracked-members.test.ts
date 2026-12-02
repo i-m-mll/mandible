@@ -20,7 +20,7 @@ import { recordArtifactVersion } from "./helpers/artifact-http-write-fixtures.js
 import {
   AUTH_MERGE_REVIEW, createAuthCheckRepo, createNoopHookManager, git, registerWorkRepo, uniqueMissingPath, waitForStatus, writeFile,
 } from "./helpers/auth-queue-fixtures.js";
-import { operatorCaller } from "./helpers/operator-signing-fixtures.js";
+import { operatorCaller, fixtureOperatorSigning } from "./helpers/operator-signing-fixtures.js";
 import { runCli, startStubDaemon, type StubDaemon } from "./helpers/cli-process.js";
 import { migratedFileDb } from "./helpers/ledger-fixtures.js";
 
@@ -40,7 +40,7 @@ function createConversionTransport(db: Db) {
     mode: () => "compat",
     recordUnattributedWrite: () => {},
   } });
-  registerBriefingRoutes(router, db, inlineLedgerReader(() => db));
+  registerBriefingRoutes(router, db, inlineLedgerReader(() => db), fixtureOperatorSigning(db));
   registerBriefingConversionRequests(router, db, queue);
   const connectAgent = () => startStubDaemon(({ method, url, headers, body }) =>
     router.invoke({ method, url, credential: headers.authorization?.replace(/^Bearer /i, ""), body }));

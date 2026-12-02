@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { enrolledFixtureSigning, fixtureOperatorSigning } from "./helpers/operator-signing-fixtures.js";
 import { selectBriefingEditorText, stubBriefingEditorBounds } from './helpers/briefing-editor';
 import { inlineLedgerReader } from "../src/ledger-reads/index.js";
 import { UiRoundTripGate, createCopiedPreviewDatabase, exactTestInstanceEnv, installStorage, operatorSessionResponse } from './helpers/briefing-preview-fixtures';
@@ -68,6 +69,7 @@ describe('copied-preview Briefing publication boundary', () => {
       const artifactRoot = path.join(previewRoot, 'artifacts');
       const operatorId = createUser(privateDb, { slug: 'active-operator', kind: 'human', display_name: 'Active operator' }).id;
       setSetting(privateDb, 'user.operator_id', operatorId);
+      await enrolledFixtureSigning(privateDb);
       const manifest = seedRichBriefingDemo(privateDb, { databasePath: privateDbPath, artifactRoot });
       const roundOneId = manifest.rounds[0].id;
       const selectedRoundId = manifest.rounds[1].id;
@@ -81,7 +83,7 @@ describe('copied-preview Briefing publication boundary', () => {
         db_path: privateDbPath, source_db_path: sourceDbPath,
       });
       const preview = new Router({ clientAuth: new UiRoundTripGate(privateDb), instance: previewInstance });
-      registerBriefingRoutes(preview, privateDb, inlineLedgerReader(() => privateDb));
+      registerBriefingRoutes(preview, privateDb, inlineLedgerReader(() => privateDb), fixtureOperatorSigning(privateDb));
       expect(privateDb.prepare(
         'SELECT COUNT(*) AS count FROM briefing_members WHERE briefing_id = ? AND user_id = ?',
       ).get(briefingId, operatorId)).toEqual({ count: 0 });

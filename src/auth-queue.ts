@@ -6,7 +6,7 @@ import {
   appendRequestNarrativeAnswer, ensureRequestReviewRound, readRequestReviewSource, requestNarrativeAnswerMembers,
   requestReviewRound, resolveRequestReviewComment, type NarrativeAnswerMutation,
 } from "./feedback/request-review.js";
-import { appendReviewAnnotation, appendReviewThreadEvent, effectiveReviewAnnotations, freezeReviewSubmission, type ReviewAnnotationMutation } from "./feedback/review-store.js";
+import { appendReviewAnnotation, appendReviewThreadEvent, commitReviewSubmission, effectiveReviewAnnotations, prepareReviewSubmission, type ReviewAnnotationMutation } from "./feedback/review-store.js";
 import type { ReviewThreadActor, ReviewThreadMutation } from "./feedback/review-types.js";
 import {
   carryRequestDrafts, insertCarriedDrafts, matchesDraftSnapshot, mutateRequestDraft,
@@ -6121,12 +6121,16 @@ export class AuthQueue {
     ensureRequestReviewRound(this.db, round);
     const prior = this.db.prepare("SELECT id FROM briefing_submissions WHERE round_id = ? AND actor_user_id = ? ORDER BY ordinal DESC LIMIT 1")
       .get(round.id, userId) as { id: string } | undefined;
-    const frozen = freezeReviewSubmission(this.db, { roundId: round.id, owner: round.owner, actorUserId: userId }, {
+    const actor = { roundId: round.id, owner: round.owner, actorUserId: userId };
+    const input = {
       annotationEventIds: review.annotation_event_ids,
       answers: requestNarrativeAnswerMembers(this.db, request, round, userId, review.answer_event_ids ?? []),
       comparisonTargets: round.bindings.map(binding => ({ document_binding_id: binding.id, target: binding.comparison_target })),
       supersedesSubmissionId: prior?.id ?? null, changeEdit,
-    }, this.now());
+    };
+    // Issue 53bfdde — until return and approval sign their statements, every request submission is a checkpoint.
+    const prepared = prepareReviewSubmission(this.db, actor, input);
+    const frozen = prepared.ok ? commitReviewSubmission(this.db, actor, input, prepared.content, { kind: "checkpoint" }, this.now()) : prepared;
     if (!frozen.ok) {
       if (frozen.reason === "submission_noop" && prior) return prior.id;
       throw new AuthQueueError("lifecycle_conflict", `The review could not be submitted (${frozen.reason}).`);

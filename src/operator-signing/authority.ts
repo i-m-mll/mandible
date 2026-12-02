@@ -69,7 +69,7 @@ export interface TrustChange {
 }
 
 export interface OperatorStatement {
-  kind: "trust_change";
+  kind: "trust_change" | "review_submission";
   content: Record<string, unknown>;
 }
 
@@ -237,26 +237,34 @@ export class OperatorSigningAuthority {
 
   /**
    * A typed statement signed by the approval key and recorded as evidence.
-   * `commit` runs in the same transaction, after the key set is re-checked.
+   * `commit` runs in the same transaction, after the key set is re-checked; a
+   * refusal from it rolls the transaction back, evidence included.
    */
   async signStatement<T>(statement: OperatorStatement, reason: string, signal: AbortSignal | undefined,
-    commit: (evidence: AttributionEvidence, signed: VerifiedSignature) => T): Promise<Signed<T>> {
+    commit: (evidence: AttributionEvidence, signed: VerifiedSignature) => Signed<T>): Promise<Signed<T>> {
     const operatorId = this.operatorId();
     if (!operatorId.ok) return operatorId;
     const keyIds = this.enclaveKeys(operatorId.value).map((key) => key.id);
     const bytes = statementBytes(operatorId.value, statement, this.now(), randomUUID());
     const signed = await this.signWithApprovalKey(OPERATOR_STATEMENT_NAMESPACE, bytes, reason, signal);
     if (!signed.ok) return signed;
-    return this.db.transaction((): Signed<T> => {
-      if (!this.stillEnrolled(operatorId.value, keyIds)) return refuse("stale", "The approval key changed during signing; try again.");
-      const evidence = addAttributionEvidence(this.db, {
-        evidence_method: "credential_signature",
-        credential_id: signed.value.credential_id,
-        details: { verified: true, signer_user_id: operatorId.value, authorizer_user_id: operatorId.value,
-          namespace: OPERATOR_STATEMENT_NAMESPACE, statement: bytes, signature: signed.value.signature },
-      }, this.now());
-      return { ok: true, value: commit(evidence, signed.value) };
-    })();
+    try {
+      return this.db.transaction((): Signed<T> => {
+        if (!this.stillEnrolled(operatorId.value, keyIds)) return refuse("stale", "The approval key changed during signing; try again.");
+        const evidence = addAttributionEvidence(this.db, {
+          evidence_method: "credential_signature",
+          credential_id: signed.value.credential_id,
+          details: { verified: true, signer_user_id: operatorId.value, authorizer_user_id: operatorId.value,
+            namespace: OPERATOR_STATEMENT_NAMESPACE, statement: bytes, signature: signed.value.signature },
+        }, this.now());
+        const committed = commit(evidence, signed.value);
+        if (!committed.ok) throw new CommitRefused(committed.error);
+        return committed;
+      })();
+    } catch (error) {
+      if (error instanceof CommitRefused) return { ok: false, error: error.refusal };
+      throw error;
+    }
   }
 
   /** A change to whom the gate trusts or what it covers: signed by the approval key and recorded. */
@@ -266,7 +274,7 @@ export class OperatorSigningAuthority {
       const value = apply();
       const change = this.recordTrustChange(kind, "signed", String(evidence.details.statement),
         [{ credential_id: signed.credential_id, role: "approval_key", signature: signed.signature }]);
-      return { value, change };
+      return { ok: true, value: { value, change } };
     });
   }
 
@@ -371,6 +379,11 @@ export class OperatorSigningAuthority {
 }
 
 class StaleEnrollment extends Error {}
+
+/** Carries a commit callback's refusal out of the transaction it rolls back. */
+class CommitRefused extends Error {
+  constructor(readonly refusal: SigningRefusal) { super(refusal.detail); }
+}
 
 export function listTrustChanges(db: Db, limit = 100): TrustChange[] {
   const rows = db.prepare("SELECT * FROM operator_trust_changes ORDER BY created_at DESC, id DESC LIMIT ?").all(limit) as Array<{

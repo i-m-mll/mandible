@@ -11,7 +11,6 @@ import {
   parseBriefingRunRequest,
   publishBriefingRun,
   readBriefing,
-  submitBriefingRound,
 } from "./briefings.js";
 
 export const RICH_BRIEFING_DEMO = Object.freeze({
@@ -243,7 +242,7 @@ function runRequest(markdown: string, reviewerId: string, ordinal: 1 | 2) {
 }
 
 export type RichBriefingDemoManifest = {
-  schema: "mandible-rich-briefing-demo@2";
+  schema: "mandible-rich-briefing-demo@3";
   result: "seeded" | "upgraded" | "already-present";
   database_path: string;
   artifact_root: string | null;
@@ -264,8 +263,7 @@ export type RichBriefingDemoManifest = {
   semantic_state: {
     round_one_answer_shapes: Record<string, (typeof DIRECTIVE_TYPES)[number]>;
     round_one_annotation_kinds: ["comment", "suggest_replacement"];
-    round_one_frozen_answer_count: 6;
-    round_one_frozen_annotation_count: 2;
+    round_one_submission: null;
     round_two_answers: 0;
     round_two_annotations: 0;
     round_two_submission: null;
@@ -282,7 +280,7 @@ function manifestFor(
   result: RichBriefingDemoManifest["result"],
 ): RichBriefingDemoManifest {
   return {
-    schema: "mandible-rich-briefing-demo@2",
+    schema: "mandible-rich-briefing-demo@3",
     result,
     database_path: options.databasePath,
     artifact_root: options.artifactRoot ?? null,
@@ -299,8 +297,7 @@ function manifestFor(
         "release.confidence": "rating",
       },
       round_one_annotation_kinds: ["comment", "suggest_replacement"],
-      round_one_frozen_answer_count: 6,
-      round_one_frozen_annotation_count: 2,
+      round_one_submission: null,
       round_two_answers: 0,
       round_two_annotations: 0,
       round_two_submission: null,
@@ -603,9 +600,6 @@ function exactExistingDemo(
     annotation_event_id: string; annotation_kind: string; quote: string; body: string | null;
     replacement_text: string | null; created_at: number;
   }>;
-  const submission = oldRound.latest_submission as {
-    id: string; ordinal: number; actor_user_id: string; created_at: number;
-  } | null;
   if (annotations.length !== 2 ||
       annotations[0]?.annotation_kind !== "comment" || annotations[0]?.quote !== "Staging rehearsal completed" ||
       annotations[0]?.body !== "Confirm the rehearsal log is attached to the final release record." ||
@@ -613,14 +607,8 @@ function exactExistingDemo(
       annotations[1]?.annotation_kind !== "suggest_replacement" || annotations[1]?.quote !== "15 minute recovery objective" ||
       annotations[1]?.body !== "Use the tighter objective demonstrated by the final rehearsal." ||
       annotations[1]?.replacement_text !== "10 minute recovery objective" ||
-      annotations[1]?.created_at !== RICH_BRIEFING_DEMO.annotationsTimestamp ||
-      !submission || submission.ordinal !== 1 || submission.actor_user_id !== reviewer.id ||
-      submission.created_at !== RICH_BRIEFING_DEMO.submissionTimestamp ||
-      JSON.stringify([...(oldRound.latest_frozen_membership?.answer_event_ids ?? [])].sort()) !==
-        JSON.stringify(oldRound.answers.map((answer) => answer.response_event_id).sort()) ||
-      JSON.stringify([...(oldRound.latest_frozen_membership?.annotation_event_ids ?? [])].sort()) !==
-        JSON.stringify(annotations.map((annotation) => annotation.annotation_event_id).sort())) {
-    conflict("round 1 annotations or frozen submission");
+      annotations[1]?.created_at !== RICH_BRIEFING_DEMO.annotationsTimestamp || oldRound.latest_submission) {
+    conflict("round 1 annotations or submission");
   }
   if (newRound.answers.length !== 0 || newRound.annotations.length !== 0 || newRound.latest_submission) {
     conflict("round 2 actor state");
@@ -633,7 +621,7 @@ function exactExistingDemo(
   ).get(rounds[0].id, reviewer.id, rounds[0].id, reviewer.id, rounds[0].id, reviewer.id) as {
     answers: number; annotations: number; submissions: number;
   };
-  if (exactCounts.answers !== 6 || exactCounts.annotations !== 2 || exactCounts.submissions !== 1) {
+  if (exactCounts.answers !== 6 || exactCounts.annotations !== 2 || exactCounts.submissions !== 0) {
     conflict("event or submission counts");
   }
 
@@ -652,7 +640,7 @@ function exactExistingDemo(
   return manifestFor(options, publisher, reviewer, briefing.id, [
     {
       ...rounds[0], profile: "mandible-briefing.v2", document_digest: expectedRoundOneHash, directive_types: DIRECTIVE_TYPES,
-      directive_count: 6, answer_count: 6, annotation_count: 2, submitted: true,
+      directive_count: 6, answer_count: 6, annotation_count: 2, submitted: false,
     },
     {
       ...rounds[1], profile: "mandible-briefing.v2", document_digest: expectedRoundTwoHash, directive_types: DIRECTIVE_TYPES,
@@ -703,13 +691,13 @@ function seedNewRichBriefingDemo(
   );
   if (!first.round_id || !first.artifact_version_id) throw new Error("Round 1 did not create an immutable document round.");
 
-  const answerResult = applyBriefingAnswers(
+  applyBriefingAnswers(
     db, first.briefing_id, first.round_id, reviewer.id, ROUND_ONE_ANSWERS, RICH_BRIEFING_DEMO.answersTimestamp,
   );
 
   const commentQuote = "Staging rehearsal completed";
   const suggestionQuote = "15 minute recovery objective";
-  const annotations = applyBriefingAnnotations(db, first.briefing_id, first.round_id, reviewer.id, [
+  applyBriefingAnnotations(db, first.briefing_id, first.round_id, reviewer.id, [
     {
       operation: "set",
       kind: "comment",
@@ -729,15 +717,6 @@ function seedNewRichBriefingDemo(
       replacement_text: "10 minute recovery objective",
     },
   ], RICH_BRIEFING_DEMO.annotationsTimestamp);
-
-  submitBriefingRound(db, first.briefing_id, first.round_id, reviewer.id, {
-    answers: (answerResult.answers as Array<{ directive_key: string; response_event_id: string }>).map((answer) => ({
-      directive_key: answer.directive_key,
-      response_event_id: answer.response_event_id,
-    })),
-    annotation_event_ids: annotations.annotation_event_ids,
-    supersedes_submission_id: null,
-  }, RICH_BRIEFING_DEMO.submissionTimestamp);
 
   const second = publishBriefingRun(
     db,
@@ -759,8 +738,8 @@ function seedNewRichBriefingDemo(
     operator: false,
   })?.selected_round;
   if (!oldRound || !newRound) throw new Error("The seeded Briefing could not be projected.");
-  if (oldRound.answers.length !== 6 || oldRound.annotations.length !== 2 || !oldRound.latest_submission) {
-    throw new Error("Round 1 does not match the frozen response membership.");
+  if (oldRound.answers.length !== 6 || oldRound.annotations.length !== 2 || oldRound.latest_submission) {
+    throw new Error("Round 1 does not match the seeded responses.");
   }
   if (newRound.answers.length !== 0 || newRound.annotations.length !== 0 || newRound.latest_submission) {
     throw new Error("Round 2 carried actor state forward.");
@@ -772,7 +751,7 @@ function seedNewRichBriefingDemo(
         profile: "mandible-briefing.v2",
         document_digest: createHash("sha256").update(RICH_BRIEFING_ROUND_ONE_MARKDOWN).digest("hex"),
         directive_types: DIRECTIVE_TYPES,
-        directive_count: 6, answer_count: 6, annotation_count: 2, submitted: true,
+        directive_count: 6, answer_count: 6, annotation_count: 2, submitted: false,
       },
       {
         id: second.round_id, ordinal: 2, artifact_version_id: second.artifact_version_id,

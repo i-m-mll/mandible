@@ -6,9 +6,12 @@ import {
   pinnedRoundDocument, resolveBriefingBranchComparison, validateBriefingSubmissionComparison, type PinnedBriefingText,
 } from "./briefing-review-document.js";
 import {
-  appendReviewAnnotation, createBriefingReviewRound, effectiveReviewAnnotations, freezeReviewSubmission, reviewDocumentBindings,
-  reviewSubmissionTargets, type ReviewAnnotationMutation,
+  appendReviewAnnotation, commitReviewSubmission, createBriefingReviewRound, effectiveReviewAnnotations, prepareReviewSubmission,
+  reviewDocumentBindings, reviewSubmissionStatement, reviewSubmissionTargets, type FrozenReviewSubmission, type ReviewAnnotationMutation,
+  type SubmissionDecision, type SubmissionRefusal,
 } from "./review-store.js";
+import type { OperatorSigningAuthority } from "../operator-signing/authority.js";
+import { SignedActionRefused, signedOrThrow } from "../operator-signing/http.js";
 import { carryReviewRanges } from "./review-ranges.js";
 import type { ArtifactReviewDocument, ReviewAnnotation, ReviewDocumentBinding } from "./review-types.js";
 import { requestOriginFromRow } from "../ledger/origin-read.js";
@@ -1479,20 +1482,20 @@ export function applyBriefingAnnotations(
   }).immediate();
 }
 
-export function submitBriefingRound(
-  db: Db,
-  briefingId: string,
-  roundId: string,
-  actorUserId: string,
-  payload: unknown,
-  now = Date.now(),
-) {
+type ParsedBriefingSubmission = {
+  answers: Array<{ directive_key: string; response_event_id: string }>;
+  annotation_event_ids: string[];
+  supersedes_submission_id: string | null;
+  comparison_target: unknown;
+};
+
+function parseBriefingSubmission(payload: unknown): ParsedBriefingSubmission {
   const body = record(payload, "request body");
   only(body, ["answers", "annotation_event_ids", "supersedes_submission_id", "comparison_target"], "request body");
   if (!Array.isArray(body.answers) || !Array.isArray(body.annotation_event_ids)) {
     throw new BriefingStoreError("answers and annotation_event_ids must be arrays");
   }
-  const supplied = body.answers.map((raw, index) => {
+  const answers = body.answers.map((raw, index) => {
     const answer = record(raw, `answers[${index}]`);
     only(answer, ["directive_key", "response_event_id"], `answers[${index}]`);
     return { directive_key: text(answer.directive_key, "answer.directive_key"),
@@ -1501,46 +1504,100 @@ export function submitBriefingRound(
   if (body.annotation_event_ids.some((id) => typeof id !== "string" || !id)) {
     throw new BriefingStoreError("annotation_event_ids must contain nonblank strings");
   }
-  return db.transaction(() => {
-    requireRoundResponder(db, briefingId, roundId, actorUserId, now);
-    const { binding } = requireValidBriefingRoundBinding(db, roundId);
-    const current = validatedEffectiveAnswers(db, roundId, actorUserId);
-    const currentKeys = current.map((answer) => `${answer.directive_key}\0${answer.response_event_id}`).sort();
-    const suppliedKeys = supplied.map((answer) => `${answer.directive_key}\0${answer.response_event_id}`).sort();
-    if (canonicalJson(currentKeys) !== canonicalJson(suppliedKeys)) {
-      throw new BriefingStoreError("submitted answers must exactly match current effective answers", 409, "stale_submission_answers");
-    }
-    const required = db.prepare(
-      `SELECT i.directive_key FROM briefing_directive_instances i JOIN briefing_directive_definitions d ON d.id = i.definition_id
-        WHERE i.round_id = ? AND d.required = 1`,
-    ).all(roundId) as Array<{ directive_key: string }>;
-    const answered = new Set(current.map((answer) => answer.directive_key));
-    const missing = required.filter((row) => !answered.has(row.directive_key)).map((row) => row.directive_key);
-    if (missing.length > 0) throw new BriefingStoreError(`required directives are unanswered: ${missing.join(", ")}`, 409, "required_answers_missing");
-    const comparison = validateBriefingSubmissionComparison(db, {
-      versionId: binding.source.artifact_version_id,
-      defaultTarget: binding.comparison_target, supplied: body.comparison_target,
-      operator: getOperatorId(db) === actorUserId,
-    });
-    const result = freezeReviewSubmission(db, { roundId, actorUserId, owner: { kind: "briefing", briefing_id: briefingId } }, {
-      annotationEventIds: body.annotation_event_ids as string[],
-      answers: current,
-      comparisonTargets: [{ document_binding_id: binding.id, target: comparison }],
-      supersedesSubmissionId: body.supersedes_submission_id == null
-        ? null : text(body.supersedes_submission_id, "supersedes_submission_id"),
-    }, now);
-    if (!result.ok) {
-      const messages = {
-        stale_submission_annotations: "submitted annotations must exactly match current effective annotations",
-        submission_empty: "submission must contain at least one answer or annotation",
-        stale_submission: "supersedes_submission_id must name the actor's latest submission",
-        submission_noop: "submission is unchanged",
-        invalid_submission_targets: "submission must record the comparison for every review document",
-      };
-      throw new BriefingStoreError(messages[result.reason], 409, result.reason);
-    }
-    return result.submission;
-  }).immediate();
+  return {
+    answers,
+    annotation_event_ids: body.annotation_event_ids as string[],
+    supersedes_submission_id: body.supersedes_submission_id == null ? null : text(body.supersedes_submission_id, "supersedes_submission_id"),
+    comparison_target: body.comparison_target,
+  };
+}
+
+const SUBMISSION_REFUSALS: Record<SubmissionRefusal, string> = {
+  stale_submission_annotations: "submitted annotations must exactly match current effective annotations",
+  submission_empty: "submission must contain at least one answer or annotation",
+  stale_submission: "supersedes_submission_id must name the actor's latest submission",
+  submission_noop: "submission is unchanged",
+  invalid_submission_targets: "submission must record the comparison for every review document",
+};
+
+/** Validate a submission against current state and prepare its content; throws `BriefingStoreError`. */
+function prepareBriefingSubmission(db: Db, briefingId: string, roundId: string, actorUserId: string,
+  submission: ParsedBriefingSubmission, now: number, submissionId?: string,
+) {
+  requireRoundResponder(db, briefingId, roundId, actorUserId, now);
+  const { binding } = requireValidBriefingRoundBinding(db, roundId);
+  const current = validatedEffectiveAnswers(db, roundId, actorUserId);
+  const currentKeys = current.map((answer) => `${answer.directive_key}\0${answer.response_event_id}`).sort();
+  const suppliedKeys = submission.answers.map((answer) => `${answer.directive_key}\0${answer.response_event_id}`).sort();
+  if (canonicalJson(currentKeys) !== canonicalJson(suppliedKeys)) {
+    throw new BriefingStoreError("submitted answers must exactly match current effective answers", 409, "stale_submission_answers");
+  }
+  const required = db.prepare(
+    `SELECT i.directive_key FROM briefing_directive_instances i JOIN briefing_directive_definitions d ON d.id = i.definition_id
+      WHERE i.round_id = ? AND d.required = 1`,
+  ).all(roundId) as Array<{ directive_key: string }>;
+  const answered = new Set(current.map((answer) => answer.directive_key));
+  const missing = required.filter((row) => !answered.has(row.directive_key)).map((row) => row.directive_key);
+  if (missing.length > 0) throw new BriefingStoreError(`required directives are unanswered: ${missing.join(", ")}`, 409, "required_answers_missing");
+  const comparison = validateBriefingSubmissionComparison(db, {
+    versionId: binding.source.artifact_version_id,
+    defaultTarget: binding.comparison_target, supplied: submission.comparison_target,
+    operator: getOperatorId(db) === actorUserId,
+  });
+  const actor = { roundId, actorUserId, owner: { kind: "briefing" as const, briefing_id: briefingId } };
+  const input = {
+    annotationEventIds: submission.annotation_event_ids,
+    answers: current,
+    comparisonTargets: [{ document_binding_id: binding.id, target: comparison }],
+    supersedesSubmissionId: submission.supersedes_submission_id,
+  };
+  const prepared = prepareReviewSubmission(db, actor, input, submissionId);
+  if (!prepared.ok) throw new BriefingStoreError(SUBMISSION_REFUSALS[prepared.reason], 409, prepared.reason);
+  return { actor, input, content: prepared.content };
+}
+
+/**
+ * Submit the operator's review of a round, signed by the approval key over a
+ * statement of exactly what is submitted: one Touch ID match. The content is
+ * prepared, signed, and committed only if current state still yields it.
+ */
+export async function submitBriefingRound(
+  db: Db,
+  signing: OperatorSigningAuthority | null,
+  briefingId: string,
+  roundId: string,
+  actorUserId: string,
+  payload: unknown,
+  signal?: AbortSignal,
+  now: () => number = Date.now,
+): Promise<FrozenReviewSubmission> {
+  const submission = parseBriefingSubmission(payload);
+  if (getOperatorId(db) !== actorUserId) {
+    throw new BriefingStoreError("only the operator can submit a review", 403, "operator_required");
+  }
+  if (!signing) throw new SignedActionRefused({ code: "signing_failed", detail: "This instance has no approval signer." });
+  signedOrThrow(await signing.readyToSign());
+  const { content } = db.transaction(() =>
+    prepareBriefingSubmission(db, briefingId, roundId, actorUserId, submission, now())).deferred();
+  const decision: SubmissionDecision = { owner: { kind: "briefing", briefing_id: briefingId }, outcome: { kind: "submit" } };
+  const stale = (detail: string) => ({ ok: false as const, error: { code: "stale" as const, detail } });
+  return signedOrThrow(await signing.signStatement(
+    { kind: "review_submission", content: reviewSubmissionStatement(content, decision) },
+    "submit your Mandible briefing review", signal,
+    (evidence) => {
+      const at = now();
+      let current;
+      try {
+        current = prepareBriefingSubmission(db, briefingId, roundId, actorUserId, submission, at, content.submission_id);
+      } catch (error) {
+        if (error instanceof BriefingStoreError) return stale(`The review changed during signing: ${error.message}`);
+        throw error;
+      }
+      const committed = commitReviewSubmission(db, current.actor, current.input, content,
+        { kind: "operator_statement", evidence_id: evidence.id, decision }, at);
+      return committed.ok ? { ok: true, value: committed.submission } : stale(`The review changed during signing (${committed.reason}).`);
+    },
+  ));
 }
 
 /** Read-only export of one actor-owned frozen v3 submission. */

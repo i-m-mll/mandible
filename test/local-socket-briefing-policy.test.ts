@@ -1,4 +1,5 @@
 // @vitest-environment node
+import { fixtureOperatorSigning } from "./helpers/operator-signing-fixtures.js";
 import { inlineLedgerReader } from "../src/ledger-reads/index.js";
 import fs from "node:fs";
 import path from "node:path";
@@ -27,7 +28,7 @@ beforeEach(() => {
     routes.set(`${method} ${route}`, handler);
   };
   registerBriefingRoutes({ get: add("GET"), post: add("POST"), put: add("PUT"),
-    patch: add("PATCH"), delete: add("DELETE") } as RouteRegistrar, db, inlineLedgerReader(() => db));
+    patch: add("PATCH"), delete: add("DELETE") } as RouteRegistrar, db, inlineLedgerReader(() => db), fixtureOperatorSigning(db));
 });
 afterEach(() => { db.close(); fs.rmSync(root, { recursive: true, force: true }); });
 

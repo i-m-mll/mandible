@@ -60,7 +60,7 @@ describe("rich Briefing demo seed command", () => {
     expect(result.status, result.stderr).toBe(0);
     const manifest = JSON.parse(result.stdout);
     expect(manifest).toMatchObject({
-      schema: "mandible-rich-briefing-demo@2",
+      schema: "mandible-rich-briefing-demo@3",
       database_path: path.join(fs.realpathSync.native(root), path.basename(target)),
       briefing: { title: "Release candidate readiness review" },
       semantic_state: {
@@ -73,8 +73,7 @@ describe("rich Briefing demo seed command", () => {
           "release.confidence": "rating",
         },
         round_one_annotation_kinds: ["comment", "suggest_replacement"],
-        round_one_frozen_answer_count: 6,
-        round_one_frozen_annotation_count: 2,
+        round_one_submission: null,
         round_two_answers: 0,
         round_two_annotations: 0,
         round_two_submission: null,
@@ -85,7 +84,7 @@ describe("rich Briefing demo seed command", () => {
     const types = ["verdict", "single_choice", "multi_choice", "short_text", "long_text", "rating"];
     expect(manifest.rounds.map((round: any) => round.directive_types)).toEqual([types, types]);
     expect(manifest.rounds.map((round: any) => [round.directive_count, round.answer_count, round.annotation_count, round.submitted]))
-      .toEqual([[6, 6, 2, true], [6, 0, 0, false]]);
+      .toEqual([[6, 6, 2, false], [6, 0, 0, false]]);
     expect(manifest.rounds[0].artifact_version_id).not.toBe(manifest.rounds[1].artifact_version_id);
     expect(manifest.rounds[0].document_digest).not.toBe(manifest.rounds[1].document_digest);
     expect(result.stdout).not.toContain("Mina Chen");
@@ -95,7 +94,7 @@ describe("rich Briefing demo seed command", () => {
     const db = new SqliteDatabase(target, { readonly: true });
     expect(db.prepare("SELECT COUNT(*) AS n FROM briefings").get()).toEqual({ n: 1 });
     expect(db.prepare("SELECT COUNT(*) AS n FROM briefing_rounds").get()).toEqual({ n: 2 });
-    expect(db.prepare("SELECT COUNT(*) AS n FROM briefing_submissions").get()).toEqual({ n: 1 });
+    expect(db.prepare("SELECT COUNT(*) AS n FROM briefing_submissions").get()).toEqual({ n: 0 });
     const definitions = db.prepare(
       `SELECT r.ordinal, d.response_type, d.prompt, d.options_json, d.definition_digest
          FROM briefing_rounds r
@@ -127,23 +126,6 @@ describe("rich Briefing demo seed command", () => {
       { text: "Proceed with guarded monitoring because the signed candidate, migration replay, and rollback rehearsal passed. Stop if paging misses the incident lead or rollback exceeds 15 minutes." },
       { rating: 4 },
     ]);
-    const submission = db.prepare("SELECT id, round_id FROM briefing_submissions").get() as { id: string; round_id: string };
-    const frozenAnswers = db.prepare(
-      "SELECT response_event_id FROM briefing_submission_answers WHERE submission_id = ? ORDER BY position",
-    ).all(submission.id) as Array<{ response_event_id: string }>;
-    const frozenAnnotations = db.prepare(
-      "SELECT annotation_event_id FROM briefing_submission_annotations WHERE submission_id = ? ORDER BY position",
-    ).all(submission.id) as Array<{ annotation_event_id: string }>;
-    expect(frozenAnswers).toHaveLength(6);
-    expect(frozenAnnotations).toHaveLength(2);
-    expect(frozenAnswers.map((row) => row.response_event_id).sort()).toEqual(
-      (db.prepare("SELECT id FROM briefing_response_events WHERE round_id = ? AND operation = 'set'").all(submission.round_id) as Array<{ id: string }>)
-        .map((row) => row.id).sort(),
-    );
-    expect(frozenAnnotations.map((row) => row.annotation_event_id).sort()).toEqual(
-      (db.prepare("SELECT id FROM briefing_annotation_events WHERE round_id = ? AND operation = 'set'").all(submission.round_id) as Array<{ id: string }>)
-        .map((row) => row.id).sort(),
-    );
     const roundTwoId = manifest.rounds[1].id;
     expect(db.prepare(
       `SELECT

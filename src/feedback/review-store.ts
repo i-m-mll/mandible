@@ -1,5 +1,5 @@
 import type { ReviewChangeEdit } from "./request-draft-types.js";
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import type { Db } from "../db.js";
 import { canonicalJson } from "../canonical-json.js";
 import { reviewRangeMatches } from "./review-ranges.js";
@@ -207,23 +207,152 @@ export function submittedChangeEdit(db: Db, submissionId: string): ReviewChangeE
   return edit ?? null;
 }
 
-/** Freeze the actor's exact effective membership and the comparison shown for every document.
- * The owner authenticates the actor, validates answers and targets, and calls this inside its write transaction. */
-export function freezeReviewSubmission(
+export type SubmissionStatementOwner =
+  | { kind: "briefing"; briefing_id: string }
+  | { kind: "request_revision"; auth_request_id: string; lifecycle_revision: number; proof_digest: string };
+
+export type SubmissionOutcome = { kind: "submit" } | { kind: "return" } | { kind: "approve"; approval_digest: string };
+
+/** What the operator decided, beyond the rows a submission freezes. */
+export type SubmissionDecision = { owner: SubmissionStatementOwner; outcome: SubmissionOutcome };
+
+/** Everything a submission freezes, as its statement names it: bodies and values, not only ids. */
+export type SubmissionContent = {
+  submission_id: string;
+  round_id: string;
+  ordinal: number;
+  supersedes_submission_id: string | null;
+  documents: Array<{
+    binding_id: string;
+    document_key: string;
+    source: ReviewDocumentReference;
+    /** The source's content digest where its reference is not already content-addressed. */
+    source_digest: string | null;
+    comparison_target: ReviewDocumentReference | null;
+  }>;
+  annotations: Array<{
+    event_id: string;
+    binding_id: string;
+    kind: "comment" | "suggest_replacement";
+    start_offset: number;
+    end_offset: number;
+    quote: string;
+    body: string | null;
+    replacement_text: string | null;
+  }>;
+  answers: Array<{ directive_instance_id: string; directive_key: string | null; response_event_id: string; value: unknown }>;
+  change_edit: { commit_sha: string; parent_sha: string } | null;
+};
+
+/** The content of a `review_submission` operator statement. */
+export type ReviewSubmissionStatement = SubmissionContent & SubmissionDecision;
+
+export function reviewSubmissionStatement(content: SubmissionContent, decision: SubmissionDecision): ReviewSubmissionStatement {
+  return { ...content, owner: decision.owner, outcome: decision.outcome };
+}
+
+/** How a submission is attested. `legacy` marks submissions that predate attestation; no code path records one. */
+export type SubmissionAttestation =
+  | { kind: "operator_statement"; evidence_id: string }
+  | { kind: "merge_commit"; evidence_id: string; commit_sha: string }
+  | { kind: "checkpoint" }
+  | { kind: "legacy" };
+
+/** What a caller attests a new submission with; a signed kind names the decision its statement records. */
+export type SubmissionAttestationClaim =
+  | { kind: "operator_statement"; evidence_id: string; decision: SubmissionDecision }
+  | { kind: "merge_commit"; evidence_id: string; commit_sha: string; decision: SubmissionDecision }
+  | { kind: "checkpoint" };
+
+type SubmissionMembers = {
+  annotationEventIds: readonly string[];
+  answers: readonly { directive_instance_id: string; response_event_id: string }[];
+  comparisonTargets: readonly ReviewSubmissionTarget[];
+  changeEdit: ReviewChangeEdit | null;
+};
+
+function sourceDigest(db: Db, source: ReviewDocumentReference): string | null {
+  switch (source.kind) {
+    case "artifact_version": {
+      const row = db.prepare("SELECT content_hash FROM artifact_version WHERE id = ?").get(source.artifact_version_id) as { content_hash: string } | undefined;
+      if (!row) throw new Error(`Review source artifact version ${source.artifact_version_id} is missing.`);
+      return row.content_hash;
+    }
+    case "space_saved_source": {
+      const row = db.prepare("SELECT content FROM space_document_history WHERE id = ? AND generation = ?")
+        .get(source.history_id, source.generation) as { content: string } | undefined;
+      if (!row) throw new Error(`Review source history ${source.history_id} is missing.`);
+      return createHash("sha256").update(row.content).digest("hex");
+    }
+    default: return null;
+  }
+}
+
+/** The content a submission with these members freezes; a member that does not exist is a defect of the caller. */
+export function reviewSubmissionContent(
   db: Db,
-  actor: ReviewActor & { owner: Exclude<ReviewRoundOwner, { kind: "standing_document" }> },
-  input: {
-    annotationEventIds: readonly string[];
-    answers: readonly { directive_instance_id: string; response_event_id: string }[];
-    comparisonTargets: readonly ReviewSubmissionTarget[];
-    supersedesSubmissionId: string | null;
-    changeEdit?: ReviewChangeEdit | null;
-  },
-  now: number,
-): { ok: true; submission: FrozenReviewSubmission } | {
-  ok: false;
-  reason: "stale_submission_annotations" | "submission_empty" | "stale_submission" | "submission_noop" | "invalid_submission_targets";
-} {
+  identity: Pick<SubmissionContent, "submission_id" | "round_id" | "ordinal" | "supersedes_submission_id">,
+  members: SubmissionMembers,
+): SubmissionContent {
+  const targets = new Map(members.comparisonTargets.map((target) => [target.document_binding_id, target.target]));
+  const documents = reviewDocumentBindings(db, identity.round_id).map((binding) => ({
+    binding_id: binding.id,
+    document_key: binding.document_key,
+    source: binding.source,
+    source_digest: sourceDigest(db, binding.source),
+    comparison_target: targets.get(binding.id) ?? null,
+  }));
+  const annotations = (db.prepare(`SELECT id AS event_id, document_binding_id AS binding_id, annotation_kind AS kind,
+      start_offset, end_offset, quote, body, replacement_text
+    FROM briefing_annotation_events WHERE round_id = ? AND id IN (SELECT value FROM json_each(?)) ORDER BY id`)
+    .all(identity.round_id, JSON.stringify(members.annotationEventIds)) as SubmissionContent["annotations"]);
+  const answerRows = db.prepare(`SELECT e.directive_instance_id, e.id AS response_event_id, e.value_json,
+      COALESCE(i.directive_key, CASE WHEN e.document_binding_id IS NOT NULL
+        THEN substr(e.directive_instance_id, length(e.document_binding_id) + 2) END) AS directive_key
+    FROM briefing_response_events e LEFT JOIN briefing_directive_instances i ON i.id = e.directive_instance_id
+    WHERE e.round_id = ? AND e.id IN (SELECT value FROM json_each(?)) ORDER BY e.directive_instance_id`)
+    .all(identity.round_id, JSON.stringify(members.answers.map((answer) => answer.response_event_id))) as Array<{
+      directive_instance_id: string; response_event_id: string; value_json: string; directive_key: string | null;
+    }>;
+  if (annotations.length !== members.annotationEventIds.length || answerRows.length !== members.answers.length) {
+    throw new Error("Review submission members are not events of its round.");
+  }
+  return {
+    ...identity,
+    documents,
+    annotations,
+    answers: answerRows.map(({ value_json, ...answer }) => ({
+      directive_instance_id: answer.directive_instance_id, directive_key: answer.directive_key,
+      response_event_id: answer.response_event_id, value: JSON.parse(value_json) as unknown,
+    })),
+    change_edit: members.changeEdit ? { commit_sha: members.changeEdit.commit_sha, parent_sha: members.changeEdit.parent_sha } : null,
+  };
+}
+
+export type ReviewSubmissionInput = {
+  annotationEventIds: readonly string[];
+  answers: readonly { directive_instance_id: string; response_event_id: string }[];
+  comparisonTargets: readonly ReviewSubmissionTarget[];
+  supersedesSubmissionId: string | null;
+  changeEdit?: ReviewChangeEdit | null;
+};
+
+export type SubmissionRefusal =
+  | "stale_submission_annotations" | "submission_empty" | "stale_submission" | "submission_noop" | "invalid_submission_targets";
+
+type SubmittingActor = ReviewActor & { owner: Exclude<ReviewRoundOwner, { kind: "standing_document" }> };
+
+/**
+ * Read the actor's exact effective membership and the comparison shown for
+ * every document, and allocate the submission's id, without writing. The
+ * owner authenticates the actor and validates answers and targets first.
+ */
+export function prepareReviewSubmission(
+  db: Db,
+  actor: SubmittingActor,
+  input: ReviewSubmissionInput,
+  submissionId: string = randomUUID(),
+): { ok: true; content: SubmissionContent } | { ok: false; reason: SubmissionRefusal } {
   const { roundId, actorUserId, owner } = actor;
   const current = effectiveReviewAnnotations(db, roundId, actorUserId);
   const currentIds = current.map((event) => event.annotation_event_id);
@@ -259,11 +388,71 @@ export function freezeReviewSubmission(
   }
   const ordinal = (db.prepare("SELECT COALESCE(MAX(ordinal), 0) + 1 AS n FROM briefing_submissions WHERE round_id = ?")
     .get(roundId) as { n: number }).n;
-  const submissionId = randomUUID();
+  return { ok: true, content: reviewSubmissionContent(db, {
+    submission_id: submissionId, round_id: roundId, ordinal, supersedes_submission_id: input.supersedesSubmissionId,
+  }, { ...input, changeEdit: input.changeEdit ?? null }) };
+}
+
+/** Whether a decision names this round's owner and an outcome that owner can have. */
+export function decisionFitsOwner(owner: ReviewRoundOwner, decision: SubmissionDecision): boolean {
+  if (owner.kind === "briefing") {
+    return decision.owner.kind === "briefing" && decision.owner.briefing_id === owner.briefing_id && decision.outcome.kind === "submit";
+  }
+  return owner.kind === "request_revision" && decision.owner.kind === "request_revision"
+    && decision.owner.auth_request_id === owner.auth_request_id && decision.outcome.kind !== "submit";
+}
+
+/** The `review_submission` statement a signature's evidence records, if it records one. */
+export function signedReviewStatement(db: Db, evidenceId: string): {
+  operator_user_id: string; issued_at: number; credential_id: string | null; details: Record<string, unknown>;
+  statement: string; signature: string; content: ReviewSubmissionStatement;
+} | null {
+  const row = db.prepare("SELECT credential_id, details_json FROM attribution_evidence WHERE id = ? AND evidence_method = 'credential_signature'")
+    .get(evidenceId) as { credential_id: string | null; details_json: string } | undefined;
+  if (!row) return null;
+  const details = JSON.parse(row.details_json) as { statement?: unknown; signature?: unknown };
+  if (typeof details.statement !== "string" || typeof details.signature !== "string") return null;
+  let parsed: { statement?: unknown; kind?: unknown; operator_user_id?: unknown; issued_at?: unknown; content?: unknown };
+  try { parsed = JSON.parse(details.statement) as typeof parsed; } catch { return null; }
+  if (parsed.statement !== "mandible-operator-statement@1" || parsed.kind !== "review_submission"
+      || typeof parsed.operator_user_id !== "string" || typeof parsed.issued_at !== "number"
+      || !parsed.content || typeof parsed.content !== "object") return null;
+  return { operator_user_id: parsed.operator_user_id, issued_at: parsed.issued_at, credential_id: row.credential_id, details,
+    statement: details.statement, signature: details.signature, content: parsed.content as ReviewSubmissionStatement };
+}
+
+/**
+ * Insert a prepared submission with its attestation, in the owner's write
+ * transaction. The content is recomputed from current state and must equal
+ * what was prepared (`stale` otherwise); a signed attestation's statement must
+ * name exactly that content, by the actor, for this round's owner.
+ */
+export function commitReviewSubmission(
+  db: Db,
+  actor: SubmittingActor,
+  input: ReviewSubmissionInput,
+  prepared: SubmissionContent,
+  attestation: SubmissionAttestationClaim,
+  now: number,
+): { ok: true; submission: FrozenReviewSubmission } | { ok: false; reason: SubmissionRefusal | "stale" | "attestation_mismatch" } {
+  const recomputed = prepareReviewSubmission(db, actor, input, prepared.submission_id);
+  if (!recomputed.ok) return recomputed;
+  if (canonicalJson(recomputed.content) !== canonicalJson(prepared)) return { ok: false, reason: "stale" };
+  if (attestation.kind !== "checkpoint") {
+    const signed = signedReviewStatement(db, attestation.evidence_id);
+    if (!signed || signed.operator_user_id !== actor.actorUserId || !decisionFitsOwner(actor.owner, attestation.decision)
+        || canonicalJson(signed.content) !== canonicalJson(reviewSubmissionStatement(prepared, attestation.decision))) {
+      return { ok: false, reason: "attestation_mismatch" };
+    }
+  }
+  const { roundId, actorUserId, owner } = actor;
+  const submissionId = prepared.submission_id;
   db.prepare(`INSERT INTO briefing_submissions
-    (request_origin_json, id, round_id, briefing_id, ordinal, supersedes_submission_id, actor_user_id, created_at)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?)`).run(requestOriginJson(), submissionId, roundId, owner.kind === "briefing" ? owner.briefing_id : null,
-    ordinal, input.supersedesSubmissionId, actorUserId, now);
+    (request_origin_json, id, round_id, briefing_id, ordinal, supersedes_submission_id, actor_user_id, created_at,
+     attestation_kind, attestation_evidence_id, attestation_commit_sha)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(requestOriginJson(), submissionId, roundId, owner.kind === "briefing" ? owner.briefing_id : null,
+    prepared.ordinal, input.supersedesSubmissionId, actorUserId, now, attestation.kind,
+    attestation.kind === "checkpoint" ? null : attestation.evidence_id, attestation.kind === "merge_commit" ? attestation.commit_sha : null);
   if (input.changeEdit) db.prepare(`INSERT INTO review_submission_change_edits (submission_id, request_id, commit_sha)
     VALUES (?, ?, ?)`).run(submissionId, input.changeEdit.request_id, input.changeEdit.commit_sha);
   const addAnswer = db.prepare(`INSERT INTO briefing_submission_answers
@@ -274,13 +463,13 @@ export function freezeReviewSubmission(
   const addAnnotation = db.prepare(`INSERT INTO briefing_submission_annotations
     (submission_id, round_id, document_binding_id, actor_user_id, annotation_event_id, position)
     VALUES (?, ?, ?, ?, ?, ?)`);
-  current.sort((a, b) => a.annotation_event_id.localeCompare(b.annotation_event_id)).forEach((annotation, position) =>
-    addAnnotation.run(submissionId, roundId, annotation.document_binding_id, actorUserId, annotation.annotation_event_id, position));
+  prepared.annotations.forEach((annotation, position) =>
+    addAnnotation.run(submissionId, roundId, annotation.binding_id, actorUserId, annotation.event_id, position));
   const addTarget = db.prepare(`INSERT INTO review_submission_targets
     (submission_id, round_id, actor_user_id, document_binding_id, comparison_target_json) VALUES (?, ?, ?, ?, ?)`);
   for (const { document_binding_id, target } of input.comparisonTargets) {
     addTarget.run(submissionId, roundId, actorUserId, document_binding_id, target === null ? null : canonicalJson(target));
   }
-  return { ok: true, submission: { submission_id: submissionId, ordinal, supersedes_submission_id: input.supersedesSubmissionId,
-    actor_user_id: actorUserId, created_at: now } };
+  return { ok: true, submission: { submission_id: submissionId, ordinal: prepared.ordinal,
+    supersedes_submission_id: input.supersedesSubmissionId, actor_user_id: actorUserId, created_at: now } };
 }
