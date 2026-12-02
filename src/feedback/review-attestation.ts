@@ -20,6 +20,18 @@ export function reviewStatementDigest(statement: string): string {
   return `sha256:${createHash("sha256").update(statement).digest("hex")}`;
 }
 
+/** A merge message with the trailer that binds `digest`, as its own last paragraph. */
+export function withReviewTrailer(message: string, digest: string): string {
+  return `${message.replace(/\n+$/, "")}\n\n${REVIEW_TRAILER_KEY}: ${digest}\n`;
+}
+
+const TRAILING_REVIEW_TRAILER = new RegExp(`\\n\\n${REVIEW_TRAILER_KEY}: sha256:[0-9a-f]{64}\\n?$`);
+
+/** The reviewed message of a published merge: the message without the trailer `withReviewTrailer` appends. */
+export function reviewedMergeMessage(published: string): string {
+  return published.replace(TRAILING_REVIEW_TRAILER, "\n");
+}
+
 function roundOwner(db: Db, roundId: string): ReviewRoundOwner | null {
   const row = db.prepare("SELECT owner_kind, briefing_round_id, auth_request_id, standing_document_key FROM review_rounds WHERE id = ?")
     .get(roundId) as { owner_kind: ReviewRoundOwner["kind"]; auth_request_id: string | null; standing_document_key: string | null } | undefined;

@@ -23,6 +23,7 @@ import {
   git, registerFixtureCheckout, registerWorkRepo, waitForStatus, writeFile,
 } from "./helpers/auth-queue-fixtures.js";
 import { fixtureOperatorSigning, operatorCaller, SoftwareOperatorSigner } from "./helpers/operator-signing-fixtures.js";
+import { verifyReviewSubmission } from "../src/feedback/review-attestation.js";
 
 import { waitUntil } from "./helpers/wait-until.js";
 
@@ -220,6 +221,8 @@ it("freezes and lands the reviewed merge with a single signature and exact revie
     const returned = await queue.returnRequestReview(request.id, actor, {
       ...await reviewInput(request.id), reason: "Confirm the wording.",
     });
+    expect(signer.touches.map(touch => touch.namespace)).toEqual(["mandible-operator"]);
+    expect(await verifyReviewSubmission(db, returned.submission_id)).toMatchObject({ state: "signed", statement: { outcome: { kind: "return" } } });
     const returnedEdit = submittedChangeEdit(db, returned.submission_id)!;
     expect(returnedEdit.commit_sha).not.toBe(frozen.merge_effective_head_sha);
     expect(git(repo, ["show", `${returnedEdit.ref}:docs/notes.md`])).toBe(editedText.replace("Operator change.", "Operator returned change.").trimEnd());
@@ -255,17 +258,23 @@ it("freezes and lands the reviewed merge with a single signature and exact revie
     const proofWithComment = { ...proof, annotation_event_ids: [annotation] };
     await expect(queue.approveAsOperator(request.id, caller, revision, proofWithComment))
       .rejects.toMatchObject({ code: "stale_answer" });
-    expect(signer.touches).toHaveLength(0);
+    expect(signer.touches).toHaveLength(1);
     await queue.approveAsOperator(request.id, caller, revision, { ...proofWithComment, answer_event_ids: [finalAnswer] });
     await waitForStatus(queue, request.id, "completed");
     await waitUntil(() => queue.getRequestExact(request.id)?.merge_finalized_at, "merge convergence finalization");
     const landed = git(repo, ["rev-parse", "main"]);
-    expect(signer.touches).toHaveLength(1);
+    expect(signer.touches.map(touch => touch.namespace)).toEqual(["mandible-operator", "git"]);
     expect(git(repo, ["rev-list", "--parents", "-n", "1", landed])).toBe(`${landed} ${base} ${effective}`);
     expect(git(repo, ["show", `${landed}:docs/notes.md`])).toBe(finalText.trimEnd());
     expect(git(repo, ["show", `${landed}:docs/summary.md`])).toBe("Operator summary.");
     expect(await verifyMergeCommitSignature(db, repo, landed)).toMatchObject({ verified: true, credential_id: credential.credentialId });
-    const approval = queue.listLifecycleEvents(request.id).find(event => event.event_type === "approved")!;
+    const events = queue.listLifecycleEvents(request.id);
+    const approval = events.find(event => event.event_type === "approved")!;
+    expect(await verifyReviewSubmission(db, approval.review_submission_id!)).toMatchObject({ state: "signed", statement: {
+      outcome: { kind: "approve" }, annotations: [{ event_id: annotation, body: "Accept this wording." }],
+      answers: [{ response_event_id: finalAnswer, value: { verdict: "dismiss" } }], change_edit: { commit_sha: effective } } });
+    const frozenSubmission = events.findLast(event => event.event_type === "revised" && event.review_submission_id)!.review_submission_id!;
+    expect(await verifyReviewSubmission(db, frozenSubmission)).toEqual({ state: "unattested", reason: "checkpoint" });
     expect(submittedChangeEdit(db, approval.review_submission_id!)).toMatchObject({ commit_sha: effective, parent_sha: requester });
     expect(reviewSubmissionAnnotations(db, approval.review_submission_id!).map(note => note.annotation_event_id)).toEqual([annotation]);
     expect(reviewSubmissionTargets(db, approval.review_submission_id!).map(target => target.document_binding_id).sort())
@@ -279,6 +288,11 @@ it("freezes and lands the reviewed merge with a single signature and exact revie
     expect(completed.tracked_groups[0]?.documents[0]?.commit_sha).toBe(base);
     expect(completed.narrative_questions[0]?.effective_response)
       .toMatchObject({ response_event_id: finalAnswer, value: { verdict: "dismiss" } });
+    for (const { name } of db.prepare("SELECT name FROM sqlite_master WHERE type = 'trigger' AND sql LIKE '%immutable%'").all() as Array<{ name: string }>) {
+      db.exec(`DROP TRIGGER ${name}`);
+    }
+    db.prepare("UPDATE request_review_change_edits SET parent_sha = ? WHERE request_id = ? AND commit_sha = ?").run(base, request.id, effective);
+    expect(await verifyReviewSubmission(db, approval.review_submission_id!)).toMatchObject({ state: "invalid" });
   } finally {
     await queue.dispose();
     db.close();

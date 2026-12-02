@@ -346,6 +346,9 @@ type SubmittingActor = ReviewActor & { owner: Exclude<ReviewRoundOwner, { kind: 
  * Read the actor's exact effective membership and the comparison shown for
  * every document, and allocate the submission's id, without writing. The
  * owner authenticates the actor and validates answers and targets first.
+ * Resubmitting a briefing round's unchanged review is a noop; a request's
+ * submission records the review at a lifecycle event (freeze, return,
+ * approval), which is new even when the review is not.
  */
 export function prepareReviewSubmission(
   db: Db,
@@ -371,7 +374,7 @@ export function prepareReviewSubmission(
     "SELECT id FROM briefing_submissions WHERE round_id = ? AND actor_user_id = ? ORDER BY ordinal DESC LIMIT 1",
   ).get(roundId, actorUserId) as { id: string } | undefined;
   if ((latest?.id ?? null) !== input.supersedesSubmissionId) return { ok: false, reason: "stale_submission" };
-  if (latest) {
+  if (latest && owner.kind === "briefing") {
     const priorAnswers = db.prepare(
       "SELECT response_event_id FROM briefing_submission_answers WHERE submission_id = ?",
     ).all(latest.id) as Array<{ response_event_id: string }>;

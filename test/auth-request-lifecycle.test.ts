@@ -93,6 +93,7 @@ describe("auth request immutable lifecycle", () => {
     const repo = createAuthCheckRepo();
     const session = "agent:claude:review-requester:review-requester";
     const { db, queue, operator, credential, submit, operatorSigning, reviewRequester, reviewCredential } = requesterFixture(repo, session);
+    expect((await operatorSigning.enroll(undefined, { confirmBootstrap: true })).ok).toBe(true);
     registerWorkRepo(db, repo);
     setDb(db);
     const router = authenticatedTestRouter(operator, { credentialId: credential.id });

@@ -56,7 +56,7 @@ it('returns a quoted review through the CLI and signs a separately frozen edit o
       comments: [{ quote: 'Exercise', body: comment, source: { kind: 'request_description' } }],
     });
     expect(r.main()).toBe(originalTarget);
-    expect(r.signer.touches).toEqual([]);
+    expect(r.signer.touches.map(touch => touch.namespace)).toEqual(['mandible-operator']);
 
     const editableRequest = await harness.submit('feature/browser-approve', 'Approve the edited proposal', 'proposal.md',
       'Clarify the proposal.\n\n:::change{path="proposal.md"}\nProposed wording\n:::\n');
@@ -88,14 +88,14 @@ it('returns a quoted review through the CLI and signs a separately frozen edit o
     expect(frozen.merge_effective_head_sha).toBeTruthy();
     expect(git(repo, ['show', `${frozen.merge_effective_head_sha}:proposal.md`])).toBe('# Proposed language');
     expect(harness.posts('approve')).toBe(0);
-    expect(r.signer.touches).toEqual([]);
+    expect(r.signer.touches).toHaveLength(1);
     await page.locator('.markdown-document').getByText('language', { exact: true }).waitFor();
 
     const approval = page.waitForResponse(response => response.request().method() === 'POST' && response.url().endsWith('/approve'));
     await approve.click();
     const approved = await approval;
     expect(approved.status(), await approved.text()).toBe(202);
-    expect(r.signer.touches).toHaveLength(1);
+    expect(r.signer.touches.map(touch => touch.namespace)).toEqual(['mandible-operator', 'git']);
   } finally {
     await browser.close().finally(() => harness.close());
   }

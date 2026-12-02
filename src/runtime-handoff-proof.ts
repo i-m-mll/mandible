@@ -6,6 +6,7 @@ import { compiledBuildDigest, readBuildRevision, runtimeDependenciesDigest } fro
 import type { Db } from "./db.js";
 import { readGitCommitFacts } from "./git-object-facts.js";
 import { canonicalizeChangeMessage } from "./auth-change-message.js";
+import { reviewedMergeMessage } from "./feedback/review-attestation.js";
 import { acceptedReleaseSelection, AcceptedReleaseSelectionRefusal, type AcceptedReleaseSelection } from './accepted-release-selection.js';
 import { authorizedMergeSignerLines, extractAtomicMergeState, extractSuccessfulMergeCommitSha, verifyApprovedMerge } from "./auth-signature-verification.js";
 import { addAttributionEvidence, getAttributionEvidence } from "./users/store.js";
@@ -196,7 +197,7 @@ export async function verifyRuntimeHandoffPublication(db: Db, binding: RuntimePu
   if (published.parents.join(" ") !== `${base} ${head}` || published.tree !== tree) fail("published candidate object differs");
   if ((await git(["rev-parse", "HEAD"])) !== commit || (await git(["rev-parse", `refs/heads/${row.base_branch}`])) !== commit ||
       (await git(["write-tree"])) !== tree || (await git(["status", "--porcelain", "--untracked-files=no"]))) fail("exact applied checkout differs");
-  if (state.frozen.commit_message_digest && canonicalizeChangeMessage(published.message) !== state.frozen.commit_message) fail("canonical merge message differs");
+  if (state.frozen.commit_message_digest && canonicalizeChangeMessage(reviewedMergeMessage(published.message)) !== state.frozen.commit_message) fail("canonical merge message differs");
   if (JSON.stringify(db.prepare("SELECT * FROM auth_requests WHERE id = ?").get(binding.requestId)) !== JSON.stringify(row) ||
       JSON.stringify(db.prepare("SELECT * FROM auth_hook_executions WHERE id = ?").get(binding.executionId)) !== JSON.stringify(hook)) fail("request or hook changed during publication observation");
   if (authorizedMergeSignerLines(db, row.approved_by_user_id, signature.credential_id).length === 0) fail("publication signer is no longer authorized");
