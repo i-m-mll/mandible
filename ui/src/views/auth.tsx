@@ -365,9 +365,10 @@ function getApprovalTier(request: AuthRequest): ApprovalTier {
 /**
  * What the request itself says about its approval, which outranks the execution evidence's method; undefined leaves
  * the evidence to that method. The approved submission's attestation decides; an approval recorded before
- * submissions were signed has only its merge signature, if any.
+ * submissions were signed has only its merge signature, if any. `approved` is null when the review records no
+ * approved submission, and undefined until the review is read.
  */
-function approverEvidence(request: AuthRequest, approved: SubmissionAttestationView | undefined, signature: MergeSignatureClaim): IdentityEvidence | undefined {
+function approverEvidence(request: AuthRequest, approved: SubmissionAttestationView | null | undefined, signature: MergeSignatureClaim): IdentityEvidence | undefined {
   if (getApprovalTier(request) === 'none') return undefined;
   if (approved && approved.state !== 'unattested') return submissionEvidence(approved);
   switch (signature.state) {
@@ -380,7 +381,7 @@ function approverEvidence(request: AuthRequest, approved: SubmissionAttestationV
         tip: signature.reason ? `The merge signature did not verify: ${signature.reason}` : 'The merge signature did not verify.',
       };
     case 'none':
-      return request.approver ? submissionEvidence(approved ?? { state: 'unattested', reason: 'legacy' }) : undefined;
+      return request.approver && approved !== undefined ? submissionEvidence(approved ?? { state: 'unattested', reason: 'legacy' }) : undefined;
   }
 }
 
@@ -1161,7 +1162,7 @@ function AuthRequestDetail({
   const latestLifecycle = request.lifecycle_events?.at(-1) ?? null;
   // A daemon that predates `merge_signature` sends nothing; absent evidence is
   // "none", never "verified".
-  const approvalEvidence = approverEvidence(request, review.data?.approved?.attestation, request.merge_signature ?? { state: 'none' });
+  const approvalEvidence = approverEvidence(request, review.data && (review.data.approved?.attestation ?? null), request.merge_signature ?? { state: 'none' });
 
   const createdAt = formatMetadataTimestamp(request.created_at ?? null);
   const lastExecutedAt = formatMetadataTimestamp(request.last_executed_at ?? null);
