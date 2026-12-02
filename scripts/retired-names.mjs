@@ -87,6 +87,8 @@ export const KEPT = [
   { files: /^(?:test\/fixtures\/schema-v276\.sql|test\/fixtures\/request-rename-v276-seed\.sql|src\/db-migrations-request-rename\.ts)$/, pattern: /^[\s\S]*$/g, reason: 'the v276 ledger shape, data at it, and the v277-v278 migrations that rename it (issue 4501b79)' },
   { files: /^test\/dotfiles-instruction-hook\.test\.ts$/, pattern: /\bauth_(?:hooks|type)\b/g, reason: 'hook rows customized at v276, before the rename migrates them' },
   { files: /^src\/request-snapshot\.ts$/, pattern: /request_id: "auth_request_id"/g, reason: 'the frozen snapshot key of an action\'s request, hashed by recorded lifecycle revisions' },
+  { pattern: /(?<=details[?!]?\.|details(?::| =) \{\s*|(?:decision|statement)\.owner\.)auth_request_id\b|\bauth_request_id(?=: [\w.]+(?:[,;] lifecycle_revision\b| \}, outcome:))/g,
+    reason: 'the request key inside attribution evidence details and a signed review statement\'s owner: recorded, partly signed, and read and written by the installed and the next runtime in both directions during a self-update' },
   { files: /^test\/app-rail-order\.test\.ts$/, pattern: /'auth', 'work'/g, reason: 'a rail order saved under retired tab ids' },
   { files: /^test\//, pattern: /\bharness\.auth\b/g, reason: 'the ClientAuthenticator of test/helpers/operator-cli-rig.ts' },
 ];

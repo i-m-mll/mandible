@@ -930,7 +930,7 @@ export class RequestQueue {
     const reference = proof.publicationEvidence;
     const evidence = getAttributionEvidence(this.db, reference.evidenceId);
     if (!evidence || evidence.evidence_method !== 'credential_signature' || evidence.details.runtime_publication_digest !== reference.digest
-        || evidence.details.commit_sha !== proof.mergeCommit || evidence.details.request_id !== request.id
+        || evidence.details.commit_sha !== proof.mergeCommit || evidence.details.auth_request_id !== request.id
         || evidence.details.verified !== true || evidence.details.publication_verified !== true
         || evidence.credential_id !== proof.frozenCandidate.signerCredentialId) throw new Error('Frozen publication evidence differs before adoption.');
     const guard = () => {
@@ -4493,7 +4493,7 @@ export class RequestQueue {
         const commitSha = unsigned ? await writeCommitObject(request.cwd!, signedCommitObject(unsigned, signed.value.signature)) : null;
         const evidence = addAttributionEvidence(this.db, {
           evidence_method: "credential_signature", credential_id: signed.value.credential_id,
-          details: { request_id: request.id, signer_user_id: operatorId, authorizer_user_id: operatorId, verified: true,
+          details: { auth_request_id: request.id, signer_user_id: operatorId, authorizer_user_id: operatorId, verified: true,
             signature: signed.value.signature, statement, action_digest: digest,
             restart_queue_context: this.restartQueueContext(request),
             reviewed_revision: reviewedRevision, reviewed_proof_digest: review.proof_digest,
@@ -4595,7 +4595,7 @@ export class RequestQueue {
         actor: { user_id: operatorId, evidence_method: caller.evidence_method, credential_id: caller.credential_id }, occurredAt: at });
       const approval = addAttributionEvidence(this.db, {
         evidence_method: "credential_signature", credential_id: credentialId,
-        details: { request_id: id, signer_user_id: operatorId, authorizer_user_id: operatorId, verified: true,
+        details: { auth_request_id: id, signer_user_id: operatorId, authorizer_user_id: operatorId, verified: true,
           signed_commit_sha: commitSha, signature: input.signature },
       }, now);
       const actor: RequestLifecycleActor = { user_id: operatorId, evidence_method: "credential_signature", evidence_id: approval.id, credential_id: credentialId };
@@ -4604,7 +4604,7 @@ export class RequestQueue {
       this.appendLifecycleEvent({ requestId: id, eventType: "approved", priorStatus: "pending", nextStatus: "approved", actor, occurredAt: now });
       const publication = addAttributionEvidence(this.db, {
         evidence_method: "credential_signature", credential_id: credentialId,
-        details: { request_id: id, authorizer_user_id: operatorId, executor_user_id: operatorId, verified: true,
+        details: { auth_request_id: id, authorizer_user_id: operatorId, executor_user_id: operatorId, verified: true,
           publication_verified: true, commit_sha: commitSha, target_head_sha: commitSha, fingerprint: input.fingerprint,
           signer_user_id: operatorId, reason: null, authorization_evidence_id: approval.id, authorization_evidence_method: "credential_signature" },
       }, now);
@@ -4766,7 +4766,7 @@ export class RequestQueue {
         const evidence = addAttributionEvidence(this.db, {
           evidence_method: (request.requester_evidence_method ?? lifecycleActor.evidence_method) as EvidenceMethod,
           credential_id: request.requester_credential_id ?? null,
-          details: { request_id: request.id, authorizer_user_id: request.requested_by_user_id, gate: "none", commit_sha: mergeSha },
+          details: { auth_request_id: request.id, authorizer_user_id: request.requested_by_user_id, gate: "none", commit_sha: mergeSha },
         }, now);
         const moved = this.db.prepare(
           `UPDATE requests SET status = 'executing', last_executed_at = ?, updated_at = ?, merge_atomic_enabled = 1,
@@ -4925,7 +4925,7 @@ export class RequestQueue {
       throw new RequestQueueError("lifecycle_conflict", "The request or its reviewed revision changed.");
     }
     const evidence = request.execution_evidence_id ? getAttributionEvidence(this.db, request.execution_evidence_id) : null;
-    if (!request.approved_by_user_id || !evidence || evidence.details.request_id !== request.id
+    if (!request.approved_by_user_id || !evidence || evidence.details.auth_request_id !== request.id
         || evidence.details.authorizer_user_id !== request.approved_by_user_id || queued.actor_user_id !== request.approved_by_user_id) {
       throw new RequestQueueError("invalid_status", "The recorded approval is unavailable.");
     }
@@ -6077,7 +6077,7 @@ export class RequestQueue {
   /** What a signed outcome decides about the request's current revision. */
   private requestDecision(request: MandibleRequest, outcome: SubmissionOutcome, proofDigest = this.reviewApprovalProof(request)): SubmissionDecision {
     return {
-      owner: { kind: "request_revision", request_id: request.id, lifecycle_revision: this.lifecycleRevision(request.id)!, proof_digest: proofDigest },
+      owner: { kind: "request_revision", auth_request_id: request.id, lifecycle_revision: this.lifecycleRevision(request.id)!, proof_digest: proofDigest },
       outcome,
     };
   }
@@ -8298,7 +8298,7 @@ export class RequestQueue {
         evidence_method: "credential_signature",
         credential_id: verification.credential_id,
         details: {
-          request_id: request.id,
+          auth_request_id: request.id,
           authorizer_user_id: request.approved_by_user_id,
           executor_user_id: systemAction().user_id,
           verified: verification.verified,

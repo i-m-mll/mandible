@@ -209,7 +209,7 @@ export function submittedChangeEdit(db: Db, submissionId: string): ReviewChangeE
 
 export type SubmissionStatementOwner =
   | { kind: "briefing"; briefing_id: string }
-  | { kind: "request_revision"; request_id: string; lifecycle_revision: number; proof_digest: string };
+  | { kind: "request_revision"; auth_request_id: string; lifecycle_revision: number; proof_digest: string };
 
 export type SubmissionOutcome = { kind: "submit" } | { kind: "return" } | { kind: "approve"; approval_digest: string };
 
@@ -402,7 +402,7 @@ export function decisionFitsOwner(owner: ReviewRoundOwner, decision: SubmissionD
     return decision.owner.kind === "briefing" && decision.owner.briefing_id === owner.briefing_id && decision.outcome.kind === "submit";
   }
   return owner.kind === "request_revision" && decision.owner.kind === "request_revision"
-    && decision.owner.request_id === owner.request_id && decision.outcome.kind !== "submit";
+    && decision.owner.auth_request_id === owner.request_id && decision.outcome.kind !== "submit";
 }
 
 /** The `review_submission` statement a signature's evidence records, if it records one. */

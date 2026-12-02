@@ -471,10 +471,10 @@ describe("consequential non-Git approval", () => {
     const approved = await approveAsFixtureOperator(queue, request.id, operatorId);
     expect(approved.status).toBe("executing");
     expect(signer.touches.map((touch) => touch.namespace)).toEqual(["mandible-operator"]);
-    expect(getAttributionEvidence(db, approved.execution_evidence_id!)).toMatchObject({ evidence_method: "credential_signature", details: { request_id: request.id } });
+    expect(getAttributionEvidence(db, approved.execution_evidence_id!)).toMatchObject({ evidence_method: "credential_signature", details: { auth_request_id: request.id } });
     const approval = queue.listLifecycleEvents(request.id).find((event) => event.event_type === "approved")!;
     expect(await verifyReviewSubmission(db, approval.review_submission_id!)).toMatchObject({
-      state: "signed", statement: { owner: { request_id: request.id }, outcome: { kind: "approve" } } });
+      state: "signed", statement: { owner: { kind: "request_revision", auth_request_id: request.id, lifecycle_revision: 1 }, outcome: { kind: "approve" } } });
   });
 
 });
