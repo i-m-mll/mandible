@@ -1,6 +1,6 @@
 import { ledgerOriginColumnSql } from "../ledger-origin-schema.js";
 
-export const BRIEFING_BUNDLE_SCHEMA_SQL: readonly string[] = [
+const BRIEFING_BUNDLE_SCHEMA_SQL: readonly string[] = [
   `CREATE TABLE IF NOT EXISTS briefing_bundles (
     id TEXT PRIMARY KEY,
     name TEXT NOT NULL CHECK(trim(name) != ''),
@@ -24,60 +24,7 @@ export const BRIEFING_BUNDLE_SCHEMA_SQL: readonly string[] = [
     ON briefing_bundle_members(briefing_id)`,
 ];
 
-const TRACKED_BRIEFING_MEMBER_TABLE_SQL = `CREATE TABLE briefing_bundle_members (
-      bundle_id TEXT NOT NULL REFERENCES briefing_bundles(id) ON DELETE RESTRICT,
-      briefing_id TEXT REFERENCES briefings(id) ON DELETE RESTRICT,
-      layout_position INTEGER NOT NULL CHECK(layout_position >= 0),
-      entry_kind TEXT NOT NULL CHECK(entry_kind IN ('briefing','subgroup')),
-      subgroup_name TEXT,
-      subgroup_position INTEGER NOT NULL CHECK(subgroup_position >= 0),
-      created_at INTEGER NOT NULL,
-      tracked_project_id TEXT REFERENCES ledger_projects(id) ON DELETE RESTRICT,
-      tracked_path TEXT,
-      PRIMARY KEY(bundle_id, layout_position, subgroup_position),
-      UNIQUE(bundle_id, briefing_id),
-      UNIQUE(bundle_id, tracked_project_id, tracked_path),
-      CHECK((briefing_id IS NOT NULL AND tracked_project_id IS NULL AND tracked_path IS NULL)
-        OR (briefing_id IS NULL AND tracked_project_id IS NOT NULL AND tracked_path IS NOT NULL AND length(tracked_path) > 0)),
-      CHECK((entry_kind = 'briefing' AND subgroup_name IS NULL AND subgroup_position = 0)
-        OR (entry_kind = 'subgroup' AND subgroup_name IS NOT NULL AND trim(subgroup_name) != ''))
-    )`;
-
-const TRACKED_BRIEFING_MEMBER_INDEX_SQL = [
-    "CREATE INDEX idx_briefing_bundle_members_briefing ON briefing_bundle_members(briefing_id)",
-    `CREATE INDEX idx_briefing_bundle_members_tracked ON briefing_bundle_members(tracked_project_id, tracked_path)
-      WHERE tracked_project_id IS NOT NULL`,
-];
-
-export const TRACKED_BRIEFING_MEMBER_MIGRATION_SQL = [
-  `CREATE TEMP TABLE briefing_bundle_members_v255 AS SELECT * FROM briefing_bundle_members`,
-  "DROP TABLE briefing_bundle_members",
-  TRACKED_BRIEFING_MEMBER_TABLE_SQL,
-    `INSERT INTO briefing_bundle_members (
-      bundle_id, briefing_id, layout_position, entry_kind, subgroup_name, subgroup_position, created_at
-    ) SELECT bundle_id, briefing_id, layout_position, entry_kind, subgroup_name, subgroup_position, created_at
-      FROM briefing_bundle_members_v255`,
-    "DROP TABLE briefing_bundle_members_v255",
-  ...TRACKED_BRIEFING_MEMBER_INDEX_SQL,
-];
-
-export const TRACKED_BRIEFING_REVIEW_SCHEMA_SQL = [
-  ...["briefing_group_dispositions", "briefing_group_review_dispositions"].map(table =>
-    `ALTER TABLE ${table} ADD COLUMN tracked_snapshot_json TEXT
-      CHECK(tracked_snapshot_json IS NULL OR json_valid(tracked_snapshot_json))`),
-    `CREATE TABLE briefing_request_group_snapshots (
-      round_id TEXT PRIMARY KEY REFERENCES review_rounds(id) ON DELETE RESTRICT,
-      snapshot_json TEXT NOT NULL CHECK(json_valid(snapshot_json))
-    )`,
-    `CREATE TRIGGER briefing_request_group_snapshots_immutable_update BEFORE UPDATE ON briefing_request_group_snapshots BEGIN
-      SELECT RAISE(ABORT, 'Briefing review snapshots are immutable');
-    END`,
-    `CREATE TRIGGER briefing_request_group_snapshots_immutable_delete BEFORE DELETE ON briefing_request_group_snapshots BEGIN
-      SELECT RAISE(ABORT, 'Briefing review snapshots are immutable');
-    END`,
-];
-
-export const BRIEFING_GROUP_SCHEMA_SQL: readonly string[] = [
+const BRIEFING_GROUP_SCHEMA_SQL: readonly string[] = [
   `CREATE TABLE IF NOT EXISTS briefing_groups (
     id TEXT PRIMARY KEY,
     key TEXT NOT NULL CHECK(length(key) BETWEEN 1 AND 80
@@ -301,7 +248,7 @@ export const BRIEFING_GROUP_SCHEMA_SQL: readonly string[] = [
 ];
 
 /** Canonical storage for stable destination routes and idempotent composition receipts. */
-export const BRIEFING_COMPOSER_SCHEMA_SQL: readonly string[] = [
+const BRIEFING_COMPOSER_SCHEMA_SQL: readonly string[] = [
   `CREATE TABLE IF NOT EXISTS briefing_destination_routes (
     route_key TEXT PRIMARY KEY CHECK(trim(route_key) != ''),
     logical_artifact_id TEXT NOT NULL REFERENCES artifact(id) ON DELETE RESTRICT,
@@ -400,109 +347,8 @@ export const BRIEFING_COMPOSER_SCHEMA_SQL: readonly string[] = [
   )`,
 ];
 
-const BRIEFING_COMPOSITION_INPUTS_SCHEMA_V171_SQL = `CREATE TABLE IF NOT EXISTS briefing_composition_inputs (
-    run_id TEXT NOT NULL REFERENCES briefing_composition_runs(id) ON DELETE RESTRICT,
-    route_key TEXT NOT NULL REFERENCES briefing_destination_routes(route_key) ON DELETE RESTRICT,
-    expected_base_artifact_version_id TEXT NOT NULL REFERENCES artifact_version(id) ON DELETE RESTRICT,
-    agentic_markdown TEXT,
-    PRIMARY KEY(run_id, route_key)
-  )`;
-
-/** Frozen v171 migration grammar, before report policy, receipts, and round-level compare-and-swap. */
-export const BRIEFING_COMPOSER_SCHEMA_V171_SQL: readonly string[] =
-  BRIEFING_COMPOSER_SCHEMA_SQL.filter((statement) =>
-    !statement.includes("briefing_destination_policies")
-    && !statement.includes("briefing_composition_report_publications"))
-    .map((statement) => statement.includes("CREATE TABLE IF NOT EXISTS briefing_composition_inputs")
-      ? BRIEFING_COMPOSITION_INPUTS_SCHEMA_V171_SQL : statement);
-
-/** Frozen v165 migration grammar. Historical migrations must not inherit head-schema edits. */
-export const BRIEFING_COMPOSER_SCHEMA_V165_SQL: readonly string[] = [
-  `CREATE TABLE IF NOT EXISTS briefing_destination_routes (
-    route_key TEXT PRIMARY KEY CHECK(trim(route_key) != ''),
-    group_id TEXT NOT NULL REFERENCES briefing_groups(id) ON DELETE RESTRICT,
-    logical_artifact_id TEXT NOT NULL REFERENCES artifact(id) ON DELETE RESTRICT,
-    heading TEXT NOT NULL CHECK(trim(heading) != ''),
-    composer_kind TEXT NOT NULL CHECK(composer_kind IN ('deterministic','agentic')),
-    active_template_version INTEGER NOT NULL CHECK(active_template_version > 0),
-    max_contributions INTEGER NOT NULL CHECK(max_contributions > 0),
-    max_document_bytes INTEGER NOT NULL CHECK(max_document_bytes > 0),
-    max_directives INTEGER NOT NULL CHECK(max_directives >= 0),
-    created_at INTEGER NOT NULL,
-    updated_at INTEGER NOT NULL,
-    UNIQUE(group_id, logical_artifact_id, heading)
-  )`,
-  ...BRIEFING_COMPOSER_SCHEMA_V171_SQL.slice(1),
-];
-
-/** Frozen v167 migration grammar. Historical migrations must not inherit head-schema edits. */
-export const BRIEFING_GROUP_REVIEW_SCHEMA_V167_SQL: readonly string[] = [
-  `CREATE TABLE IF NOT EXISTS briefing_group_review_dispositions (
-    id TEXT PRIMARY KEY,
-    group_id TEXT NOT NULL REFERENCES briefing_groups(id) ON DELETE RESTRICT,
-    decision TEXT NOT NULL CHECK(decision IN ('accepted','rejected')),
-    expected_base_bundle_id TEXT NOT NULL REFERENCES briefing_bundles(id) ON DELETE RESTRICT,
-    proposal_bundle_id TEXT NOT NULL REFERENCES briefing_bundles(id) ON DELETE RESTRICT,
-    composition_run_id TEXT NOT NULL REFERENCES briefing_composition_runs(id) ON DELETE RESTRICT,
-    resulting_base_bundle_id TEXT NOT NULL REFERENCES briefing_bundles(id) ON DELETE RESTRICT,
-    binding_digest TEXT NOT NULL CHECK(length(binding_digest) = 64
-      AND binding_digest NOT GLOB '*[^0-9a-f]*'),
-    manifest_json TEXT NOT NULL CHECK(json_valid(manifest_json) AND json_type(manifest_json) = 'object'),
-    item_count INTEGER NOT NULL CHECK(item_count > 0),
-    actor_user_id TEXT NOT NULL REFERENCES users(id) ON DELETE RESTRICT,
-    evidence_method TEXT NOT NULL CHECK(evidence_method = 'api_token'),
-    credential_id TEXT REFERENCES user_credentials(id) ON DELETE RESTRICT,
-    created_at INTEGER NOT NULL,
-    UNIQUE(group_id, proposal_bundle_id),
-    CHECK((decision = 'accepted' AND resulting_base_bundle_id = proposal_bundle_id)
-      OR (decision = 'rejected' AND resulting_base_bundle_id = expected_base_bundle_id))
-  )`,
-  `CREATE INDEX IF NOT EXISTS idx_briefing_group_review_dispositions_group
-    ON briefing_group_review_dispositions(group_id, created_at DESC, id DESC)`,
-  `CREATE TABLE IF NOT EXISTS briefing_group_review_disposition_items (
-    disposition_id TEXT NOT NULL REFERENCES briefing_group_review_dispositions(id) ON DELETE RESTRICT,
-    position INTEGER NOT NULL CHECK(position >= 0),
-    proposal_briefing_id TEXT NOT NULL REFERENCES briefings(id) ON DELETE RESTRICT,
-    proposal_round_id TEXT NOT NULL REFERENCES briefing_rounds(id) ON DELETE RESTRICT,
-    proposal_artifact_version_id TEXT NOT NULL REFERENCES artifact_version(id) ON DELETE RESTRICT,
-    base_briefing_id TEXT REFERENCES briefings(id) ON DELETE RESTRICT,
-    base_round_id TEXT REFERENCES briefing_rounds(id) ON DELETE RESTRICT,
-    base_artifact_version_id TEXT REFERENCES artifact_version(id) ON DELETE RESTRICT,
-    submission_id TEXT REFERENCES briefing_submissions(id) ON DELETE RESTRICT,
-    PRIMARY KEY(disposition_id, position),
-    CHECK((base_briefing_id IS NULL AND base_round_id IS NULL AND base_artifact_version_id IS NULL)
-      OR (base_briefing_id IS NOT NULL AND base_round_id IS NOT NULL AND base_artifact_version_id IS NOT NULL))
-  )`,
-  `CREATE TRIGGER IF NOT EXISTS briefing_group_review_disposition_items_bounded_insert
-    BEFORE INSERT ON briefing_group_review_disposition_items BEGIN
-      SELECT CASE WHEN NEW.position >= (
-        SELECT item_count FROM briefing_group_review_dispositions WHERE id = NEW.disposition_id
-      ) OR (
-        SELECT COUNT(*) FROM briefing_group_review_disposition_items WHERE disposition_id = NEW.disposition_id
-      ) >= (
-        SELECT item_count FROM briefing_group_review_dispositions WHERE id = NEW.disposition_id
-      ) THEN RAISE(ABORT, 'Briefing group review disposition item manifest is complete') END;
-    END`,
-  `CREATE TRIGGER IF NOT EXISTS briefing_group_review_dispositions_immutable_update
-    BEFORE UPDATE ON briefing_group_review_dispositions BEGIN
-      SELECT RAISE(ABORT, 'Briefing group review disposition receipts are immutable');
-    END`,
-  `CREATE TRIGGER IF NOT EXISTS briefing_group_review_dispositions_immutable_delete
-    BEFORE DELETE ON briefing_group_review_dispositions BEGIN
-      SELECT RAISE(ABORT, 'Briefing group review disposition receipts are immutable');
-    END`,
-  `CREATE TRIGGER IF NOT EXISTS briefing_group_review_disposition_items_immutable_update
-    BEFORE UPDATE ON briefing_group_review_disposition_items BEGIN
-      SELECT RAISE(ABORT, 'Briefing group review disposition items are immutable');
-    END`,
-  `CREATE TRIGGER IF NOT EXISTS briefing_group_review_disposition_items_immutable_delete
-    BEFORE DELETE ON briefing_group_review_disposition_items BEGIN
-      SELECT RAISE(ABORT, 'Briefing group review disposition items are immutable');
-    END`,
-];
-
 /** Canonical schema for one Briefing model with immutable artifact-backed rounds. */
-export const BRIEFING_DESTINATION_MUTATION_SCHEMA_SQL: readonly string[] = [
+const BRIEFING_DESTINATION_MUTATION_SCHEMA_SQL: readonly string[] = [
   `CREATE TABLE IF NOT EXISTS briefing_destination_mutations (
     id TEXT PRIMARY KEY,
     operation_key TEXT NOT NULL,
@@ -518,7 +364,6 @@ export const BRIEFING_DESTINATION_MUTATION_SCHEMA_SQL: readonly string[] = [
     UNIQUE(operation_kind, actor_user_id, operation_key)
   )`,
 ];
-
 
 const LEGACY_BRIEFING_EVIDENCE_SQL = [
   `CREATE TABLE IF NOT EXISTS briefing_annotation_events (
@@ -650,41 +495,6 @@ function briefingResponseSchema(reviewBinding: boolean): readonly string[] {
 }
 
 const BRIEFING_RESPONSE_SCHEMA_SQL = briefingResponseSchema(false);
-const REVIEW_RESPONSE_SCHEMA_SQL = [
-  ...briefingResponseSchema(true),
-  `CREATE TRIGGER review_response_binding_owner
-    BEFORE INSERT ON briefing_response_events
-    WHEN NEW.briefing_id IS NULL AND NOT EXISTS (
-      SELECT 1 FROM review_document_bindings b JOIN review_rounds r ON r.id = b.round_id
-        WHERE b.id = NEW.document_binding_id AND r.id = NEW.round_id AND r.owner_kind = 'request_revision'
-          AND json_extract(b.source_json, '$.kind') = 'request_narrative'
-          AND substr(NEW.directive_instance_id, 1, length(b.id) + 1) = b.id || ':'
-    ) BEGIN
-      SELECT RAISE(ABORT, 'Response requires a request narrative binding');
-    END`,
-];
-
-export const REQUEST_NARRATIVE_CUSTODY_SQL = [
-  "ALTER TABLE auth_requests ADD COLUMN narrative TEXT",
-  `CREATE TRIGGER auth_request_narrative_immutable BEFORE UPDATE OF narrative ON auth_requests
-    WHEN OLD.narrative IS NOT NEW.narrative BEGIN
-      SELECT RAISE(ABORT, 'Request narratives are immutable');
-    END`,
-];
-
-export const REQUEST_NARRATIVE_MIGRATION_SQL = [
-  ...REQUEST_NARRATIVE_CUSTODY_SQL,
-  `CREATE TEMP TABLE prior_review_response_events AS
-    SELECT rowid AS prior_rowid, * FROM briefing_response_events`,
-  "DROP TABLE briefing_response_events",
-  ...REVIEW_RESPONSE_SCHEMA_SQL,
-  `INSERT INTO briefing_response_events (rowid, id, round_id, briefing_id, directive_instance_id,
-    operation, value_json, retracts_event_id, actor_user_id, created_at, request_origin_json)
-    SELECT prior_rowid, id, round_id, briefing_id, directive_instance_id,
-      operation, value_json, retracts_event_id, actor_user_id, created_at, request_origin_json
-    FROM prior_review_response_events ORDER BY prior_rowid`,
-  "DROP TABLE prior_review_response_events",
-];
 
 function briefingOwnerSchema(responseSchema: readonly string[], bundleSchema = BRIEFING_BUNDLE_SCHEMA_SQL): readonly string[] { return [
   `CREATE TABLE IF NOT EXISTS briefings (
@@ -880,51 +690,6 @@ function briefingOwnerSchema(responseSchema: readonly string[], bundleSchema = B
   ...BRIEFING_DESTINATION_MUTATION_SCHEMA_SQL,
 ]; }
 
-export const BRIEFING_OWNER_SCHEMA_SQL = briefingOwnerSchema(BRIEFING_RESPONSE_SCHEMA_SQL);
-export const CURRENT_BRIEFING_OWNER_SCHEMA_SQL = briefingOwnerSchema(REVIEW_RESPONSE_SCHEMA_SQL, [
-  BRIEFING_BUNDLE_SCHEMA_SQL[0], TRACKED_BRIEFING_MEMBER_TABLE_SQL, ...TRACKED_BRIEFING_MEMBER_INDEX_SQL,
-]);
-
-export const CANONICAL_AGENT_DISPATCH_SQL = `CREATE TABLE agent_dispatch_events (
-  id TEXT PRIMARY KEY,
-  subject_kind TEXT NOT NULL CHECK(subject_kind IN ('issue','incident')),
-  issue_id TEXT,
-  incident_id TEXT REFERENCES operational_incidents(id) ON DELETE RESTRICT,
-  incident_telemetry_sha256 TEXT CHECK(incident_telemetry_sha256 IS NULL OR length(incident_telemetry_sha256) = 64),
-  actor_user_id TEXT REFERENCES users(id) ON DELETE RESTRICT,
-  provider TEXT NOT NULL DEFAULT 'claude', instruction TEXT NOT NULL, cwd TEXT NOT NULL,
-  prompt_path TEXT, prompt_sha256 TEXT,
-  status TEXT NOT NULL CHECK(status IN ('dispatching','dispatched','failed')),
-  session_handle TEXT, session_id TEXT, attach_command TEXT, error TEXT,
-  created_at INTEGER NOT NULL, settled_at INTEGER,
-  CHECK((subject_kind = 'issue' AND issue_id IS NOT NULL AND incident_id IS NULL)
-     OR (subject_kind = 'incident' AND incident_id IS NOT NULL
-         AND incident_telemetry_sha256 IS NOT NULL AND issue_id IS NULL))
-)`;
-
-export const CANONICAL_SPACE_ITEMS_SQL = `CREATE TABLE space_items (
-  id TEXT NOT NULL, space_id TEXT NOT NULL REFERENCES spaces(id) ON DELETE CASCADE,
-  ref_type TEXT NOT NULL CHECK(ref_type IN ('issue','comment','artifact','external_ref','space')),
-  ref_id TEXT NOT NULL CHECK(ref_id != ''), ref_uri TEXT, title TEXT,
-  metadata_json TEXT NOT NULL DEFAULT '{}' CHECK(json_valid(metadata_json) AND json_type(metadata_json)='object'),
-  created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL,
-  PRIMARY KEY(id), UNIQUE(space_id,id), UNIQUE(space_id,ref_type,ref_id),
-  CHECK(ref_type != 'external_ref' OR ref_uri IS NOT NULL)
-)`;
+const BRIEFING_OWNER_SCHEMA_SQL = briefingOwnerSchema(BRIEFING_RESPONSE_SCHEMA_SQL);
 
 export const BRIEFING_SCHEMA_SQL = [...BRIEFING_OWNER_SCHEMA_SQL, ...LEGACY_BRIEFING_EVIDENCE_SQL];
-
-export const BRIEFING_SCHEMA_TABLES: readonly string[] = [
-  "briefings", "briefing_members", "briefing_rounds", "briefing_directive_definitions",
-  "briefing_directive_instances", "briefing_runs", "briefing_run_occurrences",
-  "briefing_response_events", "briefing_annotation_events", "briefing_submissions",
-  "briefing_submission_answers", "briefing_submission_annotations", "briefing_legacy_audit",
-  "briefing_legacy_custody", "briefing_bundles", "briefing_bundle_members",
-  "briefing_groups", "briefing_group_updates", "briefing_group_dispositions",
-  "briefing_group_review_dispositions", "briefing_group_review_disposition_items",
-  "briefing_group_review_destination_items", "briefing_destination_owners",
-  "briefing_destination_mutations",
-  "briefing_collection_sharing_receipts",
-  "briefing_destination_routes", "briefing_destination_templates", "briefing_composition_runs",
-  "briefing_composition_inputs", "briefing_composition_contributions", "briefing_composition_targets",
-];

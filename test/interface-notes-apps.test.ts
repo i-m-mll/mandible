@@ -10,7 +10,6 @@ import os from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, expect, it } from "vitest";
 import { setDb, type Db } from "../src/db.js";
-import { MIGRATIONS } from "../src/db-migrations.js";
 import type { EmbedGrant, EmbedIdentity, FileInterfaceNotesResult, InterfaceNote, InterfaceNoteDestinations } from "../src/interface-notes/contract.js";
 import { EmbedGrants, PENDING_GRANT_TTL_MS } from "../src/interface-notes/embed-grants.js";
 import type { EmbedProcessProbe } from "../src/interface-notes/embed-identity.js";
@@ -304,20 +303,4 @@ it("keeps an unanswered request for a week, and an allowed app for good", async 
   await grants.access("http://localhost:5174", 0);
   grants.allow({ project_id: projectId("feedbax"), app: "feedbax:web" });
   expect(grants.list(PENDING_GRANT_TTL_MS + 1).map((grant) => grant.app)).toEqual(["feedbax:web"]);
-});
-
-it("moves grants by origin and directory to one per app, a granted row winning", () => {
-  const statements = (version: number) => MIGRATIONS.find((migration) => migration.version === version)!.statements as readonly string[];
-  db.exec("DROP TABLE interface_note_embed_grants");
-  db.exec(statements(244).find((sql) => sql.includes("CREATE TABLE interface_note_embed_grants"))!);
-  const insert = db.prepare("INSERT INTO interface_note_embed_grants (origin, directory, app, project_id, state, requested_at, decided_at) VALUES (?, ?, ?, ?, ?, ?, ?)");
-  const feedbax = projectId("feedbax");
-  insert.run("http://localhost:3095", "/w/one/web", "feedbax:web", feedbax, "granted", 1, 2);
-  insert.run("http://localhost:4000", "/w/two/web", "feedbax:web", feedbax, "pending", 5, null);
-  insert.run("http://localhost:4001", "/w/two/desktop", "feedbax:desktop", feedbax, "pending", 6, null);
-  for (const sql of statements(245)) db.exec(sql);
-  expect(db.prepare("SELECT app, state, origin, directory, decided_at FROM interface_note_embed_grants ORDER BY app").all()).toEqual([
-    { app: "feedbax:desktop", state: "pending", origin: "http://localhost:4001", directory: "/w/two/desktop", decided_at: null },
-    { app: "feedbax:web", state: "granted", origin: "http://localhost:3095", directory: "/w/one/web", decided_at: 2 },
-  ]);
 });

@@ -24,9 +24,3 @@ export function artifactDescriptiveMetadata(value: unknown): Record<string, unkn
   };
   return clean(value) as Record<string, unknown>;
 }
-
-export function artifactDescriptiveMetadataJson(value: unknown): string {
-  let parsed: unknown;
-  try { parsed = JSON.parse(String(value)); } catch { parsed = {}; }
-  return JSON.stringify(artifactDescriptiveMetadata(parsed));
-}

@@ -7,7 +7,6 @@ import type { Logger } from "../src/types.js";
 import { resolveSessionAlias, type SessionAliasResolution } from "../src/session-liveness.js";
 import { computeWorkUnitLiveness, mapWorkUnitRow, type WorkUnitSessionResolver } from "../src/work-unit-utils.js";
 import { WorkUnitReconciler } from "../src/work-unit-reconciler.js";
-import { CONVERSATION_CURRENT_PATH_SCHEMA_SQL } from "../src/conversations/current-path.js";
 import { seedCurrentPath } from "./helpers/conversation-path.js";
 
 let db: Db;
@@ -158,10 +157,16 @@ describe("work unit reconciler", () => {
       );
       CREATE TABLE conversation_source_aliases (
         id TEXT PRIMARY KEY, source_id TEXT NOT NULL, root_kind TEXT, root_path TEXT, relative_path TEXT, path TEXT NOT NULL UNIQUE,
-        alias_kind TEXT, availability TEXT, first_seen_at INTEGER, last_seen_at INTEGER
+        alias_kind TEXT, availability TEXT, first_seen_at INTEGER, last_seen_at INTEGER,
+        is_current INTEGER NOT NULL DEFAULT 0 CHECK(is_current IN (0, 1))
       );
+      CREATE UNIQUE INDEX idx_conversation_source_aliases_current ON conversation_source_aliases(source_id) WHERE is_current = 1;
+      CREATE VIEW conversation_current_paths AS
+        SELECT source.conversation_id, alias.source_id, alias.id AS alias_id, alias.path, alias.availability
+          FROM conversation_source_aliases alias
+          JOIN conversation_sources source ON source.id = alias.source_id
+         WHERE alias.is_current = 1;
     `);
-    for (const statement of CONVERSATION_CURRENT_PATH_SCHEMA_SQL) db.exec(statement);
     const liveThread = "019a0000-0000-7000-8000-00000000000a";
     const finishedThread = "019a0000-0000-7000-8000-00000000000b";
     const unknownThread = "019a0000-0000-7000-8000-00000000000c";
@@ -371,7 +376,6 @@ describe("work unit reconciler", () => {
     });
   });
 });
-
 
 function reconciler(resolveSession?: WorkUnitSessionResolver): WorkUnitReconciler {
   const logger: Logger = (level, event, data) => {

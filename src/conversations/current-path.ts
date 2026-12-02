@@ -1,37 +1,14 @@
 import type { Db } from "../db.js";
 
-/**
+/*
  * A conversation's current transcript path is the one alias of its source
- * marked current; every other alias is a further path. The alias table's
- * unique `path` gives each path one conversation, and its partial unique index
- * gives each source at most one current path. A conversation with no current
- * alias (a creation shell, or one whose path another conversation took) has
- * no current path.
+ * marked current (`conversation_source_aliases.is_current`, read through the
+ * `conversation_current_paths` view); every other alias is a further path. The
+ * alias table's unique `path` gives each path one conversation, and its partial
+ * unique index gives each source at most one current path. A conversation with
+ * no current alias (a creation shell, or one whose path another conversation
+ * took) has no current path.
  */
-export const CONVERSATION_CURRENT_PATH_SCHEMA_SQL: readonly string[] = [
-  "ALTER TABLE conversation_source_aliases ADD COLUMN is_current INTEGER NOT NULL DEFAULT 0 CHECK(is_current IN (0, 1))",
-  "CREATE UNIQUE INDEX idx_conversation_source_aliases_current ON conversation_source_aliases(source_id) WHERE is_current = 1",
-  `CREATE VIEW conversation_current_paths AS
-    SELECT source.conversation_id, alias.source_id, alias.id AS alias_id, alias.path, alias.availability
-      FROM conversation_source_aliases alias
-      JOIN conversation_sources source ON source.id = alias.source_id
-     WHERE alias.is_current = 1`,
-];
-
-/** Retires `conversations.source_path`, which the current alias replaces. */
-export const CONVERSATION_SOURCE_PATH_RETIREMENT_SQL: readonly string[] = [
-  "DROP INDEX idx_conv_source_path",
-  "DROP INDEX idx_conv_sidebar",
-  `CREATE INDEX idx_conv_sidebar ON conversations(started_at, id, source, starred, block_count, project_path, cwd, title)
-    WHERE parent_conversation_id IS NULL`,
-  "ALTER TABLE conversations DROP COLUMN source_path",
-];
-
-/** Marks each source's alias at its conversation's `source_path` current, before that column is dropped. */
-export const CONVERSATION_CURRENT_PATH_BACKFILL_SQL = `UPDATE conversation_source_aliases SET is_current = 1
-  WHERE id IN (SELECT alias.id FROM conversations c
-    JOIN conversation_sources source ON source.conversation_id = c.id AND source.provider = c.source
-    JOIN conversation_source_aliases alias ON alias.source_id = source.id AND alias.path = c.source_path)`;
 
 /**
  * SQL for `row`'s current path, null when it has none. A scalar subquery, not a

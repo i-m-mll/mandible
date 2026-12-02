@@ -37,7 +37,7 @@ function addExportKeys(siblings: SpaceSourceBlock[]): void {
   siblings.forEach(({ block }, index) => { block.sort_key = keys[index]; });
 }
 
-export function orderSpaceSource(spans: SpaceSourceBlock[]): SpaceSourceBlock[] {
+function orderSpaceSource(spans: SpaceSourceBlock[]): SpaceSourceBlock[] {
   const address = new Map<string, SpaceSourceBlock>();
   const byParent = new Map<string | null, SpaceSourceBlock[]>();
   for (const span of spans) {
@@ -73,7 +73,7 @@ export function readSpaceBlocks(db: Db, spaceId: string, document = getSpaceDocu
   return orderSpaceSource(parseSpaceSource(spaceId, document.source, document.generation));
 }
 
-export function writeSpaceDocument(db: Db, spaceId: string, document: SpaceDocument, spans: readonly SpaceSourceBlock[]): void {
+function writeSpaceDocument(db: Db, spaceId: string, document: SpaceDocument, spans: readonly SpaceSourceBlock[]): void {
   db.prepare(`INSERT INTO space_documents (id,source,generation) VALUES (?,?,?)
     ON CONFLICT(id) DO UPDATE SET source=excluded.source,generation=excluded.generation`)
     .run(spaceId, document.source, document.generation);

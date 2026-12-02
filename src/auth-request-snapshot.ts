@@ -33,73 +33,35 @@ function parseJsonColumn(value: unknown): unknown {
 }
 
 /**
- * The fields a snapshot serializes, in serialization order. A shape is frozen
- * once a revision has hashed it: a migration that writes revisions names the
- * shape of its own schema version, and the runtime names the current one.
+ * The fields a snapshot serializes, in serialization order: every column of
+ * `auth_requests` and `auth_request_actions`. Revisions already recorded hash
+ * this order, so it never changes.
  *
- * Adding a column to `auth_requests` or `auth_request_actions` changes nothing
- * here until it is deliberately added to a new shape. Add it to
- * `omittedWhenNull` so revisions recorded before it keep verifying, or have the
- * migration append a canonical revision for every request. The schema test in
- * test/auth-request-snapshot.test.ts fails until one of these is chosen.
+ * Adding a column to either table changes nothing here until it is
+ * deliberately added. Add it to `OMITTED_WHEN_NULL` so revisions recorded
+ * before it keep verifying, or have the migration append a canonical revision
+ * for every request. The schema test in test/auth-request-snapshot.test.ts
+ * fails until one of these is chosen.
  */
-export interface AuthSnapshotShape {
-  readonly request: readonly string[];
-  readonly actions: readonly string[];
-}
-
-export const AUTH_SNAPSHOT_SHAPE_V212: AuthSnapshotShape = Object.freeze({
+export const AUTH_SNAPSHOT_SHAPE = Object.freeze({
   request: Object.freeze([
     "id", "session_id", "command", "title", "cwd", "diff_summary", "spec_content", "status", "created_at",
-    "updated_at", "approved_at", "resolved_at", "skipped_at", "expires_at", "exit_code", "output", "error", "repo",
-    "base_branch", "head_branch", "files_changed", "additions", "deletions", "execution_mode", "commit_message",
-    "last_executed_at", "acknowledged_by", "post_merge_handoff", "issue_ids", "depends_on_id", "issues", "type",
-    "target_session_id", "target_repo_root", "delivered_at", "conversation_id", "approval_source",
-    "approval_lease_id", "issue_references", "issue_closures", "merge_preflight_base_sha",
+    "updated_at", "approved_at", "resolved_at", "skipped_at", "expires_at", "exit_code", "output", "error",
+    "repo", "base_branch", "head_branch", "files_changed", "additions", "deletions", "execution_mode",
+    "commit_message", "last_executed_at", "post_merge_handoff", "issue_ids", "depends_on_id", "issues", "type",
+    "target_repo_root", "issue_references", "issue_closures", "merge_preflight_base_sha",
     "merge_preflight_queue_fingerprint", "merge_head_sha", "merge_finalized_at", "requested_by_user_id",
     "approved_by_user_id", "execution_evidence_id", "merge_finalizer_state", "merge_candidate_tree_sha",
     "merge_candidate_pin_sha", "merge_atomic_enabled", "commit_message_digest", "requester_evidence_method",
-    "requester_credential_id", "clearance_use_id", "supersedes_request_id", "superseded_by_request_id",
-    "custody_work_unit_id", "change_report_json", "space_publication_id", "protected_root_dirty_action_json",
+    "requester_credential_id", "supersedes_request_id", "superseded_by_request_id", "custody_work_unit_id",
+    "change_report_json", "space_publication_id", "protected_root_dirty_action_json", "depends_on_ids",
+    "issue_accounting_json", "narrative", "merge_effective_head_sha", "frozen_change_report_json",
+    "approval_required"
   ]),
   actions: Object.freeze([
     "id", "auth_request_id", "ordinal", "kind", "target_issue_ref", "payload", "state", "target_digest",
-    "staged_at", "updated_at", "applied_at", "outcome_detail", "replacement_action_id",
+    "staged_at", "updated_at", "applied_at", "outcome_detail", "replacement_action_id", "request_origin_json"
   ]),
-});
-
-export const AUTH_SNAPSHOT_SHAPE_V220: AuthSnapshotShape = Object.freeze({
-  request: AUTH_SNAPSHOT_SHAPE_V212.request,
-  actions: Object.freeze([...AUTH_SNAPSHOT_SHAPE_V212.actions, "request_origin_json"]),
-});
-
-export const AUTH_SNAPSHOT_SHAPE_V221: AuthSnapshotShape = Object.freeze({
-  request: Object.freeze([...AUTH_SNAPSHOT_SHAPE_V220.request, "depends_on_ids"]),
-  actions: AUTH_SNAPSHOT_SHAPE_V220.actions,
-});
-
-const RETIRED_V238 = ["acknowledged_by", "target_session_id", "delivered_at", "conversation_id"];
-
-export const AUTH_SNAPSHOT_SHAPE_V238: AuthSnapshotShape = Object.freeze({
-  request: Object.freeze(AUTH_SNAPSHOT_SHAPE_V221.request.filter((column) => !RETIRED_V238.includes(column))),
-  actions: AUTH_SNAPSHOT_SHAPE_V221.actions,
-});
-
-const RETIRED_V240 = ["approval_source", "approval_lease_id", "clearance_use_id"];
-
-export const AUTH_SNAPSHOT_SHAPE_V240: AuthSnapshotShape = Object.freeze({
-  request: Object.freeze(AUTH_SNAPSHOT_SHAPE_V238.request.filter((column) => !RETIRED_V240.includes(column))),
-  actions: AUTH_SNAPSHOT_SHAPE_V238.actions,
-});
-
-export const AUTH_SNAPSHOT_SHAPE_V246: AuthSnapshotShape = Object.freeze({
-  request: Object.freeze([...AUTH_SNAPSHOT_SHAPE_V240.request, "issue_accounting_json"]),
-  actions: AUTH_SNAPSHOT_SHAPE_V240.actions,
-});
-
-export const AUTH_SNAPSHOT_SHAPE: AuthSnapshotShape = Object.freeze({
-  request: Object.freeze([...AUTH_SNAPSHOT_SHAPE_V246.request, "narrative", "merge_effective_head_sha", "frozen_change_report_json", "approval_required"]),
-  actions: AUTH_SNAPSHOT_SHAPE_V246.actions,
 });
 
 // Columns added after receipts existed appear only when set, so receipts
@@ -107,12 +69,8 @@ export const AUTH_SNAPSHOT_SHAPE: AuthSnapshotShape = Object.freeze({
 const OMITTED_WHEN_NULL = ["depends_on_ids", "space_publication_id", "protected_root_dirty_action_json", "issue_accounting_json", "narrative", "merge_effective_head_sha", "frozen_change_report_json", "approval_required"];
 const JSON_REQUEST_COLUMNS = ["depends_on_ids", "issue_ids", "issues", "issue_references", "issue_closures", "merge_finalizer_state", "change_report_json", "protected_root_dirty_action_json", "issue_accounting_json", "frozen_change_report_json"];
 
-export function authRequestSnapshot(db: Db, requestId: string, shape: AuthSnapshotShape = AUTH_SNAPSHOT_SHAPE): string {
-  // A column omitted when null serializes the same whether it is null or not
-  // yet added, so a database below the migration that adds it still snapshots.
-  const present = new Set((db.prepare("PRAGMA table_info(auth_requests)").all() as Array<{ name: string }>).map((column) => column.name));
-  const columns = shape.request.filter((column) => present.has(column) || !OMITTED_WHEN_NULL.includes(column));
-  const row = db.prepare(`SELECT ${columns.join(", ")} FROM auth_requests WHERE id = ?`).get(requestId) as
+export function authRequestSnapshot(db: Db, requestId: string): string {
+  const row = db.prepare(`SELECT ${AUTH_SNAPSHOT_SHAPE.request.join(", ")} FROM auth_requests WHERE id = ?`).get(requestId) as
     | Record<string, unknown>
     | undefined;
   if (!row) throw new Error(`Request '${requestId}' is missing.`);
@@ -122,7 +80,7 @@ export function authRequestSnapshot(db: Db, requestId: string, shape: AuthSnapsh
       : JSON_REQUEST_COLUMNS.includes(key) ? parseJsonColumn(value) : value ?? null,
   ]));
   const actions = db.prepare(
-    `SELECT ${shape.actions.join(", ")} FROM auth_request_actions WHERE auth_request_id = ? ORDER BY ordinal, id`,
+    `SELECT ${AUTH_SNAPSHOT_SHAPE.actions.join(", ")} FROM auth_request_actions WHERE auth_request_id = ? ORDER BY ordinal, id`,
   ).all(requestId).map((action) => {
     const record = action as Record<string, unknown>;
     const { request_origin_json, ...rest } = record;

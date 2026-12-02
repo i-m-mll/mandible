@@ -16,7 +16,6 @@ import {
   updateUser,
   UserRegistryError,
 } from "../src/users/store.js";
-import { TOUCH_ID_ONLY_OPERATOR_MIGRATION_SQL } from "../src/operator-signing/schema.js";
 import { migratedMemoryDb } from "./helpers/ledger-fixtures.js";
 
 let tempDir = "";
@@ -66,12 +65,6 @@ describe("names and emails author protected merges", () => {
     expect(() => setupOperator(db, { display_name: "Other <x@y>" })).toThrow(UserRegistryError);
   });
 
-  it("repairs a stored `Name <email>` to its name", () => {
-    const operator = setupOperator(db, { display_name: "MLL", email: "mll@example.com" });
-    db.prepare("UPDATE users SET display_name = 'MLL <mll@example.com>' WHERE id = ?").run(operator.id);
-    for (const statement of TOUCH_ID_ONLY_OPERATOR_MIGRATION_SQL) db.exec(statement);
-    expect(listUsers(db, { kind: "human" })[0]?.display_name).toBe("MLL");
-  });
 });
 
 // Valid public-shape samples for the credential allowlist.

@@ -6,7 +6,6 @@ import type { AuthRequest } from "../src/types.js";
 import { commitOnBranch, git } from "./helpers/auth-queue-fixtures.js";
 import { operatorCaller } from "./helpers/operator-signing-fixtures.js";
 import { forgeX, insertEvidence, markers, newKey, plainMove, registerExternalOperatorKey, rig, row, type Rig } from "./helpers/approval-gate-rig.js";
-import { TOUCH_ID_ONLY_OPERATOR_MIGRATION_SQL } from "../src/operator-signing/schema.js";
 import { listCredentials, revokeCredential } from "../src/users/store.js";
 
 async function settle(queue: AuthQueue): Promise<void> {
@@ -158,18 +157,6 @@ describe("a signer revoked later still counts for merges recorded before its rev
     plainMove(r.repo, sha);
     return { sha, credentialId: external.credentialId };
   }
-
-  it("the migration revokes external operator signers, and the base audit still takes their recorded merge as its baseline", async () => {
-    const r = rig();
-    try {
-      const { sha, credentialId } = await recordedExternalMerge(r, Date.now() - 60_000);
-      for (const statement of TOUCH_ID_ONLY_OPERATOR_MIGRATION_SQL) r.db.exec(statement);
-      expect(listCredentials(r.db, r.operatorId, { includeRevoked: true }).find((credential) => credential.id === credentialId)?.status).toBe("revoked");
-      expect(listCredentials(r.db, r.operatorId).map((credential) => credential.custody)).toEqual(["enclave"]);
-      const audit = await r.queue.baseAuditForRequest((await r.submit("feature/after-revocation")).id);
-      expect(audit).toMatchObject({ status: "clean", baseline_sha: sha });
-    } finally { await r.dispose(); }
-  });
 
   it("a merge recorded after the revocation does not count", async () => {
     const r = rig();
