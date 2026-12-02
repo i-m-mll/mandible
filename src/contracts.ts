@@ -437,9 +437,9 @@ export const AUTH_REQUEST_TYPES = [
 ] as const;
 export type AuthRequestType = (typeof AUTH_REQUEST_TYPES)[number];
 
-/** The name of a request of kind `type`, e.g. "Merge request" or "Force-push request". */
+/** The label of request kind `type`, e.g. "Merge" or "Force-push"; where it appears, the thing is already a request. */
 export function requestKindName(type: AuthRequestType): string {
-  return `${type[0].toUpperCase()}${type.slice(1)} request`;
+  return `${type[0].toUpperCase()}${type.slice(1)}`;
 }
 
 /**
