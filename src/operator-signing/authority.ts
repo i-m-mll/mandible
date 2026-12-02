@@ -75,7 +75,7 @@ export interface OperatorStatement {
 
 const NOT_SET_UP = "Touch ID is not set up: enroll in Settings → Approvals.";
 
-const TOUCH_ID_OFF = "macOS has switched Touch ID off until you unlock the Mac with your login password. Lock the screen, unlock it by typing your password, then try again. A password typed into an app's sheet does not switch it back on.";
+const TOUCH_ID_OFF = "Touch ID appears to be switched off until you enter your password. Lock the screen and unlock it by typing your password. If the lock screen doesn't ask for your password, or this keeps happening, restart your Mac.";
 
 const refuse = (code: SigningRefusalCode, detail: string): { ok: false; error: SigningRefusal } => ({ ok: false, error: { code, detail } });
 

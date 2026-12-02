@@ -44,7 +44,7 @@ const REFUSALS: Record<SigningRefusalCode, SigningRefusal> = {
   },
   biometry_locked_out: {
     title: 'Touch ID is off',
-    body: 'macOS has switched Touch ID off until you unlock the Mac with your login password. Lock the screen, unlock it by typing your password, then try again. A password typed into an app\u2019s sheet does not switch it back on.',
+    body: 'Touch ID appears to be switched off until you enter your password. Lock the screen and unlock it by typing your password. If the lock screen doesn\u2019t ask for your password, or this keeps happening, restart your Mac.',
     severity: 'warning',
     setUp: false,
   },
