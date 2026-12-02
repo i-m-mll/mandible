@@ -64,6 +64,10 @@ export const REQUEST_SNAPSHOT_SHAPE = Object.freeze({
   ]),
 });
 
+// Revisions recorded before the rename (issue 4501b79) hash the action's
+// request column under its former name, so it is serialized under that name.
+const SERIALIZED_ACTION_KEYS: Readonly<Record<string, string>> = { request_id: "auth_request_id" };
+
 // Columns added after receipts existed appear only when set, so receipts
 // recorded before them keep verifying.
 const OMITTED_WHEN_NULL = ["depends_on_ids", "space_publication_id", "protected_root_dirty_action_json", "issue_accounting_json", "narrative", "merge_effective_head_sha", "frozen_change_report_json", "approval_required"];
@@ -80,7 +84,7 @@ export function requestSnapshot(db: Db, requestId: string): string {
       : JSON_REQUEST_COLUMNS.includes(key) ? parseJsonColumn(value) : value ?? null,
   ]));
   const actions = db.prepare(
-    `SELECT ${REQUEST_SNAPSHOT_SHAPE.actions.join(", ")} FROM request_actions WHERE request_id = ? ORDER BY ordinal, id`,
+    `SELECT ${REQUEST_SNAPSHOT_SHAPE.actions.map((column) => column in SERIALIZED_ACTION_KEYS ? `${column} AS ${SERIALIZED_ACTION_KEYS[column]}` : column).join(", ")} FROM request_actions WHERE request_id = ? ORDER BY ordinal, id`,
   ).all(requestId).map((action) => {
     const record = action as Record<string, unknown>;
     const { request_origin_json, ...rest } = record;

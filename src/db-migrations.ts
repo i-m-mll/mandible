@@ -1,4 +1,5 @@
 import { BASELINE_SCHEMA_VERSION, createFreshSchemaBaseline } from "./db-baseline.js";
+import { REQUEST_RENAME_MIGRATIONS } from "./db-migrations-request-rename.js";
 import type { Db } from "./db.js";
 import crypto from "node:crypto";
 import fs from "node:fs";
@@ -38,7 +39,7 @@ function backupBeforeMigration(db: Db, label: string): void {
  */
 export const MINIMUM_SUPPORTED_SCHEMA_VERSION = 276;
 
-export const MIGRATIONS: readonly Migration[] = [];
+export const MIGRATIONS: readonly Migration[] = [...REQUEST_RENAME_MIGRATIONS];
 
 /**
  * Migration versions must be unique and form a contiguous ascending run
@@ -165,6 +166,7 @@ function applySchemaMigrations(db: Db, migrations: readonly Migration[]): void {
       continue;
     }
     applyNormal();
+    if (migration.backup) backupBeforeMigration(db, migration.backup);
     const baselineForeignKeyViolations = db.pragma("foreign_key_check") as Array<Record<string, unknown>>;
     const foreignKeysWereEnabled = Number(db.pragma("foreign_keys", { simple: true })) === 1;
     if (foreignKeysWereEnabled) db.pragma("foreign_keys = OFF");

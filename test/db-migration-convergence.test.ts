@@ -38,11 +38,15 @@ import {
 } from "../src/db.js";
 import { startDaemon } from "../src/index.js";
 import { checkHealth } from "../src/lifecycle.js";
+import { readLedgerChangeFeed } from "../src/ledger/change-feed.js";
+import { addProject } from "../src/ledger/project-registry.js";
+import { requestSnapshot, requestSnapshotDigest } from "../src/request-snapshot.js";
 import { testRuntimeRoot } from "./helpers/runtime-isolation.js";
 import {
   builtinRequestHooks,
   FLOOR_FIXTURE,
   metaRows,
+  migrateFixtureThrough,
   schemaVersion,
   seededUsers,
   settingsRows,
@@ -98,6 +102,62 @@ describe("floor to head", () => {
       else process.env.MANDIBLE_SOCKET = priorSocket;
       if (priorSessionAuthorityDir === undefined) delete process.env.MANDIBLE_LOCAL_SESSION_AUTHORITY_DIR;
       else process.env.MANDIBLE_LOCAL_SESSION_AUTHORITY_DIR = priorSessionAuthorityDir;
+    }
+  });
+});
+
+describe("one version behind head", () => {
+  it("the ledger change feed refuses to read until the database is migrated", () => {
+    const db = migrateFixtureThrough(CURRENT_SCHEMA_VERSION - 1);
+    try {
+      const project = addProject(db, { project_key: "alpha" });
+      expect(() => readLedgerChangeFeed(db, { project_id: project.id, project_key: project.project_key }))
+        .toThrowError(expect.objectContaining({ code: "database_schema_mismatch" }));
+      migrate(db);
+      expect(readLedgerChangeFeed(db, { project_id: project.id, project_key: project.project_key }))
+        .toMatchObject({ changes: [] });
+    } finally {
+      db.close();
+    }
+  });
+});
+
+describe("v277-v278 request names", () => {
+  const SEED = fs.readFileSync(path.join(process.cwd(), "test", "fixtures", "request-rename-v276-seed.sql"), "utf8");
+
+  it("keeps every request, its history and its references reachable under the new names", () => {
+    const db = migrateFixtureThrough(MINIMUM_SUPPORTED_SCHEMA_VERSION);
+    try {
+      db.exec(SEED);
+      const violationsBefore = db.pragma("foreign_key_check");
+      migrate(db);
+      expect(schemaVersion(db)).toBe(String(CURRENT_SCHEMA_VERSION));
+      expect(db.pragma("foreign_key_check")).toEqual(violationsBefore);
+
+      const latest = db.prepare("SELECT snapshot_sha256 FROM request_lifecycle_events WHERE request_id = 'request' ORDER BY revision DESC LIMIT 1").get() as { snapshot_sha256: string };
+      expect(requestSnapshotDigest(requestSnapshot(db, "request"))).toBe(latest.snapshot_sha256);
+
+      expect(db.prepare("SELECT id, request_id FROM request_actions").all()).toEqual([{ id: "action", request_id: "request" }]);
+      expect(db.prepare("SELECT id, request_type FROM request_hooks WHERE id = 'hook'").all()).toEqual([{ id: "hook", request_type: "merge" }]);
+      expect(db.prepare("SELECT id, request_id FROM request_hook_executions").all()).toEqual([{ id: "execution", request_id: "request" }]);
+      expect(db.prepare("SELECT request_id, issue_id, source FROM ledger_request_issue_links").all())
+        .toEqual([{ request_id: "request", issue_id: "issue", source: "request_queue" }]);
+      expect(db.prepare("SELECT id, entity_type, event_type, source, json_extract(payload_json, '$.request_id') AS request_id FROM ledger_events ORDER BY id").all()).toEqual([
+        { id: "closed", entity_type: "issue", event_type: "issue.closed", source: "request_queue", request_id: null },
+        { id: "linked", entity_type: "request", event_type: "request.issue_linked", source: "request_queue", request_id: "request" },
+      ]);
+      expect(db.prepare("SELECT id, source FROM ledger_comments").all()).toEqual([{ id: "comment", source: "request_queue" }]);
+      expect(db.prepare("SELECT label, source FROM ledger_labels").all()).toEqual([{ label: "landed", source: "request_queue" }]);
+      expect(db.prepare("SELECT id, subject_kind FROM notifications").all()).toEqual([{ id: "notification", subject_kind: "request" }]);
+      expect(db.prepare("SELECT id, permission FROM permission_grants").all()).toEqual([{ id: "grant", permission: "approve_request" }]);
+      expect(db.prepare("SELECT key, value FROM settings WHERE key LIKE 'request%' ORDER BY key").all()).toEqual([
+        { key: "request.auto_return_to_overview_on_success", value: "false" },
+        { key: "request.auto_show_console_on_approval", value: "false" },
+        { key: "request.retain_finalized_selection", value: "true" },
+        { key: "request_hooks.path", value: "/usr/bin:/bin" },
+      ]);
+    } finally {
+      db.close();
     }
   });
 });
