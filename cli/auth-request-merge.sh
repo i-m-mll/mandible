@@ -435,7 +435,7 @@ canonical_message="true"
 if [[ -n "$target_override" ]]; then
   base_branch="$target_override"
 else
-  base_branch=$(detect_protected_branch)
+  base_branch=$(detect_trunk_branch)
 fi
 
 # --- Validate local git context against requested repo ---

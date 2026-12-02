@@ -5,8 +5,8 @@
 # for Mandible CLI internals regardless of caller environment.
 export GIT_OPTIONAL_LOCKS=0
 
-# The repository's protected branch: develop when it exists, otherwise main.
-detect_protected_branch() {
+# The repository's trunk: develop when it exists, otherwise main.
+detect_trunk_branch() {
   if git show-ref --verify --quiet refs/heads/develop 2>/dev/null; then
     echo "develop"
   else
