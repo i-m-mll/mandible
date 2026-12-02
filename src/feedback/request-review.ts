@@ -8,6 +8,7 @@ import { canonicalJson } from "../canonical-json.js";
 import { authSnapshotDigest } from "../auth-request-snapshot.js";
 import type { Db } from "../db.js";
 import { shortRef } from "../entity-refs.js";
+import { submissionAttestation } from "./review-attestation.js";
 import { readGitFilePair } from "../git-change-review.js";
 import { parseChangeReport } from "../auth-request-row.js";
 import type { AuthRequest, AuthRequestStatus } from "../types.js";
@@ -169,11 +170,12 @@ function frozenRequestReviewReturn(db: Db, requestId: string): FrozenRequestRevi
   return requestReviewSubmissions(db, requestId, "returned")[0] ?? null;
 }
 
-export function returnedRequestReview(db: Db, requestId: string) {
+export async function returnedRequestReview(db: Db, requestId: string) {
   const receipt = frozenRequestReviewReturn(db, requestId);
   if (!receipt) return null;
   const threads = projectRequestThreads(db, receipt.comments);
-  return { ...receipt, comments: receipt.comments.map(comment => ({ ...comment, thread: threads(comment) })) };
+  return { ...receipt, attestation: await submissionAttestation(db, receipt.submission_id),
+    comments: receipt.comments.map(comment => ({ ...comment, thread: threads(comment) })) };
 }
 
 export type RequestReviewVersion = {
@@ -378,7 +380,10 @@ export async function readRequestReview(db: Db, request: AuthRequest, reviewerId
     active_answer_event_ids: questions.flatMap(question => question.effective_response ? [question.effective_response.response_event_id] : []),
     active_annotation_event_ids: active.map(note => note.annotation_event_id),
     frozen_head: request.merge_effective_head_sha ?? null, comparison_head: request.change_report?.comparison.head_sha ?? null,
-    returned: returned && { ...returned, comments: returned.comments.map(comment => ({ ...comment, thread: thread(comment) })) },
+    returned: returned && { ...returned, attestation: await submissionAttestation(db, returned.submission_id),
+      comments: returned.comments.map(comment => ({ ...comment, thread: thread(comment) })) },
+    approved: approved ? { submission_id: approved.submission_id, revision: approved.revision,
+      attestation: await submissionAttestation(db, approved.submission_id) } : null,
   };
 }
 

@@ -69,6 +69,9 @@ printf '%s\n' "$response" | jq -r '
   else
   "Review for \(.request_id[0:8]) returned at revision \(.revision)",
   "Current status \(.status) at revision \(.lifecycle_revision), custody generation \(.responsibility.custody_generation)",
+  (.attestation | if .state == "signed" then "Signed by the approval key \(.fingerprint)"
+    elif .state == "unattested" then "Unattested (\(.reason)): not proof the user submitted it"
+    else "Invalid attestation: \(.reason | safe)" end),
   (if .delivered then empty else "Review notice undelivered" end),
   (.reason // empty | safe),
   (if .change_edit then "Change edit \(.change_edit.commit_sha)", "Git ref \(.change_edit.ref)",
