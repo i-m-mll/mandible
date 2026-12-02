@@ -1,7 +1,9 @@
 // @vitest-environment jsdom
 import { bindTestInstanceCatalog } from './helpers/instance-operation-fixtures';
+import { operationCatalogFixture } from './helpers/operation-catalog-fixture';
+import { bindOperationCatalog } from '../ui/src/api';
 import { render, mainInstance } from './helpers/ui-workspace-fixture';
-import { screen, fireEvent, waitFor, act } from './helpers/dom.js';
+import { screen, fireEvent, waitFor, act, within } from './helpers/dom.js';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { createElement } from 'react';
 
@@ -287,4 +289,53 @@ it('opens the remove dialog on the overview from the sidebar heading menu', asyn
   await waitFor(() => expect(new URLSearchParams(window.location.search).get('branch')).toBeNull());
   fireEvent.click(await screen.findByRole('button', { name: 'Remove' }));
   await waitFor(() => expect(fetchMock.mock.calls.some(([url, init]) => url === '/api/repos/r1' && init?.method === 'DELETE')).toBe(true));
+});
+
+it('saves protected branches through a signed request, keeping the dialog open on a refusal', async () => {
+  const catalog = operationCatalogFixture(mainInstance) as { routes: Array<{ method: string; path: string; effects: string[] | null }> };
+  const route = { method: 'PUT', path: '/api/projects/:ref/protected-branches', effects: ['ledger:write'] };
+  if (!catalog.routes.some((entry) => entry.method === route.method && entry.path === route.path)) {
+    expect(bindOperationCatalog(mainInstance, { ...catalog, routes: [...catalog.routes, route] })).toBe(true);
+  }
+  const repos = [repoFixture('r1', 'Repo One')];
+  const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } });
+  const signatures: Array<(response: Response) => void> = [];
+  const puts: unknown[] = [];
+  vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = String(input);
+    if (url === '/api/projects/r1/protected-branches' && init?.method === 'PUT') {
+      puts.push(JSON.parse(String(init.body)));
+      return new Promise<Response>((resolve) => signatures.push(resolve));
+    }
+    if (url === '/api/projects/r1/protected-branches') return json({ branches: ['main', 'release'] });
+    if (/\/compare\?|\/commits/.test(url)) return json({}, 404);
+    return json(url === '/api/repos' ? repos : []);
+  }));
+  window.history.replaceState(null, '', '/projects?repo=r1');
+  render(createElement(RoutedProjectsView, {
+    repos, branchesByRepo: { r1: [branchFixture('main'), branchFixture('develop')] }, instance: mainInstance, onRescan: () => undefined,
+  }));
+  fireEvent.click(screen.getByRole('button', { name: 'Project actions' }));
+  fireEvent.click(screen.getByRole('menuitem', { name: /Protected branches/ }));
+  const dialog = await screen.findByRole('dialog');
+  const release = await within(dialog).findByRole('checkbox', { name: 'release' });
+  fireEvent.click(release);
+  fireEvent.change(within(dialog).getByRole('combobox', { name: 'Branch to protect' }), { target: { value: 'develop' } });
+  fireEvent.keyDown(within(dialog).getByRole('combobox', { name: 'Branch to protect' }), { key: 'Enter' });
+  const save = within(dialog).getByRole('button', { name: /Save/ });
+  fireEvent.click(save);
+
+  await waitFor(() => expect(signatures).toHaveLength(1));
+  expect(puts[0]).toEqual({ branches: ['develop', 'main'] });
+  expect((within(dialog).getByRole('checkbox', { name: 'main' }) as HTMLInputElement).disabled).toBe(true);
+  expect((within(dialog).getAllByRole('button').find((button) => button.getAttribute('type') === 'submit') as HTMLButtonElement).disabled).toBe(true);
+  await act(async () => signatures[0](json({ error: 'The operator declined.', code: 'operator_signature_declined' }, 409)));
+  await waitFor(() => expect(dialog.textContent).toContain('The operator declined.'));
+  expect(screen.getByRole('dialog')).toBe(dialog);
+
+  fireEvent.click(within(dialog).getByRole('button', { name: /Save/ }));
+  await waitFor(() => expect(signatures).toHaveLength(2));
+  expect(puts[1]).toEqual({ branches: ['develop', 'main'] });
+  await act(async () => signatures[1](json({ branches: ['develop', 'main'] })));
+  await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
 });

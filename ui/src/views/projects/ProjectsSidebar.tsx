@@ -119,10 +119,9 @@ export function ProjectsSidebar(props: ProjectsSidebarProps): JSX.Element {
   const projectMenu = (repo: Repo): MandibleCommand[] => {
     const commands = projectCommands({
       repo, instance, actions,
-      rename: () => props.onProjectDialog(repo.id, 'rename'),
-      remove: () => props.onProjectDialog(repo.id, 'remove'),
+      openDialog: (dialog) => props.onProjectDialog(repo.id, dialog),
     });
-    return [commands.push, commands.rename, commands.exclude, commands.rescan, commands.remove];
+    return [commands.push, commands.rename, commands.protect, commands.exclude, commands.rescan, commands.remove];
   };
 
   return (

@@ -38,9 +38,7 @@ export function ProjectHeader({ repo, branches, push, actions, instance, onDialo
 }): JSX.Element {
   const title = repoTitle(repo);
   const commands = projectCommands({
-    repo, instance, actions,
-    rename: () => onDialog('rename'),
-    remove: () => onDialog('remove'),
+    repo, instance, actions, openDialog: onDialog,
   });
   const progress = push.repoProgress.get(repo.id);
   const pushDisabled = !commands.push.enabled || push.active || progress === 'pushing';
@@ -55,7 +53,7 @@ export function ProjectHeader({ repo, branches, push, actions, instance, onDialo
       ) : title}
       titleTooltip={title}
       menuLabel="Project actions"
-      menu={<ProjectMenu commands={[commands.rename, commands.exclude, commands.rescan, commands.remove]} />}
+      menu={<ProjectMenu commands={[commands.rename, commands.protect, commands.exclude, commands.rescan, commands.remove]} />}
       metadata={(
         <>
           {metadata}

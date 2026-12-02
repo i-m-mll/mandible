@@ -44,9 +44,3 @@ export function normalizeQuietHours(value: string): string | null {
   return trimmed;
 }
 
-export function normalizeProtectedBranches(value: string): string | null {
-  if (!value.trim()) return '';
-  const branches = value.split(',').map((branch) => branch.trim());
-  if (branches.some((branch) => !branch || branch.includes('\n') || branch.includes('\r'))) return null;
-  return branches.join(', ');
-}
