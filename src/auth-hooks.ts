@@ -123,6 +123,7 @@ export const AUTH_HOOK_MAX_ATTEMPTS = 3;
 const MAX_PERSISTED_OUTPUT_CHARS = 64 * 1024;
 
 import { authHookTimeoutMs } from "./auth-hook-timeout.js";
+import { withRequestEnvNames } from "./request-env.js";
 export { authHookTimeoutMs };
 
 // --- Execution environment contract (issue 27241e6) ---------------------------
@@ -194,6 +195,8 @@ export interface AuthHookEnvContext {
   attempt: number;
   execution_id: string;
   command_digest: string;
+  /** The attempt's recorded `started_at`, in epoch milliseconds. */
+  started_at: number;
 }
 
 /**
@@ -245,7 +248,8 @@ export function buildAuthHookEnv(
   env.MANDIBLE_HOOK_ATTEMPT = String(context.attempt);
   env.MANDIBLE_HOOK_EXECUTION_ID = context.execution_id;
   env.MANDIBLE_HOOK_COMMAND_DIGEST = context.command_digest;
-  return env;
+  env.MANDIBLE_HOOK_STARTED_AT = String(context.started_at);
+  return withRequestEnvNames(env);
 }
 
 export function authHookCommandDigest(command: string): string {
@@ -985,6 +989,7 @@ export class AuthHookManager {
       for (const hook of hooks) {
         results.push(await this.spawnHook(hook.id, hook.label, hook.command, request, {
           attempt: 1,
+          startedAt: Date.now(),
           executionId: `ephemeral:${hook.id}`,
           onOutput,
         }));
@@ -1058,6 +1063,7 @@ export class AuthHookManager {
 
     const result = await this.spawnHook(run.hook_id, run.hook_label, run.command, request, {
       attempt,
+      startedAt,
       executionId: run.id,
       commandDigest: run.command_digest,
       onOutput,
@@ -1106,6 +1112,7 @@ export class AuthHookManager {
     request: AuthRequest,
     options: {
       attempt: number;
+      startedAt: number;
       executionId: string;
       commandDigest?: string;
       onOutput?: (hookLabel: string, text: string) => void;
@@ -1122,6 +1129,7 @@ export class AuthHookManager {
         attempt: options.attempt,
         execution_id: options.executionId,
         command_digest: options.commandDigest ?? authHookCommandDigest(command),
+        started_at: options.startedAt,
       },
       { db: this.db },
     );

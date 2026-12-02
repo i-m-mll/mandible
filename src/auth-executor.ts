@@ -2,6 +2,7 @@ import { spawn } from "node:child_process";
 import { fileURLToPath } from "node:url";
 
 import { ProcessGroupSupervisor } from "../scripts/process-group-supervisor.mjs";
+import { withRequestEnvNames } from "./request-env.js";
 
 import type { AuthOutputChunk } from "./types.js";
 
@@ -75,6 +76,7 @@ export async function executeAuthCommand(
 
   const childEnv = { ...cleanEnvForAuth(process.env), ...(options.env ?? {}) };
   childEnv.MANDIBLE_AUTH_REQUEST_ID = options.request_id;
+  withRequestEnvNames(childEnv);
   const executable = options.mandibleArgs
     ? fileURLToPath(new URL("../bin/mandible", import.meta.url)) : "bash";
   const args = options.mandibleArgs ? [...options.mandibleArgs] : ["-c", options.command];
