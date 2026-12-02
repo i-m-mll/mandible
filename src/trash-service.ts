@@ -966,7 +966,7 @@ type RemovalPlan = { branch: string; originalOid: string; evidence: TrashCreateO
 /** What the removal will act on. Every refusal that can be known without changing anything is made here. */
 async function planRemoval(db: Db, input: TrashCreateInput, project: RegistryProject, checkout: RegistryCheckout): Promise<RemovalPlan> {
   const branch = await validateBranch(checkout.root, input.branch);
-  if (protectedBranchNames(db, checkout.default_branch).has(branch)) {
+  if (branch === checkout.default_branch || protectedBranchNames(db, project.id).has(branch)) {
     throw new TrashServiceError(`refusing to trash protected/default branch: ${branch}`, "protected_branch", 409);
   }
   const originalOid = await branchOid(checkout.root, branch);

@@ -10,10 +10,11 @@ import { promisify } from "util";
 import { parse as parseToml } from "smol-toml";
 import { getDaemonLogger } from "./daemon-log.js";
 import { getDb, type Db } from "./db.js";
-import { DEFAULT_PROTECTED_BRANCHES_SETTING, parseProtectedBranchSetting, readProtectedBranchSetting } from "./protected-branches.js";
+import { protectedBranchNames } from "./protected-branches.js";
 import { ensureMandibleConfigFile } from "./platform-paths.js";
 import { broadcast, type SseEvent } from "./sse.js";
 import { canonicalizeCheckoutWorkRepoId } from "./ledger/projects.js";
+import { recordObservedDefaultBranches } from "./ledger/project-registry.js";
 import { isPreservedAppWorktreePath } from "./worktree-preservation.js";
 import {
   isAtOrUnder,
@@ -83,7 +84,7 @@ export function deriveReapingSafety(
     "worktree_inventory_known" | "worktree_status_known" | "default_comparison_known">,
   context: { protectedBranches?: Iterable<string>; projectIds?: string[] } = {},
 ): ReapingSafety {
-  const protectedSet = new Set(context.protectedBranches ?? ["main", "develop"]);
+  const protectedSet = new Set(context.protectedBranches ?? []);
   const projectIds = [...new Set(context.projectIds ?? [])];
   const inventoryKnown = branch.worktree_inventory_known === true;
   const statusKnown = branch.worktree_status_known === true;
@@ -993,13 +994,13 @@ export class RepoScanner {
       .prepare(`SELECT ${BRANCH_COLUMNS.join(", ")} FROM branches WHERE repo_root = ? ORDER BY branch ASC`)
       .all(repoRoot) as Array<Record<string, unknown>>;
 
-    let configuredProtected = parseProtectedBranchSetting(DEFAULT_PROTECTED_BRANCHES_SETTING);
+    let configuredProtected = new Set<string>();
     let projectIds: string[] = [];
     try {
-      configuredProtected = readProtectedBranchSetting(this.db);
       projectIds = (this.db.prepare(
         "SELECT DISTINCT project_id FROM ledger_project_checkouts WHERE root = ? ORDER BY project_id",
       ).all(repoRoot) as Array<{ project_id: string }>).map((row) => row.project_id);
+      configuredProtected = new Set(projectIds.flatMap((projectId) => [...protectedBranchNames(this.db, projectId)]));
     } catch {
       // Minimal scanner test doubles may not carry the canonical registry.
       // Missing identity remains an explicit fail-closed blocker below.
@@ -1889,6 +1890,8 @@ export class RepoScanner {
         now,
       });
     }
+
+    if (!this.stopped) recordObservedDefaultBranches(this.db, this.repoInfos.filter((repo) => repo.exists));
 
     // Mark repos not in current candidate list as non-existent
     if (sortedRoots.length > 0) {

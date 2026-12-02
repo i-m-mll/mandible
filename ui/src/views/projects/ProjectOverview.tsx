@@ -15,6 +15,7 @@ import { formatRelativeTime } from '../../lib/format';
 import { BRANCH_DECLARATION, fieldValueLabel } from '../../types/entity-metadata';
 import { auditEntryLabel, type BranchAuditState, useBranchAudit } from './useBranchAudit';
 import { ProjectHeader } from './ProjectHeader';
+import { ProtectedBranchesDialog } from './ProtectedBranchesDialog';
 import type { ProjectDialogKind } from './projects-commands';
 import type { BranchLinks } from './projects-links';
 import {
@@ -74,7 +75,9 @@ export function ProjectOverview(props: ProjectOverviewProps): JSX.Element {
       notice={<AuditNotice audit={audit} />}
       overlays={(
         <>
-          {dialog ? (
+          {dialog === 'protect' ? (
+            <ProtectedBranchesDialog repo={repo} branches={props.branches} onClose={() => onDialog(null)} />
+          ) : dialog ? (
             <ProjectDialogModal
               key={dialog}
               kind={dialog}
@@ -180,7 +183,7 @@ function TrashAllModal({ entries, onClose, onConfirm }: {
 }
 
 function ProjectDialogModal({ kind, title, onClose, onRename, onRemove }: {
-  kind: ProjectDialogKind;
+  kind: Exclude<ProjectDialogKind, 'protect'>;
   title: string;
   onClose(): void;
   onRename(name: string): Promise<ProjectsActionResult>;
@@ -227,7 +230,7 @@ function ProjectDialogModal({ kind, title, onClose, onRename, onRemove }: {
             onChange={(event) => { setValue(event.target.value); setError(null); }}
           />
         ) : null}
-        {error ? <DetailPaneNotice severity="error" density="compact">{error}</DetailPaneNotice> : null}
+        {error ? <DetailPaneNotice severity="error" density="compact" placement="inline">{error}</DetailPaneNotice> : null}
         <div className="projects-overview__dialog-actions">
           <button type="button" className="btn btn--xs btn--ghost" disabled={busy} onClick={onClose}>Cancel</button>
           <button

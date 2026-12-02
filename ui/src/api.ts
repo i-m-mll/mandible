@@ -1092,6 +1092,28 @@ export type OperatorSigningKeyStatus = {
   trust_changes: OperatorTrustChange[];
 };
 
+function protectedBranchesPath(projectRef: string): string {
+  return `/api/projects/${encodeURIComponent(projectRef)}/protected-branches`;
+}
+
+function parseProtectedBranches(payload: unknown): string[] {
+  const branches = (payload as { branches?: unknown } | null)?.branches;
+  if (!Array.isArray(branches) || branches.some((branch) => typeof branch !== 'string')) {
+    throw new Error('Invalid protected branches response.');
+  }
+  return branches as string[];
+}
+
+/** The branches of a project that only signed merges may move. */
+export async function getProtectedBranches(projectRef: string): Promise<string[]> {
+  return parseProtectedBranches(await parseMaybeJson(await apiGet(protectedBranchesPath(projectRef))));
+}
+
+/** Replace a project's protected branches; the daemon holds the request open until the operator signs it. */
+export async function setProtectedBranches(projectRef: string, branches: readonly string[]): Promise<string[]> {
+  return parseProtectedBranches(await parseMaybeJson(await apiPut(protectedBranchesPath(projectRef), { branches })));
+}
+
 export async function getOperatorSigningKeyStatus(): Promise<OperatorSigningKeyStatus> {
   const response = await apiGet('/api/users/operator/signing-key');
   return (await parseMaybeJson(response)) as OperatorSigningKeyStatus;

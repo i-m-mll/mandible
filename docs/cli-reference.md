@@ -71,6 +71,7 @@ mandible auth deliver <branch> --title <text> (--message T | --message-file F) -
 mandible auth merge <branch> [opts]    # executes the merge; invoked by daemon
 mandible commit -m <message>    # operator only; commits the staged changes to the protected branch with one touch
 mandible commit-message check (-m <message> | -F <file>|-)    # exit 0 valid, 1 refused (reason on stderr), 2 usage; no daemon
+mandible git-guard check <branch>    # exit 0 protected in this repository's project, 1 not, 2 cannot tell; reads the guard projection, no daemon
 
 ## LEDGER MECHANISM CLIENT
 source cli/ledger-client.sh

@@ -9,6 +9,7 @@ import fs from "node:fs";
 import path from "node:path";
 import type { Db } from "../db.js";
 import { notifyProtectionInputsChanged } from "../protection-inputs.js";
+import { protectedBranchNames } from "../protected-branches.js";
 import { tableExists } from "../db-introspection.js";
 import { createLedgerId } from "./ids.js";
 import { deriveProjectKeyBase, dedupeProjectKey, slugifyProjectKey } from "./project-key.js";
@@ -46,6 +47,8 @@ export interface RegistryProject {
   created_at: number;
   updated_at: number;
   checkouts: RegistryCheckout[];
+  /** Issue c98cd80 — the branches this project protects, sorted. */
+  protected_branches: string[];
   open_issue_count: number;
   closed_issue_count: number;
   issue_count: number;
@@ -144,6 +147,7 @@ function toRegistryProject(db: Db, row: ProjectRow): RegistryProject {
     created_at: row.created_at,
     updated_at: row.updated_at,
     checkouts: mapCheckouts(db, row.id),
+    protected_branches: tableExists(db, "project_protected_branches") ? [...protectedBranchNames(db, row.id)] : [],
     open_issue_count: counts.open,
     closed_issue_count: counts.closed,
     issue_count: counts.open + counts.closed,
@@ -654,16 +658,23 @@ export interface AddOrUpdateCheckoutInput {
 }
 
 /**
- * The change to a registered checkout's default branch that writing
- * `input` would make, or null. A checkout's default branch is protected, so
- * this change is a change to what the gate covers.
+ * Record the default branch the repo scanner observed for checkouts that have
+ * none, such as one registered before its first commit. A recorded default
+ * branch is left as it is.
  */
-export function checkoutDefaultBranchChange(db: Db, input: AddOrUpdateCheckoutInput): { root: string; from: string; to: string } | null {
-  const trimmedRoot = input.root?.trim() ?? "";
-  if (!trimmedRoot || input.default_branch === undefined) return null;
-  const root = path.resolve(trimmedRoot);
-  const existing = db.prepare("SELECT default_branch FROM ledger_project_checkouts WHERE root = ?").get(root) as { default_branch: string } | undefined;
-  return existing && existing.default_branch !== input.default_branch ? { root, from: existing.default_branch, to: input.default_branch } : null;
+export function recordObservedDefaultBranches(db: Db, observed: ReadonlyArray<{ root: string; default_branch: string }>, now = Date.now()): void {
+  const select = db.prepare("SELECT id, project_id FROM ledger_project_checkouts WHERE root = ? AND default_branch = ''");
+  for (const { root, default_branch: branch } of observed) {
+    if (!branch) continue;
+    const checkout = select.get(root) as { id: string; project_id: string } | undefined;
+    if (!checkout) continue;
+    mutateLedgerRecord(db, {
+      entity_type: "checkout",
+      entity_id: checkout.id,
+      project_id: checkout.project_id,
+      snapshot: () => db.prepare("SELECT id, project_id, work_repo_id, root, name, default_branch, remote_url FROM ledger_project_checkouts WHERE id = ?").get(checkout.id) ?? null,
+    }, () => db.prepare("UPDATE ledger_project_checkouts SET default_branch = ?, updated_at = ? WHERE id = ? AND default_branch = ''").run(branch, now, checkout.id));
+  }
 }
 
 /** Intentionally register or update a checkout for a project. */
@@ -717,9 +728,7 @@ export function addOrUpdateCheckout(
         now,
         existing.id,
       );
-      if ((input.default_branch ?? existing.default_branch) !== existing.default_branch) {
-        db.afterCommit(() => notifyProtectionInputsChanged("checkout:default_branch"));
-      }
+      if (existing.project_id !== project.id) db.afterCommit(() => notifyProtectionInputsChanged("checkout:project"));
     } else {
       const id = checkoutId;
       db.prepare(
@@ -1122,6 +1131,14 @@ function executeMerge(db: Db, plan: MergePlan, repositories: ProjectRepositoryOb
             snapshot: () => db.prepare("SELECT * FROM ledger_project_checkouts WHERE id=?").get(id) ?? null,
           }, () => db.prepare("UPDATE ledger_project_checkouts SET project_id=? WHERE id=?").run(targetId, id));
           if (checkouts.length) db.afterCommit(() => notifyProtectionInputsChanged("checkout:project-merge"));
+          break;
+        }
+        case "protection": {
+          // The merged project protects every branch either project protected.
+          db.prepare(`INSERT OR IGNORE INTO project_protected_branches (project_id, branch, created_at)
+            SELECT ?, branch, created_at FROM project_protected_branches WHERE project_id=?`).run(targetId, sourceId);
+          const moved = db.prepare("DELETE FROM project_protected_branches WHERE project_id=?").run(sourceId).changes;
+          if (moved) db.afterCommit(() => notifyProtectionInputsChanged("project:protected_branches"));
           break;
         }
       }

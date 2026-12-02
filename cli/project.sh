@@ -9,6 +9,8 @@
 #   POST /api/projects/<ref>/checkouts   add-checkout
 #   POST /api/projects/checkouts         update-checkout (by root)
 #   POST /api/projects/checkouts/relocate relocate-checkout
+#   GET  /api/projects/<ref>/protected-branches  protect, unprotect (current set)
+#   PUT  /api/projects/<ref>/protected-branches  protect, unprotect (full resulting set)
 #   GET  /api/projects/audit             audit
 #   POST /api/projects/repair            repair
 source "$(cd "$(dirname "${BASH_SOURCE[0]:-$0}")" && pwd -P)/command-syntax.sh"
@@ -80,7 +82,7 @@ cmd_show() {
   rm -f "$tmp_response"
   if [[ "$status_code" =~ ^2 ]]; then
     emit "$response" "$json" \
-      '.project | "key: \(.project_key)\ndisplay: \(.display_name)\nremote: \(.remote_identity // "-")\nnamespace: \(.namespace_policy // "-")\nopen: \(.open_issue_count) closed: \(.closed_issue_count)\ncheckouts:\n\([.checkouts[]? | "  \(.root) (\(.work_repo_id // "-"))"] | join("\n"))"'
+      '"key: \(.project.project_key)\ndisplay: \(.project.display_name)\nremote: \(.project.remote_identity // "-")\nnamespace: \(.project.namespace_policy // "-")\nopen: \(.project.open_issue_count) closed: \(.project.closed_issue_count)\nprotected: \(if (.project.protected_branches | length) == 0 then "-" else .project.protected_branches | join(", ") end)\ncheckouts:\n\([.project.checkouts[]? | "  \(.root) (\(.work_repo_id // "-"))"] | join("\n"))"'
   else
     local errmsg suggestions
     errmsg=$(printf '%s' "$response" | jq -r '.error // "not found"')
@@ -121,6 +123,46 @@ cmd_add() {
   elif (( json )); then
     printf '%s\n' "$response" | jq .
   fi
+}
+
+protected_branches_path() {
+  printf '/api/projects/%s/protected-branches' "$(urlencode "$1")"
+}
+
+# The daemon stores the whole set, so each change is a read followed by a PUT
+# of the resulting set. An unchanged set is not sent: every PUT asks the
+# operator to sign.
+cmd_protection() {
+  local operation="$1"; shift
+  local ref="" branches="" json=0 binding
+  binding=$(mandible_bind_arguments "project.$operation" '{"ref":{"position":0},"branches":{"rest":1,"json":true},"json":{"option":"json","constant":"1"}}' "$@") || return $?
+  eval "$binding"
+  [[ -n "$ref" && "$branches" != "[]" ]] || die "Usage: $(mandible_command_syntax "project.$operation")" 2
+  require_tools
+  local request_path current next
+  request_path=$(protected_branches_path "$ref")
+  current=$(api_get "$request_path") || die "${RED}Failed to read protected branches of ${ref}.${RESET}" 1
+  next=$(jq -c --argjson change "$branches" --arg operation "$operation" \
+    '.branches as $current | {branches: (if $operation == "protect" then $current + $change else $current - $change end | unique)}' <<<"$current")
+  if [[ "$(jq -c '.branches | sort' <<<"$current")" == "$(jq -c '.branches' <<<"$next")" ]]; then
+    emit "$current" "$json" '"unchanged: \(if (.branches | length) == 0 then "-" else .branches | join(", ") end)"'
+    return 0
+  fi
+  local tmp_response status_code response
+  tmp_response=$(mktemp)
+  status_code=$(api_send_capture PUT "$request_path" "$next" "$tmp_response")
+  response=$(cat "$tmp_response")
+  rm -f "$tmp_response"
+  if [[ "$status_code" =~ ^2 ]]; then
+    emit "$response" "$json" '"protected: \(if (.branches | length) == 0 then "-" else .branches | join(", ") end)"'
+    return 0
+  fi
+  if (( json )); then
+    printf '%s\n' "$response" | jq .
+  else
+    err "${RED}Error: $(printf '%s' "$response" | jq -r '.error // .message // "protected branch change refused"')${RESET}"
+  fi
+  exit 1
 }
 
 cmd_historical_root() {
@@ -308,6 +350,8 @@ case "$cmd" in
   update-checkout) cmd_update_checkout "$@" ;;
   relocate-checkout) cmd_relocate_checkout "$@" ;;
   historical-root) cmd_historical_root "$@" ;;
+  protect)         cmd_protection protect "$@" ;;
+  unprotect)       cmd_protection unprotect "$@" ;;
   audit)           cmd_audit "$@" ;;
   repair)          cmd_repair "$@" ;;
   *) die "Unknown project subcommand: $cmd" 2 ;;

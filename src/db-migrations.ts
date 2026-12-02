@@ -81,6 +81,8 @@ import { PROTECTED_BASE_AUDIT_SCHEMA_SQL } from "./protected-base-audit-schema.j
 import { ISSUE_SEARCH_SCHEMA_SQL } from "./ledger/issue-search.js";
 import { DOTFILES_INSTRUCTION_HOOK_MIGRATION_SQL } from "./dotfiles-instruction-hook.js";
 import { OPERATOR_SIGNING_CUSTODY_MIGRATION_SQL, TOUCH_ID_ONLY_OPERATOR_MIGRATION_SQL } from "./operator-signing/schema.js";
+import { PROJECT_PROTECTED_BRANCHES_SCHEMA_SQL } from "./protected-branches.js";
+import { seedProtectionFromCompletedMerges } from "./protection-seed.js";
 
 const SCHEMA_VERSION_KEY = "schema_version";
 
@@ -2607,6 +2609,11 @@ export const MIGRATIONS: readonly Migration[] = [
     `UPDATE notifications SET basis = replace(basis, ':kept:preview_running"', ':kept:preview_in_use"')
        WHERE instr(basis, ':kept:preview_running"') > 0`,
   ] },
+  // Issue c98cd80 — protection is a per-project set; the global setting and default-branch rule retire.
+  { version: 274, name: "project_protected_branches", statements: [
+    ...PROJECT_PROTECTED_BRANCHES_SCHEMA_SQL,
+    "DELETE FROM settings WHERE key = 'protected_branches'",
+  ], apply: (db) => { seedProtectionFromCompletedMerges(db); } },
 ];
 
 /**

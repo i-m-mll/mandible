@@ -13,7 +13,6 @@ Get all settings as a key-value object.
 ```json
 {
   "theme": "dark",
-  "protected_branches": "main,develop",
   "backup.enabled": "true",
   "backup.interval_hours": "6",
   "backup.destination": "/Users/user/.mandible/backups/mandible-metadata.sql"
@@ -74,7 +73,6 @@ curl -X PUT http://localhost:19420/api/settings/theme \
 | `theme` | — | UI theme |
 | `prompt` | — | Shell prompt style |
 | `multiplexer` | — | Preferred multiplexer |
-| `protected_branches` | `main,develop` | Comma-separated list of protected branches |
 | `backup.enabled` | `true` | Enable scheduled backups |
 | `backup.interval_hours` | `6` | Hours between backups |
 | `backup.destination` | Mandible data directory | Metadata backup output file |

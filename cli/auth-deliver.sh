@@ -49,7 +49,7 @@ git_common=$(git rev-parse --path-format=absolute --git-common-dir 2>/dev/null) 
 repo_root=$(dirname "$git_common")
 repo=$(basename "$repo_root")
 work_repo_id=$(printf '%s' "$repo" | sed 's/^\.*//')
-base_branch=$(detect_protected_branch)
+base_branch=$(detect_trunk_branch)
 
 request_state() {
   api_get "/api/auth/request/$(urlencode "$1")"

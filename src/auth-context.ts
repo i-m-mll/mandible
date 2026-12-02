@@ -4,11 +4,7 @@ import os from "node:os";
 import path from "node:path";
 
 import type { Db } from "./db.js";
-import {
-  DEFAULT_PROTECTED_BRANCHES_SETTING,
-  parseProtectedBranchSetting,
-  readProtectedBranchSetting,
-} from "./protected-branches.js";
+import { protectedBranchNames } from "./protected-branches.js";
 import { collectAuthMergeReview } from "./auth-change-report.js";
 import type { AuthChangeReport } from "./contracts.js";
 
@@ -707,22 +703,32 @@ function findRegisteredRepo(
   return null;
 }
 
-function validateProtectedBaseBranch(
-  db: Db,
-  repo: { root: string; defaultBranch: string | null },
-  baseBranch: string
-): void {
-  let names: string[];
-  try {
-    names = readProtectedBranchSetting(db);
-  } catch {
-    names = parseProtectedBranchSetting(DEFAULT_PROTECTED_BRANCHES_SETTING);
-  }
-  const protectedBranches = new Set(names);
-  if (repo.defaultBranch) protectedBranches.add(repo.defaultBranch);
-  if (!protectedBranches.has(baseBranch)) {
+/**
+ * Issue c98cd80 — the branches a merge request into this registered
+ * repository may target: its project's protected branches and its checkout's
+ * default branch. Null when no checkout of a project has this root.
+ */
+export function mergeBaseBranches(db: Db, repoRoot: string): { protectedBranches: Set<string>; defaultBranch: string | null } | null {
+  const normalized = normalizeExistingPath(repoRoot) ?? path.resolve(repoRoot);
+  const rows = db.prepare("SELECT root, project_id, default_branch FROM ledger_project_checkouts").all() as Array<{ root: string; project_id: string; default_branch: string }>;
+  const checkout = rows.find((row) => row.root === normalized) ?? rows.find((row) => normalizeExistingPath(row.root) === normalized);
+  if (!checkout) return null;
+  return { protectedBranches: protectedBranchNames(db, checkout.project_id), defaultBranch: checkout.default_branch.trim() || null };
+}
+
+/** The base a merge request names none for: the checkout's default branch, else the project's only protected branch. */
+export function defaultMergeBase(db: Db, repoRoot: string): string | null {
+  const bases = mergeBaseBranches(db, repoRoot);
+  if (!bases) return null;
+  if (bases.defaultBranch) return bases.defaultBranch;
+  return bases.protectedBranches.size === 1 ? [...bases.protectedBranches][0]! : null;
+}
+
+function validateProtectedBaseBranch(db: Db, repo: { root: string }, baseBranch: string): void {
+  const bases = mergeBaseBranches(db, repo.root);
+  if (!bases?.protectedBranches.has(baseBranch) && bases?.defaultBranch !== baseBranch) {
     throw new AuthExecutionContextError(
-      `Invalid 'base_branch' for auth merge execution context: ${baseBranch} is not a protected/default branch for ${repo.root}.`
+      `Invalid 'base_branch' for auth merge execution context: ${baseBranch} is neither protected in this project nor the default branch of ${repo.root}.`
     );
   }
 }

@@ -759,6 +759,7 @@ describe("work-unit resolution on merge", () => {
     const db = createMigratedDb();
     const repo = createAuthCheckRepo();
     commitOnBranch(repo, "integration/reused", { "first.txt": "first\n" });
+    const firstHead = git(repo, ["rev-parse", "integration/reused"]);
     registerWorkRepo(db, repo);
     const submitWave = async (queue: AuthQueue, title: string) => (await queue.submit({ ...AUTH_MERGE_REVIEW,
       type: "merge",
@@ -780,7 +781,8 @@ describe("work-unit resolution on merge", () => {
     await queue.drainFinalizers();
     (await queue.dispose());
 
-    git(repo, ["checkout", "integration/reused"]);
+    // The first merge's finalizer removes the merged branch; the second wave reuses its name.
+    git(repo, ["checkout", "-B", "integration/reused", firstHead]);
     writeFile(repo, "second.txt", "second\n");
     git(repo, ["add", "second.txt"]);
     git(repo, ["commit", "-m", "second wave"]);

@@ -10,7 +10,7 @@ These need one Touch ID match each:
 
 - A merge into a protected branch. The approval key signs the merge commit itself, so the protected history is checkable with stock `git verify-commit` against the approval key, and GitHub shows it as Verified if the key is registered there as a Signing key.
 - A direct commit to a protected branch with `mandible commit` (see [Committing directly](#committing-directly)). The approval key signs that commit in the same way.
-- A change to whom the gate trusts or what it covers: enrolling the approval key, changing the `protected_branches` setting, and changing a registered checkout's default branch (which is protected).
+- A change to whom the gate trusts or what it covers: enrolling the approval key, and adding or removing a project's protected branch. A branch is protected exactly when its project lists it; see [Protected-branch guard](protected-branch-guard.md#what-counts-as-protected).
 
 Mandible verifies every signature against the enrolled public key before it acts. A yes/no answer from macOS LocalAuthentication is never treated as authorization, because any process running as the operator can produce the same answer.
 

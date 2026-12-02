@@ -20,6 +20,7 @@ import { ARTIFACT_SOURCE_SCHEMA_SQL } from './artifact-source-schema.js';
 import type { Db } from "./db.js";
 import { CANDIDATE_ACCEPTANCE_SCHEMA_SQL } from "./candidate-acceptance-schema.js";
 import { PROTECTED_BASE_AUDIT_SCHEMA_SQL } from "./protected-base-audit-schema.js";
+import { PROJECT_PROTECTED_BRANCHES_SCHEMA_SQL } from "./protected-branches.js";
 import { OPERATOR_TRUST_CHANGES_SCHEMA_SQL, USER_CREDENTIALS_INDEX_SQL, USER_CREDENTIALS_TABLE_SQL } from "./operator-signing/schema.js";
 import { ISSUE_SEARCH_SCHEMA_SQL } from "./ledger/issue-search.js";
 import { CURRENT_BRIEFING_OWNER_SCHEMA_SQL, TRACKED_BRIEFING_REVIEW_SCHEMA_SQL, REQUEST_NARRATIVE_CUSTODY_SQL, CANONICAL_AGENT_DISPATCH_SQL, CANONICAL_SPACE_ITEMS_SQL } from "./feedback/schema.js";
@@ -40,7 +41,7 @@ import { CONVERSATION_CURRENT_PATH_SCHEMA_SQL, CONVERSATION_SOURCE_PATH_RETIREME
  * `test/db-migration-convergence.test.ts` migrates the frozen floor-version fixture to
  * head and fails if the two representations disagree.
  */
-export const BASELINE_SCHEMA_VERSION = 273;
+export const BASELINE_SCHEMA_VERSION = 274;
 
 export const FROZEN_REQUEST_REVIEW_COLUMNS_SQL = [
   "ALTER TABLE auth_requests ADD COLUMN merge_effective_head_sha TEXT",
@@ -995,13 +996,10 @@ const HEAD_SCHEMA_STATEMENTS: readonly string[] = [
   ...SESSION_WAKES_SCHEMA_SQL,
   ...OPERATOR_TRUST_CHANGES_SCHEMA_SQL,
   SUBAGENT_SPAWN_TASKS_SCHEMA_SQL,
+  ...PROJECT_PROTECTED_BRANCHES_SCHEMA_SQL,
 ];
 
 const DEFAULT_SETTINGS: ReadonlyArray<readonly [string, string]> = [
-  [
-    "protected_branches",
-    "main,develop"
-  ],
   [
     "subagent_panes_enabled",
     "false"

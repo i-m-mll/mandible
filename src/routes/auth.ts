@@ -21,6 +21,7 @@ import { latestAuthReturnCause, listAuthExecutionAttempts } from "../auth-lifecy
 import { mergeChangeMessageRequirement, authDescriptionRequirement, commitSubjectRequirement } from "../auth-change-message.js";
 import {
   computeAuthMergeReviewMetadata,
+  defaultMergeBase,
   describeGitFailure,
   isAuthMergeCommand,
   normalizeExistingPath,
@@ -232,12 +233,12 @@ export function registerAuthRoutes(
       }
       try {
         // Issue 08a5f04 — legacy submitters (raw API clients) omit base_branch entirely; `mandible auth merge <branch>`
-        // has always meant "into the detected protected branch". Resolve that
+        // means "into the repository's merge base" (src/auth-context.ts defaultMergeBase). Resolve that
         // default here so execution-context resolution (which validates the
         // base as protected, existing, and behind the head) can run. All
         // fail-closed validation below applies to the defaulted value.
         if (!payload.base_branch && payload.cwd) {
-          payload.base_branch = detectProtectedBranch(payload.cwd) ?? undefined;
+          payload.base_branch = detectMergeBase(db, payload.cwd) ?? undefined;
         }
         const resolved = (await resolveAuthMergeExecutionContext(db, payload));
         payload.cwd = resolved.executionCwd;
@@ -1325,7 +1326,7 @@ function resolveAuthCheckPayload(db: Db, payload: AuthMergeCheckInput): AuthMerg
     resolved.cwd = registeredAuthCheckRepoRoot(db, resolved.repo);
   }
   if (resolved.cwd && !resolved.base_branch) {
-    resolved.base_branch = detectProtectedBranch(resolved.cwd);
+    resolved.base_branch = detectMergeBase(db, resolved.cwd);
   }
   return resolved;
 }
@@ -1363,17 +1364,17 @@ function registeredAuthCheckRepoRoot(db: Db, repoRef: string): string | null {
   return null;
 }
 
-function detectProtectedBranch(cwd: string): string | null {
+/** The merge base for a request that names none, from the repository `cwd` is in (src/auth-context.ts defaultMergeBase). */
+function detectMergeBase(db: Db, cwd: string): string | null {
+  let commonDir: string;
   try {
-    execFileSync("git", ["show-ref", "--verify", "--quiet", "refs/heads/develop"], {
-      cwd,
-      stdio: "ignore",
-      timeout: 5000
-    });
-    return "develop";
+    commonDir = execFileSync("git", ["rev-parse", "--path-format=absolute", "--git-common-dir"], {
+      cwd, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"], timeout: 5000,
+    }).trim();
   } catch {
-    return "main";
+    return null;
   }
+  return defaultMergeBase(db, path.dirname(commonDir));
 }
 
 // Bug: 297677f — parse a string array field (for issues)

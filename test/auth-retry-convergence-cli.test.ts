@@ -10,7 +10,7 @@ import { inlineLedgerReader } from "../src/ledger-reads/index.js";
 import { registerAuthRoutes } from "../src/routes/auth.js";
 import { Router } from "../src/server.js";
 import { getOperator } from "../src/users/store.js";
-import { AUTH_MERGE_REVIEW, approveFixtureRequest, awaitFixtureResolution, commitOnBranch, createAuthCheckRepo, git, publishFixtureExecution, waitForStatus } from "./helpers/auth-queue-fixtures.js";
+import { AUTH_MERGE_REVIEW, approveFixtureRequest, awaitFixtureResolution, commitOnBranch, createAuthCheckRepo, git, publishFixtureExecution, registerFixtureCheckout, waitForStatus } from "./helpers/auth-queue-fixtures.js";
 import { createMigratedDb } from "./helpers/ledger-fixtures.js";
 import { testRuntimeRoot } from "./helpers/runtime-isolation.js";
 
@@ -30,6 +30,7 @@ it("retries a failed hook through the CLI and real route without replaying the m
   const repo = createAuthCheckRepo();
   commitOnBranch(repo, "feature/retry", { "retry.txt": "retry\n" });
   db.prepare("INSERT INTO work_repos (id, root, name, default_branch, dir_exists, excluded) VALUES ('retry-cli', ?, 'retry-cli', 'main', 1, 0)").run(fs.realpathSync(repo));
+  registerFixtureCheckout(db, repo);
   const submitted = await queue.submit({ ...AUTH_MERGE_REVIEW, type: "merge", title: "Retry fixture",
     command: "mandible auth merge feature/retry --into main", repo: "retry-cli", cwd: repo, base_branch: "main",
     head_branch: "feature/retry", merge_head_sha: git(repo, ["rev-parse", "feature/retry"]), execution_mode: "daemon" });

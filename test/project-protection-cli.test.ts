@@ -1,0 +1,47 @@
+import { afterEach, expect, it } from "vitest";
+import { runCli, startStubDaemon, type StubDaemon } from "./helpers/cli-process.js";
+
+const route = "/api/projects/demo/protected-branches";
+let daemon: StubDaemon | undefined;
+afterEach(async () => { await daemon?.close(); daemon = undefined; });
+
+async function protectionDaemon(initial: string[], refusal?: string) {
+  let branches = initial;
+  daemon = await startStubDaemon(({ method, url, body }) => {
+    if (url !== route) return undefined;
+    if (method === "GET") return { body: { branches } };
+    if (method !== "PUT") return undefined;
+    if (refusal) return { status: 403, body: { error: refusal } };
+    branches = (body as { branches: string[] }).branches;
+    return { body: { branches } };
+  });
+  return { daemon, branches: () => branches, puts: () => daemon!.requests.filter(request => request.method === "PUT").length };
+}
+
+it("changes only the named branches and leaves the rest of the protected set in place", async () => {
+  const stub = await protectionDaemon(["develop", "main"]);
+  const protect = await runCli(["project", "protect", "demo", "release", "main"], { env: stub.daemon.env });
+  expect(protect.status, protect.stderr).toBe(0);
+  expect(stub.branches().toSorted()).toEqual(["develop", "main", "release"]);
+  const unprotect = await runCli(["project", "unprotect", "demo", "develop", "absent"], { env: stub.daemon.env });
+  expect(unprotect.status, unprotect.stderr).toBe(0);
+  expect(stub.branches().toSorted()).toEqual(["main", "release"]);
+  expect(stub.puts()).toBe(2);
+});
+
+it("does not ask the operator to sign a change that leaves the set as it is", async () => {
+  const stub = await protectionDaemon(["main"]);
+  for (const args of [["protect", "demo", "main"], ["unprotect", "demo", "develop"]]) {
+    const result = await runCli(["project", ...args], { env: stub.daemon.env });
+    expect(result.status, result.stderr).toBe(0);
+  }
+  expect(stub.puts()).toBe(0);
+});
+
+it("fails with the daemon's reason when the operator does not sign", async () => {
+  const stub = await protectionDaemon(["main"], "operator signature declined");
+  const result = await runCli(["project", "unprotect", "demo", "main"], { env: stub.daemon.env });
+  expect(result.status).not.toBe(0);
+  expect(result.stderr).toContain("operator signature declined");
+  expect(stub.branches()).toEqual(["main"]);
+});

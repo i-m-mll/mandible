@@ -19,6 +19,7 @@ import {
   writeProtectedBranchGuardProjection,
 } from "../src/protected-branch-guard.js";
 import { addCredential, createUser, revokeCredential, setupOperator } from "../src/users/store.js";
+import { replaceProtectedBranches } from "../src/protected-branches.js";
 
 // Issue 5886596 — the Git reference-transaction guard and the projection the
 // daemon writes for it. The guard runs against real repositories here, with
@@ -47,6 +48,7 @@ let agentKey: Key;
 let operatorCredentialIds: string[] = [];
 let secondCredentialId = "";
 let agentCredentialId = "";
+let projectId = "";
 
 function gitEnv(): NodeJS.ProcessEnv {
   const env: NodeJS.ProcessEnv = {
@@ -145,14 +147,11 @@ beforeEach(() => {
   gitOk(work, ["push", "-q", "origin", "main"]);
   gitOk(work, ["worktree", "add", "-q", "-b", "feature", worktree]);
 
-  addProject(db, { project_key: "guarded" });
-  addOrUpdateCheckout(db, "guarded", { root: work, default_branch: "trunk" });
+  projectId = addProject(db, { project_key: "guarded" }).id;
+  addOrUpdateCheckout(db, "guarded", { root: work, default_branch: "release" });
   addOrUpdateCheckout(db, "guarded", { root: worktree, default_branch: "" });
   addOrUpdateCheckout(db, "guarded", { root: path.join(tempDir, "missing-checkout"), default_branch: "main" });
-  db.prepare(
-    `INSERT INTO settings (key, value, updated_at) VALUES ('protected_branches', 'main', 0)
-     ON CONFLICT(key) DO UPDATE SET value = excluded.value`,
-  ).run();
+  replaceProtectedBranches(db, projectId, ["main", "trunk"]);
 });
 
 afterEach(() => {
@@ -182,7 +181,7 @@ describe("protected-branch guard projection", () => {
     const projector = startProtectedBranchGuardProjection({ db, logger: () => undefined, dir: guardDir });
     try {
       revokeCredential(db, secondCredentialId);
-      addOrUpdateCheckout(db, "guarded", { root: work, default_branch: "release" });
+      replaceProtectedBranches(db, projectId, ["main", "trunk", "release"]);
       await new Promise((resolve) => setImmediate(resolve));
       expect(fs.readFileSync(path.join(guardDir, ALLOWED_SIGNERS_FILE), "utf8")).not.toContain(secondCredentialId);
       expect(fs.readFileSync(path.join(guardDir, PROTECTED_REFS_FILE), "utf8")).toContain(
@@ -230,7 +229,26 @@ describe("protected-branch guard hook", () => {
     expect(gitOk(work, ["rev-parse", "main"])).toBe(gitOk(work, ["rev-parse", "origin/main"]));
   });
 
-  it("leaves unregistered repositories alone and warns once when the projection is missing", () => {
+  it("answers git-guard check from the projection the hook enforces", () => {
+    const check = (cwd: string, branch: string) => spawnSync(LAUNCHER, ["git-guard", "check", branch], { cwd, encoding: "utf8", env: gitEnv() }).status;
+    expect(check(worktree, "main")).toBe(0);
+    expect(check(work, "trunk")).toBe(0);
+    expect(check(work, "release")).toBe(1);
+    expect(check(tempDir, "main")).toBe(2);
+    fs.rmSync(guardDir, { recursive: true });
+    expect(check(work, "main")).toBe(2);
+  });
+
+  it("refuses the first commit of an unborn protected branch and says how to make it", () => {
+    gitOk(work, ["switch", "-q", "--orphan", "trunk"]);
+    const first = git(work, ["commit", "-q", "--allow-empty", "-m", "first"]);
+    expect(first.status).not.toBe(0);
+    expect(first.stderr).toContain("refusing to move protected branch 'trunk'");
+    expect(first.stderr).toContain("has no commits yet");
+    expect(first.stderr).not.toContain("mandible commit");
+  });
+
+  it("leaves unregistered repositories alone and allows everything silently without a projection", () => {
     const other = path.join(tempDir, "other");
     gitOk(tempDir, ["init", "-q", "-b", "main", other]);
     gitOk(other, ["config", "core.hooksPath", guardHooksDir()]);
@@ -239,8 +257,7 @@ describe("protected-branch guard hook", () => {
 
     fs.rmSync(guardDir, { recursive: true });
     const unguarded = git(work, ["commit", "-q", "--allow-empty", "-m", "before setup"]);
-    expect(unguarded.status).toBe(0);
-    expect(unguarded.stderr.split("\n").filter((line) => line.includes("no data at"))).toHaveLength(1);
+    expect(unguarded).toMatchObject({ status: 0, stderr: "" });
   });
 });
 

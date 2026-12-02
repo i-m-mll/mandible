@@ -11,7 +11,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { describe, expect, it, vi } from "vitest";
 import { AuthQueue } from "../src/auth-queue.js";
-import { commitOnBranch, createAuthCheckRepo, createMigratedDb, createNoopHookManager, git, registerWorkRepo, uniqueMissingPath, waitForStatus } from "./helpers/auth-queue-fixtures.js";
+import { commitOnBranch, createAuthCheckRepo, createMigratedDb, createNoopHookManager, git, registerFixtureCheckout, registerWorkRepo, uniqueMissingPath, waitForStatus } from "./helpers/auth-queue-fixtures.js";
 
 // Issue ded17e6 — per-repo execution chains keyed on canonical Git identity,
 // canonical work-unit / dedupe matching, and self-merge drain.
@@ -170,6 +170,7 @@ describe("AuthQueue per-repo canonical identity (ded17e6)", () => {
             `INSERT OR REPLACE INTO work_repos (id, root, name, default_branch, dir_exists, excluded)
              VALUES ('dotfiles', ?, 'dotfiles', 'main', 1, 0)`
           ).run(realRoot);
+          registerFixtureCheckout(db, repo);
         }
         db.prepare(
           `INSERT INTO branches (repo_root, branch, last_commit_hash) VALUES (?, 'feature/dot-child', ?)`

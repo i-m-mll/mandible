@@ -87,7 +87,6 @@ Object.assign(window, { runSettingsNavigationProof: async () => {
     - root.getBoundingClientRect().top - parseFloat(getComputedStyle(section('settings-conversations')).scrollMarginTop), behavior: 'instant' });
   await until('Manual scrolling did not select visible Conversations', () => atTarget('settings-conversations'));
 
-  await jump('settings-version-control');
   await jump('settings-maintenance');
   await jump('settings-backup');
   if (section('settings-backup').getBoundingClientRect().height >= root.clientHeight / 2) {

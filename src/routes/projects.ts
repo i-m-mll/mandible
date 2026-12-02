@@ -2,7 +2,6 @@ import { getDb } from "../db.js";
 import {
   addOrUpdateCheckout,
   addProject,
-  checkoutDefaultBranchChange,
   auditRegistry,
   listProjects,
   ProjectRegistryError,
@@ -20,7 +19,11 @@ import type { LedgerNamespacePolicy } from "../ledger/types.js";
 import type { ResponseLike, RouteRegistrar } from "../server.js";
 import { bodyRecord, sendJson } from "./http.js";
 import { ClientAuthzError, requireOperator } from "../client-auth/authz.js";
+import { isProtectableBranchName, protectedBranchNames, replaceProtectedBranches } from "../protected-branches.js";
+import * as z from "zod";
 import { backfillHistoricalProjectRoot, HistoricalRootRequestSchema } from '../ledger/historical-roots.js';
+
+const ProtectedBranchesSchema = z.object({ branches: z.array(z.string().refine(isProtectableBranchName)) }).strict();
 
 function optionalString(body: Record<string, unknown>, key: string): string | undefined {
   const value = body[key];
@@ -44,7 +47,7 @@ function handleError(res: ResponseLike, error: unknown): void {
     return;
   }
   if (error instanceof ProjectRegistryError) {
-    const status = error.code === "not_found" ? 404 : 400;
+    const status = error.code === "not_found" ? 404 : error.code === "ambiguous" ? 409 : 400;
     sendJson(res, status, { error: error.message, code: error.code, ...(error.detail ?? {}) });
     return;
   }
@@ -86,18 +89,15 @@ function checkoutInput(body: Record<string, unknown>, root: string): AddOrUpdate
 }
 
 export function registerProjectRoutes(router: RouteRegistrar, operatorSigning: OperatorSigningAuthority | null): void {
-  /** Write a checkout; changing a registered checkout's default branch changes what is protected, so the operator signs it. */
-  const writeCheckout = async (req: Parameters<Parameters<RouteRegistrar["post"]>[1]>[0], projectRef: string, input: AddOrUpdateCheckoutInput) => {
-    const db = getDb();
-    const change = checkoutDefaultBranchChange(db, input);
-    if (!change) return addOrUpdateCheckout(db, projectRef, input);
-    requireOperator(db, req);
-    if (!operatorSigning) throw new SignedActionRefused({ code: "signing_failed", detail: "This instance has no approval signer." });
-    const { value } = signedOrThrow(await operatorSigning.authorizeTrustChange("protected_branches",
-      { checkout_root: change.root, default_branch: { from: change.from, to: change.to } },
-      `protect ${change.to || "no default branch"} instead of ${change.from || "no default branch"} in ${change.root}`, req.signal,
-      () => addOrUpdateCheckout(db, projectRef, input)));
-    return value;
+  const writeCheckout = async (_req: unknown, projectRef: string, input: AddOrUpdateCheckoutInput) =>
+    addOrUpdateCheckout(getDb(), projectRef, input);
+  const resolveProject = (ref: string) => {
+    const resolved = resolveProjectRef(getDb(), ref);
+    if (resolved.ok) return resolved.project;
+    if (resolved.reason === "ambiguous") {
+      throw new ProjectRegistryError(`ambiguous project ref: ${ref}`, "ambiguous", { candidates: resolved.candidates ?? [] });
+    }
+    throw new ProjectRegistryError(`project not found: ${ref}`, "not_found", { suggestions: suggestProjectRefs(getDb(), ref) });
   };
   router.post('/api/projects/:ref/historical-roots',(req,res)=>{
     const parsed=HistoricalRootRequestSchema.safeParse(bodyRecord(req));
@@ -212,4 +212,47 @@ export function registerProjectRoutes(router: RouteRegistrar, operatorSigning: O
       handleError(res, error);
     }
   }, { operation: { id: "post:/api/projects/:ref/checkouts", effects: ["ledger:write"], requestSchema: null, reportingCategory: "projects" }, fileRpc: "allow" });
+
+  // Issue c98cd80 — a branch is protected exactly when its project lists it.
+  router.get("/api/projects/:ref/protected-branches", (req, res) => {
+    try {
+      const project = resolveProject(req.params.ref);
+      sendJson(res, 200, { branches: [...protectedBranchNames(getDb(), project.id)] });
+    } catch (error) {
+      handleError(res, error);
+    }
+  }, { operation: { id: "get:/api/projects/:ref/protected-branches", effects: ["ledger:read"], requestSchema: null, reportingCategory: null }, fileRpc: "allow" });
+
+  /** Replace the project's protected set. Adding and removing protection are both operator-signed trust changes. */
+  router.put("/api/projects/:ref/protected-branches", async (req, res) => {
+    try {
+      const db = getDb();
+      requireOperator(db, req);
+      const parsed = ProtectedBranchesSchema.safeParse(bodyRecord(req));
+      if (!parsed.success) {
+        sendJson(res, 400, { code: "invalid_request", error: "Expected {branches: string[]} of valid branch names." });
+        return;
+      }
+      const project = resolveProject(req.params.ref);
+      const from = [...protectedBranchNames(db, project.id)];
+      const to = [...new Set(parsed.data.branches)].sort();
+      if (from.join("\n") === to.join("\n")) {
+        sendJson(res, 200, { branches: to });
+        return;
+      }
+      if (!operatorSigning) throw new SignedActionRefused({ code: "signing_failed", detail: "This instance has no approval signer." });
+      const added = to.filter((branch) => !from.includes(branch));
+      const removed = from.filter((branch) => !to.includes(branch));
+      const reason = [
+        added.length ? `protect ${added.join(", ")}` : "",
+        removed.length ? `stop protecting ${removed.join(", ")}` : "",
+      ].filter(Boolean).join(" and ") + ` in ${project.project_key || project.display_name}`;
+      const { value } = signedOrThrow(await operatorSigning.authorizeTrustChange("protected_branches",
+        { project_id: project.id, project_key: project.project_key, from, to }, reason, req.signal,
+        () => replaceProtectedBranches(db, project.id, to)));
+      sendJson(res, 200, { branches: value });
+    } catch (error) {
+      handleError(res, error);
+    }
+  }, { operation: { id: "put:/api/projects/:ref/protected-branches", effects: ["ledger:write", "auth:credentials"], requestSchema: null, reportingCategory: "projects" }, fileRpc: "deny" });
 }

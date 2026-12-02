@@ -1,7 +1,7 @@
 /**
  * Change signal for the inputs that decide who may move a protected branch:
- * the `protected_branches` setting, registered checkouts and their default
- * branches, the operator identity, and the operator's signing credentials.
+ * each project's protected branches, which project each checkout belongs to,
+ * the operator identity, and the operator's signing credentials.
  *
  * Writers call `notifyProtectionInputsChanged` after a change. Listeners are
  * registered only by the production daemon, so library callers such as the

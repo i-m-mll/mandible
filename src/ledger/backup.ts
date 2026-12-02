@@ -8,6 +8,7 @@ import { ISSUE_SEARCH_SCHEMA_SQL } from "./issue-search.js";
 const LEDGER_BACKUP_TABLES = [
   "ledger_projects",
   "ledger_project_checkouts",
+  "project_protected_branches",
   "ledger_project_historical_roots",
   "ledger_issues",
   "ledger_issue_aliases",
