@@ -3,7 +3,7 @@ import { exactAgentRef, parseExactAgentRef, type AmbientProviderIdentity } from 
 import type { ConversationSource, WorkUnitAssignmentTarget } from "./contracts.js";
 import { readSessionAliasSources } from "./session-liveness.js";
 
-export function assignmentProvider(provider: unknown): ConversationSource | null {
+function assignmentProvider(provider: unknown): ConversationSource | null {
   if (provider === "claude" || provider === "claude_code") return "claude_code";
   return provider === "codex" || provider === "antigravity" ? provider : null;
 }

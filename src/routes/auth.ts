@@ -23,9 +23,7 @@ import {
   computeAuthMergeReviewMetadata,
   defaultMergeTarget,
   describeGitFailure,
-  isAuthMergeCommand,
   normalizeExistingPath,
-  normalizeLegacySingleSourceMergeCommand,
   probeRepoRootFromGitCommonDir,
   resolveAuthMergeExecutionContext,
 } from "../auth-context.js";
@@ -165,13 +163,6 @@ export function registerAuthRoutes(
     }
   }, { operation: { id: "post:/api/auth/check", effects: ["process:external"], requestSchema: null, reportingCategory: null }, fileRpc: "allow" });
 
-  app.post("/api/auth/request", (_req, res) => {
-    res.status(410).json({ error: "Request writes require /api/auth/v2/request and depends_on_ids; update your client." });
-  }, { operation: { id: "post:/api/auth/request", effects: [], requestSchema: null, reportingCategory: null }, fileRpc: "allow" });
-  app.put("/api/auth/request/:id", (_req, res) => {
-    res.status(410).json({ error: "Request writes require /api/auth/v2/request/:id and depends_on_ids; update your client." });
-  }, { operation: { id: "put:/api/auth/request/:id", effects: [], requestSchema: null, reportingCategory: null }, fileRpc: "allow" });
-
   app.post("/api/auth/v2/request", async (req, res) => {
     const body = readBody<Record<string, unknown>>(req);
     if (Object.hasOwn(body, "spec_content")) {
@@ -209,7 +200,7 @@ export function registerAuthRoutes(
       return;
     }
     payload.protected_root_dirty_action = dirtyAction.action;
-    const isAuthMerge = isAuthMergeCommand(payload);
+    const isAuthMerge = (payload.type ?? "merge") === "merge";
     if (isAuthMerge && !authQueue.externalEffectsAllowed) {
       res.status(403).json({
         error: "Merge request preparation is unavailable in a copied auth preview.",
@@ -255,19 +246,6 @@ export function registerAuthRoutes(
           return;
         }
         payload.merge_head_sha = resolved.headSha;
-        // Issue 08a5f04 — submission-time (never approval-time) normalization
-        // of the legacy single-source command shape: the reviewed row must
-        // already carry the canonical `mandible request land <head> --into
-        // <base>` bytes that approve-time canonical enforcement accepts.
-        // Non-matching shapes are stored as-is and refused at approval.
-        const normalizedCommand = normalizeLegacySingleSourceMergeCommand(
-          payload.command,
-          resolved.headBranch,
-          resolved.baseBranch,
-        );
-        if (normalizedCommand) {
-          payload.command = normalizedCommand;
-        }
         // Issue 7d64d8f — review metadata no longer includes a synthesized
         // commit message. A request either carries an agent-authored canonical
         // change message or carries none, in which case the merge keeps git's
@@ -714,7 +692,7 @@ export function registerAuthRoutes(
       // leave a canonical change message with its verification text. Requests
       // submitted before the rule keep every other revision path.
       const touchesMessage = result.payload.commit_message !== undefined || result.payload.canonical_message !== undefined;
-      if (touchesMessage && isAuthMergeCommand({ command: result.payload.command ?? current.command })) {
+      if (touchesMessage && (result.payload.type ?? current.type) === "merge") {
         const missingMessage = mergeChangeMessageRequirement({
           canonical_message: result.payload.canonical_message ?? current.commit_message_digest != null,
           commit_message: result.payload.commit_message !== undefined ? result.payload.commit_message : current.commit_message,

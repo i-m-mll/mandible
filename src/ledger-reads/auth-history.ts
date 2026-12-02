@@ -1,6 +1,5 @@
 import { AuthHookManager } from "../auth-hooks.js";
 import { authDependencies } from "../auth-dependency.js";
-import { isAuthMergeCommand } from "../auth-context.js";
 import { authRequestChangesBuildInputs } from "../runtime-build-scope.js";
 import { latestCandidateAcceptances, type CandidateAcceptanceRead } from "../candidate-acceptance.js";
 import type { Db } from "../db.js";
@@ -92,8 +91,8 @@ export function authHistory(db: Db, params: { limit: number; type?: string }) {
   const resolver = new AttributionReadResolver(db);
   const requests = listAuthHistorySummaries(db, params).filter(row => !params.type || row.type === params.type);
   const hooks = new AuthHookManager(db);
-  const selfUpdatingRepos = hooks.selfUpdatingRepos([...new Set(requests.filter(isAuthMergeCommand).flatMap(row => row.repo ? [row.repo] : []))]);
-  const selfUpdates = requests.filter(row => isAuthMergeCommand(row) && selfUpdatingRepos.has(row.repo ?? ""));
+  const selfUpdatingRepos = hooks.selfUpdatingRepos([...new Set(requests.filter(row => row.type === "merge").flatMap(row => row.repo ? [row.repo] : []))]);
+  const selfUpdates = requests.filter(row => row.type === "merge" && selfUpdatingRepos.has(row.repo ?? ""));
   const reports = selfUpdates.length === 0 ? [] : db.prepare(
     `SELECT id, change_report_json, frozen_change_report_json FROM auth_requests WHERE id IN (${selfUpdates.map(() => "?").join(", ")})`,
   ).all(...selfUpdates.map(row => row.id)) as Array<{ id: string; change_report_json: unknown; frozen_change_report_json: unknown }>;
@@ -122,7 +121,7 @@ export function authHistory(db: Db, params: { limit: number; type?: string }) {
       return_cause: latestAuthReturnCause(db, row.id),
       ...authAttributionReadFields(resolver, row),
     },
-    selfUpdates: isAuthMergeCommand(row) && selfUpdatingRepos.has(row.repo ?? ""),
+    selfUpdates: row.type === "merge" && selfUpdatingRepos.has(row.repo ?? ""),
     acceptance: { applies: acceptanceIds.has(row.id), latest: acceptances.get(row.id) ?? null } satisfies CandidateAcceptanceRead,
   }));
 }

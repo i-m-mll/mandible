@@ -79,11 +79,8 @@ const conversationControlSchemaSql = (includeRuntimeOptions: boolean, allowPendi
     ON conversation_control_outbox(state, updated_at)`,
 ];
 
-/** Historical v163 shape used only by the v163 migration. */
-export const CONVERSATION_CONTROL_SCHEMA_V163_SQL = conversationControlSchemaSql(false);
-
 /** Current head shape used by fresh databases. */
-export const CONVERSATION_CONTROL_SCHEMA_SQL = conversationControlSchemaSql(true, true, true);
+const CONVERSATION_CONTROL_SCHEMA_SQL = conversationControlSchemaSql(true, true, true);
 
 export const CONVERSATION_CONTROL_PENDING_IDENTITY_MIGRATION_SQL = [
   conversationControlSchemaSql(true, true)[0].replace('CREATE TABLE conversation_control_state', 'CREATE TABLE conversation_control_state_v189'),

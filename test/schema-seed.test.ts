@@ -35,7 +35,6 @@ describe('run-scoped schema fixtures', () => {
       expect(db.prepare("SELECT name FROM sqlite_master WHERE name = 'private_mutation'").get()).toBeUndefined();
       expect(db.prepare("SELECT slug FROM users WHERE slug IN ('human', 'agent')").all()).toEqual([]);
       expect(db.pragma('foreign_keys', { simple: true })).toBe(1);
-      expect(db.prepare("SELECT mandible_sha256('clone') AS hash").get().hash).toHaveLength(64);
     }
     expect(memory.pragma('busy_timeout', { simple: true })).toBe(5000);
     expect(file.pragma('busy_timeout', { simple: true })).toBe(321);

@@ -283,8 +283,6 @@ const SWEEP_TAG = "route-cost-sweep";
  * besides the snapshot database and the preview's own files is a named skip.
  */
 const WRITES: Record<string, RouteEntry> = {
-  "POST /api/auth/request": () => "retired write route; always returns 410 without effects",
-  "PUT /api/auth/request/:id": () => "retired write route; always returns 410 without effects",
   "POST /api/ledger/issues/:issueId/umbrella-adopt": (fx) => [
     post("re-adopt existing children", `/api/ledger/issues/${fx.umbrella}/umbrella-adopt`, { child_refs: fx.umbrellaChildren }),
   ],

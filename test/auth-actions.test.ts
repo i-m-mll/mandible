@@ -546,6 +546,17 @@ describe("auth request action queue persistence", () => {
 });
 
 describe("auth request action routes", () => {
+  /** A merge-ready branch whose delivery work unit the operator holds. */
+  function promotionBranch(db: Db) {
+    const { repoRoot, issue } = createLedgerIssue(db, "promo123", "promo");
+    db.prepare(
+      `INSERT INTO work_units (id, issue_id, repo_id, branch, kind, state, created_at, activated_at, last_commit_at,
+         ledger_issue_id, owner_user_id, custody_generation)
+       VALUES ('wu-promo', 'promo123', ?, 'feature/promo', 'solo', 'committed', 1, 1, 1, ?, ?, 1)`,
+    ).run(issue.project_id, issue.id, getOperator(db)!.id);
+    return { repoRoot };
+  }
+
   function seedBriefingPromotion(db: Db) {
     const baseId = "briefing-base-000000000000000000000000";
     const otherBaseId = "briefing-other-0000000000000000000";
@@ -571,6 +582,7 @@ describe("auth request action routes", () => {
     const db = createMigratedDb();
     try {
       const refs = seedBriefingPromotion(db);
+      const { repoRoot } = promotionBranch(db);
       const router = actionRouter(db);
       const queue = new AuthQueue({ db });
       registerAuthRoutes(router, queue, inlineLedgerReader(() => queue.db));
@@ -581,6 +593,10 @@ describe("auth request action routes", () => {
           command: "echo merge",
           title: "Promote reviewed policy",
           type: "merge",
+          cwd: repoRoot,
+          head_branch: "feature/promo",
+          base_branch: "main",
+          issue_closures: ["promo123"],
           actions: [{
             kind: "briefing_group_promote",
             target_issue_ref: "policy123",
@@ -599,7 +615,9 @@ describe("auth request action routes", () => {
         url: `/api/auth/request/${requestId}/actions`,
       });
       expect(readback.status).toBe(200);
-      expect(readback.body).toMatchObject({ actions: [{
+      const promotions = (readback.body as { actions: Array<{ kind: string }> }).actions
+        .filter(action => action.kind === "briefing_group_promote");
+      expect(promotions).toMatchObject([{
         kind: "briefing_group_promote",
         target_issue_ref: "policy123",
         state: "staged",
@@ -608,7 +626,7 @@ describe("auth request action routes", () => {
           expected_base_bundle_ref: refs.baseId,
           proposal_bundle_ref: refs.proposalId,
         },
-      }] });
+      }]);
     } finally {
       db.close();
     }
@@ -618,6 +636,7 @@ describe("auth request action routes", () => {
     const db = createMigratedDb();
     try {
       const refs = seedBriefingPromotion(db);
+      const { repoRoot } = promotionBranch(db);
       const router = actionRouter(db);
       const queue = new AuthQueue({ db });
       registerAuthRoutes(router, queue, inlineLedgerReader(() => queue.db));
@@ -628,6 +647,10 @@ describe("auth request action routes", () => {
           command: "echo merge",
           title: "Stale policy promotion",
           type: "merge",
+          cwd: repoRoot,
+          head_branch: "feature/promo",
+          base_branch: "main",
+          issue_closures: ["promo123"],
           actions: [{
             kind: "briefing_group_promote",
             target_issue_ref: "policy123",
@@ -702,7 +725,8 @@ describe("auth request action routes", () => {
       const response = await router.invoke({
         method: "POST",
         url: "/api/auth/v2/request",
-        body: { ...AUTH_MERGE_REVIEW,
+        body: { ...AUTH_COMMAND_REVIEW,
+          type: "config-change",
           command: "echo bad",
           title: "Bad staged action",
           actions: [{ kind: "label_add", target_issue_ref: "abc123", payload: {} }],

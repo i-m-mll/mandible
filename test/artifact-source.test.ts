@@ -6,7 +6,6 @@ import os from 'node:os';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { afterEach, beforeEach, expect, it } from 'vitest';
-import SqliteDatabase from "../src/sqlite.ts";
 import { type Db } from '../src/db.js';
 import { planArtifactVersionBatch, planArtifactVersion, associateProjectArtifact, getCanonicalArtifactVersion } from "../src/provider-artifacts.js";
 import {
@@ -19,7 +18,6 @@ import { getArtifactCurrentSource, planArtifactSourceMove, commitArtifactSourceM
 import { readArtifactBytesFull, checkArtifactMaterialization } from '../src/artifact-content.js';
 import { resolveArtifactProject } from '../src/ledger/resource-projects.js';
 import { setClientAuthMode } from '../src/client-auth/mode.js';
-import { ARTIFACT_SOURCE_SCHEMA_SQL, ARTIFACT_SOURCE_BACKFILL_SQL } from '../src/artifact-source-schema.js';
 import { insertRawLedgerProject, insertRawLedgerCheckout, migratedMemoryDb } from './helpers/ledger-fixtures.js';
 
 let db: Db;
@@ -81,32 +79,6 @@ it('retains source for managed snapshots and resolves uploaded bytes against the
   expect(upload.artifact_id).toBe(id);ok(commitArtifactVersion(db,upload));
   expect(getArtifactCurrentSource(db,id)).toEqual(source);
   expect(readArtifactBytesFull(db,first.version.id)).toMatchObject({ok:true,bytes:Buffer.from('same bytes')});
-});
-
-it('backfills only consistent sources and preserves duplicate/ambiguous history for reconciliation',()=>{
-  const legacy=new SqliteDatabase(':memory:');
-  legacy.exec(`CREATE TABLE ledger_projects(id TEXT PRIMARY KEY,project_key TEXT,display_name TEXT);
-    CREATE TABLE ledger_project_checkouts(project_id TEXT,work_repo_id TEXT,name TEXT);
-    CREATE TABLE artifact(id TEXT PRIMARY KEY,identity_key TEXT,source_kind TEXT,source_project_id TEXT,source_repo_id TEXT,source_path TEXT,metadata_json TEXT DEFAULT '{}',updated_at INTEGER);
-    CREATE INDEX idx_artifact_source_repo ON artifact(source_repo_id) WHERE source_repo_id IS NOT NULL;
-    CREATE TABLE artifact_version(id TEXT PRIMARY KEY,artifact_id TEXT,blob_id TEXT,source_kind TEXT,source_project_id TEXT,source_repo_id TEXT,repo_path TEXT,observed_path TEXT,created_at INTEGER DEFAULT 1);
-    CREATE TABLE project_artifact_associations(id TEXT PRIMARY KEY,project_id TEXT,target_type TEXT,target_id TEXT,association_kind TEXT,role TEXT,status TEXT,source TEXT,created_at INTEGER,updated_at INTEGER);
-    INSERT INTO ledger_projects VALUES ('p','repo','repo');
-    INSERT INTO artifact VALUES ('one','one','tracked_repo',NULL,'repo','a','{}',1),('two','two','tracked_repo',NULL,'repo','a','{}',1),('mixed','mixed','mixed',NULL,'repo','c','{}',1),('unknown','unknown','external',NULL,NULL,NULL,'{}',1),('managed','managed','managed',NULL,NULL,NULL,'{}',1);
-    INSERT INTO artifact_version(id,artifact_id,source_kind,source_project_id,source_repo_id,repo_path,observed_path) VALUES ('v1','one','tracked_repo',NULL,'repo','a',NULL),('v2','two','tracked_repo',NULL,'repo','a',NULL),('v3','mixed','tracked_repo',NULL,'repo','b',NULL),('v4','mixed','tracked_repo',NULL,'repo','c',NULL);`);
-  const ids=legacy.prepare('SELECT id FROM artifact_version ORDER BY id').all();
-  legacy.transaction(()=>{for(const sql of [...ARTIFACT_SOURCE_SCHEMA_SQL,...ARTIFACT_SOURCE_BACKFILL_SQL])legacy.exec(sql);})();
-  expect(legacy.prepare('SELECT id FROM artifact_version ORDER BY id').all()).toEqual(ids);
-  expect(legacy.prepare('SELECT reconciliation_reason FROM artifact_source ORDER BY artifact_id').all()).toEqual([
-    {reconciliation_reason:null},{reconciliation_reason:'historical_source_ambiguous'},{reconciliation_reason:'duplicate_current_source'},{reconciliation_reason:'duplicate_current_source'},{reconciliation_reason:'historical_source_ambiguous'}]);
-  legacy.exec("ALTER TABLE artifact_source_move ADD COLUMN request_origin_json TEXT");
-  const repair={artifact_id:'mixed',expected_revision:1,source:{kind:'managed' as const,key:'reconciled'},actor:'operator'};
-  expect(planArtifactSourceMove(legacy,repair)).toMatchObject({ok:false,error:{code:'reconciliation_required'}});
-  const plan=ok(planArtifactSourceMove(legacy,{...repair,reconcile:true}));
-  expect(ok(commitArtifactSourceMove(legacy,plan))).toMatchObject({revision:2,reconciliation_reason:null});
-  expect(commitArtifactSourceMove(legacy,plan)).toMatchObject({ok:false,error:{code:'stale_plan'}});
-  expect(legacy.prepare('SELECT id FROM artifact_version ORDER BY id').all()).toEqual(ids);
-  expect(legacy.pragma('foreign_key_check')).toEqual([]);legacy.close();
 });
 
 it('explicit managed custody keeps registered repo identity but reads frozen bytes after repository deletion',()=>{

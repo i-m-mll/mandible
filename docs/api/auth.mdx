@@ -50,7 +50,7 @@ without writing to the worktree.
 
 ### POST /api/auth/v2/request
 
-Submit a new request. The legacy create and revise URLs (`POST /api/auth/request` and `PUT /api/auth/request/:id`) return `410 Gone`. Read and lifecycle URLs remain unchanged.
+Submit a new request.
 
 Prerequisites are canonicalized into a sorted, deduplicated set. Missing or ambiguous references, self-references, and cycles are rejected. `depends_on_id` is not accepted on v2 writes. Detail, queue, and history responses expose `depends_on_ids` and one `dependencies` projection per declared reference. Each projection includes `requested_id`, resolved `request_id` (or null), `state`, `status`, `outcome`, and `exit_code`. States are `pending`, `failed`, `ready`, `missing`, and `ambiguous`. Only `ready`, a `completed` request with exit code 0, satisfies a prerequisite; it does not wait for the prerequisite's finalizer.
 

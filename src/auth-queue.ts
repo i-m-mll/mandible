@@ -40,6 +40,7 @@ import { join } from "node:path";
 import { promisify } from "node:util";
 import SqliteDatabase from "./sqlite.js";
 
+import { withRequestEnvNames } from "./request-env.js";
 import { executeAuthCommand, type AuthExecutionResult } from "./auth-executor.js";
 import {
   authorizedMergeSignerLines,
@@ -72,11 +73,8 @@ import {
   AuthExecutionContextError,
   authGitEnv,
   authReviewDiffRange,
-  canonicalAuthMergeCommands,
   classifyGitFailure,
   describeGitFailure,
-  isAuthMergeCommand,
-  preservesHeadBranch,
   liveCommitRefReader,
   readCommitRefs,
   resolveAuthMergeExecutionContext,
@@ -591,21 +589,6 @@ function checkoutGitEnv(): NodeJS.ProcessEnv {
 const GIT_OID_RE = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/i;
 const REFS_HEADS_PREFIX = "refs/heads/";
 
-// Issue 060c9c8 — hierarchical/multi-source merge execution has been removed
-// from the approvals queue path entirely (cli/auth-merge.sh no longer accepts
-// `--hierarchical`). Approve-time canonical-command verification
-// (enforceCanonicalMergeCommand) refuses any such command shape — canonical
-// forms are single-source only — so every local daemon approval/execution
-// path refuses hierarchical-shaped commands. That guarantee is local-only:
-// remote-mode requests are executed by external runners outside this
-// enforcement, and update() still allows `command` edits after approval
-// (execution-field freezing is future work, issue fff66b9). This regex
-// survives for two narrow uses: a targeted refusal message at approval, and
-// the sibling-revalidation candidate refresh, which runs without approve-time
-// canonical enforcement on its path and must never re-attest a
-// hierarchical-shaped pending row stored by a raw submitter.
-const HIERARCHICAL_MERGE_COMMAND_RE = /(^|\s)--hierarchical(?:\s|$)/;
-
 // Issue 08a5f04 (review F1) — upper bound on the number of first-parent
 // commits a base transition may contain and still qualify for provenance
 // verification. Longer transitions fail closed to the strict requeue error.
@@ -1001,14 +984,14 @@ export class AuthQueue {
   }
 
   async publicationBlockersForRequests(requests: AuthRequest[]): Promise<Map<string, AuthPublicationBlocker | null>> {
-    const applicable = requests.filter(request => isAuthMergeCommand(request) && this.hookManager.selfUpdatesRuntime(request.repo));
+    const applicable = requests.filter(request => request.type === "merge" && this.hookManager.selfUpdatesRuntime(request.repo));
     const applicableIds = new Set(applicable.map(request => request.id));
     const ownershipIds = new Set(applicable.filter(request => this.candidateAcceptanceApplies(request)).map(request => request.id));
     const blocker = applicable.length ? await this.publicationObservation(ownershipIds.size > 0) : null;
     const checkoutReads = new Map<string, Promise<{ status: "clean" } | { status: "error"; message: string }>>();
     return new Map(await Promise.all(requests.map(async request => {
       const runtime = publicationBlockerFor({ id: request.id, selfUpdates: applicableIds.has(request.id), changesBuildInputs: ownershipIds.has(request.id) }, blocker);
-      if (runtime || request.status !== "pending" || !isAuthMergeCommand(request)) return [request.id, runtime] as const;
+      if (runtime || request.status !== "pending" || request.type !== "merge") return [request.id, runtime] as const;
       const cwd = request.target_repo_root ?? request.cwd;
       if (!cwd) return [request.id, null] as const;
       const candidate = request.base_branch && request.merge_preflight_base_sha && request.merge_candidate_tree_sha
@@ -1034,7 +1017,7 @@ export class AuthQueue {
   }
 
   private candidateAcceptanceApplies(request: Pick<AuthRequest, "id" | "type" | "command" | "repo" | "merge_head_sha" | "merge_effective_head_sha" | "change_report">): boolean {
-    if (!isAuthMergeCommand(request) || !this.hookManager.selfUpdatesRuntime(request.repo)) return false;
+    if (request.type !== "merge" || !this.hookManager.selfUpdatesRuntime(request.repo)) return false;
     const stored = request.change_report === undefined || request.merge_effective_head_sha
       ? this.db.prepare("SELECT change_report_json, frozen_change_report_json FROM auth_requests WHERE id = ?")
         .get(request.id) as { change_report_json: unknown; frozen_change_report_json: unknown } | undefined : undefined;
@@ -1825,7 +1808,7 @@ export class AuthQueue {
       if (excludeInFlight && this.inFlight.has(request.id)) {
         continue;
       }
-      if (request.type === "merge" && isAuthMergeCommand(request)) {
+      if (request.type === "merge") {
         if (request.merge_atomic_enabled) {
           await this.scheduleAtomicRecovery(request);
           continue;
@@ -2135,7 +2118,7 @@ export class AuthQueue {
         payload.commit_message ?? null, payload.canonical_message === true,
         { verification: payload.verification },
       );
-      if (!this.allowExternalEffects && isAuthMergeCommand(payload)) {
+      if (!this.allowExternalEffects && (payload.type ?? "merge") === "merge") {
         this.requireExternalEffects("Merge request preparation");
       }
       if (!this.allowExternalEffects && payload.change_report) {
@@ -2263,7 +2246,7 @@ export class AuthQueue {
       }
 
       const accounted = await this.accountSubmissionIssues(payload, mergeCheck, custody);
-      const approvalRequired = !isAuthMergeCommand(payload) ||
+      const approvalRequired = (payload.type ?? "merge") !== "merge" ||
         this.mergeGated(payload.repo, payload.base_branch, payload.approval_required === true);
       if (!approvalRequired && (mergeCheck.status !== "clean" || !candidateTreeSha || !payload.merge_head_sha || !canonical.message)) {
         throw new AuthQueueError(
@@ -3026,7 +3009,7 @@ export class AuthQueue {
       this.requireExternalEffects("Candidate snapshot inspection");
       const request = this.requireRequest(requestId);
       this.requestCustodyForActor(request, actor);
-      if (request.status !== "pending" || !isAuthMergeCommand(request) || request.execution_mode === "remote") {
+      if (request.status !== "pending" || request.type !== "merge" || request.execution_mode === "remote") {
         throw new AuthQueueError("invalid_status", "Only a pending local merge candidate can be repaired.", request.status);
       }
       const custody = request.custody_work_unit_id
@@ -3859,10 +3842,8 @@ export class AuthQueue {
       const values: unknown[] = [];
       const payload = fields as Record<string, unknown>;
 
-      // Issue 08a5f04 (review F2) — a merge request cannot shed its structured
-      // merge identity: clearing head/base branches would move it out of the
-      // approve-time canonical-command enforcement set while keeping type
-      // 'merge'. Branches may be retargeted to other names, never removed.
+      // A merge executes from its head and base branches, so a merge request
+      // cannot shed them. Branches may be retargeted, never removed.
       const effectiveType = (payload.type as string | undefined) ?? request.type;
       if (effectiveType === "merge") {
         for (const field of ["head_branch", "base_branch"] as const) {
@@ -4284,7 +4265,7 @@ export class AuthQueue {
     if (briefingConversionArguments(request.command)) return;
     const observed = this.observationToken(request.id, request);
     const nativeHooks: AuthHook[] = [];
-    if (isAuthMergeCommand(request)) {
+    if (request.type === "merge") {
       if (!request.cwd) throw new AuthQueueError("merge_check_failed", "Protected hook context is unavailable.");
       const quote = (value: string) => "'" + value.replace(/'/g, "'\"'\"'") + "'";
       const names = ["post-commit", "post-merge"] as const;
@@ -4326,21 +4307,17 @@ export class AuthQueue {
     const shownBaseAudit = loadProtectedBaseAudit(this.db, request.id);
     this.assertPublication(request);
     this.enforceDependencyReadiness(request);
-    if (isAuthMergeCommand(request) && this.hookManager.selfUpdatesRuntime(request.repo)) {
+    if (request.type === "merge" && this.hookManager.selfUpdatesRuntime(request.repo)) {
       const predecessor = await this.hookManager.prepareRuntimePublication({ kind: 'successor_admission', requestId: request.id, pid: process.pid });
       this.assertObservation(request.id, observed);
       if (predecessor) throw new AuthQueueError("merge_check_failed", `${predecessor.message} No protected state changed.`);
     }
-    const lock = isAuthMergeCommand(request) && this.hookManager.selfUpdatesRuntime(request.repo) ? this.runtimeHandoffLock() : null;
+    const lock = request.type === "merge" && this.hookManager.selfUpdatesRuntime(request.repo) ? this.runtimeHandoffLock() : null;
     if (lock) throw new AuthQueueError("merge_check_failed", `${runtimeHandoffLockRefusal(lock)} No protected state changed.`);
     // Bug: 58d93ee — guard against null/empty command before spawning execution
-    if (!request.command?.trim()) {
+    if (request.type !== "merge" && !request.command?.trim()) {
       throw new AuthQueueError("invalid_command", "Request has no command set — update the request with a valid command before approving");
     }
-    // Issue 08a5f04 (review F2) — the stored command must byte-equal the
-    // canonical form derived from the reviewed structured fields before any
-    // other approval work happens. No non-canonical byte sequence is executable.
-    this.enforceCanonicalMergeCommand(request);
     const contextUpdate = (await this.resolveExecutionContextBeforeApproval(request));
     this.assertObservation(request.id, observed);
     if (contextUpdate) {
@@ -4350,7 +4327,7 @@ export class AuthQueue {
       request = this.recordApprovalContextUpdate(request, contextUpdate, this.now());
       observed = this.observationToken(request.id, request);
     }
-    const exact = !isAuthMergeCommand(request) || await this.mergeCandidateExact(request);
+    const exact = request.type !== "merge" || await this.mergeCandidateExact(request);
     this.assertObservation(request.id, observed);
     if (!exact) {
       if (request.merge_effective_head_sha && recompute) {
@@ -4475,7 +4452,7 @@ export class AuthQueue {
         if (request.status !== "pending") throw new AuthQueueError("invalid_status", "Only pending requests can be approved.");
         this.assertReviewApproval(request, operatorId, review);
         request = (await this.prepareMergeApproval(request, true));
-        if (isAuthMergeCommand(request) && (request.execution_mode === "remote" || (await this.hasNativeMergeHooks(request.cwd)))) {
+        if (request.type === "merge" && (request.execution_mode === "remote" || (await this.hasNativeMergeHooks(request.cwd)))) {
           throw new AuthQueueError("merge_check_failed", "Protected candidate publication requires a local checkout without unsupported native hooks. No protected state changed.");
         }
         (await this.planApprovalHooks(request));
@@ -4493,7 +4470,7 @@ export class AuthQueue {
         const decision = this.requestDecision(request, { kind: "approve", approval_digest: digest }, review.proof_digest);
         const statement = statementBytes(operatorId, { kind: "review_submission", content: reviewSubmissionStatement(submission.content, decision) },
           issuedAt, randomUUID());
-        const merge = isAuthMergeCommand(request);
+        const merge = request.type === "merge";
         const unsigned = merge ? await this.buildReviewedMergeCommit(request, issuedAt, reviewStatementDigest(statement)) : null;
         if (merge) await this.assertReviewedCandidateCurrent(request);
         this.assertObservation(request.id, observed);
@@ -4673,17 +4650,14 @@ export class AuthQueue {
       // so this approval must not recompute it.
       request = (await this.prepareMergeApproval(request, false));
       const observed = this.observationToken(request.id, request);
-      // Issue 060c9c8 — no hierarchical gate here: enforceCanonicalMergeCommand
-      // already refused every non-canonical (including hierarchical-shaped)
-      // merge command earlier in this same synchronous approval.
-      let mergeHookPaths = isAuthMergeCommand(request) ? await this.observedNativeMergeHookPaths(request.cwd) : null;
+      let mergeHookPaths = request.type === "merge" ? await this.observedNativeMergeHookPaths(request.cwd) : null;
       const atomicEnabled = Boolean(
         request.execution_mode !== "remote" &&
-        isAuthMergeCommand(request) &&
+        request.type === "merge" &&
         !this.nativeMergeHooksPresent(mergeHookPaths) &&
         signerLines.length > 0
       );
-      if (isAuthMergeCommand(request) && !atomicEnabled) {
+      if (request.type === "merge" && !atomicEnabled) {
         throw new AuthQueueError("merge_check_failed", "Protected merges require a local exact candidate, an authorized signer, and no unsupported native merge hooks. No protected state changed.");
       }
       const executionEnv = await this.approveTimePreflightEnv(request);
@@ -4692,9 +4666,9 @@ export class AuthQueue {
         executionEnv.MANDIBLE_AUTH_ALLOWED_SIGNERS = signerLines.join("\n");
         if (operatorProof?.mergeSha) executionEnv.MANDIBLE_AUTH_SIGNED_MERGE_SHA = operatorProof.mergeSha;
       }
-      if (isAuthMergeCommand(request)) mergeHookPaths = await this.observedNativeMergeHookPaths(request.cwd);
+      if (request.type === "merge") mergeHookPaths = await this.observedNativeMergeHookPaths(request.cwd);
       await this.assertReviewedCandidateCurrent(request);
-      if (isAuthMergeCommand(request) && this.nativeMergeHooksPresent(mergeHookPaths)) throw new AuthQueueError("merge_check_failed", "Unsupported native merge hooks changed during approval.");
+      if (request.type === "merge" && this.nativeMergeHooksPresent(mergeHookPaths)) throw new AuthQueueError("merge_check_failed", "Unsupported native merge hooks changed during approval.");
       this.assertObservation(request.id, observed);
       if ((this.now() >= operatorProof!.expiresAt || operatorProof!.digest !== this.approvalDigest(request, operatorProof!.review, operatorProof!.revision))) throw new AuthQueueError("invalid_status", "Operator proof expired or the reviewed request changed.");
       if (signerLines.join("\n") !== authorizedMergeSignerLines(this.db, approverUserId, exactCredentialId).join("\n")) throw new AuthQueueError("invalid_status", "Signing authority changed during approval.");
@@ -4853,62 +4827,10 @@ export class AuthQueue {
     return null;
   }
 
-  /**
-   * Issue 08a5f04 (review F2) — approve-time canonical-command verification.
-   *
-   * Applies to every request that either carries a merge-shaped command or is
-   * a merge-type request carrying merge review structure (head/base branch or
-   * a reviewed head SHA). For those, the stored command must byte-equal one of
-   * the canonical forms derived from the stored structured fields
-   * (canonicalAuthMergeCommands). Anything else — a command mutated after
-   * review (pinned or not), multi-source commands (which have no single
-   * reviewed head), shell-expansion tricks, unknown flags — refuses approval
-   * with invalid_command and requires resubmission.
-   *
-   * Issue 060c9c8 — hierarchical merge support has been removed from the auth
-   * queue path entirely (executor included). The historical `--hierarchical`
-   * shape keeps a targeted refusal message below; every other non-canonical
-   * shape gets the generic canonical-mismatch refusal.
-   *
-   * Residual (documented, issue fff66b9): a merge-type request with no merge
-   * structure and a non-merge command is the generic command path and executes
-   * as reviewed; type mutation away from 'merge' is visible reviewer-facing
-   * state and is likewise out of scope here.
-   */
-  private enforceCanonicalMergeCommand(request: AuthRequest): void {
-    const mergeShaped = isAuthMergeCommand(request);
-    const hasMergeStructure =
-      request.head_branch != null ||
-      request.base_branch != null ||
-      request.merge_head_sha != null;
-    if (!mergeShaped && !(request.type === "merge" && hasMergeStructure)) {
-      return;
-    }
-    if (HIERARCHICAL_MERGE_COMMAND_RE.test(request.command)) {
-      throw new AuthQueueError(
-        "invalid_command",
-        "Hierarchical merge commands cannot be verified against a single reviewed head and are not approvable; submit one merge request per source branch instead.",
-      );
-    }
-    const allowed = canonicalAuthMergeCommands(request.head_branch, request.base_branch);
-    if (allowed.length === 0) {
-      throw new AuthQueueError(
-        "invalid_command",
-        "Auth merge request is missing valid reviewed head/base branches, so its command cannot be canonically verified; resubmit the request.",
-      );
-    }
-    if (!allowed.includes(request.command)) {
-      throw new AuthQueueError(
-        "invalid_command",
-        `Auth merge command does not match the canonical form for the reviewed branches (expected \`mandible request land ${request.head_branch} --into ${request.base_branch}\`). The stored command may have been altered after review; resubmit the request.`,
-      );
-    }
-  }
-
   private async resolveExecutionContextBeforeApproval(
     request: AuthRequest
   ): Promise<ApprovalExecutionContext | null> {
-    if (request.execution_mode === "remote" || !isAuthMergeCommand(request)) {
+    if (request.execution_mode === "remote" || request.type !== "merge") {
       return null;
     }
     try {
@@ -4962,7 +4884,7 @@ export class AuthQueue {
     // the non-atomic path), closing the verify-then-merge TOCTOU window on
     // Verify the named requester ref throughout execution. The retained
     // candidate can have a separate effective parent from a frozen review.
-    if (isAuthMergeCommand(request) && request.merge_head_sha) {
+    if (request.type === "merge" && request.merge_head_sha) {
       env.MANDIBLE_AUTH_EXPECTED_HEAD_SHA = request.merge_head_sha;
     }
     if (
@@ -4980,7 +4902,7 @@ export class AuthQueue {
     }
     if (
       request.execution_mode !== "remote" &&
-      isAuthMergeCommand(request) &&
+      request.type === "merge" &&
       request.merge_preflight_base_sha
     ) {
       env.MANDIBLE_AUTH_PREFLIGHT_BASE_SHA = request.merge_preflight_base_sha!;
@@ -5019,7 +4941,7 @@ export class AuthQueue {
 
   private async restoreRestartApproval(request: AuthRequest, queued: AuthRequestLifecycleEvent): Promise<NodeJS.ProcessEnv> {
     const evidence = this.assertRestartApproval(request, queued);
-    if (!isAuthMergeCommand(request)) return {};
+    if (request.type !== "merge") return {};
     const signed = evidence.details.signed_commit_sha;
     if (!request.merge_atomic_enabled || evidence.evidence_method !== "credential_signature" ||
         !evidence.credential_id || !isValidCommitSha(signed)) {
@@ -5054,10 +4976,11 @@ export class AuthQueue {
   }
 
   private localMergeArguments(request: AuthRequest): string[] | undefined {
-    if (request.execution_mode === "remote" || !isAuthMergeCommand(request)) return undefined;
-    this.enforceCanonicalMergeCommand(request);
-    const args = ["request", "land", request.head_branch!, "--into", request.base_branch!];
-    return args;
+    if (request.execution_mode === "remote" || request.type !== "merge") return undefined;
+    if (!request.head_branch || !request.base_branch) {
+      throw new AuthQueueError("invalid_command", "A merge request executes from its head and base branches, and this one lacks them.");
+    }
+    return ["request", "land", request.head_branch, "--into", request.base_branch];
   }
 
   /**
@@ -5072,7 +4995,7 @@ export class AuthQueue {
    */
   private async ensureOriginalMergeRangeForApproval(request: AuthRequest): Promise<AuthRequest> {
     const observed = this.observationToken(request.id, request);
-    if (request.execution_mode === "remote" || !isAuthMergeCommand(request)) {
+    if (request.execution_mode === "remote" || request.type !== "merge") {
       this.assertObservation(request.id, observed);
       return request;
     }
@@ -5203,7 +5126,7 @@ export class AuthQueue {
 
   private async cacheMergeCandidate(request: AuthRequest): Promise<string | null> {
     if (
-      !isAuthMergeCommand(request) ||
+      request.type !== "merge" ||
       !request.cwd ||
       !request.merge_candidate_tree_sha ||
       !request.merge_preflight_base_sha ||
@@ -5339,7 +5262,7 @@ export class AuthQueue {
 
   /** Why a pending merge's daemon-owned review refs cannot be approved; a moved head returns the request instead. */
   async reviewCandidateBlocker(request: AuthRequest): Promise<string | null> {
-    if (request.status !== "pending" || !request.merge_candidate_pin_sha || !isAuthMergeCommand(request) ||
+    if (request.status !== "pending" || !request.merge_candidate_pin_sha || request.type !== "merge" ||
         request.execution_mode === "remote" || !this.externalEffectsAllowed) return null;
     let mismatch: Awaited<ReturnType<AuthQueue["reviewedCandidateRefMismatch"]>>;
     try { mismatch = await this.reviewedCandidateRefMismatch(request); }
@@ -5354,7 +5277,7 @@ export class AuthQueue {
   }
 
   private async assertReviewedCandidateCurrent(request: AuthRequest): Promise<void> {
-    if (!isAuthMergeCommand(request) || request.execution_mode === "remote") return;
+    if (request.type !== "merge" || request.execution_mode === "remote") return;
     const mismatch = await this.reviewedCandidateRefMismatch(request);
     if (mismatch?.kind === "head") {
       if (this.returnHeadMoved(request, mismatch.head)) {
@@ -5374,7 +5297,7 @@ export class AuthQueue {
   }
 
   private async canReuseSubmitPreflight(request: AuthRequest): Promise<boolean> {
-    if (!isAuthMergeCommand(request) || !request.cwd || !request.base_branch) {
+    if (request.type !== "merge" || !request.cwd || !request.base_branch) {
       return false;
     }
     if (!request.merge_preflight_base_sha || !request.merge_preflight_queue_fingerprint) {
@@ -5466,12 +5389,9 @@ export class AuthQueue {
       throw new AuthQueueError("merge_check_failed", this.describeRecomputeRefusal({ reason, ...(detail ? { detail } : {}) }));
     };
     if (this.strictPinRequested(request)) refuse("strict_pin_requested");
-    // Issue 060c9c8 — hierarchical merges are refused at approval, but the
-    // background callers have no canonical enforcement on their path.
     const missing = [
       request.execution_mode === "remote" && "execution_mode=remote",
-      !isAuthMergeCommand(request) && "not an auth merge command",
-      HIERARCHICAL_MERGE_COMMAND_RE.test(request.command) && "hierarchical merge command",
+      request.type !== "merge" && "not a merge request",
       ...(["cwd", "base_branch", "head_branch", "merge_head_sha", "merge_preflight_base_sha", "merge_candidate_pin_sha"] as const)
         .filter((field) => !request[field]),
     ].filter((entry): entry is string => Boolean(entry));
@@ -5724,7 +5644,7 @@ export class AuthQueue {
    * local reviewed base to audit.
    */
   private async refreshBaseAudit(request: AuthRequest, announce = true): Promise<ProtectedBaseAudit | null> {
-    if (!this.allowExternalEffects || request.execution_mode === "remote" || !isAuthMergeCommand(request) ||
+    if (!this.allowExternalEffects || request.execution_mode === "remote" || request.type !== "merge" ||
       !request.cwd || !request.base_branch || !request.merge_preflight_base_sha) return null;
     const observed = this.observationToken(request.id, request);
     const evidence = await this.recordedQueueMerges(request);
@@ -6001,7 +5921,7 @@ export class AuthQueue {
   }
 
   private ensureSuccessfulExecutionEvidence(request: AuthRequest): AuthRequest {
-    if (!isAuthMergeCommand(request) || request.execution_evidence_id) return request;
+    if (request.type !== "merge" || request.execution_evidence_id) return request;
     // Rows predating v109 remain untouched and retain their legacy system-only
     // completion attribution.
     if (!request.requested_by_user_id) return request;
@@ -6013,7 +5933,7 @@ export class AuthQueue {
 
   private finalizationAttribution(request: AuthRequest): AttributionContext {
     if (!request.execution_evidence_id) {
-      if (request.requested_by_user_id && isAuthMergeCommand(request)) {
+      if (request.requested_by_user_id && request.type === "merge") {
         throw new Error("Attributed auth merge finalization requires execution evidence.");
       }
       const legacy = systemAction();
@@ -6187,7 +6107,7 @@ export class AuthQueue {
     try {
       this.requireExternalEffects("Review change-edit preparation");
       const { request, drafts, actor: lifecycleActor } = this.readReviewFreezeSnapshot(id, actor, input);
-      if (!isAuthMergeCommand(request) || request.execution_mode === "remote" ||
+      if (request.type !== "merge" || request.execution_mode === "remote" ||
           !request.cwd || !request.base_branch || !request.head_branch) {
         throw new AuthQueueError("invalid_status", "This request cannot freeze review edits.");
       }
@@ -6468,7 +6388,7 @@ export class AuthQueue {
       }
       if (
         exitCode === 0 &&
-        isAuthMergeCommand(request) &&
+        request.type === "merge" &&
         request.requested_by_user_id !== null &&
         request.approved_by_user_id === null
       ) {
@@ -6572,7 +6492,7 @@ export class AuthQueue {
     const requests = (this.db.prepare(`SELECT id FROM auth_requests WHERE status = 'pending'
       AND merge_head_sha IS NOT NULL AND head_branch IS NOT NULL AND cwd IS NOT NULL`).all() as Array<{ id: string }>)
       .map(({ id }) => this.requireRequest(id))
-      .filter(request => isAuthMergeCommand(request) && request.execution_mode !== "remote");
+      .filter(request => request.type === "merge" && request.execution_mode !== "remote");
     const byCheckout = new Map<string, AuthRequest[]>();
     for (const request of requests) byCheckout.set(request.cwd!, [...byCheckout.get(request.cwd!) ?? [], request]);
     await Promise.all([...byCheckout].map(async ([cwd, checkout]) => {
@@ -6708,7 +6628,7 @@ export class AuthQueue {
       return;
     }
     const admitted = this.executionToken(request.id);
-    const predecessor = isAuthMergeCommand(request) && this.hookManager.selfUpdatesRuntime(request.repo)
+    const predecessor = request.type === "merge" && this.hookManager.selfUpdatesRuntime(request.repo)
       ? await this.hookManager.prepareRuntimePublication({ kind: 'successor_execution', requestId: request.id, pid: process.pid }) : null;
     const publicationBlocker = predecessor ?? await this.publicationBlockerForRequest(request);
     if (!this.executionIsCurrent(request.id, admitted)) {
@@ -6748,7 +6668,7 @@ export class AuthQueue {
               // Bug: 681739e — a self-merge restart may have been scheduled after
               // this execution was chained but before it reached the head of the
               // queue. Re-check admission here so it parks instead of starting.
-              const predecessor = isAuthMergeCommand(request) && this.hookManager.selfUpdatesRuntime(request.repo)
+              const predecessor = request.type === "merge" && this.hookManager.selfUpdatesRuntime(request.repo)
                 ? await this.hookManager.prepareRuntimePublication({ kind: 'successor_execution', requestId: request.id, pid: process.pid }) : null;
               const queuedPublicationBlocker = predecessor ?? await this.publicationBlockerForRequest(request);
               if (!this.executionIsCurrent(request.id, admitted)) return;
@@ -6769,7 +6689,7 @@ export class AuthQueue {
                   executionEnv = await this.restoreRestartApproval(current, queued);
                   if (!this.executionIsCurrent(request.id, execution)) return;
                   const evidence = this.assertRestartApproval(current, queued);
-                  if (isAuthMergeCommand(current) && executionEnv.MANDIBLE_AUTH_ALLOWED_SIGNERS !==
+                  if (current.type === "merge" && executionEnv.MANDIBLE_AUTH_ALLOWED_SIGNERS !==
                       authorizedMergeSignerLines(this.db, current.approved_by_user_id!, evidence.credential_id).join("\n")) {
                     throw new AuthQueueError("merge_check_failed", "The approval credential is no longer authorized.");
                   }
@@ -7056,12 +6976,12 @@ export class AuthQueue {
       ],
       {
         cwd: request.cwd ?? request.target_repo_root ?? undefined,
-        env: {
+        env: withRequestEnvNames({
           ...process.env,
           GIT_OPTIONAL_LOCKS: "0",
           MANDIBLE_AUTH_MERGE_SOURCE_ONLY: "1",
           MANDIBLE_AUTH_REQUEST_ID: request.id,
-        },
+        }),
       },
     );
     const output = `${result.stdout ?? ""}${result.stderr ?? ""}`;
@@ -8063,7 +7983,6 @@ export class AuthQueue {
     return listLandedBranches(
       (await this.mergeLanding(request)).checkoutRoot,
       request.head_branch ?? null,
-      preservesHeadBranch(request),
       await this.landedWorkUnitBranches(request, state.resolve_ancestry_work_units?.output?.resolved_work_unit_ids ?? []),
     );
   }
@@ -8323,7 +8242,7 @@ export class AuthQueue {
   }
 
   private async prepareSuccessfulSignatureEvidence(request: AuthRequest): Promise<(stored: AuthRequest) => AuthRequest> {
-    if (!isAuthMergeCommand(request) || !request.requested_by_user_id) return stored => stored;
+    if (request.type !== "merge" || !request.requested_by_user_id) return stored => stored;
     if (request.approval_required === false) {
       const failure = await this.successfulMergeEvidenceFailure(request);
       if (failure) throw new AuthQueueError("invalid_status", `Exact publication evidence became unavailable during completion; retain the request for recovery. ${failure}`);

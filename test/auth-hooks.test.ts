@@ -1,5 +1,6 @@
 import { AUTH_COMMAND_REVIEW } from "./helpers/auth-queue-fixtures.js";
 import { waitUntil } from "./helpers/wait-until.js";
+import { requestEnvName } from "../src/request-env.js";
 import { approveFixtureRequest, createAuthCheckRepo } from "./helpers/auth-queue-fixtures.js";
 /**
  * Post-merge hooks (issue 27241e6): a scrubbed environment, durable execution
@@ -115,6 +116,7 @@ describe("auth hook execution environment (issue 27241e6)", () => {
           attempt: 2,
           execution_id: "exec-1",
           command_digest: "a".repeat(64),
+          started_at: 1234,
         },
         {
           db,
@@ -183,6 +185,15 @@ describe("auth hook execution environment (issue 27241e6)", () => {
         "MANDIBLE_HOOK_ATTEMPT",
         "MANDIBLE_HOOK_EXECUTION_ID",
         "MANDIBLE_HOOK_COMMAND_DIGEST",
+        "MANDIBLE_HOOK_STARTED_AT",
+        "MANDIBLE_REQUEST_ID",
+        "MANDIBLE_REQUEST_TYPE",
+        "MANDIBLE_REQUEST_REPO",
+        "MANDIBLE_REQUEST_BRANCH",
+        "MANDIBLE_REQUEST_BASE_BRANCH",
+        "MANDIBLE_REQUEST_MERGE_BASE_SHA",
+        "MANDIBLE_REQUEST_MERGE_HEAD_SHA",
+        "MANDIBLE_REQUEST_MERGE_COMMIT_SHA",
         "MANDIBLE_INSTALLATION_ID",
         "MANDIBLE_RUNTIME",
       ]);
@@ -219,6 +230,20 @@ describe("auth hook execution environment (issue 27241e6)", () => {
       expect(dumped).not.toContain("must-not-leak");
       expect(dumped).toContain("MANDIBLE_HOOK_ID=");
       expect(dumped).toContain("MANDIBLE_HOOK_ATTEMPT=1");
+
+      // Issue 4501b79: each MANDIBLE_AUTH_* fact is also exported under its
+      // request name, and the attempt's recorded start is exported.
+      const observed = Object.fromEntries(dumped.trimEnd().split("\n").map((line) => [line.slice(0, line.indexOf("=")), line.slice(line.indexOf("=") + 1)]));
+      const authNames = Object.keys(observed).filter((key) => key.startsWith("MANDIBLE_AUTH_")).sort();
+      expect(authNames).toEqual([
+        "MANDIBLE_AUTH_BASE_BRANCH", "MANDIBLE_AUTH_BRANCH", "MANDIBLE_AUTH_MERGE_BASE_SHA", "MANDIBLE_AUTH_MERGE_COMMIT_SHA",
+        "MANDIBLE_AUTH_MERGE_HEAD_SHA", "MANDIBLE_AUTH_REPO", "MANDIBLE_AUTH_REQUEST_ID", "MANDIBLE_AUTH_TYPE",
+      ]);
+      for (const key of authNames) expect(observed[requestEnvName(key)]).toBe(observed[key]);
+      expect(observed.MANDIBLE_REQUEST_ID).toBe("req-convergence-1");
+      expect(observed.MANDIBLE_REQUEST_MERGE_HEAD_SHA).toBe(observed.MANDIBLE_AUTH_MERGE_HEAD_SHA);
+      const run = manager.getRun("req-convergence-1", observed.MANDIBLE_HOOK_ID)!;
+      expect(observed.MANDIBLE_HOOK_STARTED_AT).toBe(String(run.started_at));
     } finally {
       if (previous === undefined) delete process.env.MANDIBLE_PROBE_SECRET;
       else process.env.MANDIBLE_PROBE_SECRET = previous;

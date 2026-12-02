@@ -480,10 +480,10 @@ describe("auth queue", () => {
     expect(calls).toHaveLength(0);
   });
 
-  // Issue 08a5f04 — legacy submissions through the route: the legacy
-  // single-source shape (no base_branch) is rewritten to the canonical command
-  // at POST, never at approval, and both it and the canonical form approve.
-  it("normalizes legacy merge submissions at POST so approval accepts them", async () => {
+  // A merge is executed from its fields, so submission keeps the command as
+  // given and approval does not read it; a missing base defaults to the
+  // repository's merge base.
+  it("approves merge submissions whatever their stored command", async () => {
     const repo = fs.realpathSync(createAuthCheckRepo());
     const db = createMigratedDbWithAgent();
     setDb(db);
@@ -526,10 +526,8 @@ describe("auth queue", () => {
     registerAuthRoutes(router, queue, inlineLedgerReader(() => queue.db));
     try {
       const submissions = [
-        { command: "mandible auth merge feature/channel-legacy", head_branch: "feature/channel-legacy",
-          stored: "mandible request land feature/channel-legacy --into main" },
-        { command: "mandible auth merge feature/channel-canonical --into main", head_branch: "feature/channel-canonical", base_branch: "main",
-          stored: "mandible auth merge feature/channel-canonical --into main" },
+        { command: "mandible auth merge feature/channel-legacy", head_branch: "feature/channel-legacy" },
+        { command: "land the reviewed branch", head_branch: "feature/channel-canonical", base_branch: "main" },
       ];
       for (const submission of submissions) {
         const result = await router.invoke({
@@ -549,7 +547,7 @@ describe("auth queue", () => {
         const requestId = (result.body as { request_id: string }).request_id;
         expect((await queue.getRequest(requestId))).toMatchObject({
           base_branch: "main",
-          command: submission.stored,
+          command: submission.command,
         });
         expect((await approveFixtureRequest(queue, requestId)).status).toBe("executing");
         await waitForStatus(queue, requestId, "failed");

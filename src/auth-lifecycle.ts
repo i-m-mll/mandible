@@ -1,5 +1,5 @@
 import { currentRequestOrigin, requestOriginForRequest } from "./request-origin.js";
-import { authRequestSnapshot, authSnapshotDigest, AUTH_SNAPSHOT_SHAPE_V212 } from "./auth-request-snapshot.js";
+import { authRequestSnapshot, authSnapshotDigest } from "./auth-request-snapshot.js";
 import { describeAuthExecutionFailure, type AuthExecutionAttempt } from "./contracts.js";
 import { randomUUID } from "node:crypto";
 import type { Db } from "./db.js";
@@ -11,7 +11,7 @@ import type {
   AuthReturnCause,
 } from "./types.js";
 
-const AUTH_LIFECYCLE_HISTORY_COLUMNS_V212 = [
+const AUTH_LIFECYCLE_HISTORY_COLUMNS = [
   "id", "auth_request_id", "revision", "event_type", "prior_status", "next_status",
   "snapshot_json", "snapshot_sha256", "prior_snapshot_json", "prior_snapshot_sha256",
   "actor_user_id", "evidence_method", "evidence_id", "credential_id", "reason", "related_request_id",
@@ -32,11 +32,10 @@ export function appendAuthLifecycleEvent(
     headMove?: { from_sha: string; to_sha: string | null };
     custodyGeneration?: number;
     priorSnapshot?: string | null;
-    historyShape?: "v212" | "current";
     occurredAt: number;
   },
 ): AuthRequestLifecycleEvent {
-  const snapshot = authRequestSnapshot(db, input.requestId, input.historyShape === "v212" ? AUTH_SNAPSHOT_SHAPE_V212 : undefined);
+  const snapshot = authRequestSnapshot(db, input.requestId);
   const revision = Number((db.prepare(
     "SELECT COALESCE(MAX(revision), 0) + 1 AS revision FROM auth_request_lifecycle_events WHERE auth_request_id = ?",
   ).get(input.requestId) as { revision: number }).revision);
@@ -68,9 +67,8 @@ export function appendAuthLifecycleEvent(
     authority_path: input.actor?.authority_path ?? (input.actor ? "custodian" : "system"),
     occurred_at: input.occurredAt,
   };
-  const columns = input.historyShape === "v212" ? AUTH_LIFECYCLE_HISTORY_COLUMNS_V212
-    : ["request_origin_json" as const, ...AUTH_LIFECYCLE_HISTORY_COLUMNS_V212,
-      ...(input.reviewSubmissionId ? ["review_submission_id" as const] : [])];
+  const columns = ["request_origin_json" as const, ...AUTH_LIFECYCLE_HISTORY_COLUMNS,
+    ...(input.reviewSubmissionId ? ["review_submission_id" as const] : [])];
   const headMove = input.headMove ? { head_moved_from_sha: input.headMove.from_sha, head_moved_to_sha: input.headMove.to_sha } : {};
   const headColumns = Object.keys(headMove);
   db.prepare(`INSERT INTO auth_request_lifecycle_events (${[...columns, ...headColumns].join(",")})

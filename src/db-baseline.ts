@@ -1,35 +1,5 @@
-import { SPACE_DOCUMENT_SCHEMA_SQL } from "./spaces/document-schema.js";
-import { REQUEST_REVIEW_DRAFT_SCHEMA_SQL } from "./feedback/request-draft-schema.js";
-import { STANDING_REVIEW_ROUND_SCHEMA_SQL, REVIEW_EVIDENCE_SCHEMA_SQL, REVIEW_SUBMISSION_ATTESTATION_SCHEMA_SQL, REVIEW_THREAD_SCHEMA_SQL, STANDING_NOTE_SCHEMA_SQL } from "./feedback/review-schema.js";
-import { GLOBAL_GRANT_SCHEMA_SQL, GLOBAL_GRANT_INDEX_SQL } from "./permissions/schema.js";
-import { HISTORICAL_PROJECT_ROOTS_SCHEMA_SQL } from "./ledger/historical-root-schema.js";
-import { INTERFACE_NOTES_SCHEMA_SQL } from "./interface-notes/schema.js";
-import { NOTIFICATIONS_SCHEMA_SQL, SESSION_WAKES_SCHEMA_SQL } from "./notices/schema.js";
-import { RESPONSIBILITY_SCHEMA_SQL } from "./responsibility-schema.js";
-import { WORK_UNIT_ASSIGNMENT_SCHEMA_SQL, EXACT_AGENT_WORK_UNIT_SCHEMA_SQL } from "./work-unit-assignment-schema.js";
-import { AUTH_GO_LIVE_SUPERSESSIONS_TABLE_SQL, AUTH_HOOK_EXECUTIONS_TABLE_SQL, AUTH_HOOK_EXECUTIONS_INDEX_SQL } from './auth-hook-schema.js';
-import { AUTH_REQUEST_ACTIONS_INDEX_SQL, AUTH_REQUEST_ACTIONS_TABLE_SQL } from "./auth-actions-schema.js";
-import { CHILD_RETENTION_SCHEMA_SQL } from "./conversations/retention-schema.js";
-import { LEDGER_ORIGIN_SCHEMA_SQL, MANAGED_SESSION_ORIGIN_INDEX_SQL } from "./ledger-origin-schema.js";
-import { SPACE_PUBLICATION_AUTH_SCHEMA_SQL } from "./spaces/publication-auth-schema.js";
-import { SPACE_PUBLICATION_SCHEMA_SQL } from "./spaces/publication-schema.js";
-import { CONVERSATION_RUNTIME_SCHEMA_SQL } from "./conversation-control/runtime-schema.js";
-import { CONVERSATION_CONTROL_JOURNAL_UPDATE_TRIGGER_SQL, CONVERSATION_IDENTITY_INDEX_SQL, CONVERSATION_IDENTITY_SCHEMA_SQL } from './conversations/identity.js';
-import { ARTIFACT_CUSTODY_TRIGGERS_SQL } from './artifact-custody-schema.js';
-import { ARTIFACT_SOURCE_SCHEMA_SQL } from './artifact-source-schema.js';
-import type { Db } from "./db.js";
-import { CANDIDATE_ACCEPTANCE_SCHEMA_SQL } from "./candidate-acceptance-schema.js";
-import { PROTECTED_BASE_AUDIT_SCHEMA_SQL } from "./protected-base-audit-schema.js";
-import { PROJECT_PROTECTED_BRANCHES_SCHEMA_SQL } from "./protected-branches.js";
-import { OPERATOR_TRUST_CHANGES_SCHEMA_SQL, USER_CREDENTIALS_INDEX_SQL, USER_CREDENTIALS_TABLE_SQL } from "./operator-signing/schema.js";
-import { ISSUE_SEARCH_SCHEMA_SQL } from "./ledger/issue-search.js";
-import { CURRENT_BRIEFING_OWNER_SCHEMA_SQL, TRACKED_BRIEFING_REVIEW_SCHEMA_SQL, REQUEST_NARRATIVE_CUSTODY_SQL, CANONICAL_AGENT_DISPATCH_SQL, CANONICAL_SPACE_ITEMS_SQL } from "./feedback/schema.js";
-import { CONVERSATION_CONTROL_SCHEMA_SQL } from "./conversation-control/schema.js";
-import { CONVERSATION_SPAWN_SCHEMA_SQL } from "./conversation-spawn/schema.js";
-import { TASK_ACTIVATION_SCHEMA_SQL } from "./task-activation-schema.js";
 import { DOTFILES_INSTRUCTION_COMMAND, DOTFILES_INSTRUCTION_LABEL } from "./dotfiles-instruction-hook.js";
-import { ANTIGRAVITY_PROVIDER_SCHEMA_SQL } from "./antigravity-provider-schema.js";
-import { CONVERSATION_CURRENT_PATH_SCHEMA_SQL, CONVERSATION_SOURCE_PATH_RETIREMENT_SQL } from "./conversations/current-path.js";
+import type { Db } from "./db.js";
 
 /**
  * The Mandible schema. This file is the single representation of the head shape
@@ -43,496 +13,53 @@ import { CONVERSATION_CURRENT_PATH_SCHEMA_SQL, CONVERSATION_SOURCE_PATH_RETIREME
  */
 export const BASELINE_SCHEMA_VERSION = 276;
 
-// Issue 672154b — whether a merge request waits for human approval. Null on
-// requests made before the gate was recorded, which all waited.
-export const AUTH_APPROVAL_REQUIRED_COLUMN_SQL =
-  "ALTER TABLE auth_requests ADD COLUMN approval_required INTEGER CHECK(approval_required IN (0, 1))";
-
-export const FROZEN_REQUEST_REVIEW_COLUMNS_SQL = [
-  "ALTER TABLE auth_requests ADD COLUMN merge_effective_head_sha TEXT",
-  `ALTER TABLE auth_requests ADD COLUMN frozen_change_report_json TEXT
-    CHECK ((merge_effective_head_sha IS NULL AND frozen_change_report_json IS NULL)
-      OR (merge_effective_head_sha IS NOT NULL AND frozen_change_report_json IS NOT NULL
-        AND json_valid(frozen_change_report_json)))`,
-];
-
-export const AUTH_REQUEST_HISTORY_INDEX_SQL =
-  `CREATE INDEX idx_auth_requests_history ON auth_requests(resolved_at DESC)
-    WHERE status IN ('completed', 'failed', 'rejected', 'withdrawn', 'superseded', 'dismissed', 'returned')`;
-
-// Issue 08b4426 — a blob is named by a prefix of its id or of its content
-// hash, and short refs for a page of blobs are found by prefix ranges over
-// both columns. Shared by the fresh baseline and migration v214.
-export const ARTIFACT_BLOB_CONTENT_HASH_INDEX_SQL =
-  "CREATE INDEX idx_artifact_blob_content_hash ON artifact_blob(content_hash)";
-
-// Issue 14c8757 — the graph reads every issue's comment aggregates, the
-// activity and display fields of every linked auth request, the most recent
-// auth requests and work units, and the distinct repos and branches. Each index
-// answers one of those reads without reading comment bodies or auth request
-// rows, whose large columns spill onto overflow pages:
-// - every live issue's identity, title, and status, most recently updated
-//   first, without reading issue bodies;
-// - comment count, latest comment, and latest edit per issue (this extends,
-//   and in migration v216 replaces, the (issue_id, created_at) index);
-// - an auth request's activity times, title, and status by id;
-// - auth requests, with the fields a graph node shows, and work units, newest first;
-// - distinct auth request repos and branches.
-// Shared by the fresh baseline and migration v216.
-export const GRAPH_READ_INDEX_SQL: readonly string[] = [
-  `CREATE INDEX idx_ledger_issues_graph_summary
-    ON ledger_issues(updated_at, created_at, id, short_id, project_id, title, status)
-    WHERE deleted_at IS NULL`,
-  "CREATE INDEX idx_ledger_comments_issue_activity ON ledger_comments(issue_id, created_at, deleted_at, updated_at)",
-  "CREATE INDEX idx_auth_requests_activity ON auth_requests(id, updated_at, resolved_at, title, status)",
-  `CREATE INDEX idx_auth_requests_created
-    ON auth_requests(created_at, id, title, status, repo, head_branch, issue_references, issue_closures, issue_ids, issues)`,
-  "CREATE INDEX idx_auth_requests_repo_branch ON auth_requests(repo, head_branch)",
-  "CREATE INDEX idx_work_units_created ON work_units(created_at)",
-];
-
-// Issue 3a05327 — Timeline and Spaces seeding read every issue of a project,
-// the references among them, and the events and comments of the issues a view
-// shows. Each index answers one of those reads from its own pages, so a cold
-// page cache costs reads proportional to the project and the visible issues
-// rather than to the whole ledger:
-// - issue summaries (every column but the long texts) and their live labels;
-// - (source issue, target issue) pairs of live references;
-// - events about another entity, by the issue their payload names.
-// Shared by the fresh baseline and migration v213.
-export const PROJECT_ISSUE_READ_INDEX_SQL: readonly string[] = [
-  `CREATE INDEX idx_ledger_issues_project_summary
-    ON ledger_issues(project_id, created_at, short_id, id, title, status, resolution, kind, priority, deleted_at)`,
-  `CREATE INDEX idx_ledger_labels_live
-    ON ledger_labels(issue_id, label)
-    WHERE deleted_at IS NULL`,
-  `CREATE INDEX idx_ledger_relationship_sources_source_issue
-    ON ledger_issue_relationship_sources(source_issue_id, relationship_type, deleted_at, target_issue_id)`,
-  `CREATE INDEX idx_ledger_events_payload_issue
-    ON ledger_events(json_extract(payload_json, '$.issue_id'), event_type)
-    WHERE entity_type != 'issue'`,
-];
-
-// Issue 55e70a6 — Timeline reads an issue's events of the selected types, and
-// a label filter reads the membership history of one label, without touching
-// an issue's other events. The ledger writes trimmed labels only.
-export const ISSUE_EVENT_READ_INDEX_SQL: readonly string[] = [
-  `CREATE INDEX idx_ledger_events_issue_type
-    ON ledger_events(entity_id, event_type)
-    WHERE entity_type = 'issue'`,
-  `CREATE INDEX idx_ledger_events_issue_label
-    ON ledger_events(json_extract(payload_json, '$.label'), entity_id, occurred_at, observed_at)
-    WHERE entity_type = 'issue' AND event_type = 'label.updated'`,
-];
-
-// Issue effe9ef — the Chat sidebar scans every top-level conversation on each
-// request. The partial index covers every column that scan reads, so it never
-// touches full conversation rows; the alias index serves the per-row lookup of
-// a conversation's creation-shell alias. Shared by the fresh baseline and
-// migration v211.
-export const CONVERSATION_SIDEBAR_INDEX_SQL: readonly string[] = [
-  `CREATE INDEX idx_conv_sidebar
-    ON conversations(started_at, id, source, starred, block_count, project_path, cwd, source_path, title)
-    WHERE parent_conversation_id IS NULL`,
-  "CREATE INDEX idx_conversation_identity_aliases_canonical ON conversation_identity_aliases(canonical_id, alias_id)",
-];
-
-// Issue cc8fe29 — immutable auth request lifecycle revisions. `failed` records
-// an execution that exited non-zero. v212 built it with the authority paths of
-// its time; v242 rebuilt it to admit `operator`, the user acting without custody,
-// and v272 to admit `ancestor`, a session acting on a unit its descendant holds.
-export const AUTH_LIFECYCLE_AUTHORITY_PATHS_V212 = ["custodian", "operator_recovery", "system", "legacy"] as const;
-export const AUTH_LIFECYCLE_AUTHORITY_PATHS_V242 = ["custodian", "operator", "system", "legacy"] as const;
-export const AUTH_LIFECYCLE_AUTHORITY_PATHS = ["custodian", "ancestor", "operator", "system", "legacy"] as const;
-
-/**
- * `requestReviews` names the shape of the review columns: none, v250 returns,
- * v255 review decisions, or v265 return causes, where a return is caused by
- * exactly one of a review submission or a head move (issue 52da308).
- */
-export function authRequestLifecycleEventsSchemaSql(authorityPaths: readonly string[], requestReviews: false | "returns" | "decisions" | "return_causes" = false): readonly string[] {
-  return [
-  `CREATE TABLE auth_request_lifecycle_events (
-        id TEXT PRIMARY KEY,
-        auth_request_id TEXT NOT NULL REFERENCES auth_requests(id) ON DELETE RESTRICT,
-        revision INTEGER NOT NULL CHECK(revision >= 1),
-        event_type TEXT NOT NULL CHECK(event_type IN ('legacy_snapshot','submitted','revised','approved','executing','rejected','withdrawn','superseded','needs_rebase','expired','completed','failed'${requestReviews ? ",'returned'" : ""})),
-        prior_status TEXT,
-        next_status TEXT NOT NULL,
-        snapshot_json TEXT NOT NULL CHECK(json_valid(snapshot_json)),
-        snapshot_sha256 TEXT NOT NULL CHECK(length(snapshot_sha256) = 64 AND snapshot_sha256 NOT GLOB '*[^0-9a-f]*'),
-        prior_snapshot_json TEXT CHECK(prior_snapshot_json IS NULL OR json_valid(prior_snapshot_json)),
-        prior_snapshot_sha256 TEXT CHECK(prior_snapshot_sha256 IS NULL OR length(prior_snapshot_sha256) = 64),
-        actor_user_id TEXT REFERENCES users(id) ON DELETE RESTRICT,
-        evidence_method TEXT,
-        evidence_id TEXT,
-        credential_id TEXT REFERENCES user_credentials(id) ON DELETE RESTRICT,
-        reason TEXT,
-        related_request_id TEXT REFERENCES auth_requests(id) ON DELETE RESTRICT,
-        custody_work_unit_id TEXT REFERENCES work_units(id) ON DELETE RESTRICT,
-        custody_generation INTEGER,
-        authority_path TEXT CHECK(authority_path IN (${authorityPaths.map((path) => `'${path}'`).join(",")})),
-        occurred_at INTEGER NOT NULL,
-        ${requestReviews ? `review_submission_id TEXT REFERENCES briefing_submissions(id) ON DELETE RESTRICT,
-        ${requestReviews === "returns" ? "CHECK((event_type = 'returned') = (review_submission_id IS NOT NULL))," :
-          requestReviews === "decisions" ? "CHECK(event_type <> 'returned' OR review_submission_id IS NOT NULL), CHECK(review_submission_id IS NULL OR event_type IN ('revised', 'approved', 'returned'))," :
-          `head_moved_from_sha TEXT, head_moved_to_sha TEXT,
-        CHECK(review_submission_id IS NULL OR event_type IN ('revised', 'approved', 'returned')),
-        CHECK(head_moved_from_sha IS NULL OR event_type = 'returned'),
-        CHECK(head_moved_to_sha IS NULL OR head_moved_from_sha IS NOT NULL),
-        CHECK(event_type <> 'returned' OR ((review_submission_id IS NULL) <> (head_moved_from_sha IS NULL))),`}` : ""}
-        UNIQUE(auth_request_id, revision)
-      )`,
-  "CREATE INDEX idx_auth_request_lifecycle_events_request ON auth_request_lifecycle_events(auth_request_id, revision)",
-  "CREATE TRIGGER auth_request_lifecycle_events_immutable_update BEFORE UPDATE ON auth_request_lifecycle_events BEGIN SELECT RAISE(ABORT, 'auth request lifecycle events are immutable'); END",
-  "CREATE TRIGGER auth_request_lifecycle_events_immutable_delete BEFORE DELETE ON auth_request_lifecycle_events BEGIN SELECT RAISE(ABORT, 'auth request lifecycle events are immutable'); END",
-  ];
-}
-
-export const AUTH_REQUEST_LIFECYCLE_EVENTS_SCHEMA_SQL = authRequestLifecycleEventsSchemaSql(AUTH_LIFECYCLE_AUTHORITY_PATHS);
-
-// Issue 23f8142 — the parent session a conversation's provider declares, which
-// lineage linking resolves into parent_conversation_id whichever row arrives
-// first. Shared by the fresh baseline and migration v205.
-export const CONVERSATION_DECLARED_PARENT_SQL: readonly string[] = [
-  "ALTER TABLE conversations ADD COLUMN parent_source TEXT CHECK(parent_source IN ('claude_code', 'codex', 'gemini'))",
-  "ALTER TABLE conversations ADD COLUMN parent_session_id TEXT CHECK((parent_source IS NULL) = (parent_session_id IS NULL))",
-  "CREATE INDEX idx_conv_declared_parent ON conversations(parent_session_id) WHERE parent_session_id IS NOT NULL",
-];
-
-// Issue 061c5d6 — what line 1 of a conversation's first user message declares
-// about its lineage, and whether the provider records an agent as its creator.
-export const CONVERSATION_OPENING_LINEAGE_SQL: readonly string[] = [
-  `ALTER TABLE conversations ADD COLUMN opening_lineage TEXT
-    CHECK(opening_lineage IN ('unread', 'none', 'child', 'successor', 'malformed', 'mismatched', 'legacy-prose'))`,
-  "ALTER TABLE conversations ADD COLUMN opening_line TEXT",
-  "ALTER TABLE conversations ADD COLUMN agent_created INTEGER NOT NULL DEFAULT 0 CHECK(agent_created IN (0, 1))",
-];
-
-export const AUTH_PREREQUISITE_COLUMN_SQL =
-  "ALTER TABLE auth_requests ADD COLUMN depends_on_ids TEXT CHECK (depends_on_ids IS NULL OR (json_valid(depends_on_ids) AND json_type(depends_on_ids) = 'array' AND depends_on_id IS NULL))";
-
-/** Schema v221; its trigger is dropped at v240 along with clearances. */
-export const AUTH_PREREQUISITE_SCHEMA_SQL = [
-  AUTH_PREREQUISITE_COLUMN_SQL,
-  `CREATE TRIGGER auth_prerequisites_clearance_review_frozen
-    BEFORE UPDATE OF depends_on_id, depends_on_ids ON auth_requests
-    WHEN OLD.clearance_use_id IS NOT NULL
-    BEGIN SELECT RAISE(ABORT, 'clearance-reviewed auth prerequisites are frozen'); END`,
-];
-
-// Issue 8ae6b5f — what an explicit protected-root dirty policy did before a
-// merge submission: where someone's uncommitted work went. Shared by the fresh
-// baseline and migration v201 so both produce identical column SQL.
-export const AUTH_PROTECTED_ROOT_DIRTY_ACTION_COLUMN_SQL = `ALTER TABLE auth_requests ADD COLUMN protected_root_dirty_action_json TEXT
-      CHECK(protected_root_dirty_action_json IS NULL OR (
-        json_valid(protected_root_dirty_action_json)
-        AND json_type(protected_root_dirty_action_json) = 'object'
-      ))`;
-
-// Issue 506adca — one archive of a resolved work unit's Codex worker thread on
-// that unit's behalf: archived once, or retried with backoff after a failed
-// attempt. Shared by the fresh baseline and migration v203.
-export const WORKER_THREAD_ARCHIVES_SCHEMA_SQL = [
-  `CREATE TABLE worker_thread_archives (
-        work_unit_id TEXT NOT NULL REFERENCES work_units(id) ON DELETE CASCADE,
-        thread_id TEXT NOT NULL,
-        archived_at INTEGER,
-        attempts INTEGER NOT NULL DEFAULT 0 CHECK(attempts >= 0),
-        last_error TEXT,
-        next_retry_at INTEGER,
-        PRIMARY KEY (work_unit_id, thread_id)
-      )`,
-  "CREATE INDEX idx_worker_thread_archives_thread ON worker_thread_archives(thread_id)",
-];
-
-// Historical immutable work-unit custody receipts, shared by the fresh baseline
-// and migration v202. Their authority paths and liveness evidence describe the
-// transfers recorded at the time, not the current transfer policy.
-export const WORK_UNIT_CUSTODY_EVENTS_SCHEMA_SQL: readonly string[] = [
-  `CREATE TABLE work_unit_custody_events (
-        id TEXT PRIMARY KEY,
-        work_unit_id TEXT NOT NULL REFERENCES work_units(id) ON DELETE RESTRICT,
-        prior_user_id TEXT REFERENCES users(id) ON DELETE RESTRICT,
-        prior_credential_id TEXT REFERENCES user_credentials(id) ON DELETE RESTRICT,
-        new_user_id TEXT NOT NULL REFERENCES users(id) ON DELETE RESTRICT,
-        new_credential_id TEXT NOT NULL REFERENCES user_credentials(id) ON DELETE RESTRICT,
-        prior_generation INTEGER NOT NULL,
-        new_generation INTEGER NOT NULL CHECK(new_generation = prior_generation + 1),
-        authority_path TEXT NOT NULL CHECK(authority_path IN ('initial_assignment','parent_role_handoff','operator_recovery','stopped_holder_takeover','operator_approval')),
-        parent_role_checkpoint_id TEXT REFERENCES ledger_issue_checkpoints(id) ON DELETE RESTRICT,
-        operator_evidence_method TEXT,
-        reason TEXT NOT NULL CHECK(length(trim(reason)) > 0),
-        occurred_at INTEGER NOT NULL,
-        auth_request_id TEXT REFERENCES auth_requests(id) ON DELETE RESTRICT,
-        prior_holder_liveness_json TEXT CHECK(prior_holder_liveness_json IS NULL OR json_valid(prior_holder_liveness_json)),
-        UNIQUE(work_unit_id, new_generation),
-        CHECK((authority_path = 'operator_approval') = (auth_request_id IS NOT NULL)),
-        CHECK(authority_path != 'stopped_holder_takeover' OR prior_holder_liveness_json IS NOT NULL)
-      )`,
-  `CREATE TRIGGER work_unit_custody_events_immutable_update
-        BEFORE UPDATE ON work_unit_custody_events
-        BEGIN SELECT RAISE(ABORT, 'work unit custody events are immutable'); END`,
-  `CREATE TRIGGER work_unit_custody_events_immutable_delete
-        BEFORE DELETE ON work_unit_custody_events
-        BEGIN SELECT RAISE(ABORT, 'work unit custody events are immutable'); END`,
-];
-
-// Issue 2043af5 — a session-to-issue link is keyed on the provider session id
-// (or a console/wrap session id where that is the only identity). Linking never
-// requires a `sessions` row, so `session_id` has no foreign key. Migration v204
-// rebuilds the table in this shape; v271 drops it.
-export const LEDGER_SESSION_ISSUE_LINKS_SCHEMA_SQL = `CREATE TABLE ledger_session_issue_links (
-        session_id TEXT NOT NULL,
-        issue_id TEXT NOT NULL REFERENCES ledger_issues(id) ON DELETE RESTRICT,
-        link_type TEXT NOT NULL DEFAULT 'worked_on',
-        source TEXT NOT NULL DEFAULT 'system',
-        created_at INTEGER NOT NULL,
-        last_seen_at INTEGER,
-        metadata_json TEXT NOT NULL DEFAULT '{}',
-        PRIMARY KEY (session_id, issue_id, link_type)
-      )`;
-
-/** The description each subagent's spawn call gave, keyed by the subagent's conversation identity. */
-/** The reasoning effort of a conversation's latest turn, where its provider records one. */
-export const CONVERSATION_EFFORT_COLUMN_SQL = "ALTER TABLE conversations ADD COLUMN effort TEXT";
-/** The session of the same provider a conversation was forked from. */
-export const CONVERSATION_FORK_ORIGIN_COLUMN_SQL = "ALTER TABLE conversations ADD COLUMN forked_from_session_id TEXT";
-/** The original Console's session pins: a column the reaper's pane pins fed, and a settings list nothing reads. */
-export const RETIRE_CONSOLE_PINS_SQL = [
-  "ALTER TABLE sessions DROP COLUMN pinned",
-  "DELETE FROM settings WHERE key = 'console_pinned_sessions'",
-] as const;
-
-export const SUBAGENT_SPAWN_TASKS_SCHEMA_SQL = `CREATE TABLE subagent_spawn_tasks (
-  source TEXT NOT NULL,
-  session_id TEXT NOT NULL,
-  agent_id TEXT NOT NULL,
-  task TEXT NOT NULL,
-  PRIMARY KEY (source, session_id, agent_id)
-) WITHOUT ROWID`;
-
-export const USER_SETTINGS_SCHEMA_SQL = `CREATE TABLE user_settings (
-        user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-        key TEXT NOT NULL,
-        value TEXT NOT NULL,
-        revision INTEGER NOT NULL CHECK(revision >= 1),
-        updated_at INTEGER NOT NULL,
-        PRIMARY KEY(user_id, key)
-      )`;
-
-
-const CONVERSATION_SOURCE_SCHEMA_SQL: readonly string[] = [
-  `CREATE TABLE conversation_sources (
-    id TEXT PRIMARY KEY, conversation_id TEXT NOT NULL REFERENCES conversations(id) ON DELETE CASCADE,
-    provider TEXT NOT NULL CHECK(provider IN ('claude_code','codex','gemini')),
-    native_session_id TEXT NOT NULL, parser_format TEXT NOT NULL, parser_version TEXT NOT NULL,
-    normalization_version TEXT NOT NULL, redaction_epoch INTEGER NOT NULL DEFAULT 0 CHECK(redaction_epoch >= 0),
-    availability TEXT NOT NULL DEFAULT 'unchecked' CHECK(availability IN ('available','missing','stale','unsupported','unchecked')),
-    custody_state TEXT NOT NULL DEFAULT 'provider' CHECK(custody_state IN ('provider','requested','capturing','verified','mirroring','sealed','error')),
-    current_version_id TEXT, unavailable_reason TEXT, created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL,
-    position_space_id TEXT, position_count INTEGER, position_fingerprint TEXT, position_fingerprint_version INTEGER,
-    publication_revision INTEGER NOT NULL DEFAULT 0,
-    UNIQUE(conversation_id, provider)
-  )`,
-  `CREATE INDEX idx_conversation_sources_native_session ON conversation_sources(provider, native_session_id)`,
-  `CREATE INDEX idx_conversation_sources_availability ON conversation_sources(availability, custody_state)`,
-  `CREATE TABLE conversation_source_aliases (
-    id TEXT PRIMARY KEY, source_id TEXT NOT NULL REFERENCES conversation_sources(id) ON DELETE CASCADE,
-    root_kind TEXT NOT NULL CHECK(root_kind IN ('provider','managed_custody')), root_path TEXT NOT NULL,
-    relative_path TEXT NOT NULL, path TEXT NOT NULL UNIQUE,
-    alias_kind TEXT NOT NULL CHECK(alias_kind IN ('active','archive','provider','managed')),
-    availability TEXT NOT NULL DEFAULT 'unchecked' CHECK(availability IN ('available','missing','stale','unsupported','unchecked')),
-    first_seen_at INTEGER NOT NULL, last_seen_at INTEGER NOT NULL
-  )`,
-  `CREATE INDEX idx_conversation_source_aliases_source ON conversation_source_aliases(source_id, availability, last_seen_at DESC)`,
-  `CREATE TABLE conversation_source_versions (
-    id TEXT PRIMARY KEY, source_id TEXT NOT NULL REFERENCES conversation_sources(id) ON DELETE CASCADE,
-    content_sha256 TEXT NOT NULL, byte_length INTEGER NOT NULL CHECK(byte_length >= 0), file_mtime_ms REAL,
-    generation TEXT NOT NULL CHECK(generation IN ('sealed_sha256','legacy_hash')),
-    parser_format TEXT NOT NULL, parser_version TEXT NOT NULL, normalization_version TEXT NOT NULL,
-    redaction_epoch INTEGER NOT NULL DEFAULT 0 CHECK(redaction_epoch >= 0),
-    availability TEXT NOT NULL DEFAULT 'unchecked' CHECK(availability IN ('available','missing','stale','unsupported','unchecked')),
-    custody_state TEXT NOT NULL DEFAULT 'provider' CHECK(custody_state IN ('provider','requested','capturing','verified','mirroring','sealed','error')),
-    custody_ref TEXT, capture_consistency TEXT,
-    verification_json TEXT NOT NULL DEFAULT '{}' CHECK(json_valid(verification_json)), created_at INTEGER NOT NULL,
-    filesystem_device TEXT, filesystem_inode TEXT, filesystem_ctime_ns TEXT,
-    UNIQUE(source_id, content_sha256)
-  )`,
-  `CREATE INDEX idx_conversation_source_versions_source ON conversation_source_versions(source_id, created_at DESC)`,
-  `CREATE INDEX idx_conversation_source_versions_custody ON conversation_source_versions(custody_state, availability)`,
-
-];
-
-const TASK_COMMAND_REQUESTS_V2_SQL = `CREATE TABLE task_command_requests (
-        id                   TEXT PRIMARY KEY,
-        schema_id            TEXT NOT NULL
-                             CHECK(schema_id IN ('task-command@1','task-command@2')),
-        request_key          TEXT NOT NULL CHECK(trim(request_key) != ''),
-        request_digest       TEXT NOT NULL
-                             CHECK(length(request_digest) = 64
-                               AND request_digest NOT GLOB '*[^0-9a-f]*'),
-        executor_name        TEXT NOT NULL CHECK(trim(executor_name) != ''),
-        task_id              TEXT NOT NULL CHECK(trim(task_id) != ''),
-        verb                 TEXT NOT NULL CHECK(verb IN ('disable','dry_run','enable')),
-        payload_json         TEXT NOT NULL DEFAULT '{}'
-                             CHECK(json_valid(payload_json)
-                               AND json_type(payload_json) = 'object'
-                               AND (
-                                 (schema_id = 'task-command@1'
-                                   AND verb = 'disable' AND payload_json = '{}')
-                                 OR
-                                 (schema_id = 'task-command@2' AND (
-                                   (verb = 'disable' AND payload_json = '{}')
-                                   OR
-                                   (verb IN ('dry_run','enable')
-                                     AND json_type(payload_json, '$.execution_hash') = 'text'
-                                     AND length(json_extract(payload_json, '$.execution_hash')) = 64
-                                     AND json_extract(payload_json, '$.execution_hash')
-                                       NOT GLOB '*[^0-9a-f]*'
-                                     AND payload_json = '{"execution_hash":"'
-                                       || json_extract(payload_json, '$.execution_hash') || '"}')
-                                 ))
-                               )),
-        requested_by_user_id TEXT NOT NULL REFERENCES users(id) ON DELETE RESTRICT,
-        requested_at         INTEGER NOT NULL,
-        UNIQUE(requested_by_user_id, request_key)
-      )`;
-
-const TASK_COMMAND_EVENTS_V2_SQL = `CREATE TABLE task_command_events (
-        id               TEXT PRIMARY KEY,
-        command_id       TEXT NOT NULL
-                         REFERENCES task_command_requests(id) ON DELETE RESTRICT,
-        schema_id        TEXT NOT NULL
-                         CHECK(schema_id IN ('task-command-event@1','task-command-event@2')),
-        event_ordinal    INTEGER NOT NULL CHECK(event_ordinal BETWEEN 0 AND 8),
-        event_digest     TEXT NOT NULL
-                         CHECK(length(event_digest) = 64
-                           AND event_digest NOT GLOB '*[^0-9a-f]*'),
-        event_type       TEXT NOT NULL
-                         CHECK(event_type IN (
-                           'accepted','started','progress','applied','rejected','cancelled'
-                         )),
-        payload_json     TEXT NOT NULL DEFAULT '{}'
-                         CHECK(json_valid(payload_json)
-                           AND json_type(payload_json) = 'object'),
-        no_op            INTEGER CHECK(no_op IS NULL OR no_op IN (0,1)),
-        rejection_reason TEXT CHECK(rejection_reason IS NULL OR rejection_reason IN (
-                           'unknown_task','unsupported_verb','invalid_payload','stale_target',
-                           'busy','missing_receipt','stale_receipt','policy_refused',
-                           'dry_run_failed','unknown'
-                         )),
-        actor_user_id    TEXT NOT NULL REFERENCES users(id) ON DELETE RESTRICT,
-        created_at       INTEGER NOT NULL,
-        UNIQUE(command_id, event_ordinal),
-        UNIQUE(command_id, event_digest),
-        CHECK (
-          (event_type = 'accepted' AND event_ordinal = 0)
-          OR (event_type = 'started' AND event_ordinal = 1)
-          OR (event_type = 'progress' AND event_ordinal BETWEEN 2 AND 7)
-          OR (event_type IN ('applied','rejected','cancelled') AND event_ordinal = 8)
-        ),
-        CHECK (schema_id = 'task-command-event@2'
-          OR event_type IN ('accepted','applied','rejected','cancelled')),
-        CHECK (
-          (event_type IN ('accepted','cancelled')
-            AND payload_json = '{}' AND no_op IS NULL AND rejection_reason IS NULL)
-          OR (event_type IN ('started','progress')
-            AND no_op IS NULL AND rejection_reason IS NULL)
-          OR (event_type = 'applied' AND rejection_reason IS NULL)
-          OR (event_type = 'rejected' AND no_op IS NULL AND rejection_reason IS NOT NULL)
-        )
-      )`;
-
-const TASK_COMMAND_V2_INDEX_SQL: readonly string[] = [
-  `CREATE INDEX idx_task_command_requests_target
-        ON task_command_requests(executor_name, task_id, requested_at DESC)`,
-  `CREATE UNIQUE INDEX uq_task_command_events_accepted
-        ON task_command_events(command_id) WHERE event_type = 'accepted'`,
-  `CREATE UNIQUE INDEX uq_task_command_events_started
-        ON task_command_events(command_id) WHERE event_type = 'started'`,
-  `CREATE UNIQUE INDEX uq_task_command_events_terminal
-        ON task_command_events(command_id)
-        WHERE event_type IN ('applied','rejected','cancelled')`,
-  `CREATE INDEX idx_task_command_events_command
-        ON task_command_events(command_id, event_ordinal)`,
-];
-
-export const SESSION_EXECUTION_SCHEMA_SQL = `CREATE TABLE provider_session_execution (
-  provider TEXT NOT NULL CHECK(provider IN ('claude','codex')),
-  provider_session_id TEXT NOT NULL,
-  source TEXT NOT NULL CHECK(source IN ('claude_hook','claude_sdk_hook','codex_hook','codex_app_server')),
-  controller_instance_id TEXT,
-  controller_generation INTEGER,
-  state_json TEXT NOT NULL CHECK(json_valid(state_json)),
-  native_event TEXT NOT NULL,
-  native_turn_id TEXT,
-  observed_at INTEGER NOT NULL,
-  PRIMARY KEY(provider, provider_session_id),
-  CHECK((source IN ('claude_hook','codex_hook') AND controller_instance_id IS NULL AND controller_generation IS NULL)
-    OR (source IN ('claude_sdk_hook','codex_app_server') AND controller_instance_id IS NOT NULL AND controller_generation IS NOT NULL AND controller_generation >= 0))
-)`;
-
-/** Authored-reference provenance: the issue body, a comment, or an issue's remainder (issue 9395f25). */
-export const LEDGER_ISSUE_RELATIONSHIP_SOURCES_SCHEMA_SQL: readonly string[] = [
-  "CREATE TABLE ledger_issue_relationship_sources (\n          id TEXT PRIMARY KEY,\n          relationship_id TEXT NOT NULL REFERENCES ledger_issue_relationships(id) ON DELETE CASCADE,\n          source_entity_type TEXT NOT NULL CHECK(source_entity_type IN ('issue_body','comment','issue_remainder')),\n          source_entity_id TEXT NOT NULL,\n          source_issue_id TEXT NOT NULL REFERENCES ledger_issues(id) ON DELETE CASCADE,\n          target_issue_id TEXT NOT NULL REFERENCES ledger_issues(id) ON DELETE CASCADE,\n          relationship_type TEXT NOT NULL\n            CHECK(relationship_type IN ('parent_child','blocks','duplicate_of','related','references','fixed_by','caused_by','implements','tests')),\n          ref_kind TEXT NOT NULL CHECK(ref_kind IN ('issue','comment')),\n          raw_ref TEXT NOT NULL,\n          normalized_ref TEXT NOT NULL,\n          metadata_json TEXT NOT NULL DEFAULT '{}',\n          created_at INTEGER NOT NULL,\n          updated_at INTEGER NOT NULL,\n          deleted_at INTEGER,\n          UNIQUE(source_entity_type, source_entity_id, target_issue_id, relationship_type, ref_kind, normalized_ref)\n        )",
-  "CREATE INDEX idx_ledger_relationship_sources_relationship\n          ON ledger_issue_relationship_sources(relationship_id)",
-  "CREATE INDEX idx_ledger_relationship_sources_source\n          ON ledger_issue_relationship_sources(source_entity_type, source_entity_id)",
-  "CREATE INDEX idx_ledger_relationship_sources_target\n          ON ledger_issue_relationship_sources(target_issue_id)",
-];
-
-/**
- * Issue 9395f25 — the commit on the target branch that holds a resolved unit's
- * work, the stated remainder of an issue kept open by a merge, and the issue
- * accounting a merge request was submitted with.
- */
-export const LANDED_ISSUE_ACCOUNTING_COLUMNS_SQL: readonly string[] = [
-  "ALTER TABLE work_units ADD COLUMN landed_commit TEXT CHECK(landed_commit IS NULL OR (length(landed_commit) IN (40, 64) AND landed_commit NOT GLOB '*[^0-9a-f]*'))",
-  "ALTER TABLE ledger_issues ADD COLUMN remainder TEXT CHECK(remainder IS NULL OR length(trim(remainder)) > 0)",
-  "ALTER TABLE ledger_issues ADD COLUMN remainder_set_at INTEGER",
-  "ALTER TABLE auth_requests ADD COLUMN issue_accounting_json TEXT CHECK(issue_accounting_json IS NULL OR json_valid(issue_accounting_json))",
-];
-
+/** Every schema object of a head database, in creation order. */
 const HEAD_SCHEMA_STATEMENTS: readonly string[] = [
-  SESSION_EXECUTION_SCHEMA_SQL,
+  "CREATE TABLE provider_session_execution (\n  provider TEXT NOT NULL CHECK(provider IN ('claude','codex')),\n  provider_session_id TEXT NOT NULL,\n  source TEXT NOT NULL CHECK(source IN ('claude_hook','claude_sdk_hook','codex_hook','codex_app_server')),\n  controller_instance_id TEXT,\n  controller_generation INTEGER,\n  state_json TEXT NOT NULL CHECK(json_valid(state_json)),\n  native_event TEXT NOT NULL,\n  native_turn_id TEXT,\n  observed_at INTEGER NOT NULL,\n  PRIMARY KEY(provider, provider_session_id),\n  CHECK((source IN ('claude_hook','codex_hook') AND controller_instance_id IS NULL AND controller_generation IS NULL)\n    OR (source IN ('claude_sdk_hook','codex_app_server') AND controller_instance_id IS NOT NULL AND controller_generation IS NOT NULL AND controller_generation >= 0))\n)",
   "CREATE TABLE artifact (\n        id                TEXT PRIMARY KEY,\n        identity_key      TEXT NOT NULL,\n        source_kind       TEXT NOT NULL DEFAULT 'managed'\n          CHECK(source_kind IN ('tracked_repo','local_only','managed','external','mixed')),\n        title             TEXT,\n        source_project_id TEXT REFERENCES ledger_projects(id) ON DELETE RESTRICT,\n        logical_name      TEXT,\n        latest_version_id TEXT,\n        version_count     INTEGER NOT NULL DEFAULT 0,\n        metadata_json     TEXT NOT NULL DEFAULT '{}',\n        created_at        INTEGER NOT NULL,\n        updated_at        INTEGER NOT NULL,\n        UNIQUE(identity_key)\n      )",
   "CREATE TABLE \"artifact_aliases\" (\n          id                TEXT PRIMARY KEY,\n          blob_id           TEXT REFERENCES artifact_blob(id) ON DELETE RESTRICT,\n          scheme            TEXT NOT NULL,\n          alias             TEXT NOT NULL,\n          normalized_ref    TEXT NOT NULL,\n          locator_json      TEXT NOT NULL DEFAULT '{}',\n          resolution_status TEXT NOT NULL DEFAULT 'resolved'\n            CHECK(resolution_status IN ('resolved','unresolved','ambiguous','unsupported')),\n          source            TEXT NOT NULL DEFAULT 'artifact_registry',\n          created_at        INTEGER NOT NULL,\n          updated_at        INTEGER NOT NULL,\n          CHECK (\n            (resolution_status = 'resolved' AND blob_id IS NOT NULL) OR\n            (resolution_status != 'resolved' AND blob_id IS NULL)\n          )\n        )",
   "CREATE TABLE \"artifact_blob\" (\n        id             TEXT PRIMARY KEY,\n        algorithm      TEXT NOT NULL DEFAULT 'sha256' CHECK(algorithm='sha256'),\n        content_hash   TEXT NOT NULL CHECK(length(content_hash)=64 AND content_hash NOT GLOB '*[^a-f0-9]*'),\n        storage_uri    TEXT,\n        media_type     TEXT,\n        role           TEXT,\n        size_bytes     INTEGER NOT NULL DEFAULT 0,\n        provider_id    TEXT,\n        manifest_id    TEXT,\n        metadata_json  TEXT NOT NULL DEFAULT '{}',\n        created_at     INTEGER NOT NULL,\n        UNIQUE(algorithm, content_hash)\n      )",
-  "CREATE TABLE \"artifact_drafts\" (\n          id              TEXT PRIMARY KEY,\n          artifact_id     TEXT NOT NULL REFERENCES artifact(id) ON DELETE CASCADE,\n          version_id      TEXT NOT NULL REFERENCES artifact_version(id) ON DELETE RESTRICT,\n          content         TEXT NOT NULL,\n          media_type      TEXT,\n          label           TEXT,\n          note            TEXT,\n          metadata_json   TEXT NOT NULL DEFAULT '{}',\n          created_at      INTEGER NOT NULL,\n          updated_at      INTEGER NOT NULL,\n          UNIQUE(artifact_id)\n        )",
+  "CREATE TABLE \"artifact_drafts\" (\n          id              TEXT PRIMARY KEY,\n          artifact_id     TEXT NOT NULL REFERENCES artifact(id) ON DELETE CASCADE,\n          version_id      TEXT NOT NULL REFERENCES artifact_version(id) ON DELETE RESTRICT,\n          content         TEXT NOT NULL,\n          media_type      TEXT,\n          label           TEXT,\n          note            TEXT,\n          metadata_json   TEXT NOT NULL DEFAULT '{}',\n          created_at      INTEGER NOT NULL,\n          updated_at      INTEGER NOT NULL, standing_notes_json TEXT NOT NULL DEFAULT '[]' CHECK(json_type(standing_notes_json) = 'array'),\n          UNIQUE(artifact_id)\n        )",
   "CREATE TABLE \"artifact_links\" (\n          id                  TEXT PRIMARY KEY,\n          blob_id             TEXT NOT NULL REFERENCES artifact_blob(id) ON DELETE RESTRICT,\n          entity_type         TEXT NOT NULL,\n          entity_id           TEXT NOT NULL,\n          link_type           TEXT NOT NULL DEFAULT 'references',\n          role                TEXT,\n          repo_id             TEXT,\n          provider_id         TEXT,\n          source              TEXT NOT NULL DEFAULT 'artifact_registry',\n          metadata_json       TEXT NOT NULL DEFAULT '{}',\n          created_at          INTEGER NOT NULL,\n          updated_at          INTEGER NOT NULL,\n          link_kind           TEXT NOT NULL DEFAULT 'pinned'\n            CHECK(link_kind IN ('pinned','living')),\n          series_ref          TEXT,\n          target_type         TEXT NOT NULL\n            CHECK(target_type IN ('artifact','artifact_version','artifact_blob')),\n          target_id           TEXT NOT NULL,\n          fallback_version_id TEXT REFERENCES artifact_version(id) ON DELETE RESTRICT,\n          CHECK (\n            (link_kind = 'living' AND target_type = 'artifact') OR\n            (link_kind = 'pinned' AND target_type IN ('artifact_version','artifact_blob'))\n          )\n        )",
   "CREATE TABLE \"artifact_version\" (\n        id                  TEXT PRIMARY KEY,\n        artifact_id         TEXT NOT NULL REFERENCES artifact(id) ON DELETE CASCADE,\n        version_no          INTEGER NOT NULL,\n        blob_id             TEXT NOT NULL REFERENCES artifact_blob(id) ON DELETE RESTRICT,\n        source_kind         TEXT NOT NULL\n          CHECK(source_kind IN ('tracked_repo','local_only','managed')),\n        content_hash        TEXT NOT NULL,\n        source_project_id   TEXT REFERENCES ledger_projects(id) ON DELETE RESTRICT,\n        repo_path           TEXT,\n        commit_sha          TEXT,\n        observed_path       TEXT,\n        parent_version_id   TEXT REFERENCES artifact_version(id) ON DELETE SET NULL,\n        custody_mode        TEXT NOT NULL CHECK(custody_mode IN ('git','managed')),\n        label               TEXT,\n        note                TEXT,\n        metadata_json       TEXT NOT NULL DEFAULT '{}',\n        created_at          INTEGER NOT NULL,\n        CHECK(length(content_hash)=64 AND content_hash NOT GLOB '*[^a-f0-9]*'),\n        CHECK((custody_mode='git' AND source_project_id IS NOT NULL AND repo_path IS NOT NULL AND length(repo_path)>0 AND commit_sha IS NOT NULL AND length(commit_sha) IN (40,64) AND commit_sha NOT GLOB '*[^a-f0-9]*') OR (custody_mode='managed' AND source_project_id IS NULL AND repo_path IS NULL AND commit_sha IS NULL)),\n        UNIQUE(artifact_id, version_no)\n      )",
   "CREATE TABLE attribution_evidence (\n        id              TEXT PRIMARY KEY,\n        evidence_method TEXT NOT NULL,\n        credential_id   TEXT REFERENCES user_credentials(id) ON DELETE SET NULL,\n        verified_at     INTEGER NOT NULL,\n        details_json    TEXT NOT NULL DEFAULT '{}'\n                          CHECK(json_valid(details_json) AND json_type(details_json)='object')\n      )",
   "CREATE TABLE auth_hooks (\n        id            TEXT PRIMARY KEY,\n        repo_pattern  TEXT NOT NULL DEFAULT '*',\n        auth_type     TEXT NOT NULL DEFAULT 'merge',\n        command       TEXT NOT NULL,\n        label         TEXT NOT NULL DEFAULT '',\n        enabled       INTEGER NOT NULL DEFAULT 1,\n        builtin       INTEGER NOT NULL DEFAULT 0,\n        position      INTEGER NOT NULL DEFAULT 0,\n        created_at    INTEGER NOT NULL,\n        updated_at    INTEGER NOT NULL\n      , required INTEGER NOT NULL DEFAULT 1)",
-  AUTH_GO_LIVE_SUPERSESSIONS_TABLE_SQL,
+  "CREATE TABLE auth_go_live_supersessions (\n        auth_request_id      TEXT PRIMARY KEY REFERENCES auth_requests(id) ON DELETE RESTRICT,\n        successor_request_id TEXT NOT NULL REFERENCES auth_requests(id) ON DELETE RESTRICT,\n        merge_sha            TEXT NOT NULL,\n        successor_merge_sha  TEXT NOT NULL,\n        recorded_at          INTEGER NOT NULL,\n        CHECK(auth_request_id != successor_request_id)\n      )",
   "CREATE TABLE auth_hook_alerts (\n        id                TEXT PRIMARY KEY,\n        auth_request_id   TEXT NOT NULL,\n        hook_id           TEXT NOT NULL,\n        hook_label        TEXT NOT NULL DEFAULT '',\n        session_id        TEXT,\n        repo              TEXT,\n        detail            TEXT NOT NULL DEFAULT '',\n        created_at        INTEGER NOT NULL,\n        updated_at        INTEGER NOT NULL,\n        acknowledged_at   INTEGER,\n        acknowledged_by   TEXT,\n        UNIQUE(auth_request_id, hook_id)\n      )",
-  AUTH_HOOK_EXECUTIONS_TABLE_SQL,
-  AUTH_REQUEST_ACTIONS_TABLE_SQL,
-  "CREATE TABLE auth_requests (\n  id            TEXT PRIMARY KEY,\n  session_id    TEXT,\n  command       TEXT NOT NULL,\n  title         TEXT NOT NULL,\n  cwd           TEXT,\n  diff_summary  TEXT,\n  spec_content  TEXT,\n  status        TEXT NOT NULL DEFAULT 'pending',\n  created_at    INTEGER NOT NULL,\n  updated_at    INTEGER NOT NULL,\n  approved_at   INTEGER,\n  resolved_at   INTEGER,\n  skipped_at    INTEGER,\n  expires_at    INTEGER NOT NULL,\n  exit_code     INTEGER,\n  output        TEXT NOT NULL DEFAULT '',\n  error         TEXT\n, repo TEXT, base_branch TEXT, head_branch TEXT, files_changed INTEGER DEFAULT 0, additions INTEGER DEFAULT 0, deletions INTEGER DEFAULT 0, execution_mode TEXT NOT NULL DEFAULT 'daemon', commit_message TEXT, last_executed_at INTEGER, post_merge_handoff TEXT, issue_ids TEXT, depends_on_id TEXT, issues TEXT, type TEXT NOT NULL DEFAULT 'merge', target_repo_root TEXT, issue_references TEXT, issue_closures TEXT, merge_preflight_base_sha TEXT, merge_preflight_queue_fingerprint TEXT, merge_head_sha TEXT, merge_finalized_at INTEGER, requested_by_user_id TEXT REFERENCES users(id) ON DELETE RESTRICT, approved_by_user_id TEXT REFERENCES users(id) ON DELETE RESTRICT, execution_evidence_id TEXT REFERENCES attribution_evidence(id) ON DELETE SET NULL, merge_finalizer_state TEXT, merge_candidate_tree_sha TEXT, merge_candidate_pin_sha TEXT, merge_atomic_enabled INTEGER NOT NULL DEFAULT 0, commit_message_digest TEXT, supersedes_request_id TEXT REFERENCES auth_requests(id) ON DELETE RESTRICT, superseded_by_request_id TEXT REFERENCES auth_requests(id) ON DELETE RESTRICT)",
-  ...authRequestLifecycleEventsSchemaSql(AUTH_LIFECYCLE_AUTHORITY_PATHS, "return_causes"),
-  ...WORK_UNIT_CUSTODY_EVENTS_SCHEMA_SQL,
+  "CREATE TABLE auth_hook_executions (\n        id                TEXT PRIMARY KEY,\n        auth_request_id   TEXT NOT NULL,\n        hook_id           TEXT NOT NULL,\n        hook_label        TEXT NOT NULL DEFAULT '',\n        command           TEXT NOT NULL,\n        command_digest    TEXT NOT NULL CHECK(length(command_digest) = 64),\n        position          INTEGER NOT NULL DEFAULT 0,\n        required          INTEGER NOT NULL DEFAULT 1,\n        state             TEXT NOT NULL DEFAULT 'pending'\n                          CHECK(state IN ('pending','running','complete','failed','retired')),\n        attempts          INTEGER NOT NULL DEFAULT 0 CHECK(attempts >= 0),\n        max_attempts      INTEGER NOT NULL DEFAULT 3 CHECK(max_attempts >= 1),\n        exit_code         INTEGER,\n        output            TEXT NOT NULL DEFAULT '',\n        attempt_history   TEXT NOT NULL DEFAULT '[]',\n        started_at        INTEGER,\n        finished_at       INTEGER,\n        created_at        INTEGER NOT NULL,\n        updated_at        INTEGER NOT NULL,\n        UNIQUE(auth_request_id, hook_id)\n      )",
+  "CREATE TABLE auth_request_actions (\n        id TEXT PRIMARY KEY,\n        auth_request_id TEXT NOT NULL REFERENCES auth_requests(id) ON DELETE CASCADE,\n        ordinal INTEGER NOT NULL,\n        kind TEXT NOT NULL CHECK(kind IN ('comment_add','issue_close','issue_keep_open','worker_status_set','label_add','label_rm','checkpoint_add','link_add','briefing_group_promote','preview_teardown')),\n        target_issue_ref TEXT NOT NULL,\n        payload TEXT NOT NULL,\n        state TEXT NOT NULL DEFAULT 'staged' CHECK(state IN ('staged','applied','failed','vetoed','skipped_stale','skipped_held')),\n        target_digest TEXT,\n        staged_at INTEGER NOT NULL,\n        updated_at INTEGER NOT NULL,\n        applied_at INTEGER,\n        outcome_detail TEXT,\n        replacement_action_id TEXT REFERENCES auth_request_actions(id) ON DELETE RESTRICT,\n        request_origin_json TEXT\n    CHECK(request_origin_json IS NULL OR (json_valid(request_origin_json) AND json_type(request_origin_json) = 'object'))\n      )",
+  "CREATE TABLE auth_requests (\n  id            TEXT PRIMARY KEY,\n  session_id    TEXT,\n  command       TEXT NOT NULL,\n  title         TEXT NOT NULL,\n  cwd           TEXT,\n  diff_summary  TEXT,\n  spec_content  TEXT,\n  status        TEXT NOT NULL DEFAULT 'pending',\n  created_at    INTEGER NOT NULL,\n  updated_at    INTEGER NOT NULL,\n  approved_at   INTEGER,\n  resolved_at   INTEGER,\n  skipped_at    INTEGER,\n  expires_at    INTEGER NOT NULL,\n  exit_code     INTEGER,\n  output        TEXT NOT NULL DEFAULT '',\n  error         TEXT\n, repo TEXT, base_branch TEXT, head_branch TEXT, files_changed INTEGER DEFAULT 0, additions INTEGER DEFAULT 0, deletions INTEGER DEFAULT 0, execution_mode TEXT NOT NULL DEFAULT 'daemon', commit_message TEXT, last_executed_at INTEGER, post_merge_handoff TEXT, issue_ids TEXT, depends_on_id TEXT, issues TEXT, type TEXT NOT NULL DEFAULT 'merge', target_repo_root TEXT, issue_references TEXT, issue_closures TEXT, merge_preflight_base_sha TEXT, merge_preflight_queue_fingerprint TEXT, merge_head_sha TEXT, merge_finalized_at INTEGER, requested_by_user_id TEXT REFERENCES users(id) ON DELETE RESTRICT, approved_by_user_id TEXT REFERENCES users(id) ON DELETE RESTRICT, execution_evidence_id TEXT REFERENCES attribution_evidence(id) ON DELETE SET NULL, merge_finalizer_state TEXT, merge_candidate_tree_sha TEXT, merge_candidate_pin_sha TEXT, merge_atomic_enabled INTEGER NOT NULL DEFAULT 0, commit_message_digest TEXT, requester_evidence_method TEXT, requester_credential_id TEXT REFERENCES user_credentials(id) ON DELETE RESTRICT, supersedes_request_id TEXT REFERENCES auth_requests(id) ON DELETE RESTRICT, superseded_by_request_id TEXT REFERENCES auth_requests(id) ON DELETE RESTRICT, custody_work_unit_id TEXT REFERENCES work_units(id) ON DELETE RESTRICT, change_report_json TEXT\n      CHECK(change_report_json IS NULL OR (\n        json_valid(change_report_json)\n        AND json_extract(change_report_json, '$.schema') = 'mandible-auth-change-report@1'\n        AND json_type(change_report_json, '$.files') = 'array'\n        AND json_extract(change_report_json, '$.totals.files') = json_array_length(json_extract(change_report_json, '$.files'))\n      )), space_publication_id TEXT REFERENCES space_publications(id) ON DELETE RESTRICT, protected_root_dirty_action_json TEXT\n      CHECK(protected_root_dirty_action_json IS NULL OR (\n        json_valid(protected_root_dirty_action_json)\n        AND json_type(protected_root_dirty_action_json) = 'object'\n      )), depends_on_ids TEXT CHECK (depends_on_ids IS NULL OR (json_valid(depends_on_ids) AND json_type(depends_on_ids) = 'array' AND depends_on_id IS NULL)), issue_accounting_json TEXT CHECK(issue_accounting_json IS NULL OR json_valid(issue_accounting_json)), narrative TEXT, merge_effective_head_sha TEXT, frozen_change_report_json TEXT\n    CHECK ((merge_effective_head_sha IS NULL AND frozen_change_report_json IS NULL)\n      OR (merge_effective_head_sha IS NOT NULL AND frozen_change_report_json IS NOT NULL\n        AND json_valid(frozen_change_report_json))), approval_required INTEGER CHECK(approval_required IN (0, 1)))",
+  "CREATE TABLE auth_request_lifecycle_events (\n        id TEXT PRIMARY KEY,\n        auth_request_id TEXT NOT NULL REFERENCES auth_requests(id) ON DELETE RESTRICT,\n        revision INTEGER NOT NULL CHECK(revision >= 1),\n        event_type TEXT NOT NULL CHECK(event_type IN ('legacy_snapshot','submitted','revised','approved','executing','rejected','withdrawn','superseded','needs_rebase','expired','completed','failed','returned')),\n        prior_status TEXT,\n        next_status TEXT NOT NULL,\n        snapshot_json TEXT NOT NULL CHECK(json_valid(snapshot_json)),\n        snapshot_sha256 TEXT NOT NULL CHECK(length(snapshot_sha256) = 64 AND snapshot_sha256 NOT GLOB '*[^0-9a-f]*'),\n        prior_snapshot_json TEXT CHECK(prior_snapshot_json IS NULL OR json_valid(prior_snapshot_json)),\n        prior_snapshot_sha256 TEXT CHECK(prior_snapshot_sha256 IS NULL OR length(prior_snapshot_sha256) = 64),\n        actor_user_id TEXT REFERENCES users(id) ON DELETE RESTRICT,\n        evidence_method TEXT,\n        evidence_id TEXT,\n        credential_id TEXT REFERENCES user_credentials(id) ON DELETE RESTRICT,\n        reason TEXT,\n        related_request_id TEXT REFERENCES auth_requests(id) ON DELETE RESTRICT,\n        custody_work_unit_id TEXT REFERENCES work_units(id) ON DELETE RESTRICT,\n        custody_generation INTEGER,\n        authority_path TEXT CHECK(authority_path IN ('custodian','ancestor','operator','system','legacy')),\n        occurred_at INTEGER NOT NULL,\n        review_submission_id TEXT REFERENCES briefing_submissions(id) ON DELETE RESTRICT,\n        head_moved_from_sha TEXT, head_moved_to_sha TEXT, request_origin_json TEXT\n    CHECK(request_origin_json IS NULL OR (json_valid(request_origin_json) AND json_type(request_origin_json) = 'object')),\n        CHECK(review_submission_id IS NULL OR event_type IN ('revised', 'approved', 'returned')),\n        CHECK(head_moved_from_sha IS NULL OR event_type = 'returned'),\n        CHECK(head_moved_to_sha IS NULL OR head_moved_from_sha IS NOT NULL),\n        CHECK(event_type <> 'returned' OR ((review_submission_id IS NULL) <> (head_moved_from_sha IS NULL))),\n        UNIQUE(auth_request_id, revision)\n      )",
+  "CREATE INDEX idx_auth_request_lifecycle_events_request ON auth_request_lifecycle_events(auth_request_id, revision)",
+  "CREATE TRIGGER auth_request_lifecycle_events_immutable_update BEFORE UPDATE ON auth_request_lifecycle_events BEGIN SELECT RAISE(ABORT, 'auth request lifecycle events are immutable'); END",
+  "CREATE TRIGGER auth_request_lifecycle_events_immutable_delete BEFORE DELETE ON auth_request_lifecycle_events BEGIN SELECT RAISE(ABORT, 'auth request lifecycle events are immutable'); END",
+  "CREATE TABLE work_unit_custody_events (\n        id TEXT PRIMARY KEY,\n        work_unit_id TEXT NOT NULL REFERENCES work_units(id) ON DELETE RESTRICT,\n        prior_user_id TEXT REFERENCES users(id) ON DELETE RESTRICT,\n        prior_credential_id TEXT REFERENCES user_credentials(id) ON DELETE RESTRICT,\n        new_user_id TEXT NOT NULL REFERENCES users(id) ON DELETE RESTRICT,\n        new_credential_id TEXT NOT NULL REFERENCES user_credentials(id) ON DELETE RESTRICT,\n        prior_generation INTEGER NOT NULL,\n        new_generation INTEGER NOT NULL CHECK(new_generation = prior_generation + 1),\n        authority_path TEXT NOT NULL CHECK(authority_path IN ('initial_assignment','parent_role_handoff','operator_recovery','stopped_holder_takeover','operator_approval')),\n        parent_role_checkpoint_id TEXT REFERENCES ledger_issue_checkpoints(id) ON DELETE RESTRICT,\n        operator_evidence_method TEXT,\n        reason TEXT NOT NULL CHECK(length(trim(reason)) > 0),\n        occurred_at INTEGER NOT NULL,\n        auth_request_id TEXT REFERENCES auth_requests(id) ON DELETE RESTRICT,\n        prior_holder_liveness_json TEXT CHECK(prior_holder_liveness_json IS NULL OR json_valid(prior_holder_liveness_json)), request_origin_json TEXT\n    CHECK(request_origin_json IS NULL OR (json_valid(request_origin_json) AND json_type(request_origin_json) = 'object')),\n        UNIQUE(work_unit_id, new_generation),\n        CHECK((authority_path = 'operator_approval') = (auth_request_id IS NOT NULL)),\n        CHECK(authority_path != 'stopped_holder_takeover' OR prior_holder_liveness_json IS NOT NULL)\n      )",
+  "CREATE TRIGGER work_unit_custody_events_immutable_update\n        BEFORE UPDATE ON work_unit_custody_events\n        BEGIN SELECT RAISE(ABORT, 'work unit custody events are immutable'); END",
+  "CREATE TRIGGER work_unit_custody_events_immutable_delete\n        BEFORE DELETE ON work_unit_custody_events\n        BEGIN SELECT RAISE(ABORT, 'work unit custody events are immutable'); END",
   "CREATE TABLE auth_request_merge_succeeded_facts (\n        auth_request_id   TEXT PRIMARY KEY,\n        project_id        TEXT NOT NULL REFERENCES ledger_projects(id) ON DELETE RESTRICT,\n        base_branch       TEXT NOT NULL,\n        completed_at      INTEGER NOT NULL,\n        canonical_message INTEGER NOT NULL CHECK(canonical_message IN (0,1)),\n        recorded_at       INTEGER NOT NULL\n      )",
   "CREATE TABLE branches (\n  repo_root     TEXT NOT NULL,\n  branch        TEXT NOT NULL,\n  is_current    INTEGER NOT NULL DEFAULT 0,\n  is_worktree   INTEGER DEFAULT 0,\n  worktree_path TEXT,\n  is_dirty      INTEGER DEFAULT 0,\n  ahead         INTEGER DEFAULT 0,\n  behind        INTEGER DEFAULT 0,\n  last_commit_hash    TEXT,\n  last_commit_message TEXT,\n  last_commit_author  TEXT,\n  last_commit_date    TEXT,\n  diff_stat     TEXT,\n  updated_at    TEXT NOT NULL DEFAULT (datetime('now')), ahead_default INTEGER DEFAULT 0, behind_default INTEGER DEFAULT 0, default_branch TEXT DEFAULT '', worktree_inventory_known INTEGER NOT NULL DEFAULT 0, worktree_status_known INTEGER NOT NULL DEFAULT 0, default_comparison_known INTEGER NOT NULL DEFAULT 0, has_upstream INTEGER NOT NULL DEFAULT 0, upstream TEXT,\n  PRIMARY KEY (repo_root, branch)\n)",
   "CREATE TABLE console_session_telemetry (\n        telemetry_key TEXT PRIMARY KEY,\n        console_session_id TEXT REFERENCES console_sessions(id) ON DELETE CASCADE,\n        provider_session_id TEXT,\n        transcript_path TEXT,\n        model TEXT,\n        context_used_percentage REAL,\n        context_window_size INTEGER,\n        context_input_tokens INTEGER,\n        context_output_tokens INTEGER,\n        context_cache_creation_input_tokens INTEGER,\n        context_cache_read_input_tokens INTEGER,\n        rate_limit_five_hour_used_percentage REAL,\n        rate_limit_five_hour_resets_at TEXT,\n        rate_limit_seven_day_used_percentage REAL,\n        rate_limit_seven_day_resets_at TEXT,\n        raw_payload_json TEXT NOT NULL,\n        received_at INTEGER NOT NULL\n      )",
   "CREATE TABLE console_session_usage (\n        id                            TEXT PRIMARY KEY,\n        console_session_id            TEXT NOT NULL,\n        provider_session_id           TEXT,\n        recorded_at                   INTEGER NOT NULL,\n        input_tokens                  INTEGER NOT NULL DEFAULT 0,\n        cache_creation_input_tokens   INTEGER NOT NULL DEFAULT 0,\n        cache_read_input_tokens       INTEGER NOT NULL DEFAULT 0,\n        output_tokens                 INTEGER NOT NULL DEFAULT 0,\n        web_search_requests           INTEGER NOT NULL DEFAULT 0,\n        cost_usd                      REAL NOT NULL DEFAULT 0,\n        total_cost_usd                REAL NOT NULL DEFAULT 0,\n        duration_ms                   INTEGER NOT NULL DEFAULT 0,\n        num_turns                     INTEGER NOT NULL DEFAULT 0,\n        is_error                      INTEGER NOT NULL DEFAULT 0,\n        result_subtype                TEXT,\n        usage_json                    TEXT NOT NULL DEFAULT '{}',\n        model_usage_json              TEXT NOT NULL DEFAULT '{}',\n        errors_json                   TEXT NOT NULL DEFAULT '[]',\n        FOREIGN KEY (console_session_id) REFERENCES console_sessions(id) ON DELETE CASCADE\n      )",
   "CREATE TABLE console_sessions (\n        id            TEXT PRIMARY KEY,\n        label         TEXT NOT NULL,\n        command       TEXT NOT NULL,\n        args_json     TEXT NOT NULL DEFAULT '[]',\n        cwd           TEXT,\n        env_json      TEXT NOT NULL DEFAULT '{}',\n        cols          INTEGER NOT NULL DEFAULT 120,\n        rows          INTEGER NOT NULL DEFAULT 30,\n        status        TEXT NOT NULL DEFAULT 'stopped',\n        pid           INTEGER,\n        exit_code     INTEGER,\n        auto_restart  INTEGER NOT NULL DEFAULT 0,\n        is_operator   INTEGER NOT NULL DEFAULT 0,\n        interaction_mode TEXT NOT NULL DEFAULT 'both',\n        created_at    INTEGER NOT NULL,\n        updated_at    INTEGER NOT NULL,\n        started_at    INTEGER,\n        stopped_at    INTEGER\n      , provider_session_id TEXT, backend_type TEXT NOT NULL DEFAULT 'pty', allowed_tools TEXT, mandible_session_id TEXT, resume_at_message TEXT, transport_lane TEXT NOT NULL DEFAULT 'pty', owner_user_id TEXT REFERENCES users(id) ON DELETE SET NULL, run_options_json TEXT NOT NULL DEFAULT '{}' CHECK(json_valid(run_options_json) AND json_type(run_options_json) = 'object'))",
   "CREATE TABLE conversation_ingest_state (\n        file_path TEXT PRIMARY KEY,\n        byte_offset INTEGER NOT NULL DEFAULT 0,\n        line_count INTEGER NOT NULL DEFAULT 0,\n        tail_hash TEXT NOT NULL DEFAULT '',\n        partial_line TEXT NOT NULL DEFAULT '',\n        updated_at INTEGER NOT NULL\n      , empty_source_mtime REAL, empty_source_size INTEGER)",
-  "CREATE TABLE conversations (\n        id TEXT PRIMARY KEY,\n        source TEXT NOT NULL CHECK(source IN ('claude_code', 'codex', 'gemini')),\n        source_path TEXT NOT NULL,\n        source_hash TEXT NOT NULL,\n        source_mtime INTEGER NOT NULL,\n        title TEXT NOT NULL DEFAULT '',\n        summary TEXT,\n        started_at TEXT NOT NULL,\n        ended_at TEXT,\n        block_count INTEGER NOT NULL DEFAULT 0,\n        session_id TEXT NOT NULL,\n        project_path TEXT,\n        cwd TEXT,\n        branch TEXT,\n        model TEXT,\n        cli_version TEXT,\n        starred INTEGER NOT NULL DEFAULT 0,\n        notes TEXT,\n        created_at TEXT NOT NULL DEFAULT (datetime('now')),\n        updated_at TEXT NOT NULL DEFAULT (datetime('now'))\n      , parent_conversation_id TEXT REFERENCES conversations(id) ON DELETE SET NULL, is_sidechain INTEGER NOT NULL DEFAULT 0, agent_id TEXT, started_at_ms INTEGER, ended_at_ms INTEGER, created_at_ms INTEGER, updated_at_ms INTEGER, tags TEXT NOT NULL DEFAULT '[]' CHECK(json_valid(tags) AND json_type(tags) = 'array'))",
-  ...CONVERSATION_DECLARED_PARENT_SQL,
-  ...CONVERSATION_OPENING_LINEAGE_SQL,
   "CREATE TABLE conversation_archive_states (\n        conversation_id TEXT PRIMARY KEY,\n        archived_at INTEGER NOT NULL CHECK(archived_at > 0)\n      )",
-  ...CONVERSATION_CONTROL_SCHEMA_SQL,
-  ...CONVERSATION_RUNTIME_SCHEMA_SQL,
-  `CREATE TABLE chat_attachment_files (
-      id TEXT PRIMARY KEY,
-      name TEXT NOT NULL,
-      media_type TEXT NOT NULL,
-      byte_length INTEGER NOT NULL CHECK(byte_length > 0),
-      sha256 TEXT NOT NULL,
-      created_at INTEGER NOT NULL
-    )`,
-  ...CONVERSATION_SPAWN_SCHEMA_SQL,
-  CONVERSATION_IDENTITY_SCHEMA_SQL,
-  ...CONVERSATION_SIDEBAR_INDEX_SQL,
+  "CREATE TABLE conversation_control_state (\n    conversation_id TEXT PRIMARY KEY REFERENCES conversations(id) ON DELETE RESTRICT,\n    provider TEXT NOT NULL,\n    provider_session_id TEXT,\n    revision INTEGER NOT NULL DEFAULT 0 CHECK(revision >= 0),\n    generation INTEGER NOT NULL DEFAULT 0 CHECK(generation >= 0),\n    owner_kind TEXT NOT NULL CHECK(owner_kind IN ('none','mandible','external')),\n    controller_state TEXT NOT NULL CHECK(controller_state IN ('starting','ready','running','waiting','stopping','stopped','failed')),\n    controller_instance_id TEXT,\n    adapter_id TEXT,\n    owner_detail_json TEXT NOT NULL DEFAULT '{}' CHECK(json_valid(owner_detail_json) AND json_type(owner_detail_json) = 'object'),\n    last_authoritative_signal INTEGER,\n    turn_state TEXT NOT NULL CHECK(turn_state IN ('none','queued','running','waiting-user','waiting-permission','completed','failed','cancelled','unknown')),\n    turn_id TEXT,\n    delivery_id TEXT,\n    state_detail_json TEXT NOT NULL DEFAULT '{}' CHECK(json_valid(state_detail_json) AND json_type(state_detail_json) = 'object'),\n    updated_at INTEGER NOT NULL,\n    CHECK (\n      (owner_kind = 'none' AND controller_state = 'stopped' AND controller_instance_id IS NULL AND adapter_id IS NULL AND owner_detail_json = '{}')\n      OR (owner_kind = 'mandible' AND controller_state != 'stopped' AND controller_instance_id IS NOT NULL AND adapter_id IS NOT NULL AND (provider_session_id IS NOT NULL OR (provider = 'claude_code' AND json_extract(owner_detail_json, '$.native_identity_pending') = 1)) AND last_authoritative_signal IS NOT NULL)\n      OR (owner_kind = 'external' AND controller_state = 'stopped' AND controller_instance_id IS NULL AND adapter_id IS NULL AND last_authoritative_signal IS NOT NULL)\n      \n    ),\n    CHECK (\n      (turn_state = 'none' AND turn_id IS NULL AND delivery_id IS NULL)\n      OR (turn_state = 'unknown')\n      OR (turn_state = 'queued' AND turn_id IS NOT NULL AND delivery_id IS NOT NULL)\n      OR (turn_state NOT IN ('none','unknown','queued') AND turn_id IS NOT NULL)\n    )\n  )",
+  "CREATE TABLE conversation_control_journal (\n    id TEXT PRIMARY KEY,\n    conversation_id TEXT NOT NULL REFERENCES conversations(id) ON DELETE RESTRICT,\n    revision INTEGER NOT NULL CHECK(revision >= 1),\n    generation INTEGER NOT NULL CHECK(generation >= 0),\n    event_kind TEXT NOT NULL CHECK(event_kind IN (\n      'controller-acquired','controller-ready','controller-running','controller-waiting',\n      'controller-stopping','controller-failed','controller-released','ownership-unknown',\n      'external-ownership-observed','provider-session-bound','turn-queued','turn-started',\n      'turn-waiting-user','turn-waiting-permission','turn-completed','turn-failed',\n      'turn-cancelled','turn-unknown','delivery-started','delivery-completed',\n      'delivery-failed','delivery-uncertain'\n    )),\n    event_json TEXT NOT NULL CHECK(json_valid(event_json) AND json_type(event_json) = 'object'),\n    created_at INTEGER NOT NULL\n  )",
+  "CREATE INDEX idx_conversation_control_journal_conversation\n    ON conversation_control_journal(conversation_id, revision, created_at)",
+  "CREATE TRIGGER conversation_control_journal_immutable_delete\n    BEFORE DELETE ON conversation_control_journal BEGIN\n      SELECT RAISE(ABORT, 'conversation control journal is immutable');\n    END",
+  "CREATE TABLE conversation_control_outbox (\n    id TEXT PRIMARY KEY,\n    conversation_id TEXT NOT NULL REFERENCES conversations(id) ON DELETE RESTRICT,\n    generation INTEGER NOT NULL CHECK(generation >= 1),\n    turn_id TEXT NOT NULL,\n    operation TEXT NOT NULL CHECK(operation IN ('send','steer','queue','resume-provider-session','resume-message-anchor')),\n    message TEXT NOT NULL CHECK(length(trim(message)) > 0),\n    message_anchor TEXT,\n    idempotency_key TEXT NOT NULL CHECK(length(trim(idempotency_key)) > 0),\n    state TEXT NOT NULL CHECK(state IN ('pending','delivering','delivered','failed','uncertain')),\n    attempts INTEGER NOT NULL DEFAULT 0 CHECK(attempts >= 0),\n    provider_receipt_id TEXT,\n    error_json TEXT CHECK(error_json IS NULL OR (json_valid(error_json) AND json_type(error_json) = 'object')),\n    created_at INTEGER NOT NULL,\n    updated_at INTEGER NOT NULL,\n    runtime_options_json TEXT NOT NULL DEFAULT '{}' CHECK(json_valid(runtime_options_json) AND json_type(runtime_options_json) = 'object'),\n    attachments_json TEXT NOT NULL DEFAULT '[]' CHECK(json_valid(attachments_json) AND json_type(attachments_json) = 'array'),\n    UNIQUE(conversation_id, idempotency_key),\n    UNIQUE(conversation_id, turn_id)\n  )",
+  "CREATE INDEX idx_conversation_control_outbox_dispatch\n    ON conversation_control_outbox(state, updated_at)",
+  "CREATE TABLE conversation_runtime_settings (\n    conversation_id TEXT PRIMARY KEY REFERENCES conversations(id) ON DELETE RESTRICT,\n    revision INTEGER NOT NULL DEFAULT 0 CHECK(revision >= 0),\n    options_json TEXT NOT NULL DEFAULT '{}' CHECK(json_valid(options_json) AND json_type(options_json) = 'object'),\n    updated_at INTEGER NOT NULL\n  )",
+  "CREATE TABLE conversation_provider_usage (\n    conversation_id TEXT NOT NULL REFERENCES conversations(id) ON DELETE RESTRICT,\n    generation INTEGER NOT NULL CHECK(generation >= 1),\n    provider_session_id TEXT NOT NULL,\n    provider_record_id TEXT NOT NULL,\n    snapshot_json TEXT NOT NULL CHECK(json_valid(snapshot_json) AND json_type(snapshot_json) = 'object'),\n    observed_at INTEGER NOT NULL,\n    PRIMARY KEY(conversation_id, generation)\n  )",
+  "CREATE TABLE conversation_delivery_settings (\n    delivery_id TEXT PRIMARY KEY REFERENCES conversation_control_outbox(id) ON DELETE RESTRICT,\n    options_json TEXT NOT NULL CHECK(json_valid(options_json) AND json_type(options_json) = 'object')\n  )",
+  "CREATE TABLE chat_attachment_files (\n      id TEXT PRIMARY KEY,\n      name TEXT NOT NULL,\n      media_type TEXT NOT NULL,\n      byte_length INTEGER NOT NULL CHECK(byte_length > 0),\n      sha256 TEXT NOT NULL,\n      created_at INTEGER NOT NULL\n    )",
+  "CREATE TABLE conversation_spawn_events (\n    id TEXT PRIMARY KEY,\n    spawn_id TEXT NOT NULL REFERENCES conversation_spawn_requests(id) ON DELETE RESTRICT,\n    ordinal INTEGER NOT NULL CHECK(ordinal >= 1),\n    event_kind TEXT NOT NULL CHECK(event_kind IN ('reserved','creation-started','provider-receipt','delivery-started','delivered','failed','startup-started','ready','runtime-assigned','provider-observed','stopping','cancelled')),\n    event_json TEXT NOT NULL CHECK(json_valid(event_json) AND json_type(event_json) = 'object'),\n    created_at INTEGER NOT NULL,\n    UNIQUE(spawn_id, ordinal)\n  )",
+  "CREATE TRIGGER conversation_spawn_events_immutable_update BEFORE UPDATE ON conversation_spawn_events BEGIN\n      SELECT RAISE(ABORT, 'conversation spawn events are immutable'); END",
+  "CREATE TRIGGER conversation_spawn_events_immutable_delete BEFORE DELETE ON conversation_spawn_events BEGIN\n      SELECT RAISE(ABORT, 'conversation spawn events are immutable'); END",
+  "CREATE TABLE conversation_identity_aliases (\n    alias_id TEXT PRIMARY KEY,\n    canonical_id TEXT NOT NULL,\n    proof_json TEXT NOT NULL,\n    created_at INTEGER NOT NULL,\n    CHECK(alias_id != canonical_id)\n  )",
+  "CREATE TRIGGER conversation_identity_aliases_immutable_update BEFORE UPDATE ON conversation_identity_aliases BEGIN\n    SELECT RAISE(ABORT, 'conversation identity repair receipts are immutable'); END",
+  "CREATE TRIGGER conversation_identity_aliases_immutable_delete BEFORE DELETE ON conversation_identity_aliases BEGIN\n    SELECT RAISE(ABORT, 'conversation identity repair receipts are immutable'); END",
+  "CREATE INDEX idx_conversation_identity_aliases_canonical ON conversation_identity_aliases(canonical_id, alias_id)",
   "CREATE TABLE graph_edges (\n        id            TEXT PRIMARY KEY,\n        source_id     TEXT NOT NULL,\n        target_id     TEXT NOT NULL,\n        edge_type     TEXT NOT NULL,\n        edge_class    TEXT NOT NULL DEFAULT 'provenance',\n        provenance    TEXT NOT NULL DEFAULT 'system',\n        confidence    TEXT NOT NULL DEFAULT 'observed',\n        metadata_json TEXT NOT NULL DEFAULT '{}',\n        created_at    INTEGER,\n        observed_at   INTEGER NOT NULL,\n        source        TEXT NOT NULL\n      )",
   "CREATE TABLE graph_entities (\n        id                  TEXT PRIMARY KEY,\n        entity_type         TEXT NOT NULL,\n        repo_id             TEXT,\n        provider_id         TEXT,\n        external_id         TEXT,\n        title               TEXT NOT NULL,\n        status              TEXT,\n        labels_json         TEXT NOT NULL DEFAULT '[]',\n        summary_json        TEXT NOT NULL DEFAULT '{}',\n        detail_ref_json     TEXT NOT NULL DEFAULT '{}',\n        action_context_json TEXT NOT NULL DEFAULT '{}',\n        visual_json         TEXT NOT NULL DEFAULT '{}',\n        created_at          INTEGER,\n        updated_at          INTEGER,\n        observed_at         INTEGER NOT NULL,\n        source              TEXT NOT NULL\n      )",
   "CREATE TABLE issue_branches (\n        issue_id TEXT NOT NULL REFERENCES ledger_issues(id) ON DELETE CASCADE,\n        branch TEXT NOT NULL,\n        role TEXT NOT NULL DEFAULT 'primary'\n          CHECK(role IN ('primary','superseded')),\n        created_at INTEGER NOT NULL,\n        updated_at INTEGER NOT NULL,\n        PRIMARY KEY (issue_id, branch)\n      )",
@@ -547,9 +74,12 @@ const HEAD_SCHEMA_STATEMENTS: readonly string[] = [
   "CREATE TABLE ledger_events (\n        id TEXT PRIMARY KEY,\n        entity_type TEXT NOT NULL,\n        entity_id TEXT NOT NULL,\n        event_type TEXT NOT NULL,\n        actor_id TEXT,\n        actor_type TEXT NOT NULL\n          CHECK(actor_type IN ('mandible_user','agent','system','external_adapter')),\n        source TEXT NOT NULL\n          CHECK(source IN ('mandible','git_bug','auth_queue','session','work_unit','import','system')),\n        payload_json TEXT NOT NULL DEFAULT '{}',\n        occurred_at INTEGER NOT NULL,\n        observed_at INTEGER NOT NULL\n      , actor_user_id TEXT REFERENCES users(id) ON DELETE RESTRICT, evidence_method TEXT, evidence_id TEXT REFERENCES attribution_evidence(id) ON DELETE SET NULL)",
   "CREATE TABLE ledger_issue_aliases (\n        issue_id TEXT NOT NULL REFERENCES ledger_issues(id) ON DELETE CASCADE,\n        alias_kind TEXT NOT NULL,\n        project_id TEXT NOT NULL REFERENCES ledger_projects(id) ON DELETE CASCADE,\n        alias TEXT NOT NULL,\n        external_id TEXT NOT NULL DEFAULT '',\n        source TEXT NOT NULL,\n        is_primary INTEGER NOT NULL DEFAULT 0,\n        created_at INTEGER NOT NULL,\n        PRIMARY KEY (alias_kind, project_id, alias)\n      )",
   "CREATE TABLE ledger_issue_checkpoints (\n        id TEXT PRIMARY KEY,\n        issue_id TEXT NOT NULL REFERENCES ledger_issues(id) ON DELETE CASCADE,\n        kind TEXT NOT NULL,\n        payload_json TEXT NOT NULL,\n        author_actor_id TEXT,\n        author_actor_type TEXT NOT NULL CHECK(author_actor_type IN ('mandible_user','agent','system','external_adapter')),\n        author_display TEXT NOT NULL DEFAULT '',\n        source TEXT NOT NULL CHECK(source IN ('mandible','git_bug','auth_queue','session','work_unit','import','system')),\n        created_at INTEGER NOT NULL\n      , author_user_id TEXT REFERENCES users(id) ON DELETE RESTRICT, evidence_method TEXT, evidence_id TEXT REFERENCES attribution_evidence(id) ON DELETE SET NULL)",
-  ...LEDGER_ISSUE_RELATIONSHIP_SOURCES_SCHEMA_SQL,
+  "CREATE TABLE ledger_issue_relationship_sources (\n          id TEXT PRIMARY KEY,\n          relationship_id TEXT NOT NULL REFERENCES ledger_issue_relationships(id) ON DELETE CASCADE,\n          source_entity_type TEXT NOT NULL CHECK(source_entity_type IN ('issue_body','comment','issue_remainder')),\n          source_entity_id TEXT NOT NULL,\n          source_issue_id TEXT NOT NULL REFERENCES ledger_issues(id) ON DELETE CASCADE,\n          target_issue_id TEXT NOT NULL REFERENCES ledger_issues(id) ON DELETE CASCADE,\n          relationship_type TEXT NOT NULL\n            CHECK(relationship_type IN ('parent_child','blocks','duplicate_of','related','references','fixed_by','caused_by','implements','tests')),\n          ref_kind TEXT NOT NULL CHECK(ref_kind IN ('issue','comment')),\n          raw_ref TEXT NOT NULL,\n          normalized_ref TEXT NOT NULL,\n          metadata_json TEXT NOT NULL DEFAULT '{}',\n          created_at INTEGER NOT NULL,\n          updated_at INTEGER NOT NULL,\n          deleted_at INTEGER,\n          UNIQUE(source_entity_type, source_entity_id, target_issue_id, relationship_type, ref_kind, normalized_ref)\n        )",
+  "CREATE INDEX idx_ledger_relationship_sources_relationship\n          ON ledger_issue_relationship_sources(relationship_id)",
+  "CREATE INDEX idx_ledger_relationship_sources_source\n          ON ledger_issue_relationship_sources(source_entity_type, source_entity_id)",
+  "CREATE INDEX idx_ledger_relationship_sources_target\n          ON ledger_issue_relationship_sources(target_issue_id)",
   "CREATE TABLE ledger_issue_relationships (\n        id TEXT PRIMARY KEY,\n        source_issue_id TEXT NOT NULL REFERENCES ledger_issues(id) ON DELETE CASCADE,\n        target_issue_id TEXT NOT NULL REFERENCES ledger_issues(id) ON DELETE CASCADE,\n        relationship_type TEXT NOT NULL\n          CHECK(relationship_type IN ('parent_child','blocks','duplicate_of','related','references','fixed_by','caused_by','implements','tests')),\n        provenance TEXT NOT NULL DEFAULT 'manual'\n          CHECK(provenance IN ('manual','imported','derived','system')),\n        confidence TEXT NOT NULL DEFAULT 'observed',\n        metadata_json TEXT NOT NULL DEFAULT '{}',\n        created_at INTEGER NOT NULL,\n        updated_at INTEGER NOT NULL,\n        deleted_at INTEGER,\n        UNIQUE(source_issue_id, target_issue_id, relationship_type)\n      )",
-  "CREATE TABLE ledger_issues (\n        id TEXT PRIMARY KEY,\n        short_id TEXT NOT NULL DEFAULT '',\n        project_id TEXT NOT NULL REFERENCES ledger_projects(id) ON DELETE RESTRICT,\n        title TEXT NOT NULL,\n        body TEXT NOT NULL DEFAULT '',\n        work_notes TEXT NOT NULL DEFAULT '',\n        status TEXT NOT NULL CHECK(status IN ('open','closed')),\n        resolution TEXT CHECK(resolution IN ('delivered','duplicate','wontfix') OR resolution IS NULL),\n        kind TEXT NOT NULL DEFAULT 'unknown'\n          CHECK(kind IN ('bug','feature','maintenance','experiment','tracker','umbrella','unknown')),\n        priority TEXT NOT NULL DEFAULT 'normal'\n          CHECK(priority IN ('low','normal','high','urgent')),\n        author_actor_id TEXT,\n        author_actor_type TEXT NOT NULL DEFAULT 'external_adapter'\n          CHECK(author_actor_type IN ('mandible_user','agent','system','external_adapter')),\n        author_display TEXT NOT NULL DEFAULT '',\n        source TEXT NOT NULL DEFAULT 'mandible'\n          CHECK(source IN ('mandible','git_bug','auth_queue','session','work_unit','import','system')),\n        created_at INTEGER NOT NULL,\n        updated_at INTEGER NOT NULL,\n        closed_at INTEGER,\n        deleted_at INTEGER\n      , worker_status TEXT NOT NULL DEFAULT 'none'\n        CHECK(worker_status IN ('none','in_progress','done','blocked','pivot-needed')), author_user_id TEXT REFERENCES users(id) ON DELETE RESTRICT, evidence_method TEXT, evidence_id TEXT REFERENCES attribution_evidence(id) ON DELETE SET NULL,\n        CHECK((status = 'open' AND resolution IS NULL) OR (status = 'closed' AND resolution IS NOT NULL)))",
+  "CREATE TABLE ledger_issues (\n        id TEXT PRIMARY KEY,\n        short_id TEXT NOT NULL DEFAULT '',\n        project_id TEXT NOT NULL REFERENCES ledger_projects(id) ON DELETE RESTRICT,\n        title TEXT NOT NULL,\n        body TEXT NOT NULL DEFAULT '',\n        work_notes TEXT NOT NULL DEFAULT '',\n        status TEXT NOT NULL CHECK(status IN ('open','closed')),\n        resolution TEXT CHECK(resolution IN ('delivered','duplicate','wontfix') OR resolution IS NULL),\n        kind TEXT NOT NULL DEFAULT 'unknown'\n          CHECK(kind IN ('bug','feature','maintenance','experiment','tracker','umbrella','unknown')),\n        priority TEXT NOT NULL DEFAULT 'normal'\n          CHECK(priority IN ('low','normal','high','urgent')),\n        author_actor_id TEXT,\n        author_actor_type TEXT NOT NULL DEFAULT 'external_adapter'\n          CHECK(author_actor_type IN ('mandible_user','agent','system','external_adapter')),\n        author_display TEXT NOT NULL DEFAULT '',\n        source TEXT NOT NULL DEFAULT 'mandible'\n          CHECK(source IN ('mandible','git_bug','auth_queue','session','work_unit','import','system')),\n        created_at INTEGER NOT NULL,\n        updated_at INTEGER NOT NULL,\n        closed_at INTEGER,\n        deleted_at INTEGER\n      , worker_status TEXT NOT NULL DEFAULT 'none'\n        CHECK(worker_status IN ('none','in_progress','done','blocked','pivot-needed')), author_user_id TEXT REFERENCES users(id) ON DELETE RESTRICT, evidence_method TEXT, evidence_id TEXT REFERENCES attribution_evidence(id) ON DELETE SET NULL, remainder TEXT CHECK(remainder IS NULL OR length(trim(remainder)) > 0), remainder_set_at INTEGER,\n        CHECK((status = 'open' AND resolution IS NULL) OR (status = 'closed' AND resolution IS NOT NULL)))",
   "CREATE TABLE ledger_labels (\n        issue_id TEXT NOT NULL REFERENCES ledger_issues(id) ON DELETE CASCADE,\n        label TEXT NOT NULL,\n        source TEXT NOT NULL DEFAULT 'mandible',\n        created_at INTEGER NOT NULL,\n        deleted_at INTEGER,\n        PRIMARY KEY (issue_id, label)\n      )",
   "CREATE TABLE ledger_operational_link_mismatches (\n        id TEXT PRIMARY KEY,\n        report_id TEXT NOT NULL REFERENCES ledger_operational_link_reports(id) ON DELETE CASCADE,\n        source_table TEXT NOT NULL,\n        source_id TEXT NOT NULL,\n        repo_id TEXT NOT NULL DEFAULT '',\n        issue_ref TEXT NOT NULL DEFAULT '',\n        mismatch_type TEXT NOT NULL,\n        metadata_json TEXT NOT NULL DEFAULT '{}',\n        created_at INTEGER NOT NULL\n      )",
   "CREATE TABLE ledger_operational_link_reports (\n        id TEXT PRIMARY KEY,\n        status TEXT NOT NULL CHECK(status IN ('clean','incomplete','failed')),\n        resolved_count INTEGER NOT NULL DEFAULT 0,\n        unresolved_count INTEGER NOT NULL DEFAULT 0,\n        ambiguous_count INTEGER NOT NULL DEFAULT 0,\n        source_counts_json TEXT NOT NULL DEFAULT '{}',\n        error TEXT,\n        started_at INTEGER NOT NULL,\n        finished_at INTEGER\n      )",
@@ -576,27 +106,26 @@ const HEAD_SCHEMA_STATEMENTS: readonly string[] = [
   "CREATE TRIGGER trg_managed_task_revision_matches_task\n        AFTER INSERT ON managed_task_revisions\n        WHEN (SELECT active_revision_id FROM managed_tasks WHERE id = NEW.task_id) != NEW.id\n        BEGIN SELECT RAISE(ABORT, 'managed task active revision mismatch'); END",
   "CREATE TRIGGER trg_managed_task_active_revision_immutable\n        BEFORE UPDATE OF active_revision_id ON managed_tasks\n        BEGIN SELECT RAISE(ABORT, 'managed task active revision is immutable'); END",
   "CREATE TABLE project_artifact_associations (\n        id               TEXT PRIMARY KEY,\n        project_id       TEXT NOT NULL REFERENCES ledger_projects(id) ON DELETE RESTRICT,\n        target_type      TEXT NOT NULL CHECK(target_type IN ('artifact','artifact_version')),\n        target_id        TEXT NOT NULL,\n        association_kind TEXT NOT NULL DEFAULT 'associated'\n          CHECK(association_kind IN ('associated','canonical')),\n        role             TEXT NOT NULL DEFAULT '',\n        title            TEXT,\n        description      TEXT,\n        rank             INTEGER,\n        status           TEXT NOT NULL DEFAULT 'active'\n          CHECK(status IN ('active','superseded','archived')),\n        source           TEXT NOT NULL DEFAULT 'user'\n          CHECK(source IN ('user','agent_explicit','space_rule','migration','system')),\n        source_ref_type  TEXT,\n        source_ref_id    TEXT,\n        metadata_json    TEXT NOT NULL DEFAULT '{}',\n        created_at       INTEGER NOT NULL,\n        updated_at       INTEGER NOT NULL,\n        UNIQUE(project_id, target_type, target_id, role)\n      )",
-  GLOBAL_GRANT_SCHEMA_SQL,
+  "CREATE TABLE permission_grants (\n  id TEXT PRIMARY KEY,\n  subject_type TEXT NOT NULL CHECK(subject_type IN ('user','group')),\n  subject_id TEXT NOT NULL,\n  permission TEXT NOT NULL CHECK(permission IN ('approve_auth','spawn_console','change_settings','backup','open_path','ask.create')),\n  created_at INTEGER NOT NULL\n)",
   "CREATE TABLE provider_manifests ( id TEXT PRIMARY KEY, provider_id TEXT NOT NULL, manifest_type TEXT NOT NULL DEFAULT 'provider_manifest', version TEXT, content_hash TEXT NOT NULL, source TEXT NOT NULL DEFAULT 'ingest', content_json TEXT NOT NULL, created_at INTEGER NOT NULL , blob_id TEXT REFERENCES artifact_blob(id) ON DELETE SET NULL)",
   "CREATE TABLE providers (\n        id                TEXT PRIMARY KEY,\n        display_name      TEXT NOT NULL,\n        version           TEXT,\n        status            TEXT NOT NULL DEFAULT 'active',\n        transport         TEXT NOT NULL DEFAULT 'manifest',\n        endpoint          TEXT,\n        capabilities_json TEXT NOT NULL DEFAULT '{}',\n        actions_json      TEXT NOT NULL DEFAULT '[]',\n        source            TEXT NOT NULL DEFAULT 'local',\n        created_at        INTEGER NOT NULL,\n        updated_at        INTEGER NOT NULL,\n        last_seen_at      INTEGER\n      )",
   "CREATE TABLE push_history (\n        id TEXT PRIMARY KEY,\n        repo_id TEXT NOT NULL,\n        repo_root TEXT NOT NULL,\n        scope TEXT NOT NULL,\n        status TEXT NOT NULL CHECK(status IN ('started','completed','failed')),\n        result_json TEXT,\n        started_at INTEGER NOT NULL,\n        completed_at INTEGER\n      )",
-  "CREATE TABLE sessions (\n  id            TEXT PRIMARY KEY,\n  app           TEXT NOT NULL,\n  parent_id     TEXT REFERENCES sessions(id) ON DELETE CASCADE,\n  status        TEXT NOT NULL DEFAULT 'active',\n  pid           INTEGER,\n  pid_start     TEXT,\n  cwd           TEXT,\n  branch        TEXT,\n  worktree      TEXT,\n  task          TEXT,\n  terminal      TEXT,\n  multiplexer   TEXT,\n  nav_session   TEXT,\n  nav_tab       TEXT,\n  nav_pane_id   TEXT,\n  nav_extra     TEXT,\n  agent_type    TEXT,\n  description   TEXT,\n  created_at    TEXT NOT NULL DEFAULT (datetime('now')),\n  ended_at      TEXT,\n  updated_at    TEXT NOT NULL DEFAULT (datetime('now'))\n, nav_metadata_status TEXT NOT NULL DEFAULT 'not_applicable', nav_metadata_attempts INTEGER NOT NULL DEFAULT 0, nav_metadata_last_error TEXT, nav_metadata_last_attempt_at TEXT, nav_metadata_next_retry_at TEXT, pinned INTEGER DEFAULT 0, last_active TEXT, conversation_id TEXT, owner_user_id TEXT REFERENCES users(id) ON DELETE SET NULL, identity_mismatch_at INTEGER, identity_mismatch_json TEXT)",
+  "CREATE TABLE sessions (\n  id            TEXT PRIMARY KEY,\n  app           TEXT NOT NULL,\n  parent_id     TEXT REFERENCES sessions(id) ON DELETE CASCADE,\n  status        TEXT NOT NULL DEFAULT 'active',\n  pid           INTEGER,\n  pid_start     TEXT,\n  cwd           TEXT,\n  branch        TEXT,\n  worktree      TEXT,\n  task          TEXT,\n  terminal      TEXT,\n  multiplexer   TEXT,\n  nav_session   TEXT,\n  nav_tab       TEXT,\n  nav_pane_id   TEXT,\n  nav_extra     TEXT,\n  agent_type    TEXT,\n  description   TEXT,\n  created_at    TEXT NOT NULL DEFAULT (datetime('now')),\n  ended_at      TEXT,\n  updated_at    TEXT NOT NULL DEFAULT (datetime('now'))\n, nav_metadata_status TEXT NOT NULL DEFAULT 'not_applicable', nav_metadata_attempts INTEGER NOT NULL DEFAULT 0, nav_metadata_last_error TEXT, nav_metadata_last_attempt_at TEXT, nav_metadata_next_retry_at TEXT, last_active TEXT, conversation_id TEXT, owner_user_id TEXT REFERENCES users(id) ON DELETE SET NULL, identity_mismatch_at INTEGER, identity_mismatch_json TEXT)",
   "CREATE TABLE settings (\n        key TEXT PRIMARY KEY,\n        value TEXT NOT NULL,\n        updated_at INTEGER NOT NULL\n      )",
   "CREATE TABLE space_edges (\n        id            TEXT PRIMARY KEY,\n        space_id      TEXT NOT NULL REFERENCES spaces(id) ON DELETE CASCADE,\n        source        TEXT NOT NULL,\n        target        TEXT NOT NULL,\n        label         TEXT,\n        style         TEXT,\n        metadata_json TEXT NOT NULL DEFAULT '{}'\n                        CHECK(json_valid(metadata_json) AND json_type(metadata_json)='object'),\n        created_at    INTEGER NOT NULL,\n        updated_at    INTEGER NOT NULL,\n        FOREIGN KEY (space_id, source)\n          REFERENCES space_occurrences(space_id, id) ON DELETE CASCADE,\n        FOREIGN KEY (space_id, target)\n          REFERENCES space_occurrences(space_id, id) ON DELETE CASCADE\n      )",
   "CREATE TABLE space_exports ( id TEXT PRIMARY KEY, space_id TEXT NOT NULL REFERENCES spaces(id) ON DELETE CASCADE, repo_id TEXT NOT NULL REFERENCES ledger_project_checkouts(id) ON DELETE RESTRICT, branch TEXT NOT NULL, path TEXT NOT NULL, authority TEXT NOT NULL DEFAULT 'mandible' CHECK(authority IN ('mandible','repo')), status TEXT NOT NULL DEFAULT 'clean' CHECK(status IN ('clean','stale','repo_changed','worktree_dirty','conflict')), last_export_commit TEXT, last_export_blob_sha TEXT, last_export_content_sha256 TEXT, last_seen_commit TEXT, last_seen_content_sha256 TEXT, created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL, last_export_blob_id TEXT REFERENCES artifact_blob(id) ON DELETE SET NULL, pre_export_snapshot_blob_id TEXT REFERENCES artifact_blob(id) ON DELETE SET NULL, UNIQUE (repo_id, branch, path) )",
-  CANONICAL_SPACE_ITEMS_SQL,
+  "CREATE TABLE space_items (\n  id TEXT NOT NULL, space_id TEXT NOT NULL REFERENCES spaces(id) ON DELETE CASCADE,\n  ref_type TEXT NOT NULL CHECK(ref_type IN ('issue','comment','artifact','external_ref','space')),\n  ref_id TEXT NOT NULL CHECK(ref_id != ''), ref_uri TEXT, title TEXT,\n  metadata_json TEXT NOT NULL DEFAULT '{}' CHECK(json_valid(metadata_json) AND json_type(metadata_json)='object'),\n  created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL,\n  PRIMARY KEY(id), UNIQUE(space_id,id), UNIQUE(space_id,ref_type,ref_id),\n  CHECK(ref_type != 'external_ref' OR ref_uri IS NOT NULL)\n)",
   "CREATE TABLE space_occurrences (\n        id            TEXT NOT NULL,\n        space_id      TEXT NOT NULL REFERENCES spaces(id) ON DELETE CASCADE,\n        item_id       TEXT,\n        renderer      TEXT NOT NULL DEFAULT 'canvas'\n                        CHECK(renderer IN ('canvas','board','collection')),\n        parent_id     TEXT,\n        x             REAL,\n        y             REAL,\n        width         REAL,\n        height        REAL,\n        z_index       INTEGER,\n        sort_key      TEXT,\n        section_id    TEXT,\n        note          TEXT,\n        metadata_json TEXT NOT NULL DEFAULT '{}'\n                        CHECK(json_valid(metadata_json) AND json_type(metadata_json)='object'),\n        created_at    INTEGER NOT NULL,\n        updated_at    INTEGER NOT NULL,\n        PRIMARY KEY (id),\n        UNIQUE (space_id, id),\n        FOREIGN KEY (space_id, item_id)\n          REFERENCES space_items(space_id, id) ON DELETE CASCADE,\n        FOREIGN KEY (space_id, parent_id)\n          REFERENCES space_occurrences(space_id, id) ON DELETE CASCADE\n      )",
   "CREATE TABLE spaces (\n        id               TEXT PRIMARY KEY,\n        project_id       TEXT REFERENCES ledger_projects(id) ON DELETE RESTRICT,\n        title            TEXT NOT NULL,\n        default_renderer TEXT NOT NULL DEFAULT 'canvas'\n                           CHECK(default_renderer IN ('canvas','document','board','collection')),\n        description      TEXT,\n        metadata_json    TEXT NOT NULL DEFAULT '{}'\n                           CHECK(json_valid(metadata_json) AND json_type(metadata_json)='object'),\n        created_at       INTEGER NOT NULL,\n        updated_at       INTEGER NOT NULL\n      )",
   "CREATE TABLE trash_entries (\n        id               TEXT PRIMARY KEY,\n        project_id       TEXT NOT NULL REFERENCES ledger_projects(id) ON DELETE RESTRICT,\n        checkout_id      TEXT NOT NULL REFERENCES ledger_project_checkouts(id) ON DELETE RESTRICT,\n        repo_root        TEXT NOT NULL,\n        branch           TEXT NOT NULL,\n        issue_refs_json  TEXT NOT NULL DEFAULT '[]'\n                           CHECK(json_valid(issue_refs_json) AND json_type(issue_refs_json)='array'),\n        reason           TEXT NOT NULL\n                           CHECK(reason IN ('superseded','merged','abandoned','manual')),\n        actor            TEXT NOT NULL,\n        snapshot_ref     TEXT NOT NULL UNIQUE,\n        snapshot_oid     TEXT NOT NULL,\n        original_oid     TEXT NOT NULL,\n        retention_policy TEXT NOT NULL DEFAULT 'trash-retention.v1',\n        retention_days   INTEGER NOT NULL CHECK(retention_days BETWEEN 1 AND 3650),\n        state            TEXT NOT NULL DEFAULT 'active'\n                           CHECK(state IN (\n                             'active','remove_failed','restored','expired',\n                             'restore_failed','gc_pending','gc_failed'\n                           )),\n        created_at       INTEGER NOT NULL,\n        expires_at       INTEGER NOT NULL,\n        restored_at      INTEGER,\n        expired_at       INTEGER,\n        last_error       TEXT,\n        outcome_json     TEXT NOT NULL DEFAULT '{}'\n                           CHECK(json_valid(outcome_json) AND json_type(outcome_json)='object')\n      )",
   "CREATE TABLE user_bindings (\n        id           TEXT PRIMARY KEY,\n        user_id      TEXT NOT NULL REFERENCES users(id) ON DELETE RESTRICT,\n        binding_type TEXT NOT NULL\n                       CHECK(binding_type IN ('app_name','provider_session_env','process_pattern','git_author_email','external_author')),\n        value        TEXT NOT NULL,\n        scope        TEXT,\n        status       TEXT NOT NULL DEFAULT 'active'\n                       CHECK(status IN ('active','inactive')),\n        created_at   INTEGER NOT NULL,\n        updated_at   INTEGER NOT NULL\n      )",
-  USER_CREDENTIALS_TABLE_SQL,
+  "CREATE TABLE user_credentials (\n        id              TEXT PRIMARY KEY,\n        user_id         TEXT NOT NULL REFERENCES users(id) ON DELETE RESTRICT,\n        type            TEXT NOT NULL,\n        fingerprint     TEXT NOT NULL,\n        public_material TEXT,\n        label           TEXT,\n        status          TEXT NOT NULL DEFAULT 'active'\n                          CHECK(status IN ('active','revoked')),\n        created_at      INTEGER NOT NULL,\n        revoked_at      INTEGER,\n        metadata_json   TEXT NOT NULL DEFAULT '{}'\n                          CHECK(json_valid(metadata_json) AND json_type(metadata_json)='object'),\n        custody         TEXT CHECK(custody IN ('enclave','external')),\n        CHECK((custody IS NOT NULL) = (type = 'ssh_key'))\n      )",
   "CREATE TABLE user_group_members (\n        group_id  TEXT NOT NULL REFERENCES user_groups(id) ON DELETE CASCADE,\n        user_id   TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,\n        created_at INTEGER NOT NULL,\n        PRIMARY KEY (group_id, user_id)\n      )",
   "CREATE TABLE user_groups (\n        id           TEXT PRIMARY KEY,\n        slug         TEXT NOT NULL UNIQUE,\n        display_name TEXT NOT NULL,\n        kind         TEXT NOT NULL DEFAULT 'custom'\n                       CHECK(kind IN ('system','custom')),\n        created_at   INTEGER NOT NULL,\n        updated_at   INTEGER NOT NULL\n      )",
-  USER_SETTINGS_SCHEMA_SQL,
+  "CREATE TABLE user_settings (\n        user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,\n        key TEXT NOT NULL,\n        value TEXT NOT NULL,\n        revision INTEGER NOT NULL CHECK(revision >= 1),\n        updated_at INTEGER NOT NULL,\n        PRIMARY KEY(user_id, key)\n      )",
   "CREATE TABLE users (\n        id            TEXT PRIMARY KEY,\n        slug          TEXT NOT NULL UNIQUE,\n        kind          TEXT NOT NULL\n                        CHECK(kind IN ('human','agent','system','external')),\n        display_name  TEXT NOT NULL,\n        email         TEXT,\n        status        TEXT NOT NULL DEFAULT 'active'\n                        CHECK(status IN ('active','retired')),\n        created_at    INTEGER NOT NULL,\n        updated_at    INTEGER NOT NULL,\n        metadata_json TEXT NOT NULL DEFAULT '{}'\n                        CHECK(json_valid(metadata_json) AND json_type(metadata_json)='object')\n      )",
   "CREATE TABLE webhook_events (\n        id             TEXT PRIMARY KEY,\n        source         TEXT NOT NULL,\n        event_type     TEXT NOT NULL,\n        title          TEXT,\n        data_json      TEXT NOT NULL,\n        target_session TEXT,\n        target_issue   TEXT,\n        target_branch  TEXT,\n        priority       TEXT NOT NULL DEFAULT 'normal',\n        status         TEXT NOT NULL DEFAULT 'pending',\n        created_at     INTEGER NOT NULL,\n        delivered_at   INTEGER,\n        delivered_to   TEXT\n      )",
   "CREATE TABLE work_repos (\n        id              TEXT NOT NULL,\n        root            TEXT NOT NULL,\n        name            TEXT NOT NULL,\n        default_branch  TEXT NOT NULL DEFAULT '',\n        dir_exists      INTEGER NOT NULL DEFAULT 1,\n        excluded        INTEGER NOT NULL DEFAULT 0,\n        user_modified   INTEGER NOT NULL DEFAULT 0,\n        last_scanned_at TEXT,\n        created_at      TEXT NOT NULL DEFAULT (datetime('now')),\n        updated_at      TEXT NOT NULL DEFAULT (datetime('now')),\n        PRIMARY KEY (root)\n      )",
-  "CREATE TABLE work_units (\n        id TEXT PRIMARY KEY,\n        issue_id TEXT NOT NULL,\n        repo_id TEXT NOT NULL,\n        branch TEXT,\n        parent_branch TEXT,\n        kind TEXT NOT NULL DEFAULT 'solo',\n        state TEXT NOT NULL DEFAULT 'open',\n        assigned_session_id TEXT,\n        provider TEXT,\n        provider_session_id TEXT,\n        created_at INTEGER NOT NULL,\n        activated_at INTEGER,\n        last_commit_at INTEGER,\n        resolved_at INTEGER,\n        auth_request_id TEXT\n      , ledger_issue_id TEXT REFERENCES ledger_issues(id), owner_user_id TEXT REFERENCES users(id) ON DELETE SET NULL, merge_scan_retired_at INTEGER, worker_provider_session_id TEXT)",
   "CREATE TABLE workflow_ingest_state (\n        file_path TEXT PRIMARY KEY,\n        source_mtime REAL NOT NULL DEFAULT 0,\n        summary_path TEXT NOT NULL,\n        workflow_id TEXT,\n        updated_at INTEGER NOT NULL\n      )",
   "CREATE TABLE workflow_phases (\n        id              TEXT PRIMARY KEY,\n        workflow_id     TEXT NOT NULL REFERENCES workflow_runs(id) ON DELETE CASCADE,\n        phase_index     INTEGER NOT NULL,\n        title           TEXT NOT NULL,\n        status          TEXT NOT NULL\n          CHECK(status IN ('pending','running','completed','failed','warning')),\n        worker_count    INTEGER NOT NULL DEFAULT 0,\n        completed_count INTEGER NOT NULL DEFAULT 0,\n        UNIQUE(workflow_id, phase_index)\n      )",
   "CREATE TABLE workflow_runs (\n        id                TEXT PRIMARY KEY,\n        provider          TEXT NOT NULL DEFAULT 'claude_code'\n          CHECK(provider IN ('claude_code')),\n        provider_run_id   TEXT NOT NULL,\n        session_id        TEXT NOT NULL,\n        project_path      TEXT,\n        summary_path      TEXT NOT NULL UNIQUE,\n        summary_mtime     REAL NOT NULL DEFAULT 0,\n        summary_hash      TEXT NOT NULL DEFAULT '',\n        workflow_name     TEXT NOT NULL,\n        status            TEXT NOT NULL\n          CHECK(status IN ('pending','running','completed','failed','warning')),\n        started_at        INTEGER,\n        updated_at        INTEGER,\n        completed_at      INTEGER,\n        duration_ms       INTEGER,\n        total_tokens      INTEGER,\n        total_tool_calls  INTEGER,\n        agent_count       INTEGER NOT NULL DEFAULT 0,\n        completed_workers INTEGER NOT NULL DEFAULT 0,\n        total_workers     INTEGER NOT NULL DEFAULT 0,\n        format_version    TEXT NOT NULL,\n        script_path       TEXT,\n        warnings_json     TEXT NOT NULL DEFAULT '[]',\n        created_at        INTEGER NOT NULL,\n        ingested_at       INTEGER NOT NULL\n      )",
@@ -605,7 +134,7 @@ const HEAD_SCHEMA_STATEMENTS: readonly string[] = [
   "CREATE INDEX idx_artifact_aliases_blob\n      ON artifact_aliases(blob_id) WHERE blob_id IS NOT NULL",
   "CREATE UNIQUE INDEX idx_artifact_aliases_scheme_ref\n      ON artifact_aliases(scheme, normalized_ref)",
   "CREATE INDEX idx_artifact_aliases_status\n      ON artifact_aliases(resolution_status, scheme)",
-  ARTIFACT_BLOB_CONTENT_HASH_INDEX_SQL,
+  "CREATE INDEX idx_artifact_blob_content_hash ON artifact_blob(content_hash)",
   "CREATE INDEX idx_artifact_blob_provider\n        ON artifact_blob(provider_id)\n        WHERE provider_id IS NOT NULL",
   "CREATE INDEX idx_artifact_blob_role\n        ON artifact_blob(role)\n        WHERE role IS NOT NULL",
   "CREATE INDEX idx_artifact_drafts_version ON artifact_drafts(version_id)",
@@ -625,31 +154,22 @@ const HEAD_SCHEMA_STATEMENTS: readonly string[] = [
   "CREATE INDEX idx_artifact_version_source_project\n        ON artifact_version(source_project_id)\n        WHERE source_project_id IS NOT NULL",
   "CREATE INDEX idx_attribution_evidence_credential\n        ON attribution_evidence(credential_id) WHERE credential_id IS NOT NULL",
   "CREATE INDEX idx_auth_hook_alerts_open\n        ON auth_hook_alerts(acknowledged_at, created_at DESC)",
-  AUTH_HOOK_EXECUTIONS_INDEX_SQL,
+  "CREATE INDEX idx_auth_hook_executions_runnable ON auth_hook_executions(state, updated_at)",
   "CREATE INDEX idx_auth_hooks_repo_type\n        ON auth_hooks(repo_pattern, auth_type)",
-  ...AUTH_REQUEST_ACTIONS_INDEX_SQL,
+  "CREATE INDEX idx_auth_request_actions_request_ordinal\n        ON auth_request_actions(auth_request_id, ordinal)",
+  "CREATE INDEX idx_auth_request_actions_state\n        ON auth_request_actions(state, auth_request_id)",
   "CREATE INDEX idx_auth_requests_approved_by_user\n        ON auth_requests(approved_by_user_id) WHERE approved_by_user_id IS NOT NULL",
   "CREATE INDEX idx_auth_requests_execution_evidence\n        ON auth_requests(execution_evidence_id) WHERE execution_evidence_id IS NOT NULL",
   "CREATE INDEX idx_auth_requests_queue\n  ON auth_requests(status, skipped_at, created_at)",
   "CREATE INDEX idx_auth_requests_requested_by_user\n        ON auth_requests(requested_by_user_id) WHERE requested_by_user_id IS NOT NULL",
   "CREATE INDEX idx_auth_requests_status_created\n  ON auth_requests(status, created_at)",
   "CREATE INDEX idx_auth_requests_target_repo\n        ON auth_requests(target_repo_root) WHERE target_repo_root IS NOT NULL",
-  AUTH_REQUEST_HISTORY_INDEX_SQL,
+  "CREATE INDEX idx_auth_requests_history ON auth_requests(resolved_at DESC)\n    WHERE status IN ('completed', 'failed', 'rejected', 'withdrawn', 'superseded', 'dismissed', 'returned')",
   "CREATE INDEX idx_console_session_telemetry_console\n        ON console_session_telemetry(console_session_id)\n        WHERE console_session_id IS NOT NULL",
   "CREATE INDEX idx_console_session_telemetry_provider\n        ON console_session_telemetry(provider_session_id)\n        WHERE provider_session_id IS NOT NULL",
   "CREATE INDEX idx_console_session_usage_session\n        ON console_session_usage(console_session_id, recorded_at DESC)",
   "CREATE INDEX idx_console_sessions_operator\n         ON console_sessions(is_operator) WHERE is_operator = 1",
   "CREATE INDEX idx_console_sessions_status\n         ON console_sessions(status)",
-  "CREATE INDEX idx_conv_agent\n      ON conversations(agent_id)\n      WHERE agent_id IS NOT NULL",
-  "CREATE INDEX idx_conv_ended_ms\n        ON conversations(ended_at_ms) WHERE ended_at_ms IS NOT NULL",
-  "CREATE INDEX idx_conv_parent ON conversations(parent_conversation_id) WHERE parent_conversation_id IS NOT NULL",
-  "CREATE INDEX idx_conv_session ON conversations(session_id)",
-  "CREATE INDEX idx_conv_sidechain_parent\n      ON conversations(parent_conversation_id, is_sidechain)\n      WHERE is_sidechain = 1",
-  "CREATE INDEX idx_conv_source ON conversations(source)",
-  "CREATE INDEX idx_conv_source_path ON conversations(source_path)",
-  "CREATE INDEX idx_conv_starred ON conversations(starred) WHERE starred = 1",
-  "CREATE INDEX idx_conv_started ON conversations(started_at)",
-  "CREATE INDEX idx_conv_started_ms\n        ON conversations(started_at_ms) WHERE started_at_ms IS NOT NULL",
   "CREATE INDEX idx_conversation_ingest_state_updated\n        ON conversation_ingest_state(updated_at)",
   "CREATE INDEX idx_graph_edges_class\n        ON graph_edges(edge_class)",
   "CREATE INDEX idx_graph_edges_source\n        ON graph_edges(source_id)",
@@ -669,14 +189,22 @@ const HEAD_SCHEMA_STATEMENTS: readonly string[] = [
   "CREATE INDEX idx_ledger_body_revisions_event\n        ON ledger_body_revisions(event_id)\n        WHERE event_id IS NOT NULL",
   "CREATE INDEX idx_ledger_body_revisions_issue\n        ON ledger_body_revisions(issue_id, occurred_at)",
   "CREATE INDEX idx_ledger_comments_author_user\n        ON ledger_comments(author_user_id) WHERE author_user_id IS NOT NULL",
-  ...GRAPH_READ_INDEX_SQL,
+  "CREATE INDEX idx_ledger_issues_graph_summary\n    ON ledger_issues(updated_at, created_at, id, short_id, project_id, title, status)\n    WHERE deleted_at IS NULL",
+  "CREATE INDEX idx_ledger_comments_issue_activity ON ledger_comments(issue_id, created_at, deleted_at, updated_at)",
+  "CREATE INDEX idx_auth_requests_activity ON auth_requests(id, updated_at, resolved_at, title, status)",
+  "CREATE INDEX idx_auth_requests_created\n    ON auth_requests(created_at, id, title, status, repo, head_branch, issue_references, issue_closures, issue_ids, issues)",
+  "CREATE INDEX idx_auth_requests_repo_branch ON auth_requests(repo, head_branch)",
   "CREATE UNIQUE INDEX idx_ledger_comments_issue_ordinal\n        ON ledger_comments(issue_id, ordinal)\n        WHERE ordinal > 0",
   "CREATE INDEX idx_ledger_commit_issue_issue\n        ON ledger_commit_issue_links(issue_id)",
   "CREATE INDEX idx_ledger_events_actor_user\n        ON ledger_events(actor_user_id) WHERE actor_user_id IS NOT NULL",
   "CREATE INDEX idx_ledger_events_entity\n        ON ledger_events(entity_type, entity_id, occurred_at)",
   "CREATE INDEX idx_ledger_events_occurred\n        ON ledger_events(occurred_at DESC)",
-  ...PROJECT_ISSUE_READ_INDEX_SQL,
-  ...ISSUE_EVENT_READ_INDEX_SQL,
+  "CREATE INDEX idx_ledger_issues_project_summary\n    ON ledger_issues(project_id, created_at, short_id, id, title, status, resolution, kind, priority, deleted_at)",
+  "CREATE INDEX idx_ledger_labels_live\n    ON ledger_labels(issue_id, label)\n    WHERE deleted_at IS NULL",
+  "CREATE INDEX idx_ledger_relationship_sources_source_issue\n    ON ledger_issue_relationship_sources(source_issue_id, relationship_type, deleted_at, target_issue_id)",
+  "CREATE INDEX idx_ledger_events_payload_issue\n    ON ledger_events(json_extract(payload_json, '$.issue_id'), event_type)\n    WHERE entity_type != 'issue'",
+  "CREATE INDEX idx_ledger_events_issue_type\n    ON ledger_events(entity_id, event_type)\n    WHERE entity_type = 'issue'",
+  "CREATE INDEX idx_ledger_events_issue_label\n    ON ledger_events(json_extract(payload_json, '$.label'), entity_id, occurred_at, observed_at)\n    WHERE entity_type = 'issue' AND event_type = 'label.updated'",
   "CREATE INDEX idx_ledger_change_log_event\n        ON ledger_change_log(event_id)",
   "CREATE INDEX idx_ledger_issue_aliases_alias\n        ON ledger_issue_aliases(alias)",
   "CREATE INDEX idx_ledger_issue_aliases_issue\n        ON ledger_issue_aliases(issue_id)",
@@ -692,7 +220,6 @@ const HEAD_SCHEMA_STATEMENTS: readonly string[] = [
   "CREATE INDEX idx_ledger_project_checkouts_project\n        ON ledger_project_checkouts(project_id)",
   "CREATE UNIQUE INDEX idx_ledger_projects_project_key\n      ON ledger_projects(project_key)\n      WHERE project_key != ''",
   "CREATE UNIQUE INDEX idx_ledger_projects_remote_identity\n        ON ledger_projects(remote_identity)\n        WHERE remote_identity != ''",
-
   "CREATE INDEX idx_ledger_reconciliation_mismatches_issue\n        ON ledger_reconciliation_mismatches(repo_id, issue_ref)",
   "CREATE INDEX idx_ledger_reconciliation_mismatches_report\n        ON ledger_reconciliation_mismatches(report_id, mismatch_type)",
   "CREATE INDEX idx_ledger_reconciliation_reports_status\n        ON ledger_reconciliation_reports(status, finished_at DESC)",
@@ -730,14 +257,10 @@ const HEAD_SCHEMA_STATEMENTS: readonly string[] = [
   "CREATE INDEX idx_user_group_members_user\n        ON user_group_members(user_id, group_id)",
   "CREATE INDEX idx_user_bindings_lookup\n        ON user_bindings(binding_type, value)",
   "CREATE INDEX idx_user_bindings_user\n        ON user_bindings(user_id)",
-  ...USER_CREDENTIALS_INDEX_SQL,
+  "CREATE UNIQUE INDEX idx_user_credentials_active_fingerprint\n        ON user_credentials(fingerprint) WHERE status = 'active'",
+  "CREATE INDEX idx_user_credentials_user\n        ON user_credentials(user_id)",
   "CREATE INDEX idx_webhook_events_created\n        ON webhook_events(created_at DESC)",
   "CREATE INDEX idx_webhook_events_status\n        ON webhook_events(status)",
-  "CREATE INDEX idx_work_units_ledger_issue\n      ON work_units(ledger_issue_id) WHERE ledger_issue_id IS NOT NULL",
-  "CREATE INDEX idx_work_units_provider_session\n      ON work_units(provider, provider_session_id)\n      WHERE provider IS NOT NULL AND provider_session_id IS NOT NULL",
-  "CREATE INDEX idx_work_units_repo_branch ON work_units(repo_id, branch)",
-  "CREATE INDEX idx_work_units_repo_issue ON work_units(repo_id, issue_id)",
-  "CREATE INDEX idx_work_units_state ON work_units(state)",
   "CREATE INDEX idx_workflow_ingest_state_summary\n        ON workflow_ingest_state(summary_path)",
   "CREATE INDEX idx_workflow_ingest_state_updated\n        ON workflow_ingest_state(updated_at)",
   "CREATE INDEX idx_workflow_phases_run\n        ON workflow_phases(workflow_id, phase_index)",
@@ -753,255 +276,259 @@ const HEAD_SCHEMA_STATEMENTS: readonly string[] = [
   "CREATE INDEX sessions_status_idx ON sessions(status)",
   "CREATE UNIQUE INDEX uq_user_bindings_active_scoped\n        ON user_bindings(binding_type, value, scope)\n        WHERE status = 'active' AND scope IS NOT NULL",
   "CREATE UNIQUE INDEX uq_user_bindings_active_unscoped\n        ON user_bindings(binding_type, value)\n        WHERE status = 'active' AND scope IS NULL",
-  ...GLOBAL_GRANT_INDEX_SQL,
-
+  "CREATE INDEX idx_permission_grants_subject ON permission_grants(subject_type, subject_id)",
+  "CREATE UNIQUE INDEX uq_permission_grants_global ON permission_grants(subject_type, subject_id, permission)",
   "CREATE INDEX work_repos_excluded_idx ON work_repos(excluded)",
   "CREATE UNIQUE INDEX work_repos_id_idx ON work_repos(id)",
+  "CREATE TABLE operational_incidents (\n        id                         TEXT PRIMARY KEY,\n        executor                   TEXT NOT NULL,\n        task                       TEXT NOT NULL,\n        condition                  TEXT NOT NULL\n          CHECK(condition IN (\n            'failed_permanent',\n            'timeout',\n            'circuit_open',\n            'publish_stale',\n            'publish_quarantined',\n            'containment_blocked'\n          )),\n        first_seen                 INTEGER NOT NULL,\n\n        observation_state          TEXT NOT NULL\n          CHECK(observation_state IN ('active','recovered')),\n        attention_state            TEXT NOT NULL DEFAULT 'unacknowledged'\n          CHECK(attention_state IN ('unacknowledged','acknowledged')),\n        remediation_state          TEXT NOT NULL DEFAULT 'none'\n          CHECK(remediation_state IN (\n            'none',\n            'triaging',\n            'fix_prepared',\n            'awaiting_auth',\n            'auth_expired',\n            'awaiting_deploy',\n            'awaiting_verification',\n            'complete'\n          )),\n\n        latest_event_seq           INTEGER NOT NULL CHECK(latest_event_seq IN (1,2)),\n        latest_observed_at         INTEGER NOT NULL,\n        latest_event_id            TEXT NOT NULL,\n        latest_telemetry_json      TEXT NOT NULL CHECK(json_valid(latest_telemetry_json)),\n        latest_telemetry_sha256    TEXT NOT NULL CHECK(length(latest_telemetry_sha256) = 64),\n        provenance                 TEXT NOT NULL DEFAULT 'executor_asserted_unverified'\n          CHECK(provenance = 'executor_asserted_unverified'),\n        posted_by_user_id          TEXT NOT NULL REFERENCES users(id) ON DELETE RESTRICT,\n\n        recovered_at               INTEGER,\n        recovery_run_id            TEXT,\n        acknowledged_at            INTEGER,\n        acknowledged_by_user_id    TEXT REFERENCES users(id) ON DELETE RESTRICT,\n\n        resolved_at                INTEGER,\n        resolution_kind            TEXT\n          CHECK(resolution_kind IS NULL OR\n                resolution_kind IN ('successful_run','operator_closure')),\n        operator_closed_at         INTEGER,\n        operator_closed_by_user_id TEXT REFERENCES users(id) ON DELETE RESTRICT,\n\n        created_at                 INTEGER NOT NULL,\n        updated_at                 INTEGER NOT NULL,\n\n        UNIQUE(executor, task, condition, first_seen),\n\n        CHECK(\n          (observation_state = 'active'\n            AND recovered_at IS NULL AND recovery_run_id IS NULL)\n          OR\n          (observation_state = 'recovered'\n            AND recovered_at IS NOT NULL AND recovery_run_id IS NOT NULL)\n        ),\n        CHECK(\n          (attention_state = 'unacknowledged'\n            AND acknowledged_at IS NULL AND acknowledged_by_user_id IS NULL)\n          OR\n          (attention_state = 'acknowledged'\n            AND acknowledged_at IS NOT NULL AND acknowledged_by_user_id IS NOT NULL)\n        ),\n        CHECK(\n          (resolution_kind IS NULL AND resolved_at IS NULL)\n          OR\n          (resolution_kind IS NOT NULL AND resolved_at IS NOT NULL)\n        ),\n        CHECK(\n          resolution_kind != 'successful_run'\n          OR observation_state = 'recovered'\n        ),\n        CHECK(\n          resolution_kind != 'operator_closure'\n          OR (operator_closed_at IS NOT NULL\n              AND operator_closed_by_user_id IS NOT NULL)\n        ),\n        CHECK(\n          (resolved_at IS NULL AND remediation_state != 'complete')\n          OR\n          (resolved_at IS NOT NULL AND remediation_state = 'complete')\n        )\n      )",
+  "CREATE INDEX idx_operational_incidents_queue\n        ON operational_incidents(\n          resolved_at,\n          observation_state,\n          attention_state,\n          first_seen DESC,\n          id\n        )",
+  "CREATE INDEX idx_operational_incidents_task_history\n        ON operational_incidents(executor, task, condition, first_seen DESC)",
+  "CREATE INDEX idx_operational_incidents_badge\n        ON operational_incidents(attention_state, first_seen DESC)\n        WHERE resolved_at IS NULL\n          AND observation_state = 'active'\n          AND attention_state = 'unacknowledged'",
+  "CREATE TABLE operational_incident_observation_events (\n        id                       TEXT PRIMARY KEY,\n        incident_id              TEXT NOT NULL\n          REFERENCES operational_incidents(id) ON DELETE RESTRICT,\n        source_event_id          TEXT NOT NULL UNIQUE,\n        event_seq                INTEGER NOT NULL CHECK(event_seq IN (1,2)),\n        observation_state        TEXT NOT NULL\n          CHECK(observation_state IN ('active','recovered')),\n        observed_at              INTEGER NOT NULL,\n        inventory_digest         TEXT NOT NULL CHECK(length(inventory_digest) = 64),\n        telemetry_json           TEXT NOT NULL CHECK(json_valid(telemetry_json)),\n        telemetry_sha256         TEXT NOT NULL CHECK(length(telemetry_sha256) = 64),\n        posted_by_user_id        TEXT NOT NULL REFERENCES users(id) ON DELETE RESTRICT,\n        received_at              INTEGER NOT NULL,\n        applied                  INTEGER NOT NULL CHECK(applied IN (0,1)),\n        ignored_reason           TEXT\n          CHECK(ignored_reason IS NULL OR ignored_reason IN ('stale_sequence')),\n        UNIQUE(incident_id, event_seq),\n        CHECK(\n          (event_seq = 1 AND observation_state = 'active')\n          OR\n          (event_seq = 2 AND observation_state = 'recovered')\n        ),\n        CHECK(\n          (applied = 1 AND ignored_reason IS NULL)\n          OR\n          (applied = 0 AND ignored_reason IS NOT NULL)\n        )\n      )",
+  "CREATE INDEX idx_operational_incident_observations_incident\n        ON operational_incident_observation_events(incident_id, event_seq)",
+  "CREATE INDEX idx_operational_incident_observations_received\n        ON operational_incident_observation_events(received_at DESC, id)",
+  "CREATE TABLE agent_dispatch_events (\n  id TEXT PRIMARY KEY,\n  subject_kind TEXT NOT NULL CHECK(subject_kind IN ('issue','incident')),\n  issue_id TEXT,\n  incident_id TEXT REFERENCES operational_incidents(id) ON DELETE RESTRICT,\n  incident_telemetry_sha256 TEXT CHECK(incident_telemetry_sha256 IS NULL OR length(incident_telemetry_sha256) = 64),\n  actor_user_id TEXT REFERENCES users(id) ON DELETE RESTRICT,\n  provider TEXT NOT NULL DEFAULT 'claude', instruction TEXT NOT NULL, cwd TEXT NOT NULL,\n  prompt_path TEXT, prompt_sha256 TEXT,\n  status TEXT NOT NULL CHECK(status IN ('dispatching','dispatched','failed')),\n  session_handle TEXT, session_id TEXT, attach_command TEXT, error TEXT,\n  created_at INTEGER NOT NULL, settled_at INTEGER,\n  CHECK((subject_kind = 'issue' AND issue_id IS NOT NULL AND incident_id IS NULL)\n     OR (subject_kind = 'incident' AND incident_id IS NOT NULL\n         AND incident_telemetry_sha256 IS NOT NULL AND issue_id IS NULL))\n)",
+  "CREATE INDEX idx_agent_dispatch_events_issue\n         ON agent_dispatch_events(issue_id, created_at DESC)",
+  "CREATE INDEX idx_agent_dispatch_events_incident\n        ON agent_dispatch_events(incident_id, created_at DESC)",
+  "CREATE TABLE operational_incident_workflow_events (\n        id                       TEXT PRIMARY KEY,\n        incident_id              TEXT NOT NULL\n          REFERENCES operational_incidents(id) ON DELETE RESTRICT,\n        kind                     TEXT NOT NULL\n          CHECK(kind IN (\n            'attention_acknowledged',\n            'operator_closed',\n            'prepare_fix_confirmed',\n            'dispatch_failed',\n            'remediation_transition'\n          )),\n        authority                TEXT NOT NULL CHECK(authority IN ('user','server')),\n        actor_user_id            TEXT REFERENCES users(id) ON DELETE RESTRICT,\n\n        from_attention_state     TEXT\n          CHECK(from_attention_state IS NULL OR\n                from_attention_state IN ('unacknowledged','acknowledged')),\n        to_attention_state       TEXT\n          CHECK(to_attention_state IS NULL OR\n                to_attention_state IN ('unacknowledged','acknowledged')),\n        from_remediation_state   TEXT\n          CHECK(from_remediation_state IS NULL OR\n                from_remediation_state IN (\n                  'none','triaging','fix_prepared','awaiting_auth','auth_expired',\n                  'awaiting_deploy','awaiting_verification','complete'\n                )),\n        to_remediation_state     TEXT\n          CHECK(to_remediation_state IS NULL OR\n                to_remediation_state IN (\n                  'none','triaging','fix_prepared','awaiting_auth','auth_expired',\n                  'awaiting_deploy','awaiting_verification','complete'\n                )),\n\n        agent_dispatch_event_id  TEXT\n          REFERENCES agent_dispatch_events(id) ON DELETE RESTRICT,\n        auth_request_id          TEXT,\n        deploy_ref               TEXT,\n        verification_run_id      TEXT,\n        reason                   TEXT,\n        metadata_json            TEXT CHECK(metadata_json IS NULL OR json_valid(metadata_json)),\n        created_at               INTEGER NOT NULL,\n\n        CHECK(authority != 'user' OR actor_user_id IS NOT NULL)\n      )",
+  "CREATE INDEX idx_operational_incident_workflow_incident\n        ON operational_incident_workflow_events(incident_id, created_at, id)",
+  "CREATE INDEX idx_operational_incident_workflow_dispatch\n        ON operational_incident_workflow_events(agent_dispatch_event_id)\n        WHERE agent_dispatch_event_id IS NOT NULL",
+  "CREATE INDEX idx_operational_incident_workflow_auth\n        ON operational_incident_workflow_events(auth_request_id)\n        WHERE auth_request_id IS NOT NULL",
+  "CREATE TABLE task_inventory_generations (\n        id                TEXT PRIMARY KEY,\n        digest            TEXT NOT NULL,\n        schema_id         TEXT NOT NULL,\n        executor_name     TEXT NOT NULL,\n        executor_version  TEXT NOT NULL,\n        capabilities_json TEXT NOT NULL DEFAULT '[]'\n                            CHECK(json_valid(capabilities_json)\n                              AND json_type(capabilities_json)='array'),\n        observed_at       INTEGER NOT NULL,\n        task_count        INTEGER NOT NULL DEFAULT 0,\n        payload_json      TEXT NOT NULL CHECK(json_valid(payload_json)),\n        posted_by_user_id TEXT NOT NULL REFERENCES users(id) ON DELETE RESTRICT,\n        created_at        INTEGER NOT NULL,\n        UNIQUE(executor_name, digest)\n      )",
+  "CREATE INDEX idx_task_inventory_generations_executor\n         ON task_inventory_generations(executor_name, observed_at DESC, created_at DESC)",
+  "CREATE INDEX idx_task_inventory_generations_received\n         ON task_inventory_generations(created_at DESC)",
+  "CREATE TABLE task_activation_observations (\n    id TEXT PRIMARY KEY,\n    fingerprint TEXT NOT NULL CHECK(\n      length(fingerprint) = 64 AND fingerprint NOT GLOB '*[^0-9a-f]*'\n    ),\n    generation_id TEXT NOT NULL,\n    executor_name TEXT NOT NULL CHECK(trim(executor_name) != ''),\n    task_id TEXT NOT NULL CHECK(trim(task_id) != ''),\n    state TEXT NOT NULL CHECK(state IN (\n      'never_activated','activated','operator_disabled','deployment_invalidated'\n    )),\n    reason TEXT NOT NULL CHECK(reason IN (\n      'never_activated','operator_enabled','operator_disabled','execution_hash_changed'\n    )),\n    observed_at INTEGER NOT NULL,\n    payload_json TEXT NOT NULL CHECK(\n      json_valid(payload_json) AND json_type(payload_json) = 'object'\n    ),\n    recorded_at INTEGER NOT NULL,\n    UNIQUE(executor_name, task_id, fingerprint)\n  )",
+  "CREATE INDEX idx_task_activation_observations_task\n    ON task_activation_observations(executor_name, task_id, observed_at DESC, recorded_at DESC)",
+  "CREATE TRIGGER task_activation_observations_immutable_update\n    BEFORE UPDATE ON task_activation_observations BEGIN\n      SELECT RAISE(ABORT, 'task activation observations are immutable');\n    END",
+  "CREATE TRIGGER task_activation_observations_immutable_delete\n    BEFORE DELETE ON task_activation_observations BEGIN\n      SELECT RAISE(ABORT, 'task activation observations are immutable');\n    END",
+  "CREATE TABLE task_activation_conditions (\n    id TEXT PRIMARY KEY,\n    dedupe_key TEXT NOT NULL CHECK(trim(dedupe_key) != ''),\n    source_observation_id TEXT NOT NULL UNIQUE\n      REFERENCES task_activation_observations(id) ON DELETE RESTRICT,\n    executor_name TEXT NOT NULL CHECK(trim(executor_name) != ''),\n    task_id TEXT NOT NULL CHECK(trim(task_id) != ''),\n    required_execution_hash TEXT NOT NULL CHECK(\n      length(required_execution_hash) = 64\n      AND required_execution_hash NOT GLOB '*[^0-9a-f]*'\n    ),\n    raised_at INTEGER NOT NULL,\n    UNIQUE(dedupe_key, source_observation_id)\n  )",
+  "CREATE INDEX idx_task_activation_conditions_target\n    ON task_activation_conditions(executor_name, task_id, raised_at DESC)",
+  "CREATE TRIGGER task_activation_conditions_immutable_update\n    BEFORE UPDATE ON task_activation_conditions BEGIN\n      SELECT RAISE(ABORT, 'task activation conditions are immutable');\n    END",
+  "CREATE TRIGGER task_activation_conditions_immutable_delete\n    BEFORE DELETE ON task_activation_conditions BEGIN\n      SELECT RAISE(ABORT, 'task activation conditions are immutable');\n    END",
+  "CREATE TABLE task_activation_condition_events (\n    id TEXT PRIMARY KEY,\n    condition_id TEXT NOT NULL REFERENCES task_activation_conditions(id) ON DELETE RESTRICT,\n    kind TEXT NOT NULL CHECK(kind IN ('raised','dry_run_ready','resolved','superseded')),\n    observation_id TEXT REFERENCES task_activation_observations(id) ON DELETE RESTRICT,\n    command_id TEXT REFERENCES task_command_requests(id) ON DELETE RESTRICT,\n    created_at INTEGER NOT NULL,\n    UNIQUE(condition_id, kind),\n    CHECK(kind = 'raised' OR observation_id IS NOT NULL),\n    CHECK(kind != 'resolved' OR command_id IS NOT NULL)\n  )",
+  "CREATE INDEX idx_task_activation_condition_events_condition\n    ON task_activation_condition_events(condition_id, created_at, id)",
+  "CREATE TRIGGER task_activation_condition_events_immutable_update\n    BEFORE UPDATE ON task_activation_condition_events BEGIN\n      SELECT RAISE(ABORT, 'task activation condition events are immutable');\n    END",
+  "CREATE TRIGGER task_activation_condition_events_immutable_delete\n    BEFORE DELETE ON task_activation_condition_events BEGIN\n      SELECT RAISE(ABORT, 'task activation condition events are immutable');\n    END",
+  "CREATE TABLE task_command_requests (\n        id                   TEXT PRIMARY KEY,\n        schema_id            TEXT NOT NULL\n                             CHECK(schema_id IN ('task-command@1','task-command@2')),\n        request_key          TEXT NOT NULL CHECK(trim(request_key) != ''),\n        request_digest       TEXT NOT NULL\n                             CHECK(length(request_digest) = 64\n                               AND request_digest NOT GLOB '*[^0-9a-f]*'),\n        executor_name        TEXT NOT NULL CHECK(trim(executor_name) != ''),\n        task_id              TEXT NOT NULL CHECK(trim(task_id) != ''),\n        verb                 TEXT NOT NULL CHECK(verb IN ('disable','dry_run','enable')),\n        payload_json         TEXT NOT NULL DEFAULT '{}'\n                             CHECK(json_valid(payload_json)\n                               AND json_type(payload_json) = 'object'\n                               AND (\n                                 (schema_id = 'task-command@1'\n                                   AND verb = 'disable' AND payload_json = '{}')\n                                 OR\n                                 (schema_id = 'task-command@2' AND (\n                                   (verb = 'disable' AND payload_json = '{}')\n                                   OR\n                                   (verb IN ('dry_run','enable')\n                                     AND json_type(payload_json, '$.execution_hash') = 'text'\n                                     AND length(json_extract(payload_json, '$.execution_hash')) = 64\n                                     AND json_extract(payload_json, '$.execution_hash')\n                                       NOT GLOB '*[^0-9a-f]*'\n                                     AND payload_json = '{\"execution_hash\":\"'\n                                       || json_extract(payload_json, '$.execution_hash') || '\"}')\n                                 ))\n                               )),\n        requested_by_user_id TEXT NOT NULL REFERENCES users(id) ON DELETE RESTRICT,\n        requested_at         INTEGER NOT NULL,\n        UNIQUE(requested_by_user_id, request_key)\n      )",
+  "CREATE INDEX idx_task_command_requests_target\n        ON task_command_requests(executor_name, task_id, requested_at DESC)",
+  "CREATE TABLE task_command_events (\n        id               TEXT PRIMARY KEY,\n        command_id       TEXT NOT NULL\n                         REFERENCES task_command_requests(id) ON DELETE RESTRICT,\n        schema_id        TEXT NOT NULL\n                         CHECK(schema_id IN ('task-command-event@1','task-command-event@2')),\n        event_ordinal    INTEGER NOT NULL CHECK(event_ordinal BETWEEN 0 AND 8),\n        event_digest     TEXT NOT NULL\n                         CHECK(length(event_digest) = 64\n                           AND event_digest NOT GLOB '*[^0-9a-f]*'),\n        event_type       TEXT NOT NULL\n                         CHECK(event_type IN (\n                           'accepted','started','progress','applied','rejected','cancelled'\n                         )),\n        payload_json     TEXT NOT NULL DEFAULT '{}'\n                         CHECK(json_valid(payload_json)\n                           AND json_type(payload_json) = 'object'),\n        no_op            INTEGER CHECK(no_op IS NULL OR no_op IN (0,1)),\n        rejection_reason TEXT CHECK(rejection_reason IS NULL OR rejection_reason IN (\n                           'unknown_task','unsupported_verb','invalid_payload','stale_target',\n                           'busy','missing_receipt','stale_receipt','policy_refused',\n                           'dry_run_failed','unknown'\n                         )),\n        actor_user_id    TEXT NOT NULL REFERENCES users(id) ON DELETE RESTRICT,\n        created_at       INTEGER NOT NULL,\n        UNIQUE(command_id, event_ordinal),\n        UNIQUE(command_id, event_digest),\n        CHECK (\n          (event_type = 'accepted' AND event_ordinal = 0)\n          OR (event_type = 'started' AND event_ordinal = 1)\n          OR (event_type = 'progress' AND event_ordinal BETWEEN 2 AND 7)\n          OR (event_type IN ('applied','rejected','cancelled') AND event_ordinal = 8)\n        ),\n        CHECK (schema_id = 'task-command-event@2'\n          OR event_type IN ('accepted','applied','rejected','cancelled')),\n        CHECK (\n          (event_type IN ('accepted','cancelled')\n            AND payload_json = '{}' AND no_op IS NULL AND rejection_reason IS NULL)\n          OR (event_type IN ('started','progress')\n            AND no_op IS NULL AND rejection_reason IS NULL)\n          OR (event_type = 'applied' AND rejection_reason IS NULL)\n          OR (event_type = 'rejected' AND no_op IS NULL AND rejection_reason IS NOT NULL)\n        )\n      )",
+  "CREATE UNIQUE INDEX uq_task_command_events_accepted\n        ON task_command_events(command_id) WHERE event_type = 'accepted'",
+  "CREATE UNIQUE INDEX uq_task_command_events_started\n        ON task_command_events(command_id) WHERE event_type = 'started'",
+  "CREATE UNIQUE INDEX uq_task_command_events_terminal\n        ON task_command_events(command_id)\n        WHERE event_type IN ('applied','rejected','cancelled')",
+  "CREATE INDEX idx_task_command_events_command\n        ON task_command_events(command_id, event_ordinal)",
+  "CREATE TABLE briefings (\n    id TEXT PRIMARY KEY,\n    briefing_key TEXT NOT NULL UNIQUE CHECK(trim(briefing_key) != ''),\n    title TEXT NOT NULL CHECK(trim(title) != ''),\n    description TEXT CHECK(description IS NULL OR (trim(description) != '' AND length(description) <= 1000)),\n    latest_round_id TEXT,\n    round_count INTEGER NOT NULL DEFAULT 0 CHECK(round_count >= 0),\n    archived_at INTEGER,\n    created_at INTEGER NOT NULL,\n    updated_at INTEGER NOT NULL\n    , logical_artifact_id TEXT REFERENCES artifact(id) ON DELETE RESTRICT, request_origin_json TEXT\n    CHECK(request_origin_json IS NULL OR (json_valid(request_origin_json) AND json_type(request_origin_json) = 'object')))",
+  "CREATE INDEX idx_briefings_logical_artifact\n    ON briefings(logical_artifact_id, archived_at) WHERE logical_artifact_id IS NOT NULL",
+  "CREATE TABLE briefing_creation_overrides (\n    id TEXT PRIMARY KEY,\n    briefing_id TEXT NOT NULL UNIQUE REFERENCES briefings(id) ON DELETE RESTRICT,\n    logical_artifact_id TEXT NOT NULL REFERENCES artifact(id) ON DELETE RESTRICT,\n    reason TEXT NOT NULL CHECK(trim(reason) != ''),\n    actor_user_id TEXT NOT NULL REFERENCES users(id) ON DELETE RESTRICT,\n    evidence_method TEXT NOT NULL CHECK(evidence_method IN (\n      'local_default','session_claim','external_import','credential_signature',\n      'hardware_presence','delegated_lease','system_internal','api_token'\n    )),\n    credential_id TEXT REFERENCES user_credentials(id) ON DELETE RESTRICT,\n    created_at INTEGER NOT NULL\n  , request_origin_json TEXT\n    CHECK(request_origin_json IS NULL OR (json_valid(request_origin_json) AND json_type(request_origin_json) = 'object')))",
+  "CREATE TRIGGER briefing_creation_overrides_immutable_update\n    BEFORE UPDATE ON briefing_creation_overrides BEGIN\n      SELECT RAISE(ABORT, 'briefing creation override receipts are immutable');\n    END",
+  "CREATE TRIGGER briefing_creation_overrides_immutable_delete\n    BEFORE DELETE ON briefing_creation_overrides BEGIN\n      SELECT RAISE(ABORT, 'briefing creation override receipts are immutable');\n    END",
+  "CREATE TABLE briefing_members (\n    briefing_id TEXT NOT NULL REFERENCES briefings(id) ON DELETE RESTRICT,\n    user_id TEXT NOT NULL REFERENCES users(id) ON DELETE RESTRICT,\n    created_at INTEGER NOT NULL,\n    PRIMARY KEY(briefing_id, user_id)\n  )",
+  "CREATE TABLE briefing_rounds (\n    id TEXT PRIMARY KEY,\n    briefing_id TEXT NOT NULL REFERENCES briefings(id) ON DELETE RESTRICT,\n    ordinal INTEGER NOT NULL CHECK(ordinal > 0),\n    artifact_version_id TEXT NOT NULL REFERENCES artifact_version(id) ON DELETE RESTRICT,\n    comparison_base_artifact_version_id TEXT REFERENCES artifact_version(id) ON DELETE RESTRICT,\n    previous_round_id TEXT REFERENCES briefing_rounds(id) ON DELETE RESTRICT,\n    profile TEXT NOT NULL CHECK(profile IN ('mandible-briefing.v2','mandible-briefing.v3')),\n    binding_digest TEXT NOT NULL CHECK(length(binding_digest) = 64),\n    created_at INTEGER NOT NULL, request_origin_json TEXT\n    CHECK(request_origin_json IS NULL OR (json_valid(request_origin_json) AND json_type(request_origin_json) = 'object')),\n    UNIQUE(briefing_id, ordinal),\n    UNIQUE(id, briefing_id),\n    UNIQUE(id, briefing_id, artifact_version_id),\n    CHECK(previous_round_id IS NULL OR previous_round_id != id),\n    FOREIGN KEY(previous_round_id, briefing_id) REFERENCES briefing_rounds(id, briefing_id) ON DELETE RESTRICT\n  )",
+  "CREATE INDEX idx_briefing_rounds_briefing\n    ON briefing_rounds(briefing_id, ordinal DESC)",
+  "CREATE INDEX idx_briefing_rounds_artifact_version\n    ON briefing_rounds(artifact_version_id)",
+  "CREATE INDEX idx_briefing_rounds_comparison_base\n    ON briefing_rounds(comparison_base_artifact_version_id)",
+  "CREATE TABLE briefing_directive_definitions (\n    id TEXT PRIMARY KEY,\n    artifact_version_id TEXT NOT NULL REFERENCES artifact_version(id) ON DELETE RESTRICT,\n    directive_key TEXT NOT NULL CHECK(length(directive_key) BETWEEN 1 AND 128),\n    definition_digest TEXT NOT NULL CHECK(length(definition_digest) = 64),\n    response_type TEXT NOT NULL CHECK(response_type IN ('verdict','single_choice','multi_choice','short_text','long_text','rating','text_variant')),\n    required INTEGER NOT NULL DEFAULT 0 CHECK(required IN (0,1)),\n    prompt TEXT NOT NULL,\n    options_json TEXT NOT NULL DEFAULT '[]' CHECK(json_valid(options_json) AND json_type(options_json) = 'array'),\n    variants_json TEXT NOT NULL DEFAULT '[]' CHECK(json_valid(variants_json) AND json_type(variants_json) = 'array'),\n    start_offset INTEGER NOT NULL CHECK(start_offset >= 0),\n    end_offset INTEGER NOT NULL CHECK(end_offset > start_offset),\n    body_start_offset INTEGER NOT NULL CHECK(body_start_offset >= start_offset),\n    body_end_offset INTEGER NOT NULL CHECK(body_end_offset > body_start_offset AND body_end_offset <= end_offset),\n    created_at INTEGER NOT NULL,\n    UNIQUE(artifact_version_id, directive_key),\n    UNIQUE(id, artifact_version_id, directive_key)\n  )",
+  "CREATE TABLE briefing_directive_instances (\n    id TEXT PRIMARY KEY,\n    round_id TEXT NOT NULL,\n    briefing_id TEXT NOT NULL,\n    artifact_version_id TEXT NOT NULL,\n    definition_id TEXT NOT NULL,\n    directive_key TEXT NOT NULL CHECK(length(directive_key) BETWEEN 1 AND 128),\n    position INTEGER NOT NULL CHECK(position >= 0),\n    created_at INTEGER NOT NULL,\n    UNIQUE(round_id, directive_key),\n    UNIQUE(round_id, position),\n    UNIQUE(id, round_id),\n    UNIQUE(id, round_id, briefing_id),\n    FOREIGN KEY(round_id, briefing_id, artifact_version_id)\n      REFERENCES briefing_rounds(id, briefing_id, artifact_version_id) ON DELETE RESTRICT,\n    FOREIGN KEY(definition_id, artifact_version_id, directive_key)\n      REFERENCES briefing_directive_definitions(id, artifact_version_id, directive_key) ON DELETE RESTRICT\n  )",
+  "CREATE INDEX idx_briefing_directive_instances_definition\n    ON briefing_directive_instances(definition_id)",
+  "CREATE TABLE briefing_runs (\n    id TEXT PRIMARY KEY,\n    briefing_id TEXT NOT NULL REFERENCES briefings(id) ON DELETE RESTRICT,\n    round_id TEXT REFERENCES briefing_rounds(id) ON DELETE RESTRICT,\n    artifact_version_id TEXT REFERENCES artifact_version(id) ON DELETE RESTRICT,\n    publisher_user_id TEXT NOT NULL REFERENCES users(id) ON DELETE RESTRICT,\n    task_identity TEXT NOT NULL CHECK(trim(task_identity) != ''),\n    run_id TEXT NOT NULL CHECK(trim(run_id) != ''),\n    run_key TEXT NOT NULL CHECK(trim(run_key) != ''),\n    request_digest TEXT NOT NULL CHECK(length(request_digest) = 64),\n    evidence_series_ref TEXT NOT NULL CHECK(trim(evidence_series_ref) != ''),\n    evidence_version INTEGER NOT NULL CHECK(evidence_version >= 0),\n    evidence_digest TEXT NOT NULL CHECK(length(evidence_digest) = 64),\n    source_health_json TEXT NOT NULL CHECK(json_valid(source_health_json) AND json_type(source_health_json) = 'object'),\n    quiet INTEGER NOT NULL CHECK(quiet IN (0,1)),\n    quiet_reason TEXT,\n    received_at INTEGER NOT NULL, request_origin_json TEXT\n    CHECK(request_origin_json IS NULL OR (json_valid(request_origin_json) AND json_type(request_origin_json) = 'object')),\n    UNIQUE(publisher_user_id, task_identity, run_key),\n    UNIQUE(id, round_id, briefing_id),\n    FOREIGN KEY(round_id, briefing_id, artifact_version_id)\n      REFERENCES briefing_rounds(id, briefing_id, artifact_version_id) ON DELETE RESTRICT,\n    CHECK((quiet = 1 AND round_id IS NULL AND artifact_version_id IS NULL AND quiet_reason IS NOT NULL)\n      OR (quiet = 0 AND round_id IS NOT NULL AND artifact_version_id IS NOT NULL AND quiet_reason IS NULL))\n  )",
+  "CREATE INDEX idx_briefing_runs_briefing\n    ON briefing_runs(briefing_id, received_at DESC)",
+  "CREATE TABLE briefing_run_occurrences (\n    id TEXT PRIMARY KEY,\n    run_id TEXT NOT NULL,\n    round_id TEXT NOT NULL,\n    briefing_id TEXT NOT NULL,\n    directive_instance_id TEXT NOT NULL,\n    directive_key TEXT NOT NULL CHECK(length(directive_key) BETWEEN 1 AND 128),\n    evidence_digest TEXT NOT NULL CHECK(length(evidence_digest) = 64),\n    occurred_at INTEGER NOT NULL,\n    metadata_json TEXT NOT NULL DEFAULT '{}' CHECK(json_valid(metadata_json) AND json_type(metadata_json) = 'object'),\n    UNIQUE(run_id, directive_key, evidence_digest, occurred_at),\n    FOREIGN KEY(run_id, round_id, briefing_id)\n      REFERENCES briefing_runs(id, round_id, briefing_id) ON DELETE RESTRICT,\n    FOREIGN KEY(directive_instance_id, round_id, briefing_id)\n      REFERENCES briefing_directive_instances(id, round_id, briefing_id) ON DELETE RESTRICT\n  )",
+  "CREATE TABLE briefing_response_events (\n    id TEXT PRIMARY KEY,\n    round_id TEXT NOT NULL,\n    briefing_id TEXT,\n    document_binding_id TEXT,\n    directive_instance_id TEXT NOT NULL,\n    operation TEXT NOT NULL CHECK(operation IN ('set','retract')),\n    value_json TEXT,\n    retracts_event_id TEXT REFERENCES briefing_response_events(id) ON DELETE RESTRICT,\n    actor_user_id TEXT NOT NULL REFERENCES users(id) ON DELETE RESTRICT,\n    created_at INTEGER NOT NULL,\n    request_origin_json TEXT\n    CHECK(request_origin_json IS NULL OR (json_valid(request_origin_json) AND json_type(request_origin_json) = 'object')),\n    UNIQUE(id, round_id, directive_instance_id, actor_user_id),\n    FOREIGN KEY(round_id) REFERENCES review_rounds(id) ON DELETE RESTRICT,\n    FOREIGN KEY(document_binding_id, round_id) REFERENCES review_document_bindings(id, round_id) ON DELETE RESTRICT,\n    FOREIGN KEY(round_id, briefing_id) REFERENCES briefing_rounds(id, briefing_id) ON DELETE RESTRICT,\n    FOREIGN KEY(directive_instance_id, round_id, briefing_id)\n      REFERENCES briefing_directive_instances(id, round_id, briefing_id) ON DELETE RESTRICT,\n    FOREIGN KEY(briefing_id, actor_user_id) REFERENCES briefing_members(briefing_id, user_id) ON DELETE RESTRICT,\n    FOREIGN KEY(retracts_event_id, round_id, directive_instance_id, actor_user_id)\n      REFERENCES briefing_response_events(id, round_id, directive_instance_id, actor_user_id) ON DELETE RESTRICT,\n    CHECK((briefing_id IS NULL) != (document_binding_id IS NULL)),\n    CHECK((operation = 'set' AND value_json IS NOT NULL AND json_valid(value_json)\n      AND json_type(value_json) = 'object' AND retracts_event_id IS NULL)\n      OR (operation = 'retract' AND value_json IS NULL AND retracts_event_id IS NOT NULL))\n  )",
+  "CREATE UNIQUE INDEX uq_briefing_response_retraction\n    ON briefing_response_events(retracts_event_id) WHERE operation = 'retract'",
+  "CREATE TRIGGER trg_briefing_response_retraction_identity\n    BEFORE INSERT ON briefing_response_events WHEN NEW.operation = 'retract'\n    BEGIN\n      SELECT CASE WHEN NOT EXISTS (\n        SELECT 1 FROM briefing_response_events target\n         WHERE target.id = NEW.retracts_event_id AND target.operation = 'set'\n           AND target.round_id = NEW.round_id\n           AND target.directive_instance_id = NEW.directive_instance_id\n           AND target.actor_user_id = NEW.actor_user_id\n      ) THEN RAISE(ABORT, 'briefing response retraction target mismatch') END;\n    END",
+  "CREATE INDEX idx_briefing_response_events_round_actor\n    ON briefing_response_events(round_id, actor_user_id, created_at DESC)",
+  "CREATE TRIGGER review_response_binding_owner\n    BEFORE INSERT ON briefing_response_events\n    WHEN NEW.briefing_id IS NULL AND NOT EXISTS (\n      SELECT 1 FROM review_document_bindings b JOIN review_rounds r ON r.id = b.round_id\n        WHERE b.id = NEW.document_binding_id AND r.id = NEW.round_id AND r.owner_kind = 'request_revision'\n          AND json_extract(b.source_json, '$.kind') = 'request_narrative'\n          AND substr(NEW.directive_instance_id, 1, length(b.id) + 1) = b.id || ':'\n    ) BEGIN\n      SELECT RAISE(ABORT, 'Response requires a request narrative binding');\n    END",
+  "CREATE TABLE briefing_submission_answers (\n    submission_id TEXT NOT NULL,\n    round_id TEXT NOT NULL,\n    actor_user_id TEXT NOT NULL,\n    directive_instance_id TEXT NOT NULL,\n    response_event_id TEXT NOT NULL,\n    position INTEGER NOT NULL CHECK(position >= 0),\n    PRIMARY KEY(submission_id, directive_instance_id),\n    UNIQUE(submission_id, response_event_id),\n    FOREIGN KEY(submission_id, round_id, actor_user_id)\n      REFERENCES briefing_submissions(id, round_id, actor_user_id) ON DELETE RESTRICT,\n    FOREIGN KEY(response_event_id, round_id, directive_instance_id, actor_user_id)\n      REFERENCES briefing_response_events(id, round_id, directive_instance_id, actor_user_id) ON DELETE RESTRICT\n  )",
+  "CREATE TRIGGER trg_briefing_submission_answer_set_only\n    BEFORE INSERT ON briefing_submission_answers\n    BEGIN\n      SELECT CASE WHEN NOT EXISTS (\n        SELECT 1 FROM briefing_response_events event\n         WHERE event.id = NEW.response_event_id AND event.operation = 'set'\n           AND event.round_id = NEW.round_id\n           AND event.directive_instance_id = NEW.directive_instance_id\n           AND event.actor_user_id = NEW.actor_user_id\n      ) THEN RAISE(ABORT, 'briefing frozen answer must reference matching set event') END;\n    END",
+  "CREATE TABLE briefing_legacy_audit (\n    id TEXT PRIMARY KEY,\n    legacy_collection_id TEXT NOT NULL,\n    disposition TEXT NOT NULL CHECK(disposition IN ('reconstructed','sealed_ambiguous')),\n    reason TEXT NOT NULL,\n    provenance_json TEXT NOT NULL CHECK(json_valid(provenance_json) AND json_type(provenance_json) = 'object'),\n    created_at INTEGER NOT NULL\n  )",
+  "CREATE TABLE briefing_legacy_custody (\n    id TEXT PRIMARY KEY,\n    briefing_id TEXT NOT NULL REFERENCES briefings(id) ON DELETE RESTRICT,\n    source_profile TEXT NOT NULL CHECK(source_profile = 'mandible-briefing.v1'),\n    disposition TEXT NOT NULL CHECK(disposition IN ('sealed_verified','sealed_ambiguous')),\n    reason TEXT NOT NULL,\n    packet_json TEXT NOT NULL CHECK(json_valid(packet_json) AND json_type(packet_json) = 'object'),\n    packet_digest TEXT NOT NULL CHECK(length(packet_digest) = 64),\n    created_at INTEGER NOT NULL,\n    UNIQUE(briefing_id, source_profile)\n  )",
+  "CREATE TABLE briefing_bundles (\n    id TEXT PRIMARY KEY,\n    name TEXT NOT NULL CHECK(trim(name) != ''),\n    created_at INTEGER NOT NULL,\n    updated_at INTEGER NOT NULL\n  , request_origin_json TEXT\n    CHECK(request_origin_json IS NULL OR (json_valid(request_origin_json) AND json_type(request_origin_json) = 'object')))",
+  "CREATE TABLE briefing_bundle_members (\n      bundle_id TEXT NOT NULL REFERENCES briefing_bundles(id) ON DELETE RESTRICT,\n      briefing_id TEXT REFERENCES briefings(id) ON DELETE RESTRICT,\n      layout_position INTEGER NOT NULL CHECK(layout_position >= 0),\n      entry_kind TEXT NOT NULL CHECK(entry_kind IN ('briefing','subgroup')),\n      subgroup_name TEXT,\n      subgroup_position INTEGER NOT NULL CHECK(subgroup_position >= 0),\n      created_at INTEGER NOT NULL,\n      tracked_project_id TEXT REFERENCES ledger_projects(id) ON DELETE RESTRICT,\n      tracked_path TEXT,\n      PRIMARY KEY(bundle_id, layout_position, subgroup_position),\n      UNIQUE(bundle_id, briefing_id),\n      UNIQUE(bundle_id, tracked_project_id, tracked_path),\n      CHECK((briefing_id IS NOT NULL AND tracked_project_id IS NULL AND tracked_path IS NULL)\n        OR (briefing_id IS NULL AND tracked_project_id IS NOT NULL AND tracked_path IS NOT NULL AND length(tracked_path) > 0)),\n      CHECK((entry_kind = 'briefing' AND subgroup_name IS NULL AND subgroup_position = 0)\n        OR (entry_kind = 'subgroup' AND subgroup_name IS NOT NULL AND trim(subgroup_name) != ''))\n    )",
+  "CREATE INDEX idx_briefing_bundle_members_briefing ON briefing_bundle_members(briefing_id)",
+  "CREATE INDEX idx_briefing_bundle_members_tracked ON briefing_bundle_members(tracked_project_id, tracked_path)\n      WHERE tracked_project_id IS NOT NULL",
+  "CREATE TABLE briefing_groups (\n    id TEXT PRIMARY KEY,\n    key TEXT NOT NULL CHECK(length(key) BETWEEN 1 AND 80\n      AND key = lower(key) AND key NOT GLOB '*[^a-z0-9-]*'\n      AND substr(key, 1, 1) GLOB '[a-z0-9]' AND substr(key, -1, 1) GLOB '[a-z0-9]'\n      AND instr(key, '--') = 0),\n    name TEXT NOT NULL CHECK(trim(name) != ''),\n    current_bundle_id TEXT REFERENCES briefing_bundles(id) ON DELETE RESTRICT,\n    created_at INTEGER NOT NULL,\n    updated_at INTEGER NOT NULL\n    , archived_at INTEGER, request_origin_json TEXT\n    CHECK(request_origin_json IS NULL OR (json_valid(request_origin_json) AND json_type(request_origin_json) = 'object')))",
+  "CREATE UNIQUE INDEX idx_briefing_groups_active_key\n    ON briefing_groups(key) WHERE archived_at IS NULL",
+  "CREATE INDEX idx_briefing_groups_current_bundle\n    ON briefing_groups(current_bundle_id) WHERE current_bundle_id IS NOT NULL",
+  "CREATE TRIGGER briefing_groups_key_immutable\n    BEFORE UPDATE OF key ON briefing_groups WHEN NEW.key IS NOT OLD.key BEGIN\n      SELECT RAISE(ABORT, 'Briefing group keys are immutable');\n    END",
+  "CREATE TABLE briefing_group_updates (\n    group_id TEXT NOT NULL REFERENCES briefing_groups(id) ON DELETE RESTRICT,\n    bundle_id TEXT NOT NULL REFERENCES briefing_bundles(id) ON DELETE RESTRICT,\n    position INTEGER NOT NULL CHECK(position >= 0),\n    created_at INTEGER NOT NULL, request_origin_json TEXT\n    CHECK(request_origin_json IS NULL OR (json_valid(request_origin_json) AND json_type(request_origin_json) = 'object')),\n    PRIMARY KEY(group_id, bundle_id),\n    UNIQUE(group_id, position)\n  )",
+  "CREATE TRIGGER briefing_group_updates_exclude_base_insert\n    BEFORE INSERT ON briefing_group_updates WHEN NEW.bundle_id = (\n      SELECT current_bundle_id FROM briefing_groups WHERE id = NEW.group_id\n    ) BEGIN\n      SELECT RAISE(ABORT, 'Briefing group Base cannot also be an active proposal');\n    END",
+  "CREATE TRIGGER briefing_groups_exclude_proposal_base_update\n    BEFORE UPDATE OF current_bundle_id ON briefing_groups\n    WHEN NEW.current_bundle_id IS NOT NULL AND EXISTS (\n      SELECT 1 FROM briefing_group_updates\n       WHERE group_id = NEW.id AND bundle_id = NEW.current_bundle_id\n    ) BEGIN\n      SELECT RAISE(ABORT, 'Briefing group Base cannot also be an active proposal');\n    END",
+  "CREATE TABLE briefing_group_dispositions (\n    id TEXT PRIMARY KEY,\n    group_id TEXT NOT NULL REFERENCES briefing_groups(id) ON DELETE RESTRICT,\n    kind TEXT NOT NULL CHECK(kind IN ('promoted','dismissed')),\n    prior_base_bundle_id TEXT REFERENCES briefing_bundles(id) ON DELETE RESTRICT,\n    proposal_bundle_id TEXT NOT NULL REFERENCES briefing_bundles(id) ON DELETE RESTRICT,\n    resulting_base_bundle_id TEXT REFERENCES briefing_bundles(id) ON DELETE RESTRICT,\n    auth_request_id TEXT REFERENCES auth_requests(id) ON DELETE RESTRICT,\n    merge_head_sha TEXT,\n    created_at INTEGER NOT NULL, request_origin_json TEXT\n    CHECK(request_origin_json IS NULL OR (json_valid(request_origin_json) AND json_type(request_origin_json) = 'object')), tracked_snapshot_json TEXT\n      CHECK(tracked_snapshot_json IS NULL OR json_valid(tracked_snapshot_json)),\n    CHECK((kind = 'promoted' AND resulting_base_bundle_id = proposal_bundle_id\n      AND auth_request_id IS NOT NULL AND length(merge_head_sha) = 40)\n      OR (kind = 'dismissed' AND resulting_base_bundle_id IS NULL)),\n    UNIQUE(auth_request_id, group_id, proposal_bundle_id)\n  )",
+  "CREATE INDEX idx_briefing_group_dispositions_group\n    ON briefing_group_dispositions(group_id, created_at DESC, id DESC)",
+  "CREATE TABLE briefing_group_review_dispositions (\n    id TEXT PRIMARY KEY,\n    group_id TEXT NOT NULL REFERENCES briefing_groups(id) ON DELETE RESTRICT,\n    decision TEXT NOT NULL CHECK(decision IN ('accepted','rejected')),\n    expected_base_bundle_id TEXT NOT NULL REFERENCES briefing_bundles(id) ON DELETE RESTRICT,\n    proposal_bundle_id TEXT NOT NULL REFERENCES briefing_bundles(id) ON DELETE RESTRICT,\n    composition_run_id TEXT REFERENCES briefing_composition_runs(id) ON DELETE RESTRICT,\n    resulting_base_bundle_id TEXT NOT NULL REFERENCES briefing_bundles(id) ON DELETE RESTRICT,\n    base_layout_digest TEXT CHECK(base_layout_digest IS NULL OR (length(base_layout_digest) = 64\n      AND base_layout_digest NOT GLOB '*[^0-9a-f]*')),\n    proposal_layout_digest TEXT CHECK(proposal_layout_digest IS NULL OR (length(proposal_layout_digest) = 64\n      AND proposal_layout_digest NOT GLOB '*[^0-9a-f]*')),\n    binding_digest TEXT NOT NULL CHECK(length(binding_digest) = 64\n      AND binding_digest NOT GLOB '*[^0-9a-f]*'),\n    manifest_json TEXT NOT NULL CHECK(json_valid(manifest_json) AND json_type(manifest_json) = 'object'),\n    item_count INTEGER NOT NULL CHECK(item_count > 0),\n    destination_change_count INTEGER NOT NULL DEFAULT 0 CHECK(destination_change_count >= 0),\n    actor_user_id TEXT NOT NULL REFERENCES users(id) ON DELETE RESTRICT,\n    evidence_method TEXT NOT NULL CHECK(evidence_method IN ('api_token','local_default','credential_signature')),\n    credential_id TEXT REFERENCES user_credentials(id) ON DELETE RESTRICT,\n    created_at INTEGER NOT NULL, request_origin_json TEXT\n    CHECK(request_origin_json IS NULL OR (json_valid(request_origin_json) AND json_type(request_origin_json) = 'object')), tracked_snapshot_json TEXT\n      CHECK(tracked_snapshot_json IS NULL OR json_valid(tracked_snapshot_json)),\n    UNIQUE(group_id, proposal_bundle_id),\n    CHECK((decision = 'accepted' AND resulting_base_bundle_id = proposal_bundle_id)\n      OR (decision = 'rejected' AND resulting_base_bundle_id = expected_base_bundle_id))\n  )",
+  "CREATE INDEX idx_briefing_group_review_dispositions_group\n    ON briefing_group_review_dispositions(group_id, created_at DESC, id DESC)",
+  "CREATE TABLE briefing_group_review_disposition_items (\n    disposition_id TEXT NOT NULL REFERENCES briefing_group_review_dispositions(id) ON DELETE RESTRICT,\n    position INTEGER NOT NULL CHECK(position >= 0),\n    proposal_briefing_id TEXT NOT NULL REFERENCES briefings(id) ON DELETE RESTRICT,\n    proposal_round_id TEXT NOT NULL REFERENCES briefing_rounds(id) ON DELETE RESTRICT,\n    proposal_artifact_version_id TEXT NOT NULL REFERENCES artifact_version(id) ON DELETE RESTRICT,\n    base_briefing_id TEXT REFERENCES briefings(id) ON DELETE RESTRICT,\n    base_round_id TEXT REFERENCES briefing_rounds(id) ON DELETE RESTRICT,\n    base_artifact_version_id TEXT REFERENCES artifact_version(id) ON DELETE RESTRICT,\n    submission_id TEXT REFERENCES briefing_submissions(id) ON DELETE RESTRICT,\n    PRIMARY KEY(disposition_id, position),\n    CHECK((base_briefing_id IS NULL AND base_round_id IS NULL AND base_artifact_version_id IS NULL)\n      OR (base_briefing_id IS NOT NULL AND base_round_id IS NOT NULL AND base_artifact_version_id IS NOT NULL))\n  )",
+  "CREATE TABLE briefing_group_review_destination_items (\n    disposition_id TEXT NOT NULL REFERENCES briefing_group_review_dispositions(id) ON DELETE RESTRICT,\n    position INTEGER NOT NULL CHECK(position >= 0),\n    logical_artifact_id TEXT NOT NULL REFERENCES artifact(id) ON DELETE RESTRICT,\n    expected_group_id TEXT REFERENCES briefing_groups(id) ON DELETE RESTRICT,\n    resulting_group_id TEXT NOT NULL REFERENCES briefing_groups(id) ON DELETE RESTRICT,\n    PRIMARY KEY(disposition_id, position),\n    UNIQUE(disposition_id, logical_artifact_id)\n  )",
+  "CREATE TRIGGER briefing_group_review_disposition_items_bounded_insert\n    BEFORE INSERT ON briefing_group_review_disposition_items BEGIN\n      SELECT CASE WHEN NEW.position >= (\n        SELECT item_count FROM briefing_group_review_dispositions WHERE id = NEW.disposition_id\n      ) OR (\n        SELECT COUNT(*) FROM briefing_group_review_disposition_items WHERE disposition_id = NEW.disposition_id\n      ) >= (\n        SELECT item_count FROM briefing_group_review_dispositions WHERE id = NEW.disposition_id\n      ) THEN RAISE(ABORT, 'Briefing group review disposition item manifest is complete') END;\n    END",
+  "CREATE TRIGGER briefing_group_review_dispositions_immutable_update\n    BEFORE UPDATE ON briefing_group_review_dispositions BEGIN\n      SELECT RAISE(ABORT, 'Briefing group review disposition receipts are immutable');\n    END",
+  "CREATE TRIGGER briefing_group_review_dispositions_immutable_delete\n    BEFORE DELETE ON briefing_group_review_dispositions BEGIN\n      SELECT RAISE(ABORT, 'Briefing group review disposition receipts are immutable');\n    END",
+  "CREATE TRIGGER briefing_group_review_disposition_items_immutable_update\n    BEFORE UPDATE ON briefing_group_review_disposition_items BEGIN\n      SELECT RAISE(ABORT, 'Briefing group review disposition items are immutable');\n    END",
+  "CREATE TRIGGER briefing_group_review_disposition_items_immutable_delete\n    BEFORE DELETE ON briefing_group_review_disposition_items BEGIN\n      SELECT RAISE(ABORT, 'Briefing group review disposition items are immutable');\n    END",
+  "CREATE TRIGGER briefing_group_review_destination_items_immutable_update\n    BEFORE UPDATE ON briefing_group_review_destination_items BEGIN\n      SELECT RAISE(ABORT, 'Briefing group review destination anchors are immutable');\n    END",
+  "CREATE TRIGGER briefing_group_review_destination_items_immutable_delete\n    BEFORE DELETE ON briefing_group_review_destination_items BEGIN\n      SELECT RAISE(ABORT, 'Briefing group review destination anchors are immutable');\n    END",
+  "CREATE TABLE briefing_destination_owners (\n    logical_artifact_id TEXT PRIMARY KEY REFERENCES artifact(id) ON DELETE RESTRICT,\n    group_id TEXT NOT NULL REFERENCES briefing_groups(id) ON DELETE RESTRICT,\n    bound_by_user_id TEXT REFERENCES users(id) ON DELETE RESTRICT,\n    evidence_method TEXT NOT NULL CHECK(evidence_method IN ('api_token','local_default','session_claim','credential_signature','migration')),\n    credential_id TEXT REFERENCES user_credentials(id) ON DELETE RESTRICT,\n    created_at INTEGER NOT NULL,\n    updated_at INTEGER NOT NULL,\n    CHECK((evidence_method = 'migration' AND bound_by_user_id IS NULL AND credential_id IS NULL)\n      OR (evidence_method IN ('api_token','local_default','session_claim','credential_signature') AND bound_by_user_id IS NOT NULL))\n  )",
+  "CREATE INDEX idx_briefing_destination_owners_group\n    ON briefing_destination_owners(group_id, logical_artifact_id)",
+  "CREATE TRIGGER briefing_destination_owners_active_insert\n    BEFORE INSERT ON briefing_destination_owners BEGIN\n      SELECT CASE WHEN 1 != (\n        SELECT COUNT(*) FROM briefing_groups g\n        JOIN briefing_bundle_members bm ON bm.bundle_id = g.current_bundle_id\n        JOIN briefings b ON b.id = bm.briefing_id\n        WHERE g.id = NEW.group_id AND g.archived_at IS NULL\n          AND b.archived_at IS NULL AND b.logical_artifact_id = NEW.logical_artifact_id\n      ) THEN RAISE(ABORT, 'Briefing destination owner requires one active Base document') END;\n    END",
+  "CREATE TRIGGER briefing_destination_owners_active_update\n    BEFORE UPDATE OF group_id ON briefing_destination_owners BEGIN\n      SELECT CASE WHEN 1 != (\n        SELECT COUNT(*) FROM briefing_groups g\n        JOIN briefing_bundle_members bm ON bm.bundle_id = g.current_bundle_id\n        JOIN briefings b ON b.id = bm.briefing_id\n        WHERE g.id = NEW.group_id AND g.archived_at IS NULL\n          AND b.archived_at IS NULL AND b.logical_artifact_id = NEW.logical_artifact_id\n      ) THEN RAISE(ABORT, 'Briefing destination owner requires one active Base document') END;\n    END",
+  "CREATE TRIGGER briefing_destination_owner_group_archive_guard\n    BEFORE UPDATE OF archived_at ON briefing_groups\n    WHEN NEW.archived_at IS NOT NULL AND EXISTS (\n      SELECT 1 FROM briefing_destination_owners WHERE group_id = NEW.id\n    ) BEGIN\n      SELECT RAISE(ABORT, 'A Briefing destination owner group cannot be archived');\n    END",
+  "CREATE TRIGGER briefing_destination_owner_base_guard\n    BEFORE UPDATE OF current_bundle_id ON briefing_groups\n    WHEN EXISTS (\n      SELECT 1 FROM briefing_destination_owners owner\n      WHERE owner.group_id = NEW.id AND 1 != (\n        SELECT COUNT(*) FROM briefing_bundle_members bm\n        JOIN briefings b ON b.id = bm.briefing_id\n        WHERE bm.bundle_id = NEW.current_bundle_id AND b.archived_at IS NULL\n          AND b.logical_artifact_id = owner.logical_artifact_id\n      )\n    ) BEGIN\n      SELECT RAISE(ABORT, 'Briefing group Base must preserve every owned destination document');\n    END",
+  "CREATE TABLE briefing_collection_sharing_receipts (\n    id TEXT PRIMARY KEY,\n    operation TEXT NOT NULL CHECK(trim(operation) != ''),\n    target_kind TEXT NOT NULL CHECK(target_kind IN ('group','bundle')),\n    target_id TEXT NOT NULL CHECK(trim(target_id) != ''),\n    subject_kind TEXT NOT NULL CHECK(subject_kind IN ('bundle','briefing')),\n    subject_id TEXT NOT NULL CHECK(trim(subject_id) != ''),\n    owner_kind TEXT NOT NULL CHECK(owner_kind IN ('group','bundle')),\n    owner_id TEXT NOT NULL CHECK(trim(owner_id) != ''),\n    reason TEXT NOT NULL CHECK(trim(reason) != ''),\n    actor_user_id TEXT NOT NULL REFERENCES users(id) ON DELETE RESTRICT,\n    evidence_method TEXT NOT NULL CHECK(evidence_method IN ('api_token','local_default','session_claim')),\n    credential_id TEXT REFERENCES user_credentials(id) ON DELETE RESTRICT,\n    created_at INTEGER NOT NULL\n  , request_origin_json TEXT\n    CHECK(request_origin_json IS NULL OR (json_valid(request_origin_json) AND json_type(request_origin_json) = 'object')))",
+  "CREATE INDEX idx_briefing_collection_sharing_target\n    ON briefing_collection_sharing_receipts(target_kind, target_id, created_at)",
+  "CREATE TRIGGER briefing_collection_sharing_receipts_immutable_update\n    BEFORE UPDATE ON briefing_collection_sharing_receipts BEGIN\n      SELECT RAISE(ABORT, 'Briefing collection sharing receipts are immutable');\n    END",
+  "CREATE TRIGGER briefing_collection_sharing_receipts_immutable_delete\n    BEFORE DELETE ON briefing_collection_sharing_receipts BEGIN\n      SELECT RAISE(ABORT, 'Briefing collection sharing receipts are immutable');\n    END",
+  "CREATE TABLE briefing_destination_routes (\n    route_key TEXT PRIMARY KEY CHECK(trim(route_key) != ''),\n    logical_artifact_id TEXT NOT NULL REFERENCES artifact(id) ON DELETE RESTRICT,\n    heading TEXT NOT NULL CHECK(trim(heading) != ''),\n    composer_kind TEXT NOT NULL CHECK(composer_kind IN ('deterministic','agentic')),\n    active_template_version INTEGER NOT NULL CHECK(active_template_version > 0),\n    max_contributions INTEGER NOT NULL CHECK(max_contributions > 0),\n    max_document_bytes INTEGER NOT NULL CHECK(max_document_bytes > 0),\n    max_directives INTEGER NOT NULL CHECK(max_directives >= 0),\n    created_at INTEGER NOT NULL,\n    updated_at INTEGER NOT NULL,\n    UNIQUE(logical_artifact_id, heading)\n  )",
+  "CREATE TABLE briefing_destination_templates (\n    route_key TEXT NOT NULL REFERENCES briefing_destination_routes(route_key) ON DELETE RESTRICT,\n    version INTEGER NOT NULL CHECK(version > 0),\n    contribution_template TEXT NOT NULL,\n    slots_json TEXT NOT NULL CHECK(json_valid(slots_json) AND json_type(slots_json) = 'object'),\n    created_at INTEGER NOT NULL,\n    PRIMARY KEY(route_key, version)\n  )",
+  "CREATE TABLE briefing_destination_policies (\n    route_key TEXT PRIMARY KEY REFERENCES briefing_destination_routes(route_key) ON DELETE RESTRICT,\n    publication_mode TEXT NOT NULL CHECK(publication_mode IN ('reviewed-document','published-report')),\n    created_at INTEGER NOT NULL,\n    updated_at INTEGER NOT NULL\n  )",
+  "CREATE TABLE briefing_composition_runs (\n    id TEXT PRIMARY KEY,\n    publisher_user_id TEXT NOT NULL REFERENCES users(id) ON DELETE RESTRICT,\n    task_identity TEXT NOT NULL CHECK(trim(task_identity) != ''),\n    run_id TEXT NOT NULL CHECK(trim(run_id) != ''),\n    run_key TEXT NOT NULL CHECK(trim(run_key) != ''),\n    request_digest TEXT NOT NULL CHECK(length(request_digest) = 64),\n    source_key TEXT NOT NULL CHECK(trim(source_key) != ''),\n    source_cursor TEXT NOT NULL CHECK(trim(source_cursor) != ''),\n    source_health_json TEXT NOT NULL CHECK(json_valid(source_health_json) AND json_type(source_health_json) = 'object'),\n    quiet INTEGER NOT NULL CHECK(quiet IN (0,1)),\n    quiet_reason TEXT,\n    received_at INTEGER NOT NULL, request_origin_json TEXT\n    CHECK(request_origin_json IS NULL OR (json_valid(request_origin_json) AND json_type(request_origin_json) = 'object')),\n    UNIQUE(publisher_user_id, task_identity, run_key),\n    CHECK((quiet = 1 AND quiet_reason IS NOT NULL) OR (quiet = 0 AND quiet_reason IS NULL))\n  )",
+  "CREATE TABLE briefing_composition_inputs (\n    run_id TEXT NOT NULL REFERENCES briefing_composition_runs(id) ON DELETE RESTRICT,\n    route_key TEXT NOT NULL REFERENCES briefing_destination_routes(route_key) ON DELETE RESTRICT,\n    expected_base_artifact_version_id TEXT NOT NULL REFERENCES artifact_version(id) ON DELETE RESTRICT,\n    agentic_markdown TEXT,\n    expected_current_round_id TEXT REFERENCES briefing_rounds(id) ON DELETE RESTRICT,\n    PRIMARY KEY(run_id, route_key)\n  )",
+  "CREATE TABLE briefing_composition_contributions (\n    id TEXT PRIMARY KEY,\n    run_id TEXT NOT NULL REFERENCES briefing_composition_runs(id) ON DELETE RESTRICT,\n    publisher_user_id TEXT NOT NULL REFERENCES users(id) ON DELETE RESTRICT,\n    source_key TEXT NOT NULL CHECK(trim(source_key) != ''),\n    route_key TEXT NOT NULL REFERENCES briefing_destination_routes(route_key) ON DELETE RESTRICT,\n    change_id TEXT NOT NULL CHECK(trim(change_id) != ''),\n    evidence_ref TEXT NOT NULL CHECK(trim(evidence_ref) != ''),\n    evidence_digest TEXT NOT NULL CHECK(length(evidence_digest) = 64),\n    occurred_at INTEGER NOT NULL,\n    slots_json TEXT NOT NULL CHECK(json_valid(slots_json) AND json_type(slots_json) = 'object'),\n    observed_base_artifact_version_id TEXT NOT NULL REFERENCES artifact_version(id) ON DELETE RESTRICT,\n    state TEXT NOT NULL CHECK(state IN ('pending','composed')),\n    proposal_bundle_id TEXT REFERENCES briefing_bundles(id) ON DELETE RESTRICT,\n    created_at INTEGER NOT NULL, request_origin_json TEXT\n    CHECK(request_origin_json IS NULL OR (json_valid(request_origin_json) AND json_type(request_origin_json) = 'object')),\n    UNIQUE(publisher_user_id, source_key, route_key, change_id, evidence_digest)\n  )",
+  "CREATE INDEX idx_briefing_composition_contributions_pending\n    ON briefing_composition_contributions(route_key, state, created_at, id)",
+  "CREATE TABLE briefing_composition_targets (\n    run_id TEXT NOT NULL REFERENCES briefing_composition_runs(id) ON DELETE RESTRICT,\n    group_id TEXT NOT NULL REFERENCES briefing_groups(id) ON DELETE RESTRICT,\n    outcome TEXT NOT NULL CHECK(outcome IN ('queued','unchanged','proposed')),\n    base_bundle_id TEXT NOT NULL REFERENCES briefing_bundles(id) ON DELETE RESTRICT,\n    proposal_bundle_id TEXT REFERENCES briefing_bundles(id) ON DELETE RESTRICT, request_origin_json TEXT\n    CHECK(request_origin_json IS NULL OR (json_valid(request_origin_json) AND json_type(request_origin_json) = 'object')),\n    PRIMARY KEY(run_id, group_id),\n    CHECK((outcome = 'proposed' AND proposal_bundle_id IS NOT NULL)\n      OR (outcome != 'proposed' AND proposal_bundle_id IS NULL))\n  )",
+  "CREATE TABLE briefing_composition_report_publications (\n    run_id TEXT NOT NULL REFERENCES briefing_composition_runs(id) ON DELETE RESTRICT,\n    logical_artifact_id TEXT NOT NULL REFERENCES artifact(id) ON DELETE RESTRICT,\n    group_id TEXT NOT NULL REFERENCES briefing_groups(id) ON DELETE RESTRICT,\n    briefing_id TEXT NOT NULL REFERENCES briefings(id) ON DELETE RESTRICT,\n    outcome TEXT NOT NULL CHECK(outcome IN ('unchanged','published')),\n    previous_round_id TEXT NOT NULL REFERENCES briefing_rounds(id) ON DELETE RESTRICT,\n    current_round_id TEXT NOT NULL REFERENCES briefing_rounds(id) ON DELETE RESTRICT,\n    previous_artifact_version_id TEXT NOT NULL REFERENCES artifact_version(id) ON DELETE RESTRICT,\n    current_artifact_version_id TEXT NOT NULL REFERENCES artifact_version(id) ON DELETE RESTRICT,\n    created_at INTEGER NOT NULL, request_origin_json TEXT\n    CHECK(request_origin_json IS NULL OR (json_valid(request_origin_json) AND json_type(request_origin_json) = 'object')),\n    PRIMARY KEY(run_id, logical_artifact_id),\n    CHECK((outcome = 'unchanged' AND previous_round_id = current_round_id\n      AND previous_artifact_version_id = current_artifact_version_id)\n      OR (outcome = 'published' AND previous_round_id != current_round_id))\n  )",
+  "CREATE TABLE briefing_destination_mutations (\n    id TEXT PRIMARY KEY,\n    operation_key TEXT NOT NULL,\n    operation_kind TEXT NOT NULL CHECK(operation_kind IN ('place','route','report_round')),\n    request_digest TEXT NOT NULL CHECK(length(request_digest) = 64),\n    logical_artifact_id TEXT NOT NULL REFERENCES artifact(id) ON DELETE RESTRICT,\n    project_id TEXT NOT NULL REFERENCES ledger_projects(id) ON DELETE RESTRICT,\n    actor_user_id TEXT NOT NULL REFERENCES users(id) ON DELETE RESTRICT,\n    credential_id TEXT REFERENCES user_credentials(id) ON DELETE RESTRICT,\n    before_json TEXT NOT NULL CHECK(json_valid(before_json)),\n    after_json TEXT NOT NULL CHECK(json_valid(after_json)),\n    created_at INTEGER NOT NULL, request_origin_json TEXT\n    CHECK(request_origin_json IS NULL OR (json_valid(request_origin_json) AND json_type(request_origin_json) = 'object')),\n    UNIQUE(operation_kind, actor_user_id, operation_key)\n  )",
+  "CREATE TABLE review_rounds (\n    id TEXT NOT NULL PRIMARY KEY,\n    \n    owner_kind TEXT NOT NULL CHECK(owner_kind IN ('briefing', 'request_revision', 'standing_document')),\n    briefing_round_id TEXT UNIQUE REFERENCES briefing_rounds(id) ON DELETE RESTRICT,\n    auth_request_id TEXT REFERENCES auth_requests(id) ON DELETE RESTRICT,\n    standing_document_key TEXT,\n    CHECK((owner_kind = 'briefing' AND briefing_round_id IS id AND auth_request_id IS NULL AND standing_document_key IS NULL)\n      OR (owner_kind = 'request_revision' AND briefing_round_id IS NULL AND auth_request_id IS NOT NULL AND standing_document_key IS NULL)\n      OR (owner_kind = 'standing_document' AND briefing_round_id IS NULL AND auth_request_id IS NULL\n        AND standing_document_key IS NOT NULL AND standing_document_key != ''))\n\n  )",
+  "CREATE TRIGGER review_rounds_immutable_update\n      BEFORE UPDATE ON review_rounds BEGIN\n        SELECT RAISE(ABORT, 'Review round bindings are immutable');\n      END",
+  "CREATE TRIGGER review_rounds_immutable_delete\n      BEFORE DELETE ON review_rounds BEGIN\n        SELECT RAISE(ABORT, 'Review round bindings are immutable');\n      END",
+  "CREATE TABLE review_document_bindings (\n    id TEXT NOT NULL PRIMARY KEY,\n    round_id TEXT NOT NULL REFERENCES review_rounds(id) ON DELETE RESTRICT,\n    position INTEGER NOT NULL CHECK(position >= 0),\n    document_key TEXT NOT NULL CHECK(document_key != ''),\n    source_json TEXT NOT NULL CHECK(json_valid(source_json) AND json_type(source_json) = 'object'),\n    comparison_target_json TEXT CHECK(comparison_target_json IS NULL OR\n      (json_valid(comparison_target_json) AND json_type(comparison_target_json) = 'object')),\n    artifact_version_id TEXT GENERATED ALWAYS AS (\n      CASE WHEN json_extract(source_json, '$.kind') = 'artifact_version'\n        THEN json_extract(source_json, '$.artifact_version_id') END\n    ) VIRTUAL REFERENCES artifact_version(id) ON DELETE RESTRICT,\n    comparison_artifact_version_id TEXT GENERATED ALWAYS AS (\n      CASE WHEN json_extract(comparison_target_json, '$.kind') = 'artifact_version'\n        THEN json_extract(comparison_target_json, '$.artifact_version_id') END\n    ) VIRTUAL REFERENCES artifact_version(id) ON DELETE RESTRICT,\n    UNIQUE(round_id, position),\n    UNIQUE(round_id, document_key),\n    UNIQUE(id, round_id)\n  )",
+  "CREATE INDEX idx_review_document_bindings_artifact\n    ON review_document_bindings(artifact_version_id)",
+  "CREATE INDEX idx_review_document_bindings_comparison\n    ON review_document_bindings(comparison_artifact_version_id)",
+  "CREATE TRIGGER review_document_bindings_immutable_update\n      BEFORE UPDATE ON review_document_bindings BEGIN\n        SELECT RAISE(ABORT, 'Review round bindings are immutable');\n      END",
+  "CREATE TRIGGER review_document_bindings_immutable_delete\n      BEFORE DELETE ON review_document_bindings BEGIN\n        SELECT RAISE(ABORT, 'Review round bindings are immutable');\n      END",
+  "CREATE INDEX idx_review_rounds_auth_request ON review_rounds(auth_request_id)",
+  "CREATE INDEX idx_review_rounds_standing_document ON review_rounds(standing_document_key) WHERE standing_document_key IS NOT NULL",
+  "CREATE TABLE briefing_annotation_events (\n    id TEXT PRIMARY KEY,\n    round_id TEXT NOT NULL,\n    briefing_id TEXT,\n    document_binding_id TEXT NOT NULL,\n    operation TEXT NOT NULL CHECK(operation IN ('set','retract')),\n    annotation_kind TEXT CHECK(annotation_kind IS NULL OR annotation_kind IN ('comment','suggest_replacement')),\n    start_offset INTEGER,\n    end_offset INTEGER,\n    quote TEXT,\n    body TEXT,\n    replacement_text TEXT,\n    retracts_event_id TEXT,\n    actor_user_id TEXT NOT NULL REFERENCES users(id) ON DELETE RESTRICT,\n    created_at INTEGER NOT NULL,\n    request_origin_json TEXT\n    CHECK(request_origin_json IS NULL OR (json_valid(request_origin_json) AND json_type(request_origin_json) = 'object')), standing_note_root_id TEXT REFERENCES briefing_annotation_events(id) ON DELETE RESTRICT, standing_note_resolved INTEGER NOT NULL DEFAULT 0 CHECK(standing_note_resolved IN (0, 1)), standing_note_draft_origin TEXT CHECK(standing_note_draft_origin IS NULL OR json_type(standing_note_draft_origin) = 'object'),\n    UNIQUE(id, round_id, document_binding_id, actor_user_id),\n    FOREIGN KEY(round_id, briefing_id) REFERENCES briefing_rounds(id, briefing_id) ON DELETE RESTRICT,\n    FOREIGN KEY(briefing_id, actor_user_id) REFERENCES briefing_members(briefing_id, user_id) ON DELETE RESTRICT,\n    FOREIGN KEY(document_binding_id, round_id) REFERENCES review_document_bindings(id, round_id) ON DELETE RESTRICT,\n    FOREIGN KEY(retracts_event_id, round_id, document_binding_id, actor_user_id)\n      REFERENCES briefing_annotation_events(id, round_id, document_binding_id, actor_user_id) ON DELETE RESTRICT,\n    CHECK((operation = 'set' AND annotation_kind IS NOT NULL AND start_offset IS NOT NULL AND start_offset >= 0\n      AND end_offset IS NOT NULL AND end_offset > start_offset AND quote IS NOT NULL AND quote != ''\n      AND retracts_event_id IS NULL)\n      OR (operation = 'retract' AND annotation_kind IS NULL AND start_offset IS NULL AND end_offset IS NULL\n      AND quote IS NULL AND body IS NULL AND replacement_text IS NULL AND retracts_event_id IS NOT NULL)),\n    CHECK(operation != 'set'\n      OR (annotation_kind = 'comment' AND body IS NOT NULL AND trim(body) != '' AND replacement_text IS NULL)\n      OR (annotation_kind = 'suggest_replacement' AND replacement_text IS NOT NULL AND (body IS NULL OR trim(body) != '')))\n  )",
+  "CREATE UNIQUE INDEX uq_briefing_annotation_retraction\n    ON briefing_annotation_events(retracts_event_id) WHERE operation = 'retract'",
+  "CREATE TRIGGER trg_briefing_annotation_retraction_identity\n    BEFORE INSERT ON briefing_annotation_events WHEN NEW.operation = 'retract'\n    BEGIN\n      SELECT CASE WHEN NOT EXISTS (\n        SELECT 1 FROM briefing_annotation_events target\n         WHERE target.id = NEW.retracts_event_id AND target.operation = 'set'\n           AND target.round_id = NEW.round_id AND target.document_binding_id = NEW.document_binding_id\n           AND target.actor_user_id = NEW.actor_user_id\n      ) THEN RAISE(ABORT, 'review annotation retraction target mismatch') END;\n    END",
+  "CREATE INDEX idx_briefing_annotation_events_round_actor\n    ON briefing_annotation_events(round_id, actor_user_id, created_at DESC)",
+  "CREATE TABLE briefing_submissions (\n    id TEXT PRIMARY KEY,\n    round_id TEXT NOT NULL REFERENCES review_rounds(id) ON DELETE RESTRICT,\n    briefing_id TEXT,\n    ordinal INTEGER NOT NULL CHECK(ordinal > 0),\n    supersedes_submission_id TEXT,\n    actor_user_id TEXT NOT NULL REFERENCES users(id) ON DELETE RESTRICT,\n    created_at INTEGER NOT NULL,\n    request_origin_json TEXT\n    CHECK(request_origin_json IS NULL OR (json_valid(request_origin_json) AND json_type(request_origin_json) = 'object')), attestation_kind TEXT NOT NULL DEFAULT 'legacy'\n    CHECK(attestation_kind IN ('operator_statement','merge_commit','checkpoint','legacy')), attestation_evidence_id TEXT REFERENCES attribution_evidence(id) ON DELETE RESTRICT, attestation_commit_sha TEXT,\n    UNIQUE(round_id, ordinal),\n    UNIQUE(id, round_id, actor_user_id),\n    FOREIGN KEY(round_id, briefing_id) REFERENCES briefing_rounds(id, briefing_id) ON DELETE RESTRICT,\n    FOREIGN KEY(briefing_id, actor_user_id) REFERENCES briefing_members(briefing_id, user_id) ON DELETE RESTRICT,\n    FOREIGN KEY(supersedes_submission_id, round_id, actor_user_id)\n      REFERENCES briefing_submissions(id, round_id, actor_user_id) ON DELETE RESTRICT\n  )",
+  "CREATE UNIQUE INDEX uq_briefing_submission_superseded_once_actor\n    ON briefing_submissions(supersedes_submission_id, actor_user_id)\n    WHERE supersedes_submission_id IS NOT NULL",
+  "CREATE INDEX idx_briefing_submissions_round_actor\n    ON briefing_submissions(round_id, actor_user_id, ordinal DESC)",
+  "CREATE TRIGGER briefing_annotation_events_owner_insert\n      BEFORE INSERT ON briefing_annotation_events WHEN EXISTS (\n        SELECT 1 FROM review_rounds r WHERE r.id = NEW.round_id AND r.owner_kind = 'briefing'\n      ) AND NEW.briefing_id IS NULL BEGIN\n        SELECT RAISE(ABORT, 'Briefing review evidence requires its owner');\n      END",
+  "CREATE TRIGGER briefing_annotation_events_owner_update\n      BEFORE UPDATE ON briefing_annotation_events WHEN EXISTS (\n        SELECT 1 FROM review_rounds r WHERE r.id = NEW.round_id AND r.owner_kind = 'briefing'\n      ) AND NEW.briefing_id IS NULL BEGIN\n        SELECT RAISE(ABORT, 'Briefing review evidence requires its owner');\n      END",
+  "CREATE TRIGGER briefing_submissions_owner_insert\n      BEFORE INSERT ON briefing_submissions WHEN EXISTS (\n        SELECT 1 FROM review_rounds r WHERE r.id = NEW.round_id AND r.owner_kind = 'briefing'\n      ) AND NEW.briefing_id IS NULL BEGIN\n        SELECT RAISE(ABORT, 'Briefing review evidence requires its owner');\n      END",
+  "CREATE TRIGGER briefing_submissions_owner_update\n      BEFORE UPDATE ON briefing_submissions WHEN EXISTS (\n        SELECT 1 FROM review_rounds r WHERE r.id = NEW.round_id AND r.owner_kind = 'briefing'\n      ) AND NEW.briefing_id IS NULL BEGIN\n        SELECT RAISE(ABORT, 'Briefing review evidence requires its owner');\n      END",
+  "CREATE TABLE briefing_submission_annotations (\n    submission_id TEXT NOT NULL,\n    round_id TEXT NOT NULL,\n    document_binding_id TEXT NOT NULL,\n    actor_user_id TEXT NOT NULL,\n    annotation_event_id TEXT NOT NULL,\n    position INTEGER NOT NULL CHECK(position >= 0),\n    PRIMARY KEY(submission_id, annotation_event_id),\n    FOREIGN KEY(submission_id, round_id, actor_user_id)\n      REFERENCES briefing_submissions(id, round_id, actor_user_id) ON DELETE RESTRICT,\n    FOREIGN KEY(annotation_event_id, round_id, document_binding_id, actor_user_id)\n      REFERENCES briefing_annotation_events(id, round_id, document_binding_id, actor_user_id) ON DELETE RESTRICT\n  )",
+  "CREATE TRIGGER trg_briefing_submission_annotation_set_only\n    BEFORE INSERT ON briefing_submission_annotations\n    BEGIN\n      SELECT CASE WHEN NOT EXISTS (\n        SELECT 1 FROM briefing_annotation_events event\n         WHERE event.id = NEW.annotation_event_id AND event.operation = 'set'\n           AND event.round_id = NEW.round_id AND event.document_binding_id = NEW.document_binding_id\n           AND event.actor_user_id = NEW.actor_user_id\n      ) THEN RAISE(ABORT, 'review frozen annotation must reference matching set event') END;\n    END",
+  "CREATE TABLE review_submission_targets (\n    submission_id TEXT NOT NULL,\n    round_id TEXT NOT NULL,\n    actor_user_id TEXT NOT NULL,\n    document_binding_id TEXT NOT NULL,\n    comparison_target_json TEXT CHECK(comparison_target_json IS NULL OR\n      (json_valid(comparison_target_json) AND json_type(comparison_target_json) = 'object')),\n    comparison_artifact_version_id TEXT GENERATED ALWAYS AS (\n      CASE WHEN json_extract(comparison_target_json, '$.kind') = 'artifact_version'\n        THEN json_extract(comparison_target_json, '$.artifact_version_id') END\n    ) VIRTUAL REFERENCES artifact_version(id) ON DELETE RESTRICT,\n    PRIMARY KEY(submission_id, document_binding_id),\n    FOREIGN KEY(submission_id, round_id, actor_user_id)\n      REFERENCES briefing_submissions(id, round_id, actor_user_id) ON DELETE RESTRICT,\n    FOREIGN KEY(document_binding_id, round_id)\n      REFERENCES review_document_bindings(id, round_id) ON DELETE RESTRICT\n  )",
+  "CREATE TRIGGER review_submission_targets_immutable_update\n    BEFORE UPDATE ON review_submission_targets BEGIN\n      SELECT RAISE(ABORT, 'Review submission targets are immutable');\n    END",
+  "CREATE TRIGGER review_submission_targets_immutable_delete\n    BEFORE DELETE ON review_submission_targets BEGIN\n      SELECT RAISE(ABORT, 'Review submission targets are immutable');\n    END",
+  "CREATE INDEX idx_review_submission_targets_artifact\n    ON review_submission_targets(comparison_artifact_version_id)",
+  "CREATE TABLE review_thread_events (\n    sequence INTEGER PRIMARY KEY,\n    id TEXT NOT NULL UNIQUE,\n    comment_id TEXT NOT NULL REFERENCES briefing_annotation_events(id) ON DELETE RESTRICT,\n    round_id TEXT NOT NULL REFERENCES review_rounds(id) ON DELETE RESTRICT,\n    operation TEXT NOT NULL,\n    body TEXT,\n    actor_user_id TEXT NOT NULL REFERENCES users(id) ON DELETE RESTRICT,\n    actor_role TEXT NOT NULL CHECK(actor_role IN ('requester', 'operator')),\n    actor_session_id TEXT,\n    created_at INTEGER NOT NULL,\n    request_origin_json TEXT\n    CHECK(request_origin_json IS NULL OR (json_valid(request_origin_json) AND json_type(request_origin_json) = 'object')),\n    CHECK((actor_role = 'requester' AND actor_session_id IS NOT NULL AND operation IN ('reply', 'address'))\n      OR (actor_role = 'operator' AND actor_session_id IS NULL AND operation IN ('reply', 'resolve', 'reopen'))),\n    CHECK((operation = 'reply' AND body IS NOT NULL AND trim(body) != '')\n      OR (operation != 'reply' AND body IS NULL))\n  )",
+  "CREATE INDEX idx_review_thread_events_comment ON review_thread_events(comment_id)",
+  "CREATE TRIGGER review_thread_events_comment_only BEFORE INSERT ON review_thread_events\n    WHEN NOT EXISTS (SELECT 1 FROM briefing_annotation_events\n      WHERE id = NEW.comment_id AND operation = 'set' AND annotation_kind = 'comment')\n    BEGIN SELECT RAISE(ABORT, 'Review thread events require a root comment'); END",
+  "CREATE TRIGGER review_thread_events_immutable_update\n    BEFORE UPDATE ON review_thread_events\n    BEGIN SELECT RAISE(ABORT, 'Review thread events are immutable'); END",
+  "CREATE TRIGGER review_thread_events_immutable_delete\n    BEFORE DELETE ON review_thread_events\n    BEGIN SELECT RAISE(ABORT, 'Review thread events are immutable'); END",
+  "CREATE TABLE request_review_drafts (\n    request_id TEXT NOT NULL REFERENCES auth_requests(id),\n    actor_user_id TEXT NOT NULL REFERENCES users(id),\n    path TEXT NOT NULL,\n    generation INTEGER NOT NULL CHECK (generation > 0),\n    text TEXT,\n    conflict TEXT CHECK (conflict IN ('overlap', 'detached')),\n    CHECK (conflict IS NULL OR text IS NOT NULL),\n    PRIMARY KEY (request_id, actor_user_id, path)\n  ) STRICT, WITHOUT ROWID",
+  "CREATE TABLE request_review_change_edits (\n    request_id TEXT NOT NULL REFERENCES auth_requests(id),\n    parent_sha TEXT NOT NULL,\n    commit_sha TEXT NOT NULL,\n    ref TEXT NOT NULL UNIQUE,\n    PRIMARY KEY (request_id, commit_sha)\n  ) STRICT, WITHOUT ROWID",
+  "CREATE TABLE review_submission_change_edits (\n    submission_id TEXT PRIMARY KEY REFERENCES briefing_submissions(id),\n    request_id TEXT NOT NULL,\n    commit_sha TEXT NOT NULL,\n    FOREIGN KEY (request_id, commit_sha) REFERENCES request_review_change_edits(request_id, commit_sha)\n  ) STRICT, WITHOUT ROWID",
+  "CREATE INDEX idx_standing_note_revision ON briefing_annotation_events(standing_note_root_id) WHERE standing_note_root_id IS NOT NULL",
+  "CREATE TRIGGER briefing_submissions_no_standing_document BEFORE INSERT ON briefing_submissions\n    WHEN EXISTS (SELECT 1 FROM review_rounds WHERE id = NEW.round_id AND owner_kind = 'standing_document')\n    BEGIN SELECT RAISE(ABORT, 'Standing notes do not belong to submissions'); END",
+  "CREATE TRIGGER standing_note_revision_owner BEFORE INSERT ON briefing_annotation_events\n    WHEN NEW.standing_note_root_id IS NOT NULL OR NEW.standing_note_resolved != 0\n    BEGIN\n      SELECT CASE WHEN NOT EXISTS (\n        SELECT 1 FROM briefing_annotation_events root JOIN review_rounds r ON r.id = root.round_id\n        WHERE root.id = NEW.standing_note_root_id AND root.standing_note_root_id IS NULL\n          AND r.owner_kind = 'standing_document' AND root.operation = 'set' AND NEW.operation = 'set'\n          AND root.annotation_kind = 'comment' AND NEW.annotation_kind = 'comment'\n          AND root.round_id = NEW.round_id AND root.document_binding_id = NEW.document_binding_id\n          AND root.actor_user_id = NEW.actor_user_id AND root.start_offset = NEW.start_offset\n          AND root.end_offset = NEW.end_offset AND root.quote = NEW.quote\n          AND root.standing_note_draft_origin IS NEW.standing_note_draft_origin\n      ) THEN RAISE(ABORT, 'Standing note revision must retain the original author and range') END;\n    END",
+  "CREATE TABLE conversation_source_aliases (\n    id TEXT PRIMARY KEY, source_id TEXT NOT NULL REFERENCES conversation_sources(id) ON DELETE CASCADE,\n    root_kind TEXT NOT NULL CHECK(root_kind IN ('provider','managed_custody')), root_path TEXT NOT NULL,\n    relative_path TEXT NOT NULL, path TEXT NOT NULL UNIQUE,\n    alias_kind TEXT NOT NULL CHECK(alias_kind IN ('active','archive','provider','managed')),\n    availability TEXT NOT NULL DEFAULT 'unchecked' CHECK(availability IN ('available','missing','stale','unsupported','unchecked')),\n    first_seen_at INTEGER NOT NULL, last_seen_at INTEGER NOT NULL\n  , is_current INTEGER NOT NULL DEFAULT 0 CHECK(is_current IN (0, 1)))",
+  "CREATE INDEX idx_conversation_source_aliases_source ON conversation_source_aliases(source_id, availability, last_seen_at DESC)",
+  "CREATE TABLE conversation_source_versions (\n    id TEXT PRIMARY KEY, source_id TEXT NOT NULL REFERENCES conversation_sources(id) ON DELETE CASCADE,\n    content_sha256 TEXT NOT NULL, byte_length INTEGER NOT NULL CHECK(byte_length >= 0), file_mtime_ms REAL,\n    generation TEXT NOT NULL CHECK(generation IN ('sealed_sha256','legacy_hash')),\n    parser_format TEXT NOT NULL, parser_version TEXT NOT NULL, normalization_version TEXT NOT NULL,\n    redaction_epoch INTEGER NOT NULL DEFAULT 0 CHECK(redaction_epoch >= 0),\n    availability TEXT NOT NULL DEFAULT 'unchecked' CHECK(availability IN ('available','missing','stale','unsupported','unchecked')),\n    custody_state TEXT NOT NULL DEFAULT 'provider' CHECK(custody_state IN ('provider','requested','capturing','verified','mirroring','sealed','error')),\n    custody_ref TEXT, capture_consistency TEXT,\n    verification_json TEXT NOT NULL DEFAULT '{}' CHECK(json_valid(verification_json)), created_at INTEGER NOT NULL,\n    filesystem_device TEXT, filesystem_inode TEXT, filesystem_ctime_ns TEXT,\n    UNIQUE(source_id, content_sha256)\n  )",
+  "CREATE INDEX idx_conversation_source_versions_source ON conversation_source_versions(source_id, created_at DESC)",
+  "CREATE INDEX idx_conversation_source_versions_custody ON conversation_source_versions(custody_state, availability)",
+  "CREATE TABLE artifact_source (\n    artifact_id TEXT PRIMARY KEY REFERENCES artifact(id) ON DELETE CASCADE,\n    source_json TEXT CHECK(source_json IS NULL OR json_valid(source_json)),\n    revision INTEGER NOT NULL CHECK(revision >= 1),\n    reconciliation_reason TEXT,\n    updated_at INTEGER NOT NULL\n  )",
+  "CREATE INDEX idx_artifact_source_location ON artifact_source(source_json)",
+  "CREATE UNIQUE INDEX idx_artifact_source_unique ON artifact_source(source_json) WHERE reconciliation_reason IS NULL",
+  "CREATE TABLE artifact_source_move (\n    id TEXT PRIMARY KEY,\n    artifact_id TEXT NOT NULL REFERENCES artifact(id) ON DELETE CASCADE,\n    previous_source_json TEXT,\n    source_json TEXT NOT NULL CHECK(json_valid(source_json)),\n    previous_revision INTEGER NOT NULL,\n    revision INTEGER NOT NULL,\n    actor TEXT NOT NULL,\n    created_at INTEGER NOT NULL, request_origin_json TEXT\n    CHECK(request_origin_json IS NULL OR (json_valid(request_origin_json) AND json_type(request_origin_json) = 'object')),\n    UNIQUE(artifact_id, revision)\n  )",
+  "CREATE TABLE ledger_project_historical_roots (\n    project_id TEXT NOT NULL REFERENCES ledger_projects(id) ON DELETE RESTRICT,\n    root TEXT NOT NULL,\n    evidence_json TEXT NOT NULL CHECK(json_valid(evidence_json) AND json_type(evidence_json) = 'object'),\n    recorded_at INTEGER NOT NULL,\n    PRIMARY KEY (project_id, root)\n  )",
+  "CREATE TRIGGER artifact_version_custody_insert BEFORE INSERT ON artifact_version BEGIN\n  SELECT CASE WHEN NOT EXISTS (SELECT 1 FROM artifact_blob b WHERE b.id=NEW.blob_id AND b.content_hash=NEW.content_hash AND (NEW.custody_mode='git' OR b.storage_uri LIKE 'file://%')) THEN RAISE(ABORT,'version custody requires matching content descriptor and stored managed bytes') END;\nEND",
+  "CREATE TRIGGER artifact_version_custody_update BEFORE UPDATE OF blob_id,content_hash,custody_mode,source_project_id,commit_sha,repo_path ON artifact_version\nWHEN NEW.blob_id IS NOT OLD.blob_id OR NEW.content_hash IS NOT OLD.content_hash OR NEW.custody_mode IS NOT OLD.custody_mode OR NEW.source_project_id IS NOT OLD.source_project_id OR NEW.commit_sha IS NOT OLD.commit_sha OR NEW.repo_path IS NOT OLD.repo_path\nBEGIN SELECT RAISE(ABORT,'artifact version custody is immutable'); END",
+  "CREATE TABLE auth_candidate_acceptances (\n    id TEXT PRIMARY KEY,\n    auth_request_id TEXT NOT NULL REFERENCES auth_requests(id) ON DELETE RESTRICT,\n    pin_sha TEXT NOT NULL CHECK(trim(pin_sha) != ''),\n    tree_sha TEXT NOT NULL CHECK(trim(tree_sha) != ''),\n    base_sha TEXT NOT NULL CHECK(trim(base_sha) != ''),\n    head_sha TEXT NOT NULL CHECK(trim(head_sha) != ''),\n    status TEXT NOT NULL CHECK(status IN ('running', 'passed', 'failed', 'unavailable')),\n    started_at INTEGER NOT NULL,\n    finished_at INTEGER,\n    result_json TEXT CHECK(result_json IS NULL OR json_valid(result_json)),\n    error TEXT,\n    CHECK((status = 'running') = (finished_at IS NULL))\n  )",
+  "CREATE INDEX idx_auth_candidate_acceptances_request\n     ON auth_candidate_acceptances(auth_request_id, started_at)",
+  "CREATE VIRTUAL TABLE issue_search USING fts5(title, body, comments, tokenize='unicode61 remove_diacritics 2')",
+  "CREATE TRIGGER issue_search_issue_insert AFTER INSERT ON ledger_issues BEGIN INSERT INTO issue_search(rowid, title, body, comments) VALUES (NEW.rowid, NEW.title, NEW.body, ''); END",
+  "CREATE TRIGGER issue_search_issue_update AFTER UPDATE OF title, body ON ledger_issues BEGIN UPDATE issue_search SET title = NEW.title, body = NEW.body WHERE rowid = NEW.rowid; END",
+  "CREATE TRIGGER issue_search_issue_delete AFTER DELETE ON ledger_issues BEGIN DELETE FROM issue_search WHERE rowid = OLD.rowid; END",
+  "CREATE TRIGGER issue_search_comment_insert AFTER INSERT ON ledger_comments BEGIN UPDATE issue_search SET comments = COALESCE((SELECT group_concat(body, char(10) ORDER BY created_at) FROM ledger_comments WHERE issue_id = NEW.issue_id AND deleted_at IS NULL), '') WHERE rowid = (SELECT rowid FROM ledger_issues WHERE id = NEW.issue_id); END",
+  "CREATE TRIGGER issue_search_comment_update AFTER UPDATE OF body, deleted_at ON ledger_comments BEGIN UPDATE issue_search SET comments = COALESCE((SELECT group_concat(body, char(10) ORDER BY created_at) FROM ledger_comments WHERE issue_id = NEW.issue_id AND deleted_at IS NULL), '') WHERE rowid = (SELECT rowid FROM ledger_issues WHERE id = NEW.issue_id); END",
+  "CREATE TRIGGER issue_search_comment_delete AFTER DELETE ON ledger_comments BEGIN UPDATE issue_search SET comments = COALESCE((SELECT group_concat(body, char(10) ORDER BY created_at) FROM ledger_comments WHERE issue_id = OLD.issue_id AND deleted_at IS NULL), '') WHERE rowid = (SELECT rowid FROM ledger_issues WHERE id = OLD.issue_id); END",
+  "CREATE TABLE auth_base_audits (\n    auth_request_id TEXT PRIMARY KEY REFERENCES auth_requests(id) ON DELETE RESTRICT,\n    base_sha TEXT NOT NULL CHECK(trim(base_sha) != ''),\n    result_json TEXT NOT NULL CHECK(json_valid(result_json)),\n    checked_at INTEGER NOT NULL\n  )",
+  "CREATE TABLE interface_notes (\n    id TEXT PRIMARY KEY,\n    comment_id TEXT REFERENCES ledger_comments(id) ON DELETE CASCADE,\n    text TEXT NOT NULL,\n    target_json TEXT NOT NULL CHECK(json_valid(target_json) AND json_type(target_json) = 'object'),\n    pin_json TEXT NOT NULL CHECK(json_valid(pin_json) AND json_type(pin_json) = 'object' AND json_extract(pin_json, '$.id') = id),\n    created_at INTEGER NOT NULL,\n    updated_at INTEGER NOT NULL\n    , app TEXT NOT NULL DEFAULT 'mandible', origin TEXT)",
+  "CREATE INDEX idx_interface_notes_comment ON interface_notes(comment_id)",
+  "CREATE TABLE interface_note_embed_grants (\n    project_id TEXT NOT NULL REFERENCES ledger_projects(id) ON DELETE CASCADE,\n    app TEXT NOT NULL,\n    state TEXT NOT NULL CHECK(state IN ('pending', 'granted')),\n    origin TEXT NOT NULL,\n    directory TEXT NOT NULL,\n    requested_at INTEGER NOT NULL,\n    decided_at INTEGER,\n    PRIMARY KEY (project_id, app)\n  )",
+  "CREATE TABLE notifications (\n    id TEXT PRIMARY KEY,\n    subject_kind TEXT NOT NULL,\n    subject_id TEXT NOT NULL,\n    recipient_kind TEXT NOT NULL CHECK(recipient_kind IN ('session','user')),\n    recipient_provider TEXT,\n    recipient_id TEXT NOT NULL,\n    responsible_agent_ref TEXT,\n    raised_at INTEGER NOT NULL,\n    delivered_at INTEGER,\n    text TEXT,\n    review_submission_id TEXT REFERENCES briefing_submissions(id) ON DELETE RESTRICT,\n    sender_agent_ref TEXT CHECK(sender_agent_ref IS NULL OR subject_kind = 'message'),\n    basis TEXT CHECK(basis IS NULL OR subject_kind = 'auth_request'),\n    CHECK((recipient_kind = 'session') = (recipient_provider IS NOT NULL)),\n    CHECK((recipient_kind = 'session') = (responsible_agent_ref IS NOT NULL)),\n    CHECK(recipient_kind = 'session' OR text IS NOT NULL),\n    CHECK(delivered_at IS NULL OR text IS NOT NULL)\n  )",
+  "CREATE INDEX idx_notifications_undelivered ON notifications(recipient_provider, recipient_id)\n     WHERE delivered_at IS NULL AND recipient_kind = 'session'",
+  "CREATE INDEX idx_notifications_subject ON notifications(subject_kind, subject_id, raised_at)",
+  "CREATE INDEX idx_notifications_raised ON notifications(raised_at)",
+  "CREATE INDEX idx_notifications_undelivered_messages ON notifications(responsible_agent_ref)\n     WHERE delivered_at IS NULL AND subject_kind = 'message'",
+  "CREATE TABLE session_wakes (\n    id TEXT PRIMARY KEY,\n    provider TEXT NOT NULL CHECK(provider IN ('claude','codex','antigravity')),\n    session_id TEXT NOT NULL,\n    attempted_at INTEGER NOT NULL,\n    finished_at INTEGER,\n    outcome TEXT CHECK(outcome IN ('woken','no_route','route_refused','provider_not_running','not_app_thread','entry_point_failed')),\n    error TEXT,\n    cleared_at INTEGER,\n    CHECK((outcome IS NULL) = (finished_at IS NULL)),\n    CHECK(error IS NULL OR outcome NOT IN ('woken','no_route')),\n    CHECK(cleared_at IS NULL OR outcome = 'woken')\n  )",
+  "CREATE INDEX idx_session_wakes_session ON session_wakes(provider, session_id, attempted_at)",
+  "CREATE TABLE operator_trust_changes (\n        id               TEXT PRIMARY KEY,\n        operator_user_id TEXT NOT NULL REFERENCES users(id) ON DELETE RESTRICT,\n        kind             TEXT NOT NULL\n                           CHECK(kind IN ('approval_key_enrollment','signer_add','signer_revoke','protected_branches')),\n        authorization    TEXT NOT NULL CHECK(authorization IN ('signed','bootstrap')),\n        statement        TEXT NOT NULL,\n        signatures_json  TEXT NOT NULL\n                           CHECK(json_valid(signatures_json) AND json_type(signatures_json)='array'),\n        created_at       INTEGER NOT NULL\n      )",
+  "CREATE INDEX idx_operator_trust_changes_created ON operator_trust_changes(created_at DESC)",
+  "CREATE TRIGGER operator_trust_changes_immutable_update BEFORE UPDATE ON operator_trust_changes BEGIN SELECT RAISE(ABORT, 'operator trust changes are immutable'); END",
+  "CREATE TRIGGER operator_trust_changes_immutable_delete BEFORE DELETE ON operator_trust_changes BEGIN SELECT RAISE(ABORT, 'operator trust changes are immutable'); END",
+  "CREATE TABLE subagent_spawn_tasks (\n  source TEXT NOT NULL,\n  session_id TEXT NOT NULL,\n  agent_id TEXT NOT NULL,\n  task TEXT NOT NULL,\n  PRIMARY KEY (source, session_id, agent_id)\n) WITHOUT ROWID",
+  "CREATE TABLE project_protected_branches (\n        project_id TEXT NOT NULL REFERENCES ledger_projects(id) ON DELETE RESTRICT,\n        branch     TEXT NOT NULL CHECK(length(branch) > 0),\n        created_at INTEGER NOT NULL,\n        PRIMARY KEY (project_id, branch)\n      )",
+  "CREATE TABLE space_document_history (\n    id TEXT PRIMARY KEY, space_id TEXT NOT NULL REFERENCES spaces(id) ON DELETE RESTRICT,\n    kind TEXT NOT NULL, content TEXT, blocks_json TEXT, artifact_ref TEXT,\n    provenance_json TEXT NOT NULL CHECK(json_valid(provenance_json)), created_at INTEGER NOT NULL\n  , generation INTEGER CHECK(\n    (kind = 'saved-source') = (generation IS NOT NULL) AND\n    (generation IS NULL OR (generation >= 0 AND content IS NOT NULL))\n  ))",
+  "CREATE TABLE space_publications (\n    id TEXT PRIMARY KEY, space_id TEXT NOT NULL REFERENCES spaces(id) ON DELETE RESTRICT,\n    source_revision TEXT NOT NULL, snapshot_ref TEXT NOT NULL, content TEXT NOT NULL,\n    repo_id TEXT NOT NULL REFERENCES ledger_project_checkouts(id) ON DELETE RESTRICT,\n    path TEXT NOT NULL, expected_destination_sha256 TEXT,\n    issue_id TEXT NOT NULL REFERENCES ledger_issues(id) ON DELETE RESTRICT, message TEXT NOT NULL,\n    branch TEXT, worktree TEXT, commit_sha TEXT, version_ref TEXT, auth_request_id TEXT,\n    state TEXT NOT NULL CHECK(state IN ('prepared','committed','submitted')),\n    created_at INTEGER NOT NULL, expected_destination_mode TEXT CHECK(expected_destination_mode IN ('100644','100755')), source_history_id TEXT REFERENCES space_document_history(id) ON DELETE RESTRICT,\n    CHECK ((branch IS NULL) = (worktree IS NULL)),\n    CHECK (state = 'prepared' OR (branch IS NOT NULL AND commit_sha IS NOT NULL)),\n    CHECK (state != 'submitted' OR (version_ref IS NOT NULL AND auth_request_id IS NOT NULL))\n  )",
+  "CREATE TRIGGER space_publication_snapshot_immutable BEFORE UPDATE OF\n    source_revision, snapshot_ref, content, repo_id, path, expected_destination_sha256, issue_id, message\n    ON space_publications BEGIN SELECT RAISE(ABORT, 'publication snapshot is immutable'); END",
+  "CREATE TRIGGER space_document_history_immutable BEFORE UPDATE ON space_document_history\n    BEGIN SELECT RAISE(ABORT, 'document history is immutable'); END",
+  "CREATE TRIGGER auth_change_report_insert_consistent\n      BEFORE INSERT ON auth_requests\n      WHEN NEW.change_report_json IS NOT NULL AND (\n        NEW.files_changed IS NOT json_extract(NEW.change_report_json, '$.totals.files')\n        OR NEW.additions IS NOT json_extract(NEW.change_report_json, '$.totals.additions')\n        OR NEW.deletions IS NOT json_extract(NEW.change_report_json, '$.totals.deletions')\n      )\n      BEGIN SELECT RAISE(ABORT, 'auth change report totals must own headline counts'); END",
+  "CREATE TRIGGER auth_change_report_immutable_update\n      BEFORE UPDATE OF change_report_json ON auth_requests\n      WHEN OLD.change_report_json IS NOT NEW.change_report_json\n      BEGIN SELECT RAISE(ABORT, 'auth change reports are immutable'); END",
+  "CREATE TRIGGER auth_change_report_counts_immutable_update\n      BEFORE UPDATE OF files_changed, additions, deletions ON auth_requests\n      WHEN OLD.change_report_json IS NOT NULL AND (\n        OLD.files_changed IS NOT NEW.files_changed\n        OR OLD.additions IS NOT NEW.additions\n        OR OLD.deletions IS NOT NEW.deletions\n      )\n      BEGIN SELECT RAISE(ABORT, 'captured auth headline counts are immutable'); END",
+  "CREATE TRIGGER auth_publication_reference_immutable BEFORE UPDATE OF space_publication_id ON auth_requests\n   WHEN NEW.space_publication_id IS NOT OLD.space_publication_id\n   BEGIN SELECT RAISE(ABORT, 'publication request reference is immutable'); END",
+  "CREATE UNIQUE INDEX space_publication_auth_request_unique ON space_publications(auth_request_id) WHERE auth_request_id IS NOT NULL",
+  "CREATE TRIGGER space_publication_mode_immutable BEFORE UPDATE OF expected_destination_mode ON space_publications\n   BEGIN SELECT RAISE(ABORT, 'publication destination mode is immutable'); END",
+  "CREATE TRIGGER space_publication_auth_binding_immutable BEFORE UPDATE OF auth_request_id,branch,worktree,commit_sha,version_ref,state ON space_publications\n   WHEN OLD.auth_request_id IS NOT NULL AND (NEW.branch IS NOT OLD.branch OR NEW.worktree IS NOT OLD.worktree OR NEW.commit_sha IS NOT OLD.commit_sha\n     OR NEW.version_ref IS NOT OLD.version_ref OR NEW.state IS NOT OLD.state OR\n     (NEW.auth_request_id IS NOT OLD.auth_request_id AND NOT EXISTS (\n       SELECT 1 FROM auth_requests successor JOIN auth_requests predecessor ON predecessor.id=OLD.auth_request_id\n       WHERE successor.id=NEW.auth_request_id AND successor.supersedes_request_id=OLD.auth_request_id AND successor.space_publication_id=OLD.id AND predecessor.status='pending'\n     )))\n   BEGIN SELECT RAISE(ABORT, 'publication auth binding requires exact pending supersession'); END",
+  "CREATE TABLE space_documents (\n    id TEXT PRIMARY KEY REFERENCES spaces(id) ON DELETE CASCADE,\n    source TEXT NOT NULL, generation INTEGER NOT NULL CHECK(generation >= 0)\n  )",
+  "CREATE TABLE space_document_addresses (\n    id TEXT PRIMARY KEY, space_id TEXT NOT NULL REFERENCES space_documents(id) ON DELETE CASCADE,\n    item_id TEXT, FOREIGN KEY(space_id,item_id) REFERENCES space_items(space_id,id) ON DELETE RESTRICT\n  )",
+  "CREATE INDEX idx_space_document_addresses_space ON space_document_addresses(space_id,id)",
+  "CREATE INDEX idx_space_document_addresses_item ON space_document_addresses(space_id,item_id) WHERE item_id IS NOT NULL",
+  "CREATE UNIQUE INDEX idx_space_document_history_generation ON space_document_history(space_id,generation) WHERE generation IS NOT NULL",
+  "CREATE TRIGGER space_publication_source_scope BEFORE INSERT ON space_publications\n    WHEN NEW.source_history_id IS NOT NULL AND NOT EXISTS (\n      SELECT 1 FROM space_document_history\n      WHERE id=NEW.source_history_id AND space_id=NEW.space_id AND kind='saved-source'\n    )\n    BEGIN SELECT RAISE(ABORT, 'publication source must name this Space\u2019s saved generation'); END",
+  "CREATE TRIGGER space_publication_source_immutable BEFORE UPDATE OF source_history_id ON space_publications\n    BEGIN SELECT RAISE(ABORT, 'publication source is immutable'); END",
+  "CREATE TABLE worker_thread_archives (\n        work_unit_id TEXT NOT NULL REFERENCES work_units(id) ON DELETE CASCADE,\n        thread_id TEXT NOT NULL,\n        archived_at INTEGER,\n        attempts INTEGER NOT NULL DEFAULT 0 CHECK(attempts >= 0),\n        last_error TEXT,\n        next_retry_at INTEGER,\n        PRIMARY KEY (work_unit_id, thread_id)\n      )",
+  "CREATE INDEX idx_worker_thread_archives_thread ON worker_thread_archives(thread_id)",
+  "CREATE INDEX idx_console_sessions_mandible_session ON console_sessions(mandible_session_id)",
+  "CREATE TABLE conversation_retention_state (\n    conversation_id TEXT PRIMARY KEY REFERENCES conversations(id) ON DELETE CASCADE,\n    role TEXT NOT NULL CHECK(role IN ('planner','archaeologist','worker')),\n    last_activity_at INTEGER,\n    last_input_at INTEGER,\n    last_terminal_at INTEGER,\n    activity_state TEXT NOT NULL DEFAULT 'unknown' CHECK(activity_state IN ('active','settled','unknown')),\n    activity_generation INTEGER NOT NULL DEFAULT 0,\n    source_version_id TEXT,\n    restored_at INTEGER,\n    due_at INTEGER,\n    trigger TEXT CHECK(trigger IN ('retention','resolved-worker')),\n    attempts INTEGER NOT NULL DEFAULT 0,\n    native_pending INTEGER NOT NULL DEFAULT 0 CHECK(native_pending IN (0,1)),\n    provider_archived INTEGER CHECK(provider_archived IN (0,1)),\n    last_native_outcome TEXT\n  )",
+  "CREATE INDEX idx_conversation_retention_due ON conversation_retention_state(due_at, conversation_id) WHERE due_at IS NOT NULL",
+  "CREATE TABLE responsibility_events (id TEXT PRIMARY KEY, entity_kind TEXT NOT NULL, entity_id TEXT NOT NULL,\n    prior_user_id TEXT, prior_session_id TEXT, new_user_id TEXT, new_session_id TEXT,\n    generation INTEGER NOT NULL, reason TEXT NOT NULL, occurred_at INTEGER NOT NULL, request_origin_json TEXT,\n    UNIQUE(entity_kind, entity_id, generation))",
+  "CREATE TRIGGER responsibility_events_immutable_update BEFORE UPDATE ON responsibility_events\n    BEGIN SELECT RAISE(ABORT, 'responsibility events are immutable'); END",
+  "CREATE TRIGGER responsibility_events_immutable_delete BEFORE DELETE ON responsibility_events\n    BEGIN SELECT RAISE(ABORT, 'responsibility events are immutable'); END",
+  "CREATE TABLE auth_request_responsibility (auth_request_id TEXT PRIMARY KEY REFERENCES auth_requests(id),\n    owner_user_id TEXT, responsibility_session_id TEXT, custody_generation INTEGER NOT NULL DEFAULT 0)",
+  "CREATE TRIGGER auth_request_narrative_immutable BEFORE UPDATE OF narrative ON auth_requests\n    WHEN OLD.narrative IS NOT NEW.narrative BEGIN\n      SELECT RAISE(ABORT, 'Request narratives are immutable');\n    END",
+  "CREATE TABLE briefing_request_group_snapshots (\n      round_id TEXT PRIMARY KEY REFERENCES review_rounds(id) ON DELETE RESTRICT,\n      snapshot_json TEXT NOT NULL CHECK(json_valid(snapshot_json))\n    )",
+  "CREATE TRIGGER briefing_request_group_snapshots_immutable_update BEFORE UPDATE ON briefing_request_group_snapshots BEGIN\n      SELECT RAISE(ABORT, 'Briefing review snapshots are immutable');\n    END",
+  "CREATE TRIGGER briefing_request_group_snapshots_immutable_delete BEFORE DELETE ON briefing_request_group_snapshots BEGIN\n      SELECT RAISE(ABORT, 'Briefing review snapshots are immutable');\n    END",
+  "CREATE TABLE conversations (\n  id TEXT PRIMARY KEY,\n  source TEXT NOT NULL CHECK(source IN ('claude_code', 'codex', 'antigravity')),\n  source_hash TEXT NOT NULL,\n  source_mtime INTEGER NOT NULL,\n  title TEXT NOT NULL DEFAULT '',\n  summary TEXT,\n  started_at TEXT NOT NULL,\n  ended_at TEXT,\n  block_count INTEGER NOT NULL DEFAULT 0,\n  session_id TEXT NOT NULL,\n  project_path TEXT,\n  cwd TEXT,\n  branch TEXT,\n  model TEXT,\n  cli_version TEXT,\n  starred INTEGER NOT NULL DEFAULT 0,\n  notes TEXT,\n  created_at TEXT NOT NULL DEFAULT (datetime('now')),\n  updated_at TEXT NOT NULL DEFAULT (datetime('now')),\n  parent_conversation_id TEXT REFERENCES conversations(id) ON DELETE SET NULL,\n  is_sidechain INTEGER NOT NULL DEFAULT 0,\n  agent_id TEXT,\n  started_at_ms INTEGER,\n  ended_at_ms INTEGER,\n  created_at_ms INTEGER,\n  updated_at_ms INTEGER,\n  tags TEXT NOT NULL DEFAULT '[]' CHECK(json_valid(tags) AND json_type(tags) = 'array'),\n  parent_source TEXT CHECK(parent_source IN ('claude_code', 'codex', 'antigravity')),\n  parent_session_id TEXT CHECK((parent_source IS NULL) = (parent_session_id IS NULL)),\n  opening_lineage TEXT CHECK(opening_lineage IN ('unread', 'none', 'child', 'successor', 'malformed', 'mismatched', 'legacy-prose')),\n  opening_line TEXT,\n  agent_created INTEGER NOT NULL DEFAULT 0 CHECK(agent_created IN (0, 1))\n, effort TEXT, forked_from_session_id TEXT)",
+  "CREATE INDEX idx_conv_agent ON conversations(agent_id) WHERE agent_id IS NOT NULL",
+  "CREATE INDEX idx_conv_declared_parent ON conversations(parent_session_id) WHERE parent_session_id IS NOT NULL",
+  "CREATE INDEX idx_conv_ended_ms ON conversations(ended_at_ms) WHERE ended_at_ms IS NOT NULL",
+  "CREATE INDEX idx_conv_parent ON conversations(parent_conversation_id) WHERE parent_conversation_id IS NOT NULL",
+  "CREATE INDEX idx_conv_session ON conversations(session_id)",
+  "CREATE INDEX idx_conv_sidechain_parent ON conversations(parent_conversation_id, is_sidechain) WHERE is_sidechain = 1",
+  "CREATE INDEX idx_conv_source ON conversations(source)",
+  "CREATE INDEX idx_conv_starred ON conversations(starred) WHERE starred = 1",
+  "CREATE INDEX idx_conv_started ON conversations(started_at)",
+  "CREATE INDEX idx_conv_started_ms ON conversations(started_at_ms) WHERE started_at_ms IS NOT NULL",
+  "CREATE TABLE conversation_sources (\n  id TEXT PRIMARY KEY,\n  conversation_id TEXT NOT NULL REFERENCES conversations(id) ON DELETE CASCADE,\n  provider TEXT NOT NULL CHECK(provider IN ('claude_code','codex','antigravity')),\n  native_session_id TEXT NOT NULL,\n  parser_format TEXT NOT NULL,\n  parser_version TEXT NOT NULL,\n  normalization_version TEXT NOT NULL,\n  redaction_epoch INTEGER NOT NULL DEFAULT 0 CHECK(redaction_epoch >= 0),\n  availability TEXT NOT NULL DEFAULT 'unchecked' CHECK(availability IN ('available','missing','stale','unsupported','unchecked')),\n  custody_state TEXT NOT NULL DEFAULT 'provider' CHECK(custody_state IN ('provider','requested','capturing','verified','mirroring','sealed','error')),\n  current_version_id TEXT,\n  unavailable_reason TEXT,\n  created_at INTEGER NOT NULL,\n  updated_at INTEGER NOT NULL,\n  position_space_id TEXT,\n  position_count INTEGER,\n  position_fingerprint TEXT,\n  position_fingerprint_version INTEGER,\n  publication_revision INTEGER NOT NULL DEFAULT 0,\n  UNIQUE(conversation_id, provider)\n)",
+  "CREATE INDEX idx_conversation_sources_availability ON conversation_sources(availability, custody_state)",
+  "CREATE INDEX idx_conversation_sources_native_session ON conversation_sources(provider, native_session_id)",
+  "CREATE TABLE conversation_spawn_requests (\n  id TEXT PRIMARY KEY,\n  schema_version TEXT NOT NULL CHECK(schema_version IN ('mandible-conversation-spawn-request@1','mandible-conversation-spawn-request@2','mandible-conversation-spawn-request@3')),\n  idempotency_key TEXT NOT NULL UNIQUE CHECK(length(trim(idempotency_key)) > 0),\n  request_digest TEXT NOT NULL CHECK(length(request_digest) = 64),\n  request_json TEXT NOT NULL CHECK(json_valid(request_json) AND json_type(request_json) = 'object'),\n  provider TEXT NOT NULL CHECK(provider IN ('claude_code','codex')),\n  project_id TEXT REFERENCES ledger_projects(id) ON DELETE RESTRICT,\n  checkout_id TEXT REFERENCES ledger_project_checkouts(id) ON DELETE RESTRICT,\n  topology_kind TEXT NOT NULL CHECK(topology_kind IN ('top-level','autonomous','child','sibling','successor')),\n  topology_target_conversation_id TEXT,\n  state TEXT NOT NULL CHECK(state IN ('reserved','creating','delivering','delivered','starting','stopping','ready','failed','cancelled')),\n  attempt_count INTEGER NOT NULL DEFAULT 0 CHECK(attempt_count >= 0),\n  native_session_id TEXT,\n  provider_session_id TEXT,\n  provider_receipt_json TEXT CHECK(provider_receipt_json IS NULL OR (json_valid(provider_receipt_json) AND json_type(provider_receipt_json) = 'object')),\n  initial_message_state TEXT CHECK(initial_message_state IS NULL OR initial_message_state IN ('queued','delivering','delivered','failed')),\n  error_json TEXT CHECK(error_json IS NULL OR (json_valid(error_json) AND json_type(error_json) = 'object')),\n  created_at INTEGER NOT NULL,\n  updated_at INTEGER NOT NULL,\n  CHECK((project_id IS NULL) = (checkout_id IS NULL))\n)",
+  "CREATE INDEX idx_conversation_spawn_requests_state ON conversation_spawn_requests(state, updated_at)",
+  "CREATE TABLE work_units (\n  id TEXT PRIMARY KEY,\n  issue_id TEXT NOT NULL,\n  repo_id TEXT NOT NULL,\n  branch TEXT,\n  parent_branch TEXT,\n  kind TEXT NOT NULL DEFAULT 'solo',\n  state TEXT NOT NULL DEFAULT 'open',\n  assigned_session_id TEXT,\n  provider TEXT,\n  provider_session_id TEXT,\n  created_at INTEGER NOT NULL,\n  activated_at INTEGER,\n  last_commit_at INTEGER,\n  resolved_at INTEGER,\n  auth_request_id TEXT,\n  ledger_issue_id TEXT REFERENCES ledger_issues(id),\n  owner_user_id TEXT REFERENCES users(id) ON DELETE SET NULL,\n  merge_scan_retired_at INTEGER,\n  worker_provider_session_id TEXT,\n  custody_generation INTEGER NOT NULL DEFAULT 0 CHECK(custody_generation >= 0),\n  worker_provider TEXT CHECK(worker_provider IN ('codex','claude_code','antigravity')),\n  legacy_assignment_target_json TEXT CHECK(legacy_assignment_target_json IS NULL OR\n    (COALESCE(json_valid(legacy_assignment_target_json) AND json_type(legacy_assignment_target_json, '$.session_id') = 'text'\n      AND length(trim(json_extract(legacy_assignment_target_json, '$.session_id'))) > 0\n      AND CASE json_extract(legacy_assignment_target_json, '$.kind')\n        WHEN 'alias' THEN json_type(legacy_assignment_target_json, '$.provider') IS NULL\n        WHEN 'native' THEN COALESCE(json_extract(legacy_assignment_target_json, '$.provider') IN ('codex','claude_code'), 0)\n        ELSE 0 END, 0))),\n  responsibility_session_id TEXT,\n  worker_agent_ref TEXT,\n  assignment_target_json TEXT CHECK(assignment_target_json IS NULL OR\n    (COALESCE(json_valid(assignment_target_json) AND CASE json_extract(assignment_target_json, '$.kind')\n      WHEN 'native' THEN json_type(assignment_target_json, '$.agent_ref') = 'text' AND length(json_extract(assignment_target_json, '$.agent_ref')) > 0\n      WHEN 'alias' THEN json_type(assignment_target_json, '$.session_id') = 'text' AND length(trim(json_extract(assignment_target_json, '$.session_id'))) > 0\n      ELSE 0 END, 0))),\n  execution_identity_json TEXT CHECK(execution_identity_json IS NULL OR json_valid(execution_identity_json)),\n  landed_commit TEXT CHECK(landed_commit IS NULL OR (length(landed_commit) IN (40, 64) AND landed_commit NOT GLOB '*[^0-9a-f]*'))\n)",
+  "CREATE INDEX idx_work_units_assignment_target ON work_units(json_extract(assignment_target_json, '$.agent_ref'), state) WHERE assignment_target_json IS NOT NULL",
+  "CREATE INDEX idx_work_units_created ON work_units(created_at)",
+  "CREATE INDEX idx_work_units_ledger_issue ON work_units(ledger_issue_id) WHERE ledger_issue_id IS NOT NULL",
+  "CREATE INDEX idx_work_units_pending_assignment ON work_units(id) WHERE assignment_target_json IS NOT NULL AND worker_provider IS NULL",
+  "CREATE INDEX idx_work_units_provider_session ON work_units(provider, provider_session_id) WHERE provider IS NOT NULL AND provider_session_id IS NOT NULL",
+  "CREATE INDEX idx_work_units_repo_branch ON work_units(repo_id, branch)",
+  "CREATE INDEX idx_work_units_repo_issue ON work_units(repo_id, issue_id)",
+  "CREATE INDEX idx_work_units_state ON work_units(state)",
+  "CREATE INDEX idx_work_units_worker_binding ON work_units(worker_provider, worker_provider_session_id, state) WHERE worker_provider_session_id IS NOT NULL",
   "CREATE TRIGGER trg_work_units_assigned_session_insert_normalize\n     AFTER INSERT ON work_units\n     WHEN NEW.assigned_session_id IS NOT NULL AND trim(NEW.assigned_session_id) = ''\n     BEGIN\n       UPDATE work_units SET assigned_session_id = NULL WHERE id = NEW.id;\n     END",
   "CREATE TRIGGER trg_work_units_assigned_session_update_normalize\n     AFTER UPDATE OF assigned_session_id ON work_units\n     WHEN NEW.assigned_session_id IS NOT NULL AND trim(NEW.assigned_session_id) = ''\n     BEGIN\n       UPDATE work_units SET assigned_session_id = NULL WHERE id = NEW.id;\n     END",
-  // Migration v136 (issue 5308097) — durable operational incidents and their
-  // immutable executor observation and operator/server workflow event ledgers.
-  `CREATE TABLE operational_incidents (
-        id                         TEXT PRIMARY KEY,
-        executor                   TEXT NOT NULL,
-        task                       TEXT NOT NULL,
-        condition                  TEXT NOT NULL
-          CHECK(condition IN (
-            'failed_permanent',
-            'timeout',
-            'circuit_open',
-            'publish_stale',
-            'publish_quarantined',
-            'containment_blocked'
-          )),
-        first_seen                 INTEGER NOT NULL,
-
-        observation_state          TEXT NOT NULL
-          CHECK(observation_state IN ('active','recovered')),
-        attention_state            TEXT NOT NULL DEFAULT 'unacknowledged'
-          CHECK(attention_state IN ('unacknowledged','acknowledged')),
-        remediation_state          TEXT NOT NULL DEFAULT 'none'
-          CHECK(remediation_state IN (
-            'none',
-            'triaging',
-            'fix_prepared',
-            'awaiting_auth',
-            'auth_expired',
-            'awaiting_deploy',
-            'awaiting_verification',
-            'complete'
-          )),
-
-        latest_event_seq           INTEGER NOT NULL CHECK(latest_event_seq IN (1,2)),
-        latest_observed_at         INTEGER NOT NULL,
-        latest_event_id            TEXT NOT NULL,
-        latest_telemetry_json      TEXT NOT NULL CHECK(json_valid(latest_telemetry_json)),
-        latest_telemetry_sha256    TEXT NOT NULL CHECK(length(latest_telemetry_sha256) = 64),
-        provenance                 TEXT NOT NULL DEFAULT 'executor_asserted_unverified'
-          CHECK(provenance = 'executor_asserted_unverified'),
-        posted_by_user_id          TEXT NOT NULL REFERENCES users(id) ON DELETE RESTRICT,
-
-        recovered_at               INTEGER,
-        recovery_run_id            TEXT,
-        acknowledged_at            INTEGER,
-        acknowledged_by_user_id    TEXT REFERENCES users(id) ON DELETE RESTRICT,
-
-        resolved_at                INTEGER,
-        resolution_kind            TEXT
-          CHECK(resolution_kind IS NULL OR
-                resolution_kind IN ('successful_run','operator_closure')),
-        operator_closed_at         INTEGER,
-        operator_closed_by_user_id TEXT REFERENCES users(id) ON DELETE RESTRICT,
-
-        created_at                 INTEGER NOT NULL,
-        updated_at                 INTEGER NOT NULL,
-
-        UNIQUE(executor, task, condition, first_seen),
-
-        CHECK(
-          (observation_state = 'active'
-            AND recovered_at IS NULL AND recovery_run_id IS NULL)
-          OR
-          (observation_state = 'recovered'
-            AND recovered_at IS NOT NULL AND recovery_run_id IS NOT NULL)
-        ),
-        CHECK(
-          (attention_state = 'unacknowledged'
-            AND acknowledged_at IS NULL AND acknowledged_by_user_id IS NULL)
-          OR
-          (attention_state = 'acknowledged'
-            AND acknowledged_at IS NOT NULL AND acknowledged_by_user_id IS NOT NULL)
-        ),
-        CHECK(
-          (resolution_kind IS NULL AND resolved_at IS NULL)
-          OR
-          (resolution_kind IS NOT NULL AND resolved_at IS NOT NULL)
-        ),
-        CHECK(
-          resolution_kind != 'successful_run'
-          OR observation_state = 'recovered'
-        ),
-        CHECK(
-          resolution_kind != 'operator_closure'
-          OR (operator_closed_at IS NOT NULL
-              AND operator_closed_by_user_id IS NOT NULL)
-        ),
-        CHECK(
-          (resolved_at IS NULL AND remediation_state != 'complete')
-          OR
-          (resolved_at IS NOT NULL AND remediation_state = 'complete')
-        )
-      )`,
-  `CREATE INDEX idx_operational_incidents_queue
-        ON operational_incidents(
-          resolved_at,
-          observation_state,
-          attention_state,
-          first_seen DESC,
-          id
-        )`,
-  `CREATE INDEX idx_operational_incidents_task_history
-        ON operational_incidents(executor, task, condition, first_seen DESC)`,
-  `CREATE INDEX idx_operational_incidents_badge
-        ON operational_incidents(attention_state, first_seen DESC)
-        WHERE resolved_at IS NULL
-          AND observation_state = 'active'
-          AND attention_state = 'unacknowledged'`,
-  `CREATE TABLE operational_incident_observation_events (
-        id                       TEXT PRIMARY KEY,
-        incident_id              TEXT NOT NULL
-          REFERENCES operational_incidents(id) ON DELETE RESTRICT,
-        source_event_id          TEXT NOT NULL UNIQUE,
-        event_seq                INTEGER NOT NULL CHECK(event_seq IN (1,2)),
-        observation_state        TEXT NOT NULL
-          CHECK(observation_state IN ('active','recovered')),
-        observed_at              INTEGER NOT NULL,
-        inventory_digest         TEXT NOT NULL CHECK(length(inventory_digest) = 64),
-        telemetry_json           TEXT NOT NULL CHECK(json_valid(telemetry_json)),
-        telemetry_sha256         TEXT NOT NULL CHECK(length(telemetry_sha256) = 64),
-        posted_by_user_id        TEXT NOT NULL REFERENCES users(id) ON DELETE RESTRICT,
-        received_at              INTEGER NOT NULL,
-        applied                  INTEGER NOT NULL CHECK(applied IN (0,1)),
-        ignored_reason           TEXT
-          CHECK(ignored_reason IS NULL OR ignored_reason IN ('stale_sequence')),
-        UNIQUE(incident_id, event_seq),
-        CHECK(
-          (event_seq = 1 AND observation_state = 'active')
-          OR
-          (event_seq = 2 AND observation_state = 'recovered')
-        ),
-        CHECK(
-          (applied = 1 AND ignored_reason IS NULL)
-          OR
-          (applied = 0 AND ignored_reason IS NOT NULL)
-        )
-      )`,
-  `CREATE INDEX idx_operational_incident_observations_incident
-        ON operational_incident_observation_events(incident_id, event_seq)`,
-  `CREATE INDEX idx_operational_incident_observations_received
-        ON operational_incident_observation_events(received_at DESC, id)`,
-  CANONICAL_AGENT_DISPATCH_SQL,
-  `CREATE INDEX idx_agent_dispatch_events_issue
-         ON agent_dispatch_events(issue_id, created_at DESC)`,
-  `CREATE INDEX idx_agent_dispatch_events_incident
-        ON agent_dispatch_events(incident_id, created_at DESC)`,
-  `CREATE TABLE operational_incident_workflow_events (
-        id                       TEXT PRIMARY KEY,
-        incident_id              TEXT NOT NULL
-          REFERENCES operational_incidents(id) ON DELETE RESTRICT,
-        kind                     TEXT NOT NULL
-          CHECK(kind IN (
-            'attention_acknowledged',
-            'operator_closed',
-            'prepare_fix_confirmed',
-            'dispatch_failed',
-            'remediation_transition'
-          )),
-        authority                TEXT NOT NULL CHECK(authority IN ('user','server')),
-        actor_user_id            TEXT REFERENCES users(id) ON DELETE RESTRICT,
-
-        from_attention_state     TEXT
-          CHECK(from_attention_state IS NULL OR
-                from_attention_state IN ('unacknowledged','acknowledged')),
-        to_attention_state       TEXT
-          CHECK(to_attention_state IS NULL OR
-                to_attention_state IN ('unacknowledged','acknowledged')),
-        from_remediation_state   TEXT
-          CHECK(from_remediation_state IS NULL OR
-                from_remediation_state IN (
-                  'none','triaging','fix_prepared','awaiting_auth','auth_expired',
-                  'awaiting_deploy','awaiting_verification','complete'
-                )),
-        to_remediation_state     TEXT
-          CHECK(to_remediation_state IS NULL OR
-                to_remediation_state IN (
-                  'none','triaging','fix_prepared','awaiting_auth','auth_expired',
-                  'awaiting_deploy','awaiting_verification','complete'
-                )),
-
-        agent_dispatch_event_id  TEXT
-          REFERENCES agent_dispatch_events(id) ON DELETE RESTRICT,
-        auth_request_id          TEXT,
-        deploy_ref               TEXT,
-        verification_run_id      TEXT,
-        reason                   TEXT,
-        metadata_json            TEXT CHECK(metadata_json IS NULL OR json_valid(metadata_json)),
-        created_at               INTEGER NOT NULL,
-
-        CHECK(authority != 'user' OR actor_user_id IS NOT NULL)
-      )`,
-  `CREATE INDEX idx_operational_incident_workflow_incident
-        ON operational_incident_workflow_events(incident_id, created_at, id)`,
-  `CREATE INDEX idx_operational_incident_workflow_dispatch
-        ON operational_incident_workflow_events(agent_dispatch_event_id)
-        WHERE agent_dispatch_event_id IS NOT NULL`,
-  `CREATE INDEX idx_operational_incident_workflow_auth
-        ON operational_incident_workflow_events(auth_request_id)
-        WHERE auth_request_id IS NOT NULL`,
-  `CREATE TABLE task_inventory_generations (
-        id                TEXT PRIMARY KEY,
-        digest            TEXT NOT NULL,
-        schema_id         TEXT NOT NULL,
-        executor_name     TEXT NOT NULL,
-        executor_version  TEXT NOT NULL,
-        capabilities_json TEXT NOT NULL DEFAULT '[]'
-                            CHECK(json_valid(capabilities_json)
-                              AND json_type(capabilities_json)='array'),
-        observed_at       INTEGER NOT NULL,
-        task_count        INTEGER NOT NULL DEFAULT 0,
-        payload_json      TEXT NOT NULL CHECK(json_valid(payload_json)),
-        posted_by_user_id TEXT NOT NULL REFERENCES users(id) ON DELETE RESTRICT,
-        created_at        INTEGER NOT NULL,
-        UNIQUE(executor_name, digest)
-      )`,
-  `CREATE INDEX idx_task_inventory_generations_executor
-         ON task_inventory_generations(executor_name, observed_at DESC, created_at DESC)`,
-  `CREATE INDEX idx_task_inventory_generations_received
-         ON task_inventory_generations(created_at DESC)`,
-  ...TASK_ACTIVATION_SCHEMA_SQL,
-  TASK_COMMAND_REQUESTS_V2_SQL,
-  TASK_COMMAND_V2_INDEX_SQL[0],
-  TASK_COMMAND_EVENTS_V2_SQL,
-  ...TASK_COMMAND_V2_INDEX_SQL.slice(1),
-  ...CURRENT_BRIEFING_OWNER_SCHEMA_SQL,
-  ...STANDING_REVIEW_ROUND_SCHEMA_SQL,
-  ...REVIEW_EVIDENCE_SCHEMA_SQL,
-  ...REVIEW_THREAD_SCHEMA_SQL,
-  ...REQUEST_REVIEW_DRAFT_SCHEMA_SQL,
-  ...STANDING_NOTE_SCHEMA_SQL,
-  ...CONVERSATION_SOURCE_SCHEMA_SQL,
-  ...ARTIFACT_SOURCE_SCHEMA_SQL,
-  ...HISTORICAL_PROJECT_ROOTS_SCHEMA_SQL,
-  ...ARTIFACT_CUSTODY_TRIGGERS_SQL,
-  ...CANDIDATE_ACCEPTANCE_SCHEMA_SQL,
-  ...ISSUE_SEARCH_SCHEMA_SQL,
-  ...PROTECTED_BASE_AUDIT_SCHEMA_SQL,
-  ...INTERFACE_NOTES_SCHEMA_SQL,
-  ...NOTIFICATIONS_SCHEMA_SQL,
-  ...SESSION_WAKES_SCHEMA_SQL,
-  ...OPERATOR_TRUST_CHANGES_SCHEMA_SQL,
-  SUBAGENT_SPAWN_TASKS_SCHEMA_SQL,
-  ...PROJECT_PROTECTED_BRANCHES_SCHEMA_SQL,
+  "CREATE TRIGGER conversation_control_journal_immutable_update\n    BEFORE UPDATE ON conversation_control_journal\n    WHEN NEW.id IS NOT OLD.id OR NEW.revision IS NOT OLD.revision OR NEW.generation IS NOT OLD.generation\n      OR NEW.event_kind IS NOT OLD.event_kind OR NEW.event_json IS NOT OLD.event_json OR NEW.created_at IS NOT OLD.created_at\n      OR NEW.conversation_id IS NOT (SELECT canonical_id FROM conversation_identity_aliases WHERE alias_id = OLD.conversation_id)\n    BEGIN\n      SELECT RAISE(ABORT, 'conversation control journal is immutable');\n    END",
+  "CREATE UNIQUE INDEX idx_conv_identity\n    ON conversations(source, session_id, (CASE WHEN source = 'claude_code' THEN COALESCE(agent_id, '') ELSE '' END))\n    WHERE session_id != ''",
+  "CREATE UNIQUE INDEX idx_conversation_source_aliases_current ON conversation_source_aliases(source_id) WHERE is_current = 1",
+  "CREATE VIEW conversation_current_paths AS\n    SELECT source.conversation_id, alias.source_id, alias.id AS alias_id, alias.path, alias.availability\n      FROM conversation_source_aliases alias\n      JOIN conversation_sources source ON source.id = alias.source_id\n     WHERE alias.is_current = 1",
+  "CREATE INDEX idx_conv_sidebar ON conversations(started_at, id, source, starred, block_count, project_path, cwd, title)\n    WHERE parent_conversation_id IS NULL",
+  "CREATE UNIQUE INDEX uq_briefing_submissions_attestation_evidence\n    ON briefing_submissions(attestation_evidence_id) WHERE attestation_evidence_id IS NOT NULL",
+  "CREATE TRIGGER briefing_submissions_attestation_insert\n    BEFORE INSERT ON briefing_submissions BEGIN\n      SELECT CASE\n        WHEN NEW.attestation_kind = 'legacy' THEN RAISE(ABORT, 'A review submission must be attested')\n        WHEN NOT ((NEW.attestation_kind = 'operator_statement' AND NEW.attestation_evidence_id IS NOT NULL AND NEW.attestation_commit_sha IS NULL)\n          OR (NEW.attestation_kind = 'merge_commit' AND NEW.attestation_evidence_id IS NOT NULL AND NEW.attestation_commit_sha IS NOT NULL)\n          OR (NEW.attestation_kind = 'checkpoint' AND NEW.attestation_evidence_id IS NULL AND NEW.attestation_commit_sha IS NULL))\n          THEN RAISE(ABORT, 'Review submission attestation is malformed')\n        WHEN NEW.attestation_evidence_id IS NOT NULL AND NOT EXISTS (\n          SELECT 1 FROM attribution_evidence e WHERE e.id = NEW.attestation_evidence_id AND e.evidence_method = 'credential_signature')\n          THEN RAISE(ABORT, 'A signed review submission requires its signature evidence')\n        WHEN NEW.attestation_kind <> 'operator_statement' AND EXISTS (\n          SELECT 1 FROM review_rounds r WHERE r.id = NEW.round_id AND r.owner_kind = 'briefing')\n          THEN RAISE(ABORT, 'A briefing submission must be signed by the operator')\n      END;\n    END",
+  "CREATE TRIGGER auth_lifecycle_review_submission_attestation\n    BEFORE INSERT ON auth_request_lifecycle_events WHEN NEW.review_submission_id IS NOT NULL BEGIN\n      SELECT CASE\n        WHEN NEW.event_type IN ('returned', 'approved') AND NOT EXISTS (SELECT 1 FROM briefing_submissions s\n          WHERE s.id = NEW.review_submission_id AND s.attestation_kind IN ('operator_statement', 'merge_commit'))\n          THEN RAISE(ABORT, 'A returned or approved request must reference a signed review submission')\n        WHEN NEW.event_type = 'revised' AND NOT EXISTS (SELECT 1 FROM briefing_submissions s\n          WHERE s.id = NEW.review_submission_id AND s.attestation_kind = 'checkpoint')\n          THEN RAISE(ABORT, 'A revised request must reference a checkpoint review submission')\n      END;\n    END",
+  "CREATE TRIGGER briefing_submissions_attestation_immutable\n    BEFORE UPDATE OF attestation_kind, attestation_evidence_id, attestation_commit_sha ON briefing_submissions\n    WHEN OLD.attestation_kind IS NOT NEW.attestation_kind OR OLD.attestation_evidence_id IS NOT NEW.attestation_evidence_id\n      OR OLD.attestation_commit_sha IS NOT NEW.attestation_commit_sha\n    BEGIN SELECT RAISE(ABORT, 'Review submission attestations are immutable'); END"
 ];
 
 const DEFAULT_SETTINGS: ReadonlyArray<readonly [string, string]> = [
@@ -1155,81 +682,7 @@ export function createFreshSchemaBaseline(db: Db, schemaVersion: number): void {
   }
 
   const create = db.transaction(() => {
-    for (const statement of [...HEAD_SCHEMA_STATEMENTS, ...SPACE_PUBLICATION_SCHEMA_SQL]) {
-      const executable = statement.startsWith("CREATE TABLE auth_requests")
-        ? statement.replace(
-            ", supersedes_request_id TEXT REFERENCES auth_requests(id) ON DELETE RESTRICT, superseded_by_request_id TEXT REFERENCES auth_requests(id) ON DELETE RESTRICT",
-            "",
-          )
-        : statement;
-      db.exec(executable);
-    }
-    db.exec("ALTER TABLE auth_requests ADD COLUMN requester_evidence_method TEXT");
-    db.exec("ALTER TABLE auth_requests ADD COLUMN requester_credential_id TEXT REFERENCES user_credentials(id) ON DELETE RESTRICT");
-    db.exec("ALTER TABLE auth_requests ADD COLUMN supersedes_request_id TEXT REFERENCES auth_requests(id) ON DELETE RESTRICT");
-    db.exec("ALTER TABLE auth_requests ADD COLUMN superseded_by_request_id TEXT REFERENCES auth_requests(id) ON DELETE RESTRICT");
-    db.exec("ALTER TABLE auth_requests ADD COLUMN custody_work_unit_id TEXT REFERENCES work_units(id) ON DELETE RESTRICT");
-    db.exec(`ALTER TABLE auth_requests ADD COLUMN change_report_json TEXT
-      CHECK(change_report_json IS NULL OR (
-        json_valid(change_report_json)
-        AND json_extract(change_report_json, '$.schema') = 'mandible-auth-change-report@1'
-        AND json_type(change_report_json, '$.files') = 'array'
-        AND json_extract(change_report_json, '$.totals.files') = json_array_length(json_extract(change_report_json, '$.files'))
-      ))`);
-    db.exec(`CREATE TRIGGER auth_change_report_insert_consistent
-      BEFORE INSERT ON auth_requests
-      WHEN NEW.change_report_json IS NOT NULL AND (
-        NEW.files_changed IS NOT json_extract(NEW.change_report_json, '$.totals.files')
-        OR NEW.additions IS NOT json_extract(NEW.change_report_json, '$.totals.additions')
-        OR NEW.deletions IS NOT json_extract(NEW.change_report_json, '$.totals.deletions')
-      )
-      BEGIN SELECT RAISE(ABORT, 'auth change report totals must own headline counts'); END`);
-    db.exec(`CREATE TRIGGER auth_change_report_immutable_update
-      BEFORE UPDATE OF change_report_json ON auth_requests
-      WHEN OLD.change_report_json IS NOT NEW.change_report_json
-      BEGIN SELECT RAISE(ABORT, 'auth change reports are immutable'); END`);
-    db.exec(`CREATE TRIGGER auth_change_report_counts_immutable_update
-      BEFORE UPDATE OF files_changed, additions, deletions ON auth_requests
-      WHEN OLD.change_report_json IS NOT NULL AND (
-        OLD.files_changed IS NOT NEW.files_changed
-        OR OLD.additions IS NOT NEW.additions
-        OR OLD.deletions IS NOT NEW.deletions
-      )
-      BEGIN SELECT RAISE(ABORT, 'captured auth headline counts are immutable'); END`);
-    // Match forward migration order: publication binding follows all prior auth columns.
-    for (const statement of [...SPACE_PUBLICATION_AUTH_SCHEMA_SQL, ...SPACE_DOCUMENT_SCHEMA_SQL]) db.exec(statement);
-    db.exec(AUTH_PROTECTED_ROOT_DIRTY_ACTION_COLUMN_SQL);
-    db.exec(AUTH_PREREQUISITE_COLUMN_SQL);
-    db.exec("ALTER TABLE work_units ADD COLUMN custody_generation INTEGER NOT NULL DEFAULT 0 CHECK(custody_generation >= 0)");
-    for (const statement of WORKER_THREAD_ARCHIVES_SCHEMA_SQL) db.exec(statement);
-    for (const statement of LEDGER_ORIGIN_SCHEMA_SQL) {
-      if (statement.startsWith("ALTER TABLE briefing_annotation_events ")
-          || statement.startsWith("ALTER TABLE briefing_submissions ")
-          || statement.startsWith("ALTER TABLE briefing_response_events ")) continue;
-      db.exec(statement);
-    }
-    db.exec(MANAGED_SESSION_ORIGIN_INDEX_SQL);
-    for (const statement of CHILD_RETENTION_SCHEMA_SQL) db.exec(statement);
-    for (const statement of WORK_UNIT_ASSIGNMENT_SCHEMA_SQL) db.exec(statement);
-
-    db.exec("ALTER TABLE work_units ADD COLUMN responsibility_session_id TEXT");
-    for (const sql of RESPONSIBILITY_SCHEMA_SQL) db.exec(sql);
-    for (const statement of EXACT_AGENT_WORK_UNIT_SCHEMA_SQL) db.exec(statement);
-    for (const statement of LANDED_ISSUE_ACCOUNTING_COLUMNS_SQL) db.exec(statement);
-    for (const sql of REQUEST_NARRATIVE_CUSTODY_SQL) db.exec(sql);
-    for (const statement of FROZEN_REQUEST_REVIEW_COLUMNS_SQL) db.exec(statement);
-    for (const statement of TRACKED_BRIEFING_REVIEW_SCHEMA_SQL) db.exec(statement);
-    // The provider rebuild owns the head shape of the tables whose CHECKs name a provider.
-    for (const statement of ANTIGRAVITY_PROVIDER_SCHEMA_SQL) db.exec(statement);
-    db.exec(CONVERSATION_EFFORT_COLUMN_SQL);
-    db.exec(CONVERSATION_FORK_ORIGIN_COLUMN_SQL);
-    db.exec(RETIRE_CONSOLE_PINS_SQL[0]);
-    db.exec("DROP TRIGGER conversation_control_journal_immutable_update");
-    db.exec(CONVERSATION_CONTROL_JOURNAL_UPDATE_TRIGGER_SQL);
-    for (const statement of CONVERSATION_IDENTITY_INDEX_SQL) db.exec(statement);
-    for (const statement of [...CONVERSATION_CURRENT_PATH_SCHEMA_SQL, ...CONVERSATION_SOURCE_PATH_RETIREMENT_SQL]) db.exec(statement);
-    db.exec(AUTH_APPROVAL_REQUIRED_COLUMN_SQL);
-    for (const statement of REVIEW_SUBMISSION_ATTESTATION_SCHEMA_SQL) db.exec(statement);
+    for (const statement of HEAD_SCHEMA_STATEMENTS) db.exec(statement);
     db.prepare("INSERT INTO meta (key, value) VALUES (?, ?)")
       .run("schema_version", String(schemaVersion));
 
