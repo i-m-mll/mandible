@@ -7,7 +7,9 @@
 # the daemon keeps current under ${MANDIBLE_HOME:-~/.mandible}/git-guard/:
 #   protected-refs   a header line, a "names<TAB>ref<TAB>ref..." line listing every
 #                    protected ref name, then "<git common dir><TAB>refs/heads/<name>"
-#                    per protected branch of each repository
+#                    per protected branch of each repository, then
+#                    "default<TAB><git common dir><TAB>refs/heads/<name>" per
+#                    repository with a default branch
 #   allowed_signers  the operator's signing keys (ssh-keygen allowed-signers format)
 #
 # In the `prepared` state, an update of a protected branch is allowed when:
@@ -25,37 +27,55 @@
 #
 # `mandible git-guard check <branch>` answers from the same projection whether
 # <branch> is protected in the repository of the current directory: exit 0
-# protected, 1 not protected, 2 cannot tell.
+# protected, 1 not protected, 2 cannot tell. `mandible auth target <branch>`
+# answers whether it is a landing target, protected or the repository's
+# default branch (projection lines `default<TAB><git common dir><TAB>ref`),
+# with the same exit codes.
 
 tab='	'
 guard_dir=${MANDIBLE_HOME:-$HOME/.mandible}/git-guard
 refs_file=$guard_dir/protected-refs
 signers_file=$guard_dir/allowed_signers
 
-if [ "${1-}" = check ]; then
-  if [ $# -ne 2 ] || [ -z "$2" ]; then
-    echo 'usage: mandible git-guard check <branch>' >&2
-    exit 2
-  fi
-  names_line=
-  { read -r _ && read -r names_line; } <"$refs_file" 2>/dev/null || {
-    printf 'mandible: no protected-branch projection at %s (start Mandible to write it)\n' "$refs_file" >&2
-    exit 2
-  }
-  case $names_line in
-    names | "names$tab"*) ;;
-    *)
-      printf 'mandible: protected-branch projection %s is malformed (restart Mandible to rewrite it)\n' "$refs_file" >&2
+case ${1-} in
+  check | target)
+    if [ $# -ne 2 ] || [ -z "$2" ]; then
+      case $1 in
+        check) echo 'usage: mandible git-guard check <branch>' >&2 ;;
+        target) echo 'usage: mandible auth target <branch>' >&2 ;;
+      esac
       exit 2
-      ;;
-  esac
-  common=$(git rev-parse --path-format=absolute --git-common-dir 2>/dev/null </dev/null) || {
-    echo 'mandible: not in a Git repository' >&2
-    exit 2
-  }
-  grep -qxF "$common${tab}refs/heads/${2#refs/heads/}" "$refs_file" && exit 0
-  exit 1
-fi
+    fi
+    header= names_line=
+    { read -r header && read -r names_line; } <"$refs_file" 2>/dev/null || {
+      printf 'mandible: no protected-branch projection at %s (start Mandible to write it)\n' "$refs_file" >&2
+      exit 2
+    }
+    case $names_line in
+      names | "names$tab"*) ;;
+      *)
+        printf 'mandible: protected-branch projection %s is malformed (restart Mandible to rewrite it)\n' "$refs_file" >&2
+        exit 2
+        ;;
+    esac
+    case $1:$header in
+      target:*" projection v1."*)
+        printf 'mandible: protected-branch projection %s predates default branches (restart Mandible to rewrite it)\n' "$refs_file" >&2
+        exit 2
+        ;;
+    esac
+    common=$(git rev-parse --path-format=absolute --git-common-dir 2>/dev/null </dev/null) || {
+      echo 'mandible: not in a Git repository' >&2
+      exit 2
+    }
+    key="$common${tab}refs/heads/${2#refs/heads/}"
+    case $1 in
+      check) grep -qxF "$key" "$refs_file" && exit 0 ;;
+      target) grep -qxF -e "$key" -e "default$tab$key" "$refs_file" && exit 0 ;;
+    esac
+    exit 1
+    ;;
+esac
 
 [ "${1-}" = prepared ] || exit 0
 

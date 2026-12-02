@@ -31,7 +31,7 @@ import { SidebarArrangedList, useSidebarArrangement } from '../components/shared
 import { useProjectLabels } from '../hooks/useProjectLabels';
 import { useSidebarFold } from '../components/shared/sidebar-fold';
 import type { SidebarDragSource, SidebarReorderBinding } from '../components/shared/sidebar-order';
-import { APPROVAL_DECLARATION, isHistoricalApprovalStatus } from '../types/entity-metadata';
+import { APPROVAL_DECLARATION, approvalStatus, isHistoricalApprovalStatus } from '../types/entity-metadata';
 import { matchesEntityFilter } from '../query/entity-filter';
 import { EntityFilterMenu, entityFilterCount, useEntityQuery } from '../components/shared/EntityFilterMenu';
 import type { MarkdownPreviewPolicy } from '../components/markdown/preview';
@@ -191,6 +191,8 @@ export type AuthRequest = {
   requester_evidence_method?: string | null;
   requester_credential_id?: string | null;
   approved_by_user_id?: string | null;
+  /** False for an ungated merge: no human approves it. */
+  approval_required?: boolean | null;
   execution_evidence_id?: string | null;
   supersedes_request_id?: string | null;
   superseded_by_request_id?: string | null;
@@ -349,7 +351,7 @@ function getAuthTitle(request: AuthRequest): string {
 }
 
 function getAuthStatus(request: AuthRequest): string {
-  return request.status || request.state || 'pending';
+  return approvalStatus(request);
 }
 
 function getAuthType(request: AuthRequest): AuthRequestType {
@@ -366,6 +368,7 @@ function getApprovalTier(request: AuthRequest): ApprovalTier {
  * evidence's method; undefined leaves the evidence to that method.
  */
 function approverEvidence(request: AuthRequest, signature: MergeSignatureClaim): IdentityEvidence | undefined {
+  if (getApprovalTier(request) === 'none') return undefined;
   if (getApprovalTier(request) === 'courtesy') {
     if (!request.approver) return undefined;
     return {
@@ -2864,7 +2867,8 @@ export function AuthQueueView({
       );
     }
 
-    if (isExecuting) return null;
+    const tier = getApprovalTier(request);
+    if (isExecuting || tier === 'none') return null;
 
 
 
@@ -2900,7 +2904,7 @@ export function AuthQueueView({
     const returnBlocked = !review.available || review.busy || !currentReview
       ? 'Return is unavailable' : review.drafts.hasConflicts ? 'Resolve draft conflicts'
       : hasUnsentReview ? null : 'No comments or edits to return';
-    const approvalTip = approveBlocked ?? (review.drafts.hasEdits ? 'Review edited candidate' : approveTitle(getApprovalTier(request)));
+    const approvalTip = approveBlocked ?? (review.drafts.hasEdits ? 'Review edited candidate' : approveTitle(tier));
     return (
       <div className="auth-actions">
         <span className="auth-action-tip" tabIndex={approveBlocked ? 0 : undefined} {...appTip(approvalTip)}>

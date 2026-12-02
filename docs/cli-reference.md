@@ -49,9 +49,9 @@ mandible issue markdown <audit|normalize|export> [opts]
 
 ## AUTH
 mandible auth list [--json] [--repo R] [--head B] [--base B] [--status S] [--type T]
-mandible auth check [--branch B] [--repo R] [--target B] [--cwd P] [--closes-issue <id>]... [--keeps-open <id>=<what remains>]... [--json]
+mandible auth check [--branch B] [--repo R] [--target B] [--cwd P] [--closes-issue <id>]... [--keeps-open <id>=<what remains>]... [--approval] [--json]
 mandible auth request <branch> --title <text> [--issue <id>]... [--closes-issue <id>]... [--keeps-open <id>=<what remains>]...
-  (--message T | --message-file F) --verification T [--narrative F]
+  (--message T | --message-file F) --verification T [--narrative F] [--target B] [--approval]
 mandible auth request --type <type> --command <command> --cwd <path> --repo <ref> --title <text> --issue <id>
   [--type merge|force-push|branch-delete|config-change|data-delete]
   [--promote-briefing GROUP EXPECTED-BASE PROPOSAL]
@@ -72,6 +72,7 @@ mandible auth merge <branch> [opts]    # executes the merge; invoked by daemon
 mandible commit -m <message>    # operator only; commits the staged changes to the protected branch with one touch
 mandible commit-message check (-m <message> | -F <file>|-)    # exit 0 valid, 1 refused (reason on stderr), 2 usage; no daemon
 mandible git-guard check <branch>    # exit 0 protected in this repository's project, 1 not, 2 cannot tell; reads the guard projection, no daemon
+mandible auth target <branch>        # exit 0 landing target (protected, or the main checkout's default branch), 1 not, 2 cannot tell; same projection, no daemon
 
 ## LEDGER MECHANISM CLIENT
 source cli/ledger-client.sh

@@ -429,15 +429,6 @@ if [[ -z "$commit_message" ]]; then
 fi
 canonical_message="true"
 
-# Bug: c6bd770 — allow explicit --target override so callers can target a branch
-# other than the auto-detected protected branch (e.g., merging a CLAUDE.md update
-# into main in a repo where develop is protected).
-if [[ -n "$target_override" ]]; then
-  base_branch="$target_override"
-else
-  base_branch=$(detect_trunk_branch)
-fi
-
 # --- Validate local git context against requested repo ---
 
 # The cwd checkout and any --repo value must name one registered project, and
@@ -464,6 +455,18 @@ if [[ -n "$repo" ]]; then
   fi
 fi
 repo="${local_project#*$'\t'}"
+
+# --- Target branch ---
+# Mandible chooses the target a request names none for (the work unit's parent
+# branch, else the repository's merge base); the local checks below use its
+# answer, and the submission leaves base_branch unset so the daemon applies the
+# same rule.
+if [[ -n "$target_override" ]]; then
+  base_branch="$target_override"
+elif ! base_branch=$(mandible_auth_resolve_merge_base "$repo" "$local_repo_root" "$branch"); then
+  echo "Error: Mandible could not choose a target branch for '${branch}'; pass --target." >&2
+  exit 1
+fi
 
 # --- Auto-detect cwd (protected branch worktree) ---
 
@@ -573,5 +576,6 @@ head_branch="$branch"
 execution_mode="daemon"
 
 target_repo_root="$local_repo_root"
+base_branch="$target_override"
 
 }

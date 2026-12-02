@@ -167,6 +167,8 @@ describe("protected-branch guard projection", () => {
       [commonDir, "refs/heads/main"],
       [commonDir, "refs/heads/trunk"],
     ]);
+    // Only the checkout at the main working tree names the repository's default branch.
+    expect(projection.defaultRefs).toEqual([[commonDir, "refs/heads/release"]]);
     const principals = projection.allowedSigners.map((line) => line.split(" ")[0]);
     expect(principals.sort()).toEqual([...operatorCredentialIds].sort());
     expect(principals).not.toContain(agentCredentialId);
@@ -174,7 +176,11 @@ describe("protected-branch guard projection", () => {
     writeProtectedBranchGuardProjection(guardDir, projection);
     const refsLines = fs.readFileSync(path.join(guardDir, PROTECTED_REFS_FILE), "utf8").trimEnd().split("\n");
     expect(refsLines[1]).toBe("names\trefs/heads/main\trefs/heads/trunk");
-    expect(refsLines.slice(2)).toEqual([`${commonDir}\trefs/heads/main`, `${commonDir}\trefs/heads/trunk`]);
+    expect(refsLines.slice(2)).toEqual([
+      `${commonDir}\trefs/heads/main`,
+      `${commonDir}\trefs/heads/trunk`,
+      `default\t${commonDir}\trefs/heads/release`,
+    ]);
   });
 
   it("rewrites the projection when protection inputs change, without polling", async () => {
@@ -237,6 +243,18 @@ describe("protected-branch guard hook", () => {
     expect(check(tempDir, "main")).toBe(2);
     fs.rmSync(guardDir, { recursive: true });
     expect(check(work, "main")).toBe(2);
+  });
+
+  // Issue 672154b — `wt merge` asks this to refuse a branch that work reaches only through a merge request.
+  it("answers auth target with protected and default branches from the same projection", () => {
+    const target = (cwd: string, branch: string) => spawnSync(LAUNCHER, ["auth", "target", branch], { cwd, encoding: "utf8", env: gitEnv() }).status;
+    expect(target(worktree, "main")).toBe(0);
+    expect(target(worktree, "release")).toBe(0);
+    expect(target(work, "feature")).toBe(1);
+    expect(target(tempDir, "release")).toBe(2);
+    const refsFile = path.join(guardDir, PROTECTED_REFS_FILE);
+    fs.writeFileSync(refsFile, fs.readFileSync(refsFile, "utf8").replace("projection v2.", "projection v1."));
+    expect(target(work, "release")).toBe(2);
   });
 
   it("refuses the first commit of an unborn protected branch and says how to make it", () => {

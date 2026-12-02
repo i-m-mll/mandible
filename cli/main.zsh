@@ -14,7 +14,8 @@
 #   description <subcommand>         Alias for issue description operations
 #   auth list [opts]                 List active auth requests
 #   auth action <subcommand>         Manage staged auth request actions
-#   auth check [opts]                Check queued merge independence
+#   auth check [opts]                Check queued merge independence and approval gate
+#   auth target <branch>             Is <branch> a landing target (exit 0 yes, 1 no, 2 cannot tell)
 #   auth request [branch] [opts]     Submit an approval request
 #   auth withdraw <id> --reason ... --expected-revision N --expected-custody-generation N
 #   auth approve <id> --revision N   Approve a request as the operator (Touch ID for merges)

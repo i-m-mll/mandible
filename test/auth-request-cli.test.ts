@@ -510,7 +510,8 @@ it("submits a merge into an unborn protected branch", async () => {
       worktree, { MANDIBLE_BASE: `http://127.0.0.1:${server.port}` });
     expect(result.status, result.stderr).toBe(0);
     expect(server.bodies).toHaveLength(1);
-    expect(server.bodies[0]).toMatchObject({ base_branch: "main", head_branch: "feature/first" });
+    // Without --target the daemon chooses the target; the CLI checked against the one it reported.
+    expect(server.bodies[0]).toMatchObject({ base_branch: null, head_branch: "feature/first" });
   } finally {
     await server.close();
   }
@@ -545,5 +546,137 @@ describe("auth request with a long worktree listing", () => {
     } finally {
       await server.close();
     }
+  });
+});
+
+// Issue 672154b — a merge into a target Mandible does not gate lands before
+// `mandible auth request` returns: Mandible returns the admitted candidate, the
+// CLI makes the merge commit with the caller's Git configuration, and Mandible
+// lands it. A merge that does not land leaves no pending request behind.
+describe("auth request into an ungated target", () => {
+  useGitRepo();
+  const REQUEST_ID = "6721540b-0000-4000-8000-000000000001";
+  type ExecuteReply = { status: number; body: Record<string, unknown> };
+
+  async function landing(execute: (sha: string) => ExecuteReply, args: string[] = [], env: Record<string, string> = {}) {
+    const base = git(["rev-parse", "main"]);
+    const head = git(["rev-parse", "feature/demo"]);
+    const candidate = {
+      base_sha: base, head_sha: head,
+      tree_sha: git(["merge-tree", "--write-tree", "main", "feature/demo"]),
+      message: "Merge feature/demo: Land the demo\n\nFixture outcome\n\nWhy:\nFixture.\n\nVerification:\nFixture checks pass.\n",
+    };
+    const submitted: Record<string, unknown>[] = [];
+    const executed: string[] = [];
+    const executeBodies: Record<string, unknown>[] = [];
+    const withdrawn: Record<string, unknown>[] = [];
+    const operations = structuredClone(MAIN_CLI_INSTANCE_RESPONSE) as { operations: { routes: unknown[] } };
+    const withdrawRoute = operations.operations.routes.find((route) => JSON.stringify(route).includes("/api/auth/request/:id/withdraw"));
+    operations.operations.routes.push(JSON.parse(JSON.stringify(withdrawRoute).replaceAll("/withdraw", "/execute")));
+    const read = (req: http.IncomingMessage) => new Promise<Record<string, unknown>>((resolve) => {
+      let raw = "";
+      req.setEncoding("utf8");
+      req.on("data", (chunk) => { raw += chunk; });
+      req.on("end", () => resolve(raw ? JSON.parse(raw) : {}));
+    });
+    const reply = (res: http.ServerResponse, status: number, body: unknown) => {
+      res.writeHead(status, { "Content-Type": "application/json" });
+      res.end(JSON.stringify(body));
+    };
+    const request = { id: REQUEST_ID, status: "pending", base_branch: "main", head_branch: "feature/demo", approval_required: false };
+    const server = http.createServer(async (req, res) => {
+      const url = req.url ?? "";
+      if (req.method === "GET" && url === "/api/instance") return reply(res, 200, operations);
+      if (answerProjectRef(req, res, localRepoName(), {})) return;
+      if (req.method === "POST" && url === "/api/auth/check") {
+        await read(req);
+        return reply(res, 200, { check: { status: "clean", repo: localRepoName(), base_branch: "main", head_branch: "feature/demo", checked_requests: 0, conflicts: [] } });
+      }
+      if (req.method === "POST" && url === "/api/auth/v2/request") {
+        const body = await read(req);
+        submitted.push(body);
+        const gated = body.approval_required === true;
+        return reply(res, 201, { request_id: REQUEST_ID, lifecycle_revision: 1, custody_generation: 3, files_changed: 1, additions: 1, deletions: 0,
+          issue_accounting: null, request: { ...request, approval_required: gated }, gated, ...(gated ? {} : { candidate }) });
+      }
+      if (req.method === "POST" && url === `/api/auth/request/${REQUEST_ID}/execute`) {
+        const body = await read(req);
+        executeBodies.push(body);
+        const sha = String(body.merge_commit_sha);
+        executed.push(sha);
+        const answer = execute(sha);
+        return reply(res, answer.status, answer.body);
+      }
+      if (req.method === "GET" && url === `/api/auth/request/${REQUEST_ID}`) {
+        return reply(res, 200, { ...request, lifecycle_revision: 1, responsibility: { custody_generation: 3 } });
+      }
+      if (req.method === "POST" && url === `/api/auth/request/${REQUEST_ID}/withdraw`) {
+        withdrawn.push(await read(req));
+        return reply(res, 200, { request_id: REQUEST_ID, status: "withdrawn" });
+      }
+      reply(res, 404, { error: "not found" });
+    });
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+    const { port } = server.address() as { port: number };
+    try {
+      const result = await runAsync(["auth", "request", "feature/demo", "--title", "Land the demo", "--issue", "672154b", ...args],
+        tempDir, { MANDIBLE_BASE: `http://127.0.0.1:${port}`, ...env });
+      return { result, candidate, submitted, executed, executeBodies, withdrawn };
+    } finally {
+      await new Promise<void>((resolve) => server.close(() => resolve()));
+    }
+  }
+
+  const landed = (sha: string): ExecuteReply => ({ status: 200, body: { executed: true, request: { id: REQUEST_ID, status: "completed", merge_commit_sha: sha } } });
+
+  it("makes the admitted merge commit and reports it landed", async () => {
+    const { result, candidate, submitted, executed, executeBodies, withdrawn } = await landing(landed);
+    expect(result.status, result.stderr).toBe(0);
+    expect(submitted[0]).not.toHaveProperty("approval_required");
+    expect(submitted[0]).toMatchObject({ base_branch: null });
+    expect(executeBodies).toEqual([{ merge_commit_sha: executed[0], expected_revision: 1, expected_custody_generation: 3 }]);
+    const commit = executed[0]!;
+    expect(git(["rev-parse", `${commit}^{tree}`])).toBe(candidate.tree_sha);
+    expect(git(["rev-list", "--parents", "-n", "1", commit]).split(" ").slice(1)).toEqual([candidate.base_sha, candidate.head_sha]);
+    const raw = spawnSync("git", ["cat-file", "commit", commit], { cwd: tempDir, encoding: "utf8" }).stdout;
+    expect(raw.slice(raw.indexOf("\n\n") + 2)).toBe(candidate.message);
+    expect(result.stdout).toContain(commit);
+    expect(withdrawn).toEqual([]);
+  });
+
+  it("withdraws the request when the merge commit cannot be signed, and never commits unsigned", async () => {
+    const { result, executed, withdrawn } = await landing(landed, [], {
+      GIT_CONFIG_COUNT: "3",
+      GIT_CONFIG_KEY_0: "commit.gpgSign", GIT_CONFIG_VALUE_0: "true",
+      GIT_CONFIG_KEY_1: "gpg.format", GIT_CONFIG_VALUE_1: "ssh",
+      GIT_CONFIG_KEY_2: "user.signingkey", GIT_CONFIG_VALUE_2: path.join(homeDir, "missing-key"),
+    });
+    expect(result.status).not.toBe(0);
+    expect(result.stderr).toContain("git commit-tree -S could not make the merge commit");
+    expect(executed).toEqual([]);
+    expect(withdrawn).toEqual([expect.objectContaining({ expected_revision: 1, expected_custody_generation: 3 })]);
+  });
+
+  it("withdraws the request when Mandible refuses the commit", async () => {
+    const { result, executed, withdrawn } = await landing(() => ({ status: 422, body: { error: "merge commit does not match the candidate" } }));
+    expect(result.status).not.toBe(0);
+    expect(executed).toHaveLength(1);
+    expect(withdrawn).toHaveLength(1);
+    expect(result.stderr).toContain("merge commit does not match the candidate");
+  });
+
+  it("leaves the request pending for approval when the target became protected", async () => {
+    const { result, withdrawn } = await landing(() => ({ status: 409, body: { error: "main is protected", code: "approval_required" } }));
+    expect(result.status, result.stderr).toBe(0);
+    expect(withdrawn).toEqual([]);
+    expect(result.stdout).toContain("Awaiting approval");
+  });
+
+  it("only submits when approval is asked for", async () => {
+    const { result, submitted, executed, withdrawn } = await landing(landed, ["--approval"]);
+    expect(result.status, result.stderr).toBe(0);
+    expect(submitted[0]).toMatchObject({ approval_required: true });
+    expect(executed).toEqual([]);
+    expect(withdrawn).toEqual([]);
   });
 });
