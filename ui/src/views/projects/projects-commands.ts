@@ -31,19 +31,18 @@ export function branchCommands({ repoId, branch, base, actions, copy }: {
   ];
 }
 
-/** The project dialogs that Rename and Remove open. */
-export type ProjectDialogKind = 'rename' | 'remove';
+/** The project dialogs that Rename, Protected branches and Remove open. */
+export type ProjectDialogKind = 'rename' | 'protect' | 'remove';
 
 /** What can be done to a project, wherever it is offered: its sidebar heading and its overview header. */
-export type ProjectCommands = Record<'push' | 'rename' | 'exclude' | 'rescan' | 'remove', MandibleCommand>;
+export type ProjectCommands = Record<'push' | 'rename' | 'protect' | 'exclude' | 'rescan' | 'remove', MandibleCommand>;
 
-/** A project's commands; Rename and Remove run the caller's dialog or confirmation. */
-export function projectCommands({ repo, instance, actions, rename, remove }: {
+/** A project's commands; Rename, Protected branches and Remove open the caller's dialog. */
+export function projectCommands({ repo, instance, actions, openDialog }: {
   repo: Repo;
   instance: InstanceInfo | null;
   actions: ProjectsActions;
-  rename(): void;
-  remove(): void;
+  openDialog(dialog: ProjectDialogKind): void;
 }): ProjectCommands {
   const title = repoTitle(repo);
   const path = `/api/repos/${encodeURIComponent(repo.id)}`;
@@ -61,7 +60,12 @@ export function projectCommands({ repo, instance, actions, rename, remove }: {
     rename: {
       id: `projects.rename:${repo.id}`, title: 'Rename', label: `Rename ${title}`,
       ...state('PUT', path, { name: title }),
-      run: rename,
+      run: () => openDialog('rename'),
+    },
+    protect: {
+      id: `projects.protect:${repo.id}`, title: 'Protected branches', label: `Protected branches of ${title}`,
+      ...state('PUT', `/api/projects/${encodeURIComponent(repo.id)}/protected-branches`, { branches: [] }),
+      run: () => openDialog('protect'),
     },
     exclude: {
       id: `projects.exclude:${repo.id}`, title: include, label: `${include} ${title}`,
@@ -76,7 +80,7 @@ export function projectCommands({ repo, instance, actions, rename, remove }: {
     remove: {
       id: `projects.remove:${repo.id}`, title: 'Remove', label: `Remove ${title}`,
       ...state('DELETE', path),
-      run: remove,
+      run: () => openDialog('remove'),
     },
   };
 }

@@ -74,7 +74,6 @@ import {
 } from '../auth-preferences';
 import {
   createOrderedSettingSave,
-  normalizeProtectedBranches,
   normalizeQuietHours,
   shouldFlushPendingSettingWrite,
   shouldPersistSettingValue,
@@ -151,7 +150,6 @@ const SETTINGS_SECTIONS = {
   shortcuts: { id: 'settings-shortcuts', title: 'Keyboard shortcuts' },
   auth: { id: APPROVAL_SETTINGS_SECTION, title: 'Approvals' },
   authHooks: { id: 'settings-auth-hooks', title: 'Approval Hooks' },
-  versionControl: { id: 'settings-version-control', title: 'Version Control' },
   maintenance: { id: 'settings-maintenance', title: 'Maintenance' },
   backup: { id: 'settings-backup', title: 'Backup' },
 } as const;
@@ -1462,27 +1460,18 @@ export function SettingsView(props: SettingsViewProps): JSX.Element {
   });
   // Preview accepts these copied-setting writes but deliberately skips the host export.
   const exportRunsOnSave = instance?.role !== 'preview';
-  const [protectedBranches, setProtectedBranches] = useState('');
   const [quietHours, setQuietHours] = useState('');
   const [issueDefaultFilter, setIssueDefaultFilter] = useState('status:open');
   const [saving, setSaving] = useState<string | null>(null);
   const [feedback, setFeedback] = useState<FeedbackState>(null);
   const issueFilterInitialized = useRef(false);
   const feedbackTimer = useRef<number | null>(null);
-  const initialized = useRef(false);
   const quietInitialized = useRef(false);
   const viewRef = useRef<HTMLDivElement | null>(null);
   const [activeSection, setActiveSection] = useState<string | null>(null);
   const [searchQuery, setSearchQuery] = useState('');
   const [searchMatches, setSearchMatches] = useState(0);
   const desktopShell = isDesktopShell();
-
-  useEffect(() => {
-    if (typeof settings.protected_branches === 'string' && !initialized.current) {
-      setProtectedBranches(settings.protected_branches);
-      initialized.current = true;
-    }
-  }, [settings.protected_branches]);
 
   useEffect(() => {
     if (typeof settings.quiet_hours === 'string' && !quietInitialized.current) {
@@ -1509,24 +1498,6 @@ export function SettingsView(props: SettingsViewProps): JSX.Element {
     normalizeIssueDefaultFilter,
     issueFilterInitialized.current,
   );
-  // The protected-branch list is what the approval gate covers, so a change is a
-  // signed action. It is saved only on an explicit click, because the Touch ID
-  // sheet must follow the operator's click and appear at no other time.
-  const [protectedBranchesSaveState, setProtectedBranchesSaveState] = useState<{ saving: boolean; error: string | null }>({ saving: false, error: null });
-  const normalizedProtectedBranches = normalizeProtectedBranches(protectedBranches);
-  const protectedBranchesChanged = normalizedProtectedBranches != null
-    && normalizedProtectedBranches !== (normalizeProtectedBranches(settings.protected_branches ?? '') ?? '');
-  const saveProtectedBranches = useCallback(async () => {
-    if (normalizedProtectedBranches == null) return;
-    setProtectedBranchesSaveState({ saving: true, error: null });
-    try {
-      await saveSetting('protected_branches', normalizedProtectedBranches);
-      setProtectedBranchesSaveState({ saving: false, error: null });
-    } catch (err) {
-      setProtectedBranchesSaveState({ saving: false, error: err instanceof Error ? err.message : 'Failed to save' });
-    }
-  }, [normalizedProtectedBranches, saveSetting]);
-
   const showFeedback = useCallback((state: FeedbackState) => {
     if (feedbackTimer.current != null) window.clearTimeout(feedbackTimer.current);
     setFeedback(state);
@@ -2021,41 +1992,6 @@ export function SettingsView(props: SettingsViewProps): JSX.Element {
           <AuthHooksPanel
             instance={instance}
           />
-        </div>
-      </SettingsSectionShell>,
-
-      <SettingsSectionShell key={SETTINGS_SECTIONS.versionControl.id} section={SETTINGS_SECTIONS.versionControl}>
-        <SettingsSectionHeader
-          section={SETTINGS_SECTIONS.versionControl}
-          description="Comma-separated branch names that only signed merges may move. They are pinned in the Projects tab and used as the baseline for ahead/behind counts. Changing the list is a signed action."
-        />
-        <div className="settings-view__field" data-settings-searchable data-settings-search-text="protected branches pinned Projects tab baseline counts">
-          <input
-            type="text"
-            className="settings-view__input"
-            value={protectedBranches}
-            onChange={(e) => {
-              initialized.current = true;
-              setProtectedBranches((e.target as HTMLInputElement).value);
-            }}
-            placeholder="main, develop"
-            aria-label="Protected branches"
-            aria-invalid={protectedBranchesSaveState.error != null || normalizedProtectedBranches == null}
-          />
-          <button
-            type="button"
-            className="btn btn--sm"
-            onClick={() => void saveProtectedBranches()}
-            disabled={!protectedBranchesChanged || protectedBranchesSaveState.saving}
-            title="Asks for Touch ID."
-          >
-            Save
-          </button>
-          {protectedBranchesSaveState.saving && <span className="settings-view__text-desc" role="status">Waiting for Touch ID</span>}
-          {protectedBranchesSaveState.error && <DetailPaneNotice severity="error" density="compact">{protectedBranchesSaveState.error}</DetailPaneNotice>}
-          {!protectedBranchesSaveState.error && normalizeProtectedBranches(protectedBranches) == null && (
-            <span className="settings-view__warning" role="status">Complete each branch name between commas.</span>
-          )}
         </div>
       </SettingsSectionShell>,
 
