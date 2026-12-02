@@ -1,19 +1,6 @@
 import type { Db } from "./db.js";
 import { notifyProtectionInputsChanged } from "./protection-inputs.js";
 
-/**
- * Issue c98cd80 — a branch is protected exactly when its project lists it.
- * Every checkout of the project inherits the set; a new project has none.
- */
-export const PROJECT_PROTECTED_BRANCHES_SCHEMA_SQL: readonly string[] = [
-  `CREATE TABLE project_protected_branches (
-        project_id TEXT NOT NULL REFERENCES ledger_projects(id) ON DELETE RESTRICT,
-        branch     TEXT NOT NULL CHECK(length(branch) > 0),
-        created_at INTEGER NOT NULL,
-        PRIMARY KEY (project_id, branch)
-      )`,
-];
-
 interface Reader {
   prepare(sql: string): { all(...params: unknown[]): unknown[] };
 }

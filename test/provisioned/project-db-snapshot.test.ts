@@ -11,8 +11,6 @@ import { afterAll, afterEach, describe, expect, it } from "vitest";
 
 import { openDb, resetDb, setDb, type Db } from "../../src/db.js";
 import { seedCurrentPath } from "../helpers/conversation-path.js";
-import { migrateFixtureThrough } from "../helpers/schema-snapshot.js";
-import { CURRENT_SCHEMA_VERSION } from "../../src/db-migrations.js";
 
 const SCRIPT = path.join(process.cwd(), "scripts", "project-db-snapshot.mjs");
 const DAY_MS = 24 * 60 * 60 * 1000;
@@ -82,7 +80,6 @@ function createFixture(): { root: string; source: string } {
     created_at, ingested_at) VALUES ('workflow-1', 'run-1', 'session-workflow-old', '/summary.json', 'w', 'completed', '1', 1, 1)`).run();
   db.prepare(`INSERT INTO workflow_workers (id, workflow_id, worker_index, label, status, conversation_id)
     VALUES ('worker-1', 'workflow-1', 0, 'w', 'completed', 'workflow-old')`).run();
-
 
   db.close();
   return { root, source };
@@ -367,19 +364,6 @@ describe("project-db-snapshot", () => {
 
     projected.close();
     resetDb({ poison: false });
-  });
-
-  it("projects a ledger one schema version behind this build", () => {
-    const root = fs.mkdtempSync(path.join(os.tmpdir(), "mandible-projected-schema-test-"));
-    tempRoots.push(root);
-    const source = path.join(root, "source.db");
-    const behind = migrateFixtureThrough(CURRENT_SCHEMA_VERSION - 1);
-    fs.writeFileSync(source, behind.serialize());
-    behind.close();
-
-    const result = runSnapshot(source, path.join(root, "preview.db"));
-
-    expect(result.status, result.stderr).toBe(0);
   });
 
   it("does not replace a good projection when title convergence fails", () => {

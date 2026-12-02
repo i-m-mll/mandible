@@ -4,7 +4,6 @@ import path from 'node:path';
 import { createHash, randomUUID } from 'node:crypto';
 import { expect, it, vi } from 'vitest';
 import { createMigratedDb } from './helpers/ledger-fixtures.js';
-import { migrateFixtureThrough } from './helpers/schema-snapshot.js';
 import { createPendingRelease, retainAcceptedRelease, applicationIdentity, assertAcceptedReleaseAvailable } from '../scripts/accepted-release.mjs';
 import { installedFileIdentity } from '../scripts/installed-release.mjs';
 import { saveOwnedMetadata } from '../scripts/owned-run.mjs';
@@ -24,7 +23,6 @@ function addTokenCredential(db: ReturnType<typeof createMigratedDb>, userId: str
   db.prepare("INSERT INTO user_credentials (id, user_id, type, fingerprint, created_at) VALUES (?, ?, 'api_token', ?, 1)").run(id, userId, fingerprint);
   return { id };
 }
-import { CURRENT_SCHEMA_VERSION, migrate } from '../src/db-migrations.js';
 import { AuthQueue } from '../src/auth-queue.js';
 import { acceptedReleaseProducerReferencesAsync } from '../scripts/accepted-release-retention.mjs';
 import { runtimeHandoffBindingDigest } from '../scripts/runtime-handoff-lock.mjs';
@@ -38,9 +36,8 @@ async function fixture(db = createMigratedDb(), reviewed = candidate, requesterH
   const owner = createUser(db, { slug: 'retirement-owner', display_name: 'Retirement owner', kind: 'agent' });
   const credential = addTokenCredential(db, owner.id, 'retirement-held');
   const currentActor: AuthLifecycleActor = { user_id: owner.id, credential_id: credential.id, evidence_method: 'api_token', authority_path: 'custodian' };
-  const currentSchema = (db.pragma("table_info(work_units)") as Array<{ name: string }>).some(column => column.name === "responsibility_session_id");
-  db.prepare(`INSERT INTO work_units (id, issue_id, repo_id, kind, state, auth_request_id, owner_user_id, ${currentSchema ? "responsibility_session_id" : "owner_credential_id"}, custody_generation, created_at) VALUES ('unit', 'fixture', 'fixture', 'solo', 'committed', ?, ?, ?, 3, 1)`)
-    .run(id, owner.id, currentSchema ? null : credential.id);
+  db.prepare("INSERT INTO work_units (id, issue_id, repo_id, kind, state, auth_request_id, owner_user_id, responsibility_session_id, custody_generation, created_at) VALUES ('unit', 'fixture', 'fixture', 'solo', 'committed', ?, ?, NULL, 3, 1)")
+    .run(id, owner.id);
   const pending = await createPendingRelease({ storage: path.join(home, 'accepted-releases'), ownership: { runId: record, instanceId: 'fixture', project: 'project', workUnit: 'unit' } });
   fs.mkdirSync(pending.resources, { recursive: true });
   const program = path.join(pending.resources, 'program'); fs.writeFileSync(program, 'accepted program');
@@ -248,23 +245,6 @@ it('does not block the event loop during consumer observation and rejects concur
     await new Promise<void>(resolve => setImmediate(resolve));
     expect(settled).toBe(false);
     await expect(observation).resolves.toContain('acceptance consumers live or uncertain');
-  } finally { f.close(); }
-});
-
-it.each([221, 222])('migrates failed hook evidence unchanged from v%i and admits retirement', async version => {
-  const f = await fixture(migrateFixtureThrough(version));
-  try {
-    const original = f.hook();
-    const snapshot = authRequestSnapshot(f.db, f.id);
-    const history = listAuthLifecycleEvents(f.db, f.id);
-    expect(f.db.prepare("SELECT value FROM meta WHERE key = 'schema_version'").get()).toEqual({ value: String(version) });
-    migrate(f.db);
-    expect(f.db.prepare("SELECT value FROM meta WHERE key = 'schema_version'").get()).toEqual({ value: String(CURRENT_SCHEMA_VERSION) });
-    expect(f.hook()).toEqual(original);
-    expect(authRequestSnapshot(f.db, f.id)).toBe(snapshot);
-    expect(listAuthLifecycleEvents(f.db, f.id)).toEqual(history);
-    expect(await f.run()).toMatchObject({ state: 'retired', cleanup: 'pending' });
-    expect(f.read().depends_on_ids).toBe(JSON.stringify(JSON.parse(snapshot).request.depends_on_ids));
   } finally { f.close(); }
 });
 

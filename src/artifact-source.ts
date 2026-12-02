@@ -94,13 +94,12 @@ export function planArtifactSourceMove(db: Db, input: ArtifactSourceMoveInput): 
   movePlans.set(plan, {db, frozen: JSON.stringify(plan)});
   return { ok: true, value: plan };
 }
-const SOURCE_MOVE_HISTORY_COLUMNS_V184 = [
+const SOURCE_MOVE_HISTORY_COLUMNS = [
   'id', 'artifact_id', 'previous_source_json', 'source_json', 'previous_revision', 'revision', 'actor', 'created_at',
+  'request_origin_json',
 ] as const;
-export type ArtifactSourceMoveHistoryShape = 'v184' | 'current';
 
-export function commitArtifactSourceMove(db: Db, plan: ArtifactSourceMovePlan, now = Date.now(),
-  historyShape: ArtifactSourceMoveHistoryShape = 'current'): ArtifactLifecycleResult<ArtifactSourceState> {
+export function commitArtifactSourceMove(db: Db, plan: ArtifactSourceMovePlan, now = Date.now()): ArtifactLifecycleResult<ArtifactSourceState> {
   const issued = movePlans.get(plan);
   if (!issued || issued.db !== db || issued.frozen !== JSON.stringify(plan)) return artifactFailure('stale_plan', 'Source move plan is not an unchanged issued plan');
   try {
@@ -112,14 +111,13 @@ export function commitArtifactSourceMove(db: Db, plan: ArtifactSourceMovePlan, n
       if (!state.reconciliation_reason && state.source && sourceKey(state.source) === sourceKey(plan.source)) return { ok: true, value: state };
       db.prepare('UPDATE artifact_source SET source_json=?, revision=revision+1, reconciliation_reason=NULL, updated_at=? WHERE artifact_id=?')
         .run(sourceKey(plan.source), now, plan.artifact_id);
-      const columns = historyShape === 'v184' ? SOURCE_MOVE_HISTORY_COLUMNS_V184
-        : [...SOURCE_MOVE_HISTORY_COLUMNS_V184, 'request_origin_json'] as const;
+      const columns = SOURCE_MOVE_HISTORY_COLUMNS;
       const row = {
         id: crypto.randomUUID(), artifact_id: plan.artifact_id,
         previous_source_json: plan.previous_source ? sourceKey(plan.previous_source) : null,
         source_json: sourceKey(plan.source), previous_revision: plan.expected_revision,
         revision: plan.expected_revision + 1, actor: plan.actor, created_at: now,
-        request_origin_json: historyShape === 'current' ? requestOriginJson() : null,
+        request_origin_json: requestOriginJson(),
       };
       db.prepare(`INSERT INTO artifact_source_move (${columns.join(',')}) VALUES (${columns.map(() => '?').join(',')})`)
         .run(...columns.map(column => row[column]));

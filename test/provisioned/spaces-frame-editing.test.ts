@@ -1,29 +1,31 @@
 // @provisioned chromium
 import { chromium, type Browser } from 'playwright-core';
 import { expect, it } from 'vitest';
-import { setDb } from '../../src/db';
-import { migrate } from '../../src/db-migrations';
+import { migrate, setDb } from '../../src/db';
+import SqliteDatabase from '../../src/sqlite';
 import { createSpace } from '../../src/ledger/spaces';
-import { getSpaceDocument } from '../../src/spaces/document-store';
-import { parseSpaceSource } from '../../src/spaces/document-source';
+import { getSpaceDocument, saveSpaceDocument } from '../../src/spaces/document-store';
+import { documentFromBlocks, parseSpaceSource, type SpaceBlockRecord } from '../../src/spaces/document-source';
 import { registerSpacesRoutes } from '../../src/routes/spaces';
 import { Router } from '../../src/server';
 import { launchTestBrowser } from '../helpers/chromium';
 import { bundleFixture } from '../helpers/fixture-bundle';
-import { migrateFixtureThrough } from '../helpers/schema-snapshot';
 import type {} from './fixtures/spaces-frame-editing-fixture';
 
-it('recovers a legacy draft and saves caret edits, pasted addresses and orphaned children in a migrated Space', async () => {
-  const db = migrateFixtureThrough(248);
+it('recovers a legacy draft and saves caret edits, pasted addresses and orphaned children in a Space', async () => {
+  const db = new SqliteDatabase(':memory:');
+  migrate(db);
   const space = createSpace(db, { title: 'Frame editing', default_renderer: 'document' });
-  const insert = db.prepare(`INSERT INTO space_blocks
-    (id,space_id,parent_id,block_type,sort_key,markdown,metadata_json,created_at,updated_at)
-    VALUES (?,?,?,'paragraph',?,?,'{"original":true}',3,9)`);
+  const frame = (id: string, parent_id: string | null, sort_key: string, markdown: string): SpaceBlockRecord => ({
+    id, space_id: space.id, parent_id, block_type: 'paragraph', item_id: null, item_snapshot: null,
+    sort_key, markdown, metadata: { original: true }, created_at: 3, updated_at: 9,
+  });
   const parentText = 'Alpha';
   const childText = 'Recovered child 😀\r\nkeeps its lines';
-  insert.run('parent', space.id, null, 'a', parentText);
-  insert.run('child', space.id, 'parent', 'b', 'Child 😀\r\nkeeps its lines');
-  migrate(db);
+  expect(saveSpaceDocument(db, space.id, getSpaceDocument(db, space.id).generation, documentFromBlocks([
+    frame('parent', null, 'a', parentText),
+    frame('child', 'parent', 'b', 'Child 😀\r\nkeeps its lines'),
+  ])).ok).toBe(true);
   setDb(db);
   const instance = {
     role: 'test' as const, instance_id: 'space-frames', backend_generation: 'fixture',

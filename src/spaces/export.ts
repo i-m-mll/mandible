@@ -10,7 +10,7 @@ import { isLocalBlockId, type SpaceBlockRecord } from "./document-source.js";
 import { exportDocument, type DocBlock, type DocTree } from "./serialize.js";
 // --- doc tree assembly -------------------------------------------------------
 
-export function spaceDocTree(space: Space, storedBlocks: SpaceBlockRecord[]): DocTree {
+function spaceDocTree(space: Space, storedBlocks: SpaceBlockRecord[]): DocTree {
   const used = new Set(storedBlocks.map(block => block.id));
   const ids = new Map<string, string>();
   for (const [index, block] of storedBlocks.entries()) {
@@ -192,7 +192,6 @@ export function exportUntrackedCopy(
   }
   return { path: input.destPath, bytes: Buffer.byteLength(docText, "utf8"), content_sha256: contentSha, warning };
 }
-
 
 function isInsideRepoUntracked(repoRoot: string, destPath: string): boolean {
   const rel = path.relative(path.resolve(repoRoot), path.resolve(destPath));
