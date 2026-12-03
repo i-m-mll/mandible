@@ -104,16 +104,16 @@ function storedWarnings(text: string | null): string[] {
 export function latestCandidateAcceptances(db: Db, requestIds: string[]): Map<string, CandidateAcceptanceRecord> {
   if (requestIds.length === 0) return new Map();
   const rows = db.prepare(`
-    SELECT auth_request_id, pin_sha, tree_sha, base_sha, head_sha, status, started_at, finished_at, error, phases_json, warnings_json
+    SELECT request_id, pin_sha, tree_sha, base_sha, head_sha, status, started_at, finished_at, error, phases_json, warnings_json
     FROM (
-      SELECT auth_request_id, pin_sha, tree_sha, base_sha, head_sha, status, started_at, finished_at, error,
+      SELECT request_id, pin_sha, tree_sha, base_sha, head_sha, status, started_at, finished_at, error,
         CASE WHEN json_valid(result_json) THEN json_extract(result_json, '$.phases') END AS phases_json,
         CASE WHEN json_valid(result_json) THEN json_extract(result_json, '$.warnings') END AS warnings_json,
-        ROW_NUMBER() OVER (PARTITION BY auth_request_id ORDER BY started_at DESC, rowid DESC) AS rank
-      FROM auth_candidate_acceptances WHERE auth_request_id IN (${requestIds.map(() => "?").join(", ")})
+        ROW_NUMBER() OVER (PARTITION BY request_id ORDER BY started_at DESC, rowid DESC) AS rank
+      FROM request_candidate_acceptances WHERE request_id IN (${requestIds.map(() => "?").join(", ")})
     ) WHERE rank = 1
-  `).all(...requestIds) as Array<Omit<CandidateAcceptanceRecord, "phases" | "warnings"> & { auth_request_id: string; phases_json: string | null; warnings_json: string | null }>;
-  return new Map(rows.map(({ auth_request_id, phases_json, warnings_json, ...record }) => [auth_request_id,
+  `).all(...requestIds) as Array<Omit<CandidateAcceptanceRecord, "phases" | "warnings"> & { request_id: string; phases_json: string | null; warnings_json: string | null }>;
+  return new Map(rows.map(({ request_id, phases_json, warnings_json, ...record }) => [request_id,
     { ...record, phases: storedPhases(phases_json), warnings: storedWarnings(warnings_json) }]));
 }
 
@@ -179,7 +179,7 @@ export class CandidateAcceptanceRuns {
 
   /** Fail the rows a previous daemon left running; a restart interrupted them. */
   start(): void {
-    this.db.prepare("UPDATE auth_candidate_acceptances SET status = 'failed', finished_at = ?, error = ? WHERE status = 'running'")
+    this.db.prepare("UPDATE request_candidate_acceptances SET status = 'failed', finished_at = ?, error = ? WHERE status = 'running'")
       .run(this.now(), CANDIDATE_ACCEPTANCE_INTERRUPTED);
   }
 
@@ -204,7 +204,7 @@ export class CandidateAcceptanceRuns {
     const previous = active.phases.get(event.name);
     const startedAt = event.status === "running" || !previous ? this.now() - (event.elapsed_ms ?? 0) : previous.started_at;
     active.phases.set(event.name, { status: event.status, started_at: startedAt, elapsed_ms: event.elapsed_ms });
-    getDaemonLogger()("info", "auth_candidate_acceptance_phase", { subsystem: "auth", auth_request_id: requestId,
+    getDaemonLogger()("info", "request_candidate_acceptance_phase", { subsystem: "request", request_id: requestId,
       phase: event.name, status: event.status, elapsed_ms: event.elapsed_ms, expected_ms: ACCEPTANCE_STAGES[event.name as AcceptancePhaseName]?.expectedMs ?? null });
     this.changed(requestId);
   }
@@ -239,7 +239,7 @@ export class CandidateAcceptanceRuns {
 
   private schedule(requestId: string): void {
     this.chain = this.chain.then(() => this.next(requestId)).catch((error: unknown) => {
-      getDaemonLogger()("error", "auth_candidate_acceptance_crashed", { subsystem: "auth", auth_request_id: requestId, error: String(error) });
+      getDaemonLogger()("error", "request_candidate_acceptance_crashed", { subsystem: "request", request_id: requestId, error: String(error) });
     });
   }
 
@@ -274,7 +274,7 @@ export class CandidateAcceptanceRuns {
     const recordId = randomUUID();
     const startedAt = this.now();
     this.db.prepare(
-      `INSERT INTO auth_candidate_acceptances (id, auth_request_id, pin_sha, tree_sha, base_sha, head_sha, status, started_at)
+      `INSERT INTO request_candidate_acceptances (id, request_id, pin_sha, tree_sha, base_sha, head_sha, status, started_at)
        VALUES (?, ?, ?, ?, ?, ?, 'running', ?)`,
     ).run(recordId, requestId, candidate.pin_sha, candidate.tree_sha, candidate.base_sha, candidate.head_sha, startedAt);
     const controller = new AbortController();
@@ -307,7 +307,7 @@ export class CandidateAcceptanceRuns {
       outcome = { status: 'failed', result: null, error: failureText('environment', `The acceptance result could not be stored: ${error instanceof Error ? error.message : String(error)}`) };
     }
     const close = this.db.prepare(
-      "UPDATE auth_candidate_acceptances SET status = ?, finished_at = ?, result_json = ?, error = ? WHERE id = ? AND status = 'running'",
+      "UPDATE request_candidate_acceptances SET status = ?, finished_at = ?, result_json = ?, error = ? WHERE id = ? AND status = 'running'",
     );
     let closed: boolean;
     try {
@@ -316,7 +316,7 @@ export class CandidateAcceptanceRuns {
         // The receipt selection and lifecycle revision commit with the verdict.
         // A replay of an already terminal row must not revise the request.
         if (changed && outcome.status === 'passed') finalize?.(recordId);
-        if (changed) this.db.prepare("UPDATE auth_candidate_acceptances SET finished_at = ? WHERE id = ?").run(this.now(), recordId);
+        if (changed) this.db.prepare("UPDATE request_candidate_acceptances SET finished_at = ? WHERE id = ?").run(this.now(), recordId);
         return changed;
       })();
     } catch (error) {

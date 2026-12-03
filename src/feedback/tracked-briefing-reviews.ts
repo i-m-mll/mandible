@@ -1,15 +1,15 @@
-import { authDependencies } from "../auth-dependency.js";
-import { decodeAuthDependencies, parseChangeReport } from "../auth-request-row.js";
+import { requestDependencies } from "../request-dependency.js";
+import { decodeRequestDependencies, parseChangeReport } from "../request-row.js";
 import type {
   TrackedBriefingMatch, TrackedBriefingPath, TrackedBriefingProposal, TrackedBriefingReference, TrackedBriefingReviewGroup,
 } from "../contracts.js";
 import type { Db } from "../db.js";
 import { shortRef } from "../entity-refs.js";
 import { resolveProjectRef } from "../ledger/project-registry.js";
-import type { AuthRequest } from "../types.js";
+import type { MandibleRequest } from "../types.js";
 import { hydrateTrackedBriefingDocuments, trackedBriefingReader, type StoredTrackedBriefingDocument } from "./tracked-briefing-files.js";
 
-type RequestInventory = Pick<AuthRequest, "repo" | "target_repo_root" | "type" | "change_report">;
+type RequestInventory = Pick<MandibleRequest, "repo" | "target_repo_root" | "type" | "change_report">;
 
 function requestProjectId(db: Db, request: RequestInventory): string | null {
   if (request.target_repo_root) {
@@ -48,15 +48,15 @@ function matchMembers(members: readonly TrackedBriefingPath[], changed: NonNulla
 export function trackedBriefingProposals(db: Db, members: readonly TrackedBriefingPath[]): TrackedBriefingProposal[] {
   if (!members.length) return [];
   const rows = db.prepare(`SELECT id, title, repo, target_repo_root, type, depends_on_id, depends_on_ids,
-      change_report_json, frozen_change_report_json FROM auth_requests
+      change_report_json, frozen_change_report_json FROM requests
     WHERE type = 'merge' AND status = 'pending' AND expires_at > ?
       AND COALESCE(frozen_change_report_json, change_report_json) IS NOT NULL
-    ORDER BY created_at, id`).all(Date.now()) as Array<Record<string, unknown> & Pick<AuthRequest, "id" | "title" | "type" | "repo" | "target_repo_root">>;
+    ORDER BY created_at, id`).all(Date.now()) as Array<Record<string, unknown> & Pick<MandibleRequest, "id" | "title" | "type" | "repo" | "target_repo_root">>;
   const requests = rows.map(row => ({ ...row,
-    depends_on_ids: decodeAuthDependencies(row),
+    depends_on_ids: decodeRequestDependencies(row),
     change_report: parseChangeReport(row.frozen_change_report_json) ?? parseChangeReport(row.change_report_json),
   }));
-  const dependencies = authDependencies(db, [...new Set(requests.flatMap(request => request.depends_on_ids))]);
+  const dependencies = requestDependencies(db, [...new Set(requests.flatMap(request => request.depends_on_ids))]);
   const projectKey = db.prepare("SELECT project_key FROM ledger_projects WHERE id = ?");
   return requests.flatMap(request => {
     const changed = inventory(db, request);
@@ -64,7 +64,7 @@ export function trackedBriefingProposals(db: Db, members: readonly TrackedBriefi
     const matched = matchMembers(members, changed);
     const fileIndexes = new Set(matched.flatMap(member => member.file_indexes));
     return matched.length ? [{
-      request_id: request.id, request_ref: shortRef(db, "auth_request", request.id), title: request.title,
+      request_id: request.id, request_ref: shortRef(db, "request", request.id), title: request.title,
       project_id: changed.projectId, members: matched,
       project_key: (projectKey.get(changed.projectId) as { project_key: string }).project_key,
       files: [...fileIndexes].map(index => {

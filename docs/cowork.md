@@ -31,7 +31,7 @@ bash "${MANDIBLE_CLI_DIR}/issue.sh" triage --repo /mounted/repo --json --limit 2
 bash "${MANDIBLE_CLI_DIR}/conversations.sh" list --json --limit 20
 bash "${MANDIBLE_CLI_DIR}/conversations.sh" blocks <session-id> --json
 bash "${MANDIBLE_CLI_DIR}/issue.sh" new -t "Title" -m "Rendered Markdown body" --label feature
-bash "${MANDIBLE_CLI_DIR}/auth-request.sh" feature/name --title "Merge feature/name" --issue abc1234
+bash "${MANDIBLE_CLI_DIR}/request.sh" feature/name --title "Merge feature/name" --issue abc1234
 ```
 
 Run commands from the target repository cwd when repo inference matters. If the
@@ -66,14 +66,14 @@ that have only the spool mount and no usable CLI copy.
 - Request submission is allowed through file-RPC, but approval and merge
   execution remain user actions in Mandible.
 - Do not blind-retry writes after a timeout or nonzero exit. Verify first with
-  `issue report`, `comment show`, `auth list`, or an artifact lookup.
+  `issue report`, `comment show`, `request list`, or an artifact lookup.
 - Issue bodies and comments must be rendered Markdown with real newline
   characters, not literal `\n` escapes.
 
 ## Approval Boundaries
 
 The file transport allows issue, artifact, conversation-index, repo-listing,
-daemon-indexed log, and auth-submission routes needed for agent coordination.
+daemon-indexed log, and request-submission routes needed for agent coordination.
 It denies approval, merge, admin, and configuration routes. A Cowork session may
 prepare or submit a request only after the branch exists with host-side
 commits; the user still approves with their normal Mandible workflow.

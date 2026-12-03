@@ -6,37 +6,37 @@ import fs from "node:fs";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
-import { AuthQueue } from "../src/auth-queue.js";
+import { RequestQueue } from "../src/request-queue.js";
 import { setDb, type Db } from "../src/db.js";
 import { triageLandedOpen } from "../src/landed-issues.js";
 import { createOutcomeReporter } from "../src/notices/report.js";
 import { LedgerOpenChildrenError, LedgerStore } from "../src/ledger/store.js";
 import { registerWorkUnitRoutes } from "../src/routes/work-units.js";
-import { authRequestSnapshot } from "../src/auth-request-snapshot.js";
-import type { AuthLifecycleActor, AuthRequestActionInput, AuthRequestInput } from "../src/types.js";
+import { requestSnapshot } from "../src/request-snapshot.js";
+import type { RequestLifecycleActor, RequestActionInput, RequestInput } from "../src/types.js";
 import { getOperator, setupOperator } from "../src/users/store.js";
 import { authenticatedTestRouter } from "./helpers/authenticated-router.js";
 import {
-  AUTH_MERGE_REVIEW, approveFixtureRequest, awaitFixtureResolution, commitOnBranch, createAuthCheckRepo, createNoopHookManager,
+  REQUEST_MERGE_REVIEW, approveFixtureRequest, awaitFixtureResolution, commitOnBranch, createRequestCheckRepo, createNoopHookManager,
   createLedgerProject, createMigratedDb, git, publishFixtureExecution, recordPassingCandidateAcceptance, registerWorkRepo, waitForStatus,
-} from "./helpers/auth-queue-fixtures.js";
+} from "./helpers/request-queue-fixtures.js";
 import { fixtureOperatorSigning, operatorCaller } from "./helpers/operator-signing-fixtures.js";
 import { createLedgerIssue, SYSTEM_ACTOR } from "./helpers/ledger-fixtures.js";
-import { linkAuthRequestToLedgerIssue } from "../src/ledger/operational-links.js";
+import { linkRequestToLedgerIssue } from "../src/ledger/operational-links.js";
 
 let db: Db;
 let repo: string;
 let projectId: string;
 let store: LedgerStore;
-let queue: AuthQueue;
+let queue: RequestQueue;
 
 beforeEach(() => {
   db = createMigratedDb();
-  repo = fs.realpathSync(createAuthCheckRepo());
+  repo = fs.realpathSync(createRequestCheckRepo());
   projectId = createLedgerProject(db, repo).project.id;
   registerWorkRepo(db, repo);
   store = new LedgerStore(db);
-  queue = new AuthQueue({ db, executor: async (options) => publishFixtureExecution(queue, options) });
+  queue = new RequestQueue({ db, executor: async (options) => publishFixtureExecution(queue, options) });
 });
 
 afterEach(async () => {
@@ -70,14 +70,14 @@ async function land(requestId: string) {
   await queue.drainFinalizers();
 }
 
-function submit(head: string, patch: Partial<AuthRequestInput> = {}) {
-  return queue.submit({ ...AUTH_MERGE_REVIEW, type: "merge", title: `Merge ${head}`,
+function submit(head: string, patch: Partial<RequestInput> = {}) {
+  return queue.submit({ ...REQUEST_MERGE_REVIEW, type: "merge", title: `Merge ${head}`,
     command: `mandible auth merge ${head} --into main`, repo: path.basename(repo), cwd: repo, target_repo_root: repo,
     base_branch: "main", head_branch: head, merge_head_sha: git(repo, ["rev-parse", head]), execution_mode: "daemon",
     ...patch });
 }
 
-async function editDecisions<T>(requestId: string, edit: (actor: AuthLifecycleActor, revision: number, generation: number) => Promise<T>): Promise<T> {
+async function editDecisions<T>(requestId: string, edit: (actor: RequestLifecycleActor, revision: number, generation: number) => Promise<T>): Promise<T> {
   const request = (await queue.getRequest(requestId))!;
   const actor = { user_id: request.requested_by_user_id!, evidence_method: "api_token" };
   return edit(actor, queue.lifecycleRevision(requestId)!, queue.requestResponsibility(request).custody_generation);
@@ -97,7 +97,7 @@ const closures = (requestId: string) => queue.listActions(requestId).filter((act
   .map((action) => [action.target_issue_ref, action.payload.when_released === true, action.state]);
 
 const resolvesLinks = (requestId: string) => db.prepare(
-  "SELECT issue_id FROM ledger_auth_issue_links WHERE auth_request_id = ? AND link_type = 'resolves'").all(requestId);
+  "SELECT issue_id FROM ledger_request_issue_links WHERE request_id = ? AND link_type = 'resolves'").all(requestId);
 
 const leftOpen = (requestId: string) => createOutcomeReporter(db)(requestId)!.left_open.map((entry) => entry.issue);
 
@@ -130,7 +130,7 @@ describe("landed issue accounting", () => {
     unit("wu-kept", partial, "feature/kept");
     db.prepare("UPDATE work_units SET owner_user_id = ?, custody_generation = 1 WHERE id = 'wu-kept'").run(operator.id);
 
-    const request = await queue.submit({ ...AUTH_MERGE_REVIEW, type: "merge", title: "Merge feature/kept",
+    const request = await queue.submit({ ...REQUEST_MERGE_REVIEW, type: "merge", title: "Merge feature/kept",
       command: "mandible auth merge feature/kept --into main", repo: path.basename(repo), cwd: repo, target_repo_root: repo,
       base_branch: "main", head_branch: "feature/kept", merge_head_sha: git(repo, ["rev-parse", "feature/kept"]), execution_mode: "daemon",
       require_delivery_custody: true, actions: [keepOpen(partial, "Needs a production measurement")] }, operator.id);
@@ -203,7 +203,7 @@ describe("landed issue accounting", () => {
       }
       const request = await submit("feature/one", { issue_closures: [split.short_id], actions: [{ kind: "issue_close", target_issue_ref: split.short_id, payload: {} }] });
       // The CLI once also sent --closes-issue refs as legacy `issues`, which linked the request as resolving the issue.
-      linkAuthRequestToLedgerIssue(db, { auth_request_id: request.id, issue_ref: split.id, link_type: "resolves" });
+      linkRequestToLedgerIssue(db, { request_id: request.id, issue_ref: split.id, link_type: "resolves" });
 
       await land(request.id);
       expect(closures(request.id)).toEqual([[split.short_id, true, "skipped_held"]]);
@@ -226,13 +226,13 @@ describe("landed issue accounting", () => {
         commitOnBranch(repo, "feature/two", { "two.txt": "two\n" });
         unit("wu-two", done, "feature/two");
         const holder = await submit("feature/two", { issue_closures: [done.short_id] });
-        db.prepare("UPDATE work_units SET auth_request_id = ? WHERE id = 'wu-two'").run(holder.id);
+        db.prepare("UPDATE work_units SET request_id = ? WHERE id = 'wu-two'").run(holder.id);
         // With its branch gone only custody marks the unit as the holder's work.
         git(repo, ["branch", "-D", "feature/two"]);
 
         await land(request.id);
-        expect(db.prepare("SELECT state, landed_commit, auth_request_id FROM work_units WHERE id = 'wu-two'").get())
-          .toEqual({ state: "committed", landed_commit: null, auth_request_id: holder.id });
+        expect(db.prepare("SELECT state, landed_commit, request_id FROM work_units WHERE id = 'wu-two'").get())
+          .toEqual({ state: "committed", landed_commit: null, request_id: holder.id });
       });
 
       it("leaves a unit in another repository committed", async () => {
@@ -320,7 +320,7 @@ describe("landed issue accounting", () => {
       let withheld = true;
       hooks.convergence = () => ({ state: withheld ? "pending" : "complete", hooks: [] });
       hooks.listRuns = () => [];
-      queue = new AuthQueue({ db, hookManager: hooks, executor: async (options) => publishFixtureExecution(queue, options) });
+      queue = new RequestQueue({ db, hookManager: hooks, executor: async (options) => publishFixtureExecution(queue, options) });
       const multi = twoRepositoryIssue();
       const request = await submit("feature/multi");
 
@@ -339,7 +339,7 @@ describe("landed issue accounting", () => {
       const hooks = createNoopHookManager();
       hooks.convergence = () => ({ state: withheld ? "pending" : "complete", hooks: [] });
       hooks.listRuns = () => [];
-      queue = new AuthQueue({ db, hookManager: hooks, executor: async (options) => publishFixtureExecution(queue, options) });
+      queue = new RequestQueue({ db, hookManager: hooks, executor: async (options) => publishFixtureExecution(queue, options) });
       const umbrella = issue("Umbrella", "done");
       const lanes = [issue("Lane one", "done"), issue("Lane two", "done")];
       commitOnBranch(repo, "integration/lanes", { "lanes.txt": "lanes\n" });
@@ -531,8 +531,8 @@ describe("landed issue accounting", () => {
     const request = await submit("feature/edit", { issue_closures: [partial.short_id] });
     recordPassingCandidateAcceptance(db, request.id);
     const candidate = () => db.prepare(`SELECT merge_head_sha, merge_preflight_base_sha, merge_candidate_tree_sha, merge_candidate_pin_sha
-      FROM auth_requests WHERE id = ?`).get(request.id);
-    const acceptances = () => db.prepare("SELECT * FROM auth_candidate_acceptances WHERE auth_request_id = ?").all(request.id);
+      FROM requests WHERE id = ?`).get(request.id);
+    const acceptances = () => db.prepare("SELECT * FROM request_candidate_acceptances WHERE request_id = ?").all(request.id);
     const [before, acceptedBefore, reviewed] = [candidate(), acceptances(), queue.lifecycleRevision(request.id)!];
 
     await editDecisions(request.id, (actor, revision, generation) =>
@@ -562,7 +562,7 @@ describe("landed issue accounting", () => {
     unit("wu-undecided", partial, "feature/undecided");
     const request = await submit("feature/undecided", { actions: [keepOpen(partial, "Needs a measurement")] });
     const keep = queue.listActions(request.id).find((action) => action.kind === "issue_keep_open")!;
-    const snapshot = () => authRequestSnapshot(db, request.id);
+    const snapshot = () => requestSnapshot(db, request.id);
     const [before, revision] = [snapshot(), queue.lifecycleRevision(request.id)];
 
     await expect(editDecisions(request.id, (actor, expected, generation) => queue.deleteAction(request.id, keep.id, actor, expected, generation)))
@@ -571,13 +571,13 @@ describe("landed issue accounting", () => {
     expect(queue.lifecycleRevision(request.id)).toBe(revision);
   });
 
-  it("auth check reports an undecided landed issue as refused, and with its deciding flag the accounting submission stores", async () => {
+  it("request check reports an undecided landed issue as refused, and with its deciding flag the accounting submission stores", async () => {
     const partial = issue("Partly delivered", "blocked");
     const finished = issue("Finished", "done");
     commitOnBranch(repo, "feature/check", { "check.txt": "check\n" });
     unit("wu-partial", partial, "feature/check");
     unit("wu-finished", finished, "feature/check");
-    const preview = async (actions: AuthRequestActionInput[]) => {
+    const preview = async (actions: RequestActionInput[]) => {
       const input = { repo: path.basename(repo), base_branch: "main", head_branch: "feature/check", cwd: repo };
       return queue.previewIssueAccounting(input, await queue.checkMergeIndependence(input), actions);
     };
@@ -604,13 +604,13 @@ describe("landed issue accounting", () => {
     const onMain = git(repo, ["rev-parse", "main"]);
     const requestId = "11111111-0000-4000-8000-000000000000";
     const unprotectedRequestId = "22222222-0000-4000-8000-000000000000";
-    const completedInto = (id: string, base: string) => db.prepare(`INSERT INTO auth_requests (id, type, command, title, status, output, base_branch, created_at, updated_at, expires_at)
+    const completedInto = (id: string, base: string) => db.prepare(`INSERT INTO requests (id, type, command, title, status, output, base_branch, created_at, updated_at, expires_at)
       VALUES (?, 'merge', 'true', 'Fixture', 'completed', '', ?, 1, 1, 1)`).run(id, base);
     completedInto(requestId, "main");
     completedInto(unprotectedRequestId, "release");
-    const resolved = (id: string, of: { id: string }, landed: string | null, authRequestId: string | null = null) =>
-      db.prepare(`INSERT INTO work_units (id, issue_id, ledger_issue_id, repo_id, branch, kind, state, landed_commit, auth_request_id, created_at)
-        VALUES (?, ?, ?, ?, NULL, 'solo', 'resolved', ?, ?, 1)`).run(id, of.id, of.id, path.basename(repo), landed, authRequestId);
+    const resolved = (id: string, of: { id: string }, landed: string | null, requestId: string | null = null) =>
+      db.prepare(`INSERT INTO work_units (id, issue_id, ledger_issue_id, repo_id, branch, kind, state, landed_commit, request_id, created_at)
+        VALUES (?, ?, ?, ?, NULL, 'solo', 'resolved', ?, ?, 1)`).run(id, of.id, of.id, path.basename(repo), landed, requestId);
 
     const byRequest = issue("Merged by request", "done");
     resolved("wu-request", byRequest, null, requestId);

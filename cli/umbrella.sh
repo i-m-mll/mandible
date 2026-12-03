@@ -35,8 +35,8 @@ print_status_response() {
       "delegation_manifest: \(if .delegation_manifest then (.delegation_manifest | mandible_display_id) else "-" end)",
       "operation: \(.operation.kind // "-")",
       "created_edges: \((.operation.created_child_refs // []) | length)",
-      "pending_auth: \((.auth_queue.pending_requests // []) | length)",
-      "active_auth: \((.auth_queue.active_requests // []) | length)",
+      "pending_request: \((.request_queue.pending_requests // []) | length)",
+      "active_request: \((.request_queue.active_requests // []) | length)",
       ([(.children // [])[] | select(.status == "open" and .remainder != null)] as $kept
         | if ($kept | length) > 0 then "kept_open:", ($kept[] | "  \(.short_id) \(.title): \(.remainder.text)") else empty end),
       ([(.children // [])[] | select(.status == "open" and ((.open_children // []) | length) > 0)] as $held

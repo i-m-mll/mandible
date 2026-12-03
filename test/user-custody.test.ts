@@ -1,17 +1,17 @@
 // @vitest-environment node
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { AuthQueue } from "../src/auth-queue.js";
-import { appendAuthLifecycleEvent } from "../src/auth-lifecycle.js";
+import { RequestQueue } from "../src/request-queue.js";
+import { appendRequestLifecycleEvent } from "../src/request-lifecycle.js";
 import { ClientAuthzError } from "../src/client-auth/authz.js";
 import { setDb, type Db } from "../src/db.js";
 import { inlineLedgerReader } from "../src/ledger-reads/index.js";
 import { createOutcomeReporter } from "../src/notices/report.js";
 import { custodyGate, responsibilityActor, type ResponsibilityActor } from "../src/responsibility.js";
-import { registerAuthRoutes } from "../src/routes/auth.js";
+import { registerRequestRoutes } from "../src/routes/request.js";
 import { PRODUCTION_EFFECTS } from "../src/security/effect-policy.js";
 import { Router, type RequestLike, type ResolvedClientIdentity } from "../src/server.js";
 import { createUser, getOperator } from "../src/users/store.js";
-import { AUTH_COMMAND_REVIEW, createLedgerIssue, createLedgerProject, createMigratedDb, createNoopHookManager } from "./helpers/auth-queue-fixtures.js";
+import { REQUEST_COMMAND_REVIEW, createLedgerIssue, createLedgerProject, createMigratedDb, createNoopHookManager } from "./helpers/request-queue-fixtures.js";
 
 const HOLDER = { provider: "claude" as const, agent_id: "holder", session_id: "holder" };
 const HOLDER_REF = "agent:claude:holder:holder";
@@ -67,7 +67,7 @@ describe("custody gate", () => {
 });
 
 describe("the user acting on an agent-held approval request", () => {
-  let queue: AuthQueue;
+  let queue: RequestQueue;
   let router: Router;
   let repo: string;
   beforeEach(() => {
@@ -76,13 +76,13 @@ describe("the user acting on an agent-held approval request", () => {
       guard();
       return { outcome: "pending", reason: "Observing the running installation." };
     } } as unknown as ReturnType<typeof createNoopHookManager>;
-    queue = new AuthQueue({ db, hookManager, backgroundMaintenance: false, outcomeReporter: createOutcomeReporter(db) });
+    queue = new RequestQueue({ db, hookManager, backgroundMaintenance: false, outcomeReporter: createOutcomeReporter(db) });
     router = new Router({ clientAuth: { authenticate: () => identity("api_token"), mode: () => "strict", recordUnattributedWrite: () => undefined } });
-    registerAuthRoutes(router, queue, inlineLedgerReader(() => db));
+    registerRequestRoutes(router, queue, inlineLedgerReader(() => db));
   });
   afterEach(async () => { await queue.dispose(); });
 
-  const submit = () => queue.submit({ ...AUTH_COMMAND_REVIEW, type: "command", command: "printf reviewed", title: "Held request", repo,
+  const submit = () => queue.submit({ ...REQUEST_COMMAND_REVIEW, type: "command", command: "printf reviewed", title: "Held request", repo,
     session_id: HOLDER_REF, requester_evidence_method: "session_claim" }, operator.id);
   const preconditions = (id: string) => ({ expected_revision: queue.lifecycleRevision(id),
     expected_custody_generation: queue.requestResponsibility(queue.getRequestExact(id)!).custody_generation });
@@ -92,13 +92,13 @@ describe("the user acting on an agent-held approval request", () => {
   it("recovers a handoff whose bound work unit an agent holds, leaving its holder and generation unchanged", async () => {
     const request = await submit();
     const agent = createUser(db, { slug: "delivery-agent", display_name: "Agent", kind: "agent" });
-    db.prepare(`INSERT INTO work_units (id, issue_id, repo_id, branch, state, created_at, auth_request_id, owner_user_id,
+    db.prepare(`INSERT INTO work_units (id, issue_id, repo_id, branch, state, created_at, request_id, owner_user_id,
       responsibility_session_id, custody_generation) VALUES ('held-unit', 'i1', ?, 'feature/held', 'committed', 1, ?, ?, ?, 3)`)
       .run(repo, request.id, agent.id, HOLDER_REF);
-    db.prepare("UPDATE auth_requests SET custody_work_unit_id = 'held-unit', type = 'commit', status = 'completed', exit_code = 0 WHERE id = ?").run(request.id);
+    db.prepare("UPDATE requests SET custody_work_unit_id = 'held-unit', type = 'commit', status = 'completed', exit_code = 0 WHERE id = ?").run(request.id);
     const unit = () => db.prepare("SELECT owner_user_id, responsibility_session_id, custody_generation FROM work_units WHERE id = 'held-unit'").get();
     const before = unit();
-    const url = `/api/auth/request/${request.id}/retry-convergence`;
+    const url = `/api/requests/${request.id}/retry-convergence`;
 
     const other = await router.invoke({ method: "POST", url, ambient_identity: OTHER, body: { mode: "verify-current" } });
     expect(other).toMatchObject({ status: 403, body: { code: "custody_required" } });
@@ -111,7 +111,7 @@ describe("the user acting on an agent-held approval request", () => {
   it("withdraws it over the holder, who keeps custody, is named in the reply, and is told", async () => {
     const request = await submit();
     const held = responsibility(request.id);
-    const url = `/api/auth/request/${request.id}/withdraw`;
+    const url = `/api/requests/${request.id}/withdraw`;
     const other = await router.invoke({ method: "POST", url, ambient_identity: OTHER, body: { reason: "Not mine", ...preconditions(request.id) } });
     expect(other).toMatchObject({ status: 403, body: { code: "custody_required" } });
 
@@ -126,13 +126,13 @@ describe("the user acting on an agent-held approval request", () => {
   it("raises the holder's notice when the user revises it without a status change", async () => {
     const request = await submit();
     const issue = createLedgerIssue(db, repo, "revise");
-    db.prepare("UPDATE auth_requests SET status = 'failed', exit_code = 1 WHERE id = ?").run(request.id);
-    appendAuthLifecycleEvent(db, { requestId: request.id, eventType: "failed", priorStatus: "pending", nextStatus: "failed", occurredAt: Date.now() });
+    db.prepare("UPDATE requests SET status = 'failed', exit_code = 1 WHERE id = ?").run(request.id);
+    appendRequestLifecycleEvent(db, { requestId: request.id, eventType: "failed", priorStatus: "pending", nextStatus: "failed", occurredAt: Date.now() });
     queue.raiseNotice(request.id, { kind: "transition", actor: null });
     queue.notices!.delivered(queue.notices!.collect({ provider: "claude", session_id: "holder" }).map(notice => notice.id));
     expect(owed("holder")).toEqual([]);
 
-    const added = await router.invoke({ method: "POST", url: `/api/auth/request/${request.id}/actions`, body: {
+    const added = await router.invoke({ method: "POST", url: `/api/requests/${request.id}/actions`, body: {
       kind: "comment_add", target_issue_ref: issue.short_id, payload: { body: "Follow up" }, ...preconditions(request.id) } });
     expect(added).toMatchObject({ status: 201, body: { custody_passed_over: { session_id: HOLDER_REF } } });
     expect(responsibility(request.id).owner_user_id).toBe(operator.id);

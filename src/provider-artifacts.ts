@@ -77,7 +77,7 @@ const ARTIFACT_ROOT_SETTING = "artifact_root";
 const MODE_ENTITY_TYPES: Record<GraphMode, string[] | null> = {
   activity: null,
   issue: ["issue", "curated_topic"],
-  work: ["repo", "issue", "work_unit", "session", "auth_request", "branch", "commit"],
+  work: ["repo", "issue", "work_unit", "session", "request", "branch", "commit"],
   provenance: null,
   "provider-lineage": [
     "provider",
@@ -759,8 +759,8 @@ function defaultActionsForType(type: string, nodeId: string): GraphAction[] {
   if (type === "session") {
     return [{ id: "open-session", label: "Open Session", kind: "navigate", target: nodeId }];
   }
-  if (type === "auth_request") {
-    return [{ id: "open-auth", label: "Open Auth", kind: "navigate", target: nodeId }];
+  if (type === "request") {
+    return [{ id: "open-request", label: "Open Request", kind: "navigate", target: nodeId }];
   }
   if (type === "artifact") {
     return [
@@ -771,7 +771,7 @@ function defaultActionsForType(type: string, nodeId: string): GraphAction[] {
   if (type === "run" || type === "analysis") {
     return [
       { id: "open-node", label: "Open", kind: "preview", target: nodeId },
-      { id: "request-compute", label: "Request Compute", kind: "auth_request", target: nodeId, requires_auth: true },
+      { id: "request-compute", label: "Request Compute", kind: "request", target: nodeId, requires_request: true },
     ];
   }
   return [{ id: "inspect", label: "Inspect", kind: "preview", target: nodeId }];
@@ -805,7 +805,7 @@ function actionsFromCapabilities(providerId: string, capabilities: JsonRecord): 
         label: titleFromIdentifier(id),
         kind,
         target: `provider:${providerId}`,
-        requires_auth: requiresReview,
+        requires_request: requiresReview,
         description: asString(capability.description),
       };
     });

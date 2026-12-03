@@ -3,7 +3,7 @@ import { issueRouteHref } from '../../resource-refs';
 import { DetailPaneFooter } from '../../components/shared/DetailPaneFooter';
 import { GroupedReferenceList, ReferenceRow } from '../../components/shared/GroupedReferenceList';
 import { IssueReferenceRow } from '../../components/shared/IssuePill';
-import { authState, issueState, sessionState } from '../../components/shared/status';
+import { requestState, issueState, sessionState } from '../../components/shared/status';
 import type { BranchLinks } from './projects-links';
 
 /** The footer of a branch with work units: their issues, approval requests and sessions. Null without any. */
@@ -20,10 +20,10 @@ export function branchFooter(links: BranchLinks | null): { content: JSX.Element;
       )),
     },
     {
-      key: 'auth', title: 'Merge requests',
-      rows: links.auth_requests.map((request) => {
+      key: 'request', title: 'Merge requests',
+      rows: links.requests.map((request) => {
         const id = shortRouteId(request.id);
-        return <ReferenceRow key={request.id} reference={<IssueReferenceRow href={entityHref('request', id)} label={id} title={request.title} state={authState(request.status, request.type)} />} />;
+        return <ReferenceRow key={request.id} reference={<IssueReferenceRow href={entityHref('request', id)} label={id} title={request.title} state={requestState(request.status, request.type)} />} />;
       }),
     },
     {

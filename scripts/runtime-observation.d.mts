@@ -30,7 +30,7 @@ export interface RuntimeTerminalReceipt {
 export function runtimeProcessChanged(expected: RuntimeProcessIdentity | null | undefined, current: RuntimeProcessIdentity | null): boolean;
 export function decodeObservationError(text: string): RuntimeObservationError | null;
 export function runtimeObservationAcceptance(run: {
-  id: string; auth_request_id: string; hook_id: string; command_digest: string; state: string; output: string;
+  id: string; request_id: string; hook_id: string; command_digest: string; state: string; output: string;
 } | null | undefined, journal: {
   binding: { executionId: string; requestId: string; hookId: string; commandDigest: string };
   bindingDigest: string;

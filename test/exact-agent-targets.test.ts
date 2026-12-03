@@ -16,7 +16,7 @@ import { recordConversationParent, linkWaitingChildren } from "../src/conversati
 import { ConversationControlStore } from "../src/conversation-control/store.js";
 import { summarizeSessionKey } from "../src/session-summary.js";
 import { getOperator } from "../src/users/store.js";
-import { createMigratedDb, createLedgerProject, createLedgerIssue } from "./helpers/auth-queue-fixtures.js";
+import { createMigratedDb, createLedgerProject, createLedgerIssue } from "./helpers/request-queue-fixtures.js";
 import { seedCurrentPath } from "./helpers/conversation-path.js";
 import { PRODUCTION_EFFECTS } from "../src/security/effect-policy.js";
 

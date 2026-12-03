@@ -11,9 +11,9 @@ export function claudePosterPath(): string {
   return fileURLToPath(new URL(`./claude-poster${extension}`, import.meta.url));
 }
 
-/** The auth line and the user line, as the inbox socket reads them. */
+/** The request line and the user line, as the inbox socket reads them. */
 export function claudeInboxLines(token: string, text: string): string {
-  return `${JSON.stringify({ type: "auth", token })}\n${JSON.stringify({ type: "user", message: { role: "user", content: text } })}\n`;
+  return `${JSON.stringify({ type: "request", token })}\n${JSON.stringify({ type: "user", message: { role: "user", content: text } })}\n`;
 }
 
 /**

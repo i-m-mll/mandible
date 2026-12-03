@@ -54,7 +54,7 @@ describe("project timeline projection", () => {
       root_policy: "coordination_and_explicit",
       statuses: ["open"],
       depth: 1,
-      event_kinds: ["auth_request", "body", "comment", "commit", "issue_state", "label"],
+      event_kinds: ["request", "body", "comment", "commit", "issue_state", "label"],
     });
     expect(projection.time_axis).toEqual({
       start: fixture.issues.rootA.created_at,
@@ -498,7 +498,7 @@ describe("project timeline projection", () => {
     });
     expect(memberIssueIds(closedOnly, "closed-features")).toEqual([
       fixture.issues.closed.id,
-      fixture.issues.authDone.id,
+      fixture.issues.requestDone.id,
     ]);
   });
 
@@ -526,7 +526,7 @@ describe("project timeline projection", () => {
 
   it("joins pages cut by event count or by elapsed time into the unpaged projection", () => {
     const allKinds: ProjectTimelineInput["event_kinds"] = [
-      "auth_request", "backlink", "body", "comment", "commit", "issue_state", "label", "session", "state", "work_unit",
+      "request", "backlink", "body", "comment", "commit", "issue_state", "label", "session", "state", "work_unit",
     ];
     const inputs: ProjectTimelineInput[] = [
       { project_id: fixture.project.id },

@@ -6,7 +6,7 @@ import path from "node:path";
 import { getDb, type Db } from "./db.js";
 import { tableExists } from "./db-introspection.js";
 import { observeRepoIdentities, checkoutRootsForRef } from "./repo-identity.js";
-import { landedCommitOfMerge } from "./auth-signature-verification.js";
+import { landedCommitOfMerge } from "./request-signature-verification.js";
 import { freshSessionAliasResolver } from "./session-liveness.js";
 import type { Logger } from "./types.js";
 import type { WorkUnitSessionResolver } from "./work-unit-utils.js";
@@ -17,14 +17,14 @@ import { listLocalBranches } from "./repo-scanner.js";
  * `none` is a proven absence; `unknown` is a failed lookup. Only `none` may
  * abandon a work unit.
  */
-type AuthPipelineMatch =
+type RequestPipelineMatch =
   | { status: "matched"; id: string; completed: boolean; resolved_at: number | null; landed_commit: string | null }
   | { status: "none" }
   | { status: "unknown" };
 
 function workUnitDecisionState(db: Db, id: string): string {
   const row = db.prepare("SELECT * FROM work_units WHERE id = ?").get(id) as Record<string, unknown> | undefined;
-  return JSON.stringify(row ? ["id", "state", "branch", "repo_id", "created_at", "assigned_session_id", "assignment_target_json", "legacy_assignment_target_json", "worker_provider_session_id", "worker_agent_ref", "execution_identity_json", "auth_request_id", "owner_user_id", "responsibility_session_id", "custody_generation", "resolved_at"].map(key => row[key] ?? null) : null);
+  return JSON.stringify(row ? ["id", "state", "branch", "repo_id", "created_at", "assigned_session_id", "assignment_target_json", "legacy_assignment_target_json", "worker_provider_session_id", "worker_agent_ref", "execution_identity_json", "request_id", "owner_user_id", "responsibility_session_id", "custody_generation", "resolved_at"].map(key => row[key] ?? null) : null);
 }
 
 // Bug: 8a281b3 — periodic reconciler for work unit state consistency.
@@ -154,7 +154,7 @@ export class WorkUnitReconciler {
    */
   private async reconcileAbandonedBranches(): Promise<number> {
     const db = getDb();
-    // Bug: f3dbb3e — skip work units in the auth pipeline (auth_request_id IS NOT NULL).
+    // Bug: f3dbb3e — skip work units in the request pipeline (request_id IS NOT NULL).
     // Their branch may be temporarily missing (just merged and cleaned up).
     const committed = db
       .prepare(
@@ -162,7 +162,7 @@ export class WorkUnitReconciler {
                 wu.assigned_session_id, wu.assignment_target_json, wu.legacy_assignment_target_json, wu.worker_provider_session_id, wu.provider_session_id
            FROM work_units wu
          WHERE wu.state = 'committed' AND wu.branch IS NOT NULL
-           AND wu.auth_request_id IS NULL
+           AND wu.request_id IS NULL
          ORDER BY wu.id`
       )
       .all() as Array<{
@@ -185,7 +185,7 @@ export class WorkUnitReconciler {
       if (await this.branchIsGone(db, row, branchesByRoot)) gone.push(row);
     }
     if (gone.length === 0) return 0;
-    const results = await Promise.allSettled(gone.map(async row => [row.id, await this.matchingAuthPipelineRequest(row)] as const));
+    const results = await Promise.allSettled(gone.map(async row => [row.id, await this.matchingRequestPipelineRequest(row)] as const));
     const failure = results.find((result): result is PromiseRejectedResult => result.status === "rejected");
     if (failure) throw failure.reason;
     const pipelines = new Map(results.map(result => {
@@ -201,12 +201,12 @@ export class WorkUnitReconciler {
     });
 
     const abandonStmt = db.prepare(
-      "UPDATE work_units SET state = 'abandoned' WHERE id = ? AND state = 'committed' AND auth_request_id IS NULL"
+      "UPDATE work_units SET state = 'abandoned' WHERE id = ? AND state = 'committed' AND request_id IS NULL"
     );
     const resolveStmt = db.prepare(
       `UPDATE work_units
        SET state = 'resolved', resolved_at = COALESCE(resolved_at, ?),
-           auth_request_id = COALESCE(auth_request_id, ?), landed_commit = ?
+           request_id = COALESCE(request_id, ?), landed_commit = ?
        WHERE id = ? AND state = 'committed'`
     );
 
@@ -221,23 +221,23 @@ export class WorkUnitReconciler {
         const sessionId = holderOf(row);
         // The same canonical provider-session authority used by parent-role
         // and work-unit reads gets first refusal over this destructive state
-        // transition; once the task stops, ordinary branch/auth proof applies.
+        // transition; once the task stops, ordinary branch/request proof applies.
         // A task whose liveness cannot be established gets the same refusal.
         const liveness = sessionId ? resolve(db, sessionId)?.liveness ?? "unknown"
           : row.assigned_session_id || row.worker_provider_session_id || row.legacy_assignment_target_json ? "unknown" : undefined;
         if (liveness === "live" || liveness === "unknown") continue;
-        // A branch may be deleted by auth-merge before the successful result
+        // A branch may be deleted by request-land before the successful result
         // reaches Stage 2. Keep it committed while a same-repo request is
         // active, or resolve it here once that request proves success.
-        const authRequest = pipeline.match;
-        if (authRequest.status === "unknown") {
+        const request = pipeline.match;
+        if (request.status === "unknown") {
           // No evidence either way. Leave it committed for the next pass
           // rather than abandoning on a failed lookup.
           continue;
         }
-        if (authRequest.status === "matched") {
-          if (authRequest.completed) {
-            mutateWorkUnit(db, row.id, () => resolveStmt.run(authRequest.resolved_at ?? Date.now(), authRequest.id, authRequest.landed_commit, row.id));
+        if (request.status === "matched") {
+          if (request.completed) {
+            mutateWorkUnit(db, row.id, () => resolveStmt.run(request.resolved_at ?? Date.now(), request.id, request.landed_commit, row.id));
           }
           continue;
         }
@@ -288,17 +288,17 @@ export class WorkUnitReconciler {
    * handled by the `tableExists` precondition above the try, so the catch only
    * ever fires on a real failure.
    */
-  private async matchingAuthPipelineRequest(workUnit: {
+  private async matchingRequestPipelineRequest(workUnit: {
     branch: string;
     repo_id: string;
     created_at: number;
-  }): Promise<{ match: AuthPipelineMatch; isCurrent(): boolean }> {
+  }): Promise<{ match: RequestPipelineMatch; isCurrent(): boolean }> {
     const db = getDb();
-    if (!tableExists(db, "auth_requests")) return { match: { status: "none" }, isCurrent: () => !tableExists(db, "auth_requests") };
+    if (!tableExists(db, "requests")) return { match: { status: "none" }, isCurrent: () => !tableExists(db, "requests") };
     try {
       const read = () => db.prepare(
         `SELECT id, repo, cwd, target_repo_root, status, resolved_at, output
-         FROM auth_requests
+         FROM requests
          WHERE type = 'merge' AND head_branch = ? AND created_at >= ?
            AND (
              status IN ('pending', 'approved', 'executing')
@@ -320,7 +320,7 @@ export class WorkUnitReconciler {
         identity.assertCurrent();
         return JSON.stringify(read()) === JSON.stringify(requests);
       };
-      const result = (match: AuthPipelineMatch) => ({ match, isCurrent });
+      const result = (match: RequestPipelineMatch) => ({ match, isCurrent });
       const workUnitKeys = identity.keysForRef(workUnit.repo_id);
       for (const request of requests) {
         const refs = [request.target_repo_root, request.cwd, request.repo].filter(
@@ -341,7 +341,7 @@ export class WorkUnitReconciler {
       return result({ status: "none" });
     } catch (error) {
       this.abort.signal.throwIfAborted();
-      this.logger("error", "work_unit_auth_match_query_failed", {
+      this.logger("error", "work_unit_request_match_query_failed", {
         work_unit_branch: workUnit.branch,
         repo_id: workUnit.repo_id,
         error: error instanceof Error ? error.message : String(error),

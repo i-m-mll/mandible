@@ -426,14 +426,14 @@ function resolveCommentOrdinal(store: LedgerStore, issueId: string, selector: st
 }
 
 function resolveRequestRef(db: Db, refValue: string, ref: string): ResolverResult {
-  const resolved = resolveId(db, "auth_request", refValue.trim(), { allMatches: true });
+  const resolved = resolveId(db, "request", refValue.trim(), { allMatches: true });
   if (!resolved.ok) {
     return resolved.error === "ambiguous"
       ? ambiguous(ref, "request", resolved.matches.length,
         newestMatchRows<MatchRow & { repo: string | null; type: string | null; status: string }>(
-          db, "SELECT id, title, updated_at, repo, type, status FROM auth_requests", resolved.matches),
+          db, "SELECT id, title, updated_at, repo, type, status FROM requests", resolved.matches),
         (row) => ({
-          kind: "request", ref: shortRef(db, "auth_request", row.id), title: row.title, updated_at: row.updated_at,
+          kind: "request", ref: shortRef(db, "request", row.id), title: row.title, updated_at: row.updated_at,
           repo: row.repo?.trim() || null, type: row.type, status: row.status,
         }))
       : notFound(ref, "request", "not_found");
@@ -441,10 +441,10 @@ function resolveRequestRef(db: Db, refValue: string, ref: string): ResolverResul
   const request = db.prepare(
     `SELECT id, type, title, status, repo, target_repo_root, base_branch, head_branch,
             created_at, approved_at, resolved_at, exit_code
-       FROM auth_requests WHERE id = ?`,
+       FROM requests WHERE id = ?`,
   ).get(resolved.id) as Record<string, unknown>;
   const { target_repo_root: _root, ...entity } = request;
-  return { ref, kind: "request", status: "resolved", entity: { ...entity, short_id: shortRef(db, "auth_request", request.id as string) } };
+  return { ref, kind: "request", status: "resolved", entity: { ...entity, short_id: shortRef(db, "request", request.id as string) } };
 }
 
 // A Briefing ref, with or without its `briefing:` prefix, resolves through the
@@ -987,7 +987,7 @@ export function registerSpacesRoutes(router: RouteRegistrar): void {
       emit(SPACE_EVENTS.SPACE_BLOCK_CHANGED,space.id);
       sendJson(res,200,publication);
     } catch(error) { handleExportError(res,error); }
-  }, { operation: { id: "post:/api/spaces/:id/publications/:publication_id/submit", effects: ["ledger:write", "files:production", "process:external", "auth:protected"], requestSchema: null, reportingCategory: "spaces" }, fileRpc: "allow" });
+  }, { operation: { id: "post:/api/spaces/:id/publications/:publication_id/submit", effects: ["ledger:write", "files:production", "process:external", "request:protected"], requestSchema: null, reportingCategory: "spaces" }, fileRpc: "allow" });
   router.post("/api/spaces/documents/import", (req,res)=> {
     try { const db=getDb(),body=bodyRecord(req);
       const destination=optionalString(body,"project_id");

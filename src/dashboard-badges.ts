@@ -9,7 +9,7 @@ import type { Logger } from "./types.js";
 export function readDashboardBadgeCounts(db: Db = getDb()): DashboardBadgeCounts {
   const count = (sql: string) => Number((db.prepare(sql).get() as { count: number }).count);
   return {
-    auth: count("SELECT COUNT(*) AS count FROM auth_requests WHERE status IN ('pending', 'needs_rebase')"),
+    request: count("SELECT COUNT(*) AS count FROM requests WHERE status IN ('pending', 'needs_rebase')"),
     notifications: countUnreadUserNotifications(db),
     projects: count(
       `SELECT COUNT(*) AS count
@@ -34,7 +34,7 @@ export function readDashboardBadgeCounts(db: Db = getDb()): DashboardBadgeCounts
 const COUNT_NEUTRAL_EVENTS: ReadonlySet<MandibleEventType> = new Set<MandibleEventType>([
   DOMAIN_EVENTS.HEARTBEAT,
   DOMAIN_EVENTS.DASHBOARD_BADGES,
-  DOMAIN_EVENTS.AUTH_OUTPUT,
+  DOMAIN_EVENTS.REQUEST_OUTPUT,
   DOMAIN_EVENTS.CONSOLE_STREAM_EVENT,
   DOMAIN_EVENTS.CONSOLE_TELEMETRY,
   DOMAIN_EVENTS.CONVERSATION_NEW,
@@ -48,7 +48,7 @@ const COUNT_NEUTRAL_EVENTS: ReadonlySet<MandibleEventType> = new Set<MandibleEve
 export const DASHBOARD_BADGE_PUSH_DELAY_MS = 500;
 
 function sameCounts(a: DashboardBadgeCounts, b: DashboardBadgeCounts): boolean {
-  return a.auth === b.auth && a.notifications === b.notifications && a.projects === b.projects
+  return a.request === b.request && a.notifications === b.notifications && a.projects === b.projects
     && a.briefing === b.briefing && a.incidents === b.incidents && a.tasks === b.tasks;
 }
 

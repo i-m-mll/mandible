@@ -45,7 +45,7 @@ trap interrupted INT TERM
 # interrupt it at once. Retries stay off: a retry would raise a second sheet.
 (
   MANDIBLE_HTTP_RETRIES=0 MANDIBLE_HTTP_TIMEOUT=75
-  api_send_capture POST /api/auth/commit "$(jq -nc --arg cwd "$checkout" --arg message "$message" '{cwd: $cwd, message: $message}')" "$response_file" > "$status_file"
+  api_send_capture POST /api/requests/commit "$(jq -nc --arg cwd "$checkout" --arg message "$message" '{cwd: $cwd, message: $message}')" "$response_file" > "$status_file"
 ) &
 commit_pid=$!
 wait "$commit_pid" || true

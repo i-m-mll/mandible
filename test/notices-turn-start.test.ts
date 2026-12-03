@@ -4,7 +4,7 @@ import path from "node:path";
 import { randomUUID } from "node:crypto";
 import { afterEach, beforeEach, expect, it } from "vitest";
 import type { HookCallback, Options } from "@anthropic-ai/claude-agent-sdk";
-import { AuthQueue, FINALIZER_STEP_NAMES } from "../src/auth-queue.js";
+import { RequestQueue, FINALIZER_STEP_NAMES } from "../src/request-queue.js";
 import { ClaudeSdkTransport } from "../src/conversation-control/claude-sdk-transport.js";
 import { setDb, type Db } from "../src/db.js";
 import type { BranchKeptReason, NoticeCaller, OutcomeReport, OutcomeStep } from "../src/notices/contract.js";
@@ -17,7 +17,7 @@ import { createManagedReminder, reconcileManagedReminders } from "../src/managed
 import { withRequestOrigin } from "../src/request-origin.js";
 import { SseManager, setSseManager } from "../src/sse.js";
 import { getOperator } from "../src/users/store.js";
-import { AUTH_COMMAND_REVIEW, createLedgerProject, createMigratedDb } from "./helpers/auth-queue-fixtures.js";
+import { REQUEST_COMMAND_REVIEW, createLedgerProject, createMigratedDb } from "./helpers/request-queue-fixtures.js";
 
 const MAIN = { provider: "claude", agent_id: "s1", session_id: "s1" };
 const branch = (name: string, state: OutcomeStep["state"], reason: BranchKeptReason | null): OutcomeStep =>
@@ -52,17 +52,17 @@ More: mandible request show 01234567`);
 });
 
 let db: Db;
-let queue: AuthQueue;
+let queue: RequestQueue;
 let user: NonNullable<ReturnType<typeof getOperator>>;
 let repo: string;
 beforeEach(() => {
   db = createMigratedDb(); setDb(db); user = getOperator(db)!;
   repo = createLedgerProject(db, process.cwd()).project.id;
-  queue = new AuthQueue({ db, outcomeReporter: createOutcomeReporter(db) });
+  queue = new RequestQueue({ db, outcomeReporter: createOutcomeReporter(db) });
 });
 afterEach(async () => { await queue.dispose(); db.close(); });
 
-const submit = (session: string, title = "Reviewed command") => queue.submit({ ...AUTH_COMMAND_REVIEW, type: "command", command: "printf reviewed",
+const submit = (session: string, title = "Reviewed command") => queue.submit({ ...REQUEST_COMMAND_REVIEW, type: "command", command: "printf reviewed",
   title, repo, session_id: session, requester_evidence_method: "session_claim" }, user.id);
 const operator = { user_id: "", evidence_method: "operator" };
 const texts = (provider: "claude" | "codex", session: string) => queue.notices!.collect({ provider, session_id: session }).map((notice) => notice.text);
@@ -101,9 +101,9 @@ it("tells a session nothing about the request it withdrew itself", async () => {
 
 it("raises a second notice when the report changes after delivery, and only then", () => {
   const id = randomUUID();
-  db.prepare(`INSERT INTO auth_requests (id, type, command, title, status, output, created_at, updated_at, expires_at)
+  db.prepare(`INSERT INTO requests (id, type, command, title, status, output, created_at, updated_at, expires_at)
     VALUES (?, 'command', 'true', 'Fixture', 'completed', '', 1, 1, 2)`).run(id);
-  db.prepare(`INSERT INTO auth_hook_executions (id, auth_request_id, hook_id, command, command_digest, required, state, created_at, updated_at)
+  db.prepare(`INSERT INTO request_hook_executions (id, request_id, hook_id, command, command_digest, required, state, created_at, updated_at)
     VALUES (?, ?, 'rebuild', 'true', ?, 1, 'pending', 1, 1)`).run(randomUUID(), id, "0".repeat(64));
   const log = new NoticeLog(db, createOutcomeReporter(db), () => ({ owner_user_id: user.id, responsibility_session_id: "agent:claude:s5:s5", work_unit_id: null }));
   const deliver = () => { const owed = log.collect({ provider: "claude", session_id: "s5" }); log.delivered(owed.map((n) => n.id)); return owed.map((n) => n.text); };
@@ -114,7 +114,7 @@ it("raises a second notice when the report changes after delivery, and only then
   expect(deliver()).toEqual([`Mandible: command request ${id.slice(0, 8)} completed.\nPending (1): rebuild\nMore: mandible request show ${id.slice(0, 8)}`]);
   log.raise(id, { kind: "change" });
   expect(deliver()).toEqual([]);
-  db.prepare("UPDATE auth_hook_executions SET state = 'complete' WHERE auth_request_id = ?").run(id);
+  db.prepare("UPDATE request_hook_executions SET state = 'complete' WHERE request_id = ?").run(id);
   log.raise(id, { kind: "change" });
   log.raise(id, { kind: "change" });
   expect(deliver()).toEqual([`Mandible: command request ${id.slice(0, 8)} completed. All follow-ups done: 1 hook passed.`]);
@@ -131,9 +131,9 @@ it("raises a later notice only for a newly failed or kept step, or the last pend
     const finalizer: Record<string, unknown> = Object.fromEntries(FINALIZER_STEP_NAMES.map((name) => [name, { state: "done", attempts: 1, at: 1 }]));
     finalizer.remove_merged_branches = { state: "done", attempts: 1, at: 1, output: { branches: Object.entries(results)
       .map(([name, entry]) => ({ branch: name, ...entry, worktree_path: null })) } };
-    db.prepare("UPDATE auth_requests SET merge_finalizer_state = ? WHERE id = ?").run(JSON.stringify(finalizer), id);
+    db.prepare("UPDATE requests SET merge_finalizer_state = ? WHERE id = ?").run(JSON.stringify(finalizer), id);
   };
-  db.prepare(`INSERT INTO auth_requests (id, type, command, title, status, output, created_at, updated_at, expires_at)
+  db.prepare(`INSERT INTO requests (id, type, command, title, status, output, created_at, updated_at, expires_at)
     VALUES (?, 'merge', 'true', 'Fixture', 'completed', '', 1, 1, 2)`).run(id);
   write();
   const log = new NoticeLog(db, createOutcomeReporter(db), () => ({ owner_user_id: user.id, responsibility_session_id: "agent:claude:s8:s8", work_unit_id: null }));
@@ -154,10 +154,10 @@ it("raises a later notice only for a newly failed or kept step, or the last pend
   expect(deliver()).toBe(0);
 
   const hook = randomUUID();
-  db.prepare(`INSERT INTO auth_hook_executions (id, auth_request_id, hook_id, command, command_digest, required, state, exit_code, created_at, updated_at)
+  db.prepare(`INSERT INTO request_hook_executions (id, request_id, hook_id, command, command_digest, required, state, exit_code, created_at, updated_at)
     VALUES (?, ?, 'rebuild', 'true', ?, 1, 'failed', 1, 1, 1)`).run(hook, id, "0".repeat(64));
   const hookState = (state: string, exitCode: number | null) => {
-    db.prepare("UPDATE auth_hook_executions SET state = ?, exit_code = ? WHERE id = ?").run(state, exitCode, hook);
+    db.prepare("UPDATE request_hook_executions SET state = ?, exit_code = ? WHERE id = ?").run(state, exitCode, hook);
     log.raise(id, { kind: "change" });
   };
   log.raise(id, { kind: "change" });
@@ -170,7 +170,7 @@ it("raises a later notice only for a newly failed or kept step, or the last pend
 
 it("broadcasts each change to a session notice once it commits, and each once", () => {
   const id = randomUUID();
-  db.prepare(`INSERT INTO auth_requests (id, type, command, title, status, output, created_at, updated_at, expires_at)
+  db.prepare(`INSERT INTO requests (id, type, command, title, status, output, created_at, updated_at, expires_at)
     VALUES (?, 'command', 'true', 'Fixture', 'completed', '', 1, 1, 2)`).run(id);
   const log = new NoticeLog(db, createOutcomeReporter(db), () => ({ owner_user_id: user.id, responsibility_session_id: "agent:claude:s6:s6", work_unit_id: null }));
   const manager = new SseManager();

@@ -12,7 +12,7 @@ import type {
 
 /** The entity a notification's subject opens in the app. */
 export type NotificationTarget =
-  | { kind: "auth_request"; id: string }
+  | { kind: "request"; id: string }
   | { kind: "conversation"; id: string }
   | { kind: "reminder"; id: string };
 
@@ -60,13 +60,13 @@ interface NotificationRow {
   raised_at: number;
   delivered_at: number | null;
   text: string | null;
-  target_auth_request: string | null;
+  target_request: string | null;
   target_conversation: string | null;
 }
 
-const TARGETS = `CASE n.subject_kind WHEN 'auth_request' THEN n.subject_id WHEN 'convergence_failure' THEN alert.auth_request_id END AS target_auth_request,
+const TARGETS = `CASE n.subject_kind WHEN 'request' THEN n.subject_id WHEN 'convergence_failure' THEN alert.request_id END AS target_request,
     CASE n.subject_kind WHEN 'credential_leak' THEN json_extract(leak.data_json, '$.conversation_id') END AS target_conversation`;
-const TARGET_JOINS = `LEFT JOIN auth_hook_alerts alert ON n.subject_kind = 'convergence_failure' AND alert.id = n.subject_id
+const TARGET_JOINS = `LEFT JOIN request_hook_alerts alert ON n.subject_kind = 'convergence_failure' AND alert.id = n.subject_id
   LEFT JOIN webhook_events leak ON n.subject_kind = 'credential_leak' AND leak.id = n.subject_id`;
 
 const RECIPIENT_KEY_SQL = "CASE n.recipient_kind WHEN 'user' THEN 'user' ELSE n.recipient_provider || ':' || n.recipient_id END";
@@ -105,7 +105,7 @@ function recipientNamer(db: Db): (row: NotificationRow) => NotificationRecipient
 }
 
 function target(row: NotificationRow, recipient: NotificationRecipient): NotificationTarget | null {
-  if (row.target_auth_request) return { kind: "auth_request", id: row.target_auth_request };
+  if (row.target_request) return { kind: "request", id: row.target_request };
   if (row.target_conversation) return { kind: "conversation", id: row.target_conversation };
   if (row.subject_kind === "reminder") return { kind: "reminder", id: row.subject_id };
   if (row.subject_kind === "message" && recipient.kind === "session" && recipient.conversation_id) {

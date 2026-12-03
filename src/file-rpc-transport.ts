@@ -399,7 +399,7 @@ function extractBodyRefs(body: unknown): Record<string, string> {
   const record = body as Record<string, unknown>;
   return {
     ...pickString(record, "issue_id"),
-    ...pickString(record, "auth_request_id"),
+    ...pickString(record, "request_id"),
     ...pickString(record, "artifact_id"),
     ...pickString(record, "session_id"),
     ...pickString(record, "repo_id"),

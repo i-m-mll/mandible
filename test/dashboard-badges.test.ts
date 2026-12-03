@@ -15,7 +15,7 @@ describe("dashboard badge aggregate", () => {
   });
 
   afterEach(() => {
-    db.exec("DELETE FROM notifications; DELETE FROM auth_requests; DELETE FROM branches; DELETE FROM work_repos;");
+    db.exec("DELETE FROM notifications; DELETE FROM requests; DELETE FROM branches; DELETE FROM work_repos;");
   });
 
   it("counts only badge-relevant records from cached database state", async () => {
@@ -23,15 +23,15 @@ describe("dashboard badge aggregate", () => {
       `INSERT INTO notifications (id, subject_kind, subject_id, recipient_kind, recipient_provider, recipient_id, responsible_agent_ref, raised_at, delivered_at, text)
        VALUES ('unread', 'reminder', 'r1', 'user', NULL, 'u', NULL, 1, NULL, 'Unread'),
               ('read', 'reminder', 'r2', 'user', NULL, 'u', NULL, 1, 2, 'Read'),
-              ('undelivered', 'auth_request', 'a1', 'session', 'codex', 's', 'codex:s', 1, NULL, 'Undelivered')`,
+              ('undelivered', 'request', 'a1', 'session', 'codex', 's', 'codex:s', 1, NULL, 'Undelivered')`,
     ).run();
     db.prepare(
-      `INSERT INTO auth_requests
+      `INSERT INTO requests
        (id, command, title, status, created_at, updated_at, expires_at, resolved_at)
        VALUES (?, '', ?, 'completed', ?, ?, ?, ?)`,
     ).run("resolved", "Resolved", 1, 1, Date.now() + 60_000, Date.now());
     const queued = db.prepare(
-      `INSERT INTO auth_requests (id, command, title, status, created_at, updated_at, expires_at)
+      `INSERT INTO requests (id, command, title, status, created_at, updated_at, expires_at)
        VALUES (?, '', ?, ?, 1, 1, ?)`,
     );
     for (const status of ["pending", "needs_rebase", "approved"]) queued.run(status, status, status, Date.now() + 60_000);
@@ -45,7 +45,7 @@ describe("dashboard badge aggregate", () => {
     ).run();
 
     expect(readDashboardBadgeCounts(db)).toEqual({
-      auth: 2,
+      request: 2,
       notifications: 1,
       projects: 1,
       briefing: 0,
@@ -95,7 +95,7 @@ describe("dashboard badge publisher", () => {
       observe: (observer: (type: MandibleEventType) => void) => { observers.push(observer); return () => undefined; },
       broadcast: (event: { data: unknown }) => { pushed.push(event.data); },
     };
-    let counts: DashboardBadgeCounts = { auth: 1, notifications: 0, projects: 0, briefing: 0, incidents: 0, tasks: 0 };
+    let counts: DashboardBadgeCounts = { request: 1, notifications: 0, projects: 0, briefing: 0, incidents: 0, tasks: 0 };
     const read = vi.fn(() => counts);
     attachDashboardBadgePublisher(sse as never, read, () => undefined);
     const emit = (type: MandibleEventType) => observers.forEach((observer) => observer(type));
@@ -105,7 +105,7 @@ describe("dashboard badge publisher", () => {
     vi.advanceTimersByTime(1_000);
     expect(read).not.toHaveBeenCalled();
 
-    for (let i = 0; i < 20; i++) emit(DOMAIN_EVENTS.AUTH_NEW);
+    for (let i = 0; i < 20; i++) emit(DOMAIN_EVENTS.REQUEST_NEW);
     vi.advanceTimersByTime(499);
     expect(read).not.toHaveBeenCalled();
     vi.advanceTimersByTime(1);
@@ -117,13 +117,13 @@ describe("dashboard badge publisher", () => {
     expect(read).toHaveBeenCalledTimes(2);
     expect(pushed).toHaveLength(1);
 
-    counts = { ...counts, auth: 0 };
-    emit(DOMAIN_EVENTS.AUTH_RESOLVED);
+    counts = { ...counts, request: 0 };
+    emit(DOMAIN_EVENTS.REQUEST_RESOLVED);
     vi.advanceTimersByTime(500);
-    expect(pushed).toEqual([{ ...counts, auth: 1 }, counts]);
+    expect(pushed).toEqual([{ ...counts, request: 1 }, counts]);
 
     clients = 0;
-    emit(DOMAIN_EVENTS.AUTH_NEW);
+    emit(DOMAIN_EVENTS.REQUEST_NEW);
     vi.advanceTimersByTime(500);
     expect(read).toHaveBeenCalledTimes(3);
   });

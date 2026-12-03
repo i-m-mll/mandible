@@ -29,7 +29,7 @@
   font-size: calc(14px + var(--chrome-text-increment, 0px));
 }
 
-.auth-card {
+.request-card {
   background: var(--bg-card);
   padding: 18px;
   border-radius: 16px;

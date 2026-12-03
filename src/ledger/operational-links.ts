@@ -170,40 +170,40 @@ export function linkWorkUnitToLedgerIssue(
   return { ok: true, issue_id: resolved.issue_id, project_id: resolved.project_id };
 }
 
-export function linkAuthRequestToLedgerIssue(
+export function linkRequestToLedgerIssue(
   db: Db,
-  input: { auth_request_id: string; issue_ref: string; repo_ref?: string | null; link_type?: string } & LinkOptions,
+  input: { request_id: string; issue_ref: string; repo_ref?: string | null; link_type?: string } & LinkOptions,
 ): OperationalLinkResult {
-  if (!ledgerOperationalLinksAvailable(db) || !tableExists(db, "ledger_auth_issue_links")) {
-    return { ok: false, error: "unavailable", source_table: "auth_requests", source_id: input.auth_request_id };
+  if (!ledgerOperationalLinksAvailable(db) || !tableExists(db, "ledger_request_issue_links")) {
+    return { ok: false, error: "unavailable", source_table: "requests", source_id: input.request_id };
   }
   const resolved = resolveOperationalIssueRef(db, input.issue_ref, input.repo_ref);
   if (!resolved.ok) {
-    return linkError("auth_requests", input.auth_request_id, input.issue_ref, input.repo_ref ?? "", resolved);
+    return linkError("requests", input.request_id, input.issue_ref, input.repo_ref ?? "", resolved);
   }
   const now = input.now ?? Date.now();
   const linkType = input.link_type ?? "references";
   db.prepare(
-    `INSERT INTO ledger_auth_issue_links (
-      auth_request_id, issue_id, link_type, source, created_at, metadata_json
+    `INSERT INTO ledger_request_issue_links (
+      request_id, issue_id, link_type, source, created_at, metadata_json
     ) VALUES (?, ?, ?, ?, ?, ?)
-    ON CONFLICT(auth_request_id, issue_id, link_type) DO UPDATE SET
+    ON CONFLICT(request_id, issue_id, link_type) DO UPDATE SET
       metadata_json = excluded.metadata_json`,
   ).run(
-    input.auth_request_id,
+    input.request_id,
     resolved.issue_id,
     linkType,
-    input.source ?? "auth_queue",
+    input.source ?? "request_queue",
     now,
     JSON.stringify({ legacy_issue_id: input.issue_ref, repo_id: input.repo_ref ?? "", ...(input.metadata ?? {}) }),
   );
   maybeRecordLinkEvent(db, input.recordEvent, {
-    entity_type: "auth_request",
-    entity_id: input.auth_request_id,
-    event_type: "auth_request.issue_linked",
-    source: "auth_queue",
+    entity_type: "request",
+    entity_id: input.request_id,
+    event_type: "request.issue_linked",
+    source: "request_queue",
     project_id: resolved.project_id,
-    payload: { auth_request_id: input.auth_request_id, issue_id: resolved.issue_id, link_type: linkType },
+    payload: { request_id: input.request_id, issue_id: resolved.issue_id, link_type: linkType },
   }, input.actor);
   return { ok: true, issue_id: resolved.issue_id, project_id: resolved.project_id };
 }
@@ -232,7 +232,7 @@ export function linkCommitToLedgerIssue(
     resolved.project_id,
     resolved.issue_id,
     linkType,
-    input.source ?? "auth_queue",
+    input.source ?? "request_queue",
     now,
     JSON.stringify({ legacy_issue_id: input.issue_ref, repo_id: input.repo_ref, ...(input.metadata ?? {}) }),
   );
@@ -240,17 +240,17 @@ export function linkCommitToLedgerIssue(
     entity_type: "commit",
     entity_id: input.commit_sha,
     event_type: "commit.issue_linked",
-    source: "auth_queue",
+    source: "request_queue",
     project_id: resolved.project_id,
     payload: { commit_sha: input.commit_sha, issue_id: resolved.issue_id, link_type: linkType },
   }, input.actor);
   return { ok: true, issue_id: resolved.issue_id, project_id: resolved.project_id };
 }
 
-export function syncAuthRequestLedgerLinks(
+export function syncRequestLedgerLinks(
   db: Db,
   input: {
-    auth_request_id: string;
+    request_id: string;
     repo_ref?: string | null;
     issue_references?: string[] | null;
     issue_closures?: string[] | null;
@@ -262,16 +262,16 @@ export function syncAuthRequestLedgerLinks(
     actor?: LedgerActorInput;
   },
 ): OperationalLinkResult[] {
-  return Array.from(authRequestLedgerLinks(db, input));
+  return Array.from(requestLedgerLinks(db, input));
 }
 
-function* authRequestLedgerLinks(
+function* requestLedgerLinks(
   db: Db,
-  input: Parameters<typeof syncAuthRequestLedgerLinks>[1],
+  input: Parameters<typeof syncRequestLedgerLinks>[1],
   guard: () => void = () => {},
 ): Generator<OperationalLinkResult> {
   const refs = new Map<string, "references" | "resolves">();
-  const actionIssueClosures = authRequestActionIssueCloseRefs(db, input.auth_request_id);
+  const actionIssueClosures = requestActionIssueCloseRefs(db, input.request_id);
   for (const ref of input.issue_references ?? []) refs.set(ref, "references");
   for (const ref of storedIssueClosures(input)) refs.set(ref, "resolves");
   for (const ref of actionIssueClosures) refs.set(ref, "resolves");
@@ -279,22 +279,22 @@ function* authRequestLedgerLinks(
 
   for (const [ref, linkType] of refs) {
     guard();
-    yield linkAuthRequestToLedgerIssue(db, {
-      auth_request_id: input.auth_request_id,
+    yield linkRequestToLedgerIssue(db, {
+      request_id: input.request_id,
       issue_ref: ref,
       repo_ref: input.repo_ref,
       link_type: linkType,
-      metadata: { source_fields: sourceFieldsForAuthRef(ref, { ...input, action_issue_closures: actionIssueClosures }) },
+      metadata: { source_fields: sourceFieldsForRequestRef(ref, { ...input, action_issue_closures: actionIssueClosures }) },
       recordEvent: input.recordEvent,
       actor: input.actor,
     });
   }
 }
 
-function* authRequestLedgerCompletion(
+function* requestLedgerCompletion(
   db: Db,
   input: {
-    auth_request_id: string;
+    request_id: string;
     repo_ref?: string | null;
     issue_references?: string[] | null;
     issue_closures?: string[] | null;
@@ -317,18 +317,18 @@ function* authRequestLedgerCompletion(
   },
   guard: () => void = () => {},
 ): Generator<OperationalLinkResult | null> {
-  const actor = authFinalizationActor(db, input);
+  const actor = requestFinalizationActor(db, input);
   if (input.closure_issue_ids) {
     for (const ref of input.issue_closures ?? []) {
       guard();
-      yield linkAuthRequestToLedgerIssue(db, {
-        auth_request_id: input.auth_request_id, issue_ref: ref, repo_ref: input.repo_ref,
+      yield linkRequestToLedgerIssue(db, {
+        request_id: input.request_id, issue_ref: ref, repo_ref: input.repo_ref,
         link_type: "resolves", recordEvent: true, actor,
-        metadata: { source_fields: sourceFieldsForAuthRef(ref, { ...input, action_issue_closures: authRequestActionIssueCloseRefs(db, input.auth_request_id, ref) }) },
+        metadata: { source_fields: sourceFieldsForRequestRef(ref, { ...input, action_issue_closures: requestActionIssueCloseRefs(db, input.request_id, ref) }) },
       });
     }
   } else {
-    yield* authRequestLedgerLinks(db, { ...input, recordEvent: true, actor }, guard);
+    yield* requestLedgerLinks(db, { ...input, recordEvent: true, actor }, guard);
   }
   guard();
   if (!ledgerOperationalLinksAvailable(db)) return;
@@ -336,13 +336,13 @@ function* authRequestLedgerCompletion(
   const store = new LedgerStore(db);
   const mergeResult = parseMergeResult(input.merge_output);
   const mergeSha = mergeResult?.merge_sha ?? null;
-  const completedAt = authRequestCompletedAt(db, input.auth_request_id);
+  const completedAt = requestCompletedAt(db, input.request_id);
   const linked = input.closure_issue_ids ? [] : db.prepare(
-    `SELECT issue_id, link_type FROM ledger_auth_issue_links
-     WHERE auth_request_id = ? AND link_type IN ('resolves', 'fixed_by')`,
-  ).all(input.auth_request_id) as Array<{ issue_id: string; link_type: string }>;
+    `SELECT issue_id, link_type FROM ledger_request_issue_links
+     WHERE request_id = ? AND link_type IN ('resolves', 'fixed_by')`,
+  ).all(input.request_id) as Array<{ issue_id: string; link_type: string }>;
   const closureTargets = new Set<string>();
-  for (const target of authClosureTargets(db, input, linked.map((row) => row.issue_id), guard)) {
+  for (const target of requestClosureTargets(db, input, linked.map((row) => row.issue_id), guard)) {
     if (target) closureTargets.add(target);
     yield null;
   }
@@ -352,47 +352,47 @@ function* authRequestLedgerCompletion(
     db.transaction(() => {
       const issue = store.getIssue(issueId);
       if (issue.status === "open" && completedAt != null && latestIssueReopenedAt(db, issueId) > completedAt) return;
-      recordAuthQueueIssueEventOnce(db, {
-        entity_type: "auth_request",
-        entity_id: input.auth_request_id,
-        event_type: "auth_request.completed",
+      recordRequestQueueIssueEventOnce(db, {
+        entity_type: "request",
+        entity_id: input.request_id,
+        event_type: "request.completed",
         actor_type: "system",
         attribution: actor.attribution,
-        source: "auth_queue",
+        source: "request_queue",
         project_id: issue.project_id,
         payload: {
-          auth_request_id: input.auth_request_id,
+          request_id: input.request_id,
           issue_id: issueId,
           authorizer_user_id: input.authorizer_user_id ?? null,
           execution_evidence_id: input.execution_evidence_id ?? null,
         },
       });
       if (!input.withhold_issue_closure && closureTargets.has(issueId)) {
-        closeAuthRequestIssue(db, input, issueId, actor, mergeSha, completedAt);
+        closeRequestIssue(db, input, issueId, actor, mergeSha, completedAt);
       }
     }).immediate();
     yield null;
   }
 }
 
-export async function applyAuthRequestLedgerCompletion(
+export async function applyRequestLedgerCompletion(
   db: Db,
-  input: Parameters<typeof authRequestLedgerCompletion>[1],
+  input: Parameters<typeof requestLedgerCompletion>[1],
   guard: () => void = () => {},
 ): Promise<OperationalLinkResult[]> {
   const results: OperationalLinkResult[] = [];
-  await forEachInEventLoopSlices(authRequestLedgerCompletion(db, input, guard), (result) => {
+  await forEachInEventLoopSlices(requestLedgerCompletion(db, input, guard), (result) => {
     if (result) results.push(result);
   });
   return results;
 }
 
 /** A guarded action completes only its canonical target, inside the action's transaction. */
-export function applyAuthRequestLedgerClosure(
+export function applyRequestLedgerClosure(
   db: Db,
-  input: Parameters<typeof authRequestLedgerCompletion>[1] & { closure_issue_ids: [string] },
+  input: Parameters<typeof requestLedgerCompletion>[1] & { closure_issue_ids: [string] },
 ): void {
-  for (const _ of authRequestLedgerCompletion(db, input)) {
+  for (const _ of requestLedgerCompletion(db, input)) {
     // The surrounding action transaction must not yield between its writes and outcome.
   }
 }
@@ -402,15 +402,15 @@ export function applyAuthRequestLedgerClosure(
  * deferred, once post-merge convergence completed.
  *
  * This deliberately re-runs only the closing half of
- * `applyAuthRequestLedgerCompletion`: the completion event and link sync
+ * `applyRequestLedgerCompletion`: the completion event and link sync
  * already landed at merge time, and re-recording them would duplicate history
  * for something that happened once. Issues already closed are skipped, so the
  * call is idempotent.
  */
-export async function applyWithheldAuthRequestClosures(
+export async function applyWithheldRequestClosures(
   db: Db,
   input: {
-    auth_request_id: string;
+    request_id: string;
     repo_ref?: string | null;
     merge_output?: string | null;
     authorizer_user_id?: string | null;
@@ -420,21 +420,21 @@ export async function applyWithheldAuthRequestClosures(
   guard: () => void = () => {},
 ): Promise<string[]> {
   if (!ledgerOperationalLinksAvailable(db)) return [];
-  const actor = authFinalizationActor(db, input);
+  const actor = requestFinalizationActor(db, input);
   const mergeSha = parseMergeResult(input.merge_output)?.merge_sha ?? null;
-  const completedAt = authRequestCompletedAt(db, input.auth_request_id);
+  const completedAt = requestCompletedAt(db, input.request_id);
   const linked = db.prepare(
-    `SELECT issue_id FROM ledger_auth_issue_links
-     WHERE auth_request_id = ? AND link_type IN ('resolves', 'fixed_by')`,
-  ).all(input.auth_request_id) as Array<{ issue_id: string }>;
+    `SELECT issue_id FROM ledger_request_issue_links
+     WHERE request_id = ? AND link_type IN ('resolves', 'fixed_by')`,
+  ).all(input.request_id) as Array<{ issue_id: string }>;
 
   const closed: string[] = [];
-  await forEachInEventLoopSlices(authClosureTargets(db, input, linked.map((row) => row.issue_id), guard), (issueId) => {
+  await forEachInEventLoopSlices(requestClosureTargets(db, input, linked.map((row) => row.issue_id), guard), (issueId) => {
     if (!issueId) return;
     guard();
     db.transaction(() => {
       if (new LedgerStore(db).getIssue(issueId).status !== "open") return;
-      if (closeAuthRequestIssue(db, input, issueId, actor, mergeSha, completedAt)) closed.push(issueId);
+      if (closeRequestIssue(db, input, issueId, actor, mergeSha, completedAt)) closed.push(issueId);
     }).immediate();
   });
   return closed;
@@ -442,9 +442,9 @@ export async function applyWithheldAuthRequestClosures(
 
 // Persisted action targets belong exclusively to their individual guards, in
 // every state. Legacy request-wide completion must never bypass those guards.
-function* authClosureTargets(
+function* requestClosureTargets(
   db: Db,
-  input: { auth_request_id: string; repo_ref?: string | null; closure_issue_ids?: string[] },
+  input: { request_id: string; repo_ref?: string | null; closure_issue_ids?: string[] },
   linkedIds: string[],
   guard: () => void,
 ): Generator<string | null> {
@@ -453,10 +453,10 @@ function* authClosureTargets(
     return;
   }
   const owned = new Set<string>();
-  if (tableExists(db, "auth_request_actions")) {
+  if (tableExists(db, "request_actions")) {
     const actions = db.prepare(
-      "SELECT target_issue_ref FROM auth_request_actions WHERE auth_request_id = ? AND kind = 'issue_close'",
-    ).all(input.auth_request_id) as Array<{ target_issue_ref: string }>;
+      "SELECT target_issue_ref FROM request_actions WHERE request_id = ? AND kind = 'issue_close'",
+    ).all(input.request_id) as Array<{ target_issue_ref: string }>;
     for (const action of actions) {
       guard();
       const target = resolveOperationalIssueRef(db, action.target_issue_ref, input.repo_ref);
@@ -467,23 +467,23 @@ function* authClosureTargets(
   }
   // Issue 9395f25 — an accounted request closes exactly the issues its
   // approved accounting staged as actions; a link closes nothing more.
-  if (requestIsAccounted(db, input.auth_request_id)) return;
+  if (requestIsAccounted(db, input.request_id)) return;
   for (const id of new Set(linkedIds)) {
     if (!owned.has(id)) yield id;
   }
 }
 
-function requestIsAccounted(db: Db, authRequestId: string): boolean {
-  if (!columnExists(db, "auth_requests", "issue_accounting_json")) return false;
-  const row = db.prepare("SELECT issue_accounting_json IS NOT NULL AS accounted FROM auth_requests WHERE id = ?").get(authRequestId) as
+function requestIsAccounted(db: Db, requestId: string): boolean {
+  if (!columnExists(db, "requests", "issue_accounting_json")) return false;
+  const row = db.prepare("SELECT issue_accounting_json IS NOT NULL AS accounted FROM requests WHERE id = ?").get(requestId) as
     { accounted: number } | undefined;
   return row?.accounted === 1;
 }
 
-function closeAuthRequestIssue(
+function closeRequestIssue(
   db: Db,
   input: {
-    auth_request_id: string; repo_ref?: string | null;
+    request_id: string; repo_ref?: string | null;
     resolution?: LedgerIssueResolution;
   },
   issueId: string,
@@ -496,26 +496,26 @@ function closeAuthRequestIssue(
   if (issue.kind === "tracker") return false;
   if (issue.status === "open" && completedAt != null && latestIssueReopenedAt(db, issueId) > completedAt) return false;
   if (mergeSha) recordIssueResolution(db, {
-    authRequestId: input.auth_request_id, issueId, commitSha: mergeSha, repoRef: input.repo_ref ?? "",
+    requestId: input.request_id, issueId, commitSha: mergeSha, repoRef: input.repo_ref ?? "",
   }, actor);
   store.setIssueStatus(issueId, "closed", input.resolution ?? "delivered", {
     actor_type: "system", actor_id: null, attribution: actor.attribution,
-  }, "auth_queue");
+  }, "request_queue");
   return true;
 }
 
 /**
  * Record the request-scoped successful-merge fact. Unlike
- * auth_request.completed, this is not coupled to issue links and remains after
+ * request.completed, this is not coupled to issue links and remains after
  * the request itself is pruned.
  */
-export async function recordAuthRequestMergeSucceededFact(db: Db, authRequestId: string, guard: () => void = () => {}): Promise<void> {
-  if (!tableExists(db, "auth_request_merge_succeeded_facts")) return;
+export async function recordRequestMergeSucceededFact(db: Db, requestId: string, guard: () => void = () => {}): Promise<void> {
+  if (!tableExists(db, "request_merge_succeeded_facts")) return;
   const request = db.prepare(
     `SELECT id, type, status, exit_code, repo, cwd, target_repo_root,
             base_branch, resolved_at, updated_at, commit_message_digest
-       FROM auth_requests WHERE id = ?`,
-  ).get(authRequestId) as {
+       FROM requests WHERE id = ?`,
+  ).get(requestId) as {
     id: string;
     type: string;
     status: string;
@@ -537,15 +537,15 @@ export async function recordAuthRequestMergeSucceededFact(db: Db, authRequestId:
     request.repo,
   ]);
   if (!projectId) {
-    throw new Error(`Cannot resolve canonical project for successful request '${authRequestId}'`);
+    throw new Error(`Cannot resolve canonical project for successful request '${requestId}'`);
   }
-  const current = db.prepare("SELECT id, type, status, exit_code, repo, cwd, target_repo_root, base_branch, resolved_at, updated_at, commit_message_digest FROM auth_requests WHERE id = ?").get(authRequestId);
-  if (JSON.stringify(current) !== JSON.stringify(request)) throw new Error("Auth execution changed during canonical project observation.");
+  const current = db.prepare("SELECT id, type, status, exit_code, repo, cwd, target_repo_root, base_branch, resolved_at, updated_at, commit_message_digest FROM requests WHERE id = ?").get(requestId);
+  if (JSON.stringify(current) !== JSON.stringify(request)) throw new Error("Request execution changed during canonical project observation.");
   guard();
   const completedAt = request.resolved_at ?? request.updated_at;
   db.prepare(
-    `INSERT OR IGNORE INTO auth_request_merge_succeeded_facts (
-       auth_request_id, project_id, base_branch, completed_at,
+    `INSERT OR IGNORE INTO request_merge_succeeded_facts (
+       request_id, project_id, base_branch, completed_at,
        canonical_message, recorded_at
      ) VALUES (?, ?, ?, ?, ?, ?)`,
   ).run(
@@ -558,7 +558,7 @@ export async function recordAuthRequestMergeSucceededFact(db: Db, authRequestId:
   );
 }
 
-function authFinalizationActor(
+function requestFinalizationActor(
   db: Db,
   input: {
     authorizer_user_id?: string | null;
@@ -573,15 +573,15 @@ function authFinalizationActor(
     return { actor_type: "system", attribution };
   }
   if (!authorizer) {
-    throw new Error("Auth finalization evidence requires an authorizing user.");
+    throw new Error("Request finalization evidence requires an authorizing user.");
   }
   const evidence = getAttributionEvidence(db, evidenceId);
   if (!evidence) {
-    throw new Error(`Auth finalization evidence '${evidenceId}' is missing.`);
+    throw new Error(`Request finalization evidence '${evidenceId}' is missing.`);
   }
   assertEvidenceMethod(evidence.evidence_method);
   if (evidence.details.authorizer_user_id !== authorizer) {
-    throw new Error("Auth finalization evidence authorizer does not match the request.");
+    throw new Error("Request finalization evidence authorizer does not match the request.");
   }
   return {
     actor_type: "system",
@@ -594,11 +594,11 @@ function authFinalizationActor(
   };
 }
 
-function authRequestCompletedAt(db: Db, authRequestId: string): number | null {
-  if (!tableExists(db, "auth_requests")) return null;
+function requestCompletedAt(db: Db, requestId: string): number | null {
+  if (!tableExists(db, "requests")) return null;
   const row = db.prepare(
-    "SELECT resolved_at, updated_at, approved_at, created_at FROM auth_requests WHERE id = ?",
-  ).get(authRequestId) as
+    "SELECT resolved_at, updated_at, approved_at, created_at FROM requests WHERE id = ?",
+  ).get(requestId) as
     | { resolved_at: number | null; updated_at: number | null; approved_at: number | null; created_at: number | null }
     | undefined;
   return row?.resolved_at ?? row?.updated_at ?? row?.approved_at ?? row?.created_at ?? null;
@@ -635,7 +635,7 @@ export function runOperationalLinkBackfill(db: Db): OperationalLinkReport {
 
   try {
     backfillWorkUnits(db, report);
-    backfillAuthRequests(db, report);
+    backfillRequests(db, report);
     backfillCommitResolutions(db, report);
     report.status = report.mismatches.length === 0 ? "clean" : "incomplete";
     report.finished_at = Date.now();
@@ -678,18 +678,18 @@ function backfillWorkUnits(db: Db, report: OperationalLinkReport): void {
   }
 }
 
-function backfillAuthRequests(db: Db, report: OperationalLinkReport): void {
-  if (!tableExists(db, "auth_requests")) return;
+function backfillRequests(db: Db, report: OperationalLinkReport): void {
+  if (!tableExists(db, "requests")) return;
   const rows = db.prepare(
     `SELECT id, repo, cwd, target_repo_root, issue_references, issue_closures,
             issue_ids, issues, commit_message
-     FROM auth_requests`,
+     FROM requests`,
   ).all() as Array<Record<string, unknown>>;
-  report.source_counts.auth_requests = rows.length;
+  report.source_counts.requests = rows.length;
   for (const row of rows) {
     const repoRef = stringOrNull(row.repo) ?? stringOrNull(row.cwd) ?? stringOrNull(row.target_repo_root);
-    const results = syncAuthRequestLedgerLinks(db, {
-      auth_request_id: String(row.id),
+    const results = syncRequestLedgerLinks(db, {
+      request_id: String(row.id),
       repo_ref: repoRef,
       issue_references: parseStringArray(row.issue_references),
       issue_closures: parseStringArray(row.issue_closures),
@@ -700,7 +700,7 @@ function backfillAuthRequests(db: Db, report: OperationalLinkReport): void {
     });
     if (results.length === 0) continue;
     for (const result of results) {
-      tally(report, result, "auth_requests", String(row.id), result.issue_ref ?? "", repoRef ?? "");
+      tally(report, result, "requests", String(row.id), result.issue_ref ?? "", repoRef ?? "");
     }
   }
 }
@@ -857,7 +857,7 @@ function maybeRecordLinkEvent(
     entity_type: string;
     entity_id: string;
     event_type: string;
-    source: "work_unit" | "auth_queue";
+    source: "work_unit" | "request_queue";
     project_id: string;
     payload: Record<string, unknown>;
   },
@@ -870,11 +870,11 @@ function maybeRecordLinkEvent(
     actor_id: actor?.actor_id ?? null,
     attribution: actor?.attribution ?? systemAction(),
   };
-  if (input.source === "auth_queue") recordAuthQueueIssueEventOnce(db, event);
+  if (input.source === "request_queue") recordRequestQueueIssueEventOnce(db, event);
   else new LedgerStore(db).recordEvent(event);
 }
 
-function recordAuthQueueIssueEventOnce(
+function recordRequestQueueIssueEventOnce(
   db: Db,
   input: Parameters<LedgerStore["recordEvent"]>[0] & { payload: Record<string, unknown> },
 ): void {
@@ -904,7 +904,7 @@ async function resolveCanonicalProjectId(db: Db, refs: Array<string | null>): Pr
   return null;
 }
 
-function sourceFieldsForAuthRef(
+function sourceFieldsForRequestRef(
   ref: string,
   input: {
     issue_references?: string[] | null;
@@ -920,7 +920,7 @@ function sourceFieldsForAuthRef(
   if ((input.issue_references ?? []).includes(ref)) fields.push("issue_references");
   if ((input.issue_closures ?? []).includes(ref)) fields.push("issue_closures");
   if ((input.issues ?? []).includes(ref)) fields.push("issues");
-  if ((input.action_issue_closures ?? []).includes(ref)) fields.push("auth_request_actions");
+  if ((input.action_issue_closures ?? []).includes(ref)) fields.push("request_actions");
   if (extractMergeResultIssueRefs(input.merge_output).includes(ref)) fields.push("merge_output");
   return fields;
 }
@@ -938,15 +938,15 @@ export function storedIssueClosures(row: { issue_closures?: string[] | null; iss
  * The issues a request's closures resolve. A conditional closure (issue
  * 2927dd8) resolves its issue only once it applies, which links it then.
  */
-export function authRequestActionIssueCloseRefs(db: Db, authRequestId: string, issueRef?: string): string[] {
-  if (!tableExists(db, "auth_request_actions")) return [];
+export function requestActionIssueCloseRefs(db: Db, requestId: string, issueRef?: string): string[] {
+  if (!tableExists(db, "request_actions")) return [];
   const rows = db.prepare(
     `SELECT target_issue_ref
-     FROM auth_request_actions
-     WHERE auth_request_id = ?
+     FROM request_actions
+     WHERE request_id = ?
        AND kind = 'issue_close'
        AND (state = 'applied' OR (state = 'staged' AND json_extract(payload, '$.when_released') IS NOT 1))${issueRef == null ? "" : " AND target_issue_ref = ?"}`,
-  ).all(authRequestId, ...(issueRef == null ? [] : [issueRef])) as Array<{ target_issue_ref: string }>;
+  ).all(requestId, ...(issueRef == null ? [] : [issueRef])) as Array<{ target_issue_ref: string }>;
   return rows.map((row) => row.target_issue_ref).filter((ref) => ref.trim());
 }
 
@@ -984,12 +984,12 @@ function stringArray(value: unknown): string[] {
 
 function recordIssueResolution(
   db: Db,
-  input: { authRequestId: string; issueId: string; commitSha: string; repoRef: string },
+  input: { requestId: string; issueId: string; commitSha: string; repoRef: string },
   actor?: LedgerActorInput,
 ): void {
   const now = Date.now();
   const issue = new LedgerStore(db).getIssue(input.issueId);
-  const legacyRef = legacyIssueRefForAuthLink(db, input.authRequestId, input.issueId);
+  const legacyRef = legacyIssueRefForRequestLink(db, input.requestId, input.issueId);
   if (tableExists(db, "issue_resolutions")) {
     db.prepare(
       `INSERT OR IGNORE INTO issue_resolutions (issue_id, commit_sha, repo_id, resolved_at)
@@ -1006,14 +1006,14 @@ function recordIssueResolution(
   });
 }
 
-function legacyIssueRefForAuthLink(db: Db, authRequestId: string, issueId: string): string | null {
-  if (!tableExists(db, "ledger_auth_issue_links")) return null;
+function legacyIssueRefForRequestLink(db: Db, requestId: string, issueId: string): string | null {
+  if (!tableExists(db, "ledger_request_issue_links")) return null;
   const rows = db.prepare(
     `SELECT metadata_json
-     FROM ledger_auth_issue_links
-     WHERE auth_request_id = ? AND issue_id = ? AND link_type IN ('resolves', 'fixed_by')
+     FROM ledger_request_issue_links
+     WHERE request_id = ? AND issue_id = ? AND link_type IN ('resolves', 'fixed_by')
      ORDER BY created_at DESC`,
-  ).all(authRequestId, issueId) as Array<{ metadata_json: string }>;
+  ).all(requestId, issueId) as Array<{ metadata_json: string }>;
   for (const row of rows) {
     try {
       const metadata = JSON.parse(row.metadata_json) as { legacy_issue_id?: unknown };

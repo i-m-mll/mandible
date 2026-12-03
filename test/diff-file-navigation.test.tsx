@@ -2,7 +2,7 @@
 import { afterEach, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen, within } from './helpers/dom';
 import { ChangeList, type ChangeListFile } from '../ui/src/components/ChangeList';
-import { authReviewHref } from '../ui/src/views/auth-review-navigation';
+import { requestReviewHref } from '../ui/src/views/request-review-navigation';
 import { routeFromUrl } from '../ui/src/routing';
 
 const routeOf = (href: string) => routeFromUrl(new URL(href, window.location.origin));
@@ -15,12 +15,12 @@ it('round-trips exact identities and routing context for Git file shapes', () =>
   ];
   window.history.replaceState(null, '', '/requests?sidebar=hidden&agent_session=abc&filter=mine');
   for (const [oldPath, newPath] of paths) {
-    const route = routeOf(authReviewHref('request-1', 'diff', { oldPath: oldPath!, newPath: newPath! }));
+    const route = routeOf(requestReviewHref('request-1', 'diff', { oldPath: oldPath!, newPath: newPath! }));
     expect(route).toMatchObject({ entity: { kind: 'request', ref: 'request-1' }, params: { view: 'diff', sidebar: 'hidden', agent_session: 'abc', filter: 'mine' } });
     expect([route.params.diff_old ?? null, route.params.diff_new ?? null]).toEqual([oldPath, newPath]);
   }
   window.history.replaceState(null, '', '/request/request-1?diff_old=old&diff_new=new&sidebar=hidden');
-  const manual = routeOf(authReviewHref('request-2', 'console'));
+  const manual = routeOf(requestReviewHref('request-2', 'console'));
   expect(manual.params.diff_old).toBeUndefined();
   expect(manual.params.diff_new).toBeUndefined();
 });
@@ -30,7 +30,7 @@ it('opens a collapsed exact pair once, preserves sibling choices, and waits for 
     old_path: path, new_path: path, change_kind: 'modified', additions: null, deletions: null,
   }));
   const ready = vi.fn();
-  const props = { scope: 'auth:request-1', ariaLabel: 'Changes', onTargetReady: ready };
+  const props = { scope: 'request:request-1', ariaLabel: 'Changes', onTargetReady: ready };
   const target = { oldPath: 'two/file.ts', newPath: 'two/file.ts', navigationToken: 'visit-1' };
   const view = render(<ChangeList {...props} files={files} />);
   fireEvent.click(screen.getByRole('button', { name: 'Modified one/file.ts' }));
@@ -63,7 +63,7 @@ it('opens a collapsed exact pair once, preserves sibling choices, and waits for 
 it('opens a Markdown file pair as one read-only document with its captured comparison', async () => {
   const path = 'agents/policy.md';
   render(<ChangeList
-    scope="auth:markdown"
+    scope="request:markdown"
     ariaLabel="Changes"
     expandFirst
     files={[{ old_path: path, new_path: path, change_kind: 'modified', additions: 1, deletions: 1 }]}
@@ -84,7 +84,7 @@ it('first paints a long Markdown change with every unchanged block collapsed', a
   const path = 'docs/long.md';
   const paragraphs = Array.from({ length: 200 }, (_, index) => `Paragraph ${index} of the unchanged body text.`);
   render(<ChangeList
-    scope="auth:long-markdown"
+    scope="request:long-markdown"
     ariaLabel="Changes"
     expandFirst
     files={[{ old_path: path, new_path: path, change_kind: 'modified', additions: 1, deletions: 1 }]}

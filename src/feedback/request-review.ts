@@ -5,13 +5,13 @@ import { canEditRequestFile, canEditRequestFiles, requestDrafts } from "./reques
 import type { ReviewChangeEdit } from "./request-draft-types.js";
 import { hydrateTrackedReviewGroups, storedTrackedReviewGroups, trackedReviewGroups } from "./tracked-briefing-reviews.js";
 import { canonicalJson } from "../canonical-json.js";
-import { authSnapshotDigest } from "../auth-request-snapshot.js";
+import { requestSnapshotDigest } from "../request-snapshot.js";
 import type { Db } from "../db.js";
 import { shortRef } from "../entity-refs.js";
 import { submissionAttestation } from "./review-attestation.js";
 import { readGitFilePair } from "../git-change-review.js";
-import { parseChangeReport } from "../auth-request-row.js";
-import type { AuthRequest, AuthRequestStatus } from "../types.js";
+import { parseChangeReport } from "../request-row.js";
+import type { MandibleRequest, RequestStatus } from "../types.js";
 import { carryReviewLines, carryReviewRanges } from "./review-ranges.js";
 import {
   createReviewRound, effectiveReviewAnnotations, reviewDocumentBindings,
@@ -31,10 +31,10 @@ export type RequestReviewRound = {
   bindings: RequestBinding[];
 };
 
-export function requestReviewRound(request: AuthRequest): RequestReviewRound {
+export function requestReviewRound(request: MandibleRequest): RequestReviewRound {
   const report = request.change_report;
-  const narrativeDigest = request.narrative == null ? null : authSnapshotDigest(request.narrative);
-  const id = authSnapshotDigest(canonicalJson([request.id, request.title, request.command, request.spec_content,
+  const narrativeDigest = request.narrative == null ? null : requestSnapshotDigest(request.narrative);
+  const id = requestSnapshotDigest(canonicalJson([request.id, request.title, request.command, request.spec_content,
     request.commit_message, request.merge_head_sha, report, ...(narrativeDigest ? [narrativeDigest] : [])]));
   const bindings: RequestBinding[] = [];
   const bind = (documentKey: string, source: RequestBinding["source"], target: RequestBinding["comparison_target"]) => {
@@ -57,7 +57,7 @@ export function requestReviewRound(request: AuthRequest): RequestReviewRound {
     bind(`file:${index}:after`, after, before);
   });
   if (narrativeDigest) bind("narrative", { kind: "request_narrative", request_id: request.id, sha256: narrativeDigest }, null);
-  return { id, owner: { kind: "request_revision", auth_request_id: request.id }, bindings };
+  return { id, owner: { kind: "request_revision", request_id: request.id }, bindings };
 }
 
 export function ensureRequestReviewRound(db: Db, round: RequestReviewRound): void {
@@ -66,7 +66,7 @@ export function ensureRequestReviewRound(db: Db, round: RequestReviewRound): voi
   }
 }
 
-function pinRequestReviewGroups(db: Db, request: AuthRequest, round: RequestReviewRound, retain: boolean) {
+function pinRequestReviewGroups(db: Db, request: MandibleRequest, round: RequestReviewRound, retain: boolean) {
   const stored = storedTrackedReviewGroups(db, round.id);
   if (stored !== null) return stored;
   if (request.status !== "pending") return [];
@@ -84,7 +84,7 @@ function pinRequestReviewGroups(db: Db, request: AuthRequest, round: RequestRevi
   }).immediate();
 }
 
-function requestQuestions(db: Db, request: AuthRequest, round: RequestReviewRound, reviewerId: string | null) {
+function requestQuestions(db: Db, request: MandibleRequest, round: RequestReviewRound, reviewerId: string | null) {
   const binding = round.bindings.find(({ source }) => source.kind === "request_narrative");
   if (!binding || !request.narrative) return [];
   return requestNarrativeQuestions(request.narrative).map(directive => {
@@ -100,7 +100,7 @@ export type NarrativeAnswerMutation =
   | { operation: "set"; expected_response_event_id: string | null; value: unknown }
   | { operation: "retract"; expected_response_event_id: string };
 
-export function appendRequestNarrativeAnswer(db: Db, request: AuthRequest, round: RequestReviewRound,
+export function appendRequestNarrativeAnswer(db: Db, request: MandibleRequest, round: RequestReviewRound,
   actorUserId: string, key: string, mutation: NarrativeAnswerMutation, now: number,
 ) {
   const binding = round.bindings.find(({ source }) => source.kind === "request_narrative");
@@ -112,7 +112,7 @@ export function appendRequestNarrativeAnswer(db: Db, request: AuthRequest, round
     mutation, now);
 }
 
-export function requestNarrativeAnswerMembers(db: Db, request: AuthRequest, round: RequestReviewRound,
+export function requestNarrativeAnswerMembers(db: Db, request: MandibleRequest, round: RequestReviewRound,
   reviewerId: string, expected: readonly string[],
 ) {
   const current = requestQuestions(db, request, round, reviewerId).flatMap(({ id, effective_response }) =>
@@ -150,10 +150,10 @@ type FrozenRequestReviewReturn = {
 
 function requestReviewSubmissions(db: Db, requestId: string, eventType: "returned" | "revised" | "approved"): FrozenRequestReviewReturn[] {
   const returned = db.prepare(`SELECT e.review_submission_id AS submission_id, e.revision, e.reason, s.round_id,
-    EXISTS(SELECT 1 FROM notifications n WHERE n.subject_kind = 'auth_request' AND n.subject_id = e.auth_request_id
+    EXISTS(SELECT 1 FROM notifications n WHERE n.subject_kind = 'request' AND n.subject_id = e.request_id
       AND n.review_submission_id = e.review_submission_id AND n.delivered_at IS NOT NULL) AS delivered
-    FROM auth_request_lifecycle_events e JOIN briefing_submissions s ON s.id = e.review_submission_id
-    WHERE e.auth_request_id = ? AND e.event_type = ? ORDER BY e.revision DESC`).all(requestId, eventType) as
+    FROM request_lifecycle_events e JOIN briefing_submissions s ON s.id = e.review_submission_id
+    WHERE e.request_id = ? AND e.event_type = ? ORDER BY e.revision DESC`).all(requestId, eventType) as
     Array<Pick<FrozenRequestReviewReturn, "submission_id" | "revision" | "reason"> & { round_id: string; delivered: number }>;
   return returned.map(({ round_id, delivered, ...receipt }) => {
     const bindings = new Map((reviewDocumentBindings(db, round_id) as RequestBinding[]).map(binding => [binding.id, binding]));
@@ -181,30 +181,30 @@ export async function returnedRequestReview(db: Db, requestId: string) {
 export type RequestReviewVersion = {
   id: string;
   short_id: string;
-  status: AuthRequestStatus;
+  status: RequestStatus;
   head: string | null;
   description: string | null;
 };
 
 export function requestReviewVersions(db: Db, requestId: string): RequestReviewVersion[] {
   const rows = db.prepare(`WITH RECURSIVE
-    earlier(id) AS (SELECT ? UNION SELECT r.supersedes_request_id FROM auth_requests r JOIN earlier e ON r.id = e.id
+    earlier(id) AS (SELECT ? UNION SELECT r.supersedes_request_id FROM requests r JOIN earlier e ON r.id = e.id
       WHERE r.supersedes_request_id IS NOT NULL),
-    later(id) AS (SELECT ? UNION SELECT r.superseded_by_request_id FROM auth_requests r JOIN later l ON r.id = l.id
+    later(id) AS (SELECT ? UNION SELECT r.superseded_by_request_id FROM requests r JOIN later l ON r.id = l.id
       WHERE r.superseded_by_request_id IS NOT NULL)
     SELECT id, status, json_extract(COALESCE(frozen_change_report_json, change_report_json), '$.comparison.head_sha') AS head,
       commit_message AS description, merge_effective_head_sha
-    FROM auth_requests WHERE id IN (SELECT id FROM earlier UNION SELECT id FROM later)
+    FROM requests WHERE id IN (SELECT id FROM earlier UNION SELECT id FROM later)
     ORDER BY created_at, rowid`).all(requestId, requestId) as Array<Omit<RequestReviewVersion, "short_id"> & { merge_effective_head_sha: string | null }>;
   return rows.flatMap(({ merge_effective_head_sha, ...version }) => {
-    const short_id = shortRef(db, "auth_request", version.id);
+    const short_id = shortRef(db, "request", version.id);
     const shown = { ...version, short_id };
     if (!merge_effective_head_sha) return [shown];
     const revisions = db.prepare(`SELECT revision, json_extract(snapshot_json,
         '$.request.frozen_change_report_json.comparison.head_sha') AS candidate,
         json_extract(snapshot_json, '$.request.change_report_json.comparison.head_sha') AS requester,
         json_extract(snapshot_json, '$.request.commit_message') AS description
-      FROM auth_request_lifecycle_events WHERE auth_request_id = ? AND event_type IN ('submitted', 'revised')
+      FROM request_lifecycle_events WHERE request_id = ? AND event_type IN ('submitted', 'revised')
       ORDER BY revision`).all(version.id) as Array<{ revision: number; candidate: string | null; requester: string | null; description: string | null }>;
     const heads = new Set([version.head]);
     const earlier = revisions.flatMap(revision => {
@@ -218,7 +218,7 @@ export function requestReviewVersions(db: Db, requestId: string): RequestReviewV
   });
 }
 
-export function requestReviewHistoricalVersion(db: Db, request: AuthRequest, id: string) {
+export function requestReviewHistoricalVersion(db: Db, request: MandibleRequest, id: string) {
   const version = requestReviewVersions(db, request.id).find(version => version.id === id);
   const separator = id.lastIndexOf("@");
   if (!version || separator < 0) return null;
@@ -227,7 +227,7 @@ export function requestReviewHistoricalVersion(db: Db, request: AuthRequest, id:
       json_extract(snapshot_json, '$.request.merge_effective_head_sha') AS merge_effective_head_sha,
       COALESCE(json_extract(snapshot_json, '$.request.frozen_change_report_json'),
         json_extract(snapshot_json, '$.request.change_report_json')) AS report
-    FROM auth_request_lifecycle_events WHERE auth_request_id = ? AND revision = ?`)
+    FROM request_lifecycle_events WHERE request_id = ? AND revision = ?`)
     .get(id.slice(0, separator), Number(id.slice(separator + 1))) as {
     merge_head_sha: string | null; merge_effective_head_sha: string | null; report: string | null;
   } | null;
@@ -254,8 +254,8 @@ function projectRequestThreads(db: Db, notes: readonly ReviewAnnotation[]) {
   const requestRef = (roundId: string) => {
     const known = requestIds.get(roundId);
     if (known) return known;
-    const row = db.prepare("SELECT auth_request_id FROM review_rounds WHERE id = ?").get(roundId) as { auth_request_id: string };
-    const ref = shortRef(db, "auth_request", row.auth_request_id);
+    const row = db.prepare("SELECT request_id FROM review_rounds WHERE id = ?").get(roundId) as { request_id: string };
+    const ref = shortRef(db, "request", row.request_id);
     requestIds.set(roundId, ref);
     return ref;
   };
@@ -272,8 +272,8 @@ function projectRequestThreads(db: Db, notes: readonly ReviewAnnotation[]) {
 export async function readRequestReviewSource(db: Db, root: string | null, source: RequestBinding["source"]): Promise<string | null> {
   if (source.kind === "request_description") return source.text;
   if (source.kind === "request_narrative") {
-    const row = db.prepare("SELECT narrative FROM auth_requests WHERE id = ?").get(source.request_id) as { narrative: string | null } | null;
-    return row?.narrative != null && authSnapshotDigest(row.narrative) === source.sha256 ? row.narrative : null;
+    const row = db.prepare("SELECT narrative FROM requests WHERE id = ?").get(source.request_id) as { narrative: string | null } | null;
+    return row?.narrative != null && requestSnapshotDigest(row.narrative) === source.sha256 ? row.narrative : null;
   }
   if (!root || source.format === "binary" || !source.path || !source.blob) return null;
   const result = await readGitFilePair(root, { merge_base_sha: source.commit, head_sha: source.commit },
@@ -288,7 +288,7 @@ export type RequestReviewComment = RequestReviewNote & {
   author: CommentAuthor | null;
 };
 
-function requestReviewRoots(db: Db, request: AuthRequest, reviewerId: string | null) {
+function requestReviewRoots(db: Db, request: MandibleRequest, reviewerId: string | null) {
   const round = requestReviewRound(request);
   const versions = requestReviewVersions(db, request.id);
   const returned = frozenRequestReviewReturn(db, request.id);
@@ -309,14 +309,14 @@ function requestReviewRoots(db: Db, request: AuthRequest, reviewerId: string | n
   return { round, versions, returned, approved, revised, notes, prior, active };
 }
 
-export function resolveRequestReviewComment(db: Db, request: AuthRequest, reviewerId: string | null, ref: string) {
+export function resolveRequestReviewComment(db: Db, request: MandibleRequest, reviewerId: string | null, ref: string) {
   const { notes, prior } = requestReviewRoots(db, request, reviewerId);
   const matches = [...notes.map(comment => ({ comment, origin: request.id })), ...prior]
     .filter(({ comment }) => comment.annotation_kind === "comment" && comment.annotation_event_id.startsWith(ref));
   return matches.length === 1 ? matches[0] : null;
 }
 
-export async function readRequestReview(db: Db, request: AuthRequest, reviewerId: string | null, retainTrackedReviewRefs = true) {
+export async function readRequestReview(db: Db, request: MandibleRequest, reviewerId: string | null, retainTrackedReviewRefs = true) {
   const { round, versions, returned, approved, revised, notes, prior, active } = requestReviewRoots(db, request, reviewerId);
   const tracked_groups = reviewerId ? pinRequestReviewGroups(db, request, round, retainTrackedReviewRefs) : [];
   const drafts = reviewerId ? requestDrafts(db, request.id, reviewerId) : [];

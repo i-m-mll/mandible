@@ -131,7 +131,7 @@ function updateRoute(filters: LogFilters): void {
 
 function logEntityHref(type: LogEntityFacetValue['type'], id: string, repoId?: string | null): string {
   if (type === 'issue') return issueRouteHref(id, repoId);
-  if (type === 'auth_request') return entityHref('request', shortRouteId(id));
+  if (type === 'request') return entityHref('request', shortRouteId(id));
   if (type === 'artifact') return artifactDetailHref(id);
   if (type === 'session') return viewHref('console', { session: id });
   return viewHref('graph', { focus: id });
@@ -140,7 +140,7 @@ function logEntityHref(type: LogEntityFacetValue['type'], id: string, repoId?: s
 function entityTypeFromKey(key: string): LogEntityFacetValue['type'] | null {
   const normalized = key.toLowerCase();
   if (normalized === 'issue_id' || normalized === 'issueid' || normalized === 'issue') return 'issue';
-  if (normalized === 'auth_request_id' || normalized === 'authrequestid' || normalized === 'auth_request') return 'auth_request';
+  if (normalized === 'request_id' || normalized === 'requestid' || normalized === 'request') return 'request';
   if (normalized === 'artifact_id' || normalized === 'artifactid' || normalized === 'artifact') return 'artifact';
   if (normalized === 'session_id' || normalized === 'sessionid' || normalized === 'session') return 'session';
   if (normalized === 'repo_id' || normalized === 'repoid' || normalized === 'repo') return 'repo';
@@ -305,7 +305,7 @@ function mergeLogEntries(current: LogEntry[], incoming: LogEntry[]): LogEntry[] 
 }
 
 function facetLabel(facet: LogEntityFacetValue): string {
-  if (facet.type === 'auth_request') return `request:${facet.value}`;
+  if (facet.type === 'request') return `request:${facet.value}`;
   return `${facet.type}:${facet.value}`;
 }
 

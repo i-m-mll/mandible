@@ -1,6 +1,6 @@
 # Codex Review Integration — Changelog
 
-Changelog of the two Codex review passes (A: custody/export/auth lifecycle; B: P1′
+Changelog of the two Codex review passes (A: custody/export/request lifecycle; B: P1′
 schema) plus one resolved decision, integrated into `UMBRELLA-PLAN.md` and
 `DOCUMENT-CUSTODY-DESIGN.md`. Code claims were verified against the clone at
 `/tmp/mandible-ux-review.EixOws/mandible-repo/`.
@@ -12,11 +12,11 @@ Legend: **Accepted** / **Partially** / **Rejected**.
 ## Resolved decision (was Open Question)
 
 **Documents live on a docs branch, not protected `main`.** Routine document
-commits are agent-key-signed linked commits and never hit the approvals queue; the auth
+commits are agent-key-signed linked commits and never hit the approvals queue; the request
 queue is invoked only on explicit user-requested promotion of the docs branch into
 `main`. **Applied** as a stated decision in `DOCUMENT-CUSTODY-DESIGN.md` §4.0/§4.1,
 removed from both docs' Open Questions, and reflected in `UMBRELLA-PLAN.md` §9
-(auth flow), §13 (phasing), §14 (resolved note).
+(request flow), §13 (phasing), §14 (resolved note).
 
 ---
 
@@ -75,12 +75,12 @@ draft choices where noted:
 
 ---
 
-## Codex Review A — custody / export / auth lifecycle (accept all)
+## Codex Review A — custody / export / request lifecycle (accept all)
 
 | # | Finding | Verdict | Rationale / doc section |
 |---|---|---|---|
 | **A1** | Add first-class `space_exports` table; `artifacts` (`UNIQUE(algorithm, content_hash)`) can't model a mutable tracked manuscript | **Accepted** | Verified `artifacts` has `UNIQUE(algorithm, content_hash)` at `src/db.ts:915`. Added `space_exports` DDL (custody §2.1) adapted to Mandible conventions (id/created_at/updated_at, json CHECKs, indexes, explicit ON DELETE, `UNIQUE(repo_id, branch, path)`); added to `METADATA_BACKUP_TABLES`; folded into the document-custody child. UMBRELLA §3.7/§12. |
-| **A2** | Docs-branch promotion conflicts with auth-merge branch cleanup; promote via short-lived proxy branch + require linked docs commits | **Accepted** | Verified `cleanup_merged_worktrees` runs after every successful merge (`cli/auth-merge.sh:410`, called at `:630,:744,:757,:807`) and tears down the merged branch's worktree via `dwt`. Specified `promote/docs/<ts>` proxy branch + `--preserve-head-branch` alternative; mandated linked-commit docs commits so promotion trailer verification passes. Added a dedicated promotion-flow child (modifies auth/merge infra → request from protected-`main` checkout). Custody §3.2/§4.2, UMBRELLA §9/§12. |
+| **A2** | Docs-branch promotion conflicts with request-land branch cleanup; promote via short-lived proxy branch + require linked docs commits | **Accepted** | Verified `cleanup_merged_worktrees` runs after every successful merge (`cli/request-land.sh:410`, called at `:630,:744,:757,:807`) and tears down the merged branch's worktree via `dwt`. Specified `promote/docs/<ts>` proxy branch + `--preserve-head-branch` alternative; mandated linked-commit docs commits so promotion trailer verification passes. Added a dedicated promotion-flow child (modifies request/merge infra → request from protected-`main` checkout). Custody §3.2/§4.2, UMBRELLA §9/§12. |
 | **A3** | "Lossless markdown" is not lossless; replace with human-canonical Markdown + sidecar manifest; strict anchor grammar; explicit import-conflict policy | **PARTIALLY OVERRIDDEN** (format: Markdown + non-executable `spaces-doc.v1` directives; full MDX rejected on security grounds) | **Superseded in part by the `spaces-doc.v1` format decision.** The canonical format is **Markdown + non-executable `spaces-doc.v1` directives (NOT full MDX)**, fully in-band: block identity, references, embeds, and structure are first-class directive AST nodes living IN the document text, so the text is itself the single lossless source of truth and **no mandatory sidecar is required** (custody §1/§1.2/§1.3). **Full MDX was rejected on security grounds:** full MDX compiles to and executes JavaScript, which would move executable content into Mandible's trusted UI tree; the app's security model is `marked` + DOMPurify + sanitized HTML, with HTML artifacts isolated in a sandboxed iframe; a recent `next-mdx-remote` RCE CVE is the cited failure mode; `spaces-doc.v1` directives are rendered as DATA nodes through fixed Mandible Preact components with no code execution. The **mandatory sidecar manifest** and the `<!-- mb:block … -->` HTML-comment anchor grammar are **overridden** — the round-trip fragility that motivated the sidecar is resolved by in-band non-executable directives. **Still kept:** A3's **import-conflict policy** for externally-edited files (dup id → conflict; new external node → imported block; changed body → external-edit; dropped id → confirm/preview; unknown ref → placeholder), restated against `spaces-doc.v1` in custody §1.3. |
 | **A4** | One shared resource-ref parser (renderer/import/issue-detail/artifacts), supporting `artifact:sha256:`, compact `artifact:`, `repo://`, `mandible://`, markdown links; prefer markdown links with canonical hrefs | **Accepted** | Verified `ui/src/artifact-links.ts` linkifies only bracketed `[artifact:...]` text (`CUSTOM_URI_PATTERN`, line 1) and rewrites existing artifact-like anchor hrefs (`isArtifactLikeRef`, lines 14-22/42-63); does **not** linkify bare `repo://`/`mandible://` text. Specified the shared parser (UMBRELLA §8) and added a foundational `feature/spaces-ref-parser` child (§12). |
 | **A5** | Drift detection must check the docs-branch worktree/HEAD/path directly, not reuse commit-pinned artifact materialization | **Accepted** | Verified `src/artifact-content.ts:473` uses `git show <commit>:<path>` for a 40-64-hex pinned ref — returns export-time bytes, never live edits. Rewrote custody §6 with the 4-step live comparison and `space_exports.status` mapping. |
@@ -166,7 +166,7 @@ Nothing was outright wrong, but two findings were **refined** by verification:
   linkified — so the shared-parser need stands as stated.
 
 All other code claims (A1 `UNIQUE(algorithm, content_hash)` at `src/db.ts:915`;
-A2 `cleanup_merged_worktrees` at `cli/auth-merge.sh:410`; A5 `git show <commit>:<path>`
+A2 `cleanup_merged_worktrees` at `cli/request-land.sh:410`; A5 `git show <commit>:<path>`
 at `src/artifact-content.ts:473`; A9 hard-coded `d25bac5` at
 `humbleb-repo/humbleb/sources/mandible.py:285,:368`; B3 backup emits table DDL + data
 only at `src/ledger/backup.ts:153-184`) were **verified true**.
@@ -248,10 +248,10 @@ The child count grows **19 → 28**. Claims were re-verified against the clone a
   (no `marked`)**; the `marked.parse` to replace is **`ui/src/views/artifacts.tsx:687`**
   (C14b); the ~13 other `marked` callers are out of scope. The decomposition no
   longer claims a `sanitize.ts` `marked` swap.
-- **C16 auth.ts is a TEST, not code.** The `Mandible-Issue:` gate
-  (`src/routes/auth.ts` `git log --no-merges` ~871, trailer scan ~893) **already**
-  rejects bare-commit branches. C16's auth.ts deliverable is a **regression test**;
-  the real code change is the `cli/auth-merge.sh:410` proxy/cleanup half, with
+- **C16 request.ts is a TEST, not code.** The `Mandible-Issue:` gate
+  (`src/routes/request.ts` `git log --no-merges` ~871, trailer scan ~893) **already**
+  rejects bare-commit branches. C16's request.ts deliverable is a **regression test**;
+  the real code change is the `cli/request-land.sh:410` proxy/cleanup half, with
   promotion via a `cli/space.sh promote-docs` subcommand.
 - **Plan §12 "13 rows" / row-count.** Corrected: §12 is the post-split Children
   table; it is now **28 rows**, and the §3.6 perf-index table no longer
@@ -269,7 +269,7 @@ grammar/serializer**; **C11↔C12 HARD edge**; **C17** board model in
 C2 dependency to a resolver-only edge; the event-enum extension convention (C2 owns,
 later route children append); **C2** seed idempotency + project scoping; **C7**
 collection occurrences with unplaced shelf; **C11** block CHECK + cycle/sort-key +
-detach/degrade; **C16** promote-docs subcommand + auth.ts regression test; the
+detach/degrade; **C16** promote-docs subcommand + request.ts regression test; the
 custody-aware read-only/stale editor UX (C13d/C14c); and **C3** split into core
 `mandible space` CLI (C4, early) + a block-CLI sub-child (C4b, after C11).
 
@@ -291,7 +291,7 @@ custody-aware read-only/stale editor UX (C13d/C14c); and **C3** split into core
   stated in the plan (§3.6/§3.7: only inline constraints survive; perf-index loss
   is a perf regression, not correctness). No change — it was already acknowledged.
 - **review2's `--preserve-head-branch` vs proxy-branch framing.** The proxy branch
-  is kept as the **primary** mechanism (it needs no auth-merge code change to the
+  is kept as the **primary** mechanism (it needs no request-land code change to the
   cleanup logic beyond the proxy); `--preserve-head-branch` stays a recorded
   alternative. Not a disagreement — both were already on record; we did not promote
   the flag to primary.

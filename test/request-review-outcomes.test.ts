@@ -2,13 +2,13 @@
 import fs from "node:fs";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
-import { AuthQueue } from "../src/auth-queue.js";
-import { appendAuthLifecycleEvent } from "../src/auth-lifecycle.js";
+import { RequestQueue } from "../src/request-queue.js";
+import { appendRequestLifecycleEvent } from "../src/request-lifecycle.js";
 import { verifyReviewSubmission } from "../src/feedback/review-attestation.js";
 import { ensureRequestReviewRound, readRequestReview, requestReviewRound } from "../src/feedback/request-review.js";
 import { commitReviewSubmission, prepareReviewSubmission } from "../src/feedback/review-store.js";
-import type { AuthLifecycleActor, AuthRequest } from "../src/types.js";
-import { AUTH_COMMAND_REVIEW, configureSigningCredential, createAuthCheckRepo, createMigratedDb, createNoopHookManager } from "./helpers/auth-queue-fixtures.js";
+import type { RequestLifecycleActor, MandibleRequest } from "../src/types.js";
+import { REQUEST_COMMAND_REVIEW, configureSigningCredential, createRequestCheckRepo, createMigratedDb, createNoopHookManager } from "./helpers/request-queue-fixtures.js";
 import { fixtureOperatorSigning, operatorCaller, SoftwareOperatorSigner } from "./helpers/operator-signing-fixtures.js";
 import type { SignOutcome, SignRequest } from "../src/operator-signing/signer.js";
 
@@ -24,29 +24,29 @@ class InterleavedSigner extends SoftwareOperatorSigner {
 
 let repo: string;
 let db: ReturnType<typeof createMigratedDb>;
-let queue: AuthQueue;
+let queue: RequestQueue;
 let signer: InterleavedSigner;
 let operatorId: string;
-let actor: AuthLifecycleActor;
+let actor: RequestLifecycleActor;
 
 beforeEach(() => {
-  repo = createAuthCheckRepo();
+  repo = createRequestCheckRepo();
   db = createMigratedDb();
   operatorId = configureSigningCredential(db, repo).operatorId;
   actor = { user_id: operatorId, evidence_method: "local_default", authority_path: "operator" };
   signer = new InterleavedSigner();
-  queue = new AuthQueue({ db, hookManager: createNoopHookManager(), backgroundMaintenance: false,
+  queue = new RequestQueue({ db, hookManager: createNoopHookManager(), backgroundMaintenance: false,
     operatorSigning: fixtureOperatorSigning(db, signer), executor: async () => new Promise(() => {}) });
 });
 afterEach(async () => { await queue.dispose(); db.close(); fs.rmSync(repo, { recursive: true, force: true }); });
 
 const count = (table: string) => (db.prepare(`SELECT COUNT(*) AS n FROM ${table}`).get() as { n: number }).n;
 
-function submit(title = "Change configuration"): Promise<AuthRequest> {
-  return queue.submit({ ...AUTH_COMMAND_REVIEW, type: "config-change", title, command: "echo approved", cwd: repo });
+function submit(title = "Change configuration"): Promise<MandibleRequest> {
+  return queue.submit({ ...REQUEST_COMMAND_REVIEW, type: "config-change", title, command: "echo approved", cwd: repo });
 }
 
-async function precondition(request: AuthRequest) {
+async function precondition(request: MandibleRequest) {
   const shown = await readRequestReview(db, queue.getRequestExact(request.id)!, operatorId);
   return { expected_revision: queue.lifecycleRevision(request.id)!,
     expected_custody_generation: queue.requestResponsibility(queue.getRequestExact(request.id)!).custody_generation,
@@ -54,11 +54,11 @@ async function precondition(request: AuthRequest) {
 }
 
 /** A comment on the request's description, as the operator. */
-async function comment(request: AuthRequest, body: string): Promise<string> {
+async function comment(request: MandibleRequest, body: string): Promise<string> {
   const { round, ...expected } = await precondition(request);
   const description = round.bindings.find((binding) => binding.source.kind === "request_description")!;
   const quote = "requested action";
-  const start = AUTH_COMMAND_REVIEW.commit_message.indexOf(quote);
+  const start = REQUEST_COMMAND_REVIEW.commit_message.indexOf(quote);
   return queue.annotateRequestReview(request.id, actor, { ...expected, document_binding_id: description.id,
     mutation: { operation: "set", kind: "comment", start_offset: start, end_offset: start + quote.length, quote, body } });
 }
@@ -69,7 +69,7 @@ async function missingKey(): Promise<void> {
   signer.states.set(fixtureOperatorSigning(db).keyPath(status!.credential.fingerprint), { state: "key_missing" });
 }
 
-async function returnInput(request: AuthRequest, annotation_event_ids: string[]) {
+async function returnInput(request: MandibleRequest, annotation_event_ids: string[]) {
   const { round, ...expected } = await precondition(request);
   return { ...expected, round_id: round.id, annotation_event_ids, draft_snapshot: [], reason: "Clarify the action." };
 }
@@ -134,7 +134,7 @@ describe("the request submission boundary", () => {
     const other = await submit("Another configuration change");
     const round = requestReviewRound(other);
     ensureRequestReviewRound(db, round);
-    const submitting = { roundId: round.id, owner: round.owner as { kind: "request_revision"; auth_request_id: string }, actorUserId: operatorId };
+    const submitting = { roundId: round.id, owner: round.owner as { kind: "request_revision"; request_id: string }, actorUserId: operatorId };
     const input = { annotationEventIds: [], answers: [], supersedesSubmissionId: null,
       comparisonTargets: round.bindings.map((binding) => ({ document_binding_id: binding.id, target: binding.comparison_target })) };
     const prepared = prepareReviewSubmission(db, submitting, input);
@@ -147,10 +147,10 @@ describe("the request submission boundary", () => {
     const checkpoint = commitReviewSubmission(db, submitting, input, prepared.content, { kind: "checkpoint" }, 1);
     if (!checkpoint.ok) throw new Error(checkpoint.reason);
     for (const eventType of ["returned", "approved"] as const) {
-      expect(() => appendAuthLifecycleEvent(db, { requestId: other.id, eventType, priorStatus: "pending", nextStatus: eventType,
+      expect(() => appendRequestLifecycleEvent(db, { requestId: other.id, eventType, priorStatus: "pending", nextStatus: eventType,
         actor, reviewSubmissionId: checkpoint.submission.submission_id, occurredAt: 1 })).toThrow(/signed review submission/);
     }
-    expect(() => appendAuthLifecycleEvent(db, { requestId: returnedRequest.id, eventType: "revised", priorStatus: "returned",
+    expect(() => appendRequestLifecycleEvent(db, { requestId: returnedRequest.id, eventType: "revised", priorStatus: "returned",
       nextStatus: "returned", actor, reviewSubmissionId: returned.submission_id, occurredAt: 1 })).toThrow(/checkpoint review submission/);
   });
 });

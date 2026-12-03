@@ -13,12 +13,12 @@ import { isDaemonReady, setDaemonReady } from '../src/lifecycle.js';
 import { getUserHome } from '../src/platform-paths.js';
 import { healthDocumentError } from '../scripts/local-runtime.mjs';
 import { waitUntil } from './helpers/wait-until.js';
-import { createAuthCheckRepo } from './helpers/auth-queue-fixtures.js';
+import { createRequestCheckRepo } from './helpers/request-queue-fixtures.js';
 
 describe("startup ingestion ordering", () => {
   it('serves selected cold-source rows through the real actor before the startup scan finishes', async () => {
     const root = fs.mkdtempSync(path.join(os.tmpdir(), 'readiness-scan-'));
-    fs.cpSync(createAuthCheckRepo(), path.join(root, 'repo'), { recursive: true });
+    fs.cpSync(createRequestCheckRepo(), path.join(root, 'repo'), { recursive: true });
     const transcriptDir = path.join(getUserHome(), '.claude/projects/readiness');
     fs.mkdirSync(transcriptDir, { recursive: true });
     const transcript = path.join(transcriptDir, 'readiness-session.jsonl');

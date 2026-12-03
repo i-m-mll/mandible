@@ -4,7 +4,7 @@
  */
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { exactAgentRef, parseExactAgentRef, resolveAmbientProviderIdentity } from "../src/ambient-provider-identity.js";
-import { AuthQueue } from "../src/auth-queue.js";
+import { RequestQueue } from "../src/request-queue.js";
 import { claudePreToolUseProjection } from "../src/claude-execution-context.js";
 import { setDb, type Db } from "../src/db.js";
 import { MESSAGE_SIZE, type NoticeCaller } from "../src/notices/contract.js";
@@ -18,7 +18,7 @@ import { encodeHookOutput, HOOK_ADAPTERS } from "../src/parsers/hook-adapters.js
 import { PRODUCTION_EFFECTS } from "../src/security/effect-policy.js";
 import { Router } from "../src/server.js";
 import { getOperator } from "../src/users/store.js";
-import { AUTH_COMMAND_REVIEW, createLedgerProject, createMigratedDb } from "./helpers/auth-queue-fixtures.js";
+import { REQUEST_COMMAND_REVIEW, createLedgerProject, createMigratedDb } from "./helpers/request-queue-fixtures.js";
 
 type Identity = { provider: string; agent_id: string | null; session_id: string | null };
 
@@ -26,14 +26,14 @@ const noRoute = async () => ({ ok: false as const, error: { code: "no_route" as 
 const NO_ROUTE_EXECUTORS = { claude: noRoute, codex: noRoute, antigravity: noRoute };
 
 let db: Db;
-let queue: AuthQueue;
+let queue: RequestQueue;
 let router: Router;
 let user: NonNullable<ReturnType<typeof getOperator>>;
 let repo: string;
 beforeEach(() => {
   db = createMigratedDb(); setDb(db); user = getOperator(db)!;
   repo = createLedgerProject(db, process.cwd()).project.id;
-  queue = new AuthQueue({ db, outcomeReporter: createOutcomeReporter(db) });
+  queue = new RequestQueue({ db, outcomeReporter: createOutcomeReporter(db) });
   router = new Router({ clientAuth: { authenticate: () => ({ user_id: user.id, slug: user.slug,
     method: "local_socket", source: "local_socket", credential_id: null, effect_ceiling: PRODUCTION_EFFECTS }),
     mode: () => "strict", recordUnattributedWrite: () => undefined } });
@@ -74,7 +74,7 @@ describe("message lifecycle", () => {
     expect(toSubagent).toMatchObject({ sender_agent_ref: "agent:codex:t1", recipient_agent_ref: "agent:claude:s1:a1", delivered_at: null });
     expect(fromShell.sender_agent_ref).toBeNull();
 
-    const rejected = await queue.submit({ ...AUTH_COMMAND_REVIEW, type: "command", command: "printf reviewed", title: "Reviewed command",
+    const rejected = await queue.submit({ ...REQUEST_COMMAND_REVIEW, type: "command", command: "printf reviewed", title: "Reviewed command",
       repo, session_id: "agent:claude:s1:a1", requester_evidence_method: "session_claim" }, user.id);
     await queue.reject(rejected.id, "Not now", { user_id: user.id, evidence_method: "operator" });
 

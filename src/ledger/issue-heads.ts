@@ -21,7 +21,7 @@ export interface LedgerIssueHeadOptions {
   excludeCheckpointId?: string;
   // Issue d9e59e8 — the head includes each linked work unit's lifecycle so a
   // coordinator notices a child gaining, committing, or resolving a lane. The
-  // auth action staleness guard excludes it: a merge resolves its own work
+  // request action staleness guard excludes it: a merge resolves its own work
   // unit, which must not make the merge's staged issue actions look stale.
   excludeWorkUnits?: boolean;
 }
@@ -293,7 +293,7 @@ export function getLedgerIssueHead(
 }
 
 /**
- * The digest the auth action staleness guard compares: issue-entity events only,
+ * The digest the request action staleness guard compares: issue-entity events only,
  * without work-unit lifecycle (see `excludeWorkUnits`).
  */
 export function getLedgerIssueContentDigest(db: Db, issueId: string): string {

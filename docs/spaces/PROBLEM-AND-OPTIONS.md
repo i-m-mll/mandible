@@ -43,7 +43,7 @@ facts:
 
 - **Frontend:** Preact 10, built with esbuild, hash-based routing
   (`ui/src/routing.ts`). Tabs are declared in `ui/src/app.tsx` (primary:
-  console/chat, graph, timeline, auth, issues, artifacts, inbox; secondary:
+  console/chat, graph, timeline, request, issues, artifacts, inbox; secondary:
   work/projects, review, presets, logs).
 - **Backend:** A Node.js daemon. SQLite via `better-sqlite3`. Schema migrations
   live in the `MIGRATIONS` array in `src/db.ts`. New columns/tables go in new

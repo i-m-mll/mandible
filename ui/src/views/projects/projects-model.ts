@@ -49,7 +49,7 @@ export type RepoPushProgress = 'pushing' | 'done' | 'error';
 /** Push activity across the view: the running push-all, if any, and each repository's last push. */
 export type RepoPushState = {
   active: boolean;
-  authPending: boolean;
+  requestPending: boolean;
   /** The outcome of the last single-repository push, in words. */
   message: string | null;
   repoCount: number | null;
@@ -58,7 +58,7 @@ export type RepoPushState = {
 };
 
 export const IDLE_PUSH: RepoPushState = {
-  active: false, authPending: false, message: null, repoCount: null, completedCount: 0, repoProgress: new Map(),
+  active: false, requestPending: false, message: null, repoCount: null, completedCount: 0, repoProgress: new Map(),
 };
 
 /** The outcome of a view action that can fail; the view also shows a failure in its notice. */

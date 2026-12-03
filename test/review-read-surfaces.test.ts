@@ -2,13 +2,13 @@
 import fs from "node:fs";
 import path from "node:path";
 import { afterEach, beforeEach, expect, it } from "vitest";
-import { computeAuthMergeReviewMetadata } from "../src/auth-context.js";
+import { computeRequestMergeReviewMetadata } from "../src/request-context.js";
 import { setSetting } from "../src/client-auth/settings-kv.js";
 import { applyBriefingAnnotations, publishBriefingFromArtifactVersion, submitBriefingRound } from "../src/feedback/briefings.js";
 import { readRequestReview } from "../src/feedback/request-review.js";
 import { verifyReviewSubmission } from "../src/feedback/review-attestation.js";
 import { recordArtifactVersion } from "./helpers/artifact-http-write-fixtures.js";
-import { AUTH_MERGE_REVIEW, commitOnBranch } from "./helpers/auth-queue-fixtures.js";
+import { REQUEST_MERGE_REVIEW, commitOnBranch } from "./helpers/request-queue-fixtures.js";
 import { operatorCliRig, type OperatorCliRig } from "./helpers/operator-cli-rig.js";
 import { fixtureOperatorSigning } from "./helpers/operator-signing-fixtures.js";
 import { testRuntimeRoot } from "./helpers/runtime-isolation.js";
@@ -51,13 +51,13 @@ it("verifies a briefing submission from its stored rows, in review verify and br
   expect((await run(["briefing", "show", round.briefing_id])).stdout).toContain("attestation: invalid");
 });
 
-it("reports a returned request's attestation alike in auth review show and review verify", async () => {
+it("reports a returned request's attestation alike in request review show and review verify", async () => {
   const { r } = harness;
   const repo = fs.realpathSync(r.repo);
   const branch = "feature/returned-review";
   commitOnBranch(repo, branch, { "proposal.md": "# Proposed wording\n" });
-  const { changeReport } = await computeAuthMergeReviewMetadata(repo, "main", branch);
-  const request = await r.queue.submit({ ...AUTH_MERGE_REVIEW, type: "merge", cwd: repo, target_repo_root: repo,
+  const { changeReport } = await computeRequestMergeReviewMetadata(repo, "main", branch);
+  const request = await r.queue.submit({ ...REQUEST_MERGE_REVIEW, type: "merge", cwd: repo, target_repo_root: repo,
     repo: path.basename(r.repo), head_branch: branch, base_branch: "main", merge_head_sha: changeReport.comparison.head_sha,
     command: `mandible auth merge ${branch} --into main`, title: "Returned review", change_report: changeReport,
   }, r.operatorId);

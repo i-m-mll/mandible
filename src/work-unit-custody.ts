@@ -200,7 +200,7 @@ export function transferWorkUnitCustody(db: Db, input: CustodyTransferInput): Wo
       next: input.new_user_id ? { user_id: input.new_user_id, session_id: input.new_session_id } : null,
       generation, reason: input.reason });
     if (input.raise_notice) {
-      for (const { id } of db.prepare("SELECT id FROM auth_requests WHERE custody_work_unit_id = ?").all(unit.id) as Array<{ id: string }>) {
+      for (const { id } of db.prepare("SELECT id FROM requests WHERE custody_work_unit_id = ?").all(unit.id) as Array<{ id: string }>) {
         input.raise_notice(id);
       }
     }

@@ -35,10 +35,10 @@ test('migrates an owned TCP gateway to private admin, then reloads HTTPS main/pr
   const endpoint = prepareGatewayAdmin(home);
   const storageRoot = path.join(home, 'storage');
   const config = path.join(home, 'config/local-sessions/Caddyfile');
-  const authTargets = [];
+  const requestTargets = [];
   const backend = label => http.createServer((request, response) => {
     if (request.url === '/api/client-auth/forward-auth') {
-      authTargets.push(request.headers['x-mandible-target-instance']);
+      requestTargets.push(request.headers['x-mandible-target-instance']);
       response.setHeader('X-Mandible-Session-Context', 'fixture-session'); response.end();
     } else response.end(label);
   });
@@ -89,7 +89,7 @@ test('migrates an owned TCP gateway to private admin, then reloads HTTPS main/pr
     reloadGatewayConfiguration(binary, home, config);
     assert.equal(await get(publicPort, 'app.mandible.localhost'), 'second');
     assert.equal(await get(publicPreviewPort, 'preview-fixture.mandible.localhost'), 'fixture-session');
-    assert.equal(gateway.pid, pid); assert.ok(authTargets.length > 0 && authTargets.every(target => target === 'fixture-preview'));
+    assert.equal(gateway.pid, pid); assert.ok(requestTargets.length > 0 && requestTargets.every(target => target === 'fixture-preview'));
     await stop();
     fs.writeFileSync(config, acceptanceGatewayConfig({ origin: instances[0].public_origin, backendPort: secondPort, storageRoot }));
     start();

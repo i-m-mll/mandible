@@ -10,7 +10,7 @@ import type {
 } from "./review-types.js";
 
 export type ReviewRoundOwner = { kind: "briefing"; briefing_id: string }
-  | { kind: "request_revision"; auth_request_id: string }
+  | { kind: "request_revision"; request_id: string }
   | { kind: "standing_document"; document_key: string };
 export type ReviewActor = { roundId: string; owner: ReviewRoundOwner; actorUserId: string };
 
@@ -27,9 +27,9 @@ export function createBriefingReviewRound(
 export function createReviewRound(db: Db, roundId: string, owner: ReviewRoundOwner,
   bindings: readonly ReviewDocumentBinding[],
 ): void {
-  db.prepare(`INSERT INTO review_rounds (id, owner_kind, briefing_round_id, auth_request_id, standing_document_key) VALUES (?, ?, ?, ?, ?)`)
+  db.prepare(`INSERT INTO review_rounds (id, owner_kind, briefing_round_id, request_id, standing_document_key) VALUES (?, ?, ?, ?, ?)`)
     .run(roundId, owner.kind, owner.kind === "briefing" ? roundId : null,
-      owner.kind === "request_revision" ? owner.auth_request_id : null,
+      owner.kind === "request_revision" ? owner.request_id : null,
       owner.kind === "standing_document" ? owner.document_key : null);
   const insert = db.prepare(`INSERT INTO review_document_bindings
     (id, round_id, position, document_key, source_json, comparison_target_json)
@@ -367,7 +367,7 @@ export function prepareReviewSubmission(
   if (!sameMembers(bindingIds, input.comparisonTargets.map((target) => target.document_binding_id))) {
     return { ok: false, reason: "invalid_submission_targets" };
   }
-  if (input.changeEdit && (owner.kind !== "request_revision" || owner.auth_request_id !== input.changeEdit.request_id)) {
+  if (input.changeEdit && (owner.kind !== "request_revision" || owner.request_id !== input.changeEdit.request_id)) {
     throw new Error("Change edit belongs to a different review.");
   }
   const latest = db.prepare(
@@ -402,7 +402,7 @@ export function decisionFitsOwner(owner: ReviewRoundOwner, decision: SubmissionD
     return decision.owner.kind === "briefing" && decision.owner.briefing_id === owner.briefing_id && decision.outcome.kind === "submit";
   }
   return owner.kind === "request_revision" && decision.owner.kind === "request_revision"
-    && decision.owner.auth_request_id === owner.auth_request_id && decision.outcome.kind !== "submit";
+    && decision.owner.auth_request_id === owner.request_id && decision.outcome.kind !== "submit";
 }
 
 /** The `review_submission` statement a signature's evidence records, if it records one. */

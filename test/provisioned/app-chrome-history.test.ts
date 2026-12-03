@@ -8,7 +8,7 @@ import { spawnChromium } from '../helpers/chromium';
 import { bundleFixture } from '../helpers/fixture-bundle';
 import { bundleShellTokens } from '../helpers/shell-tokens';
 
-it('keeps real browser traversal, reload, Auth origin state and shared chrome interactions coherent', async () => {
+it('keeps real browser traversal, reload, Request origin state and shared chrome interactions coherent', async () => {
   const bundle = (await bundleFixture({ entryPoints: [resolve('test/provisioned/fixtures/app-chrome-history-fixture.tsx')], loader: { '.css': 'empty' } })).js;
   const styles = [
     bundleShellTokens(),

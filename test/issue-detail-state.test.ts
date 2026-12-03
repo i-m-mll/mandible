@@ -47,9 +47,9 @@ describe('LedgerIssueDetail', () => {
       relationships: [],
       work_units: [],
       sessions: [],
-      auth_requests: [
+      requests: [
         {
-          id: 'auth_1',
+          id: 'request_1',
           type: 'merge',
           title: 'Merge feature/x',
           status: 'completed',
@@ -63,7 +63,7 @@ describe('LedgerIssueDetail', () => {
           exit_code: 0,
           error: null,
           link_type: 'resolves',
-          link_source: 'auth_queue',
+          link_source: 'request_queue',
           link_created_at: Date.now(),
           metadata: {},
         },
@@ -92,7 +92,7 @@ describe('LedgerIssueDetail', () => {
         default_branch: 'main',
       },
       title: 'Refs',
-      body: 'See [issue:def456], #789abcd, issue_legacy_alias, auth request 2257522a, [auth:2257522a], [issue:2257522a], `[auth:2257522b]`, merge 204ade09bc3a, [comment:mandible/def456#com_2], next `020a65b`, commit `7714da1`, current commit is f026c06, superseding the earlier 7714da1, [artifact:bbbbbbbbbbbb], [artifact:feedbax://runs/demo], [artifact:repo://mandible@main/results/report.md], and `#deadbee` in code.',
+      body: 'See [issue:def456], #789abcd, issue_legacy_alias, request 2257522a, [auth:2257522a], [issue:2257522a], `[auth:2257522b]`, merge 204ade09bc3a, [comment:mandible/def456#com_2], next `020a65b`, commit `7714da1`, current commit is f026c06, superseding the earlier 7714da1, [artifact:bbbbbbbbbbbb], [artifact:feedbax://runs/demo], [artifact:repo://mandible@main/results/report.md], and `#deadbee` in code.',
       status: 'open',
       resolution: null,
       kind: 'feature',
@@ -118,7 +118,7 @@ describe('LedgerIssueDetail', () => {
       relationships: [],
       work_units: [],
       sessions: [],
-      auth_requests: [
+      requests: [
         {
           id: '2257522a-39a2-467b-b3f8-491aea66754c',
           type: 'merge',
@@ -134,7 +134,7 @@ describe('LedgerIssueDetail', () => {
           exit_code: 0,
           error: null,
           link_type: 'references',
-          link_source: 'auth_queue',
+          link_source: 'request_queue',
           link_created_at: Date.now(),
           metadata: {},
         },
@@ -189,7 +189,7 @@ describe('LedgerIssueDetail', () => {
       relationships: [],
       work_units: [],
       sessions: [],
-      auth_requests: [],
+      requests: [],
     } as const;
 
     render(createElement(LedgerIssueDetail, { detail }));

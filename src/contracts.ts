@@ -45,17 +45,17 @@ export type ApiList<T> = T[] | ApiListEnvelope<T> | LegacyListEnvelope<T>;
 
 export const DOMAIN_EVENTS = Object.freeze({
   ARTIFACT_CHANGED: "artifact:changed",
-  AUTH_APPROVAL_PHASE: "auth:approval_phase",
-  AUTH_CONVERGENCE: "auth:convergence",
-  AUTH_FINALIZED: "auth:finalized",
-  AUTH_LIFECYCLE: "auth:lifecycle",
-  AUTH_MERGED: "auth:merged",
-  AUTH_NEEDS_REBASE: "auth:needs_rebase",
-  AUTH_NEW: "auth:new",
-  AUTH_OUTPUT: "auth:output",
-  AUTH_RESOLVED: "auth:resolved",
-  AUTH_REVIEW_UPDATED: "auth:review_updated",
-  AUTH_UPDATED: "auth:updated",
+  REQUEST_APPROVAL_PHASE: "request:approval_phase",
+  REQUEST_CONVERGENCE: "request:convergence",
+  REQUEST_FINALIZED: "request:finalized",
+  REQUEST_LIFECYCLE: "request:lifecycle",
+  REQUEST_MERGED: "request:merged",
+  REQUEST_NEEDS_REBASE: "request:needs_rebase",
+  REQUEST_NEW: "request:new",
+  REQUEST_OUTPUT: "request:output",
+  REQUEST_RESOLVED: "request:resolved",
+  REQUEST_REVIEW_UPDATED: "request:review_updated",
+  REQUEST_UPDATED: "request:updated",
   CONSOLE_ATTENTION: "console:attention",
   CONSOLE_STATUS: "console:status",
   CONSOLE_PERMISSION_CLEARED: "console:permission:cleared",
@@ -132,7 +132,7 @@ export const OPERATOR_PROOF_WINDOW_MS = 60_000;
 
 const BADGE_COUNT = z.number().int().nonnegative();
 export const DASHBOARD_BADGE_COUNTS = z.object({
-  auth: BADGE_COUNT,
+  request: BADGE_COUNT,
   /** Unread notifications for the user; session notices never count. */
   notifications: BADGE_COUNT,
   projects: BADGE_COUNT,
@@ -150,7 +150,7 @@ export const NOTIFICATION_CHANGED_PAYLOAD = z.object({ id: z.string().min(1) }).
 export type NotificationChanged = z.infer<typeof NOTIFICATION_CHANGED_PAYLOAD>;
 
 export type EventPayload<E extends MandibleEventType> =
-  E extends typeof DOMAIN_EVENTS.AUTH_RESOLVED ? AuthResolvedPayload
+  E extends typeof DOMAIN_EVENTS.REQUEST_RESOLVED ? RequestResolvedPayload
   : E extends typeof DOMAIN_EVENTS.MANDIBLE_SHUTTING_DOWN ? { request_id: string; startup_epoch?: string }
   : E extends typeof DOMAIN_EVENTS.SESSION_EXECUTION_UPDATED ? { provider: SessionExecutionProvider; provider_session_id: string; observation: SessionExecutionObservation }
   : E extends typeof DOMAIN_EVENTS.SESSION_REGISTERED | typeof DOMAIN_EVENTS.SESSION_UPDATED
@@ -286,13 +286,13 @@ export type SidebarOrderPreference = {
   revision: number;
 };
 
-export const AUTH_REQUEST_STATUSES = [
+export const REQUEST_STATUSES = [
   "pending", "executing", "approved", "needs_rebase", "rejected", "withdrawn",
   "superseded", "returned", "expired", "completed", "failed", "dismissed",
 ] as const;
-export type AuthRequestStatus = (typeof AUTH_REQUEST_STATUSES)[number];
+export type RequestStatus = (typeof REQUEST_STATUSES)[number];
 
-export type AuthRequestOutcome =
+export type RequestOutcome =
   | "succeeded"
   | "failed"
   | "needs_rebase"
@@ -304,10 +304,10 @@ export type AuthRequestOutcome =
   | "expired"
   | null;
 
-export const AUTH_RESOLVED_PAYLOAD = z.object({
+export const REQUEST_RESOLVED_PAYLOAD = z.object({
   request_id: z.string().min(1),
-  status: z.enum(AUTH_REQUEST_STATUSES),
-  outcome: z.custom<AuthRequestOutcome>(value => AUTH_REQUEST_STATUSES.some(status => computeAuthRequestOutcome(status) === value)),
+  status: z.enum(REQUEST_STATUSES),
+  outcome: z.custom<RequestOutcome>(value => REQUEST_STATUSES.some(status => computeRequestOutcome(status) === value)),
   exit_code: z.number().int().nullable(),
   failure_reason: z.string().nullable(),
   error: z.string().nullable(),
@@ -316,37 +316,37 @@ export const AUTH_RESOLVED_PAYLOAD = z.object({
   title: z.string().nullable(),
   head_branch: z.string().nullable(),
 }).passthrough().superRefine((payload, ctx) => {
-  const outcome = computeAuthRequestOutcome(payload.status);
+  const outcome = computeRequestOutcome(payload.status);
   if (outcome === null) {
-    ctx.addIssue({ code: "custom", path: ["status"], message: "Auth resolution requires a terminal status" });
+    ctx.addIssue({ code: "custom", path: ["status"], message: "Request resolution requires a terminal status" });
   } else if (payload.outcome !== outcome) {
-    ctx.addIssue({ code: "custom", path: ["outcome"], message: "Auth outcome must match its status" });
+    ctx.addIssue({ code: "custom", path: ["outcome"], message: "Request outcome must match its status" });
   }
   if ((payload.status === "completed" || payload.status === "failed") && payload.exit_code !== null
-    && authExecutionStatus(payload.exit_code) !== payload.status) {
-    ctx.addIssue({ code: "custom", path: ["exit_code"], message: "Auth execution status must match its exit code" });
+    && requestExecutionStatus(payload.exit_code) !== payload.status) {
+    ctx.addIssue({ code: "custom", path: ["exit_code"], message: "Request execution status must match its exit code" });
   }
 });
-export type AuthResolvedPayload = z.infer<typeof AUTH_RESOLVED_PAYLOAD>;
+export type RequestResolvedPayload = z.infer<typeof REQUEST_RESOLVED_PAYLOAD>;
 
-export type AuthDependencyReadiness =
+export type RequestDependencyReadiness =
   | "ready"
   | "pending"
   | "failed"
   | "missing"
   | "ambiguous";
 
-export type AuthDependencyProjection = {
-  state: AuthDependencyReadiness;
+export type RequestDependencyProjection = {
+  state: RequestDependencyReadiness;
   requested_id: string;
   request_id: string | null;
-  status: AuthRequestStatus | null;
-  outcome: AuthRequestOutcome;
+  status: RequestStatus | null;
+  outcome: RequestOutcome;
   exit_code: number | null;
 };
 
-export function isAuthDependencyReady(
-  dependency: AuthDependencyProjection | null | undefined,
+export function isRequestDependencyReady(
+  dependency: RequestDependencyProjection | null | undefined,
 ): boolean {
   return dependency?.state === "ready";
 }
@@ -357,7 +357,7 @@ export function isAuthDependencyReady(
  * so a new terminal status is a compile error here rather than a request that
  * reports as in-flight forever.
  */
-export function computeAuthRequestOutcome(status: AuthRequestStatus): AuthRequestOutcome {
+export function computeRequestOutcome(status: RequestStatus): RequestOutcome {
   switch (status) {
     case "rejected":
       return "rejected";
@@ -390,7 +390,7 @@ export function computeAuthRequestOutcome(status: AuthRequestStatus): AuthReques
 }
 
 /** Issue cc8fe29 — one execution of a request, read from its lifecycle revisions. */
-export interface AuthExecutionAttempt {
+export interface RequestExecutionAttempt {
   revision: number;
   occurred_at: number;
   result: "succeeded" | "failed";
@@ -399,7 +399,7 @@ export interface AuthExecutionAttempt {
 }
 
 /** Issue cc8fe29 — an execution that exits non-zero failed; only exit 0 completes. */
-export function authExecutionStatus(exitCode: number): "completed" | "failed" {
+export function requestExecutionStatus(exitCode: number): "completed" | "failed" {
   return exitCode === 0 ? "completed" : "failed";
 }
 
@@ -411,7 +411,7 @@ const BOX_DRAWING_ONLY = /^[\s\u2500-\u257f]*$/;
  * recorded error text (or output when no error was recorded). Signing failures
  * name the cause, and the ref outcome is stated only when the executor said so.
  */
-export function describeAuthExecutionFailure(text: string | null, exitCode: number | null): string {
+export function describeRequestExecutionFailure(text: string | null, exitCode: number | null): string {
   const plain = (text ?? "").replace(ANSI_ESCAPE, "");
   const unchanged = /no ref or worktree was changed/i.test(plain) ? "; no ref changed" : "";
   if (/signed commit creation failed|couldn't sign message|signing .* failed|failed to sign/i.test(plain)) {
@@ -431,14 +431,14 @@ export function describeAuthExecutionFailure(text: string | null, exitCode: numb
   return /no ref or worktree was changed/i.test(last) ? `${exit}: ${summary}` : `${exit}: ${summary}${unchanged}`;
 }
 
-export type AuthExecutionMode = "daemon" | "remote";
-export const AUTH_REQUEST_TYPES = [
+export type RequestExecutionMode = "daemon" | "remote";
+export const REQUEST_TYPES = [
   "merge", "commit", "force-push", "branch-delete", "config-change", "data-delete", "custody-transfer",
 ] as const;
-export type AuthRequestType = (typeof AUTH_REQUEST_TYPES)[number];
+export type RequestType = (typeof REQUEST_TYPES)[number];
 
 /** The label of request kind `type`, e.g. "Merge" or "Force-push"; where it appears, the thing is already a request. */
-export function requestKindName(type: AuthRequestType): string {
+export function requestKindName(type: RequestType): string {
   return `${type[0].toUpperCase()}${type.slice(1)}`;
 }
 
@@ -489,7 +489,7 @@ export interface ProtectedBaseAudit {
   checked_at: number;
 }
 
-export const AUTH_CHANGE_REPORT_FILE_ROLE_PRECEDENCE = [
+export const REQUEST_CHANGE_REPORT_FILE_ROLE_PRECEDENCE = [
   "fixtures_data",
   "tests",
   "documentation",
@@ -498,10 +498,10 @@ export const AUTH_CHANGE_REPORT_FILE_ROLE_PRECEDENCE = [
   "other",
 ] as const;
 
-export type AuthChangeFileRole =
-  (typeof AUTH_CHANGE_REPORT_FILE_ROLE_PRECEDENCE)[number];
-export type AuthChangeFileType = "blob" | "symlink" | "gitlink" | "absent";
-export type AuthChangeKind =
+export type RequestChangeFileRole =
+  (typeof REQUEST_CHANGE_REPORT_FILE_ROLE_PRECEDENCE)[number];
+export type RequestChangeFileType = "blob" | "symlink" | "gitlink" | "absent";
+export type RequestChangeKind =
   | "added"
   | "deleted"
   | "modified"
@@ -509,12 +509,12 @@ export type AuthChangeKind =
   | "copied"
   | "type_changed";
 
-export type AuthChangeFile = {
+export type RequestChangeFile = {
   old_path: string | null;
   new_path: string | null;
-  change_kind: AuthChangeKind;
-  file_type_before: AuthChangeFileType;
-  file_type_after: AuthChangeFileType;
+  change_kind: RequestChangeKind;
+  file_type_before: RequestChangeFileType;
+  file_type_after: RequestChangeFileType;
   additions: number | null;
   deletions: number | null;
   old_object?: GitFileObject | null;
@@ -525,14 +525,14 @@ export type AuthChangeFile = {
   bytes_before: number | null;
   bytes_after: number | null;
   language: string;
-  file_role: AuthChangeFileRole;
+  file_role: RequestChangeFileRole;
   generated: boolean;
   vendor: boolean;
 };
 
 export type GitFileObject = { mode: string; oid: string };
 
-export type GitChangeFile = Pick<AuthChangeFile,
+export type GitChangeFile = Pick<RequestChangeFile,
   "old_path" | "new_path" | "change_kind" | "additions" | "deletions" | "old_object" | "new_object" | "whitespace_only" | "operator_edited" | "review_format"
 >;
 
@@ -544,12 +544,12 @@ export type DiffFilePair =
 
 /**
  * Immutable server-captured inventory for a merge candidate or direct commit.
- * Null on an AuthRequest means no inventory was captured.
+ * Null on an MandibleRequest means no inventory was captured.
  */
-export type AuthChangeReport = {
+export type RequestChangeReport = {
   schema: "mandible-auth-change-report@1";
-  classifier_version: "mandible-auth-change-classifier@1" | "mandible-auth-change-classifier@2";
-  rules_version: "mandible-auth-change-rules@1" | "mandible-auth-change-rules@2";
+  classifier_version: "mandible-request-change-classifier@1" | "mandible-request-change-classifier@2";
+  rules_version: "mandible-request-change-rules@1" | "mandible-request-change-rules@2";
   comparison: {
     base_sha: string;
     head_sha: string;
@@ -563,21 +563,21 @@ export type AuthChangeReport = {
     text_files: number;
     binary_files: number;
   };
-  files: AuthChangeFile[];
+  files: RequestChangeFile[];
 };
 /**
- * The staged auth-action vocabulary, declared once as a value.
+ * The staged request-action vocabulary, declared once as a value.
  *
- * `AuthRequestActionKind` is derived from this array, so the runtime validator
- * (`auth-actions.ts`) and the type cannot disagree about which kinds exist —
+ * `RequestActionKind` is derived from this array, so the runtime validator
+ * (`request-actions.ts`) and the type cannot disagree about which kinds exist —
  * previously they were two hand-maintained lists in three files. The SQL
  * `CHECK(kind IN (...))` in `db-baseline.ts` is a fourth representation that
- * cannot import a TypeScript value; `test/auth-action-kind-contract.test.ts`
+ * cannot import a TypeScript value; `test/request-action-kind-contract.test.ts`
  * pins it to this array instead.
  *
  * This module is deliberately dependency-light so the UI can import it.
  */
-export const AUTH_REQUEST_ACTION_KINDS = [
+export const REQUEST_ACTION_KINDS = [
   "comment_add",
   "issue_close",
   "issue_keep_open",
@@ -588,11 +588,11 @@ export const AUTH_REQUEST_ACTION_KINDS = [
   "link_add",
   "briefing_group_promote",
 ] as const;
-export type AuthRequestActionKind = (typeof AUTH_REQUEST_ACTION_KINDS)[number];
+export type RequestActionKind = (typeof REQUEST_ACTION_KINDS)[number];
 /** Every kind a stored action may have. One that can no longer be staged stays readable, and is never applied. */
-export const STORED_AUTH_REQUEST_ACTION_KINDS = [...AUTH_REQUEST_ACTION_KINDS, "preview_teardown"] as const;
-export type StoredAuthRequestActionKind = (typeof STORED_AUTH_REQUEST_ACTION_KINDS)[number];
-export type AuthRequestActionState = "staged" | "applied" | "failed" | "skipped_stale" | "skipped_held" | "vetoed";
+export const STORED_REQUEST_ACTION_KINDS = [...REQUEST_ACTION_KINDS, "preview_teardown"] as const;
+export type StoredRequestActionKind = (typeof STORED_REQUEST_ACTION_KINDS)[number];
+export type RequestActionState = "staged" | "applied" | "failed" | "skipped_stale" | "skipped_held" | "vetoed";
 
 /** Issue 9395f25 — an issue a merge request lands, by short ref. */
 export interface AccountedIssue {
@@ -630,19 +630,19 @@ export function describeHolds(issue: IssueAccounting["held"][number]): string {
   return parts.join(" and ");
 }
 
-export type AuthRequestActionInput = {
-  kind: AuthRequestActionKind;
+export type RequestActionInput = {
+  kind: RequestActionKind;
   target_issue_ref: string;
   payload: Record<string, unknown>;
 };
 
-export type AuthRequestAction = Omit<AuthRequestActionInput, "kind"> & {
-  kind: StoredAuthRequestActionKind;
+export type RequestAction = Omit<RequestActionInput, "kind"> & {
+  kind: StoredRequestActionKind;
   request_origin?: import("./request-origin.js").RequestOrigin | null;
   id: string;
-  auth_request_id: string;
+  request_id: string;
   ordinal: number;
-  state: AuthRequestActionState;
+  state: RequestActionState;
   target_digest: string | null;
   staged_at: number;
   updated_at: number;
@@ -651,14 +651,14 @@ export type AuthRequestAction = Omit<AuthRequestActionInput, "kind"> & {
 };
 
 /** A held handoff lock names the request whose self-update holds it, or null when the lock is unreadable. */
-export type AuthPublicationBlocker =
+export type RequestPublicationBlocker =
   | { code: "runtime_handoff_lock"; message: string; owner_request_id: string | null }
   | { code: "ownership_conflict" | "unreadable_state" | "missing_definition" | "starting" | "checkout_not_ready"; message: string };
 
-export type AuthRequest = {
+export type MandibleRequest = {
   id: string;
   session_id: string | null;
-  type: AuthRequestType;
+  type: RequestType;
   command: string;
   title: string;
   cwd: string | null;
@@ -669,14 +669,14 @@ export type AuthRequest = {
   commit_message_digest?: string | null;
   spec_content: string | null;
   repo?: string;
-  publication_blocker?: AuthPublicationBlocker | null;
+  publication_blocker?: RequestPublicationBlocker | null;
   base_branch?: string;
   head_branch?: string;
   merge_head_sha?: string | null;
   merge_preflight_base_sha?: string | null;
   merge_preflight_queue_fingerprint?: string | null;
   merge_finalized_at?: number | null;
-  change_report?: AuthChangeReport | null;
+  change_report?: RequestChangeReport | null;
   files_changed?: number;
   additions?: number;
   deletions?: number;
@@ -687,9 +687,9 @@ export type AuthRequest = {
   issue_ids?: string[] | null;
   issues?: string[] | null;
   depends_on_ids?: string[];
-  dependencies?: AuthDependencyProjection[];
-  execution_mode: AuthExecutionMode;
-  status: AuthRequestStatus;
+  dependencies?: RequestDependencyProjection[];
+  execution_mode: RequestExecutionMode;
+  status: RequestStatus;
   created_at: number;
   updated_at: number;
   last_executed_at: number | null;
@@ -703,7 +703,7 @@ export type AuthRequest = {
   target_repo_root: string | null;
 };
 
-export type AuthOutputChunk = {
+export type RequestOutputChunk = {
   request_id: string;
   stream: "stdout" | "stderr";
   text: string;
@@ -742,7 +742,7 @@ export type WorkUnit = {
   activated_at: number | null;
   last_commit_at: number | null;
   resolved_at: number | null;
-  auth_request_id: string | null;
+  request_id: string | null;
   owner_user_id: string | null;
   responsibility_session_id: string | null;
   custody_generation: number;
@@ -1853,8 +1853,8 @@ export type TrackedBriefingProposal = {
   project_id: string;
   project_key: string;
   members: TrackedBriefingMatch[];
-  files: Array<Pick<AuthChangeFile, "old_path" | "new_path" | "additions" | "deletions"> & { index: number }>;
-  depends_on: AuthDependencyProjection[];
+  files: Array<Pick<RequestChangeFile, "old_path" | "new_path" | "additions" | "deletions"> & { index: number }>;
+  depends_on: RequestDependencyProjection[];
 };
 export type TrackedBriefingReviewGroup<Tracked extends TrackedBriefingReference = TrackedBriefingDocument> = {
   group_id: string;
@@ -1967,7 +1967,7 @@ export type BriefingGroupDisposition = {
   prior_base: BriefingBundle | null;
   proposal: BriefingBundle;
   resulting_base: BriefingBundle | null;
-  auth_request_id: string | null;
+  request_id: string | null;
   merge_head_sha: string | null;
   review_binding_digest: string | null;
   composition_run_id: string | null;
@@ -2334,8 +2334,8 @@ export type OperationalIncidentRemediation =
   | 'none'
   | 'triaging'
   | 'fix_prepared'
-  | 'awaiting_auth'
-  | 'auth_expired'
+  | 'awaiting_request'
+  | 'request_expired'
   | 'awaiting_deploy'
   | 'awaiting_verification'
   | 'complete';
@@ -2673,7 +2673,7 @@ export type ManagedReminderPredicate =
   | { kind: 'at'; at: string }
   | { kind: 'issue_closed'; issue_id: string }
   | {
-      kind: 'auth_merge_count_gte';
+      kind: 'request_merge_count_gte';
       project_id: string;
       base_branch?: string;
       canonical_message?: boolean;
@@ -2736,7 +2736,7 @@ export type ManagedReminderCreateRequest = {
     | { kind: 'at'; at: string }
     | { kind: 'issue_closed'; issue: string }
     | {
-        kind: 'auth_merge_count_gte';
+        kind: 'request_merge_count_gte';
         project: string;
         base_branch?: string;
         canonical_message?: boolean;
@@ -2768,7 +2768,7 @@ export function isDomainEventType(value: unknown): value is MandibleEventType {
 
 const scopedChange = (key: string) => z.object({ [key]: z.string().min(1) }).passthrough();
 const eventPayloadSchemas = new Map<MandibleEventType, z.ZodType>([
-  [DOMAIN_EVENTS.AUTH_RESOLVED, AUTH_RESOLVED_PAYLOAD],
+  [DOMAIN_EVENTS.REQUEST_RESOLVED, REQUEST_RESOLVED_PAYLOAD],
   [DOMAIN_EVENTS.MANDIBLE_SHUTTING_DOWN, z.object({ request_id: z.string().min(1), startup_epoch: z.string().min(1).optional() }).strict()],
   [DOMAIN_EVENTS.HEARTBEAT, z.object({ timestamp: z.number() })],
   [DOMAIN_EVENTS.SESSION_EXECUTION_UPDATED, z.object({ provider: z.enum(["claude", "codex"]), provider_session_id: z.string().min(1), observation: SESSION_EXECUTION_OBSERVATION_SCHEMA })],

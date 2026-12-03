@@ -140,7 +140,7 @@ export function registerSessionRoutes(
     // Issue 499c148 — the row now exists, so its bindings can be compared with
     // the authenticated client. The warning rides the registration response so
     // the connecting agent learns about a misconfigured token immediately
-    // instead of at end-of-day auth submission.
+    // instead of at end-of-day request submission.
     const identityWarning = checkSessionIdentity(getDb(), session.id, req.client_identity);
     sendJson(res, 200, { ...session, identity_warning: identityWarning });
   }, { operation: { id: "post:/api/sessions/register", effects: ["process:external"], requestSchema: null, reportingCategory: "sessions" }, fileRpc: "allow" });

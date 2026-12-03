@@ -148,7 +148,7 @@ export class SseManager {
       const db = getDb();
       const cutoff = Date.now() - 60_000;
       const rows = db.prepare(
-        `SELECT id, title, repo FROM auth_requests
+        `SELECT id, title, repo FROM requests
          WHERE status = 'completed' AND exit_code = 0 AND resolved_at > ?
          ORDER BY resolved_at DESC`
       ).all(cutoff) as Array<{ id: string; title: string; repo: string | null }>;
@@ -156,7 +156,7 @@ export class SseManager {
       for (const row of rows) {
         if (!row.repo) continue;
         const links = db.prepare(
-          "SELECT issue_id FROM ledger_auth_issue_links WHERE auth_request_id = ?"
+          "SELECT issue_id FROM ledger_request_issue_links WHERE request_id = ?"
         ).all(row.id) as Array<{ issue_id: string }>;
         for (const { issue_id: issueId } of links) {
           issueRefs.push({ repo_id: row.repo, issue_id: issueId });

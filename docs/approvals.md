@@ -81,7 +81,7 @@ Both commands refuse agent and managed sessions before they contact Mandible, an
 
 It refuses, with nothing committed and no sheet, when the message breaks the commit subject rule (see `mandible commit-message check` in the [CLI reference](cli-reference.md)), when nothing is staged, when the branch is not protected (plain `git commit` works there), or when the checkout is not on a branch; and with nothing committed after the sheet when the touch is cancelled or the branch or HEAD moved in the meantime. Interrupting the command cancels the sheet. Commit hooks do not run, and nothing that follows a merge, such as approval hooks or a runtime rebuild, runs after it.
 
-A published commit is recorded as a completed `commit` request with its message, pinned change inventory, and resulting commit. The operator opens its changed files from the same Changes view used for merges. Its signature evidence lets the protected-base audit and pending merges recognize the direct commit as recorded protected history. Like `auth approve`, the command is for the operator's own terminal.
+A published commit is recorded as a completed `commit` request with its message, pinned change inventory, and resulting commit. The operator opens its changed files from the same Changes view used for merges. Its signature evidence lets the protected-base audit and pending merges recognize the direct commit as recorded protected history. Like `request approve`, the command is for the operator's own terminal.
 
 ## What the gate proves, and what it does not
 
@@ -96,4 +96,4 @@ macOS offers no attestation that a public key is enclave-bound with a fingerprin
 
 Settings → Approvals shows Touch ID as Enrolled, with a button that copies the approval key's OpenSSH public key (GitHub accepts it as a Signing key), or an Enroll button. A key that is missing or invalidated is not enrolled. Enrolling replaces any enrolled key, which is revoked; merges it signed before its revocation still verify. When the latest enrollment replaced a key without that key's signature (a bootstrap), one line says so. The trust-change history is returned by `GET /api/users/operator/signing-key`.
 
-See also [Protected-branch guard](protected-branch-guard.md) for the Git hook that refuses unsigned updates of protected branches, and [Approvals end to end](guides/auth-workflow.mdx) for the request lifecycle.
+See also [Protected-branch guard](protected-branch-guard.md) for the Git hook that refuses unsigned updates of protected branches, and [Approvals end to end](guides/request-workflow.mdx) for the request lifecycle.

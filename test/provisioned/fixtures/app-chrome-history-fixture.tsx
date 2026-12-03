@@ -6,8 +6,8 @@ import { AppFrame } from '../../../ui/src/app-frame';
 import { appHistory } from '../../../ui/src/app-history';
 import { useAppHistory } from '../../../ui/src/hooks/useAppHistory';
 import { AppHoverTips, appTip } from '../../../ui/src/components/shared/AppHoverTips';
-import { navigateAuthFile } from '../../../ui/src/views/auth-review-navigation';
-import { DEFAULT_AUTH_CHANGE_BREAKDOWN_VIEW_STATE } from '../../../ui/src/views/auth-change-breakdown-state';
+import { navigateRequestFile } from '../../../ui/src/views/request-review-navigation';
+import { DEFAULT_REQUEST_CHANGE_BREAKDOWN_VIEW_STATE } from '../../../ui/src/views/request-change-breakdown-state';
 
 const reloaded = sessionStorage.getItem('chrome-proof-reload') === 'yes';
 if (!reloaded) {
@@ -95,18 +95,18 @@ async function proof(): Promise<void> {
     assert(owner.snapshot().entryId === replacement, 'replace must preserve position');
     owner.back(); await until(() => location.pathname === '/b', 'replace must not add entry');
     owner.forward(); await until(() => location.pathname === '/d', 'replacement remains traversable');
-    navigateAuthFile('request', { oldPath: 'before.ts', newPath: 'after.ts' }, {
-      requestId: 'request', breakdown: DEFAULT_AUTH_CHANGE_BREAKDOWN_VIEW_STATE,
+    navigateRequestFile('request', { oldPath: 'before.ts', newPath: 'after.ts' }, {
+      requestId: 'request', breakdown: DEFAULT_REQUEST_CHANGE_BREAKDOWN_VIEW_STATE,
       description: { descriptionExpanded: false, referencesExpanded: true }, actions: { expanded: true, actionIds: ['a'] },
       showSpec: true, showDirtyNote: true, outerOffset: 123, itemOffsets: {},
     });
-    assert(location.search.includes('view=diff') && history.state.unrelated === 'preserved', 'Auth Diff must retain unrelated state');
-    owner.back(); await until(() => location.search.includes('view=info'), 'Auth Back must restore Info origin');
-    assert(history.state.mandibleAuthReview.info.outerOffset === 123, 'Auth origin payload must survive');
+    assert(location.search.includes('view=diff') && history.state.unrelated === 'preserved', 'Request Diff must retain unrelated state');
+    owner.back(); await until(() => location.search.includes('view=info'), 'Request Back must restore Info origin');
+    assert(history.state.mandibleRequestReview.info.outerOffset === 123, 'Request origin payload must survive');
     sessionStorage.setItem('chrome-proof-reload', 'yes'); location.reload(); return;
   }
   await until(() => !back.disabled && !forward.disabled, 'refresh must restore both known directions');
-  assert(location.search.includes('view=info') && history.state.mandibleAuthReview.info.outerOffset === 123, 'refresh must retain current selection and Auth payload');
+  assert(location.search.includes('view=info') && history.state.mandibleRequestReview.info.outerOffset === 123, 'refresh must retain current selection and Request payload');
   const root = document.documentElement;
   const frame = document.querySelector('.app-frame')!;
   assert(getComputedStyle(frame).backgroundColor === 'rgb(34, 34, 34)', 'dark frame must use the shared chrome surface');

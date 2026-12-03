@@ -1,7 +1,7 @@
 import { spawnSync } from "node:child_process";
 import { CommittedSourceUnavailableError, readCommittedReviewFiles, retainReviewCommit } from "../artifact-commit-source.js";
 import { decodeArtifactUtf8 } from "../artifact-content.js";
-import { authGitEnv } from "../auth-context.js";
+import { requestGitEnv } from "../request-context.js";
 import type { TrackedBriefingDocument, TrackedBriefingPath, TrackedBriefingPin, TrackedBriefingReference } from "../contracts.js";
 import type { Db } from "../db.js";
 import { isGitObjectId } from "../git-change-review.js";
@@ -9,7 +9,7 @@ import { isGitObjectId } from "../git-change-review.js";
 type ProtectedTree = TrackedBriefingPin & { root: string | null };
 
 function git(root: string, args: string[]): Buffer | null {
-  const result = spawnSync("git", args, { cwd: root, env: authGitEnv(), timeout: 5_000, maxBuffer: 1024 * 1024 });
+  const result = spawnSync("git", args, { cwd: root, env: requestGitEnv(), timeout: 5_000, maxBuffer: 1024 * 1024 });
   return result.status === 0 ? result.stdout : null;
 }
 

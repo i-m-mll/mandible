@@ -14,7 +14,7 @@ export type GraphNodeType =
   | 'work_unit'
   | 'session'
   | 'conversation'
-  | 'auth_request'
+  | 'request'
   | 'branch'
   | 'commit'
   | 'preset'
@@ -33,12 +33,12 @@ export type GraphNodeType =
 export type GraphEdgeType =
   | 'session_issue'
   | 'session_parent'
-  | 'auth_issue'
+  | 'request_issue'
   | 'umbrella_child'
   | 'repo_contains_issue'
   | 'issue_has_work_unit'
   | 'work_unit_uses_branch'
-  | 'auth_request_references_issue'
+  | 'request_references_issue'
   | 'provider_emitted_manifest'
   | 'manifest_declares'
   | 'manifest_references_artifact'
@@ -54,7 +54,7 @@ export type GraphEdgeType =
   | (string & {})
 
 export type GraphEdgeClass = 'provenance' | 'lifecycle' | 'semantic' | 'provider' | (string & {})
-type GraphActionKind = 'navigate' | 'preview' | 'validate' | 'ingest' | 'compute' | 'auth_request' | (string & {})
+type GraphActionKind = 'navigate' | 'preview' | 'validate' | 'ingest' | 'compute' | 'request' | (string & {})
 type GraphPreset =
   | 'activity'
   | 'issues'
@@ -70,7 +70,7 @@ export interface GraphAction {
   label: string
   kind: GraphActionKind
   target?: string
-  requires_auth?: boolean
+  requires_request?: boolean
   disabled?: boolean
   description?: string
 }
@@ -127,7 +127,7 @@ export interface GraphSpec {
     status: {
       issue?: string[]
       session?: string[]
-      auth_request?: string[]
+      request?: string[]
       work_unit?: string[]
       artifact?: string[]
       provider?: string[]

@@ -1,7 +1,7 @@
 // Issue 499c148 — the daemon compares a session's authenticated client user
 // against its binding-resolved user at registration, records the disagreement
 // on the session row, and hands the connecting agent a warning immediately
-// instead of letting it surface as a 403 at the auth-request gate hours later.
+// instead of letting it surface as a 403 at the request gate hours later.
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -81,7 +81,7 @@ describe("session identity mismatch detection", () => {
       binding: { user_id: agentId, slug: "claude-code", kind: "agent" },
     });
     expect(String(body.identity_warning?.message)).toContain("mandible user whoami");
-    // The message must describe the gate that actually exists: `resolveAuthRequester`
+    // The message must describe the gate that actually exists: `resolveRequester`
     // refuses only when both sides resolve and disagree, so an unconditional
     // "will be refused" would send an operator hunting for a block that will not
     // happen once the binding side stops resolving.

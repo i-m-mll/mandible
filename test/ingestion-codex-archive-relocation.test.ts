@@ -4,7 +4,7 @@ import { ConversationSourceReader } from "../src/conversations/source-reader.js"
 import { ensureExactConversationFresh } from "../src/conversations/freshness.js";
 // Bug: c927726 — `codex archive` moves a rollout out of ~/.codex/sessions into
 // ~/.codex/archived_sessions. Mandible itself triggers that archive on
-// successful auth merges and on session resume, so reconcile must treat the
+// successful request merges and on session resume, so reconcile must treat the
 // relocation as a move. Before the fix it treated the source as missing and
 // deleted the conversation and every ingested block.
 

@@ -521,7 +521,7 @@ describe("merge move-list schema coverage (codex review #1)", () => {
     });
     db.prepare(
       `INSERT INTO ledger_commit_issue_links (commit_sha, project_id, issue_id, link_type, source, created_at)
-       VALUES (?, ?, ?, 'fixed_by', 'auth_queue', ?)`,
+       VALUES (?, ?, ?, 'fixed_by', 'request_queue', ?)`,
     ).run("deadbeef", projA.id, issueA.id, Date.now());
 
     const report = await repairRegistry(db, { apply: true, merge: { source: projA.id, target: projB.id } });

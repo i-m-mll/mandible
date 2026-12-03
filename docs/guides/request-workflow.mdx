@@ -1,0 +1,290 @@
+# Approvals: End to End
+
+A request is an operation an agent asks Mandible to perform on a repository; each
+kind is submitted with `mandible request <kind>`. Merge requests prepare their Git
+context and reviewed merge command; requests of other kinds require an explicit
+command and execution context. Submission never runs the operation, including when the daemon is unavailable.
+
+```bash
+mandible request config-change \
+  --command './apply-reviewed-settings.sh' --cwd /absolute/project \
+  --repo example --title 'Apply reviewed settings' --issue <id>
+```
+
+Non-merge requests share submission, approval, output, and history with merges. Their
+kind is a review category, not a command generator. Dedicated operation-specific
+builders for force-pushes, branch deletion, configuration changes, and data
+deletion are not supplied. Merge-only flags are refused on this path, and `--command`
+cannot override a merge request. Existing approval and execution permissions still apply.
+
+
+This guide walks through the complete lifecycle of an authenticated operation, from the moment an agent finishes work on a feature branch to the result being delivered back to the agent's session.
+
+## 1. Agent Completes Work on a Feature Branch
+
+The agent has been working in a feature branch worktree — say `feature/add-dark-mode`. It has made commits using the agent signing key, with the work unit linked to its tracking issue in the ledger. The work is done, tests pass, and the agent is ready to merge into the protected branch.
+
+At this point, the agent cannot merge directly. The protected branch moves only to a commit signed by the operator's approval key, which needs a Touch ID match. If the agent needs to check whether a request already exists and does not know the request ID, it first runs `mandible request list --repo <repo> --head <branch> --base <branch>`. If other requests are already queued for the repo, it can run `mandible request check --branch <branch> --repo <repo>` to confirm pairwise independence before submitting. Then it submits a request.
+
+## 2. Submitting the Request
+
+The agent runs:
+
+```bash
+mandible request merge feature/add-dark-mode \
+  --title "Merge feature/add-dark-mode: dark mode support" \
+  --closes-issue abc1234 \
+  --message-file ./change-message.md \
+  --verification "Unit and UI suites pass; dark mode checked in the dashboard."
+```
+
+For merges, the `mandible request merge` CLI automatically detects the protected branch and repository, computes diff stats, runs Mandible's read-only merge preflight, checks for duplicate requests, and submits everything to the Mandible API. Use `--issue` for reference-only issue context and `--closes-issue` only for issues the merge should close. The daemon accounts for every issue the merge lands: a `done` issue closes unless `--keeps-open <id>=<what remains>` keeps it open, an open issue linked `fixed_by` a closing issue closes with it unless kept open, a `done` parent closes once its last open child closes, and any other landed issue must be decided with one of the two flags before the request is accepted. An issue with an open child or work the head does not contain is held: if it would otherwise close, it closes once the merge finds those holds released, so an issue whose work spans several requests closes with whichever merges last; `--keeps-open` keeps it open; with neither it stays open without a decision. Children never close by derivation; name each one that should close. Once a request is submitted, its closures, keep-open decisions and head are frozen; change them with `--supersedes`. The submission output lists the issues that close, close when released, stay open with a remainder, and are held open. To replace reviewed bytes, pass `--supersedes <request>` and carry every staged action identically or dispose it with repeatable `--drop-superseded-action <ordinal>:<reason>`.
+
+The command returns once the request is submitted. Request results reach the submitting session asynchronously as a notification. A person at a terminal who wants to wait for the outcome runs `mandible request watch <request>`, which exits 0 only when the request completes.
+
+`change-message.md` holds the agent-authored change message: an outcome line,
+then a short `Why:` paragraph, and an optional `Caveats:` section for any
+post-merge manual step. The CLI makes the subject `Merge <branch>: <title>`
+from the request title (at most 72 characters), puts the message in the body,
+and adds the `Verification:` section. Requests carry no separate spec; a substantial design
+belongs in a tracked document registered as an artifact and linked to the
+issue.
+
+### Protected-Root Dirty Policy
+
+Before submitting a merge, `mandible request merge` checks the protected-branch worktree.
+It never restores, checks out, cleans, or otherwise discards dirty files. The
+default policy is `block`: tracked, staged, or untracked dirtiness causes the
+request to fail with the exact file list.
+
+Override one request explicitly with:
+
+```bash
+mandible request merge feature/add-dark-mode \
+  --title "Merge feature/add-dark-mode: dark mode support" \
+  --issue abc1234 \
+  --dirty-policy branch-off
+```
+
+Repos can set their default in `mandible.toml` or `.mandible.toml`:
+
+```toml
+[request.protected_root_dirty]
+default_policy = "block"
+allow_untracked = false
+branch_prefix = "shelve/protected-root"
+include_untracked = true
+```
+
+Supported policies:
+
+| Policy | Behavior |
+| --- | --- |
+| `block` | Fail without modifying the protected root. |
+| `allow-untracked` | Continue only when all dirtiness is untracked files. |
+| `stash` | Preserve dirty state as a stash commit under `refs/mandible/protected-root-dirty/`, outside the stash stack every worktree shares, then continue. Restore it with `git stash apply --index <sha>`. |
+| `branch-off` | Move dirty state to a `shelve/protected-root-*` branch and worktree, then continue. |
+
+When `allow-untracked`, `stash`, or `branch-off` lets a submission continue, the
+CLI prints the stash, branch, and worktree details and sends the action with the
+request. Mandible stores it on the request as `protected_root_dirty_action`,
+and the approval page shows it read-only under
+**Protected-root changes**, so the reviewer can see where uncommitted work went.
+
+After the explicit dirty policy is resolved, request submission and approved
+merge execution both use the same `mandible request check` for tracked dirty state
+and merge-tree conflict prediction. User-specific worktree hygiene, such as
+symlink repair, should be configured as an explicit policy hook rather than as
+part of the core merge predicate.
+
+### What Gets Submitted
+
+The API receives a payload roughly like:
+
+```json
+{
+  "command": "mandible request land feature/add-dark-mode",
+  "title": "Merge feature/add-dark-mode: dark mode support",
+  "type": "merge",
+  "repo": "my-app",
+  "base_branch": "main",
+  "head_branch": "feature/add-dark-mode",
+  "cwd": "/path/to/repo",
+  "files_changed": 12,
+  "additions": 340,
+  "deletions": 45,
+  "diff_summary": "src/theme.ts | 120 ++++...\nsrc/settings.tsx | 85 +++...",
+  "commit_message": "Merge feature/add-dark-mode: dark mode support\n\nWhy:\nAdds a dark mode toggle to the settings panel...\n\nVerification:\nUnit and UI suites pass.",
+  "canonical_message": true,
+  "verification": "Unit and UI suites pass.",
+  "issue_closures": ["abc1234"],
+  "session_id": "sess-xyz",
+  "execution_mode": "daemon"
+}
+```
+
+The request enters the queue with status `pending`.
+
+## 3. Request Appears in the Dashboard
+
+The Mandible dashboard shows the approvals queue with all pending requests. The new request appears with:
+
+- The title and type (merge).
+- Repository and branch names.
+- A diff summary showing what changed.
+- The specification explaining the intent.
+- Linked issue IDs.
+- A timestamp and expiry countdown (7 days from submission).
+
+The dashboard receives the `request:new` SSE event in real time, so it updates instantly.
+
+## 4. User Reviews the Request
+
+The user examines the request in the dashboard. They can see:
+
+- **Diff stats** — How many files changed, lines added/deleted. A quick sanity check.
+- **Diff summary** — The git stat output showing which files were touched.
+- **Commit message** — The canonical change message: the outcome, why it matters, any post-merge caveats, and the verification run. This is the primary review surface.
+- **Linked issues** — Click through to the issue details for full context.
+- **Prerequisites** — Every direct prerequisite has a navigable request reference, readiness, status, and outcome. Approval remains blocked until all prerequisites succeed; missing or ambiguous references and unavailable readiness data also block approval. Repeat `--depends-on <request>` when submitting to declare multiple prerequisites.
+
+If something looks wrong, the user can:
+- **Return it** with comments, answers, and frozen edits. Returning takes one Touch ID match, which signs a statement of exactly what the user submitted. The responsible agent reads it with `mandible request review show <request>`, which prints its attestation, and acts on it only when that is `signed`; `mandible review verify <submission>` prints the signed statement.
+- **Update the request** (`PUT /api/requests/:id`) to correct metadata before approving.
+- **Reject it** with a reason that gets delivered to the agent.
+- **Skip it** to review other requests first.
+- **Dismiss it** to remove it from the queue entirely.
+
+## 5. User Approves
+
+The user clicks Approve. This triggers `POST /api/requests/:id/approve`.
+
+Mandible builds the exact merge commit from the merge tree retained at submission, with a `Mandible-Review` trailer carrying the digest of the round's review statement, and asks the approval key to sign it. The Touch ID sheet appears; one touch produces the commit's signature, which Mandible verifies against the enrolled key before writing the signed commit object. No branch refers to it yet. If the protected base moved since submission, Mandible first recomputes the candidate (the dashboard shows "Base moved; updating the merge…") and signs the merge on the new base. The request stays `pending` until the signature verifies; cancelling the sheet, a missing key, a 60-second expiry, or changed reviewed bytes leave it unexecuted with nothing written. While the sheet is up the dashboard shows the waiting state in place and takes no focus, because Touch ID stops matching while the sheet is not frontmost; click the sheet if it is behind another window. **Cancel signing** stops the pending signature.
+
+The button says **Approve**. Every approval asks for Touch ID: a merge signs the merge commit, and any other request signs the review statement; with Touch ID not set up, the approval is refused before any work and links to Settings → Approvals. A merge into an unprotected target needs no approval and never reaches this step. Cancel any Touch ID prompt that did not follow your own click; the enclave proves a finger touched, not what you meant to approve. See [Approvals and the Touch ID gate](../approvals.md) for what the gate does and does not prove.
+
+The operator can approve from their own terminal instead: `mandible request approve <request> --revision <n>`, with the revision `mandible request show` prints. It raises the same sheet, waits for the request to settle, and refuses agent sessions.
+
+After verification, the request transitions to `executing`. Ordinary local browsing requires no proof or login.
+
+## 6. Execution
+
+Mandible spawns the merge command as a child process. The execution environment is carefully prepared:
+
+### Signed Commit
+
+The merge command never signs and reads no git signing configuration. It receives the commit the approval key already signed, checks its tree and parents against the reviewed merge, and verifies its signature against the approving key. Approval evidence records a verified credential signature; a click is never recorded as one.
+
+Every protected merge creates and verifies a signed commit from the exact reviewed tree and parents before changing the protected ref, index, files, or merge state. Publication advances the ref with an expected-old-value check, then synchronizes the checkout without overwriting untracked collisions. Native preparation hooks are refused before signing when isolated candidate preparation cannot preserve their semantics. Native post-commit and post-merge hooks join the durable convergence plan with their executable digest and original arguments. Changed hook bytes or a later protected checkout fail visibly instead of replaying an old native hook on new files. Direct protected-checkout signing and interrupted `git merge --continue` are unsupported.
+
+A successful result requires the exact publication receipt, authorized operator signature, reviewed candidate tree and parents, and reviewed canonical message. A zero exit code alone cannot close issues, promote Briefings, or run hooks. Applied publication state remains available for recovery; receipt recovery and post-publication effects never repeat the merge.
+
+### Output Streaming
+
+As the merge command runs, its stdout and stderr are captured and broadcast via SSE (`request:output` events). The dashboard shows a live terminal-like view:
+
+```
+Executing merge command...
+Merge made by the 'ort' strategy.
+ src/theme.ts     | 120 ++++++++++++++++++++++++++++++++++++++++++++++++
+ src/settings.tsx |  85 ++++++++++++++++++++++++++++++++++
+ ...
+ 12 files changed, 340 insertions(+), 45 deletions(-)
+```
+
+### Timeout
+
+If the merge doesn't complete within 10 minutes (e.g., git hangs on a network operation), the process is killed with SIGTERM, followed by SIGKILL after 5 seconds. The request is marked as failed.
+
+## 7. Post-Merge Hooks
+
+After a successful merge (exit code 0), Mandible runs any configured request hooks. For example, a repository might have hooks that:
+
+- Rebuild dist files if source changed.
+- Restart the Mandible daemon if its own dist changed.
+- Push to a remote.
+- Notify a CI system.
+
+Hooks run sequentially. Their output is streamed to the same SSE channel, prefixed with `[hook: <label>]`:
+
+```
+[hook: rebuild-dist] Building dist...
+[hook: rebuild-dist] ok (2340ms)
+[hook: restart-daemon] Restarting mandible daemon...
+[hook: restart-daemon] ok (890ms)
+```
+
+Hook failures are logged but don't change the request result — the merge already succeeded.
+
+## 8. Result Recording
+
+The command's exit code is stored. For a successful merge:
+- Status becomes `completed` with `exit_code: 0`.
+- `resolved_at` is set.
+
+The approvals queue broadcasts an `request:resolved` SSE event.
+
+### Auto-Dismiss Duplicates
+
+Other requests are marked `superseded` only when Mandible can prove they identify the same canonical project, protected target, and reviewed head. The successful request is recorded as the explicit relationship target.
+
+### Work Unit Resolution
+
+Mandible resolves associated work units:
+1. Any work unit with `request_id` matching this request.
+2. Any work unit whose `branch` matches `feature/add-dark-mode`.
+3. Any work unit linked to issue `abc1234` through structured ledger records.
+
+This closes the loop between the approvals queue, the issue tracker, and the work-unit lifecycle.
+
+## 9. Result Delivery
+
+The result is delivered to the agent via two channels:
+
+### SSE (Real-Time)
+
+The `request:resolved` event is broadcast immediately. Any dashboard client or SSE listener connected at that moment receives it.
+
+### Session notification
+
+The result is also recorded as a notification for the session that submitted the request, so the agent does not need to be running when the merge happens. Every such notification, delivered or not, appears in the [Notifications](/features/notifications) view.
+
+## What If Something Goes Wrong?
+
+### Merge Conflict
+
+If the merge has conflicts, the command exits with a non-zero code. The request is marked `failed` with the non-zero `exit_code`, its `failure_reason` summarizes the cause, and the error output shows the conflict details. If another approved merge invalidates a still-pending request before approval, Mandible moves that request to `needs_rebase` and notifies the submitting session. The user or agent can:
+- Have the agent resolve conflicts on the feature branch.
+- Retry the request after resolution.
+
+### Approval Key Unavailable
+
+The approval signature has a 60-second limit and can be cancelled. The dialog shows what the approval helper reported: cancelled, Touch ID unavailable (for example with the lid closed), Touch ID locked, no login session, or a key that needs re-enrollment in Settings. Each leaves the request pending with nothing written. Signed candidate failure leaves the protected checkout unchanged. A request with retained prepared publication state requires receipt recovery or operator inspection; retry cannot erase that state and repeat publication.
+
+### Daemon Crash During Execution
+
+If the Mandible daemon is killed mid-execution (e.g., by its own post-merge hook restarting it), the request gets stuck in `executing` status. On the next startup, Mandible's recovery logic examines the output to determine whether the merge actually succeeded, and marks the request accordingly. During normal runtime, a periodic check catches any requests that remain stuck and recovers them.
+
+### Request Expires
+
+If nobody acts on a request for 7 days, it expires automatically. The submitting session is notified of the expiry. It can resubmit if the work is still relevant.
+
+## Checking Status Manually
+
+If you need to check on a request outside the dashboard:
+
+```bash
+# By request ID
+curl -s http://localhost:19420/api/requests/<id>
+
+# List the active queue
+mandible request list
+
+# Raw API fallback for the active queue
+curl -s http://localhost:19420/api/requests/queue
+
+# List resolved history
+curl -s http://localhost:19420/api/requests/history?limit=10
+```
+
+The queue endpoint returns pending, approved, executing, needs-rebase, expired, failed, withdrawn, superseded, and recently resolved requests — everything the user might need to act on.

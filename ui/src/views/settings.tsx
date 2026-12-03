@@ -52,7 +52,7 @@ import {
   appearanceSettingValue,
   type AppearanceSettings,
 } from '../appearance-settings';
-import { AuthHooksPanel } from './auth';
+import { RequestHooksPanel } from './request';
 import {
   APP_THEME_MODES,
   TERMINAL_THEME_IDS,
@@ -68,10 +68,10 @@ import {
   normalizeSidebarGroupLimit,
 } from '../components/shared/sidebar-group-settings';
 import {
-  AUTH_AUTO_RETURN_TO_OVERVIEW_SETTING,
-  AUTH_AUTO_SHOW_CONSOLE_SETTING,
-  AUTH_RETAIN_FINALIZED_SELECTION_SETTING,
-} from '../auth-preferences';
+  REQUEST_AUTO_RETURN_TO_OVERVIEW_SETTING,
+  REQUEST_AUTO_SHOW_CONSOLE_SETTING,
+  REQUEST_RETAIN_FINALIZED_SELECTION_SETTING,
+} from '../request-preferences';
 import {
   createOrderedSettingSave,
   normalizeQuietHours,
@@ -148,8 +148,8 @@ const SETTINGS_SECTIONS = {
   sidebar: { id: 'settings-sidebar', title: 'Sidebar' },
   appearance: { id: 'settings-appearance', title: 'Appearance' },
   shortcuts: { id: 'settings-shortcuts', title: 'Keyboard shortcuts' },
-  auth: { id: APPROVAL_SETTINGS_SECTION, title: 'Approvals' },
-  authHooks: { id: 'settings-auth-hooks', title: 'Request Hooks' },
+  request: { id: APPROVAL_SETTINGS_SECTION, title: 'Approvals' },
+  requestHooks: { id: 'settings-request-hooks', title: 'Request Hooks' },
   maintenance: { id: 'settings-maintenance', title: 'Maintenance' },
   backup: { id: 'settings-backup', title: 'Backup' },
 } as const;
@@ -1949,9 +1949,9 @@ export function SettingsView(props: SettingsViewProps): JSX.Element {
         </div>
       </SettingsSectionShell>,
 
-      <SettingsSectionShell key={SETTINGS_SECTIONS.auth.id} section={SETTINGS_SECTIONS.auth}>
+      <SettingsSectionShell key={SETTINGS_SECTIONS.request.id} section={SETTINGS_SECTIONS.request}>
         <SettingsSectionHeader
-          section={SETTINGS_SECTIONS.auth}
+          section={SETTINGS_SECTIONS.request}
           description="Protected merges and changes to what they protect are signed with Touch ID. Other approvals take one click."
         />
         <div className="settings-view__section-body">
@@ -1959,7 +1959,7 @@ export function SettingsView(props: SettingsViewProps): JSX.Element {
           <ToggleRow
             title="Show approval console automatically"
             desc="Switch to Console when approval execution starts."
-            settingKey={AUTH_AUTO_SHOW_CONSOLE_SETTING}
+            settingKey={REQUEST_AUTO_SHOW_CONSOLE_SETTING}
             settings={settings}
             onSave={saveSetting}
             defaultEnabled
@@ -1967,7 +1967,7 @@ export function SettingsView(props: SettingsViewProps): JSX.Element {
           <ToggleRow
             title="Return to overview after approval"
             desc="Switch back to the request overview after approval finishes successfully."
-            settingKey={AUTH_AUTO_RETURN_TO_OVERVIEW_SETTING}
+            settingKey={REQUEST_AUTO_RETURN_TO_OVERVIEW_SETTING}
             settings={settings}
             onSave={saveSetting}
             defaultEnabled
@@ -1975,7 +1975,7 @@ export function SettingsView(props: SettingsViewProps): JSX.Element {
           <ToggleRow
             title="Keep the finalized request selected"
             desc="When Active requests are shown, keep a just-finalized request visible until another request is selected."
-            settingKey={AUTH_RETAIN_FINALIZED_SELECTION_SETTING}
+            settingKey={REQUEST_RETAIN_FINALIZED_SELECTION_SETTING}
             settings={settings}
             onSave={saveSetting}
             defaultEnabled
@@ -1983,13 +1983,13 @@ export function SettingsView(props: SettingsViewProps): JSX.Element {
         </div>
       </SettingsSectionShell>,
 
-      <SettingsSectionShell key={SETTINGS_SECTIONS.authHooks.id} section={SETTINGS_SECTIONS.authHooks}>
+      <SettingsSectionShell key={SETTINGS_SECTIONS.requestHooks.id} section={SETTINGS_SECTIONS.requestHooks}>
         <SettingsSectionHeader
-          section={SETTINGS_SECTIONS.authHooks}
+          section={SETTINGS_SECTIONS.requestHooks}
           description="Repo-specific hooks that run after a request executes."
         />
         <div className="settings-view__section-body">
-          <AuthHooksPanel
+          <RequestHooksPanel
             instance={instance}
           />
         </div>

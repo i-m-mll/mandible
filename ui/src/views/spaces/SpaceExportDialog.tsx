@@ -75,7 +75,7 @@ export function SpaceExportDialog({ spaceId,projectId,onClose,onImported,savedGe
           const result=await submitSpacePublication(spaceId,selected.id);
           setPublications(current=>current.map(value=>value.id===result.id ? result:value));setSelected(result);
         })}>Submit reviewed snapshot for approval</button>}
-        {'state' in selected && selected.auth_request_id && <p>Submitted for approval. The Git version remains pinned after further edits.</p>}
+        {'state' in selected && selected.request_id && <p>Submitted for approval. The Git version remains pinned after further edits.</p>}
         {'artifact_ref' in selected && (selected.artifact_ref || selected.content !== null) && <button disabled={busy} onClick={()=>void action(async()=> {
           await importSpaceHistory(spaceId,selected.id,`Imported ${selected.kind}`);onImported?.();
         })}>Import as separate managed copy</button>}

@@ -23,7 +23,7 @@ const OPERATIONAL_LOG_SCHEMA = `
     subsystem       TEXT NOT NULL DEFAULT 'daemon',
     fields_json     TEXT NOT NULL DEFAULT '{}',
     issue_id        TEXT,
-    auth_request_id TEXT,
+    request_id TEXT,
     artifact_id     TEXT,
     session_id      TEXT,
     repo_id         TEXT
@@ -37,8 +37,8 @@ const OPERATIONAL_LOG_SCHEMA = `
     ON daemon_log(event, ts DESC);
   CREATE INDEX IF NOT EXISTS idx_daemon_log_issue
     ON daemon_log(issue_id, ts DESC) WHERE issue_id IS NOT NULL;
-  CREATE INDEX IF NOT EXISTS idx_daemon_log_auth_request
-    ON daemon_log(auth_request_id, ts DESC) WHERE auth_request_id IS NOT NULL;
+  CREATE INDEX IF NOT EXISTS idx_daemon_log_request
+    ON daemon_log(request_id, ts DESC) WHERE request_id IS NOT NULL;
   CREATE INDEX IF NOT EXISTS idx_daemon_log_artifact
     ON daemon_log(artifact_id, ts DESC) WHERE artifact_id IS NOT NULL;
   CREATE INDEX IF NOT EXISTS idx_daemon_log_session

@@ -273,7 +273,7 @@ describe('TasksView', () => {
         project: 'tasks-view-reminder-project',
         message: 'Review reminder filters',
         predicate: {
-          kind: 'auth_merge_count_gte',
+          kind: 'request_merge_count_gte',
           project: 'tasks-view-reminder-project',
           base_branch: 'develop',
           canonical_message: true,

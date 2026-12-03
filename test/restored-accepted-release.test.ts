@@ -50,10 +50,10 @@ async function restoredFixture({ legacy = false, survivor = false, reason = lega
     fs.writeFileSync(metadataFile, JSON.stringify(metadata));
 
     if (!legacy) {
-      db.prepare("INSERT INTO auth_requests (id, status, command, title, created_at, updated_at, expires_at) VALUES (?, 'completed', 'true', 'fixture', 1, 2, 100)").run(requestId);
-      db.prepare("INSERT INTO auth_candidate_acceptances (id, auth_request_id, pin_sha, tree_sha, base_sha, head_sha, status, started_at, finished_at, result_json) VALUES (?, ?, ?, ?, ?, ?, 'passed', 1, 2, ?)")
+      db.prepare("INSERT INTO requests (id, status, command, title, created_at, updated_at, expires_at) VALUES (?, 'completed', 'true', 'fixture', 1, 2, 100)").run(requestId);
+      db.prepare("INSERT INTO request_candidate_acceptances (id, request_id, pin_sha, tree_sha, base_sha, head_sha, status, started_at, finished_at, result_json) VALUES (?, ?, ?, ?, ?, ?, 'passed', 1, 2, ?)")
         .run(runId, requestId, ...Object.values(candidate), JSON.stringify({ receipt: reference }));
-      db.prepare("INSERT INTO auth_request_actions (id, auth_request_id, ordinal, kind, target_issue_ref, payload, state, staged_at, updated_at) VALUES (?, ?, 1, 'checkpoint_add', 'fixture', ?, 'applied', 1, 2)")
+      db.prepare("INSERT INTO request_actions (id, request_id, ordinal, kind, target_issue_ref, payload, state, staged_at, updated_at) VALUES (?, ?, 1, 'checkpoint_add', 'fixture', ?, 'applied', 1, 2)")
         .run(runId, requestId, JSON.stringify({ kind: 'accepted-release', payload: { acceptanceId: runId, reference } }));
     }
 
@@ -127,17 +127,17 @@ it('rechecks active ownership and consumers upon apply despite unrelated failed 
     fs.writeFileSync(ownerFile, JSON.stringify({ acceptedRelease: alternateDigest }));
     expect(await f.recover(plan.applyToken)).toMatchObject({ action: 'preserve', reason: expect.stringContaining('installed release') });
     fs.unlinkSync(ownerFile);
-    const selection = f.db.prepare('SELECT payload FROM auth_request_actions WHERE id = ?').get(f.runId) as { payload: string };
-    f.db.prepare('UPDATE auth_request_actions SET payload = ? WHERE id = ?')
+    const selection = f.db.prepare('SELECT payload FROM request_actions WHERE id = ?').get(f.runId) as { payload: string };
+    f.db.prepare('UPDATE request_actions SET payload = ? WHERE id = ?')
       .run(selection.payload.replace(f.reference, alternateDigest), f.runId);
     expect(await f.recover(plan.applyToken)).toMatchObject({ action: 'preserve', reason: expect.stringContaining('Exact ledger acceptance') });
-    f.db.prepare('UPDATE auth_request_actions SET payload = ? WHERE id = ?').run(selection.payload, f.runId);
+    f.db.prepare('UPDATE request_actions SET payload = ? WHERE id = ?').run(selection.payload, f.runId);
     const fd = fs.openSync(f.program);
     try {
       expect(await f.recover(plan.applyToken)).toMatchObject({ action: 'preserve', reason: expect.stringContaining('active consumers') });
     } finally { fs.closeSync(fd); }
     const hold = () => {
-      f.db.prepare(`INSERT INTO auth_hook_executions (id, auth_request_id, hook_id, command, command_digest,
+      f.db.prepare(`INSERT INTO request_hook_executions (id, request_id, hook_id, command, command_digest,
         state, attempts, max_attempts, exit_code, output, started_at, finished_at, created_at, updated_at)
         VALUES (?, ?, 'required-rebuild', 'fixture', ?, 'failed', 1, 1, 1, '', 1, 2, 1, 2)`)
         .run(randomUUID(), f.requestId, '0'.repeat(64));
@@ -182,19 +182,19 @@ it('clears a restored selection disposed by supersession without inventing an ol
     expect(await f.recover()).toMatchObject({ action: 'preserve', reason: expect.stringContaining('neither a recorded discard') });
     const replacementId = randomUUID();
     const replacementActionId = randomUUID();
-    f.db.prepare("INSERT INTO auth_requests (id, status, command, title, created_at, updated_at, expires_at) VALUES (?, 'pending', 'true', 'replacement', 1, 2, 100)")
+    f.db.prepare("INSERT INTO requests (id, status, command, title, created_at, updated_at, expires_at) VALUES (?, 'pending', 'true', 'replacement', 1, 2, 100)")
       .run(replacementId);
-    f.db.prepare("INSERT INTO auth_request_actions (id, auth_request_id, ordinal, kind, target_issue_ref, payload, staged_at, updated_at) VALUES (?, ?, 1, 'issue_close', 'fixture', '{}', 1, 2)")
+    f.db.prepare("INSERT INTO request_actions (id, request_id, ordinal, kind, target_issue_ref, payload, staged_at, updated_at) VALUES (?, ?, 1, 'issue_close', 'fixture', '{}', 1, 2)")
       .run(replacementActionId, replacementId);
-    f.db.prepare("UPDATE auth_requests SET status = 'superseded', superseded_by_request_id = ? WHERE id = ?").run(replacementId, f.requestId);
-    f.db.prepare("UPDATE auth_request_actions SET state = 'vetoed', replacement_action_id = ? WHERE id = ?")
+    f.db.prepare("UPDATE requests SET status = 'superseded', superseded_by_request_id = ? WHERE id = ?").run(replacementId, f.requestId);
+    f.db.prepare("UPDATE request_actions SET state = 'vetoed', replacement_action_id = ? WHERE id = ?")
       .run(replacementActionId, f.runId);
     const plan = await f.recover();
     if (plan.action !== 'quarantine') throw new Error(JSON.stringify(plan));
     expect(plan.authority).toMatchObject({ kind: 'superseded', requestId: f.requestId, replacementId });
-    f.db.prepare("UPDATE auth_request_actions SET replacement_action_id = NULL WHERE id = ?").run(f.runId);
+    f.db.prepare("UPDATE request_actions SET replacement_action_id = NULL WHERE id = ?").run(f.runId);
     expect(await f.recover(plan.applyToken)).toMatchObject({ action: 'preserve' });
-    f.db.prepare('UPDATE auth_request_actions SET replacement_action_id = ? WHERE id = ?').run(replacementActionId, f.runId);
+    f.db.prepare('UPDATE request_actions SET replacement_action_id = ? WHERE id = ?').run(replacementActionId, f.runId);
     expect(await f.recover(plan.applyToken)).toMatchObject({ action: 'quarantined' });
     const purge = await recoverRestoredAcceptedRelease(f.db, f.home, f.runId, { purge: true });
     if (purge.action !== 'purge') throw new Error(JSON.stringify(purge));

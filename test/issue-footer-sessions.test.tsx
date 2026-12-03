@@ -38,7 +38,7 @@ function detail(): LedgerIssueDetailProjection {
       repo_id: 'demo', repo_name: 'demo', repo_root: null, default_branch: 'main' },
     title: 'Sessions', body: '', status: 'open', resolution: null, kind: 'bug', priority: 'high', source: 'mandible', author,
     created_at: 1, updated_at: 1, closed_at: null, aliases: [], labels: [], checkpoints: [], comments: [], timeline: [],
-    relationships: [], work_units: [unit('wu-1', 'feature/one'), unit('wu-2', 'feature/two')], sessions: [session], auth_requests: [],
+    relationships: [], work_units: [unit('wu-1', 'feature/one'), unit('wu-2', 'feature/two')], sessions: [session], requests: [],
   };
 }
 

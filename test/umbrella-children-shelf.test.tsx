@@ -101,7 +101,7 @@ function detail(overrides: Partial<LedgerIssueDetailProjection> = {}): LedgerIss
     relationships: [relationship()],
     work_units: [],
     sessions: [],
-    auth_requests: [],
+    requests: [],
     associated_artifacts: [],
     detail_stage: "full",
     ...overrides,

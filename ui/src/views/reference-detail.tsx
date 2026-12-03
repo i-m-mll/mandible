@@ -92,7 +92,7 @@ export function IssueReferenceDetail({
       onOpenEntity={(type, id, repoId) => {
         if (type === 'issue') {
           navigateTo(entityHref('issue', repoId ? `${repoId}/${id}` : id));
-        } else if (type === 'auth_request') {
+        } else if (type === 'request') {
           navigateTo(entityHref('request', shortRouteId(id)));
         } else if (type === 'session') {
           navigateTo(viewHref('console', { session: id }));

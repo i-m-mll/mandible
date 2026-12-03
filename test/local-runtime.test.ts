@@ -184,7 +184,7 @@ describe("supervised runtime readiness", () => {
 
 describe("production registration reconciliation", () => {
   // The ceilings that installations registered before `preferences:instance` and before `notes:source`.
-  const firstDefault = ["ledger:read", "ledger:write", "files:preview", "files:production", "auth:protected", "auth:credentials",
+  const firstDefault = ["ledger:read", "ledger:write", "files:preview", "files:production", "request:protected", "auth:credentials",
     "process:external", "provider:send", "network:publish", "delivery:background", "maintenance:shared"];
   const registration = (effectCeiling: readonly string[]) => {
     const instance = productionInstance();

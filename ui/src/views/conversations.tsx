@@ -3003,7 +3003,7 @@ export function ConversationsView({
     const reloadWhenVisible = () => {
       if (document.visibilityState === 'visible') void loadProjects();
     };
-    const unsubscribeAuth = subscribeClientAccessState((state) => {
+    const unsubscribeRequest = subscribeClientAccessState((state) => {
       if (state.phase === 'ready') void loadProjects();
     });
     window.addEventListener('focus', reloadWhenVisible);
@@ -3011,7 +3011,7 @@ export function ConversationsView({
     void loadProjects();
     return () => {
       active = false;
-      unsubscribeAuth();
+      unsubscribeRequest();
       window.removeEventListener('focus', reloadWhenVisible);
       document.removeEventListener('visibilitychange', reloadWhenVisible);
     };

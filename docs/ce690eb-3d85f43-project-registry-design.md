@@ -233,7 +233,7 @@ This is a backend-architecture change to project/repo identity, so per the
   `localhost:19420/r/issue/<id>`. Those use ledger ids / short ids and are
   unaffected by `project_key`; the key changes only the *project* label shown
   next to an issue, not the issue's own redirectable id.
-- **Repo identity in commits/auth.** Requests and `.issue`/work-unit
+- **Repo identity in commits/request.** Requests and `.issue`/work-unit
   mechanism calls key off repo *paths* and branch names, not the project_key, so
   they are unaffected. The registry makes "which project does this checkout
   belong to" explicit, which strengthens (does not change) the existing
@@ -255,12 +255,12 @@ intact):
 2. **Operational/relationship resolution understands `project_key`.**
    `candidateProjectIds()`/`resolveOperationalIssueRef()` (operational-links) and
    `LedgerStore.resolveProjectId()` now accept `project_key` case-insensitively,
-   so `work-unit claim --repo <key>`, auth-ref linking, and cross-project text
+   so `work-unit claim --repo <key>`, request-ref linking, and cross-project text
    refs (`[issue:Feedbax/abc123]`) resolve.
 3. **Canonical key round-trips.** The key the issue-detail surface emits is now
    accepted everywhere it lands: the `/api/issues?repo=` filter matches a new
    (additive, optional) `IssueRepoSummary.project_key`; the `/r/issue/:ref`
-   redirect builder prefers `project_key` for its `repo` param; and auth-list's
+   redirect builder prefers `project_key` for its `repo` param; and request-list's
    `?repo=` alias lookup (which piggybacks on `/api/issues?repo=`) now collects
    `project_key`. Both the canonical key AND the legacy `work_repo_id` resolve.
 4. **Scanner sync is the single audited discovery-write path.** git-bug sync

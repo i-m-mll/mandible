@@ -1,6 +1,6 @@
 // User registry core types (umbrella 8e2e8b2 / issue e89c2b0).
 //
-// These mirror the v107 schema. Downstream waves (attribution resolver, auth
+// These mirror the v107 schema. Downstream waves (attribution resolver, request
 // queue attribution, session/work-unit ownership, client tokens, groups) consume
 // these tables but their wiring is out of scope here.
 

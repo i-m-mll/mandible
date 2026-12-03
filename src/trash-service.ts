@@ -692,7 +692,7 @@ function linkedIssueRefs(db: Db, projectId: string, branch: string, explicit: st
  * Issue 75ae810 — a superseded or abandoned trash is the explicit proof the
  * work-unit reconciler lacks while the trashing agent is the unit's live
  * holder: abandon the project's open and committed units on the removed
- * branch. Auth-bound units belong to the auth lifecycle and are left alone.
+ * branch. Request-bound units belong to the request lifecycle and are left alone.
  */
 function abandonBranchUnits(
   db: Db,
@@ -704,11 +704,11 @@ function abandonBranchUnits(
   if (!LANE_CLOSING_REASONS.has(reason)) return [];
   const rows = db.prepare(
     `SELECT id, state, repo_id FROM work_units
-      WHERE branch = ? AND state IN ('open', 'committed') AND auth_request_id IS NULL
+      WHERE branch = ? AND state IN ('open', 'committed') AND request_id IS NULL
       ORDER BY id`,
   ).all(branch) as Array<{ id: string; state: AbandonedUnit["prior_state"]; repo_id: string }>;
   const abandon = db.prepare(
-    "UPDATE work_units SET state = 'abandoned' WHERE id = ? AND state = ? AND auth_request_id IS NULL",
+    "UPDATE work_units SET state = 'abandoned' WHERE id = ? AND state = ? AND request_id IS NULL",
   );
   const abandoned: AbandonedUnit[] = [];
   for (const row of rows) {

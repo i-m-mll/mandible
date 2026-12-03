@@ -4,17 +4,17 @@
  * the approval key so the protected-branch guard accepts it.
  *
  * This module reads the checkout and moves the branch; the approvals queue signs
- * and records (AuthQueue.commitAsOperator).
+ * and records (RequestQueue.commitAsOperator).
  */
 
 import fs from "node:fs";
 import path from "node:path";
 
-import { authGitEnv } from "./auth-context.js";
+import { requestGitEnv } from "./request-context.js";
 import { observeChild } from "./child-observation.js";
 import type { Db } from "./db.js";
-import { collectAuthMergeReview } from "./auth-change-report.js";
-import type { AuthChangeReport } from "./contracts.js";
+import { collectRequestMergeReview } from "./request-change-report.js";
+import type { RequestChangeReport } from "./contracts.js";
 import { buildProtectedBranchGuardProjection } from "./protected-branch-guard.js";
 
 /** A checkout on a protected branch whose index differs from the branch tip. */
@@ -27,14 +27,14 @@ export interface StagedCommit {
   branch: string;
   parent: string;
   tree: string;
-  changes: AuthChangeReport;
+  changes: RequestChangeReport;
 }
 
 export type StagedCommitResult = { ok: true; value: StagedCommit } | { ok: false; error: string };
 
 async function git(cwd: string, args: string[]): Promise<{ ok: true; stdout: string } | { ok: false; stderr: string }> {
   const result = await observeChild("git", args, {
-    cwd, encoding: "utf8", timeout: 10_000, maxBuffer: 64 * 1024 * 1024, env: authGitEnv(),
+    cwd, encoding: "utf8", timeout: 10_000, maxBuffer: 64 * 1024 * 1024, env: requestGitEnv(),
   });
   return result.status === 0 && !result.error
     ? { ok: true, stdout: result.stdout }
@@ -70,7 +70,7 @@ export async function readStagedCommit(db: Db, cwd: string): Promise<StagedCommi
   if (!parentTree.ok) return refuse(`Cannot read ${branch}: ${parentTree.stderr}`);
   if (parentTree.stdout.trim() === treeSha) return refuse("No changes are staged.");
   const repoRoot = path.dirname(realCommonDir);
-  const changes = await collectAuthMergeReview(checkout, {
+  const changes = await collectRequestMergeReview(checkout, {
     base_sha: parentSha, merge_base_sha: parentSha, head_sha: treeSha,
   });
   if (!changes.ok) return refuse(changes.error.message);

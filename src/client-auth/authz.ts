@@ -72,7 +72,7 @@ export function isUserRequest(db: Db, req: RequestLike): boolean {
  *       `X-Mandible-Ambient-Provider*` headers the CLI sends on
  *       mutating calls), resolve that provider to the agent user that owns its
  *       session env keys via the same fail-closed binding machinery the
- *       auth-request lane uses. A single owning agent yields `session_claim`
+ *       request lane uses. A single owning agent yields `session_claim`
  *       evidence; a no-match or conflicting binding yields no attribution.
  *   (d) An unmanaged socket invocation by the configured operator carries
  *       `local_default` evidence. Otherwise return `null` — an unattributed

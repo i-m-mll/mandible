@@ -12,8 +12,8 @@ import {
   METADATA_BACKUP_TABLES,
   REPRODUCIBLE_OR_RUNTIME_TABLES,
 } from "../src/ledger/backup.js";
-import { AuthQueue } from "../src/auth-queue.js";
-import { AUTH_COMMAND_REVIEW } from "./helpers/auth-queue-fixtures.js";
+import { RequestQueue } from "../src/request-queue.js";
+import { REQUEST_COMMAND_REVIEW } from "./helpers/request-queue-fixtures.js";
 import { issueSearchExpression, searchLedgerIssues } from "../src/ledger/issue-search.js";
 import { addProject } from "../src/ledger/project-registry.js";
 import { LedgerStore } from "../src/ledger/store.js";
@@ -334,8 +334,8 @@ describe("metadata backup coverage", () => {
         VALUES (?, ?, ?, ?)`).run("creation-shell", "indexed-transcript",
           JSON.stringify({ schema: "mandible-chat-identity-repair@1", shell: { id: "creation-shell" }, canonical: { id: "indexed-transcript" } }), 1000);
 
-      const queue = new AuthQueue({ db });
-      const request = await queue.submit({ ...AUTH_COMMAND_REVIEW, type: "command", command: "printf reviewed",
+      const queue = new RequestQueue({ db });
+      const request = await queue.submit({ ...REQUEST_COMMAND_REVIEW, type: "command", command: "printf reviewed",
         title: "Backup responsibility", repo: process.cwd(), session_id: "author",
         requester_evidence_method: "session_claim" }, operator.id);
       queue.assumeRequestResponsibility(request.id, { kind: "agent", user_id: peer.id, session_id: "successor" },
@@ -356,7 +356,7 @@ describe("metadata backup coverage", () => {
       expect(schema(restored)).toEqual(schema(db));
       for (const table of METADATA_BACKUP_TABLES) expect(rows(restored, table), table).toEqual(rows(db, table));
       expect(rows(restored, "ledger_comments")).toHaveLength(1);
-      expect(restored.prepare("SELECT owner_user_id, responsibility_session_id, custody_generation FROM auth_request_responsibility WHERE auth_request_id = ?").get(request.id))
+      expect(restored.prepare("SELECT owner_user_id, responsibility_session_id, custody_generation FROM request_responsibility WHERE request_id = ?").get(request.id))
         .toEqual({ owner_user_id: peer.id, responsibility_session_id: "successor", custody_generation: 1 });
       expect(rows(restored, "responsibility_events")).toHaveLength(1);
       expect(() => restored.prepare("DELETE FROM responsibility_events").run()).toThrow("responsibility events are immutable");

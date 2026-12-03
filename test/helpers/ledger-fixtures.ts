@@ -57,7 +57,7 @@ export interface AgentSeed {
 export interface CreateMigratedDbOptions {
   /** SqliteDatabase file to open. Defaults to a private in-memory database. */
   path?: string;
-  /** Seed a local human operator. Auth tests need one to attribute and approve. */
+  /** Seed a local human operator. Request tests need one to attribute and approve. */
   operator?: OperatorSeed;
   /** Seed an agent user, optionally with a provider-session binding. */
   agent?: AgentSeed;

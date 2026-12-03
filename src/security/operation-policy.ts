@@ -12,7 +12,7 @@ export const EFFECTS = [
   "ledger:write",
   "files:preview",
   "files:production",
-  "auth:protected",
+  "request:protected",
   "auth:credentials",
   "process:external",
   "provider:send",

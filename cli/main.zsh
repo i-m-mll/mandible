@@ -119,29 +119,29 @@ case "${1:-}" in
     shift
     case "${1:-}" in
       ""|-h|--help|help) mandible_command_help request ;;
-      merge|force-push|branch-delete|config-change|data-delete) exec "$MANDIBLE_CLI_DIR/auth-request.sh" "$@" ;;
-      list)    shift; exec "$MANDIBLE_CLI_DIR/auth-list.sh" "$@" ;;
-      show)    shift; exec "$MANDIBLE_CLI_DIR/auth-show.sh" "$@" ;;
-      watch)   shift; exec "$MANDIBLE_CLI_DIR/auth-watch.sh" "$@" ;;
+      merge|force-push|branch-delete|config-change|data-delete) exec "$MANDIBLE_CLI_DIR/request.sh" "$@" ;;
+      list)    shift; exec "$MANDIBLE_CLI_DIR/request-list.sh" "$@" ;;
+      show)    shift; exec "$MANDIBLE_CLI_DIR/request-show.sh" "$@" ;;
+      watch)   shift; exec "$MANDIBLE_CLI_DIR/request-watch.sh" "$@" ;;
       review)
         case "${2:-}" in
-          show|approval|reply|address) shift; exec "$MANDIBLE_CLI_DIR/auth-review.sh" "$@" ;;
+          show|approval|reply|address) shift; exec "$MANDIBLE_CLI_DIR/request-review.sh" "$@" ;;
           ""|-h|--help|help) mandible_command_help request review ;;
           *) mandible_command_help request review >&2; exit 2 ;;
         esac ;;
-      action)  shift; exec "$MANDIBLE_CLI_DIR/auth-action.sh" "$@" ;;
-      check)   shift; exec "$MANDIBLE_CLI_DIR/auth-check.sh" "$@" ;;
-      responsibility) shift; exec "$MANDIBLE_CLI_DIR/auth-responsibility.sh" "$@" ;;
-      withdraw) shift; exec "$MANDIBLE_CLI_DIR/auth-withdraw.sh" "$@" ;;
-      approve) shift; exec "$MANDIBLE_CLI_DIR/auth-approve.sh" "$@" ;;
-      deliver) shift; exec "$MANDIBLE_CLI_DIR/auth-deliver.sh" "$@" ;;
-      candidate-repair) shift; exec "$MANDIBLE_CLI_DIR/auth-candidate-repair.sh" "$@" ;;
-      replay-archives) shift; exec "$MANDIBLE_CLI_DIR/auth-replay-archives.sh" "$@" ;;
-      acceptance) shift; exec "$MANDIBLE_CLI_DIR/auth-acceptance.sh" "$@" ;;
-      retry-convergence) shift; exec "$MANDIBLE_CLI_DIR/auth-retry-convergence.sh" "$@" ;;
-      retire-delivery) shift; exec "$MANDIBLE_CLI_DIR/auth-retire-delivery.sh" "$@" ;;
-      handoff) shift; exec "$MANDIBLE_CLI_DIR/auth-handoff.sh" "$@" ;;
-      land)    shift; exec "$MANDIBLE_CLI_DIR/auth-merge.sh" "$@" ;;
+      action)  shift; exec "$MANDIBLE_CLI_DIR/request-action.sh" "$@" ;;
+      check)   shift; exec "$MANDIBLE_CLI_DIR/request-check.sh" "$@" ;;
+      responsibility) shift; exec "$MANDIBLE_CLI_DIR/request-responsibility.sh" "$@" ;;
+      withdraw) shift; exec "$MANDIBLE_CLI_DIR/request-withdraw.sh" "$@" ;;
+      approve) shift; exec "$MANDIBLE_CLI_DIR/request-approve.sh" "$@" ;;
+      deliver) shift; exec "$MANDIBLE_CLI_DIR/request-deliver.sh" "$@" ;;
+      candidate-repair) shift; exec "$MANDIBLE_CLI_DIR/request-candidate-repair.sh" "$@" ;;
+      replay-archives) shift; exec "$MANDIBLE_CLI_DIR/request-replay-archives.sh" "$@" ;;
+      acceptance) shift; exec "$MANDIBLE_CLI_DIR/request-acceptance.sh" "$@" ;;
+      retry-convergence) shift; exec "$MANDIBLE_CLI_DIR/request-retry-convergence.sh" "$@" ;;
+      retire-delivery) shift; exec "$MANDIBLE_CLI_DIR/request-retire-delivery.sh" "$@" ;;
+      handoff) shift; exec "$MANDIBLE_CLI_DIR/request-handoff.sh" "$@" ;;
+      land)    shift; exec "$MANDIBLE_CLI_DIR/request-land.sh" "$@" ;;
       *) echo "Unknown request subcommand: ${1:-}" >&2; mandible_command_help request >&2; exit 1 ;;
     esac
     ;;

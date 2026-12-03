@@ -15,7 +15,7 @@ import { resolveProjectRef } from "./ledger/project-registry.js";
  * (`git rev-parse --git-common-dir`): every worktree of a repo shares one
  * common dir, and realpath collapses symlink aliases onto it.
  *
- * These keys are used to (a) serialize auth-merge execution per physical repo
+ * These keys are used to (a) serialize request-land execution per physical repo
  * while letting distinct repos run concurrently, and (b) match work units to
  * completed requests across repo-string aliases.
  */

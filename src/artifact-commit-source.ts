@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import { execFile, execFileSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
-import { authGitEnv } from "./auth-context.js";
+import { requestGitEnv } from "./request-context.js";
 import type { Db } from "./db.js";
 import { resolveProjectRef } from "./ledger/project-registry.js";
 
@@ -11,7 +11,7 @@ function runGit(cwd: string, args: string[]): string | null {
     return execFileSync("git", ["-C", cwd, ...args], {
       encoding: "utf8",
       timeout: 15_000,
-      env: authGitEnv(),
+      env: requestGitEnv(),
       stdio: ["ignore", "pipe", "ignore"],
     }).trim();
   } catch {
@@ -81,7 +81,7 @@ function executeGitRead(command: GitRead): Promise<Buffer | null> {
   return new Promise((resolve, reject) => {
     const child = execFile('git', ['--no-optional-locks', '--no-replace-objects', '-C', command.root, ...command.args], {
       encoding: 'buffer', timeout: 15_000, maxBuffer: 128 * 1024 * 1024,
-      env: authGitEnv(),
+      env: requestGitEnv(),
     }, (error, stdout) => {
       if (error) { if (command.allowFailure) resolve(null); else reject(error); }
       else resolve(stdout);
@@ -109,7 +109,7 @@ function readCommittedSource(db: Db, input: CommittedSourceInput): CommittedSour
     let output: Buffer | null;
     try {
       output = execFileSync('git', ['--no-optional-locks', '--no-replace-objects', '-C', command.root, ...command.args], {
-        input: command.input, timeout: 15_000, maxBuffer: 128 * 1024 * 1024, env: authGitEnv(), stdio: ['pipe', 'pipe', 'pipe'],
+        input: command.input, timeout: 15_000, maxBuffer: 128 * 1024 * 1024, env: requestGitEnv(), stdio: ['pipe', 'pipe', 'pipe'],
       });
     } catch (error) { if (!command.allowFailure) throw error; output = null; }
     step = reads.next(output);
@@ -195,7 +195,7 @@ function retainCommit(root: string, commit: string, namespace: "artifacts" | "re
   if (existing) throw new Error('Retention ref points to an unexpected commit');
   try {
     execFileSync('git', ['--no-optional-locks', '-C', root, 'update-ref', '--no-deref', ref, commit,
-      '0'.repeat(commit.length)], { timeout: 15_000, env: authGitEnv(), stdio: ['ignore', 'pipe', 'pipe'] });
+      '0'.repeat(commit.length)], { timeout: 15_000, env: requestGitEnv(), stdio: ['ignore', 'pipe', 'pipe'] });
   } catch (error) {
     if (runGit(root, ['symbolic-ref', '-q', ref]) || runGit(root, ['rev-parse', '--verify', ref]) !== commit) throw error;
   }

@@ -97,7 +97,7 @@ export interface DaemonLogMaintenanceResult {
 
 interface ExtractedRefs {
   issue_id: string | null;
-  auth_request_id: string | null;
+  request_id: string | null;
   artifact_id: string | null;
   session_id: string | null;
   repo_id: string | null;
@@ -140,7 +140,7 @@ class DaemonLogger {
       : db.prepare(
         `INSERT INTO main.daemon_log (
           id, ts, level, event, subsystem, fields_json,
-          issue_id, auth_request_id, artifact_id, session_id, repo_id
+          issue_id, request_id, artifact_id, session_id, repo_id
         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         ON CONFLICT(id) DO NOTHING`,
       ) as InsertStatement;
@@ -177,7 +177,7 @@ class DaemonLogger {
         subsystem,
         fieldsJson,
         refs.issue_id,
-        refs.auth_request_id,
+        refs.request_id,
         refs.artifact_id,
         refs.session_id,
         refs.repo_id,
@@ -633,10 +633,10 @@ function extractRefs(fields: Record<string, unknown>): ExtractedRefs {
       ?? stringField(fields.issueId)
       ?? matchPath(pathname, /^\/api\/ledger\/issues\/([^/?#]+)/)
       ?? matchPath(pathname, /^\/api\/issues\/([^/?#]+)/),
-    auth_request_id:
-      stringField(fields.auth_request_id)
-      ?? stringField(fields.authRequestId)
-      ?? matchPath(pathname, /^\/api\/auth\/request\/([^/?#]+)/),
+    request_id:
+      stringField(fields.request_id)
+      ?? stringField(fields.requestId)
+      ?? matchPath(pathname, /^\/api\/requests\/([^/?#]+)/),
     artifact_id: stringField(fields.artifact_id) ?? stringField(fields.artifactId),
     session_id:
       stringField(fields.session_id)
