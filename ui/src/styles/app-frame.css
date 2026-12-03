@@ -28,7 +28,6 @@
   padding-inline: 0 8px;
 }
 .app-frame--main-header.app-frame--left-open .app-frame__navigation { width: var(--app-frame-left-width); }
-.app-frame .shell-titlebar__logo { color: var(--text-muted); }
 .app-frame__button {
   display: inline-flex;
   align-items: center;

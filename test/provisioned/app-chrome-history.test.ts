@@ -15,8 +15,16 @@ it('keeps real browser traversal, reload, Auth origin state and shared chrome in
     ...['ui/src/styles/base.css', 'vendor/window-shell/browser/titlebar.css', 'ui/src/styles/app-frame.css'].map(path => readFileSync(resolve(path), 'utf8')),
   ].join('\n');
   const page = `<!doctype html><style>${styles}html,body,#root{margin:0;width:600px;height:400px}.app-shell{height:100%;--app-rail-width:46px}.app-frame__main-header button{margin-left:auto}.proof-main{padding:20px}</style><div id="root"></div><script>${bundle.replaceAll('</script', '<\\/script')}</script>`;
-  // Every app path serves the same document, as the daemon does.
-  const server = createServer((_request, response) => { response.writeHead(200, { 'content-type': 'text/html' }); response.end(page); });
+  const logo = readFileSync(resolve('ui/header-logo.svg'));
+  const server = createServer((request, response) => {
+    if (request.url === '/header-logo.svg') {
+      response.writeHead(200, { 'content-type': 'image/svg+xml' });
+      response.end(logo);
+      return;
+    }
+    response.writeHead(200, { 'content-type': 'text/html' });
+    response.end(page);
+  });
   await new Promise<void>(done => server.listen(0, '127.0.0.1', done));
   try {
     const { port } = server.address() as AddressInfo;
