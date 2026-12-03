@@ -47,7 +47,7 @@ export function AppFrame({ commands, chromeAppearance, rail, layoutClassName = '
   return <div data-preview-typography={chromeAppearance ? 'absolute' : undefined} style={chromeAppearanceFrameStyles(chromeAppearance) as CSSProperties} className={`shell-frame app-frame${hasMainHeader ? ' app-frame--main-header' : ''}${viewSidebarOpen ? ' app-frame--left-open' : ''}${rightSidebarOpen ? ' app-frame--right-open' : ''}`}>
     <header className="shell-frame__bar app-frame__bar" aria-label="Application controls" data-app-surface="chrome" data-shell-drag-region>
       <div className="shell-titlebar__leading app-frame__navigation" ref={navigationRef}>
-        <span className="shell-titlebar__logo" aria-hidden="true"><span className="app-header__logo" style={{ '--app-header-logo-image': 'url("/header-logo.svg")' } as CSSProperties} /></span>
+        <span className="shell-titlebar__logo" aria-hidden="true"><img className="app-header__logo" src="/header-logo.svg" alt="" draggable={false} /></span>
         <button type="button" className="app-frame__button app-frame__history-button" {...commandControl(back)}><Icon name="historyBack" /></button>
         <button type="button" className="app-frame__button app-frame__history-button" {...commandControl(forward)}><Icon name="historyForward" /></button>
         {viewSidebarAvailable ? <button type="button" className="app-frame__button" aria-pressed={viewSidebarOpen} {...commandControl(viewSidebar)}><Icon name="viewSidebar" size={18} /></button> : null}

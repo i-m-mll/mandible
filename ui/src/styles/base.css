@@ -134,15 +134,6 @@ a {
   position: relative;
   background: var(--surface-chrome);
 }
-.app-header__logo {
-  width: var(--app-header-logo-size);
-  height: var(--app-header-logo-size);
-  display: block;
-  background-color: currentColor;
-  -webkit-mask: var(--app-header-logo-image) center / contain no-repeat;
-  mask: var(--app-header-logo-image) center / contain no-repeat;
-}
-
 .app-right-sidebar-toggle {
   flex: 0 0 auto;
   display: inline-flex;

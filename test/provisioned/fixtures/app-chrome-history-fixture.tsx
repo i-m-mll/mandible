@@ -36,6 +36,7 @@ async function until(predicate: () => boolean, label: string): Promise<void> {
 }
 /** The shell's title-bar geometry, asserted with the same numbers in every app that uses it. */
 async function titleBarGeometry(): Promise<void> {
+  await document.querySelector<HTMLImageElement>('.shell-titlebar__logo > img')!.decode();
   const root = document.documentElement;
   const close = (actual: number, expected: number, tolerance: number, label: string) =>
     assert(Math.abs(actual - expected) <= tolerance, `${label}: ${actual} is not ${expected}`);

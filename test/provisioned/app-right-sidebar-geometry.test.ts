@@ -10,9 +10,8 @@ import { bundleAppStyles, bundleFixture } from '../helpers/fixture-bundle';
 type Surface = 'chat' | 'graph' | 'timeline' | 'console';
 type Result = Record<string, unknown> & { surface: Surface; width: number; theme: string };
 
-const logoImage = `url("data:image/svg+xml;base64,${Buffer.from(readFileSync(resolve('ui/header-logo.svg'))).toString('base64')}")`;
 const styles = bundleAppStyles() + '\n' + ['vendor/window-shell/browser/titlebar.css', 'ui/src/styles/app-frame.css']
-  .map((path) => readFileSync(resolve(path), 'utf8')).join('\n') + `\n.app-header__logo { mask-image: ${logoImage}; -webkit-mask-image: ${logoImage}; }`;
+  .map((path) => readFileSync(resolve(path), 'utf8')).join('\n');
 
 let fixtureBundle: string;
 let fixtureStyles: string;
