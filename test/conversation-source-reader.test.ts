@@ -55,8 +55,8 @@ function insertConversation(db: SqliteDatabase, id: string, result: ParseResult)
   db.prepare(`
     INSERT INTO conversations (
       id, source, source_hash, source_mtime, title, started_at,
-      block_count, session_id, model, tags, created_at, updated_at
-    ) VALUES (?, 'codex', ?, ?, ?, ?, ?, ?, ?, '[]', datetime('now'), datetime('now'))
+      block_count, session_id, model, created_at, updated_at
+    ) VALUES (?, 'codex', ?, ?, ?, ?, ?, ?, ?, datetime('now'), datetime('now'))
   `).run(
     id, result.conversation.source_hash, result.conversation.source_mtime,
     result.conversation.title, result.conversation.started_at, result.blocks.length,

@@ -2124,9 +2124,6 @@ export async function getConversationWindow(id:string,request:ConversationWindow
 
 export async function updateConversation(id: string, data: {
   starred?: boolean;
-  tags?: string[];
-  tags_add?: string[];
-  tags_remove?: string[];
   notes?: string | null;
   notes_append?: string;
 }): Promise<Conversation> {

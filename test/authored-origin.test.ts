@@ -94,15 +94,15 @@ it("keeps authenticated authority independent of native origin for Spaces and co
     await router.invoke({ method: "PATCH", url: `/api/spaces/${id}`, credential: token, ambient_identity: claude, body: { title: "Edited" } });
     db.prepare("INSERT INTO conversations(id,source,source_hash,source_mtime,title,session_id,started_at,created_at,updated_at) VALUES('conv-origin','codex','hash',1,'Provider title','native-fixture','now','now','now')").run();
     const patch = (body: unknown, origin: typeof codex | null = codex) => router.invoke({ method: "PATCH", url: "/api/conversations/conv-origin", credential: token, ...(origin ? { ambient_identity: origin } : {}), body });
-    expect((await patch({ tags_add: ["private tag"], notes: "private note", starred: true, archived: true })).status).toBe(200);
+    expect((await patch({ notes: "private note", starred: true, archived: true })).status).toBe(200);
     const changed = history().length;
-    await patch({ tags_add: ["private tag"], starred: true, archived: true });
+    await patch({ starred: true, archived: true });
     expect(history()).toHaveLength(changed);
-    const failed = await patch({ archived: false, tags: "invalid" });
+    const failed = await patch({ archived: false, starred: "invalid" });
     expect(failed.status).toBe(400);
     expect(history()).toHaveLength(changed);
     expect(db.prepare("SELECT archived_at FROM conversation_archive_states WHERE conversation_id='conv-origin'").get()).toBeTruthy();
-    await patch({ tags: [], notes: null, starred: false, archived: false }, claude);
+    await patch({ notes: null, starred: false, archived: false }, claude);
     await router.invoke({ method: "DELETE", url: `/api/spaces/${id}`, credential: token });
     const events = history();
     expect(events.every(row => row.actor_user_id === user.id)).toBe(true);
@@ -113,7 +113,7 @@ it("keeps authenticated authority independent of native origin for Spaces and co
     ]);
     expect(events.map(row => row.payload.request_origin)).toEqual([codex, claude, codex, claude, null]);
     expect(events.filter(row => row.entity_type === "conversation_metadata").map(row => row.payload.changed_fields.sort()))
-      .toEqual([["archived_at", "notes", "starred", "tags"], ["archived_at", "notes", "starred", "tags"]]);
-    expect(JSON.stringify(events)).not.toMatch(/private tag|private note|Provider title/);
+      .toEqual([["archived_at", "notes", "starred"], ["archived_at", "notes", "starred"]]);
+    expect(JSON.stringify(events)).not.toMatch(/private note|Provider title/);
   } finally { fs.rmSync(directory, { recursive: true, force: true }); }
 });

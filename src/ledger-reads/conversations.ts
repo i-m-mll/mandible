@@ -26,7 +26,6 @@ export interface ConversationRow extends Partial<RetentionNativeProjection> {
   cli_version: string | null;
   starred: number;
   archived_at?: number | null;
-  tags: string;
   notes: string | null;
   parent_conversation_id: string | null;
   is_sidechain: number;
@@ -279,7 +278,6 @@ export function conversationSidebarCandidates(db: Db, { query }: { query: Record
         cli_version: null,
         starred: 0,
         archived_at: spawn.archived_at,
-        tags: "[]",
         notes: null,
         parent_conversation_id: null,
         is_sidechain: 0,

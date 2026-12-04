@@ -7,13 +7,13 @@ import type { CustodyProvider } from "../conversations/custody-types.js";
 import { ConversationSourceStore } from "../conversations/source-store.js";
 import type { RequestLike, ResponseLike, RouteRegistrar } from "../server.js";
 import { readBody, sendJson } from "./http.js";
+import { readEntityTags } from "../tags/store.js";
 
 interface ConversationCustodyRow {
   id: string;
   source: string;
   session_id: string;
   starred: number;
-  tags: string;
   notes: string | null;
 }
 
@@ -34,7 +34,7 @@ function isMissingSourceSchema(error: unknown): boolean {
 }
 
 function requireConversation(db: Db, id: string): ConversationCustodyRow {
-  const row = db.prepare("SELECT id, source, session_id, starred, tags, notes FROM conversations WHERE id = ?")
+  const row = db.prepare("SELECT id, source, session_id, starred, notes FROM conversations WHERE id = ?")
     .get(id) as ConversationCustodyRow | undefined;
   if (!row) throw new CustodyError("conversation not found", "conversation_not_found", 404);
   if (!new Set(["claude_code", "codex"]).has(row.source)) {
@@ -165,7 +165,7 @@ export function registerConversationCustodyRoutes(
       if (typeof body.destination !== "string" || !body.destination) throw new CustodyError("destination is required", "invalid_request");
       const annotations = {
         starred: conversation.starred === 1,
-        tags: JSON.parse(conversation.tags) as unknown,
+        tags: readEntityTags(db, "conversation", [conversation.id]).get(conversation.id)!.own,
         notes: conversation.notes,
       };
       sendJson(res, 201, { archive_path: store.exportArchive(conversation.id, body.destination, annotations) });

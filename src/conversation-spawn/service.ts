@@ -155,9 +155,9 @@ export class ConversationSpawnService {
     const iso = new Date(row.created_at).toISOString();
     this.db.prepare(`INSERT INTO conversations (
       id, source, source_hash, source_mtime, title, started_at,
-      block_count, session_id, project_path, cwd, starred, tags,
+      block_count, session_id, project_path, cwd, starred,
       started_at_ms, created_at_ms, updated_at_ms, created_at, updated_at
-    ) VALUES (?, ?, ?, ?, ?, ?, 0, ?, ?, ?, 0, '[]', ?, ?, ?, ?, ?)
+    ) VALUES (?, ?, ?, ?, ?, ?, 0, ?, ?, ?, 0, ?, ?, ?, ?, ?)
     `).run(
       reservationId,
       source,

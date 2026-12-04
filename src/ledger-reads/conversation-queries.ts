@@ -9,10 +9,12 @@ import { conversationSearchMatchLimit, getFullTextSearchJobs, isFullTextSearch, 
 import type { FullTextSearchUnreadReason } from "../conversations/full-text-search-contract.js";
 import { ConversationSidebarCursorError, buildConversationSidebar, type ConversationSidebarRow } from "../conversations/sidebar-projection.js";
 import { projectConversationExternalNavigation } from "../conversation-external-navigation.js";
-import { mapConversation, mapSearchConversation, mapSidebarConversation } from "../conversations/response-mapping.js";
+import { conversationTags, mapConversation, mapSearchConversation, mapSidebarConversation } from "../conversations/response-mapping.js";
+import { parseTag } from "../tags/tag.js";
+import { tagAliases } from "../tags/store.js";
 import { parseSinceQuery, sourceFromQuery, blockTypeFromRole } from "../conversations/search-query.js";
 import { conversationSidebarCandidates, hydrateSidebarConversations, parseSidebarGroupSorts, conversationSearchCandidates, conversationSearchRows, type ProjectedConversationRow, type ConversationRow } from "./conversations.js";
-const FROZEN_SEARCH_FIELDS = ["id", "source", "starred", "tags", "block_count", "session_id", "started_at", "ended_at", "branch", "model", "parent_conversation_id", "project_path", "cwd", "title", "created_at", "updated_at"] as const;
+const FROZEN_SEARCH_FIELDS = ["id", "source", "starred", "block_count", "session_id", "started_at", "ended_at", "branch", "model", "parent_conversation_id", "project_path", "cwd", "title", "created_at", "updated_at"] as const;
 type FrozenSearchMetadata = Pick<ConversationRow, typeof FROZEN_SEARCH_FIELDS[number]>&Pick<ConversationRow,"children_count">;
 const frozenSearchSelect = FROZEN_SEARCH_FIELDS.map(field => `c.${field}`).join(",");
 function listSelect(groupMode:boolean,fields="c.*"):string {
@@ -74,6 +76,7 @@ export async function conversationSidebar(db: Db, input: {
           rows: group.rows.map(fullRow).filter((row): row is ProjectedConversationRow => row !== null),
         }));
         const externalNavigation = projectConversationExternalNavigation(db, pages.flatMap((page) => page.rows));
+        const tags = conversationTags(db, pages.flatMap((page) => page.rows.map((row) => row.id)));
         return response(200, {
           groups: pages.map(({ group, rows: pageConversations }) => ({
             key: group.key,
@@ -84,7 +87,7 @@ export async function conversationSidebar(db: Db, input: {
             total: group.total,
             ...(group.sort ? { sort: group.sort } : {}),
             conversations: pageConversations.map((row) => ({
-              ...mapSidebarConversation(row, fullTextSearch),
+              ...mapSidebarConversation(row, tags.get(row.id)!, fullTextSearch),
               ...(searchTargets.has(row.id)
                 ? { search_target: { block: searchTargets.get(row.id)! } }
                 : {}),
@@ -145,7 +148,8 @@ export async function conversationSearch(db: Db, input: {
   const blockType = blockTypeFromRole(query.role);
   if (titleOnly) {
     const candidates = readSnapshot(db, () => conversationSearchCandidates(db, { source, since, titleOnly, needle, limit }));
-    const results = candidates.titleMatches.map(({ conversation, snippet }) => ({ conversation: mapSearchConversation(conversation), block: null, snippet }));
+    const tags = conversationTags(db, candidates.titleMatches.map(({ conversation }) => conversation.id));
+    const results = candidates.titleMatches.map(({ conversation, snippet }) => ({ conversation: mapSearchConversation(conversation, tags.get(conversation.id)!), block: null, snippet }));
     return response(200, { results, total: results.length, limit });
   }
   return getFullTextSearchJobs(db).request("conversation_search", query, () => {
@@ -158,6 +162,7 @@ export async function conversationSearch(db: Db, input: {
         const offset = Math.max(0, parseInt(pageQuery.offset || "0", 10) || 0);
         const selected = matches.slice(offset, offset + pageLimit);
         const rows = readSnapshot(db, () => conversationSearchRows(db, { ids: selected.map(match => match.conversation_id) }));
+        const tags = conversationTags(db, selected.map(match => match.conversation_id));
         const results = [];
         const lost = new Map<string, FullTextSearchUnreadReason>();
         const reader = new ConversationSourceReader(db);
@@ -173,7 +178,7 @@ export async function conversationSearch(db: Db, input: {
             lost.set(match.conversation_id, "source_changed");
             continue;
           }
-          results.push({ conversation: mapSearchConversation({ ...conversation, ...frozen.get(match.conversation_id) }), block: { ...read.value, content: "" }, snippet });
+          results.push({ conversation: mapSearchConversation({ ...conversation, ...frozen.get(match.conversation_id) }, tags.get(match.conversation_id)!), block: { ...read.value, content: "" }, snippet });
         }
         if (lost.size > 0)
           throw new SearchSourcesLostError(lost);
@@ -204,8 +209,9 @@ function listQuery(db: Db, input: {
     conditions.push("c.starred = 0");
   }
   if (query.tag) {
-    conditions.push("EXISTS (SELECT 1 FROM json_each(c.tags) WHERE json_each.value = ?)");
-    params.push(query.tag);
+    const tag = parseTag(query.tag, tagAliases(db));
+    conditions.push(`EXISTS (SELECT 1 FROM entity_tags t WHERE t.entity_kind = 'conversation' AND t.entity_id = c.id AND t.tag = ? AND t.deleted_at IS NULL)`);
+    params.push(tag.ok ? tag.value : query.tag);
   }
   const searchNeedle = (query.search ?? "").trim();
   const fullTextSearch = query.full_text === "true" || query.full_text === "1";
@@ -279,7 +285,8 @@ function prepareListSearch(db: Db, input: {
       const conversations = pageIds.map(id => hydrated.get(id)).filter((row): row is ProjectedConversationRow => Boolean(row));
       if (conversations.length !== pageIds.length)
         throw new SearchSourcesLostError(new Map(pageIds.filter(id => !hydrated.has(id)).map(id => [id, "conversation_not_found" as const])));
-      return { conversations: conversations.map(row => mapSearchConversation({ ...row, ...frozen.get(row.id) })), total: ids.length, page, limit, pages: Math.ceil(ids.length / limit) };
+      const tags = conversationTags(db, pageIds);
+      return { conversations: conversations.map(row => mapSearchConversation({ ...row, ...frozen.get(row.id) }, tags.get(row.id)!)), total: ids.length, page, limit, pages: Math.ceil(ids.length / limit) };
     },
   };
 }
@@ -309,7 +316,10 @@ export async function conversationList(db: Db, input: {
       .all(...params, limit, offset) as ConversationRow[];
     const externalNavigation = projectConversationExternalNavigation(db, rows);
     return response(200, {
-      conversations: rows.map((row) => mapConversation(row, externalNavigation.get(row.id))),
+      conversations: (() => {
+        const tags = conversationTags(db, rows.map((row) => row.id));
+        return rows.map((row) => mapConversation(row, tags.get(row.id)!, externalNavigation.get(row.id)));
+      })(),
       total: countRow.total,
       page,
       limit,

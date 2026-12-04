@@ -127,7 +127,7 @@ The daemon watches `~/.claude/projects/` and `~/.codex/sessions/`, parses each t
 ```bash
 mandible conversations search "request" --provider claude --since 7d
 mandible conversations show <id|session-id> --blocks
-mandible conversations star <ref>; mandible conversations tag add <ref> <tag>
+mandible conversations star <ref>; mandible tag add conversation:<ref> <tag>
 mandible conversations comment <ref> -m 'note'
 ```
 

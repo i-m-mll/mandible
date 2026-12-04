@@ -78,16 +78,15 @@ describe("Claude provider title ingestion", () => {
     const sessionPath = await writeClaudeSession();
     await triggerTargetedIngest({ transcriptPath: sessionPath, now: 1_000 });
     db.prepare(`UPDATE conversations
-      SET starred = 1, tags = '["research","KeepCase"]', notes = 'durable note'
+      SET starred = 1, notes = 'durable note'
       WHERE id IN (SELECT conversation_id FROM conversation_current_paths WHERE path = ?)`).run(sessionPath);
 
     await ingestBatchForWorker([sessionPath], true);
 
     expect(db.prepare(
-      "SELECT starred, tags, notes FROM conversations WHERE id IN (SELECT conversation_id FROM conversation_current_paths WHERE path = ?)",
+      "SELECT starred, notes FROM conversations WHERE id IN (SELECT conversation_id FROM conversation_current_paths WHERE path = ?)",
     ).get(sessionPath)).toEqual({
       starred: 1,
-      tags: '["research","KeepCase"]',
       notes: "durable note",
     });
   });

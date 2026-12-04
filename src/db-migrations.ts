@@ -2,6 +2,7 @@ import { BASELINE_SCHEMA_VERSION, createFreshSchemaBaseline } from "./db-baselin
 import { REQUEST_RENAME_MIGRATIONS } from "./db-migrations-request-rename.js";
 import type { Db } from "./db.js";
 import { takeLedgerBackup } from "./ledger-backups.js";
+import { normalizeTagSpelling, parseTag, type Tag } from "./tags/tag.js";
 
 const SCHEMA_VERSION_KEY = "schema_version";
 
@@ -66,7 +67,37 @@ export const MIGRATIONS: readonly Migration[] = [
   )`,
     ],
   },
+  {
+    version: 281,
+    name: "conversation_tags_to_tag_store",
+    backup: "conversation-tags-to-tag-store",
+    apply: moveConversationTagsToStore,
+    statements: [],
+  },
 ];
+
+/**
+ * Copy each element of `conversations.tags` into `entity_tags` through
+ * `parseTag`, then drop the column. An element that is not a valid tag (a
+ * reserved field value or a grammar failure) is kept soft-deleted under its
+ * normalized spelling, so nothing authored is lost.
+ */
+function moveConversationTagsToStore(db: Db): void {
+  const aliases = new Map((db.prepare("SELECT alias, tag FROM tag_aliases").all() as Array<{ alias: string; tag: Tag }>)
+    .map(({ alias, tag }) => [alias, tag]));
+  const rows = db.prepare(`SELECT c.id, t.value AS tag, COALESCE(c.updated_at_ms, c.created_at_ms, ?) AS at
+    FROM conversations c, json_each(c.tags) t WHERE t.type = 'text' ORDER BY c.id, t.key`).all(Date.now()) as Array<{ id: string; tag: string; at: number }>;
+  const insert = db.prepare(`INSERT INTO entity_tags (entity_kind, entity_id, tag, source, created_at, deleted_at)
+    VALUES ('conversation', ?, ?, 'mandible', ?, ?)
+    ON CONFLICT(entity_kind, entity_id, tag) DO UPDATE SET deleted_at = CASE WHEN excluded.deleted_at IS NULL THEN NULL ELSE entity_tags.deleted_at END`);
+  for (const row of rows) {
+    const parsed = parseTag(row.tag, aliases);
+    const tag = parsed.ok ? parsed.value : normalizeTagSpelling(row.tag);
+    if (!tag) continue;
+    insert.run(row.id, tag, row.at, parsed.ok ? null : row.at);
+  }
+  db.exec("ALTER TABLE conversations DROP COLUMN tags");
+}
 
 /**
  * Migration versions must be unique and form a contiguous ascending run

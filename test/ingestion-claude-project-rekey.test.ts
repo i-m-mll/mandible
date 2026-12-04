@@ -86,7 +86,7 @@ describe("Claude project rekey", () => {
     await reconcile();
     const before = visible();
     expect(before).toHaveLength(2);
-    db.prepare("UPDATE conversations SET starred = 1, tags = '[\"keep\"]' WHERE id = ?").run(before[0].id);
+    db.prepare("UPDATE conversations SET starred = 1 WHERE id = ?").run(before[0].id);
 
     fs.renameSync(oldDir, newDir);
     await reconcile();
@@ -96,8 +96,7 @@ describe("Claude project rekey", () => {
       { id: before[1].id, path: subagent(newDir) },
     ]);
     expect(db.prepare("SELECT COUNT(*) AS n FROM conversations").get()).toEqual({ n: 2 });
-    expect(db.prepare("SELECT starred, tags FROM conversations WHERE id = ?").get(before[0].id))
-      .toEqual({ starred: 1, tags: '["keep"]' });
+    expect(db.prepare("SELECT starred FROM conversations WHERE id = ?").get(before[0].id)).toEqual({ starred: 1 });
     expect(availability(before[0].id)).toEqual(["available"]);
   });
 

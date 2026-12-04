@@ -1063,28 +1063,6 @@
         ]
       }
     },
-    "conversations.tag.add": {
-      "route": ["conversations", "tag", "add"],
-      "grammar": {
-        "kind": "sequence",
-        "items": [
-          {"kind": "choice","items": [{"kind": "argument","name": "conversation-ref","value": {"type": "string"}},{"kind": "option","names": ["--current"],"values": []}]},
-          {"kind": "repeat","item": {"kind": "argument","name": "tag","value": {"type": "string"}},"min": 1},
-          {"kind": "optional","item": {"kind": "sequence","items": [{"kind": "option","names": ["--json"],"values": []}]}}
-        ]
-      }
-    },
-    "conversations.tag.rm": {
-      "route": ["conversations", "tag", "rm"],
-      "grammar": {
-        "kind": "sequence",
-        "items": [
-          {"kind": "choice","items": [{"kind": "argument","name": "conversation-ref","value": {"type": "string"}},{"kind": "option","names": ["--current"],"values": []}]},
-          {"kind": "repeat","item": {"kind": "argument","name": "tag","value": {"type": "string"}},"min": 1},
-          {"kind": "optional","item": {"kind": "sequence","items": [{"kind": "option","names": ["--json"],"values": []}]}}
-        ]
-      }
-    },
     "conversations.comment": {
       "route": ["conversations", "comment"],
       "grammar": {

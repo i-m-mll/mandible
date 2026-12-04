@@ -30,9 +30,10 @@ beforeEach(() => {
   token = authenticator.mintApiToken(setupOperator(db, { display_name: "Operator" }).id).token;
   db.prepare(`INSERT INTO conversations (
     id, source, source_hash, source_mtime, title, started_at, session_id,
-    starred, tags, notes, created_at, updated_at
-  ) VALUES (?, ?, 'hash', 1, ?, '2026-08-16', ?, 0, ?, ?, '2026-08-16', '2026-08-16')`)
-    .run("conv-1", "codex", "Provider title", "thread-1", '["keep"]', "first note");
+    starred, notes, created_at, updated_at
+  ) VALUES (?, ?, 'hash', 1, ?, '2026-08-16', ?, 0, ?, '2026-08-16', '2026-08-16')`)
+    .run("conv-1", "codex", "Provider title", "thread-1", "first note");
+  db.prepare("INSERT INTO entity_tags (entity_kind, entity_id, tag, created_at) VALUES ('conversation', 'conv-1', 'keep', 0)").run();
 });
 
 afterEach(() => {
@@ -84,7 +85,7 @@ describe("conversation metadata routes", () => {
       .toEqual({ status: "not_found" });
   });
 
-  it("returns parsed tags, filters exactly, and atomically applies canonical metadata updates", async () => {
+  it("reads tags from the tag store, filters by normalized tag, and atomically applies canonical metadata updates", async () => {
     await nativeSearchSource(db, tempDir, "conv-1", "Native transcript for metadata export");
     const router = new Router({ clientAuth: new ClientAuthenticator(db, { secretsDir: path.join(tempDir, "auth") }) });
     registerConversationRoutes(router, inlineLedgerReader());
@@ -93,8 +94,10 @@ describe("conversation metadata routes", () => {
     expect(listed.status).toBe(200);
     expect(listed.body).toMatchObject({ conversations: [{ id: "conv-1", title: "Provider title", tags: ["keep"] }] });
     expect((listed.body as { conversations: Array<Record<string, unknown>> }).conversations[0]).not.toHaveProperty("label");
-    const caseMismatch = await router.invoke({ method: "GET", url: "/api/conversations?tag=Keep" });
-    expect(caseMismatch.body).toMatchObject({ conversations: [], total: 0 });
+    const normalized = await router.invoke({ method: "GET", url: "/api/conversations?tag=Keep" });
+    expect(normalized.body).toMatchObject({ conversations: [{ id: "conv-1" }], total: 1 });
+    const other = await router.invoke({ method: "GET", url: "/api/conversations?tag=other" });
+    expect(other.body).toMatchObject({ conversations: [], total: 0 });
 
     const shown = await router.invoke({ method: "GET", url: "/api/conversations/conv-1" });
     expect(shown.body).toMatchObject({ conversation: { id: "conv-1", tags: ["keep"] } });
@@ -116,8 +119,6 @@ describe("conversation metadata routes", () => {
       credential: token,
       body: {
         starred: true,
-        tags_add: [" new ", "keep", "New"],
-        tags_remove: ["keep"],
         notes_append: " second note ",
       },
     });
@@ -126,19 +127,20 @@ describe("conversation metadata routes", () => {
       id: "conv-1",
       title: "Provider title",
       starred: true,
-      tags: ["new", "New"],
+      tags: ["keep"],
       notes: "first note\n\nsecond note",
     });
-    expect((db.prepare("SELECT tags, notes FROM conversations WHERE id = 'conv-1'").get()))
-      .toEqual({ tags: '["new","New"]', notes: "first note\n\nsecond note" });
+    expect((db.prepare("SELECT notes FROM conversations WHERE id = 'conv-1'").get()))
+      .toEqual({ notes: "first note\n\nsecond note" });
 
     const invalid = await router.invoke({
       method: "PATCH",
       url: "/api/conversations/conv-1",
       credential: token,
-      body: { tags_add: "not-an-array" },
+      body: { starred: false, tags_add: ["moved"] },
     });
     expect(invalid.status).toBe(400);
+    expect(db.prepare("SELECT starred FROM conversations WHERE id = 'conv-1'").get()).toEqual({ starred: 1 });
   });
 
   it("persists one archive marker for materialized conversations and accepted reservations", async () => {
