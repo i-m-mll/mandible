@@ -1,4 +1,4 @@
-import { shortcutLabel } from '@window-shell/browser/commands';
+import { isEditable, shortcutLabel } from '@window-shell/browser/commands';
 import { Fragment, useEffect, useRef, useState } from 'react';
 import {
   commandControl, useEffectiveCommand, type CommandMenuEntry, type CommandMenuGroup, type MandibleCommand,
@@ -64,7 +64,7 @@ function CommandMenuItem({ command: declared, onClose, choices }: {
 }
 
 const HOVER_CLOSE_MS = 150;
-const MENU_ITEM_SELECTOR = '[role^="menuitem"]';
+const FIRST_CONTROL_SELECTOR = '[role^="menuitem"], input';
 
 type SubmenuState = 'closed' | 'open' | 'focusFirst';
 
@@ -74,7 +74,8 @@ function SubmenuItem({ submenu, onClose }: { submenu: SubmenuCommand; onClose():
   const menuRef = useRef<HTMLDivElement>(null);
   const closeTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const open = state !== 'closed';
-  const empty = submenu.submenu.every((group) => group.commands.length === 0);
+  const content = submenu.submenu;
+  const empty = !('panel' in content) && content.every((group) => group.commands.length === 0);
   const style = useAnchoredMenu({
     open, anchorRef: itemRef, menuRef, onDismiss: () => setState('closed'), placement: 'right-start', gap: 2,
   });
@@ -82,7 +83,7 @@ function SubmenuItem({ submenu, onClose }: { submenu: SubmenuCommand; onClose():
   useEffect(() => cancelClose, []);
   useEffect(() => {
     if (state !== 'focusFirst' || style?.visibility !== 'visible') return;
-    menuRef.current?.querySelector<HTMLElement>(MENU_ITEM_SELECTOR)?.focus({ preventScroll: true });
+    menuRef.current?.querySelector<HTMLElement>(FIRST_CONTROL_SELECTOR)?.focus({ preventScroll: true });
     setState('open');
   }, [state, style?.visibility]);
   const closeToItem = () => {
@@ -94,6 +95,8 @@ function SubmenuItem({ submenu, onClose }: { submenu: SubmenuCommand; onClose():
       onPointerEnter={cancelClose}
       onPointerLeave={() => {
         cancelClose();
+        // A panel being typed into stays open when the pointer wanders.
+        if (menuRef.current?.contains(document.activeElement)) return;
         closeTimer.current = setTimeout(() => setState('closed'), HOVER_CLOSE_MS);
       }}>
       <button ref={itemRef} type="button" role="menuitem" aria-haspopup="menu" aria-expanded={open}
@@ -116,15 +119,16 @@ function SubmenuItem({ submenu, onClose }: { submenu: SubmenuCommand; onClose():
         <Icon name="menuSubmenu" />
       </button>
       {open && (
-        <div ref={menuRef} className="detail-pane-menu app-anchored-menu" role="menu" popover="manual"
+        <div ref={menuRef} className={`detail-pane-menu app-anchored-menu${'panel' in content ? ' detail-pane-menu--panel' : ''}`}
+          role={'panel' in content ? 'group' : 'menu'} popover="manual"
           aria-label={submenu.label ?? submenu.title} style={style}
           onKeyDown={(event) => {
-            if (event.key !== 'ArrowLeft') return;
+            if (event.key !== 'ArrowLeft' || isEditable(event.target)) return;
             event.preventDefault();
             event.stopPropagation();
             closeToItem();
           }}>
-          <CommandMenuGroups groups={submenu.submenu} onClose={onClose} />
+          {'panel' in content ? content.panel : <CommandMenuGroups groups={content} onClose={onClose} />}
         </div>
       )}
     </span>

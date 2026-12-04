@@ -18,6 +18,7 @@ import { invalidateProjectionQueries } from './query/projectionRefresh';
 import { projectionKeys } from './query/projectionKeys';
 import { readRestartSnapshot, writeRestartSnapshot } from './query/snapshots';
 import { browserResourceKeys, browserResourceKeysForEvent, refreshBrowserResources } from './query/browserResources';
+import { TAG_UPDATED_SSE, TAGGED_KIND_READS, tagEventKinds, tagKeys } from './query/tags';
 import { LIST_ENVELOPE_KEYS } from '../../src/contracts';
 import { INTERFACE_NOTE_CHANGED_EVENT } from "../../src/interface-notes/contract";
 import type { ResolveRefResponse, SessionOverview, SessionOverviewAmbiguous } from '../../src/contracts';
@@ -29,6 +30,8 @@ export type {
   RepoCompareMode, RepoCompareRequest, RepoCompareResult,
 } from '../../src/repo-scanner';
 import type { RepoBranchLinks } from '../../src/repo-links';
+import type { EntityTags, TagCount, TagWrite } from '../../src/tags/store';
+import type { TagEntity } from '../../src/tags/tag';
 export type { RepoBranchLinks, RepoLinkedRequest, RepoLinkedIssue, RepoLinkedSession } from '../../src/repo-links';
 import type { EntityKind } from '../../src/app-routes';
 export type { SessionDescendant, SessionSummary } from '../../src/contracts';
@@ -781,8 +784,16 @@ export function invalidateDashboardApiCacheForEvent(type: string, data?: unknown
   } else if (type.startsWith('repos:') || type.startsWith('push:')) {
     invalidateApiGetCache('/api/repos');
     invalidateCrossEntityProjections(type, data);
+  } else if (type === TAG_UPDATED_SSE) {
+    invalidateApiGetCache('/api/tags');
+    void refreshBrowserResources(queryClient, [tagKeys.all]);
+    for (const kind of tagEventKinds(data)) {
+      for (const path of TAGGED_KIND_READS[kind].api) invalidateApiGetCache(path);
+      void refreshBrowserResources(queryClient, TAGGED_KIND_READS[kind].queries);
+    }
+    invalidateCrossEntityProjections(type, data);
   } else if (type.startsWith('ledger:') || type === INTERFACE_NOTE_CHANGED_EVENT) {
-    // Covers ledger:issue:*, ledger:comment:*, ledger:label:*, other ledger:*
+    // Covers ledger:issue:*, ledger:comment:*, other ledger:*
     // events and interface-note writes; all can change an issue list row or detail projection.
     invalidateApiGetCache('/api/issues');
     invalidateApiGetCache('/api/ledger');
@@ -5498,4 +5509,24 @@ export async function allowEmbedGrant(grant: Pick<EmbedGrant, 'project' | 'app'>
 export async function removeEmbedGrant(grant: Pick<EmbedGrant, 'project' | 'app'>): Promise<void> {
   const query = new URLSearchParams({ project: grant.project.id, app: grant.app });
   await apiDelete(`${INTERFACE_NOTES_EMBED.grants}?${query}`);
+}
+
+/** Every live tag with its count, and the aliases that resolve to tags. */
+export type TagVocabulary = { tags: TagCount[]; aliases: { alias: string; tag: string }[] };
+
+/** One entity's own, inherited and effective tags, as `/api/tags?ref=` reads them. */
+export type EntityTagState = EntityTags & { entity: TagEntity };
+
+export async function getTagVocabulary(signal?: AbortSignal): Promise<TagVocabulary> {
+  return await parseMaybeJson(await apiGet('/api/tags', { signal })) as TagVocabulary;
+}
+
+/** `ref` is any ref of a taggable kind, `<kind>:<id>`. */
+export async function getEntityTags(ref: string, signal?: AbortSignal): Promise<EntityTagState> {
+  return await parseMaybeJson(await apiGet(`/api/tags${buildQuery({ ref })}`, { signal })) as EntityTagState;
+}
+
+/** Add (`present`) or remove tags on one entity; the reply is its tags after the write. */
+export async function setEntityTags(ref: string, tags: readonly string[], present: boolean): Promise<EntityTagState & { writes: TagWrite[] }> {
+  return await parseMaybeJson(await apiPost('/api/tags', { ref, tags, present })) as EntityTagState & { writes: TagWrite[] };
 }

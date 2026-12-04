@@ -1,0 +1,7 @@
+.entity-tags-editor {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  width: 240px;
+  max-width: 100%;
+}
