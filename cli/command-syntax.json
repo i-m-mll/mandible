@@ -2754,6 +2754,49 @@
         ]
       }
     },
+    "tag.add": {
+      "route": ["tag", "add"],
+      "grammar": {
+        "kind": "sequence",
+        "items": [
+          {"kind": "choice","items": [{"kind": "argument","name": "ref","value": {"type": "string"}},{"kind": "option","names": ["--current"],"values": []}]},
+          {"kind": "repeat","item": {"kind": "argument","name": "tag","value": {"type": "string"}},"min": 1},
+          {"kind": "optional","item": {"kind": "option","names": ["--json"],"values": []}}
+        ]
+      }
+    },
+    "tag.rm": {
+      "route": ["tag", "rm"],
+      "grammar": {
+        "kind": "sequence",
+        "items": [
+          {"kind": "choice","items": [{"kind": "argument","name": "ref","value": {"type": "string"}},{"kind": "option","names": ["--current"],"values": []}]},
+          {"kind": "repeat","item": {"kind": "argument","name": "tag","value": {"type": "string"}},"min": 1},
+          {"kind": "optional","item": {"kind": "option","names": ["--json"],"values": []}}
+        ]
+      }
+    },
+    "tag.list": {
+      "route": ["tag", "list"],
+      "grammar": {
+        "kind": "sequence",
+        "items": [
+          {"kind": "optional","item": {"kind": "choice","items": [{"kind": "argument","name": "ref","value": {"type": "string"}},{"kind": "option","names": ["--current"],"values": []}]}},
+          {"kind": "optional","item": {"kind": "option","names": ["--json"],"values": []}}
+        ]
+      }
+    },
+    "tag.merge": {
+      "route": ["tag", "merge"],
+      "grammar": {
+        "kind": "sequence",
+        "items": [
+          {"kind": "argument","name": "from","value": {"type": "string"}},
+          {"kind": "argument","name": "into","value": {"type": "string"}},
+          {"kind": "optional","item": {"kind": "option","names": ["--json"],"values": []}}
+        ]
+      }
+    },
     "message.send": {
       "route": ["message", "send"],
       "grammar": {

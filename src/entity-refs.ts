@@ -360,7 +360,7 @@ const CONVERSATION_ALIASES: readonly IdSource[] = [
   { table: "conversation_identity_aliases", column: "alias_id", yields: "canonical_id" },
 ];
 
-function resolveConversationAliasRef(db: Db, ref: string): RefResolution {
+export function resolveConversationAliasRef(db: Db, ref: string): RefResolution {
   const key = ref.trim();
   const canonical = resolveConversationId(db, key);
   if (canonical !== key || db.prepare("SELECT 1 FROM conversations WHERE id = ?").get(key)) return { ok: true, id: canonical };

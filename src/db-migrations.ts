@@ -45,6 +45,27 @@ export const MIGRATIONS: readonly Migration[] = [
         WHERE state = 'active' AND json_type(outcome_json, '$.branch_removed') IS NOT 'true'`,
     ],
   },
+  {
+    version: 280,
+    name: "entity_tags",
+    statements: [
+      `CREATE TABLE entity_tags (
+    entity_kind TEXT NOT NULL CHECK(entity_kind IN ('issue', 'artifact', 'briefing', 'request', 'conversation', 'reminder', 'space')),
+    entity_id TEXT NOT NULL,
+    tag TEXT NOT NULL,
+    source TEXT NOT NULL DEFAULT 'mandible',
+    created_at INTEGER NOT NULL,
+    deleted_at INTEGER,
+    PRIMARY KEY (entity_kind, entity_id, tag)
+  )`,
+      "CREATE INDEX idx_entity_tags_tag ON entity_tags(tag) WHERE deleted_at IS NULL",
+      `CREATE TABLE tag_aliases (
+    alias TEXT PRIMARY KEY,
+    tag TEXT NOT NULL,
+    created_at INTEGER NOT NULL
+  )`,
+    ],
+  },
 ];
 
 /**

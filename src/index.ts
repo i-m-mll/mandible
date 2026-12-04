@@ -90,6 +90,7 @@ import { registerAgentDispatchRoutes } from "./routes/agent-dispatch.js";
 import { registerTaskRoutes } from "./routes/tasks.js";
 import { registerOperationalIncidentRoutes } from "./routes/operational-incidents.js";
 import { registerManagedReminderRoutes } from "./routes/reminders.js";
+import { registerTagRoutes } from "./routes/tags.js";
 import {
   startManagedReminderScheduler,
   stopManagedReminderScheduler,
@@ -427,6 +428,7 @@ export async function startDaemon(options: StartOptions = {}): Promise<DaemonHan
   registerOperationalIncidentRoutes(router, db);
   // Issue e257e5c — bounded, attributable, first-party reminder mutations.
   registerManagedReminderRoutes(router, db);
+  registerTagRoutes(router, db);
   // Issue: 3d85f43 — canonical project registry CLI/API
   registerProjectRoutes(router, operatorSigning);
   // Issue: e89c2b0 — user registry core (users, credentials, bindings, evidence)
