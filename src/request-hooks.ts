@@ -119,6 +119,9 @@ export { MANDIBLE_REBUILD_HOOK_ID } from "./runtime-build-scope.js";
  */
 export const REQUEST_HOOK_MAX_ATTEMPTS = 3;
 
+/** `unsettled` limits reconciliation to rows still in flight and the row the handoff lock names. */
+export type RuntimeHandoffReconcileScope = "all" | "unsettled";
+
 /** Persisted hook output is bounded so one runaway hook cannot bloat the DB. */
 const MAX_PERSISTED_OUTPUT_CHARS = 64 * 1024;
 
@@ -632,12 +635,16 @@ export class RequestHookManager {
     onStuck: (requestId: string, error: string) => void | Promise<void> = () => {},
     onStuckCleared: (requestId: string) => void | Promise<void> = () => {},
     settleSupersession: (requestId: string) => boolean | Promise<boolean> = () => false,
+    scope: RuntimeHandoffReconcileScope = "all",
   ): Promise<string[]> {
     if (this.reconciliationInFlight || !this.hasDurableTables()) return [];
     this.reconciliationInFlight = true;
     const accepted: string[] = [];
     try {
-      const rows = this.db.prepare("SELECT * FROM request_hook_executions WHERE hook_id = ? ORDER BY created_at ASC").all(MANDIBLE_REBUILD_HOOK_ID) as Record<string, unknown>[];
+      const rows = (scope === "all"
+        ? this.db.prepare("SELECT * FROM request_hook_executions WHERE hook_id = ? ORDER BY created_at ASC").all(MANDIBLE_REBUILD_HOOK_ID)
+        : this.db.prepare("SELECT * FROM request_hook_executions WHERE hook_id = ? AND (state IN ('pending', 'running') OR id IS ?) ORDER BY created_at ASC")
+          .all(MANDIBLE_REBUILD_HOOK_ID, this.runtimeHandoffLock()?.executionId ?? null)) as Record<string, unknown>[];
       for (const run of this.mapRuns(rows)) {
         let failed: string | undefined;
         try {

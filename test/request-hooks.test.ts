@@ -1,5 +1,7 @@
 import { REQUEST_COMMAND_REVIEW } from "./helpers/request-queue-fixtures.js";
 import { waitUntil } from "./helpers/wait-until.js";
+import { backstopRecoveries, recordDaemonEvents } from "./helpers/daemon-events.js";
+import { openDaemonIncident } from "../src/operational-incidents.js";
 import { approveFixtureRequest, createRequestCheckRepo } from "./helpers/request-queue-fixtures.js";
 /**
  * Post-merge hooks (issue 27241e6): a scrubbed environment, durable execution
@@ -440,6 +442,70 @@ describe("durable hook execution state (issue 27241e6)", () => {
       ).toEqual({ count: 0 });
       (await queue.dispose());
     } finally {
+      db.close();
+    }
+  });
+});
+
+describe("hook retries", () => {
+  /** A config-change hook that fails until its `succeedOn`th attempt, and the queue that runs it. */
+  async function flakyHook(succeedOn: number, options: { backgroundMaintenance: boolean }) {
+    const db = plainDb();
+    const dir = tempDir("mandible-hook-retry-");
+    const counter = path.join(dir, "attempts");
+    const hookManager = new RequestHookManager(db);
+    hookManager.create({ repo_pattern: "retry-repo", request_type: "config-change", label: "Flaky hook", position: 0,
+      command: `n=$(( $(cat '${counter}' 2>/dev/null || echo 0) + 1 )); echo $n > '${counter}'; [ $n -ge ${succeedOn} ]` });
+    const queue = new RequestQueue({ db, hookManager, ...options, executor: async () => ({ exit_code: 0, output: "merge-ok\n" }) });
+    await (queue as unknown as { startupRecovery: Promise<void> | null }).startupRecovery;
+    return { db, hookManager, queue, submit: async () => {
+      const request = await queue.submit({ ...REQUEST_COMMAND_REVIEW, type: "config-change", command: 'echo "merge-ok"', title: "Flaky", repo: "retry-repo", cwd: dir });
+      await approveFixtureRequest(queue, request.id);
+      return request.id;
+    } };
+  }
+
+  it("runs a failed hook again 30 s and then 2 minutes later, with no periodic check", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    const { db, hookManager, queue, submit } = await flakyHook(3, { backgroundMaintenance: false });
+    try {
+      const id = await submit();
+      const run = () => hookManager.listRuns(id)[0];
+      await waitFor(() => run()?.attempts === 1 && run()?.state === "pending");
+      await vi.advanceTimersByTimeAsync(29_999);
+      expect(run()?.attempts).toBe(1);
+      await vi.advanceTimersByTimeAsync(1);
+      await waitFor(() => run()?.attempts === 2 && run()?.state === "pending");
+      await vi.advanceTimersByTimeAsync(120_000);
+      await waitFor(() => run()?.state === "complete");
+      expect(run()?.attempts).toBe(3);
+      expect(queue.convergenceForRequest(id).state).toBe("complete");
+    } finally {
+      vi.useRealTimers();
+      await queue.dispose();
+      db.close();
+    }
+  });
+
+  it("runs on the 15-minute check a failed hook whose retry was never scheduled, and reports it", async () => {
+    const events = recordDaemonEvents();
+    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+    const { db, hookManager, queue, submit } = await flakyHook(2, { backgroundMaintenance: true });
+    vi.spyOn(queue as unknown as { scheduleHookRetry(id: string): void }, "scheduleHookRetry").mockImplementation(() => {});
+    try {
+      const id = await submit();
+      const run = () => hookManager.listRuns(id)[0];
+      await waitFor(() => run()?.attempts === 1 && run()?.state === "pending");
+      await vi.advanceTimersByTimeAsync(14 * 60_000);
+      expect(run()?.attempts).toBe(1);
+      expect(backstopRecoveries(events)).toEqual([]);
+      await vi.advanceTimersByTimeAsync(60_000);
+      await waitFor(() => run()?.state === "complete");
+      expect(backstopRecoveries(events)).toEqual([{ job: "hook_convergence", request_id: id }]);
+      expect(openDaemonIncident(db, "request-backstop/hook_convergence")).toBeNull();
+    } finally {
+      vi.useRealTimers();
+      await queue.dispose();
       db.close();
     }
   });

@@ -10,6 +10,9 @@ import path from "node:path";
 import * as childProcess from 'node:child_process';
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { waitUntilPasses } from "./helpers/wait-until.js";
+import { writeHandoffLock } from "./helpers/handoff-lock.js";
+import { backstopRecoveries, recordDaemonEvents } from "./helpers/daemon-events.js";
+import { openDaemonIncident } from "../src/operational-incidents.js";
 import { RequestQueue } from "../src/request-queue.js";
 import { requestReviewRound } from "../src/feedback/request-review.js";
 import { acceptedReleaseReceiptFixture } from './helpers/accepted-release-fixture.js';
@@ -20,7 +23,7 @@ import { setDb } from "../src/db.js";
 import { registerRequestRoutes } from "../src/routes/request.js";
 import type { RequestInput, SseEvent } from "../src/types.js";
 import { addCredential, createUser, getOperator } from "../src/users/store.js";
-import { bindingDigest, retireFailedRuntimeHandoff } from "../scripts/runtime-handoff.mjs";
+import { retireFailedRuntimeHandoff } from "../scripts/runtime-handoff.mjs";
 import { readImmutableAcceptedRelease } from "../scripts/accepted-release.mjs";
 import * as serviceDefinitions from "../scripts/service-definitions.mjs";
 import { readRuntimeHandoffLock } from "../scripts/runtime-handoff-lock.mjs";
@@ -55,20 +58,12 @@ const selfUpdateRepo = preparedGitFixture("runtime-self-update", (root) => {
 
 /** A failed handoff journal and the lock that names it, as the incident left them. */
 function holdHandoffLock(phase = "failed", qualifiedHelper = false, requestId = "f3ecce00-0000-4000-8000-000000000000") {
-  const executionId = "44059845-0000-4000-8000-000000000000";
-  const dir = path.join(home, "config", "local-sessions", "handoff", `${requestId}-${executionId}`);
-  fs.mkdirSync(dir, { recursive: true });
-  const binding = { home, requestId, executionId, root: repo, hookId: "builtin-mandible-rebuild",
-    ...(qualifiedHelper ? { domain: `gui/${process.getuid!()}`, runtime: { path: process.execPath } } : {}) };
-  const journal = { schema: "mandible-runtime-handoff@1", binding, bindingDigest: bindingDigest(binding), phase, error: phase === "failed" ? "Candidate runtime readiness failed" : undefined, attempts: 1, updatedAt: 1,
-    ...(qualifiedHelper ? { helperLabel: 'bio.mll.mandible.fixture.retirement' } : {}) };
   if (qualifiedHelper) vi.mocked(childProcess.spawnSync).mockImplementation((binary, args, options) => binary === '/bin/launchctl'
     ? { status: 113, stdout: '', stderr: 'Could not find service' } as any : actualSpawnSync(binary, args, options));
-  const journalPath = path.join(dir, "journal.json");
-  fs.writeFileSync(journalPath, `${JSON.stringify(journal)}\n`);
-  const lockPath = path.join(home, "config", "local-sessions", "handoff-active.json");
-  fs.writeFileSync(lockPath, JSON.stringify({ journal: journalPath, bindingDigest: journal.bindingDigest }));
-  return { digest: journal.bindingDigest, journalPath, lockPath, dir };
+  return writeHandoffLock(home, { phase, requestId, root: repo, ...(qualifiedHelper ? {
+    binding: { domain: `gui/${process.getuid!()}`, runtime: { path: process.execPath } },
+    journal: { helperLabel: 'bio.mll.mandible.fixture.retirement' },
+  } : {}) });
 }
 
 /** One acceptance run the test decides; an aborted run settles when its signal aborts. */
@@ -144,6 +139,7 @@ beforeEach(() => {
 afterEach(async () => {
   vi.restoreAllMocks();
   vi.unstubAllEnvs();
+  vi.useRealTimers();
   (await queue.dispose());
   db.close();
   fs.rmSync(repo, { recursive: true, force: true });
@@ -205,6 +201,84 @@ describe("runtime handoff lock gate", () => {
     await queue.refreshPendingCandidates();
     expect(runs).toHaveLength(2);
     expect(runs[1]!.input.pinSha).toBe((await queue.getRequest(replacement.id))!.merge_candidate_pin_sha);
+  });
+});
+
+/** Replace the queue with one that runs startup recovery and its periodic checks on fake intervals. */
+async function restartWithPeriodicChecks() {
+  (await queue.dispose());
+  vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+  queue = new RequestQueue({ db, hookManager: createInstalledServiceHookManager(db, { serviceDefinitionInspector: inspector }),
+    executor: async () => new Promise(() => {}), candidateAcceptanceExecutor: acceptanceExecutor });
+  await (queue as unknown as { startupRecovery: Promise<void> }).startupRecovery;
+}
+
+/** A pending self-update whose candidate passed acceptance. */
+async function acceptedRequest() {
+  const request = await submit();
+  await waitUntilPasses(() => expect(runs).toHaveLength(1));
+  runs[0]!.settle({ status: "passed", result: { status: "passed" }, error: null });
+  await queue.drainCandidateAcceptances();
+  return request;
+}
+
+describe("handoff poll", () => {
+  it.each(["removed by hand", "unlinked by a release that then throws"] as const)("starts acceptance of a stale candidate once the handoff lock is %s, with no 15-minute check", async (release) => {
+    const events = recordDaemonEvents();
+    commitOnBranch(repo, "feature/sibling", { "sibling.txt": "sibling\n" });
+    const lock = holdHandoffLock("failed");
+    await restartWithPeriodicChecks();
+    const request = await acceptedRequest();
+    advanceMainViaAuthorizedMerge(db, repo, "feature/sibling", "merge-sibling");
+    await vi.advanceTimersByTimeAsync(20_000);
+    expect(runs).toHaveLength(1);
+
+    if (release === "removed by hand") fs.unlinkSync(lock.lockPath);
+    else {
+      const owner = "f3ecce00-0000-4000-8000-000000000000";
+      const now = Date.now();
+      db.prepare(`INSERT INTO requests (id, command, title, type, status, created_at, updated_at, expires_at, requested_by_user_id, session_id)
+        VALUES (?, 'reviewed command', 'Failed handoff', 'command', 'failed', ?, ?, ?, ?, 'author')`).run(owner, now, now, now + 60_000, operatorId);
+      db.prepare("INSERT INTO request_responsibility (request_id, owner_user_id, responsibility_session_id, custody_generation) VALUES (?, ?, 'author', 1)").run(owner, operatorId);
+      const hooks = (queue as unknown as { hookManager: { retireFailedRuntimeHandoff(): Promise<unknown> } }).hookManager;
+      vi.spyOn(hooks, "retireFailedRuntimeHandoff").mockImplementation(async () => { fs.unlinkSync(lock.lockPath); throw new Error("Retirement record write failed."); });
+      await expect(queue.retireRuntimeHandoff({ bindingDigest: lock.digest, reason: "Retire failed attempt" },
+        { user_id: operatorId, session_id: "author", evidence_method: "session_claim" })).rejects.toThrow(/Retirement record write failed/);
+      expect(runs).toHaveLength(1);
+    }
+    await vi.advanceTimersByTimeAsync(5_000);
+    await waitUntilPasses(() => expect(runs).toHaveLength(2));
+    expect(runs[1]!.input.pinSha).toBe((await queue.getRequest(request.id))!.merge_candidate_pin_sha);
+    expect(runs[1]!.input.pinSha).not.toBe(runs[0]!.input.pinSha);
+    expect(backstopRecoveries(events)).toEqual([]);
+  });
+});
+
+describe("candidate backstop", () => {
+  it("brings current on the 15-minute check a candidate a queue merge left stale, and reports it", async () => {
+    const events = recordDaemonEvents();
+    commitOnBranch(repo, "feature/sibling", { "sibling.txt": "sibling\n" });
+    await restartWithPeriodicChecks();
+    const request = await acceptedRequest();
+    advanceMainViaAuthorizedMerge(db, repo, "feature/sibling", "merge-sibling");
+    await vi.advanceTimersByTimeAsync(14 * 60_000);
+    expect(runs).toHaveLength(1);
+
+    await vi.advanceTimersByTimeAsync(60_000);
+    await waitUntilPasses(() => expect(runs).toHaveLength(2));
+    await waitUntilPasses(() => expect(backstopRecoveries(events)).toEqual([{ job: "candidate_refresh", request_id: request.id }]));
+    expect(openDaemonIncident(db, "request-backstop/candidate_refresh")).not.toBeNull();
+  });
+
+  it("reports nothing for a candidate whose base moved outside the queue, which it cannot bring current", async () => {
+    const events = recordDaemonEvents();
+    await restartWithPeriodicChecks();
+    await acceptedRequest();
+    git(repo, ["commit", "--allow-empty", "-m", "Move the base outside the queue"]);
+    await vi.advanceTimersByTimeAsync(30 * 60_000);
+    await waitUntilPasses(() => expect(events("request_candidate_acceptance_not_started")).toHaveLength(1));
+    expect(runs).toHaveLength(1);
+    expect(backstopRecoveries(events)).toEqual([]);
   });
 });
 
@@ -658,7 +732,7 @@ describe("candidate acceptance gate", () => {
     expect((await acceptanceOf(request.id))).toMatchObject({ state: "running" });
   });
 
-  it("passes over an unchanged candidate on the idle tick without blocking the event loop on Git", async () => {
+  it("passes over an unchanged candidate on refresh without blocking the event loop on Git", async () => {
     const request = (await submit());
     await waitUntilPasses(() => expect(runs).toHaveLength(1));
     runs[0]!.settle({ status: "passed", result: { status: "passed" }, error: null });

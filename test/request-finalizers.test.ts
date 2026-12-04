@@ -42,6 +42,8 @@ import { SYSTEM_ACTOR } from "./helpers/ledger-fixtures.js";
 import { getOperator } from "../src/users/store.js";
 import { linkRequestToLedgerIssue } from "../src/ledger/operational-links.js";
 import { waitUntil } from "./helpers/wait-until.js";
+import { backstopRecoveries, recordDaemonEvents } from "./helpers/daemon-events.js";
+import { openDaemonIncident } from "../src/operational-incidents.js";
 
 function controlledFinalStep(queue: RequestQueue, action: () => Promise<void>): void {
   vi.spyOn(queue as unknown as { archiveCompletedWorkerThreads(request: MandibleRequest): Promise<{ request_id: string; archived: number; attempt_failures: number; candidates: [] }> }, "archiveCompletedWorkerThreads")
@@ -49,10 +51,6 @@ function controlledFinalStep(queue: RequestQueue, action: () => Promise<void>): 
       try { await action(); return { request_id: request.id, archived: 1, attempt_failures: 0, candidates: [] }; }
       catch { return { request_id: request.id, archived: 0, attempt_failures: 1, candidates: [] }; }
     });
-}
-
-async function sweep(queue: RequestQueue): Promise<void> {
-  await (queue as unknown as { sweepSuccessfulMergeFinalizers(): Promise<void> }).sweepSuccessfulMergeFinalizers();
 }
 
 function resolveAncestry(queue: RequestQueue, request: unknown): Promise<string[]> {
@@ -278,41 +276,79 @@ describe("staged finalizer lifecycle", () => {
     }
   });
 
-  it("retries a failing scheduling step up to three attempts, then finalizes with the step marked failed", async () => {
+  it.each([
+    { failures: 2, state: "done" },
+    { failures: 3, state: "failed" },
+  ])("retries a scheduling step that fails $failures times 30 s and then 2 minutes later, and finalizes with it $state", async ({ failures, state }) => {
     const db = createMigratedDb();
     const events: SseEvent[] = [];
     let archiveCalls = 0;
-    const queue = new RequestQueue({
-      db,
-      broadcast: (event) => events.push(event),
-    });
-    controlledFinalStep(queue, async () => { archiveCalls += 1; throw new Error("scheduling failed"); });
+    const queue = new RequestQueue({ db, hookManager: createNoopHookManager(), backgroundMaintenance: false, broadcast: (event) => events.push(event) });
+    controlledFinalStep(queue, async () => { archiveCalls += 1; if (archiveCalls <= failures) throw new Error("scheduling failed"); });
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
     try {
       const id = await submitSuccessfulRequest(queue);
       insertCodexWorkUnit(db, "wu-archive-fail", id, "thread-archive-fail");
+      const attempted = async (calls: number) => {
+        await waitUntil(() => archiveCalls === calls, `attempt ${calls}`);
+        await queue.drainFinalizers();
+      };
 
       await completeFixturePublication(queue, id);
-      await queue.drainFinalizers();
+      await attempted(1);
+      await vi.advanceTimersByTimeAsync(29_999);
+      expect(archiveCalls).toBe(1);
+      await vi.advanceTimersByTimeAsync(1);
+      await attempted(2);
       expect((await queue.getRequest(id))?.merge_finalized_at).toBeNull();
-      expect(eventsFor(events, id, "request:finalized")).toHaveLength(0);
-
-      await sweep(queue);
-      await queue.drainFinalizers();
-      expect((await queue.getRequest(id))?.merge_finalized_at).toBeNull();
-      await sweep(queue);
+      await vi.advanceTimersByTimeAsync(119_999);
+      expect(archiveCalls).toBe(2);
+      await vi.advanceTimersByTimeAsync(1);
+      await attempted(3);
+      await vi.advanceTimersByTimeAsync(10 * 60_000);
       await queue.drainFinalizers();
 
       const finalizedRow = (await queue.getRequest(id));
       expect(finalizedRow?.merge_finalized_at).not.toBeNull();
-      expect(JSON.parse(finalizedRow?.merge_finalizer_state ?? "{}").archive_worker_threads)
-        .toMatchObject({ state: "failed", attempts: 3 });
+      expect(JSON.parse(finalizedRow?.merge_finalizer_state ?? "{}").archive_worker_threads).toMatchObject({ state, attempts: 3 });
       expect(archiveCalls).toBe(3);
-      const finalized = eventsFor(events, id, "request:finalized")[0].data as {
-        steps: Array<{ name: string; state: string; error?: string }>;
-      };
-      expect(finalized.steps.find((step) => step.name === "archive_worker_threads"))
-        .toMatchObject({ state: "failed" });
+      const finalized = eventsFor(events, id, "request:finalized");
+      expect(finalized).toHaveLength(1);
+      expect((finalized[0].data as { steps: Array<{ name: string; state: string }> }).steps.find((step) => step.name === "archive_worker_threads"))
+        .toMatchObject({ state });
     } finally {
+      vi.useRealTimers();
+      (await queue.dispose());
+      db.close();
+    }
+  });
+
+  it("finalizes on the 15-minute check a merge whose finalizer was never enqueued, and reports it", async () => {
+    const db = createMigratedDb();
+    const events = recordDaemonEvents();
+    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+    const queue = new RequestQueue({ db, hookManager: createNoopHookManager() });
+    const finalized = () => (db.prepare("SELECT merge_finalized_at FROM requests WHERE id = ?").get(id) as { merge_finalized_at: number | null }).merge_finalized_at;
+    let id = "";
+    try {
+      await (queue as unknown as { startupRecovery: Promise<void> }).startupRecovery;
+      id = await submitSuccessfulRequest(queue);
+      const finalizers = (queue as unknown as { finalizerQueue: { enqueue(id: string): boolean } }).finalizerQueue;
+      const lost = vi.spyOn(finalizers, "enqueue").mockReturnValue(false);
+      await completeFixturePublication(queue, id);
+      await waitUntil(() => lost.mock.calls.length > 0, "the lost enqueue");
+      lost.mockRestore();
+      await vi.advanceTimersByTimeAsync(14 * 60_000);
+      expect(finalized()).toBeNull();
+      expect(backstopRecoveries(events)).toEqual([]);
+
+      await vi.advanceTimersByTimeAsync(60_000);
+      await waitUntil(finalized, "the backstop finalization");
+      expect(backstopRecoveries(events)).toEqual([{ job: "finalizer", request_id: id }]);
+      expect(openDaemonIncident(db, "request-backstop/finalizer")).not.toBeNull();
+    } finally {
+      vi.restoreAllMocks();
+      vi.useRealTimers();
       (await queue.dispose());
       db.close();
     }
