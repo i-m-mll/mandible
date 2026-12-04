@@ -1,5 +1,7 @@
 import type { TaggedRow } from '../../../../src/tags/tag';
 import { tagsCommand } from '../../components/shared/EntityTagsEditor';
+import { acquireSharedSse } from '../../sse-shared';
+import { TAG_UPDATED_SSE, tagEventKinds } from '../../query/tags';
 import { NativeSelect } from '../../components/shared/NativeSelect';
 import { Icon } from '../../components/icons/Icon';
 // SpacesSidebar — the Spaces home interaction sidebar (umbrella de56ffa,
@@ -274,6 +276,15 @@ export function SpacesSidebar({
   }, [internalRefresh, loadGroups, refreshToken]);
 
   const refresh = useCallback(() => setInternalRefresh((n) => n + 1), []);
+
+  useEffect(() => {
+    const client = acquireSharedSse();
+    client.on(TAG_UPDATED_SSE, (payload) => {
+      if (tagEventKinds(payload.data).includes('space')) refresh();
+    });
+    client.connect();
+    return () => client.close();
+  }, [refresh]);
 
   const spaceCount = groups.reduce((total, group) => total + group.spaces.length, 0);
   useEffect(() => {
