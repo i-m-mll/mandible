@@ -1,9 +1,8 @@
 import { BASELINE_SCHEMA_VERSION, createFreshSchemaBaseline } from "./db-baseline.js";
 import { REQUEST_RENAME_MIGRATIONS } from "./db-migrations-request-rename.js";
 import type { Db } from "./db.js";
-import crypto from "node:crypto";
+import { migrationBackupDirectory, migrationBackupFile } from "./migration-backups.js";
 import fs from "node:fs";
-import path from "node:path";
 
 const SCHEMA_VERSION_KEY = "schema_version";
 
@@ -13,7 +12,7 @@ export interface Migration {
   statements: string[];
   /** SQLite cannot toggle foreign_keys from inside a transaction. */
   requires_foreign_keys_off?: boolean;
-  /** Names the full online backup taken into `backups/` beside the ledger before the migration writes. */
+  /** Names the full online backup taken into `backups/` beside the ledger before the migration writes; see `src/migration-backups.ts`. */
   backup?: string;
   /** Data transformation run after `statements`, in the same transaction. */
   apply?: (db: Db) => void;
@@ -21,10 +20,9 @@ export interface Migration {
 
 function backupBeforeMigration(db: Db, label: string): void {
   if (db.name === ":memory:") return;
-  const directory = path.join(path.dirname(path.resolve(db.name)), "backups");
+  const directory = migrationBackupDirectory(db.name);
   fs.mkdirSync(directory, { recursive: true, mode: 0o700 });
-  const timestamp = new Date().toISOString().replaceAll(":", "-");
-  db.backupBeforeMigration(path.join(directory, `before-${label}-${timestamp}-${crypto.randomUUID()}.db`));
+  db.backupBeforeMigration(migrationBackupFile(directory, label, new Date()));
 }
 
 /**
