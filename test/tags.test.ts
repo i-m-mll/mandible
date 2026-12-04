@@ -5,6 +5,7 @@ import { setDb, type Db } from "../src/db.js";
 import { addProject } from "../src/ledger/project-registry.js";
 import { parseManagedReminderCreateRequest } from "../src/managed-reminder-parser.js";
 import { createManagedReminder } from "../src/managed-reminders.js";
+import { listRequestHistorySummaries } from "../src/ledger-reads/request-history.js";
 import { registerTagRoutes } from "../src/routes/tags.js";
 import type { Router } from "../src/server.js";
 import { parseTag, TAGGABLE_KINDS, type Tag, type TaggableKind } from "../src/tags/tag.js";
@@ -161,5 +162,27 @@ describe("/api/tags", () => {
     const refused = await post("/api/tags", { ref: entities.issue.ref, tags: ["good", "bug"], present: true });
     expect(refused.status).toBe(400);
     expect(liveRows("good")).toBe(0);
+  });
+});
+
+describe("request history ?tag=", () => {
+  it("filters before the row limit, counting tags a request inherits from its issues", async () => {
+    const issue = createLedgerIssue(db, { project_id: projectId, alias: "historyissue" });
+    const insert = db.prepare(
+      "INSERT INTO requests (id, command, title, status, created_at, updated_at, resolved_at, expires_at) VALUES (?, 'true', ?, 'completed', ?, ?, ?, ?)",
+    );
+    const ids = ["own", "inherited", "untagged-1", "untagged-2"].map((title, index) => {
+      const id = `5a5a5a5a-0000-4000-8000-00000000000${index}`;
+      insert.run(id, title, index, index, index, index + 1000);
+      return id;
+    });
+    db.prepare("INSERT INTO ledger_request_issue_links (request_id, issue_id, created_at) VALUES (?, ?, 0)").run(ids[1], issue.id);
+    await post("/api/tags", { ref: `request:${ids[0]}`, tags: ["history"], present: true });
+    await post("/api/tags", { ref: `issue:${issue.id}`, tags: ["history"], present: true });
+
+    const titles = (filter: { limit: number; tag?: Tag }) => listRequestHistorySummaries(db, filter).map((row) => row.title);
+    expect(titles({ limit: 2 })).toEqual(["untagged-2", "untagged-1"]);
+    expect(titles({ limit: 2, tag: "history" as Tag })).toEqual(["inherited", "own"]);
+    expect(titles({ limit: 1, tag: "history" as Tag })).toEqual(["inherited"]);
   });
 });

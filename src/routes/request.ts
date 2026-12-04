@@ -49,7 +49,7 @@ import { globalCapabilityRoute } from "../permissions/routes.js";
 import { resolveProjectRef } from "../ledger/project-registry.js";
 import { createApprovalProjectResolver } from "../ledger/resource-projects.js";
 import { creationTags, detailTags, filterByTag, tagCreated, tagFilter, withTags } from "../tags/entity-payload.js";
-import { readEntityTags } from "../tags/store.js";
+import { readEntityTags, type TagWrite } from "../tags/store.js";
 import { tagActor } from "./tags.js";
 import {
   isPersistentIabPreviewBranch,
@@ -350,9 +350,10 @@ export function registerRequestRoutes(
       payload.requester_credential_id = requester.credentialId;
       payload.session_id = requesterLifecycleActor(req, requester).session_id;
       payload.require_delivery_custody = isRequestMerge;
-      const request = (await requestQueue.submit(payload, requester.userId));
-      // Submission is asynchronous, so the tags, accepted above, follow it.
-      const tag_writes = tagCreated(db, { kind: "request", id: request.id, project_id: null }, tags.value, "mandible", tagActor(db, req));
+      let tag_writes: TagWrite[] = [];
+      const request = await requestQueue.submit(payload, requester.userId, (id) => {
+        tag_writes = tagCreated(db, { kind: "request", id, project_id: null }, tags.value, "mandible", tagActor(db, req));
+      });
       res.status(201).json({
         tag_writes,
         ...passedOverReply(db, requestQueue, req, request.id),
@@ -993,13 +994,13 @@ export function registerRequestRoutes(
       res.status(400).json(tag.error);
       return;
     }
-    const rows = await reader.run("request_history", { limit, type: typeFilter });
+    const rows = await reader.run("request_history", { limit, type: typeFilter, ...(tag.value === null ? {} : { tag: tag.value }) });
     const tags = readEntityTags(db, "request", rows.map(({ request }) => request.id));
     const inspectOwnership = rows.some(row => row.selfUpdates && row.acceptance.applies);
     const blocker = rows.some(row => row.selfUpdates) ? await requestQueue.publicationObservation(inspectOwnership) : null;
     const approvalProjects = createApprovalProjectResolver(db);
     res.json({
-      requests: rows.filter(({ request }) => tag.value === null || tags.get(request.id)!.tags.includes(tag.value)).map(({ request, selfUpdates, acceptance }) => ({
+      requests: rows.map(({ request, selfUpdates, acceptance }) => ({
         ...request,
         tags: tags.get(request.id)!.tags,
         project_ids: approvalProjects(request.repo),

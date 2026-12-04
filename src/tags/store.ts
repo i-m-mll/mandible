@@ -354,9 +354,23 @@ export function mergeTag(
 
 /** How to find the entities each entity of a kind inherits tags from (`TAG_INHERITED_FROM`), as `{id, source}` rows. */
 const INHERITANCE_LINKS: Readonly<Partial<Record<TaggableKind, string>>> = {
-  request: "SELECT request_id AS id, issue_id AS source FROM ledger_request_issue_links WHERE request_id IN (SELECT value FROM json_each(?))",
-  briefing: "SELECT id, logical_artifact_id AS source FROM briefings WHERE logical_artifact_id IS NOT NULL AND id IN (SELECT value FROM json_each(?))",
+  request: "SELECT request_id AS id, issue_id AS source FROM ledger_request_issue_links",
+  briefing: "SELECT id, logical_artifact_id AS source FROM briefings WHERE logical_artifact_id IS NOT NULL",
 };
+
+/**
+ * A subquery of the ids of `kind` whose effective tags, own or inherited,
+ * include the tag bound to the named parameter `@tag`, for filtering in the
+ * query before any row limit.
+ */
+export function effectiveTagMembersSql(kind: TaggableKind): string {
+  const own = `SELECT entity_id FROM entity_tags WHERE entity_kind = '${kind}' AND tag = @tag AND deleted_at IS NULL`;
+  const sourceKind = TAG_INHERITED_FROM[kind];
+  const linkSql = INHERITANCE_LINKS[kind];
+  if (!sourceKind || !linkSql) return own;
+  return `${own} UNION SELECT link.id FROM (${linkSql}) link JOIN entity_tags source_tag
+    ON source_tag.entity_kind = '${sourceKind}' AND source_tag.entity_id = link.source AND source_tag.tag = @tag AND source_tag.deleted_at IS NULL`;
+}
 
 function ownTags(db: Db, kind: TaggableKind, ids: readonly string[]): Map<string, Tag[]> {
   const rows = db.prepare(
@@ -379,7 +393,7 @@ export function readEntityTags(db: Db, kind: TaggableKind, ids: readonly string[
   const sourceKind = TAG_INHERITED_FROM[kind];
   const linkSql = INHERITANCE_LINKS[kind];
   if (sourceKind && linkSql) {
-    const links = db.prepare(linkSql).all(JSON.stringify(ids)) as Array<{ id: string; source: string }>;
+    const links = db.prepare(`SELECT id, source FROM (${linkSql}) WHERE id IN (SELECT value FROM json_each(?))`).all(JSON.stringify(ids)) as Array<{ id: string; source: string }>;
     const sourceTags = ownTags(db, sourceKind, [...new Set(links.map((link) => link.source))]);
     for (const link of links) {
       for (const tag of sourceTags.get(link.source) ?? []) {

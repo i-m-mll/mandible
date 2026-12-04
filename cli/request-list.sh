@@ -36,10 +36,7 @@ query=""
 [[ -z "$tag_filter" ]] || query="${query:+$query&}tag=$(urlencode "$tag_filter")"
 url="/api/requests/queue${query:+?$query}"
 
-response=$(api_get "$url" 2>/dev/null) || {
-  printf '%s\n' "Error: could not reach Mandible daemon at ${MANDIBLE_BASE}." >&2
-  exit 1
-}
+response=$(api_get "$url") || exit 1
 
 jq_filter='.requests'
 jq_args=()

@@ -40,6 +40,17 @@ describe("request list", () => {
     expect(byPath.status, byPath.stderr).toBe(0);
     expect(JSON.parse(byPath.stdout).requests.map((request: { repo: string }) => request.repo)).toEqual(["mandible"]);
   });
+
+  it("prints the daemon's refusal of a --tag rather than reporting it unreachable", async () => {
+    const error = "\"bug\" is reserved; it is a value of the issue kind field";
+    const stub = await daemon(({ url }) => url.startsWith("/api/requests/queue") ? { status: 400, body: { error, code: "invalid_tag" } } : undefined);
+
+    const result = await runCli(["request", "list", "--tag", "bug"], { env: stub.env });
+
+    expect(result.status).not.toBe(0);
+    expect(result.stderr).toContain("is reserved; it is a value of the issue kind field");
+    expect(result.stderr).not.toContain("could not reach");
+  });
 });
 
 describe("request check", () => {

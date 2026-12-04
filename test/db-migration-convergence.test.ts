@@ -268,6 +268,25 @@ describe("v281 issue labels to tags", () => {
       db.close();
     }
   });
+
+  it("refuses to rewrite a label action that a request lifecycle snapshot digest covers", () => {
+    const db = migrateFixtureThrough(280);
+    try {
+      db.exec(`
+        INSERT INTO requests (id, command, title, status, created_at, updated_at, expires_at, type, requested_by_user_id)
+          VALUES ('snapshotted', 'mandible request merge', 'Merge', 'pending', 10, 10, 1000, 'merge', '00000000000000000000000000');
+        INSERT INTO request_lifecycle_events (id, request_id, revision, event_type, next_status, snapshot_json, snapshot_sha256, occurred_at)
+          VALUES ('submitted', 'snapshotted', 1, 'submitted', 'pending', '{}', '${"0".repeat(64)}', 10);
+        INSERT INTO request_actions (id, request_id, ordinal, kind, target_issue_ref, payload, state, staged_at, updated_at)
+          VALUES ('add', 'snapshotted', 0, 'label_add', 'issue', '{"label":"shipped"}', 'staged', 10, 10);
+      `);
+      expect(() => migrate(db)).toThrow(/Migration v281 .*refused: requests snapsho /);
+      expect(schemaVersion(db)).toBe("280");
+      expect(db.prepare("SELECT kind FROM request_actions").all()).toEqual([{ kind: "label_add" }]);
+    } finally {
+      db.close();
+    }
+  });
 });
 
 
