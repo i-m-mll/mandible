@@ -51,7 +51,8 @@
   height: auto;
 }
 
-.document-comments__popover {
+.document-comment-surface .document-comments__popover {
+  position: absolute;
   z-index: var(--z-anchored-menu);
   overflow: visible;
 }
@@ -67,8 +68,8 @@
 .document-comments__composer,
 .document-comments__thread-popover {
   inset-block-start: calc(var(--comment-y) + var(--space-1));
-  inset-inline-start: clamp(max(var(--space-2), var(--comment-pane-left)), calc(var(--comment-x) - var(--comment-card-width) / 2),
-    calc(min(var(--comment-pane-right), 100vw - var(--space-2)) - var(--comment-card-width)));
+  inset-inline-start: clamp(var(--comment-pane-left), calc(var(--comment-x) - var(--comment-card-width) / 2),
+    calc(var(--comment-pane-right) - var(--comment-card-width)));
   padding: var(--space-1);
   box-sizing: border-box;
 }
@@ -263,5 +264,5 @@
 .document-comment-surface[data-comment-margin=true] > .document-comment-surface__layout > .document-comments__composer {
   position: relative;
   inset: auto;
-  margin-block-start: var(--comment-local-y);
+  margin-block-start: var(--comment-top);
 }
