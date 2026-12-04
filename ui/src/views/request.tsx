@@ -1,3 +1,4 @@
+import type { InheritedTag, Tag } from '../../../src/tags/tag';
 import { TrackedBriefingDisclosure, TrackedBriefingDocumentPanel } from './feedback/TrackedBriefingDocumentPanel';
 import { NativeSelect } from '../components/shared/NativeSelect';
 import { Icon } from '../components/icons/Icon';
@@ -135,6 +136,10 @@ export type MandibleRequest = {
   repo?: string;
   /** The registered project `repo` resolves to; none when it names no single project. */
   project_ids?: string[];
+  /** Effective tags: the request's own and its issues'. */
+  tags?: Tag[];
+  /** In the detail payload: the tags inherited from its issues, and from which. */
+  inherited_tags?: InheritedTag[];
   base?: string;
   head?: string;
   base_branch?: string;

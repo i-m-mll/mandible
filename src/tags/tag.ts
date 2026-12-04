@@ -35,6 +35,22 @@ export interface TagEntity {
   id: string;
 }
 
+/** A tag an entity carries because the entities in `from` carry it. */
+export interface InheritedTag {
+  tag: Tag;
+  from: TagEntity[];
+}
+
+/** The tags in an entity's list payload: its effective tags, own and inherited. */
+export interface TaggedRow {
+  tags: Tag[];
+}
+
+/** The tags in an entity's detail payload: the effective tags and which of them are inherited, from where. */
+export interface TaggedDetail extends TaggedRow {
+  inherited_tags: InheritedTag[];
+}
+
 export const TAG_MAX_LENGTH = 40;
 
 const RESERVED_FIELDS = [

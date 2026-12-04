@@ -269,6 +269,7 @@
           {"kind": "optional","item": {"kind": "sequence","items": [{"kind": "option","names": ["--head"],"values": [{"kind": "argument","name": "branch","value": {"type": "string"}}]}]}},
           {"kind": "optional","item": {"kind": "sequence","items": [{"kind": "option","names": ["--base"],"values": [{"kind": "argument","name": "branch","value": {"type": "string"}}]}]}},
           {"kind": "optional","item": {"kind": "sequence","items": [{"kind": "option","names": ["--status"],"values": [{"kind": "argument","name": "status","value": {"type": "string"}}]}]}},
+          {"kind": "optional","item": {"kind": "option","names": ["--tag"],"values": [{"kind": "argument","name": "tag","value": {"type": "string"}}]}},
           {"kind": "optional","item": {"kind": "sequence","items": [{"kind": "option","names": ["--json"],"values": []}]}},
           {"kind": "optional","item": {"kind": "option","names": ["--type"],"values": [{"kind": "argument","name": "type","value": {"type": "string"}}]}}
         ]
@@ -307,6 +308,7 @@
           {"kind": "option","hint": "the checks you ran and their results; it becomes the merge commit's Verification section","names": ["--verification"],"values": [{"kind": "argument","name": "text","value": {"type": "string"}}]},
           {"kind": "optional","item": {"kind": "option","names": ["--narrative"],"values": [{"kind": "argument","name": "file","value": {"type": "string"}}]}},
           {"kind": "repeat","min": 0,"item": {"kind": "sequence","items": [{"kind": "option","names": ["--depends-on"],"values": [{"kind": "argument","name": "request","value": {"type": "string"}}]}]}},
+          {"kind": "repeat","min": 0,"item": {"kind": "option","names": ["--tag"],"values": [{"kind": "argument","name": "tag","value": {"type": "string"}}]}},
           {"kind": "optional","item": {"kind": "option","names": ["--json"],"values": []}},
           {"kind": "optional","item": {"kind": "option","names": ["--diff-summary"],"values": [{"kind": "argument","name": "value","value": {"type": "string"}}]}},
           {"kind": "optional","item": {"kind": "option","names": ["--handoff"],"values": [{"kind": "argument","name": "value","value": {"type": "string"}}]}},
@@ -1122,6 +1124,7 @@
           {"kind": "optional","item": {"kind": "sequence","items": [{"kind": "option","names": ["--upload"],"values": []}]}},
           {"kind": "optional","item": {"kind": "sequence","items": [{"kind": "option","names": ["--blob-only"],"values": []}]}},
           {"kind": "optional","item": {"kind": "sequence","items": [{"kind": "option","names": ["--dry-run"],"values": []}]}},
+          {"kind": "repeat","min": 0,"item": {"kind": "option","names": ["--tag"],"values": [{"kind": "argument","name": "tag","value": {"type": "string"}}]}},
           {"kind": "optional","item": {"kind": "sequence","items": [{"kind": "option","names": ["--json"],"values": []}]}}
         ]
       }
@@ -1185,6 +1188,7 @@
           {"kind": "optional","item": {"kind": "sequence","items": [{"kind": "option","names": ["--description"],"values": [{"kind": "argument","name": "text","value": {"type": "string"}}]}]}},
           {"kind": "optional","item": {"kind": "sequence","items": [{"kind": "option","names": ["--comparison-base"],"values": [{"kind": "argument","name": "artifact-version-ref","value": {"type": "string"}}]}]}},
           {"kind": "optional","item": {"kind": "choice","items": [{"kind": "sequence","items": [{"kind": "option","names": ["--briefing"],"values": [{"kind": "argument","name": "briefing-ref","value": {"type": "string"}}]}]},{"kind": "sequence","items": [{"kind": "option","names": ["--reason"],"values": [{"kind": "argument","name": "text","value": {"type": "string"}}]}]}]}},
+          {"kind": "repeat","min": 0,"item": {"kind": "option","names": ["--tag"],"values": [{"kind": "argument","name": "tag","value": {"type": "string"}}]}},
           {"kind": "optional","item": {"kind": "sequence","items": [{"kind": "option","names": ["--json"],"values": []}]}}
         ]
       }
@@ -1358,7 +1362,8 @@
           {"kind": "optional","item": {"kind": "sequence","items": [
             {"kind": "option","names": ["--request"],"values": []},
             {"kind": "option","names": ["--expected-base"],"values": [{"kind": "argument","name": "bundle-ref","value": {"type": "string"}}]},
-            {"kind": "option","names": ["--plan-digest"],"values": [{"kind": "argument","name": "sha256","value": {"type": "string"}}]}
+            {"kind": "option","names": ["--plan-digest"],"values": [{"kind": "argument","name": "sha256","value": {"type": "string"}}]},
+            {"kind": "repeat","min": 0,"item": {"kind": "option","names": ["--tag"],"values": [{"kind": "argument","name": "tag","value": {"type": "string"}}]}}
           ]}},
           {"kind": "optional","item": {"kind": "sequence","items": [{"kind": "option","names": ["--json"],"values": []}]}}
         ]
@@ -1842,6 +1847,7 @@
           {"kind": "repeat","min": 1,"item": {"kind": "option","names": ["--issue","--ref-issue","--references-issue"],"values": [{"kind": "argument","name": "id","value": {"type": "string"}}]}},
           {"kind":"choice","hint":"required Description explaining the action being approved","items":[{"kind":"option","names":["--message"],"values":[{"kind":"argument","name":"text","value":{"type":"string"}}]},{"kind":"option","names":["--message-file"],"values":[{"kind":"argument","name":"file","value":{"type":"string"}}]}]},
           {"kind": "optional","item": {"kind": "option","names": ["--narrative"],"values": [{"kind": "argument","name": "file","value": {"type": "string"}}]}},
+          {"kind": "repeat","min": 0,"item": {"kind": "option","names": ["--tag"],"values": [{"kind": "argument","name": "tag","value": {"type": "string"}}]}},
           {"kind": "optional","item": {"kind": "option","names": ["--json"],"values": []}},
           {"kind": "optional","item": {"kind": "option","names": ["--diff-summary"],"values": [{"kind": "argument","name": "value","value": {"type": "string"}}]}},
           {"kind": "repeat","min": 0,"item": {"kind": "option","names": ["--depends-on"],"values": [{"kind": "argument","name": "value","value": {"type": "string"}}]}},
@@ -2545,6 +2551,7 @@
           {"kind": "option","names": ["--title"],"values": [{"kind": "argument","name": "text","value": {"type": "string"}}]},
           {"kind": "optional","item": {"kind": "sequence","items": [{"kind": "option","names": ["--renderer"],"values": [{"kind": "argument","name": "r","value": {"type": "string"}}]}]}},
           {"kind": "optional","item": {"kind": "sequence","items": [{"kind": "option","names": ["--description"],"values": [{"kind": "argument","name": "text","value": {"type": "string"}}]}]}},
+          {"kind": "repeat","min": 0,"item": {"kind": "option","names": ["--tag"],"values": [{"kind": "argument","name": "tag","value": {"type": "string"}}]}},
           {"kind": "optional","item": {"kind": "sequence","items": [{"kind": "option","names": ["--json"],"values": []}]}}
         ]
       }
@@ -2555,6 +2562,7 @@
         "kind": "sequence",
         "items": [
           {"kind": "option","names": ["--project"],"values": [{"kind": "argument","name": "id","value": {"type": "string"}}]},
+          {"kind": "optional","item": {"kind": "option","names": ["--tag"],"values": [{"kind": "argument","name": "tag","value": {"type": "string"}}]}},
           {"kind": "optional","item": {"kind": "sequence","items": [{"kind": "option","names": ["--json"],"values": []}]}}
         ]
       }
@@ -2719,6 +2727,7 @@
           {"kind": "option","names": ["--message"],"values": [{"kind": "argument","name": "message","value": {"type": "string"}}]},
           {"kind": "option","names": ["--idempotency-key"],"values": [{"kind": "argument","name": "idempotency-key","value": {"type": "string"}}]},
           {"kind": "choice","items": [{"kind": "option","names": ["--at"],"values": [{"kind": "argument","name": "at","value": {"type": "string"}}]},{"kind": "option","names": ["--issue-closed"],"values": [{"kind": "argument","name": "issue-closed","value": {"type": "string"}}]},{"kind": "sequence","items": [{"kind": "option","names": ["--merge-count-gte"],"values": [{"kind": "argument","name": "merge-count-gte","value": {"type": "integer","min": 1}}]},{"kind": "optional","item": {"kind": "option","names": ["--base-branch"],"values": [{"kind": "argument","name": "base-branch","value": {"type": "string"}}]}},{"kind": "optional","item": {"kind": "option","names": ["--canonical-message"],"values": [{"kind": "argument","name": "canonical-message","value": {"type": "enum","values": ["true","false"]}}]}}]}]},
+          {"kind": "repeat","min": 0,"item": {"kind": "option","names": ["--tag"],"values": [{"kind": "argument","name": "tag","value": {"type": "string"}}]}},
           {"kind": "optional","item": {"kind": "option","names": ["--json"],"values": []}}
         ]
       }
@@ -2740,6 +2749,7 @@
         "items": [
           {"kind": "optional","item": {"kind": "sequence","items": [{"kind": "option","names": ["--project"],"values": [{"kind": "argument","name": "ref","value": {"type": "string"}}]}]}},
           {"kind": "optional","item": {"kind": "sequence","items": [{"kind": "option","names": ["--lifecycle"],"values": [{"kind": "argument","name": "armed|completed|cancelled","value": {"type": "string"}}]}]}},
+          {"kind": "optional","item": {"kind": "option","names": ["--tag"],"values": [{"kind": "argument","name": "tag","value": {"type": "string"}}]}},
           {"kind": "optional","item": {"kind": "sequence","items": [{"kind": "option","names": ["--json"],"values": []}]}}
         ]
       }
@@ -3042,6 +3052,7 @@
           {"kind": "optional","item": {"kind": "sequence","items": [{"kind": "option","names": ["--issue"],"values": [{"kind": "argument","name": "id","value": {"type": "string"}}]}]}},
           {"kind": "optional","item": {"kind": "sequence","items": [{"kind": "option","names": ["--role"],"values": [{"kind": "argument","name": "role","value": {"type": "string"}}]}]}},
           {"kind": "optional","item": {"kind": "sequence","items": [{"kind": "option","names": ["--custody"],"values": [{"kind": "argument","name": "mode","value": {"type": "string"}}]}]}},
+          {"kind": "optional","item": {"kind": "option","names": ["--tag"],"values": [{"kind": "argument","name": "tag","value": {"type": "string"}}]}},
           {"kind": "optional","item": {"kind": "sequence","items": [{"kind": "option","names": ["--json"],"values": []}]}}
         ]
       }
@@ -3150,6 +3161,7 @@
           {"kind": "optional","item": {"kind": "sequence","items": [{"kind": "option","names": ["--note"],"values": [{"kind": "argument","name": "note","value": {"type": "string"}}]}]}},
           {"kind": "optional","item": {"kind": "sequence","items": [{"kind": "option","names": ["--role"],"values": [{"kind": "argument","name": "role","value": {"type": "string"}}]}]}},
           {"kind": "optional","item": {"kind": "sequence","items": [{"kind": "option","names": ["--title"],"values": [{"kind": "argument","name": "title","value": {"type": "string"}}]}]}},
+          {"kind": "repeat","min": 0,"item": {"kind": "option","names": ["--tag"],"values": [{"kind": "argument","name": "tag","value": {"type": "string"}}]}},
           {"kind": "optional","item": {"kind": "sequence","items": [{"kind": "option","names": ["--json"],"values": []}]}},
           {"kind": "optional","item": {"kind": "option","names": ["--ref"],"values": [{"kind": "argument","name": "ref","value": {"type": "string"}}]}},
           {"kind": "optional","item": {"kind": "option","names": ["--custody"],"values": [{"kind": "argument","name": "custody","value": {"type": "string"}}]}}
@@ -3161,7 +3173,7 @@
       "grammar": {
         "kind": "sequence",
         "items": [
-          {"kind": "choice","items": [{"kind": "sequence","items": [{"kind": "argument","name": "artifact-ref","value": {"type": "string"}},{"kind": "option","names": ["--from"],"values": [{"kind": "argument","name": "from","value": {"type": "string"}}]}]},{"kind": "sequence","items": [{"kind": "repeat","min": 1,"item": {"kind": "argument","name": "path","value": {"type": "string"}}},{"kind": "optional","item": {"kind": "option","names": ["--dry-run"],"values": []}}]}]},
+          {"kind": "choice","items": [{"kind": "sequence","items": [{"kind": "argument","name": "artifact-ref","value": {"type": "string"}},{"kind": "option","names": ["--from"],"values": [{"kind": "argument","name": "from","value": {"type": "string"}}]}]},{"kind": "sequence","items": [{"kind": "repeat","min": 1,"item": {"kind": "argument","name": "path","value": {"type": "string"}}},{"kind": "optional","item": {"kind": "option","names": ["--dry-run"],"values": []}},{"kind": "repeat","min": 0,"item": {"kind": "option","names": ["--tag"],"values": [{"kind": "argument","name": "tag","value": {"type": "string"}}]}}]}]},
           {"kind": "optional","item": {"kind": "option","names": ["--issue"],"values": [{"kind": "argument","name": "issue","value": {"type": "string"}}]}},
           {"kind": "optional","item": {"kind": "option","names": ["--role"],"values": [{"kind": "argument","name": "role","value": {"type": "string"}}]}},
           {"kind": "optional","item": {"kind": "option","names": ["--upload"],"values": []}},
@@ -3604,5 +3616,23 @@
         ]
       }
     }
+  },
+  "taggable": {
+    "artifact.ingest": {"creates": "artifact"},
+    "artifact.list": {"lists": "artifact"},
+    "artifact.record": {"creates": "artifact"},
+    "artifact.snapshot": {"creates": "artifact"},
+    "briefing.create": {"creates": "briefing"},
+    "briefing.group.convert": {"creates": "request"},
+    "conversations.list": {"lists": "conversation"},
+    "issue.list": {"lists": "issue"},
+    "issue.new": {"creates": "issue"},
+    "reminder.create": {"creates": "reminder"},
+    "reminder.list": {"lists": "reminder"},
+    "request.command": {"creates": "request"},
+    "request.list": {"lists": "request"},
+    "request.merge": {"creates": "request"},
+    "space.create": {"creates": "space"},
+    "space.list": {"lists": "space"}
   }
 }

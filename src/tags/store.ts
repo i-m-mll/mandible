@@ -8,6 +8,7 @@ import {
   isTaggableKind,
   parseTag,
   TAGGABLE_KINDS,
+  type InheritedTag,
   type Result,
   type Tag,
   type TagAliases,
@@ -15,6 +16,8 @@ import {
   type TagError,
   type TaggableKind,
 } from "./tag.js";
+
+export type { InheritedTag };
 
 export const TAG_UPDATED_EVENT = "tag.updated" as const;
 
@@ -53,11 +56,6 @@ export interface TagWrite {
 export interface TagCount {
   tag: Tag;
   count: number;
-}
-
-export interface InheritedTag {
-  tag: Tag;
-  from: TagEntity[];
 }
 
 /** An entity's tags: its own, those it inherits (not also its own), and their union. */

@@ -180,6 +180,8 @@ A tag is a short word for the subject of an entity. Issues, artifacts, briefings
 - {{command tag.add}}, {{command tag.rm}} - Add or remove tags on one entity, all or none. `<ref>` is `<kind>:<id>` with any id or unambiguous prefix the kind's own commands accept (`issue:<project>/<id>` for an issue, a session or exact-agent ref for a conversation); `--current` names the executing agent's conversation. Removing an inherited tag is refused, naming its source.
 - {{command tag.list}} - List every tag with the number of entities carrying it, or one entity's own and inherited tags.
 - {{command tag.merge}} - Move every entity carrying `<from>` to `<into>` and record `<from>` as an alias of `<into>`, so later writes of `<from>` resolve to `<into>`. Merge only two spellings of one subject.
+- `--tag <tag>`, repeatable, on a command that creates an artifact, briefing, request, reminder, or space (`artifact ingest`, `artifact record`, `artifact snapshot <path>...`, `briefing create`, `briefing group convert --request`, every `mandible request` submission, `reminder create`, `space create`) tags what it creates or records. Mandible checks every tag before it creates anything, so an invalid tag refuses the command and writes nothing. A command that names an existing entity, such as `artifact ingest --artifact` or `briefing create --briefing`, adds the tags to it.
+- `--tag <tag>` on `artifact list`, `request list`, `reminder list`, and `space list` keeps the entities carrying that tag, own or inherited; an alias selects the tag it resolves to. `artifact list` lists stored bytes, so it keeps the bytes that are a version of an artifact carrying the tag.
 
 ## Requests and approvals
 

@@ -1,3 +1,4 @@
+import type { Tag } from '../../../../src/tags/tag';
 
 export type FeedbackCollection = {
   id: string;
@@ -12,6 +13,8 @@ export type FeedbackCollection = {
   archivedAt: number | null;
   /** The projects of the Briefing's logical Artifact. */
   projectIds: string[];
+  /** Effective tags: the Briefing's own and its Artifact's. */
+  tags: Tag[];
 };
 
 export function feedbackCollectionIdentity(briefingId: string): string {
