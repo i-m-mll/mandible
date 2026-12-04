@@ -78,11 +78,20 @@ export function recordProcessStarts(pids, { until } = {}) {
   return records;
 }
 /** macOS `ps` refuses a larger PID, which no process can have. */
-const PID_MAX = 99_999;
+/**
+ * `lstart` text by PID for the live processes among `pids`. ps refuses the
+ * whole list, naming one PID, when that PID exceeds the system's limit; no
+ * process can run there, so that PID is dropped and the rest read again.
+ */
 function readProcessRows(pids, until, env) {
-  pids = pids.filter(pid => pid <= PID_MAX);
-  if (!pids.length) return new Map();
-  const result = runRuntimeCommand('/bin/ps', ['-p', pids.join(','), '-o', 'pid=,lstart='], { until, ...(env ? { env } : {}) });
+  let result;
+  for (;;) {
+    if (!pids.length) return new Map();
+    result = runRuntimeCommand('/bin/ps', ['-p', pids.join(','), '-o', 'pid=,lstart='], { until, ...(env ? { env } : {}) });
+    const refused = result.status === 1 && /^ps: process id too large: (\d+)$/.exec(result.stderr.trim());
+    if (!refused || !pids.includes(Number(refused[1]))) break;
+    pids = pids.filter(pid => pid !== Number(refused[1]));
+  }
   if (result.status !== 0 && (result.status !== 1 || result.stdout.trim() || result.stderr.trim())) throw new Error(`Cannot inspect process: ${result.stderr.trim() || result.status}`);
   const rows = new Map();
   for (const line of result.stdout.split('\n')) {
@@ -112,7 +121,7 @@ export function matchProcesses(records, { until } = {}) {
 }
 
 function matchRecord(record, until) {
-  const observed = record?.pid && record.pid <= PID_MAX ? readProcess(record.pid, until) : null;
+  const observed = record?.pid ? readProcess(record.pid, until) : null;
   return observed ? { match: compareProcessStart(recordedProcessStart(record), observed.startedAt), command: observed.command } : { match: 'other', command: null };
 }
 

@@ -275,8 +275,9 @@ function inspectJob(label, until) {
 const running = (record, until) => matchProcess(record, { until }).match !== 'other';
 
 /** The service process record of a loaded job; `startedAt` is null when its process has ended. */
+/** A job's process record; a job with no PID has null starts. */
 function serviceProcess(job, until) {
-  const record = job.startedAt ? job : recordProcessStart(job.pid, { until });
+  const record = job.startedAt ? job : job.pid ? recordProcessStart(job.pid, { until }) : null;
   return { pid: job.pid, startedAt: record?.startedAt ?? null, startInstant: record?.startInstant ?? null, runs: job.runs };
 }
 

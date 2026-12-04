@@ -269,6 +269,27 @@ describe("session reads on request paths", () => {
       db.close();
     }
   });
+
+  it("keeps the recorded start of a re-registered pid when ps cannot answer", async () => {
+    const db = migratedMemoryDb();
+    setDb(db);
+    const registry = new SessionRegistry(db);
+    const router = new Router();
+    registerSessionRoutes(router, registry);
+    const hooked = await unseenProcess();
+    try {
+      registry.registerSession({ id: "hooked", app: "claude", pid: hooked.pid, pid_start: hooked.pidStart, status: "active" });
+      useStubCommand("ps", "echo 'ps: unavailable' >&2\nexit 2");
+      const register = (pid: number) => router.invoke({ method: "POST", url: "/api/sessions/register", body: { id: "hooked", app: "claude", pid, status: "active" } });
+      expect((await register(hooked.pid)).status).toBe(200);
+      expect(registry.getSession("hooked")?.pid_start).toBe(hooked.pidStart);
+      expect((await register(hooked.pid + 1)).status).toBe(200);
+      expect(registry.getSession("hooked")).toMatchObject({ pid: hooked.pid + 1, pid_start: null });
+    } finally {
+      await hooked.stop();
+      db.close();
+    }
+  });
 });
 
 describe("session process identity across locales and time zones", () => {

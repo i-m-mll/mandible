@@ -45,9 +45,9 @@ async function fixture() {
   } }));
   const batch = vi.fn((_context, _operation, roles) => Object.fromEntries(roles.map(role => [role, { status: 'enabled' }])));
   vi.doMock('../scripts/bundle-services.mjs', async original => ({ ...await original(), nativeServiceControls: batch, bundleLoginSession: () => 'session' }));
-  const ownership = { pending: false };
+  const ownership = { pending: false, observations: [] as Record<string, unknown>[] };
   vi.doMock('../scripts/service-definitions.mjs', async original => ({ ...await original(), inspectServiceDefinitionsSync: () => ownership.pending
-    ? { ok: false, refusal: { category: 'starting', message: 'Native execution is starting.' } } : { ok: true, observations: [] } }));
+    ? { ok: false, refusal: { category: 'starting', message: 'Native execution is starting.' } } : { ok: true, observations: ownership.observations } }));
   const jobs = { backend: { runs: 1, lastExit: '0' as string | null, lastSignal: null as string | null, loaded: true, pid: 41 as number | null, foreign: false, executable: path.join(app, 'Contents/MacOS/mandible-bun') }, gateway: { runs: 1, lastExit: '0' as string | null, lastSignal: null as string | null, loaded: true, pid: 51 as number | null, foreign: false, executable: path.join(app, 'Contents/MacOS/mandible-caddy') } };
   const birth = 'Wed Oct 28 18:08:18 2026';
   let processRead = () => {};
@@ -262,6 +262,14 @@ it('polls only exact database/generation/epoch HTTPS health under explicit owner
   await expect(fx.api.probeHandoffRuntime(fx.binding, options)).rejects.toMatchObject({ code: 'process_changed', outcome: 'failed' });
   fx.assertHeld.mockImplementation(() => { throw new Error('lease lost'); });
   await expect(fx.api.probeHandoffRuntime(fx.binding, options)).rejects.toThrow('lease lost');
+});
+
+it('reports a loaded service job without a PID as a changed process', async () => {
+  const fx = await fixture();
+  fx.ownership.observations = [{ service: 'gateway', label: fx.context.gatewayLabel, installed: [{ record: { BundleProgram: 'Contents/MacOS/mandible-service' } }],
+    differences: [{ fields: [] }], job: { loaded: true, runs: 1 } }];
+  expect(() => fx.api.inspectHandoffEvidence(fx.binding, null, { context: fx.context, prepared: fx.prepared, assertHeld: fx.assertHeld, until: Date.now() + 1000 }))
+    .toThrowError(expect.objectContaining({ code: 'process_changed' }));
 });
 
 it('does not let a pending native launcher hide another role replacement or foreign executable', async () => {
