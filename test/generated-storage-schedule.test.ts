@@ -80,6 +80,17 @@ it('continues at once from a cursor and after an interrupted entry, keeping the 
   await daemon.stop();
 });
 
+it('logs the busy entries of a pass, which raise no incident', () => {
+  const db = createMigratedDb();
+  const logs: unknown[][] = [];
+  const incident = new GeneratedStorageIncident(db, (...entry) => { logs.push(entry); });
+  const rows = [{ storage: 'preview-residue', key: 'registrations', action: 'busy', reason: 'Gateway lock is held' }, { storage, key: 'a', action: 'disposed' }];
+  try {
+    expect(incident.observe({ outcome: 'completed', result: { defects: [], roots: [], payloads: 0 }, rows })).toBeNull();
+    expect(logs).toEqual([['info', 'generated_storage_busy', { subsystem: 'request', rows: [rows[0]] }]]);
+  } finally { db.close(); }
+});
+
 it('runs one pass at a time with at most one more queued', async () => {
   vi.useFakeTimers();
   const gates: Array<() => void> = []; let passes = 0;

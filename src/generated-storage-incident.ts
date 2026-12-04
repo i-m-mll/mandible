@@ -12,7 +12,7 @@ export const ACCEPTED_PAYLOAD_ALARM = 16;
 export const FINISHED_HANDOFF_GRACE_MS = 24 * 60 * 60 * 1000;
 
 export type HandoffRoot = { kind: 'root'; name: string; releases: string[]; active: boolean; fenced: boolean; since: number | null };
-export type StorageRow = { storage: string; key: string; action: string; reason?: string };
+export type StorageRow = { storage: string; key: string; action: string; reason?: string; instance?: string };
 export type GeneratedStorageState = { defects: unknown[]; roots: HandoffRoot[]; payloads: number };
 export type GeneratedStorageOutcome = ({ outcome: "failed"; error: unknown } | { outcome: "completed"; result: GeneratedStorageState }) & { rows: StorageRow[] };
 export type GeneratedStorageFindings = { failed: unknown; defects: unknown[]; pending: StorageRow[]; stale: HandoffRoot[]; payloads: number | null };
@@ -31,7 +31,8 @@ function findings(pass: GeneratedStorageOutcome, observedAt: number): GeneratedS
  * pass failed, a handoff entry is a defect, an entry was interrupted or its
  * disposal failed, a finished or ownerless handoff still holds a release a day
  * later, or accepted payloads accumulate past the alarm whatever the cause. A
- * busy entry is not a finding. The incident reflects the last pass: the next
+ * busy entry is not a finding, but is logged, so that a pass that left entries
+ * untouched is visible. The incident reflects the last pass: the next
  * one without a finding resolves it. An incident left open by a previous
  * process is adopted.
  */
@@ -43,6 +44,8 @@ export class GeneratedStorageIncident {
   }
 
   observe(pass: GeneratedStorageOutcome, observedAt = Date.now()): GeneratedStorageFindings | null {
+    const busy = pass.rows.filter(({ action }) => action === "busy");
+    if (busy.length) this.logger("info", "generated_storage_busy", { subsystem: "request", rows: busy });
     const found = findings(pass, observedAt);
     try {
       if (found) {

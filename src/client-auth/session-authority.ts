@@ -10,6 +10,22 @@ import type { Effect } from "../security/effect-policy.js";
 
 const INTERNAL_CONTEXT_TTL_SECONDS = 5;
 
+const SCHEMA = `
+  CREATE TABLE IF NOT EXISTS authority_meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+  CREATE TABLE IF NOT EXISTS instance_registrations (
+    instance_id TEXT PRIMARY KEY,
+    installation_id TEXT NOT NULL,
+    role TEXT NOT NULL CHECK(role IN ('main', 'preview')),
+    public_origin TEXT NOT NULL UNIQUE,
+    backend_origin TEXT NOT NULL,
+    backend_generation TEXT NOT NULL,
+    effect_ceiling_json TEXT NOT NULL,
+    writable_roots_json TEXT NOT NULL,
+    updated_at INTEGER NOT NULL
+  );
+`;
+const OWNED_TABLES = new Set(["authority_meta", "instance_registrations"]);
+
 export type InstanceRegistration = {
   instance_id: string;
   installation_id: string;
@@ -53,20 +69,7 @@ export class LocalSessionAuthority {
     }
     this.db = new SqliteDatabase(databasePath);
     this.db.pragma("journal_mode = WAL");
-    this.db.exec(`
-      CREATE TABLE IF NOT EXISTS authority_meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
-      CREATE TABLE IF NOT EXISTS instance_registrations (
-        instance_id TEXT PRIMARY KEY,
-        installation_id TEXT NOT NULL,
-        role TEXT NOT NULL CHECK(role IN ('main', 'preview')),
-        public_origin TEXT NOT NULL UNIQUE,
-        backend_origin TEXT NOT NULL,
-        backend_generation TEXT NOT NULL,
-        effect_ceiling_json TEXT NOT NULL,
-        writable_roots_json TEXT NOT NULL,
-        updated_at INTEGER NOT NULL
-      );
-    `);
+    this.ownSchema();
     const existing = this.db.prepare("SELECT value FROM authority_meta WHERE key = 'installation_id'")
       .get() as { value: string } | undefined;
     if (existing && existing.value !== installationId) {
@@ -77,6 +80,21 @@ export class LocalSessionAuthority {
     this.publicKeyPath = path.join(directory, "context-verification-key.pem");
     if (options.initialize) this.ensureSigningKeys();
     if (!fs.existsSync(this.publicKeyPath)) throw new Error("Preview context verification key is missing.");
+  }
+
+  /**
+   * Create the owned tables and drop every other table and view, such as the
+   * browser-session tables of earlier releases, whose references to
+   * `instance_registrations` would block removing a registration.
+   */
+  private ownSchema(): void {
+    this.db.transaction(() => {
+      this.db.pragma("defer_foreign_keys = ON");
+      this.db.exec(SCHEMA);
+      const stray = (this.db.prepare("SELECT type, name FROM sqlite_schema WHERE type IN ('table', 'view') AND name NOT LIKE 'sqlite\\_%' ESCAPE '\\' ORDER BY type DESC")
+        .all() as { type: "table" | "view"; name: string }[]).filter(({ name }) => !OWNED_TABLES.has(name));
+      for (const { type, name } of stray) this.db.exec(`DROP ${type.toUpperCase()} "${name.replaceAll('"', '""')}"`);
+    })();
   }
 
   close(): void { this.db.close(); }

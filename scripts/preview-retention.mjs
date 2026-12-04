@@ -202,7 +202,8 @@ async function orphanLocalApi(live) {
  * reloads: a launch that held a lock file when the names were read is among
  * them, and one that starts later cannot register before the gateway lock is
  * free. `local-api` holds the guard while it reads the names and removes. No
- * lock is waited for: a held one is `busy`.
+ * lock is waited for: a held one is `busy`. A registration that cannot be
+ * removed is a `cleanup-pending` row of its own, naming its `instance`.
  */
 export function previewResidueStorage(base, { home, apply, reloadGateway = token => reloadLocalFrontDoor(token, home) }) {
   assertPreviewHomePair({ base, home });
@@ -221,12 +222,13 @@ export function previewResidueStorage(base, { home, apply, reloadGateway = token
     }
     assertOrdinaryPreviewLifecycleAllowed(home);
     let entered = false;
-    const { reloaded, ...counts } = await withInstallationGatewayLock(home, async token => {
+    const { reloaded, failed, ...counts } = await withInstallationGatewayLock(home, async token => {
       entered = true;
       const roots = await withLockNamespace(base, async () => live());
       return discardOrphanRegistrations({ home, live: instances(roots), reload: reloadGateway, token });
     }).catch(error => { throw entered ? error : nameBusyLock(error, 'Gateway lock'); });
-    return row(counts).map(removed => ({ ...removed, reloaded }));
+    return [...row(counts).map(removed => ({ ...removed, reloaded })),
+      ...failed.map(({ instanceId, error }) => ({ ...failedRow(error), instance: instanceId }))];
   });
   const localApi = failed(async () => {
     if (!apply) return localRow(await orphanLocalApi(live()));
