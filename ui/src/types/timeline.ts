@@ -11,13 +11,13 @@ export type { LedgerIssueKind } from './issues';
 
 // Canonical issue-predicate contract, shared with the backend
 // (`TimelineIssuePredicate` in `src/types.ts`, evaluated by
-// `src/ledger/issue-predicate.ts`). The label `membership` and the typed `kind`
+// `src/ledger/issue-predicate.ts`). The tag `membership` and the typed `kind`
 // must match the backend shape so predicates round-trip through `/seed` and the
 // Timeline projection identically.
-export type TimelineLabelMembershipMode = 'now' | 'ever_in_window';
+export type TimelineTagMembershipMode = 'now' | 'ever_in_window';
 export type TimelineIssuePredicate =
   | { type: 'referenced_by'; issue_id: string }
-  | { type: 'label'; name: string; membership?: TimelineLabelMembershipMode }
+  | { type: 'tag'; name: string; membership?: TimelineTagMembershipMode }
   | { type: 'kind'; kind: LedgerIssueKind }
   | { type: 'parent_subtree'; issue_id: string }
   | { type: 'residual' }
@@ -25,7 +25,7 @@ export type TimelineIssuePredicate =
   | { type: 'or'; predicates: TimelineIssuePredicate[] }
   | { type: 'not'; predicate: TimelineIssuePredicate };
 
-export type TimelineFilterField = 'label' | 'kind' | 'referenced-by' | 'subtree';
+export type TimelineFilterField = 'tag' | 'kind' | 'referenced-by' | 'subtree';
 
 export type TimelineFilterChip = {
   field: TimelineFilterField;
@@ -120,7 +120,7 @@ export type TimelineIssueRef = {
   resolution: string | null;
   kind: string;
   priority: string;
-  labels: string[];
+  tags: string[];
   deleted: boolean;
 };
 

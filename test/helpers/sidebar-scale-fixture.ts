@@ -101,7 +101,7 @@ export function sidebarScaleFixture(count: number, seed = 910744): SidebarScaleF
         resolution: isOpen ? null : weighted(random, RESOLUTIONS),
         kind: weighted(random, KINDS),
         priority: weighted(random, PRIORITIES),
-        labels: random() < 0.1 ? ['ui'] : [],
+        tags: random() < 0.1 ? ['ui'] : [],
         author: 'fixture',
         created_at: new Date(start + Math.floor(random() * span)).toISOString(),
       };

@@ -32,7 +32,7 @@ describe('LedgerIssueDetail', () => {
       updated_at: Date.now(),
       closed_at: Date.now(),
       aliases: [],
-      labels: ['feature'],
+      tags: [],
       comments: [
         {
           id: 'com_1',
@@ -103,7 +103,7 @@ describe('LedgerIssueDetail', () => {
       updated_at: Date.now(),
       closed_at: null,
       aliases: [],
-      labels: ['feature', 'merged'],
+      tags: ['merged'],
       comments: [
         {
           id: 'com_1',
@@ -174,7 +174,7 @@ describe('LedgerIssueDetail', () => {
       updated_at: Date.now(),
       closed_at: null,
       aliases: [],
-      labels: ['feature'],
+      tags: [],
       comments: [
         {
           id: 'com_1',

@@ -15,6 +15,7 @@ import {
   type TagEntity,
   type TagError,
   type TaggableKind,
+  TAG_INHERITED_FROM,
 } from "./tag.js";
 
 export type { InheritedTag };
@@ -344,16 +345,10 @@ export function mergeTag(
   return { ok: true, value: { from: from.value, into: into.value, entities } };
 }
 
-/** The entities each entity of `kind` inherits tags from: a request's issues, a briefing's artifact. */
-const INHERITANCE: Partial<Record<TaggableKind, { kind: TaggableKind; sql: string }>> = {
-  request: {
-    kind: "issue",
-    sql: "SELECT request_id AS id, issue_id AS source FROM ledger_request_issue_links WHERE request_id IN (SELECT value FROM json_each(?))",
-  },
-  briefing: {
-    kind: "artifact",
-    sql: "SELECT id, logical_artifact_id AS source FROM briefings WHERE logical_artifact_id IS NOT NULL AND id IN (SELECT value FROM json_each(?))",
-  },
+/** How to find the entities each entity of a kind inherits tags from (`TAG_INHERITED_FROM`), as `{id, source}` rows. */
+const INHERITANCE_LINKS: Readonly<Partial<Record<TaggableKind, string>>> = {
+  request: "SELECT request_id AS id, issue_id AS source FROM ledger_request_issue_links WHERE request_id IN (SELECT value FROM json_each(?))",
+  briefing: "SELECT id, logical_artifact_id AS source FROM briefings WHERE logical_artifact_id IS NOT NULL AND id IN (SELECT value FROM json_each(?))",
 };
 
 function ownTags(db: Db, kind: TaggableKind, ids: readonly string[]): Map<string, Tag[]> {
@@ -374,16 +369,17 @@ function ownTags(db: Db, kind: TaggableKind, ids: readonly string[]): Map<string
 export function readEntityTags(db: Db, kind: TaggableKind, ids: readonly string[]): Map<string, EntityTags> {
   const own = ownTags(db, kind, ids);
   const inherited = new Map<string, Map<Tag, TagEntity[]>>();
-  const rule = INHERITANCE[kind];
-  if (rule) {
-    const links = db.prepare(rule.sql).all(JSON.stringify(ids)) as Array<{ id: string; source: string }>;
-    const sourceTags = ownTags(db, rule.kind, [...new Set(links.map((link) => link.source))]);
+  const sourceKind = TAG_INHERITED_FROM[kind];
+  const linkSql = INHERITANCE_LINKS[kind];
+  if (sourceKind && linkSql) {
+    const links = db.prepare(linkSql).all(JSON.stringify(ids)) as Array<{ id: string; source: string }>;
+    const sourceTags = ownTags(db, sourceKind, [...new Set(links.map((link) => link.source))]);
     for (const link of links) {
       for (const tag of sourceTags.get(link.source) ?? []) {
         if (own.get(link.id)?.includes(tag)) continue;
         let tags = inherited.get(link.id);
         if (!tags) inherited.set(link.id, tags = new Map());
-        tags.set(tag, [...tags.get(tag) ?? [], { kind: rule.kind, id: link.source }]);
+        tags.set(tag, [...tags.get(tag) ?? [], { kind: sourceKind, id: link.source }]);
       }
     }
   }

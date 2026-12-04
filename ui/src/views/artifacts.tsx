@@ -64,6 +64,7 @@ import { DetailPaneHeader } from '../components/shared/DetailPaneHeader';
 import { command, useRegisterCommands, type RegistryCommand } from '../commands';
 import { SidebarSearchFilterHeader } from '../components/shared/SidebarSearchFilterHeader';
 import { SidebarItemRow } from '../components/shared/SidebarItemRow';
+import { tagsCommand } from '../components/shared/EntityTagsEditor';
 import { SidebarArrangedList, storedSidebarSort, useSidebarArrangement } from '../components/shared/SidebarArrangement';
 import { firstSidebarRow } from '../components/shared/sidebar-arrangement';
 import { EntityFilterMenu, entityFilterCount, useEntityQuery } from '../components/shared/EntityFilterMenu';
@@ -413,7 +414,7 @@ export function ArtifactsView({
                     selected={seriesRef(entry) === selectedSeriesRef}
                     onSelect={() => selectSeries(entry)}
                     leading={entry.latest_artifact ? <StatusIndicator entry={artifactContentEntry(entry.latest_artifact, entry.latest_version)} display="icon" /> : undefined}
-                    actions={place.actions()}
+                    actions={place.actions([tagsCommand(artifactTagRef(entry.id))])}
                     reorder={place.reorder}
                     drag={place.drag}
                   />
@@ -1069,6 +1070,7 @@ export function ArtifactDetail({
           title={detailIdentity.title}
           menu={{
             commands: artifactCommands,
+            tags: { ref: artifactTagRef(series?.id ?? artifact.id) },
             metadata: [{ label: 'Created', value: formatTime(createdUpdated.created) }],
           }}
           versions={latestVersionNo === null ? undefined : {
@@ -1709,6 +1711,11 @@ function KeyValue({ rows }: { rows: Array<[string, string]> }): JSX.Element {
   return <MetadataKeyValue rows={rows} />;
 }
 
+
+/** The ref that tags a logical artifact, from its series or artifact id. */
+function artifactTagRef(id: string): string {
+  return `artifact:${id.replace(/^artifact(?:-series)?:/i, '')}`;
+}
 
 function seriesRef(series: ArtifactSeriesSummary): string {
   return series.ref || canonicalArtifactSeriesRef(series.id);

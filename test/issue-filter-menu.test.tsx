@@ -6,7 +6,7 @@ import { fireEvent, screen, within } from './helpers/dom.js';
 import { IssuesView, type IssueRepoSummary, type IssueSummary } from '../ui/src/views/issues';
 
 function issue(id: string, title: string, kind: string, status: IssueSummary['status'] = 'open'): IssueSummary {
-  return { id, repo_id: 'mandible', repo_name: 'mandible', title, status, kind, labels: [], author: 'agent',
+  return { id, repo_id: 'mandible', repo_name: 'mandible', title, status, kind, tags: [], author: 'agent',
     created_at: '2026-05-30T12:00:00.000Z', description: '' };
 }
 

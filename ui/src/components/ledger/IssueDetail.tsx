@@ -195,7 +195,6 @@ export function LedgerIssueDetail({
   );
   const liveSession = detail.sessions.find((session) => session.liveness === 'live') ?? null;
   const timeline = detail.timeline ?? fallbackTimeline(detail);
-  const displayLabels = detail.labels;
   const { children: umbrellaChildren, rest: otherRelationships } = partitionUmbrellaChildren(detail);
   const editingCurrentIssue = editingWorkNotes && workNotesEditorIssueId === detail.id;
   const hasIssueWorkNotes = typeof detail.work_notes === 'string' && (Boolean(onUpdateWorkNotes) || Boolean(detail.work_notes));
@@ -574,8 +573,8 @@ export function LedgerIssueDetail({
       <DetailPaneReadingColumn metadata={[
         <span className="ledger-issue-detail__meta">
           <span>{detail.kind} · {detail.priority}</span>
-          {displayLabels.map((label) => (
-            <span key={label} className="ledger-label">{displayLabel(label)}</span>
+          {detail.tags.map((tag) => (
+            <span key={tag} className="ledger-tag">{tag}</span>
           ))}
         </span>,
         <span {...appTip(formatAbsoluteTime(detail.created_at, LEDGER_TIME_OPTIONS))}>
@@ -1142,9 +1141,6 @@ function formatJsonValue(value: unknown): string {
   }
 }
 
-function displayLabel(label: string): string {
-  return label;
-}
 
 function requestEvidenceLinkLabel(mandibleRequest: LedgerIssueDetailRequest): string {
   if (mandibleRequest.link_type === 'resolves' || mandibleRequest.link_type === 'fixed_by') return 'resolved by';

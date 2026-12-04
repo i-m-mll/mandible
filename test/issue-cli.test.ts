@@ -128,30 +128,39 @@ describe("issue CLI", () => {
     expect(posted.stdout).toBe("200\n{\"id\":\"comment-3\"}\n");
   });
 
-  it("sends label and triage filters through jq 1.6-safe keys", async () => {
-    const label = spool(() => ({ status: 200, body: { ok: true } }));
+  it("sends every --tag to the server and reports a new tag after creating an issue", async () => {
+    const created = spool(() => ({
+      status: 200,
+      body: {
+        id: "issue-abc", display_id: "abc",
+        tag_writes: [{ input: "Timeline", tag: "timeline", alias: null, changed: true, new_tag: true, nearest: [{ tag: "timelines", count: 3 }] }],
+      },
+    }));
     const triage = spool(() => ({
       status: 200,
       body: [{
         repo_name: "mandible",
         issues: [
-          { id: "abc", status: "open", kind: "tracker", priority: "high", resolution: "delivered", title: "Kept", updated_at: "2026-06-12T12:00:00.000Z", labels: ["feature"] },
-          { id: "def", status: "open", kind: "maintenance", priority: "normal", title: "Filtered", updated_at: "2026-06-12T12:00:00.000Z", labels: ["maintenance"] },
+          { id: "abc", status: "open", kind: "tracker", priority: "high", resolution: "delivered", title: "Kept", updated_at: "2026-06-12T12:00:00.000Z", tags: ["timeline"] },
+          { id: "def", status: "open", kind: "maintenance", priority: "normal", title: "Filtered", updated_at: "2026-06-12T12:00:00.000Z", tags: ["timeline"] },
         ],
       }],
     }));
 
-    const [removed, triaged] = await Promise.all([
-      runCli(["issue", "label", "rm", "abc", "deferred"], { env: label.env }),
-      runCli(["issue", "triage", "--repo", "/repo/mandible", "--kind", "tracker", "--priority", "high", "--resolution", "delivered", "--label", "feature", "--json"], { env: triage.env }),
+    const [newIssue, triaged] = await Promise.all([
+      runCli(["issue", "new", "-t", "Tagged", "-m", "Body", "--kind", "bug", "--project", "mandible", "--tag", "Timeline", "--tag", "ui"], { env: created.env }),
+      runCli(["issue", "triage", "--repo", "/repo/mandible", "--kind", "tracker", "--priority", "high", "--resolution", "delivered", "--tag", "timeline", "--tag", "ui", "--json"], { env: triage.env }),
     ]);
 
-    expect(removed.status, removed.stderr).toBe(0);
-    expect(label.responder.requests).toMatchObject([{ method: "POST", path: "/api/ledger/issues/abc/labels", body: { label: "deferred", present: false } }]);
+    expect(newIssue.status, newIssue.stderr).toBe(0);
+    expect(created.responder.requests).toMatchObject([{ method: "POST", body: { tags: ["Timeline", "ui"] } }]);
+    expect(newIssue.stderr).toContain("mandible tag merge timeline timelines");
     expect(triaged.status, triaged.stderr).toBe(0);
     expect(triaged.stderr).not.toContain("jq:");
     expect(JSON.parse(triaged.stdout)).toEqual([expect.objectContaining({ id: "abc" })]);
-    expect(new URL(`http://x${triage.responder.requests[0].path}`).searchParams.get("repo")).toBe("/repo/mandible");
+    const query = new URL(`http://x${triage.responder.requests[0].path}`).searchParams;
+    expect(query.get("repo")).toBe("/repo/mandible");
+    expect(query.getAll("tag")).toEqual(["timeline", "ui"]);
   });
 
   it("classifies a delegation manifest into changed, subtree_changed, unchanged, unknown, and missing", async () => {

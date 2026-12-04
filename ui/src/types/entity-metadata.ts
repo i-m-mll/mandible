@@ -76,6 +76,11 @@ export type TagsField<Row> = FieldBase & OpenSelect & OpenMatch & {
   value: (row: Row) => readonly string[];
 };
 
+/** The Tag field of a taggable entity: filters and groups by `tags`, the row's effective tags. */
+export function tagField<Row>(tags: (row: Row) => readonly string[]): TagsField<Row> {
+  return { key: 'tag', label: 'Tag', type: 'tags', filter: true, group: true, sort: false, value: tags };
+}
+
 export type TextField<Row> = FieldBase & OpenSelect & OpenMatch & {
   type: 'text';
   value: (row: Row) => string | null;
@@ -187,7 +192,7 @@ export const ISSUE_DECLARATION: ProjectEntityDeclaration<IssueRow> = {
       filter: true, group: true, sort: true,
       value: ({ issue }) => normalizeLedgerIssuePriority(issue.priority),
     },
-    { key: 'label', label: 'Label', type: 'tags', filter: true, group: true, sort: false, value: ({ issue }) => issue.labels },
+    { key: 'tag', label: 'Tag', type: 'tags', filter: true, group: true, sort: false, value: ({ issue }) => issue.tags },
     { key: 'title', label: 'Title', type: 'text', ...SORT_ONLY, value: ({ issue }) => issue.title },
     { key: 'created', label: 'Created', type: 'timestamp', ...SORT_ONLY, value: ({ issue }) => epochMs(issue.created_at) },
   ],

@@ -29,10 +29,10 @@ export type {
 } from '../../types/timeline';
 
 /** The four supported filter fields, in canonical order. */
-const FILTER_FIELDS: TimelineFilterField[] = ['label', 'kind', 'referenced-by', 'subtree'];
+const FILTER_FIELDS: TimelineFilterField[] = ['tag', 'kind', 'referenced-by', 'subtree'];
 
 /** `field:` token prefixes used to seed the chip-composer datalist. */
-export const FILTER_FIELD_PREFIXES = ['label:', 'kind:', 'referenced-by:', 'subtree:'];
+export const FILTER_FIELD_PREFIXES = ['tag:', 'kind:', 'referenced-by:', 'subtree:'];
 
 /** Dedupe + trim a list of string values, dropping empties. */
 export function uniqueFilterValues(values: string[]): string[] {
@@ -61,7 +61,7 @@ export function normalizeFilterChips(chips: TimelineFilterChip[]): TimelineFilte
 /** Build the predicate AST for a single chip (an `or` across its values; `not` when negated). */
 function predicateForChip(chip: TimelineFilterChip): TimelineIssuePredicate | null {
   const predicates = chip.values.map<TimelineIssuePredicate | null>((value) => {
-    if (chip.field === 'label') return { type: 'label', name: value };
+    if (chip.field === 'tag') return { type: 'tag', name: value };
     if (chip.field === 'kind') return { type: 'kind', kind: value as LedgerIssueKind };
     if (chip.field === 'referenced-by') return { type: 'referenced_by', issue_id: value };
     if (chip.field === 'subtree') return { type: 'parent_subtree', issue_id: value };
@@ -81,7 +81,7 @@ export function predicateForChips(chips: TimelineFilterChip[]): TimelineIssuePre
   return predicates.length === 1 ? predicates[0] : { type: 'and', predicates };
 }
 
-/** Human-readable token form of a chip, e.g. `-label:auth,security`. */
+/** Human-readable token form of a chip, e.g. `-tag:ui,security`. */
 export function chipLabel(chip: TimelineFilterChip): string {
   const prefix = chip.negated ? '-' : '';
   return `${prefix}${chip.field}:${chip.values.join(',')}`;

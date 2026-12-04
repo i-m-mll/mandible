@@ -22,6 +22,7 @@ import { workUnitHolderKeys } from "../work-unit-holders.js";
 import { projectConversationExternalNavigation, type ExternalNavigationConversation } from "../conversation-external-navigation.js";
 import { parseAuthoredReferences } from "./authored-references.js";
 import { LedgerStore } from "./store.js";
+import { batchTagsByIssue } from "./issue-projection.js";
 import { effectiveWorkerStatus, issueProgressByIssue, listIssueBranches } from "./issue-work-state.js";
 import type {
   LedgerActorType,
@@ -34,7 +35,6 @@ import type {
   LedgerRelationshipEdge,
   LedgerIssueResolution,
   LedgerIssueStatus,
-  LedgerLabel,
 } from "./types.js";
 
 import type {
@@ -122,9 +122,7 @@ export function buildLedgerIssueDetailProjectionWithProfile(
   const attributionResolver = new AttributionReadResolver(db);
   const issue = measure("issue", () => store.getIssue(issueId));
   const aliases = measure("aliases", () => store.listAliases(issueId));
-  const labels = measure("labels", () => (
-    db.prepare("SELECT * FROM ledger_labels WHERE issue_id = ? ORDER BY label").all(issueId) as LedgerLabel[]
-  ));
+  const tags = measure("tags", () => batchTagsByIssue(db, [issueId]).get(issueId) ?? []);
   const branches = measure("branches", () => listIssueBranches(db, issueId));
   const rawComments = stage === "initial"
     ? measure("comments", () => listInitialComments(db, issueId, options.commentLimit ?? 50))
@@ -177,12 +175,10 @@ export function buildLedgerIssueDetailProjectionWithProfile(
     aliases,
     comments: rawComments,
     checkpoints: rawCheckpoints,
-    labels,
     outgoing_relationships: relationshipInputs.outgoing,
     incoming_relationships: relationshipInputs.incoming,
   };
   const mappedAliases = aliases.map(mapAlias);
-  const activeIssueLabels = activeLabels(labels);
   const relationships = stage === "initial" ? [] : measure("relationships", () => buildRelationships(db, detail));
   const workMetadata = measure("work_notes_and_dependencies", () => getLedgerIssueWorkMetadata(db, issue.id));
   const author = mapActor(attributionResolver, {
@@ -236,7 +232,7 @@ export function buildLedgerIssueDetailProjectionWithProfile(
     updated_at: issue.updated_at,
     closed_at: issue.closed_at,
     aliases: mappedAliases,
-    labels: activeIssueLabels,
+    tags,
     issue_branches: branches,
     comments,
     checkpoints,
@@ -1139,9 +1135,7 @@ function getIssueSummary(db: Db, issueId: string): LedgerIssueSummaryRef | null 
      WHERE id = ?`,
   ).get(issueId) as LedgerIssue | undefined;
   if (!row) return null;
-  const labels = activeLabels(db.prepare(
-    "SELECT * FROM ledger_labels WHERE issue_id = ? ORDER BY label",
-  ).all(issueId) as LedgerLabel[]);
+  const tags = batchTagsByIssue(db, [issueId]).get(issueId) ?? [];
   return {
     id: row.id,
     display_id: displayIssueId(row),
@@ -1153,7 +1147,7 @@ function getIssueSummary(db: Db, issueId: string): LedgerIssueSummaryRef | null 
     ...issueProgressByIssue(db, [row.id]).get(row.id)!,
     kind: row.kind,
     priority: row.priority,
-    labels,
+    tags,
   };
 }
 
@@ -1200,13 +1194,6 @@ export function getLedgerIssueWorkMetadata(db: Db, issueId: string): LedgerIssue
     dependencies,
     dependency_warning: dependencies.some((dependency) => dependency.status === "open"),
   };
-}
-
-function activeLabels(labels: LedgerLabel[]): string[] {
-  return labels
-    .filter((label) => label.deleted_at === null)
-    .map((label) => label.label)
-    .sort((a, b) => a.localeCompare(b));
 }
 
 function mapAlias(alias: LedgerIssueAlias): LedgerIssueDetailAlias {

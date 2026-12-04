@@ -44,7 +44,7 @@ describe('mandible deep links', () => {
 
 describe('issue entity paths', () => {
   const issue = (id: string, title: string) => ({
-    id, repo_id: 'mandible', repo_name: 'mandible', title, status: 'open', labels: [], author: 'MLL',
+    id, repo_id: 'mandible', repo_name: 'mandible', title, status: 'open', tags: [], author: 'MLL',
     created_at: '2026-05-30T12:00:00.000Z', description: '',
   });
   const repos: IssueRepoSummary[] = [{

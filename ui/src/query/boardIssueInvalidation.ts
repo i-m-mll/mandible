@@ -1,5 +1,6 @@
 import type { ResolverResult } from '../../../src/contracts';
 import { parseIssueRefTarget } from '../../../src/ledger/authored-references';
+import { TAG_UPDATED_SSE } from './tags';
 
 function eventPayload(data: unknown): Record<string, unknown> {
   return data && typeof data === 'object' ? data as Record<string, unknown> : {};
@@ -14,9 +15,10 @@ export function boardIssueAffectedByEvent(key: readonly unknown[], resolution: R
   const payload = eventPayload(data);
   if (isWorkUnitEvent(type, payload)) return true;
   const genericIssue = type === 'ledger:event:created' && payload.entity_type === 'issue'
-    && typeof payload.event_type === 'string' && /^(issue\.(created|updated|closed|reopened|worker_status\.updated)|label\.updated)$/.test(payload.event_type);
-  if (!genericIssue && !/^ledger:issue:(created|updated|closed|reopened)$/.test(type) && type !== 'ledger:label:updated') return false;
-  const id = genericIssue ? payload.entity_id : payload.issue_id;
+    && typeof payload.event_type === 'string' && /^(issue\.(created|updated|closed|reopened|worker_status\.updated)|tag\.updated)$/.test(payload.event_type);
+  const issueTag = type === TAG_UPDATED_SSE && payload.entity_kind === 'issue';
+  if (!genericIssue && !issueTag && !/^ledger:issue:(created|updated|closed|reopened)$/.test(type)) return false;
+  const id = genericIssue || issueTag ? payload.entity_id : payload.issue_id;
   const canonical = resolution?.status === 'resolved' ? resolution.entity.id : undefined;
   const ref = typeof key[1] === 'string' ? key[1] : '';
   const requested = parseIssueRefTarget(ref.replace(/^issue:/i, ''))?.issue;

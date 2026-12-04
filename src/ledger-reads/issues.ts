@@ -5,7 +5,7 @@ import { listLedgerIssueSummaries } from "../ledger/issue-projection.js";
 
 function filterIssueSummaries(
   summaries: IssueRepoSummary[],
-  filters: { repo?: string; project_id?: string; status?: string; resolution?: string; label?: string; has_notes?: boolean },
+  filters: { repo?: string; project_id?: string; status?: string; resolution?: string; tags?: readonly string[]; has_notes?: boolean },
 ): IssueRepoSummary[] {
   let filtered = summaries;
 
@@ -38,16 +38,15 @@ function filterIssueSummaries(
     }));
   }
 
-  if (filters.label) {
+  const tags = filters.tags ?? [];
+  if (tags.length > 0) {
     filtered = filtered.map((s) => ({
       ...s,
-      issues: s.issues.filter((issue) =>
-        issue.labels.some((label) => label.toLowerCase() === filters.label!.toLowerCase()),
-      ),
+      issues: s.issues.filter((issue) => tags.every((tag) => issue.tags.includes(tag))),
     }));
   }
 
-  return filtered.filter((s) => s.issues.length > 0 || (!filters.status && !filters.resolution && !filters.label));
+  return filtered.filter((s) => s.issues.length > 0 || (!filters.status && !filters.resolution && tags.length === 0));
 }
 
 export function issueSummaries(db: Db, params: {

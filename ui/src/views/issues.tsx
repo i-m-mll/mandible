@@ -56,7 +56,7 @@ export type IssueSummary = IssueStateFacts & {
   title: string;
   kind?: string;
   priority?: string;
-  labels: string[];
+  tags: string[];
   author: string;
   created_at: string;
   // Perf (issue e5fc02b): the /api/issues list projection omits description.
@@ -195,7 +195,7 @@ function synthesizeLedgerIssueDetail(
     legacy_display: authorDisplay,
     attribution: null,
   };
-  const labels = issue.labels ?? [];
+  const tags = issue.tags ?? [];
   const kind = normalizeLedgerIssueKind(issue.kind);
   const priority = normalizeLedgerIssuePriority(issue.priority);
   return {
@@ -234,7 +234,7 @@ function synthesizeLedgerIssueDetail(
     updated_at: timestamp,
     closed_at: null,
     aliases: [],
-    labels,
+    tags,
     comments: [],
     checkpoints: [],
     timeline: [{
@@ -277,7 +277,7 @@ function issueItemId(item: Pick<ListItem, 'issue' | 'repo'>): string {
 
 
 const DEFAULT_ISSUES_FILTER = 'status:open';
-const ISSUES_VIEW_STATE_STORAGE_KEY = 'mandible_issues_view_state:v1';
+const ISSUES_VIEW_STATE_STORAGE_KEY = 'mandible_issues_view_state:v2';
 
 type IssuesViewState = {
   filter: string;

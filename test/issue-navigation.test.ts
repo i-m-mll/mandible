@@ -55,7 +55,7 @@ describe('issue deep links', () => {
           repo_name: 'mandible',
           title: 'Daemon reload toast link',
           status: 'open',
-          labels: ['error'],
+          tags: ['error'],
           author: 'MLL',
           created_at: '2026-05-30T12:00:00.000Z',
           description: '',
@@ -134,7 +134,7 @@ describe('issue deep links', () => {
 
   it.each(['a'.repeat(64), 'aaaaaaa'])('preserves a saved parent filter %s against canonical relationships', (parentFilter) => {
     stubIssuesLocalStorage({
-      'mandible_issues_view_state:v1': JSON.stringify({ filter: 'status:all', parentFilter }),
+      'mandible_issues_view_state:v2': JSON.stringify({ filter: 'status:all', parentFilter }),
     });
     stubIssueFetch(() => new Promise<Response>(() => undefined));
     const child = {
@@ -178,7 +178,7 @@ describe('issue deep links', () => {
           repo_name: 'mandible',
           title: 'Second issue',
           status: 'open',
-          labels: ['feature'],
+          tags: [],
           author: 'MLL',
           created_at: '2026-05-31T12:00:00.000Z',
           description: 'Second body',
@@ -220,7 +220,7 @@ describe('issue deep links', () => {
   });
 
   it('restores browser-local issue filters and the last valid selection', async () => {
-    const storageKey = 'mandible_issues_view_state:v1';
+    const storageKey = 'mandible_issues_view_state:v2';
     stubIssuesLocalStorage({
       [storageKey]: JSON.stringify({
         filter: 'daemon',
@@ -260,7 +260,7 @@ describe('issue deep links', () => {
   });
 
   it('replaces a removed saved issue with the first available issue', async () => {
-    const storageKey = 'mandible_issues_view_state:v1';
+    const storageKey = 'mandible_issues_view_state:v2';
     stubIssuesLocalStorage({
       [storageKey]: JSON.stringify({
         filter: '',
@@ -282,7 +282,7 @@ describe('issue deep links', () => {
   });
 
   it('falls back from malformed issue filter storage without changing route selection', async () => {
-    const storageKey = 'mandible_issues_view_state:v1';
+    const storageKey = 'mandible_issues_view_state:v2';
     stubIssuesLocalStorage({
       [storageKey]: JSON.stringify({
         filter: 42,
@@ -332,7 +332,7 @@ describe('issue deep links', () => {
           repo_name: 'mandible',
           title: 'Second issue',
           status: 'open',
-          labels: ['feature'],
+          tags: [],
           author: 'MLL',
           created_at: '2026-05-31T12:00:00.000Z',
           description: 'Second body',
@@ -427,7 +427,7 @@ it('replaces mounted targets synchronously, ignores late responses and preserves
   });
 
 it('resolves an unloaded closed issue and its comment without selecting the saved issue', async () => {
-    stubIssuesLocalStorage({ 'mandible_issues_view_state:v1': JSON.stringify({
+    stubIssuesLocalStorage({ 'mandible_issues_view_state:v2': JSON.stringify({
       selectedRepoId: 'mandible', selectedIssueId: '4c26383', filter: 'status:open', filterEdited: true,
     }) });
     const id = 'bbbbbbb' + 'b'.repeat(57);

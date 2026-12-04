@@ -29,6 +29,9 @@ export function isTaggableKind(value: string): value is TaggableKind {
   return (TAGGABLE_KINDS as readonly string[]).includes(value);
 }
 
+/** The kind each kind inherits tags from, where it inherits any: a request its issues', a briefing its artifact's. */
+export const TAG_INHERITED_FROM: Readonly<Partial<Record<TaggableKind, TaggableKind>>> = { request: "issue", briefing: "artifact" };
+
 /** One tagged entity: its kind and full id. */
 export interface TagEntity {
   kind: TaggableKind;
@@ -77,12 +80,13 @@ export interface TagAliases {
   get(alias: string): Tag | undefined;
 }
 
-function normalize(input: string): string {
+/** The spelling `parseTag` checks: trimmed, lower-cased, runs of whitespace, `_` and `-` as one hyphen. */
+export function normalizeTagSpelling(input: string): string {
   return input.trim().toLowerCase().replace(/[\s_-]+/gu, "-");
 }
 
 const RESERVED: ReadonlyMap<string, ReservedTagField> = new Map(
-  RESERVED_FIELDS.flatMap(([field, values]) => values.map((value) => [normalize(value), field] as const)),
+  RESERVED_FIELDS.flatMap(([field, values]) => values.map((value) => [normalizeTagSpelling(value), field] as const)),
 );
 
 const TAG_CHARACTER = /[\p{L}\p{N}-]/u;
@@ -95,7 +99,7 @@ const TAG_CHARACTER = /[\p{L}\p{N}-]/u;
  * worker status, request kind or state), which a field already records.
  */
 export function parseTag(input: string, aliases?: TagAliases): Result<Tag, TagError> {
-  const value = normalize(input);
+  const value = normalizeTagSpelling(input);
   if (!value) return { ok: false, error: { code: "empty" } };
   for (const character of value) {
     if (!TAG_CHARACTER.test(character)) return { ok: false, error: { code: "invalid_character", character } };

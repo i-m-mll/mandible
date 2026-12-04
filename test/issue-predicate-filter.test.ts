@@ -24,12 +24,12 @@ describe('issue-predicate filter logic', () => {
 
   it('normalizes chips (dedupe, trim, drop empty/unknown)', () => {
     const chips: TimelineFilterChip[] = [
-      { field: 'label', values: [' auth ', 'auth', ''], negated: false },
+      { field: 'tag', values: [' auth ', 'auth', ''], negated: false },
       { field: 'bogus' as TimelineFilterChip['field'], values: ['x'], negated: false },
       { field: 'kind', values: [], negated: false },
     ];
     expect(normalizeFilterChips(chips)).toEqual([
-      { field: 'label', values: ['auth'], negated: false },
+      { field: 'tag', values: ['auth'], negated: false },
     ]);
   });
 

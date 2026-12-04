@@ -105,7 +105,6 @@ const legacyAllowedRoutes: Array<[method: "GET" | "POST" | "PATCH" | "PUT" | "DE
   ["POST", "/api/ledger/relationships/unlink"],
   ["POST", "/api/ledger/issues/:issueId/worker-status"],
   ["POST", "/api/ledger/issues/:issueId/branches"],
-  ["POST", "/api/ledger/issues/:issueId/labels"],
   ["GET", "/api/ledger/comments/:commentId/revisions"],
   ["PATCH", "/api/ledger/comments/:commentId"],
   ["GET", "/api/ledger/body-revisions/:revisionId"],
