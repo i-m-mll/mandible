@@ -168,11 +168,6 @@
   margin-block: calc(-1 * var(--space-1));
 }
 
-.document-comment__meta .document-comment__origin::before {
-  content: '·';
-  margin-inline-end: var(--space-1);
-}
-
 .document-comment__body {
   white-space: pre-wrap;
 }
