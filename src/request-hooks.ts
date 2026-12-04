@@ -381,6 +381,17 @@ export class RequestHookManager {
     return readRuntimeHandoffLock(getMandibleHome());
   }
 
+  /** Rebuild executions still in flight, and the one the handoff lock names: what an `unsettled` reconciliation reads. */
+  private unsettledRebuildRuns(): RequestHookRun[] {
+    return this.mapRuns(this.db.prepare("SELECT * FROM request_hook_executions WHERE hook_id = ? AND (state IN ('pending', 'running') OR id IS ?) ORDER BY created_at ASC")
+      .all(MANDIBLE_REBUILD_HOOK_ID, this.runtimeHandoffLock()?.executionId ?? null) as Record<string, unknown>[]);
+  }
+
+  /** Whether a rebuild execution with a recorded runtime delivery is pending or running. */
+  runtimeDeliveryUnsettled(): boolean {
+    return this.hasDurableTables() && this.unsettledRebuildRuns().some(run => (run.state === 'pending' || run.state === 'running') && !!run.runtime_delivery);
+  }
+
   /** Delivered self-updates whose cleanup is still waiting, with what each one waits for. */
   async pendingRuntimeCleanups(): Promise<RuntimeCleanupDebt[]> {
     if (!this.hasDurableTables()) return [];
@@ -582,6 +593,22 @@ export class RequestHookManager {
     return { outcome: 'confirmed', adopted, disposalError };
   }
 
+  /**
+   * Consume a delivery, observing the request afresh when a write raced the
+   * adoption's observation; only the third raced attempt in a row is an error.
+   */
+  private async consumeObserved(
+    runtime: RuntimeHandoffClient, run: RequestHookRun, journal: RuntimeHandoffJournal,
+    adopt: (binding: RuntimePublicationBinding, proof: Awaited<ReturnType<typeof verifyRuntimeHandoffAuthority>>) => Promise<() => void>,
+  ): Promise<RuntimeVerificationResult & { adopted?: boolean; disposalError?: unknown }> {
+    for (let attempt = 0; ; attempt += 1) {
+      try { return await this.consumeRuntimeDelivery(runtime, run, journal, adopt, () => {}); }
+      catch (error) {
+        if ((error as { code?: unknown }).code !== 'lifecycle_conflict' || attempt >= 2) throw error;
+      }
+    }
+  }
+
   async verifyCurrentRuntimeHandoff(
     request: Pick<MandibleRequest, 'id'>, actor: unknown, guard: () => void,
     adopt: (binding: RuntimePublicationBinding, proof: Awaited<ReturnType<typeof verifyRuntimeHandoffAuthority>>) => Promise<() => void>,
@@ -641,11 +668,10 @@ export class RequestHookManager {
     this.reconciliationInFlight = true;
     const accepted: string[] = [];
     try {
-      const rows = (scope === "all"
-        ? this.db.prepare("SELECT * FROM request_hook_executions WHERE hook_id = ? ORDER BY created_at ASC").all(MANDIBLE_REBUILD_HOOK_ID)
-        : this.db.prepare("SELECT * FROM request_hook_executions WHERE hook_id = ? AND (state IN ('pending', 'running') OR id IS ?) ORDER BY created_at ASC")
-          .all(MANDIBLE_REBUILD_HOOK_ID, this.runtimeHandoffLock()?.executionId ?? null)) as Record<string, unknown>[];
-      for (const run of this.mapRuns(rows)) {
+      const runs = scope === "all"
+        ? this.mapRuns(this.db.prepare("SELECT * FROM request_hook_executions WHERE hook_id = ? ORDER BY created_at ASC").all(MANDIBLE_REBUILD_HOOK_ID) as Record<string, unknown>[])
+        : this.unsettledRebuildRuns();
+      for (const run of runs) {
         let failed: string | undefined;
         try {
           if (this.recordRuntimeRetirement(run)) {
@@ -674,7 +700,7 @@ export class RequestHookManager {
               continue;
             }
             let result: RuntimeVerificationResult & { adopted?: boolean; disposalError?: unknown };
-            try { result = await this.consumeRuntimeDelivery(runtime, run, journal, adopt, () => {}); }
+            try { result = await this.consumeObserved(runtime, run, journal, adopt); }
             catch (error) {
               if (!supersedable || observationPending(error) || !(await settleSupersession(run.request_id))) throw error;
               await this.cleanupSupersededDelivery(runtime, run, journal, onStuckCleared);

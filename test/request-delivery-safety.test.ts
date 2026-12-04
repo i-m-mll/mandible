@@ -230,20 +230,28 @@ describe("protected delivery evidence", () => {
     expect(git(repo, ['rev-parse', 'main'])).toBe(publication.mergeSha);
   });
 
-  it("accepts a handoff that completes between handoff polls and dispatches the approval queued behind it", async () => {
+  /**
+   * A running rebuild whose handoff journal is `installing` and holds the
+   * lock, and an approval queued behind its restart admission. The queue is
+   * disposed; `verify` runs inside each receipt verification and `calls`
+   * counts handoff client calls.
+   */
+  async function installingHandoff(verify: () => void = () => {}) {
     await queue.dispose();
     const home = path.join(repo, ".git", "private-installation");
     vi.stubEnv("MANDIBLE_HOME", home);
     const events = recordDaemonEvents();
     let journal: RuntimeHandoffJournal | null = null;
+    const calls = { count: 0 };
+    const counted = <T extends (...args: never[]) => unknown>(method: T) => ((...args: Parameters<T>) => { calls.count += 1; return method(...args); }) as T;
     const hooks = createInstalledServiceHookManager(db, { handoffClient: {
-      readRuntimeHandoff: () => journal,
-      readRuntimeHandoffPhase: () => journal?.phase,
-      verifyRuntimeHandoffReceipt: async () => ({}),
-      runtimeHandoffNeedsAcknowledgment: () => false,
-      acknowledgeRuntimeHandoff: async () => ({ release: 'complete' }),
-      scheduleRuntimeHandoffCleanup: async () => ({ cleanup: 'complete' as const }),
-      runtimeHandoffCleanupWake: () => 'none',
+      readRuntimeHandoff: counted(() => journal),
+      readRuntimeHandoffPhase: counted(() => journal?.phase),
+      verifyRuntimeHandoffReceipt: counted(async () => { verify(); return {}; }),
+      runtimeHandoffNeedsAcknowledgment: counted(() => false),
+      acknowledgeRuntimeHandoff: counted(async () => ({ release: 'complete' })),
+      scheduleRuntimeHandoffCleanup: counted(async () => ({ cleanup: 'complete' as const })),
+      runtimeHandoffCleanupWake: counted(() => 'none'),
     } });
     db.prepare("UPDATE request_hooks SET repo_pattern = ?, command = ? WHERE id = ?").run("*", "exit 75", "builtin-mandible-rebuild");
     queue = new RequestQueue({ db, hookManager: hooks, backgroundMaintenance: false, executor: async () => new Promise(() => {}) });
@@ -272,24 +280,83 @@ describe("protected delivery evidence", () => {
     fs.mkdirSync(path.dirname(journalPath), { recursive: true });
     save({ schema: "mandible-runtime-handoff@1", binding, bindingDigest: digest, phase: "installing" } as unknown as RuntimeHandoffJournal);
     fs.writeFileSync(path.join(home, "config", "local-sessions", "handoff-active.json"), JSON.stringify({ journal: journalPath, bindingDigest: digest }));
+    /** The helper completes the attempt and fences it in one journal write, which frees the lock. */
+    const complete = () => {
+      const receipt = { schema: 'mandible-runtime-receipt@2', bindingDigest: digest, attemptId: 'current-attempt', completedAt: 1 };
+      save({ ...journal!, attempt: { id: receipt.attemptId, actor: {}, enteredAt: 1, deadline: 2, state: "complete", fence: { closedAt: 1 }, effects: {},
+        receipt, receiptDigest: createHash("sha256").update(JSON.stringify(receipt)).digest("hex") } } as unknown as RuntimeHandoffJournal);
+    };
     const execute = vi.fn(async () => ({ exit_code: 0, signal: null, stdout: "", stderr: "", output: "", started_at: Date.now(), finished_at: Date.now() }));
+    return { hooks, request, run, queued, events, calls, complete, execute };
+  }
+
+  /** A write to the request between the adoption guard's observation and its commit. */
+  const raceRequestWrite = (id: string) => db.prepare("UPDATE requests SET merge_finalizer_state = ? WHERE id = ?")
+    .run(JSON.stringify({ raced: crypto.randomUUID() }), id);
+
+  it("accepts a handoff that completes between handoff polls and dispatches the approval queued behind it", async () => {
+    const { hooks, request, run, queued, events, complete, execute } = await installingHandoff();
     vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
     try {
       queue = new RequestQueue({ db, hookManager: hooks, executor: execute });
       await (queue as unknown as { startupRecovery: Promise<void> }).startupRecovery;
       await vi.advanceTimersByTimeAsync(5_000);
       expect((await queue.getRequest(queued.id))?.status).toBe("approved");
-
-      // The helper completes the attempt and fences it in one journal write, which frees the lock.
-      const receipt = { schema: 'mandible-runtime-receipt@2', bindingDigest: digest, attemptId: 'current-attempt', completedAt: 1 };
-      save({ ...journal!, attempt: { id: receipt.attemptId, actor: {}, enteredAt: 1, deadline: 2, state: "complete", fence: { closedAt: 1 }, effects: {},
-        receipt, receiptDigest: createHash("sha256").update(JSON.stringify(receipt)).digest("hex") } } as unknown as RuntimeHandoffJournal);
+      complete();
       await vi.advanceTimersByTimeAsync(5_000);
       await waitForStatus(queue, queued.id, "completed");
       expect(hooks.getRun(request.id, run.hook_id)?.state).toBe("complete");
       expect(await queue.getRequest(request.id)).toMatchObject({ status: "completed", exit_code: 0 });
       expect(execute).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ request_id: queued.id }));
       expect(backstopRecoveries(events)).toEqual([]);
+    } finally {
+      vi.useRealTimers();
+      vi.restoreAllMocks();
+    }
+  });
+
+  it("keeps polling a handoff that freed its lock before the first poll until a poll accepts it", async () => {
+    let racing = false;
+    const fixture = await installingHandoff(() => { if (racing) raceRequestWrite(fixture.request.id); });
+    const { hooks, request, run, queued, events, complete, execute } = fixture;
+    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+    try {
+      queue = new RequestQueue({ db, hookManager: hooks, executor: execute });
+      await (queue as unknown as { startupRecovery: Promise<void> }).startupRecovery;
+      complete();
+      racing = true;
+      await vi.advanceTimersByTimeAsync(5_000);
+      racing = false;
+      expect(hooks.getRun(request.id, run.hook_id)?.state).toBe("running");
+      await vi.advanceTimersByTimeAsync(5_000);
+      await waitForStatus(queue, queued.id, "completed");
+      expect(hooks.getRun(request.id, run.hook_id)?.state).toBe("complete");
+      expect(execute).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ request_id: queued.id }));
+      expect(backstopRecoveries(events)).toEqual([]);
+    } finally {
+      vi.useRealTimers();
+      vi.restoreAllMocks();
+    }
+  });
+
+  it("retries an adoption raced by an unrelated request write within the poll, then stops polling", async () => {
+    let races = 0;
+    const fixture = await installingHandoff(() => { if (races > 0) { races -= 1; raceRequestWrite(fixture.request.id); } });
+    const { hooks, request, run, queued, events, calls, complete, execute } = fixture;
+    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+    try {
+      queue = new RequestQueue({ db, hookManager: hooks, executor: execute });
+      await (queue as unknown as { startupRecovery: Promise<void> }).startupRecovery;
+      complete();
+      races = 1;
+      await vi.advanceTimersByTimeAsync(5_000);
+      expect(hooks.getRun(request.id, run.hook_id)?.state).toBe("complete");
+      await waitForStatus(queue, queued.id, "completed");
+      expect(events("request_runtime_handoff_reconcile_stuck")).toEqual([]);
+      expect(db.prepare("SELECT 1 FROM operational_incidents WHERE task = ?").get(`runtime-handoff-reconcile/${request.id}`)).toBeUndefined();
+      const settled = calls.count;
+      await vi.advanceTimersByTimeAsync(15_000);
+      expect(calls.count).toBe(settled);
     } finally {
       vi.useRealTimers();
       vi.restoreAllMocks();
