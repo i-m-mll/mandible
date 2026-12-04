@@ -1,4 +1,6 @@
+import { stripTypedRefKind, type TypedRefKind } from '../../src/typed-refs';
 import { displayResourceRef } from './resource-refs';
+import { shortRouteId } from './routing';
 
 const FULL_UUID_SEGMENT_RE = /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/gi;
 const LONG_HEX_SEGMENT_RE = /[0-9a-f]{12,64}/gi;
@@ -32,4 +34,21 @@ export function shortIdentityRef(ref: string): string {
   return trimmed
     .replace(FULL_UUID_SEGMENT_RE, (segment) => segment.slice(0, 8).toLowerCase())
     .replace(LONG_HEX_SEGMENT_RE, (segment) => segment.slice(0, 7).toLowerCase());
+}
+
+const ARTIFACT_HEX_ID_RE = /^([0-9a-f]+)((?:[@#].*)?)$/i;
+
+/** An entity, by its kind and its id or short id. */
+export type EntityRef = { kind: TypedRefKind; id: string };
+
+/**
+ * The typed short reference to an entity, `<kind>:<short id>`: what the app shows and copies for it. An issue's id is
+ * `<project>/<id>`; an id may already carry its kind.
+ */
+export function typedRef({ kind, id }: EntityRef): string {
+  const bare = stripTypedRefKind(kind, id);
+  if (!kind.startsWith('artifact')) return `${kind}:${shortRouteId(bare)}`;
+  const hex = ARTIFACT_HEX_ID_RE.exec(bare);
+  // Canonical artifact authorities are 32+ hex characters; shorter ones are server-projected ambiguity-safe refs.
+  return hex && hex[1].length >= 32 ? `${kind}:${hex[1].slice(0, 7).toLowerCase()}${hex[2]}` : `${kind}:${bare}`;
 }
