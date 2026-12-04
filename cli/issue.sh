@@ -41,9 +41,9 @@ RELATIONSHIP_TYPES=(
 )
 ACCEPTED_RELATIONSHIP_TYPES="parent_child, blocks, duplicate_of, related, references, fixed_by, caused_by, implements, tests"
 
-ISSUE_KINDS=(bug feature umbrella maintenance experiment tracker unknown)
+ISSUE_KINDS=(bug feature umbrella maintenance experiment tracker annotation unknown)
 CREATABLE_ISSUE_KINDS=(bug feature umbrella maintenance experiment tracker)
-ACCEPTED_ISSUE_KINDS="bug, feature, umbrella, maintenance, experiment, tracker, unknown"
+ACCEPTED_ISSUE_KINDS="bug, feature, umbrella, maintenance, experiment, tracker, annotation, unknown"
 ACCEPTED_CREATION_KINDS="bug, feature, umbrella, maintenance, experiment, tracker"
 ISSUE_PRIORITIES=(low normal high urgent)
 ACCEPTED_ISSUE_PRIORITIES="low, normal, high, urgent"

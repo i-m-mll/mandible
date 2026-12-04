@@ -154,7 +154,7 @@ function pathBasename(value: string | null | undefined): string {
 
 const ISSUE_KIND_LABELS = {
   bug: 'Bug', feature: 'Feature', maintenance: 'Maintenance', experiment: 'Experiment', tracker: 'Tracker', umbrella: 'Umbrella',
-  unknown: 'Unknown',
+  annotation: 'Annotation', unknown: 'Unknown',
 } as const;
 
 const PRIORITY_LABELS = { low: 'Low', normal: 'Normal', high: 'High', urgent: 'Urgent' } as const;
