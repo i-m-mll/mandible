@@ -254,9 +254,10 @@ describe("typed references the app copies", () => {
       expected: (id) => ({ ok: true, id }),
     },
     session: {
-      id: () => (insertRow("sessions", { id: uuid("f") }), uuid("f")),
+      // Views hold a session as its exact-agent ref.
+      id: () => (insertRow("sessions", { id: uuid("f") }), `agent:claude:${uuid("f")}:${uuid("f")}`),
       resolve: (ref) => entityRefs.session(ref, null),
-      expected: (id) => ({ ok: true, id }),
+      expected: () => ({ ok: true, id: uuid("f") }),
     },
     artifact: {
       id: () => (insertRow("artifact", { id: `artifact:${hash("1")}`, identity_key: "key-1" }), `artifact:${hash("1")}`),

@@ -36,6 +36,7 @@ export function shortIdentityRef(ref: string): string {
     .replace(LONG_HEX_SEGMENT_RE, (segment) => segment.slice(0, 7).toLowerCase());
 }
 
+const AGENT_REF_RE = /^agent:[a-z]+:(?:[^:]*:)?([^:]+)$/;
 const ARTIFACT_HEX_ID_RE = /^([0-9a-f]+)((?:[@#].*)?)$/i;
 
 /** An entity, by its kind and its id or short id. */
@@ -47,6 +48,9 @@ export type EntityRef = { kind: TypedRefKind; id: string };
  */
 export function typedRef({ kind, id }: EntityRef): string {
   const bare = stripTypedRefKind(kind, id);
+  // A session's agent ref ends with its executing agent's id, which session refs resolve.
+  const agent = kind === 'session' ? AGENT_REF_RE.exec(bare) : null;
+  if (agent) return `${kind}:${shortRouteId(decodeURIComponent(agent[1]))}`;
   if (!kind.startsWith('artifact')) return `${kind}:${shortRouteId(bare)}`;
   const hex = ARTIFACT_HEX_ID_RE.exec(bare);
   // Canonical artifact authorities are 32+ hex characters; shorter ones are server-projected ambiguity-safe refs.
