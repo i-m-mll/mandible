@@ -28,14 +28,16 @@ import {
   clearCommentDraft, commentWithAttachments, getCommentDraft, importCommentAttachments, removeCommentDraftAttachment,
   setCommentDraftText, useCommentDraft, type IssueCommentAttachment,
 } from './issueCommentDraft';
-import { command as catalogueCommand, unless, useRegisterCommands, type CatalogueCommand, type RegistryCommand } from '../../commands';
+import {
+  command as catalogueCommand, unless, useRegisterCommands, type CatalogueCommand, type CommandMenuEntry, type RegistryCommand,
+} from '../../commands';
 import type { CatalogueId } from '../../command-catalogue';
 import { AttributionIdentity } from '../shared/DetailHeaderIdentity';
 import { DetailPaneHeader } from '../shared/DetailPaneHeader';
 import { DetailPaneModal } from '../shared/DetailPaneModal';
 import { DetailPaneReadingColumn, DetailPaneShell, type DetailPanePresentation } from '../shared/DetailPaneShell';
 import { CollapsiblePanel } from '../shared/CollapsiblePanel';
-import { issueState } from '../shared/status';
+import { issueState, STATES } from '../shared/status';
 import {
   LEDGER_ISSUE_RESOLUTIONS,
   type LedgerIssueResolution,
@@ -350,10 +352,13 @@ export function LedgerIssueDetail({
     }
   };
 
-  const issueCommands = useMemo((): CatalogueCommand[] => {
+  const openChildCount = umbrellaChildren.filter((child) => child.related_issue.status === 'open').length;
+  const closeRefusal = openChildCount === 0 ? undefined
+    : `${openChildCount} ${openChildCount === 1 ? 'child is' : 'children are'} open`;
+  const { issueCommands, stateCommands, stateMenu } = useMemo(() => {
     type IssueCommandId = CatalogueId & `issue.${string}`;
-    const command = (id: IssueCommandId, run: () => void, guarded = true): CatalogueCommand => catalogueCommand(id, {
-      ...unless(guarded && busy && 'An issue action is in progress'), run,
+    const command = (id: IssueCommandId, run: () => void, guarded = true, refusal?: string): CatalogueCommand => catalogueCommand(id, {
+      ...unless((guarded && busy && 'An issue action is in progress') || refusal), run,
     });
     const commands: CatalogueCommand[] = [];
     if (liveSession) commands.push(command('issue.openConsole', () => navigateTo(viewHref('console', { session: liveSession.id })), false));
@@ -366,16 +371,28 @@ export function LedgerIssueDetail({
     else if (pinnableNotes.length > 0) commands.push(command('issue.showPins', () => void showPins(pinnableNotes[0]!), false));
     if (onShowChildren && umbrellaChildren.length > 0) commands.push(command('issue.showChildren', () => onShowChildren(detail)));
     if (detail.requests.length > 0) commands.push(command('issue.approvalEvidence', () => setRequestEvidenceOpen(true), false));
-    if (onSetStatus && detail.status === 'open') {
-      for (const resolution of LEDGER_ISSUE_CLOSE_RESOLUTIONS) {
-        commands.push(command(`issue.close.${resolution}`, () => void onSetStatus('closed', resolution)));
-      }
-    }
-    if (onSetStatus && detail.status === 'closed') commands.push(command('issue.reopen', () => void onSetStatus('open')));
-    return commands;
+
+    const closes = onSetStatus && detail.status === 'open'
+      ? LEDGER_ISSUE_CLOSE_RESOLUTIONS.map((resolution) => ({
+        resolution,
+        command: command(`issue.close.${resolution}`, () => void onSetStatus('closed', resolution), true, closeRefusal),
+      }))
+      : [];
+    const reopen = onSetStatus && detail.status === 'closed' ? [command('issue.reopen', () => void onSetStatus('open'))] : [];
+    const openResolving = resolvingRequest && onOpenEntity
+      ? [command('issue.openResolvingRequest', () => onOpenEntity('request', resolvingRequest.id), false)]
+      : [];
+    const menu: CommandMenuEntry[] = closes.length > 0
+      ? [{
+        id: 'issue.close', title: 'Close', reason: closeRefusal,
+        submenu: [{ commands: closes.map(({ resolution, command: close }) => ({ ...close, title: STATES.issue[resolution].label, label: close.title })) }],
+      }]
+      : [...reopen, ...openResolving];
+    return { issueCommands: commands, stateCommands: [...closes.map(({ command: close }) => close), ...reopen, ...openResolving], stateMenu: menu };
   }, [busy, detail, liveSession, isInitialDetail, onStartAgent, onAddComment, hasIssueWorkNotes, onAddToSpace, pinsLoaded,
-    pinnableNotes.length, onShowChildren, umbrellaChildren.length, onSetStatus]);
-  useRegisterCommands(headerPlacement === 'frame' && presentation === 'main' ? issueCommands : NO_COMMANDS);
+    pinnableNotes.length, onShowChildren, umbrellaChildren.length, onSetStatus, closeRefusal, resolvingRequest, onOpenEntity]);
+  const registeredCommands = useMemo(() => [...issueCommands, ...stateCommands], [issueCommands, stateCommands]);
+  useRegisterCommands(headerPlacement === 'frame' && presentation === 'main' ? registeredCommands : NO_COMMANDS);
 
   const overlays = (
     <>
@@ -522,12 +539,7 @@ export function LedgerIssueDetail({
             link: { entity: 'issue', ref: `${projectRef}/${detail.display_id}` },
           }}
           title={<span dangerouslySetInnerHTML={{ __html: renderInlineMarkdown(detail.title) }} />}
-          state={{
-            entry: issueState(detail),
-            open: resolvingRequest && onOpenEntity
-              ? { label: 'Open the resolving merge request', run: () => onOpenEntity('request', resolvingRequest.id) }
-              : undefined,
-          }}
+          state={stateMenu.length > 0 ? { entry: issueState(detail), commands: stateMenu } : { entry: issueState(detail) }}
           menu={{ commands: issueCommands, metadata: issueMetadata(detail) }}
         />
       )}

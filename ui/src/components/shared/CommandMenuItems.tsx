@@ -1,11 +1,12 @@
 import { shortcutLabel } from '@window-shell/browser/commands';
 import { Fragment, useEffect, useRef, useState } from 'react';
 import {
-  commandControl, useEffectiveCommand, type CommandMenuEntry, type CommandMenuGroup, type MandibleCommand,
+  commandControl, commandTip, useEffectiveCommand, type CommandMenuEntry, type CommandMenuGroup, type MandibleCommand,
   type SubmenuCommand,
 } from '../../commands';
 import { useAnchoredMenu } from '../../hooks/useAnchoredMenu';
 import { Icon } from '../icons/Icon';
+import { appTip } from './AppHoverTips';
 
 /**
  * A menu's items, one per entry: its icon, title, shortcut, and whether it is the current choice. Choosing a command
@@ -74,7 +75,7 @@ function SubmenuItem({ submenu, onClose }: { submenu: SubmenuCommand; onClose():
   const menuRef = useRef<HTMLDivElement>(null);
   const closeTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const open = state !== 'closed';
-  const empty = submenu.submenu.every((group) => group.commands.length === 0);
+  const disabled = submenu.reason !== undefined || submenu.submenu.every((group) => group.commands.length === 0);
   const style = useAnchoredMenu({
     open, anchorRef: itemRef, menuRef, onDismiss: () => setState('closed'), placement: 'right-start', gap: 2,
   });
@@ -97,15 +98,16 @@ function SubmenuItem({ submenu, onClose }: { submenu: SubmenuCommand; onClose():
         closeTimer.current = setTimeout(() => setState('closed'), HOVER_CLOSE_MS);
       }}>
       <button ref={itemRef} type="button" role="menuitem" aria-haspopup="menu" aria-expanded={open}
-        aria-label={submenu.label ?? submenu.title} aria-disabled={empty || undefined}
+        aria-label={submenu.label ?? submenu.title} aria-disabled={disabled || undefined}
+        aria-description={submenu.reason} {...appTip(submenu.reason && commandTip(submenu), 'right')}
         className="detail-pane-menu__item detail-pane-menu__command" data-command-id={submenu.id}
-        onPointerEnter={() => { if (!empty && state === 'closed') setState('open'); }}
+        onPointerEnter={() => { if (!disabled && state === 'closed') setState('open'); }}
         onClick={(event) => {
-          if (empty) return;
+          if (disabled) return;
           setState(event.detail === 0 ? 'focusFirst' : 'open');
         }}
         onKeyDown={(event) => {
-          if (event.key !== 'ArrowRight' || empty) return;
+          if (event.key !== 'ArrowRight' || disabled) return;
           event.preventDefault();
           setState('focusFirst');
         }}>
