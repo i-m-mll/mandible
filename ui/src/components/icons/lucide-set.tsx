@@ -1,4 +1,4 @@
-import { Activity, AlarmClock, AlarmClockCheck, AlarmClockOff, File, FileCode, FileImage, FileJson, Files, FileType, ArrowDown, ArrowRightLeft, ArrowUp, ArrowUpRight, BadgeCheck, Ban, Bell, Bot, Bug, Check, CheckCheck, Clock, Columns2, CornerUpLeft, ChevronDown, ChevronLeft, ChevronRight, ChevronUp, ChevronsUp, Circle, CircleDashed, CircleDot, CircleDotDashed, GitCommitHorizontal, Replace, Undo2, CloudDownload, CloudUpload, Code, Copy, Download, Ellipsis, FilePenLine, FilePlus2, FileText, FileX2, Fingerprint, GitFork, GitPullRequest, Globe, History, Image, Info, Lightbulb, Link, ListTodo, Menu, MessageSquare, MousePointer2, Package, Paintbrush, PanelLeft, PanelRight, Pencil, Play, Plus, Rows2, Search, Settings, ShieldAlert, Square, SquareCheck, SquareTerminal, Trash2, TriangleAlert, User, Workflow, WrapText, X, type LucideIcon } from 'lucide-react';
+import { Activity, AlarmClock, AlarmClockCheck, AlarmClockOff, File, FileCode, FileImage, FileJson, Files, FileType, ArrowDown, ArrowRightLeft, ArrowUp, ArrowUpRight, BadgeCheck, Ban, Bell, Bot, Bug, Check, CheckCheck, Clock, Columns2, CornerUpLeft, ChevronDown, ChevronLeft, ChevronRight, ChevronUp, ChevronsUp, Circle, CircleDashed, CircleDot, CircleDotDashed, GitCommitHorizontal, Replace, Undo2, CloudDownload, CloudUpload, Code, Copy, Download, Ellipsis, FilePenLine, FilePlus2, FileText, FileX2, Fingerprint, GitFork, GitPullRequest, Globe, History, Image, Info, Lightbulb, Link, ListTodo, Menu, MessageSquare, MousePointer2, Package, Paintbrush, PanelLeft, PanelRight, Pencil, Play, RotateCw, Plus, Rows2, Search, Settings, ShieldAlert, Square, SquareCheck, SquareTerminal, Trash2, TriangleAlert, User, Workflow, WrapText, X, type LucideIcon } from 'lucide-react';
 import type { IconSourceProps } from './types';
 
 function PaintbrushIcon({ size = 16, ...props }: IconSourceProps) {
@@ -109,6 +109,7 @@ export const lucideSet = {
   menu: lucideIcon(Ellipsis),
   forkConversation: lucideIcon(GitFork),
   resume: lucideIcon(Play),
+  rerun: lucideIcon(RotateCw),
   information: lucideIcon(Info),
   copyMessage: lucideIcon(Copy),
   copyLink: lucideIcon(Link),

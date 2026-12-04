@@ -63,6 +63,7 @@ import {
   isApiErrorStatus,
   createRequestHook,
   setRequestActionVeto,
+  rerunCandidateAcceptance,
   updateRequestHook,
   deleteRequestHook,
   type RequestAction,
@@ -113,6 +114,7 @@ const RETAINED_FINALIZED_AUTH_KEY = 'mandible.request.retained-finalized-selecti
 type RequestActionRetry =
   | { kind: 'approve'; proof?: ShownRequestApproval }
   | { kind: 'retry' }
+  | { kind: 'acceptance' }
   | { kind: 'veto'; action: RequestAction; vetoed: boolean };
 
 type RequestActionError = {
@@ -2507,6 +2509,19 @@ export function RequestQueueView({
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [inFlight]);
 
+  const handleRerunAcceptance = useCallback((id: string) => {
+    runAction(
+      id,
+      async (requestId) => {
+        await rerunCandidateAcceptance(requestId);
+        await onRefreshRequestProjection?.(new AbortController().signal);
+      },
+      'Acceptance rerun failed. Try again.',
+      { kind: 'acceptance' },
+      (requestId) => `/api/requests/${encodeURIComponent(requestId)}/candidate-acceptance`,
+    );
+  }, [runAction, onRefreshRequestProjection]);
+
   const handleToggleActionVeto = useCallback(
     (requestId: string, action: RequestAction, vetoed: boolean) => {
       if (!canPerformOperation(
@@ -2549,10 +2564,13 @@ export function RequestQueueView({
       case 'retry':
         handleRetry(requestId);
         return;
+      case 'acceptance':
+        handleRerunAcceptance(requestId);
+        return;
       case 'veto':
         handleToggleActionVeto(requestId, retry.action, retry.vetoed);
     }
-  }, [handleApprove, handleRetry, handleToggleActionVeto]);
+  }, [handleApprove, handleRerunAcceptance, handleRetry, handleToggleActionVeto]);
 
   const queueRows = useMemo(() => [...queue, ...(historyQueue ?? [])], [queue, historyQueue]);
   const requestQuery = useEntityQuery(APPROVAL_DECLARATION, requestSearch, queueRows, projectLabel);
@@ -2830,7 +2848,20 @@ export function RequestQueueView({
       );
     }
 
-    if (review.readOnly) return null;
+    const acceptance = request.candidate_acceptance?.state;
+    const rerunAcceptance = status === 'pending' && acceptance && acceptance !== 'passed' && (
+      <DetailPaneIconAction
+        label="Rerun acceptance"
+        tip={acceptance === 'running' ? 'Package/runtime acceptance running' : 'Rerun acceptance'}
+        disabled={acceptance === 'running' || actionDisabled || !daemonReady
+          || !canPerformOperation(instance, 'POST', `/api/requests/${encodeURIComponent(id)}/candidate-acceptance`)}
+        onClick={() => handleRerunAcceptance(id)}
+      >
+        <Icon name="rerun" size={14} />
+      </DetailPaneIconAction>
+    );
+
+    if (review.readOnly) return rerunAcceptance ? <div className="request-actions">{rerunAcceptance}</div> : null;
     if (isExecuting || getApprovalTier(request) === 'none') return null;
 
 
@@ -2844,7 +2875,6 @@ export function RequestQueueView({
       && (request.lifecycle_revision === undefined || request.lifecycle_revision === shown.precondition.expected_revision);
     const proof = currentReview && shown.proof_digest
       ? { revision: shown.precondition.expected_revision, review: requestApprovalReview(shown) } : undefined;
-    const acceptance = request.candidate_acceptance?.state;
     const acceptanceBlocker = acceptance === 'running' ? 'Package acceptance is running'
       : acceptance === 'failed' ? 'Package acceptance failed'
       : acceptance === 'stale' ? 'Package acceptance is out of date'
@@ -2870,6 +2900,7 @@ export function RequestQueueView({
     const approvalTip = approveBlocked ?? (review.drafts.hasEdits ? 'Review edited candidate' : signedActionTip('approve'));
     return (
       <div className="request-actions">
+        {rerunAcceptance}
         <span className="request-action-tip" tabIndex={approveBlocked ? 0 : undefined} {...appTip(approvalTip)}>
           <button type="button" className="btn btn--success" disabled={Boolean(approveBlocked)}
             onClick={() => {
@@ -3010,7 +3041,7 @@ export function RequestQueueView({
                 <DetailPaneNotice
                   severity="error"
                   density="compact"
-                  title="Approval action failed"
+                  title={actionError.retry.kind === 'acceptance' ? 'Acceptance rerun failed' : 'Approval action failed'}
                   actions={(
                     <>
                       <button

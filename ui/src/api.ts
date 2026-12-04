@@ -1078,6 +1078,11 @@ export async function retryRequest(requestId: string): Promise<void> {
   await apiPost(`/api/requests/${encodeURIComponent(requestId)}/retry`);
 }
 
+/** Joins the open acceptance run of the request's current candidate, or starts one. */
+export async function rerunCandidateAcceptance(requestId: string): Promise<void> {
+  await apiPost(`/api/requests/${encodeURIComponent(requestId)}/candidate-acceptance`);
+}
+
 export type OperatorSigningCredential = {
   id: string;
   type: string;
