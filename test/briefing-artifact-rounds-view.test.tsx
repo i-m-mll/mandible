@@ -359,8 +359,9 @@ describe('artifact-backed Briefing rounds', () => {
     expect(within(metadata).queryByText(FULL_ROUND_ID)).toBeNull();
     expect(within(metadata).getByText('artifact-version:264e485')).toBeTruthy();
     expect(within(metadata).queryByText(FULL_ARTIFACT_VERSION_REF)).toBeNull();
-    fireEvent.click(within(metadata).getByRole('button', { name: 'Copy full round ID' }));
-    await waitFor(() => expect(writeText).toHaveBeenCalledWith(FULL_ROUND_ID));
+    writeText.mockClear();
+    fireEvent.click(within(metadata).getByRole('button', { name: 'Copy briefing-round:c76f940' }));
+    await waitFor(() => expect(writeText).toHaveBeenCalledWith('briefing-round:c76f940'));
     fireEvent.click(within(metadata).getByRole('button', { name: 'Copy exact artifact-version ref' }));
     await waitFor(() => expect(writeText).toHaveBeenCalledWith(FULL_ARTIFACT_VERSION_REF));
     fireEvent.click(screen.getByRole('button', { name: 'More' }));
