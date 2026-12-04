@@ -60,7 +60,7 @@ function detail(): LedgerIssueDetailProjection {
     updated_at: 1,
     closed_at: null,
     aliases: [],
-    labels: [],
+    tags: [],
     comments: [{
       id: 'comment-1',
       ordinal: 1,

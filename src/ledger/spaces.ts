@@ -862,10 +862,10 @@ export function seedSpaceFromPredicate(
       references: issueSet.references,
       parentChildren: issueSet.parentChildren,
       residualCoveredIssueIds: new Set<string>(),
-      labelHistory: issueSet.labelHistory,
+      tagHistory: issueSet.tagHistory,
       window: { from: null, to: null },
       // Seed is a point-in-time snapshot: force "now" membership for determinism.
-      labelMembershipModeOverride: "now",
+      tagMembershipModeOverride: "now",
     },
     "space-seed",
     diagnostics,

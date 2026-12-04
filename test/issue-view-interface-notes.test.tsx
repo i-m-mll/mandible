@@ -47,7 +47,7 @@ function detail(): LedgerIssueDetailProjection {
     project: { work_repo_id: null, project_key: 'demo', id: 'project-1', display_name: 'Demo', remote_identity: '', upstream_identity: '',
       repo_id: 'demo', repo_name: 'demo', repo_root: null, default_branch: 'main' },
     title: 'Notes', body: 'Body', status: 'open', resolution: null, kind: 'feature', priority: 'normal', source: 'mandible', author,
-    created_at: 1, updated_at: 1, closed_at: null, aliases: [], labels: [], checkpoints: [],
+    created_at: 1, updated_at: 1, closed_at: null, aliases: [], tags: [], checkpoints: [],
     comments: [comment],
     timeline: [
       { id: 'issue-1:body', kind: 'body', ordinal: 0, body: 'Body', author, source: 'mandible', created_at: 1, updated_at: 1 },

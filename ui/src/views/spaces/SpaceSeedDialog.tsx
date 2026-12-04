@@ -2,7 +2,7 @@ import { Icon } from '../../components/icons/Icon';
 // Space seed dialog (umbrella de56ffa, child 27a5026).
 //
 // Filter-driven seeding for a Space. The dialog offers the §6.2 seed sources
-// ("issue + its artifacts", "graph selection", "label X", "saved filter"),
+// ("issue + its artifacts", "graph selection", "tag X", "saved filter"),
 // builds the shared `TimelineIssuePredicate` AST, and posts it to the C2 `/seed`
 // endpoint via `seedSpace`. The predicate shape is the exact same one the
 // Timeline produces — both surfaces consume `./../filters/issue-predicate-filter`.
@@ -42,14 +42,14 @@ import { IssuePredicateFilter } from '../filters/IssuePredicateFilter';
 import './SpaceSeedDialog.css';
 
 /** The §6.2 seed sources offered by the dialog. */
-type SpaceSeedSource = 'issue' | 'graph' | 'label' | 'filter';
+type SpaceSeedSource = 'issue' | 'graph' | 'tag' | 'filter';
 
-const SPACE_SEED_SOURCES: readonly SpaceSeedSource[] = ['issue', 'graph', 'label', 'filter'];
+const SPACE_SEED_SOURCES: readonly SpaceSeedSource[] = ['issue', 'graph', 'tag', 'filter'];
 
 const SOURCE_LABELS: Record<SpaceSeedSource, string> = {
   issue: 'This issue + its artifacts',
   graph: 'Current graph selection',
-  label: 'All issues with label',
+  tag: 'All issues with tag',
   filter: 'A saved filter',
 };
 
@@ -60,8 +60,8 @@ type SpaceSeedDialogProps = {
   projectId: string;
   /** Repo scope for the backend graph read (graph endpoint is repo-scoped). */
   repo?: string;
-  /** Issue-label suggestions for the saved-filter chip composer (optional). */
-  labelOptions?: string[];
+  /** Tag suggestions for the tag source and the saved-filter chip composer (optional). */
+  tagOptions?: string[];
   kindOptions?: string[];
   issueOptions?: string[];
   /** Called after a successful seed POST with the C2 result. */
@@ -87,10 +87,10 @@ function predicateForGraphSelection(issueIds: string[]): TimelineIssuePredicate 
   return predicates.length === 1 ? predicates[0] : { type: 'or', predicates };
 }
 
-/** Build the predicate AST for a single label. */
-function predicateForLabel(label: string): TimelineIssuePredicate | null {
-  const name = label.trim();
-  return name ? { type: 'label', name } : null;
+/** Build the predicate AST for a single tag. */
+function predicateForTag(tag: string): TimelineIssuePredicate | null {
+  const name = tag.trim();
+  return name ? { type: 'tag', name } : null;
 }
 
 /**
@@ -110,7 +110,7 @@ export function SpaceSeedDialog({
   spaceId,
   projectId,
   repo,
-  labelOptions = [],
+  tagOptions = [],
   kindOptions = [],
   issueOptions = [],
   onSeeded,
@@ -118,7 +118,7 @@ export function SpaceSeedDialog({
 }: SpaceSeedDialogProps): JSX.Element {
   const [source, setSource] = useState<SpaceSeedSource>('filter');
   const [issueId, setIssueId] = useState('');
-  const [labelValue, setLabelValue] = useState('');
+  const [tagValue, setTagValue] = useState('');
   const [includeArtifacts, setIncludeArtifacts] = useState(true);
   const [withShelfOccurrences, setWithShelfOccurrences] = useState(true);
 
@@ -166,7 +166,7 @@ export function SpaceSeedDialog({
   // The single predicate the dialog will POST — derived purely from local state.
   const predicate = useMemo<TimelineIssuePredicate | null>(() => {
     if (source === 'issue') return issueId.trim() ? predicateForIssue(issueId.trim()) : null;
-    if (source === 'label') return predicateForLabel(labelValue);
+    if (source === 'tag') return predicateForTag(tagValue);
     if (source === 'filter') return predicateForChips(chips);
     if (source === 'graph') {
       const ids = selectedGraphIds
@@ -176,7 +176,7 @@ export function SpaceSeedDialog({
       return predicateForGraphSelection(ids);
     }
     return null;
-  }, [source, issueId, labelValue, chips, selectedGraphIds, graphNodes]);
+  }, [source, issueId, tagValue, chips, selectedGraphIds, graphNodes]);
 
   const previewTitle = useMemo(() => filterRowTitle(chips), [chips]);
 
@@ -265,18 +265,18 @@ export function SpaceSeedDialog({
           </label>
         ) : null}
 
-        {source === 'label' ? (
+        {source === 'tag' ? (
           <label className="space-seed-dialog__field">
-            <span>Label</span>
+            <span>Tag</span>
             <input
-              value={labelValue}
-              data-testid="seed-label-input"
-              onChange={(event) => setLabelValue((event.currentTarget as HTMLInputElement).value)}
-              placeholder="e.g. feature"
-              list="space-seed-label-options"
+              value={tagValue}
+              data-testid="seed-tag-input"
+              onChange={(event) => setTagValue((event.currentTarget as HTMLInputElement).value)}
+              placeholder="e.g. timeline"
+              list="space-seed-tag-options"
             />
-            <datalist id="space-seed-label-options">
-              {labelOptions.map((value) => <option key={value} value={value} />)}
+            <datalist id="space-seed-tag-options">
+              {tagOptions.map((value) => <option key={value} value={value} />)}
             </datalist>
           </label>
         ) : null}
@@ -288,7 +288,7 @@ export function SpaceSeedDialog({
             previewTitle={previewTitle}
             projectingLabel="Will seed matching issues"
             emptyLabel="Add at least one filter chip"
-            labelOptions={labelOptions}
+            tagOptions={tagOptions}
             kindOptions={kindOptions}
             issueOptions={issueOptions}
             onAddToken={addChipToken}

@@ -577,7 +577,7 @@ function issueDetailProjection({
     updated_at: now,
     closed_at: null,
     aliases: [],
-    labels: ['error'],
+    tags: ['error'],
     comments: commentEntries,
     checkpoints: [],
     timeline: [

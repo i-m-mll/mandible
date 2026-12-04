@@ -1101,8 +1101,8 @@ export function TimelineView({ repos, params, sidebarHidden = false, refreshToke
     () => collectTimelineIssues(baseRows, baseEvents),
     [baseEvents, baseRows],
   );
-  const labelOptions = useMemo(() => (
-    unique(issueOptions.flatMap((issue) => issue.labels)).sort((left, right) => left.localeCompare(right))
+  const tagOptions = useMemo(() => (
+    unique(issueOptions.flatMap((issue) => issue.tags)).sort((left, right) => left.localeCompare(right))
   ), [issueOptions]);
   const kindOptions = useMemo(() => (
     unique(issueOptions.map((issue) => issue.kind)).sort((left, right) => left.localeCompare(right))
@@ -1933,7 +1933,7 @@ export function TimelineView({ repos, params, sidebarHidden = false, refreshToke
                       ? 'Membership is resolved by the project timeline projection.'
                       : 'Empty rows are allowed.'
                   }
-                  labelOptions={labelOptions}
+                  tagOptions={tagOptions}
                   kindOptions={kindOptions}
                   issueOptions={issueValueOptions}
                   onAddToken={addComposerToken}

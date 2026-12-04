@@ -4,11 +4,11 @@ import {
   containsResidualPredicate,
   evaluatePredicate,
   intervalOverlapsWindow,
-  labelList,
-  normalizeLabelMembershipMode,
+  tagList,
+  normalizeTagMembershipMode,
   resolveIssueId,
   type IssueRow,
-  type LabelHistoryIndex,
+  type TagHistoryIndex,
   type ParentChildIndex,
   type PredicateEvalContext,
 } from "../src/ledger/issue-predicate.js";
@@ -16,15 +16,15 @@ import type { LedgerIssueRelationshipSource } from "../src/ledger/types.js";
 import type {
   TimelineDiagnostic,
   TimelineIssuePredicate,
-  TimelineLabelMembershipInterval,
+  TimelineTagMembershipInterval,
 } from "../src/types.js";
 
-const LABEL_SEPARATOR = "\x1f";
+const TAG_SEPARATOR = "\x1f";
 
 function issueRow(overrides: Partial<IssueRow> & { id: string }): IssueRow {
-  const labels = Array.isArray((overrides as { labelsList?: string[] }).labelsList)
-    ? (overrides as { labelsList?: string[] }).labelsList!.join(LABEL_SEPARATOR)
-    : overrides.labels ?? "";
+  const tags = Array.isArray((overrides as { tagsList?: string[] }).tagsList)
+    ? (overrides as { tagsList?: string[] }).tagsList!.join(TAG_SEPARATOR)
+    : overrides.tags ?? "";
   return {
     id: overrides.id,
     short_id: overrides.short_id ?? overrides.id,
@@ -44,12 +44,12 @@ function issueRow(overrides: Partial<IssueRow> & { id: string }): IssueRow {
     updated_at: 0,
     closed_at: null,
     deleted_at: overrides.deleted_at ?? null,
-    labels,
+    tags,
   };
 }
 
-function makeIssue(id: string, kind: IssueRow["kind"], labelsList: string[], shortId?: string): IssueRow {
-  return issueRow({ id, kind, labels: labelsList.join(LABEL_SEPARATOR), short_id: shortId ?? id });
+function makeIssue(id: string, kind: IssueRow["kind"], tagsList: string[], shortId?: string): IssueRow {
+  return issueRow({ id, kind, tags: tagsList.join(TAG_SEPARATOR), short_id: shortId ?? id });
 }
 
 function relationshipSource(sourceIssueId: string, targetIssueId: string): LedgerIssueRelationshipSource {
@@ -76,17 +76,17 @@ interface ContextOverrides {
   relationshipSources?: LedgerIssueRelationshipSource[];
   parentEdges?: Array<{ source_issue_id: string; target_issue_id: string; deleted_at: number | null }>;
   residualCoveredIssueIds?: Set<string>;
-  labelHistory?: LabelHistoryIndex;
+  tagHistory?: TagHistoryIndex;
   window?: { from: number | null; to: number | null };
-  labelMembershipModeOverride?: PredicateEvalContext["labelMembershipModeOverride"];
+  tagMembershipModeOverride?: PredicateEvalContext["tagMembershipModeOverride"];
 }
 
 function parentChildren(childrenByIssueId: Map<string, string[]>): ParentChildIndex {
   return { childrenOf: (issueId) => childrenByIssueId.get(issueId) ?? [] };
 }
 
-function labelHistory(intervals: Record<string, TimelineLabelMembershipInterval[]>): LabelHistoryIndex {
-  return { intervalsForLabel: (label) => intervals[label] ?? [] };
+function tagHistory(intervals: Record<string, TimelineTagMembershipInterval[]>): TagHistoryIndex {
+  return { intervalsForTag: (tag) => intervals[tag] ?? [] };
 }
 
 function makeContext(overrides: ContextOverrides = {}): PredicateEvalContext {
@@ -98,9 +98,9 @@ function makeContext(overrides: ContextOverrides = {}): PredicateEvalContext {
     references: overrides.relationshipSources ?? [],
     parentChildren: parentChildren(buildParentChildrenByIssueId(issues, overrides.parentEdges)),
     residualCoveredIssueIds: overrides.residualCoveredIssueIds ?? new Set<string>(),
-    labelHistory: overrides.labelHistory ?? { intervalsForLabel: () => [] },
+    tagHistory: overrides.tagHistory ?? { intervalsForTag: () => [] },
     window: overrides.window ?? { from: null, to: null },
-    labelMembershipModeOverride: overrides.labelMembershipModeOverride,
+    tagMembershipModeOverride: overrides.tagMembershipModeOverride,
   };
 }
 
@@ -114,9 +114,9 @@ function evalIds(predicate: TimelineIssuePredicate, context: PredicateEvalContex
 }
 
 describe("issue-predicate helpers", () => {
-  it("splits and sorts packed labels", () => {
-    expect(labelList(makeIssue("a", "feature", ["z", "a", "m"]))).toEqual(["a", "m", "z"]);
-    expect(labelList(makeIssue("a", "feature", []))).toEqual([]);
+  it("splits and sorts packed tags", () => {
+    expect(tagList(makeIssue("a", "feature", ["z", "a", "m"]))).toEqual(["a", "m", "z"]);
+    expect(tagList(makeIssue("a", "feature", []))).toEqual([]);
   });
 
   it("resolves canonical id or short id", () => {
@@ -127,17 +127,17 @@ describe("issue-predicate helpers", () => {
     expect(resolveIssueId("missing", map)).toBeNull();
   });
 
-  it("normalizes label membership mode", () => {
-    expect(normalizeLabelMembershipMode("ever_in_window")).toBe("ever_in_window");
-    expect(normalizeLabelMembershipMode("now")).toBe("now");
-    expect(normalizeLabelMembershipMode(undefined)).toBe("now");
-    expect(normalizeLabelMembershipMode("garbage")).toBe("now");
+  it("normalizes tag membership mode", () => {
+    expect(normalizeTagMembershipMode("ever_in_window")).toBe("ever_in_window");
+    expect(normalizeTagMembershipMode("now")).toBe("now");
+    expect(normalizeTagMembershipMode(undefined)).toBe("now");
+    expect(normalizeTagMembershipMode("garbage")).toBe("now");
   });
 
   it("detects window overlap with open intervals", () => {
-    const interval = (start: number, end: number | null): TimelineLabelMembershipInterval => ({
+    const interval = (start: number, end: number | null): TimelineTagMembershipInterval => ({
       issue_id: "x",
-      label: "l",
+      tag: "l",
       start,
       end,
       degraded: false,
@@ -150,10 +150,10 @@ describe("issue-predicate helpers", () => {
 
   it("recurses into compound predicates for residual detection", () => {
     expect(containsResidualPredicate({ type: "residual" })).toBe(true);
-    expect(containsResidualPredicate({ type: "label", name: "x" })).toBe(false);
+    expect(containsResidualPredicate({ type: "tag", name: "x" })).toBe(false);
     expect(containsResidualPredicate({
       type: "and",
-      predicates: [{ type: "label", name: "x" }, { type: "not", predicate: { type: "residual" } }],
+      predicates: [{ type: "tag", name: "x" }, { type: "not", predicate: { type: "residual" } }],
     })).toBe(true);
   });
 
@@ -172,7 +172,7 @@ describe("issue-predicate helpers", () => {
 });
 
 describe("evaluatePredicate", () => {
-  it("matches label membership by current labels", () => {
+  it("matches tag membership by current tags", () => {
     const context = makeContext({
       issues: [
         makeIssue("a", "feature", ["needs-review"]),
@@ -180,36 +180,36 @@ describe("evaluatePredicate", () => {
         makeIssue("c", "bug", ["needs-review"]),
       ],
     });
-    expect(evalIds({ type: "label", name: "needs-review" }, context).ids).toEqual(["a", "c"]);
+    expect(evalIds({ type: "tag", name: "needs-review" }, context).ids).toEqual(["a", "c"]);
   });
 
-  it("matches ever-in-window label membership from history", () => {
+  it("matches ever-in-window tag membership from history", () => {
     const issues = [makeIssue("a", "feature", []), makeIssue("b", "feature", [])];
     const context = makeContext({
       issues,
       window: { from: 100, to: 200 },
-      labelHistory: labelHistory({
+      tagHistory: tagHistory({
         "needs-review": [
-          { issue_id: "a", label: "needs-review", start: 150, end: 160, degraded: false },
-          { issue_id: "b", label: "needs-review", start: 300, end: null, degraded: false },
+          { issue_id: "a", tag: "needs-review", start: 150, end: 160, degraded: false },
+          { issue_id: "b", tag: "needs-review", start: 300, end: null, degraded: false },
         ],
       }),
     });
-    expect(evalIds({ type: "label", name: "needs-review", membership: "ever_in_window" }, context).ids)
+    expect(evalIds({ type: "tag", name: "needs-review", membership: "ever_in_window" }, context).ids)
       .toEqual(["a"]);
   });
 
-  it("honors labelMembershipModeOverride", () => {
+  it("honors tagMembershipModeOverride", () => {
     const issues = [makeIssue("a", "feature", ["needs-review"])];
     const context = makeContext({
       issues,
-      labelMembershipModeOverride: "now",
-      labelHistory: labelHistory({
-        "needs-review": [{ issue_id: "z", label: "needs-review", start: 0, end: null, degraded: false }],
+      tagMembershipModeOverride: "now",
+      tagHistory: tagHistory({
+        "needs-review": [{ issue_id: "z", tag: "needs-review", start: 0, end: null, degraded: false }],
       }),
     });
-    // override forces "now", so history ("z") is ignored and current labels ("a") win
-    expect(evalIds({ type: "label", name: "needs-review", membership: "ever_in_window" }, context).ids)
+    // override forces "now", so history ("z") is ignored and current tags ("a") win
+    expect(evalIds({ type: "tag", name: "needs-review", membership: "ever_in_window" }, context).ids)
       .toEqual(["a"]);
   });
 
@@ -241,7 +241,7 @@ describe("evaluatePredicate", () => {
       makeIssue("grand", "feature", ["parent:c"], "g"),
       makeIssue("loop", "feature", ["parent:g"], "l"),
     ];
-    // introduce a cycle: grand's parent label also points back through loop
+    // introduce a cycle: grand's parent tag also points back through loop
     issues[2] = makeIssue("grand", "feature", ["parent:c", "parent:l"], "g");
     const context = makeContext({
       issues,
@@ -275,17 +275,17 @@ describe("evaluatePredicate", () => {
     });
     expect(evalIds({
       type: "and",
-      predicates: [{ type: "kind", kind: "feature" }, { type: "label", name: "needs-review" }],
+      predicates: [{ type: "kind", kind: "feature" }, { type: "tag", name: "needs-review" }],
     }, context).ids).toEqual(["a"]);
 
     expect(evalIds({
       type: "or",
-      predicates: [{ type: "kind", kind: "umbrella" }, { type: "label", name: "needs-review" }],
+      predicates: [{ type: "kind", kind: "umbrella" }, { type: "tag", name: "needs-review" }],
     }, context).ids).toEqual(["a", "c"]);
 
     expect(evalIds({
       type: "not",
-      predicate: { type: "label", name: "needs-review" },
+      predicate: { type: "tag", name: "needs-review" },
     }, context).ids).toEqual(["b"]);
   });
 

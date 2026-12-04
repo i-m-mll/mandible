@@ -156,6 +156,7 @@ import {
   type DecisionSyntax, type IssueAccounting, type IssueAccountingRefusal,
 } from "./landed-issues.js";
 import { LedgerStore } from "./ledger/store.js";
+import { setTags } from "./tags/store.js";
 import {
   assertEvidenceMethod,
   localDefaultAttribution,
@@ -8904,7 +8905,7 @@ export class RequestQueue {
     const actions = hasPersistedActions ? persistedActions : this.legacyIssueCloseActions(request);
     // Delivery transitions stay staged while convergence is pending or failed;
     // `releaseWithheldClosures` applies them once the hooks converge. The other
-    // deferred actions (comments, worker status, labels) record what happened
+    // deferred actions (comments, worker status, tags) record what happened
     // and still run before convergence completes.
     const withheld: string[] = [];
     const supersededBy = this.convergenceForRequest(request.id).superseded_by;
@@ -9089,12 +9090,19 @@ export class RequestQueue {
         store.setWorkerStatus(issueId, value as LedgerStoredWorkerStatus, actor, "request_queue");
         break;
       }
-      case "label_add":
-        store.setLabel(issueId, stringPayload(action.payload, "label"), true, "request_queue", actor);
+      case "tag_add":
+      case "tag_rm": {
+        const tagged = setTags(
+          this.db,
+          { kind: "issue", id: issueId, project_id: target.project_id },
+          [stringPayload(action.payload, "tag")],
+          action.kind === "tag_add",
+          "request_queue",
+          actor,
+        );
+        if (!tagged.ok) throw new Error(`${action.kind} failed: ${JSON.stringify(tagged.error)}`);
         break;
-      case "label_rm":
-        store.setLabel(issueId, stringPayload(action.payload, "label"), false, "request_queue", actor);
-        break;
+      }
       case "checkpoint_add": {
         const checkpointId = this.actionEntityId("chk", action.id);
         if (!this.tableRowExists("ledger_issue_checkpoints", checkpointId)) {

@@ -17,7 +17,6 @@ const LEDGER_BACKUP_TABLES = [
   "interface_notes",
   "ledger_issue_checkpoints",
   "ledger_body_revisions",
-  "ledger_labels",
   "entity_tags",
   "tag_aliases",
   "ledger_issue_relationships",

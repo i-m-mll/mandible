@@ -108,7 +108,7 @@ describe("request check", () => {
 describe("request action", () => {
   const forms: Record<string, string[]> = {
     add: ["req1", "--kind", "comment_add", "--issue", "abc", "--body", "Hello"],
-    edit: ["req1", "act1", "--kind", "label_add", "--issue", "abc", "--label", "ready"],
+    edit: ["req1", "act1", "--kind", "tag_add", "--issue", "abc", "--tag", "ready"],
     rm: ["req1", "act1"],
   };
 

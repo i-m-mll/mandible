@@ -16,6 +16,7 @@ import type {
   StoredRequestActionKind,
 } from "./types.js";
 import { parseJsonObject } from "./row-coerce.js";
+import { parseTag, tagErrorMessage } from "./tags/tag.js";
 import { resolveId } from "./entity-refs.js";
 import { assertAcceptedReleaseAvailable } from '../scripts/accepted-release.mjs';
 
@@ -32,8 +33,8 @@ export const WITHHOLD_UNTIL_CONVERGED: Record<StoredRequestActionKind, boolean> 
   issue_close: true,
   issue_keep_open: true,
   worker_status_set: false,
-  label_add: false,
-  label_rm: false,
+  tag_add: false,
+  tag_rm: false,
   checkpoint_add: false,
   link_add: false,
   briefing_group_promote: true,
@@ -340,9 +341,14 @@ function normalizePayload(kind: RequestActionKind, payload: unknown): Record<str
       }
       return { value };
     }
-    case "label_add":
-    case "label_rm":
-      return { label: requireNonEmptyString(record.label, "label") };
+    case "tag_add":
+    case "tag_rm": {
+      rejectUnexpectedKeys(record, ["tag"], kind);
+      if (typeof record.tag !== "string") throw new RequestActionValidationError(`${kind} payload.tag is required`);
+      const parsed = parseTag(record.tag);
+      if (!parsed.ok) throw new RequestActionValidationError(tagErrorMessage(record.tag, parsed.error));
+      return { tag: parsed.value };
+    }
     case "checkpoint_add":
       if (!Object.prototype.hasOwnProperty.call(record, "payload")) {
         throw new RequestActionValidationError("checkpoint_add payload.payload is required");

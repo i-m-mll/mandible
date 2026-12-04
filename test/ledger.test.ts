@@ -245,7 +245,7 @@ describe("ledger store", () => {
     expect(broadcasts.filter((event) => event === "ledger:issue:closed")).toHaveLength(1);
   });
 
-  it("sets worker status and issue branches without metadata-label mirrors", () => {
+  it("sets worker status and issue branches without mirroring them into tags", () => {
     const project = createProject();
     const store = new LedgerStore(db);
     const issue = createIssue(store, project.project.id);
@@ -264,34 +264,13 @@ describe("ledger store", () => {
     expect(store.listIssueBranches(issue.id)).toMatchObject([
       { branch: "feature/demo", role: "primary" },
     ]);
-    expect(store.getIssueDetail(issue.id).labels
-      .filter((label) => label.deleted_at === null)
-      .map((label) => label.label))
-      .not.toEqual(expect.arrayContaining([
-        "mandible:status:blocked",
-        "mandible:branch:feature/demo",
-      ]));
+    expect(db.prepare("SELECT tag FROM entity_tags WHERE entity_id = ?").all(issue.id)).toEqual([]);
     expect(store.listEvents({ entity_type: "issue", entity_id: issue.id })
       .map((event) => event.event_type)).toEqual([
         "issue.created",
         "issue.worker_status.updated",
         "issue.branch.added",
       ]);
-  });
-
-  it("sets labels idempotently and records only state-changing events", () => {
-    const project = createProject();
-    const store = new LedgerStore(db);
-    const issue = createIssue(store, project.project.id);
-
-    expect(store.setLabel(issue.id, "umbrella", true, "mandible", SYSTEM_ACTOR).changed).toBe(true);
-    expect(store.setLabel(issue.id, "umbrella", true, "mandible", SYSTEM_ACTOR).changed).toBe(false);
-    expect(store.setLabel(issue.id, "umbrella", false, "mandible", SYSTEM_ACTOR).changed).toBe(true);
-
-    const events = store
-      .listEvents({ entity_type: "issue", entity_id: issue.id })
-      .filter((event) => event.event_type === "label.updated");
-    expect(events).toHaveLength(2);
   });
 
   it("parses explicit typed issue references only", () => {
