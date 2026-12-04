@@ -945,7 +945,7 @@ cmd_diff() {
   (( ${#refs[@]} == 2 )) || die "Usage: $(mandible_command_syntax artifact.diff)" 2
   require_tools
   local response
-  response="$(api_get "/api/artifacts/diff?a=$(urlencode "${refs[0]}")&b=$(urlencode "${refs[1]}")")" \
+  response="$(api_get "/api/artifacts/diff?a=$(urlencode "${refs[1]}")&b=$(urlencode "${refs[2]}")")" \
     || die "${RED}Failed to diff artifacts.${RESET}" 1
   if (( json )); then
     printf '%s\n' "$response" | jq .
