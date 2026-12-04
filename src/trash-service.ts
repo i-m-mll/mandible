@@ -855,12 +855,17 @@ async function sweepRemoving(repoRoot: string): Promise<void> {
   sweepStaged(await gitCommonDir(repoRoot), "trash");
 }
 
+function onDisk(worktree: GitWorktree | null): GitWorktree | null {
+  return worktree && fs.lstatSync(worktree.path, { throwIfNoEntry: false }) ? worktree : null;
+}
+
 /**
  * Remove the branch and its worktree. Renaming the worktree out of its path is
  * the commit point: until it succeeds nothing has changed, and a refusal before
  * the admin entry is gone puts the directory back. Git then removes only the
  * admin entry, since the path is missing, so no process writing into the tree
- * can leave it half removed.
+ * can leave it half removed. A registered worktree whose path is already
+ * missing has only its admin entry left to remove.
  */
 async function removeLocalBranch(
   repoRoot: string,
@@ -869,7 +874,15 @@ async function removeLocalBranch(
   originalOid: string,
   outcome: TrashCreateOutcome,
 ): Promise<void> {
-  if (!worktree) {
+  const present = onDisk(worktree);
+  if (!present) {
+    if (worktree) {
+      const removed = await runGit(repoRoot, ["worktree", "remove", "--force", worktree.path]);
+      if (removed.error || removed.status !== 0) {
+        throw refused(worktree.path, (removed.stderr || removed.error?.message || `git exited ${removed.status}`).trim(), outcome);
+      }
+      outcome.worktree_removed = true;
+    }
     await git(repoRoot, ["update-ref", "-d", `refs/heads/${branch}`, originalOid]);
     outcome.branch_removed = true;
     return;
@@ -877,19 +890,19 @@ async function removeLocalBranch(
   await withStagedRemoval(await gitCommonDir(repoRoot), "trash", async (staged) => {
     try {
       fs.mkdirSync(path.dirname(staged), { recursive: true });
-      fs.renameSync(worktree.path, staged);
+      fs.renameSync(present.path, staged);
     } catch (error) {
-      throw refused(worktree.path, errorText(error), outcome);
+      throw refused(present.path, errorText(error), outcome);
     }
-    const removed = await runGit(repoRoot, ["worktree", "remove", "--force", worktree.path]);
+    const removed = await runGit(repoRoot, ["worktree", "remove", "--force", present.path]);
     if (removed.error || removed.status !== 0) {
       const cause = (removed.stderr || removed.error?.message || `git exited ${removed.status}`).trim();
       try {
-        fs.renameSync(staged, worktree.path);
+        fs.renameSync(staged, present.path);
       } catch (error) {
-        throw new Error(`cannot move worktree ${worktree.path} back from ${staged}: ${errorText(error)}; git worktree remove failed: ${cause}`);
+        throw new Error(`cannot move worktree ${present.path} back from ${staged}: ${errorText(error)}; git worktree remove failed: ${cause}`);
       }
-      throw refused(worktree.path, cause, outcome);
+      throw refused(present.path, cause, outcome);
     }
     outcome.worktree_removed = true;
     await git(repoRoot, ["update-ref", "-d", `refs/heads/${branch}`, originalOid]);
@@ -931,8 +944,60 @@ async function trashBranchNow(db: Db, input: TrashCreateInput, now: number, proj
     throw new TrashServiceError("retention_days must be an integer between 1 and 3650", "invalid_retention");
   }
 
-  const checkout = await chooseCheckout(project, input.branch.trim(), input.checkout_root);
+  const branch = input.branch.trim();
+  const unfinished = unfinishedEntry(db, project.id, branch, input.checkout_root);
+  const checkout = unfinished ? entryCheckout(project, unfinished) : await chooseCheckout(project, branch, input.checkout_root);
   return withRepoMaintenancePaused(checkout.root, () => trashInCheckout(db, input, now, retentionDays, project, checkout));
+}
+
+/**
+ * The entry of a removal that was recorded but not finished. Every removal
+ * inserts its entry as `remove_failed` before anything is removed and makes it
+ * `active` when the removal completes, so at most one exists per branch.
+ */
+function unfinishedEntry(db: Db, projectId: string, branch: string, checkoutRoot?: string): TrashEntry | null {
+  const rows = db.prepare(
+    `${SELECT_ENTRY}
+      WHERE t.project_id = ? AND t.branch = ? AND t.state = 'remove_failed'
+      ORDER BY t.created_at, t.id`,
+  ).all(projectId, branch) as TrashRow[];
+  return rows.map(mapRow)
+    .find((entry) => !checkoutRoot || path.resolve(entry.repo_root) === path.resolve(checkoutRoot)) ?? null;
+}
+
+function entryCheckout(project: RegistryProject, entry: TrashEntry): RegistryCheckout {
+  const checkout = project.checkouts.find((candidate) => candidate.id === entry.checkout_id);
+  if (!checkout || path.resolve(checkout.root) !== path.resolve(entry.repo_root)) {
+    throw new TrashServiceError("canonical checkout is missing or changed", "checkout_mismatch", 409, { id: entry.id });
+  }
+  return checkout;
+}
+
+/**
+ * Run `operation` with the branch's preview released and its lifecycle lock
+ * held, so no preview of the branch runs while its worktree is removed.
+ */
+async function withBranchReleased<T>(
+  db: Db,
+  branch: string,
+  checkoutRoot: string,
+  inferred: boolean,
+  operation: () => Promise<T>,
+): Promise<T> {
+  await releaseBranchPreview(db, branch, checkoutRoot, inferred);
+  let entered = false;
+  try {
+    return await withPreviewLifecycle(branch, async () => {
+      entered = true;
+      if (previewServesBranch(peekPreview(previewPaths(branch).root), branch, checkoutRoot)) {
+        throw new TrashServiceError("a preview of the branch was launched during its removal", "preview_unsettled", 409);
+      }
+      return operation();
+    });
+  } catch (error) {
+    if (entered) throw error;
+    throw new TrashServiceError(`the lock of its preview could not be taken: ${errorText(error)}`, "preview_unsettled", 409);
+  }
 }
 
 async function trashInCheckout(
@@ -944,21 +1009,17 @@ async function trashInCheckout(
   checkout: RegistryCheckout,
 ): Promise<TrashRemoval> {
   await sweepRemoving(checkout.root);
-  const { branch } = await planRemoval(db, input, project, checkout);
-  await releaseBranchPreview(db, branch, checkout.root, input.inferred === true);
-  let entered = false;
-  try {
-    return await withPreviewLifecycle(branch, async () => {
-      entered = true;
-      if (previewServesBranch(peekPreview(previewPaths(branch).root), branch, checkout.root)) {
-        throw new TrashServiceError("a preview of the branch was launched during its removal", "preview_unsettled", 409);
-      }
-      return removePlanned(db, input, now, retentionDays, project, checkout, await planRemoval(db, input, project, checkout));
-    });
-  } catch (error) {
-    if (entered) throw error;
-    throw new TrashServiceError(`the lock of its preview could not be taken: ${errorText(error)}`, "preview_unsettled", 409);
-  }
+  const branch = input.branch.trim();
+  if (!unfinishedEntry(db, project.id, branch, checkout.root)) await planRemoval(db, input, project, checkout);
+  const actor = input.actor?.trim() || "mandible";
+  return withBranchReleased(db, branch, checkout.root, input.inferred === true, async () => {
+    const unfinished = unfinishedEntry(db, project.id, branch, checkout.root);
+    if (unfinished) {
+      const resumed = await resumeEntry(db, unfinished, now, actor);
+      if (resumed.result === "finished") return { result: "trashed", entry: resumed.entry, outcome: resumed.outcome };
+    }
+    return removePlanned(db, input, now, retentionDays, project, checkout, await planRemoval(db, input, project, checkout));
+  });
 }
 
 type RemovalPlan = { branch: string; originalOid: string; evidence: TrashCreateOutcome["merge_evidence"]; worktree: GitWorktree | null };
@@ -987,26 +1048,35 @@ async function planRemoval(db: Db, input: TrashCreateInput, project: RegistryPro
       409,
     );
   }
-  if (worktree && !fs.existsSync(worktree.path)) {
-    throw new TrashServiceError(
-      `registered worktree path is missing: ${worktree.path}`,
-      "worktree_missing",
-      409,
-      { worktree_path: worktree.path },
-    );
-  }
-  const active = db.prepare(
+  const live = db.prepare(
     `SELECT id FROM trash_entries
       WHERE project_id = ? AND branch = ?
-        AND state IN ('active','remove_failed','restore_failed','gc_failed')
+        AND state IN ('active','restore_failed','gc_failed')
       LIMIT 1`,
   ).get(project.id, branch) as { id: string } | undefined;
-  if (active) {
+  if (live) {
     throw new TrashServiceError("branch already has a live trash entry", "trash_exists", 409, {
-      id: active.id,
+      id: live.id,
     });
   }
   return { branch, originalOid, evidence, worktree };
+}
+
+/**
+ * Record a completed removal: the units it abandons, its outcome, `active`, and
+ * an expiry counted from now, when the bytes went.
+ */
+function finishEntry(db: Db, entry: Pick<TrashEntry, "id" | "project_id" | "branch" | "reason" | "actor" | "retention_days">, outcome: TrashCreateOutcome, now: number): void {
+  db.transaction(() => {
+    outcome.abandoned_units = abandonBranchUnits(
+      db, entry.project_id, entry.branch, entry.reason, `trash entry ${entry.id} (${entry.reason}) by ${entry.actor}`,
+    );
+    db.prepare(
+      `UPDATE trash_entries
+          SET state = 'active', last_error = NULL, outcome_json = ?, expires_at = ?
+        WHERE id = ? AND state = 'remove_failed'`,
+    ).run(JSON.stringify(outcome), now + entry.retention_days * 86_400_000, entry.id);
+  })();
 }
 
 async function removePlanned(
@@ -1019,8 +1089,9 @@ async function removePlanned(
   { branch, originalOid, evidence, worktree }: RemovalPlan,
 ): Promise<TrashRemoval> {
   const id = randomUUID();
-  const ignoredPlan = worktree ? await planIgnored(checkout.root, worktree.path) : null;
-  const captured = worktree ? await captureWorktreeTree(worktree.path, originalOid, id) : null;
+  const present = onDisk(worktree);
+  const ignoredPlan = present ? await planIgnored(checkout.root, present.path) : null;
+  const captured = present ? await captureWorktreeTree(present.path, originalOid, id) : null;
   const outcome: TrashCreateOutcome = {
     worktree_removed: false,
     branch_removed: false,
@@ -1048,13 +1119,13 @@ async function removePlanned(
   }
 
   const snapshotRef = `refs/mandible/trash/${id}`;
-  const snapshotOid = worktree && captured?.dirty
-    ? await git(worktree.path, ["commit-tree", captured.tree, "-p", originalOid], {
+  const snapshotOid = present && captured?.dirty
+    ? await git(present.path, ["commit-tree", captured.tree, "-p", originalOid], {
       env: TRASH_IDENTITY,
       input: `Mandible trash snapshot for ${branch}\n`,
     })
     : originalOid;
-  const ignoredOid = worktree && ignoredPlan ? await captureIgnored(worktree.path, ignoredPlan.kept, id) : null;
+  const ignoredOid = present && ignoredPlan ? await captureIgnored(present.path, ignoredPlan.kept, id) : null;
   const ignoredRef = ignoredOid ? ignoredCustodyRef(id) : null;
   if (ignoredPlan) outcome.ignored = ignoredCustody(ignoredPlan, ignoredRef, ignoredOid);
   await git(checkout.root, ["update-ref", snapshotRef, snapshotOid, "0".repeat(40)]);
@@ -1073,7 +1144,6 @@ async function removePlanned(
     }
   }
   const issueRefs = linkedIssueRefs(db, project.id, branch, input.issue_refs ?? []);
-  const expiresAt = now + retentionDays * 86_400_000;
   try {
     db.prepare(
       `INSERT INTO trash_entries (
@@ -1083,7 +1153,7 @@ async function removePlanned(
        ) VALUES (
          @id, @project_id, @checkout_id, @repo_root, @branch, @issue_refs_json,
          @reason, @actor, @snapshot_ref, @snapshot_oid, @original_oid,
-         @retention_policy, @retention_days, 'active', @created_at, @expires_at, @outcome_json
+         @retention_policy, @retention_days, 'remove_failed', @created_at, @expires_at, @outcome_json
        )`,
     ).run({
       id,
@@ -1100,7 +1170,7 @@ async function removePlanned(
       retention_policy: TRASH_RETENTION_POLICY,
       retention_days: retentionDays,
       created_at: now,
-      expires_at: expiresAt,
+      expires_at: now + retentionDays * 86_400_000,
       outcome_json: JSON.stringify(outcome),
     });
   } catch (error) {
@@ -1110,12 +1180,7 @@ async function removePlanned(
 
   try {
     await removeLocalBranch(checkout.root, worktree, branch, originalOid, outcome);
-    db.transaction(() => {
-      outcome.abandoned_units = abandonBranchUnits(
-        db, project.id, branch, input.reason, `trash entry ${id} (${input.reason}) by ${actor}`,
-      );
-      db.prepare("UPDATE trash_entries SET outcome_json = ? WHERE id = ?").run(JSON.stringify(outcome), id);
-    })();
+    finishEntry(db, { id, project_id: project.id, branch, reason: input.reason, actor, retention_days: retentionDays }, outcome, now);
   } catch (error) {
     if (error instanceof TrashServiceError && error.code === "removal_refused") {
       db.prepare("DELETE FROM trash_entries WHERE id = ?").run(id);
@@ -1145,6 +1210,150 @@ async function removePlanned(
   }
 
   return { result: "trashed", entry: getEntry(db, id), outcome };
+}
+
+/** How resuming an unfinished removal ended. */
+export type TrashResume =
+  | { result: "finished"; entry: TrashEntry; outcome: TrashCreateOutcome }
+  | { result: "cancelled"; entry: TrashEntry; cause: TrashCancelCause };
+
+/** Why an unfinished removal was cancelled rather than finished: something its snapshot lacks would be removed. */
+export type TrashCancelCause = "branch_moved" | "worktree_changed";
+
+/** Work in a worktree that the entry's snapshot and ignored custody do not hold. */
+interface UncustodiedWork {
+  tracked: string[];
+  ignored: string[];
+}
+
+function diffPaths(raw: string): Array<{ status: string; path: string }> {
+  const fields = raw.split("\0");
+  const records: Array<{ status: string; path: string }> = [];
+  for (let index = 0; index + 1 < fields.length; index += 2) {
+    if (fields[index]) records.push({ status: fields[index], path: fields[index + 1] });
+  }
+  return records;
+}
+
+async function ignoredCustodyFiles(entry: TrashEntry): Promise<Map<string, { mode: string; oid: string }>> {
+  const custody = recordedIgnoredCustody(entry);
+  if (!custody) return new Map();
+  const probe = await probeExactRef(entry.repo_root, custody.ref);
+  if (probe.status !== "present" || probe.oid !== custody.oid) {
+    throw new TrashServiceError(
+      "ignored-file custody ref is missing or no longer matches its record",
+      "ignored_custody_mismatch",
+      409,
+      { ref: custody.ref },
+    );
+  }
+  const files = new Map<string, { mode: string; oid: string }>();
+  for (const record of (await git(entry.repo_root, ["ls-tree", "-r", "-z", custody.oid])).split("\0").filter(Boolean)) {
+    const match = record.match(/^(\d+) blob ([0-9a-f]+)\t([\s\S]+)$/);
+    if (match) files.set(match[3], { mode: match[1], oid: match[2] });
+  }
+  return files;
+}
+
+/**
+ * What a worktree holds that the entry's custody does not: a path added or
+ * changed relative to the snapshot, or a kept ignored file whose bytes or mode
+ * are not in the ignored custody. Paths only missing are what an interrupted
+ * delete leaves, and are not work.
+ */
+async function uncustodiedWork(entry: TrashEntry, worktreePath: string): Promise<UncustodiedWork> {
+  const captured = await captureWorktreeTree(worktreePath, entry.original_oid, `${entry.id}-resume`);
+  const snapshotTree = await git(entry.repo_root, ["rev-parse", `${entry.snapshot_oid}^{tree}`]);
+  const tracked = captured.tree === snapshotTree
+    ? []
+    : diffPaths(await git(entry.repo_root, ["diff-tree", "-r", "-z", "--no-renames", "--name-status", snapshotTree, captured.tree]))
+      .filter((record) => record.status !== "D").map((record) => record.path);
+  const { kept } = await planIgnored(entry.repo_root, worktreePath);
+  const custody = await ignoredCustodyFiles(entry);
+  const oids = kept.length === 0 ? [] : (await git(worktreePath, ["hash-object", "--no-filters", "--stdin-paths"], {
+    input: `${kept.map((file) => file.path).join("\n")}\n`,
+  })).split("\n");
+  const ignored = kept.filter((file, index) => {
+    const held = custody.get(file.path);
+    return !held || held.oid !== oids[index] || held.mode !== (file.executable ? "100755" : "100644");
+  }).map((file) => file.path);
+  return { tracked, ignored };
+}
+
+function cancelEntry(db: Db, entry: TrashEntry, now: number, actor: string, cause: TrashCancelCause, detail: Record<string, unknown>): TrashResume {
+  db.prepare(
+    `UPDATE trash_entries
+        SET state = 'restored', restored_at = ?, last_error = NULL, outcome_json = ?
+      WHERE id = ? AND state = 'remove_failed'`,
+  ).run(now, JSON.stringify({ ...entry.outcome, cancelled: { cause, by: actor, ...detail } }), entry.id);
+  return { result: "cancelled", entry: getEntry(db, entry.id), cause };
+}
+
+/**
+ * Finish or cancel an unfinished removal from what Git shows now. The branch
+ * ref is deleted only at the recorded commit, and a worktree is removed only
+ * when everything in it is held by the entry's snapshot or ignored custody, or
+ * is ignored and rebuildable. Otherwise the entry is cancelled: it becomes
+ * `restored` and its refs stay until it expires. A failure leaves it unfinished
+ * with `last_error`.
+ */
+async function resumeEntry(db: Db, entry: TrashEntry, now: number, actor: string): Promise<TrashResume> {
+  const recorded = entry.outcome as Partial<TrashCreateOutcome>;
+  const outcome: TrashCreateOutcome = {
+    worktree_removed: false,
+    branch_removed: false,
+    worktree_path: recorded.worktree_path ?? null,
+    merge_evidence: recorded.merge_evidence ?? null,
+    ignored: recorded.ignored ?? NO_WORKTREE_IGNORED,
+    abandoned_units: [],
+  };
+  try {
+    if (!fs.existsSync(entry.repo_root)) {
+      throw new TrashServiceError("registered checkout is missing", "checkout_missing", 404);
+    }
+    const liveOid = await branchOid(entry.repo_root, entry.branch);
+    const worktree = (await parseWorktrees(entry.repo_root)).find((candidate) => candidate.branch === entry.branch) ?? null;
+    if (liveOid && liveOid !== entry.original_oid) {
+      return cancelEntry(db, entry, now, actor, "branch_moved", { branch_oid: liveOid });
+    }
+    if (liveOid) {
+      const present = onDisk(worktree);
+      if (present) {
+        const work = await uncustodiedWork(entry, present.path);
+        if (work.tracked.length > 0 || work.ignored.length > 0) {
+          return cancelEntry(db, entry, now, actor, "worktree_changed", {
+            worktree_path: present.path,
+            tracked: work.tracked.slice(0, IGNORED_PATH_REPORT_LIMIT),
+            ignored: work.ignored.slice(0, IGNORED_PATH_REPORT_LIMIT),
+          });
+        }
+      }
+      await removeLocalBranch(entry.repo_root, worktree, entry.branch, entry.original_oid, outcome);
+      outcome.worktree_removed = true;
+    } else {
+      outcome.branch_removed = true;
+      outcome.worktree_removed = worktree === null;
+    }
+    finishEntry(db, { ...entry, actor }, outcome, now);
+    return { result: "finished", entry: getEntry(db, entry.id), outcome };
+  } catch (error) {
+    db.prepare("UPDATE trash_entries SET last_error = ? WHERE id = ? AND state = 'remove_failed'").run(errorText(error), entry.id);
+    throw error;
+  }
+}
+
+/**
+ * Resume one unfinished removal as an inferred removal: a preview in use on
+ * the branch holds it. A cancel leaves the branch and worktree as they are.
+ */
+async function resumeUnfinished(db: Db, entry: TrashEntry, now: number, actor: string): Promise<TrashResume | null> {
+  return serializedInProject(entry.project_id, () => withRepoMaintenancePaused(
+    entry.repo_root,
+    () => withBranchReleased(db, entry.branch, entry.repo_root, true, async () => {
+      const current = getEntry(db, entry.id);
+      return current.state === "remove_failed" ? resumeEntry(db, current, now, actor) : null;
+    }),
+  ));
 }
 
 export type TrashRestoreResult = { entry: TrashEntry; branch: string; worktree_path: string | null };
@@ -1335,6 +1544,12 @@ export interface TrashGcOutcome {
   error?: string;
 }
 
+export interface TrashResumeOutcome {
+  id: string;
+  status: TrashResume["result"] | "failed";
+  error?: string;
+}
+
 type ExactRefProbe =
   | { status: "present"; oid: string }
   | { status: "absent" }
@@ -1361,14 +1576,16 @@ async function probeExactRef(repoRoot: string, ref: string): Promise<ExactRefPro
     : { status: "unknown", error: "exact ref probe returned no object id" };
 }
 
-type TrashGcResult = { outcomes: TrashGcOutcome[]; expired: number; failed: number };
+type TrashGcResult = { resumed: TrashResumeOutcome[]; outcomes: TrashGcOutcome[]; expired: number; failed: number };
 
 let gcInFlight: Promise<TrashGcResult> | null = null;
 
 /**
- * Expire due trash entries. Git runs off the event loop, so the hourly timer
- * never blocks the daemon; a call while a pass runs joins that pass. An entry
- * whose state changes while its Git reads run is left for the next pass.
+ * Resume every unfinished removal, then expire due trash entries. An
+ * unfinished entry is never expired. Git runs off the event loop, so the
+ * hourly timer never blocks the daemon; a call while a pass runs joins that
+ * pass. An entry whose state changes while its Git reads run is left for the
+ * next pass.
  */
 export function gcTrashEntries(
   db: Db,
@@ -1395,11 +1612,23 @@ async function expireDueTrashEntries(
     }
   }
   const now = options.now ?? Date.now();
+  const actor = options.actor?.trim() || "mandible";
+  const resumed: TrashResumeOutcome[] = [];
+  const unfinished = (db.prepare(`${SELECT_ENTRY} WHERE t.state = 'remove_failed' ORDER BY t.created_at, t.id`).all() as TrashRow[]).map(mapRow);
+  for (const entry of unfinished) {
+    try {
+      const resume = await resumeUnfinished(db, entry, now, actor);
+      if (resume) resumed.push({ id: entry.id, status: resume.result });
+    } catch (error) {
+      resumed.push({ id: entry.id, status: "failed", error: errorText(error) });
+      getDaemonLogger()("warn", "trash_resume_failed", { subsystem: "trash", id: entry.id, branch: entry.branch, error: errorText(error) });
+    }
+  }
   const limit = Math.min(Math.max(Math.trunc(options.limit ?? 100), 1), 1000);
   const rows = db.prepare(
     `${SELECT_ENTRY}
       WHERE t.expires_at <= ?
-        AND t.state IN ('active','remove_failed','restored','restore_failed','gc_pending','gc_failed')
+        AND t.state IN ('active','restored','restore_failed','gc_pending','gc_failed')
       ORDER BY t.expires_at, t.id
       LIMIT ?`,
   ).all(now, limit) as TrashRow[];
@@ -1410,7 +1639,7 @@ async function expireDueTrashEntries(
     if (outcome) outcomes.push(outcome);
   }
   const expired = outcomes.filter((outcome) => outcome.status === "expired").length;
-  return { outcomes, expired, failed: outcomes.length - expired };
+  return { resumed, outcomes, expired, failed: outcomes.length - expired };
 }
 
 /** Expire one due entry; null when its state changed while its Git reads ran. */
@@ -1436,23 +1665,19 @@ async function expireEntry(
         409,
       );
     }
-    if (probe.status === "absent" && entry.state !== "gc_pending") {
-      throw new TrashServiceError("trash snapshot ref is missing", "snapshot_missing", 404);
-    }
     if (probe.status === "absent") {
-      if (entry.state === "gc_pending") {
-        await deleteIgnoredRef(entry.repo_root, entry.id);
-        db.prepare(
-          `UPDATE trash_entries
-              SET state = 'expired', expired_at = ?, last_error = NULL, outcome_json = ?
-            WHERE id = ? AND state = 'gc_pending'`,
-        ).run(now, JSON.stringify({
-          gc_actor: options.actor?.trim() || "mandible",
-          replayed_pending: true,
-        }), entry.id);
-        return { id: entry.id, status: "expired" };
-      }
-    } else if (probe.oid !== entry.snapshot_oid) {
+      await deleteIgnoredRef(entry.repo_root, entry.id);
+      db.prepare(
+        `UPDATE trash_entries
+            SET state = 'expired', expired_at = ?, last_error = NULL, outcome_json = ?
+          WHERE id = ? AND state = ?`,
+      ).run(now, JSON.stringify({
+        gc_actor: options.actor?.trim() || "mandible",
+        ...(entry.state === "gc_pending" ? { replayed_pending: true } : { snapshot_missing: true }),
+      }), entry.id, entry.state);
+      return { id: entry.id, status: "expired" };
+    }
+    if (probe.oid !== entry.snapshot_oid) {
       throw new TrashServiceError("trash snapshot ref no longer matches its record", "snapshot_mismatch", 409);
     }
     if (entry.state !== "gc_pending") {
@@ -1500,9 +1725,10 @@ export function startTrashGcScheduler(
   const run = async () => {
     try {
       const result = await gcTrashEntries(db, { actor: "mandible-daemon" });
-      if (result.outcomes.length > 0) {
+      if (result.outcomes.length > 0 || result.resumed.length > 0) {
         log(result.failed > 0 ? "warn" : "info", "trash_gc_completed", {
           subsystem: "trash",
+          resumed: result.resumed,
           expired: result.expired,
           failed: result.failed,
           failures: result.outcomes.filter((outcome) => outcome.status === "failed"),

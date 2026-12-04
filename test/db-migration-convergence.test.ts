@@ -40,7 +40,7 @@ import {
 import { startDaemon } from "../src/index.js";
 import { checkHealth } from "../src/lifecycle.js";
 import { readLedgerChangeFeed } from "../src/ledger/change-feed.js";
-import { addProject } from "../src/ledger/project-registry.js";
+import { addOrUpdateCheckout, addProject } from "../src/ledger/project-registry.js";
 import { searchLedgerIssues } from "../src/ledger/issue-search.js";
 import { signedCommitObject } from "../src/commit-object.js";
 import { verifyReviewSubmission } from "../src/feedback/review-attestation.js";
@@ -176,6 +176,38 @@ describe("v277-v278 request names", () => {
         { key: "request.retain_finalized_selection", value: "true" },
         { key: "request_hooks.path", value: "/usr/bin:/bin" },
       ]);
+    } finally {
+      db.close();
+    }
+  });
+});
+
+describe("v279 unfinished trash removals", () => {
+  it("marks unfinished only the active entries whose branch removal never completed", () => {
+    const db = migrateFixtureThrough(278);
+    try {
+      addProject(db, { project_key: "alpha" }, 1);
+      const checkout = addOrUpdateCheckout(db, "alpha", { root: "/repo", name: "repo", default_branch: "main" }, 2).checkout;
+      const insert = db.prepare(
+        `INSERT INTO trash_entries (id, project_id, checkout_id, repo_root, branch, reason, actor, snapshot_ref, snapshot_oid,
+           original_oid, retention_days, state, created_at, expires_at, outcome_json)
+         VALUES (?, ?, ?, '/repo', ?, 'merged', 'test', ?, 'oid', 'oid', 30, ?, 1, 2, ?)`,
+      );
+      const rows: Array<[id: string, state: string, outcome: Record<string, unknown>]> = [
+        ["stranded", "active", { worktree_removed: false, branch_removed: false }],
+        ["no-outcome", "active", {}],
+        ["removed", "active", { worktree_removed: true, branch_removed: true }],
+        ["restored", "restored", { branch_removed: false }],
+        ["failed", "remove_failed", { branch_removed: false }],
+      ];
+      for (const [id, state, outcome] of rows) {
+        insert.run(id, checkout.project_id, checkout.id, `feature/${id}`, `refs/mandible/trash/${id}`, state, JSON.stringify(outcome));
+      }
+      migrate(db);
+      expect(Object.fromEntries((db.prepare("SELECT id, state FROM trash_entries").all() as Array<{ id: string; state: string }>)
+        .map(({ id, state }) => [id, state]))).toEqual({
+        stranded: "remove_failed", "no-outcome": "remove_failed", removed: "active", restored: "restored", failed: "remove_failed",
+      });
     } finally {
       db.close();
     }

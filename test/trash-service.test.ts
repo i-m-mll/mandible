@@ -28,6 +28,7 @@ import { launchPreview } from "./helpers/preview-fixture.js";
 import { expectPrivatePaths } from "./helpers/private-paths.js";
 import { testRuntimeRoot } from "./helpers/runtime-isolation.js";
 import { previewPaths } from "../scripts/preview-custody.mjs";
+import { withPreview } from "../scripts/preview-discard.mjs";
 
 function git(cwd: string, args: string[]): string {
   const result = spawnSync("git", args, {
@@ -348,7 +349,7 @@ describe.sequential("trash custody", () => {
     expect(listed.body).toMatchObject({ entries: [{ branch: "feature/trash" }] });
   });
 
-  it("expires only an exact matching immutable ref and reports missing refs", async () => {
+  it("expires an entry whose snapshot ref is gone, and fails one whose ref points elsewhere", async () => {
     const created = await createTrashEntry(db, {
       project: "trash-test",
       branch: "feature/trash",
@@ -356,10 +357,17 @@ describe.sequential("trash custody", () => {
       retention_days: 1,
     }, 1_000);
     git(repoRoot, ["update-ref", "-d", created.entry.snapshot_ref, created.entry.snapshot_oid]);
+    git(repoRoot, ["branch", "feature/moved-ref", "main"]);
+    const moved = await createTrashEntry(db, {
+      project: "trash-test", branch: "feature/moved-ref", reason: "merged", retention_days: 1,
+    }, 1_000);
+    const elsewhere = git(repoRoot, ["commit-tree", "-m", "elsewhere", `${moved.entry.snapshot_oid}^{tree}`]);
+    git(repoRoot, ["update-ref", moved.entry.snapshot_ref, elsewhere]);
 
-    const failed = await gcTrashEntries(db, { now: 86_401_001 });
-    expect(failed).toMatchObject({ expired: 0, failed: 1 });
-    expect(failed.outcomes[0]).toMatchObject({ id: created.entry.id, status: "failed" });
+    expect(await gcTrashEntries(db, { now: 86_401_001 })).toMatchObject({ expired: 1, failed: 1 });
+    const states = Object.fromEntries((await listTrashEntries(db)).map(({ id, state }) => [id, state]));
+    expect(states).toEqual({ [created.entry.id]: "expired", [moved.entry.id]: "gc_failed" });
+    expect(git(repoRoot, ["rev-parse", moved.entry.snapshot_ref])).toBe(elsewhere);
   });
 
   it("fails closed on protected branches, path-derived project ids, and restore collisions", async () => {
@@ -841,6 +849,215 @@ describe.sequential("trash custody", () => {
     expect(git(repoRoot, ["show-ref", "--verify", created.entry.snapshot_ref])).toContain(
       created.entry.snapshot_oid,
     );
+  });
+
+  describe("an interrupted removal", () => {
+    type Step = "inserted" | "staged" | "admin_removed" | "ref_deleted";
+    const input: TrashCreateInput = { project: "trash-test", branch: "feature/trash", reason: "manual" };
+
+    /** Freeze the repository and the trash ledger as a daemon killed at this instant leaves them. */
+    function freeze(): () => Promise<void> {
+      const frozen = path.join(tempDir, "frozen");
+      fs.cpSync(repoRoot, frozen, { recursive: true, verbatimSymlinks: true });
+      const rows = db.prepare("SELECT * FROM trash_entries").all() as Array<Record<string, unknown>>;
+      return async () => {
+        await stagedDeletionsSettled();
+        fs.rmSync(repoRoot, { recursive: true, force: true });
+        fs.renameSync(frozen, repoRoot);
+        db.prepare("DELETE FROM trash_entries").run();
+        for (const row of rows) {
+          const columns = Object.keys(row);
+          db.prepare(`INSERT INTO trash_entries (${columns.join(", ")}) VALUES (${columns.map(() => "?").join(", ")})`)
+            .run(...columns.map((column) => row[column]));
+        }
+      };
+    }
+
+    /** Run a removal and stop it at `step`, leaving what a daemon that died there leaves. */
+    async function interrupt(step: Step, request: TrashCreateInput = input, now = 1_000): Promise<void> {
+      if (step === "inserted" || step === "staged") {
+        const rename = fs.renameSync;
+        let thaw: (() => Promise<void>) | null = null;
+        const spy = vi.spyOn(fs, "renameSync").mockImplementation((from, to) => {
+          if (thaw || path.resolve(String(from)) !== fs.realpathSync(featureWorktree)) return rename(from, to);
+          if (step === "staged") rename(from, to);
+          thaw = freeze();
+          throw new Error("daemon killed");
+        });
+        await trashBranch(db, request, now).catch(() => null);
+        spy.mockRestore();
+        await thaw!();
+        return;
+      }
+      if (step === "admin_removed") {
+        const hooks = path.join(tempDir, "hooks");
+        fs.mkdirSync(hooks, { recursive: true });
+        fs.writeFileSync(path.join(hooks, "reference-transaction"),
+          `#!/bin/sh\n[ "$1" = prepared ] && grep -q " refs/heads/${request.branch}$" && exit 1\nexit 0\n`, { mode: 0o755 });
+        git(repoRoot, ["config", "core.hooksPath", hooks]);
+        await expect(trashBranch(db, request, now)).rejects.toMatchObject({ code: "remove_failed" });
+        git(repoRoot, ["config", "--unset", "core.hooksPath"]);
+        return;
+      }
+      db.exec(`CREATE TRIGGER interrupt_finish BEFORE UPDATE OF state ON trash_entries
+        WHEN NEW.state = 'active' BEGIN SELECT RAISE(ABORT, 'daemon killed'); END`);
+      await expect(trashBranch(db, request, now)).rejects.toMatchObject({ code: "remove_failed" });
+      db.exec("DROP TRIGGER interrupt_finish");
+    }
+
+    function entries(): Array<{ id: string; state: string }> {
+      return db.prepare("SELECT id, state FROM trash_entries ORDER BY created_at, id").all() as Array<{ id: string; state: string }>;
+    }
+
+    function refPresent(ref: string): boolean {
+      return spawnSync("git", ["rev-parse", "--verify", "--quiet", ref], { cwd: repoRoot }).status === 0;
+    }
+
+    /** A worktree with a tracked change, an untracked file and a kept ignored file; returns its files. */
+    function dirtyWorktree(): Record<string, string> {
+      fs.appendFileSync(path.join(repoRoot, ".git", "info", "exclude"), ".env\n*.local\n");
+      const files = { "tracked.txt": "dirty tracked\n", "untracked.txt": "untracked\n", ".env": "SECRET=1\n" };
+      for (const [name, content] of Object.entries(files)) fs.writeFileSync(path.join(featureWorktree, name), content);
+      return files;
+    }
+
+    function filesAt(root: string, names: string[]): Record<string, string | null> {
+      return Object.fromEntries(names.map((name) => {
+        const file = path.join(root, name);
+        return [name, fs.existsSync(file) ? fs.readFileSync(file, "utf8") : null];
+      }));
+    }
+
+    async function expectRestores(id: string, files: Record<string, string>): Promise<void> {
+      const restoredPath = path.join(repoRoot, "worktrees", "feature-restored");
+      await restoreTrashEntry(db, id, { worktree_path: restoredPath }, 6_000);
+      expect(filesAt(restoredPath, Object.keys(files))).toEqual(files);
+    }
+
+    it.each<Step>(["inserted", "staged", "admin_removed", "ref_deleted"])(
+      "is finished by the next removal after it stopped at %s, and restores what the worktree held",
+      async (step) => {
+        const files = dirtyWorktree();
+        await interrupt(step);
+        const [unfinished] = entries();
+        expect(entries()).toEqual([{ id: unfinished.id, state: "remove_failed" }]);
+
+        const resumed = await trashBranch(db, input, 5_000);
+        expect(resumed).toMatchObject({ result: "trashed", entry: { id: unfinished.id, state: "active", expires_at: 5_000 + 30 * 86_400_000 } });
+        expect(resumed.outcome).toMatchObject({ branch_removed: true, worktree_removed: true });
+        expect(entries()).toEqual([{ id: unfinished.id, state: "active" }]);
+        expect([branchPresent("feature/trash"), fs.existsSync(featureWorktree)]).toEqual([false, false]);
+        expect(git(repoRoot, ["worktree", "list", "--porcelain"])).not.toContain("feature-trash");
+        await expectRestores(unfinished.id, files);
+      },
+    );
+
+    it("removes a proven-merged branch whose removal stopped after its worktree was staged", async () => {
+      landFeatureCommit();
+      const merged: TrashCreateInput = { ...input, reason: "merged", merged_into: "main" };
+      await interrupt("staged", merged);
+      expect([branchPresent("feature/trash"), fs.existsSync(featureWorktree), entries()]).toEqual([true, false, []]);
+
+      expect((await trashBranch(db, merged)).result).toBe("removed");
+      expect([branchPresent("feature/trash"), entries()]).toEqual([false, []]);
+      expect(git(repoRoot, ["worktree", "list", "--porcelain"])).not.toContain("feature-trash");
+    });
+
+    it("finishes a worktree whose files were deleted in place, and restores them", async () => {
+      const files = dirtyWorktree();
+      await interrupt("inserted");
+      for (const name of Object.keys(files)) fs.rmSync(path.join(featureWorktree, name));
+      const [unfinished] = entries();
+
+      expect(await trashBranch(db, input, 5_000)).toMatchObject({ result: "trashed", entry: { id: unfinished.id, state: "active" } });
+      expect(fs.existsSync(featureWorktree)).toBe(false);
+      await expectRestores(unfinished.id, files);
+    });
+
+    const laterWork: Array<{ work: string; cause: string; apply: () => void; held: (newEntryId: string) => string }> = [
+      {
+        work: "a new untracked file",
+        cause: "worktree_changed",
+        apply: () => fs.writeFileSync(path.join(featureWorktree, "later.txt"), "later\n"),
+        held: (id) => git(repoRoot, ["show", `refs/mandible/trash/${id}:later.txt`]),
+      },
+      {
+        work: "a changed file",
+        cause: "worktree_changed",
+        apply: () => fs.writeFileSync(path.join(featureWorktree, "tracked.txt"), "later\n"),
+        held: (id) => git(repoRoot, ["show", `refs/mandible/trash/${id}:tracked.txt`]),
+      },
+      {
+        work: "a new commit",
+        cause: "branch_moved",
+        apply: () => {
+          fs.writeFileSync(path.join(featureWorktree, "committed.txt"), "later\n");
+          git(featureWorktree, ["add", "committed.txt"]);
+          git(featureWorktree, ["commit", "-m", "later"]);
+        },
+        held: (id) => git(repoRoot, ["show", `refs/mandible/trash/${id}:committed.txt`]),
+      },
+      {
+        work: "a new kept ignored file",
+        cause: "worktree_changed",
+        apply: () => fs.writeFileSync(path.join(featureWorktree, "notes.local"), "later\n"),
+        held: (id) => git(repoRoot, ["show", `refs/mandible/trash-ignored/${id}:notes.local`]),
+      },
+    ];
+
+    it.each(laterWork)("is cancelled with its snapshot kept when the worktree gained $work, and a new removal keeps it", async ({ cause, apply, held }) => {
+      dirtyWorktree();
+      await interrupt("inserted");
+      const [old] = await listTrashEntries(db);
+      apply();
+
+      const removal = await trashBranch(db, input, 5_000);
+      expect(removal.result).toBe("trashed");
+      expect(removal.entry!.id).not.toBe(old.id);
+      expect(Object.fromEntries((await listTrashEntries(db)).map((entry) => [entry.id, entry.state])))
+        .toEqual({ [old.id]: "restored", [removal.entry!.id]: "active" });
+      expect((await listTrashEntries(db)).find((entry) => entry.id === old.id)!.outcome).toMatchObject({ cancelled: { cause } });
+      expect(refPresent(old.snapshot_ref) && refPresent(`refs/mandible/trash-ignored/${old.id}`)).toBe(true);
+      expect(held(removal.entry!.id)).toBe("later");
+    });
+
+    it.each(laterWork)("is cancelled by the GC pass, which leaves the branch and a worktree that gained $work untouched", async ({ cause, apply }) => {
+      const files = dirtyWorktree();
+      await interrupt("inserted");
+      const [old] = await listTrashEntries(db);
+      apply();
+      const tip = git(repoRoot, ["rev-parse", "refs/heads/feature/trash"]);
+      const status = git(featureWorktree, ["status", "--porcelain", "--ignored"]);
+
+      expect((await gcTrashEntries(db, { now: 5_000 })).resumed).toEqual([{ id: old.id, status: "cancelled" }]);
+      expect((await listTrashEntries(db))[0]).toMatchObject({ id: old.id, state: "restored", outcome: { cancelled: { cause } } });
+      expect(refPresent(old.snapshot_ref)).toBe(true);
+      expect(git(repoRoot, ["rev-parse", "refs/heads/feature/trash"])).toBe(tip);
+      expect(git(featureWorktree, ["status", "--porcelain", "--ignored"])).toBe(status);
+      expect(filesAt(featureWorktree, [".env", "untracked.txt"])).toEqual({ ".env": files[".env"], "untracked.txt": files["untracked.txt"] });
+    });
+
+    it("is never expired while unfinished, is held by a preview in use, and expires a retention period after the GC pass finishes it", async () => {
+      dirtyWorktree();
+      await interrupt("inserted", { ...input, retention_days: 1 });
+      const [entry] = await listTrashEntries(db);
+      const day = 86_400_000;
+      const preview = await launchPreview({ root: previewPaths("feature/trash").root, branch: "feature/trash", worktree: featureWorktree });
+
+      const held = await gcTrashEntries(db, { now: 10 * day });
+      expect(held).toMatchObject({ resumed: [{ id: entry.id, status: "failed" }], outcomes: [] });
+      expect((await listTrashEntries(db))[0]).toMatchObject({ state: "remove_failed" });
+      expect([refPresent(entry.snapshot_ref), fs.existsSync(path.join(featureWorktree, ".env")), preview.running()]).toEqual([true, true, true]);
+
+      await withPreview(previewPaths("feature/trash").root, (record) => record.discard());
+      expect((await gcTrashEntries(db, { now: 10 * day })).resumed).toEqual([{ id: entry.id, status: "finished" }]);
+      expect((await listTrashEntries(db))[0]).toMatchObject({ state: "active", expires_at: 11 * day });
+      expect([branchPresent("feature/trash"), fs.existsSync(featureWorktree)]).toEqual([false, false]);
+
+      expect(await gcTrashEntries(db, { now: 11 * day - 1 })).toMatchObject({ expired: 0 });
+      expect(await gcTrashEntries(db, { now: 11 * day })).toMatchObject({ expired: 1 });
+      expect(refPresent(entry.snapshot_ref)).toBe(false);
+    });
   });
 
   it("uses the canonical checkout default for scanner reaping facts", async () => {
