@@ -8,6 +8,7 @@ import { afterEach, expect, it } from 'vitest';
 import { COMMITTED_OBSERVATION_WINDOW_MS, bindingDigest, handoffDirectory, runRuntimeHandoffWorker, workerRunsAgain } from '../scripts/runtime-handoff.mjs';
 import { runRuntimeCommand, withRuntimeCommands } from '../scripts/runtime-observation.mjs';
 import { validateGatewayConfiguration } from '../scripts/local-front-door.mjs';
+import { answerProcessStarts } from './helpers/process-starts.js';
 
 const roots: string[] = [];
 afterEach(() => { for (const root of roots.splice(0)) fs.rmSync(root, { recursive: true, force: true }); });
@@ -21,9 +22,10 @@ function slowHost(durations: Record<string, () => number>, alive: Record<number,
   const clock = { now: Date.now() };
   const calls: Array<{ binary: string; timeout: number }> = [];
   const spawn = (binary: string, args: string[], options: Record<string, unknown> & { timeout: number }) => {
-    if (binary === '/bin/ps' && args[0] === '-p' && alive[Number(args[1])]) {
-      const started = alive[Number(args[1])]();
-      return started ? { status: 0, stdout: `${started}\n`, stderr: '' } : { status: 1, stdout: '', stderr: '' };
+    const pids = binary === '/bin/ps' ? (args[args.indexOf('-p') + 1] ?? '').split(',').map(Number) : [];
+    if (pids.length && pids.every(pid => alive[pid])) {
+      const answer = answerProcessStarts(args, new Map(pids.flatMap(pid => { const started = alive[pid](); return started ? [[pid, started] as const] : []; })));
+      if (answer) return answer;
     }
     const duration = durations[binary];
     if (!duration) return spawnSync(binary, args, options) as never;
@@ -85,7 +87,7 @@ it('keeps a committed attempt running while its services step outlasts each budg
 });
 
 it('aborts an attempt whose preparation outlasts its pre-drain budget without draining the serving daemon', async () => {
-  const old = { pid: 424_242, startedAt: 'Wed Nov 18 09:00:00 2026' };
+  const old = { pid: 42_424, startedAt: 'Wed Nov 18 09:00:00 2026' };
   const f = fixture(old);
   const host = slowHost({ '/fixture/ditto': () => 31 * 60_000 }, { [old.pid]: () => old.startedAt });
   const effects: string[] = [];
@@ -96,7 +98,7 @@ it('aborts an attempt whose preparation outlasts its pre-drain budget without dr
   expect(host.calls).toEqual([{ binary: '/fixture/ditto', timeout: result.attempt.deadline - result.attempt.enteredAt }]);
 });
 
-const old = { pid: 424_242, startedAt: 'Wed Nov 18 09:00:00 2026' };
+const old = { pid: 42_424, startedAt: 'Wed Nov 18 09:00:00 2026' };
 /** Each wait of the drain loop passes ten minutes, so the 30-minute budget ends after a few looks. */
 const drainWait = (host: ReturnType<typeof slowHost>) => async () => { host.clock.now += 10 * 60_000; };
 

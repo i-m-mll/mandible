@@ -18,7 +18,8 @@ export async function sourceBuild(directory, mode = 'build', { timeout = 60_000 
   await fs.mkdir(path.join(directory, '.cache/typescript'), { recursive: true });
   const compiler = typeScriptCompiler(directory);
   const commands = projects.map(project => {
-    const config = project === 'backend' ? 'tsconfig.json' : 'ui/tsconfig.json';
+    // The backend check also covers the test helpers typed against src (test/tsconfig.typed.json).
+    const config = project === 'ui' ? 'ui/tsconfig.json' : checking ? 'test/tsconfig.typed.json' : 'tsconfig.json';
     const args = ['--smol', compiler, '-p', config];
     if (checking || project === 'ui') args.push('--noEmit', '--incremental', '--tsBuildInfoFile', `.cache/typescript/${project}-check.tsbuildinfo`);
     return { name: `${project}-${checking || project === 'ui' ? 'check' : 'emit'}`, args };

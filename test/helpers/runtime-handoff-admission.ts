@@ -18,9 +18,16 @@ afterEach(async () => {
   }
   for (const root of roots.splice(0)) fs.rmSync(root, { recursive: true, force: true });
 });
-export function launch(mode: string, file: string, predecessorReader?: string) {
-  const child = spawn(runtime, ['test/helpers/runtime-handoff-admission-process.mjs', mode, file], {
-    stdio: ['pipe', 'pipe', 'pipe'], env: { ...process.env, MANDIBLE_TEST_V1_READER: predecessorReader },
+/** Which checkout a fixture process runs, and the locale and time zone it runs under (the test's own when absent). */
+export type Side = { root?: string; env?: Record<string, string> };
+/** The daemon being drained, the producer it launches, and the helper's worker; `oldProcess` is the producer's record of the daemon. */
+export type Sides = { daemon?: Side; producer?: Side; worker?: Side; oldProcess?: (ready: { pid: number; startedAt: string }) => Promise<object> };
+const LOCALE = ['LANG', 'LC_ALL', 'LC_TIME', 'LC_CTYPE', 'TZ'];
+const sideEnvironment = (env?: Record<string, string>) => env
+  ? { ...Object.fromEntries(Object.entries(process.env).filter(([key]) => !LOCALE.includes(key))), ...env } : process.env;
+export function launch(mode: string, file: string, predecessorReader?: string, side: Side = {}) {
+  const child = spawn(runtime, [path.join(side.root ?? '.', 'test/helpers/runtime-handoff-admission-process.mjs'), mode, file], {
+    stdio: ['pipe', 'pipe', 'pipe'], env: { ...sideEnvironment(side.env), MANDIBLE_TEST_V1_READER: predecessorReader },
   });
   children.push(child);
   const events: Array<Record<string, any>> = [];
@@ -37,7 +44,7 @@ export function launch(mode: string, file: string, predecessorReader?: string) {
       return null;
     }, `${mode} ${name}`) };
 }
-export async function fixture(protocol = 2, predecessorReader?: string) {
+export async function fixture(protocol = 2, predecessorReader?: string, sides: Sides = {}) {
   const home = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'mandible-admission-'))); roots.push(home);
   const binding = { home, requestId: 'request-fixture', executionId: 'execution-fixture', nativeApp: path.join(home, 'Mandible.app'),
     acceptedRelease: { reference: 'fixture' }, bundleOwner: { bundleRoot: path.join(home, 'Mandible.app') },
@@ -46,9 +53,10 @@ export async function fixture(protocol = 2, predecessorReader?: string) {
     updater: { helper: path.resolve('test/helpers/runtime-handoff-admission-process.mjs') }, domain: `gui/${process.getuid!()}` };
   const dir = handoffDirectory(home, binding.requestId, binding.executionId); fs.mkdirSync(dir, { recursive: true });
   const file = path.join(dir, 'journal.json');
-  const predecessor = launch(protocol === 1 ? 'predecessor-v1' : 'predecessor', file, predecessorReader);
-  const oldProcess = await predecessor.event('ready');
-  const fullBinding = { ...binding, oldProcess: { pid: oldProcess.pid, startedAt: oldProcess.startedAt } };
+  const predecessor = launch(protocol === 1 ? 'predecessor-v1' : 'predecessor', file, predecessorReader, sides.daemon);
+  const ready = await predecessor.event('ready');
+  const oldProcess = sides.oldProcess ? await sides.oldProcess({ pid: ready.pid, startedAt: ready.startedAt }) : { pid: ready.pid, startedAt: ready.startedAt };
+  const fullBinding = { ...binding, oldProcess };
   const journal = { schema: 'mandible-runtime-handoff@1', binding: fullBinding, bindingDigest: bindingDigest(fullBinding), phase: 'preparing',
     deadline: Date.now() + 30_000, environment: {}, helperLabel: 'bio.mll.mandible.fixture.admission',
     helperPlist: path.join(home, 'config/local-sessions/launch-agents/bio.mll.mandible.fixture.admission.plist') };
@@ -57,17 +65,17 @@ export async function fixture(protocol = 2, predecessorReader?: string) {
     active: path.join(home, 'config/local-sessions/handoff-active.json') };
 }
 
-export async function admissionScenario(protocol: number, predecessorReader?: string) {
-  const f = await fixture(protocol, predecessorReader);
-  const interrupted = launch('producer', f.file); await interrupted.event('bootstrap');
+export async function admissionScenario(protocol: number, predecessorReader?: string, sides: Sides = {}) {
+  const f = await fixture(protocol, predecessorReader, sides);
+  const interrupted = launch('producer', f.file, undefined, sides.producer); await interrupted.event('bootstrap');
   const armed = f.read();
   expect(armed.bridgeInstalled).toBe(true); expect(armed.acknowledgedAt).toBeNull();
   interrupted.send('crash');
   await waitUntil(() => interrupted.child.exitCode === 17, 'producer interruption');
   await waitUntil(async () => (await inspectLifecycleLock(path.join(f.home, 'config/local-sessions/gateway'))).state === 'stale', 'interrupted producer guard release');
-  const producer = launch('producer', f.file); await producer.event('bootstrap');
+  const producer = launch('producer', f.file, undefined, sides.producer); await producer.event('bootstrap');
   expect(f.read().attempt.id).toBe(armed.attempt.id); expect(f.read().attempt.deadline).toBe(armed.attempt.deadline);
-  const worker = launch('worker', f.file); await worker.event('contended');
+  const worker = launch('worker', f.file, undefined, sides.worker); await worker.event('contended');
   producer.send('continue'); await producer.event('waiting'); await worker.event('preparing');
   const baseline = fs.readFileSync(f.file, 'utf8');
   f.predecessor.send('check'); expect((await f.predecessor.event('drain')).identity).toBeNull();
@@ -82,8 +90,8 @@ export async function admissionScenario(protocol: number, predecessorReader?: st
   expect(f.read().attempt.state).toBe('complete');
   // The terminal fence released the lock; a successor's closure has nothing left to close.
   expect(readRuntimeHandoffLock(f.home)).toBeNull();
-  const closer = launch('close', f.file); expect(await closer.event('closed')).toMatchObject({ outcome: 'none' });
-  const replay = launch('producer', f.file); await replay.event('done');
+  const closer = launch('close', f.file, undefined, sides.producer); expect(await closer.event('closed')).toMatchObject({ outcome: 'none' });
+  const replay = launch('producer', f.file, undefined, sides.producer); await replay.event('done');
   expect(replay.events.some(event => event.event === 'bootstrap')).toBe(false);
   expect(readRuntimeHandoffLock(f.home)).toBeNull();
 }

@@ -5,12 +5,8 @@ import { RequestQueue } from "../src/request-queue.js";
 import { appendRequestLifecycleEvent } from "../src/request-lifecycle.js";
 import { systemAction } from "../src/identity/resolver.js";
 import { publishTestCandidate } from "./helpers/request-delivery-fixtures.js";
-import {
-  REQUEST_COMMAND_REVIEW, REQUEST_MERGE_REVIEW, advanceMainViaAuthorizedMerge, commitOnBranch,
-  configureSigningCredential, createRequestCheckRepo, createLedgerIssue, createLedgerProject,
-  createMigratedDb, createNoopHookManager, git, insertWorkUnit,
-  recordPassingCandidateAcceptance, registerWorkRepo, tamperLooseGitObject,
-} from "./helpers/request-queue-fixtures.js";
+import { REQUEST_COMMAND_REVIEW, REQUEST_MERGE_REVIEW, advanceMainViaAuthorizedMerge, commitOnBranch, configureSigningCredential, createRequestCheckRepo, createLedgerIssue, createLedgerProject, createMigratedDb, git, insertWorkUnit, recordPassingCandidateAcceptance, registerWorkRepo, tamperLooseGitObject } from "./helpers/request-queue-fixtures.js";
+import { createNoopHookManager } from "./helpers/noop-hook-manager.js";
 import { approveAsFixtureOperator } from "./helpers/operator-signing-fixtures.js";
 
 const gate = vi.hoisted(() => ({ current: null as any }));

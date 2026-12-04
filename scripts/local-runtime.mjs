@@ -16,7 +16,8 @@ import { installPinnedCaddy, pinnedCaddyBinary } from "./pinned-caddy.mjs";
 import { readBuildRevision, compiledBuildDigest, runtimeDependenciesDigest } from "./build-revision.mjs";
 import { serviceInstallationContext, parseLoadedService, loadedServiceMatches, ownsServiceDefinition, inspectServiceDefinitionsSync, matchingServiceDefinitions, loadedServiceDefinition, runtimeHandoffReadiness } from "./service-definitions.mjs";
 import { installationRuntime, servicePath, readServiceConfiguration, publishServiceConfiguration, validateServiceConfiguration } from "./service-configuration.mjs";
-import { withInstallationGatewayLock, assertLifecycleLockHeld } from './lifecycle-lock.mjs';
+import { withInstallationGatewayLock, assertLifecycleLockHeld, matchProcess, matchProcesses, recordProcessStart, recordProcessStarts, compareProcessRecords } from './lifecycle-lock.mjs';
+import { processStartEnvironment } from './process-start.mjs';
 import { readRuntimeHandoffLock } from './runtime-handoff-lock.mjs';
 import { RUNTIME_HEALTH_PROBE_INTERVAL_MS } from './runtime-probe-cadence.mjs';
 import { RuntimeObservationError, observationPending, runRuntimeCommand, runtimeProcessChanged, runtimeDeadline } from './runtime-observation.mjs';
@@ -270,11 +271,14 @@ function inspectJob(label, until) {
   return { loaded, pid, runs, lastExit, ...parseLoadedService(result.stdout), detail: result.stderr.trim() };
 }
 
-function processStart(pid, until) {
-  if (!pid) return null;
-  const result = runRuntimeCommand('/bin/ps', ['-p', String(pid), '-o', 'lstart='], { until });
-  if (result.status !== 0 && result.stderr.trim()) throw new Error(`Cannot inspect process ${pid}: ${result.stderr.trim()}`);
-  return result.status === 0 ? result.stdout.trim() || null : null;
+/** Whether a recorded process may still run: it is the one at its PID, or its recorded start cannot be read. */
+const running = (record, until) => matchProcess(record, { until }).match !== 'other';
+
+/** The service process record of a loaded job; `startedAt` is null when its process has ended. */
+/** A job's process record; a job with no PID has null starts. */
+function serviceProcess(job, until) {
+  const record = job.startedAt ? job : job.pid ? recordProcessStart(job.pid, { until }) : null;
+  return { pid: job.pid, startedAt: record?.startedAt ?? null, startInstant: record?.startInstant ?? null, runs: job.runs };
 }
 
 function handoffService(label, inspection) {
@@ -286,7 +290,7 @@ function handoffService(label, inspection) {
   const definition = observation.loadedDefinition ?? installed?.record ?? null;
   return { file: installed?.file ?? null, sha256: installed?.sha256 ?? null,
     installed: observation.installed, argv: definition?.ProgramArguments ?? [], loaded: observation.job.loaded, definition,
-    process: observation.job.pid && observation.job.startedAt ? { pid: observation.job.pid, startedAt: observation.job.startedAt, runs: observation.job.runs } : null };
+    process: observation.job.pid && observation.job.startedAt ? serviceProcess(observation.job) : null };
 }
 
 function capturedGatewayChildren(observation, context) {
@@ -296,23 +300,25 @@ function capturedGatewayChildren(observation, context) {
   const executable = path.join(context.bundleRoot, 'Contents/MacOS/mandible-caddy');
   const command = `${executable} run --config ${path.join(context.runtimeDir, 'Caddyfile')} --adapter caddyfile`;
   return result.stdout.trim().split('\n').filter(Boolean).map(value => {
-    const pid = Number(value), startedAt = processStart(pid);
+    const record = recordProcessStart(Number(value));
     const actual = runRuntimeCommand('/bin/ps', ['-ww', '-p', value, '-o', 'command=']);
-    if (!startedAt || actual.status !== 0 || actual.stdout.trim() !== command) throw new Error('Prior gateway child has a different executable or configuration.');
-    return { pid, startedAt, command };
+    if (!record || actual.status !== 0 || actual.stdout.trim() !== command) throw new Error('Prior gateway child has a different executable or configuration.');
+    return { ...record, command };
   });
 }
 
 async function drainCapturedGatewayChildren(children, until) {
   for (const child of children ?? []) {
-    if (processStart(child.pid, until) !== child.startedAt) continue;
+    const { match } = matchProcess(child, { until });
+    if (match === 'other') continue;
+    if (match === 'unknown') throw new Error('Captured old gateway writer cannot be identified; preserving it.');
     const actual = runRuntimeCommand('/bin/ps', ['-ww', '-p', String(child.pid), '-o', 'command='], { until });
     if (actual.status !== 0 || actual.stdout.trim() !== child.command) throw new Error('Captured old gateway writer changed; preserving it.');
     process.kill(child.pid, 'SIGTERM');
     const grace = Math.min(until, Date.now() + 1000);
-    while (Date.now() < grace && processStart(child.pid, until) === child.startedAt) await new Promise(resolve => setTimeout(resolve, 25));
-    if (processStart(child.pid, until) === child.startedAt) process.kill(child.pid, 'SIGKILL');
-    while (processStart(child.pid, until) === child.startedAt) {
+    while (Date.now() < grace && running(child, until)) await new Promise(resolve => setTimeout(resolve, 25));
+    if (running(child, until)) process.kill(child.pid, 'SIGKILL');
+    while (running(child, until)) {
       if (Date.now() >= until) throw new Error('Captured old gateway writer did not drain.');
       await new Promise(resolve => setTimeout(resolve, Math.min(25, until - Date.now())));
     }
@@ -349,13 +355,13 @@ export function captureRuntimeHandoff(root, { context = defaultInstallation(), s
   }
   if (source) source.runtime = { path: backend.argv[0], sha256: createHash('sha256').update(fs.readFileSync(backend.argv[0])).digest('hex') };
   const job = serviceInspection.observations.find(item => item.service === 'backend').job;
-  const startedAt = processStart(job.pid);
-  if (!job.loaded || !job.pid || !startedAt) throw new Error('Handoff requires the exact running production LaunchAgent.');
+  const oldProcess = job.loaded && job.pid ? recordProcessStart(job.pid) : null;
+  if (!oldProcess) throw new Error('Handoff requires the exact running production LaunchAgent.');
   return { installationId: main.installation_id, home: HOME, root: destination, bundleOwner, ...(source ? { source } : {}), domain: DOMAIN,
     backendLabel: BACKEND_LABEL, gatewayLabel: GATEWAY_LABEL, publicOrigin: main.public_origin,
     daemonLog: bundled ? path.join(context.accountHome, '.cache/mandible/production-stderr.log') : backend.definition.StandardErrorPath,
     serviceConfiguration: readServiceConfiguration(context, job.environment, sourceRoot),
-    oldProcess: { pid: job.pid, startedAt }, priorBackend: { ...backend, runnerSha256: bundled ? null : createHash('sha256').update(fs.readFileSync(backend.argv[1])).digest('hex'), launchMode: bundled ? readBundleLaunch(context).launchMode : launchModeFromAgent(backend.definition) }, priorGateway: gateway };
+    oldProcess, priorBackend: { ...backend, runnerSha256: bundled ? null : createHash('sha256').update(fs.readFileSync(backend.argv[1])).digest('hex'), launchMode: bundled ? readBundleLaunch(context).launchMode : launchModeFromAgent(backend.definition) }, priorGateway: gateway };
 }
 
 function assertHandoffInstallation(binding, context = defaultInstallation()) {
@@ -363,14 +369,14 @@ function assertHandoffInstallation(binding, context = defaultInstallation()) {
   const INSTALLATION_AUTHORITY = path.join(HOME, "config/client-auth/authority-id");
   if (binding.home !== HOME || binding.domain !== DOMAIN || binding.backendLabel !== BACKEND_LABEL || binding.gatewayLabel !== GATEWAY_LABEL
     || fs.readFileSync(INSTALLATION_AUTHORITY, 'utf8').trim() !== binding.installationId) throw new Error('Runtime handoff belongs to another installation.');
-  if (processStart(binding.oldProcess.pid) === binding.oldProcess.startedAt) throw new Error('The old production process has not finished draining.');
+  if (running(binding.oldProcess)) throw new Error('The old production process has not finished draining.');
 }
 
 async function unloadExactHandoffService(label, expectedArguments, expectedDefinition) {
   const previous = inspectJob(label);
   if (!previous.loaded) return;
   if (JSON.stringify(previous.argv) !== JSON.stringify(expectedArguments) || expectedDefinition && !loadedServiceMatches(expectedDefinition, previous)) throw new Error(`Service ${label} changed before unloading; preserving it.`);
-  const startedAt = processStart(previous.pid);
+  const prior = previous.pid ? recordProcessStart(previous.pid) : null;
   // bootout returns once launchd has stopped the job: a running daemon's graceful
   // shutdown takes up to 5 s, and launchd kills a job still running after its
   // default 20 s exit timeout.
@@ -379,7 +385,7 @@ async function unloadExactHandoffService(label, expectedArguments, expectedDefin
   const deadline = Date.now() + 5000;
   while (true) {
     const remaining = inspectJob(label);
-    if (!remaining.loaded && (!previous.pid || !startedAt || processStart(previous.pid) !== startedAt)) return;
+    if (!remaining.loaded && (!prior || !running(prior))) return;
     if (remaining.loaded && (JSON.stringify(remaining.argv) !== JSON.stringify(expectedArguments) || expectedDefinition && !loadedServiceMatches(expectedDefinition, remaining))) throw new Error(`Service ${label} changed while unloading; preserving it.`);
     if (Date.now() >= deadline) throw new Error(`Exact service ${label} or its old process is still present after successful bootout.`);
     await new Promise(resolve => setTimeout(resolve, 100));
@@ -435,16 +441,13 @@ export async function removeHandoffDefinitions(binding, { context = defaultInsta
   }
   if (staged && binding.bundleOwner) {
     if (JSON.stringify(readBundleOwner(inspectionContext)) !== JSON.stringify(binding.bundleOwner)) throw new Error('Bundle owner changed before drain.');
-    const processes = Object.fromEntries(inspection.observations.map(item => [item.service, item.job.pid && {
-      pid: item.job.pid, startedAt: item.job.startedAt, runs: item.job.runs,
-    }]));
+    const processes = Object.fromEntries(inspection.observations.map(item => [item.service, item.job.pid && serviceProcess(item.job, until)]));
     assertHeld();
     nativeServiceControls(inspectionContext, 'unregister', ['backend', 'gateway'], { until });
     assertHeld();
     for (;;) {
       assertHeld();
-      const live = Object.values(processes).filter(Boolean).filter(item => processStart(item.pid, until) === item.startedAt);
-      if (!live.length) {
+      if (!matchProcesses(Object.values(processes).filter(Boolean), { until }).some(match => match !== 'other')) {
         let registered = false;
         for (const role of ['backend', 'gateway']) {
           const result = runRuntimeCommand('/bin/launchctl', ['print', `${inspectionContext.domain}/${inspectionContext[`${role}Label`]}`], { until });
@@ -481,7 +484,7 @@ export async function removeHandoffDefinitions(binding, { context = defaultInsta
     if (label === BACKEND_LABEL && current.pid && !prior.definition?.BundleProgram) {
       const file = path.join(RUNTIME_DIR, 'handoff', `${binding.requestId}-${binding.executionId}`, 'bridge-process.json');
       const bridge = fs.existsSync(file) ? JSON.parse(fs.readFileSync(file, 'utf8')) : null;
-      if (bridge?.pid !== current.pid || bridge.startedAt !== processStart(current.pid)) throw new Error('An old application process respawned before the bridge; preserve its work and drain it before continuing.');
+      if (bridge?.pid !== current.pid || !running(bridge)) throw new Error('An old application process respawned before the bridge; preserve its work and drain it before continuing.');
     }
     await unloadExactHandoffService(label, prior.argv, prior.definition);
   }
@@ -501,7 +504,7 @@ export function readBundleProcess(context, role, { until } = {}) {
     throw new RuntimeObservationError(inspection.refusal.category, inspection.refusal.message, inspection);
   }
   const job = inspection.observations[0].job;
-  return job.loaded && job.pid ? { pid: job.pid, startedAt: job.startedAt ?? processStart(job.pid, until), runs: job.runs } : null;
+  return job.loaded && job.pid ? serviceProcess(job, until) : null;
 }
 
 /**
@@ -520,7 +523,7 @@ export async function startHandoffDefinitions(binding, { context, journal, asser
     assertHandoffMutation(binding, { context, journal, assertHeld });
     const application = preparedApplicationContext(prepared, binding);
     if (!application.installed) throw new Error('Service start requires the installed prepared application.');
-    if (processStart(binding.oldProcess.pid, until) === binding.oldProcess.startedAt) throw new Error('The old production process has not finished draining.');
+    if (running(binding.oldProcess, until)) throw new Error('The old production process has not finished draining.');
     const ownership = inspectServiceDefinitionsSync(context, { until });
     if (!ownership.ok && ownership.refusal.category !== 'starting') throw new RuntimeObservationError(ownership.refusal.category, ownership.refusal.message, ownership);
     Object.assign(processes, inspectHandoffProcesses(binding, { context, prepared, assertHeld, until, processes }).processes);
@@ -679,7 +682,7 @@ export function handoffServiceExit(started, inspection) {
       continue;
     }
     if (first?.pid && (job.pid !== first.pid || job.runs > first.runs
-        || first.startedAt && inspection.qualifiedProcesses?.[name]?.startedAt && first.startedAt !== inspection.qualifiedProcesses[name].startedAt)) return `The candidate ${name} process ${first.pid} exited and launchd started ${job.pid}${exit}.`;
+        || first.startedAt && inspection.qualifiedProcesses?.[name]?.startedAt && compareProcessRecords(first, inspection.qualifiedProcesses[name]) === 'other')) return `The candidate ${name} process ${first.pid} exited and launchd started ${job.pid}${exit}.`;
   }
   const backend = inspection.backendJob;
   if (!started?.backend?.pid && backend.lastExit && backend.lastExit !== NEVER_EXITED) return `The candidate backend process exited before readiness (last exit code ${backend.lastExit}).`;
@@ -764,19 +767,21 @@ export function inspectHandoffProcesses(binding, { context, prepared, assertHeld
   const pids = Object.values(jobs).flatMap(job => job.pid ? [job.pid] : []);
   const actual = new Map();
   if (pids.length) {
-    const result = runRuntimeCommand('/bin/ps', ['-p', pids.join(','), '-o', 'pid=,lstart=,comm='], { until });
+    const result = runRuntimeCommand('/bin/ps', ['-p', pids.join(','), '-o', 'pid=,comm='], { until, env: processStartEnvironment() });
     if (result.status !== 0 && result.stderr.trim()) throw failedRead(result);
+    const records = recordProcessStarts(pids, { until });
     for (const line of result.stdout.split('\n').filter(Boolean)) {
-      const row = line.match(/^\s*(\d+)\s+(.{24})\s+(.+)$/);
+      const row = line.match(/^\s*(\d+)\s+(.+)$/);
       if (!row) throw new RuntimeObservationError('service_observation_failed', 'Cannot decode candidate process identity.');
-      actual.set(Number(row[1]), { startedAt: row[2].trim(), executable: row[3].trim() });
+      const record = records.get(Number(row[1]));
+      if (record) actual.set(record.pid, { ...record, executable: row[2].trim() });
     }
   }
   const qualified = {};
   let pending = null;
   const identities = Object.fromEntries(Object.entries(jobs).map(([role, job]) => {
     const process = actual.get(job.pid);
-    return [role, job.pid && process ? { pid: job.pid, startedAt: process.startedAt, runs: job.runs } : null];
+    return [role, job.pid && process ? { pid: job.pid, startedAt: process.startedAt, startInstant: process.startInstant, runs: job.runs } : null];
   }));
   for (const [role, expected] of Object.entries(processes)) {
     if (runtimeProcessChanged(expected, identities[role])) throw new RuntimeObservationError('process_changed', `Candidate ${role} process changed.`, { expected, current: identities[role] });
@@ -808,7 +813,7 @@ function nativeHandoffEvidence(binding, expectedProcesses, options) {
   if (!inspection.ok) throw new RuntimeObservationError(inspection.refusal.category === 'starting' ? 'process_changed' : inspection.refusal.category,
     inspection.refusal.message, inspection);
   for (const observation of inspection.observations) {
-    const current = { pid: observation.job.pid, startedAt: observation.job.startedAt, runs: observation.job.runs };
+    const current = serviceProcess(observation.job, until);
     if (runtimeProcessChanged(observed.processes[observation.service], current)) throw new RuntimeObservationError('process_changed', 'Candidate process changed during qualification.', { current });
   }
   const logPath = binding.daemonLog;
@@ -876,7 +881,7 @@ export function inspectHandoffEvidence(binding, expectedProcesses = null, option
     const bound = matchingServiceDefinitions(inspectServiceDefinitionsSync(context, { services: [role] }));
     if (!bound.ok) continue;
     const job = bound.observations[0].job;
-    const identity = job.pid ? { pid: job.pid, startedAt: job.startedAt ?? processStart(job.pid), runs: job.runs } : null;
+    const identity = job.pid ? serviceProcess(job) : null;
     if (runtimeProcessChanged(expected, identity)) throw new RuntimeObservationError('process_changed', `Candidate ${role} process exited or was unloaded.`, { job, expected });
   }
   const serviceInspection = matchingServiceDefinitions(inspectServiceDefinitionsSync(context));
@@ -890,7 +895,7 @@ export function inspectHandoffEvidence(binding, expectedProcesses = null, option
   let waiting = null;
   for (const [name, job] of [['backend', backendJob], ['gateway', gatewayJob]]) {
     const expected = expectedProcesses?.[name];
-    const identity = job.pid ? { pid: job.pid, startedAt: job.startedAt ?? processStart(job.pid), runs: job.runs } : null;
+    const identity = job.pid ? serviceProcess(job) : null;
     if (runtimeProcessChanged(expected, identity)) {
       throw new RuntimeObservationError('process_changed', `Candidate ${name} process exited or was unloaded.`, { job, expected });
     }
@@ -913,13 +918,13 @@ export function inspectHandoffEvidence(binding, expectedProcesses = null, option
   const startup = fs.existsSync(logPath) ? candidateStartupFailure(readLogTail(logPath), binding.mergeCommit) : null;
   if (startup) throw new RuntimeObservationError('startup_failed', `Candidate runtime failed to start: ${startup}`);
   const job = backendJob;
-  const startedAt = processes.backend?.startedAt;
+  const { startedAt, startInstant } = processes.backend ?? {};
   if (!startedAt) throw new RuntimeObservationError('starting', waiting, { processes }, 'pending');
   if (!fs.existsSync(logPath)) throw new RuntimeObservationError('starting', 'Candidate log is not available yet.', { processes }, 'pending');
   const writer = spawnSync('/usr/sbin/lsof', ['-a', '-p', String(job.pid), '-d', '2', '-Fn'], { encoding: 'utf8', timeout: 2500 });
   if (writer.error || writer.status !== 0 || !writer.stdout.split('\n').includes(`n${logPath}`)) throw new Error('Current daemon stderr writer differs from the loaded service log.');
   const log = fs.statSync(logPath);
-  const evidence = { outcome: 'confirmed', backend, gateway, processes, process: { pid: job.pid, startedAt },
+  const evidence = { outcome: 'confirmed', backend, gateway, processes, process: { pid: job.pid, startedAt, startInstant },
     daemonLog: { path: logPath, dev: log.dev, ino: log.ino, size: log.size } };
   if (waiting) throw new RuntimeObservationError('starting', waiting, evidence, 'pending');
   return evidence;

@@ -22,9 +22,8 @@ import { Router } from "../src/server.js";
 import { getOperator } from "../src/users/store.js";
 import { RepoScanner } from "../src/repo-scanner.js";
 import { MERGE_CHANGE_MESSAGE } from "./helpers/request-delivery-fixtures.js";
-import {
-  configureSigningCredential, createLedgerIssue, createMigratedDb, createNoopHookManager, git,
-} from "./helpers/request-queue-fixtures.js";
+import { configureSigningCredential, createLedgerIssue, createMigratedDb, git } from "./helpers/request-queue-fixtures.js";
+import { createNoopHookManager } from "./helpers/noop-hook-manager.js";
 import { approveAsFixtureOperator } from "./helpers/operator-signing-fixtures.js";
 import { waitUntil } from "./helpers/wait-until.js";
 

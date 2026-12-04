@@ -4,6 +4,8 @@ import { randomUUID } from 'node:crypto';
 import { acquireProcessLock, ProcessLockBusyError, ProcessLockLostError } from './process-lock.mjs';
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { runRuntimeCommand } from './runtime-observation.mjs';
+import { compareProcessStart, parseProcessStart, processStartEnvironment, recordedProcessStart } from './process-start.mjs';
+export { compareProcessRecords } from './process-start.mjs';
 
 const ownershipScope = new AsyncLocalStorage();
 export function assertLifecycleLockHeld() { ownershipScope.getStore()?.assertHeld(); }
@@ -21,22 +23,9 @@ function readProcessIdentity(pid, until) {
   return result.stdout.trim();
 }
 
-const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
-
-/** An English `lstart`, with the day before or after the month, as the ISO time it is in UTC. Null for any other text. */
-export function parseProcessStart(text) {
-  const match = /^(?:Sun|Mon|Tue|Wed|Thu|Fri|Sat) +(?:([A-Z][a-z]{2}) +(\d{1,2})|(\d{1,2}) +([A-Z][a-z]{2})) +(\d{2}:\d{2}:\d{2}) +(\d{4})$/.exec(text);
-  if (!match) return null;
-  const month = MONTHS.indexOf(match[1] ?? match[4]) + 1;
-  const iso = `${match[6]}-${String(month).padStart(2, '0')}-${(match[2] ?? match[3]).padStart(2, '0')}T${match[5]}.000Z`;
-  const time = Date.parse(iso);
-  return Number.isFinite(time) && new Date(time).toISOString() === iso ? iso : null;
-}
-
 /**
  * When a process started, in UTC, and its command, or null when it has ended.
  * Unlike `processIdentity`, it reads the same under every locale and time zone.
- * LC_ALL would override the others, and a C LC_CTYPE escapes non-ASCII paths.
  */
 export function observeProcess(pid, { until } = {}) {
   assertLifecycleLockHeld();
@@ -44,9 +33,8 @@ export function observeProcess(pid, { until } = {}) {
 }
 function readProcess(pid, until) {
   if (!Number.isInteger(pid) || pid <= 1) throw new Error('Invalid owned process PID');
-  const { LC_ALL, LANG, ...inherited } = process.env;
   const result = runRuntimeCommand('/bin/ps', ['-ww', '-p', String(pid), '-o', 'lstart=', '-o', 'command='],
-    { until, env: { ...inherited, LC_TIME: 'C', LC_CTYPE: 'UTF-8', TZ: 'UTC' } });
+    { until, env: processStartEnvironment() });
   if (result.status === 1 && !result.stdout.trim()) return null;
   if (result.status !== 0) throw new Error(`Cannot inspect owned process: ${result.stderr}`);
   const observed = result.stdout.trim();
@@ -68,26 +56,73 @@ export function recordProcess(pid, { until } = {}) {
 }
 
 /**
- * Whether a process that started at `observed` is the one recorded as started
- * at `recorded`: `same`, `other` or `unknown`. Records written before
- * `startedAt` hold `lstart` text of their writer's locale and time zone. Every
- * zone is a multiple of 15 minutes from UTC, from 12 hours behind it to 14 ahead.
+ * Runtime handoff and service records of live processes, by PID; a PID whose
+ * process has ended is absent. `startedAt` is the `lstart` text in the caller's
+ * locale and time zone, which versions before `startInstant` write and compare,
+ * and `startInstant` the UTC instant. Throws when `ps` fails.
  */
-function compareProcessStart(recorded, observed) {
-  if (typeof recorded !== 'string') return 'unknown';
-  if (/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.000Z$/.test(recorded)) return recorded === observed ? 'same' : 'other';
-  const local = parseProcessStart(recorded.slice(0, 24).trim());
-  if (!local) return 'unknown';
-  const offset = (Date.parse(local) - Date.parse(observed)) / 60_000;
-  return offset % 15 === 0 && offset >= -12 * 60 && offset <= 14 * 60 ? 'same' : 'other';
+export function recordProcessStarts(pids, { until } = {}) {
+  const targets = [...new Set(pids)];
+  if (!targets.length) return new Map();
+  if (targets.some(pid => !Number.isInteger(pid) || pid <= 1)) throw new Error('Invalid process PID');
+  const instants = readProcessRows(targets, until, processStartEnvironment());
+  const texts = readProcessRows(targets, until, undefined);
+  const records = new Map();
+  for (const pid of targets) {
+    const instant = instants.get(pid), text = texts.get(pid);
+    if (instant === undefined || text === undefined) continue;
+    const startInstant = parseProcessStart(instant);
+    if (!startInstant) throw new Error(`Cannot read when process ${pid} started: ${instant}`);
+    records.set(pid, { pid, startedAt: text, startInstant });
+  }
+  return records;
+}
+/** macOS `ps` refuses a larger PID, which no process can have. */
+/**
+ * `lstart` text by PID for the live processes among `pids`. ps refuses the
+ * whole list, naming one PID, when that PID exceeds the system's limit; no
+ * process can run there, so that PID is dropped and the rest read again.
+ */
+function readProcessRows(pids, until, env) {
+  let result;
+  for (;;) {
+    if (!pids.length) return new Map();
+    result = runRuntimeCommand('/bin/ps', ['-p', pids.join(','), '-o', 'pid=,lstart='], { until, ...(env ? { env } : {}) });
+    const refused = result.status === 1 && /^ps: process id too large: (\d+)$/.exec(result.stderr.trim());
+    if (!refused || !pids.includes(Number(refused[1]))) break;
+    pids = pids.filter(pid => pid !== Number(refused[1]));
+  }
+  if (result.status !== 0 && (result.status !== 1 || result.stdout.trim() || result.stderr.trim())) throw new Error(`Cannot inspect process: ${result.stderr.trim() || result.status}`);
+  const rows = new Map();
+  for (const line of result.stdout.split('\n')) {
+    const match = /^\s*(\d+)\s+(.+)$/.exec(line);
+    if (match) rows.set(Number(match[1]), match[2].trim());
+  }
+  return rows;
 }
 
-/** `birth` exists only in native receipts written before `startedAt`, whose build `startedAt` is a wall-clock time. */
-const recordedStart = record => record.birth ?? record.startedAt ?? record.processIdentity ?? record.identity;
+/** The runtime handoff or service record of one live process, as `recordProcessStarts` makes it, or null when it has ended. */
+export function recordProcessStart(pid, { until } = {}) {
+  return recordProcessStarts([pid], { until }).get(pid) ?? null;
+}
+
+/** `matchProcess` for many records with one `ps`: each record's `match`, in order. */
+export function matchProcesses(records, { until } = {}) {
+  const pids = [...new Set(records.flatMap(record => Number.isInteger(record?.pid) && record.pid > 1 ? [record.pid] : []))];
+  const observed = new Map();
+  if (pids.length) {
+    for (const [pid, text] of readProcessRows(pids, until, processStartEnvironment())) {
+      const instant = parseProcessStart(text);
+      if (!instant) throw new Error(`Cannot read when process ${pid} started: ${text}`);
+      observed.set(pid, instant);
+    }
+  }
+  return records.map(record => observed.has(record?.pid) ? compareProcessStart(recordedProcessStart(record), observed.get(record.pid)) : 'other');
+}
 
 function matchRecord(record, until) {
   const observed = record?.pid ? readProcess(record.pid, until) : null;
-  return observed ? { match: compareProcessStart(recordedStart(record), observed.startedAt), command: observed.command } : { match: 'other', command: null };
+  return observed ? { match: compareProcessStart(recordedProcessStart(record), observed.startedAt), command: observed.command } : { match: 'other', command: null };
 }
 
 /**

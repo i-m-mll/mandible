@@ -129,13 +129,20 @@ export function registerSessionRoutes(
       sendJson(res, 400, { error: "Missing id or app" });
       return;
     }
-    // A pid without its start time is read here, off the event loop, so the
-    // registered process identity can tell a reused pid from the original.
-    let pidStart = payload.pid_start;
-    if (payload.pid && !pidStart) {
+    // The daemon reads the pid's start itself, off the event loop, so the
+    // registered process identity can tell a reused pid from the original. A
+    // client's `pid_start` is `lstart` text in the client's locale and time
+    // zone, so older clients' values are ignored. When ps cannot be read, a
+    // re-registration of the same pid keeps the start already recorded.
+    let pidStart: string | null | undefined;
+    if (payload.pid) {
       const observation = await readPidStarts([payload.pid]);
-      pidStart = observation.ok ? observation.starts.get(payload.pid) ?? null : null;
-    }
+      if (observation.ok) pidStart = observation.starts.get(payload.pid) ?? null;
+      else {
+        const existing = registry.getSession(payload.id);
+        pidStart = existing?.pid === payload.pid ? existing.pid_start : null;
+      }
+    } else if (payload.pid !== undefined) pidStart = null;
     const session = registry.registerSession({ ...payload, pid_start: pidStart });
     // Issue 499c148 — the row now exists, so its bindings can be compared with
     // the authenticated client. The warning rides the registration response so

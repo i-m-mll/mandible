@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { AsyncLocalStorage } from 'node:async_hooks';
+import { compareProcessRecords } from './process-start.mjs';
 
 export class RuntimeObservationError extends Error {
   constructor(code, message, evidence, outcome = 'failed') {
@@ -64,9 +65,10 @@ export function runRuntimeCommand(binary, args, { until, ...options } = {}) {
   return { status: result.status, stdout: result.stdout ?? '', stderr: result.stderr ?? '' };
 }
 
+/** Whether a recorded service process has exited or been replaced; a start that cannot be compared is not a change. */
 export function runtimeProcessChanged(expected, current) {
-  return !!expected?.pid && (!current?.pid || !current.startedAt || expected.pid !== current.pid
-    || expected.startedAt !== current.startedAt || current.runs > expected.runs);
+  return !!expected?.pid && (!current?.pid || !current.startedAt || compareProcessRecords(expected, current) === 'other'
+    || current.runs > expected.runs);
 }
 
 export function decodeObservationError(text) {

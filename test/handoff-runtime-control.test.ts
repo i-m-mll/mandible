@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, expect, it, vi } from 'vitest';
+import { answerProcessStarts, instantOf } from './helpers/process-starts.js';
 
 let scratch: string;
 afterEach(() => { vi.restoreAllMocks(); vi.resetModules(); vi.doUnmock('../scripts/staged-app-install.mjs'); vi.doUnmock('../scripts/bundle-services.mjs'); vi.doUnmock('../scripts/service-definitions.mjs'); vi.doUnmock('node:child_process'); if (scratch) fs.rmSync(scratch, { recursive: true, force: true }); });
@@ -44,9 +45,9 @@ async function fixture() {
   } }));
   const batch = vi.fn((_context, _operation, roles) => Object.fromEntries(roles.map(role => [role, { status: 'enabled' }])));
   vi.doMock('../scripts/bundle-services.mjs', async original => ({ ...await original(), nativeServiceControls: batch, bundleLoginSession: () => 'session' }));
-  const ownership = { pending: false };
+  const ownership = { pending: false, observations: [] as Record<string, unknown>[] };
   vi.doMock('../scripts/service-definitions.mjs', async original => ({ ...await original(), inspectServiceDefinitionsSync: () => ownership.pending
-    ? { ok: false, refusal: { category: 'starting', message: 'Native execution is starting.' } } : { ok: true, observations: [] } }));
+    ? { ok: false, refusal: { category: 'starting', message: 'Native execution is starting.' } } : { ok: true, observations: ownership.observations } }));
   const jobs = { backend: { runs: 1, lastExit: '0' as string | null, lastSignal: null as string | null, loaded: true, pid: 41 as number | null, foreign: false, executable: path.join(app, 'Contents/MacOS/mandible-bun') }, gateway: { runs: 1, lastExit: '0' as string | null, lastSignal: null as string | null, loaded: true, pid: 51 as number | null, foreign: false, executable: path.join(app, 'Contents/MacOS/mandible-caddy') } };
   const birth = 'Wed Oct 28 18:08:18 2026';
   let processRead = () => {};
@@ -65,9 +66,12 @@ async function fixture() {
     }
     if (binary === '/bin/ps') {
       const live = Object.values(jobs).filter(job => job.loaded && job.pid);
-      if (args.at(-1) === 'lstart=') return { status: live.some(job => String(job.pid) === args[1]) ? 0 : 1, stdout: live.some(job => String(job.pid) === args[1]) ? birth : '', stderr: '' };
-      processRead();
-      return { status: 0, stdout: live.map(job => `${job.pid} ${job.startedAt ?? birth} ${job.executable}`).join('\n'), stderr: '' };
+      if (args.includes('pid=,comm=')) {
+        processRead();
+        return { status: 0, stdout: live.map(job => `${job.pid} ${job.executable}`).join('\n'), stderr: '' };
+      }
+      const answer = answerProcessStarts(args, new Map(live.map(job => [job.pid!, job.startedAt ?? birth])));
+      if (answer) return answer;
     }
     throw new Error(`Unexpected process: ${binary}`);
   } }));
@@ -260,12 +264,20 @@ it('polls only exact database/generation/epoch HTTPS health under explicit owner
   await expect(fx.api.probeHandoffRuntime(fx.binding, options)).rejects.toThrow('lease lost');
 });
 
+it('reports a loaded service job without a PID as a changed process', async () => {
+  const fx = await fixture();
+  fx.ownership.observations = [{ service: 'gateway', label: fx.context.gatewayLabel, installed: [{ record: { BundleProgram: 'Contents/MacOS/mandible-service' } }],
+    differences: [{ fields: [] }], job: { loaded: true, runs: 1 } }];
+  expect(() => fx.api.inspectHandoffEvidence(fx.binding, null, { context: fx.context, prepared: fx.prepared, assertHeld: fx.assertHeld, until: Date.now() + 1000 }))
+    .toThrowError(expect.objectContaining({ code: 'process_changed' }));
+});
+
 it('does not let a pending native launcher hide another role replacement or foreign executable', async () => {
   const fx = await fixture();
   const options = { context: fx.context, prepared: fx.prepared, assertHeld: fx.assertHeld, until: Date.now() + 1000 };
   const first = fx.api.inspectHandoffProcesses(fx.binding, options);
   expect(first.pending).toBeNull();
-  expect(first.processes.backend).toEqual({ pid: 41, startedAt: fx.birth, runs: 1 });
+  expect(first.processes.backend).toEqual({ pid: 41, startedAt: fx.birth, startInstant: instantOf(fx.birth), runs: 1 });
   fx.jobs.gateway.executable = 'xpcproxy';
   expect(fx.api.inspectHandoffProcesses(fx.binding, options).pending).toContain('gateway');
   fx.jobs.backend.pid = 42;

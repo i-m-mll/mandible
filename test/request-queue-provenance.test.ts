@@ -13,7 +13,8 @@ import { describe, expect, it } from "vitest";
 import { RequestQueue } from "../src/request-queue.js";
 import type { Db } from "../src/db.js";
 import { addAttributionEvidence, addCredential, createUser } from "../src/users/store.js";
-import { advanceMainViaAuthorizedMerge, commitOnBranch, configureSigningCredential, createRequestCheckRepo, createMigratedDb, createNoopHookManager, git, insertSiblingMergeRequest, mergeResultOutput, registerWorkRepo, signedMergeIntoMain, waitForStatus, writeFile } from "./helpers/request-queue-fixtures.js";
+import { advanceMainViaAuthorizedMerge, commitOnBranch, configureSigningCredential, createRequestCheckRepo, createMigratedDb, git, insertSiblingMergeRequest, mergeResultOutput, registerWorkRepo, signedMergeIntoMain, waitForStatus, writeFile } from "./helpers/request-queue-fixtures.js";
+import { createNoopHookManager } from "./helpers/noop-hook-manager.js";
 
 describe("request queue", () => {
   describe("candidate recompute fail-closed guards", () => {

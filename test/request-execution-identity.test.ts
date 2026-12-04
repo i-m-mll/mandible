@@ -3,11 +3,8 @@ import { expect, it } from 'vitest';
 import { RequestQueue } from '../src/request-queue.js';
 import { setDb } from '../src/db.js';
 import { addCredential, createUser, getOperator } from '../src/users/store.js';
-import {
-  REQUEST_MERGE_REVIEW, approveFixtureRequest, commitOnBranch, configureSigningCredential,
-  createRequestCheckRepo, createLedgerIssue, createLedgerProject, createMigratedDb,
-  createNoopHookManager, executionEvidenceChain, git, publishFixtureExecution, registerWorkRepo,
-} from './helpers/request-queue-fixtures.js';
+import { REQUEST_MERGE_REVIEW, approveFixtureRequest, commitOnBranch, configureSigningCredential, createRequestCheckRepo, createLedgerIssue, createLedgerProject, createMigratedDb, executionEvidenceChain, git, publishFixtureExecution, registerWorkRepo } from './helpers/request-queue-fixtures.js';
+import { createNoopHookManager } from './helpers/noop-hook-manager.js';
 
 function barrier() {
   let resolve!: () => void;

@@ -1,6 +1,7 @@
 import { exactAgentRef, parseExactAgentRef } from "./ambient-provider-identity.js";
 import { DOMAIN_EVENTS } from "./contracts.js";
 import { execFile } from "node:child_process";
+import { compareProcessStart, parseProcessRows, processStartEnvironment } from "../scripts/process-start.mjs";
 import crypto from "node:crypto";
 import SqliteDatabase from "./sqlite.js";
 import { broadcast } from "./sse.js";
@@ -9,9 +10,7 @@ import { parseSessionIdentityMismatch } from "./identity/session-mismatch.js";
 import { resolveSessionOwnerUserId } from "./session-ownership.js";
 import type { Logger, NavMetadataStatus, Session, SessionStatus } from "./types.js";
 
-const CURRENT_PROCESS_PID_START = normalizePidStart(
-  new Date(Date.now() - process.uptime() * 1000).toISOString(),
-);
+const CURRENT_PROCESS_PID_START = new Date(Math.floor(Date.now() / 1000 - process.uptime()) * 1000).toISOString();
 
 /** Start time of each pid asked about; `null` when `ps` did not report it. */
 export type PidStarts = ReadonlyMap<number, string | null>;
@@ -20,7 +19,8 @@ export type PidStartReader = (pid: number) => string | null;
 export type PidStartObservation = { ok: true; starts: PidStarts } | { ok: false; error: string };
 
 // Batched liveness (issues 21502ff, f97e662, af65fdd): every start-time read is
-// one asynchronous `ps -p <pids> -o pid=,lstart=` for all pids, shared by a
+// one asynchronous `ps -p <pids> -o pid=,lstart=` for all pids, read as UTC
+// instants under `processStartEnvironment`, shared by a
 // short cache. Request paths never spawn: they read the cache, and a miss
 // queues the pid for one batched background read. `isPidAlive`
 // (process.kill(pid, 0)) is still checked per session in real time, so a stale
@@ -71,13 +71,13 @@ function pidStartObservation(
   if (error && !(exitCode === 1 && !stdout.trim() && !stderr.trim())) {
     return { ok: false, error: stderr.trim() || error.message || String(exitCode) };
   }
-  let records: ReturnType<typeof parsePsPidStart>;
+  let records: ReturnType<typeof parseProcessRows>;
   try {
-    records = parsePsPidStart(stdout);
+    records = parseProcessRows(stdout);
   } catch (parseError) {
     return { ok: false, error: parseError instanceof Error ? parseError.message : String(parseError) };
   }
-  const starts = new Map(pids.map((pid) => [pid, records.get(pid)?.pid_start ?? null] as const));
+  const starts = new Map(pids.map((pid) => [pid, records.get(pid)?.startedAt ?? null] as const));
   for (const [pid, start] of starts) setCachedPidStart(pid, start);
   return { ok: true, starts };
 }
@@ -87,7 +87,7 @@ export function readPidStarts(pids: readonly number[]): Promise<PidStartObservat
   const targets = psTargets(pids);
   if (targets.length === 0) return Promise.resolve({ ok: true, starts: new Map() });
   return new Promise((resolve) => {
-    execFile("ps", psArgs(targets), { encoding: "utf8", timeout: PS_TIMEOUT_MS }, (error, stdout, stderr) => {
+    execFile("ps", psArgs(targets), { encoding: "utf8", timeout: PS_TIMEOUT_MS, env: processStartEnvironment() }, (error, stdout, stderr) => {
       resolve(pidStartObservation(targets, error, String(stdout ?? ""), String(stderr ?? "")));
     });
   });
@@ -114,19 +114,6 @@ function queuePidStartRead(pid: number): void {
 /** A reader over one observation: the daemon's own pid, then what `ps` reported; nothing else spawns. */
 export function observedPidStartReader(starts: PidStarts): PidStartReader {
   return (pid) => (pid === process.pid ? CURRENT_PROCESS_PID_START : starts.get(pid) ?? null);
-}
-
-/** Parse `ps -o pid=,lstart=[,…]` rows in any locale's day/month order; what follows the start time is `rest`. */
-export function parsePsPidStart(output: string): Map<number, { pid_start: string; rest: string }> {
-  const records = new Map<number, { pid_start: string; rest: string }>();
-  for (const line of output.split("\n")) {
-    if (!line.trim()) continue;
-    const match = line.trim().match(/^(\d+)\s+(\S+\s+\S+\s+\S+\s+\d{2}:\d{2}:\d{2}\s+\d{4})\s*(.*)$/);
-    const pidStart = match ? normalizePidStart(match[2]) : null;
-    if (!match || !pidStart) throw new Error("Unrecognized ps process identity record");
-    records.set(Number(match[1]), { pid_start: pidStart, rest: match[3] });
-  }
-  return records;
 }
 
 export interface SessionInput {
@@ -328,21 +315,6 @@ function safeJsonParse(value: string | null): Record<string, unknown> | null {
   }
 }
 
-export function normalizePidStart(value: string | null | undefined): string | null {
-  if (!value) {
-    return null;
-  }
-  const trimmed = value.trim();
-  if (!trimmed) {
-    return null;
-  }
-  const parsed = new Date(trimmed);
-  if (Number.isNaN(parsed.getTime())) {
-    return trimmed;
-  }
-  return parsed.toISOString();
-}
-
 /**
  * The start time already known for `pid`, without waiting: the daemon's own,
  * else a cached `ps` answer. A miss reads as unknown and queues one batched
@@ -369,17 +341,22 @@ function isPidAlive(pid: number): boolean {
   }
 }
 
-/** Whether `pid` still names the process that started at `pidStart`; "unverified" when no start time can be compared. */
+const LIVENESS = { same: "alive", other: "dead", unknown: "unverified" } as const;
+
+/**
+ * Whether `pid` still names the process that started at `pidStart`; "unverified"
+ * when no start time can be compared. Rows written before start times were read
+ * in UTC may hold `lstart` text, compared as `compareProcessStart` does.
+ */
 export function processLiveness(
   pid: number,
   pidStart: string | null,
   readStart: PidStartReader = cachedPidStartTime,
 ): "alive" | "dead" | "unverified" {
   if (!isPidAlive(pid)) return "dead";
-  const expected = normalizePidStart(pidStart);
-  const current = expected ? readStart(pid) : null;
-  if (!expected || !current) return "unverified";
-  return expected === current ? "alive" : "dead";
+  const current = pidStart ? readStart(pid) : null;
+  if (!current) return "unverified";
+  return LIVENESS[compareProcessStart(pidStart, current)];
 }
 
 export function checkLiveness(session: Session, readStart: PidStartReader = cachedPidStartTime): "alive" | "dead" {
@@ -570,7 +547,7 @@ export class SessionRegistry {
 
   registerSession(input: SessionInput): Session {
     const now = new Date().toISOString();
-    const pidStart = normalizePidStart(input.pid_start);
+    const pidStart = input.pid_start ?? null;
     const status = input.status ?? "active";
     const existingRow = this.db
       .prepare("SELECT * FROM sessions WHERE id = ?")

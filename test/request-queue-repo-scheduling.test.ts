@@ -11,7 +11,8 @@ import fs from "node:fs";
 import path from "node:path";
 import { describe, expect, it, vi } from "vitest";
 import { RequestQueue } from "../src/request-queue.js";
-import { commitOnBranch, createRequestCheckRepo, createMigratedDb, createNoopHookManager, git, registerFixtureCheckout, registerWorkRepo, uniqueMissingPath, waitForStatus } from "./helpers/request-queue-fixtures.js";
+import { commitOnBranch, createRequestCheckRepo, createMigratedDb, git, registerFixtureCheckout, registerWorkRepo, uniqueMissingPath, waitForStatus } from "./helpers/request-queue-fixtures.js";
+import { createNoopHookManager } from "./helpers/noop-hook-manager.js";
 
 // Issue ded17e6 — per-repo execution chains keyed on canonical Git identity,
 // canonical work-unit / dedupe matching, and self-merge drain.

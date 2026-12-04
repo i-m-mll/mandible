@@ -17,9 +17,8 @@ import { Router } from "../src/server.js";
 import Database from "../src/sqlite.js";
 import { createUser } from "../src/users/store.js";
 import { recordArtifactVersion } from "./helpers/artifact-http-write-fixtures.js";
-import {
-  REQUEST_MERGE_REVIEW, createRequestCheckRepo, createNoopHookManager, git, registerWorkRepo, uniqueMissingPath, waitForStatus, writeFile,
-} from "./helpers/request-queue-fixtures.js";
+import { REQUEST_MERGE_REVIEW, createRequestCheckRepo, git, registerWorkRepo, uniqueMissingPath, waitForStatus, writeFile } from "./helpers/request-queue-fixtures.js";
+import { createNoopHookManager } from "./helpers/noop-hook-manager.js";
 import { approveAsFixtureOperator, operatorCaller, fixtureOperatorSigning } from "./helpers/operator-signing-fixtures.js";
 import { runCli, startStubDaemon, type StubDaemon } from "./helpers/cli-process.js";
 import { migratedFileDb } from "./helpers/ledger-fixtures.js";

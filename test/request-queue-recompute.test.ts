@@ -14,7 +14,8 @@ import path from "node:path";
 import { describe, expect, it, vi } from "vitest";
 import { RequestQueue } from "../src/request-queue.js";
 import type { Db } from "../src/db.js";
-import { advanceMainViaAuthorizedMerge, commitOnBranch, configureSigningCredential, createRequestCheckRepo, createMigratedDb, createNoopHookManager, git, registerWorkRepo, signedMergeIntoMain, waitForStatus, writeFile } from "./helpers/request-queue-fixtures.js";
+import { advanceMainViaAuthorizedMerge, commitOnBranch, configureSigningCredential, createRequestCheckRepo, createMigratedDb, git, registerWorkRepo, signedMergeIntoMain, waitForStatus, writeFile } from "./helpers/request-queue-fixtures.js";
+import { createNoopHookManager } from "./helpers/noop-hook-manager.js";
 
 describe("request queue", () => {
   describe("candidate recompute fail-closed guards", () => {

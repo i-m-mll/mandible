@@ -1,5 +1,4 @@
 import { inlineLedgerReader } from "../src/ledger-reads/index.js";
-import { REQUEST_COMMAND_REVIEW } from "./helpers/request-queue-fixtures.js";
 import SqliteDatabase from "../src/sqlite.ts";
 import fs from "node:fs";
 import os from "node:os";
@@ -7,11 +6,11 @@ import path from "node:path";
 import { describe, expect, it, vi } from "vitest";
 
 import { RequestQueue } from "../src/request-queue.js";
-import type { RequestHookManager } from "../src/request-hooks.js";
 import { registerRequestRoutes } from "../src/routes/request.js";
 import { Router } from "../src/server.js";
 import { setDb, type Db } from "../src/db.js";
-import { createRequestCheckRepo, createMigratedDb, git, trackTempPath } from "./helpers/request-queue-fixtures.js";
+import { REQUEST_COMMAND_REVIEW, createRequestCheckRepo, createMigratedDb, git, trackTempPath } from "./helpers/request-queue-fixtures.js";
+import { createNoopHookManager } from "./helpers/noop-hook-manager.js";
 
 describe("copied request preview isolation", () => {
   it("allows copied queue edits while reads and execution leave source state alone", async () => {
@@ -34,7 +33,7 @@ describe("copied request preview isolation", () => {
       now: () => 10_000,
       allowExternalEffects: false,
       executor: executor as ConstructorParameters<typeof RequestQueue>[0]["executor"],
-      hookManager: { grantRetry: vi.fn(), runPending: vi.fn(), selfUpdatesRuntime: () => false, runtimeHandoffLock: () => null } as unknown as RequestHookManager,
+      hookManager: createNoopHookManager(),
     });
     const router = new Router();
     registerRequestRoutes(router, preview, inlineLedgerReader(() => preview.db));

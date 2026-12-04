@@ -6,6 +6,7 @@ import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { bundleServiceLabel } from './bundle-service-roles.mjs';
 import { observationPending, runRuntimeCommand, runtimeObservationTimeout } from './runtime-observation.mjs';
+import { recordProcessStart } from './lifecycle-lock.mjs';
 
 import { nativeExecutionModel, classifyNativeExecution } from './native-service-execution.mjs';
 
@@ -203,10 +204,10 @@ function loadedJob(service, label, result, context, until, execution) {
         if (!model.ok) return refusal(service, label, 'unreadable_state', [], model.message);
         const stage = classifyNativeExecution(model, service, actual);
         if (stage === 'pending') {
-          const birth = runRuntimeCommand('/bin/ps', ['-p', String(job.pid), '-o', 'lstart='], { until });
+          const birth = recordProcessStart(job.pid, { until });
           const pending = refusal(service, label, 'starting', ['processExecutable'], `Native service ${label} PID ${job.pid} is still starting (${actual}); bundle process ownership is not confirmed yet.`);
           pending.refusal.evidence = { service, label, executable: actual, pid: job.pid,
-            startedAt: birth.status === 0 ? birth.stdout.trim() : null,
+            startedAt: birth?.startedAt ?? null, startInstant: birth?.startInstant ?? null,
             runs: Number(result.stdout.match(/\bruns = (\d+)/)?.[1]) || 0,
             bundleProgram: job.bundleProgram, parentBundleIdentifier: job.parentBundleIdentifier };
           return pending;
@@ -214,9 +215,10 @@ function loadedJob(service, label, result, context, until, execution) {
         if (stage === 'foreign') {
           return refusal(service, label, 'ownership_conflict', ['processExecutable'], `The loaded process PID ${job.pid} belongs to another bundle location (${actual}); preserving it.`);
         }
-        const birth = runRuntimeCommand('/bin/ps', ['-p', String(job.pid), '-o', 'lstart='], { until });
-        if (birth.status !== 0 || !birth.stdout.trim()) return refusal(service, label, 'unreadable_state', [], 'Cannot establish the loaded bundle process birth.');
-        job.startedAt = birth.stdout.trim();
+        const birth = recordProcessStart(job.pid, { until });
+        if (!birth) return refusal(service, label, 'unreadable_state', [], 'Cannot establish the loaded bundle process birth.');
+        job.startedAt = birth.startedAt;
+        job.startInstant = birth.startInstant;
         job.executable = actual;
       } else {
         let owner;

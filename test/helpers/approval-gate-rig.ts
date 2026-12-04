@@ -10,8 +10,9 @@ import type { MandibleRequest } from "../../src/types.js";
 import { addCredential } from "../../src/users/store.js";
 import {
   REQUEST_MERGE_REVIEW, commitOnBranch, configureSigningCredential, createRequestCheckRepo, createMigratedDb,
-  createNoopHookManager, git, publishFixtureExecution, registerWorkRepo, trackTempPath,
+  git, publishFixtureExecution, registerWorkRepo, trackTempPath,
 } from "./request-queue-fixtures.js";
+import { createNoopHookManager } from "./noop-hook-manager.js";
 import { fixtureOperatorSigning, operatorCaller, SoftwareOperatorSigner } from "./operator-signing-fixtures.js";
 
 export type Executor = NonNullable<ConstructorParameters<typeof RequestQueue>[0]>["executor"];

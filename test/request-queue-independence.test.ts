@@ -17,7 +17,8 @@ import { checkCheckoutReadiness } from "../cli/checkout-readiness.mjs";
 import { requestSnapshot, requestSnapshotDigest } from "../src/request-snapshot.js";
 import type { SseEvent } from "../src/types.js";
 import { addCredential, getOperator } from "../src/users/store.js";
-import { commitOnBranch, configureSigningCredential, createRequestCheckRepo, createLedgerIssue, createLedgerProject, createMigratedDb, createNoopHookManager, createQueue, git, registerWorkRepo, signedMergeIntoMain, uniqueMissingPath, waitForStatus, writeFile } from "./helpers/request-queue-fixtures.js";
+import { commitOnBranch, configureSigningCredential, createRequestCheckRepo, createLedgerIssue, createLedgerProject, createMigratedDb, createQueue, git, registerWorkRepo, signedMergeIntoMain, uniqueMissingPath, waitForStatus, writeFile } from "./helpers/request-queue-fixtures.js";
+import { createNoopHookManager } from "./helpers/noop-hook-manager.js";
 
 async function submitPausedSibling(queue: RequestQueue, db: Parameters<typeof registerWorkRepo>[0], repo: string, branch = 'feature/a') {
   registerWorkRepo(db, repo);

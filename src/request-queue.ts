@@ -548,13 +548,25 @@ type ReviewFreezeInput = ReviewDecisionInput & {
   expected_revision: number; expected_custody_generation: number; draft_snapshot?: ReviewDraftStamp[];
 };
 
+/**
+ * The hook manager methods the queue calls. Fakes implement this type, so a
+ * method the queue starts calling is a type error in every fake that lacks it.
+ */
+export type RequestQueueHooks = Pick<RequestHookManager,
+  | "admittedDrainIdentity" | "configuredApprovalHooks" | "convergence" | "executeHooks" | "getRun" | "grantRetry"
+  | "listRequestIdsWithRunnableHooks" | "listRuns" | "pendingRuntimeCleanups" | "planRuns" | "prepareRuntimePublication"
+  | "publicationBlocker" | "reclaimAllInterruptedRuns" | "reconcileRuntimeHandoffs" | "reconcileRuntimeRetirement"
+  | "recordFailureAlert" | "resolveAlert" | "retireFailedRuntimeHandoff" | "runPending" | "runtimeDeliveryUnsettled"
+  | "runtimeHandoffLock" | "runtimeHandoffOwnsRequest" | "runtimeReceiptAccepted" | "runtimeVerificationStatus"
+  | "selfUpdatesRuntime" | "verifyCurrentRuntimeHandoff">;
+
 export interface RequestQueueOptions {
   db?: InstanceType<typeof SqliteDatabase>;
   now?: () => number;
   ttlMs?: number;
   broadcast?: (event: SseEvent) => void;
   executor?: typeof executeRequestCommand;
-  hookManager?: RequestHookManager;
+  hookManager?: RequestQueueHooks;
   // Issue 93d978e — override the abandoned-work-unit merge-scan retention
   // window (default 30 days) so tests can exercise the retirement sweep.
   workUnitAbandonedScanRetentionMs?: number;
@@ -750,7 +762,7 @@ export class RequestQueue {
   private readonly allowExternalEffects: boolean;
   private readonly broadcast: (event: SseEvent) => void;
   private readonly executor: typeof executeRequestCommand;
-  private readonly hookManager: RequestHookManager;
+  private readonly hookManager: RequestQueueHooks;
   readonly notices: NoticeLog | null;
   private readonly uncertainRepoExecutions = new Map<string, string>();
   private disposing: Promise<void> | null = null;
@@ -786,8 +798,6 @@ export class RequestQueue {
   private backstopTimer: ReturnType<typeof setInterval> | null = null;
   private handoffPoll: ReturnType<typeof setInterval> | null = null;
   private handoffPollRun: Promise<void> | null = null;
-  /** Rebuild executions the handoff poll follows until each settles. */
-  private readonly watchedHandoffs = new Set<string>();
   /** Scheduled retries by job and request; see `scheduleRetry`. */
   private readonly retries = new Map<string, ReturnType<typeof setTimeout>>();
   /** Removal passes in a row per merge that ended with a branch refused; cleared by a pass that leaves none. */
@@ -875,7 +885,7 @@ export class RequestQueue {
 
   private async startRecovery(): Promise<void> {
     this.generatedStorage?.start();
-    if (this.runtimeHandoffLock()) this.armHandoffPoll();
+    if (this.handoffInFlight()) this.armHandoffPoll();
     await this.reconcileRuntimeHandoffs();
     if (this.disposed || !this.isDbOpen()) return;
     (await this.recoverSelfMergeShutdown());
@@ -889,7 +899,6 @@ export class RequestQueue {
 
   /** The requests whose handoff this pass accepted; `unsettled` reconciles only handoffs in flight. */
   private async reconcileRuntimeHandoffs(scope: RuntimeHandoffReconcileScope = "all"): Promise<string[]> {
-    if (typeof this.hookManager.reconcileRuntimeHandoffs !== "function") return [];
     try {
       const ids = await this.hookManager.reconcileRuntimeHandoffs(
         async (binding, proof) => (await this.adoptRuntimePublication(binding, proof)),
@@ -938,7 +947,6 @@ export class RequestQueue {
   private lastRuntimeVerificationStatus: ReturnType<RequestHookManager['runtimeVerificationStatus']> = null;
 
   private publishRuntimeVerificationChanges(): void {
-    if (typeof this.hookManager.runtimeVerificationStatus !== 'function') return;
     const current = this.hookManager.runtimeVerificationStatus();
     const previous = this.lastRuntimeVerificationStatus;
     if (JSON.stringify(current) === JSON.stringify(previous)) return;
@@ -1384,7 +1392,7 @@ export class RequestQueue {
    */
   private async runBackstop(): Promise<void> {
     if (!this.finalizerQueue.idle) return;
-    if (this.runtimeHandoffLock()) this.armHandoffPoll();
+    if (this.handoffInFlight()) this.armHandoffPoll();
     const recovered: string[] = [];
     for (const request of this.unfinalizedMerges()) {
       if (this.retries.has(`finalizer:${request.id}`) || this.finalizing.has(request.id)) continue;
@@ -1435,7 +1443,7 @@ export class RequestQueue {
 
   /** A hook that failed with attempts left runs again on the retry schedule. */
   private scheduleHookRetry(requestId: string): void {
-    const failures = Math.max(0, ...(this.hookManager.listRuns?.(requestId) ?? [])
+    const failures = Math.max(0, ...(this.hookManager.listRuns(requestId) ?? [])
       .filter(run => run.state === "pending" && !run.runtime_delivery && run.attempts > 0 && run.attempts < run.max_attempts)
       .map(run => run.attempts));
     if (failures > 0) this.scheduleRetry(`hooks:${requestId}`, failures, () => void this.convergeWhileIdle());
@@ -1463,12 +1471,20 @@ export class RequestQueue {
   }
 
   /**
-   * While restart admission is closed, a runtime handoff lock exists, or a
-   * rebuild either of them named has not settled, reconcile the handoffs in
-   * flight and dispatch the restart queue every few seconds. A completed
-   * handoff frees its lock in the same journal write that makes it
-   * acceptable, so the tick that finds everything clear still reconciles;
-   * it then brings pending candidates current and stops.
+   * A runtime handoff is in flight while its lock exists, restart admission
+   * is closed, or a rebuild with a recorded runtime delivery is pending or
+   * running. A completed handoff frees its lock in the same journal write
+   * that makes it acceptable, before its rebuild is accepted.
+   */
+  private handoffInFlight(): boolean {
+    return !!this.runtimeHandoffLock() || this.isUpdateAdmissionClosed || this.hookManager.runtimeDeliveryUnsettled();
+  }
+
+  /**
+   * While a handoff is in flight, reconcile the handoffs in flight and
+   * dispatch the restart queue every few seconds. The poll stops at the tick
+   * whose reconciliation leaves none in flight, after bringing pending
+   * candidates current.
    */
   private armHandoffPoll(): void {
     if (!this.backgroundMaintenance || this.handoffPoll || this.disposed) return;
@@ -1488,27 +1504,16 @@ export class RequestQueue {
         this.stopHandoffPoll();
         return;
       }
-      const lock = this.runtimeHandoffLock();
-      if (lock?.executionId) this.watchedHandoffs.add(lock.executionId);
-      const owner = this.restartAdmissionOwner && this.hookManager.getRun?.(this.restartAdmissionOwner, MANDIBLE_REBUILD_HOOK_ID);
-      if (owner) this.watchedHandoffs.add(owner.id);
       await this.reconcileRuntimeHandoffs("unsettled");
       await this.dispatchRestartQueue();
-      if (lock || this.isUpdateAdmissionClosed || this.watchedHandoffUnsettled()) return;
+      if (this.handoffInFlight()) return;
       this.stopHandoffPoll();
-      this.watchedHandoffs.clear();
       await this.refreshPendingCandidates();
     })().catch(error => {
       if (!this.disposed) requestLog("warn", "request_handoff_poll_failed", { subsystem: "request", error: errorMessage(error) ?? String(error) });
     }).finally(() => { this.handoffPollRun = null; });
     this.handoffPollRun = run;
     return run;
-  }
-
-  private watchedHandoffUnsettled(): boolean {
-    const ids = [...this.watchedHandoffs];
-    return ids.length > 0 && !!this.db.prepare(`SELECT 1 FROM request_hook_executions
-      WHERE id IN (${ids.map(() => "?").join(", ")}) AND state IN ('pending', 'running') LIMIT 1`).get(...ids);
   }
 
   /** Daemon incidents this queue raised and resolves once their condition clears. */
@@ -1904,8 +1909,8 @@ export class RequestQueue {
     const predecessor = this.getRequestById(owner);
     if (!predecessor || !["approved", "executing", "completed"].includes(predecessor.status)) return "needs_approval";
     try {
-      if (await this.hookManager.runtimeReceiptAccepted?.(owner)) return "released";
-      const run = this.hookManager.getRun?.(owner, MANDIBLE_REBUILD_HOOK_ID);
+      if (await this.hookManager.runtimeReceiptAccepted(owner)) return "released";
+      const run = this.hookManager.getRun(owner, MANDIBLE_REBUILD_HOOK_ID);
       return run?.state === "pending" || run?.state === "running" ? "waiting" : "needs_approval";
     } catch (error) {
       requestLog("warn", "request_restart_queue_receipt_unverified", {
@@ -4410,7 +4415,7 @@ export class RequestQueue {
   }
 
   private frozenApprovalHooks(requestId: string) {
-    return this.hookManager.listRuns?.(requestId)?.map(({ hook_id, command_digest, command, required, position }) => (
+    return this.hookManager.listRuns(requestId).map(({ hook_id, command_digest, command, required, position }) => (
       { hook_id, command_digest, command, required, position }
     )) ?? [];
   }
@@ -7290,7 +7295,7 @@ export class RequestQueue {
   private async settleSupersededGoLive(request: MandibleRequest): Promise<GoLiveSuccession> {
     const recorded = this.convergenceForRequest(request.id).superseded_by;
     if (recorded) return { kind: "superseded", supersession: recorded };
-    const rebuild = this.hookManager.getRun?.(request.id, MANDIBLE_REBUILD_HOOK_ID);
+    const rebuild = this.hookManager.getRun(request.id, MANDIBLE_REBUILD_HOOK_ID);
     if (request.type !== "merge" || request.status !== "completed" || request.exit_code !== 0
       || !rebuild || rebuild.state === "complete" || !this.tableExists("request_go_live_supersessions")) return { kind: "none" };
     const mergeSha = extractSuccessfulMergeCommitSha(request.output);
@@ -7604,7 +7609,7 @@ export class RequestQueue {
   private readonly scheduledConvergenceDrains = new Set<string>();
 
   private hasPlannedRuntimeRebuild(request: Pick<MandibleRequest, "id" | "repo">): boolean {
-    return request.repo === "mandible" && Boolean(this.hookManager.getRun?.(request.id, MANDIBLE_REBUILD_HOOK_ID));
+    return request.repo === "mandible" && Boolean(this.hookManager.getRun(request.id, MANDIBLE_REBUILD_HOOK_ID));
   }
 
   private async afterConvergenceHook(request: MandibleRequest): Promise<RequestConvergence> {
@@ -7617,7 +7622,7 @@ export class RequestQueue {
       if (this.restartAdmissionOwner === request.id && !this.activeConvergenceDrain) {
         // Issue 54a0b88 — a pending rebuild owned by an independent runtime
         // handoff will converge or fail in that handoff; it has not failed.
-        if (convergence.state === "complete" && await this.hookManager.runtimeReceiptAccepted?.(request.id)) {
+        if (convergence.state === "complete" && await this.hookManager.runtimeReceiptAccepted(request.id)) {
           this.reopenRestartAdmission(request.id);
         } else if (convergence.state !== "pending" || !this.hookManager.runtimeHandoffOwnsRequest(request.id)) {
           const run = this.hookManager.getRun(request.id, MANDIBLE_REBUILD_HOOK_ID);
