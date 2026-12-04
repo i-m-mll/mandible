@@ -32,6 +32,7 @@ export function EntityTagsEditor({ entity }: { entity: string }): JSX.Element {
   const error = state.error ?? vocabulary.error ?? write.error;
   return (
     <div className="entity-tags-editor">
+      {error && <DetailPaneNotice severity="error" density="compact" placement="inline">{error.message}</DetailPaneNotice>}
       <ChoiceDropdown filter label="Tags" prompt="Add tag" value={own} choices={choices} disabled={!state.data}
         locked={inherited.map(({ tag, from }) => ({
           value: tag,
@@ -39,7 +40,6 @@ export function EntityTagsEditor({ entity }: { entity: string }): JSX.Element {
         }))}
         onChange={tag => write.mutate({ tag, present: !own.includes(tag) })}
         create={tag => write.mutate({ tag, present: true })} />
-      {error && <DetailPaneNotice severity="error" density="compact" placement="inline">{error.message}</DetailPaneNotice>}
     </div>
   );
 }
