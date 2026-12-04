@@ -4,10 +4,10 @@ import { REQUEST_COMMAND_REVIEW, REQUEST_MERGE_REVIEW } from "./helpers/request-
  *
  * Queue state: submission, execution, rejection, expiry, revision and retry.
  */
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { RequestQueue, RequestQueueError } from "../src/request-queue.js";
 import type { SseEvent } from "../src/types.js";
-import { seedHistoricalRequestExecution, seedHistoricalRequestCompletion, approveFixtureRequest, createMigratedDb, createQueue, waitForStatus } from "./helpers/request-queue-fixtures.js";
+import { seedHistoricalRequestExecution, seedHistoricalRequestCompletion, approveFixtureRequest, commitOnBranch, createMigratedDb, createQueue, createRequestCheckRepo, git, registerWorkRepo, waitForStatus } from "./helpers/request-queue-fixtures.js";
 import { waitUntil } from "./helpers/wait-until.js";
 
 describe("request queue", () => {
@@ -172,6 +172,42 @@ describe("request queue", () => {
     expect((await queue.getRequest(request.id))?.status).toBe("expired");
     await expect((async () => (await queue.update(request.id, { cwd: "/new/path", status: "pending" }))())).rejects.toThrow("Only pending requests");
     expect((await queue.getRequest(request.id))?.cwd).toBe("/old/path");
+  });
+
+  it("expires requests and returns a moved head on the 5-minute check, including on its first run after a sleep", async () => {
+    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+    let now = Date.now();
+    const db = createMigratedDb();
+    const repo = createRequestCheckRepo();
+    registerWorkRepo(db, repo);
+    commitOnBranch(repo, "feature/x", { "x.txt": "reviewed\n" });
+    const queue = new RequestQueue({ db, now: () => now, ttlMs: 60 * 60_000 });
+    const status = (id: string) => (db.prepare("SELECT status FROM requests WHERE id = ?").get(id) as { status: string }).status;
+    const command = (title: string) => queue.submit({ ...REQUEST_COMMAND_REVIEW, type: "config-change", command: "echo stale", title });
+    try {
+      await (queue as unknown as { startupRecovery: Promise<void> }).startupRecovery;
+      const merge = await queue.submit({ ...REQUEST_MERGE_REVIEW, type: "merge", command: "mandible auth merge feature/x --into main", title: "Moved head",
+        repo: "state-repo", cwd: repo, base_branch: "main", head_branch: "feature/x", merge_head_sha: git(repo, ["rev-parse", "feature/x"]), execution_mode: "daemon" });
+      const expiring = await command("Expiring");
+      git(repo, ["update-ref", "refs/heads/feature/x", git(repo, ["commit-tree", "-p", "feature/x", "-m", "Moved after review", "feature/x^{tree}"])]);
+      now += 57 * 60_000;
+      await vi.advanceTimersByTimeAsync(5 * 60_000);
+      await waitUntil(() => status(merge.id) === "returned", "the moved head to be returned");
+      expect(status(expiring.id)).toBe("pending");
+      now += 5 * 60_000;
+      await vi.advanceTimersByTimeAsync(5 * 60_000);
+      await waitUntil(() => status(expiring.id) === "expired", "the expiry");
+
+      const slept = await command("Slept");
+      now += 3 * 60 * 60_000;
+      expect(status(slept.id)).toBe("pending");
+      await vi.advanceTimersByTimeAsync(5 * 60_000);
+      await waitUntil(() => status(slept.id) === "expired", "the expiry after the sleep");
+    } finally {
+      vi.useRealTimers();
+      await queue.dispose();
+      db.close();
+    }
   });
 
   it("refuses to revise approved, succeeded and failed requests", async () => {

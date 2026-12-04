@@ -1,5 +1,9 @@
 import { configureSigningCredential, createInstalledServiceHookManager, REQUEST_COMMAND_REVIEW, REQUEST_MERGE_REVIEW } from "./helpers/request-queue-fixtures.js";
 import { waitUntil } from "./helpers/wait-until.js";
+import { backstopRecoveries, recordDaemonEvents } from "./helpers/daemon-events.js";
+import { writeHandoffLock } from "./helpers/handoff-lock.js";
+import { testRuntimeRoot } from "./helpers/runtime-isolation.js";
+import { openDaemonIncident } from "../src/operational-incidents.js";
 import { approveFixtureRequest, publishFixtureExecution, seedHistoricalRequestCompletion } from "./helpers/request-queue-fixtures.js";
 /**
  * @vitest-environment node
@@ -357,6 +361,60 @@ describe("request queue", () => {
         expect(failedExecutions).not.toHaveBeenCalled();
       } finally {
         await queue?.dispose();
+        db.close();
+        fs.rmSync(repo, { recursive: true, force: true });
+      }
+    });
+
+    it.each(["the handoff poll", "the 15-minute check"] as const)("dispatches an approval queued behind a completed handoff through %s", async (trigger) => {
+      const db = createMigratedDb();
+      const repo = createRequestCheckRepo();
+      const home = fs.mkdtempSync(path.join(testRuntimeRoot, "restart-queue-"));
+      vi.stubEnv("MANDIBLE_HOME", home);
+      const events = recordDaemonEvents();
+      const hooks = createInstalledServiceHookManager(db);
+      const submit = (queue: RequestQueue, title: string) => queue.submit({ ...REQUEST_COMMAND_REVIEW,
+        type: "config-change", command: `echo '${title}'`, title, cwd: repo, execution_mode: "daemon" });
+      const predecessor = new RequestQueue({ db, hookManager: hooks, backgroundMaintenance: false, executor: vi.fn() });
+      const owner = await submit(predecessor, "Update");
+      await seedHistoricalRequestCompletion(predecessor, owner.id);
+      (predecessor as unknown as { closeRestartAdmission(requestId: string): boolean }).closeRestartAdmission(owner.id);
+      const queued = await submit(predecessor, "Queued");
+      expect(await approveFixtureRequest(predecessor, queued.id)).toMatchObject({ status: "approved" });
+      await predecessor.dispose();
+
+      // The update's rebuild is still going live; its handoff holds the lock when the successor starts.
+      const getRun = hooks.getRun.bind(hooks);
+      vi.spyOn(hooks, "getRun").mockImplementation((id, hook) => id === owner.id ? { state: "pending" } as ReturnType<typeof getRun> : getRun(id, hook));
+      const receipt = vi.spyOn(hooks, "runtimeReceiptAccepted").mockResolvedValue(false);
+      const lock = trigger === "the handoff poll" ? writeHandoffLock(home, { phase: "installing", requestId: owner.id, root: repo }) : null;
+      const execute = vi.fn(async () => ({ exit_code: 0, signal: null, stdout: "", stderr: "", output: "", started_at: Date.now(), finished_at: Date.now() }));
+      vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+      const queue = new RequestQueue({ db, hookManager: hooks, executor: execute });
+      try {
+        await (queue as unknown as { startupRecovery: Promise<void> }).startupRecovery;
+        const refresh = vi.spyOn(queue, "refreshPendingCandidates");
+        await vi.advanceTimersByTimeAsync(10_000);
+        expect((await queue.getRequest(queued.id))?.status).toBe("approved");
+
+        receipt.mockResolvedValue(true);
+        if (lock) fs.unlinkSync(lock.lockPath);
+        await vi.advanceTimersByTimeAsync(trigger === "the handoff poll" ? 5_000 : 15 * 60_000);
+        await waitForStatus(queue, queued.id, "completed");
+        expect(execute).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ request_id: queued.id }));
+        if (trigger === "the handoff poll") {
+          expect(refresh).toHaveBeenCalled();
+          expect(backstopRecoveries(events)).toEqual([]);
+        } else {
+          await waitUntil(() => backstopRecoveries(events).length > 0, "the backstop report");
+          expect(backstopRecoveries(events)).toEqual([{ job: "restart_queue", request_id: queued.id }]);
+          expect(openDaemonIncident(db, "request-backstop/restart_queue")).not.toBeNull();
+        }
+      } finally {
+        vi.useRealTimers();
+        vi.restoreAllMocks();
+        vi.unstubAllEnvs();
+        await queue.dispose();
         db.close();
         fs.rmSync(repo, { recursive: true, force: true });
       }

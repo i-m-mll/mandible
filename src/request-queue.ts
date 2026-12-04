@@ -35,7 +35,7 @@ import { createHash, randomUUID } from "node:crypto";
 import { execFile } from "node:child_process";
 import { childOutput, observeChild } from "./child-observation.js";
 import { checkCheckoutReadiness, trackedEntries } from "../cli/checkout-readiness.mjs";
-import { accessSync, constants as fsConstants, existsSync, realpathSync, readFileSync, watch, type FSWatcher } from "node:fs";
+import { accessSync, constants as fsConstants, existsSync, realpathSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { promisify } from "node:util";
 import SqliteDatabase from "./sqlite.js";
@@ -100,7 +100,6 @@ import type { RequestHook, RebuildFailure } from "./types.js";
 import type { RuntimePublicationBinding } from "./runtime-handoff-proof.js";
 import { validateRuntimeSource, verifyRuntimeHandoffAuthority } from "./runtime-handoff-proof.js";
 import { runtimeHandoffLockRefusal, type RuntimeHandoffLock } from "../scripts/runtime-handoff-lock.mjs";
-import { runtimeHandoffDisposition } from "../scripts/runtime-observation.mjs";
 import { requestChangesBuildInputs } from "./runtime-build-scope.js";
 import {
   CandidateAcceptanceRuns,
@@ -115,7 +114,7 @@ import {
 } from "./candidate-acceptance.js";
 import type { RequestPublicationBlocker, CandidateAcceptanceProjection, ProtectedBaseAudit } from "./contracts.js";
 import { ACCEPTANCE_EXPECTED_TOTAL_MS } from "../scripts/acceptance-progress.mjs";
-import { REQUEST_HOOK_ENV_ALLOWLIST, RequestHookManager, requestHookPath, formatHookExecutionResult, MANDIBLE_REBUILD_HOOK_ID, type RuntimeCleanupDebt, type RuntimeVerificationResult } from "./request-hooks.js";
+import { REQUEST_HOOK_ENV_ALLOWLIST, RequestHookManager, requestHookPath, formatHookExecutionResult, MANDIBLE_REBUILD_HOOK_ID, type RuntimeCleanupDebt, type RuntimeHandoffReconcileScope, type RuntimeVerificationResult } from "./request-hooks.js";
 import { getMandibleHome, getUserHome } from "./platform-paths.js";
 import {
   describeRecomputeRefusal,
@@ -255,6 +254,18 @@ const FINALIZER_MAX_QUEUED = 32;
 // this many attempts (surfaced in request:finalized) so the request still
 // finalizes instead of looping forever.
 const FINALIZER_MAX_ATTEMPTS = 3;
+/** Delays before the second and third attempt of a finalizer step, a hook, or a branch removal. */
+const RETRY_DELAYS_MS = [30_000, 120_000] as const;
+/** Expiry, moved heads and stuck executions: the conditions are time and Git refs, which have no event. */
+const PENDING_CHECK_INTERVAL_MS = 5 * 60_000;
+/** The check for work a trigger should have done. */
+const BACKSTOP_INTERVAL_MS = 15 * 60_000;
+/** How often a runtime handoff in flight is reconciled. */
+const HANDOFF_POLL_INTERVAL_MS = 5_000;
+/** Jobs of the backstop check. */
+type BackstopJob = "finalizer" | "branch_removal" | "handoff" | "restart_queue" | "hook_convergence" | "candidate_refresh";
+/** Jobs whose every cause has a trigger, so the check finding their work is a defect. */
+const BACKSTOP_INCIDENT_JOBS: ReadonlySet<BackstopJob> = new Set(["finalizer", "handoff", "restart_queue"]);
 // Stage 3 finalizer steps in execution order. Durable per-step state is keyed
 // by these names in requests.merge_finalizer_state.
 export const FINALIZER_STEP_NAMES = [
@@ -291,7 +302,7 @@ type FinalizerState = Partial<Record<FinalizerStepName, FinalizerStepState>>;
  * Issue 75f52ac — bounded, single-concurrency FIFO queue that runs the heavy
  * post-merge finalizers off the daemon event loop. Dedups by request id; when
  * full, `enqueue` reports overflow (false) rather than throwing — the row stays
- * unfinalized and the periodic sweep re-enqueues it. `drain()` resolves once the
+ * unfinalized and the backstop check re-enqueues it. `drain()` resolves once the
  * queue is fully idle (used by the self-merge restart drain and tests).
  */
 class FinalizerQueue {
@@ -447,8 +458,13 @@ export type IssueAccountingPreview =
   | { ok: true; issue_accounting: IssueAccounting }
   | { ok: false; issue_accounting: IssueAccounting; refusals: IssueAccountingRefusal[]; message: string };
 
-/** What asks for branch removals: one merge, the idle tick, or a storage pass that discarded a preview. */
-type BranchRemovalScope = { merge: MandibleRequest } | "sweep" | "discarded-preview";
+/**
+ * What starts a removal pass: a merge or a scheduled retry of one merge, the
+ * backstop sweep, startup, or a storage pass that discarded a preview. Sweeps
+ * and retries are counted: they retry `failed` branches and count toward
+ * failing a checkout the runner cannot reach.
+ */
+type BranchRemovalScope = { merge: MandibleRequest } | { retry: MandibleRequest } | "sweep" | "startup" | "discarded-preview";
 
 function isIssueDecision(kind: StoredRequestActionKind): boolean {
   return kind === "issue_close" || kind === "issue_keep_open";
@@ -766,14 +782,20 @@ export class RequestQueue {
   // Issue 75f52ac — bounded, idempotent, crash-safe queue that runs the heavy
   // post-merge finalizers (Stage 3) off the event loop after request:resolved.
   private readonly finalizerQueue: FinalizerQueue;
-  private expiryTimer: ReturnType<typeof setInterval> | null = null;
-  private handoffCompletionWatcher: FSWatcher | null = null;
-  private handoffCompletionPending = false;
-  private handoffCompletionWakeupUntil = 0;
+  private pendingCheckTimer: ReturnType<typeof setInterval> | null = null;
+  private backstopTimer: ReturnType<typeof setInterval> | null = null;
+  private handoffPoll: ReturnType<typeof setInterval> | null = null;
+  private handoffPollRun: Promise<void> | null = null;
+  /** Rebuild executions the handoff poll follows until each settles. */
+  private readonly watchedHandoffs = new Set<string>();
+  /** Scheduled retries by job and request; see `scheduleRetry`. */
+  private readonly retries = new Map<string, ReturnType<typeof setTimeout>>();
+  /** Removal passes in a row per merge that ended with a branch refused; cleared by a pass that leaves none. */
+  private readonly branchRemovalRefusals = new Map<string, number>();
   private disposed = false;
   private restartAdmissionOwner: string | null = null;
   private readonly reopenedRestartAdmissions = new Set<string>();
-  private restartQueueDispatch: Promise<void> | null = null;
+  private restartQueueDispatch: Promise<string[]> | null = null;
   private restartQueueDispatchPending = false;
   private shuttingDown = false;
   private _rebuildFailure: RebuildFailure | null = null;
@@ -836,6 +858,8 @@ export class RequestQueue {
     // Bug: 681739e — fast-recover executions orphaned by a self-merge restart
     // before the generic (threshold-based) stuck-request recovery runs.
     if (this.backgroundMaintenance) {
+      // Armed before recovery, so a recovery step that fails cannot leave them off.
+      this.startPeriodicChecks();
       // Issue fbf2a58 — reconcile merge requests whose merge already landed but
       // whose finalization write was lost (e.g. a terminal-executed request-land
       // whose post-merge dist rebuild restarted the daemon before the finalize
@@ -851,20 +875,21 @@ export class RequestQueue {
 
   private async startRecovery(): Promise<void> {
     this.generatedStorage?.start();
-    this.watchRuntimeHandoffCompletion();
+    if (this.runtimeHandoffLock()) this.armHandoffPoll();
     await this.reconcileRuntimeHandoffs();
     if (this.disposed || !this.isDbOpen()) return;
     (await this.recoverSelfMergeShutdown());
     (await this.recoverStuckRequests());
+    void this.removeBranches("startup");
     this.hookManager.reclaimAllInterruptedRuns();
     await this.resumeHookConvergence();
     await this.reconcilePending();
-    this.startExpiryTimer();
     await this.refreshPendingCandidates(true);
   }
 
-  private async reconcileRuntimeHandoffs(): Promise<void> {
-    if (typeof this.hookManager.reconcileRuntimeHandoffs !== "function") return;
+  /** The requests whose handoff this pass accepted; `unsettled` reconciles only handoffs in flight. */
+  private async reconcileRuntimeHandoffs(scope: RuntimeHandoffReconcileScope = "all"): Promise<string[]> {
+    if (typeof this.hookManager.reconcileRuntimeHandoffs !== "function") return [];
     try {
       const ids = await this.hookManager.reconcileRuntimeHandoffs(
         async (binding, proof) => (await this.adoptRuntimePublication(binding, proof)),
@@ -896,6 +921,7 @@ export class RequestQueue {
           const request = this.getRequestById(id);
           return !!request && (await this.settleSupersededGoLive(request)).kind === "superseded";
         },
+        scope,
       );
       for (const id of ids) {
         const request = this.getRequestById(id);
@@ -905,6 +931,7 @@ export class RequestQueue {
         }
       }
       if (ids.length > 0) await this.refreshPendingCandidates();
+      return ids;
     } finally { this.publishRuntimeVerificationChanges(); }
   }
 
@@ -1137,16 +1164,20 @@ export class RequestQueue {
   }
 
   /**
-   * Issue 7d83fe5 — on the idle tick, re-pin each pending self-update request
-   * whose candidate the base moved past, which starts its acceptance. At
-   * startup, also start acceptance of exact candidates with no result or an
-   * interrupted run. Failed verdicts require an explicit retry.
-   * Each request is handled once merges on its repository have settled.
+   * Issue 7d83fe5 — re-pin each pending self-update request whose candidate
+   * the base moved past, which starts its acceptance, and start acceptance of
+   * an exact candidate with no result. At startup, also restart an
+   * interrupted run. Failed verdicts require an explicit retry. Runs only
+   * while restart admission is open. Each request is handled once merges on
+   * its repository have settled. A base moved outside the queue is refused
+   * and logged, never re-pinned. Returns the requests whose acceptance it
+   * brought current, and whether each candidate was already exact.
    */
-  async refreshPendingCandidates(startup = false): Promise<void> {
+  async refreshPendingCandidates(startup = false): Promise<Array<{ id: string; exact: boolean }>> {
     const finishObservation = this.beginObservation();
+    const handled: Array<{ id: string; exact: boolean }> = [];
     try {
-      if (!this.acceptanceRuns || this.isUpdateAdmissionClosed) return;
+      if (!this.acceptanceRuns || this.isUpdateAdmissionClosed) return handled;
       this.acceptanceRuns.resume();
       const rows = this.db.prepare("SELECT id FROM requests WHERE status = 'pending' ORDER BY created_at").all() as Array<{ id: string }>;
       for (const { id } of rows) {
@@ -1156,8 +1187,9 @@ export class RequestQueue {
         const acceptance = this.candidateAcceptanceForRequest(request);
         if (exact && acceptance?.state === "failed" && acceptance.reason !== CANDIDATE_ACCEPTANCE_INTERRUPTED) continue;
         if (exact && !startup && acceptance?.state !== "none" && acceptance?.state !== "stale") continue;
-        await this.onObservedRepoChain(request, () => this.startCandidateAcceptanceAutomatically(id, true));
+        if (await this.onObservedRepoChain(request, () => this.startCandidateAcceptanceAutomatically(id, true))) handled.push({ id, exact });
       }
+      return handled;
     } finally { finishObservation(); }
   }
 
@@ -1169,21 +1201,23 @@ export class RequestQueue {
     } finally { finishObservation(); }
   }
 
-  /** The last logged refusal per request, so the idle tick logs a persistent refusal once. */
+  /** The last logged refusal per request, so a refusal that persists is logged once. */
   private readonly acceptanceRefusals = new Map<string, string>();
 
-  /** Automatic triggers never fail the operation that caused them; a refusal is logged. */
-  private async startCandidateAcceptanceAutomatically(requestId: string, serialized = false): Promise<void> {
+  /** Automatic triggers never fail the operation that caused them; a refusal is logged. Returns whether acceptance is current. */
+  private async startCandidateAcceptanceAutomatically(requestId: string, serialized = false): Promise<boolean> {
     const request = this.readRequestByExactId(requestId);
-    if (!this.acceptanceRuns || !request) return;
+    if (!this.acceptanceRuns || !request) return false;
     try {
       (await this.ensureCandidateAcceptance(request, serialized));
       this.acceptanceRefusals.delete(requestId);
+      return true;
     } catch (error) {
       const reason = errorMessage(error) ?? String(error);
-      if (this.acceptanceRefusals.get(requestId) === reason) return;
+      if (this.acceptanceRefusals.get(requestId) === reason) return false;
       this.acceptanceRefusals.set(requestId, reason);
       requestLog("warn", "request_candidate_acceptance_not_started", { subsystem: "request", request_id: requestId, error: reason });
+      return false;
     }
   }
 
@@ -1258,6 +1292,7 @@ export class RequestQueue {
     if (this.restartAdmissionOwner) return this.restartAdmissionOwner === requestId;
     this.restartAdmissionOwner = requestId;
     this._rebuildFailure = null;
+    this.armHandoffPoll();
     return true;
   }
 
@@ -1303,69 +1338,177 @@ export class RequestQueue {
     }
   }
 
-  private startExpiryTimer(): void {
-    this.expiryTimer = setInterval(async () => {
-      if (this.disposed || !this.isDbOpen()) {
-        this.stopExpiryTimer();
-        return;
-      }
-      try {
-        (await this.reconcilePending());
-        // Issue 75f52ac — crash/overflow backstop: re-run any successful merge
-        // whose finalizers never completed, but only when the queue is idle so
-        // the 30 s tick never piles work onto an already-busy queue.
-        if (this.finalizerQueue.idle) {
-          (await this.sweepSuccessfulMergeFinalizers());
-          void this.removeBranches("sweep");
-          // Issue fbf2a58 — periodic backstop for merges whose finalization was
-          // lost while the queue was idle (mirrors the startup reconciliation).
-              // Issue 27241e6 — same backstop for unfinished hook convergence.
-          // Issue 7d83fe5 — then bring pending candidates current once no
-          // runtime handoff lock is held.
-          void this.convergeWhileIdle();
-          if (this.allowExternalEffects) void startDueRepoMaintenance(this.db);
-        }
-      } catch (error) {
+  /**
+   * Two periodic checks. Every 5 minutes, `reconcilePending` acts on
+   * conditions that have no event: expiry, moved heads and stuck executions.
+   * Every 15 minutes, while the finalizer queue is idle, `runBackstop` does
+   * work a trigger should have done and reports what it finds.
+   */
+  private startPeriodicChecks(): void {
+    const every = (intervalMs: number, check: () => Promise<void>) => {
+      const timer = setInterval(async () => {
         if (this.disposed || !this.isDbOpen()) {
-          this.stopExpiryTimer();
+          this.stopPeriodicChecks();
           return;
         }
-        throw error;
-      }
-    }, 30_000);
-    this.expiryTimer.unref();
-  }
-
-  private watchRuntimeHandoffCompletion(): void {
-    const owner = this.runtimeHandoffLock();
-    if (!owner || this.handoffCompletionWatcher) return;
-    const directory = join(getMandibleHome(), 'config', 'local-sessions', 'handoff', `${owner.requestId}-${owner.executionId}`);
-    try {
-      this.handoffCompletionWatcher = watch(directory, { persistent: false }, (_event, name) => {
-        if (this.disposed || !['journal.json', '.verification.lock'].includes(name?.toString() ?? '')) return;
-        // This is only a wakeup hint. Reconciliation validates the binding,
-        // publication, package, and live receipt under its observation lease.
         try {
-          const journal = JSON.parse(readFileSync(join(directory, 'journal.json'), 'utf8'));
-          const current = runtimeHandoffDisposition(journal);
-          if (current ? current.mutation === 'fenced' && current.cleanup.state === 'complete' : ['acknowledged', 'retired'].includes(journal.phase)) {
-            this.handoffCompletionWatcher?.close(); this.handoffCompletionWatcher = null;
+          await check();
+        } catch (error) {
+          if (this.disposed || !this.isDbOpen()) {
+            this.stopPeriodicChecks();
             return;
           }
-          if (current ? current.runtime !== 'complete' : journal.phase !== 'complete') return;
-        } catch { return; } // Atomic replacement may precede the next rename event.
-        this.handoffCompletionWakeupUntil ||= Date.now() + 60_000;
-        if (Date.now() >= this.handoffCompletionWakeupUntil) return;
-        this.handoffCompletionPending = true;
-        void this.convergeWhileIdle();
-      });
-      this.handoffCompletionWatcher.on('error', error => {
-        requestLog('warn', 'request_handoff_completion_watch_failed', { subsystem: 'request', error: errorMessage(error) });
-        this.handoffCompletionWatcher?.close(); this.handoffCompletionWatcher = null;
-      });
-    } catch (error) {
-      requestLog('warn', 'request_handoff_completion_watch_failed', { subsystem: 'request', error: errorMessage(error) });
+          throw error;
+        }
+      }, intervalMs);
+      timer.unref();
+      return timer;
+    };
+    this.pendingCheckTimer = every(PENDING_CHECK_INTERVAL_MS, () => this.reconcilePending());
+    this.backstopTimer = every(BACKSTOP_INTERVAL_MS, () => this.runBackstop());
+  }
+
+  private stopPeriodicChecks(): void {
+    if (this.pendingCheckTimer) clearInterval(this.pendingCheckTimer);
+    if (this.backstopTimer) clearInterval(this.backstopTimer);
+    this.pendingCheckTimer = null;
+    this.backstopTimer = null;
+  }
+
+  /**
+   * Work each trigger should have done: unfinalized merges, branches never
+   * removed, handoffs not reconciled, a dispatchable restart queue, runnable
+   * hooks and pending candidates. Work with a retry scheduled or already in
+   * hand is not the check's. What the check does, not what it finds, is
+   * logged as `request_backstop_recovered`.
+   */
+  private async runBackstop(): Promise<void> {
+    if (!this.finalizerQueue.idle) return;
+    if (this.runtimeHandoffLock()) this.armHandoffPoll();
+    const recovered: string[] = [];
+    for (const request of this.unfinalizedMerges()) {
+      if (this.retries.has(`finalizer:${request.id}`) || this.finalizing.has(request.id)) continue;
+      if (await this.finalizeSuccessfulMerge(request)) recovered.push(request.id);
     }
+    this.reportBackstop("finalizer", recovered);
+    const pendingBranches = (requestId: string) => (this.readFinalizerState(requestId)[REMOVE_MERGED_BRANCHES_STEP]?.output?.branches ?? [])
+      .filter(branch => branch.result === "pending").map(branch => branch.branch);
+    const unremoved = new Map(this.branchRemovalRequests(false).flatMap(request => {
+      const root = this.mergeCheckoutRoots.get(request.id);
+      const pending = pendingBranches(request.id);
+      return this.branchRemovalRefusals.has(request.id) || (root && this.branchRemovalRunners.has(root)) || pending.length === 0 ? [] : [[request.id, pending] as const];
+    }));
+    void this.removeBranches("sweep").then(() => {
+      if (this.disposed || !this.isDbOpen()) return;
+      this.reportBackstop("branch_removal", [...unremoved].filter(([id, before]) =>
+        (this.readFinalizerState(id)[REMOVE_MERGED_BRANCHES_STEP]?.output?.branches ?? []).some(branch => before.includes(branch.branch)
+          && branch.result !== "pending" && branch.result !== "failed" && !(branch.result === "kept" && branch.reason === "trash_refused")),
+      ).map(([id]) => id));
+    });
+    void this.convergeWhileIdle(true);
+    if (this.allowExternalEffects) void startDueRepoMaintenance(this.db);
+  }
+
+  /** Log each request whose work the backstop did, and raise the job's incident when `incident`. */
+  private reportBackstop(job: BackstopJob, requestIds: readonly string[], incident = BACKSTOP_INCIDENT_JOBS.has(job)): void {
+    for (const id of requestIds) requestLog("warn", "request_backstop_recovered", { subsystem: "request", job, request_id: id });
+    if (!incident || requestIds.length === 0) return;
+    try { raiseDaemonIncident(this.db, { task: `request-backstop/${job}`, exitClass: "runner" }); }
+    catch (error) { requestLog("error", "request_backstop_incident_failed", { subsystem: "request", job, error: errorMessage(error) ?? String(error) }); }
+  }
+
+  /**
+   * Run `retry` after the delay for work that has failed `failures` times.
+   * Once the schedule is spent the backstop check is the only retry. A retry
+   * already scheduled under `key` stands.
+   */
+  private scheduleRetry(key: string, failures: number, retry: () => void): void {
+    const delay = RETRY_DELAYS_MS[failures - 1];
+    if (delay === undefined || this.disposed || this.retries.has(key)) return;
+    const timer = setTimeout(() => {
+      this.retries.delete(key);
+      if (!this.disposed && this.isDbOpen()) retry();
+    }, delay);
+    timer.unref();
+    this.retries.set(key, timer);
+  }
+
+  /** A hook that failed with attempts left runs again on the retry schedule. */
+  private scheduleHookRetry(requestId: string): void {
+    const failures = Math.max(0, ...(this.hookManager.listRuns?.(requestId) ?? [])
+      .filter(run => run.state === "pending" && !run.runtime_delivery && run.attempts > 0 && run.attempts < run.max_attempts)
+      .map(run => run.attempts));
+    if (failures > 0) this.scheduleRetry(`hooks:${requestId}`, failures, () => void this.convergeWhileIdle());
+  }
+
+  /**
+   * After a removal pass that is not a sweep, a merge with a branch refused,
+   * failed, or still pending because its checkout was out of reach is retried
+   * on the retry schedule.
+   */
+  private scheduleBranchRemovalRetry(requestId: string): void {
+    const key = `branches:${requestId}`;
+    if (this.retries.has(key)) return;
+    const branches = this.readFinalizerState(requestId)[REMOVE_MERGED_BRANCHES_STEP]?.output?.branches ?? [];
+    if (!branches.some(branch => branch.result === "pending" || branch.result === "failed" || (branch.result === "kept" && branch.reason === "trash_refused"))) {
+      this.branchRemovalRefusals.delete(requestId);
+      return;
+    }
+    const failures = (this.branchRemovalRefusals.get(requestId) ?? 0) + 1;
+    this.branchRemovalRefusals.set(requestId, failures);
+    this.scheduleRetry(key, failures, () => {
+      const request = this.readRequestByExactId(requestId);
+      if (request) void this.removeBranches({ retry: request });
+    });
+  }
+
+  /**
+   * While restart admission is closed, a runtime handoff lock exists, or a
+   * rebuild either of them named has not settled, reconcile the handoffs in
+   * flight and dispatch the restart queue every few seconds. A completed
+   * handoff frees its lock in the same journal write that makes it
+   * acceptable, so the tick that finds everything clear still reconciles;
+   * it then brings pending candidates current and stops.
+   */
+  private armHandoffPoll(): void {
+    if (!this.backgroundMaintenance || this.handoffPoll || this.disposed) return;
+    this.handoffPoll = setInterval(() => void this.pollHandoff(), HANDOFF_POLL_INTERVAL_MS);
+    this.handoffPoll.unref();
+  }
+
+  private stopHandoffPoll(): void {
+    if (this.handoffPoll) clearInterval(this.handoffPoll);
+    this.handoffPoll = null;
+  }
+
+  private pollHandoff(): Promise<void> {
+    if (this.handoffPollRun) return this.handoffPollRun;
+    const run = (async () => {
+      if (this.disposed || !this.isDbOpen()) {
+        this.stopHandoffPoll();
+        return;
+      }
+      const lock = this.runtimeHandoffLock();
+      if (lock?.executionId) this.watchedHandoffs.add(lock.executionId);
+      const owner = this.restartAdmissionOwner && this.hookManager.getRun?.(this.restartAdmissionOwner, MANDIBLE_REBUILD_HOOK_ID);
+      if (owner) this.watchedHandoffs.add(owner.id);
+      await this.reconcileRuntimeHandoffs("unsettled");
+      await this.dispatchRestartQueue();
+      if (lock || this.isUpdateAdmissionClosed || this.watchedHandoffUnsettled()) return;
+      this.stopHandoffPoll();
+      this.watchedHandoffs.clear();
+      await this.refreshPendingCandidates();
+    })().catch(error => {
+      if (!this.disposed) requestLog("warn", "request_handoff_poll_failed", { subsystem: "request", error: errorMessage(error) ?? String(error) });
+    }).finally(() => { this.handoffPollRun = null; });
+    this.handoffPollRun = run;
+    return run;
+  }
+
+  private watchedHandoffUnsettled(): boolean {
+    const ids = [...this.watchedHandoffs];
+    return ids.length > 0 && !!this.db.prepare(`SELECT 1 FROM request_hook_executions
+      WHERE id IN (${ids.map(() => "?").join(", ")}) AND state IN ('pending', 'running') LIMIT 1`).get(...ids);
   }
 
   /** Daemon incidents this queue raised and resolves once their condition clears. */
@@ -1392,11 +1535,31 @@ export class RequestQueue {
   private idleConvergenceIncident: string | null = null;
   private noticeIncident: string | null = null;
 
-  /** The idle tick's convergence; a failure is reported, never discarded. */
-  private async convergeWhileIdle(): Promise<void> {
+  /**
+   * Hook convergence, then pending candidates; a failure is reported, never
+   * discarded. As the backstop, it first reconciles every handoff and
+   * dispatches the restart queue, passes over hooks with a retry scheduled,
+   * and reports the work it did.
+   */
+  private async convergeWhileIdle(backstop = false): Promise<void> {
     try {
-      await this.resumeHookConvergence();
-      await this.refreshPendingCandidates();
+      if (backstop) {
+        // While the handoff poll runs, handoffs and the restart queue are its work.
+        const polling = this.handoffPoll !== null;
+        const accepted = await this.reconcileRuntimeHandoffs();
+        if (!polling && this.handoffPoll === null) this.reportBackstop("handoff", accepted);
+        const dispatching = this.restartQueueDispatch !== null || this.handoffPoll !== null;
+        const dispatched = await this.dispatchRestartQueue();
+        if (!dispatching) this.reportBackstop("restart_queue", dispatched);
+      }
+      const ran = await this.resumeHookConvergence(10, backstop ? id => this.retries.has(`hooks:${id}`) : undefined);
+      if (backstop) this.reportBackstop("hook_convergence", ran);
+      const refreshed = await this.refreshPendingCandidates();
+      if (backstop) {
+        // Only merges through the queue re-pin a stale candidate, and each one revalidates pending requests.
+        this.reportBackstop("candidate_refresh", refreshed.filter(entry => !entry.exact).map(entry => entry.id), true);
+        this.reportBackstop("candidate_refresh", refreshed.filter(entry => entry.exact).map(entry => entry.id), false);
+      }
     } catch (error) {
       if (this.disposed || !this.isDbOpen()) return;
       requestLog("error", "request_idle_convergence_failed", { subsystem: "request", error: errorMessage(error) ?? String(error) });
@@ -1422,20 +1585,14 @@ export class RequestQueue {
     this.phaseAbort.abort();
     for (const controller of this.operatorProofInFlight.values()) controller.abort();
     this.operatorProofs.clear();
-    this.stopExpiryTimer();
-    this.handoffCompletionWatcher?.close(); this.handoffCompletionWatcher = null;
+    this.stopPeriodicChecks();
+    this.stopHandoffPoll();
+    for (const timer of this.retries.values()) clearTimeout(timer);
+    this.retries.clear();
     await Promise.allSettled([
-      this.startupRecovery, this.pendingReconciliation, this.restartQueueDispatch, ...this.phaseRuns, ...this.observations, ...this.queuedAdmissions,
+      this.startupRecovery, this.pendingReconciliation, this.restartQueueDispatch, this.handoffPollRun, ...this.phaseRuns, ...this.observations, ...this.queuedAdmissions,
       this.finalizerQueue.drain(), this.acceptanceRuns?.stop(), this.generatedStorage?.stop(),
     ]);
-  }
-
-  private stopExpiryTimer(): void {
-    if (!this.expiryTimer) {
-      return;
-    }
-    clearInterval(this.expiryTimer);
-    this.expiryTimer = null;
   }
 
   private isDbOpen(): boolean {
@@ -1687,23 +1844,28 @@ export class RequestQueue {
     this.broadcast({ event: DOMAIN_EVENTS.REQUEST_UPDATED, data: { request: this.requireRequest(request.id) } });
   }
 
-  private dispatchRestartQueue(): Promise<void> {
-    if (this.disposed || this.isUpdateAdmissionClosed) return Promise.resolve();
+  /** Start or park every queued approval whose update has settled; resolves to the requests it handled. */
+  private dispatchRestartQueue(): Promise<string[]> {
+    if (this.disposed || this.isUpdateAdmissionClosed) return Promise.resolve([]);
     this.restartQueueDispatchPending = true;
     if (this.restartQueueDispatch) return this.restartQueueDispatch;
     const dispatch = async () => {
+      const handled: string[] = [];
       do {
         this.restartQueueDispatchPending = false;
-        await this.dispatchRestartQueueInApprovalOrder();
+        handled.push(...await this.dispatchRestartQueueInApprovalOrder());
       } while (this.restartQueueDispatchPending && !this.disposed && !this.isUpdateAdmissionClosed);
+      return handled;
     };
     this.restartQueueDispatch = dispatch().catch(error => {
       requestLog("error", "request_restart_queue_dispatch_failed", { subsystem: "request", error: errorMessage(error) ?? String(error) });
+      return [];
     }).finally(() => { this.restartQueueDispatch = null; });
     return this.restartQueueDispatch;
   }
 
-  private async dispatchRestartQueueInApprovalOrder(): Promise<void> {
+  private async dispatchRestartQueueInApprovalOrder(): Promise<string[]> {
+    const handled: string[] = [];
     const rows = this.db.prepare(`SELECT r.* FROM requests r WHERE r.status = 'approved' AND r.exit_code IS NULL
       ORDER BY (SELECT e.rowid FROM request_lifecycle_events e
         WHERE e.request_id = r.id AND e.event_type = 'approved' AND e.evidence_id = r.execution_evidence_id
@@ -1711,7 +1873,7 @@ export class RequestQueue {
       .all() as Record<string, unknown>[];
     const predecessors = new Map<string, RestartQueueRelease>();
     for (const row of rows) {
-      if (this.disposed || this.isUpdateAdmissionClosed) return;
+      if (this.disposed || this.isUpdateAdmissionClosed) return handled;
       const request = mapRow(row);
       const queued = this.restartQueuedApproval(request);
       if (!queued || !queued.related_request_id || this.inFlight.has(request.id)) continue;
@@ -1721,7 +1883,7 @@ export class RequestQueue {
         release = await this.restartQueueRelease(owner);
         predecessors.set(owner, release);
       }
-      if (this.disposed || this.isUpdateAdmissionClosed) return;
+      if (this.disposed || this.isUpdateAdmissionClosed) return handled;
       const current = this.getRequestById(request.id);
       if (current?.status !== "approved") continue;
       // Recovery can return the owner to pending and a later approval can reuse
@@ -1732,7 +1894,9 @@ export class RequestQueue {
         LIMIT 1`).get(owner, queued.queue_order)) release = "needs_approval";
       if (release === "released") await this.executeInBackground(current, true);
       if (release === "needs_approval") await this.parkExecutionForRestart(current, "Queued approval needs a new review. The Mandible update ended without a verified receipt.");
+      if (release !== "waiting") handled.push(current.id);
     }
+    return handled;
   }
 
   private async restartQueueRelease(owner: string): Promise<RestartQueueRelease> {
@@ -5337,8 +5501,8 @@ export class RequestQueue {
   }
 
   /**
-   * `mergeCandidateExact` over refs read without blocking the event loop. The
-   * idle tick uses it to pass over unchanged candidates; any path that acts on
+   * `mergeCandidateExact` over refs read without blocking the event loop.
+   * Candidate refresh uses it to pass over unchanged candidates; any path that acts on
    * a candidate rechecks it against live refs.
    */
   private async mergeCandidateExactUnblocking(request: MandibleRequest): Promise<boolean> {
@@ -7247,35 +7411,46 @@ export class RequestQueue {
   }
 
   /**
-   * Resume convergence that a daemon failure interrupted. Runs at startup and
-   * on the idle tick. A resumed attempt reruns the snapshotted hook command
+   * Resume convergence that a daemon failure interrupted, and retry hooks
+   * that failed with attempts left. Runs at startup, on a hook's retry
+   * schedule, and in the backstop check. A resumed attempt reruns the snapshotted hook command
    * only — the merge is never re-executed, and a request that never merged
-   * successfully is never touched here.
+   * successfully is never touched here. Resolves to the requests whose hooks
+   * this call's own pass ran, passing over those `skip` names.
    */
-  async resumeHookConvergence(limit = 10): Promise<void> {
+  async resumeHookConvergence(limit = 10, skip: (requestId: string) => boolean = () => false): Promise<string[]> {
     const finishObservation = this.beginObservation();
     try {
-      if (this.disposed || !this.isDbOpen()) return;
-      // A sweep can outlive its 30 s tick (the Mandible rebuild hook has a
-      // 30-minute ceiling). Without this guard the next tick would start a second
-      // sweep over the same rows.
-      if (this.convergenceSweepInFlight) return;
+      if (this.disposed || !this.isDbOpen()) return [];
+      // A sweep can outlive the interval between its triggers (the Mandible
+      // rebuild hook has a 30-minute ceiling). A trigger that arrives during
+      // one asks it for another pass rather than starting a second sweep over
+      // the same rows.
+      if (this.convergenceSweepInFlight) {
+        this.convergenceSweepAgain = true;
+        return [];
+      }
       this.convergenceSweepInFlight = true;
+      const ran: string[] = [];
       try {
+        let pass = 0;
         do {
-          this.handoffCompletionPending = false;
+          this.convergenceSweepAgain = false;
           await this.reconcileRuntimeHandoffs();
-          await this.runConvergenceSweep(limit);
+          const swept = await this.runConvergenceSweep(limit, pass === 0 ? skip : () => false);
+          if (pass++ === 0) ran.push(...swept);
           await this.resumeDeferredLedgerActions();
-        } while (this.handoffCompletionPending && !this.disposed && this.isDbOpen());
+        } while (this.convergenceSweepAgain && !this.disposed && this.isDbOpen());
         await this.dispatchRestartQueue();
       } finally {
         this.convergenceSweepInFlight = false;
       }
+      return ran;
     } finally { finishObservation(); }
   }
 
   private convergenceSweepInFlight = false;
+  private convergenceSweepAgain = false;
 
   /** Interrupted releases come only from an earlier process, so one pass per process finds them all. */
   private deferredLedgerActionsResumed = false;
@@ -7297,15 +7472,18 @@ export class RequestQueue {
     }
   }
 
-  private async runConvergenceSweep(limit: number): Promise<void> {
+  /** Run pending hooks; resolves to the requests whose hooks ran. */
+  private async runConvergenceSweep(limit: number, skip: (requestId: string) => boolean): Promise<string[]> {
+    const ran: string[] = [];
     let ids: string[] = [];
     try {
       ids = this.hookManager.listRequestIdsWithRunnableHooks(limit);
     } catch {
-      return;
+      return ran;
     }
     for (const id of ids) {
-      if (this.disposed || !this.isDbOpen()) return;
+      if (this.disposed || !this.isDbOpen()) return ran;
+      if (skip(id)) continue;
       const request = this.getRequestById(id);
       if (!request || request.status !== "completed" || request.exit_code !== 0 || (await this.successfulMergeEvidenceFailure(request))) continue;
       if (this.hasPlannedRuntimeRebuild(request) && !this.closeRestartAdmission(request.id)) continue;
@@ -7318,6 +7496,7 @@ export class RequestQueue {
             timestamp: Date.now(),
           });
         });
+        if (results.length > 0) ran.push(request.id);
         for (const result of results) {
           this.handleOutput({
             request_id: request.id,
@@ -7335,6 +7514,7 @@ export class RequestQueue {
       }
       await this.afterConvergenceHook(this.getRequestById(request.id) ?? request);
     }
+    return ran;
   }
 
   /**
@@ -7428,6 +7608,7 @@ export class RequestQueue {
   }
 
   private async afterConvergenceHook(request: MandibleRequest): Promise<RequestConvergence> {
+    this.scheduleHookRetry(request.id);
     const convergence = (await this.settleConvergence(request));
     if (request.status !== 'completed' || request.exit_code !== 0 || (await this.successfulMergeEvidenceFailure(request)) || !this.hasPlannedRuntimeRebuild(request)) return convergence;
     const admitted = await this.hookManager.admittedDrainIdentity?.(request.id);
@@ -7657,15 +7838,30 @@ export class RequestQueue {
    *
    * Failures (exit_code != 0), rejections, and expiries never reach here; they
    * emit request:resolved only, unchanged.
+   *
+   * Resolves true when it enqueued Stage 3.
    */
-  private async finalizeSuccessfulMerge(completed: MandibleRequest): Promise<void> {
+  private async finalizeSuccessfulMerge(completed: MandibleRequest): Promise<boolean> {
+    this.finalizing.set(completed.id, (this.finalizing.get(completed.id) ?? 0) + 1);
+    try { return await this.stageSuccessfulMerge(completed); }
+    finally {
+      const count = this.finalizing.get(completed.id)! - 1;
+      if (count > 0) this.finalizing.set(completed.id, count);
+      else this.finalizing.delete(completed.id);
+    }
+  }
+
+  /** Merges inside `finalizeSuccessfulMerge`, by the number of calls in flight. */
+  private readonly finalizing = new Map<string, number>();
+
+  private async stageSuccessfulMerge(completed: MandibleRequest): Promise<boolean> {
     // Idempotent: an already-finalized merge needs no re-processing.
     if (completed.type === "merge" && completed.merge_finalized_at != null) {
-      return;
+      return false;
     }
 
     const observed = this.observationToken(completed.id, completed);
-    if ((await this.successfulMergeEvidenceFailure(completed))) return;
+    if ((await this.successfulMergeEvidenceFailure(completed))) return false;
     this.assertObservation(completed.id, observed);
 
     // Stage 1 — broadcast request:merged immediately (merge type only).
@@ -7723,14 +7919,16 @@ export class RequestQueue {
     this.broadcast({ event: DOMAIN_EVENTS.REQUEST_RESOLVED, data: this.buildResolvedPayload(finalized) });
 
     // Stage 3 — enqueue the heavy finalizers. Overflow is a backstop, not an
-    // error: the row stays merge_finalized_at IS NULL and the periodic sweep
+    // error: the row stays merge_finalized_at IS NULL and the backstop check
     // re-enqueues it.
     if (!this.finalizerQueue.enqueue(completed.id)) {
       requestLog("info", "request_finalizer_enqueue_overflow", {
         subsystem: "request",
         request_id: completed.id,
       });
+      return false;
     }
+    return true;
   }
 
   private finalizerDecisionSnapshot(requestId: string): string {
@@ -7745,8 +7943,8 @@ export class RequestQueue {
    * state in merge_finalizer_state makes it crash-safe: a daemon restart mid-way
    * resumes the remaining steps. Each step is idempotent, so a crash between the
    * JSON update and the step effect re-runs the step without double-applying.
-   * A step that throws is retried up to FINALIZER_MAX_ATTEMPTS across sweeps;
-   * after that it is marked failed (surfaced in request:finalized) so the request
+   * A step that throws is retried on RETRY_DELAYS_MS, up to
+   * FINALIZER_MAX_ATTEMPTS attempts; after that it is marked failed (surfaced in request:finalized) so the request
    * still finalizes. Never throws.
    */
   private async runBackgroundFinalizers(requestId: string, markStep: (step: FinalizerStepName) => void): Promise<void> {
@@ -7882,12 +8080,16 @@ export class RequestQueue {
     }
 
     // Finalize only once every step is terminal (done or failed@max). A step
-    // still eligible for retry leaves the row unfinalized for the periodic sweep.
+    // still eligible for retry leaves the row unfinalized until its retry.
     const allTerminal = FINALIZER_STEP_NAMES.every((name) => {
       const entry = state[name];
       return entry?.state === "done" || entry?.state === "failed";
     });
     if (!allTerminal) {
+      const failures = Math.max(0, ...FINALIZER_STEP_NAMES.map(name => state[name]?.state === "pending" ? state[name]!.attempts : 0));
+      this.scheduleRetry(`finalizer:${requestId}`, failures, () => {
+        if (!this.finalizerQueue.enqueue(requestId)) requestLog("info", "request_finalizer_enqueue_overflow", { subsystem: "request", request_id: requestId });
+      });
       return;
     }
 
@@ -8019,9 +8221,9 @@ export class RequestQueue {
 
   /**
    * One removal runner per checkout root. `again` asks a running one for
-   * another pass, and `sweep` makes that pass the idle tick's.
+   * another pass, and `counted` makes that pass a counted one.
    */
-  private readonly branchRemovalRunners = new Map<string, { again: boolean; sweep: boolean; done: Promise<void> }>();
+  private readonly branchRemovalRunners = new Map<string, { again: boolean; counted: boolean; done: Promise<void> }>();
   private readonly mergeCheckoutRoots = new Map<string, string>();
   private readonly branchRemovals = new Set<Promise<void>>();
   /** Set by a self-merge restart: runners stop after the removal in hand, and no new one starts. */
@@ -8031,10 +8233,12 @@ export class RequestQueue {
    * Remove pending branches and retry those kept for a preview that has since
    * been discarded or a trash refusal, each checkout root in its own runner, so
    * one slow removal holds up no other repository. A merge kicks the runner of
-   * its own checkout, and a storage pass that discarded a preview kicks every
-   * one; a preview discarded by anything else is met by the sweep. The idle maintenance tick sweeps every checkout: it is the crash
-   * backstop, it also retries `failed` branches, and only its passes count
-   * toward failing a checkout the runner cannot reach.
+   * its own checkout; startup and a storage pass that discarded a preview kick
+   * every one. A pass that leaves a merge's branch refused retries that merge
+   * on the retry schedule. The backstop check sweeps every checkout, which
+   * also meets a preview discarded by anything else. Sweeps and retries are
+   * counted: they retry `failed` branches, and only they count toward failing
+   * a checkout the runner cannot reach.
    */
   private removeBranches(scope: BranchRemovalScope): Promise<void> {
     if (!this.allowExternalEffects || this.disposed || this.branchRemovalsStopping) return Promise.resolve();
@@ -8048,34 +8252,36 @@ export class RequestQueue {
   private async dispatchBranchRemovals(scope: BranchRemovalScope): Promise<void> {
     const finishObservation = this.beginObservation();
     try {
-      const sweep = scope === "sweep";
+      const counted = scope === "sweep" || typeof scope === "object" && "retry" in scope;
+      const requests = typeof scope === "string" ? this.branchRemovalRequests(scope === "sweep") : ["merge" in scope ? scope.merge : scope.retry];
       const roots = new Set<string>();
-      for (const request of typeof scope === "string" ? this.branchRemovalRequests(sweep) : [scope.merge]) {
-        const root = await this.mergeCheckoutRoot(request, sweep);
+      for (const request of requests) {
+        const root = await this.mergeCheckoutRoot(request, counted);
         if (root) roots.add(root);
       }
-      await Promise.all([...roots].map(root => this.runBranchRemovals(root, sweep)));
+      await Promise.all([...roots].map(root => this.runBranchRemovals(root, counted)));
+      if (scope !== "sweep" && !this.branchRemovalsHalted()) for (const request of requests) this.scheduleBranchRemovalRetry(request.id);
     } finally { finishObservation(); }
   }
 
-  private runBranchRemovals(root: string, sweep: boolean): Promise<void> {
+  private runBranchRemovals(root: string, counted: boolean): Promise<void> {
     const running = this.branchRemovalRunners.get(root);
     if (running) {
       running.again = true;
-      running.sweep ||= sweep;
+      running.counted ||= counted;
       return running.done;
     }
-    const runner = { again: true, sweep, done: Promise.resolve() };
+    const runner = { again: true, counted, done: Promise.resolve() };
     this.branchRemovalRunners.set(root, runner);
     runner.done = (async () => {
       let finishObservation: (() => void) | null = null;
       try {
         finishObservation = this.beginObservation();
         while (runner.again && !this.branchRemovalsHalted()) {
-          const passSweeps = runner.sweep;
+          const passCounted = runner.counted;
           runner.again = false;
-          runner.sweep = false;
-          await this.removeBranchesAt(root, passSweeps);
+          runner.counted = false;
+          await this.removeBranchesAt(root, passCounted);
         }
       } finally {
         // Synchronous with the last `again` check, so no kick lands on a runner that has stopped.
@@ -8093,9 +8299,9 @@ export class RequestQueue {
 
   /**
    * Finalized merges with a branch still pending removal or kept for a reason
-   * that can clear, and on a sweep, one whose removal failed.
+   * that can clear, and with `failed`, one whose removal failed.
    */
-  private branchRemovalRequests(sweep: boolean): MandibleRequest[] {
+  private branchRemovalRequests(failed: boolean): MandibleRequest[] {
     return (this.db.prepare(
       `SELECT * FROM requests
         WHERE type = 'merge' AND status = 'completed' AND merge_finalized_at IS NOT NULL
@@ -8107,24 +8313,25 @@ export class RequestQueue {
                 OR (json_extract(branch.value, '$.result') = 'kept'
                     AND json_extract(branch.value, '$.reason') IN (${RETRIED_KEPT_REASONS.map(() => "?").join(", ")})))
         ORDER BY created_at`,
-    ).all(sweep ? 1 : 0, ...RETRIED_KEPT_REASONS) as Record<string, unknown>[]).map(mapRow);
+    ).all(failed ? 1 : 0, ...RETRIED_KEPT_REASONS) as Record<string, unknown>[]).map(mapRow);
   }
 
-  private async mergeCheckoutRoot(request: MandibleRequest, sweep: boolean): Promise<string | null> {
+  private async mergeCheckoutRoot(request: MandibleRequest, counted: boolean): Promise<string | null> {
     const known = this.mergeCheckoutRoots.get(request.id);
     if (known) return known;
-    const landing = await this.removalLanding(request, sweep);
+    const landing = await this.removalLanding(request, counted);
     if (landing) this.mergeCheckoutRoots.set(request.id, landing.checkoutRoot);
     return landing?.checkoutRoot ?? null;
   }
 
   /**
    * The merge's landing, or null after recording why the runner cannot reach
-   * it. Only sweeps count: a checkout missing or unreachable for
-   * `FINALIZER_MAX_ATTEMPTS` sweeps in a row fails every branch still to
-   * remove, once; a later sweep that reaches it clears the count.
+   * it. Only counted passes count: a checkout missing or unreachable for
+   * `FINALIZER_MAX_ATTEMPTS` counted passes in a row (its two retries, then
+   * the backstop sweep) fails every branch still to remove, once; a later
+   * pass that reaches it clears the count.
    */
-  private async removalLanding(request: MandibleRequest, sweep: boolean): Promise<MergeLanding | null> {
+  private async removalLanding(request: MandibleRequest, counted: boolean): Promise<MergeLanding | null> {
     let landing: MergeLanding | null = null;
     let failure: string | null = null;
     try { landing = await this.mergeLanding(request); }
@@ -8141,7 +8348,7 @@ export class RequestQueue {
       }
       return landing;
     }
-    if (!sweep) return null;
+    if (!counted) return null;
     const checkout = request.cwd ?? request.target_repo_root;
     const detail = !checkout || !existsSync(checkout)
       ? `checkout ${checkout ?? "(unrecorded)"} no longer exists`
@@ -8161,20 +8368,20 @@ export class RequestQueue {
 
   /**
    * One pass over the merges landed in `root`. Each result is written as it
-   * lands, so a restart resumes the branches still pending, and a sweep's
-   * success rewrites a `failed` branch.
+   * lands, so a restart resumes the branches still pending, and a counted
+   * pass's success rewrites a `failed` branch.
    */
-  private async removeBranchesAt(root: string, sweep: boolean): Promise<void> {
-    for (const request of this.branchRemovalRequests(sweep)) {
+  private async removeBranchesAt(root: string, counted: boolean): Promise<void> {
+    for (const request of this.branchRemovalRequests(counted)) {
       if (await this.mergeCheckoutRoot(request, false) !== root) continue;
-      const landing = await this.removalLanding(request, sweep);
+      const landing = await this.removalLanding(request, counted);
       if (!landing) continue;
       const state = this.readFinalizerState(request.id);
       const entry = state[REMOVE_MERGED_BRANCHES_STEP];
       const branches = entry?.output?.branches;
       if (!entry || !branches) continue;
       for (const [index, branch] of branches.entries()) {
-        if (branch.result !== "pending" && !isRetriedKeptBranch(branch) && !(sweep && branch.result === "failed")) continue;
+        if (branch.result !== "pending" && !isRetriedKeptBranch(branch) && !(counted && branch.result === "failed")) continue;
         if (awaitsPreviewDiscard(branch)) continue;
         if (this.branchRemovalsHalted()) return;
         const next = await this.removeLandedBranch(request, landing, branch);
@@ -8324,15 +8531,14 @@ export class RequestQueue {
     })();
   }
 
+  private unfinalizedMerges(): MandibleRequest[] {
+    return (this.db.prepare(
+      "SELECT * FROM requests WHERE type = 'merge' AND status = 'completed' AND exit_code = 0 AND merge_finalized_at IS NULL",
+    ).all() as Record<string, unknown>[]).map(mapRow);
+  }
+
   private async sweepSuccessfulMergeFinalizers(): Promise<void> {
-    const rows = this.db
-      .prepare(
-        "SELECT * FROM requests WHERE type = 'merge' AND status = 'completed' AND exit_code = 0 AND merge_finalized_at IS NULL"
-      )
-      .all() as Record<string, unknown>[];
-    for (const row of rows) {
-      (await this.finalizeSuccessfulMerge(mapRow(row)));
-    }
+    for (const request of this.unfinalizedMerges()) (await this.finalizeSuccessfulMerge(request));
   }
 
   private pendingMergeRowsForCheck({ baseBranch, excludeId }: { baseBranch: string; excludeId: string | null }): MandibleRequest[] {

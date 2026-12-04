@@ -10,11 +10,13 @@ import { addOrUpdateCheckout } from "../src/ledger/project-registry.js";
 import { getAttributionEvidence } from "../src/users/store.js";
 import {
   commitOnBranch, configureSigningCredential, tamperLooseGitObject, createRequestCheckRepo, createLedgerIssue,
-  createLedgerProject, createMigratedDb, createNoopHookManager, git, recordPassingCandidateAcceptance, registerWorkRepo,
+  createLedgerProject, createMigratedDb, createNoopHookManager, git, recordPassingCandidateAcceptance, registerWorkRepo, waitForStatus,
 } from "./helpers/request-queue-fixtures.js";
 import { publishTestCandidate } from "./helpers/request-delivery-fixtures.js";
 import { runtimeObservationAcceptance } from "../scripts/runtime-observation.mjs";
 import { waitUntil } from "./helpers/wait-until.js";
+import { backstopRecoveries, recordDaemonEvents } from "./helpers/daemon-events.js";
+import { bindingDigest } from "../scripts/runtime-handoff.mjs";
 import { approveAsFixtureOperator, enrolledFixtureSigning, SoftwareOperatorSigner } from "./helpers/operator-signing-fixtures.js";
 import { verifyReviewSubmission } from "../src/feedback/review-attestation.js";
 
@@ -226,6 +228,72 @@ describe("protected delivery evidence", () => {
     expect(hooks.getRun(request.id, run.hook_id)?.state).toBe('complete');
     expect(await queue.getRequest(request.id)).toMatchObject({ status: 'completed', exit_code: 0 });
     expect(git(repo, ['rev-parse', 'main'])).toBe(publication.mergeSha);
+  });
+
+  it("accepts a handoff that completes between handoff polls and dispatches the approval queued behind it", async () => {
+    await queue.dispose();
+    const home = path.join(repo, ".git", "private-installation");
+    vi.stubEnv("MANDIBLE_HOME", home);
+    const events = recordDaemonEvents();
+    let journal: RuntimeHandoffJournal | null = null;
+    const hooks = createInstalledServiceHookManager(db, { handoffClient: {
+      readRuntimeHandoff: () => journal,
+      readRuntimeHandoffPhase: () => journal?.phase,
+      verifyRuntimeHandoffReceipt: async () => ({}),
+      runtimeHandoffNeedsAcknowledgment: () => false,
+      acknowledgeRuntimeHandoff: async () => ({ release: 'complete' }),
+      scheduleRuntimeHandoffCleanup: async () => ({ cleanup: 'complete' as const }),
+      runtimeHandoffCleanupWake: () => 'none',
+    } });
+    db.prepare("UPDATE request_hooks SET repo_pattern = ?, command = ? WHERE id = ?").run("*", "exit 75", "builtin-mandible-rebuild");
+    queue = new RequestQueue({ db, hookManager: hooks, backgroundMaintenance: false, executor: async () => new Promise(() => {}) });
+    const request = await submitMerge();
+    await approveToExecutor(request.id);
+    const publication = publishTestCandidate(db, repo, (await queue.getRequest(request.id))!);
+    const legacyOutput = publication.output.split("\n").find(line => line.startsWith("MANDIBLE_MERGE_RESULT "))!;
+    db.prepare("UPDATE requests SET output = ?, merge_candidate_tree_sha = NULL, merge_candidate_pin_sha = NULL, merge_atomic_enabled = 0 WHERE id = ?").run(legacyOutput, request.id);
+    let run = hooks.getRun(request.id, "builtin-mandible-rebuild")!;
+    const identity = { requestId: request.id, executionId: run.id, hookId: run.hook_id, commandDigest: run.command_digest, root: repo };
+    db.prepare("UPDATE request_hook_executions SET state = 'running', attempts = 1, exit_code = 75 WHERE id = ?").run(run.id);
+    const binding = { ...identity, ...(await freezeRuntimeHandoffPublication(db, identity)) };
+    await hooks.runPending((await queue.getRequest(request.id))!);
+    run = hooks.getRun(request.id, run.hook_id)!;
+    expect(run).toMatchObject({ state: "running", runtime_delivery: expect.anything() });
+    // The update holds restart admission when an approval arrives, so the approval waits behind it.
+    (queue as unknown as { closeRestartAdmission(requestId: string): boolean }).closeRestartAdmission(request.id);
+    const queued = await queue.submit({ ...REQUEST_COMMAND_REVIEW, type: "config-change", command: "echo queued", title: "Queued",
+      cwd: repo, execution_mode: "daemon" });
+    await approveAsFixtureOperator(queue, queued.id, operatorId);
+    await queue.dispose();
+
+    const digest = bindingDigest(binding);
+    const journalPath = path.join(home, "config", "local-sessions", "handoff", `${request.id}-${run.id}`, "journal.json");
+    const save = (next: RuntimeHandoffJournal) => { journal = next; fs.writeFileSync(journalPath, `${JSON.stringify(next)}\n`); };
+    fs.mkdirSync(path.dirname(journalPath), { recursive: true });
+    save({ schema: "mandible-runtime-handoff@1", binding, bindingDigest: digest, phase: "installing" } as unknown as RuntimeHandoffJournal);
+    fs.writeFileSync(path.join(home, "config", "local-sessions", "handoff-active.json"), JSON.stringify({ journal: journalPath, bindingDigest: digest }));
+    const execute = vi.fn(async () => ({ exit_code: 0, signal: null, stdout: "", stderr: "", output: "", started_at: Date.now(), finished_at: Date.now() }));
+    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+    try {
+      queue = new RequestQueue({ db, hookManager: hooks, executor: execute });
+      await (queue as unknown as { startupRecovery: Promise<void> }).startupRecovery;
+      await vi.advanceTimersByTimeAsync(5_000);
+      expect((await queue.getRequest(queued.id))?.status).toBe("approved");
+
+      // The helper completes the attempt and fences it in one journal write, which frees the lock.
+      const receipt = { schema: 'mandible-runtime-receipt@2', bindingDigest: digest, attemptId: 'current-attempt', completedAt: 1 };
+      save({ ...journal!, attempt: { id: receipt.attemptId, actor: {}, enteredAt: 1, deadline: 2, state: "complete", fence: { closedAt: 1 }, effects: {},
+        receipt, receiptDigest: createHash("sha256").update(JSON.stringify(receipt)).digest("hex") } } as unknown as RuntimeHandoffJournal);
+      await vi.advanceTimersByTimeAsync(5_000);
+      await waitForStatus(queue, queued.id, "completed");
+      expect(hooks.getRun(request.id, run.hook_id)?.state).toBe("complete");
+      expect(await queue.getRequest(request.id)).toMatchObject({ status: "completed", exit_code: 0 });
+      expect(execute).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ request_id: queued.id }));
+      expect(backstopRecoveries(events)).toEqual([]);
+    } finally {
+      vi.useRealTimers();
+      vi.restoreAllMocks();
+    }
   });
 
   it("runs frozen native post-hooks once with original arguments and refuses changed hook bytes", async () => {

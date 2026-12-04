@@ -2,9 +2,9 @@
  * Git answers that depend only on object ids never change: a commit's type,
  * tree, parents and message, whether one commit is an ancestor of another, and
  * whether a commit's signature verifies against a fixed set of allowed signers.
- * The request queue's idle tick asks these questions about the same commits every
- * 30 seconds, and each answer is a synchronous Git child on the request event
- * loop, so the daemon asks each one once (issue 63c9031).
+ * The request queue's periodic checks ask these questions about the same
+ * commits again and again, and each answer is a synchronous Git child on the
+ * request event loop, so the daemon asks each one once (issue 63c9031).
  *
  * Only definitive answers are remembered. A failure is asked again, because a
  * missing object can arrive later and a timed-out child said nothing.

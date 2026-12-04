@@ -40,24 +40,24 @@ function maintenance(scripted: Slice[]) {
   return { daemon, cursors, passes, findings, open };
 }
 
-it('starts a pass at startup, on approval-request events and hourly, and none on the 30-second tick', async () => {
+it('starts a pass at startup, on approval-request events and hourly, and none on the request checks', async () => {
   vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
   const requested = vi.spyOn(GeneratedStorageMaintenance.prototype, 'enqueue').mockImplementation(() => {});
   const db = createMigratedDb({ path: path.join(temporary(), 'ledger.db') });
   const queue = new RequestQueue({ db, hookManager: createNoopHookManager(), broadcast: () => {} });
-  const internals = queue as unknown as { startupRecovery: Promise<void>; sweepSuccessfulMergeFinalizers: () => Promise<void>; broadcast: (event: unknown) => void };
+  const internals = queue as unknown as { startupRecovery: Promise<void>; runBackstop: () => Promise<void>; broadcast: (event: unknown) => void };
   try {
     await internals.startupRecovery;
     expect(requested).toHaveBeenCalledTimes(1);
-    const idleWork = vi.spyOn(internals, 'sweepSuccessfulMergeFinalizers').mockResolvedValue();
-    await vi.advanceTimersByTimeAsync(10 * 30_000);
-    expect(idleWork).toHaveBeenCalled();
+    const backstop = vi.spyOn(internals, 'runBackstop').mockResolvedValue();
+    await vi.advanceTimersByTimeAsync(15 * 60_000);
+    expect(backstop).toHaveBeenCalled();
     expect(requested).toHaveBeenCalledTimes(1);
     for (const [index, event] of [DOMAIN_EVENTS.REQUEST_RESOLVED, DOMAIN_EVENTS.REQUEST_UPDATED, DOMAIN_EVENTS.REQUEST_LIFECYCLE].entries()) {
       internals.broadcast({ event, data: { request_id: 'request', status: 'denied' } });
       expect(requested).toHaveBeenCalledTimes(index + 2);
     }
-    await vi.advanceTimersByTimeAsync(STORAGE_PASS_INTERVAL_MS - 10 * 30_000);
+    await vi.advanceTimersByTimeAsync(STORAGE_PASS_INTERVAL_MS - 15 * 60_000);
     expect(requested).toHaveBeenCalledTimes(5);
   } finally { await queue.dispose(); db.close(); }
 });
