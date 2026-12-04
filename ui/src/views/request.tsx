@@ -1,6 +1,7 @@
 import type { InheritedTag, Tag } from '../../../src/tags/tag';
 import { TrackedBriefingDisclosure, TrackedBriefingDocumentPanel } from './feedback/TrackedBriefingDocumentPanel';
 import { NativeSelect } from '../components/shared/NativeSelect';
+import { tagsCommand } from '../components/shared/EntityTagsEditor';
 import { Icon } from '../components/icons/Icon';
 import { type ReactNode, type RefObject, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { RequestReviewRejectComposer, RequestReviewMarkdown, RequestReviewTextFile, RequestReviewDetachedDrafts, RequestReviewComments, RequestReviewCommentsButton, requestReviewVersions, RequestReviewComparison,
@@ -1460,7 +1461,7 @@ function RequestDetail({
           identity={{ ref: `request:${shortRef}`, link: { entity: 'request', ref: shortRef } }}
           state={{ entry: statusEntry, tip: getStatusTip(request), open: successor }}
           versions={revisionVersions}
-          menu={{ commands: menuCommands, metadata: menuMetadata }}
+          menu={{ commands: menuCommands, tags: { ref: `request:${fullId}` }, metadata: menuMetadata }}
           title={<span dangerouslySetInnerHTML={{
             __html: linkifyArtifactRefs(renderInlineMarkdown(getRequestTitle(request))),
           }} />}
@@ -2985,7 +2986,7 @@ export function RequestQueueView({
               request={request}
               selected={getRequestId(request) === selectedId}
               onSelect={handleSelect}
-              actions={place.actions()}
+              actions={place.actions([tagsCommand(`request:${getRequestId(request)}`)])}
               reorder={place.reorder}
               drag={place.drag}
             />

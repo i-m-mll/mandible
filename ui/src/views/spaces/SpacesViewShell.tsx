@@ -8,6 +8,8 @@ import {
   type SpaceRenderer,
 } from '../../api';
 import { DetailPaneNotice } from '../../components/shared/DetailPaneNotice';
+import { DetailPaneEllipsisMenu } from '../../components/shared/DetailPaneHeader';
+import { EntityTagsEditor } from '../../components/shared/EntityTagsEditor';
 import {
   AppOperationalNoticeOutlet,
   useAppShell,
@@ -186,6 +188,10 @@ export function SpacesViewShell({
                 <span className="spaces-shell__title" title={selectedSpaceTitle}>
                   {selectedSpaceTitle}
                 </span>
+                {canonicalSpaceId && (
+                  <DetailPaneEllipsisMenu groups={[]} label="Space actions"
+                    metadata={[{ label: 'Tags', value: <EntityTagsEditor entity={`space:${canonicalSpaceId}`} /> }]} />
+                )}
               </div>
               {legacyRendererActive ? (
                 <div className="spaces-shell__legacy" data-testid="spaces-shell-legacy-renderer">

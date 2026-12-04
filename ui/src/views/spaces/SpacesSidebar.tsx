@@ -1,3 +1,5 @@
+import type { TaggedRow } from '../../../../src/tags/tag';
+import { tagsCommand } from '../../components/shared/EntityTagsEditor';
 import { NativeSelect } from '../../components/shared/NativeSelect';
 import { Icon } from '../../components/icons/Icon';
 // SpacesSidebar — the Spaces home interaction sidebar (umbrella de56ffa,
@@ -324,7 +326,7 @@ export function SpacesSidebar({
         && (!needle || projectMatches || space.title.toLowerCase().includes(needle)));
     });
   }, [groups, needle, spaceQuery.filter, spaceQuery.model]);
-  const arrangement = useSidebarArrangement<Space>({
+  const arrangement = useSidebarArrangement<Space & TaggedRow>({
     view: 'spaces',
     declaration: SPACE_DECLARATION,
     rows: visibleSpaces,
@@ -457,13 +459,13 @@ export function SpacesSidebar({
     renderer: null,
   });
 
-  const renderSpaceRow = (space: Space, place: SidebarArrangedRowContext<Space>): JSX.Element => {
+  const renderSpaceRow = (space: Space & TaggedRow, place: SidebarArrangedRowContext<Space & TaggedRow>): JSX.Element => {
     const active = selectedSpaceId === space.id;
     const title = space.title || 'Untitled space';
     return (
       <SidebarItemRow
         key={place.key}
-        actions={place.actions()}
+        actions={place.actions([tagsCommand(`space:${space.id}`)])}
         reorder={place.reorder}
         drag={place.drag}
         className="spaces-tree__space"
