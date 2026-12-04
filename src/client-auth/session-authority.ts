@@ -10,6 +10,23 @@ import type { Effect } from "../security/effect-policy.js";
 
 const INTERNAL_CONTEXT_TTL_SECONDS = 5;
 
+const SCHEMA = `
+  CREATE TABLE IF NOT EXISTS authority_meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+  CREATE TABLE IF NOT EXISTS instance_registrations (
+    instance_id TEXT PRIMARY KEY,
+    installation_id TEXT NOT NULL,
+    role TEXT NOT NULL CHECK(role IN ('main', 'preview')),
+    public_origin TEXT NOT NULL UNIQUE,
+    backend_origin TEXT NOT NULL,
+    backend_generation TEXT NOT NULL,
+    effect_ceiling_json TEXT NOT NULL,
+    writable_roots_json TEXT NOT NULL,
+    updated_at INTEGER NOT NULL
+  );
+`;
+/** Tables of earlier releases whose references to `instance_registrations` block removing a registration. */
+const RETIRED_TABLES = ["browser_sessions", "pairing_transactions", "preview_transfers", "browser_recoveries", "legacy_conversions"];
+
 export type InstanceRegistration = {
   instance_id: string;
   installation_id: string;
@@ -53,20 +70,7 @@ export class LocalSessionAuthority {
     }
     this.db = new SqliteDatabase(databasePath);
     this.db.pragma("journal_mode = WAL");
-    this.db.exec(`
-      CREATE TABLE IF NOT EXISTS authority_meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
-      CREATE TABLE IF NOT EXISTS instance_registrations (
-        instance_id TEXT PRIMARY KEY,
-        installation_id TEXT NOT NULL,
-        role TEXT NOT NULL CHECK(role IN ('main', 'preview')),
-        public_origin TEXT NOT NULL UNIQUE,
-        backend_origin TEXT NOT NULL,
-        backend_generation TEXT NOT NULL,
-        effect_ceiling_json TEXT NOT NULL,
-        writable_roots_json TEXT NOT NULL,
-        updated_at INTEGER NOT NULL
-      );
-    `);
+    this.ownSchema();
     const existing = this.db.prepare("SELECT value FROM authority_meta WHERE key = 'installation_id'")
       .get() as { value: string } | undefined;
     if (existing && existing.value !== installationId) {
@@ -77,6 +81,15 @@ export class LocalSessionAuthority {
     this.publicKeyPath = path.join(directory, "context-verification-key.pem");
     if (options.initialize) this.ensureSigningKeys();
     if (!fs.existsSync(this.publicKeyPath)) throw new Error("Preview context verification key is missing.");
+  }
+
+  /** Create the owned tables and drop the retired ones. */
+  private ownSchema(): void {
+    this.db.transaction(() => {
+      this.db.pragma("defer_foreign_keys = ON");
+      this.db.exec(SCHEMA);
+      for (const name of RETIRED_TABLES) this.db.exec(`DROP TABLE IF EXISTS ${name}`);
+    })();
   }
 
   close(): void { this.db.close(); }

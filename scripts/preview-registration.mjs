@@ -29,7 +29,7 @@ export function previewRegistration(env) {
  * gateway lock, whose token is `token`, and the lifecycle lock of the instance's
  * root, so no other run can hold its registration. The pending binding outlives
  * the row until the gateway has reloaded, so a failed reload is repeated by the
- * next call.
+ * next call. A row that cannot be deleted is an error, and its binding is retired.
  */
 export async function discardPreviewRegistration({ home, instanceId, reload, token }) {
   const { authorityDir, storageRoot } = localCaPaths(home);
@@ -46,17 +46,36 @@ export async function discardPreviewRegistration({ home, instanceId, reload, tok
   if (row || fs.existsSync(file)) {
     fs.mkdirSync(bindings, { recursive: true });
     if (fs.lstatSync(bindings).isSymbolicLink()) throw new Error('Invalid preview registration custody path');
-    saveOwnedMetadata(file, { registration: row, state: 'pending', desired: null });
     if (row) {
       const db = new SqliteDatabase(sessions, { fileMustExist: true });
-      try { db.prepare("DELETE FROM instance_registrations WHERE instance_id = ? AND role = 'preview'").run(instanceId); }
+      let error;
+      try { error = removeRegistration(db, row, file); }
       finally { db.close(); }
-    }
+      if (error) throw error;
+    } else saveOwnedMetadata(file, { registration: null, state: 'pending', desired: null });
     await reload(token);
     fs.rmSync(file);
   }
   // Caddy drops the host from its certificate cache before a reload returns, so it neither serves nor rewrites these.
   fs.rmSync(path.join(storageRoot, 'certificates', 'local', previewHost(instanceId)), { recursive: true, force: true });
+}
+
+/**
+ * Delete the preview registration `row`, whose binding file is `file`, in its
+ * own statement. The binding is pending from before the delete, so a crash
+ * before the gateway reload leaves that reload to the next call; if the delete
+ * fails the row still holds its host, and the binding is retired. Returns the
+ * error of a failed delete, or null.
+ */
+function removeRegistration(db, row, file) {
+  saveOwnedMetadata(file, { registration: row, state: 'pending', desired: null });
+  try {
+    db.prepare("DELETE FROM instance_registrations WHERE instance_id = ? AND role = 'preview'").run(row.instance_id);
+    return null;
+  } catch (error) {
+    saveOwnedMetadata(file, { registration: row, state: 'retired', desired: null });
+    return error;
+  }
 }
 
 const PREVIEW_INSTANCE = /^preview-[0-9a-f]{16}$/;
@@ -94,7 +113,9 @@ export function orphanRegistrations({ home, live }) {
  * of the previews cache, under which `live` was read. As in
  * `discardPreviewRegistration`, each removed row leaves a pending binding until
  * the reload has succeeded, so a failed reload is repeated by the next pass.
- * Returns how many of each were removed.
+ * Each row is deleted on its own, so one that cannot be deleted keeps only its
+ * own binding and certificate directory, and is listed in `failed` with its
+ * error. Returns how many of each were removed.
  */
 export async function discardOrphanRegistrations({ home, live, reload, token }) {
   const found = orphanRegistrations({ home, live });
@@ -102,26 +123,28 @@ export async function discardOrphanRegistrations({ home, live, reload, token }) 
   const pending = found.bindingFiles.some(file => {
     try { return JSON.parse(fs.readFileSync(file, 'utf8')).state !== 'retired'; } catch { return true; }
   });
-  const bindingFiles = new Set(found.bindingFiles);
+  const bindingFile = instanceId => path.join(found.bindings, `${instanceId}.json`);
+  const failed = [];
   if (found.rows.length) {
     fs.mkdirSync(found.bindings, { recursive: true });
-    for (const row of found.rows) {
-      const file = path.join(found.bindings, `${row.instance_id}.json`);
-      saveOwnedMetadata(file, { registration: row, state: 'pending', desired: null });
-      bindingFiles.add(file);
-    }
     const db = new SqliteDatabase(found.sessions, { fileMustExist: true });
     try {
-      const remove = db.prepare("DELETE FROM instance_registrations WHERE instance_id = ? AND role = 'preview'");
-      db.transaction(() => { for (const row of found.rows) remove.run(row.instance_id); })();
+      for (const row of found.rows) {
+        const error = removeRegistration(db, row, bindingFile(row.instance_id));
+        if (error) failed.push({ instanceId: row.instance_id, error });
+      }
     } finally { db.close(); }
   }
-  const reloaded = found.rows.length > 0 || pending;
+  const held = new Set(failed.map(({ instanceId }) => instanceId));
+  const bindingFiles = new Set([...found.bindingFiles, ...found.rows.map(row => bindingFile(row.instance_id))]);
+  const removed = found.rows.length - failed.length;
+  const reloaded = removed > 0 || pending;
   if (reloaded) await reload(token);
   for (const file of bindingFiles) fs.rmSync(file, { force: true });
   // Caddy drops a host from its certificate cache before a reload returns, so it neither serves nor rewrites these.
-  for (const directory of found.certificates) fs.rmSync(directory, { recursive: true, force: true });
-  return { registrations: found.rows.length, bindings: bindingFiles.size, certificates: found.certificates.length, reloaded };
+  const certificates = found.certificates.filter(directory => !held.has(path.basename(directory).slice(0, -'.mandible.localhost'.length)));
+  for (const directory of certificates) fs.rmSync(directory, { recursive: true, force: true });
+  return { registrations: removed, bindings: bindingFiles.size, certificates: certificates.length, reloaded, failed };
 }
 
 export async function reconcilePreviewRegistration(options) {

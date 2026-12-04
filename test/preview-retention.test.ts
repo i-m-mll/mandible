@@ -12,6 +12,7 @@ import { RequestQueue } from "../src/request-queue.js";
 import type { Db } from "../src/db.js";
 import { GeneratedStorageMaintenance, PREVIEW_WORKTREE_CHECK_MS, generatedStorageSliceRunner, type GeneratedStoragePass, type RunGeneratedStorageSlice } from "../src/generated-storage.js";
 import SqliteDatabase from "../src/sqlite.js";
+import { LocalSessionAuthority } from "../src/client-auth/session-authority.js";
 import { createOwnedRun, saveOwnedMetadata } from "../scripts/owned-run.mjs";
 import { generatedStorage } from "../scripts/generated-storage.mjs";
 import { main as launch } from "../scripts/iab-preview.mjs";
@@ -381,6 +382,31 @@ describe("state a preview keeps outside the cache", () => {
     expect(at.served()).toEqual([own.instance, "production"].sort());
     expect(await at.sweep()).toEqual([expect.objectContaining({ key: "existing", action: "keep" })]);
     expect(at.gateway.reloads).toBe(1);
+  });
+
+  it("of a registration that a legacy session table references is pending on its own, and removed once the authority owns its schema", async () => {
+    const at = outside();
+    const orphans = Array.from({ length: 3 }, (_, index) => at.create(`gone-${index}`));
+    const held = orphans[0]!;
+    const { authorityDir } = localCaPaths(at.home);
+    const sessions = new SqliteDatabase(path.join(authorityDir, "sessions.db"));
+    sessions.exec(`CREATE TABLE browser_sessions (id TEXT PRIMARY KEY, audience TEXT NOT NULL REFERENCES instance_registrations(instance_id));
+      CREATE TABLE pairing_transactions (id TEXT PRIMARY KEY, target_audience TEXT REFERENCES instance_registrations(instance_id));
+      CREATE TABLE preview_transfers (id TEXT PRIMARY KEY, target_audience TEXT REFERENCES instance_registrations(instance_id));
+      CREATE TABLE unrelated (id TEXT PRIMARY KEY)`);
+    sessions.prepare("INSERT INTO browser_sessions VALUES ('session', ?)").run(held.instance);
+    sessions.close();
+    const registrations = async () => (await at.sweep()).filter(({ key }) => key === "registrations")
+      .map(({ action, instance }: { action: string; instance?: string }) => [action, instance]);
+    expect(await registrations()).toEqual([["remove", undefined], ["cleanup-pending", held.instance]]);
+    expect(orphans.map(orphan => orphan.present())).toEqual([{ ...at.gone, certificate: true, registration: true }, at.gone, at.gone]);
+    expect(at.served()).toEqual([held.instance, "production"].sort());
+    for (let open = 0; open < 2; open++) new LocalSessionAuthority(authorityDir, "install-test", { initialize: true }).close();
+    const reader = new SqliteDatabase(path.join(authorityDir, "sessions.db"), { readonly: true });
+    try { expect(reader.prepare("SELECT name FROM sqlite_schema WHERE type = 'table' ORDER BY name").all().map(({ name }: { name: string }) => name)).toEqual(["authority_meta", "instance_registrations", "unrelated"]); }
+    finally { reader.close(); }
+    expect(await registrations()).toEqual([["remove", undefined]]);
+    expect([held.present(), at.served()]).toEqual([at.gone, ["production"]]);
   });
 
   it("of a launch that holds its lock and has no root yet stays through a pass", async () => {
