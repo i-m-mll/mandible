@@ -145,33 +145,18 @@ conversation_render_mutation() {
 
 conversation_metadata_command() {
   local command="$1"; shift
-  local operation="" target="" current=0 json=0 message="" payload="" conv_id response
-  local -a tags=()
-  if [[ "$command" == "tag" ]]; then
-    operation="${1:-}"; shift || true
-    [[ "$operation" == "add" || "$operation" == "rm" ]] || { usage >&2; return 2; }
-  else
-    operation="$command"
-  fi
-  local grammar_key="conversations.$command"
-  [[ "$command" != "tag" ]] || grammar_key="conversations.tag.$operation"
+  local target="" current=0 json=0 message="" payload="" conv_id response
   local binding
-  binding=$(mandible_bind_arguments "$grammar_key" '{"current":{"option":"current","constant":"1"},"json":{"option":"json","constant":"1"},"message":{"option":["m","message"]},"target":{"position":0,"unlessOption":"current"},"tags":[{"rest":0,"whenOption":"current"},{"rest":1}]}' "$@") || return $?
+  binding=$(mandible_bind_arguments "conversations.$command" '{"current":{"option":"current","constant":"1"},"json":{"option":"json","constant":"1"},"message":{"option":["m","message"]},"target":{"position":0,"unlessOption":"current"}}' "$@") || return $?
   eval "$binding"
   if (( current )); then
     [[ -z "$target" ]] || { echo "Error: use a conversation ref or --current, not both." >&2; return 2; }
   else
     [[ -n "$target" ]] || { echo "Error: conversation ref or --current is required." >&2; return 2; }
   fi
-  case "$operation" in
+  case "$command" in
     star) payload='{"starred":true}' ;;
     unstar) payload='{"starred":false}' ;;
-    add)
-      (( ${#tags[@]} > 0 )) || { echo "Error: at least one tag is required." >&2; return 2; }
-      payload=$(printf '%s\n' "${tags[@]}" | jq -Rsc 'split("\n")[:-1] | {tags_add:.}') ;;
-    rm)
-      (( ${#tags[@]} > 0 )) || { echo "Error: at least one tag is required." >&2; return 2; }
-      payload=$(printf '%s\n' "${tags[@]}" | jq -Rsc 'split("\n")[:-1] | {tags_remove:.}') ;;
     comment)
       [[ -n "${message//[[:space:]]/}" ]] || { echo "Error: comment -m requires non-empty markdown." >&2; return 2; }
       payload=$(jq -nc --arg notes_append "$message" '{notes_append:$notes_append}') ;;
@@ -453,7 +438,7 @@ lineage_gaps_command() {
 
 if api_is_file_rpc; then
   case "${1:-}" in
-    star|unstar|tag|comment) command="$1"; shift; conversation_metadata_command "$command" "$@"; exit $? ;;
+    star|unstar|comment) command="$1"; shift; conversation_metadata_command "$command" "$@"; exit $? ;;
     custody) shift; conversation_custody_command "$@"; exit $? ;;
     lineage-gaps) shift; lineage_gaps_command "$@"; exit $? ;;
   esac
@@ -462,7 +447,7 @@ if api_is_file_rpc; then
 fi
 
 case "${1:-}" in
-  star|unstar|tag|comment) command="$1"; shift; conversation_metadata_command "$command" "$@"; exit $? ;;
+  star|unstar|comment) command="$1"; shift; conversation_metadata_command "$command" "$@"; exit $? ;;
   custody) shift; conversation_custody_command "$@"; exit $? ;;
   lineage-gaps) shift; lineage_gaps_command "$@"; exit $? ;;
 esac

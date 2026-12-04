@@ -270,6 +270,32 @@ describe("v281 issue labels to tags", () => {
   });
 });
 
+
+describe("v282 conversation tags move to the tag store", () => {
+  it("carries every stored element, live when it is a tag and soft-deleted otherwise, and drops the column", () => {
+    const db = migrateFixtureThrough(281);
+    try {
+      const insert = db.prepare(
+        `INSERT INTO conversations (id, source, source_hash, source_mtime, started_at, session_id, tags, updated_at_ms)
+         VALUES (?, 'codex', 'h', 0, '2026-01-01', ?, ?, ?)`,
+      );
+      insert.run("tagged", "s1", JSON.stringify(["Timeline", "timeline", " Search Flow ", "open", "a:b", ""]), 1_000);
+      insert.run("untagged", "s2", "[]", 2_000);
+      db.prepare("INSERT INTO tag_aliases (alias, tag, created_at) VALUES ('search-flow', 'search', 0)").run();
+      migrate(db);
+      expect(db.prepare("SELECT entity_kind, entity_id, tag, created_at, deleted_at FROM entity_tags ORDER BY tag").all()).toEqual([
+        { entity_kind: "conversation", entity_id: "tagged", tag: "a:b", created_at: 1_000, deleted_at: 1_000 },
+        { entity_kind: "conversation", entity_id: "tagged", tag: "open", created_at: 1_000, deleted_at: 1_000 },
+        { entity_kind: "conversation", entity_id: "tagged", tag: "search", created_at: 1_000, deleted_at: null },
+        { entity_kind: "conversation", entity_id: "tagged", tag: "timeline", created_at: 1_000, deleted_at: null },
+      ]);
+      expect(db.prepare("SELECT name FROM pragma_table_info('conversations') WHERE name = 'tags'").all()).toEqual([]);
+    } finally {
+      db.close();
+    }
+  });
+});
+
 describe("supported version range", () => {
   /** A database recording a version outside what this build serves. */
   function databaseRecording(version: number): Db {

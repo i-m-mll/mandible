@@ -370,10 +370,6 @@ function getConsoleSessionTitle(session: ConsoleSession | null | undefined): str
   return source ? `${SOURCE_LABELS[source]} chat` : 'Untitled chat';
 }
 
-export function parseConversationTagsInput(value: string): string[] {
-  return [...new Set(value.split(',').map((tag) => tag.trim()).filter(Boolean))];
-}
-
 export function applyConversationSearchParams(
   params: { search?: string; full_text?: boolean },
   search: string,
@@ -3439,29 +3435,6 @@ export function ConversationsView({
   };
 
 
-  const updateConversationInList = (updated: Conversation) => {
-    queryClient.setQueriesData<import('../api').ConversationSidebarResponse>(
-      { queryKey: conversationKeys.sidebars() },
-      (current) => current ? {
-        ...current,
-        groups: current.groups.map((group) => ({
-          ...group,
-          conversations: group.conversations.map((conversation) => (
-            conversation.id === updated.id ? { ...conversation, ...updated } : conversation
-          )),
-        })),
-      } : current,
-    );
-    void fetchConversationGroups();
-  };
-
-  const handleEditTags = async (conversation: ConversationSidebarConversation, tags: string[]) => {
-    try {
-      updateConversationInList(await updateConversation(conversation.id, { tags }));
-    } catch {
-      // keep the current list state if persistence fails
-    }
-  };
 
   const handleToggleArchived = async (conversation: ConversationSidebarConversation) => {
     const archived = !conversation.archived_at;
@@ -3619,12 +3592,6 @@ export function ConversationsView({
     ...conversation.external_navigation ? [{
       id: 'chat.openExternally', title: 'Open externally', enabled: true as const, run: () => { void handleOpenExternally(conversation); },
     }] : [],
-    {
-      id: 'chat.editTags', title: 'Edit tags', enabled: true as const, run: () => {
-        const next = window.prompt('Edit tags (comma-separated)', conversation.tags.join(', '));
-        if (next !== null) void handleEditTags(conversation, parseConversationTagsInput(next));
-      },
-    },
     {
       id: conversation.archived_at ? 'chat.restore' : 'chat.archive',
       title: conversation.archived_at ? 'Restore' : 'Archive',

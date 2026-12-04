@@ -31,8 +31,8 @@ interface ConversationFixture {
 function insertConversation(fixture: ConversationFixture): void {
   db.prepare(`INSERT INTO conversations
     (id, source, source_hash, source_mtime, title, started_at, session_id,
-     block_count, starred, project_path, cwd, parent_conversation_id, tags, created_at, updated_at)
-    VALUES (?, ?, ?, 1, ?, ?, ?, ?, ?, ?, ?, ?, '[]', ?, ?)`)
+     block_count, starred, project_path, cwd, parent_conversation_id, created_at, updated_at)
+    VALUES (?, ?, ?, 1, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
     .run(
       fixture.id,
       fixture.source ?? "codex",

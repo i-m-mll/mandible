@@ -6,7 +6,7 @@ import { readDisplayContext } from '../conversations/display-context-read.js';
 import type { ConversationSourceEpochs } from "../conversations/source-types.js";
 import { updateConversationMetadata } from "../conversations/metadata.js";
 import { activityTargetsSchema, resolveActivityTargets } from '../conversations/activity-targets.js';
-import { mapConversation, maskSourceBackedConversationRow } from "../conversations/response-mapping.js";
+import { conversationTags, mapConversation, maskSourceBackedConversationRow } from "../conversations/response-mapping.js";
 import { parseSinceQuery, sourceFromQuery } from "../conversations/search-query.js";
 import type { LedgerReader } from "../ledger-reads/index.js";
 import type { ConversationRow } from "../ledger-reads/conversations.js";
@@ -165,6 +165,7 @@ function exportToMdx(
 
 function exportToJson(
   conversation: ConversationRow,
+  tags: readonly string[],
   blocks: SourceBackedConversationBlock[],
   blockTypes?: Set<string>,
 ): string {
@@ -173,7 +174,7 @@ function exportToJson(
     : blocks;
   return JSON.stringify(
     {
-      conversation: mapConversation(conversation),
+      conversation: mapConversation(conversation, tags),
       blocks: filteredBlocks,
     },
     null,
@@ -915,7 +916,7 @@ export function registerConversationRoutes(
     const startPosition = readableBlocks[0]?.position ?? null;
     const endPosition = readableBlocks[readableBlocks.length - 1]?.position ?? null;
     const externalNavigation = projectConversationExternalNavigation(db, [conv]).get(conv.id);
-    const mapped = mapConversation(maskSourceBackedConversationRow(conv), externalNavigation);
+    const mapped = mapConversation(maskSourceBackedConversationRow(conv), conversationTags(db, [conv.id]).get(conv.id)!, externalNavigation);
     mapped.children_count = children.length;
     const hasBefore = startPosition !== null && startPosition > 0;
     const afterCount = endPosition === null ? 0 : Math.max(0, total - endPosition - 1);
@@ -1138,7 +1139,7 @@ export function registerConversationRoutes(
         sendJson(res, 404, { error: "Conversation not found" });
         return;
       }
-      sendJson(res, 200, result.updated ? mapConversation(result.updated) : { id, archived_at: result.archivedAt });
+      sendJson(res, 200, result.updated ? mapConversation(result.updated, conversationTags(db, [id]).get(id)!) : { id, archived_at: result.archivedAt });
     } catch (error) {
       sendJson(res, 400, { error: error instanceof Error ? error.message : "Invalid metadata update" });
     }
@@ -1232,7 +1233,7 @@ export function registerConversationRoutes(
       output = exportToMdx(exportConversation, blocks, blockTypes);
       contentType = "text/mdx";
     } else if (format === "json") {
-      output = exportToJson(exportConversation, blocks, blockTypes);
+      output = exportToJson(exportConversation, conversationTags(db, [exportConversation.id]).get(exportConversation.id)!, blocks, blockTypes);
       contentType = "application/json";
     } else {
       output = exportToMarkdown(exportConversation, blocks, blockTypes);

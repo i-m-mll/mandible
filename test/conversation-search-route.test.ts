@@ -81,8 +81,8 @@ beforeEach(async () => {
   setDb(db);
   const insertConversation = db.prepare(`INSERT INTO conversations
     (id, source, source_hash, source_mtime, title, started_at, session_id,
-     block_count, tags, created_at, updated_at)
-    VALUES (?, 'codex', ?, 1, ?, '2026-08-17', ?, 1, '[]', '2026-08-17', '2026-08-17')`);
+     block_count, created_at, updated_at)
+    VALUES (?, 'codex', ?, 1, ?, '2026-08-17', ?, 1, '2026-08-17', '2026-08-17')`);
   insertConversation.run("title-only", "hash-title", "Needle in title", "session-title");
   insertConversation.run("body-only", "hash-body", "Unrelated title", "session-body");
   insertConversation.run("revoked-canary", "hash-canary", "Canary title", "session-canary");
@@ -118,8 +118,8 @@ async function insertSourceBackedConversation(
   });
   db.prepare(`INSERT INTO conversations
     (id, source, source_hash, source_mtime, title, summary, started_at,
-     session_id, block_count, tags, notes, created_at, updated_at)
-    VALUES (?, 'codex', ?, ?, ?, ?, ?, ?, ?, '[]', ?, '2026-08-17', '2026-08-17')`)
+     session_id, block_count, notes, created_at, updated_at)
+    VALUES (?, 'codex', ?, ?, ?, ?, ?, ?, ?, ?, '2026-08-17', '2026-08-17')`)
     .run(
       conversationId,
       parsed.conversation.source_hash,

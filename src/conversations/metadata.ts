@@ -14,24 +14,9 @@ export interface ConversationMetadataResult {
   changed: boolean;
 }
 
-function canonicalizeTags(value: unknown, field: string): string[] {
-  if (!Array.isArray(value) || value.some((tag) => typeof tag !== "string")) {
-    throw new Error(`${field} must be an array of strings`);
-  }
-  const seen = new Set<string>();
-  const tags: string[] = [];
-  for (const raw of value as string[]) {
-    const tag = raw.trim();
-    if (!tag || seen.has(tag)) continue;
-    seen.add(tag);
-    tags.push(tag);
-  }
-  return tags;
-}
-
 /** Canonical authored metadata boundary for exact conversation or reservation IDs. */
 export function updateConversationMetadata(db: Db, id: string, body: Record<string, unknown>, options: { archiveCause?: ConversationArchiveCause; actor?: LedgerActorInput } = {}): ConversationMetadataResult | null {
-  const allowed = new Set(["starred", "archived", "tags", "tags_add", "tags_remove", "notes", "notes_append"]);
+  const allowed = new Set(["starred", "archived", "notes", "notes_append"]);
   const supplied = Object.keys(body);
   if (!supplied.length || supplied.some(key => !allowed.has(key))) throw new Error("No updates provided");
   if ("starred" in body && body.starred !== true && body.starred !== false && body.starred !== 0 && body.starred !== 1) {
@@ -52,7 +37,7 @@ export function updateConversationMetadata(db: Db, id: string, body: Record<stri
     ...options.actor,
     payload: { conversation_id: id, ...("archived" in body ? { cause: options.archiveCause ?? "manual", archived: body.archived } : {}) },
     snapshot: () => {
-      const metadata = db.prepare("SELECT starred,tags,notes FROM conversations WHERE id=?").get(id) as Record<string, unknown> | undefined;
+      const metadata = db.prepare("SELECT starred,notes FROM conversations WHERE id=?").get(id) as Record<string, unknown> | undefined;
       const archive = db.prepare("SELECT archived_at FROM conversation_archive_states WHERE conversation_id=?").get(id) as { archived_at: number } | undefined;
       return metadata || archive ? { ...metadata, archived_at: archive?.archived_at ?? null } : null;
     },
@@ -85,18 +70,8 @@ export function updateConversationMetadata(db: Db, id: string, body: Record<stri
         .get(id) as { archived_at: number } | undefined;
       return { updated: null, archivedAt: archive?.archived_at ?? null, changedFields };
     }
-    let tags = canonicalizeTags(JSON.parse(current.tags), "stored tags");
-    if ("tags" in body) tags = canonicalizeTags(body.tags, "tags");
-    if ("tags_add" in body) tags = canonicalizeTags([...tags, ...canonicalizeTags(body.tags_add, "tags_add")], "tags");
-    if ("tags_remove" in body) {
-      const remove = new Set(canonicalizeTags(body.tags_remove, "tags_remove"));
-      tags = tags.filter((tag) => !remove.has(tag));
-    }
-
     const nextStarred = "starred" in body ? (body.starred === true || body.starred === 1 ? 1 : 0) : current.starred;
     if (nextStarred !== current.starred) changedFields.push("starred");
-    const nextTags = JSON.stringify(tags);
-    if (nextTags !== current.tags) changedFields.push("tags");
     let nextNotes = current.notes;
     if ("notes" in body) nextNotes = body.notes === null ? null : (body.notes as string).trim() || null;
     if ("notes_append" in body) {
@@ -106,8 +81,8 @@ export function updateConversationMetadata(db: Db, id: string, body: Record<stri
     if (nextNotes !== current.notes) changedFields.push("notes");
 
     if (changedFields.length) db.prepare(`UPDATE conversations
-      SET starred = ?, tags = ?, notes = ?, updated_at = datetime('now') WHERE id = ?`)
-      .run(nextStarred, nextTags, nextNotes, id);
+      SET starred = ?, notes = ?, updated_at = datetime('now') WHERE id = ?`)
+      .run(nextStarred, nextNotes, id);
     const updated = db.prepare(`SELECT c.*, a.archived_at FROM conversations c
       LEFT JOIN conversation_archive_states a ON a.conversation_id = c.id WHERE c.id = ?`)
       .get(id) as ConversationRow;

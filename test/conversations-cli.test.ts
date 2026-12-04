@@ -147,13 +147,16 @@ describe("conversations CLI", () => {
   it("lists through the daemon with provider, tag, and limit filters", async () => {
     const db = migratedMemoryDb();
     const insert = db.prepare(`
-      INSERT INTO conversations (id, source, source_hash, source_mtime, title, started_at, session_id, tags)
-      VALUES (?, ?, 'hash', 0, ?, ?, ?, ?)
+      INSERT INTO conversations (id, source, source_hash, source_mtime, title, started_at, session_id)
+      VALUES (?, ?, 'hash', 0, ?, ?, ?)
     `);
-    insert.run("conv-old", "codex", "Older", "2026-06-11T00:00:00.000Z", "session-old", '["keep"]');
-    insert.run("conv-new", "codex", "Newer", "2026-06-12T00:00:00.000Z", "session-new", '["keep"]');
-    insert.run("conv-claude", "claude_code", "Claude", "2026-06-13T00:00:00.000Z", "session-claude", "[]");
-    insert.run("conv-untagged", "codex", "Untagged", "2026-06-14T00:00:00.000Z", "session-untagged", '[]');
+    insert.run("conv-old", "codex", "Older", "2026-06-11T00:00:00.000Z", "session-old");
+    insert.run("conv-new", "codex", "Newer", "2026-06-12T00:00:00.000Z", "session-new");
+    insert.run("conv-claude", "claude_code", "Claude", "2026-06-13T00:00:00.000Z", "session-claude");
+    insert.run("conv-untagged", "codex", "Untagged", "2026-06-14T00:00:00.000Z", "session-untagged");
+    for (const id of ["conv-old", "conv-new"]) {
+      db.prepare("INSERT INTO entity_tags (entity_kind, entity_id, tag, created_at) VALUES ('conversation', ?, 'keep', 0)").run(id);
+    }
     setDb(db);
     const instance = MAIN_CLI_INSTANCE_RESPONSE.instance;
     const router = new Router({ instance });
