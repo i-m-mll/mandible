@@ -1,15 +1,15 @@
 #!/usr/bin/env bun
 import fs from "node:fs";
 import { createOwnedRun, saveOwnedMetadata, ownedRunIdentityMatches, ownedRunHandle } from "./owned-run.mjs";
-import { observeProcess } from './lifecycle-lock.mjs';
-import { previewPaths, verifyPreviewConsumerStopped } from "./preview-custody.mjs";
+import { matchProcess, observeProcess } from './lifecycle-lock.mjs';
+import { assertPreviewHomePair, previewBaseDir, previewPaths, verifyPreviewConsumerStopped } from "./preview-custody.mjs";
 import { withPreviewLock } from './preview-lock.mjs';
 import { previewHost, previewRegistration, reconcilePreviewRegistration, claimPreviewRegistration } from './preview-registration.mjs';
 import { retainFromLedger } from './preview-retention.mjs';
 import { readHealth, previewPorts } from './preview-port.mjs';
 import { PREVIEW_SPACE_POLICY, PREVIEW_SPACE_MARGIN_BYTES, assertStageFits, freeSpaceFloorBytes, sqliteFamilyBytes, volumeSpace } from './preview-space-policy.mjs';
 import {
-  withPreview, inspectPreview, assertPreviewKnown, launchedProcess, exactPreviewRun, discardPreview, PreviewDiscardInterruptedError, previewInstanceId, previewOutsidePaths, persistPreview, stopPreviewProcess,
+  withPreview, inspectPreview, assertPreviewKnown, exactPreviewRun, discardPreview, PreviewDiscardInterruptedError, previewInstanceId, previewOutsidePaths, persistPreview, stopPreviewProcess,
   reloadLocalFrontDoor, assertOrdinaryPreviewLifecycleAllowed, localSessionAuthorityDir, mandibleHome, readPidFile,
   canonicalPath, isPathWithin, expandHome, run, git, readJsonFile, delay, describeError,
 } from './preview-discard.mjs';
@@ -103,6 +103,7 @@ async function runCli() {
 
 export async function main(options) {
   assertOrdinaryPreviewLifecycleAllowed();
+  assertPreviewHomePair({ base: previewBaseDir(), home: mandibleHome() });
   const cwd = options.cwd ?? process.cwd();
   const selected = selectPreviewBranch(git(["rev-parse", "--show-toplevel"], { cwd }).stdout.trim(), options).branch;
   const root = previewPaths(selected).root;
@@ -976,7 +977,7 @@ export async function healthyExistingPreview(branch, expected = {}) {
   if (!hasExpectedPreviewPolicy(health) || drift.length > 0) return refuseLivePreviewReuse(preview.root, `instance policy or environment differs: ${drift.join(", ") || describePreviewPolicy(health)}`);
   if (metadata.ownership.lifecycle?.phase !== 'ready') return refuseLivePreviewReuse(preview.root, 'owned run lifecycle is not ready');
   const { launch } = metadata.ownership.lifecycle;
-  const { match, command } = launchedProcess(launch);
+  const { match, command } = matchProcess(launch);
   if (match !== 'same' || readPidFile(metadata.pidFile) !== launch.pid
     || !command.includes(launch.runtime) || !command.includes('src/index.ts')) throw new Error('Ready preview process identity does not match owned launch');
   await (expected.verifyPublic ?? verifyPublicPreview)(metadata);
@@ -1368,7 +1369,7 @@ export function previewInstanceEnv(details) {
     MANDIBLE_DB: details.dbCopy,
     MANDIBLE_PID_FILE: details.pidFile,
     MANDIBLE_INSTANCE_ID: instanceId,
-    MANDIBLE_SOCKET: previewOutsidePaths({ root }).socket,
+    MANDIBLE_SOCKET: details.socket ?? previewOutsidePaths({ root }).socket,
     MANDIBLE_INSTALLATION_ID: installationId,
     MANDIBLE_PUBLIC_ORIGIN: `https://${previewHost(instanceId)}:19421`,
     MANDIBLE_BACKEND_GENERATION: details.generation ?? "preview-generation",

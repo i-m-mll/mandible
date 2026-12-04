@@ -11,7 +11,7 @@ import type { Db } from "./db.js";
  * `test/db-migration-convergence.test.ts` migrates the frozen floor-version fixture to
  * head and fails if the two representations disagree.
  */
-export const BASELINE_SCHEMA_VERSION = 278;
+export const BASELINE_SCHEMA_VERSION = 279;
 
 /** Every schema object of a head database, in creation order. */
 const HEAD_SCHEMA_STATEMENTS: readonly string[] = [

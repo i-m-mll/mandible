@@ -17,7 +17,7 @@ export type RunGeneratedStorageSlice = (cursor: StorageCursor | null, report: (e
 export type GeneratedStoragePass = GeneratedStorageOutcome & { slices: number; interrupted: number; durationMs: number };
 
 /** Runs one slice in its own process, so that its synchronous work never blocks the daemon. */
-export function generatedStorageSliceRunner({ home, cache, db, previews, limitMs = STORAGE_SLICE_LIMIT_MS }: { home: string; cache: string; db: string; previews: boolean; limitMs?: number }): RunGeneratedStorageSlice {
+export function generatedStorageSliceRunner({ home, cache, db, daemonPass, limitMs = STORAGE_SLICE_LIMIT_MS }: { home: string; cache: string; db: string; daemonPass: boolean; limitMs?: number }): RunGeneratedStorageSlice {
   const script = fileURLToPath(new URL('../scripts/generated-storage.mjs', import.meta.url));
   return async (cursor, report, signal) => {
     const decoder = new TextDecoder();
@@ -32,7 +32,7 @@ export function generatedStorageSliceRunner({ home, cache, db, previews, limitMs
       catch (error) { malformed = error; }
     };
     try {
-      await runSupervisedCommand(process.execPath, ['--no-install', script, '--apply', ...(previews ? ['--previews'] : []), '--home', home, '--cache', cache, '--db', db,
+      await runSupervisedCommand(process.execPath, ['--no-install', script, '--apply', ...(daemonPass ? ['--daemon-pass'] : []), '--home', home, '--cache', cache, '--db', db,
         ...(cursor ? ['--cursor', JSON.stringify(cursor)] : [])], { capture: true, timeout: limitMs, graceMs: 500, signal, onOutput });
     } catch (error) {
       const { timedOut, stderr } = error as { timedOut?: boolean; stderr?: string };

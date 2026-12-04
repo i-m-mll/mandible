@@ -46,7 +46,7 @@ vi.mock("../src/trash-service.js", async (actual) => {
 vi.mock("../src/generated-storage.js", async (actual) => {
   const module = await actual<typeof import("../src/generated-storage.js")>();
   const generatedStorageSliceRunner: typeof module.generatedStorageSliceRunner = options =>
-    module.generatedStorageSliceRunner({ ...options, cache: path.dirname(process.env.MANDIBLE_PREVIEW_BASE_DIR!), previews: true });
+    module.generatedStorageSliceRunner({ ...options, cache: path.dirname(process.env.MANDIBLE_PREVIEW_BASE_DIR!), daemonPass: true });
   return { ...module, generatedStorageSliceRunner };
 });
 
@@ -332,6 +332,43 @@ describe("merged-branch removal", () => {
       await waitUntil(() => Object.values(results(id)).every(result => result !== "pending"), "the runner to remove the pending branches");
       expect(results(id)).toEqual({ [HEAD]: "removed", [first.branch]: "removed", [second.branch]: "removed" });
       expect(fs.existsSync(second.worktree)).toBe(false);
+    } finally {
+      await restarted.dispose();
+    }
+  });
+
+  it("removes a branch kept as trash_refused whose earlier removal was left unfinished", async () => {
+    const stranded = lane("stranded");
+    fs.appendFileSync(path.join(repo, ".git", "info", "exclude"), "notes.local\n");
+    writeFile(stranded.worktree, "notes.local", "kept notes\n");
+    const hooks = path.join(home, "hooks");
+    fs.mkdirSync(hooks);
+    fs.writeFileSync(path.join(hooks, "reference-transaction"),
+      `#!/bin/sh\n[ "$1" = prepared ] && grep -q " refs/heads/${stranded.branch}$" && exit 1\nexit 0\n`, { mode: 0o755 });
+    git(repo, ["config", "core.hooksPath", hooks]);
+    await expect(trashBranch(db, { project: "removal-test", branch: stranded.branch, reason: "merged", merged_into: HEAD }))
+      .rejects.toMatchObject({ code: "remove_failed" });
+    git(repo, ["config", "--unset", "core.hooksPath"]);
+    expect(db.prepare("SELECT state FROM trash_entries").all()).toEqual([{ state: "remove_failed" }]);
+
+    const id = await mergeStoppedBeforeRemoval();
+    const state = finalizerState(id);
+    const output: BranchRemovalOutput = { branches: [
+      { branch: HEAD, result: "pending", reason: null, worktree_path: null },
+      { branch: stranded.branch, result: "kept", reason: "trash_refused", detail: "branch already has a live trash entry", worktree_path: stranded.worktree },
+    ] };
+    state[REMOVE_MERGED_BRANCHES_STEP] = { ...state[REMOVE_MERGED_BRANCHES_STEP], output };
+    db.prepare("UPDATE requests SET merge_finalizer_state = ? WHERE id = ?").run(JSON.stringify(state), id);
+
+    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+    const restarted = new RequestQueue({ db, hookManager: createNoopHookManager() });
+    try {
+      await (restarted as unknown as { startupRecovery: Promise<void> }).startupRecovery;
+      await vi.advanceTimersByTimeAsync(30_000);
+      await waitUntil(() => results(id)[stranded.branch] === "trashed", "the stranded branch to be removed");
+      expect(branchExists(stranded.branch)).toBe(false);
+      expect(db.prepare("SELECT state, json_extract(outcome_json, '$.branch_removed') AS removed FROM trash_entries").all())
+        .toEqual([{ state: "active", removed: 1 }]);
     } finally {
       await restarted.dispose();
     }

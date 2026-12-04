@@ -4,7 +4,7 @@ export interface OwnedRun {
   schema: string; runId: string; root: string; rootIdentity: { dev: number; ino: number };
   instanceId: string; project?: string; workUnit?: string; revision: number; state: string; disposable: boolean;
   outputs: Array<{ path: string; kind: string; disposition: string }>;
-  processOwner: { pid: number; identity: string | null };
+  processOwner: { pid: number; startedAt?: string; identity?: string } | null;
   receipt?: string;
   [key: string]: unknown;
 }
@@ -22,4 +22,4 @@ export function ownedRunIdentityMatches(root: string, run: OwnedRun): boolean;
 export function finalizeOwnedRun(file: string, input: { expectedRevision: number; outcome: string; summary: string; converged?: boolean; disposition?: string; destination?: string; reviewBy?: string; transferReference?: string }, options?: { inspect?: (root: string) => ConsumerInspection }): { ownership: OwnedRun };
 export function cleanupOwnedRun(file: string, options?: { apply?: boolean; inspect?: (root: string) => ConsumerInspection }): { action: string; reason: string; remaining?: string[]; reclaimedBytes?: number; receipt?: string };
 export function recoverOwnedRunDisposition(file: string, options?: { apply?: boolean; inspect?: (root: string) => ConsumerInspection }): { action: string; reason?: string; remaining?: string[] };
-export { processIdentity, recoverLifecycleLock } from './lifecycle-lock.mjs';
+export { processIdentity, recordProcess, matchProcess, recoverLifecycleLock } from './lifecycle-lock.mjs';

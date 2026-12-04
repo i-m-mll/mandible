@@ -59,6 +59,71 @@ export async function discardPreviewRegistration({ home, instanceId, reload, tok
   fs.rmSync(path.join(storageRoot, 'certificates', 'local', previewHost(instanceId)), { recursive: true, force: true });
 }
 
+const PREVIEW_INSTANCE = /^preview-[0-9a-f]{16}$/;
+const entries = directory => fs.existsSync(directory) ? fs.readdirSync(directory) : [];
+
+/**
+ * The preview registrations, bindings and certificate directories of instances
+ * not in `live`. Only a `preview-` instance with role `preview`, or a host that
+ * `previewHost` produces, is a candidate: the `main` registration, other hosts
+ * and the gateway's authority under `pki/` never are.
+ */
+export function orphanRegistrations({ home, live }) {
+  const { authorityDir, storageRoot } = localCaPaths(home);
+  const orphan = id => PREVIEW_INSTANCE.test(id) && !live.has(id);
+  const sessions = path.join(authorityDir, 'sessions.db');
+  let rows = [];
+  if (fs.existsSync(sessions)) {
+    const db = new SqliteDatabase(sessions, { readonly: true, fileMustExist: true });
+    try { rows = db.prepare("SELECT * FROM instance_registrations WHERE role = 'preview'").all().map(tuple).filter(row => orphan(row.instance_id)); }
+    finally { db.close(); }
+  }
+  const bindings = path.join(authorityDir, 'preview-bindings');
+  const certificates = path.join(storageRoot, 'certificates', 'local');
+  return {
+    sessions, rows, bindings,
+    bindingFiles: entries(bindings).filter(name => name.endsWith('.json') && orphan(name.slice(0, -'.json'.length))).map(name => path.join(bindings, name)),
+    certificates: entries(certificates).filter(host => host.endsWith('.mandible.localhost') && orphan(host.slice(0, -'.mandible.localhost'.length)))
+      .map(host => path.join(certificates, host)),
+  };
+}
+
+/**
+ * Remove `orphanRegistrations`, reloading the gateway at most once. The caller
+ * holds the gateway lock, whose token is `token`, and the lock-namespace guard
+ * of the previews cache, under which `live` was read. As in
+ * `discardPreviewRegistration`, each removed row leaves a pending binding until
+ * the reload has succeeded, so a failed reload is repeated by the next pass.
+ * Returns how many of each were removed.
+ */
+export async function discardOrphanRegistrations({ home, live, reload, token }) {
+  const found = orphanRegistrations({ home, live });
+  if (fs.lstatSync(found.bindings, { throwIfNoEntry: false })?.isSymbolicLink()) throw new Error('Invalid preview registration custody path');
+  const pending = found.bindingFiles.some(file => {
+    try { return JSON.parse(fs.readFileSync(file, 'utf8')).state !== 'retired'; } catch { return true; }
+  });
+  const bindingFiles = new Set(found.bindingFiles);
+  if (found.rows.length) {
+    fs.mkdirSync(found.bindings, { recursive: true });
+    for (const row of found.rows) {
+      const file = path.join(found.bindings, `${row.instance_id}.json`);
+      saveOwnedMetadata(file, { registration: row, state: 'pending', desired: null });
+      bindingFiles.add(file);
+    }
+    const db = new SqliteDatabase(found.sessions, { fileMustExist: true });
+    try {
+      const remove = db.prepare("DELETE FROM instance_registrations WHERE instance_id = ? AND role = 'preview'");
+      db.transaction(() => { for (const row of found.rows) remove.run(row.instance_id); })();
+    } finally { db.close(); }
+  }
+  const reloaded = found.rows.length > 0 || pending;
+  if (reloaded) await reload(token);
+  for (const file of bindingFiles) fs.rmSync(file, { force: true });
+  // Caddy drops a host from its certificate cache before a reload returns, so it neither serves nor rewrites these.
+  for (const directory of found.certificates) fs.rmSync(directory, { recursive: true, force: true });
+  return { registrations: found.rows.length, bindings: bindingFiles.size, certificates: found.certificates.length, reloaded };
+}
+
 export async function reconcilePreviewRegistration(options) {
   return withInstallationGatewayLock(options.home, token => reconcilePreviewRegistrationLocked(options, token), { waitMs: GATEWAY_WAIT_MS });
 }
