@@ -19,6 +19,7 @@ import { describeHolds, type AccountedIssue, type ClosureReason, type IssueAccou
 import { protectedBranchNames } from "./protected-branches.js";
 import { observeRepoIdentities, requestRepoMatcher, type RequestRepoScope } from "./repo-identity.js";
 import { isUnbornBase } from "./request-context.js";
+import { UNDELIVERABLE_ISSUE_KINDS, type LedgerIssueKind } from "./ledger/types.js";
 
 export type { AccountedIssue, IssueAccounting };
 
@@ -62,7 +63,7 @@ interface IssueRow {
   title: string;
   status: string;
   worker_status: string;
-  kind: string;
+  kind: LedgerIssueKind;
   project_id: string;
 }
 
@@ -94,8 +95,6 @@ export async function branchTip(roots: readonly string[], branch: string): Promi
   }
   return null;
 }
-
-const NEVER_ACCOUNTED_KINDS = new Set(["tracker", "maintenance"]);
 
 /**
  * Account for every issue the merge of `headSha` into `baseSha` lands. Git
@@ -160,7 +159,7 @@ export async function accountLandedIssues(db: Db, input: LandedScanInput): Promi
   };
   const accountable = (id: string) => {
     const row = issue(id);
-    return Boolean(row && row.status === "open" && !NEVER_ACCOUNTED_KINDS.has(row.kind));
+    return Boolean(row && row.status === "open" && !UNDELIVERABLE_ISSUE_KINDS.has(row.kind));
   };
   const derivable = (id: string) => input.projectId !== null && accountable(id) && issue(id)!.project_id === input.projectId;
   const edges = (sql: string) => {
@@ -395,6 +394,8 @@ export interface LandedOpenTriage {
   under_closed_parent: LandedOpenRow[];
 }
 
+const UNDELIVERABLE_KINDS_SQL = [...UNDELIVERABLE_ISSUE_KINDS].map((kind) => `'${kind}'`).join(", ");
+
 interface TriageIssueRow {
   id: string;
   short_id: string;
@@ -420,7 +421,7 @@ interface TriageUnitRow {
 export async function triageLandedOpen(db: Db, projectId: string): Promise<LandedOpenTriage> {
   const issues = db.prepare(
     `SELECT id, short_id, title, worker_status, remainder, remainder_set_at FROM ledger_issues
-      WHERE project_id = ? AND status = 'open' AND deleted_at IS NULL AND kind NOT IN ('tracker', 'maintenance')
+      WHERE project_id = ? AND status = 'open' AND deleted_at IS NULL AND kind NOT IN (${UNDELIVERABLE_KINDS_SQL})
       ORDER BY created_at, id`,
   ).all(projectId) as TriageIssueRow[];
   const units = db.prepare(

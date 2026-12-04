@@ -120,6 +120,26 @@ describe("landed issue accounting", () => {
     });
   });
 
+  // Issue 08a9b4d — a merge once closed the project's maintenance log as delivered.
+  it.each([
+    ["names nothing", {}, []],
+    ["names the log under --closes-issue", { closes: true }, [["log", false, "failed"]]],
+  ] as const)("merges a branch claimed on the maintenance issue and leaves the issue open when it %s", async (_, decision, expected) => {
+    const log = createLedgerIssue(db, { project_id: projectId, title: "Maintenance", kind: "maintenance" });
+    commitOnBranch(repo, "feature/chore", { "chore.txt": "chore\n" });
+    unit("wu-chore", log, "feature/chore");
+
+    const request = await submit("feature/chore", "closes" in decision
+      ? { issue_closures: [log.short_id], actions: [{ kind: "issue_close", target_issue_ref: log.short_id, payload: {} }] }
+      : {});
+    expect(request.issue_accounting).toEqual({ closing: [], kept_open: [], held: [] });
+    await land(request.id);
+
+    expect((await queue.getRequest(request.id))!.status).toBe("completed");
+    expect(closures(request.id)).toEqual(expected.map(([, ...rest]) => [log.short_id, ...rest]));
+    expect(store.getIssue(log.id).status).toBe("open");
+  });
+
   it("binds the delivery unit by a --keeps-open decision alone, leaving its issue open with the remainder (issue 68bd554)", async () => {
     if (!getOperator(db)) setupOperator(db, { slug: "landed-operator" });
     const operator = getOperator(db)!;
