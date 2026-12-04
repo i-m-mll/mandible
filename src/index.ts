@@ -19,6 +19,7 @@ import {
   openOperationalLogStore,
   type OperationalLogStore,
 } from "./operational-log-db.js";
+import { observeOperationalLogStoreOpen } from "./operational-log-incident.js";
 import { allowsOperationalMutations, resolveInstanceInfo } from "./instance-policy.js";
 import { RequestQueue } from "./request-queue.js";
 import { runCandidateAcceptance } from "./candidate-acceptance.js";
@@ -220,6 +221,7 @@ export async function startDaemon(options: StartOptions = {}): Promise<DaemonHan
     : null;
   const ledgerReader = workerLedgerReaderPool(db.name, { size: 2 });
   let operationalLogStore: OperationalLogStore | null = null;
+  let operationalLogOpenError: unknown = null;
   if (operationalMutationsAllowed) {
     try {
       operationalLogStore = openOperationalLogStore(dbPath, {
@@ -232,12 +234,20 @@ export async function startDaemon(options: StartOptions = {}): Promise<DaemonHan
         time: new Date().toISOString(),
         error: String(error),
       })}\n`);
+      operationalLogOpenError = error;
     }
   }
   logger = configureDaemonLogger(operationalLogStore?.db ?? db, {
     persist: Boolean(operationalLogStore),
     settingsDb: db,
   });
+  if (operationalMutationsAllowed) {
+    try {
+      observeOperationalLogStoreOpen(db, operationalLogOpenError);
+    } catch (error) {
+      logger("error", "operational_log_open_incident_failed", { error: String(error) });
+    }
+  }
   traceBoot("logger_configured");
   const eventLoopDiagnostics = new EventLoopLagDiagnostics(
     (level, message, details) => logger(level, message, details),

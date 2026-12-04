@@ -85,6 +85,7 @@ export const KEPT = [
   { files: /^(?:scripts\/ledger-request-names\.(?:mjs|d\.mts)|test\/ledger-request-names\.test\.ts)$/, pattern: /\bauth_\w*/g, reason: 'request table names of a ledger below the rename migration, read until the schema floor passes it (issue 4501b79)' },
   { files: /^test\/request-hooks\.test\.ts$/, pattern: /"MANDIBLE_AUTH_"/g, reason: 'asserts the retired hook environment prefix is gone' },
   { files: /^(?:test\/fixtures\/schema-v276\.sql|test\/fixtures\/request-rename-v276-seed\.sql|src\/db-migrations-request-rename\.ts)$/, pattern: /^[\s\S]*$/g, reason: 'the v276 ledger shape, data at it, and the v277-v278 migrations that rename it (issue 4501b79)' },
+  { files: /^(?:src|test)\/operational-log-db(?:\.test)?\.ts$/, pattern: /\b(?:idx_daemon_log_)?auth_request(?:_id)?\b/g, reason: 'the operational log column and index of a store below the request rename, renamed when the store opens (issue 559193c)' },
   { files: /^test\/dotfiles-instruction-hook\.test\.ts$/, pattern: /\bauth_(?:hooks|type)\b/g, reason: 'hook rows customized at v276, before the rename migrates them' },
   { files: /^src\/request-snapshot\.ts$/, pattern: /request_id: "auth_request_id"/g, reason: 'the frozen snapshot key of an action\'s request, hashed by recorded lifecycle revisions' },
   { pattern: /(?<=details[?!]?\.|details(?::| =) \{\s*|(?:decision|statement)\.owner\.)auth_request_id\b|\bauth_request_id(?=: [\w.]+(?:[,;] lifecycle_revision\b| \}, outcome:))/g,
