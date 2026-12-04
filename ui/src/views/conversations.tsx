@@ -3240,10 +3240,12 @@ export function ConversationsView({
   const draftRow = newChatDraft && newChatDraft.state !== 'abandoned' && newChatDraft.state !== 'accepted' ? newChatDraft : null;
 
   const chatRows = useMemo(() => {
-    const rows: ChatRow[] = displayedConversations.flatMap((group) => group.conversations.map((conversation) => ({
+    // A chat with several tags comes in each of their groups; the arrangement places its one row in each.
+    const conversations = new Map(displayedConversations.flatMap((group) => group.conversations.map((conversation) => [conversation.id, conversation] as const)));
+    const rows: ChatRow[] = [...conversations.values()].map((conversation) => ({
       ...conversation,
       entry: { kind: 'conversation' as const, liveSession: liveSessionOf(conversation) },
-    })));
+    }));
     const indexedProviderIds = new Set(rows.map((row) => row.session_id));
     const indexedIds = new Set(rows.map((row) => row.id));
     if (conversationLifecycle !== 'archived') {
@@ -3319,8 +3321,10 @@ export function ConversationsView({
   const sidebarPaging = useCallback((section: SidebarItemSection<ChatRow>): SidebarSectionPaging | undefined => {
     const group = serverGroupOf.get(section.key);
     if (!group || terminalSearch) return undefined;
+    const loaded = new Set(group.conversations.map((conversation) => conversation.id));
+    const loadedElsewhere = section.rows.filter((row) => !loaded.has(row.id)).length;
     return {
-      total: section.rows.length + Math.max(0, group.total - group.conversations.length),
+      total: section.rows.length + Math.max(0, group.total - group.conversations.length - loadedElsewhere),
       loading: resultsForOtherFilters || loadingMoreKeys.has(group.key) || group.sort !== serverSortOf(group),
       onShowMore: () => requestPage(group),
     };
