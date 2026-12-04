@@ -2849,16 +2849,17 @@ export function RequestQueueView({
     }
 
     const acceptance = request.candidate_acceptance?.state;
+    const rerunBlocked = acceptance === 'running' ? 'Package/runtime acceptance running'
+      : !daemonReady || !canPerformOperation(instance, 'POST', `/api/requests/${encodeURIComponent(id)}/candidate-acceptance`)
+        ? 'Rerun acceptance is unavailable' : null;
+    const rerunTip = rerunBlocked ?? 'Rerun acceptance';
     const rerunAcceptance = status === 'pending' && acceptance && acceptance !== 'passed' && (
-      <DetailPaneIconAction
-        label="Rerun acceptance"
-        tip={acceptance === 'running' ? 'Package/runtime acceptance running' : 'Rerun acceptance'}
-        disabled={acceptance === 'running' || actionDisabled || !daemonReady
-          || !canPerformOperation(instance, 'POST', `/api/requests/${encodeURIComponent(id)}/candidate-acceptance`)}
-        onClick={() => handleRerunAcceptance(id)}
-      >
-        <Icon name="rerun" size={14} />
-      </DetailPaneIconAction>
+      <span className="request-action-tip" tabIndex={rerunBlocked ? 0 : undefined} {...appTip(rerunTip)}>
+        <DetailPaneIconAction label="Rerun acceptance" tip={rerunTip} disabled={Boolean(rerunBlocked) || actionDisabled}
+          onClick={() => handleRerunAcceptance(id)}>
+          <Icon name="rerun" size={14} />
+        </DetailPaneIconAction>
+      </span>
     );
 
     if (review.readOnly) return rerunAcceptance ? <div className="request-actions">{rerunAcceptance}</div> : null;
