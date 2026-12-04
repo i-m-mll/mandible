@@ -107,8 +107,6 @@ if git rev-parse --git-dir >/dev/null 2>&1; then
   WORKTREE=$(git rev-parse --show-toplevel 2>/dev/null || true)
 fi
 
-PID_START=$(ps -p $$ -o lstart= 2>/dev/null | sed 's/^ *//' || true)
-
 # ── Multiplexer nav data ────────────────────────────────────────
 
 NAV_SESSION=""
@@ -177,7 +175,6 @@ register_session() {
     --arg id "$SESSION_ID" \
     --arg app "$APP" \
     --arg pid "$$" \
-    --arg pid_start "$PID_START" \
     --arg cwd "$PWD" \
     --arg branch "$BRANCH" \
     --arg worktree "$WORKTREE" \
@@ -191,7 +188,6 @@ register_session() {
       id: $id,
       app: $app,
       pid: (if $pid == "" then null else ($pid | tonumber) end),
-      pid_start: (if $pid_start == "" then null else $pid_start end),
       cwd: (if $cwd == "" then null else $cwd end),
       branch: (if $branch == "" then null else $branch end),
       worktree: (if $worktree == "" then null else $worktree end),

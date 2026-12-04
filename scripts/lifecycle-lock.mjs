@@ -4,6 +4,7 @@ import { randomUUID } from 'node:crypto';
 import { acquireProcessLock, ProcessLockBusyError, ProcessLockLostError } from './process-lock.mjs';
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { runRuntimeCommand } from './runtime-observation.mjs';
+import { compareProcessStart, parseProcessStart, processStartEnvironment, recordedProcessStart } from './process-start.mjs';
 
 const ownershipScope = new AsyncLocalStorage();
 export function assertLifecycleLockHeld() { ownershipScope.getStore()?.assertHeld(); }
@@ -21,22 +22,9 @@ function readProcessIdentity(pid, until) {
   return result.stdout.trim();
 }
 
-const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
-
-/** An English `lstart`, with the day before or after the month, as the ISO time it is in UTC. Null for any other text. */
-export function parseProcessStart(text) {
-  const match = /^(?:Sun|Mon|Tue|Wed|Thu|Fri|Sat) +(?:([A-Z][a-z]{2}) +(\d{1,2})|(\d{1,2}) +([A-Z][a-z]{2})) +(\d{2}:\d{2}:\d{2}) +(\d{4})$/.exec(text);
-  if (!match) return null;
-  const month = MONTHS.indexOf(match[1] ?? match[4]) + 1;
-  const iso = `${match[6]}-${String(month).padStart(2, '0')}-${(match[2] ?? match[3]).padStart(2, '0')}T${match[5]}.000Z`;
-  const time = Date.parse(iso);
-  return Number.isFinite(time) && new Date(time).toISOString() === iso ? iso : null;
-}
-
 /**
  * When a process started, in UTC, and its command, or null when it has ended.
  * Unlike `processIdentity`, it reads the same under every locale and time zone.
- * LC_ALL would override the others, and a C LC_CTYPE escapes non-ASCII paths.
  */
 export function observeProcess(pid, { until } = {}) {
   assertLifecycleLockHeld();
@@ -44,9 +32,8 @@ export function observeProcess(pid, { until } = {}) {
 }
 function readProcess(pid, until) {
   if (!Number.isInteger(pid) || pid <= 1) throw new Error('Invalid owned process PID');
-  const { LC_ALL, LANG, ...inherited } = process.env;
   const result = runRuntimeCommand('/bin/ps', ['-ww', '-p', String(pid), '-o', 'lstart=', '-o', 'command='],
-    { until, env: { ...inherited, LC_TIME: 'C', LC_CTYPE: 'UTF-8', TZ: 'UTC' } });
+    { until, env: processStartEnvironment() });
   if (result.status === 1 && !result.stdout.trim()) return null;
   if (result.status !== 0) throw new Error(`Cannot inspect owned process: ${result.stderr}`);
   const observed = result.stdout.trim();
@@ -67,27 +54,9 @@ export function recordProcess(pid, { until } = {}) {
   return identity ? { pid, startedAt: observed.startedAt, identity } : null;
 }
 
-/**
- * Whether a process that started at `observed` is the one recorded as started
- * at `recorded`: `same`, `other` or `unknown`. Records written before
- * `startedAt` hold `lstart` text of their writer's locale and time zone. Every
- * zone is a multiple of 15 minutes from UTC, from 12 hours behind it to 14 ahead.
- */
-function compareProcessStart(recorded, observed) {
-  if (typeof recorded !== 'string') return 'unknown';
-  if (/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.000Z$/.test(recorded)) return recorded === observed ? 'same' : 'other';
-  const local = parseProcessStart(recorded.slice(0, 24).trim());
-  if (!local) return 'unknown';
-  const offset = (Date.parse(local) - Date.parse(observed)) / 60_000;
-  return offset % 15 === 0 && offset >= -12 * 60 && offset <= 14 * 60 ? 'same' : 'other';
-}
-
-/** `birth` exists only in native receipts written before `startedAt`, whose build `startedAt` is a wall-clock time. */
-const recordedStart = record => record.birth ?? record.startedAt ?? record.processIdentity ?? record.identity;
-
 function matchRecord(record, until) {
   const observed = record?.pid ? readProcess(record.pid, until) : null;
-  return observed ? { match: compareProcessStart(recordedStart(record), observed.startedAt), command: observed.command } : { match: 'other', command: null };
+  return observed ? { match: compareProcessStart(recordedProcessStart(record), observed.startedAt), command: observed.command } : { match: 'other', command: null };
 }
 
 /**

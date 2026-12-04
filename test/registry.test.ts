@@ -8,8 +8,8 @@ import {
   checkLiveness,
   ensureSessionSchema,
   cachedPidStartTime,
-  parsePsPidStart,
 } from "../src/registry.js";
+import { parseProcessRows, processStartEnvironment } from "../scripts/process-start.mjs";
 import { migrate, setDb } from "../src/db.js";
 import { registerSessionRoutes } from "../src/routes/sessions.js";
 import { Router } from "../src/server.js";
@@ -148,8 +148,8 @@ async function liveProcess(): Promise<{ pid: number; pidStart: string; stop: () 
 async function unseenProcess(): Promise<{ pid: number; pidStart: string; stop: () => Promise<unknown> }> {
   const child = spawn("sleep", ["30"]);
   const pid = child.pid ?? 0;
-  const { stdout } = await promisify(execFile)("ps", ["-p", String(pid), "-o", "pid=,lstart="]);
-  const pidStart = parsePsPidStart(stdout).get(pid)!.pid_start;
+  const { stdout } = await promisify(execFile)("ps", ["-p", String(pid), "-o", "pid=,lstart="], { env: processStartEnvironment() });
+  const pidStart = parseProcessRows(stdout).get(pid)!.startedAt;
   const exited = new Promise((resolve) => child.once("exit", resolve));
   return { pid, pidStart, stop: () => (child.kill(), exited) };
 }
@@ -266,6 +266,55 @@ describe("session reads on request paths", () => {
       expect(registry.getSession("hooked")).toMatchObject({ pid_start: hooked.pidStart, status: "active" });
     } finally {
       await hooked.stop();
+      db.close();
+    }
+  });
+});
+
+describe("session process identity across locales and time zones", () => {
+  /** `lstart` of `pid` as a shell under `env` prints it, which older `wrap.sh` sent as `pid_start`. */
+  const shellStart = async (pid: number, env: Record<string, string>) =>
+    (await promisify(execFile)("/bin/ps", ["-p", String(pid), "-o", "lstart="], { env: { PATH: process.env.PATH!, ...env } })).stdout.trim();
+
+  it("keeps a session registered from a shell in another zone and locale active, whatever pid_start it sent", async () => {
+    const db = migratedMemoryDb();
+    setDb(db);
+    const registry = new SessionRegistry(db);
+    const router = new Router();
+    registerSessionRoutes(router, registry);
+    const shell = await unseenProcess();
+    try {
+      const sent = await shellStart(shell.pid, { LANG: "en_CA.UTF-8", TZ: "Pacific/Kiritimati" });
+      const { status } = await router.invoke({ method: "POST", url: "/api/sessions/register",
+        body: { id: "shell", app: "claude", pid: shell.pid, pid_start: sent, status: "active" } });
+
+      expect(status).toBe(200);
+      expect(registry.getSession("shell")?.pid_start).toBe(shell.pidStart);
+      expect(await registry.reapDead()).toEqual([]);
+    } finally {
+      await shell.stop();
+      db.close();
+    }
+  });
+
+  it("reads a row holding lstart text: English in any zone matches, other text is never ended, a reused pid is", async () => {
+    const db = new SqliteDatabase(":memory:");
+    db.exec("CREATE TABLE users (id TEXT PRIMARY KEY)");
+    const registry = new SessionRegistry(db);
+    const live = await unseenProcess();
+    const reused = await unseenProcess();
+    try {
+      for (const id of ["english", "german", "reused"]) {
+        registry.registerSession({ id, app: "claude", pid: id === "reused" ? reused.pid : live.pid, pid_start: live.pidStart, status: "active" });
+      }
+      const text = (id: string, value: string) => db.prepare("UPDATE sessions SET pid_start = ? WHERE id = ?").run(value, id);
+      text("english", await shellStart(live.pid, { LANG: "en_CA.UTF-8", TZ: "Asia/Kolkata" }));
+      text("german", await shellStart(live.pid, { LANG: "de_DE.UTF-8", TZ: "Europe/Berlin" }).then((start) => start.replace(/^\S+/, "Mo.")));
+      text("reused", "Thu Jan  1 00:00:00 1970");
+
+      expect((await registry.reapDead()).map((session) => session.id)).toEqual(["reused"]);
+    } finally {
+      await Promise.all([live.stop(), reused.stop()]);
       db.close();
     }
   });
