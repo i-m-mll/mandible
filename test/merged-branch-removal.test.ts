@@ -34,6 +34,8 @@ import { launchPreview } from "./helpers/preview-fixture.js";
 import { expectPrivatePaths } from "./helpers/private-paths.js";
 import { testRuntimeRoot } from "./helpers/runtime-isolation.js";
 import { waitUntil } from "./helpers/wait-until.js";
+import { backstopRecoveries, recordDaemonEvents } from "./helpers/daemon-events.js";
+import { openDaemonIncident } from "../src/operational-incidents.js";
 
 vi.mock("../src/trash-service.js", async (actual) => {
   const module = await actual<typeof import("../src/trash-service.js")>();
@@ -259,12 +261,85 @@ describe("merged-branch removal", () => {
     vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
     const restarted = new RequestQueue({ db, hookManager: createNoopHookManager() });
     try {
-      await (restarted as unknown as { startupRecovery: Promise<void> }).startupRecovery;
-      await vi.advanceTimersByTimeAsync(30_000);
       await waitUntil(() => results(id)[landed.branch] === "removed", "the branch to be removed");
       expect(branchExists(landed.branch)).toBe(false);
     } finally {
       await restarted.dispose();
+    }
+  });
+
+  it("removes at startup the pending branches of a merge finalized before a restart, with no periodic check", async () => {
+    const child = lane("child");
+    const stopped = new RequestQueue({ db, hookManager: createNoopHookManager(), backgroundMaintenance: false });
+    vi.spyOn(stopped as unknown as { removeBranches(): Promise<void> }, "removeBranches").mockResolvedValue();
+    const id = await merge(stopped);
+    await stopped.drainFinalizers();
+    await stopped.dispose();
+    expect(finalizerState(id)[REMOVE_MERGED_BRANCHES_STEP].state).toBe("done");
+    expect(results(id)).toEqual({ [HEAD]: "pending", [child.branch]: "pending" });
+
+    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval", "setTimeout", "clearTimeout"] });
+    const restarted = new RequestQueue({ db, hookManager: createNoopHookManager() });
+    try {
+      await waitUntil(() => Object.values(results(id)).every(result => result === "removed"), "the startup removal");
+      expect([branchExists(HEAD), branchExists(child.branch), fs.existsSync(child.worktree)]).toEqual([false, false, false]);
+    } finally {
+      await restarted.dispose();
+    }
+  });
+
+  it("retries a refused branch 30 s and then 2 minutes later, then leaves it to the periodic check", async () => {
+    const locked = lane("locked");
+    git(repo, ["worktree", "lock", locked.worktree]);
+    vi.mocked(trashBranch).mockClear();
+    const attempts = () => vi.mocked(trashBranch).mock.calls.filter(([, input]) => input.branch === locked.branch).length;
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    const queue = new RequestQueue({ db, hookManager: createNoopHookManager(), backgroundMaintenance: false });
+    try {
+      const id = await merge(queue);
+      await queue.drainFinalizers();
+      expect(results(id)[locked.branch]).toBe("kept trash_refused");
+      expect(attempts()).toBe(1);
+      await vi.advanceTimersByTimeAsync(29_999);
+      expect(attempts()).toBe(1);
+      await vi.advanceTimersByTimeAsync(1);
+      await waitUntil(() => attempts() === 2, "the first retry");
+      await queue.drainFinalizers();
+      await vi.advanceTimersByTimeAsync(120_000);
+      await waitUntil(() => attempts() === 3, "the second retry");
+      await queue.drainFinalizers();
+      await vi.advanceTimersByTimeAsync(60 * 60_000);
+      await queue.drainFinalizers();
+      expect(attempts()).toBe(3);
+
+      git(repo, ["worktree", "unlock", locked.worktree]);
+      await (queue as unknown as { removeBranches(scope: "sweep"): Promise<void> }).removeBranches("sweep");
+      expect(results(id)[locked.branch]).toBe("removed");
+    } finally {
+      await queue.dispose();
+    }
+  });
+
+  it("removes on the 15-minute check the branches of a merge whose removal never started, and reports it", async () => {
+    const child = lane("child");
+    const events = recordDaemonEvents();
+    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+    const queue = new RequestQueue({ db, hookManager: createNoopHookManager() });
+    try {
+      await (queue as unknown as { startupRecovery: Promise<void> }).startupRecovery;
+      const runner = queue as unknown as { removeBranches(scope: unknown): Promise<void> };
+      const removeBranches = runner.removeBranches.bind(queue);
+      vi.spyOn(runner, "removeBranches").mockImplementation(scope => typeof scope === "object" ? Promise.resolve() : removeBranches(scope));
+      const id = await merge(queue);
+      await queue.drainFinalizers();
+      expect(results(id)).toEqual({ [HEAD]: "pending", [child.branch]: "pending" });
+
+      await vi.advanceTimersByTimeAsync(15 * 60_000);
+      await waitUntil(() => Object.values(results(id)).every(result => result === "removed"), "the backstop removal");
+      expect(backstopRecoveries(events)).toEqual([{ job: "branch_removal", request_id: id }]);
+      expect(openDaemonIncident(db, "request-backstop/branch_removal")).toBeNull();
+    } finally {
+      await queue.dispose();
     }
   });
 
@@ -363,8 +438,6 @@ describe("merged-branch removal", () => {
     vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
     const restarted = new RequestQueue({ db, hookManager: createNoopHookManager() });
     try {
-      await (restarted as unknown as { startupRecovery: Promise<void> }).startupRecovery;
-      await vi.advanceTimersByTimeAsync(30_000);
       await waitUntil(() => results(id)[stranded.branch] === "trashed", "the stranded branch to be removed");
       expect(branchExists(stranded.branch)).toBe(false);
       expect(db.prepare("SELECT state, json_extract(outcome_json, '$.branch_removed') AS removed FROM trash_entries").all())
