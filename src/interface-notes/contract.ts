@@ -51,9 +51,6 @@ export interface InterfaceNote {
  */
 export type InterfaceNoteInput = Pick<InterfaceNote, "id" | "app" | "text" | "target" | "pin"> & { origin?: string };
 
-/** The label every issue created by filing interface notes carries. */
-export const INTERFACE_NOTES_ISSUE_LABEL = "interface-notes";
-
 export type InterfaceNoteDestination =
   | { issue: string }
   /** Created in the notes' receiving project (`InterfaceNoteDestinations.project`). */

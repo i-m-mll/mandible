@@ -39,6 +39,7 @@ export const LEDGER_ISSUE_KINDS = [
   "experiment",
   "tracker",
   "umbrella",
+  "annotation",
   "unknown",
 ] as const;
 export type LedgerIssueKind = (typeof LEDGER_ISSUE_KINDS)[number];
