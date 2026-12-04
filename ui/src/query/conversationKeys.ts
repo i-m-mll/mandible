@@ -14,6 +14,7 @@ export function normalizeSidebarFilters(filters: ConversationSidebarFilters): Co
     lifecycle: filters.lifecycle,
     source: filters.source,
     starred: filters.starred,
+    tags: filters.tags === undefined ? undefined : ordered(filters.tags),
     search: filters.search,
     full_text: filters.full_text,
     sort: filters.sort,
