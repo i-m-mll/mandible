@@ -6,7 +6,10 @@ import { beforeEach, describe, expect, it } from 'vitest';
 import { createElement } from 'react';
 import { bindRequestUiOperations } from './helpers/request-ui-fixture';
 
-beforeEach(() => bindRequestUiOperations(mainInstance));
+beforeEach(() => {
+  window.localStorage.clear();
+  bindRequestUiOperations(mainInstance);
+});
 import { RequestQueueView } from '../ui/src/views/request';
 import { rememberEntityRoute } from '../ui/src/query/entityRoute';
 
@@ -95,23 +98,29 @@ describe('RequestQueueView', () => {
     await waitFor(() => expect(document.querySelector('[data-sidebar-item="req-filter-final"]')).toBeTruthy());
   });
 
-  it('lists a merge request that needed no approval, after the requests waiting for approval, and filters it by kind and state', async () => {
+  it('lists active requests until the user chooses all, keeps that choice across a remount, and filters a merge that needed no approval by kind and state', async () => {
     const landed = { id: 'req-ungated', title: 'Ungated merge', type: 'merge', repo: 'mandible', status: 'completed',
       approval_required: false, exit_code: 0, created_at: 3, resolved_at: 4 };
     const running = { id: 'req-ungated-running', title: 'Ungated merge landing', type: 'merge', repo: 'mandible', status: 'pending',
       approval_required: false, created_at: 2 };
     const waiting = { id: 'req-force', title: 'Force push', type: 'force-push', repo: 'mandible', status: 'pending',
       approval_required: true, created_at: 1 };
-    render(createElement(RequestQueueView, {
+    const view = () => render(createElement(RequestQueueView, {
       queue: [running, waiting], historyQueue: [landed], outputs: {}, entityRef: null,
       onApprove: () => undefined, onReject: () => undefined,
     }));
+    view();
     const rows = () => [...document.querySelectorAll<HTMLElement>('[data-sidebar-item]')].map((row) => row.dataset.sidebarItem);
+    await waitFor(() => expect(rows()).toEqual(['req-force', 'req-ungated-running']));
+    const search = () => screen.getByLabelText('Search requests');
+    fireEvent.input(search(), { target: { value: 'queue:all' } });
     await waitFor(() => expect(rows()).toEqual(['req-force', 'req-ungated-running', 'req-ungated']));
-    const search = screen.getByLabelText('Search requests');
-    fireEvent.input(search, { target: { value: 'type:merge status:completed' } });
+    cleanup();
+    view();
+    await waitFor(() => expect(rows()).toEqual(['req-force', 'req-ungated-running', 'req-ungated']));
+    fireEvent.input(search(), { target: { value: 'type:merge status:completed' } });
     await waitFor(() => expect(rows()).toEqual(['req-ungated']));
-    fireEvent.input(search, { target: { value: 'type:force-push' } });
+    fireEvent.input(search(), { target: { value: 'type:force-push' } });
     await waitFor(() => expect(rows()).toEqual(['req-force']));
   });
 

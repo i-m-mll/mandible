@@ -13,6 +13,8 @@ import type { Router } from "../src/server.js";
 import { resolveBriefingId } from "../src/feedback/briefings.js";
 import { createUser, setupOperator } from "../src/users/store.js";
 import { authenticatedTestRouter } from "./helpers/authenticated-router.js";
+import type { TypedRefKind } from "../src/typed-refs.js";
+import { typedRef } from "../ui/src/identity-refs.js";
 
 const fakeScanner = { getRepos: () => [], getRepoById: () => undefined, getBranches: () => [] } as never;
 
@@ -225,5 +227,58 @@ describe("references a caller cannot read", () => {
     expect(() => resolveBriefingId(db, SHARED, { ...viewer, operator: true })).toThrowError(expect.objectContaining({ status: 409, code: "ambiguous_ref" }));
     insertRow("briefing_members", { briefing_id: hash("1"), user_id: agent.id, created_at: 1 });
     expect(() => resolveBriefingId(db, SHARED, viewer)).toThrowError(expect.objectContaining({ status: 409, code: "ambiguous_ref" }));
+  });
+});
+
+describe("typed references the app copies", () => {
+  const uuid = (fill: string) => `${fill.repeat(8)}-0000-4000-8000-000000000000`;
+  /** For each kind a header copies, an entity's id as the view holds it, and how the CLI's resolver names it. */
+  const copied: Record<TypedRefKind, { id: () => string; resolve: (ref: string) => unknown; expected: (id: string) => unknown } | "unresolved"> = {
+    issue: {
+      id: () => `refs/${(db.prepare("SELECT short_id FROM ledger_issues WHERE id = ?").get(issueId) as { short_id: string }).short_id}`,
+      resolve: (ref) => store.resolveIssueRef(ref),
+      expected: () => ({ ok: true, id: issueId }),
+    },
+    request: { id: () => (insertRow("requests", { id: uuid("a") }), uuid("a")), resolve: (ref) => resolveId(db, "request", ref), expected: (id) => ({ ok: true, id }) },
+    briefing: { id: () => (insertRow("briefings", { id: `briefing:${uuid("b")}` }), `briefing:${uuid("b")}`), resolve: (ref) => resolveId(db, "briefing", ref), expected: (id) => ({ ok: true, id }) },
+    "briefing-round": { id: () => (insertRow("briefing_rounds", { id: uuid("c") }), uuid("c")), resolve: (ref) => resolveId(db, "briefing_round", ref), expected: (id) => ({ ok: true, id }) },
+    "briefing-group": { id: () => (insertRow("briefing_groups", { id: uuid("d") }), uuid("d")), resolve: (ref) => resolveId(db, "briefing_group", ref), expected: (id) => ({ ok: true, id }) },
+    reminder: {
+      id: () => (insertRow("managed_tasks", { id: "rem_01M5FEJWFZEBQRRGNF6FQQMFW8" }), "rem_01M5FEJWFZEBQRRGNF6FQQMFW8"),
+      resolve: (ref) => resolveId(db, "reminder", ref),
+      expected: (id) => ({ ok: true, id }),
+    },
+    "work-unit": {
+      id: () => (insertRow("work_units", { id: uuid("e"), issue_id: issueId, state: "open", kind: "solo" }), uuid("e")),
+      resolve: (ref) => resolveId(db, "work_unit", ref),
+      expected: (id) => ({ ok: true, id }),
+    },
+    session: {
+      // Views hold a session as its exact-agent ref.
+      id: () => (insertRow("sessions", { id: uuid("f") }), `agent:claude:${uuid("f")}:${uuid("f")}`),
+      resolve: (ref) => entityRefs.session(ref, null),
+      expected: () => ({ ok: true, id: uuid("f") }),
+    },
+    artifact: {
+      id: () => (insertRow("artifact", { id: `artifact:${hash("1")}`, identity_key: "key-1" }), `artifact:${hash("1")}`),
+      resolve: (ref) => resolveId(db, "artifact", ref.slice("artifact:".length)),
+      expected: (id) => ({ ok: true, id }),
+    },
+    // Copied only: no CLI command or route takes these.
+    task: "unresolved",
+    notification: "unresolved",
+    // The artifact resolver's own tests cover these, whose versions need stored content.
+    "artifact-version": "unresolved",
+    "artifact-series": "unresolved",
+    "artifact-blob": "unresolved",
+  };
+
+  it.each(Object.entries(copied).filter((entry) => entry[1] !== "unresolved"))("%s refs resolve to the copied entity", (kind, spec) => {
+    if (spec === "unresolved") throw new Error("filtered");
+    db.exec("PRAGMA foreign_keys = OFF; PRAGMA ignore_check_constraints = ON");
+    const id = spec.id();
+    const ref = typedRef({ kind: kind as TypedRefKind, id });
+    expect(ref.startsWith(`${kind}:`)).toBe(true);
+    expect(spec.resolve(ref)).toEqual(spec.expected(id));
   });
 });

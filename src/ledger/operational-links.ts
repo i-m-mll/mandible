@@ -6,7 +6,7 @@ import { createLedgerId } from "./ids.js";
 import { LedgerStore, type ResolveIssueRefResult } from "./store.js";
 import { assertEvidenceMethod, systemAction } from "../identity/resolver.js";
 import { getAttributionEvidence } from "../users/store.js";
-import type { LedgerActorInput, LedgerIssueResolution } from "./types.js";
+import { UNDELIVERABLE_ISSUE_KINDS, type LedgerActorInput, type LedgerIssueResolution } from "./types.js";
 import { parseJsonObject } from "../row-coerce.js";
 import { resolveProjectRef, resolveProjectRefAsync } from "./project-registry.js";
 
@@ -493,7 +493,7 @@ function closeRequestIssue(
 ): boolean {
   const store = new LedgerStore(db);
   const issue = store.getIssue(issueId);
-  if (issue.kind === "tracker") return false;
+  if (UNDELIVERABLE_ISSUE_KINDS.has(issue.kind)) return false;
   if (issue.status === "open" && completedAt != null && latestIssueReopenedAt(db, issueId) > completedAt) return false;
   if (mergeSha) recordIssueResolution(db, {
     requestId: input.request_id, issueId, commitSha: mergeSha, repoRef: input.repo_ref ?? "",

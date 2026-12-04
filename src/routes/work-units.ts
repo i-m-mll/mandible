@@ -19,6 +19,7 @@ import { resolveSessionOwnerUserId } from "../session-ownership.js";
 import { readBody, sendJson } from "./http.js";
 import { attributionForRequest } from "../client-auth/authz.js";
 import { LedgerStore } from "../ledger/store.js";
+import { UNDELIVERABLE_ISSUE_KINDS, type LedgerIssueKind } from "../ledger/types.js";
 import { branchTip } from "../landed-issues.js";
 import { checkoutRootsForRef } from "../repo-identity.js";
 import { resolveProjectRef } from "../ledger/project-registry.js";
@@ -226,14 +227,30 @@ function resolveLedgerIssueId(
  * written, a ref that names no issue or several, rather than creating a unit
  * that request submission can never bind.
  */
-function refuseUnresolvedIssue(
+/**
+ * Refuse a claim on an issue that does not resolve, or on one that delivers
+ * nothing: a tracker or the project's maintenance issue logs work, so work is
+ * claimed on the issue that delivers it.
+ */
+function refuseUnclaimableIssue(
   db: ReturnType<typeof getDb>,
   res: unknown,
   issueRef: string,
   repoId: string,
 ): boolean {
   const resolved = resolveOperationalIssueRef(db, issueRef, repoId);
-  if (resolved.ok || resolved.error === "unavailable") return false;
+  if (!resolved.ok && resolved.error === "unavailable") return false;
+  if (resolved.ok) {
+    const issue = db.prepare("SELECT short_id, kind FROM ledger_issues WHERE id = ?")
+      .get(resolved.issue_id) as { short_id: string; kind: LedgerIssueKind };
+    if (!UNDELIVERABLE_ISSUE_KINDS.has(issue.kind)) return false;
+    const what = issue.kind === "maintenance" ? "the project's maintenance issue" : "a tracker";
+    sendJson(res, 409, {
+      error: "issue_not_claimable",
+      message: `Issue ${issue.short_id} is ${what}, which logs work and delivers nothing; comment on it, and claim work on the issue that delivers the change.`,
+    });
+    return true;
+  }
   if (resolved.error === "ambiguous") {
     sendJson(res, 409, {
       error: "issue_ref_ambiguous",
@@ -288,7 +305,7 @@ export function registerWorkUnitRoutes(
       return;
     }
     const repoId = normalizeProjectRepoId(db, body.repo_id);
-    if (refuseUnresolvedIssue(db, res, body.issue_id, repoId)) return;
+    if (refuseUnclaimableIssue(db, res, body.issue_id, repoId)) return;
     const assignedSessionId = normalizeWorkUnitSessionId(body.assigned_session_id);
     const ambientIdentity = workUnitAmbientIdentity(req, body);
     if (ambientIdentity && !exactAgentRef(ambientIdentity)) { sendJson(res, 409, { code: "agent_identity_required", error: "Exact executing agent identity is required for custody." }); return; }
@@ -509,7 +526,7 @@ export function registerWorkUnitRoutes(
       sendJson(res, 400, { error: "worker_owner must be a boolean" });
       return;
     }
-    if (refuseUnresolvedIssue(db, res, body.issue_id, repoId)) return;
+    if (refuseUnclaimableIssue(db, res, body.issue_id, repoId)) return;
 
     const match = findExistingWorkUnit(db, body.issue_id, repoId, body.branch ?? null);
     if (match.status === "ambiguous") {

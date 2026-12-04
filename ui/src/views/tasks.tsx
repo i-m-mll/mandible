@@ -56,7 +56,6 @@ import { SidebarItemBadge, SidebarItemRow } from '../components/shared/SidebarIt
 import { DetailPaneHeader } from '../components/shared/DetailPaneHeader';
 import { STATES, type StatusEntry } from '../components/shared/status';
 import { StatusIndicator } from '@window-shell/react/indicators';
-import { shortIdentityRef } from '../identity-refs';
 import { DetailPaneNotice } from '../components/shared/DetailPaneNotice';
 import { DetailPaneReadingColumn, DetailPaneShell } from '../components/shared/DetailPaneShell';
 import { VIEW_SIDEBAR_GEOMETRY } from '../view-sidebar-geometry';
@@ -1299,7 +1298,7 @@ export function TasksView({ sidebarHidden, initialTaskKey }: TasksViewProps): JS
           selected.source_kind === 'executor' ? (
             <DetailPaneHeader
               variant="entity"
-              identity={{ ref: shortIdentityRef(selected.key) }}
+              identity={{ kind: 'task', id: selected.key }}
               title={selected.task.display_name}
               state={{ entry: STATES.freshness[selected.freshness] }}
               menu={{ commands: selectedTaskCommands }}
@@ -1307,7 +1306,7 @@ export function TasksView({ sidebarHidden, initialTaskKey }: TasksViewProps): JS
           ) : (
             <DetailPaneHeader
               variant="entity"
-              identity={{ ref: shortIdentityRef(selected.reminder.id) }}
+              identity={{ kind: 'reminder', id: selected.reminder.id }}
               title={selected.reminder.revision.payload.message}
               state={{ entry: STATES.reminder[selected.reminder.lifecycle] }}
               menu={{ tags: { ref: `reminder:${selected.reminder.id}` } }}

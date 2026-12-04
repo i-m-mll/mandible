@@ -120,6 +120,49 @@ describe("landed issue accounting", () => {
     });
   });
 
+  // Issue 08a9b4d — a merge once closed the project's maintenance log as delivered.
+  it("merges a branch whose unit is on the maintenance issue and leaves the issue open", async () => {
+    const log = store.maintenanceIssue(projectId, SYSTEM_ACTOR);
+    commitOnBranch(repo, "feature/chore", { "chore.txt": "chore\n" });
+    unit("wu-chore", log, "feature/chore");
+
+    const request = await submit("feature/chore");
+    expect(request.issue_accounting).toEqual({ closing: [], kept_open: [], held: [] });
+    await land(request.id);
+
+    expect((await queue.getRequest(request.id))!.status).toBe("completed");
+    expect(closures(request.id)).toEqual([]);
+    expect(store.getIssue(log.id).status).toBe("open");
+  });
+
+  // Issue 2115ad5 — a log is never closed by a merge, so naming one under --closes-issue is refused.
+  it.each(["maintenance", "tracker"] as const)("refuses --closes-issue naming a %s issue", async (kind) => {
+    const logged = kind === "maintenance"
+      ? store.maintenanceIssue(projectId, SYSTEM_ACTOR)
+      : createLedgerIssue(db, { project_id: projectId, title: "API changes", kind });
+    commitOnBranch(repo, "feature/chore", { "chore.txt": "chore\n" });
+
+    await expect(submit("feature/chore", {
+      issue_closures: [logged.short_id], actions: [{ kind: "issue_close", target_issue_ref: logged.short_id, payload: {} }],
+    })).rejects.toThrow(`--closes-issue ${logged.short_id} refused`);
+    expect(store.getIssue(logged.id).status).toBe("open");
+  });
+
+  it.each(["maintenance", "tracker"] as const)("refuses claiming work on a %s issue", async (kind) => {
+    setDb(db);
+    if (!getOperator(db)) setupOperator(db, { slug: "landed-operator" });
+    const router = authenticatedTestRouter(getOperator(db)!);
+    registerWorkUnitRoutes(router, {} as never);
+    const logged = kind === "maintenance"
+      ? store.maintenanceIssue(projectId, SYSTEM_ACTOR)
+      : createLedgerIssue(db, { project_id: projectId, title: "API changes", kind });
+
+    const claim = await router.invoke({ method: "POST", url: "/api/work-units/claim",
+      body: { issue_id: logged.id, repo_id: path.basename(repo), branch: "feature/chore" } });
+    expect(claim).toMatchObject({ status: 409, body: { error: "issue_not_claimable" } });
+    expect(db.prepare("SELECT count(*) AS n FROM work_units").get()).toEqual({ n: 0 });
+  });
+
   it("binds the delivery unit by a --keeps-open decision alone, leaving its issue open with the remainder (issue 68bd554)", async () => {
     if (!getOperator(db)) setupOperator(db, { slug: "landed-operator" });
     const operator = getOperator(db)!;

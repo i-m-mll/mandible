@@ -44,7 +44,19 @@ import { command, RegisteredCommands, type RegistryCommand } from '../commands';
 import { DetailPaneReadingColumn, DetailPaneShell, metadataItems, type DetailPanePresentation } from '../components/shared/DetailPaneShell';
 import { currentRoute, replaceRoute, routeWithParams } from '../routing';
 import { unlisted } from '../components/shared/status';
-import { shortIdentityRef } from '../identity-refs';
+import type { EntityRef } from '../identity-refs';
+
+/** The entity a node stands for, from its `<type>:<id>` node id; issue nodes are `issue:<repo>:<id>`. */
+function graphNodeRef(node: GraphNode): EntityRef | undefined {
+  const id = node.id.slice(node.id.indexOf(':') + 1);
+  switch (node.type) {
+    case 'issue': return { kind: 'issue', id: `${id.slice(0, id.lastIndexOf(':'))}/${id.slice(id.lastIndexOf(':') + 1)}` };
+    case 'request': return { kind: 'request', id };
+    case 'work_unit': return { kind: 'work-unit', id };
+    case 'session': return { kind: 'session', id };
+    default: return undefined;
+  }
+}
 
 type ReactFlowNode = {
   id: string
@@ -848,7 +860,7 @@ export function GraphDetailPane({
         <DetailPaneHeader
           presentation={presentation}
           variant="entity"
-          identity={{ ref: shortIdentityRef(node.id) }}
+          identity={graphNodeRef(node)}
           title={node.label}
           state={node.status ? { entry: unlisted(node.status) } : undefined}
           menu={{ commands: nodeCommands, metadata: menuMetadata }}

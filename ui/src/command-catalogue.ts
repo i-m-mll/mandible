@@ -75,6 +75,7 @@ export const COMMAND_CATALOGUE = {
   'issue.close.duplicate': { title: 'Close as duplicate', scope: 'issues' },
   'issue.close.wontfix': { title: 'Close as wontfix', scope: 'issues' },
   'issue.reopen': { title: 'Reopen issue', scope: 'issues' },
+  'issue.openResolvingRequest': { title: 'Open resolving request', scope: 'issues' },
 
   'request.showMetadata': { title: 'Show metadata', scope: 'requests' },
   'request.responsibility': { title: 'Responsibility', scope: 'requests' },

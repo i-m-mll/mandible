@@ -290,8 +290,7 @@ function useDebouncedSettingSave(
   onSave: (key: string, value: string) => Promise<void>,
   normalize: (value: string) => string | null = normalizeTextValue,
   ready = true,
-): { saving: boolean; error: string | null } {
-  const [saving, setSaving] = useState(false);
+): { error: string | null } {
   const [error, setError] = useState<string | null>(null);
   const sequence = useRef(0);
   const generation = useRef(0);
@@ -317,10 +316,7 @@ function useDebouncedSettingSave(
     const persist = async () => {
       pending = false;
       inFlight.current = normalized;
-      if (mounted.current) {
-        setSaving(true);
-        setError(null);
-      }
+      if (mounted.current) setError(null);
       try {
         await onSave(key, normalized);
         lastSaved.current = normalized;
@@ -331,7 +327,6 @@ function useDebouncedSettingSave(
         }
       } finally {
         if (inFlight.current === normalized) inFlight.current = null;
-        if (mounted.current && sequence.current === currentSequence) setSaving(false);
       }
     };
     const timer = window.setTimeout(() => { void persist(); }, 450);
@@ -343,7 +338,7 @@ function useDebouncedSettingSave(
     };
   }, [key, normalize, onSave, persistedValue, ready, value]);
 
-  return { saving, error };
+  return { error };
 }
 
 function NumberInput(props: {
@@ -352,38 +347,31 @@ function NumberInput(props: {
   settingKey: string;
   settings: Record<string, string>;
   onSave: (key: string, value: string) => Promise<void>;
-  min?: number;
-  max?: number;
+  min: number;
+  max: number;
   suffix?: string;
   defaultValue?: number;
   normalize?: (value: string) => number;
 }) {
-  const [value, setValue] = useState('');
-  const initialized = useRef(false);
-  const persistedValue = props.settings[props.settingKey]
-    ?? (props.defaultValue != null ? String(props.defaultValue) : '');
-  const normalizeValue = useCallback((next: string): string | null => {
-    if (!/^\d+$/.test(next)) return null;
-    const number = Number(next);
-    if ((props.min != null && number < props.min) || (props.max != null && number > props.max)) return null;
-    return String(props.normalize ? props.normalize(next) : number);
-  }, [props.max, props.min, props.normalize]);
-  const saveState = useDebouncedSettingSave(
-    props.settingKey,
-    value,
-    persistedValue,
-    props.onSave,
-    normalizeValue,
-    initialized.current,
-  );
-
-  useEffect(() => {
-    const incoming = props.settings[props.settingKey] ?? (props.defaultValue != null ? String(props.defaultValue) : undefined);
-    if (typeof incoming === 'string' && !initialized.current) {
-      setValue(props.normalize ? String(props.normalize(incoming)) : incoming);
-      initialized.current = true;
-    }
-  }, [props.settings[props.settingKey]]);
+  const stored = props.settings[props.settingKey] ?? (props.defaultValue != null ? String(props.defaultValue) : '');
+  const value = props.normalize && stored ? String(props.normalize(stored)) : stored;
+  const [draft, setDraft] = useState<{ text: string; base: string } | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const parse = (text: string): string | null => {
+    if (!/^\d+$/.test(text)) return null;
+    const number = Number(text);
+    if (number < props.min || number > props.max) return null;
+    return String(props.normalize ? props.normalize(text) : number);
+  };
+  const invalid = draft !== null && draft.base === value && parse(draft.text) == null;
+  const commit = (text: string) => {
+    const next = parse(text);
+    if (next == null || next === value) return;
+    setError(null);
+    props.onSave(props.settingKey, next).catch((err: unknown) => {
+      setError(err instanceof Error ? err.message : 'Failed to save');
+    });
+  };
 
   return (
     <div className="settings-view__number-row" data-settings-searchable>
@@ -392,25 +380,21 @@ function NumberInput(props: {
         {props.desc && <span className="settings-view__number-desc">{props.desc}</span>}
       </div>
       <div className="settings-view__number-controls">
-        <input
+        <CommitInput
           type="number"
           className="settings-view__number-input"
           aria-label={props.label}
-          aria-invalid={saveState.error != null || (value !== '' && normalizeValue(value) == null)}
+          aria-invalid={error != null || invalid}
+          {...appTip(invalid ? `Enter a whole number from ${props.min} to ${props.max}.` : undefined)}
           value={value}
-          onChange={(e) => {
-            initialized.current = true;
-            setValue((e.target as HTMLInputElement).value);
-          }}
+          onInput={(event) => setDraft({ text: event.currentTarget.value, base: value })}
+          onCommit={commit}
           min={props.min}
           max={props.max}
+          step="1"
         />
         {props.suffix && <span className="settings-view__number-suffix">{props.suffix}</span>}
-        {saveState.saving && <span className="settings-view__text-desc" role="status">Saving</span>}
-        {saveState.error && <SettingsFeedback feedback={{ type: 'error', message: saveState.error }} />}
-        {!saveState.error && value !== '' && normalizeValue(value) == null && (
-          <span className="settings-view__warning" role="status">Enter a whole number within the allowed range.</span>
-        )}
+        {error && <SettingsFeedback feedback={{ type: 'error', message: error }} />}
       </div>
     </div>
   );
@@ -852,7 +836,6 @@ function InstructionsDeliverySection(props: {
               disabled={!props.settingsAllowed || saving === 'instructions.delivery'}
               aria-label="Instructions post-export hook"
             />
-            {postExportSaveState.saving && <span className="settings-view__text-desc" role="status">Saving</span>}
           </div>
         </div>
 
@@ -1374,13 +1357,10 @@ function BackupSection(props: { section: SettingsSectionDefinition; instance?: I
               onChange={(e) => setDestinationInput((e.target as HTMLInputElement).value)}
               aria-label="Backup destination"
               aria-invalid={destinationSaveState.error != null || normalizeBackupDestination(destinationInput) == null}
+                {...appTip(normalizeBackupDestination(destinationInput) == null ? 'Enter a backup destination.' : undefined)}
               disabled={!settingsAllowed}
             />
-            {destinationSaveState.saving && <span className="settings-view__text-desc" role="status">Saving</span>}
             {destinationSaveState.error && <DetailPaneNotice severity="error" density="compact">{destinationSaveState.error}</DetailPaneNotice>}
-            {!destinationSaveState.error && normalizeBackupDestination(destinationInput) == null && (
-              <span className="settings-view__warning" role="status">Enter a backup destination.</span>
-            )}
           </div>
         </div>
 
@@ -1568,12 +1548,9 @@ export function SettingsView(props: SettingsViewProps): JSX.Element {
                 }}
                 placeholder="22:00-08:00"
                 aria-invalid={quietHoursSaveState.error != null || normalizeQuietHours(quietHours) == null}
+                {...appTip(normalizeQuietHours(quietHours) == null ? 'Use HH:MM-HH:MM with valid times.' : undefined)}
               />
-              {quietHoursSaveState.saving && <span className="settings-view__text-desc" role="status">Saving</span>}
               {quietHoursSaveState.error && <DetailPaneNotice severity="error" density="compact">{quietHoursSaveState.error}</DetailPaneNotice>}
-              {!quietHoursSaveState.error && normalizeQuietHours(quietHours) == null && (
-                <span className="settings-view__warning" role="status">Use HH:MM-HH:MM with valid times.</span>
-              )}
             </div>
           </div>
         </div>
@@ -1726,12 +1703,9 @@ export function SettingsView(props: SettingsViewProps): JSX.Element {
                 }}
                 placeholder="status:open"
                 aria-invalid={issueFilterSaveState.error != null || normalizeIssueDefaultFilter(issueDefaultFilter) == null}
+                {...appTip(normalizeIssueDefaultFilter(issueDefaultFilter) == null ? 'Complete any status, kind, or priority token.' : undefined)}
               />
-              {issueFilterSaveState.saving && <span className="settings-view__text-desc" role="status">Saving</span>}
               {issueFilterSaveState.error && <DetailPaneNotice severity="error" density="compact">{issueFilterSaveState.error}</DetailPaneNotice>}
-              {!issueFilterSaveState.error && normalizeIssueDefaultFilter(issueDefaultFilter) == null && (
-                <span className="settings-view__warning" role="status">Complete any status, kind, or priority token.</span>
-              )}
             </div>
           </div>
         </div>

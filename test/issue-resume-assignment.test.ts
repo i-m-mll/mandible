@@ -18,7 +18,7 @@ async function setup() {
  const scanner={getRepos:()=>[{id:'mandible',root,name:'Mandible'}],getRepoById:()=>({id:'mandible',root,name:'Mandible'}),getBranches:()=>checkout?[{branch:'feature/exact',worktree_path:checkout}]:[]};
  const control={getSnapshot:vi.fn(()=>({ok:true,value:{revision:0,ownership:{kind:'none',generation:0}}})),resume:vi.fn(async()=>({ok:true,value:{ownership:{kind:'mandible',generation:1}}})),stop:vi.fn(async()=>({ok:true,value:undefined})),ownsController:vi.fn(async()=>true)};
  registerIssueRoutes(router,scanner as never,{conversationControl:control as never,sessionAliasResolver:()=>({provider:'codex',provider_session_id:'native'}) as never}, inlineLedgerReader());
- const created=await router.invoke({method:'POST',url:'/api/issues/mandible',body:{title:'Exact resume',body:'Resume existing assignment',project:'mandible',kind:'maintenance'}});
+ const created=await router.invoke({method:'POST',url:'/api/issues/mandible',body:{title:'Exact resume',body:'Resume existing assignment',project:'mandible',kind:'feature'}});
  expect(created.status).toBe(200);const issue=(created.body as {id:string}).id;
  db.prepare("INSERT INTO work_units (id,issue_id,ledger_issue_id,repo_id,branch,state,assigned_session_id,provider,custody_generation,created_at) VALUES ('unit',?,?,'mandible','feature/exact','committed',NULL,'codex',2,1)").run(issue,issue);
  db.prepare(`INSERT INTO conversations (id,source,source_hash,source_mtime,title,started_at,block_count,session_id,cwd,created_at,updated_at) VALUES ('chat','codex','hash',1,'Existing','2026-01-01',0,'native',?,'2026-01-01','2026-01-01')`).run(root);

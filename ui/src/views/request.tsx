@@ -49,6 +49,7 @@ import { usePersistedScrollPosition } from '../hooks/usePersistedScrollPosition'
 import { ConsoleOutput } from '../components/console/ConsoleOutput';
 import { type ConsoleOutput as ConsoleOutputData, consoleOutputFromText, consoleRowCount, createConsoleFold } from '../components/console/console-output';
 import { readPersistedViewState, writePersistedViewState, usePersistedViewState } from '../hooks/usePersistedViewState';
+import { useEditedFilter } from '../hooks/useEditedFilter';
 import { useLiveLoad } from '../app-shell';
 import { acquireSharedSse } from '../sse-shared';
 import type { SSEPayload } from '../sse-client';
@@ -104,6 +105,8 @@ import { StatusIndicator } from '@window-shell/react/indicators';
 import { requestState, relabel, STATES, stepState, type StatusEntry } from '../components/shared/status';
 import { navigateRequestFile, navigateRequestReviewView, useRequestReviewNavigation, type RequestBreakdownSnapshot, type RequestReviewNavigation, type RequestReviewView } from './request-review-navigation';
 import { DiffStat } from '../components/shared/DiffStat';
+
+const REQUESTS_FILTER_STORAGE_KEY = 'mandible_requests_filter:v1';
 
 function TrackedReviewDocuments({ documents }: { documents: import('../../../src/contracts').TrackedBriefingDocument[] }) {
   return <ul>{documents.map(doc => <li key={`${doc.project_id}:${doc.path}`}>
@@ -1458,7 +1461,7 @@ function RequestDetail({
       header={(
         <DetailPaneHeader
           variant="entity"
-          identity={{ ref: `request:${shortRef}`, link: { entity: 'request', ref: shortRef } }}
+          identity={{ kind: 'request', id: shortRef, link: { entity: 'request', ref: shortRef } }}
           state={{ entry: statusEntry, tip: getStatusTip(request), open: successor }}
           versions={revisionVersions}
           menu={{ commands: menuCommands, tags: { ref: `request:${fullId}` }, metadata: menuMetadata }}
@@ -2140,7 +2143,7 @@ export function RequestQueueView({
   const routeResolution = useEntityRoute('request', entityRef);
   const initialRequestId = routeResolution.status === 'resolved' && typeof routeResolution.entity.id === 'string'
     ? routeResolution.entity.id : undefined;
-  const [requestSearch, setRequestSearch] = useState('');
+  const [requestSearch, setRequestSearch] = useEditedFilter(REQUESTS_FILTER_STORAGE_KEY, 'queue:active');
   const projectLabel = useProjectLabels();
   const [filterMenuOpen, setFilterMenuOpen] = useState(false);
 

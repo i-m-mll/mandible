@@ -23,7 +23,7 @@ import {
 import { sessionConversationTarget, summarizeSessionKey } from "../session-summary.js";
 import { mapWorkUnitRow, computeWorkUnitLiveness } from "../work-unit-utils.js";
 import { WORK_UNIT_HOLDERS_SQL } from "../work-unit-holders.js";
-import { ledgerIssueLifecycleError, LedgerOpenChildrenError, LedgerSingletonKindError, LedgerStore, openChildRefs, storedWorkerStatusError } from "../ledger/store.js";
+import { ledgerIssueLifecycleError, LedgerMaintenanceIssueError, LedgerOpenChildrenError, LedgerStore, openChildRefs, storedWorkerStatusError } from "../ledger/store.js";
 import type { AttributionContext } from "../identity/resolver.js";
 import {
   attributionForRequest,
@@ -169,14 +169,46 @@ function isBodyRevisionConflict(error: unknown): boolean {
   return error instanceof Error && error.name === "LedgerBodyRevisionConflictError";
 }
 
-/** Answer a singleton-kind refusal with 409; returns false for any other error. */
-function sendSingletonKindConflict(res: unknown, error: unknown): boolean {
-  if (!(error instanceof LedgerSingletonKindError)) return false;
+/**
+ * Resolve an issue route's project to an already-registered one, or answer the
+ * refusal and return null (issues 3d85f43, dba7c41). Issue routes never mint a
+ * project or checkout as a side effect: an explicit `project` ref wins,
+ * otherwise the posted root (or the repo param) must be a registered checkout
+ * or project. Unknown targets are refused with near-match suggestions.
+ */
+function resolvePostedProject(db: Db, res: unknown, repoRef: string, body: Record<string, unknown>): { id: string } | null {
+  const root = typeof body.root === "string" && body.root.trim() ? body.root.trim() : repoRef;
+  const explicitProject = typeof body.project === "string" && body.project.trim() ? body.project.trim() : "";
+  if (explicitProject) {
+    const resolved = resolveProjectRef(db, explicitProject);
+    if (resolved.ok) return resolved.project;
+    if (resolved.reason === "ambiguous") {
+      sendJson(res, 409, { error: `ambiguous project ref: ${explicitProject}`, candidates: resolved.candidates ?? [] });
+    } else {
+      sendJson(res, 400, { error: `unknown project: ${explicitProject}`, suggestions: suggestProjectRefs(db, explicitProject) });
+    }
+    return null;
+  }
+  const byRoot = resolveProjectRef(db, root);
+  const byRef = byRoot.ok ? byRoot : resolveProjectRef(db, repoRef);
+  if (byRef.ok) return byRef.project;
+  sendJson(res, 400, {
+    error:
+      `'${repoRef}' (root '${root}') does not resolve to a registered project; ` +
+      `pass --project <ref> or register the checkout with 'mandible project add-checkout'`,
+    suggestions: suggestProjectRefs(db, repoRef),
+  });
+  return null;
+}
+
+/** Answer a maintenance-issue refusal with 409; returns false for any other error. */
+function sendMaintenanceIssueConflict(res: unknown, error: unknown): boolean {
+  if (!(error instanceof LedgerMaintenanceIssueError)) return false;
   sendJson(res, 409, {
     error: error.message,
     code: error.code,
-    kind: error.kind,
-    existing_issue_ids: error.existingIssueIds,
+    refusal: error.refusal,
+    maintenance_issue_id: error.maintenanceIssueId,
   });
   return true;
 }
@@ -1574,6 +1606,23 @@ export function registerIssueRoutes(
     sendJson(res, 200, { ok: true, ledger_issue_id: ledgerIssueId });
   }, { operation: { id: "post:/api/issues/resolutions", effects: ["ledger:write"], requestSchema: null, reportingCategory: "issues" }, fileRpc: "allow" });
 
+  server.post("/api/issues/:repoId/maintenance", (req, res) => {
+    const repoRef = getParam(req, "repoId");
+    if (!repoRef) {
+      sendJson(res, 400, { error: "missing repoId" });
+      return;
+    }
+    const db = getDb();
+    const project = resolvePostedProject(db, res, repoRef, getBody(req) ?? {});
+    if (!project) return;
+    const issue = new LedgerStore(db).maintenanceIssue(project.id, {
+      actor_type: "mandible_user",
+      author_display: "Mandible",
+      attribution: attributionForRequest(db, req),
+    });
+    sendLedgerIssueProjection(res, db, issue.id);
+  }, { operation: { id: "post:/api/issues/:repoId/maintenance", effects: ["ledger:write"], requestSchema: null, reportingCategory: "issues" }, fileRpc: "allow" });
+
   server.post("/api/issues/:repoId", (req, res) => {
     const repoRef = getParam(req, "repoId");
     if (!repoRef) {
@@ -1594,7 +1643,6 @@ export function registerIssueRoutes(
     const requestedPriority = body.priority === undefined
       ? undefined
       : enumValue(body.priority, LEDGER_PRIORITIES);
-    const root = typeof body.root === "string" && body.root.trim() ? body.root.trim() : repoRef;
     if (!title || !issueBody.trim()) {
       sendJson(res, 400, { error: "title and body are required" });
       return;
@@ -1612,45 +1660,8 @@ export function registerIssueRoutes(
     const markdownPolicy = applyMarkdownBodyPolicy(res, db, issueBody);
     if (!markdownPolicy.ok) return;
 
-    // Issue: 3d85f43 / dba7c41 — resolve to an ALREADY-REGISTERED project. Issue
-    // creation must never mint a project/checkout as a side effect: an explicit
-    // `project` ref wins, otherwise cwd inference resolves ONLY when the posted
-    // root (or repo param) is a registered checkout/project. Unknown targets are
-    // rejected with near-match suggestions, never auto-created.
-    const explicitProject =
-      typeof body.project === "string" && body.project.trim() ? body.project.trim() : "";
-    let project: { id: string } | null = null;
-    if (explicitProject) {
-      const resolved = resolveProjectRef(db, explicitProject);
-      if ((!resolved.ok && resolved.reason === "ambiguous")) {
-        sendJson(res, 409, {
-          error: `ambiguous project ref: ${explicitProject}`,
-          candidates: resolved.candidates ?? [],
-        });
-        return;
-      }
-      if (!resolved.ok) {
-        sendJson(res, 400, {
-          error: `unknown project: ${explicitProject}`,
-          suggestions: suggestProjectRefs(db, explicitProject),
-        });
-        return;
-      }
-      project = resolved.project;
-    } else {
-      const byRoot = resolveProjectRef(db, root);
-      const byRef = byRoot.ok ? byRoot : resolveProjectRef(db, repoRef);
-      project = byRef.ok ? byRef.project : null;
-      if (!project) {
-        sendJson(res, 400, {
-          error:
-            `'${repoRef}' (root '${root}') does not resolve to a registered project; ` +
-            `pass --project <ref> or register the checkout with 'mandible project add-checkout'`,
-          suggestions: suggestProjectRefs(db, repoRef),
-        });
-        return;
-      }
-    }
+    const project = resolvePostedProject(db, res, repoRef, body);
+    if (!project) return;
     const caller = req.client_identity ? getUserById(db, req.client_identity.user_id) : null;
     if (caller?.kind === "agent"
       && (!requestedKind || !(LEDGER_CONCRETE_ISSUE_KINDS as readonly string[]).includes(requestedKind))) {
@@ -1691,7 +1702,7 @@ export function registerIssueRoutes(
         return { id: issue.id, tag_writes: written.value };
       })();
     } catch (error) {
-      if (sendSingletonKindConflict(res, error)) return;
+      if (sendMaintenanceIssueConflict(res, error)) return;
       throw error;
     }
     sendLedgerIssueProjection(res, db, created.id, markdownPolicy.warnings, { extra: { tag_writes: created.tag_writes } });
@@ -1755,7 +1766,7 @@ export function registerIssueRoutes(
         }
       }).immediate();
     } catch (error) {
-      if (sendSingletonKindConflict(res, error)) return;
+      if (sendMaintenanceIssueConflict(res, error)) return;
       throw error;
     }
     sendLedgerIssueProjection(res, db, resolved.issue_id, markdownPolicy.warnings);
@@ -2019,8 +2030,8 @@ export function registerIssueRoutes(
 
     try {
       // The content patch and the lifecycle change are separate store writes;
-      // refuse a singleton-kind violation before either one lands.
-      store.assertIssueKindTransition(resolved.issue_id, { kind: patch.kind, status: lifecycle?.status });
+      // refuse a maintenance-issue violation before either one lands.
+      store.assertIssueTransition(resolved.issue_id, { kind: patch.kind, status: lifecycle?.status });
       if (Object.keys(patch).length > 0) {
         store.updateIssue(resolved.issue_id, patch, {
           actor_type: "mandible_user",
@@ -2048,7 +2059,7 @@ export function registerIssueRoutes(
         );
       }
     } catch (error) {
-      if (sendSingletonKindConflict(res, error)) return;
+      if (sendMaintenanceIssueConflict(res, error)) return;
       if (error instanceof LedgerOpenChildrenError) {
         sendJson(res, 409, { error: error.message, code: error.code, open_children: error.openChildRefs });
         return;

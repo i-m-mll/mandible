@@ -13,6 +13,13 @@
   font-variant-ligatures: none;
 }
 
+/* CodeMirror places the pointer by the measured border box of each line and
+ * block widget, so vertical spacing lives inside those boxes: a block widget
+ * root contains its descendants' margins, and lines carry padding, not margins. */
+.markdown-document .cm-content > [contenteditable="false"] {
+  display: flow-root;
+}
+
 .markdown-document .cm-line[class*="markdown-document__heading--"] {
   color: var(--md-heading-color);
   font-size: var(--md-h4);
@@ -40,8 +47,11 @@
   line-height: var(--md-code-line-height);
 }
 
+.markdown-document__code-block {
+  padding-block: var(--space-1);
+}
+
 .markdown-document .cm-line.markdown-document__code--start {
-  margin-block-start: var(--space-1);
   padding-block-start: var(--md-code-pad-block);
   border-block-start: var(--md-code-border);
   border-start-start-radius: var(--md-code-radius);
@@ -49,7 +59,6 @@
 }
 
 .markdown-document .cm-line.markdown-document__code--end {
-  margin-block-end: var(--space-1);
   padding-block-end: var(--md-code-pad-block);
   border-block-end: var(--md-code-border);
   border-end-start-radius: var(--md-code-radius);
@@ -146,10 +155,10 @@
 }
 
 .markdown-document .cm-line.markdown-document__rule {
-  border-block-start: 1px solid var(--border-muted);
-  margin-block: 0.65em;
   height: 0;
+  padding-block: 0.65em calc(0.65em + 1px);
   overflow: hidden;
+  background: linear-gradient(var(--border-muted), var(--border-muted)) 0 0.65em / 100% 1px no-repeat;
 }
 
 .markdown-document .cm-line.markdown-document__list {
@@ -199,6 +208,10 @@ div.markdown-change--deletion {
   background: transparent;
   padding-inline-start: var(--space-2);
 }
+
+/* Deleted text is drawn outside the editor's lines, without block wrappers. */
+div.markdown-change--deletion > .markdown-document__code--start { margin-block-start: var(--space-1); }
+div.markdown-change--deletion > .markdown-document__code--end { margin-block-end: var(--space-1); }
 
 div.markdown-change--deletion > .cm-line {
   white-space: pre-wrap;

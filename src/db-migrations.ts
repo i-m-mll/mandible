@@ -3,6 +3,7 @@ import { ISSUE_TAG_MIGRATIONS } from "./db-migrations-issue-tags.js";
 import { REQUEST_RENAME_MIGRATIONS } from "./db-migrations-request-rename.js";
 import type { Db } from "./db.js";
 import { takeLedgerBackup } from "./ledger-backups.js";
+import { applyMaintenanceIssueRepair, planMaintenanceIssueRepair } from "./ledger/maintenance-issue-repair.js";
 import { normalizeTagSpelling, parseTag, type Tag } from "./tags/tag.js";
 
 const SCHEMA_VERSION_KEY = "schema_version";
@@ -35,6 +36,14 @@ function backupBeforeMigration(db: Db, label: string): void {
  */
 export const MINIMUM_SUPPORTED_SCHEMA_VERSION = 276;
 
+const ISSUES_V280_COLUMNS = ["id","short_id","project_id","title","body","work_notes","status","resolution","kind","priority","author_actor_id","author_actor_type","author_display","source","created_at","updated_at","closed_at","deleted_at","worker_status","author_user_id","evidence_method","evidence_id","remainder","remainder_set_at"].join(", ");
+
+const MAINTENANCE_ISSUE_SCHEMA = [
+  "CREATE UNIQUE INDEX idx_ledger_issues_project_maintenance ON ledger_issues(project_id) WHERE kind = 'maintenance' AND deleted_at IS NULL",
+  "CREATE TRIGGER ledger_issues_maintenance_insert BEFORE INSERT ON ledger_issues WHEN NEW.kind = 'maintenance' AND NEW.status != 'open' BEGIN SELECT RAISE(ABORT, 'a maintenance issue stays open'); END",
+  "CREATE TRIGGER ledger_issues_maintenance_update BEFORE UPDATE OF kind, status ON ledger_issues WHEN (OLD.kind = 'maintenance') != (NEW.kind = 'maintenance') OR (NEW.kind = 'maintenance' AND NEW.status != 'open') BEGIN SELECT RAISE(ABORT, 'a maintenance issue stays open and keeps its kind'); END",
+];
+
 export const MIGRATIONS: readonly Migration[] = [
   ...REQUEST_RENAME_MIGRATIONS,
   {
@@ -49,6 +58,49 @@ export const MIGRATIONS: readonly Migration[] = [
   },
   {
     version: 280,
+    name: "issue_kind_annotation",
+    backup: "issue-kind-annotation",
+    requires_foreign_keys_off: true,
+    statements: [
+      // Widening the kind CHECK rebuilds the table; rowids are kept for issue search.
+      "PRAGMA legacy_alter_table = ON",
+      "CREATE TABLE ledger_issues__v280 ( id TEXT PRIMARY KEY, short_id TEXT NOT NULL DEFAULT '', project_id TEXT NOT NULL REFERENCES ledger_projects(id) ON DELETE RESTRICT, title TEXT NOT NULL, body TEXT NOT NULL DEFAULT '', work_notes TEXT NOT NULL DEFAULT '', status TEXT NOT NULL CHECK(status IN ('open','closed')), resolution TEXT CHECK(resolution IN ('delivered','duplicate','wontfix') OR resolution IS NULL), kind TEXT NOT NULL DEFAULT 'unknown' CHECK(kind IN ('bug','feature','maintenance','experiment','tracker','umbrella','annotation','unknown')), priority TEXT NOT NULL DEFAULT 'normal' CHECK(priority IN ('low','normal','high','urgent')), author_actor_id TEXT, author_actor_type TEXT NOT NULL DEFAULT 'external_adapter' CHECK(author_actor_type IN ('mandible_user','agent','system','external_adapter')), author_display TEXT NOT NULL DEFAULT '', source TEXT NOT NULL DEFAULT 'mandible' CHECK(source IN ('mandible','git_bug','request_queue','session','work_unit','import','system')), created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL, closed_at INTEGER, deleted_at INTEGER , worker_status TEXT NOT NULL DEFAULT 'none' CHECK(worker_status IN ('none','in_progress','done','blocked','pivot-needed')), author_user_id TEXT REFERENCES users(id) ON DELETE RESTRICT, evidence_method TEXT, evidence_id TEXT REFERENCES attribution_evidence(id) ON DELETE SET NULL, remainder TEXT CHECK(remainder IS NULL OR length(trim(remainder)) > 0), remainder_set_at INTEGER, CHECK((status = 'open' AND resolution IS NULL) OR (status = 'closed' AND resolution IS NOT NULL)))",
+      `INSERT INTO ledger_issues__v280 (rowid, ${ISSUES_V280_COLUMNS}) SELECT rowid, ${ISSUES_V280_COLUMNS} FROM ledger_issues`,
+      "DROP TABLE ledger_issues",
+      "ALTER TABLE ledger_issues__v280 RENAME TO ledger_issues",
+      "CREATE INDEX idx_ledger_issues_graph_summary ON ledger_issues(updated_at, created_at, id, short_id, project_id, title, status) WHERE deleted_at IS NULL",
+      "CREATE INDEX idx_ledger_issues_project_summary ON ledger_issues(project_id, created_at, short_id, id, title, status, resolution, kind, priority, deleted_at)",
+      "CREATE INDEX idx_ledger_issues_author_user ON ledger_issues(author_user_id) WHERE author_user_id IS NOT NULL",
+      "CREATE INDEX idx_ledger_issues_kind ON ledger_issues(kind)",
+      "CREATE UNIQUE INDEX idx_ledger_issues_project_short_id ON ledger_issues(project_id, short_id) WHERE short_id != ''",
+      "CREATE INDEX idx_ledger_issues_project_status_updated ON ledger_issues(project_id, status, updated_at DESC)",
+      "CREATE TRIGGER issue_search_issue_insert AFTER INSERT ON ledger_issues BEGIN INSERT INTO issue_search(rowid, title, body, comments) VALUES (NEW.rowid, NEW.title, NEW.body, ''); END",
+      "CREATE TRIGGER issue_search_issue_update AFTER UPDATE OF title, body ON ledger_issues BEGIN UPDATE issue_search SET title = NEW.title, body = NEW.body WHERE rowid = NEW.rowid; END",
+      "CREATE TRIGGER issue_search_issue_delete AFTER DELETE ON ledger_issues BEGIN DELETE FROM issue_search WHERE rowid = OLD.rowid; END",
+      "PRAGMA legacy_alter_table = OFF",
+      // An issue filed from interface notes carries them on its first comment.
+      `UPDATE ledger_issues SET kind = 'annotation'
+        WHERE kind = 'unknown'
+          AND EXISTS (
+            SELECT 1 FROM ledger_comments c JOIN interface_notes n ON n.comment_id = c.id
+             WHERE c.issue_id = ledger_issues.id
+               AND c.ordinal = (SELECT min(first.ordinal) FROM ledger_comments first
+                                 WHERE first.issue_id = ledger_issues.id AND first.deleted_at IS NULL))`,
+    ],
+  },
+  {
+    version: 281,
+    name: "one_maintenance_issue_per_project",
+    backup: "maintenance-issue",
+    statements: [],
+    // The schema rule holds only once the existing issues are repaired into it.
+    apply: (db) => {
+      applyMaintenanceIssueRepair(db, planMaintenanceIssueRepair(db));
+      for (const statement of MAINTENANCE_ISSUE_SCHEMA) db.exec(statement);
+    },
+  },
+  {
+    version: 282,
     name: "entity_tags",
     statements: [
       `CREATE TABLE entity_tags (
@@ -70,7 +122,7 @@ export const MIGRATIONS: readonly Migration[] = [
   },
   ...ISSUE_TAG_MIGRATIONS,
   {
-    version: 282,
+    version: 284,
     name: "conversation_tags_to_tag_store",
     backup: "conversation-tags-to-tag-store",
     apply: moveConversationTagsToStore,

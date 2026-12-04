@@ -304,12 +304,11 @@ describe("request action execution", () => {
     try {
       const { repoRoot, issue: fresh } = createLedgerIssue(db, "guard1", "stale");
       const store = new LedgerStore(db);
-      const target = (alias: string, kind: "feature" | "tracker" = "feature") => createSharedLedgerIssue(db, {
-        project_id: fresh.project_id, title: `Guarded ${alias}`, kind, alias,
+      const target = (alias: string) => createSharedLedgerIssue(db, {
+        project_id: fresh.project_id, title: `Guarded ${alias}`, kind: "feature", alias,
       });
       const staleSkip = target("guard2");
       const staleDefault = target("guard3");
-      const tracker = target("guard4", "tracker");
       const injected = target("guard5");
       const lastFresh = target("guard6");
       queue = new RequestQueue({ db, now: () => 30_000, backgroundMaintenance: false });
@@ -321,14 +320,13 @@ describe("request action execution", () => {
           { kind: "issue_close", target_issue_ref: fresh.short_id, payload: skip },
           { kind: "issue_close", target_issue_ref: staleSkip.short_id, payload: skip },
           { kind: "issue_close", target_issue_ref: staleDefault.short_id, payload: {} },
-          { kind: "issue_close", target_issue_ref: tracker.short_id, payload: skip },
           { kind: "issue_close", target_issue_ref: injected.short_id, payload: skip },
           { kind: "issue_close", target_issue_ref: lastFresh.short_id, payload: skip },
         ],
       }));
       const apply = (queue as any).applyDeferredLedgerAction.bind(queue);
       (queue as any).applyDeferredLedgerAction = (request: unknown, action: { ordinal: number }) => {
-        if (action.ordinal === 5) throw new Error("Injected target execution failure");
+        if (action.ordinal === 4) throw new Error("Injected target execution failure");
         return apply(request, action);
       };
       for (const issue of [staleSkip, staleDefault]) {
@@ -339,12 +337,12 @@ describe("request action execution", () => {
 
       const actions = queue.listActions(request.id);
       expect(actions.map((action) => action.state))
-        .toEqual(["applied", "skipped_stale", "applied", "failed", "failed", "applied"]);
+        .toEqual(["applied", "skipped_stale", "applied", "failed", "applied"]);
       expect(actions[1]).toMatchObject({ applied_at: null, outcome_detail: expect.stringContaining("digest moved") });
       expect(actions[2].outcome_detail).toContain("digest moved");
-      const statuses = () => [fresh, staleSkip, staleDefault, tracker, injected, lastFresh]
+      const statuses = () => [fresh, staleSkip, staleDefault, injected, lastFresh]
         .map((issue) => store.getIssue(issue.id).status);
-      expect(statuses()).toEqual(["closed", "open", "closed", "open", "open", "closed"]);
+      expect(statuses()).toEqual(["closed", "open", "closed", "open", "closed"]);
       expect(store.getIssue(fresh.id).resolution).toBe("delivered");
 
       await queue.drainFinalizers();
@@ -352,7 +350,7 @@ describe("request action execution", () => {
       (await (queue as any).applyLedgerCompletionForRequest(current));
       (await (queue as any).releaseWithheldClosures(current));
       expect(queue.listActions(request.id)).toEqual(actions);
-      expect(statuses()).toEqual(["closed", "open", "closed", "open", "open", "closed"]);
+      expect(statuses()).toEqual(["closed", "open", "closed", "open", "closed"]);
     } finally { (await queue?.dispose()); db.close(); }
   });
 
