@@ -181,7 +181,7 @@ test('lifecycle lock recovery verifies the recorded owner rather than its age', 
   try {
     await withOwnedRunLock(root, async () => assert.rejects(recoverLifecycleLock(root), /already in progress|live or uncertain/));
     fs.mkdirSync(path.join(base, '.run.lock'));
-    fs.writeFileSync(path.join(base, '.run.lock', 'owner.json'), JSON.stringify({ pid: process.pid, identity: 'previous process lifetime' }));
+    fs.writeFileSync(path.join(base, '.run.lock', 'owner.json'), JSON.stringify({ pid: process.pid, startedAt: new Date(0).toISOString() }));
     await recoverLifecycleLock(root);
     await withOwnedRunLock(root, async () => {});
   } finally { fs.rmSync(base, { recursive: true, force: true }); }

@@ -27,6 +27,9 @@ function fixture() {
   return { base, root, file, receipt, save, dispose: () => fs.rmSync(base, { recursive: true, force: true }) };
 }
 
+/** A copy of a system binary is killed on launch, so a long-running native process is a script. */
+const sleeper = file => fs.writeFileSync(file, '#!/bin/sh\nwhile :; do sleep 1; done\n', { mode: 0o755 });
+
 function git(root, ...args) {
   const result = spawnSync('git', args, { cwd: root, encoding: 'utf8', timeout: 5000 });
   assert.equal(result.status, 0, result.stderr); return result.stdout.trim();
@@ -88,7 +91,7 @@ test('failed build has exact owned residue, retry succeeds, and repeated cleanup
   try {
     const borrowed = path.join(f.base, 'borrowed-cache'); fs.mkdirSync(borrowed); fs.writeFileSync(path.join(borrowed, 'archive'), 'keep');
     const phase = args => runNativeBuildPhase({ command: '/bin/sh', args: ['-c', args], cwd: f.root, env: process.env,
-      log: path.join(f.root, 'build.log'), budgetMs: 5000, receipt: f.receipt, save: f.save, identity: processIdentity });
+      log: path.join(f.root, 'build.log'), budgetMs: 5000, receipt: f.receipt, save: f.save });
     await assert.rejects(phase('mkdir -p build; echo failed > build/partial; exit 7'), /failed \(7\)/);
     assert.equal(processIdentity(f.receipt.buildProcess.pid), null);
     await phase('echo retry > build/complete');
@@ -113,7 +116,7 @@ test('failed build diagnostics survive normal cleanup with bounded output and a 
       await runNativeBuildPhase({ command: process.execPath,
         args: ['-e', 'process.stdout.write("discarded prefix\\n" + "x".repeat(20000)); process.stderr.write("\\nerror[E0308]: mismatched types\\n  --> src/main.rs:42:7\\n"); process.exit(7)'],
         cwd: f.root, env: process.env, log: path.join(f.root, 'build.log'), budgetMs: 5000,
-        receipt: f.receipt, save: f.save, identity: processIdentity });
+        receipt: f.receipt, save: f.save });
     } catch (error) { failure = error; }
     assert.ok(failure);
     const retainedFile = path.join(f.base, '.receipts', `${f.receipt.ownership.runId}.json`);
@@ -139,7 +142,7 @@ test('build deadline stops its real child group and leaves a reclaimable failure
   const f = fixture();
   try {
     await assert.rejects(runNativeBuildPhase({ command: '/bin/sh', args: ['-c', 'mkdir -p build; sleep 120 & echo $! > build/descendant.pid; wait'], cwd: f.root, env: process.env,
-      log: path.join(f.root, 'build.log'), budgetMs: 500, receipt: f.receipt, save: f.save, identity: processIdentity }), /exceeded/);
+      log: path.join(f.root, 'build.log'), budgetMs: 500, receipt: f.receipt, save: f.save }), /exceeded/);
     assert.equal(processIdentity(f.receipt.buildProcess.pid), null);
     assert.ok(Number(fs.readFileSync(path.join(f.root, 'build/descendant.pid'), 'utf8')) > 1);
     assert.deepEqual(nativeProcessGroupMembers(f.receipt.buildProcess.pid), []);
@@ -203,8 +206,8 @@ test('stopped native run blocks remaining descendants then reacquires with profi
     const warm = path.join(staged.env.CARGO_TARGET_DIR, 'warm'); fs.writeFileSync(warm, 'compiled dependency');
     const stale = path.join(staged.crate, 'removed-source.rs'); fs.writeFileSync(stale, 'stale');
     const profileFile = path.join(f.receipt.profile, 'cookies'); fs.writeFileSync(profileFile, 'keep user state');
-    const executable = path.join(staged.env.CARGO_TARGET_DIR, 'native-descendant'); fs.copyFileSync('/bin/sleep', executable);
-    descendant = spawn(executable, ['120'], { stdio: 'ignore' });
+    const executable = path.join(staged.env.CARGO_TARGET_DIR, 'native-descendant'); sleeper(executable);
+    descendant = spawn(executable, [], { stdio: 'ignore' });
     await new Promise((resolve, reject) => { descendant.once('spawn', resolve); descendant.once('error', reject); });
     const leader = spawn('/usr/bin/true', [], { stdio: 'ignore' });
     await new Promise(resolve => leader.once('exit', resolve));
@@ -244,7 +247,7 @@ test('failed inner command cannot leave descendants after its group leader exits
   const f = fixture();
   try {
     await assert.rejects(runNativeBuildPhase({ command: '/bin/sh', args: ['-c', 'mkdir -p build; sleep 120 & echo $! > build/descendant.pid; exit 7'],
-      cwd: f.root, env: process.env, log: path.join(f.root, 'build.log'), budgetMs: 5000, receipt: f.receipt, save: f.save, identity: processIdentity }), /failed/);
+      cwd: f.root, env: process.env, log: path.join(f.root, 'build.log'), budgetMs: 5000, receipt: f.receipt, save: f.save }), /failed/);
     assert.ok(Number(fs.readFileSync(path.join(f.root, 'build/descendant.pid'), 'utf8')) > 1);
     assert.deepEqual(nativeProcessGroupMembers(f.receipt.buildProcess.pid), []);
     await cleanupNativePreview(f.file);
@@ -274,8 +277,8 @@ test('rejected reacquisition and stale failure cannot alter or stop the successf
       expectedPriorGeneration: first.expectedGeneration, expectedPriorSource: first.expectedSource };
     const winner = await reacquirePreviewConsumer(parent, request);
     fs.mkdirSync(path.join(f.root, 'build'));
-    const executable = path.join(f.root, 'build/native-sleep'); fs.copyFileSync('/bin/sleep', executable);
-    app = spawn(executable, ['120'], { stdio: 'ignore' });
+    const executable = path.join(f.root, 'build/native-sleep'); sleeper(executable);
+    app = spawn(executable, [], { stdio: 'ignore' });
     await new Promise((resolve, reject) => { app.once('spawn', resolve); app.once('error', reject); });
     const current = JSON.parse(fs.readFileSync(f.file));
     Object.assign(current, { attemptId: attemptA, status: 'visible', pid: app.pid, processIdentity: processIdentity(app.pid), executable, reservation: winner });

@@ -5,15 +5,17 @@ import os from 'node:os';
 import path from 'node:path';
 import { createOwnedRun, saveOwnedMetadata, finalizeOwnedRun, cleanupOwnedRun, withOwnedRunLock } from './owned-run.mjs';
 import { spawn } from 'node:child_process';
-import { processIdentity, stopNativePreview, cleanupNativePreview } from './native-preview.mjs';
+import { stopNativePreview, cleanupNativePreview } from './native-preview.mjs';
+import { processIdentity } from './owned-run.mjs';
 
 test('native cleanup signals only its owned executable and preserves the selected daemon and compact launch receipt', async () => {
   const base = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'mandible-native-owner-')));
   const root = path.join(base, 'native'); fs.mkdirSync(root);
   const executable = path.join(root, 'native-shell');
-  fs.copyFileSync('/bin/sleep', executable);
+  // A copy of a system binary is killed on launch, so the native app is a script.
+  fs.writeFileSync(executable, '#!/bin/sh\nwhile :; do sleep 1; done\n', { mode: 0o755 });
   const daemon = spawn('/bin/sleep', ['120'], { stdio: 'ignore' });
-  const native = spawn(executable, ['120'], { stdio: 'ignore' });
+  const native = spawn(executable, [], { stdio: 'ignore' });
   try {
     await Promise.all([daemon, native].map(child => new Promise((resolve, reject) => {
       child.once('spawn', resolve); child.once('error', reject);

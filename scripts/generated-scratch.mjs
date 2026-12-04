@@ -1,12 +1,12 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
-import { withOwnedRunLock, ownedRunIdentityMatches, finalizeOwnedRun, cleanupOwnedRun, inspectRunConsumers, processIdentity, saveOwnedMetadata, recoverOwnedRunDisposition } from './owned-run.mjs';
+import { withOwnedRunLock, ownedRunIdentityMatches, finalizeOwnedRun, cleanupOwnedRun, inspectRunConsumers, recordProcess, matchProcess, saveOwnedMetadata, recoverOwnedRunDisposition } from './owned-run.mjs';
 import { failedRow, runStorageSlice } from './storage-pass.mjs';
 
 export function recordScratchProcess(metadataFile, child, group = false, pendingReleaseMetadata) {
   if (!child.pid) return;
-  const record = { pid: child.pid, identity: processIdentity(child.pid), group };
+  const record = { ...recordProcess(child.pid), pid: child.pid, group };
   if (pendingReleaseMetadata) {
     const release = JSON.parse(fs.readFileSync(pendingReleaseMetadata, 'utf8'));
     if (release.pendingAcceptance) {
@@ -23,10 +23,10 @@ export function recordScratchProcess(metadataFile, child, group = false, pending
 function processesIdle(records) {
   for (const record of records) {
     if (!Number.isSafeInteger(record.pid) || record.pid <= 1) return false;
-    const observed = processIdentity(record.pid);
-    if (observed !== null && (!record.identity || observed === record.identity)) return false;
+    const { match, command } = matchProcess(record);
+    if (match !== 'other') return false;
     // POSIX never reuses a PID while a group with that ID exists, so a reused leader PID means the recorded group ended.
-    if (record.group && observed === null) {
+    if (record.group && command === null) {
       const result = spawnSync('/bin/ps', ['-axo', 'pgid=,stat='], { encoding: 'utf8', timeout: 1000 });
       if (result.error || result.status !== 0) return false;
       if (result.stdout.split('\n').some(line => { const [pgid, state] = line.trim().split(/\s+/); return Number(pgid) === record.pid && !state?.startsWith('Z'); })) return false;
@@ -39,7 +39,7 @@ export const generatedProcessLog = 'process-groups.jsonl';
 
 export function recordScratchProcessGroup(file, child) {
   const fd = fs.openSync(file, fs.constants.O_WRONLY | fs.constants.O_APPEND | fs.constants.O_NOFOLLOW);
-  try { fs.writeSync(fd, `${JSON.stringify({ pid: child.pid, identity: processIdentity(child.pid), group: true })}\n`); }
+  try { fs.writeSync(fd, `${JSON.stringify({ ...recordProcess(child.pid), pid: child.pid, group: true })}\n`); }
   finally { fs.closeSync(fd); }
 }
 
@@ -57,7 +57,7 @@ export function generatedChildrenIdle(run, root = run.root) {
 }
 
 export function generatedOwnerIdle(run, root = run.root) {
-  return Boolean(run.processOwner?.identity) && processesIdle([run.processOwner]) && generatedChildrenIdle(run, root);
+  return Boolean(run.processOwner?.startedAt ?? run.processOwner?.identity) && processesIdle([run.processOwner]) && generatedChildrenIdle(run, root);
 }
 const ownerIdle = generatedOwnerIdle;
 

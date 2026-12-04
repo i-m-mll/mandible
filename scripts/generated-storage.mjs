@@ -12,6 +12,8 @@ import { acceptedReleaseStorage } from './accepted-release-retention.mjs';
 import { withAcceptedReleaseRunLock } from './accepted-release-lock.mjs';
 import { ACCEPTED_RELEASE_DIRECTORY, VERSIONED_RELEASE_DIRECTORY, isVersionedReleaseStorage } from './accepted-release-storage.mjs';
 import { readHandoffRoots, reconcileHandoffDebris } from './accepted-release.mjs';
+import { migrationBackupStorage } from './migration-backup-retention.mjs';
+import { migrationBackupDirectory } from '../src/migration-backups.ts';
 import { withOwnedRunLock, finalizeOwnedRun, saveOwnedMetadata, ownedRunIdentityMatches } from './owned-run.mjs';
 
 /**
@@ -25,6 +27,7 @@ function storageClasses({ home, cache, db, apply, previews }) {
     ...['acceptance', 'route-cost-sweep'].map(name => generatedScratchStorage(path.join(cache, name), { apply })),
     { name: 'handoffs', entries: () => [{ key: 'debris', reconcile: () => reconcileHandoffDebris(home, { apply }) }] },
     acceptedReleaseStorage(db, home, { apply, acceptanceCache: path.join(cache, 'acceptance') }),
+    migrationBackupStorage(migrationBackupDirectory(db.name), { apply }),
   ];
 }
 
