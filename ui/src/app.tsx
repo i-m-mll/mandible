@@ -1290,6 +1290,7 @@ function App(): JSX.Element {
       const kinds = tagEventKinds(payload.data);
       if (kinds.includes('issue')) ledgerHandler();
       if (kinds.includes('request')) scheduleRequestProjectionRefresh();
+      if (kinds.includes('reminder')) window.dispatchEvent(new CustomEvent('managed-reminder:sse', { detail: { type: payload.type } }));
     };
     const ledgerEventHandler = (payload: SSEPayload) => {
       if (isWorkUnitEvent(payload.type, payload.data)) ledgerHandler();
