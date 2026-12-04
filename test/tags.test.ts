@@ -144,6 +144,18 @@ describe("/api/tags", () => {
     expect(liveRows("artifacts")).toBe(0);
   });
 
+  it("renames a tag back to a former name", async () => {
+    const entities = seedEveryKind();
+    await post("/api/tags", { ref: entities.issue.ref, tags: ["perf"], present: true });
+    expect((await post("/api/tags/merge", { from: "perf", into: "performance" })).status).toBe(200);
+    const back = await post("/api/tags/merge", { from: "performance", into: "perf" });
+    expect(back.status).toBe(200);
+    expect(liveRows("perf")).toBe(1);
+    expect(liveRows("performance")).toBe(0);
+    const again = await post("/api/tags", { ref: entities.space.ref, tags: ["performance"], present: true });
+    expect(again.body.writes[0]).toMatchObject({ tag: "perf", alias: "performance" });
+  });
+
   it("writes nothing when any tag of a write is invalid", async () => {
     const entities = seedEveryKind();
     const refused = await post("/api/tags", { ref: entities.issue.ref, tags: ["good", "bug"], present: true });

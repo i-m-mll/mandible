@@ -1,4 +1,5 @@
-.entity-tags-editor {
+.entity-tags-editor,
+.tag-merge-panel {
   display: flex;
   flex-direction: column;
   gap: 6px;

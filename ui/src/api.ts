@@ -5550,3 +5550,8 @@ export async function getEntityTags(ref: string, signal?: AbortSignal): Promise<
 export async function setEntityTags(ref: string, tags: readonly string[], present: boolean): Promise<EntityTagState & { writes: TagWrite[] }> {
   return await parseMaybeJson(await apiPost('/api/tags', { ref, tags, present })) as EntityTagState & { writes: TagWrite[] };
 }
+
+/** Merge `from` into `into`, which need not exist yet: a rename. `from` becomes an alias of `into`. */
+export async function mergeTags(from: string, into: string): Promise<{ from: string; into: string }> {
+  return await parseMaybeJson(await apiPost('/api/tags/merge', { from, into })) as { from: string; into: string };
+}

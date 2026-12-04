@@ -13,9 +13,10 @@ import {
   offeredEntitySort,
   type EntitySort,
 } from '../../query/entity-sort';
-import { ENTITY_PLURALS, type EntityDeclaration } from '../../types/entity-metadata';
+import { ENTITY_PLURALS, TAG_FIELD_KEY, type EntityDeclaration } from '../../types/entity-metadata';
 import { Icon } from '../icons/Icon';
 import { appTip } from './AppHoverTips';
+import { tagGroupCommands } from './EntityTagsEditor';
 import {
   arrangeSidebarItems,
   normalizeSidebarGroupBy,
@@ -25,6 +26,7 @@ import {
   readSidebarViewOrder,
   resolveSidebarSectionOrder,
   SIDEBAR_VIEW_SORT_KEY,
+  sidebarGroupKey,
   sidebarGroupOrderKey,
   withSidebarOrderChoice,
   sidebarCategoryOf,
@@ -60,6 +62,8 @@ import {
 const NO_PROJECTS = (): readonly string[] => [];
 
 type ViewChoice = 'group-by' | 'sort';
+
+const TAG_GROUP_BY = `field:${TAG_FIELD_KEY}` as const;
 
 const choiceStorageKey = (choice: ViewChoice, view: SidebarPinView) => `mandible.sidebar.${choice}:v1:${view}`;
 
@@ -555,7 +559,7 @@ export function useSidebarArrangement<T>(options: ArrangementOptions<T>) {
     onCommit: (ids) => pins.reorder(pinnedIds, ids),
   });
   const projectIds = sidebarRowSections(sections)
-    .flatMap((section) => (section.kind === 'group' && section.projectId !== null ? [section.projectId] : []));
+    .flatMap((section) => (section.kind === 'group' && section.groupBy === 'project' ? [section.value] : []));
   const projectReorder = useSidebarReorder({
     ids: projectIds,
     disabled: !order.ready || options.searching,
@@ -817,17 +821,19 @@ export function SidebarArrangedList<T>({
       ...common,
       presentation: 'category',
       overflow: overflow(`Actions for ${label}`),
-    } : section.projectId === null ? {
+    } : section.groupBy !== 'project' ? {
       ...common,
       presentation: 'nested',
-      overflow: overflow(`Actions for ${label}`),
+      overflow: overflow(`Actions for ${label}`, section.groupBy === TAG_GROUP_BY
+        ? tagGroupCommands(section.value, (into) => fold.carry(section.key, sidebarGroupKey(TAG_GROUP_BY, into)))
+        : []),
     } : (() => {
-      const heading = projectHeading?.(section.projectId, section.label);
+      const heading = projectHeading?.(section.value, section.label);
       return {
         ...common,
         presentation: 'folder',
         leadingIcon: <Icon name="projects" size={13} />,
-        reorder: projectReorder.binding(section.projectId),
+        reorder: projectReorder.binding(section.value),
         ...heading,
         overflow: overflow(heading?.overflow?.label ?? `Project actions for ${section.label}`, heading?.overflow?.commands),
       };

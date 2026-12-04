@@ -476,7 +476,7 @@ export function IssuesView({
 
   const projectLabel = useMemo(() => issueProjectLabels(repos), [repos]);
   const allIssueRows = useMemo(() => buildIssueItems(repos), [repos]);
-  const issueQuery = useEntityQuery(ISSUE_DECLARATION, filter, allIssueRows, projectLabel);
+  const issueQuery = useEntityQuery(ISSUE_DECLARATION, filter, allIssueRows, projectLabel, setIssueFilter);
   const filterText = issueQuery.filter.text;
 
   const filteredRepos = useMemo(() => {
