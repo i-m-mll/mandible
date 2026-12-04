@@ -65,7 +65,7 @@ function Harness() {
         </AppShellProvider>
       </section>
       <section hidden={route !== 'issue'}><AppShellProvider value={{ ...context, active: route === 'issue' }}>
-        <DetailPaneShell header={<DetailPaneHeader variant="entity" identity={{ ref: '123' }} title="Current issue" />}>Issue content</DetailPaneShell>
+        <DetailPaneShell header={<DetailPaneHeader variant="entity" identity={{ kind: 'issue', id: 'refs/123' }} title="Current issue" />}>Issue content</DetailPaneShell>
       </AppShellProvider></section>
     </AppFrame>
   </>;

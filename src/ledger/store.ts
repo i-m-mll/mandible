@@ -45,6 +45,7 @@ import type {
 } from "./types.js";
 import { LEDGER_STORED_WORKER_STATUSES } from "./types.js";
 import { parseJsonObject } from "../row-coerce.js";
+import { stripTypedRefKind } from "../typed-refs.js";
 
 /**
  * Issue d9e59e8 — `in_progress` is derived from an open or committed work unit,
@@ -1966,7 +1967,7 @@ export class LedgerStore {
    * qualifier that could mean several projects resolves the ref in each.
    */
   resolveIssueRef(ref: string, options: { project_id?: string; allMatches?: boolean } = {}): ResolveIssueRefResult {
-    const trimmed = ref.trim();
+    const trimmed = stripTypedRefKind("issue", ref);
     if (!trimmed) {
       return { ok: false, error: "not_found" };
     }

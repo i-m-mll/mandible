@@ -1455,7 +1455,7 @@ function RequestDetail({
       header={(
         <DetailPaneHeader
           variant="entity"
-          identity={{ ref: `request:${shortRef}`, link: { entity: 'request', ref: shortRef } }}
+          identity={{ kind: 'request', id: shortRef, link: { entity: 'request', ref: shortRef } }}
           state={{ entry: statusEntry, tip: getStatusTip(request), open: successor }}
           versions={revisionVersions}
           menu={{ commands: menuCommands, metadata: menuMetadata }}

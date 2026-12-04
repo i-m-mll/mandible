@@ -229,7 +229,7 @@ export function BriefingGroupDetail({
       header={(
         <DetailPaneHeader
           variant="entity"
-          identity={{ ref: shortIdentityRef(group.id) }}
+          identity={{ kind: 'briefing-group', id: group.id }}
           icon={<Icon name="briefingBundleExpanded" />}
           title={<span {...appTip(group.name)}>{group.name}</span>}
           menu={{ metadata: [
