@@ -8,7 +8,8 @@ import { verifyReviewSubmission } from "../src/feedback/review-attestation.js";
 import { ensureRequestReviewRound, readRequestReview, requestReviewRound } from "../src/feedback/request-review.js";
 import { commitReviewSubmission, prepareReviewSubmission } from "../src/feedback/review-store.js";
 import type { RequestLifecycleActor, MandibleRequest } from "../src/types.js";
-import { REQUEST_COMMAND_REVIEW, configureSigningCredential, createRequestCheckRepo, createMigratedDb, createNoopHookManager } from "./helpers/request-queue-fixtures.js";
+import { REQUEST_COMMAND_REVIEW, configureSigningCredential, createRequestCheckRepo, createMigratedDb } from "./helpers/request-queue-fixtures.js";
+import { createNoopHookManager } from "./helpers/noop-hook-manager.js";
 import { fixtureOperatorSigning, operatorCaller, SoftwareOperatorSigner } from "./helpers/operator-signing-fixtures.js";
 import type { SignOutcome, SignRequest } from "../src/operator-signing/signer.js";
 

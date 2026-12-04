@@ -15,18 +15,8 @@ import path from "node:path";
 import { describe, expect, it } from "vitest";
 import { RequestQueue } from "../src/request-queue.js";
 import type { Db } from "../src/db.js";
-import {
-  advanceMainViaAuthorizedMerge,
-  approveFixtureRequest,
-  commitOnBranch,
-  configureSigningCredential,
-  createRequestCheckRepo,
-  createMigratedDb,
-  createNoopHookManager,
-  git,
-  registerWorkRepo,
-  writeFile,
-} from "./helpers/request-queue-fixtures.js";
+import { advanceMainViaAuthorizedMerge, approveFixtureRequest, commitOnBranch, configureSigningCredential, createRequestCheckRepo, createMigratedDb, git, registerWorkRepo, writeFile } from "./helpers/request-queue-fixtures.js";
+import { createNoopHookManager } from "./helpers/noop-hook-manager.js";
 
 function directCommit(repo: string, file: string, message: string, sign: "operator" | "none" | string): string {
   writeFile(repo, file, `${message}\n`);

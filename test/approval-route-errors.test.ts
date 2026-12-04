@@ -10,7 +10,7 @@ import { inlineLedgerReader } from "../src/ledger-reads/index.js";
 import { openOperationalLogStore } from "../src/operational-log-db.js";
 import { registerRequestRoutes } from "../src/routes/request.js";
 import { setupOperator } from "../src/users/store.js";
-import { createNoopHookManager } from "./helpers/request-queue-fixtures.js";
+import { createNoopHookManager } from "./helpers/noop-hook-manager.js";
 import { authenticatedTestRouter } from "./helpers/authenticated-router.js";
 import { migratedFileDb } from "./helpers/ledger-fixtures.js";
 

@@ -1,7 +1,8 @@
 import { withRequestOrigin } from "../src/request-origin.js";
 import { inlineLedgerReader } from "../src/ledger-reads/index.js";
 import { REQUEST_COMMAND_REVIEW, REQUEST_MERGE_REVIEW } from "./helpers/request-queue-fixtures.js";
-import { approvePausedFixtureRequest, completeFixturePublication, seedHistoricalRequestCompletion, createRequestCheckRepo, createNoopHookManager, commitOnBranch, git, registerWorkRepo } from "./helpers/request-queue-fixtures.js";
+import { approvePausedFixtureRequest, completeFixturePublication, seedHistoricalRequestCompletion, createRequestCheckRepo, commitOnBranch, git, registerWorkRepo } from "./helpers/request-queue-fixtures.js";
+import { createNoopHookManager } from "./helpers/noop-hook-manager.js";
 
 import fs from "node:fs";
 

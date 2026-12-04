@@ -16,10 +16,8 @@ import { requestSnapshot } from "../src/request-snapshot.js";
 import type { RequestLifecycleActor, RequestActionInput, RequestInput } from "../src/types.js";
 import { getOperator, setupOperator } from "../src/users/store.js";
 import { authenticatedTestRouter } from "./helpers/authenticated-router.js";
-import {
-  REQUEST_MERGE_REVIEW, approveFixtureRequest, awaitFixtureResolution, commitOnBranch, createRequestCheckRepo, createNoopHookManager,
-  createLedgerProject, createMigratedDb, git, publishFixtureExecution, recordPassingCandidateAcceptance, registerWorkRepo, waitForStatus,
-} from "./helpers/request-queue-fixtures.js";
+import { REQUEST_MERGE_REVIEW, approveFixtureRequest, awaitFixtureResolution, commitOnBranch, createRequestCheckRepo, createLedgerProject, createMigratedDb, git, publishFixtureExecution, recordPassingCandidateAcceptance, registerWorkRepo, waitForStatus } from "./helpers/request-queue-fixtures.js";
+import { createNoopHookManager } from "./helpers/noop-hook-manager.js";
 import { fixtureOperatorSigning, operatorCaller } from "./helpers/operator-signing-fixtures.js";
 import { createLedgerIssue, SYSTEM_ACTOR } from "./helpers/ledger-fixtures.js";
 import { linkRequestToLedgerIssue } from "../src/ledger/operational-links.js";

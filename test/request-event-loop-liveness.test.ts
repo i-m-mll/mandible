@@ -11,11 +11,8 @@ import type { MandibleRequest } from '../src/types.js';
 import { addCredential, getOperator } from '../src/users/store.js';
 import { authenticatedTestRouter } from './helpers/authenticated-router.js';
 import { MAIN_CLI_INSTANCE_RESPONSE } from './helpers/cli-instance-response.js';
-import {
-  REQUEST_COMMAND_REVIEW, REQUEST_MERGE_REVIEW, approveFixtureRequest, commitOnBranch,
-  configureSigningCredential, createRequestCheckRepo, createLedgerProject, createMigratedDb,
-  createNoopHookManager, git, registerWorkRepo, waitForStatus,
-} from './helpers/request-queue-fixtures.js';
+import { REQUEST_COMMAND_REVIEW, REQUEST_MERGE_REVIEW, approveFixtureRequest, commitOnBranch, configureSigningCredential, createRequestCheckRepo, createLedgerProject, createMigratedDb, git, registerWorkRepo, waitForStatus } from './helpers/request-queue-fixtures.js';
+import { createNoopHookManager } from './helpers/noop-hook-manager.js';
 import { STATE_DEADLINE_MS } from './helpers/wait-until.js';
 
 function barrier<T>() {

@@ -22,7 +22,8 @@ import { addCredential } from "../src/users/store.js";
 import { MERGE_CHANGE_MESSAGE } from "./helpers/request-delivery-fixtures.js";
 import { authenticatedTestRouter } from "./helpers/authenticated-router.js";
 import { createLedgerIssue as createSharedLedgerIssue, createMigratedDb as createSharedMigratedDb } from "./helpers/ledger-fixtures.js";
-import { advanceMainViaAuthorizedMerge, commitOnBranch, configureSigningCredential, createRequestCheckRepo, createMigratedDb, createNoopHookManager, createQueue, executionEvidenceChain, git, registerWorkRepo, uniqueMissingPath, waitForStatus, writeFile } from "./helpers/request-queue-fixtures.js";
+import { advanceMainViaAuthorizedMerge, commitOnBranch, configureSigningCredential, createRequestCheckRepo, createMigratedDb, createQueue, executionEvidenceChain, git, registerWorkRepo, uniqueMissingPath, waitForStatus, writeFile } from "./helpers/request-queue-fixtures.js";
+import { createNoopHookManager } from "./helpers/noop-hook-manager.js";
 import { approveAsFixtureOperator, fixtureOperatorSigning, operatorCaller, SoftwareOperatorSigner } from "./helpers/operator-signing-fixtures.js";
 
 function createMigratedDbWithAgent() {

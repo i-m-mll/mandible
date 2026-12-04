@@ -11,7 +11,8 @@ import { registerRequestRoutes } from "../src/routes/request.js";
 import { PRODUCTION_EFFECTS } from "../src/security/effect-policy.js";
 import { Router, type RequestLike, type ResolvedClientIdentity } from "../src/server.js";
 import { createUser, getOperator } from "../src/users/store.js";
-import { REQUEST_COMMAND_REVIEW, createLedgerIssue, createLedgerProject, createMigratedDb, createNoopHookManager } from "./helpers/request-queue-fixtures.js";
+import { REQUEST_COMMAND_REVIEW, createLedgerIssue, createLedgerProject, createMigratedDb } from "./helpers/request-queue-fixtures.js";
+import { createNoopHookManager } from "./helpers/noop-hook-manager.js";
 
 const HOLDER = { provider: "claude" as const, agent_id: "holder", session_id: "holder" };
 const HOLDER_REF = "agent:claude:holder:holder";

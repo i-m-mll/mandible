@@ -548,13 +548,25 @@ type ReviewFreezeInput = ReviewDecisionInput & {
   expected_revision: number; expected_custody_generation: number; draft_snapshot?: ReviewDraftStamp[];
 };
 
+/**
+ * The hook manager methods the queue calls. Fakes implement this type, so a
+ * method the queue starts calling is a type error in every fake that lacks it.
+ */
+export type RequestQueueHooks = Pick<RequestHookManager,
+  | "admittedDrainIdentity" | "configuredApprovalHooks" | "convergence" | "executeHooks" | "getRun" | "grantRetry"
+  | "listRequestIdsWithRunnableHooks" | "listRuns" | "pendingRuntimeCleanups" | "planRuns" | "prepareRuntimePublication"
+  | "publicationBlocker" | "reclaimAllInterruptedRuns" | "reconcileRuntimeHandoffs" | "reconcileRuntimeRetirement"
+  | "recordFailureAlert" | "resolveAlert" | "retireFailedRuntimeHandoff" | "runPending" | "runtimeDeliveryUnsettled"
+  | "runtimeHandoffLock" | "runtimeHandoffOwnsRequest" | "runtimeReceiptAccepted" | "runtimeVerificationStatus"
+  | "selfUpdatesRuntime" | "verifyCurrentRuntimeHandoff">;
+
 export interface RequestQueueOptions {
   db?: InstanceType<typeof SqliteDatabase>;
   now?: () => number;
   ttlMs?: number;
   broadcast?: (event: SseEvent) => void;
   executor?: typeof executeRequestCommand;
-  hookManager?: RequestHookManager;
+  hookManager?: RequestQueueHooks;
   // Issue 93d978e — override the abandoned-work-unit merge-scan retention
   // window (default 30 days) so tests can exercise the retirement sweep.
   workUnitAbandonedScanRetentionMs?: number;
@@ -750,7 +762,7 @@ export class RequestQueue {
   private readonly allowExternalEffects: boolean;
   private readonly broadcast: (event: SseEvent) => void;
   private readonly executor: typeof executeRequestCommand;
-  private readonly hookManager: RequestHookManager;
+  private readonly hookManager: RequestQueueHooks;
   readonly notices: NoticeLog | null;
   private readonly uncertainRepoExecutions = new Map<string, string>();
   private disposing: Promise<void> | null = null;
@@ -887,7 +899,6 @@ export class RequestQueue {
 
   /** The requests whose handoff this pass accepted; `unsettled` reconciles only handoffs in flight. */
   private async reconcileRuntimeHandoffs(scope: RuntimeHandoffReconcileScope = "all"): Promise<string[]> {
-    if (typeof this.hookManager.reconcileRuntimeHandoffs !== "function") return [];
     try {
       const ids = await this.hookManager.reconcileRuntimeHandoffs(
         async (binding, proof) => (await this.adoptRuntimePublication(binding, proof)),
@@ -936,7 +947,6 @@ export class RequestQueue {
   private lastRuntimeVerificationStatus: ReturnType<RequestHookManager['runtimeVerificationStatus']> = null;
 
   private publishRuntimeVerificationChanges(): void {
-    if (typeof this.hookManager.runtimeVerificationStatus !== 'function') return;
     const current = this.hookManager.runtimeVerificationStatus();
     const previous = this.lastRuntimeVerificationStatus;
     if (JSON.stringify(current) === JSON.stringify(previous)) return;
@@ -1433,7 +1443,7 @@ export class RequestQueue {
 
   /** A hook that failed with attempts left runs again on the retry schedule. */
   private scheduleHookRetry(requestId: string): void {
-    const failures = Math.max(0, ...(this.hookManager.listRuns?.(requestId) ?? [])
+    const failures = Math.max(0, ...(this.hookManager.listRuns(requestId) ?? [])
       .filter(run => run.state === "pending" && !run.runtime_delivery && run.attempts > 0 && run.attempts < run.max_attempts)
       .map(run => run.attempts));
     if (failures > 0) this.scheduleRetry(`hooks:${requestId}`, failures, () => void this.convergeWhileIdle());
@@ -1899,8 +1909,8 @@ export class RequestQueue {
     const predecessor = this.getRequestById(owner);
     if (!predecessor || !["approved", "executing", "completed"].includes(predecessor.status)) return "needs_approval";
     try {
-      if (await this.hookManager.runtimeReceiptAccepted?.(owner)) return "released";
-      const run = this.hookManager.getRun?.(owner, MANDIBLE_REBUILD_HOOK_ID);
+      if (await this.hookManager.runtimeReceiptAccepted(owner)) return "released";
+      const run = this.hookManager.getRun(owner, MANDIBLE_REBUILD_HOOK_ID);
       return run?.state === "pending" || run?.state === "running" ? "waiting" : "needs_approval";
     } catch (error) {
       requestLog("warn", "request_restart_queue_receipt_unverified", {
@@ -4405,7 +4415,7 @@ export class RequestQueue {
   }
 
   private frozenApprovalHooks(requestId: string) {
-    return this.hookManager.listRuns?.(requestId)?.map(({ hook_id, command_digest, command, required, position }) => (
+    return this.hookManager.listRuns(requestId).map(({ hook_id, command_digest, command, required, position }) => (
       { hook_id, command_digest, command, required, position }
     )) ?? [];
   }
@@ -7285,7 +7295,7 @@ export class RequestQueue {
   private async settleSupersededGoLive(request: MandibleRequest): Promise<GoLiveSuccession> {
     const recorded = this.convergenceForRequest(request.id).superseded_by;
     if (recorded) return { kind: "superseded", supersession: recorded };
-    const rebuild = this.hookManager.getRun?.(request.id, MANDIBLE_REBUILD_HOOK_ID);
+    const rebuild = this.hookManager.getRun(request.id, MANDIBLE_REBUILD_HOOK_ID);
     if (request.type !== "merge" || request.status !== "completed" || request.exit_code !== 0
       || !rebuild || rebuild.state === "complete" || !this.tableExists("request_go_live_supersessions")) return { kind: "none" };
     const mergeSha = extractSuccessfulMergeCommitSha(request.output);
@@ -7599,7 +7609,7 @@ export class RequestQueue {
   private readonly scheduledConvergenceDrains = new Set<string>();
 
   private hasPlannedRuntimeRebuild(request: Pick<MandibleRequest, "id" | "repo">): boolean {
-    return request.repo === "mandible" && Boolean(this.hookManager.getRun?.(request.id, MANDIBLE_REBUILD_HOOK_ID));
+    return request.repo === "mandible" && Boolean(this.hookManager.getRun(request.id, MANDIBLE_REBUILD_HOOK_ID));
   }
 
   private async afterConvergenceHook(request: MandibleRequest): Promise<RequestConvergence> {
@@ -7612,7 +7622,7 @@ export class RequestQueue {
       if (this.restartAdmissionOwner === request.id && !this.activeConvergenceDrain) {
         // Issue 54a0b88 — a pending rebuild owned by an independent runtime
         // handoff will converge or fail in that handoff; it has not failed.
-        if (convergence.state === "complete" && await this.hookManager.runtimeReceiptAccepted?.(request.id)) {
+        if (convergence.state === "complete" && await this.hookManager.runtimeReceiptAccepted(request.id)) {
           this.reopenRestartAdmission(request.id);
         } else if (convergence.state !== "pending" || !this.hookManager.runtimeHandoffOwnsRequest(request.id)) {
           const run = this.hookManager.getRun(request.id, MANDIBLE_REBUILD_HOOK_ID);

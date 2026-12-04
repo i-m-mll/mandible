@@ -8,10 +8,8 @@ import type { RuntimeHandoffJournal } from "../src/request-hooks.js";
 import { validateRuntimeSource, verifyRuntimeHandoffPublication, freezeRuntimeHandoffPublication, verifyRuntimeHandoffAuthority } from "../src/runtime-handoff-proof.js";
 import { addOrUpdateCheckout } from "../src/ledger/project-registry.js";
 import { getAttributionEvidence } from "../src/users/store.js";
-import {
-  commitOnBranch, configureSigningCredential, tamperLooseGitObject, createRequestCheckRepo, createLedgerIssue,
-  createLedgerProject, createMigratedDb, createNoopHookManager, git, recordPassingCandidateAcceptance, registerWorkRepo, waitForStatus,
-} from "./helpers/request-queue-fixtures.js";
+import { commitOnBranch, configureSigningCredential, tamperLooseGitObject, createRequestCheckRepo, createLedgerIssue, createLedgerProject, createMigratedDb, git, recordPassingCandidateAcceptance, registerWorkRepo, waitForStatus } from "./helpers/request-queue-fixtures.js";
+import { createNoopHookManager } from "./helpers/noop-hook-manager.js";
 import { publishTestCandidate } from "./helpers/request-delivery-fixtures.js";
 import { runtimeObservationAcceptance } from "../scripts/runtime-observation.mjs";
 import { waitUntil } from "./helpers/wait-until.js";

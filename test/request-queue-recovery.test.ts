@@ -15,9 +15,9 @@ import fs from "node:fs";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
 import { RequestQueue } from "../src/request-queue.js";
-import { RequestHookManager } from "../src/request-hooks.js";
 import type { SseEvent } from "../src/types.js";
-import { commitOnBranch, commitSubmoduleBumpOnBranch, configureSigningCredential, createRequestCheckRepo, createMigratedDb, createNoopHookManager, git, registerWorkRepo, waitForStatus, writeFile } from "./helpers/request-queue-fixtures.js";
+import { commitOnBranch, commitSubmoduleBumpOnBranch, configureSigningCredential, createRequestCheckRepo, createMigratedDb, git, registerWorkRepo, waitForStatus, writeFile } from "./helpers/request-queue-fixtures.js";
+import { createNoopHookManager } from "./helpers/noop-hook-manager.js";
 
 describe("request queue", () => {
   it.each([
@@ -102,7 +102,7 @@ describe("request queue", () => {
                 order.push("recovery-hook-end");
                 return [];
               },
-            } as unknown as RequestHookManager)
+            })
           : createNoopHookManager(),
         executor: async () => {
           order.push("follower-executor");

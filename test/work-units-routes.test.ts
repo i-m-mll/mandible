@@ -23,10 +23,8 @@ import { addGrant } from "../src/permissions/store.js";
 import { createLedgerIssue, migratedMemoryDb } from "./helpers/ledger-fixtures.js";
 import { addCredential, createUser } from "../src/users/store.js";
 import { RequestQueue } from "../src/request-queue.js";
-import {
-  configureSigningCredential, createRequestCheckRepo, createLedgerIssue as createRequestLedgerIssue,
-  createLedgerProject, createMigratedDb, createNoopHookManager,
-} from "./helpers/request-queue-fixtures.js";
+import { configureSigningCredential, createRequestCheckRepo, createLedgerIssue as createRequestLedgerIssue, createLedgerProject, createMigratedDb } from "./helpers/request-queue-fixtures.js";
+import { createNoopHookManager } from "./helpers/noop-hook-manager.js";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";

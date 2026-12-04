@@ -19,16 +19,8 @@ import { createOutcomeReporter } from "../src/notices/report.js";
 import { trashBranch } from "../src/trash-service.js";
 import { withPreview } from "../scripts/preview-discard.mjs";
 import { previewPaths } from "../scripts/preview-custody.mjs";
-import {
-  REQUEST_MERGE_REVIEW,
-  approvePausedFixtureRequest,
-  completeFixturePublication,
-  createRequestCheckRepo,
-  createNoopHookManager,
-  git,
-  registerWorkRepo,
-  writeFile,
-} from "./helpers/request-queue-fixtures.js";
+import { REQUEST_MERGE_REVIEW, approvePausedFixtureRequest, completeFixturePublication, createRequestCheckRepo, git, registerWorkRepo, writeFile } from "./helpers/request-queue-fixtures.js";
+import { createNoopHookManager } from "./helpers/noop-hook-manager.js";
 import { createMigratedDb } from "./helpers/ledger-fixtures.js";
 import { launchPreview } from "./helpers/preview-fixture.js";
 import { expectPrivatePaths } from "./helpers/private-paths.js";

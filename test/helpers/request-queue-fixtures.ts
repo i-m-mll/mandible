@@ -550,17 +550,6 @@ export function createInstalledServiceHookManager(db: Db, options: ConstructorPa
   return new RequestHookManager(db, { serviceDefinitionInspector: createServiceDefinitionInspector(), ...options });
 }
 
-export function createNoopHookManager(): RequestHookManager {
-  return {
-    listRuns: () => [],
-    executeHooks: async () => [],
-    reclaimAllInterruptedRuns: () => 0,
-    selfUpdatesRuntime: () => false,
-    runtimeHandoffLock: () => null,
-    runtimeHandoffOwnsRequest: () => false,
-  } as unknown as RequestHookManager;
-}
-
 export async function waitForStatus(queue: RequestQueue, id: string, status: string) {
   return waitUntil(async () => {
     const request = (await queue.getRequest(id));

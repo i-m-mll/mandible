@@ -7,7 +7,7 @@ import { GENERATED_STORAGE_TASK, GeneratedStorageIncident, type GeneratedStorage
 import { openDaemonIncident } from '../src/operational-incidents.js';
 import { DOMAIN_EVENTS } from '../src/contracts.js';
 import { createMigratedDb } from './helpers/ledger-fixtures.js';
-import { createNoopHookManager } from './helpers/request-queue-fixtures.js';
+import { createNoopHookManager } from './helpers/noop-hook-manager.js';
 import { testRuntimeRoot } from './helpers/runtime-isolation.js';
 
 const storage = 'releases';

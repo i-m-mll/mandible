@@ -22,7 +22,7 @@ import { withLockNamespace } from "../scripts/preview-lock.mjs";
 import { observeProcess } from "../scripts/lifecycle-lock.mjs";
 import { processIdentity } from "../scripts/owned-run.mjs";
 import { runStorageSlice } from "../scripts/storage-pass.mjs";
-import { createNoopHookManager } from "./helpers/request-queue-fixtures.js";
+import { createNoopHookManager } from "./helpers/noop-hook-manager.js";
 import { createMigratedDb } from "./helpers/ledger-fixtures.js";
 import { holdLock } from "./helpers/lock-holder.js";
 import { launchPreview } from "./helpers/preview-fixture.js";
