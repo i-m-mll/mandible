@@ -23,7 +23,7 @@ const OPERATIONAL_LOG_SCHEMA = `
     subsystem       TEXT NOT NULL DEFAULT 'daemon',
     fields_json     TEXT NOT NULL DEFAULT '{}',
     issue_id        TEXT,
-    request_id TEXT,
+    request_id      TEXT,
     artifact_id     TEXT,
     session_id      TEXT,
     repo_id         TEXT
@@ -35,6 +35,7 @@ const OPERATIONAL_LOG_SCHEMA = `
     ON daemon_log(subsystem, ts DESC);
   CREATE INDEX IF NOT EXISTS idx_daemon_log_event
     ON daemon_log(event, ts DESC);
+  DROP INDEX IF EXISTS idx_daemon_log_auth_request;
   CREATE INDEX IF NOT EXISTS idx_daemon_log_issue
     ON daemon_log(issue_id, ts DESC) WHERE issue_id IS NOT NULL;
   CREATE INDEX IF NOT EXISTS idx_daemon_log_request
@@ -93,7 +94,10 @@ export function openOperationalLogStore(
       db.pragma("foreign_keys = ON");
       db.pragma("busy_timeout = 250");
       applyColdStartTuning(db);
-      db.exec(OPERATIONAL_LOG_SCHEMA);
+      db.transaction(() => {
+        renameLegacyRequestColumn(db);
+        db.exec(OPERATIONAL_LOG_SCHEMA);
+      })();
     } else {
       db.pragma("query_only = ON");
     }
@@ -106,6 +110,14 @@ export function openOperationalLogStore(
   } catch (error) {
     db.close();
     throw error;
+  }
+}
+
+/** A store created before the request rename (issue 4501b79) still names the column `auth_request_id`. */
+function renameLegacyRequestColumn(db: Db): void {
+  const columns = db.prepare("SELECT name FROM pragma_table_info('daemon_log')").all() as { name: string }[];
+  if (columns.some(column => column.name === "auth_request_id")) {
+    db.exec("ALTER TABLE daemon_log RENAME COLUMN auth_request_id TO request_id");
   }
 }
 
