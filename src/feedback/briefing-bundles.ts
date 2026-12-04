@@ -15,6 +15,7 @@ import { resolveId } from "../entity-refs.js";
 
 import { resolveProjectRef } from "../ledger/project-registry.js";
 import { withBriefingProjects } from "../ledger/resource-projects.js";
+import { readEntityTags } from "../tags/store.js";
 import { isTrackedBriefingPath, trackedBriefingReader, type TrackedBriefingReader } from "./tracked-briefing-files.js";
 
 export type BriefingBundleViewer = { userId: string; operator: boolean; humanReviewOperator?: boolean; hideTracked?: boolean; retainTrackedReviewRefs?: boolean };
@@ -72,13 +73,14 @@ function visibleLayoutRows(db: Db, bundleId: string, viewer: BriefingBundleViewe
         (b.id IS NOT NULL AND b.archived_at IS NULL AND ${BRIEFING_HAS_ROUND_SQL} AND (? = 1 OR EXISTS (
           SELECT 1 FROM briefing_members m WHERE m.briefing_id = b.id AND m.user_id = ?
         )))) ORDER BY bm.layout_position, bm.subgroup_position`,
-  ).all(bundleId, viewer.operator && !viewer.hideTracked ? 1 : 0, viewer.operator ? 1 : 0, viewer.userId) as Array<BundleMemberRow & Omit<BriefingListEntry, "project_ids">>;
+  ).all(bundleId, viewer.operator && !viewer.hideTracked ? 1 : 0, viewer.operator ? 1 : 0, viewer.userId) as Array<BundleMemberRow & Omit<BriefingListEntry, "project_ids" | "tags">>;
+  const tags = readEntityTags(db, "briefing", rows.flatMap((row) => row.briefing_id === null ? [] : [row.briefing_id]));
   return withBriefingProjects(db, rows).map(({ briefing_id, tracked_project_id, tracked_path,
     layout_position, entry_kind, subgroup_name, subgroup_position, ...briefing }) => ({
     layout_position, entry_kind, subgroup_name, subgroup_position,
     ...(briefing_id === null
       ? { briefing_id, tracked_project_id: tracked_project_id!, tracked_path: tracked_path!, briefing: null }
-      : { briefing_id, tracked_project_id: null, tracked_path: null, briefing }),
+      : { briefing_id, tracked_project_id: null, tracked_path: null, briefing: { ...briefing, tags: tags.get(briefing_id)!.tags } }),
   }));
 }
 

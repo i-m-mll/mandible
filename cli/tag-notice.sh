@@ -18,3 +18,14 @@ mandible_tag_report() {
        end)
   ' >&2
 }
+
+# Report the `tag_writes` of a create response. With --json the response is
+# already the output, so only the notice on stderr remains.
+mandible_report_created_tags() {
+  local response="$1" json="${2:-0}"
+  if (( json )); then
+    printf '%s\n' "$response" | jq '.tag_writes // []' | mandible_tag_report >/dev/null
+  else
+    printf '%s\n' "$response" | jq '.tag_writes // []' | mandible_tag_report
+  fi
+}

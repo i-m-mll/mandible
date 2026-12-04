@@ -14,6 +14,7 @@ set -euo pipefail
 
 API_HELPER="${MANDIBLE_CLI_DIR:-$(cd "$(dirname "$0")" && pwd)}/api.sh"
 source "$API_HELPER"
+source "$(dirname "$API_HELPER")/tag-notice.sh"
 mandible_prepare_syntax_runtime || exit $?
 
 RESET=$'\033[0m'
@@ -111,30 +112,33 @@ ref_kind() {
 }
 
 cmd_create() {
-  local project="" title="" renderer="" description="" json=0
+  local project="" title="" renderer="" description="" json=0 tags_json='[]'
   local binding
-  binding=$(mandible_bind_arguments "space.create" '{"project":{"option":"project"},"title":{"option":"title"},"renderer":{"option":"renderer"},"description":{"option":"description"},"json":{"option":"json","constant":"1"}}' "$@") || return $?
+  binding=$(mandible_bind_arguments "space.create" '{"tags_json":{"option":"tag","array":true,"json":true},"project":{"option":"project"},"title":{"option":"title"},"renderer":{"option":"renderer"},"description":{"option":"description"},"json":{"option":"json","constant":"1"}}' "$@") || return $?
   eval "$binding"
   [[ -n "$project" && -n "$title" ]] || die "Usage: $(mandible_command_syntax space.create)" 2
   require_tools
   local payload response
   payload="$(jq -n --arg project "$project" --arg title "$title" --arg renderer "$renderer" --arg description "$description" \
+    --argjson tags "$tags_json" \
     '{project_id:$project, title:$title}
      + (if $renderer == "" then {} else {default_renderer:$renderer} end)
-     + (if $description == "" then {} else {description:$description} end)')"
+     + (if $description == "" then {} else {description:$description} end)
+     + (if ($tags | length) == 0 then {} else {tags:$tags} end)')"
   response="$(api_post "/api/spaces" "$payload")" || die "${RED}Failed to create space.${RESET}" 1
   emit "$response" "$json" '.space | "\(mandible_display_id) \(.title) renderer:\(.default_renderer)"'
+  mandible_report_created_tags "$response" "$json"
 }
 
 cmd_list() {
-  local project="" json=0
+  local project="" tag="" json=0
   local binding
-  binding=$(mandible_bind_arguments "space.list" '{"project":{"option":"project"},"json":{"option":"json","constant":"1"}}' "$@") || return $?
+  binding=$(mandible_bind_arguments "space.list" '{"project":{"option":"project"},"tag":{"option":"tag"},"json":{"option":"json","constant":"1"}}' "$@") || return $?
   eval "$binding"
   [[ -n "$project" ]] || die "Usage: $(mandible_command_syntax space.list)" 2
   require_tools
   local response
-  response="$(api_get "/api/spaces?project_id=$(urlencode "$project")")" || die "${RED}Failed to list spaces.${RESET}" 1
+  response="$(api_get "/api/spaces?project_id=$(urlencode "$project")${tag:+&tag=$(urlencode "$tag")}")" || die "${RED}Failed to list spaces.${RESET}" 1
   emit "$response" "$json" '.spaces[]? | "\(mandible_display_id) \(.title) renderer:\(.default_renderer)"'
 }
 

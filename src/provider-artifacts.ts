@@ -22,6 +22,7 @@ import {
 import { resolveProjectRef } from "./ledger/project-registry.js";
 import { artifactProjectIds } from "./ledger/resource-projects.js";
 import { LedgerStore } from "./ledger/store.js";
+import { readEntityTags } from "./tags/store.js";
 import { resolveId, resolveIds, shortRefs, type RefResolution } from "./entity-refs.js";
 import { nullableNumber, nullableString, parseJsonOr } from "./row-coerce.js";
 import {
@@ -333,6 +334,8 @@ export interface ArtifactListOptions {
   limit?: number;
   offset?: number;
   summary?: boolean;
+  /** A normalized tag (`tagFilter`): logical artifacts carrying it, or blobs that are versions of one. */
+  tag?: string;
 }
 
 interface ManifestEntityInput {
@@ -3608,6 +3611,11 @@ function listCanonicalArtifactCompatibility(db: Db, options: ArtifactListOptions
       where.push("EXISTS (SELECT 1 FROM artifact_links al WHERE al.blob_id = b.id AND al.target_id = @linkedTargetId)");
     }
   }
+  if (asString(options.tag)) {
+    bindings.tag = options.tag;
+    where.push(`EXISTS (SELECT 1 FROM artifact_version tv JOIN entity_tags et ON et.entity_kind = 'artifact' AND et.entity_id = tv.artifact_id
+      WHERE tv.blob_id = b.id AND et.tag = @tag AND et.deleted_at IS NULL)`);
+  }
   bindings.limit = Math.min(Math.max(options.limit ?? 100, 1), 500);
   bindings.offset = Math.max(options.offset ?? 0, 0);
   const rows = db.prepare(
@@ -3747,6 +3755,10 @@ function listCanonicalArtifactSeriesCompatibility(
     where.push(`EXISTS (SELECT 1 FROM artifact_links al WHERE ${linkScope}
       AND al.target_id = @linkedTargetId)`);
   }
+  if (asString(options.tag)) {
+    bindings.tag = options.tag;
+    where.push("EXISTS (SELECT 1 FROM entity_tags et WHERE et.entity_kind = 'artifact' AND et.entity_id = a.id AND et.tag = @tag AND et.deleted_at IS NULL)");
+  }
   bindings.limit = Math.min(Math.max(options.limit ?? 100, 1), 500);
   bindings.offset = Math.max(options.offset ?? 0, 0);
   const rows = db.prepare(
@@ -3759,6 +3771,7 @@ function listCanonicalArtifactSeriesCompatibility(
       LIMIT @limit OFFSET @offset`,
   ).all(bindings) as Array<{ artifact_id: string; version_id: string | null; blob_id: string | null }>;
   const projects = artifactProjectIds(db, rows.map((row) => row.artifact_id));
+  const tags = readEntityTags(db, "artifact", rows.map((row) => row.artifact_id));
   return rows.map((row) => {
     const logical = getLogicalArtifact(db, row.artifact_id) as ArtifactIdentityRecord;
     const version = row.version_id ? getCanonicalArtifactVersion(db, row.version_id) : null;
@@ -3773,6 +3786,7 @@ function listCanonicalArtifactSeriesCompatibility(
       latest_artifact: latestArtifact,
       links: listArtifactSeriesLinks(db, series.id),
       project_ids: projects.get(row.artifact_id) ?? [],
+      tags: tags.get(row.artifact_id)!.tags,
     };
   });
 }
@@ -5384,6 +5398,11 @@ function artifactDraftId(seriesId: string): string {
 
 function legacySeriesIdFromCanonicalArtifact(artifactId: string): string {
   return artifactId.replace(/^artifact:/i, "artifact-series:");
+}
+
+/** The logical artifact id a series record (`legacySeriesIdFromCanonicalArtifact`) stands for. */
+export function canonicalArtifactIdFromSeriesId(seriesId: string): string {
+  return seriesId.replace(/^artifact-series:/i, "artifact:");
 }
 
 function draftFromRow(db: Db, row: Record<string, unknown>): ArtifactDraftRecord {

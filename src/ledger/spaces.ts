@@ -227,7 +227,7 @@ export function listAllSpaces(db: Db): Space[] {
 }
 
 /** One group of Spaces in the grouped list: a project (with id) or the top-level bucket. */
-export interface SpaceGroup {
+export interface SpaceGroup<S extends Space = Space> {
   /** Owning project id, or `null` for the top-level / global group. */
   project_id: string | null;
   /**
@@ -237,12 +237,12 @@ export interface SpaceGroup {
   project_key: string | null;
   /** Project display name (already disambiguated when colliding), or `null` for the top-level group. */
   project_name: string | null;
-  spaces: Space[];
+  spaces: S[];
 }
 
 /**
- * Grouped Spaces list for the home view (issue 812df41, 6fdd924): every Space
- * across all projects, partitioned into one group per owning project plus a
+ * Grouped Spaces list for the home view (issue 812df41, 6fdd924): `all` (every
+ * Space, from {@link listAllSpaces}, or a filtered subset) partitioned into one group per owning project plus a
  * single top-level group (`project_id: null`). The top-level group sorts FIRST
  * (when non-empty); project groups follow for ONLY projects that own at least
  * one Space (empty projects are suppressed — issue 6fdd924). Within each group,
@@ -252,14 +252,13 @@ export interface SpaceGroup {
  * two distinct project rows share the same `display_name`, their `project_name`
  * is disambiguated by appending `(project_key)` so headings stay distinguishable.
  */
-export function listSpacesGrouped(db: Db): SpaceGroup[] {
-  const all = listAllSpaces(db);
+export function listSpacesGrouped<S extends Space>(db: Db, all: readonly S[]): SpaceGroup<S>[] {
   const projectRows = db
     .prepare("SELECT id, project_key, display_name FROM ledger_projects")
     .all() as Array<{ id: string; project_key: string; display_name: string | null }>;
 
-  const topLevel: Space[] = [];
-  const byProject = new Map<string, Space[]>();
+  const topLevel: S[] = [];
+  const byProject = new Map<string, S[]>();
   // Do NOT pre-populate every project — only emit groups that own at least one Space.
   // (Empty-project headers caused duplicate/empty headings in the sidebar, issue 6fdd924.)
   for (const space of all) {
@@ -289,7 +288,7 @@ export function listSpacesGrouped(db: Db): SpaceGroup[] {
     displayNameCount.set(name, (displayNameCount.get(name) ?? 0) + 1);
   }
 
-  const groups: SpaceGroup[] = [];
+  const groups: SpaceGroup<S>[] = [];
   if (topLevel.length > 0) {
     groups.push({ project_id: null, project_key: null, project_name: null, spaces: topLevel });
   }

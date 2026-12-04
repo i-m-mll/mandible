@@ -5,6 +5,8 @@ import { getSpaceDocument, saveSpaceDocument } from "../spaces/document-store.js
 import * as z from "zod";
 import { documentArtifactImportEffects, documentHistoryImportEffects } from "../security/document-import-effects.js";
 import { getDb, type Db } from "../db.js";
+import { creationTags, detailTags, filterByTag, tagCreated, tagFilter, withTags } from "../tags/entity-payload.js";
+import { tagActor } from "./tags.js";
 import { entityRefs, resolveCommentRef, resolveId, shortRef } from "../entity-refs.js";
 import { authoredReferenceKind, parseIssueRefTarget } from "../ledger/authored-references.js";
 import { batchTagsByIssue } from "../ledger/issue-projection.js";
@@ -35,6 +37,7 @@ import {
   listSpaceEdges,
   listSpaceItems,
   listSpaceOccurrences,
+  listAllSpaces,
   listSpaces,
   listSpacesGrouped,
   listTopLevelSpaces,
@@ -559,16 +562,22 @@ export function registerSpacesRoutes(router: RouteRegistrar): void {
   router.get("/api/spaces", (req, res) => {
     try {
       const db = getDb();
+      const tag = tagFilter(db, req.query.tag);
+      if (!tag.ok) {
+        sendJson(res, 400, tag.error);
+        return;
+      }
+      const tagged = (spaces: Space[]) => filterByTag(withTags(db, "space", spaces), tag.value);
       const projectId = queryString(req, "project_id");
       if (projectId) {
-        sendJson(res, 200, { spaces: listSpaces(db, resolveSpacesProjectFilter(db, projectId)) });
+        sendJson(res, 200, { spaces: tagged(listSpaces(db, resolveSpacesProjectFilter(db, projectId))) });
         return;
       }
       if (queryString(req, "scope") === "top-level") {
-        sendJson(res, 200, { spaces: listTopLevelSpaces(db) });
+        sendJson(res, 200, { spaces: tagged(listTopLevelSpaces(db)) });
         return;
       }
-      const groups = listSpacesGrouped(db);
+      const groups = listSpacesGrouped(db, tagged(listAllSpaces(db)));
       sendJson(res, 200, { groups, spaces: groups.flatMap((group) => group.spaces) });
     } catch (error) {
       handleError(res, error);
@@ -586,17 +595,23 @@ export function registerSpacesRoutes(router: RouteRegistrar): void {
       if (projectId !== null && !projectExists(db, projectId)) {
         throw new HttpError(400, "project not found");
       }
-      const space = createSpace(db, {
-        project_id: projectId,
-        title: requireString(body, "title"),
-        default_renderer: body.default_renderer === undefined
-          ? undefined
-          : requireRenderer(body.default_renderer, "default_renderer"),
-        description: optionalString(body, "description"),
-        metadata: optionalMetadata(body),
-      });
+      const tags = creationTags(db, body.tags);
+      if (!tags.ok) throw new HttpError(400, tags.error.error);
+      const { space, tag_writes } = db.transaction(() => {
+        const space = createSpace(db, {
+          project_id: projectId,
+          title: requireString(body, "title"),
+          default_renderer: body.default_renderer === undefined
+            ? undefined
+            : requireRenderer(body.default_renderer, "default_renderer"),
+          description: optionalString(body, "description"),
+          metadata: optionalMetadata(body),
+        });
+        const target = { kind: "space" as const, id: space.id, project_id: space.project_id };
+        return { space, tag_writes: tagCreated(db, target, tags.value, "mandible", tagActor(db, req)) };
+      })();
       emit(SPACE_EVENTS.SPACE_CREATED, space.id);
-      sendJson(res, 201, { space });
+      sendJson(res, 201, { space: { ...space, ...detailTags(db, "space", space.id) }, tag_writes });
     } catch (error) {
       handleError(res, error);
     }
@@ -612,7 +627,7 @@ export function registerSpacesRoutes(router: RouteRegistrar): void {
       // collections are a superset so existing callers are unaffected.
       const space = loadSpaceOr404(db, req.params.id);
       sendJson(res, 200, {
-        space,
+        space: { ...space, ...detailTags(db, "space", space.id) },
         items: listSpaceItems(db, space.id),
         occurrences: listSpaceOccurrences(db, space.id),
         edges: listSpaceEdges(db, space.id),
@@ -636,7 +651,7 @@ export function registerSpacesRoutes(router: RouteRegistrar): void {
         metadata: optionalMetadata(body),
       });
       emit(SPACE_EVENTS.SPACE_UPDATED, resolved.id);
-      sendJson(res, 200, { space });
+      sendJson(res, 200, { space: space && { ...space, ...detailTags(db, "space", space.id) } });
     } catch (error) {
       handleError(res, error);
     }

@@ -5,6 +5,7 @@ set -euo pipefail
 
 API_HELPER="${MANDIBLE_CLI_DIR:-$(cd "$(dirname "$0")" && pwd)}/api.sh"
 source "$API_HELPER"
+source "$(dirname "$API_HELPER")/tag-notice.sh"
 mandible_prepare_syntax_runtime || exit $?
 
 usage() {
@@ -71,8 +72,9 @@ print_reminder() {
 cmd_create() {
   local project="" message="" idempotency_key="" at="" issue_closed=""
   local request_merge_count="" base_branch="" canonical_message="" json=0
+  local tags_json='[]'
   local binding
-  binding=$(mandible_bind_arguments "reminder.create" '{"project":{"option":"project"},"message":{"option":"message"},"idempotency_key":{"option":"idempotency-key"},"at":{"option":"at"},"issue_closed":{"option":"issue-closed"},"request_merge_count":{"option":"merge-count-gte"},"base_branch":{"option":"base-branch"},"canonical_message":{"option":"canonical-message"},"json":{"option":"json","constant":"1"}}' "$@") || return $?
+  binding=$(mandible_bind_arguments "reminder.create" '{"tags_json":{"option":"tag","array":true,"json":true},"project":{"option":"project"},"message":{"option":"message"},"idempotency_key":{"option":"idempotency-key"},"at":{"option":"at"},"issue_closed":{"option":"issue-closed"},"request_merge_count":{"option":"merge-count-gte"},"base_branch":{"option":"base-branch"},"canonical_message":{"option":"canonical-message"},"json":{"option":"json","constant":"1"}}' "$@") || return $?
   eval "$binding"
 
   [[ -n "$project" ]] || fail "create requires --project"
@@ -111,11 +113,14 @@ cmd_create() {
   payload="$(jq -n \
     --arg schema "mandible-reminder@1" --arg key "$idempotency_key" \
     --arg project "$project" --arg message "$message" --argjson predicate "$predicate" \
-    '{schema:$schema, idempotency_key:$key, project:$project, message:$message, predicate:$predicate}')"
+    --argjson tags "$tags_json" \
+    '{schema:$schema, idempotency_key:$key, project:$project, message:$message, predicate:$predicate}
+     + (if ($tags | length) == 0 then {} else {tags:$tags} end)')"
   response_file="$(api_temp_file)"
   status="$(api_send_capture POST "/api/reminders" "$payload" "$response_file")"
   response="$(read_response "$status" "$response_file")"
   if (( json )); then printf '%s\n' "$response" | jq .; else print_reminder "$response" create; fi
+  mandible_report_created_tags "$response" "$json"
 }
 
 cmd_show() {
@@ -133,9 +138,9 @@ cmd_show() {
 }
 
 cmd_list() {
-  local project="" lifecycle="" json=0
+  local project="" lifecycle="" tag="" json=0
   local binding
-  binding=$(mandible_bind_arguments "reminder.list" '{"project":{"option":"project"},"lifecycle":{"option":"lifecycle"},"json":{"option":"json","constant":"1"}}' "$@") || return $?
+  binding=$(mandible_bind_arguments "reminder.list" '{"project":{"option":"project"},"lifecycle":{"option":"lifecycle"},"tag":{"option":"tag"},"json":{"option":"json","constant":"1"}}' "$@") || return $?
   eval "$binding"
   if [[ -n "$lifecycle" && "$lifecycle" != "armed" && "$lifecycle" != "completed" && "$lifecycle" != "cancelled" ]]; then
     fail "--lifecycle must be armed, completed, or cancelled"
@@ -143,15 +148,12 @@ cmd_list() {
   require_tools
   local response_file status response
   response_file="$(api_temp_file)"
-  if [[ -n "$project" && -n "$lifecycle" ]]; then
-    status="$(api_send_capture GET "/api/reminders?project=$(urlencode "$project")&lifecycle=$(urlencode "$lifecycle")" "" "$response_file")"
-  elif [[ -n "$project" ]]; then
-    status="$(api_send_capture GET "/api/reminders?project=$(urlencode "$project")" "" "$response_file")"
-  elif [[ -n "$lifecycle" ]]; then
-    status="$(api_send_capture GET "/api/reminders?lifecycle=$(urlencode "$lifecycle")" "" "$response_file")"
-  else
-    status="$(api_send_capture GET "/api/reminders" "" "$response_file")"
-  fi
+  local query="" pair key value
+  for pair in "project=$project" "lifecycle=$lifecycle" "tag=$tag"; do
+    key="${pair%%=*}" value="${pair#*=}"
+    [[ -z "$value" ]] || query+="${query:+&}${key}=$(urlencode "$value")"
+  done
+  status="$(api_send_capture GET "/api/reminders${query:+?$query}" "" "$response_file")"
   response="$(read_response "$status" "$response_file")"
   if (( json )); then
     printf '%s\n' "$response" | jq .

@@ -68,6 +68,8 @@ import {
   reconcileBriefingDestinationRoutes,
 } from "../feedback/briefing-composer.js";
 import { entityRefs } from "../entity-refs.js";
+import { creationTags, detailTags, tagCreated, tagFilter } from "../tags/entity-payload.js";
+import { tagActor } from "./tags.js";
 
 function handleError(res: ResponseLike, error: unknown): void {
   if (error instanceof SignedActionRefused) {
@@ -393,18 +395,25 @@ export function registerBriefingConversionRequests(server: RouteRegistrar, db: D
       requireBriefingConversionAccess(db, req);
       const actor = requireAttribution(db, req);
       const identity = requireIdentity(req);
-      const input = req.body as { expected_base_bundle_ref: string; plan_digest: string };
+      const input = req.body as { expected_base_bundle_ref: string; plan_digest: string; tags?: string[] };
+      const tags = creationTags(db, input.tags);
+      if (!tags.ok) {
+        sendJson(res, 400, tags.error);
+        return;
+      }
       const payload = prepareBriefingConversionRequest(db, { groupRef: req.params.groupId,
         expectedBaseRef: input.expected_base_bundle_ref, planDigest: input.plan_digest });
       const request = await queue.submit({ ...payload, requester_evidence_method: actor.evidence_method,
         requester_credential_id: identity.credential_id }, actor.user_id);
-      sendJson(res, 201, { request_id: request.id, lifecycle_revision: queue.lifecycleRevision(request.id) });
+      const tag_writes = tagCreated(db, { kind: "request", id: request.id, project_id: null }, tags.value, "mandible", tagActor(db, req));
+      sendJson(res, 201, { request_id: request.id, lifecycle_revision: queue.lifecycleRevision(request.id), tag_writes });
     } catch (error) { handleError(res, error); }
   }, { operation: { id: "post:/api/briefing-groups/:groupId/tracking-conversion/requests",
     effects: ["ledger:write", "process:external"],
     requestSchema: z.object({
       expected_base_bundle_ref: z.string().trim().min(1),
       plan_digest: z.string().regex(/^[a-f0-9]{64}$/),
+      tags: z.array(z.string()).optional(),
     }).strict(), reportingCategory: "briefing" }, fileRpc: "allow" });
 }
 
@@ -950,7 +959,7 @@ export function registerBriefingRoutes(server: RouteRegistrar, db: Db, reader: L
       const unexpected = Object.keys(requestBody)
         .filter((key) => key !== "artifact_version_ref" && key !== "comparison_base_artifact_version_ref"
           && key !== "target_briefing_ref" && key !== "distinct_reason"
-          && key !== "title" && key !== "description");
+          && key !== "title" && key !== "description" && key !== "tags");
       if (unexpected.length > 0) {
         throw new BriefingStoreError(`request body contains unsupported field '${unexpected[0]}'`);
       }
@@ -973,24 +982,34 @@ export function registerBriefingRoutes(server: RouteRegistrar, db: Db, reader: L
         throw new BriefingStoreError("target_briefing_ref must be a nonblank Briefing ref");
       }
       if (!title) throw new BriefingStoreError("title must be a nonblank string");
-      const result = publishBriefingFromArtifactVersion(db, {
-        title,
-        ...(Object.hasOwn(requestBody, "description") ? { description: requestBody.description } : {}),
-        artifact_version_ref: artifactVersionRef,
-        comparison_base_artifact_version_ref: comparisonBaseArtifactVersionRef,
-        ...(targetBriefingRef ? { target_briefing_ref: targetBriefingRef } : {}),
-        ...(Object.hasOwn(requestBody, "distinct_reason")
-          ? { distinct_reason: requestBody.distinct_reason }
-          : {}),
-        profile: "mandible-briefing.v3",
-        responder_user_ids: [publication.responderUserId],
-        viewer: { userId: publication.responderUserId, operator: publication.operator },
-        creation_provenance: {
-          actor_user_id: publication.publisherUserId,
-          evidence_method: publication.evidenceMethod,
-          credential_id: publication.credentialId,
-        },
-      });
+      const tags = creationTags(db, requestBody.tags);
+      if (!tags.ok) {
+        sendJson(res, 400, tags.error);
+        return;
+      }
+      const { result, tag_writes } = db.transaction(() => {
+        const result = publishBriefingFromArtifactVersion(db, {
+          title,
+          ...(Object.hasOwn(requestBody, "description") ? { description: requestBody.description } : {}),
+          artifact_version_ref: artifactVersionRef,
+          comparison_base_artifact_version_ref: comparisonBaseArtifactVersionRef,
+          ...(targetBriefingRef ? { target_briefing_ref: targetBriefingRef } : {}),
+          ...(Object.hasOwn(requestBody, "distinct_reason")
+            ? { distinct_reason: requestBody.distinct_reason }
+            : {}),
+          profile: "mandible-briefing.v3",
+          responder_user_ids: [publication.responderUserId],
+          viewer: { userId: publication.responderUserId, operator: publication.operator },
+          creation_provenance: {
+            actor_user_id: publication.publisherUserId,
+            evidence_method: publication.evidenceMethod,
+            credential_id: publication.credentialId,
+          },
+        });
+        const tag_writes = result.outcome === "active_candidates" ? [] : tagCreated(
+          db, { kind: "briefing", id: result.briefing_id, project_id: null }, tags.value, "mandible", tagActor(db, req));
+        return { result, tag_writes };
+      })();
       if (result.outcome === "active_candidates") {
         sendJson(res, 409, {
           error: "An active Briefing already owns this logical Artifact",
@@ -1008,7 +1027,7 @@ export function registerBriefingRoutes(server: RouteRegistrar, db: Db, reader: L
           round_id: result.round_id,
         });
       }
-      sendJson(res, result.outcome === "round_reused" ? 200 : 201, result);
+      sendJson(res, result.outcome === "round_reused" ? 200 : 201, { ...result, tag_writes });
     } catch (error) {
       handleError(res, error);
     }
@@ -1075,7 +1094,12 @@ export function registerBriefingRoutes(server: RouteRegistrar, db: Db, reader: L
   server.get("/api/briefings", async (req, res) => {
     try {
       const viewer = briefingReadViewer(db, req);
-      sendJson(res, 200, await reader.run("briefings_list", { viewer }));
+      const tag = tagFilter(db, req.query.tag);
+      if (!tag.ok) {
+        sendJson(res, 400, tag.error);
+        return;
+      }
+      sendJson(res, 200, await reader.run("briefings_list", { viewer, tag: tag.value }));
     } catch (error) {
       handleError(res, error);
     }
@@ -1122,7 +1146,7 @@ export function registerBriefingRoutes(server: RouteRegistrar, db: Db, reader: L
       });
       if (!projection) throw new BriefingStoreError("briefing not found", 404, "not_found");
 
-      sendJson(res, 200, projection);
+      sendJson(res, 200, { ...projection, briefing: { ...projection.briefing, ...detailTags(db, "briefing", briefingId) } });
     } catch (error) {
       handleError(res, error);
     }

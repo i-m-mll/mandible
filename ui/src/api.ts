@@ -31,7 +31,7 @@ export type {
 } from '../../src/repo-scanner';
 import type { RepoBranchLinks } from '../../src/repo-links';
 import type { EntityTags, TagCount, TagWrite } from '../../src/tags/store';
-import type { TagEntity } from '../../src/tags/tag';
+import { isTaggableKind, type InheritedTag, type Tag, type TagEntity, type TaggedDetail, type TaggedRow } from '../../src/tags/tag';
 export type { RepoBranchLinks, RepoLinkedRequest, RepoLinkedIssue, RepoLinkedSession } from '../../src/repo-links';
 import type { EntityKind } from '../../src/app-routes';
 export type { SessionDescendant, SessionSummary } from '../../src/contracts';
@@ -2638,7 +2638,7 @@ export type ArtifactDraftRecord = ContractArtifactDraftRecord;
 export type ArtifactDraftPublishResult = ContractArtifactDraftPublishResult;
 
 type ArtifactVersionHistory = {
-  series: ArtifactSeriesRecord;
+  series: ArtifactSeriesRecord & TaggedDetail;
   versions: ArtifactVersionRecord[];
   links: ArtifactLinkRecord[];
 };
@@ -2779,6 +2779,7 @@ export type ArtifactQueryParams = {
   linked_entity?: string;
   limit?: number;
   summary?: boolean;
+  tag?: string;
 };
 
 export async function getArtifacts(params: ArtifactQueryParams = {}): Promise<ArtifactRecord[]> {
@@ -2975,8 +2976,8 @@ export async function deleteRequestHook(id: string): Promise<void> {
 // renderers consume; request/response envelope types come from `contracts`.
 // ---------------------------------------------------------------------------
 
-export async function listSpaces(projectId: string): Promise<ContractSpace[]> {
-  const payload = await cachedApiGetJson<{ spaces: ContractSpace[] }>(
+export async function listSpaces(projectId: string): Promise<Array<ContractSpace & TaggedRow>> {
+  const payload = await cachedApiGetJson<{ spaces: Array<ContractSpace & TaggedRow> }>(
     `/api/spaces${buildQuery({ project_id: projectId })}`,
   );
   return payload.spaces;
@@ -3019,7 +3020,7 @@ export type CanonicalProject = ProjectPickerItem & {
 };
 
 export type SpaceFactPacket = {
-  space: ContractSpace;
+  space: ContractSpace & TaggedDetail;
   items: ContractSpaceItem[];
   occurrences: ContractSpaceOccurrence[];
   edges: ContractSpaceEdge[];
@@ -3091,7 +3092,7 @@ export async function listCanonicalProjects(read: WarmableRead<CanonicalProject[
 export async function getSpaceFactPacket(spaceId: string, read: { signal?: AbortSignal } = {}): Promise<SpaceFactPacket> {
   const response = await apiGet(`/api/spaces/${encodeURIComponent(spaceId)}`, { signal: read.signal });
   const payload = await parseMaybeJson(response) as {
-    space: ContractSpace;
+    space: ContractSpace & TaggedDetail;
     items?: ContractSpaceItem[];
     occurrences?: ContractSpaceOccurrence[];
     edges?: ContractSpaceEdge[];
@@ -3104,16 +3105,16 @@ export async function getSpaceFactPacket(spaceId: string, read: { signal?: Abort
   };
 }
 
-export async function createSpace(body: CreateSpaceRequest): Promise<ContractSpace> {
+export async function createSpace(body: CreateSpaceRequest): Promise<ContractSpace & TaggedDetail> {
   const response = await apiPost('/api/spaces', body);
-  const payload = (await parseMaybeJson(response)) as { space: ContractSpace };
+  const payload = (await parseMaybeJson(response)) as { space: ContractSpace & TaggedDetail };
   invalidateSpaceCaches(payload.space.id);
   return payload.space;
 }
 
-export async function updateSpace(spaceId: string, body: UpdateSpaceRequest): Promise<ContractSpace> {
+export async function updateSpace(spaceId: string, body: UpdateSpaceRequest): Promise<ContractSpace & TaggedDetail> {
   const response = await apiPatch(`/api/spaces/${encodeURIComponent(spaceId)}`, body);
-  const payload = (await parseMaybeJson(response)) as { space: ContractSpace };
+  const payload = (await parseMaybeJson(response)) as { space: ContractSpace & TaggedDetail };
   await publishSpacePacketUpdate(payload.space.id, (packet) => ({ ...packet, space: payload.space }));
   return payload.space;
 }
@@ -3444,7 +3445,7 @@ export type BriefingProjection = BriefingRoundProjection & {
   rounds: BriefingRoundSummary[];
   submission_overlays: BriefingSubmissionOverlaySummary[];
   selected_submission_overlay: BriefingSubmissionOverlaySummary | null;
-};
+} & TaggedDetail;
 
 type ClientAuthWhoami = {
   authenticated: boolean;
@@ -3960,6 +3961,7 @@ function normalizeBriefingRow(entry: unknown): { briefing: FeedbackCollection } 
     projectIds: Array.isArray(row.project_ids)
       ? row.project_ids.filter((id): id is string => typeof id === 'string')
       : [],
+    tags: briefingStringArray(row.tags) as Tag[],
   } };
 }
 
@@ -4575,7 +4577,25 @@ export function normalizeBriefingProjection(payload: unknown): BriefingProjectio
     rounds,
     submission_overlays: submissionOverlays,
     selected_submission_overlay: selectedSubmissionOverlay,
+    tags: briefingStringArray(briefing.tags) as Tag[],
+    inherited_tags: inheritedTags(briefing.inherited_tags),
   };
+}
+
+/** The inherited tags of a detail payload; malformed entries are dropped. */
+function inheritedTags(value: unknown): InheritedTag[] {
+  if (!Array.isArray(value)) return [];
+  return value.flatMap((entry) => {
+    const row = briefingRecord(entry);
+    const tag = briefingString(row.tag);
+    const from = (Array.isArray(row.from) ? row.from : []).map(briefingRecord)
+      .flatMap((source) => {
+        const kind = briefingString(source.kind);
+        const id = briefingString(source.id);
+        return isTaggableKind(kind) && id ? [{ kind, id }] : [];
+      });
+    return tag && from.length > 0 ? [{ tag: tag as Tag, from }] : [];
+  });
 }
 
 export async function getBriefing(
@@ -5227,7 +5247,7 @@ function normalizeTaskExecutorSummary(value: unknown): TaskExecutorSummary | nul
 function normalizeTaskInventoryItem(value: unknown): TaskInventoryItem | null {
   const row = briefingContractRecord<ContractTaskInventoryView>(value);
   if (row.source_kind === 'mandible') {
-    const reminder = briefingContractRecord<ManagedReminder>(row.reminder);
+    const reminder = briefingContractRecord<MandibleTaskInventoryView['reminder']>(row.reminder);
     const revision = briefingContractRecord<ManagedReminder['revision']>(reminder.revision);
     const payload = briefingContractRecord<ManagedReminder['revision']['payload']>(revision.payload);
     const predicate = briefingRecord(payload.predicate);
@@ -5243,7 +5263,7 @@ function normalizeTaskInventoryItem(value: unknown): TaskInventoryItem | null {
     return {
       source_kind: 'mandible',
       key: briefingOptionalString(row.key) ?? `mandible-reminder:${id}`,
-      reminder: reminder as ManagedReminder,
+      reminder: { ...(reminder as ManagedReminder), tags: briefingStringArray(reminder.tags) as MandibleTaskInventoryView['reminder']['tags'] },
     };
   }
   if (row.source_kind !== 'executor') return null;

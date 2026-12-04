@@ -36,14 +36,14 @@ it("lists top-level Spaces first, then projects by name, omitting projects witho
   seedProject("proj-b", "Beta", "beta");
   seedProject("proj-a", "Alpha", "alpha");
   seedProject("proj-empty", "Empty", "empty");
-  expect(listSpacesGrouped(db)).toEqual([]);
+  expect(listSpacesGrouped(db, listAllSpaces(db))).toEqual([]);
 
   const top1 = createSpace(db, { title: "Top One" });
   const top2 = createSpace(db, { title: "Top Two" });
   const a1 = createSpace(db, { project_id: "proj-a", title: "Alpha Space" });
   const b1 = createSpace(db, { project_id: "proj-b", title: "Beta Space" });
 
-  const groups = listSpacesGrouped(db);
+  const groups = listSpacesGrouped(db, listAllSpaces(db));
   expect(groups.map((g) => g.project_id)).toEqual([null, "proj-a", "proj-b"]);
   expect(groups[0].spaces.map((s) => s.id).sort()).toEqual([top1.id, top2.id].sort());
   expect(groups[1].spaces.map((s) => s.id)).toEqual([a1.id]);
@@ -61,7 +61,7 @@ it("carries each project's key, null when unbackfilled and for the top-level gro
   createSpace(db, { project_id: "proj-a", title: "Space A" });
   createSpace(db, { project_id: "proj-nokey", title: "Space N" });
 
-  expect(listSpacesGrouped(db).map((g) => [g.project_id, g.project_key])).toEqual([
+  expect(listSpacesGrouped(db, listAllSpaces(db)).map((g) => [g.project_id, g.project_key])).toEqual([
     [null, null],
     ["proj-a", "alpha-key"],
     ["proj-nokey", null],
@@ -78,7 +78,7 @@ it("disambiguates colliding display names by key, then id prefix, and never merg
     createSpace(db, { project_id: id, title: `Space ${id}` });
   }
 
-  const groups = listSpacesGrouped(db);
+  const groups = listSpacesGrouped(db, listAllSpaces(db));
   expect(groups.map((g) => g.project_id).sort()).toEqual(
     ["aaaa1111-clash", "bbbb2222-clash", "proj-foo-1", "proj-foo-2", "u1"],
   );

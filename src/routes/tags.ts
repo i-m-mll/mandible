@@ -15,7 +15,8 @@ import {
 import { tagErrorMessage } from "../tags/tag.js";
 import { sendJson } from "./http.js";
 
-function actorFor(db: Db, req: RequestLike): LedgerActorInput {
+/** The actor a tag write through a route records. */
+export function tagActor(db: Db, req: RequestLike): LedgerActorInput {
   return { actor_type: "mandible_user", author_display: "Mandible", attribution: attributionForRequest(db, req) };
 }
 
@@ -63,7 +64,7 @@ export function registerTagRoutes(server: RouteRegistrar, db: Db = getDb()): voi
       sendJson(res, target.error.code === "not_found" ? 404 : 400, { error: tagRefErrorMessage(target.error), code: target.error.code });
       return;
     }
-    const written = setTags(db, target.value, tags, body.present, "mandible", actorFor(db, req));
+    const written = setTags(db, target.value, tags, body.present, "mandible", tagActor(db, req));
     if (!written.ok) {
       const error = written.error;
       sendJson(res, error.code === "inherited" ? 409 : 400, error.code === "inherited"
@@ -85,7 +86,7 @@ export function registerTagRoutes(server: RouteRegistrar, db: Db = getDb()): voi
       sendJson(res, 400, { error: "from and into tags are required", code: "invalid_body" });
       return;
     }
-    const merged = mergeTag(db, body.from, body.into, "mandible", actorFor(db, req));
+    const merged = mergeTag(db, body.from, body.into, "mandible", tagActor(db, req));
     if (!merged.ok) {
       const error = merged.error;
       sendJson(res, 400, error.code === "same_tag"
