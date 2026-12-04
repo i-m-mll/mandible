@@ -20,8 +20,6 @@ import SqliteDatabase from "../src/sqlite.ts";
 import { conversationStructureCachePath } from "../src/conversations/structure-cache-path.ts";
 import { isProtectedIdentitySettingKey } from "../src/settings-key-policy.js";
 import { numericSourceExtent } from "../src/conversations/source-observer.ts";
-import { productionLocalApiSocketPath } from "../src/local-api-socket.ts";
-import { runInstanceId } from "./preview-discard.mjs";
 import { resolveLedgerDbPath } from "../src/db-read.ts";
 import { EVENT_LOOP_STALL_BUDGET_MS, HANDLER_TURN_BUDGET_MS } from "../src/runtime-health-contract.ts";
 import { DEFAULT_TIMELINE_VIEW_STATE } from "../ui/src/types/timeline.ts";
@@ -1303,10 +1301,8 @@ async function main() {
     log(`snapshot of ${sourceDb} in ${Math.round(performance.now() - snapshotStarted)} ms`);
 
     const port = await freePort();
-    // A sweep daemon is not a preview of the cache: its own prefix keeps its socket and outbox out of the previews' residue.
-    const instanceId = runInstanceId("sweep", root);
-    const socket = path.join(path.dirname(productionLocalApiSocketPath()), `${instanceId}.sock`);
-    const env = previewInstanceEnv({ port, dbCopy, sourceDb, pidFile: path.join(root, "mandible.pid"), generation: revision, instanceId, socket }) as Record<string, string>;
+    // The socket, and the outbox beside it, live in the root, so the scratch class removes them with it.
+    const env = previewInstanceEnv({ port, dbCopy, sourceDb, pidFile: path.join(root, "mandible.pid"), generation: revision, socket: path.join(root, "api.sock") }) as Record<string, string>;
     env.MANDIBLE_CLIENT_AUTH_DIR = path.join(root, "preview-authority", "client-auth");
     const run: Run = {
       root, dbCopy, sourceDb, revision, env,

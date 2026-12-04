@@ -1376,7 +1376,7 @@ export class RequestQueue {
     const binding = { home: getMandibleHome(), db: this.db.name };
     const refusal = previewLedgerRefusal({ base: previews, home: binding.home, ledger: binding.db });
     if (refusal) requestLog('warn', 'preview_retention_disabled', { subsystem: 'request', reason: refusal });
-    const runSlice = generatedStorageSliceRunner({ ...binding, cache, previews: refusal === null });
+    const runSlice = generatedStorageSliceRunner({ ...binding, cache, daemonPass: refusal === null });
     return new GeneratedStorageMaintenance(runSlice, pass => {
       if (pass.rows.some(({ storage, action }) => storage === 'previews' && action === 'discard')) void this.removeBranches('discarded-preview');
       const found = incident.observe(pass);

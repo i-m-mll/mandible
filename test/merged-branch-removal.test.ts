@@ -46,7 +46,7 @@ vi.mock("../src/trash-service.js", async (actual) => {
 vi.mock("../src/generated-storage.js", async (actual) => {
   const module = await actual<typeof import("../src/generated-storage.js")>();
   const generatedStorageSliceRunner: typeof module.generatedStorageSliceRunner = options =>
-    module.generatedStorageSliceRunner({ ...options, cache: path.dirname(process.env.MANDIBLE_PREVIEW_BASE_DIR!), previews: true });
+    module.generatedStorageSliceRunner({ ...options, cache: path.dirname(process.env.MANDIBLE_PREVIEW_BASE_DIR!), daemonPass: true });
   return { ...module, generatedStorageSliceRunner };
 });
 

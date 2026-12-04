@@ -2,7 +2,7 @@
 import fs from "node:fs";
 import { createOwnedRun, saveOwnedMetadata, ownedRunIdentityMatches, ownedRunHandle } from "./owned-run.mjs";
 import { matchProcess, observeProcess } from './lifecycle-lock.mjs';
-import { previewPaths, verifyPreviewConsumerStopped } from "./preview-custody.mjs";
+import { assertPreviewHomePair, previewBaseDir, previewPaths, verifyPreviewConsumerStopped } from "./preview-custody.mjs";
 import { withPreviewLock } from './preview-lock.mjs';
 import { previewHost, previewRegistration, reconcilePreviewRegistration, claimPreviewRegistration } from './preview-registration.mjs';
 import { retainFromLedger } from './preview-retention.mjs';
@@ -103,6 +103,7 @@ async function runCli() {
 
 export async function main(options) {
   assertOrdinaryPreviewLifecycleAllowed();
+  assertPreviewHomePair({ base: previewBaseDir(), home: mandibleHome() });
   const cwd = options.cwd ?? process.cwd();
   const selected = selectPreviewBranch(git(["rev-parse", "--show-toplevel"], { cwd }).stdout.trim(), options).branch;
   const root = previewPaths(selected).root;
@@ -1362,7 +1363,7 @@ function previewIsolationEnv(previewRoot, sourceDb) {
 export function previewInstanceEnv(details) {
   const installationId = readInstallationId();
   const root = path.dirname(details.dbCopy);
-  const instanceId = details.instanceId ?? previewInstanceId(root);
+  const instanceId = previewInstanceId(root);
   return {
     MANDIBLE_PORT: String(details.port),
     MANDIBLE_DB: details.dbCopy,

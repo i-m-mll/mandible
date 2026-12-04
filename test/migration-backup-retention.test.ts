@@ -67,11 +67,15 @@ describe('automatic pre-migration backups', () => {
     expect(fs.existsSync(expired)).toBe(true);
   });
 
-  it('are covered by the generated-storage pass for the ledger it is given', async () => {
+  it('are removed only by the daemon\'s pass for the ledger it is given, never by acceptance\'s', async () => {
     const { db, options, directory } = backups();
     const expired = write(migrationBackupFile(directory, 'request-row-values', new Date(Date.now() - 8 * DAY)));
     const kept = write(migrationBackupFile(directory, 'request-row-values', new Date(Date.now() - 6 * DAY)));
-    for (let cursor; cursor !== null;) ({ cursor } = await generatedStorage({ ...options, db, apply: true, cursor } as any));
-    expect([fs.existsSync(expired), fs.existsSync(kept)]).toEqual([false, true]);
+    const pass = async (daemonPass: boolean) => {
+      for (let cursor; cursor !== null;) ({ cursor } = await generatedStorage({ ...options, db, apply: true, daemonPass, cursor } as any));
+      return [fs.existsSync(expired), fs.existsSync(kept)];
+    };
+    expect(await pass(false)).toEqual([true, true]);
+    expect(await pass(true)).toEqual([false, true]);
   });
 });

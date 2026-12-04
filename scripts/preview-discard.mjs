@@ -41,13 +41,8 @@ function previewEntry(root, base) {
   return path.join(base, path.basename(resolved));
 }
 
-/** The instance ID of a daemon run from `root`. `prefix` says what owns the run: `preview` is the previews cache's alone. */
-export function runInstanceId(prefix, root) {
-  return `${prefix}-${createHash("sha256").update(root).digest("hex").slice(0, 16)}`;
-}
-
 export function previewInstanceId(root) {
-  return runInstanceId('preview', root);
+  return `preview-${createHash("sha256").update(root).digest("hex").slice(0, 16)}`;
 }
 
 /** Where the preview at `root` keeps state outside its root and the gateway's registry. All of it follows from the root. */
@@ -125,13 +120,14 @@ export async function withPreview(root, operation, { deadOwnerGraceMs, base = pr
 }
 
 /**
- * What a root that no longer exists left outside the gateway: its authority,
- * socket and outbox, as paths that exist. Its registration, binding and
- * certificate are the residue storage class's, which removes them all with one
- * gateway reload.
+ * What a root that no longer exists left in the Mandible home under its name:
+ * its authority, when it exists. Everything keyed by its instance ID, its
+ * socket and outbox included, is the residue storage class's, which keeps a
+ * socket that something listens on.
  */
 export function previewResidue(entry, home = mandibleHome()) {
-  return Object.values(previewOutsidePaths({ root: entry, home })).filter(target => fs.lstatSync(target, { throwIfNoEntry: false }));
+  const { authority } = previewOutsidePaths({ root: entry, home });
+  return fs.lstatSync(authority, { throwIfNoEntry: false }) ? [authority] : [];
 }
 
 /** Remove `previewResidue` of an absent root, under its lock. Returns the paths removed. */

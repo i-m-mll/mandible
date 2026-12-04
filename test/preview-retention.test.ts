@@ -18,6 +18,7 @@ import { main as launch } from "../scripts/iab-preview.mjs";
 import { findMissingWorktrees, previewBaseDir, previewLedgerRefusal, previewPaths } from "../scripts/preview-custody.mjs";
 import { inspectPreview, previewInstanceId, previewOutsidePaths } from "../scripts/preview-discard.mjs";
 import { previewResidueStorage, previewRetention, previewStorage, reconcilePreview, retainPreview } from "../scripts/preview-retention.mjs";
+import { withLockNamespace } from "../scripts/preview-lock.mjs";
 import { observeProcess } from "../scripts/lifecycle-lock.mjs";
 import { processIdentity } from "../scripts/owned-run.mjs";
 import { runStorageSlice } from "../scripts/storage-pass.mjs";
@@ -170,7 +171,7 @@ describe("a storage slice", () => {
       return (rows as Array<{ storage: string; action: string }>).filter(({ storage }) => storage === "previews").map(({ action }) => action);
     };
     expect([await slice(), fs.existsSync(root("debris"))]).toEqual([[], true]);
-    expect([await slice({ previews: true }), fs.existsSync(root("debris"))]).toEqual([["discard"], false]);
+    expect([await slice({ daemonPass: true }), fs.existsSync(root("debris"))]).toEqual([["discard"], false]);
   });
 });
 
@@ -252,6 +253,19 @@ describe("a discard", () => {
     expect([at.preview.running(), at.registrations()]).toEqual([true, 1]);
   });
 
+  it("that finds the lock-namespace guard held when it retires its lock files returns its result and leaves them to the next operation", async () => {
+    const at = await registered("retire");
+    let holder: Awaited<ReturnType<typeof holdLock>> | null = null;
+    const reloadGateway = async () => { holder = await holdLock({ file: path.join(at.cache, ".lock-namespace") }); };
+    const lock = path.join(at.cache, ".preview.lock.process");
+    try {
+      const row = await reconcilePreview(at.preview.root, () => ({ keep: false }), { base: at.cache, home: at.home, reloadGateway });
+      expect([row.action, fs.existsSync(at.preview.root), fs.existsSync(lock)]).toEqual(["discard", false, true]);
+    } finally { await holder?.release(); }
+    expect(await at.pass()).toEqual([]);
+    expect(fs.existsSync(lock)).toBe(false);
+  });
+
   it("killed after its registration is removed, is finished by the next pass though its daemon still runs", async () => {
     const at = await registered("killed");
     const script = pathToFileURL(path.resolve("scripts/preview-retention.mjs")).href;
@@ -273,22 +287,33 @@ describe("a discard", () => {
 });
 
 describe("state a preview keeps outside the cache", () => {
-  let user: string;
-  beforeEach(() => {
-    // A short home: a socket path may not exceed 104 bytes.
-    user = fs.realpathSync(fs.mkdtempSync(path.join("/tmp", "mr-")));
-    vi.stubEnv("HOME", user);
+  const users: string[] = [];
+  const ledgers: Db[] = [];
+  afterEach(() => {
+    for (const ledger of ledgers.splice(0)) ledger.close();
+    for (const user of users.splice(0)) fs.rmSync(user, { recursive: true, force: true });
   });
-  afterEach(() => { fs.rmSync(user, { recursive: true, force: true }); });
 
   /**
-   * A private installation whose gateway serves its registrations, and what is
-   * kept outside the cache for `name`: authority, socket, outbox, binding,
+   * A private user whose default cache and default Mandible home are an
+   * installation whose gateway serves its registrations, and what is kept
+   * outside the cache for a name: authority, socket, outbox, binding,
    * certificate directory and registration.
    */
-  function outside(name = "installation") {
-    const at = installation(name);
-    const { authorityDir, storageRoot } = localCaPaths(at.home);
+  function outside() {
+    // A short home: a socket path may not exceed 104 bytes.
+    const user = fs.realpathSync(fs.mkdtempSync(path.join("/tmp", "mr-")));
+    users.push(user);
+    vi.stubEnv("HOME", user);
+    vi.stubEnv("MANDIBLE_HOME", undefined);
+    const home = path.join(user, ".mandible");
+    const cache = previewBaseDir();
+    fs.mkdirSync(home, { recursive: true });
+    fs.mkdirSync(cache, { recursive: true });
+    const ledger = createMigratedDb({ path: path.join(home, "mandible.db") });
+    ledgers.push(ledger);
+    expectPrivatePaths(ledger.name, user);
+    const { authorityDir, storageRoot } = localCaPaths(home);
     fs.mkdirSync(path.join(authorityDir, "preview-bindings"), { recursive: true });
     const sessions = new SqliteDatabase(path.join(authorityDir, "sessions.db"));
     sessions.exec(`CREATE TABLE instance_registrations (instance_id TEXT PRIMARY KEY, installation_id TEXT, role TEXT, public_origin TEXT,
@@ -300,20 +325,21 @@ describe("state a preview keeps outside the cache", () => {
       try { return reader.prepare("SELECT instance_id FROM instance_registrations").all().map(({ instance_id }: { instance_id: string }) => instance_id).sort(); }
       finally { reader.close(); }
     };
+    const gateway = { reloads: 0 };
     let served: string[] = [];
-    const reloadGateway = async () => { at.gateway.reloads++; served = registrations(); };
-    const storage = previewStorage(at.cache, { home: at.home, db, apply: true, reloadGateway });
-    const residue = previewResidueStorage(at.cache, { home: at.home, apply: true, reloadGateway });
+    const reloadGateway = async () => { gateway.reloads++; served = registrations(); };
+    const storage = previewStorage(cache, { home, db: ledger, apply: true, reloadGateway });
+    const residue = previewResidueStorage(cache, { home, apply: true, reloadGateway });
     const sweep = async () => (await runStorageSlice([storage, residue])).rows as Array<{ storage: string; key: string; action: string; reason?: string }>;
     const local = path.join(user, ".cache", "mandible", "local-api");
     fs.mkdirSync(path.join(local, "production.execution-outbox"), { recursive: true });
     fs.writeFileSync(path.join(local, "production.sock"), "");
     for (const host of ["app.mandible.localhost", "../../pki/authorities/local"]) fs.mkdirSync(path.join(storageRoot, "certificates", "local", host), { recursive: true });
+    const root = (name: string) => path.join(cache, name);
     /** Everything kept outside the cache for `name`, created. */
     const create = (name: string) => {
-      const root = at.root(name);
-      const instance = previewInstanceId(root);
-      const paths = previewOutsidePaths({ root, home: at.home });
+      const instance = previewInstanceId(root(name));
+      const paths = previewOutsidePaths({ root: root(name), home });
       const files = { ...paths, binding: path.join(authorityDir, "preview-bindings", `${instance}.json`),
         certificate: path.join(storageRoot, "certificates", "local", `${instance}.mandible.localhost`) };
       for (const directory of [paths.authority, paths.outbox, files.certificate]) fs.mkdirSync(directory, { recursive: true });
@@ -322,7 +348,7 @@ describe("state a preview keeps outside the cache", () => {
       const writer = new SqliteDatabase(path.join(authorityDir, "sessions.db"));
       writer.prepare("INSERT INTO instance_registrations (instance_id, role) VALUES (?, 'preview')").run(instance);
       writer.close();
-      return { instance, present: () => Object.fromEntries([...Object.entries(files).map(([key, file]) => [key, fs.existsSync(file)]),
+      return { instance, paths, present: () => Object.fromEntries([...Object.entries(files).map(([key, file]) => [key, fs.existsSync(file)]),
         ["registration", registrations().includes(instance)]]) };
     };
     const kept = { authority: true, socket: true, outbox: true, binding: true, certificate: true, registration: true };
@@ -330,12 +356,18 @@ describe("state a preview keeps outside the cache", () => {
     const untouched = () => [fs.existsSync(path.join(local, "production.sock")), fs.existsSync(path.join(local, "production.execution-outbox")),
       fs.existsSync(path.join(storageRoot, "certificates", "local", "app.mandible.localhost")), fs.existsSync(path.join(storageRoot, "pki", "authorities", "local")),
       registrations().includes("production")];
-    return { ...at, sweep, create, kept, gone, untouched, local, served: () => served, gatewayLock: path.join(authorityDir, "gateway") };
+    return { user, home, cache, root, gateway, sweep, create, kept, gone, untouched, local, registrations, served: () => served, gatewayLock: path.join(authorityDir, "gateway") };
+  }
+
+  /** A server listening on `socket` until `close`, which leaves a stale socket file as a crashed daemon does. */
+  async function listen(socket: string) {
+    const server = net.createServer();
+    await new Promise<void>(resolve => server.listen(socket, resolve));
+    return { close: async () => { await new Promise(resolve => server.close(resolve)); fs.writeFileSync(socket, ""); } };
   }
 
   it("of a name with no root is removed in one pass with one gateway reload, and that of a preview that exists and of production stays", async () => {
     const at = outside();
-    expectPrivatePaths(path.join(base, "ledger.db"), base, user);
     const worktree = checkout("repo");
     const existing = await launchPreview({ root: at.root("existing"), branch: "feature/existing", worktree, idleMs: MINUTE });
     const own = at.create("existing");
@@ -363,31 +395,56 @@ describe("state a preview keeps outside the cache", () => {
     expect(launching.present()).toEqual(at.gone);
   });
 
-  it("is left as it is, as busy, while the lock-namespace guard or the gateway lock is held", async () => {
+  it("is left as it is, as busy, while the lock-namespace guard is held, and only the gateway's while the gateway lock is", async () => {
     for (const lock of ["namespace", "gateway"]) {
-      const at = outside(lock);
+      const at = outside();
       const orphan = at.create("gone");
-      fs.rmSync(previewOutsidePaths({ root: at.root("gone"), home: at.home }).authority, { recursive: true });
+      fs.rmSync(orphan.paths.authority, { recursive: true });
       const holder = await holdLock(lock === "namespace" ? { file: path.join(at.cache, ".lock-namespace") } : { root: at.gatewayLock });
       try {
-        expect(await at.sweep(), lock).toEqual([expect.objectContaining({ storage: "preview-residue", action: "busy" })]);
-        expect([orphan.present(), at.gateway.reloads], lock).toEqual([{ ...at.kept, authority: false }, 0]);
+        const rows = (await at.sweep()).map(({ storage, key, action }) => ({ storage, key, action }));
+        expect(rows, lock).toEqual([
+          { storage: "preview-residue", key: "local-api", action: lock === "namespace" ? "busy" : "remove" },
+          { storage: "preview-residue", key: "registrations", action: "busy" },
+        ]);
+        expect([orphan.present(), at.gateway.reloads], lock)
+          .toEqual([{ ...at.kept, authority: false, ...lock === "gateway" ? { socket: false, outbox: false } : {} }, 0]);
       } finally { await holder.release(); }
     }
   });
 
-  it("keeps a socket that something listens on, with its outbox, and never considers a sweep's", async () => {
+  it("does not hold the lock-namespace guard through a gateway reload, and keeps a launch that registers meanwhile", async () => {
     const at = outside();
-    const stem = "preview-0123456789abcdef";
-    const socket = path.join(at.local, `${stem}.sock`);
-    const server = net.createServer();
-    await new Promise<void>(resolve => server.listen(socket, resolve));
+    at.create("gone");
+    let reloading!: () => void;
+    const reloadStarted = new Promise<void>(resolve => { reloading = resolve; });
+    let finish!: () => void;
+    const reloadBlocked = new Promise<void>(resolve => { finish = resolve; });
+    const residue = previewResidueStorage(at.cache, { home: at.home, apply: true, reloadGateway: async () => { reloading(); await reloadBlocked; } });
+    const pass = runStorageSlice([residue]);
+    await reloadStarted;
+    // A launch begins during the reload: it takes the guard, holds its lock file, then registers.
+    const holder = await holdLock({ root: at.root("launching") });
     try {
-      fs.mkdirSync(path.join(at.local, `${stem}.execution-outbox`));
-      fs.mkdirSync(path.join(at.local, "sweep-0123456789abcdef.execution-outbox"));
+      await withLockNamespace(at.cache, async () => {}, { waitMs: 0 });
+      const launching = at.create("launching");
+      finish();
+      await pass;
+      expect(launching.present()).toEqual(at.kept);
+    } finally { finish(); await holder.release(); }
+  });
+
+  it("keeps a socket that something listens on, with its outbox, and removes them once nothing does", async () => {
+    const at = outside();
+    const orphan = at.create("gone");
+    fs.rmSync(orphan.paths.socket);
+    const server = await listen(orphan.paths.socket);
+    try {
       await at.sweep();
-      expect(fs.readdirSync(at.local).sort()).toEqual([`${stem}.execution-outbox`, `${stem}.sock`, "production.execution-outbox", "production.sock", "sweep-0123456789abcdef.execution-outbox"]);
-    } finally { await new Promise(resolve => server.close(resolve)); }
+      expect(orphan.present()).toEqual({ ...at.gone, socket: true, outbox: true });
+    } finally { await server.close(); }
+    await at.sweep();
+    expect(orphan.present()).toEqual(at.gone);
   });
 
   it("of another preview is not removed with a preview whose metadata records that preview's instance", async () => {
@@ -403,7 +460,7 @@ describe("state a preview keeps outside the cache", () => {
     metadata.ownership.instanceId = kept.instance;
     saveOwnedMetadata(path.join(f.root, "metadata.json"), metadata);
     expect(inspectPreview(f.root, { base: at.cache })).toMatchObject({ state: "debris", reason: "metadata records another instance or root" });
-    expect(Object.fromEntries((await at.sweep()).map(({ key, action }) => [key, action]))).toEqual({ e: "keep", f: "discard" });
+    expect(Object.fromEntries((await at.sweep()).filter(({ storage }) => storage === "previews").map(({ key, action }) => [key, action]))).toEqual({ e: "keep", f: "discard" });
     expect([fs.existsSync(f.root), own.present(), kept.present(), e.running(), at.served()])
       .toEqual([false, at.gone, at.kept, true, [kept.instance, "production"].sort()]);
   });
@@ -424,6 +481,39 @@ describe("state a preview keeps outside the cache", () => {
         expect([processIdentity(victim.pid!) !== null, fs.existsSync(preview.root)]).toEqual([true, false]);
       } finally { victim.kill("SIGKILL"); }
     });
+
+  describe("one cache per home", () => {
+    it("refuses a launch with another cache and the default home before it creates anything", async () => {
+      const at = outside();
+      const other = path.join(at.user, "other", "previews");
+      fs.mkdirSync(other, { recursive: true });
+      vi.stubEnv("MANDIBLE_PREVIEW_BASE_DIR", other);
+      await expect(launch({ cwd: checkout("repo"), branch: "feature/x", effects: {} })).rejects.toThrow(/may not keep their state in the Mandible home/);
+      expect([fs.readdirSync(other), fs.existsSync(path.join(at.home, "preview-authorities")), at.registrations()]).toEqual([[], false, ["production"]]);
+    });
+
+    it("refuses a pass for a mixed pair", () => {
+      const at = outside();
+      const other = path.join(at.user, "other", "previews");
+      const elsewhere = path.join(at.user, "elsewhere");
+      expect(() => previewStorage(other, { home: at.home, db, apply: true })).toThrow(/may not keep their state in the Mandible home/);
+      for (const [base, home] of [[other, at.home], [at.cache, elsewhere]]) {
+        expect(() => previewResidueStorage(base, { home, apply: true })).toThrow(/may not keep their state in the Mandible home/);
+      }
+    });
+
+    it("leaves the user's local-API directory alone in a pass over another cache with its own home", async () => {
+      const at = outside();
+      const stray = ["preview-0123456789abcdef.sock", "preview-0123456789abcdef.execution-outbox"].map(name => path.join(at.local, name));
+      fs.writeFileSync(stray[0], "");
+      fs.mkdirSync(stray[1]);
+      const elsewhere = installation("elsewhere");
+      const residue = previewResidueStorage(elsewhere.cache, { home: elsewhere.home, apply: true, reloadGateway: async () => {} });
+      expect(residue.entries().map(({ key }: { key: string }) => key)).toEqual(["registrations"]);
+      await runStorageSlice([elsewhere.storage, residue]);
+      expect(stray.map(file => fs.existsSync(file))).toEqual([true, true]);
+    });
+  });
 });
 
 describe("a ledger that may not judge the previews in the default cache", () => {
@@ -455,10 +545,10 @@ describe("a ledger that may not judge the previews in the default cache", () => 
   });
 
   it.each([
-    { installation: "the user's own", home: null, ledger: "user/.mandible/mandible.db", previews: true },
-    { installation: "a private ledger", home: null, ledger: "private.db", previews: false },
-    { installation: "a private home with its own ledger", home: "other", ledger: "other/mandible.db", previews: false },
-  ])("decides whether a daemon's slices include previews and its worktree check runs: $installation", async ({ home, ledger, previews }) => {
+    { installation: "the user's own", home: null, ledger: "user/.mandible/mandible.db", daemonPass: true },
+    { installation: "a private ledger", home: null, ledger: "private.db", daemonPass: false },
+    { installation: "a private home with its own ledger", home: "other", ledger: "other/mandible.db", daemonPass: false },
+  ])("decides whether a daemon's slices include previews and its worktree check runs: $installation", async ({ home, ledger, daemonPass }) => {
     vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
     const own = userHome();
     vi.stubEnv("MANDIBLE_DB", undefined);
@@ -475,10 +565,10 @@ describe("a ledger that may not judge the previews in the default cache", () => 
     const queue = new RequestQueue({ db: opened, hookManager: createNoopHookManager(), broadcast: () => {} });
     try {
       await (queue as unknown as { startupRecovery: Promise<void> }).startupRecovery;
-      expect(vi.mocked(generatedStorageSliceRunner).mock.calls).toEqual([[expect.objectContaining({ db: file, previews })]]);
+      expect(vi.mocked(generatedStorageSliceRunner).mock.calls).toEqual([[expect.objectContaining({ db: file, daemonPass })]]);
       await waitUntil(() => slice.mock.calls.length === 1, "the startup pass");
       await vi.advanceTimersByTimeAsync(PREVIEW_WORKTREE_CHECK_MS);
-      expect(slice).toHaveBeenCalledTimes(previews ? 2 : 1);
+      expect(slice).toHaveBeenCalledTimes(daemonPass ? 2 : 1);
     } finally { await queue.dispose(); opened.close(); }
   });
 
@@ -496,7 +586,7 @@ describe("a ledger that may not judge the previews in the default cache", () => 
     const state = () => fs.readdirSync(preview.root, { recursive: true }).map(String).sort()
       .map(name => [name, fs.statSync(path.join(preview.root, name)).mtimeMs]);
     const before = state();
-    await expect(launch({ cwd: repo, forceNew, branch: "feature/x" })).rejects.toThrow("may not judge");
+    await expect(launch({ cwd: repo, forceNew, branch: "feature/x" })).rejects.toThrow("may not keep their state in the Mandible home");
     expect([preview.running(), state(), fs.existsSync(path.join(base, "other"))]).toEqual([true, before, false]);
   });
 });

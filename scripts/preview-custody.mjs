@@ -122,6 +122,12 @@ export async function releasePreviewConsumer(reservation) {
 }
 
 const defaultPreviewBaseDir = () => path.join(getUserHome(), '.cache', 'mandible', 'previews');
+const defaultMandibleHome = () => path.join(getUserHome(), '.mandible');
+
+/** Whether `base` is the user's default previews cache, whose previews keep their sockets and outboxes in the user's local-API directory. */
+export function isDefaultPreviewBaseDir(base) {
+  return samePath(base, defaultPreviewBaseDir());
+}
 
 export function previewBaseDir(override = null) {
   const selected = override ?? process.env.MANDIBLE_PREVIEW_BASE_DIR ?? defaultPreviewBaseDir();
@@ -134,10 +140,26 @@ export function previewBaseDir(override = null) {
  * that keep the previews in the user's default cache.
  */
 export function previewLedgerRefusal({ base, home, ledger }) {
-  const userMandible = path.join(getUserHome(), '.mandible');
-  if (!samePath(base, defaultPreviewBaseDir())
+  const userMandible = defaultMandibleHome();
+  if (!isDefaultPreviewBaseDir(base)
     || samePath(home, userMandible) && samePath(ledger, path.join(userMandible, 'mandible.db'))) return null;
   return `The ledger ${ledger} with home ${home} may not judge the previews in ${base}: only ${path.join(userMandible, 'mandible.db')} may`;
+}
+
+/**
+ * Why the previews in `base` may not keep their state in the Mandible home
+ * `home`, or null when they may. One cache per home: the default cache pairs
+ * only with the default home, and any other cache only with another home, so
+ * reconciling one cache never removes another's state from a shared home.
+ */
+export function previewHomeRefusal({ base, home }) {
+  if (isDefaultPreviewBaseDir(base) === samePath(home, defaultMandibleHome())) return null;
+  return `The previews in ${base} may not keep their state in the Mandible home ${home}: the default cache ${defaultPreviewBaseDir()} pairs only with the default home ${defaultMandibleHome()}, and any other cache only with another home`;
+}
+
+export function assertPreviewHomePair(binding) {
+  const refusal = previewHomeRefusal(binding);
+  if (refusal) throw new Error(refusal);
 }
 
 /** Native runs live beside the previews they attach to. */

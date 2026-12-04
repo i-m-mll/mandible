@@ -23,7 +23,7 @@ type SliceOptions = Omit<Parameters<typeof generatedStorageSliceRunner>[0], 'pre
 function startPass(options: SliceOptions) {
   const { promise, resolve } = Promise.withResolvers<GeneratedStoragePass>();
   const events: StorageEvent[] = [];
-  const run = generatedStorageSliceRunner({ ...options, previews: true });
+  const run = generatedStorageSliceRunner({ ...options, daemonPass: true });
   const maintenance = new GeneratedStorageMaintenance((cursor, report, signal) => run(cursor, event => { events.push(event); report(event); }, signal), resolve,
     { find: () => ({ missing: [], errors: [] }), failed: () => {} });
   maintenance.enqueue();

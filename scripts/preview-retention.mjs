@@ -4,7 +4,7 @@ import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
 import Database from '../src/sqlite.ts';
 import { readLastInteraction } from '../src/preview-interaction.ts';
-import { previewLedgerRefusal, previewPaths, previewServesBranch, repositoryOf, worktreeExists } from './preview-custody.mjs';
+import { assertPreviewHomePair, isDefaultPreviewBaseDir, previewLedgerRefusal, previewPaths, previewServesBranch, repositoryOf, worktreeExists } from './preview-custody.mjs';
 import net from 'node:net';
 import { productionLocalApiSocketPath } from '../src/local-api-socket.ts';
 import { PreviewDiscardInterruptedError, assertOrdinaryPreviewLifecycleAllowed, assertPreviewKnown, inspectPreview, mandibleHome,
@@ -143,6 +143,7 @@ function authorityNames(home) {
  */
 export function previewStorage(base, { home, db, apply, ...effects }) {
   assertLedgerMayJudge({ base, home, ledger: db.name });
+  assertPreviewHomePair({ base, home });
   const retain = preview => retainPreview(preview, db);
   const reconcile = async name => {
     const root = path.join(base, name);
@@ -188,46 +189,57 @@ async function orphanLocalApi(live) {
 }
 
 /**
- * State keyed by instance ID that belongs to no preview in the cache at `base`:
- * registrations with their gateway blocks, bindings, certificate directories,
- * sockets and outboxes. The previews that exist are read under the cache's
- * lock-namespace guard, which every preview operation takes before its own
- * lock, and the guard is held until the end, so no launch begins meanwhile; a
- * launch in progress holds a lock file and counts as existing. Gateway state
- * goes under the gateway lock with at most one reload. Neither lock is waited
- * for: a held one is `busy`.
+ * State keyed by instance ID that belongs to no preview in the cache at `base`,
+ * in two entries. `registrations`: registrations with their gateway blocks,
+ * bindings and certificate directories, in the home. `local-api`: sockets and
+ * outboxes in the user's local-API directory, which only the default cache's
+ * previews use. A preview exists while its name has a root or a lock file in
+ * the cache; a launch holds its lock file from before it creates anything.
+ *
+ * The names are read under the cache's lock-namespace guard, which every
+ * preview operation takes before its own lock. `registrations` takes the
+ * gateway lock first and releases the guard before it removes anything or
+ * reloads: a launch that held a lock file when the names were read is among
+ * them, and one that starts later cannot register before the gateway lock is
+ * free. `local-api` holds the guard while it reads the names and removes. No
+ * lock is waited for: a held one is `busy`.
  */
 export function previewResidueStorage(base, { home, apply, reloadGateway = token => reloadLocalFrontDoor(token, home) }) {
+  assertPreviewHomePair({ base, home });
   const live = () => new Set(cacheNames(base).map(name => path.join(base, name)));
   const instances = roots => new Set([...roots].map(previewInstanceId));
   const row = counts => Object.values(counts).some(count => count > 0) ? [{ action: 'remove', ...counts }] : [];
-  const inventory = async () => {
-    const roots = live();
-    const found = orphanRegistrations({ home, live: instances(roots) });
-    const local = await orphanLocalApi(roots);
-    return row({ registrations: found.rows.length, bindings: found.bindingFiles.length, certificates: found.certificates.length,
-      sockets: local.filter(file => file.endsWith('.sock')).length, outboxes: local.filter(file => !file.endsWith('.sock')).length });
+  const localRow = local => row({ sockets: local.filter(file => file.endsWith('.sock')).length, outboxes: local.filter(file => !file.endsWith('.sock')).length });
+  const failed = operation => async () => {
+    try { return await operation(); }
+    catch (error) { return [failedRow(error)]; }
   };
-  const remove = async () => {
-    try {
-      assertOrdinaryPreviewLifecycleAllowed(home);
-      return await withLockNamespace(base, async assertHeld => {
-        const roots = live();
-        let entered = false;
-        const gateway = await withInstallationGatewayLock(home, token => {
-          entered = true;
-          return discardOrphanRegistrations({ home, live: instances(roots), reload: reloadGateway, token });
-        }).catch(error => { throw entered ? error : nameBusyLock(error, 'Gateway lock'); });
-        const local = await orphanLocalApi(roots);
-        assertHeld();
-        for (const target of local) fs.rmSync(target, { recursive: true, force: true });
-        const { reloaded, ...counts } = gateway;
-        return row({ ...counts, sockets: local.filter(file => file.endsWith('.sock')).length, outboxes: local.filter(file => !file.endsWith('.sock')).length })
-          .map(removed => ({ ...removed, reloaded }));
-      });
-    } catch (error) { return [failedRow(error)]; }
-  };
-  return { name: 'preview-residue', entries: () => [{ key: 'instances', reconcile: apply ? remove : inventory }] };
+  const registrations = failed(async () => {
+    if (!apply) {
+      const found = orphanRegistrations({ home, live: instances(live()) });
+      return row({ registrations: found.rows.length, bindings: found.bindingFiles.length, certificates: found.certificates.length });
+    }
+    assertOrdinaryPreviewLifecycleAllowed(home);
+    let entered = false;
+    const { reloaded, ...counts } = await withInstallationGatewayLock(home, async token => {
+      entered = true;
+      const roots = await withLockNamespace(base, async () => live());
+      return discardOrphanRegistrations({ home, live: instances(roots), reload: reloadGateway, token });
+    }).catch(error => { throw entered ? error : nameBusyLock(error, 'Gateway lock'); });
+    return row(counts).map(removed => ({ ...removed, reloaded }));
+  });
+  const localApi = failed(async () => {
+    if (!apply) return localRow(await orphanLocalApi(live()));
+    assertOrdinaryPreviewLifecycleAllowed(home);
+    return localRow(await withLockNamespace(base, async assertHeld => {
+      const local = await orphanLocalApi(live());
+      assertHeld();
+      for (const target of local) fs.rmSync(target, { recursive: true, force: true });
+      return local;
+    }));
+  });
+  const entries = [{ key: 'registrations', reconcile: registrations }, ...isDefaultPreviewBaseDir(base) ? [{ key: 'local-api', reconcile: localApi }] : []];
+  return { name: 'preview-residue', entries: () => entries };
 }
 
 /** The daemon discards a branch's preview through this command line, because stopping processes and removing a root block. */

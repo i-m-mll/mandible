@@ -61,16 +61,17 @@ export async function withPreviewLock(root, operation, { deadOwnerGraceMs } = {}
   }
 }
 
+/** Remove the lock files of a root that does not exist. A held guard or lock leaves them to the next operation on the name, which retires them when it ends. */
 async function retireAbsent(root, lock) {
   if (exists(root) || !exists(`${lock}.process`)) return;
-  const namespace = await acquireNamespace(path.dirname(root));
+  let namespace = null;
   try {
+    namespace = await acquireNamespace(path.dirname(root), 0);
     await retireLifecycleLock(lock, () => {
       namespace.assertHeld();
       if (exists(root)) throw new Error(`Preview root appeared during lock retirement: ${root}`);
     });
   } catch (error) {
-    // Another operation holds the lock now and retires it when it ends.
     if (error.code !== 'PROCESS_LOCK_BUSY') throw error;
-  } finally { await namespace.release(); }
+  } finally { await namespace?.release(); }
 }
