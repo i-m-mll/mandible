@@ -85,7 +85,7 @@ describe('issue detail work notes', () => {
 
     await waitFor(() => expect(onUpdateWorkNotes).toHaveBeenCalledWith('Draft kept locally', 'notes-rev-1'));
     expect(screen.getByRole('textbox', { name: 'Working notes' })).toBeTruthy();
-    expect(screen.getByRole('alert')).toBeTruthy();
+    expect(await screen.findByRole('alert')).toBeTruthy();
   });
 
   it('keeps unsaved notes scoped to the issue when switching away and back', async () => {
