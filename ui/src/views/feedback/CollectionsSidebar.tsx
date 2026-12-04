@@ -129,7 +129,7 @@ export function CollectionsSidebar({
     ...groups.map(groupEntry),
     ...collections.map((entry): TopLevelEntry => ({ kind: 'briefing', id: `briefing:${entry.id}`, entry })),
   ], [collections, groups]);
-  const briefingQuery = useEntityQuery(TOP_LEVEL_DECLARATION, viewState.query, allTopLevel, projectLabel);
+  const briefingQuery = useEntityQuery(TOP_LEVEL_DECLARATION, viewState.query, allTopLevel, projectLabel, (query) => setViewState((current) => ({ ...current, query })));
   const lifecycle = briefingQuery.filter.values.lifecycle?.[0] ?? 'active';
   const searchText = briefingQuery.filter.text.trim().toLocaleLowerCase();
   const filtered = useMemo(

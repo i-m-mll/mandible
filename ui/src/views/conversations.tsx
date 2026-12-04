@@ -691,6 +691,7 @@ function withChatFoldDefaults(fold: SidebarFold): SidebarFold {
     expanded: (node, initial) => fold.expanded(node, initial ?? byDefault(node)),
     toggle: (node, initial) => fold.toggle(node, initial ?? byDefault(node)),
     reveal: (node, initial) => fold.reveal(node, initial ?? byDefault(node)),
+    carry: fold.carry,
   };
 }
 
@@ -3202,7 +3203,7 @@ export function ConversationsView({
   })), [conversationGroups, liveSessionOf]);
   const loadedConversations = useMemo(() => ownedGroups.flatMap((group) => group.conversations), [ownedGroups]);
   const projectLabel = useProjectLabels();
-  const chatQuery = useEntityQuery(CONVERSATION_DECLARATION, search, loadedConversations, projectLabel);
+  const chatQuery = useEntityQuery(CONVERSATION_DECLARATION, search, loadedConversations, projectLabel, setSearch);
   const displayedConversations = useMemo(() => {
     const displayFilters = completed?.filters ?? sidebarFilters;
     const loadedFilter = loadedChatFilter(chatQuery.filter);

@@ -923,7 +923,7 @@ export function TasksView({ sidebarHidden, initialTaskKey }: TasksViewProps): JS
   const tasks = inventory?.tasks ?? [];
   const executors = inventory?.executors ?? [];
   const projectLabel = useProjectLabels();
-  const taskQuery = useEntityQuery(TASK_DECLARATION, query, tasks, projectLabel);
+  const taskQuery = useEntityQuery(TASK_DECLARATION, query, tasks, projectLabel, setQuery);
   const filteredTasks = useMemo(
     () => tasks.filter((item) => matchesEntityFilter(taskQuery.model, taskQuery.filter, item)),
     [taskQuery.filter, taskQuery.model, tasks],

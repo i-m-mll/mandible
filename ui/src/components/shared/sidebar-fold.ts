@@ -8,6 +8,8 @@ export type SidebarFold = {
   toggle(node: string, byDefault?: boolean): void;
   /** Expand `node` if it is folded. */
   reveal(node: string, byDefault?: boolean): void;
+  /** Give `into` the fold state stored for `from`, unless `into` has its own: a renamed or merged node stays as it was. */
+  carry(from: string, into: string): void;
 };
 
 const storageKey = (view: string) => `mandible.sidebar.fold:v1:${view}`;
@@ -69,5 +71,11 @@ export function useSidebarFold(view: string, searching = false, migrate?: () => 
     expanded,
     toggle: (node: string, byDefault = true) => set(node, (current) => !current, byDefault),
     reveal: (node: string, byDefault = true) => set(node, () => true, byDefault),
-  }), [expanded, set]);
+    carry: (from: string, into: string) => setStored((current) => {
+      if (current[from] === undefined || current[into] !== undefined) return current;
+      const next = { ...current, [into]: current[from] };
+      write(view, next);
+      return next;
+    }),
+  }), [expanded, set, view]);
 }

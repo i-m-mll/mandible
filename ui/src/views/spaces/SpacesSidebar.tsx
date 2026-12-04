@@ -325,7 +325,7 @@ export function SpacesSidebar({
   const names = useMemo(() => projectNames(groups), [groups]);
   const projectLabel = useCallback((id: string) => names.get(id) ?? id, [names]);
   const allSpaces = useMemo(() => groups.flatMap((group) => group.spaces), [groups]);
-  const spaceQuery = useEntityQuery(SPACE_DECLARATION, filter, allSpaces, projectLabel);
+  const spaceQuery = useEntityQuery(SPACE_DECLARATION, filter, allSpaces, projectLabel, setFilter);
   const needle = spaceQuery.filter.text.trim().toLowerCase();
   const fold = useSidebarFold('spaces', Boolean(needle), migrateSpacesFold);
   const visibleSpaces = useMemo(() => {

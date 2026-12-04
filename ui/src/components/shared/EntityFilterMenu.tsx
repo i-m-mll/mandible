@@ -1,4 +1,7 @@
-import { useMemo, type ReactNode } from 'react';
+import { useQuery } from '@tanstack/react-query';
+import { useEffect, useMemo, type ReactNode } from 'react';
+
+import { getTagVocabulary } from '../../api';
 
 import {
   clearEntityFilter,
@@ -9,11 +12,14 @@ import {
   parseEntityFilter,
   selectedValues,
   toggleFieldValue,
+  withAliasesResolved,
   withFieldValues,
   type EntityQueryModel,
   type QueryField,
 } from '../../query/entity-filter';
-import type { EntityDeclaration } from '../../types/entity-metadata';
+import { queryClient } from '../../query/client';
+import { tagKeys } from '../../query/tags';
+import { TAG_FIELD_KEY, type EntityDeclaration } from '../../types/entity-metadata';
 import { ChoiceDropdown } from './ChoiceDropdown';
 import { SidebarGroupBySection, SidebarSortSection, type SidebarSortState } from './SidebarArrangement';
 import type { SidebarGroupBy, SidebarGroupByOption } from './sidebar-arrangement';
@@ -23,16 +29,28 @@ const BUTTON_LIMIT = 8;
 
 /**
  * A list's query read against its entity declaration: the parsed filter, the values each field can take among
- * `rows`, and completions for the search input.
+ * `rows`, and completions for the search input. With `onQueryChange`, a Tag filter naming a tag merged into another
+ * follows it to that tag.
  */
 export function useEntityQuery<Row>(
   declaration: Pick<EntityDeclaration<Row>, 'fields' | 'projects' | 'search'>,
   query: string,
   rows: readonly Row[],
   projectLabel?: (projectId: string) => string,
+  onQueryChange?: (query: string) => void,
 ) {
   const model = useMemo(() => entityQueryModel(declaration, projectLabel), [declaration, projectLabel]);
   const filter = useMemo(() => parseEntityFilter(model, query), [model, query]);
+  const followsTags = onQueryChange !== undefined && (filter.values[TAG_FIELD_KEY]?.length ?? 0) > 0;
+  const vocabulary = useQuery({
+    queryKey: tagKeys.vocabulary, queryFn: ({ signal }) => getTagVocabulary(signal), enabled: followsTags,
+  }, queryClient);
+  const aliases = vocabulary.data?.aliases;
+  useEffect(() => {
+    if (!followsTags || !aliases) return;
+    const followed = withAliasesResolved(model, query, TAG_FIELD_KEY, new Map(aliases.map(({ alias, tag }) => [alias, tag])));
+    if (followed !== query) onQueryChange(followed);
+  }, [aliases, followsTags, model, onQueryChange, query]);
   const domains = useMemo(() => fieldDomains(model, rows), [model, rows]);
   return {
     model,

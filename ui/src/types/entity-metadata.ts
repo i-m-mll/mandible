@@ -77,9 +77,12 @@ export type TagsField<Row> = FieldBase & OpenSelect & OpenMatch & {
   value: (row: Row) => readonly string[];
 };
 
+/** The key of every entity's Tag field, its `tag:` filter token and its `field:tag` grouping. */
+export const TAG_FIELD_KEY = 'tag';
+
 /** The Tag field of a taggable entity: filters and groups by `tags`, the row's effective tags. */
 export function tagField<Row>(tags: (row: Row) => readonly string[]): TagsField<Row> {
-  return { key: 'tag', label: 'Tag', type: 'tags', filter: true, group: true, sort: false, value: tags };
+  return { key: TAG_FIELD_KEY, label: 'Tag', type: 'tags', filter: true, group: true, sort: false, value: tags };
 }
 
 export type TextField<Row> = FieldBase & OpenSelect & OpenMatch & {

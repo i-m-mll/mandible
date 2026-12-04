@@ -146,6 +146,18 @@ export function withFieldValues<Row>(
   return formatEntityFilter(model, { ...filter, values: { ...filter.values, [key]: selected } });
 }
 
+/** The query with each selected value of the `key` field that `aliases` maps elsewhere replaced by its target. */
+export function withAliasesResolved<Row>(
+  model: EntityQueryModel<Row>,
+  query: string,
+  key: string,
+  aliases: ReadonlyMap<string, string>,
+): string {
+  const current = parseEntityFilter(model, query).values[key] ?? [];
+  if (!current.some((value) => aliases.has(value))) return query;
+  return withFieldValues(model, query, key, [...new Set(current.map((value) => aliases.get(value) ?? value))]);
+}
+
 /** Add a value to a many-value field's selection, or remove it when already selected. */
 export function toggleFieldValue<Row>(model: EntityQueryModel<Row>, query: string, key: string, value: string): string {
   const current = parseEntityFilter(model, query).values[key] ?? [];

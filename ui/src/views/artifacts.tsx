@@ -275,7 +275,7 @@ export function ArtifactsView({
   const listQuery = useQuery({ ...artifactListOptions(artifactSeriesListRequest(query)), enabled: active }, queryClient);
   const facetQuery = useQuery({ ...artifactListOptions(artifactFacetRequest(query)), enabled: active }, queryClient);
   const projectLabel = useProjectLabels();
-  const artifactQuery = useEntityQuery(ARTIFACT_DECLARATION, query, facetQuery.data ?? EMPTY_SERIES, projectLabel);
+  const artifactQuery = useEntityQuery(ARTIFACT_DECLARATION, query, facetQuery.data ?? EMPTY_SERIES, projectLabel, setQuery);
   const series = useMemo(() => {
     const rowFilter = {
       text: '',

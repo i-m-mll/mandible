@@ -309,7 +309,9 @@ export function setTags(
  * Rewrite every live use of `from` to `into` and record `from` as an alias of
  * `into`, so later writes of `from` resolve to `into`. Each entity changed
  * records `tag.updated` for the removal of `from` (with `merged_into`) and,
- * unless it already carried `into`, for its addition.
+ * unless it already carried `into`, for its addition. An `into` that names
+ * a former spelling of `from` (an alias of it) is a rename back: that alias
+ * is dropped and `into` becomes the tag again.
  */
 export function mergeTag(
   db: Db,
@@ -320,12 +322,17 @@ export function mergeTag(
 ): Result<TagMerge, TagMergeError> {
   const from = parseTag(fromInput);
   if (!from.ok) return { ok: false, error: { code: "invalid_tag", input: fromInput, error: from.error } };
-  const into = parseTag(intoInput, tagAliases(db));
+  const aliases = tagAliases(db);
+  const spelled = parseTag(intoInput);
+  if (!spelled.ok) return { ok: false, error: { code: "invalid_tag", input: intoInput, error: spelled.error } };
+  const renamedBack = aliases.get(spelled.value) === from.value;
+  const into = renamedBack ? spelled : parseTag(intoInput, aliases);
   if (!into.ok) return { ok: false, error: { code: "invalid_tag", input: intoInput, error: into.error } };
   if (from.value === into.value) return { ok: false, error: { code: "same_tag", tag: into.value } };
   const record = new LedgerStore(db).prepareEventRecorder(actor);
   const entities = db.transaction(() => {
     const now = Date.now();
+    if (renamedBack) db.prepare("DELETE FROM tag_aliases WHERE alias = ?").run(into.value);
     const rows = db.prepare(
       "SELECT entity_kind AS kind, entity_id AS id FROM entity_tags WHERE tag = ? AND deleted_at IS NULL ORDER BY entity_kind, entity_id",
     ).all(from.value) as TagEntity[];

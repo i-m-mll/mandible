@@ -2579,7 +2579,7 @@ export function RequestQueueView({
   }, [handleApprove, handleRerunAcceptance, handleRetry, handleToggleActionVeto]);
 
   const queueRows = useMemo(() => [...queue, ...(historyQueue ?? [])], [queue, historyQueue]);
-  const requestQuery = useEntityQuery(APPROVAL_DECLARATION, requestSearch, queueRows, projectLabel);
+  const requestQuery = useEntityQuery(APPROVAL_DECLARATION, requestSearch, queueRows, projectLabel, setRequestSearch);
   const filterMode = requestQuery.filter.values.queue?.[0] ?? 'all';
 
   // The queue chooses the source list, which keeps recently resolved requests in the active queue for a while.

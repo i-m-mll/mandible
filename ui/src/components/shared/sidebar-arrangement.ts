@@ -26,8 +26,10 @@ export function normalizeSidebarGroupBy(value: unknown, options: readonly Sideba
   return options.some((option) => option.value === 'project') ? 'project' : 'none';
 }
 
-/** A node produced by grouping: a project, or one value of the grouping field. */
-export type SidebarGroupSection<T> = { kind: 'group'; key: string; label: string; projectId: string | null; rows: T[] };
+/** A node produced by grouping: a project, or one value of the grouping field; `value` is the project id or field value. */
+export type SidebarGroupSection<T> = {
+  kind: 'group'; key: string; label: string; groupBy: Exclude<SidebarGroupBy, 'none'>; value: string; rows: T[];
+};
 
 /**
  * A section that holds rows. The items no curated section or group holds are `rest`, headed only when a section
@@ -205,11 +207,13 @@ export function arrangeSidebarItems<T>(input: SidebarArrangementInput<T>): Sideb
         .concat(present.filter((value) => !field.values.includes(value)).sort())
       : present.sort((left, right) => left.localeCompare(right));
   const project = input.groupBy === 'project';
+  const groupBy = input.groupBy as Exclude<SidebarGroupBy, 'none'>;
   const groups = ordered.map((group): SidebarGroupSection<T> => ({
     kind: 'group',
-    key: sidebarGroupKey(input.groupBy as Exclude<SidebarGroupBy, 'none'>, group),
+    key: sidebarGroupKey(groupBy, group),
     label: project ? input.projectLabel(group) : field ? fieldValueLabel(field, group) : group,
-    projectId: project ? group : null,
+    groupBy,
+    value: group,
     rows: members.get(group)!,
   }));
   if (input.groupOrder) {
@@ -218,7 +222,7 @@ export function arrangeSidebarItems<T>(input: SidebarArrangementInput<T>): Sideb
   }
   if (groups.length > 0) {
     sections.push({
-      kind: 'grouping', key: `grouping:${input.groupBy}`, groupBy: input.groupBy, label: project ? 'Projects' : field!.label, groups,
+      kind: 'grouping', key: `grouping:${input.groupBy}`, groupBy, label: project ? 'Projects' : field!.label, groups,
     });
   }
   if (rest.length > 0) sections.push({ kind: 'rest', key: 'rest', heading: sections.length > 0 ? 'ungrouped' : null, rows: rest });
