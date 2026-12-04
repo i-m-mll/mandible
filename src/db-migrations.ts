@@ -39,7 +39,19 @@ function backupBeforeMigration(db: Db, label: string): void {
  */
 export const MINIMUM_SUPPORTED_SCHEMA_VERSION = 276;
 
-export const MIGRATIONS: readonly Migration[] = [...REQUEST_RENAME_MIGRATIONS];
+export const MIGRATIONS: readonly Migration[] = [
+  ...REQUEST_RENAME_MIGRATIONS,
+  {
+    version: 279,
+    name: "trash_unfinished_removals",
+    // An entry is `active` only once its removal completes; one whose branch
+    // removal never completed is an unfinished removal for the trash GC pass to resume.
+    statements: [
+      `UPDATE trash_entries SET state = 'remove_failed'
+        WHERE state = 'active' AND json_type(outcome_json, '$.branch_removed') IS NOT 'true'`,
+    ],
+  },
+];
 
 /**
  * Migration versions must be unique and form a contiguous ascending run
