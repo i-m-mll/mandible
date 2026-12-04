@@ -105,7 +105,7 @@ function SubmenuItem({ submenu, onClose }: { submenu: SubmenuCommand; onClose():
         onPointerEnter={() => { if (!empty && state === 'closed') setState('open'); }}
         onClick={(event) => {
           if (empty) return;
-          setState(event.detail === 0 ? 'focusFirst' : 'open');
+          setState(event.detail === 0 || 'panel' in content ? 'focusFirst' : 'open');
         }}
         onKeyDown={(event) => {
           if (event.key !== 'ArrowRight' || empty) return;
