@@ -1037,6 +1037,87 @@ describe.sequential("trash custody", () => {
       expect(filesAt(featureWorktree, [".env", "untracked.txt"])).toEqual({ ".env": files[".env"], "untracked.txt": files["untracked.txt"] });
     });
 
+    const unsnapshottable: Array<{ refusal: string; apply: () => void; undo: () => void }> = [
+      {
+        refusal: "embedded_repository",
+        apply: () => {
+          const nested = path.join(featureWorktree, "nested");
+          fs.mkdirSync(nested);
+          git(nested, ["init", "-q", "-b", "main"]);
+          fs.writeFileSync(path.join(nested, "f"), "x");
+          git(nested, ["add", "f"]);
+          git(nested, ["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "n"]);
+        },
+        undo: () => fs.rmSync(path.join(featureWorktree, "nested"), { recursive: true, force: true }),
+      },
+      {
+        refusal: "ignored_files_refused",
+        apply: () => {
+          fs.writeFileSync(path.join(repoRoot, ".mandible.toml"), "[trash.ignored]\nmax_preserved_bytes = 10\n");
+          fs.appendFileSync(path.join(repoRoot, ".git", "info", "exclude"), "*.bin\n");
+          fs.writeFileSync(path.join(featureWorktree, "data.bin"), Buffer.alloc(11));
+        },
+        undo: () => fs.rmSync(path.join(featureWorktree, "data.bin")),
+      },
+    ];
+
+    it.each(unsnapshottable)("is cancelled when the worktree gained work no snapshot can hold ($refusal), which the next removal refuses until it is gone", async ({ refusal, apply, undo }) => {
+      await interrupt("inserted");
+      const [unfinished] = entries();
+      fs.writeFileSync(path.join(featureWorktree, "tracked.txt"), "new work after the crash\n");
+      apply();
+      const tip = git(repoRoot, ["rev-parse", "refs/heads/feature/trash"]);
+      const status = git(featureWorktree, ["status", "--porcelain", "--ignored"]);
+
+      expect((await gcTrashEntries(db, { now: 5_000 })).resumed).toEqual([{ id: unfinished.id, status: "cancelled" }]);
+      expect((await listTrashEntries(db))[0]).toMatchObject({
+        id: unfinished.id, state: "restored", outcome: { cancelled: { cause: "worktree_unsnapshottable", refusal } },
+      });
+      expect([git(repoRoot, ["rev-parse", "refs/heads/feature/trash"]), git(featureWorktree, ["status", "--porcelain", "--ignored"])]).toEqual([tip, status]);
+
+      await expect(trashBranch(db, input, 6_000)).rejects.toMatchObject({ code: refusal });
+      expect(entries()).toEqual([{ id: unfinished.id, state: "restored" }]);
+
+      undo();
+      const removal = await trashBranch(db, input, 7_000);
+      expect(removal.result).toBe("trashed");
+      expect(git(repoRoot, ["show", `${removal.entry!.snapshot_ref}:tracked.txt`])).toBe("new work after the crash");
+    });
+
+    /** Another registered checkout of the project, holding `branch` when given. */
+    function otherCheckout(branch?: string): string {
+      const otherRoot = path.join(tempDir, "other-checkout");
+      fs.mkdirSync(otherRoot);
+      git(otherRoot, ["init", "-b", "main"]);
+      git(otherRoot, ["-c", "user.name=t", "-c", "user.email=t@t", "commit", "--allow-empty", "-m", "base"]);
+      if (branch) git(otherRoot, ["branch", branch]);
+      addOrUpdateCheckout(db, "trash-test", { root: otherRoot, work_repo_id: "other-checkout-id", name: "other", default_branch: "main" }, 3);
+      return otherRoot;
+    }
+
+    it("is ambiguous with a branch of its name in another checkout, and changes nothing", async () => {
+      await interrupt("inserted");
+      const [unfinished] = entries();
+      const otherRoot = otherCheckout("feature/trash");
+
+      await expect(trashBranch(db, input, 5_000)).rejects.toMatchObject({ code: "ambiguous_checkout" });
+      expect(entries()).toEqual([{ id: unfinished.id, state: "remove_failed" }]);
+      expect([branchPresent("feature/trash"), fs.existsSync(featureWorktree)]).toEqual([true, true]);
+      expect(git(otherRoot, ["rev-parse", "--verify", "refs/heads/feature/trash"])).not.toBe("");
+    });
+
+    it.each<Step>(["admin_removed", "ref_deleted"])("is finished in its own checkout after it stopped at %s, and records no worktree it never had", async (step) => {
+      const bare: TrashCreateInput = { ...input, branch: "feature/bare" };
+      git(repoRoot, ["branch", "feature/bare"]);
+      await interrupt(step, bare);
+      const [unfinished] = entries();
+      otherCheckout();
+
+      const resumed = await trashBranch(db, bare, 5_000);
+      expect(resumed).toMatchObject({ result: "trashed", entry: { id: unfinished.id, state: "active" } });
+      expect(resumed.outcome).toMatchObject({ branch_removed: true, worktree_removed: false, worktree_path: null });
+    });
+
     it("is never expired while unfinished, is held by a preview in use, and expires a retention period after the GC pass finishes it", async () => {
       dirtyWorktree();
       await interrupt("inserted", { ...input, retention_days: 1 });

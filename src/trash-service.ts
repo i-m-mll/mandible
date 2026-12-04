@@ -321,10 +321,16 @@ async function branchOid(repoRoot: string, branch: string): Promise<string | nul
   }) || null;
 }
 
+/**
+ * The checkout a removal acts in: the one named, or else the only checkout
+ * where the branch exists or that holds an unfinished removal of it. An
+ * unfinished removal finishes in its own checkout even after its branch is gone.
+ */
 async function chooseCheckout(
   project: RegistryProject,
   branch: string,
-  checkoutRoot?: string,
+  checkoutRoot: string | undefined,
+  unfinishedIn: ReadonlySet<string>,
 ): Promise<RegistryCheckout> {
   if (checkoutRoot) {
     const normalized = path.resolve(checkoutRoot);
@@ -336,14 +342,14 @@ async function chooseCheckout(
         409,
       );
     }
-    if (!fs.existsSync(checkout.root) || !await branchOid(checkout.root, branch)) {
+    if (!unfinishedIn.has(checkout.id) && (!fs.existsSync(checkout.root) || !await branchOid(checkout.root, branch))) {
       throw new TrashServiceError("branch is not present in the selected checkout", "branch_not_found", 404);
     }
     return checkout;
   }
 
   const present = await Promise.all(project.checkouts.map(
-    async (checkout) => fs.existsSync(checkout.root) && await branchOid(checkout.root, branch) !== null,
+    async (checkout) => unfinishedIn.has(checkout.id) || fs.existsSync(checkout.root) && await branchOid(checkout.root, branch) !== null,
   ));
   const candidates = project.checkouts.filter((_checkout, index) => present[index]);
   if (candidates.length === 0) {
@@ -945,24 +951,30 @@ async function trashBranchNow(db: Db, input: TrashCreateInput, now: number, proj
   }
 
   const branch = input.branch.trim();
-  const unfinished = unfinishedEntry(db, project.id, branch, input.checkout_root);
-  const checkout = unfinished ? entryCheckout(project, unfinished) : await chooseCheckout(project, branch, input.checkout_root);
+  const unfinishedIn = new Set(unfinishedEntries(db, project.id, branch, input.checkout_root)
+    .map((entry) => entryCheckout(project, entry).id));
+  const checkout = await chooseCheckout(project, branch, input.checkout_root, unfinishedIn);
   return withRepoMaintenancePaused(checkout.root, () => trashInCheckout(db, input, now, retentionDays, project, checkout));
 }
 
 /**
- * The entry of a removal that was recorded but not finished. Every removal
- * inserts its entry as `remove_failed` before anything is removed and makes it
- * `active` when the removal completes, so at most one exists per branch.
+ * The entries of removals of `branch` that were recorded but not finished, in
+ * `checkoutRoot` when given. Every removal inserts its entry as `remove_failed`
+ * before anything is removed and makes it `active` when the removal completes,
+ * so at most one exists per branch and checkout.
  */
-function unfinishedEntry(db: Db, projectId: string, branch: string, checkoutRoot?: string): TrashEntry | null {
+function unfinishedEntries(db: Db, projectId: string, branch: string, checkoutRoot?: string): TrashEntry[] {
   const rows = db.prepare(
     `${SELECT_ENTRY}
       WHERE t.project_id = ? AND t.branch = ? AND t.state = 'remove_failed'
       ORDER BY t.created_at, t.id`,
   ).all(projectId, branch) as TrashRow[];
   return rows.map(mapRow)
-    .find((entry) => !checkoutRoot || path.resolve(entry.repo_root) === path.resolve(checkoutRoot)) ?? null;
+    .filter((entry) => !checkoutRoot || path.resolve(entry.repo_root) === path.resolve(checkoutRoot));
+}
+
+function unfinishedEntry(db: Db, projectId: string, branch: string, checkoutRoot: string): TrashEntry | null {
+  return unfinishedEntries(db, projectId, branch, checkoutRoot)[0] ?? null;
 }
 
 function entryCheckout(project: RegistryProject, entry: TrashEntry): RegistryCheckout {
@@ -1218,7 +1230,10 @@ export type TrashResume =
   | { result: "cancelled"; entry: TrashEntry; cause: TrashCancelCause };
 
 /** Why an unfinished removal was cancelled rather than finished: something its snapshot lacks would be removed. */
-export type TrashCancelCause = "branch_moved" | "worktree_changed";
+export type TrashCancelCause = "branch_moved" | "worktree_changed" | "worktree_unsnapshottable";
+
+/** Refusals of a capture: the worktree holds work that no snapshot can keep, or the entry's ignored custody is gone. */
+const UNSNAPSHOTTABLE = new Set(["embedded_repository", "dirty_submodule", "advanced_gitlink", "ignored_files_refused", "ignored_custody_mismatch"]);
 
 /** Work in a worktree that the entry's snapshot and ignored custody do not hold. */
 interface UncustodiedWork {
@@ -1294,8 +1309,8 @@ function cancelEntry(db: Db, entry: TrashEntry, now: number, actor: string, caus
  * ref is deleted only at the recorded commit, and a worktree is removed only
  * when everything in it is held by the entry's snapshot or ignored custody, or
  * is ignored and rebuildable. Otherwise the entry is cancelled: it becomes
- * `restored` and its refs stay until it expires. A failure leaves it unfinished
- * with `last_error`.
+ * `restored` and its refs stay until it expires. So is one whose worktree no
+ * snapshot can capture. Any other failure leaves it unfinished with `last_error`.
  */
 async function resumeEntry(db: Db, entry: TrashEntry, now: number, actor: string): Promise<TrashResume> {
   const recorded = entry.outcome as Partial<TrashCreateOutcome>;
@@ -1319,7 +1334,17 @@ async function resumeEntry(db: Db, entry: TrashEntry, now: number, actor: string
     if (liveOid) {
       const present = onDisk(worktree);
       if (present) {
-        const work = await uncustodiedWork(entry, present.path);
+        const work = await uncustodiedWork(entry, present.path).catch((error: unknown) => {
+          if (error instanceof TrashServiceError && UNSNAPSHOTTABLE.has(error.code)) return error;
+          throw error;
+        });
+        if (work instanceof TrashServiceError) {
+          return cancelEntry(db, entry, now, actor, "worktree_unsnapshottable", {
+            worktree_path: present.path,
+            refusal: work.code,
+            message: work.message,
+          });
+        }
         if (work.tracked.length > 0 || work.ignored.length > 0) {
           return cancelEntry(db, entry, now, actor, "worktree_changed", {
             worktree_path: present.path,
@@ -1329,10 +1354,10 @@ async function resumeEntry(db: Db, entry: TrashEntry, now: number, actor: string
         }
       }
       await removeLocalBranch(entry.repo_root, worktree, entry.branch, entry.original_oid, outcome);
-      outcome.worktree_removed = true;
+      outcome.worktree_removed ||= outcome.worktree_path !== null;
     } else {
       outcome.branch_removed = true;
-      outcome.worktree_removed = worktree === null;
+      outcome.worktree_removed = worktree === null && outcome.worktree_path !== null;
     }
     finishEntry(db, { ...entry, actor }, outcome, now);
     return { result: "finished", entry: getEntry(db, entry.id), outcome };
