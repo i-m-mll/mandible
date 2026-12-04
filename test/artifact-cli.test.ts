@@ -144,6 +144,18 @@ describe("artifact CLI", () => {
     expect(fs.realpathSync(body.path)).toBe(fs.realpathSync(path.join(cwd, "report.md")));
   });
 
+  it("diffs the two refs in the order given", async () => {
+    const cwd = repo();
+    const stub = await daemon(() => ({ body: { diff: { diffable: true, identical: false, unified: "-old\n+new" } } }));
+
+    const result = await runCli(["artifact", "diff", "artifact-version:aaaa", "artifact-version:bbbb"], { cwd, env: stub.env });
+
+    expect(result.status, result.stderr).toBe(0);
+    expect(result.stdout).toContain("+new");
+    const query = new URL(stub.requests.find((request) => request.url.startsWith("/api/artifacts/diff"))!.url, "http://stub").searchParams;
+    expect([query.get("a"), query.get("b")]).toEqual(["artifact-version:aaaa", "artifact-version:bbbb"]);
+  });
+
   it("surfaces the backend's error detail and exits non-zero", async () => {
     const cwd = repo();
     const stub = await daemon(() => ({ status: 422, body: { error: "logical version rejected" } }));
