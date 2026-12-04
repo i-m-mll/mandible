@@ -25,7 +25,7 @@ it("commits comments and references and serves health while real ingestion prepa
   const store = new LedgerStore(db);
   const { project } = resolveProjectForCheckout(db, { root, name: "fixture", defaultBranch: "main" });
   const makeIssue = (title: string) => store.createIssue({ attribution: systemAction(), project_id: project.id,
-    title, body: title, kind: "bug", priority: "normal", labels: [], actor_type: "agent", author_display: "Agent" });
+    title, body: title, kind: "bug", priority: "normal", actor_type: "agent", author_display: "Agent" });
   const source = makeIssue("source");
   const target = makeIssue("target");
   const session = "01a00000-0000-7000-8000-00000000c0de";

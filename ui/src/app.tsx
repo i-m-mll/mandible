@@ -1465,7 +1465,7 @@ function App(): JSX.Element {
       client.on('ledger:comment:created', ledgerHandler),
       client.on('ledger:comment:updated', ledgerHandler),
       client.on('ledger:comment:deleted', ledgerHandler),
-      client.on('ledger:label:updated', ledgerHandler),
+      client.on('ledger:tag:updated', ledgerHandler),
       client.on('ledger:work_unit:linked', ledgerHandler),
       client.on('ledger:relationship:upserted', ledgerHandler),
       client.on('ledger:relationship:deleted', ledgerHandler),

@@ -114,7 +114,6 @@ describe("fail-closed attribution (F2: no unattributed new writes)", () => {
     expect(() => store.addComment(issue.id, { body: "Missing" } as never)).toThrow(missing);
     expect(() => store.addIssueCheckpoint(issue.id, { kind: "note", payload: {} } as never)).toThrow(missing);
     expect(() => store.updateComment(comment.id, { body: "Missing" }, {} as never)).toThrow(missing);
-    expect(() => store.setLabel(issue.id, "missing", true, "mandible", {} as never)).toThrow(missing);
     expect(() => store.recordEvent({
       entity_type: "issue",
       entity_id: issue.id,

@@ -362,7 +362,7 @@ describe("ledger operational links", () => {
     ).toEqual({ commit_sha: "abc123def4567890" });
     expect(
       db.prepare(
-        "SELECT label FROM ledger_labels WHERE issue_id = ? AND label = 'merged' AND deleted_at IS NULL",
+        "SELECT tag FROM entity_tags WHERE entity_kind = 'issue' AND entity_id = ? AND tag = 'merged' AND deleted_at IS NULL",
       ).get(resolvedIssue.id),
     ).toBeUndefined();
     expect(

@@ -187,7 +187,7 @@ export const ISSUE_DECLARATION: ProjectEntityDeclaration<IssueRow> = {
       filter: true, group: true, sort: true,
       value: ({ issue }) => normalizeLedgerIssuePriority(issue.priority),
     },
-    { key: 'label', label: 'Label', type: 'tags', filter: true, group: true, sort: false, value: ({ issue }) => issue.labels },
+    { key: 'tag', label: 'Tag', type: 'tags', filter: true, group: true, sort: false, value: ({ issue }) => issue.tags },
     { key: 'title', label: 'Title', type: 'text', ...SORT_ONLY, value: ({ issue }) => issue.title },
     { key: 'created', label: 'Created', type: 'timestamp', ...SORT_ONLY, value: ({ issue }) => epochMs(issue.created_at) },
   ],

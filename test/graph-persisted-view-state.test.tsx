@@ -196,7 +196,7 @@ describe('GraphView persisted detail panel state', () => {
     expect(view.getDescriptor()).toMatchObject({ open: true, width: 420 });
     let finish!: (response: Response) => void;
     response = () => new Promise((resolve) => { finish = resolve; });
-    act(() => invalidateDashboardApiCacheForEvent('ledger:label:updated'));
+    act(() => invalidateDashboardApiCacheForEvent('ledger:tag:updated'));
     await waitFor(() => expect(finish).toBeTypeOf('function'));
     expect(view.getByRole('button', { name: 'Select Second repo' })).toBeTruthy();
     finish(jsonResponse({ error: 'Temporary graph failure' }, 503));

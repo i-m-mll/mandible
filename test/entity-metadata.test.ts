@@ -63,7 +63,7 @@ it('gives a conversation its canonical project, and none without one', () => {
 function issueRow(issue: Partial<IssueSummary>, repo: Partial<IssueRepoSummary> = {}): IssueRow {
   return {
     issue: { id: 'abc1234', repo_id: 'mandible', repo_name: 'mandible', title: 'Fix the sidebar', status: 'open',
-      labels: [], author: 'agent', created_at: '2026-01-01T00:00:00.000Z', ...issue },
+      tags: [], author: 'agent', created_at: '2026-01-01T00:00:00.000Z', ...issue },
     repo: { repo_id: 'mandible', repo_name: 'mandible', repo_root: '/work/mandible', open_count: 0, delivered_count: 0,
       closed_count: 0, issues: [], ...repo },
   };
@@ -91,13 +91,13 @@ it('edits one field of an Issues filter and keeps the rest', () => {
 
 it('matches issues on every field constraint and on title, id, or repo text', () => {
   const matches = (query: string, row: IssueRow) => matchesEntityFilter(ISSUES, parseEntityFilter(ISSUES, query), row);
-  const closedBug = issueRow({ status: 'closed', kind: 'bug', resolution: 'delivered', priority: 'high', labels: ['ui'] });
+  const closedBug = issueRow({ status: 'closed', kind: 'bug', resolution: 'delivered', priority: 'high', tags: ['ui'] });
   expect(matches('status:open', closedBug)).toBe(false);
   expect(matches('status:all', closedBug)).toBe(true);
   expect(matches('status:closed kind:feature,bug resolution:delivered priority:high', closedBug)).toBe(true);
   expect(matches('resolution:wontfix', closedBug)).toBe(false);
-  expect(matches('label:UI', closedBug)).toBe(true);
-  expect(matches('label:docs', closedBug)).toBe(false);
+  expect(matches('tag:UI', closedBug)).toBe(true);
+  expect(matches('tag:docs', closedBug)).toBe(false);
   expect(matches('kind:unknown', issueRow({ kind: 'nonsense' }))).toBe(true);
   expect(matches('priority:normal', issueRow({}))).toBe(true);
   expect(matches('SIDEBAR', closedBug)).toBe(true);

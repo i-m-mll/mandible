@@ -92,7 +92,7 @@ function decodeCursor(cursor: string, projectId: string): CursorPayload {
 
 const REFERENCE_KEYS = new Set([
   "action_id", "active", "branch", "changed_fields", "commit_sha", "deleted_at",
-  "label", "link_type", "previous_role", "relationship_type", "resolution", "role", "status",
+  "link_type", "previous_role", "relationship_type", "resolution", "role", "status", "tag",
 ]);
 
 function referenceProjection(payloadJson: string): Record<string, unknown> {

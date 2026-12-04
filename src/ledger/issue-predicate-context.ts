@@ -1,18 +1,18 @@
 import type { Db } from "../db.js";
 import { parseJsonObject } from "../row-coerce.js";
-import type { TimelineLabelMembershipInterval } from "../types.js";
+import type { TimelineTagMembershipInterval } from "../types.js";
 import {
   buildParentChildrenByIssueId,
   type IssueReference,
   type IssueRow,
-  type LabelHistoryIndex,
+  type TagHistoryIndex,
   type ParentChildIndex,
 } from "./issue-predicate.js";
 import { listIssueHierarchyEdges } from "./issue-graph.js";
 
 /**
  * A project's issues and the relationships issue predicates read, loaded from
- * covering indexes. Parent-child edges and label history are read only when a
+ * covering indexes. Parent-child edges and tag history are read only when a
  * predicate first asks for them.
  */
 export interface ProjectIssueSet {
@@ -20,7 +20,7 @@ export interface ProjectIssueSet {
   issueById: Map<string, IssueRow>;
   references: IssueReference[];
   parentChildren: ParentChildIndex;
-  labelHistory: LabelHistoryIndex;
+  tagHistory: TagHistoryIndex;
 }
 
 export const EMPTY_PROJECT_ISSUE_SET: ProjectIssueSet = {
@@ -28,10 +28,10 @@ export const EMPTY_PROJECT_ISSUE_SET: ProjectIssueSet = {
   issueById: new Map(),
   references: [],
   parentChildren: { childrenOf: () => [] },
-  labelHistory: { intervalsForLabel: () => [] },
+  tagHistory: { intervalsForTag: () => [] },
 };
 
-type LabelEventRow = {
+type TagEventRow = {
   id: string;
   entity_id: string;
   payload_json: string;
@@ -47,7 +47,7 @@ export function loadProjectIssueSet(db: Db, projectId: string): ProjectIssueSet 
     issueById,
     references: loadReferences(db, projectId),
     parentChildren: new ProjectParentChildren(db, projectId, issues),
-    labelHistory: new ProjectLabelHistory(db, projectId, issueById),
+    tagHistory: new ProjectTagHistory(db, projectId, issueById),
   };
 }
 
@@ -55,9 +55,9 @@ function loadIssues(db: Db, projectId: string): IssueRow[] {
   return db.prepare(
     `SELECT i.id, i.short_id, i.project_id, i.title, i.status, i.resolution, i.kind, i.priority,
             i.created_at, i.deleted_at,
-            COALESCE((SELECT group_concat(l.label, char(31))
-                        FROM ledger_labels l
-                       WHERE l.issue_id = i.id AND l.deleted_at IS NULL), '') AS labels
+            COALESCE((SELECT group_concat(t.tag, char(31))
+                        FROM entity_tags t
+                       WHERE t.entity_kind = 'issue' AND t.entity_id = i.id AND t.deleted_at IS NULL), '') AS tags
        FROM ledger_issues i
       WHERE i.project_id = ?
       ORDER BY i.created_at ASC, i.short_id ASC, i.id ASC`,
@@ -93,8 +93,8 @@ class ProjectParentChildren implements ParentChildIndex {
   }
 }
 
-class ProjectLabelHistory implements LabelHistoryIndex {
-  private readonly intervalsByLabel = new Map<string, TimelineLabelMembershipInterval[]>();
+class ProjectTagHistory implements TagHistoryIndex {
+  private readonly intervalsByTag = new Map<string, TimelineTagMembershipInterval[]>();
 
   constructor(
     private readonly db: Db,
@@ -102,54 +102,55 @@ class ProjectLabelHistory implements LabelHistoryIndex {
     private readonly issueById: Map<string, IssueRow>,
   ) {}
 
-  intervalsForLabel(label: string): readonly TimelineLabelMembershipInterval[] {
-    let intervals = this.intervalsByLabel.get(label);
+  intervalsForTag(tag: string): readonly TimelineTagMembershipInterval[] {
+    let intervals = this.intervalsByTag.get(tag);
     if (!intervals) {
-      intervals = loadLabelIntervals(this.db, this.projectId, this.issueById, label);
-      this.intervalsByLabel.set(label, intervals);
+      intervals = loadTagIntervals(this.db, this.projectId, this.issueById, tag);
+      this.intervalsByTag.set(tag, intervals);
     }
     return intervals;
   }
 }
 
-function loadLabelIntervals(
+function loadTagIntervals(
   db: Db,
   projectId: string,
   issueById: Map<string, IssueRow>,
-  label: string,
-): TimelineLabelMembershipInterval[] {
+  tag: string,
+): TimelineTagMembershipInterval[] {
   const rowByIssue = new Map((db.prepare(
-    `SELECT l.issue_id, l.label, l.created_at, l.deleted_at
-       FROM ledger_labels l
-      WHERE l.label = ?
-        AND l.issue_id IN (SELECT id FROM ledger_issues WHERE project_id = ?)`,
-  ).all(label, projectId) as LabelRow[]).map((row) => [row.issue_id, row]));
-  const labelEvents = db.prepare(
+    `SELECT t.entity_id AS issue_id, t.tag, t.created_at, t.deleted_at
+       FROM entity_tags t
+      WHERE t.tag = ?
+        AND t.entity_kind = 'issue'
+        AND t.entity_id IN (SELECT id FROM ledger_issues WHERE project_id = ?)`,
+  ).all(tag, projectId) as TagRow[]).map((row) => [row.issue_id, row]));
+  const tagEvents = db.prepare(
     `SELECT e.id, e.entity_type, e.entity_id, e.event_type, e.source, e.payload_json, e.occurred_at, e.observed_at
        FROM ledger_events e
       WHERE e.entity_type = 'issue'
-        AND e.event_type = 'label.updated'
-        AND json_extract(e.payload_json, '$.label') = ?
+        AND e.event_type = 'tag.updated'
+        AND json_extract(e.payload_json, '$.tag') = ?
         AND e.entity_id IN (SELECT id FROM ledger_issues WHERE project_id = ?)
       ORDER BY e.entity_id ASC, e.occurred_at ASC, e.observed_at ASC, e.id ASC`,
-  ).all(label, projectId) as LabelEventRow[];
-  const eventsByIssue = new Map<string, LabelEventRow[]>();
-  for (const event of labelEvents) {
+  ).all(tag, projectId) as TagEventRow[];
+  const eventsByIssue = new Map<string, TagEventRow[]>();
+  for (const event of tagEvents) {
     if (issueById.has(event.entity_id)) appendTo(eventsByIssue, event.entity_id, event);
   }
 
-  const intervals: TimelineLabelMembershipInterval[] = [];
+  const intervals: TimelineTagMembershipInterval[] = [];
   for (const issueId of new Set([...rowByIssue.keys(), ...eventsByIssue.keys()])) {
     const issue = issueById.get(issueId);
     if (!issue) continue;
-    intervals.push(...intervalsForIssueLabel({
+    intervals.push(...intervalsForIssueTag({
       issue,
-      label,
+      tag,
       row: rowByIssue.get(issueId),
       events: eventsByIssue.get(issueId) ?? [],
     }));
   }
-  return intervals.sort(compareLabelIntervals);
+  return intervals.sort(compareTagIntervals);
 }
 
 export function appendTo<Key, Value>(map: Map<Key, Value[]>, key: Key, value: Value): void {
@@ -158,20 +159,20 @@ export function appendTo<Key, Value>(map: Map<Key, Value[]>, key: Key, value: Va
   else map.set(key, [value]);
 }
 
-type LabelRow = {
+type TagRow = {
   issue_id: string;
-  label: string;
+  tag: string;
   created_at: number;
   deleted_at: number | null;
 };
 
-function intervalsForIssueLabel(input: {
+function intervalsForIssueTag(input: {
   issue: IssueRow;
-  label: string;
-  row?: LabelRow;
-  events: LabelEventRow[];
-}): TimelineLabelMembershipInterval[] {
-  const intervals: TimelineLabelMembershipInterval[] = [];
+  tag: string;
+  row?: TagRow;
+  events: TagEventRow[];
+}): TimelineTagMembershipInterval[] {
+  const intervals: TimelineTagMembershipInterval[] = [];
   let openStart: number | null = null;
   let openDegraded = false;
   let sawAdd = false;
@@ -192,7 +193,7 @@ function intervalsForIssueLabel(input: {
       if (openStart === null) {
         intervals.push({
           issue_id: input.issue.id,
-          label: input.label,
+          tag: input.tag,
           start: input.row?.created_at ?? input.issue.created_at,
           end: event.occurred_at,
           degraded: true,
@@ -200,7 +201,7 @@ function intervalsForIssueLabel(input: {
       } else {
         intervals.push({
           issue_id: input.issue.id,
-          label: input.label,
+          tag: input.tag,
           start: openStart,
           end: event.occurred_at,
           degraded: openDegraded,
@@ -214,7 +215,7 @@ function intervalsForIssueLabel(input: {
   if (openStart !== null) {
     intervals.push({
       issue_id: input.issue.id,
-      label: input.label,
+      tag: input.tag,
       start: openStart,
       end: null,
       degraded: openDegraded,
@@ -223,7 +224,7 @@ function intervalsForIssueLabel(input: {
   if (input.row && input.row.deleted_at === null && !sawAdd) {
     intervals.push({
       issue_id: input.issue.id,
-      label: input.label,
+      tag: input.tag,
       start: input.row.created_at,
       end: null,
       degraded: input.events.length > 0,
@@ -232,7 +233,7 @@ function intervalsForIssueLabel(input: {
   if (input.row && input.row.deleted_at !== null && input.events.length === 0) {
     intervals.push({
       issue_id: input.issue.id,
-      label: input.label,
+      tag: input.tag,
       start: input.row.created_at,
       end: input.row.deleted_at,
       degraded: true,
@@ -241,7 +242,7 @@ function intervalsForIssueLabel(input: {
   if (input.row && input.row.deleted_at !== null && sawAdd && !sawRemove) {
     intervals.push({
       issue_id: input.issue.id,
-      label: input.label,
+      tag: input.tag,
       start: input.row.created_at,
       end: input.row.deleted_at,
       degraded: true,
@@ -250,17 +251,17 @@ function intervalsForIssueLabel(input: {
 
   return intervals
     .filter((interval) => interval.end === null || interval.start <= interval.end)
-    .sort(compareLabelIntervals);
+    .sort(compareTagIntervals);
 }
 
-export function compareLabelIntervals(
-  a: TimelineLabelMembershipInterval,
-  b: TimelineLabelMembershipInterval,
+export function compareTagIntervals(
+  a: TimelineTagMembershipInterval,
+  b: TimelineTagMembershipInterval,
 ): number {
   if (a.start !== b.start) return a.start - b.start;
   const aEnd = a.end ?? Number.POSITIVE_INFINITY;
   const bEnd = b.end ?? Number.POSITIVE_INFINITY;
   if (aEnd !== bEnd) return aEnd - bEnd;
   if (a.issue_id !== b.issue_id) return a.issue_id.localeCompare(b.issue_id);
-  return a.label.localeCompare(b.label);
+  return a.tag.localeCompare(b.tag);
 }

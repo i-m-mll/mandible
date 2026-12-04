@@ -6,10 +6,11 @@ import { loopbackOriginPort } from "./embed-identity.js";
 import type { ReceivingProject } from "./receiving-project.js";
 import { resolveOperationalIssueRef } from "../ledger/operational-links.js";
 import { LedgerStore } from "../ledger/store.js";
+import { setTags } from "../tags/store.js";
 import type { LedgerActorInput } from "../ledger/types.js";
 import {
   INTERFACE_NOTES_APP_PATTERN,
-  INTERFACE_NOTES_ISSUE_LABEL,
+  INTERFACE_NOTES_ISSUE_TAG,
   MAX_INTERFACE_NOTES_APP,
   MANDIBLE_INTERFACE_NOTES_APP,
   renderInterfaceNotesBody,
@@ -200,9 +201,10 @@ export class InterfaceNoteStore {
           title: destination.value.title,
           body: "",
           kind: "unknown",
-          labels: [INTERFACE_NOTES_ISSUE_LABEL],
           source: "mandible",
         }).id;
+        const tagged = setTags(this.db, { kind: "issue", id: issueId, project_id: projectId }, [INTERFACE_NOTES_ISSUE_TAG], true, "mandible", actor);
+        if (!tagged.ok) throw new Error(`${INTERFACE_NOTES_ISSUE_TAG} is not a valid tag: ${JSON.stringify(tagged.error)}`);
       }
       const comment = this.ledger.addComment(issueId, { ...actor, body: renderInterfaceNotesBody(notes), source: "mandible" });
       const now = Date.now();

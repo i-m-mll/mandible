@@ -7,7 +7,7 @@ import { documentArtifactImportEffects, documentHistoryImportEffects } from "../
 import { getDb, type Db } from "../db.js";
 import { entityRefs, resolveCommentRef, resolveId, shortRef } from "../entity-refs.js";
 import { authoredReferenceKind, parseIssueRefTarget } from "../ledger/authored-references.js";
-import { batchLabelsByIssue } from "../ledger/issue-projection.js";
+import { batchTagsByIssue } from "../ledger/issue-projection.js";
 import { LedgerStore } from "../ledger/store.js";
 import { ENTITY_KINDS, parseAppPath, type EntityKind } from "../app-routes.js";
 import {
@@ -399,7 +399,7 @@ function resolveIssueRef(
   const entity = {
     ...issue,
     worker_status: effectiveWorkerStatus(db, issue.id),
-    labels: batchLabelsByIssue(db, [issue.id]).get(issue.id) ?? [],
+    tags: batchTagsByIssue(db, [issue.id]).get(issue.id) ?? [],
     project_key: projectRouteRef(db, issue.project_id),
   };
   return {

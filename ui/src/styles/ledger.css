@@ -181,7 +181,7 @@
   letter-spacing: 0;
 }
 
-.ledger-label {
+.ledger-tag {
   display: inline-flex;
   align-items: center;
   min-height: 22px;

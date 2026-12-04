@@ -99,7 +99,7 @@ function projection(overrides: Partial<ProjectTimelineProjection> = {}): Project
           resolution: null,
           kind: 'feature',
           priority: 'normal',
-          labels: ['timeline'],
+          tags: ['timeline'],
           deleted: false,
         },
         kind: 'root',
@@ -125,7 +125,7 @@ function projection(overrides: Partial<ProjectTimelineProjection> = {}): Project
           resolution: null,
           kind: 'feature',
           priority: 'normal',
-          labels: ['timeline'],
+          tags: ['timeline'],
           deleted: false,
         },
         source_entity: {
@@ -162,7 +162,7 @@ function projection(overrides: Partial<ProjectTimelineProjection> = {}): Project
           resolution: null,
           kind: 'feature',
           priority: 'normal',
-          labels: ['timeline'],
+          tags: ['timeline'],
           deleted: false,
         },
         target_issue: {
@@ -174,7 +174,7 @@ function projection(overrides: Partial<ProjectTimelineProjection> = {}): Project
           resolution: null,
           kind: 'feature',
           priority: 'normal',
-          labels: ['timeline'],
+          tags: ['timeline'],
           deleted: false,
         },
         relationship_id: 'rel_1',
@@ -220,7 +220,7 @@ function projectProjection(
     project_id: projectId,
     title,
     kind: 'umbrella',
-    labels: ['coordination'],
+    tags: ['coordination'],
   };
   const row = {
     ...base.rows[0],
@@ -737,9 +737,9 @@ describe('TimelineView', () => {
         expandedPaths: ['mandible-only-path'],
         filterRows: [{
           id: 'local-label-mandible-only',
-          title: 'label:mandible-only',
-          chips: [{ field: 'label', values: ['mandible-only'], negated: false }],
-          scope: { type: 'label', name: 'mandible-only' },
+          title: 'tag:mandible-only',
+          chips: [{ field: 'tag', values: ['mandible-only'], negated: false }],
+          scope: { type: 'tag', name: 'mandible-only' },
         }],
       }),
     );

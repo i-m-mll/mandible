@@ -17,7 +17,7 @@ json_payload_from_options() {
   local body="$3"
   local reason_comment="$4"
   local status="$5"
-  local label="$6"
+  local tag="$6"
   local checkpoint_kind="$7"
   local checkpoint_payload_json="$8"
   local target="$9"
@@ -50,9 +50,9 @@ json_payload_from_options() {
       [[ -n "$status" ]] || { echo "Error: --status is required for worker_status_set" >&2; exit 2; }
       jq -nc --arg value "$status" '{value:$value}'
       ;;
-    label_add|label_rm)
-      [[ -n "$label" ]] || { echo "Error: --label is required for ${kind}" >&2; exit 2; }
-      jq -nc --arg label "$label" '{label:$label}'
+    tag_add|tag_rm)
+      [[ -n "$tag" ]] || { echo "Error: --tag is required for ${kind}" >&2; exit 2; }
+      jq -nc --arg tag "$tag" '{tag:$tag}'
       ;;
     checkpoint_add)
       [[ -n "$checkpoint_kind" ]] || { echo "Error: --checkpoint-kind is required for checkpoint_add" >&2; exit 2; }
@@ -94,7 +94,7 @@ parse_action_options() {
   body=""
   reason_comment=""
   status_value=""
-  label=""
+  tag=""
   checkpoint_kind=""
   checkpoint_payload_json=""
   target=""
@@ -105,7 +105,7 @@ parse_action_options() {
   local binding
   local -a selector=("$request_id")
   [[ "$subcommand" != "edit" ]] || selector+=("$action_id")
-  binding=$(mandible_bind_arguments "request.action.${subcommand}" '{"json":{"option":"json","inert":true},"kind":{"option":"kind"},"issue":{"option":["issue","target-issue"]},"payload_json":{"option":"payload-json"},"body":{"option":"body"},"reason_comment":{"option":"reason-comment"},"remainder":{"option":"remainder"},"status_value":{"option":"status"},"label":{"option":"label"},"checkpoint_kind":{"option":"checkpoint-kind"},"checkpoint_payload_json":{"option":"checkpoint-payload-json"},"target":{"option":"target"},"link_type":{"option":"type"},"note":{"option":"note"},"expected_revision":{"option":"expected-revision"},"expected_custody_generation":{"option":"expected-custody-generation"}}' "${selector[@]}" "$@") || return $?
+  binding=$(mandible_bind_arguments "request.action.${subcommand}" '{"json":{"option":"json","inert":true},"kind":{"option":"kind"},"issue":{"option":["issue","target-issue"]},"payload_json":{"option":"payload-json"},"body":{"option":"body"},"reason_comment":{"option":"reason-comment"},"remainder":{"option":"remainder"},"status_value":{"option":"status"},"tag":{"option":"tag"},"checkpoint_kind":{"option":"checkpoint-kind"},"checkpoint_payload_json":{"option":"checkpoint-payload-json"},"target":{"option":"target"},"link_type":{"option":"type"},"note":{"option":"note"},"expected_revision":{"option":"expected-revision"},"expected_custody_generation":{"option":"expected-custody-generation"}}' "${selector[@]}" "$@") || return $?
   eval "$binding"
 }
 
@@ -146,7 +146,7 @@ case "$subcommand" in
     [[ -n "$request_id" ]] || { echo "Usage: $(mandible_command_syntax request.action.add)" >&2; exit 2; }
     shift
     parse_action_options "$@"
-    payload=$(json_payload_from_options "$kind" "$payload_json" "$body" "$reason_comment" "$status_value" "$label" "$checkpoint_kind" "$checkpoint_payload_json" "$target" "$link_type" "$note" "$remainder")
+    payload=$(json_payload_from_options "$kind" "$payload_json" "$body" "$reason_comment" "$status_value" "$tag" "$checkpoint_kind" "$checkpoint_payload_json" "$target" "$link_type" "$note" "$remainder")
     body_json=$(build_action_body "$kind" "$issue" "$payload")
     api_send POST "/api/requests/${request_id}/actions" "$body_json"
     ;;
@@ -156,7 +156,7 @@ case "$subcommand" in
     [[ -n "$request_id" && -n "$action_id" ]] || { echo "Usage: $(mandible_command_syntax request.action.edit)" >&2; exit 2; }
     shift 2
     parse_action_options "$@"
-    payload=$(json_payload_from_options "$kind" "$payload_json" "$body" "$reason_comment" "$status_value" "$label" "$checkpoint_kind" "$checkpoint_payload_json" "$target" "$link_type" "$note" "$remainder")
+    payload=$(json_payload_from_options "$kind" "$payload_json" "$body" "$reason_comment" "$status_value" "$tag" "$checkpoint_kind" "$checkpoint_payload_json" "$target" "$link_type" "$note" "$remainder")
     body_json=$(build_action_body "$kind" "$issue" "$payload")
     api_send PUT "/api/requests/${request_id}/actions/${action_id}" "$body_json"
     ;;

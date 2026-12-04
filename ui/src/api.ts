@@ -782,7 +782,7 @@ export function invalidateDashboardApiCacheForEvent(type: string, data?: unknown
     invalidateApiGetCache('/api/repos');
     invalidateCrossEntityProjections(type, data);
   } else if (type.startsWith('ledger:') || type === INTERFACE_NOTE_CHANGED_EVENT) {
-    // Covers ledger:issue:*, ledger:comment:*, ledger:label:*, other ledger:*
+    // Covers ledger:issue:*, ledger:comment:*, ledger:tag:*, other ledger:*
     // events and interface-note writes; all can change an issue list row or detail projection.
     invalidateApiGetCache('/api/issues');
     invalidateApiGetCache('/api/ledger');

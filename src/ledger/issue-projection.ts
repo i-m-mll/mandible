@@ -14,6 +14,7 @@ import { AttributionReadResolver, resolvedActorDisplay } from "../identity/read-
 import { LedgerStore, type ResolveIssueRefResult } from "./store.js";
 import type { LedgerIssue, LedgerIssueDetail } from "./types.js";
 import { resolveProjectRef } from "./project-registry.js";
+import { readEntityTags } from "../tags/store.js";
 
 const IN_CLAUSE_CHUNK = 900;
 
@@ -83,7 +84,7 @@ export function listLedgerIssueSummaries(
  *
  * Replaces the previous per-issue `getIssueDetail` fan-out (7 queries each,
  * ~22k queries per call across the ledger). All per-issue data the list rows
- * need — labels and canonical parent edges — is fetched with a fixed, small number
+ * need — tags and canonical parent edges — is fetched with a fixed, small number
  * of batched queries over the whole project id set. Descriptions are omitted
  * from list rows: the endpoint no longer rehydrates every issue body, and the
  * UI two-stage detail fetch supplies the body on selection.
@@ -96,7 +97,7 @@ function buildProjectIssueSummaries(
 ): GitBugIssue[] {
   if (issues.length === 0) return [];
   const issueIds = issues.map((issue) => issue.id);
-  const labelsByIssue = batchLabelsByIssue(db, issueIds);
+  const tagsByIssue = batchTagsByIssue(db, issueIds);
   const parentByIssue = batchParentRelationshipsByIssue(db, issueIds);
   const progressByIssue = issueProgressByIssue(db, issueIds);
   return issues.map((issue) => ({
@@ -109,7 +110,7 @@ function buildProjectIssueSummaries(
     resolution: issue.resolution,
     ...progressByIssue.get(issue.id)!,
     priority: issue.priority,
-    labels: labelsByIssue.get(issue.id) ?? [],
+    tags: tagsByIssue.get(issue.id) ?? [],
     author: issue.author_display,
     created_at: new Date(issue.created_at).toISOString(),
     ...(parentByIssue.get(issue.id) ? parentProjection(parentByIssue.get(issue.id)!) : {}),
@@ -117,26 +118,9 @@ function buildProjectIssueSummaries(
   }));
 }
 
-/**
- * Batch active labels per issue, sorted, matching the per-issue projection's
- * `deleted_at IS NULL` filter and alphabetical order.
- */
-export function batchLabelsByIssue(db: Db, issueIds: string[]): Map<string, string[]> {
-  const labels = new Map<string, string[]>();
-  for (const ids of chunk(issueIds, IN_CLAUSE_CHUNK)) {
-    const placeholders = ids.map(() => "?").join(", ");
-    const rows = db.prepare(
-      `SELECT issue_id, label FROM ledger_labels
-       WHERE deleted_at IS NULL AND issue_id IN (${placeholders})
-       ORDER BY issue_id, label`,
-    ).all(...ids) as Array<{ issue_id: string; label: string }>;
-    for (const row of rows) {
-      const group = labels.get(row.issue_id) ?? [];
-      group.push(row.label);
-      labels.set(row.issue_id, group);
-    }
-  }
-  return labels;
+/** The live tags of each issue, sorted. */
+export function batchTagsByIssue(db: Db, issueIds: readonly string[]): Map<string, string[]> {
+  return new Map([...readEntityTags(db, "issue", issueIds)].map(([id, tags]) => [id, tags.tags]));
 }
 
 function batchParentRelationshipsByIssue(
@@ -333,7 +317,7 @@ function ledgerIssueToRouteIssue(
     evidence_method: detail.evidence_method,
     evidence_id: detail.evidence_id,
   });
-  const labels = batchLabelsByIssue(db, [detail.id]).get(detail.id) ?? [];
+  const tags = batchTagsByIssue(db, [detail.id]).get(detail.id) ?? [];
   const parents = batchParentRelationshipsByIssue(db, [detail.id]).get(detail.id) ?? [];
   return {
     id: displayIssueId(detail),
@@ -345,7 +329,7 @@ function ledgerIssueToRouteIssue(
     resolution: detail.resolution,
     ...issueProgressByIssue(db, [detail.id]).get(detail.id)!,
     priority: detail.priority,
-    labels,
+    tags,
     author: resolvedActorDisplay(detail.author_display, detail.author_actor_type, attribution),
     author_legacy_display: detail.author_display,
     author_attribution: attribution,

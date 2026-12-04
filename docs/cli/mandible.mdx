@@ -71,11 +71,11 @@ Walks the PPID chain to find an active session via `GET /api/sessions/by-pid/:pi
 Issue management wrapper around the Mandible ledger.
 
 ```
-mandible issue new -t <title> -m <body> --kind bug|feature|umbrella|maintenance|experiment|tracker [--priority low|normal|high|urgent] [--label <label>]...
+mandible issue new -t <title> -m <body> --kind bug|feature|umbrella|maintenance|experiment|tracker [--priority low|normal|high|urgent] [--tag <tag>]...
 mandible issue list [--status open|closed|all]
 mandible issue show <id>
 mandible issue report <id> [--json]
-mandible issue triage [--repo <repo-ref>] [--status open|closed|all] [--resolution <resolution>] [--kind <kind>] [--priority <priority>] [--label <label>] [--stale-days N] [--limit N] [--notes] [--json]
+mandible issue triage [--repo <repo-ref>] [--status open|closed|all] [--resolution <resolution>] [--kind <kind>] [--priority <priority>] [--tag <tag>]... [--stale-days N] [--limit N] [--notes] [--json]
 mandible issue triage --landed-open [--project <project-ref>] [--json]
 mandible issue search <words>... [--repo <project>] [--status open|closed|all] [--limit N] [--json]
 mandible issue close <id> --resolution delivered|duplicate|wontfix [--commit <sha>]
@@ -96,19 +96,17 @@ mandible issue comment show <comment-ref> [--json]
 mandible issue comment history <comment-ref> [--json] [--with-body]
 mandible issue revision show <revision-id> [--json]
 mandible issue revision diff <old-revision-id> <new-revision-id> [--force]
-mandible issue label add <id> <label>
-mandible issue label rm <id> <label>
 ```
 
 **Subcommands:**
 
 | Command | Description |
 |---|---|
-| `new` | Create a new issue with title, body, a required concrete kind, an optional priority (default `normal`), and optional labels |
+| `new` | Create a new issue with title, body, a required concrete kind, an optional priority (default `normal`), and optional tags |
 | `list` | List issues (default: open only) |
 | `show` | Show issue details |
 | `report` | Print deterministic issue context for agent handoff. This is factual metadata, comments, relationships, work units, sessions, requests, timeline, conflicts, and sync state; it does not synthesize remaining work. |
-| `triage` | Filter issues by canonical status, resolution, kind, priority, free-form label, stale age, and limit for deterministic review queues. |
+| `triage` | Filter issues by canonical status, resolution, kind, priority, tag, stale age, and limit for deterministic review queues. |
 | `search` | Keyword search over titles, bodies, and comments across all readable projects, best match first, with a matched excerpt. |
 | `link` | Create deliberate structured issue/comment relationship edges without fabricating comments. |
 | `unlink` | Tombstone deliberate structured issue/comment relationship edges and record removal events. |
@@ -121,7 +119,7 @@ mandible issue label rm <id> <label>
 | `work-notes edit` | Replace working notes through the issue PATCH API, preserving immutable working-notes history. |
 | `work-notes clear` | Clear working notes through the issue PATCH API, preserving the immutable clear event. |
 | `work-notes history` | Show read-only working-notes revision history. |
-| `kind set` | Set the canonical issue kind; labels remain independent presentation metadata. |
+| `kind set` | Set the canonical issue kind; tags are independent of it. |
 | `priority set` | Set the issue priority to `low`, `normal`, `high`, or `urgent`. |
 | `remainder set` / `remainder clear` | Set or clear what remains of an open issue a merge kept open. |
 | `comment add` | Add a comment to an issue. Compatibility alias: `mandible issue comment <issue-ref> -m <text>`. |
@@ -129,8 +127,6 @@ mandible issue label rm <id> <label>
 | `comment history` | Show read-only text revision history for one comment. Accepts a raw comment ID, `<issue-ref>#<ordinal>`, or `<issue-ref>#last`. |
 | `revision show` | Show one globally addressed text revision by revision ID. Revision IDs are unique across issue-description and comment revisions. |
 | `revision diff` | Print a unified diff between two text revisions. Cross-entity diffs are rejected unless `--force` is passed. |
-| `label add` | Add one free-form label; it does not change typed issue metadata. |
-| `label rm` | Remove one free-form label; it does not change typed issue metadata. |
 
 Prefer `mandible issue report <id> --json` when an agent needs issue context for a handoff or planning pass. Agents remain responsible for synthesis and decisions; the CLI output is only a deterministic fact packet.
 

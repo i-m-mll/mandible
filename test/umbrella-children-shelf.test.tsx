@@ -36,7 +36,7 @@ function childRef(overrides: Partial<LedgerIssueSummaryRef> = {}): LedgerIssueSu
     resolution: null,
     kind: "feature",
     priority: "normal",
-    labels: [],
+    tags: [],
     ...overrides,
   };
 }
@@ -94,7 +94,7 @@ function detail(overrides: Partial<LedgerIssueDetailProjection> = {}): LedgerIss
     updated_at: 1,
     closed_at: null,
     aliases: [],
-    labels: ["umbrella"],
+    tags: [],
     comments: [],
     checkpoints: [],
     timeline: [],
@@ -131,8 +131,8 @@ describe("partitionUmbrellaChildren", () => {
     expect(children.length + rest.length).toBe(source.relationships.length);
   });
 
-  it("shows canonical children for a feature without an umbrella label", () => {
-    const source = detail({ labels: ["ui"] });
+  it("shows canonical children for a feature without an umbrella tag", () => {
+    const source = detail({ tags: ["ui"] });
     const { children, rest } = partitionUmbrellaChildren(source);
     expect(children).toEqual(source.relationships);
     expect(rest).toEqual([]);

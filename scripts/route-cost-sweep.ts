@@ -325,9 +325,6 @@ const WRITES: Record<string, RouteEntry> = {
   "POST /api/ledger/issues/:issueId/branches": (fx) => [
     post("superseded branch", `/api/ledger/issues/${fx.issue}/branches`, { branch: `feature/${SWEEP_TAG}-superseded`, role: "superseded" }),
   ],
-  "POST /api/ledger/issues/:issueId/labels": (fx) => [
-    post("add label", `/api/ledger/issues/${fx.issue}/labels`, { label: SWEEP_TAG, present: true }),
-  ],
 
   "POST /api/work-units/claim": (fx) => [
     post("claim", "/api/work-units/claim", { issue_id: fx.issue, repo_id: fx.workRepo, branch: `feature/${SWEEP_TAG}` }),

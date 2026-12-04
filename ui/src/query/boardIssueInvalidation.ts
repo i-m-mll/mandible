@@ -15,7 +15,7 @@ export function boardIssueAffectedByEvent(key: readonly unknown[], resolution: R
   if (isWorkUnitEvent(type, payload)) return true;
   const genericIssue = type === 'ledger:event:created' && payload.entity_type === 'issue'
     && typeof payload.event_type === 'string' && /^(issue\.(created|updated|closed|reopened|worker_status\.updated)|label\.updated)$/.test(payload.event_type);
-  if (!genericIssue && !/^ledger:issue:(created|updated|closed|reopened)$/.test(type) && type !== 'ledger:label:updated') return false;
+  if (!genericIssue && !/^ledger:issue:(created|updated|closed|reopened)$/.test(type) && type !== 'ledger:tag:updated') return false;
   const id = genericIssue ? payload.entity_id : payload.issue_id;
   const canonical = resolution?.status === 'resolved' ? resolution.entity.id : undefined;
   const ref = typeof key[1] === 'string' ? key[1] : '';
