@@ -223,8 +223,12 @@ export default class SqliteDatabase {
     return fs.mkdtempSync(path.join(path.dirname(path.resolve(destination)), ".mandible-snapshot-"));
   }
 
-  /** Reserve the migration writer while a read-only process snapshots the committed database. */
-  backupBeforeMigration(destination: string): void {
+  /**
+   * Snapshot the committed database, WAL included, from a read-only process,
+   * and publish it at `destination` only once it is complete and synced. A
+   * caller that holds the writer keeps the snapshot equal to what it is about to change.
+   */
+  durableBackup(destination: string): void {
     const directory = this.#backupDirectory(destination);
     const staging = path.join(directory, "snapshot.db");
     try {

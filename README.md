@@ -253,7 +253,7 @@ Everything stays on the machine: state is SQLite under `~/.mandible`, the daemon
 
 | Root | Contract | Contents |
 |---|---|---|
-| `~/.mandible` | durable; losing it is data loss | `mandible.db` with its `-wal`/`-shm` sidecars, `backups/` (automatic pre-migration copies are kept for 7 days; see [generated storage](docs/candidate-acceptance.md)), `config/`, `artifacts/`, `conversation-custody/`, `runtime/` |
+| `~/.mandible` | durable; losing it is data loss | `mandible.db` with its `-wal`/`-shm` sidecars, `backups/` (ledger copies taken before a migration or by `mandible db backup` are kept for 7 days; see [generated storage](docs/candidate-acceptance.md)), `config/`, `artifacts/`, `conversation-custody/`, `runtime/` |
 | `~/.cache/mandible` | disposable | the local API socket, `agent-rpc/`, previews, the Cowork CLI mirror, logs, `daemon.pid` |
 
 `MANDIBLE_HOME` relocates the durable root. Pinned Bun runtimes live under `~/.local/share/mandible/runtimes/`.

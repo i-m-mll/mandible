@@ -1977,6 +1977,16 @@
         ]
       }
     },
+    "db.backup": {
+      "route": ["db", "backup"],
+      "grammar": {
+        "kind": "sequence",
+        "items": [
+          {"kind": "argument","name": "label","value": {"type": "string"}},
+          {"kind": "optional","item": {"kind": "sequence","items": [{"kind": "option","names": ["--json"],"values": []}]}}
+        ]
+      }
+    },
     "db.info": {
       "route": ["db", "info"],
       "grammar": {
