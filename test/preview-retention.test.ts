@@ -392,7 +392,8 @@ describe("state a preview keeps outside the cache", () => {
     const sessions = new SqliteDatabase(path.join(authorityDir, "sessions.db"));
     sessions.exec(`CREATE TABLE browser_sessions (id TEXT PRIMARY KEY, audience TEXT NOT NULL REFERENCES instance_registrations(instance_id));
       CREATE TABLE pairing_transactions (id TEXT PRIMARY KEY, target_audience TEXT REFERENCES instance_registrations(instance_id));
-      CREATE TABLE preview_transfers (id TEXT PRIMARY KEY, target_audience TEXT REFERENCES instance_registrations(instance_id))`);
+      CREATE TABLE preview_transfers (id TEXT PRIMARY KEY, target_audience TEXT REFERENCES instance_registrations(instance_id));
+      CREATE TABLE unrelated (id TEXT PRIMARY KEY)`);
     sessions.prepare("INSERT INTO browser_sessions VALUES ('session', ?)").run(held.instance);
     sessions.close();
     const registrations = async () => (await at.sweep()).filter(({ key }) => key === "registrations")
@@ -402,7 +403,7 @@ describe("state a preview keeps outside the cache", () => {
     expect(at.served()).toEqual([held.instance, "production"].sort());
     for (let open = 0; open < 2; open++) new LocalSessionAuthority(authorityDir, "install-test", { initialize: true }).close();
     const reader = new SqliteDatabase(path.join(authorityDir, "sessions.db"), { readonly: true });
-    try { expect(reader.prepare("SELECT name FROM sqlite_schema WHERE type = 'table' ORDER BY name").all().map(({ name }: { name: string }) => name)).toEqual(["authority_meta", "instance_registrations"]); }
+    try { expect(reader.prepare("SELECT name FROM sqlite_schema WHERE type = 'table' ORDER BY name").all().map(({ name }: { name: string }) => name)).toEqual(["authority_meta", "instance_registrations", "unrelated"]); }
     finally { reader.close(); }
     expect(await registrations()).toEqual([["remove", undefined]]);
     expect([held.present(), at.served()]).toEqual([at.gone, ["production"]]);

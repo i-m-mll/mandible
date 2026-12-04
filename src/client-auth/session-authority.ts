@@ -24,7 +24,8 @@ const SCHEMA = `
     updated_at INTEGER NOT NULL
   );
 `;
-const OWNED_TABLES = new Set(["authority_meta", "instance_registrations"]);
+/** Tables of earlier releases whose references to `instance_registrations` block removing a registration. */
+const RETIRED_TABLES = ["browser_sessions", "pairing_transactions", "preview_transfers", "browser_recoveries", "legacy_conversions"];
 
 export type InstanceRegistration = {
   instance_id: string;
@@ -82,18 +83,12 @@ export class LocalSessionAuthority {
     if (!fs.existsSync(this.publicKeyPath)) throw new Error("Preview context verification key is missing.");
   }
 
-  /**
-   * Create the owned tables and drop every other table and view, such as the
-   * browser-session tables of earlier releases, whose references to
-   * `instance_registrations` would block removing a registration.
-   */
+  /** Create the owned tables and drop the retired ones. */
   private ownSchema(): void {
     this.db.transaction(() => {
       this.db.pragma("defer_foreign_keys = ON");
       this.db.exec(SCHEMA);
-      const stray = (this.db.prepare("SELECT type, name FROM sqlite_schema WHERE type IN ('table', 'view') AND name NOT LIKE 'sqlite\\_%' ESCAPE '\\' ORDER BY type DESC")
-        .all() as { type: "table" | "view"; name: string }[]).filter(({ name }) => !OWNED_TABLES.has(name));
-      for (const { type, name } of stray) this.db.exec(`DROP ${type.toUpperCase()} "${name.replaceAll('"', '""')}"`);
+      for (const name of RETIRED_TABLES) this.db.exec(`DROP TABLE IF EXISTS ${name}`);
     })();
   }
 
