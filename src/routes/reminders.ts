@@ -16,7 +16,9 @@ import {
 import type { RequestLike, ResponseLike, RouteRegistrar, ResolvedClientIdentity } from "../server.js";
 import { broadcast } from "../sse.js";
 import { getUserById } from "../users/store.js";
+import { creationTags, detailTags, filterByTag, tagCreated, tagFilter, withTags } from "../tags/entity-payload.js";
 import { sendJson } from "./http.js";
+import { tagActor } from "./tags.js";
 
 function handleError(res: ResponseLike, error: unknown): void {
   if (error instanceof ClientAuthzError) {
@@ -67,14 +69,20 @@ export function registerManagedReminderRoutes(server: RouteRegistrar, db: Db = g
       // Attribution is mandatory even in compat mode. Resolve it before payload
       // parsing so anonymous callers cannot probe this delayed-authority surface.
       const identity = requireReminderPrincipal(db, req);
-      const request = parseManagedReminderCreateRequest(req.body);
+      const { tags: tagInput, ...body } = (req.body ?? {}) as Record<string, unknown>;
+      const request = parseManagedReminderCreateRequest(body);
+      const tags = creationTags(db, tagInput);
+      if (!tags.ok) {
+        sendJson(res, 400, tags.error);
+        return;
+      }
       const project = resolveManagedReminderProject(db, request.project);
-      const result = createManagedReminder(
-        db,
-        request,
-        { userId: identity.user_id, evidenceMethod: reminderEvidence(db, req, identity) },
-        { projectId: project.id },
-      );
+      const evidenceMethod = reminderEvidence(db, req, identity);
+      const { result, tag_writes } = db.transaction(() => {
+        const result = createManagedReminder(db, request, { userId: identity.user_id, evidenceMethod }, { projectId: project.id });
+        const target = { kind: "reminder" as const, id: result.reminder.id, project_id: project.id };
+        return { result, tag_writes: tagCreated(db, target, tags.value, "mandible", tagActor(db, req)) };
+      })();
       if (result.stored) {
         broadcast(MANAGED_REMINDER_EVENTS.changed, {
           task_id: result.reminder.id,
@@ -87,7 +95,11 @@ export function registerManagedReminderRoutes(server: RouteRegistrar, db: Db = g
           });
         }
       }
-      sendJson(res, result.stored ? 201 : 200, result);
+      sendJson(res, result.stored ? 201 : 200, {
+        ...result,
+        reminder: { ...result.reminder, ...detailTags(db, "reminder", result.reminder.id) },
+        tag_writes,
+      });
     } catch (error) {
       handleError(res, error);
     }
@@ -98,12 +110,16 @@ export function registerManagedReminderRoutes(server: RouteRegistrar, db: Db = g
       const project = req.query.project
         ? resolveManagedReminderProject(db, req.query.project)
         : undefined;
-      sendJson(res, 200, {
-        reminders: listManagedReminders(db, {
-          projectId: project?.id,
-          lifecycle: lifecycleFilter(req.query.lifecycle),
-        }),
-      });
+      const tag = tagFilter(db, req.query.tag);
+      if (!tag.ok) {
+        sendJson(res, 400, tag.error);
+        return;
+      }
+      const reminders = withTags(db, "reminder", listManagedReminders(db, {
+        projectId: project?.id,
+        lifecycle: lifecycleFilter(req.query.lifecycle),
+      }));
+      sendJson(res, 200, { reminders: filterByTag(reminders, tag.value) });
     } catch (error) {
       handleError(res, error);
     }
@@ -111,7 +127,8 @@ export function registerManagedReminderRoutes(server: RouteRegistrar, db: Db = g
 
   server.get("/api/reminders/:id", (req, res) => {
     try {
-      sendJson(res, 200, { reminder: getManagedReminder(db, req.params.id) });
+      const reminder = getManagedReminder(db, req.params.id);
+      sendJson(res, 200, { reminder: { ...reminder, ...detailTags(db, "reminder", reminder.id) } });
     } catch (error) {
       handleError(res, error);
     }
@@ -129,7 +146,7 @@ export function registerManagedReminderRoutes(server: RouteRegistrar, db: Db = g
         task_id: reminder.id,
         lifecycle: reminder.lifecycle,
       });
-      sendJson(res, 200, { reminder });
+      sendJson(res, 200, { reminder: { ...reminder, ...detailTags(db, "reminder", reminder.id) } });
     } catch (error) {
       handleError(res, error);
     }

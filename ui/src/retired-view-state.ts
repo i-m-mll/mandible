@@ -38,6 +38,58 @@ export function movedCommentRangeKey(key: string): string {
   return key.startsWith('auth.') ? `request.${key.slice('auth.'.length)}` : key;
 }
 
+/** The issues view state as stored before and after issue labels became tags (issue 0887119). */
+const LABELED_ISSUES_VIEW_STATE: Move = ['mandible_issues_view_state:v1', 'mandible_issues_view_state:v2'];
+
+/** Browser-local state that stores issue filter chips and predicates: the Timeline's filter rows and Space board drafts. */
+const LABELED_PREDICATE_PREFIXES = ['mandible_timeline_view_state:v1:', 'mandible.spaces.board:'];
+
+/** A stored issues query with its `label:` tokens as `tag:` tokens. */
+export function taggedIssueQuery(query: string): string {
+  return query.replace(/(^|\s)(-?)label:/g, '$1$2tag:');
+}
+
+/** Stored filter chips, drafts and predicates with the `label` field, predicate type and query prefix as `tag`. */
+function taggedPredicates(value: unknown): unknown {
+  if (Array.isArray(value)) return value.map(taggedPredicates);
+  if (!value || typeof value !== 'object') return value;
+  const record = Object.fromEntries(Object.entries(value).map(([key, child]) => [key, taggedPredicates(child)]));
+  if (record.field === 'label') record.field = 'tag';
+  if (record.type === 'label') record.type = 'tag';
+  for (const key of ['token', 'title'] as const) {
+    if (typeof record[key] === 'string') record[key] = taggedIssueQuery(record[key]);
+  }
+  return record;
+}
+
+function rewriteJson(storage: StateStorage, key: string, rewrite: (value: unknown) => unknown): void {
+  const stored = storage.getItem(key);
+  if (stored === null) return;
+  let next: string;
+  try {
+    next = JSON.stringify(rewrite(JSON.parse(stored)));
+  } catch {
+    return;
+  }
+  if (next !== stored) storage.setItem(key, next);
+}
+
+function moveLabelsToTags(local: StateStorage): void {
+  const [from, to] = LABELED_ISSUES_VIEW_STATE;
+  if (local.getItem(from) !== null) {
+    rewriteJson(local, from, (value) => (
+      value && typeof value === 'object' && typeof (value as { filter?: unknown }).filter === 'string'
+        ? { ...value, filter: taggedIssueQuery((value as { filter: string }).filter) }
+        : value
+    ));
+    moveKey(local, from, to);
+  }
+  const stored = Array.from({ length: local.length }, (_, index) => local.key(index));
+  for (const key of stored) {
+    if (key !== null && LABELED_PREDICATE_PREFIXES.some((prefix) => key.startsWith(prefix))) rewriteJson(local, key, taggedPredicates);
+  }
+}
+
 function moveKey(storage: StateStorage, from: string, to: string): void {
   const value = storage.getItem(from);
   if (value === null) return;
@@ -63,6 +115,7 @@ function moveKeys(storage: StateStorage, keys: readonly Move[], prefixes: readon
 export function moveRetiredViewState(local: StateStorage, session: StateStorage): void {
   moveKeys(session, MOVED_SESSION_KEYS);
   moveKeys(local, MOVED_KEYS, MOVED_PREFIXES);
+  moveLabelsToTags(local);
   const hidden = local.getItem(HIDDEN_VIEW_SIDEBARS_STORAGE_KEY);
   if (hidden === null) return;
   let tabs: unknown;

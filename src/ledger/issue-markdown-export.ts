@@ -138,9 +138,9 @@ export function renderIssueMarkdown(issue: LedgerIssueDetailProjection): string 
   lines.push(`created_at: ${quoteYaml(formatTimestamp(issue.created_at))}`);
   lines.push(`updated_at: ${quoteYaml(formatTimestamp(issue.updated_at))}`);
   lines.push(`closed_at: ${quoteYaml(issue.closed_at === null ? null : formatTimestamp(issue.closed_at))}`);
-  lines.push("labels:");
-  for (const label of issue.labels.slice().sort()) lines.push(`  - ${quoteYaml(label)}`);
-  if (issue.labels.length === 0) lines.push("  []");
+  lines.push("tags:");
+  for (const tag of issue.tags.slice().sort()) lines.push(`  - ${quoteYaml(tag)}`);
+  if (issue.tags.length === 0) lines.push("  []");
   lines.push("aliases:");
   for (const alias of issue.aliases) {
     lines.push(`  - kind: ${quoteYaml(alias.kind)}`);

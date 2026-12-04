@@ -47,6 +47,7 @@ import {
   projectArtifactPublicValue,
   projectArtifactResolution,
   projectArtifactVersionWriteResult,
+  canonicalArtifactIdFromSeriesId,
   publishArtifactDraft,
   planArtifactVersion,
   planArtifactVersionBatch,
@@ -75,6 +76,11 @@ import type { RecordArtifactVersionInput } from "../provider-artifacts.js";
 import type { ArtifactVersionSourceKind } from "../types.js";
 import { isInlineManagedArtifactByteRequest } from "../security/operation-policy.js";
 import { bodyRecord, sendJson } from "./http.js";
+import { creationTags, detailTags, mergeTagWrites, tagCreated, tagFilter } from "../tags/entity-payload.js";
+import type { TagWrite } from "../tags/store.js";
+import type { ArtifactVersionWriteResult } from "../contracts.js";
+import type { LedgerActorInput } from "../ledger/types.js";
+import { tagActor } from "./tags.js";
 import { resolveProjectRef } from "../ledger/project-registry.js";
 
 function handleError(res: ResponseLike, error: unknown): void {
@@ -134,7 +140,27 @@ function canonicalArtifactId(res: ResponseLike, ref: unknown): string | undefine
   return resolved.logical_artifact.id;
 }
 
-function recordVersionLifecycle(res: ResponseLike, input: RecordArtifactVersionInput) {
+/** Creation tags for an artifact write; a refused tag answers 400 and yields undefined. */
+function artifactCreationTags(res: ResponseLike, req: RequestLike, value: unknown): ArtifactTagging | undefined {
+  const tags = creationTags(getDb(), value);
+  if (!tags.ok) {
+    sendJson(res, 400, tags.error);
+    return undefined;
+  }
+  return { tags: tags.value, actor: tagActor(getDb(), req) };
+}
+
+interface ArtifactTagging {
+  tags: string[];
+  actor: LedgerActorInput;
+}
+
+function tagWrittenArtifact(result: ArtifactVersionWriteResult, tagging: ArtifactTagging): TagWrite[] {
+  const logical = result.logical_artifact;
+  return tagCreated(getDb(), { kind: "artifact", id: logical.id, project_id: logical.source_project_id }, tagging.tags, "mandible", tagging.actor);
+}
+
+function recordVersionLifecycle(res: ResponseLike, input: RecordArtifactVersionInput, tagging: ArtifactTagging) {
   if (input.artifact_id !== undefined) {
     const id = canonicalArtifactId(res, input.artifact_id);
     if (!id) return;
@@ -154,8 +180,11 @@ function recordVersionLifecycle(res: ResponseLike, input: RecordArtifactVersionI
   }
   const plan = lifecycleValue(res, planArtifactVersion(getDb(), input));
   if (!plan) return;
-  const result = lifecycleValue(res, commitArtifactVersion(getDb(), plan));
-  return result ? projectArtifactVersionWriteResult(getDb(), result) : undefined;
+  return getDb().transaction(() => {
+    const result = lifecycleValue(res, commitArtifactVersion(getDb(), plan));
+    if (!result) return undefined;
+    return { result: projectArtifactVersionWriteResult(getDb(), result), tag_writes: tagWrittenArtifact(result, tagging) };
+  })();
 }
 
 function sourceInput(value: unknown): ArtifactSource | null {
@@ -263,7 +292,9 @@ export function registerProviderRoutes(app: RouteRegistrar, reader: LedgerReader
 
   app.post("/api/artifacts/ingest", async (req, res) => {
     try {
-      const body = bodyRecord(req);
+      const { tags: tagInput, ...body } = bodyRecord(req);
+      const tagging = artifactCreationTags(res, req, tagInput);
+      if (!tagging) return;
       if (body.paths !== undefined || body.commit !== undefined) {
         if (body.blob_only || body.identity_mode === 'blob_only' || body.content_path || body.content_base64) {
           sendJson(res, 400, { error: 'Batch/commit ingestion requires daemon-visible paths and logical versions', code: 'invalid_input' }); return;
@@ -292,7 +323,8 @@ export function registerProviderRoutes(app: RouteRegistrar, reader: LedgerReader
           if (!committed) return;
           const registered = committed.map((result, index) => ({ ...projectArtifactVersionWriteResult(getDb(), result),
             status: !result.created ? 'unchanged' : plans[index].artifact_id ? 'updated' : 'created' }));
-          return projectArtifactPublicValue(getDb(), { command: 'ingest', registered, failed: [], atomic: true });
+          const tag_writes = mergeTagWrites(committed.map((result) => tagWrittenArtifact(result, tagging)));
+          return projectArtifactPublicValue(getDb(), { command: 'ingest', registered, failed: [], atomic: true, tag_writes });
         }).immediate();
         if (batch) sendJson(res, 200, batch);
         return;
@@ -306,6 +338,9 @@ export function registerProviderRoutes(app: RouteRegistrar, reader: LedgerReader
         const local = await planLocalArtifactPathAsync(getDb(), { ...body, path: localPath });
         const source_kind = local.git_state.tracked && local.git_state.repo_id ? "tracked_repo" : "local_only";
         if (body.blob_only === true || body.identity_mode === "blob_only") {
+          if (tagging.tags.length > 0) {
+            sendJson(res, 400, { error: "blob-only ingest creates no artifact to tag", code: "invalid_input" }); return;
+          }
           if (body.artifact_id || body.series_key) {
             sendJson(res, 400, { error: "blob-only ingest cannot target a logical artifact", code: "invalid_input" }); return;
           }
@@ -315,12 +350,16 @@ export function registerProviderRoutes(app: RouteRegistrar, reader: LedgerReader
           sendJson(res, 200, projectArtifactPublicValue(getDb(), { ...result, blob_only: true }));
           return;
         }
-        const result = recordVersionLifecycle(res, { ...body, source_kind, path: localPath });
-        if (result) sendJson(res, 200, projectArtifactPublicValue(getDb(), { ...result,
-          git_state: local.git_state, recoverability: local.recoverability, warnings: local.warnings }));
+        const recorded = recordVersionLifecycle(res, { ...body, source_kind, path: localPath }, tagging);
+        if (recorded) sendJson(res, 200, projectArtifactPublicValue(getDb(), { ...recorded.result,
+          git_state: local.git_state, recoverability: local.recoverability, warnings: local.warnings, tag_writes: recorded.tag_writes }));
         return;
       }
       // Blob-only ingress cannot select or update a logical identity.
+      if (tagging.tags.length > 0) {
+        sendJson(res, 400, { error: "blob-only ingest creates no artifact to tag", code: "invalid_input" });
+        return;
+      }
       if (body.artifact_id || body.series_key) {
         sendJson(res, 400, { error: "logical updates require /api/artifacts/versions", code: "invalid_input" });
         return;
@@ -369,6 +408,8 @@ export function registerProviderRoutes(app: RouteRegistrar, reader: LedgerReader
   }, { operation: { id: "post:/api/artifacts/scan-repos", effects: ["files:production"], requestSchema: null, reportingCategory: "artifacts" }, fileRpc: "allow" });
 
   app.get("/api/artifacts", (req, res) => {
+    const tag = tagFilter(getDb(), req.query.tag);
+    if (!tag.ok) { sendJson(res, 400, tag.error); return; }
     const linked = linkedEntityQuery(req);
     const linkedTargetType = queryString(req, "linked_target_type");
     const artifacts = listArtifacts(getDb(), {
@@ -392,6 +433,7 @@ export function registerProviderRoutes(app: RouteRegistrar, reader: LedgerReader
       limit: queryNumber(req, "limit"),
       offset: queryNumber(req, "offset"),
       summary: queryBoolean(req, "summary"),
+      tag: tag.value ?? undefined,
     });
     sendJson(res, 200, projectArtifactPublicValue(getDb(), { artifacts }));
   }, { operation: { id: "get:/api/artifacts", effects: ["ledger:read"], requestSchema: null, reportingCategory: null }, fileRpc: "allow" });
@@ -466,6 +508,8 @@ export function registerProviderRoutes(app: RouteRegistrar, reader: LedgerReader
   }, { operation: { id: "post:/api/artifacts/associations", effects: ["ledger:write","files:preview"], requestSchema: null, reportingCategory: "artifacts" }, fileRpc: "allow" });
 
   app.get("/api/artifacts/series", async (req, res) => {
+    const tag = tagFilter(getDb(), req.query.tag);
+    if (!tag.ok) { sendJson(res, 400, tag.error); return; }
     const linked = linkedEntityQuery(req);
     const result = await reader.run("artifact_series", { options: {
       q: queryString(req, "q"),
@@ -481,6 +525,7 @@ export function registerProviderRoutes(app: RouteRegistrar, reader: LedgerReader
       linkedEntityId: linked.id,
       limit: queryNumber(req, "limit"),
       offset: queryNumber(req, "offset"),
+      tag: tag.value ?? undefined,
     } });
     sendJson(res, 200, result);
   }, { operation: { id: "get:/api/artifacts/series", effects: ["ledger:read"], requestSchema: null, reportingCategory: null }, fileRpc: "deny" });
@@ -548,7 +593,8 @@ export function registerProviderRoutes(app: RouteRegistrar, reader: LedgerReader
         sendJson(res, 404, { error: "no artifact version series found for ref" });
         return;
       }
-      sendJson(res, 200, projectArtifactPublicValue(getDb(), { history }));
+      const tags = detailTags(getDb(), "artifact", canonicalArtifactIdFromSeriesId(history.series.id));
+      sendJson(res, 200, projectArtifactPublicValue(getDb(), { history: { ...history, series: { ...history.series, ...tags } } }));
     } catch (error) {
       handleError(res, error);
     }
@@ -770,7 +816,9 @@ export function registerProviderRoutes(app: RouteRegistrar, reader: LedgerReader
 
   app.post("/api/artifacts/versions", (req, res) => {
     try {
-      const body = bodyRecord(req);
+      const { tags: tagInput, ...body } = bodyRecord(req);
+      const tagging = artifactCreationTags(res, req, tagInput);
+      if (!tagging) return;
 
       const sourceKind = typeof body.source_kind === "string" ? body.source_kind : undefined;
       if (!sourceKind) {
@@ -778,8 +826,8 @@ export function registerProviderRoutes(app: RouteRegistrar, reader: LedgerReader
         return;
       }
       const input: RecordArtifactVersionInput = { ...body, source_kind: sourceKind as ArtifactVersionSourceKind };
-      const result = recordVersionLifecycle(res, input);
-      if (result) sendJson(res, 200, projectArtifactPublicValue(getDb(), { result }));
+      const recorded = recordVersionLifecycle(res, input, tagging);
+      if (recorded) sendJson(res, 200, projectArtifactPublicValue(getDb(), recorded));
     } catch (error) {
       handleError(res, error);
     }

@@ -210,6 +210,7 @@ export function BriefingView({ instance, entityRef = null, initialRoundId, initi
       id: feedbackCollectionIdentity(projection.briefing_id), collectionId: projection.briefing_id,
       label: projection.title, description: projection.description, publicationMode: projection.publication_mode,
       latestRoundId: projection.latest_round_id, unansweredDirectiveCount: 0, createdAt: 0, updatedAt: 0, archivedAt: null, projectIds: [],
+      tags: projection.tags,
     } : null;
   const selection = initialBriefingId
     ? { briefing: explicitBriefing, group: null, roundId: initialRoundId ?? null, status: explicitBriefing ? 'resolved' : 'not-found' }

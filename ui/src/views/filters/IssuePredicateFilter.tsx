@@ -35,7 +35,7 @@ type IssuePredicateFilterProps = {
   /** Preview title for the current chip set. */
   previewTitle: string;
   /** Autocomplete suggestions. */
-  labelOptions?: string[];
+  tagOptions?: string[];
   kindOptions?: string[];
   issueOptions?: string[];
   /** Append a `field:value` token. Returns true when accepted (clears the input). */
@@ -78,7 +78,7 @@ export function IssuePredicateFilter({
   editing = false,
   projecting,
   previewTitle,
-  labelOptions = [],
+  tagOptions = [],
   kindOptions = [],
   issueOptions = [],
   onAddToken,
@@ -89,7 +89,7 @@ export function IssuePredicateFilter({
   saveLabel,
   classPrefix = DEFAULT_PREFIX,
   ariaLabel,
-  placeholder = 'label:auth -kind:unknown',
+  placeholder = 'tag:ui -kind:unknown',
   autoFocusInput = true,
   previewDetail,
   projectingLabel = 'Matches issues',
@@ -101,12 +101,12 @@ export function IssuePredicateFilter({
   const datalistId = `${classPrefix}-token-options`;
 
   const optionValues = useMemo(() => {
-    const labels = labelOptions.map((value) => `label:${value}`);
+    const tags = tagOptions.map((value) => `tag:${value}`);
     const kinds = kindOptions.map((value) => `kind:${value}`);
     const refs = issueOptions.map((value) => `referenced-by:${value}`);
     const subtrees = issueOptions.map((value) => `subtree:${value}`);
-    return uniqueFilterValues([...FILTER_FIELD_PREFIXES, ...labels, ...kinds, ...refs, ...subtrees]);
-  }, [issueOptions, kindOptions, labelOptions]);
+    return uniqueFilterValues([...FILTER_FIELD_PREFIXES, ...tags, ...kinds, ...refs, ...subtrees]);
+  }, [issueOptions, kindOptions, tagOptions]);
 
   const submitToken = useCallback(() => {
     if (onAddToken(draftToken)) {

@@ -131,14 +131,13 @@ function fixedHeadFixture() {
 }
 
 describe("issue heads", () => {
-  it("removes hierarchy membership across consumers despite legacy rows, labels and prose", () => {
+  it("removes hierarchy membership across consumers despite legacy rows and prose", () => {
     const parent = makeIssue("Parent", "umbrella");
     const child = makeIssue("Child");
     linkParentChild(parent.id, child.id);
     linkLegacyParentChild(parent.id, child.id);
     store.upsertIssueRelationship({ actor: SYSTEM_ACTOR, source_issue_id: parent.id,
       target_issue_id: child.id, relationship_type: "related", provenance: "manual" });
-    store.setLabel(child.id, `parent:${parent.short_id}`, true, "mandible", SYSTEM_ACTOR);
     store.updateIssue(parent.id, { body: `Children: [issue:${child.short_id}]` }, SYSTEM_ACTOR);
     const membership = () => ({
       children: (buildUmbrellaStatus(db, parent.id).children as Array<{ id: string }>).map(row => row.id),

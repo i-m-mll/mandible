@@ -80,3 +80,20 @@ it('opens a comment range link copied before the auth to request rename at its r
   const current = `#${new URLSearchParams({ 'comment-range': 'artifact.notes.md:3:9' })}`;
   expect(commentRangeFromHash(current)).toEqual({ navigationKey: 'artifact.notes.md', range: { start: 3, end: 9 } });
 });
+
+it('reads issue filters and board columns saved with label predicates as tag predicates', () => {
+  window.localStorage.setItem('mandible_issues_view_state:v1', JSON.stringify({ filter: 'label:ui -label:wip label', sort: 'updated' }));
+  window.localStorage.setItem('mandible.spaces.board:space-1', JSON.stringify({
+    filterDraft: { token: 'label:unfinished' },
+    columns: [{ title: 'label:urgent', chips: [{ field: 'label', values: ['urgent'] }], scope: { type: 'not', predicate: { type: 'label', name: 'urgent' } } }],
+  }));
+
+  moveRetiredViewState(window.localStorage, window.sessionStorage);
+
+  expect(window.localStorage.getItem('mandible_issues_view_state:v1')).toBeNull();
+  expect(JSON.parse(window.localStorage.getItem('mandible_issues_view_state:v2')!)).toEqual({ filter: 'tag:ui -tag:wip label', sort: 'updated' });
+  expect(JSON.parse(window.localStorage.getItem('mandible.spaces.board:space-1')!)).toEqual({
+    filterDraft: { token: 'tag:unfinished' },
+    columns: [{ title: 'tag:urgent', chips: [{ field: 'tag', values: ['urgent'] }], scope: { type: 'not', predicate: { type: 'tag', name: 'urgent' } } }],
+  });
+});

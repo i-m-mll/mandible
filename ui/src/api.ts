@@ -18,6 +18,7 @@ import { invalidateProjectionQueries } from './query/projectionRefresh';
 import { projectionKeys } from './query/projectionKeys';
 import { readRestartSnapshot, writeRestartSnapshot } from './query/snapshots';
 import { browserResourceKeys, browserResourceKeysForEvent, refreshBrowserResources } from './query/browserResources';
+import { TAG_UPDATED_SSE, TAGGED_KIND_READS, tagEventKinds, tagKeys } from './query/tags';
 import { LIST_ENVELOPE_KEYS } from '../../src/contracts';
 import { INTERFACE_NOTE_CHANGED_EVENT } from "../../src/interface-notes/contract";
 import type { ResolveRefResponse, SessionOverview, SessionOverviewAmbiguous } from '../../src/contracts';
@@ -29,6 +30,8 @@ export type {
   RepoCompareMode, RepoCompareRequest, RepoCompareResult,
 } from '../../src/repo-scanner';
 import type { RepoBranchLinks } from '../../src/repo-links';
+import type { EntityTags, TagCount, TagWrite } from '../../src/tags/store';
+import { isTaggableKind, type InheritedTag, type Tag, type TagEntity, type TaggedDetail, type TaggedRow } from '../../src/tags/tag';
 export type { RepoBranchLinks, RepoLinkedRequest, RepoLinkedIssue, RepoLinkedSession } from '../../src/repo-links';
 import type { EntityKind } from '../../src/app-routes';
 export type { SessionDescendant, SessionSummary } from '../../src/contracts';
@@ -781,8 +784,16 @@ export function invalidateDashboardApiCacheForEvent(type: string, data?: unknown
   } else if (type.startsWith('repos:') || type.startsWith('push:')) {
     invalidateApiGetCache('/api/repos');
     invalidateCrossEntityProjections(type, data);
+  } else if (type === TAG_UPDATED_SSE) {
+    invalidateApiGetCache('/api/tags');
+    void refreshBrowserResources(queryClient, [tagKeys.all]);
+    for (const kind of tagEventKinds(data)) {
+      for (const path of TAGGED_KIND_READS[kind].api) invalidateApiGetCache(path);
+      void refreshBrowserResources(queryClient, TAGGED_KIND_READS[kind].queries);
+    }
+    invalidateCrossEntityProjections(type, data);
   } else if (type.startsWith('ledger:') || type === INTERFACE_NOTE_CHANGED_EVENT) {
-    // Covers ledger:issue:*, ledger:comment:*, ledger:label:*, other ledger:*
+    // Covers ledger:issue:*, ledger:comment:*, other ledger:*
     // events and interface-note writes; all can change an issue list row or detail projection.
     invalidateApiGetCache('/api/issues');
     invalidateApiGetCache('/api/ledger');
@@ -2624,7 +2635,7 @@ export type ArtifactDraftRecord = ContractArtifactDraftRecord;
 export type ArtifactDraftPublishResult = ContractArtifactDraftPublishResult;
 
 type ArtifactVersionHistory = {
-  series: ArtifactSeriesRecord;
+  series: ArtifactSeriesRecord & TaggedDetail;
   versions: ArtifactVersionRecord[];
   links: ArtifactLinkRecord[];
 };
@@ -2765,6 +2776,7 @@ export type ArtifactQueryParams = {
   linked_entity?: string;
   limit?: number;
   summary?: boolean;
+  tag?: string;
 };
 
 export async function getArtifacts(params: ArtifactQueryParams = {}): Promise<ArtifactRecord[]> {
@@ -2961,8 +2973,8 @@ export async function deleteRequestHook(id: string): Promise<void> {
 // renderers consume; request/response envelope types come from `contracts`.
 // ---------------------------------------------------------------------------
 
-export async function listSpaces(projectId: string): Promise<ContractSpace[]> {
-  const payload = await cachedApiGetJson<{ spaces: ContractSpace[] }>(
+export async function listSpaces(projectId: string): Promise<Array<ContractSpace & TaggedRow>> {
+  const payload = await cachedApiGetJson<{ spaces: Array<ContractSpace & TaggedRow> }>(
     `/api/spaces${buildQuery({ project_id: projectId })}`,
   );
   return payload.spaces;
@@ -3005,7 +3017,7 @@ export type CanonicalProject = ProjectPickerItem & {
 };
 
 export type SpaceFactPacket = {
-  space: ContractSpace;
+  space: ContractSpace & TaggedDetail;
   items: ContractSpaceItem[];
   occurrences: ContractSpaceOccurrence[];
   edges: ContractSpaceEdge[];
@@ -3077,7 +3089,7 @@ export async function listCanonicalProjects(read: WarmableRead<CanonicalProject[
 export async function getSpaceFactPacket(spaceId: string, read: { signal?: AbortSignal } = {}): Promise<SpaceFactPacket> {
   const response = await apiGet(`/api/spaces/${encodeURIComponent(spaceId)}`, { signal: read.signal });
   const payload = await parseMaybeJson(response) as {
-    space: ContractSpace;
+    space: ContractSpace & TaggedDetail;
     items?: ContractSpaceItem[];
     occurrences?: ContractSpaceOccurrence[];
     edges?: ContractSpaceEdge[];
@@ -3090,16 +3102,16 @@ export async function getSpaceFactPacket(spaceId: string, read: { signal?: Abort
   };
 }
 
-export async function createSpace(body: CreateSpaceRequest): Promise<ContractSpace> {
+export async function createSpace(body: CreateSpaceRequest): Promise<ContractSpace & TaggedDetail> {
   const response = await apiPost('/api/spaces', body);
-  const payload = (await parseMaybeJson(response)) as { space: ContractSpace };
+  const payload = (await parseMaybeJson(response)) as { space: ContractSpace & TaggedDetail };
   invalidateSpaceCaches(payload.space.id);
   return payload.space;
 }
 
-export async function updateSpace(spaceId: string, body: UpdateSpaceRequest): Promise<ContractSpace> {
+export async function updateSpace(spaceId: string, body: UpdateSpaceRequest): Promise<ContractSpace & TaggedDetail> {
   const response = await apiPatch(`/api/spaces/${encodeURIComponent(spaceId)}`, body);
-  const payload = (await parseMaybeJson(response)) as { space: ContractSpace };
+  const payload = (await parseMaybeJson(response)) as { space: ContractSpace & TaggedDetail };
   await publishSpacePacketUpdate(payload.space.id, (packet) => ({ ...packet, space: payload.space }));
   return payload.space;
 }
@@ -3430,7 +3442,7 @@ export type BriefingProjection = BriefingRoundProjection & {
   rounds: BriefingRoundSummary[];
   submission_overlays: BriefingSubmissionOverlaySummary[];
   selected_submission_overlay: BriefingSubmissionOverlaySummary | null;
-};
+} & TaggedDetail;
 
 type ClientAuthWhoami = {
   authenticated: boolean;
@@ -3946,6 +3958,7 @@ function normalizeBriefingRow(entry: unknown): { briefing: FeedbackCollection } 
     projectIds: Array.isArray(row.project_ids)
       ? row.project_ids.filter((id): id is string => typeof id === 'string')
       : [],
+    tags: briefingStringArray(row.tags) as Tag[],
   } };
 }
 
@@ -4561,7 +4574,25 @@ export function normalizeBriefingProjection(payload: unknown): BriefingProjectio
     rounds,
     submission_overlays: submissionOverlays,
     selected_submission_overlay: selectedSubmissionOverlay,
+    tags: briefingStringArray(briefing.tags) as Tag[],
+    inherited_tags: inheritedTags(briefing.inherited_tags),
   };
+}
+
+/** The inherited tags of a detail payload; malformed entries are dropped. */
+function inheritedTags(value: unknown): InheritedTag[] {
+  if (!Array.isArray(value)) return [];
+  return value.flatMap((entry) => {
+    const row = briefingRecord(entry);
+    const tag = briefingString(row.tag);
+    const from = (Array.isArray(row.from) ? row.from : []).map(briefingRecord)
+      .flatMap((source) => {
+        const kind = briefingString(source.kind);
+        const id = briefingString(source.id);
+        return isTaggableKind(kind) && id ? [{ kind, id }] : [];
+      });
+    return tag && from.length > 0 ? [{ tag: tag as Tag, from }] : [];
+  });
 }
 
 export async function getBriefing(
@@ -5213,7 +5244,7 @@ function normalizeTaskExecutorSummary(value: unknown): TaskExecutorSummary | nul
 function normalizeTaskInventoryItem(value: unknown): TaskInventoryItem | null {
   const row = briefingContractRecord<ContractTaskInventoryView>(value);
   if (row.source_kind === 'mandible') {
-    const reminder = briefingContractRecord<ManagedReminder>(row.reminder);
+    const reminder = briefingContractRecord<MandibleTaskInventoryView['reminder']>(row.reminder);
     const revision = briefingContractRecord<ManagedReminder['revision']>(reminder.revision);
     const payload = briefingContractRecord<ManagedReminder['revision']['payload']>(revision.payload);
     const predicate = briefingRecord(payload.predicate);
@@ -5229,7 +5260,7 @@ function normalizeTaskInventoryItem(value: unknown): TaskInventoryItem | null {
     return {
       source_kind: 'mandible',
       key: briefingOptionalString(row.key) ?? `mandible-reminder:${id}`,
-      reminder: reminder as ManagedReminder,
+      reminder: { ...(reminder as ManagedReminder), tags: briefingStringArray(reminder.tags) as MandibleTaskInventoryView['reminder']['tags'] },
     };
   }
   if (row.source_kind !== 'executor') return null;
@@ -5495,4 +5526,24 @@ export async function allowEmbedGrant(grant: Pick<EmbedGrant, 'project' | 'app'>
 export async function removeEmbedGrant(grant: Pick<EmbedGrant, 'project' | 'app'>): Promise<void> {
   const query = new URLSearchParams({ project: grant.project.id, app: grant.app });
   await apiDelete(`${INTERFACE_NOTES_EMBED.grants}?${query}`);
+}
+
+/** Every live tag with its count, and the aliases that resolve to tags. */
+export type TagVocabulary = { tags: TagCount[]; aliases: { alias: string; tag: string }[] };
+
+/** One entity's own, inherited and effective tags, as `/api/tags?ref=` reads them. */
+export type EntityTagState = EntityTags & { entity: TagEntity };
+
+export async function getTagVocabulary(signal?: AbortSignal): Promise<TagVocabulary> {
+  return await parseMaybeJson(await apiGet('/api/tags', { signal })) as TagVocabulary;
+}
+
+/** `ref` is any ref of a taggable kind, `<kind>:<id>`. */
+export async function getEntityTags(ref: string, signal?: AbortSignal): Promise<EntityTagState> {
+  return await parseMaybeJson(await apiGet(`/api/tags${buildQuery({ ref })}`, { signal })) as EntityTagState;
+}
+
+/** Add (`present`) or remove tags on one entity; the reply is its tags after the write. */
+export async function setEntityTags(ref: string, tags: readonly string[], present: boolean): Promise<EntityTagState & { writes: TagWrite[] }> {
+  return await parseMaybeJson(await apiPost('/api/tags', { ref, tags, present })) as EntityTagState & { writes: TagWrite[] };
 }

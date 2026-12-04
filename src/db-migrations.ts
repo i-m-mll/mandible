@@ -1,4 +1,5 @@
 import { BASELINE_SCHEMA_VERSION, createFreshSchemaBaseline } from "./db-baseline.js";
+import { ISSUE_TAG_MIGRATIONS } from "./db-migrations-issue-tags.js";
 import { REQUEST_RENAME_MIGRATIONS } from "./db-migrations-request-rename.js";
 import type { Db } from "./db.js";
 import { takeLedgerBackup } from "./ledger-backups.js";
@@ -67,8 +68,9 @@ export const MIGRATIONS: readonly Migration[] = [
   )`,
     ],
   },
+  ...ISSUE_TAG_MIGRATIONS,
   {
-    version: 281,
+    version: 282,
     name: "conversation_tags_to_tag_store",
     backup: "conversation-tags-to-tag-store",
     apply: moveConversationTagsToStore,

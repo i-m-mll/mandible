@@ -14,6 +14,7 @@ YELLOW=$'\033[33m'
 
 API_HELPER="${MANDIBLE_CLI_DIR:-$(cd "$(dirname "$0")" && pwd)}/api.sh"
 source "$API_HELPER"
+source "$(dirname "$API_HELPER")/tag-notice.sh"
 
 err() {
   printf "%b\n" "$*" >&2
@@ -85,6 +86,11 @@ api_post() {
 
 json_quote() {
   jq -Rn --arg value "$1" '$value'
+}
+
+# Add the --tag values to a create body on stdin.
+with_tags() {
+  jq --argjson tags "$1" 'if ($tags | length) == 0 then . else . + {tags:$tags} end'
 }
 
 artifact_path() {
@@ -442,10 +448,10 @@ artifact_version_payload_for_upload() {
 cmd_ingest_like() {
   local mode="$1"
   shift
-  local project="" commit="" artifact_target="" issue="" role="" json=0 dry_run=0 allow_local=0 allow_dirty=0 upload=0 mode_explicit=0 blob_only=0 relation="references"
+  local project="" commit="" artifact_target="" issue="" role="" json=0 dry_run=0 allow_local=0 allow_dirty=0 upload=0 mode_explicit=0 blob_only=0 relation="references" tags_json='[]'
   local paths=()
   local binding
-  binding=$(mandible_bind_arguments "artifact.ingest" '{"project":{"option":"project"},"commit":{"option":"commit"},"artifact_target":{"option":"artifact"},"issue":{"option":"issue"},"role":{"option":"role"},"mode":[{"option":"managed","constant":"managed"},{"option":"git","constant":"git"}],"mode_explicit":{"option":["managed","git"],"constant":"1"},"upload":{"option":"upload","constant":"1"},"blob_only":{"option":"blob-only","constant":"1"},"dry_run":{"option":"dry-run","constant":"1"},"json":{"option":"json","constant":"1"},"paths":{"rest":0}}' "$@") || return $?
+  binding=$(mandible_bind_arguments "artifact.ingest" '{"tags_json":{"option":"tag","array":true,"json":true},"project":{"option":"project"},"commit":{"option":"commit"},"artifact_target":{"option":"artifact"},"issue":{"option":"issue"},"role":{"option":"role"},"mode":[{"option":"managed","constant":"managed"},{"option":"git","constant":"git"}],"mode_explicit":{"option":["managed","git"],"constant":"1"},"upload":{"option":"upload","constant":"1"},"blob_only":{"option":"blob-only","constant":"1"},"dry_run":{"option":"dry-run","constant":"1"},"json":{"option":"json","constant":"1"},"paths":{"rest":0}}' "$@") || return $?
   eval "$binding"
   (( ${#paths[@]} > 0 )) || die "No paths supplied." 2
   if [[ -n "$artifact_target" ]] && (( ${#paths[@]} != 1 || blob_only )); then
@@ -464,20 +470,23 @@ cmd_ingest_like() {
     die "--commit ingestion requires daemon-visible repository paths over HTTP" 2
   fi
   [[ -z "$project" ]] || (( ! blob_only )) || die "--blob-only stores bytes without a logical artifact, so it takes no --project" 2
+  [[ "$tags_json" == "[]" ]] || (( ! blob_only )) || die "--blob-only stores bytes without a logical artifact, so it takes no --tag" 2
   if (( ! upload && ! blob_only )) && ! api_is_file_rpc; then
     local batch_payload batch_result
     batch_payload="$(artifact_path batch "$PWD" "$commit" "$project" "$artifact_target" "$mode" "$role" "$issue" "$dry_run" "$allow_local" "$allow_dirty" "${paths[@]}")"
+    batch_payload="$(printf '%s' "$batch_payload" | with_tags "$tags_json")"
     batch_result="$(artifact_api_request POST "/api/artifacts/ingest" "$batch_payload")" || return $?
     if (( json )); then printf '%s\n' "$batch_result" | jq .
     elif (( dry_run )); then printf '%s\n' "$batch_result" | jq '.plans'
     else printf '%s\n' "$batch_result" | print_batch_human
     fi
+    mandible_report_created_tags "$batch_result" "$json"
     return 0
   fi
   [[ -n "$issue" ]] && resolve_issue "$issue"
   [[ -n "$mode" ]] || mode="managed"
 
-  local registered='[]' failed='[]' planned='[]' payload response result version_payload version_response
+  local registered='[]' failed='[]' planned='[]' tag_writes='[]' payload response result version_payload version_response
   local abs resp_tmp resp_status err availability
   local needs_bytes=0
   [[ "$mode" == "managed" ]] && needs_bytes=1
@@ -497,7 +506,7 @@ cmd_ingest_like() {
         abs="$(artifact_path abs "$path_arg")"
         if (( upload )) || api_is_file_rpc; then
           version_payload="$(artifact_version_payload_for_upload "$payload" "${issue_id:-}" "$project")"
-          version_payload="$(printf '%s' "$version_payload" | jq --arg id "$artifact_target" 'if $id == "" then . else . + {artifact_id:$id} end')"
+          version_payload="$(printf '%s' "$version_payload" | jq --arg id "$artifact_target" 'if $id == "" then . else . + {artifact_id:$id} end' | with_tags "$tags_json")"
           resp_tmp="$(mktemp)"
           resp_status="$(api_send_content POST "/api/artifacts/versions" "$version_payload" "path" "$abs" "$resp_tmp")"
           if [[ ! "$resp_status" =~ ^2 ]]; then
@@ -510,13 +519,14 @@ cmd_ingest_like() {
           rm -f "$resp_tmp"
         else
           version_payload="$(artifact_version_payload_for_path "$payload" "$path_arg" "${issue_id:-}")"
-          version_payload="$(printf '%s' "$version_payload" | jq --arg id "$artifact_target" 'if $id == "" then . else . + {artifact_id:$id} end')"
+          version_payload="$(printf '%s' "$version_payload" | jq --arg id "$artifact_target" 'if $id == "" then . else . + {artifact_id:$id} end' | with_tags "$tags_json")"
           version_response="$(artifact_api_request POST "/api/artifacts/versions" "$version_payload")" || {
             failed="$(printf '%s' "$failed" | jq --arg input "$path_arg" '. + [{input:$input, error:"api_version_record_failed"}]')"
             continue
           }
         fi
         registered="$(printf '%s' "$registered" | jq --argjson result "$(printf '%s' "$version_response" | jq '.result')" '. + [$result]')"
+        tag_writes="$(printf '%s' "$tag_writes" | jq --argjson writes "$(printf '%s' "$version_response" | jq '.tag_writes // []')" '. + $writes')"
       elif (( needs_bytes )); then
         abs="$(artifact_path abs "$path_arg")"
         resp_tmp="$(mktemp)"
@@ -549,12 +559,15 @@ cmd_ingest_like() {
     fi
   done
   result="$(jq -n --arg command "ingest" --arg custody "$mode" --argjson dry_run "$dry_run" --argjson registered "$registered" --argjson failed "$failed" \
-    '{command:$command, dry_run:$dry_run, custody_mode:$custody, registered:$registered, failed:$failed}')"
+    --argjson tag_writes "$tag_writes" \
+    '{command:$command, dry_run:$dry_run, custody_mode:$custody, registered:$registered, failed:$failed,
+      tag_writes:($tag_writes | group_by(.tag) | map(max_by(.new_tag)))}')"
   if (( json )); then
     printf '%s\n' "$result" | jq .
   else
     printf '%s\n' "$result" | print_batch_human
   fi
+  mandible_report_created_tags "$result" "$json"
   [[ "$(printf '%s' "$failed" | jq 'length')" == "0" ]]
 }
 
@@ -720,14 +733,14 @@ cmd_format() {
 }
 
 cmd_list() {
-  local repo="" issue="" role="" custody="" json=0
+  local repo="" issue="" role="" custody="" tag="" json=0
   local binding
-  binding=$(mandible_bind_arguments "artifact.list" '{"repo":{"option":"repo"},"issue":{"option":"issue"},"role":{"option":"role"},"custody":{"option":"custody"},"json":{"option":"json","constant":"1"}}' "$@") || return $?
+  binding=$(mandible_bind_arguments "artifact.list" '{"repo":{"option":"repo"},"issue":{"option":"issue"},"role":{"option":"role"},"custody":{"option":"custody"},"tag":{"option":"tag"},"json":{"option":"json","constant":"1"}}' "$@") || return $?
   eval "$binding"
   require_tools
   [[ -n "$issue" ]] && resolve_issue "$issue"
   local query="" sep="?"
-  for pair in "repo:$repo" "role:$role" "custody:$custody"; do
+  for pair in "repo:$repo" "role:$role" "custody:$custody" "tag:$tag"; do
     local key="${pair%%:*}" value="${pair#*:}"
     if [[ -n "$value" ]]; then
       query+="${sep}${key}=$(urlencode "$value")"; sep="&"
@@ -1025,9 +1038,9 @@ cmd_source() {
 }
 
 cmd_record() {
-  local artifact_target="" kind="" input_path="" ref="" series_key="" logical_name="" label="" note="" role="" title="" custody="" provider="" repo="" issue="" json=0
+  local artifact_target="" kind="" input_path="" ref="" series_key="" logical_name="" label="" note="" role="" title="" custody="" provider="" repo="" issue="" json=0 tags_json='[]'
   local binding
-  binding=$(mandible_bind_arguments "artifact.record" '{"artifact_target":{"option":"artifact"},"kind":{"option":"kind"},"ref":{"option":"ref"},"series_key":{"option":"series-key"},"logical_name":{"option":"logical-name"},"label":{"option":"label"},"note":{"option":"note"},"role":{"option":"role"},"title":{"option":"title"},"custody":{"option":"custody"},"provider":{"option":"provider"},"repo":{"option":"repo"},"issue":{"option":"issue"},"json":{"option":"json","constant":"1"},"input_path":{"position":0}}' "$@") || return $?
+  binding=$(mandible_bind_arguments "artifact.record" '{"tags_json":{"option":"tag","array":true,"json":true},"artifact_target":{"option":"artifact"},"kind":{"option":"kind"},"ref":{"option":"ref"},"series_key":{"option":"series-key"},"logical_name":{"option":"logical-name"},"label":{"option":"label"},"note":{"option":"note"},"role":{"option":"role"},"title":{"option":"title"},"custody":{"option":"custody"},"provider":{"option":"provider"},"repo":{"option":"repo"},"issue":{"option":"issue"},"json":{"option":"json","constant":"1"},"input_path":{"position":0}}' "$@") || return $?
   eval "$binding"
   [[ -n "$kind" ]] || die "Usage: $(mandible_command_syntax artifact.record)" 2
   case "$kind" in tracked_repo|local_only|managed) ;; *) die "Unknown --kind: $kind (expected tracked_repo, local_only, or managed)" 2 ;; esac
@@ -1069,7 +1082,7 @@ cmd_record() {
       + (if $custody_mode != "" then {custody_mode:$custody_mode} else {} end)
       + (if $provider_id != "" then {provider_id:$provider_id} else {} end)
       + (if $repo_id != "" then {repo_id:$repo_id} else {} end)
-      + (if $issue != "" then {issue:$issue} else {} end)')"
+      + (if $issue != "" then {issue:$issue} else {} end)' | with_tags "$tags_json")"
   local response
   response="$(artifact_api_request POST "/api/artifacts/versions" "$payload")" \
     || die "${RED}Failed to record artifact version.${RESET}" 1
@@ -1083,6 +1096,7 @@ cmd_record() {
         "artifact \($r.logical_artifact | mandible_display_ref)",
         ( ($r.warnings // [])[] | "warning: \(.)" )'
   fi
+  mandible_report_created_tags "$response" "$json"
 }
 
 cmd_scan_repos() {
@@ -1105,9 +1119,9 @@ cmd_scan_repos() {
 
 cmd_snapshot() {
   local from_path="" issue="" role="" json=0 upload=0 dry_run=0
-  local args=()
+  local args=() tags=()
   local binding
-  binding=$(mandible_bind_arguments "artifact.snapshot" '{"from_path":{"option":"from"},"issue":{"option":"issue"},"role":{"option":"role"},"upload":{"option":"upload","constant":"1"},"dry_run":{"option":"dry-run","constant":"1"},"json":{"option":"json","constant":"1"},"args":{"rest":0}}' "$@") || return $?
+  binding=$(mandible_bind_arguments "artifact.snapshot" '{"tags":{"option":"tag","array":true},"from_path":{"option":"from"},"issue":{"option":"issue"},"role":{"option":"role"},"upload":{"option":"upload","constant":"1"},"dry_run":{"option":"dry-run","constant":"1"},"json":{"option":"json","constant":"1"},"args":{"rest":0}}' "$@") || return $?
   eval "$binding"
 
   if [[ -z "$from_path" ]]; then
@@ -1117,6 +1131,8 @@ cmd_snapshot() {
     (( upload )) && forwarded+=(--upload)
     (( dry_run )) && forwarded+=(--dry-run)
     (( json )) && forwarded+=(--json)
+    local tag
+    for tag in ${tags[@]+"${tags[@]}"}; do forwarded+=(--tag "$tag"); done
     cmd_ingest_like "managed" "${forwarded[@]}"
     return
   fi

@@ -49,7 +49,7 @@ function createIssue(
   projectId: string,
   alias: string,
   title: string,
-  options: { kind?: "feature" | "umbrella"; status?: "open" | "closed"; labels?: string[] } = {},
+  options: { kind?: "feature" | "umbrella"; status?: "open" | "closed" } = {},
 ) {
   return store.createIssue({
     ...SYSTEM_ACTOR,
@@ -60,7 +60,6 @@ function createIssue(
     status: options.status ?? "open",
     resolution: options.status === "closed" ? "delivered" : null,
     source: "git_bug",
-    labels: options.labels ?? [],
     aliases: [{ alias_kind: "git_bug_short", alias, source: "git_bug", is_primary: true }],
   });
 }
@@ -106,7 +105,7 @@ describe("ledger graph projection", () => {
       checkout.project.id,
       "par1234",
       "Umbrella parent",
-      { kind: "umbrella", labels: ["umbrella"] },
+      { kind: "umbrella" },
     );
     const child = createIssue(store, checkout.project.id, "chi1234", "Child issue");
     store.addComment(child.id, {

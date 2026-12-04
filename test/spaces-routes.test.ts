@@ -17,7 +17,7 @@ import { Router } from "../src/server.js";
 import { cardRefString, projectBoard, issueFactsFromEntity, EMPTY_BOARD_METADATA, defaultColumnKey } from "../ui/src/views/spaces/boardModel";
 import { itemRefString, buildSpaceViewModel } from "../ui/src/views/spaces/collectionModel";
 import type { SpaceItem } from "../ui/src/api";
-import { createLedgerIssue, migratedMemoryDb } from "./helpers/ledger-fixtures.js";
+import { createLedgerIssue, migratedMemoryDb, tagIssue } from "./helpers/ledger-fixtures.js";
 import { testRuntimeRoot } from "./helpers/runtime-isolation.js";
 
 // Issue f108bba (umbrella de56ffa): Spaces REST API — CRUD, batch occurrences,
@@ -40,7 +40,7 @@ function seedProject(id: string, name: string, projectKey = ""): void {
   ).run(id, projectKey, name, `github.com/test/${id}`, Date.now(), Date.now());
 }
 
-function createIssue(projectId: string, title: string, opts: { labels?: string[] } = {}): string {
+function createIssue(projectId: string, title: string, opts: { tags?: string[] } = {}): string {
   const store = new LedgerStore(db);
   const issue = store.createIssue({
     ...SYSTEM_ACTOR,
@@ -52,9 +52,7 @@ function createIssue(projectId: string, title: string, opts: { labels?: string[]
     actor_type: "agent",
     author_display: "Codex",
   });
-  for (const label of opts.labels ?? []) {
-    store.setLabel(issue.id, label, true, "mandible", SYSTEM_ACTOR);
-  }
+  for (const tag of opts.tags ?? []) tagIssue(db, issue.id, tag);
   return issue.id;
 }
 
@@ -341,16 +339,16 @@ describe("edges", () => {
 describe("seed-from-filter", () => {
   it("seeds matching issues + their artifacts deterministically and idempotently", async () => {
     const spaceId = await makeSpace();
-    const matchA = createIssue(PROJECT_ID, "Alpha", { labels: ["seed-me"] });
-    const matchB = createIssue(PROJECT_ID, "Bravo", { labels: ["seed-me"] });
-    createIssue(PROJECT_ID, "Charlie"); // no label → excluded
-    createIssue(OTHER_PROJECT_ID, "Delta", { labels: ["seed-me"] }); // other project → excluded
+    const matchA = createIssue(PROJECT_ID, "Alpha", { tags: ["seed-me"] });
+    const matchB = createIssue(PROJECT_ID, "Bravo", { tags: ["seed-me"] });
+    createIssue(PROJECT_ID, "Charlie"); // no tag → excluded
+    createIssue(OTHER_PROJECT_ID, "Delta", { tags: ["seed-me"] }); // other project → excluded
 
     const artId = insertArtifact("art-1", "aaaa1111".repeat(8));
     linkArtifactToIssue(artId, matchA);
 
     const seed = await call("POST", `/api/spaces/${spaceId}/seed`, {
-      predicate: { type: "label", name: "seed-me" },
+      predicate: { type: "tag", name: "seed-me" },
       with_shelf_occurrences: true,
     });
     expect(seed.status).toBe(200);
@@ -367,7 +365,7 @@ describe("seed-from-filter", () => {
 
     // Re-running the same seed is idempotent: nothing new is created.
     const reseed = await call("POST", `/api/spaces/${spaceId}/seed`, {
-      predicate: { type: "label", name: "seed-me" },
+      predicate: { type: "tag", name: "seed-me" },
     });
     expect(reseed.status).toBe(200);
     expect((reseed.body as { items_created: number; items_existing: number })).toMatchObject({
@@ -432,9 +430,9 @@ describe("unified ref resolver", () => {
     const second = createLedgerIssue(db, { project_id: OTHER_PROJECT_ID, alias: 'abc1234', title: 'Second' });
     const store = new LedgerStore(db);
     store.setWorkerStatus(first.id, 'blocked', SYSTEM_ACTOR);
-    store.setLabel(first.id, 'active', true, 'mandible', SYSTEM_ACTOR);
-    store.setLabel(first.id, 'removed', true, 'mandible', SYSTEM_ACTOR);
-    store.setLabel(first.id, 'removed', false, 'mandible', SYSTEM_ACTOR);
+    tagIssue(db, first.id, 'active');
+    tagIssue(db, first.id, 'removed');
+    tagIssue(db, first.id, 'removed', false);
     const spaceId = await makeSpace();
     const added = await call('POST', `/api/spaces/${spaceId}/items`, { ref_type: 'issue', ref_id: first.id, title: 'Authored title' });
     expect(added.status).toBe(201);
@@ -447,7 +445,7 @@ describe("unified ref resolver", () => {
     };
     const result = await resolve(PROJECT_ID);
     const aliasRef = cardRefString({ ...item, ref_uri: 'issue:abc1234' });
-    expect(result).toMatchObject({ status: "resolved", entity: { id: first.id, worker_status: 'blocked', labels: ['active'] } });
+    expect(result).toMatchObject({ status: "resolved", entity: { id: first.id, worker_status: 'blocked', tags: ['active'] } });
     expect(await resolve(PROJECT_ID, itemRefString({ ...item, ref_uri: aliasRef }))).toMatchObject({ status: "resolved", entity: { id: first.id } });
     expect(await resolve(OTHER_PROJECT_ID, aliasRef)).toMatchObject({ status: "resolved", entity: { id: second.id } });
     expect(await resolve(undefined, aliasRef)).toMatchObject({ status: 'ambiguous', entity: null });

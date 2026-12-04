@@ -8,6 +8,7 @@ import { parseJsonObject } from "../row-coerce.js";
 import type { SessionSummary } from "../contracts.js";
 import { summarizeSessionKey } from "../session-summary.js";
 import { WORK_UNIT_HOLDERS_SQL } from "../work-unit-holders.js";
+import { batchTagsByIssue } from "./issue-projection.js";
 
 interface ProjectInfo {
   project_id: string;
@@ -243,20 +244,6 @@ function getAliasRows(db: Db, issueIds: Set<string>): Map<string, AliasRow[]> {
       WHERE issue_id IN (SELECT value FROM json_each(?))
       ORDER BY is_primary DESC, alias_kind, alias`,
   ).all(idList(issueIds)) as AliasRow[]);
-}
-
-function getLabelsByIssue(db: Db, issueIds: Set<string>): Map<string, string[]> {
-  if (!tableExists(db, "ledger_labels")) return new Map();
-  const grouped = rowsByIssue(db.prepare(
-    `SELECT issue_id, label
-       FROM ledger_labels
-      WHERE deleted_at IS NULL AND issue_id IN (SELECT value FROM json_each(?))
-      ORDER BY label`,
-  ).all(idList(issueIds)) as Array<{ issue_id: string; label: string }>);
-  return new Map(Array.from(grouped.entries()).map(([issueId, labels]) => [
-    issueId,
-    labels.map((row) => row.label),
-  ]));
 }
 
 function getCommentStats(db: Db, issueIds: Set<string>): Map<string, { count: number; latest_comment_at?: string }> {
@@ -672,7 +659,7 @@ export function buildLedgerIssueProjection(
         WHERE id IN (SELECT value FROM json_each(?))`,
     ).all(idList(issueIds)) as IssueDetailRow[]).map((row) => [row.id, row]));
     const aliasesByIssue = getAliasRows(db, issueIds);
-    const labelsByIssue = getLabelsByIssue(db, issueIds);
+    const tagsByIssue = batchTagsByIssue(db, [...issueIds]);
     const commentStats = getCommentStats(db, issueIds);
     const requestByIssue = getRequestAnnotations(db);
     const sessionsByIssue = getSessionSummaries(db, issueIds);
@@ -697,7 +684,7 @@ export function buildLedgerIssueProjection(
       if (!issue) return node;
       const project = projectInfos.get(issue.project_id);
       const aliases = aliasesByIssue.get(issue.id) ?? [];
-      const labels = labelsByIssue.get(issue.id) ?? [];
+      const tags = tagsByIssue.get(issue.id) ?? [];
       const requestAnnotations = requestByIssue.get(issue.id) ?? [];
       const sessionSummary = sessionsByIssue.get(issue.id) ?? { live: [], historical_count: 0, live_count: 0 };
       const comments = commentStats.get(issue.id);
@@ -724,7 +711,7 @@ export function buildLedgerIssueProjection(
         type: "issue",
         label: issue.title,
         status: issue.status,
-        labels,
+        tags,
         repo: project?.repo_name,
         repo_id: project?.repo_id ?? issue.project_id,
         created_at: toIso(issue.created_at),

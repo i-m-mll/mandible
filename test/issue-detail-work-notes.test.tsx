@@ -9,7 +9,7 @@ import type { LedgerIssueDetailProjection } from '../ui/src/api';
 
 afterEach(cleanup);
 
-function detail(labels: string[]): LedgerIssueDetailProjection {
+function detail(tags: string[]): LedgerIssueDetailProjection {
   return {
     work_notes: '', work_notes_revision: null, worker_status: 'none',
     issue_branches: [], dependencies: [], dependency_warning: false, timeline_partial: false,
@@ -26,7 +26,7 @@ function detail(labels: string[]): LedgerIssueDetailProjection {
       repo_root: null,
       default_branch: 'main',
     },
-    title: 'Label presentation',
+    title: 'Work notes',
     body: 'Body',
     status: 'open',
     resolution: null,
@@ -38,7 +38,7 @@ function detail(labels: string[]): LedgerIssueDetailProjection {
     updated_at: 1,
     closed_at: null,
     aliases: [],
-    labels,
+    tags,
     comments: [],
     checkpoints: [],
     timeline: [],
@@ -55,7 +55,7 @@ function openWorkingNotes(): void {
   fireEvent.click(screen.getByRole('menuitem', { name: 'Working notes' }));
 }
 
-describe('issue detail label presentation', () => {
+describe('issue detail work notes', () => {
   it('keeps an active draft and its base revision across refresh and stale-save conflict', async () => {
     const initial = detail([]);
     initial.work_notes = 'Original notes';

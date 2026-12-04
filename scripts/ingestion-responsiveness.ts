@@ -37,7 +37,7 @@ if (!process.argv.includes("--isolated-child")) {
   const store = new LedgerStore(db);
   const { project } = resolveProjectForCheckout(db, { root, name: "responsiveness", defaultBranch: "main" });
   const makeIssue = (title: string) => store.createIssue({ attribution: systemAction(), project_id: project.id,
-    title, body: title, kind: "bug", priority: "normal", labels: [], actor_type: "agent", author_display: "Fixture" });
+    title, body: title, kind: "bug", priority: "normal", actor_type: "agent", author_display: "Fixture" });
   const issue = makeIssue("writes during ingestion");
   const target = makeIssue("referenced issue");
   const warnings: unknown[] = [];

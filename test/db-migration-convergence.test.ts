@@ -42,6 +42,7 @@ import { checkHealth } from "../src/lifecycle.js";
 import { readLedgerChangeFeed } from "../src/ledger/change-feed.js";
 import { addOrUpdateCheckout, addProject } from "../src/ledger/project-registry.js";
 import { searchLedgerIssues } from "../src/ledger/issue-search.js";
+import { loadProjectIssueSet } from "../src/ledger/issue-predicate-context.js";
 import { signedCommitObject } from "../src/commit-object.js";
 import { verifyReviewSubmission } from "../src/feedback/review-attestation.js";
 import { verifyApprovedMerge, type ApprovedMergeRequest } from "../src/request-signature-verification.js";
@@ -153,7 +154,8 @@ describe("v277-v278 request names", () => {
         { id: "linked", entity_type: "request", event_type: "request.issue_linked", source: "request_queue", request_id: "request" },
       ]);
       expect(db.prepare("SELECT id, source FROM ledger_comments").all()).toEqual([{ id: "comment", source: "request_queue" }]);
-      expect(db.prepare("SELECT label, source FROM ledger_labels").all()).toEqual([{ label: "landed", source: "request_queue" }]);
+      expect(db.prepare("SELECT entity_kind, entity_id, tag, source FROM entity_tags").all())
+        .toEqual([{ entity_kind: "issue", entity_id: "issue", tag: "landed", source: "request_queue" }]);
       expect(db.prepare("SELECT id, subject_kind FROM notifications").all()).toEqual([{ id: "notification", subject_kind: "request" }]);
       expect(db.prepare("SELECT id, permission FROM permission_grants").all()).toEqual([{ id: "grant", permission: "approve_request" }]);
       expect(db.prepare("SELECT rowid, id FROM ledger_issues ORDER BY rowid").all()).toEqual([{ rowid: 1, id: "issue" }, { rowid: 42, id: "sparse" }]);
@@ -214,9 +216,64 @@ describe("v279 unfinished trash removals", () => {
   });
 });
 
-describe("v281 conversation tags move to the tag store", () => {
-  it("carries every stored element, live when it is a tag and soft-deleted otherwise, and drops the column", () => {
+describe("v281 issue labels to tags", () => {
+  it("keeps every label, its membership history, staged label actions and saved label predicates as tags", () => {
     const db = migrateFixtureThrough(280);
+    try {
+      db.exec(`
+        INSERT INTO ledger_projects (id, display_name, created_at, updated_at, project_key) VALUES ('project', 'Project', 1, 1, 'project');
+        INSERT INTO ledger_issues (id, short_id, project_id, title, status, source, created_at, updated_at) VALUES ('issue', 'abc1234', 'project', 'Issue', 'open', 'mandible', 1, 1);
+        INSERT INTO tag_aliases (alias, tag, created_at) VALUES ('frontend', 'ui', 1);
+        INSERT INTO ledger_labels (issue_id, label, source, created_at, deleted_at) VALUES
+          ('issue', 'UI', 'mandible', 5, NULL),
+          ('issue', 'ui', 'agent', 3, 4),
+          ('issue', 'Frontend', 'agent', 2, 6),
+          ('issue', 'feature', 'mandible', 4, NULL),
+          ('issue', 'mandible:status:done', 'mandible', 4, NULL),
+          ('issue', 'needs-review', 'mandible', 10, 20);
+        INSERT INTO ledger_events (id, entity_type, entity_id, event_type, actor_type, source, payload_json, occurred_at, observed_at) VALUES
+          ('added', 'issue', 'issue', 'label.updated', 'system', 'mandible', '{"label":"needs-review","present":true}', 10, 10),
+          ('removed', 'issue', 'issue', 'label.updated', 'system', 'mandible', '{"label":"needs-review","present":false}', 20, 20);
+        INSERT INTO requests (id, command, title, status, created_at, updated_at, expires_at, repo, base_branch, head_branch, type, requested_by_user_id, issue_ids)
+          VALUES ('request', 'mandible request merge', 'Merge', 'pending', 10, 10, 1000, 'project', 'main', 'feature/x', 'merge', '00000000000000000000000000', '["issue"]');
+        INSERT INTO request_actions (id, request_id, ordinal, kind, target_issue_ref, payload, state, staged_at, updated_at) VALUES
+          ('add', 'request', 0, 'label_add', 'issue', '{"label":"Shipped"}', 'staged', 10, 10),
+          ('rm', 'request', 1, 'label_rm', 'issue', '{"label":"needs-review"}', 'staged', 10, 10),
+          ('comment', 'request', 2, 'comment_add', 'issue', '{"body":"Landed."}', 'staged', 10, 10);
+        INSERT INTO spaces (id, project_id, title, default_renderer, metadata_json, created_at, updated_at) VALUES ('space', 'project', 'Board', 'board',
+          '{"spacesBoard":{"columns":[{"key":"review","chips":[{"field":"label","values":["needs-review"],"negated":true}],"scope":{"type":"not","predicate":{"type":"label","name":"needs-review"}}}]}}', 1, 1);
+      `);
+      const violationsBefore = db.pragma("foreign_key_check");
+      migrate(db);
+      expect(db.pragma("foreign_key_check")).toEqual(violationsBefore);
+
+      expect(db.prepare("SELECT tag, source, created_at, deleted_at FROM entity_tags WHERE entity_kind = 'issue' AND entity_id = 'issue' ORDER BY tag").all()).toEqual([
+        { tag: "feature", source: "mandible", created_at: 4, deleted_at: expect.any(Number) },
+        { tag: "mandible:status:done", source: "mandible", created_at: 4, deleted_at: expect.any(Number) },
+        { tag: "needs-review", source: "mandible", created_at: 10, deleted_at: 20 },
+        { tag: "ui", source: "agent", created_at: 2, deleted_at: null },
+      ]);
+      expect(loadProjectIssueSet(db, "project").tagHistory.intervalsForTag("needs-review"))
+        .toEqual([{ issue_id: "issue", tag: "needs-review", start: 10, end: 20, degraded: false }]);
+      expect(db.prepare("SELECT kind, payload FROM request_actions ORDER BY ordinal").all()).toEqual([
+        { kind: "tag_add", payload: '{"tag":"shipped"}' },
+        { kind: "tag_rm", payload: '{"tag":"needs-review"}' },
+        { kind: "comment_add", payload: '{"body":"Landed."}' },
+      ]);
+      expect(JSON.parse((db.prepare("SELECT metadata_json FROM spaces WHERE id = 'space'").get() as { metadata_json: string }).metadata_json)).toEqual({
+        spacesBoard: { columns: [{ key: "review", chips: [{ field: "tag", values: ["needs-review"], negated: true }], scope: { type: "not", predicate: { type: "tag", name: "needs-review" } } }] },
+      });
+      expect(db.prepare("SELECT name FROM sqlite_master WHERE name = 'ledger_labels'").all()).toEqual([]);
+    } finally {
+      db.close();
+    }
+  });
+});
+
+
+describe("v282 conversation tags move to the tag store", () => {
+  it("carries every stored element, live when it is a tag and soft-deleted otherwise, and drops the column", () => {
+    const db = migrateFixtureThrough(281);
     try {
       const insert = db.prepare(
         `INSERT INTO conversations (id, source, source_hash, source_mtime, started_at, session_id, tags, updated_at_ms)

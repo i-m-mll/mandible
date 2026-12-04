@@ -1,8 +1,8 @@
 import type {
   TimelineDiagnostic,
   TimelineIssuePredicate,
-  TimelineLabelMembershipInterval,
-  TimelineLabelMembershipMode,
+  TimelineTagMembershipInterval,
+  TimelineTagMembershipMode,
 } from "../types.js";
 import type {
   LedgerIssue,
@@ -10,6 +10,7 @@ import type {
   LedgerIssueRelationshipSource,
 } from "./types.js";
 import { LEDGER_ISSUE_KINDS } from "./types.js";
+import { parseTag, tagErrorMessage } from "../tags/tag.js";
 
 /**
  * Shared backend issue-predicate evaluator.
@@ -26,7 +27,7 @@ import { LEDGER_ISSUE_KINDS } from "./types.js";
 export type IssueRow = Pick<
   LedgerIssue,
   "id" | "short_id" | "project_id" | "title" | "status" | "resolution" | "kind" | "priority" | "created_at" | "deleted_at"
-> & { labels: string };
+> & { tags: string };
 
 /** One live `references` relationship source, reduced to the issues it joins. */
 export type IssueReference = Pick<LedgerIssueRelationshipSource, "source_issue_id" | "target_issue_id">;
@@ -35,8 +36,8 @@ export interface ParentChildIndex {
   childrenOf(issueId: string): readonly string[];
 }
 
-export interface LabelHistoryIndex {
-  intervalsForLabel(label: string): readonly TimelineLabelMembershipInterval[];
+export interface TagHistoryIndex {
+  intervalsForTag(tag: string): readonly TimelineTagMembershipInterval[];
 }
 
 export interface PredicateEvalContext {
@@ -45,9 +46,9 @@ export interface PredicateEvalContext {
   references: readonly IssueReference[];
   parentChildren: ParentChildIndex;
   residualCoveredIssueIds: Set<string>;
-  labelHistory: LabelHistoryIndex;
+  tagHistory: TagHistoryIndex;
   window: { from: number | null; to: number | null };
-  labelMembershipModeOverride?: TimelineLabelMembershipMode;
+  tagMembershipModeOverride?: TimelineTagMembershipMode;
 }
 
 export interface PredicateDiagnosticInput {
@@ -60,12 +61,12 @@ export interface PredicateDiagnosticInput {
   path?: string[];
 }
 
-const LABEL_SEPARATOR = "\x1f";
+const TAG_SEPARATOR = "\x1f";
 
-/** Split the packed `labels` column into a sorted list of label names. */
-export function labelList(issue: IssueRow): string[] {
-  return issue.labels
-    ? issue.labels.split(LABEL_SEPARATOR).filter((label) => label.length > 0).sort()
+/** Split the packed `tags` column into a sorted list of tags. */
+export function tagList(issue: IssueRow): string[] {
+  return issue.tags
+    ? issue.tags.split(TAG_SEPARATOR).filter((tag) => tag.length > 0).sort()
     : [];
 }
 
@@ -91,7 +92,7 @@ export function predicateDiagnostic(input: PredicateDiagnosticInput): TimelineDi
 }
 
 export function intervalOverlapsWindow(
-  interval: TimelineLabelMembershipInterval,
+  interval: TimelineTagMembershipInterval,
   window: { from: number | null; to: number | null },
 ): boolean {
   const end = interval.end ?? Number.POSITIVE_INFINITY;
@@ -100,7 +101,7 @@ export function intervalOverlapsWindow(
   return true;
 }
 
-export function normalizeLabelMembershipMode(value: unknown): TimelineLabelMembershipMode {
+export function normalizeTagMembershipMode(value: unknown): TimelineTagMembershipMode {
   return value === "ever_in_window" ? "ever_in_window" : "now";
 }
 
@@ -224,34 +225,35 @@ export function evaluatePredicate(
         .filter((source) => source.source_issue_id === sourceId)
         .map((source) => source.target_issue_id));
     }
-    case "label": {
+    case "tag": {
       if (typeof predicate.name !== "string") {
         diagnostics.push(predicateDiagnostic({
           kind: "invalid_predicate",
-          message: "label predicate requires a name string.",
+          message: "tag predicate requires a name string.",
           row_spec_id: rowSpecId,
           predicate,
         }));
         return new Set<string>();
       }
-      const name = predicate.name.trim();
-      if (!name) {
+      const parsed = parseTag(predicate.name);
+      if (!parsed.ok) {
         diagnostics.push(predicateDiagnostic({
           kind: "invalid_predicate",
-          message: "label predicate requires a non-empty name.",
+          message: `tag predicate: ${tagErrorMessage(predicate.name, parsed.error)}.`,
           row_spec_id: rowSpecId,
           predicate,
         }));
         return new Set<string>();
       }
-      const membership = context.labelMembershipModeOverride ?? normalizeLabelMembershipMode(predicate.membership);
+      const name: string = parsed.value;
+      const membership = context.tagMembershipModeOverride ?? normalizeTagMembershipMode(predicate.membership);
       if (membership === "ever_in_window") {
-        return new Set(context.labelHistory.intervalsForLabel(name)
+        return new Set(context.tagHistory.intervalsForTag(name)
           .filter((interval) => intervalOverlapsWindow(interval, context.window))
           .map((interval) => interval.issue_id));
       }
       return new Set(context.allIssues
-        .filter((issue) => labelList(issue).includes(name))
+        .filter((issue) => tagList(issue).includes(name))
         .map((issue) => issue.id));
     }
     case "kind": {

@@ -24,6 +24,7 @@ import { migrate, openDb, setDb, type Db, type OpenDbOptions } from "../../src/d
 import { systemAction } from "../../src/identity/resolver.js";
 import { resolveProjectForCheckout, type ResolvedLedgerProject } from "../../src/ledger/projects.js";
 import { LedgerStore } from "../../src/ledger/store.js";
+import { setTags } from "../../src/tags/store.js";
 import type { CreateLedgerIssueInput, LedgerAliasInput } from "../../src/ledger/store.js";
 import type { LedgerIssue } from "../../src/ledger/types.js";
 import { addBinding, createUser, setupOperator } from "../../src/users/store.js";
@@ -392,4 +393,12 @@ export function insertRawLedgerIssue(db: Db, options: RawLedgerIssueOptions): st
     );
   }
   return options.id;
+}
+
+/** Add (`present`) or remove one tag on an issue through the tag store. */
+export function tagIssue(db: Db, issueId: string, tag: string, present = true, actor = SYSTEM_ACTOR) {
+  const project = db.prepare("SELECT project_id FROM ledger_issues WHERE id = ?").get(issueId) as { project_id: string };
+  const written = setTags(db, { kind: "issue", id: issueId, project_id: project.project_id }, [tag], present, "mandible", actor);
+  if (!written.ok) throw new Error(`tagIssue: ${JSON.stringify(written.error)}`);
+  return written.value[0];
 }

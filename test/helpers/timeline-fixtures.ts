@@ -1,4 +1,4 @@
-import { migratedFileDb } from './ledger-fixtures.js';
+import { migratedFileDb, tagIssue } from './ledger-fixtures.js';
 import fs from "node:fs";
 import path from "node:path";
 import { type Db } from "../../src/db.js";
@@ -53,7 +53,6 @@ export function createTimelineFixture(tempDir: string): TimelineFixture {
     title: "Shared dependency",
     body: "Shared implementation body.",
     kind: "feature",
-    labels: ["feature"],
     aliases: [{ alias_kind: "git_bug_short", alias: "shared" }],
     created_at: BASE + 30,
   });
@@ -63,7 +62,6 @@ export function createTimelineFixture(tempDir: string): TimelineFixture {
     title: "Nested dependency",
     body: "Nested implementation body.",
     kind: "feature",
-    labels: ["feature"],
     aliases: [{ alias_kind: "git_bug_short", alias: "nested" }],
     created_at: BASE + 40,
   });
@@ -73,7 +71,6 @@ export function createTimelineFixture(tempDir: string): TimelineFixture {
     title: "Cycle target",
     body: "Cycle body.",
     kind: "feature",
-    labels: ["feature"],
     aliases: [{ alias_kind: "git_bug_short", alias: "cycle" }],
     created_at: BASE + 50,
   });
@@ -85,7 +82,6 @@ export function createTimelineFixture(tempDir: string): TimelineFixture {
     status: "closed",
     resolution: "wontfix",
     kind: "feature",
-    labels: ["feature"],
     aliases: [{ alias_kind: "git_bug_short", alias: "closed" }],
     created_at: BASE + 60,
   });
@@ -95,7 +91,6 @@ export function createTimelineFixture(tempDir: string): TimelineFixture {
     title: "Deleted target",
     body: "Deleted target body.",
     kind: "feature",
-    labels: ["feature"],
     aliases: [{ alias_kind: "git_bug_short", alias: "deleted" }],
     created_at: BASE + 70,
   });
@@ -105,7 +100,6 @@ export function createTimelineFixture(tempDir: string): TimelineFixture {
     title: "Open loner",
     body: "No refs in or out.",
     kind: "feature",
-    labels: ["feature"],
     aliases: [{ alias_kind: "git_bug_short", alias: "loner" }],
     created_at: BASE + 80,
   });
@@ -115,7 +109,6 @@ export function createTimelineFixture(tempDir: string): TimelineFixture {
     title: "Request completed issue",
     body: "Request completion should appear as an operational event.",
     kind: "feature",
-    labels: ["feature"],
     aliases: [{ alias_kind: "git_bug_short", alias: "requestdone" }],
     created_at: BASE + 90,
   });
@@ -125,7 +118,6 @@ export function createTimelineFixture(tempDir: string): TimelineFixture {
     title: "Coordination Alpha",
     body: `## Alpha plan\nBody refs [issue:${shared.short_id}] and [issue:${closed.short_id}].`,
     kind: "tracker",
-    labels: ["timeline"],
     aliases: [{ alias_kind: "git_bug_short", alias: "roota" }],
     created_at: BASE + 10,
   });
@@ -135,7 +127,6 @@ export function createTimelineFixture(tempDir: string): TimelineFixture {
     title: "Coordination Beta",
     body: `Beta also references [issue:${shared.short_id}] for repeated target coverage.`,
     kind: "tracker",
-    labels: ["timeline"],
     aliases: [{ alias_kind: "git_bug_short", alias: "rootb" }],
     created_at: BASE + 20,
   });
@@ -178,8 +169,8 @@ export function createTimelineFixture(tempDir: string): TimelineFixture {
     author_display: "Codex",
     created_at: BASE + 140,
   });
-  store.setLabel(shared.id, "needs-review", true, "mandible", SYSTEM_ACTOR);
-  store.setLabel(nested.id, "needs-review", true, "mandible", SYSTEM_ACTOR);
+  tagIssue(db, shared.id, "needs-review", true);
+  tagIssue(db, nested.id, "needs-review", true);
   store.setIssueStatus(rootA.id, "closed", "delivered", SYSTEM_ACTOR);
   store.setIssueStatus(rootA.id, "open", null, SYSTEM_ACTOR);
   for (const [parent, child] of [
@@ -196,16 +187,16 @@ export function createTimelineFixture(tempDir: string): TimelineFixture {
       provenance: "manual",
     });
   }
-  store.setLabel(rootB.id, "needs-review", true, "mandible", SYSTEM_ACTOR);
-  store.setLabel(rootB.id, "needs-review", false, "mandible", SYSTEM_ACTOR);
+  tagIssue(db, rootB.id, "needs-review", true);
+  tagIssue(db, rootB.id, "needs-review", false);
   db.prepare(
     `UPDATE ledger_events
      SET occurred_at = ?, observed_at = ?
-     WHERE event_type = 'label.updated'
+     WHERE event_type = 'tag.updated'
        AND occurred_at < ?`,
   ).run(BASE + 155, BASE + 155, BASE);
   db.prepare(
-    `UPDATE ledger_labels
+    `UPDATE entity_tags
      SET created_at = ?
      WHERE created_at < ?`,
   ).run(BASE + 155, BASE);
@@ -249,12 +240,12 @@ export function createTimelineFixture(tempDir: string): TimelineFixture {
        WHEN 1 THEN ?
        ELSE ?
      END
-     WHERE entity_type = 'issue' AND entity_id = ? AND event_type = 'label.updated'`,
+     WHERE entity_type = 'issue' AND entity_id = ? AND event_type = 'tag.updated'`,
   ).run(BASE + 175, BASE + 180, BASE + 175, BASE + 180, rootB.id);
   db.prepare(
-    `UPDATE ledger_labels
+    `UPDATE entity_tags
      SET created_at = ?, deleted_at = ?
-     WHERE issue_id = ? AND label = 'needs-review'`,
+     WHERE entity_kind = 'issue' AND entity_id = ? AND tag = 'needs-review'`,
   ).run(BASE + 175, BASE + 180, rootB.id);
   db.prepare(
     `UPDATE ledger_events

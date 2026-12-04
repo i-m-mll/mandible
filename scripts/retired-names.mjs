@@ -69,8 +69,6 @@ export const KEPT = [
   { files: /^(?:ui\/src\/retired-view-state\.ts|test\/retired-view-state\.test\.ts)$/, pattern: /^[\s\S]*$/g, reason: 'browser-local keys of the retired auth view, moved on load (issue 9d82a0e)' },
   { pattern: /\[\s*["']auth["']\s*,\s*["']requests?["']\s*\]|viewTabFromId\(["']auth["']\)/g, reason: 'retired auth view tab and reference kind, still resolved (issue 9d82a0e)' },
   { pattern: /\bauth → request\b/g, reason: 'names the rename itself' },
-  { pattern: /-?label:auth\b/g, reason: 'an example issue label' },
-  { files: /^test\/space-seed-dialog\.test\.tsx$/, pattern: /name: 'auth'/g, reason: 'an example issue label' },
   { files: /^src\/conversation-control\/generated\//, pattern: /\bauth\b/g, reason: 'generated provider bindings (authentication)' },
   { pattern: /\b_auth\?: ClientAuthenticator/g, reason: 'client authenticator parameter' },
   { files: /^(?:test\/(?:local-session-authority|local-api-socket|client-auth-[\w-]+|operator-signed-actions|approval-trust-routes|project-folder-route|conversation-[\w-]+|chat-[\w-]+|(?:auth|request)-retry-convergence-cli|checkout-relocation|interface-notes-source|notices-outcome-report|secret-store-cli)\.test\.ts|test\/helpers\/operator-cli-rig\.ts|scripts\/prove-installed-exports\.mjs)$/,

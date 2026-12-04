@@ -29,10 +29,29 @@ export function isTaggableKind(value: string): value is TaggableKind {
   return (TAGGABLE_KINDS as readonly string[]).includes(value);
 }
 
+/** The kind each kind inherits tags from, where it inherits any: a request its issues', a briefing its artifact's. */
+export const TAG_INHERITED_FROM: Readonly<Partial<Record<TaggableKind, TaggableKind>>> = { request: "issue", briefing: "artifact" };
+
 /** One tagged entity: its kind and full id. */
 export interface TagEntity {
   kind: TaggableKind;
   id: string;
+}
+
+/** A tag an entity carries because the entities in `from` carry it. */
+export interface InheritedTag {
+  tag: Tag;
+  from: TagEntity[];
+}
+
+/** The tags in an entity's list payload: its effective tags, own and inherited. */
+export interface TaggedRow {
+  tags: Tag[];
+}
+
+/** The tags in an entity's detail payload: the effective tags and which of them are inherited, from where. */
+export interface TaggedDetail extends TaggedRow {
+  inherited_tags: InheritedTag[];
 }
 
 export const TAG_MAX_LENGTH = 40;
@@ -61,7 +80,7 @@ export interface TagAliases {
   get(alias: string): Tag | undefined;
 }
 
-/** The spelling `parseTag` validates: trimmed, lower-cased, separator runs as one hyphen. */
+/** The spelling `parseTag` checks: trimmed, lower-cased, runs of whitespace, `_` and `-` as one hyphen. */
 export function normalizeTagSpelling(input: string): string {
   return input.trim().toLowerCase().replace(/[\s_-]+/gu, "-");
 }

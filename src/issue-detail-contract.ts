@@ -118,7 +118,7 @@ export interface LedgerIssueSummaryRef extends IssueStateFacts {
   title: string;
   kind: LedgerIssueKind;
   priority: LedgerPriority;
-  labels: string[];
+  tags: string[];
 }
 
 export interface LedgerIssueWorkMetadata {
@@ -262,7 +262,7 @@ export interface LedgerIssueDetailProjection extends IssueStateFacts {
   updated_at: number;
   closed_at: number | null;
   aliases: LedgerIssueDetailAlias[];
-  labels: string[];
+  tags: string[];
   issue_branches: LedgerIssueDetailBranch[];
   comments: LedgerIssueDetailComment[];
   checkpoints: LedgerIssueDetailCheckpoint[];

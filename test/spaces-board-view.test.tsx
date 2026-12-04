@@ -436,20 +436,20 @@ describe('SpaceBoardRenderer', () => {
     const packet = fullPacket({
       space: makeSpace({ [BOARD_METADATA_KEY]: { version: 1, columns: [
         { key: 'manual:triage', title: 'Triage', kind: 'manual', order: 0 },
-        { key: 'urgent', title: 'Urgent', kind: 'filter', order: 1, scope: { type: 'label', name: 'urgent' } },
+        { key: 'urgent', title: 'Urgent', kind: 'filter', order: 1, scope: { type: 'tag', name: 'urgent' } },
         { key: 'bugs', title: 'Bugs', kind: 'filter', order: 2, scope: { type: 'kind', kind: 'bug' } },
       ] } }),
       items: [makeItem('derived', { ref_id: a, title: 'Card derived' }), makeItem('explicit', { ref_id: a, title: 'Card explicit' }), makeItem('other', { ref_id: b, title: 'Card other' })],
       occurrences: [makeOcc('derived-occ', { item_id: 'derived' }), makeOcc('explicit-occ', { item_id: 'explicit', section_id: 'worker_status:done' }), makeOcc('other-occ', { item_id: 'other' })],
     });
-    let entity = { id: a, worker_status: 'in_progress', kind: 'bug', labels: [] as string[] };
+    let entity = { id: a, worker_status: 'in_progress', kind: 'bug', tags: [] as string[] };
     const fetcher = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = new URL(String(input), 'http://test');
       expect(init?.method ?? 'GET').toBe('GET');
       expect(url.pathname).toBe('/api/spaces/resolve');
       expect(url.searchParams.get('project')).toBeNull(); // canonical IDs are globally keyed
       const id = url.searchParams.get('ref')!.replace('issue:', '');
-      return new Response(JSON.stringify({ resolution: { ref: `issue:${id}`, kind: 'issue', status: 'resolved', entity: id === a ? entity : { id: b, worker_status: 'none', kind: 'feature', labels: [] } } }));
+      return new Response(JSON.stringify({ resolution: { ref: `issue:${id}`, kind: 'issue', status: 'resolved', entity: id === a ? entity : { id: b, worker_status: 'none', kind: 'feature', tags: [] } } }));
     });
     vi.stubGlobal('fetch', fetcher);
     const props = { projectId: 'sidebar-project', spaceId: 'sp1', renderer: 'board' as const, factPacket: packet as unknown as SpaceFactPacket };
@@ -465,25 +465,25 @@ describe('SpaceBoardRenderer', () => {
     fireEvent.input(screen.getByLabelText('Rename column Triage'), { target: { value: 'My unfinished rename' } });
     const form = screen.getByRole('form', { name: 'Add filter column' });
     const token = within(form).getByLabelText('Filter') as HTMLInputElement;
-    fireEvent.input(token, { target: { value: 'label:urgent' } });
+    fireEvent.input(token, { target: { value: 'tag:urgent' } });
     fireEvent.keyDown(token, { key: 'Enter' });
-    expect(within(form).getByRole('button', { name: 'Remove label:urgent' })).toBeTruthy();
+    expect(within(form).getByRole('button', { name: 'Remove tag:urgent' })).toBeTruthy();
     expect(token.value).toBe('');
     fireEvent.input(token, { target: { value: 'kind:bug' } });
     fireEvent.click(within(form).getByRole('button', { name: 'Add chip' }));
     expect(within(form).getByRole('button', { name: 'Remove kind:bug' })).toBeTruthy();
     expect(token.value).toBe('');
-    fireEvent.input(token, { target: { value: 'label:unfinished' } });
+    fireEvent.input(token, { target: { value: 'tag:unfinished' } });
     const columns = document.querySelector('.space-board__columns') as HTMLElement;
     columns.scrollLeft = 240; fireEvent.scroll(columns);
     const list = column('worker_status:in_progress').querySelector('ul')!;
     list.scrollTop = 75; fireEvent.scroll(list);
     const mounted = screen.getByTestId('space-board');
-    entity = { id: a, worker_status: 'blocked', kind: 'feature', labels: ['urgent'] };
+    entity = { id: a, worker_status: 'blocked', kind: 'feature', tags: ['urgent'] };
     vi.useFakeTimers();
     await act(async () => {
       invalidateDashboardApiCacheForEvent('ledger:issue:updated', { issue_id: a });
-      invalidateDashboardApiCacheForEvent('ledger:label:updated', { issue_id: a });
+      invalidateDashboardApiCacheForEvent('ledger:tag:updated', { entity_kind: 'issue', entity_id: a, tag: 'urgent', present: true });
       invalidateDashboardApiCacheForEvent('ledger:event:created', { entity_type: 'issue', entity_id: a, event_type: 'issue.updated' });
       await vi.advanceTimersByTimeAsync(LIVE_REFRESH_MIN_INTERVAL_MS + 1);
     });
@@ -510,7 +510,7 @@ describe('SpaceBoardRenderer', () => {
     const restored = render(<Surface {...props} factPacket={next as unknown as SpaceFactPacket} />);
     expect((screen.getByLabelText('Filter board cards') as HTMLInputElement).value).toBe('Card');
     expect((screen.getByLabelText('Rename column Server title') as HTMLInputElement).value).toBe('My unfinished rename');
-    expect((within(screen.getByRole('form', { name: 'Add filter column' })).getByLabelText('Filter') as HTMLInputElement).value).toBe('label:unfinished');
+    expect((within(screen.getByRole('form', { name: 'Add filter column' })).getByLabelText('Filter') as HTMLInputElement).value).toBe('tag:unfinished');
     expect(document.querySelector('.space-board__columns')!.scrollLeft).toBe(240);
     expect(column('worker_status:in_progress').querySelector('ul')!.scrollTop).toBe(75);
     expect(column('worker_status:blocked').querySelector('[data-occurrence-id]')?.getAttribute('data-selected')).toBe('true');
@@ -525,7 +525,7 @@ describe('SpaceBoardRenderer', () => {
       expect(stored.selection.ids).toEqual([]);
       expect(stored.renameDrafts).toEqual({});
       expect(stored.collapsedColumns['worker_status:none']).toBe(true);
-      expect(stored.filterDraft.token).toBe('label:unfinished');
+      expect(stored.filterDraft.token).toBe('tag:unfinished');
     });
   });
 

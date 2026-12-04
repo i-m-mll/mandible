@@ -9,7 +9,7 @@ import type {
   TimelineEvent,
   TimelineIssuePredicate,
   TimelineIssueRef,
-  TimelineLabelMembershipInterval,
+  TimelineTagMembershipInterval,
   TimelineLink,
   TimelineNormalizedRowSpec,
   TimelineRowOccurrence,
@@ -30,18 +30,20 @@ import {
   containsResidualPredicate,
   evaluatePredicate,
   intervalOverlapsWindow,
-  labelList,
+  tagList,
   predicateDiagnostic,
   resolveIssueId,
   type IssueReference,
   type IssueRow,
-  type LabelHistoryIndex,
+  type TagHistoryIndex,
   type PredicateEvalContext,
 } from "./issue-predicate.js";
-import { appendTo, compareLabelIntervals, loadProjectIssueSet } from "./issue-predicate-context.js";
+import { appendTo, compareTagIntervals, loadProjectIssueSet } from "./issue-predicate-context.js";
 import { compareTimelineEvents, compareTimelineLinks, timelineTimeAxis } from "../timeline-pages.js";
 import { AttributionReadResolver, resolvedActorDisplay } from "../identity/read-projection.js";
 import { parseJsonObject } from "../row-coerce.js";
+import { TAG_UPDATED_EVENT } from "../tags/store.js";
+import { parseTag } from "../tags/tag.js";
 type ProjectRow = {
   id: string;
   display_name: string;
@@ -92,7 +94,7 @@ type InternalRowSpec = TimelineNormalizedRowSpec & {
   emitMembers: boolean;
   source: "root_policy" | "input" | "default_residual";
   occurrenceIndex: number;
-  labelIntervals: TimelineLabelMembershipInterval[];
+  tagIntervals: TimelineTagMembershipInterval[];
 };
 
 const DEFAULT_DEPTH = 1;
@@ -122,7 +124,7 @@ const DEFAULT_EVENT_KINDS: TimelineEventKind[] = [
   "comment",
   "commit",
   "issue_state",
-  "label",
+  "tag",
 ];
 const VALID_EVENT_KINDS = new Set<TimelineEventKind>([
   "request",
@@ -131,7 +133,7 @@ const VALID_EVENT_KINDS = new Set<TimelineEventKind>([
   "comment",
   "commit",
   "issue_state",
-  "label",
+  "tag",
   "session",
   "state",
   "work_unit",
@@ -143,7 +145,7 @@ const STATE_EVENT_TYPES_BY_KIND: Record<TimelineEventKind, string[]> = {
   comment: [],
   commit: ["commit.issue_linked"],
   issue_state: ["issue.updated", "issue.closed", "issue.reopened"],
-  label: ["label.updated"],
+  tag: [TAG_UPDATED_EVENT],
   session: ["session.issue_linked"],
   state: ["issue.updated", "issue.closed", "issue.reopened"],
   work_unit: ["work_unit.issue_linked"],
@@ -164,7 +166,7 @@ export function buildProjectTimelineProjection(
   const deadline = budget.now() + budget.ms;
   const project = resolveProject(db, input);
   const issueSet = loadProjectIssueSet(db, project.id);
-  const { issues, issueById, references, labelHistory } = issueSet;
+  const { issues, issueById, references, tagHistory } = issueSet;
   const issueRefs = new Map(issues.map((issue) => [issue.id, issueRef(issue)]));
   const normalized = normalizeInput(input, project.id, issueById);
   const eventSource = new TimelineEventSource(db, normalized, issueById);
@@ -175,7 +177,7 @@ export function buildProjectTimelineProjection(
     issueById,
     references,
     parentChildren: issueSet.parentChildren,
-    labelHistory,
+    tagHistory,
     window: { from: normalized.from, to: normalized.to },
   };
   const rows: TimelineRowOccurrence[] = [];
@@ -229,7 +231,7 @@ export function buildProjectTimelineProjection(
       residualCoveredIssueIds: residualCoveredIssueIds(rootSpecs, spec, {
         ...predicateContext,
         residualCoveredIssueIds: new Set<string>(),
-        labelMembershipModeOverride: "now",
+        tagMembershipModeOverride: "now",
       }, predicateDiagnostics),
     }, predicateDiagnostics);
     const memberIssues = Array.from(memberIds)
@@ -238,10 +240,10 @@ export function buildProjectTimelineProjection(
         !!issue && issue.deleted_at === null && statusAllowed(issue.status, normalized)
       ))
       .sort(compareIssues);
-    spec.labelIntervals = labelIntervalsForPredicate(
+    spec.tagIntervals = tagIntervalsForPredicate(
       spec.scope,
       new Set(memberIssues.map((issue) => issue.id)),
-      labelHistory,
+      tagHistory,
       {
         from: normalized.from,
         to: normalized.to,
@@ -803,38 +805,38 @@ class TimelineEventSource {
   }
 }
 
-function labelIntervalsForPredicate(
+function tagIntervalsForPredicate(
   predicate: TimelineIssuePredicate | null,
   issueIds: Set<string>,
-  labelHistory: LabelHistoryIndex,
+  tagHistory: TagHistoryIndex,
   window: { from: number | null; to: number | null },
-): TimelineLabelMembershipInterval[] {
-  const labels = labelsInPredicate(predicate);
-  if (labels.size === 0 || issueIds.size === 0) return [];
-  const intervals: TimelineLabelMembershipInterval[] = [];
-  for (const label of labels) {
-    for (const interval of labelHistory.intervalsForLabel(label)) {
+): TimelineTagMembershipInterval[] {
+  const tags = tagsInPredicate(predicate);
+  if (tags.size === 0 || issueIds.size === 0) return [];
+  const intervals: TimelineTagMembershipInterval[] = [];
+  for (const tag of tags) {
+    for (const interval of tagHistory.intervalsForTag(tag)) {
       if (!issueIds.has(interval.issue_id) || !intervalOverlapsWindow(interval, window)) continue;
       intervals.push(interval);
     }
   }
-  return intervals.sort(compareLabelIntervals);
+  return intervals.sort(compareTagIntervals);
 }
 
-function labelsInPredicate(predicate: TimelineIssuePredicate | null): Set<string> {
-  const labels = new Set<string>();
-  if (!predicate) return labels;
-  if (predicate.type === "label") {
-    const name = typeof predicate.name === "string" ? predicate.name.trim() : "";
-    if (name) labels.add(name);
+function tagsInPredicate(predicate: TimelineIssuePredicate | null): Set<string> {
+  const tags = new Set<string>();
+  if (!predicate) return tags;
+  if (predicate.type === "tag") {
+    const parsed = typeof predicate.name === "string" ? parseTag(predicate.name) : null;
+    if (parsed?.ok) tags.add(parsed.value);
   } else if (predicate.type === "and" || predicate.type === "or") {
     for (const child of predicate.predicates) {
-      for (const label of labelsInPredicate(child)) labels.add(label);
+      for (const tag of tagsInPredicate(child)) tags.add(tag);
     }
   } else if (predicate.type === "not") {
-    for (const label of labelsInPredicate(predicate.predicate)) labels.add(label);
+    for (const tag of tagsInPredicate(predicate.predicate)) tags.add(tag);
   }
-  return labels;
+  return tags;
 }
 
 function selectRootIssues(
@@ -871,7 +873,7 @@ function buildRootSpecs(input: {
       emitMembers: false,
     source: "root_policy" as const,
     occurrenceIndex: index,
-    labelIntervals: [],
+    tagIntervals: [],
   }));
 
   const inputSpecs = (explicitSpecs ?? []).map((spec, index) => {
@@ -898,7 +900,7 @@ function buildRootSpecs(input: {
       emitMembers: anchorIssue === null,
       source: "input" as const,
       occurrenceIndex: index,
-      labelIntervals: [],
+      tagIntervals: [],
     };
     if (!normalized.anchorIssue && !normalized.scope) {
       input.diagnostics.push(predicateDiagnostic({
@@ -922,7 +924,7 @@ function buildRootSpecs(input: {
       emitMembers: hasFilterRows,
       source: "default_residual",
       occurrenceIndex: inputSpecs.length,
-      labelIntervals: [],
+      tagIntervals: [],
     });
   }
   return specs;
@@ -940,7 +942,7 @@ function normalizedSpec(spec: InternalRowSpec): TimelineNormalizedRowSpec {
 function rowSpecRef(spec: InternalRowSpec): TimelineRowSpecRef {
   return {
     ...normalizedSpec(spec),
-    ...(spec.labelIntervals.length > 0 ? { label_intervals: spec.labelIntervals } : {}),
+    ...(spec.tagIntervals.length > 0 ? { tag_intervals: spec.tagIntervals } : {}),
   };
 }
 
@@ -1223,7 +1225,7 @@ function parseStatePayload(event: StateEventRow): {
   const resolution = typeof patch.resolution === "string"
     ? patch.resolution as LedgerIssueResolution
     : null;
-  const label = typeof payload.label === "string" ? payload.label : "";
+  const tag = typeof payload.tag === "string" ? payload.tag : "";
   const linkType = typeof payload.link_type === "string" ? payload.link_type : "";
   const requestId = typeof payload.request_id === "string" ? payload.request_id : "";
   const commitSha = typeof payload.commit_sha === "string" ? payload.commit_sha : "";
@@ -1238,7 +1240,7 @@ function parseStatePayload(event: StateEventRow): {
       event_type: event.event_type,
       status,
       resolution,
-      label,
+      tag,
       present: payload.present === true,
       link_type: linkType,
       request_id: requestId,
@@ -1253,7 +1255,7 @@ function stateHeadline(input: {
   event_type: string;
   status: LedgerIssueStatus | null;
   resolution: LedgerIssueResolution | null;
-  label: string;
+  tag: string;
   present: boolean;
   link_type: string;
   request_id: string;
@@ -1261,10 +1263,10 @@ function stateHeadline(input: {
   session_id: string;
   work_unit_id: string;
 }): string {
-  if (input.event_type === "label.updated") {
-    return input.label
-      ? `Label ${input.label} ${input.present ? "added" : "removed"}`
-      : "Label updated";
+  if (input.event_type === TAG_UPDATED_EVENT) {
+    return input.tag
+      ? `Tag ${input.tag} ${input.present ? "added" : "removed"}`
+      : "Tag updated";
   }
   if (input.event_type === "commit.issue_linked") {
     return input.commit_sha
@@ -1366,7 +1368,7 @@ function issueRef(issue: IssueRow): TimelineIssueRef {
     resolution: issue.resolution,
     kind: issue.kind,
     priority: issue.priority,
-    labels: labelList(issue),
+    tags: tagList(issue),
     deleted: issue.deleted_at !== null,
   };
 }
