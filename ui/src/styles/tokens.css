@@ -112,6 +112,7 @@
      one row's line and the next. */
   --list-row-line-height: 1.35;
   --list-row-spacing: 1;
+  --list-row-padding-inline: 7px;
 
   /* Tier 3: component tokens */
 
