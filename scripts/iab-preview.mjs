@@ -1,7 +1,7 @@
 #!/usr/bin/env bun
 import fs from "node:fs";
 import { createOwnedRun, saveOwnedMetadata, ownedRunIdentityMatches, ownedRunHandle } from "./owned-run.mjs";
-import { observeProcess } from './lifecycle-lock.mjs';
+import { matchProcess, observeProcess } from './lifecycle-lock.mjs';
 import { previewPaths, verifyPreviewConsumerStopped } from "./preview-custody.mjs";
 import { withPreviewLock } from './preview-lock.mjs';
 import { previewHost, previewRegistration, reconcilePreviewRegistration, claimPreviewRegistration } from './preview-registration.mjs';
@@ -9,7 +9,7 @@ import { retainFromLedger } from './preview-retention.mjs';
 import { readHealth, previewPorts } from './preview-port.mjs';
 import { PREVIEW_SPACE_POLICY, PREVIEW_SPACE_MARGIN_BYTES, assertStageFits, freeSpaceFloorBytes, sqliteFamilyBytes, volumeSpace } from './preview-space-policy.mjs';
 import {
-  withPreview, inspectPreview, assertPreviewKnown, launchedProcess, exactPreviewRun, discardPreview, PreviewDiscardInterruptedError, previewInstanceId, previewOutsidePaths, persistPreview, stopPreviewProcess,
+  withPreview, inspectPreview, assertPreviewKnown, exactPreviewRun, discardPreview, PreviewDiscardInterruptedError, previewInstanceId, previewOutsidePaths, persistPreview, stopPreviewProcess,
   reloadLocalFrontDoor, assertOrdinaryPreviewLifecycleAllowed, localSessionAuthorityDir, mandibleHome, readPidFile,
   canonicalPath, isPathWithin, expandHome, run, git, readJsonFile, delay, describeError,
 } from './preview-discard.mjs';
@@ -976,7 +976,7 @@ export async function healthyExistingPreview(branch, expected = {}) {
   if (!hasExpectedPreviewPolicy(health) || drift.length > 0) return refuseLivePreviewReuse(preview.root, `instance policy or environment differs: ${drift.join(", ") || describePreviewPolicy(health)}`);
   if (metadata.ownership.lifecycle?.phase !== 'ready') return refuseLivePreviewReuse(preview.root, 'owned run lifecycle is not ready');
   const { launch } = metadata.ownership.lifecycle;
-  const { match, command } = launchedProcess(launch);
+  const { match, command } = matchProcess(launch);
   if (match !== 'same' || readPidFile(metadata.pidFile) !== launch.pid
     || !command.includes(launch.runtime) || !command.includes('src/index.ts')) throw new Error('Ready preview process identity does not match owned launch');
   await (expected.verifyPublic ?? verifyPublicPreview)(metadata);

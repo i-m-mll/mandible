@@ -2,25 +2,18 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { createHash, randomUUID } from 'node:crypto';
 import { spawnSync } from 'node:child_process';
-import { withLifecycleLock, processIdentity, assertLifecycleLockHeld } from './lifecycle-lock.mjs';
+import { withLifecycleLock, recordProcess, matchProcess, assertLifecycleLockHeld } from './lifecycle-lock.mjs';
 import { runSupervisedCommand } from './process-group-supervisor.mjs';
-export { processIdentity, recoverLifecycleLock } from './lifecycle-lock.mjs';
+export { processIdentity, recordProcess, matchProcess, recoverLifecycleLock } from './lifecycle-lock.mjs';
 
 export const OWNED_RUN_SCHEMA = 'mandible-owned-run@1';
 export const ACCEPTED_RELEASE_RUN_SCHEMA = 'mandible-accepted-release-run@2';
 const isOwnedRunSchema = schema => schema === OWNED_RUN_SCHEMA || schema === ACCEPTED_RELEASE_RUN_SCHEMA;
 
-export function processLifetimeMatches(record, observed) {
-  const recorded = record.birth ?? record.processIdentity ?? record.identity;
-  if (typeof recorded !== 'string' || recorded.length < 24) return null;
-  return record.birth ? observed.slice(0, 24) === record.birth : observed === recorded;
-}
-
 /** A stopped record can outlive its PID; missing lifetime evidence remains busy. */
 export function processReleaseBlocked(record, stopped = false) {
-  if (!record?.pid) return false;
-  const observed = processIdentity(record.pid);
-  return observed !== null && !(stopped && processLifetimeMatches(record, observed) === false);
+  const { match, command } = matchProcess(record);
+  return command !== null && !(stopped && match === 'other');
 }
 
 export async function withOwnedRunLock(root, operation, options) {
@@ -40,7 +33,7 @@ export function createOwnedRun({ root, instanceId, project, workUnit, outputs, d
     schema, runId, revision: 1,
     root: fs.realpathSync(root), rootIdentity: { dev: stat.dev, ino: stat.ino },
     instanceId, project, workUnit, state: 'creating', disposable,
-    processOwner: { pid: process.pid, identity: processIdentity(process.pid) },
+    processOwner: recordProcess(process.pid),
     outputs: outputs.map(output => ({ ...output, disposition: 'pending' })),
     cleanup: { state: 'pending', remaining: [] },
   };

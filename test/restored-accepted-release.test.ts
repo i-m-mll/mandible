@@ -177,7 +177,7 @@ it('clears a restored selection disposed by supersession without inventing an ol
     fs.unlinkSync(f.outcome);
     const metadataFile = path.join(f.root, 'metadata.json');
     const metadata = JSON.parse(fs.readFileSync(metadataFile, 'utf8'));
-    metadata.ownership.processOwner = { pid: process.pid, identity: 'prior process lifetime' };
+    metadata.ownership.processOwner = { pid: process.pid, startedAt: new Date(0).toISOString(), identity: 'prior process lifetime' };
     fs.writeFileSync(metadataFile, JSON.stringify(metadata));
     expect(await f.recover()).toMatchObject({ action: 'preserve', reason: expect.stringContaining('neither a recorded discard') });
     const replacementId = randomUUID();
