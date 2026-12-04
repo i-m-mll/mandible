@@ -41,15 +41,31 @@ function previewEntry(root, base) {
   return path.join(base, path.basename(resolved));
 }
 
-export function previewInstanceId(root) {
-  return `preview-${createHash("sha256").update(root).digest("hex").slice(0, 16)}`;
+/** The instance ID of a daemon run from `root`. `prefix` says what owns the run: `preview` is the previews cache's alone. */
+export function runInstanceId(prefix, root) {
+  return `${prefix}-${createHash("sha256").update(root).digest("hex").slice(0, 16)}`;
 }
 
-/** Where a preview keeps state outside its root and the gateway's registry. */
-export function previewOutsidePaths({ root, instanceId = previewInstanceId(root), home = mandibleHome() }) {
-  if (!/^preview-[\w-]+$/.test(instanceId)) throw new Error(`Invalid preview instance: ${instanceId}`);
-  const socket = localApiSocketPath({ role: "preview", instance_id: instanceId }, { HOME: process.env.HOME });
+export function previewInstanceId(root) {
+  return runInstanceId('preview', root);
+}
+
+/** Where the preview at `root` keeps state outside its root and the gateway's registry. All of it follows from the root. */
+export function previewOutsidePaths({ root, home = mandibleHome() }) {
+  const socket = localApiSocketPath({ role: "preview", instance_id: previewInstanceId(root) }, { HOME: process.env.HOME });
   return { authority: path.join(home, "preview-authorities", path.basename(root)), socket, outbox: executionOutboxDir(socket) };
+}
+
+/**
+ * Why a launch record cannot be the one a launch at `entry` wrote, or null.
+ * `run.sh` execs the runtime, so a running daemon is recognised by its runtime
+ * and `src/index.ts` as well as by the script.
+ */
+function launchRecordRefusal(entry, launch) {
+  if (launch === undefined) return null;
+  if (launch?.runScript !== path.join(entry, 'run.sh')) return 'its launch record does not name its own run script';
+  if (![launch.runtime, launch.worktree].every(value => typeof value === 'string' && path.isAbsolute(value))) return 'its launch record does not name an absolute runtime and worktree';
+  return null;
 }
 
 /**
@@ -73,6 +89,9 @@ export function inspectPreview(root, { base = previewBaseDir() } = {}) {
   try { metadata = JSON.parse(bytes); } catch { return debris('metadata is not JSON'); }
   const run = metadata?.ownership;
   if (!run?.lifecycle || !ownedRunIdentityMatches(entry, run)) return debris('metadata does not identify this root');
+  if (run.instanceId !== previewInstanceId(entry) || metadata.previewRoot !== entry) return debris('metadata records another instance or root');
+  const refusal = launchRecordRefusal(entry, run.lifecycle.launch);
+  if (refusal) return debris(refusal);
   const { match } = launchedProcess(run.lifecycle.launch);
   if (match === 'unknown') return { root: entry, state: 'unknown', metadata, reason: `process ${run.lifecycle.launch.pid} may be its daemon: its recorded start cannot be read` };
   if (run.lifecycle.phase !== 'ready') return { root: entry, state: 'stopped', metadata, reason: `interrupted while ${run.lifecycle.phase}` };
@@ -101,7 +120,27 @@ export function assertPreviewKnown(preview) {
 export async function withPreview(root, operation, { deadOwnerGraceMs, base = previewBaseDir(), ...effects } = {}) {
   const entry = previewEntry(root, base);
   return withPreviewLock(entry, () => operation({ ...inspectPreview(entry, { base }),
-    discard: options => discardEntry(entry, { base, ...effects, ...options }) }), { deadOwnerGraceMs });
+    discard: options => discardEntry(entry, { base, ...effects, ...options }),
+    discardResidue: () => discardResidue(entry, { base, ...effects }) }), { deadOwnerGraceMs });
+}
+
+/**
+ * What a root that no longer exists left outside the gateway: its authority,
+ * socket and outbox, as paths that exist. Its registration, binding and
+ * certificate are the residue storage class's, which removes them all with one
+ * gateway reload.
+ */
+export function previewResidue(entry, home = mandibleHome()) {
+  return Object.values(previewOutsidePaths({ root: entry, home })).filter(target => fs.lstatSync(target, { throwIfNoEntry: false }));
+}
+
+/** Remove `previewResidue` of an absent root, under its lock. Returns the paths removed. */
+function discardResidue(entry, { base, home = mandibleHome() }) {
+  assertOrdinaryPreviewLifecycleAllowed(home);
+  if (inspectPreview(entry, { base }).state !== 'absent') throw new Error(`Preview root exists; its residue goes with its discard: ${entry}`);
+  const residue = previewResidue(entry, home);
+  for (const target of residue) fs.rmSync(target, { recursive: true, force: true });
+  return residue;
 }
 
 /** A discard that stopped at `step` after it began. The entry is not running, whatever is left of it, and is discarded again. */
@@ -152,8 +191,8 @@ async function discardEntry(entry, { base, home = mandibleHome(), nativeBase = p
       const disposition = retain(preview);
       if (disposition.keep) return { disposition };
       const identity = rootIdentity(entry);
-      const instanceId = preview.metadata?.ownership.instanceId ?? previewInstanceId(entry);
-      const outside = previewOutsidePaths({ root: entry, instanceId, home });
+      const instanceId = previewInstanceId(entry);
+      const outside = previewOutsidePaths({ root: entry, home });
       if (preview.state === 'debris' && !fs.lstatSync(entry).isSymbolicLink()) {
         const consumers = inspectRunConsumers(entry);
         if (!consumers.idle) throw new Error(`Refusing to discard an unidentified preview root in use: ${consumers.reason}`);

@@ -13,8 +13,19 @@ export function nameBusyLock(error, name) {
 }
 
 /** Serializes opening a root's lock file against unlinking it, so two holders never lock different inodes of one path. */
-const acquireNamespace = directory => acquireProcessLock(path.join(directory, '.lock-namespace'), { label: 'Preview lock namespace', waitMs: 10_000 })
+const acquireNamespace = (directory, waitMs = 10_000) => acquireProcessLock(path.join(directory, '.lock-namespace'), { label: 'Preview lock namespace', waitMs })
   .catch(error => { throw nameBusyLock(error, `Lock namespace guard of ${directory}`); });
+
+/**
+ * Run `operation` holding the lock-namespace guard of `directory`, which every
+ * preview operation takes before its own lock: no lock file appears or goes
+ * meanwhile. A held guard rejects with code `PROCESS_LOCK_BUSY` after `waitMs`.
+ */
+export async function withLockNamespace(directory, operation, { waitMs = 0 } = {}) {
+  const namespace = await acquireNamespace(directory, waitMs);
+  try { return await operation(namespace.assertHeld); }
+  finally { await namespace.release(); }
+}
 
 /**
  * Run `operation` under the lifecycle lock of a preview or native preview root.

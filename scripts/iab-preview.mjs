@@ -1362,13 +1362,13 @@ function previewIsolationEnv(previewRoot, sourceDb) {
 export function previewInstanceEnv(details) {
   const installationId = readInstallationId();
   const root = path.dirname(details.dbCopy);
-  const instanceId = previewInstanceId(root);
+  const instanceId = details.instanceId ?? previewInstanceId(root);
   return {
     MANDIBLE_PORT: String(details.port),
     MANDIBLE_DB: details.dbCopy,
     MANDIBLE_PID_FILE: details.pidFile,
     MANDIBLE_INSTANCE_ID: instanceId,
-    MANDIBLE_SOCKET: previewOutsidePaths({ root }).socket,
+    MANDIBLE_SOCKET: details.socket ?? previewOutsidePaths({ root }).socket,
     MANDIBLE_INSTALLATION_ID: installationId,
     MANDIBLE_PUBLIC_ORIGIN: `https://${previewHost(instanceId)}:19421`,
     MANDIBLE_BACKEND_GENERATION: details.generation ?? "preview-generation",

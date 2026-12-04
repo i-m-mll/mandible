@@ -5,7 +5,13 @@ import { parseArgs } from 'node:util';
 import Database from '../src/sqlite.ts';
 import { readLastInteraction } from '../src/preview-interaction.ts';
 import { previewLedgerRefusal, previewPaths, previewServesBranch, repositoryOf, worktreeExists } from './preview-custody.mjs';
-import { PreviewDiscardInterruptedError, assertPreviewKnown, inspectPreview, mandibleHome, withPreview } from './preview-discard.mjs';
+import net from 'node:net';
+import { productionLocalApiSocketPath } from '../src/local-api-socket.ts';
+import { PreviewDiscardInterruptedError, assertOrdinaryPreviewLifecycleAllowed, assertPreviewKnown, inspectPreview, mandibleHome,
+  previewInstanceId, previewOutsidePaths, previewResidue, reloadLocalFrontDoor, withPreview } from './preview-discard.mjs';
+import { withInstallationGatewayLock } from './lifecycle-lock.mjs';
+import { nameBusyLock, withLockNamespace } from './preview-lock.mjs';
+import { discardOrphanRegistrations, orphanRegistrations } from './preview-registration.mjs';
 import { failedRow } from './storage-pass.mjs';
 import { ledgerRequestNames } from './ledger-request-names.mjs';
 
@@ -76,13 +82,16 @@ export function retainFromLedger(file) {
  * request that came during the wait for it counts. Returns one row: `absent`,
  * `keep` or `discard`, or the unsettled actions of `runStorageSlice`, of which
  * `interrupted` means that the discard has begun and any other that nothing
- * has changed.
+ * has changed. With `residue`, a root that no longer exists has its
+ * `previewResidue` removed, as `remove`.
  */
-export async function reconcilePreview(root, retain, options) {
+export async function reconcilePreview(root, retain, { residue = false, ...options } = {}) {
   let discarded = false;
   try {
     return await withPreview(root, async preview => {
-      if (preview.state === 'absent') return { action: 'absent' };
+      if (preview.state === 'absent') {
+        return residue && preview.discardResidue().length ? { action: 'remove', reason: 'its root no longer exists' } : { action: 'absent' };
+      }
       const disposition = retain(preview);
       const { keep, ...row } = disposition.keep ? disposition : await preview.discard({ retain });
       discarded = !keep;
@@ -109,30 +118,116 @@ export async function reconcileBranchPreview({ branch, checkout, retain = () => 
   return unrelated ? { action: 'absent' } : row;
 }
 
-/** Names that stand for a root in the previews cache: each root, and each root that only its lock files remain of. */
-function entryNames(base) {
+/**
+ * Names of the previews that exist in the cache: each root, and each root that
+ * only its lock files remain of, which may be a launch that has not yet
+ * created its root.
+ */
+function cacheNames(base) {
   if (!fs.existsSync(base)) return [];
   const names = fs.readdirSync(base).map(name => name.startsWith('.')
     ? /^\.([^.].*)\.lock(?:\.process(?:\.owner)?)?$/.exec(name)?.[1] : name);
   return [...new Set(names.filter(Boolean))];
 }
 
-/** The previews cache as a storage class. The daemon's pass never waits for the gateway lock. */
-export function previewStorage(base, { home, db, apply }) {
+/** Names with an authority in the Mandible home, whether or not their root exists. */
+function authorityNames(home) {
+  const directory = path.join(home, 'preview-authorities');
+  return fs.existsSync(directory) ? fs.readdirSync(directory).filter(name => !name.startsWith('.')) : [];
+}
+
+/**
+ * The previews cache as a storage class: every name in the cache or with an
+ * authority. A name whose root does not exist loses its `previewResidue`. The
+ * daemon's pass never waits for the gateway lock.
+ */
+export function previewStorage(base, { home, db, apply, ...effects }) {
   assertLedgerMayJudge({ base, home, ledger: db.name });
   const retain = preview => retainPreview(preview, db);
   const reconcile = async name => {
     const root = path.join(base, name);
     if (!apply) {
       const preview = inspectPreview(root, { base });
-      if (preview.state === 'absent') return [];
+      if (preview.state === 'absent') return previewResidue(preview.root, home).length ? [{ action: 'remove', reason: 'its root no longer exists' }] : [];
       const { keep, ...row } = retain(preview);
       return [{ action: keep ? 'keep' : 'discard', ...row }];
     }
-    const row = await reconcilePreview(root, retain, { base, home, deadOwnerGraceMs: 0, gatewayWaitMs: 0 });
+    const row = await reconcilePreview(root, retain, { base, home, deadOwnerGraceMs: 0, gatewayWaitMs: 0, residue: true, ...effects });
     return row.action === 'absent' ? [] : [row];
   };
-  return { name: 'previews', entries: () => entryNames(base).map(key => ({ key, reconcile: () => reconcile(key) })) };
+  const names = () => [...new Set([...cacheNames(base), ...authorityNames(home)])];
+  return { name: 'previews', entries: () => names().map(key => ({ key, reconcile: () => reconcile(key) })) };
+}
+
+/** Whether something listens on the socket at `file`. Anything but a refusal or a missing socket counts as listening. */
+const listening = file => new Promise(resolve => {
+  const client = net.createConnection(file);
+  client.setTimeout(1000);
+  client.once('connect', () => { client.destroy(); resolve(true); });
+  client.once('timeout', () => { client.destroy(); resolve(true); });
+  client.once('error', error => resolve(!['ECONNREFUSED', 'ENOENT', 'ENOTSOCK'].includes(error.code)));
+});
+
+/**
+ * Preview sockets and outboxes in the local-API directory of no instance in
+ * `live`. A socket that something listens on is kept with its outbox: a daemon
+ * runs there that this cache does not know of.
+ */
+async function orphanLocalApi(live) {
+  const directory = path.dirname(productionLocalApiSocketPath({ HOME: process.env.HOME }));
+  if (!fs.existsSync(directory)) return [];
+  const own = new Set([...live].map(root => path.basename(previewOutsidePaths({ root }).socket, '.sock')));
+  const candidates = fs.readdirSync(directory).map(name => /^(preview-[0-9a-f]{16})\.(?:sock|execution-outbox)$/.exec(name))
+    .filter(match => match && !own.has(match[1]));
+  const kept = new Set();
+  for (const stem of new Set(candidates.map(match => match[1]))) {
+    const socket = path.join(directory, `${stem}.sock`);
+    if (fs.lstatSync(socket, { throwIfNoEntry: false }) && await listening(socket)) kept.add(stem);
+  }
+  return candidates.filter(match => !kept.has(match[1])).map(match => path.join(directory, match[0]));
+}
+
+/**
+ * State keyed by instance ID that belongs to no preview in the cache at `base`:
+ * registrations with their gateway blocks, bindings, certificate directories,
+ * sockets and outboxes. The previews that exist are read under the cache's
+ * lock-namespace guard, which every preview operation takes before its own
+ * lock, and the guard is held until the end, so no launch begins meanwhile; a
+ * launch in progress holds a lock file and counts as existing. Gateway state
+ * goes under the gateway lock with at most one reload. Neither lock is waited
+ * for: a held one is `busy`.
+ */
+export function previewResidueStorage(base, { home, apply, reloadGateway = token => reloadLocalFrontDoor(token, home) }) {
+  const live = () => new Set(cacheNames(base).map(name => path.join(base, name)));
+  const instances = roots => new Set([...roots].map(previewInstanceId));
+  const row = counts => Object.values(counts).some(count => count > 0) ? [{ action: 'remove', ...counts }] : [];
+  const inventory = async () => {
+    const roots = live();
+    const found = orphanRegistrations({ home, live: instances(roots) });
+    const local = await orphanLocalApi(roots);
+    return row({ registrations: found.rows.length, bindings: found.bindingFiles.length, certificates: found.certificates.length,
+      sockets: local.filter(file => file.endsWith('.sock')).length, outboxes: local.filter(file => !file.endsWith('.sock')).length });
+  };
+  const remove = async () => {
+    try {
+      assertOrdinaryPreviewLifecycleAllowed(home);
+      return await withLockNamespace(base, async assertHeld => {
+        const roots = live();
+        let entered = false;
+        const gateway = await withInstallationGatewayLock(home, token => {
+          entered = true;
+          return discardOrphanRegistrations({ home, live: instances(roots), reload: reloadGateway, token });
+        }).catch(error => { throw entered ? error : nameBusyLock(error, 'Gateway lock'); });
+        const local = await orphanLocalApi(roots);
+        assertHeld();
+        for (const target of local) fs.rmSync(target, { recursive: true, force: true });
+        const { reloaded, ...counts } = gateway;
+        return row({ ...counts, sockets: local.filter(file => file.endsWith('.sock')).length, outboxes: local.filter(file => !file.endsWith('.sock')).length })
+          .map(removed => ({ ...removed, reloaded }));
+      });
+    } catch (error) { return [failedRow(error)]; }
+  };
+  return { name: 'preview-residue', entries: () => [{ key: 'instances', reconcile: apply ? remove : inventory }] };
 }
 
 /** The daemon discards a branch's preview through this command line, because stopping processes and removing a root block. */
