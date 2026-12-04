@@ -38,7 +38,7 @@ function pair() {
 const identity = (user: { id: string; slug: string }): ResolvedClientIdentity => ({
   user_id: user.id, slug: user.slug, method: "api_token", credential_id: null, source: "in_process", effect_ceiling: PRODUCTION_EFFECTS,
 });
-const issue = (project_id: string, title: string, kind: "bug" | "maintenance" = "bug") => new LedgerStore(db)
+const issue = (project_id: string, title: string, kind: "bug" = "bug") => new LedgerStore(db)
   .createIssue({ project_id, title, body: "Retain exact issue content", kind, attribution: systemAction(), actor_type: "system", author_display: "System" });
 function snapshot() {
   return (db.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%' ORDER BY name").all() as { name: string }[])
@@ -112,14 +112,14 @@ it("refuses disabled FK enforcement and malformed/same/unknown project reference
   expect(snapshot()).toEqual(before);
 });
 
-it.each(["alias", "association", "singleton"] as const)("reports %s collisions with no row loss", async kind => {
+it.each(["alias", "association", "maintenance_issue"] as const)("reports %s collisions with no row loss", async kind => {
   const { source, target, merge } = pair();
   if (kind === "alias") {
     const sameIssue = issue(source.id, "Shared issue");
     db.prepare("INSERT INTO ledger_issue_aliases(issue_id,alias_kind,project_id,alias,source,created_at) VALUES (?,'other',?,'shared','first',1),(?,'other',?,'shared','second',2)").run(sameIssue.id, source.id, sameIssue.id, target.id);
   } else if (kind === "association") {
     db.prepare("INSERT INTO project_artifact_associations(id,project_id,target_type,target_id,role,title,created_at,updated_at) VALUES ('a',?,'artifact','logical','report','First',1,1),('b',?,'artifact','logical','report','Second',1,1)").run(source.id, target.id);
-  } else if (kind === "singleton") { issue(source.id, "Source maintenance", "maintenance"); issue(target.id, "Target maintenance", "maintenance"); }
+  } else if (kind === "maintenance_issue") { for (const project of [source, target]) new LedgerStore(db).maintenanceIssue(project.id, { attribution: systemAction(), actor_type: "system", author_display: "System" }); }
   const before = snapshot();
   expect(ok(await repairRegistry(db, { merge })).merge!.conflicts).toContainEqual(expect.objectContaining({ kind }));
   expect(await repairRegistry(db, { merge, apply: true })).toMatchObject({ ok: false, error: { code: "merge_conflict" } });

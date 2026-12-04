@@ -11,7 +11,7 @@ import type { Db } from "./db.js";
  * `test/db-migration-convergence.test.ts` migrates the frozen floor-version fixture to
  * head and fails if the two representations disagree.
  */
-export const BASELINE_SCHEMA_VERSION = 280;
+export const BASELINE_SCHEMA_VERSION = 281;
 
 /** Every schema object of a head database, in creation order. */
 const HEAD_SCHEMA_STATEMENTS: readonly string[] = [
@@ -213,6 +213,7 @@ const HEAD_SCHEMA_STATEMENTS: readonly string[] = [
   "CREATE INDEX idx_ledger_issues_author_user\n        ON ledger_issues(author_user_id) WHERE author_user_id IS NOT NULL",
   "CREATE INDEX idx_ledger_issues_kind\n        ON ledger_issues(kind)",
   "CREATE UNIQUE INDEX idx_ledger_issues_project_short_id\n        ON ledger_issues(project_id, short_id)\n        WHERE short_id != ''",
+  "CREATE UNIQUE INDEX idx_ledger_issues_project_maintenance ON ledger_issues(project_id) WHERE kind = 'maintenance' AND deleted_at IS NULL",
   "CREATE INDEX idx_ledger_issues_project_status_updated\n        ON ledger_issues(project_id, status, updated_at DESC)",
   "CREATE INDEX idx_ledger_labels_label\n        ON ledger_labels(label)",
   "CREATE INDEX idx_ledger_operational_link_mismatches_report\n        ON ledger_operational_link_mismatches(report_id, source_table, mismatch_type)",
@@ -440,6 +441,8 @@ const HEAD_SCHEMA_STATEMENTS: readonly string[] = [
   "CREATE VIRTUAL TABLE issue_search USING fts5(title, body, comments, tokenize='unicode61 remove_diacritics 2')",
   "CREATE TRIGGER issue_search_issue_insert AFTER INSERT ON ledger_issues BEGIN INSERT INTO issue_search(rowid, title, body, comments) VALUES (NEW.rowid, NEW.title, NEW.body, ''); END",
   "CREATE TRIGGER issue_search_issue_update AFTER UPDATE OF title, body ON ledger_issues BEGIN UPDATE issue_search SET title = NEW.title, body = NEW.body WHERE rowid = NEW.rowid; END",
+  "CREATE TRIGGER ledger_issues_maintenance_insert BEFORE INSERT ON ledger_issues WHEN NEW.kind = 'maintenance' AND NEW.status != 'open' BEGIN SELECT RAISE(ABORT, 'a maintenance issue stays open'); END",
+  "CREATE TRIGGER ledger_issues_maintenance_update BEFORE UPDATE OF kind, status ON ledger_issues WHEN (OLD.kind = 'maintenance') != (NEW.kind = 'maintenance') OR (NEW.kind = 'maintenance' AND NEW.status != 'open') BEGIN SELECT RAISE(ABORT, 'a maintenance issue stays open and keeps its kind'); END",
   "CREATE TRIGGER issue_search_issue_delete AFTER DELETE ON ledger_issues BEGIN DELETE FROM issue_search WHERE rowid = OLD.rowid; END",
   "CREATE TRIGGER issue_search_comment_insert AFTER INSERT ON ledger_comments BEGIN UPDATE issue_search SET comments = COALESCE((SELECT group_concat(body, char(10) ORDER BY created_at) FROM ledger_comments WHERE issue_id = NEW.issue_id AND deleted_at IS NULL), '') WHERE rowid = (SELECT rowid FROM ledger_issues WHERE id = NEW.issue_id); END",
   "CREATE TRIGGER issue_search_comment_update AFTER UPDATE OF body, deleted_at ON ledger_comments BEGIN UPDATE issue_search SET comments = COALESCE((SELECT group_concat(body, char(10) ORDER BY created_at) FROM ledger_comments WHERE issue_id = NEW.issue_id AND deleted_at IS NULL), '') WHERE rowid = (SELECT rowid FROM ledger_issues WHERE id = NEW.issue_id); END",

@@ -1,6 +1,5 @@
 import * as z from "zod";
 import { isSqliteConstraint } from "../sqlite.js";
-import { SINGLETON_OPEN_ISSUE_KINDS } from "./store.js";
 import { PROJECT_REFERENCE_POLICIES, projectReferenceCoverage, projectReferenceRows, quoteIdentifier, observeProjectRepositories, type ProjectRepositoryObservation } from "./project-reference-policy.js";
 import { mutateLedgerRecord } from "./mutation-history.js";
 import { childOutput } from "../child-observation.js";
@@ -960,7 +959,7 @@ export const RepairOptionsSchema = z.object({
 }).strict();
 export type RepairOptions = z.infer<typeof RepairOptionsSchema>;
 export interface MergeConflict {
-  kind: "short_id" | "alias" | "association" | "singleton" | "historical_reference" | "schema_coverage" | "feed_continuity";
+  kind: "short_id" | "alias" | "association" | "maintenance_issue" | "historical_reference" | "schema_coverage" | "feed_continuity";
   value: string;
   count?: number;
   detail: string;
@@ -1027,10 +1026,8 @@ function inspectMerge(db: Db, sourceId: string, targetId: string, repositories: 
     ON b.project_id=? AND b.target_type=a.target_type AND b.target_id=a.target_id AND b.role=a.role WHERE a.project_id=?`, "Artifact association unique key collides");
   clashes("association", `SELECT a.root value FROM ledger_project_historical_roots a JOIN ledger_project_historical_roots b
     ON b.project_id=? AND b.root=a.root WHERE a.project_id=?`, "Historical root association evidence must be reconciled before merging projects");
-  for (const kind of SINGLETON_OPEN_ISSUE_KINDS) {
-    const rows = db.prepare(`SELECT id FROM ledger_issues WHERE project_id IN (?,?) AND kind=? AND status='open' AND deleted_at IS NULL`).all(sourceId, targetId, kind);
-    if (rows.length > 1) conflicts.push({ kind: "singleton", value: kind, count: rows.length, detail: "Only one open issue of this kind is permitted per project" });
-  }
+  const maintenance = db.prepare(`SELECT id FROM ledger_issues WHERE project_id IN (?,?) AND kind='maintenance' AND deleted_at IS NULL`).all(sourceId, targetId);
+  if (maintenance.length > 1) conflicts.push({ kind: "maintenance_issue", value: "maintenance", count: maintenance.length, detail: "A project has one maintenance issue" });
   try { mergeLedgerChangeFeed(db, sourceId, targetId, 0, true); }
   catch (error) {
     if (!(error instanceof ProjectRegistryError)) throw error;

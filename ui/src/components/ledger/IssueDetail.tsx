@@ -372,7 +372,7 @@ export function LedgerIssueDetail({
     if (onShowChildren && umbrellaChildren.length > 0) commands.push(command('issue.showChildren', () => onShowChildren(detail)));
     if (detail.requests.length > 0) commands.push(command('issue.approvalEvidence', () => setRequestEvidenceOpen(true), false));
 
-    const closes = onSetStatus && detail.status === 'open'
+    const closes = onSetStatus && detail.status === 'open' && detail.kind !== 'maintenance'
       ? LEDGER_ISSUE_CLOSE_RESOLUTIONS.map((resolution) => ({
         resolution,
         command: command(`issue.close.${resolution}`, () => void onSetStatus('closed', resolution), true, closeRefusal),

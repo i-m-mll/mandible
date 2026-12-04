@@ -342,8 +342,6 @@ export type RepoAuditEntry = {
 
 export type RepoAudit = {
   repo: Record<string, unknown>;
-  maintenance_issue_ref: string | null;
-  maintenance_issue_note: string;
   worktree_inventory_known: boolean;
   entries: RepoAuditEntry[];
 };

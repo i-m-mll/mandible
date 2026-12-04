@@ -71,7 +71,8 @@ Walks the PPID chain to find an active session via `GET /api/sessions/by-pid/:pi
 Issue management wrapper around the Mandible ledger.
 
 ```
-mandible issue new -t <title> -m <body> --kind bug|feature|umbrella|maintenance|experiment|tracker [--priority low|normal|high|urgent] [--label <label>]...
+mandible issue new -t <title> -m <body> --kind bug|feature|umbrella|experiment|tracker [--priority low|normal|high|urgent] [--label <label>]...
+mandible issue maintenance [--project <ref>] [--json]
 mandible issue list [--status open|closed|all]
 mandible issue show <id>
 mandible issue report <id> [--json]
@@ -87,7 +88,7 @@ mandible issue work-notes show <issue-ref> [--json]
 mandible issue work-notes edit <issue-ref> -m <text> [--base-revision <rev>]
 mandible issue work-notes clear <issue-ref> [--base-revision <rev>]
 mandible issue work-notes history <issue-ref> [--json] [--with-body]
-mandible issue kind set <issue-ref> bug|feature|umbrella|maintenance|experiment|tracker|unknown
+mandible issue kind set <issue-ref> bug|feature|umbrella|experiment|tracker|unknown
 mandible issue priority set <issue-ref> low|normal|high|urgent
 mandible issue remainder set <issue-ref> <text>
 mandible issue remainder clear <issue-ref>
