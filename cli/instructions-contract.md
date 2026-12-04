@@ -92,7 +92,7 @@ This section is Mandible's interface contract. It describes daemon and CLI behav
 - {{command artifact.link}} - Link an artifact to an issue as references, output, evidence, or handoff. A link pins the resolved version unless --living follows the latest version.
 - {{command artifact.associate}} - Associate an artifact with a canonical project; --canonical records that project as its canonical home.
 - {{command artifact.resolve}}, {{command artifact.show}}, {{command artifact.versions}} - Resolve a typed ref to its artifact, show the artifact's custody and availability, or list its versions.
-- {{command artifact.list}} - List artifacts filtered by repo, issue, role, or custody mode.
+- {{command artifact.list}} - List artifacts filtered by repo, issue, role, custody mode, or tag. It lists stored files, so `--tag` keeps the files that are versions of an artifact carrying the tag.
 - {{command artifact.content}} - Print the text content a ref resolves to, or write it with --output; binary content reports metadata only.
 - {{command artifact.check}} - Report whether each ref's bytes can be materialized from their custody, with reasons. Run it before relying on or handing off artifact bytes.
 - {{command artifact.diff}} - Compare two artifact refs.

@@ -69,6 +69,7 @@ import {
 } from "../feedback/briefing-composer.js";
 import { entityRefs } from "../entity-refs.js";
 import { creationTags, detailTags, tagCreated, tagFilter } from "../tags/entity-payload.js";
+import type { TagWrite } from "../tags/store.js";
 import { tagActor } from "./tags.js";
 
 function handleError(res: ResponseLike, error: unknown): void {
@@ -403,9 +404,11 @@ export function registerBriefingConversionRequests(server: RouteRegistrar, db: D
       }
       const payload = prepareBriefingConversionRequest(db, { groupRef: req.params.groupId,
         expectedBaseRef: input.expected_base_bundle_ref, planDigest: input.plan_digest });
+      let tag_writes: TagWrite[] = [];
       const request = await queue.submit({ ...payload, requester_evidence_method: actor.evidence_method,
-        requester_credential_id: identity.credential_id }, actor.user_id);
-      const tag_writes = tagCreated(db, { kind: "request", id: request.id, project_id: null }, tags.value, "mandible", tagActor(db, req));
+        requester_credential_id: identity.credential_id }, actor.user_id, (id) => {
+        tag_writes = tagCreated(db, { kind: "request", id, project_id: null }, tags.value, "mandible", tagActor(db, req));
+      });
       sendJson(res, 201, { request_id: request.id, lifecycle_revision: queue.lifecycleRevision(request.id), tag_writes });
     } catch (error) { handleError(res, error); }
   }, { operation: { id: "post:/api/briefing-groups/:groupId/tracking-conversion/requests",

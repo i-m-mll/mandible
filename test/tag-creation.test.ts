@@ -2,13 +2,17 @@ import { createRequire } from "node:module";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
-import { MANAGED_REMINDER_SCHEMA } from "../src/contracts.js";
+import { DOMAIN_EVENTS, MANAGED_REMINDER_SCHEMA } from "../src/contracts.js";
 import { setDb, type Db } from "../src/db.js";
 import { addProject } from "../src/ledger/project-registry.js";
 import { registerManagedReminderRoutes } from "../src/routes/reminders.js";
 import { registerSpacesRoutes } from "../src/routes/spaces.js";
 import type { Router } from "../src/server.js";
+import { inlineLedgerReader } from "../src/ledger-reads/index.js";
+import { registerRequestRoutes } from "../src/routes/request.js";
 import { isTaggableKind } from "../src/tags/tag.js";
+import { addCredential, getOperator } from "../src/users/store.js";
+import { createMigratedDb, createQueue } from "./helpers/request-queue-fixtures.js";
 import { setupOperator } from "../src/users/store.js";
 import { authenticatedTestRouter } from "./helpers/authenticated-router.js";
 import { migratedMemoryDb } from "./helpers/ledger-fixtures.js";
@@ -91,5 +95,37 @@ describe("tags at creation", () => {
     expect(refused.status).toBe(400);
     expect((await invoke("GET", "/api/reminders")).body.reminders).toEqual([]);
     expect(db.prepare("SELECT COUNT(*) AS n FROM entity_tags").get()).toEqual({ n: 0 });
+  });
+});
+
+describe("request tags at submission", () => {
+  it("writes a request's tags in the transaction that inserts it", async () => {
+    const db = createMigratedDb();
+    setDb(db);
+    const operator = getOperator(db)!;
+    const router = authenticatedTestRouter(operator, { credentialId: addCredential(db, operator.id, { type: "api_token", fingerprint: "request-tags" }).id });
+    const tagsWhenAnnounced: string[][] = [];
+    const queue = createQueue({ db, backgroundMaintenance: false, broadcast: (event) => {
+      if (event.event !== DOMAIN_EVENTS.REQUEST_NEW) return;
+      const id = (event.data as { request: { id: string } }).request.id;
+      tagsWhenAnnounced.push((db.prepare("SELECT tag FROM entity_tags WHERE entity_kind = 'request' AND entity_id = ? ORDER BY tag")
+        .all(id) as Array<{ tag: string }>).map((row) => row.tag));
+    } });
+    registerRequestRoutes(router, queue, inlineLedgerReader(() => queue.db));
+    try {
+      const accepted = await router.invoke({ method: "POST", url: "/api/requests", body: {
+        type: "config-change", command: "echo fixture", title: "Tagged", commit_message: "Apply the fixture.", tags: ["Timeline", "security"],
+      } }) as { status: number; body: { tag_writes: Array<{ tag: string }> } };
+      expect(accepted.status, JSON.stringify(accepted.body)).toBe(201);
+      expect(accepted.body.tag_writes.map((write) => write.tag)).toEqual(["timeline", "security"]);
+      expect(tagsWhenAnnounced).toEqual([["security", "timeline"]]);
+
+      await expect(queue.submit({ type: "config-change", command: "echo fixture", title: "Refused", commit_message: "Refused." }, undefined, () => {
+        throw new Error("tag write refused");
+      })).rejects.toThrow("tag write refused");
+      expect((await queue.listActive()).map((request) => request.title)).toEqual(["Tagged"]);
+    } finally {
+      await queue.dispose();
+    }
   });
 });

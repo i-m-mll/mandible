@@ -108,6 +108,26 @@ function moveLabelsToTags(db: Db): void {
   db.exec("DROP TABLE ledger_labels");
 }
 
+/**
+ * Request lifecycle events hash a snapshot of the request's actions, so
+ * rewriting a recorded `label_add`/`label_rm` would make those digests stop
+ * matching the live request. Refuse rather than break them.
+ */
+function refuseSnapshottedLabelActions(db: Db): void {
+  const rows = db.prepare(
+    `SELECT DISTINCT a.request_id FROM request_actions__v280 a
+      WHERE a.kind IN ('label_add', 'label_rm')
+        AND EXISTS (SELECT 1 FROM request_lifecycle_events e WHERE e.request_id = a.request_id)
+      ORDER BY a.request_id`,
+  ).all() as Array<{ request_id: string }>;
+  if (rows.length === 0) return;
+  throw new Error(
+    `Migration v281 (issue labels to tags) refused: requests ${rows.map((row) => row.request_id.slice(0, 7)).join(", ")} `
+    + "record label_add/label_rm actions that their lifecycle snapshot digests cover, and rewriting them to tag actions "
+    + "would break those digests. Nothing was migrated.",
+  );
+}
+
 export const ISSUE_TAG_MIGRATIONS: readonly Migration[] = [
   {
     version: 281,
@@ -123,11 +143,12 @@ export const ISSUE_TAG_MIGRATIONS: readonly Migration[] = [
          ? "CASE kind WHEN 'label_add' THEN 'tag_add' WHEN 'label_rm' THEN 'tag_rm' ELSE kind END"
          : column).join(", ")}
          FROM request_actions__v280`,
-      "DROP TABLE request_actions__v280",
-      "CREATE INDEX idx_request_actions_request_ordinal\n        ON request_actions(request_id, ordinal)",
-      "CREATE INDEX idx_request_actions_state\n        ON request_actions(state, request_id)",
     ],
     apply(db) {
+      refuseSnapshottedLabelActions(db);
+      db.exec("DROP TABLE request_actions__v280");
+      db.exec("CREATE INDEX idx_request_actions_request_ordinal\n        ON request_actions(request_id, ordinal)");
+      db.exec("CREATE INDEX idx_request_actions_state\n        ON request_actions(state, request_id)");
       moveLabelsToTags(db);
       db.exec(`CREATE INDEX idx_ledger_events_issue_tag
     ON ledger_events(json_extract(payload_json, '$.tag'), entity_id, occurred_at, observed_at)

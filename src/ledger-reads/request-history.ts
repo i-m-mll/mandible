@@ -6,6 +6,8 @@ import type { Db } from "../db.js";
 import type { RequestSummary, RequestConvergence } from "../types.js";
 import { mapRow, parseChangeReport } from "../request-row.js";
 import { AttributionReadResolver, requestAttributionReadFields } from "../identity/read-projection.js";
+import { effectiveTagMembersSql } from "../tags/store.js";
+import type { Tag } from "../tags/tag.js";
 import { latestRequestReturnCause, listRequestExecutionAttempts } from "../request-lifecycle.js";
 
 // Columns selected for the history list projection. Deliberately excludes the
@@ -44,14 +46,22 @@ const REQUEST_HISTORY_SUMMARY_COLUMNS = [
   "protected_root_dirty_action_json",
 ].join(", ");
 
-export function listRequestHistorySummaries(db: Db, { limit = 50 }: { limit?: number }): RequestSummary[] {
+export interface RequestHistoryFilter {
+  limit?: number;
+  type?: string;
+  tag?: Tag;
+}
+
+export function listRequestHistorySummaries(db: Db, { limit = 50, type, tag }: RequestHistoryFilter): RequestSummary[] {
   const rows = db
     .prepare(
       `SELECT ${REQUEST_HISTORY_SUMMARY_COLUMNS} FROM requests INDEXED BY idx_requests_history ` +
         "WHERE status IN ('completed', 'failed', 'rejected', 'withdrawn', 'superseded', 'dismissed', 'returned') " +
-        "ORDER BY resolved_at DESC LIMIT ?"
+        (type === undefined ? "" : "AND type = @type ") +
+        (tag === undefined ? "" : `AND id IN (${effectiveTagMembersSql("request")}) `) +
+        "ORDER BY resolved_at DESC LIMIT @limit"
     )
-    .all(limit) as Record<string, unknown>[];
+    .all({ limit, ...(type === undefined ? {} : { type }), ...(tag === undefined ? {} : { tag }) }) as Record<string, unknown>[];
   if (rows.length === 0) {
     return [];
   }
@@ -87,9 +97,9 @@ function countActionsForRequests(db: Db, ids: string[]): Map<string, number> {
   return counts;
 }
 
-export function requestHistory(db: Db, params: { limit: number; type?: string }) {
+export function requestHistory(db: Db, params: RequestHistoryFilter & { limit: number }) {
   const resolver = new AttributionReadResolver(db);
-  const requests = listRequestHistorySummaries(db, params).filter(row => !params.type || row.type === params.type);
+  const requests = listRequestHistorySummaries(db, params);
   const hooks = new RequestHookManager(db);
   const selfUpdatingRepos = hooks.selfUpdatingRepos([...new Set(requests.filter(row => row.type === "merge").flatMap(row => row.repo ? [row.repo] : []))]);
   const selfUpdates = requests.filter(row => row.type === "merge" && selfUpdatingRepos.has(row.repo ?? ""));

@@ -152,7 +152,12 @@ const READS: Record<string, RouteEntry> = {
   "GET /api/requests/:id": (fx) => [req(`/api/requests/${fx.request}`)],
   "GET /api/requests/:id/actions": (fx) => [req(`/api/requests/${fx.request}/actions`)],
   "GET /api/requests/:id/candidate-acceptance": (fx) => [req(`/api/requests/${fx.acceptedRequest}/candidate-acceptance`)],
-  "GET /api/requests/history": () => [req("/api/requests/history"), req("/api/requests/history?limit=200")],
+  "GET /api/requests/history": (fx) => [
+    req("/api/requests/history"),
+    req("/api/requests/history?limit=200"),
+    ...(fx.tag ? [req(`/api/requests/history?limit=200&tag=${enc(fx.tag)}`)] : []),
+  ],
+  "GET /api/tags": (fx) => [req("/api/tags"), req(`/api/tags?ref=issue:${fx.issue}`), req(`/api/tags?ref=request:${fx.request}`)],
   "GET /api/repos": () => [req("/api/repos"), req("/api/repos?include_excluded=true")],
   "GET /api/repos/:id/branches": (fx) => [req(`/api/repos/${enc(fx.workRepo)}/branches`)],
   "GET /api/repos/:id/worktrees": (fx) => [req(`/api/repos/${enc(fx.workRepo)}/worktrees`)],
@@ -631,6 +636,7 @@ export function readFixtures(dbPath: string) {
   const bodyRevision = lazy((db) => one<{ id: string }>(db, "body revision", `
       SELECT id FROM ledger_body_revisions WHERE entity_type = 'issue_body' AND issue_id = ? ORDER BY revision_no DESC LIMIT 1`, issue().id));
   const searchWord = "daemon";
+  const tag = lazy((db) => maybe<{ tag: string }>(db, "SELECT tag FROM entity_tags WHERE deleted_at IS NULL GROUP BY tag ORDER BY count(*) DESC LIMIT 1"));
   const request = lazy((db) => one<{ id: string }>(db, "request", `
       SELECT r.id FROM requests r JOIN request_actions a ON a.request_id = r.id
       GROUP BY r.id ORDER BY count(*) DESC, r.created_at DESC LIMIT 1`));
@@ -716,6 +722,7 @@ export function readFixtures(dbPath: string) {
     get comment() { return comment().entity_id; },
     get bodyRevision() { return bodyRevision().id; },
     searchWord,
+    get tag() { return tag()?.tag ?? null; },
     get request() { return request().id; },
     get acceptedRequest() { return acceptedRequest().request_id; },
     get branch() { return branch().branch; },
