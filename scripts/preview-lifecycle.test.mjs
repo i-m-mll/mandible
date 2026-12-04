@@ -13,9 +13,10 @@ import { observeProcess, withInstallationGatewayLock } from './lifecycle-lock.mj
 import { reconcileBranchPreview, reconcilePreview } from './preview-retention.mjs';
 import { reconcilePreviewRegistration, discardPreviewRegistration, claimPreviewRegistration } from './preview-registration.mjs';
 import { main, refreshPreview, previewStatus } from './iab-preview.mjs';
-import { discardPreview, inspectPreview, withPreview, previewOutsidePaths, stopPreviewProcess } from './preview-discard.mjs';
+import { discardPreview, inspectPreview, withPreview, previewInstanceId, previewOutsidePaths, stopPreviewProcess } from './preview-discard.mjs';
 import { trackedSourceDigest } from './build-revision.mjs';
 import { readLastInteraction } from '../src/preview-interaction.ts';
+import { REQUEST_RENAME_SCHEMA_VERSION } from './ledger-request-names.mjs';
 
 const idle = { inspect: () => ({ idle: true }) };
 const temporary = () => fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'mandible-preview-lifecycle-')));
@@ -23,7 +24,7 @@ const read = file => JSON.parse(fs.readFileSync(file, 'utf8'));
 
 function owned(root, extra = {}) {
   fs.mkdirSync(root);
-  const ownership = createOwnedRun({ root, project: 'fixture', workUnit: 'fixture-unit', instanceId: 'preview-1111111111111111',
+  const ownership = createOwnedRun({ root, project: 'fixture', workUnit: 'fixture-unit', instanceId: previewInstanceId(root),
     outputs: [{ path: 'ledger.db', kind: 'interactive' }], ...extra });
   ownership.state = 'active'; ownership.lifecycle = { phase: 'ready' };
   ownership.source = { commit: 'a'.repeat(40), source_digest: 'b'.repeat(64) };
@@ -229,7 +230,8 @@ async function launchFixture() {
   git(['add', '.']); git(['commit', '-m', 'fixture']); git(['checkout', '-b', 'feature/owned-fixture']);
   const sourceDb = path.join(base, 'source.db'); const source = new SqliteDatabase(sourceDb); source.exec('CREATE TABLE settings(key TEXT PRIMARY KEY,value TEXT)'); source.close();
   const ledger = new SqliteDatabase(path.join(home, 'mandible.db'));
-  ledger.exec('CREATE TABLE requests(id TEXT, type TEXT, status TEXT, head_branch TEXT, target_repo_root TEXT, cwd TEXT)');
+  ledger.exec(`CREATE TABLE requests(id TEXT, type TEXT, status TEXT, head_branch TEXT, target_repo_root TEXT, cwd TEXT);
+    CREATE TABLE meta(key TEXT PRIMARY KEY, value TEXT); INSERT INTO meta VALUES ('schema_version', '${REQUEST_RENAME_SCHEMA_VERSION}');`);
   let routes = new Map();
   const gateway = http.createServer(async (req, res) => {
     const [, id, ...parts] = req.url.split('/'); const backend = routes.get(id);

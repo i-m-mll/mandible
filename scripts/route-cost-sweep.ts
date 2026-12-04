@@ -20,7 +20,8 @@ import SqliteDatabase from "../src/sqlite.ts";
 import { conversationStructureCachePath } from "../src/conversations/structure-cache-path.ts";
 import { isProtectedIdentitySettingKey } from "../src/settings-key-policy.js";
 import { numericSourceExtent } from "../src/conversations/source-observer.ts";
-import { localApiSocketPath } from "../src/local-api-socket.ts";
+import { productionLocalApiSocketPath } from "../src/local-api-socket.ts";
+import { runInstanceId } from "./preview-discard.mjs";
 import { resolveLedgerDbPath } from "../src/db-read.ts";
 import { EVENT_LOOP_STALL_BUDGET_MS, HANDLER_TURN_BUDGET_MS } from "../src/runtime-health-contract.ts";
 import { DEFAULT_TIMELINE_VIEW_STATE } from "../ui/src/types/timeline.ts";
@@ -1051,7 +1052,7 @@ async function startDaemon(run: Run, profile: boolean): Promise<Daemon> {
   child.once("error", () => activeDaemons.delete(child));
   fs.closeSync(stdoutFd);
   fs.closeSync(stderrFd);
-  const socketPath = localApiSocketPath({ role: "preview", instance_id: run.env.MANDIBLE_INSTANCE_ID });
+  const socketPath = run.env.MANDIBLE_SOCKET;
   try {
     await phase("startup", () => waitFor("ready and warm", async () => {
       const value = await socketJson<{ ready?: boolean; warm?: boolean; startup_commit?: { hash?: string } }>(socketPath, "/api/health");
@@ -1302,7 +1303,10 @@ async function main() {
     log(`snapshot of ${sourceDb} in ${Math.round(performance.now() - snapshotStarted)} ms`);
 
     const port = await freePort();
-    const env = previewInstanceEnv({ port, dbCopy, sourceDb, pidFile: path.join(root, "mandible.pid"), generation: revision }) as Record<string, string>;
+    // A sweep daemon is not a preview of the cache: its own prefix keeps its socket and outbox out of the previews' residue.
+    const instanceId = runInstanceId("sweep", root);
+    const socket = path.join(path.dirname(productionLocalApiSocketPath()), `${instanceId}.sock`);
+    const env = previewInstanceEnv({ port, dbCopy, sourceDb, pidFile: path.join(root, "mandible.pid"), generation: revision, instanceId, socket }) as Record<string, string>;
     env.MANDIBLE_CLIENT_AUTH_DIR = path.join(root, "preview-authority", "client-auth");
     const run: Run = {
       root, dbCopy, sourceDb, revision, env,

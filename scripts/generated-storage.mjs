@@ -6,7 +6,7 @@ import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
 import Database from '../src/sqlite.ts';
 import { runStorageSlice } from './storage-pass.mjs';
-import { previewStorage } from './preview-retention.mjs';
+import { previewResidueStorage, previewStorage } from './preview-retention.mjs';
 import { generatedScratchStorage } from './generated-scratch.mjs';
 import { acceptedReleaseStorage } from './accepted-release-retention.mjs';
 import { withAcceptedReleaseRunLock } from './accepted-release-lock.mjs';
@@ -23,7 +23,7 @@ import { withOwnedRunLock, finalizeOwnedRun, saveOwnedMetadata, ownedRunIdentity
  */
 function storageClasses({ home, cache, db, apply, previews }) {
   return [
-    ...(previews ? [previewStorage(path.join(cache, 'previews'), { home, db, apply })] : []),
+    ...(previews ? [previewStorage(path.join(cache, 'previews'), { home, db, apply }), previewResidueStorage(path.join(cache, 'previews'), { home, apply })] : []),
     ...['acceptance', 'route-cost-sweep'].map(name => generatedScratchStorage(path.join(cache, name), { apply })),
     { name: 'handoffs', entries: () => [{ key: 'debris', reconcile: () => reconcileHandoffDebris(home, { apply }) }] },
     acceptedReleaseStorage(db, home, { apply, acceptanceCache: path.join(cache, 'acceptance') }),

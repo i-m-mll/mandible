@@ -96,13 +96,12 @@ it.each(["UTC", "earlier"])("takes a process with a reused PID for another, and 
 });
 
 it("stops a daemon known by a non-ASCII path when the discard has no locale", async () => {
-  const root = path.join(previewBaseDir(), "preview");
+  const root = path.join(previewBaseDir(), "José");
   const worktree = repository();
   const preview = await launchPreview({ root, branch: "feature/x", worktree });
-  const runScript = path.join(base, "José", "run.mjs");
-  fs.mkdirSync(path.dirname(runScript));
-  fs.writeFileSync(runScript, "console.log('ready'); setInterval(() => {}, 1000);");
-  const daemon = spawn(process.execPath, [runScript], { cwd: worktree, stdio: ["ignore", "pipe", "ignore"] });
+  const runScript = path.join(root, "run.sh");
+  fs.writeFileSync(runScript, "echo ready; while :; do sleep 1; done");
+  const daemon = spawn("/bin/sh", [runScript], { cwd: worktree, stdio: ["ignore", "pipe", "ignore"] });
   try {
     await once(daemon.stdout, "data");
     const exited = once(daemon, "exit");
