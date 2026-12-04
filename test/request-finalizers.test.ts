@@ -354,6 +354,50 @@ describe("staged finalizer lifecycle", () => {
     }
   });
 
+  it("leaves to its own finalization a merge the 15-minute check finds between completion and enqueue", async () => {
+    const db = createMigratedDb();
+    const events = recordDaemonEvents();
+    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+    const queue = new RequestQueue({ db, hookManager: createNoopHookManager() });
+    const row = (id: string) => db.prepare("SELECT status, merge_finalized_at FROM requests WHERE id = ?").get(id) as { status: string; merge_finalized_at: number | null };
+    try {
+      await (queue as unknown as { startupRecovery: Promise<void> }).startupRecovery;
+      const id = await submitSuccessfulRequest(queue);
+      const internals = queue as unknown as { successfulMergeEvidenceFailure(request: { id: string }): Promise<unknown>; runBackstop(): Promise<void> };
+      const evidenceFailure = internals.successfulMergeEvidenceFailure.bind(queue);
+      const held = Promise.withResolvers<void>();
+      const entered = Promise.withResolvers<void>();
+      let holding = true;
+      vi.spyOn(internals, "successfulMergeEvidenceFailure").mockImplementation(async request => {
+        if (holding && request.id === id && row(id).status === "completed") {
+          holding = false;
+          entered.resolve();
+          await held.promise;
+        }
+        return evidenceFailure(request);
+      });
+      const backstops: Array<Promise<void>> = [];
+      const runBackstop = internals.runBackstop.bind(queue);
+      vi.spyOn(internals, "runBackstop").mockImplementation(() => { const check = runBackstop(); backstops.push(check); return check; });
+      const publication = completeFixturePublication(queue, id);
+      await entered.promise;
+      expect(row(id).merge_finalized_at).toBeNull();
+      await vi.advanceTimersByTimeAsync(15 * 60_000);
+      expect(backstops).toHaveLength(1);
+      await backstops[0];
+      held.resolve();
+      await publication;
+      await waitUntil(() => row(id).merge_finalized_at, "the merge's own finalization");
+      expect(backstopRecoveries(events)).toEqual([]);
+      expect(openDaemonIncident(db, "request-backstop/finalizer")).toBeNull();
+    } finally {
+      vi.restoreAllMocks();
+      vi.useRealTimers();
+      (await queue.dispose());
+      db.close();
+    }
+  });
+
   it("resumes only the unfinished steps after a crash and rebuilds the payload from persisted outputs", async () => {
     const db = createMigratedDb();
     const archived: string[] = [];

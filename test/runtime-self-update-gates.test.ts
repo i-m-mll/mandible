@@ -254,6 +254,25 @@ describe("handoff poll", () => {
   });
 });
 
+describe("handoff backstop", () => {
+  it("leaves a handoff the poll follows to the poll, reporting nothing", async () => {
+    const events = recordDaemonEvents();
+    holdHandoffLock("failed");
+    await restartWithPeriodicChecks();
+    const internals = queue as unknown as { reconcileRuntimeHandoffs(): Promise<string[]>; convergeWhileIdle(backstop?: boolean): Promise<void> };
+    // As if each pass accepted the handoff the lock names.
+    vi.spyOn(internals, "reconcileRuntimeHandoffs").mockResolvedValue(["f3ecce00-0000-4000-8000-000000000000"]);
+    const checks: Array<Promise<void>> = [];
+    const converge = internals.convergeWhileIdle.bind(queue);
+    vi.spyOn(internals, "convergeWhileIdle").mockImplementation(backstop => { const check = converge(backstop); checks.push(check); return check; });
+    await vi.advanceTimersByTimeAsync(15 * 60_000);
+    expect(checks).toHaveLength(1);
+    await checks[0];
+    expect(backstopRecoveries(events)).toEqual([]);
+    expect(openDaemonIncident(db, "request-backstop/handoff")).toBeNull();
+  });
+});
+
 describe("candidate backstop", () => {
   it("brings current on the 15-minute check a candidate a queue merge left stale, and reports it", async () => {
     const events = recordDaemonEvents();

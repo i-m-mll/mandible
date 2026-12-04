@@ -487,6 +487,35 @@ describe("hook retries", () => {
     }
   });
 
+  it("runs a retry that fires during a convergence sweep once that sweep ends", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    const { db, hookManager, queue, submit } = await flakyHook(2, { backgroundMaintenance: false });
+    try {
+      const id = await submit();
+      const run = () => hookManager.listRuns(id)[0];
+      await waitFor(() => run()?.attempts === 1 && run()?.state === "pending");
+      const internals = queue as unknown as { reconcileRuntimeHandoffs(): Promise<string[]> };
+      const reconcile = internals.reconcileRuntimeHandoffs.bind(queue);
+      const held = Promise.withResolvers<void>();
+      const entered = Promise.withResolvers<void>();
+      vi.spyOn(internals, "reconcileRuntimeHandoffs").mockImplementationOnce(async () => { entered.resolve(); await held.promise; return reconcile(); });
+      // A sweep that passes over this request is in flight when its retry fires.
+      const sweep = queue.resumeHookConvergence(10, requestId => requestId === id);
+      await entered.promise;
+      await vi.advanceTimersByTimeAsync(30_000);
+      expect(run()?.attempts).toBe(1);
+      held.resolve();
+      expect(await sweep).toEqual([]);
+      await waitFor(() => run()?.state === "complete");
+      expect(run()?.attempts).toBe(2);
+    } finally {
+      vi.useRealTimers();
+      vi.restoreAllMocks();
+      await queue.dispose();
+      db.close();
+    }
+  });
+
   it("runs on the 15-minute check a failed hook whose retry was never scheduled, and reports it", async () => {
     const events = recordDaemonEvents();
     vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
