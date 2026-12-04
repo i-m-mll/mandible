@@ -33,7 +33,7 @@ export function EntityTagsEditor({ entity }: { entity: string }): JSX.Element {
   return (
     <div className="entity-tags-editor">
       {error && <DetailPaneNotice severity="error" density="compact" placement="inline">{error.message}</DetailPaneNotice>}
-      <ChoiceDropdown filter label="Tags" prompt="Add tag" value={own} choices={choices} disabled={!state.data}
+      <ChoiceDropdown filter label="Tags" prompt="Add tag" value={own} choices={choices}
         locked={inherited.map(({ tag, from }) => ({
           value: tag,
           tip: `Inherited from ${from.map(source => shortIdentityRef(`${source.kind}:${source.id}`)).join(', ')}`,
