@@ -16,7 +16,6 @@ import { BriefingDocumentRenderer } from '../ui/src/views/feedback/BriefingDocum
 const ROUND_ONE = '11111111-1111-4111-8111-111111111111';
 const ROUND_TWO = '22222222-2222-4222-8222-222222222222';
 const SET_ID = 'submission-round-one';
-const CARRIED_ID = 'annotation-round-one';
 const SOURCE = 'Later findings\n';
 const INSTANCE: InstanceInfo = {
   role: 'main', db_path: '/tmp/mandible.db', db_path_source: 'default',
@@ -25,13 +24,13 @@ const INSTANCE: InstanceInfo = {
   source_db_path: null, source_db_path_source: null,
 };
 
-/** Round two of a Briefing whose round one has a submitted set; round two carries that set's comment. */
+/** Round two of a Briefing whose round one has a submitted set and, beside it, unsent annotations. */
 function roundTwo() {
   return {
     briefing: { id: 'briefing-1', briefing_key: 'review', title: 'Review', latest_round_id: ROUND_TWO, round_count: 2, created_at: 1, updated_at: 2 },
     rounds: [
-      { id: ROUND_ONE, ordinal: 1, artifact_version_id: 'artifact-version:one', created_at: 1, origin: null },
-      { id: ROUND_TWO, ordinal: 2, artifact_version_id: 'artifact-version:two', created_at: 2, origin: null },
+      { id: ROUND_ONE, ordinal: 1, artifact_version_id: 'artifact-version:one', created_at: 1, origin: null, unsent_annotations: true },
+      { id: ROUND_TWO, ordinal: 2, artifact_version_id: 'artifact-version:two', created_at: 2, origin: null, unsent_annotations: false },
     ],
     selected_round: {
       id: ROUND_TWO, ordinal: 2, artifact_version_id: 'artifact-version:two', previous_round_id: ROUND_ONE,
@@ -41,12 +40,6 @@ function roundTwo() {
         previous_round_id: ROUND_ONE, profile: 'mandible-briefing.v3', source: SOURCE,
       },
       binding: { status: 'valid' }, items: [], answers: [], annotations: [],
-      carried_annotations: [{
-        annotation_event_id: CARRIED_ID, annotation_kind: 'comment', start_offset: 0, end_offset: 5, quote: 'Later',
-        body: 'Carried remark', replacement_text: null, created_at: 1, source_round_id: ROUND_ONE, source_round_ordinal: 1,
-        anchor: { status: 'preserved', start_offset: 0, end_offset: 5, quote: 'Later' },
-        actor: { slug: 'human', display_name: 'Human' },
-      }],
       latest_submission: null, latest_frozen_membership: null,
       submission_overlays: [{
         id: SET_ID, ordinal: 1, round_id: ROUND_ONE, round_ordinal: 1, supersedes_submission_id: null,
@@ -72,7 +65,7 @@ afterEach(async () => {
 });
 
 describe('Briefing annotation sets', () => {
-  it('lists an earlier round\'s set, marks its carried comment, and opens the set in its round', async () => {
+  it('shows none of an earlier round\'s annotations, marks its unsent ones, and opens its set in its round', async () => {
     vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
       const url = String(input);
       if (url === '/api/client-auth/whoami') {
@@ -90,10 +83,15 @@ describe('Briefing annotation sets', () => {
     const sets = await screen.findByRole('list', { name: 'Annotation sets' });
     const set = within(sets).getByRole('listitem', { name: 'Round 1 annotation set by Human' });
 
-    fireEvent.click(screen.getByRole('button', { name: 'Comments (1)' }));
-    await waitFor(() => expect(screen.getAllByText('Carried remark').length).toBeGreaterThan(0));
-    const drawer = screen.getByRole('dialog', { name: 'Comments' });
-    expect(within(drawer).getByText('Round 1')).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Comments' })).toBeTruthy();
+    expect(document.querySelector('[aria-description="Unsubmitted annotations on prior versions"]')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Round occurrence' }));
+    const versions = await screen.findByRole('listbox', { name: 'Round occurrence' });
+    const marked = within(versions).getAllByRole('option')
+      .filter(option => option.querySelector('[aria-description="Unsubmitted annotations"]'))
+      .map(option => option.textContent);
+    expect(marked).toEqual([expect.stringMatching(/^v1/)]);
+    fireEvent.keyDown(versions, { key: 'Escape' });
 
     fireEvent.click(set);
     await waitFor(() => expect(onRoundChange).toHaveBeenCalledWith(ROUND_ONE, SET_ID));

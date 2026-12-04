@@ -38,6 +38,7 @@ import { SignedActionNotice, signedActionTip, submissionEvidence, useSignedActio
 import type { SubmissionAttestationView } from '../../../../src/feedback/review-attestation';
 import { DetailPaneHeader } from '../../components/shared/DetailPaneHeader';
 import { DetailPaneFooter } from '../../components/shared/DetailPaneFooter';
+import { StatusIndicator } from '@window-shell/react/indicators';
 import { STATES } from '../../components/shared/status';
 import { DetailPaneMenuTrigger } from '../../components/shared/DetailPaneMenuTrigger';
 import { DetailPaneModal } from '../../components/shared/DetailPaneModal';
@@ -47,7 +48,7 @@ import { useAnchoredMenu } from '../../hooks/useAnchoredMenu';
 
 import { artifactDetailHref, displayResourceRef } from '../../resource-refs';
 import { shortRouteId } from '../../routing';
-import { shortIdentityRef } from '../../identity-refs';
+import { typedRef } from '../../identity-refs';
 import {
   effectiveDraft,
   loadBriefingDraft,
@@ -612,6 +613,8 @@ export function BriefingDocumentRenderer({
   };
   const roundOptions = briefingRoundOptions(round?.rounds ?? []);
   const selectedSummary = round?.rounds.find((candidate) => candidate.id === round.selected_round_id) ?? null;
+  const unsentPrior = Boolean(selectedSummary && round?.rounds.some(candidate =>
+    candidate.unsent_annotations && candidate.ordinal < selectedSummary.ordinal));
   const artifactVersionId = selectedSummary?.artifact_version_id ?? round?.document?.artifact_version_id ?? null;
   const artifactVersionRef = artifactVersionId
     ? artifactVersionId.startsWith('artifact-version:') ? artifactVersionId : `artifact-version:${artifactVersionId}`
@@ -683,7 +686,7 @@ export function BriefingDocumentRenderer({
     ...description ? [{ label: 'Description', value: description }] : [],
     ...round ? [{
       label: 'Round ID',
-      value: <DetailHeaderIdentity shortId={shortRouteId(round.selected_round_id)} copyValue={round.selected_round_id} copyLabel="Copy full round ID" />,
+      value: <DetailHeaderIdentity shortId={typedRef({ kind: 'briefing-round', id: round.selected_round_id })} copyValue={typedRef({ kind: 'briefing-round', id: round.selected_round_id })} />,
     }] : [],
     ...artifactVersionRef ? [{
       label: 'Pinned artifact version',
@@ -746,7 +749,7 @@ export function BriefingDocumentRenderer({
       header={(
         <DetailPaneHeader
           variant="entity"
-          identity={{ ref: shortIdentityRef(briefingId), link: { entity: 'briefing', ref: shortRouteId(briefingId) } }}
+          identity={{ kind: 'briefing', id: briefingId, link: { entity: 'briefing', ref: shortRouteId(briefingId) } }}
           title={<span {...appTip(title)}>{title}</span>}
           state={round && round.publication_mode !== 'published-report' ? { entry: STATES.briefingRound[round.state] } : undefined}
           menu={{ tags: { ref: `briefing:${briefingId}` }, metadata: menuMetadata }}
@@ -754,7 +757,8 @@ export function BriefingDocumentRenderer({
             label: round.publication_mode === 'published-report' ? 'Report history' : 'Round occurrence',
             selected: round.selected_round_id,
             items: roundOptions.map(({ round: summary, label }, index) => ({
-              id: summary.id, number: roundOptions.length - index, label, copyRef: shortIdentityRef(summary.id),
+              id: summary.id, number: roundOptions.length - index, label, ref: { kind: 'briefing-round', id: summary.id },
+              state: summary.unsent_annotations ? STATES.briefingAnnotations.unsent : undefined,
             })),
             onSelect: value => onRoundChange?.(value),
             follow: onRoundChange && { following: roundId === null, onFollow: () => onRoundChange(null) },
@@ -770,9 +774,10 @@ export function BriefingDocumentRenderer({
                 </DetailPaneIconAction>
               )}
               {round.document && <DocumentCommentsButton controller={comments} count={
-                (round.annotations?.length ?? 0) + (round.carried_annotations?.length ?? 0)
+                (round.annotations?.length ?? 0)
                 + (round.standing_notes?.filter(note => !note.resolved).length ?? 0)
               } />}
+              {unsentPrior && <StatusIndicator entry={STATES.briefingAnnotations.unsentPrior} display="icon" />}
               {round.valid && !round.selected_submission_overlay && <DetailPaneIconAction className="briefing-send" label={pendingAnnotations.length ? `Send (${pendingAnnotations.length})` : 'Send'}
                 tip={sendRestriction ?? signedActionTip('send')} aria-disabled={submitDisabled} aria-busy={busy}
                 onClick={() => { if (!submitDisabled) void submit(); }}>

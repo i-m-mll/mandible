@@ -397,7 +397,7 @@ export function requestReviewVersions(review: RequestReviewState, id: string, on
     selected: review.target?.kind === 'revision' ? review.target.id : id,
     items: versions.map((version, index) => ({
       id: version.id, number: index + 1, label: version.short_id, state: STATES.request[version.status],
-      copyRef: `request:${version.short_id}${version.id.includes('@') ? version.id.slice(version.id.indexOf('@')) : ''}`,
+      ref: { kind: 'request', id: `${version.short_id}${version.id.includes('@') ? version.id.slice(version.id.indexOf('@')) : ''}` },
     })),
     onSelect: revision => {
       if (revision.includes('@')) {

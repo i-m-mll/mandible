@@ -4,12 +4,12 @@ import { createPortal } from 'react-dom';
 import { entityHref, type EntityKind } from '../../../../src/app-routes';
 import { command, useRegisterCommands, type CommandMenuEntry, type RegistryCommand } from '../../commands';
 import { useAnchoredMenu } from '../../hooks/useAnchoredMenu';
-import { shortIdentityRef } from '../../identity-refs';
+import { typedRef, type EntityRef } from '../../identity-refs';
 import { Icon } from '../icons/Icon';
 import { appTip } from './AppHoverTips';
 import { ChoiceDropdown } from './ChoiceDropdown';
-import { CommandMenuGroups } from './CommandMenuItems';
-import { copyText, CopyRefButton, DetailHeaderIdentity } from './DetailHeaderIdentity';
+import { CommandMenuGroups, CommandMenuItems } from './CommandMenuItems';
+import { copyText } from './DetailHeaderIdentity';
 import { DetailPaneIconAction } from './DetailPaneIconAction';
 import { DetailPaneMenuTrigger } from './DetailPaneMenuTrigger';
 import { EntityTagsEditor } from './EntityTagsEditor';
@@ -17,33 +17,6 @@ import { DetailPaneNotice } from './DetailPaneNotice';
 import { DetailPaneRowContext, type DetailPanePresentation } from './DetailPaneShell';
 import { useIsFrameHeader } from './FrameHeader';
 import type { StatusEntry } from './status';
-
-/** A compact header's identity: its context, short reference and copy affordance. */
-type DetailPaneHeaderIdentity = {
-  /** Human entity kind or owning context, for example `Issue` or `mandible`. */
-  entityLabel?: string;
-  /** Ambiguity-safe short reference rendered in the header. Never pass the full ID here. */
-  displayRef: string;
-  /** Exact canonical authority retained for API and storage operations. */
-  canonicalRef: string;
-  /** Ordinary ambiguity-safe clipboard ref. Defaults to compacting canonicalRef. */
-  copyRef?: string;
-  copyLabel?: string;
-};
-
-type DetailPaneHeaderSelector = {
-  /** Accessible name for the selection and selected-reference copy controls. */
-  label: string;
-  /** Bare selection control; the header owns its shared wrapper and preset. */
-  control: ReactNode;
-  /** Exact canonical authority for the currently selected item. */
-  selectedCanonicalRef: string;
-  /** Ordinary ambiguity-safe clipboard ref. Defaults to compacting selectedCanonicalRef. */
-  selectedCopyRef?: string;
-  /** When identity already owns the same copy affordance. */
-  copyReference?: false;
-  copyLabel?: string;
-};
 
 type CompactDetailPaneHeaderProps = {
   variant: 'compact';
@@ -53,9 +26,7 @@ type CompactDetailPaneHeaderProps = {
   titleTooltip?: string;
   /** Supporting context rendered with the title without adding another header row. */
   supportingMetadata?: ReactNode;
-  selector?: DetailPaneHeaderSelector;
   className?: string;
-  identity?: DetailPaneHeaderIdentity;
   /** Title-adjacent overflow or context menu. */
   menu?: ReactNode;
   menuLabel?: string;
@@ -66,9 +37,14 @@ type CompactDetailPaneHeaderProps = {
   actionsLabel?: string;
 };
 
-/** The entity's lifecycle state, shown as its pill; `open` makes the pill open the entity that settled it. */
-/** The entity's state; `tip` explains it on hover when its label alone does not. */
-export type DetailPaneHeaderState = { entry: StatusEntry; tip?: string; open?: { label: string; run(): void } };
+/**
+ * The entity's state, shown as its pill; `tip` explains it on hover when its label alone does not. With `open` the pill
+ * opens the entity that settled it; with `commands` it opens a menu of them, such as the entity's state changes.
+ */
+export type DetailPaneHeaderState = { entry: StatusEntry; tip?: string } & (
+  | { open?: { label: string; run(): void }; commands?: never }
+  | { commands: readonly CommandMenuEntry[]; open?: never }
+);
 
 /** One version of the entity. */
 export type DetailPaneHeaderVersion = {
@@ -78,8 +54,8 @@ export type DetailPaneHeaderVersion = {
   /** Text after `v{n}` in its row, such as a short ID or a date. */
   label?: string;
   state?: StatusEntry;
-  /** The ambiguity-safe reference its row's copy icon copies. */
-  copyRef: string;
+  /** The version its row's copy icon copies the typed reference of. */
+  ref: EntityRef;
 };
 
 export type DetailPaneHeaderVersions = {
@@ -110,8 +86,11 @@ export type DetailPaneHeaderMenu = {
 type EntityDetailPaneHeaderProps = {
   variant: 'entity';
   presentation?: DetailPanePresentation;
-  /** `ref` is the ambiguity-safe reference Copy ID copies; `link` is the entity's own route, which Copy link copies. */
-  identity: { ref: string; link?: { entity: EntityKind; ref: string } };
+  /**
+   * The entity, whose typed reference Copy ID copies; `link` is its own route, which Copy link copies. An entity
+   * Mandible has no reference for has neither.
+   */
+  identity?: EntityRef & { link?: { entity: EntityKind; ref: string } };
   /** Marks the entity's kind before its title, where the view alone does not tell it apart. */
   icon?: ReactNode;
   title: ReactNode;
@@ -131,25 +110,6 @@ function classNames(...values: Array<string | undefined>): string {
   return values.filter(Boolean).join(' ');
 }
 
-function renderIdentity(identity: DetailPaneHeaderIdentity): JSX.Element {
-  return (
-    <DetailHeaderIdentity
-      className="detail-pane-header__identity"
-      contextClassName="detail-pane-header__entity"
-      shortIdClassName="detail-pane-header__display-ref"
-      contextLabel={identity.entityLabel}
-      shortId={identity.displayRef}
-      copyValue={identity.copyRef ?? shortIdentityRef(identity.canonicalRef)}
-      copyLabel={
-        identity.copyLabel
-        ?? (identity.entityLabel
-          ? `Copy ${identity.entityLabel} reference`
-          : 'Copy reference')
-      }
-    />
-  );
-}
-
 /**
  * Canonical header composition for DetailPaneShell. The compact variant is a titled row. The entity variant renders
  * its data: title, state pill, version selector and ellipsis in the top bar, and actions in the pane row. Its metadata
@@ -161,7 +121,6 @@ export function DetailPaneHeader(props: DetailPaneHeaderProps): JSX.Element {
 
 function CompactHeader({
   presentation = 'main',
-  identity,
   title,
   titleId,
   titleTooltip,
@@ -171,7 +130,6 @@ function CompactHeader({
   menu,
   menuLabel = 'Detail menu',
   metadata,
-  selector,
   className,
 }: CompactDetailPaneHeaderProps): JSX.Element {
   const frameHeader = useIsFrameHeader();
@@ -201,20 +159,8 @@ function CompactHeader({
             </div>
           )}
         </div>
-        {(identity || (metadata !== undefined && metadata !== null) || selector) && (
-          <div className="detail-pane-header__compact-metadata">
-            {identity && renderIdentity(identity)}
-            {metadata !== undefined && metadata !== null && metadata}
-            {selector && (
-              <div className="detail-pane-header__selector" role="group" aria-label={selector.label}>
-                <div className="detail-pane-header__selector-control">{selector.control}</div>
-                {selector.copyReference !== false && <CopyRefButton
-                  value={selector.selectedCopyRef ?? shortIdentityRef(selector.selectedCanonicalRef)}
-                  label={selector.copyLabel ?? `Copy selected ${selector.label.toLowerCase()} reference`}
-                />}
-              </div>
-            )}
-          </div>
+        {metadata !== undefined && metadata !== null && (
+          <div className="detail-pane-header__compact-metadata">{metadata}</div>
         )}
         {(actions !== undefined && actions !== null) ? (
           <div
@@ -255,20 +201,48 @@ function EntityHeader({
         <FadeText as="h2" className="detail-pane-header__title">
           <span id={titleId}>{title}</span>
         </FadeText>
-        {state && (
-          <div className="detail-pane-header__state" {...appTip(state.open ? undefined : state.tip)}>
-            {state.open ? (
-              <button type="button" className="detail-pane-header__state-open" {...appTip(state.open.label)}
-                aria-label={state.open.label} onClick={state.open.run}>
-                <StatusIndicator entry={state.entry} display="state" />
-              </button>
-            ) : <StatusIndicator entry={state.entry} display="state" />}
-          </div>
-        )}
+        {state && <StatePill state={state} />}
         {versions && versions.items.length > 0 && <VersionSelector versions={versions} />}
         <EntityMenu identity={identity} versions={versions} menu={menu} registered={frameHeader && presentation === 'main'} />
       </div>
       <PaneRowActions actions={actions} actionsLabel={actionsLabel} />
+    </>
+  );
+}
+
+/** The state pill: plain, a button that opens the entity that settled it, or a button that opens its commands. */
+function StatePill({ state }: { state: DetailPaneHeaderState }): JSX.Element {
+  const pill = <StatusIndicator entry={state.entry} display="state" />;
+  if (state.commands) return <div className="detail-pane-header__state" {...appTip(state.tip)}><StateMenu state={state} commands={state.commands} /></div>;
+  if (!state.open) return <div className="detail-pane-header__state" {...appTip(state.tip)}>{pill}</div>;
+  return (
+    <div className="detail-pane-header__state">
+      <button type="button" className="detail-pane-header__state-control" {...appTip(state.open.label)}
+        aria-label={state.open.label} onClick={state.open.run}>
+        {pill}
+      </button>
+    </div>
+  );
+}
+
+function StateMenu({ state, commands }: { state: DetailPaneHeaderState; commands: readonly CommandMenuEntry[] }): JSX.Element {
+  const [open, setOpen] = useState(false);
+  const triggerRef = useRef<HTMLButtonElement>(null);
+  const menuRef = useRef<HTMLDivElement>(null);
+  const close = () => setOpen(false);
+  const style = useAnchoredMenu({ open, anchorRef: triggerRef, menuRef, onDismiss: close, placement: 'bottom-start' });
+  return (
+    <>
+      <button ref={triggerRef} type="button" className="detail-pane-header__state-control"
+        aria-label={state.entry.label} aria-haspopup="menu" aria-expanded={open} onClick={() => setOpen(current => !current)}>
+        <StatusIndicator entry={state.entry} display="state" />
+      </button>
+      {open && (
+        <div ref={menuRef} className="detail-pane-menu app-anchored-menu" role="menu" popover="manual"
+          aria-label={state.entry.label} style={style}>
+          <CommandMenuItems commands={commands} onClose={close} />
+        </div>
+      )}
     </>
   );
 }
@@ -287,7 +261,7 @@ function VersionSelector({ versions }: { versions: DetailPaneHeaderVersions }): 
           value: version.id,
           label: `v${version.number}${version.label ? ` · ${version.label}` : ''}`,
           state: version.state && <StatusIndicator entry={version.state} display="icon" />,
-          copy: { value: version.copyRef, label: `Copy ${version.copyRef}` },
+          copy: { value: typedRef(version.ref), label: `Copy ${typedRef(version.ref)}` },
         }))}
         onChange={versions.onSelect} />
     </div>
@@ -314,8 +288,8 @@ function EntityMenu({ identity, versions, menu, registered }: {
   registered: boolean;
 }): JSX.Element {
   const [copyFailure, setCopyFailure] = useState<string | null>(null);
-  const id = identity.ref;
-  const link = identity.link && new URL(entityHref(identity.link.entity, identity.link.ref), window.location.origin).href;
+  const id = identity && typedRef(identity);
+  const link = identity?.link && new URL(entityHref(identity.link.entity, identity.link.ref), window.location.origin).href;
   const copyCommands = useMemo(() => {
     const copy = (commandId: 'detail.copyId' | 'detail.copyLink', label: string, value: string) => command(commandId, {
       label, enabled: true,
@@ -326,10 +300,10 @@ function EntityMenu({ identity, versions, menu, registered }: {
         );
       },
     });
-    return [
+    return id ? [
       copy('detail.copyId', `Copy ${id}`, id),
       ...(link ? [copy('detail.copyLink', `Copy link to ${id}`, link)] : []),
-    ];
+    ] : [];
   }, [id, link]);
   const versionCommands = useVersionFollowCommands(versions);
   const ownCommands = useMemo(() => [...copyCommands, ...versionCommands], [copyCommands, versionCommands]);

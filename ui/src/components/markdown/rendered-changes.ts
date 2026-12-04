@@ -99,7 +99,10 @@ class UnchangedBlocks extends WidgetType {
     button.className = 'markdown-change__unchanged contextual-action';
     button.textContent = `${this.count} unchanged ${this.count === 1 ? 'block' : 'blocks'}`;
     button.onclick = () => view.dispatch({ effects: expandUnchanged.of(this.from) });
-    return button;
+    // The block widget root contains the button's margins; see MarkdownDocument.css.
+    const frame = view.dom.ownerDocument.createElement('div');
+    frame.append(button);
+    return frame;
   }
 }
 

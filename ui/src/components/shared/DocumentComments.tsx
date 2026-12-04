@@ -1,4 +1,5 @@
 import { type ReactNode, type RefObject, useId, useLayoutEffect, useRef, useState } from 'react';
+import { FadeText } from '@window-shell/react/indicators';
 import { ArrowUp, Check, History, Link, MessageSquare, Pencil, Trash2, UserRound } from 'lucide-react';
 import { useAnchoredMenu } from '../../hooks/useAnchoredMenu';
 import { usePersistedViewState } from '../../hooks/usePersistedViewState';
@@ -27,8 +28,6 @@ export type DocumentCommentThread = CommentMessage & {
   id: string;
   quote: string;
   range: MarkdownSourceRange | null;
-  /** Where a thread carried from elsewhere came from, such as the earlier round it was made on. */
-  origin?: { label: string; tip: string };
   draft?: boolean;
   resolved?: boolean;
   replies?: readonly (CommentMessage & { id: string })[];
@@ -77,10 +76,6 @@ export function useDocumentComments(scopeKey: string, drawerState?: {
 
 type CommentController = ReturnType<typeof useDocumentComments>;
 
-function CommentOrigin({ origin }: { origin: NonNullable<DocumentCommentThread['origin']> }) {
-  return <span className="document-comment__origin" {...appTip(origin.tip)}>{origin.label}</span>;
-}
-
 export function DocumentCommentsButton({ controller, count }: { controller: CommentController; count: number }) {
   return <button type="button" ref={controller.anchor} className="detail-pane-menu-trigger document-comments-button"
     aria-label={count ? `Comments (${count})` : 'Comments'} aria-expanded={controller.open}
@@ -122,7 +117,6 @@ export function DocumentCommentsDrawer({ controller, threads, onNavigate }: {
     return <SidebarItemRow key={thread.id} label={label} selectionLabel={label} selected={controller.selected === thread.id}
       className={thread.range ? undefined : 'document-comments__detached'}
       leading={<CommentAuthor message={thread} />}
-      badges={thread.origin && <CommentOrigin origin={thread.origin} />}
       detail={thread.range ? undefined : <s>{thread.quote}</s>}
       actions={<>
         {thread.onReopen && <CommentAction label="Reopen" icon={History} onClick={() => run(thread.onReopen!)} />}
@@ -228,7 +222,7 @@ function CommentInput({ initial = '', label, autoFocus, onSend, onCancel }: {
   </form>;
 }
 
-function ThreadCard({ controller, thread }: { controller: CommentController; thread: DocumentCommentThread }) {
+export function DocumentCommentCard({ controller, thread }: { controller: CommentController; thread: DocumentCommentThread }) {
   const [reply, setReply] = useState(false);
   const [edit, setEdit] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -241,28 +235,34 @@ function ThreadCard({ controller, thread }: { controller: CommentController; thr
       failure instanceof Error ? failure.message : String(failure),
     )).finally(() => setBusy(false));
   }
-  const message = (entry: CommentMessage, origin?: DocumentCommentThread['origin']) => <>
-    <div className="document-comment__meta">
+  const actions = (thread.onEdit && typeof thread.body === 'string') || thread.onResolve || thread.onDelete
+    ? <span className="document-comment__hover contextual-hover contextual-action-scope">
+      <span className="document-comment__actions contextual-action-group">
+        {thread.onEdit && typeof thread.body === 'string' && <CommentAction label="Edit" icon={Pencil} onClick={() => setEdit(true)} />}
+        {thread.onResolve && <CommentAction label="Resolve" icon={Check} onClick={() => act(thread.onResolve!)} />}
+        {thread.onDelete && <CommentAction label="Delete" icon={Trash2} onClick={() => act(thread.onDelete!)} />}
+      </span>
+    </span>
+    : null;
+  const message = (entry: CommentMessage, hover?: ReactNode) => <>
+    <div className="document-comment__meta contextual-action-scope">
       <CommentAuthor message={entry} />
-      {entry.createdAt !== undefined && <time dateTime={new Date(entry.createdAt).toISOString()}>
-        {formatRelativeTime(entry.createdAt, { style: 'recent' })}
-      </time>}
-      {origin && <CommentOrigin origin={origin} />}
+      <FadeText className="document-comment__meta-text">
+        {entry.createdAt !== undefined && <time dateTime={new Date(entry.createdAt).toISOString()}>
+          {formatRelativeTime(entry.createdAt, { style: 'recent' })}
+        </time>}
+      </FadeText>
+      {hover}
     </div>
     <div className="document-comment__body">{entry.body}</div>
   </>;
-  return <article className="sidebar-item-row document-comment contextual-action-owner"
+  return <article className="document-comment contextual-action-owner"
     data-selected={controller.selected === thread.id} data-hovered={controller.hovered === thread.id}
     data-draft={Boolean(thread.draft)} aria-label="Comment thread" tabIndex={0}
     onPointerEnter={() => controller.hover(thread.id)} onPointerLeave={() => controller.hover(null)}>
-    <div className="document-comment__actions contextual-action-group">
-      {thread.onEdit && typeof thread.body === 'string' && <CommentAction label="Edit" icon={Pencil} onClick={() => setEdit(true)} />}
-      {thread.onResolve && <CommentAction label="Resolve" icon={Check} onClick={() => act(thread.onResolve!)} />}
-      {thread.onDelete && <CommentAction label="Delete" icon={Trash2} onClick={() => act(thread.onDelete!)} />}
-    </div>
     {edit && thread.onEdit && typeof thread.body === 'string'
       ? <CommentInput initial={thread.body} label="Add a comment…" autoFocus onSend={thread.onEdit} onCancel={() => setEdit(false)} />
-      : message(thread, thread.origin)}
+      : message(thread, actions)}
     {thread.replies?.map(entry => <div key={entry.id} className="document-comment__reply">{message(entry)}</div>)}
     {thread.onReply && (reply
       ? <CommentInput label="Reply…" autoFocus onSend={thread.onReply} onCancel={() => setReply(false)} />
@@ -272,7 +272,8 @@ function ThreadCard({ controller, thread }: { controller: CommentController; thr
   </article>;
 }
 
-type Geometry = { localY: number; left: number; top: number; bottom: number };
+/** Coordinates relative to the comment surface, so overlays placed with them scroll with the text. */
+type Geometry = { top: number; bottom: number; center: number };
 type PaneGeometry = {
   left: number;
   right: number;
@@ -405,14 +406,15 @@ export function DocumentCommentSurface({ controller, threads, selection, documen
       const marginStart = textWidth + gap;
       const shift = Math.max(0, origin.left + marginStart + cardWidth - right);
       const pane = {
-        left, right, top, bottom, gap, marginStart,
-        popupLeft: Math.max(left, origin.left), popupRight: Math.min(right, origin.right),
+        left: left - origin.left, right: right - origin.left, top: top - origin.top, bottom: bottom - origin.top,
+        gap, marginStart,
+        popupLeft: Math.max(left, origin.left) - origin.left, popupRight: Math.min(right, origin.right) - origin.left,
         shift: shift <= Math.max(0, origin.left - left) ? shift : null,
       };
       const measure = (key: string, range: MarkdownSourceRange, id?: string) => {
         const rect = position?.(range, id) ?? documentRef?.current?.bounds(range);
         if (!rect) return;
-        next[key] = { localY: rect.top - origin.top, left: (rect.left + rect.right) / 2, top: rect.top, bottom: rect.bottom };
+        next[key] = { top: rect.top - origin.top, bottom: rect.bottom - origin.top, center: (rect.left + rect.right) / 2 - origin.left };
       };
       for (const thread of shown) if (thread.range) measure(thread.id, thread.range, thread.id);
       if (liveSelection) measure('selection', liveSelection.range);
@@ -500,7 +502,7 @@ export function DocumentCommentSurface({ controller, threads, selection, documen
     }} />}
     {(navigationKey || liveSelection.onCopyLink) && <CommentAction label="Copy link" icon={Link} onClick={() => void copy()} />}
   </>;
-  const ordered = shown.filter(thread => geometry[thread.id]).sort((a, b) => geometry[a.id].localY - geometry[b.id].localY);
+  const ordered = shown.filter(thread => geometry[thread.id]).sort((a, b) => geometry[a.id].top - geometry[b.id].top);
   const [footprints, setFootprints] = useState<Record<string, number>>({});
   const margin = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => {
@@ -527,7 +529,7 @@ export function DocumentCommentSurface({ controller, threads, selection, documen
     if (!rail || !band || !pane) return;
     const { width, height } = rail.getBoundingClientRect();
     const above = band.top - height - pane.gap;
-    const x = contextMenu?.x ?? band.left - width / 2;
+    const x = contextMenu?.x ?? band.center - width / 2;
     const y = contextMenu?.y ?? (above >= pane.top ? above : band.bottom + pane.gap);
     rail.style.left = `${clampPosition(x, pane.left, pane.right - width)}px`;
     rail.style.top = `${clampPosition(y, pane.top, pane.bottom - height)}px`;
@@ -561,26 +563,27 @@ export function DocumentCommentSurface({ controller, threads, selection, documen
           if (!liveSelection || !(event.target instanceof Element)
             || event.target.closest('.document-comment-surface__text') !== documentContent.current) return;
           event.preventDefault();
-          setContextMenu({ x: event.clientX, y: event.clientY });
+          const origin = surface.current!.getBoundingClientRect();
+          setContextMenu({ x: event.clientX - origin.left, y: event.clientY - origin.top });
         }}>{children}</div>
       {ordered.length > 0 && <div className="document-comments__margin" ref={margin}>
         {ordered.map(thread => {
-          const top = Math.max(geometry[thread.id].localY, lowerEdge);
+          const top = Math.max(geometry[thread.id].top, lowerEdge);
           const gap = top - lowerEdge;
           lowerEdge = top + (footprints[thread.id] ?? 0);
           return <div key={thread.id} data-thread={thread.id} style={{ marginBlockStart: gap }}>
-            <ThreadCard controller={controller} thread={thread} />
+            <DocumentCommentCard controller={controller} thread={thread} />
           </div>;
         })}
       </div>}
       {composer && compose && <div className="sidebar-search-filter__panel sidebar-search-filter__panel--popover document-comments__popover document-comments__composer"
-        style={{ '--comment-x': `${compose.left}px`, '--comment-y': `${compose.bottom}px`, '--comment-local-y': `${compose.localY}px` }}>
+        style={{ '--comment-x': `${compose.center}px`, '--comment-y': `${compose.bottom}px`, '--comment-top': `${compose.top}px` }}>
         <CommentInput label="Add a comment…" autoFocus onSend={composer.send} onCancel={() => setComposer(null)} />
       </div>}
     </div>
     {panelError && <DetailPaneNotice severity="error" density="compact">{panelError}</DetailPaneNotice>}
     {ordered.length > 0 && <div className="document-comments__gutter">
-      {ordered.map(thread => <div key={thread.id} style={{ top: geometry[thread.id].localY }}>
+      {ordered.map(thread => <div key={thread.id} style={{ top: geometry[thread.id].top }}>
         <ContextualAction presentation="compact" aria-label="Open comment" {...appTip('Comment')}
           aria-pressed={controller.selected === thread.id}
           onPointerEnter={() => controller.hover(thread.id)} onPointerLeave={() => controller.hover(null)}
@@ -600,8 +603,8 @@ export function DocumentCommentSurface({ controller, threads, selection, documen
         }
       }}>{actions}</div>}
     {activeThread && popup && !composer && <div className="sidebar-search-filter__panel sidebar-search-filter__panel--popover document-comments__popover document-comments__thread-popover"
-      style={{ '--comment-x': `${popup.left}px`, '--comment-y': `${popup.bottom}px` }}>
-      <ThreadCard key={activeThread.id} controller={controller} thread={activeThread} />
+      style={{ '--comment-x': `${popup.center}px`, '--comment-y': `${popup.bottom}px` }}>
+      <DocumentCommentCard key={activeThread.id} controller={controller} thread={activeThread} />
     </div>}
     {drawer && <DocumentCommentsDrawer key={controller.scopeKey} controller={controller} threads={threads} onNavigate={navigation} />}
   </div>;

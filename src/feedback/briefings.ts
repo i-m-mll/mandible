@@ -7,13 +7,13 @@ import {
 } from "./briefing-review-document.js";
 import {
   appendReviewAnnotation, commitReviewSubmission, createBriefingReviewRound, effectiveReviewAnnotations, prepareReviewSubmission,
+  reviewRoundsWithUnsentAnnotations,
   reviewDocumentBindings, reviewSubmissionStatement, reviewSubmissionTargets, type FrozenReviewSubmission, type ReviewAnnotationMutation,
   type SubmissionDecision, type SubmissionRefusal,
 } from "./review-store.js";
 import type { OperatorSigningAuthority } from "../operator-signing/authority.js";
 import { SignedActionRefused, signedOrThrow } from "../operator-signing/http.js";
-import { carryReviewRanges } from "./review-ranges.js";
-import type { ArtifactReviewDocument, ReviewAnnotation, ReviewDocumentBinding } from "./review-types.js";
+import type { ArtifactReviewDocument, ReviewDocumentBinding } from "./review-types.js";
 import { requestOriginFromRow } from "../ledger/origin-read.js";
 import { mutateBriefing } from "./mutation-history.js";
 import { requestOriginJson } from "../request-origin.js";
@@ -40,6 +40,7 @@ import { canonicalJson } from "../canonical-json.js";
 import { submissionAttestation, verifyReviewSubmission } from "./review-attestation.js";
 import { resolveId, shortRef, type RefResolution } from "../entity-refs.js";
 import { isEvidenceMethod, type EvidenceMethod } from "../users/types.js";
+import { stripTypedRefKind } from "../typed-refs.js";
 
 export const BRIEFING_RUN_SCHEMA = "mandible-briefing-run@1" as const;
 
@@ -1102,45 +1103,6 @@ function validatedEffectiveAnswers(db: Db, roundId: string, actorUserId: string)
   });
 }
 
-function carriedAnnotations(db: Db, round: { id: string; ordinal: number; briefing_id: string }, source: string, actorUserId: string) {
-  const history = db.prepare(`SELECT e.id AS annotation_event_id, e.document_binding_id, e.annotation_kind,
-    e.start_offset, e.end_offset, e.quote, e.body, e.replacement_text, e.created_at,
-    r.id AS source_round_id, r.ordinal AS source_round_ordinal, b.artifact_version_id,
-    u.slug AS actor_slug, u.display_name AS actor_display_name
-    FROM briefing_annotation_events e
-    JOIN briefing_rounds r ON r.id = e.round_id
-    JOIN review_document_bindings b ON b.id = e.document_binding_id AND b.round_id = e.round_id
-    JOIN users u ON u.id = e.actor_user_id
-    WHERE r.briefing_id = ? AND r.ordinal < ? AND e.operation = 'set' AND (
-      (e.actor_user_id = ? AND NOT EXISTS (
-        SELECT 1 FROM briefing_annotation_events retract WHERE retract.retracts_event_id = e.id
-      )) OR EXISTS (
-        SELECT 1 FROM briefing_submission_annotations membership
-        JOIN briefing_submissions s ON s.id = membership.submission_id
-        WHERE membership.annotation_event_id = e.id AND NOT EXISTS (
-          SELECT 1 FROM briefing_submissions later WHERE later.supersedes_submission_id = s.id
-        )
-      ))
-    ORDER BY r.ordinal, e.created_at, e.rowid`).all(round.briefing_id, round.ordinal, actorUserId) as Array<
-      ReviewAnnotation & { source_round_id: string; source_round_ordinal: number; artifact_version_id: string;
-        actor_slug: string; actor_display_name: string | null }>;
-  const maps = new Map<string, ReturnType<typeof carryReviewRanges> | null>();
-  return history.map(({ artifact_version_id, actor_slug, actor_display_name, ...annotation }) => {
-    if (!maps.has(artifact_version_id)) {
-      try { maps.set(artifact_version_id, carryReviewRanges(pinnedRoundDocument(db, artifact_version_id).source, source)); }
-      catch (error) {
-        if (!(error instanceof BriefingStoreError)) throw error;
-        maps.set(artifact_version_id, null);
-      }
-    }
-    return {
-      ...annotation,
-      anchor: maps.get(artifact_version_id)?.(annotation) ?? { status: "detached" as const },
-      actor: { slug: actor_slug, display_name: actor_display_name },
-    };
-  });
-}
-
 export function readBriefing(
   db: Db,
   briefingId: string,
@@ -1189,8 +1151,10 @@ export function readBriefing(
     profile: string; binding_digest: string; created_at: number; origin_source: string | null;
     origin_run_id: string | null; origin_task_identity: string | null;
   }>;
+  const unsentRounds = reviewRoundsWithUnsentAnnotations(db, roundRows.map(round => round.id), options.actorUserId);
   const rounds = roundRows.map(({ origin_source, origin_run_id, origin_task_identity, ...round }) => ({
     ...round,
+    unsent_annotations: unsentRounds.has(round.id),
     request_origin: requestOriginFromRow(round),
     origin: origin_run_id === null ? null : {
       source: origin_source,
@@ -1199,7 +1163,7 @@ export function readBriefing(
     },
   }));
   let selected: (typeof rounds)[number] | undefined = rounds[0];
-  const roundRef = options.roundId;
+  const roundRef = options.roundId && stripTypedRefKind("briefing-round", options.roundId);
   if (roundRef) {
     selected = rounds.find((round) => round.id === roundRef);
     if (!selected) {
@@ -1355,8 +1319,6 @@ export function readBriefing(
         variants_json: _variantsJson, ...answer }) => answer) : [],
       annotations: projectionValid ? effectiveReviewAnnotations(db, selected.id, options.actorUserId) : [],
       standing_notes: standingNotes,
-      carried_annotations: verification.valid ? carriedAnnotations(db,
-        { ...selected, briefing_id: briefingId }, verification.source, options.actorUserId) : [],
       latest_submission: projectionValid ? latestSubmission ?? null : null,
       latest_frozen_membership: projectionValid ? latestFrozenMembership : null,
       submission_overlays: projectionValid ? submissionOverlays.map((submission) => ({

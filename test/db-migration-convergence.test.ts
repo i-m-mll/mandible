@@ -40,6 +40,7 @@ import {
 import { startDaemon } from "../src/index.js";
 import { checkHealth } from "../src/lifecycle.js";
 import { readLedgerChangeFeed } from "../src/ledger/change-feed.js";
+import { planMaintenanceIssueRepair } from "../src/ledger/maintenance-issue-repair.js";
 import { addOrUpdateCheckout, addProject } from "../src/ledger/project-registry.js";
 import { searchLedgerIssues } from "../src/ledger/issue-search.js";
 import { loadProjectIssueSet } from "../src/ledger/issue-predicate-context.js";
@@ -216,9 +217,111 @@ describe("v279 unfinished trash removals", () => {
   });
 });
 
-describe("v281 issue labels to tags", () => {
-  it("keeps every label, its membership history, staged label actions and saved label predicates as tags", () => {
+describe("v280 annotation kind", () => {
+  it("gives kind annotation to unknown issues whose first comment carries interface notes, and keeps rowids", () => {
+    const db = migrateFixtureThrough(279);
+    try {
+      const projectId = addProject(db, { project_key: "alpha" }, 1).id;
+      const issue = db.prepare(
+        "INSERT INTO ledger_issues (id, short_id, project_id, title, status, kind, created_at, updated_at) VALUES (?, ?, ?, ?, 'open', ?, 1, 1)",
+      );
+      const comment = db.prepare(
+        "INSERT INTO ledger_comments (id, issue_id, ordinal, body, author_actor_type, source, created_at, deleted_at) VALUES (?, ?, ?, 'b', 'mandible_user', 'mandible', 1, ?)",
+      );
+      const note = db.prepare(
+        `INSERT INTO interface_notes (id, comment_id, text, target_json, pin_json, created_at, updated_at)
+         VALUES (?, ?, 'n', '{}', json_object('id', ?), 1, 1)`,
+      );
+      const rows: Array<[id: string, kind: string, comments: Array<[ordinal: number, notes: boolean, deleted?: boolean]>]> = [
+        ["filed", "unknown", [[1, true], [2, false]]],
+        ["after-deleted", "unknown", [[1, false, true], [2, true]]],
+        ["later-notes", "unknown", [[1, false], [2, true]]],
+        ["triaged", "bug", [[1, true]]],
+        ["plain", "unknown", []],
+      ];
+      for (const [id, kind, comments] of rows) {
+        issue.run(id, id.slice(0, 7), projectId, id, kind);
+        for (const [ordinal, notes, deleted] of comments) {
+          comment.run(`${id}-${ordinal}`, id, ordinal, deleted ? 2 : null);
+          if (notes) note.run(`${id}-${ordinal}-note`, `${id}-${ordinal}`, `${id}-${ordinal}-note`);
+        }
+      }
+      const rowids = db.prepare("SELECT id, rowid FROM ledger_issues ORDER BY id").all();
+      migrate(db);
+      expect(db.prepare("SELECT id, rowid FROM ledger_issues ORDER BY id").all()).toEqual(rowids);
+      expect(Object.fromEntries((db.prepare("SELECT id, kind FROM ledger_issues").all() as Array<{ id: string; kind: string }>)
+        .map(({ id, kind }) => [id, kind]))).toEqual({
+        filed: "annotation", "after-deleted": "annotation", "later-notes": "unknown", triaged: "bug", plain: "unknown",
+      });
+    } finally {
+      db.close();
+    }
+  });
+});
+
+describe("v281 one maintenance issue per project", () => {
+  it("plans every change by project without writing, then keeps the oldest log, folds later logs into it and makes the rest features", () => {
     const db = migrateFixtureThrough(280);
+    try {
+      const project = (key: string) => addProject(db, { project_key: key }, 1).id;
+      const [alpha, beta, gamma] = ["alpha", "beta", "gamma"].map(project);
+      const issue = db.prepare(
+        `INSERT INTO ledger_issues (id, short_id, project_id, title, status, resolution, kind, created_at, updated_at, closed_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      );
+      const rows: Array<[id: string, project: string, title: string, resolution: string | null, kind: string]> = [
+        ["first", alpha, "Repo maintenance", "delivered", "maintenance"],
+        ["second", alpha, "Repo maintenance", null, "maintenance"],
+        ["chore", alpha, "Retire the archive", "delivered", "maintenance"],
+        ["other", alpha, "Unrelated", null, "bug"],
+        ["log", beta, "Repo maintenance", null, "maintenance"],
+        ["later", beta, " maintenance ", "duplicate", "maintenance"],
+        ["slot", gamma, "Declare output types", null, "maintenance"],
+      ];
+      rows.forEach(([id, projectId, title, resolution, kind], index) => issue.run(
+        id, id, projectId, title, resolution ? "closed" : "open", resolution, kind, index + 1, index + 1, resolution ? index + 1 : null,
+      ));
+      const issues = () => Object.fromEntries((db.prepare("SELECT id, kind, status, resolution FROM ledger_issues").all() as
+        Array<{ id: string; kind: string; status: string; resolution: string | null }>).map(({ id, ...rest }) => [id, rest]));
+      const before = issues();
+
+      const plan = planMaintenanceIssueRepair(db);
+      expect(issues()).toEqual(before);
+      expect(plan.rows.map(({ project, issue, change, ...rest }) => [project, issue, change, "of" in rest ? rest.of : null])).toEqual([
+        ["alpha", "first", "reopen_log", null],
+        ["alpha", "second", "duplicate_log", "first"],
+        ["alpha", "chore", "feature", null],
+        ["beta", "later", "duplicate_log", "log"],
+        ["gamma", "slot", "feature", null],
+      ]);
+      expect(plan.logs.map(({ project, issue }) => [project, issue])).toEqual([["alpha", "first"], ["beta", "log"]]);
+
+      migrate(db);
+      expect(issues()).toEqual({
+        first: { kind: "maintenance", status: "open", resolution: null },
+        second: { kind: "tracker", status: "closed", resolution: "duplicate" },
+        chore: { kind: "feature", status: "closed", resolution: "delivered" },
+        other: before.other,
+        log: before.log,
+        later: { kind: "tracker", status: "closed", resolution: "duplicate" },
+        slot: { kind: "feature", status: "open", resolution: null },
+      });
+      expect(db.prepare(
+        "SELECT source_issue_id, target_issue_id FROM ledger_relationship_edges WHERE link_type = 'duplicate_of' AND deleted_at IS NULL ORDER BY source_issue_id",
+      ).all()).toEqual([{ source_issue_id: "later", target_issue_id: "log" }, { source_issue_id: "second", target_issue_id: "first" }]);
+
+      expect(() => issue.run("third", "third", alpha, "Repo maintenance", "open", null, "maintenance", 9, 9, null)).toThrow();
+      expect(() => db.prepare("UPDATE ledger_issues SET status = 'closed', resolution = 'wontfix' WHERE id = 'first'").run()).toThrow("stays open");
+      expect(() => db.prepare("UPDATE ledger_issues SET kind = 'maintenance' WHERE id = 'slot'").run()).toThrow("keeps its kind");
+    } finally {
+      db.close();
+    }
+  });
+});
+
+describe("v283 issue labels to tags", () => {
+  it("keeps every label, its membership history, staged label actions and saved label predicates as tags", () => {
+    const db = migrateFixtureThrough(282);
     try {
       db.exec(`
         INSERT INTO ledger_projects (id, display_name, created_at, updated_at, project_key) VALUES ('project', 'Project', 1, 1, 'project');
@@ -270,7 +373,7 @@ describe("v281 issue labels to tags", () => {
   });
 
   it("refuses to rewrite a label action that a request lifecycle snapshot digest covers", () => {
-    const db = migrateFixtureThrough(280);
+    const db = migrateFixtureThrough(282);
     try {
       db.exec(`
         INSERT INTO requests (id, command, title, status, created_at, updated_at, expires_at, type, requested_by_user_id)
@@ -280,8 +383,8 @@ describe("v281 issue labels to tags", () => {
         INSERT INTO request_actions (id, request_id, ordinal, kind, target_issue_ref, payload, state, staged_at, updated_at)
           VALUES ('add', 'snapshotted', 0, 'label_add', 'issue', '{"label":"shipped"}', 'staged', 10, 10);
       `);
-      expect(() => migrate(db)).toThrow(/Migration v281 .*refused: requests snapsho /);
-      expect(schemaVersion(db)).toBe("280");
+      expect(() => migrate(db)).toThrow(/Migration v283 .*refused: requests snapsho /);
+      expect(schemaVersion(db)).toBe("282");
       expect(db.prepare("SELECT kind FROM request_actions").all()).toEqual([{ kind: "label_add" }]);
     } finally {
       db.close();
@@ -290,9 +393,9 @@ describe("v281 issue labels to tags", () => {
 });
 
 
-describe("v282 conversation tags move to the tag store", () => {
+describe("v284 conversation tags move to the tag store", () => {
   it("carries every stored element, live when it is a tag and soft-deleted otherwise, and drops the column", () => {
-    const db = migrateFixtureThrough(281);
+    const db = migrateFixtureThrough(283);
     try {
       const insert = db.prepare(
         `INSERT INTO conversations (id, source, source_hash, source_mtime, started_at, session_id, tags, updated_at_ms)
@@ -314,7 +417,6 @@ describe("v282 conversation tags move to the tag store", () => {
     }
   });
 });
-
 describe("supported version range", () => {
   /** A database recording a version outside what this build serves. */
   function databaseRecording(version: number): Db {

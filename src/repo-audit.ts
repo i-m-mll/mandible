@@ -51,14 +51,9 @@ export interface RepoAuditEntry {
 
 export interface RepoAuditEnvelope {
   repo: Pick<RepoInfo, "id" | "name" | "root" | "default_branch" | "last_scanned_at">;
-  maintenance_issue_ref: null;
-  maintenance_issue_note: string;
   worktree_inventory_known: boolean;
   entries: RepoAuditEntry[];
 }
-
-const MAINTENANCE_NOTE =
-  "No authoritative repository maintenance issue is configured; cleanup will not infer one.";
 
 function shellQuote(value: string): string {
   return `'${value.replaceAll("'", `'\"'\"'`)}'`;
@@ -223,8 +218,6 @@ export function buildRepoAudit(
       default_branch: repo.default_branch,
       last_scanned_at: repo.last_scanned_at,
     },
-    maintenance_issue_ref: null,
-    maintenance_issue_note: MAINTENANCE_NOTE,
     worktree_inventory_known: inventory.known,
     entries,
   };

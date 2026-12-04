@@ -33,7 +33,8 @@
   }
 }
 
-.contextual-action-owner:has(:focus-visible) > .contextual-hover > .contextual-action-group {
+.contextual-action-owner:has(:focus-visible) > .contextual-hover > .contextual-action-group,
+.contextual-action-owner:has(:focus-visible) > .contextual-action-scope > .contextual-hover > .contextual-action-group {
   opacity: 1;
   pointer-events: auto;
 }

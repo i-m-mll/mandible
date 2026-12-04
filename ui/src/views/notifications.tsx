@@ -33,6 +33,7 @@ import { readPersistedViewState, usePersistedViewState } from '../hooks/usePersi
 import { formatAbsoluteTime, formatRelativeTime } from '../lib/format';
 import { entityQueryModel, parseEntityFilter, type EntityFilter } from '../query/entity-filter';
 import { currentRoute, entityHref, replaceRoute, routeWithParams, shortRouteId, viewHref } from '../routing';
+import { typedRef } from '../identity-refs';
 import { acquireSharedSse } from '../sse-shared';
 import { fieldValueLabel, notificationDeclaration, notificationRecipients, notificationUnread } from '../types/entity-metadata';
 import { VIEW_SIDEBAR_GEOMETRY } from '../view-sidebar-geometry';
@@ -94,11 +95,11 @@ function newestFirst(rows: Iterable<NotificationListItem>): NotificationListItem
 function targetLink(target: NotificationTarget): { href: string; label: string } {
   switch (target.kind) {
     case 'request':
-      return { href: entityHref('request', target.id), label: `request:${shortRouteId(target.id)}` };
+      return { href: entityHref('request', target.id), label: typedRef({ kind: 'request', id: target.id }) };
     case 'conversation':
       return { href: viewHref('console', { conversation: target.id }), label: `conversation:${shortRouteId(target.id)}` };
     case 'reminder':
-      return { href: viewHref('tasks', { task: `mandible-reminder:${target.id}` }), label: `reminder:${shortRouteId(target.id)}` };
+      return { href: viewHref('tasks', { task: `mandible-reminder:${target.id}` }), label: typedRef({ kind: 'reminder', id: target.id }) };
   }
 }
 
@@ -376,7 +377,7 @@ export function NotificationsView({
         header={selected ? (
           <DetailPaneHeader
             variant="entity"
-            identity={{ ref: shortRouteId(selected.id) }}
+            identity={{ kind: 'notification', id: selected.id }}
             title={rowTitle(selected)}
             state={{ entry: stateOf(selected) }}
             menu={{

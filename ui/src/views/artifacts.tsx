@@ -16,7 +16,7 @@ import { detailKeys } from "../query/detailKeys";
 import { artifactListOptions, artifactResolutionOptions, artifactVersionsOptions, artifactRecordOptions, artifactContentOptions, artifactTextOptions, artifactBackrefsOptions, queryErrorMessage } from "../query/details";
 import { useArtifactDetail } from "../hooks/useArtifactDetail";
 import { useProjectionQuery } from "../query/useProjectionQuery";
-import { shortIdentityRef } from '../identity-refs';
+import type { EntityRef } from '../identity-refs';
 import { entityHref, navigateTo, routeWithParams, shortRouteId, viewHref } from '../routing';
 import { useEntityRoute, type EntityRouteResolution } from '../hooks/useEntityRoute';
 import { EntityRouteState, isUnopenedEntityRoute } from '../components/shared/EntityRouteState';
@@ -547,7 +547,7 @@ export function ArtifactDetail({
   const canonicalSeriesRef = series ? canonicalArtifactSeriesRef(series.id) : '';
   const immutableArtifactRef = artifact.id;
   const selectedArtifactRef = selectedVersion?.id || immutableArtifactRef;
-  const headerCopyValue = canonicalSeriesRef || immutableArtifactRef;
+  const identityRef: EntityRef = series ? { kind: 'artifact-series', id: series.id } : { kind: 'artifact', id: immutableArtifactRef };
   const latestVersionNo = versions.length > 0 ? Math.max(...versions.map(version => version.version_no)) : null;
   const createdUpdated = artifactCreatedUpdated(artifact, series, versions);
   const identityRows: MetadataRow[] = [
@@ -1066,7 +1066,7 @@ export function ArtifactDetail({
         <DetailPaneHeader
           presentation={presentation}
           variant="entity"
-          identity={{ ref: shortIdentityRef(headerCopyValue), link: { entity: 'artifact', ref: seriesRefValue || shortRouteId(artifact.id) } }}
+          identity={{ ...identityRef, link: { entity: 'artifact', ref: seriesRefValue || shortRouteId(artifact.id) } }}
           title={detailIdentity.title}
           menu={{
             commands: artifactCommands,
@@ -1078,7 +1078,7 @@ export function ArtifactDetail({
             selected: String(selectedVersionNo ?? latestVersionNo),
             items: versions.map(version => ({
               id: String(version.version_no), number: version.version_no, label: version.label || undefined,
-              copyRef: shortIdentityRef(version.id),
+              ref: { kind: 'artifact-version', id: version.id },
             })),
             onSelect: value => onVersionChange(Number(value)),
             follow: { following: selectedVersionNo === null, onFollow: () => onVersionChange(null) },

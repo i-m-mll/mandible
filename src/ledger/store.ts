@@ -44,6 +44,7 @@ import type {
 } from "./types.js";
 import { LEDGER_STORED_WORKER_STATUSES } from "./types.js";
 import { parseJsonObject } from "../row-coerce.js";
+import { stripTypedRefKind } from "../typed-refs.js";
 
 /**
  * Issue d9e59e8 — `in_progress` is derived from an open or committed work unit,
@@ -140,16 +141,31 @@ function assertLedgerIssueLifecycle(
 }
 
 /**
- * Issue kinds a project may have at most one open issue of. The rule is fixed
- * (issue 2d4f9b8): a duplicate maintenance issue splits the record the global
- * convention keeps in one place, so the cheap create path is refused and the
- * caller is pointed at the existing issue.
+ * Every project has one maintenance issue, its log of repository operations,
+ * for the project's lifetime (issue 2115ad5). Mandible creates it on first use
+ * (`LedgerStore.maintenanceIssue`); no other issue takes the kind, and the
+ * issue never closes nor changes kind. The schema enforces the same rule.
  */
-export const SINGLETON_OPEN_ISSUE_KINDS: readonly LedgerIssueKind[] = ["maintenance"];
+export const MAINTENANCE_ISSUE_TITLE = "Repo maintenance";
 
-const SINGLETON_CONFLICT_LISTED_IDS = 3;
+export type MaintenanceIssueRefusal = "create" | "kind_change" | "close";
 
-export type SingletonKindTransition = "create" | "kind_change" | "reopen";
+export class LedgerMaintenanceIssueError extends Error {
+  readonly code = "maintenance_issue";
+  constructor(
+    readonly refusal: MaintenanceIssueRefusal,
+    /** Short ID of the project's maintenance issue; null when the project has none yet. */
+    readonly maintenanceIssueId: string | null,
+  ) {
+    const log = maintenanceIssueId ? `the project's maintenance issue, ${maintenanceIssueId}` : "the project's maintenance issue";
+    super(refusal === "close"
+      ? `cannot close ${log}: it stays open for the project's lifetime. Comment on it instead.`
+      : `${refusal === "create" ? "cannot create an issue of kind maintenance" : "cannot change an issue's kind to or from maintenance"}: `
+        + `the kind belongs to ${log}, which Mandible creates on first use. `
+        + "Comment on it (`mandible issue maintenance` prints its ID), or choose another kind.");
+    this.name = "LedgerMaintenanceIssueError";
+  }
+}
 
 /** Issue 9395f25 — an issue closes only after its children; there is no override. */
 export class LedgerOpenChildrenError extends Error {
@@ -169,44 +185,6 @@ export function openChildRefs(db: Db, issueId: string): string[] {
         AND +e.link_type = 'parent_child' AND e.deleted_at IS NULL AND child.status = 'open'
       ORDER BY e.created_at, e.id`,
   ).all(issueId) as Array<{ ref: string }>).map((row) => row.ref);
-}
-
-export class LedgerSingletonKindError extends Error {
-  readonly code = "singleton_kind_open";
-  constructor(
-    readonly kind: LedgerIssueKind,
-    readonly transition: SingletonKindTransition,
-    /** Ambiguity-safe short IDs of the open issues of this kind, oldest first. */
-    readonly existingIssueIds: string[],
-  ) {
-    const listed = existingIssueIds.slice(0, SINGLETON_CONFLICT_LISTED_IDS).join(", ");
-    const more = existingIssueIds.length - SINGLETON_CONFLICT_LISTED_IDS;
-    const refusal = transition === "create"
-      ? `cannot create another open ${kind} issue`
-      : transition === "kind_change"
-        ? `cannot change this open issue's kind to ${kind}`
-        : `cannot reopen this ${kind} issue`;
-    super(
-      `${refusal}: a project may have at most one open ${kind} issue, and this project already has `
-      + `${existingIssueIds.length === 1 ? "one" : existingIssueIds.length}: ${listed}`
-      + `${more > 0 ? ` (and ${more} more)` : ""}. `
-      + `Comment on the existing ${kind} issue instead.`,
-    );
-    this.name = "LedgerSingletonKindError";
-  }
-}
-
-interface IssueOpenKindState {
-  kind: LedgerIssueKind;
-  status: LedgerIssueStatus;
-}
-
-function becomesOpenSingleton(
-  before: IssueOpenKindState | null,
-  after: IssueOpenKindState,
-): boolean {
-  if (after.status !== "open" || !SINGLETON_OPEN_ISSUE_KINDS.includes(after.kind)) return false;
-  return before === null || before.status !== "open" || before.kind !== after.kind;
 }
 
 export interface UpdateLedgerCommentPatch {
@@ -369,42 +347,52 @@ export class LedgerStore {
 
   /**
    * Check, without writing, whether moving an issue to the given kind and
-   * status would break the singleton-kind rule. Callers that apply one request
-   * as several store writes use this to refuse the whole request up front; each
-   * store write still enforces the rule inside its own transaction.
+   * status keeps the maintenance-issue rule. Callers that apply one request as
+   * several store writes use this to refuse the whole request up front; each
+   * store write still enforces the rule.
    */
-  assertIssueKindTransition(id: string, next: Partial<IssueOpenKindState>): void {
+  assertIssueTransition(id: string, next: { kind?: LedgerIssueKind; status?: LedgerIssueStatus }): void {
     const existing = this.requireIssue(id);
-    this.assertSingletonKindTransition(existing.project_id, id, existing, {
+    this.assertMaintenanceIssueTransition(existing, {
       kind: next.kind ?? existing.kind,
       status: next.status ?? existing.status,
     });
   }
 
-  private assertSingletonKindTransition(
-    projectId: string,
-    issueId: string | null,
-    before: IssueOpenKindState | null,
-    after: IssueOpenKindState,
+  private assertMaintenanceIssueTransition(
+    before: LedgerIssue,
+    after: { kind: LedgerIssueKind; status: LedgerIssueStatus },
   ): void {
-    if (!becomesOpenSingleton(before, after)) return;
-    const rows = this.db.prepare(
-      `SELECT id, short_id FROM ledger_issues
-       WHERE project_id = ? AND kind = ? AND status = 'open' AND deleted_at IS NULL AND id != ?
-       ORDER BY created_at ASC, id ASC`,
-    ).all(projectId, after.kind, issueId ?? "") as Array<{ id: string; short_id: string }>;
-    if (rows.length === 0) return;
-    const transition: SingletonKindTransition = before === null
-      ? "create"
-      : before.status !== "open" ? "reopen" : "kind_change";
-    throw new LedgerSingletonKindError(
-      after.kind,
-      transition,
-      rows.map((row) => row.short_id || row.id.slice(0, 7)),
-    );
+    const refusal: MaintenanceIssueRefusal | null = (before.kind === "maintenance") !== (after.kind === "maintenance")
+      ? "kind_change"
+      : after.kind === "maintenance" && after.status !== "open" ? "close" : null;
+    if (refusal) throw new LedgerMaintenanceIssueError(refusal, this.maintenanceIssueRow(before.project_id)?.short_id ?? null);
+  }
+
+  private maintenanceIssueRow(projectId: string): { id: string; short_id: string } | undefined {
+    return this.db.prepare(
+      "SELECT id, short_id FROM ledger_issues WHERE project_id = ? AND kind = 'maintenance' AND deleted_at IS NULL",
+    ).get(projectId) as { id: string; short_id: string } | undefined;
+  }
+
+  /** The project's maintenance issue, created on first use. */
+  maintenanceIssue(projectId: string, actor: LedgerActorInput): LedgerIssue {
+    return this.db.transaction(() => {
+      const existing = this.maintenanceIssueRow(projectId);
+      return existing
+        ? this.getIssue(existing.id)
+        : this.insertIssue({ ...actor, project_id: projectId, title: MAINTENANCE_ISSUE_TITLE, kind: "maintenance" });
+    }).immediate();
   }
 
   createIssue(input: CreateLedgerIssueInput): LedgerIssue {
+    if (input.kind === "maintenance") {
+      throw new LedgerMaintenanceIssueError("create", this.maintenanceIssueRow(input.project_id)?.short_id ?? null);
+    }
+    return this.insertIssue(input);
+  }
+
+  private insertIssue(input: CreateLedgerIssueInput): LedgerIssue {
     const emitted: LedgerSsePayload[] = [];
     const now = input.created_at ?? Date.now();
     const source = input.source ?? "mandible";
@@ -425,10 +413,6 @@ export class LedgerStore {
     const shortId = this.allocateIssueShortId(input.project_id, id);
 
     const run = this.db.transaction(() => {
-      this.assertSingletonKindTransition(input.project_id, null, null, {
-        kind: input.kind ?? "unknown",
-        status: input.status ?? "open",
-      });
       this.db.prepare(
         `INSERT INTO ledger_issues (
           id, short_id, project_id, title, body, work_notes, status, resolution, kind, priority,
@@ -572,10 +556,7 @@ export class LedgerStore {
     }
 
     const run = this.db.transaction(() => {
-      this.assertSingletonKindTransition(existing.project_id, id, existing, {
-        kind: next.kind,
-        status: existing.status,
-      });
+      this.assertMaintenanceIssueTransition(existing, { kind: next.kind, status: existing.status });
       this.db.prepare(
         `UPDATE ledger_issues
          SET title = ?, work_notes = ?, kind = ?, priority = ?, author_display = ?, updated_at = ?
@@ -686,10 +667,7 @@ export class LedgerStore {
     const normalizedActor = this.resolveActor(actor);
 
     const run = this.db.transaction(() => {
-      this.assertSingletonKindTransition(existing.project_id, id, existing, {
-        kind: existing.kind,
-        status,
-      });
+      this.assertMaintenanceIssueTransition(existing, { kind: existing.kind, status });
       if (status === "closed") {
         const children = openChildRefs(this.db, id);
         if (children.length > 0) throw new LedgerOpenChildrenError(existing.short_id || id, children);
@@ -904,10 +882,6 @@ export class LedgerStore {
         nonce,
       });
       if (input.reopen && issue.status === "closed") {
-        this.assertSingletonKindTransition(issue.project_id, issueId, issue, {
-          kind: issue.kind,
-          status: "open",
-        });
         this.db.prepare(
           `UPDATE ledger_issues
            SET status = 'open', resolution = NULL, closed_at = NULL, updated_at = ?
@@ -1888,7 +1862,7 @@ export class LedgerStore {
    * qualifier that could mean several projects resolves the ref in each.
    */
   resolveIssueRef(ref: string, options: { project_id?: string; allMatches?: boolean } = {}): ResolveIssueRefResult {
-    const trimmed = ref.trim();
+    const trimmed = stripTypedRefKind("issue", ref);
     if (!trimmed) {
       return { ok: false, error: "not_found" };
     }

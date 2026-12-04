@@ -7,9 +7,9 @@ import { DetailPaneShell } from '../ui/src/components/shared/DetailPaneShell';
 afterEach(cleanup);
 
 const VERSIONS: DetailPaneHeaderVersion[] = [
-  { id: 'a', number: 1, copyRef: 'artifact-version:aaaaaaa' },
-  { id: 'b', number: 2, copyRef: 'artifact-version:bbbbbbb' },
-  { id: 'c', number: 3, copyRef: 'artifact-version:ccccccc' },
+  { id: 'a', number: 1, ref: { kind: 'artifact-version', id: 'aaaaaaa' } },
+  { id: 'b', number: 2, ref: { kind: 'artifact-version', id: 'bbbbbbb' } },
+  { id: 'c', number: 3, ref: { kind: 'artifact-version', id: 'ccccccc' } },
 ];
 
 it.each([
@@ -19,7 +19,7 @@ it.each([
 ])('reads the second of three versions as v2/3 when the view supplies them %s', (_order, items) => {
   render(
     <DetailPaneShell header={(
-      <DetailPaneHeader variant="entity" identity={{ ref: 'artifact:1234567' }} title="Report"
+      <DetailPaneHeader variant="entity" identity={{ kind: 'artifact', id: '1234567' }} title="Report"
         versions={{ label: 'Artifact version', items, selected: 'b', onSelect: () => undefined }} />
     )}>Body</DetailPaneShell>,
   );
@@ -37,7 +37,7 @@ it.each([
   let followed = 0;
   render(
     <DetailPaneShell header={(
-      <DetailPaneHeader variant="entity" identity={{ ref: 'artifact:1234567' }} title="Report"
+      <DetailPaneHeader variant="entity" identity={{ kind: 'artifact', id: '1234567' }} title="Report"
         versions={{
           label: 'Artifact version', items: VERSIONS, selected: 'c', onSelect: id => selections.push(id),
           follow: { following, onFollow: () => { followed += 1; } },

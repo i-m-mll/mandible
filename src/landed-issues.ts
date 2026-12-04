@@ -19,6 +19,7 @@ import { describeHolds, type AccountedIssue, type ClosureReason, type IssueAccou
 import { protectedBranchNames } from "./protected-branches.js";
 import { observeRepoIdentities, requestRepoMatcher, type RequestRepoScope } from "./repo-identity.js";
 import { isUnbornBase } from "./request-context.js";
+import { UNDELIVERABLE_ISSUE_KINDS, type LedgerIssueKind } from "./ledger/types.js";
 
 export type { AccountedIssue, IssueAccounting };
 
@@ -32,7 +33,8 @@ export interface UndecidedIssue extends AccountedIssue {
 export type IssueAccountingRefusal =
   | { kind: "undecided"; issues: UndecidedIssue[] }
   | { kind: "conflicting_decision"; issue: AccountedIssue }
-  | { kind: "unkeepable"; issue: string };
+  | { kind: "unkeepable"; issue: string }
+  | { kind: "unclosable"; issue: string; issue_kind: LedgerIssueKind };
 
 export type IssueDecision = "close" | "keep_open";
 
@@ -62,7 +64,7 @@ interface IssueRow {
   title: string;
   status: string;
   worker_status: string;
-  kind: string;
+  kind: LedgerIssueKind;
   project_id: string;
 }
 
@@ -94,8 +96,6 @@ export async function branchTip(roots: readonly string[], branch: string): Promi
   }
   return null;
 }
-
-const NEVER_ACCOUNTED_KINDS = new Set(["tracker", "maintenance"]);
 
 /**
  * Account for every issue the merge of `headSha` into `baseSha` lands. Git
@@ -160,7 +160,7 @@ export async function accountLandedIssues(db: Db, input: LandedScanInput): Promi
   };
   const accountable = (id: string) => {
     const row = issue(id);
-    return Boolean(row && row.status === "open" && !NEVER_ACCOUNTED_KINDS.has(row.kind));
+    return Boolean(row && row.status === "open" && !UNDELIVERABLE_ISSUE_KINDS.has(row.kind));
   };
   const derivable = (id: string) => input.projectId !== null && accountable(id) && issue(id)!.project_id === input.projectId;
   const edges = (sql: string) => {
@@ -336,6 +336,10 @@ export async function accountLandedIssues(db: Db, input: LandedScanInput): Promi
   for (const id of input.keepsOpen.keys()) {
     if (!set.has(id)) refusals.push({ kind: "unkeepable", issue: issue(id)?.short_id || id });
   }
+  for (const id of input.closes) {
+    const row = issue(id);
+    if (row && UNDELIVERABLE_ISSUE_KINDS.has(row.kind)) refusals.push({ kind: "unclosable", issue: row.short_id || id, issue_kind: row.kind });
+  }
   if (undecided.length > 0) refusals.unshift({ kind: "undecided", issues: undecided });
   return refusals.length > 0 ? { ok: false, refusals, accounting } : { ok: true, accounting };
 }
@@ -370,6 +374,9 @@ export function describeAccountingRefusals(refusals: readonly IssueAccountingRef
       case "unkeepable":
         lines.push(`${syntax.name("keep_open", refusal.issue)} refused: only an open issue that is neither a tracker nor a maintenance issue is kept open.`);
         break;
+      case "unclosable":
+        lines.push(`${syntax.name("close", refusal.issue)} refused: ${refusal.issue} is ${refusal.issue_kind === "maintenance" ? "the project's maintenance issue" : "a tracker"}, which logs work and is never closed by a merge.`);
+        break;
     }
   }
   return lines.join("\n");
@@ -394,6 +401,8 @@ export interface LandedOpenTriage {
   with_remainder: Array<LandedOpenRow & { remainder: string; remainder_set_at: number }>;
   under_closed_parent: LandedOpenRow[];
 }
+
+const UNDELIVERABLE_KINDS_SQL = [...UNDELIVERABLE_ISSUE_KINDS].map((kind) => `'${kind}'`).join(", ");
 
 interface TriageIssueRow {
   id: string;
@@ -420,7 +429,7 @@ interface TriageUnitRow {
 export async function triageLandedOpen(db: Db, projectId: string): Promise<LandedOpenTriage> {
   const issues = db.prepare(
     `SELECT id, short_id, title, worker_status, remainder, remainder_set_at FROM ledger_issues
-      WHERE project_id = ? AND status = 'open' AND deleted_at IS NULL AND kind NOT IN ('tracker', 'maintenance')
+      WHERE project_id = ? AND status = 'open' AND deleted_at IS NULL AND kind NOT IN (${UNDELIVERABLE_KINDS_SQL})
       ORDER BY created_at, id`,
   ).all(projectId) as TriageIssueRow[];
   const units = db.prepare(

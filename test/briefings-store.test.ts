@@ -166,10 +166,11 @@ afterEach(() => {
 });
 
 describe("review document bindings", () => {
-  it("keeps a carried comment outside the current round's submission", async () => {
+  it("keeps annotations on their round and marks a round that holds unsent ones", async () => {
     const quote = "Keep the red marker.";
-    const before = `${quote}\n`;
-    const after = "Keep the blue marker.\n";
+    const later = "Then stop.";
+    const before = `${quote}\n${later}\n`;
+    const after = "Keep the blue marker.\nThen stop.\n";
     const firstVersion = recordArtifactVersion(db, { source_kind: "managed", series_key: "review-bindings",
       logical_name: "review.md", content: before }).artifact_version;
     const first = publishBriefingFromArtifactVersion(db, { profile: "mandible-briefing.v3", title: "Review",
@@ -181,18 +182,30 @@ describe("review document bindings", () => {
       answers: [], annotation_event_ids: [...annotation_event_ids, annotation_event_ids[0]],
     })).rejects.toThrowError(expect.objectContaining({ code: "stale_submission_annotations" }));
     const frozen = await submitAsOperator(first.briefing_id, firstRound, humanId, { answers: [], annotation_event_ids });
+    const unsent = applyBriefingAnnotations(db, first.briefing_id, firstRound, humanId, [{ operation: "set", kind: "comment",
+      start_offset: before.indexOf(later), end_offset: before.indexOf(later) + later.length, quote: later, body: "Why stop?" }]);
 
     const secondVersion = recordArtifactVersion(db, { source_kind: "managed", artifact_id: first.logical_artifact_id,
       logical_name: "review.md", content: after }).artifact_version;
     const second = publishBriefingFromArtifactVersion(db, { profile: "mandible-briefing.v3", title: "Review",
       briefing_key: "review-bindings", artifact_version_ref: secondVersion.id, responder_user_ids: [humanId] });
     const viewer = { actorUserId: humanId, operator: true };
+    const unsentByRound = () => Object.fromEntries(readBriefing(db, first.briefing_id, viewer)!.rounds
+      .map(round => [round.id, round.unsent_annotations]));
     const current = readBriefing(db, first.briefing_id, viewer)!.selected_round!;
     expect(current.document.comparison_base?.target).toEqual({ kind: "artifact_version", artifact_version_id: firstVersion.id });
-    expect(current.carried_annotations).toMatchObject([{ annotation_event_id: annotation_event_ids[0], quote }]);
     expect(current.annotations).toEqual([]);
+    expect(current).not.toHaveProperty("carried_annotations");
+    expect(unsentByRound()).toEqual({ [firstRound]: true, [second.round_id!]: false });
+    expect(readBriefing(db, first.briefing_id, { ...viewer, roundId: firstRound })!.selected_round!.annotations).toMatchObject([
+      { annotation_event_id: annotation_event_ids[0], quote, start_offset: 0 },
+      { annotation_event_id: unsent.annotation_event_ids[0], quote: later, start_offset: before.indexOf(later) },
+    ]);
     await expect(submitAsOperator(first.briefing_id, second.round_id!, humanId, { answers: [], annotation_event_ids }))
       .rejects.toThrowError(expect.objectContaining({ code: "stale_submission_annotations" }));
+    await submitAsOperator(first.briefing_id, firstRound, humanId, { answers: [],
+      annotation_event_ids: [...annotation_event_ids, ...unsent.annotation_event_ids], supersedes_submission_id: frozen.submission_id });
+    expect(unsentByRound()).toEqual({ [firstRound]: false, [second.round_id!]: false });
     expect(readBriefing(db, first.briefing_id, { ...viewer, roundId: firstRound, submissionId: frozen.submission_id })
       ?.selected_round?.selected_submission_overlay?.annotations)
       .toMatchObject([{ annotation_event_id: annotation_event_ids[0], quote, start_offset: 0 }]);
@@ -1172,9 +1185,7 @@ Review note prompt.
       { id: corrected.submission_id, round_id: first.round_id, round_ordinal: 1, annotation_count: 1 },
       { id: submission.submission_id, round_id: first.round_id, round_ordinal: 1, annotation_count: 1 },
     ]);
-    expect(current.selected_round.carried_annotations).toMatchObject([
-      { annotation_event_id: annotations.annotation_event_ids[0], source_round_id: first.round_id, source_round_ordinal: 1 },
-    ]);
+    expect(current.selected_round.annotations).toEqual([]);
     expect(db.prepare("SELECT COUNT(*) AS n FROM briefing_response_events WHERE operation = 'set'").get()).toEqual({ n: 2 });
     expect(db.prepare("SELECT COUNT(*) AS n FROM briefing_submissions").get()).toEqual({ n: 2 });
     expect(item.id).toBeTruthy();

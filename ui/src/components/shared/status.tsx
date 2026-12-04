@@ -128,6 +128,10 @@ export const STATES = {
     open: state('Awaiting review', 'waiting', 'stateWaiting'),
     submitted: state('Submitted', 'success', 'stateDone'),
   } satisfies StatusTable<BriefingRoundProjection['state']>,
+  briefingAnnotations: {
+    unsent: state('Unsubmitted annotations', 'warning', 'stateUnsent'),
+    unsentPrior: state('Unsubmitted annotations on prior versions', 'warning', 'stateUnsent'),
+  },
 } as const;
 
 /** A table entry under a more specific label, such as the step it describes. */

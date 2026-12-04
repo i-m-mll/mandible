@@ -17,7 +17,7 @@ import {
 import type { ArtifactRecord } from "../types.js";
 import type { ConversationExternalNavigation, SessionSummary } from "../contracts.js";
 import { mapWorkUnitRow, workUnitLiveness } from "../work-unit-utils.js";
-import { summarizeSessionKey } from "../session-summary.js";
+import { compareSessionsByLiveness, summarizeSessionKey } from "../session-summary.js";
 import { workUnitHolderKeys } from "../work-unit-holders.js";
 import { projectConversationExternalNavigation, type ExternalNavigationConversation } from "../conversation-external-navigation.js";
 import { parseAuthoredReferences } from "./authored-references.js";
@@ -1017,8 +1017,7 @@ function listWorkUnitsWithHolders(
     owner: attributionResolver.user(summary.process?.owner_user_id ?? null),
     has_conversation: summary.conversation_id !== null,
   }));
-  const activity = (session: SessionSummary) => session.last_activity ?? session.started_at ?? "";
-  sessions.sort((a, b) => Number(b.liveness === "live") - Number(a.liveness === "live") || activity(b).localeCompare(activity(a)));
+  sessions.sort(compareSessionsByLiveness);
   return { workUnits, sessions };
 }
 

@@ -43,7 +43,7 @@ function agentDuration(child: SessionDescendant): string | null {
   return formatSpan(Math.floor((end - start) / 1000));
 }
 
-/** Descendants in tree order: each child directly after its parent, siblings in listed order. */
+/** Descendants in tree order: each child directly after its parent, siblings in the served (liveness) order. */
 function treeOrder(children: readonly SessionDescendant[]): SessionDescendant[] {
   const ids = new Set(children.map((child) => child.id));
   const byParent = new Map<string, SessionDescendant[]>();

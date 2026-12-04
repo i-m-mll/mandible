@@ -39,15 +39,18 @@ export const LEDGER_ISSUE_KINDS = [
   "experiment",
   "tracker",
   "umbrella",
+  "annotation",
   "unknown",
 ] as const;
 export type LedgerIssueKind = (typeof LEDGER_ISSUE_KINDS)[number];
 
-/** Kinds permitted for newly created agent-owned issues. */
+/** Kinds that log ongoing work rather than deliver it: a merge never accounts for, keeps open or closes them. */
+export const UNDELIVERABLE_ISSUE_KINDS: ReadonlySet<LedgerIssueKind> = new Set(["tracker", "maintenance"]);
+
+/** Kinds an agent chooses for a new issue; a project's one maintenance issue is created by Mandible. */
 export const LEDGER_CONCRETE_ISSUE_KINDS = [
   "bug",
   "feature",
-  "maintenance",
   "experiment",
   "tracker",
   "umbrella",

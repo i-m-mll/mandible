@@ -26,7 +26,7 @@ import { briefingIdsForBundles, enforceActivePlacement, type PlacementOverride }
 import { resolveId } from "../entity-refs.js";
 import { hydrateTrackedBriefingDocuments, trackedBriefingReader, type StoredTrackedBriefingDocument } from "./tracked-briefing-files.js";
 import { trackedBriefingProposals } from "./tracked-briefing-reviews.js";
-import { reviewRoundsWithUnsentComments } from "./review-store.js";
+import { reviewRoundsWithUnsentAnnotations } from "./review-store.js";
 
 export function resolveGroupId(db: Db, groupRef: string): string {
   const trimmed = groupRef.trim();
@@ -440,7 +440,7 @@ export function readBriefingGroup(db: Db, groupRef: string, viewer: BriefingBund
   }));
   const displayedBriefings = [...visibleBase, ...visibleProposals.flatMap(update => update.snapshot)];
   const draftRounds = viewer.humanReviewOperator
-    ? reviewRoundsWithUnsentComments(db, [...new Set(displayedBriefings.flatMap(row => row.round_id ?? []))], viewer.userId)
+    ? reviewRoundsWithUnsentAnnotations(db, [...new Set(displayedBriefings.flatMap(row => row.round_id ?? []))], viewer.userId, "comment")
     : new Set<string>();
   return {
     ...projection,

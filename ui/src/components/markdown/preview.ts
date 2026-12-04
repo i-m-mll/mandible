@@ -1,7 +1,7 @@
 import type { SyntaxNode } from '@lezer/common';
 import { syntaxTree } from '@codemirror/language';
-import { Facet, StateEffect, StateField, type EditorState, type Range, type Transaction } from '@codemirror/state';
-import { Decoration, EditorView, WidgetType, type DecorationSet } from '@codemirror/view';
+import { Facet, RangeSet, StateEffect, StateField, type EditorState, type Range, type Transaction } from '@codemirror/state';
+import { BlockWrapper, Decoration, EditorView, WidgetType, type DecorationSet } from '@codemirror/view';
 import katex from 'katex';
 import { maskAuthoredReferenceColons } from '../../../../src/ledger/authored-references.js';
 import { leadingMarkdownFrontmatter, type MarkdownFrontmatter } from '../../../../src/markdown-frontmatter';
@@ -245,7 +245,11 @@ export const spaceFrameNavigation = EditorView.atomicRanges.of(view => {
   return Decoration.set(ranges, true);
 });
 
-function previewDecorations(state: EditorState, focused: boolean, tree = syntaxTree(state)): DecorationSet {
+// A code block's lines sit in one wrapper whose padding spaces the block from its
+// neighbours; CodeMirror records a wrapper's padding, but not a line's margins.
+const codeBlock = BlockWrapper.create({ tagName: 'div', attributes: { class: 'markdown-document__code-block' } });
+
+function previewDecorations(state: EditorState, focused: boolean, tree = syntaxTree(state), wrappers: Range<BlockWrapper>[] = []): DecorationSet {
   const marks: Range<Decoration>[] = [];
   const { directives, frontmatter } = state.field(specials);
   let directiveIndex = 0;
@@ -402,6 +406,7 @@ function previewDecorations(state: EditorState, focused: boolean, tree = syntaxT
             const fence = fenceLines.has(number) ? ' markdown-document__code-fence' : '';
             lineMark(state.doc.line(number).from, `markdown-document__code hljs${edges}${fence}`);
           }
+          wrappers.push(codeBlock.range(state.doc.line(first).from, state.doc.line(last).to));
           if (opening) hide({ from: opening.from, to: state.doc.lineAt(opening.to).to });
           if (closing) hide(closing);
           return false;
@@ -514,8 +519,16 @@ class BulletWidget extends WidgetType {
 }
 
 const setFocus = StateEffect.define<boolean>();
-const liveMarkdown = StateField.define<{ focused: boolean; decorations: DecorationSet }>({
-  create: (state) => ({ focused: false, decorations: previewDecorations(state, false) }),
+type LivePreview = { focused: boolean; decorations: DecorationSet; wrappers: RangeSet<BlockWrapper> };
+
+function livePreview(state: EditorState, focused: boolean): LivePreview {
+  const wrappers: Range<BlockWrapper>[] = [];
+  const decorations = previewDecorations(state, focused, syntaxTree(state), wrappers);
+  return { focused, decorations, wrappers: BlockWrapper.set(wrappers, true) };
+}
+
+const liveMarkdown = StateField.define<LivePreview>({
+  create: (state) => livePreview(state, false),
   update(previous, transaction) {
     const { startState, state } = transaction;
     const focused = transaction.effects.find((effect) => effect.is(setFocus))?.value ?? previous.focused;
@@ -523,9 +536,12 @@ const liveMarkdown = StateField.define<{ focused: boolean; decorations: Decorati
       || syntaxTree(state) !== syntaxTree(startState) || focused !== previous.focused
       || state.facet(markdownDirectives) !== startState.facet(markdownDirectives)
       || state.facet(markdownPreviewPolicy) !== startState.facet(markdownPreviewPolicy)
-      ? { focused, decorations: previewDecorations(state, focused) } : previous;
+      ? livePreview(state, focused) : previous;
   },
-  provide: (field) => EditorView.decorations.from(field, (state) => state.decorations),
+  provide: (field) => [
+    EditorView.decorations.from(field, (state) => state.decorations),
+    EditorView.blockWrappers.from(field, (state) => state.wrappers),
+  ],
 });
 
 export const markdownPreview = [

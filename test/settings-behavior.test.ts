@@ -138,7 +138,7 @@ describe('SettingsView', () => {
 
     const chatLimit = screen.getByRole('spinbutton', { name: 'Rows per group' }) as HTMLInputElement;
     expect(chatLimit.value).toBe('5');
-    fireEvent.input(chatLimit, { target: { value: '6' } });
+    fireEvent.change(chatLimit, { target: { value: '6' } });
     await waitFor(() => expect(onSave).toHaveBeenCalledWith('sidebar.group_limit', '6'));
   });
 

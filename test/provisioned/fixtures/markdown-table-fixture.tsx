@@ -16,7 +16,9 @@ const source = [
   `![wide](${image})`,
 ].join('\n');
 
-const root = document.getElementById('root')!;
-root.style.width = '320px';
+const pane = document.getElementById('root')!;
+Object.assign(pane.style, { height: '400px', overflowY: 'auto' });
+const root = pane.appendChild(document.createElement('div'));
+Object.assign(root.style, { width: '320px', paddingBottom: '2000px' });
 root.className = 'rendered-markdown';
 root.innerHTML = renderMarkdown(source);

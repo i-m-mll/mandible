@@ -537,6 +537,7 @@ overflow-fade {
   max-height: none;
   overflow-x: auto;
   overflow-y: hidden;
+  overscroll-behavior-y: auto;
   scrollbar-width: none;
 }
 

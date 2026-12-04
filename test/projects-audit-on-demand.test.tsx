@@ -36,7 +36,7 @@ beforeEach(async () => {
     if (url.pathname === '/api/repos/scan' && init.method === 'POST') scans += 1;
     if (url.pathname.endsWith('/audit')) {
       reads.push(`audit${url.search}`);
-      return json({ repo: {}, maintenance_issue_ref: null, maintenance_issue_note: '', worktree_inventory_known: true, entries: [] });
+      return json({ repo: {}, worktree_inventory_known: true, entries: [] });
     }
     if (url.pathname === '/api/repos') return json([repo]);
     if (url.pathname === '/api/repos/links') return json([]);

@@ -47,6 +47,7 @@ import {
   type EntityQueryModel,
 } from '../query/entity-filter';
 import { EntityFilterMenu, entityFilterCount, useEntityQuery } from '../components/shared/EntityFilterMenu';
+import { normalizeEditedFilter } from '../hooks/useEditedFilter';
 
 // --- Types ---
 
@@ -319,18 +320,17 @@ function normalizeIssueDefaultFilter(value: string | null | undefined): { filter
 
 function normalizeIssuesViewState(value: unknown, defaults: Readonly<IssuesViewState>): IssuesViewState {
   const stored = value && typeof value === 'object' ? value as Partial<IssuesViewState> : {};
-  const editedFilter = stored.filterEdited === true && typeof stored.filter === 'string' ? stored.filter : null;
+  const edited = normalizeEditedFilter(value, defaults);
   const legacyRepoFilter = typeof (stored as Partial<IssuesViewState> & { repoFilter?: unknown }).repoFilter === 'string'
     ? (stored as Partial<IssuesViewState> & { repoFilter: string }).repoFilter.trim()
     : '';
-  const storedFilter = editedFilter ?? defaults.filter;
-  const migrated = migrateIssueFilter(storedFilter);
+  const migrated = migrateIssueFilter(edited.filter);
   const filter = legacyRepoFilter && !migrated.filter.toLowerCase().includes(legacyRepoFilter.toLowerCase())
     ? `${migrated.filter} ${legacyRepoFilter}`.trim()
     : migrated.filter;
   return {
     filter,
-    filterEdited: editedFilter !== null || Boolean(legacyRepoFilter),
+    filterEdited: edited.filterEdited || Boolean(legacyRepoFilter),
     filterNotice: migrated.notice,
     parentFilter: stored.parentFilter === null || typeof stored.parentFilter === 'string'
       ? stored.parentFilter

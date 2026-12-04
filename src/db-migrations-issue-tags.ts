@@ -3,10 +3,10 @@ import type { Migration } from "./db-migrations.js";
 import { normalizeTagSpelling, parseTag } from "./tags/tag.js";
 
 /**
- * The v281 migration of issue 0887119, which moved issue labels into the tag
+ * The v283 migration of issue 0887119, which moved issue labels into the tag
  * store. It names the retired `ledger_labels` table, `label.updated` event and
  * `label_add`/`label_rm` request actions, and is deleted when the schema floor
- * passes v281.
+ * passes v283.
  */
 
 const REQUEST_ACTIONS = "CREATE TABLE request_actions (\n        id TEXT PRIMARY KEY,\n        request_id TEXT NOT NULL REFERENCES requests(id) ON DELETE CASCADE,\n        ordinal INTEGER NOT NULL,\n        kind TEXT NOT NULL CHECK(kind IN ('comment_add','issue_close','issue_keep_open','worker_status_set','tag_add','tag_rm','checkpoint_add','link_add','briefing_group_promote','preview_teardown')),\n        target_issue_ref TEXT NOT NULL,\n        payload TEXT NOT NULL,\n        state TEXT NOT NULL DEFAULT 'staged' CHECK(state IN ('staged','applied','failed','vetoed','skipped_stale','skipped_held')),\n        target_digest TEXT,\n        staged_at INTEGER NOT NULL,\n        updated_at INTEGER NOT NULL,\n        applied_at INTEGER,\n        outcome_detail TEXT,\n        replacement_action_id TEXT REFERENCES request_actions(id) ON DELETE RESTRICT,\n        request_origin_json TEXT\n    CHECK(request_origin_json IS NULL OR (json_valid(request_origin_json) AND json_type(request_origin_json) = 'object'))\n      )";
@@ -115,14 +115,14 @@ function moveLabelsToTags(db: Db): void {
  */
 function refuseSnapshottedLabelActions(db: Db): void {
   const rows = db.prepare(
-    `SELECT DISTINCT a.request_id FROM request_actions__v280 a
+    `SELECT DISTINCT a.request_id FROM request_actions__v282 a
       WHERE a.kind IN ('label_add', 'label_rm')
         AND EXISTS (SELECT 1 FROM request_lifecycle_events e WHERE e.request_id = a.request_id)
       ORDER BY a.request_id`,
   ).all() as Array<{ request_id: string }>;
   if (rows.length === 0) return;
   throw new Error(
-    `Migration v281 (issue labels to tags) refused: requests ${rows.map((row) => row.request_id.slice(0, 7)).join(", ")} `
+    `Migration v283 (issue labels to tags) refused: requests ${rows.map((row) => row.request_id.slice(0, 7)).join(", ")} `
     + "record label_add/label_rm actions that their lifecycle snapshot digests cover, and rewriting them to tag actions "
     + "would break those digests. Nothing was migrated.",
   );
@@ -130,23 +130,23 @@ function refuseSnapshottedLabelActions(db: Db): void {
 
 export const ISSUE_TAG_MIGRATIONS: readonly Migration[] = [
   {
-    version: 281,
+    version: 283,
     name: "issue_labels_to_tags",
     backup: "issue-labels-to-tags",
     requires_foreign_keys_off: true,
     statements: [
       "DROP INDEX idx_ledger_events_issue_label",
-      "ALTER TABLE request_actions RENAME TO request_actions__v280",
+      "ALTER TABLE request_actions RENAME TO request_actions__v282",
       REQUEST_ACTIONS,
       `INSERT INTO request_actions (rowid, ${REQUEST_ACTION_COLUMNS.join(", ")})
        SELECT rowid, ${REQUEST_ACTION_COLUMNS.map((column) => column === "kind"
          ? "CASE kind WHEN 'label_add' THEN 'tag_add' WHEN 'label_rm' THEN 'tag_rm' ELSE kind END"
          : column).join(", ")}
-         FROM request_actions__v280`,
+         FROM request_actions__v282`,
     ],
     apply(db) {
       refuseSnapshottedLabelActions(db);
-      db.exec("DROP TABLE request_actions__v280");
+      db.exec("DROP TABLE request_actions__v282");
       db.exec("CREATE INDEX idx_request_actions_request_ordinal\n        ON request_actions(request_id, ordinal)");
       db.exec("CREATE INDEX idx_request_actions_state\n        ON request_actions(state, request_id)");
       moveLabelsToTags(db);

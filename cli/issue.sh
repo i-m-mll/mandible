@@ -42,10 +42,10 @@ RELATIONSHIP_TYPES=(
 )
 ACCEPTED_RELATIONSHIP_TYPES="parent_child, blocks, duplicate_of, related, references, fixed_by, caused_by, implements, tests"
 
-ISSUE_KINDS=(bug feature umbrella maintenance experiment tracker unknown)
-CREATABLE_ISSUE_KINDS=(bug feature umbrella maintenance experiment tracker)
-ACCEPTED_ISSUE_KINDS="bug, feature, umbrella, maintenance, experiment, tracker, unknown"
-ACCEPTED_CREATION_KINDS="bug, feature, umbrella, maintenance, experiment, tracker"
+ISSUE_KINDS=(bug feature umbrella maintenance experiment tracker annotation unknown)
+CREATABLE_ISSUE_KINDS=(bug feature umbrella experiment tracker)
+ACCEPTED_ISSUE_KINDS="bug, feature, umbrella, maintenance, experiment, tracker, annotation, unknown"
+ACCEPTED_CREATION_KINDS="bug, feature, umbrella, experiment, tracker"
 ISSUE_PRIORITIES=(low normal high urgent)
 ACCEPTED_ISSUE_PRIORITIES="low, normal, high, urgent"
 ISSUE_CLOSE_RESOLUTIONS=(delivered duplicate wontfix)
@@ -1167,6 +1167,29 @@ cmd_new() {
   printf '%s\n' "$response" | jq '.tag_writes' | mandible_tag_report
 }
 
+cmd_maintenance() {
+  local project_ref="" json=0 binding
+  binding=$(mandible_bind_arguments "issue.maintenance" '{"project_ref":{"option":"project"},"json":{"option":"json","constant":"1"}}' "$@") || return $?
+  eval "$binding"
+
+  require_tools
+  local root repo payload response status tmp_response
+  root=$(repo_root)
+  repo="${project_ref:-$(basename "$root")}"
+  payload=$(jq -n --arg root "$root" --arg project "$project_ref" \
+    '{root:$root} + (if $project == "" then {} else {project:$project} end)')
+  tmp_response=$(mktemp)
+  status=$(api_send_capture POST "/api/issues/$(urlencode "$repo")/maintenance" "$payload" "$tmp_response")
+  response=$(cat "$tmp_response")
+  rm -f "$tmp_response"
+  [[ "$status" =~ ^2 ]] || die_api_status "Failed to resolve the maintenance issue" "$status" "$response"
+  if (( json )); then
+    printf '%s\n' "$response" | jq .
+    return
+  fi
+  printf '%s\n' "$response" | jq -r '.display_id // .id'
+}
+
 cmd_list() {
   local status="open"
   local repo=""
@@ -1868,6 +1891,7 @@ shift
 
 case "$subcmd" in
   new)     cmd_new "$@" ;;
+  maintenance) cmd_maintenance "$@" ;;
   list)    cmd_list "$@" ;;
   show)    cmd_show "$@" ;;
   title)   mandible_issue_title "$@" ;;

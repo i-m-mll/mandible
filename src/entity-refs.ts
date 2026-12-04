@@ -5,6 +5,7 @@ import { getOperatorId } from "./users/store.js";
 import { tableExists } from "./db-introspection.js";
 import { resolveOperationalIssueRef } from "./ledger/operational-links.js";
 import { resolveSessionAlias, sessionLinkKey, type SessionAliasResolution } from "./session-liveness.js";
+import { stripTypedRefKind, type TypedRefKind } from "./typed-refs.js";
 
 /**
  * Entity references.
@@ -45,9 +46,11 @@ interface IdKindSpec {
   /** A predicate on every source table, over one user id, naming the rows that user may read. */
   readonly readableBy?: string;
   readonly minPrefix?: number;
+  /** The kind a typed reference (`<kind>:<id>`) to it names; a ref may carry it. */
+  readonly typed?: TypedRefKind;
 }
 
-const byId = (table: string): IdKindSpec => ({ sources: [{ table, column: "id" }] });
+const byId = (table: string, typed?: TypedRefKind): IdKindSpec => ({ sources: [{ table, column: "id" }], typed });
 
 const ID_KINDS = {
   artifact: {
@@ -68,7 +71,7 @@ const ID_KINDS = {
     sources: [{ table: "artifact_version", column: "id", spell: (key) => `artifact-version:${key}` }],
     minPrefix: 7,
   },
-  request: byId("requests"),
+  request: byId("requests", "request"),
   request_action: byId("request_actions"),
   binding: { ...byId("user_bindings"), readableBy: "user_id = ?" },
   body_revision: byId("ledger_body_revisions"),
@@ -79,10 +82,11 @@ const ID_KINDS = {
       { table: "briefings", column: "id", spell: (key) => `briefing:${key}` },
     ],
     readableBy: "id IN (SELECT briefing_id FROM briefing_members WHERE user_id = ?)",
+    typed: "briefing",
   },
   briefing_bundle: byId("briefing_bundles"),
-  briefing_group: byId("briefing_groups"),
-  briefing_round: byId("briefing_rounds"),
+  briefing_group: byId("briefing_groups", "briefing-group"),
+  briefing_round: byId("briefing_rounds", "briefing-round"),
   checkpoint: byId("ledger_issue_checkpoints"),
   comment: byId("ledger_comments"),
   credential: { ...byId("user_credentials"), readableBy: "user_id = ?" },
@@ -94,8 +98,9 @@ const ID_KINDS = {
       { table: "ledger_issue_aliases", column: "alias", yields: "issue_id" },
     ],
     scope: "project_id",
+    typed: "issue",
   },
-  reminder: byId("managed_tasks"),
+  reminder: byId("managed_tasks", "reminder"),
   review_submission: byId("briefing_submissions"),
   reminder_occurrence: byId("managed_task_occurrences"),
   session_row: byId("sessions"),
@@ -105,7 +110,7 @@ const ID_KINDS = {
   space_item: byId("space_items"),
   space_occurrence: byId("space_occurrences"),
   trash_entry: byId("trash_entries"),
-  work_unit: byId("work_units"),
+  work_unit: byId("work_units", "work-unit"),
 } as const satisfies Record<string, IdKindSpec>;
 
 export type IdKind = keyof typeof ID_KINDS;
@@ -201,14 +206,13 @@ export function resolveIds(
   if (options.scope !== undefined && spec.scope) filters.push([`${spec.scope} = ?`, options.scope]);
   if (options.reader !== undefined && spec.readableBy) filters.push([spec.readableBy, options.reader]);
   const keys = [...new Set(refs.map((ref) => ref.trim()))];
-  const resolved = new Map<string, RefResolution>(keys.map((key) => [key, NOT_FOUND]));
-  const nonEmpty = keys.filter(Boolean);
+  const bare = (key: string) => spec.typed ? stripTypedRefKind(spec.typed, key) : key;
+  const bareKeys = [...new Set(keys.map(bare))].filter(Boolean);
   const limit = options.allMatches ? null : MATCH_SAMPLE;
-  const exact = kindMatches(db, spec, nonEmpty, false, filters, limit);
-  for (const [key, ids] of exact) resolved.set(key, decide(ids, limit));
-  const prefixKeys = nonEmpty.filter((key) => !exact.has(key) && key.length >= (spec.minPrefix ?? MIN_PREFIX_LENGTH));
-  for (const [key, ids] of kindMatches(db, spec, prefixKeys, true, filters, limit)) resolved.set(key, decide(ids, limit));
-  return resolved;
+  const exact = kindMatches(db, spec, bareKeys, false, filters, limit);
+  const prefixKeys = bareKeys.filter((key) => !exact.has(key) && key.length >= (spec.minPrefix ?? MIN_PREFIX_LENGTH));
+  const found = new Map([...exact, ...kindMatches(db, spec, prefixKeys, true, filters, limit)]);
+  return new Map(keys.map((key) => [key, decide(found.get(bare(key)), limit)]));
 }
 
 /** The reader a lookup is bounded by: none for the operator, else the caller (or nobody). */
@@ -316,7 +320,7 @@ function sessionPrefixCandidates(db: Db, ref: string): { candidates: string[]; t
 }
 
 export function resolveSessionRef(db: Db, rawRef: string): SessionRefResolution {
-  const ref = rawRef.trim();
+  const ref = stripTypedRefKind("session", rawRef);
   const exact = resolveSessionAlias(db, ref);
   if (exact) return { status: "resolved", resolution: exact };
   if (ref.length < SESSION_REF_MIN_PREFIX_LENGTH || FULL_UUID_RE.test(ref)) return { status: "not_found" };
@@ -339,7 +343,7 @@ function sessionAliasRecorded(db: Db, alias: string): boolean {
 
 /** A session alias, completed to the full alias its prefix names. */
 function resolveSessionAliasRef(db: Db, ref: string): RefResolution {
-  const trimmed = ref.trim();
+  const trimmed = stripTypedRefKind("session", ref);
   if (sessionAliasRecorded(db, trimmed) && resolveSessionAlias(db, trimmed)) return { ok: true, id: trimmed };
   const resolved = resolveSessionRef(db, trimmed);
   if (resolved.status === "resolved") return { ok: true, id: resolved.resolution.supplied_id };

@@ -2,7 +2,8 @@
 
 ```
 ## ISSUE
-mandible issue new -t <title> -m <body> --kind bug|feature|umbrella|maintenance|experiment|tracker [--priority low|normal|high|urgent] [--tag <tag>]...
+mandible issue new -t <title> -m <body> --kind bug|feature|umbrella|experiment|tracker [--priority low|normal|high|urgent] [--tag <tag>]...
+mandible issue maintenance [--project <ref>] [--json]           # the project's one maintenance issue, created on first use
 mandible issue list [--status open|closed|all] [--repo R]  # NO --json, NO --limit
 mandible issue show <id>                                      # NO --json
 mandible issue title <id> [--set <title>] [--json] [--graceful]
@@ -37,7 +38,7 @@ mandible issue work-notes show <ref> [--json]
 mandible issue work-notes edit <ref> -m <text> [--base-revision <rev>]
 mandible issue work-notes clear <ref> [--base-revision <rev>]
 mandible issue work-notes history <ref> [--json] [--with-body]
-mandible issue kind set <ref> bug|feature|umbrella|maintenance|experiment|tracker|unknown
+mandible issue kind set <ref> bug|feature|umbrella|experiment|tracker|unknown
 mandible issue priority set <ref> low|normal|high|urgent
 mandible issue remainder set <ref> <text>
 mandible issue remainder clear <ref>
