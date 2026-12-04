@@ -147,6 +147,25 @@ describe('RequestQueueView daemon readiness gate', () => {
     fireEvent.click(approve);
     expect(onApprove).toHaveBeenCalledOnce();
   });
+  it('reruns failed acceptance from the request footer and refreshes the request', async () => {
+    const posted: string[] = [];
+    vi.stubGlobal('fetch', vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
+      const path = new URL(String(input), 'http://localhost').pathname;
+      if (init?.method !== 'POST' || !path.endsWith('/candidate-acceptance')) return Promise.reject(new Error('no network in test'));
+      posted.push(path);
+      return Promise.resolve(new Response('{}', { status: 202, headers: { 'content-type': 'application/json' } }));
+    }));
+    const refresh = vi.fn(() => Promise.resolve());
+    const acceptance = { reason: 'package build failed', warnings: [], phases: [], started_at: 1, finished_at: 2 };
+    const props = { outputs: {}, historyQueue: [], selectedRequestId: 'req-1', daemonReady: true, instance: requestMainInstance,
+      onApprove: vi.fn(), onRefreshRequestProjection: refresh };
+    const view = render(<RequestQueueView {...props} queue={[{ ...pendingRequest, candidate_acceptance: { ...acceptance, state: 'failed' } }]} />);
+    fireEvent.click(screen.getByRole('button', { name: 'Rerun acceptance' }));
+    await waitFor(() => expect(refresh).toHaveBeenCalledOnce());
+    expect(posted).toEqual(['/api/requests/req-1/candidate-acceptance']);
+    view.rerender(<RequestQueueView {...props} queue={[{ ...pendingRequest, candidate_acceptance: { ...acceptance, state: 'running', finished_at: null } }]} />);
+    expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Rerun acceptance' }).disabled).toBe(true);
+  });
   it('advances a running phase and the run total each second without a new projection', async () => {
     vi.useFakeTimers();
     vi.setSystemTime(100_000);
