@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest';
 import { ownedDesktopRoute } from '../scripts/desktop-route.mjs';
 import { PRODUCTION_ORIGIN } from '../src/canonical-origin';
 
-const predecessor = { pid: 41, imageInode: 658, startedAt: 'Sun Nov 22 16:00:00 2026 GMT' };
+const predecessor = { pid: 41, imageInode: 658, startedAt: 'Sun Nov 22 16:00:00 2026', startInstant: '2026-11-22T16:00:00.000Z' };
 const record = {
   schema: 'mandible-desktop-route@1',
   pid: 41,
@@ -20,7 +20,7 @@ describe('desktop handover route', () => {
   it('disregards observations from a different process or mapped image', () => {
     expect(ownedDesktopRoute(record, [{ ...predecessor, pid: 42 }])).toBeNull();
     expect(ownedDesktopRoute(record, [{ ...predecessor, imageInode: 659 }])).toBeNull();
-    expect(ownedDesktopRoute(record, [{ ...predecessor, startedAt: 'Sun Nov 22 16:00:01 2026 GMT' }])).toBeNull();
+    expect(ownedDesktopRoute(record, [{ ...predecessor, startInstant: '2026-11-22T16:00:01.000Z' }])).toBeNull();
     expect(ownedDesktopRoute(null, [predecessor])).toBeNull();
   });
 

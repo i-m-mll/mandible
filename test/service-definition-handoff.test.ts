@@ -6,6 +6,11 @@ import { createHash } from 'node:crypto';
 import { afterEach, expect, it, vi } from 'vitest';
 import { serviceInstallationContext, type ServiceDefinition } from '../scripts/service-definitions.mjs';
 import { PRODUCTION_ORIGIN } from '../scripts/canonical-origin.mjs';
+import { answerProcessStarts } from './helpers/process-starts.js';
+
+const OLD_START = 'Mon Nov 30 10:00:00 2026';
+const BRIDGE_START = 'Mon Nov 30 10:05:00 2026';
+const LAUNCH_START = 'Mon Nov 30 10:10:00 2026';
 
 let scratch: string;
 afterEach(() => { vi.doUnmock('node:child_process'); vi.doUnmock('../scripts/build-revision.mjs'); vi.unstubAllEnvs(); vi.resetModules(); if (scratch) fs.rmSync(scratch, { recursive: true, force: true }); });
@@ -34,8 +39,8 @@ it.each(['bio.mll.mandible', 'bio.mll.mandible.fixture.private'])('qualifies exp
       const bytes = fs.readFileSync(args.at(-1)!, 'utf8');
       return { status: 0, stdout: args.includes('-extract') ? bytes.match(/<string>([^<]+)<\/string>/)![1] : bytes, stderr: '' };
     }
-    if (binary === '/bin/ps') return { status: 0, stdout: args.at(-1) === 'lstart=' ? 'launch-start'
-      : args[args.indexOf('-p') + 1] === '52' ? gatewayExecutable ?? executable : executable, stderr: '' };
+    if (binary === '/bin/ps') return answerProcessStarts(args, new Map([[42, LAUNCH_START], [52, LAUNCH_START]]))
+      ?? { status: 0, stdout: args[args.indexOf('-p') + 1] === '52' ? gatewayExecutable ?? executable : executable, stderr: '' };
     if (binary === '/bin/launchctl') {
       launchctlOperations.push(args[0]);
       const service = args[1].endsWith(context.backendLabel) ? 'backend' : 'gateway';
@@ -117,8 +122,12 @@ async function fixture({ absentGateway = false, stoppedBackend = false } = {}) {
     const result = (stdout = '', status = 0, stderr = '') => ({ status, stdout, stderr });
     if (binary === '/usr/bin/plutil') return result(fs.readFileSync(args.at(-1)!, 'utf8'));
     if (binary === '/usr/sbin/lsof') return result(`n${backend.StandardErrorPath}\n`);
-    if (binary === '/bin/ps') return result(args.includes('comm=') && nativeStartingGateway ? 'xpcproxy'
-      : args[1] === '41' ? oldAlive ? 'old-start' : '' : [...jobs.values()].some(job => String(job.pid) === args[1]) ? 'bridge-start' : '');
+    if (binary === '/bin/ps') {
+      if (args.includes('comm=') && nativeStartingGateway) return result('xpcproxy');
+      const starts = new Map([...jobs.values()].filter(job => job.pid !== 41).map(job => [job.pid, BRIDGE_START]));
+      if (oldAlive) starts.set(41, OLD_START);
+      return answerProcessStarts(args, starts) ?? result('');
+    }
     if (binary !== '/bin/launchctl') throw new Error(`Unexpected external command ${binary}`);
     const label = args[1].slice(args[1].lastIndexOf('/') + 1);
     if (args[0] === 'print') {
@@ -150,7 +159,7 @@ async function fixture({ absentGateway = false, stoppedBackend = false } = {}) {
   fs.writeFileSync(journal, JSON.stringify({ bindingDigest: 'fixture', binding }));
   fs.writeFileSync(path.join(context.runtimeDir, 'handoff-active.json'), JSON.stringify({ bindingDigest: 'fixture', journal }));
   vi.stubEnv('MANDIBLE_RUNTIME_HANDOFF_JOURNAL', journal);
-  const drain = () => { oldAlive = false; jobs.set(backend.Label, { record: backend, pid: 42 }); fs.writeFileSync(path.join(dir, 'bridge-process.json'), JSON.stringify({ pid: 42, startedAt: 'bridge-start' })); };
+  const drain = () => { oldAlive = false; jobs.set(backend.Label, { record: backend, pid: 42 }); fs.writeFileSync(path.join(dir, 'bridge-process.json'), JSON.stringify({ pid: 42, startedAt: BRIDGE_START })); };
   return { controller, binding, backend, gateway, jobs, files, drain, bootouts, context, makeGatewayStarting: () => { nativeStartingGateway = true; } };
 }
 
@@ -158,7 +167,7 @@ it('checks every bound role for absence before inspecting the remaining service 
   const { controller, binding, backend, jobs, makeGatewayStarting } = await fixture();
   jobs.delete(backend.Label);
   makeGatewayStarting();
-  expect(() => controller.inspectHandoffEvidence(binding, { backend: { pid: 41, startedAt: 'old-start', runs: 1 } }))
+  expect(() => controller.inspectHandoffEvidence(binding, { backend: { pid: 41, startedAt: OLD_START, runs: 1 } }))
     .toThrowError(expect.objectContaining({ code: 'process_changed' }));
 });
 
@@ -168,7 +177,7 @@ it('qualifies a live owned process despite historical exit status and refuses it
   fs.writeFileSync(backend.StandardErrorPath, '');
   jobs.get(backend.Label)!.lastExit = '0';
   const evidence = controller.inspectHandoffEvidence(binding);
-  expect(evidence.processes.backend).toMatchObject({ pid: 41, startedAt: 'old-start', runs: 1 });
+  expect(evidence.processes.backend).toMatchObject({ pid: 41, startedAt: OLD_START, runs: 1 });
   jobs.set(backend.Label, { record: backend, pid: 42, lastExit: '0' });
   expect(() => controller.inspectHandoffEvidence(binding, evidence.processes)).toThrowError(expect.objectContaining({ code: 'process_changed' }));
   jobs.delete(backend.Label);
@@ -182,7 +191,7 @@ it('returns strictly qualified process evidence when health remains pending', as
   await expect(controller.verifyHandoffDefinitions(binding, { awaitReady: true, until: 0,
     inspect: async () => ({ status: { dashboard_ready: false, state: 'starting' }, main: { backend_generation: binding.mergeCommit },
       backendJob: { loaded: true, pid: 41, runs: 1 }, gatewayJob: { loaded: true, pid: 51, runs: 1 } }),
-  })).rejects.toMatchObject({ outcome: 'pending', evidence: { processes: { backend: { pid: 41, startedAt: 'old-start' }, gateway: { pid: 51, startedAt: 'bridge-start' } } } });
+  })).rejects.toMatchObject({ outcome: 'pending', evidence: { processes: { backend: { pid: 41, startedAt: OLD_START }, gateway: { pid: 51, startedAt: BRIDGE_START } } } });
 });
 
 it('retains the first qualified process observation across readiness', async () => {

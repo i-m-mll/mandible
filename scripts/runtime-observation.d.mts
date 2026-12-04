@@ -14,7 +14,7 @@ export function runtimeNow(): number;
 export function runtimeDeadline(until?: number): number;
 export function runtimeObservationTimeout(until?: number): number;
 export function runRuntimeCommand(binary: string, args: string[], options?: Record<string, unknown> & { until?: number }): { status: number; stdout: string; stderr: string };
-export interface RuntimeProcessIdentity { pid: number; startedAt: string | null; runs: number }
+export interface RuntimeProcessIdentity { pid: number; startedAt: string | null; startInstant?: string | null; runs: number }
 export interface RuntimeTerminalReceipt {
   schema: 'mandible-runtime-receipt@2';
   bindingDigest: string;

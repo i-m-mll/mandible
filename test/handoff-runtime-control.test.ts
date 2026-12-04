@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, expect, it, vi } from 'vitest';
+import { answerProcessStarts, instantOf } from './helpers/process-starts.js';
 
 let scratch: string;
 afterEach(() => { vi.restoreAllMocks(); vi.resetModules(); vi.doUnmock('../scripts/staged-app-install.mjs'); vi.doUnmock('../scripts/bundle-services.mjs'); vi.doUnmock('../scripts/service-definitions.mjs'); vi.doUnmock('node:child_process'); if (scratch) fs.rmSync(scratch, { recursive: true, force: true }); });
@@ -65,9 +66,12 @@ async function fixture() {
     }
     if (binary === '/bin/ps') {
       const live = Object.values(jobs).filter(job => job.loaded && job.pid);
-      if (args.at(-1) === 'lstart=') return { status: live.some(job => String(job.pid) === args[1]) ? 0 : 1, stdout: live.some(job => String(job.pid) === args[1]) ? birth : '', stderr: '' };
-      processRead();
-      return { status: 0, stdout: live.map(job => `${job.pid} ${job.startedAt ?? birth} ${job.executable}`).join('\n'), stderr: '' };
+      if (args.includes('pid=,comm=')) {
+        processRead();
+        return { status: 0, stdout: live.map(job => `${job.pid} ${job.executable}`).join('\n'), stderr: '' };
+      }
+      const answer = answerProcessStarts(args, new Map(live.map(job => [job.pid!, job.startedAt ?? birth])));
+      if (answer) return answer;
     }
     throw new Error(`Unexpected process: ${binary}`);
   } }));
@@ -265,7 +269,7 @@ it('does not let a pending native launcher hide another role replacement or fore
   const options = { context: fx.context, prepared: fx.prepared, assertHeld: fx.assertHeld, until: Date.now() + 1000 };
   const first = fx.api.inspectHandoffProcesses(fx.binding, options);
   expect(first.pending).toBeNull();
-  expect(first.processes.backend).toEqual({ pid: 41, startedAt: fx.birth, runs: 1 });
+  expect(first.processes.backend).toEqual({ pid: 41, startedAt: fx.birth, startInstant: instantOf(fx.birth), runs: 1 });
   fx.jobs.gateway.executable = 'xpcproxy';
   expect(fx.api.inspectHandoffProcesses(fx.binding, options).pending).toContain('gateway');
   fx.jobs.backend.pid = 42;

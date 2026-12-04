@@ -13,6 +13,7 @@ import { stagedInstallPaths, prepareStagedApplication, installStagedApplication 
 import { serviceInstallationContext } from '../scripts/service-definitions.mjs';
 import { adoptBundleRelease, readBundleOwner } from '../scripts/bundle-services.mjs';
 import { waitUntil } from './helpers/wait-until.js';
+import { answerProcessStarts, lstart } from './helpers/process-starts.js';
 import { assessRuntimeLogs } from '../scripts/runtime-log-assessment.mjs';
 import { RuntimeObservationError, withRuntimeCommands } from '../scripts/runtime-observation.mjs';
 import { readRuntimeHandoffLock } from '../scripts/runtime-handoff-lock.mjs';
@@ -63,7 +64,7 @@ function fixture() {
   const home = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'mandible-attempt-'))); roots.push(home);
   const binding = { home, requestId: 'request-fixture', executionId: 'execution-fixture', root: path.join(home, 'removed-checkout'),
     runtime: { path: '/retained/bun', sha256: 'historical' }, acceptedRelease: { reference: 'accepted-fixture' },
-    nativeApp: path.join(home, 'Mandible.app'), oldProcess: { pid: 999999, startedAt: 'gone' }, desktopWasRunning: true };
+    nativeApp: path.join(home, 'Mandible.app'), oldProcess: { pid: 999999, startedAt: 'Mon Nov 30 09:00:00 2026' }, desktopWasRunning: true };
   const dir = handoffDirectory(home, binding.requestId, binding.executionId); fs.mkdirSync(dir, { recursive: true });
   fs.mkdirSync(path.join(binding.nativeApp, 'Contents'), { recursive: true });
   fs.writeFileSync(path.join(binding.nativeApp, 'Contents/Info.plist'), '<?xml version="1.0"?><plist version="1.0"><dict><key>CFBundleIdentifier</key><string>bio.mll.mandible.fixture</string></dict></plist>');
@@ -87,8 +88,8 @@ async function exerciseVerifiedActivation(paint?: 'current' | 'wrong-epoch' | 'w
   const { acceptedRelease, root, runtime, ...installation } = f.binding;
   const desktopPath = 'Contents/MacOS/mandible-app';
   const predecessorImage = path.join(f.binding.nativeApp, desktopPath);
-  const predecessor = { pid: 1001, startedAt: 'old-desktop' };
-  const successor = { pid: 1002, startedAt: 'new-desktop' };
+  const predecessor = { pid: 1001, startedAt: 'Mon Nov 30 09:30:00 2026' };
+  const successor = { pid: 1002, startedAt: '' };
   if (paint) {
     fs.mkdirSync(path.dirname(predecessorImage), { recursive: true });
     fs.writeFileSync(predecessorImage, 'old desktop');
@@ -163,8 +164,20 @@ console.log(JSON.stringify({ schema: 'mandible-daemon-preflight@1', schemaVersio
   const activation = await withRuntimeCommands({ spawn: (binary, args, options) => {
     if (path.basename(binary) === 'git') throw new Error('Activation called Git');
     if (binary === '/bin/launchctl') return { status: 113, stderr: 'Could not find service' };
-    if (binary === '/bin/ps' && args[1] === String(binding.oldProcess.pid)) {
-      return draining ? { status: 0, stdout: binding.oldProcess.startedAt } : { status: 1 };
+    const queried = binary === '/bin/ps' ? (args[args.indexOf('-p') + 1] ?? '').split(',').map(Number) : [];
+    if (queried.length && queried.every(pid => [binding.oldProcess.pid, ...(paint ? [predecessor.pid, successor.pid] : [])].includes(pid))) {
+      if (queried.includes(predecessor.pid) && paint === 'recovery' && retirementRequested && !retired) {
+        if (!aliveAfterSignal) {
+          aliveAfterSignal = true;
+          expect(JSON.parse(fs.readFileSync(f.file, 'utf8')).attempt.receipt).toBeUndefined();
+        } else retired = true;
+      }
+      const starts = new Map<number, string>();
+      if (draining) starts.set(binding.oldProcess.pid, binding.oldProcess.startedAt);
+      if (paint && !retired) starts.set(predecessor.pid, predecessor.startedAt);
+      if (paint && launchArgument) starts.set(successor.pid, successor.startedAt);
+      const answer = answerProcessStarts(args, starts);
+      if (answer) return answer;
     }
     if (paint && binary === '/usr/bin/pgrep') {
       expect(args).toEqual(['-x', 'mandible-app']);
@@ -175,17 +188,6 @@ console.log(JSON.stringify({ schema: 'mandible-daemon-preflight@1', schemaVersio
       if (pid === predecessor.pid) return { status: 0, stdout: predecessorImage };
       if (pid === successor.pid) return { status: 0, stdout: `${predecessorImage} --mandible-update-paint ${launchArgument}` };
     }
-    if (paint && binary === '/bin/ps' && args.at(-1) === 'lstart=') {
-      const process = [predecessor, successor].find(process => process.pid === Number(args[1]));
-      if (process === predecessor && paint === 'recovery' && retirementRequested && !retired) {
-        if (!aliveAfterSignal) {
-          aliveAfterSignal = true;
-          expect(JSON.parse(fs.readFileSync(f.file, 'utf8')).attempt.receipt).toBeUndefined();
-        } else retired = true;
-      }
-      if (process === predecessor && retired) return { status: 1 };
-      if (process) return { status: 0, stdout: process.startedAt };
-    }
     if (paint && binary === '/usr/sbin/lsof') {
       const image = Number(args[2]) === predecessor.pid ? path.join(previous, desktopPath) : predecessorImage;
       return { status: 0, stdout: `i${fs.statSync(image).ino}\nn${image}\n` };
@@ -195,7 +197,7 @@ console.log(JSON.stringify({ schema: 'mandible-daemon-preflight@1', schemaVersio
       const argument = args.at(-1);
       if (typeof argument !== 'string') throw new Error('Successor launch has no scope and token.');
       launchArgument = argument;
-      successor.startedAt = new Date().toISOString();
+      successor.startedAt = lstart(Date.now());
       const [scope, token] = launchArgument.split(':');
       expect(scope).toBe(path.basename(path.dirname(f.file)));
       fs.writeFileSync(path.join(path.dirname(f.file), `desktop-paint-${token}.json`), JSON.stringify({

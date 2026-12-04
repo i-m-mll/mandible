@@ -12,7 +12,7 @@ import { ownedDesktopRoute } from './desktop-route.mjs';
 import { readRuntimeHandoffLock, runtimeHandoffLockFile, runtimeHandoffLockRefusal, runtimeHandoffBindingDigest, readRuntimeHandoffRetirement } from './runtime-handoff-lock.mjs';
 import { RuntimeObservationError, observationPending, runtimeObservationAcceptance, runRuntimeCommand, runtimeNow, runtimeObservationTimeout, withRuntimeBudget } from './runtime-observation.mjs';
 import { requestHookTimeoutMs } from '../src/request-hook-timeout.ts';
-import { withLifecycleLock, withInstallationGatewayLock, inspectLifecycleLock, assertLifecycleLockHeld, processIdentity as lockProcessIdentity } from './lifecycle-lock.mjs';
+import { withLifecycleLock, withInstallationGatewayLock, inspectLifecycleLock, assertLifecycleLockHeld, matchProcess, matchProcesses, recordProcessStart, recordProcessStarts, compareProcessRecords } from './lifecycle-lock.mjs';
 import { prepareAcceptedApplication, installAcceptedApplication } from './accepted-app-install.mjs';
 import { activationDatabase, installStagedApplication, preparedApplicationContext, stagedInstallPaths, validatePreparedDaemon } from './staged-app-install.mjs';
 import { serviceInstallationContext, inspectServiceDefinitionsSync, matchingServiceDefinitions, parseLoadedService } from './service-definitions.mjs';
@@ -97,11 +97,13 @@ function describeConsumers(pids) {
     const match = result.status === 0 ? /^\s*(\d+)\s+(.*)$/s.exec(result.stdout.trim()) : null;
     return match ? { ppid: Number(match[1]), command: match[2].slice(0, 300) } : null;
   };
-  return pids.map(pid => {
+  const records = recordProcessStarts(pids);
+  return pids.flatMap(pid => {
     const own = row(pid);
     const parent = own && own.ppid > 1 ? row(own.ppid) : null;
-    return { pid, startedAt: startedAt(pid), command: own?.command ?? null, owner: parent ? { pid: own.ppid, command: parent.command } : null };
-  }).filter(process => process.startedAt);
+    const record = records.get(pid);
+    return record ? [{ ...record, command: own?.command ?? null, owner: parent ? { pid: own.ppid, command: parent.command } : null }] : [];
+  });
 }
 function inUse(subject, pids) {
   const processes = describeConsumers(pids);
@@ -121,8 +123,7 @@ async function inspectObsoleteBundle(journal, kind, target, identity) {
   const b = journal.binding;
   if (!sameApplicationRoot(applicationRootIdentity(target), identity)) throw new Error(`The ${kind} app root differs from its recorded custody.`);
   const captured = kind === 'previous' ? [b.oldProcess, ...Object.values(journal.attempt?.effects.drain?.processes ?? {})] : [];
-  const owned = captured
-    .filter(identity => identity && startedAt(identity.pid) === identity.startedAt).map(identity => identity.pid);
+  const owned = live(captured).map(identity => identity.pid);
   const consumers = owned.length ? { idle: false, pids: owned } : await inspectRunConsumersAsync(target);
   if (!consumers.idle) {
     const desktop = journal.attempt?.receipt?.desktop;
@@ -184,13 +185,17 @@ function launchctl(args) {
   if (result.status !== 0) throw new Error(`launchctl ${args[0]} failed: ${result.stderr || result.status}`);
   return result.stdout.trim();
 }
-const startedAt = pid => {
-  const result = runRuntimeCommand('/bin/ps', ['-p', String(pid), '-o', 'lstart=']);
-  return result.status === 0 ? result.stdout.trim() || null : null;
+/** Whether a recorded process may still run: it is the one at its PID, or its recorded start cannot be read. */
+const running = record => matchProcess(record).match !== 'other';
+/** The recorded processes that may still run, as `running` judges each. */
+const live = records => {
+  const present = records.filter(Boolean);
+  const matches = matchProcesses(present);
+  return present.filter((_, index) => matches[index] !== 'other');
 };
 /** Whether the bound old daemon has exited; null when ps did not answer. */
 const oldProcessGone = binding => {
-  try { return startedAt(binding.oldProcess.pid) !== binding.oldProcess.startedAt; }
+  try { return !running(binding.oldProcess); }
   catch (error) { if (observationPending(error)) return null; throw error; }
 };
 function desktopIdentities(app, replacementArgument) {
@@ -217,12 +222,12 @@ function desktopIdentities(app, replacementArgument) {
       imageInode = inode;
       break;
     }
-    const birth = startedAt(Number(pid));
+    const record = recordProcessStart(Number(pid));
     const installedImage = imageRoot === app && imageInode === installed?.ino;
-    return birth ? [{ pid: Number(pid), startedAt: birth, installedImage, imageRoot, imageInode }] : [];
+    return record ? [{ ...record, installedImage, imageRoot, imageInode }] : [];
   });
 }
-const sameDesktop = (left, right) => left.pid === right.pid && left.startedAt === right.startedAt;
+const sameDesktop = (left, right) => compareProcessRecords(left, right) !== 'other';
 const desktopExecutionDigest = release => /^[a-f0-9]{64}$/.test(release.desktopExecutionSha256) ? release.desktopExecutionSha256 : null;
 const previousDesktopScope = root => /^\.Mandible-([a-zA-Z0-9_-]{17,257})\.previous\.app$/.exec(path.basename(root))?.[1];
 const sameDesktopImage = (left, right) => sameDesktop(left, right) && left.imageInode && left.imageInode === right.imageInode;
@@ -255,8 +260,8 @@ function requireDesktopForObservation(journal) {
   }
   const issuedAt = stage?.issuedAt ?? journal.desktopInstallation?.issuedAt ?? journal.launch?.enteredAt;
   const prior = stage?.prior ?? journal.desktopInstallation?.prior ?? journal.launch?.desktopPrior;
-  const exact = issuedAt && prior ? identities.filter(identity => identity.startedAt && identity.installedImage
-    && Date.parse(identity.startedAt) >= Math.floor(issuedAt / 1000) * 1000
+  const exact = issuedAt && prior ? identities.filter(identity => identity.installedImage
+    && Date.parse(identity.startInstant) >= Math.floor(issuedAt / 1000) * 1000
     && !prior.some(old => sameDesktop(old, identity))) : [];
   if (exact.length !== 1) throw new RuntimeObservationError('desktop_unconfirmed',
     'Backend is at the expected build; the updated desktop has not been observed. Quit and reopen the installed Mandible app; verification will resume.', { issuedAt, identities, prior }, 'pending');
@@ -306,10 +311,10 @@ function retirePredecessorDesktop(journal, effect, guard = () => {}) {
   const retiring = runningPredecessorDesktops(journal, effect);
   for (const process of retiring) {
     assertObservationLease(journal);
-    if (startedAt(process.pid) !== process.startedAt) continue;
+    if (matchProcess(process).match !== 'same') continue;
     guard();
     const result = runRuntimeCommand("/bin/kill", ["-TERM", String(process.pid)]);
-    if (result.status !== 0 && startedAt(process.pid) === process.startedAt) {
+    if (result.status !== 0 && matchProcess(process).match === 'same') {
       throw observationFailure("desktop_retirement_failed", result.stderr || "Could not retire the superseded desktop.");
     }
   }
@@ -684,7 +689,7 @@ export function runtimeHandoffDrainIdentity(journal) {
   const owner = JSON.parse(fs.readFileSync(active, 'utf8'));
   const old = journal.binding.oldProcess;
   if (owner.journal !== journalFile(journal.binding) || owner.bindingDigest !== journal.bindingDigest
-      || old.pid !== process.pid || old.startedAt !== startedAt(process.pid)) return null;
+      || old.pid !== process.pid || !running(old)) return null;
   return `${journal.binding.executionId}:${journal.attempt.id}:${journal.drainReady.owner.token}:${old.pid}:${old.startedAt}`;
 }
 
@@ -704,17 +709,17 @@ function liveDrainOwner(journal) {
       const expected = ready[kind], current = leaseRecord(journal,
         kind === 'gateway' || journal.binding.predecessorHandoffProtocol === 2 ? 'gateway' : 'observation');
       if (!expected || ['pid', 'identity', 'guardPid', 'guardIdentity', ...(kind === 'owner' ? ['token'] : [])].some(key => current[key] !== expected[key])
-        || lockProcessIdentity(current.pid) !== current.identity || lockProcessIdentity(current.guardPid) !== current.guardIdentity) return false;
+        || !running(current) || !running({ pid: current.guardPid, startedAt: current.guardStartedAt, identity: current.guardIdentity })) return false;
     }
     return true;
   } catch { return false; }
 }
 function drainOwnership(journal) {
   assertObservationLease(journal);
-  const { pid, identity, guardPid, guardIdentity } = leaseRecord(journal, 'gateway');
+  const { pid, startedAt, identity, guardPid, guardStartedAt, guardIdentity } = leaseRecord(journal, 'gateway');
   return { attemptId: journal.attempt.id,
     owner: leaseRecord(journal, journal.binding.predecessorHandoffProtocol === 2 ? 'gateway' : 'observation'),
-    gateway: { pid, identity, guardPid, guardIdentity } };
+    gateway: { pid, startedAt, identity, guardPid, guardStartedAt, guardIdentity } };
 }
 
 function exactActiveOwner(journal) {
@@ -783,7 +788,7 @@ export async function withRuntimeObservation(journal, operation, token) {
 
 async function withPredecessorAdmission(journal, operation) {
   if (journal.binding.predecessorHandoffProtocol === 2
-      || startedAt(journal.binding.oldProcess.pid) !== journal.binding.oldProcess.startedAt) return operation();
+      || !running(journal.binding.oldProcess)) return operation();
   if (journal.binding.predecessorHandoffProtocol !== undefined && journal.binding.predecessorHandoffProtocol !== 1) throw new Error('Unsupported predecessor handoff protocol.');
   const scope = observationOperations.getStore();
   return withLifecycleLock(observationLockRoot(journal), async (token, assertHeld) => {
@@ -804,12 +809,14 @@ function pendingMetadata(error) {
   return { outcome: 'pending', code: error.code, reason: error.message.slice(0, 2000), observedAt: Date.now(),
     evidence: encoded.length <= 16_384 ? JSON.parse(encoded) : { summary: encoded.slice(0, 16_384), truncated: true } };
 }
+/** Whether a service process observation names another process or launch than the recorded one. */
+const serviceProcessChanged = (recorded, current) => recorded.runs !== current?.runs || compareProcessRecords(recorded, current) === 'other';
 function bindLaunchedProcesses(journal, evidence) {
   if (journal.attempt) {
     if (!evidence.processes) return;
     const fixed = journal.attempt.effects.services?.processes;
     for (const [name, identity] of Object.entries(evidence.processes)) {
-      if (fixed?.[name] && JSON.stringify(fixed[name]) !== JSON.stringify(identity)) throw observationFailure('process_changed', 'Attempt service process identity changed.', { expected: fixed, current: evidence.processes });
+      if (fixed?.[name] && serviceProcessChanged(fixed[name], identity)) throw observationFailure('process_changed', 'Attempt service process identity changed.', { expected: fixed, current: evidence.processes });
     }
     if (JSON.stringify(fixed) !== JSON.stringify(evidence.processes)) saveEffect(journal, 'services', { processes: { ...fixed, ...evidence.processes } });
     return;
@@ -817,7 +824,7 @@ function bindLaunchedProcesses(journal, evidence) {
   if (!journal.launch || journal.phase === 'failed' && !(journal.recoveryStart?.qualifiedAt && journal.recoveryStart.id === journal.launch.id)) return;
   if (!evidence.processes) return;
   for (const [name, identity] of Object.entries(evidence.processes)) {
-    if (journal.launch.processes?.[name] && JSON.stringify(journal.launch.processes[name]) !== JSON.stringify(identity)) {
+    if (journal.launch.processes?.[name] && serviceProcessChanged(journal.launch.processes[name], identity)) {
       throw observationFailure('process_changed', 'Launched service process identity changed.', { expected: journal.launch.processes, current: evidence.processes });
     }
   }
@@ -959,8 +966,8 @@ async function fenceHelper(journal) {
     const job = parseLoadedService(loaded.stdout);
     const expected = [journal.binding.runtime.path, helperPath(journal), 'worker', journalFile(journal.binding)];
     if (JSON.stringify(job.argv) !== JSON.stringify(expected)) throw new Error('Helper service definition changed; preserving it.');
-    const process = job.pid ? { pid: job.pid, startedAt: startedAt(job.pid) } : null;
-    if (process && !process.startedAt) throw new Error('Cannot qualify helper process birth.');
+    const process = job.pid ? recordProcessStart(job.pid) : null;
+    if (job.pid && !process) throw new Error('Cannot qualify helper process birth.');
     save(journal, { fencing: { issuedAt: Date.now(), process } });
     launchctl(['bootout', target]);
     const after = runRuntimeCommand('/bin/launchctl', ['print', target]);
@@ -968,7 +975,7 @@ async function fenceHelper(journal) {
   } else if (!/Could not find service|service not found/i.test(loaded.stderr)) throw new Error('Cannot establish helper ownership.');
   const process = journal.fencing?.process;
   const until = Date.now() + 5000;
-  while (process && startedAt(process.pid) === process.startedAt) {
+  while (process && running(process)) {
     assertObservationLease(journal);
     if (Date.now() >= until) throw new Error('Exact helper process has not drained.');
     await sleep(25);
@@ -1022,10 +1029,10 @@ async function retireConversationCache(journal) {
   }
   if (!drain?.completedAt || !drain.processes) throw new Error('Conversation cache retirement awaits completed runtime drain evidence.');
   const identities = [journal.binding.oldProcess, ...Object.values(drain.processes)].filter(Boolean);
-  const live = identities.filter(identity => startedAt(identity.pid) === identity.startedAt);
-  if (live.length) {
+  const remaining = live(identities);
+  if (remaining.length) {
     const error = new Error('Conversation cache retirement awaits the previous runtime processes.');
-    error.processes = live;
+    error.processes = remaining;
     throw error;
   }
   let assertCurrentRuntime;
@@ -1289,17 +1296,8 @@ export async function reconcileTerminalRuntimeBundles(home, { apply = false } = 
 export function runtimeHandoffCleanupWake(journal) {
   const blockers = journal.cleanup?.state === 'pending' ? journal.cleanup.blockers ?? [] : [];
   if (blockers.some(blocker => blocker.retryAfter && Date.now() >= blocker.retryAfter)) return `due:${randomBytes(8).toString('hex')}`;
-  const pids = blockers.flatMap(blocker => blocker.processes ?? []).map(process => process.pid);
-  const starts = new Map();
-  if (pids.length) {
-    const listed = runRuntimeCommand('/bin/ps', ['-p', [...new Set(pids)].join(','), '-o', 'pid=,lstart=']);
-    for (const line of listed.stdout.split('\n')) {
-      const match = /^\s*(\d+)\s+(.+)$/.exec(line);
-      if (match) starts.set(Number(match[1]), match[2].trim());
-    }
-  }
   const waits = blockers.map(blocker => (blocker.processes
-    ? { obligation: blocker.obligation, live: blocker.processes.filter(process => starts.get(process.pid) === process.startedAt).map(process => process.pid) }
+    ? { obligation: blocker.obligation, live: live(blocker.processes).map(process => process.pid) }
     : { obligation: blocker.obligation, reason: blocker.reason }));
   // Every process a blocker waited on has exited, so that blocker has already changed.
   if (waits.some(wait => wait.live?.length === 0)) return `due:${randomBytes(8).toString('hex')}`;
@@ -1548,13 +1546,13 @@ export async function activateStagedRuntime(journal, { prepare, install = instal
       saveEffect(journal, 'prepare', { completedAt: now(), packageSha256: prepared.packageSha256 });
       const priorDrain = journal.attempt.effects.drain;
       drained = priorDrain?.completedAt && priorDrain.processes
-        && Object.values(priorDrain.processes).every(identity => !identity || startedAt(identity.pid) !== identity.startedAt);
+        && !live(Object.values(priorDrain.processes)).length;
       if (!budget.committed && now() >= budget.until) throw new RuntimeObservationError('admission_expired', 'The update did not reach its drain within its admission; the old version keeps serving.', null, 'pending');
       saveEffect(journal, 'drain', { issuedAt: journal.attempt.effects.drain?.issuedAt ?? now() });
       save(journal, { phase: 'armed', acknowledgedAt: now(),
-        drainReady: startedAt(b.oldProcess.pid) === b.oldProcess.startedAt ? drainOwnership(journal) : null });
+        drainReady: running(b.oldProcess) ? drainOwnership(journal) : null });
       if (!prepared.installed && !drained) {
-        while (startedAt(b.oldProcess.pid) === b.oldProcess.startedAt) {
+        while (running(b.oldProcess)) {
           assertObservationLease(journal);
           if (now() >= budget.until) throw new RuntimeObservationError('drain_pending', 'Old daemon has not completed its bounded drain.', null, 'pending');
           await wait(Math.min(25, budget.until - now()));
@@ -1644,7 +1642,7 @@ export async function previewPaintedRuntimeHandoff(journal, {
     .filter(process => process.installedImage);
   const [successor] = candidates;
   const epoch = evidence.process.startupEpoch;
-  const launched = Date.parse(successor?.startedAt);
+  const launched = Date.parse(successor?.startInstant);
   if (candidates.length !== 1 || !Number.isFinite(launched) || launched < Math.floor(desktop.issuedAt / 1000) * 1000
       || launched > Date.now() || [desktop.identity, desktop.observed].some(recorded => recorded && !sameDesktopImage(recorded, successor))
       || !replacementPaint(journal, desktop, successor, epoch)) {
@@ -1658,7 +1656,7 @@ export async function previewPaintedRuntimeHandoff(journal, {
   const liveDigest = hash(JSON.stringify([{ ...observation, diagnostics: { daemonLog } }, successor]));
   const proof = hash(JSON.stringify([state, liveDigest]));
   const predecessors = runningPredecessorDesktops(journal, desktop).map(process => process.pid);
-  if (desktop.prior.some(process => startedAt(process.pid) === process.startedAt && !predecessors.includes(process.pid))) {
+  if (live(desktop.prior).some(process => !predecessors.includes(process.pid))) {
     throw new Error('A living predecessor desktop could not be qualified for retirement.');
   }
   assertCurrent();
@@ -1681,7 +1679,7 @@ export async function completePaintedRuntimeHandoff(journal, { proof, actor, gua
       }
       const desktop = journal.attempt.effects.desktop;
       retirePredecessorDesktop(journal, desktop, check);
-      while (desktop.prior.some(process => startedAt(process.pid) === process.startedAt)) {
+      while (live(desktop.prior).length) {
         check();
         await sleep(Math.min(25, runtimeObservationTimeout(until)));
       }
