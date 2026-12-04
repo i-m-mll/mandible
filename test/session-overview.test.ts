@@ -96,6 +96,34 @@ describe("GET /api/sessions/:id/overview", () => {
     expect(JSON.stringify(body)).not.toContain("available");
   });
 
+  it("orders each parent's agents live first, then most recently active, at every depth", async () => {
+    const SECOND_GRANDCHILD = "04d48bde-0000-7403-920f-000000000004";
+    const THIRD_GRANDCHILD = "05e59cef-0000-7403-920f-000000000005";
+    const process = (thread: string, status: string, lastActive: string) =>
+      db.prepare("INSERT INTO sessions (id, app, status, conversation_id, last_active) VALUES (?, 'codex', ?, ?, ?)")
+        .run(`wrap-${thread}`, status, thread, lastActive);
+    conversation({ id: "p-row", session_id: PARENT });
+    conversation({ id: "c-row", session_id: CHILD, parent: { row: "p-row", session_id: PARENT }, started_at: "2026-10-01T10:01:00Z" });
+    conversation({ id: "c2-row", session_id: SECOND_CHILD, parent: { row: "p-row", session_id: PARENT }, started_at: "2026-10-01T10:02:00Z" });
+    conversation({ id: "g-row", session_id: GRANDCHILD, parent: { row: "c2-row", session_id: SECOND_CHILD }, started_at: "2026-10-01T10:03:00Z" });
+    conversation({ id: "g2-row", session_id: SECOND_GRANDCHILD, parent: { row: "c2-row", session_id: SECOND_CHILD }, started_at: "2026-10-01T10:04:00Z" });
+    conversation({ id: "g3-row", session_id: THIRD_GRANDCHILD, parent: { row: "c2-row", session_id: SECOND_CHILD }, started_at: "2026-10-01T10:05:00Z" });
+    process(CHILD, "ended", "2026-10-01T11:00:00Z");
+    process(SECOND_CHILD, "active", "2026-10-01T12:00:00Z");
+    process(GRANDCHILD, "active", "2026-10-01T13:00:00Z");
+    process(SECOND_GRANDCHILD, "ended", "2026-10-01T14:00:00Z");
+    process(THIRD_GRANDCHILD, "active", "2026-10-01T15:00:00Z");
+
+    const { body } = await overview(PARENT);
+    expect(body.children.items.map((child: any) => [child.id, child.liveness === "live"])).toEqual([
+      [`agent:codex:${SECOND_CHILD}`, true],
+      [`agent:codex:${CHILD}`, false],
+      [`agent:codex:${THIRD_GRANDCHILD}`, true],
+      [`agent:codex:${GRANDCHILD}`, true],
+      [`agent:codex:${SECOND_GRANDCHILD}`, false],
+    ]);
+  });
+
   it("serves a wrap-registered Claude session with its process and subagents, each subagent its own overview", async () => {
     db.prepare("INSERT INTO sessions (id, app, status, pid, conversation_id) VALUES ('wrap-1', 'claude', 'active', 4242, ?)")
       .run(CLAUDE_SESSION);
@@ -219,11 +247,11 @@ describe("GET /api/sessions/:id/overview", () => {
 
     const { body } = await overview(CLAUDE_SESSION);
 
-    expect(body.children.items.map((child: any) => [child.id, child.task, child.model])).toEqual([
+    expect(new Set(body.children.items.map((child: any) => JSON.stringify([child.id, child.task, child.model])))).toEqual(new Set([
       [`agent:claude:${CLAUDE_SESSION}:${SUBAGENT}`, "Survey the parsers", "claude-sonnet-5-5"],
       [`agent:claude:${CLAUDE_SESSION}:c0c0c0c0c0c0c0c0c`, "Check one parser", null],
       [`agent:claude:${CLAUDE_SESSION}:b0b0b0b0b0b0b0b0b`, null, null],
-    ]);
+    ].map((row) => JSON.stringify(row))));
   });
 
   it.each(["ingestion", "backfill"] as const)("names each Codex child by its best record, the subagent's task name recorded by %s", async (path_) => {
@@ -260,10 +288,10 @@ describe("GET /api/sessions/:id/overview", () => {
 
     const { body } = await overview(PARENT);
 
-    expect(body.children.items.map((child: any) => [sessionDisplayName(child), child.agent])).toEqual([
-      ["registry_labels", "Dirac"],
-      ["rlrmp2 experiment ledger archaeology", "archaeologist"],
-    ]);
+    expect(new Set(body.children.items.map((child: any) => `${sessionDisplayName(child)} / ${child.agent}`))).toEqual(new Set([
+      "registry_labels / Dirac",
+      "rlrmp2 experiment ledger archaeology / archaeologist",
+    ]));
   });
 
   it.each(["ingestion", "backfill"] as const)("gives each child the effort of its latest turn, recorded by %s, and null when its provider names none", async (path_) => {
@@ -311,9 +339,12 @@ describe("GET /api/sessions/:id/overview", () => {
       expect(await backfillConversationEffort(db)).toMatchObject({ conversations: 3, unreadable: 0, recorded: 2 });
     }
 
-    const effort = async (ref: string) => (await overview(ref)).body.children.items.map((child: any) => child.effort);
-    expect(await effort(PARENT)).toEqual(["xhigh"]);
-    expect(await effort(CLAUDE_SESSION)).toEqual(["medium", null]);
+    const effort = async (ref: string) => Object.fromEntries((await overview(ref)).body.children.items.map((child: any) => [child.id, child.effort]));
+    expect(await effort(PARENT)).toEqual({ [`agent:codex:${CHILD}`]: "xhigh" });
+    expect(await effort(CLAUDE_SESSION)).toEqual({
+      [`agent:claude:${CLAUDE_SESSION}:a0a0a0a0a0a0a0a0a`]: "medium",
+      [`agent:claude:${CLAUDE_SESSION}:b0b0b0b0b0b0b0b0b`]: null,
+    });
   });
 
   it("names a session by its task's first line, then its title, then its agent, then its short id, never its provider", () => {

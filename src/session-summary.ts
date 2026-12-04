@@ -161,14 +161,23 @@ export function conversationForkOrigin(db: Db, conversationId: string): Conversa
   return row ?? null;
 }
 
+const LIVENESS_RANK: Record<SessionSummary["liveness"], number> = { live: 0, unknown: 1, stopped: 2 };
+
+/** Session list order: live, then unknown, then stopped; within each, most recently active first. */
+export function compareSessionsByLiveness(a: SessionSummary, b: SessionSummary): number {
+  const activity = (session: SessionSummary) => session.last_activity ?? session.started_at ?? "";
+  return LIVENESS_RANK[a.liveness] - LIVENESS_RANK[b.liveness] || activity(b).localeCompare(activity(a));
+}
+
 export const SESSION_DESCENDANT_DEPTH_LIMIT = 5;
 export const SESSION_DESCENDANT_COUNT_LIMIT = 200;
 
 
 /**
  * The sessions created by `rootKey`'s session, and theirs, from conversation
- * lineage, breadth first, bounded in depth and count. An in-session child has
- * no children of its own.
+ * lineage, breadth first, bounded in depth and count. Each parent's children
+ * are in `compareSessionsByLiveness` order, so the count bound drops stopped
+ * agents before live ones. An in-session child has no children of its own.
  */
 export function sessionDescendants(
   db: Db,
@@ -190,12 +199,13 @@ export function sessionDescendants(
         ORDER BY c.started_at ASC, c.id ASC`).all(...parentTarget.params) as Array<{
           source: string; session_id: string; agent_id: string | null;
         }>;
-      for (const row of rows) {
-        const key = conversationAgentRef(row);
-        if (!key || seen.has(key)) continue;
-        if (depth > SESSION_DESCENDANT_DEPTH_LIMIT || items.length >= SESSION_DESCENDANT_COUNT_LIMIT) return { items, truncated: true };
+      const keys = [...new Set(rows.map(conversationAgentRef).filter((key): key is string => key !== null && !seen.has(key)))];
+      if (keys.length > 0 && depth > SESSION_DESCENDANT_DEPTH_LIMIT) return { items, truncated: true };
+      const children = keys.map((key) => ({ key, summary: summarizeSessionKey(db, key) }))
+        .sort((a, b) => compareSessionsByLiveness(a.summary, b.summary));
+      for (const { key, summary } of children) {
+        if (items.length >= SESSION_DESCENDANT_COUNT_LIMIT) return { items, truncated: true };
         seen.add(key);
-        const summary = summarizeSessionKey(db, key);
         items.push({ ...summary, parent_id: parent.key, depth });
         next.push({ key, conversationId: summary.conversation_id });
       }
