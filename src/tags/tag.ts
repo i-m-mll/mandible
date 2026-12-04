@@ -29,6 +29,9 @@ export function isTaggableKind(value: string): value is TaggableKind {
   return (TAGGABLE_KINDS as readonly string[]).includes(value);
 }
 
+/** The kind each kind inherits tags from, where it inherits any: a request its issues', a briefing its artifact's. */
+export const TAG_INHERITED_FROM: Readonly<Partial<Record<TaggableKind, TaggableKind>>> = { request: "issue", briefing: "artifact" };
+
 /** One tagged entity: its kind and full id. */
 export interface TagEntity {
   kind: TaggableKind;

@@ -76,6 +76,11 @@ export type TagsField<Row> = FieldBase & OpenSelect & OpenMatch & {
   value: (row: Row) => readonly string[];
 };
 
+/** The Tag field of a taggable entity: filters and groups by `tags`, the row's effective tags. */
+export function tagField<Row>(tags: (row: Row) => readonly string[]): TagsField<Row> {
+  return { key: 'tag', label: 'Tag', type: 'tags', filter: true, group: true, sort: false, value: tags };
+}
+
 export type TextField<Row> = FieldBase & OpenSelect & OpenMatch & {
   type: 'text';
   value: (row: Row) => string | null;

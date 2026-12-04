@@ -26,9 +26,15 @@ type ButtonDropdown = Common & {
 
 /**
  * A combobox: a text input that narrows the listbox, with the selected values as removable chips beside it. An array
- * `value` keeps the listbox open after a pick, for choosing several.
+ * `value` keeps the listbox open after a pick, for choosing several. `locked` values lead the chips, muted and not
+ * removable, each with a tip saying why. With `create`, typed text that names no choice is offered as a new value.
  */
-type FilterDropdown = Common & { filter: true; value: string | readonly string[] };
+type FilterDropdown = Common & {
+  filter: true;
+  value: string | readonly string[];
+  locked?: readonly { value: string; tip: string }[];
+  create?: (text: string) => void;
+};
 
 /** A choice popover sharing the app's top-layer positioning and dismissal. */
 export function ChoiceDropdown(props: ButtonDropdown | FilterDropdown) {
@@ -134,7 +140,7 @@ function ButtonChoiceDropdown({ label, prompt, value, choices, disabled = false,
   </span>;
 }
 
-function FilterChoiceDropdown({ label, prompt, value, choices, disabled = false, placement = 'bottom-start', onChange }: FilterDropdown) {
+function FilterChoiceDropdown({ label, prompt, value, locked = [], create, choices, disabled = false, placement = 'bottom-start', onChange }: FilterDropdown) {
   const [open, setOpen] = useState(false);
   const [text, setText] = useState('');
   const [active, setActive] = useState(0);
@@ -148,8 +154,12 @@ function FilterChoiceDropdown({ label, prompt, value, choices, disabled = false,
   const matches = needle
     ? choices.filter(choice => choice.label.toLocaleLowerCase().includes(needle) || choice.value.toLocaleLowerCase().includes(needle))
     : choices;
-  const shown = open && !disabled && matches.length > 0;
-  const activeIndex = Math.min(active, matches.length - 1);
+  const typed = text.trim();
+  const creatable = create && typed && !choices.some(choice => [choice.value, choice.label].some(name => name.toLocaleLowerCase() === typed.toLocaleLowerCase()))
+    ? typed : null;
+  const offered = matches.length + (creatable === null ? 0 : 1);
+  const shown = open && !disabled && offered > 0;
+  const activeIndex = Math.min(active, offered - 1);
   const optionId = (index: number) => `${menuId}-${index}`;
   const close = () => setOpen(false);
   const menuStyle = useAnchoredMenu({ open: shown, anchorRef: fieldRef, menuRef, focusRef: inputRef, onDismiss: close, placement, gap: 4, matchAnchorWidth: true, maxHeight: 280 });
@@ -161,13 +171,19 @@ function FilterChoiceDropdown({ label, prompt, value, choices, disabled = false,
     setText('');
     if (!many) close();
   };
+  const createTyped = () => {
+    if (creatable === null) return;
+    create!(creatable);
+    setText('');
+    if (!many) close();
+  };
   const move = (step: number) => {
     if (!shown) {
       setOpen(true);
       setActive(Math.max(0, matches.findIndex(choice => selected.includes(choice.value))));
       return;
     }
-    setActive((activeIndex + step + matches.length) % matches.length);
+    setActive((activeIndex + step + offered) % offered);
   };
   const labelOf = (selectedValue: string) => choices.find(choice => choice.value === selectedValue)?.label ?? selectedValue;
   return <span className="choice-dropdown choice-dropdown--filter" onBlur={event => {
@@ -180,6 +196,9 @@ function FilterChoiceDropdown({ label, prompt, value, choices, disabled = false,
           inputRef.current?.focus();
         }
       }}>
+      {locked.map(chip => <span key={chip.value} className="choice-dropdown__chip choice-dropdown__chip--locked" {...appTip(chip.tip)}>
+        <span className="choice-dropdown__chip-label">{labelOf(chip.value)}</span>
+      </span>)}
       {selected.map(selectedValue => <span key={selectedValue} className="choice-dropdown__chip">
         <span className="choice-dropdown__chip-label">{labelOf(selectedValue)}</span>
         <button type="button" className="choice-dropdown__chip-remove" disabled={disabled}
@@ -192,7 +211,7 @@ function FilterChoiceDropdown({ label, prompt, value, choices, disabled = false,
         </button>
       </span>)}
       <input ref={inputRef} className="choice-dropdown__input" type="text" role="combobox" disabled={disabled}
-        aria-label={label} placeholder={selected.length ? undefined : prompt} autoComplete="off" spellCheck={false}
+        aria-label={label} placeholder={selected.length + locked.length ? undefined : prompt} autoComplete="off" spellCheck={false}
         aria-autocomplete="list" aria-haspopup="listbox" aria-expanded={shown} aria-controls={menuId}
         aria-activedescendant={shown ? optionId(activeIndex) : undefined}
         value={text}
@@ -210,6 +229,7 @@ function FilterChoiceDropdown({ label, prompt, value, choices, disabled = false,
             event.preventDefault();
             const choice = matches[activeIndex];
             if (choice) select(choice);
+            else createTyped();
           } else if (event.key === 'Backspace' && text === '' && selected.length > 0) {
             event.preventDefault();
             onChange(selected[selected.length - 1]!);
@@ -219,6 +239,12 @@ function FilterChoiceDropdown({ label, prompt, value, choices, disabled = false,
     {shown && <div ref={menuRef} id={menuId} role="listbox" aria-label={label} aria-multiselectable={many || undefined} popover="manual"
       className="choice-dropdown__menu choice-dropdown__menu--filter app-anchored-menu" style={menuStyle}>
       <ChoiceOptions choices={matches} selected={choiceValue => selected.includes(choiceValue)} optionId={optionId} active={activeIndex} onSelect={select} />
+      {creatable !== null && <button id={optionId(matches.length)} type="button" role="option" aria-selected={false} tabIndex={-1}
+        className="choice-dropdown__create" data-active={activeIndex === matches.length || undefined} aria-label={`Add ${creatable}`}
+        onMouseDown={event => event.preventDefault()} onClick={createTyped}>
+        <Icon name="add" />
+        <span className="choice-dropdown__option-label">{creatable}</span>
+      </button>}
     </div>}
   </span>;
 }

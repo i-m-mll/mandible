@@ -238,7 +238,7 @@
   justify-content: center;
 }
 
-.sidebar-item-row__menu button:disabled {
+.sidebar-item-row__menu button:where(.detail-pane-menu__item):disabled {
   cursor: wait;
   opacity: 0.55;
 }
@@ -264,7 +264,7 @@
   pointer-events: auto;
 }
 
-.sidebar-item-row__menu button {
+.sidebar-item-row__menu button:where(.detail-pane-menu__item) {
   width: 100%;
   display: block;
   padding: 7px 8px;
@@ -279,7 +279,7 @@
   white-space: nowrap;
 }
 
-.sidebar-item-row__menu button:hover {
+.sidebar-item-row__menu button:where(.detail-pane-menu__item):hover {
   background: var(--neutral-alpha-06);
 }
 
