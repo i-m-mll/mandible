@@ -378,6 +378,35 @@ describe('conversation sidebar groups', () => {
     expect(aborted).toEqual([]);
   });
 
+  it('shows a chat with several tags once in each tag group, and groups live chats by their owner', async () => {
+    window.localStorage.setItem('mandible.sidebar.group-by:v1:chat', 'field:tag');
+    const both = { ...conversation('both', 'Both tags'), tags: ['timeline', 'ui'] };
+    const live = conversation('live', 'Live chat');
+    vi.spyOn(api, 'getConversationSidebar').mockImplementation(async (params) => ({ limit: 5, groups: params.group_by === 'tag'
+      ? [
+        group({ key: 'field:tag:timeline', kind: 'field', label: 'timeline', total: 1, conversations: [both] }),
+        group({ key: 'field:tag:ui', kind: 'field', label: 'ui', total: 1, conversations: [both] }),
+        group({ key: 'rest', kind: 'chats', label: 'Chats', total: 1, conversations: [live] }),
+      ]
+      : [group({ key: 'rest', kind: 'chats', label: 'Chats', total: 2, conversations: [both, live] })] }));
+    const session: ConsoleSession = {
+      id: 'live-session', label: 'Live chat', agent_type: 'codex', interaction_mode: 'direct',
+      pinned: false, status: 'running', is_operator: false, provider_session_id: 'session-live',
+      owner: { id: 'user-1', display_name: 'Ada', kind: 'human' },
+      unread_count: 0, created_at: 10, started_at: 10, stopped_at: null, backend_type: 'acp', transport_lane: 'acp',
+    };
+    renderView([session], vi.fn(), 5);
+
+    await waitFor(() => expect(screen.getAllByRole('button', { name: 'Open conversation Both tags' }).map(sectionOf)).toEqual(['timeline', 'ui']));
+    expect(sectionOf(screen.getByRole('button', { name: 'Open conversation Live chat' }))).toBe('Ungrouped');
+
+    cleanup();
+    window.localStorage.setItem('mandible.sidebar.group-by:v1:chat', 'field:owner');
+    renderView([session], vi.fn(), 5);
+    expect(sectionOf(await screen.findByRole('button', { name: 'Open conversation Live chat' }))).toBe('Ada');
+    expect(sectionOf(screen.getByRole('button', { name: 'Open conversation Both tags' }))).toBe('Ungrouped');
+  });
+
   it('keeps Show more mounted and in place through a background refetch and a pending search, and still pages once', async () => {
     let hold: Promise<void> | null = null;
     vi.spyOn(api, 'getConversationSidebar').mockImplementation(async (params) => {
