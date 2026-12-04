@@ -46,7 +46,6 @@
 }
 
 .sidebar-item-row {
-  --sidebar-item-row-padding-inline: 7px;
   --sidebar-item-row-provider-size: 12.5px;
   position: relative;
   display: grid;
@@ -81,8 +80,8 @@
   align-items: center;
   width: 100%;
   min-width: 0;
-  padding-inline-end: var(--sidebar-item-row-padding-inline);
-  padding-inline-start: var(--sidebar-title-column-inset, var(--sidebar-item-row-padding-inline));
+  padding-inline-end: var(--list-row-padding-inline);
+  padding-inline-start: var(--sidebar-title-column-inset, var(--list-row-padding-inline));
   border: 0;
   border-radius: inherit;
   background: transparent;
