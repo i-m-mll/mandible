@@ -8,6 +8,7 @@ import { runRuntimeCommand } from './runtime-observation.mjs';
 const ownershipScope = new AsyncLocalStorage();
 export function assertLifecycleLockHeld() { ownershipScope.getStore()?.assertHeld(); }
 
+/** The `lstart` and command text of a process in the caller's locale and time zone, or null when it has ended. Records keep it for readers that predate `startedAt`. */
 export function processIdentity(pid, { until } = {}) {
   assertLifecycleLockHeld();
   return readProcessIdentity(pid, until);
@@ -39,6 +40,9 @@ export function parseProcessStart(text) {
  */
 export function observeProcess(pid, { until } = {}) {
   assertLifecycleLockHeld();
+  return readProcess(pid, until);
+}
+function readProcess(pid, until) {
   if (!Number.isInteger(pid) || pid <= 1) throw new Error('Invalid owned process PID');
   const { LC_ALL, LANG, ...inherited } = process.env;
   const result = runRuntimeCommand('/bin/ps', ['-ww', '-p', String(pid), '-o', 'lstart=', '-o', 'command='],
@@ -49,6 +53,52 @@ export function observeProcess(pid, { until } = {}) {
   const startedAt = parseProcessStart(observed.slice(0, 24));
   if (!startedAt) throw new Error(`Cannot read when process ${pid} started: ${observed.slice(0, 24)}`);
   return { startedAt, command: observed.slice(24).trim() };
+}
+
+/**
+ * The record of a live process, or null when it has ended: its PID, the UTC
+ * instant it started, and `identity`, the `lstart` and command text in the
+ * caller's locale that versions before `startedAt` compare.
+ */
+export function recordProcess(pid, { until } = {}) {
+  assertLifecycleLockHeld();
+  const observed = readProcess(pid, until);
+  const identity = observed && readProcessIdentity(pid, until);
+  return identity ? { pid, startedAt: observed.startedAt, identity } : null;
+}
+
+/**
+ * Whether a process that started at `observed` is the one recorded as started
+ * at `recorded`: `same`, `other` or `unknown`. Records written before
+ * `startedAt` hold `lstart` text of their writer's locale and time zone. Every
+ * zone is a multiple of 15 minutes from UTC, from 12 hours behind it to 14 ahead.
+ */
+function compareProcessStart(recorded, observed) {
+  if (typeof recorded !== 'string') return 'unknown';
+  if (/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.000Z$/.test(recorded)) return recorded === observed ? 'same' : 'other';
+  const local = parseProcessStart(recorded.slice(0, 24).trim());
+  if (!local) return 'unknown';
+  const offset = (Date.parse(local) - Date.parse(observed)) / 60_000;
+  return offset % 15 === 0 && offset >= -12 * 60 && offset <= 14 * 60 ? 'same' : 'other';
+}
+
+/** `birth` exists only in native receipts written before `startedAt`, whose build `startedAt` is a wall-clock time. */
+const recordedStart = record => record.birth ?? record.startedAt ?? record.processIdentity ?? record.identity;
+
+function matchRecord(record, until) {
+  const observed = record?.pid ? readProcess(record.pid, until) : null;
+  return observed ? { match: compareProcessStart(recordedStart(record), observed.startedAt), command: observed.command } : { match: 'other', command: null };
+}
+
+/**
+ * Whether the process at a record's PID is the one recorded, as `match`, and
+ * that process's command, null when none runs there. `other` is a record with
+ * no PID, a PID with no process, or another process; `unknown` is a live
+ * process whose recorded start cannot be read, which every caller treats as alive.
+ */
+export function matchProcess(record, { until } = {}) {
+  assertLifecycleLockHeld();
+  return matchRecord(record, until);
 }
 
 const lockPath = root => path.join(path.dirname(path.resolve(root)), `.${path.basename(root)}.lock`);
@@ -66,11 +116,11 @@ function inspectOwnership(lock) {
     if (error.code === 'ENOENT' || error instanceof SyntaxError) return { state: 'uncertain', ownerUnreadable: true, stat };
     throw error;
   }
-  if (!owner.identity || !Number.isInteger(owner.pid) || owner.pid <= 1) return { state: 'uncertain', ownerUnreadable: true, stat };
-  let current;
-  try { current = processIdentity(owner.pid); }
+  if (!(owner.startedAt || owner.identity) || !Number.isInteger(owner.pid) || owner.pid <= 1) return { state: 'uncertain', ownerUnreadable: true, stat };
+  let match;
+  try { ({ match } = matchProcess(owner)); }
   catch { return { state: 'uncertain', stat }; }
-  return { state: current === owner.identity ? 'held' : 'stale', owner, bytes, stat };
+  return { state: { same: 'held', other: 'stale', unknown: 'uncertain' }[match], owner, bytes, stat };
 }
 
 function removeOwnership(lock, observation) {
@@ -104,9 +154,10 @@ export async function withLifecycleLock(root, operation, { recoverStale = false,
     const prior = inspectOwnership(lock);
     if (prior.state === 'stale' && recoverStale) removeOwnership(lock, prior);
     else if (prior.state !== 'free') throw busy(lock, prior);
-    const owner = { pid: process.pid, identity: processIdentity(process.pid), token: randomUUID(),
-      guardPid: guard.holderPid, guardIdentity: processIdentity(guard.holderPid) };
-    if (!owner.identity || !owner.guardIdentity) throw busy(lock);
+    const self = recordProcess(process.pid);
+    const holder = recordProcess(guard.holderPid);
+    if (!self || !holder) throw busy(lock);
+    const owner = { ...self, token: randomUUID(), guardPid: holder.pid, guardStartedAt: holder.startedAt, guardIdentity: holder.identity };
     temporary = fs.mkdtempSync(`${lock}.publish-`);
     fs.writeFileSync(path.join(temporary, 'owner.json'), JSON.stringify(owner), { flag: 'wx', mode: 0o600 });
     guard.assertHeld();
@@ -194,11 +245,12 @@ export async function withInstallationGatewayLock(home, operation, { waitMs = 0 
       if (parent.status !== 0) throw new Error('Gateway lock delegation ancestry cannot be inspected');
       ancestor = Number(parent.stdout.trim());
     }
-    if (owner.token !== token || ancestor !== owner.pid || processIdentity(owner.pid) !== owner.identity) throw new Error('Gateway lock delegation does not match its live owner');
+    if (owner.token !== token || ancestor !== owner.pid || matchProcess(owner).match !== 'same') throw new Error('Gateway lock delegation does not match its live owner');
+    const holder = { pid: owner.guardPid, startedAt: owner.guardStartedAt, identity: owner.guardIdentity };
     const assertHeld = () => {
       const current = JSON.parse(fs.readFileSync(lock, 'utf8'));
-      if (current.token !== token || !owner.guardPid || !owner.guardIdentity
-          || readProcessIdentity(owner.guardPid) !== owner.guardIdentity || readProcessIdentity(owner.pid) !== owner.identity) {
+      if (current.token !== token || !Number.isInteger(holder.pid)
+          || matchRecord(holder).match !== 'same' || matchRecord(owner).match !== 'same') {
         throw new ProcessLockLostError('Delegated gateway ownership was lost; stopping effects.');
       }
     };

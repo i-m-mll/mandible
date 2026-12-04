@@ -6,7 +6,7 @@ import path from 'node:path';
 import { createHash, randomUUID } from 'node:crypto';
 import { spawn, spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { createOwnedRun, saveOwnedMetadata, finalizeOwnedRun, cleanupOwnedRun, processIdentity, processLifetimeMatches, processReleaseBlocked } from './owned-run.mjs';
+import { createOwnedRun, saveOwnedMetadata, finalizeOwnedRun, cleanupOwnedRun, recordProcess, matchProcess, processReleaseBlocked } from './owned-run.mjs';
 import { withPreviewLock } from './preview-lock.mjs';
 import { recordInteraction } from '../src/preview-interaction.ts';
 
@@ -20,8 +20,6 @@ function run(command, args, options = {}) {
 }
 const read = file => JSON.parse(fs.readFileSync(file, 'utf8'));
 const digest = file => createHash('sha256').update(fs.readFileSync(file)).digest('hex');
-
-export { processIdentity } from './owned-run.mjs';
 
 function ownedReceipt(file) {
   if (!fs.lstatSync(file).isFile() || fs.lstatSync(file).isSymbolicLink()) throw new Error('Native receipt must be a regular owned file');
@@ -62,16 +60,14 @@ async function nativeOperation(file, options, operation) {
 
 export async function stopNativePreview(file, options = {}) {
   return nativeOperation(file, options, async receipt => {
-    const processes = [receipt.buildProcess && !receipt.buildProcess.finishedAt && {
-      pid: receipt.buildProcess.pid, identity: receipt.buildProcess.identity, birth: receipt.buildProcess.birth, group: true },
+    const processes = [receipt.buildProcess && !receipt.buildProcess.finishedAt && { ...receipt.buildProcess, group: true },
       ...(receipt.buildProcess?.remaining ?? []),
-      receipt.pid && { pid: receipt.pid, identity: receipt.processIdentity, executable: receipt.executable }].filter(Boolean);
+      receipt.pid && { pid: receipt.pid, startedAt: receipt.startedAt, identity: receipt.processIdentity, executable: receipt.executable }].filter(Boolean);
     for (const child of processes) {
-      const identity = processIdentity(child.pid);
-      if (identity === null) continue;
-      const matches = processLifetimeMatches(child, identity);
-      if (receipt.status === 'stopped' && matches === false) continue;
-      if (matches !== true || (child.executable && !identity.includes(child.executable))) {
+      const { match, command } = matchProcess(child);
+      if (command === null) continue;
+      if (receipt.status === 'stopped' && match === 'other') continue;
+      if (match !== 'same' || (child.executable && !command.includes(child.executable))) {
         throw new Error('Native PID identity changed; refusing to signal a different process');
       }
       process.kill(child.group ? -child.pid : child.pid, child.group ? 'SIGKILL' : 'SIGTERM');
@@ -141,10 +137,9 @@ export async function launchNativePreview({ branch, bundle, project, workUnit, a
       const current = ownedReceipt(consumer.metadataFile);
       if (['preparing', 'loading'].includes(current.status)) throw new Error('Native launch attempt is still in progress');
       if (current.ownership.state === 'terminal') throw new Error('Native cleanup is pending; complete it before setup');
-      const live = current.pid ? processIdentity(current.pid) : null;
-      const stoppedLifetimeGone = current.status === 'stopped' && live !== null && processLifetimeMatches(current, live) === false;
-      if (live !== null && !stoppedLifetimeGone) {
-        if (live !== current.processIdentity || current.status !== 'visible') throw new Error('Native attachment is busy or its process identity changed');
+      const { match, command } = matchProcess(current);
+      if (command !== null && !(current.status === 'stopped' && match === 'other')) {
+        if (match !== 'same' || current.status !== 'visible') throw new Error('Native attachment is busy or its process identity changed');
         if (nativePreviewInitialPath(current.initialPath) !== initialPath) {
           throw new Error('Stop the native attachment before changing its initial path');
         }
@@ -204,12 +199,12 @@ export async function launchNativePreview({ branch, bundle, project, workUnit, a
       if (resumed) {
         receipt.attempts ??= [];
         receipt.attempts.push({ attemptId: receipt.attemptId, build: receipt.build, nativeBuild: receipt.nativeBuild, status: receipt.status, error: receipt.error, pid: receipt.pid, initialPath: receipt.initialPath });
-        for (const key of ['pid', 'processIdentity', 'window', 'error', 'cleanupPending', 'stoppedAt']) delete receipt[key];
+        for (const key of ['pid', 'startedAt', 'processIdentity', 'window', 'error', 'cleanupPending', 'stoppedAt']) delete receipt[key];
       }
       receipt.attemptId = attemptId; receipt.reservation = reservation; receipt.build = candidate; receipt.status = 'preparing'; receipt.initialPath = initialPath;
       saveOwnedMetadata(receiptFile, receipt);
       const sourceBundle = bundle ?? await buildNativePreview({ worktree: selected.worktree, root, candidate, receipt,
-        save: () => saveOwnedMetadata(receiptFile, receipt), identity: processIdentity });
+        save: () => saveOwnedMetadata(receiptFile, receipt) });
       verifyNativeBundle(sourceBundle, candidate);
       receipt.sourceBundle = sourceBundle;
 
@@ -246,7 +241,8 @@ export async function launchNativePreview({ branch, bundle, project, workUnit, a
             MANDIBLE_NATIVE_PREVIEW: path.join(profile, 'native-preview.json'), WINDOW_SHELL_BACKGROUND: '1' }, stdio: ['ignore', stdout, stderr] });
       } finally { fs.closeSync(stdout); fs.closeSync(stderr); }
       await new Promise((resolve, reject) => { child.once('spawn', resolve); child.once('error', reject); });
-      receipt.pid = child.pid; receipt.processIdentity = processIdentity(child.pid);
+      const record = recordProcess(child.pid);
+      Object.assign(receipt, { pid: child.pid, startedAt: record?.startedAt, processIdentity: record?.identity });
       receipt.ownership.state = 'active'; receipt.status = 'loading'; saveOwnedMetadata(receiptFile, receipt);
       const ready = await until(() => {
         if (child.exitCode !== null || child.signalCode !== null) throw new Error(`Native preview exited (${child.exitCode ?? child.signalCode}):\n${fs.readFileSync(receipt.stderr, 'utf8').slice(-4000)}`);
@@ -260,7 +256,7 @@ export async function launchNativePreview({ branch, bundle, project, workUnit, a
       receipt.status = 'visible'; receipt.window = ready;
       saveOwnedMetadata(receiptFile, receipt); child.unref();
     });
-    await publishPreviewConsumer(reservation, { pid: receipt.pid, processIdentity: receipt.processIdentity, build: candidate });
+    await publishPreviewConsumer(reservation, { pid: receipt.pid, startedAt: receipt.startedAt, processIdentity: receipt.processIdentity, build: candidate });
     recordUse(previewRoot);
     return receipt;
   } catch (error) {

@@ -4,6 +4,7 @@ import { createHash } from 'node:crypto';
 import { spawn, spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { nativeProcessGroupMembers } from './native-process-group.mjs';
+import { recordProcess, matchProcess } from './lifecycle-lock.mjs';
 import { trackedSourceDigest } from './build-revision.mjs';
 import { stageWindowShell } from './window-shell-source.mjs';
 import { verifyInstalledRelease } from './installed-release.mjs';
@@ -103,7 +104,7 @@ export function stageNativeBuild({ worktree, root, candidate }) {
     bundle: path.join(buildRoot, 'target/debug/bundle/macos', `${config.productName}.app`) };
 }
 
-export async function runNativeBuildPhase({ command, args, cwd, env, log, budgetMs, receipt, save, identity }) {
+export async function runNativeBuildPhase({ command, args, cwd, env, log, budgetMs, receipt, save }) {
   const fd = fs.openSync(log, 'a', 0o600);
   let child;
   const started = Date.now();
@@ -113,21 +114,20 @@ export async function runNativeBuildPhase({ command, args, cwd, env, log, budget
   } finally { fs.closeSync(fd); }
   await new Promise((resolve, reject) => { child.once('spawn', resolve); child.once('error', reject); });
   const exited = new Promise(resolve => child.once('exit', (code, signal) => resolve({ code, signal })));
-  receipt.buildProcess = { pid: child.pid, identity: identity(child.pid), command, startedAt: new Date(started).toISOString(), budgetMs };
-  receipt.buildProcess.birth = receipt.buildProcess.identity?.slice(0, 24);
+  receipt.buildProcess = { ...recordProcess(child.pid), pid: child.pid, command, budgetMs };
   let timer;
   try {
     save();
     const result = await Promise.race([exited, new Promise(resolve => { timer = setTimeout(() => resolve(null), budgetMs); })]);
     if (result === null) {
-      if (identity(child.pid)?.slice(0, 24) !== receipt.buildProcess.birth) throw new Error('Build process identity changed; refusing signal');
+      if (matchProcess(receipt.buildProcess).match !== 'same') throw new Error('Build process identity changed; refusing signal');
       process.kill(-child.pid, 'SIGKILL');
       await exited;
       throw new Error(`Native build phase exceeded ${budgetMs}ms; inspect ${log}`);
     }
     if (result.code !== 0) throw new Error(`Native build phase failed (${result.code ?? result.signal}); inspect ${log}`);
   } catch (error) {
-    if (child.exitCode === null && child.signalCode === null && identity(child.pid)?.slice(0, 24) === receipt.buildProcess.birth) {
+    if (child.exitCode === null && child.signalCode === null && matchProcess(receipt.buildProcess).match === 'same') {
       process.kill(-child.pid, 'SIGKILL');
       await exited;
     }
@@ -140,7 +140,7 @@ export async function runNativeBuildPhase({ command, args, cwd, env, log, budget
     while (nativeProcessGroupMembers(child.pid).length && Date.now() < deadline) await new Promise(resolve => setTimeout(resolve, 25));
     const remaining = nativeProcessGroupMembers(child.pid);
     if (remaining.length) {
-      receipt.buildProcess.remaining = remaining.map(pid => { const value = identity(pid); return { pid, identity: value, birth: value?.slice(0, 24) }; });
+      receipt.buildProcess.remaining = remaining.map(pid => ({ ...recordProcess(pid), pid }));
       receipt.buildProcess.cleanupPending = 'Native build descendants remain active after phase exit';
       save();
       throw new Error('Native build group remains active; cleanup pending');
@@ -170,13 +170,13 @@ function failedBuildOutput(log) {
   }
 }
 
-export async function buildNativePreview({ worktree, root, candidate, receipt, save, identity }) {
+export async function buildNativePreview({ worktree, root, candidate, receipt, save }) {
   const staged = stageNativeBuild({ worktree, root, candidate });
   receipt.nativeBuild = { root: staged.buildRoot, candidate, fingerprint: staged.fingerprint, toolchain: staged.toolchain,
     target: staged.env.CARGO_TARGET_DIR, intermediates: staged.env.CARGO_BUILD_BUILD_DIR, status: 'preparing', phases: {} };
   save();
   const phase = (name, command, args, cwd, budgetMs) => runNativeBuildPhase({ command, args, cwd, env: staged.env,
-    log: path.join(root, 'build.log'), budgetMs, receipt, save, identity }).then(ms => { receipt.nativeBuild.phases[name] = ms; save(); });
+    log: path.join(root, 'build.log'), budgetMs, receipt, save }).then(ms => { receipt.nativeBuild.phases[name] = ms; save(); });
   await phase('prepare', '/bin/sh', [path.join(worktree, 'scripts/make-dist.sh')], worktree, 60_000);
   receipt.nativeBuild.status = 'compiling'; save();
   const cli = path.join(worktree, 'node_modules/@tauri-apps/cli/tauri.js');
