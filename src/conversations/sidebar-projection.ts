@@ -10,7 +10,7 @@ import {
 export type { ConversationSidebarSort } from "./sidebar-order.js";
 export type ConversationSidebarGroupKind = "pinned" | "project" | "field" | "chats";
 /** How the sidebar groups conversations it has not pinned. Conversations with no group fall in `chats`. */
-export const CONVERSATION_SIDEBAR_GROUP_BYS = ["project", "source", "none"] as const;
+export const CONVERSATION_SIDEBAR_GROUP_BYS = ["project", "source", "tag", "none"] as const;
 export type ConversationSidebarGroupBy = (typeof CONVERSATION_SIDEBAR_GROUP_BYS)[number];
 
 export interface ConversationSidebarProject {
@@ -32,6 +32,8 @@ export interface ConversationSidebarRow {
   canonical_project_id?: string | null;
   canonical_project_key?: string | null;
   canonical_placement_explicit?: boolean | number;
+  /** The row's tags; read only when grouping by tag. */
+  tags?: readonly string[];
 }
 
 export interface ConversationSidebarGroup<Row extends ConversationSidebarRow> {
@@ -236,8 +238,12 @@ export function buildConversationSidebar<Row extends ConversationSidebarRow>(opt
       projectRows.set(project.id, [...projectRows.get(project.id) ?? [], row]);
       continue;
     }
-    if (groupBy === "source" && row.source) {
-      fieldRows.set(row.source, [...fieldRows.get(row.source) ?? [], row]);
+    const values = groupBy === "source" ? (row.source ? [row.source] : []) : groupBy === "tag" ? row.tags ?? [] : [];
+    if (values.length > 0) {
+      for (const value of values) {
+        const list = fieldRows.get(value);
+        if (list) list.push(row); else fieldRows.set(value, [row]);
+      }
       continue;
     }
     chats.push(row);
@@ -265,7 +271,7 @@ export function buildConversationSidebar<Row extends ConversationSidebarRow>(opt
     });
   }
   for (const [value, rows] of [...fieldRows].sort(([left], [right]) => left.localeCompare(right))) {
-    groups.push({ key: `field:source:${value}`, kind: "field", label: value, rows });
+    groups.push({ key: `field:${groupBy}:${value}`, kind: "field", label: value, rows });
   }
   if (chats.length > 0) groups.push({ key: "rest", kind: "chats", label: "Chats", rows: chats });
 

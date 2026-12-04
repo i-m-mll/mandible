@@ -526,7 +526,7 @@ export function LedgerIssueDetail({
               ? { label: 'Open the resolving merge request', run: () => onOpenEntity('request', resolvingRequest.id) }
               : undefined,
           }}
-          menu={{ commands: issueCommands, metadata: issueMetadata(detail) }}
+          menu={{ commands: issueCommands, tags: { ref: `issue:${detail.id}` }, metadata: issueMetadata(detail) }}
         />
       )}
       footer={{
@@ -571,12 +571,7 @@ export function LedgerIssueDetail({
       ariaBusy={hydrating}
     >
       <DetailPaneReadingColumn metadata={[
-        <span className="ledger-issue-detail__meta">
-          <span>{detail.kind} · {detail.priority}</span>
-          {detail.tags.map((tag) => (
-            <span key={tag} className="ledger-tag">{tag}</span>
-          ))}
-        </span>,
+        <span className="ledger-issue-detail__meta">{detail.kind} · {detail.priority}</span>,
         <span {...appTip(formatAbsoluteTime(detail.created_at, LEDGER_TIME_OPTIONS))}>
           Created {formatRelativeTime(detail.created_at, LEDGER_TIME_OPTIONS)}
         </span>,

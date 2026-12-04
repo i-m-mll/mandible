@@ -2057,6 +2057,8 @@ export async function getConversationSidebar(params: {
   lifecycle?: 'active' | 'archived';
   source?: string;
   starred?: boolean;
+  /** Rows carrying any of these tags. */
+  tags?: string[];
   search?: string;
   full_text?: boolean;
   /** The order of every paged group without its own entry in `group_sorts`. */
@@ -2064,7 +2066,7 @@ export async function getConversationSidebar(params: {
   group_sorts?: Readonly<Record<string, ConversationSidebarSort>>;
   min_blocks?: number;
   exclude_subagents?: boolean;
-  group_by?: 'project' | 'source' | 'none';
+  group_by?: 'project' | 'source' | 'tag' | 'none';
   pinned_ids?: string[];
   /** Chats the sidebar places in its categories, which load unpaged with the pinned ones. */
   placed_ids?: string[];
@@ -2079,6 +2081,7 @@ export async function getConversationSidebar(params: {
   if (params.lifecycle) query.set('lifecycle', params.lifecycle);
   if (params.source) query.set('source', params.source);
   if (params.starred) query.set('starred', '1');
+  if (params.tags?.length) query.set('tag', params.tags.join(','));
   if (params.search) query.set('search', params.search);
   if (params.full_text) query.set('full_text', 'true');
   if (params.sort) query.set('sort', params.sort);

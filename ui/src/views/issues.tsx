@@ -13,6 +13,7 @@ import { ViewSidebar } from '../components/ViewSidebar';
 import { VIEW_SIDEBAR_GEOMETRY } from '../view-sidebar-geometry';
 import { LedgerIssueDetail, type LedgerIssueCloseResolution } from '../components/ledger/IssueDetail';
 import { DetailPaneNotice } from '../components/shared/DetailPaneNotice';
+import { tagsCommand } from '../components/shared/EntityTagsEditor';
 import { SidebarSearchFilterHeader } from '../components/shared/SidebarSearchFilterHeader';
 import { SidebarItemRow } from '../components/shared/SidebarItemRow';
 import { SidebarArrangedList, useSidebarArrangement } from '../components/shared/SidebarArrangement';
@@ -866,7 +867,7 @@ export function IssuesView({
                 selected={selected}
                 onSelect={() => selectIssue(item.repo, item.issue.id)}
                 leading={<StatusIndicator entry={issueState(item.issue)} display="icon" />}
-                actions={place.actions()}
+                actions={place.actions([tagsCommand(`issue:${item.issue.id}`)])}
                 reorder={place.reorder}
                 drag={place.drag}
               />

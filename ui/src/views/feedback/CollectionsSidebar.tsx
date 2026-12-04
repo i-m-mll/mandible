@@ -12,7 +12,8 @@ import {
   SidebarItemOverflowMenu,
   SidebarItemRow,
 } from '../../components/shared/SidebarItemRow';
-import { useRegisterCommands, type EntityCommand, type MandibleCommand } from '../../commands';
+import { useRegisterCommands, type CommandMenuEntry, type EntityCommand, type MandibleCommand } from '../../commands';
+import { tagsCommand } from '../../components/shared/EntityTagsEditor';
 import { appPath } from '../../../../src/app-routes';
 import { shortRouteId } from '../../routing';
 import {
@@ -300,7 +301,7 @@ export function CollectionsSidebar({
     reorder?: SidebarReorderBinding,
     place?: SidebarArrangedRowContext<TopLevelEntry>,
   ) => {
-    const overflowCommands: MandibleCommand[] = [{
+    const overflowCommands: CommandMenuEntry[] = [tagsCommand(`briefing:${collection.collectionId}`), {
       id: 'briefing.copyLink',
       title: 'Copy link',
       label: `Copy link to ${collection.label}`,

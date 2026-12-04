@@ -399,6 +399,27 @@ describe("conversation sidebar projection", () => {
     expect(await router.invoke({ method: "GET", url: "/api/conversations/sidebar?group_by=title" }))
       .toMatchObject({ status: 400 });
   });
+
+  it("groups a chat under each of its tags and filters by any of the named tags", async () => {
+    insertConversation({ id: "both", startedAt: "2026-08-18T12:00:03Z" });
+    insertConversation({ id: "ui-only", startedAt: "2026-08-18T12:00:02Z" });
+    insertConversation({ id: "untagged", startedAt: "2026-08-18T12:00:01Z" });
+    const tag = db.prepare("INSERT INTO entity_tags (entity_kind, entity_id, tag, source, created_at) VALUES ('conversation', ?, ?, 'test', 1)");
+    tag.run("both", "ui");
+    tag.run("both", "timeline");
+    tag.run("ui-only", "ui");
+    const router = new Router();
+    registerConversationRoutes(router, inlineLedgerReader());
+    const sections = (url: string) => router.invoke({ method: "GET", url }).then(groupsOf)
+      .then((groups) => groups.map((group) => [group.key, group.total, group.conversations.map((row) => row.id)]));
+
+    expect(await sections("/api/conversations/sidebar?group_by=tag")).toEqual([
+      ["field:tag:timeline", 1, ["both"]],
+      ["field:tag:ui", 2, ["both", "ui-only"]],
+      ["rest", 1, ["untagged"]],
+    ]);
+    expect(await sections("/api/conversations/sidebar?group_by=none&tag=timeline,missing")).toEqual([["rest", 1, ["both"]]]);
+  });
 });
 
 it("returns every matching pin in saved order beyond the normal page cap", async () => {

@@ -1,5 +1,4 @@
 import { command, unless, useRegisterCommands, type RegistryCommand } from '../commands';
-import { CommandMenuItems } from '../components/shared/CommandMenuItems';
 import { readingManifestOptions } from '../query/readingPresentation';
 import { Icon } from '../components/icons/Icon';
 import { type ReactNode, type Ref, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type DragEvent as ReactDragEvent, type KeyboardEvent as ReactKeyboardEvent, type SyntheticEvent } from 'react';
@@ -7,10 +6,10 @@ import { CancelledError, isCancelledError, useQuery, useQueryClient } from '@tan
 import { ViewSidebar } from '../components/ViewSidebar';
 import { VIEW_SIDEBAR_GEOMETRY } from '../view-sidebar-geometry';
 import { SidebarSearchFilterHeader } from '../components/shared/SidebarSearchFilterHeader';
+import { EntityTagsEditor, tagsCommand } from '../components/shared/EntityTagsEditor';
 import { SidebarLeadingActionRow } from '../components/shared/SidebarItemRow';
 import { normalizeSidebarGroupLimit, useSidebarGroupLimit } from '../components/shared/sidebar-group-settings';
 import {
-  SidebarItemBadge,
   SidebarItemOverflowMenu,
   SidebarItemRow,
 } from '../components/shared/SidebarItemRow';
@@ -60,9 +59,8 @@ import {
   type ProviderAdapterEvent,
   type ProviderLiveProjection,
 } from '../api.js';
-import { DetailPaneHeader } from '../components/shared/DetailPaneHeader';
+import { DetailPaneEllipsisMenu, DetailPaneHeader } from '../components/shared/DetailPaneHeader';
 import { applyConversationSse } from '../query/conversationSse';
-import { DetailPaneMenuTrigger } from '../components/shared/DetailPaneMenuTrigger';
 import { DetailPaneNotice } from '../components/shared/DetailPaneNotice';
 import { DetailPaneModal } from '../components/shared/DetailPaneModal';
 import { importAttachmentBatch } from '../chat/attachmentImport';
@@ -181,7 +179,7 @@ import { useProjectLabels } from '../hooks/useProjectLabels';
 import { firstSidebarRow, readSidebarViewOrder, resolveSidebarSectionOrder, sidebarGroupByOptions, sidebarGroupKey, sidebarRowSections, type SidebarGroupBy, type SidebarItemSection, type SidebarSectionOrder } from '../components/shared/sidebar-arrangement';
 import { DEFAULT_CONVERSATION_SIDEBAR_SORT, type ConversationSidebarSort } from '../../../src/conversations/sidebar-order';
 import type { SidebarSectionSort } from '../../../src/contracts';
-import { CONVERSATION_DECLARATION, CONVERSATION_SOURCE_LABELS } from '../types/entity-metadata';
+import { CONVERSATION_DECLARATION, CONVERSATION_SOURCE_LABELS, type ChatSidebarConversation } from '../types/entity-metadata';
 import { ROUTE_DATA_FRESH_MS } from '../query/policy';
 import { StatusIndicator } from '@window-shell/react/indicators';
 import { sessionState, STATES, stepState } from '../components/shared/status';
@@ -443,7 +441,7 @@ function buildConversationSidebarFilters(state: ConversationSidebarRequestState)
     limit: state.limit,
     sort: state.order.sort,
     exclude_subagents: true,
-    group_by: state.groupBy === 'project' ? 'project' : state.groupBy === 'field:source' ? 'source' : 'none',
+    group_by: state.groupBy === 'project' ? 'project' : state.groupBy === 'field:source' ? 'source' : state.groupBy === 'field:tag' ? 'tag' : 'none',
     lifecycle: chatLifecycle(filter),
   };
   if (state.pinnedConversationIds.length > 0) params.pinned_ids = [...state.pinnedConversationIds];
@@ -451,6 +449,7 @@ function buildConversationSidebarFilters(state: ConversationSidebarRequestState)
   const sources = filter.values.source ?? [];
   if (sources.length === 1) params.source = sources[0];
   if (filter.values.starred?.[0] === 'yes') params.starred = true;
+  if (filter.values.tag?.length) params.tags = [...filter.values.tag];
   if (!filter.values.empty?.length) params.min_blocks = 1;
   applyConversationSearchParams(params, filter.text, state.searchMode);
   return params;
@@ -613,7 +612,7 @@ type ChatSelection =
  * A Chat sidebar row: an indexed conversation, a live session no conversation indexes yet, or the new-chat draft. The
  * latter two stand in a conversation's shape, so that they sort, group and filter as one.
  */
-type ChatRow = ConversationSidebarConversation & { entry: ChatRowEntry };
+type ChatRow = ChatSidebarConversation & { entry: ChatRowEntry };
 type ChatRowEntry =
   | { kind: 'conversation'; liveSession: ConsoleSession | null }
   | { kind: 'session'; session: ConsoleSession }
@@ -630,6 +629,7 @@ function standInRow(id: string, fields: {
   title: string;
   startedAt: number;
   projectId: string | null;
+  owner?: ChatRow['owner'];
   entry: ChatRowEntry;
 }): ChatRow {
   return {
@@ -656,6 +656,7 @@ function standInRow(id: string, fields: {
     children_count: 0,
     canonical_project_id: fields.projectId,
     canonical_project_key: null,
+    owner: fields.owner ?? null,
     entry: fields.entry,
   };
 }
@@ -1200,7 +1201,6 @@ export function ConversationDetail({
   const [navigationError, setNavigationError] = useState<ConversationLoadFailure | null>(null);
   const [navigationTarget, setNavigationTarget] = useState<ConversationNavigationCommand | null>(null);
 
-  const [actionsOpen, setActionsOpen] = useState(false);
   const [infoOpen, setInfoOpen] = useState(false);
   const [activeWorkflowId, setActiveWorkflowId] = useState<string | null>(null);
   const [workflows, setWorkflows] = useState<WorkflowRun[]>([]);
@@ -1636,14 +1636,6 @@ export function ConversationDetail({
   }, [conversationId, incomingAnchorKey]);
 
   const headerRef = useRef<HTMLElement>(null);
-  const actionsTriggerRef = useRef<HTMLButtonElement>(null);
-  const actionsMenuRef = useRef<HTMLDivElement>(null);
-  const actionsMenuStyle = useAnchoredMenu({
-    open: actionsOpen,
-    anchorRef: actionsTriggerRef,
-    menuRef: actionsMenuRef,
-    onDismiss: () => setActionsOpen(false),
-  });
   const runOptionsTriggerRef = useRef<HTMLButtonElement>(null);
   const runOptionsMenuRef = useRef<HTMLDivElement>(null);
   const runOptionsMenuStyle = useAnchoredMenu({
@@ -2031,7 +2023,6 @@ export function ConversationDetail({
       if (intent === 'copy') await navigator.clipboard.writeText(exported.content);
       else openMarkdownDocument(exported.content);
       setExportIntent(null);
-      setActionsOpen(false);
     } catch (cause) {
       const failure = conversationLoadFailure(cause, true, 'export');
       if (failure && selectionRef.current.generation === selectionGeneration) setNavigationError(failure);
@@ -2438,20 +2429,8 @@ export function ConversationDetail({
       metadata={conversation.archived_at ? <span>Archived</span> : undefined}
       menuLabel="Conversation detail actions"
       menu={(
-        <div className="conv-actions">
-          <DetailPaneMenuTrigger
-            buttonRef={actionsTriggerRef}
-            label="Conversation actions"
-            expanded={actionsOpen}
-            onClick={() => setActionsOpen((prev) => !prev)}
-          />
-          {actionsOpen && (
-            <div ref={actionsMenuRef} className="detail-pane-menu app-anchored-menu" role="menu" popover="manual"
-              style={actionsMenuStyle}>
-              <CommandMenuItems commands={chatCommands} onClose={() => setActionsOpen(false)} />
-            </div>
-          )}
-        </div>
+        <DetailPaneEllipsisMenu label="Conversation actions" groups={[chatCommands]}
+          metadata={[{ label: 'Tags', value: <EntityTagsEditor entity={`conversation:${conversation.id}`} /> }]} />
       )}
       actionsLabel="Chat sidebar"
     />
@@ -2726,7 +2705,6 @@ function ChatEntryItem({
   const source = conversation?.source ?? (session ? sourceFromSession(session) : null);
   const providerLabel = source ? SIDEBAR_PROVIDER_LABELS[source] : null;
   const title = conversation ? getConversationTitle(conversation) : getConsoleSessionTitle(session);
-  const hasBadges = Boolean(conversation?.tags.length || session?.owner);
 
   return (
     <SidebarItemRow
@@ -2739,23 +2717,6 @@ function ChatEntryItem({
       drag={drag}
       onSelect={onClick}
       leading={isSubAgent ? <span className="conv-subagent-indicator" title="Sub-agent"><Icon name="subagent" /></span> : undefined}
-      badges={hasBadges ? (
-        <>
-          {conversation && conversation.tags.length > 0 ? (
-            <SidebarItemBadge className="chat-history-item__tags">
-              {conversation.tags.join(' · ')}
-            </SidebarItemBadge>
-          ) : null}
-          {session?.owner ? (
-            <SidebarItemBadge
-              className="chat-history-item__owner"
-              tip={`${session.owner.display_name} (${session.owner.kind})`}
-            >
-              {session.owner.display_name}
-            </SidebarItemBadge>
-          ) : null}
-        </>
-      ) : undefined}
       actions={actions}
     />
   );
@@ -3219,13 +3180,33 @@ export function ConversationsView({
   // Client-side title-only filter (when searchMode === 'title', server already
   // searched summary too, so we narrow here to title-only for the title mode).
   // When searchMode === 'full', server search is sufficient — show all results.
-  const loadedConversations = useMemo(() => conversationGroups.flatMap((group) => group.conversations), [conversationGroups]);
+  const liveByProviderSession = useMemo(() => {
+    const map = new Map<string, ConsoleSession>();
+    for (const session of liveSessions) {
+      if (session.provider_session_id) {
+        map.set(session.provider_session_id, session);
+      }
+    }
+    return map;
+  }, [liveSessions]);
+
+  const liveSessionOf = useCallback((conversation: ConversationSidebarConversation) => (conversation.spawn?.native_session_id
+    ? liveSessions.find((session) => session.id === conversation.spawn?.native_session_id) ?? null
+    : liveByProviderSession.get(conversation.session_id) ?? null), [liveByProviderSession, liveSessions]);
+  const ownedGroups = useMemo(() => conversationGroups.map((group) => ({
+    ...group,
+    conversations: group.conversations.map((conversation): ChatSidebarConversation => {
+      const owner = liveSessionOf(conversation)?.owner;
+      return owner ? { ...conversation, owner } : conversation;
+    }),
+  })), [conversationGroups, liveSessionOf]);
+  const loadedConversations = useMemo(() => ownedGroups.flatMap((group) => group.conversations), [ownedGroups]);
   const projectLabel = useProjectLabels();
   const chatQuery = useEntityQuery(CONVERSATION_DECLARATION, search, loadedConversations, projectLabel);
   const displayedConversations = useMemo(() => {
     const displayFilters = completed?.filters ?? sidebarFilters;
     const loadedFilter = loadedChatFilter(chatQuery.filter);
-    const base = conversationGroups.map((group) => ({
+    const base = ownedGroups.map((group) => ({
       ...group,
       conversations: group.conversations.filter((conv) =>
         !isSubagentConversation(conv) && (!displayFilters.min_blocks || conv.block_count > 0 || Boolean(conv.spawn))
@@ -3238,7 +3219,7 @@ export function ConversationsView({
       ...group,
       conversations: group.conversations.filter((conv) => getConversationTitle(conv).toLowerCase().includes(needle)),
     }));
-  }, [conversationGroups, completed?.filters, sidebarFilters, chatQuery.filter, chatQuery.model]);
+  }, [ownedGroups, completed?.filters, sidebarFilters, chatQuery.filter, chatQuery.model]);
 
   useEffect(() => {
     const aliases = new Map(conversationGroups.flatMap((group) => group.conversations.flatMap(
@@ -3255,42 +3236,31 @@ export function ConversationsView({
     });
   }, [conversationGroups, setChatViewState]);
 
-  const liveByProviderSession = useMemo(() => {
-    const map = new Map<string, ConsoleSession>();
-    for (const session of liveSessions) {
-      if (session.provider_session_id) {
-        map.set(session.provider_session_id, session);
-      }
-    }
-    return map;
-  }, [liveSessions]);
-
   const chatFiltered = Boolean(chatFilter.text.trim()) || chatQuery.constrained > 0;
   const draftRow = newChatDraft && newChatDraft.state !== 'abandoned' && newChatDraft.state !== 'accepted' ? newChatDraft : null;
 
   const chatRows = useMemo(() => {
-    const rows: ChatRow[] = displayedConversations.flatMap((group) => group.conversations.map((conversation) => ({
+    // A chat with several tags comes in each of their groups; the arrangement places its one row in each.
+    const conversations = new Map(displayedConversations.flatMap((group) => group.conversations.map((conversation) => [conversation.id, conversation] as const)));
+    const rows: ChatRow[] = [...conversations.values()].map((conversation) => ({
       ...conversation,
-      entry: {
-        kind: 'conversation' as const,
-        liveSession: conversation.spawn?.native_session_id
-          ? liveSessions.find((session) => session.id === conversation.spawn?.native_session_id) ?? null
-          : liveByProviderSession.get(conversation.session_id) ?? null,
-      },
-    })));
+      entry: { kind: 'conversation' as const, liveSession: liveSessionOf(conversation) },
+    }));
     const indexedProviderIds = new Set(rows.map((row) => row.session_id));
     const indexedIds = new Set(rows.map((row) => row.id));
     if (conversationLifecycle !== 'archived') {
       for (const session of liveSessions) {
         if (isSubagentSession(session) || indexedIds.has(session.id)
             || (session.provider_session_id && indexedProviderIds.has(session.provider_session_id))) continue;
-        rows.push(standInRow(`session:${session.id}`, {
+        const row = standInRow(`session:${session.id}`, {
           source: sourceFromSession(session),
           title: getConsoleSessionTitle(session),
           startedAt: getSessionTime(session),
           projectId: session.canonical_project_id ?? null,
+          owner: session.owner ?? null,
           entry: { kind: 'session', session },
-        }));
+        });
+        if (matchesEntityFilter(chatQuery.model, loadedChatFilter(chatQuery.filter), row)) rows.push(row);
       }
     }
     if (draftRow) {
@@ -3303,7 +3273,7 @@ export function ConversationsView({
       }));
     }
     return rows;
-  }, [conversationLifecycle, displayedConversations, draftRow, liveByProviderSession, liveSessions]);
+  }, [chatQuery.filter, chatQuery.model, conversationLifecycle, displayedConversations, draftRow, liveSessionOf, liveSessions]);
 
   /** The groups the server reports, whose node shows even while none of their rows is loaded or kept. */
   const reportedGroups = useMemo(() => displayedConversations.flatMap((group) => {
@@ -3351,8 +3321,10 @@ export function ConversationsView({
   const sidebarPaging = useCallback((section: SidebarItemSection<ChatRow>): SidebarSectionPaging | undefined => {
     const group = serverGroupOf.get(section.key);
     if (!group || terminalSearch) return undefined;
+    const loaded = new Set(group.conversations.map((conversation) => conversation.id));
+    const loadedElsewhere = section.rows.filter((row) => !loaded.has(row.id)).length;
     return {
-      total: section.rows.length + Math.max(0, group.total - group.conversations.length),
+      total: section.rows.length + Math.max(0, group.total - group.conversations.length - loadedElsewhere),
       loading: resultsForOtherFilters || loadingMoreKeys.has(group.key) || group.sort !== serverSortOf(group),
       onShowMore: () => requestPage(group),
     };
@@ -3589,6 +3561,7 @@ export function ConversationsView({
   };
 
   const conversationCommands = (conversation: ConversationSidebarConversation): CommandMenuEntry[] => [
+    tagsCommand(`conversation:${conversation.id}`),
     ...conversation.external_navigation ? [{
       id: 'chat.openExternally', title: 'Open externally', enabled: true as const, run: () => { void handleOpenExternally(conversation); },
     }] : [],
