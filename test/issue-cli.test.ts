@@ -85,21 +85,21 @@ describe("issue CLI", () => {
     expect(invalid.stderr).toContain("Unknown successor session.");
   });
 
-  it("requires a concrete kind and exits non-zero with the server's singleton refusal", async () => {
-    const message = "cannot create another open maintenance issue: this project already has one: b4e2937";
-    const { env, responder } = spool(() => ({ status: 409, body: { error: message, code: "singleton_kind_open" } }));
+  it("requires a concrete kind other than maintenance, and resolves the maintenance issue through the daemon", async () => {
+    const { env, responder } = spool(() => ({ status: 200, body: { id: "issue-long-id", display_id: "b4e2937" } }));
 
-    const [kindless, singleton] = await Promise.all([
+    const [kindless, maintenanceKind, log] = await Promise.all([
       runCli(["issue", "new", "-t", "Experiment", "-m", "Body"], { env }),
-      runCli(["issue", "new", "-t", "Repo maintenance", "-m", "Body", "--kind", "maintenance", "--project", "mandible"], { env }),
+      runCli(["issue", "new", "-t", "Chore", "-m", "Body", "--kind", "maintenance", "--project", "mandible"], { env }),
+      runCli(["issue", "maintenance", "--project", "mandible"], { env }),
     ]);
 
     expect(kindless.status).toBe(2);
     expect(kindless.stderr).toContain("--kind");
-    expect(singleton.status).toBe(1);
-    expect(singleton.stderr).toContain(message);
-    expect(singleton.stderr).not.toContain("Created issue");
-    expect(responder.requests).toHaveLength(1);
+    expect(maintenanceKind.status).toBe(2);
+    expect(log.status).toBe(0);
+    expect(log.stdout.trim()).toBe("b4e2937");
+    expect(responder.requests.map((request) => request.path)).toEqual(["/api/issues/mandible/maintenance"]);
   });
 
   it("reads through a file-URL base and keeps a POST's response when the spool turns read-only", async () => {

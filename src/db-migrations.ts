@@ -2,6 +2,7 @@ import { BASELINE_SCHEMA_VERSION, createFreshSchemaBaseline } from "./db-baselin
 import { REQUEST_RENAME_MIGRATIONS } from "./db-migrations-request-rename.js";
 import type { Db } from "./db.js";
 import { takeLedgerBackup } from "./ledger-backups.js";
+import { applyMaintenanceIssueRepair, planMaintenanceIssueRepair } from "./ledger/maintenance-issue-repair.js";
 
 const SCHEMA_VERSION_KEY = "schema_version";
 
@@ -34,6 +35,12 @@ function backupBeforeMigration(db: Db, label: string): void {
 export const MINIMUM_SUPPORTED_SCHEMA_VERSION = 276;
 
 const ISSUES_V280_COLUMNS = ["id","short_id","project_id","title","body","work_notes","status","resolution","kind","priority","author_actor_id","author_actor_type","author_display","source","created_at","updated_at","closed_at","deleted_at","worker_status","author_user_id","evidence_method","evidence_id","remainder","remainder_set_at"].join(", ");
+
+const MAINTENANCE_ISSUE_SCHEMA = [
+  "CREATE UNIQUE INDEX idx_ledger_issues_project_maintenance ON ledger_issues(project_id) WHERE kind = 'maintenance' AND deleted_at IS NULL",
+  "CREATE TRIGGER ledger_issues_maintenance_insert BEFORE INSERT ON ledger_issues WHEN NEW.kind = 'maintenance' AND NEW.status != 'open' BEGIN SELECT RAISE(ABORT, 'a maintenance issue stays open'); END",
+  "CREATE TRIGGER ledger_issues_maintenance_update BEFORE UPDATE OF kind, status ON ledger_issues WHEN (OLD.kind = 'maintenance') != (NEW.kind = 'maintenance') OR (NEW.kind = 'maintenance' AND NEW.status != 'open') BEGIN SELECT RAISE(ABORT, 'a maintenance issue stays open and keeps its kind'); END",
+];
 
 export const MIGRATIONS: readonly Migration[] = [
   ...REQUEST_RENAME_MIGRATIONS,
@@ -78,6 +85,17 @@ export const MIGRATIONS: readonly Migration[] = [
                AND c.ordinal = (SELECT min(first.ordinal) FROM ledger_comments first
                                  WHERE first.issue_id = ledger_issues.id AND first.deleted_at IS NULL))`,
     ],
+  },
+  {
+    version: 281,
+    name: "one_maintenance_issue_per_project",
+    backup: "maintenance-issue",
+    statements: [],
+    // The schema rule holds only once the existing issues are repaired into it.
+    apply: (db) => {
+      applyMaintenanceIssueRepair(db, planMaintenanceIssueRepair(db));
+      for (const statement of MAINTENANCE_ISSUE_SCHEMA) db.exec(statement);
+    },
   },
 ];
 

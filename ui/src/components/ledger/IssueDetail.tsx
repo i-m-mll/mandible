@@ -366,7 +366,7 @@ export function LedgerIssueDetail({
     else if (pinnableNotes.length > 0) commands.push(command('issue.showPins', () => void showPins(pinnableNotes[0]!), false));
     if (onShowChildren && umbrellaChildren.length > 0) commands.push(command('issue.showChildren', () => onShowChildren(detail)));
     if (detail.requests.length > 0) commands.push(command('issue.approvalEvidence', () => setRequestEvidenceOpen(true), false));
-    if (onSetStatus && detail.status === 'open') {
+    if (onSetStatus && detail.status === 'open' && detail.kind !== 'maintenance') {
       for (const resolution of LEDGER_ISSUE_CLOSE_RESOLUTIONS) {
         commands.push(command(`issue.close.${resolution}`, () => void onSetStatus('closed', resolution)));
       }
