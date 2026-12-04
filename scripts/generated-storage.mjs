@@ -12,19 +12,19 @@ import { acceptedReleaseStorage } from './accepted-release-retention.mjs';
 import { withAcceptedReleaseRunLock } from './accepted-release-lock.mjs';
 import { ACCEPTED_RELEASE_DIRECTORY, VERSIONED_RELEASE_DIRECTORY, isVersionedReleaseStorage } from './accepted-release-storage.mjs';
 import { readHandoffRoots, reconcileHandoffDebris } from './accepted-release.mjs';
-import { migrationBackupStorage } from './migration-backup-retention.mjs';
-import { migrationBackupDirectory } from '../src/migration-backups.ts';
+import { ledgerBackupStorage } from './ledger-backup-retention.mjs';
+import { ledgerBackupDirectory } from '../src/ledger-backups.ts';
 import { withOwnedRunLock, finalizeOwnedRun, saveOwnedMetadata, ownedRunIdentityMatches } from './owned-run.mjs';
 
 /**
  * Every class a pass covers, in order. A class added here needs nothing else:
- * see `runStorageSlice`. Previews and migration backups are only for the
+ * see `runStorageSlice`. Previews and ledger backups are only for the
  * daemon's pass: acceptance runs an unapproved candidate's code on the live
  * home, ledger and cache.
  */
 function storageClasses({ home, cache, db, apply, daemonPass }) {
   const daemonOnly = daemonPass ? [previewStorage(path.join(cache, 'previews'), { home, db, apply }), previewResidueStorage(path.join(cache, 'previews'), { home, apply }),
-    migrationBackupStorage(migrationBackupDirectory(db.name), { apply })] : [];
+    ledgerBackupStorage(ledgerBackupDirectory(db.name), { apply })] : [];
   return [
     ...['acceptance', 'route-cost-sweep'].map(name => generatedScratchStorage(path.join(cache, name), { apply })),
     { name: 'handoffs', entries: () => [{ key: 'debris', reconcile: () => reconcileHandoffDebris(home, { apply }) }] },

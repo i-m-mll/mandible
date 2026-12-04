@@ -1,0 +1,68 @@
+/** @vitest-environment node */
+import { afterEach, describe, expect, it } from "vitest";
+import { spawnSync } from "node:child_process";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import SqliteDatabase from "../src/sqlite.ts";
+import { runStorageSlice } from "../scripts/storage-pass.mjs";
+import { ledgerBackupStorage } from "../scripts/ledger-backup-retention.mjs";
+
+const DAY = 24 * 60 * 60 * 1000;
+const open: SqliteDatabase[] = [];
+afterEach(() => { while (open.length) open.pop()!.close(); });
+
+/** A private ledger whose last row is only in the WAL; the writer stays open so nothing checkpoints it away. */
+function ledger() {
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), "mandible-db-backup-"));
+  const db = path.join(home, "mandible.db");
+  const writer = new SqliteDatabase(db);
+  open.push(writer);
+  writer.pragma("journal_mode = WAL");
+  writer.exec("create table note(body text)");
+  writer.prepare("insert into note values (?)").run("checkpointed");
+  writer.pragma("wal_checkpoint(TRUNCATE)");
+  writer.prepare("insert into note values (?)").run("in-wal");
+  return { home, db };
+}
+
+function backup({ home, db }: { home: string; db: string }, label: string) {
+  return spawnSync(process.execPath, ["src/cli/db-read.ts", "backup", label, "--json"], {
+    encoding: "utf8", timeout: 30_000, env: { ...process.env, HOME: home, MANDIBLE_HOME: home, MANDIBLE_DB: db },
+  });
+}
+
+describe("mandible db backup", () => {
+  it("copies the WAL into a backup that the storage pass keeps for a week and then removes", async () => {
+    const setup = ledger();
+    expect(fs.statSync(`${setup.db}-wal`).size).toBeGreaterThan(0);
+    const run = backup(setup, "label-dedup");
+    expect(run.status, run.stderr).toBe(0);
+    const result = JSON.parse(run.stdout) as { file: string; taken_at: string; removed_after: string };
+    expect(path.dirname(result.file)).toBe(path.join(setup.home, "backups"));
+
+    const copy = new SqliteDatabase(result.file, { readonly: true });
+    open.push(copy);
+    expect(copy.prepare("select body from note order by rowid").all()).toEqual([{ body: "checkpointed" }, { body: "in-wal" }]);
+    copy.close();
+    open.pop();
+
+    const takenAt = Date.parse(result.taken_at);
+    expect(Date.parse(result.removed_after) - takenAt).toBe(7 * DAY);
+    const pass = async (now: number) => (await runStorageSlice(
+      [ledgerBackupStorage(path.dirname(result.file), { apply: true, now: () => now })], { until: Infinity },
+    )).rows.map(({ file, action }: { file: string; action: string }) => [file, action]);
+    expect(await pass(takenAt + 6 * DAY)).toEqual([[result.file, "retain"]]);
+    expect(await pass(takenAt + 8 * DAY)).toEqual([[result.file, "disposed"]]);
+    expect(fs.existsSync(result.file)).toBe(false);
+  });
+
+  it("refuses a label that is not lowercase hyphenated words, writing nothing", () => {
+    const setup = ledger();
+    for (const label of ["../escape", "Label", "two words", "trailing-"]) {
+      const run = backup(setup, label);
+      expect(run.status).not.toBe(0);
+    }
+    expect(fs.existsSync(path.join(setup.home, "backups"))).toBe(false);
+  });
+});

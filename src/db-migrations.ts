@@ -1,8 +1,7 @@
 import { BASELINE_SCHEMA_VERSION, createFreshSchemaBaseline } from "./db-baseline.js";
 import { REQUEST_RENAME_MIGRATIONS } from "./db-migrations-request-rename.js";
 import type { Db } from "./db.js";
-import { migrationBackupDirectory, migrationBackupFile } from "./migration-backups.js";
-import fs from "node:fs";
+import { takeLedgerBackup } from "./ledger-backups.js";
 
 const SCHEMA_VERSION_KEY = "schema_version";
 
@@ -12,17 +11,14 @@ export interface Migration {
   statements: string[];
   /** SQLite cannot toggle foreign_keys from inside a transaction. */
   requires_foreign_keys_off?: boolean;
-  /** Names the full online backup taken into `backups/` beside the ledger before the migration writes; see `src/migration-backups.ts`. */
+  /** Names the full online backup taken into `backups/` beside the ledger before the migration writes; see `src/ledger-backups.ts`. */
   backup?: string;
   /** Data transformation run after `statements`, in the same transaction. */
   apply?: (db: Db) => void;
 }
 
 function backupBeforeMigration(db: Db, label: string): void {
-  if (db.name === ":memory:") return;
-  const directory = migrationBackupDirectory(db.name);
-  fs.mkdirSync(directory, { recursive: true, mode: 0o700 });
-  db.backupBeforeMigration(migrationBackupFile(directory, label, new Date()));
+  if (db.name !== ":memory:") takeLedgerBackup(db, label);
 }
 
 /**

@@ -2,9 +2,9 @@ import { describe, expect, it, vi, afterEach } from 'vitest';
 import fs from 'node:fs';
 import path from 'node:path';
 import { runStorageSlice } from '../scripts/storage-pass.mjs';
-import { migrationBackupStorage } from '../scripts/migration-backup-retention.mjs';
+import { ledgerBackupStorage } from '../scripts/ledger-backup-retention.mjs';
 import { generatedStorage } from '../scripts/generated-storage.mjs';
-import { migrationBackupFile } from '../src/migration-backups.ts';
+import { ledgerBackupFile } from '../src/ledger-backups.ts';
 import { installation } from './helpers/storage-installation.js';
 
 const DAY = 24 * 60 * 60 * 1000;
@@ -30,10 +30,10 @@ function write(file: string, mtime = NOW) {
 }
 
 function backup(directory: string, ageDays: number) {
-  return write(migrationBackupFile(directory, 'request-row-values', new Date(NOW - ageDays * DAY)), NOW - 30 * DAY);
+  return write(ledgerBackupFile(directory, 'request-row-values', new Date(NOW - ageDays * DAY)), NOW - 30 * DAY);
 }
 
-describe('automatic pre-migration backups', () => {
+describe('ledger backups', () => {
   it('are removed with their sidecars after a week; nothing else in the directory is touched', async () => {
     const { directory } = backups();
     const kept = backup(directory, 6);
@@ -46,11 +46,11 @@ describe('automatic pre-migration backups', () => {
       'mandible-metadata.sql',
       `before-2bbb1e2b-recovery-${old}.evidence`,
       `${path.basename(expired, '.db')}.db.bak`,
-      `c1ba883-rehearsal-kofBmY/${path.basename(migrationBackupFile(directory, 'request-row-values', new Date(NOW - 30 * DAY)))}`,
+      `c1ba883-rehearsal-kofBmY/${path.basename(ledgerBackupFile(directory, 'request-row-values', new Date(NOW - 30 * DAY)))}`,
     ].map(name => write(path.join(directory, name), NOW - 30 * DAY));
     const writing = write(path.join(directory, '.mandible-snapshot-AbC123/snapshot.db'), NOW - 30 * DAY);
 
-    const { rows, cursor } = await runStorageSlice([migrationBackupStorage(directory, { apply: true, now: () => NOW })], { until: Infinity });
+    const { rows, cursor } = await runStorageSlice([ledgerBackupStorage(directory, { apply: true, now: () => NOW })], { until: Infinity });
 
     expect(cursor).toBeNull();
     expect(rows.map(({ file, action }: { file: string; action: string }) => [file, action]).sort())
@@ -62,15 +62,15 @@ describe('automatic pre-migration backups', () => {
   it('are only reported without --apply', async () => {
     const { directory } = backups();
     const expired = backup(directory, 8);
-    const { rows } = await runStorageSlice([migrationBackupStorage(directory, { now: () => NOW })], { until: Infinity });
+    const { rows } = await runStorageSlice([ledgerBackupStorage(directory, { now: () => NOW })], { until: Infinity });
     expect(rows.map(({ action }: { action: string }) => action)).toEqual(['dispose']);
     expect(fs.existsSync(expired)).toBe(true);
   });
 
   it('are removed only by the daemon\'s pass for the ledger it is given, never by acceptance\'s', async () => {
     const { db, options, directory } = backups();
-    const expired = write(migrationBackupFile(directory, 'request-row-values', new Date(Date.now() - 8 * DAY)));
-    const kept = write(migrationBackupFile(directory, 'request-row-values', new Date(Date.now() - 6 * DAY)));
+    const expired = write(ledgerBackupFile(directory, 'request-row-values', new Date(Date.now() - 8 * DAY)));
+    const kept = write(ledgerBackupFile(directory, 'request-row-values', new Date(Date.now() - 6 * DAY)));
     const pass = async (daemonPass: boolean) => {
       for (let cursor; cursor !== null;) ({ cursor } = await generatedStorage({ ...options, db, apply: true, daemonPass, cursor } as any));
       return [fs.existsSync(expired), fs.existsSync(kept)];

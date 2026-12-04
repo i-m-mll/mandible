@@ -9,6 +9,7 @@ import {
   runReadOnlyQuery,
   type ReadOnlyLedger,
 } from "../db-read.js";
+import { takeLedgerBackup } from "../ledger-backups.js";
 
 function usage(): void { process.stderr.write(commandHelp(["db"])); }
 
@@ -82,6 +83,17 @@ function main(): void {
         }
         for (const entry of entries) {
           process.stdout.write(`${entry.sql.trim()};\n\n`);
+        }
+        break;
+      }
+      case "backup": {
+        const backup = takeLedgerBackup(ledger.db, args.positional[0]!);
+        if (args.json) {
+          printJson({ database: ledger.path, ...backup });
+          break;
+        }
+        for (const [key, value] of Object.entries(backup)) {
+          process.stdout.write(`${key}\t${value}\n`);
         }
         break;
       }

@@ -1,8 +1,7 @@
 import { createHash, randomUUID } from "node:crypto";
-import { mkdirSync } from "node:fs";
-import path from "node:path";
 import { canonicalJson } from "../canonical-json.js";
 import type { Db } from "../db.js";
+import { takeLedgerBackup } from "../ledger-backups.js";
 import { requestOriginJson } from "../request-origin.js";
 import { bundleMemberRows, resolveBundleId, writeBundleMemberRows } from "./briefing-bundles.js";
 import { resolveGroupId } from "./briefing-groups.js";
@@ -150,11 +149,7 @@ export function convertTrackedBriefingGroup(db: Db, input: ReviewedConversion, n
     const plan = reviewedConversion(db, input);
     const conversions = new Map(plan.members.flatMap(member => member.kind === "track" ? [[member.briefing_id, member]] : []));
     if (!conversions.size) return { plan, bundle_id: plan.base_bundle_id, changed: false, backup_path: null };
-    const directory = path.join(path.dirname(path.resolve(db.name)), "backups");
-    mkdirSync(directory, { recursive: true, mode: 0o700 });
-    const stamp = new Date(now).toISOString().replaceAll(":", "-");
-    const backup_path = path.join(directory, `before-briefing-conversion-${stamp}-${randomUUID()}.db`);
-    db.backupBeforeMigration(backup_path);
+    const backup_path = takeLedgerBackup(db, "briefing-conversion", new Date(now)).file;
     // The SQLite writer excludes layout changes while the backup runs. Git refs can still advance.
     reviewedConversion(db, input);
     const bundleId = randomUUID();
