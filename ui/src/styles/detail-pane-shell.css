@@ -412,17 +412,19 @@
   color: var(--text-secondary);
 }
 
-.detail-pane-header__state-open {
+.detail-pane-header__state-control {
   display: inline-flex;
-  padding: 0;
+  align-items: center;
+  padding: 3px 6px;
   border: none;
-  background: none;
+  border-radius: 5px;
+  background: transparent;
   cursor: pointer;
   font: inherit;
 }
 
-.detail-pane-header__state-open:is(:hover, :focus-visible) {
-  filter: brightness(1.12);
+.detail-pane-header__state-control:is(:hover, :focus-visible, [aria-expanded='true']) {
+  background: var(--neutral-alpha-08);
 }
 
 /* Pane row: the view's tabs on the left, the view's actions on the right. */

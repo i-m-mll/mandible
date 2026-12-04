@@ -8,7 +8,7 @@ import { typedRef, type EntityRef } from '../../identity-refs';
 import { Icon } from '../icons/Icon';
 import { appTip } from './AppHoverTips';
 import { ChoiceDropdown } from './ChoiceDropdown';
-import { CommandMenuGroups } from './CommandMenuItems';
+import { CommandMenuGroups, CommandMenuItems } from './CommandMenuItems';
 import { copyText } from './DetailHeaderIdentity';
 import { DetailPaneIconAction } from './DetailPaneIconAction';
 import { DetailPaneMenuTrigger } from './DetailPaneMenuTrigger';
@@ -36,9 +36,14 @@ type CompactDetailPaneHeaderProps = {
   actionsLabel?: string;
 };
 
-/** The entity's lifecycle state, shown as its pill; `open` makes the pill open the entity that settled it. */
-/** The entity's state; `tip` explains it on hover when its label alone does not. */
-export type DetailPaneHeaderState = { entry: StatusEntry; tip?: string; open?: { label: string; run(): void } };
+/**
+ * The entity's state, shown as its pill; `tip` explains it on hover when its label alone does not. With `open` the pill
+ * opens the entity that settled it; with `commands` it opens a menu of them, such as the entity's state changes.
+ */
+export type DetailPaneHeaderState = { entry: StatusEntry; tip?: string } & (
+  | { open?: { label: string; run(): void }; commands?: never }
+  | { commands: readonly CommandMenuEntry[]; open?: never }
+);
 
 /** One version of the entity. */
 export type DetailPaneHeaderVersion = {
@@ -194,20 +199,48 @@ function EntityHeader({
         <FadeText as="h2" className="detail-pane-header__title">
           <span id={titleId}>{title}</span>
         </FadeText>
-        {state && (
-          <div className="detail-pane-header__state" {...appTip(state.open ? undefined : state.tip)}>
-            {state.open ? (
-              <button type="button" className="detail-pane-header__state-open" {...appTip(state.open.label)}
-                aria-label={state.open.label} onClick={state.open.run}>
-                <StatusIndicator entry={state.entry} display="state" />
-              </button>
-            ) : <StatusIndicator entry={state.entry} display="state" />}
-          </div>
-        )}
+        {state && <StatePill state={state} />}
         {versions && versions.items.length > 0 && <VersionSelector versions={versions} />}
         <EntityMenu identity={identity} versions={versions} menu={menu} registered={frameHeader && presentation === 'main'} />
       </div>
       <PaneRowActions actions={actions} actionsLabel={actionsLabel} />
+    </>
+  );
+}
+
+/** The state pill: plain, a button that opens the entity that settled it, or a button that opens its commands. */
+function StatePill({ state }: { state: DetailPaneHeaderState }): JSX.Element {
+  const pill = <StatusIndicator entry={state.entry} display="state" />;
+  if (state.commands) return <div className="detail-pane-header__state" {...appTip(state.tip)}><StateMenu state={state} commands={state.commands} /></div>;
+  if (!state.open) return <div className="detail-pane-header__state" {...appTip(state.tip)}>{pill}</div>;
+  return (
+    <div className="detail-pane-header__state">
+      <button type="button" className="detail-pane-header__state-control" {...appTip(state.open.label)}
+        aria-label={state.open.label} onClick={state.open.run}>
+        {pill}
+      </button>
+    </div>
+  );
+}
+
+function StateMenu({ state, commands }: { state: DetailPaneHeaderState; commands: readonly CommandMenuEntry[] }): JSX.Element {
+  const [open, setOpen] = useState(false);
+  const triggerRef = useRef<HTMLButtonElement>(null);
+  const menuRef = useRef<HTMLDivElement>(null);
+  const close = () => setOpen(false);
+  const style = useAnchoredMenu({ open, anchorRef: triggerRef, menuRef, onDismiss: close, placement: 'bottom-start' });
+  return (
+    <>
+      <button ref={triggerRef} type="button" className="detail-pane-header__state-control"
+        aria-label={state.entry.label} aria-haspopup="menu" aria-expanded={open} onClick={() => setOpen(current => !current)}>
+        <StatusIndicator entry={state.entry} display="state" />
+      </button>
+      {open && (
+        <div ref={menuRef} className="detail-pane-menu app-anchored-menu" role="menu" popover="manual"
+          aria-label={state.entry.label} style={style}>
+          <CommandMenuItems commands={commands} onClose={close} />
+        </div>
+      )}
     </>
   );
 }
